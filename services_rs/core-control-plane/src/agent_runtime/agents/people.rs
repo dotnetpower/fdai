@@ -55,7 +55,9 @@ pub(super) async fn var(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
                 request["subject"] = json!("run");
                 return queue(tx, &id, request).await;
             }
-            if Outcome::of_run(event.text("state")).is_some() {
+            // A recommendation needs no answer, and its earlier question closes.
+            let recommended = event.text("state") == "recommended";
+            if recommended || Outcome::of_run(event.text("state")).is_some() {
                 tx.delete_state(&format!("ask:{id}")).await?;
                 if tx.state(&format!("open:{id}")).await?.is_some() {
                     tx.delete_state(&format!("open:{id}")).await?;
@@ -98,6 +100,10 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
         decided(tx, id, &request, &answer).await?;
         tx.delete_state(&key).await?;
         still_open -= 1;
+    }
+    // What is not asked yet waits until the edition has the approval queue.
+    if !people_can_answer(tx).await? {
+        return Ok(());
     }
     let room = MAX_OPEN_REQUESTS.saturating_sub(still_open);
     let severe = (MAX_OPEN_REQUESTS * 3 / 2).saturating_sub(still_open);

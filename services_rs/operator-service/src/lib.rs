@@ -3,6 +3,7 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { fdai_http_runtime::log_line!($($arg)*) };
 }
 
+mod approval_queue_state;
 pub mod slack_bidirectional_gateway;
 pub mod slack_channel_formatter;
 pub mod stencil_guard;
@@ -31,7 +32,9 @@ pub fn build_dispatcher_route_guard(
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
-    build_service_axum_routes_with_stencil(stencil_guard::OperatorStencilGuard::from_current_env())
+    let stencil = stencil_guard::OperatorStencilGuard::from_current_env();
+    approval_queue_state::publish(stencil.check_path("/hil-queue").is_ok());
+    build_service_axum_routes_with_stencil(stencil)
 }
 
 pub fn build_service_axum_routes_with_stencil(

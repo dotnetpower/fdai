@@ -48,6 +48,7 @@
     var EV_RECORD_REASONS = {
       reported_by_the_cloud_provider: ["Azure가 알려 준 문제", "Reported by Azure"],
       the_cloud_provider_no_longer_reports_it: ["Azure가 더 이상 이 문제를 알리지 않음", "Azure no longer reports it"],
+      the_resource_was_deleted: ["리소스가 삭제됨", "The resource was deleted"],
       the_policy_check_now_passes: ["정책 점검을 통과함", "The policy check now passes"],
       no_rule_denied: ["어긋난 규칙 없음", "No rule was broken"],
       no_rule_matches_resource_and_signal_type: ["이 리소스와 신호에 맞는 규칙이 없음", "No rule fits this resource and signal"],
@@ -234,6 +235,10 @@
       case "agent.action_run.awaiting_approval":
         return words(evTx("승인 요청: ", "Approval needed: ") + action, (found ? evTx("찾은 문제: " + found + ". 고치려면 담당자의 승인이 필요합니다.", "Problem: " + found + ". A person has to approve the fix.") : evTx("고치려면 담당자의 승인이 필요합니다.", "A person has to approve the fix.")) + unchanged, evTx("승인 대기로 넘김", "Sent for approval"), "human", {
           next: evTx("승인 대기 화면에서 아직 결정할 것이 남았는지 확인하세요.", "Check on the approvals screen whether a decision is still open."), panel: "hil-queue"
+        });
+      case "agent.action_run.recommended":
+        return words(evTx("권장 조치: ", "Recommended action: ") + action, (found ? evTx("찾은 문제: " + found + ". 고칠 방법을 권장 조치로 남겼습니다.", "Problem: " + found + ". The way to fix it was left as a recommended action.") : evTx("고칠 방법을 권장 조치로 남겼습니다.", "The way to fix it was left as a recommended action.")) + unchanged, evTx("권장", "Recommended"), "human", {
+          next: evTx("운영 규칙 화면에서 고치는 방법을 확인하세요.", "See how to fix it on the operating rules screen."), panel: "rules"
         });
       case "agent.action_run.recorded":
         return words(evTx("조치 결과 기록: ", "Result recorded: ") + action, (found ? evTx("문제: " + found + ". 결정된 결과를 남겼습니다.", "Problem: " + found + ". The result was recorded.") : evTx("결정된 결과를 남겼습니다.", "The result was recorded.")) + unchanged, noted, "neutral");

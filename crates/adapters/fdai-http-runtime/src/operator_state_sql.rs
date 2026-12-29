@@ -1,6 +1,22 @@
 //! SQL predicates that the Core and the Console share, so one incident or approval request never
 //! has two states on two screens.
 
+/// `state_kv` key where the Operator service writes whether its edition has the approval queue. The
+/// Core reads it: without the queue nobody can answer, so the agents recommend instead of asking.
+/// A missing row means that people can answer.
+pub const APPROVAL_QUEUE_STATE_KEY: &str = "edition:approval_queue";
+
+/// Writes that row. It changes nothing when the row already says so.
+#[must_use]
+pub fn approval_queue_state_sql(available: bool) -> String {
+    format!(
+        "INSERT INTO state_kv (key, value, updated_at) \
+         VALUES ('{APPROVAL_QUEUE_STATE_KEY}', jsonb_build_object('available', {available}), NOW()) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW() \
+         WHERE state_kv.value IS DISTINCT FROM EXCLUDED.value"
+    )
+}
+
 /// Predicate for a human-approval request (`state_kv kv`, key `hil_park:*`) that a person can still
 /// decide: its status is not terminal, its approval window has not passed, and no Console decision
 /// is recorded. Every pending count and list MUST use it, so an expired request is never shown as

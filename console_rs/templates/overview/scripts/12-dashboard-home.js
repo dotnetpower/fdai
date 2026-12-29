@@ -96,7 +96,7 @@
         return [...found.values()];
       }
 
-      const OV_WORK_FIRST = { incident: 3, approval: 2, alert: 2, rule: 1 };
+      const OV_WORK_FIRST = { incident: 3, approval: 2, alert: 2, rule: 1, recommend: 2 };
       const OV_WORK_PAGE = 8;
 
       /**
@@ -111,6 +111,26 @@
         const first = all.filter((w) => !w.later && (seen[w.kind] = (seen[w.kind] || 0) + 1) <= (OV_WORK_FIRST[w.kind] || 0));
         // Without anything that is due, what can wait is all there is to show.
         return first.length ? first : all.slice(0, OV_WORK_PAGE);
+      }
+
+      /**
+       * Recommended changes, one group for each kind of change, the most severe first. A group whose
+       * rules are all in the list already (`listed`) is left out, because it is the same work.
+       */
+      function ovRecommendGroups(actions, listed) {
+        const order = ["critical", "high", "medium", "low"];
+        const rank = (severity) => (order.indexOf(severity) + 1 || 5);
+        const groups = new Map();
+        (Array.isArray(actions) ? actions : []).forEach((a) => {
+          const group = groups.get(a.action_type) || { key: `recommend:${a.action_type}`, type: a.action_type, severity: a.severity, rules: new Map(), n: 0 };
+          if (rank(a.severity) < rank(group.severity)) group.severity = a.severity;
+          group.rules.set(a.rule_id, [...(group.rules.get(a.rule_id) || []), a]);
+          group.n += 1;
+          groups.set(a.action_type, group);
+        });
+        return [...groups.values()]
+          .filter((g) => ![...g.rules.keys()].every((id) => listed.has(id)))
+          .sort((a, b) => rank(a.severity) - rank(b.severity) || b.n - a.n);
       }
 
       const OV_STRIP_SERIES = [
@@ -149,8 +169,8 @@
       }
       // </ov-dash-home>
 
-      const OV_WORK_KINDS = [["all", "전체", "All"], ["incident", "장애", "Incidents"], ["approval", "승인", "Approvals"], ["alert", "긴급 알림", "Critical alerts"], ["rule", "긴급 규칙 위반", "Critical rule violations"]];
-      const OV_WORK_WORD = { incident: ["장애", "Incident"], approval: ["승인", "Approval"], alert: ["알림", "Alert"], rule: ["규칙", "Rule"], clean: ["알림", "Alert"] };
+      const OV_WORK_KINDS = [["all", "전체", "All"], ["incident", "장애", "Incidents"], ["approval", "승인", "Approvals"], ["alert", "긴급 알림", "Critical alerts"], ["rule", "긴급 규칙 위반", "Critical rule violations"], ["recommend", "권장 조치", "Recommended actions"]];
+      const OV_WORK_WORD = { incident: ["장애", "Incident"], approval: ["승인", "Approval"], alert: ["알림", "Alert"], rule: ["규칙", "Rule"], recommend: ["권장 조치", "Recommended"], clean: ["알림", "Alert"] };
       const OV_ACTION_WORD = {
         "remediate.enable-encryption": ["암호화 켜기", "Turn on encryption"],
         "remediate.enable-zone-redundancy": ["가용성 영역 이중화", "Turn on zone redundancy"],
@@ -161,10 +181,16 @@
         "remediate.enable-diagnostic-settings": ["진단 로그 켜기", "Turn on diagnostic logs"],
         "remediate.disable-public-access": ["공개 접근 끄기", "Turn off public access"],
         "remediate.tag-add": ["태그 추가", "Add a tag"],
+        "remediate.enable-purge-protection": ["영구 삭제 방지 켜기", "Turn on purge protection"],
+        "remediate.assign-identity": ["관리 ID 할당", "Assign a managed identity"],
+        "remediate.enable-tde": ["데이터베이스 암호화 켜기", "Turn on database encryption"],
+        "remediate.enable-rbac": ["역할 기반 접근 제어 켜기", "Turn on role-based access control"],
+        "remediate.right-size": ["크기 줄이기", "Reduce the size"],
+        "ops.scale-out": ["인스턴스 늘리기", "Add instances"],
       };
       const OV_WORK_FRESH_MS = 30000;
       // null: not read yet. false: the read failed, which the list says instead of leaving it out unseen.
-      const ovWork = { sub: "", at: 0, run: 0, alerts: null, approvals: null, rules: null, deleted: null, more: false, tab: "all", open: false, rows: new Map() };
+      const ovWork = { sub: "", at: 0, run: 0, alerts: null, approvals: null, rules: null, recommended: null, deleted: null, more: false, tab: "all", open: false, rows: new Map() };
       const ovTx = (ko, en) => window.FdaiParts.tx(ko, en);
       const ovSay = (pair) => (Array.isArray(pair) ? ovTx(pair[0], pair[1]) : String(pair || ""));
       const ovAmount = (n, one, many) => ovTx(`${n.toLocaleString()}건`, `${n.toLocaleString()} ${n === 1 ? one : many || `${one}s`}`);
@@ -179,6 +205,12 @@
       const ovAlertPlace = (alert) => ovSay(opsReadAlert(alert).target);
       const ovActionName = (item) => ovSay(OV_ACTION_WORD[item.action_type] || [item.action_type, item.action_type]);
       const ovLeaf = (ref) => String(ref || "").split("/").filter(Boolean).pop() || ovTx("대상 기록 없음", "No target recorded");
+      const ovActionTarget = (a) => a.resource_name || ovLeaf(a.resource_ref);
+      /** What a rule found and how to fix it, in the words of the rules screen. */
+      function ovRuleProblem(id) {
+        const known = PROBLEM[id] || (/tag/i.test(id) ? PROBLEM.tags : null);
+        return known ? { title: ovSay(known[2]), why: ovSay(known[3]), todo: ovSay(known[4]) } : null;
+      }
       const ovNames = (names) => {
         const all = [...new Set(names.filter(Boolean))];
         const rest = all.length - 2;
@@ -198,12 +230,13 @@
         };
         const scope = sub === "all" ? "" : `?subscription=${encodeURIComponent(sub)}`;
         const rulesOff = ovPanelOff("rules");
-        const [alerts, approvals, index, cves, exempt] = await Promise.allSettled([
+        const [alerts, approvals, index, cves, exempt, recommended] = await Promise.allSettled([
           ovPanelOff("alert-quality") ? { alerts: [] } : read("/api/v1/operations/alerts/urgent"),
           ovPanelOff("hil-queue") ? { items: [] } : read("/api/v1/operations/hil-queue"),
           rulesOff ? {} : read(`/api/v1/governance/rules/index${scope}`),
           rulesOff ? { cves: [] } : read("/api/v1/governance/security/cves?runtime_only=1&severity=critical&limit=300"),
           rulesOff ? {} : read("/api/v1/governance/exemptions"),
+          read("/api/v1/operations/recommended-actions"),
         ]);
         if (run !== ovWork.run) return;
         const ok = (result) => result.status === "fulfilled";
@@ -212,6 +245,7 @@
           deleted: ok(alerts) ? alerts.value.deleted || null : null,
           more: ok(alerts) && Boolean(alerts.value.more),
           approvals: ok(approvals) ? approvals.value.items || [] : false,
+          recommended: ok(recommended) ? recommended.value.actions || [] : false,
           rules: ok(index) && ok(cves) ? ovUrgentRules(index.value, cves.value.cves, ok(exempt) ? exempt.value.exemptions : [], { PROBLEM, REPORTED }) : false,
         });
         if (liveDashData) renderDashboardTodo(liveDashData);
@@ -269,6 +303,16 @@
             place: [ovSay(rule.why), ovTx(`${ko} ${rule.n.toLocaleString()}개`, `${rule.n.toLocaleString()} ${rule.n === 1 ? one : many || `${one}s`}`)].filter(Boolean).join(" · "),
           };
         });
+        const listed = new Set((ovWork.rules || []).map((rule) => rule.id));
+        const recommended = ovRecommendGroups((ovWork.recommended || []).filter((a) => inScope(a.resource_ref)), listed).map((group) => {
+          const urgent = ["critical", "high"].includes(group.severity);
+          return {
+            kind: "recommend", key: group.key, rank: urgent ? 5 : 7, later: !urgent, group,
+            tone: "recommend", badge: ovTx("권장", "Advice"),
+            title: ovTx(`${ovActionName({ action_type: group.type })} · ${group.n.toLocaleString()}곳`, `${ovActionName({ action_type: group.type })} · ${group.n.toLocaleString()}`),
+            place: ovNames([...group.rules.values()].flat().map(ovActionTarget)),
+          };
+        });
         const gone = sub === "all" && ovWork.deleted ? ovWork.deleted.closable + ovWork.deleted.security : 0;
         const clean = gone ? [{
           kind: "clean", key: "clean", rank: 9, later: true, tone: "clean", badge: ovTx("정리", "Clean up"),
@@ -276,7 +320,7 @@
           place: ovTx(`한 번에 정리할 수 있는 알림 ${ovWork.deleted.closable.toLocaleString()}건, 따로 확인할 보안 알림 ${ovWork.deleted.security.toLocaleString()}건`, `${ovWork.deleted.closable.toLocaleString()} can be closed at once, ${ovWork.deleted.security.toLocaleString()} security alerts need a check`),
           href: "/operations/alert-quality?open=deleted",
         }] : [];
-        return [...incidents, ...approvals, ...alerts, ...rules, ...clean].sort((a, b) => a.rank - b.rank);
+        return [...incidents, ...approvals, ...alerts, ...rules, ...recommended, ...clean].sort((a, b) => a.rank - b.rank);
       }
 
       function openAlertWork(work, trigger) {
@@ -346,7 +390,33 @@
         }, trigger);
       }
 
-      const OV_WORK_OPEN = { alert: openAlertWork, approval: openApprovalWork, rule: openRuleWork };
+      const OV_RECOMMEND_ROWS = 5;
+
+      function openRecommendWork(work, trigger) {
+        const { group } = work;
+        const name = ovActionName({ action_type: group.type });
+        const link = (id) => `/governance/rules?item=${encodeURIComponent(id)}`;
+        return window.FdaiParts.drawer.open({
+          title: work.title,
+          badge: { text: ovTx("권장", "Advice"), tone: "human" },
+          meta: ovTx("권장 조치", "Recommended action"),
+          summary: ovTx("에이전트가 찾은 문제와 고치는 방법입니다. FDAI가 직접 바꾸지는 않습니다.", "These are problems the agents found and how to fix them. FDAI does not change anything itself."),
+          sections: [...group.rules].map(([id, targets]) => {
+            const problem = ovRuleProblem(id);
+            const rest = targets.length - OV_RECOMMEND_ROWS;
+            const list = targets.slice(0, OV_RECOMMEND_ROWS).map((a) => ({ name: ovActionTarget(a), href: link(id) }));
+            if (rest > 0) list.push({ name: ovTx(`나머지 ${rest.toLocaleString()}곳은 규칙 화면에서 보기`, `See the other ${rest.toLocaleString()} on the rules screen`), href: link(id) });
+            return { title: problem?.title || name, count: ovAmount(targets.length, "resource"), text: problem ? `${problem.why}. ${problem.todo}.`.replace(/\.\.$/, ".") : "", list };
+          }),
+          next: {
+            steps: [ovTx("Azure에서 고치면 다음 점검에서 확인하고 이 목록에서 자동으로 뺍니다.", "Fix it in Azure. The next check sees that, and the item leaves this list by itself.")],
+            links: [{ label: ovTx("운영 규칙 화면 열기", "Open the operating rules"), href: "/governance/rules" }],
+          },
+          context: { source_domain: "overview", source_panel: "dashboard", entity_kind: "metric", raw_reason: `recommended_actions:${group.type}:${group.n}` },
+        }, trigger);
+      }
+
+      const OV_WORK_OPEN = { alert: openAlertWork, approval: openApprovalWork, rule: openRuleWork, recommend: openRecommendWork };
 
       function drWorkRow(work) {
         const row = createEl(work.href ? "a" : "button", "ov-todo-row");
@@ -426,7 +496,7 @@
           return;
         }
         const sub = resState.sub || "all";
-        if (ovWork.sub !== sub) Object.assign(ovWork, { alerts: null, approvals: null, rules: null, deleted: null, open: false });
+        if (ovWork.sub !== sub) Object.assign(ovWork, { alerts: null, approvals: null, rules: null, recommended: null, deleted: null, open: false });
         if (ovWork.sub !== sub || Date.now() - ovWork.at > OV_WORK_FRESH_MS) readDashboardWork();
         // The first answer comes within a second. Drawing half of the list first would move the rows.
         if (ovWork.alerts === null) return;
@@ -448,6 +518,7 @@
           ovWork.approvals === false ? ovTx("승인 요청", "approval requests") : "",
           ovWork.alerts === false ? ovTx("알림", "alerts") : "",
           ovWork.rules === false ? ovTx("규칙 위반", "rule violations") : "",
+          ovWork.recommended === false ? ovTx("권장 조치", "recommended actions") : "",
         ].filter(Boolean).join(", ");
         if (unread) rows.push(createEl("li", "ov-dash-note", ovTx(`지금 읽지 못해 목록에 없는 항목: ${unread}`, `Could not be read and is missing here: ${unread}`)));
         else if (!work.length) rows.push(createEl("li", "ov-dash-note", "지금 처리할 일이 없습니다."));

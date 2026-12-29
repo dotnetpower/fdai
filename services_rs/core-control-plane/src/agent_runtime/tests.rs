@@ -430,6 +430,7 @@ macro_rules! agent_tests {
 }
 
 mod closed_loops;
+mod editions;
 mod integrity;
 mod presence;
 mod safeguards;
@@ -1213,12 +1214,16 @@ agent_tests! {
     }
 
     a_finding_that_cannot_be_judged_does_not_stop_the_others(lab) {
-        lab.db.query("INSERT INTO agent_state (agent, key, value, updated_at) VALUES \
-            ('Forseti', 'judge:bad:opened', '{\"finding_id\": \"bad\", \"rule_id\": \"bad.rule\", \
-              \"action_type\": \"broken\", \"resource_ref\": \"vm-0\"}', now() - interval '1 hour')").await;
+        const BAD: &str = "00000000-0000-0000-0000-000000000bad";
+        lab.resource("vm-0").await;
+        lab.db.query(&format!("INSERT INTO ontology_finding (id, rule_id, resource_ref, severity, state, \
+            detected_at) VALUES ('{BAD}', '{RULE}', 'vm-0', 'low', 'open', now())")).await;
+        lab.db.query(&format!("INSERT INTO agent_state (agent, key, value, updated_at) VALUES \
+            ('Forseti', 'judge:{BAD}:opened', '{{\"finding_id\": \"{BAD}\", \"rule_id\": \"bad.rule\", \
+              \"action_type\": \"broken\", \"resource_ref\": \"vm-0\"}}', now() - interval '1 hour')")).await;
         // The database refuses the statement of this one finding.
-        lab.db.query("CREATE FUNCTION refuse_bad() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
-            IF NEW.key = 'open:bad' THEN RAISE EXCEPTION 'bad finding'; END IF; RETURN NEW; END $$").await;
+        lab.db.query(&format!("CREATE FUNCTION refuse_bad() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+            IF NEW.key = 'open:{BAD}' THEN RAISE EXCEPTION 'bad finding'; END IF; RETURN NEW; END $$")).await;
         lab.db.query("CREATE TRIGGER refuse_bad BEFORE INSERT ON agent_state \
             FOR EACH ROW EXECUTE FUNCTION refuse_bad()").await;
         lab.finding("vm-1", "medium").await;
@@ -1231,8 +1236,8 @@ agent_tests! {
         let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connect");
         assert_eq!(store::redrive(&mut client, None).await.expect("redrive"), 1);
         lab.settle().await;
-        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state \
-            WHERE key = 'open:bad' OR key LIKE 'unjudge:%'").await, "1");
+        assert_eq!(lab.db.scalar(&format!("SELECT count(*) FROM agent_state \
+            WHERE key = 'open:{BAD}' OR key LIKE 'unjudge:%'")).await, "1");
     }
 
     a_rule_that_is_turned_off_does_not_prove_a_change(lab) {

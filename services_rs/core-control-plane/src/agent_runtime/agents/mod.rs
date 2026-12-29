@@ -96,6 +96,12 @@ fn follow_up(event: &AgentEvent, topic: &str, key: String, payload: Value) -> Ne
     }
 }
 
+/// Whether the edition has the screen where people answer. Without it a question would only expire.
+async fn people_can_answer(tx: &mut AgentTx<'_>) -> Result<bool, String> {
+    let queue = shared_setting(tx, fdai_http_runtime::APPROVAL_QUEUE_STATE_KEY).await?;
+    Ok(queue.is_none_or(|queue| queue["available"] != false))
+}
+
 /// Reads a value that other parts of the product also use.
 async fn shared_setting(tx: &mut AgentTx<'_>, key: &str) -> Result<Option<Value>, String> {
     let rows = tx

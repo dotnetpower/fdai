@@ -9,6 +9,8 @@
 //! when a stop condition was met. A change whose resource nobody measures ends as `unverified`.
 //! A drill always ends with `drill_observed` and a rollback, because it only tests the system.
 //! In shadow mode a run ends as `recorded`, and no resource changes.
+//! In an edition without the approval queue a run that needs a person stays `recommended`, until the
+//! problem is gone or a newer verdict replaces it. It becomes a question when the edition gets one.
 
 use super::*;
 use super::safeguards::{self, Blocked};
@@ -68,11 +70,51 @@ async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), 
 }
 
 fn waits_for_start(run: &Value) -> bool {
-    matches!(text(run, "state"), "planned" | "awaiting_approval" | "held" | "queued")
+    matches!(text(run, "state"), "planned" | "awaiting_approval" | "recommended" | "held" | "queued")
 }
 
 async fn load(tx: &mut AgentTx<'_>, run_id: &str) -> Result<Option<Value>, String> {
     tx.state(&format!("run:{run_id}")).await
+}
+
+/// Leaves the decision to a person: as a question, or as a recommendation when nobody could answer.
+async fn ask_people(tx: &mut AgentTx<'_>, run: &mut Value) -> Result<(), String> {
+    let state = if people_can_answer(tx).await? { "awaiting_approval" } else { "recommended" };
+    save(tx, run, state).await
+}
+
+/// Runs that one tick moves when the edition changed.
+const MOVED_PER_TICK: usize = 20;
+
+/// After a change of the edition, open questions become recommendations and the other way round.
+/// Returns whether more of them wait.
+async fn follow_edition(tx: &mut AgentTx<'_>) -> Result<bool, String> {
+    let now = json!({"available": people_can_answer(tx).await?});
+    let known = tx.state("approval_queue").await?.unwrap_or_else(|| json!({"available": true}));
+    if known == now {
+        return Ok(false);
+    }
+    let left = if now["available"] == true { "recommended" } else { "awaiting_approval" };
+    let runs = tx
+        .sql(&format!(
+            "SELECT value::text FROM agent_state WHERE agent = 'Thor' AND starts_with(key, 'run:') \
+               AND value->>'state' = '{left}' ORDER BY key LIMIT {MOVED_PER_TICK}"
+        ))
+        .await?;
+    for row in &runs {
+        let mut run: Value = fdai_http_runtime::serde_json::from_str(cell(row, 0))
+            .map_err(|_| String::from("waiting_run_invalid"))?;
+        // The answer to an earlier question can never count for the new one. A withdrawal keeps the
+        // round, because Var finds the open question by it.
+        if now["available"] == true {
+            run["ask_round"] = json!(run["ask_round"].as_u64().unwrap_or(0) + 1);
+        }
+        ask_people(tx, &mut run).await?;
+    }
+    if runs.len() == MOVED_PER_TICK {
+        return Ok(true);
+    }
+    tx.set_state("approval_queue", &now).await.map(|()| false)
 }
 
 /// Withdraws a proposal that did not start yet, because another one took its place.
@@ -188,7 +230,7 @@ async fn on_rollback(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
             }
             // In shadow mode the answer only teaches the agents, so it needs no dry run.
             if text(&run, "route") == "hil" && text(&run, "mode") != "enforce" {
-                save(tx, &mut run, "awaiting_approval").await
+                ask_people(tx, &mut run).await
             } else {
                 start(tx, run).await
             }
@@ -493,7 +535,7 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         let Some(mut run) = prepare(tx, run).await? else {
             return Ok(());
         };
-        return save(tx, &mut run, "awaiting_approval").await;
+        return ask_people(tx, &mut run).await;
     }
     let approved_s = run["approved_s"].as_i64().unwrap_or(tx.now_s);
     run["approved_s"] = json!(approved_s);
@@ -529,7 +571,7 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             "the_approval_came_before_the_dry_run"
         };
         forget_approval(tx, &mut run, why).await?;
-        return save(tx, &mut run, "awaiting_approval").await;
+        return ask_people(tx, &mut run).await;
     }
     let mut request = request_of(&run);
     for (field, value) in [
@@ -717,6 +759,9 @@ async fn proceed(tx: &mut AgentTx<'_>, run: Value) -> Result<(), String> {
 /// Moves on one waiting run, a rollback before everything else. Returns zero while more of them
 /// wait, so each run has its own transaction and many runs still go on quickly.
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
+    if follow_edition(tx).await? {
+        return Ok(0);
+    }
     let due = tx
         .sql(&format!(
             "SELECT key, value::text, count(*) OVER () FROM agent_state \
