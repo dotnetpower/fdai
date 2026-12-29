@@ -10,10 +10,24 @@ locals {
   key_caller_list          = length(local.key_callers) == 0 ? "dynamic([])" : "dynamic(${jsonencode(local.key_callers)})"
   kv_allow_oid_list        = length(var.allowed_kv_caller_oids) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.allowed_kv_caller_oids : lower(c)])})"
   known_stopped_apps_list  = length(var.known_stopped_app_resource_ids) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for r in var.known_stopped_app_resource_ids : lower(r)])})"
-  egress_allow_list        = "dynamic(${jsonencode([for d in var.allowed_egress_domains : lower(d)])})"
+  egress_allow_list        = "dynamic(${jsonencode(distinct(concat([for d in var.allowed_egress_domains : lower(d)], local.microsoft_platform_hosts)))})"
   egress_cidr_allow_list   = "dynamic(${jsonencode(var.allowed_egress_cidrs)})"
   azure_internal_cidr_list = "dynamic(${jsonencode(var.azure_internal_ip_cidrs)})"
   break_glass_dynamic_list = length(var.break_glass_upns) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for u in var.break_glass_upns : lower(u)])})"
+
+  # Microsoft services that every Azure workload calls and where no customer can keep data (ex-04).
+  # Same list as MICROSOFT_PLATFORM_HOSTS in the engine; a test there compares both.
+  microsoft_platform_hosts = [
+    "login.microsoftonline.com",
+    "login.microsoft.com",
+    "login.windows.net",
+    "sts.windows.net",
+    "management.azure.com",
+    "mcr.microsoft.com",
+    "api.loganalytics.io",
+    "prod.warm.ingest.monitor.core.windows.net",
+    "gcs.prod.monitoring.core.windows.net",
+  ]
 
   # Entra directory roles whose assignment is always worth a page (ex-13). AuditLogs may still show
   # Global Administrator under its legacy name, Company Administrator.

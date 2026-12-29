@@ -115,7 +115,10 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   알람과 401/429 급증, 신규 IP(`0.0.0.0`/`::` 마스킹 제외), Private Endpoint 호출자 OID를 추적합니다.
 - **인터넷 방향 통신 가시성 (`ex-04`):** `AZFWApplicationRule`, `AZFWDnsQuery`, 공백-파이프
   정규화(`parse_ipv4(DestIp)` + CIDR 허용 목록) `NTANetAnalytics`, NAT Gateway `ByteCount` 메트릭,
-  App Service `vnetRouteAllEnabled` 감사를 결합합니다.
+  App Service `vnetRouteAllEnabled` 감사를 결합합니다. 로그인, Azure Resource Manager, Microsoft 공용
+  이미지 저장소, 로그 조회, 플랫폼 에이전트 주소는 고객이 데이터를 둘 수 없는 곳이므로 주소만으로는
+  알리지 않습니다. 스토리지, 앱, Key Vault, Microsoft Graph, Application Insights 주소는 허용하지 않는
+  한 계속 알리며, 전송량 한도를 넘는 통신은 주소와 상관없이 모두 알립니다.
 - **고위험 실시간 알림 (`ex-05`):**
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)의
   전용 `security_critical` Action Group을 통해 Teams Webhook + SMS + FDAI Ingress Webhook으로

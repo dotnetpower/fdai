@@ -129,7 +129,11 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   401/429 bursts, new IPs (ignoring masked `0.0.0.0`/`::`), and Private Endpoint caller OIDs.
 - **Outbound egress visibility (`ex-04`):** Combines `AZFWApplicationRule`, `AZFWDnsQuery`,
   space-then-pipe parsed `NTANetAnalytics` (`parse_ipv4(DestIp)` + CIDR allowlist), NAT
-  Gateway `ByteCount` metrics, and App Service `vnetRouteAllEnabled` audits.
+  Gateway `ByteCount` metrics, and App Service `vnetRouteAllEnabled` audits. Sign-in, Azure Resource
+  Manager, the public Microsoft image registry, log queries, and the platform agents are never reported
+  by name, because no customer can keep data there. Storage, apps, Key Vault, Microsoft Graph, and
+  Application Insights addresses are still reported unless you allow them, and so is every transfer
+  above the volume limit.
 - **Real-time High alerting (`ex-05`):** Dedicated `security_critical` Action Group in
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)
   delivering Teams Webhook + SMS + FDAI Ingress Webhook notifications.
