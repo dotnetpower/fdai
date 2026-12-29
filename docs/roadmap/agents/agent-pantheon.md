@@ -470,7 +470,7 @@ page (1 to 72 hours). An approval is valid for 24 hours until the change starts.
 `expired`.
 
 **Who has to approve.** In shadow, the route decides whether a person is asked. A real change always needs a person,
-even when the route is `auto`. A change that nobody can undo needs two different people.
+even when the route is `auto`. A change that nobody can undo needs two different people, and a restart needs one.
 
 **Stopping everything.** The emergency stop in the console holds every change. So does a runtime policy that an owner
 sets to read-only. Thor checks both before a change, and the isolated executor checks them again. An undo may still run.
@@ -552,7 +552,7 @@ The executor compares the limit with the catalog and refuses a request without a
 - If no resource has the tag, or no such resource needs this kind of change, the run can't start. An owner then adds the
   tag to a resource that may be disturbed.
 - Vidar marks a run without an undo as `unavailable`, and `auto` becomes `hil`.
-- An irreversible ActionType needs two approvers.
+- An irreversible ActionType needs two approvers. A restart needs one.
 - Before an undo, the executor compares the current value with the one that FDAI wrote. A newer value of somebody
   else stays.
 

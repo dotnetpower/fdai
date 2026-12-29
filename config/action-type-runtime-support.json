@@ -1209,7 +1209,7 @@
         "core-kubernetes-direct-api": "core-kubernetes",
         "isolated-kubernetes-direct-api": "isolated-kubernetes"
       },
-      "note": "Core supports conditional dry-run compatibility; the isolated Executor owns safeguard-bound exact Kubernetes Pod replacement."
+      "note": "Core supports conditional dry-run compatibility; the isolated Executor owns safeguard-bound exact Kubernetes Pod replacement. For a container app it restarts the active revisions through Azure Resource Manager after approval."
     },
     "ops.restore-alert-configuration@1.1.0": {
       "bindings": {},
@@ -1569,6 +1569,18 @@
         "isolated-executor-azure": "isolated-executor-forward-only"
       },
       "note": "The isolated Executor runs a stored task on a Linux VM after a person approves the run. The exit code is the only result, because no inventory shows what a program did."
+    },
+    "remediate.add-waf-rule@1.0.0": {
+      "bindings": {
+        "isolated-executor-azure": "isolated-executor-restorable"
+      },
+      "note": "The isolated Executor performs and restores it with the published rules in crates/core/fdai-agents/src/waf_rules.json, after a person approved the request."
+    },
+    "ops.deploy-waf-gateway@1.0.0": {
+      "bindings": {
+        "isolated-executor-azure": "isolated-executor-restorable"
+      },
+      "note": "The isolated Executor performs and restores it with the published rules in crates/core/fdai-agents/src/waf_rules.json, after a person approved the request."
     }
   }
 }

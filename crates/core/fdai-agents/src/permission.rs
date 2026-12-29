@@ -6,6 +6,30 @@
 use crate::change::{azure_type, Change};
 use serde_json::Value;
 
+/// What a new gateway needs. The last ones are for the deployment stack, whose removal is the undo.
+const GATEWAY: &[&str] = &[
+    "microsoft.compute/virtualmachines/read",
+    "microsoft.network/networkinterfaces/read",
+    "microsoft.network/virtualnetworks/read",
+    "microsoft.network/virtualnetworks/subnets/write",
+    "microsoft.network/virtualnetworks/subnets/join/action",
+    "microsoft.network/virtualnetworks/subnets/delete",
+    "microsoft.network/networksecuritygroups/write",
+    "microsoft.network/networksecuritygroups/join/action",
+    "microsoft.network/networksecuritygroups/delete",
+    "microsoft.network/publicipaddresses/write",
+    "microsoft.network/publicipaddresses/join/action",
+    "microsoft.network/publicipaddresses/delete",
+    "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/write",
+    "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete",
+    "microsoft.network/applicationgateways/write",
+    "microsoft.network/applicationgateways/delete",
+    "microsoft.resources/deployments/write",
+    "microsoft.resources/deploymentstacks/read",
+    "microsoft.resources/deploymentstacks/delete",
+    "microsoft.resources/deploymentstacks/write",
+];
+
 /// The Azure operations that a change needs.
 #[must_use]
 pub fn operations(change: &Change, resource: &str) -> Vec<String> {
@@ -20,10 +44,17 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
                 None => own("write"),
             }
         }
-        Change::PublicNetwork { .. } | Change::OpenPort { .. } | Change::Capacity { .. } => own("write"),
+        Change::PublicNetwork { .. } | Change::OpenPort { .. } | Change::Capacity { .. }
+        | Change::Replicas { .. } | Change::WafRules { .. } => own("write"),
+        Change::WafGateway { .. } => GATEWAY.iter().map(|operation| (*operation).to_string()).collect(),
+        Change::Restart { .. } => vec![
+            format!("{kind}/revisions/read"),
+            format!("{kind}/revisions/replicas/read"),
+            format!("{kind}/revisions/restart/action"),
+        ],
         Change::Power { on: true } => own("start/action"),
         Change::Power { on: false } => own("deallocate/action"),
-        Change::Failover => own("restart/action"),
+        Change::Failover | Change::Reboot { .. } => own("restart/action"),
         Change::Task { .. } => own("runcommands/write"),
     }
 }
@@ -135,6 +166,7 @@ pub fn usual_role(operation: &str) -> &'static str {
         ("microsoft.keyvault/", "Key Vault Contributor"),
         ("microsoft.web/", "Website Contributor"),
         ("microsoft.sql/", "SQL DB Contributor"),
+        ("microsoft.app/containerapps/", "Container Apps Contributor"),
     ];
     ROLES.iter().find(|(start, _)| operation.starts_with(start)).map_or("Contributor", |(_, role)| role)
 }

@@ -17,11 +17,11 @@ pub(super) struct PlannedOrder {
     pub(super) statement_en: String,
 }
 
-fn field(key: &str, label: (&str, &str), kind: &str, value: &str) -> Value {
+pub(super) fn field(key: &str, label: (&str, &str), kind: &str, value: &str) -> Value {
     json!({"key": key, "label_ko": label.0, "label_en": label.1, "type": kind, "value": value, "required": true})
 }
 
-fn choice(key: &str, label: (&str, &str), value: &str, options: &[(&str, &str, &str)]) -> Value {
+pub(super) fn choice(key: &str, label: (&str, &str), value: &str, options: &[(&str, &str, &str)]) -> Value {
     let mut out = field(key, label, "select", value);
     out["options"] = options
         .iter()
@@ -64,6 +64,51 @@ fn targets(results: &[LookupResult]) -> Vec<String> {
     out
 }
 
+/// The names of the actions, as the approval screen shows them.
+const ACTION_NAMES: &[(&str, &str, &str)] = &[
+    ("remediate.tag-add", "태그 추가", "Add a tag"),
+    ("remediate.set-tls-policy", "HTTPS와 TLS 보안 연결만 허용", "Allow only secure HTTPS and TLS connections"),
+    ("remediate.disable-public-access", "공개 접근 끄기", "Turn off public access"),
+    ("remediate.enable-rbac", "역할 기반 접근 켜기", "Turn on role-based access"),
+    ("remediate.enable-backup-protection", "백업 보호 켜기", "Turn on backup protection"),
+    ("remediate.restrict-network-access", "네트워크 접근 제한", "Restrict network access"),
+    ("remediate.enable-encryption", "전송 암호화 켜기", "Turn on encryption in transit"),
+    ("remediate.enable-tde", "데이터베이스 암호화 켜기", "Turn on database encryption"),
+    ("remediate.assign-identity", "관리 ID 부여", "Assign a managed identity"),
+    ("ops.start-vm", "가상 머신 시작", "Start the virtual machine"),
+    ("ops.restart-service", "재시작", "Restart"),
+    ("ops.deallocate-vm", "가상 머신 중지", "Deallocate the virtual machine"),
+    ("ops.scale-out", "처리 용량 늘리기", "Scale out"),
+    ("ops.scale-in", "처리 용량 줄이기", "Scale in"),
+    ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
+    ("remediate.add-waf-rule", "WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"),
+    ("ops.deploy-waf-gateway", "WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"),
+];
+
+pub(super) const APPROVAL_REQUEST: &str = "/api/v1/operations/incidents/hil-request";
+
+/// In an edition without the approval queue nobody could answer a request, so the chat offers none. The
+/// conditions that were checked stay, because they also hold for a change by hand.
+pub(super) fn without_approvals(order: &mut PlannedOrder) {
+    if order.form.as_ref().is_none_or(|form| form["endpoint"] != APPROVAL_REQUEST) {
+        return;
+    }
+    order.form = None;
+    let checks = |text: &str| text.split_once("\n\n").map_or_else(String::new, |(_, checks)| format!("\n\n{checks}"));
+    order.statement_ko = format!(
+        "실행하지 않았습니다. 이 에디션에는 승인 화면이 없어서 채팅으로 변경을 요청할 수 없습니다. 이 작업은 Azure Portal이나 배포 코드에서 해 주세요.{}",
+        checks(&order.statement_ko)
+    );
+    order.statement_en = format!(
+        "Nothing was changed. This edition has no approval screen, so the chat cannot request a change. Do this in the Azure portal or in the deployment code.{}",
+        checks(&order.statement_en)
+    );
+}
+
+pub(super) fn action_name(action: &str) -> (&str, &str) {
+    ACTION_NAMES.iter().find(|(known, _, _)| *known == action).map_or((action, action), |(_, ko, en)| (*ko, *en))
+}
+
 fn change_order(
     req: &ParsedStreamRequest,
     plan: &EvidencePlan,
@@ -76,8 +121,8 @@ fn change_order(
     if act == "create" {
         return PlannedOrder {
             form: None,
-            statement_ko: format!("아무것도 만들지 않았습니다. FDAI는 아직 새 리소스를 만들 수 없습니다. 만들 때 걸리는 조건은 다음과 같이 확인했습니다.\n\n{}", check(false)),
-            statement_en: format!("Nothing was created. FDAI cannot create a resource yet. This is what was checked for creating it.\n\n{}", check(true)),
+            statement_ko: format!("아무것도 만들지 않았습니다. FDAI는 아직 이 리소스를 만들 수 없습니다. 만들 때 걸리는 조건은 다음과 같이 확인했습니다.\n\n{}", check(false)),
+            statement_en: format!("Nothing was created. FDAI cannot create this resource yet. This is what was checked for creating it.\n\n{}", check(true)),
         };
     }
     let mut targets = targets(results);
@@ -88,17 +133,20 @@ fn change_order(
             statement_en: String::from("Nothing was changed. The target is not in the current inventory. Give the exact name of the resource."),
         };
     }
-    let action = plan.order.action.as_str();
+    // The plan names the action twice. Sometimes only the check of the permission has it.
+    let action = if plan.order.action.is_empty() { act } else { plan.order.action.as_str() };
     let possible = offered(&targets, actions);
     targets.retain(|id| offered(std::slice::from_ref(id), actions).contains(&action));
     if targets.is_empty() {
         let judged = without_action(judged);
         let check = |english: bool| order_check(judged.as_ref(), act, english);
-        let list = possible.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(", ");
-        let (ko, en) = if list.is_empty() {
+        let names: Vec<(&str, &str)> = possible.iter().map(|a| action_name(a)).collect();
+        let list_ko = names.iter().map(|(ko, _)| format!("'{ko}'")).collect::<Vec<_>>().join(", ");
+        let list_en = names.iter().map(|(_, en)| format!("\"{en}\"")).collect::<Vec<_>>().join(", ");
+        let (ko, en) = if names.is_empty() {
             (String::from("이 리소스에 요청할 수 있는 조치는 없습니다."), String::from("There is no action to request for this resource."))
         } else {
-            (format!("이 리소스에 요청할 수 있는 조치는 {list}입니다."), format!("The actions to request for this resource are {list}."))
+            (format!("이 리소스에 요청할 수 있는 조치는 {list_ko}입니다."), format!("The actions to request for this resource are {list_en}."))
         };
         return PlannedOrder {
             form: None,
@@ -112,8 +160,23 @@ fn change_order(
         targets.iter().zip(&target_names).map(|(id, name)| (id.as_str(), name.as_str(), name.as_str())).collect();
     let action_options: Vec<(&str, &str, &str)> = std::iter::once(action)
         .chain(possible.iter().copied().filter(|a| *a != action))
-        .map(|a| (a, a, a))
+        .map(|a| {
+            let (ko, en) = action_name(a);
+            (a, ko, en)
+        })
         .collect();
+    // Nothing can undo a restart. One other person approves it.
+    let forever = matches!(
+        fdai_agents::change::plan(action, &targets[0], &fdai_agents::change::dated(action, &json!({}), 1)),
+        Ok(Some(change)) if change.is_forward_only()
+    );
+    let (note_ko, note_en) = if forever {
+        ("보내면 승인 요청 목록에 올라갑니다. 되돌릴 수 없는 조치이고, 요청한 사람이 아닌 다른 한 사람이 승인해야 합니다. 승인 뒤에도 실행 조건을 통과해야 실제로 실행됩니다.",
+         "This goes to the approval queue. Nothing can undo this action, and one person other than you must approve it. It must still pass the execution checks.")
+    } else {
+        ("보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
+         "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.")
+    };
     let first = if targets.len() == 1 { targets[0].as_str() } else { "" };
     PlannedOrder {
         form: Some(json!({
@@ -121,11 +184,11 @@ fn change_order(
             "order": plan.intent,
             "title_ko": "변경 승인 요청",
             "title_en": "Request approval for a change",
-            "note_ko": "보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
-            "note_en": "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.",
+            "note_ko": note_ko,
+            "note_en": note_en,
             "submit_ko": "승인 요청 보내기",
             "submit_en": "Send for approval",
-            "endpoint": "/api/v1/operations/incidents/hil-request",
+            "endpoint": APPROVAL_REQUEST,
             "body": {
                 "correlation_id": format!("chat-{}", req.request_id),
                 "idempotency_key": format!("chat-order-{}", req.request_id),
@@ -153,19 +216,21 @@ fn change_order(
             ],
         })),
         statement_ko: format!(
-            "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치(`{action}`)를 확인하고 보내면 승인 요청으로 등록됩니다.\n\n{}",
+            "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치({})를 확인하고 보내면 승인 요청으로 등록됩니다.\n\n{}",
             if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("후보 {}개", targets.len()) },
+            action_name(action).0,
             check(false)
         ),
         statement_en: format!(
-            "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action (`{action}`) below and send it to register an approval request.\n\n{}",
+            "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action ({}) below and send it to register an approval request.\n\n{}",
             if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("{} candidates", targets.len()) },
+            action_name(action).1,
             check(true)
         ),
     }
 }
 
-const SEVERITIES: [(&str, &str, &str); 4] = [
+pub(super) const SEVERITIES: [(&str, &str, &str); 4] = [
     ("critical", "심각", "Critical"),
     ("high", "높음", "High"),
     ("medium", "보통", "Medium"),
@@ -445,11 +510,35 @@ mod tests {
     }
 
     #[test]
+    fn without_an_approval_screen_the_chat_offers_no_request() {
+        let mut change = order("change_resource", start_vm(), &[VM_A], &[]);
+        without_approvals(&mut change);
+        assert!(change.form.is_none() && change.statement_ko.contains("승인 화면이 없어서"), "{}", change.statement_ko);
+        assert!(!change.statement_ko.contains("아래에서"));
+        let mut other = order("remember", PlanOrder { title: String::from("a"), note: String::from("b"), ..PlanOrder::default() }, &[], &[]);
+        let before = other.form.clone();
+        without_approvals(&mut other);
+        assert!(before.is_some() && other.form == before);
+    }
+
+    #[test]
     fn several_targets_leave_the_choice_open_and_no_target_or_action_gives_no_form() {
         let two = order("change_resource", start_vm(), &[VM_A, VM_B], &[]).form.unwrap();
         assert_eq!(two["fields"][0]["value"], "");
         assert!(order("change_resource", start_vm(), &[], &[]).form.is_none());
         assert!(order("change_resource", PlanOrder::default(), &[VM_A], &[]).form.is_none());
+    }
+
+    #[test]
+    fn an_action_that_only_the_permission_check_names_still_gives_a_form() {
+        use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
+        let req = parse_stream_request(&json!({"message": "vm-a 켜 줘", "request_id": "req-1", "session_id": "conv-1"}));
+        let look = EvidenceLookup { source: PERMISSION.to_string(), act: String::from("ops.start-vm"), ..EvidenceLookup::default() };
+        let plan = EvidencePlan { intent: String::from("change_resource"), lookups: vec![look], ..EvidencePlan::default() };
+        let found = LookupResult { source: String::from("resource"), resource_ids: vec![VM_A.to_string()], ..LookupResult::default() };
+        let catalog = EvidencePlanCatalog { action_types: vec![String::from("ops.start-vm")], ..EvidencePlanCatalog::default() };
+        let form = planned_order(&req, &plan, &[found], &[], &[], &catalog, None).form.unwrap();
+        assert_eq!(form["fields"][1]["value"], "ops.start-vm");
     }
 
     #[test]
@@ -460,7 +549,7 @@ mod tests {
         let network = order("change_resource", start_vm(), &[VNET], &[]);
         assert!(network.form.is_none() && network.statement_ko.contains("요청할 수 있는 조치는 없습니다"), "{}", network.statement_ko);
         let restart = order("change_resource", PlanOrder::default(), &[VM_A], &[]);
-        assert!(restart.statement_ko.contains("`ops.start-vm`, `ops.deallocate-vm`"), "{}", restart.statement_ko);
+        assert!(restart.statement_ko.contains("'가상 머신 시작', '가상 머신 중지'"), "{}", restart.statement_ko);
     }
 
     #[test]

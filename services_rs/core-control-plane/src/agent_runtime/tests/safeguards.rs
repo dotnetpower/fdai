@@ -613,6 +613,25 @@ agent_tests! {
         }
     }
 
+    a_restart_from_the_chat_counts_from_the_moment_of_the_request(lab) {
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.app/containerapps/web";
+        lab.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-9",
+            "correlation_id": "ask-1", "action_type": "ops.restart-service", "severity": "medium",
+            "parked_at": "2026-12-29T05:00:00Z",
+            // A time that came with the request does not count.
+            "action": {"target_resource_ref": APP, "parameters": {"requested_at_s": 5}},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        lab.decide("ask-1", "person-9", "approve").await;
+        assert_eq!(lab.count(topic::ACTION_RUN, "true").await, 0, "nobody approves the own request");
+        lab.decide("ask-1", "person-1", "approve").await;
+        assert_eq!(lab.count(topic::APPROVAL, "payload->>'decision' = 'approved' \
+            AND payload->'parameters'->>'requested_at_s' = '1798520400'").await, 1);
+        assert_eq!(lab.run_state(APP).await, "recorded", "the action type only observes yet");
+        assert_eq!(lab.executor.called("/execute"), 0);
+    }
+
     nobody_can_start_a_change_that_the_risk_table_denies(lab) {
         let whole = json!({"computation": "static_enum", "static_bucket": "subscription"});
         lab.declare(ACTION, "blast_radius", whole).await;

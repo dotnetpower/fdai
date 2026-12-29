@@ -553,10 +553,13 @@
       "remediate.enable-tde": ["데이터베이스 암호화 켜기", "Turn on database encryption"],
       "remediate.assign-identity": ["관리 ID 부여", "Assign a managed identity"],
       "ops.start-vm": ["가상 머신 시작", "Start the virtual machine"],
+      "ops.restart-service": ["서비스 재시작", "Restart the service"],
       "ops.deallocate-vm": ["가상 머신 중지", "Deallocate the virtual machine"],
       "ops.scale-out": ["처리 용량 늘리기", "Scale out"],
       "ops.scale-in": ["처리 용량 줄이기", "Scale in"],
       "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],
+      "remediate.add-waf-rule": ["WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"],
+      "ops.deploy-waf-gateway": ["WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"],
     };
 
     /**

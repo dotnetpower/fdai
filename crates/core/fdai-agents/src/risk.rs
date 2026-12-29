@@ -15,6 +15,7 @@ pub const SOURCE: &str = include_str!("risk.rs");
 const MEASURED: &[&str] = &[
     "destructive",
     "irreversible",
+    "restart",
     "reversible",
     "blast_radius",
     "environment",
@@ -216,6 +217,7 @@ pub fn facts(entry: &Value, environment_tag: &str, monthly_usd: Option<f64>) -> 
     if let Some(operation) = entry["operation"].as_str().filter(|name| !name.is_empty()) {
         let destructive = matches!(operation, "delete" | "drop" | "purge" | "detach");
         facts.insert("destructive".into(), json!(destructive));
+        facts.insert("restart".into(), json!(operation == "restart"));
     }
     if let Some(interfaces) = entry["interfaces"].as_array() {
         facts.insert("data_plane_touched".into(), json!(interfaces.contains(&json!("DataPlaneMutating"))));

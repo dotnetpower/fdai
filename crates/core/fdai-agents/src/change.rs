@@ -3,6 +3,8 @@
 //! The isolated executor applies and undoes a [`Change`]. Heimdall looks for the same value in the
 //! inventory, which another identity reads, so the executor never confirms its own work.
 
+use crate::waf_gateway::{self, DEPLOY, NETWORK, SERVERS};
+use crate::waf_rules::{self, Effect, Mitigation, POLICY as WAF_POLICY};
 use crate::{open_port, python_task};
 use serde_json::{json, Value};
 
@@ -31,6 +33,16 @@ const REDIS: &str = "microsoft.cache/redis";
 const COSMOS: &str = "microsoft.documentdb/databaseaccounts";
 const REGISTRY: &str = "microsoft.containerregistry/registries";
 const NSG: &str = "microsoft.network/networksecuritygroups";
+const CONTAINER_APP: &str = "microsoft.app/containerapps";
+const WEB_APP: &str = "microsoft.web/sites";
+
+/// Nobody can undo a restart, but it keeps the data and the settings.
+pub const RESTART: &str = "ops.restart-service";
+/// When the person asked for the restart, in Unix seconds. Agents fill it in, never the person.
+const REQUESTED_AT: &str = "requested_at_s";
+/// What a machine or an app shows after its restart.
+pub const RESTARTED: &str = "restarted";
+const RUNNING: &str = "running";
 
 const BLOBS: &str = "/blobServices/default";
 const TLS_ONLY: &str = "/configurations/require_secure_transport";
@@ -69,8 +81,20 @@ pub enum Change {
     PublicNetwork { api: &'static str, pointer: &'static str },
     /// Closes a port that rules of a network security group open to the internet.
     OpenPort { port: u16 },
+    /// Adds published rules against named vulnerabilities to a web application firewall policy.
+    WafRules { against: Vec<&'static Mitigation>, effect: Effect },
+    /// Deploys an application gateway with these rules in front of web servers of a virtual network.
+    /// `servers` are their paths below the subscription.
+    WafGateway { against: Vec<&'static Mitigation>, effect: Effect, servers: Vec<String> },
     /// Adds or removes instances.
     Capacity { api: &'static str, step: i64, write: Write },
+    /// Raises or lowers the number of replicas that a container app always keeps.
+    Replicas { step: i64 },
+    /// Replaces every running replica of a container app that is older than the request.
+    Restart { since: i64 },
+    /// Restarts a virtual machine or a web app. The resource looks the same before and after, so only
+    /// Azure's answer to this one request tells that it happened.
+    Reboot { machine: bool },
     Power { on: bool },
     /// Moves the primary of a zone-redundant PostgreSQL server to its standby.
     Failover,
@@ -94,6 +118,9 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "ops.scale-out",
     "ops.scale-in",
     "ops.failover-primary",
+    RESTART,
+    waf_rules::ADD,
+    DEPLOY,
     "tool.run-chaos-experiment",
     python_task::ACTION,
 ];
@@ -197,8 +224,27 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             let days = days(parameters, "min_retention_days", 35)?;
             setting(server, "/properties/backup/backupRetentionDays", json!(days), json!(7))
         }
+        (waf_rules::ADD, WAF_POLICY) => {
+            let (against, effect) = waf_rules::wanted(parameters)?;
+            Change::WafRules { against, effect }
+        }
+        (DEPLOY, NETWORK) => {
+            let (against, effect) = waf_rules::wanted(parameters)?;
+            Change::WafGateway { against, effect, servers: web_servers(resource, parameters)? }
+        }
         ("ops.start-vm", VM) => Change::Power { on: true },
         ("ops.deallocate-vm", VM) => Change::Power { on: false },
+        (RESTART, CONTAINER_APP) => {
+            let since = parameters[REQUESTED_AT].as_i64().filter(|at| *at > 0);
+            Change::Restart { since: since.ok_or("requested_at_missing_or_invalid")? }
+        }
+        // Only a request of a person carries a time, so no rule restarts a machine or an app.
+        (RESTART, VM | WEB_APP) => {
+            parameters[REQUESTED_AT].as_i64().ok_or("requested_at_missing_or_invalid")?;
+            Change::Reboot { machine: kind == VM }
+        }
+        ("ops.scale-out", CONTAINER_APP) => Change::Replicas { step: 1 },
+        ("ops.scale-in", CONTAINER_APP) => Change::Replicas { step: -1 },
         ("ops.scale-out", _) => return Ok(capacity(&kind, 1)),
         // The drill takes one instance away, or fails over, and Vidar restores it afterwards.
         ("ops.scale-in", _) | ("tool.run-chaos-experiment", SCALE_SET | APP_PLAN) => {
@@ -210,6 +256,63 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
     }))
 }
 
+/// The machines behind a new gateway. They are in the subscription of the network, so one identity and
+/// one approval cover both.
+fn web_servers(network: &str, parameters: &Value) -> Result<Vec<String>, &'static str> {
+    const INVALID: &str = "servers_missing_or_invalid";
+    let named = parameters[SERVERS].as_array().ok_or(INVALID)?;
+    let scope = network.split('/').next().unwrap_or("");
+    let mut servers = Vec::new();
+    for server in named {
+        let server = server.as_str().filter(|id| id.split('/').next() == Some(scope) && azure_type(id) == VM);
+        let server = server.ok_or(INVALID)?.to_string();
+        if !servers.contains(&server) {
+            servers.push(server);
+        }
+    }
+    if servers.is_empty() || servers.len() > waf_gateway::MAX_SERVERS {
+        return Err(INVALID);
+    }
+    Ok(servers)
+}
+
+/// Values that fit this action on this resource, for a question about the right to make the change
+/// before anybody chose the real ones.
+#[must_use]
+pub fn example_parameters(action: &str, resource: &str) -> Value {
+    let cves: Vec<&str> = waf_rules::mitigations().iter().map(|known| known.cve.as_str()).collect();
+    match action {
+        waf_rules::ADD => json!({"cves": cves, "effect": "log"}),
+        DEPLOY => {
+            let scope = resource.split('/').next().unwrap_or("");
+            json!({"cves": cves, "effect": "log", "servers": [format!("{scope}{}", any_path(VM))]})
+        }
+        _ => dated(action, &json!({}), 1),
+    }
+}
+
+/// The parameters with the time of the request, for an action that needs it. A replica that started
+/// after this time counts as restarted, so the same request never restarts anything twice.
+#[must_use]
+pub fn dated(action: &str, parameters: &Value, asked_at_s: i64) -> Value {
+    let mut parameters = parameters.clone();
+    if action == RESTART {
+        if !parameters.is_object() {
+            parameters = json!({});
+        }
+        parameters[REQUESTED_AT] = json!(asked_at_s);
+    }
+    parameters
+}
+
+/// Whether the person who asks chooses the values of this action. The approver sees them, and
+/// `plan` accepts only values from the reviewed list. Every other action takes its values from the
+/// judgment of the agents.
+#[must_use]
+pub fn chosen_by_person(action: &str) -> bool {
+    matches!(action, waf_rules::ADD | DEPLOY)
+}
+
 /// The actions that a person can ask for on this resource without any further value. Experiments and
 /// tasks have their own pages.
 #[must_use]
@@ -219,7 +322,8 @@ pub fn requestable(resource: &str) -> Vec<&'static str> {
         return Vec::new();
     }
     let fits = |action: &str| {
-        !action.starts_with("tool.") && matches!(plan(action, resource, &json!({})), Ok(Some(_)))
+        !action.starts_with("tool.")
+            && matches!(plan(action, resource, &dated(action, &json!({}), 1)), Ok(Some(_)))
     };
     EXECUTABLE_ACTIONS.iter().copied().filter(|action| fits(action)).collect()
 }
@@ -238,6 +342,9 @@ const RULE_TYPES: &[(&str, &str)] = &[
     ("nosql-database", COSMOS),
     ("container-registry", REGISTRY),
     ("network.nsg", NSG),
+    ("compute.container-app", CONTAINER_APP),
+    ("compute.web-app", WEB_APP),
+    ("compute.function", WEB_APP),
 ];
 
 /// Whether the executor can carry out what a rule proposes for its resource type. When it cannot,
@@ -377,6 +484,8 @@ impl Change {
                 Some(json!({"publicNetworkAccess": "Disabled"}))
             }
             Self::OpenPort { port } => open_port::closed(current, *port)?,
+            Self::WafRules { against, effect } => waf_rules::goal(current, against, *effect)?,
+            Self::WafGateway { .. } => waf_gateway::goal(current)?,
             Self::Capacity { step, .. } => {
                 let now = current.as_i64().ok_or("the_resource_shows_no_instance_count")?;
                 let next = now + step;
@@ -385,6 +494,19 @@ impl Change {
                 }
                 Some(json!(next))
             }
+            Self::Replicas { step } => {
+                let least = current["min"].as_i64().ok_or("the_resource_shows_no_replica_count")?;
+                let most = current["max"].as_i64().unwrap_or(DEFAULT_MAX_REPLICAS);
+                let next = least + step;
+                if next < 1 {
+                    return Err("the_last_instance_must_stay");
+                }
+                Some(json!({"min": next, "max": most.max(next)}))
+            }
+            Self::Restart { .. } if current.is_null() => return Err("no_replica_is_running"),
+            Self::Restart { .. } => (current != RESTARTED).then(|| json!(RESTARTED)),
+            Self::Reboot { .. } if current != RUNNING => return Err("only_something_that_runs_can_restart"),
+            Self::Reboot { .. } => Some(json!(RESTARTED)),
             Self::Power { on: true } => (current != "running").then(|| json!("running")),
             Self::Power { on: false } => (current != "deallocated").then(|| json!("deallocated")),
             Self::Failover => {
@@ -416,20 +538,38 @@ impl Change {
                 let names = changed.as_object().into_iter().flat_map(|rules| rules.keys());
                 names.map(|name| (name.clone(), before[name].clone())).collect()
             }
+            Self::WafRules { against, .. } => {
+                let names = against.iter().map(|one| one.rule_name());
+                names.map(|name| (name.to_string(), before[name].clone())).collect()
+            }
+            // The other subnets of the network are none of our business.
+            Self::WafGateway { .. } => json!({"gateway": before["gateway"]}),
             _ => before.clone(),
         }
+    }
+
+    /// Whether a part of the change exists that only an undo removes.
+    #[must_use]
+    pub fn is_partly_done(&self, value: &Value) -> bool {
+        matches!(self, Self::WafGateway { .. }) && !value["gateway"].is_null()
     }
 
     /// Whether a second request could do harm after the first one was accepted.
     #[must_use]
     pub fn must_not_repeat(&self) -> bool {
-        matches!(self, Self::Failover | Self::Task { .. })
+        matches!(self, Self::Failover) || self.is_forward_only()
+    }
+
+    /// Whether nothing can bring the state before the change back.
+    #[must_use]
+    pub fn is_forward_only(&self) -> bool {
+        matches!(self, Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. })
     }
 
     /// Whether another identity can see the result in the inventory.
     #[must_use]
     pub fn leaves_a_trace(&self) -> bool {
-        !matches!(self, Self::Task { .. })
+        !self.is_forward_only()
     }
 
     /// Whether Azure finished the work without reaching the goal.
@@ -442,7 +582,7 @@ impl Change {
     /// Another value then comes from somebody else.
     #[must_use]
     pub fn changes_at_once(&self) -> bool {
-        !matches!(self, Self::Power { .. } | Self::Failover | Self::Task { .. })
+        !matches!(self, Self::Power { .. } | Self::Failover | Self::WafGateway { .. }) && !self.is_forward_only()
     }
 
     /// Whether the resource shows exactly this value.
@@ -466,12 +606,17 @@ impl Change {
             Self::Setting { part, pointer, .. } => format!("setting{part}{pointer}"),
             Self::PublicNetwork { .. } => String::from("public-network"),
             Self::OpenPort { .. } => String::from("open-port"),
+            Self::WafRules { .. } => String::from("waf-rules"),
+            Self::WafGateway { .. } => String::from("waf-gateway"),
             Self::Capacity { step, .. } => {
                 String::from(if *step > 0 { "capacity-up" } else { "capacity-down" })
             }
+            Self::Replicas { step } => {
+                String::from(if *step > 0 { "replicas-up" } else { "replicas-down" })
+            }
             Self::Power { on } => String::from(if *on { "power-on" } else { "power-off" }),
             Self::Failover => String::from("failover"),
-            Self::Task { .. } => return None,
+            Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } => return None,
         };
         Some(format!("{}|{what}", azure_type(resource)))
     }
@@ -494,7 +639,12 @@ impl Change {
             Self::OpenPort { port } => {
                 format!("the rules that let the internet reach port {port}")
             }
+            Self::WafRules { .. } => String::from("the firewall rules"),
+            Self::WafGateway { .. } => String::from("the application gateway in front of the web servers"),
             Self::Capacity { .. } => String::from("instance count"),
+            Self::Replicas { .. } => String::from("replica count"),
+            Self::Restart { .. } => String::from("running replicas"),
+            Self::Reboot { machine } => String::from(if *machine { "virtual machine" } else { "web app" }),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
             Self::Task { artifact, .. } => {
@@ -523,17 +673,33 @@ impl Change {
                 Some(network_access(row, pointer))
             }
             Self::OpenPort { port } => open_port::rules(&raw["securityRules"], *port),
+            Self::WafRules { against, .. } => waf_rules::state(raw, against),
+            Self::WafGateway { .. } => waf_gateway::state(raw),
             Self::Capacity { .. } => {
                 // Azure shows the new count at once, even when it could not add the instance.
                 let failed = raw["provisioningState"] == "Failed";
                 Some(if failed { Value::Null } else { row.pointer("/sku/capacity")?.clone() })
             }
+            Self::Replicas { .. } => replicas(raw),
             Self::Power { .. } => {
                 let code = raw.pointer("/extended/instanceView/powerState/code")?.as_str()?;
                 Some(json!(code.trim_start_matches("PowerState/")))
             }
             Self::Failover => zones(raw),
-            Self::Task { .. } => None,
+            Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } => None,
+        }
+    }
+
+    /// A value as a person reads it. The value of most changes is already short.
+    #[must_use]
+    pub fn in_words(&self, value: &Value) -> Value {
+        match self {
+            Self::WafRules { against, .. } => json!(waf_rules::in_words(value, against)),
+            Self::WafGateway { .. } => match value["gateway"]["subnet"].as_str() {
+                Some(subnet) => json!(format!("one in the new subnet {subnet}, closed to the internet")),
+                None => json!("none"),
+            },
+            _ => value.clone(),
         }
     }
 
@@ -553,6 +719,31 @@ impl Change {
             Self::OpenPort { .. } => row["properties"]["securityRules"].is_array(),
             _ => true,
         }
+    }
+}
+
+/// What Azure uses when a container app does not say how many replicas it may have.
+const DEFAULT_MAX_REPLICAS: i64 = 10;
+
+/// How many replicas a container app keeps at least and at most.
+#[must_use]
+pub fn replicas(properties: &Value) -> Option<Value> {
+    let template = properties.get("template").filter(|template| template.is_object())?;
+    let scale = &template["scale"];
+    Some(json!({
+        "min": scale["minReplicas"].as_i64().unwrap_or(0),
+        "max": scale["maxReplicas"].as_i64().unwrap_or(DEFAULT_MAX_REPLICAS),
+    }))
+}
+
+/// Whether every running replica started after `since`, from their start times. `Null` means that
+/// none is running.
+#[must_use]
+pub fn restarted(started_s: &[i64], since: i64) -> Value {
+    match started_s.iter().min() {
+        None => Value::Null,
+        Some(oldest) if *oldest > since => json!(RESTARTED),
+        Some(_) => json!("running_since_before_the_request"),
     }
 }
 
@@ -613,9 +804,11 @@ mod tests {
     fn a_person_can_ask_only_for_what_the_executor_can_do() {
         let at = |kind: &str| format!("scope-1/resource-group/rg/providers/{kind}/one");
         let vm = at("microsoft.compute/virtualmachines");
-        assert_eq!(requestable(&vm), ["remediate.assign-identity", "ops.start-vm", "ops.deallocate-vm"]);
+        assert_eq!(requestable(&vm), ["remediate.assign-identity", "ops.start-vm", "ops.deallocate-vm", RESTART]);
         let scale_set = at("microsoft.compute/virtualmachinescalesets");
         assert_eq!(requestable(&scale_set), ["ops.scale-out", "ops.scale-in"]);
+        let app = at(CONTAINER_APP);
+        assert_eq!(requestable(&app), ["ops.scale-out", "ops.scale-in", RESTART]);
         for unknown in ["service-health:scope-1:x", "scope-1", "", &vm.replace("scope-1", "/subscriptions/1")] {
             assert!(requestable(unknown).is_empty(), "{unknown}");
         }
@@ -676,6 +869,8 @@ mod tests {
         let parameters = json!({
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
             "retention_days": 14, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
+            "requested_at_s": 1, "cves": ["CVE-2026-142748"], "effect": "log",
+            "servers": [path(VM)],
         });
         let artifact = format!("python-task:check@1#{}", "a".repeat(64));
         let task = json!({
@@ -685,13 +880,43 @@ mod tests {
         assert!(plan(python_task::ACTION, "another", &task).is_ok_and(|change| change.is_none()));
         assert!(plan(python_task::ACTION, &path(VM), &json!({})).is_err());
         for action in EXECUTABLE_ACTIONS.iter().filter(|action| **action != python_task::ACTION) {
-            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG]
+            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP, WAF_POLICY, NETWORK]
                 .iter()
                 .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));
             assert!(known, "{action}");
         }
         assert_eq!(plan("remediate.rotate-secret", &path(VAULT), &parameters), Ok(None));
         assert_eq!(plan("ops.start-vm", &path(STORAGE), &parameters), Ok(None));
+    }
+
+    #[test]
+    fn a_gateway_stands_only_before_machines_of_the_same_subscription() {
+        let deploy = |servers: Value| {
+            plan(DEPLOY, &path(NETWORK), &json!({"cves": ["CVE-2026-105519"], "effect": "block", "servers": servers}))
+        };
+        assert!(deploy(json!([path(VM), path(VM)])).is_ok_and(|change| {
+            matches!(change, Some(Change::WafGateway { servers, .. }) if servers.len() == 1)
+        }));
+        for wrong in [json!([]), json!(["10.0.0.4"]), json!([path(STORAGE)]), json!([path(VM).replace("scope-1", "scope-2")])] {
+            assert_eq!(deploy(wrong), Err("servers_missing_or_invalid"));
+        }
+        // Neither can be asked for without the values that chat works out.
+        assert!(requestable(&path(NETWORK)).is_empty() && requestable(&path(WAF_POLICY)).is_empty());
+        for (action, kind) in [(DEPLOY, NETWORK), (waf_rules::ADD, WAF_POLICY)] {
+            let example = example_parameters(action, &path(kind));
+            assert!(matches!(plan(action, &path(kind), &example), Ok(Some(_))), "{action}");
+        }
+    }
+
+    #[test]
+    fn an_undo_takes_away_only_what_the_firewall_change_brought() {
+        let rules = planned(waf_rules::ADD, WAF_POLICY, json!({"cves": ["CVE-2026-105519"], "effect": "log"}));
+        let before = json!({"CVE2026105519": null, "_taken": [3]});
+        assert_eq!(rules.restored(&before), json!({"CVE2026105519": null}));
+        let gateway = planned(DEPLOY, NETWORK, example_parameters(DEPLOY, &path(NETWORK)));
+        assert_eq!(gateway.restored(&json!({"gateway": null, "_used": []})), json!({"gateway": null}));
+        assert!(gateway.is_partly_done(&json!({"gateway": {"subnet": null}})) && !gateway.changes_at_once());
+        assert!(!gateway.is_partly_done(&json!({"gateway": null})) && !rules.is_partly_done(&before));
     }
 
     #[test]
@@ -822,6 +1047,47 @@ mod tests {
         assert!(less.goal(&Value::Null).is_err());
         let more = planned("ops.scale-out", APP_PLAN, Value::Null);
         assert_eq!(more.goal(&json!(1)), Ok(Some(json!(2))));
+    }
+
+    #[test]
+    fn a_container_app_keeps_at_least_one_replica_and_its_limits() {
+        let row = |scale: Value| json!({"properties": {"template": {"scale": scale}}});
+        let more = planned("ops.scale-out", CONTAINER_APP, Value::Null);
+        let less = planned("ops.scale-in", CONTAINER_APP, Value::Null);
+        let known = more.observed(&row(json!({"minReplicas": 2, "maxReplicas": 2}))).expect("scale");
+        assert_eq!(more.goal(&known), Ok(Some(json!({"min": 3, "max": 3}))), "the limit grows with it");
+        assert_eq!(less.goal(&known), Ok(Some(json!({"min": 1, "max": 2}))));
+        assert_eq!(less.goal(&json!({"min": 1, "max": 2})), Err("the_last_instance_must_stay"));
+        assert_eq!(more.observed(&row(Value::Null)), Some(json!({"min": 0, "max": 10})), "Azure's own default");
+        assert_eq!(more.observed(&json!({"properties": {}})), None, "a shortened row proves nothing");
+        assert_eq!(more.restored(&known), known);
+    }
+
+    #[test]
+    fn a_restart_ends_when_every_replica_is_newer_than_the_request() {
+        let ask = dated(RESTART, &json!({"requested_at_s": 5}), 100);
+        let restart = planned(RESTART, CONTAINER_APP, ask);
+        assert_eq!(restart, Change::Restart { since: 100 }, "nobody can name an earlier time");
+        assert!(plan(RESTART, &path(CONTAINER_APP), &json!({})).is_err());
+        let goal = restart.goal(&restarted(&[90, 120], 100)).expect("goal").expect("change");
+        assert!(Change::shows(&restarted(&[101, 120], 100), &goal));
+        assert_eq!(restart.goal(&restarted(&[101], 100)), Ok(None), "somebody else restarted it since");
+        assert_eq!(restart.goal(&restarted(&[], 100)), Err("no_replica_is_running"));
+        assert!(restart.must_not_repeat() && restart.undo_kind("x").is_none() && !restart.leaves_a_trace());
+        assert_eq!(dated("ops.scale-out", &Value::Null, 100), Value::Null);
+    }
+
+    #[test]
+    fn a_machine_and_a_web_app_restart_only_while_they_run_and_only_for_a_person() {
+        for kind in [VM, WEB_APP] {
+            assert!(plan(RESTART, &path(kind), &json!({})).is_err(), "a rule gives no time");
+            let restart = planned(RESTART, kind, dated(RESTART, &Value::Null, 100));
+            assert_eq!(restart.goal(&json!("running")), Ok(Some(json!(RESTARTED))));
+            for off in [json!("deallocated"), json!("Stopped"), Value::Null] {
+                assert!(restart.goal(&off).is_err(), "{off}");
+            }
+            assert!(restart.must_not_repeat() && restart.undo_kind("x").is_none() && !restart.leaves_a_trace());
+        }
     }
 
     #[test]

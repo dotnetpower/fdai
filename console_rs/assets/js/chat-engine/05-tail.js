@@ -500,7 +500,8 @@
       timedOutReason = "stream_hard_timeout";
       turnCtrl.abort();
     }, 180000);
-    resetIdleWatchdog(25000);
+    // Reading an image takes the model up to a minute, and the page hears nothing until then.
+    resetIdleWatchdog(p.attachmentFile ? 85000 : 25000);
 
     let attachedXlsxExport = null;
     try {
@@ -508,7 +509,7 @@
         const up = await uploadAttachmentForAnalysis(p.attachmentFile, turnCtrl.signal);
         if (up && up.analysis_token) {
           reqBody.attachment_analysis_token = String(up.analysis_token);
-          if (up.detected_kind === "document") keptFiles.set(reqBody.session_id, { token: reqBody.attachment_analysis_token, name: String(up.filename || "") });
+          if (up.more_questions) keptFiles.set(reqBody.session_id, { token: reqBody.attachment_analysis_token, name: String(up.filename || "") });
           else keptFiles.delete(reqBody.session_id);
         }
         if (up && up.xlsx_export_supported && up.xlsx_export_url) {
@@ -938,6 +939,16 @@
   // Only in this page and never stored: the token opens the text of the file for 30 minutes.
   const keptFiles = new Map();
 
+  function imageRefusal(message) {
+    const known = {
+      "Images are switched off.": "이미지 첨부가 꺼져 있습니다. 관리자가 설정의 '실행 환경 · 수집기' 화면에서 \"첨부한 이미지를 AI 모델에 보내기\"를 켜면 쓸 수 있습니다.",
+      "An image can have up to 8 MB.": "이미지는 8 MB까지 첨부할 수 있습니다.",
+      "The image could not be read.": "이미지를 읽지 못했습니다. 잠시 후 다시 첨부해 주세요.",
+    };
+    const found = Object.keys(known).find((start) => String(message || "").startsWith(start));
+    return found ? tUi(known[found], message) : "";
+  }
+
   async function uploadAttachmentForAnalysis(file, signal) {
     if (!file || typeof file.size !== "number" || file.size <= 0) {
       const e = new Error("empty_attachment");
@@ -962,6 +973,7 @@
     if (!resp.ok || !data || !data.ok || !data.analysis_token) {
       const e = new Error(`attachment_http_${resp.status}`);
       e.publicMessage =
+        imageRefusal(data && data.error && data.error.message) ||
         (data && data.error && data.error.message) ||
         tUi("첨부 파일을 읽지 못했습니다 (문서 .pdf .docx .pptx .txt .md, 표 .csv .xlsx .json .jsonl, 로그 .log, 설정 파일과 코드 지원).", "The attached file could not be read (documents .pdf .docx .pptx .txt .md, tables .csv .xlsx .json .jsonl, logs .log, settings and code are supported).");
       throw e;

@@ -5,11 +5,13 @@
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fdai_agents::change::{
-    find_tag, network_access, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
+    find_tag, network_access, replicas, restarted, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
     TASK_SUCCEEDED,
 };
-use fdai_agents::open_port;
+use fdai_agents::{open_port, waf_gateway, waf_rules};
+use fdai_contracts::arm_scope::arm_scope;
 use fdai_agents::python_task::machine_is_ready;
+use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
 use fdai_http_runtime::{model_provisioning::AzureAuthMode, KeylessAzureAdapter};
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
@@ -22,10 +24,14 @@ const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021
 const VM_API: &str = "2024-07-01";
 const POSTGRES_API: &str = "2024-08-01";
 const NETWORK_API: &str = "2024-05-01";
+const APP_API: &str = "2024-03-01";
+const STACK_API: &str = "2024-03-01";
+const WEB_API: &str = "2023-12-01";
 const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_REPORT_CHARS: usize = 2000;
 const MAX_REASON_CHARS: usize = 300;
 const MAX_OPERATION_CHARS: usize = 4096;
+const MAX_LIST_PAGES: usize = 5;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Without a managed identity, wait before asking for a token again.
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
@@ -70,6 +76,12 @@ fn tail(text: &str) -> String {
 
 fn task_path(scope: &str, run: &str) -> String {
     format!("{scope}/runCommands/fdai-{run}?api-version={VM_API}")
+}
+
+/// The deployment stack that holds a gateway, in the resource group of its virtual network.
+fn stack_path(network: &str) -> String {
+    let group = network.split("/providers/").next().unwrap_or("");
+    format!("{group}/providers/Microsoft.Resources/deploymentStacks/{}", waf_gateway::stack_name(network))
 }
 
 /// Sets one value inside a document and creates the objects on the way to it.
@@ -287,11 +299,42 @@ impl Azure {
                 let missing = || ProviderError::Unknown(String::from("azure_rules_missing_in_answer"));
                 Seen::new(rules.ok_or_else(missing)?, settled(&answer))
             }
+            Change::WafRules { against, .. } => {
+                let answer = self.get(&format!("{scope}?api-version={NETWORK_API}")).await?;
+                let missing = || ProviderError::Unknown(String::from("azure_policy_missing_in_answer"));
+                Seen::new(waf_rules::state(&answer["properties"], against).ok_or_else(missing)?, settled(&answer))
+            }
+            Change::WafGateway { servers, .. } => self.read_gateway(scope, servers).await?,
             Change::Capacity { api, .. } => {
                 let answer = self.get(&format!("{scope}?api-version={api}")).await?;
                 Seen::new(answer["sku"]["capacity"].clone(), settled(&answer))
             }
-            Change::Power { .. } => {
+            Change::Replicas { .. } => {
+                let answer = self.get(&format!("{scope}?api-version={APP_API}")).await?;
+                let missing = || ProviderError::Unknown(String::from("azure_scale_missing_in_answer"));
+                Seen::new(replicas(&answer["properties"]).ok_or_else(missing)?, settled(&answer))
+            }
+            Change::Restart { since } => {
+                let (mut started, mut all_run) = (Vec::new(), true);
+                for revision in self.active_revisions(scope).await? {
+                    let path = format!("{scope}/revisions/{revision}/replicas?api-version={APP_API}");
+                    for replica in self.list(&path).await? {
+                        let state = &replica["properties"];
+                        let at = state["createdTime"].as_str().and_then(parse_rfc3339_epoch_secs);
+                        started.push(at.ok_or_else(|| {
+                            ProviderError::Unknown(String::from("azure_replica_without_a_start_time"))
+                        })?);
+                        all_run &= state["runningState"] == "Running";
+                    }
+                }
+                Seen::new(restarted(&started, *since), all_run)
+            }
+            Change::Reboot { machine: false } => {
+                let answer = self.get(&format!("{scope}?api-version={WEB_API}")).await?;
+                let state = answer.pointer("/properties/state").and_then(Value::as_str);
+                Seen::new(json!(state.map(str::to_ascii_lowercase)), true)
+            }
+            Change::Power { .. } | Change::Reboot { machine: true } => {
                 let path = format!("{scope}/instanceView?api-version={VM_API}");
                 let answer = self.get(&path).await?;
                 let state = answer["statuses"].as_array().into_iter().flatten().find_map(|status| {
@@ -333,6 +376,57 @@ impl Azure {
         })
     }
 
+    /// The virtual network, the servers behind the gateway, and how far Azure is with the deployment.
+    async fn read_gateway(&self, scope: &str, servers: &[String]) -> Result<Seen, ProviderError> {
+        let network = self.get(&format!("{scope}?api-version={NETWORK_API}")).await?;
+        let missing = || ProviderError::Unknown(String::from("azure_subnets_missing_in_answer"));
+        let mut value = waf_gateway::state(&network["properties"]).ok_or_else(missing)?;
+        value["_backends"] = json!(self.addresses_in(scope, servers).await?);
+        let stack = match self.get(&format!("{}?api-version={STACK_API}", stack_path(scope))).await {
+            Err(ProviderError::Refused(reason)) if reason.starts_with("azure_404") => return Ok(Seen::new(value, true)),
+            answer => answer?,
+        };
+        let state = stack["properties"]["provisioningState"].as_str().unwrap_or("").to_ascii_lowercase();
+        let done = state == "succeeded";
+        // A deployment that broke off can leave parts behind before the subnet exists.
+        let attached = done && value["gateway"]["attached"] == true;
+        value["gateway"] = json!({"subnet": value["gateway"]["subnet"], "attached": attached});
+        let error = &stack["properties"]["error"];
+        let text = |name: &str| error[name].as_str().unwrap_or("");
+        // The first cause is deeper than the general sentence.
+        let cause = error["details"][0]["message"].as_str().unwrap_or(text("message"));
+        let reason: String = format!("azure_deployment_failed:{}: {cause}", text("code")).chars().take(MAX_REASON_CHARS).collect();
+        let settled = done || matches!(state.as_str(), "failed" | "canceled");
+        Ok(Seen { value, settled, report: if settled && !done { json!(reason) } else { Value::Null } })
+    }
+
+    /// The private address of each server inside this virtual network.
+    async fn addresses_in(&self, network: &str, servers: &[String]) -> Result<Vec<String>, ProviderError> {
+        let refused = |code: &str| ProviderError::Refused(String::from(code));
+        let subscription = network.split('/').nth(2).unwrap_or("");
+        let inside = format!("{}/subnets/", network.to_ascii_lowercase());
+        let own = format!("/subscriptions/{subscription}/").to_ascii_lowercase();
+        let mut addresses = Vec::new();
+        for server in servers {
+            let path = arm_scope(server, subscription).ok_or_else(|| refused("a_server_is_in_another_subscription"))?;
+            let machine = self.get(&format!("{path}?api-version={VM_API}")).await?;
+            let mut address = None;
+            for card in machine["properties"]["networkProfile"]["networkInterfaces"].as_array().into_iter().flatten() {
+                let card = card["id"].as_str().filter(|id| id.to_ascii_lowercase().starts_with(&own));
+                let card = card.ok_or_else(|| refused("a_server_has_an_unknown_network_card"))?;
+                let answer = self.get(&format!("{card}?api-version={NETWORK_API}")).await?;
+                let configurations = answer["properties"]["ipConfigurations"].as_array().cloned().unwrap_or_default();
+                let found = configurations.iter().map(|one| &one["properties"]).find(|fields| {
+                    let subnet = fields["subnet"]["id"].as_str().unwrap_or("").to_ascii_lowercase();
+                    subnet.starts_with(&inside) && fields["privateIPAddress"].is_string()
+                });
+                address = address.or_else(|| found.and_then(|fields| fields["privateIPAddress"].as_str().map(String::from)));
+            }
+            addresses.push(address.ok_or_else(|| refused("a_server_is_not_in_this_virtual_network"))?);
+        }
+        Ok(addresses)
+    }
+
     /// Asks Azure for `value`. Azure may still work on it when this returns.
     pub(crate) async fn write(
         &self,
@@ -371,6 +465,30 @@ impl Azure {
                 let sent = self.call_when(Method::PUT, &path, &group, tag.as_deref()).await;
                 return sent.map(|(_, work)| work);
             }
+            // The same for the rules of a firewall policy.
+            Change::WafRules { against, .. } => {
+                let path = format!("{scope}?api-version={NETWORK_API}");
+                let mut policy = self.get(&path).await?;
+                waf_rules::put(&mut policy, against, value, now)
+                    .map_err(|code| ProviderError::Unknown(String::from(code)))?;
+                let tag = policy["etag"].as_str().map(String::from);
+                let sent = self.call_when(Method::PUT, &path, &policy, tag.as_deref()).await;
+                return sent.map(|(_, work)| work);
+            }
+            Change::WafGateway { .. } if value["gateway"].is_null() => {
+                let path = format!(
+                    "{}?api-version={STACK_API}&unmanageAction.Resources=delete\
+                     &unmanageAction.ResourceGroups=detach&unmanageAction.ManagementGroups=detach",
+                    stack_path(scope)
+                );
+                (Method::DELETE, path, Value::Null)
+            }
+            Change::WafGateway { against, effect, .. } => {
+                let network = self.get(&format!("{scope}?api-version={NETWORK_API}")).await?;
+                let subnet = &value["gateway"]["subnet"];
+                let body = waf_gateway::stack(scope, &network["location"], subnet, &now["_backends"], against, *effect);
+                (Method::PUT, format!("{}?api-version={STACK_API}", stack_path(scope)), body)
+            }
             Change::Capacity { api, write, .. } => {
                 let path = format!("{scope}?api-version={api}");
                 let (method, whole) = self.document(&path, Write::Replace).await?;
@@ -380,6 +498,23 @@ impl Azure {
                     Write::Patch => (Method::PATCH, path, json!({"sku": body["sku"]})),
                     _ => (method, path, body),
                 }
+            }
+            Change::Replicas { .. } => {
+                let scale = json!({"minReplicas": value["min"], "maxReplicas": value["max"]});
+                let body = json!({"properties": {"template": {"scale": scale}}});
+                (Method::PATCH, format!("{scope}?api-version={APP_API}"), body)
+            }
+            // With several active revisions, each serves a part of the requests.
+            Change::Restart { .. } => {
+                for revision in self.active_revisions(scope).await? {
+                    let path = format!("{scope}/revisions/{revision}/restart?api-version={APP_API}");
+                    self.call(Method::POST, &path, &Value::Null).await?;
+                }
+                return Ok(None);
+            }
+            Change::Reboot { machine } => {
+                let api = if *machine { VM_API } else { WEB_API };
+                (Method::POST, format!("{scope}/restart?api-version={api}"), Value::Null)
             }
             Change::Power { .. } => {
                 let verb = if value == "running" { "start" } else { "deallocate" };
@@ -395,6 +530,33 @@ impl Azure {
             }
         };
         self.call_when(method, &path, &body, None).await.map(|(_, work)| work)
+    }
+
+    /// Every entry of a list. A list with too many pages is never taken for the whole.
+    async fn list(&self, path: &str) -> Result<Vec<Value>, ProviderError> {
+        let incomplete = || ProviderError::Unknown(String::from("azure_list_incomplete"));
+        let (mut all, mut path) = (Vec::new(), path.to_string());
+        for _ in 0..MAX_LIST_PAGES {
+            let mut answer = self.get(&path).await?;
+            match answer["value"].take() {
+                Value::Array(page) => all.extend(page),
+                _ => return Err(incomplete()),
+            }
+            let Some(next) = answer["nextLink"].as_str().filter(|next| !next.is_empty()) else {
+                return Ok(all);
+            };
+            // The token goes to this address, so it must be the same service.
+            let next = next.strip_prefix(self.base.as_str()).filter(|next| next.starts_with('/'));
+            path = next.ok_or_else(incomplete)?.to_string();
+        }
+        Err(incomplete())
+    }
+
+    /// The names of the revisions of a container app that can serve requests.
+    async fn active_revisions(&self, scope: &str) -> Result<Vec<String>, ProviderError> {
+        let all = self.list(&format!("{scope}/revisions?api-version={APP_API}")).await?;
+        let active = all.iter().filter(|revision| revision["properties"]["active"] == true);
+        Ok(active.filter_map(|revision| revision["name"].as_str().map(String::from)).collect())
     }
 
     /// Whether the machine can run a task now. Returns its location.

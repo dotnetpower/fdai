@@ -477,7 +477,8 @@ impl Reader<'_> {
         static TOKEN: OnceLock<RwLock<Option<crate::azure_log_observer::CachedToken>>> = OnceLock::new();
         let url = format!("{}{id}/listClusterUserCredential?api-version=2024-05-01", self.base);
         let (file, token) = tokio::join!(
-            send_arm_json(Method::POST, &url, self.token, None),
+            // Azure refuses a POST without a length, and an empty body has none here.
+            send_arm_json(Method::POST, &url, self.token, Some(json!({}))),
             AzureLogObserverState::acquire_cached_token(TOKEN.get_or_init(|| RwLock::new(None)), AUDIENCE, false),
         );
         let file = file.map_err(|why| {

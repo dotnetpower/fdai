@@ -38,6 +38,15 @@ struct FakeAzure {
     work: Mutex<Option<Value>>,
     /// Roles and deny assignments by list name. A list that is not here is refused.
     access: Mutex<Value>,
+    /// The deployment stack beside a virtual network.
+    stack: Mutex<Option<Value>>,
+}
+
+impl FakeAzure {
+    /// Whether the resource of this test is a virtual network with a web server.
+    fn stack_lab(&self) -> bool {
+        self.resource.lock().expect("resource")["web_subnet"].is_string()
+    }
 }
 
 async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
@@ -128,7 +137,51 @@ async fn azure_answer(
             },
         };
     }
+    if uri.path().contains("/deploymentStacks/") {
+        let mut stack = azure.stack.lock().expect("stack");
+        if method == "GET" {
+            return match &*stack {
+                Some(known) => (StatusCode::OK, Json(known.clone())),
+                None => (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "DeploymentStackNotFound"}}))),
+            };
+        }
+        azure.changes.fetch_add(1, Ordering::SeqCst);
+        if method == "DELETE" {
+            assert!(uri.query().is_some_and(|query| query.contains("unmanageAction.Resources=delete")));
+            stack.as_mut().expect("stack")["properties"]["provisioningState"] = json!("deletingResources");
+        } else {
+            let mut sent: Value = fdai_http_runtime::serde_json::from_str(&body).expect("body");
+            sent["properties"]["provisioningState"] = json!("deploying");
+            *stack = Some(sent);
+        }
+        return (StatusCode::ACCEPTED, Json(Value::Null));
+    }
+    if uri.path().ends_with("/virtualmachines/vm-1") && method == "GET" && azure.stack_lab() {
+        let card = format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-app/providers/Microsoft.Network/networkInterfaces/nic-1");
+        return (StatusCode::OK, Json(json!({"properties": {"networkProfile": {"networkInterfaces": [{"id": card}]}}})));
+    }
+    if uri.path().ends_with("/networkInterfaces/nic-1") {
+        let stored = azure.resource.lock().expect("resource");
+        return (StatusCode::OK, Json(json!({"properties": {"ipConfigurations": [
+            {"properties": {"privateIPAddress": "10.0.0.4", "subnet": {"id": stored["web_subnet"]}}},
+        ]}})));
+    }
     let mut stored = azure.resource.lock().expect("resource");
+    // The replicas of a container app are below its revisions.
+    if let Some((_, below)) = uri.path().split_once("/revisions") {
+        let stopped = || json!({"name": "app--1", "properties": {"active": false}});
+        return match below {
+            "" => (StatusCode::OK, Json(json!({"value": [stopped(), {"name": "app--2", "properties": {"active": true}}]}))),
+            "/app--2/replicas" => (StatusCode::OK, Json(stored["replicas"].clone())),
+            "/app--2/restart" => {
+                assert_eq!(method, "POST");
+                azure.changes.fetch_add(1, Ordering::SeqCst);
+                *stored = replica("2999-01-01T00:00:00Z");
+                (StatusCode::OK, Json(json!("restarted")))
+            }
+            other => panic!("unexpected path {other}"),
+        };
+    }
     if method == "GET" {
         return (StatusCode::OK, Json(stored.clone()));
     }
@@ -147,6 +200,10 @@ async fn azure_answer(
     let (now, later) = match uri.path().rsplit('/').next() {
         Some("start") => (power("starting"), power("running")),
         Some("deallocate") => (power("deallocating"), power("deallocated")),
+        // A machine or an app looks the same after its restart.
+        Some("restart") if !uri.path().contains("flexibleservers") => {
+            return (StatusCode::ACCEPTED, Json(Value::Null));
+        }
         Some("restart") => {
             assert_eq!(body, json!({"restartWithFailover": true, "failoverMode": "PlannedFailover"}));
             let old = &zones["highAvailability"]["standbyAvailabilityZone"];
@@ -192,6 +249,10 @@ async fn azure_with_work(
     answer
 }
 
+fn replica(started: &str) -> Value {
+    json!({"replicas": {"value": [{"properties": {"createdTime": started, "runningState": "Running"}}]}})
+}
+
 fn server(state: &str, primary: &Value, standby: &Value) -> Value {
     json!({"properties": {"availabilityZone": primary, "highAvailability": {
         "mode": "ZoneRedundant", "state": state, "standbyAvailabilityZone": standby,
@@ -210,11 +271,15 @@ const APP_PLAN: &str = "microsoft.web/serverfarms";
 const POSTGRES: &str = "microsoft.dbforpostgresql/flexibleservers";
 const SQL_DATABASE: &str = "microsoft.sql/servers/sql-1/databases";
 const NSG: &str = "microsoft.network/networksecuritygroups";
+const APP: &str = "microsoft.app/containerapps";
+const WEB_APP: &str = "microsoft.web/sites";
 const PUBLIC: &[&str] = &[
     "microsoft.sql/servers", "microsoft.cache/redis", "microsoft.documentdb/databaseaccounts",
     "microsoft.containerregistry/registries",
 ];
-const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG];
+const WAF_POLICY: &str = "microsoft.network/applicationgatewaywebapplicationfirewallpolicies";
+const NETWORK: &str = "microsoft.network/virtualnetworks";
+const KINDS: &[&str] = &[WAF_POLICY, NETWORK, STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG, APP, WEB_APP];
 
 fn resource(kind: &str) -> String {
     let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
@@ -574,6 +639,108 @@ async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
     lab.azure.resource.lock().expect("resource")["properties"]["storageProfile"] = Value::Null;
     let (status, answer) = lab.call("dry-run", request).await;
     assert_eq!((status, &answer["message"]), (403, &json!("the_machine_is_not_linux")));
+}
+
+fn restart_of(kind: &str, parameters: &Value) -> Value {
+    let action = "ops.restart-service";
+    json!({
+        "logical_target": resource(kind), "action_type": action, "stop_condition": stop_condition(action),
+        "rollback_plan": "state_forward_only", "affected_resources": 1, "blast_radius_limit": 1,
+        "parameters": parameters,
+    })
+}
+
+/// Adds what a person approved after the dry run.
+fn order(plan: &mut Value, dry_run: &Value) {
+    for (field, value) in [
+        ("approval_id", json!("approval-1")), ("approver_id", json!(APPROVER)),
+        ("executor_id", json!("thor-example")), ("rollback_tested", json!(false)),
+        ("dry_run_id", dry_run["dry_run_id"].clone()), ("dry_run_digest", dry_run["dry_run_digest"].clone()),
+        ("idempotency_key", json!("run-1")),
+    ] {
+        plan[field] = value;
+    }
+}
+
+/// A restart needs no tested undo, because nothing can undo it. It runs once, also when the caller asks
+/// again, and it is over when every replica is newer than the request.
+#[tokio::test]
+async fn a_restart_replaces_the_old_replicas_once() {
+    let lab = Lab::new().await;
+    *lab.azure.resource.lock().expect("resource") = replica("2026-12-28T00:00:00Z");
+    let asked = json!({"requested_at_s": 1_798_500_000});
+    let mut plan = restart_of(APP, &asked);
+    let (status, dry_run) = lab.call("dry-run", plan.clone()).await;
+    assert_eq!((status, &dry_run["passed"]), (200, &json!(true)), "{dry_run}");
+    assert_eq!(dry_run["expected_change"]["value_after"], "restarted");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0, "a dry run changes nothing");
+    order(&mut plan, &dry_run);
+    let (status, denied) = lab.call("execute", plan.clone()).await;
+    assert_eq!((status, &denied["error"]), (403, &json!("approval_not_recorded")));
+    lab.approve_as(&plan, json!({})).await;
+    for _ in 0..2 {
+        let (status, done) = lab.call("execute", plan.clone()).await;
+        assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    }
+    // Whoever restarts it first, a second request has nothing left to do.
+    let (_, again) = lab.call("dry-run", plan).await;
+    assert_eq!(again["expected_change"]["would_change"], false);
+}
+
+/// A machine looks the same before and after its restart, so the end comes from Azure's own result.
+#[tokio::test]
+async fn a_machine_is_restarted_once_and_done_when_azure_says_so() {
+    for (result, wanted) in [("Succeeded", 200), ("Failed", 202)] {
+        let lab = Lab::new().await;
+        let running = json!({"statuses": [{"code": "PowerState/running"}]});
+        *lab.azure.resource.lock().expect("resource") = running;
+        let mut plan = restart_of(VM, &json!({"requested_at_s": 1_798_500_000}));
+        let (status, dry_run) = lab.call("dry-run", plan.clone()).await;
+        assert_eq!((status, &dry_run["expected_change"]["value_after"]), (200, &json!("restarted")), "{dry_run}");
+        order(&mut plan, &dry_run);
+        lab.approve_as(&plan, json!({})).await;
+        *lab.azure.work.lock().expect("work") = Some(json!({"status": "InProgress"}));
+        for _ in 0..2 {
+            assert_eq!(lab.call("execute", plan.clone()).await.0, 202, "Azure still works on it");
+        }
+        *lab.azure.work.lock().expect("work") = Some(json!({"status": result}));
+        let (status, done) = lab.call("execute", plan.clone()).await;
+        assert_eq!((status, done["provider_effect_applied"] == true), (wanted, wanted == 200), "{done}");
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1, "{result}: never sent twice");
+    }
+}
+
+#[tokio::test]
+async fn a_web_app_restarts_at_once_and_only_while_it_runs() {
+    let lab = Lab::new().await;
+    let mut plan = restart_of(WEB_APP, &json!({"requested_at_s": 1_798_500_000}));
+    *lab.azure.resource.lock().expect("resource") = json!({"properties": {"state": "Stopped"}});
+    let (_, refused) = lab.call("dry-run", plan.clone()).await;
+    assert!(refused.to_string().contains("only_something_that_runs_can_restart"), "{refused}");
+    *lab.azure.resource.lock().expect("resource") = json!({"properties": {"state": "Running"}});
+    let (_, dry_run) = lab.call("dry-run", plan.clone()).await;
+    order(&mut plan, &dry_run);
+    lab.approve_as(&plan, json!({})).await;
+    for _ in 0..2 {
+        let (status, done) = lab.call("execute", plan.clone()).await;
+        assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_container_app_gets_one_more_replica_and_back() {
+    let lab = Lab::new().await;
+    let now = json!({"properties": {"provisioningState": "Succeeded", "template": {"scale": {"minReplicas": 1, "maxReplicas": 1}}}});
+    let request = lab.approved("ops.scale-out", APP, json!({}), now.clone()).await;
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
+    assert_eq!(lab.shown()["properties"]["template"]["scale"], json!({"minReplicas": 2, "maxReplicas": 2}));
+    let order = lab.order_rollback(&done).await;
+    let (_, undone) = lab.call("rollback", order).await;
+    assert_eq!(undone["status"], "rolled_back", "{undone}");
+    assert_eq!(lab.shown(), now);
 }
 
 /// The seal token belongs to the whole process, and one of these tests changes it at its end. Only
@@ -1408,4 +1575,111 @@ fn the_operator_may_make_the_changes_of_the_curated_rules_and_nothing_wider() {
     for action in ["Microsoft.KeyVault/vaults/write", "Microsoft.Sql/servers/write"] {
         assert!(!allows(action), "{action}");
     }
+}
+
+#[tokio::test]
+async fn a_published_firewall_rule_is_added_and_taken_away_again() {
+    let mine = json!({"name": "mine", "priority": 9, "action": "Block", "ruleType": "MatchRule", "matchConditions": []});
+    let policy = json!({"etag": "one", "location": "koreacentral", "properties": {
+        "provisioningState": "Succeeded", "customRules": [mine],
+        "policySettings": {"state": "Enabled", "mode": "Prevention"},
+        "managedRules": {"managedRuleSets": [{"ruleSetType": "OWASP", "ruleSetVersion": "3.2"}]},
+    }});
+    let parameters = json!({"cves": ["CVE-2026-142748", "CVE-2026-105519"], "effect": "block"});
+    let (changed, restored) =
+        there_and_back("remediate.add-waf-rule", WAF_POLICY, parameters, policy.clone()).await;
+    let rules = changed["properties"]["customRules"].as_array().expect("rules");
+    let known: Vec<_> = rules.iter().map(|rule| (rule["name"].as_str(), rule["priority"].as_u64(), rule["action"].as_str())).collect();
+    assert_eq!(known, [
+        (Some("mine"), Some(9), Some("Block")),
+        (Some("CVE2026105519"), Some(10), Some("Block")),
+        // The published priority 9 is taken.
+        (Some("CVE2026142748"), Some(100), Some("Block")),
+    ]);
+    assert_eq!(rules[2]["matchConditions"].as_array().map(Vec::len), Some(5));
+    assert_eq!(restored, policy);
+}
+
+fn web_network() -> Value {
+    let path = arm_scope(&resource(NETWORK), SUBSCRIPTION).expect("scope");
+    json!({"location": "koreacentral", "web_subnet": format!("{path}/subnets/web"), "properties": {
+        "provisioningState": "Succeeded", "addressSpace": {"addressPrefixes": ["10.0.0.0/16"]},
+        "subnets": [{"name": "web", "properties": {"addressPrefix": "10.0.0.0/24"}}],
+    }})
+}
+
+fn gateway_parameters() -> Value {
+    json!({"cves": ["CVE-2026-105519"], "effect": "log", "servers": [resource(VM)]})
+}
+
+impl Lab {
+    /// Azure ends the deployment in this state, with or without the gateway in its subnet.
+    fn end_deployment(&self, state: &str, attached: bool) {
+        let mut stack = self.azure.stack.lock().expect("stack");
+        let fields = &mut stack.as_mut().expect("stack")["properties"];
+        fields["provisioningState"] = json!(state);
+        if state == "failed" {
+            fields["error"] = json!({"code": "DeploymentStackDeploymentFailed", "details": [{"message": "A policy forbids public addresses."}]});
+        }
+        let mut network = self.azure.resource.lock().expect("resource");
+        network["properties"]["subnets"].as_array_mut().expect("subnets").push(json!({"name": "snet-fdai-waf", "properties": {
+            "addressPrefix": "10.0.1.0/24", "applicationGatewayIPConfigurations": if attached { json!([{"id": "x"}]) } else { json!([]) },
+        }}));
+    }
+
+    async fn takes_the_gateway_away(&self, done: &Value) {
+        let order = self.order_rollback(done).await;
+        let (status, undone) = self.call("rollback", order.clone()).await;
+        assert_eq!((status, &undone["status"]), (202, &json!(RESTORING)), "{undone}");
+        *self.azure.stack.lock().expect("stack") = None;
+        *self.azure.resource.lock().expect("resource") = web_network();
+        let (status, undone) = self.call("rollback", order).await;
+        assert_eq!((status, &undone["status"]), (200, &json!("rolled_back")), "{undone}");
+        assert_eq!(self.azure.changes.load(Ordering::SeqCst), 2, "one deployment and one removal");
+    }
+}
+
+#[tokio::test]
+async fn a_gateway_is_deployed_in_one_piece_and_removed_in_one_piece() {
+    let lab = Lab::new().await;
+    let request = lab.approved("ops.deploy-waf-gateway", NETWORK, gateway_parameters(), web_network()).await;
+    let (status, answer) = lab.call("execute", request.clone()).await;
+    assert_eq!((status, &answer["status"]), (202, &json!(DISPATCHING)), "{answer}");
+    let sent = lab.azure.stack.lock().expect("stack").clone().expect("stack");
+    let text = sent["properties"]["template"]["resources"].to_string();
+    assert!(text.contains("\"10.0.1.0/24\"") && text.contains("\"ipAddress\":\"10.0.0.4\""), "{text}");
+    // Azure still works, so nothing is sent a second time.
+    assert_eq!(lab.call("execute", request.clone()).await.0, 202);
+    lab.end_deployment("succeeded", true);
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["status"]), (200, &json!(AWAITING_VERIFICATION)), "{done}");
+    assert!(done["stopped_by"].is_null());
+    lab.takes_the_gateway_away(&done).await;
+}
+
+#[tokio::test]
+async fn a_deployment_that_breaks_off_names_the_reason_and_leaves_nothing_behind() {
+    let lab = Lab::new().await;
+    let request = lab.approved("ops.deploy-waf-gateway", NETWORK, gateway_parameters(), web_network()).await;
+    lab.call("execute", request.clone()).await;
+    lab.end_deployment("failed", false);
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["status"]), (200, &json!(AWAITING_VERIFICATION)), "{done}");
+    assert_eq!(done["stopped_by"], "azure_deployment_failed:DeploymentStackDeploymentFailed: A policy forbids public addresses.");
+    lab.takes_the_gateway_away(&done).await;
+}
+
+#[tokio::test]
+async fn a_gateway_needs_servers_of_its_own_network() {
+    let lab = Lab::new().await;
+    let mut network = web_network();
+    network["web_subnet"] = json!("/subscriptions/x/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/other/subnets/web");
+    *lab.azure.resource.lock().expect("resource") = network;
+    let action = "ops.deploy-waf-gateway";
+    let (status, answer) = lab.call("dry-run", json!({
+        "logical_target": resource(NETWORK), "action_type": action, "stop_condition": stop_condition(action),
+        "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
+        "parameters": gateway_parameters(),
+    })).await;
+    assert!(status >= 400 && answer.to_string().contains("a_server_is_not_in_this_virtual_network"), "{status} {answer}");
 }

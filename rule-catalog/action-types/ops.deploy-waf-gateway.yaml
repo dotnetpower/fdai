@@ -1,0 +1,82 @@
+schema_version: 1.0.0
+name: ops.deploy-waf-gateway
+version: 1.0.0
+operation: create
+interfaces:
+- ControlPlane
+rollback_contract: snapshot_restore
+irreversible: false
+default_mode: shadow
+promotion_gate:
+  min_shadow_days: 14
+  min_samples: 5
+  min_accuracy: 0.98
+  max_policy_escapes: 0
+preconditions:
+- kind: graph_fresh_within_seconds
+  value: 300
+- kind: no_conflicting_open_action_on_resource
+stop_conditions:
+- kind: provider_api_error_streak
+  count: 3
+- kind: time_box_exceeded_seconds
+  seconds: 1800
+blast_radius:
+  computation: static_enum
+  static_bucket: resource_group
+description: Deploy an application gateway with a web application firewall and the published rules in
+  front of web servers that have none. It gets its own subnet and starts closed to the internet, so
+  the servers and their DNS names keep working as before. Opening it and moving the traffic is a
+  later step of a person. Cost-increasing. A rollback removes everything that was deployed.
+category: ops
+trigger_kind:
+  kind: operator_request
+execution_path: direct_api
+ceiling_by_tier:
+  t0:
+    max_autonomy: enforce_hil
+    min_role: approver
+  t1:
+    max_autonomy: shadow_only
+    min_role: approver
+  t2:
+    max_autonomy: shadow_only
+    min_role: owner
+argument_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - cves
+  - effect
+  - servers
+  properties:
+    cves:
+      type: array
+      minItems: 1
+      maxItems: 8
+      items:
+        type: string
+        pattern: "^CVE-[0-9]{4}-[0-9]{4,}$"
+      x-fdai-audit-safe: true
+    effect:
+      type: string
+      enum: [log, block]
+      x-fdai-audit-safe: true
+    servers:
+      type: array
+      minItems: 1
+      maxItems: 10
+      items:
+        type: string
+        minLength: 1
+        maxLength: 1024
+      x-fdai-audit-safe: true
+prod_downgrade:
+  mode: enforce_hil
+  detection_ref: risk-classification/env-detector
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: action-type:ops.deploy-waf-gateway@1.0.0
+  content_hash: sha256:3e6e794da84c0673a2ba6e27f2c0c97505715f957370d716a0dae3a5612bdfc8
+  license: MIT
+  retrieved_at: "2026-12-29T00:00:00Z"

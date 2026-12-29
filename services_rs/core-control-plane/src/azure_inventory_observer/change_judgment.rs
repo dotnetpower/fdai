@@ -7,6 +7,7 @@
 use super::*;
 use fdai_agents::change::{self, requestable};
 use fdai_agents::permission::{self, Check};
+use fdai_agents::waf_gateway::DEPLOY;
 use fdai_agents::promotion::{stopped, KILL_SWITCH_KEY, MODE_KEY_PREFIX, RUNTIME_POLICY_KEY};
 use fdai_contracts::arm_scope::arm_scope;
 use fdai_http_runtime::axum::{extract::State, http::HeaderMap, http::StatusCode, response::Response, Json};
@@ -75,7 +76,7 @@ impl Asked {
                 (vec![String::from("Microsoft.Resources/subscriptions/resourceGroups/write")], false)
             }
             "change" => (vec![format!("{kind}/write")], !requestable(&target.id).is_empty()),
-            action => match change::plan(action, &target.id, &json!({})) {
+            action => match change::plan(action, &target.id, &change::example_parameters(action, &target.id)) {
                 Ok(Some(change)) => (permission::operations(&change, &target.id), true),
                 // The change fits the resource but needs a value that nobody named yet.
                 Err(_) => (vec![format!("{kind}/write")], true),
@@ -299,7 +300,9 @@ async fn judge_place(reader: Result<&Reader<'_>, ()>, asked: &Asked, place: &Pla
     let policy_matters = needs.iter().any(|op| op.ends_with("/write") || op.ends_with("/delete"));
     let location = if asked.location.is_empty() { &place.location } else { &asked.location };
     let wants_policy = asked.creates() && !asked.kind.is_empty();
-    let body = json!({"logical_target": place.id});
+    // A gateway needs rights in the whole resource group of the network, not only on the network.
+    let group = || place.id.split('/').take(3).collect::<Vec<_>>().join("/");
+    let body = json!({"logical_target": if asked.act == DEPLOY { group() } else { place.id.clone() }});
     let executor = async {
         if !executor_is_connected() {
             return (Check::Stops, json!({"connected": false}));
@@ -463,7 +466,9 @@ mod tests {
             (vec![String::from("Microsoft.Network/applicationGateways/write")], false));
         assert_eq!(asked("delete", "").needs(&vm), (vec![String::from("microsoft.compute/virtualmachines/delete")], false));
         assert!(asked("ops.start-vm", "").needs(&vm).1);
-        assert_eq!(asked("ops.restart-service", "").needs(&vm), (Vec::new(), false));
+        assert_eq!(asked("ops.restart-service", "").needs(&vm),
+            (["read", "restart/action"].map(|right| format!("microsoft.compute/virtualmachines/{right}")).to_vec(), true));
+        assert_eq!(asked("remediate.enable-rbac", "").needs(&vm), (Vec::new(), false));
         let row = [Some(String::from(VM)), None, None];
         assert!(place_of(&row, true).is_none(), "a place without its subscription is no place");
     }

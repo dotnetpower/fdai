@@ -1,0 +1,211 @@
+{
+  "_note": "Custom rules for Azure Application Gateway WAF, copied without a change of their conditions from the Microsoft pages that `source` names. A person reviews every entry before it is added. The executor sends only rules of this file to Azure.",
+  "mitigations": [
+    {
+      "cve": "CVE-2026-142748",
+      "title": "Remote code execution in ASP.NET on .NET Framework",
+      "title_ko": ".NET Framework에서 실행되는 ASP.NET의 원격 코드 실행 취약점",
+      "affects": "IIS servers that run ASP.NET applications on .NET Framework",
+      "affects_ko": ".NET Framework 기반 ASP.NET 앱을 실행하는 IIS 서버",
+      "fix": "Install the .NET Framework security update of 2026-12-08.",
+      "fix_ko": "2026-12-08 .NET Framework 보안 업데이트를 설치합니다.",
+      "source": "https://techcommunity.microsoft.com/blog/azurenetworksecurityblog/addressing-cve-2026-142748-upgrade-guidance-and-azure-waf-mitigations/4580359",
+      "source_updated": "2026-12-17",
+      "source_version": "6.0",
+      "copied": "2026-12-29",
+      "managed_rules": [],
+      "rules": [
+        {
+          "rule_sets": [
+            "OWASP 3.2",
+            "Microsoft_DefaultRuleSet 2.1",
+            "Microsoft_DefaultRuleSet 2.2"
+          ],
+          "rule": {
+            "name": "CVE2026142748",
+            "priority": 9,
+            "ruleType": "MatchRule",
+            "action": "Block",
+            "matchConditions": [
+              {
+                "matchVariables": [
+                  {
+                    "variableName": "RequestUri"
+                  }
+                ],
+                "operator": "Regex",
+                "negationConditon": false,
+                "transforms": [
+                  "UrlDecode"
+                ],
+                "matchValues": [
+                  "([\"\\x{201c}\\x{201d}\\x{ff02}]|\\x{e2}\\x{80}\\x{9c}|(?i:%u(0022|201[cd]|ff02)))",
+                  "(^|[\\x00-\\x7f]|[\\xc2-\\xdf][\\x80-\\xbf]|[\\xe0-\\xef][\\x80-\\xbf]{2}|[\\xf0-\\xf4][\\x80-\\xbf]{3})([\\x93\\x94\\xd3]|\\x81h|\\xa1[\\xa8\\xb1])($|[^\\x80-\\xbf])"
+                ]
+              },
+              {
+                "matchVariables": [
+                  {
+                    "variableName": "RequestUri"
+                  }
+                ],
+                "operator": "Regex",
+                "negationConditon": false,
+                "transforms": [
+                  "UrlDecode"
+                ],
+                "matchValues": [
+                  "(?i)([\"\\x{201c}\\x{201d}\\x{ff02}]|(?-i:\\342\\200\\234)|%u(0022|201[cd]|ff02))(([\\s\\v\\pZ\\205\\x{200b}]|%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000))((_|%u005f)([\\n\\r\\p{Zl}\\p{Zp}]|(?-i:\\342\\200\\250)|%u(000[ad]|202[89])))?)*([,\\x{ff0c}]|%u(002|ff0)c)",
+                  "([\\x93\\x94\\xd3]|\\x81h|\\xa1[\\xa8\\xb1])(([\\s\\v]|\\xc2[\\x85\\xa0]|\\xe1\\x9a\\x80|\\xe2(\\x80[\\x80-\\x8b\\xa8\\xa9\\xaf]|\\x81\\x9f)|\\xe3\\x80\\x80)|(?i:%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*((,|\\xef\\xbc\\x8c)|(?i:%u(002c|ff0c)))"
+                ]
+              },
+              {
+                "matchVariables": [
+                  {
+                    "variableName": "RequestUri"
+                  }
+                ],
+                "operator": "Regex",
+                "negationConditon": false,
+                "transforms": [
+                  "UrlDecode"
+                ],
+                "matchValues": [
+                  "(?i)([,\\x{ff0c}]|(%u(002c|ff0c)))([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([\\d\\x{ff10}-\\x{ff19}]|(%u(003|ff1)\\d))+",
+                  "(?i)([,\\x{ff0c}]|(%u(002c|ff0c)))([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([&\\x{ff06}]|(%u(0026|ff06)))([h\\x{ff28}])([\\da-f\\x{ff10}-\\x{ff19}\\x{ff21}-\\x{ff26}]|%u(003\\d|00[46][1-6]|ff(1\\d|[24][1-6])))+",
+                  "(?i)([,\\x{ff0c}]|(%u(002c|ff0c)))([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([&\\x{ff06}]|(%u(0026|ff06)))(%u(00[46]8|ff[24]8))([\\da-f\\x{ff10}-\\x{ff19}\\x{ff21}-\\x{ff26}]|%u(003\\d|00[46][1-6]|ff(1\\d|[24][1-6])))+"
+                ]
+              },
+              {
+                "matchVariables": [
+                  {
+                    "variableName": "RequestUri"
+                  }
+                ],
+                "operator": "Regex",
+                "negationConditon": false,
+                "transforms": [
+                  "UrlDecode"
+                ],
+                "matchValues": [
+                  "(?i)([,\\x{ff0c}]|(%u(002c|ff0c))|[\\s\\v\\pZ\\x{85}\\x{200b}])([\\d\\x{ff10}-\\x{ff19}]|(%u(003|ff1)\\d))+([Uu]?([ILil]|(?-i:[Ss]))|[%&])?([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([)\\x{ff09}]|(%u(0029|ff09)))",
+                  "(?i)(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000))([\\d\\x{ff10}-\\x{ff19}]|(%u(003|ff1)\\d))+([Uu]?([ILil]|(?-i:[Ss]))|[%&])?([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([)\\x{ff09}]|(%u(0029|ff09)))",
+                  "(?i)([h\\x{ff28}])([\\da-f\\x{ff10}-\\x{ff19}\\x{ff21}-\\x{ff26}]|%u(003\\d|00[46][1-6]|ff(1\\d|[24][1-6])))+([Uu]?([ILil]|(?-i:[Ss]))|[%&])?([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([)\\x{ff09}]|(%u(0029|ff09)))",
+                  "(?i)(%u(00[46]8|ff[24]8))([\\da-f\\x{ff10}-\\x{ff19}\\x{ff21}-\\x{ff26}]|%u(003\\d|00[46][1-6]|ff(1\\d|[24][1-6])))+([Uu]?([ILil]|(?-i:[Ss]))|[%&])?([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([)\\x{ff09}]|(%u(0029|ff09)))"
+                ]
+              },
+              {
+                "matchVariables": [
+                  {
+                    "variableName": "RequestUri"
+                  }
+                ],
+                "operator": "Regex",
+                "negationConditon": false,
+                "transforms": [
+                  "UrlDecode"
+                ],
+                "matchValues": [
+                  "(?i)([)\\x{ff09}]|%u(0029|ff09))([\\s\\v\\pZ\\205\\x{200b}]|%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000))*([\\000\\n\\r\\205\\p{Zl}\\p{Zp}]|(?-i:\\342\\200\\250)|%u(00(0[0ad]|85)|202[89]))",
+                  "(?i)([)\\x{ff09}]|%u(0029|ff09))([\\s\\v\\pZ\\205\\x{200b}]|%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000))*([:\\x{ff1a}]|%u(003a|ff1a))?(['\\x{2018}\\x{2019}\\x{ff07}]|%u(0027|201[89]|ff07)).*([\\000\\n\\r\\205\\p{Zl}\\p{Zp}]|(?-i:\\342\\200\\250))",
+                  "(?i)([)\\x{ff09}]|%u(0029|ff09))([\\s\\v\\pZ\\205\\x{200b}]|%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000))*([:\\x{ff1a}]|%u(003a|ff1a))?rem[\\s\\v\\pZ\\205\\x{200b}].*([\\000\\n\\r\\205\\p{Zl}\\p{Zp}]|(?-i:\\342\\200\\250)|%u(00(0[0ad]|85)|202[89]))",
+                  "(?i)([)\\x{ff09}]|%u(0029|ff09))([\\s\\v\\pZ\\205\\x{200b}]|%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000))*([:\\x{ff1a}]|%u(003a|ff1a))?rem%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000).*([\\000\\n\\r\\205\\p{Zl}\\p{Zp}]|(?-i:\\342\\200\\250))",
+                  "(?i)([)\\x{ff09}]|(%u(0029|ff09)))([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([:\\x{ff1a}]|(%u(003a|ff1a)))?(['\\x{2018}\\x{2019}\\x{ff07}]|(%u(0027|201[89]|ff07))).*(%u(00(0[0ad]|85)|202[89]))",
+                  "(?i)([)\\x{ff09}]|(%u(0029|ff09)))([\\s\\v\\pZ\\x{85}\\x{200b}]|(%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*([:\\x{ff1a}]|(%u(003a|ff1a)))?[rR][eE][mM](%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)).*(%u(00(0[0ad]|85)|202[89]))",
+                  "((\\)|\\xef\\xbc\\x89)|(?i:%u(0029|ff09)))(([\\s\\v]|\\xc2[\\x85\\xa0]|\\xe1\\x9a\\x80|\\xe2(\\x80[\\x80-\\x8b\\xa8\\xa9\\xaf]|\\x81\\x9f)|\\xe3\\x80\\x80)|(?i:%u(00(0[9a-d]|20|85|a0)|1680|20(0[\\dab]|2[89f]|5f)|3000)))*\\x85"
+                ]
+              }
+            ],
+            "state": "Enabled"
+          }
+        },
+        {
+          "rule_sets": [
+            "OWASP 3.1",
+            "OWASP 3.0"
+          ],
+          "rule": {
+            "name": "CVE2026142748",
+            "priority": 6,
+            "ruleType": "MatchRule",
+            "action": "Block",
+            "matchConditions": [
+              {
+                "matchVariables": [
+                  {
+                    "variableName": "RequestUri"
+                  }
+                ],
+                "operator": "Regex",
+                "negationConditon": false,
+                "transforms": [
+                  "UrlDecode"
+                ],
+                "matchValues": [
+                  "(?i:([\\x22\\x93]|%u(0022|ff02|201[cd]))[\\s\\x0b]*(,|(?-i:\\xef)\\xbc\\x8c|%u(002|ff0)c)[\\s\\x0b]*(\\d|(?-i:\\xef)\\xbc[\\x90-\\x99]|%u(003|ff1)\\d)+(u|%u00[57]5)?%u00([46][9c]|[57]3)[\\s\\x0b]*(\\)|(?-i:\\xef)\\xbc\\x89|%u(002|ff0)9)[\\s\\x0b]*%u(000[0ad]|0085|202[89]))",
+                  "(\\x94|\\xef\\xbc\\x82|\\xe2\\x80[\\x9c\\x9d])[\\s\\x0b]*(,|\\xef\\xbc\\x8c|%(?i:u(002|ff0)c))[\\s\\x0b]*(\\d|\\xef\\xbc[\\x90-\\x99]|%(?i:u(003|ff1))\\d)+(?i:(u|%u00[57]5)?%u00([46][9c]|[57]3)[\\s\\x0b]*(\\)|(?-i:\\xef)\\xbc\\x89|%u(002|ff0)9)[\\s\\x0b]*%u(000[0ad]|0085|202[89]))",
+                  "%(?i:u(0022|201[cd]|ff02)[\\s\\x0b]*(,|(?-i:\\xef)\\xbc\\x8c|%u(002|ff0)c)[\\s\\x0b]*(\\d|(?-i:\\xef)\\xbc[\\x90-\\x99]|%u(003|ff1)\\d)+(u|%u00[57]5)?%u00([46][9c]|[57]3))[\\s\\x0b]*(\\)|\\xef\\xbc\\x89|%(?i:u(002|ff0))9)[\\s\\x0b]*([\\0\\n\\r]|\\xc2?\\x85|\\xe2\\x80[\\xa8\\xa9])",
+                  "(\\x93|\\xe2\\x80[\\x9c\\x9d])[\\s\\x0b]*(,|\\xef\\xbc\\x8c|%(?i:u(002|ff0)c))[\\s\\x0b]*(\\d|\\xef\\xbc[\\x90-\\x99]|%(?i:u(003|ff1))\\d)+(?i:(u|%u00[57]5)?%u00([46][9c]|[57]3))[\\s\\x0b]*(\\)|\\xef\\xbc\\x89|%(?i:u(002|ff0))9)[\\s\\x0b]*([\\0\\n\\r]|\\xc2?\\x85|\\xe2\\x80[\\xa8\\xa9])",
+                  "([\\x22\\x94]|\\xef\\xbc\\x82)[\\s\\x0b]*(,|\\xef\\xbc\\x8c|%(?i:u(002|ff0)c))[\\s\\x0b]*(\\d|\\xef\\xbc[\\x90-\\x99]|%(?i:u(003|ff1))\\d)+(?i:(u|%u00[57]5)?%u00([46][9c]|[57]3))[\\s\\x0b]*(\\)|\\xef\\xbc\\x89|%(?i:u(002|ff0))9)[\\s\\x0b]*([\\0\\n\\r]|\\xc2?\\x85|\\xe2\\x80[\\xa8\\xa9])",
+                  "(?i:([\\x22\\x93]|%u(0022|ff02|201[cd]))[\\s\\x0b]*(,|(?-i:\\xef)\\xbc\\x8c|%u(002|ff0)c)[\\s\\x0b]*(\\d|(?-i:\\xef)\\xbc[\\x90-\\x99]|%u(003|ff1)\\d)+([%&]|%u002[56]|(u|%u00[57]5)?[ils])?[\\s\\x0b]*(\\)|(?-i:\\xef)\\xbc\\x89|%u(002|ff0)9)[\\s\\x0b]*%u(000[0ad]|0085|202[89]))",
+                  "(\\x94|\\xef\\xbc\\x82|\\xe2\\x80[\\x9c\\x9d])[\\s\\x0b]*(,|\\xef\\xbc\\x8c|%(?i:u(002|ff0)c))[\\s\\x0b]*(\\d|\\xef\\xbc[\\x90-\\x99]|%(?i:u(003|ff1))\\d)+(?i:([%&]|%u002[56]|(u|%u00[57]5)?[ils])?[\\s\\x0b]*(\\)|(?-i:\\xef)\\xbc\\x89|%u(002|ff0)9)[\\s\\x0b]*%u(000[0ad]|0085|202[89]))",
+                  "%(?i:u(0022|201[cd]|ff02)[\\s\\x0b]*(,|(?-i:\\xef)\\xbc\\x8c|%u(002|ff0)c)[\\s\\x0b]*(\\d|(?-i:\\xef)\\xbc[\\x90-\\x99]|%u(003|ff1)\\d)+([%&]|%u002[56]|(u|%u00[57]5)?[ils])?)[\\s\\x0b]*(\\)|\\xef\\xbc\\x89|%(?i:u(002|ff0))9)[\\s\\x0b]*([\\0\\n\\r]|\\xc2?\\x85|\\xe2\\x80[\\xa8\\xa9])",
+                  "(\\x93|\\xe2\\x80[\\x9c\\x9d])[\\s\\x0b]*(,|\\xef\\xbc\\x8c|%(?i:u(002|ff0)c))[\\s\\x0b]*(\\d|\\xef\\xbc[\\x90-\\x99]|%(?i:u(003|ff1))\\d)+(?i:([%&]|%u002[56]|(u|%u00[57]5)?[ils]))?[\\s\\x0b]*(\\)|\\xef\\xbc\\x89|%(?i:u(002|ff0))9)[\\s\\x0b]*([\\0\\n\\r]|\\xc2?\\x85|\\xe2\\x80[\\xa8\\xa9])",
+                  "([\\x22\\x94]|\\xef\\xbc\\x82)[\\s\\x0b]*(,|\\xef\\xbc\\x8c|%(?i:u(002|ff0)c))[\\s\\x0b]*(\\d|\\xef\\xbc[\\x90-\\x99]|%(?i:u(003|ff1))\\d)+(?i:([%&]|%u002[56]|(u|%u00[57]5)?[ils]))?[\\s\\x0b]*(\\)|\\xef\\xbc\\x89|%(?i:u(002|ff0))9)[\\s\\x0b]*([\\0\\n\\r]|\\xc2?\\x85|\\xe2\\x80[\\xa8\\xa9])"
+                ]
+              }
+            ],
+            "state": "Enabled"
+          }
+        }
+      ]
+    },
+    {
+      "cve": "CVE-2026-105519",
+      "title": "Bypass of access restrictions in IIS, already used in attacks",
+      "title_ko": "IIS 접근 제한 우회 취약점(이미 공격에 쓰이고 있음)",
+      "affects": "IIS on all supported versions of Windows and Windows Server",
+      "affects_ko": "지원되는 모든 Windows와 Windows Server의 IIS",
+      "fix": "Install the out-of-band Windows update of 2026-12-10 and restart: KB5143580 (Server 2025, hotpatch KB5143588), KB5143584 (Server 2022), KB5143582 (Server 2019), KB5143581 (Server 2016).",
+      "fix_ko": "2026-12-10 긴급 Windows 업데이트를 설치하고 다시 시작합니다. KB5143580(Server 2025, 핫패치 KB5143588), KB5143584(Server 2022), KB5143582(Server 2019), KB5143581(Server 2016)입니다.",
+      "source": "https://techcommunity.microsoft.com/blog/azurenetworksecurityblog/addressing-cve-2026-105519-upgrade-guidance-and-azure-waf-mitigations/4581166",
+      "source_updated": "2026-12-22",
+      "source_version": "4.0",
+      "copied": "2026-12-29",
+      "managed_rules": [
+        "930100",
+        "930110"
+      ],
+      "rules": [
+        {
+          "rule_sets": [],
+          "rule": {
+            "name": "CVE2026105519",
+            "priority": 10,
+            "state": "Enabled",
+            "ruleType": "MatchRule",
+            "action": "Block",
+            "matchConditions": [
+              {
+                "matchVariables": [
+                  {
+                    "variableName": "RequestUri"
+                  }
+                ],
+                "operator": "Regex",
+                "negationConditon": false,
+                "matchValues": [
+                  "^[^?]*[/\\\\][(][a-z][(][^?]*[/\\\\][.][.][?]"
+                ],
+                "transforms": [
+                  "UrlDecode",
+                  "Lowercase"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

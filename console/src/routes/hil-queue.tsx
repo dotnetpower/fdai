@@ -977,6 +977,8 @@ export function actionKindTitle(actionKind: string): string {
     "ops.scale-in",
     "ops.rollback-kubernetes-rollout",
     "ops.failover-primary",
+    "ops.deploy-waf-gateway",
+    "remediate.add-waf-rule",
     "ops.rotate-cert",
     "ops.flush-cache",
     "ops.drain-connection",

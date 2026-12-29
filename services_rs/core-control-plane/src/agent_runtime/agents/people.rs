@@ -502,13 +502,18 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
         let target = text(&park["action"], "target_resource_ref");
         let risk = super::forseti::assess(tx, text(&park, "action_type"), target, None).await?;
         let quorum = policy.as_ref().map_or(2, |known| known.quorum());
+        let asked_at = fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(text(&park, "parked_at"));
+        let parameters = &park["action"]["parameters"];
+        // Without a known time of the request, the plan of a restart refuses it.
+        let parameters =
+            fdai_agents::change::dated(text(&park, "action_type"), parameters, asked_at.unwrap_or(0));
         let request = json!({
             "subject": "operator_request",
             "requested_by": park["submitter_oid"],
             "correlation_id": park["correlation_id"],
             "resource_ref": park["action"]["target_resource_ref"],
             "action_type": park["action_type"],
-            "parameters": park["action"]["parameters"],
+            "parameters": parameters,
             "drill": text(&park, "action_type") == super::heimdall::DRILL_ACTION,
             "rule_id": park["rule_id"],
             "severity": park["severity"],

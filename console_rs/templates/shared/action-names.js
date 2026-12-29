@@ -20,6 +20,8 @@
       "ops.delete-network-rule": ["네트워크 규칙 삭제", "Delete a network rule"],
       "ops.drain-connection": ["부하 분산 대상에서 연결 빼기", "Drain connections from a backend"],
       "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],
+      "remediate.add-waf-rule": ["WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"],
+      "ops.deploy-waf-gateway": ["WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"],
       "ops.flush-cache": ["캐시 비우기", "Flush the cache"],
       "ops.publish-change-summary": ["변경 요약 게시", "Publish a change summary"],
       "ops.restart-service": ["서비스 재시작", "Restart a service"],

@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use fdai_agents::change::{self, Change, APPROVAL_LASTS_S, EXECUTABLE_ACTIONS};
+use fdai_agents::change::{self, Change, APPROVAL_LASTS_S, EXECUTABLE_ACTIONS, RESTARTED};
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::python_task::{self, PythonTask};
 use fdai_agents::safeguard::{
@@ -540,8 +540,11 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
             "nothing verifies a standing authorization, so a person must approve this change",
         ));
     }
-    // Nobody can undo a program that ran. Its catalog entry says so, and a person approves each run.
-    let forward_only = plan.action == python_task::ACTION && body["rollback_plan"] == "state_forward_only";
+    // Nobody can undo a program that ran, or a restart. The catalog entry says so, and a person
+    // approves each of them.
+    let planned = change::plan(plan.action, plan.target, &body["parameters"]);
+    let forward_only = matches!(planned, Ok(Some(change)) if change.is_forward_only())
+        && body["rollback_plan"] == "state_forward_only";
     // A rehearsal is how an undo gets its first test. The owner released the resource for it, and
     // the approver confirmed that nobody has seen this undo work.
     let rehearsal = body["rehearsal"] == true && has_adapter(plan.action);
@@ -779,6 +782,34 @@ async fn last_request(state: &IsolatedExecutorState, record: &mut Value) -> Last
     }
 }
 
+/// What a machine or an app shows after the restart that was asked for. It looks the same as before, so
+/// the answer comes from what Azure says about this one request. Without such an answer, the restart
+/// is never taken for done, and the time box ends it.
+async fn restart_seen(state: &IsolatedExecutorState, record: &mut Value, mut seen: Seen) -> Seen {
+    let runs = seen.value == record["value_before"];
+    let ended = record["accepted"] == true
+        && match record["work"].as_str() {
+            None => true,
+            Some(path) => match state.azure.work(path).await {
+                Ok(Work::Ended) => true,
+                Ok(Work::Failed(reason)) => {
+                    record["provider_error"] = json!(reason);
+                    false
+                }
+                Err(ProviderError::Refused(code)) => {
+                    record["provider_error"] = json!(format!("result_not_readable:{code}"));
+                    false
+                }
+                Ok(Work::Running) | Err(ProviderError::Unknown(_)) => false,
+            },
+        };
+    seen.settled = runs && ended;
+    if seen.settled {
+        seen.value = json!(RESTARTED);
+    }
+    seen
+}
+
 /// Calls the provider and records what happened. Safe to repeat until it returns an answer.
 async fn dispatch(
     state: &IsolatedExecutorState,
@@ -818,7 +849,13 @@ async fn dispatch(
         match write(state, &scope, &change, &record["value_after"], &seen.value).await {
             Err(error) => return provider_error(state, record, error).await,
             Ok(Err(reason)) => return refuse(state, record, &reason).await,
-            Ok(Ok(work)) => sent(state, &mut record, work).await?,
+            Ok(Ok(work)) => {
+                if let Change::Reboot { machine } = &change {
+                    // Azure restarts a web app at once, and names the work for a machine.
+                    record["accepted"] = json!(!machine || work.is_some());
+                }
+                sent(state, &mut record, work).await?;
+            }
         }
         seen = match state.azure.read(&scope, &change).await {
             Ok(seen) => seen,
@@ -852,6 +889,9 @@ async fn dispatch(
             return keep(state, record).await;
         }
     }
+    if matches!(change, Change::Reboot { .. }) && !record["dispatched_at_s"].is_null() {
+        seen = restart_seen(state, &mut record, seen).await;
+    }
     let had_errors = record["provider_errors"].as_u64().unwrap_or(0) > 0;
     record["provider_errors"] = json!(0);
     if let Change::Task { run, .. } = &change {
@@ -866,6 +906,8 @@ async fn dispatch(
         }
     }
     let done = seen.settled && Change::shows(&seen.value, &record["value_after"]);
+    // Nobody waits for a deployment that Azure already gave up on. What it left behind is undone.
+    let broke_off = !done && seen.settled && change.is_partly_done(&seen.value);
     if done {
         record["provider_error"] = Value::Null;
     }
@@ -873,6 +915,11 @@ async fn dispatch(
     let time_box = StopCondition::parse(&record["stop_condition"]).ok().and_then(|it| it.time_box_s());
     let outcome = if done {
         "provider_accepted_the_change"
+    } else if broke_off {
+        let reason = seen.report.as_str().unwrap_or("azure_ended_the_work_without_the_result");
+        record["provider_error"] = json!(reason);
+        record["stopped_by"] = json!(reason);
+        "stopped_by_the_provider"
     } else if let Some(limit) = time_box.filter(|limit| worked > *limit) {
         // Thor hands the reason to Heimdall and Vidar, and they undo the change.
         record["stopped_by"] = json!(time_box_met(limit));
@@ -1043,6 +1090,7 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
             step(&mut record, RESTORING, "Vidar", "restoring_the_previous_state");
             state.store.save(&mut record, false).await.map_err(store_failed)?;
         }
+        let ours = ours || change.is_partly_done(&seen.value);
         let again = ours && (first || !change.must_not_repeat());
         if again && last_request(state, &mut record).await == LastRequest::Ended {
             match state.azure.write(&scope, &change, &goal, &seen.value).await {

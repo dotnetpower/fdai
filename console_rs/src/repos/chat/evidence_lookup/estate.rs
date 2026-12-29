@@ -9,8 +9,8 @@ const DETAILED: usize = 3;
 const STATE_SQL: &str = "COALESCE(NULLIF(r.properties->'properties'->>'state', ''), \
      NULLIF(r.properties->'properties'->>'status', ''), \
      r.properties->'properties'->'properties'->>'provisioningState', '')";
-const NAME_SQL: &str = "COALESCE(NULLIF(r.properties->>'name', ''), r.id)";
-const OBSERVED_SQL: &str = "to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
+pub(super) const NAME_SQL: &str = "COALESCE(NULLIF(r.properties->>'name', ''), r.id)";
+pub(super) const OBSERVED_SQL: &str = "to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
 
 const RUNNING: &str = "running|ready|started|online";
 const STOPPED: &str = "stopped|deallocated|paused|offline";

@@ -308,6 +308,7 @@ Remediation and configuration-drift actions. Most are rule-fired; reviewed pilot
 - `remediate.apply-preflight-toggle`
 - `remediate.azure-policy-managed`
 - `remediate.right-size-role`
+- `remediate.add-waf-rule` - see [Firewall rules against a known vulnerability](#321-firewall-rules-against-a-known-vulnerability)
 
 Default `execution_path: pr_native` (GitOps). A fork MAY override to `direct_api` per action
 where the API mutation is a single idempotent call.
@@ -340,6 +341,7 @@ Operator-requested runtime actions. Shipped Day 1:
 - `ops.upsert-network-rule` / `ops.delete-network-rule` - create, replace, or delete one bounded
   NSG rule through the development operations gateway. Deletion requires Owner-tier approval;
   recovery is a separately governed state-forward action.
+- `ops.deploy-waf-gateway` - put a closed application gateway with a web application firewall in front of web servers that have none. See [Firewall rules against a known vulnerability](#321-firewall-rules-against-a-known-vulnerability).
 - `ops.update-alert-routing` - replace one existing alert destination through an exact provider-neutral plan.
 - `ops.set-alert-notification-window` - schedule finite suppression on one existing inert rule.
 - `ops.tune-alert-evaluation` - propose one supported threshold, window, or frequency change.
@@ -348,7 +350,7 @@ Operator-requested runtime actions. Shipped Day 1:
 The four [alert-noise actions](../operations/alert-noise-governance.md) use provider-neutral `direct_api` with shadow defaults, Owner-level human approval, state-forward recovery, and independent effect/recovery evidence; with no alert provider mutation adapter registered, an alert-specific route holds them before any generic direct-API fallback.
 [Historical R7](../fork-and-sequencing/implementation-plan.md#26-r7---manual-merge-as-a-flag) was not adopted; there is no ActionType `require_manual_merge` field or implicit PR-native substitution.
 
-Resource provisioning is not an operator-request ActionType. FDAI targets environments where infrastructure as code owns resource creation, so a conversation asking to deploy a model or create a cloud resource is unsupported and submits nothing. The same conversation surface can query authorized inventory for resources that already exist.
+Resource provisioning is not an operator-request ActionType, with one exception: `ops.deploy-waf-gateway`. FDAI targets environments where infrastructure as code owns resource creation, so any other conversation asking to deploy a model or create a cloud resource is unsupported and submits nothing. The same conversation surface can query authorized inventory for resources that already exist.
 
 **Vertical mapping:** [Verticals](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals) claim tagged actions and reference them through `remediates:`.
 `ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout` belong to Resilience; `ops.scale-in` / `ops.scale-out` to Cost Governance; `ops.drain-connection` / `ops.rotate-cert` to Change Safety.
@@ -356,6 +358,22 @@ Resource provisioning is not an operator-request ActionType. FDAI targets enviro
 
 Ops normally use `execution_path: direct_api` for latency-sensitive work. A fork MAY force `pr_manual`
 where compliance requires every runtime change to land as a reviewed diff.
+
+#### 3.2.1 Firewall rules against a known vulnerability
+
+A web application firewall can hold off an attack until the update is installed. Two actions cover this, and the inventory decides which one fits:
+
+| Action | When | What it changes | Undo |
+|--------|------|-----------------|------|
+| `remediate.add-waf-rule` | An application gateway with a firewall policy stands in front of the servers | Adds the rule to the policy | Removes only the added rule |
+| `ops.deploy-waf-gateway` | Nothing stands in front of the servers | One deployment stack with a subnet, a network security group, a public address, a firewall policy with the rule, and a gateway | Deletes the stack, which deletes only its own parts |
+
+- **Rules:** Only rules of the reviewed list `crates/core/fdai-agents/src/waf_rules.json` are used. It is a copy of the pages that Microsoft published, with the address, the version and the day of the copy. No model writes a rule, and a vulnerability outside the list gets a refusal. A new vulnerability needs a reviewed change of this list.
+- **Effect:** The person chooses `log` or `block`. A rule that already blocks never becomes weaker. A policy in detection mode blocks nothing, and the chat says so.
+- **Closed start:** A new gateway lets in nobody from the internet, and no server and no DNS name changes. The certificate, the opening, the change of the DNS name and the closing of the direct way are later steps of a person. One approval never covers them.
+- **Safeguards:** Both actions start in shadow mode, need an approver other than the requester, and take the same dry run, lock, stop, verification and rollback path as every other change. The preview shows the list price of a new gateway.
+- **Unknown facts:** The inventory does not show whether IIS runs on a server or which updates it has. The chat says that and gives the command to check it.
+- **No approval screen:** The Lite edition shows the rule, its source and the manual steps, and offers no request.
 
 ### 3.3 `governance.*`
 
