@@ -190,7 +190,7 @@ async fn main() {
         match fdai_hub::customer_installation_release::verified_install_release(origin, channel, version).await {
             Ok(release) => println!("{}", serde_json::json!(release)),
             Err(error) => {
-                eprintln!("{error}");
+                eprintln!("ERROR: {error}");
                 std::process::exit(1);
             }
         }

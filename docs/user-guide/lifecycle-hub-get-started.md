@@ -827,7 +827,7 @@ An update needs no serial key and no Release Hub key. It needs these outbound ad
 | Network of FDAI (firewall) | `mcr.microsoft.com`, `*.data.mcr.microsoft.com` | Microsoft base images of the Container Apps platform |
 | Computer that runs the Hub | `hub.msfdai.com` | Release list and signatures |
 | Computer that runs the Hub | `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com` | Azure CLI |
-| Computer that runs the Hub | The registry that the plan names as the source, such as `<name>.azurecr.io` | Image signatures. The update goes on with a warning when it is blocked |
+| Computer that runs the Hub | The registry that the log names as the source (`<name>.azurecr.io`) and its data address (`<name>.<region>.data.azurecr.io`) | Image signatures. The update goes on with a warning when it is blocked |
 
 Azure copies the images from registry to registry, so the network of FDAI does not need the address of
 the Release Hub or of its registry. Features of the Console can need more addresses than an update.

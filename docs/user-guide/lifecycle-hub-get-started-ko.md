@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 364862cc4f75278f8edd77cf00af4dacf45735be
+translation_source_sha: 9d4a676eda067d2e030b6d35f4215924b0768bb7
 translation_revised: 2026-12-29
 ---
 
@@ -825,7 +825,7 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko
 | FDAI 네트워크 (방화벽) | `mcr.microsoft.com`, `*.data.mcr.microsoft.com` | Container Apps 플랫폼의 Microsoft 기본 이미지 |
 | Hub를 실행하는 컴퓨터 | `hub.msfdai.com` | 릴리스 목록과 서명 |
 | Hub를 실행하는 컴퓨터 | `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com` | Azure CLI |
-| Hub를 실행하는 컴퓨터 | 계획에 원본으로 표시되는 레지스트리(예: `<name>.azurecr.io`) | 이미지 서명. 막혀 있으면 경고만 하고 계속합니다 |
+| Hub를 실행하는 컴퓨터 | 로그에 원본으로 표시되는 레지스트리(`<name>.azurecr.io`)와 그 데이터 주소(`<name>.<region>.data.azurecr.io`) | 이미지 서명. 막혀 있으면 경고만 하고 계속합니다 |
 
 이미지는 Azure가 레지스트리 사이에서 직접 복사하므로 FDAI 네트워크에는 Release Hub나 그 레지스트리의
 주소가 필요하지 않습니다. Console의 기능에는 업데이트보다 많은 주소가 필요할 수 있습니다.
