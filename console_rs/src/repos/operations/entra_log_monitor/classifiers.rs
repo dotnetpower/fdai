@@ -502,6 +502,12 @@ pub(super) fn classify_directory_audit_event(
         return None;
     }
     let low = fdai_domain_core::subscription_security_shield::normalize_entra_operation_name(activity);
+    // A new application without a key, a removed key, or a person who may open an application.
+    if parse_m365_audit_record_from_json(row, default_ts_ms).adds_no_key()
+        || fdai_domain_core::subscription_security_shield::is_app_role_for_people(activity)
+    {
+        return None;
+    }
     let ts_ms = row
         .get("activityDateTime")
         .or_else(|| row.get("TimeGenerated"))

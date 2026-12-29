@@ -19701,7 +19701,9 @@ button.ov-dr-chip:hover {
 .fdisc-head, .fdisc-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 16px 12px 24px; }
 .fdisc-head h2 { font-size: 20px; line-height: 1.3; }
 .fdisc-head p, .fdisc-foot span { color: var(--cs-text-soft); }
-.fdisc :is(.fdisc-head, .fdisc-foot, .fdisc-top) > button { flex: none; }
+.fdisc :is(.fdisc-head, .fdisc-foot, .fdisc-top) > :is(button, a) { flex: none; }
+.fdisc-foot > span { flex: 1 1 20ch; }
+.fdisc-foot > [hidden] { display: none; }
 .fdisc-foot { grid-row: 5; border-top: 1px solid var(--cs-hairline); }
 .fdisc-over { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 28px; align-items: center; padding: 4px 24px 16px; border-bottom: 1px solid var(--cs-hairline); }
 .fdisc-over > strong { min-width: 2.35em; font-size: 48px; line-height: 1; letter-spacing: -0.03em; }

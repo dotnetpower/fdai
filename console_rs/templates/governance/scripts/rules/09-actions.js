@@ -186,6 +186,12 @@
         st.items = problems(st.ix, st.cves);
         again();
       },
+      async work(form) {
+        const items = [...form.querySelectorAll('[name="work"]:checked')].map((box) => { const [kind, principal] = box.value.split(" "); return { kind, principal }; });
+        if (!items.length) return say(T("등록할 작업을 고르세요.", "Select the work to register."), form);
+        const n = await saveWork(items, true);
+        return toast(T(`정상 작업 ${n}개를 등록했습니다.`, `${n} registered.`));
+      },
       async assess(form) {
         const { workload, framework } = form.elements, name = `${tx(EVALUATION[framework.value])} ${T("평가", "assessment")}`;
         await call(`${ADV}assessments`, "POST", { name, framework: framework.value, workload: workload.value.trim() });
@@ -200,8 +206,12 @@
       busy(button, true);
       try { await work(); } catch (e) { say(e instanceof ApiError ? (e.status === 422 || e.status === 400) && e.message ? `${whyNot(e)} (${e.message})` : whyNot(e) : whyNot({ status: -1, code: "" }), button); if (!(e instanceof ApiError)) window.__fdaiReportDiag?.("governance", e); } finally { busy(button, false); }
     }
-    const reload = () => { forget("index", "reference", "path", "ask", "adv", "advice", "std", "vuln", "watch", "live"); ruleDetails.clear(); if (st.ref) st.ref.every = null; NEED[st.tab](); if (st.view === "path") NEED.path(); if (st.ref) loadRef(); if (st.log) loadChanges(); };
+    const reload = () => { forget("index", "reference", "path", "ask", "adv", "advice", "std", "vuln", "watch", "live", "setup"); ruleDetails.clear(); if (st.ref) st.ref.every = null; NEED[st.tab](); if (st.view === "path") NEED.path(); if (st.ref) loadRef(); if (st.log) loadChanges(); };
     const JOB = {
+      "work-none": (b) => attempt(b, async () => { await saveWork([], true); toast(T("확인한 것으로 기록했습니다.", "Recorded as reviewed.")); }),
+      "work-undo": (b) => attempt(b, async () => { await saveWork([{ kind: b.dataset.kind, principal: b.dataset.principal }], false); toast(T("되돌렸습니다. 다시 알립니다.", "Undone. It is reported again.")); }),
+      "setup-open": (b) => { const url = `/setup/logs?item=${chosen().setup}${b.dataset.more}&lang=${isEn() ? "en" : "ko"}`; if (!open(url, "fdai-log-setup", "popup,width=740,height=880")) location.assign(url); },
+      "setup-ask": () => { const o = chosen(); copyText(T(`FDAI 설정 요청: ${o.title}\n${o.why}\n콘솔에서 내용을 확인하고 켤 수 있습니다: `, `FDAI setup request: ${o.title}\n${o.why}\nReview it and turn it on in the Console: `) + location.origin + linkTo(o.id), T("요청", "Request")); },
       reload,
       refresh: (b) => attempt(b, async () => { forget("index"); await needIndex(); if (st.err.index) throw st.err.index; toast(T("새로 고쳤습니다.", "Refreshed.")); }),
       again,

@@ -226,6 +226,7 @@
       vuln: () => load("vuln", async () => { st.lens = await read(`${GOV}security/unknown-vulns`); }, "vuln"),
       watch: () => {
         needIndex();
+        loadSetup();
         load("watch", async () => { st.w = (await read(`${GOV}mandatory-controls`)).controls; }, "watch");
         load("live", async () => {
           // The collector does not answer every time, so it is asked again before the state counts as unknown.

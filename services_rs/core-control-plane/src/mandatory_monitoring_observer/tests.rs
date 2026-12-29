@@ -1082,16 +1082,16 @@ async fn unresolved_posture_findings_are_sent_once_a_day_and_events_keep_their_o
 
     let first = posture(noon, &["Arm", "StorageAccounts"]);
     assert_eq!(first.len(), 2, "ex-11 and pq-03 describe a state");
-    state.emit_findings_to_operational_dispatcher(&first).await;
+    state.enqueue_findings(&first).await;
     assert_eq!(emitted().await, 2);
 
-    state.emit_findings_to_operational_dispatcher(&posture(noon + 900_000, &["Arm", "StorageAccounts"])).await;
+    state.enqueue_findings(&posture(noon + 900_000, &["Arm", "StorageAccounts"])).await;
     assert_eq!(emitted().await, 2, "the next lane run must not page again");
 
-    state.emit_findings_to_operational_dispatcher(&posture(noon + 900_000, &["Arm"])).await;
+    state.enqueue_findings(&posture(noon + 900_000, &["Arm"])).await;
     assert_eq!(emitted().await, 3, "a further missing plan is a new state");
 
-    state.emit_findings_to_operational_dispatcher(&posture(noon + DAY_MS, &["Arm", "StorageAccounts"])).await;
+    state.enqueue_findings(&posture(noon + DAY_MS, &["Arm", "StorageAccounts"])).await;
     assert_eq!(emitted().await, 5, "an unresolved state is sent again the next day");
 
     let mut event = first[0].clone();

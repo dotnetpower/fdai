@@ -631,6 +631,13 @@ pub fn router() -> Router<AppState> {
             ),
         )
         .route("/api/v1/governance/rules/changes", get(api_governance_rule_changes))
+        .route(
+            "/api/v1/governance/normal-work",
+            get(api_governance_normal_work).post(
+                api_governance_normal_work_save
+                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
+            ),
+        )
         .route("/api/v1/governance/rules/index", get(api_governance_rules_index))
         .route("/api/v1/governance/rules/reference", get(api_governance_reference_rules))
         .route(

@@ -72,6 +72,14 @@
 .rx-panel dd{margin:0;overflow-wrap:anywhere;color:var(--cs-text)}
 .rx-choice{display:flex;gap:10px;align-items:center;padding:11px 12px;border:1px solid var(--cs-hairline-strong);border-radius:6px;margin-top:8px;font-size:14px;cursor:pointer}
 .rx-choice:has(:checked){border-color:var(--cs-accent);background:var(--cs-accent-soft)}
+.rx-work{align-items:flex-start}
+.rx-work input{margin-top:3px!important}
+.rx-work b{font-weight:600;overflow-wrap:anywhere}
+.rx-work small{display:block;font-size:12.5px;line-height:1.5;color:var(--cs-text-soft);overflow-wrap:anywhere}
+.rx-work .is-warn{color:var(--sig-sre-text)}
+.rx-panel .rx-kept li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center}
+.rx-panel .rx-kept :is(b,span){grid-column:1;max-width:none;text-align:left;overflow-wrap:anywhere}
+.rx-panel .rx-kept button{grid-column:2;grid-row:1/span 2}
 .rx-choice input{accent-color:var(--cs-accent);margin:0}
 .rx-empty{padding:48px 20px;text-align:center;color:var(--cs-text-soft);font-size:14.5px}
 .rx-std{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(120px,.9fr) 230px 16px;gap:24px;align-items:center;padding:14px 20px;width:100%;border:0;background:none;text-align:left}

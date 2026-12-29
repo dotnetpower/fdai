@@ -13,10 +13,12 @@ use std::future::Future;
 use std::time::Duration;
 
 use fdai_contracts::subscription_security::AttackPathSeverity;
+use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    ActivityLogCoverageReport, ActivityLogCoverageState, AppServiceTrafficSample,
+    ActivityLogCoverageReport, ActivityLogCoverageState, AppServiceTrafficSample, IdentityRecordKind,
+    IdentityRecordSource, IdentitySourceStatus,
     KuduArtifactProbeSnapshot, MandatoryControlFinding, MandatoryEvaluationStatus,
-    MandatoryMonitoringReport, MandatoryNotificationChannel, MandatoryPriority,
+    MandatoryMonitoringReport, MandatoryNotificationChannel, MandatoryPriority, TelemetryTableHealth,
     ABSTAIN_LA_RESULT_TRUNCATED,
 };
 use fdai_http_runtime::serde::{Deserialize, Serialize};
@@ -30,9 +32,14 @@ use super::arg_and_kudu::{
     ARG_BASIC_AUTH_POLICIES_KQL, ARG_NSG_AND_SQL_FW_KQL, ARG_PAAS_PUBLIC_ACCESS_KQL,
     ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL, ARG_WEB_SITES_AND_SLOTS_KQL,
 };
-use super::activity_log_direct::{read_activity_log_direct, window_start_ms, DirectActivityRead, SOURCE_ACTIVITY_LOG_DIRECT};
+use super::activity_log_direct::{read_activity_log_direct, DirectActivityRead, DIRECT_OVERLAP_MS, SOURCE_ACTIVITY_LOG_DIRECT};
+use super::source_windows::{IngestionWindow, INGESTION_OVERLAP_MS, SIGNIN_OVERLAP_MS};
 use super::activity_log_lane::dedupe_arm_events;
-use super::baselines::{LearnedIdentityBaselines, DAY_MS};
+use super::identity_logs::{
+    dedupe_signins, TRAVEL_MEMORY_MS, GRAPH_AUTOMATIC, GRAPH_DIRECTORY, GRAPH_INTERACTIVE, GRAPH_MANAGED_IDENTITY, GRAPH_SERVICE_PRINCIPAL,
+};
+use super::ai_usage::SOURCE_AI_METRICS;
+use super::baselines::{LearnedIdentityBaselines, DAY_MS, QUARTER_HOUR_MS};
 use super::collectors::{
     arg_missing_sql_firewall_rules, arm_firewall_rules_to_rows, build_app_inventory,
     build_arg_security_snapshots, build_metrics_path, build_table_health_24h_kql,
@@ -40,7 +47,7 @@ use super::collectors::{
     map_activity_rows_to_arm_events, map_aoai_rows, map_app_service_audit_rows, map_audit_rows,
     map_defender_rows, map_directory_audit_rows, map_egress_rows, map_http_log_counts, map_keyvault_rows,
     map_risk_event_rows, map_signin_rows, map_sp_signin_rows, map_table_health_rows,
-    parse_metrics_totals, app_metric_names, app_requests_from_metrics, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
+    format_iso_utc, parse_metric_series, MetricSeries, app_metric_names, app_requests_from_metrics, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
     ARG_SQL_SERVERS_KQL, ARG_WEB_SITES_HOSTS_KQL, LA_AOAI_15M_KQL, LA_APPSVC_HTTP_15M_KQL,
     LA_APP_SERVICE_AUDIT_10M_KQL, LA_AUDIT_15M_KQL, LA_AZURE_ACTIVITY_10M_KQL, LA_EGRESS_15M_KQL,
     LA_KEYVAULT_15M_KQL, LA_RISK_EVENTS_15M_KQL, LA_SIGNIN_15M_KQL, LA_SP_SIGNIN_15M_KQL,
@@ -51,7 +58,8 @@ use super::collectors::{
 };
 use super::persistence::{
     build_upsert_baseline_series_sql, ACTIVITY_LOG_COVERAGE_BLOB_KEY, KUDU_KNOWN_BLOB_PREFIX,
-    LEARNED_IDENTITIES_BLOB_KEY,
+    DISPATCH_LOG_BLOB_KEY, LEARNED_IDENTITIES_BLOB_KEY, SEEN_EVENTS_BLOB_KEY,
+    KNOWN_SETTINGS_BLOB_KEY, SOURCE_POSITIONS_BLOB_KEY, STOPPED_SINCE_BLOB_KEY,
 };
 use super::telemetry_source::{KuduGetRequest, MandatoryTelemetrySource};
 use super::{
@@ -61,6 +69,8 @@ use super::{
 
 /// Source key of the weekly `AzureActivity` readability probe.
 pub const LA_SOURCE_ACTIVITY_PROBE: &str = "la_azure_activity_probe";
+/// Source key of the Activity Log copy in Log Analytics.
+pub(crate) const LA_SOURCE_ACTIVITY: &str = "la_azure_activity_10m";
 /// Workspace discovery cache TTL (`azure_log_observer` ontology/env discovery).
 const WORKSPACE_DISCOVERY_TTL_MS: i64 = 15 * 60 * 1_000;
 
@@ -70,7 +80,20 @@ pub const LANE_WEEKLY: &str = "weekly_drift";
 pub const LANE_KUDU: &str = "kudu_probe";
 pub const LANE_EVALUATE_API: &str = "evaluate_api";
 const MAX_KNOWN_ARTIFACTS: usize = 5_000;
+/// Position "source" that notes when a log source last returned any row.
+pub(crate) const ROWS_SEEN: &str = "rows_seen";
+/// Queries one source may use per cycle; what is left is read in the next cycle.
+const MAX_WINDOW_QUERIES: usize = 48;
+/// A window longer than this is read in halves when the whole of it cannot be answered.
+const SPLIT_AFTER_FAILURE_MS: i64 = 90 * 60 * 1_000;
 const METRICS_CONCURRENCY: usize = 8;
+pub(crate) const SOURCE_APP_METRICS: &str = "metrics_app_service";
+/// Azure keeps metrics for 93 days; two days in quarters stay within one answer per app.
+const MAX_METRIC_CATCH_UP_MS: i64 = 2 * DAY_MS;
+const METRIC_SETTLE_MS: i64 = 5 * 60 * 1_000;
+/// Sign-ins judged together, and the step between two such groups after a longer gap.
+const SIGNIN_SPAN_MS: i64 = 60 * 60 * 1_000;
+const SIGNIN_STEP_MS: i64 = 25 * 60 * 1_000;
 pub(crate) const ARM_CONCURRENCY: usize = 4;
 
 /// Per-lane collection status surfaced on `/status` and used for `live_observer_connected`.
@@ -111,6 +134,12 @@ pub(crate) struct LaneRun {
     pub(crate) needs_configuration: BTreeSet<String>,
     /// LA sources whose result reached the row cap this cycle (affected controls abstain).
     pub(crate) truncated: BTreeSet<String>,
+    /// Sources that were not read completely for another reason (affected controls abstain).
+    pub(crate) incomplete: BTreeMap<String, &'static str>,
+    /// Read positions to take over once the evidence is judged: `(source, key, read through)`.
+    pub(crate) advances: Vec<(String, String, i64)>,
+    /// Log Analytics sources whose records came from Microsoft Graph, so their gaps lose nothing.
+    pub(crate) replaced: BTreeSet<String>,
 }
 
 impl LaneRun {
@@ -124,25 +153,53 @@ impl LaneRun {
             ok: BTreeSet::new(),
             needs_configuration: BTreeSet::new(),
             truncated: BTreeSet::new(),
+            incomplete: BTreeMap::new(),
+            advances: Vec::new(),
+            replaced: BTreeSet::new(),
         }
     }
 
     /// Remaining lane budget (multi-workspace queries fan out, so they get the lane deadline
     /// rather than the single-call budget; each LA request is itself bounded).
-    fn remaining(&self) -> Option<Duration> {
+    pub(crate) fn remaining(&self) -> Option<Duration> {
         let now = Instant::now();
         (now < self.deadline).then(|| self.deadline - now)
     }
 
-    /// `la_result_truncated` abstentions for every truncated source with affected controls.
+    /// Why a source gives no complete picture this cycle, or `None` when it does.
+    pub(crate) fn gap_of(&self, source: &str) -> Option<&'static str> {
+        if self.replaced.contains(source) {
+            return None;
+        }
+        if self.truncated.contains(source) {
+            return Some(ABSTAIN_LA_RESULT_TRUNCATED);
+        }
+        if self.errors.contains_key(source) {
+            return Some(ABSTAIN_SOURCE_READ_FAILED);
+        }
+        if self.errors.contains_key(&format!("{source}_workspaces")) {
+            return Some(ABSTAIN_SOURCE_READ_PARTIAL);
+        }
+        self.incomplete.get(source).copied()
+    }
+
+    /// Abstentions for every source that was not read completely.
     pub(crate) fn lane_abstentions(&self) -> Vec<LaneAbstention> {
-        self.truncated
+        let sources: BTreeSet<&str> = self
+            .truncated
             .iter()
+            .chain(self.incomplete.keys())
+            .map(String::as_str)
+            .chain(self.errors.keys().map(|k| k.strip_suffix("_workspaces").unwrap_or(k)))
+            .collect();
+        sources
+            .into_iter()
             .filter_map(|src| {
                 let controls = la_source_affected_controls(src);
+                let reason = self.gap_of(src)?;
                 (!controls.is_empty()).then(|| LaneAbstention {
-                    source: src.clone(),
-                    reason: String::from(ABSTAIN_LA_RESULT_TRUNCATED),
+                    source: src.to_string(),
+                    reason: String::from(reason),
                     controls: controls.iter().map(|c| (*c).to_string()).collect(),
                 })
             })
@@ -158,7 +215,7 @@ impl LaneRun {
         (now < self.deadline).then(|| self.per_call.min(self.deadline - now))
     }
 
-    async fn call<T>(&mut self, source: &str, fut: impl Future<Output = Result<T, String>>) -> Option<T> {
+    pub(crate) async fn call<T>(&mut self, source: &str, fut: impl Future<Output = Result<T, String>>) -> Option<T> {
         let Some(budget) = self.budget() else {
             self.errors
                 .insert(source.to_string(), String::from("lane_deadline_exceeded"));
@@ -186,8 +243,50 @@ impl LaneRun {
     }
 }
 
+/// Splits sign-ins into groups of at most an hour, oldest first. The sign-in rules count over all
+/// records they get, so a whole outage in one group would turn slow, ordinary failures into a burst.
+/// Groups overlap by more than the longest pattern the rules look for.
+fn group_signins(mut records: Vec<EntraSignInRecord>) -> Vec<Vec<EntraSignInRecord>> {
+    records.sort_by_key(|r| r.timestamp_ms);
+    let Some(newest) = records.iter().filter(|r| !r.is_context()).map(|r| r.timestamp_ms).max() else {
+        return Vec::new();
+    };
+    let oldest = records.iter().filter(|r| !r.is_context()).map(|r| r.timestamp_ms).min().unwrap_or(newest);
+    let mut groups = Vec::new();
+    let mut end = newest;
+    loop {
+        let start = end - SIGNIN_SPAN_MS;
+        let group: Vec<EntraSignInRecord> = records
+            .iter()
+            .filter(|r| r.timestamp_ms <= end && (r.timestamp_ms > start || r.is_context()))
+            .cloned()
+            .collect();
+        let people: BTreeSet<String> =
+            group.iter().filter(|r| !r.is_context()).map(|r| r.user_principal_name.to_ascii_lowercase()).collect();
+        // Where these people were in the hours before belongs to the same journey.
+        let before = records.iter().filter(|r| {
+            !r.is_context()
+                && r.error_code == Some(0)
+                && r.timestamp_ms <= start
+                && r.timestamp_ms > start - TRAVEL_MEMORY_MS
+                && people.contains(&r.user_principal_name.to_ascii_lowercase())
+        });
+        let mut group = group;
+        group.extend(before.map(|r| EntraSignInRecord { context_only: true, ..r.clone() }));
+        if group.iter().any(|r| !r.is_context()) {
+            groups.push(group);
+        }
+        if start <= oldest {
+            break;
+        }
+        end -= SIGNIN_STEP_MS;
+    }
+    groups.reverse();
+    groups
+}
+
 /// Bounded, single-line error text (never echoes payloads beyond 200 chars).
-fn sanitize_error(e: &str) -> String {
+pub(crate) fn sanitize_error(e: &str) -> String {
     e.chars()
         .filter(|c| !c.is_control())
         .take(200)
@@ -198,6 +297,49 @@ pub(crate) async fn bounded<T>(per_call: Duration, fut: impl Future<Output = Res
     tokio::time::timeout(per_call, fut)
         .await
         .map_err(|_| String::from("source_call_timeout"))?
+}
+
+/// Reasons of lane abstentions besides `la_result_truncated`.
+pub const ABSTAIN_SOURCE_READ_FAILED: &str = "source_read_failed";
+pub const ABSTAIN_SOURCE_READ_PARTIAL: &str = "source_partly_unreadable";
+pub const ABSTAIN_COLLECTION_LIMIT: &str = "collection_limit_reached";
+pub const ABSTAIN_CATCHING_UP: &str = "catching_up_after_a_gap";
+pub const ABSTAIN_GAP_TOO_LONG: &str = "gap_longer_than_catch_up";
+/// Jumps in use are judged from metrics, but who called from where is only in the request logs.
+pub const ABSTAIN_NO_REQUEST_LOGS: &str = "no_ai_request_logs";
+
+/// What a source is called for people; other sources keep their short key.
+fn source_text(source: &str) -> (&str, &str) {
+    match source {
+        "la_signin_15m" => ("sign-ins in Log Analytics", "Log Analytics의 로그인 기록"),
+        "la_audit_15m" => ("Entra ID changes in Log Analytics", "Log Analytics의 Entra ID 변경 기록"),
+        "la_sp_signin_15m" => ("service principal sign-ins in Log Analytics", "Log Analytics의 서비스 주체 로그인"),
+        "la_risk_events_15m" => ("Identity Protection risks in Log Analytics", "Log Analytics의 Identity Protection 위험 기록"),
+        "graph_interactive" | "graph_interactive_v1" => ("sign-ins of people in Microsoft Graph", "Microsoft Graph의 사용자 로그인"),
+        "graph_automatic" => ("sign-ins that apps do for people in Microsoft Graph", "Microsoft Graph의 앱이 대신 한 로그인"),
+        "graph_service_principal" => ("service principal sign-ins in Microsoft Graph", "Microsoft Graph의 서비스 주체 로그인"),
+        "graph_managed_identity" => ("managed identity sign-ins in Microsoft Graph", "Microsoft Graph의 관리 ID 로그인"),
+        "graph_directory_changes" => ("Entra ID changes in Microsoft Graph", "Microsoft Graph의 Entra ID 변경 기록"),
+        "la_aoai_15m" => ("request logs of Azure OpenAI", "Azure OpenAI 요청 기록"),
+        "metrics_ai_accounts" => ("use of AI accounts in Azure metrics", "Azure 메트릭의 AI 계정 사용량"),
+        "arg_ai_accounts" => ("the list of AI accounts", "AI 계정 목록"),
+        other => (other, other),
+    }
+}
+
+fn abstention_text(reason: &str) -> (&'static str, &'static str) {
+    match reason {
+        ABSTAIN_LA_RESULT_TRUNCATED => ("the result reached its row cap", "결과가 최대 행 수에 도달했습니다"),
+        ABSTAIN_SOURCE_READ_PARTIAL => ("a part of the source could not be read", "일부를 읽지 못했습니다"),
+        ABSTAIN_NO_REQUEST_LOGS => (
+            "no request logs arrive, so a new caller or address is not found; jumps in tokens, requests, and errors are",
+            "요청 기록이 들어오지 않아 새 호출자나 새 IP는 찾지 못합니다. 토큰, 요청, 오류 급증은 찾습니다",
+        ),
+        ABSTAIN_COLLECTION_LIMIT => ("there are more resources than one cycle reads", "한 번에 읽는 리소스 수를 넘었습니다"),
+        ABSTAIN_CATCHING_UP => ("records from an earlier gap are still being read", "끊겼던 동안의 기록을 아직 읽는 중입니다"),
+        ABSTAIN_GAP_TOO_LONG => ("the gap was too long to read it all again", "끊긴 기간이 너무 길어 모두 다시 읽지 못했습니다"),
+        _ => ("the source could not be read", "읽지 못했습니다"),
+    }
 }
 
 fn kudu_abstained_finding(app: &AppInventoryEntry, now_ms: i64, reason: &str) -> MandatoryControlFinding {
@@ -268,18 +410,18 @@ pub(crate) fn abstain_controls(report: &mut MandatoryMonitoringReport, a: &LaneA
         channel: MandatoryNotificationChannel::TeamsOnly,
         direct_azure_alert_sms: false,
         status: MandatoryEvaluationStatus::Abstained,
-        actor: String::from("la-result-cap-watchdog"),
+        actor: String::from("source-completeness-watchdog"),
         source_ip: String::new(),
-        target_resource: format!("log-analytics/{}", a.source),
+        target_resource: format!("telemetry-source/{}", a.source),
         subscription_id: String::new(),
         event_time_ms: now_ms,
         title_en: format!(
-            "Log Analytics result for `{}` reached its row cap; affected controls abstain this cycle ({})",
-            a.source, a.reason
+            "Source `{}` is incomplete: {}; affected controls abstain this cycle ({})",
+            source_text(&a.source).0, abstention_text(&a.reason).0, a.reason
         ),
         title_ko: format!(
-            "Log Analytics 조회(`{}`) 결과가 최대 행 수에 도달해 이번 주기의 관련 관제를 판단 보류합니다 ({}).",
-            a.source, a.reason
+            "근거 데이터(`{}`)를 다 확인하지 못했습니다. {}. 관련 관제는 확인될 때까지 판단을 보류합니다 ({}).",
+            source_text(&a.source).1, abstention_text(&a.reason).1, a.reason
         ),
         evidence: vec![
             format!("abstain_reason={}", a.reason),
@@ -397,6 +539,194 @@ impl MandatoryMonitoringObserverState {
         Some(m.rows)
     }
 
+    /// Reads what arrived in `source` since its last complete read, workspace by workspace. A
+    /// workspace that fails keeps its position; the others move on. A result that does not fit is
+    /// read again in smaller parts.
+    async fn la_window(
+        &self,
+        run: &mut LaneRun,
+        src: &dyn MandatoryTelemetrySource,
+        workspaces: &[String],
+        source: &str,
+        template: &str,
+        overlap_ms: i64,
+        now_ms: i64,
+    ) -> Option<Vec<Value>> {
+        let mut groups: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+        {
+            let positions = self.source_positions.read().await;
+            for ws in workspaces {
+                let start = positions.start(source, ws, now_ms, overlap_ms);
+                if start.gap_too_long {
+                    run.incomplete.insert(source.to_string(), ABSTAIN_GAP_TOO_LONG);
+                }
+                groups.entry(start.since_ms).or_default().push(ws.clone());
+            }
+        }
+        let mut rows = Vec::new();
+        let mut failed: BTreeMap<String, String> = BTreeMap::new();
+        let mut any_read = false;
+        for (since_ms, group) in groups {
+            let mut windows = vec![IngestionWindow::open_ended(since_ms, now_ms)];
+            let mut read_through = since_ms;
+            let mut queries = 0_usize;
+            while let Some(window) = windows.pop() {
+                let Some(budget) = run.remaining().filter(|_| queries < MAX_WINDOW_QUERIES) else {
+                    run.incomplete.insert(source.to_string(), ABSTAIN_CATCHING_UP);
+                    windows.push(window);
+                    break;
+                };
+                queries += 1;
+                let kql = window.render(template);
+                let timespan = window.timespan();
+                let answer = tokio::time::timeout(budget, src.query_log_analytics_multi(&group, &kql, &timespan));
+                let answer = answer.await.unwrap_or_else(|_| Err(String::from("source_call_timeout")));
+                let m = match answer {
+                    Ok(m) => m,
+                    // Too much for one answer: smaller parts can still succeed.
+                    Err(e) if ["source_call_timeout", "la_body_read_error", "la_partial_result"].contains(&e.as_str())
+                        && window.until_ms - window.since_ms > SPLIT_AFTER_FAILURE_MS =>
+                    {
+                        if let Some((older, newer)) = window.halves() {
+                            windows.push(newer);
+                            windows.push(older);
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        // What was read before the failure stays read.
+                        for ws in group.iter().filter(|w| !failed.contains_key(*w)) {
+                            run.advances.push((source.to_string(), ws.clone(), read_through));
+                        }
+                        for ws in &group {
+                            failed.entry(ws.clone()).or_insert_with(|| sanitize_error(&e));
+                        }
+                        break;
+                    }
+                };
+                failed.extend(m.failed_workspaces.iter().map(|(w, r)| (w.clone(), sanitize_error(r))));
+                if m.ok_workspaces.is_empty() {
+                    break;
+                }
+                any_read = true;
+                if m.max_request_rows >= la_query_row_cap(template) {
+                    if let Some((older, newer)) = window.halves() {
+                        windows.push(newer);
+                        windows.push(older);
+                        continue;
+                    }
+                    run.truncated.insert(source.to_string());
+                    let mut lm = self.lane_metrics.write().await;
+                    lm.la_result_truncated = lm.la_result_truncated.saturating_add(1);
+                }
+                rows.extend(m.rows);
+                read_through = window.until_ms.min(now_ms);
+            }
+            for ws in group.iter().filter(|w| !failed.contains_key(*w)) {
+                run.advances.push((source.to_string(), ws.clone(), read_through));
+            }
+        }
+        let failed_n = failed.len();
+        let first_reason = failed.values().next().cloned();
+        self.workspace_failures.write().await.insert(source.to_string(), failed);
+        if !any_read {
+            let reason = match first_reason {
+                Some(r) if workspaces.len() == 1 && r == "source_call_timeout" => r,
+                Some(_) => format!("all_workspaces_failed: {failed_n} workspace(s)"),
+                None => String::from("lane_deadline_exceeded"),
+            };
+            run.errors.insert(source.to_string(), reason);
+            return None;
+        }
+        run.ok.insert(source.to_string());
+        if failed_n > 0 {
+            run.errors.insert(
+                format!("{source}_workspaces"),
+                format!("{failed_n} of {} workspace(s) unreadable", workspaces.len()),
+            );
+        }
+        if !rows.is_empty() {
+            run.advances.push((String::from(ROWS_SEEN), source.to_string(), now_ms));
+        }
+        Some(rows)
+    }
+
+    /// Takes over the read positions of a finished cycle. While alerts are not saved the positions
+    /// stay in memory only, so a restart reads the same evidence again.
+    async fn commit_positions(&self, run: &mut LaneRun, now_ms: i64) {
+        let snapshot = {
+            let mut positions = self.source_positions.write().await;
+            for (source, key, at) in run.advances.drain(..) {
+                positions.advance(&source, &key, at);
+            }
+            positions.forget_unused(now_ms);
+            positions.clone()
+        };
+        if self.alerts_are_safe().await {
+            if let Ok(blob) = fdai_http_runtime::serde_json::to_value(&snapshot) {
+                self.save_blob(SOURCE_POSITIONS_BLOB_KEY, &blob, now_ms).await;
+            }
+        }
+    }
+
+    /// Kinds whose table had rows within a day, for a cycle in which the tables cannot be counted.
+    async fn identity_kinds_in_log_analytics(&self, now_ms: i64) -> BTreeSet<IdentityRecordKind> {
+        let positions = self.source_positions.read().await;
+        let recent = |k: &IdentityRecordKind| positions.read_through(ROWS_SEEN, k.table()).is_some_and(|at| now_ms - at <= DAY_MS);
+        IdentityRecordKind::ALL.into_iter().filter(recent).collect()
+    }
+
+    /// Controls of the log sources that were read completely and are known to deliver rows. A
+    /// source that answers with nothing and never delivered anything is not connected.
+    async fn observed_log_controls(&self, run: &LaneRun, tables: &[TelemetryTableHealth], identity: &IdentitySourceStatus, now_ms: i64) -> BTreeSet<String> {
+        let positions = self.source_positions.read().await;
+        let delivers = |source: &str, names: &[&str]| {
+            run.ok.contains(source)
+                && run.gap_of(source).is_none()
+                && (run.advances.iter().any(|(s, k, _)| s == ROWS_SEEN && k == source)
+                    || positions.read_through(ROWS_SEEN, source).is_some_and(|at| now_ms.saturating_sub(at) <= DAY_MS)
+                    || tables.iter().any(|t| t.row_count_24h > 0 && names.iter().any(|n| t.table_name.eq_ignore_ascii_case(n))))
+        };
+        // A kind counts as watched when its own source answered completely.
+        let watched = |kind: IdentityRecordKind, la: &str, graph: &str| match identity.source_of(kind) {
+            IdentityRecordSource::LogAnalytics => run.ok.contains(la) && run.gap_of(la).is_none(),
+            IdentityRecordSource::None => false,
+            _ => run.gap_of(graph).is_none(),
+        };
+        let signins = watched(IdentityRecordKind::Interactive, "la_signin_15m", GRAPH_INTERACTIVE)
+            && watched(IdentityRecordKind::Automatic, "la_signin_15m", GRAPH_AUTOMATIC);
+        let audit = watched(IdentityRecordKind::DirectoryChange, "la_audit_15m", GRAPH_DIRECTORY);
+        let sp = watched(IdentityRecordKind::ServicePrincipal, "la_sp_signin_15m", GRAPH_SERVICE_PRINCIPAL)
+            && watched(IdentityRecordKind::ManagedIdentity, "la_sp_signin_15m", GRAPH_MANAGED_IDENTITY);
+        [
+            ("fdai.mon.ex-01", signins && run.gap_of("la_risk_events_15m").is_none()),
+            ("fdai.mon.ex-02", signins && audit),
+            ("fdai.mon.ex-04", delivers("la_egress_15m", &["AZFWApplicationRule", "AZFWNetworkRule", "NTANetAnalytics"])),
+            ("fdai.mon.ex-07", audit),
+            ("fdai.mon.ex-08", sp),
+            ("fdai.mon.ex-09", delivers("la_keyvault_15m", &["AZKVAuditLogs"])),
+            ("fdai.mon.ex-10", run.ok.contains(SOURCE_AI_METRICS) && run.gap_of(SOURCE_AI_METRICS).is_none()),
+            ("fdai.mon.ex-13", audit),
+            ("fdai.mon.ex-14", audit),
+            ("fdai.mon.ex-15", audit),
+        ]
+        .into_iter()
+        .filter(|(_, observed)| *observed)
+        .map(|(id, _)| String::from(id))
+        .collect()
+    }
+
+    /// Whether request logs of AI accounts reached Log Analytics during the last day.
+    async fn delivers_ai_request_logs(&self, run: &LaneRun, now_ms: i64) -> bool {
+        run.advances.iter().any(|(s, k, _)| s == ROWS_SEEN && k == "la_aoai_15m")
+            || self
+                .source_positions
+                .read()
+                .await
+                .read_through(ROWS_SEEN, "la_aoai_15m")
+                .is_some_and(|at| now_ms.saturating_sub(at) <= DAY_MS)
+    }
+
     fn lane_interval_secs(&self, lane: &str) -> u64 {
         match lane {
             LANE_FAST | LANE_EVALUATE_API => self.config.fast_lane_interval_secs,
@@ -486,6 +816,24 @@ impl MandatoryMonitoringObserverState {
         (connected, last_err)
     }
 
+    /// Traffic before an app was stopped is not traffic of a stopped app, so the time counts.
+    async fn note_stopped_apps(&self, inventory: &[AppInventoryEntry], now_ms: i64) {
+        let key = |app: &AppInventoryEntry| app.resource_id.trim_end_matches('/').to_ascii_lowercase();
+        let stopped: BTreeSet<String> = inventory.iter().filter(|a| a.is_stopped).map(key).collect();
+        let changed = {
+            let mut since = self.stopped_since.write().await;
+            let before = since.clone();
+            since.retain(|app, _| stopped.contains(app));
+            for app in stopped {
+                since.entry(app).or_insert(now_ms);
+            }
+            (*since != before).then(|| since.clone())
+        };
+        if let Some(blob) = changed.and_then(|s| fdai_http_runtime::serde_json::to_value(s).ok()) {
+            self.save_blob(STOPPED_SINCE_BLOB_KEY, &blob, now_ms).await;
+        }
+    }
+
     async fn ensure_app_inventory(&self, src: &dyn MandatoryTelemetrySource, run: &mut LaneRun) -> Vec<AppInventoryEntry> {
         let cached = self.app_inventory.read().await.clone();
         if !cached.is_empty() {
@@ -501,6 +849,7 @@ impl MandatoryMonitoringObserverState {
             .await
         {
             let inv = build_app_inventory(&rows);
+            self.note_stopped_apps(&inv, current_unix_ms()).await;
             *self.app_inventory.write().await = inv.clone();
             return inv;
         }
@@ -547,7 +896,9 @@ impl MandatoryMonitoringObserverState {
             let pips = run.call("arg_public_ips", src.query_resource_graph(&subs, ARG_PUBLIC_IPS_KQL)).await;
             let paas = run.call("arg_paas_public", src.query_resource_graph(&subs, ARG_PAAS_PUBLIC_ACCESS_KQL)).await;
             if let Some(site_rows) = sites.as_ref() {
-                *self.app_inventory.write().await = build_app_inventory(site_rows);
+                let inventory = build_app_inventory(site_rows);
+                self.note_stopped_apps(&inventory, now_ms).await;
+                *self.app_inventory.write().await = inventory;
             }
             // G12: ARG may not index `microsoft.sql/servers/firewallrules`; bounded ARM fallback.
             let mut sql_fallback: Option<Vec<Value>> = Some(Vec::new());
@@ -555,12 +906,17 @@ impl MandatoryMonitoringObserverState {
                 if arg_missing_sql_firewall_rules(nsg_rows) {
                     match run.call("arg_sql_servers", src.query_resource_graph(&subs, ARG_SQL_SERVERS_KQL)).await {
                         Some(servers) => {
-                            let ids: Vec<String> = servers
+                            let mut ids: Vec<String> = servers
                                 .iter()
                                 .map(|r| super::collectors::s(r, "id"))
                                 .filter(|s| !s.is_empty())
-                                .take(self.collection.max_sql_fw_fallback_servers)
                                 .collect();
+                            // Always the same servers, otherwise their rules would look new or gone.
+                            ids.sort();
+                            if ids.len() > self.collection.max_sql_fw_fallback_servers {
+                                run.incomplete.insert(String::from("arm_sql_firewall_rules"), ABSTAIN_COLLECTION_LIMIT);
+                                ids.truncate(self.collection.max_sql_fw_fallback_servers);
+                            }
                             let per_call = run.per_call;
                             let results: Vec<(String, Result<Value, String>)> = stream::iter(ids)
                                 .map(|id| async move {
@@ -616,20 +972,22 @@ impl MandatoryMonitoringObserverState {
             run.need("workspace_id");
         } else {
             if let Some(rows) = self
-                .la_multi(&mut run, src, &workspaces, "la_azure_activity_10m", LA_AZURE_ACTIVITY_10M_KQL, "PT1H")
+                .la_window(&mut run, src, &workspaces, LA_SOURCE_ACTIVITY, LA_AZURE_ACTIVITY_10M_KQL, INGESTION_OVERLAP_MS, now_ms)
                 .await
             {
                 activity_rows.extend(rows);
             }
             if activity_log_observed {
                 // The cap only cost rows that the complete direct read already has.
-                run.truncated.remove("la_azure_activity_10m");
+                run.truncated.remove(LA_SOURCE_ACTIVITY);
             }
             if let Some(rows) = self
-                .la_multi(&mut run, src, &workspaces, "la_app_service_audit_10m", LA_APP_SERVICE_AUDIT_10M_KQL, "PT15M")
+                .la_window(&mut run, src, &workspaces, "la_app_service_audit_10m", LA_APP_SERVICE_AUDIT_10M_KQL, INGESTION_OVERLAP_MS, now_ms)
                 .await
             {
                 app_deployments = map_app_service_audit_rows(&rows, now_ms);
+                app_deployments.sort_by_key(|d| d.timestamp_ms);
+                app_deployments.dedup();
             }
         }
 
@@ -642,7 +1000,7 @@ impl MandatoryMonitoringObserverState {
         }
         let mut arm_events = map_activity_rows_to_arm_events(&activity_rows, now_ms);
         dedupe_arm_events(&mut arm_events);
-        self.read_missing_ai_settings(src, &run, &mut arm_events).await;
+        self.read_missing_settings(src, &run, &mut arm_events).await;
 
         // G6: resource -> (caller, ip) join from the current pull + rolling 65m ARM ring.
         let ring: Vec<_> = self.rolling_arm_events.read().await.iter().cloned().collect();
@@ -656,7 +1014,12 @@ impl MandatoryMonitoringObserverState {
             caller_attributions,
             app_deployments,
             activity_log_observed,
-            lane_abstentions: run.lane_abstentions(),
+            // Which subscriptions are covered decides about the Activity Log, not one failed copy of it.
+            lane_abstentions: run
+                .lane_abstentions()
+                .into_iter()
+                .filter(|a| a.source != LA_SOURCE_ACTIVITY || !self.collection.activity_log_direct || run.truncated.contains(LA_SOURCE_ACTIVITY))
+                .collect(),
             ..MandatoryEvaluationRequest::default()
         };
         let report = if run.ok.is_empty() {
@@ -666,6 +1029,7 @@ impl MandatoryMonitoringObserverState {
         };
         self.observe_learned(now_ms, |l| l.observe_cycle(now_ms, &learned_events, &[], &[], &[]))
             .await;
+        self.commit_positions(&mut run, now_ms).await;
         self.record_lane_status(LANE_FAST, &run, report.as_ref(), None).await;
         report
     }
@@ -685,18 +1049,32 @@ impl MandatoryMonitoringObserverState {
         if scopes.is_empty() {
             return DirectActivityRead::default();
         }
-        let last_success =
-            self.activity_log_direct.read().await.as_ref().and_then(|r| r.status.last_success_ms);
         // Half of what is left, so the workspace queries after this always get a turn.
         let deadline = Instant::now() + run.remaining().unwrap_or_default() / 2;
-        let since = window_start_ms(now_ms, last_success);
-        let read = read_activity_log_direct(src, &scopes, since, run.per_call, deadline).await;
+        let since: BTreeMap<String, i64> = {
+            let positions = self.source_positions.read().await;
+            scopes
+                .iter()
+                .map(|t| {
+                    let start = positions.start(SOURCE_ACTIVITY_LOG_DIRECT, &t.subscription_id, now_ms, DIRECT_OVERLAP_MS);
+                    if start.gap_too_long {
+                        run.incomplete.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), ABSTAIN_GAP_TOO_LONG);
+                    }
+                    (t.subscription_id.trim().to_ascii_lowercase(), start.since_ms)
+                })
+                .collect()
+        };
+        let read = read_activity_log_direct(src, &scopes, &since, now_ms, run.per_call, deadline).await;
+        for (sub, at) in &read.read_through {
+            run.advances.push((String::from(SOURCE_ACTIVITY_LOG_DIRECT), sub.clone(), *at));
+        }
         if let Some(e) = read.first_error() {
             run.errors.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), e);
         }
         if read.complete_count() > 0 {
             run.ok.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT));
         }
+        self.remember_as_judged(&map_activity_rows_to_arm_events(&read.repeats, now_ms)).await;
         self.record_direct_read(&read, now_ms).await;
         read
     }
@@ -729,145 +1107,130 @@ impl MandatoryMonitoringObserverState {
         let mut run = self.new_lane_run(LANE_BASELINE);
         let subs = self.monitored_subscriptions(current_unix_ms()).await;
         let workspaces = self.effective_workspace_ids().await;
-        let (win_start, win_end) = last_complete_quarter_window(now_ms);
+        // Metrics of a quarter are complete a few minutes after it ended.
+        let (win_start, win_end) = last_complete_quarter_window(now_ms - METRIC_SETTLE_MS);
 
-        let mut http_counts = BTreeMap::new();
         let mut req = MandatoryEvaluationRequest {
             now_ms: Some(now_ms),
             ..MandatoryEvaluationRequest::default()
         };
         let mut aoai_usage = Vec::new();
+        let mut signins = Vec::new();
+        let mut identity_tables: BTreeSet<IdentityRecordKind> = BTreeSet::new();
         if workspaces.is_empty() {
             run.need("workspace_id");
         } else {
             let ws = workspaces.as_slice();
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_appsvc_http_15m", LA_APPSVC_HTTP_15M_KQL, "PT20M").await {
-                http_counts = map_http_log_counts(&rows);
+            // First, because it tells which kinds of Entra records this workspace has at all.
+            let required = &self.config.policy.required_telemetry_tables;
+            let mut tables = required.clone();
+            tables.extend(IdentityRecordKind::ALL.iter().map(|k| String::from(k.table())).filter(|t| !required.iter().any(|r| r.eq_ignore_ascii_case(t))));
+            if let Some(kql) = build_table_health_24h_kql(&tables) {
+                if let Some(rows) = self.la_multi(&mut run, src, ws, "la_table_health_24h", &kql, "P1D").await {
+                    let kinds = IdentityRecordKind::ALL.map(|k| String::from(k.table()));
+                    for (kind, t) in IdentityRecordKind::ALL.into_iter().zip(map_table_health_rows(&kinds, &rows)) {
+                        if t.row_count_24h > 0 {
+                            identity_tables.insert(kind);
+                            run.advances.push((String::from(ROWS_SEEN), t.table_name, now_ms));
+                        }
+                    }
+                    let mut health = map_table_health_rows(required, &rows);
+                    // A workspace that did not answer may hold the rows that are missing here.
+                    if run.errors.contains_key("la_table_health_24h_workspaces") {
+                        identity_tables.extend(self.identity_kinds_in_log_analytics(now_ms).await);
+                        let before = self.last_table_health.read().await.clone();
+                        health.retain_mut(|t| {
+                            if t.row_count_24h > 0 {
+                                return true;
+                            }
+                            let known = before.iter().find(|b| b.table_name.eq_ignore_ascii_case(&t.table_name));
+                            t.row_count_24h = known.map_or(0, |b| b.row_count_24h);
+                            known.is_some()
+                        });
+                    }
+                    self.table_health_measured.store(true, std::sync::atomic::Ordering::Relaxed);
+                    req.telemetry_table_health = health;
+                } else {
+                    identity_tables = self.identity_kinds_in_log_analytics(now_ms).await;
+                }
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_signin_15m", LA_SIGNIN_15M_KQL, "PT20M").await {
-                req.entra_signins = map_signin_rows(&rows, now_ms);
+            if let Some(rows) = self.la_window(&mut run, src, ws, "la_signin_15m", LA_SIGNIN_15M_KQL, SIGNIN_OVERLAP_MS, now_ms).await {
+                let mut ids = self.account_ids.write().await;
+                for r in &rows {
+                    ids.learn(r["UserPrincipalName"].as_str().unwrap_or(""), r["UserId"].as_str().unwrap_or(""));
+                }
+                drop(ids);
+                signins = map_signin_rows(&rows, now_ms);
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_risk_events_15m", LA_RISK_EVENTS_15M_KQL, "PT20M").await {
+            if let Some(rows) = self.la_window(&mut run, src, ws, "la_risk_events_15m", LA_RISK_EVENTS_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
                 req.entra_risk_events = map_risk_event_rows(&rows, now_ms);
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_sp_signin_15m", LA_SP_SIGNIN_15M_KQL, "PT20M").await {
+            if let Some(rows) = self.la_window(&mut run, src, ws, "la_sp_signin_15m", LA_SP_SIGNIN_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
                 req.sp_signin_samples = map_sp_signin_rows(&rows, now_ms);
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_audit_15m", LA_AUDIT_15M_KQL, "PT20M").await {
+            if let Some(rows) = self.la_window(&mut run, src, ws, "la_audit_15m", LA_AUDIT_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
                 let (ca, sp) = map_audit_rows(&rows, now_ms);
                 req.entra_ca_policy_events = ca;
                 req.sp_audit_events = sp;
                 req.entra_directory_events = map_directory_audit_rows(&rows, now_ms);
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_keyvault_15m", LA_KEYVAULT_15M_KQL, "PT20M").await {
+            if let Some(rows) = self.la_window(&mut run, src, ws, "la_keyvault_15m", LA_KEYVAULT_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
                 req.kv_access_samples = map_keyvault_rows(&rows, now_ms);
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_aoai_15m", LA_AOAI_15M_KQL, "PT20M").await {
+            if let Some(rows) = self.la_window(&mut run, src, ws, "la_aoai_15m", LA_AOAI_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
                 let (usage, per_caller) = map_aoai_rows(&rows, now_ms);
                 aoai_usage = usage;
                 req.aoai_usage_samples = per_caller;
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_egress_15m", LA_EGRESS_15M_KQL, "PT20M").await {
+            if let Some(rows) = self.la_window(&mut run, src, ws, "la_egress_15m", LA_EGRESS_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
                 req.egress_flow_samples = map_egress_rows(&rows, now_ms);
             }
-            if let Some(kql) = build_table_health_24h_kql(&self.config.policy.required_telemetry_tables) {
-                if let Some(rows) = self.la_multi(&mut run, src, ws, "la_table_health_24h", &kql, "P1D").await {
-                    req.telemetry_table_health =
-                        map_table_health_rows(&self.config.policy.required_telemetry_tables, &rows);
-                }
-            }
         }
 
-        // App Service / slot metrics (pq-01) — bounded app count & concurrency.
-        let inventory = self.ensure_app_inventory(src, &mut run).await;
-        let apps: Vec<AppInventoryEntry> = inventory.into_iter().take(self.collection.max_metric_apps).collect();
-        if !apps.is_empty() {
-            let per_call = run.per_call;
-            let results: Vec<(AppInventoryEntry, Result<Value, String>, Result<Value, String>)> = stream::iter(apps)
-                .map(|app| async move {
-                    let (names_a, names_b) = app_metric_names(&app);
-                    let a = build_metrics_path(&app.resource_id, names_a, win_start, win_end);
-                    let ra = bounded(per_call, src.arm_get(&a)).await;
-                    let rb = match names_b {
-                        Some(nb) => {
-                            let b = build_metrics_path(&app.resource_id, nb, win_start, win_end);
-                            bounded(per_call, src.arm_get(&b)).await
-                        }
-                        None => Err(String::from("metric_set_not_applicable")),
-                    };
-                    (app, ra, rb)
-                })
-                .buffer_unordered(METRICS_CONCURRENCY)
-                .collect()
-                .await;
-            let mut store = self.baselines.write().await;
-            let mut any_ok = false;
-            for (app, ra, rb) in results {
-                let Ok(va) = ra else {
-                    if let Err(e) = ra {
-                        run.errors.insert(String::from("metrics_app_service"), sanitize_error(&e));
-                    }
-                    continue;
-                };
-                any_ok = true;
-                let ma = parse_metrics_totals(&va);
-                let (mb, fold_b) = match rb {
-                    Ok(vb) => (parse_metrics_totals(&vb), true),
-                    Err(_) => (BTreeMap::new(), false),
-                };
-                let mut sample = AppServiceTrafficSample {
-                    resource_id: app.resource_id.clone(),
-                    subscription_id: app.subscription_id.clone(),
-                    is_slot_or_staging: app.is_slot,
-                    is_stopped: app.is_stopped,
-                    timestamp_ms: win_start,
-                    requests_count: app_requests_from_metrics(&app, &ma),
-                    http_log_count: http_counts
-                        .get(&app.resource_id.trim_end_matches('/').to_ascii_lowercase())
-                        .copied()
-                        .unwrap_or(0),
-                    bytes_sent: ma.get("BytesSent").copied().unwrap_or(0.0).round() as u64,
-                    cpu_time_ms: (mb.get("CpuTime").copied().unwrap_or(0.0) * 1_000.0).round() as u64,
-                    app_connections: mb.get("AppConnections").copied().unwrap_or(0.0).round() as u64,
-                    ..AppServiceTrafficSample::default()
-                };
-                store.apply_and_fold_traffic(&mut sample, fold_b);
-                req.app_traffic_samples.push(sample);
-            }
-            if any_ok {
-                run.ok.insert(String::from("metrics_app_service"));
+        let graph = self.read_identity_from_graph(&mut run, src, &identity_tables, now_ms).await;
+        signins.extend(graph.signins);
+        let mut signin_groups = group_signins(dedupe_signins(signins));
+        req.entra_signins = signin_groups.pop().unwrap_or_default();
+        req.entra_risk_events.extend(graph.risk_events);
+        req.sp_signin_samples.extend(graph.sp_signins);
+        if !graph.directory_rows.is_empty() {
+            let (ca, sp) = map_audit_rows(&graph.directory_rows, now_ms);
+            req.entra_ca_policy_events.extend(ca);
+            req.sp_audit_events.extend(sp);
+            req.entra_directory_events.extend(map_directory_audit_rows(&graph.directory_rows, now_ms));
+        }
+        use IdentityRecordKind as Kind;
+        for (la_source, kinds) in [
+            ("la_signin_15m", &[Kind::Interactive, Kind::Automatic][..]),
+            ("la_risk_events_15m", &[Kind::RiskEvent]),
+            ("la_sp_signin_15m", &[Kind::ServicePrincipal, Kind::ManagedIdentity]),
+            ("la_audit_15m", &[Kind::DirectoryChange]),
+        ] {
+            if kinds.iter().all(|k| graph.status.from_graph(*k)) {
+                run.replaced.insert(String::from(la_source));
             }
         }
+        let any_identity = Kind::ALL.iter().any(|k| graph.status.from_graph(*k));
+        *self.identity_sources.write().await = graph.status.clone();
+        req.identity_sources = graph.status;
 
-        // AOAI tokens (Metrics `TokenTransaction`) for per-resource usage samples, then baselines.
-        if !aoai_usage.is_empty() {
-            let per_call = run.per_call;
-            let targets: Vec<String> = aoai_usage
-                .iter()
-                .take(self.collection.max_aoai_metric_resources)
-                .map(|u| u.resource_id.clone())
-                .collect();
-            let tokens: BTreeMap<String, f64> = stream::iter(targets)
-                .map(|rid| async move {
-                    let p = build_metrics_path(&rid, "TokenTransaction", win_start, win_end);
-                    let v = bounded(per_call, src.arm_get(&p)).await.ok().map(|v| parse_metrics_totals(&v));
-                    (rid.to_ascii_lowercase(), v.and_then(|m| m.get("TokenTransaction").copied()))
-                })
-                .buffer_unordered(METRICS_CONCURRENCY)
-                .filter_map(|(k, v)| async move { v.map(|t| (k, t)) })
-                .collect()
-                .await;
-            let mut store = self.baselines.write().await;
-            for mut usage in aoai_usage {
-                usage.timestamp_ms = win_start;
-                usage.total_tokens = tokens
-                    .get(&usage.resource_id.to_ascii_lowercase())
-                    .copied()
-                    .unwrap_or(0.0)
-                    .round() as u64;
-                store.apply_and_fold_aoai(&mut usage);
-                req.aoai_usage_samples.push(usage);
-            }
+        // App Service / slot metrics (pq-01): every complete quarter since the last one judged.
+        let mut inventory = self.ensure_app_inventory(src, &mut run).await;
+        inventory.sort_by(|a, b| a.resource_id.cmp(&b.resource_id));
+        if inventory.len() > self.collection.max_metric_apps {
+            run.incomplete.insert(String::from(SOURCE_APP_METRICS), ABSTAIN_COLLECTION_LIMIT);
+            inventory.truncate(self.collection.max_metric_apps);
+        }
+        if !inventory.is_empty() {
+            req.app_traffic_samples = self.read_app_traffic(src, &mut run, &workspaces, inventory, (win_start, win_end), now_ms).await;
+        }
+
+        // Language model use of every account, with or without request logs.
+        let usage = self.read_ai_usage(src, &mut run, &subs, aoai_usage, win_end).await;
+        let has_accounts = !usage.is_empty() || !req.aoai_usage_samples.is_empty();
+        req.aoai_usage_samples.extend(usage);
+        if has_accounts && run.gap_of("la_aoai_15m").is_none() && !self.delivers_ai_request_logs(&run, now_ms).await {
+            run.incomplete.insert(String::from("la_aoai_15m"), ABSTAIN_NO_REQUEST_LOGS);
         }
 
         if subs.is_empty() {
@@ -888,9 +1251,22 @@ impl MandatoryMonitoringObserverState {
         }
 
         req.lane_abstentions = run.lane_abstentions();
+        if !workspaces.is_empty() || any_identity {
+            req.observed_controls =
+                Some(self.observed_log_controls(&run, &req.telemetry_table_health, &req.identity_sources, now_ms).await);
+        }
         let sp = req.sp_signin_samples.clone();
         let kv = req.kv_access_samples.clone();
         let aoai = req.aoai_usage_samples.clone();
+        for entra_signins in signin_groups {
+            let earlier = MandatoryEvaluationRequest {
+                now_ms: Some(now_ms),
+                entra_signins,
+                observed_controls: Some(BTreeSet::new()),
+                ..MandatoryEvaluationRequest::default()
+            };
+            self.evaluate_cycle(earlier).await;
+        }
         let report = if run.ok.is_empty() {
             None
         } else {
@@ -898,8 +1274,115 @@ impl MandatoryMonitoringObserverState {
         };
         self.observe_learned(now_ms, |l| l.observe_cycle(now_ms, &[], &sp, &kv, &aoai)).await;
         self.persist_dirty_baselines(now_ms).await;
+        self.commit_positions(&mut run, now_ms).await;
         self.record_lane_status(LANE_BASELINE, &run, report.as_ref(), None).await;
         report
+    }
+
+    /// Traffic of every app for each complete quarter since the last judged one. An app whose metrics
+    /// cannot be read keeps its position, so the missing quarters are judged later.
+    async fn read_app_traffic(
+        &self,
+        src: &dyn MandatoryTelemetrySource,
+        run: &mut LaneRun,
+        workspaces: &[String],
+        apps: Vec<AppInventoryEntry>,
+        (win_start, win_end): (i64, i64),
+        now_ms: i64,
+    ) -> Vec<AppServiceTrafficSample> {
+        let earliest = win_end - MAX_METRIC_CATCH_UP_MS;
+        let starts: Vec<(AppInventoryEntry, i64)> = {
+            let positions = self.source_positions.read().await;
+            apps.into_iter()
+                .map(|app| {
+                    let start = positions.read_through(SOURCE_APP_METRICS, &app.resource_id).unwrap_or(win_start);
+                    if start < earliest {
+                        run.incomplete.insert(String::from(SOURCE_APP_METRICS), ABSTAIN_GAP_TOO_LONG);
+                    }
+                    (app, start.max(earliest))
+                })
+                .filter(|(_, start)| *start < win_end)
+                .collect()
+        };
+        let Some(oldest) = starts.iter().map(|(_, start)| *start).min() else {
+            // This quarter was judged already.
+            run.ok.insert(String::from(SOURCE_APP_METRICS));
+            return Vec::new();
+        };
+        let mut http_counts = BTreeMap::new();
+        if !workspaces.is_empty() {
+            let kql = LA_APPSVC_HTTP_15M_KQL.replace("__BINS__", &format!("datetime({})", format_iso_utc(oldest)));
+            let timespan = format!("{}/{}", format_iso_utc(oldest), format_iso_utc(now_ms));
+            if let Some(rows) = self.la_multi(run, src, workspaces, "la_appsvc_http_15m", &kql, &timespan).await {
+                http_counts = map_http_log_counts(&rows, win_start);
+            }
+        }
+        let per_call = run.per_call;
+        let results: Vec<(AppInventoryEntry, i64, Result<Value, String>, Option<Result<Value, String>>)> = stream::iter(starts)
+            .map(|(app, start)| async move {
+                let (names_a, names_b) = app_metric_names(&app);
+                let a = build_metrics_path(&app.resource_id, names_a, start, win_end);
+                let ra = bounded(per_call, src.arm_get(&a)).await;
+                let rb = match names_b {
+                    Some(nb) => {
+                        let b = build_metrics_path(&app.resource_id, nb, start, win_end);
+                        Some(bounded(per_call, src.arm_get(&b)).await)
+                    }
+                    None => None,
+                };
+                (app, start, ra, rb)
+            })
+            .buffer_unordered(METRICS_CONCURRENCY)
+            .collect()
+            .await;
+        let stopped_since = self.stopped_since.read().await.clone();
+        let mut store = self.baselines.write().await;
+        let mut samples = Vec::new();
+        for (app, start, ra, rb) in results {
+            let series_a = match ra {
+                Ok(v) => parse_metric_series(&v, win_start),
+                Err(e) => {
+                    run.errors.insert(String::from(SOURCE_APP_METRICS), sanitize_error(&e));
+                    continue;
+                }
+            };
+            run.ok.insert(String::from(SOURCE_APP_METRICS));
+            let (series_b, fold_b) = match rb {
+                Some(Ok(v)) => (parse_metric_series(&v, win_start), true),
+                Some(Err(e)) => {
+                    run.errors.insert(String::from(SOURCE_APP_METRICS), sanitize_error(&e));
+                    (MetricSeries::new(), false)
+                }
+                None => (MetricSeries::new(), false),
+            };
+            let key = app.resource_id.trim_end_matches('/').to_ascii_lowercase();
+            let nothing = BTreeMap::new();
+            let mut at = start;
+            while at < win_end {
+                let ma = series_a.get(&at).unwrap_or(&nothing);
+                let mb = series_b.get(&at).unwrap_or(&nothing);
+                let mut sample = AppServiceTrafficSample {
+                    resource_id: app.resource_id.clone(),
+                    subscription_id: app.subscription_id.clone(),
+                    is_slot_or_staging: app.is_slot,
+                    is_stopped: app.is_stopped && stopped_since.get(&key).is_some_and(|since| *since <= at),
+                    timestamp_ms: at,
+                    requests_count: app_requests_from_metrics(&app, ma),
+                    http_log_count: http_counts.get(&(key.clone(), at)).copied().unwrap_or(0),
+                    bytes_sent: ma.get("BytesSent").copied().unwrap_or(0.0).round() as u64,
+                    cpu_time_ms: (mb.get("CpuTime").copied().unwrap_or(0.0) * 1_000.0).round() as u64,
+                    app_connections: mb.get("AppConnections").copied().unwrap_or(0.0).round() as u64,
+                    ..AppServiceTrafficSample::default()
+                };
+                store.apply_and_fold_traffic(&mut sample, fold_b);
+                samples.push(sample);
+                at += QUARTER_HOUR_MS;
+            }
+            if fold_b || app.is_flex_consumption {
+                run.advances.push((String::from(SOURCE_APP_METRICS), app.resource_id.clone(), win_end));
+            }
+        }
+        samples
     }
 
     pub(crate) async fn persist_dirty_baselines(&self, now_ms: i64) {
@@ -961,12 +1444,12 @@ impl MandatoryMonitoringObserverState {
             .map(|rows| extract_basic_auth_map_from_arg_rows(&rows).0)
             .unwrap_or_default();
 
-        let apps: Vec<Value> = site_rows
-            .iter()
-            .filter(|r| !super::collectors::s(r, "id").is_empty())
-            .take(self.collection.max_weekly_apps)
-            .cloned()
-            .collect();
+        let mut apps: Vec<Value> =
+            site_rows.iter().filter(|r| !super::collectors::s(r, "id").is_empty()).cloned().collect();
+        if apps.len() > self.collection.max_weekly_apps {
+            run.incomplete.insert(String::from("arm_appsettings_list"), ABSTAIN_COLLECTION_LIMIT);
+            apps.truncate(self.collection.max_weekly_apps);
+        }
         let per_call = run.per_call;
         let scm_ref = &scm_map;
         let results: Vec<(Value, Result<String, String>, Result<bool, String>)> = stream::iter(apps)
@@ -1023,6 +1506,7 @@ impl MandatoryMonitoringObserverState {
             now_ms: Some(now_ms),
             weekly_app_config_samples: samples,
             activity_log_coverage: coverage,
+            lane_abstentions: run.lane_abstentions(),
             ..MandatoryEvaluationRequest::default()
         };
         let report = Some(self.evaluate_cycle(req).await);
@@ -1045,7 +1529,9 @@ impl MandatoryMonitoringObserverState {
             return None;
         }
         let inventory = self.ensure_app_inventory(src, &mut run).await;
-        let apps: Vec<AppInventoryEntry> = inventory.into_iter().take(self.collection.max_kudu_apps).collect();
+        let mut apps = inventory;
+        apps.sort_by(|a, b| a.resource_id.cmp(&b.resource_id));
+        let unread_apps = apps.split_off(apps.len().min(self.collection.max_kudu_apps));
         let known_snapshot = self.kudu_known.read().await.clone();
         let per_call = run.per_call;
         let known_ref = &known_snapshot;
@@ -1116,20 +1602,15 @@ impl MandatoryMonitoringObserverState {
 
         let mut snapshots = Vec::new();
         let mut abstained = Vec::new();
+        let mut known_now = Vec::new();
+        for app in unread_apps {
+            abstained.push(kudu_abstained_finding(&app, now_ms, ABSTAIN_COLLECTION_LIMIT));
+        }
         for (app, outcome) in outcomes {
             match outcome {
                 Ok((snap, known)) => {
                     let key = app.resource_id.trim_end_matches('/').to_ascii_lowercase();
-                    if let Ok(blob) = fdai_http_runtime::serde_json::to_value(&known) {
-                        if let Err(err) = self
-                            .persistence
-                            .persist_state_blob(&format!("{KUDU_KNOWN_BLOB_PREFIX}{key}"), &blob, now_ms, None)
-                            .await
-                        {
-                            *self.last_persistence_error.write().await = Some(err);
-                        }
-                    }
-                    self.kudu_known.write().await.insert(key, known);
+                    known_now.push((key, known));
                     snapshots.push(snap);
                 }
                 Err(reason) => {
@@ -1156,6 +1637,15 @@ impl MandatoryMonitoringObserverState {
                 ..MandatoryEvaluationRequest::default()
             };
             let mut r = self.evaluate_cycle(req).await;
+            // New files count as known only when the alert about them can no longer be lost.
+            let safe = self.alerts_are_safe().await;
+            for (key, known) in known_now {
+                let blob = fdai_http_runtime::serde_json::to_value(&known).ok().filter(|_| safe);
+                if let Some(blob) = blob {
+                    self.save_blob(&format!("{KUDU_KNOWN_BLOB_PREFIX}{key}"), &blob, now_ms).await;
+                }
+                self.kudu_known.write().await.insert(key, known);
+            }
             append_abstained_findings(&mut r, abstained);
             self.remember_control_results(&r).await;
             *self.last_report.write().await = Some(r.clone());
@@ -1174,6 +1664,36 @@ impl MandatoryMonitoringObserverState {
                     *guard = l;
                     guard.prune(now_ms);
                 }
+            }
+        }
+        let load = |key| self.persistence.load_state_blobs(key, false, now_ms);
+        let first = |blobs: Vec<(String, Value)>| blobs.into_iter().next().map(|(_, blob)| blob);
+        if let Some(blob) = first(load(DISPATCH_LOG_BLOB_KEY).await?) {
+            if let Ok(saved) = fdai_http_runtime::serde_json::from_value(blob) {
+                self.dispatch_log.lock().await.hydrate(saved);
+            }
+        }
+        if let Some(blob) = first(load(SOURCE_POSITIONS_BLOB_KEY).await?) {
+            if let Ok(saved) = fdai_http_runtime::serde_json::from_value(blob) {
+                self.source_positions.write().await.hydrate(saved);
+            }
+        }
+        if let Some(blob) = first(load(SEEN_EVENTS_BLOB_KEY).await?) {
+            if let Ok(saved) = fdai_http_runtime::serde_json::from_value::<BTreeMap<String, (i64, bool)>>(blob) {
+                let mut seen = self.seen_events.write().await;
+                for (key, value) in saved {
+                    seen.entry(key).or_insert(value);
+                }
+            }
+        }
+        if let Some(blob) = first(load(KNOWN_SETTINGS_BLOB_KEY).await?) {
+            if let Ok(saved) = fdai_http_runtime::serde_json::from_value(blob) {
+                self.known_settings.write().await.hydrate(saved);
+            }
+        }
+        if let Some(blob) = first(load(STOPPED_SINCE_BLOB_KEY).await?) {
+            if let Ok(saved) = fdai_http_runtime::serde_json::from_value::<BTreeMap<String, i64>>(blob) {
+                *self.stopped_since.write().await = saved;
             }
         }
         for (key, blob) in self.persistence.load_state_blobs(KUDU_KNOWN_BLOB_PREFIX, true, now_ms).await? {
@@ -1213,7 +1733,6 @@ impl MandatoryMonitoringObserverState {
                 );
             }
         }
-        let _ = DAY_MS;
         Ok(())
     }
 }
@@ -1336,27 +1855,21 @@ impl MandatoryMonitoringObserverState {
         let digest = coverage_gap_digest(&gaps);
         let previous = self.coverage.read().await.alerted_digest.clone();
         let should_alert = digest.is_some() && digest != previous;
-        let blob = CoverageStateBlob {
-            report: Some(report),
-            alerted_digest: digest.clone(),
+        // The gap counts as reported only when the Console has the alert; otherwise the next check
+        // reports it again.
+        let alerted_digest = match &digest {
+            Some(hex) if should_alert && !self.dispatch_coverage_alert(&gaps, hex).await => previous,
+            _ => digest.clone(),
         };
+        let blob = CoverageStateBlob { report: Some(report), alerted_digest };
         *self.coverage.write().await = blob.clone();
         if let Ok(v) = fdai_http_runtime::serde_json::to_value(&blob) {
-            if let Err(err) = self
-                .persistence
-                .persist_state_blob(ACTIVITY_LOG_COVERAGE_BLOB_KEY, &v, now_ms, None)
-                .await
-            {
-                *self.last_persistence_error.write().await = Some(err);
-            }
-        }
-        if let (true, Some(hex)) = (should_alert, digest) {
-            self.dispatch_coverage_alert(&gaps, &hex).await;
+            self.save_blob(ACTIVITY_LOG_COVERAGE_BLOB_KEY, &v, now_ms).await;
         }
     }
 
-    async fn dispatch_coverage_alert(&self, report: &ActivityLogCoverageReport, digest_hex: &str) {
-        use crate::operational_alert_dispatcher::{dispatch_operational_alert, AlertSeverity, OperationalAlertEvent};
+    async fn dispatch_coverage_alert(&self, report: &ActivityLogCoverageReport, digest_hex: &str) -> bool {
+        use crate::operational_alert_dispatcher::{dispatch_security_alert, AlertSeverity, OperationalAlertEvent};
         let unreadable = report.count(ActivityLogCoverageState::Unreadable);
         let unrouted = report.count(ActivityLogCoverageState::Unrouted);
         let subs: Vec<&str> = report
@@ -1386,9 +1899,10 @@ impl MandatoryMonitoringObserverState {
             observed_at: fdai_http_runtime::format_utc_rfc3339_now(),
         };
         let mut pg_client = self.persistence.checkout_client().await;
-        let _ = dispatch_operational_alert(pg_client.as_mut(), event).await;
+        let stored = dispatch_security_alert(pg_client.as_mut(), event, "").await.is_ok();
         let mut m = self.lane_metrics.write().await;
         m.activity_log_coverage_alerts_emitted = m.activity_log_coverage_alerts_emitted.saturating_add(1);
+        stored
     }
 }
 
@@ -1402,20 +1916,17 @@ pub fn encode_arm_ring_blob(
     json!({ "schema": "fdai.mandatory_monitoring.arm_ring.v1", "events": &events[start..] })
 }
 
-/// Decodes a persisted ARM ring, dropping events older than `ttl_ms` relative to `now_ms`.
+/// Decodes a persisted ARM ring, oldest event first. Its age does not matter: after a long stop the
+/// events before it still belong together with those read next.
 #[must_use]
 pub fn decode_arm_ring_blob(
     blob: &Value,
-    now_ms: i64,
-    ttl_ms: i64,
 ) -> Vec<fdai_domain_core::subscription_security_shield::mandatory_monitoring::MandatoryArmEvent> {
-    let cutoff = now_ms.saturating_sub(ttl_ms);
     let mut out: Vec<fdai_domain_core::subscription_security_shield::mandatory_monitoring::MandatoryArmEvent> = blob
         .get("events")
         .cloned()
         .and_then(|v| fdai_http_runtime::serde_json::from_value(v).ok())
         .unwrap_or_default();
-    out.retain(|e| e.timestamp_ms >= cutoff);
     out.sort_by_key(|e| e.timestamp_ms);
     out
 }

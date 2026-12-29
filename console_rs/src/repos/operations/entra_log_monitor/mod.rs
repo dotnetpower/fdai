@@ -465,6 +465,25 @@ async fn http_get_graph_json(url: &str, bearer: &str) -> Result<Value, (u16, Str
     Err((503, String::from("graph_retry_exhausted")))
 }
 
+/// Password (ROPC) sign-ins cannot be told apart, or non-interactive ones were not read.
+const SIGNIN_PROTOCOL_UNAVAILABLE: &str = "signin_protocol_unavailable";
+
+fn add_new_records(records: &mut Vec<Value>, more: Vec<Value>) {
+    let id = |r: &Value| r.get("id").and_then(Value::as_str).map(String::from);
+    let mut seen: BTreeSet<String> = records.iter().filter_map(id).collect();
+    records.extend(more.into_iter().filter(|r| id(r).map_or(true, |id| seen.insert(id))));
+}
+
+/// Whether sign-ins were read without what only the beta resource or the workspace tables tell.
+fn signins_limited(graph: &SurfaceCollectResult, workspace: &SurfaceCollectResult) -> bool {
+    let has_protocol = |r: &Value| {
+        ["AuthenticationProtocol", "authenticationProtocol"]
+            .iter()
+            .any(|key| r.get(*key).and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty()))
+    };
+    graph.status == "measured" && !workspace.records.iter().any(has_protocol)
+}
+
 async fn fetch_graph_paginated(initial_url: &str, bearer: &str) -> SurfaceCollectResult {
     let mut records = Vec::new();
     let mut next_url = Some(initial_url.to_string());
@@ -1541,39 +1560,38 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
 
     let since_iso = unix_ms_to_utc_rfc3339(now_ms.saturating_sub(window_duration_ms(win)));
     let signin_url = format!("{GRAPH_SIGNINS_URL}&$filter=createdDateTime%20ge%20{since_iso}");
-    let beta_signin_url = format!(
-        "{GRAPH_BETA_SIGNINS_URL}&$filter=createdDateTime%20ge%20{since_iso}%20and%20signInEventTypes/any(t:%20t%20eq%20'nonInteractiveUser'%20or%20t%20eq%20'servicePrincipal'%20or%20t%20eq%20'managedIdentity')"
+    // Only the beta resource says which protocol was used and returns the other kinds of sign-in.
+    let beta_url = |kinds: &str| {
+        format!("{GRAPH_BETA_SIGNINS_URL}&$filter=createdDateTime%20ge%20{since_iso}%20and%20signInEventTypes/any(t:%20{kinds})")
+    };
+    let interactive_url = beta_url("t%20eq%20'interactiveUser'");
+    let others_url = beta_url(
+        "t%20eq%20'nonInteractiveUser'%20or%20t%20eq%20'servicePrincipal'%20or%20t%20eq%20'managedIdentity'",
     );
     let audit_url = format!("{GRAPH_DIRECTORY_AUDITS_URL}&$filter=activityDateTime%20ge%20{since_iso}");
 
     let graph_token = adapter.acquire_bearer_token(GRAPH_RESOURCE, None).await;
-    let (signins_res, audits_res, la_res, identity) = match graph_token {
+    let (signins_res, audits_res, la_res, identity, limited) = match graph_token {
         Ok(bearer) => {
-            let (v1_signins, beta_signins, audits, la, identity) = tokio::join!(
-                fetch_graph_paginated(&signin_url, &bearer),
-                fetch_graph_paginated(&beta_signin_url, &bearer),
+            let (interactive, others, audits, la, identity) = tokio::join!(
+                fetch_graph_paginated(&interactive_url, &bearer),
+                fetch_graph_paginated(&others_url, &bearer),
                 fetch_graph_paginated(&audit_url, &bearer),
                 la_future,
                 read_identity_context(&bearer)
             );
-            let mut merged = v1_signins;
-            if beta_signins.status == "measured" || !beta_signins.records.is_empty() {
-                let mut seen: BTreeSet<String> = merged
-                    .records
-                    .iter()
-                    .filter_map(|r| r.get("id").and_then(Value::as_str).map(String::from))
-                    .collect();
-                for r in beta_signins.records {
-                    let is_new = r
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .map_or(true, |id| seen.insert(id.to_string()));
-                    if is_new {
-                        merged.records.push(r);
-                    }
-                }
-            }
-            (merged, audits, la, identity)
+            let complete = interactive.status == "measured" && others.status == "measured";
+            // v1.0 still shows failures, addresses and accounts.
+            let mut merged = if interactive.status == "measured" {
+                interactive
+            } else {
+                let mut v1 = fetch_graph_paginated(&signin_url, &bearer).await;
+                add_new_records(&mut v1.records, interactive.records);
+                v1
+            };
+            add_new_records(&mut merged.records, others.records);
+            let limited = !complete && signins_limited(&merged, &la);
+            (merged, audits, la, identity, limited)
         }
         Err(_) => {
             let la = la_future.await;
@@ -1587,7 +1605,7 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
                 records: Vec::new(),
                 reason: Some("graph_token_unavailable"),
             };
-            (signins, audits, la, IdentityContext::default())
+            (signins, audits, la, IdentityContext::default(), false)
         }
     };
 
@@ -1605,12 +1623,14 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
     } else {
         let all_graph_measured =
             signins_res.status == "measured" && audits_res.status == "measured";
-        let state = if all_graph_measured {
+        let state = if all_graph_measured && !limited {
             "measured"
         } else {
             "partial"
         };
-        let reason = if all_graph_measured {
+        let reason = if all_graph_measured && limited {
+            SIGNIN_PROTOCOL_UNAVAILABLE
+        } else if all_graph_measured {
             "ok"
         } else {
             signins_res

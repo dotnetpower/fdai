@@ -438,7 +438,9 @@ pub fn synthesize_extended_runtime_events(
             && (op.contains("update application")
                 || op.contains("update service principal")
                 || op.contains("service principal credentials"));
-        if is_cert_op {
+        if rec.adds_no_key() && !rec.is_secret_removal {
+            // The keys are the same as before.
+        } else if is_cert_op {
             push_runtime_event(
                 &mut events,
                 "m365_audit",

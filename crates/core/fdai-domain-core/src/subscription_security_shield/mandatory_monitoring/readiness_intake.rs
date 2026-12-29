@@ -277,7 +277,7 @@ pub(super) fn extended_policy_advisories(
     policy: &MandatoryMonitoringPolicy,
 ) -> Vec<PolicyReadinessAdvisory> {
     let mut out = Vec::new();
-    if policy.cicd_principals.is_empty() {
+    if policy.cicd_principals.is_empty() && !policy.normal_work_reviewed {
         out.push(optional_allowlist_advisory(
             "extended_controls_without_cicd_principals",
             "cicd_principals",
@@ -298,7 +298,7 @@ pub(super) fn extended_policy_advisories(
             ),
         ));
     }
-    if policy.allowed_key_callers.is_empty() {
+    if policy.allowed_key_callers.is_empty() && !policy.normal_work_reviewed {
         out.push(optional_allowlist_advisory(
             "data_key_lookup_without_allowed_key_callers",
             "allowed_key_callers",
@@ -313,7 +313,7 @@ pub(super) fn extended_policy_advisories(
             ),
         ));
     }
-    if policy.allowed_disk_export_callers.is_empty() {
+    if policy.allowed_disk_export_callers.is_empty() && !policy.normal_work_reviewed {
         out.push(optional_allowlist_advisory(
             "empty_allowed_disk_export_callers",
             "allowed_disk_export_callers",
@@ -328,7 +328,7 @@ pub(super) fn extended_policy_advisories(
             ),
         ));
     }
-    if policy.approved_high_cost_compute_callers.is_empty() {
+    if policy.approved_high_cost_compute_callers.is_empty() && !policy.normal_work_reviewed {
         out.push(optional_allowlist_advisory(
             "empty_approved_high_cost_compute_callers",
             "approved_high_cost_compute_callers",

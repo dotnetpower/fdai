@@ -404,7 +404,7 @@ impl StreamingM365AuditEvaluator {
         let mods_low = rec.modified_properties_summary.to_ascii_lowercase();
         let mut ext_events: Vec<M365ExtendedEvent> = Vec::new();
         let is_cred_remove = is_credential_remove_op(rec, &op_low);
-        let is_cred_add = is_credential_add_op(&op_low, &mods_low);
+        let is_cred_add = is_credential_add_op(&op_low, &mods_low) && !rec.adds_no_key();
         if is_cred_add && !is_cred_remove {
             let is_temp_name = self.ext_audit.record_credential_add(
                 rec,

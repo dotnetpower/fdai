@@ -225,7 +225,7 @@ async fn live_http_multi_surface_collector_reports_complete_coverage_and_blind_s
             get(|| async { Json(json!({ "access_token": "mock-token-multi", "expires_in": "3600" })) }),
         )
         .route(
-            "/v1.0/auditLogs/signIns",
+            "/beta/auditLogs/signIns",
             get(|| async {
                 Json(json!({
                     "value": [{
@@ -466,6 +466,8 @@ async fn graph_signin_pagination_correlates_cross_page_spray_and_blocks_ssrf_nex
 
     assert_eq!(page_hits.load(Ordering::SeqCst), 2, "must follow valid nextLink and stop on evil SSRF nextLink");
     assert_eq!(receipt.entra_graph_status, SurfaceObservationStatus::Observed);
+    // Here beta did not answer, so v1.0 had to do: a password spray is still found, but the gap is named.
+    assert!(receipt.blind_spots.iter().any(|b| b == live_collect::LIMITED_SIGNINS));
     assert!(
         sigs.iter().any(|s| s.signal_id.starts_with("entra-ip-spray-203.0.113.55")),
         "cross-page IP-fanout Password Spray MUST be detected: {sigs:?}"
@@ -782,4 +784,66 @@ fn ai_agent_kql_constants_comply_with_telemetry_privacy_and_collection_policies(
     assert!(delta_src["max_requests_per_window"].as_u64().unwrap_or(0) > 0);
     assert!(delta_src["global_concurrency_limit"].as_u64().unwrap_or(0) > 0);
     assert!(delta_src["max_run_seconds"].as_u64().unwrap_or(0) > 0);
+}
+
+#[tokio::test]
+async fn an_interactive_password_grant_is_found_without_a_workspace() -> Result<(), String> {
+    use fdai_http_runtime::axum::{extract::RawQuery, routing::get, Json, Router};
+    let empty = || async { Json(json!({ "value": [] })) };
+    let mock = Router::new()
+        .route(
+            "/metadata/identity/oauth2/token",
+            get(|| async { Json(json!({ "access_token": "mock-tok", "expires_in": "3600" })) }),
+        )
+        .route(
+            "/beta/auditLogs/signIns",
+            get(|RawQuery(query): RawQuery| async move {
+                // Microsoft Graph returns a kind of sign-in only when the filter names it.
+                let interactive = query.is_some_and(|q| q.contains("'interactiveUser'") || q.contains("%27interactiveUser%27"));
+                Json(json!({ "value": if interactive { json!([{
+                    "id": "s1", "createdDateTime": "2025-10-09T08:50:00Z", "userPrincipalName": "user1@example.invalid",
+                    "ipAddress": "203.0.113.5", "status": {"errorCode": 0}, "authenticationProtocol": "ropc",
+                    "authenticationRequirement": "singleFactorAuthentication", "conditionalAccessStatus": "notApplied",
+                    "userAgent": "Go-http-client/1.1", "appId": "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
+                    "appDisplayName": "Microsoft Azure CLI", "resourceDisplayName": "Windows Azure Service Management API"
+                }]) } else { json!([]) } }))
+            }),
+        )
+        .route("/v1.0/auditLogs/directoryAudits", get(empty))
+        .route("/v1.0/identityProtection/riskDetections", get(empty));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+    let base = format!("http://{}", listener.local_addr().map_err(|e| e.to_string())?);
+    let server = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, mock).await;
+    });
+    let imds = format!("{base}/metadata/identity/oauth2/token");
+    let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
+    let (sigs, receipt) = collect_multi_surface_telemetry_live_with_receipt(
+        &adapter, Some(&imds), 1_760_000_000_000, Some(&base), Some(&base), Some(""), true,
+    )
+    .await;
+    server.abort();
+    assert!(sigs.iter().any(|s| s.signal_id.starts_with("entra-ropc-bypass-")), "{sigs:?}");
+    assert!(!receipt.blind_spots.iter().any(|b| b == live_collect::LIMITED_SIGNINS));
+    Ok(())
+}
+
+#[test]
+fn a_certificates_and_secrets_record_counts_only_with_a_new_key() {
+    let found = |old: &str, new: &str| {
+        let row = json!({"activityDateTime": "2026-12-07T05:10:00Z", "result": "success",
+            "activityDisplayName": "Update application \u{2013} Certificates and secrets management ",
+            "initiatedBy": {"user": {"userPrincipalName": "dev@example.invalid"}},
+            "targetResources": [{"id": "app-1", "type": "Application", "displayName": "app-1",
+                "modifiedProperties": [{"displayName": "KeyDescription", "oldValue": old, "newValue": new}]}]});
+        parse_entra_and_graph_agentic_logs(&json!({"value": [row]}), 1_796_600_000_000)
+            .into_iter()
+            .filter(|s| s.kind == ActivitySignalKind::StealthPersistenceMutated)
+            .count()
+    };
+    let one = r#"["[KeyIdentifier=k1,KeyType=Password,KeyUsage=Verify,DisplayName=ci]"]"#;
+    assert_eq!([found("[]", "[]"), found(one, "[]"), found(one, one)], [0, 0, 0]);
+    // The audit rule, the threat rule and the sign-in parser each tell of a new key.
+    assert!(found("[]", one) >= 3);
+    assert!(found("", "") >= 3);
 }

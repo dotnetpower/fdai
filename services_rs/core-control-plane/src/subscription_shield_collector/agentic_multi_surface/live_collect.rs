@@ -288,6 +288,39 @@ async fn paginate_graph_collection(
     (ok, rows)
 }
 
+/// Blind spot: password (ROPC) sign-ins cannot be told apart, or non-interactive ones were not read.
+pub(crate) const LIMITED_SIGNINS: &str = "entra_graph_signins:ProtocolUnavailable";
+
+/// Reads interactive sign-ins as `(read, with protocol, rows)`. Only the beta resource says which
+/// protocol was used, so v1.0 is the fallback: it still shows failures, addresses, and accounts.
+async fn read_interactive_signins(
+    graph_base: &str,
+    graph_token: &str,
+    page_size: u32,
+    since_iso: &str,
+    max_pages: usize,
+) -> (bool, bool, Vec<Value>) {
+    let filter = format!("$top={page_size}&$filter=createdDateTime%20ge%20{since_iso}");
+    let beta = format!(
+        "{graph_base}/beta/auditLogs/signIns?{filter}%20and%20signInEventTypes/any(t:%20t%20eq%20'interactiveUser')"
+    );
+    let (ok, rows, error) = paginate_graph_collection_ex(graph_base, beta, graph_token, max_pages).await;
+    if ok && error.is_none() {
+        return (true, true, rows);
+    }
+    let v1 = format!("{graph_base}/v1.0/auditLogs/signIns?{filter}");
+    let (v1_ok, v1_rows) = paginate_graph_collection(graph_base, v1, graph_token, max_pages).await;
+    let mut seen: std::collections::BTreeSet<String> =
+        rows.iter().filter_map(|r| r.get("id").and_then(Value::as_str).map(String::from)).collect();
+    let mut merged = rows;
+    merged.extend(
+        v1_rows
+            .into_iter()
+            .filter(|r| r.get("id").and_then(Value::as_str).map_or(true, |id| seen.insert(id.to_string()))),
+    );
+    (ok || v1_ok, false, merged)
+}
+
 const MAX_IDENTITY_ROWS: usize = 8_192;
 
 /// Live read-only multi-surface telemetry collector supporting zero-config multi-workspace
@@ -332,6 +365,8 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
     let mut signals = Vec::new();
     let mut live_payload = MultiSurfaceLivePayload::default();
     let mut extra_blind_spots: Vec<String> = Vec::new();
+    // Microsoft Graph gave sign-ins, but not every kind or not how the password was sent.
+    let mut signins_limited = false;
     // A test against a local service must not share what this process remembers.
     let mut own_watch = allow_loopback_test.then(IdentityWatch::default);
     let mut look_backs: Vec<LookBack> = Vec::new();
@@ -380,44 +415,32 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                 Ok(graph_token) => {
                     // 45-minute sliding overlap covers Entra Graph 2-15m eventual consistency lag.
                     let since_iso = format_rfc3339_from_unix_secs((now_ms / 1_000).saturating_sub(2_700));
-                    let signin_filter = format!("createdDateTime%20ge%20{since_iso}");
                     let audit_filter = format!("activityDateTime%20ge%20{since_iso}");
 
-                    // 1a. Interactive user sign-ins (/v1.0/auditLogs/signIns)
-                    let (v1_signin_ok, mut merged_signin_rows) = paginate_graph_collection(
-                        &graph_base,
-                        format!("{graph_base}/v1.0/auditLogs/signIns?$top=200&$filter={signin_filter}"),
-                        &graph_token,
-                        MAX_GRAPH_SIGNIN_PAGES,
-                    )
-                    .await;
+                    // 1a. Interactive user sign-ins.
+                    let (signin_ok, has_protocol, mut merged_signin_rows) =
+                        read_interactive_signins(&graph_base, &graph_token, 200, &since_iso, MAX_GRAPH_SIGNIN_PAGES).await;
 
-                    // 1b. Non-interactive, Service Principal, and Managed Identity sign-ins (/beta/auditLogs/signIns)
+                    // 1b. Non-interactive, Service Principal, and Managed Identity sign-ins, which only beta returns.
                     let beta_url = format!(
                         "{graph_base}/beta/auditLogs/signIns?$top=200&$filter=createdDateTime%20ge%20{since_iso}%20and%20signInEventTypes/any(t:%20t%20eq%20'nonInteractiveUser'%20or%20t%20eq%20'servicePrincipal'%20or%20t%20eq%20'managedIdentity')"
                     );
-                    let (beta_signin_ok, beta_rows) = paginate_graph_collection(
+                    let (others_ok, beta_rows) = paginate_graph_collection(
                         &graph_base,
                         beta_url,
                         &graph_token,
                         MAX_GRAPH_SIGNIN_PAGES / 2,
                     )
                     .await;
-                    if beta_signin_ok {
-                        let mut seen_ids: std::collections::BTreeSet<String> = merged_signin_rows
-                            .iter()
-                            .filter_map(|r| r.get("id").and_then(Value::as_str).map(String::from))
-                            .collect();
-                        for r in beta_rows {
-                            let is_new = r
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .map_or(true, |id| seen_ids.insert(id.to_string()));
-                            if is_new {
-                                merged_signin_rows.push(r);
-                            }
-                        }
-                    }
+                    signins_limited = signin_ok && !(has_protocol && others_ok);
+                    let mut seen_ids: std::collections::BTreeSet<String> = merged_signin_rows
+                        .iter()
+                        .filter_map(|r| r.get("id").and_then(Value::as_str).map(String::from))
+                        .collect();
+                    // What was read before a failure still counts.
+                    merged_signin_rows.extend(beta_rows.into_iter().filter(|r| {
+                        r.get("id").and_then(Value::as_str).map_or(true, |id| seen_ids.insert(id.to_string()))
+                    }));
 
                     if !merged_signin_rows.is_empty() {
                         for row in &merged_signin_rows {
@@ -474,13 +497,8 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                             MAX_GRAPH_SIGNIN_PAGES,
                         )
                         .await;
-                        let (_, late) = paginate_graph_collection(
-                            &graph_base,
-                            format!("{graph_base}/v1.0/auditLogs/signIns?$top=999&$filter=createdDateTime%20ge%20{signin_from}"),
-                            &graph_token,
-                            MAX_GRAPH_SIGNIN_PAGES / 2,
-                        )
-                        .await;
+                        let (_, _, late) =
+                            read_interactive_signins(&graph_base, &graph_token, 999, &signin_from, MAX_GRAPH_SIGNIN_PAGES / 2).await;
                         look_backs.push(LookBack {
                             is_past: hours == FIRST_LOOK_BACK_HOURS,
                             audits: changes.iter().map(|r| {
@@ -587,7 +605,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
 
                     // Honest epistemic status: do NOT mark Entra Graph `Observed` when BOTH core
                     // signIns and directoryAudits failed (e.g., 403 missing AuditLog.Read.All or 429).
-                    if !v1_signin_ok {
+                    if !signin_ok {
                         extra_blind_spots.push(String::from("entra_graph_signins:QueryFailed"));
                     }
                     if !audit_ok {
@@ -596,7 +614,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                     if !risk_ok {
                         extra_blind_spots.push(String::from("entra_graph_risk_detections:QueryFailed"));
                     }
-                    receipt.entra_graph_status = if v1_signin_ok || audit_ok {
+                    receipt.entra_graph_status = if signin_ok || audit_ok {
                         SurfaceObservationStatus::Observed
                     } else {
                         SurfaceObservationStatus::QueryFailed
@@ -831,6 +849,10 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
     // The list is long only in a busy tenant; what matters most must survive the cut.
     signals.sort_by(|a, b| b.anomaly_score_x100.cmp(&a.anomaly_score_x100));
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
+    // The workspace tables carry the protocol of every kind of sign-in.
+    if signins_limited && !live_payload.entra_signins.iter().any(|r| !r.authentication_protocol.trim().is_empty()) {
+        extra_blind_spots.push(String::from(LIMITED_SIGNINS));
+    }
     let mut final_receipt = receipt.finalize(signals.len());
     for spot in extra_blind_spots {
         if !final_receipt.blind_spots.contains(&spot) {
@@ -881,7 +903,10 @@ pub async fn collect_multi_surface_telemetry_live_with_receipt(
                 .await;
                 empty_receipt.entra_graph_status = g_rec.entra_graph_status;
                 g_sigs.truncate(MAX_MULTI_SURFACE_SIGNALS);
-                let fin = empty_receipt.finalize(g_sigs.len());
+                let mut fin = empty_receipt.finalize(g_sigs.len());
+                fin.blind_spots.extend(g_rec.blind_spots.into_iter().filter(|b| b.starts_with("entra_graph_")));
+                fin.blind_spots.sort();
+                fin.blind_spots.dedup();
                 return (g_sigs, fin);
             }
         }
