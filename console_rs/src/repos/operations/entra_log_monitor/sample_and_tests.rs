@@ -520,6 +520,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_new_key_or_an_application_permission_is_listed_as_a_change_of_an_application() {
+        let listed = |name: &str, old: &str, new: &str| {
+            let row = json!({"activityDateTime": "2026-02-02T02:00:00Z", "activityDisplayName": name, "result": "success",
+                "initiatedBy": {"user": {"userPrincipalName": "admin@contoso-example.com"}},
+                "targetResources": [{"id": "a-1", "displayName": "app-1",
+                    "modifiedProperties": [{"displayName": "KeyDescription", "oldValue": old, "newValue": new}]}]});
+            classify_directory_audit_event(&row, 1_770_000_000_000, &test_hmac_key(), 0).map(|(signal, _)| signal.category)
+        };
+        let update = "Update application \u{2013} Certificates and secrets management ";
+        let one = r#"["[KeyIdentifier=k1,KeyType=Password,KeyUsage=Verify,DisplayName=ci]"]"#;
+        assert_eq!(listed(update, "[]", "[]"), None);
+        assert_eq!(listed(update, one, "[]"), None);
+        assert_eq!(listed(update, "[]", one), Some("app_credential_change"));
+        assert_eq!(listed(update, "", ""), Some("app_credential_change"));
+        assert_eq!(listed("Add app role assignment grant to user", "", ""), None);
+        assert_eq!(listed("Add app role assignment to service principal", "", ""), Some("consent_grant_change"));
+    }
+
+    #[test]
     fn a_flood_of_credential_changes_keeps_the_rarer_categories_in_the_list() {
         let now_ms = 1_770_000_000_000_i64;
         let row = |i: i64, name: &str| {

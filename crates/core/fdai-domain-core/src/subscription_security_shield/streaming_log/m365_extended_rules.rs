@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use fdai_contracts::subscription_security::ActivitySignalKind;
 
+use super::super::entra_app_changes::is_app_role_for_people;
 use super::super::m365_audit_detector::{is_suspicious_temp_secret_name, M365AuditRecord};
 use super::sp_secret_and_advanced::SpSecretTrackingEntry;
 
@@ -42,7 +43,7 @@ pub(super) fn is_credential_add_op(op_low: &str, mods_low: &str) -> bool {
     ((op_low.contains("update application") || op_low.contains("update service principal"))
         && (op_low.contains("certificate") || op_low.contains("secret")))
         || op_low.contains("add service principal credentials")
-        || op_low.contains("add app role assignment")
+        || (op_low.contains("add app role assignment") && !is_app_role_for_people(op_low))
         || (is_fic_operation(op_low, mods_low)
             && !op_low.contains("remove")
             && !op_low.contains("delete"))

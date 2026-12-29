@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
 use serde_json::Value;
 
+use super::entra_app_changes::{is_app_role_for_people, key_list_change, KeyListChange};
 use super::entra_signin_detector::parse_iso8601_utc_ms;
 
 pub const MAX_M365_AUDIT_SIGNALS: usize = 2_048;
@@ -70,6 +71,16 @@ pub struct M365AuditRecord {
     pub modified_properties_summary: String,
     /// Names and identifiers of everything the change touched, in lower case.
     pub target_names: Vec<String>,
+    /// The record lists the keys of an application and every one was there before.
+    pub no_key_added: bool,
+}
+
+impl M365AuditRecord {
+    /// A "certificates and secrets" record of a new application without a key or of a removed key.
+    #[must_use]
+    pub fn adds_no_key(&self) -> bool {
+        self.no_key_added && super::entra_app_changes::is_key_list_operation(&self.operation)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -578,6 +589,24 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
             }
         }
     }
+    let own = ad.get("ModifiedProperties").or_else(|| ad.get("modifiedProperties"));
+    let of_targets = parsed_targets.iter().filter_map(Value::as_array).flatten();
+    let properties = own
+        .into_iter()
+        .chain(of_targets.filter_map(|t| t.get("modifiedProperties").or_else(|| t.get("ModifiedProperties"))))
+        .filter_map(Value::as_array)
+        .flatten();
+    match key_list_change(properties) {
+        KeyListChange::Added(key) => {
+            // The first key of the list can be an old one.
+            if let Some(id) = extract_key_id_from_credential_blob(&key) {
+                rec.secret_key_id = id;
+            }
+            rec.secret_display_name = key.chars().take(160).collect();
+        }
+        KeyListChange::NoneAdded => rec.no_key_added = true,
+        KeyListChange::Unknown => {}
+    }
     if let Some(details) = ad
         .get("AdditionalDetails")
         .or_else(|| ad.get("additionalDetails"))
@@ -846,12 +875,19 @@ pub fn is_suspicious_temp_secret_name(name: &str) -> bool {
     if low.contains("diag-i") {
         return true;
     }
-    low.split(|c: char| !c.is_ascii_alphanumeric()).any(|seg| {
-        matches!(
-            seg,
-            "tmp" | "temp" | "subenum" | "verify" | "ephemeral" | "probe"
-        )
-    })
+    let has_word = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric()).any(|seg| {
+            matches!(
+                seg,
+                "tmp" | "temp" | "subenum" | "verify" | "ephemeral" | "probe"
+            )
+        })
+    };
+    // A whole key description holds `KeyUsage=Verify` for every key, so only its names count.
+    if low.contains("keyidentifier=") && low.contains("displayname=") {
+        return low.split("displayname=").skip(1).any(|rest| has_word(rest.split(']').next().unwrap_or(rest)));
+    }
+    has_word(&low)
 }
 
 fn row_cells_to_ual_record(cols: &[String], cmap: &UalColMap, default_ts_ms: i64) -> M365AuditRecord {
@@ -1051,7 +1087,7 @@ pub fn evaluate_m365_audit_records(
             || op_clean.contains("add service principal password")
             || op_clean.contains("add key credential")
             || op_clean.contains("add federated identity credential");
-        let is_app_cred = is_app_cred && !rec.is_secret_removal;
+        let is_app_cred = is_app_cred && !rec.is_secret_removal && !rec.adds_no_key();
         if is_app_cred {
             summary.entra_persistence_events += 1;
             if dedup_events.insert((actor_label.to_string(), format!("app-cred:{op_clean}"))) {
@@ -1072,7 +1108,7 @@ pub fn evaluate_m365_audit_records(
 
         let is_oauth_or_sp = op_clean == "consent to application"
             || op_clean.contains("add delegated permission grant")
-            || op_clean.contains("add app role assignment")
+            || (op_clean.contains("add app role assignment") && !is_app_role_for_people(op_clean))
             || op_clean == "add service principal";
         if is_oauth_or_sp {
             summary.oauth_consent_and_grant_events += 1;
@@ -1568,7 +1604,9 @@ pub fn evaluate_m365_audit_records(
             || op_clean.contains("add service principal credential")
             || op_clean.contains("add service principal password")
             || op_clean.contains("add key credential")
-            || (op_clean.contains("certificates and secrets management") && !rec.is_secret_removal);
+            || (op_clean.contains("certificates and secrets management")
+                && !rec.is_secret_removal
+                && !rec.adds_no_key());
         let is_remove = rec.is_secret_removal
             || op_clean.contains("remove application credential")
             || op_clean.contains("remove service principal credential")

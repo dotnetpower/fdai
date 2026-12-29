@@ -47,6 +47,8 @@ pub use entra_signin_detector::{
     parse_risk_event_tokens_str, EntraSignInDetectionReport, EntraSignInDetectionSummary,
     EntraSignInErrorClass, EntraSignInRecord, MAX_CSV_ROWS_PARSED,
 };
+pub mod entra_app_changes;
+pub use entra_app_changes::{is_app_role_for_people, is_key_list_operation, key_list_change, KeyListChange};
 pub mod m365_audit_detector;
 pub use m365_audit_detector::{
     evaluate_m365_audit_csv, evaluate_m365_audit_records, evaluate_m365_audit_rows,

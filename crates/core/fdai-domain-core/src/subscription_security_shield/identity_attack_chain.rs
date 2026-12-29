@@ -19,6 +19,7 @@ use super::entra_advanced_detectors::{
     is_device_code_protocol, is_directory_sync_signin, is_ropc_protocol, is_script_tool_user_agent,
     is_sensitive_sp_resource, is_single_factor_auth,
 };
+use super::entra_app_changes::is_app_role_for_people;
 use super::entra_signin_detector::{
     classify_entra_error_code, EntraSignInDetectionSummary, EntraSignInErrorClass, EntraSignInRecord,
 };
@@ -287,7 +288,7 @@ fn step_of(op: &str, r: &M365AuditRecord) -> Option<(Phase, &'static str)> {
     if op == "confirmaccountcompromised" || op.contains("confirm user compromised") {
         return Some((Phase::Response, "account confirmed as compromised"));
     }
-    if op.starts_with("remove") && has(&["credential", "secret", "key", "password", "owner"]) || r.is_secret_removal {
+    if op.starts_with("remove") && has(&["credential", "secret", "key", "password", "owner"]) || r.is_secret_removal || r.adds_no_key() || is_app_role_for_people(op) {
         return None;
     }
     if has(&["set domain authentication", "federated domain", "federation settings"]) {

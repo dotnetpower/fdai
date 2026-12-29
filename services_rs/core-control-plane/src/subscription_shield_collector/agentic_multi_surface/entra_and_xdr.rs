@@ -283,9 +283,8 @@ pub fn parse_entra_and_graph_agentic_logs(
     );
     signals.extend(parse_wave1_entra_posture_payload(payload, default_ts_ms));
     // Refused changes, role activations and their echo need no finding of their own.
-    let quiet = quiet_directory_rows(
-        &rows.iter().map(|r| parse_m365_audit_record_from_json(r, default_ts_ms)).collect::<Vec<_>>(),
-    );
+    let changes: Vec<_> = rows.iter().map(|r| parse_m365_audit_record_from_json(r, default_ts_ms)).collect();
+    let quiet = quiet_directory_rows(&changes);
 
     let mut graph_recon_by_app: BTreeMap<String, usize> = BTreeMap::new();
     let mut signin_records: Vec<EntraSignInRecord> = Vec::with_capacity(rows.len());
@@ -500,7 +499,7 @@ pub fn parse_entra_and_graph_agentic_logs(
             || activity_norm.contains("add service principal credentials")
             || activity_norm.contains("add service principal password")
             || activity_norm.contains("add key credential")
-            || activity_norm.contains("certificates and secrets management")
+            || (activity_norm.contains("certificates and secrets management") && !changes[idx].adds_no_key())
             || activity_norm.contains("add federated identity credential")
             || activity_norm.contains("add owner to application")
             || activity_norm.contains("add owner to service principal");
@@ -567,7 +566,9 @@ pub fn parse_entra_and_graph_agentic_logs(
         }
 
         if !activity_norm.is_empty() || !target_role_low.is_empty() || !request_uri_low.is_empty() {
-            let row_audit_text = format!("{activity_norm} {target_role_low} {request_uri_low}");
+            // The name of a key list record alone matches a rule about a new key.
+            let told = if changes[idx].adds_no_key() { "" } else { activity_norm.as_str() };
+            let row_audit_text = format!("{told} {target_role_low} {request_uri_low}");
             for (mi, m) in evaluate_threat_text(ThreatSurface::CloudIam, &row_audit_text)
                 .iter()
                 .take(2)
