@@ -208,7 +208,7 @@
         badge: { text: rec.statusText, tone: rec.tone === "auto" ? "neutral" : rec.tone },
         meta: safeFormatTimezone(rec.time, "full"),
         summary: evTr(rec.summaryNote),
-        targets: rec.targetText ? [{ name: rec.targetText, type: (ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", icon: /\/providers\//i.test(ref) ? "" : rec.targetIcon, sub: auditTargetGroup(ref) }] : [],
+        targets: rec.targetText ? [{ name: rec.targetText, ref, type: (ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", icon: /\/providers\//i.test(ref) ? "" : rec.targetIcon, sub: auditTargetGroup(ref) }] : [],
         facts: [
           [evTx("기록한 에이전트", "Recorded by"), evAgentText(rec.actor)],
           [evTx("적용한 규칙", "Rule"), /^azure-policy\./i.test(rec.ruleId || "") ? evRuleText(rec.ruleId) : rec.ruleId ? evTr(evAuditPlain(rec).rule) : ""],

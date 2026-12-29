@@ -508,4 +508,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "화면 설정 파일 불러오기": "Load display settings from a file",
   "브라우저 저장 공간 확인": "Check the browser storage",
   "화면 표시": "Display",
+  "시스템 상태 나누어 보기": "System status views",
+  "환경 변수 복사": "Copy the environment variables",
+  "(새 탭에서 열림)": "(opens in new tab)",
 });

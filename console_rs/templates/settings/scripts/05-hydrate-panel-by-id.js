@@ -160,7 +160,7 @@
       const topPulse = document.getElementById("slLivePulseSummary");
       if (topPulse) {
         const pulseText = age ? `실시간 연결됨 · DB 응답 ${lat} · ${age}` : `실시간 연결됨 · DB 응답 ${lat}`;
-        topPulse.textContent = pulseText;
+        topPulse.textContent = "실시간";
         topPulse.setAttribute("data-ut-tip", pulseText);
         document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
       }
@@ -259,7 +259,7 @@
       const topPulse = document.getElementById("slLivePulseSummary");
       if (topPulse) {
         const pulseText = measured ? `${pulseLine} · 방금 전` : pulseLine;
-        topPulse.textContent = pulseText;
+        topPulse.textContent = measured ? "실시간" : pulseLine;
         topPulse.setAttribute("data-ut-tip", pulseText);
         document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
       }

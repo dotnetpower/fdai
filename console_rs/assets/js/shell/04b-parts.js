@@ -132,6 +132,12 @@
       return res.json();
     }
 
+    // Where the resource screen opens this Azure resource, or "" when the reference is not one.
+    function resourceHref(ref) {
+      const id = String(ref ?? "").trim();
+      return /^(\/subscriptions\/|scope-[0-9a-f]+\/).*\/providers\/[^/]+\/[^/]+\/[^/]+/i.test(id) ? `/overview/resources?item=${encodeURIComponent(id)}` : "";
+    }
+
     /* Resource name with its icon: resource({ name, type, icon }) */
     function resource({ name, type, icon }) {
       const src = safeHref(icon) || (typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type || "", name || "")) : "");
@@ -247,7 +253,7 @@
          summary, target, content, steps, what to do, references (closed).
        drawer.open({
          id, title, badge: { text, tone }, meta, summary,
-         targets: [{ name, type, icon, sub, href }],
+         targets: [{ name, type, icon, sub, href, ref }],   ref: the Azure resource ID, opens it on the resource screen
          facts: [[label, value, why it is missing]] (the first six show, the rest open on request), sections: [{ title, count, link, facts, text, list, node }],
          flow: [{ title, text, time, current }],
          next: { text, steps: [], links: [{ label, href | onClick }] }, or null when nothing has to be done,
@@ -482,7 +488,7 @@
         const blocks = [];
         const summary = [].concat(view.summary || []).map((s) => text(s)).filter(Boolean);
         if (summary.length) blocks.push(section(tx("요약", "Summary"), { block: "summary" }, ...summary));
-        const targets = (view.targets || []).filter((t) => t && clean(t.name));
+        const targets = (view.targets || []).filter((t) => t && clean(t.name)).map((t) => ({ ...t, href: t.href || resourceHref(t.ref) }));
         if (targets.length) blocks.push(section(tx("대상", "Affected"), { count: targets.length > 1 ? tx(`${targets.length}개`, String(targets.length)) : "" }, items(targets)));
         const facts = factGrid(view.facts || [], view.title, refs);
         if (facts) blocks.push(section(tx("내용", "Details"), {}, facts));

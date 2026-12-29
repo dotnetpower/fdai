@@ -59,15 +59,13 @@
       flex-wrap: nowrap;
       overflow: hidden;
     }
-    #opsLiveMeasurementBar #opsLiveMeasurementDetail,
-    #opsLiveMeasurementBar #opsLivePulseFeed {
+    #opsLiveMeasurementBar #opsLiveMeasurementDetail {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       min-width: 0;
     }
     #opsLiveMeasurementBar #opsLiveMeasurementDetail { flex: 0 1 auto; }
-    #opsLiveMeasurementBar #opsLivePulseFeed { flex: 1 1 200px; }
     #opsLiveMeasurementBar #opsLiveMeasurementEndpoint {
       max-width: 210px;
       overflow: hidden;
@@ -304,7 +302,7 @@
     .ops-coverage-item strong { color: var(--cs-text); font-variant-numeric: tabular-nums; }
 
     /* Live monitoring: activity over time, recent events, what to handle now, collector state */
-    body:has(.panel-view[data-panel-id="live"]:not([hidden])) #opsLiveMeasurementBar:is([data-measurement-state="measured"], [data-measurement-state="partial"], [data-measurement-state="loading"]) { display: none; }
+    body:has(.panel-view[data-panel-id="live"]:not([hidden])) #opsDataStateBadge { display: none; }
     body:not(:has(.panel-view[data-panel-id="live"]:not([hidden]))) #liveStreamStatusBadge { display: none; }
     @media (min-width: 721px) { body:has(.panel-view[data-panel-id="live"]:not([hidden])) #opsSubFilter { flex: 0 1 260px; width: 260px; } }
     .live-board {
@@ -2223,3 +2221,6 @@
       .ops-rows #blTable td { width: auto; text-align: left; }
       .ops-list-tools > .fp-toolbar { position: relative; }
     }
+    /* Keeps the place of a list until the first script draws it. Later one of these holds a row or a note. */
+    #aqAlertState:empty:has(+ #aqKindList:empty + #aqAlertTableWrap[hidden]) { min-height: 450px; }
+    #threatCoverageState:empty:has(+ #threatCoverageTableWrap[hidden]) { min-height: 538px; }

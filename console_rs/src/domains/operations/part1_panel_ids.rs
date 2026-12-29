@@ -192,8 +192,15 @@ pub fn router() -> Router<AppState> {
                         );
                     }
                 };
-                let alert_id = body.get("alert_id").and_then(Value::as_str).unwrap_or("");
-                let (code, payload) = ops_repo::acknowledge_operational_alert(&state.db, alert_id, &actor).await;
+                let (code, payload) = if let Some(ids) = body.get("alert_ids") {
+                    // One wrong ID refuses the whole request instead of being left out unseen.
+                    let ids: Vec<&str> =
+                        ids.as_array().into_iter().flatten().map(|id| id.as_str().unwrap_or("")).collect();
+                    ops_repo::acknowledge_operational_alerts(&state.db, &ids, &actor).await
+                } else {
+                    let alert_id = body.get("alert_id").and_then(Value::as_str).unwrap_or("");
+                    ops_repo::acknowledge_operational_alert(&state.db, alert_id, &actor).await
+                };
                 let st = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
                 json_no_store_response(st, payload)
             }),
