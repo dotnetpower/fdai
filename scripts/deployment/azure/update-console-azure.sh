@@ -3181,24 +3181,56 @@ probe_https_health() {
   return 1
 }
 
+# probe_k8s_forwarded_health <service> <port> <path>...: asks a pod of the service through the kubelet.
+# The network policies of an installation admit only FDAI pods to Core and the Operator, so the
+# API-server proxy times out there although the service is healthy. A forwarded port is not subject to them.
+probe_k8s_forwarded_health() {
+  local svc="$1" port="$2"; shift 2
+  local log pid local_port="" path rc=0
+  log="$(mktemp "${TMPDIR:-/tmp}/.fdai-update-forward-XXXXXX")"
+  timeout 40 kubectl -n "$K8S_NAMESPACE" port-forward --address 127.0.0.1 "svc/${svc}" ":${port}" >"$log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 30); do
+    local_port="$(sed -nE 's/^Forwarding from 127\.0\.0\.1:([0-9]+) .*/\1/p' "$log" | head -n 1)"
+    [[ -n "$local_port" ]] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  if [[ -n "$local_port" ]]; then
+    for path in "$@"; do
+      curl --noproxy '*' -fsS -m 8 -o /dev/null "http://127.0.0.1:${local_port}${path}" 2>>"$log" || rc=1
+    done
+  else
+    rc=1
+  fi
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  [[ "$rc" -eq 0 ]] || K8S_PROBE_ERROR="$(grep -vE '^(Forwarding from|Handling connection)' "$log" | tail -n 1 | cut -c1-300 || true)"
+  rm -f "$log"
+  return "$rc"
+}
+
 probe_k8s_service_health() {
-  # probe_k8s_service_health <service> <path>... via the API-server service proxy (no public exposure)
+  # probe_k8s_service_health <service> <path>... via the API-server service proxy, then a forwarded port (no public exposure)
   local svc="$1"; shift
-  local port path attempt ok
+  local port path attempt ok K8S_PROBE_ERROR=""
   port="$(kubectl -n "$K8S_NAMESPACE" get svc "$svc" -o jsonpath='{.spec.ports[0].port}' 2>/dev/null || true)"
   [[ "$port" =~ ^[0-9]+$ ]] || { echo "[update-console-azure] NOTE: service '${svc}' not found; relying on rollout readback for it."; return 0; }
   for attempt in $(seq 1 "${FDAI_LIVE_PROBE_ATTEMPTS:-12}"); do
     ok=1
     for path in "$@"; do
-      kubectl -n "$K8S_NAMESPACE" get --raw "/api/v1/namespaces/${K8S_NAMESPACE}/services/${svc}:${port}/proxy${path}" >/dev/null 2>&1 || ok=0
+      kubectl -n "$K8S_NAMESPACE" get --raw "/api/v1/namespaces/${K8S_NAMESPACE}/services/${svc}:${port}/proxy${path}" --request-timeout=10s >/dev/null 2>&1 || { ok=0; break; }
     done
+    if [[ "$ok" -eq 0 ]] && probe_k8s_forwarded_health "$svc" "$port" "$@"; then
+      ok=1
+    fi
     if [[ "$ok" -eq 1 ]]; then
       echo "[update-console-azure] Live health verified for service ${svc} ($*)."
       return 0
     fi
     sleep "${FDAI_LIVE_PROBE_INTERVAL:-5}"
   done
-  echo "ERROR: live health check failed for AKS service '${svc}' ($*)." >&2
+  echo "ERROR: live health check failed for AKS service '${svc}' ($*).${K8S_PROBE_ERROR:+ Last answer: ${K8S_PROBE_ERROR}}" >&2
   return 1
 }
 

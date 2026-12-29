@@ -592,6 +592,11 @@ case "$*" in
     [[ "${MOCK_K8S_HEALTH_FAIL:-0}" == "1" ]] && exit 1
     echo ok
     ;;
+  *"port-forward "*)
+    [[ "${MOCK_K8S_FORWARD_OK:-0}" == "1" ]] || { echo "error: pods is forbidden: cannot create resource pods/portforward" >&2; exit 1; }
+    echo "Forwarding from 127.0.0.1:45999 -> 8080"
+    exec sleep 20
+    ;;
   *"get svc "*)
     echo 8080
     ;;
