@@ -155,8 +155,9 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
       const beforeMain = await page.evaluate(MAIN_TEXT);
       const beforeUrl = page.url();
       try {
+        // Seven screens share a small CI machine, where a click that works can take several seconds.
         await page.locator("[data-drawer-check]").evaluate((e) => e.scrollIntoView({ block: "center" }));
-        await page.locator("[data-drawer-check]").click({ timeout: 2500 });
+        await page.locator("[data-drawer-check]").click({ timeout: 10000 });
       } catch (error) {
         const cover = clean(error.message).match(/<[^>]+>(?=[^<]*(?:<[^<]*){0,6}intercepts pointer events)/);
         report("cannot-click", cover ? `covered by ${cover[0]}` : clean(error.message).slice(0, 120), item);
