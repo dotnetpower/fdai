@@ -819,7 +819,8 @@ pub(super) async fn check_head_integrity(db: &DbHandle, window: usize) -> Option
             Some((seq, cell_str(r, 1), cell_str(r, 2)))
         })
         .collect();
-    Some(verify_hash_ancestry_window(&parsed, lim))
+    // Without a readable record nothing was checked, and that is not "no gap".
+    Some(verify_hash_ancestry_window(&parsed, lim)).filter(|(_, checked, _)| *checked > 0)
 }
 
 pub(super) fn json_non_empty_str(

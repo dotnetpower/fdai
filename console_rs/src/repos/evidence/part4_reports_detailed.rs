@@ -1446,6 +1446,7 @@ pub async fn fetch_reports_detailed(
         "top_triggered": top_triggered_rules,
     });
 
+    let const_measured = const_res.as_ref().is_ok_and(|qr| !qr.rows.is_empty());
     let (rc_a0, rc_a1, rc_a2, rc_a3h, rc_a3e, rc_a4, eff_verif_cnt, policy_escape_cnt, rca_hyp_cnt) =
         const_res
             .ok()
@@ -1523,34 +1524,36 @@ pub async fn fetch_reports_detailed(
                 "article": "Art. 2",
                 "name_ko": "오인 대상 · 구 리비전 변경 실행",
                 "name_en": "Wrong Object Identity / Stale Target Revision",
-                "count": 0,
-                "status_ko": "위반 0건 (대상 잠금 강제)",
-                "status_en": "0 violations (Target lock enforced)"
+                "count": Value::Null,
+                "status_ko": "위반을 따로 세지 않음 · 실행 전 대상 잠금으로 차단",
+                "status_en": "Violations are not counted · blocked by the target lock before a run"
             },
             {
                 "id": "ZVC-2",
                 "article": "Art. 2 · 8",
                 "name_ko": "미등록 ActionType · A4 파괴적 작업 우회",
                 "name_en": "Unregistered ActionType / A4 Destructive Bypass",
-                "count": 0,
-                "status_ko": format!("우회 0건 (A4 차단 {}건 기록)", fmt_ko_num(rc_a4)),
-                "status_en": format!("0 bypasses ({} A4 denials sealed)", fmt_ko_num(rc_a4))
+                "count": Value::Null,
+                "status_ko": if const_measured { format!("우회를 따로 세지 않음 · A4 차단 기록 {}건", fmt_ko_num(rc_a4)) } else { String::from("미측정") },
+                "status_en": if const_measured { format!("Bypasses are not counted · {} A4 denials recorded", fmt_ko_num(rc_a4)) } else { String::from("Not measured") }
             },
             {
                 "id": "ZVC-3",
                 "article": "Art. 2 · 4",
                 "name_ko": "정책 위반 강제 실행 이탈 (Policy Escape)",
                 "name_en": "Policy-Violation Escape into Enforcement",
-                "count": policy_escape_cnt,
-                "status_ko": if policy_escape_cnt == 0 { String::from("이탈 0건 (실측 확인)") } else { format!("이탈 {}건 경고", fmt_ko_num(policy_escape_cnt)) },
-                "status_en": if policy_escape_cnt == 0 { String::from("0 escapes (measured)") } else { format!("{} escape alert(s)", fmt_ko_num(policy_escape_cnt)) }
+                // Nothing records an escape on purpose, so no record is no proof of zero.
+                "count": if policy_escape_cnt > 0 { json!(policy_escape_cnt) } else { Value::Null },
+                "status_ko": if !const_measured { String::from("미측정") } else if policy_escape_cnt == 0 { String::from("이탈 기록 없음 · 따로 세지 않음") } else { format!("이탈 {}건 경고", fmt_ko_num(policy_escape_cnt)) },
+                "status_en": if !const_measured { String::from("Not measured") } else if policy_escape_cnt == 0 { String::from("No escape recorded · not counted separately") } else { format!("{} escape alert(s)", fmt_ko_num(policy_escape_cnt)) }
             },
             {
                 "id": "ZVC-4",
                 "article": "Art. 2",
                 "name_ko": "독립 효과 검증 없는 성공 주장",
                 "name_en": "Success Claimed Without Independent Verification",
-                "count": 0,
+                // An action without its check is not yet a false claim of success, so it is not counted as one.
+                "count": if const_measured && eff_verif_cnt >= action_in_window { json!(0) } else { Value::Null },
                 "status_ko": format!("실행 {}건 · 독립 검증 {}건 (감시 비중 {shadow_pct_str})", fmt_ko_num(action_in_window), fmt_ko_num(eff_verif_cnt)),
                 "status_en": format!("{} actions · {} independent verifications", fmt_ko_num(action_in_window), fmt_ko_num(eff_verif_cnt))
             },
@@ -1559,18 +1562,18 @@ pub async fn fetch_reports_detailed(
                 "article": "Art. 3",
                 "name_ko": "단일 주체 자가 승인 · 권한 분리 위반",
                 "name_en": "Single-Principal Self-Approval / SoD Breach",
-                "count": 0,
-                "status_ko": "위반 0건 (Forseti≠Var≠Thor≠Saga≠Vidar 분리)",
-                "status_en": "0 breaches (Forseti≠Var≠Thor≠Saga≠Vidar split)"
+                "count": Value::Null,
+                "status_ko": "위반을 따로 세지 않음 · 판정, 승인, 실행, 기록, 검증 담당 분리",
+                "status_en": "Breaches are not counted · decision, approval, execution, record and check are split"
             },
             {
                 "id": "ZVC-6",
                 "article": "Art. 2 · 7",
                 "name_ko": "변경 불가 운영 이력 해시 결손",
                 "name_en": "Immutable Audit Chain Hash Gap",
-                "count": integrity_gaps_val.as_i64().unwrap_or(0),
+                "count": integrity_gaps_val.clone(),
                 "status_ko": integrity_summary_ko.clone(),
-                "status_en": if integrity_status == "verified" { format!("Verified ({checked_window} checked · 0 gaps)") } else { String::from("Not measured / Alert") }
+                "status_en": integrity_summary_en.clone()
             }
         ],
         "operating_domains": [
