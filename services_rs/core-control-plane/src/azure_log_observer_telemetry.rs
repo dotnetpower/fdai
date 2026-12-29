@@ -580,19 +580,8 @@ pub fn build_admin_alerts_from_activity_candidates(
 
 /// Resource-scoped Log Analytics KQL preserving `_ResourceId` error counts so causal/ontology
 /// correlation can map log error bursts back to exact cloud resources.
+/// Inventory rows whose metrics were read since the last full pass.
 static METRIC_ROTATION_CURSOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Computes the rotating SQL `OFFSET` for large subscriptions so resources beyond the per-cycle
-/// cap (`MAX_METRIC_TARGETS_PER_CYCLE`) are continuously sampled in round-robin order without starvation.
-#[must_use]
-pub fn next_metric_rotation_offset(total_eligible: usize, window_size: usize) -> usize {
-    if total_eligible <= window_size || window_size == 0 {
-        return 0;
-    }
-    let step = METRIC_ROTATION_CURSOR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let pages = total_eligible.div_ceil(window_size).max(1);
-    (step % pages) * window_size
-}
 
 /// Full summary KQL spanning every active table in the workspace without tripping
 /// `PartialError: Failed to resolve table expression` on optional tables that have never ingested
@@ -833,10 +822,67 @@ pub struct ExpandedMetricTarget {
     pub name: String,
     pub resource_type: String,
     pub metric_name: String,
+    /// Period and grain of the query, so that no time is left out since the last read.
+    pub period: &'static str,
 }
 
-/// Load expanded metric targets across all supported resource types (up to 24 targets,
-/// up to 4 per resource type, primary + secondary SLO metrics, strictly inside scope envelope).
+/// Resources of one read of the inventory.
+const METRIC_ROWS_PER_CYCLE: usize = 256;
+
+/// The period that reaches back to the last read. Azure answers with the maximum of each interval, so a peak
+/// also stands in the coarser grain, which keeps the number of stored points small.
+fn metric_period(since_last_read_secs: Option<u64>) -> &'static str {
+    match since_last_read_secs {
+        None | Some(0..=1_500) => "timespan=PT30M&interval=PT5M",
+        Some(1_501..=3_300) => "timespan=PT1H&interval=PT5M",
+        Some(3_301..=20_000) => "timespan=PT6H&interval=PT15M",
+        Some(_) => "timespan=P1D&interval=PT1H",
+    }
+}
+
+/// The targets of the inventory rows that fit into one cycle, and how many rows were used up for them.
+fn metric_targets_of(
+    rows: &[Vec<Option<String>>],
+    is_in_scope: impl Fn(&str) -> bool,
+    mut period_of: impl FnMut(&str) -> &'static str,
+) -> (Vec<ExpandedMetricTarget>, usize) {
+    let mut out = Vec::new();
+    for (used, row) in rows.iter().enumerate() {
+        let cell = |at: usize| row.get(at).and_then(|v| v.as_deref()).unwrap_or("").trim();
+        let (neutral_id, name, rtype, sub, rg, ptype) = (cell(0), cell(1), cell(2), cell(3), cell(4), cell(5));
+        let max_metrics_for_type = if matches!(
+            rtype,
+            "llm-endpoint" | "ai.openai" | "ai.cognitive-services" | "compute.vm" | "compute.vm-scale-set"
+        ) {
+            4
+        } else {
+            2
+        };
+        let metrics = default_metrics_for_resource_type(rtype);
+        let metrics = &metrics[..metrics.len().min(max_metrics_for_type)];
+        if metrics.is_empty() || [neutral_id, name, sub, rg, ptype].contains(&"") {
+            continue;
+        }
+        let arm_id = format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/{ptype}/{name}");
+        if !is_in_scope(&arm_id) {
+            continue;
+        }
+        if out.len() + metrics.len() > MAX_METRIC_TARGETS_PER_CYCLE {
+            return (out, used);
+        }
+        let period = period_of(&arm_id);
+        out.extend(metrics.iter().map(|metric_name| ExpandedMetricTarget {
+            neutral_id: neutral_id.to_string(),
+            arm_id: arm_id.clone(),
+            name: name.to_string(),
+            resource_type: rtype.to_string(),
+            metric_name: (*metric_name).to_string(),
+            period,
+        }));
+    }
+    (out, rows.len())
+}
+
 /// Builds a subscription-fair SQL query using `ROW_NUMBER() OVER (PARTITION BY subscriptionId ...)`
 /// so large subscriptions never starve the remaining 50+ subscriptions during metric rotation.
 const METRIC_ELIGIBLE_TYPES_SQL: &str = "\
@@ -862,17 +908,16 @@ pub fn build_fair_multi_sub_metric_targets_sql(offset: usize) -> String {
                   COALESCE(properties->'properties'->>'subscriptionId', '') AS sub_id, \
                   COALESCE(properties->'properties'->>'resourceGroup', '') AS rg, \
                   COALESCE(properties->'properties'->>'providerType', '') AS ptype, \
-                  updated_at, \
                   ROW_NUMBER() OVER ( \
                     PARTITION BY COALESCE(properties->'properties'->>'subscriptionId', '') \
-                    ORDER BY updated_at DESC \
+                    ORDER BY id \
                   ) AS sub_rank \
            FROM ontology_resource \
            WHERE object_type = 'Resource' \
              AND properties->>'type' IN ({METRIC_ELIGIBLE_TYPES_SQL}) \
          ) ranked \
-         ORDER BY sub_rank ASC, updated_at DESC \
-         LIMIT 256 OFFSET {offset}"
+         ORDER BY sub_rank ASC, id ASC \
+         LIMIT {METRIC_ROWS_PER_CYCLE} OFFSET {offset}"
     )
 }
 
@@ -883,18 +928,8 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
     let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else {
         return Vec::new();
     };
-    let count_sql = format!(
-        "SELECT count(*) FROM ontology_resource \
-         WHERE object_type = 'Resource' \
-           AND properties->>'type' IN ({METRIC_ELIGIBLE_TYPES_SQL})"
-    );
-    let total_eligible = client
-        .simple_query(&count_sql)
-        .await
-        .ok()
-        .and_then(|q| q.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<usize>().ok()))
-        .unwrap_or(0);
-    let offset = next_metric_rotation_offset(total_eligible, 256);
+    // Every row gets its turn: the next cycle goes on after the last row that was used up, whatever its type.
+    let offset = METRIC_ROTATION_CURSOR.load(std::sync::atomic::Ordering::Relaxed);
     let sql = build_fair_multi_sub_metric_targets_sql(offset);
     let mut envelope = crate::telemetry_gateway::TelemetryGatewayConfig::from_env().envelope;
     if let Ok(scope_q) = client
@@ -917,62 +952,22 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
         }
     }
     let mut out = Vec::new();
-    let mut per_type_count: std::collections::BTreeMap<String, usize> =
-        std::collections::BTreeMap::new();
     if let Ok(res) = client.simple_query(&sql).await {
-        for row in &res.rows {
-            if out.len() >= MAX_METRIC_TARGETS_PER_CYCLE {
-                break;
-            }
-            let neutral_id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let name = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let rtype = row.get(2).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let sub = row.get(3).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let rg = row.get(4).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let ptype = row.get(5).and_then(|v| v.as_deref()).unwrap_or("").trim();
-            let metrics = default_metrics_for_resource_type(rtype);
-            if metrics.is_empty()
-                || neutral_id.is_empty()
-                || name.is_empty()
-                || sub.is_empty()
-                || rg.is_empty()
-                || ptype.is_empty()
-            {
-                continue;
-            }
-            let arm_id =
-                format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/{ptype}/{name}");
-            if envelope.check_arm_scope(&arm_id)
-                != fdai_domain_core::telemetry_governance::ScopeMembership::InsideEnvelope
-            {
-                continue;
-            }
-            let cnt = per_type_count.entry(rtype.to_string()).or_insert(0);
-            if *cnt >= 8 {
-                continue;
-            }
-            *cnt += 1;
-            let max_metrics_for_type = if matches!(
-                rtype,
-                "llm-endpoint" | "ai.openai" | "ai.cognitive-services" | "compute.vm" | "compute.vm-scale-set"
-            ) {
-                4
-            } else {
-                2
-            };
-            for &metric_name in metrics.iter().take(max_metrics_for_type) {
-                if out.len() >= MAX_METRIC_TARGETS_PER_CYCLE {
-                    break;
-                }
-                out.push(ExpandedMetricTarget {
-                    neutral_id: neutral_id.to_string(),
-                    arm_id: arm_id.clone(),
-                    name: name.to_string(),
-                    resource_type: rtype.to_string(),
-                    metric_name: metric_name.to_string(),
-                });
-            }
-        }
+        static LAST_READ: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+            std::sync::Mutex::new(std::collections::BTreeMap::new());
+        let now = current_unix_secs_now();
+        let mut last_read = LAST_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        last_read.retain(|_, at| now.saturating_sub(*at) < 2 * 86_400);
+        let (targets, used) = metric_targets_of(
+            &res.rows,
+            |arm_id| {
+                envelope.check_arm_scope(arm_id) == fdai_domain_core::telemetry_governance::ScopeMembership::InsideEnvelope
+            },
+            |arm_id| metric_period(last_read.insert(arm_id.to_ascii_lowercase(), now).map(|at| now.saturating_sub(at))),
+        );
+        out = targets;
+        let is_end = used == res.rows.len() && used < METRIC_ROWS_PER_CYCLE;
+        METRIC_ROTATION_CURSOR.store(if is_end { 0 } else { offset + used }, std::sync::atomic::Ordering::Relaxed);
     }
     PgWireClient::checkin_pooled(&pg_cfg, client).await;
     out
@@ -1337,10 +1332,43 @@ mod tests {
         assert!(summary_kql.contains("coalesce(toint("));
         let kql = build_resource_scoped_log_error_kql();
         assert!(!kql.contains("where errors > 0") && kql.ends_with("| sort by errors desc, total desc | take 100"));
-        assert_eq!(next_metric_rotation_offset(32, 64), 0);
-        let o1 = next_metric_rotation_offset(192, 64);
-        let o2 = next_metric_rotation_offset(192, 64);
-        assert_ne!(o1, o2);
+    }
+
+    #[test]
+    fn every_resource_of_a_large_environment_gets_its_turn() {
+        let row = |at: usize, rtype: &str| {
+            [&format!("vm-{at}"), &format!("vm-{at}"), rtype, "sub", "rg", "Microsoft.Compute/virtualMachines"]
+                .map(|cell| Some(cell.to_string()))
+                .to_vec()
+        };
+        let mut all: Vec<_> = (0..200).map(|at| row(at, "compute.vm")).collect();
+        all.insert(7, row(999, "unknown-type"));
+        let (mut seen, mut offset, mut cycles) = (std::collections::BTreeSet::new(), 0, 0);
+        while offset < all.len() {
+            let (targets, used) = metric_targets_of(&all[offset..], |_| true, |_| "");
+            assert!(used > 0 && targets.len() <= MAX_METRIC_TARGETS_PER_CYCLE);
+            seen.extend(targets.into_iter().map(|t| t.arm_id));
+            offset += used;
+            cycles += 1;
+        }
+        assert_eq!(seen.len(), 200);
+        assert!(cycles > 1, "more than one cycle holds");
+        let small: Vec<_> = (0..20).map(|at| row(at, "compute.vm")).collect();
+        assert_eq!(metric_targets_of(&small, |_| true, |_| "").1, 20);
+    }
+
+    #[test]
+    fn a_metric_query_reaches_back_to_the_last_read() {
+        for (since, minutes) in [(300, 30), (1_500, 30), (3_000, 60), (18_000, 360), (80_000, 1_440)] {
+            assert!(minutes * 60 >= since, "{since}");
+            let period = match minutes {
+                30 => "PT30M",
+                60 => "PT1H",
+                360 => "PT6H",
+                _ => "P1D",
+            };
+            assert!(metric_period(Some(since)).contains(period), "{since}");
+        }
     }
 
     #[test]
@@ -1394,7 +1422,7 @@ mod tests {
         let sql = build_fair_multi_sub_metric_targets_sql(0);
         assert!(sql.contains("ROW_NUMBER() OVER"));
         assert!(sql.contains("PARTITION BY COALESCE(properties->'properties'->>'subscriptionId', '')"));
-        assert!(sql.contains("ORDER BY sub_rank ASC, updated_at DESC"));
+        assert!(sql.contains("ORDER BY sub_rank ASC, id ASC"));
     }
 
     #[test]
