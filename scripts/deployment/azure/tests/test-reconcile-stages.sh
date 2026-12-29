@@ -57,6 +57,7 @@ DEPLOY_STAGE_ORDER=(providers_rg acr_images identities_rbac database entra_app r
 az_tag_args_for_component() { AZ_COMP_TAG_CLI_ARGS=(); AZ_COMP_AAZ_TAG_CLI_ARGS=(); }
 EOF
 printf 'source %q\n' "$ROOT/scripts/deployment/azure/lib/az-common.sh" >> "$HARNESS"
+printf 'source %q\n' "$ROOT/scripts/deployment/azure/lib/private-endpoint.sh" >> "$HARNESS"
 
 # Extract function definitions directly from deploy-console-azure.sh
 awk '
@@ -68,8 +69,6 @@ awk '
   /^resource_has_required_tags\(\)/,/^}/ { print }
   /^cleanup_failed_containerapp\(\)/,/^}/ { print }
   /^validate_entra_client_secret\(\)/,/^}/ { print }
-  /^verify_private_endpoint_and_dns\(\)/,/^}/ { print }
-  /^ensure_private_endpoint_and_dns\(\)/,/^}/ { print }
 ' "$CONSOLE_SCRIPT" >> "$HARNESS"
 
 # Create mock az CLI
