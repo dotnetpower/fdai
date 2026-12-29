@@ -827,3 +827,23 @@ async fn an_interactive_password_grant_is_found_without_a_workspace() -> Result<
     assert!(!receipt.blind_spots.iter().any(|b| b == live_collect::LIMITED_SIGNINS));
     Ok(())
 }
+
+#[test]
+fn a_certificates_and_secrets_record_counts_only_with_a_new_key() {
+    let found = |old: &str, new: &str| {
+        let row = json!({"activityDateTime": "2026-12-07T05:10:00Z", "result": "success",
+            "activityDisplayName": "Update application \u{2013} Certificates and secrets management ",
+            "initiatedBy": {"user": {"userPrincipalName": "dev@example.invalid"}},
+            "targetResources": [{"id": "app-1", "type": "Application", "displayName": "app-1",
+                "modifiedProperties": [{"displayName": "KeyDescription", "oldValue": old, "newValue": new}]}]});
+        parse_entra_and_graph_agentic_logs(&json!({"value": [row]}), 1_796_600_000_000)
+            .into_iter()
+            .filter(|s| s.kind == ActivitySignalKind::StealthPersistenceMutated)
+            .count()
+    };
+    let one = r#"["[KeyIdentifier=k1,KeyType=Password,KeyUsage=Verify,DisplayName=ci]"]"#;
+    assert_eq!([found("[]", "[]"), found(one, "[]"), found(one, one)], [0, 0, 0]);
+    // The audit rule, the threat rule and the sign-in parser each tell of a new key.
+    assert!(found("[]", one) >= 3);
+    assert!(found("", "") >= 3);
+}

@@ -1347,24 +1347,10 @@ pub fn map_sp_signin_rows(rows: &[Value], now_ms: i64) -> Vec<SpSignInSample> {
 
 /// Whether an application record lists its keys and none is new. `false` when that cannot be told.
 fn no_key_added(targets: &str) -> bool {
+    use fdai_domain_core::subscription_security_shield::{key_list_change, KeyListChange};
     let targets: Vec<Value> = fdai_http_runtime::serde_json::from_str(targets).unwrap_or_default();
-    let Some(keys) = targets
-        .iter()
-        .filter_map(|t| t.get("modifiedProperties").and_then(Value::as_array))
-        .flatten()
-        .find(|p| s(p, "displayName").eq_ignore_ascii_case("KeyDescription"))
-    else {
-        return false;
-    };
-    let list = |field: &str| fdai_http_runtime::serde_json::from_str::<Vec<String>>(&s(keys, field)).ok();
-    let id = |key: &str| key.split("KeyIdentifier=").nth(1).and_then(|r| r.split(',').next()).map(String::from);
-    match (list("oldValue"), list("newValue")) {
-        (Some(old), Some(new)) => {
-            let known: BTreeSet<Option<String>> = old.iter().map(|k| id(k)).collect();
-            new.iter().all(|k| id(k).is_some() && known.contains(&id(k)))
-        }
-        _ => false,
-    }
+    let properties = targets.iter().filter_map(|t| t.get("modifiedProperties").and_then(Value::as_array)).flatten();
+    key_list_change(properties) == KeyListChange::NoneAdded
 }
 
 /// `AuditLogs` rows -> (CA policy events, SP credential/owner/consent events).

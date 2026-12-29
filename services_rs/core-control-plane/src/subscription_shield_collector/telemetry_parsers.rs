@@ -1333,7 +1333,9 @@ pub fn parse_entra_signin_and_audit_logs(
             ))
         } else if activity.contains("add service principal credentials")
             || activity.contains("add application credentials")
-            || activity.contains("certificates and secrets management")
+            || (activity.contains("certificates and secrets management")
+                && !fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(row, ev_ts)
+                    .adds_no_key())
             || activity.contains("add federated identity credential")
         {
             Some((

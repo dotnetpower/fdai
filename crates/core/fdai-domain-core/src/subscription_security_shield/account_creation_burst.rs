@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
 use serde::{Deserialize, Serialize};
 
+use super::entra_app_changes::is_app_role_for_people;
 use super::m365_audit_detector::M365AuditRecord;
 
 pub const BURST_WINDOW_5M_MS: i64 = 300_000;
@@ -212,7 +213,7 @@ pub fn classify_account_creation_operation(operation: &str) -> Option<AccountCre
     if op.contains("add member to role")
         || op.contains("add scoped member to role")
         || op.contains("add eligible member to role")
-        || op.contains("add app role assignment")
+        || (op.contains("add app role assignment") && !is_app_role_for_people(&op))
         || op.contains("microsoft.authorization/roleassignments/write")
     {
         return Some(AccountCreationKind::RoleAssignment);
@@ -540,6 +541,9 @@ pub fn extract_account_creation_events_from_m365_audits(
         let Some(kind) = classify_account_creation_operation(&rec.operation) else {
             continue;
         };
+        if rec.adds_no_key() {
+            continue;
+        }
         let ts = if rec.timestamp_ms > 0 {
             rec.timestamp_ms
         } else {
