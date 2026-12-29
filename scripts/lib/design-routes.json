@@ -1816,6 +1816,23 @@
       ]
     },
     {
+      "id": "console-web-screens",
+      "paths": [
+        "console_rs/templates/**",
+        "console_rs/assets/**"
+      ],
+      "must_read": [
+        ".github/skills/console-ui-ux/SKILL.md"
+      ],
+      "docs_update": [
+        ".github/skills/console-ui-ux/SKILL.md"
+      ],
+      "validate": [
+        "node console_rs/tests/check_screen.cjs <screen>",
+        "node --test console_rs/tests/*.test.cjs"
+      ]
+    },
+    {
       "id": "operator-surfaces",
       "paths": [
         "console/**",

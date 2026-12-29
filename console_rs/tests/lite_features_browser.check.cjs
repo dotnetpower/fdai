@@ -167,6 +167,10 @@ function parametersOf(screen) {
 async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, answers } = {}) {
   const only = argv.includes("--screen") ? argv[argv.indexOf("--screen") + 1].split(",") : [];
   const screens = all().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
+  if (!screens.length) {
+    console.error("no screen of this check has that name");
+    return 1;
+  }
   const playwright = loadPlaywright();
   if (!playwright) {
     console.error("playwright is not installed; set NODE_PATH to a checkout that has it");

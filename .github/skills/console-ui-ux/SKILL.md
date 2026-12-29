@@ -1,6 +1,6 @@
 ---
 name: console-ui-ux
-description: "Design, implement, review, or refine FDAI Console routes and static UI mocks. Use for Console web UI, frontend UX, visual hierarchy, premium polish, typography, navigation, cards, panels, tables, responsive layout, accessibility, screenshots, Playwright visual checks, overflow, or design mock parity."
+description: "Design, implement, review, or refine Console Web screens (console_rs, port 5290), the older Console SPA, and static UI mocks. Use for console UI, 콘솔웹 화면 개편, UI/UX 개선, detail drawers (상세 창), visual hierarchy, typography, navigation, cards, tables, responsive layout, dark theme, accessibility, screenshots, browser checks, overflow, or design mock parity."
 argument-hint: "Describe the Console route, component, mock, or visual problem"
 ---
 
@@ -13,6 +13,8 @@ quality comes from reduction, alignment, and trustworthy state presentation rath
 
 Load this skill when work touches:
 
+- Console Web screens: `console_rs/templates/**`, `console_rs/assets/**`. This is what the user means by
+  "콘솔웹" or "the console" unless they name the SPA.
 - Console routes, shells, navigation, cards, panels, tables, filters, drawers, or Command Deck UI.
 - Static pages under `mocks/ui/` or the repository-root design mock index.
 - Typography, spacing, hierarchy, responsive behavior, accessibility, or visual consistency.
@@ -25,14 +27,92 @@ Do not use this skill for backend-only behavior with no operator-facing presenta
 Read the applicable repository instructions before editing. In particular:
 
 - `.github/instructions/app-shape.instructions.md` owns Console topology and visual boundaries.
-- `ui/calm-slate-tokens.css` owns shared foundation and semantic typography tokens.
-- `ui/calm-slate-primitives.css` owns presentation primitives shared by Console and mocks.
-- `console/src/styles.css` owns production Console composition.
-- `mocks/ui/assets/calm-slate.css` owns static mock composition over shared tokens.
+- **Console Web:** `console_rs/assets/css/fdai-console-parts.css` and
+  `console_rs/assets/js/shell/04b-parts.js` own the shared look and the detail drawer. Every part is
+  shown at `/labs/components-overview`.
+- **Console SPA and mocks only:** `ui/calm-slate-tokens.css`, `ui/calm-slate-primitives.css`,
+  `console/src/styles.css` and `mocks/ui/assets/calm-slate.css`. They do not style Console Web.
 - [UI/UX quality rubric](../../../docs/reference/ui-ux-quality-rubric.md) owns the 50 evaluation
   criteria, scope selection, scoring, mandatory gates, and review-record template.
 
 Existing product behavior and the active design system win over examples in this skill.
+
+## Console Web Screens
+
+This section comes first for `console_rs`. Where a later section names the SPA, `localhost:5273`,
+`ui/calm-slate-*` or `npm --prefix console`, it does not apply to Console Web.
+
+### What Every Screen Follows
+
+The first eight come from the user's own requests.
+
+1. **Detected first.** Open with what was really found. The size of a catalog must never read as a
+   number of problems.
+2. **No inflated severity.** A finding is not an incident. Red is for what is broken now.
+3. **Short and plain.** Headings are short nouns ("요약", not "왜 문제인가요?"). No question headings and
+   no sentences that explain the screen. No internal codes, agent names or policy numbers in prose.
+4. **Nothing twice.** Merge duplicate status displays and drop buttons that nobody uses.
+5. **Pretty and easy, real data first.** Never show an example, a guess or a zero as if it was measured.
+   Say "기록 없음" and why.
+6. **Same look.** Build with the shared parts, not with classes of your own.
+7. **Holds a lot.** Design for 50 or more subscriptions and the full catalog, with a way to see all of it.
+8. **One click, always recorded.** Actions need no message, and the record says who changed what.
+9. **Show progress.** Loading, empty and failed look different, and a long wait says what is happening.
+10. **Keep what is alive.** Charts, tickers and resource icons stay when a screen gets smaller.
+
+### Shared Parts
+
+- Put `data-parts` on the `.panel-view` section. Build with `window.FdaiParts`: `card`, `figures`,
+  `list`, `row`, `badge`, `severity`, `chips`, `resource`, `state`, `loading`, `failure`, `fetchJson`.
+- The shell script is deferred. Use `FdaiParts` from `DOMContentLoaded` on. `tUi` is not visible inside
+  templates, so write texts as `FdaiParts.tx("한국어", "English")`.
+- All scripts of one page share one scope. A function name that another script of the page uses
+  breaks the whole page, so give yours a prefix.
+- Read a finished screen of the same area before you start.
+- Change the shared files only when every screen needs it, and then check several screens.
+
+### Detail Drawer
+
+Open it with `FdaiParts.drawer.open(options, trigger)`; `drawer.bindRow` makes a row clickable by mouse
+and keyboard, and `drawer.onLink` reopens the item from a shared address. The parts draw this order:
+
+1. **Title:** what it is, in plain words.
+2. **요약 (`summary`):** one or two sentences, including whether it still is a problem.
+3. **대상 (`targets`):** give each resource its Azure resource ID as `ref`, also in lists. The drawer then
+   shows the **subscription name** and the resource group by itself. Never print the ID in the text.
+4. **지금 할 일 (`next`):** one sentence and a direct button, or `null` when nothing has to be done.
+5. **내용 (`facts`):** the six most useful first, equal to the clicked row. A missing one says why.
+6. **처리 과정 (`flow`):** only steps with a record. A step that did not happen is not "완료".
+7. **추적 정보 (`refs`):** folded, for rule IDs and raw values.
+
+The comment above `const drawer` in `04b-parts.js` lists every option, including `load` for details that
+come later and `foot` for the buttons of a decision.
+
+### Order of Work
+
+1. Look at the screen with real data (read only) and list what is wrong. Wrong values come first.
+2. Say your opinion, then show a **clickable mockup with real data** and wait for the user's word.
+   Real data stays on this computer: never commit or publish that mockup.
+3. List what the screen can do today (`console_rs/tests/lite_features.json` or
+   `round_two_features.json`). Ask before you remove a function, and write where each moved one went.
+4. Build it in Korean and English. Then run the check below and look at its pictures.
+5. Commit locally. Putting it on 5290 (`local-services-update` skill) and a pull request each need
+   the user's word.
+
+### One Check Before You Report
+
+```bash
+node console_rs/tests/check_screen.cjs <screen> --data http://127.0.0.1:5290
+```
+
+It takes one or two minutes and covers lost functions, detail drawers in both languages and at phone
+width, drawers with real data, and both themes with a picture of each view. Without 5290, leave out
+`--data` and report real data as unchecked. Exit code 2 means a check could not run, which is not a pass.
+Do not run it beside a Rust build. Then check by hand what it names as unchecked: saving actions, roles
+and the chat, on a port of your own, never on 5290.
+
+`console_rs/tests/screens_without_parts.json` lists the screens that still wait for this treatment.
+Remove a screen from it when it is done; the test fails otherwise.
 
 ## Product Direction
 
@@ -83,7 +163,8 @@ an explicitly mobile-only request when the desktop baseline is already known to 
 ### 1. Locate the Actual Surface
 
 - Identify the real route, shell, and owning stylesheet before changing pixels.
-- For production Console work, reuse the standard `http://localhost:5273` full-stack page.
+- For Console Web, read `http://127.0.0.1:5290` and test your own build on another port.
+- For the Console SPA, reuse the standard `http://localhost:5273` full-stack page.
 - For static mocks, distinguish the repository-root `http://127.0.0.1:5373/` master index from
   `mocks/ui/index.html` and direct mock pages. They are separate navigation surfaces.
 - For visual work, record before measurements of viewport, container width, overflow, and active
@@ -161,7 +242,8 @@ optional unless the request or owning test contract requires them.
 
 ## Typography
 
-Use the shared semantic roles in `ui/calm-slate-tokens.css`:
+Console Web uses the six sizes `--fp-text-*` of the shared parts. The SPA and mocks use the shared semantic
+roles in `ui/calm-slate-tokens.css`:
 
 | Role | Intended use |
 |------|--------------|
@@ -251,8 +333,9 @@ nonvisual changes do not inherit that matrix. Reuse valid evidence rather than r
 - [ ] Applicable desktop checks passed before constrained or mobile validation began.
 - [ ] Responsive edits preserved the accepted desktop baseline where their inputs overlap.
 - [ ] Focused component or contract tests pass.
-- [ ] Console TypeScript changes pass `npm --prefix console run typecheck`.
-- [ ] Build/asset pipeline changes pass `npm --prefix console run build`.
+- [ ] Console Web screens pass `node console_rs/tests/check_screen.cjs <screen>` and its pictures were seen.
+- [ ] Console SPA TypeScript changes pass `npm --prefix console run typecheck`.
+- [ ] Console SPA build/asset pipeline changes pass `npm --prefix console run build`.
 - [ ] Affected viewports have measured evidence; required or captured screenshots were reviewed.
 - [ ] Touched layout satisfies `scrollWidth <= clientWidth` for the document and primary content.
 - [ ] Touched navigation, disclosure, loading, unavailable, error, and empty states remain clear.

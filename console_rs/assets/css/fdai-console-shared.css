@@ -17009,6 +17009,12 @@ tbody tr {
   .topbar .chat-header-trigger span {
     display: none !important;
   }
+  /* A running job gives way, or it pushes the theme and account buttons out of the bar. */
+  .topbar .cs-job-pill {
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
   .topbar .icon-btn {
     min-width: var(--fdai-topbar-icon-size, 28px) !important;
     width: var(--fdai-topbar-icon-size, 28px) !important;
