@@ -11,6 +11,7 @@ pub mod hub_bootstrap_egress;
 pub mod hub_azure_update;
 pub mod hub_azure_update_progress;
 pub mod hub_azure_update_report;
+pub mod hub_azure_running_images;
 pub mod hub_azure_update_resources;
 pub mod hub_bootstrap_exec;
 pub mod hub_update_exec;

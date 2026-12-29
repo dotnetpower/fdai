@@ -4,9 +4,10 @@
 //! in the operator's Azure subscription) with the embedded `update-console-azure.sh` engine,
 //! without forging Ed25519 Lifecycle Agent enrollments or weakening TUF trust boundaries.
 
+use crate::hub_azure_running_images::with_running_images;
 use crate::hub_azure_update_progress::{
     classify_component_from_app, extract_image_tag, plan_row,
-    apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, AzureUpdateRollout, AzureUpdateStage,
+    apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, update_failure_code, AzureUpdateRollout, AzureUpdateStage,
 };
 use crate::hub_azure_update_report::{collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
@@ -20,7 +21,7 @@ use crate::hub_state::{
     now_unix_secs, parse_strict_json_object, AuditContext, AzureUpdateLockRecord, HubError,
     LifecycleHubState, PersistedLifecycleHubData,
 };
-use crate::hub_update_exec::resolve_update_script;
+use crate::hub_update_exec::{hub_program, resolve_update_script};
 use fdai_http_runtime::axum::body::to_bytes;
 use fdai_http_runtime::axum::extract::{Request, State};
 use fdai_http_runtime::axum::http::StatusCode;
@@ -1119,7 +1120,7 @@ pub fn record_bootstrap_completion(
 /// the version cannot be told: an AKS installation, or a digest that Release Hub does not list.
 pub(crate) async fn read_installed_release(hub: &LifecycleHubState, subscription_id: &str, resource_group: &str) -> Option<String> {
     let args = ["containerapp", "list", "--subscription", subscription_id, "-g", resource_group, "-o", "json", "--only-show-errors"];
-    let raw = run_az_stdout(&args, 25).await.ok()?;
+    let raw = with_running_images(run_az_stdout(&args, 25).await.ok()?, subscription_id).await;
     let release = |versions: &BTreeMap<String, String>| {
         parse_aca_discovery_json(&raw, subscription_id, versions).into_iter().find_map(|i| i.current_release)
     };
@@ -1360,6 +1361,7 @@ pub async fn handle_discover_azure_installations(
     let mut discovered = match aca_list {
         Ok(raw_json) => {
             searched_runtimes.push("aca");
+            let raw_json = with_running_images(raw_json, &subscription_id).await;
             parse_aca_discovery_json(&raw_json, &subscription_id, &digest_map)
         }
         Err(err) => {
@@ -1650,7 +1652,7 @@ async fn start_azure_update_inner(
             cmd.process_group(0);
         }
         if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
-            if let Ok(exe) = std::env::current_exe() {
+            if let Ok(exe) = hub_program() {
                 cmd.env("FDAI_ENROLLMENT_HELPER", exe);
             }
         }
@@ -1851,13 +1853,8 @@ async fn start_azure_update_inner(
                         .clone()
                         .or_else(|| job.logs.iter().rev().find(|l| l.message.contains("ERROR:")).map(|l| l.message.clone()))
                         .unwrap_or_else(|| format!("Update script exited with code {exit_code}."));
-                    job.error_code = Some(if exit_code == 3 {
-                        String::from("update_guard_blocked")
-                    } else if job.rollback_triggered {
-                        String::from("update_rolled_back")
-                    } else {
-                        String::from("update_failed")
-                    });
+                    // fdai-ignore: fdai-ql/rust-csrf-missing-or-weak reason=this names the error of a finished run; the handler refused other origins before it started the run
+                    job.error_code = Some(String::from(update_failure_code(exit_code, job.rollback_triggered)));
                     job.message = err_line;
                 }
             }
@@ -1890,6 +1887,7 @@ async fn start_azure_update_inner(
                 _ if exit_code == 0 && !aborted && !timed_out => "succeeded",
                 Some("update_guard_blocked") => "stopped before the first change",
                 Some("update_rolled_back") => "failed, the earlier version was restored",
+                Some("update_rollback_failed") => "failed, the earlier version was not restored everywhere",
                 Some("update_aborted") => "stopped by a person",
                 Some("update_timeout") => "failed: the time limit was reached",
                 _ => "failed",

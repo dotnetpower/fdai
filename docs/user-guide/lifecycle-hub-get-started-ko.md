@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: a98d2a5937ddf6e0c606767f67cae2e14dddec09
+translation_source_sha: 9d4a676eda067d2e030b6d35f4215924b0768bb7
 translation_revised: 2026-12-29
 ---
 
@@ -803,7 +803,36 @@ Lifecycle Agent 감지 또는 업데이트를 실패하게 만들 직접 변경.
 - **409 `catalog_trust_not_configured`:** Hub가 `hub.msfdai.com`이 아닌 Release Hub에 연결되어 있고
   그 공개 키가 없습니다. 한 번만 등록하면 됩니다. **Release Hub · 신뢰**를 열어 표시된 키 ID를 Release Hub의 신뢰 화면과 대조하고,
   **검토용으로 입력란 채우기**를 누른 뒤 사유를 적고 **서명 공개 키 승인 및 등록**을 누르세요. CLI에서는
-  `--hub-public-key`로 지정합니다.
+  `--hub-public-key`로 지정합니다. v0.2.49보다 오래된 Hub는 키가 들어 있지 않아 `hub.msfdai.com`에서도
+  이 오류를 냅니다. 이때는 다음 절처럼 Hub를 새로 받으세요.
+
+### 방화벽(UDR) 뒤의 FDAI 업데이트
+
+Hub가 v0.2.49보다 오래됐으면 먼저 교체합니다. 실행 중인 Hub를 종료하고 그 자리에 최신 Hub를 설치한 뒤,
+같은 컴퓨터에서 같은 사용자로 시작하세요. 그래야 `~/.fdai`의 기록이 이어집니다.
+
+```bash
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+fdai-hub --version
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko
+```
+
+업데이트에는 시리얼 키도 Release Hub 키도 필요하지 않습니다. 나가는 TCP 443으로 다음 주소가 필요합니다.
+
+| 출발지 | 주소 | 용도 |
+|--------|------|------|
+| FDAI 네트워크 (방화벽) | `login.microsoftonline.com` | Azure가 이미지를 받기 전에 관리 ID로 로그인 |
+| FDAI 네트워크 (방화벽) | `mcr.microsoft.com`, `*.data.mcr.microsoft.com` | Container Apps 플랫폼의 Microsoft 기본 이미지 |
+| Hub를 실행하는 컴퓨터 | `hub.msfdai.com` | 릴리스 목록과 서명 |
+| Hub를 실행하는 컴퓨터 | `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com` | Azure CLI |
+| Hub를 실행하는 컴퓨터 | 로그에 원본으로 표시되는 레지스트리(`<name>.azurecr.io`)와 그 데이터 주소(`<name>.<region>.data.azurecr.io`) | 이미지 서명. 막혀 있으면 경고만 하고 계속합니다 |
+
+이미지는 Azure가 레지스트리 사이에서 직접 복사하므로 FDAI 네트워크에는 Release Hub나 그 레지스트리의
+주소가 필요하지 않습니다. Console의 기능에는 업데이트보다 많은 주소가 필요할 수 있습니다.
+
+방화벽이 `login.microsoftonline.com`을 막으면 업데이트는 앱을 교체하기 전에 멈추고 화면에 이 주소를
+보여 줍니다. 앱을 교체하는 도중에 막히면 Azure가 포기하기까지 약 20분이 걸릴 수 있습니다. 그동안 앱은
+이전 버전으로 계속 실행됩니다.
 
 ### 직접 바꾼 항목
 

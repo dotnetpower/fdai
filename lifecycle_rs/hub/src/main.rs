@@ -190,7 +190,7 @@ async fn main() {
         match fdai_hub::customer_installation_release::verified_install_release(origin, channel, version).await {
             Ok(release) => println!("{}", serde_json::json!(release)),
             Err(error) => {
-                eprintln!("{error}");
+                eprintln!("ERROR: {error}");
                 std::process::exit(1);
             }
         }
@@ -211,7 +211,7 @@ async fn main() {
         let mut cmd = std::process::Command::new("bash");
         cmd.arg(script.path()).args(&raw_args[1..]);
         if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
-            if let Ok(exe) = std::env::current_exe() {
+            if let Ok(exe) = fdai_hub::hub_update_exec::hub_program() {
                 cmd.env("FDAI_ENROLLMENT_HELPER", exe);
             }
         }

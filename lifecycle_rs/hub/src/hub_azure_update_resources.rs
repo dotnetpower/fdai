@@ -3,6 +3,7 @@
 //! Reads with the Azure CLI of this computer and changes nothing. A part that Azure doesn't return
 //! becomes a warning, because a diagram with a gap is better than no update page.
 
+use crate::hub_azure_running_images::with_running_images;
 use crate::hub_azure_update::run_az_stdout;
 use crate::hub_azure_update_progress::{classify_component_from_app, extract_image_tag};
 use crate::hub_bootstrap_validation::{validate_azure_resource_group, validate_azure_subscription_id};
@@ -251,7 +252,8 @@ pub async fn handle_get_azure_installation_resources(
             String::from("[]")
         })
     };
-    let apps = parse_apps(&take("apps", apps));
+    let apps = take("apps", apps);
+    let apps = parse_apps(&with_running_images(apps, &subscription).await);
     let (access, subnet) = parse_access(&take("environment", environments), &take("cluster", clusters));
     let (networks, tables) = (take("network", networks), take("routes", tables));
     let private_endpoints = parse_private_endpoints(&take("private_endpoints", endpoints));

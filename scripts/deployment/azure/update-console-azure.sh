@@ -553,6 +553,8 @@ verify_workload_readback() {
         traffic_ok="$(jq -r '(.latestRevisionName) as $l | if ((.configuration.ingress.traffic // []) | length) == 0 or ([(.configuration.ingress.traffic // [])[] | select(((.latestRevision // false) == true) or (.revisionName == $l)) | (.weight // 0)] | add // 0) == 100 then "yes" else "no" end' <<<"$obs" 2>/dev/null || echo "no")"
 
         if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
+          # Azure keeps no reason here. Without a new revision it refused the image itself.
+          [[ "$prov" != "Failed" || " ${T_PREV_REV[*]} " != *" ${latest_rev:-none} "* ]] || print_refused_pull "unable to pull image"
           echo "ERROR: ACA app '${app}' entered provisioningState=${prov} during rollout (latest=${latest_rev:-none}, ready=${ready_rev:-none})." >&2
           return 1
         fi
@@ -629,6 +631,38 @@ verify_revision_traffic() {
   fi
 }
 
+# app_never_changed <app> <revision> <image>: Azure refused the last change before it made a revision, so the
+# revision from before this run still runs with its image. A change that is still in progress does not count.
+app_never_changed() {
+  local app="$1" rev="$2" img="$3" obs="" _
+  [[ -n "$rev" ]] || return 1
+  # Azure can report the error a little before the app leaves its change.
+  for _ in $(seq 1 24); do
+    obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null)" || obs=""
+    jq -e '.provisioningState | . == "Failed" or . == "Canceled" or . == "Succeeded"' <<<"${obs:-null}" >/dev/null 2>&1 && break
+    sleep "${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
+  done
+  jq -e --arg r "$rev" '(.provisioningState | . == "Failed" or . == "Canceled" or . == "Succeeded")
+    and .latestRevisionName == $r and .latestReadyRevisionName == $r and ((.runningStatus // "Running") == "Running")' <<<"$obs" >/dev/null 2>&1 || return 1
+  # The app itself already names the refused image, so only the revision tells what runs.
+  obs="$(az containerapp revision show -g "$RG" -n "$app" --revision "$rev" --query properties -o json 2>/dev/null)" || return 1
+  jq -e --arg i "$img" '.active == true and ((.runningState // "") | . != "Failed" and . != "Degraded" and . != "Stopped")
+    and any(.template.containers[]?; .image == $i)' <<<"$obs" >/dev/null 2>&1
+}
+
+# apps_with_running_images <containerapp list JSON>: after a refused change an app names the image that never
+# started. Such an app gets the containers of its ready revision, or the next update would take it for updated.
+apps_with_running_images() {
+  local apps="$1" name rev containers
+  while IFS=$'\t' read -r name rev; do
+    [[ -n "$name" && -n "$rev" ]] || continue
+    containers="$(az containerapp revision show -g "$RG" -n "$name" --revision "$rev" --query properties.template.containers -o json 2>/dev/null </dev/null)" || return 1
+    apps="$(jq -c --arg n "$name" --argjson c "${containers:-null}" 'if ($c | type) == "array" and ($c | length) > 0
+      then map(if .name == $n then .properties.template.containers = $c else . end) else error("no containers") end' <<<"$apps" 2>/dev/null)" || return 1
+  done < <(jq -r '.[] | select(.properties.provisioningState == "Failed") | [.name, .properties.latestReadyRevisionName // ""] | @tsv' <<<"$apps")
+  printf '%s' "$apps"
+}
+
 rollback_entry() {
   # rollback_entry <index>: restore the snapshot image/revision and verify it (no failure masking)
   local i="$1"
@@ -659,6 +693,12 @@ rollback_entry() {
       [[ "${T_CUR_IMG[$k]}" != *@sha256:* ]] || prev_env=("FDAI_CORE_IMAGE=${T_CUR_IMG[$k]}")
       break # the main workload of a component comes first
     done
+  fi
+  # Sending the old image to an app that never changed would fail for the same reason, for example a blocked
+  # sign-in address, and report a failed restore of a healthy app after a second long wait.
+  if [[ "$kind" == "app" && "${AUTOMATIC_ROLLBACK:-0}" -eq 1 ]] && app_never_changed "$name" "$prev_rev" "$prev_img"; then
+    echo "[update-console-azure] ROLLBACK: ${comp} (${name}) never left revision ${prev_rev} with ${prev_img}; nothing to restore." >&2
+    return 0
   fi
   # Single-revision mode / AKS / jobs: pin the previous image back and verify readback.
   set_workload_image "$kind" "$name" "$c" "$prev_img" "${prev_env[@]}" >&2 || return 1
@@ -816,6 +856,10 @@ discover_aca() {
     exit 1
   fi
   [[ -n "${apps_json// /}" ]] || apps_json='[]'
+  apps_json="$(apps_with_running_images "$apps_json")" || {
+    echo "ERROR: Azure refused the last change of an app in '${RG}', and the image that runs could not be read. Nothing was changed; try again." >&2
+    exit 1
+  }
   ACA_APPS_JSON="$apps_json"
   local count
   count="$(jq -r 'length' <<<"$apps_json")"
@@ -2305,9 +2349,11 @@ print_final_state() {
   local rows='[]'
   REPORT_STATE_ON_EXIT=0
   if [[ "$RUNTIME" == "aca" ]]; then
-    rows="$(timeout 25 az containerapp list -g "$RG" --subscription "$SUB_ID" -o json 2>/dev/null | jq -c '[.[]? | . as $a | .properties as $p | {name: .name,
+    rows="$(timeout 25 az containerapp list -g "$RG" --subscription "$SUB_ID" -o json 2>/dev/null)" || rows='[]'
+    rows="$(apps_with_running_images "${rows:-[]}" || printf '%s' "${rows:-[]}")"
+    rows="$(jq -c '[.[]? | . as $a | .properties as $p | {name: .name,
         ok: (($p.runningStatus // "Running") == "Running" and $p.provisioningState == "Succeeded" and $p.latestRevisionName == $p.latestReadyRevisionName),
-        image: ($p.template.containers[0].image // ""), extra: "revision \($p.latestRevisionName // "none")\(if $p.latestRevisionName != $p.latestReadyRevisionName then ", which is not ready (ready: \($p.latestReadyRevisionName // "none"))" else "" end), \($p.runningStatus // "state unknown"), replicas \($p.template.scale.minReplicas // 0)-\($p.template.scale.maxReplicas // 10)"}]' 2>/dev/null)" || rows='[]'
+        image: ($p.template.containers[0].image // ""), extra: "revision \($p.latestRevisionName // "none")\(if $p.latestRevisionName != $p.latestReadyRevisionName then ", which is not ready (ready: \($p.latestReadyRevisionName // "none"))" else "" end), \($p.runningStatus // "state unknown"), replicas \($p.template.scale.minReplicas // 0)-\($p.template.scale.maxReplicas // 10)"}]' <<<"$rows" 2>/dev/null)" || rows='[]'
   else
     rows="$(kubectl -n "$K8S_NAMESPACE" get deployments --request-timeout=30s -o json 2>/dev/null | jq -c '[.items[]? | {name: .metadata.name,
         ok: ((.status.availableReplicas // 0) == (.spec.replicas // 1)), image: (.spec.template.spec.containers[0].image // ""),
@@ -2627,6 +2673,22 @@ record_db_restore_point() {
 # entrypoint with the ledger runner from lib/az-common.sh. It applies each migration file at most
 # once, in its own transaction, recorded in public.fdai_schema_migrations.
 
+# Azure names no address when a firewall stops the sign-in that comes before an image pull. With a default
+# route to a firewall this is the usual cause, so name the address in words that the Lifecycle Hub lists.
+refused_pull_host() { # refused_pull_host <what Azure said>: prints the address, or fails for another cause
+  [[ "$RUNTIME" == "aca" && -n "${MC_NET_HOP:-}" ]] || return 1
+  grep -qiE 'unable to pull image|required network access being blocked|operation expired' <<<"$1" || return 1
+  local host="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
+  host="${host#https://}"
+  printf '%s' "${host%%/*}"
+}
+
+print_refused_pull() { # print_refused_pull <what Azure said>
+  local host
+  host="$(refused_pull_host "$1")" || return 0
+  echo "ERROR: Azure Container Apps could not pull the image, most likely because it failed to connect to ${host} through the firewall ${MC_NET_HOP}. Allow TCP 443 to this address from the FDAI network." >&2
+}
+
 run_aca_migration_job() {
   local mig_img="$1"
   local db_url
@@ -2714,7 +2776,7 @@ run_aca_migration_job() {
 
   # Azure checks the image when it creates the job, and a closed registry can refuse single pulls while its
   # private address is not known everywhere. The job has not started yet, so sending it again is safe.
-  local job_prov="" put_err="" attempt
+  local job_prov="" put_err="" attempt refused_host
   for attempt in 1 2 3 4 5; do
     job_prov="Failed"
     if put_err="$(printf '%s' "$job_body" | az rest --method PUT \
@@ -2731,10 +2793,16 @@ run_aca_migration_job() {
       break
     fi
     [[ "$attempt" -lt 5 ]] || break
-    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; the private registry address may still be spreading) - sending it again..." >&2
+    if refused_host="$(refused_pull_host "$put_err")"; then
+      refused_host="the firewall ${MC_NET_HOP} may block ${refused_host}, or the private registry address may still be spreading"
+    else
+      refused_host="the private registry address may still be spreading"
+    fi
+    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; ${refused_host}) - sending it again..." >&2
     sleep "${FDAI_ACA_RETRY_DELAY:-15}"
   done
   unset job_body
+  print_refused_pull "$put_err"
   [[ -z "$put_err" ]] || printf '%s\n' "${put_err:0:900}" >&2
   if [[ "$job_prov" != "Succeeded" ]]; then
     echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
@@ -2909,7 +2977,7 @@ rollback_updated_components() {
   local names=() i
   for i in "${UPDATED_IDX[@]}"; do names+=("${T_COMP[$i]}"); done
   echo "[update-console-azure] ROLLBACK: restoring previous images for: ${names[*]}..." >&2
-  if ! perform_rollback "${UPDATED_IDX[@]}"; then
+  if ! AUTOMATIC_ROLLBACK=1 perform_rollback "${UPDATED_IDX[@]}"; then
     echo "ERROR: automatic rollback could not be verified; re-run with --rollback ${SNAPSHOT_FILE} after fixing the cause." >&2
     exit "$EXIT_ROLLBACK_UNVERIFIED"
   fi
@@ -3425,7 +3493,12 @@ for _i in "${!T_COMP[@]}"; do
   echo "[update-console-azure] Rolling out ${comp} (${app}) -> ${tgt_img}..."
   # Record the workload BEFORE mutation so a failed/partial update is also rolled back.
   UPDATED_IDX+=("$_i")
-  if ! set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img" "${_new_env[@]}"; then
+  _set_err="$(mktemp "${TMPDIR:-/tmp}/.fdai-set-err-XXXXXX")"
+  TEMP_FILES+=("$_set_err")
+  if ! FDAI_AZ_ERR_FILE="$_set_err" set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img" "${_new_env[@]}"; then
+    print_refused_pull "$(<"$_set_err")"
+    # The Azure CLI writes a progress bar with carriage returns to the same stream.
+    tr '\r' '\n' < "$_set_err" | grep -oE '(ERROR|Error|Bad Request).*' | tail -n 5 | cut -c1-900 >&2 || true
     echo "ERROR: failed to update ${T_KIND[$_i]} '${app}'." >&2
     rollback_updated_components
     exit 1

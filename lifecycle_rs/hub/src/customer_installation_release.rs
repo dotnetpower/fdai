@@ -3,6 +3,7 @@ use crate::hub_catalog::{extract_manifest_images, fetch_http_get_bounded, is_val
 use crate::hub_state::{
     compare_semver, now_unix_secs, parse_semver, LifecycleHubState, MAX_CATALOG_BYTES,
 };
+use fdai_http_runtime::axum::http::HeaderMap;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ pub async fn verified_install_release(
     origin: &str,
     channel: &str,
     version: Option<&str>,
-) -> Result<InstallRelease, &'static str> {
+) -> Result<InstallRelease, String> {
     let origin = approved_origin(Some(origin))?;
     let key = std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64")
         .map_err(|_| "Configure the independently trusted customer release public key.")?;
@@ -32,12 +33,10 @@ pub async fn verified_install_release(
     // The status of the installation must not cost the list, for example at a proxy that refuses it.
     let (status, headers, raw) = match with_status.filter(|answer| answer.0 == 200) {
         Some(answer) => answer,
-        None => fetch_http_get_bounded(&address, MAX_CATALOG_BYTES)
-            .await
-            .map_err(|_| "Could not read the bounded signed Release catalog.")?,
+        None => fetch_catalog(&address).await.ok_or_else(|| unreachable_catalog(&origin))?,
     };
     if status != 200 {
-        return Err("The approved Release Hub didn't return its catalog.");
+        return Err("The approved Release Hub didn't return its catalog.".into());
     }
     let mut signatures = headers.get_all("x-fdai-export-signature").iter();
     let signature = signatures
@@ -45,7 +44,7 @@ pub async fn verified_install_release(
         .and_then(|value| value.to_str().ok())
         .ok_or("The Release catalog signature is missing.")?;
     if signatures.next().is_some() {
-        return Err("The Release catalog signature is ambiguous.");
+        return Err("The Release catalog signature is ambiguous.".into());
     }
     let registry = std::env::var("FDAI_CUSTOMER_RELEASE_REGISTRY").ok();
     verify_catalog_selection(
@@ -57,6 +56,24 @@ pub async fn verified_install_release(
         now_unix_secs(),
         registry.as_deref(),
     )
+    .map_err(String::from)
+}
+
+/// Reads the list again after a short break: one lost connection must not end an update.
+async fn fetch_catalog(address: &str) -> Option<(u16, HeaderMap, Vec<u8>)> {
+    for wait_secs in [2, 5] {
+        if let Ok(answer) = fetch_http_get_bounded(address, MAX_CATALOG_BYTES).await {
+            return Some(answer);
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+    }
+    fetch_http_get_bounded(address, MAX_CATALOG_BYTES).await.ok()
+}
+
+/// Names the address in the words that the update page lists as blocked.
+fn unreachable_catalog(origin: &str) -> String {
+    let host = origin.strip_prefix("https://").unwrap_or(origin);
+    format!("The signed release list could not be read three times: failed to connect to {host}. Allow HTTPS to this address from this computer and try again.")
 }
 
 /// What `fdai_installation_status_query` in `az-common.sh` writes, and nothing else, may join the address.
@@ -211,6 +228,11 @@ mod tests {
     use super::*;
     use fdai_http_runtime::base64::{engine::general_purpose::STANDARD, Engine as _};
     use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+    #[test]
+    fn an_unreachable_release_list_names_its_address() {
+        assert!(unreachable_catalog("https://hub.example.com").contains("failed to connect to hub.example.com. Allow"));
+    }
 
     #[test]
     fn only_a_status_may_join_the_address_of_the_list() {
