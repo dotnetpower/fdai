@@ -2101,7 +2101,7 @@ inspect_ai_model() {
   done
   AI_MODEL_TARGETS+=("${AI_UNBOUND[@]}")
   if [[ "${#AI_MODEL_TARGETS[@]}" -eq 0 ]]; then
-    AI_MODEL_STATUS="ready"
+    AI_MODEL_STATUS="exists; the connection from the apps is not tested"
     [[ "$gone" -eq 0 ]] || AI_MODEL_STATUS="MISSING (the chosen model was deleted)"
     return 0
   fi
@@ -3635,7 +3635,7 @@ apply_ai_model_if_needed() {
     cfg="$(app_env_json "$comp" || true)"
     for kv in "${new[@]}"; do old+=("${kv%%=*}=$(jq -r --arg k "${kv%%=*}" '[.[] | select(.name == $k) | .value][0] // empty' <<<"${cfg:-[]}")"); done
     if set_app_env "$comp" "$app" "$img" "${new[@]}"; then
-      echo "[update-console-azure] Verified: ${app} uses the AI model '${OAI_DEPLOYMENT}' in ${OAI_NAME}."
+      echo "[update-console-azure] Verified: ${app} has the settings of the AI model '${OAI_DEPLOYMENT}' in ${OAI_NAME}."
       continue
     fi
     ok=0
@@ -3643,7 +3643,7 @@ apply_ai_model_if_needed() {
     echo "[update-console-azure] WARNING: Azure OpenAI: ${OPENAI_WARNINGS[-1]}" >&2
     set_app_env "$comp" "$app" "$img" "${old[@]}" || return 1
   done
-  [[ "$ok" -eq 0 ]] || echo "[update-console-azure] AI model ready: ${OAI_DEPLOYMENT} in ${OAI_RG}/${OAI_NAME}. A new role can take a few minutes to apply."
+  [[ "$ok" -eq 0 ]] || echo "[update-console-azure] AI model connected in the settings: ${OAI_DEPLOYMENT} in ${OAI_RG}/${OAI_NAME}. Whether the apps can reach it over the network was not tested: ask a question in the AI chat. A new role can take a few minutes to apply."
 }
 
 # The Core image carries the AKS observer. The Console offers it for new observers, so it learns the new address.

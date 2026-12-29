@@ -108,14 +108,14 @@ grep "rest --method put" "$MOCK_LOG" | grep '"env":"prd"' | grep '"fdai:componen
 [[ "$(told https://own.openai.azure.com fdai-t1-gpt-6-luna)" == "$ALL" ]] || oai_fail "every app must know the model: $(told https://own.openai.azure.com fdai-t1-gpt-6-luna)"
 [[ "$(wrote 'role assignment create .*OpenAI User')" == "3" ]] || oai_fail "every app needs the role"
 grep -q "role assignment create .*p-web .*OpenAI Contributor --scope $OWN_ID" "$MOCK_LOG" || oai_fail "the Console may create models in this account"
-oai_has "AI model ready: fdai-t1-gpt-6-luna"; oai_has "READY: updated"
+oai_has "AI model connected in the settings: fdai-t1-gpt-6-luna"; oai_has "over the network was not tested"; oai_has "READY: updated"
 
 echo "[test] 2. an installation on the current release gets its model too, and a second run changes nothing"
 reset; current_images; apps "" "" ""
-oai_run 0 --yes; oai_has "AI model ready"
+oai_run 0 --yes; oai_has "AI model connected in the settings"
 apps "https://own.openai.azure.com=fdai-t1-gpt-6-luna" "https://own.openai.azure.com=fdai-t1-gpt-6-luna" "https://own.openai.azure.com=fdai-t1-gpt-6-luna"
 MOCK_ROLE_HELD="p-core p-ops p-web" oai_run 0 --yes
-oai_has "AI model: ready"; oai_has "No changes needed"; no_change "ready model"
+oai_has "AI model: exists; the connection from the apps is not tested"; oai_has "No changes needed"; no_change "ready model"
 
 echo "[test] 3. without quota, or when Azure refuses, the update goes on and names the reason"
 reset; old_images; apps "" "" ""
@@ -129,7 +129,7 @@ MOCK_QUOTA_USED=100 oai_run 0 --yes; oai_has "No changes needed"; oai_has "WARNI
 
 echo "[test] 4. the choice of the installation counts, and --ai-model is remembered"
 MOCK_GROUP_TAGS='{"fdai-ai-model":"existing"}' oai_run 0 --yes; oai_has "AI model: MISSING (existing_only)"; no_change "only an existing model"
-MOCK_GROUP_TAGS='{"fdai-ai-model":"existing"}' oai_run 0 --yes --ai-model auto; oai_has "AI model ready"
+MOCK_GROUP_TAGS='{"fdai-ai-model":"existing"}' oai_run 0 --yes --ai-model auto; oai_has "AI model connected in the settings"
 oai_run 0 --yes --skip-ai-model; oai_has "AI model: skipped"; no_change "--skip-ai-model"
 oai_run 2 --ai-model other
 reset; old_images; apps "" "" ""
@@ -163,7 +163,7 @@ export MOCK_PRIVATE=1
 oai_run 0 --yes
 grep "rest --method put" "$MOCK_LOG" | grep -q '"publicNetworkAccess":"Disabled"' || oai_fail "public access must be off"
 grep -q "private-endpoint create .*-n pep-$OWN-ai .*--vnet-name vnet-1 --subnet snet-pe .*--private-connection-resource-id $OWN_ID" "$MOCK_LOG" || oai_fail "private endpoint"
-oai_has "AI model ready"
+oai_has "AI model connected in the settings"
 reset; MOCK_PE=fail oai_run 0 --yes
 oai_has "AI model missing (network): the model exists, but the private endpoint"; oai_has "no join"; oai_has "READY: updated"
 [[ "$(wrote "AZURE_OPENAI_ENDPOINT=")" == "0" ]] || oai_fail "no app may get an address that it can't reach"
