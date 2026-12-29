@@ -7112,6 +7112,10 @@ MIG_PRIV_DOCKER_EOF
           STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} does not let the Microsoft 365 mail approval return"
           _WL_OK=0
         fi
+        if [[ "$_WL_OK" -eq 1 ]] && ! fdai_easy_auth_allows_path "${FDAI_CONSOLE_ICON_PATHS[@]}" <<<"$_AUTH_CUR"; then
+          STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} hides the FDAI icon from the browser"
+          _WL_OK=0
+        fi
         if [[ "$_WL_OK" -eq 1 ]] && { ! fdai_easy_auth_observer_paths_match "$OBSERVER_RELAY" <<<"$_AUTH_CUR" \
           || [[ "$OBSERVER_RELAY" != "$(jq -r 'if any(.properties.template.containers[0].env[]?; .name == "FDAI_OBSERVER_RELAY" and .value == "1") then "on" else "off" end' <<<"$_CON_APP_JSON")" ]]; }; then
           STAGE_DRIFT_REASON="${CA_CONSOLE_NAME} does not have the requested AKS observer relay setting (${OBSERVER_RELAY})"
@@ -7644,7 +7648,7 @@ ENTRA_OWNER_HANDOFF_EOF
     exit 1
   fi
 
-  _AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH")
+  _AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH" "${FDAI_CONSOLE_ICON_PATHS[@]}")
   [[ "$OBSERVER_RELAY" != "on" ]] || _AUTH_OPEN_PATHS+=("${FDAI_OBSERVER_PATHS[@]}")
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
   TEMP_FILES+=("$AUTH_CFG")

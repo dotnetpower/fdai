@@ -381,6 +381,8 @@ pub fn router() -> Router<AppState> {
         .route("/fdai-threat-map-webgl.js", get(serve_threat_map_webgl_js))
         .route("/assets/fdai-domain/{*path}", get(serve_domain_asset))
         .route("/brand/{*path}", get(serve_brand_asset))
+        .route("/favicon.ico", get(serve_root_icon))
+        .route("/apple-touch-icon.png", get(serve_root_icon))
         .route("/azure-icons/{*path}", get(serve_azure_icon))
         .route("/agent-icons/{*path}", get(serve_agent_icon))
 }
@@ -652,6 +654,11 @@ async fn serve_brand_asset(
     AxumPath(rel): AxumPath<String>,
 ) -> Response {
     serve_contained_file(&state.brand_dir, &rel, &headers).await
+}
+
+/// Browsers ask for these two at the root, also when the page names another icon.
+async fn serve_root_icon(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    serve_contained_file(&state.brand_dir, uri.path().trim_start_matches('/'), &headers).await
 }
 
 async fn serve_azure_icon(

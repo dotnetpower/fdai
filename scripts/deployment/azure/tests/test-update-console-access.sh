@@ -150,12 +150,13 @@ oai_has "let /setup/mail-approval, where the approval returns, open without a Co
 oai_run 0 "${MAIL_BASE[@]}" --yes
 oai_has "Verified: the sign-in settings of ca-custom-web now let /setup/mail-approval through"
 oai_has "READY: updated"
-jq -e '.properties.globalValidation.excludedPaths == ["/setup/mail-approval"] and .properties.platform.enabled' "$MOCK_AUTH_FILE" >/dev/null || oai_fail "wrong sign-in settings"
+oai_has "will open without a sign-in"
+jq -e '.properties.globalValidation.excludedPaths == ["/favicon.ico", "/apple-touch-icon.png", "/brand/fdai-favicon.svg", "/setup/mail-approval"] and .properties.platform.enabled' "$MOCK_AUTH_FILE" >/dev/null || oai_fail "wrong sign-in settings"
 oai_run 0 "${MAIL_BASE[@]}" --dry-run
-! grep -q "where the approval returns" "$TMPDIR_TEST/oai.out" || oai_fail "the exception must be added once"
+! grep -q "where the approval returns\|will open without a sign-in" "$TMPDIR_TEST/oai.out" || oai_fail "the exceptions must be added once"
 rm -f "$MOCK_AUTH_FILE"
 oai_run 0 "${MAIL_BASE[@]}" --skip-auth-repair --dry-run
-! grep -q "where the approval returns" "$TMPDIR_TEST/oai.out" || oai_fail "--skip-auth-repair must keep the sign-in settings"
+! grep -q "where the approval returns\|will open without a sign-in" "$TMPDIR_TEST/oai.out" || oai_fail "--skip-auth-repair must keep the sign-in settings"
 unset MOCK_AUTH_FILE MOCK_EASY_AUTH MOCK_ENTRA_SECRET
 export FDAI_SKIP_M365_MAIL_APP=1
 

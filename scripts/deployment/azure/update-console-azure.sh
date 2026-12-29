@@ -1749,6 +1749,13 @@ inspect_mail_app() {
 
 inspect_mail_app
 
+# The FDAI icons must open without a sign-in. This goes with an update and never causes one.
+ICON_PATHS_PENDING=0
+if [[ -n "$AUTH_CONFIG_JSON" && "$SKIP_AUTH_REPAIR" -eq 0 && "${COMP_SELECTED[console-v1]:-0}" == "1" ]] \
+  && ! fdai_easy_auth_allows_path "${FDAI_CONSOLE_ICON_PATHS[@]}" <<<"$AUTH_CONFIG_JSON"; then
+  ICON_PATHS_PENDING=1
+fi
+
 # Read-only check of the mail Logic App.
 MAIL_LOGIC_STATUS=""
 MAIL_LOGIC_PENDING=0
@@ -1958,6 +1965,7 @@ if [[ -n "$ACCOUNT_PHOTO_STATUS" ]]; then
     fdai_photo_grant_command "$ACCOUNT_PHOTO_PRINCIPAL" | sed 's/^/      /'
   fi
 fi
+[[ "$ICON_PATHS_PENDING" -eq 0 ]] || echo "  Browser Icon     : the FDAI icon files (${FDAI_CONSOLE_ICON_PATHS[*]}) will open without a sign-in"
 echo "  M365 Mail App    : ${MAIL_APP_STATUS}"
 if [[ "$MAIL_APP_PENDING" -eq 1 ]]; then
   for _mp in "${MAIL_APP_PLAN[@]}"; do echo "    - ${_mp}"; done
@@ -3071,16 +3079,22 @@ apply_mandatory_monitoring_if_needed() {
   set_core_env "$core" "$img" "FDAI_MANDATORY_MONITORING_ENABLED=${old_enabled}" "FDAI_MANDATORY_SCHEDULER_ENABLED=${old_scheduler}"
 }
 
-# Lets the administrator approval return to a browser that has no Console session.
-open_mail_approval_return() {
+# open_console_paths <console app> <error file> <path...> - returns 1 with the reason in the error file.
+open_console_paths() {
   local console="$1" err="$2" revision
-  if ! fdai_easy_auth_allow_path "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${console}/authConfigs/current?api-version=2025-01-01" "$FDAI_MAIL_APPROVAL_PATH" 2>"$err"; then
-    echo "[update-console-azure] WARNING: the mail approval still needs a browser that is signed in to the Console ($(head -n 1 "$err"))" >&2
-    return 0
-  fi
+  fdai_easy_auth_allow_path "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${console}/authConfigs/current?api-version=2025-01-01" "${@:3}" 2>"$err" || return 1
   revision="$(az containerapp show -g "$RG" -n "$console" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
   [[ -z "$revision" ]] || az containerapp revision restart -g "$RG" -n "$console" --revision "$revision" -o none 2>/dev/null || true
-  echo "[update-console-azure] Verified: the sign-in settings of ${console} now let ${FDAI_MAIL_APPROVAL_PATH} through; nothing else changed."
+  echo "[update-console-azure] Verified: the sign-in settings of ${console} now let ${*:3} through; nothing else changed."
+}
+
+apply_icon_paths_if_needed() {
+  [[ "$ICON_PATHS_PENDING" -eq 1 ]] || return 0
+  local err
+  err="$(mktemp)"
+  TEMP_FILES+=("$err")
+  open_console_paths "${APP_NAMES[console-v1]}" "$err" "${FDAI_CONSOLE_ICON_PATHS[@]}" \
+    || echo "[update-console-azure] WARNING: a browser may show the Microsoft icon instead of the FDAI icon ($(head -n 1 "$err")). The next update tries again." >&2
 }
 
 # Prepares the Microsoft 365 mail app and records its ID on the Console. A missing right never fails the
@@ -3094,7 +3108,8 @@ apply_mail_app_if_needed() {
   if ! fdai_mail_app_apply 2>"$err"; then
     echo "[update-console-azure] WARNING: the Microsoft 365 mail app is not complete ($(head -n 1 "$err")). Run the update again with an account that may register applications, or follow the commands on the Console mail card." >&2
   fi
-  [[ "$MAIL_APP_OPEN_RETURN" -eq 0 ]] || open_mail_approval_return "$console" "$err"
+  [[ "$MAIL_APP_OPEN_RETURN" -eq 0 ]] || open_console_paths "$console" "$err" "$FDAI_MAIL_APPROVAL_PATH" \
+    || echo "[update-console-azure] WARNING: the mail approval still needs a browser that is signed in to the Console ($(head -n 1 "$err"))" >&2
   [[ -n "$MAIL_APP_ID" && "${MAIL_APP_RECORDED,,}" != "${MAIL_APP_ID,,}" ]] || return 0
   for i in "${!T_COMP[@]}"; do
     [[ "${T_COMP[$i]}" == "console-v1" && "${T_NAME[$i]}" == "$console" ]] && img="${T_TGT_IMG[$i]}"
@@ -3188,6 +3203,7 @@ if ! apply_mandatory_monitoring_if_needed; then
   exit 1
 fi
 
+apply_icon_paths_if_needed
 if ! apply_mail_app_if_needed; then
   rollback_updated_components
   exit 1

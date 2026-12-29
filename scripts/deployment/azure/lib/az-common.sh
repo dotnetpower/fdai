@@ -580,9 +580,13 @@ FDAI_MAIL_APP_AUDIENCE="api://AzureADTokenExchange"
 # must let it through: it copies the `scope` that Microsoft adds into its own sign-in, which then fails.
 FDAI_MAIL_APPROVAL_PATH="/setup/mail-approval"
 
-# fdai_easy_auth_allows_path <path> - reads the authConfigs JSON from stdin.
+# The FDAI icons. A browser asks for them before the sign-in too; when Easy Auth answers with the Microsoft
+# sign-in page instead, the tab and the shortcuts keep the Microsoft icon. They hold nothing but the logo.
+FDAI_CONSOLE_ICON_PATHS=(/favicon.ico /apple-touch-icon.png /brand/fdai-favicon.svg)
+
+# fdai_easy_auth_allows_path <path...> - reads the authConfigs JSON from stdin; true when all of them are open.
 fdai_easy_auth_allows_path() {
-  jq -e --arg p "$1" '(.properties.globalValidation.excludedPaths // []) | index($p) != null' >/dev/null 2>&1
+  jq -e '$ARGS.positional - (.properties.globalValidation.excludedPaths // []) == []' --args "$@" >/dev/null 2>&1
 }
 
 # The Console paths that an AKS observer calls. Core checks the observer's signature on each request, so
@@ -596,16 +600,16 @@ fdai_easy_auth_observer_paths_match() {
     --args "${FDAI_OBSERVER_PATHS[@]}" >/dev/null 2>&1
 }
 
-# fdai_easy_auth_allow_path <authConfigs/current URL> <path>
-# Lets one path through without a sign-in and keeps every other setting. When Azure does not store exactly
+# fdai_easy_auth_allow_path <authConfigs/current URL> <path...>
+# Lets the paths through without a sign-in and keeps every other setting. When Azure does not store exactly
 # that, the previous settings are written back. Returns 1 with the reason on stderr.
 fdai_easy_auth_allow_path() {
   local url="$1" before after want err
   before="$(az rest --method GET --uri "$url" -o json 2>/dev/null)" \
     && jq -e '.properties | type == "object"' <<<"$before" >/dev/null 2>&1 \
     || { echo "The Console sign-in settings could not be read." >&2; return 1; }
-  ! fdai_easy_auth_allows_path "$2" <<<"$before" || return 0
-  want="$(jq -c --arg p "$2" '{properties: (.properties | .globalValidation.excludedPaths = ((.globalValidation.excludedPaths // []) + [$p]))}' <<<"$before")"
+  ! fdai_easy_auth_allows_path "${@:2}" <<<"$before" || return 0
+  want="$(jq -c '{properties: (.properties | .globalValidation.excludedPaths |= ((. // []) + ($ARGS.positional - (. // []))))}' --args "${@:2}" <<<"$before")"
   if ! err="$(az rest --method PUT --uri "$url" --headers "Content-Type=application/json" --body "$want" -o none 2>&1)"; then
     grep -v '^WARNING' <<<"$err" | head -n 1 >&2
     return 1
