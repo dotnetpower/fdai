@@ -1,0 +1,6 @@
+#!/usr/bin/env -S LC_ALL=C.UTF-8 bash
+# Commit message hook - no secrets and no private names in the public history.
+set -uo pipefail
+
+# The script beside this hook, because a worktree of an older branch may not have it.
+exec bash "$(dirname "${BASH_SOURCE[0]}")/../scripts/agent/check-private-content.sh" message "$1"

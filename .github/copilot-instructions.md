@@ -188,6 +188,11 @@ one branch, and one pull request.
 [`guard-primary-checkout.sh`](../scripts/agent/guard-primary-checkout.sh) also stops Claude Code from
 switching branches or discarding changes there. Set `FDAI_ALLOW_PRIMARY_WRITE=1` for one command only
 when the user explicitly asks for that command in the primary checkout.
+[`guard-shared-actions.sh`](../scripts/agent/guard-shared-actions.sh) stops Claude Code from restarting or
+replacing the shared local services without the lock of
+[`shared-services.sh`](../scripts/agent/shared-services.sh). The commit hooks run
+[`check-private-content.sh`](../scripts/agent/check-private-content.sh), which refuses secrets and the
+names in `~/.config/fdai/private-terms.txt`.
 
 ## Local Development Efficiency (MUST)
 
