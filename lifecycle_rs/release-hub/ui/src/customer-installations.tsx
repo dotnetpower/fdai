@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
 import {
@@ -244,6 +245,56 @@ function EntitlementDelivery({ row, t, busy, setBusy, onClose }: {
   </section>;
 }
 
+/** A native modal dialog. Closing it returns the focus to the control that opened it. */
+function Modal({ label, side = false, busy, onClose, children }: {
+  label: string;
+  side?: boolean;
+  busy: boolean;
+  onClose: () => void;
+  children: ComponentChildren;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  // Read before the dialog exists, because its first field takes the focus.
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => {
+      // While the dialog is open, nothing outside it can take the focus.
+      element?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+  return <dialog ref={dialog} class={side ? "rh-serial-drawer" : "rh-serial-dialog"} aria-label={label}
+    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
+    onClick={event => { if (side && event.target === event.currentTarget && !busy) onClose(); }}>
+    <div class="rh-serial-dialog-body">{children}</div>
+  </dialog>;
+}
+
+function CopySerial({ serial, t }: { serial: string; t: (en: string, ko: string) => string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state !== "copied") return;
+    const timer = setTimeout(() => setState("idle"), 2_000);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return <>
+    <button type="button" class="rh-serial-copy" onClick={() => {
+      if (!navigator.clipboard) { setState("failed"); return; }
+      void navigator.clipboard.writeText(serial).then(() => setState("copied"), () => setState("failed"));
+    }}>{state === "copied" ? t("Copied", "복사됨") : t("Copy", "복사")}</button>
+    <span role="status" class="rh-serial-copy-failed">{state === "failed"
+      && t("Select the serial and copy it.", "시리얼을 선택해 직접 복사하세요.")}</span>
+  </>;
+}
+
+function serialState(row: Installation): "revoked" | "enrolled" | "expired" | "unclaimed" {
+  if (row.revoked_at) return "revoked";
+  if (row.claimed_at) return "enrolled";
+  return row.expires_at !== null && Date.parse(row.expires_at) <= Date.now() ? "expired" : "unclaimed";
+}
+
 export function CustomerInstallations({
   locale,
   authenticated = false,
@@ -263,16 +314,23 @@ export function CustomerInstallations({
   const [customer, setCustomer] = useState("");
   const [label, setLabel] = useState("");
   const [issued, setIssued] = useState<Awaited<ReturnType<typeof issueCustomerSerial>> | null>(null);
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<
-    "auth" | "forbidden" | "list" | "issue" | "revoke" | null
+    "auth" | "forbidden" | "list" | null
   >(null);
   const [errorDetail, setErrorDetail] = useState("");
-  const [confirmation, setConfirmation] = useState<Installation | null>(null);
-  const [deliveryId, setDeliveryId] = useState<string | null>(null);
+  // What the person chose; until then the tab follows what this account may see.
+  const [chosenTab, setChosenTab] = useState<"serials" | "environments" | null>(null);
+  const [issuing, setIssuing] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [delivering, setDelivering] = useState(false);
   const deliveryTrigger = useRef<HTMLButtonElement | null>(null);
+  const labelInput = useRef<HTMLInputElement>(null);
+
+  // The customer usually stays the same for the next serial, so typing goes on at the label.
+  useEffect(() => { if (issuing && !issued && customer) labelInput.current?.focus(); }, [issuing, issued]);
   const [detail, setDetail] = useState<{ id: string; offset: number } | null>(null);
   const [history, setHistory] = useState<Observation[] | "error" | null>(null);
 
@@ -344,47 +402,79 @@ export function CustomerInstallations({
 
   function refresh() {
     setError(null);
-    setDeliveryId(null);
     setRevision(value => value + 1);
   }
 
+  function closeIssue() {
+    setIssuing(false);
+    setIssued(null);
+    setActionFailed(false);
+  }
+
+  function openDetail(id: string) {
+    setActionFailed(false);
+    setConfirming(false);
+    setDelivering(false);
+    setDetail({ id, offset: 0 });
+  }
+
+  function movePage(next: number) {
+    setDetail(null);
+    setOffset(next);
+  }
+
   async function issue() {
+    if (busy) return;
     setBusy(true);
-    setError(null);
-    setCopyState("idle");
+    setActionFailed(false);
     try {
       setIssued(await issueCustomerSerial(customer.trim(), label.trim()));
       setLabel("");
       setOffset(0);
-      refresh();
     } catch {
-      setError("issue");
+      setActionFailed(true);
     } finally {
       setBusy(false);
+      refresh();
     }
   }
 
   async function revoke(record: Installation) {
     setBusy(true);
-    setError(null);
+    setActionFailed(false);
     try {
       await request(`${endpoint}/${encodeURIComponent(record.installation_id)}/revoke`, { method: "POST" });
-      setConfirmation(null);
-      refresh();
+      setConfirming(false);
+      setDelivering(false);
     } catch {
-      setError("revoke");
+      setActionFailed(true);
     } finally {
       setBusy(false);
+      refresh();
     }
   }
 
   const date = (value: string) => new Date(value).toLocaleString(locale);
-  const deliveryRow = records?.slice(0, pageSize).find(row =>
-    row.installation_id === deliveryId && row.claimed_at !== null && row.revoked_at === null);
+  const stateText = (row: Installation) => ({
+    revoked: t("Revoked", "폐기됨"), enrolled: t("Enrolled", "등록됨"),
+    expired: t("Expired", "만료됨"), unclaimed: t("Not enrolled yet", "등록 전"),
+  })[serialState(row)];
+  const canIssue = records !== null && !readOnly;
+  const tab = chosenTab ?? (records || (loading && !error && !storageFallback) ? "serials" : "environments");
+  const opened = detail && records?.slice(0, pageSize).find(row => row.installation_id === detail.id);
+  const unconfirmed = <p role="alert" class="error">{t(
+    "The change wasn't confirmed. The list was read again, so check it before you try again.",
+    "변경 결과를 확인하지 못했습니다. 목록을 다시 불러왔으니, 다시 시도하기 전에 결과를 확인하세요.",
+  )}</p>;
+  const tabs = [["serials", t("Serials", "시리얼")], ["environments", t("Installed environments", "설치된 환경")]] as const;
   return <>
-    <div class="page-head"><div><h1>{t("Customer installations", "고객 설치본")}</h1>
-      <p>{t("See where FDAI is installed and which version runs there, and issue enrollment serials.", "FDAI가 설치된 환경과 버전을 확인하고 설치 시리얼을 발급합니다.")}</p></div>
-      <button disabled={busy || loading} onClick={refresh}>{t("Refresh", "새로고침")}</button>
+    <div class="page-head"><div><h1>{t("Customer installations", "고객 설치본")}</h1></div>
+      <div class="actions">
+        <button disabled={busy || loading} onClick={refresh}>{t("Refresh", "새로고침")}</button>
+        {canIssue && <button type="button" class="primary" onClick={() => { setActionFailed(false); setIssuing(true); }}>
+          {t("Issue serial", "시리얼 발급")}
+        </button>}
+      </div>
     </div>
     {error === "auth" && <div role="alert" class="note">
       <p>{t(
@@ -395,20 +485,28 @@ export function CustomerInstallations({
         {t("Sign in with Entra ID", "Entra ID 로그인")}
       </button>}
     </div>}
+    <div class="rh-serial-tabs" role="tablist" aria-label={t("Customer installation lists", "고객 설치본 목록")}
+      onKeyDown={event => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const other = tab === "serials" ? "environments" : "serials";
+        setChosenTab(other);
+        document.getElementById(`rh-tab-${other}`)?.focus();
+      }}>
+      {tabs.map(([key, name]) => <button key={key} type="button" role="tab" id={`rh-tab-${key}`} aria-selected={tab === key}
+        aria-controls={`rh-panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setChosenTab(key)}>{name}</button>)}
+    </div>
+    <div role="tabpanel" id="rh-panel-environments" aria-labelledby="rh-tab-environments" hidden={tab !== "environments"}>
+      <ReportedInstallations locale={locale} revision={`${revision}:${authenticated}`} read={readDirectReports} />
+    </div>
+    <div role="tabpanel" id="rh-panel-serials" aria-labelledby="rh-tab-serials" hidden={tab !== "serials"}>
     {error === "forbidden" && <p role="status" class="note">{t(
       "Only the people named as serial issuers can see and issue serials. Ask the Hub operator to add your account.",
       "시리얼 목록 조회와 발급은 지정된 발급 담당자만 할 수 있습니다. 필요하면 Hub 운영자에게 계정 추가를 요청하세요.",
     )}</p>}
-    {error && error !== "auth" && error !== "forbidden" && <p role="alert" class="error">{error === "list"
-      ? t(
-        `Serials could not be loaded. Try again later.${errorDetail ? ` (${errorDetail})` : ""}`,
-        `시리얼 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.${errorDetail ? ` (${errorDetail})` : ""}`,
-      )
-      : t(
-        "The change wasn't confirmed. Refresh and review the list before trying again.",
-        "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.",
-      )}</p>}
-    <ReportedInstallations locale={locale} revision={`${revision}:${authenticated}`} read={readDirectReports} />
+    {error === "list" && <p role="alert" class="error">{t(
+      `Serials could not be loaded. Try again later.${errorDetail ? ` (${errorDetail})` : ""}`,
+      `시리얼 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.${errorDetail ? ` (${errorDetail})` : ""}`,
+    )}</p>}
     {storageFallback && <>
       <h2>{t("Registered distribution grants", "등록된 배포 권한")}</h2>
       <p class="note">{t(
@@ -434,92 +532,107 @@ export function CustomerInstallations({
         <button disabled={loading || !storageFallback.has_more} onClick={() => setOffset(offset + pageSize)}>{t("Next", "다음")}</button>
       </nav>
     </>}
-    {records && !readOnly && <section>
-      <h2>{t("Issue installation serial", "설치 시리얼 발급")}</h2>
-      <p>{t("You can issue a serial before the Azure target is known. Enrollment does not activate a license.", "Azure 대상이 정해지기 전에 발급할 수 있습니다. 설치본 등록만으로 사용권이 활성화되지는 않습니다.")}</p>
-      <form class="request-filter" onSubmit={event => { event.preventDefault(); void issue(); }}>
-        <label>{t("Customer", "고객")} <input required maxLength={120} value={customer} onInput={e => setCustomer(e.currentTarget.value)} /></label>
-        <label>{t("Installation label", "설치본 이름")} <input required maxLength={120} value={label} onInput={e => setLabel(e.currentTarget.value)} /></label>
-        <button disabled={busy || loading || error !== null || issued !== null || !customer.trim() || !label.trim()}>
-          {t("Issue serial", "시리얼 발급")}
-        </button>
-      </form>
-    </section>}
-    {issued && <section aria-label={t("Issued serial", "발급한 시리얼")}>
-      <div role="status" class="note">
-        <p>{t("Share it privately. It stays valid until you revoke it.", "비공개로 전달하세요. 폐기하기 전까지 계속 사용할 수 있습니다.")}</p>
-        <code>{issued.serial}</code>{" "}
-        <button type="button" onClick={() => {
-          if (!navigator.clipboard) { setCopyState("failed"); return; }
-          void navigator.clipboard.writeText(issued.serial).then(() => setCopyState("copied"), () => setCopyState("failed"));
-        }}>{t("Copy", "복사")}</button>{" "}
-        <button type="button" onClick={() => { setIssued(null); setCopyState("idle"); }}>{t("Hide", "숨기기")}</button>
-        {copyState === "copied" && <p>{t("Copied.", "복사했습니다.")}</p>}
-        {copyState === "failed" && <p>{t("Clipboard unavailable. Select and copy the serial manually.", "클립보드를 사용할 수 없습니다. 시리얼을 선택해 직접 복사하세요.")}</p>}
-      </div>
-    </section>}
-    {records && <h2>{t("Installations with a serial", "시리얼로 등록한 설치본")}</h2>}
-    {loading && <p role="status">{t("Loading installations...", "설치본을 불러오는 중입니다.")}</p>}
-    {records?.length === 0 && <p>{t("No installations on this page.", "이 페이지에 설치본이 없습니다.")}</p>}
-    {!!records?.length && <div class="request-table" role="region" aria-label={t("Installation records", "설치본 기록")} tabIndex={0}>
+    {loading && !records && <p role="status">{t("Loading serials...", "시리얼을 불러오는 중입니다.")}</p>}
+    {records?.length === 0 && <p class="empty">{offset > 0
+      ? t("No serials on this page.", "이 페이지에 시리얼이 없습니다.")
+      : t("No serial has been issued yet.", "아직 발급한 시리얼이 없습니다.")}</p>}
+    {!!records?.length && <div class="request-table rh-serial-table" role="region" aria-label={t("Serials", "시리얼")} tabIndex={0}>
       <table>
-        <caption>{t("Customer-reported observations, not proof of Azure ownership", "고객 설치본의 보고이며 Azure 소유권을 증명하지 않습니다.")}</caption>
-        <thead><tr>{[t("Installation", "설치본"), t("Serial / status", "시리얼 / 상태"), t("Azure target", "Azure 대상"), t("Last reported version", "최근 보고 버전"), t("Actions", "작업")].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
-        <tbody>{records.slice(0, pageSize).map(row => <tr key={row.installation_id}>
-          <th scope="row">{row.customer_name}<br />{row.label}</th>
-          <td><code>{row.serial ?? `****-${row.serial_suffix}`}</code><br />{row.revoked_at ? t("Revoked", "폐기됨")
-            : row.claimed_at ? t("Enrolled", "등록됨")
-              : row.expires_at !== null && Date.parse(row.expires_at) <= Date.now() ? t("Expired", "만료됨") : t("Unclaimed", "등록 전")}</td>
-          <td>{row.tenant_id && row.subscription_id ? <>
-            <div class="request-subscription">{t("Tenant:", "테넌트:")} {row.tenant_id}</div>
-            <div class="request-subscription">{t("Subscription:", "구독:")} {row.subscription_id}</div>
-          </> : t("Not reported", "보고 없음")}</td>
-          <td>{row.release_version ?? t("Not reported", "보고 없음")}{row.observed_at && <><br />{date(row.observed_at)}</>}</td>
-          <td><button type="button" aria-expanded={detail?.id === row.installation_id}
-            onClick={() => setDetail(detail?.id === row.installation_id ? null : { id: row.installation_id, offset: 0 })}>
-            {t("History", "이력")}
-          </button>{!readOnly && <>{" "}<button type="button" disabled={busy || loading || error !== null || !!row.revoked_at}
-            onClick={() => { setDeliveryId(null); setConfirmation(row); }}>{t("Revoke", "폐기")}</button>
-            {row.claimed_at !== null && row.revoked_at === null && <>{" "}<button type="button"
-              disabled={busy || loading || error !== null}
-              aria-expanded={deliveryRow?.installation_id === row.installation_id}
-              aria-controls={deliveryRow?.installation_id === row.installation_id ? deliveryPanelId : undefined}
-              onClick={event => {
-                deliveryTrigger.current = event.currentTarget;
-                setConfirmation(null);
-                setDeliveryId(deliveryId === row.installation_id ? null : row.installation_id);
-              }}>{t("Deliver entitlement", "사용권 전달")}</button></>}</>}
-          </td>
+        <thead><tr>{[t("Customer / installation", "고객 / 설치본"), t("Serial", "시리얼"), t("Status", "상태"),
+          t("Version", "버전"), t("Issued", "발급 시각")].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
+        <tbody>{records.slice(0, pageSize).map(row => <tr key={row.installation_id} class={row.revoked_at ? "is-revoked" : undefined}
+          onClick={event => {
+            // The controls of the row and a text selection keep their own meaning.
+            if ((event.target as Element).closest("button, code") || window.getSelection()?.toString()) return;
+            event.currentTarget.querySelector<HTMLButtonElement>(".rh-serial-open")?.focus();
+            openDetail(row.installation_id);
+          }}>
+          <td><button type="button" class="rh-serial-open" aria-haspopup="dialog"
+            onClick={() => openDetail(row.installation_id)}>{row.customer_name}</button><small>{row.label}</small></td>
+          <td><code>{row.serial ?? `****-${row.serial_suffix}`}</code>
+            {row.serial && !row.revoked_at && <>{" "}<CopySerial serial={row.serial} t={t} /></>}</td>
+          <td><span class={`rh-serial-state is-${serialState(row)}`}>{stateText(row)}</span></td>
+          <td>{row.release_version ?? <span class="muted">{t("Not reported", "보고 없음")}</span>}</td>
+          <td>{date(row.issued_at)}</td>
         </tr>)}</tbody>
       </table>
     </div>}
-    {records && <nav aria-label={t("Installation pages", "설치본 목록 페이지")}>
-      <button disabled={loading || busy || offset === 0} onClick={() => { setDeliveryId(null); setDetail(null); setOffset(offset - pageSize); }}>{t("Previous", "이전")}</button>{" "}
-      <button disabled={loading || busy || records.length <= pageSize} onClick={() => { setDeliveryId(null); setDetail(null); setOffset(offset + pageSize); }}>{t("Next", "다음")}</button>
+    {records && (offset > 0 || records.length > pageSize) && <nav class="request-pagination" aria-label={t("Serial pages", "시리얼 목록 페이지")}>
+      <button disabled={loading || busy || offset === 0} onClick={() => movePage(offset - pageSize)}>{t("Previous", "이전")}</button>{" "}
+      <button disabled={loading || busy || records.length <= pageSize} onClick={() => movePage(offset + pageSize)}>{t("Next", "다음")}</button>
     </nav>}
-    {deliveryRow && <EntitlementDelivery key={deliveryRow.installation_id} row={deliveryRow} t={t} busy={busy} setBusy={setBusy}
-      onClose={() => {
-        setDeliveryId(null);
-        deliveryTrigger.current?.focus();
-      }} />}
-    {confirmation && <section aria-label={t("Confirm revocation", "폐기 확인")}>
-      <p>{t("Revoke enrollment and reporting for", "다음 설치본의 등록 및 보고를 차단합니다:")} {confirmation.customer_name} / {confirmation.label}</p>
-      <p>{t("History is retained. Revocation does not uninstall the workload or remove a license.", "이력은 보존합니다. 워크로드를 제거하거나 사용권을 해제하지 않습니다.")}</p>
-      <button disabled={busy || error !== null} onClick={() => { void revoke(confirmation); }}>{t("Confirm revoke", "폐기 확인")}</button>{" "}
-      <button disabled={busy} onClick={() => setConfirmation(null)}>{t("Cancel", "취소")}</button>
-    </section>}
-    {detail && <section>
-      <h2>{t("Reported version history", "버전 보고 이력")}</h2>
-      {history === "error" ? <p role="alert">{t("History unavailable.", "이력을 불러올 수 없습니다.")}</p>
+    </div>
+    {issuing && <Modal label={t("Issue serial", "시리얼 발급")} busy={busy} onClose={closeIssue}>
+      <h2>{issued ? t("Serial issued", "시리얼을 발급했습니다") : t("Issue serial", "시리얼 발급")}</h2>
+      {issued ? <>
+        <div class="rh-serial-result"><code>{issued.serial}</code><CopySerial serial={issued.serial} t={t} /></div>
+        <p>{t("Share it privately. It stays valid until you revoke it.", "비공개로 전달하세요. 폐기하기 전까지 계속 사용할 수 있습니다.")}</p>
+        <footer>
+          <button type="button" onClick={() => { setIssued(null); }}>{t("Issue another", "하나 더 발급")}</button>
+          <button type="button" class="primary" onClick={closeIssue}>{t("Done", "완료")}</button>
+        </footer>
+      </> : <form onSubmit={event => { event.preventDefault(); void issue(); }}>
+        <label>{t("Customer", "고객")}<input required maxLength={120} autoFocus={!customer} value={customer} disabled={busy}
+          onInput={event => setCustomer(event.currentTarget.value)} /></label>
+        <label>{t("Installation label", "설치본 이름")}<input ref={labelInput} required maxLength={120} value={label} disabled={busy}
+          placeholder={t("For example, production", "예: 운영")} onInput={event => setLabel(event.currentTarget.value)} /></label>
+        {actionFailed && unconfirmed}
+        <footer>
+          <button type="button" disabled={busy} onClick={closeIssue}>{t("Cancel", "취소")}</button>
+          <button class="primary" disabled={busy || !customer.trim() || !label.trim()}>
+            {busy ? t("Issuing...", "발급 중...") : t("Issue", "발급")}
+          </button>
+        </footer>
+      </form>}
+    </Modal>}
+    {detail && opened && <Modal side key={opened.installation_id} label={t("Serial details", "시리얼 상세")} busy={busy} onClose={() => setDetail(null)}>
+      <header class="rh-serial-drawer-head">
+        <div><h2>{opened.customer_name}</h2><p>{opened.label}</p></div>
+        <span class={`rh-serial-state is-${serialState(opened)}`}>{stateText(opened)}</span>
+        <button type="button" disabled={busy} onClick={() => setDetail(null)}>{t("Close", "닫기")}</button>
+      </header>
+      <div class="rh-serial-result"><code>{opened.serial ?? `****-${opened.serial_suffix}`}</code>
+        {opened.serial && !opened.revoked_at && <CopySerial serial={opened.serial} t={t} />}</div>
+      <dl>
+        <dt>{t("Issued", "발급")}</dt><dd>{date(opened.issued_at)}</dd>
+        <dt>{t("Enrolled", "등록")}</dt><dd>{opened.claimed_at ? date(opened.claimed_at) : t("Not yet", "아직 등록하지 않음")}</dd>
+        {opened.expires_at && <><dt>{t("Expires", "만료")}</dt><dd>{date(opened.expires_at)}</dd></>}
+        {opened.revoked_at && <><dt>{t("Revoked", "폐기")}</dt><dd>{date(opened.revoked_at)}</dd></>}
+        {opened.subscription_id && <><dt>{t("Subscription", "구독")}</dt><dd>{opened.subscription_id}</dd></>}
+        {opened.tenant_id && <><dt>{t("Tenant", "테넌트")}</dt><dd>{opened.tenant_id}</dd></>}
+      </dl>
+      <h3>{t("Version history", "버전 이력")}</h3>
+      {history === "error" ? <p role="alert" class="error">{t("Version history couldn't be loaded.", "버전 이력을 불러오지 못했습니다.")}</p>
         : history === null ? <p role="status">{t("Loading history...", "이력을 불러오는 중입니다.")}</p>
-          : history.length === 0 ? <p>{t("No observations yet.", "아직 보고된 버전이 없습니다.")}</p>
-            : <ul>{history.slice(0, pageSize).map(entry => <li key={entry.observed_at}>
-              {date(entry.observed_at)}: {entry.release_version} <code class="digest">{entry.image_digest}</code>
+          : history.length === 0 ? <p class="muted">{t("The installation hasn't reported a version yet.", "설치본이 아직 버전을 알리지 않았습니다.")}</p>
+            : <ul class="rh-serial-history">{history.slice(0, pageSize).map(entry => <li key={entry.observed_at}>
+              <strong>{entry.release_version}</strong><span>{date(entry.observed_at)}</span>
+              <code title={entry.image_digest}>{entry.image_digest.slice(0, 19)}</code>
             </li>)}</ul>}
-      <button disabled={detail.offset === 0 || !Array.isArray(history)}
-        onClick={() => setDetail({ ...detail, offset: detail.offset - pageSize })}>{t("Previous observations", "이전 관측")}</button>{" "}
-      <button disabled={!Array.isArray(history) || history.length <= pageSize}
-        onClick={() => setDetail({ ...detail, offset: detail.offset + pageSize })}>{t("Next observations", "다음 관측")}</button>
-    </section>}
+      {Array.isArray(history) && (detail.offset > 0 || history.length > pageSize) && <nav class="request-pagination" aria-label={t("Version history pages", "버전 이력 페이지")}>
+        <button type="button" disabled={detail.offset === 0}
+          onClick={() => setDetail({ ...detail, offset: detail.offset - pageSize })}>{t("Newer", "더 최근")}</button>
+        <button type="button" disabled={history.length <= pageSize}
+          onClick={() => setDetail({ ...detail, offset: detail.offset + pageSize })}>{t("Older", "더 이전")}</button>
+      </nav>}
+      {delivering && serialState(opened) === "enrolled" && <EntitlementDelivery row={opened} t={t} busy={busy} setBusy={setBusy}
+        onClose={() => { setDelivering(false); deliveryTrigger.current?.focus(); }} />}
+      {actionFailed && unconfirmed}
+      {!readOnly && !opened.revoked_at && (confirming ? <footer class="rh-serial-confirm">
+        <p>{t(
+          "This serial can't enroll or report any more. The installed FDAI and its license stay, and so does the history.",
+          "이 시리얼로는 더 이상 등록하거나 버전을 알릴 수 없습니다. 설치된 FDAI와 사용권, 이력은 그대로 남습니다.",
+        )}</p>
+        <button key="confirm" type="button" class="danger" disabled={busy} onClick={() => { void revoke(opened); }}>
+          {busy ? t("Revoking...", "폐기 중...") : t("Confirm revoke", "폐기 확인")}</button>
+        {/* Last, so that a double click on "Revoke serial" lands here and not on the confirmation. */}
+        <button key="cancel" type="button" disabled={busy} onClick={() => setConfirming(false)}>{t("Cancel", "취소")}</button>
+      </footer> : <footer>
+        {opened.claimed_at && !delivering && <button type="button" ref={deliveryTrigger} disabled={busy}
+          onClick={() => setDelivering(true)}>{t("Deliver entitlement", "사용권 전달")}</button>}
+        <button key="revoke" type="button" class="danger" disabled={busy} onClick={() => { setActionFailed(false); setConfirming(true); }}>
+          {t("Revoke serial", "시리얼 폐기")}</button>
+      </footer>)}
+    </Modal>}
   </>;
 }

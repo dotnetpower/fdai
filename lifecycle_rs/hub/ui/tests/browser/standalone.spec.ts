@@ -146,7 +146,7 @@ for (const mode of ["local-development", "remote"] as const) {
 
     await page.goto(`${origin}/#/customer-installations`);
     await expect(page.getByRole("heading", { name: "Customer installations" })).toBeVisible();
-    // Environments without a serial are listed first, on both kinds of Hub.
+    // Without serials to show, the environments are what the page opens with, on both kinds of Hub.
     const reported = page.locator(".request-table").first();
     await expect(page.getByRole("heading", { name: "Installed environments (21)" })).toBeVisible();
     await expect(reported.getByRole("row")).toHaveCount(21);
@@ -170,6 +170,7 @@ for (const mode of ["local-development", "remote"] as const) {
       expect(registryRequests).toEqual([]);
       expect(localSessions).toBeGreaterThanOrEqual(1);
     } else {
+      await page.getByRole("tab", { name: "Serials" }).click();
       // Without a named issuer, the screen says so and names the read-only Blob source it shows instead.
       await expect(page.getByText("Serial issuance is off on this Release Hub", { exact: false })).toBeVisible();
       await expect(page.getByRole("status").filter({ hasText: "https://hub.msfdai.com / Blob" })).toBeVisible();
@@ -182,3 +183,98 @@ for (const mode of ["local-development", "remote"] as const) {
     }
   });
 }
+
+test("Release Hub issues several serials and shows details beside the list", async ({ page }) => {
+  const origin = "https://hub.test";
+  const rows = Array.from({ length: 19 }, (_, index) => ({
+    installation_id: `ins-${index}`, customer_name: "Example customer", label: `Site ${index}`,
+    serial: "AAAA-BBBB-CCCC-DDDD", serial_suffix: "DDDD", issued_at: "2026-01-01T00:00:00Z", expires_at: null,
+    claimed_at: "2026-01-02T00:00:00Z" as string | null, revoked_at: null as string | null,
+    tenant_id: "11111111-2222-3333-4444-555555555555", subscription_id: "11111111-2222-3333-4444-666666666666",
+    release_version: "0.7.1", image_digest: `sha256:${"a".repeat(64)}`,
+    observed_at: "2026-01-02T00:00:00Z", received_at: "2026-01-02T00:00:00Z",
+  }));
+  let issued = 0;
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === "/auth/config") return route.fulfill({ json: { profile: "local-development" } });
+    if (pathname === "/v1/auth/session") return route.fulfill({ json: { signed_in: false, workstation_accounts: [] } });
+    if (pathname === "/v1/catalog") {
+      return route.fulfill({ json: {
+        revision: 1, updated_at: "2026-01-01T00:00:00Z", expires_at: "2026-01-02T00:00:00Z",
+        expired: false, mode: "remote", key_id: "example", releases: [], channels: {}, events: [],
+      } });
+    }
+    if (pathname === "/v1/installation-reports") {
+      return route.fulfill({ json: {
+        schema_version: "fdai.release.installation-reports.v1", source_origin: "https://hub.msfdai.com", total: 0, cause_meanings: {}, reports: [],
+      } });
+    }
+    if (pathname.endsWith("/observations")) return route.fulfill({ json: [rows[0]] });
+    if (pathname.endsWith("/revoke")) {
+      rows.find(row => pathname.includes(`/${row.installation_id}/`))!.revoked_at = "2026-01-03T00:00:00Z";
+      return route.fulfill({ json: {} });
+    }
+    if (pathname === "/v1/customer-installations") {
+      if (request.method() === "GET") return route.fulfill({ json: rows });
+      issued += 1;
+      const serial = `EEEE-FFFF-GGGG-222${issued + 1}`;
+      rows.unshift({ ...rows[0]!, ...request.postDataJSON(), installation_id: `new-${issued}`, serial, claimed_at: null });
+      return route.fulfill({ status: 201, json: { installation_id: `new-${issued}`, serial } });
+    }
+    const file = pathname.startsWith("/assets/") ? pathname : "/index.html";
+    return route.fulfill({
+      body: await readFile(resolve("../../release-hub/ui/dist", `.${file}`)),
+      contentType: file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html",
+    });
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${origin}/#/customer-installations`);
+
+  // The button works again after each serial, and the customer stays filled in.
+  const issue = page.getByRole("button", { name: "Issue serial" });
+  await expect(issue).toBeInViewport();
+  await issue.click();
+  const dialog = page.getByRole("dialog", { name: "Issue serial" });
+  await dialog.getByLabel("Customer").fill("New customer");
+  await dialog.getByLabel("Installation label").fill("First");
+  await dialog.getByRole("button", { name: "Issue", exact: true }).click();
+  await expect(dialog.getByText("EEEE-FFFF-GGGG-2222")).toBeVisible();
+  await dialog.getByRole("button", { name: "Issue another" }).click();
+  await expect(dialog.getByLabel("Customer")).toHaveValue("New customer");
+  await expect(dialog.getByLabel("Installation label")).toBeFocused();
+  await page.keyboard.type("Second");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByText("EEEE-FFFF-GGGG-2223")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(issue).toBeEnabled();
+  await expect(issue).toBeFocused();
+
+  // Details and actions open beside the list, wherever the row is.
+  const last = page.getByRole("row", { name: /Site 17/ });
+  await last.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await last.getByRole("cell").nth(4).click();
+  const drawer = page.getByRole("dialog", { name: "Serial details" });
+  await expect(drawer.getByRole("heading", { name: "Example customer" })).toBeInViewport();
+  await expect(drawer.getByRole("listitem")).toContainText("0.7.1");
+  await drawer.getByRole("button", { name: "Deliver entitlement" }).click();
+  await expect(drawer.getByRole("heading", { name: "Deliver entitlement" })).toBeInViewport();
+  await drawer.getByRole("region", { name: "Deliver entitlement" }).getByRole("button", { name: "Close" }).click();
+  // A double click must not confirm by itself.
+  await drawer.getByRole("button", { name: "Revoke serial" }).dblclick();
+  expect(rows.every(row => row.revoked_at === null)).toBe(true);
+  await drawer.getByRole("button", { name: "Revoke serial" }).click();
+  await drawer.getByRole("button", { name: "Confirm revoke" }).click();
+  await expect(drawer.getByText("Revoked").first()).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Revoke serial" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(last).toContainText("Revoked");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await last.getByRole("button", { name: "Example customer" }).click();
+  await expect(drawer.getByRole("button", { name: "Close" })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
