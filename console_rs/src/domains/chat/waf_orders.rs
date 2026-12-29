@@ -352,6 +352,10 @@ fn effects(prepared: &Prepared<'_>, found: &Protection) -> Vec<Said> {
                 "처음에는 인터넷에서 접속할 수 없게 닫힌 상태로 만듭니다. 서버와 DNS는 바꾸지 않으므로 지금 접속에는 영향이 없지만, 트래픽을 옮기기 전까지는 보호도 되지 않습니다.",
                 "It starts closed to the internet. No server and no DNS name changes, so nothing that works now breaks. Until the traffic moves to it, it also protects nothing.",
             ),
+            said(
+                "Microsoft 기본 관리 규칙은 처음부터 차단으로 동작합니다. 따옴표나 줄바꿈이 든 주소처럼 정상 요청도 막힐 수 있으니, 공개하기 전에 사이트를 시험해 주세요.",
+                "The managed rules of Microsoft block from the start. They can also stop a real request, such as an address with a quotation mark or a line break, so test the site before it opens.",
+            ),
             said(PRICE.0, PRICE.1),
             said("되돌리면 이 배포로 만든 것만 모두 지웁니다.", "The undo deletes everything that this deployment made, and nothing else."),
             said(
