@@ -72,11 +72,25 @@ async function fixture(
   const requests: string[] = [];
   let globalNames: Record<string, unknown>[] = [];
   const availabilityAsks: Record<string, unknown>[] = [];
+  let consoleAccess: Record<string, unknown> = { state: "not_ready" };
+  let consoleOpens = false;
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
+    // Only the hidden frame may ask the new installation, and only for its health.
+    if (url.origin === "https://console.example.invalid") {
+      expect([url.pathname, new URL(request.frame().url()).pathname]).toEqual(["/healthz", "/setup/console-probe"]);
+      return consoleOpens ? route.fulfill({ status: 200, body: "ok" }) : route.abort("namenotresolved");
+    }
     requests.push(url.pathname);
     expect(url.origin).toBe(origin);
+    if (url.pathname === "/setup/api/console-access") return route.fulfill({ json: consoleAccess });
+    if (url.pathname === "/setup/console-probe") {
+      return route.fulfill({
+        body: '<!doctype html><body data-origin="https://console.example.invalid"><script src="/setup/console-probe.js"></script></body>', contentType: "text/html",
+        headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src https://console.example.invalid; frame-ancestors 'self'" },
+      });
+    }
     if (url.pathname === "/setup/api/naming/preview") {
       if (statusFails) return route.abort("connectionfailed");
       return route.fulfill({ json: { valid: true, invalid_count: 0, planned_resources: [], fixed_resources: [] } });
@@ -131,11 +145,11 @@ async function fixture(
     const file = url.pathname === "/setup" || url.pathname === "/setup/" ? "index.html" : url.pathname.split("/").pop();
     // The product page policy allows images, so the browser also asks for the logo.
     if (file === "fdai-logo.png") return route.fulfill({ status: 204 });
-    expect(["index.html", "setup.css", "setup.js", "network-diagram.js"]).toContain(file);
+    expect(["index.html", "setup.css", "setup.js", "network-diagram.js", "console-probe.js"]).toContain(file);
     return route.fulfill({
       body: await readFile(resolve(assets, file!)),
       contentType: file!.endsWith(".js") ? "text/javascript" : file!.endsWith(".css") ? "text/css" : "text/html",
-      headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" },
+      headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" },
     });
   });
   return {
@@ -147,6 +161,7 @@ async function fixture(
     setVnetSubnets: (vnet: string, subnets: unknown[]) => { vnetSubnets[vnet] = { state: "ready", subnets }; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
     setGlobalNames: (value: Record<string, unknown>[]) => { globalNames = value; },
+    setConsoleAccess: (value: Record<string, unknown>, opens: boolean) => { consoleAccess = value; consoleOpens = opens; },
     setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
     failStatus: (fails = true) => { statusFails = fails; }, failAction: () => { actionFails = true; },
     reject: (message: string) => { rejection = message; },
@@ -484,6 +499,59 @@ test("the completion page shows the commands that are still missing for sign-in 
   await app.refresh();
   await expect(page.locator("#ready-title")).toHaveText("Console을 열어 시작하세요");
   await expect(page.locator("#ready-card .run-step-num:visible")).toHaveCount(0);
+});
+
+test("the completion page checks the new address and shows only the guidance that is needed", async ({ page }) => {
+  const zone = "example-env.koreacentral.azurecontainerapps.io", host = `ca-console.${zone}`;
+  const app = await fixture(page, { ...idle(), phase: "ready", deployment_ready: true, console_url: "https://console.example.invalid/",
+    message: "Deployment verified ready. It has no public address: open it from an internal network.",
+    guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends", egress_mode: "udr" } });
+  const check = { state: "checked", host, port: 443, ip: "10.20.0.12", zone, vnet_cidr: "10.20.0.0/24", private: true, same_computer: true, wsl: false, dns_link_cli: null };
+  app.setConsoleAccess({ ...check, dns: "missing", resolved: [], used_ip: "10.20.0.12", tcp: "timeout", https: "skipped", http_status: 0, problems: ["path", "name"] }, false);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (value: string) => { document.documentElement.dataset.copied = value; } } });
+  });
+  await app.open();
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#console-access-title")).toHaveText("이 PC에서는 아직 열리지 않습니다");
+  await expect(page.locator("#console-link")).toBeVisible();
+  await expect(page.locator("#console-access-needed h4")).toHaveText(["방화벽과 경로 열기", "회사 DNS에 이 주소 등록하기"]);
+  await expect(page.locator("#console-access-needed")).toContainText("10.20.0.12");
+  await expect(page.locator("#console-access-steps li")).toHaveCount(4);
+  await expect(page.locator("#console-access-rest")).toBeHidden();
+  await page.locator("#copy-console-access-request").click();
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.copied)).toContain(`*.${zone}  A  10.20.0.12`);
+  if (process.env.FDAI_SHOTS) await page.locator("#ready-section").screenshot({ path: `${process.env.FDAI_SHOTS}/blocked.png` });
+  await page.locator("#console-access-more-title").click();
+  await expect(page.locator("#console-access-rest h4")).toHaveCount(3);
+
+  // The network team opened the path. Only the name is missing now.
+  app.setConsoleAccess({ ...check, dns: "missing", resolved: [], used_ip: "10.20.0.12", tcp: "ok", https: "ok", http_status: 200, problems: ["name"] }, false);
+  await page.locator("#console-access-again").click();
+  await expect(page.locator("#console-access-needed h4")).toHaveText(["회사 DNS에 이 주소 등록하기", "DNS 설정 전까지 이 PC에서만 열기 (임시)"]);
+  if (process.env.FDAI_SHOTS) await page.locator("#ready-section").screenshot({ path: `${process.env.FDAI_SHOTS}/name.png` });
+
+  app.setConsoleAccess({ ...check, dns: "ok", resolved: ["10.20.0.12"], used_ip: "10.20.0.12", tcp: "ok", https: "ok", http_status: 200, problems: [] }, true);
+  await page.locator("#console-access-again").click();
+  await expect(page.locator("#console-access-title")).toHaveText("이 PC에서 열립니다");
+  await expect(page.locator("#console-access-needed .access-guide")).toHaveCount(0);
+  await expect(page.locator("#console-access-steps")).toBeHidden();
+  await expect(page.locator("#copy-console-access-request")).toBeHidden();
+  if (process.env.FDAI_SHOTS) await page.locator("#ready-section").screenshot({ path: `${process.env.FDAI_SHOTS}/ok.png` });
+  // A status refresh does not close the guidance or repeat the check.
+  await page.locator("#console-access-more-title").click();
+  await expect(page.locator("#copy-console-access-request")).toBeVisible();
+  const asked = app.requests.filter(path => path === "/setup/api/console-access").length;
+  await app.refresh();
+  await expect(page.locator("#console-access-more")).toHaveAttribute("open", "");
+  expect(app.requests.filter(path => path === "/setup/api/console-access")).toHaveLength(asked);
+  if (process.env.FDAI_SHOTS) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    app.setConsoleAccess({ ...check, dns: "missing", resolved: [], used_ip: "10.20.0.12", tcp: "timeout", https: "skipped", http_status: 0, problems: ["path", "name"] }, false);
+    await page.locator("#console-access-again").click();
+    await expect(page.locator("#console-access-title")).toHaveText("이 PC에서는 아직 열리지 않습니다");
+    await page.locator("#ready-section").screenshot({ path: `${process.env.FDAI_SHOTS}/phone.png` });
+  }
 });
 
 test("lost status disables approval and invalid status cannot become readiness", async ({ page }) => {
@@ -1903,6 +1971,8 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
           : readyState,
       });
     }
+    if (url.pathname === "/setup/api/console-access") return route.fulfill({ json: { state: "not_ready" } });
+    if (url.pathname === "/setup/console-probe") return route.fulfill({ status: 404, body: "" });
     if (url.pathname.startsWith("/brand/")) {
       return route.fulfill({ status: 204, body: "" });
     }
@@ -1987,6 +2057,8 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
     if (url.pathname === "/setup/api/status") {
       return route.fulfill({ json: dryRunFreshResetSeen ? idle() : dryRunCustomRgState });
     }
+    if (url.pathname === "/setup/api/console-access") return route.fulfill({ json: { state: "not_ready" } });
+    if (url.pathname === "/setup/console-probe") return route.fulfill({ status: 404, body: "" });
     if (url.pathname.startsWith("/brand/")) {
       return route.fulfill({ status: 204, body: "" });
     }

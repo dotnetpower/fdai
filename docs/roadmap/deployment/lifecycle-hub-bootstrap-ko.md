@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: 60b799b148ac2b111762feeedb961e0fc59e7a70
-translation_revised: 2026-12-28
+translation_source_sha: e6d9b132beae0f9c00c3d331d8b46377ae5807b8
+translation_revised: 2026-12-29
 ---
 # Lifecycle Hub Bootstrap
 
@@ -193,6 +193,13 @@ VNet이 그 VNet으로 바뀝니다. Azure는 두 VNet 사이에 피어링을 �
    Azure 리소스가 변경되기 전에는 `설정 초기화`로 사전 설정 상태를 지우고 다른 리전이나 대상을 다시 선택할 수 있습니다.
 6. 애플리케이션 초기화와 독립 검증을 기다립니다. 기존 엔진이 `deployment_ready=true`를 보고하고 게시 증적
    다이제스트가 일치할 때만 준비 완료로 표시하고 검증된 HTTPS Console 링크를 활성화합니다.
+7. 이어서 완료 화면이 새 주소가 이 PC에서 열리는지 확인합니다. Hub가 이름을 조회하고 TCP 443에 연결한
+   뒤 `/healthz`를 읽습니다. 프록시를 쓰거나 Hub가 WSL에서 실행되면 경로가 다를 수 있어, 숨은 프레임이
+   브라우저에서도 같은 주소를 확인합니다. 열리면 안내를 접어 둡니다. 열리지 않으면 막힌 단계에 맞는
+   안내만 실제 주소와 IP를 넣어 보여 줍니다. 안내는 방화벽과 경로, 회사 DNS, HTTPS 검사, 허용 주소,
+   브라우저 설정입니다. 운영자는 네트워크 담당자에게 보낼 요청문을 복사하고 다시 확인할 수 있습니다.
+   이 확인은 아무것도 바꾸지 않고 준비 완료 판정에 영향을 주지 않으며, 요청으로 다른 주소를 받지 않습니다.
+   Console 주소가 없는 AKS 설치에는 확인할 대상이 없습니다.
 
 Azure CLI, 시작 명령에서 고정한 신뢰, 소스 도구, 권한, 용량, 아티팩트가 부족하면 차단 사유를
 명확히 표시합니다.
