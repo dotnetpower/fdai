@@ -121,10 +121,13 @@ pub(super) fn https_state(exit: Option<i32>, status: u16) -> &'static str {
 /// `--resolve` keeps the real name in TLS while the company DNS does not know it yet.
 async fn read_health(host: &str, port: u16, ip: IpAddr) -> (&'static str, u16) {
     let address = if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() };
+    let timeout = HTTPS_TIMEOUT_SECS.to_string();
+    let resolve = format!("{host}:{port}:{address}");
+    let health = format!("https://{host}:{port}/healthz");
+    let args = ["-q", "-sS", "--noproxy", "*", "--max-time", &timeout, "--resolve", &resolve, "-o", "/dev/null", "-w", "%{http_code}", &health];
+    // fdai-ignore: fdai-ql/sc-rust-buildrs-network-exec reason=runs in the Hub and not in a build; it only reads the status code of the installed Console and drops the body
     let output = tokio::process::Command::new("curl")
-        .args(["-q", "-sS", "--noproxy", "*", "--max-time", &HTTPS_TIMEOUT_SECS.to_string()])
-        .args(["--resolve", &format!("{host}:{port}:{address}"), "-o", "/dev/null", "-w", "%{http_code}"])
-        .arg(format!("https://{host}:{port}/healthz"))
+        .args(args)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();

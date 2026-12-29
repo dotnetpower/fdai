@@ -7253,6 +7253,7 @@
         if (event.source === frame.contentWindow && event.origin === window.location.origin && (answer === "ok" || answer === "fail")) finish(answer);
       };
       const limit = setTimeout(() => finish(""), 15000);
+      // fdai-ignore: fdai-ql/client-postmessage-no-origin-check reason=listen accepts only this frame and only the origin of this page
       window.addEventListener("message", listen);
       frame.hidden = true;
       frame.title = "";
