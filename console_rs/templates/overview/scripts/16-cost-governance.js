@@ -257,7 +257,7 @@
           summary: typeof scope.expected === "number"
             ? ovCostTx(`${ovCostMonthRange(s)} 동안 ${ovCostText(scope.month)}를 썼고, 이 속도면 월말에 ${ovCostText(scope.expected)}입니다.`, `${ovCostText(scope.month)} from ${ovCostMonthRange(s)}. At this rate the month ends at ${ovCostText(scope.expected)}.`)
             : ovCostTx(`${ovCostMonthRange(s)} 동안 ${ovCostText(scope.month)}를 썼습니다.`, `${ovCostText(scope.month)} from ${ovCostMonthRange(s)}.`),
-          targets: [{ name: scope.name, type: ovCostTx("Azure 구독", "Azure subscription"), icon: ovCostScopeIcon }],
+          targets: [{ name: scope.name, sub: ovCostTx("Azure 구독", "Azure subscription"), icon: ovCostScopeIcon }],
           facts: [
             [ovCostTx("이번 달", "This month"), ovCostText(scope.month)],
             [ovCostTx("월말 예상", "Expected at month end"), ovCostText(scope.expected), ovCostTx("이달 기록이 아직 적습니다", "Too few days of this month")],
@@ -288,7 +288,7 @@
           title: g.group,
           badge: { text: ovCostTx(`리소스 ${fmtNum(g.resource_count)}개`, `${fmtNum(g.resource_count)} resources`), tone: "neutral" },
           summary: ovCostTx("비용은 구독과 서비스 단위로만 수집합니다. 그래서 이 그룹의 금액은 여기에 표시하지 못합니다.", "Costs are collected per subscription and service only, so the amount of this group cannot be shown here."),
-          targets: [{ name: g.group, type: ovCostTx("리소스 그룹", "Resource group"), icon: "/azure-icons/resource-groups.svg" }],
+          targets: [{ name: g.group, sub: ovCostTx("리소스 그룹", "Resource group"), icon: "/azure-icons/resource-groups.svg" }],
           facts: [
             [ovCostTx("리소스", "Resources"), ovCostTx(`${fmtNum(g.resource_count)}개`, fmtNum(g.resource_count))],
             [ovCostTx("비용", "Cost"), null, ovCostTx("그룹 단위로 수집하지 않습니다", "Not collected per group")],
@@ -312,7 +312,7 @@
           summary: a.budget
             ? ovCostTx(`예산 ${ovCostText(a.usual)}${a.last.state === "used_up" ? "를 이미 넘었습니다." : ` 중 ${ovCostText(Number(a.last.amount || 0))}를 썼고, 월말에는 ${ovCostText(a.now)}가 될 것 같습니다.`}`, a.last.state === "used_up" ? `The budget of ${ovCostText(a.usual)} is used up.` : `${ovCostText(Number(a.last.amount || 0))} of ${ovCostText(a.usual)} is used. The month is expected to end at ${ovCostText(a.now)}.`)
             : ovCostTx(`${ovCostDate(a.last.day)}에 ${ovCostText(a.now)}를 썼습니다. 평소 하루 비용은 ${usualText}${a.usual < 0.005 ? "이었습니다." : "입니다."}`, `${ovCostText(a.now)} on ${ovCostDate(a.last.day)}. The usual cost of a day is ${a.usual < 0.005 ? "almost nothing" : usualText}.`),
-          targets: a.scope_name ? [{ name: a.scope_name, type: ovCostTx("Azure 구독", "Azure subscription"), icon: ovCostScopeIcon }] : [],
+          targets: a.scope_name ? [{ name: a.scope_name, sub: ovCostTx("Azure 구독", "Azure subscription"), icon: ovCostScopeIcon }] : [],
           facts: a.budget
             ? [[ovCostTx("월 예산", "Monthly budget"), ovCostText(a.usual)], [ovCostTx("쓴 금액", "Used"), ovCostText(Number(a.last.amount || 0))], [ovCostTx("월말 예상", "Expected at month end"), ovCostText(a.last.expected_amount)], [ovCostTx("찾은 시각", "Found"), ovHumanize.timestamp(a.last.recorded_at)]]
             : [
@@ -446,7 +446,7 @@
           title: name,
           badge: { text: ovCostTx("사용량 적음", "Low use"), tone: "neutral" },
           summary: ovCostTx("최근 측정값이 모두 5%보다 낮아 크기를 줄일 후보로 골랐습니다. 줄일 때 아낄 금액은 아직 계산하지 않습니다.", "All recent readings were below 5%, so this is a candidate for a smaller size. The saving is not estimated yet."),
-          targets: [{ name, type: ovHumanize.resourceType(r.type || r.id), icon: window.fdaiResolveAzureIcon?.(r.type || "", name), href: ovBuildItemUrl("resources", r.id) }],
+          targets: [{ name, ref: r.id, sub: ovHumanize.resourceType(r.type || r.id), icon: window.fdaiResolveAzureIcon?.(r.type || "", name), href: ovBuildItemUrl("resources", r.id) }],
           facts: [
             [ovCostTx("본 지표", "Metric"), ovCostMetric(r.measure)],
             [ovCostTx("기준", "Rule"), ovCostTx("이어진 측정값 48개 이상이 모두 5% 미만", "At least 48 readings in a row below 5%")],
@@ -477,7 +477,7 @@
           meta: ovHumanize.timestamp(r.recorded_at),
           summary: off ? ovCostTx("비용 분석 기능이 꺼져 있어 아무것도 읽지 않았습니다.", "The cost analysis was turned off, so nothing was read.")
             : ovCostTx(`비용 기록 ${fmtNum(r.observation_count)}건을 읽고 절약 제안 ${fmtNum(r.recommendation_count)}건을 만들었습니다.`, `Read ${fmtNum(r.observation_count)} cost records and made ${fmtNum(r.recommendation_count)} suggestions.`),
-          targets: r.scope_label ? [{ name: r.scope_label, type: ovCostTx("Azure 구독", "Azure subscription"), icon: ovCostScopeIcon }] : [],
+          targets: r.scope_label ? [{ name: r.scope_label, sub: ovCostTx("Azure 구독", "Azure subscription"), icon: ovCostScopeIcon }] : [],
           facts: [
             [ovCostTx("읽은 비용 기록", "Cost records read"), ovCostTx(`${fmtNum(r.observation_count)}건`, fmtNum(r.observation_count))],
             [ovCostTx("하루 추이", "Days of trend"), ovCostTx(`${fmtNum(r.trend_point_count)}건`, fmtNum(r.trend_point_count))],

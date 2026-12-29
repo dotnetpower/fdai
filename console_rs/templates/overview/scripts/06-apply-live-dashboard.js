@@ -48,7 +48,7 @@
         }
         setTile("signs", signs, signs ? "확인할 알림 중 보안 관련" : "열린 징후 없음", true);
         if (ovPanelOff("alert-quality")) sec.querySelector('[data-ov-tile="signs"]')?.removeAttribute("href");
-        setTile("violations", baseViol, "최근 평가 기준", true, {
+        setTile("violations", baseViol, `최근 평가 기준 · ${evCount === null ? "정책 이탈 미측정" : `정책 이탈 ${policyEsc.toLocaleString()}건`}`, true, {
           title: "감지된 운영 · 보안 리스크 현황",
           badge: inc ? `진행 장애 ${inc.toLocaleString()}건` : "리스크 추적 중",
           tone: "sre",
@@ -72,18 +72,6 @@
           href: failedRes ? "/overview/resources?status=failed" : ovBuildItemUrl("resources", ""),
           hrefLabel: failedRes ? `실패 리소스 ${failedRes.toLocaleString()}건 보기 →` : "리소스 전체 보기 →",
         });
-        const enforcePct = Math.round((count(posture.enforce_share) || 0) * 100);
-        setTile("policy", evCount === null ? null : policyEsc, enforcePct > 0 ? `실행 ${enforcePct}%` : "관찰 전용", true, {
-          title: "운영 거버넌스 · 안전 통제 현황",
-          badge: `안전 정책 이탈 ${policyEsc}건`,
-          tone: policyEsc === 0 ? "live" : "sec",
-          meta: `활성 규칙 ${fmtNum(data.active_rules_count)}개 · 감사 ${fmtNum(evCount)}건`,
-          body: "확인이 필요한 주의 · 미측정 통제 항목과 현재 자율성 단계 · AI 호출 절감 현황입니다.",
-          itemId: "kpi:governance",
-          href: ovBuildItemUrl("control-assurance", ""),
-          hrefLabel: "안전 통제 현황 보기 →",
-        });
-
         renderDashboardTodo(data);
 
         // Keep Live timeline continuously sliding at NOW by default; only switch to last-recorded when user explicitly pins archive

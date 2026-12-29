@@ -1,4 +1,5 @@
 
+use super::part1_is_deployment_recently_faile::chosen_model;
 use super::*;
 
 #[test]
@@ -443,4 +444,40 @@ fn a_discussion_keeps_tokens_for_its_summary_and_its_vote() {
     assert!(!room_for_a_turn(14_000, 0, true), "the vote needs its share");
     assert!(room_for_a_turn(14_000, 0, false));
     assert!(!room_for_a_turn(14_000, 6_000, false), "large statements count as they are");
+}
+
+#[test]
+fn a_chosen_checking_model_checks_first_even_from_another_account() {
+    let chat = AzureOpenAiConfig {
+        endpoint: "https://chat.openai.azure.com".into(),
+        deployment: "luna".into(),
+        api_version: "2024-10-21".into(),
+        token_endpoint_override: None,
+    };
+    assert!(chosen_model(&chat, None, Some("https://other.openai.azure.com".into())).is_none());
+    let analysis = chosen_model(&chat, Some("deep".into()), None).expect("chosen");
+    assert_eq!(analysis.endpoint, chat.endpoint);
+    let checker = chosen_model(&chat, Some("deep".into()), Some("https://other.services.ai.azure.com/".into()));
+    let router = ModelTierRouter {
+        tier1_fast: Some(chat),
+        tier2_frontier: vec![analysis.clone()],
+        tier3_reasoner: vec![analysis],
+        mixed_secondary: Vec::new(),
+        chosen_checker: checker,
+    };
+    let order: Vec<_> = router
+        .candidates_for_tier("mixed_critic")
+        .into_iter()
+        .map(|c| format!("{} {}", c.endpoint, c.deployment))
+        .collect();
+    // The same deployment name in two accounts means two models.
+    assert_eq!(
+        order,
+        [
+            "https://other.services.ai.azure.com deep",
+            "https://chat.openai.azure.com deep",
+            "https://chat.openai.azure.com luna"
+        ]
+    );
+    assert_eq!(router.candidates_for_tier("tier2_frontier").len(), 2);
 }

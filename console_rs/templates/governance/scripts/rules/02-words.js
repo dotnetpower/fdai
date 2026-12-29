@@ -43,12 +43,6 @@
       SecurityAdvisory: ["원문을 읽고 영향이 있는지 확인하세요.", "Read the notice and check whether you are affected."],
       ServiceIssue: ["Azure가 복구할 때까지 다른 지역이나 크기를 쓰세요.", "Use another region or size until Azure has fixed it."],
     };
-    const WATCH = [["hit", ["이상 발견", "Problem found"]], ["set", ["설정 필요", "Needs setup"]], ["off", ["작동 안 함", "Not running"]], ["none", ["자료 부족", "Not enough data"]], ["ok", ["정상", "Running"]], ["", ["상태 모름", "Unknown"]]];
-    const WATCH_WHY = {
-      ok: ["정상적으로 지켜보고 있습니다.", "It is watching as it should."], hit: ["기준에 맞지 않는 상태가 발견됐습니다.", "Something was found that breaks the rule."],
-      set: ["필요한 설정이 비어 있습니다. 정상 작업도 알리거나 일부를 놓칠 수 있습니다.", "A needed setting is empty. It may report normal work or miss something."],
-      off: ["지금은 지켜보지 못합니다.", "It is not watching right now."], none: ["아직 자료가 부족해 판단하지 못합니다.", "There is not enough data to judge yet."], "": ["관제 서비스에 연결되지 않아 알 수 없습니다.", "Unknown, because the monitoring service did not answer."],
-    };
     // The names of MITRE ATT&CK are the same in every language.
     const MITRE = {
       "T1041": "Exfiltration Over C2 Channel", "T1048": "Exfiltration Over Alternative Protocol", "T1053": "Scheduled Task/Job",

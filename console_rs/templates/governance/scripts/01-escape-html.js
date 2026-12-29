@@ -91,9 +91,6 @@
     let linTargetSeq = 0;
     let docCausalSeq = 0;
     let docUploadSeq = 0;
-    let govShieldLiveCache = null;
-    let govShieldLiveInflight = false;
-    let polishingGovShield = false;
 
     let activeDocStatusFilter = "all";
     let docEditorState = {

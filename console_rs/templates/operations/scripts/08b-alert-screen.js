@@ -195,6 +195,7 @@
           list: group.items.slice().sort((x, y) => y.atMs - x.atMs).map((a) => ({
             name: same ? a.target || a.title : a.title,
             sub: a.atMs ? formatEventClockWithDate(a.at) : "",
+            ref: a.al.resource,
             onOpen: () => openOpsAlert(a, true),
           })),
         }],
@@ -218,7 +219,7 @@
         sections: [{
           title: opsTx("최근 알림", "Latest alerts"),
           count: aqItems(listed.length),
-          list: listed.map((a) => ({ name: a.title, sub: [a.target, a.atMs ? formatEventClockWithDate(a.at) : ""].filter(Boolean).join(" · "), onOpen: () => openOpsAlert(a, true) })),
+          list: listed.map((a) => ({ name: a.title, sub: [a.target, a.atMs ? formatEventClockWithDate(a.at) : ""].filter(Boolean).join(" · "), ref: a.al.resource, onOpen: () => openOpsAlert(a, true) })),
           empty: opsTx("최근에 받은 목록에는 이 종류의 알림이 없습니다.", "The latest list has no alert of this kind."),
         }],
         next: { steps: [opsPair(opsReadAlert({ category: kind.category, title: "" }).next)] },
@@ -267,6 +268,7 @@
         name: g.name,
         sub: [aqItems(g.items.length), Array.from(new Set(g.items.map((a) => a.target).filter(Boolean))).slice(0, 2).join(", ")].filter(Boolean).join(" · "),
         badge: aqSeverity(g.items[0].severity),
+        ref: g.items.length === 1 ? g.items[0].al.resource : "",
         onOpen: () => openOpsAlertGroup(g, true),
       }));
       return window.FdaiParts.drawer.open({
@@ -276,6 +278,7 @@
           opsTx("알림이 가리키는 Azure 리소스가 이미 삭제되었습니다.", "The Azure resources of these alerts were deleted."),
           opsTx("Azure의 삭제 기록이 있고 지금 리소스 목록에도 없는 것만 모았습니다.", "Only alerts are listed whose resource has a deletion record in Azure and is not in the current inventory."),
         ],
+        where: [...closable, ...security].map((a) => a.al.resource),
         facts: [[opsTx("리소스 목록 확인", "Inventory read"), readAt ? formatEventClockWithDate(readAt) : ""]],
         sections: [
           {

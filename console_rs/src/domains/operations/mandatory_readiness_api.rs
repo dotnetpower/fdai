@@ -313,6 +313,23 @@ fn live_response(mut report: Value) -> Value {
     report
 }
 
+/// Adds the critical alerts of each control that nobody has checked. The judgment of a control that
+/// watches events is compliant again after its window, while its alert still waits for a person.
+/// Nothing is added when the alerts could not be read.
+pub(super) fn add_open_alerts(body: &mut Value, urgent: &Value) {
+    if urgent["measurement_status"] != "measured" {
+        return;
+    }
+    let mut open: std::collections::HashMap<&str, u64> = Default::default();
+    for alert in array_of(urgent, "alerts") {
+        *open.entry(str_of(alert, "category")).or_default() += 1;
+    }
+    for control in body.get_mut("controls").and_then(Value::as_array_mut).into_iter().flatten() {
+        let count = open.get(str_of(control, "control_id")).copied().unwrap_or(0);
+        control["open_critical_alerts"] = json!(count);
+    }
+}
+
 /// The control list without any claim about the current state.
 pub(super) fn offline_response(reason: CoreUnavailable) -> Value {
     let report = evaluate_mandatory_monitoring_readiness(
@@ -361,19 +378,20 @@ pub(super) async fn api_operations_mandatory_monitoring_readiness(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let result = match core_client(&state.operator_url) {
-        Some(core) => {
-            fetch_core_readiness(
-                core,
-                auth_header_str(&headers),
-                &CoreServiceTokens::from_env(),
-            )
-            .await
+    let tokens = CoreServiceTokens::from_env();
+    let report = async {
+        match core_client(&state.operator_url) {
+            Some(core) => fetch_core_readiness(core, auth_header_str(&headers), &tokens).await,
+            None => Err(CoreUnavailable::NotConfigured),
         }
-        None => Err(CoreUnavailable::NotConfigured),
     };
+    let (result, urgent) = tokio::join!(report, ops_repo::fetch_urgent_alerts(&state.db));
     let body = match result {
-        Ok(report) => live_response(report),
+        Ok(report) => {
+            let mut body = live_response(report);
+            add_open_alerts(&mut body, &urgent);
+            body
+        }
         Err(reason) => offline_response(reason),
     };
     json_no_store_response(StatusCode::OK, body)

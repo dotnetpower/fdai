@@ -137,6 +137,7 @@
           type: ovOutType(r),
           icon: window.fdaiResolveAzureIcon?.(r.resource || "", name),
           sub: group && group !== name ? ovOutTx(`리소스 그룹 ${group}`, `Resource group ${group}`) : "",
+          ref: id,
           href: ovBuildItemUrl("resources", id),
         };
       }

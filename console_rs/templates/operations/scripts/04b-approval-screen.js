@@ -370,7 +370,7 @@
         summary: hilDecisions[cur.id]
           ? [hilDecisions[cur.id].kind === "approve" ? opsTx("이 요청을 승인했습니다.", "You approved this request.") : opsTx("이 요청을 거절했습니다. 이 요청은 실행되지 않습니다.", "You rejected this request. It will not run.")]
           : said,
-        targets: [{ name: v.place, icon: safeIcon(cur.icon, "/azure-icons/monitor.svg"), sub: v.type }],
+        targets: [{ name: v.place, ref: target, icon: safeIcon(cur.icon, "/azure-icons/monitor.svg"), sub: v.type }],
         facts: v.facts,
         sections: [
           dec && dec.decision ? { title: opsTx("기록된 결정", "Recorded decision"), facts: [

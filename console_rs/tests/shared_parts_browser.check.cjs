@@ -68,6 +68,17 @@ async function main() {
 
   const open = (page) => page.evaluate(() => !document.getElementById("fdaiDrawerBackdrop").hidden);
   const drawer = (page) => page.locator("#fdaiDrawerPanel");
+  // Reads until the answer is right and gives back the last one. The browser tells the page about a new
+  // window width with its next frame, and a busy computer can draw that frame later than any fixed pause.
+  const until = async (read, right) => {
+    const end = Date.now() + 5000;
+    let seen = await read();
+    while (!right(seen) && Date.now() < end) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      seen = await read();
+    }
+    return seen;
+  };
   const titles = (page) => drawer(page).locator(TITLES).allInnerTexts();
 
   await Promise.all([
@@ -81,10 +92,10 @@ async function main() {
         return { loading: Boolean(panel.querySelector(".fp-loading")?.checkVisibility()), titles: [...panel.querySelectorAll(heads)].map((e) => e.innerText) };
       }, [ROWS, TITLES]);
       check("a skeleton shows while loading", first.loading);
-      check("known facts show at once", first.titles.join(">") === "요약>대상>판단 근거>지금 할 일>추적 정보", first.titles);
+      check("known facts show at once", first.titles.join(">") === "요약>대상>지금 할 일>판단 근거>추적 정보", first.titles);
       const problems = await drawerProblems(page, { needsNext: true });
       check("a complete panel", problems.length === 0, problems);
-      check("the reading order", (await titles(page)).join(">") === "요약>대상>내용>처리 과정>지금 할 일>추적 정보", await titles(page));
+      check("the reading order", (await titles(page)).join(">") === "요약>대상>지금 할 일>내용>처리 과정>추적 정보", await titles(page));
       check("references stay closed", await drawer(page).locator("details").evaluate((d) => !d.open));
       await page.keyboard.press("Escape");
       await page.waitForTimeout(150);
@@ -128,8 +139,7 @@ async function main() {
     scene("busy button", SAMPLES, {}, async (page, check) => {
       const btn = page.locator("#sharedPartsSamples").getByRole("button", { name: "승인", exact: true });
       check("shows that it works", await btn.evaluate((b) => { b.click(); return b.getAttribute("aria-busy") === "true"; }));
-      await page.waitForTimeout(1100);
-      check("comes back", (await btn.getAttribute("aria-busy")) === null);
+      check("comes back", (await until(() => btn.getAttribute("aria-busy"), (busy) => busy === null)) === null);
     }),
     scene("English at 993", SAMPLES, { width: 993, height: 641, lang: "en" }, async (page, check) => {
       const korean = (await page.locator("#sharedPartsSamples").innerText()).match(/[가-힣]+/g);
@@ -171,16 +181,17 @@ async function main() {
       await page.keyboard.press("Tab");
       check("the keyboard can use the page", await page.evaluate(() => !document.getElementById("fdaiDrawerPanel").contains(document.activeElement)));
       await page.setViewportSize({ width: 1000, height: 900 });
-      await page.waitForTimeout(100);
-      check("a narrow window puts it over the page", (await look()).modal === "true" && !(await look()).clear, await look());
+      const narrow = await until(look, (at) => at.modal === "true" && !at.clear);
+      check("a narrow window puts it over the page", narrow.modal === "true" && !narrow.clear, narrow);
       await pin.click();
       check("and says why it cannot be pinned", (await page.locator("body").innerText()).includes("1100"));
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.waitForTimeout(100);
-      check("a wide window pins it again", (await look()).modal === "false", await look());
+      const beside = (at) => at.modal === "false" && at.clear && at.right === 0 && Math.abs(at.left - at.room) <= 1;
+      const wide = await until(look, beside);
+      check("a wide window pins it again", beside(wide), wide);
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(150);
-      check("Escape closes it and gives the room back", !(await open(page)) && (await page.evaluate(() => !document.body.classList.contains("has-docked-drawer"))));
+      const docked = () => page.evaluate(() => document.body.classList.contains("has-docked-drawer"));
+      check("Escape closes it and gives the room back", !(await until(() => open(page), (is) => !is)) && !(await until(docked, (is) => !is)));
       await page.reload({ waitUntil: "load" });
       await row.first().click();
       check("the choice is remembered", (await look()).modal === "false", await look());
@@ -193,8 +204,7 @@ async function main() {
       await page.reload({ waitUntil: "load" });
       await page.locator(ROWS).first().click();
       await page.locator("#fdaiChatTrigger").click();
-      await page.waitForTimeout(200);
-      check("the chat takes its place", !(await open(page)) && (await page.locator("#fdaiChatSidebar").isVisible()));
+      check("the chat takes its place", !(await until(() => open(page), (is) => !is)) && (await page.locator("#fdaiChatSidebar").isVisible()));
       await page.waitForTimeout(900);
       check("a refresh does not cover the chat", await page.evaluate(() => window.FdaiParts.drawer.open({ id: "x", title: "x" }) === false && document.getElementById("fdaiDrawerBackdrop").hidden));
     }),
@@ -300,8 +310,7 @@ async function main() {
         check(`${id} is in the address`, new URL(page.url()).searchParams.get("item") === id, page.url());
         if (i === 0) await page.goBack();
         else await page.keyboard.press("Escape");
-        await page.waitForTimeout(200);
-        check(`${id} closes`, !(await open(page)));
+        check(`${id} closes`, !(await until(() => open(page), (is) => !is)));
       }
     })),
     scene("coverage link", `${COVERAGE}?item=T02`, {}, async (page, check) => {

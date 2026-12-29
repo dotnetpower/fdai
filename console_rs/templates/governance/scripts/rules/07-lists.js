@@ -29,12 +29,7 @@
     }
 
     // ---- mandatory monitoring ----
-    const watchState = (id) => {
-      const c = st.live?.controls.find((x) => x.control_id === id), o = c?.operational_state || "";
-      if (!c) return "";
-      if (c.evaluation_status === "violated") return "hit";
-      return /^active/.test(o) ? "ok" : o === "needs_policy_configuration" ? "set" : /silence|disabled/.test(o) ? "off" : "none";
-    };
+    const watchState = (id) => watchStateOf(st.live?.controls.find((x) => x.control_id === id));
     const watchTitle = (c) => said(c.title_ko, c.title_en) || c.id;
     function watchTab() {
       const title = T("필수 관제", "Mandatory monitoring");

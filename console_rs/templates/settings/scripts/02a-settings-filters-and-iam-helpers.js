@@ -53,7 +53,7 @@
       }
       if (statusEl) {
         statusEl.classList.remove("sl-hint-err");
-        statusEl.textContent = tx("쓸 수 있는 조합입니다. 쓰는 모델은 승인 뒤에 바뀝니다.", "This pair can be used. The model in use changes after approval.");
+        statusEl.textContent = window.fdaiPeoplePanels.unusedDeepModels(primary, secondary) || tx("쓸 수 있는 조합입니다.", "This pair can be used.");
       }
       toast(tx("쓸 수 있는 조합입니다.", "This pair can be used."));
     }));

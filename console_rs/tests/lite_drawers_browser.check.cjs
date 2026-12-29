@@ -10,6 +10,7 @@
 //   --width N          width of the window (default 1440)
 //   --per-kind N       items to click per kind of row (default 3)
 //   --out DIR          write findings.json and a picture of each panel with a finding
+//   --all-pictures     with --out: a picture of every panel
 // Only GET leaves the browser; every other request is stopped, so a running console stays unchanged.
 // What a running console answers is private: never commit files written by --out.
 // Exit codes: 0 = no finding, 1 = findings, 2 = needs infrastructure.
@@ -53,7 +54,7 @@ function options(argv, round = { screens: liteScreens, known: KNOWN, answers: FI
   const read = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
   const only = read("--screen", "").split(",").filter(Boolean);
   return {
-    data: read("--data", ""), console: read("--console", ""), lang: read("--lang", "ko"), out: read("--out", ""),
+    data: read("--data", ""), console: read("--console", ""), lang: read("--lang", "ko"), out: read("--out", ""), allPictures: argv.includes("--all-pictures"),
     width: Number(read("--width", 1440)), perKind: Number(read("--per-kind", 3)),
     known: round.known, answers: round.answers,
     screens: round.screens().flatMap((p) => [p, ...(TABS[p] || []).map((tab) => `${p}?tab=${tab}`)]).filter((p) => !only.length || only.some((o) => o === p || o === p.split("?")[0] || p.endsWith(`/${o}`))),
@@ -211,7 +212,7 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
       const found = comparePanel({ row: item.row, siblings, panel: panel.text, readable: panel.readable, facts: panel.facts, lang: opts.lang });
       found.forEach(({ rule, detail }) => report(rule, detail, item));
       opened.push({ ...item, key: panel.key, panel: panel.text });
-      if (found.length && opts.out) await page.screenshot({ path: path.join(opts.out, `${screen.slice(1).replace(/\//g, "_")}-${result.clicked}.png`) });
+      if ((found.length || opts.allPictures) && opts.out) await page.screenshot({ path: path.join(opts.out, `${screen.slice(1).replace(/\//g, "_")}-${result.clicked}.png`) });
 
       // One item of each kind: Escape closes a panel over the page, and its address opens it again.
       const address = page.url();

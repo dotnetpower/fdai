@@ -72,6 +72,9 @@ pub struct ModelProvisionItemResult {
     pub probe_ok: Option<bool>,
     pub probe_total_ms: Option<u64>,
     pub probe_ttft_ms: Option<u64>,
+    /// A stable code of [`classify_arm_provision_error`] that the screen explains.
+    #[serde(default)]
+    pub reason_code: Option<String>,
     pub message: String,
 }
 
@@ -94,7 +97,64 @@ pub struct ModelProvisionJobRecord {
     pub skipped_count: usize,
     pub failed_count: usize,
     pub items: Vec<ModelProvisionItemResult>,
+    /// The new deployment that chat uses from now on, because no model was connected before.
+    #[serde(default)]
+    pub chat_model: Option<String>,
+    /// Command for an Azure administrator when the identity may not create models.
+    #[serde(default)]
+    pub grant_command: Option<String>,
     pub summary: String,
+}
+
+/// Saves a new deployment (endpoint, name) as the chat model. The caller owns the settings.
+pub type ConnectChat = Box<
+    dyn FnOnce(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>
+        + Send,
+>;
+
+/// The roles that let an identity call models, and create them. The installer grants the second one on
+/// the account that it created.
+pub const MODEL_USER_ROLE: &str = "Cognitive Services OpenAI User";
+pub const MODEL_MANAGER_ROLE: &str = "Cognitive Services OpenAI Contributor";
+
+/// The command that gives this service a role on an account. Outside Azure the service runs as the
+/// person who is signed in, so the role is for that person.
+#[must_use]
+pub fn grant_command(role: &str, account_id: &str) -> Option<String> {
+    if !fdai_contracts::runtime_settings::is_deployed_venue() {
+        return Some(format!(
+            "az role assignment create --assignee \"$(az ad signed-in-user show --query id -o tsv)\" --role \"{role}\" --scope \"{account_id}\""
+        ));
+    }
+    let client = std::env::var("AZURE_CLIENT_ID").ok()?;
+    let client = client.trim();
+    (!client.is_empty() && client.chars().all(|c| c.is_ascii_hexdigit() || c == '-')).then(|| {
+        format!("az role assignment create --assignee \"{client}\" --role \"{role}\" --scope \"{account_id}\"")
+    })
+}
+
+/// Creates a model. When the quota is smaller than the approved size, it tries once with the smallest
+/// useful size.
+async fn create_within_quota(
+    adapter: &KeylessAzureAdapter,
+    subscription_id: &str,
+    account: &CognitiveAccountInfo,
+    spec: &mut ArmDeploymentSpec,
+    mode: AzureAuthMode,
+    bearer: Option<&str>,
+) -> Result<Value, String> {
+    const SMALLEST_TPM: u64 = 10_000;
+    let first = adapter.create_and_wait_deployment(subscription_id, account, spec, mode, bearer).await;
+    match first {
+        Err(err)
+            if spec.capacity_tpm > SMALLEST_TPM
+                && classify_arm_provision_error(&err).0 == "skipped_quota_exceeded" =>
+        {
+            spec.capacity_tpm = SMALLEST_TPM;
+            adapter.create_and_wait_deployment(subscription_id, account, spec, mode, bearer).await
+        }
+        other => other,
+    }
 }
 
 #[derive(Clone, Default)]
@@ -885,6 +945,13 @@ pub fn spawn_t1_latency_probe_worker(workspace_root: PathBuf, db: DbHandle) {
     });
 }
 
+/// The new deployment that can answer in chat: one that replied, else the first one.
+fn first_chat_model(created: &[ModelProvisionItemResult]) -> Option<String> {
+    let mut fast = created.iter().filter(|i| i.tier == "T1" && !i.is_partner);
+    let first = fast.clone().next();
+    fast.find(|i| i.probe_ok == Some(true)).or(first).map(|i| i.deployment_name.clone())
+}
+
 /// Starts a governed, asynchronous batch ARM model provisioning job with single-flight lock,
 /// independent `provisioningState == "Succeeded"` verification, synthetic `"OK"` probe, and audit persistence.
 #[allow(clippy::too_many_arguments)]
@@ -898,6 +965,7 @@ pub async fn start_governed_provision_job(
     auth_mode: AzureAuthMode,
     delegated_arm_bearer: Option<String>,
     approved_by: String,
+    connect_chat: Option<ConnectChat>,
 ) -> Result<ModelProvisionJobRecord, String> {
     if specs.is_empty() {
         return Err(String::from("No model deployment targets specified."));
@@ -930,6 +998,7 @@ pub async fn start_governed_provision_job(
             probe_ok: None,
             probe_total_ms: None,
             probe_ttft_ms: None,
+            reason_code: None,
             message: String::from("대기 중"),
         })
         .collect();
@@ -951,6 +1020,8 @@ pub async fn start_governed_provision_job(
         skipped_count: 0,
         failed_count: 0,
         items: initial_items,
+        chat_model: None,
+        grant_command: None,
         summary: format!("{}개 모델 배포 프로비저닝 시작", specs.len()),
     };
 
@@ -972,7 +1043,8 @@ pub async fn start_governed_provision_job(
         let adapter_res = shared_cloud_adapter();
         let mut succeeded_list: Vec<ModelProvisionItemResult> = Vec::new();
 
-        for (idx, spec) in specs.iter().enumerate() {
+        for (idx, planned) in specs.iter().enumerate() {
+            let mut spec = planned.clone();
             if cancel_flag.load(Ordering::SeqCst) {
                 if let Some(item) = current.items.get_mut(idx) {
                     item.status = String::from("cancelled");
@@ -1022,15 +1094,9 @@ pub async fn start_governed_provision_job(
                     continue;
                 }
             };
-            let created = adapter
-                .create_and_wait_deployment(
-                    &subscription_id,
-                    &account,
-                    spec,
-                    auth_mode,
-                    delegated_arm_bearer.as_deref(),
-                )
-                .await;
+            let bearer = delegated_arm_bearer.as_deref();
+            let created =
+                create_within_quota(adapter, &subscription_id, &account, &mut spec, auth_mode, bearer).await;
             // An error can also mean that the wait ended, so it does not prove that nothing changed.
             let state = if created.is_ok() { "succeeded" } else { "failed_or_unknown" };
             started.end(&db, state, json!({ "error": created.as_ref().err() })).await;
@@ -1055,6 +1121,7 @@ pub async fn start_governed_provision_job(
                     let mut item_done = None;
                     if let Some(item) = current.items.get_mut(idx) {
                         item.status = String::from("succeeded");
+                        item.capacity_tpm = spec.capacity_tpm;
                         item.provisioning_state = Some(String::from("Succeeded"));
                         if let Some(ref ps) = probe_sample {
                             item.probe_ok = Some(ps.ok);
@@ -1121,6 +1188,12 @@ pub async fn start_governed_provision_job(
                 }
                 Err(err) => {
                     let (reason_code, is_skip) = classify_arm_provision_error(&err);
+                    if reason_code == "permission_denied" {
+                        current.grant_command = grant_command(MODEL_MANAGER_ROLE, &account.id);
+                    }
+                    if let Some(item) = current.items.get_mut(idx) {
+                        item.reason_code = Some(reason_code.to_string());
+                    }
                     if is_skip {
                         if let Some(item) = current.items.get_mut(idx) {
                             item.status = String::from("skipped");
@@ -1143,6 +1216,16 @@ pub async fn start_governed_provision_job(
 
         if !succeeded_list.is_empty() {
             merge_provisioned_deployments_into_manifest(&workspace_root, &account, &succeeded_list);
+        }
+        // Without a model, chat returns a fixed text only. A connected model is never replaced here.
+        if let (Some(connect), Some(name)) = (connect_chat, first_chat_model(&succeeded_list)) {
+            if AzureOpenAiConfig::from_env().is_none() {
+                match connect(account.endpoint.clone(), name.clone()).await {
+                    // A console outside Azure keeps the model of its own environment.
+                    Ok(()) => current.chat_model = AzureOpenAiConfig::from_env().map(|_| name),
+                    Err(e) => eprintln!("the new model {name} was not connected to chat: {e}"),
+                }
+            }
         }
 
         current.finished_at_epoch_secs = Some(now_epoch_secs());
@@ -1331,9 +1414,26 @@ mod tests {
         let (root, mode) = (std::env::temp_dir(), AzureAuthMode::parse("auto"));
         let approver = String::from("person-a");
         start_governed_provision_job(
-            registry.clone(), root, db, subscription, account, vec![spec], mode, None, approver,
+            registry.clone(), root, db, subscription, account, vec![spec], mode, None, approver, None,
         )
         .await
+    }
+
+    #[test]
+    fn chat_gets_a_new_fast_model_that_replied() {
+        let item = |name: &str, tier: &str, partner: bool, ok: Option<bool>| ModelProvisionItemResult {
+            deployment_name: name.into(), publisher: "OpenAI".into(), family: name.into(), version: "1".into(),
+            tier: tier.into(), sku_name: "GlobalStandard".into(), capacity_tpm: 10_000, is_partner: partner,
+            status: "succeeded".into(), provisioning_state: None, probe_ok: ok, probe_total_ms: None,
+            probe_ttft_ms: None, reason_code: None, message: String::new(),
+        };
+        let deep = item("deep", "T2", false, Some(true));
+        let other = item("other", "T1", true, Some(true));
+        let slow = item("slow", "T1", false, Some(false));
+        let good = item("good", "T1", false, Some(true));
+        assert_eq!(first_chat_model(&[deep.clone(), other.clone()]), None);
+        assert_eq!(first_chat_model(&[deep, other, slow.clone()]).as_deref(), Some("slow"));
+        assert_eq!(first_chat_model(&[slow, good]).as_deref(), Some("good"));
     }
 
     #[tokio::test]

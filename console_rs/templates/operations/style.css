@@ -814,7 +814,6 @@
     .vr-view-pane[hidden] {
       display: none !important;
     }
-    .vr-view-pane > .fdai-shield-card,
     .vr-view-pane > .adv-inline-disclosure {
       margin-top: 0 !important;
     }

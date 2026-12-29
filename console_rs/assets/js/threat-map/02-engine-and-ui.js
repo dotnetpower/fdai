@@ -194,6 +194,8 @@
     if (m) return { id: "serviceHealth", notice: m[1] };
     m = v.match(/^Outbound internet egress anomaly \(dest=`?([^`,)]+)(?:`?, bytes=(\d+))?/i);
     if (m) return { id: "egress", dest: m[1], bytes: m[2] };
+    if (/^Monitoring\/diagnostic defense evasion/i.test(v)) return { id: "logStop" };
+    if (/^Cloud VPC Peering/i.test(v)) return { id: "peering" };
     if (/^Log store or data collection rule deleted or purged/i.test(v)) return { id: "logDelete" };
     if (/^Azure ResourceHealth Unavailable/i.test(v)) return { id: "resourceHealth" };
     if (/^Unauthorized Shadow AI Endpoint/i.test(v)) return { id: "shadowAi" };
@@ -227,6 +229,8 @@
       case "vaultDelete": return tUi("Key Vault 삭제", "Key Vault deleted");
       case "egress": return tUi("평소와 다른 바깥 통신 · ", "Unusual outbound traffic · ") + k.dest;
       case "logDelete": return tUi("로그 저장소 삭제", "Log store deleted");
+      case "logStop": return tUi("로그 수집 설정 변경 (기록 숨기기 의심)", "Log collection changed (possible hiding of traces)");
+      case "peering": return tUi("가상 네트워크 연결 추가 (유출 경로 의심)", "Virtual network peering added (possible way out for data)");
       case "diskLink": return tUi("디스크 내보내기 링크 발급", "Disk export link issued");
       case "appDrift": return tUi("App Service 설정이 기준과 다름", "App Service settings differ from the baseline");
       case "serviceHealth": return tUi("Azure 서비스 공지", "Azure service notice");
@@ -279,6 +283,16 @@
           summary: tUi("필수 Defender for Cloud 플랜 " + k.plans.length + "개가 꺼져 있습니다.", k.plans.length + " required Defender for Cloud plans are off."),
           facts: [[tUi("꺼진 플랜", "Plans that are off"), k.plans.join(", ")]],
           next: tUi("비용을 확인한 뒤 꺼진 플랜을 켜세요.", "Check the cost, then turn on the missing plans.")
+        };
+      case "logStop":
+        return {
+          summary: tUi(q + "의 로그 수집 설정이 바뀌었습니다. 공격자가 흔적을 숨길 때도 같은 변경을 합니다.", "The log collection settings of " + q + " changed. Attackers make the same change to hide their traces."),
+          next: activityLog
+        };
+      case "peering":
+        return {
+          summary: tUi(q + "에 다른 가상 네트워크와의 연결이 추가되거나 바뀌었습니다. 의도하지 않은 연결이면 데이터가 밖으로 나갈 수 있습니다.", "A connection to another virtual network was added to or changed on " + q + ". If it is not intended, data can leave through it."),
+          next: activityLog
         };
       case "massDelete":
         return {
@@ -997,6 +1011,7 @@
         [kind === "massDelete" ? tUi("삭제된 리소스 중 하나", "One of the deleted resources") : tUi("대상 리소스", "Resource"), res.name],
         [tUi("리소스 종류", "Resource type"), kind === "code" ? tUi("코드 저장소", "Code repository") : res.type],
         [tUi("리소스 그룹", "Resource group"), res.group && res.group !== res.name ? res.group : ""],
+        [tUi("구독", "Subscription"), window.FdaiParts ? window.FdaiParts.where.nameOf(res.raw) || window.FdaiParts.where.nameOf(ev.subscription) : ""],
         [tUi("리전", "Region"), tmHubName(ev.hubName)],
         [tUi("유형 (추정)", "Type (estimated)"), ev.category ? tmCategory(ev.category) : ""],
         [tUi("출발지", "Origin"), ev.srcIp ? (tUi(COUNTRY_KO_LABELS[ev.originCode] || ev.originCountry || "", ev.originCountry || "") + " " + ev.srcIp).trim() : ""],

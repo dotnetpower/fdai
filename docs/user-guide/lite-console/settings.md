@@ -67,11 +67,21 @@ depend on a person's sign-in. It needs the approval of a Microsoft 365 administr
 
 1. Select **Measure speed now** to measure how fast each model answers.
 2. Choose a model under **Chat replies**. **Automatic** is right for most teams. It is used from your next question.
-3. A change under **Deep analysis and its check** is saved as a request. The current model stays in use until
-   the request is approved.
+3. Choose the analysis model and the checking model under **Deep analysis and its check**. Only registered models
+   are used in analyses. If a chosen model is not used yet, the screen says why.
 
 A deep analysis counts only when a model of another provider agrees. Without a checking model, the card shows
 **Not ready**.
+
+Without a model, chat answers with a fixed text only. Use one of these two ways:
+
+- Open **Create new models in Azure** and select **Plan one chat model**. Check the plan, then select **Approve and
+  create**. If chat has no model yet, it uses the new one at once.
+- Open **Register a model you already created**, then choose a model in Azure and its use. The Console calls the
+  model once to check it, then registers it.
+
+If a permission is missing, the screen shows the command that an Azure administrator runs. The role applies after
+a few minutes.
 
 ## Check the health: System Diagnostics
 

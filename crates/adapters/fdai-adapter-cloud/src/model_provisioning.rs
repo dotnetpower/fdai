@@ -122,6 +122,20 @@ pub struct ArmDeploymentSpec {
     pub is_partner: bool,
 }
 
+/// One model deployment that exists in an Azure AI account.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExistingDeployment {
+    pub deployment_name: String,
+    pub publisher: String,
+    pub family: String,
+    pub version: String,
+    pub sku: String,
+    pub capacity_tpm: u64,
+    /// Same values as [`ClassifiedCatalogModel::tier`].
+    pub tier: String,
+    pub state: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AuthPreflightInfo {
     pub auth_mode: String,
@@ -446,12 +460,80 @@ pub fn compute_recommended_tpm_50pct(available_tpm: u64, sku_max_capacity_units:
     target_units.max(1).saturating_mul(1_000)
 }
 
+/// True when Azure refused the identity, not the request.
+#[must_use]
+pub fn is_permission_error(err: &str) -> bool {
+    let lc = err.to_ascii_lowercase();
+    ["http 401", "http 403", "authorizationfailed", "linkedauthorizationfailed"]
+        .iter()
+        .any(|sign| lc.contains(sign))
+}
+
+/// Reads the rows of the ARM `accounts/{name}/deployments` list.
+#[must_use]
+pub fn parse_existing_deployments(rows: &[Value]) -> Vec<ExistingDeployment> {
+    let text = |row: &Value, pointer: &str| {
+        row.pointer(pointer).and_then(Value::as_str).unwrap_or("").trim().to_string()
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let (deployment_name, family) = (text(row, "/name"), text(row, "/properties/model/name"));
+            if deployment_name.is_empty() || family.is_empty() {
+                return None;
+            }
+            let publisher = canonical_publisher_for_format(&text(row, "/properties/model/format"));
+            // Azure leaves the list out for some models, and then the name decides.
+            let capabilities = row.pointer("/properties/capabilities").and_then(Value::as_object);
+            let writes_text = capabilities.is_none_or(|all| {
+                all.is_empty()
+                    || ["chatCompletion", "responses", "completion"].iter().any(|name| {
+                        all.get(*name).is_some_and(|v| {
+                            v.as_bool() == Some(true) || v.as_str().is_some_and(|t| t.eq_ignore_ascii_case("true"))
+                        })
+                    })
+            });
+            let (tier, _) = classify_model_tier(&publisher, &family, writes_text);
+            Some(ExistingDeployment {
+                deployment_name,
+                publisher,
+                version: text(row, "/properties/model/version"),
+                sku: text(row, "/sku/name"),
+                capacity_tpm: row.pointer("/sku/capacity").and_then(Value::as_u64).unwrap_or(0) * 1_000,
+                tier: tier.to_string(),
+                state: text(row, "/properties/provisioningState"),
+                family,
+            })
+        })
+        .collect()
+}
+
+/// Lets a model be planned when nobody could read the free quota. Azure still checks it when the model
+/// is created. An identity that has a role on the account only cannot read the quota of the region.
+pub fn plan_without_known_quota(catalog: &mut [ClassifiedCatalogModel]) {
+    const CAPACITY_UNITS: u64 = 50;
+    for model in catalog.iter_mut().filter(|m| m.status == "quota-unavailable") {
+        let Some(sku) = model.skus.first() else {
+            continue;
+        };
+        model.recommended_sku = sku.name.clone();
+        model.recommended_capacity_tpm = CAPACITY_UNITS.min(sku.max_capacity_units.max(1)) * 1_000;
+        model.provisionable = true;
+        model.status = String::from("quota-unknown");
+    }
+}
+
 /// Classifies an ARM deployment error into `(reason_code, is_graceful_skip)`.
 /// Transient/catalog/expiry/quota/support mismatches are marked skippable so batch provisioning
 /// continues deploying remaining eligible lightweight models without aborting the entire run.
 #[must_use]
 pub fn classify_arm_provision_error(err: &str) -> (&'static str, bool) {
     let lc = err.to_ascii_lowercase();
+    if lc.contains("requestdisallowedbypolicy") {
+        return ("policy_denied", false);
+    }
+    if is_permission_error(err) {
+        return ("permission_denied", false);
+    }
     if lc.contains("deprecat")
         || lc.contains("retired")
         || lc.contains("end of life")
@@ -1379,15 +1461,45 @@ impl KeylessAzureAdapter {
             self.arm_get_paginated(&deps_path, &bearer, 8),
             self.arm_get_paginated(&usages_path, &bearer, 16),
         );
-        let models_rows = models_res?;
+        let models_rows = match models_res {
+            // The regional list needs a role on the subscription. The account has its own list.
+            Err(err) if is_permission_error(&err) => {
+                let path = format!(
+                    "/subscriptions/{sub}/resourceGroups/{}/providers/Microsoft.CognitiveServices/accounts/{}/models?api-version={ARM_COGNITIVE_API_VERSION}",
+                    account.resource_group, account.name
+                );
+                self.arm_get_paginated(&path, &bearer, 16).await?
+            }
+            other => other?,
+        };
         let deps_rows = deps_res?;
+        let quota_known = usages_res.is_ok();
         let usages_rows = usages_res.unwrap_or_default();
-        Ok(classify_catalog_entries(
-            &account.kind,
-            &models_rows,
-            &deps_rows,
-            &usages_rows,
-        ))
+        let mut catalog =
+            classify_catalog_entries(&account.kind, &models_rows, &deps_rows, &usages_rows);
+        if !quota_known {
+            plan_without_known_quota(&mut catalog);
+        }
+        Ok(catalog)
+    }
+
+    /// Lists the model deployments that exist in one account.
+    pub async fn list_existing_deployments(
+        &self,
+        subscription_id: &str,
+        account: &CognitiveAccountInfo,
+        mode: AzureAuthMode,
+        delegated_arm_bearer: Option<&str>,
+    ) -> Result<Vec<ExistingDeployment>, String> {
+        let (bearer, _via) = self
+            .acquire_bearer_token_for_mode(ARM_RESOURCE_SCOPE, mode, delegated_arm_bearer, None)
+            .await?;
+        let path = format!(
+            "/subscriptions/{}/resourceGroups/{}/providers/Microsoft.CognitiveServices/accounts/{}/deployments?api-version={ARM_COGNITIVE_API_VERSION}",
+            subscription_id.trim(), account.resource_group, account.name
+        );
+        let rows = self.arm_get_paginated(&path, &bearer, 8).await?;
+        Ok(parse_existing_deployments(&rows))
     }
 
     /// Creates or updates one Azure Cognitive Services / Foundry model deployment via ARM PUT
