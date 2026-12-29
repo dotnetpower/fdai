@@ -181,6 +181,18 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
     storage of someone else cannot be told apart in flow logs.
   - *Apps* on App Service, Functions, Container Apps, or Container Instances have no flow logs, so they
     need the logs of a firewall.
+  - *Flow logs without Traffic Analytics* are read straight from their storage account, which saves the
+    price of the analysis. FDAI needs the role Storage Blob Data Reader on that account and a network
+    path to it. It reads only what Azure added since the last cycle and judges the addresses in memory.
+    The list of Microsoft addresses comes from Azure service tags. Without that list, or when an
+    account can't be read, `ex-04` is not compliant and the reason names the role or the network.
+    Traffic Analytics also marks known malicious addresses. FDAI doesn't need the mark for addresses
+    outside Microsoft, because each one that isn't allowed is reported. A malicious address inside the
+    ranges of Microsoft is reported only for a large transfer. This way of reading was tested with
+    invented records and not yet with a storage account in Azure.
+  - *Growing logs.* Once a day FDAI compares the billed volume of its workspaces with the week before.
+    If it more than doubles and grows by at least 1 GB a day, the Console shows an alert with the
+    tables that grew. FDAI never turns a log off by itself.
   - *Limits.* Routes that come from BGP or Virtual WAN are not in route tables, so such a network is
     shown as leaving directly. Addresses that two networks share are not assigned to either.
   - *What FDAI stores.* Original records stay in Log Analytics. The FDAI database keeps the list of

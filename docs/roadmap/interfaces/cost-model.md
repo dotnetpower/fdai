@@ -100,15 +100,39 @@ that table and shows tokens and an estimated cost in US dollars. The estimate us
 
 ## Traffic Scaling
 
-Nothing scales by itself. If the load grows, look at these first:
+The disk of the managed database grows by itself. Nothing else does. If the load grows, look at these first:
 
 | What grows | What to look at |
 |------------|-----------------|
 | Log volume | A daily limit on the workspace, and which logs are sent |
-| Database storage and CPU | A larger database size. Growth of the observation journal, which nothing prunes today |
+| Database storage and CPU | A larger database size. See [Database size by subscriptions](#database-size-by-subscriptions) |
 | Model calls | The share of events that reach T2 |
 
-No event rate has been measured at which a size must change.
+### Database size by subscriptions
+
+These sizes come from a test database with 50 invented subscriptions, 15,000 resources, one million
+change records, and one million audit records. The growth comes from two busy real subscriptions, so
+quiet subscriptions need less.
+
+| Subscriptions | Data after 90 days | Data after one year | Database |
+|---------------|--------------------|---------------------|----------|
+| 1 | about 4 GB | about 7 GB | `Standard_B1ms` for a test, `Standard_D2ds_v5` for production |
+| 10 | about 20 GB | about 45 GB | `Standard_D2ds_v5` |
+| 50 | about 85 GB | about 220 GB | `Standard_D2ds_v5`, or `Standard_D4ds_v5` when many people use the Console at once |
+
+With 50 subscriptions `Standard_B1ms` answered only 41 of 187 Console reads in a minute, so it is too
+small. `Standard_D2ds_v5` answered all of them, and no page took more than 2.5 seconds when the
+database was otherwise idle.
+
+- *Disk.* An installation or update turns on automatic growth of the disk. A disk can't shrink again.
+  Set the tag `fdai:storage-auto-grow` to `off` on the server to keep the disk as it is.
+- *Connections.* Each program uses only a part of the connections that the server allows.
+  `FDAI_PG_MAX_CONNECTIONS` sets the number for one program.
+- *What is kept.* Agent events stay for 30 days, copies of audit and inventory events for 7 days,
+  samples for 2 days, and evidence for undoing a change for 100 days. Azure activity is stored once for
+  each finished operation, and a resource only when it changes.
+- *What is never deleted.* The audit log, the observation journal, and the change records. They make up
+  the growth after the first 90 days.
 
 ## Optimization Options
 
