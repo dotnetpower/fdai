@@ -322,6 +322,9 @@ impl ObservationCampaignCollectorsState {
                     if let Err(err) = store_costs(&mut client, scope_costs, &now_iso).await {
                         eprintln!("[observation-campaign] source=cost not stored: {err}");
                     }
+                    if let Err(err) = crate::cost_spike::watch(&mut client, scope_costs).await {
+                        eprintln!("[observation-campaign] source=cost spike not judged: {err}");
+                    }
                 }
                 let _ = client.terminate().await;
             }

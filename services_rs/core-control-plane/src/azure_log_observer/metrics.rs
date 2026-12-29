@@ -12,6 +12,7 @@ use std::time::Instant;
 
 #[derive(Debug, Clone)]
 pub(super) struct MetricTarget {
+    period: &'static str,
     pub(super) neutral_id: String,
     pub(super) arm_id: String,
     pub(super) name: String,
@@ -95,8 +96,8 @@ impl AzureLogObserverState {
                     let _permit = permit_sem.acquire_owned().await;
                     let encoded_metric = t.metric_name.replace(' ', "%20");
                     let url = format!(
-                        "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&timespan=PT30M&interval=PT5M&metricnames={encoded_metric}&aggregation=Average,Maximum,Total,Count",
-                        t.arm_id
+                        "{ARM_BASE_URL}{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&{}&metricnames={encoded_metric}&aggregation=Average,Maximum,Total,Count",
+                        t.arm_id, t.period
                     );
                     match http_json_request(Method::GET, &url, &tok, None).await {
                         Ok(val) => {
@@ -188,6 +189,7 @@ async fn load_metric_targets_from_pg(dsn: &str) -> Vec<MetricTarget> {
         .into_iter()
         .map(|t| MetricTarget {
             neutral_id: t.neutral_id,
+            period: t.period,
             arm_id: t.arm_id,
             name: t.name,
             resource_type: t.resource_type,

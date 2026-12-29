@@ -123,16 +123,21 @@ struct Saved {
 pub(super) struct ShieldMemory {
     is_loaded: bool,
     saved: BTreeMap<String, Saved>,
+    store: Option<MandatoryObserverPersistence>,
 }
 
 impl ShieldMemory {
+    fn store(&mut self) -> &MandatoryObserverPersistence {
+        self.store.get_or_insert_with(MandatoryObserverPersistence::from_env)
+    }
+
     /// Reads the saved records before the first evaluation. While the database does not answer, every round
     /// tries again, and nothing is written over what is stored.
     pub(super) async fn load(&mut self, state: &SubscriptionShieldGatewayState, monitored: &[String], now_ms: i64) {
         if self.is_loaded {
             return;
         }
-        let Ok(blobs) = MandatoryObserverPersistence::from_env().load_state_blobs(BLOB_PREFIX, true, now_ms).await else {
+        let Ok(blobs) = self.store().load_state_blobs(BLOB_PREFIX, true, now_ms).await else {
             return;
         };
         self.is_loaded = true;
@@ -181,7 +186,8 @@ impl ShieldMemory {
             return;
         };
         let key = format!("{BLOB_PREFIX}{subscription_id}");
-        let written = MandatoryObserverPersistence::from_env()
+        let written = self
+            .store()
             .persist_state_blob(&key, &blob, now_ms, Some(now_ms + EXPIRES_AFTER_MS))
             .await;
         if written.is_ok() {
@@ -270,6 +276,32 @@ mod tests {
             assert!(round(&self, now_ms - 25 * HOUR, &["ops"]).is_empty());
             self
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_database_gives_the_next_process_what_this_one_knew() {
+        crate::test_database::with_test_database(|db| async move {
+            let memory = || ShieldMemory {
+                store: Some(MandatoryObserverPersistence::for_test(db.cfg.clone())),
+                ..ShieldMemory::default()
+            };
+            let watched = [String::from(SUB)];
+            let state = SubscriptionShieldGatewayState::new(None);
+            let mut first = memory();
+            first.save(&state, SUB, T0).await;
+            first.load(&state, &watched, T0).await;
+            round(&state, T0, &["ops"]);
+            round(&state, T0 + 25 * HOUR, &["ops", "intruder"]);
+            first.save(&state, SUB, T0 + 25 * HOUR).await;
+
+            let next = SubscriptionShieldGatewayState::new(None);
+            memory().load(&next, &watched, T0 + 26 * HOUR).await;
+            assert!(told(&state) > 0);
+            assert_eq!(told(&next), told(&state));
+            assert_eq!(round(&next, T0 + 26 * HOUR, &["ops", "stranger"]).len(), 1, "ops is known");
+        })
+        .await;
     }
 
     #[test]

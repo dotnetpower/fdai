@@ -230,6 +230,11 @@
         ["한 주체가 1시간 안에 권한을 얻고, 로그를 지우고, 키를 조회했습니다.", "One actor gained privilege, removed logs, and read keys within one hour."],
         ["해당 주체의 접근을 차단하고 조회된 키를 교체하세요.", "Block the actor and replace the keys that were read."],
       ],
+      cost_anomaly_spike: [
+        ["비용 급증", "Cost spike"],
+        ["하루 비용이 평소보다 크게 늘었습니다.", "The cost of a day is far beyond the usual cost."],
+        ["많이 늘어난 서비스에서 최근에 만들거나 크기를 바꾼 리소스를 확인하세요.", "Check the resources that were created or resized lately in the services that grew most."],
+      ],
       log_error_burst: [
         ["로그 오류 급증", "Log error burst"],
         ["짧은 시간에 로그 오류가 크게 늘었습니다.", "Log errors rose sharply in a short time."],
