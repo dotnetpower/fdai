@@ -57,7 +57,7 @@ pub use m365_audit_detector::{
     EphemeralSecretWindow, M365AuditDetectionReport, M365AuditDetectionSummary, M365AuditRecord,
 };
 pub mod account_alerts;
-pub use account_alerts::{beyond_accounts, is_account_signal, ACCOUNT_ALERT_KEY_PREFIX};
+pub use account_alerts::{beyond_accounts, is_account_signal, ACCOUNT_ALERT_KEY_PREFIX, STANDING_QUIET_MS};
 pub mod identity_attack_chain;
 pub use identity_attack_chain::{
     attach_to_incidents, identity_story_ko, DailyWork, IdentityContext, IdentityHistory, IdentityIncident, IdentityReport,
@@ -125,7 +125,7 @@ pub use external_attack_surface::{
 pub mod threat_signature_engine;
 pub use threat_signature_engine::{
     all_rule_banks, evaluate_threat_text, normalize_threat_payload, threat_catalog_rules_json,
-    threat_catalog_summary_json, total_threat_rule_count, AuthoritativeFramework, DefenseTier,
+    threat_catalog_summary_json, threat_filter_words, total_threat_rule_count, AuthoritativeFramework, DefenseTier,
     ThreatCategory, ThreatRuleMatch, ThreatRuleSpec, ThreatSeverity, ThreatSurface,
 };
 pub mod mandatory_monitoring;

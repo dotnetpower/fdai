@@ -222,6 +222,14 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.insights/datacollectionruleassociations/delete",
     "microsoft.operationalinsights/workspaces/write",
     "microsoft.operationalinsights/workspaces/tables/write",
+    // Who changed the way to the internet (al-30)
+    "microsoft.network/routetables/write",
+    "microsoft.network/routetables/routes/write",
+    // Machines on the way to the internet (al-30)
+    "microsoft.network/networkvirtualappliances/delete",
+    "microsoft.compute/virtualmachines/delete",
+    "microsoft.compute/virtualmachinescalesets/delete",
+    "microsoft.network/loadbalancers/delete",
 ];
 
 /// Lowercase `OperationNameValue` suffixes consumed generically (`al-10` DB firewall rules on any
@@ -250,8 +258,16 @@ pub fn is_mandatory_activity_log_operation(operation: &str) -> bool {
 }
 
 /// Operations that the rules read only to name the caller of a drift finding, without judging them.
-const ATTRIBUTION_ONLY_OPERATIONS: &[&str] =
-    &["microsoft.network/virtualnetworks/write", "microsoft.network/virtualnetworks/subnets/write"];
+const ATTRIBUTION_ONLY_OPERATIONS: &[&str] = &[
+    "microsoft.network/virtualnetworks/write",
+    "microsoft.network/virtualnetworks/subnets/write",
+    "microsoft.network/routetables/write",
+    "microsoft.network/routetables/routes/write",
+    // Judged only for machines known to be a firewall.
+    "microsoft.compute/virtualmachines/delete",
+    "microsoft.compute/virtualmachinescalesets/delete",
+    "microsoft.network/loadbalancers/delete",
+];
 
 /// `true` when a control judges `operation` itself, from its request, caller and time. A detector that
 /// knows only the operation name must not raise a second alert for the same act.
@@ -1466,7 +1482,11 @@ pub fn evaluate_mandatory_activity_log_rules(
             // so it is reported, but not as an urgent attempt to avoid detection.
             let stays_on =
                 !is_delete && ev.is_enabled_after == Some(true) && !is_alert_processing_rule_write(&op);
-            if !benign_ci_reconcile {
+            // Azure Policy adds its diagnostic setting to every new resource under the name it was given.
+            let added_by_policy = stays_on
+                && !ev.caller.contains('@')
+                && ev.resource_id.to_ascii_lowercase().contains("/diagnosticsettings/setbypolicy");
+            if !benign_ci_reconcile && !added_by_policy {
                 let (priority, title_en, title_ko) = if stays_on {
                     (
                         MandatoryPriority::Medium,

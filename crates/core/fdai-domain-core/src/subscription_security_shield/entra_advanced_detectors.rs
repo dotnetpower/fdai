@@ -184,6 +184,23 @@ pub fn is_stub_or_empty_attack_ua(rec: &EntraSignInRecord) -> bool {
 }
 
 /// Classifies an automated/spoofed attack User-Agent into a canonical campaign family.
+/// Azure CLI and Azure PowerShell name the HTTP library they were built on, as a script of an attacker would.
+/// A person who signed in with more than a password uses them as intended.
+fn is_azure_command_line(rec: &EntraSignInRecord) -> bool {
+    const AZURE_CLI: &str = "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
+    const AZURE_POWERSHELL: &str = "1950a258-227b-4e31-a9cf-717495945fc2";
+    [AZURE_CLI, AZURE_POWERSHELL].iter().any(|id| rec.app_id.trim().eq_ignore_ascii_case(id))
+        && rec.authentication_requirement.trim().eq_ignore_ascii_case("multiFactorAuthentication")
+        && !is_ropc_protocol(rec)
+        && !is_device_code_protocol(rec)
+}
+
+/// A workload identity federation sign-in: the application has no secret that someone could copy, and build
+/// machines get another address each time.
+fn has_no_secret(key_id: &str) -> bool {
+    !key_id.is_empty() && key_id.bytes().all(|b| matches!(b, b'0' | b'-'))
+}
+
 #[must_use]
 pub fn attack_ua_family(rec: &EntraSignInRecord) -> Option<&'static str> {
     let low = rec.user_agent.trim().to_ascii_lowercase();
@@ -432,8 +449,8 @@ pub fn evaluate_entra_advanced_signals(
         let is_human_upn = user_key.contains('@');
         let is_nat_ip = !ip_key.is_empty() && nat_proxy_ips.contains(ip_key.as_str());
         let ua_family = attack_ua_family(rec);
+        // The record of a person names the application that the person used as well.
         let is_sp_row = !is_human_upn
-            || !rec.service_principal_id.trim().is_empty()
             || !rec.sp_credential_key_id.trim().is_empty()
             || matches!(
                 err_class,
@@ -653,9 +670,9 @@ pub fn evaluate_entra_advanced_signals(
         // Cognitive Services / Azure OpenAI audience token acquisition from script/ROPC/SP context
         if is_success
             && is_cognitive_services_audience(rec)
-            && (is_script_tool_user_agent(&rec.user_agent)
-                || is_ropc_protocol(rec)
-                || !is_human_upn)
+            && is_human_upn
+            && !is_azure_command_line(rec)
+            && (is_script_tool_user_agent(&rec.user_agent) || is_ropc_protocol(rec))
             && dedup_cog_token.insert((actor_label.to_string(), ip_key.clone()))
         {
             signals.push(SecurityActivitySignal {
@@ -734,6 +751,7 @@ pub fn evaluate_entra_advanced_signals(
         if is_human_upn
             && (is_success || err_class == EntraSignInErrorClass::MfaChallengeRequired)
             && is_script_tool_user_agent(&rec.user_agent)
+            && !is_azure_command_line(rec)
             && dedup_script_ua.insert((user_key.clone(), rec.user_agent.to_ascii_lowercase()))
         {
             summary.script_ua_anomalies += 1;
@@ -1077,7 +1095,7 @@ pub fn evaluate_entra_advanced_signals(
             .get(&(sp_actor.clone(), ip.clone()))
             .copied()
             .unwrap_or(0);
-        if days >= SP_BASELINE_MIN_DAYS {
+        if days >= SP_BASELINE_MIN_DAYS || (*succeeded && has_no_secret(key_id)) {
             continue;
         }
         if (*fam == "CURL" || hits <= 3) && dedup_sp_script.insert((sp_actor.clone(), ip.clone())) {

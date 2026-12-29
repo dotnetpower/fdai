@@ -236,6 +236,9 @@ AzureActivity \
 'microsoft.web/sites/write', 'microsoft.web/sites/slots/write', \
 'microsoft.network/networksecuritygroups/securityrules/write', 'microsoft.network/networksecuritygroups/write', \
 'microsoft.network/publicipaddresses/write', 'microsoft.storage/storageaccounts/write', \
+'microsoft.network/routetables/write', 'microsoft.network/routetables/routes/write', \
+'microsoft.network/networkvirtualappliances/delete', 'microsoft.network/loadbalancers/delete', \
+'microsoft.compute/virtualmachines/delete', 'microsoft.compute/virtualmachinescalesets/delete', \
 'microsoft.keyvault/vaults/write', 'microsoft.documentdb/databaseaccounts/write', 'microsoft.sql/servers/write', \
 'microsoft.dbforpostgresql/flexibleservers/write', 'microsoft.dbformysql/flexibleservers/write', \
 'microsoft.containerregistry/registries/write', 'microsoft.servicebus/namespaces/write', \
@@ -684,7 +687,8 @@ pub fn la_source_affected_controls(source: &str) -> &'static [&'static str] {
         ],
         "la_keyvault_15m" => &["fdai.mon.ex-09"],
         "la_aoai_15m" | "metrics_ai_accounts" | "arg_ai_accounts" => &["fdai.mon.ex-10"],
-        "la_egress_15m" => &["fdai.mon.ex-04"],
+        "la_egress_15m" | "la_egress_seen_15m" | "la_firewall_15m" | "la_azure_egress_15m" | "egress_paths" | "arg_egress_subnets"
+        | "arg_egress_routes" | "arg_egress_hops" | "arg_flow_logs" | "arg_own_services" | "arg_own_addresses" => &["fdai.mon.ex-04"],
         _ => &[],
     }
 }
@@ -852,7 +856,7 @@ pub(crate) fn s(row: &Value, key: &str) -> String {
     }
 }
 
-fn u(row: &Value, key: &str) -> u64 {
+pub(crate) fn u(row: &Value, key: &str) -> u64 {
     match row.get(key) {
         Some(Value::Number(n)) => n
             .as_u64()
@@ -875,7 +879,7 @@ fn opt_bool(row: &Value, key: &str) -> Option<bool> {
     }
 }
 
-fn ts(row: &Value, key: &str, fallback_ms: i64) -> i64 {
+pub(crate) fn ts(row: &Value, key: &str, fallback_ms: i64) -> i64 {
     crate::subscription_shield_collector::parse_iso8601_utc_ms(&s(row, key)).unwrap_or(fallback_ms)
 }
 

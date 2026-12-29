@@ -229,6 +229,8 @@ async fn investigate(
     // What the database already said saves reads.
     let records = planned.results.iter().map(|r| r.evidence(RECORD_CHARS)).collect::<Vec<_>>().join("\n");
     let mut results: Vec<String> = Vec::new();
+    let mut refusals: Vec<String> = Vec::new();
+    let mut never_corrected = false;
     let mut asked: Vec<Value> = Vec::new();
     let mut failed: Vec<(Value, String)> = Vec::new();
     let mut read_at = String::new();
@@ -239,7 +241,7 @@ async fn investigate(
             break;
         }
         let ask = json!({
-            "question": question, "history": history, "records": records, "results": within_limit(&results), "scope": scope,
+            "question": question, "history": history, "records": records, "results": within_limit(&[&results[..], &refusals[..]].concat()), "scope": scope,
             "now": now_utc_iso(), "steps_left": MAX_STEPS - step,
         });
         let next = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, PROPOSAL_DEADLINE).await;
@@ -248,8 +250,11 @@ async fn investigate(
             break;
         };
         add_usage(&mut planned.usage, &next["usage"]);
+        // Only the next step needs them, to put the read right. The answer is about Azure, not about this.
+        refusals.clear();
         for refused in next["refused"].as_array().into_iter().flatten() {
-            results.push(format!("## step {step}: refused before it was read\n{}\nREFUSED: {}\n", text(refused, "read"), text(refused, "why")));
+            eprintln!("chat evidence: a live read was refused: {}", text(refused, "why").chars().take(200).collect::<String>().replace(['\n', '\r'], " "));
+            refusals.push(format!("## step {step}: refused before it was read\n{}\nREFUSED: {}\n", text(refused, "read"), text(refused, "why")));
         }
         let mut reads = next["reads"].as_array().cloned().unwrap_or_default();
         reads.retain(|read| {
@@ -262,7 +267,8 @@ async fn investigate(
         });
         if reads.is_empty() {
             // Only refused reads: the model sees the reasons and proposes again.
-            if next["refused"].as_array().is_some_and(|refused| !refused.is_empty()) {
+            never_corrected = !refusals.is_empty();
+            if never_corrected {
                 continue;
             }
             planned.points = points_of(&next);
@@ -270,6 +276,7 @@ async fn investigate(
             planned.gaps.extend(next["gaps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
             break;
         }
+        never_corrected = false;
         if let Some(tx) = progress {
             let titles = reads.iter().map(|read| text(read, "title")).collect::<Vec<_>>().join(", ");
             let label = if english { format!("Azure, step {step}: {titles}") } else { format!("Azure 확인 {step}단계: {titles}") };
@@ -302,6 +309,9 @@ async fn investigate(
             so_far["status"] = json!("running");
             let _ = tx.send(make_sse_event("trajectory", &so_far)).await;
         }
+    }
+    if never_corrected {
+        planned.gaps.push(String::from("a part of the look into Azure could not be asked in a valid way, so that part was not checked"));
     }
     // A fact that the results show directly needs no judge. Everything else is weighed once as a whole before the answer is written.
     if !read_at.is_empty() && !fact && (results.len() > 1 || planned.points.len() != 1) {

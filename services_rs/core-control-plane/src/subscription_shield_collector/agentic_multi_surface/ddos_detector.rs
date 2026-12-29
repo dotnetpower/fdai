@@ -22,32 +22,28 @@ use super::MAX_MULTI_SURFACE_SIGNALS;
 /// KQL query for Azure DDoS Protection L3/L4 notifications, mitigation flow logs, and reports.
 pub const DDOS_PROTECTION_LOG_ANALYTICS_KQL: &str = concat!(
     "AzureDiagnostics ",
-    "| where TimeGenerated > ago(30m) ",
+    "| where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ ",
     "| where Category in ('DDoSProtectionNotifications', 'DDoSMitigationFlowLogs', 'DDoSMitigationReports') ",
-    "| project TimeGenerated, category=Category, resourceId=coalesce(_ResourceId, ResourceId, 'ddos-public-ip'), ",
-    "publicIp=coalesce(column_ifexists('publicIpAddress_s', ''), column_ifexists('dstIp_s', ''), ''), ",
-    "sourceIp=coalesce(column_ifexists('srcIp_s', ''), column_ifexists('sourceIp_s', ''), ''), ",
-    "protocol=coalesce(column_ifexists('protocol_s', ''), 'TCP/UDP'), ",
-    "packetsDropped=tolong(coalesce(column_ifexists('packetsDropped_d', 0), column_ifexists('packets_d', 0), 0)), ",
-    "bytesDropped=tolong(coalesce(column_ifexists('bytesDropped_d', 0), column_ifexists('bytes_d', 0), 0)), ",
-    "message=coalesce(column_ifexists('Message', ''), column_ifexists('reason_s', ''), '') ",
-    "| limit 500"
+    "| project TimeGenerated, category=Category, resourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', ''))), ",
+    "publicIp=case(isnotempty(tostring(column_ifexists('publicIpAddress_s', ''))), tostring(column_ifexists('publicIpAddress_s', '')), tostring(column_ifexists('dstIp_s', ''))), sourceIp=case(isnotempty(tostring(column_ifexists('srcIp_s', ''))), tostring(column_ifexists('srcIp_s', '')), tostring(column_ifexists('sourceIp_s', ''))), protocol=tostring(column_ifexists('protocol_s', '')), ",
+    "packetsDropped=tolong(todouble(case(isnotempty(tostring(column_ifexists('packetsDropped_d', ''))), tostring(column_ifexists('packetsDropped_d', '')), tostring(column_ifexists('packets_d', ''))))), ",
+    "bytesDropped=tolong(todouble(case(isnotempty(tostring(column_ifexists('bytesDropped_d', ''))), tostring(column_ifexists('bytesDropped_d', '')), tostring(column_ifexists('bytes_d', ''))))), ",
+    "message=case(isnotempty(tostring(column_ifexists('Message', ''))), tostring(column_ifexists('Message', '')), tostring(column_ifexists('reason_s', ''))), Unusual=toint(Category != 'DDoSMitigationFlowLogs') ",
+    "| order by Unusual desc, TimeGenerated desc | take 2000"
 );
 
 /// Aggregated 1-minute L7 HTTP request velocity KQL across ALL HTTP status codes (including `200 OK`)
 /// so volumetric L7 floods and distributed botnets are never truncated by raw-row `| limit 1000`.
 pub const L7_HTTP_FLOOD_AGGREGATE_KQL: &str = concat!(
-    "union isfuzzy=true AGWAccessLogs, AzureDiagnostics, AppServiceHTTPLogs, W3CIISLog ",
-    "| where TimeGenerated > ago(30m) ",
-    "| extend _res = coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''), 'l7-edge'), ",
-    "_ip = coalesce(column_ifexists('clientIP_s', ''), column_ifexists('ClientIp', ''), column_ifexists('CIp', ''), 'unknown'), ",
-    "_st = toint(coalesce(column_ifexists('httpStatus_d', 200), column_ifexists('HttpStatus', 200), column_ifexists('ScStatus', 200))), ",
-    "_ms = todouble(coalesce(column_ifexists('timeTaken_d', 0.0), column_ifexists('TimeTaken', 0.0), 0.0)) ",
+    "union isfuzzy=true ",
+    "(AGWAccessLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, _res=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', ''))), _ip=tostring(column_ifexists('ClientIp', '')), _st=toint(tostring(column_ifexists('HttpStatus', ''))), _ms=todouble(tostring(column_ifexists('TimeTaken', '')))), ",
+    "(AzureDiagnostics | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where Category in~ ('ApplicationGatewayAccessLog', 'FrontDoorAccessLog') | project TimeGenerated, _res=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', ''))), _ip=case(isnotempty(tostring(column_ifexists('clientIP_s', ''))), tostring(column_ifexists('clientIP_s', '')), tostring(column_ifexists('clientIp_s', ''))), _st=toint(case(isnotempty(tostring(column_ifexists('httpStatus_d', ''))), tostring(column_ifexists('httpStatus_d', '')), tostring(column_ifexists('httpStatusCode_s', '')))), _ms=todouble(case(isnotempty(tostring(column_ifexists('timeTaken_d', ''))), tostring(column_ifexists('timeTaken_d', '')), tostring(column_ifexists('timeTaken_s', ''))))), ",
+    "(AppServiceHTTPLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, _res=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', ''))), _ip=tostring(column_ifexists('CIp', '')), _st=toint(tostring(column_ifexists('ScStatus', ''))), _ms=todouble(tostring(column_ifexists('TimeTaken', '')))), ",
+    "(W3CIISLog | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, _res=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', ''))), _ip=tostring(column_ifexists('cIP', '')), _st=toint(tostring(column_ifexists('scStatus', ''))), _ms=todouble(tostring(column_ifexists('TimeTaken', '')))) ",
     "| summarize totalRequests=count(), ok2xx=countif(_st >= 200 and _st < 300), err5xx=countif(_st >= 500), ",
-    "distinctIps=dcount(_ip), topClientIp=any(_ip), p95LatencyMs=percentile(_ms, 95) ",
-    "by bucketTime=bin(TimeGenerated, 1m), resourceId=_res ",
-    "| order by bucketTime asc ",
-    "| limit 300"
+    "distinctIps=dcount(_ip), topClientIp=take_any(_ip), p95LatencyMs=percentile(_ms, 95) ",
+    "by TimeGenerated=bin(TimeGenerated, 1m), resourceId=_res ",
+    "| order by totalRequests desc | take 5000"
 );
 
 /// Azure Monitor DDoS metric snapshot for a Public IP / Load Balancer / Front Door resource.

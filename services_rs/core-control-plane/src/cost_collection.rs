@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 /// Long enough for a trend, and for the whole month of a budget.
 const HISTORY_DAYS: u64 = 35;
 /// Azure needs about two days until the cost of a day is complete.
-const COMPLETE_AFTER_DAYS: u64 = 2;
+pub(crate) const COMPLETE_AFTER_DAYS: u64 = 2;
 const MAX_PAGES: usize = 20;
 const MAX_RESOURCE_GROUPS: usize = 64;
 const ARM: &str = "https://management.azure.com";

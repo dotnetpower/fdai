@@ -15,6 +15,7 @@ use super::activity_log_coverage::{
     ACTIVITY_LOG_COVERAGE_GAP_ADVISORY, AZURE_ACTIVITY_DEPENDENT_CONTROLS,
     TELEMETRY_COVERAGE_CATEGORY,
 };
+use super::network_egress::{egress_path_advisory, EgressPath};
 use super::identity_sources::{identity_source_advisories, IdentitySourceStatus};
 use super::readiness_intake::{
     activity_log_direct_advisory, alert_intake_advisory, extended_policy_advisories,
@@ -102,6 +103,8 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub activity_log_direct: Option<ActivityLogDirectReadStatus>,
     /// Where the Entra records of the latest cycle came from.
     pub identity_sources: IdentitySourceStatus,
+    /// Every way from a network to the internet, and whether its traffic is recorded.
+    pub egress_paths: Vec<EgressPath>,
     /// How Azure Monitor alerts reach FDAI, separate from polling.
     pub alert_intake: AlertIntakeStatus,
 }
@@ -128,6 +131,8 @@ pub struct MandatoryMonitoringReadinessReport {
     pub unobserved_count: usize,
     pub blocker_count: usize,
     pub warning_count: usize,
+    #[serde(default)]
+    pub egress_paths: Vec<EgressPath>,
     pub advisories: Vec<PolicyReadinessAdvisory>,
     pub controls: Vec<ControlReadinessEntry>,
 }
@@ -478,8 +483,8 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
             affected_controls: vec_s(&["fdai.mon.ex-04"]),
             summary_en: s("EX-04 outbound internet detection requires Azure Firewall logs (AZFWApplicationRule/AZFWDnsQuery or AzureDiagnostics) and/or VNet Flow Logs with Traffic Analytics (NTANetAnalytics)."),
             summary_ko: s("EX-04 인터넷 방향 통신 탐지는 Azure Firewall 진단 로그 또는 VNet Flow Logs(Traffic Analytics / NTANetAnalytics)가 활성화되어 있지 않으면 동작하지 않습니다."),
-            remediation_en: s("Enable Azure Firewall diagnostic export and VNet Flow Logs + Traffic Analytics into Log Analytics, and verify App Service vnetRouteAllEnabled=true."),
-            remediation_ko: s("Azure Firewall 진단 로그 및 VNet Flow Logs(Traffic Analytics)를 Log Analytics로 연동하고 App Service vnetRouteAllEnabled=true를 적용하세요."),
+            remediation_en: s("Enable VNet Flow Logs, or send the allowed internet traffic of Azure Firewall or another vendor's firewall (CEF, CommonSecurityLog) to Log Analytics, and verify App Service vnetRouteAllEnabled=true."),
+            remediation_ko: s("VNet Flow Logs를 켜거나, Azure Firewall 또는 다른 회사 방화벽이 허용한 인터넷 통신 로그(CEF, CommonSecurityLog)를 Log Analytics로 보내고 App Service vnetRouteAllEnabled=true를 적용하세요."),
         },
         PolicyReadinessAdvisory {
             code: s("prereq_app_rbac_and_private_kudu_boundary"),
@@ -988,6 +993,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
     }
 
     advisories.extend(identity_source_advisories(&ctx.identity_sources));
+    advisories.extend(egress_path_advisory(&ctx.egress_paths));
 
     if let Some(err) = ctx.log_observer_error.as_deref().filter(|e| !e.trim().is_empty()) {
         advisories.push(PolicyReadinessAdvisory {
@@ -1209,6 +1215,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
         false_healthy_blocked: true,
         execution_authority: false,
         live_observer_connected: ctx.live_observer_connected,
+        egress_paths: ctx.egress_paths.clone(),
         total_controls_registered: MANDATORY_CONTROL_COUNT,
         core_controls_registered: MANDATORY_CORE_CONTROL_IDS.len(),
         extended_controls_registered: MANDATORY_EXTENDED_CONTROL_IDS.len(),

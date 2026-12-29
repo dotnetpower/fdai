@@ -68,10 +68,33 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).filter(|w| !w.is_empty())
 }
 
+/// Some models name the main field after the kind, `{"kind":"graph","graph":"resources"}`. What they mean is
+/// clear, so the value moves to its field. It passes the same check there.
+fn with_its_main_field(read: &Value) -> Value {
+    let mut read = read.clone();
+    let field = match text(&read, "kind") {
+        "graph" => "query",
+        "get" => "path",
+        "logs" => "what",
+        "cluster" | "diagnose" => "target",
+        _ => return read,
+    };
+    if text(&read, field).is_empty() {
+        let value = text(&read, text(&read, "kind")).to_string();
+        if !value.is_empty() {
+            read[field] = json!(value);
+        }
+    }
+    read
+}
+
 /// A query of Resource Graph, kept inside the observed resource groups.
 fn graph_query(raw: &str, scope: &[ReadScope]) -> Result<String, String> {
     let query = raw.trim();
-    if query.is_empty() || query.len() > MAX_QUERY_CHARS || query.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+    if query.is_empty() {
+        return Err(String::from("the field \"query\" is missing. Write {\"kind\":\"graph\",\"title\":\"...\",\"query\":\"resources | ...\"}"));
+    }
+    if query.len() > MAX_QUERY_CHARS || query.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
         return Err(format!("the query must have 1 to {MAX_QUERY_CHARS} characters"));
     }
     let bare = outside_quotes(query).ok_or("a quote of the query is not closed")?;
@@ -186,6 +209,7 @@ fn plain_title(read: &Value) -> String {
 /// # Errors
 /// Says in words what was wrong.
 pub fn checked_read(read: &Value, scope: &[ReadScope]) -> Result<Value, String> {
+    let read = &with_its_main_field(read);
     let title: String = text(read, "title").chars().filter(|c| !c.is_control()).take(80).collect();
     let mut out = match text(read, "kind") {
         "graph" => {
@@ -566,7 +590,7 @@ How to work:
 - Most questions are settled after two steps, and a cause after three. Before you propose more, ask yourself whether the answer would change. If not, stop. An empty result of a correct query is an answer: nothing of it exists. Never ask the same thing again in other words, and never read again what the results already show.
 - When the results settle the question, or no further read would help, return {"reads":[]} and name in gaps, in the answer language, what is still unknown or was only read in part. Do not list a gap that does not matter for this question.
 
-Each read has "kind", "title" (what it looks at, at most 10 words, in the answer language below) and its fields:
+Each read has "kind", "title" (what it looks at, at most 10 words, in the answer language below) and the fields that are named in quotes at its kind, such as {"kind":"graph","title":"...","query":"resources | ..."}. The kinds:
 - graph: "query", one KQL query of Azure Resource Graph over all observed subscriptions. It must start with a table: resources, resourcecontainers, resourcechanges, authorizationresources, advisorresources, alertsmanagementresources, healthresources, networkresources, policyresources, recoveryservicesresources, securityresources, servicehealthresources, patchassessmentresources, computeresources, insightsresources, quotaresources, maintenanceresources. No let, no comments, at most 3 joins, no "first", "last" or "kind" as a column name: write what=type and not kind=type.
 - get: "path", a GET of Azure Resource Manager with its api-version, for what Resource Graph does not hold: revisions and replicas of a container app, usages (quota) of a region, metric definitions, instance view, certificates of a vault, effective settings.
 - metrics: "resources" (up to 25 names as they stand in the question or the results, or full ids; never guess an id), "metrics" (names of Azure Monitor), "hours", "aggregation" (Average, Maximum, Minimum, Total, Count), optional "interval" (PT5M, PT1H, P1D). It returns average, minimum, maximum with its time, the latest value and the values over time for each resource, already ranked. For "which one uses the most" give "type" instead of "resources", such as "type":"microsoft.app/containerapps": it reads every observed resource of this type and ranks them all, so no list of names is needed. Ask for the amount and the share together, such as WorkingSetBytes and MemoryPercentage.
@@ -872,6 +896,19 @@ mod tests {
         let enough = raw.replacen('{', "{\"enough\":true,", 1);
         let next = parse_next_reads(&enough, &scope(&[])).unwrap();
         assert_eq!((next.reads.len(), next.refused.len(), next.gaps.len()), (0, 0, 1));
+    }
+
+    #[test]
+    fn a_main_field_with_the_name_of_its_kind_is_read_and_checked() {
+        let ask = |read: Value| checked_read(&read, &scope(&["rg-a"]));
+        let clusters = "resources | where type =~ 'microsoft.containerservice/managedclusters' | project name";
+        let named = ask(json!({"kind": "graph", "title": "t", "graph": clusters})).expect("read");
+        assert_eq!(named, ask(json!({"kind": "graph", "title": "t", "query": clusters})).expect("read"));
+        assert_eq!(ask(json!({"kind": "cluster", "cluster": "aks", "what": "state"})).expect("read")["target"], "aks");
+        assert_eq!(ask(json!({"kind": "logs", "logs": "errors"})).expect("read")["what"], "errors");
+        assert!(ask(json!({"kind": "graph", "graph": "drop x"})).is_err());
+        assert!(ask(json!({"kind": "get", "get": "https://example.com/x?api-version=1"})).is_err());
+        assert!(ask(json!({"kind": "graph", "title": "t"})).expect_err("nothing to ask").contains("\"query\" is missing"));
     }
 
     #[test]

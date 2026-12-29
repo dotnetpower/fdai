@@ -60,6 +60,10 @@ l1_positive_projection:
       - FlowDirection
       - Subnet_s
       - VM_s
+      - DestSubnet
+      - SrcSubnet
+      - SrcVm
+      - TargetResourceId
       - _ResourceId
     AppRequests:
       - TimeGenerated

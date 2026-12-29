@@ -430,6 +430,12 @@ pub fn spawn_arg_uami_pool_scheduler_if_enabled(state: SubscriptionShieldGateway
     });
 }
 
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 /// Automatic background live Subscription Shield + Entra + Multi-Surface + 148-detector
 /// scheduler (`execution_authority = false`). Runs automatically whenever Azure subscriptions
 /// are configured (`FDAI_AZURE_SUBSCRIPTION_IDS` / `FDAI_AZURE_SUBSCRIPTION_ID` /
@@ -452,12 +458,14 @@ pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewaySta
         .unwrap_or(120)
         .clamp(30, 3_600);
     tokio::spawn(async move {
+        let mut memory = super::shield_memory::ShieldMemory::default();
         // Brief startup stagger so inventory/log observers complete initial bootstrap first.
         tokio::time::sleep(Duration::from_secs(20)).await;
         let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
         loop {
             ticker.tick().await;
             let subs = crate::observed_subscriptions::monitored(&configured);
+            memory.load(&state, &subs, now_unix_ms()).await;
             for sub_id in subs.iter().take(super::MAX_TRACKED_SUBSCRIPTIONS) {
                 if !is_valid_subscription_id(sub_id) {
                     continue;
@@ -487,6 +495,7 @@ pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewaySta
                             receipt.clone(),
                         );
                         state.persist_checkpoint_if_configured();
+                        memory.save(&state, sub_id, now_unix_ms()).await;
                         let _ = super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
                             &state,
                             &resp.assessment,
@@ -501,9 +510,7 @@ pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewaySta
                     }
                 }
             }
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            let now_ms = now_unix_ms();
             let _ = state.sweep_silent_subscriptions_at(now_ms);
         }
     });

@@ -466,7 +466,7 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
     let one_of = |value: String, list: &[&str]| -> String {
         if list.contains(&value.as_str()) { value } else { String::new() }
     };
-    let order = PlanOrder {
+    let mut order = PlanOrder {
         action: catalog
             .action_types
             .iter()
@@ -483,6 +483,14 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
         app: Some(field("app", 320).to_ascii_lowercase()).filter(|app| is_app(app)).unwrap_or_default(),
         count: order.and_then(|o| o["count"].as_i64()).filter(|count| (1..=100).contains(count)).unwrap_or(0),
     };
+    // "Restart the container app web" names a resource. Only what runs inside a cluster is an app of the order.
+    let types: Vec<&String> = lookups.iter().filter(|l| l.source == "resource").flat_map(|l| &l.types).collect();
+    if !order.app.is_empty() && !types.is_empty() && !types.iter().any(|t| t.starts_with("kubernetes")) {
+        let name = std::mem::take(&mut order.app);
+        for lookup in lookups.iter_mut().filter(|l| matches!(l.source.as_str(), "resource" | "permission") && l.names.is_empty()) {
+            lookup.names.push(name.clone());
+        }
+    }
     Some(EvidencePlan {
         order,
         live: v["live"] == true && intent != "chat",
@@ -495,6 +503,10 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
 
 /// `name` or `namespace/name`, with the characters that Kubernetes allows.
 fn is_app(app: &str) -> bool {
+    // "Restart AKS" names the platform and no app in it.
+    if matches!(app, "aks" | "k8s" | "kubernetes") {
+        return false;
+    }
     let name = |part: &str| {
         !part.is_empty() && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
     };
@@ -684,6 +696,16 @@ mod tests {
         assert_eq!(parse_evidence_plan(&plan.to_json().to_string(), &catalog()), Some(plan));
         let odd = r#"{"intent":"change_resource","order":{"app":"a/b/c?x=1","count":5000}}"#;
         assert_eq!(parse_evidence_plan(odd, &catalog()).expect("plan").order, PlanOrder::default());
+        let platform = r#"{"intent":"change_resource","order":{"app":"AKS"}}"#;
+        assert_eq!(parse_evidence_plan(platform, &catalog()).expect("plan").order, PlanOrder::default());
+        let of = |kind: &str| {
+            let raw = format!(r#"{{"intent":"change_resource","lookups":[{{"source":"resource","types":["{kind}"]}},{{"source":"permission","act":"change"}}],"order":{{"app":"ca-web"}}}}"#);
+            let types = vec![String::from("compute.container-app"), String::from("kubernetes-cluster")];
+            let plan = parse_evidence_plan(&raw, &EvidencePlanCatalog { resource_types: types, ..catalog() }).expect("plan");
+            (plan.order.app, plan.lookups.iter().map(|l| l.names.len()).collect::<Vec<_>>())
+        };
+        assert_eq!(of("compute.container-app"), (String::new(), vec![1, 1]), "a container app is a resource of its own");
+        assert_eq!(of("kubernetes-cluster"), (String::from("ca-web"), vec![0, 0]));
         let at = r#"{"intent":"schedule_check","order":{"cadence":"daily","at":"09:00"}}"#;
         assert_eq!(parse_evidence_plan(at, &catalog()).expect("plan").order.at, "09:00");
     }

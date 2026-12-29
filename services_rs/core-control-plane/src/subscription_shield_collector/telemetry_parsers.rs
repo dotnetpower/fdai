@@ -520,11 +520,16 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
         if target.is_empty() {
             continue;
         }
+        let ts = row
+            .get("eventTimestampMs")
+            .and_then(Value::as_i64)
+            .or_else(|| {
+                row.get("eventTimestamp")
+                    .and_then(Value::as_str)
+                    .and_then(fdai_domain_core::subscription_security_shield::parse_iso8601_utc_ms)
+            })
+            .unwrap_or(default_ts_ms);
         if is_failed && !is_high_risk_denied_recon {
-            let ts = row
-                .get("eventTimestampMs")
-                .and_then(Value::as_i64)
-                .unwrap_or(default_ts_ms);
             signals.push(SecurityActivitySignal {
                 signal_id: format!("arm-denied-{idx}-{ts}"),
                 event_time_ms: ts,
@@ -649,15 +654,6 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
         };
 
         if let Some((kind, score)) = classified {
-            let ts = row
-                .get("eventTimestampMs")
-                .and_then(Value::as_i64)
-                .or_else(|| {
-                    row.get("eventTimestamp")
-                        .and_then(Value::as_str)
-                        .and_then(fdai_domain_core::subscription_security_shield::parse_iso8601_utc_ms)
-                })
-                .unwrap_or(default_ts_ms);
             let caller_ip = row
                 .pointer("/httpRequest/clientIpAddress")
                 .or_else(|| row.get("callerIpAddress"))
@@ -696,10 +692,6 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
                 detail: final_detail,
             });
         } else {
-            let ts = row
-                .get("eventTimestampMs")
-                .and_then(Value::as_i64)
-                .unwrap_or(default_ts_ms);
             for (mi, m) in fdai_domain_core::subscription_security_shield::evaluate_threat_text(
                 fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
                 &format!("{op} {detail_text}"),
@@ -889,10 +881,13 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
     };
 
     let now_ms = current_unix_ms();
-    let act_url = format!(
-        "{arm_base}/subscriptions/{subscription_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01"
-    );
-    let act_json_opt = send_arm_json(Method::GET, &act_url, &token, None).await.ok();
+    let mut positions = if allow_loopback_test {
+        super::read_windows::ReadPositions::of_test(Default::default())
+    } else {
+        super::read_windows::ReadPositions::shared(now_ms).await
+    };
+    let super::activity_log_reads::ActivityLog { events: act_json_opt, blind_spot: activity_blind_spot } =
+        super::activity_log_reads::read_activity_log(&arm_base, &token, subscription_id, now_ms, &mut positions).await;
     let mut activity_signals = act_json_opt
         .as_ref()
         .map(|act_json| parse_activity_log_events(act_json, now_ms))
@@ -907,7 +902,7 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
     let prod_subscriptions = super::parse_prod_subscriptions_env();
     let nonprod_subscriptions = super::parse_nonprod_subscriptions_env();
     let approved_registries = super::parse_approved_registries_env();
-    let (multi_surface_signals, multi_surface_receipt, multi_surface_payload) =
+    let (multi_surface_signals, mut multi_surface_receipt, multi_surface_payload) =
         super::collect_multi_surface_telemetry_live_detailed(
             &adapter,
             imds_override.as_deref(),
@@ -919,6 +914,10 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         )
         .await;
     activity_signals.extend(multi_surface_signals);
+    if let Some(spot) = activity_blind_spot {
+        multi_surface_receipt.blind_spots.push(spot);
+        multi_surface_receipt.complete_coverage = false;
+    }
 
     // Run Cross-Plane Correlation across live Entra Sign-ins, Directory Audits, ARM Activity, & AOAI Diagnostics
     let arm_records_for_corr = act_json_opt

@@ -20,6 +20,8 @@ const RULE_PREFIX: &str = "entra:rule:";
 pub(super) const ALERT_SCORE: u32 = 500;
 pub(super) const CRITICAL_SCORE: u32 = 650;
 const HOUR: i64 = 3_600_000;
+/// How long a finding about a setting of the tenant stays quiet, and how long told alerts are remembered.
+pub const STANDING_QUIET_MS: i64 = 7 * 24 * HOUR;
 
 /// A finding from the sign-in or directory log. Decoys and usage of AI services have their own alerts.
 #[must_use]
@@ -142,7 +144,9 @@ pub(super) fn notification(
         format!("{}|{actor}", f.target_crown_jewel_id)
     };
     let dedup_key = format!("{ACCOUNT_ALERT_KEY_PREFIX}{:016x}", canonical_digest_fnv1a64(source.as_bytes()));
-    let quiet_for = if tenant { 6 * HOUR } else { 24 * HOUR };
+    // A setting that nobody changes is no news every day.
+    let is_setting = f.target_crown_jewel_id.contains(":wave1-");
+    let quiet_for = if tenant { 6 * HOUR } else if is_setting { STANDING_QUIET_MS } else { 24 * HOUR };
     let known = snapshot
         .active_incident_states
         .get(&dedup_key)

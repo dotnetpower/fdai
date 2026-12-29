@@ -88,13 +88,18 @@ pub fn parse_wave1_entra_posture_payload(
                 app_verified_publisher: g
                     .get("publisherVerified")
                     .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                    .unwrap_or(true),
                 admin_approved_in_catalog: g
                     .get("inApprovedAppCatalog")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             };
-            if let Some(proposal) = evaluate_oauth_permission_grant(&obs) {
+            // Consent of an administrator for all users to harmless scopes is how every internal application works,
+            // and Microsoft Graph does not name the publisher in a grant.
+            let knows_publisher = g.get("publisherVerified").is_some();
+            let proposal = evaluate_oauth_permission_grant(&obs)
+                .filter(|p| knows_publisher || p.matched_signals.iter().any(|s| s.starts_with("high_risk_scope:")));
+            if let Some(proposal) = proposal {
                 out.push(SecurityActivitySignal {
                     signal_id: format!("wave1-oauth-grant-{idx}-{default_ts_ms}"),
                     event_time_ms: default_ts_ms,
@@ -1113,6 +1118,7 @@ pub fn extract_dataplane_pii_harvest_signals(
 ) -> Vec<SecurityActivitySignal> {
     let rows = normalize_telemetry_rows(payload);
     let mut grouped: BTreeMap<(String, String), (Vec<i64>, u64)> = BTreeMap::new();
+    let mut counted = Vec::new();
 
     for row in &rows {
         let actor = {
@@ -1127,7 +1133,24 @@ pub fn extract_dataplane_pii_harvest_signals(
             if t.is_empty() { "dataplane-store" } else { t }
         };
         let ts = ts_ms_field(row, default_ts_ms);
-        let records = u64_field(row, &["exportedRecords", "recordCount", "rowCount", "ResponseBodySize"]);
+        // Bytes are no records: one ordinary file would count as thousands of them.
+        let records = u64_field(row, &["exportedRecords", "recordCount", "rowCount"]);
+        // Counted in the workspace already: one row is everything one caller read from one store.
+        let requests = u64_field(row, &["requests"]);
+        if requests > 0 {
+            let ms = |key: &str| row.get(key).and_then(Value::as_f64);
+            if let Some(sig) = crate::subscription_shield_collector::judge_harvest_cadence(
+                actor,
+                target,
+                usize::try_from(requests - 1).unwrap_or(usize::MAX),
+                ms("meanGapMs").zip(ms("jitterMs")),
+                records,
+                ts,
+            ) {
+                counted.push(sig);
+            }
+            continue;
+        }
         let key = (actor.to_string(), target.to_string());
         if grouped.len() >= MAX_TRACKED_ACTORS_PER_BATCH && !grouped.contains_key(&key) {
             continue;
@@ -1139,7 +1162,7 @@ pub fn extract_dataplane_pii_harvest_signals(
         entry.1 = entry.1.saturating_add(records);
     }
 
-    let mut out = Vec::new();
+    let mut out = counted;
     for ((actor, target), (mut timestamps, total_records)) in grouped {
         timestamps.sort_unstable();
         let iats: Vec<u64> = timestamps

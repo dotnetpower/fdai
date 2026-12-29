@@ -27,7 +27,7 @@ use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     evaluate_mandatory_monitoring_readiness, is_posture_finding, mandatory_control_ids,
 ActivityLogCoverageReport, ActivityLogCoverageState, 
     AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
-    AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample,
+    AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressEvidence, EgressFlowSample,
     EntraCaPolicyAuditEvent, EntraDirectoryAuditEvent, EntraRiskEventSample, EntraSpAuditEvent, InfraDriftDelta,
     IdentitySourceStatus, KeyVaultAccessSample, KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
@@ -60,10 +60,11 @@ pub mod baselines;
 pub mod collectors;
 mod dispatch_log;
 mod identity_logs;
+mod network_egress;
 pub mod lanes;
 pub mod persistence;
 mod resource_settings;
-mod source_windows;
+pub(crate) mod source_windows;
 pub mod telemetry_source;
 #[cfg(test)]
 mod evidence_mapping_tests;
@@ -282,6 +283,9 @@ pub struct MandatoryEvaluationRequest {
     pub aoai_usage_samples: Vec<AoaiUsageWindowSample>,
     #[serde(default)]
     pub egress_flow_samples: Vec<EgressFlowSample>,
+    /// Firewall threats and changed ways to the internet (internal only).
+    #[serde(skip)]
+    pub egress_evidence: EgressEvidence,
     #[serde(default)]
     pub cost_usage_spikes: Vec<CostUsageSpikeSample>,
     #[serde(default)]
@@ -403,6 +407,8 @@ pub struct MandatoryMonitoringObserverState {
     stopped_since: Arc<RwLock<BTreeMap<String, i64>>>,
     /// Settings that writes left behind, to recognise a repeated write.
     known_settings: Arc<RwLock<resource_settings::KnownSettings>>,
+    /// Ways from each network to the internet, and which machines they led over.
+    egress_state: Arc<RwLock<network_egress::EgressPathState>>,
     /// The baseline lane counted the tables itself; the counts of the log observer cover a shorter time.
     table_health_measured: Arc<std::sync::atomic::AtomicBool>,
     lane_locks: Arc<[tokio::sync::Mutex<()>; 4]>,
@@ -491,6 +497,7 @@ impl MandatoryMonitoringObserverState {
             recent_signins: Arc::default(),
             stopped_since: Arc::default(),
             known_settings: Arc::default(),
+            egress_state: Arc::default(),
             table_health_measured: Arc::default(),
             lane_locks: Arc::new([
                 tokio::sync::Mutex::new(()),
@@ -1065,6 +1072,10 @@ impl MandatoryMonitoringObserverState {
             kv_access_samples: req.kv_access_samples,
             aoai_usage_samples: req.aoai_usage_samples,
             egress_flow_samples: req.egress_flow_samples,
+            egress_evidence: EgressEvidence {
+                appliances: self.egress_state.read().await.appliance_ids(),
+                ..req.egress_evidence
+            },
             cost_usage_spikes: req.cost_usage_spikes,
             defender_postures: req.defender_postures,
             telemetry_table_health: effective_table_health,
@@ -1231,6 +1242,7 @@ impl MandatoryMonitoringObserverState {
             activity_log_coverage: self.effective_coverage(stored_coverage, current_unix_ms()).await,
             activity_log_direct: self.current_direct_read().await.map(|r| r.status),
             identity_sources: self.identity_sources.read().await.clone(),
+            egress_paths: self.egress_state.read().await.paths.clone(),
             alert_intake: self.alert_intake_status().await,
         };
         evaluate_mandatory_monitoring_readiness(&crate::normal_work::added_to(&self.config.policy), &ctx)
