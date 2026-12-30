@@ -99,6 +99,16 @@ test("another edition is chosen, checked and sent with the update", async ({ pag
   await expect.poll(() => hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path)).length).toBe(2);
   const sent = hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path));
   expect(sent.map((call) => (call.body as { edition?: string }).edition)).toEqual(["standard-sre", "standard-sre"]);
+
+  // The result names the version only when the version changed.
+  const done = { edition: { ...edition, result: "changed" }, dry_run: false, stage_log: stageLog("verify", "done") };
+  hub.job = updateJob(done);
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "FDAI를 v0.7.1로 업데이트했습니다" })).toBeVisible();
+  await expect(page.getByText("에디션: Lite → Standard")).toBeVisible();
+  hub.job = updateJob({ ...done, plan_items: updateJob().plan_items.map((item) => ({ ...item, current_version: "0.7.1" })) });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "에디션을 바꿨습니다: Lite → Standard" })).toBeVisible();
 });
 
 test("a stopped database shows how to start it instead of a backup that would fail", async ({ page }) => {

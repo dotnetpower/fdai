@@ -117,6 +117,7 @@ apply_edition_if_needed() {
   local comp
   echo "[update-console-azure] Changing the edition: ${EDITION_CURRENT} -> ${EDITION_WANTED}..."
   EDITION_CHANGED=1
+  ROLLOUT_BEGAN="$(date -u +%Y-%m-%dT%H:%M:%SZ)" # the apps restart, so an earlier status code is old
   for comp in "${EDITION_APPS[@]}"; do
     if set_app_env "$comp" "${APP_NAMES[$comp]}" "$(edition_image "$comp")" "FDAI_STENCIL_EDITION=${EDITION_WANTED}" \
       "FDAI_STENCIL_ID=${EDITION_WANTED}" FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1 FDAI_STENCIL_ENABLED_PANELS=; then

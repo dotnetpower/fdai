@@ -229,13 +229,18 @@ export function UpdateDone({ job, now, consoleUrl, isPrivate, locale, children }
   children: ComponentChildren;
 }) {
   const version = job.resolved_version ?? "";
+  const edition = job.edition?.result === "changed" ? editionChange(job.edition, locale) : "";
+  const items = job.plan_items ?? [];
+  const onlyEdition = edition && items.length > 0 && items.every((item) => item.current_version === item.target_version);
   return (
     <section class="lu-card lu-result is-ok" aria-label={tr(locale, "Result", "결과")}>
-      <div role="status"><h3>{version
+      <div role="status"><h3>{onlyEdition
+        ? tr(locale, `The edition was changed: ${edition}`, `에디션을 바꿨습니다: ${edition}`)
+        : version
         ? tr(locale, `FDAI now runs v${version}`, `FDAI를 ${versionKo(version)} 업데이트했습니다`)
         : tr(locale, "FDAI was updated", "FDAI를 업데이트했습니다")}</h3></div>
-      {job.edition?.result === "changed" && (
-        <p>{tr(locale, `Edition: ${editionChange(job.edition, locale)}`, `에디션: ${editionChange(job.edition, locale)}`)}</p>
+      {edition && !onlyEdition && (
+        <p>{tr(locale, `Edition: ${edition}`, `에디션: ${edition}`)}</p>
       )}
       {job.edition?.result === "failed" && (
         <p class="banner warn">
