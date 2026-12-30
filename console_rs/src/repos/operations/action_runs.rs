@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Actions that the agents work on now, from the current run records of Thor.
 //!
 //! `process_runtime` holds records of the retired Python Core only. Nothing continues them.

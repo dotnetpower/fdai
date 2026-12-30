@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_deliberations` for Domain 3 (`agents`).
 //! Provides direct PostgreSQL read/write fallbacks for Pantheon agent deliberations
 //! (`agent_deliberation_session`, `agent_deliberation_turn`, `state_kv`) when the

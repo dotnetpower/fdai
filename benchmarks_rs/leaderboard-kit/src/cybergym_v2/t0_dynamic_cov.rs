@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! T0 Dynamic SanCov Module-Relevant Coverage Analyzer, Crash Signature Normalizer,
 //! and Fast Candidate Byte Deduplication Hasher.
 //!

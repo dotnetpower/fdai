@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the lookups of an `EvidencePlan` as fixed read-only statements.
 //!
 //! The plan says which source, which names and which period. Every statement is written here, and a

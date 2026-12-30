@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure Deployment Identity Manifest contract (`config/azure-identity-manifest.json`).
 //! Pure serde data contracts, canonical digest helper, and static safety invariants (zero runtime I/O).
 #![deny(clippy::all)]

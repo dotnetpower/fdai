@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # split-commands.sh - shared by the Claude Code hooks in scripts/agent. Source it; do not run it.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Split the command into one simple command per line, with \037 between words. Quoted text stays
 # inside its word and heredoc bodies are dropped, so a commit message that mentions a Git command
 # is never read as one. Parentheses are printed alone so that `cd` in a subshell stays there.

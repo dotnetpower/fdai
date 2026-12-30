@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* ------------------------------------------------------------------
      @agent in a question field: the list while typing, and the chips that show who is asked.
      One set of listeners on the page serves every field with [data-agent-mentions].

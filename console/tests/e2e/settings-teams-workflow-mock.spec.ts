@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type FrameLocator } from "@playwright/test";
 import guideText from "../../src/routes/i18n/settings-integrations.en.json" with { type: "json" };
 import { openSurface, routeMocks } from "./settings-mock-page";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Focused browser evidence for the five synthetic Knowledge workspaces. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";

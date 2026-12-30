@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keyless Live Azure Monitor Log Analytics (`Heimdall`) & Activity Log (`Huginn`) Observer.
 //!
 //! Strictly read-only (`execution_authority = false`) background observer that queries:

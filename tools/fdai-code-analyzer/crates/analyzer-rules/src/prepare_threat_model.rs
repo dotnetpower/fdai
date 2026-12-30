@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 1: Prepare-Stage Threat Model & Risk Function Ranker (`prepare_threat_model.rs`).
 //!
 //! Ranks files and functions before deep scanning by combining Git security-commit

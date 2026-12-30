@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-Allocation Single-Pass ASCII Case-Insensitive Aho-Corasick Automaton (`ac_prefilter.rs`).
 //!
 //! Compiles multi-pattern literal tables into a deterministic flat transition table (`Vec<[u32; 128]>`)

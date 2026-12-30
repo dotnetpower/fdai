@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hub 20-UAMI Sharded ARG Delta Collection & Shadow-AI AP-15 Ontology Gateway Routes.
 //!
 //! Wires `collect_live_arg_pool_changes`, `fetch_aoai_usage_metrics_live`,

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   stewardship_enabled       = var.stewardship_gitops.enabled
   stewardship_app_enabled   = local.stewardship_enabled && var.stewardship_gitops.auth_mode == "github_app"

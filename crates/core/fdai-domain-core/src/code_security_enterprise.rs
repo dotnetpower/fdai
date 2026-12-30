@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Enterprise Code Security (ASPM) Pure-Rust Core Engine (`code_security_enterprise`).
 //!
 //! Covers all 5 Enterprise pillars deterministically with zero `unsafe`, zero panics,

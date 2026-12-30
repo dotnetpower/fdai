@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "target_contract" {
   description = "Sensitive deployment binding retained with the exact reviewed plan."
   sensitive   = true

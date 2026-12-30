@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SREGym Phase 1 & 2 Deterministic T0 Engine:
 //! 1. **Typed-Intent Deterministic Remediation Synthesizer (`synthesize_t0_remediation_plan`)**:
 //!    Converts high-level typed remediation intents into exact RFC 6901/6902 Kubernetes JSONPatch

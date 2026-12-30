@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Offline OSV.dev Vulnerability Database Loader & Matcher (`osv.rs`).
 //!
 //! Supports 3 strictly offline formats with zero network calls during `scan`:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // <fdai-incident-text>
     /* Plain words for the titles that FDAI itself writes into an incident, as [Korean, English] pairs.
        The incident screen, root cause analysis and the audit log name the same incident the same way. */

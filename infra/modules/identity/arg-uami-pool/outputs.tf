@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "uami_pool" {
   description = "Provisioned Hub ARG UAMI pool metadata (name, client_id, principal_id, resource_id)."
   value = {

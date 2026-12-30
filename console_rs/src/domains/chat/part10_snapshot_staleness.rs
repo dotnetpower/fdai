@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust ontology snapshot staleness evaluator (`HOLE-09`).
 //!
 //! Computes elapsed age of the newest observed ontology timestamp and emits a localized

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .knowledge-github-route { overflow-wrap: anywhere; }
 .knowledge-github-sources { list-style: none; margin: 0; padding: 0; }
 .knowledge-github-sources li { padding: 24px 0; border-bottom: 1px solid var(--border); }

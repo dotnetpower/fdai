@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Addresses this installation calls itself, so the outbound traffic control (ex-04) does not report them.
 #
 # Only full host names belong here. A shared suffix such as windows.net or azurecr.io would also allow

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "role_definition_scope" {
   description = "Azure scope where the three FDAI custom roles are defined (defaults to subscription ID; optional management group ID for multi-subscription setups)."
   type        = string

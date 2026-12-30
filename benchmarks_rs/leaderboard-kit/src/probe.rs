@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Fast pre-submission live calibration probe against FDAI's Benchmark Chat Channel
 //! (`/api/v1/chat/benchmark`) using `mini` tier inference + HOT + Pearl Rung 2/3 causal reasoning.
 

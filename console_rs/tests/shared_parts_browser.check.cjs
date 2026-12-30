@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check of the shared parts (window.FdaiParts) on their sample page and on one real screen.
 //
 // Run: node console_rs/tests/shared_parts_browser.check.cjs

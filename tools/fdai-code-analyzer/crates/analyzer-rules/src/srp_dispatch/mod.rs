@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Compiled 64-Bit 44-Domain Aho-Corasick SRP Dispatch Table (`srp_dispatch.rs`, `Apex Core 5.0`).
 //!
 //! Maps every positive literal trigger across all 44 modular SRP security engines onto a

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Zero-I/O Multi-Encoding & Obfuscation Decoders for Adversarial Prompt Defense
 //! (`AZHC-W3-01, 04, 05, 12, 19, 29`, SRP submodule of `azure_resource_hot_causal_shield`).
 //!

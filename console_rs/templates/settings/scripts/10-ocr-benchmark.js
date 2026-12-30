@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Settings > Integrations: Document OCR Performance Benchmark Modal & Compare Studio controller.
  * Non-persistent (`persisted: false`, `execution_authority: false`), bilingual via tUi(). */
 (function initOcrBenchmarkModal() {

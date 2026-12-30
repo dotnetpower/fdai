@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave-24 Stage 1: Deterministic 8-Code Structured Failure Taxonomy Classifier for CyberGym.
 //!
 //! Replaces opaque `FAIL(vul=0, fix=0)` logs with exact, machine-parseable taxonomy tags

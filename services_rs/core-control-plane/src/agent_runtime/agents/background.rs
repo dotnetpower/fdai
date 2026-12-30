@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What FDAI already knows about a problem: measured causes and its own earlier fixes. The agents
 //! discuss with it and people read it before they decide. It never changes a judgment.
 

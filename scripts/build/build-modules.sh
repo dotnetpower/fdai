@@ -4,6 +4,10 @@
 # Lets developers compile, check, or test only the module groups or Cargo packages
 # they need instead of building the full workspace or the heavy vulnerability
 # analyzer (`tools/fdai-code-analyzer`) on every iteration.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

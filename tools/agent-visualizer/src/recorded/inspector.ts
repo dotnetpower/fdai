@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { Locale } from "../model";
 import { t } from "../ui/i18n";
 import type { RecordedAxis } from "./contract";

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Azure inventory collection. Each run is one full Resource Graph scan by the
 // Rust Core binary; there is no due check, so the cron sets the scan rate.
 // The binary reads the state store DSN, the subscription and the identity. It

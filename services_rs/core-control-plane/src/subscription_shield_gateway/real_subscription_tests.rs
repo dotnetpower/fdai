@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the detection rules of the shield on a real subscription, without a database and without sending
 //! anything. Compare the printed counts before and after a change to the rules, to what is read, or to
 //! what is stored: a kind that disappears is a missed detection, one that grows is a possible false alarm.

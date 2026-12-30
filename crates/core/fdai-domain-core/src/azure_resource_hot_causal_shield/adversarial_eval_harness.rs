@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Pure-Rust Adversarial Red-Team, AI Agent Chaos, and Cloud Purple-Team Evaluation Harness.
 //!
 //! Aligns FDAI's deterministic evaluation & regression gates with 6 external tool families:

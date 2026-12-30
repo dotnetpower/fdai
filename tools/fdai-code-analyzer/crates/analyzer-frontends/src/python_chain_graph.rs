@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Function-Scoped Cross-Module Python/Flask Call, Route & Pearl `unless` Barrier Graph (`python_chain_graph.rs`).
 //!
 //! Replaces flat substring matching with function-body, decorator, route, and cross-module

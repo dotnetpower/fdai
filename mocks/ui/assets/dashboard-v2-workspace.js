@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Preserve the existing map interactions; add production's provisioning and provenance surfaces.
 (() => {
   const byId = (id) => document.getElementById(id);

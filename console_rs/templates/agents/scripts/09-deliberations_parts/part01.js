@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Off-Path Autonomous Pantheon Deliberations & @Mention Thread Workbench (DOM API only)
     const DELIB_CADENCE_META = {
       morning: { ko: "오전 토론", en: "Morning Standup", tone: "live" },

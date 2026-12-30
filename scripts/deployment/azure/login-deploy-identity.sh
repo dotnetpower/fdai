@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Select and verify the stable deploy UAMI before privileged workflow work.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 expected_subscription="${1:-}"

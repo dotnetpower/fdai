@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Fast-lane wiring for direct Activity Log reads: which subscriptions to read, how the result
 //! changes coverage, and which control results are still current for readiness.
 #![forbid(unsafe_code)]

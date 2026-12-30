@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the 15 agents in this process and passes events between them.
 //!
 //! Agents do not call each other. Each one receives the topics that its contract lists, and

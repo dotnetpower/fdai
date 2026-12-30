@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     document.querySelectorAll("[data-aks-service]").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeAksService = btn.getAttribute("data-aks-service") || "order-fulfillment";

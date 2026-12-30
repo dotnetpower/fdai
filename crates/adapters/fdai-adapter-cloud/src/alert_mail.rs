@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The look of FDAI's alert mail: one template for the mail Core sends and for the preview that the
 //! Console shows in Settings, so the two cannot differ.
 //!

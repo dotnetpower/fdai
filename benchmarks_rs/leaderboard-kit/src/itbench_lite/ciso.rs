@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust closed-loop CISO OPA Rego & fetcher runner for `ITBench-Lite`.
 //!
 //! Strictly enforces Zero-Leak isolation: the agent sees ONLY `problem.md` and

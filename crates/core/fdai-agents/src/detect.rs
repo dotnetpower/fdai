@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Statistics that Heimdall, Njord, Freyr, and Loki use. All input is oldest first.
 
 /// The fewest earlier samples that make a comparison meaningful.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Source contract for the Settings "Azure scope" onboarding flow (subscriptions and resource
 // groups). It assembles the shipped settings template from its @include manifest and checks the
 // DOM/ARIA anchors, the saved model field names, the safe-DOM rules and the reduced-motion guard.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! English text of the developer handoff instructions. The Korean text is in
 //! `build_handoff_prompt`; a test keeps the code words of both the same.
 

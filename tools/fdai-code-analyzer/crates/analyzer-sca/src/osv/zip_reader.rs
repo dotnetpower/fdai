@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads the advisory archives of OSV.dev.
 //!
 //! The Ubuntu archive has 1 GB and unpacks to 10 GB, and a Console container has 2 GiB of memory. So

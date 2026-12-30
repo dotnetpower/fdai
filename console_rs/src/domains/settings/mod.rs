@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 6: 설정 (`settings`, 10 panels + SettingsOverlay modal).
 //! Owned by the `settings` domain stream.
 

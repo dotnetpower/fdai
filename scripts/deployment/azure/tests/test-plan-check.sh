@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Offline tests for lib/plan-check.sh: what Azure would refuse must show before the first resource exists.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

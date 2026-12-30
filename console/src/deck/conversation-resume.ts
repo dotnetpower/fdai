@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const RESUME_THRESHOLD_MS = 5_000;
 
 export function resumedConversationAt(

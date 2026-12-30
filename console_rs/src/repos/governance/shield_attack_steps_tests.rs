@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![allow(clippy::expect_used, clippy::panic)]
 
 use super::super::document_causal_distiller::map_ontology_resource_to_security_node;

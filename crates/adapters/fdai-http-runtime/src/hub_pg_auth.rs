@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Passwordless PostgreSQL sign-in for the Hubs.
 //!
 //! Azure Database for PostgreSQL takes a short-lived Entra token in the password field. The Hub

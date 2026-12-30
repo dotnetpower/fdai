@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The images that really run in the Container Apps of an installation.
 //!
 //! When Azure refuses a change, `az containerapp list` names the image that never started, while the

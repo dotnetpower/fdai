@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Uses the mock combobox presentation with an explicit committed value, IME handling and scope counts.
 (function () {
   "use strict";

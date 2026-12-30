@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Interactive terminal date/time picker workflow for `fdai-log interactive <paths...>`.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

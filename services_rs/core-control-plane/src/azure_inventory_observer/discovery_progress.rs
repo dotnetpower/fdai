@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Progress of the first discovery of an installation, for the Console.
 //!
 //! The observer fills this while it reads Azure for the first time. It lives in memory only and

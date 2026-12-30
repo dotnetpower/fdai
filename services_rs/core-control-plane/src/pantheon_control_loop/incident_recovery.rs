@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ends a service incident after a change for it worked, as an independent observation shows.
 //!
 //! Thor carries the change out, and Heimdall looks for its effect later. Only both together end the

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Per-entry presentation and explicit page-owned state only. Never discover or read form values.
    Stable control IDs take precedence; versioned index records remain backward-compatible. */
 (function () {

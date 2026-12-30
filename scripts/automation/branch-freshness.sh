@@ -7,6 +7,10 @@
 #
 # It prints nothing when the checkout is current, never changes files or branches, and always
 # exits 0: a notice must not stop a session or a push. .githooks/pre-push also runs it.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 if [[ "${1:-}" == "--session-hook" ]]; then

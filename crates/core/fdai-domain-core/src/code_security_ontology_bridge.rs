@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Higher-Order Security Ontology Bridge: N-ary Attack Hyperedges, Noisy-OR Multi-Path Risk,
 //! Pearl Rung-3 Abduction-Action-Prediction Counterfactual Min-Cut, Azure Shield Projection,
 //! Read-Only Probe Planning, Unified Security Entity Distillation, Policy/HIL Gating, and

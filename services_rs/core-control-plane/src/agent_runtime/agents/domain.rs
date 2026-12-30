@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The specialists: Njord for cost, Freyr for capacity, Loki for resilience. Odin arbitrates.
 
 use super::*;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 "use strict";
 
 // What the pages show right after a person saves an answer or a triage decision, run as shipped.

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Read-only WARA assessment over deployment-declared workload scopes.
 resource "azurerm_container_app_job" "wara_assessment" {
   count = var.wara_assessment_cron_expression == "" || length(var.wara_assessment_workload_ids) == 0 ? 0 : 1

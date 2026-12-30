@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust 0-CVE OCI / Docker / ACR Container Image Streaming Loader (`loader.rs`).
 //!
 //! Supports 4 read-only image sources without any C FFI or external Go binaries:

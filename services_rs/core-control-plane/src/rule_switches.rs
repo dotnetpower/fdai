@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which subscription security guard rules people turned off.
 //!
 //! The Console stores a switch in `state_kv`. The guard judges snapshots as they arrive and cannot

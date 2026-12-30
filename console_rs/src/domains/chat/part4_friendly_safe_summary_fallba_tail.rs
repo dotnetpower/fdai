@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included by part4_friendly_safe_summary_fallba.rs to keep the parent source below the 2,000-line SRP ceiling.
 pub(super) fn build_conversational_reply(
     req: &ParsedStreamRequest,

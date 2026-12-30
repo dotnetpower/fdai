@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live read-only Microsoft Graph + Azure Log Analytics multi-surface telemetry collectors with
 //! explicit epistemic coverage receipts (`MultiSurfaceCollectReceipt`).
 #![forbid(unsafe_code)]

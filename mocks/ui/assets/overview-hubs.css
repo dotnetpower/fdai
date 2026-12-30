@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Overview analytics hubs - shared visual language for evidence-led summaries. */
 .ov-page { --ov-radius: 8px; max-width: 1220px; margin: 0; padding-top: 38px; }
 .ov-page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 18px; border-bottom: 1px solid var(--cs-hairline); }

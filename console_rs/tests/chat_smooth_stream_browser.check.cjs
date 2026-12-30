@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for streamed chat answers. A loopback server plays recorded-like event streams
 // (blocks of about 150 characters, the way the model endpoint releases them) into the shipped chat
 // engine and CSS, and the page records what is visible in every animation frame.

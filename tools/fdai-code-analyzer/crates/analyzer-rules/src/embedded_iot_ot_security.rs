@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Embedded, IoT, OT/ICS, MISRA-C/CERT-C & Safety-Critical Systems Security Module (`embedded_iot_ot_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

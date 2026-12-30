@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Trusted-service bypass stays at None, which is stricter than the generic
 # scanner recommendation. Blob access diagnostics are emitted by the
 # dedicated diagnostic setting below. Platform-managed keys plus

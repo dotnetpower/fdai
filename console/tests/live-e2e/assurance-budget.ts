@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Bounded pacing, deadline, and resume policy for long-running live assurance runs. */
 
 export const DEFAULT_MINIMUM_REQUEST_INTERVAL_MS = 15_000;

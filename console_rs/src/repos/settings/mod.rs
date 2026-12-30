@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 6 (`settings`, 8 panels + SettingsOverlay) PostgreSQL repository.
 //!
 //! Queries real tables (`state_kv`, `operational_retention_policy`, `mcp_catalog_state`,

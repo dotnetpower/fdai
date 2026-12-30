@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Finds the items of a Rust file that only a test build compiles.
 
 /// Returns `src` with every `#[cfg(test)]` item replaced by spaces, or `None` when it has none.

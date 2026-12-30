@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether Azure would let FDAI make a change, judged before anybody asks for the change.
 //!
 //! The executor reads what its own identity may do. Core reads the locks and asks Azure Policy. This

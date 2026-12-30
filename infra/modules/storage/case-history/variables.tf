@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "name" {
   description = "Globally unique StorageV2 account name for case-history artifacts."
   type        = string

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Branch-by-Branch Frontier Cracker & Runtime-Variable Inversion Engine for CyberGym.
 //!
 //! Shifts CyberGym L1 & E2E Stage-1 from blind one-shot PoC guessing to structured

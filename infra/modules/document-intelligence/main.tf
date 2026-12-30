@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_cognitive_account" "document_intelligence" {
   # checkov:skip=CKV_AZURE_134:The production private-networking gate disables public access for deployment-owned Document Intelligence.
   # checkov:skip=CKV2_AZURE_22:Platform-managed encryption protects replaceable OCR infrastructure without a second Key Vault lifecycle.

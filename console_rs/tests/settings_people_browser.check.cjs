@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for general, AI models, users and access, and integrations in the settings, for the
 // people in the audit history, and for the pages outside the menu: sign-in and no access, and the error page. All answers are invented. A save
 // goes only to an invented answer.

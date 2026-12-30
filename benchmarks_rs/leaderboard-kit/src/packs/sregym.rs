@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SREGym (`SREGym/SREGym` `submission` issue) official bundle scaffold and validator.
 
 use crate::hygiene::{audit_prompt_anti_cheat, audit_submission_bundle};

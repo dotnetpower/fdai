@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Resource groups of the managed scope: what they hold, and what may be read or changed there.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};

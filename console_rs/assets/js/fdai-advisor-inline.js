@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console — Zero-Bloat In-Place Advisor Integration & Shared Drilldown Drawer
  * Embeds Well-Architected 5-Pillar posture, recommendations, retirements, What-If score,
  * IQL workbooks, alerts, digests, and configuration directly inside the existing 8 domains

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Findings of the detailed report: what is listed, and the complete counts next to the lists.
 
 use super::*;

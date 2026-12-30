@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-Touch passive NVIDIA GPU driver observation bridge (`Tier 0` Defender ARG &
 //! `Tier 1` Azure Monitor Log Analytics -> PostgreSQL `state_kv`).
 //!

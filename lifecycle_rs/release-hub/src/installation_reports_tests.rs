@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::hub_blob_store::HubBlobStore;
 use crate::hub_state::StoredRelease;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Browser side of the lite drawer check: finds what looks clickable, clicks it and reads the panel.
 
 // Runs in the page. Marks the rows to click and returns them, grouped by kind.

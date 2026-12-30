@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Content-addressed synchronization of the repository catalogs into PostgreSQL.
 //!
 //! The process builds every projection from the catalog files it was shipped with and hashes the

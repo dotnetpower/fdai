@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a write left behind. Azure records many writes without their request, so the resource itself
 //! is read then. The settings of each resource are remembered, because automation writes the same
 //! settings again and again, and only a change is news.

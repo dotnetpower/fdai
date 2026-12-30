@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Service objectives: how much of its error budget a service used, and how fast it uses the rest.
 
 /// An objective covers this many days, so each one holds the same number of weekends.

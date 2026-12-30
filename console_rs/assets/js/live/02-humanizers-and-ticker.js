@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   function plainKoreanUiText(raw) {
     if (raw == null) return "";
     let out = String(raw);

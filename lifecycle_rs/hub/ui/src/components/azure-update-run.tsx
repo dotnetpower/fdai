@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The parts of the update page that follow one run: steps, progress, failure, and the end.
 import { CopyButton } from "./azure-update-command";
 import { useEffect, useRef, useState } from "preact/hooks";

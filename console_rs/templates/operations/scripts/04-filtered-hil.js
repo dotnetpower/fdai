@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* Keyboard navigation (↑/↓, j/k, Enter & / search focus across all searchable operations panels) */
     document.addEventListener("keydown", (e) => {
       const tag = document.activeElement?.tagName;

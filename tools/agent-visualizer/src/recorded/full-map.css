@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .full-map-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
 .full-map-counts > span { display: grid; gap: 4px; }
 .full-map-counts strong { font: 24px var(--cs-font-mono); color: #c8e9df; }

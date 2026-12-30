@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dynamical security edge synthesis, Conformal prediction bounds,
 //! and Pearl Rung-2 `do(guard = true)` Counterfactual ITE + Greedy K-Cut coverage planning.
 #![forbid(unsafe_code)]

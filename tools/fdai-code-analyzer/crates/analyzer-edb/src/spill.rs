@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Safe (`#![forbid(unsafe_code)]`) Disk-Spill Arena for cold Datalog strata.
 //!
 //! Spills `ColumnarRelation`s to temporary binary pages (`u32` little-endian) inside a private

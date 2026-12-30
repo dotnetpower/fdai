@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A small Python program that a schedule runs on a Linux machine.
 //!
 //! The content of a task never changes: its reference holds the hash of everything in it. The

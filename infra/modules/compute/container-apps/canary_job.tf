@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Trusted synthetic canary publisher. It has no executor, Key Vault, or
 // Postgres permissions: only ACR pull and Event Hubs send are granted by the
 // root module. The core consumes this topic through a dedicated no-op path.

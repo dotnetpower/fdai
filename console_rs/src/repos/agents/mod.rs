@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 3 (`agents`, 6 panels) PostgreSQL repository.
 //! Queries `audit_log`, `state_kv` projections (`stewardship.coverage`,
 //! `capabilities`, `workflow.action-type-list`), and `workflow_definition`

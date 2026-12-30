@@ -5,6 +5,9 @@
 #
 # DB_SERVER is empty for a database that runs in the installation itself.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 DB_SERVER="" DB_DISK_GB="" DB_FREE_MB="" DB_RESERVE_MB="" DB_AUTOGROW="" DB_RESULT="" DB_LOG="" DB_BACKUP_COMMAND=""
 # Disk sizes that every managed server offers. A disk can only grow.
 FDAI_DB_DISK_SIZES="32 64 128 256 512 1024 2048 4096 8192 16384 32767"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Tier 1 passive OSINT/hygiene analyzers and Tier 2 BYOK EASM / EoC connector contracts.
 //!
 //! Strictly deterministic, zero raw secret retention (redacts discovered credentials to masked

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * FDAI Console client controls and localized accessibility state model
  * for busy conversation input modes (queue, interrupt, steer, cancel).

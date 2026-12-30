@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ==================== 10. CODE SECURITY: repositories, packages, rules ==================== */
     let csEntActiveTab = "issues";
     let csEntScanInFlight = false;

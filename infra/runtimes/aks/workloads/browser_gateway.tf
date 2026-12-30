@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   browser_gateway_enabled = try(var.browser_gateway.enabled, false)
   browser_gateway_name = local.browser_gateway_enabled ? format(

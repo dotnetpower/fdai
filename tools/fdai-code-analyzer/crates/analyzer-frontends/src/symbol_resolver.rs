@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! 12-Language Import/Alias Symbol Resolver & Local Receiver Type Inference Engine
 //! (`symbol_resolver.rs`, `#![forbid(unsafe_code)]`).
 //!

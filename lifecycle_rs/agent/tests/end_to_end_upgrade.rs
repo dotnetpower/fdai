@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Full live loopback HTTP end-to-end tests:
 //! Real Axum `fdai-release-hub` -> Real Axum `fdai-hub` -> Real `fdai-agent` (`AgentReconciler`).
 

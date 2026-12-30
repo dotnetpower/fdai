@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English of the fixed text in the governance pages, and of ontology and connector states. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {
   // Trust routing and ontology

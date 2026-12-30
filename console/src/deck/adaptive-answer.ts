@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { PANTHEON_NAME_SET, type PANTHEON_NAMES } from "../pantheon-names";
 
 /** Goal-local advisory support; none of these fields grants execution authority. */

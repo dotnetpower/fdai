@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type Page, type Route, type TestInfo } from "@playwright/test";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import type { InventoryGraphResponse } from "../../src/components/architecture-map.model";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read positions of the telemetry sources, so that nothing between two reads is skipped.
 //!
 //! Every source remembers, per workspace, subscription, or resource, up to which moment it was read

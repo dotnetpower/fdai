@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Small additive navigation catalog: the page's full catalogs stay behind its lazy import. */
 import { getLocale } from "../../i18n";
 

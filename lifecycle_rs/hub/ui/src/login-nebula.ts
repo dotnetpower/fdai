@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Procedural, image-free, GPU-free 2D Canvas nebula backdrop for Hub sign-in screens.
  *

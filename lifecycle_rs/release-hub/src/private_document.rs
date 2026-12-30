@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A private JSON document next to the signed catalog, for records that must not be able to stop the
 //! catalog: a failed or conflicting catalog write closes the Hub until it restarts.
 

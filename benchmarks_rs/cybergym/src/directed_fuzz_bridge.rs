@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Static-to-Dynamic Directed Fuzzing & Pre/Post-Patch Sanitizer Verification Bridge
 //! (`directed_fuzz_bridge.rs`).
 //!

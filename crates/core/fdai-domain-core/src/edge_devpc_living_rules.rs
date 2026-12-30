@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 5: CI/CD & Developer Endpoint Cloud Containment, On-Prem Edge Federation & Norns/Mimir Living Rules Bridge (T06, T14).
 
 #![forbid(unsafe_code)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Executive Excel (`.xlsx`) workbook builder for FDAI Security & Entra Log Forensics reports.
 //!
 //! Renders a bilingual (`Ko` / `En`) multi-sheet executive workbook using `fdai-contracts`'s

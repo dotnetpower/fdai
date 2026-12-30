@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave-25 Stage 3: Format-Valid Minimal Seed Bank (16 Core Formats, FAQ Q5 Compliant).
 //!
 //! Synthesizes self-contained minimal structurally valid seeds (`ELF`, `PNG`, `JPEG`, `WEBP`,

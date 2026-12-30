@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part4_wave12_srp_dispatch` split from `engine`.
 
 #[allow(unused_imports)]

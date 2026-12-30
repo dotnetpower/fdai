@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Zero-Dependency Language Server Protocol (LSP) Server (`lsp.rs`, `#![forbid(unsafe_code)]`).
 //!
 //! Speaks JSON-RPC 2.0 `Content-Length` framing over stdio to deliver real-time IDE security

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Reconcile legacy Job addresses that block specialized targeted plans.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 scope="${1:-rca}"

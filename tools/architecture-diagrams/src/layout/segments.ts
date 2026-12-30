@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ElkPoint } from "elkjs/lib/elk-api.js";
 
 export const LANE_OVERLAP_TOLERANCE = 6;

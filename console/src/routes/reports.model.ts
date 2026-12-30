@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { isOptionalOperatorApiUnavailable } from "../api";
 import { isRfc3339Timestamp } from "../time-format";
 import type {

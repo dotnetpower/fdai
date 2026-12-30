@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! OWASP API Security Top 10 (2023) 10/10 & Modern Web/Client Security Module (`web_api_security`).
 //! Layer: L6/L7 | Domain: autonomous_synth/web_api_security
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

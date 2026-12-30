@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   // <fdai-parts>
   // Shared parts for Console Web screens (window.FdaiParts). Every function returns a DOM node.
   // Pass text that is already in the reader's language: FdaiParts.tx(ko, en).

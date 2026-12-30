@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_revoke_permission_decision` split from `telemetry_gateway`.
 
 #[allow(unused_imports)]

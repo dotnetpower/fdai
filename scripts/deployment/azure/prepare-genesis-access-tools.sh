@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Prepare the stable Azure CLI extensions used by connected Genesis access.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 umask 077
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Component Catalog domain (`/components` v1 catalog, `/components-v2` component studio).
 
 use axum::{extract::State, response::Response, routing::get, Router};

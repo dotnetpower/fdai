@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Rule-catalog source watcher - Container Apps Job that runs the verified
 // collector wrapper on a configured cron. The watcher itself filters by
 // manifest cadence, so one job covers every source without per-cadence jobs.

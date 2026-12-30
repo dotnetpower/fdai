@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Synthetic mock regression suite for update-console-azure.sh: access to Azure OpenAI and mail. Continues the numbers of test-update-console-azure.sh; runs beside it.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

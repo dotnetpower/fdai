@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CISA KEV (Known Exploited Vulnerabilities) & EPSS Offline Intelligence Engine (`kev.rs`).
 //!
 //! 100% Pure-Rust, zero extra dependencies, fail-closed bounded file loading.

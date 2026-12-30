@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! AI/LLM/MCP Taint Tracking, Tool SHA-256 Pinning (Anti-Rug-Pull), and
 //! Self-Evolving Unknown-Vulnerability Rule Synthesis (`Norns` -> `Mimir` -> `Var` HIL).
 //!

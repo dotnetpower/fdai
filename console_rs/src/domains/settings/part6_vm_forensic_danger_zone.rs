@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part6_vm_forensic_danger_zone` for `settings` domain.
 //!
 //! Exposes Owner-only Dual-Lock Danger Zone configuration and deterministic 3-layer

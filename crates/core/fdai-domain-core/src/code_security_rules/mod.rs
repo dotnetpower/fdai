@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Deterministic Code-Security Rule Engine (`code_security_rules`).
 //!
 //! Zero-dependency, offline, deterministic local analysis engine for FDAI Console & Control Plane:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Generalized Zero-Day Security Invariants (`INV-07..INV-11`) covering:
 //! - `INV-07`: Resource Provisioning x Financial Burn-Rate Velocity Bound
 //! - `INV-08`: Control-Plane x Data-Plane Closed-Loop Consumption Causality

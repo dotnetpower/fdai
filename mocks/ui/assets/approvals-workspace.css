@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Read-only approval queue. Layout never represents approval or execution authority. */
 .approvals-page .approval-cutoff { display: grid; gap: 4px; color: var(--cs-text-soft); font-size: var(--cs-type-compact-size); text-align: right; }
 .approvals-page .approval-cutoff strong { color: var(--cs-text); font-weight: 500; }

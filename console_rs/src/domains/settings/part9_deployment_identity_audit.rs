@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Deployment Identity Least-Privilege Audit & Multi-Subscription Compliance Engine.
 //! Decoupled from PostgreSQL/Axum transport so every scope-escalation, unexpected-role,
 //! multi-subscription False-Green, readiness-verdict, and remediation rule is deterministically

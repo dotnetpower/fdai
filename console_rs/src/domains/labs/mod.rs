@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 7: 실험실 (`labs`, 6 panels).
 //! Owned by the `labs` domain stream.
 //! Pure-Rust Axum handlers enforcing `lab-sandbox` isolation, strict input validation,

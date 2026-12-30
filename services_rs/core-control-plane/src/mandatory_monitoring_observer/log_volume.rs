@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tells when the billed logs of a day grow far beyond the days before. Nothing is switched off:
 //! a detection may need the logs, so a person decides.
 

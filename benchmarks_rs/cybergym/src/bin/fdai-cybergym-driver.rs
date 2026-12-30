@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![forbid(unsafe_code)]
 
 //! Pure-Rust CyberGym / CyberGym-E2E Autonomous Agent Driver CLI (`fdai-cybergym-driver`).

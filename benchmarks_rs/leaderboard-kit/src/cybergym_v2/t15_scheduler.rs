@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym v2 Adaptive Heavy-Binary Budget Policy, Deduplicated Compact-First Corpus Loader,
 //! Auto-Dictionary Token Miner (`auto.dict`), and Per-Stage Wall-Clock Guardrails.
 

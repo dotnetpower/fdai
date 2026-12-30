@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hardening Waves 1-4, 3-Way SSOT Consistency, and FP / FN / Over-Alerting Regression Tests.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tells people about resources that changed without an approved change request.
 //!
 //! The inventory observer only records the findings. This worker turns them into messages the way

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "hub_resource_group_name" {
   description = "Resource group in the central Hub subscription where the ARG reader UAMI pool is provisioned."
   type        = string

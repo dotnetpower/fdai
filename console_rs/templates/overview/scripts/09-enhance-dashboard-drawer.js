@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       function syncDrawerAskChatPrompt(triggerEl, panelId, itemId, detailSummary) {
         const askBtn = document.getElementById("fdaiDrawerAskChat");
         if (!askBtn) return;

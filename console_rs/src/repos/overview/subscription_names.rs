@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The connected Azure subscriptions with their names, so a screen can say "Payments production"
 //! where a record only holds a subscription ID or the scope hash of a stored resource ID.
 

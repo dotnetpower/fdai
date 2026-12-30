@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Resource links from the reviewed `provider-relationship-mappings` catalog.
 //!
 //! The mappings name the Azure property that holds a reference, the target types it may have, and

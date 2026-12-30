@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 3: External Compiler-Grade LSP Client Validator (`lsp_client_validate.rs`).
 //!
 //! Speaks JSON-RPC 2.0 `Content-Length` framing to external LSP servers (`clangd`,

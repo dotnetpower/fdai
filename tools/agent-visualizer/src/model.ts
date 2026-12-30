@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Presentation-only graph and scenario types. None of these records grants execution authority. */
 export type Locale = "en" | "ko";
 export type Copy = Readonly<Record<Locale, string>>;

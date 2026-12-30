@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { PanelProps } from "../panels";
 import { currentRoute } from "../router";
 import { DocumentIngestionRoute } from "./document-ingestion";

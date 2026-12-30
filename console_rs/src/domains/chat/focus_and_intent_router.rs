@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dedicated SRP module for sidebar/drawer focus-scoped grounding, panel-slug
 //! scope sanitization, multi-turn session focus continuity, resource-quantity
 //! intent routing, billing-cost misroute prevention, and targeted read-only

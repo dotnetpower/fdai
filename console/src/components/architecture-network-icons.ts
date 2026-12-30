@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import applicationGatewaySource from "../../../tools/architecture-diagrams/assets/azure/application-gateway.svg?raw";
 import firewallSource from "../../../tools/architecture-diagrams/assets/azure/firewall.svg?raw";
 import loadBalancerSource from "../../../tools/architecture-diagrams/assets/azure/load-balancer.svg?raw";

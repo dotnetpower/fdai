@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Non-semantic Pure-Rust Korean Text Normalization & Particle SSOT (`korean_text`).
 //!
 //! Strictly read-only, deterministic text normalization (`execution_authority = false`).

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Monitoring module - action group + metric alerts + diagnostic settings for
 # the control-plane resources. Opt-in (root `enable_monitoring`); a day-zero
 # deploy stays alert-free until an operator wires an alert destination.

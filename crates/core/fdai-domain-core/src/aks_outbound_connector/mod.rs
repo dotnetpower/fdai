@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic Pure-Rust domain engine for the AKS Private Cluster Outbound Connector.
 //!
 //! Zero I/O, zero `unsafe`, zero panics. Implements:

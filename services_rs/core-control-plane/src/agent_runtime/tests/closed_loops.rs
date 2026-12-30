@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What agents did and foresaw comes back to them: a change that worked ends its incident, and a
 //! settled forecast changes how much its kind is trusted.
 

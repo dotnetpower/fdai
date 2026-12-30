@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Operating rules screen. The files of this folder are included into one function, so they share
     // these helpers and nothing of them is global. The state of the whole screen lives in `st`.
     const isEn = () => (document.documentElement.lang || "").toLowerCase().startsWith("en");

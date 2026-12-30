@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 6b. REGISTERING CHANGE REQUESTS AND CALENDAR ENTRIES ----------------
        A person enters what is planned, another person approves it, and every step is recorded with a
        name and a time. Registering or approving never changes a resource: people do that themselves. */

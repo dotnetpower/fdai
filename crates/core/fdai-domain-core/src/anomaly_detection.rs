@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic Metric & Provenance Anomaly Detection Engine.
 //!
 //! Replaces the prior empty-return stub with real Z-score statistical anomaly detection,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included by part1_cachedchatsnapshot.rs to keep the parent source below the 2,000-line SRP ceiling.
 pub async fn fetch_chat_health(db: &DbHandle) -> Value {
     // Single consolidated read-only aggregate query (7 PostgreSQL round-trips -> 1)

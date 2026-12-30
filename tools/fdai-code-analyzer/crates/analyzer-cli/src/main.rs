@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Standalone Sandbox-Safe FDAI Code Security Analyzer CLI (`fdai-code-analyzer`).
 //!
 //! Emits SARIF 2.1.0 with full `codeFlows` PathEvidence and explicit Fail-Closed `coverage_limits`.

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .ontology-instance-aks-lanes { border-bottom: 1px solid var(--border); background: var(--bg-elevated); }
 .ontology-instance-aks-lanes > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) 10px; align-items: baseline; min-height: 44px; gap: 16px; padding: 10px 12px; list-style: none; cursor: pointer; }
 .ontology-instance-aks-lanes > summary::-webkit-details-marker { display: none; }

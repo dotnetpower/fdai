@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Network module - the private-networking foundation for a policy-locked
 # tenant (e.g. an enterprise tenant that enforces "Key Vault public network
 # access disabled"). Creates a VNet with two purpose-built subnets:

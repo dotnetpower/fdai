@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reproducible CIS Azure / Checkov / Trivy Terraform IaC Security Detection
 //! and Fix-PR Patch Verification Benchmark Suite (`eval/iac-security-bench/cis-azure-terraform.v1.json`).
 //!

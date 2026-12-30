@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live Monitor screen summary and unmeasured telemetry boundary module.
 //! Handles panel header prefix stripping, live-monitor screen summaries, and
 //! unmeasured telemetry separation so non-cost operational questions never

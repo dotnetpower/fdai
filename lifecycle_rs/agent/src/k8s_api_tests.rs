@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Mock Kubernetes API server tests for the native in-cluster executor: request construction
 //! (method, path, query, content-type, bearer, patch bodies) and response parsing.
 

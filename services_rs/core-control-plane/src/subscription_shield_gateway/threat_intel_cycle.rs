@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! End-to-End Autonomous Threat-Intelligence Cycle Orchestrator, `POST /threat-intel/run-cycle`
 //! HTTP Route. `threat_feed_schedule` runs the cycle on the interval of the settings.
 //!

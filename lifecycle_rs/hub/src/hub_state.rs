@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Lifecycle Hub transactional state handle, Ed25519 plan signing, and constructors.
 //!
 //! Split modules: [`crate::hub_state_util`] (pure helpers), [`crate::hub_state_model`] (persisted

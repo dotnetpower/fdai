@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
   // Header account menu. Presentation only: identity, roles and sign-out links all come from
   // GET /api/v1/auth/self, and nothing here grants access. See console-account-menu.md.

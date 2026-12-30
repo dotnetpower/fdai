@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, test, vi } from "vitest";
 import type { OperatorApiClient } from "../api";
 import { OperatorApiError } from "../api-transport";

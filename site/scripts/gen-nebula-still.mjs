@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // gen-nebula-still.mjs - rasterize a still frame of the site nebula.
 //
 // The landing backdrop is a procedural WebGL shader

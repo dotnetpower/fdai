@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { render } from "preact";
 import { App } from "./app";
 import { initializeAuth, showAuthFailure } from "./auth";

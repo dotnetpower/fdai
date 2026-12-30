@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::domains::operations::mandatory_alert_intake_api::{
     fetch_core_alert_intake, intake_payload, TF_EVENT_HUB, TF_EVENT_HUB_VERIFIED, TF_WEBHOOK,

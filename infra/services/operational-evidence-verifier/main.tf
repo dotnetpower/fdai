@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "terraform_data" "verifier_separation_contract" {
   input = var.identity.principal_id
 

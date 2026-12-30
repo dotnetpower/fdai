@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // FDAI - full-WebGL operator console (read-only mock).
 // KPIs, trust-tier split, HIL queue, shadow results, and an audit log - all rendered in WebGL.
 // Card shapes/shadows use canvas textures; all text uses SDF glyphs (troika-three-text) for crisp

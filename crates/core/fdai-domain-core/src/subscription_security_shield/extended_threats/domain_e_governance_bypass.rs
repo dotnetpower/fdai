@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain E: Management Group, Azure Policy & Subscription Governance Bypass (`DET-045`..`DET-055`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

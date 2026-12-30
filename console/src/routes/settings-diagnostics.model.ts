@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { RuntimeDiagnosticsView } from "./settings-runtime.model";
 
 export interface DiagnosticResult {

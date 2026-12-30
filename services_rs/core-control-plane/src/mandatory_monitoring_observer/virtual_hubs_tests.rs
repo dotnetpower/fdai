@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Invented hubs in the shape of the Azure REST answers.
 use fdai_http_runtime::serde_json::json;
 

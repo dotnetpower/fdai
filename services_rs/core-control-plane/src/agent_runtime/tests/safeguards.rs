@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What must be known before a change starts, what stops it, and what its end proves.
 
 use super::*;

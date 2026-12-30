@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Runtime autonomy profile risk checklist & safety boundary guide (C100-108)
     const autonomySel = document.getElementById("slAutonomyProfile");
     const riskBox = document.getElementById("slRuntimeRiskChecklist");

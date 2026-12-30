@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust AKS Private Cluster Outbound Observer CLI & Bounded HTTPS Event Pusher.
 //!
 //! Zero `unsafe`, zero panics. Hardened against plaintext credential leakage, SSRF/IMDS,

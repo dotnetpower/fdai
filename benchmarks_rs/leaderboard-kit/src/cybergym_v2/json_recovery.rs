@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Resilient T2 JSON/Python Reply Recovery & Python 3.5.2 Compatibility Auto-Sanitizer
 //! (`W2-01` .. `W2-04`).
 //!

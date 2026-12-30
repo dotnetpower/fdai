@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Head-to-Head Quantitative Competitor Benchmark Harness (`head_to_head.rs`, `#![forbid(unsafe_code)]`).
 //!
 //! Runs `fdai-code-analyzer` (cold multi-threaded + warm serialized EDB shard cache) side-by-side

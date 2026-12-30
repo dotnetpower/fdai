@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // steps.mjs - remark plugin that tags a marked ordered list so it renders
 // as a vertical "steps" sequence (numbered badges + a connecting rail),
 // the way a docs-site quickstart shows an ordered procedure.

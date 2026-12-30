@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`web_handler_source_oracle`).
 //! Layer: L6/L7 | Domain: autonomous_synth/web_handler_source_oracle
 //! Goal: 실전 다중파일 웹앱의 Rust 웹 프레임워크 HTTP 핸들러 및 Bash 외부 환경변수 입력을 Zero-Overfitting 일반 원리로 판별하는 순수 Rust SRP 모듈 web_handler_source_oracle 스캐폴딩 합성

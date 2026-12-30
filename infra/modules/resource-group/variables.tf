@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "name" {
   description = "Resource group name (CAF: rg-<workload>[-env][-region][-instance])."
   type        = string

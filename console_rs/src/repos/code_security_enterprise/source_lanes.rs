@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the source rules and the deep analyzer over one tree. A saved scan and the pull request check
 //! both use this, so they report the same findings.
 

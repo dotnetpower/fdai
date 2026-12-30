@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bounded Pure-Rust PostgreSQL execution handle (`fdai-adapter-postgres`).
 //! Enforces concurrency limits, query timeouts, loopback write guards, and honest
 //! `not-measured` envelopes (never fabricates `0` when offline).

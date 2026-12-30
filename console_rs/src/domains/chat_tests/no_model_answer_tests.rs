@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A turn that no AI model answered must say so and must not look measured or verified.
 
 use super::*;

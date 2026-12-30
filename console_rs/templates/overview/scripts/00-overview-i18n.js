@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Overview Domain i18n Catalog & Pattern Rules (ko -> en)
  *
  * Registered via window.fdaiV1I18n.registerCatalog / registerRules (with load-order-safe queues).

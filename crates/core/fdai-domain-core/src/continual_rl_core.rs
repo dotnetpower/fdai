@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Sutton Continual RL Core (`Discounted-UCB × Off-Policy TD(lambda) × Dyna CoW-Twin
 //! × Prequential Unseen Holdout Promotion`) for FDAI's Universal Agent.
 //!

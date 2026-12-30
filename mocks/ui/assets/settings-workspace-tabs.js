@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Bind route-aware preview tabs. Content anchors are opt-in; Settings keeps strict tab IDs and aliases. */
 export function bindWorkspaceTabs(root, {
   tabAttribute = "data-settings-tab",

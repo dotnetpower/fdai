@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Text of one chart point: what it means, what it does not mean and what to do next.
    The pure block is executed from the template source; nothing here touches a network or a DOM. */
 "use strict";

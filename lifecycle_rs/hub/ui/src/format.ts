@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Small formatting helpers. No i18n layer: this is a loopback operator tool for Lifecycle I0/I1,
 // not a localized product surface (see lifecycle/hub/README.md § Limits).
 

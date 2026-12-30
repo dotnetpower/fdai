@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Azure Managed Identity & Entra ID Bearer token provider for `fdai-agent`.
 //!
 //! Supports Azure Container Apps (`IDENTITY_ENDPOINT` + `IDENTITY_HEADER`), Azure VM IMDS

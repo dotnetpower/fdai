@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Looks into the live Azure step by step for one question, as an engineer would. The model proposes the
 //! next reads after it saw the results so far. Core checks each read and makes it with its reader
 //! identity. The results become records of the answer, next to what was read from the database.

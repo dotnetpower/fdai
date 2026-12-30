@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const SAMPLE_AT = "2026-09-01T09:00:00Z";
 
 function publicationCounts(published = 0) {

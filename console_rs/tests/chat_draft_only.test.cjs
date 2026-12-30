@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Ask buttons only draft a question. Sending costs a model call and saves a conversation, so nothing
 // outside the chat itself may send on a click.
 const test = require("node:test");

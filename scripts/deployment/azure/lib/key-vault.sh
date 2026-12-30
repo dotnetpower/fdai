@@ -8,6 +8,9 @@
 # Callers set SUB_ID and RG, then call fdai_kv_load or fdai_kv_ensure_vault, which set
 # FDAI_KV_NAME, FDAI_KV_ID, and FDAI_KV_URI.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 if [[ -n "${_FDAI_KEY_VAULT_LOADED:-}" ]]; then
   return 0 2>/dev/null || true
 fi

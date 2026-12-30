@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   # Programs that the migration Job starts and that no FDAI image contains.
   removed_programs = ["alembic"]

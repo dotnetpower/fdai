@@ -35,6 +35,9 @@
 # Usage:  scripts/integrity/check-integrity.sh
 # Exit:   0 = clean (or upstream advisory); 1 = tampered/forged; 2 = setup error.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

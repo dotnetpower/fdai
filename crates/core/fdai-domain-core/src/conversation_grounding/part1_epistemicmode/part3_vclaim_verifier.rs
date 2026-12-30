@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer: L6 | Domain: srp_split/part3_vclaim_verifier
 #![deny(clippy::all)]
 #[allow(unused_imports)]

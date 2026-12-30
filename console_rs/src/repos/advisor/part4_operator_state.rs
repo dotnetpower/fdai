@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What operators decided about recommendations: dispositions and the evaluation settings.
 //!
 //! A postponed or dismissed finding hides a risk, and an excluded resource group hides all of its

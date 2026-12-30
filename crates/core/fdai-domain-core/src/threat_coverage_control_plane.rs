@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Constitutional Security Control Plane (Wave 0).
 //!
 //! Grounds all 15 cloud threat trends in FDAI's core constitutional model:

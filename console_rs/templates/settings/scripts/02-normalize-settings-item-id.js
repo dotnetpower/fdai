@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function normalizeSettingsItemId(itemId) {
       return String(itemId || "").trim().toLowerCase()
         .replace(/^(?:general|collector|lifecycle|model-policy|model|policy|actor|user|session|steward|iam-req|azure-group|human-role|iam-policy|integration|service|infra|memory-scope|memory|retention)[:-]/, "");

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for mandatory monitoring in Operations, Rules and Settings. It assembles the
 // shipped templates, serves them with the shipped CSS and shell from a loopback-only server, and
 // drives headless Chromium through Playwright. APIs are fixtures; Rust handlers are not covered.

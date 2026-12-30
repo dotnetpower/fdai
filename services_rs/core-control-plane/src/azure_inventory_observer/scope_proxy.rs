@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Internal read-only Azure scope proxy endpoints served by `core-control-plane` (`UAMI_CORE`).
 //!
 //! Allows `ca-fdai-console` (`UAMI_CONSOLE`, which intentionally holds no broad Azure Reader RBAC)

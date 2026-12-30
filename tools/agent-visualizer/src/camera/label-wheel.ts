@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Labels are canvas siblings. Relay only their wheel input, keeping native camera math and label clicks. */
 export function installLabelWheelZoom(container: HTMLElement, canvas: HTMLCanvasElement): () => void {
   const listener = (event: WheelEvent) => {

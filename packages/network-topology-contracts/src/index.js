@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export const NETWORK_BOUNDARY_ROLES = Object.freeze([
   "external",
   "on-premises",

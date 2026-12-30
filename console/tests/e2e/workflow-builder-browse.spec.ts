@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 function action(name: string, category: string, hilTiers: readonly string[], description: string) {

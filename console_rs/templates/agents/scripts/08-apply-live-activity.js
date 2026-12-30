@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function applyLiveActivity(payload, opts) {
       const fromPulse = Boolean(opts && opts.fromPulse);
       const data = payload && payload.data;

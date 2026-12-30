@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Invented records, written the way each maker documents them. No real log is used.
 use fdai_http_runtime::serde_json::json;
 

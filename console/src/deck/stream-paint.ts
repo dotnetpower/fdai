@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Return how many already-paced deltas the UI may paint in one frame. */
 export function streamPaintBatchSize(backlog: number): number {
   if (backlog > 24) return 3;

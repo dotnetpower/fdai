@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 3: 3-Model Adversarial Cross-Examination Debate (`SOTA-A Auditor` vs `SOTA-B Debater`
 //! vs `Distilled Judge`) coupled to FDAI HOT Subtractive-Only Gate & Brier EMA (`self_reward = 0.0`).
 #![forbid(unsafe_code)]

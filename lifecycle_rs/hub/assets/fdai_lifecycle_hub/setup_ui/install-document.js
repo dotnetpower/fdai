@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The document that the installer hands to the network team before the installation.
 //
 // It holds the network picture, every connection of the installation, of the operation and of the

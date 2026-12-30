@@ -50,6 +50,9 @@
 # region, install or update, and a hash of the subscription and resource group name. --installation-report off sends
 # nothing and is remembered in the resource group tag fdai-installation-report.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 umask 077

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP split of code-security HTTP wire contract & Wave 8 UX invariant tests (`operations`).
 
 use super::*;

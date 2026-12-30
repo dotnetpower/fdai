@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* ---------------- OPERATING OUTCOMES ---------------- */
       // <ov-rule-totals>
       /* Records of finished work, not verdicts on a resource. They stay in the rule table but do not

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part1_caller_role_rank` split from `live_infra`.
 
 #[allow(unused_imports)]

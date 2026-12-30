@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 (function () {
   "use strict";
   var control = document.getElementById("onboarding-preview-state");

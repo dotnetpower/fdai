@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Customer-agnostic enterprise resource naming convention engine and
 //! pre-creation Azure resource-name manifest builder for Lifecycle Hub `/setup`.
 //!

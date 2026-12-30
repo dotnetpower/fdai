@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Governance Domain i18n Catalog & Dynamic Rules (ko -> en)
  *
  * Registered via load-order-independent queues (`__FDAI_I18N_DOMAIN_CATALOGS__` /

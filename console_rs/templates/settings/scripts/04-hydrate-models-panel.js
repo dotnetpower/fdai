@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     async function hydrateModelsPanel(extraOpts) {
       const res = await callSettingsApi("/api/v1/settings/models", "GET", undefined, extraOpts);
       if (res?.aborted) return null;

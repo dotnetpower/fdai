@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Extend the existing mock query adapter with independently authored provisioning evidence.
 (() => {
   const base = window.FdaiDashboardData;

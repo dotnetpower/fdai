@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Rolling 14-day KST same-hour metric baselines (`pq-01` ②, `ex-10` usage) and learned identity
 //! baselines (`ex-08` SP IPs, `al-04`/`al-19` caller IPs, `ex-09` Key Vault callers, `ex-10` AOAI
 //! IPs/callers) for the Mandatory 35-Control observer.

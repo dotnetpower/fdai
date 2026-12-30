@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "environment_id" {
   description = "Container Apps Environment resource id."
   value       = azurerm_container_app_environment.primary.id

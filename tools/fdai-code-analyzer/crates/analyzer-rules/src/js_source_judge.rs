@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads JavaScript and TypeScript source text to confirm the leads of the generic passes.
 //!
 //! The passes match on fragments (`][`, `Function(`), so regular expressions, type annotations and

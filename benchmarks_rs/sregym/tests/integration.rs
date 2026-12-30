@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_contracts::change_management::ChangeRequestContract;
 use fdai_domain_core::change_management::{evaluate_five_change_gates, ChangeGateInputs};
 use fdai_domain_core::higher_order_monitor::evaluate_deliberation_hot_meta;

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "effective_mode" {
   description = "The mode the toggle resolved to ('inline' or 'attach_existing')."
   value       = var.mode

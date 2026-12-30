@@ -6,6 +6,10 @@
 # Only names under the given suffixes are sent to the hub DNS server, for example
 # "<region>.azurecontainerapps.io". Without suffixes the VPN client would capture every lookup,
 # including the public sign-in domains that it needs to connect.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 PROFILE_DIR="${FDAI_DEV_HUB_PROFILE_DIR:-${ROOT_DIR}/.profiles}"

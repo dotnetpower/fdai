@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Every rule that reasons over more than one line is tested as a pair: the unsafe form must be
 //! reported, and the safe form that looks like it must not.
 

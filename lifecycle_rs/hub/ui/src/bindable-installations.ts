@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Pure selection logic for the enrollment request form's installation dropdown.
 import type { BindableInstallation, BindableStatus } from "./api";
 import type { HubLocale } from "./locale";

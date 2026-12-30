@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
 
 DEV_ACCESS_WORKSPACE_PINNED=false
 if [[ -n "${FDAI_DEV_ACCESS_WORKSPACE+x}" ]]; then

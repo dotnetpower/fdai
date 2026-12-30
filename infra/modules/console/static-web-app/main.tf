@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # FDAI console - Azure Static Web App.
 #
 # Layer 3 (`app-shape.instructions.md § Operator console`). The SPA is

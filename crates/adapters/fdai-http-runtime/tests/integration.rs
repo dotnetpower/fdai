@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_http_runtime::axum::http::{HeaderMap, Method, StatusCode};
 use fdai_http_runtime::state_store::{
     is_mandatory_rule_severity, RuleActivationUpdate, RuntimeStateStore,

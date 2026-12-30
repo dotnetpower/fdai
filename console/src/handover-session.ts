@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { randomId } from "./random-id";
 
 /** Browser login identity only; the server independently enforces every handover budget. */

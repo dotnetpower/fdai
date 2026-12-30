@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { AzureDirectUpdateRequest } from "../api";
 
 /** The Dry-Run that the operator started, so a live run can apply exactly that request. */

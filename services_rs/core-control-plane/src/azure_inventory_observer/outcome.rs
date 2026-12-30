@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Typed, secret-free cycle outcomes and bounded terminal receipts.
 //!
 //! Only the source, kind, and HTTP status of a failure are ever persisted. Response bodies,

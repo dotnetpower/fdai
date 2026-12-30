@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "random_id" "cost_pseudonym_key" {
   count       = 1
   byte_length = 32

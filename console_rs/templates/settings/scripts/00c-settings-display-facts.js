@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: pure texts and rules that state what a value really says.
  *
  * Every text is a [ko, en] pair. No DOM access, so tests/settings_display_facts.test.cjs runs it as is.

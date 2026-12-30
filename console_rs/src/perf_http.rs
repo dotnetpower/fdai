@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Shared performance primitives for FDAI Console v1:
 //! - Deterministic FNV-1a ETag computation & `If-None-Match` matching
 //! - Pure-Rust HTTP `gzip` compression (`flate2`) with SSE/binary exclusions

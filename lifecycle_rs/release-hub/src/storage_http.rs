@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use crate::hub_state::CatalogError;
 use fdai_http_runtime::http_body_util::{BodyExt, Full, Limited};
 use fdai_http_runtime::hyper::body::Bytes;

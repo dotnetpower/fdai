@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # -----------------------------------------------------------------------
 # Ops (hub) layer composition. Names follow the same CAF pattern as the app
 # config: <type>-<workload>-<env>-<region_short>.

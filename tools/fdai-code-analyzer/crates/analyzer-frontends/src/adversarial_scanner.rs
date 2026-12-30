@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Adversarial, Trojan Source, AI Prompt Injection & Supply-Chain Scanner (`#![forbid(unsafe_code)]`).
 //!
 //! Operates directly over raw `SourceUnit` text before AST comment-stripping and Unicode normalization

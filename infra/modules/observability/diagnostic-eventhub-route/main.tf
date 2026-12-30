@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Reusable Diagnostic Setting -> Event Hub route (opt-in) - streams a
 // resource's AllMetrics + AllLogs categories to an Event Hub in
 // near-real-time (~15-60 s). The Kafka-compatible endpoint on the

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Builds the sharded advisory index with little memory.
 //!
 //! The advisories of all ecosystems together need several gigabytes, more than a Console container

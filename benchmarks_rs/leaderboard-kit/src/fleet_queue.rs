@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![forbid(unsafe_code)]
 
 //! Pure-Rust Multi-Region 30-VM (24 Active + 6 Standby) Spot Fleet Planner,

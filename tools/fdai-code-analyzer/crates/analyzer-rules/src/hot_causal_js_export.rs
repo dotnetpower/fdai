@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`hot_causal_js_export`).
 //! Layer: L6/L7 | Domain: autonomous_synth/hot_causal_js_export
 //! Goal: SecBench.js 등 JS/TS 공개 모듈 export 함수 및 콜백 API의 1-step 구조 탐지를 HOT×Causality 다중 스텝 인과 경로(verified_causal)로 전환하는 순수 Rust SRP 모듈 hot_causal_js_export 스캐폴딩 합성

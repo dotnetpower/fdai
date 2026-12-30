@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, it } from "vitest";
 import { emptyStep } from "./workflow-builder.helpers";
 import { INITIAL_FORM, type FormState } from "./workflow-builder.model";

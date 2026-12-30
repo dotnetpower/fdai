@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Route-owned composition; shared neutral tokens remain owned by the shell. */
 .ow-page { min-width: 0; }
 .ow-page [hidden] { display: none !important; }

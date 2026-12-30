@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 5: Sandboxed Dynamic Prove Stage & Extensible Domain Prover Plugin SDK.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

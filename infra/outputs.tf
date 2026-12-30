@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Standard output contract - every module surfaces its handles here so
 # the composition layer stays swap-blind.
 

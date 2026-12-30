@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { conversationModelText } from "./conversation-model-i18n";
 import { RichContent } from "./rich-content";
 

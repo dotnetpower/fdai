@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Compressed Sparse Row (CSR) directed multigraph and sorted Columnar `u32` Relation store.
 //!
 //! Eliminates `HashMap<String, Vec<String>>` heap bloat and provides contiguous cache-friendly

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use fdai_http_runtime::axum;
 use std::sync::atomic::AtomicUsize;

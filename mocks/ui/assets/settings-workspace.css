@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 html:has(.cs-settings-workspace) { scrollbar-gutter: stable; }
 .cs-settings-workspace { min-width: 0; --cs-settings-body-inset: 0px; }
 .cs-settings-workspace [hidden] { display: none !important; }

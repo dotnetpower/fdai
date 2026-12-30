@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* 3c. Drawings of an answer (part of the chat-engine IIFE).
      A model writes a drawing as a flowchart in text (```mermaid). This part draws the flowcharts that
      answers use: boxes, arrows with labels and groups. When it cannot read a line, it draws nothing, so

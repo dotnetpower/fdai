@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain F: ARM Control Plane, Compute, Serverless & PaaS Lateral Movement (`DET-056`..`DET-066`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

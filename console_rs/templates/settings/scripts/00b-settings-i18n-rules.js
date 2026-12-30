@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings Domain i18n Dynamic Regex Rules (ko <-> en) */
 (function () {
   "use strict";

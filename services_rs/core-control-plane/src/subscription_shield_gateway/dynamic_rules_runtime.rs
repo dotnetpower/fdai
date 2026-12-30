@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Phase 5: Dynamic Threat-Intelligence Rule Lifecycle Runtime (`Shadow -> Var HIL -> Active -> Auto-Demote`).
 //!
 //! Enforces strict constitutional isolation:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 3: 에이전트 (`agents`, 6 panels).
 //! Owned by the `agents` domain stream.
 //! Pure-Rust + Axum 0.8 endpoints with upstream-locked 15-agent Pantheon metadata,

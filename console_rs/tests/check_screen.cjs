@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Every check a redesigned Console Web screen has to pass, in one command.
 //
 // Run: node console_rs/tests/check_screen.cjs <screen>[,<screen>] [--data URL] [--out DIR]

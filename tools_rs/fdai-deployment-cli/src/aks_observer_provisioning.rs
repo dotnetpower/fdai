@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Provisioning-stage AKS Private Cluster Outbound Observer recommendation & configuration.
 //!
 //! Enables operators during FDAI provisioning (CLI or HTTP API) to:

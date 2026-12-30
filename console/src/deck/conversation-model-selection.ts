@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export type ConversationModelTier = "auto" | "t1" | "t2";
 
 export interface ConversationModelAvailability {

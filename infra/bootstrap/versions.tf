@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Bootstrap (ops / hub) layer - stands up the durable pieces the app deploy
 # needs on a policy-locked "private-everything" tenant:
 #

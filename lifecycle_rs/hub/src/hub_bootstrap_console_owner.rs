@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only lookup of the initial Console Owner in Microsoft Entra ID.
 //!
 //! The wizard calls it before a plan, so a wrong address is found before Dry Run. The deploy script

@@ -2,6 +2,10 @@
 # Atomically increment (or inspect/set) the patch version of tools_rs/fdai-log-win
 # in both tools_rs/fdai-log-win/Cargo.toml and workspace Cargo.lock so `--locked`
 # builds continue to succeed offline.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

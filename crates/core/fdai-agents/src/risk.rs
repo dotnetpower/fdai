@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The risk table of the catalog, `rule-catalog/risk-classification.yaml`.
 //!
 //! The first rule that matches a proposed change decides whether the change is denied, needs a

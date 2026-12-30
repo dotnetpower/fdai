@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Streaming `inspect` and `analyze` orchestration engine for `fdai-log`.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `models_and_ledger` of `subscription_shield_gateway`.
 
 #[allow(unused_imports)]

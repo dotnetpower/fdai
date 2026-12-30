@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Nothing may be missed or alerted twice when Azure, Core, or the database was away for a while.
 #![allow(clippy::expect_used)]
 

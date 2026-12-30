@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the detection over invented attacks and normal work, poll by poll, in the shape of Microsoft
 //! Graph and of Log Analytics.
 

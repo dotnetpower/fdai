@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks on PostgreSQL that the cause analysis shows the present state and resource of an incident.
 #![allow(clippy::expect_used)]
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Synthetic response forms for the Command deck study (deck.html). The engine in deck-sources.js
 // replays every form with one turn anatomy: typed intent, read-only preparation, a cited answer,
 // structured answer blocks, verification, sources, a run record, and follow-ups.

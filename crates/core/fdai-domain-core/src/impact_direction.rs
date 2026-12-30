@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which end of an ontology link a change or a failure reaches.
 
 /// Links whose `from` end refers to, runs on, or sends to the `to` end. A change of the `to` end

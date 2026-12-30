@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "name" {
   description = "Private endpoint name (CAF: pep-<workload>[-component][-env][-region], e.g. pep-kv-fdai-dev-krc)."
   type        = string

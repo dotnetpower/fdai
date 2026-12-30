@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Words of the operating rules screen, always as [Korean, English].
     const THEMES = [
       ["all", ["전체", "All"]], ["door", ["접근 권한과 노출", "Access"]], ["data", ["데이터 보호", "Data protection"]],

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Regression tests for the primary checkout rules: the Claude Code hook and .githooks/pre-commit.
 # Uses throwaway repositories only.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Shared SQL definitions for the overview panels: open incidents, resource scope, resource
 //! category and dashboard time buckets. Each figure has one definition here so two places on the
 //! same screen cannot count the same thing differently.

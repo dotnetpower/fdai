@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hardened security, crypto, SSRF, RFC3339, RBAC, and atomic-file helpers for Lifecycle Hub.
 
 use crate::hub_state::{canonical_json_bytes, sha256_hex, HubError, LifecycleHubState};

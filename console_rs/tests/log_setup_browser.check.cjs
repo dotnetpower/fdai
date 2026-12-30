@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check of the window that turns on logs (/setup/logs), with a stand-in for Azure and
 // for the Microsoft sign-in. Nothing leaves the computer.
 //

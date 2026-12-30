@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { actionsFor, artifacts, catalogChangeObserved, catalogRecovery, CatalogRequestError, isCustomChannel, orderedChannelEntries, parseReleaseManifest, releaseStateIndex, releaseTitle, requestCatalog, requestCatalogExport, requestEntraLogout, requestStencilCatalog, requestStencilCompose, schemaCompatibility, sortChannels, type Catalog, type Release, type StencilComposePayload } from "./api";
 

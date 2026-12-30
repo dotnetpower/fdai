@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Fires / stays quiet / missing-evidence tests for the extended controls (`al-22`..`al-32`,
 //! `ex-12`..`ex-15`) and their interaction with the core rules.
 #![forbid(unsafe_code)]

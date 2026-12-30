@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unit tests for `cybergym_v2` closed-loop invariants, T0/T1/T1.5/T2 protocols,
 //! channel guards, delta compression, and heavy-binary adaptive budgets.
 

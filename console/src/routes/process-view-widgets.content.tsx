@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { StatusPill } from "../components/ui";
 import { displayValue, type RenderedWidget } from "./processes.model";
 import { asRows, finiteNumber } from "./process-view-widget-utils";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for deployment, monitoring scope, environment and diagnostics in the settings:
 // detail panels, filters, failed and very large answers. All answers are invented and nothing is saved.
 // Run: node console_rs/tests/settings_setup_browser.check.cjs [name part]

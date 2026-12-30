@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Console and ingestion read projections.
 //!
 //! A read that no store backs is answered as unavailable, never as an empty list: an empty list

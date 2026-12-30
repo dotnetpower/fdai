@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic release/edition evaluation, plan issuance, and installation read models.
 
 use serde_json::{json, Value};

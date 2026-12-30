@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic multi-subscription federated attack graph, cross-subscription
 //! choke-point synthesis, and per-subscription freshness blindspot detector.
 

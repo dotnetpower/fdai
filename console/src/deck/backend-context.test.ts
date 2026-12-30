@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Isolated test for the FE view-context builder that ships alongside every
  * chat request. Exercises the wiring - `_user` from getDeckUser() and

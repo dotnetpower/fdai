@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 data "azurerm_client_config" "current" {}
 
 resource "terraform_data" "deploy_runner_identity_fence" {

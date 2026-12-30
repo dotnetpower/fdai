@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::resume::{exec_spec_for_plan, RetainedExecutionPlan};
 use super::{apply_stage_progress_event, init_stage_timings, new_bootstrap_session, BootstrapExecutionRecord};
 use crate::hub_bootstrap::{build_bootstrap_routes_with_test_executor, BootstrapDefaults};

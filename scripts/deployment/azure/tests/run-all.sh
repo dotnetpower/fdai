@@ -3,6 +3,10 @@
 # Runs every tests/test-*.sh in its own bash process and exits non-zero if any suite fails.
 # Suites share no files, ports, or container names, so several run at once; results print in order.
 #   scripts/deployment/azure/tests/run-all.sh [--verbose] [--jobs N] [suite-name-filter]
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Progress of an Azure update: when each stage ran, and what happened to each application.
 //!
 //! `update-console-azure.sh` announces its stages with `FDAI_STAGE_START=` and `FDAI_STAGE_DONE=`.

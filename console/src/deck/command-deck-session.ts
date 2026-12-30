@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ConversationTurnPayload } from "../user-context-client";
 import { consoleDateTimeLocale } from "../time-format";
 import { hasAdvisoryResponse, parseActionDraftExplanation, parseAdvisoryResponse, type AdaptiveAnswer } from "./adaptive-answer";

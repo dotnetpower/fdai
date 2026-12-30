@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- MANDATORY MONITORING READINESS (what works, and why the rest do not) ---------------- */
     (() => {
       const mm = window.fdaiMandatoryMonitoring;

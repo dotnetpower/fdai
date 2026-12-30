@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useMemo } from "preact/hooks";
 import { Tooltip } from "../components/tooltip";
 import { DataTable, KpiCard, KpiGrid, StatusPill, type Column, type PillKind } from "../components/ui";

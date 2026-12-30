@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Registered change requests and calendar entries: what a person enters, the steps that follow, and
 //! who did each of them when.
 //!

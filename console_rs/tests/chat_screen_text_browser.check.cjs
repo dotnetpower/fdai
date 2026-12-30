@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the screen text that a chat question carries (shell/02c-screen-text.js).
 // Run: node console_rs/tests/chat_screen_text_browser.check.cjs
 // Exit codes: 0 = passed, 1 = an assertion failed, 2 = needs-infrastructure (no Playwright or Chromium).

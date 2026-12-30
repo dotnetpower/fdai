@@ -7,6 +7,9 @@
 # Sets OAI_RG, OAI_NAME, OAI_ID, OAI_ENDPOINT and OAI_DEPLOYMENT. Without a usable model it sets
 # OAI_UNBOUND_CODE and OAI_UNBOUND_REASON instead. A missing model never stops the caller.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # The same order as the OpenAI models of t1.judge in rule-catalog/llm-registry.yaml (checked by a test).
 OAI_MODEL_PREFERENCE=(gpt-6-luna gpt-5.6-luna gpt-5.4-mini gpt-5.4-nano gpt-5-mini gpt-5-nano)
 # All of them bill per token. A policy can forbid the first one, and each has its own quota.

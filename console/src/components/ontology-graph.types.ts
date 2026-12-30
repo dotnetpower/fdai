@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Ontology graph shared data model - node / edge shapes returned by
  * `/ontology/graph`, the semantic cluster palette, and the small pure

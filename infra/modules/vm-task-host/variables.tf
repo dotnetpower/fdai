@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "run_as_user" {
   description = "Locked non-root Linux account used by Azure Managed Run Command."
   type        = string

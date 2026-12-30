@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Recorded facts behind one item of the live monitoring screen: the resource it is about, what
 //! happened to that resource, and the steps that FDAI recorded for the same flow.
 

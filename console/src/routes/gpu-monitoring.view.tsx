@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { MetricSeriesChart } from "../components/charts";
 import { StatusBadge, type BadgeTone } from "../components/status-badge";
 import type { ConsoleDataMode } from "../console-data-mode";

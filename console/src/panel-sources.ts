@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ReadDataSourcesPayload, ReadSourceAvailability } from "./api-data-sources";
 import { sourceForRoute } from "./api-data-sources";
 import { isStencilPanelEnabled } from "./stencil-panels";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Cross-Plane ARM High-Risk Classifier, Log-to-DET-148 Bridge, and SP Secret Merger (SRP submodule).
 //!
 //! Covers:

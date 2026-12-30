@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bounded-Memory Streaming Evaluators for Unbounded Multi-Hundred-GB Security Logs.
 //!
 //! Designed for local CLI & offline forensic streaming over millions/billions of records

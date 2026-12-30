@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Decides whether an `innerHTML`/`outerHTML` assignment can receive unescaped data.
 //!
 //! The line rule only sees that a sink exists. This module reads the assigned expression across

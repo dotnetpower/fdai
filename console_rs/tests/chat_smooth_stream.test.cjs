@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Pace of streamed answer text and the Markdown that is shown while a line is unfinished.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

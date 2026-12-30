@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .flow-panel { position: absolute; top: 15px; left: 9%; right: 9%; z-index: 2; font-size: 11px; pointer-events: none; }
 #stage { height: calc(100% - 138px); top: 138px; }
 .flow-panel > * { pointer-events: auto; }

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export const DEMO_STREAM_HZ = 24;
 export const STREAM_TRAVEL_SECONDS = 0.45;
 export type TransportKind = "model" | "stream" | "message";

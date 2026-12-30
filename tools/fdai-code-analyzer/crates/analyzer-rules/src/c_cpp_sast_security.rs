@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Generic C/C++ Function-Scoped SAST Security Engine (`#![forbid(unsafe_code)]`).
 //!
 //! Performs per-function taint & guard analysis over `Language::CCpp` EDB nodes to detect

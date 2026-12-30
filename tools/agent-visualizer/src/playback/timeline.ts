@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { Activity, AgentId, Scenario } from "../model";
 
 export const DEFAULT_PLAYBACK_SPEED = 1;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::part3_merge_safe_versioned_memory::{
     build_multihop_graph_walk_sql, ontology_peer_priority_sql,
 };

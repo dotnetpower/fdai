@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       function normalizeResSubParam(raw) {
         const trimmed = String(raw || "").trim();
         if (!trimmed || trimmed.toLowerCase() === "all") return "all";

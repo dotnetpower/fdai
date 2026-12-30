@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What stands in front of web servers: the application gateway, its firewall policy and the reviewed
 //! rules in it. Everything comes from the inventory. Whether IIS runs on a server is in no record, so
 //! that is always said and never assumed.

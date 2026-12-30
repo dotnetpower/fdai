@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a proposed change does to a resource and to its monthly cost.
 
 use super::super::store::json_literal;

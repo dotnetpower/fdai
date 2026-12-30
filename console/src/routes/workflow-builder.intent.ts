@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Project a verified semantic workflow judgment into a read-only draft. */
 
 import type { ActionTypePaletteEntry } from "../workflow/validate";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Situation-aware model priority routing, SLO-threshold failover, hysteresis recovery,
 //! passive HTTP 429/5xx circuit breaking, and T1/T2 deep-reasoning pool isolation.
 //!

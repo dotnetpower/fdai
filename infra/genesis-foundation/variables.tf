@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "subscription_id" {
   description = "Explicit verified target subscription, shared by both root and bootstrap providers."
   type        = string

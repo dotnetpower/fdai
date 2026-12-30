@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Data Engineering & MLOps Pipeline Security Module (`data_mlops_pipeline_security`).
 //! Covers Airflow, Spark, MLflow, Jupyter, Databricks, Snowflake, Ray, Dask, Gradio, dbt & Feature Stores.
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

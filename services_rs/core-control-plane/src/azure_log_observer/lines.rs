@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The error lines of applications, for one question of an operator. The query is fixed. Only names and
 //! the period come from the request, and both are checked before they reach it.
 

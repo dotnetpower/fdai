@@ -11,6 +11,9 @@
 #
 # Values of settings never leave this file, only their names: a value can be a credential.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 FDAI_BASELINE_TAG="fdai:baseline"
 FDAI_BASELINE_TAG_KEYS="fdai:baseline-tags"
 FDAI_BASELINE_GROUP_TAGS_TAG="fdai:baseline-group-tags"

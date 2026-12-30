@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Decides whether a URL or host names this machine.
 //!
 //! Compare the whole host. A prefix check such as `starts_with("http://127.0.0.1")` also accepts

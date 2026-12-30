@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Regression tests for the Claude Code hook that notices untested code at the end of a turn.
 # Uses a throwaway repository only.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

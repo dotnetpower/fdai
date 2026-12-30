@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_audit_azure_iam_posture` split from `aks_outbound_connector`.
 
 #[allow(unused_imports)]

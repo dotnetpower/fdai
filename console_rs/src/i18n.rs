@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Shared backend internationalization (i18n) helpers for FDAI Console v1.
 //!
 //! English (`Locale::En`) is the canonical source and mandatory fallback.

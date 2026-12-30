@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL integration tests for the resource that the ontology opens with.
 #![allow(clippy::expect_used, clippy::panic)]
 

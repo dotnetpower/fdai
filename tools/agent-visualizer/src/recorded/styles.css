@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .ontology-mode .roster { display: none; }
 .ontology-mode .view-switch { margin-bottom: 24px; }
 .recorded-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0; }

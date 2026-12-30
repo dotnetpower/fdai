@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live Azure RBAC, Entra ID app-registration, Resource Provider permission probing
 //! and post-handoff verification for split-privilege customer installations.
 

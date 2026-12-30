@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live PostgreSQL `operator_incident_projection` query implementation for `LiveInfraHandle`.
 
 use super::operator_reads::{list_limit, literal};

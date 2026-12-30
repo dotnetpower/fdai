@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hub 20-UAMI Sharded Azure Resource Graph (ARG) Collector & Adaptive Quota Pacer.
 //!
 //! Overcomes per-identity ARG throttling (15 req / 5s per principal, 1,000 resources / req) by

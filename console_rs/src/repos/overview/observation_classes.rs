@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the dashboard lists besides incidents: findings and signs.
 //!
 //! A finding is a violated rule or a vulnerability without evidence of harm. A sign is an alert

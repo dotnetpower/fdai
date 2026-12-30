@@ -8,6 +8,9 @@
 # The command gets the address in FDAI_VALIDATION_DATABASE_URL. Each run starts a new container on a
 # free loopback port, so parallel runs and the databases of a running installation stay apart.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then

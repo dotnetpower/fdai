@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Fixed reporting tree and role focus for the read-only Org preview. */
 (function () {
   "use strict";

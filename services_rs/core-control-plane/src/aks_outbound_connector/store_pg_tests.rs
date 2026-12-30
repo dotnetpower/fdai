@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL tests for enrollments and stream positions, through the HTTP routes.
 #![allow(clippy::expect_used, clippy::panic)]
 

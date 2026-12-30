@@ -8,6 +8,10 @@
 # Create a fine-grained personal access token first, limited to this one repository, with
 # Administration: read/write (runner registration), Actions: read (queue length), and
 # Metadata: read. Choose the shortest expiry you can rotate, then rerun this script to rotate.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 resource_group="${1:?resource group is required}"

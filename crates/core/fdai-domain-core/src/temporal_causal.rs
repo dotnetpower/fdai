@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-I/O Temporal-Ontology Causal Inference, Azure Change Risk Prediction,
 //! Two-Layer Root Cause Analysis, and Horizontal Preventive Gap Abduction Kernel.
 //!

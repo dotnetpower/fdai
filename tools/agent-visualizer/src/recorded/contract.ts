@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Bounded presentation data. A snapshot never grants operational authority. */
 
 export interface RecordedFact {

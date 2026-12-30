@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* Whose records an answer used, when the question named agents with @. The server says it per source. */
   function showAskedAgents(slot, citations) {
     const agents = Array.from(new Set((citations || []).map((c) => c && c.agent).filter((name) => /^[A-Z][a-z]+$/.test(name || ""))));

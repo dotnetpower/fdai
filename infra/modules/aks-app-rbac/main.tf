@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # The right to restart apps in one AKS cluster and to change how many copies of them run.
 #
 # The built-in writer role of AKS also reads secrets and changes every other object, so FDAI has its own.

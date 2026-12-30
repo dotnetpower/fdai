@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Generalized Agentic-AI Kill-Chain & Breakout Security Invariants (`INV-12..INV-15`):
 //! - `INV-12`: Long-Horizon (24h) Failure-to-Success Breakout & Hot-CVE Adaptive Sensitivity Guard
 //! - `INV-13`: Agentic Ransomware 5-Stage Kill-Chain & Cloud Backup/CMK Crypto-Lock Guard

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified 8-language Relational Code EDB Schema (`CodeEdb`).
 
 use std::collections::BTreeMap;

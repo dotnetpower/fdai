@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer: L6 | Domain: auto_healed
 //! Single-Step Finding HOT × Pearl Causality Promotion & Fail-Closed Veto (`hot_causal_promoter.rs`).
 //!

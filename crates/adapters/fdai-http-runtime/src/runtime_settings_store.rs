@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Loads the values that operators save in the console into this process, and stores secrets.
 //!
 //! Plain values live in `state_kv`. Secrets never enter the database. A deployment keeps all entered

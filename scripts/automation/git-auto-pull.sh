@@ -19,6 +19,10 @@
 #
 # Every remote call is bounded, because a black-holed origin makes an unbounded
 # `git fetch` stall the loop for far longer than the declared interval.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 interval="${FDAI_AUTOPULL_INTERVAL:-180}"

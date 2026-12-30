@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* <fdai-parts>
    Shared parts for Console Web screens: the look accepted on the dashboard and on live monitoring.
    A screen opts in with data-parts on its .panel-view (or on one card). Screens without it do not change.

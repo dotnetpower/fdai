@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deep 3-Tier Container Image Package & Binary Extractor (`extractors.rs`).
 //!
 //! Reconstructs the merged virtual rootfs (honoring `.wh.<file>` & `.wh..wh..opq` whiteouts

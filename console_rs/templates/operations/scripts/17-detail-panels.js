@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- DETAIL PANELS: SHARED SECTIONS AND WHAT AN ALERT MEANS ---------------- */
     // <fdai-ops-detail-text>
     /** How the code uses a vulnerable package. */

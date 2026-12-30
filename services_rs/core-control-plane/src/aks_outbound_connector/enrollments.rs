@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Enrolls and revokes observers, and derives the key that each one signs with.
 
 use super::store::Refusal;

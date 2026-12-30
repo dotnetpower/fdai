@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Run only on a new, dedicated Ubuntu image builder. This never registers a runner.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 if [[ $# != 2 || ! "$2" =~ ^[0-9a-f]{40}$ ]]; then

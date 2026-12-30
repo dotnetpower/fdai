@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym v2 Channel Pre-Flight Roundtrip Probe & Consecutive-Error Circuit Breaker.
 //!
 //! Prevents silent channel outages (e.g., VPN drop returning HTTP 502 or timeout from `:5297`)

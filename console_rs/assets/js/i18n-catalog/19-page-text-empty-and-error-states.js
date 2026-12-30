@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // English for what a page shows with no data, with a failed request, or after a click. A new install shows many of these.
 Object.assign(window.__FDAI_I18N_CATALOG__, {
   "주·백업 2인 배정 변경안이 작성되었습니다. 상단 '변경안 복사'로 운영 설정에 반영하세요.": "The change plan with a primary and a backup owner is ready. Use 'Copy plan' at the top to apply it to the operating settings.",

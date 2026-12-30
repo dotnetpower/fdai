@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Synthetic no-network fixtures for the two actual handover UI routes, not live evidence. */
 import type { Page } from "@playwright/test";
 

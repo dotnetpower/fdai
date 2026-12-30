@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Azure Front Door Premium + Managed WAF (OWASP DRS 2.1 + Bot Manager) edge protection.
 # Replaces AzureCloud -> TCP 80 plaintext ingress with Private Link Origin + Edge WAF.
 

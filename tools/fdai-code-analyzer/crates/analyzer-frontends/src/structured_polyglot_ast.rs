@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Native Structural AST Extractors for 4 New Languages (Kotlin, PHP, Ruby, Swift)
 //! and Structured IaC Formats (Terraform HCL, Kubernetes/GHA/Helm YAML, Dockerfile, SQL)
 //! (`#![forbid(unsafe_code)]`).

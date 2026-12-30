@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-Ledger Deterministic Focus Evidence Resolver (`chat_focus_resolver`).
 //!
 //! Resolves real PostgreSQL operational ledger evidence for non-resource UI cards and

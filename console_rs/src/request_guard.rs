@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Console-wide request and page guards: cross-site write refusal and the page script policy.
 
 use axum::{

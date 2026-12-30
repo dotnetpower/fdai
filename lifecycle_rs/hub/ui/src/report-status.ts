@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // How an execution report's outcome should read to an operator: a plan report can be in progress,
 // not just succeeded or failed. Conflating "apply-started" with success would misrepresent an
 // unverified dispatch as a completed effect (see FDAI's effect-verified principle).

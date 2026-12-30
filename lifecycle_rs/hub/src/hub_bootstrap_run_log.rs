@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keeps the whole output of each run in one file and writes a report that explains the run.
 //!
 //! The session holds only the newest output and is lost when the Hub stops. These files stay in

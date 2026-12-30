@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Authoritative Active Directory / ADCS & Windows/Linux/macOS EDR / RMM Rules (35 rules).
 //!
 //! Covers:

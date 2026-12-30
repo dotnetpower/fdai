@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "virtual_machine_id" {
   description = "ARM resource id of the Linux VM that accepts governed Python tasks."
   type        = string

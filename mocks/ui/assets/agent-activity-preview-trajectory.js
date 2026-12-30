@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Trajectory view: one governed-shaped trajectory per correlation, rendered step by step.
    Only observable inputs, outputs, decisions, and receipts are shown; model reasoning is never captured. */
 (function () {

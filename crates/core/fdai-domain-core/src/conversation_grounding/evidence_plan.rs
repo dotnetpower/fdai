@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which records one question needs (`EvidencePlan`).
 //!
 //! The model reads the question and proposes typed lookups over the complete list of sources, resource

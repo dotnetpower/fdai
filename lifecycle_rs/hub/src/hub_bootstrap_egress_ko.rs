@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Korean text of the network check details.
 //!
 //! The check script prints English only. Each entry pairs one English sentence with its Korean form.

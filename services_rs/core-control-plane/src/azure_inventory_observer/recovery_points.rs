@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How old the newest backup of each protected resource is. Resource Graph knows the newest
 //! recovery point of an item in a Recovery Services vault. For a Backup vault it only lists the
 //! jobs of the last 14 days, so the newest completed backup counts there.

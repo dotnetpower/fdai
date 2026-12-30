@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { RecordedGraph } from "./contract";
 import type { SnapshotEvent } from "./snapshot";
 import type { Locale } from "../model";

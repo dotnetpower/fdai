@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic SREGym Final-12 Forensic Probes, Diagnosis Sharpener, and Step-0 T0 Remediators.
 //!
 //! Pure-Rust 2021 `std`-only module (`#![forbid(unsafe_code)]`, strictly bounded `timeout -s SIGKILL`

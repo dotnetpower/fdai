@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Global Causal Chokepoint & Minimal Cut-Set Root-Cause Compression Engine (`causal_chokepoint.rs`).
 //!
 //! Compresses N downstream vulnerability findings sharing common upstream causal cut-vertices

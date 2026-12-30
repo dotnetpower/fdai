@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Sixth focused pass: result, append, validation, partial, and response states. */
 .result-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 10px; padding: 9px 11px; border: 1px solid var(--cs-hairline); border-radius: 7px; background: var(--cs-bg); color: var(--cs-text-soft); font-size: 9.5px; }
 .result-summary strong { color: var(--cs-text); }

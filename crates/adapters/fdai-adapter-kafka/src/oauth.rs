@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SASL/OAUTHBEARER sessions with negotiated API versions (Azure Event Hubs Kafka endpoint).
 //!
 //! The bearer token is only written to a TLS stream, never logged, and never part of an error.

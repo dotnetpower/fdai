@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Samples of the shared parts (window.FdaiParts) on /labs/components-overview. Every value here is made up. */
 // The shell script is deferred, so window.FdaiParts exists from DOMContentLoaded on.
 document.addEventListener("DOMContentLoaded", () => {

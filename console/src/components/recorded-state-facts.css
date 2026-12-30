@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .recorded-state-facts { min-width: 0; margin-top: 16px; }
 .recorded-state-facts h4 { margin: 0; font-size: var(--cs-type-panel-title-size); }
 .recorded-state-facts p, .recorded-state-freshness { color: var(--cs-text-soft); font-size: var(--cs-type-label-size); }

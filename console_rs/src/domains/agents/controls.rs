@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Operator controls of the agent runtime: the emergency stop, the mode of each action type, the
 //! retry of failed events, the decision on drafted and learned rules, monthly budgets,
 //! service objectives, and scheduled Python tasks.

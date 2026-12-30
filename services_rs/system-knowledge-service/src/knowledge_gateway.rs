@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust System Knowledge Search & Index Gateway (`system-knowledge-service`, :8016).
 //!
 //! Provides bounded in-memory knowledge document indexing and token-overlap

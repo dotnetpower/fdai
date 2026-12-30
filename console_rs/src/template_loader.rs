@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust template fragment loader with compile-time embedding and optional
 //! local development hot-reload (`FDAI_CONSOLE_DEV_RELOAD=1`).
 //!

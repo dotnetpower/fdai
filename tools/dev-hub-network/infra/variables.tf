@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "region" {
   description = "Azure region for the hub. Use the region of the spokes and confirm that the subscription can create VMs there."
   type        = string

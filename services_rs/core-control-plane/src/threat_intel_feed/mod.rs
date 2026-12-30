@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Allowlisted Threat-Intelligence Feed Collector, SSRF/IMDS Guard, 2-Stage XPIA Quarantine,
 //! Tiered Provenance Quorum (Echo-Chamber Blocker), and Zero-LLM Hot-CVE Fast-Path (`INV-12`).
 #![forbid(unsafe_code)]

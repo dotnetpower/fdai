@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check that no function of a lite screen disappears while the screen is redesigned.
 //
 // `lite_features.json` lists what each screen offered before the redesign: buttons, links, filters

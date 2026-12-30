@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Explicit `(method, route template) -> minimum operator role` policy for Lifecycle Hub (W2-1/W2-2).
 //!
 //! Every route registered on the Lifecycle Hub router MUST have an entry in [`HUB_ROUTE_POLICY`]

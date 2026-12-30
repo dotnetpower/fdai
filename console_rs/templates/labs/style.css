@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
     /* Labs domain-scoped styles: shared CSS tokens only, >= 12px, 0 colored left/top bars */
     body[data-domain="settings_labs"] .content-wrap > .sl-form-hint {
       order: 2;

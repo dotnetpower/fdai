@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** LLM cost's frozen fixtures, scoped navigation state and accessible mock interactions. */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

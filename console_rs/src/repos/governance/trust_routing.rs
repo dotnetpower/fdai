@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How FDAI reached its judgments: by a fixed rule, by similar cases, or with AI models.
 //!
 //! Every figure counts judgments of Forseti (`control_loop.t{0,1,2}_evaluate`). The records of

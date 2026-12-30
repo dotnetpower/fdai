@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       function ovNotMeasuredFieldKo(raw) {
         const key = String(raw || "").trim().toLowerCase();
         if (!key) return "";

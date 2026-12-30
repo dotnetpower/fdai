@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 mod customer_installations;
 pub use customer_installations::migrate as migrate_customer_installations;
 pub mod hub_blob_store;

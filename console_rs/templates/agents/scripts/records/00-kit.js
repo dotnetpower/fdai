@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // The screens that keep a record rather than a live state: owners, tools and supported functions.
     // They draw through shared/screen-kit.js. The other screens of this page read the owners and the tools too.
     /** The word tables of this page start out in Korean; the kit asks for both languages. */

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Where the default route of a network comes from when no route table names it: Virtual WAN, or
 //! routes that a VPN, ExpressRoute, or Route Server gateway learned.
 #![forbid(unsafe_code)]

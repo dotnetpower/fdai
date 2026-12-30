@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Browser-only log controls, source scenarios, and trajectory/log view switching. */
 (function () {
   "use strict";

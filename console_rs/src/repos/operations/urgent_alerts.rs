@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Open alerts for the work list of the dashboard and for the state of mandatory monitoring: every
 //! critical one, and the high ones of a mandatory check. Reads only.
 //!

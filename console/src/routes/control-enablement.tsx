@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { StatusPill } from "../components/ui";
 import { DetailRow, DetailSection } from "./rule-catalog-components";
 import type { ControlEnablement, SeveritySource } from "./control-enablement.model";

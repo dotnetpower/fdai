@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Suggests who made a change that Azure Resource Graph reports without a person or app.
 //!
 //! The suggestion comes from the time and the resource alone. It is stored as `probable_actor_*` and

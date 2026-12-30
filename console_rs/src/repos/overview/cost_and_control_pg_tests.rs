@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks on PostgreSQL that the cost and control answers count each cost, change and rule once.
 
 use super::*;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* FDAI Console v1: Labs Domain i18n Catalog & Rules (ko -> en)
    * Load-order independent registration for all 7 labs panels, JS dynamic strings,
    * and Rust /api/v1/labs/* API response strings.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified fail-closed mutation authentication & CSRF origin guard for FDAI Console v1.
 //!
 //! Single source of truth across Console v1 write domains (`settings`, `agent_gateway`,

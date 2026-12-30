@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     async function hydratePanelById(pid, opts) {
       if (!pid || !SETTINGS_IDS.has(pid)) return;
       const force = Boolean(opts?.force);

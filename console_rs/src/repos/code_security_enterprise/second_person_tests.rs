@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL tests for risk acceptance by two people and for fixes a rescan verifies.
 #![allow(clippy::expect_used)]
 

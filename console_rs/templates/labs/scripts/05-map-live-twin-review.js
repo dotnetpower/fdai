@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* @include: shared/rule-text.js */
     /* The threat map is a separate asset and names the same rules. */
     window.fdaiLabsRuleText = {

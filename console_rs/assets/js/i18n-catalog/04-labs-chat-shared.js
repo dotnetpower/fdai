@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   "총괄 오케스트레이터": "Chief orchestrator",
   "총괄 조정 (1)": "Lead Orchestration (1)",
   "총괄 조정 (Root)": "Lead Orchestration (Root)",

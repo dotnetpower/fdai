@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Sidebar model, compact section switchers, and screen titles.
 //
 // The sidebar mirrors Release Hub's 3-group operational rhythm:

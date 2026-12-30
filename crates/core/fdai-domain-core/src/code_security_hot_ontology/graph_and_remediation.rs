@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-hop ontology attack-path discovery, blast-radius analysis, drift diff, and Min-Cut remediation.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

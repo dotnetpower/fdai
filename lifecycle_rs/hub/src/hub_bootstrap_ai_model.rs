@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether an FDAI Console installation may create an Azure OpenAI account for Lifecycle Hub `/setup`.
 //!
 //! The installer always uses an account that already has a chat model first. The rules live in

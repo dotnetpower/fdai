@@ -10,6 +10,9 @@
 #   secrets (Key Vault references with each workload's own identity, or ARM stdin / existing K8s
 #   Secrets of an installation without a vault — zero argv secrets), and internal routing.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 umask 077

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pre-norm 6-layer DETR Transformer Encoder and Decoder for Table Transformer.
 
 use candle_core::{DType, Result, Tensor, D};

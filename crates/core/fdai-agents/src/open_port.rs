@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Closes one port that rules of a network security group open to the internet.
 //!
 //! Only the sources or the ports of the rules that open it change. Every other rule, and every

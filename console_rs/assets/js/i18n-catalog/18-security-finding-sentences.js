@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English for the security finding sentences that the mandatory monitoring rules write into the
  * operations history (crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring).
  * `{}` stands for one live value, in the same order in both languages. */

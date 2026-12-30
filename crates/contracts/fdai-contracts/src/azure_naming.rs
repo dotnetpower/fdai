@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Canonical Microsoft Cloud Adoption Framework (CAF) Azure resource naming engine.
 //!
 //! Single source of truth for Azure resource abbreviations, reviewed Azure public-region

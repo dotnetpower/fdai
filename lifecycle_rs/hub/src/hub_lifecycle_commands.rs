@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Lifecycle commands (suppression window, authority lowering, break-glass / kill switch):
 //! strict validation, idempotent `command_id`, bounded break-glass windows, and the signed
 //! agent-pull delivery channel `GET /v1/installations/{id}/commands/active` (W2-4).

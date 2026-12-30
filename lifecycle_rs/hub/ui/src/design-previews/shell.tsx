@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ComponentChildren } from "preact";
 import { DESIGNS, previewPath, STATUS_LABELS, type HubId, type SampleStatus } from "./model";
 import "./studio.css";

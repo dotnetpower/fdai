@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   tags = merge(var.additional_tags, {
     "fdai:managed"    = "true"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Asks the Console chat a fixed set of questions and grades the answers against the records.
 //!
 //! The expected values are read from the database when the run starts, with queries of their own, so

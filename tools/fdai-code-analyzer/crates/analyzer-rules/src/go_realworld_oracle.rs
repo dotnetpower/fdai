@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust SRP oracle for Go real-world safety barriers, framework taint, and cross-file interprocedural propagation.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

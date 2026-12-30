@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! HTTP-level regression tests for the Wave 2 authorization / trust hardening.
 
 use super::*;

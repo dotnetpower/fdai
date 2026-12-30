@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Process-group lifecycle for Bootstrap deploy scripts: bounded streaming execution with
 //! per-stage + overall timeouts, graceful `SIGTERM -> grace -> SIGKILL` termination off the
 //! async runtime, child identity capture (pgid + start token) for restart-safe checkpoints, and a

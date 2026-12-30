@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure mappers + collection configuration for the Mandatory 35-Control observer live lanes.
 //!
 //! Converts bounded ARG rows, Log Analytics rows, Azure Monitor Metrics, ARM list responses and

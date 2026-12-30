@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Subscription listing sources for the Azure scope dialog: live ARM rows and the CLI profile.
 #![deny(clippy::all)]
 

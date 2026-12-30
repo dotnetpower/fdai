@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
       // Keyboard wiring for Table Nav (j/k/Enter/Esc) & Two-Stroke Domain Chord (g+key)
       document.addEventListener("keydown", (e) => {

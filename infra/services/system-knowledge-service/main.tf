@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 module "system_knowledge_service" {
   count  = var.enabled ? 1 : 0
   source = "./modules/system-knowledge-service"

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_container_app" "service" {
   name                         = var.name
   container_app_environment_id = var.platform.container_app_environment_id

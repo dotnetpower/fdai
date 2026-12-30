@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Hub-Spoke Azure Firewall Premium (IDPS Deny + Threat Intel Deny + DNS Proxy) & VNet Flow Logs.
 
 variable "name" {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Explosion-proof IFDS/IDE summary tabulation, Stage-1 Roaring pruning,
 //! WCOJ Leapfrog Triejoin, Stratified Semi-Naive Datalog, and compressed Proof DAG.
 #![forbid(unsafe_code)]

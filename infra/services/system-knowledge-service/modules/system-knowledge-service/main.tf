@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_user_assigned_identity" "service" {
   name                = "id-${var.name}"
   resource_group_name = var.platform.resource_group_name

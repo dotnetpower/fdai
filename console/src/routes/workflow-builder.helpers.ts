@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder pure helpers - name/id normalization, catalog->form
  * projection, draft assembly, GitHub URL construction, param formatting.

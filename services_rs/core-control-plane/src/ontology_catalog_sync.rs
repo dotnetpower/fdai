@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Ontology Catalog Loader, Metamodel Validator, and Atomic PostgreSQL Syncer.
 //!
 //! Reads canonical declarations from `rule-catalog/vocabulary/` and `rule-catalog/action-types/`,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * rich-parse - pure parser that splits a deck answer string into renderable
  * segments (prose, markdown table, fenced code, or a ```chart JSON block).

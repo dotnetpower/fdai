@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Azure GPU SKU Classifier, Entra Operation Normalizer, and
 //! Stateful Sliding-Window High-Frequency Account Creation Burst Detector.
 //!

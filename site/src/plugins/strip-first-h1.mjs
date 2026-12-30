@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // strip-first-h1.mjs - remark plugin that removes a document's first H1
 // when Starlight already owns the page H1 through front-matter `title`.
 //

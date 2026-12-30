@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Real Multi-Language CST/AST Extractor powered by `tree-sitter` (6 Official MIT Grammars:
 //! Python, TypeScript/JS, Java, C#, Go, C/C++) (`#![forbid(unsafe_code)]`).
 //!

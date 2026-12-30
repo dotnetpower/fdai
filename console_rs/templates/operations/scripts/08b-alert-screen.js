@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 7. ALERTS AND ALERT QUALITY ---------------- */
     const AQ_ALERTS = [];
     const AQ_ALERT_PAGE_SIZE = 10;

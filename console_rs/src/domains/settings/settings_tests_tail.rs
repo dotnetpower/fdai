@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included by tests.rs to keep the parent source below the 2,000-line SRP ceiling.
 #[tokio::test]
 async fn settings_models_arm_provision_and_t1_probe_enforce_governance_bounds() {

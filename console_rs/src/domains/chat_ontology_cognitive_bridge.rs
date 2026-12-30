@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Recorded links around the resources of a question, for a turn that has no evidence plan.
 //!
 //! Only links that exist in the inventory are handed to the model. No probability, score or simulated

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // What an update does to the database, in the words of a person. The Hub gets the facts from the update script,
 // which tries every change against the stored data and rolls it back (lib/database-guard.sh).
 import type { AzureDirectUpdateJob, AzureDirectUpdateRequest, AzureUpdateDatabase } from "./api";

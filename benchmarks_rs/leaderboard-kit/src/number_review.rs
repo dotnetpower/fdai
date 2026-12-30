@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Measures the number review of the chat: how many wrong numbers it finds, and how many right ones it
 //! takes for wrong. The cases hold invented records, so nothing here comes from a real environment.
 

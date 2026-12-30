@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What FDAI did in the last thirty days, and whether each change kept to the safety rules.
 
 use super::*;

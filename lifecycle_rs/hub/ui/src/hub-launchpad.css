@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Lifecycle Hub three-menu shell and guided onboarding layer: pending badge, runtime identity
  * card, EN/KO segmented control, the Updates & Catalog section navigation, the fleet summary,
  * and the empty-fleet launchpad. Loaded after hub-responsive.css and before hub-states.css

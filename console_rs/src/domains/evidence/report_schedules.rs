@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! HTTP API handlers for Scheduled Operational & Security Report Email Delivery
 //! (`GET/POST /api/v1/evidence/reports/schedules`, `PATCH/DELETE .../schedules/{id}`,
 //! `POST .../schedules/{id}/run-now`).

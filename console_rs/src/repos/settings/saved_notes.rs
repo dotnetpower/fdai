@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The operating notes that people saved, as the notes screen and the AI chat read them.
 //!
 //! Three stores hold them: `operator_memory`, `user_memory_fact` and the notes written in the Console.

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .dashboard-v2 { max-width: 1440px; padding-top: 24px; }
 .dashboard-v2 [hidden] { display: none !important; }
 .dashboard-v2 .db-page-header { margin-bottom: 12px; padding-bottom: 12px; }

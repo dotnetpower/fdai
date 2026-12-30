@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* English for the rebuilt lab screens. One line is "Korean | English". In a pattern "§" stands for a
    * value of the Korean text and $1, $2 put it into the English text. */
   (function () {

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "baseline_job_id" {
   description = "Automated-baseline regression Container Apps Job resource id, or null when disabled."
   value       = try(azurerm_container_app_job.baseline_regression[0].id, null)

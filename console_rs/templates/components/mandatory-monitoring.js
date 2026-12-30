@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* Shared by Operations (readiness), Governance (definitions) and Settings (alert intake). */
     window.fdaiMandatoryMonitoring = (() => {
       const DEFINITIONS_HREF = "/governance/rules?framework=mandatory-monitoring";

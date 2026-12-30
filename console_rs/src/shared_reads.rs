@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs an identical database question once for everyone who asks it at the same time, and keeps the
 //! answer of an expensive one for a short while.
 //!

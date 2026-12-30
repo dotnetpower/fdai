@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Invariant (`INV-01..INV-11`) & Discovery (`first_seen_novelty`, `silent_disappearance`,
 //! `correlate_multilayer_weak_signals`) Immediate Admin Alert Bridge + Active-Incident State
 //! Tracker + Generalized Cloud Anomaly Ontology Hint Builder.

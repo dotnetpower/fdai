@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Resource type declarations as graph nodes, and the links that make a rule reach a resource.
 //!
 //! `Rule applies_to ResourceType member_of ResourceClass` comes from the repository catalogs, and

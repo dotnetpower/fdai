@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { parseAnswer, parseInline } from "../../../console/src/deck/rich-parse";
 import { parsePresentationArtifact } from "../../../console/src/deck/presentation-artifact";
 import type { AnswerVerification, PresentationBlock, PresentationTableData } from "../../../console/src/deck/backend-types";

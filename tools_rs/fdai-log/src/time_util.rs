@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust UTC calendar math, date/time range parsing, and fast timestamp pre-filtering.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Scope-owned Settings presentation. An enabled preference cannot grant request or execution authority. */
 import { useState } from "preact/hooks";
 import { AsyncBoundary, LoadingState } from "../components/ui";

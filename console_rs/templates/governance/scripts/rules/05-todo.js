@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // The first tab: what was found, by problem, by resource, or as attack paths.
     const VIEWS = [["issue", ["문제별", "By problem"]], ["res", ["리소스별", "By resource"]], ["path", ["공격 경로", "Attack paths"]]];
     const viewSwitch = () => segment(T("보기", "View"), "data-view", VIEWS.map(([k, t]) => [k, tx(t)]), st.view);

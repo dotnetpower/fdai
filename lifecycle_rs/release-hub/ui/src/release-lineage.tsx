@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { nextPromotionTransition, type Action, type Catalog, type Release } from "./api";
 import {

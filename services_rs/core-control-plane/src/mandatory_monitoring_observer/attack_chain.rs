@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Alerts when one actor gains privilege, removes evidence, and reads credentials within an hour.
 
 use super::collectors::format_iso_utc;

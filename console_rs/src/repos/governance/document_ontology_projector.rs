@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `document_ontology_projector` (`DOC-01`..`DOC-10`):
 //! Atomically projects operational/uploaded documents from `state_kv` into PostgreSQL
 //! `ontology_resource`, `ontology_link`, `ontology_topology_bitemporal`, and `knowledge_chunk`,

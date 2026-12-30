@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function openDetailDrawer(opts) {
       if (!drawerBackdropEl || !drawerTitleEl || !drawerBodyEl) return;
       state.lastFocusBeforeDrawer = document.activeElement instanceof HTMLElement ? document.activeElement : null;

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "resource_group_name" {
   description = "Resource group hosting the Scheduled Query Rules and AOAI dynamic metric alerts."
   type        = string

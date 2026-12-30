@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 2: Visibility Sensor Gap, KEV 24h Emergency Patch SLA, 2-Stage Post-Patch Closure & EDR Tamper Engine (T02, T03, T04, T11).
 
 #![forbid(unsafe_code)]

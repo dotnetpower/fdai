@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Mocked live-path regression suite for migrate-db-to-managed.sh (PATH-shimmed az/kubectl/psql/
 # pg_dump/pg_restore/curl; zero Azure or database calls).
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

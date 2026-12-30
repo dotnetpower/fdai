@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The Azure resources of one installation, for the diagram on the update page.
 //!
 //! Reads with the Azure CLI of this computer and changes nothing. A part that Azure doesn't return

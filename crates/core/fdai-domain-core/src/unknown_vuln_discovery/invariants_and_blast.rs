@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Security Invariant DSL evaluation and Pearl Rung-2 Counterfactual Compromise Simulation.
 #![deny(clippy::all)]
 

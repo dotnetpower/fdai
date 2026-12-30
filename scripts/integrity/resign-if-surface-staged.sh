@@ -27,6 +27,9 @@
 #
 # Exit codes: 0 = no-op or re-signed OK; 1 = signing failed (blocks the commit).
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 [ "${FDAI_SKIP_RESIGN:-0}" = "1" ] && exit 0

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which single count a question is about: open findings per severity, resources per region, ...
 //!
 //! The axis selects both the count in the evidence and the chart, so the two always match. A

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Inline Subscription-Wide Security Shield API for FDAI Console v1 (`/api/v1/subscription-shield/*`).
 //!
 //! Integrates Choke Point cards and shadow-mode attack-path alerts directly into the

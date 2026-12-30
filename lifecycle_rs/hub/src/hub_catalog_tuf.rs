@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! TUF-style catalog metadata verification for Lifecycle Hub (W2-9) and the shared catalog
 //! export signature / pin verification helper used by every adoption path.
 //!

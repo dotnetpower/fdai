@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Recovery objectives. Heimdall compares the age of the newest backup of a resource with the time
 //! whose data an owner accepts to lose, and reports a backup that is too old.
 

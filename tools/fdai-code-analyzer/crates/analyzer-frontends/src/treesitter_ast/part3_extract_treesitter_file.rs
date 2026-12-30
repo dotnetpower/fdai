@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_extract_treesitter_file` split from `treesitter_ast`.
 
 #[allow(unused_imports)]

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "baseline_enabled" {
   description = "Create the automated baseline regression Job."
   type        = bool

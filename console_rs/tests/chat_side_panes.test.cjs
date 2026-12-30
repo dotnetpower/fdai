@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 "use strict";
 // The text rules of the chat's conversation list: readable titles, date headings, and conversations
 // kept apart from operations records.

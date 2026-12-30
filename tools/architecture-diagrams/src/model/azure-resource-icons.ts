@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const AZURE_RESOURCE_ICON_BY_TYPE: Readonly<Record<string, string>> = Object.freeze({
   "microsoft.compute/virtualmachines": "virtual-machine",
   "microsoft.network/applicationgateways": "application-gateway",

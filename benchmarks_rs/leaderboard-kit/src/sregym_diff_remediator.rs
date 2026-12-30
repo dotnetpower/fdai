@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 5: SREGym Deterministic T0 Multilayer State-Diff Collector, Transactional
 //! Remediation Planner (pre-backup + `--dry-run=server` + dependent rollout + SLO verification
 //! + automatic rollback), and Verified-Diff-to-Diagnosis Checklist Aligner.

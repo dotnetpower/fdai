@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One mail for all alerts of a period. The same finding on many resources is one entry.
 
 use super::{

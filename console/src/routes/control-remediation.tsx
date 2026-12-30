@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { DetailSection } from "./rule-catalog-components";
 import { ruleCatalogHref } from "./rule-catalog-state";
 import { displayValue, t } from "./i18n/governance";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
 use super::part1_is_deployment_recently_faile::chosen_model;
 use super::*;

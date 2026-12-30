@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Phase 1 per-control boundary tests (Positive / Negative / Allowlist / KST / Baseline /
 //! Abstained) plus bridge (DET-098 / DET-135) and Activity Log context-parsing coverage.
 #![forbid(unsafe_code)]

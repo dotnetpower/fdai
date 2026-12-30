@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - English texts of the settings that change what the services do (ko -> en) */
 (function () {
   "use strict";

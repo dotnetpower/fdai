@@ -4,6 +4,9 @@
 # Uses RG, REGION, SUB_HASH, PRIVATE_DNS_MODE (auto|existing), PRIVATE_DNS_RG, SKIP_DNS_VNET_LINK, the tag
 # helpers of the caller, and FDAI_LOG_TAG. The virtual network must be in RG.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 verify_private_endpoint_and_dns() {
   local zone_name="$1" group_id="$2" target_id="$3" pe_name="$4" vnet_name="$5"
   local dns_rg="$RG"

@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // mount-docs.mjs - link canonical Markdown under docs/ into
 // src/content/docs without copying, using symbolic links.
 //

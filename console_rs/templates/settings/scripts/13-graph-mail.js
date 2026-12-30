@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- MICROSOFT 365 MAIL (Settings > integrations) ---------------- */
     // Connects report mail (sent by the console) and alert mail (sent by Core) to Microsoft Graph. No
     // field accepts a secret. The check only signs in; a test mail is the one proof that the mailbox

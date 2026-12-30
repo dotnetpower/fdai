@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Round 12: real Console route with test-only identity and intercepted API evidence.
  * This is not Browser Entra, provider, notification, or deployed runtime validation.
  */

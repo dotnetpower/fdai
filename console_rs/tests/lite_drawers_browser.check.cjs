@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the detail panels of the lite screens: opens every lite screen, clicks
 // some items of every kind and compares the panel with the clicked row.
 //

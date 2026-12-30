@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const STARTUP_RETRY_DELAYS_MS = [
   250,
   500,

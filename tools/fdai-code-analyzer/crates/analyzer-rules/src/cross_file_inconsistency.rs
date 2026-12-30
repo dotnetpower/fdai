@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 2: Cross-File Inconsistency & Lifetime-Contrast Detector (`cross_file_inconsistency.rs`).
 //!
 //! Surfaces high-value bugs invisible to single-file pattern matchers by contrasting

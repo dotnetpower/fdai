@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure Lifecycle Hub helpers: digests, RFC3339/semver parsing, strict JSON, and edition catalog math.
 
 use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { currentRoute, routeHref } from "../router";
 import { t } from "./i18n/governance";
 import { ruleCatalogHref, type RuleFilters } from "./rule-catalog-state";

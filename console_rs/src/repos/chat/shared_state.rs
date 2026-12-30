@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What one chat request leaves for the next one, which another console can receive. Everything here
 //! expires. Without a writable database each console keeps only its own copy in memory.
 

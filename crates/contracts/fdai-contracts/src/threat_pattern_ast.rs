@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Closed-Vocabulary, Non-Turing-Complete Declarative Threat Pattern AST & Provenance Contracts.
 //!
 //! Ensures threat-intelligence-derived candidate rules can ONLY reference verified FDAI ontology

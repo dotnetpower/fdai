@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deployment Identity Manifest & Live Azure RBAC Reconciliation API.
 //! Exposes `/api/v1/settings/iam/identities` and `/api/v1/settings/iam/identities/export`.
 //! Strictly read-only: never mutates Azure RBAC or infrastructure directly.

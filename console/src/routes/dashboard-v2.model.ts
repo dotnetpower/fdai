@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { resourceColorTokenOf, resourceTypeLabelOf } from "../components/architecture-map.model";
 import { ARCHITECTURE_RESOURCE_ABBREVIATIONS } from "../components/architecture-resource-abbreviations";
 import { isRfc3339Timestamp } from "../time-format";

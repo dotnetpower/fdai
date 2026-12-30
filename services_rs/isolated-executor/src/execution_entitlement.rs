@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 use std::time::{Duration, Instant};
 

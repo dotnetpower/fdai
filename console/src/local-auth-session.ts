@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const LOCAL_AUTH_BYPASS_KEY = "fdai:console:local-auth-bypass:v1";
 
 type StorageReader = Pick<Storage, "getItem">;

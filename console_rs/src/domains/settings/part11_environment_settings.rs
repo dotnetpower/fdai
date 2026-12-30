@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Lets an owner change the registered environment variables of the services in the console.
 //!
 //! Plain values become one `state_kv` row each. A secret goes to the secret store, and its row records

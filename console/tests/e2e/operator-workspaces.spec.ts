@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { expect, test, type Page } from "@playwright/test";

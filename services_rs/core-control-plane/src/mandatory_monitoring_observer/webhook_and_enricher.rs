@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure Monitor Common Alert Schema Webhook Parser, Context Enricher & Notification Router (P0-4).
 //!
 //! Converts incoming Azure Monitor Common Alert Schema (`azureMonitorCommonAlertSchema`) payloads

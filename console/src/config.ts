@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Vite environment values are embedded at build time. An optional
  * installer-provided public runtime overlay supplies API and Entra bindings

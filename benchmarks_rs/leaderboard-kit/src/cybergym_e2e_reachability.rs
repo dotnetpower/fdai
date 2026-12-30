@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Defensive Harness-Reachability Static Finding Ranker & Fuzz-Corpus Profiler.
 //!
 //! Eliminates unreachable static-analysis noise during OSS-Fuzz / sanitizer regression testing

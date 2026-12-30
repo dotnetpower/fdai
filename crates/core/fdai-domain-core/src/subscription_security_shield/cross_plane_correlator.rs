@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, Zero-I/O Cross-Plane Identity-to-AI Hijacking Correlator (`AP-16`),
 //! 24h Cross-Subscription AI Sprawl Ledger, Post-Deletion Token Survival Detector,
 //! Post-Containment 72h Residual Compromise Watchlist, Structured AOAI Diagnostic Parser,

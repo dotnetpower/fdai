@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Persisted Lifecycle Hub data model (serde records) and schema migration.
 
 use serde::{Deserialize, Serialize};

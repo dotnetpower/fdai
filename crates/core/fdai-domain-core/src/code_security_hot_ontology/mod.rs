@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-I/O Higher-Order Thought (HOT) + Pearl Rung 1-3 Causal Ontology Vulnerability Reasoner.
 //!
 //! Bridges FDAI's second-order metacognitive monitor (`higher_order_monitor`) and Pearl Rung 1-3

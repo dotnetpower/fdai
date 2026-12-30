@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod console_menu_catalog;
 pub mod azure_resource_hot_causal;
 pub mod invariant_defense;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Mandatory monitoring definitions (`/api/v1/governance/mandatory-controls`).
 //!
 //! The catalog is compiled in like the sibling `subscription-security/rules.json`, so a dev

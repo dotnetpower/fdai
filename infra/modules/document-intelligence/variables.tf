@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "account_name" {
   description = "CAF-compatible Azure AI Document Intelligence account name."
   type        = string

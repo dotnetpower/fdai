@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Console v1 fail-closed RBAC access gate and self-service Access Request surface.
 //!
 //! Enforces FDAI's `user-rbac-and-identity.md` §11.3 contract inside `fdai-console-v1`:

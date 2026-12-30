@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Modern Backend Frameworks, ORMs, gRPC, SAML/OAuth2 & Concurrency Security Module (`backend_framework_security`).
 //! Covers Spring Boot, FastAPI/Django, Next.js, ASP.NET, Prisma, SQLAlchemy, Hibernate, MongoDB, Redis, gRPC, SAML, Zip Slip, ReDoS, XXE.
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

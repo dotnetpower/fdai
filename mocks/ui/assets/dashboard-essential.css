@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Decision-first Quiet Operations dashboard. Material experiments remain separate studies. */
 body.cs-dashboard-essential[data-chat-theme="clear-neutral"] {
   --cs-bg: #f2f4f3;

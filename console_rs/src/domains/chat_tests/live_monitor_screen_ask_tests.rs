@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Regression tests for Live Monitor ("이 화면 질문하기") intent routing,
 //! telemetry vs FOCUS cost separation, and citation numbering parity.
 

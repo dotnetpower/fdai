@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Cloud-neutral contracts for tenant-wide workload AI agent and self-hosted GPU open-weight
 //! LLM endpoint discovery, three-axis governance (Resilience, Change Safety, Cost Governance),
 //! shadow-first rollout, audited human overrides, and bitemporal provenance.

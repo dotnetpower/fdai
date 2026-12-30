@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Real-Inventory Advisor & Well-Architected Posture Engine.
 //!
 //! Evaluates 32 deterministic T0 rules across all five Well-Architected pillars

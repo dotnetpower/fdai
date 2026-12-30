@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Graceful modal layer shell for the embedded Azure Setup Wizard.
  * Preserves Calm-Slate neutral hairlines (no colored left/top accent rails)
  * and smooth spring-decelerated entrance/exit motion with reduced-motion fallback. */

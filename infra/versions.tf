@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Terraform + provider version pinning. Lock file lives next to this file
 # once `terraform init` has been run in the target environment.
 

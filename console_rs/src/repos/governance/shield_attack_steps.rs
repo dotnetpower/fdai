@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Turns stored links into the steps an attacker can take inside a subscription.
 //!
 //! A stored link runs from the resource that holds a reference to the resource it names. A network

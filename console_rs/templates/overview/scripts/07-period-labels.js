@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       function ovPeriodLabelKo(p) {
         const k = String(p || "").trim().toLowerCase();
         if (k === "1m") return "최근 1분";

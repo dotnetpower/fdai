@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which telemetry the causal worker compares, and what the comparison proves.
 //!
 //! Every pass tests each pair with a known mechanism once and corrects the result for the number of

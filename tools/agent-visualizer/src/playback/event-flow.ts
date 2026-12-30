@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { codeGraph, isAgentId } from "../source-graph";
 import type { AgentId, Scenario } from "../model";
 import { projectTimeline } from "./timeline";

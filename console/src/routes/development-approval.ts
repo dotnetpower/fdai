@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const REAUTH_KEY = "fdai:development-approval-reauth";
 
 /** The Operator accepts a development self-approval at most 10 minutes after sign-in. */

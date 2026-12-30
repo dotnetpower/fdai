@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Fail before any Azure mutation when the active identity cannot prove the
 # deployment's exact subscription and tenant.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 expected_subscription="${1:-${AZURE_SUBSCRIPTION_ID:-}}"

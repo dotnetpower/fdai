@@ -13,6 +13,10 @@
 #   AZURE_SUBSCRIPTION_ID=<expected> AZURE_TENANT_ID=<expected> \
 #     OPS_RG=rg-fdai-ops-krc REGION=koreacentral \
 #     ./create-state-account.sh [existing-or-new-account-name]
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

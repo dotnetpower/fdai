@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * composer-attachment-store - a tiny external store that lifts staged image
  * attachments out of the self-contained composer so the deck submit path can

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dynamic Code-Vulnerability Pearl Rung 2/3 Causal Ontology Engine for Code-Security Benchmarks.
 //!
 //! Replaces the fixed 4-node cloud-network SCM (`unprotected_subnet_exposure -> routing_instability

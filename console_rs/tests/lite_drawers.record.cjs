@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Writes the invented answers of the lite drawer check from the shape of a running console.
 //
 // Run: node console_rs/tests/lite_drawers.record.cjs http://localhost:5290 [--add /governance/rules,...]

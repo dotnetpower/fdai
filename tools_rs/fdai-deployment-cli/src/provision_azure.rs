@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Fail-closed Azure provisioning preflight and execution planner for all three FDAI
 //! distribution paths (`--hub`, `--offline-kit`, `--source`).
 //!

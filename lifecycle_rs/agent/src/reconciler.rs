@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Outbound Lifecycle Hub polling, cryptographic Plan verification, 7-safeguard rollout/rollback,
 //! independent health observation, crash-safe resume, and a durable signed report outbox.
 

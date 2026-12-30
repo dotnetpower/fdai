@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // All detection rules: services on the left, a dense table with filters and page numbers on the right.
     const USE = [["all", ["전체", "All"]], ["on", ["켜짐", "On"]], ["bad", ["조치 필요", "To fix"]], ["off", ["꺼짐", "Off"]], ["ref", ["검사 안 함", "Not checked"]]];
     const sourceName = (x) => (x.src === "kube_bench" ? T("CIS 쿠버네티스", "CIS Kubernetes") : x.src === "aks_baseline" ? T("AKS 기준", "AKS baseline") : SOURCE[x.src] || x.src);

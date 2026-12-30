@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Automation blueprint tick - a Container Apps Job (cron) that runs one
 // suggestion and review pass per fire:
 // `python -m fdai.delivery.automation_blueprint_tick_cli`.

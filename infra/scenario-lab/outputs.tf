@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "resource_group_name" {
   description = "Resource group that owns the disposable scenario lab."
   value       = data.azurerm_resource_group.scenario_lab.name

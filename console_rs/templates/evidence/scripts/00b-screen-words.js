@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English for the fixed texts of the redesigned evidence screens (audit log, trace, root cause analysis). */
 (function () {
   "use strict";

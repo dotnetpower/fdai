@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Mock suite for the database part of update-console-azure.sh: the check, its result, the disk of a managed server, and
 # what happens when the job stops. test-database-guard.sh runs the check itself against a real PostgreSQL.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

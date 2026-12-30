@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain registry uniting all 8 top-level menus (68 panels) + Component Catalog.
 //! Advisor (`/api/v1/advisor/*`) and Change Management (`/api/v1/changes/*`) REST APIs
 //! are mounted inline across existing domains without adding a 9th top-level rail menu.

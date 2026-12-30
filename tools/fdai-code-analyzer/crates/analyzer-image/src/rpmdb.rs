@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads the package database of an RPM distribution (`rpmdb.sqlite`).
 //!
 //! An SQLite file with a table `Packages(hnum, blob)`, whose blob is an RPM header. This reads that one

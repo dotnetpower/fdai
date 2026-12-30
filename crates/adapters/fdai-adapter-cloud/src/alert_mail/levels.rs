@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which alerts leave by mail, chosen per severity in Settings > Integrations.
 
 use serde_json::{json, Value};

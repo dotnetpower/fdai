@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Built-in deterministic benchmark sample generators (zero external fixtures required).
 
 use flate2::write::ZlibEncoder;

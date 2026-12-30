@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Agentic Ransomware Cloud Backup/CMK Delta Extractor, Signature-Free Polymorphic Drift
 //! Screener, and Automated PII Harvesting Cadence Detector (`INV-13`, `INV-14`).
 //!

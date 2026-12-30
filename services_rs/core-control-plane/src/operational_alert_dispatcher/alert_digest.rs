@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Collects the alerts of the digest severities and mails them together once per period.
 //!
 //! One row in `state_kv` holds when the last digest left and which alerts it named, so a restart or a

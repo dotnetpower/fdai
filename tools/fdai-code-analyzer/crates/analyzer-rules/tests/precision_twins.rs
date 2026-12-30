@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! For each rule that was narrowed: a harmless twin taken from a false report in application code,
 //! and a vulnerable twin of the same shape that has to stay reported.
 #![forbid(unsafe_code)]

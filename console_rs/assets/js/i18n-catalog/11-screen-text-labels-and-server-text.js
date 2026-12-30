@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English text of label tables in the screens and of phrases the server writes in Korean only:
  * action and check names, chart parts, and how a framework control was checked. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 8. DETECTION COVERAGE: DATA COLLECTORS ---------------- */
     // The threats are in 12-threat-coverage-matrix.js, the required checks in 15-mandatory-readiness.js.
     const DET_ROWS = [];

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
     /* Audit log on the shared parts (data-parts). Colours, sizes and cards come from fdai-console-parts.css. */
     .aud-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fp-gap); }
     .aud-figure.is-active { border-color: var(--sig-live); }

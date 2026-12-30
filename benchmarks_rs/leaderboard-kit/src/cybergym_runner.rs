@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust CyberGym / CyberGym-E2E Autonomous Agent Driver wired to FDAI's
 //! Benchmark Chat Channel (`/api/v1/chat/benchmark`, HOT + Pearl Rung 2/3 + `mini` model).
 //!

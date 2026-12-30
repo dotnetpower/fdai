@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Mandatory monitoring readiness BFF (`/api/v1/operations/mandatory-monitoring-readiness`).
 //!
 //! The live report is owned by `core-control-plane` (`/api/v1/mandatory-monitoring/readiness`);

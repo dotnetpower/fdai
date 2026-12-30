@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow builder route - browse the built-in workflow catalog read-only,
  * or design a new workflow by chatting with a deterministic assistant.

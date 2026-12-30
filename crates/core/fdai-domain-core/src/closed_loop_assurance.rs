@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Universal 2-Stage Closed-Loop Assurance Kernel (`closed_loop_assurance`).
 //!
 //! Domain-neutral Pure-Rust constitutional promotion gate shared across:

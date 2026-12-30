@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live Multi-Subscription Fleet 15-Trend Threat Coverage Repository (`repos::operations::threat_coverage`).
 //!
 //! Concurrently queries `operator-service` Subscription Shield overview and local PostgreSQL

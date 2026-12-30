@@ -2,6 +2,9 @@
 # Read-only checks for problems that otherwise stop an installation after several minutes: the
 # network range, the Azure limits and the Entra app. Source it after network-egress.sh.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Print what the resource group already holds: installed, network or new.
 fdai_ready_state() {
   local sub="$1" rg="$2" vnet_id="$3" apps

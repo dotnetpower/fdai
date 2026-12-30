@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "observability_analyzer_image_update" {
   description = "Require the protected analyzer image updater to find its existing target."
   type        = bool

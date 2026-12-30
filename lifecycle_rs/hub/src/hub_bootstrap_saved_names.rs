@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Names and region of the last plan, kept for the next installation of the Hub.
 //!
 //! The file is a user setting, not run state. It lives outside `~/.fdai`, so a cleanup or a new

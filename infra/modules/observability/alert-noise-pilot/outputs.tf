@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "action_group_id" {
   description = "Dedicated pilot Action Group resource id."
   value       = azurerm_monitor_action_group.pilot.id

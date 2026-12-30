@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer: L6 | Domain: auto_healed
 //! FDAI-QL declarative rule engine, CodeQL Models-as-Data (MaD) YAML/CSV loader,
 //! CFG/Typestate/Interval abstract interpretation, and Bounded SMT Dead-Branch Veto.

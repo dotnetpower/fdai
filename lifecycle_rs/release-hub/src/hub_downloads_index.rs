@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Allowlisted classic FTP-style virtual directory index (`/v1/downloads/` and
 //! `/v1/downloads/{tool}/`) for FDAI Release Hub. Exposes only
 //! `PUBLIC_INDEX_DOWNLOAD_TOOLS` x `ALLOWED_DOWNLOAD_TARGETS` artifacts validated

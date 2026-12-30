@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Read-only exact request reconciliation; never retries a POST or infers completion from a report. */
 import type { AsyncState } from "../components/ui";
 import { isOptionalOperatorApiUnavailable } from "../api";

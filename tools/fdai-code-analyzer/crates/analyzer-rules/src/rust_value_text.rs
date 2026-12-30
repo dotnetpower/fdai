@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads the source text of one Rust function to decide where a value placed into a query comes
 //! from: a constant, a number, an escaping helper, or text nobody has quoted.
 //!

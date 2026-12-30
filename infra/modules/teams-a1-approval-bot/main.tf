@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Dedicated A1 approval bot. The user-assigned identity carries no managed-resource
 # or executor role; it only lets Teams authenticate the approval bot. Effect
 # authority stays with Thor's separate executor identity.

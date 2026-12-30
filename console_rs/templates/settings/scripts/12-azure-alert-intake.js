@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- AZURE ALERT INTAKE (Settings > integrations) ---------------- */
     // Read-only: shows Core's status and copyable Terraform settings. The card has no input field, so
     // it cannot receive a secret, and it creates nothing in Azure.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`governance_security_policy`).
 //! Layer: L6/L7 | Domain: autonomous_synth/governance_security_policy
 //! Goal: FDAI 거버넌스 보안·CVE·알려지지 않은 취약점(0-day) 커버리지 신뢰하한(Wilson LB95), KEV 임계 경보, Shadow→Enforce 전환 게이트 마진 및 KST 감사일자 계산 모듈

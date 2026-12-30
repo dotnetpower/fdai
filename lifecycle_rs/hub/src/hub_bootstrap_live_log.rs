@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Shows the deploy script's own progress lines in the `/setup` live log while a job runs.
 //!
 //! Only lines with the script tag (`[deploy-console-azure] ...`) or a plain `WARN:`/`ERROR:` start

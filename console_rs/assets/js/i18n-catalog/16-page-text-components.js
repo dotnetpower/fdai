@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English of the component gallery in the developer labs. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {
   "컴포넌트": "Components",

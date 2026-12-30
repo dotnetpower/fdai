@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Checks what an installation or update reports to the Release Hub, and how to turn that off. No Azure call.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

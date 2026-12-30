@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5d_graph_mail`: the Microsoft 365 mail connection (Microsoft Graph), and the
 //! test mail for whichever connection is in effect.
 //!

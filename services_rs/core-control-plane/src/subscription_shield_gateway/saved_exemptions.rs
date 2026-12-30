@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Applies the exemptions that people approved in the Console.
 //!
 //! The Console sends each exemption to Core once, and Core may not answer at that moment. The Console

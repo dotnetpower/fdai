@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English sentences with values in them for screens that depend on the live state: new incidents and
  * their action plans, dashboard counts, results of a click. Same form as 08-screen-patterns.js. */
 (function () {

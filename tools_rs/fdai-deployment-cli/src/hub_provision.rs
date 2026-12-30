@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure deployment of the signed images that a Release Hub publishes.
 //!
 //! The Release signature is verified before any Azure effect, by the same `fdai-hub` command that

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "resource_group_name" {
   value = azurerm_resource_group.ci.name
 }

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // English for the AI chat: the page, the answers and the window beside a screen.
 Object.assign(window.__FDAI_I18N_CATALOG__, {
   "대화 목록": "Conversations",

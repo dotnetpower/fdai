@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ephemeral in-memory attachment analyzer for FDAI Console Chat (`.csv`, `.xlsx`, `.json`, `.jsonl`).
 //!
 //! Security & privacy invariants:

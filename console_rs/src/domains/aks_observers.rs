@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Enrolls the observers of other clusters, and passes their signed requests on to Core.
 //!
 //! Core has no address outside its own environment. An observer therefore sends to the Console, which

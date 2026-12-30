@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the observer stores in PostgreSQL, and which alerts it raises and ends.
 #![allow(clippy::expect_used, clippy::panic)]
 

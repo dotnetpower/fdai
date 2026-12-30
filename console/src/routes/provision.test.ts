@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, test } from "vitest";
 import type { ReadDataSourcesPayload } from "../api-data-sources";
 import type { ProvisionEvent } from "../hooks/use-provision-stream";

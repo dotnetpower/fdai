@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 
 const ENDED = "Evaluation period ended";

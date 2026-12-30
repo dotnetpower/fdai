@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ── 7b. Code repositories: GitHub, GitLab and Azure DevOps on one screen ──
        An owner connects a repository. FDAI reads its Markdown documents and never changes it. */
     const REPO_SCREENS = {

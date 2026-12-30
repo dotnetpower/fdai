@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! End-to-end verification of `AcaWorkloadExecutor` + `AgentReconciler` + live `fdai-hub`
 //! against mock Azure ARM Container Apps and Console health/Easy-Auth servers.
 

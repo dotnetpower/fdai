@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- web pages that FDAI opened and kept a record of. The page itself is never shown. ---- */
     const WB_FOUND = { present: ["숨은 지시문 발견", "Hidden instructions found"], clear: ["발견 없음", "Nothing found"] };
     const WB_KEEP = {

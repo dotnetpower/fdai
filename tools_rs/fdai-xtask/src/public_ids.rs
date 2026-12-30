@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keeps ids of real cloud accounts out of this public repository.
 //!
 //! Tenant, subscription, principal, and application ids are GUIDs, and so are many public Microsoft

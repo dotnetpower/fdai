@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod alert_mail;
 pub mod billed_model;
 pub mod cross_tenant_auth;
@@ -1915,8 +1918,6 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
-
-
 
     #[tokio::test]
     async fn prompt_cache_key_400_rejection_auto_strips_and_retries_cleanly() -> Result<(), String> {

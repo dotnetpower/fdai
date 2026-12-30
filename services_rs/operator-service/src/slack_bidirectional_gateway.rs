@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Bidirectional Slack Gateway for `fdai-operator-service`.
 //!
 //! Supports all four FDAI notification & ChatOps trust tiers:

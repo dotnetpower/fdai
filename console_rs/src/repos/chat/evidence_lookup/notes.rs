@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Operating notes that people saved, next to the records of the question.
 //!
 //! A note is read when the plan asks for notes or documents, and also when the question names a resource

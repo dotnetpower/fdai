@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_extract_units_with_props` split from `tier_a_polyglot`.
 
 #[allow(unused_imports)]

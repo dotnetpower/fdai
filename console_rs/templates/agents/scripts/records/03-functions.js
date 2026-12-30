@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- supported functions: what FDAI can do, which permission it takes and what has to be connected ---- */
     const FN_AREAS = {
       failure: { name: ["복원력 · 장애 대응", "Resilience and incidents"], of: ["chaos", "detection", "incident", "remediation", "response_plan"] },

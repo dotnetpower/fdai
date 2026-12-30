@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 2 Zero-Credential Headless Chromium sandbox execution planner and RBAC-gated encrypted
 //! screenshot retention vault with TTL and strict T0/T1 fact vs T2 visual pre-check separation.
 #![forbid(unsafe_code)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Cancel / abort / orphan-kill handling and Hub shutdown signal propagation for Bootstrap.
 //!
 //! - One shared stage-reset path for cancel, abort, restart hydration, and failures.

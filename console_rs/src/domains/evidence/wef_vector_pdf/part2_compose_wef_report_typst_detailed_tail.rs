@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included detailed chapters for compose_wef_report_typst.
 {
     /* ================= DETAILED VARIANT: 4 DEEP-DIVE CHAPTERS ================= */

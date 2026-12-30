@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Explosion-Proof IFDS / IDE Summary Tabulation + Access-Path Field-Sensitivity
 //! + Compressed Proof DAG + Salsa-style Incremental Function Summary Cache.
 

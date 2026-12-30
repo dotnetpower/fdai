@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
 use analyzer_datalog_ifds::IncrementalSummaryCache;
 use analyzer_edb::{AnalysisBudget, Language};

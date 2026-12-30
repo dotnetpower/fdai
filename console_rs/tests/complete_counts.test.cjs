@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Screens that list the first rows only still count everything, and a rule that FDAI cannot evaluate is off.
 const test = require("node:test");
 const assert = require("node:assert/strict");

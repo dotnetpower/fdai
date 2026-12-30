@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust AKS Private Cluster Outbound Connector Gateway & Control-Plane routes.
 //!
 //! Zero `unsafe`, zero panics. Hardened against header spoofing, unauthenticated exposure,

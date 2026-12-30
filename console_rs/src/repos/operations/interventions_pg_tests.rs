@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks on PostgreSQL that the incident list shows what the shared recorder stored.
 #![allow(clippy::expect_used)]
 

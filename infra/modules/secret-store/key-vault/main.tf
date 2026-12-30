@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # The module retains a public dev path for disposable environments. Production
 # is not exempt: infra/production-gates.tf requires private networking, which
 # sets public access off and default_action to Deny.

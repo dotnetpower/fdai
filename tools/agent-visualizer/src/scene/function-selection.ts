@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import * as THREE from "three";
 import { callsFrom, callsTo, functionById } from "../source-graph";
 import { connectionCurve } from "./geometry";

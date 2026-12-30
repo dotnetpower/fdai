@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![forbid(unsafe_code)]
 
 //! Pure-Rust SREGym Autonomous Agent Driver CLI (`fdai-sregym-driver`).

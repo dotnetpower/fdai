@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "endpoint" {
   description = "AOAI account endpoint (custom-subdomain URL)."
   value       = azurerm_cognitive_account.primary.endpoint

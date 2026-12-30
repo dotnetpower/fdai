@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Calm Slate - minimal interactions for the UI kit demo.
 // The production console is read-only; this script performs no privileged action.
 (function () {

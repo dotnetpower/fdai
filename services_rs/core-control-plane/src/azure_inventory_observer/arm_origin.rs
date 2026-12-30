@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which origins may receive the Azure Resource Manager token.
 
 use super::AZURE_ARM_BASE_URL;

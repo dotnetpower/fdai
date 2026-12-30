@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Current light and dark colors are isolated to this specimen; shared tokens are read, never overwritten.
 (function () {
   "use strict";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // gen-og-image.mjs - render the social share (Open Graph) cover image.
 //
 // Link-preview cards (KakaoTalk, Slack, Discord, iMessage, Facebook, X)

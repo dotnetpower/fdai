@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym v2 Closed-Loop Engine (`--engine v2`):
 //! Deterministic Evidence (T0) -> Dynamic Instance Causal Ontology CSP (T1) ->
 //! 0-LLM Micro-Solvers (T1.5) -> Single-Constraint `gpt-6-luna` Solver (T2) ->

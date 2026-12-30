@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain K (`AP-27`, `DET-111`..`DET-121`): Multi-Subscription Lateral & Control-Plane Integrity.
 //! Pure-Rust, zero-I/O, zero-serde deterministic detectors for 50+ Azure subscription governance.
 #![forbid(unsafe_code)]

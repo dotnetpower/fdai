@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Mocked regression suite for the mail Logic App. Zero live Azure calls. Runs the shared helpers and the
 # deploy step extracted from deploy-console-azure.sh against a fake `az` that keeps resources as JSON files.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Heimdall watches resources and agents, and checks whether a change had its effect.
 
 use super::domain::{is_capacity, numbers};

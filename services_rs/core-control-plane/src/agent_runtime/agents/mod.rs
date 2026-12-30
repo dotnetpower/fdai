@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What each agent does with the events that it receives.
 //!
 //! A handler reads the event and its own memory, and publishes its result. It never calls another

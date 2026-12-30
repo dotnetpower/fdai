@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One-shot commands that the Hub's manual Container Apps Jobs run.
 //!
 //! `migrate` creates the Hub's own tables. `bootstrap` prepares a new PostgreSQL server: it binds

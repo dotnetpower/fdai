@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Proves that every catalog rule backed by a Rego policy can fail, pass, and abstain when it is
 //! fed a collected inventory record, not a hand-written policy input.
 

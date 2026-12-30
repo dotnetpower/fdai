@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   // Convert all 25 Group A (21) + Group B (4) panels to Full-Width Default + Right Floating Slide-Over Drawer
   function initFloatingInspectors() {
     const GROUP_A = new Set([

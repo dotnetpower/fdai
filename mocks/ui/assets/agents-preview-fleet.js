@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Fleet filtering and local synthetic evidence drilldowns; no runtime calls. */
 (function () {
   "use strict";

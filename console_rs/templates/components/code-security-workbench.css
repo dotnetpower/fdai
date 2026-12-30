@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .cs-workbench-source { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; min-width: 0; }
 .cs-workbench-source .cs-workbench-code.ed-hl,
 .cs-rv-diff-table.ed-hl { --hl-punct: color-mix(in srgb, var(--cs-text) 75%, transparent); }

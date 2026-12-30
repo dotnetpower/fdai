@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Result of the last successful Dry Run.
 //!
 //! A Dry Run uses up its review, and the live plan that follows is a new review. The record tells

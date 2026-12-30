@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The persisted lock of a running Azure update: one update per installation, also after the Hub was restarted.
 
 use crate::hub_azure_update::{direct_installation_key, upsert_direct_record_in, AzureDirectInstallationRecord};

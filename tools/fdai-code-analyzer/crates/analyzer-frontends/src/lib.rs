@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! 8-Language Dual-Tier EDB Extractors:
 //! - Tier A: Real AST Extractors (`syn` for Rust + 6 official `tree-sitter` grammars for Python,
 //!   TypeScript/JS, Java, C#, Go, C/C++ + IaC/GitHub Actions workflow extractor)

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust 0-LLM Universal SRE Observability & Runtime Data-Plane Probes (`v12`).
 //!
 //! 100% general-purpose SRE telemetry & data-plane health probes (zero fault-specific hardcoding):

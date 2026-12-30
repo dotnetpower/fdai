@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "role_definition_id" {
   description = "Scope-bounded opt-in custom role granted to the isolated forensic scanner identity."
   value       = azurerm_role_definition.vm_forensic_snapshot_reader.role_definition_resource_id

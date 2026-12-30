@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { Tooltip } from "../components/tooltip";
 import type { LiveStageEvent } from "../hooks/use-live-stream";
 import { routeHref } from "../router";

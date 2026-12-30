@@ -6,6 +6,10 @@
 #   <out_dir>/fdaictl-windows-x86_64.exe
 #   <out_dir>/fdai-log-windows-x86_64.exe
 #   <out_dir>/SHA256SUMS.txt
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

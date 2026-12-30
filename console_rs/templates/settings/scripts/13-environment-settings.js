@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Settings > Runtime environment: change the registered environment variables of the services.
  * A secret can be entered but never read back; the API returns only whether it is saved.
  */

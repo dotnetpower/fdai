@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::hub_bootstrap_naming::{resolve_planned_resources_with_network, NamingConvention};
 use crate::hub_bootstrap_whitelist::{build_network_whitelist_manifest_for_cloud, NetworkWhitelistInput};

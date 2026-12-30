@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 3: Plane B Temporal C2/Beacon Egress, Third-Party Updater Supply Chain & DLP Exfiltration Guard (T05, T12, T15).
 
 #![forbid(unsafe_code)]

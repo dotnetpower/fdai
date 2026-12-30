@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .dp-edition.dp-page { padding-top: 26px; }
 .dp-edition .dp-heading { margin-bottom: 0; }
 .dp-edition .dp-heading h1 { font-size: clamp(30px, 3.2vw, 44px); }

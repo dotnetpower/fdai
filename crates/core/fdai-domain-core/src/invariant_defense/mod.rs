@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Invariant Defense Engine ("1 Core x 3 Execution Planes").
 //!
 //! Shared Zero-I/O Pure-Rust defense kernel powering:

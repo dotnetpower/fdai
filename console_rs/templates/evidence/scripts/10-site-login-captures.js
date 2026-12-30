@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Site Login Screen Visual Capture & Health/Security Inspection Panel (Operational Reports section 08)
 (function () {
   "use strict";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Research-Backed Proof-Carrying Adversarial Suite (`research_proof_suite.rs`).
 //!
 //! Executes 7 live red-team verification checks inside FDAI's adversarial evaluation harness:

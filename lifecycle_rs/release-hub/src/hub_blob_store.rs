@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keyless Azure Blob catalog storage, restored from the existing Hub Blob backend.
 //! State reads are bounded and writes retain the hydrated ETag for optimistic concurrency.
 //! Download storage remains owned by the current downloads implementation.

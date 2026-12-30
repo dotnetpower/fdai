@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Temporal-Causal Inference, Two-Layer RCA, Horizontal Preventive Gap Abduction,
 //! and HOT Two-Phase Forecast Pre-Registration -> External Settlement Closed-Loop Worker.
 //!

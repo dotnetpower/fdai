@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The seal of Core on the agent events that let the isolated executor change a resource.
 //!
 //! Every service of an installation reaches the same database, and the name of a publisher is only

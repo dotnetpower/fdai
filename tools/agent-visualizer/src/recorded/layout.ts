@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { RecordedGraph } from "./contract";
 
 export type Position = readonly [number, number, number];

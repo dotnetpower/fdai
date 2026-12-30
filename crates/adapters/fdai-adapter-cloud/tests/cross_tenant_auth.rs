@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_adapter_cloud::cross_tenant_auth::FederatedSignInError;
 use fdai_adapter_cloud::KeylessAzureAdapter;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

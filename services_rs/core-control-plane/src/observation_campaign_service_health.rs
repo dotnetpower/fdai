@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Service Health event lifecycle tracking for the `service-health` observation source.
 //!
 //! Only an explicit provider `Resolved` status resolves an event; absence never does. A failed,

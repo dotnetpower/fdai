@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bottom-Up Interprocedural Sink Summary Propagation & Structural Sink Inference (`interproc_sink_summary.rs`).
 //!
 //! Generalizes zero-shot sink detection beyond fixed callee-name catalogs to unseen frameworks,

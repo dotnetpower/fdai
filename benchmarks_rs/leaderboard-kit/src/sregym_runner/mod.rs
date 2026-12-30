@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Autonomous SREGym Agent Driver wired to FDAI's Benchmark Chat Channel
 //! (`/api/v1/chat/benchmark`, running HOT + Pearl Rung 2/3 Causal Twin + keyless `mini` model).
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Runs one full SREGym problem lifecycle (diagnosis -> mitigation -> done) against
 /// the SREGym Conductor API and FDAI's Benchmark Chat Channel.
 pub async fn run_sregym_session(cfg: &SregymDriverConfig) -> Result<SregymRunReceipt, String> {

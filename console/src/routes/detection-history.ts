@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { OperatorApiClient } from "../api";
 import { panelNonNegativeInteger, panelNonEmptyString, panelNullableString, panelRecord } from "./panel-decode";
 import { decodeAnalyzerLifecycle, type DetectionLifecycleView } from "./detection-readiness";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Judges real test events: reads Azure as the service does and prints what it finds.
 //! Nothing is saved or sent: the test has no database and no alert address.
 use std::collections::BTreeSet;

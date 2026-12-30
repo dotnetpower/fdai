@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Bounded dependency failure UI for local WebGL studies, never synthetic operational evidence. */
 (function () {
   "use strict";

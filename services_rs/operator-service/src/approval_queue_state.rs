@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tells the Core whether this edition has the approval queue.
 //!
 //! Only the Operator service and the Console get the edition. The agents run in the Core, so they

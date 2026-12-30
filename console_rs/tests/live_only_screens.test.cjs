@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * The operator console shows measured records only. This test fails if the Live/Sample switch or
  * one of the former sample records returns to a shipped page. The component pages may keep

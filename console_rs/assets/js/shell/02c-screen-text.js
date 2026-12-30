@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* ------------------------------------------------------------------
      What the operator sees, as text for the chat. Each screen builds its detail panel from its own
      data, so the chat gets the panel itself instead of one more lookup per screen. The text is read

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function parseDelibPathSessionId() {
       const m = (location.pathname || "").match(/^\/agents\/deliberations\/([^/?#]+)\/?$/i);
       return m ? decodeURIComponent(m[1]) : "";

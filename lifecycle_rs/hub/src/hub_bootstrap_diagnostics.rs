@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bootstrap preflight, logs, abort, rollback-plan, and naming-preview HTTP handlers.
 //! Extracted from `hub_bootstrap.rs` to preserve single-responsibility module boundaries.
 

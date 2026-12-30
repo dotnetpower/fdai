@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part1_parse_json_cell` split from `operations`.
 
 #[allow(unused_imports)]

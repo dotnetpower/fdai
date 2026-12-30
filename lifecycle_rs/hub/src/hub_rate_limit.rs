@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! In-process per-principal / per-IP token-bucket rate limiting for Lifecycle Hub ingestion and
 //! audit endpoints (W2-14). Exceeding a bucket returns `429 Too Many Requests` + `Retry-After`.
 //!

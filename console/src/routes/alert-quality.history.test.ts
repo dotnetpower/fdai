@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Pure contracts and request orchestration; browser assertions live in the route E2E test. */
 import { isValidElement, toChildArray, type ComponentChildren, type VNode } from "preact";
 import { afterEach, expect, it, vi } from "vitest";

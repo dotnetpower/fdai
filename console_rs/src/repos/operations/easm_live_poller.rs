@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live Tier 1/2 and P1/P2 External Attack Surface Management (EASM) network polling transport
 //! and `settings/integrations` BYOK connector secret hydration boundary.
 //!

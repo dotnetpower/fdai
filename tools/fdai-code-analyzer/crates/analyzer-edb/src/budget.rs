@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic execution budgets, Hard RSS watermark monitor, and Fail-Closed coverage limits.
 
 use std::time::Instant;

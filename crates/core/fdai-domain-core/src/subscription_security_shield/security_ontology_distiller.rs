@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, Zero-I/O Security Event-to-Bitemporal Ontology Distiller & Confounder Refuter.
 //!
 //! Distills 3-plane security telemetry (Entra Sign-in, Ephemeral App Secret windows, ARM Activity,

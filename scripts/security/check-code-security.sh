@@ -5,6 +5,10 @@
 # a download of the advisories. An advisory that the base commit already has does not fail.
 #
 # Usage: check-code-security.sh [base-commit]   (default: origin/main)
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

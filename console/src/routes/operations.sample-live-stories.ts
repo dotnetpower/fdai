@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Generic Sample stories aligned with the static Live specimen, never runtime evidence. */
 export const LIVE_SAMPLE_STORIES = [
   { key: "vmStart", resourceType: "compute.vm", actionType: "ops.start-vm", target: "sample-checkout-vm", scope: "rg-checkout", vertical: "resilience", rule: "sample.compute.checkout-capacity.restore", impact: "one sample virtual machine" },

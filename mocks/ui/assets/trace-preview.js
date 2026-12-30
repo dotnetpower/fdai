@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Switches between read-investigation and decision traces without replaying either fixture. */
 (function () {
   "use strict";

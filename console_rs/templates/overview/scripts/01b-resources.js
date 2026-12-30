@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* ---------------- RESOURCES: what needs a look, the map, the list, the detail panel ---------------- */
       const ovResTx = (ko, en) => window.FdaiParts.tx(ko, en);
       const ovResCount = (n) => ovResTx(`${fmtNum(n)}개`, fmtNum(n));

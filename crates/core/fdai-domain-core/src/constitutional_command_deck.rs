@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! FDAI Constitutional Command Deck Kernel (Zero-I/O Pure Rust).
 //!
 //! Bridges FDAI's core constitutional engines directly into the Command Deck chat plane:

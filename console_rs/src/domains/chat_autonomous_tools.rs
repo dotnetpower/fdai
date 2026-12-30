@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule extracted from `domains::chat` (`chat_autonomous_tools`).
 
 use super::*;

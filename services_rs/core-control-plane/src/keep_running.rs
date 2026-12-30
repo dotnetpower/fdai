@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Background work that must not end while the process runs.
 //!
 //! A collector or an alert sender lives in its own task. When one unexpected value makes it panic, Tokio

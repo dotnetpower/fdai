@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Proposal-only OHL evidence driver. The dedicated identity can pull this image
 // and send to the primary ingress Event Hub; it has no provider-effect, state,
 // Key Vault, or gateway role. The normal control loop owns every later decision.

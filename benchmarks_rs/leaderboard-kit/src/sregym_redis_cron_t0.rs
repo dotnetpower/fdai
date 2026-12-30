@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic Forensic Probe & Step-0 T0 Healers for:
 //! 1. Unmanaged non-PID-1 background processes mutating sibling datastore configs (`/tmp`, `/var/tmp`)
 //! 2. Live Redis/Valkey runtime configuration recovery (`ACL`, `min-replicas-to-write`, `maxclients`,

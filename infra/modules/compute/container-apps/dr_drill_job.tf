@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Deep DB-DR drill - Container Apps Job that runs the scheduled restore
 // -> integrity -> smoke -> teardown cycle documented in
 // docs/runbooks/db-dr-drill.md and implemented in the delivery-owned

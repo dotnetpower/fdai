@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Range, chart and bounded ledger composition; shared Overview owns the visual foundation. */
 .lc-range-bar {
   display: flex;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Agents Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 6 panels (agents, pantheon, handover, agent-activity, skills, capabilities),
  * static HTML/SVG/attributes, dynamic JS strings/interpolations, and Rust API labels.

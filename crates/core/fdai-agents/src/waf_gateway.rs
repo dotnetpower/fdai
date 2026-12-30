@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Puts an application gateway with a web application firewall in front of web servers that have none.
 //!
 //! The gateway starts closed. It gets its own subnet, whose security group lets in only Azure itself and

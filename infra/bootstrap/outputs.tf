@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Handles the app config consumes: backend wiring + peering + runner IAM.
 
 output "ops_resource_group_name" {

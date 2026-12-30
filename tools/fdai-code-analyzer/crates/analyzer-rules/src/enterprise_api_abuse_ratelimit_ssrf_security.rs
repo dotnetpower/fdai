@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Enterprise API Abuse, SSRF DNS Rebinding, Upload/ZipSlip, Request Smuggling & Cache Poisoning Module (`enterprise_api_abuse_ratelimit_ssrf_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

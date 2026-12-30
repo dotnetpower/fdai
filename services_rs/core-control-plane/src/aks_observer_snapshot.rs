@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Lists Kubernetes objects inside the cluster and builds the snapshot that the observer delivers.
 //!
 //! For most kinds only the metadata is requested, so the API server never sends their content. The image

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 import type { ComponentChildren, JSX } from "preact";
 import { createPortal } from "preact/compat";

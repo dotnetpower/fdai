@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "controller_resource_id" {
   description = "Only permitted target for set-controller-credential.py."
   value       = azapi_resource.controller.id

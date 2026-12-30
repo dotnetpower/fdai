@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Alerts about accounts and applications of the tenant.
 //!
 //! One event in the sign-in or directory log is seen by several rules and stays in the read window for

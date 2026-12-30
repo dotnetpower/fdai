@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! True Multi-Threaded Extraction & Per-File Serialized Disk EDB Shard Cache
 //! (`edb_shard_cache.rs`, `#![forbid(unsafe_code)]`).
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust PDF core parser (zero copyleft dependencies, bounded memory/stream limits).
 //!
 //! Supports classic `xref`, `XRef` streams, `/ObjStm` compressed object streams,

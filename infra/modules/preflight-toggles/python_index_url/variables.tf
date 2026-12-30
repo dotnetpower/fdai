@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "index_url" {
   description = <<-EOT
     pip index URL. Defaults to the public PyPI mirror. Override with

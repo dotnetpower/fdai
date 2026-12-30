@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which subscriptions Core observes, refreshed while it runs.
 //!
 //! The installer grants Core read-only access at a management group, so new subscriptions become

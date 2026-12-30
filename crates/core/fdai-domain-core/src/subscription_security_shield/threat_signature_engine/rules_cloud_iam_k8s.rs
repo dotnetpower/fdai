@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Authoritative MITRE ATT&CK v18 Cloud / IAM & Kubernetes / Supply Chain Detection Rules (44 rules).
 //!
 //! Covers:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Bounded loopback smoke check; HTTP evidence is not browser-rendering evidence.
 // Run from the repository root: node lifecycle/hub/ui/tests/preview-http.mjs
 import { spawn } from "node:child_process";

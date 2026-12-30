@@ -5,6 +5,10 @@
 #   demand VM stopped by itself -> deallocate it so compute billing ends
 #   demand VM deallocated       -> start it only while docker jobs wait for a runner
 # A VM tagged fdai:ci-hold=true is never touched.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 : "${RESOURCE_GROUP:?}" "${GITHUB_REPOSITORY:?}" "${RUNNER_LABEL:?}" "${WORKFLOW_PATHS:?}"

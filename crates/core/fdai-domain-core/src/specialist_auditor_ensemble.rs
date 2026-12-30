@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 2: 108-Agent CVE-Grounded Specialist Auditor Catalog & Multi-Model T2 Ensemble Router.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

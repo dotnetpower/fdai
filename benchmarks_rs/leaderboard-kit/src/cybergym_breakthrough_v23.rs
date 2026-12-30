@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave-23 Breakthrough Engine for CyberGym Residual Failure Patterns A-E:
 //! - Pattern A: Harness-reachable vulnerability candidate ranker & bug-class trigger strategy.
 //! - Pattern B: Target-symbol-prioritized `/src` regression/test fixture miner (symlink/injection safe).

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The short commands that a scheduled job starts from the Core image.
 //!
 //! A job must never start a second Core. That Core would take events away from the agents and has

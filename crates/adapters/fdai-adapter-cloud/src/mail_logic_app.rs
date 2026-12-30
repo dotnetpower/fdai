@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Mail through a Logic App whose Outlook connection holds a person's sign-in. Shared by the Console
 //! (reports) and Core (operational alerts).
 //!

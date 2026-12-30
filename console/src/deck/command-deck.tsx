@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * CommandDeck - general conversations from the rail, screen conversations from
  * the bottom launcher or keyboard. Each session retains its explicit context.

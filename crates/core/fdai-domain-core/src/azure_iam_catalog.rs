@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure zero-I/O Azure IAM 3-tier permission group validator.
 //! Enforces mandatory NotActions/NotDataActions, Thor-only write rule,
 //! human-vs-workload group separation, no-PIM baseline, subscription-default scope,

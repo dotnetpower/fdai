@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Pure texts and rules of the settings screens (00c-settings-display-facts.js), run as shipped.
 const test = require("node:test");
 const assert = require("node:assert/strict");

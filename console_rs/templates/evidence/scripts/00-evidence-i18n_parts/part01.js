@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1: Evidence & Audit Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 6 panels: audit, trace, rca, browser-evidence, conversation-search, reports
  * plus Rust API responses, Sample datasets, PDF/Markdown exports, drawers, and toasts.

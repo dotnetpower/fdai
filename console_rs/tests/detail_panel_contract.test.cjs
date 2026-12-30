@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Detail panel contract: shared drawer, floating drawer, inline inspector and the dashboard
 // drawer block layout. Pure helpers are extracted by their source markers and evaluated in a
 // bare vm context; structural contracts are asserted against the shipped sources.

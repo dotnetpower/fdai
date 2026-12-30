@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { InventoryGraphResponse, InventoryResource } from "./architecture-map.model";
 import {
   isArchitectureBoundaryResource,

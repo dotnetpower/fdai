@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The short status code of an installation, for example `H1-0.7.5-2-N21.D13-7K`.
 //!
 //! It is made to be read out on the phone or typed: format, version, overall state, one group for

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export const AUTH_SESSION_REFRESH_INTERVAL_MS = 30 * 60 * 1_000;
 
 export type AuthSessionRefreshTrigger = "startup" | "periodic" | "focus" | "online" | "visible";

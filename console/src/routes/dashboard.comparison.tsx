@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useState } from "preact/hooks";
 import type { ComparisonMetric, DashboardComparison } from "../dashboard-comparison";
 import { DataTable, UnavailableState, type Column } from "../components/ui";

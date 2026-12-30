@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Synthetic mock regression suite for the search for changes made by hand (lib/manual-changes.sh) in
 # update-console-azure.sh: what is found, what the update does with it, and what the next run compares with.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

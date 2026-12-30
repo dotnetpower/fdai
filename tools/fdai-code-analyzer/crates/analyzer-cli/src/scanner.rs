@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Sandbox-safe recursive repository collector (symlink-rejecting, bounded file size & count).
 
 use std::collections::{BTreeMap, BTreeSet};

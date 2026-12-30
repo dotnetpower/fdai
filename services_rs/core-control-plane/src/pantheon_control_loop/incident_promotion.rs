@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Opens an incident from strong evidence alone, or because a person promoted an alert.
 //!
 //! Only two kinds of evidence are strong enough. The provider confirms that a service or resource

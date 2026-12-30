@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 (function () {
   "use strict";
   const t = (ko, en) => window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko;

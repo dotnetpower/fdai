@@ -5,6 +5,10 @@
 # The commands and versions mirror the "Terraform fmt + validate + config tests" job in
 # .github/workflows/ci.yml. Missing or incompatible tools are environment faults (exit 125),
 # never a successful security check.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Regression tests covering HOLE-08, HOLE-09, and HOLE-10 (fail-closed verification status,
 //! ontology snapshot staleness warning injection, and compound IAM + absent Azure resource proof).
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { AgentOperationalActivityMessage } from "../agent-operational-activity";
 import type { LiveStageEvent } from "../hooks/use-live-stream";
 

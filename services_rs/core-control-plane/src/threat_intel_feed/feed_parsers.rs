@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, Zero-DTD CISA KEV JSON & RSS 2.0 / Atom XML Feed Parsers -> 2-Stage XPIA Quarantine.
 //!
 //! Never expands external XML entities/DTDs (Billion-Laughs immune), caps output at 64 items/feed,

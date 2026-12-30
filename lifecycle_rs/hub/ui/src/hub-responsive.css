@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Lifecycle Hub responsive layer: fluid page gutters, a sidebar that narrows before it folds,
  * and phone-sized controls. Loaded after hub-components.css and before hub-launchpad.css (see
  * main.tsx). The top-bar shell for tablets and phones is hub-shell-compact.css.

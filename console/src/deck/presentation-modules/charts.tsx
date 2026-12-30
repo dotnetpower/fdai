@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { Tooltip } from "../../components/tooltip";
 import { getLocale } from "../../i18n";
 import { t } from "../i18n/conversation-layer";

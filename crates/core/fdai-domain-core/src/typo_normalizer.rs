@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic Pure-Rust Korean/English Typo & Broken-Jamo Normalizer (`typo_normalizer`).
 //!
 //! Covers all real-world operator typing mistakes without fabricating resource IDs:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Console Discovery Readiness & Access Matrix (`GET /api/v1/settings/discovery-readiness`).
 //!
 //! Aggregates live `state_kv` collector outcomes (`observation-campaign:source:*`,

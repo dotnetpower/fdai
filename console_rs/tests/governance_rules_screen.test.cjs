@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 "use strict";
 // What the operating rules screen makes of the answers of the server, run as shipped.
 const assert = require("node:assert/strict");

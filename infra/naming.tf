@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # -----------------------------------------------------------------------
 # Optional generic enterprise naming convention and per-resource name
 # overrides. Null/empty preserves the canonical Microsoft CAF names with

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Facts that need more than one line, and audited exceptions.
 
 use super::part3_js_html_flow::JsFile;

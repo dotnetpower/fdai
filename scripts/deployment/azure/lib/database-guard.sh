@@ -22,6 +22,9 @@
 # The result is one line for the Lifecycle Hub: FDAI_DATABASE_JSON={...}. It names tables, rules and files, but
 # never a stored value. Exit code 6: blocked, nothing was changed.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # A large table can take hours to change, and stopping the change in the middle wastes all of it. Used by the
 # updater and by the installer for the time that they wait.
 FDAI_DB_JOB_SECS="${FDAI_MIGRATION_TIMEOUT_SECS:-14400}"

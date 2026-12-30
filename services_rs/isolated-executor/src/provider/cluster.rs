@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Restarts an app in an AKS cluster and changes how many copies of it run. Nothing else in a cluster is
 //! read or written, and no secret ever is.
 

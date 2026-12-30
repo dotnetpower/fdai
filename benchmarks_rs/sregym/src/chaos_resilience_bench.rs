@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reproducible Chaos Resilience, Event-Storm Runaway Prevention, Policy-Drift Abstention,
 //! A4 Hard-Denial, and Healthy Standard-Change Baseline Benchmark Suite
 //! (`eval/chaos-resilience-bench/storm-drift-scenarios.v1.json`).

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain D: MCP, Autonomous Agent & AI Orchestration Attack Detectors (`DET-034`..`DET-044`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

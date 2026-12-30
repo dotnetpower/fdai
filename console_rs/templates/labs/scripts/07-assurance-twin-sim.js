@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* =====================================================================
        PANEL 3 WORKBENCH: Palantir-style What-If Multi-Branch CoW Simulator
        Zero innerHTML, AbortController + seq guard, execution_authority=false

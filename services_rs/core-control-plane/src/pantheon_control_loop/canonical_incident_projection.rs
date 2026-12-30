@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Incident envelopes for the audit chain, and the end of incidents that only repeat a finding.
 //!
 //! A rule violation is a finding, not an incident: nothing has failed yet. An incident needs

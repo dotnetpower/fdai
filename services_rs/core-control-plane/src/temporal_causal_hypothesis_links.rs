@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stores the results of one causal pass: every row of `causal_edge_evidence`, and a
 //! `CausalHypothesis` with the measurement that supports or refutes it for each decided pair of
 //! resources.

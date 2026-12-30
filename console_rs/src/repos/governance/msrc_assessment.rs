@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Shared MSRC / CVE advisory evaluation, ontology-grounded scope classification,
 //! and runtime scanner CVE unification for Governance frameworks and Security CVE views.
 

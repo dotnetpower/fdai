@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Register one CI VM as a GitHub Actions runner through protected Azure Run Command.
 # The registration token travels over stdin and a protected parameter, never an argument.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 usage="usage: register.sh <owner/repository> <subscription-id> <resource-group> <vm-name> <label>"

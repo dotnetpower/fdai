@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Persistent per-task probe container (`RAII Drop`) with sanitizer-portable env (`INV-05`)
 //! and strict separation from the fresh ephemeral differential verifier (`INV-06`).
 

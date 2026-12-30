@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5_executed_query_buckets` split from `chat`.
 
 #[allow(unused_imports)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // First-time user orientation guide: explains where Lifecycle Hub sits in the
 // 3-tier FDAI ecosystem (Release Hub -> Lifecycle Hub -> FDAI Console), how
 // Entra ID vs. Azure CLI authentication boundaries differ, and the 4-stage

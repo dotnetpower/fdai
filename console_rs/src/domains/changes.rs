@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Change Management Pure-Rust API (`/api/v1/changes/*`).
 //!
 //! Integrated inline across the existing 8 top-level Console domains (zero 9th rail menu),

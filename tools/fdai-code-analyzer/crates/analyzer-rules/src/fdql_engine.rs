@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Compiled Declarative FDQL / Semgrep-Compatible YAML Rule Engine & Live WCOJ Datalog Bridge
 //! (`#![forbid(unsafe_code)]`).
 //!

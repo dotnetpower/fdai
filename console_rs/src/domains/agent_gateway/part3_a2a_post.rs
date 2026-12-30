@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_a2a_post` split from `agent_gateway`.
 
 #[allow(unused_imports)]

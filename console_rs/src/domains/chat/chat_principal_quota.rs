@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Inbound principal-level rate quota guard for Console Chat endpoints (`api_chat_stream`,
 //! `api_chat_messages`), preventing new-`correlation_id` flooding from external callers.
 //!

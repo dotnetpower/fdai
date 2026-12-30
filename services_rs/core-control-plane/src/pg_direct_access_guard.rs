@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Heimdall/Forseti 2-Track PostgreSQL Direct Query-Tool Access Guard.
 //!
 //! Detects direct interactive query-tool connections (`psql`, `DBeaver`, `DataGrip`,

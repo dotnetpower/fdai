@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The operator identity behind a local `az login`, for loopback development only.
 
 use super::{LocalAzureCliProfile, OperatorPrincipal, OperatorPrincipalKind, OperatorRole};

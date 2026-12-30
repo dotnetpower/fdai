@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- ACTION CONTROLS (변경 영향 분석 > 자동화 적용 심사) ---------------- */
     // What FDAI may change for real: the emergency stop, the mode of each action type, the retry of
     // failed events and the decision on drafted and learned rules. 09c adds the scheduled Python tasks. Core owns

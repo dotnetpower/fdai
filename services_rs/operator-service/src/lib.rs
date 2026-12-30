@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Keeps every line that this service prints to stderr in its operation log.
 macro_rules! eprintln {
     ($($arg:tt)*) => { fdai_http_runtime::log_line!($($arg)*) };

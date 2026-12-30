@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Focused browser regressions for synthetic mock presentation; no live services or actions. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";

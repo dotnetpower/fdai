@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # A1 approval bot provisioning inputs. The group-connected Teams team and channel
 # cannot be created by the azurerm provider, so team_id, channel_id, and the
 # Operator activity endpoint are supplied by a person and passed through to the

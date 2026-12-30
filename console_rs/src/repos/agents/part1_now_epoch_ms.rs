@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part1_now_epoch_ms` split from `agents`.
 
 #[allow(unused_imports)]

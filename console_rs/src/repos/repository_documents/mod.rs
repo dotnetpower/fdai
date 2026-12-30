@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Repositories that an owner connected, and the documents that FDAI reads from them.
 //!
 //! The connection is read only. Its Markdown documents become operational documents, so the AI chat

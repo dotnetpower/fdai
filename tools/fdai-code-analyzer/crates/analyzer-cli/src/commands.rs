@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CLI subcommands extracted from `main.rs` for SRP compliance.
 
 use crate::*;

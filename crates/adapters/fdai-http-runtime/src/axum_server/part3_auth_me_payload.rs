@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_auth_me_payload` split from `axum_server`.
 
 #[allow(unused_imports)]

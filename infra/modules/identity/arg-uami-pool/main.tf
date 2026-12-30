@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Customer-agnostic Hub-subscription UAMI Pool (1..=20 read-only Reader identities)
 # for sharded multi-subscription Azure Resource Graph (ARG) 5-second change detection.
 

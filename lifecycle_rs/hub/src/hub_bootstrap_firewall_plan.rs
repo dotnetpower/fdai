@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Completes the network plan so that one firewall request is enough.
 //!
 //! The rows for the product come from `fdai_contracts::firewall_needs`, the list that a repository

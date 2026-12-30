@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads the Markdown documents of one repository of GitHub, GitLab or Azure DevOps.
 //!
 //! Every request is a GET to the fixed address of the service. Redirects are not followed, so a token

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! FDAI L0-Meta Self-Knowledge Distillation Compiler, Live Auto-Refresh Store, and Retriever.
 //!
 //! Distills FDAI's own product concepts, DSL contracts (such as Inventory Query Language / IQL),

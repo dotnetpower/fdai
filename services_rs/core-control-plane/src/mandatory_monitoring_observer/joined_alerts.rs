@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One alert for one act, when several mandatory controls find the same act.
 //!
 //! The Activity Log names an act within minutes, and the comparison of two resource states finds its

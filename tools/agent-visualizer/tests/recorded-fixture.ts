@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { RecordedFact, RecordedGraph, RecordedResource } from "../src/recorded/contract";
 
 export function fixtureFact(value: string | null, at = "2026-09-01T10:00:00Z"): RecordedFact {

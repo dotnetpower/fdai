@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Pure helpers of the agent panels: heatmap slots, record coverage, budget form, agent search.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

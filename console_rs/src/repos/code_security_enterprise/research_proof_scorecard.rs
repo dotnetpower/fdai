@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dynamic Research-Backed Proof-Carrying Adversarial Scorecard Builder (`research_proof_scorecard.rs`).
 //!
 //! Zero hardcoded pass scores: executes `evaluate_research_proof_adversarial_suite()` live

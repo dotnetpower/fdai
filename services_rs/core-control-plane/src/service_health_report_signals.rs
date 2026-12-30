@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Opt-in Azure Service Health report signals.
 //!
 //! Maps the reads that the observation campaign already made into `report_signal` rows. It calls

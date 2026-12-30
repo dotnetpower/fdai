@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Submodule `ontology_instances_states` split from `repos::governance::ontology_graph`
 //! for SRP compliance (2,000-line ceiling).
 

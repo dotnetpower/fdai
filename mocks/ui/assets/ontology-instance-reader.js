@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Static mock-only read boundary. No ontology runtime, catalog, or provider API access.
 const snapshotUrl = new URL("./ontology-instance-snapshot.json", import.meta.url);
 const sourceId = "ontology-instances-2d-mock";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust container supply-chain image target selection and artifact-only
 //! service image build override commands.
 //! Replaces `select_changed_images.py` and `apply_image_build_override.py`.

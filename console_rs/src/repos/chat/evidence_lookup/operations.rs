@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What FDAI and its operators did: incidents, approvals, decisions and discussions.
 
 use super::*;

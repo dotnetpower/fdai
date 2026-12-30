@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Bounded DOM views over a synthetic query result; state and query ownership stay in the controller.
 (function () {
   "use strict";

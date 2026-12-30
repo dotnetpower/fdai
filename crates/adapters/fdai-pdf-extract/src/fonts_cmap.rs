@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Font CMap (`/ToUnicode`), `/Encoding` (`/Differences`), Adobe Glyph List (AGL) fallback,
 //! and explicit per-glyph provenance tracking (`GlyphSource`).
 

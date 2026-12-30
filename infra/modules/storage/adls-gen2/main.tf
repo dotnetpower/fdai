@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Blob access diagnostics are emitted by the dedicated document_blob
 # diagnostic setting below; Trivy does not correlate that child resource.
 #trivy:ignore:AZU-0057

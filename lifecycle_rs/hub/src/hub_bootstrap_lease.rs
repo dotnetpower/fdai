@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Advisory execution lease beside the bootstrap checkpoint (`<checkpoint>.lock`).
 //!
 //! Prevents two Lifecycle Hub processes sharing one checkpoint (same host or shared Azure Files

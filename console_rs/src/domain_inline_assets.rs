@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DomainInlineAssets {
     pub html: String,

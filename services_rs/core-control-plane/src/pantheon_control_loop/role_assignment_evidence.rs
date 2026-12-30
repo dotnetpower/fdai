@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Joins collected Azure role assignments onto the managed identities and resource groups that
 //! the role rules judge. The inventory stores an assignment as a resource of its own, so the
 //! record of an identity or a group never carries the roles it holds.

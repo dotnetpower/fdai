@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     const guestLogReviewKey = "operations:guest-log-collection";
     const guestLogDialog = document.getElementById("liveGuestLogReview");
     const guestLogText = (ko, en) => window.fdaiV1I18n?.t?.(ko, en) ?? en;

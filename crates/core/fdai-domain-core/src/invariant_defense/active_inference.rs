@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pillar 2: Active Inference & Max-EIG Epistemic Probe Planner.
 //!
 //! Computes exact Shannon Expected Information Gain (EIG, in bits) over competing hypotheses

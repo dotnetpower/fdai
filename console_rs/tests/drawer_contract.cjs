@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Reads the open detail panel of a page and lists what a reader would stumble over.
 // Works for all three kinds: the shared drawer, the floating drawer and the inline inspector.
 //

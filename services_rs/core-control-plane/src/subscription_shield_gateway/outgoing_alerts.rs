@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Decides which alerts of one evaluation are sent: one message per resource, and not again for what was told.
 //!
 //! The evaluation repeats every two minutes over log lines that stay in the read window for an hour, and one act

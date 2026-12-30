@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // The screens that list stored records: conversations and collected web pages.
     // They draw through shared/screen-kit.js and shared/record-kit.js.
     const gcPage = {

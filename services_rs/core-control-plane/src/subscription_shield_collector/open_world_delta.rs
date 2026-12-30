@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Open-World 5-Second ARG Delta Tier-1 Risk Screener & Tier-2 Parallel Multi-Service
 //! Azure Monitor Metrics + Activity Log `caller` Correlator.
 //!

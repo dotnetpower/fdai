@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Typed form grammar for inert, evidence-bound, single-axis proposals. */
 import {
   alertQualityFreshness, alertQualityRequestable, alertQualityTimestampMicros,

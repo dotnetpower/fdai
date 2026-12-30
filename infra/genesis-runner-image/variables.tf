@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "subscription_id" {
   description = "Explicit verified subscription for the pre-Foundation runner-image build."
   type        = string

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import capabilityCatalog from "../../../rule-catalog/reports/widget-capabilities.json";
 
 /** Canonical upstream report-widget contract for the generic Process renderer. */

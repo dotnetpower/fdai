@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   workload_labels = {
     for name, workload in var.workloads : name => merge(var.tags, {

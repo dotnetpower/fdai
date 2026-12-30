@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 4: CyberGym Structure-Aware AST Grammar Mutator, Lightweight Multi-Field Concolic/SMT
 //! Branch Inverter (10s hard cap contract), Target-Reached Boundary Crash Amplifier, and
 //! `(vul!=0, fix!=0)` Wrong-Bug Stack Blacklist Filter.

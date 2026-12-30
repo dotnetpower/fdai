@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! MITRE ATT&CK Enterprise v16 Threat-Intelligence Mapper, CVSS v4.0 Estimator & Threat-Hunting Module (`mitre_attack_threat_intel`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

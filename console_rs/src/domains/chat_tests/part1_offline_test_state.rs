@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part1_offline_test_state` split from `chat_tests`.
 
 #[allow(unused_imports)]

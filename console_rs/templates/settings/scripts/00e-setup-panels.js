@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: draws deployment, monitoring scope, environment and diagnostics.
  *
  * 00d-setup-view.js decides what each row says. This file keeps the last answers, draws them with the

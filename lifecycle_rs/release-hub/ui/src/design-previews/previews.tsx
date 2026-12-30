@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useRef, useState } from "preact/hooks";
 import { EvidenceNote, Status, StudioShell } from "../../../../hub/ui/src/design-previews/shell";
 import { releaseInstallationsPreviewPath, type DesignId, type Channel } from "../../../../hub/ui/src/design-previews/model";

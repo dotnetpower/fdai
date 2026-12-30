@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the Microsoft 365 mail card in Settings and the mail banner in Reports. It
 // assembles the shipped templates and drives headless Chromium through Playwright. APIs are
 // fixtures; Rust handlers and Microsoft 365 are not covered.

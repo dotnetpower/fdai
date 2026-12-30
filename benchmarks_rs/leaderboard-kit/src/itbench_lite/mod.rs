@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust offline runner for IBM Research `ITBench-Lite` (SRE · FinOps · CISO).
 //!
 //! Enforces strict Zero-Leak isolation (`is_safe_itbench_agent_input_path`),

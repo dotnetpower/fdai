@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI ontology declaration snapshot loaded from the strict rule-catalog loaders. */
 window.FDAI_ONTOLOGY_MAP = Object.freeze({
   objects: [

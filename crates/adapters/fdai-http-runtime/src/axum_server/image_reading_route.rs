@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! `POST /chat/image-reading`: a model writes down what an attached image shows. The Console keeps that
 //! text as the content of the file. The image is not stored, and the route refuses it unless an
 //! administrator turned the setting on.

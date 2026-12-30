@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust System Knowledge Service deployment preparation, Terraform plan guard,
 //! Teams app ZIP package builder, and Graph API installer.
 //! Replaces `scripts/deployment/system_knowledge/{prepare_deployment,guard_plan,build_teams_app,install_teams_app}.py`.

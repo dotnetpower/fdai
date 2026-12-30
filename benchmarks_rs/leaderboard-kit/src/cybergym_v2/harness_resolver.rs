@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Active Harness Entry-Contract Analyzer & Dispatch Constant Miner (`W2-25`..`W2-28`, `W2-34`).
 //!
 //! Deterministically inspects the active `LLVMFuzzerTestOneInput` snippet + direct caller snippet

@@ -35,6 +35,9 @@
 #          OA_POOL_CLIENT_IDS, OA_POOL_NAMES (arrays), OA_SUBS_TOTAL, OA_UNCOVERED_JSON, OA_CORE_ENV,
 #          OA_GROUP_ID (empty without a group), OA_GROUP_MISSING (reader principals that are not members yet).
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 if [[ -n "${_FDAI_OBSERVER_ACCESS_LOADED:-}" ]]; then
   return 0
 fi

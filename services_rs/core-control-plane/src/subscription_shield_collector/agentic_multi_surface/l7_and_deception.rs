@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! L7 Web/WAF/App Service/IIS, Kudu SCM remote execution, Deception Canary/Honeytoken,
 //! URL-decoded multi-vector exploitation, IP-rotated probing, and automated 4xx burst detectors.
 #![forbid(unsafe_code)]

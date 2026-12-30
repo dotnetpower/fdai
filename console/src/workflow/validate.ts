@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow authoring client - the one non-GET call the console makes,
  * kept OUT of the GET-only `OperatorApiClient` exactly like the chat backend

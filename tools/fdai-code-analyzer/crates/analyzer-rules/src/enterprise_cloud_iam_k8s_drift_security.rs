@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Enterprise Cloud IAM, Kubernetes Admission/etcd/Ingress Drift & Storage/KMS Hardening Module (`enterprise_cloud_iam_k8s_drift_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

@@ -2,6 +2,10 @@
 # Power off an on-demand runner that has had no job for IDLE_STOP_MINUTES.
 # The guest cannot release its own Azure allocation: infra/ci-runner-scaler deallocates
 # a demand VM once it reports the stopped state.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 marker="${IDLE_STOP_MARKER:-/run/fdai-ci-last-busy}"

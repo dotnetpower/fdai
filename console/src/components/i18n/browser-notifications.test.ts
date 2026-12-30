@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { afterEach, describe, expect, test } from "vitest";
 import { setLocale } from "../../i18n";
 import { browserNotificationText } from "./browser-notifications";

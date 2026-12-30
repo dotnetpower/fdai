@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Work that people registered as normal, so mandatory monitoring does not alert on it.
 //!
 //! The Console saves the entries and Core reads them. An entry is one account and one kind of work,

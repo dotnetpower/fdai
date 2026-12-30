@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* W6-022/024/026/028/029: Unified timezone-aware timestamp formatter (KST/UTC via fdaiTimezone) */
       function ovFormatTimestamp(iso) {
         if (!iso) return "미측정";

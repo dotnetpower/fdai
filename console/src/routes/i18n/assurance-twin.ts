@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { getLocale, t as mainT, tForLocale as mainTForLocale } from "../../i18n";
 import en from "./assurance-twin.en.json";
 import ko from "./assurance-twin.ko.json";

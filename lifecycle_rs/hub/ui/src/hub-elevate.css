@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Lifecycle Hub visual layer: fluid type, two tiers of surface depth, grids that follow the
  * width of their own container, and quiet feedback on hover and press. Loaded after
  * hub-shell-compact.css and before hub-states.css (see main.tsx), so the state layer still owns

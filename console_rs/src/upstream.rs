@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust upstream HTTP client for services_rs/operator-service (:8010).
 //! Preserves fail-closed and not-measured semantics (never fabricates 0 when offline).
 

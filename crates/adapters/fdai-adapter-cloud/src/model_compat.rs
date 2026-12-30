@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Adaptive per-deployment model capability detection, payload normalization, and HTTP 400
 //! auto-negotiation for Azure OpenAI / OpenAI-compatible chat deployments.
 //!

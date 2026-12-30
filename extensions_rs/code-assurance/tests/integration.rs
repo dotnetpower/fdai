@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_code_assurance::sse_guard::SseLeaseDropGuard;
 use fdai_code_assurance::supply_chain_guard::{
     audit_github_actions_pinning, detect_hidden_unicode, detect_package_worm,

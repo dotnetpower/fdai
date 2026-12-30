@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pillar 1: 6 Physical, Cryptographic & Information Conservation Laws (Zero-I/O, Cloud + On-Premises).
 //!
 //! Laws enforced without signature hardcoding:

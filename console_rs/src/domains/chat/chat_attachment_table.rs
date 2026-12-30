@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The rows of an attached table for the model, only with the setting on. E-mail and IP addresses get a
 //! number instead, the same one everywhere in the file, so that rows of one person still belong together.
 

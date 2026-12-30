@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- SCHEDULED REPORT EMAIL DELIVERY (SRP MODULE) ---------------- */
     (function () {
       var section = document.getElementById("evRepScheduleSection");

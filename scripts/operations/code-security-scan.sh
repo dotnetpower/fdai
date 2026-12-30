@@ -23,6 +23,10 @@
 # the offline Trivy and OSV databases; those are the only steps that use the network. The scan
 # itself runs with --network none, and every scanner runs inside bubblewrap with the folder
 # mounted read-only. FDAI_CODE_SECURITY_HOME defaults to ~/.cache/fdai-code-security.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d; s/^# \{0,1\}//'; }

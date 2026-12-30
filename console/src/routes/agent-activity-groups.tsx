@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { AuditItem } from "../types";
 import { TimelineStepList, type TimelineStepEntry } from "../components/domain-primitives";
 import type { BadgeTone } from "../components/status-badge";

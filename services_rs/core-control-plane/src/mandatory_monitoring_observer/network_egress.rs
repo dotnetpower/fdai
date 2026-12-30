@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads which ways to the internet exist, which of them are recorded, and what the records show.
 //!
 //! Original traffic stays in Azure. FDAI keeps one small row per way out, the time at which each

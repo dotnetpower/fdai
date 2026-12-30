@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The part of check_screen.cjs that needs eyes and themes: opens a screen and one detail panel in
 // both languages, both themes, and desktop and phone width. It reports text that is hard to read
 // against its background, content wider than the window or cut off at its edge, and script errors, and keeps a picture of

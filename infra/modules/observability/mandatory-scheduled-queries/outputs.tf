@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "scheduled_query_rule_ids" {
   description = "Map of mandatory Scheduled Query Rule keys to ARM resource IDs. Primary keys are the rule key; additional workspaces use <workspace_key>/<rule_key>."
   value       = { for k, v in azurerm_monitor_scheduled_query_rules_alert_v2.mandatory : k => v.id }

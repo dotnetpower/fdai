@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hub lifecycle commands (suppression window, authority lowering, break-glass / kill switch)
 //! consumed over the signed agent-pull channel `GET /v1/installations/{id}/commands/active`.
 //!

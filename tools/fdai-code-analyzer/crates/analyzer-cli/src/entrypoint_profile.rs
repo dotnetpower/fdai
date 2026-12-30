@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! AST-backed Entrypoint Input Contract Profiler (`entrypoint_profile`).
 //!
 //! Classifies the input contract consumed by product entrypoints (`main`, HTTP/gRPC/CLI handlers)

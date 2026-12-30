@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_container_app_job" "migrate" {
   for_each                     = var.enable_migration_jobs ? local.kinds : toset([])
   name                         = "caj-${var.prefix}-${each.key}-migrate"

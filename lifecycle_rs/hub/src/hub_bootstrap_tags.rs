@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure resource tag parsing, validation, CLI formatting, and tag-policy failure classification.
 
 use crate::hub_bootstrap_exec::FailureClassification;

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Global provider-schema watcher. Root ownership isolates the Job from the
 // broad compute module dependency graph while preserving its runtime contract.
 

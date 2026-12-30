@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Private-network egress profile for Lifecycle Hub `/setup`.
 //!
 //! Non-public network modes create no public ingress, so each new installation names its outbound

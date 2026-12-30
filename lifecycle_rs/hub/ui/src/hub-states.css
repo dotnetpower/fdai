@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Lifecycle Hub state layer: hover and pressed feedback, forced-colors (high contrast), and print.
  * Loaded last (see main.tsx) so these rules settle every interactive and media state. */
 :root {

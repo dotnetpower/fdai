@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "cloud_init" {
   description = "Cloud-init document for azurerm_linux_virtual_machine.custom_data."
   value       = local.cloud_init

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 8: AI 채팅 (`chat`, fullscreen 3-pane workspace + global right sidebar + SSE).
 //! Owned by the `chat` domain stream.
 

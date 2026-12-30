@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The answer about a table or a log of sign-ins, written from its counts without a model.
 
 use super::chat_attachment_analyzer::ChatAttachmentAnalysis;

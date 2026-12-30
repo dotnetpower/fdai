@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       function ensurePanelLiveReset(panelId, reasonText) {
         if (!panelId || livePanelResetDone.has(panelId)) return;
         livePanelResetDone.add(panelId);

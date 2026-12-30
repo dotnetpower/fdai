@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Workload execution boundary for Lifecycle Agent: shell-free `kubectl` AKS rollout/rollback
 //! executor + deterministic in-memory state-machine executor for verification and dry-run.
 

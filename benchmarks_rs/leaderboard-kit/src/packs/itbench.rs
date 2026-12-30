@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! ITBench (`itbench-hub/ITBench` SRE / CISO / FinOps) harness scaffold and validator.
 
 use crate::packs::{write_file_checked, ScaffoldOptions, ValidationReport};

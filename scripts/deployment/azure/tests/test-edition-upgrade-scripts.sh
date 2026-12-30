@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Synthetic mock regression suite for Lite-to-Enterprise upgrade, DB migration,
 # and Track B topology expansion shell scripts (zero live Azure calls).
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

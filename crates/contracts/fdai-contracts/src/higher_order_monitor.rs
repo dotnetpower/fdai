@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! FDAI Higher-Order Thought (HOT) Metacognitive Monitor Contracts.
 //!
 //! Defines serialization-safe wire contracts for FDAI's second-order reasoning and epistemic

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
 use ring::digest::{digest, SHA256};
 use serde_json::{Map, Value};

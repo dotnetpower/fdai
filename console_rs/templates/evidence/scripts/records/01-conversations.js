@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- past conversations: what was asked in this Console, and what FDAI sent to other channels ---- */
     const CV_KINDS = { asked: ["물어본 대화", "Asked in the Console"], sent: ["FDAI가 보낸 알림", "Sent by FDAI"] };
     const CV_STATES = {

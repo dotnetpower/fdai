@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { createPortal } from "preact/compat";
 import type { AgentOperationalActivityMessage } from "../agent-operational-activity";
 import type { LiveConnectionStatus } from "../hooks/use-live-stream";

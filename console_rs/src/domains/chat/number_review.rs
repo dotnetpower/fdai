@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Compares every number of an answer with its record: what it counts, whose record it is, and whether it
 //! is the whole. It runs after the answer was sent and only observes: no answer changes because of it.
 //! What it finds is kept with the question, so that its mistakes are known before it may stop an answer.

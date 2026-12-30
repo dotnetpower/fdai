@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Values this runtime reports about itself: each one says what was checked, or that nothing was.
 
 use fdai_domain_core::audit_hash_chain::verify_hash_ancestry_window;

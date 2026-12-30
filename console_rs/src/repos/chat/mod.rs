@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 8 (`chat`, 3-pane workspace + SSE) PostgreSQL repository.
 //! Provides bounded, read-only SQL grounding against local PostgreSQL tables
 //! (`conversation_outbound_delivery`, `ontology_resource`, `ontology_link`,

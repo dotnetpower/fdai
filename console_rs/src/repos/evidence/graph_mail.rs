@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Report mail through Microsoft 365: the saved connections, the test mail, and its record.
 //!
 //! Two ways exist and one is in effect: a sender account that signed in to the deployment's Logic App,

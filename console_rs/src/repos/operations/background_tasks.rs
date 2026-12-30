@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Background tasks (`operations/background-tasks`) PostgreSQL repository.
 //! Separates read-only operator investigations (`operator_background_task_projection`)
 //! from inventory sync progress ledgers (`inventory_progress_event`) so callers never

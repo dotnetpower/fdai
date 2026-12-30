@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Alerts that monitoring raised. An alert is no incident and no rule finding, so it has its own source.
 
 use super::operations::brief;

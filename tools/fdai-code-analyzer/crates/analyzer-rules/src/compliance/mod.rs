@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! OWASP Top 10 (2021/2025), CWE Top 25 (2024/2025), MITRE CWE 5.0 Compliance Metadata,
 //! Auto-Remediation Patch Templates (`SARIF fixes[]`), and Audited Inline Suppression Engine.
 

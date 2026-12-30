@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Results of each area. The rule results are the rows of the operating outcomes, so the two pages
 //! always agree.
 

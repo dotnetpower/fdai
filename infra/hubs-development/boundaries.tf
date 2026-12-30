@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   kinds = toset(["release", "target"])
   tags  = { purpose = "hub-development-validation", production = "false" }

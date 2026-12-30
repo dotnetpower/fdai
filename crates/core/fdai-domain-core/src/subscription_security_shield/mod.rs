@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, zero-I/O Subscription-Wide Security Attack-Path Reasoning & Alerting Engine.
 //!
 //! Evaluates an ontology snapshot covering EVERY resource in a customer's Azure subscription

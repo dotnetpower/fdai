@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_map_action_kind_to_stage` split from `live_infra`.
 
 #[allow(unused_imports)]

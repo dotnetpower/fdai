@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks the Cosign signature of an FDAI release image before it is installed.
 //!
 //! The release pipeline signs each image without a stored key: GitHub proves which workflow runs, the

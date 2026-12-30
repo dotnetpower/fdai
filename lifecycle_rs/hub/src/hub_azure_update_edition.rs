@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The edition of an installation: which menus its Console and Operator API offer.
 //!
 //! `lib/edition.sh` of the update script reads and changes it. This file reads the same settings during discovery

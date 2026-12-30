@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Deterministic Kubernetes Operational Ontology & Anomaly Auditor.
 //!
 //! 100% general-purpose SRE cluster health audit (zero fault-specific hardcoding).

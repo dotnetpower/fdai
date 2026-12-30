@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 "use strict";
 
 // Draws the planned network as one SVG. Traffic runs from the operator on the left to the internet

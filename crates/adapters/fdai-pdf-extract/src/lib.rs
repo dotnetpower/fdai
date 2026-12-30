@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust permissive PDF extractor, layout/table analyzer, and Azure-compatible exporter.
 
 pub mod export;

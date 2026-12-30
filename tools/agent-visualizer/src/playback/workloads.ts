@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { copy, type AgentId, type Copy } from "../model";
 import { codeGraph, functionById } from "../source-graph";
 

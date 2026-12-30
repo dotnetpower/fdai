@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, it } from "vitest";
 import fixture from "./alert-quality.backend.fixture.json";
 import { ALERT_UNKNOWN_FACET, filterAlertFindings } from "./alert-quality.facets";

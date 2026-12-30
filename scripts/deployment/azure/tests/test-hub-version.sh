@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Regression tests for scripts/build/hub-version.sh: the last number of the Hub version goes up with
 # each commit, and every image build that contains fdai-hub gets that version.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

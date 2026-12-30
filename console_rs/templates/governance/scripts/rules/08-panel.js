@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // The detail of the chosen row. `body(o, put)` writes the panel; details from the server arrive in a second call of `put`.
     /** Drops the note with live counts that the server adds, and the internal names of the repair steps. */
     const clean = (t) => String(t || "").replace(/\s*\[(실제 운영 평가|Live eva)[\s\S]*$/, "").replace(/(HIL 승인을 거치는 )?`?remediate\.[a-z-]+`?( 조치를 통해| 교정 템플릿을 통해| 템플릿을 통해|를 통해| 조치로| 및| 조치 및|로)?\s*/g, (all) => (isEn() ? all : "")).trim();

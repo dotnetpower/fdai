@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { Message } from "./workflow-builder.chatpanel";
 import type { ChatSlots, ChatStage } from "./workflow-builder.chat";
 import {

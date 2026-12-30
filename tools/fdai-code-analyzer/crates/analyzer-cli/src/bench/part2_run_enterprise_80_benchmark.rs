@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_run_enterprise_80_benchmark` split from `bench`.
 
 #[allow(unused_imports)]

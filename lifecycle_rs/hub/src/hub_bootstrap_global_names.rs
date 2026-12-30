@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only check of the planned names that must be unique in all of Azure.
 //!
 //! Azure refuses a name that somebody else uses only in the middle of an installation. The wizard asks

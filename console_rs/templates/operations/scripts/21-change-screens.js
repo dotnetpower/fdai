@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 6. CHANGE REQUESTS AND CHANGE CALENDAR ----------------
        Both screens read the same three lists, so a request can name the freeze it runs into.
        A list that could not be read is never shown as an empty one. */

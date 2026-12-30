@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Keyboard paging for the Lifecycle Hub concept screens: Left/Right move through the story, Escape opens the index.
 (function () {
   var pages = [

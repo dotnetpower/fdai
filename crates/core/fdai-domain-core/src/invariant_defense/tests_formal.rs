@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Invariant Defense Formal & Adversarial Fuzzer Verification Suite:
 //! - 12 Real-World APT Campaigns x 100,000 Enterprise Benign Events
 //! - Byzantine-Robust Baseline Poisoning Rejection (500 poisoned events rejected)

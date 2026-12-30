@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! T0 CallGraphIndex (`INV-01`, `INV-03`):
 //! Builds a strictly bounded (`K <= 16` candidate functions) call-graph index and
 //! locates verified target source via `nm -C --defined-only -n`, `llvm-symbolizer`,

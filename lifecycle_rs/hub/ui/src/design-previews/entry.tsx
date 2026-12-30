@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { resolvePreview } from "./model";
 
 // Statically replaced by Vite: in a production build this is `false` (unless explicitly opted

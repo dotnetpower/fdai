@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads the role assignments a subscription inherits from its management groups and the tenant.
 //!
 //! The Resource Graph query of the inventory returns assignments in a subscription only. An

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain I: Observability Blinding, Audit Tampering & Dataplane Blindspot Detectors (`DET-089`..`DET-099`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

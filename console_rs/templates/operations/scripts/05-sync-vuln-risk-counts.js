@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* @include: operations/scripts/05b-risk-screen.js */
     /* deferred via registerPanelRenderer("vulnerability-risk") (Wave 4 R040) */
 

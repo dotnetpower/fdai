@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks on PostgreSQL that model calls without a tier are counted apart from T1 and T2.
 
 use super::*;

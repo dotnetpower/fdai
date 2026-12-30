@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ComponentChildren } from "preact";
 import { routeHref } from "../router";
 import { t } from "./i18n/evidence";

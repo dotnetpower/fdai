@@ -5,6 +5,10 @@
 #
 # Usage: AZURE_SUBSCRIPTION_ID=<expected> AZURE_TENANT_ID=<expected> \
 #   ./register-runner.sh <owner>/<repo> [ops_rg] [vm_name] [runner_user] [parallelism]
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO="${1:?usage: register-runner.sh <owner>/<repo> [ops_rg] [vm_name] [runner_user] [parallelism]}"

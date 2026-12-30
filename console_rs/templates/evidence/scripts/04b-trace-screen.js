@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- EXECUTION TRACE (shared parts and shared drawer) ----------------
        A list of cases on the left, the recorded steps of the chosen case on the right. A step opens the
        shared detail drawer. Only the step gaps are known: a record keeps when it was written, and only a

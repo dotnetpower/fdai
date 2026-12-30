@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Azure support case-opening contract: the wait state shown after "Azure 지원 요청" while the
 // read-only draft request is in flight. The pure model is extracted by its source markers and
 // evaluated in a bare vm context; structural contracts are asserted against the shipped sources.

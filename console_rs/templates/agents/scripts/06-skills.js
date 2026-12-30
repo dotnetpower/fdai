@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /** Tools and procedures by the name of the agent they are sorted under, for the drawer of an agent. */
     const SKILLS = [];
     const skillState = { measured: false };

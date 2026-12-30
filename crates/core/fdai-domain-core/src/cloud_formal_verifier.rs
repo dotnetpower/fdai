@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Formal Cloud Security Verifier (`cloud_formal_verifier.rs`).
 //!
 //! Grounded in ZELKOVA (FMCAD'18), TIROS (CAV'19), TAC (arXiv'23), CloudLens (arXiv'24),

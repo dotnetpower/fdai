@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Ownership-only wire values and local input guards. None of these guards grants authority. */
 import { identityForMutationIntent } from "../mutation-intent";
 import { PANTHEON } from "./agents.model";

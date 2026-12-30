@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic live framework control evaluator and canonical scope resolver.
 //!
 //! Evaluates technical controls across MCSB, CAF, WARA, WAF, ALZ Review, Go-Live, CASA,

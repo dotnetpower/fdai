@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Binary & Entrypoint Reachable Image SCA (`reachability.rs`).
 //!
 //! Differentiates FDAI from Azure Container Registry / Defender by tracing from the container's

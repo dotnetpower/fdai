@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // A small path-based router for the operator screens listed in `Route`. No history library: the
 // Hub UI is intentionally small, and Preact's built-in state plus `history.pushState` cover it
 // without extra dependencies. `navigation.ts` names each screen and holds the sidebar model.

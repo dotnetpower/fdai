@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage-3 Bounded DPLL(T) SMT v2 Path Feasibility Solver (Dead-Branch Veto).
 //!
 //! Proves when a candidate flow path traverses mathematically unsatisfiable branch guards:

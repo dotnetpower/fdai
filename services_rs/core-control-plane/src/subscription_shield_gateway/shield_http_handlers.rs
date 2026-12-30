@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `shield_http_handlers` of `subscription_shield_gateway`.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

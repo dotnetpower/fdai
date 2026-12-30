@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Configuration Baselines (`operations/configuration-baselines`) PostgreSQL repository.
 //! Merges active `baseline-evaluation:outcomes:*` (when present) or 7-day `hil_park:*`
 //! `config_drift` records with open `ontology_finding` posture violations, deduplicated by

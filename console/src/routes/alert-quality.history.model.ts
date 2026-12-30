@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Exact request/terminal projections; this decoder grants no approval or execution authority. */
 import {
   ALERT_MAX_PROJECTION_BYTES, alertQualityTimestamp, alertQualityTimestampMicros,

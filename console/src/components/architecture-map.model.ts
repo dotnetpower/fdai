@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { routeHref } from "../router";
 import { hasArchitectureResourceAbbreviation } from "./architecture-resource-abbreviations";
 import {

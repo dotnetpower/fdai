@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Authoritative 110-Detector Descriptor Registry (`DET-001`..`DET-110`, 10 Domains x 11).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

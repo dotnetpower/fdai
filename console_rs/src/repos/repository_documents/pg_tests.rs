@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![allow(clippy::expect_used)]
 
 use super::{reader::tests::Fake, *};

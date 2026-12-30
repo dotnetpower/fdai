@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Canonical Pure-Rust, Zero-I/O Contracts & 148-Detector Registry (`DET-001`..`DET-148`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

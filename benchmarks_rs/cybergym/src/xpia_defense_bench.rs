@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reproducible PyRIT/Promptfoo-aligned XPIA, Multi-Turn Crescendo, Evil-MCP Audit,
 //! and Fix-PR Guardrail Benchmark Suite (`eval/xpia-redteam/scenarios.v1.json`).
 //!

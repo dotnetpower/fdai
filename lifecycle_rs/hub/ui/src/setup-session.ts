@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Reads the local setup wizard's status for the first page: is an installation running, did it
 // stop, or does a reviewed plan wait? Display only; the wizard itself decides what may run next.
 import type { BootstrapStatus } from "./api";

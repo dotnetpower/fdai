@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-PII & secret-material outbound guard and Windows `.cmd`/`.bat` shim prompt sanitizer
 //! for `fdaictl`'s optional Copilot CLI advisory bridge.
 #![forbid(unsafe_code)]

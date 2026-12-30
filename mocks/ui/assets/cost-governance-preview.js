@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { bindWorkspaceTabs } from "./settings-workspace-tabs.js?v=overview-quality-v2";
 
 const root = document.querySelector("[data-overview-tabs]");

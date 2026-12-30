@@ -11,6 +11,10 @@
 # The commands run in the database pod over its local socket, so no password is read or printed.
 #
 # Exit codes: 0 success, 1 failure, 2 usage or precondition.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 umask 077

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Read-only impact summary, selectable relationship graph, and evidence boundary presentation. */
 
 import { useEffect, useState } from "preact/hooks";

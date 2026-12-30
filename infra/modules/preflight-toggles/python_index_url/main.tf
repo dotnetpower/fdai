@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # python_index_url capability-mode toggle.
 #
 # Data-only module. Emits the pip index URL + trusted-host list a

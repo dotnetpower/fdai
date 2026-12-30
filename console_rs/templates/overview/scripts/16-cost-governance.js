@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* ---------------- COST GOVERNANCE ---------------- */
       // <ov-cost-figures>
       /** Money in the currency of the bill. An amount above zero never reads as zero. */

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use serde_json::Value;
 use std::fs::OpenOptions;
 use std::path::Path;

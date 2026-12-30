@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified 148-Detector Extended Security Shield Orchestrator (`DET-001`..`DET-148`)
 //! & Bitemporal Security Ontology Promotion Bridge (`AP-17`..`AP-30`).
 #![forbid(unsafe_code)]

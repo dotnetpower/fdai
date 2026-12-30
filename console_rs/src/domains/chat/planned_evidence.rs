@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The records that answer one question: the model proposes which ones, fixed statements read them.
 
 use super::*;

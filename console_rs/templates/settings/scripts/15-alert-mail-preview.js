@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- ALERT MAIL: LEVELS AND PREVIEW (Settings > integrations) ---------------- */
     // Lets people choose which alerts leave by mail, and shows the mail that Core sends, rendered by the
     // server with the same template. Nothing is sent from here.

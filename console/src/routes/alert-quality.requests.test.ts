@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OperatorApiError, type OperatorApiClient } from "../api";
 import type { AsyncState } from "../components/ui";

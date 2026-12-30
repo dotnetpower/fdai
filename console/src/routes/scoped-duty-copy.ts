@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Route-local English source and complete Korean overlay; machine records remain unchanged. */
 import { getLocale } from "../i18n";
 

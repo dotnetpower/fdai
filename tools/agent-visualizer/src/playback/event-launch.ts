@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { MathUtils } from "three";
 import { BUS_FANOUT_DELAY, type eventFlowAt } from "./event-flow";
 

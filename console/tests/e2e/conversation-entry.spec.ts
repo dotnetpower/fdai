@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type Page } from "@playwright/test";
 import answerEvidenceEn from "../../src/deck/i18n/answer-evidence.en.json" with { type: "json" };
 import answerEvidenceKo from "../../src/deck/i18n/answer-evidence.ko.json" with { type: "json" };

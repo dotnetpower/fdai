@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 — XSS-Safe Full-Stack Live Hydration Engine (65 panels).
    Uses textContent / DOM element creation exclusively (zero untrusted innerHTML).
    Preserves honest not-measured semantics in Live mode without leaking mockup values. */

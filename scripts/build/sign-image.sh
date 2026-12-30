@@ -5,6 +5,9 @@
 # Usage: scripts/build/sign-image.sh <registry/repository@sha256:digest>...
 # Other scripts can source this file and call sign_image.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # sign_image <log tag> <registry/repository@sha256:digest>
 sign_image() {
   local tag="$1" ref="$2" attempt

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Network checks before Dry Run for Lifecycle Hub `/setup`.
 //!
 //! - Preflight runs the read-only hub check and shows each line as a setup check.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod closed_loop_assurance;
 pub mod adversarial_multimodel_debate_hot;
 pub mod azure_resource_hot_causal_shield;

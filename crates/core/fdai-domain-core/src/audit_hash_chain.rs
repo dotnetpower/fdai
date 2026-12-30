@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Links between audit records, checked by walking `previous_hash -> entry_hash` from the newest row.
 
 use std::collections::{HashMap, HashSet};

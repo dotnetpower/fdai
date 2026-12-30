@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Lifecycle Hub compact shell: at 1024px and below the sidebar becomes a sticky top bar that
  * keeps only the brand and the destinations in view. Account, language, and theme stay in the
  * workspace bar under it. Loaded after hub-launchpad.css and before hub-elevate.css (see main.tsx);

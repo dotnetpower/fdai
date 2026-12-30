@@ -2,6 +2,9 @@
 # Detect policy-forced private data services with bounded throwaway resources.
 # This helper mutates only its tagged probe resource group and verifies cleanup.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 umask 077
 

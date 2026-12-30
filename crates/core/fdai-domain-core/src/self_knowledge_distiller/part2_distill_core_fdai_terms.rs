@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_distill_core_fdai_terms` split from `self_knowledge_distiller`.
 
 #[allow(unused_imports)]

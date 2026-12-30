@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { RouteFrame } from "../route-frame";
 import type { ComponentChildren } from "preact";
 import { lazy, Suspense } from "preact/compat";

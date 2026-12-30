@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* AI cost summary: the figures of the screen, or null when they were not measured */
       document.getElementById("ovLlmCopyJsonBtn")?.addEventListener("click", () => {
         const d = liveLlmData || {};

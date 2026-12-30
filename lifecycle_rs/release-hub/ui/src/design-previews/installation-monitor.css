@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .dp-install-monitor.dp-page { padding-top: 26px; }
 .dp-install-monitor-heading { border-bottom: 1px solid var(--dp-rule); padding-bottom: 20px; }
 .dp-install-monitor-heading .dp-kicker { display: block; margin-bottom: 8px; }

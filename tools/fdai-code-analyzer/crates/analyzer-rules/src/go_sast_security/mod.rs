@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Generic Go SAST Semantic & Dataflow Security Engine (`#![forbid(unsafe_code)]`).
 //!
 //! Performs domain-scoped Go taint propagation (`DefUse` / `FieldStore` / `FieldLoad` /

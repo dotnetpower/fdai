@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { getLocale, t as mainT } from "../../i18n";
 import en from "./analytics.en.json";
 import ko from "./analytics.ko.json";

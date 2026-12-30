@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Benchmark-Agnostic Sutton Temporal-Abstraction Option Catalog (`Option <I, pi, beta>`)
 //! and Continuous Dynamic HOT/Causal State Encoder for FDAI's Universal Continual-RL Agent.
 //!

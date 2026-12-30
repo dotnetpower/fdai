@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 6. CONFIGURATION-BASELINES ---------------- */
     const BASELINES = [];
     const BL_PAGE_SIZE = 15;

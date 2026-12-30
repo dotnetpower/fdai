@@ -4,6 +4,9 @@
 #
 # To wipe volumes as well, run `make dev-nuke`.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"

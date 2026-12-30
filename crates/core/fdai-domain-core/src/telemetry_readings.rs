@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What stored settings and telemetry of a resource say: which guards are on, and how much stress a
 //! metric value means. The control plane and the Console both read them here, so they agree.
 

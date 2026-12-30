@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Chat Command Deck 7-Stage Vulnerability Pipeline & Pearl Rung-3 Ontology Causality Context Helper.
 //!
 //! Single SSOT helper shared by `part6_upstream_evidence_context` and `part8_db_grounded_reply` so

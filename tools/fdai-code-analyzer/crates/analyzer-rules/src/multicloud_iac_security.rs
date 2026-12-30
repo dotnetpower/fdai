@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-Cloud IaC & Zero-Trust Service Mesh Security Module (`multicloud_iac_security`).
 //! Covers AWS Terraform/CFN (8 rules), GCP Terraform (6 rules), and Istio/ArgoCD/Helm/K8s Mesh (6 rules).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Request-origin guards shared by every loopback-bound FDAI HTTP surface.
 //!
 //! Two browser attacks reach a server that only listens on `127.0.0.1`:

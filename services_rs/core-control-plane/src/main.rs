@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #[tokio::main]
 async fn main() {
     let licensing_args: Vec<String> = std::env::args().skip(1).collect();

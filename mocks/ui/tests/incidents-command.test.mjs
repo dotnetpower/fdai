@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Focused regressions for the agent-owned Incidents command workspace. */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

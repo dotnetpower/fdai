@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Advisor & Well-Architected Posture Pure-Rust API + legacy `/advisor/*` redirects.
 //!
 //! Serves `/api/v1/advisor/*` for in-place integration across the existing 8 domains

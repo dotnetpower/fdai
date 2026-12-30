@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust independent service deployment, hydration, tfvars materialization,
 //! drift-contract, peer-state, recovery, plan-bundle, and guard-plan CLI commands
 //! (Wave 5 — replaces all 24 `scripts/deployment/service/*.py` scripts).

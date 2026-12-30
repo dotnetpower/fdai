@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // tabs.mjs - remark plugin that turns a marked region of labelled sections
 // into a tab group (like a docs-site "npm / pnpm / yarn" code switcher),
 // while the Markdown source stays readable on GitHub as plain headings +

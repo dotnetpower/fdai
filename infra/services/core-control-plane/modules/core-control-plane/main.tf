@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   teams_notification_enabled      = var.teams_notification_binding.enabled
   teams_notification_endpoint_env = "FDAI_TEAMS_NOTIFICATION_ENDPOINT"

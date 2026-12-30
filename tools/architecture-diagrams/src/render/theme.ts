@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 type ThemeVariables = Readonly<Record<`--fdai-diagram-${string}`, string>>;
 
 export const CALM_SLATE_LIGHT: ThemeVariables = {

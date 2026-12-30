@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One inventory cycle at a time across every process that shares the database.
 //!
 //! The lock belongs to its own session for the whole cycle. It is released explicitly, and

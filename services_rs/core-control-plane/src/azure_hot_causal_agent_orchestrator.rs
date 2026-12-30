@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Autonomous Multi-Agent HOT × Causality Protection Orchestrator for Azure Deployed Resources.
 //!
 //! Coordinates FDAI's accountable agents across a strictly read-only, shadow-mode, HIL-gated

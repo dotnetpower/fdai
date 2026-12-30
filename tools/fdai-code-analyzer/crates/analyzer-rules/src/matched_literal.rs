@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tells text that the code acts on from text that it only looks for.
 //!
 //! A detector, a deny list or a parser holds the same strings as an attack: `cmd.contains("/etc/shadow")`

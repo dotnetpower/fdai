@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useState } from "preact/hooks";
 import { previewPath } from "../../../../hub/ui/src/design-previews/model";
 import { filterRegisteredInstallations, recentlyReportedVersions, REGISTERED_INSTALLATIONS, reportFreshness, type ReportFilter, type ReportFreshness } from "./installation-monitor.data";

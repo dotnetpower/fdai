@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::document::{Recipient, Target};
 use super::{
     credential_digest, input, installation_id, installation_registry, issuer, query, record,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // What a detail sidebar says about one item, on every screen that builds its own text. The shipped
 // functions run here with a small fake page, in Korean and in English.
 const test = require("node:test");

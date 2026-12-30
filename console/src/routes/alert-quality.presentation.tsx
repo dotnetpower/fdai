@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Evidence and plan presentation; absent projections never become inferred operational facts. */
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";

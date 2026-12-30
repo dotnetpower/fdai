@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP helper for Microsoft 365 / Purview Unified Audit Log (UAL) attachment summarization &
 //! bilingual grounded Markdown rendering (the file is not stored, the result holds no PII).
 #![forbid(unsafe_code)]

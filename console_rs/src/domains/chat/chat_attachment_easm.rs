@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ephemeral in-memory External Attack Surface Management (EASM) CSV attachment
 //! triage, bilingual Markdown briefing, self-contained HTML report generator,
 //! and Typst vector PDF source builder for FDAI Console Command Deck.

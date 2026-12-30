@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "region" {
   description = "Azure region for the isolated development-access resources."
   type        = string

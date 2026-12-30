@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 "use strict";
 // The dashboard, live monitoring and the incident screen name the same incident the same way.
 const test = require("node:test");

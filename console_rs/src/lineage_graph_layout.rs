@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`lineage_graph_layout`).
 //! Layer: L6/L7 | Domain: autonomous_synth/lineage_graph_layout
 //! Goal: FDAI 온톨로지 전체 노드 데이터 계통(DAG) 레이아웃 정규화 좌표·커버리지 신뢰하한(Wilson LB95)·단계 비율 계산 모듈

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "identity" {
   description = "Dedicated non-executor approval bot identity."
   value = {

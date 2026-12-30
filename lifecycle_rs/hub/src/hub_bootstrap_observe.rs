@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-permission scope of an FDAI Console installation for Lifecycle Hub `/setup`.
 //!
 //! The scope is the upper bound of what FDAI can read. It grants read roles only. Which part of it

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-Role Broken Access Control (BACAgent CCS'26) & Demand-Driven Path Validator
 //! (RepoAudit ICML'25) Pure-Rust Engine (`bac_role_matrix.rs`).
 //!

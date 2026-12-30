@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The rules of the operating rules screen: the list, turning one on or off, and who did it.
 
 use super::*;

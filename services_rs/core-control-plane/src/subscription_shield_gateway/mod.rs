@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Subscription-Wide Security Shield Gateway (`core-control-plane`).
 //!
 //! Bridges live Azure Resource Graph + RBAC + NSG + Activity Log telemetry (`Huginn`/`Heimdall`)

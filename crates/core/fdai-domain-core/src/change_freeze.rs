@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a freeze period means for the changes that FDAI makes itself.
 //!
 //! During a freeze such a change waits until an administrator approves it. One administrator is

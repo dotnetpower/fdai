@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import * as THREE from "three";
 import { placeLabels, type LabelCandidate } from "./label-layout";
 import { approachLabelOpacity, functionLabelOpacity, LABEL_INTERACTION_OPACITY } from "./label-visibility";

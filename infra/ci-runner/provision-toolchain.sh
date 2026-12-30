@@ -4,6 +4,10 @@
 # Run as root from cloud-init on a new VM, or through Azure Run Command on an existing one.
 # It installs only manifest-declared packages and checksum- or fingerprint-pinned tools,
 # never signs in anywhere, and ends with fdai-deployment-cli verify-toolchain so a partial result fails closed.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 if [[ "$(id -u)" != "0" ]]; then

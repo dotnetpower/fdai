@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 5. CODE SECURITY: findings and their panels ----------------
        The list shows places to fix, because one change often settles many findings.
        Repositories, packages and rules are in 10-code-security-enterprise.js. */

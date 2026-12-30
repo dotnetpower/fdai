@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Submodule `document_causal_distiller` split from `repos::governance` for SRP compliance.
 
 use super::shield_attack_steps::{has_only_private_frontends, runs_code};

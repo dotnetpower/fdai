@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- INCIDENT SCREEN: list, chosen incident and its drawers ---------------- */
     // The server sent only the newest incidents, so the counts are not of all of them.
     let incidentListIsPartial = false;

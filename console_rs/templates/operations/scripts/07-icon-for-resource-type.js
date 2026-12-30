@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function iconForResourceType(rtype, rname) {
       if (typeof window.fdaiResolveAzureIcon === "function") {
         const resolved = window.fdaiResolveAzureIcon(rtype || "", rname || "");

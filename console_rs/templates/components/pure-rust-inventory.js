@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Auto-scanned Pure-Rust Console v1 UI & Domain Module Inventory (198 files, zero legacy TSX)
 var PURE_RUST_INV_DIGEST = "0x873c2f84c62cbcf4";
 var PURE_RUST_INV_TOTAL = 198;

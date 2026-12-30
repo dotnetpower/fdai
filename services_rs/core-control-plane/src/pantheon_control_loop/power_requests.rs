@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tells an outage of a virtual machine from a power change that somebody asked for.
 //!
 //! Azure Resource Health can report a machine as unavailable without a customer action for a short

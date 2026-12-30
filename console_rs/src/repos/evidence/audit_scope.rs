@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One definition per audit-log figure. The KPI cards, the category and severity filters, the actor
 //! list and the paging totals all read the conditions in this file, so a chip and the card next to
 //! it cannot count different records.

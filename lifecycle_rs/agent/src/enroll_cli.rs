@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Real Pure-Rust `fdai-agent enroll` CLI subcommand.
 //!
 //! Generates (or loads) an Ed25519 installation keypair, signs a canonical JSON enrollment

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The saved Azure scope record in `state_kv`: what a save and a disconnect write, and how it is read.
 #![deny(clippy::all)]
 

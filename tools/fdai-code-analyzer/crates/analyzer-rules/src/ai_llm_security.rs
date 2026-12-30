@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! OWASP LLM Top 10 (2025) 10/10 & ML Supply-Chain Security Module (`ai_llm_security`).
 //! Layer: L6/L7 | Domain: autonomous_synth/ai_llm_security
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

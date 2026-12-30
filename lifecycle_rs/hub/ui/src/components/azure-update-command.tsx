@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // A command that somebody runs elsewhere, with a button that copies it.
 import { useEffect, useState } from "preact/hooks";
 import { tr, type HubLocale } from "../locale";

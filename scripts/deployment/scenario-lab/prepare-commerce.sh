@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 readonly default_aks_store_commit="61b033448904a930f01d497ce7139aca87a1b12d"

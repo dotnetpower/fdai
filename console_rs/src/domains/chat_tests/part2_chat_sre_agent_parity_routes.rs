@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_chat_sre_agent_parity_routes` split from `chat_tests`.
 
 #[allow(unused_imports)]

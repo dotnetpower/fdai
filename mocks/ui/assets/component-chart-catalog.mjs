@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const freezeEntries = (rows, source, defaultStatus) => Object.freeze(rows.map((row) => Object.freeze({
   name: row[0],
   group: row[1],

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Exact authorized-scope decoding and principal-bound presentation selectors. */
 import type { AuthContext } from "../auth";
 import type { ConsoleDataMode } from "../console-data-mode";

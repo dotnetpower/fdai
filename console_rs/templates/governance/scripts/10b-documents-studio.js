@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ── 10b. Operational Documents Studio (editor, versions, uploads, causes and effects) ── */
     // Shared state (`activeDocStatusFilter`, `docEditorState`, `docUploadAnalysis`, `docUploadTargetId`, `DOC_BLOCK_TYPES`)
     // is hoisted in `01-escape-html.js` to guarantee zero TDZ across script initialization order.

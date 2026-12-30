@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # FDAI operator console Operator API - Azure Container App (+ migration job).
 #
 # Serves the read-only console API (`fdai.delivery.operator_api.prod:app`) with

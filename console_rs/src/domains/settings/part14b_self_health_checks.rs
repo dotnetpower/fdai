@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the health check concludes from its facts. Nothing here reads anything.
 //! A fact that could not be read stays "not checked"; it never counts as healthy.
 

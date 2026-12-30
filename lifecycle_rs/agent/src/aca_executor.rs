@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Azure Container Apps (ACA) `WorkloadExecutor` using Azure ARM REST API.
 //!
 //! Enforces FDAI's seven safeguards without shelling out to `az` CLI:

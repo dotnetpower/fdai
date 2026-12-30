@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ElkLabel } from "elkjs/lib/elk-api.js";
 import type { ElkPoint } from "elkjs/lib/elk-api.js";
 

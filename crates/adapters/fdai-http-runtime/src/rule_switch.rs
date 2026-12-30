@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Saves an on or off switch of a rule together with who changed it.
 //!
 //! The Console and the operator service both save switches. They use one statement, so a switch can

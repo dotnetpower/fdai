@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Safe Zero-Touch-First NVIDIA GPU driver verification, multi-source provenance merge,
 //! and Opt-In Tier 4 HITL read-only probe guard engine.
 //!

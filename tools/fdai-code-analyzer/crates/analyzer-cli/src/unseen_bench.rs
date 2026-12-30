@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! 8-Language Unseen Generalization & Zero-Overfitting Benchmark Suite (`unseen_bench.rs`).
 //!
 //! Evaluates HOT × Pearl Causality generalization end-to-end across 20 completely unseen scenarios

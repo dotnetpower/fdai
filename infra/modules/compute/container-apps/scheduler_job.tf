@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Scheduler tick job - a Container Apps Job (cron) that drives the scheduler
 // out-of-band, matching the event-driven / scale-to-zero shape
 // (docs/roadmap/app-shape.instructions.md; P2-6).

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser scenarios for the detail panel contract. Run through detail_panel_browser.check.cjs:
 //   node tests/detail_panel_browser.check.cjs
 // Exit codes: 0 all checks pass, 1 a check failed, 2 Playwright/Chromium is not available.

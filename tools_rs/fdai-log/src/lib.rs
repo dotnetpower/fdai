@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust bounded-memory streaming security log analyzer CLI (`fdai-log`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

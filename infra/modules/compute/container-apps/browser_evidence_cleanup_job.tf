@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Bounded browser-evidence retention cleanup. This Job reuses the inventory
 // identity for ACR and Key Vault access and never receives executor authority.
 resource "azurerm_container_app_job" "browser_evidence_cleanup" {

@@ -6,6 +6,10 @@
 # created only when absent (never overwritten, fail closed on read errors), PKCS#8 v2
 # signing key format, ARM probes, no `latest` image default, digest-pinned deploys, Agent
 # /state persistence + probes + narrowed RBAC, and the release manifest agent digest.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

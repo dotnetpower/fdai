@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Complete Axum 0.8 router and security/validation boundary for Release Hub.
 
 use crate::hub_state::{

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Overview figures and labels: headline totals agree with the rule table, unmeasured data is never
    shown as a value, and category, bucket and link helpers read server data as it is.
    Pure blocks are executed from the template sources; nothing here touches a network or a DOM. */

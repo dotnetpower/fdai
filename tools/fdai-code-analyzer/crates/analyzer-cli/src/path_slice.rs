@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Product-Core AST Path Slicer (`path-slice` v2).
 //!
 //! Bridges Tree-sitter Polyglot AST (`analyzer-frontends`), CSR `CodeEdb`, Interval/Octagon

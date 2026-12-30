@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import "./login-backdrop.css";
 
 /** Root class of the decorative sign-in backdrop; `login-backdrop.css` owns every visual rule. */

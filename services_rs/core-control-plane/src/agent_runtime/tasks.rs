@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stored Python tasks and their schedules.
 //!
 //! An owner stores a task and plans it. Nothing here runs it: Huginn turns a due time into a

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! `POST /chat/number-reading`: a second model reads which record line each number of an answer comes
 //! from. The Console compares that with the records and can send the numbers that don't fit back as
 //! `doubts` for a second look. The route reads no record and changes nothing.

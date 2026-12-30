@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { OntologyEdge, OntologyNode } from "../components/ontology-graph";
 import { formatNumber, t } from "./i18n/ontology";
 import { ontologyDeclarationHref } from "./ontology-object-type-detail";

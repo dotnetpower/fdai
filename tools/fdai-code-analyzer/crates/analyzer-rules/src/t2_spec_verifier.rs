@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Neuro-Symbolic T2 Spec Proposal -> T0/T1 Deterministic Static Proof Verifier
 //! (`t2_spec_verifier.rs`, grounded in IRIS ICLR'25, LLMDFA NeurIPS'24, JScamd USENIX Sec'26,
 //! and DeepDFA ICSE'24).

@@ -8,6 +8,10 @@
 #   3. SAST-Benchmark Rust v0.5.2 (1,250 cases, 25 CWEs) + Go / PHP / Ruby / Bash
 #
 # Zero benchmark-specific flags or overrides are passed to the analyzer binary.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

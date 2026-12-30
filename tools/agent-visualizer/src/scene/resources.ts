@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import * as THREE from "three";
 
 /** Reverse acquisition order on success or partial construction failure, without hiding cleanup errors. */

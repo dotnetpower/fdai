@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "env_name" {
   description = "Container Apps environment name (CAF: cae-<workload>[-env][-region])."
   type        = string

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Changes the record of an alert that was already sent, when more about it becomes known.
 
 use super::*;

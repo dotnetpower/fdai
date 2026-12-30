@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unit and live loopback HTTP tests for multi-surface agentic intrusion detectors.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

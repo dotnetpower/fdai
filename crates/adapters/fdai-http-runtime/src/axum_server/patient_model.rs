@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Asks the model for one chat answer. A busy model (HTTP 429) is asked again only after the time that
 //! Azure names, and not at all when that takes longer than an operator would wait.
 

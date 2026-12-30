@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Static Analysis Core 2.0: Steensgaard Alias Equivalence, Async/Promise/Closure/Middleware
 //! Propagation Overlay, and Generic Finite-State Typestate Automaton (`#![forbid(unsafe_code)]`).
 

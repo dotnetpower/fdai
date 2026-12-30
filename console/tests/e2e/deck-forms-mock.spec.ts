@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type FrameLocator, type Page } from "@playwright/test";
 
 import { openDeck, origin, pressPreview } from "./deck-mock-page";

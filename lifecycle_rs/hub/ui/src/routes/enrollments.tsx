@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useRef, useState } from "preact/hooks";
 import { hubApi, HubApiError, type BindableInstallation } from "../api";
 import { effectiveSelection, isSelectable, optionLabel } from "../bindable-installations";

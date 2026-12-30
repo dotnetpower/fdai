@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Isolated Differential Oracle Verifier, Wrong-Bug Signature Recorder,
 //! Winning PoC Persistence, and Bounded Crash Minimizer (`INV-06`, `W3-01`, `W3-10`).
 

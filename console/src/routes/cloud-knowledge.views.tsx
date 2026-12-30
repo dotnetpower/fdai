@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Cloud-knowledge presentation; API requests and authority remain with the panel and server. */
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";

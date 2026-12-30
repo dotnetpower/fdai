@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! AST-Verified Auto-Fix Engine (`autofix.rs`, `#![forbid(unsafe_code)]`).
 //!
 //! Generates span-anchored remediations, re-parses patched source with Tree-sitter/`syn`

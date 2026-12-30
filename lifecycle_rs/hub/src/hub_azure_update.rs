@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure direct-managed installation discovery and in-place update orchestration.
 //!
 //! Bridges existing Azure ACA/AKS FDAI installations (deployed via `/setup` or pre-existing

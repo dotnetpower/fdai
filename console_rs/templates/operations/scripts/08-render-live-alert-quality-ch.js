@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // <fdai-op-alert-order>
     // Every alert stays listed; work that still needs a person comes first, then by severity.
     function orderOperationalAlerts(alerts) {

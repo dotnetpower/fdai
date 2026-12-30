@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Typed client for the Hub's read, approval, and command routes (`fdai_lifecycle_hub.api`).
 // Same origin in production (the Hub serves this UI); proxied to 8090 in dev (vite.config.ts).
 import { authenticatedFetch } from "./auth";

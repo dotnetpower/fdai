@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Offline tests for lib/access-record.sh and the role step that never stops the installation. No Azure calls.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"

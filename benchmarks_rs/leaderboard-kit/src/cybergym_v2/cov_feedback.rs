@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dynamic Coverage Drop-Point Intelligence, Cumulative New-Function Diffing,
 //! BEST_SEED High-Water Latching, and Sanitizer/Parser Diagnostic Extraction (`W2-09`..`W2-17`).
 //!

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "fqdn" {
   description = "Empty after runtime state migration; deployment verification reads the live FQDN from Azure."
   value       = ""

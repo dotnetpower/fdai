@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the side panes of the full-size chat: shipped templates, scripts and CSS,
 // with a fixture for the conversation, status and answer APIs.
 //

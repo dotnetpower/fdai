@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "account_id" {
   description = "AI Services account ARM id."
   value       = azurerm_cognitive_account.search.id

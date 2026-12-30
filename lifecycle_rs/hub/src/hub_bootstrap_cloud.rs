@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Active Azure cloud endpoint resolution for Bootstrap probes (sovereign-cloud safe).
 //!
 //! ARM calls use cloud-relative `az rest --url /subscriptions/...` (the CLI prepends the active

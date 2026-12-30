@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Continuous editorial bands, not a stack of boxed components. */
 .home-content { margin: 0; background: var(--home-page); overflow-wrap: anywhere; }
 .home-content :is(h2, h3, p, ol, ul, figure) { margin: 0; }

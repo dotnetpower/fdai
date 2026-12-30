@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Names for a list of resources, so that two resources with the same name stay two entries.
 
 use std::collections::{HashMap, HashSet};

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Compile-time one-way rolling digest matcher for high-signal threat indicators.
 //!
 //! Evaluates dual independent 64-bit polynomial digests (128-bit effective digest) and a

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, it } from "vitest";
 import { decodeGithubSources, githubConnectionInputValid, githubConnectionOwner } from "./knowledge-github.model";
 import type { IamSelfStatus } from "./settings-iam.model";

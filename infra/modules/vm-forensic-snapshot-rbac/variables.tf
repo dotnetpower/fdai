@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "target_scope_id" {
   description = "Exact Azure Resource Group or Virtual Machine ARM resource id opted into Danger Zone forensic snapshot inspection. Subscription-wide scopes are rejected."
   type        = string

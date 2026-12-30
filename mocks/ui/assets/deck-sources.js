@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Command deck study (deck.html): one conversation surface that replays every response form with
 // one turn anatomy. The answer form streams a grounded one-shot reply, the investigation form
 // replays fixtures/adaptive/*.json, and the incident, change, and memory forms come from

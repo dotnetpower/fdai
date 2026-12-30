@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL Durability Bridge for Mandatory 35-Control Observer Snapshots & Baselines (Wave 4 / P3 + Audit BUG-03).
 //!
 //! Persists and hydrates generation-to-generation `ArgSecuritySnapshot` state and 14-day off-hours

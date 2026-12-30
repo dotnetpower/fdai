@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "action_group_id" {
   value       = azurerm_monitor_action_group.primary.id
   description = "Action group all standard/medium alerts fire to (Teams + Email + Webhook)."

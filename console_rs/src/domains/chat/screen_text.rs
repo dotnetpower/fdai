@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the operator had open in the console when asking. Every detail panel shows values from its own
 //! screen, and a question from there is about exactly those. The browser sends them as text, so they are
 //! told apart from records: the answer says that the screen shows them, and a record wins.

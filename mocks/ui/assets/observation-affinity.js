@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Synthetic, page-local affinity interactions. No service calls or persisted settings.
 import { readOntologySnapshot } from "./ontology-instance-reader.js";
 import { createOntologyPicker } from "./ontology-instance-picker.js";

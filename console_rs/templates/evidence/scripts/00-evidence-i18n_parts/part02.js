@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     "전체 3개 구독 비용 가시성": "Cost visibility across all 3 subscriptions",
     "비용 관리 지표 미수집 상태 해소 · 전체 3개 구독 비용 가시성": "Resolve uncollected cost governance metrics · Cost visibility across all 3 subscriptions",
     "비용 가시성": "Cost visibility",

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // English for the ontology, architecture, managed scope, workflow editor and automation template screens.
 Object.assign(window.__FDAI_I18N_CATALOG__, {
   // Resource types and records

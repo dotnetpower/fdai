@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the shield must still know after a restart: which findings were told, who usually acts, and the counts of
 //! attacks that go on for hours. Without it every restart tells all findings again and takes everyone for known.
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Inbound MCP (Streamable HTTP) & A2A (Agent-to-Agent) Gateway for Domain 7 Labs.
 //!
 //! Enforces FDAI Constitutional boundaries inside `lab-sandbox`:

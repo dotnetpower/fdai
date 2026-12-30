@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Local-only rendering and selection for the source-aligned Operations fixtures. */
 (function () {
   "use strict";

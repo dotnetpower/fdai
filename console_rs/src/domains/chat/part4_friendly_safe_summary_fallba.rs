@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part4_friendly_safe_summary_fallba` split from `chat`.
 
 #[allow(unused_imports)]

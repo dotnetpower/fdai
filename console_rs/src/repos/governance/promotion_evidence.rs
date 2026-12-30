@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What each action type has shown before it may make real changes, for the console and the reports.
 //!
 //! The numbers come from the same query and limits that Core uses for its decision. A value that

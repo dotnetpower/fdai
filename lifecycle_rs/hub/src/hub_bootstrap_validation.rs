@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Input validation and plan-detail builders for Lifecycle Hub `/setup` bootstrap.
 
 use crate::hub_bootstrap::BootstrapMatrixSelection;

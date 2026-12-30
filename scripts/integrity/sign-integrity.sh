@@ -34,6 +34,9 @@
 #   FDAI_INTEGRITY_SIGNATURE_OUT alternate signature output for index-only hooks
 #   FDAI_INTEGRITY_SOURCE        worktree (default) or index
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

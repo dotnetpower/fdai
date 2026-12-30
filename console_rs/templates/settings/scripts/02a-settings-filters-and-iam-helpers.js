@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Draws the list for the search word and the state, and keeps both in the address.
     function filterCollectors(opts) {
       window.fdaiSetupPanels.drawCollectors();

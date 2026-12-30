@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Resumable checkpoint for bounded live assurance runs. */
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";

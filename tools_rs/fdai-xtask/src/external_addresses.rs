@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keeps the list for the firewall request complete.
 //!
 //! A company opens its firewall before the installation, and each later opening can take days. Every

@@ -2,6 +2,10 @@
 #
 # Resolve the local contributor deployment target from explicit automation
 # inputs or the active Azure CLI account. This file is sourced by azd-up.sh.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   set -euo pipefail
 fi

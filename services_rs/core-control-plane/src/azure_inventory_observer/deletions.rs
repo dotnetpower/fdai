@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the inventory must remember to delete resources correctly.
 //!
 //! Resource Graph answers minutes late. A resource that the ARM listing already showed as deleted

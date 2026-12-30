@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Settings: deployment, monitoring scope, environment and diagnostics on the shared parts (data-parts). */
 [data-parts] > .sl-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fp-gap); container-type: inline-size; }
 .sl-setup > *, .sl-setup .fp-split > * { min-width: 0; margin: 0; }

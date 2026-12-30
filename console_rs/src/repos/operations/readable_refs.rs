@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Turns machine identifiers in operations payloads into values an operator can read or filter by:
 //! Azure Policy definition GUIDs into policy names, and scope hashes into subscription ids.
 

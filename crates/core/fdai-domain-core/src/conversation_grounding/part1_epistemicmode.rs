@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer: L6 | Domain: auto_healed
 //! SRP submodule `part1_epistemicmode` split from `conversation_grounding`.
 pub mod part3_vclaim_verifier;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Exact selection of the live property check that really answers a framework control.
 //!
 //! A control is evaluated only when both its target service and the measured property are named.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-Dependency Declarative AG-UI Surface Compiler & Pure-Rust Graph/Chart Layout Engine.
 //!
 //! Produces typed, schema-validated inline visual surfaces (graphs, CIDR overlap maps,

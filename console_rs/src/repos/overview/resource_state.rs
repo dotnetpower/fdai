@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One SQL reading of the state of an inventory resource, shared by every screen and chat answer.
 
 /// State as Azure reports it, for example `PowerState/deallocated`, or `''` when none was collected.

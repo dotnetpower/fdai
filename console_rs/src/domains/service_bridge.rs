@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Thin Console Service Bridge (`console_rs`, Constitution Article 1).
 //!
 //! Routes Console alert inbox / HIL approval-to-Thor dispatch, document ingestion, and

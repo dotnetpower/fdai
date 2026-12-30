@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Canonical Air-Gapped Pure-Rust Authoritative Threat Signature Engine (`fdai-domain-core`).
 //!
 //! Zero external dependencies, zero I/O, zero network calls.

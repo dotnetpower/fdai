@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Trusted, standalone Pure-Rust CI source admission verifier.
 //! Never imports or executes candidate source; compiles standalone with `rustc` (std-only, 0 external crates).
 #![forbid(unsafe_code)]

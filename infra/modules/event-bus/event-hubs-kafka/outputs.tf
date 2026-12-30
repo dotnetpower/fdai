@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "namespace_id" {
   description = "Event Hubs namespace resource id."
   value       = azurerm_eventhub_namespace.primary.id

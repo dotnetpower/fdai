@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust AKS Outbound Connector PostgreSQL Persistence Bridge (`aks_persistence`).
 //!
 //! Eliminates the in-memory-only silo in `aks_outbound_connector` by persisting directly into:

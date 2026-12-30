@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stores the Kubernetes objects of the snapshots that cluster observers delivered.
 //!
 //! The connector gateway keeps the newest accepted snapshot of each cluster. The deep lane turns it

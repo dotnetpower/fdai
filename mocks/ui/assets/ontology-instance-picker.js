@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { readOntologySnapshot } from "./ontology-instance-reader.js";
 
 const byId = (id) => document.getElementById(id);

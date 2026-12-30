@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`code_security_context`).
 //! Layer: L6/L7 | Domain: autonomous_synth/code_security_context
 //! Goal: speaker=copilot. 새 src/code_security_context.rs 하나에 source snippet line parser와 집중 회귀 테스트 구현. start_line부터 snippet.lines() 각각을 번호와 원문 텍스트 튜플로 반환. 0 시작 줄과 번호 overflow는 Err. 빈 snippet은 빈 배열. 기존 파일 편집, workspace 검사, git commit 금지. 독립 행동 오라클을 실제 실행하고 실패 시 기권, stub 금지.

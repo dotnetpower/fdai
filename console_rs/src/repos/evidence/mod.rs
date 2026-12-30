@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 5 (`evidence`, 6 panels) PostgreSQL repository with progressive-disclosure
 //! audit stream (human-readable mode labels, single integrity summary, isolated forensic crypto).
 

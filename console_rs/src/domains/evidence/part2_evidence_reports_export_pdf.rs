@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_evidence_reports_export_pdf` split from `evidence`.
 
 #[allow(unused_imports)]

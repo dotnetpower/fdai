@@ -6,6 +6,10 @@
 #   3. Optional official OWASP BenchmarkPython v0.1 (--owasp-python <dir>)
 #   4. CycloneDX 1.5 + CISA/NTIA SBOM Minimum Elements self-validation
 #   5. MITRE CWE 5.0 Compatibility Catalog generation
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

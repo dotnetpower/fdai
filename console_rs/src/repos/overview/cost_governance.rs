@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What Azure costs, taken from the days that the cost collector stored per service.
 
 use super::*;

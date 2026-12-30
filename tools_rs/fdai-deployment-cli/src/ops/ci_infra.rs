@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust CI runner pool capacity policy, single-use broker entrypoint,
 //! pool canary verifier, dev gateway artifact packager, and runner preflight.
 //! Replaces:

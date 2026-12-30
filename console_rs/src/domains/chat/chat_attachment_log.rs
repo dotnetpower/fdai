@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Attached logs, settings and code, read line by line. The counts cover every line of the file and are
 //! made here, never by the model. Of the lines themselves, those that matter most for the question are
 //! shown with their numbers.

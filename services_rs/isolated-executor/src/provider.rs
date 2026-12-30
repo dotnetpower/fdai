@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Changes Azure resources for approved runs.
 //!
 //! Every action here is reversible: the value before the change is read first, and a rollback

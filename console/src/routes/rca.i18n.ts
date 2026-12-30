@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { getLocale } from "../i18n";
 import type { RcaCauseDomain, RcaTier } from "../types";
 import en from "./i18n/rca.en.json";

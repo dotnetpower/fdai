@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The resource inventory as it is now, in the form of one inventory snapshot.
 //!
 //! The Core keeps the inventory in `ontology_resource`. `inventory_snapshot` belongs to the version

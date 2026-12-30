@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Request history and exact recorded proposal detail; current approvals/outcomes live in Process. */
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { AsyncBoundary, EmptyState, type AsyncState } from "../components/ui";

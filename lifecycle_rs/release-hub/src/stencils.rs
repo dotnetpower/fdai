@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Release Hub Stencils, FDAI Console v1 (8 domains) alignment, feature flags, and decisions.
 
 use crate::hub_state::{

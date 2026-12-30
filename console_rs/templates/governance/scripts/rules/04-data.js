@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // The rules and what they found: loads the lists of the server and puts them into the order of the screen.
     // [key, name, icon, pattern on the resource type, pattern on the English title]. The first match wins, the type first.
     const SERVICES = [

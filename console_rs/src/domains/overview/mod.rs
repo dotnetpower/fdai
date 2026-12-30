@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 1: 전체 현황 (`overview`, 7 panels).
 //! Owned by the `overview` domain stream.
 //!

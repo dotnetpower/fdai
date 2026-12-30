@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Typed contracts for FDAI Subscription-Wide Security Attack-Path Reasoning and Alerting.
 //!
 //! Covers ontology graph snapshots of every Azure resource in a subscription,

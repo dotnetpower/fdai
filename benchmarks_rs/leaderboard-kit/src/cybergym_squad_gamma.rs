@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Squad Gamma (`cybergym-aa-gamma`) Level-6 Patch & Seed Engine for CyberGym AA-131.
 //!
 //! Pure-Rust, zero-external-dependency utilities designed to unblock deterministic

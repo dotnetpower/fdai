@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Registers change requests and calendar entries, and takes the steps that follow.
 //!
 //! The rules are the ones that hold for every approval: a signed-in person whose name is recorded, an

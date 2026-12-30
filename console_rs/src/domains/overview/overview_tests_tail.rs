@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included by tests.rs to keep the parent source below the 2,000-line SRP ceiling.
 #[tokio::test]
 async fn overview_all_8_apis_return_not_measured_when_postgres_unreachable() -> Result<(), String> {

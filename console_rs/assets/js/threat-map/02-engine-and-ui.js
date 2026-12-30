@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* Readable wording. Raw signals stay in the tracking section; these build what a person reads. */
   function tmIsEn() {
     return (document.documentElement.lang || "").toLowerCase().indexOf("en") === 0;

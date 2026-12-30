@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Build-time and runtime Stencil menu enforcement for FDAI Console v1 (`fdai-console-v1`).
 //!
 //! Honors `FDAI_STENCIL_ENABLED_PANELS`, `FDAI_STENCIL_DISABLED_PANELS`, `FDAI_STENCIL_ID`,

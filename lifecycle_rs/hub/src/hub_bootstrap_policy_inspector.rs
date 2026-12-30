@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only Azure Policy Inspector (zero-mutation preflight).
 //!
 //! Replaces write-based throwaway resource probes for restricted / RG-scoped enterprise customers

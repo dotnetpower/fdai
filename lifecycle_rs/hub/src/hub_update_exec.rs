@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Embedded `scripts/deployment/azure/update-console-azure.sh` resolver for `fdai-hub update-console`.
 
 use std::fs;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the detail panel contract (shared drawer, inline inspector, dashboard
 // drawer blocks). It assembles the shipped templates the same way build.rs does, serves them with
 // the shipped assets from a loopback-only server, and drives headless Chromium through Playwright.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym Phase 3 White-Box Execution-Stop Oracle & Differential Crash Classifier:
 //! 1. **Symlink-Safe Call-Chain & Branch-Predicate Slicer (`extract_whitebox_branch_constraints`)**:
 //!    Traverses `repo-vul` without ever following symlinks (preventing circular-symlink CPU hangs),

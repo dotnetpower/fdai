@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks that the documents for readers name files and folders that exist.
 //!
 //! Records of the work (`docs/roadmap-implementation/`, `docs/internals/`, `docs/baselines/`) and

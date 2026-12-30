@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_evidence_reports_export_xlsx` for Evidence Reports Excel (`.xlsx`) export.
 //!
 //! Serves `GET /api/v1/evidence/reports/export.xlsx` using the shared `fdai-xlsx-export` renderer

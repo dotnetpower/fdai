@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 4 (`governance`, 13 panels) PostgreSQL repository, including Foundry+ Data Lineage.
 //!
 //! Queries live local/managed PostgreSQL projections and tables directly with bounded

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod aca_executor;
 pub mod agent_runtime;
 pub mod azure_auth;

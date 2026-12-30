@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Sign-in signal & directory audit event classifiers for the Entra log monitor.
 
 use super::*;

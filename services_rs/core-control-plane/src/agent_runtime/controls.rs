@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What an operator can control: stop all changes, promote an action type, choose an action for a
 //! drafted rule, turn off a learned rule, set a monthly budget, ask what a rule would have done, and retry failed events.
 //!

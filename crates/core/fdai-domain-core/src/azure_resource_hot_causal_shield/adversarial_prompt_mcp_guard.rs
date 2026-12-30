@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Zero-I/O Adversarial Prompt Taint, Multi-Turn Crescendo, Evil-MCP Audit,
 //! SSRF IP Obfuscation Guard, and Data-Plane PII/Secret DLP Scanner
 //! (`REAL-EXEC-01..03`, `AZHC-W3-02, 03, 04, 06, 09, 10, 11, 13, 20, 21`).

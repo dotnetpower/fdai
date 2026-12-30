@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The diagnostic file: the state of FDAI and its errors, without a name of the customer, for a
 //! person who has to find a cause. An owner sees the whole text before it is downloaded, the
 //! download is recorded, and nothing is sent anywhere.

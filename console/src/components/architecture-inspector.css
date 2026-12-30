@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .architecture-inspector {
   min-width: 0;
   max-height: clamp(540px, calc(100vh - 260px), 760px);

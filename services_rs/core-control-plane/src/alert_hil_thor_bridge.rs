@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The records of real-time alerts, and the client for the isolated executor (`:8013`).
 //!
 //! An alert here only informs. A change starts from an agent's proposal or an operator's request,

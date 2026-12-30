@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust local Korean + English OCR adapter for `document-processing-worker`.
 //!
 //! Delegates to `fdai_http_runtime::local_ocr` (zero Python runtime).

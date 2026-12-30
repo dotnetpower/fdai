@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only Sutton Continual RL Advisory Bridge for Core Control Plane Pantheon Deliberation.
 //!
 //! Hard invariants:

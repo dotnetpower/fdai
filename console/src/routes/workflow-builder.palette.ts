@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder ActionType search - a presentation-only filter over the
  * reviewed palette. It narrows the list the operator explicitly picks from;

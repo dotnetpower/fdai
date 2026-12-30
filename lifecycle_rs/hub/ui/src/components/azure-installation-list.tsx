@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The FDAI environments this Hub found or installed in Azure, one row each. The row leads with
 // the console; an update is offered only when the environment's own channel has a newer version.
 import { useRef } from "preact/hooks";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One registry for every environment variable that the Rust services read, and one lookup that
 //! prefers the value an operator saved in the console over the value the deployment set.
 //!

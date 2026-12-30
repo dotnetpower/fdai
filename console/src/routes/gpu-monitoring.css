@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .gpu-monitoring-route {
   --gpu-muted: color-mix(in srgb, var(--fg) 74%, var(--bg));
   width: min(100%, 1240px);

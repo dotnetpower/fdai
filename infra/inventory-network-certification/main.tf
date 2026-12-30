@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   suffix = substr(sha256(var.request_id), 0, 8)
   tags = {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Autonomous Private AKS Outbound Observer Executor (`fdai-aks-observer-provision-executor`).
 //!
 //! Runs the approved 5-step Private AKS provisioning and deployment pipeline inside FDAI using
