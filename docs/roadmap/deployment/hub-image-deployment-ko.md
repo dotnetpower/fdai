@@ -1,7 +1,7 @@
 ---
 title: Release Hub 이미지로 배포
 translation_of: hub-image-deployment.md
-translation_source_sha: f5ad6a64e181a3ea612375f902de82127c7df86e
+translation_source_sha: 881ca79eead64a6a705c768e42f41fa8d58cc584
 translation_revised: 2026-12-28
 ---
 # Release Hub 이미지로 배포
