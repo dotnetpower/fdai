@@ -2,8 +2,8 @@
 title: 관제 범위 설정하기(Set the monitoring scope)
 description: 운영자 콘솔에서 FDAI가 관측할 Azure 구독과 리소스 그룹을 단계별로 지정합니다.
 translation_of: set-monitoring-scope.md
-translation_source_sha: b3ac6b69e4b926bc06a8149a48180bf113d752af
-translation_revised: 2026-12-24
+translation_source_sha: 7de5a4fe9e8d689577e6fee34d2ab59adbbdd681
+translation_revised: 2026-12-31
 ---
 
 # 관제 범위 설정하기(Set the monitoring scope)
@@ -23,7 +23,6 @@ FDAI는 이 범위를 기준으로 리소스 목록, 활동 로그, 그 밖의 �
 - **Azure 읽기 권한**: 관측할 구독마다 FDAI가 실행되는 ID에 최소 `Reader` 역할이 필요합니다.
   설치와 업데이트 과정에서 권한이 허용되는 구독에는 자동으로 부여합니다([모든 구독
   관측](../azure-console-deployment-ko.md#모든-구독-관측)). 로그인한 사용자 본인의 Azure 역할과는 관계가 없습니다.
-- **실시간 데이터**: 콘솔 위쪽에서 **샘플**이 아닌 **실시간**을 선택합니다.
 
 ## 관제 범위 화면 열기
 
@@ -102,5 +101,5 @@ FDAI의 ID가 일부 리소스 그룹에만 역할을 가지고 있으면 그 �
 | 학습 대상 | 문서 |
 |-----------|------|
 | 신호가 들어오는지, 무엇이 관제되는지 | [관제 항목 확인하기](check-monitored-items-ko.md) |
-| 콘솔의 각 영역에서 확인할 수 있는 내용 | [운영자 콘솔 사용하기](use-console-operations-ko.md) |
+| 콘솔의 각 영역에서 확인할 수 있는 내용 | [콘솔 사용하기](use-console-operations-ko.md) |
 | 리소스에 대해 제한된 질문을 하는 방법 | [Azure 리소스 조사하기](investigate-azure-resources-ko.md) |

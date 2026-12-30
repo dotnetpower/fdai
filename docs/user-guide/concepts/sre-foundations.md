@@ -97,7 +97,7 @@ or sends it for human approval. Actions arrive as **fix pull requests**, so
 review, approval, and rollback all come from Git.
 
 Example: an IaC pull request proposes a public-egress rule -> the safety check
-marks it high risk -> an approval card reaches you in Teams -> you approve -> the
+marks it high risk -> an approval request appears in the Console -> you approve -> the
 merge policy or an authorized approver completes delivery -> FDAI writes the
 audit entry.
 

@@ -49,7 +49,7 @@ or sends it for human approval. A generated recovery pull request is never
 auto-merged.
 
 Example: an IaC pull request proposes a public-egress NSG rule -> the safety
-check marks it high risk -> an approval card arrives in Teams -> the approver
+check marks it high risk -> an approval request appears in the Console -> the approver
 selects approve -> the governed delivery path applies the reviewed action and
 writes the audit entry.
 
@@ -89,9 +89,8 @@ you already run:
   evaluate through OPA and Rego, so the deterministic tier runs on
   machine-readable policy.
 - **Delivery channels**: actions can ship as fix pull requests, and runtime
-  approval requests currently reach you through Teams or the Console
-  `approve_hil` tool. Slack A1 approval is planned, not currently shipped. Git
-  keeps the change record and rollback reference for PR-native actions.
+  approval requests are decided in the Console. Teams, Slack, Telegram, and mail
+  carry alerts only. Git keeps the change record and rollback reference for PR-native actions.
 - **FDAI Console**: inspect operations, ask questions, review decisions, and submit bounded
   operational requests without holding the executor's privileged identity.
 
@@ -257,5 +256,5 @@ is not enough on its own.
 - [Shadow then enforce](concepts/shadow-then-enforce.md) - Observation mode rollout and promotion.
 - [Approve a change](guides/approve-change.md) - Approving a change on the operator side.
 - [Read the audit log](guides/read-audit-log.md) - Reading the audit log.
-- [Override a rule](guides/override-a-rule.md) - Narrowing a rule for one scope.
+- [Turn off a rule or accept an exception](guides/override-a-rule.md) - Handling a rule that does not fit.
 - [Engineering roadmap](../roadmap/README.md) - The full engineering reference.

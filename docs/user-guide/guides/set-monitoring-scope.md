@@ -21,7 +21,6 @@ names, and your screen can differ slightly by release.
   subscription you want to observe. Installation and updates grant it where they are permitted to
   ([Observe every subscription](../azure-console-deployment.md#observe-every-subscription)). Your
   own Azure role doesn't matter here.
-- **Live data**: select **Live** at the top of the console, not **Sample**.
 
 ## Open the scope screen
 
