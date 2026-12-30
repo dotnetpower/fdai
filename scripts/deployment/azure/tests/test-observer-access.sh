@@ -245,6 +245,20 @@ eq "$(grep -c -- '--role Log Analytics Reader --scope /subscriptions/sub-1/resou
 ! grep -q -- '--scope /subscriptions/sub-1 ' <<<"$out" || fail "resource group observation gives the Console a subscription role"
 eq "$(console_role /subscriptions/sub-1 | grep -c -- '--scope /subscriptions/sub-1 ')" 1 "subscription observation"
 
+echo "[17b] install: a role that an administrator already gave is not listed as missing"
+pending_roles() ( # pending_roles ROLE_THAT_EXISTS : the account may not assign roles, but it can read them
+  given="$1" SUB_ID=sub-1 RG=rg-a UAMI_CONSOLE_PRINCIPAL=p-web UAMI_CONSOLE=id-web UAMI_CORE_PRINCIPAL=p-core UAMI_CORE=id-core
+  _OBSERVE_TARGET_SCOPES=(/subscriptions/sub-1/resourceGroups/rg-a) OBSERVE_TARGET_LIST=()
+  az() { case "$*" in *"assignment list"*"--role $given "*) echo /x/roleAssignments/1 ;; *"assignment create"*) return 1 ;; esac; }
+  fdai_access_pending() { echo "PENDING $3 $4"; }
+  for fn in has_role_assignment_with_rg_fallback assign_console_log_reader assign_core_observability_roles; do
+    eval "$(sed -n "/^${fn}()/,/^}/p" "$(dirname "${BASH_SOURCE[0]}")/../deploy-console-azure.sh")"
+  done
+  { assign_console_log_reader; assign_core_observability_roles; } 2>/dev/null | grep -c '^PENDING'
+)
+eq "$(pending_roles "No such role")" 5 "every refused role is listed"
+eq "$(pending_roles "Log Analytics Reader")" 3 "the two existing roles are left out"
+
 echo "[18] install: selected scopes get read-only roles exactly there, and nothing else"
 S1="$(sub_id 1)"; S2="$(sub_id 2)"
 reset_state 2

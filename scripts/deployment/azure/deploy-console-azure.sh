@@ -4088,6 +4088,7 @@ assign_console_log_reader() {
       --role "$role" \
       --scope "$scope" -o none 2>/dev/null \
       && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CONSOLE} -> ${role} (${scope})" \
+      || has_role_assignment_with_rg_fallback "$UAMI_CONSOLE_PRINCIPAL" "$role" "$scope" \
       || { fdai_access_pending console "$UAMI_CONSOLE" "$UAMI_CONSOLE_PRINCIPAL" "$role" "$scope" console-logs
         echo "[deploy-console-azure] NOTE: read-only role '${role}' was not assigned to ${UAMI_CONSOLE} on ${scope}" >&2; }
   done
@@ -4761,6 +4762,7 @@ assign_core_read_access() {
     fi
   fi
 }
+# An administrator may have made an assignment that this account may not make, so a refusal is checked first.
 # Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
 assign_core_observability_roles() {
   if [[ "${#OBSERVE_TARGET_LIST[@]}" -gt 0 ]]; then return 0; fi # step 4c
@@ -4772,6 +4774,7 @@ assign_core_observability_roles() {
         --role "$ro_role" \
         --scope "$_obs_scope" -o none 2>/dev/null \
         && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CORE} -> ${ro_role} (${_obs_scope})" \
+        || has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "$ro_role" "$_obs_scope" \
         || { fdai_access_pending core "$UAMI_CORE" "$UAMI_CORE_PRINCIPAL" "$ro_role" "$_obs_scope" observe-more
           echo "[deploy-console-azure] NOTE: read-only role '${ro_role}' was not assigned to ${UAMI_CORE} on ${_obs_scope}" >&2; }
     done
