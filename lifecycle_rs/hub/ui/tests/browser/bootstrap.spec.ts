@@ -145,7 +145,7 @@ async function fixture(
     const file = url.pathname === "/setup" || url.pathname === "/setup/" ? "index.html" : url.pathname.split("/").pop();
     // The product page policy allows images, so the browser also asks for the logo.
     if (file === "fdai-logo.png") return route.fulfill({ status: 204 });
-    expect(["index.html", "setup.css", "setup.js", "network-diagram.js", "console-probe.js"]).toContain(file);
+    expect(["index.html", "setup.css", "setup.js", "network-diagram.js", "install-document.js", "console-probe.js"]).toContain(file);
     return route.fulfill({
       body: await readFile(resolve(assets, file!)),
       contentType: file!.endsWith(".js") ? "text/javascript" : file!.endsWith(".css") ? "text/css" : "text/html",
@@ -1311,6 +1311,71 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
   await expect(page.locator("#ready-section #review-whitelist-card")).toBeVisible();
   await expect(page.locator("#review-whitelist-card")).toContainText("최종 확정본");
   await expect(page.locator("#review-whitelist-card .wl-mono-chip--observed").first()).toContainText("10.20.0.68");
+});
+
+test("the network document is offered before the deployment with the chosen features and never blocks it", async ({ page }) => {
+  await page.addInitScript(() => {
+    const store: string[] = [];
+    (window as unknown as Record<string, unknown>).__copied = store;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => { store.push(t); } }, configurable: true });
+  });
+  const copied = () => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied.at(-1) || "");
+  const outbound = (id: string, fqdns: string[], over: Record<string, unknown> = {}) => ({
+    id, direction: "outbound", source_group: "runtime-outbound", source: "App", source_ko: "앱", target_resource: id, purpose: id, purpose_ko: id,
+    fqdns, ip_or_cidr: "", service_tag: "Internet", protocol_ports: "TCP 443", lifecycle: "always-on", resolution: "deterministic", notes: "", notes_ko: "",
+    phases: ["install", "operate", "update"], ...over,
+  });
+  const feature = (id: string, name: string, name_ko: string, default_on = false) => ({ id, rule: `feature-${id}`, group: "messages", name, name_ko, default_on });
+  const plan = (vnet_cidr: string) => ({
+    schema_version: "fdai.network-whitelist.v1", stage: "pre-deploy", install_target: "console", runtime_platform: "container-apps",
+    database_placement: "postgres-container", region: "koreacentral", resource_group: "rg-spoke", network_access_mode: "private-backends", console_ingress: "internal",
+    egress: { mode: "udr", hub_vnet_id: "/subscriptions/s/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub", next_hop_ip: "10.0.0.4" },
+    subnet_plan: { vnet_enabled: true, vnet_name: "vnet-spoke", vnet_cidr, vnet_cidr_resolved: true, subnets: [{ key: "subnet_aca", name: "snet-app", cidr: "10.20.0.0/26" }], aks_overlay: null },
+    private_endpoints: [], resource_endpoints: {}, dns_notes: [], resource_names: {},
+    rules: [
+      outbound("sign-in", ["login.example.com"]),
+      outbound("feature-chat", ["chat.example.com"], { feature: "chat", lifecycle: "optional", phases: ["operate"] }),
+      outbound("feature-lists", ["lists.example.com"], { feature: "lists", lifecycle: "optional", phases: ["operate"] }),
+    ],
+    features: [feature("chat", "Chat", "대화"), feature("lists", "Lists", "목록", true)],
+    feature_groups: [{ id: "messages", name: "Messages", name_ko: "메시지" }],
+  });
+  const state = (vnet_cidr: string) => ({
+    ...idle(), telemetry: { execute_live_enabled: true }, phase: "review", request_id: "request-1", action: "install",
+    review: { ...exactReview(), network_whitelist: plan(vnet_cidr) },
+  });
+  const app = await fixture(page, state("auto /24 (selected at deploy)"));
+  await app.open();
+  await page.locator("#locale").selectOption("en");
+  const card = page.locator("#document-card");
+  await expect(card).toContainText("Recommended before the installation");
+  await expect(page.locator("#document-range")).toBeVisible();
+  app.set(state("10.20.0.0/24"));
+  await app.refresh();
+  await expect(page.locator("#document-range")).toBeHidden();
+
+  // Only the chosen features go into the request, and the choice survives a reload.
+  await page.locator("#document-copy-request").click();
+  await expect.poll(copied).toContain("lists.example.com");
+  expect(await copied()).not.toContain("chat.example.com");
+  await page.locator("#document-features > summary").click();
+  await page.getByRole("checkbox", { name: "Chat" }).check();
+  await page.getByRole("checkbox", { name: "Lists" }).uncheck();
+  await page.locator("#document-copy-request").click();
+  await expect.poll(copied).toContain("chat.example.com");
+  expect(await copied()).not.toContain("lists.example.com");
+  await page.reload();
+  await expect(page.locator("#document-features-count")).toContainText("1");
+
+  await page.locator("#locale").selectOption("ko");
+  await expect(card).toContainText("설치 전에 받기 권장");
+  const [file] = await Promise.all([page.waitForEvent("download"), page.locator("#document-download").click()]);
+  expect(file.suggestedFilename()).toBe("fdai-network-document-rg-spoke.html");
+  const html = await readFile(await file.path(), "utf8");
+  expect(html).toContain('<html lang="ko">');
+  expect(html).toContain("<svg");
+  expect(html).toContain("chat.example.com");
+  await expect(page.getByRole("button", { name: "배포 시작", exact: true })).toBeEnabled();
 });
 
 test("the initial Console Owner shows the signed-in account, stays editable, and is checked before a plan", async ({ page }) => {
@@ -3283,7 +3348,7 @@ test("the network test is recommended, creates resources only after confirmation
   app.setAfterPost(state({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [reached] } }));
   await page.locator("#network-test-approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
-  expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-foundation", confirm_create_resources: true } });
+  expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-foundation", confirm_create_resources: true, firewall_features: [] } });
   await expect(stat).toHaveText("Testing · step 8 of 9");
   await expect(page.locator("#network-test-now")).toContainText("Reach every required address from inside (up to 3 minutes)");
   for (const id of ["#deploy-open", "#dryrun-start", "#decline"]) await expect(page.locator(id)).toBeDisabled();
@@ -3836,7 +3901,7 @@ test.describe("the screens of a started installation", () => {
     await start.click();
     await page.locator("#network-test-approve").click();
     await expect.poll(() => app.posts.length).toBe(1);
-    expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-failed", confirm_create_resources: true } });
+    expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-failed", confirm_create_resources: true, firewall_features: [] } });
     await expect(stat).toHaveText("Testing · step 8 of 9");
     await expect(page.locator("#run-heading")).toHaveText("The installation stopped at stage 6");
     await expect(page.locator("#failure-diag-heading")).toHaveText("The container image could not be downloaded");

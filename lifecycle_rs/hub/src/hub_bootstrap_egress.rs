@@ -434,6 +434,7 @@ fn check_label(id: &str) -> (String, String) {
         "drift-stopped" => ("Stopped apps", "중지된 앱"),
         "drift-apps" => ("Apps that do not run", "실행되지 않는 앱"),
         "drift-image" => ("Changed app image", "바뀐 앱 이미지"),
+        "console-path" => ("Way from this computer to the Console", "이 컴퓨터에서 콘솔로 가는 길"),
         "nat-path" => ("NAT gateway path", "NAT 게이트웨이 경로"),
         _ => ("Network check", "네트워크 확인"),
     };

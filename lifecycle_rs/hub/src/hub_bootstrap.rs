@@ -46,6 +46,7 @@ const SETUP_INDEX_HTML: &str = include_str!("../assets/fdai_lifecycle_hub/setup_
 const SETUP_CSS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/setup.css");
 const SETUP_JS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/setup.js");
 const SETUP_DIAGRAM_JS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/network-diagram.js");
+const SETUP_DOCUMENT_JS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/install-document.js");
 const MAX_SETUP_BODY_BYTES: usize = 32 * 1024;
 const MAX_STENCIL_UPLOAD_BYTES: usize = 256 * 1024;
 const MAX_STENCIL_ACTION_BODY_BYTES: usize = 300 * 1024;
@@ -935,13 +936,8 @@ async fn handle_setup_js() -> Response {
     )
 }
 
-async fn handle_setup_diagram_js() -> Response {
-    build_response(
-        StatusCode::OK,
-        "application/javascript; charset=utf-8",
-        SETUP_DIAGRAM_JS.as_bytes().to_vec(),
-        &[],
-    )
+fn setup_script(source: &str) -> Response {
+    build_response(StatusCode::OK, "application/javascript; charset=utf-8", source.as_bytes().to_vec(), &[])
 }
 
 async fn handle_setup_api_session(State(ctx): State<Arc<BootstrapContext>>, headers: HeaderMap) -> Response {
@@ -1947,7 +1943,8 @@ fn build_bootstrap_routes_inner(
         .route("/setup/", get(handle_setup_index))
         .route("/setup/setup.css", get(handle_setup_css))
         .route("/setup/setup.js", get(handle_setup_js))
-        .route("/setup/network-diagram.js", get(handle_setup_diagram_js))
+        .route("/setup/network-diagram.js", get(|| async { setup_script(SETUP_DIAGRAM_JS) }))
+        .route("/setup/install-document.js", get(|| async { setup_script(SETUP_DOCUMENT_JS) }))
         .route("/setup/console-probe", get(console_access::handle_console_probe))
         .route("/setup/console-probe.js", get(console_access::handle_console_probe_js))
         .route("/setup/api/console-access", get(console_access::handle_setup_api_console_access))

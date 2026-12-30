@@ -31,7 +31,7 @@ echo "PASS option rules"
 # Library behavior with a mocked Azure CLI.
 # shellcheck source=../lib/network-egress.sh
 source "$SD/lib/network-egress.sh"
-az() { echo "az $*" >>"$T/az.log"; case "$*" in *"public-ip list"*) printf '%s' "${PIPS:-}"; return "${PIP_RC:-0}" ;; esac; return 0; }
+az() { echo "az $*" >>"$T/az.log"; case "$*" in *"public-ip list"*) printf '%s' "${PIPS:-}"; case "$*" in *"-g ${PIP_DENIED:-none} "*) echo "ERROR: (AuthorizationFailed) no read"; return 1 ;; esac; return "${PIP_RC:-0}" ;; esac; return 0; }
 status_of() { jq -r --arg id "$1" 'select(.id == $id) | .status'; }
 
 fdai_net_overlap 10.72.0.0/16 10.72.0.0/24 || fail "overlap missed"
@@ -74,6 +74,16 @@ fdai_net_assert_public_ips rg-a rg-b 2>/dev/null && fail "2 IPs with nat must fa
 PIPS="" ; fdai_net_assert_public_ips rg-a "" 2>/dev/null && fail "an unknown managed group must not pass"
 PIP_RC=1; fdai_net_assert_public_ips rg-a 2>/dev/null && fail "an unreadable group must not pass"
 PIP_RC=0
+# An installer with rights on its own group only: the group of Azure is reported as not checked, never as passed.
+PIPS="" PIP_DENIED=rg-managed EGRESS_MODE=udr
+out="$(fdai_net_assert_public_ips rg-a rg-managed 2>&1)" || fail "an installer without rights on the managed group must finish: $out"
+[[ "$out" == *"rg-managed: Not checked"*"public-ip list -g rg-managed"* && "$out" == *"in: rg-a" ]] || fail "it must say what was not checked: $out"
+fdai_net_assert_public_ips rg-managed 2>/dev/null && fail "the own group must stay readable"
+PIP_DENIED=none
+# The address of the NAT gateway counts as the own one, also with the broken tag of earlier installations.
+PIPS=$'/ip/pip-ng-vnet\tNone' EGRESS_MODE=nat; out="$(fdai_net_assert_public_ips rg-a 2>&1)" || fail "the NAT address must pass"
+[[ "$out" != *"did not create it"* ]] || fail "the NAT address is no foreign address: $out"
+PIPS=$'/ip/pip-ng-vnet\ttrue\n/ip/other\ttrue'; fdai_net_assert_public_ips rg-a >/dev/null 2>&1 && fail "only the NAT address is allowed"
 echo "PASS public IP check"
 
 lb='{"name":"lb","id":"/lb","sku":{"name":"Standard"},"frontendIPConfigurations":[{"id":"/F","privateIPAddress":"10.72.0.36"}],"loadBalancingRules":[{"protocol":"All","frontendPort":0,"backendPort":0,"frontendIPConfiguration":{"id":"/f"}}],"backendAddressPools":[]}'
@@ -119,7 +129,14 @@ cat >"$T/bin/curl" <<'MOCK'
 host="${*: -1}"
 # The TCP test uses plain HTTP to port 443: one address never opens, the other opens and stays silent.
 case "$host" in http://blocked.example:443/) printf 0.000000; exit 28 ;; http://silent.example:443/) printf 0.012345; exit 28 ;; esac
-host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
+host="${host#https://}"; host="${host%/}"
+# The image does not know these two authorities. One is public, the other belongs to a firewall.
+if [[ "$host" == @(public|inspected).example ]]; then case "$1" in
+  -skv) [[ "$host" == public.example ]] && echo "*  issuer: C=US; O=Let's Encrypt; CN=YE1" >&2 || echo "*  issuer: O=Example Corp; CN=DigiCert Proxy" >&2; exit 0 ;;
+  -k) printf '302|1.2.3.4|0.004|0.010|0.030|'; exit 0 ;;
+  *) printf '000||0.004|0.010|0|unable to get local issuer certificate'; exit 60 ;;
+esac; fi
+count="$PROBE_STATE/$host"
 echo x >>"$count"
 if [[ "$host" == @(blocked|silent).example ]] || (( $(wc -l <"$count") < 4 )); then printf '000||0.004|0|0|timed out | after 8001 ms'; exit 28; fi
 printf '200|1.2.3.4|0.004|0.010|0.030|'
@@ -140,6 +157,9 @@ probe 3 '1|blocked.example' '1|silent.example' '0|late.example' >"$T/p"
 grep -qE '^FDAI_PROBE\|1\|blocked.example\|28\|000\|\|0.004\|0\|0\|[0-9]+\|timeout\|1.2.3.9\|timed out \| after 8001 ms$' "$T/p" || fail "a blocked address must fail: $(cat "$T/p")"
 grep -qE '^FDAI_PROBE\|1\|silent.example\|28\|.*\|13\|1.2.3.9\|' "$T/p" || fail "an open port must show its time: $(cat "$T/p")"
 [[ "$(tail -1 "$T/p")" == FDAI_PROBE_DONE ]] || fail "the probe must end after its limit"
+probe 3 '0|public.example' '0|inspected.example' >"$T/p"
+grep -qx 'FDAI_PROBE|0|public.example|0|302|1.2.3.4|0.004|0.010|0.030|1|||' "$T/p" || fail "a public certificate authority is no block: $(cat "$T/p")"
+grep -q '^FDAI_PROBE|0|inspected.example|60|.*Certificate from O=Example Corp; CN=DigiCert Proxy$' "$T/p" || fail "the certificate of a firewall must stay a fault: $(cat "$T/p")"
 grep -q -- '-w "%{http_code}|%{remote_ip}|%{time_namelookup}|' "$T/probe.sh" || fail "the probe must report the lookup time"
 grep -qE '^FDAI_PROBE_SELF\|[^|]*\|' "$T/p" || fail "the probe must name its own address: $(cat "$T/p")"
 echo "PASS probe waits for a new route"
@@ -179,6 +199,27 @@ is "failed checks" "$(sed -n 's/^FDAI_NETWORK_CHECK_JSON=//p' "$T/out" | jq -r '
 (( $(grep -n 'container show' "$T/calls" | cut -d: -f1) < $(grep -n 'container delete' "$T/calls" | cut -d: -f1) )) || fail "the facts must be read before the cleanup"
 run_probe "${self}"$'FDAI_PROBE|1|a.example|0|200|1.2.3.4|0.01|0.02|0.03|1|||\nFDAI_PROBE_DONE' || fail "a working network must pass"
 grep -q EVIDENCE "$T/out" && fail "a passed test needs no facts"
+# The way in is asked once, from this computer, and only when the caller wants it.
+way_in() { # way_in CURL_EXIT_CODE -> status of the check
+  ( curl() { echo "$*" >>"$T/curl"; return "$CODE"; }; CODE="$1"; fdai_net_way_in 10.20.0.196 ) | sed -n 's/^FDAI_NETWORK_CHECK_JSON=//p' | jq -r '.id+" "+.status'
+}
+is "refused" "$(way_in 7)" "console-path pass"
+is "silent" "$(way_in 28)" "console-path warn"
+is "no curl" "$(way_in 127)" "console-path unverified"
+is "no address" "$(fdai_net_way_in 'x;id')" ""
+curl() { echo "$*" >>"$T/curl"; return 7; }; : >"$T/curl"
+done_probe="${self}"$'FDAI_PROBE|1|a.example|0|200|1.2.3.4|0.01|0.02|0.03|1|||\nFDAI_PROBE_DONE'
+run_probe "$done_probe" && [[ ! -s "$T/curl" ]] || fail "the way in must not be tested without a request"
+run_probe "$done_probe" FDAI_PROBE_WAY_IN=1 || fail "a reachable network must pass"
+is "asked address" "$(grep -c 'http://10.20.0.196:443/' "$T/curl")" 1
+grep -q '"id":"console-path","status":"pass"' <(tr -d ' ' <"$T/out") || fail "the way in is missing: $(cat "$T/out")"
+unset -f curl
+echo "PASS way in from this computer"
+( fdai_net_set_feature_hosts api.telegram.org,slack.com && fdai_net_channels aca https://hub.example.com ) >"$T/v"
+grep -qx '0|api.telegram.org' "$T/v" && grep -qx '0|slack.com' "$T/v" || fail "the chosen features must be tested: $(cat "$T/v")"
+for bad in '' 'a.example,' 'a b' '*.a.example' '$(id)'; do fdai_net_set_feature_hosts "$bad" && fail "bad host list accepted: $bad"; done
+[[ -z "${FDAI_NET_FEATURE_HOSTS:-}" ]] || fail "a bad list must not stay"
+echo "PASS addresses of chosen features"
 run_probe "" LOGS_RC=1 VNET_RC=1 && fail "a container without output must fail"
 is "logs error" "$(fact container .logs_error)" "(ContainerNotReady) wait"
 is "unread VNet" "$(fact vnet '"\(.unread) \(.error)"')" "true (Denied) read"
@@ -320,6 +361,12 @@ out="$(nat "ERROR: not registered for feature Microsoft.Network/AllowBringYourOw
 [[ "$out" == *"ERROR: not registered"*"HANDOFF_BEGIN (azure_provider_admin)"*'--name AllowBringYourOwnPublicIpAddress --subscription "sub-1"'* && "$out" != *CREATED* ]] || fail "public IP handoff: $out"
 out="$(nat "ERROR: PublicIPCountLimitReached")" && fail "a public IP error must stop"
 [[ "$out" == *PublicIPCountLimitReached* && "$out" != *HANDOFF* && "$out" != *CREATED* ]] || fail "other public IP error: $out"
+# This one command turns JSON tags into a single broken tag, so it gets them as key=value.
+out="$(SUB_ID=sub-1 EGRESS_MODE=nat bash -ec 'source "$1"; EGRESS_MODE=nat
+  az_tag_args_for_component() { AZ_COMP_TAG_CLI_ARGS=(--tags fdai:managed=true "fdai:component=$1"); AZ_COMP_AAZ_TAG_CLI_ARGS=(--tags "{\"fdai:managed\":\"true\"}"); }
+  az() { case "$*" in *"nat gateway show"*) return 1 ;; *"public-ip create"*) echo "$*" >&2; echo refused; return 1 ;; esac; }
+  fdai_net_ensure_egress rg vnet region' _ "$SD/lib/network-egress.sh" 2>&1)" && fail "a refused public IP must stop"
+[[ "$out" == *"--tags fdai:managed=true fdai:component=network"* && "$out" != *'{"fdai'* ]] || fail "tags of the public IP: $out"
 echo "PASS public IP feature"
 
 # Without rights on the hub, the zone link command must reach the operator, also on a later run.
