@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/release-hub-publish.yml"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-pattern="$(sed -n "s/^.*printf '%s\\\\n' \"\$changed\" | grep -Eq '\(.*\)'; then\$/\1/p" "$WORKFLOW")"
+pattern="$(sed -n "s/^.*if grep -Eq '\(.*\)' <<<\"\$changed\"; then\$/\1/p" "$WORKFLOW")"
 [[ -n "$pattern" ]] || fail "the list of release inputs was not found in ${WORKFLOW#"$ROOT/"}"
 starts_release() { grep -Eq "$pattern" <<<"$1"; }
 
@@ -49,10 +49,15 @@ for path in lifecycle_rs/hub/src/main.rs docs/user-guide/azure-console-deploymen
 done
 echo "  ok: Hub and document changes start no release"
 # CI has to run this test when one of the two files that it compares changes.
-ci_filter="$(sed -n "s/^.*grep -Eq '\(\^(scripts\/deployment\/azure\/|.*\)'; then\$/\1/p" "$ROOT/.github/workflows/ci.yml")"
+ci_filter="$(sed -n "s/^.*grep -Eq '\(\^(scripts\/deployment\/azure\/|.*\)' <<<\"\$changed\"; then\$/\1/p" "$ROOT/.github/workflows/ci.yml")"
 [[ -n "$ci_filter" ]] || fail "the change filter of the script tests was not found in ci.yml"
 for path in deploy_rs/Dockerfile.distroless .github/workflows/release-hub-publish.yml; do
   grep -Eq "$ci_filter" <<<"$path" || fail "CI does not run this test when $path changes"
 done
 echo "  ok: CI runs this test when the image or the list changes"
+# With pipefail, `... | grep -q` fails at random on a long list: grep stops at the first match and the writer dies.
+if grep -nE '^ *if .*\| *grep -[A-Za-z]*q' "$ROOT"/.github/workflows/*.yml | grep -E 'changed|git diff'; then
+  fail "a workflow pipes the list of changed files into grep -q; use <<< instead"
+fi
+echo "  ok: no workflow loses a long list of changed files"
 echo "PASS: release inputs"
