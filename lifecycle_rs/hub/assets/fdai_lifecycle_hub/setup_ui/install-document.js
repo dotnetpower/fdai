@@ -198,6 +198,7 @@ footer{margin-top:44px;padding-top:12px;border-top:1px solid #dde3ea;color:#5b66
 @media print{main{max-width:none;padding:0}h2,h3{break-after:avoid}tr,.picture,.warn{break-inside:avoid}thead{display:table-header-group}.picture svg{min-width:0;max-height:165mm}body{font-size:11pt}table{font-size:9pt}td.host,code,pre{font-size:8.5pt}}`;
 
   /** One HTML file without outside parts. It opens offline and prints to PDF. */
+  // fdai-ignore: fdai.js.inner-html reason=every value goes through esc, the diagram escapes its own labels, and the page only saves this text as a file
   function documentHtml(wl, options = {}) {
     const f = facts(wl, options), { t, pick, isKo, plan, egress, console: c } = f;
     const { diagram = "", date = "", version = "", hubName = "", plain = String, ports = String, destinations, resources = [], subscription = "" } = options;

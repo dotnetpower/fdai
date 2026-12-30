@@ -854,7 +854,9 @@ fdai_net_channels() {
     printf '1|%s\n' packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com
   fi
   # Addresses of the features that the operator chose. Closed ones stop only that feature.
-  for host in ${FDAI_NET_FEATURE_HOSTS:-}; do echo "0|${host}"; done
+  local -a feature_hosts=()
+  read -ra feature_hosts <<<"${FDAI_NET_FEATURE_HOSTS:-}" || true
+  for host in ${feature_hosts[@]+"${feature_hosts[@]}"}; do echo "0|${host}"; done
 }
 
 # Reads the value of --also-test-hosts: host names with commas between them.
