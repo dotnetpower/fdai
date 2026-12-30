@@ -580,6 +580,14 @@ impl AzureInventoryObserverState {
         {
             eprintln!("[azure-inventory-observer] recovery points not stored: {error}");
         }
+        if let Err(error) = super::software_inventory::store_software(dsn, &arm_base, token, &subscriptions, &read_scopes).await {
+            eprintln!("[azure-inventory-observer] installed software not stored: {error}");
+        }
+        if let Some(found) = &defender_assessments {
+            if let Err(error) = super::software_inventory::store_registry_images(dsn, &found.rows, found.complete).await {
+                eprintln!("[azure-inventory-observer] registry images not stored: {error}");
+            }
+        }
 
         self.discovery.relation_step(RelationStep::Saving);
         let mut report = persist_observed_rows(

@@ -47,7 +47,11 @@ async function check(page, origin, screen, { card, open }) {
   assert.equal(await canvas.evaluate((n) => { n.scrollTop = 20; const by = n.scrollTop; n.scrollTop = 0; return by; }), 0, "only the view scrolls, never the box around it");
   const buttons = () => page.evaluate(() => { const [a, b] = [".fp-canvas-zoom", ".fp-canvas"].map((q) => document.querySelector(q).getBoundingClientRect()); return [a.left - b.left, a.top - b.top].map(Math.round); });
   const fixed = await buttons();
-  const away = async (key) => { await canvas.focus(); for (let i = 0; i < 25; i += 1) await page.keyboard.press(key); await page.waitForTimeout(600); };
+  // Neither the picture nor the scroll of the browser has moved for 400 ms. A slow computer needs longer to get there.
+  const rested = () => page.evaluate(async () => { const where = () => { const r = document.querySelector(".fp-canvas-layer:not(.is-old) .fp-canvas-world").getBoundingClientRect(); return `${r.x},${r.y},${r.width}`; };
+    let last = where(), since = performance.now(); const end = since + 8000; while (performance.now() < end && performance.now() - since < 400) { await new Promise((d) => setTimeout(d, 50)); const now = where(); if (now !== last) { last = now; since = performance.now(); } } });
+  const away = async (key) => { await canvas.focus(); for (let i = 0; i < 25; i += 1) await page.keyboard.press(key); await rested(); };
+
   await canvas.focus(); for (let i = 0; i < 5; i += 1) await page.keyboard.press("+");
 
   let hidden = 0;
@@ -57,7 +61,7 @@ async function check(page, origin, screen, { card, open }) {
         await away(key);
         hidden += !(await place(i)).seen;
         await at(i, `(n) => n.scrollIntoView({ block: "center", inline: "center", behavior: "${behavior}" })`);
-        await page.waitForTimeout(behavior === "smooth" ? 1100 : 60);
+        await (behavior === "smooth" ? rested() : page.waitForTimeout(60));
         const first = await place(i); await page.waitForTimeout(350); const later = await place(i);
         assert.ok(first.seen && later.seen, `${behavior} scroll to card ${i} after ${key}`);
         assert.ok(Math.hypot(first.x - later.x, first.y - later.y) < 2, "the picture stays where the browser put it");

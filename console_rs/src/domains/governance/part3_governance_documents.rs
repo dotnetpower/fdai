@@ -1460,6 +1460,32 @@ pub(super) async fn api_governance_security_places(
     )
 }
 
+/// Every running service and what is known about its software. `find=` answers which of them use a package or
+/// have a vulnerability. Read only.
+pub(super) async fn api_governance_security_services(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(raw_query): RawQuery,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
+    }
+    use crate::repos::code_security_enterprise as software;
+    let data = match parse_query_params(raw_query.as_deref()).get("find").filter(|text| !text.trim().is_empty()) {
+        Some(text) => software::find_running_services(&state.db, text).await,
+        None => software::fetch_running_services(&state.db).await,
+    };
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "domain": "governance",
+            "endpoint": "/api/v1/governance/security/services",
+            "measurement_state": data["measurement_status"].clone(),
+            "data": data
+        }),
+    )
+}
+
 pub(super) const SHIELD_LIVE_CACHE_TTL_SECS: u64 = 30;
 pub(super) static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<
     crate::perf_http::SingleflightTtlCache<u64, Value>,

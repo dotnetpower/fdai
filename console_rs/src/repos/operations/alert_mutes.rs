@@ -26,7 +26,7 @@ use std::{
 };
 
 /// The preview counts what came in this time.
-const LOOK_BACK_SECS: i64 = 7 * 86_400;
+pub(super) const LOOK_BACK_SECS: i64 = 7 * 86_400;
 const READ_LIMIT: usize = 20_000;
 const ACTIVE_LIMIT: usize = 50;
 const PLACES_LIMIT: usize = 500;
@@ -233,7 +233,10 @@ pub(super) async fn stored(db: &DbHandle, condition: &str, limit: usize) -> Resu
     Ok(read.rows.iter().map(|row| parse_json_cell(row, 0)).collect())
 }
 
-pub(crate) async fn start_alert_mute<F, R>(db: &DbHandle, request: &MuteRequest, actor: &str, names_of: F) -> (u16, Value)
+/// Who acts: the account of the record, and the name that people know. The name may be empty.
+pub(crate) type Person<'a> = (&'a str, &'a str);
+
+pub(crate) async fn start_alert_mute<F, R>(db: &DbHandle, request: &MuteRequest, actor: Person<'_>, names_of: F) -> (u16, Value)
 where
     F: FnOnce(Vec<(String, String)>) -> R,
     R: Future<Output = Asked>,
@@ -244,7 +247,7 @@ where
     }
 }
 
-async fn start<F, R>(db: &DbHandle, request: &MuteRequest, actor: &str, names_of: F) -> Result<Value, Refusal>
+async fn start<F, R>(db: &DbHandle, request: &MuteRequest, (actor, actor_name): Person<'_>, names_of: F) -> Result<Value, Refusal>
 where
     F: FnOnce(Vec<(String, String)>) -> R,
     R: Future<Output = Asked>,
@@ -285,6 +288,7 @@ where
         ("from", json!(from)),
         ("until", json!(until)),
         ("muted_by", json!(actor)),
+        ("muted_by_name", json!(actor_name)),
         ("ended_at", Value::Null),
     ] {
         mute[key] = value;
@@ -296,7 +300,7 @@ where
 }
 
 /// Ends a mute now. Core notices it before the next message.
-pub(crate) async fn end_alert_mute(db: &DbHandle, id: &str, actor: &str) -> (u16, Value) {
+pub(crate) async fn end_alert_mute(db: &DbHandle, id: &str, (actor, actor_name): Person<'_>) -> (u16, Value) {
     if !is_mute_id(id) {
         return refused((400, "invalid_mute_id"));
     }
@@ -312,14 +316,14 @@ pub(crate) async fn end_alert_mute(db: &DbHandle, id: &str, actor: &str) -> (u16
         "schema_version": "1.0.0", "key": key, "actor": actor, "action_kind": "alert.unmute",
         "idempotency_key": id, "recorded_epoch_s": at,
     });
-    // Only these two fields change, because Core notes in the same record what it told.
+    // Only these fields change, because Core notes in the same record what it told.
     let sql = format!(
         "WITH ended AS (UPDATE state_kv SET value = value || {}::jsonb, updated_at = now() \
            WHERE key = {} AND value->>'ended_at' IS NULL AND (value->>'until')::bigint > {at} RETURNING 1), \
          audit AS (INSERT INTO state_kv (key, value, updated_at) SELECT {}, {}::jsonb, now() FROM ended \
            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()) \
          SELECT count(*) FROM ended",
-        pg_quote_literal(&json!({ "ended_at": at, "ended_by": actor }).to_string()),
+        pg_quote_literal(&json!({ "ended_at": at, "ended_by": actor, "ended_by_name": actor_name }).to_string()),
         pg_quote_literal(&key),
         pg_quote_literal(&format!("console-audit:alert.unmute:{id}")),
         pg_quote_literal(&audit.to_string()),
@@ -438,13 +442,13 @@ mod tests {
             (request(&["cost_anomaly_spike"], &["rg-test-1"], "", 3), "kind_not_seen"),
             (request(&[KEY_VAULT], &[], "rg-dev-", 3), "name_start_not_seen"),
         ] {
-            assert_eq!(start_alert_mute(&db, &bad, "ann@example.com", nobody).await.1["error"], error);
+            assert_eq!(start_alert_mute(&db, &bad, ("ann@example.com", "Ann"), nobody).await.1["error"], error);
         }
-        assert_eq!(start_alert_mute(&graph.db, &request(&[KEY_VAULT], &["rg-test-1"], "", 3), "ann", nobody).await.0, 403);
+        assert_eq!(start_alert_mute(&graph.db, &request(&[KEY_VAULT], &["rg-test-1"], "", 3), ("ann", ""), nobody).await.0, 403);
 
         let good = request(&[KEY_VAULT, PORT], &[], "rg-test-", 3);
-        let (code, first) = start_alert_mute(&db, &good, "ann@example.com", nobody).await;
-        let (_, second) = start_alert_mute(&db, &good, "ann@example.com", nobody).await;
+        let (code, first) = start_alert_mute(&db, &good, ("ann@example.com", "Ann"), nobody).await;
+        let (_, second) = start_alert_mute(&db, &good, ("ann@example.com", "Ann"), nobody).await;
         assert_eq!((code, &first["mute"]["id"]), (200, &second["mute"]["id"]), "{first}");
         assert!(fdai_domain_core::alert_mute::AlertMute::read(&first["mute"]).is_some_and(|mute| mute.is_on(now()) && mute.account == APP));
 
@@ -452,10 +456,11 @@ mod tests {
         graph.run(&format!("UPDATE state_kv SET value = value || '{{\"mute_id\": \"{id}\"}}' WHERE key LIKE '%:a2'")).await;
         let list = fetch_alert_mutes(&db).await;
         assert_eq!((list["mutes"][0]["is_on"].as_bool(), list["mutes"][0]["recorded"].as_i64()), (Some(true), Some(1)), "{list}");
-        assert_eq!(end_alert_mute(&db, &id, "bob@example.com").await.0, 200);
-        assert_eq!(end_alert_mute(&db, &id, "bob@example.com").await.0, 409);
+        assert_eq!(end_alert_mute(&db, &id, ("bob@example.com", "Bob")).await.0, 200);
+        assert_eq!(end_alert_mute(&db, &id, ("bob@example.com", "Bob")).await.0, 409);
         let list = fetch_alert_mutes(&db).await;
         assert_eq!((list["mutes"][0]["is_on"].as_bool(), list["mutes"][0]["ended_by"].as_str()), (Some(false), Some("bob@example.com")));
+        assert_eq!((&list["mutes"][0]["muted_by_name"], &list["mutes"][0]["ended_by_name"]), (&json!("Ann"), &json!("Bob")));
         let audits = graph.writable().query_single_readonly("SELECT count(*) FROM state_kv WHERE key LIKE 'console-audit:alert.%'").await;
         graph.remove().await;
         assert_eq!(audits.map(|read| cell_str(&read.rows[0], 0)), Ok("2".to_string()));

@@ -26,8 +26,8 @@ const HEALTH = {
     check("services", "ok", null, w("서비스", "Services"), w("필요한 서비스 2개가 모두 응답합니다", "All 2 needed services answer")),
     check("database", "attention", "D13", w("데이터베이스", "Database"), w("하루에 412 MB씩 커지고 있습니다", "It grows by 412 MB a day"), {
       facts: [[w("크기", "Size"), "3.5 GB"], [w("하루 증가량", "Growth a day"), "412 MB"], [w("연결", "Connections"), "20 / 100"], [w("응답 시간", "Response time"), "12 ms"], [w("5분 넘게 도는 조회", "Queries over 5 minutes"), w("없음", "None")]],
-      items_title: w("큰 표", "Largest tables"),
-      items: [{ name: "azure_telemetry_series", sub: "2.4 GB" }, { name: "inventory_observation_journal", sub: "454 MB" }, { name: "audit_log", sub: "123 MB" }],
+      items_title: w("저장 공간을 많이 쓰는 자료", "Data that takes the most storage"),
+      items: [{ name: { ko: "Azure 지표", en: "Azure metrics" }, sub: "2.4 GB" }, { name: { ko: "리소스 관측 기록", en: "Resource observation records" }, sub: "454 MB" }, { name: { ko: "감사 기록", en: "Audit records" }, sub: "123 MB" }],
       steps: [w("Azure에서 데이터베이스 저장 공간의 여유를 확인하세요.", "Check in Azure how much storage of the database is left.")],
     }),
     check("collection", "attention", "C11", w("Azure 수집", "Azure collection"), w("구독 24개 중 1개가 38분 동안 새로 읽히지 않았습니다", "1 of 24 subscriptions was not read for 38 minutes"), {

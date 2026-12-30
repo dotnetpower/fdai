@@ -11,18 +11,21 @@ use super::running_images::RunningImages;
 #[allow(unused_imports)]
 use super::*;
 use crate::repos::remediation_deadline;
-use fdai_domain_core::code_security_rules::severity_of_cvss;
+use fdai_domain_core::code_security_rules::{is_vulnerability_id, severity_of_cvss};
 use std::collections::HashSet;
 
 fn text<'a>(issue: &'a Map<String, Value>, key: &str) -> &'a str {
     issue.get(key).and_then(Value::as_str).map_or("", str::trim)
 }
 
-pub(super) fn advisory_ids(issue: &Map<String, Value>) -> Vec<String> {
-    let ids = issue.get("advisory_ids").and_then(Value::as_array).into_iter().flatten();
-    ids.filter_map(|id| id.as_str().map(|id| id.trim().to_ascii_uppercase()))
-        .filter(|id| ["CVE-", "GHSA-", "RUSTSEC-"].iter().any(|start| id.starts_with(start)))
-        .collect()
+pub(crate) fn advisory_ids(issue: &Map<String, Value>) -> Vec<String> {
+    let ids = issue.get("advisory_ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    let ids: Vec<String> = ids.map(|id| id.trim().to_ascii_uppercase()).filter(|id| is_vulnerability_id(id)).collect();
+    if !ids.is_empty() {
+        return ids;
+    }
+    // Results from before Go and Python names were known carry the name only here.
+    Some(text(issue, "rule_id").to_ascii_uppercase()).filter(|id| is_vulnerability_id(id)).into_iter().collect()
 }
 
 /// A finding about a published vulnerability. That nobody maintains a package is none.

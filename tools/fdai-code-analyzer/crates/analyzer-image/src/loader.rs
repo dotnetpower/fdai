@@ -19,17 +19,27 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use analyzer_edb::CoverageLimit;
 use serde_json::Value;
 
+use crate::feed::{read_feed, Feed, Item};
+use crate::programs::FileFacts;
+use crate::unpack::{read_layer, read_tar, Budget};
+
 pub const MAX_IMAGE_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_SINGLE_FILE_BYTES: usize = 160 * 1024 * 1024;
-pub const MAX_LAYER_INFLATED_BYTES: usize = 320 * 1024 * 1024;
-pub const MAX_TOTAL_INFLATED_BYTES: u64 = 1024 * 1024 * 1024;
+/// Layers are unpacked while they arrive, so these limits are about time and not about memory.
+pub const MAX_LAYER_INFLATED_BYTES: u64 = 12 * 1024 * 1024 * 1024;
+pub const MAX_TOTAL_INFLATED_BYTES: u64 = 24 * 1024 * 1024 * 1024;
+/// Content of files that stays in memory for one image. Programs count only while they are read.
+pub const MAX_RETAINED_BYTES: usize = 384 * 1024 * 1024;
+/// Packed size of one layer.
+const MAX_LAYER_BYTES: u64 = 6 * 1024 * 1024 * 1024;
 pub const MAX_COMPRESSION_RATIO: usize = 100;
-pub const MAX_TAR_ENTRIES: usize = 150_000;
+pub const MAX_TAR_ENTRIES: usize = 600_000;
 pub const MAX_LAYERS: usize = 128;
 const MAX_PLATFORMS: usize = 8;
 const MAX_REFERRERS: usize = 16;
@@ -43,6 +53,8 @@ pub struct TarEntry {
     pub link_target: String,
     pub size: usize,
     pub data: Vec<u8>,
+    /// What a program or a library says about itself. Its content isn't kept.
+    pub facts: Option<Box<FileFacts>>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -100,6 +112,8 @@ pub struct LoadedImageManifest {
 pub struct LoadedImageBundle {
     pub source_kind: String,
     pub target: String,
+    /// What a registry returned for the asked name. Empty for a file.
+    pub digest: String,
     pub manifests: Vec<LoadedImageManifest>,
     pub coverage_limits: Vec<CoverageLimit>,
 }
@@ -195,7 +209,7 @@ fn maybe_decompress_tar_bytes(raw: &[u8], max_out: usize) -> Result<Vec<u8>, Str
     }
 }
 
-fn parse_tar_octal(field: &[u8]) -> u64 {
+pub(crate) fn parse_tar_octal(field: &[u8]) -> u64 {
     // Handle GNU base-256 extension (high bit set), rejecting negative two's-complement values.
     if let Some(&first) = field.first() {
         if (first & 0x80) != 0 {
@@ -220,7 +234,7 @@ fn parse_tar_octal(field: &[u8]) -> u64 {
     }
 }
 
-fn trim_tar_str(field: &[u8]) -> String {
+pub(crate) fn trim_tar_str(field: &[u8]) -> String {
     let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
     String::from_utf8_lossy(&field[..end]).trim().to_string()
 }
@@ -228,7 +242,7 @@ fn trim_tar_str(field: &[u8]) -> String {
 const MAX_PAX_ENTRIES: usize = 256;
 const MAX_PAX_VALUE_BYTES: usize = 4_096;
 
-fn parse_pax_headers(data: &[u8]) -> BTreeMap<String, String> {
+pub(crate) fn parse_pax_headers(data: &[u8]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let text = String::from_utf8_lossy(data);
     for line in text.lines() {
@@ -253,7 +267,7 @@ fn parse_pax_headers(data: &[u8]) -> BTreeMap<String, String> {
 
 /// Decides whether a container layer file's bytes should be retained in memory for
 /// OS/App/ELF/Secrets/SBOM analysis (prevents RAM blowup on huge media/model assets).
-fn should_retain_layer_file_content(path: &str, size: usize, data_prefix: &[u8]) -> bool {
+pub(crate) fn should_retain_layer_file_content(path: &str, size: usize) -> bool {
     if size == 0 || size > MAX_SINGLE_FILE_BYTES {
         return false;
     }
@@ -293,18 +307,12 @@ fn should_retain_layer_file_content(path: &str, size: usize, data_prefix: &[u8])
         || low.ends_with("/metadata")
         || low.ends_with(".egg-info/pkg-info")
         || low.ends_with(".deps.json")
-        || low.ends_with(".jar")
-        || low.ends_with(".war")
         || low.ends_with(".cdx.json")
         || low.ends_with(".spdx.json")
         || low.contains("sbom")
         || low.ends_with("pom.xml")
     {
         return true;
-    }
-    // ELF binaries (Go/Rust static binaries + entrypoint binaries for DT_NEEDED, up to 160 MiB)
-    if data_prefix.len() >= 4 && &data_prefix[..4] == b"\x7fELF" {
-        return size <= MAX_SINGLE_FILE_BYTES;
     }
     // Potential secret-bearing text/config/source files (bounded <= 512 KiB)
     if size <= 512 * 1024 {
@@ -346,112 +354,7 @@ fn should_retain_layer_file_content(path: &str, size: usize, data_prefix: &[u8])
     false
 }
 
-/// Pure-Rust USTAR/PAX tar stream parser.
-pub fn parse_tar_bytes(
-    tar_bytes: &[u8],
-    retain_all: bool,
-    coverage_limits: &mut Vec<CoverageLimit>,
-) -> Vec<TarEntry> {
-    let mut entries: Vec<TarEntry> = Vec::new();
-    let mut offset = 0_usize;
-    let mut pax_path: Option<String> = None;
-    let mut pax_size: Option<u64> = None;
-    let mut gnu_long_name: Option<String> = None;
-
-    while offset + 512 <= tar_bytes.len() && entries.len() < MAX_TAR_ENTRIES {
-        let hdr = &tar_bytes[offset..offset + 512];
-        if hdr.iter().all(|&b| b == 0) {
-            break;
-        }
-        offset += 512;
-
-        let raw_name = trim_tar_str(&hdr[0..100]);
-        let prefix = trim_tar_str(&hdr[345..500]);
-        let mode = parse_tar_octal(&hdr[100..108]) as u32;
-        let hdr_size = parse_tar_octal(&hdr[124..136]);
-        let typeflag = hdr[156];
-        let linkname = trim_tar_str(&hdr[157..257]);
-
-        let effective_size = pax_size.take().unwrap_or(hdr_size) as usize;
-        let data_end = offset.saturating_add(effective_size);
-        let padded_blocks = effective_size.div_ceil(512).saturating_mul(512);
-        let next_offset = offset.saturating_add(padded_blocks);
-        if data_end > tar_bytes.len() || next_offset < offset {
-            coverage_limits.push(CoverageLimit {
-                code: String::from("image.tar_truncated"),
-                detail: format!("tar entry truncated at offset {offset}"),
-            });
-            break;
-        }
-        let body = &tar_bytes[offset..data_end];
-        offset = next_offset;
-
-        // PAX extended header (`x`) or GNU LongName (`L`)
-        if typeflag == b'x' {
-            let pax = parse_pax_headers(body);
-            if let Some(p) = pax.get("path") {
-                pax_path = Some(p.clone());
-            }
-            if let Some(sz) = pax.get("size").and_then(|s| s.parse::<u64>().ok()) {
-                pax_size = Some(sz);
-            }
-            continue;
-        }
-        if typeflag == b'L' {
-            gnu_long_name = Some(trim_tar_str(body));
-            continue;
-        }
-        if typeflag == b'g' {
-            continue;
-        }
-
-        let full_raw = if let Some(p) = pax_path.take() {
-            p
-        } else if let Some(l) = gnu_long_name.take() {
-            l
-        } else if !prefix.is_empty() {
-            format!("{prefix}/{raw_name}")
-        } else {
-            raw_name
-        };
-
-        let Some(norm_path) = normalize_tar_path(&full_raw) else {
-            if full_raw.contains("..") {
-                coverage_limits.push(CoverageLimit {
-                    code: String::from("image.tar_path_traversal_blocked"),
-                    detail: format!("blocked unsafe tar path: {full_raw}"),
-                });
-            }
-            continue;
-        };
-
-        let keep_data = if typeflag == b'0' || typeflag == 0 {
-            retain_all || should_retain_layer_file_content(&norm_path, effective_size, body)
-        } else {
-            false
-        };
-
-        entries.push(TarEntry {
-            path: norm_path,
-            mode,
-            entry_type: typeflag,
-            link_target: linkname,
-            size: effective_size,
-            data: if keep_data { body.to_vec() } else { Vec::new() },
-        });
-    }
-
-    if entries.len() >= MAX_TAR_ENTRIES {
-        coverage_limits.push(CoverageLimit {
-            code: String::from("image.tar_entries_capped"),
-            detail: format!("tar entry scan capped at {MAX_TAR_ENTRIES} entries"),
-        });
-    }
-
-    entries
-}
-
-fn parse_image_config(raw: &[u8]) -> ImageConfigSummary {
+pub(crate) fn parse_image_config(raw: &[u8]) -> ImageConfigSummary {
     let Ok(doc) = serde_json::from_slice::<Value>(raw) else {
         return ImageConfigSummary::default();
     };
@@ -534,7 +437,7 @@ fn parse_image_config(raw: &[u8]) -> ImageConfigSummary {
     }
 }
 
-fn non_empty_layer_commands(history: &[ImageHistoryItem]) -> Vec<String> {
+pub(crate) fn non_empty_layer_commands(history: &[ImageHistoryItem]) -> Vec<String> {
     history
         .iter()
         .filter(|h| !h.empty_layer)
@@ -542,92 +445,33 @@ fn non_empty_layer_commands(history: &[ImageHistoryItem]) -> Vec<String> {
         .collect()
 }
 
-fn extract_layer_from_tar_bytes(
-    index: usize,
-    digest: String,
-    created_by: String,
-    raw_layer: &[u8],
-    total_inflated: &mut u64,
-    coverage_limits: &mut Vec<CoverageLimit>,
-) -> ExtractedLayer {
-    let remaining = MAX_TOTAL_INFLATED_BYTES.saturating_sub(*total_inflated) as usize;
-    let cap = remaining.min(MAX_LAYER_INFLATED_BYTES);
-    let tar_bytes = match maybe_decompress_tar_bytes(raw_layer, cap) {
-        Ok(b) => b,
-        Err(reason) => {
-            coverage_limits.push(CoverageLimit {
-                code: String::from("image.layer_decompress_blocked"),
-                detail: format!("layer[{index}] {digest}: {reason}"),
-            });
-            return ExtractedLayer {
-                index,
-                digest,
-                created_by,
-                entries: Vec::new(),
-                whiteouts: Vec::new(),
-                opaque_dirs: Vec::new(),
-            };
-        }
-    };
-    *total_inflated = total_inflated.saturating_add(tar_bytes.len() as u64);
-
-    let raw_entries = parse_tar_bytes(&tar_bytes, false, coverage_limits);
-    let mut entries = Vec::new();
-    let mut whiteouts = Vec::new();
-    let mut opaque_dirs = Vec::new();
-
-    for e in raw_entries {
-        let base = e.path.rsplit('/').next().unwrap_or(&e.path);
-        let dir = e
-            .path
-            .rsplit_once('/')
-            .map(|(d, _)| d.to_string())
-            .unwrap_or_default();
-        if base == ".wh..wh..opq" {
-            opaque_dirs.push(dir);
-            continue;
-        }
-        if let Some(target_name) = base.strip_prefix(".wh.") {
-            let deleted_path = if dir.is_empty() {
-                target_name.to_string()
-            } else {
-                format!("{dir}/{target_name}")
-            };
-            whiteouts.push(deleted_path);
-            continue;
-        }
-        entries.push(e);
-    }
-
-    ExtractedLayer {
-        index,
-        digest,
-        created_by,
-        entries,
-        whiteouts,
-        opaque_dirs,
-    }
-}
-
-/// Loads a `docker save` tar/tar.gz archive (`manifest.json` + layer tarballs).
-pub fn load_docker_save_tar(path: &Path) -> Result<LoadedImageBundle, String> {
-    let meta = fs::symlink_metadata(path)
-        .map_err(|e| format!("cannot stat image tar {}: {e}", path.display()))?;
+/// Sends a `docker save` archive to the reader.
+fn feed_archive<W: Write>(path: &Path, feed: &mut Feed<W>) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("cannot stat image tar {}: {e}", path.display()))?;
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(format!("refused symlink or non-file image tar: {}", path.display()));
     }
     if meta.len() > MAX_IMAGE_ARCHIVE_BYTES {
-        return Err(format!("image tar exceeds {} bytes", MAX_IMAGE_ARCHIVE_BYTES));
+        return Err(format!("image tar exceeds {MAX_IMAGE_ARCHIVE_BYTES} bytes"));
     }
-    let raw = fs::read(path).map_err(|e| format!("cannot read image tar: {e}"))?;
-    load_docker_save_tar_bytes(&path.to_string_lossy(), &raw)
+    let mut file = fs::File::open(path).map_err(|e| format!("cannot read image tar: {e}"))?;
+    let label = path.to_string_lossy().into_owned();
+    feed.item(&Item::Start { source_kind: String::from("docker_save_tar"), target: label.clone(), digest: String::new() }).map_err(broken_pipe)?;
+    feed.item(&Item::Archive { label }).map_err(broken_pipe)?;
+    feed.content(&mut file, MAX_IMAGE_ARCHIVE_BYTES).map_err(broken_pipe)?
+}
+
+fn broken_pipe(error: std::io::Error) -> String {
+    format!("the image reader stopped: {error}")
 }
 
 /// Loads a `docker save` tar/tar.gz archive directly from bytes (also used by tests & daemon pipe).
 pub fn load_docker_save_tar_bytes(label: &str, raw: &[u8]) -> Result<LoadedImageBundle, String> {
     let mut coverage_limits = Vec::new();
     let outer_bytes = maybe_decompress_tar_bytes(raw, MAX_IMAGE_ARCHIVE_BYTES as usize)?;
-    let outer_entries = parse_tar_bytes(&outer_bytes, true, &mut coverage_limits);
+    let mut outer_entries = Vec::new();
+    read_tar(&mut &outer_bytes[..], 0, true, &mut 0, &mut outer_entries, &mut coverage_limits)
+        .map_err(|e| format!("cannot read image tar: {e}"))?;
     let by_path: BTreeMap<String, &TarEntry> = outer_entries
         .iter()
         .map(|e| (e.path.clone(), e))
@@ -639,9 +483,9 @@ pub fn load_docker_save_tar_bytes(label: &str, raw: &[u8]) -> Result<LoadedImage
     let manifests_json: Vec<Value> = serde_json::from_slice(&manifest_entry.data)
         .map_err(|e| format!("invalid manifest.json: {e}"))?;
 
-    let mut total_inflated = 0_u64;
     let mut manifests = Vec::new();
     for m in manifests_json {
+        let mut budget = Budget::default();
         let cfg_name = m
             .get("Config")
             .and_then(Value::as_str)
@@ -688,14 +532,7 @@ pub fn load_docker_save_tar_bytes(label: &str, raw: &[u8]) -> Result<LoadedImage
                 .cloned()
                 .unwrap_or_else(|| format!("sha256:{}", analyzer_sca::osv::sha256_hex_bytes(&le.data)));
             let cmd = cmds.get(idx).cloned().unwrap_or_default();
-            layers.push(extract_layer_from_tar_bytes(
-                idx,
-                diff_id,
-                cmd,
-                &le.data,
-                &mut total_inflated,
-                &mut coverage_limits,
-            ));
+            layers.push(read_layer(idx, diff_id, cmd, &le.data[..], &mut budget, &mut coverage_limits));
         }
 
         let platform = format!("{}/{}", config.os, config.architecture);
@@ -710,6 +547,7 @@ pub fn load_docker_save_tar_bytes(label: &str, raw: &[u8]) -> Result<LoadedImage
     }
 
     Ok(LoadedImageBundle {
+        digest: String::new(),
         source_kind: String::from("docker_save_tar"),
         target: label.to_string(),
         manifests,
@@ -717,30 +555,29 @@ pub fn load_docker_save_tar_bytes(label: &str, raw: &[u8]) -> Result<LoadedImage
     })
 }
 
-fn read_oci_blob(dir: &Path, digest: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
-    let Some((algo, hex)) = digest.split_once(':') else {
-        return Err(format!("invalid_digest:{digest}"));
-    };
-    if algo != "sha256" || hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+fn open_oci_blob(dir: &Path, digest: &str, max_bytes: u64) -> Result<fs::File, String> {
+    if !is_safe_oci_digest(digest) {
         return Err(format!("unsafe_digest:{digest}"));
     }
-    let blob_path = dir.join("blobs").join(algo).join(hex);
-    let meta = fs::symlink_metadata(&blob_path)
-        .map_err(|e| format!("missing_oci_blob:{digest}:{e}"))?;
+    let blob_path = dir.join("blobs").join("sha256").join(&digest[7..]);
+    let meta = fs::symlink_metadata(&blob_path).map_err(|e| format!("missing_oci_blob:{digest}:{e}"))?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > max_bytes {
         return Err(format!("unsafe_or_oversize_oci_blob:{digest}"));
     }
-    let bytes = fs::read(&blob_path).map_err(|e| format!("read_oci_blob_failed:{digest}:{e}"))?;
-    let actual = analyzer_sca::osv::sha256_hex_bytes(&bytes);
-    if !actual.eq_ignore_ascii_case(hex) {
-        return Err(format!("oci_blob_sha256_mismatch:{digest}"));
-    }
-    Ok(bytes)
+    fs::File::open(&blob_path).map_err(|e| format!("read_oci_blob_failed:{digest}:{e}"))
 }
 
-/// Loads an OCI Image Layout directory (`oci-layout` + `index.json` + `blobs/sha256/...`),
+fn read_oci_blob(dir: &Path, digest: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    open_oci_blob(dir, digest, max_bytes)?
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read_oci_blob_failed:{digest}:{e}"))?;
+    verify_sha256_digest(digest, &bytes).map(|()| bytes)
+}
+
+/// Sends an OCI Image Layout directory (`oci-layout` + `index.json` + `blobs/sha256/...`),
 /// recursively walking **all** multi-architecture platform manifests and attached referrer artifacts.
-pub fn load_oci_layout_dir(dir: &Path) -> Result<LoadedImageBundle, String> {
+fn feed_oci_layout_dir<W: Write>(dir: &Path, feed: &mut Feed<W>) -> Result<(), String> {
     let meta = fs::symlink_metadata(dir)
         .map_err(|e| format!("cannot stat oci dir {}: {e}", dir.display()))?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -756,9 +593,6 @@ pub fn load_oci_layout_dir(dir: &Path) -> Result<LoadedImageBundle, String> {
     let index_doc: Value = serde_json::from_slice(&index_bytes)
         .map_err(|e| format!("invalid index.json: {e}"))?;
 
-    let mut coverage_limits = Vec::new();
-    let mut total_inflated = 0_u64;
-    let mut manifests = Vec::new();
     let mut referrers: Vec<ReferrerArtifact> = Vec::new();
 
     let mut manifest_descs: Vec<(String, String)> = Vec::new();
@@ -842,101 +676,78 @@ pub fn load_oci_layout_dir(dir: &Path) -> Result<LoadedImageBundle, String> {
         }
     }
 
-    for (m_digest, plat_hint) in manifest_descs.iter().take(16) {
-        let m_bytes = match read_oci_blob(dir, m_digest, 8 * 1024 * 1024) {
-            Ok(b) => b,
-            Err(err) => {
-                coverage_limits.push(CoverageLimit {
-                    code: String::from("image.oci_manifest_invalid"),
-                    detail: err,
-                });
+    let target = dir.to_string_lossy().into_owned();
+    feed.item(&Item::Start { source_kind: String::from("oci_layout"), target: target.clone(), digest: String::new() }).map_err(broken_pipe)?;
+    for (digest, platform) in manifest_descs.into_iter().take(16) {
+        let manifest = read_oci_blob(dir, &digest, 8 * 1024 * 1024);
+        let manifest = match manifest.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())) {
+            Ok(manifest) => manifest,
+            Err(reason) => {
+                feed.limit("image.oci_manifest_invalid", reason).map_err(broken_pipe)?;
                 continue;
             }
         };
-        let Ok(m_doc) = serde_json::from_slice::<Value>(&m_bytes) else {
-            continue;
+        feed.item(&Item::Image { image_ref: target.clone(), digest, platform, referrers: referrers.clone() }).map_err(broken_pipe)?;
+        let mut blobs = |digest: &str, max: u64, out: &mut Feed<W>| match open_oci_blob(dir, digest, max) {
+            Ok(mut file) => out.content(&mut file, max),
+            Err(reason) => out.content(&mut Missing, max).map(|_| Err(reason)),
         };
-        let cfg_digest = m_doc
-            .pointer("/config/digest")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let cfg_bytes = read_oci_blob(dir, cfg_digest, 8 * 1024 * 1024).unwrap_or_default();
-        let config = parse_image_config(&cfg_bytes);
-        let cmds = non_empty_layer_commands(&config.history);
-
-        let mut layers = Vec::new();
-        if let Some(l_arr) = m_doc.get("layers").and_then(Value::as_array) {
-            for (idx, ld) in l_arr.iter().take(MAX_LAYERS).enumerate() {
-                let l_digest = ld.get("digest").and_then(Value::as_str).unwrap_or("");
-                match read_oci_blob(dir, l_digest, MAX_IMAGE_ARCHIVE_BYTES) {
-                    Ok(blob) => {
-                        let cmd = cmds.get(idx).cloned().unwrap_or_default();
-                        layers.push(extract_layer_from_tar_bytes(
-                            idx,
-                            l_digest.to_string(),
-                            cmd,
-                            &blob,
-                            &mut total_inflated,
-                            &mut coverage_limits,
-                        ));
-                    }
-                    Err(err) => {
-                        coverage_limits.push(CoverageLimit {
-                            code: String::from("image.oci_layer_blob_invalid"),
-                            detail: err,
-                        });
-                    }
-                }
-            }
-        }
-
-        let platform = if !config.os.is_empty() && !config.architecture.is_empty() {
-            format!("{}/{}", config.os, config.architecture)
-        } else {
-            plat_hint.clone()
-        };
-        manifests.push(LoadedImageManifest {
-            image_ref: dir.to_string_lossy().to_string(),
-            digest: m_digest.clone(),
-            platform,
-            config,
-            layers,
-            referrers: referrers.clone(),
-        });
+        feed_image(&manifest, feed, &mut blobs)?;
     }
-
-    Ok(LoadedImageBundle {
-        source_kind: String::from("oci_layout"),
-        target: dir.to_string_lossy().to_string(),
-        manifests,
-        coverage_limits,
-    })
+    Ok(())
 }
 
-/// Loads an image read-only from the local Docker daemon via `docker save <ref>`.
-pub fn load_from_docker_daemon(image_ref: &str) -> Result<LoadedImageBundle, String> {
+/// Content that could not be opened.
+struct Missing;
+
+impl Read for Missing {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+type SendBlob<'a, W> = dyn FnMut(&str, u64, &mut Feed<W>) -> std::io::Result<Result<(), String>> + 'a;
+
+/// Sends the configuration and all layers of one image, in the order in which they lie over each other.
+fn feed_image<W: Write>(manifest: &Value, feed: &mut Feed<W>, blob: &mut SendBlob<'_, W>) -> Result<(), String> {
+    let digest = |v: &Value| v.get("digest").and_then(Value::as_str).unwrap_or("").to_owned();
+    // The reader reports what could not be sent.
+    let _ = blob(&digest(&manifest["config"]), 8 * 1024 * 1024, feed).map_err(broken_pipe)?;
+    let layers = manifest.get("layers").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    for layer in layers.iter().take(MAX_LAYERS) {
+        let digest = digest(layer);
+        feed.item(&Item::Layer { digest: digest.clone() }).map_err(broken_pipe)?;
+        if let Err(reason) = blob(&digest, MAX_LAYER_BYTES, feed).map_err(broken_pipe)? {
+            feed.limit("image.registry_layer_fetch_failed", format!("{digest}: {reason}")).map_err(broken_pipe)?;
+        }
+    }
+    if layers.len() > MAX_LAYERS || layers.is_empty() {
+        let detail = format!("{} layers, of which at most {MAX_LAYERS} are read", layers.len());
+        feed.limit("image.layers_left_out", detail).map_err(broken_pipe)?;
+    }
+    Ok(())
+}
+
+/// Sends an image from the local Docker daemon via `docker save <ref>`.
+fn feed_docker_daemon<W: Write>(image_ref: &str, feed: &mut Feed<W>) -> Result<(), String> {
     let clean = image_ref.trim().trim_start_matches("docker://");
     if !is_safe_image_ref(clean) {
         return Err(format!("invalid_docker_image_ref:{clean}"));
     }
-    let out = std::process::Command::new("docker")
-        .arg("save")
-        .arg("--")
-        .arg(clean)
-        .output()
+    let mut child = std::process::Command::new("docker")
+        .args(["save", "--", clean])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .map_err(|e| format!("docker_save_exec_failed:{e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "docker_save_failed:{}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    if out.stdout.len() as u64 > MAX_IMAGE_ARCHIVE_BYTES {
-        return Err(String::from("docker_save_output_exceeds_limit"));
-    }
-    let mut bundle = load_docker_save_tar_bytes(clean, &out.stdout)?;
-    bundle.source_kind = String::from("docker_daemon");
-    Ok(bundle)
+    let mut out = child.stdout.take().ok_or("docker_save_exec_failed")?;
+    feed.item(&Item::Start { source_kind: String::from("docker_daemon"), target: clean.to_owned(), digest: String::new() }).map_err(broken_pipe)?;
+    feed.item(&Item::Archive { label: clean.to_owned() }).map_err(broken_pipe)?;
+    let sent = feed.content(&mut out, MAX_IMAGE_ARCHIVE_BYTES).map_err(broken_pipe);
+    drop(out);
+    let status = child.wait().map_err(|e| format!("docker_save_exec_failed:{e}"))?;
+    sent??;
+    if status.success() { Ok(()) } else { Err(format!("docker_save_failed:{status}")) }
 }
 
 /// Rejects private/loopback/IMDS/CGNAT hosts, octal/decimal/shorthand IPs, and local domains
@@ -1063,7 +874,12 @@ fn parse_registry_ref(raw: &str) -> Result<(String, String, String), String> {
         if !is_safe_oci_digest(dg) {
             return Err(format!("unsafe_registry_digest:{dg}"));
         }
-        (r.to_string(), dg.to_string())
+        // `app:7@sha256:…` is what ran under the tag. The digest decides.
+        let name = match r.rsplit_once(':') {
+            Some((name, tag)) if !tag.contains('/') => name,
+            _ => r,
+        };
+        (name.to_string(), dg.to_string())
     } else if let Some((r, tag)) = rest.rsplit_once(':') {
         (r.to_string(), tag.to_string())
     } else {
@@ -1227,60 +1043,82 @@ fn anonymous_registry_token(url: &str, accept: &str, repo: &str) -> Option<Strin
     (!token.is_empty()).then(|| token.to_owned())
 }
 
-fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u64) -> Result<Vec<u8>, String> {
-    if accept.chars().any(|c| c == '"' || c.is_control()) {
-        return Err(String::from("unsafe_accept_header"));
+/// Large layers may take long, but not for ever.
+const LAYER_SECONDS: u32 = 900;
+
+/// The answer of a registry, read while it arrives.
+struct CurlAnswer {
+    child: std::process::Child,
+    out: std::process::ChildStdout,
+    done: bool,
+}
+
+impl CurlAnswer {
+    fn start(url: &str, accept: &str, token: Option<&str>, max_bytes: u64, seconds: u32) -> Result<Self, String> {
+        if accept.chars().any(|c| c == '"' || c.is_control()) {
+            return Err(String::from("unsafe_accept_header"));
+        }
+        // The token goes through stdin (`-K -`), so it never appears in `/proc/<pid>/cmdline`.
+        let mut settings = format!("header = \"Accept: {accept}\"\n");
+        if let Some(token) = token.filter(|t| !t.chars().any(|c| c == '"' || c.is_control())) {
+            settings.push_str(&format!("header = \"Authorization: Bearer {token}\"\n"));
+        }
+        let mut child = std::process::Command::new("curl")
+            .args(["--fail", "--silent", "--show-error", "--location", "--max-redirs", "5"])
+            .args(["--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15"])
+            .args(["--speed-limit", "1000", "--speed-time", "60", "--max-time", &seconds.to_string()])
+            .args(["--max-filesize", &max_bytes.to_string(), "-K", "-", "--", url])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("registry_curl_exec_failed:{e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(settings.as_bytes());
+        }
+        let out = child.stdout.take().ok_or("registry_curl_exec_failed")?;
+        Ok(Self { child, out, done: false })
     }
-    // Pass Authorization header via stdin (`-K -`) so Bearer tokens never appear in `/proc/<pid>/cmdline`.
-    let mut cfg = format!("header = \"Accept: {accept}\"\n");
-    if let Some(t) = token {
-        if !t.chars().any(|c| c == '"' || c.is_control()) {
-            cfg.push_str(&format!("header = \"Authorization: Bearer {t}\"\n"));
+
+    /// Whether the whole answer arrived.
+    fn finish(&mut self) -> Result<(), String> {
+        self.done = true;
+        let status = self.child.wait().map_err(|e| format!("registry_curl_wait_failed:{e}"))?;
+        let mut reason = String::new();
+        if let Some(error) = self.child.stderr.take() {
+            let _ = error.take(2_000).read_to_string(&mut reason);
+        }
+        if status.success() { Ok(()) } else { Err(format!("registry_http_failed:{}", reason.trim())) }
+    }
+}
+
+impl Read for CurlAnswer {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.out.read(out)?;
+        if read == 0 && !out.is_empty() && !self.done {
+            self.finish().map_err(std::io::Error::other)?;
+        }
+        Ok(read)
+    }
+}
+
+impl Drop for CurlAnswer {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
-    let mut child = std::process::Command::new("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--max-redirs",
-            "5",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-time",
-            "60",
-            "--max-filesize",
-            &max_bytes.to_string(),
-            "-K",
-            "-",
-            "--",
-            url,
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("registry_curl_exec_failed:{e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write as _;
-        let _ = stdin.write_all(cfg.as_bytes());
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("registry_curl_wait_failed:{e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "registry_http_failed:{}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    if out.stdout.len() as u64 > max_bytes {
+}
+
+fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let mut answer = CurlAnswer::start(url, accept, token, max_bytes, 60)?;
+    let mut body = Vec::new();
+    answer.by_ref().take(max_bytes + 1).read_to_end(&mut body).map_err(|e| e.to_string())?;
+    if body.len() as u64 > max_bytes {
         return Err(format!("registry_response_exceeds_max_bytes:{max_bytes}"));
     }
-    Ok(out.stdout)
+    Ok(body)
 }
 
 /// What is attached to `subject` in the registry. A signature also gets its content, because a type name
@@ -1340,21 +1178,26 @@ fn signature_content(manifest: &Value, subject: &str, blob: impl Fn(&str) -> Opt
     Some(content.unwrap_or_else(|| manifest.clone()))
 }
 
+const MAX_STATEMENT_BYTES: u64 = 8 * 1024 * 1024;
+const ACCEPT_ANY_IMAGE: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+
 /// Streams OCI manifests (including multi-arch index), config, layers, and OCI Referrers
 /// read-only from Azure Container Registry (`*.azurecr.io/...`) or any OCI Registry v2 endpoint.
-pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, String> {
+fn feed_oci_registry<W: Write>(image_ref: &str, platforms: &[String], feed: &mut Feed<W>) -> Result<(), String> {
     let (host, repo, reference) = parse_registry_ref(image_ref)?;
-    let accept_multi = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
     let root_url = format!("https://{host}/v2/{repo}/manifests/{reference}");
     let token = acquire_registry_token(&host, &repo)
-        .or_else(|| anonymous_registry_token(&root_url, accept_multi, &repo));
-    let root_bytes = curl_registry_get(&root_url, accept_multi, token.as_deref(), 8 * 1024 * 1024)?;
+        .or_else(|| anonymous_registry_token(&root_url, ACCEPT_ANY_IMAGE, &repo));
+    let root_bytes = curl_registry_get(&root_url, ACCEPT_ANY_IMAGE, token.as_deref(), 8 * 1024 * 1024)?;
     let root_doc: Value = serde_json::from_slice(&root_bytes)
         .map_err(|e| format!("invalid_registry_manifest:{e}"))?;
 
-    let mut coverage_limits = Vec::new();
-    let mut total_inflated = 0_u64;
+    let kind = if host.ends_with(".azurecr.io") { "azure_container_registry" } else { "oci_registry_v2" };
+    let digest = format!("sha256:{}", analyzer_sca::osv::sha256_hex_bytes(&root_bytes));
+    feed.item(&Item::Start { source_kind: kind.to_owned(), target: image_ref.to_owned(), digest }).map_err(broken_pipe)?;
     let mut targets: Vec<(String, String)> = Vec::new();
+    // Build tools put what they know about the build of an image beside it in the same index.
+    let mut statements: Vec<(String, String)> = Vec::new();
 
     if let Some(arr) = root_doc.get("manifests").and_then(Value::as_array) {
         for desc in arr {
@@ -1366,6 +1209,8 @@ pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, Stri
                 .unwrap_or("amd64");
             if !dg.is_empty() && !(os == "unknown" && arch == "unknown") {
                 targets.push((dg.to_string(), format!("{os}/{arch}")));
+            } else if let Some(about) = desc.get("annotations").and_then(|a| a.get("vnd.docker.reference.digest")).and_then(Value::as_str) {
+                statements.push((about.to_owned(), dg.to_owned()));
             }
         }
     } else {
@@ -1379,140 +1224,119 @@ pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, Stri
     } else {
         Vec::new()
     };
-    let mut manifests = Vec::new();
+    // Only what can run here is worth the download, unless nothing fits.
+    if targets.iter().any(|(_, platform)| platforms.contains(platform)) {
+        targets.retain(|(_, platform)| platforms.contains(platform));
+    }
     if targets.len() > MAX_PLATFORMS {
         let left_out: Vec<&str> = targets[MAX_PLATFORMS..].iter().map(|(_, platform)| platform.as_str()).collect();
-        coverage_limits.push(CoverageLimit {
-            code: String::from("image.platforms_left_out"),
-            detail: format!("only the first {MAX_PLATFORMS} platforms were checked, not {}", left_out.join(", ")),
-        });
+        let detail = format!("only the first {MAX_PLATFORMS} platforms were checked, not {}", left_out.join(", "));
+        feed.limit("image.platforms_left_out", detail).map_err(broken_pipe)?;
     }
-    for (m_digest, plat_hint) in targets.iter().take(MAX_PLATFORMS) {
-        let m_bytes = if root_doc.get("manifests").is_some() {
-            let m_url = format!("https://{host}/v2/{repo}/manifests/{m_digest}");
-            match curl_registry_get(
-                &m_url,
-                "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
-                token.as_deref(),
-                8 * 1024 * 1024,
-            ) {
-                Ok(b) => b,
-                Err(e) => {
-                    coverage_limits.push(CoverageLimit {
-                        code: String::from("image.registry_manifest_fetch_failed"),
-                        detail: e,
-                    });
-                    continue;
-                }
-            }
+    let one_manifest = "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+    for (digest, platform) in targets.into_iter().take(MAX_PLATFORMS) {
+        let bytes = if root_doc.get("manifests").is_some() {
+            let url = format!("https://{host}/v2/{repo}/manifests/{digest}");
+            curl_registry_get(&url, one_manifest, token.as_deref(), 8 * 1024 * 1024)
+                .and_then(|bytes| verify_sha256_digest(&digest, &bytes).map(|()| bytes))
         } else {
-            root_bytes.clone()
+            Ok(root_bytes.clone())
         };
-        let Ok(m_doc) = serde_json::from_slice::<Value>(&m_bytes) else {
-            continue;
-        };
-        let cfg_dg = m_doc.pointer("/config/digest").and_then(Value::as_str).unwrap_or("");
-        let cfg_url = format!("https://{host}/v2/{repo}/blobs/{cfg_dg}");
-        let cfg_bytes = match curl_registry_get(&cfg_url, "*/*", token.as_deref(), 8 * 1024 * 1024) {
-            Ok(b) if cfg_dg.is_empty() || verify_sha256_digest(cfg_dg, &b).is_ok() => b,
-            Ok(_) => {
-                coverage_limits.push(CoverageLimit {
-                    code: String::from("image.registry_blob_sha256_mismatch"),
-                    detail: format!("config blob digest mismatch: {cfg_dg}"),
-                });
-                Vec::new()
+        let manifest = match bytes.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())) {
+            Ok(manifest) => manifest,
+            Err(reason) => {
+                feed.limit("image.registry_manifest_fetch_failed", reason).map_err(broken_pipe)?;
+                continue;
             }
-            Err(_) => Vec::new(),
         };
-        let config = parse_image_config(&cfg_bytes);
-        let cmds = non_empty_layer_commands(&config.history);
-
-        // Fetch OCI Referrers API (signatures, SLSA provenance, attached SBOMs).
-        // A signature on the index covers every platform in it.
-        let mut referrers = registry_referrers(&host, &repo, m_digest, token.as_deref());
+        // Signatures, build provenance and package lists. One on the index covers every platform in it.
+        let mut referrers = registry_referrers(&host, &repo, &digest, token.as_deref());
         referrers.extend(index_referrers.iter().cloned());
-
-        let mut layers = Vec::new();
-        if let Some(l_arr) = m_doc.get("layers").and_then(Value::as_array) {
-            for (idx, ld) in l_arr.iter().take(MAX_LAYERS).enumerate() {
-                let l_dg = ld.get("digest").and_then(Value::as_str).unwrap_or("");
-                let l_url = format!("https://{host}/v2/{repo}/blobs/{l_dg}");
-                match curl_registry_get(&l_url, "*/*", token.as_deref(), MAX_IMAGE_ARCHIVE_BYTES) {
-                    Ok(blob) => {
-                        if let Err(err) = verify_sha256_digest(l_dg, &blob) {
-                            coverage_limits.push(CoverageLimit {
-                                code: String::from("image.registry_blob_sha256_mismatch"),
-                                detail: err,
-                            });
-                            continue;
-                        }
-                        let cmd = cmds.get(idx).cloned().unwrap_or_default();
-                        layers.push(extract_layer_from_tar_bytes(
-                            idx,
-                            l_dg.to_string(),
-                            cmd,
-                            &blob,
-                            &mut total_inflated,
-                            &mut coverage_limits,
-                        ));
-                    }
-                    Err(e) => {
-                        coverage_limits.push(CoverageLimit {
-                            code: String::from("image.registry_layer_fetch_failed"),
-                            detail: format!("{l_dg}: {e}"),
-                        });
-                    }
-                }
+        let this = digest.clone();
+        feed.item(&Item::Image { image_ref: image_ref.to_owned(), digest, platform, referrers }).map_err(broken_pipe)?;
+        let mut blobs = |digest: &str, max: u64, out: &mut Feed<W>| {
+            if !is_safe_oci_digest(digest) {
+                return out.content(&mut Missing, max);
+            }
+            let url = format!("https://{host}/v2/{repo}/blobs/{digest}");
+            match CurlAnswer::start(&url, "*/*", token.as_deref(), max, LAYER_SECONDS) {
+                Ok(mut answer) => out.content(&mut answer, max),
+                Err(_) => out.content(&mut Missing, max),
+            }
+        };
+        feed_image(&manifest, feed, &mut blobs)?;
+        for (_, statement) in statements.iter().filter(|(about, _)| *about == this).take(MAX_REFERRERS) {
+            for blob in build_statements(&host, &repo, statement, token.as_deref()) {
+                feed.item(&Item::Statement).map_err(broken_pipe)?;
+                let _ = blobs(&blob, MAX_STATEMENT_BYTES, feed).map_err(broken_pipe)?;
             }
         }
-
-        let platform = if !config.os.is_empty() && !config.architecture.is_empty() {
-            format!("{}/{}", config.os, config.architecture)
-        } else {
-            plat_hint.clone()
-        };
-        manifests.push(LoadedImageManifest {
-            image_ref: image_ref.to_string(),
-            digest: m_digest.clone(),
-            platform,
-            config,
-            layers,
-            referrers,
-        });
     }
-
-    Ok(LoadedImageBundle {
-        source_kind: if host.ends_with(".azurecr.io") {
-            String::from("azure_container_registry")
-        } else {
-            String::from("oci_registry_v2")
-        },
-        target: image_ref.to_string(),
-        manifests,
-        coverage_limits,
-    })
+    Ok(())
 }
 
-/// Auto-detects image input source (`oci-layout` dir, `.tar`/`.tar.gz` archive, `docker://`, or `registry://`/`*.azurecr.io/...`).
-pub fn load_container_image(target: &str) -> Result<LoadedImageBundle, String> {
+/// The parts of a build record that say where the source came from. The package list beside them is left
+/// out, because the reader finds the packages itself.
+fn build_statements(host: &str, repo: &str, digest: &str, token: Option<&str>) -> Vec<String> {
+    let read = || -> Option<Value> {
+        let url = format!("https://{host}/v2/{repo}/manifests/{digest}");
+        let bytes = curl_registry_get(&url, "application/vnd.oci.image.manifest.v1+json", token, 1024 * 1024).ok()?;
+        verify_sha256_digest(digest, &bytes).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    };
+    let manifest = is_safe_oci_digest(digest).then(read).flatten().unwrap_or_default();
+    let layers = manifest.get("layers").and_then(Value::as_array).into_iter().flatten();
+    layers
+        .filter(|layer| {
+            let kind = layer.get("annotations").and_then(|a| a.get("in-toto.io/predicate-type")).and_then(Value::as_str);
+            kind.is_some_and(|kind| kind.contains("provenance"))
+        })
+        .filter_map(|layer| layer.get("digest")?.as_str().map(str::to_owned))
+        .take(4)
+        .collect()
+}
+
+/// The digest that an image of a registry has now, without reading the image.
+pub fn registry_digest(image_ref: &str) -> Result<String, String> {
+    let (host, repo, reference) = parse_registry_ref(image_ref)?;
+    let url = format!("https://{host}/v2/{repo}/manifests/{reference}");
+    let token = acquire_registry_token(&host, &repo).or_else(|| anonymous_registry_token(&url, ACCEPT_ANY_IMAGE, &repo));
+    let bytes = curl_registry_get(&url, ACCEPT_ANY_IMAGE, token.as_deref(), 8 * 1024 * 1024)?;
+    Ok(format!("sha256:{}", analyzer_sca::osv::sha256_hex_bytes(&bytes)))
+}
+
+/// Sends the image `target` to the reader: a folder, an archive, `docker://`, or an image of a registry.
+///
+/// This side may use the network and credentials, and therefore never unpacks anything.
+pub fn feed_container_image(target: &str, platforms: &[String], out: impl Write) -> Result<(), String> {
+    let mut feed = Feed::new(BufWriter::with_capacity(1024 * 1024, out));
     let trimmed = target.trim();
+    let path = PathBuf::from(trimmed);
     if trimmed.starts_with("docker://") {
-        return load_from_docker_daemon(trimmed);
+        feed_docker_daemon(trimmed, &mut feed)?;
+    } else if trimmed.starts_with("registry://") {
+        feed_oci_registry(trimmed, platforms, &mut feed)?;
+    } else if path.is_dir() {
+        feed_oci_layout_dir(&path, &mut feed)?;
+    } else if path.is_file() {
+        feed_archive(&path, &mut feed)?;
+    } else if trimmed.contains('/') && (trimmed.contains(".azurecr.io/") || trimmed.contains(':')) {
+        feed_oci_registry(trimmed, platforms, &mut feed)?;
+    } else {
+        return Err(format!("unsupported_or_missing_image_target:{trimmed}"));
     }
-    if trimmed.starts_with("registry://") {
-        return load_from_oci_registry(trimmed);
-    }
-    let p = PathBuf::from(trimmed);
-    if p.is_dir() && p.join("index.json").is_file() {
-        return load_oci_layout_dir(&p);
-    }
-    if p.is_file() {
-        return load_docker_save_tar(&p);
-    }
-    if trimmed.contains('/') && (trimmed.contains(".azurecr.io/") || trimmed.contains(':')) {
-        return load_from_oci_registry(trimmed);
-    }
-    Err(format!("unsupported_or_missing_image_target:{trimmed}"))
+    feed.end().map_err(broken_pipe)
+}
+
+/// Loads an image inside this process. The program itself uses the isolated reader instead.
+pub fn load_container_image(target: &str) -> Result<LoadedImageBundle, String> {
+    let (read, write) = std::io::pipe().map_err(|e| e.to_string())?;
+    std::thread::scope(|scope| {
+        let sender = scope.spawn(move || feed_container_image(target, &[], write));
+        let bundle = read_feed(&mut BufReader::with_capacity(1024 * 1024, read));
+        sender.join().map_err(|_| String::from("the image could not be sent"))??;
+        bundle
+    })
 }
 
 #[cfg(test)]
@@ -1546,6 +1370,8 @@ mod tests {
         assert_eq!(at("docker.io/debian:12").as_deref(), Ok("registry-1.docker.io library/debian 12"));
         assert_eq!(at("docker.io/grafana/loki:3").as_deref(), Ok("registry-1.docker.io grafana/loki 3"));
         assert_eq!(at("ghcr.io/org/app:v1").as_deref(), Ok("ghcr.io org/app v1"));
+        let digest = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(at(&format!("ghcr.io/org/app:v1@{digest}")), Ok(format!("ghcr.io org/app {digest}")));
     }
 
     #[test]

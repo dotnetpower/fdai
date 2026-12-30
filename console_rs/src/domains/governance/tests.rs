@@ -59,7 +59,7 @@ fn governance_panel_manifest_has_exact_13_panels() {
             "missing required governance panel id: {required}"
         );
     }
-    assert_eq!(api_endpoints().len(), 17);
+    assert_eq!(api_endpoints().len(), 18);
 }
 
 #[test]
@@ -202,8 +202,9 @@ async fn governance_page_renders_all_13_panels_and_svg_canvas_assets() -> Result
 async fn governance_all_13_api_endpoints_return_200_not_measured_when_offline() -> Result<(), String>
 {
     let app = build_router(offline_state());
-    // The places of the vulnerabilities come from the database alone. Their test is with the CVEs.
-    for endpoint in api_endpoints().iter().filter(|e| !e.ends_with("/places")) {
+    // The places of the vulnerabilities and the running services come from the database alone.
+    // They have their own tests.
+    for endpoint in api_endpoints().iter().filter(|e| !e.ends_with("/security/places") && !e.ends_with("/security/services")) {
         let req = Request::builder()
             .uri(*endpoint)
             .body(Body::empty())
@@ -313,7 +314,7 @@ async fn governance_endpoints_proxy_measured_upstream_payloads() -> Result<(), S
     let state = AppState::from_repo_root(repo_root(), format!("http://{addr}"));
     let app = build_router(state);
 
-    for endpoint in api_endpoints().iter().filter(|e| !e.ends_with("/places")) {
+    for endpoint in api_endpoints().iter().filter(|e| !e.ends_with("/security/places") && !e.ends_with("/security/services")) {
         let req = Request::builder()
             .uri(*endpoint)
             .body(Body::empty())

@@ -263,7 +263,7 @@
     if (footEl) {
       // Footer anatomy matches the shared drawer: ask in chat + close. Links live in the actions block,
       // copy-link is a head tool, so there is one accent action at a time.
-      const askPrompt = opts.askChatPrompt || (opts.title ? `${opts.title} 항목의 원인 자료와 권장 조치를 설명해 줘.` : "");
+      const askPrompt = opts.askChatPrompt || (opts.title ? tUi(`${opts.title} 항목의 원인 자료와 권장 조치를 설명해 줘.`, `Explain the cause of ${opts.title} and what to do.`) : "");
       const ask = askPrompt ? `<button type="button" class="cs-btn cs-btn-sm${floatActions.length ? "" : " cs-btn-accent"}" id="fdaiFloatDrawerAsk">이 항목 채팅으로 질문</button>` : "";
       footEl.innerHTML = `<div class="toolbar-inline">${ask}<button type="button" class="cs-btn cs-btn-sm" id="fdaiFloatDrawerDismiss">닫기</button></div>`;
       document.getElementById("fdaiFloatDrawerDismiss")?.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
@@ -308,7 +308,7 @@
     let focusContext = focusContextArg;
     if (promptOrOpts && typeof promptOrOpts === "object") {
       const o = promptOrOpts;
-      promptText = String(o.prompt || o.message || (o.title ? `'${o.title}' 항목의 현재 상태와 실측 근거를 분석해 줘.` : "")).trim();
+      promptText = String(o.prompt || o.message || (o.title ? tUi(`'${o.title}' 항목의 현재 상태와 실측 근거를 분석해 줘.`, `Explain the current state of '${o.title}' and the evidence for it.`) : "")).trim();
       const baseFc = o.focusContext && typeof o.focusContext === "object" ? o.focusContext : {};
       const srcPanel = o.source_panel || baseFc.source_panel || currentPanelId || "";
       const dispTitle = o.title || o.display_title || baseFc.display_title || "";

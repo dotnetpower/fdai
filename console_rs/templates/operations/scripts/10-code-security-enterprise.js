@@ -274,7 +274,7 @@
     const csRunsOf = (id) => (CS_ENTERPRISE_STATE?.scan_runs || []).filter((run) => run.repo_id === id);
     // Images of a repository whose newest scan could not check everything.
     const csUncheckedImages = (id) => (CS_ENTERPRISE_STATE?.unchecked_images || []).filter((image) => image.repo === id);
-    const csImageOf = (run) => String(run.coverage_receipt?.image_target || "").replace(/^registry:\/\//, "");
+    const csImageOf = (run) => String(run.coverage_receipt?.image_target || "").replace(/^registry:\/\//, "").replace(/^resource:\/\/.*\/([^/#]+)(#.*)?$/, "$1");
     // What is open about an image, and the button that closes it, are in one place: the map of the rules screen.
     const csGapLink = () => ({ label: opsTx("확인하지 못한 이미지 보기", "Show the images"), href: "/governance/rules?tab=vuln&item=vx:gap" });
     const csLastScan = (repo) => [repo.last_scanned_at, csRunsOf(repo.repo_id)[0]?.started_at].filter(Boolean).sort().pop() || "";
@@ -286,21 +286,21 @@
       const runs = csRunsOf(repo.repo_id);
       const can = csCanScan(repo);
       window.FdaiParts.drawer.open({
-        title: repo.display_name || repo.repo_id,
+        title: csSourceName(repo.repo_id, repo.display_name),
         badge: { text: last ? opsTx("스캔함", "Scanned") : opsTx("스캔 전", "Not scanned"), tone: last ? "live" : "neutral" },
         summary: [
           last
             ? opsTx(`마지막 스캔에서 찾아 아직 남은 이슈가 ${found.length.toLocaleString()}건입니다.`, `${found.length.toLocaleString()} findings from the last scan are still open.`)
             : opsTx("아직 스캔하지 않은 저장소입니다.", "This repository was not scanned yet."),
           unsure ? opsTx(`이미지 ${unsure}개는 다 검사하지 못했습니다. 이슈가 없어도 안전하다는 뜻이 아닙니다.`, `${unsure} ${unsure === 1 ? "image was" : "images were"} not fully checked. No finding does not mean that they are safe.`) : "",
-          can ? "" : opsTx("코드가 있는 경로가 등록되어 있지 않아 여기서 다시 스캔할 수 없습니다.", "No path to the code is registered, so it cannot be scanned again from here."),
+          can ? "" : csNoRepo(repo.repo_id) ? opsTx("FDAI가 자동으로 점검합니다.", "FDAI checks this by itself.") : opsTx("코드가 있는 경로가 등록되어 있지 않아 여기서 다시 스캔할 수 없습니다.", "No path to the code is registered, so it cannot be scanned again from here."),
         ].filter(Boolean),
         facts: [
           [opsTx("마지막 스캔", "Last scan"), last ? formatEventClockWithDate(last) : ""],
-          [opsTx("다음 자동 스캔", "Next scheduled scan"), repo.next_scan_at ? formatEventClockWithDate(repo.next_scan_at) : "", opsTx("자동 스캔이 잡혀 있지 않습니다", "No scheduled scan")],
+          csNoRepo(repo.repo_id) ? null : [opsTx("다음 자동 스캔", "Next scheduled scan"), repo.next_scan_at ? formatEventClockWithDate(repo.next_scan_at) : "", opsTx("자동 스캔이 잡혀 있지 않습니다", "No scheduled scan")],
           [opsTx("노출 등급", "Exposure"), csTierName(repo.exposure_tier)],
-          [opsTx("기본 브랜치", "Default branch"), repo.default_branch || "main"],
-          [opsTx("저장소 위치", "Location"), repo.local_path || repo.remote_url, opsTx("등록된 경로가 없습니다", "No path is registered")],
+          csNoRepo(repo.repo_id) ? null : [opsTx("기본 브랜치", "Default branch"), repo.default_branch || "main"],
+          csNoRepo(repo.repo_id) ? null : [opsTx("저장소 위치", "Location"), repo.local_path || repo.remote_url, opsTx("등록된 경로가 없습니다", "No path is registered")],
         ],
         sections: [
           can ? { title: opsTx("다시 스캔", "Scan again"), node: opsToolRow(csSmall(opsTx("지금 스캔", "Scan now"), "none", (btn) => executeDeterministicLiveScan(repo.repo_id, repo.default_branch || "HEAD", btn), true)) } : null,
@@ -394,6 +394,10 @@
       }, trigger);
     }
 
+    /** Images and running services share one entry each. They are no repositories, so they get plain names. */
+    const csSourceName = (id, name) => (id === "container-image" ? opsTx("컨테이너 이미지", "Container images") : id === "running-service" ? opsTx("실행 중인 서비스", "Running services") : name || id);
+    const csNoRepo = (id) => ["container-image", "running-service"].includes(id);
+
     function renderCsRepos() {
       const ent = CS_ENTERPRISE_STATE || {};
       const waiting = csEntWaiting;
@@ -408,10 +412,10 @@
             type: "button", className: "cs-btn", text: opsTx("지금 스캔", "Scan now"), attrs: { "data-no-float-open": "true", "data-action-surface": "none", "aria-label": opsTx(`${repo.display_name || repo.repo_id} 지금 스캔`, `Scan ${repo.display_name || repo.repo_id} now`) },
             on: { click: (ev) => { ev.stopPropagation(); executeDeterministicLiveScan(repo.repo_id, repo.default_branch || "HEAD", ev.currentTarget); }, keydown: (ev) => ev.stopPropagation() },
           }))
-          : opsTx("등록된 경로 없음", "No path registered");
+          : csNoRepo(repo.repo_id) ? opsTx("자동", "Automatic") : opsTx("등록된 경로 없음", "No path registered");
         return bind(domEl("tr", { attrs: { "data-cs-repo-id": repo.repo_id || "" } },
-          csMainCell(csImageOnly(repo) ? "/azure-icons/container-registry.svg" : iconForResourceType("repository", repo.repo_id || ""), repo.display_name || repo.repo_id,
-            [{ local: opsTx("로컬 Git", "Local Git"), github: "GitHub", gitlab: "GitLab", azure_devops: "Azure DevOps" }[repo.scm_provider] || repo.scm_provider, repo.default_branch || "main", String(repo.last_commit_sha || "").slice(0, 8)].filter(Boolean).join(" · ")),
+          csMainCell(csImageOnly(repo) ? "/azure-icons/container-registry.svg" : iconForResourceType("repository", repo.repo_id || ""), csSourceName(repo.repo_id, repo.display_name),
+            csNoRepo(repo.repo_id) ? opsTx("FDAI가 자동으로 점검", "Checked by FDAI itself") : [{ local: opsTx("로컬 Git", "Local Git"), github: "GitHub", gitlab: "GitLab", azure_devops: "Azure DevOps" }[repo.scm_provider] || repo.scm_provider, repo.default_branch || "main", String(repo.last_commit_sha || "").slice(0, 8)].filter(Boolean).join(" · ")),
           domEl("td", csCell("이슈", "Findings", { text: n.length ? `${csCount(n.length)}${n.some(csIsHigh) ? ` (${csSevLine(n.filter(csIsHigh))})` : ""}${csUncheckedImages(repo.repo_id).length ? opsTx(" · 일부 확인 못 함", " · not fully checked") : ""}` : !last ? "" : csUncheckedImages(repo.repo_id).length ? opsTx("일부 확인 못 함", "Not fully checked") : opsTx("없음", "None") })),
           domEl("td", csCell("노출 등급", "Exposure", { text: csTierName(repo.exposure_tier) })),
           domEl("td", { ...csCell("최근 스캔", "Last scan"), className: "ops-cell-time", text: last ? shortWhen(last) : opsTx("스캔 전", "Not scanned") }),
@@ -423,7 +427,7 @@
       csRunPage = Math.min(Math.max(1, csRunPage), Math.max(1, Math.ceil(runs.length / size)));
       csFillTable("Run", runs.slice((csRunPage - 1) * size, csRunPage * size).map((run) => bind(domEl("tr", { attrs: { "data-cs-run-id": String(run.run_id || "") } },
         csMainCell(/^sha256:/.test(run.commit_sha || "") ? "/azure-icons/container-registry.svg" : iconForResourceType("repository", run.repo_id || ""), csImageOf(run).split("/").slice(-3).join("/") || run.repo_id || "-",
-          [csImageOf(run) ? run.repo_id : "", csWho(run), String(run.commit_sha || "").replace(/^sha256:/, "").slice(0, 8)].filter(Boolean).join(" · ")),
+          [csImageOf(run) ? csSourceName(run.repo_id) : "", csWho(run), String(run.commit_sha || "").replace(/^sha256:/, "").slice(0, 8)].filter(Boolean).join(" · ")),
         domEl("td", csCell("검사 범위", "Coverage"), mkStatusInline(run.coverage_complete ? "live" : "sre", run.coverage_complete ? opsTx("모두 검사", "Complete") : opsTx("일부만 검사", "Partial"), false)),
         domEl("td", csCell("찾은 이슈", "Findings", { text: csRunDiff(run) })),
         domEl("td", csCell("패키지", "Packages", { text: opsTx(`${Number(run.sbom_count || 0).toLocaleString()}개`, Number(run.sbom_count || 0).toLocaleString()) })),
@@ -641,7 +645,7 @@
           p.licenseForbidden ? opsTx("쓰지 않기로 한 라이선스입니다.", "Its license is on the forbidden list.") : "",
         ].filter(Boolean),
         facts: [
-          [opsTx("들어 있는 곳", "Found in"), p.repoId],
+          [opsTx("들어 있는 곳", "Found in"), csSourceName(p.repoId)],
           [opsTx("패키지 종류", "Kind"), p.ecosystem],
           [opsTx("설치 방식", "Installed"), p.direct ? opsTx("직접 설치", "Directly") : opsTx("다른 패키지가 함께 설치함", "Through another package")],
           [opsTx("라이선스", "License"), p.licenseUnknown ? "" : p.licenseSpdx, opsTx("패키지 정보에 라이선스가 적혀 있지 않습니다", "The package does not state its license")],
@@ -653,7 +657,7 @@
             return it ? { ...csListRow(it), name: id, sub: csFix(it) } : { name: id, onOpen: () => find(id) };
           }) } : null,
           p.workloads.length ? { title: opsTx("배포된 곳", "Where it is deployed"), count: opsTx(`${p.workloads.length.toLocaleString()}개`, p.workloads.length.toLocaleString()), list: p.workloads.map((w) => ({ name: w.name, sub: w.kindLabel, icon: iconForResourceType(w.rawKind || "", w.name || ""), href: window.fdaiIsPanelDisabled?.("ontology") ? "" : buildPanelItemUrl("ontology", w.name) })) } : null,
-          others.length ? { title: opsTx("함께 쓰이는 다른 버전", "Other versions in use"), list: others.map((s) => ({ name: s.version, sub: s.repoId })) } : null,
+          others.length ? { title: opsTx("함께 쓰이는 다른 버전", "Other versions in use"), list: others.map((s) => ({ name: s.version, sub: csSourceName(s.repoId) })) } : null,
           { title: opsTx("남기기", "Keep"), node: opsToolRow(csSmall(opsTx("패키지 주소 복사", "Copy package address"), "copy", (btn) => navigator.clipboard?.writeText(p.purl).then(() => flashBtnFeedback(btn, "복사됨 ✓", 1800), () => showToast(p.purl)))) },
         ].filter(Boolean),
         next: bad || p.licenseForbidden
@@ -711,7 +715,7 @@
       csPkg.page = Math.min(Math.max(1, csPkg.page), Math.max(1, Math.ceil(csPkgShown.length / size)));
       csFillTable("Pkg", csPkgShown.slice((csPkg.page - 1) * size, csPkg.page * size).map((p) => window.FdaiParts.drawer.bindRow(domEl("tr", { attrs: { "data-cs-pkg": p.purl } },
         csMainCell(p.repoId === "container-image" ? "/azure-icons/container-registry.svg" : iconForResourceType("vulnerable_dependency", p.name), `${p.name} ${p.version}`,
-          [p.repoId, p.ecosystem, p.direct ? opsTx("직접 설치", "Direct") : opsTx("딸려 온 패키지", "Through others"), p.multiVersion ? opsTx("여러 버전", "Several versions") : ""].filter(Boolean).join(" · ")),
+          [csSourceName(p.repoId), p.ecosystem, p.direct ? opsTx("직접 설치", "Direct") : opsTx("딸려 온 패키지", "Through others"), p.multiVersion ? opsTx("여러 버전", "Several versions") : ""].filter(Boolean).join(" · ")),
         domEl("td", csCell("상태", "State"), mkStatusInline(csPkgTone(p), csPkgState(p), p.vexStatus === "affected")),
         domEl("td", csCell("취약점", "Vulnerabilities", { text: p.vulnerabilityIds.length ? csCount(p.vulnerabilityIds.length) : opsTx("없음", "None") })),
         domEl("td", csCell("라이선스", "License"), p.licenseForbidden ? mkStatusInline("sec", opsTx(`${p.licenseSpdx} (금지)`, `${p.licenseSpdx} (forbidden)`), true) : csPkgLicense(p)),

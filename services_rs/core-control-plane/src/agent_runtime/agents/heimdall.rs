@@ -170,8 +170,8 @@ async fn on_sample(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Strin
     let bad_key = format!("bad:{resource}|{concept}");
     let bad = tx.state(&bad_key).await?;
     if let Some(found) = detect::unusually_bad(concept, &values) {
-        let reason =
-            format!("{concept} is {:.1}, usually {:.1}", found.latest, found.expected);
+        let (latest, usual) = (detect::reading(found.latest), detect::reading(found.expected));
+        let reason = format!("{concept} is {latest}, usually {usual}");
         // A problem that lasts is reported once a day, not every hour.
         let reported = bad.as_ref().and_then(|value| value["at_s"].as_i64()).unwrap_or(0);
         if reported + 24 * HOUR_S <= tx.now_s {
@@ -474,7 +474,8 @@ async fn health(tx: &mut AgentTx<'_>, run: &Value) -> Result<Health, String> {
         let values: Vec<f64> = serde_json::from_str(cell(row, 1)).unwrap_or_default();
         if let Some(found) = detect::unusually_bad(cell(row, 0), &values) {
             worse.push(format!(
-                "{} is {:.1}, usually {:.1}", cell(row, 0), found.latest, found.expected
+                "{} is {}, usually {}", cell(row, 0), detect::reading(found.latest),
+                detect::reading(found.expected)
             ));
         }
     }

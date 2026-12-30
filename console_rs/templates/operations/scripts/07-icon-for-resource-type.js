@@ -956,7 +956,7 @@
       VR_BACKEND_SUMMARY = vrBackend;
       const issueTierMap = vrBackend?.code_issue_tiers && typeof vrBackend.code_issue_tiers === "object" ? vrBackend.code_issue_tiers : {};
       const classifyFallbackCodeTier = (it) => {
-        const hasCve = Array.isArray(it.advisory_ids) && it.advisory_ids.some((a) => /^(?:CVE|GHSA)-/i.test(String(a || "").trim()));
+        const hasCve = Array.isArray(it.advisory_ids) && it.advisory_ids.some((a) => /^(?:CVE|GHSA|GO|PYSEC|MAL|OSV)-/i.test(String(a || "").trim()));
         if (hasCve || it.known_exploited) return "confirmed";
         return "latent";
       };

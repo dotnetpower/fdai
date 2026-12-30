@@ -82,11 +82,13 @@
 
     /** A measured signal such as "cpupercentage is 97.6, usually 1.4" as `[Korean, English]`, or null. */
     function liveMetricReason(text) {
+      const log = opsLogReading(text);
+      if (log) return log;
       const now = text.match(/^(\w+) is (-?[\d.]+), usually (-?[\d.]+)$/);
       const soon = text.match(/^(\w+) reaches ([\d.]+)% in (\d+) hours?$/);
       const code = (now || soon)?.[1].toLowerCase();
       if (!code) return null;
-      const name = Object.hasOwn(LIVE_METRIC_TEXT, code) ? LIVE_METRIC_TEXT[code] : [(now || soon)[1], (now || soon)[1]];
+      const name = Object.hasOwn(LIVE_METRIC_TEXT, code) ? LIVE_METRIC_TEXT[code] : opsLogSignal(code) || [(now || soon)[1], (now || soon)[1]];
       if (soon) return [`${name[0]}이 ${soon[3]}시간 안에 ${soon[2]}%에 이를 것으로 예측됨`, `${name[1]} is expected to reach ${soon[2]}% within ${soon[3]} ${soon[3] === "1" ? "hour" : "hours"}`];
       const [value, usual] = [liveReading(code, now[2]), liveReading(code, now[3])];
       return [`${name[0]} ${value}, 평소 ${usual}`, `${name[1]} ${value}, usually ${usual}`];

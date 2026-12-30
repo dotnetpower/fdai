@@ -477,7 +477,7 @@
       const list = filteredAgents();
       const working = list.filter((a) => a.status === "working").map((a) => a.name).join(", ") || "없음";
       const watching = list.filter((a) => a.status === "watching").map((a) => a.name).join(", ") || "없음";
-      const prompt = `현재 표시된 에이전트 편대 ${list.length}명(작업 중: ${working} / 감시 중: ${watching})의 운영 현황과 우선 확인이 필요한 항목을 간단히 브리핑해 주세요.`;
+      const prompt = T(`현재 표시된 에이전트 편대 ${list.length}명(작업 중: ${working} / 감시 중: ${watching})의 운영 현황과 우선 확인이 필요한 항목을 간단히 브리핑해 주세요.`, `Summarize what the ${list.length} agents shown here do (working: ${working}, watching: ${watching}) and what to check first.`);
       pushAgentsActivity("agents.briefing.open", `${list.length}명`);
       askInChat(prompt);
     });

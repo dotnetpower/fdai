@@ -355,6 +355,33 @@ fn services(facts: &Facts) -> Check {
     Check::ok(ID, 'S', text(format!("필요한 서비스 {}개가 모두 응답합니다", expected.len()), format!("Every needed service answers ({})", expected.len())))
 }
 
+/// What the tables that grow large hold. The diagnostic file keeps their real names for support.
+const TABLE_WORDS: &[(&str, &str, &str)] = &[
+    ("agent_event", "에이전트 이벤트", "Agent events"),
+    ("agent_event_delivery", "에이전트 이벤트 전달 기록", "Deliveries of agent events"),
+    ("audit_log", "감사 기록", "Audit records"),
+    ("azure_telemetry_rollup_hourly", "시간별 지표 요약", "Hourly metric summaries"),
+    ("azure_telemetry_series", "Azure 지표", "Azure metrics"),
+    ("conversation_record", "AI 채팅 대화", "AI chat conversations"),
+    ("conversation_turn", "AI 채팅 질문과 답변", "AI chat questions and answers"),
+    ("inventory_observation_journal", "리소스 관측 기록", "Resource observation records"),
+    ("inventory_snapshot_resource", "리소스 목록 사본", "Copies of the resource list"),
+    ("llm_invocation", "AI 모델 호출 기록", "AI model calls"),
+    ("ontology_link", "리소스 연결", "Resource links"),
+    ("ontology_link_version", "리소스 연결의 변경 이력", "History of resource links"),
+    ("ontology_resource", "리소스 정보", "Resource details"),
+    ("ontology_resource_version", "리소스 정보의 변경 이력", "History of resource details"),
+    ("operational_state_transition", "상태 변화 기록", "State changes"),
+    ("state_kv", "설정과 저장된 상태", "Settings and saved state"),
+];
+
+fn table_words(table: &str) -> Text {
+    TABLE_WORDS.iter().find(|(name, ..)| *name == table).map_or_else(
+        || text(format!("그 밖의 자료 ({table})"), format!("Other data ({table})")),
+        |(_, ko, en)| text(*ko, *en),
+    )
+}
+
 fn database(facts: &Facts) -> Check {
     const ID: &str = "database";
     let Some(db) = &facts.database else {
@@ -392,14 +419,14 @@ fn database(facts: &Facts) -> Check {
         Check::ok(ID, 'D', text(format!("{}, {} ms 안에 답합니다", bytes(db.size), db.answer_ms.max(1)), format!("{}, answers within {} ms", bytes(db.size), db.answer_ms.max(1))))
     };
     let not_yet = json!({ "ko": "여섯 시간 넘게 재면 나옵니다", "en": "Known after six hours of measuring" });
-    let tables = db.tables.iter().map(|(name, size)| Item { name: text(name, name), sub: text(bytes(*size), bytes(*size)), ..Item::default() }).collect();
+    let tables = db.tables.iter().map(|(name, size)| Item { name: table_words(name), sub: text(bytes(*size), bytes(*size)), ..Item::default() }).collect();
     check
         .fact("크기", "Size", bytes(db.size))
         .fact("하루 증가량", "Growth a day", growth.map_or(not_yet, |day| json!(bytes(day))))
         .fact("연결", "Connections", format!("{} / {}", db.connections, db.max_connections))
         .fact("응답 시간", "Response time", format!("{} ms", db.answer_ms))
         .fact("남은 저장 공간", "Storage left", json!({ "ko": "Azure에서만 확인할 수 있습니다", "en": "Only Azure knows it" }))
-        .list("큰 표", "Largest tables", tables)
+        .list("저장 공간을 많이 쓰는 자료", "Data that takes the most storage", tables)
 }
 
 fn collection(facts: &Facts) -> Check {

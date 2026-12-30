@@ -24,7 +24,7 @@
               .join(" · ");
         const hint = factSnippet ? ` [핵심 근거: ${factSnippet}]` : "";
         const idTag = itemId ? ` (ID: ${itemId})` : "";
-        askBtn.dataset.askPrompt = `[전체 현황 · ${panelTitle} · ${scopeLabel} · ${modeLabel}] '${title}'${idTag}${meta ? ` (${meta})` : ""}${hint} 항목의 실측 원장 근거, 영향 범위, 우선 점검할 다음 조치를 요약해 줘.`;
+        askBtn.dataset.askPrompt = ovTx(`[전체 현황 · ${panelTitle} · ${scopeLabel} · ${modeLabel}] '${title}'${idTag}${meta ? ` (${meta})` : ""}${hint} 항목의 실측 원장 근거, 영향 범위, 우선 점검할 다음 조치를 요약해 줘.`, `Explain '${title}'${idTag}: the evidence for it, what it affects, and what to check first.`);
       }
 
       async function enhanceDashboardDrawer(triggerEl) {

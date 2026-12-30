@@ -1,8 +1,8 @@
 ---
 title: FDAI 로드맵
 translation_of: README.md
-translation_source_sha: c356c1c5f65a903018c42a912a686a9443917879
-translation_revised: 2026-12-25
+translation_source_sha: f5016b9c18671743c03963a08741910390ac38c0
+translation_revised: 2026-12-31
 ---
 # FDAI 로드맵
 
@@ -118,6 +118,7 @@ FDAI는 규칙 우선, 이벤트 기반, 위험 통제 방식으로 작동합니
 | 20j | [lifecycle-releases-and-channels-ko.md](deployment/lifecycle-releases-and-channels-ko.md) | Release 매니페스트, release channel, 자동 업그레이드, 회수, 카탈로그 무결성, 스키마 호환성, 업그레이드 번들 |
 | 21 | [assurance-twin-ko.md](operations/assurance-twin-ko.md) | 아키텍처 리뷰 / Q&A / 평가를 위한 질의가능 온톨로지 트윈: text-to-query, 선제 리뷰, 그래프 전체 what-if, shadow 제안 |
 | 21a | [code-security-findings-ko.md](operations/code-security-findings-ko.md) | FDAI 레인, MDASH 및 기타 SARIF 생산자의 코드 보안 점검 결과: 근본 원인마다 하나의 심각도, 규칙 우선순위, GitHub Copilot과 Claude Code용 대화형 조치 팩 |
+| 21a.1 | [running-software-vulnerabilities-ko.md](operations/running-software-vulnerabilities-ko.md) | 취약한 버전을 쓰는 실행 중인 서비스 찾기: 이미지의 격리된 읽기, 승인한 가상 머신과 웹앱 읽기, 확인하지 못한 것 |
 | 21b | [code-security-scanning-ko.md](operations/code-security-scanning-ko.md) | FDAI가 직접 실행하는 코드 스캔: 정확한 커밋 확보, 네트워크 없는 bubblewrap 샌드박스, 스캐너 카탈로그, FDAI 작성 규칙 팩, 정직한 커버리지 증적 |
 | 21c | [code-security-analysis-engine-ko.md](operations/code-security-analysis-engine-ko.md) | 계획된 FDAI 자체 공통 코드 그래프, 함수 간 데이터 흐름, 버전 지정 규칙 및 경로 근거, 측정 기반 실제 적용 전환, 검증된 수정 경계 |
 | 21d | [external-attack-surface-management-ko.md](operations/external-attack-surface-management-ko.md) | 2계층 외부 관점(Outside-In) EASM 통합: 패시브 OSINT와 소유권 검증 프로브, 선택적 BYOK 전수 조사 커넥터, 내부 Azure ARG 대조, Shadow IT 탐지 및 콘솔 정보 구조 |

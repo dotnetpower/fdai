@@ -69,6 +69,21 @@ fn encoded(value: &str) -> String {
     })
 }
 
+/// The right to pull `repository`, for a program that reads the image itself. It ends after some minutes and
+/// is good for nothing else. `identity_token` is an Azure token for `https://management.azure.com/`.
+pub async fn pull_token(host: &str, repository: &str, identity_token: &str) -> Result<String, String> {
+    let image = RegistryImage::connect(host, repository, Some(identity_token)).await?;
+    image.token.ok_or_else(|| String::from("the registry refused to be read"))
+}
+
+/// Why a registry said no. The firewall of an Azure registry answers like a missing permission.
+fn refusal(answer: &(StatusCode, Vec<u8>), what: &str) -> String {
+    if String::from_utf8_lossy(&answer.1).contains("is not allowed access") {
+        return String::from("the registry is closed to this network");
+    }
+    format!("the registry refused {what} (HTTP {})", answer.0.as_u16())
+}
+
 impl RegistryImage {
     /// `identity_token` is an Azure token for `https://management.azure.com/`. Without one, only a registry
     /// that everybody may read answers.
@@ -83,28 +98,26 @@ impl RegistryImage {
             token: None,
         };
         let scope = format!("repository:{repository}:pull");
-        let read = |answer: (StatusCode, Vec<u8>), field: &str| {
+        let read = |answer: &(StatusCode, Vec<u8>), field: &str| {
             let document: Value = serde_json::from_slice(&answer.1).unwrap_or_default();
             document.get(field).and_then(Value::as_str).filter(|_| answer.0.is_success()).map(str::to_owned)
         };
         image.token = match identity_token {
             None => {
                 let url = format!("{}/oauth2/token?service={host}&scope={scope}", image.base());
-                read(image.document(Method::GET, &url, String::new()).await?, "access_token")
+                read(&image.document(Method::GET, &url, String::new()).await?, "access_token")
             }
             Some(identity) => {
                 let form = ["grant_type=access_token".to_owned(), format!("service={host}"), format!("access_token={}", encoded(identity))].join("&");
                 let answer = image.document(Method::POST, &format!("{}/oauth2/exchange", image.base()), form).await?;
-                let status = answer.0.as_u16();
-                let refresh = read(answer, "refresh_token").ok_or_else(|| format!("the registry refused the sign-in (HTTP {status})"))?;
+                let refresh = read(&answer, "refresh_token").ok_or_else(|| refusal(&answer, "the sign-in"))?;
                 let form = format!(
                     "grant_type=refresh_token&service={host}&scope={}&refresh_token={}",
                     encoded(&scope),
                     encoded(&refresh)
                 );
                 let answer = image.document(Method::POST, &format!("{}/oauth2/token", image.base()), form).await?;
-                let status = answer.0.as_u16();
-                Some(read(answer, "access_token").ok_or_else(|| format!("the registry refused to be read (HTTP {status})"))?)
+                Some(read(&answer, "access_token").ok_or_else(|| refusal(&answer, "to be read"))?)
             }
         };
         Ok(image)
@@ -236,6 +249,13 @@ mod tests {
         for wrong in ["registry.example.com/list:latest", "list@sha256:1", "a b/list@sha256:1"] {
             assert!(parse_reference(wrong).is_none(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_closed_network_is_not_a_missing_permission() {
+        let said = |body: &str| refusal(&(StatusCode::FORBIDDEN, body.as_bytes().to_vec()), "the sign-in");
+        assert_eq!(said(r#"{"errors":[{"code":"DENIED","message":"client with IP is not allowed access."}]}"#), "the registry is closed to this network");
+        assert_eq!(said("{}"), "the registry refused the sign-in (HTTP 403)");
     }
 
     #[tokio::test]

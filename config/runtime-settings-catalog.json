@@ -310,6 +310,7 @@
     {"name": "AZURE_CLIENT_ID", "class": "deployment", "reason": "platform_identity"},
     {"name": "AZURE_TENANT_ID", "class": "deployment", "reason": "platform_identity"},
     {"name": "AZURE_FEDERATED_TOKEN_FILE", "class": "deployment", "reason": "platform_identity"},
+    {"name": "AZURE_RESOURCE_GROUP", "class": "deployment", "reason": "installer_managed"},
     {"name": "IDENTITY_ENDPOINT", "class": "deployment", "reason": "platform_identity"},
     {"name": "IDENTITY_HEADER", "class": "deployment", "reason": "platform_identity"},
     {"name": "FDAI_MI_CLIENT_ID", "class": "deployment", "reason": "platform_identity"},

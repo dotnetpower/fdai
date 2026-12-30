@@ -16,7 +16,10 @@ const NAMES = ["OV_POINT_KIND", "ovIsSignalPoint", "ovPointReason", "ovPointTarg
 
 function load({ queueOff = false } = {}) {
   const block = fs.readFileSync(FILE, "utf8").split("// <ov-point-text>")[1].split("// </ov-point-text>")[0];
-  return vm.runInNewContext(`(() => { ${block}; return { ${NAMES.join(", ")} }; })()`, {
+  // The shared words of a log signal, from the template as well.
+  const shared = fs.readFileSync(path.join(__dirname, "../templates/shared/rule-text.js"), "utf8");
+  const log = ["opsLogSignal", "opsLogReading"].map((name) => shared.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n    \\}`))[0]).join("\n");
+  return vm.runInNewContext(`(() => { ${log}; ${block}; return { ${NAMES.join(", ")} }; })()`, {
     OV_ALERT_RULE_KO: { "fdai.alert.resource_health_outage": "Azure 쪽 문제로 리소스 중단" },
     opsReasonKo: () => "",
     opsRuleNameKo: (id) => (id === "storage.tls" ? "스토리지 TLS 버전" : ""),
@@ -36,6 +39,7 @@ test("a point names what happened and never shows its internal code", () => {
   const anomaly = "anomaly on scope-0a1b/resource-group/rg-app";
   assert.equal(f.ovPointTitle(point("control_loop.t0_evaluate", { reason: anomaly, rule_id: "signal.anomaly" })), "로그 오류가 평소보다 급증함: 확인 필요로 판정");
   assert.equal(f.ovPointTitle(point("agent.anomaly", { reason: "cpuPercentage is 93.1, usually 22.4" })), "CPU 사용률 93.1 (평소 22.4)");
+  assert.equal(f.ovPointTitle(point("agent.anomaly", { reason: "log_error_rate_syslog is 0.0015, usually 0.0" })), "syslog 로그의 오류 비율 0.15%, 평소 0%");
   assert.equal(f.ovPointTitle(point("control_loop.compliant", { rule_id: "storage.tls" })), "문제 해소: 스토리지 TLS 버전");
   assert.equal(f.ovPointTitle(point("incident.open", { rule_id: "fdai.alert.resource_health_outage" })), "장애 등록: Azure 쪽 문제로 리소스 중단");
   assert.equal(f.ovPointTitle(point("agent.handoff-escalation", { correlation_id: "agent:Bragi" })), "Bragi 에이전트 상태를 사람에게 알림");

@@ -68,6 +68,8 @@ pub enum Worse {
 }
 
 const FULL_ENOUGH_PERCENT: f64 = 60.0;
+/// Below this share, failed log lines that occur now and then are usual.
+const SMALL_LOG_ERROR_SHARE: f64 = 0.01;
 
 fn is_share(concept: &str) -> bool {
     ["percent", "pct", "utilization"].iter().any(|word| concept.contains(word))
@@ -95,6 +97,34 @@ pub fn worse_when(concept: &str) -> Worse {
 /// unusual, but nobody has to act on it.
 #[must_use]
 pub fn unusually_bad(concept: &str, values: &[f64]) -> Option<Unusual> {
+    judged(concept, values).filter(|found| !is_usual_log_noise(concept, values, found.latest))
+}
+
+/// A share of failed log lines (0 to 1) below 1% that at least two earlier samples reached as well.
+/// In a short history the 90th percentile leaves such samples out, so one failed line of a thousand
+/// would look unusual again and again. A first or a new highest share stays a finding, and so does
+/// every share of 1% or more.
+fn is_usual_log_noise(concept: &str, values: &[f64], latest: f64) -> bool {
+    let history = &values[..values.len().saturating_sub(1)];
+    concept.to_ascii_lowercase().contains("log_error_rate_")
+        && latest < SMALL_LOG_ERROR_SHARE
+        && history.iter().filter(|value| **value >= latest).count() >= 2
+}
+
+/// A reading for a sentence: one decimal, and two significant digits for a value below 1, so that a
+/// small share does not read as zero.
+pub fn reading(value: f64) -> String {
+    let size = value.abs();
+    if !(1e-9..1.0).contains(&size) {
+        return format!("{value:.1}");
+    }
+    let decimals = (1.0 - size.log10().floor()) as usize;
+    let text = format!("{value:.decimals$}");
+    let short = text.trim_end_matches('0');
+    if short.ends_with('.') { format!("{short}0") } else { short.to_owned() }
+}
+
+fn judged(concept: &str, values: &[f64]) -> Option<Unusual> {
     let lower = concept.to_ascii_lowercase();
     match worse_when(concept) {
         Worse::Up => unusual_latest(values, 0.3)
@@ -176,6 +206,33 @@ mod tests {
         assert_eq!(unusual_latest(&[vec![2.0, 3.0, 2.0, 1.0].repeat(4), vec![2.0, 3.0]].concat(), 0.3), None);
         assert!(unusually_bad("errors", &mostly_zero(40.0)).is_some());
         assert!(unusually_bad("errors", &[vec![0.0; 72], vec![1.0]].concat()).is_some(), "the first error ever");
+    }
+
+    #[test]
+    fn a_small_log_error_share_that_came_before_is_usual_and_a_real_rise_is_not() {
+        let hours = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.00276, 0.00027, 0.00351, 0.0, 0.0, 0.00009];
+        let after = |last: f64| [hours.to_vec(), vec![last]].concat();
+        for concept in ["log_error_rate_syslog", "resource_log_error_rate_syslog"] {
+            assert!(unusually_bad(concept, &after(0.00151)).is_none(), "{concept}");
+            for last in [0.003, 0.0051, 0.01, 0.05, 0.4] {
+                assert!(unusually_bad(concept, &after(last)).is_some(), "{concept} {last}");
+            }
+            let first = [vec![0.0; 14], vec![0.0005]].concat();
+            assert!(unusually_bad(concept, &first).is_some(), "the first errors ever");
+        }
+        // A large share stays a finding, also when it occurred twice before.
+        let again = [vec![0.0; 40], vec![0.4, 0.4], vec![0.0; 10], vec![0.4]].concat();
+        assert!(unusually_bad("log_error_rate_syslog", &again).is_some());
+        // Other signals keep their rule.
+        assert!(unusually_bad("errors", &after(0.00151)).is_some());
+    }
+
+    #[test]
+    fn a_small_reading_does_not_read_as_zero() {
+        for (value, text) in [(0.0, "0.0"), (0.001514, "0.0015"), (0.05, "0.05"), (0.4, "0.4"),
+            (0.0996, "0.1"), (0.9999, "1.0"), (-0.25, "-0.25"), (1.0, "1.0"), (97.64, "97.6")] {
+            assert_eq!(reading(value), text);
+        }
     }
 
     #[test]

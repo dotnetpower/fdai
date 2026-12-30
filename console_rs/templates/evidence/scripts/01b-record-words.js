@@ -44,8 +44,9 @@
     }
 
     function evMetricName(raw) {
-      var known = EV_METRIC_NAMES[String(raw || "").toLowerCase()];
-      return known ? evTx(known[0], known[1]) : String(raw || "");
+      var known = EV_METRIC_NAMES[String(raw || "").toLowerCase()] || opsLogSignal(raw);
+      if (known) return evTx(known[0], known[1]);
+      return String(raw || "").replace(/_/g, " ");
     }
 
     var EV_RECORD_REASONS = {
@@ -75,6 +76,8 @@
       if (m) return evTx("응답까지 " + m[1] + "초, 평소 " + m[2] + "초", "Took " + m[1] + " s, usually " + m[2] + " s");
       m = s.match(/^(.+) cost ([\d.]+) USD, usually ([\d.]+)$/i);
       if (m) return evTx(m[1] + " 비용 " + m[2] + " USD, 평소 " + m[3] + " USD", m[1] + " cost " + m[2] + " USD, usually " + m[3] + " USD");
+      var log = opsLogReading(s);
+      if (log) return evTx(log[0], log[1]);
       m = s.match(/^(\S+) is ([\d.]+), usually ([\d.]+)$/i);
       if (m) return evTx(evMetricName(m[1]) + " " + evMetricText(m[1], m[2]) + ", 평소 " + evMetricText(m[1], m[3]), evMetricName(m[1]) + " " + evMetricText(m[1], m[2]) + ", usually " + evMetricText(m[1], m[3]));
       m = s.match(/^(\S+) reaches ([\d.]+)% in ([\d.]+) hours?$/i);
@@ -173,7 +176,7 @@
       entra: ["로그인 · 관리자 기록 받기", "Sign-in and admin logs"], resources: ["앱 · Key Vault · AI 서비스 기록 받기", "App, Key Vault and AI service logs"],
       flow: ["네트워크 흐름 기록 받기", "Network flow logs"], activity: ["구독 활동 로그 받기", "Activity log of subscriptions"], budget: ["구독 예산 알림", "Budget alerts of subscriptions"],
       defender: ["Defender 요금제", "Defender plan"], policy: ["Azure Policy로 위험한 설정 찾기", "Finding risky settings with Azure Policy"],
-      access: ["FDAI 관리 ID의 권한", "Permissions of FDAI identities"]
+      access: ["FDAI 관리 ID의 권한", "Permissions of FDAI identities"], software: ["설치된 프로그램 읽기", "Reading installed programs"]
     };
     var EV_WORK_NAMES = {
       deploy: ["배포와 설정 변경", "deployments and setting changes"], key_read: ["키 읽기", "reading keys"], role_assignment: ["권한 부여", "role assignments"],
@@ -393,6 +396,17 @@
             evTx(given[0], given[1]), given[2], { target: "Azure", facts: [[evTx("Azure 계정", "Azure account"), e.azure_account || ""]].concat(rows.slice(0, 20).map(function (d) {
               var at = String(d.scope || "").split("/");
               return [d.name, d.role + " · " + (at.length === 3 ? evTx("구독 ", "subscription ") + (window.fdaiSubscriptionName?.(at[2]) || at[2]) : at.pop())]; })) });
+        }
+        if (e.kind === "software") {
+          var readN = Number(e.changed) || 0, begun = e.phase === "started";
+          return words(what,
+            (who ? evTx(who + " 님이 ", who + " ") : evTx("소유자가 ", "An owner "))
+              + (begun ? evTx("설치된 프로그램 목록을 읽도록 승인했습니다. 설정이나 파일은 바꾸지 않습니다.", "allowed reading the list of installed programs. No setting and no file is changed.")
+                : e.phase === "failed" ? evTx("설치된 프로그램 목록을 읽으려 했지만 읽지 못했습니다.", "tried to read the list of installed programs, but could not.")
+                : evTx("대상 " + readN + "개에서 설치된 프로그램 목록을 읽었습니다.", "read the list of installed programs in " + readN + " target(s).") + (Number(e.failed) ? evTx(" " + e.failed + "개는 읽지 못했습니다.", " " + e.failed + " could not be read.") : "")),
+            begun ? evTx("승인함", "Approved") : e.phase === "failed" ? evTx("읽지 못함", "Not read") : evTx("읽음", "Read"), begun ? "neutral" : e.phase === "failed" ? "sre" : "live",
+            { target: "Azure", facts: [[evTx("Azure 계정", "Azure account"), e.azure_account || ""]].concat((Array.isArray(e.details) ? e.details : []).slice(0, 20).map(function (d) {
+              return [d.name, [d.subscription, d.group].filter(Boolean).join(" / ")]; })) });
         }
         return words(evTx("Azure 설정 변경: ", "Azure setting changed: ") + what,
           (who ? evTx(who + " 님이 ", who + " ") : evTx("담당자가 ", "A person "))

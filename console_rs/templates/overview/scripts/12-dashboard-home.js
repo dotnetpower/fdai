@@ -92,7 +92,7 @@
         places.forEach((names, where) => {
           const top = [...names].slice(0, 2).join(", ");
           add(`pkg:${where}`, "pkg",
-            where === "container-image" ? ["컨테이너 이미지의 취약한 패키지", "Vulnerable packages in container images"] : [`${where} 저장소의 취약한 패키지`, `Vulnerable packages in the ${where} repository`],
+            where === "container-image" ? ["컨테이너 이미지의 취약한 패키지", "Vulnerable packages in container images"] : where === "running-service" ? ["실행 중인 서비스의 취약한 패키지", "Vulnerable packages in running services"] : [`${where} 저장소의 취약한 패키지`, `Vulnerable packages in the ${where} repository`],
             [`${top}부터 업데이트하세요`, `Update ${top} first`], null, names.size);
         });
         return [...found.values()];

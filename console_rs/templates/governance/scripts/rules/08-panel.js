@@ -109,11 +109,12 @@
         + placeList(T("개선할 리소스", "Resources to improve"), matched(c, "violated"), a.violated) + checksOf(c.rule_ids || []) + form
         + (state === "ask" ? placeList(T("확인한 리소스", "Checked resources"), matched(c), 0) : "") + facts([[T("묻는 이유", "Why you are asked"), esc(said(c.interview_request?.reason_unobservable_ko, c.interview_request?.reason_unobservable_en))], ...controlFacts(o, c)]);
     };
-    const cveBody = (c) => {
-      const kb = [...new Set(`${c.remediation_summary || ""} ${(c.kb_articles || []).join(" ")}`.match(/KB\d+/g) || [])].join(", "), found = c.runtime_detected;
+    const cveBody = (c, use) => {
+      const kb = [...new Set(`${c.remediation_summary || ""} ${(c.kb_articles || []).join(" ")}`.match(/KB\d+/g) || [])].join(", "), found = c.runtime_detected || use?.services?.some((s) => !s.off), unsure = !found && (!use || use.failed || use.unchecked.length > 0 || use.unread_clusters.length > 0);
       const answer = answerForm("msrc", c.cve_id, c.interview_request?.choices || ["patched_verified", "mitigation_applied", "not_affected_component", "remediation_scheduled"].map((code) => ({ code })), T("직접 확인한 결과", "What you found out")), given = savedAnswer(c.interview);
-      return lead(found ? T("내 환경에서 탐지됐습니다.", "Found in your environment.") : T("내 환경에서 탐지되지 않았습니다.", "Not found in your environment.")) + (found ? part(T("조치 기한", "Deadline"), T(`발견 후 ${dueText(dueDays(c))} 안에`, `Within ${dueText(dueDays(c))} after it was found`)) : "")
-        + part(found ? T("위치", "Where") : T("제품", "Product"), esc(cveWhere(c))) + part(T("조치 방법", "What to do"), kb ? T(`보안 업데이트 ${kb}을 설치하세요.`, `Install security update ${kb}.`) : T("보안 수정 버전으로 업데이트하세요.", "Update to a version with the security fix.")) + given
+      const fixes = [...new Set((use?.services || []).flatMap((s) => s.parts).flatMap((p) => p.packages).filter((k) => k.fixed && k.name).map((k) => `${svName(k.name)} ${k.fixed}`))];
+      return lead(found ? T("내 환경에서 탐지됐습니다.", "Found in your environment.") : unsure ? T("확인한 곳에서는 나오지 않았습니다. 확인하지 못한 서비스가 있습니다.", "Not found where FDAI could check. Some services could not be checked.") : T("내 환경에서 탐지되지 않았습니다.", "Not found in your environment.")) + (found ? part(T("조치 기한", "Deadline"), T(`발견 후 ${dueText(dueDays(c))} 안에`, `Within ${dueText(dueDays(c))} after it was found`)) : "")
+        + part(found ? T("위치", "Where") : T("제품", "Product"), esc(cveWhere(c))) + usingPart(use) + part(T("조치 방법", "What to do"), fixes.length ? T(`${nameList(fixes, 2)} 이상으로 올리세요.${kb ? ` Windows에 설치된 프로그램은 보안 업데이트 ${kb}로도 고칩니다.` : ""}`, `Move to ${nameList(fixes, 2)} or later.${kb ? ` Programs installed on Windows are also fixed by security update ${kb}.` : ""}`) : kb ? T(`보안 업데이트 ${kb}을 설치하세요.`, `Install security update ${kb}.`) : T("보안 수정 버전으로 업데이트하세요.", "Update to a version with the security fix.")) + given
         + (c.interview_request?.status === "open" ? answer : `<details data-keep="answer"><summary>${given ? T("답변 고치기", "Change the answer") : T("직접 답하기", "Answer it yourself")}</summary>${answer}</details>`)
         + facts([["CVE", esc(c.cve_id)], [T("원래 이름", "Original name"), esc(said(c.title, c.title_en))], [T("심각도", "Severity"), `${rated(c, sevName(c.severity))}${c.cvss_base_score ? `, CVSS ${esc(c.cvss_base_score)}` : ""}`], [T("공개일", "Published"), esc(String(c.release_date || "").slice(0, 10))], [T("악용 여부", "Attacks"), c.cisa_kev ? T("실제 악용 확인", "Used in real attacks") : T("확인된 악용 없음", "None known")], [T("CISA 조치 기한", "Deadline of CISA"), esc(String(c.kev_due_date || "").slice(0, 10))], [T("영향 받는 제품", "Affected products"), (c.affected_products || []).slice(0, 10).map(esc).join("<br>")], [T("원래 설명", "Original description"), esc(said(c.remediation_summary, c.remediation_summary))], [T("CVSS 상세", "CVSS details"), c.cvss_vector ? `<code>${esc(c.cvss_vector)}</code>` : ""], [T("운영 화면", "Operations"), found ? `<a href="/operations/vulnerability-risk">${T("노출 위험에서 보기", "See exposure risk")}</a>` : ""], [T("출처", "Source"), outside(c.source_url, T("원문 열기", "Open the source"))]]);
     };
@@ -123,6 +124,7 @@
       dark: darkBody,
       unkept: unkeptBody,
       gap: gapBody,
+      service: serviceBody,
       cause: (o) => { const c = o.raw, plain = GAP[c.code]; return part(T("이대로 두면", "If nothing changes"), plain ? tx(plain[1]) : rich(said(c.summary_ko, c.summary_en))) + part(T("할 일", "What to do"), plain ? tx(plain[2]) : rich(said(c.remediation_ko, c.remediation_en))) + (/\/governance\/rules/.test(c.fix?.href || "") ? "" : fixOf(c)) + `<h4>${T(`영향 받는 관제 ${c.controls.length}개`, `Affects ${many(c.controls.length, "check")}`)}</h4><ul class="rx-res">${c.controls.map((id) => { const w = st.w.find((x) => x.id === id); return `<li><b>${esc(w ? watchTitle(w) : id)}</b></li>`; }).join("")}</ul>${facts([[T("설정 이름", "Setting"), `<code>${esc(c.policy_key)}</code>`], [T("설정 방법", "How to set it"), rich(said(c.remediation_ko, c.remediation_en))]])}`; },
       event: (o) => { const e = o.raw; return part(T("종류", "Kind"), tx(EVENT[e.event_type]) || esc(said(e.type_label_ko, e.type_label_en))) + part(T("시작", "Start"), dayOf(e.impact_start_time)) + part(T("할 일", "What to do"), tx(EVENT_TODO[e.event_type] || EVENT_TODO.ServiceIssue)) + noticeScope(e) + facts([[T("공지 번호", "Notice ID"), esc(e.event_id)], [T("마지막 갱신", "Last update"), when(e.last_update_time)], [T("원문", "Original text"), outside("https://portal.azure.com/#view/Microsoft_Azure_Health/AzureHealthBrowseBlade/~/serviceIssues", "Azure Service Health")]]); },
       exempt: (o) => {
@@ -155,11 +157,16 @@
         return lead((o.bare ? "" : `${counted("pkg", o.pk.length)}, `) + counted("cve", o.cves)) + part(T("조치 기한", "Deadline"), T(`발견 후 ${dueText(o.due)} 안에`, `Within ${dueText(o.due)} of detection`)) + part(T("조치 방법", "What to do"), o.bare ? esc(tx(o.text.todo)) : o.image ? T("최신 기본 이미지로 다시 빌드하세요.", "Rebuild on a current base image.") : T("보안 수정 버전으로 올리고 테스트하세요.", "Move to a version with the security fix and test it.")) + part(T("주의", "Be careful"), T("수정 버전이 아직 없는 패키지가 있을 수 있습니다.", "Some packages may have no fixed version yet."))
           + `${o.bare ? "" : `<h4>${T("패키지", "Packages")}</h4><ul class="rx-res">${o.pk.slice(0, 8).map(line).join("")}</ul>`}${more.length ? `<details><summary>${T(`${more.length}개 더 보기`, `Show ${more.length} more`)}</summary><ul class="rx-res">${more.map(line).join("")}</ul></details>` : ""}<details><summary>${T("CVE 번호", "CVE numbers")}</summary><p class="rx-cves">${o.pk.flatMap((k) => k.ids).map((c) => `<button type="button" class="rx-link" data-cve="${esc(c)}">${esc(c)}</button>`).join(" ")}</p></details><p class="rx-more-at"><a href="/operations/vulnerability-risk">${T("노출 위험에서 보기", "See exposure risk")}</a></p>`;
       },
-      cve: (o) => cveBody(o.raw),
       control: (o) => controlBody(o, o.raw),
     };
     /** Details that need another request. Each draws first what is known already. */
     const FETCH = {
+      async cve(o, put) {
+        put(cveBody(o.raw, o.using));
+        if (o.using) return;
+        o.using = await read(`${GOV}security/services?find=${encodeURIComponent(o.raw.cve_id)}`).catch(() => ({ failed: true }));
+        put(cveBody(o.raw, o.using));
+      },
       async rule(o, put) {
         const x = o.x, own = PROBLEM[x.id], fix = (d) => (own ? esc(tx(own[4])) : rich(first(said(d.recommended_config_ko, d.recommended_config_en))));
         const head = (d) => lead(d && !NAME[x.id] ? rich(first(said(d.description_ko || d.summary, d.description_en))) : "") + `<div class="rx-use"><span>${T("사용", "In use")}</span>${switchOf(x)}</div><h4>${T("확인 결과", "Result")}</h4><p data-outcome="${esc(x.id)}">${outcome(x)}</p>`;
@@ -221,16 +228,16 @@
           else o.raw = (st.lens ||= await read(`${GOV}security/unknown-vulns`)).lenses.find((l) => l.id === a.control_id);
         }
         if (!o.raw) throw new ApiError(404, "not_found");
-        put(a.domain_kind === "framework" ? controlBody({ fw: a.framework }, o.raw) : a.domain_kind === "vulnerability" ? cveBody(o.raw) : BODY.lens({ raw: o.raw }));
+        put(a.domain_kind === "framework" ? controlBody({ fw: a.framework }, o.raw) : a.domain_kind === "vulnerability" ? cveBody(o.raw, { failed: true }) : BODY.lens({ raw: o.raw }));
       },
     };
     // These two count subscriptions, not resources.
     const UNIT_IS_SUB = new Set(["sub-shield.ap-01", "sub-shield.ap-03"]);
     const kindOf = (o) => (o.res ? "res" : o.pk ? "pk" : o.pane || o.kind || (o.ask || o.use ? "ask" : "problem"));
-    const KIND_NAME = { fix: ["취약점 조치", "Vulnerability fix"], unsure: ["확인 필요", "To check"], unkept: ["참고", "For information"], gap: ["확인 필요", "To check"], watch: ["필수 관제", "Monitoring"], cause: ["설정 필요", "Needs setup"], event: ["Azure 공지", "Azure notice"], adv: ["제안", "Suggestion"], path: ["공격 경로", "Attack path"], link: ["구독 사이 연결", "Subscription link"], lens: ["사전 점검", "Early check"], tool: ["분석 도구", "Analysis tool"], policy: ["처리 기준", "Handling rule"], stage: ["확인 단계", "Step"], exempt: ["예외", "Exemption"], cve: ["취약점", "Vulnerability"], cat: ["탐지 규칙", "Detection rule"], rule: ["탐지 규칙", "Detection rule"], ask: ["답변 필요", "Needs an answer"] };
+    const KIND_NAME = { fix: ["취약점 조치", "Vulnerability fix"], service: ["서비스", "Service"], unsure: ["확인 필요", "To check"], unkept: ["참고", "For information"], gap: ["확인 필요", "To check"], watch: ["필수 관제", "Monitoring"], cause: ["설정 필요", "Needs setup"], event: ["Azure 공지", "Azure notice"], adv: ["제안", "Suggestion"], path: ["공격 경로", "Attack path"], link: ["구독 사이 연결", "Subscription link"], lens: ["사전 점검", "Early check"], tool: ["분석 도구", "Analysis tool"], policy: ["처리 기준", "Handling rule"], stage: ["확인 단계", "Step"], exempt: ["예외", "Exemption"], cve: ["취약점", "Vulnerability"], cat: ["탐지 규칙", "Detection rule"], rule: ["탐지 규칙", "Detection rule"], ask: ["답변 필요", "Needs an answer"] };
     const headline = (o) => { const kind = kindOf(o); return kind === "res" ? o.name : kind === "problem" || kind === "pk" ? titleOf(o) : kind === "ask" ? askRow(o).title : kind === "cve" || kind === "control" || kind === "exempt" ? refWords(o).title : kind === "rule" || kind === "cat" ? ruleName(o.x) : o.title; };
     /** The id behind a row, without the marks that the screen adds. */
-    const plainId = (o) => String(o.x?.id || o.adv?.id || o.use?.id || o.ask?.control_id || o.raw?.control_id || o.raw?.cve_id || (o.pane === "path" ? o.raw.id : o.id)).replace(/^(res|ev|cause|link|stage|pkg|lens|tool):/, "");
+    const plainId = (o) => String(o.x?.id || o.adv?.id || o.use?.id || o.ask?.control_id || o.raw?.control_id || o.raw?.cve_id || (o.pane === "path" ? o.raw.id : o.id)).replace(/^(res|ev|cause|link|stage|pkg|lens|tool|sv):/, "");
     /** The same helpers at the end of every detail, and the related screens for a rule or a resource. */
     const tail = (o) => {
       const kind = kindOf(o), rule = ["rule", "cat", "problem"].includes(kind), id = o.res ? o.id.slice(4) : "", item = id ? `?item=${encodeURIComponent(id)}` : "";

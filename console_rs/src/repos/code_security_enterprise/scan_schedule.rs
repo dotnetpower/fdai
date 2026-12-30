@@ -6,24 +6,18 @@
 //! A repository is due when its schedule had a start time after its last source scan. A Console that
 //! was off at that time therefore scans once when it is back, and never more than once per start time.
 //!
-//! An image of a registry that was checked once is checked again every day, because the vulnerability
-//! lists change although the image does not.
+//! The images are checked by [`super::running_software`].
 
 #[allow(unused_imports)]
 use super::*;
 use crate::repos::evidence::report_schedules::format_utc_rfc3339;
 use fdai_agents::python_task::Cron;
-use std::collections::HashMap;
 
 const TICK: Duration = Duration::from_secs(60);
 /// A failed scan is not repeated every minute.
 const RETRY_AFTER_S: i64 = 3_600;
 pub(super) const IMAGE_SCHEDULE_ACTOR: &str = "system:code-scan-scheduler";
 const IMAGE_AGAIN_AFTER_S: i64 = 86_400;
-/// An image that is gone or cannot be read is asked for only a few times a day.
-const IMAGE_RETRY_AFTER_S: i64 = 6 * 3_600;
-/// One image can take a minute and a half, and the scans that a person starts must not wait for long.
-const IMAGES_PER_TICK: usize = 1;
 
 /// Whether `text` is a cron expression that has a start time within a year.
 pub(super) fn is_schedule(text: &str) -> bool {
@@ -110,18 +104,6 @@ pub(super) async fn run_due_scans(
     saved
 }
 
-/// Every checked image of a registry, the one with the oldest result first.
-const IMAGES_SQL: &str = "SELECT image, repo_id, seen FROM ( \
-       SELECT DISTINCT ON (coverage_receipt->>'image_target') coverage_receipt->>'image_target' AS image, \
-              repo_id, EXTRACT(EPOCH FROM started_at)::bigint AS seen \
-       FROM code_security_scan_run WHERE coverage_receipt->>'image_target' LIKE 'registry://%' \
-       ORDER BY coverage_receipt->>'image_target', started_at DESC) newest \
-     ORDER BY seen, image LIMIT 1000";
-
-fn image_is_due(last_scan_s: i64, last_try_s: i64, now_s: i64) -> bool {
-    now_s - last_scan_s >= IMAGE_AGAIN_AFTER_S && now_s - last_try_s >= IMAGE_RETRY_AFTER_S
-}
-
 /// When a checked image is checked again. Empty when nothing does that, as for a file on a disk.
 pub(crate) fn next_image_check_at(image_target: &str, last_scan_s: i64) -> String {
     if scheduler_disabled() || !image_target.starts_with("registry://") {
@@ -130,51 +112,14 @@ pub(crate) fn next_image_check_at(image_target: &str, last_scan_s: i64) -> Strin
     format_utc_rfc3339((last_scan_s + IMAGE_AGAIN_AFTER_S).max(now_epoch_s()))
 }
 
-/// Checks the images that are due and returns how many results were saved.
-pub(super) async fn run_due_image_scans(
-    db: &DbHandle,
-    repo_root: &Path,
-    last_try: &mut HashMap<String, i64>,
-    now_s: i64,
-) -> usize {
-    let Ok(rows) = db.query_single_readonly(IMAGES_SQL).await else {
-        return 0;
-    };
-    let due = rows.rows.iter().map(|row| (cell_str(row, 0), cell_str(row, 1), cell_i64(row, 2).unwrap_or(0)));
-    let due: Vec<_> = due
-        .filter(|(image, _, seen)| image_is_due(*seen, last_try.get(image).copied().unwrap_or(0), now_s))
-        .take(IMAGES_PER_TICK)
-        .collect();
-    let mut saved = 0;
-    for (image, repo_id, _) in due {
-        let request = ScanContainerImageRequest {
-            image_target: image.clone(),
-            repo_id: Some(repo_id),
-            acr_assessments_json: None,
-            actor_oid: Some(String::from(IMAGE_SCHEDULE_ACTOR)),
-        };
-        match run_container_image_scan(db, repo_root, &request).await {
-            Ok(_) => saved += 1,
-            // Another scan runs. This one gets its turn at the next tick.
-            Err(reason) if reason == "scan_capacity_busy" => continue,
-            Err(reason) => {
-                let reason = reason.replace(['\r', '\n'], " ");
-                eprintln!("code scan schedule: an image was not checked again: {reason}");
-            }
-        }
-        last_try.insert(image, now_s);
-    }
-    saved
-}
-
 /// Starts the worker that scans registered repositories on their saved schedule.
 pub fn spawn_code_scan_schedule_worker(repo_root: PathBuf, db: DbHandle) {
     if scheduler_disabled() || !db.code_security_writes_allowed() {
         return;
     }
+    super::running_software::spawn_worker(repo_root.clone(), db.clone());
     tokio::spawn(async move {
         let mut last_try = HashMap::new();
-        let mut last_image_try = HashMap::new();
         let mut interval = tokio::time::interval(TICK);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // The first tick is immediate; skip it so that the start stays fast.
@@ -182,7 +127,6 @@ pub fn spawn_code_scan_schedule_worker(repo_root: PathBuf, db: DbHandle) {
         loop {
             interval.tick().await;
             run_due_scans(&db, &repo_root, &mut last_try, now_epoch_s()).await;
-            run_due_image_scans(&db, &repo_root, &mut last_image_try, now_epoch_s()).await;
         }
     });
 }
@@ -208,10 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_is_checked_again_after_a_day_and_a_missing_one_waits() {
-        assert!(!image_is_due(DAY - 3_600, 0, DAY));
-        assert!(image_is_due(DAY - DAY_S, 0, DAY));
-        assert!(!image_is_due(DAY - 9 * DAY_S, DAY - 3_600, DAY));
+    fn only_an_image_of_a_registry_is_checked_again() {
         assert!(next_image_check_at("/images/app.tar", DAY).is_empty(), "a file is not read again");
         assert!(!next_image_check_at("registry://reg.example/app:1", DAY).is_empty());
     }
@@ -252,15 +193,13 @@ mod tests {
         merge_latest_scan_run_issues(&mut issues, &runs, &[]);
         let newest = crate::repos::code_security_enterprise::newest_run_issues(&graph.db).await;
         let last = fetch_latest_run_fingerprints(&graph.db, "images", "image:registry://reg.example/b:1").await;
-        let images = graph.db.query_single_readonly(IMAGES_SQL).await.expect("images").rows;
         let running = crate::repos::code_security_enterprise::running_images::load(&graph.db).await;
         graph.remove().await;
         let ids: Vec<_> = issues.iter().filter_map(|issue| issue["issue_id"].as_str()).collect();
         assert_eq!(ids.len(), 2, "an old result of another image stays");
         assert_eq!(last.len(), 1);
         assert_eq!((newest.len(), newest.iter().map(|(_, _, issues)| issues.len()).sum::<usize>()), (3, 2), "one run of each image");
-        let images: Vec<_> = images.iter().map(|row| cell_str(row, 0)).collect();
-        assert_eq!(images, ["registry://reg.example/b:1", "registry://reg.example/a:1"], "the oldest first, no file");
+        assert_eq!(running.targets().len(), 2, "both running images are checked");
         let on = |image: &str| running.of(image, &std::collections::HashSet::new());
         assert_eq!(on("registry://reg.example/b:1")[0]["name"], "app");
         assert_eq!((&on("reg.example/a:1")[0]["name"], &on("reg.example/a:1")[0]["namespace"]), (&json!("web"), &json!("shop")));

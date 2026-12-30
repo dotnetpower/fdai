@@ -80,14 +80,21 @@ pub fn sha256_hex_bytes(input: &[u8]) -> String {
 }
 
 /// SHA-256 of data that arrives in parts.
-struct Sha256 {
+pub struct Sha256 {
     h: [u32; 8],
     pending: Vec<u8>,
     len: u64,
 }
 
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sha256 {
-    fn new() -> Self {
+    #[must_use]
+    pub fn new() -> Self {
         Self {
             h: [
                 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -98,7 +105,7 @@ impl Sha256 {
         }
     }
 
-    fn update(&mut self, mut input: &[u8]) {
+    pub fn update(&mut self, mut input: &[u8]) {
         self.len = self.len.wrapping_add(input.len() as u64);
         if !self.pending.is_empty() {
             let take = (64 - self.pending.len()).min(input.len());
@@ -115,7 +122,7 @@ impl Sha256 {
         self.pending.extend_from_slice(&input[whole..]);
     }
 
-    fn finish(mut self) -> String {
+    pub fn finish(mut self) -> String {
         self.pending.push(0x80);
         while self.pending.len() % 64 != 56 {
             self.pending.push(0);
@@ -776,6 +783,22 @@ fn release_is_listed(index: &CompactOsvIndexMeta, eco: Ecosystem, release: &str)
 
 const MAX_OFFSET_INDEX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_OFFSET_SLICE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Every package name that the list of `eco` holds. Empty when the list has no table of contents.
+#[must_use]
+pub fn listed_names(db_dir: &Path, eco: Ecosystem) -> Vec<String> {
+    let table = format!("{}.off", ecosystem_index_filename(eco));
+    let meta = open_regular_non_symlink_bounded(&db_dir.join("osv-index-meta.json"), 256 * 1024);
+    let meta: Option<CompactOsvIndexMeta> = meta.and_then(|b| serde_json::from_slice(&b).ok());
+    let bytes = open_regular_non_symlink_bounded(&db_dir.join(&table), MAX_OFFSET_INDEX_BYTES);
+    let (Some(meta), Some(bytes)) = (meta, bytes) else { return Vec::new() };
+    if !meta.shard_sha256.get(&table).is_some_and(|wanted| wanted.eq_ignore_ascii_case(&sha256_hex_bytes(&bytes))) {
+        return Vec::new();
+    }
+    let prefix = pkg_index_key(eco, "");
+    let text = String::from_utf8_lossy(&bytes);
+    text.lines().filter_map(|line| Some(line.split('\t').next()?.strip_prefix(&prefix)?.to_owned())).collect()
+}
 
 /// Fast O(needed_keys) byte-offset seek reader (`<fname>.off` + per-slice SHA-256 verification).
 /// Returns:

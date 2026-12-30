@@ -6968,6 +6968,9 @@ MIG_PRIV_DOCKER_EOF
     "${MANDATORY_MONITORING_ENV_ARGS[@]}"
     "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_MAIL_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
+  mapfile -t _INSTALL_ACCOUNTS_ENV < <(fdai_installation_accounts "${DEPLOYER_PRINCIPAL_OID:-}" "console=${UAMI_CONSOLE_PRINCIPAL}" "operator=${UAMI_OPERATOR_PRINCIPAL}" \
+    "core=${UAMI_CORE_PRINCIPAL}" "agent=${UAMI_AGENT_PRINCIPAL:-}")
+  CORE_APP_ENV+=("${_INSTALL_ACCOUNTS_ENV[@]}")
   _TOPOLOGY_ENV_ARGS=()
   for _app in "$CA_CORE_NAME" "$CA_OPERATOR_NAME"; do
     _app_json="$(az containerapp list -g "$RG" --query "[?name=='${_app}'] | [0]" -o json)" \
@@ -8386,6 +8389,8 @@ render_and_apply_aks_deployment() {
   rm -f "$rendered_json"
 }
 
+mapfile -t _INSTALL_ACCOUNTS_ENV < <(fdai_installation_accounts "${DEPLOYER_PRINCIPAL_OID:-}" "console=${UAMI_CONSOLE_PRINCIPAL}" "operator=${UAMI_OPERATOR_PRINCIPAL}" \
+  "core=${UAMI_CORE_PRINCIPAL}" "agent=${UAMI_AGENT_PRINCIPAL:-}" "kubelet=${AKS_KUBELET_OID:-}")
 render_and_apply_aks_deployment \
   "$ROOT/deploy_rs/k8s-core-deployment.yaml" \
   "core-control-plane" \
@@ -8404,6 +8409,7 @@ render_and_apply_aks_deployment \
   "${K8S_CORE_LLM_ENVS[@]}" \
   "${CORE_MAIL_ENV_ARGS[@]}" \
   "${CORE_LICENSING_ENV[@]}" \
+  "${_INSTALL_ACCOUNTS_ENV[@]}" \
   FDAI_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \

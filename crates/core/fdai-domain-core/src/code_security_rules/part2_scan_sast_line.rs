@@ -1042,6 +1042,16 @@ pub(super) fn severity_rank(sev: &str) -> u8 {
     }
 }
 
+/// How the names of published vulnerabilities start. A notice of a distribution (DSA, DLA, USN) is left out on
+/// purpose: it only repeats the vulnerabilities that an update fixes, and those have names of their own.
+pub const VULNERABILITY_ID_STARTS: [&str; 7] = ["CVE-", "GHSA-", "RUSTSEC-", "GO-", "PYSEC-", "MAL-", "OSV-"];
+
+/// Whether a name is the name of a published vulnerability.
+#[must_use]
+pub fn is_vulnerability_id(id: &str) -> bool {
+    VULNERABILITY_ID_STARTS.iter().any(|start| id.get(..start.len()).is_some_and(|head| head.eq_ignore_ascii_case(start)))
+}
+
 /// The severity word that CVSS gives a score. A score of 0 or an impossible one has none.
 pub fn severity_of_cvss(score: f64) -> Option<&'static str> {
     match score {
@@ -1332,7 +1342,7 @@ pub fn parse_sarif_2_1_0(
                         .collect()
                 })
                 .unwrap_or_default();
-            if (rule_id.starts_with("CVE-") || rule_id.starts_with("GHSA-") || rule_id.starts_with("RUSTSEC-"))
+            if is_vulnerability_id(&rule_id)
                 && !advisory_ids.contains(&rule_id)
             {
                 advisory_ids.insert(0, rule_id.clone());

@@ -24,7 +24,8 @@ const NAMES = [
   "LIVE_SOURCES", "liveAgentRecord", "liveSignalReason", "liveSignalRule", "liveRefType", "liveRetrySeconds", "liveAgentId", "liveScopeKey", "liveSubOf", "liveScopedBuckets",
   "liveScopeTotals", "liveMergeBuckets", "liveHeatCuts", "liveHeatLevel", "liveFillFrame", "liveRises", "isOpenLiveIncident", "liveConnectionText",
 ];
-const live = vm.runInNewContext(`(() => {${logic}\nreturn { ${NAMES.join(", ")} };})()`);
+const ruleText = between(read("../../shared/rule-text.js"), "// <fdai-rule-text>", "// </fdai-rule-text>");
+const live = vm.runInNewContext(`(() => {${ruleText}\n${logic}\nreturn { ${NAMES.join(", ")} };})()`);
 
 const SUB_A = "11111111-2222-3333-4444-555555555555";
 const SUB_B = "66666666-7777-8888-9999-aaaaaaaaaaaa";
@@ -427,6 +428,9 @@ test("a measured signal reads with its unit and its usual value", () => {
   assert.deepEqual(plain(live.liveSignalReason("cpupercentage is 97.6, usually 1.4")), ["CPU 사용률 97.6%, 평소 1.4%", "CPU usage 97.6%, usually 1.4%"]);
   assert.deepEqual(plain(live.liveSignalReason("available_memory_bytes is 21032919950.2, usually 31107112524.0")), ["남은 메모리 21.0 GB, 평소 31.1 GB", "Free memory 21.0 GB, usually 31.1 GB"]);
   assert.match(live.liveSignalReason("cpupercentage reaches 90% in 1 hours")[1], /CPU usage is expected to reach 90% within 1 hour$/);
+  assert.deepEqual(plain(live.liveSignalReason("log_error_rate_syslog is 0.4, usually 0.1")), ["syslog 로그의 오류 비율 40%, 평소 10%", "Error rate in the log syslog 40%, usually 10%"]);
+  assert.equal(live.liveSignalReason("log_error_rate_syslog is 0.0015, usually 0.0")[0], "syslog 로그의 오류 비율 0.15%, 평소 0%");
+  assert.deepEqual(plain(live.liveSignalReason("log_error_rate_syslog is 0.0, usually 0.0")), ["syslog 로그의 오류 비율이 평소보다 높음 (5% 미만)", "Error rate in the log syslog higher than usual (below 5%)"], "an old record that rounded the share away");
   assert.deepEqual(plain(live.liveSignalReason("some_metric is 2, usually 1")), ["some_metric 2, 평소 1", "some_metric 2, usually 1"]);
   assert.match(live.liveSignalReason("Resilience score 16 of 100")[0], /100점 중 16점/);
   assert.doesNotMatch(live.liveSignalReason("postgres query error: SERRORVERRORC55P03").join(" "), /SERROR/);
