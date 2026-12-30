@@ -345,35 +345,47 @@ resource "azurerm_role_assignment" "ocr_user" {
   principal_type       = "ServicePrincipal"
 }
 
-resource "azurerm_communication_service" "notifications" {
-  name                = var.communication_service_name
-  resource_group_name = data.azurerm_resource_group.target.name
-  data_location       = var.email_data_location
-  tags                = merge(local.tags, { "fdai:component" = "notification-delivery" })
+# -----------------------------------------------------------------------
+# ACS Email is no longer provisioned: it retires on 2028-09-30, and FDAI sends
+# mail through Microsoft 365. An installation that already has these resources
+# keeps them; Terraform only stops tracking them.
+# -----------------------------------------------------------------------
+removed {
+  from = azurerm_role_assignment.notification_sender
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_email_communication_service" "notifications" {
-  name                = var.email_communication_service_name
-  resource_group_name = data.azurerm_resource_group.target.name
-  data_location       = var.email_data_location
-  tags                = merge(local.tags, { "fdai:component" = "notification-delivery" })
+removed {
+  from = azurerm_communication_service_email_domain_association.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_email_communication_service_domain" "notifications" {
-  name              = "AzureManagedDomain"
-  email_service_id  = azurerm_email_communication_service.notifications.id
-  domain_management = "AzureManaged"
-  tags              = merge(local.tags, { "fdai:component" = "notification-delivery" })
+removed {
+  from = azurerm_email_communication_service_domain.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_communication_service_email_domain_association" "notifications" {
-  communication_service_id = azurerm_communication_service.notifications.id
-  email_service_domain_id  = azurerm_email_communication_service_domain.notifications.id
+removed {
+  from = azurerm_email_communication_service.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_role_assignment" "notification_sender" {
-  scope                = azurerm_communication_service.notifications.id
-  role_definition_name = "Communication and Email Service Owner"
-  principal_id         = module.identity["notification"].principal_id
-  principal_type       = "ServicePrincipal"
+removed {
+  from = azurerm_communication_service.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }

@@ -627,15 +627,6 @@ module "ohl_evidence_identity" {
   tags                = merge(local.tags, { "fdai:component" = "ohl-scale-out-evidence" })
 }
 
-module "notification_identity" {
-  count               = var.enable_email_notifications ? 1 : 0
-  source              = "./modules/identity/user-assigned-mi"
-  name                = "id-${var.workload}${local.full_suffix}-notification"
-  resource_group_name = module.resource_group.name
-  location            = var.region
-  tags                = merge(local.tags, { "fdai:component" = "notification-delivery" })
-}
-
 # Operator API identity is intentionally distinct from the executor. It can pull
 # the API image and read the state-store DSN, but receives no VM Run Command or
 # mutation role. This preserves the console/proposal identity boundary.
@@ -821,81 +812,56 @@ resource "azurerm_role_assignment" "operator_channel_edge_acr_pull" {
 }
 
 # -----------------------------------------------------------------------
-# Notification delivery - ACS Email with an Azure-managed sender domain.
+# ACS Email is no longer provisioned: it retires on 2028-09-30, and FDAI sends
+# mail through Microsoft 365. An installation that already has these resources
+# keeps them; Terraform only stops tracking them.
 # -----------------------------------------------------------------------
-resource "azurerm_communication_service" "notifications" {
-  count               = var.enable_email_notifications ? 1 : 0
-  name                = "acs-${var.workload}${local.full_suffix}${local.global_name_suffix}"
-  resource_group_name = module.resource_group.name
-  data_location       = var.email_data_location
-  tags                = merge(local.tags, { "fdai:component" = "notification-delivery" })
+removed {
+  from = azurerm_role_assignment.notification_email_sender
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_email_communication_service" "notifications" {
-  count               = var.enable_email_notifications ? 1 : 0
-  name                = "ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}"
-  resource_group_name = module.resource_group.name
-  data_location       = var.email_data_location
-  tags                = merge(local.tags, { "fdai:component" = "notification-delivery" })
+removed {
+  from = azurerm_communication_service_email_domain_association.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_email_communication_service_domain" "notifications" {
-  count             = var.enable_email_notifications ? 1 : 0
-  name              = "AzureManagedDomain"
-  email_service_id  = azurerm_email_communication_service.notifications[0].id
-  domain_management = "AzureManaged"
-  tags              = merge(local.tags, { "fdai:component" = "notification-delivery" })
+removed {
+  from = azurerm_email_communication_service_domain.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_communication_service_email_domain_association" "notifications" {
-  count                    = var.enable_email_notifications ? 1 : 0
-  communication_service_id = azurerm_communication_service.notifications[0].id
-  email_service_domain_id  = azurerm_email_communication_service_domain.notifications[0].id
+removed {
+  from = azurerm_email_communication_service.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "azurerm_role_assignment" "notification_email_sender" {
-  count                = var.enable_email_notifications ? 1 : 0
-  name                 = uuidv5("url", "fdai.notification-email-sender:${azurerm_communication_service.notifications[0].id}")
-  scope                = azurerm_communication_service.notifications[0].id
-  role_definition_name = "Communication and Email Service Owner"
-  principal_id         = module.notification_identity[0].principal_id
-  principal_type       = "ServicePrincipal"
+removed {
+  from = azurerm_communication_service.notifications
+
+  lifecycle {
+    destroy = false
+  }
 }
 
-import {
-  for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
-  to       = module.notification_identity[0].azurerm_user_assigned_identity.primary
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-${var.workload}${local.full_suffix}-notification"
-}
+removed {
+  from = module.notification_identity.azurerm_user_assigned_identity.primary
 
-import {
-  for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
-  to       = azurerm_communication_service.notifications[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/communicationServices/acs-${var.workload}${local.full_suffix}${local.global_name_suffix}"
-}
-
-import {
-  for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
-  to       = azurerm_email_communication_service.notifications[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}"
-}
-
-import {
-  for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
-  to       = azurerm_email_communication_service_domain.notifications[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}/domains/AzureManagedDomain"
-}
-
-import {
-  for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
-  to       = azurerm_communication_service_email_domain_association.notifications[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/communicationServices/acs-${var.workload}${local.full_suffix}${local.global_name_suffix}|/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}/domains/AzureManagedDomain"
-}
-
-import {
-  for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
-  to       = azurerm_role_assignment.notification_email_sender[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/communicationServices/acs-${var.workload}${local.full_suffix}${local.global_name_suffix}/providers/Microsoft.Authorization/roleAssignments/${uuidv5("url", "fdai.notification-email-sender:/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/communicationServices/acs-${var.workload}${local.full_suffix}${local.global_name_suffix}")}"
+  lifecycle {
+    destroy = false
+  }
 }
 
 resource "azurerm_role_assignment" "command_api_eventhubs_sender" {
@@ -1464,14 +1430,6 @@ resource "terraform_data" "isolated_executor_authority_cutover_contract" {
         local.enterprise_identity_governance_selected
       )
       error_message = "enable_operator_api requires an explicitly selected Console or enterprise identity add-on."
-    }
-
-    precondition {
-      condition = (
-        !var.enable_email_notifications ||
-        contains(local.product_add_ons, "notifications")
-      )
-      error_message = "email notifications require the notifications product add-on."
     }
 
     precondition {
@@ -2980,7 +2938,6 @@ module "compute" {
   extra_identity_ids = concat(
     [module.rca_reader_identity.resource_id],
     local.core_vertical_identity_ids,
-    var.enable_email_notifications ? [module.notification_identity[0].resource_id] : [],
     var.enable_case_history ? [module.case_history_identity[0].resource_id] : [],
   )
 
@@ -3048,20 +3005,6 @@ module "compute" {
     var.enable_stewardship_governance && trimspace(nonsensitive(var.gitops_token)) != "" ? azurerm_key_vault_secret.gitops_token[0].id : ""
   )
 
-  email_endpoint = (
-    var.enable_email_notifications
-    ? "https://${azurerm_communication_service.notifications[0].hostname}"
-    : ""
-  )
-  email_sender_address = (
-    var.enable_email_notifications
-    ? "DoNotReply@${azurerm_email_communication_service_domain.notifications[0].from_sender_domain}"
-    : ""
-  )
-  email_recipient_addresses_json = jsonencode(var.notification_email_recipients)
-  notification_identity_client_id = (
-    var.enable_email_notifications ? module.notification_identity[0].client_id : ""
-  )
   console_base_url = (
     var.enable_console ? "https://${module.console[0].default_hostname}" : ""
   )
@@ -3184,8 +3127,6 @@ module "compute" {
     azurerm_role_assignment.canary_eventhubs_sender,
     azurerm_role_assignment.ohl_evidence_acr_pull,
     azurerm_role_assignment.ohl_evidence_eventhubs_sender,
-    azurerm_communication_service_email_domain_association.notifications,
-    azurerm_role_assignment.notification_email_sender,
   ]
 }
 

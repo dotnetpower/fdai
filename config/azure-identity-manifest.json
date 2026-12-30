@@ -915,10 +915,10 @@
       "identity_kind": "user_assigned_mi",
       "display_name_ko": "이메일 알림 발송기",
       "display_name_en": "Email Notification Sender",
-      "summary_ko": "Azure Communication Services를 통한 장애·승인 알림 이메일 발송 전용 신원입니다.",
-      "summary_en": "Dedicated identity for sending incident and approval notification emails via Azure Communication Services.",
-      "terraform_module": "infra/main.tf",
-      "enable_flag": "enable_email_notifications",
+      "summary_ko": "이전 ACS 이메일 발송에 쓰던 전용 신원입니다. 현재 메일은 Console과 Core의 신원으로 Microsoft 365를 통해 보냅니다.",
+      "summary_en": "Dedicated identity from the earlier ACS Email delivery. Mail now goes through Microsoft 365 with the Console and Core identities.",
+      "terraform_module": "infra/hub-stewardship-prerequisites/main.tf",
+      "enable_flag": "existing_installation_only",
       "default_enabled": false,
       "allows_target_write": false,
       "assigned_agents": ["Bragi"],
@@ -926,7 +926,7 @@
         {
           "role_name": "Communication and Email Service Owner",
           "scope_kind": "communication_service",
-          "optional_flag": null,
+          "optional_flag": "existing_acs_email",
           "purpose_ko": "ACS 이메일 발송 (키 없는 Managed Identity 인증)",
           "purpose_en": "Keyless Managed Identity email dispatch via ACS",
           "abac_constrained": false

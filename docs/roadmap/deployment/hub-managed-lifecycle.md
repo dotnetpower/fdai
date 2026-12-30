@@ -1316,7 +1316,7 @@ value.
    separate remote state key. It reads the retained ACR, Key Vault, Event Hubs, Log Analytics,
    VNet and AKS resources and owns six workload identities and federated credentials, including
    dedicated Operator API and command identities. It also owns document storage/private endpoints,
-   Document Intelligence/private endpoint, role-scoped DSN references, ACS Email, and the exact
+   Document Intelligence/private endpoint, role-scoped DSN references, and the exact
    generated ServiceAccounts, environment ConfigMaps, SecretProviderClasses and bootstrap Secrets
    that were absent from the retained namespace. Secret values come directly from Key Vault and
    remain in protected Terraform state rather than variables or outputs. Deployment-specific

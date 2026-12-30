@@ -410,30 +410,6 @@ variable "extra_identity_ids" {
   default     = []
 }
 
-variable "email_endpoint" {
-  description = "ACS Email endpoint. Empty leaves email notification adapters disabled."
-  type        = string
-  default     = ""
-}
-
-variable "email_sender_address" {
-  description = "Verified ACS Email sender address."
-  type        = string
-  default     = ""
-}
-
-variable "email_recipient_addresses_json" {
-  description = "JSON array of A2/A4 notification recipient addresses."
-  type        = string
-  default     = "[]"
-}
-
-variable "notification_identity_client_id" {
-  description = "Client id selecting the dedicated notification UAMI."
-  type        = string
-  default     = ""
-}
-
 variable "console_base_url" {
   description = "Public HTTPS origin of the read-only console used for notification evidence links."
   type        = string

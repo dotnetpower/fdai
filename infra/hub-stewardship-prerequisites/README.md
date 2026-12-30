@@ -8,7 +8,7 @@ The root creates:
 
 - dedicated ingestion, worker, migration, notification, Operator API, and command identities with
   federated identity credentials;
-- document storage and private endpoints, Document Intelligence, ACS Email, role bindings, and
+- document storage and private endpoints, Document Intelligence, role bindings, and
   role-scoped DSN references;
 - secret-scoped `Key Vault Secrets User` assignments for the Operator API identity's exact three
   generated secret bindings;
@@ -24,6 +24,10 @@ secret-name bindings through private variables. The `topology_generation` output
 identity and prerequisite bindings used to regenerate the full topology. The
 `retained_ownership` output records the Terraform-owned prerequisite inventory separately from
 the Lifecycle Agent-owned workload kinds.
+
+The root no longer creates ACS Email, which retires on 2028-09-30. If your installation already has
+it, the next apply leaves the resources in Azure and stops tracking them, so delete them yourself
+when nothing uses them. The notification identity stays, and new installations give it no role.
 
 Secret values are read directly from Key Vault during the reviewed plan and apply. They are never
 variables or outputs. Use protected remote state because Terraform retains sensitive resource
