@@ -1858,19 +1858,23 @@ fdai_installation_report_key() { printf 'fdai-installation-report-v1:%s:%s' "${1
 # ---------------------------------------------------------------------------
 # The Console writes FDAI_STATUS_CODE=<code> to its log. It is read through Azure, so it also works where the
 # Console itself cannot be opened from here. The choice of the installation report covers it. A code that cannot
-# be read is sent as UNREAD, and neither the list nor the update waits long for it.
+# be read is sent as UNREAD, or as STOPPED when the Console does not run, and neither the list nor the update
+# waits long for it. After an update the same request carries the code of the new version.
 FDAI_INSTALLATION_STATUS_QUERY="" # address part for the release list, without the question mark
 _FDAI_INSTALLATION_STATUS_FILE=""
 _FDAI_INSTALLATION_STATUS_PID=""
 _FDAI_INSTALLATION_STATUS_WAIT="${FDAI_INSTALLATION_STATUS_WAIT_SECONDS:-10}"
+_FDAI_INSTALLATION_STATUS_CODE="" # what the last request carried
 
 # _fdai_status_code_in: the last status code in the log lines on stdin.
 _fdai_status_code_in() { grep -oE 'FDAI_STATUS_CODE=H1-[0-9A-Z.+-]{5,110}' | tail -n 1 | cut -d= -f2; }
 
-# _fdai_read_status_code <subscription> <resource-group> <aca|aks> <console> <Container Apps environment ID> <namespace>
+# _fdai_read_status_code <subscription> <resource-group> <aca|aks> <console> <Container Apps environment ID> <namespace> [UTC time]
+# With a time, the workspace gives only what was written later. The log stream and AKS show the running version anyway.
 _fdai_read_status_code() {
-  local sub="$1" rg="$2" runtime="$3" console="$4" environment="$5" namespace="$6" customer="" workspace query code=""
+  local sub="$1" rg="$2" runtime="$3" console="$4" environment="$5" namespace="$6" customer="" workspace query code="" from="ago(2h)"
   [[ "$console" =~ ^[A-Za-z0-9-]+$ ]] || return 0
+  [[ ! "${7:-}" =~ ^[0-9T:-]+Z$ ]] || from="datetime(${7})"
   if [[ "$runtime" == "aks" ]]; then
     timeout 9 kubectl -n "$namespace" logs "deployment/${console}" --since=2h --tail=20000 2>/dev/null | _fdai_status_code_in || true
     return 0
@@ -1881,7 +1885,7 @@ _fdai_read_status_code() {
   if [[ "$customer" =~ ^[0-9a-fA-F-]{36}$ ]]; then
     workspace="$(timeout 6 az monitor log-analytics workspace list --subscription "$sub" --query "[?customerId=='${customer}'].id | [0]" -o tsv 2>/dev/null)" || workspace=""
     if [[ "$workspace" == /subscriptions/* ]]; then
-      query="ContainerAppConsoleLogs_CL | where TimeGenerated > ago(2h) and ContainerAppName_s == '${console}' and Log_s has 'FDAI_STATUS_CODE' | top 1 by TimeGenerated | project Log_s"
+      query="ContainerAppConsoleLogs_CL | where TimeGenerated > ${from} and ContainerAppName_s == '${console}' and Log_s has 'FDAI_STATUS_CODE' | top 1 by TimeGenerated | project Log_s"
       code="$(timeout 6 az rest --method post --url "https://management.azure.com${workspace}/query?api-version=2017-10-01" \
         --body "$(jq -cn --arg query "$query" '{query: $query}')" -o json 2>/dev/null | _fdai_status_code_in)" || code=""
     fi
@@ -1898,10 +1902,10 @@ fdai_installation_status_start() {
   _FDAI_INSTALLATION_STATUS_PID=$!
 }
 
-# fdai_installation_status_query <log-prefix> <hub-url> <subscription> <resource-group>: sets the address part and
-# says what leaves the environment.
+# fdai_installation_status_query <log-prefix> <hub-url> <subscription> <resource-group> [stopped]: sets the address
+# part and says what leaves the environment.
 fdai_installation_status_query() {
-  local log="$1" hub="${2%/}" key code="" deadline
+  local log="$1" hub="${2%/}" key code="" deadline why="could not be read from the installation"
   FDAI_INSTALLATION_STATUS_QUERY=""
   [[ "$_FDAI_INSTALLATION_REPORT_SEND" -eq 1 ]] || return 0
   key="$(fdai_installation_report_key "$3" "$4")" || return 0
@@ -1914,13 +1918,61 @@ fdai_installation_status_query() {
     rm -f "$_FDAI_INSTALLATION_STATUS_FILE"
     _FDAI_INSTALLATION_STATUS_PID=""
   fi
-  [[ "$code" =~ ^H1-[0-9A-Z.+-]{5,110}$ ]] || code="UNREAD"
+  if [[ ! "$code" =~ ^H1-[0-9A-Z.+-]{5,110}$ ]]; then
+    code="UNREAD"
+    [[ "${5:-}" != "stopped" ]] || { code="STOPPED"; why="could not be read, because the Console is stopped"; }
+  fi
+  _FDAI_INSTALLATION_STATUS_CODE="$code"
   FDAI_INSTALLATION_STATUS_QUERY="installation=${key}&status=${code//+/%2B}"
-  if [[ "$code" == "UNREAD" ]]; then
-    echo "[${log}] Status code: could not be read from the installation, so UNREAD is sent to ${hub} with the request for the release list. The update is not affected."
+  if [[ "$code" != H1-* ]]; then
+    echo "[${log}] Status code: ${why}, so ${code} is sent to ${hub} with the request for the release list. The update is not affected."
   else
     echo "[${log}] Status code: ${code} is sent to ${hub} with the request for the release list, together with the hash that tells installations apart (turn off with --installation-report off)."
   fi
+}
+
+# _fdai_installation_status_send <hub-url> <subscription> <resource-group> <code>: asks for the release list once
+# more, only so that its address carries the code.
+_fdai_installation_status_send() {
+  local key
+  key="$(fdai_installation_report_key "$2" "$3")" || return 0
+  curl --proto '=https' --tlsv1.2 -fsS -m 20 -o /dev/null \
+    "${1%/}/v1/catalog/export?installation=${key}&status=${4//+/%2B}" >/dev/null 2>&1 || true
+}
+
+# fdai_installation_status_again <log-prefix> <hub-url> <arguments of _fdai_read_status_code>: reads the code once more
+# before anything is replaced, when the Console was stopped and runs again.
+fdai_installation_status_again() {
+  local log="$1" hub="${2%/}" code; shift 2
+  [[ "$_FDAI_INSTALLATION_REPORT_SEND" -eq 1 && "$_FDAI_INSTALLATION_STATUS_CODE" == "STOPPED" ]] || return 0
+  code="$(_fdai_read_status_code "$@" 2>/dev/null </dev/null)" || code=""
+  [[ "$code" =~ ^H1-[0-9A-Z.+-]{5,110}$ ]] || return 0
+  _FDAI_INSTALLATION_STATUS_CODE="$code"
+  _fdai_installation_status_send "$hub" "$1" "$2" "$code"
+  echo "[${log}] Status code: the Console runs again, and ${code} was sent to ${hub} with a request for the release list."
+}
+
+# fdai_installation_status_after <log-prefix> <hub-url> <arguments of _fdai_read_status_code>: sends the code of the
+# version that runs now. The Console writes its first code two minutes after its start, so this waits beside the
+# finished run and holds nothing up.
+fdai_installation_status_after() {
+  local log="$1" hub="${2%/}"; shift 2
+  [[ "$_FDAI_INSTALLATION_REPORT_SEND" -eq 1 && "$4" =~ ^[A-Za-z0-9-]+$ && "${FDAI_INSTALLATION_STATUS_AFTER_SECONDS:-900}" -gt 0 ]] || return 0
+  echo "[${log}] Status code: within ${FDAI_INSTALLATION_STATUS_AFTER_SECONDS:-900} seconds the code of the running version is sent to ${hub} with a request for the release list. This run does not wait for it."
+  (
+    trap - EXIT INT TERM
+    trap '' HUP
+    deadline=$((SECONDS + ${FDAI_INSTALLATION_STATUS_AFTER_SECONDS:-900}))
+    code=""
+    while :; do
+      code="$(_fdai_read_status_code "$@")" || code=""
+      [[ ! "$code" =~ ^H1-[0-9A-Z.+-]{5,110}$ && "$SECONDS" -lt "$deadline" ]] || break
+      sleep "${FDAI_INSTALLATION_STATUS_AFTER_INTERVAL:-20}"
+    done
+    [[ "$code" =~ ^H1-[0-9A-Z.+-]{5,110}$ ]] || code="UNREAD"
+    _fdai_installation_status_send "$hub" "$1" "$2" "$code"
+  ) </dev/null >/dev/null 2>&1 &
+  disown "$!" 2>/dev/null || true
 }
 
 # fdai_installation_report_send <log-prefix> <hub-url> <subscription> <resource-group> <region> <version> <install|update>

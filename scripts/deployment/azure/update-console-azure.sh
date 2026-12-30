@@ -1150,9 +1150,16 @@ if [[ "${#T_COMP[@]}" -eq 0 ]]; then
   exit 2
 fi
 
+console_is_stopped() {
+  [[ "$RUNTIME" == "aca" ]] && jq -e --arg name "${APP_NAMES[console-v1]:-}" \
+    'any(.[]?; .name == $name and .properties.runningStatus == "Stopped")' <<<"${ACA_APPS_JSON:-[]}" >/dev/null 2>&1
+}
+status_source() { STATUS_SOURCE=("$SUB_ID" "$RG" "$RUNTIME" "${APP_NAMES[console-v1]:-}" "$ACA_ENV_ID" "$K8S_NAMESPACE"); }
+
 # The choice comes first: the request for the release list already carries the status code of the installation.
 fdai_installation_report_resolve update-console-azure "$HUB_URL" "$RG"
-fdai_installation_status_start "$SUB_ID" "$RG" "$RUNTIME" "${APP_NAMES[console-v1]:-}" "$ACA_ENV_ID" "$K8S_NAMESPACE"
+status_source
+fdai_installation_status_start "${STATUS_SOURCE[@]}"
 [[ -z "$_FDAI_INSTALLATION_STATUS_FILE" ]] || TEMP_FILES+=("$_FDAI_INSTALLATION_STATUS_FILE")
 
 # Extract current registry / digest / version metadata
@@ -1209,7 +1216,7 @@ fi
 # Step 2: Query Release Hub (https://hub.msfdai.com) for latest eligible release
 # ---------------------------------------------------------------------------
 update_stage release
-fdai_installation_status_query update-console-azure "$HUB_URL" "$SUB_ID" "$RG"
+fdai_installation_status_query update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "$(console_is_stopped && echo stopped)"
 echo "[update-console-azure] Querying Release Hub catalog (${HUB_URL}, channel=${CHANNEL}, version=${TARGET_VERSION:-latest})..."
 
 SOURCE_REGISTRY=""
@@ -2389,6 +2396,7 @@ fi
 report_installation() {
   [[ " ${T_COMP[*]} " == *" console-v1 "* ]] || return 0
   fdai_installation_report_send update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "${ACA_REGION:-$RG_LOCATION}" "$RESOLVED_VERSION" update
+  fdai_installation_status_after update-console-azure "$HUB_URL" "${STATUS_SOURCE[@]}" "${ROLLOUT_BEGAN:-}"
 }
 self_hosted_backup_command() {
   # self_hosted_backup_command <dsn> <host>: prints a command that backs up a database of the installation
@@ -3720,6 +3728,8 @@ if [[ "$RUNTIME" == "aca" && "$ALL_ALREADY_CURRENT" -eq 0 ]]; then
 fi
 
 update_stage rollout
+fdai_installation_status_again update-console-azure "$HUB_URL" "${STATUS_SOURCE[@]}"
+[[ "$ALL_ALREADY_CURRENT" -eq 1 ]] || ROLLOUT_BEGAN="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
   app="${T_NAME[$_i]}"

@@ -129,7 +129,7 @@ The Hub adds the time of the first and the last report. It keeps one entry for e
 - **Access:** Reading the list needs a signed-in person who may open the Hub. Sending needs no account, but only a
   Hub with a public catalog accepts reports.
 
-### Status code before an update
+### Status code before and after an update
 
 An update asks the Release Hub for the release list before it changes anything. The preview asks too. That request
 carries two values in its address: `GET /v1/catalog/export?installation=<hash>&status=<code>`. The hash is the one
@@ -141,8 +141,13 @@ and when it arrived.
   The update script reads it through Azure Resource Manager from Log Analytics, or from the log stream when no
   workspace is connected, and on AKS with `kubectl logs`. It works where the Console can't be opened from the
   computer. The Console sends nothing itself, so no new outside address is needed.
-- **Unreadable code:** The script waits at most 10 seconds and then sends `UNREAD`. An earlier version that writes no
-  code, a stopped Console, or a missing right to read the log also give `UNREAD`. The last known code stays visible.
+- **After the update:** The Console writes its first code two minutes after its start. The finished run doesn't wait:
+  a process beside it looks for the code for up to 15 minutes and sends it with one more request for the release
+  list. Nothing else is sent. If the computer is switched off before that, the state arrives with the next preview.
+- **Unreadable code:** Before an update the script waits at most 10 seconds and then sends `UNREAD`, or `STOPPED` when
+  the Console container app is stopped. When the update started that app again, the script reads once more before it
+  replaces anything. The Release Hub names the reason: the version is older than 0.7.7 and writes no code, the app was
+  stopped, or the log couldn't be read. The last known code of the same version stays visible.
 - **No effect on the list:** The Release Hub returns the same signed list for any value, and stores only a valid code
   of an environment that already reported itself. When the longer address is refused, the script asks without it.
   An answer to such a request is marked `no-store`.

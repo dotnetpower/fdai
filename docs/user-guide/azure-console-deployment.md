@@ -221,8 +221,9 @@ installation or an update, and a hash that tells your environments apart. It doe
 resource group name, or any account. The plan shows this before anything changes.
 
 An update also sends the short status code of the installation, such as `H1-0.7.5-0-OK-7K`, when it asks for the
-release list. The preview does the same, and the output shows the code. If the code can't be read, `UNREAD` is sent
-and the update continues.
+release list. The preview does the same, and the output shows the code. If the code can't be read, `UNREAD` or
+`STOPPED` is sent and the update continues. A few minutes after the update, the code of the new version is sent the
+same way.
 
 To send nothing, add `--installation-report off`. The scripts store the choice in the resource group tag
 `fdai-installation-report`, and later updates follow it. Use `--installation-report on` to change it back. If the

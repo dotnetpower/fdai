@@ -4,6 +4,7 @@
 # Shared mock toolchain (az, curl, kubectl)
 # ---------------------------------------------------------------------------
 export FDAI_SKIP_AI_MODEL="${FDAI_SKIP_AI_MODEL:-1}" # only test-update-ai-model.sh connects or creates a model
+export FDAI_INSTALLATION_STATUS_AFTER_SECONDS=0 # it outlives the run; one test turns it on
 MOCK_BIN="$TMPDIR_TEST/bin"
 STATE_DIR="$TMPDIR_TEST/state"
 mkdir -p "$MOCK_BIN" "$STATE_DIR"

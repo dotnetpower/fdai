@@ -118,7 +118,9 @@ for (const mode of ["local-development", "remote"] as const) {
             first_reported_at: "2026-12-01T00:00:00Z", last_reported_at: "2026-12-28T00:00:00Z",
             ...[{ status: { code: "H1-0.6.99-2-N21.U1-MX", code_at: "2026-12-28T00:00:00Z", unread_at: "" } },
               { status: { code: "H1-0.6.98-0-OK-7K", code_at: "2026-12-20T00:00:00Z", unread_at: "2026-12-28T00:00:00Z" } },
-              { status: { code: "", code_at: "", unread_at: "2026-12-28T00:00:00Z" } }][index],
+              { status: { code: "", code_at: "", unread_at: "2026-12-28T00:00:00Z", unread_reason: "stopped" } },
+              { operation: "update", status: { code: "H1-0.6.97-1-U1-7K", code_at: "2026-12-28T00:02:00Z", unread_at: "" },
+                status_before: { code: "", code_at: "", unread_at: "2026-12-27T23:52:00Z", unread_reason: "unsupported", release_version: "0.6.90" } }][index],
           })),
         } });
       }
@@ -152,9 +154,10 @@ for (const mode of ["local-development", "remote"] as const) {
     await expect(reported.getByRole("row")).toHaveCount(21);
     const rows = reported.getByRole("row");
     await expect(rows.nth(1)).toContainText(/0\.6\.100Problem.*Alert delivery: an alert channel stopped.*1 checks without a result.*koreacentral.*Update/);
-    await expect(rows.nth(2)).toContainText(/Healthy.*Could not be read before the update/);
-    await expect(rows.nth(3)).toContainText(/0\.6\.98Could not be read before the update/);
-    await expect(rows.nth(4)).toContainText("Not received yet");
+    await expect(rows.nth(2)).toContainText(/Healthy.*Could not be read/);
+    await expect(rows.nth(3)).toContainText(/0\.6\.98The app was stopped/);
+    await expect(rows.nth(4)).toContainText(/0\.6\.97Attention.*Before the updateVersion 0\.6\.90 does not report its state/);
+    await expect(rows.nth(5)).toContainText("Not received yet");
     const pages = page.getByRole("navigation", { name: "Installed environment pages" });
     await pages.getByRole("button", { name: "Next" }).click();
     await expect(reported.getByRole("row", { name: /0\.6\.80/ })).toBeVisible();

@@ -29,6 +29,10 @@ const MAX_STATUS_PER_MINUTE: u32 = 60;
 const MAX_SAVE_ATTEMPTS: usize = 4;
 /// Sent in place of a status code when the updater could not read one from the installation.
 pub(crate) const UNREAD: &str = "UNREAD";
+/// Sent instead when the Console was stopped.
+pub(crate) const STOPPED: &str = "STOPPED";
+/// The first version whose Console writes a status code.
+const FIRST_WITH_STATUS: (u64, u64, u64) = (0, 7, 7);
 pub(crate) const PAGE_SIZE: usize = 20;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -43,9 +47,13 @@ pub(crate) struct InstallationReport {
     pub operation: String,
     pub first_reported_at: String,
     pub last_reported_at: String,
-    /// Sent with the request for the release list before an update. Absent until the first one.
+    /// The latest that came with a request for the release list. Absent until the first one. It is about the
+    /// version before the update when it is older than the last report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<InstallationStatus>,
+    /// The state before the last update, kept once a newer one arrived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_before: Option<InstallationStatus>,
 }
 
 /// What an installation last said about its own health. Self-reported like the rest of the record.
@@ -56,6 +64,12 @@ pub(crate) struct InstallationStatus {
     pub code_at: String,
     /// When the latest request came without a readable code; empty when it had one.
     pub unread_at: String,
+    /// Why it could not be read, when that is known: `stopped`, or `unsupported` for a version without a code.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unread_reason: String,
+    /// The version that was installed when it came.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release_version: String,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -117,11 +131,12 @@ fn parse(body: &serde_json::Map<String, Value>, now: &str) -> Result<Installatio
         first_reported_at: String::from(now),
         last_reported_at: String::from(now),
         status: None,
+        status_before: None,
     })
 }
 
 /// Reads `installation` and `status` from the query of a release list request: the key and either a
-/// valid status code or `UNREAD`. Anything else is `None`, because the list is answered all the same.
+/// valid status code, `UNREAD` or `STOPPED`. Anything else is `None`, because the list is answered all the same.
 fn parse_status_query(query: &str) -> Option<(String, String)> {
     if query.len() > 512 {
         return None;
@@ -139,8 +154,17 @@ fn parse_status_query(query: &str) -> Option<(String, String)> {
     }
     let key = key.filter(|key| is_hex_len(key, 64))?;
     let code = code?.replace("%2B", "+");
-    let code = if code == UNREAD { code } else { HealthCode::parse(&code)?.text() };
+    let code = if code == UNREAD || code == STOPPED { code } else { HealthCode::parse(&code)?.text() };
     Some((key.to_ascii_lowercase(), code))
+}
+
+/// Whether the Console of this version writes no status code yet.
+fn without_status_code(version: &str) -> bool {
+    let mut parts = version.split(['-', '+']).next().unwrap_or_default().split('.').map(str::parse::<u64>);
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => (major, minor, patch) < FIRST_WITH_STATUS,
+        _ => false,
+    }
 }
 
 /// `false` when there is nothing to store: an unknown installation, or the state that is known already.
@@ -151,12 +175,27 @@ fn apply_status(document: &mut Document, key: &str, code: &str, now: u64) -> boo
     };
     // A preview and the update after it ask twice within a few minutes.
     let recent = |at: &str| at > format_unix_rfc3339(now.saturating_sub(REPEATED_WITHIN_SECS)).as_str();
+    // The first status after an update is about the new version. What came earlier stays as the state before it.
+    let belongs_before = report.operation == "update"
+        && report.status.as_ref().is_some_and(|s| s.code_at.as_str().max(s.unread_at.as_str()) < report.last_reported_at.as_str());
+    if belongs_before {
+        report.status_before = report.status.take();
+    }
     let mut status = report.status.clone().unwrap_or_default();
-    if code == UNREAD {
-        if recent(&status.unread_at) {
+    if code == UNREAD || code == STOPPED {
+        let reason = if without_status_code(&report.release_version) {
+            "unsupported"
+        } else if code == STOPPED {
+            "stopped"
+        } else {
+            ""
+        };
+        if recent(&status.unread_at) && status.unread_reason == reason {
             return false;
         }
         status.unread_at = format_unix_rfc3339(now);
+        status.unread_reason = String::from(reason);
+        status.release_version.clone_from(&report.release_version);
     } else {
         if status.code == code && status.unread_at.is_empty() && recent(&status.code_at) {
             return false;
@@ -165,6 +204,8 @@ fn apply_status(document: &mut Document, key: &str, code: &str, now: u64) -> boo
             code: String::from(code),
             code_at: format_unix_rfc3339(now),
             unread_at: String::new(),
+            unread_reason: String::new(),
+            release_version: report.release_version.clone(),
         };
     }
     report.status = Some(status);
