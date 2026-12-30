@@ -128,7 +128,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD 2>/dev/null || true)"
-          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|console_rs/|crates/|services_rs/core-control-plane/|services_rs/operator-service/|migrations/|rule-catalog/|config/|policies/|lifecycle_rs/agent/|tools/fdai-code-analyzer/|tools/architecture-diagrams/assets/azure/|security/integrity/upstream-signing-key\.pub|deploy_rs/Dockerfile\.(distroless|hubs\.rust)|scripts/deployment/azure/publish-console-release\.sh|\.github/workflows/release-hub-publish\.yml)'; then
+          if grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|console_rs/|crates/|services_rs/core-control-plane/|services_rs/operator-service/|migrations/|rule-catalog/|config/|policies/|lifecycle_rs/agent/|tools/fdai-code-analyzer/|tools/architecture-diagrams/assets/azure/|security/integrity/upstream-signing-key\.pub|deploy_rs/Dockerfile\.(distroless|hubs\.rust)|scripts/deployment/azure/publish-console-release\.sh|\.github/workflows/release-hub-publish\.yml)' <<<"$changed"; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             echo "Console stack inputs changed; proceeding with DEV release build."
           else

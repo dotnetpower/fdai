@@ -113,13 +113,13 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD || true)"
-          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|tools_rs/fdai-xtask/|crates/contracts/fdai-contracts/|crates/core/fdai-domain-core/)'; then
+          if grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|tools_rs/fdai-xtask/|crates/contracts/fdai-contracts/|crates/core/fdai-domain-core/)' <<<"$changed"; then
             echo "xtask_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "xtask_changed=false" >> "$GITHUB_OUTPUT"
           fi
           non_manifest="$(printf '%s\n' "$changed" | grep -Ev '^security/integrity/manifest\.json(\.sig)?$' || true)"
-          if printf '%s\n' "$non_manifest" | grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|rust_cutover_manifest\.json|rust-toolchain(\.toml)?|\.github/workflows/ci\.yml|\.github/actions/setup-rust-ci/|\.cargo/|crates/|services_rs/|lifecycle_rs/|extensions_rs/|benchmarks_rs/|tools_rs/|console_rs/|migrations/|config/|policies/|rule-catalog/|provider-schema-catalog/|security/|scripts/deployment/azure/|deploy_rs/k8s-)'; then
+          if grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|rust_cutover_manifest\.json|rust-toolchain(\.toml)?|\.github/workflows/ci\.yml|\.github/actions/setup-rust-ci/|\.cargo/|crates/|services_rs/|lifecycle_rs/|extensions_rs/|benchmarks_rs/|tools_rs/|console_rs/|migrations/|config/|policies/|rule-catalog/|provider-schema-catalog/|security/|scripts/deployment/azure/|deploy_rs/k8s-)' <<<"$non_manifest"; then
             echo "needs_full_cache=true" >> "$GITHUB_OUTPUT"
             echo "target_cache=${target_cache}" >> "$GITHUB_OUTPUT"
           else
@@ -426,7 +426,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(services_rs/(core-control-plane|isolated-executor|operator-service)/|console_rs/src/|crates/|migrations/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/ci\.yml$|\.github/actions/setup-rust-ci/)'; then
+          if grep -Eq '^(services_rs/(core-control-plane|isolated-executor|operator-service)/|console_rs/src/|crates/|migrations/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/ci\.yml$|\.github/actions/setup-rust-ci/)' <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -540,7 +540,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq "$SCOPE_REGEX"; then
+          if grep -Eq "$SCOPE_REGEX" <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -655,7 +655,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(scripts/deployment/azure/|deploy_rs/k8s-|deploy_rs/Dockerfile\.(distroless|hubs\.rust)$|\.github/workflows/(ci|release-hub-publish)\.yml$)'; then
+          if grep -Eq '^(scripts/deployment/azure/|deploy_rs/k8s-|deploy_rs/Dockerfile\.(distroless|hubs\.rust)$|\.github/workflows/(ci|release-hub-publish)\.yml$)' <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -762,7 +762,7 @@ jobs:
           fi
           # package-lock.json pins the Playwright version of the browser checks.
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(console_rs/|console/package-lock\.json$|\.github/workflows/ci\.yml$)'; then
+          if grep -Eq '^(console_rs/|console/package-lock\.json$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -867,7 +867,7 @@ jobs:
           fi
           # The pages.yml push paths, plus the assets and package those checks read.
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(site/|docs/|tools/architecture-diagrams/|tools/agent-visualizer/|packages/network-topology-contracts/|console/public/(agent-icons|brand)/|README\.md$|\.github/workflows/(ci|pages)\.yml$)'; then
+          if grep -Eq '^(site/|docs/|tools/architecture-diagrams/|tools/agent-visualizer/|packages/network-topology-contracts/|console/public/(agent-icons|brand)/|README\.md$|\.github/workflows/(ci|pages)\.yml$)' <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -959,7 +959,7 @@ jobs:
         run: |
           set -euo pipefail
           # The scan leaves these folders out, so a change there cannot add a finding.
-          if git diff --name-only HEAD^1 HEAD | grep -Evq '^(docs|site|rule-catalog|benchmarks_rs)/|\.md$'; then
+          if grep -Evq '^(docs|site|rule-catalog|benchmarks_rs)/|\.md$' <<<"$(git diff --name-only HEAD^1 HEAD)"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
