@@ -46,6 +46,35 @@ fdai_access_env() {
   fi
 }
 
+# Prints the commands with which an administrator gives the missing roles, or nothing when none is missing.
+# One block covers all roles with the same scopes, so that the text stays short with many subscriptions.
+fdai_access_cli() {
+  fdai_access_json | jq -r '
+    def words: map("\"\(.)\"") | join(" ");
+    if length == 0 then empty else
+      "# Run once as Owner, User Access Administrator or Role Based Access Control Administrator.",
+      (group_by([.n, .p, .r]) | map({n: .[0].n, c: .[0].c, r: .[0].r, ids: (.[0].p | split(",") | map(select(. != ""))), scopes: map(.s)})
+        | group_by([.n, .ids, .r == "Group member", .scopes])[] | .[0] as $row | map(.r) as $roles
+        | "", "# \($row.n): \($roles | join(", "))",
+          if $row.r == "Group member" then
+            "# An owner of the group or a Groups Administrator runs this one.",
+            "for id in \($row.ids | words); do az ad group member add --group \"\($row.scopes[0] | split("/") | last)\" --member-id \"$id\"; done"
+          else
+            "for id in \($row.ids | words); do for scope in \($row.scopes | words); do for role in \($roles | words); do",
+            # The readers can be one group, so Azure finds out what the ID is.
+            "  az role assignment create --assignee-object-id \"$id\"\(if $row.c == "readers" then "" else " --assignee-principal-type ServicePrincipal" end) --role \"$role\" --scope \"$scope\" -o none",
+            "done; done; done"
+          end)
+    end'
+}
+
+# fdai_access_console_current : whether the Console app in the JSON on stdin has the list of this run
+fdai_access_console_current() {
+  local want
+  want="$(fdai_access_env)"
+  jq -e --arg want "${want#*=}" '([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_PENDING_ACCESS_B64") | .value][0] // "") == $want' >/dev/null
+}
+
 # The roles that the lifecycle agent needs on Container Apps, as "<role name>|<scope>" lines. It changes the apps
 # and the migration job of its own resource group, gives that job the identity of Core, and copies images
 # into the registry. Tested against every request that the agent sends.

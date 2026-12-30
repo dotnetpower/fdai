@@ -559,19 +559,24 @@ test("the completion page shows the commands that are still missing for sign-in 
     guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends", console_exposure: "private" } };
   const app = await fixture(page, { ...ready,
     console_owner_handoff: { assigned: false, app_setup_required: true, grant_cli: "az rest --method PATCH" },
-    console_dns_link_cli: "az network private-dns link vnet create" });
+    console_dns_link_cli: "az network private-dns link vnet create",
+    console_pending_access_cli: "# fdai-id-core: Reader\naz role assignment create" });
   await app.open();
   await expect(page.locator("#console-owner-handoff-heading")).toHaveText("Finish the Console sign-in setup");
   await expect(page.locator("#console-owner-handoff-desc")).not.toContainText("USER_OBJECT_ID");
   await expect(page.locator("#console-dns-link-cli")).toHaveText("az network private-dns link vnet create");
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("#console-owner-handoff-heading")).toHaveText("콘솔 로그인 설정 마치기");
+  await expect(page.locator("#console-pending-access")).toContainText("빠진 권한 주기");
+  await expect(page.locator("#console-pending-access-cli")).toContainText("az role assignment create");
+  await expect(page.locator("#ready-card .run-step-num:visible")).toHaveText(["1", "2", "3", "4"]);
 
   app.set({ ...ready, console_owner_handoff: { assigned: false, app_setup_required: false, grant_cli: "az rest <USER_OBJECT_ID>" } });
   await app.refresh();
   await expect(page.locator("#console-owner-handoff-heading")).toHaveText("관리자가 될 계정에 Owner 역할 부여");
   await expect(page.locator("#console-owner-handoff-desc")).toContainText("<USER_OBJECT_ID>");
   await expect(page.locator("#console-dns-link")).toBeHidden();
+  await expect(page.locator("#console-pending-access")).toBeHidden();
   // The tasks are numbered without a gap, and a single task needs no number.
   await expect(page.locator("#ready-title")).toHaveText("두 가지만 하면 시작할 수 있습니다");
   await expect(page.locator("#ready-card .run-step-num:visible")).toHaveText(["1", "2"]);

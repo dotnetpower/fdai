@@ -51,6 +51,9 @@ pub struct NetworkActuals {
     /// Command that links the private Console zone to the hub VNet, when the deployer could not.
     #[serde(default)]
     pub hub_dns_link_cli: Option<String>,
+    /// Commands that give the identities of FDAI the roles that the deployer could not give.
+    #[serde(default)]
+    pub pending_access_cli: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -19,6 +19,27 @@ rows="$(decode "$(fdai_access_env)")"
 jq -e '.[0] | .c == "core" and .n == "id-core" and .p == "p-core" and .r == "Reader" and .s == "/subscriptions/1" and .w == "observe"' <<<"$rows" >/dev/null || fail "fields: $rows"
 echo "PASS missing roles are listed once"
 
+app() { jq -cn --arg v "$1" '{properties:{template:{containers:[{env:(if $v == "" then [] else [{name:"FDAI_PENDING_ACCESS_B64",value:$v}] end)}]}}}'; }
+now="$(fdai_access_env)"; now="${now#*=}"
+app "$now" | fdai_access_console_current || fail "the same list needs no update"
+app "" | fdai_access_console_current && fail "a new list must reach the Console"
+app older | fdai_access_console_current && fail "an older list must be replaced"
+(fdai_access_start; app "" | fdai_access_console_current) || fail "no list and nothing missing is the same"
+(fdai_access_start; [[ -z "$(fdai_access_cli)" ]]) || fail "no commands when nothing is missing"
+echo "PASS an older list in the Console is noticed"
+
+# The commands run as they are: every ID gets the role on every scope.
+for n in 1 2 3; do fdai_access_pending core id-core p-core "Monitoring Reader" "/subscriptions/$n" observe-more; done
+fdai_access_pending readers id-pool "p-1,p-2" Reader /subscriptions/1 observe-fast
+fdai_access_pending readers id-pool "p-1,p-2" "Group member" /groups/g-1 observe-fast
+cli="$(fdai_access_cli)"
+out="$(az() { echo "az $*"; }; eval "$cli")"
+[[ "$(grep -c -- '--assignee-object-id p-core --assignee-principal-type ServicePrincipal --role Reader --scope /subscriptions/[123] ' <<<"$out")" == 3 ]] || fail "roles of Core: $out"
+[[ "$(grep -c -- '--role Monitoring Reader --scope' <<<"$out")" == 3 && "$(grep -c 'id-core' <<<"$cli")" == 1 ]] || fail "roles with the same scopes share one block: $cli"
+[[ "$(grep -c -- '--assignee-object-id p-[12] --role Reader --scope /subscriptions/1 ' <<<"$out")" == 2 ]] || fail "roles of the readers: $out"
+grep -qx -- 'az ad group member add --group g-1 --member-id p-2' <<<"$out" || fail "group members: $out"
+echo "PASS an administrator can run the commands"
+
 roles="$(fdai_agent_roles /rg /acr /core)"
 ! grep -qE '^(Contributor|Owner|User Access Administrator)\|' <<<"$roles" || fail "a broad role: $roles"
 [[ "$(wc -l <<<"$roles")" == 4 ]] || fail "roles: $roles"

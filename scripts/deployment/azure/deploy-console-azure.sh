@@ -6782,6 +6782,9 @@ MIG_PRIV_DOCKER_EOF
         && [[ "$(core_image_env <<<"$_CON_APP_ENV")" != "$(CORE_IMAGE_REF="" core_image_env <<<"$_CON_APP_ENV")" ]]; then
         echo "[deploy-console-azure] The Console does not know the installed Core image yet; updating the apps."
         _WL_OK=0
+      elif ! fdai_access_console_current <<<"$_CON_APP_JSON"; then
+        echo "[deploy-console-azure] The Console has an older list of missing roles; updating the apps."
+        _WL_OK=0
       elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
         echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
         _WL_OK=0
@@ -6893,7 +6896,8 @@ MIG_PRIV_DOCKER_EOF
           --argjson pes "$_pe_json" \
           --argjson owner_handoff "$_skip_owner_handoff_json" \
           --arg dns_link "$(fdai_net_hub_link_command "$RG" "${ENV_DEFAULT_DOMAIN:-}")" \
-          '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
+          --arg access "$(fdai_access_cli)" \
+          '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end),pending_access_cli:(if $access=="" then null else $access end)}')"
         mount_pg_ca_on_enterprise_aca mark
         require_pg_tls_aca || exit 1
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
@@ -7552,7 +7556,8 @@ AUTH_EOF
     --argjson pes "$_pe_json" \
     --argjson owner_handoff "$_owner_handoff_json" \
     --arg dns_link "$(fdai_net_hub_link_command "$RG" "${ENV_DEFAULT_DOMAIN:-}")" \
-    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
+    --arg access "$(fdai_access_cli)" \
+    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end),pending_access_cli:(if $access=="" then null else $access end)}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
   require_pg_tls_aca || exit 1
   if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
@@ -8616,7 +8621,8 @@ _aks_act_json="$(jq -cn \
   --argjson pes "$_aks_pe_json" \
   --argjson owner_handoff "$_aks_owner_handoff_json" \
   --arg dns_link "$(fdai_net_hub_link_command "${AKS_NODE_RG:-}" "${_aks_zone:-}")" \
-  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
+  --arg access "$(fdai_access_cli)" \
+  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end),pending_access_cli:(if $access=="" then null else $access end)}')"
 echo "FDAI_NETWORK_ACTUALS_JSON=${_aks_act_json}"
 if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
   fdai_net_assert_public_ips "$RG" "$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query nodeResourceGroup -o tsv 2>/dev/null || true)" || exit 1

@@ -1585,10 +1585,11 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         None
     };
     let console_dns_link_cli = ready_actuals.as_ref().and_then(|a| a.hub_dns_link_cli.clone());
+    let console_pending_access_cli = ready_actuals.as_ref().and_then(|a| a.pending_access_cli.clone());
     let console_owner_handoff = ready_actuals.and_then(|a| a.owner_role_handoff);
     let build = crate::hub_build_info();
     let plan_on_screen = dry_run::plan_on_screen(s, st);
-    json!({
+    let mut status = json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
         "request_id": s.request_id,
@@ -1638,7 +1639,10 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "target_subscription_id": s.target_subscription().0,
         "subscriptions": accounts::known_subscriptions(s),
         "subscription_locked": s.retained_plan.is_some(),
-    })
+    });
+    // Outside of the block above, because the macro is at its limit.
+    status["console_pending_access_cli"] = json!(console_pending_access_cli);
+    status
 }
 
 pub(super) async fn handle_verify_handoff_action(

@@ -1296,7 +1296,7 @@
     handoffStepCommand: "Give this command to an administrator", handoffRole: role => `Required role: ${role}`, moreGuidance: "More information",
     copyCommand: "Copy the command", recoveryNote: "Inspect the saved state, reset the setup", refCreated: "Created resources",
     readyFinished: (at, took) => [at && `Finished at ${at}`, took && `took ${took}`].filter(Boolean).join(" · "),
-    readyStart: "Open Console to get started", readyStartHub: "Your Lifecycle Hub is ready", readyTasks: n => n === 1 ? "One task is left" : `Do ${["", "", "two", "three"][n] || n} things to get started`,
+    readyStart: "Open Console to get started", readyStartHub: "Your Lifecycle Hub is ready", readyTasks: n => n === 1 ? "One task is left" : `Do ${["", "", "two", "three", "four"][n] || n} things to get started`,
     readyOpenTitle: "Open Console", readyOpenPrivate: "This is a private installation, so the address opens only from your internal network or VPN.", readyOpenPublic: "Sign in with your company account.",
     accessAgain: "Check again", accessCopyRequest: "Copy the request for the network team",
     readyOpenAllowed: list => `The address opens only from the allowed addresses (${list}). Other addresses get error 403.`,
@@ -1511,6 +1511,8 @@
     consoleSignInApply: "Add the sign-in",
     consoleSignInSetupDesc: "The identity that installed FDAI cannot read or change the Entra app. Nobody can sign in to Console until an Entra administrator runs the command below once: it sets the sign-in address, the app roles, and the first Owner. If the command already ran for this installation, no further action is needed.",
     consoleSecretExpiry: "The client secret for Console sign-in expires one year after it was created, and then nobody can sign in. Renew it before that. The installation guide has the steps under \"Renew the client secret for Console sign-in\".",
+    consolePendingAccessTitle: "Give FDAI the missing permissions",
+    consolePendingAccessHelp: "The installing account may not assign roles, so FDAI is running without the permissions below. Until they are there, resources, cost, alerts or logs of these scopes are missing in the Console. Send the commands to an administrator who may assign roles. Nothing has to be installed again.",
     consoleDnsLinkHelp: "The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.",
     
     resourceTagsLabel: "Azure resource tags (optional)",
@@ -1716,6 +1718,8 @@
     consoleSignInApply: "로그인 설정 적용",
     consoleSignInSetupDesc: "FDAI를 설치한 관리 ID는 Entra 앱을 확인하거나 바꿀 수 없습니다. Entra 관리자가 아래 명령을 한 번 실행해야 콘솔에 로그인할 수 있습니다. 이 명령은 로그인 주소, 앱 역할, 첫 Owner를 설정합니다. 이 설치본에서 이미 실행했다면 더 할 일이 없습니다.",
     consoleSecretExpiry: "콘솔 로그인용 클라이언트 시크릿은 만든 날부터 1년 뒤 만료되고, 만료되면 아무도 로그인할 수 없습니다. 그 전에 새로 만드세요. 방법은 설치 안내의 \"콘솔 로그인용 클라이언트 시크릿 새로 만들기\"에 있습니다.",
+    consolePendingAccessTitle: "빠진 권한 주기",
+    consolePendingAccessHelp: "설치한 계정이 역할을 줄 수 없어, FDAI가 아래 권한 없이 동작하고 있습니다. 권한을 주기 전에는 해당 범위의 리소스, 비용, 경고, 로그가 콘솔에 나오지 않습니다. 역할을 줄 수 있는 관리자에게 이 명령을 전달하세요. 다시 설치할 필요는 없습니다.",
     consoleDnsLinkHelp: "설치 프로그램이 이 영역을 허브 VNet에 연결하지 못해, 허브를 거치는 사내망에서는 아직 주소가 열리지 않습니다. 허브 VNet 관리자가 아래 명령을 한 번 실행하세요.",
     
     failureHandoffTitle: "권한이 있는 계정으로 이 명령을 실행하세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
@@ -1943,7 +1947,7 @@
     handoffStepCommand: "관리자에게 이 명령을 전달하세요", handoffRole: role => `필요한 역할: ${role}`, moreGuidance: "자세한 안내",
     copyCommand: "명령 복사", recoveryNote: "저장된 상태 점검, 설정 초기화", refCreated: "만든 리소스",
     readyFinished: (at, took) => [at && `${at} 완료`, took && `${took} 걸림`].filter(Boolean).join(" · "),
-    readyStart: "Console을 열어 시작하세요", readyStartHub: "상시 Lifecycle Hub가 준비되었습니다", readyTasks: n => n === 1 ? "할 일이 한 가지 남았습니다" : `${["", "", "두", "세"][n] || n} 가지만 하면 시작할 수 있습니다`,
+    readyStart: "Console을 열어 시작하세요", readyStartHub: "상시 Lifecycle Hub가 준비되었습니다", readyTasks: n => n === 1 ? "할 일이 한 가지 남았습니다" : `${["", "", "두", "세", "네"][n] || n} 가지만 하면 시작할 수 있습니다`,
     readyOpenTitle: "Console 열기", readyOpenPrivate: "사설망 설치라서 사내망이나 VPN에 연결된 상태에서만 열립니다.", readyOpenPublic: "회사 계정으로 로그인하세요.",
     accessAgain: "다시 확인", accessCopyRequest: "네트워크 담당자 요청문 복사",
     readyOpenAllowed: list => `허용한 주소(${list})에서만 열립니다. 다른 주소에서는 403 오류가 나옵니다.`,
@@ -7638,6 +7642,11 @@
       $("console-dns-link").hidden = !dnsLinkCli;
       $("console-dns-link-cli").textContent = dnsLinkCli;
     }
+    if ($("console-pending-access")) {
+      const accessCli = ready && !isHubReady ? status?.console_pending_access_cli || "" : "";
+      $("console-pending-access").hidden = !accessCli;
+      $("console-pending-access-cli").textContent = accessCli;
+    }
     if ($("console-secret-expiry")) {
       // Only Container Apps sign people in with a client secret.
       const runtime = status?.last_decision?.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps";
@@ -7672,7 +7681,7 @@
         $("console-ip-allowlist-cli").textContent = cliSnippet;
       }
     }
-    const steps = ["console-owner-handoff-section", "console-dns-link", "ready-open"].filter(id => id === "ready-open" ? url : !$(id).hidden);
+    const steps = ["console-owner-handoff-section", "console-dns-link", "console-pending-access", "ready-open"].filter(id => id === "ready-open" ? url : !$(id).hidden);
     $("ready-open").hidden = !url;
     $("ready-card").hidden = !ready || steps.length === 0;
     $("ready-card").dataset.single = String(steps.length === 1 && Boolean(url));
@@ -10013,6 +10022,12 @@
     $("copy-console-dns-link").addEventListener("click", () => {
       const val = status?.console_dns_link_cli || "";
       if (val) copyWithFeedback($("copy-console-dns-link"), val);
+    }, listenerOpts);
+  }
+  if ($("copy-console-pending-access")) {
+    $("copy-console-pending-access").addEventListener("click", () => {
+      const val = status?.console_pending_access_cli || "";
+      if (val) copyWithFeedback($("copy-console-pending-access"), val);
     }, listenerOpts);
   }
   if ($("console-sign-in-apply")) {
