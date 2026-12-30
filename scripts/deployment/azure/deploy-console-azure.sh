@@ -645,12 +645,13 @@ put_aca_resource_with_acr_retry() {
     fi
     # A new identity's AcrPull role can still be spreading, and Azure may report that only after it accepted the app.
     # A closed registry answers "client with IP ... is not allowed access" while its private address is not known everywhere.
-    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]] && ! { [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access' <<<"$err_out"; }; then
+    # A firewall on the way out cuts that connection instead: Get "https://<registry>/v2/": EOF.
+    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]] && ! { [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|Get "https://[^"]+/v2/' <<<"$err_out"; }; then
       # Azure accepted the app. The caller checks its state and decides about a repair.
       echo "[deploy-console-azure] WARN: Container App '${label}' was accepted but did not finish: ${err_out:0:600}" >&2
       return 0
     fi
-    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
+    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|Get "https://[^"]+/v2/|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
       wait_s=$((attempt * 15))
       [[ "$wait_s" -gt 45 ]] && wait_s=45
       echo "[deploy-console-azure] Transient ACA create/update failure for ${label} (attempt ${attempt}/7; Private ACR DNS/RBAC or pending delete may still be settling) - retrying in ${wait_s}s..." >&2
