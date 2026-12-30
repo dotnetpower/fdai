@@ -6,6 +6,7 @@
 //! Secrets are removed. Names and addresses stay, because an engineer needs them.
 
 use crate::hub_azure_update::AzureDirectUpdateJob;
+use crate::hub_azure_update_edition::EDITION_PREFIX;
 use crate::hub_bootstrap_exec::redact_log_secrets;
 use crate::hub_bootstrap_run_report::render_report;
 use crate::hub_routes::json_resp;
@@ -51,7 +52,7 @@ pub struct AzureManualChange {
 #[must_use]
 pub fn is_machine_line(line: &str) -> bool {
     let line = line.trim();
-    ["FDAI_STAGE_", "FDAI_RUN_FACT_JSON=", MANUAL_CHANGE_PREFIX, DATABASE_PREFIX, DATABASE_PROGRESS_PREFIX]
+    ["FDAI_STAGE_", "FDAI_RUN_FACT_JSON=", MANUAL_CHANGE_PREFIX, DATABASE_PREFIX, DATABASE_PROGRESS_PREFIX, EDITION_PREFIX]
         .iter()
         .any(|prefix| line.starts_with(prefix))
 }

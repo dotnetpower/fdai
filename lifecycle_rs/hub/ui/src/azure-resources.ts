@@ -7,7 +7,17 @@ export type NodeState = "same" | "change" | "rolling" | "done" | "failed" | "res
   /** The structure of the database may change. The data stays. */
   | "structure"
   /** The update corrects its settings. */
-  | "settings";
+  | "settings"
+  /** The plan is not known yet. */
+  | "checking"
+  /** The update will replace it, but has not reached it. */
+  | "waiting"
+  /** It runs the chosen version already. */
+  | "current"
+  /** It was part of the update, which left it as it was. */
+  | "unchanged"
+  /** The update stopped while it changed settings. */
+  | "unsure";
 
 export interface DiagramNode {
   key: string;
@@ -48,6 +58,16 @@ function rolloutState(state: string): NodeState {
   return "failed";
 }
 
+const ended = (job: AzureDirectUpdateJob): boolean => job.phase === "failed" || job.phase === "aborted";
+
+/** An app that the update is about, before its own replacement has begun. */
+function targetState(job: AzureDirectUpdateJob, planned: boolean): NodeState {
+  if (job.dry_run) return planned ? "change" : "checking";
+  if (job.phase === "running") return "waiting";
+  // A live update that ended early leaves the apps that it never reached as they are.
+  return ended(job) ? "unchanged" : "done";
+}
+
 /**
  * The parts of the diagram. `job` adds what the plan changes and what the rollout does now; without
  * it the diagram shows the installation as it is. `release` is the version that the Hub recorded.
@@ -66,14 +86,17 @@ export function diagramModel(
     const live = resources?.apps.find((app) => app.component === id);
     const rollout = [...(job?.rollouts ?? [])].reverse().find((row) => row.component === id && !row.workload.includes(" ("));
     const recorded = installed.workloads.find((row) => row.component === id);
-    const finished = job?.phase === "ready" && !job.dry_run;
-    // A live update that ended early leaves the apps that it never reached as they are.
-    const ended = job !== null && !job.dry_run && (job.phase === "failed" || job.phase === "aborted");
-    const changes = item !== undefined && item.status !== "UP-TO-DATE" && (!ended || rollout !== undefined);
+    // Until the plan is known, the choice of the user tells what the update is about.
+    const chosen = job !== null && (live !== undefined || resources === null)
+      && (job.components.length === 0 || job.components.includes(id));
     let state: NodeState = "same";
-    if (rollout) state = rolloutState(rollout.state);
-    else if (changes) state = finished ? "done" : "change";
+    if (item?.status === "UP-TO-DATE") state = "current";
+    else if (rollout) state = rolloutState(rollout.state);
+    else if (job && item) state = targetState(job, true);
+    else if (job && chosen && job.phase === "running") state = targetState(job, false);
+    else if (job && chosen && ended(job)) state = "unchanged";
     else if (!job && /stopped/i.test(live?.state ?? "")) state = "stopped";
+    const changes = !["same", "current", "unchanged", "stopped"].includes(state);
     return {
       key: id,
       kind: id,
@@ -81,7 +104,7 @@ export function diagramModel(
       name: item?.workload || live?.name || recorded?.name || "",
       icon: appIcon,
       version: bare(item?.current_version ?? live?.version ?? (installed.release || recorded?.current_version)),
-      target: changes ? bare(item?.target_version ?? job?.resolved_version) : "",
+      target: changes ? bare(item?.target_version ?? job?.resolved_version ?? job?.requested_version) : "",
       state,
     };
   });
@@ -123,26 +146,32 @@ export function diagramModel(
   return { apps, linked, others };
 }
 
-const PLANNED = (label: string) => new RegExp(`\\b${label}\\s*: WILL BE `);
-
-/** Whether the plan announces work on an Azure service. A live run that is over has done it. */
+/** What the plan announces for an Azure service, and what became of it. */
 function serviceState(job: AzureDirectUpdateJob | null, type: string): NodeState {
-  const label = type === "microsoft.logic/workflows" ? "Mail Logic App" : type === "microsoft.cognitiveservices/accounts" ? "AI Model" : "";
-  if (!job || !label || (!job.dry_run && job.phase !== "running")) return "same";
-  return job.logs.some((line) => PLANNED(label).test(line.message)) ? "settings" : "same";
+  const service = type === "microsoft.logic/workflows" ? "mail" : type === "microsoft.cognitiveservices/accounts" ? "ai" : "";
+  if (!job || !service) return "same";
+  if (!job.planned_services?.includes(service)) return job.phase === "running" && job.plan_items.length === 0 ? "checking" : "same";
+  if (job.dry_run) return "settings";
+  const stage = job.stage_log?.find((row) => row.id === "settings")?.state;
+  if (stage === "running") return "rolling";
+  if (stage === "done" || job.phase === "ready") return "done";
+  // The step covers several services, and nothing tells which of them it reached.
+  if (stage === "failed") return "unsure";
+  return ended(job) ? "unchanged" : "settings";
 }
 
 function databaseState(job: AzureDirectUpdateJob | null, stopped: boolean): NodeState {
+  if (!job) return stopped ? "stopped" : "same";
   // The database step of a check only tries the changes, so it does not count as work.
-  const stage = job?.dry_run ? undefined : job?.stage_log?.find((row) => row.id === "database");
+  const stage = job.dry_run ? undefined : job.stage_log?.find((row) => row.id === "database");
   if (stage?.state === "running") return "rolling";
   if (stage?.state === "failed") return "failed";
-  if (stage?.state === "done") return job?.database?.applied === 0 ? "same" : "done";
+  if (stage?.state === "done") return job.database?.applied === 0 ? "unchanged" : "done";
+  if (stage) return "unchanged";
+  if (job.already_current) return "same";
   // Before the check of the database nobody knows, so the picture does not promise that it stays.
-  if (job && !job.already_current && (job.dry_run || job.phase === "running")) {
-    return job.database?.result === "ok" && !job.database.pending ? "same" : "structure";
-  }
-  return !job && stopped ? "stopped" : "same";
+  if (job.dry_run || job.phase === "running") return job.database?.result === "ok" && !job.database.pending ? "same" : "structure";
+  return "unchanged";
 }
 
 const GROUPS: readonly { id: string; en: string; ko: string; match: RegExp }[] = [
@@ -187,6 +216,11 @@ export function stateText(state: NodeState, locale: HubLocale): string {
     case "restoring": return tr(locale, "Going back", "되돌리는 중");
     case "restored": return tr(locale, "Earlier version", "이전 버전");
     case "stopped": return tr(locale, "Stopped", "정지됨");
+    case "checking": return tr(locale, "Checking", "확인 중");
+    case "waiting": return tr(locale, "Waiting", "대기");
+    case "current": return tr(locale, "Already this version", "이미 같은 버전");
+    case "unchanged": return tr(locale, "Not changed", "변경 없음");
+    case "unsure": return tr(locale, "Check the settings", "설정 확인 필요");
     default: return tr(locale, "Stays", "그대로 유지");
   }
 }
@@ -194,6 +228,7 @@ export function stateText(state: NodeState, locale: HubLocale): string {
 const TONE: Readonly<Record<NodeState, string>> = {
   same: "same", change: "change", rolling: "rolling", done: "done", failed: "failed",
   restoring: "warn", restored: "warn", stopped: "warn", structure: "warn", settings: "warn",
+  checking: "change", waiting: "change", current: "same", unchanged: "same", unsure: "warn",
 };
 
 /** What `updateDiagramSvg` of the setup wizard draws. Parts that Azure did not return stay empty. */
@@ -224,7 +259,7 @@ export function updatePicture(
   const nats = names("microsoft.network/natgateways");
   const all = [...model.apps, ...model.linked, ...model.others];
   const count = (state: NodeState) => all.filter((item) => item.state === state).length;
-  const legend = !planned ? [] : (["change", "rolling", "done", "failed", "restoring", "restored", "structure", "settings", "same"] as const)
+  const legend = !planned ? [] : (["checking", "change", "waiting", "rolling", "done", "failed", "restoring", "restored", "structure", "settings", "unsure", "current", "unchanged", "same"] as const)
     .filter((state) => count(state) > 0)
     .map((state) => ({ tone: TONE[state], text: state === "same" || state === "structure" ? stateText(state, locale) : `${stateText(state, locale)} ${count(state)}` }));
   const changed = all.filter((item) => item.state !== "same");

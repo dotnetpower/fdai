@@ -174,6 +174,12 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
         `The database user may not make this change${at}. A database administrator has to grant the right.`,
         `데이터베이스 사용자에게 이 변경을 할 권한이 없습니다${at}. 데이터베이스 관리자가 권한을 주어야 합니다.`,
       );
+    case "stopped":
+      return tr(
+        locale,
+        "The database is stopped, so its data cannot be checked. Start it with the command below, then check again.",
+        "데이터베이스가 중지되어 있어 데이터를 점검할 수 없습니다. 아래 명령으로 켠 뒤 다시 점검하세요.",
+      );
     case "unreachable":
       return tr(
         locale,

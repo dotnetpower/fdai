@@ -235,6 +235,28 @@ list_request UNREAD MOCK_LOG_STREAM_SLEEP=30 FDAI_INSTALLATION_STATUS_WAIT_SECON
 list_request UNREAD MOCK_STATUS_REFUSED=1 -- # the list comes without the status
 grep -qx "LIST: https://hub.msfdai.com/v1/catalog/export" "$MOCK_LOG"
 
+# A stopped Console is named as the reason.
+cp "$MOCK_ACA_LIST" "$TMPDIR_TEST/aca-list.running"
+jq 'map(if .properties.template.containers[0].image | test("console-v1") then .properties.runningStatus = "Stopped" else . end)' \
+  "$TMPDIR_TEST/aca-list.running" > "$MOCK_ACA_LIST"
+list_request STOPPED --
+cp "$TMPDIR_TEST/aca-list.running" "$MOCK_ACA_LIST"
+# After an update the code of the running version follows with a list request of its own, and holds nothing up.
+: > "$MOCK_LOG"
+_began=$SECONDS
+after_out="$(MOCK_LOG_STREAM="FDAI_STATUS_CODE=H1-1.10.0-1-M12+-22" MOCK_LOG_STREAM_SLEEP=3 FDAI_INSTALLATION_STATUS_AFTER_SECONDS=30 FDAI_INSTALLATION_STATUS_AFTER_INTERVAL=1 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes)"
+grep -q "This run does not wait for it" <<<"$after_out"
+for _ in $(seq 1 60); do
+  [[ "$(grep -c '^LIST: .*status=H1-1\.10\.0-1-M12%2B-22$' "$MOCK_LOG")" -lt 2 ]] || break
+  sleep 0.5
+done
+[[ "$(sed -n '/^REPORT: /,$p' "$MOCK_LOG" | grep -c '^LIST: .*status=H1-1\.10\.0-1-M12%2B-22$')" == 1 ]] \
+  || { echo "FAIL: the state after the update was not sent: $(grep -E '^(LIST|REPORT)' "$MOCK_LOG")" >&2; exit 1; }
+: > "$MOCK_LOG"
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes --installation-report off | grep -q "Status code:" \
+  && { echo "FAIL: a state is announced although the choice is off" >&2; exit 1; }
+
 # --- Test 9: Downgrade guard + --allow-rollback ---
 echo "[test] 9. Downgrade blocked by default, allowed with --allow-rollback"
 write_aca_list \

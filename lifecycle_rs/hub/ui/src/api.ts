@@ -931,7 +931,17 @@ export interface AzureManualChange {
 }
 
 /** What the update script found in the database. Names of tables and rules, never a stored value. */
+export interface AzureUpdateEdition {
+  /** Edition before the run, or `custom` for an own selection of menus. */
+  current: string;
+  target: string;
+  result: "kept" | "planned" | "changed" | "failed" | string;
+}
+
 export interface AzureUpdateDatabase {
+  /** Somebody stopped the app that holds the database. */
+  stopped?: boolean;
+  start_command?: string;
   mode?: "plan" | "check" | "update" | string;
   result: "not_checked" | "ok" | "blocked" | "updated" | "failed" | string;
   reason?: string;
@@ -996,8 +1006,11 @@ export interface AzureDirectUpdateJob {
   rollouts?: readonly AzureUpdateRollout[];
   auth_warnings?: readonly string[];
   manual_changes?: readonly AzureManualChange[];
+  /** Azure services that the plan prepares or connects: `mail` and `ai`. */
+  planned_services?: readonly string[];
   check_database?: boolean;
   database?: AzureUpdateDatabase | null;
+  edition?: AzureUpdateEdition | null;
   /** Finished and planned changes while the database is updated. */
   database_progress?: readonly [done: number, total: number] | null;
   log_file?: string | null;
@@ -1046,6 +1059,8 @@ export interface AzureDirectUpdateRequest {
   without_database_backup?: boolean;
   /** New disk size of the managed database in GiB. */
   grow_database_disk?: number;
+  /** Edition after the update. Without it the installed one stays. */
+  edition?: string;
   /** False sends neither the installation report nor the status code. Without it the remembered choice counts. */
   installation_report?: boolean;
 }

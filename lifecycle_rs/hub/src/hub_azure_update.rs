@@ -6,10 +6,11 @@
 
 use crate::hub_azure_running_images::with_running_images;
 use crate::hub_azure_update_progress::{
-    classify_component_from_app, extract_image_tag, plan_row,
+    classify_component_from_app, extract_image_digest, extract_image_tag, looks_like_semver, plan_row,
     apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, update_failure_code, AzureUpdateRollout, AzureUpdateStage,
 };
 pub use crate::hub_azure_update_lock::{acquire_update_lock, finish_update_lock, renew_update_lock, UPDATE_LOCK_TTL_SECS};
+use crate::hub_azure_update_edition::{edition_id, edition_of_app, AzureUpdateEdition};
 use crate::hub_azure_update_report::{collect_database, collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
 use crate::hub_bootstrap_validation::{
@@ -181,6 +182,9 @@ pub struct AzureDirectUpdateJob {
     /// Differences from the end of the last run, each with what this update does about it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_changes: Vec<AzureManualChange>,
+    /// Azure services that the plan prepares or connects: `mail` and `ai`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planned_services: Vec<String>,
     /// The check includes a trial of the database change.
     #[serde(default)]
     pub check_database: bool,
@@ -190,6 +194,9 @@ pub struct AzureDirectUpdateJob {
     /// Finished and planned files of the database change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_progress: Option<[u32; 2]>,
+    /// The installed edition and the one that this run leaves behind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<AzureUpdateEdition>,
     /// Complete output on the Hub computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_file: Option<String>,
@@ -251,6 +258,9 @@ pub struct AzureDirectUpdateRequest {
     /// New disk size of the managed database in GiB. It can never become smaller again.
     #[serde(default)]
     pub grow_database_disk: Option<u32>,
+    /// Edition after the update. `None` keeps the installed one.
+    #[serde(default)]
+    pub edition: Option<String>,
     /// `Some(false)` sends neither the installation report nor the status code. `None` keeps the choice
     /// that the resource group remembers.
     #[serde(default)]
@@ -295,29 +305,6 @@ pub fn release_hub_url_for_updates(connected_endpoint: &str) -> String {
         }
     }
     String::from(DEFAULT_PUBLIC_RELEASE_HUB_URL)
-}
-
-fn extract_image_digest(image: &str) -> Option<String> {
-    let (_, rest) = image.split_once("@sha256:")?;
-    let hex = rest.trim();
-    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Some(format!("sha256:{}", hex.to_ascii_lowercase()))
-    } else {
-        None
-    }
-}
-
-fn looks_like_semver(raw: &str) -> Option<String> {
-    let stripped = raw.trim().trim_start_matches(['v', 'V']);
-    let core = stripped.split(['-', '+']).next().unwrap_or(stripped);
-    let mut parts = core.split('.');
-    let _maj = parts.next()?.parse::<u64>().ok()?;
-    let _min = parts.next()?.parse::<u64>().ok()?;
-    let _pat = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(stripped.to_string())
 }
 
 /// Parses `az aks list -o json` output into discovered FDAI installations, one per resource group.
@@ -395,6 +382,7 @@ pub fn parse_aca_discovery_json(
         let mut workloads: Vec<AzureWorkloadSnapshot> = Vec::new();
         let mut region = String::new();
         let mut console_url: Option<String> = None;
+        let mut edition: Option<String> = None;
         let mut lifecycle_agent_detected = false;
 
         for app in rg_apps {
@@ -449,6 +437,7 @@ pub fn parse_aca_discovery_json(
                 .filter(|s| !s.is_empty());
 
             if component == "console-v1" {
+                edition = edition_of_app(app);
                 if let Some(fqdn) = app
                     .pointer("/properties/configuration/ingress/fqdn")
                     .and_then(Value::as_str)
@@ -494,7 +483,7 @@ pub fn parse_aca_discovery_json(
             subscription_id: subscription_id.to_string(),
             region,
             runtime: String::from("aca"),
-            edition: None,
+            edition,
             database_mode: None,
             console_url,
             current_release,
@@ -677,6 +666,10 @@ pub fn build_update_console_argv(
     if req.grow_database_disk.is_some_and(|gb| !DATABASE_DISK_SIZES_GB.contains(&gb)) {
         return Err(HubError::unprocessable("invalid_database_disk_size"));
     }
+    let edition = match req.edition.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(edition_id(raw).ok_or_else(|| HubError::unprocessable("invalid_edition"))?),
+        None => None,
+    };
 
     let mut argv = vec![
         String::from("--resource-group"),
@@ -732,6 +725,9 @@ pub fn build_update_console_argv(
     if let Some(gb) = req.grow_database_disk {
         argv.extend([String::from("--grow-database-disk"), gb.to_string()]);
     }
+    if let Some(edition) = edition {
+        argv.extend([String::from("--edition"), String::from(edition)]);
+    }
     if let Some(report) = req.installation_report {
         argv.extend([String::from("--installation-report"), String::from(if report { "on" } else { "off" })]);
     }
@@ -757,6 +753,9 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
         apply_stage_line(job, trimmed, &now);
         collect_manual_change(&mut job.manual_changes, trimmed);
         collect_database(job, trimmed);
+        if let Some(edition) = AzureUpdateEdition::from_line(trimmed) {
+            job.edition = Some(edition);
+        }
         if trimmed.starts_with("FDAI_STAGE_START=") {
             job.first_error = None;
         }
@@ -1539,9 +1538,11 @@ async fn start_azure_update_inner(
         stage_log: Vec::new(),
         rollouts: Vec::new(),
         manual_changes: Vec::new(),
+        planned_services: Vec::new(),
         check_database: parsed_req.check_database,
         database: None,
         database_progress: None,
+        edition: None,
         log_file: None,
         started_at,
         finished_at: None,
@@ -1609,6 +1610,7 @@ async fn start_azure_update_inner(
         "accept_database_changes": parsed_req.accept_database_changes,
         "without_database_backup": parsed_req.without_database_backup,
         "grow_database_disk": parsed_req.grow_database_disk,
+        "edition": parsed_req.edition,
         "installation_report": parsed_req.installation_report,
     });
     let lock_key = match acquire_update_lock(&st, lock, lock_detail) {
@@ -1847,7 +1849,7 @@ async fn start_azure_update_inner(
                             } else {
                                 job.runtime.clone()
                             },
-                            edition: None,
+                            edition: job.edition.as_ref().and_then(AzureUpdateEdition::installed),
                             database_mode: None,
                             console_url: job.console_url.clone(),
                             current_release: job.resolved_version.clone(),

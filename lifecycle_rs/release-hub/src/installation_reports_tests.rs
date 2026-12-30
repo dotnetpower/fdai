@@ -126,6 +126,7 @@ fn a_full_list_still_accepts_known_installations_and_pages_by_latest_report() {
                 first_reported_at: format_unix_rfc3339(1_700_000_000 + index as u64),
                 last_reported_at: format_unix_rfc3339(1_700_000_000 + index as u64),
                 status: None,
+                status_before: None,
             },
         );
     }
@@ -355,6 +356,48 @@ async fn keeps_the_last_code_and_when_it_came() {
     let old = r#"{"installations":{"k":{"installation_key":"k","subscription_id":"s","release_version":"1.0.0",
         "region":"r","operation":"install","first_reported_at":"t","last_reported_at":"t"}}}"#;
     assert_eq!(serde_json::from_str::<Document>(old).unwrap().installations["k"].status, None);
+}
+
+#[test]
+fn keeps_the_state_before_an_update_beside_the_one_after_it() {
+    let mut document = Document::default();
+    let now = 1_800_000_000;
+    let key = "a".repeat(64);
+    let report = |version: &str, at: u64| {
+        let mut fields = fields(body('a', version));
+        fields.insert(String::from("operation"), json!("update"));
+        parse(&fields, &format_unix_rfc3339(at)).unwrap()
+    };
+    apply(&mut document, report("0.7.1", now)).unwrap();
+    // Its Console was stopped, but starting it would not help: this version writes no code.
+    assert!(apply_status(&mut document, &key, STOPPED, now + 1_000));
+    apply(&mut document, report("0.7.13", now + 1_400)).unwrap();
+    let after = HealthCode::new("0.7.13", &["M12"], 0).text();
+    assert!(apply_status(&mut document, &key, &after, now + 1_500));
+    let row = document.installations[&key].clone();
+    let before = row.status_before.unwrap();
+    assert_eq!((before.unread_reason.as_str(), before.release_version.as_str()), ("unsupported", "0.7.1"));
+    let status = row.status.unwrap();
+    assert_eq!((status.code, status.release_version.as_str()), (after.clone(), "0.7.13"));
+
+    // The next update: stopped first, then readable, and nothing readable after it.
+    assert!(apply_status(&mut document, &key, STOPPED, now + 9_000));
+    assert_eq!(document.installations[&key].status.as_ref().unwrap().unread_reason, "stopped");
+    assert!(apply_status(&mut document, &key, &after, now + 9_100));
+    apply(&mut document, report("0.7.14", now + 9_200)).unwrap();
+    assert_eq!(document.installations[&key].status_before, None);
+    assert!(apply_status(&mut document, &key, UNREAD, now + 9_300), "the pause for repeats is about one version");
+    let row = &document.installations[&key];
+    assert_eq!(row.status_before.as_ref().unwrap().code, after);
+    let status = row.status.as_ref().unwrap();
+    assert_eq!((status.code.as_str(), status.unread_reason.as_str()), ("", ""));
+}
+
+#[test]
+fn knows_which_versions_write_a_code() {
+    for (version, without) in [("0.6.104", true), ("0.7.6", true), ("0.7.7", false), ("0.7.13", false), ("1.0.0-rc.1", false), ("x", false)] {
+        assert_eq!(without_status_code(version), without, "{version}");
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
-import { readStatusCode, reportsFailure } from "./installation-reports";
+import { readStatusCode, reportsFailure, statusesOf, unreadText } from "./installation-reports";
 import {
   readDirectReports,
   readDirectStorageInstallations,
@@ -97,6 +97,19 @@ describe("reports of installed environments", () => {
     });
     expect(read("H1-0.7.5-0-OK-7K")).toEqual({ level: 0, causes: [] });
     expect(read("something else")).toBeNull();
+  });
+
+  it("tells the state after an update from the one before it", () => {
+    const at = (time: string) => ({ code: "H1-0.7.13-0-OK-7K", code_at: time, unread_at: "" });
+    const row = { ...report, operation: "update" as const, last_reported_at: "2026-12-30T04:29:40Z" };
+    const early = at("2026-12-30T04:21:35Z"), late = at("2026-12-30T04:31:30Z");
+    expect(statusesOf({ ...row, status: early })).toEqual({ before: early });
+    expect(statusesOf({ ...row, status: late, status_before: early })).toEqual({ now: late, before: early });
+    expect(statusesOf({ ...row, operation: "install", status: early })).toEqual({ now: early });
+    expect(statusesOf(row)).toEqual({});
+    const unread = { code: "", code_at: "", unread_at: "2026-12-30T04:21:35Z", release_version: "0.7.1" };
+    expect(["unsupported", "stopped", ""].map(unread_reason => unreadText({ ...unread, unread_reason }, "ko")))
+      .toEqual(["이 버전(0.7.1)은 상태를 알리지 않음", "앱이 꺼져 있었음", "읽지 못함"]);
   });
 
   it("reads a page of a Hub that keeps no status yet", async () => {

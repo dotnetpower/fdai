@@ -149,3 +149,17 @@ fn the_database_result_and_its_progress_reach_the_page_and_not_the_log() {
     assert_eq!(j.database_progress, None, "a count that cannot be true is not shown");
     assert!(j.logs.is_empty());
 }
+
+#[test]
+fn planned_services_outlive_the_log() {
+    let mut j = job();
+    feed(&mut j, &[
+        "  Mail Logic App   : WILL BE PREPARED (disable with --skip-mail-logic-app)",
+        "  Mail Logic App   : WILL BE PREPARED (disable with --skip-mail-logic-app)",
+        "  AI model: exists; the connection from the apps is not tested",
+        "  M365 Mail App    : WILL BE PREPARED (disable with --skip-m365-mail-app)",
+    ]);
+    assert_eq!(j.planned_services, ["mail"]);
+    feed(&mut j, &["  AI model: WILL BE CONNECTED: model 'x' in account rg/oai"]);
+    assert_eq!(j.planned_services, ["mail", "ai"]);
+}

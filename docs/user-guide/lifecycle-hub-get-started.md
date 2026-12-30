@@ -829,6 +829,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--accept-database-changes` | off | Agree that the new version removes the stored data that the check listed. |
 | `--without-database-backup` | off | Change a database in the installation although its volume has no room for a backup. Without this option the update stops. Never counts for an update that removes stored data. |
 | `--grow-database-disk <GiB>` | off | Enlarge the disk of Azure Database for PostgreSQL before the change. It can't be made smaller again and costs more. |
+| `--edition <lite\|standard\|enterprise>` | installed edition | Change the edition with the update. It decides which menus the Console shows. No data is deleted and no Azure resource is added. Works also when the version is already current. |
 | `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |
 
 Other flags: `--allow-dev`, `--ca-console-name`, `--ca-operator-name`, `--ca-core-name`,
@@ -850,15 +851,19 @@ make the update fail, or a database that is not ready for the change.
    If the FDAI is not in the list, select **Not in the list? Type the resource group**. An AKS
    installation is listed only when its cluster has the tag `fdai:component=aks-runtime`, which
    the installer sets.
-3. Select **Start the check**. The check takes about two minutes and changes nothing. To choose
+3. To change the edition too, choose it under **Edition**. Without a choice the installed edition stays. Standard and
+   Enterprise show more menus, but until the installation is activated for them, FDAI only watches and says so on every page.
+   `--rollback` does not change the edition back; choose the earlier one here instead.
+4. Select **Start the check**. The check takes about two minutes and changes nothing. To choose
    another version or channel, or only some of the apps, open **Version and options** first.
-4. See under **Database** whether the check covered the database. With a lot of data, or after skipping several
+5. See under **Database** whether the check covered the database. With a lot of data, or after skipping several
    versions, select **Check the database too** first. If something is in the way, the page names
-   the cause and offers the next step, such as a larger disk.
-5. See in the diagram which apps will be replaced, then select **Start the update**. The update does
+   the cause and offers the next step, such as a larger disk. If somebody stopped the database, the page shows the
+   command that starts it. The update also starts stopped apps by itself, the database first.
+6. See in the diagram which apps will be replaced, then select **Start the update**. The update does
    exactly what was checked. You type the resource group name to confirm only when a risky option is
    on, such as skipping DB migrations, allowing an older version, enlarging the disk, agreeing to a removal, or going on without a backup.
-6. The progress view shows the current stage, the time left, the state of each app, and the live log.
+7. The progress view shows the current stage, the time left, the state of each app, and the live log.
    You can close the window, but keep the Hub program running. At the end, select **Open Console**.
 
 Live updates from the web UI require starting `fdai-hub` with `FDAI_BOOTSTRAP_EXECUTE=1`

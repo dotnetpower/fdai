@@ -33,6 +33,7 @@
 #     [--skip-observer-access] \
 #     [--skip-m365-mail-app] [--skip-mail-logic-app] \
 #     [--enable-mandatory-monitoring] \
+#     [--edition <lite|standard|enterprise>] \
 #     [--no-verify-live] \
 #     [--allow-rollback] \
 #     [--override-lifecycle-agent] \
@@ -71,6 +72,10 @@
 #
 # Mandatory monitoring: the plan reports whether Core collects on a schedule. An update never changes that
 # setting by itself; --enable-mandatory-monitoring turns it on, also when it was turned off before.
+#
+# Edition: an update keeps the installed edition. --edition changes the menus of the Console and the Operator API
+# and nothing else: stored data, apps and roles stay. Standard and Enterprise need an entitlement for actions;
+# without one the Console says so on every page and FDAI only observes.
 #
 # Installation report: at the end the script tells the Release Hub the subscription ID, version, region, that this was
 # an update, and a hash of the subscription and resource group name. It also does so when everything is already current.
@@ -120,6 +125,8 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/private-endpoint.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/ai-model.sh"
 # shellcheck source=lib/database-update.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/database-update.sh"
+# shellcheck source=lib/edition.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/edition.sh"
 FDAI_LOG_TAG="update-console-azure"
 
 RG=""
@@ -239,6 +246,11 @@ while [[ $# -gt 0 ]]; do
     --skip-m365-mail-app) SKIP_M365_MAIL_APP=1; shift ;;
     --skip-mail-logic-app) SKIP_MAIL_LOGIC_APP=1; shift ;;
     --enable-mandatory-monitoring) ENABLE_MANDATORY_MONITORING=1; shift ;;
+    --edition)
+      require_opt_arg "$1" "$#"
+      EDITION_WANTED="$(fdai_edition_id "$2")" || { echo "ERROR: --edition must be lite, standard or enterprise, got '$2'." >&2; exit 2; }
+      shift 2
+      ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
     --override-lifecycle-agent) OVERRIDE_LIFECYCLE_AGENT=1; shift ;;
@@ -1138,9 +1150,16 @@ if [[ "${#T_COMP[@]}" -eq 0 ]]; then
   exit 2
 fi
 
+console_is_stopped() {
+  [[ "$RUNTIME" == "aca" ]] && jq -e --arg name "${APP_NAMES[console-v1]:-}" \
+    'any(.[]?; .name == $name and .properties.runningStatus == "Stopped")' <<<"${ACA_APPS_JSON:-[]}" >/dev/null 2>&1
+}
+status_source() { STATUS_SOURCE=("$SUB_ID" "$RG" "$RUNTIME" "${APP_NAMES[console-v1]:-}" "$ACA_ENV_ID" "$K8S_NAMESPACE"); }
+
 # The choice comes first: the request for the release list already carries the status code of the installation.
 fdai_installation_report_resolve update-console-azure "$HUB_URL" "$RG"
-fdai_installation_status_start "$SUB_ID" "$RG" "$RUNTIME" "${APP_NAMES[console-v1]:-}" "$ACA_ENV_ID" "$K8S_NAMESPACE"
+status_source
+fdai_installation_status_start "${STATUS_SOURCE[@]}"
 [[ -z "$_FDAI_INSTALLATION_STATUS_FILE" ]] || TEMP_FILES+=("$_FDAI_INSTALLATION_STATUS_FILE")
 
 # Extract current registry / digest / version metadata
@@ -1197,7 +1216,7 @@ fi
 # Step 2: Query Release Hub (https://hub.msfdai.com) for latest eligible release
 # ---------------------------------------------------------------------------
 update_stage release
-fdai_installation_status_query update-console-azure "$HUB_URL" "$SUB_ID" "$RG"
+fdai_installation_status_query update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "$(console_is_stopped && echo stopped)"
 echo "[update-console-azure] Querying Release Hub catalog (${HUB_URL}, channel=${CHANNEL}, version=${TARGET_VERSION:-latest})..."
 
 SOURCE_REGISTRY=""
@@ -1853,6 +1872,8 @@ app_identity_principal() {
   az_retry identity list -g "$RG" -o json 2>/dev/null \
     | jq -r --arg c "${client,,}" '[.[] | select((.clientId // "" | ascii_downcase) == $c) | .principalId][0] // empty | "principal=\(.)"' 2>/dev/null || true
 }
+inspect_edition
+
 inspect_mail_app() {
   local console core tenant domain origins=() domains=()
   if [[ "$SKIP_M365_MAIL_APP" != "0" ]]; then MAIL_APP_STATUS="skipped (--skip-m365-mail-app)"; return 0; fi
@@ -2235,6 +2256,7 @@ if [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then
   for _mp in "${MAIL_LOGIC_PLAN[@]}"; do echo "    - ${_mp}"; done
 fi
 echo "  Monitoring       : ${MONITORING_STATUS}"
+echo "  Edition          : ${EDITION_STATUS}"
 if [[ "$CONSOLE_INGRESS_IP_RESTRICTED" -eq 1 ]]; then
   echo "  Ingress IP Rules : ${CONSOLE_ALLOWED_IP_CIDRS:-<configured>} (clients outside these CIDRs receive HTTP 403)"
 fi
@@ -2374,6 +2396,7 @@ fi
 report_installation() {
   [[ " ${T_COMP[*]} " == *" console-v1 "* ]] || return 0
   fdai_installation_report_send update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "${ACA_REGION:-$RG_LOCATION}" "$RESOLVED_VERSION" update
+  fdai_installation_status_after update-console-azure "$HUB_URL" "${STATUS_SOURCE[@]}" "${ROLLOUT_BEGAN:-}"
 }
 self_hosted_backup_command() {
   # self_hosted_backup_command <dsn> <host>: prints a command that backs up a database of the installation
@@ -2498,15 +2521,44 @@ run_database_job() {
   fi
 }
 
+# start_app_url <app>: the address of the Azure API that starts a stopped Container App. Azure CLI has no command for it.
+start_app_url() {
+  printf '%s' "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/$1/start?api-version=2025-01-01"
+}
+
+# stopped_database_app <host>: the name of the app that holds the database, when somebody stopped it.
+stopped_database_app() {
+  local row
+  [[ "$RUNTIME" == "aca" && ( "$1" != *.* || "$1" == *.azurecontainerapps.io ) ]] || return 0
+  for row in "${FDAI_MANUAL_CHANGES[@]}"; do
+    jq -r --arg n "${1%%.*}" 'select(.code == "app_stopped" and .name == $n) | .name' <<<"$row"
+  done
+}
+
 # The preview has read what Azure knows about the disk. The check runs only when a person asked for it.
 preview_database() {
-  local host dsn
+  local host dsn stopped start
   [[ "$SKIP_MIGRATIONS" -eq 0 && "$ALL_ALREADY_CURRENT" -eq 0 ]] || return 0
   dsn="$(read_db_url 2>/dev/null || true)"
   host="$(database_host_of "$dsn")"
   # Shown on the page of the Lifecycle Hub. It never holds the password.
   [[ -z "$host" ]] || DB_BACKUP_COMMAND="$(self_hosted_backup_command "$dsn" "$host")"
   unset dsn
+  stopped="$(stopped_database_app "$host")"
+  if [[ -n "$stopped" ]]; then
+    # Nothing can look into a stopped database, and a backup command would fail. The update starts it by itself.
+    start="az rest --method post --url \"$(start_app_url "$stopped")\""
+    jq -cnr --arg c "$start" --arg b "$DB_BACKUP_COMMAND" --argjson check "$CHECK_DATABASE" '
+      {managed: false, stopped: true, start_command: $c}
+      + (if $check == 1 then {mode: "check", result: "blocked", reason: "stopped"} else {mode: "plan", result: "not_checked"} end)
+      + (if $b != "" then {backup_command: $b} else {} end) | "FDAI_DATABASE_JSON=" + tojson'
+    if [[ "$CHECK_DATABASE" -eq 1 ]]; then
+      echo "ERROR: the database app '${stopped}' is stopped, so its data cannot be checked. Nothing was changed. Start it, then check again: ${start}" >&2
+      exit 3
+    fi
+    echo "[update-console-azure] The database app '${stopped}' is stopped. The update starts it before anything else. To start it now: ${start}"
+    return 0
+  fi
   [[ "${host,,}" != *".${FDAI_PG_DNS_SUFFIX,,}" ]] || fdai_db_server_facts "$RG" "${host%%.*}"
   if [[ "$CHECK_DATABASE" -eq 1 ]]; then
     update_stage database
@@ -2946,7 +2998,7 @@ if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH
   AUTH_REPAIR_PENDING=1
 fi
 
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$EDITION_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   print_monitoring_warning
   print_access_warnings
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
@@ -2966,7 +3018,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
-    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$AI_MODEL_PENDING" -eq 1 ]]; then echo "AI model"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
+    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$EDITION_PENDING" -eq 1 ]]; then echo "edition change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$AI_MODEL_PENDING" -eq 1 ]]; then echo "AI model"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
     preview_database
     if [[ "$CHECK_DATABASE" -eq 1 && -n "$MIGRATOR_IMAGE_REF" ]]; then
@@ -2996,7 +3048,7 @@ fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
 [[ "$AI_MODEL_CHOICE_GIVEN" -eq 0 ]] || fdai_ai_model_remember "$AI_MODEL_MODE"
 # Role grants are independent of the rollout, so they come first and are kept if the rollout rolls back.
 grant_openai_access
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$EDITION_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 ]]; then
   print_monitoring_warning
   print_access_warnings
   record_baseline
@@ -3051,21 +3103,26 @@ done
 # Starts what a person stopped: a database must run before the migrations, and an app that already has the
 # new image gets no new revision that would start it.
 restore_stopped_workloads() {
-  local row code name rev attempt state
+  local row code name rev attempt state db first=() rest=()
   [[ "$RESTORE_PENDING" -eq 1 ]] || return 0
+  # The other apps do not become ready without their database, so it starts first.
+  db="$(database_host_of "$(read_db_url 2>/dev/null || true)")"
   for row in "${FDAI_MANUAL_CHANGES[@]}"; do
+    if [[ -n "$db" && "$(jq -r .name <<<"$row")" == "${db%%.*}" ]]; then first+=("$row"); else rest+=("$row"); fi
+  done
+  for row in "${first[@]}" "${rest[@]}"; do
     [[ "$(jq -r .decision <<<"$row")" == "restore" ]] || continue
     code="$(jq -r .code <<<"$row")" name="$(jq -r .name <<<"$row")" rev="$(jq -r .subject <<<"$row")"
     if [[ "$code" == "app_stopped" ]]; then
       echo "[update-console-azure] Starting ${name}, which was stopped..."
-      az_retry rest --method POST --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${name}/start?api-version=2025-01-01" -o none || return 1
+      az_retry rest --method POST --uri "$(start_app_url "$name")" -o none || return 1
       state=""
       for attempt in $(seq 1 "${FDAI_ACA_READBACK_MAX_ATTEMPTS:-36}"); do
         state="$(az containerapp show -g "$RG" -n "$name" --query '[properties.runningStatus, properties.provisioningState]' -o json 2>/dev/null | jq -r 'join(" ")' 2>/dev/null || true)"
         [[ "$state" != "Running Succeeded" ]] || break
         sleep "${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
       done
-      [[ "$state" == "Running Succeeded" ]] || { echo "ERROR: ${name} did not start again (state: ${state:-unknown})." >&2; return 1; }
+      [[ "$state" == "Running Succeeded" ]] || { echo "ERROR: ${name} did not start again (state: ${state:-unknown}). If this installation reaches the internet through a firewall, check that the firewall runs." >&2; return 1; }
     else
       echo "[update-console-azure] Starting revision ${rev} of ${name}, which was stopped..."
       az_retry containerapp revision activate -g "$RG" -n "$name" --revision "$rev" -o none || return 1
@@ -3671,6 +3728,8 @@ if [[ "$RUNTIME" == "aca" && "$ALL_ALREADY_CURRENT" -eq 0 ]]; then
 fi
 
 update_stage rollout
+fdai_installation_status_again update-console-azure "$HUB_URL" "${STATUS_SOURCE[@]}"
+[[ "$ALL_ALREADY_CURRENT" -eq 1 ]] || ROLLOUT_BEGAN="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
   app="${T_NAME[$_i]}"
@@ -3735,8 +3794,14 @@ if ! apply_ai_model_if_needed; then
   exit 1
 fi
 
+if ! apply_edition_if_needed; then
+  rollback_updated_components
+  exit 1
+fi
+
 update_stage verify
 if ! verify_live_health; then
+  restore_edition || true
   rollback_updated_components
   exit 1
 fi
@@ -3746,6 +3811,7 @@ update_stage ""
 
 echo ""
 print_monitoring_warning
+print_edition_warning
 print_access_warnings
 print_key_vault_note
 echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${IMPORT_COMPONENTS[*]})."

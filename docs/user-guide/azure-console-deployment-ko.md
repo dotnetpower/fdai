@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 979de82a639de19e1dd9bc40dcdb30d50274a0ac
+translation_source_sha: 997df9b8f53be4785efaa8cf6eedeadf34979036
 translation_revised: 2026-12-30
 ---
 
@@ -220,7 +220,8 @@ Release Hub에서 설치하거나 업데이트하면 마지막에 보고를 한 
 계획에 표시됩니다.
 
 업데이트할 때는 릴리스 목록을 요청하면서 `H1-0.7.5-0-OK-7K` 같은 짧은 상태 코드도 함께 보냅니다. 미리보기도
-같으며, 보낸 코드는 출력에 나옵니다. 코드를 읽지 못하면 `UNREAD`를 보내고 업데이트를 계속합니다.
+같으며, 보낸 코드는 출력에 나옵니다. 코드를 읽지 못하면 `UNREAD`나 `STOPPED`를 보내고 업데이트를 계속합니다.
+업데이트가 끝나고 몇 분 뒤에는 새 버전의 코드를 같은 방식으로 보냅니다.
 
 아무것도 보내지 않으려면 `--installation-report off`를 추가하세요. 스크립트는 이 선택을 리소스 그룹 태그
 `fdai-installation-report`에 저장하고 이후 업데이트에도 적용합니다. 다시 켜려면 `--installation-report on`을

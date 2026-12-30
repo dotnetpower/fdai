@@ -4,6 +4,7 @@
 # Shared mock toolchain (az, curl, kubectl)
 # ---------------------------------------------------------------------------
 export FDAI_SKIP_AI_MODEL="${FDAI_SKIP_AI_MODEL:-1}" # only test-update-ai-model.sh connects or creates a model
+export FDAI_INSTALLATION_STATUS_AFTER_SECONDS=0 # it outlives the run; one test turns it on
 MOCK_BIN="$TMPDIR_TEST/bin"
 STATE_DIR="$TMPDIR_TEST/state"
 mkdir -p "$MOCK_BIN" "$STATE_DIR"
@@ -315,6 +316,7 @@ case "$*" in
     fi
     if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "logic" && "$*" == *"-n ca-custom-web "*"FDAI_MAIL_LOGIC_APP_URL=https"* ]]; then exit 1; fi
     if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "1" && "$*" == *"FDAI_GRAPH_MAIL_APP_ID=aaaaaaaa"* ]]; then exit 1; fi
+    if [[ "${MOCK_FAIL_EDITION:-0}" == "1" && "$*" == *"FDAI_STENCIL_EDITION=full-enterprise"* ]]; then exit 1; fi
     if [[ "${MOCK_FAIL_MONITORING:-0}" == "1" && "$*" == *"FDAI_MANDATORY_SCHEDULER_ENABLED=true"* ]]; then exit 1; fi
     [[ -z "$img" ]] || printf '%s' "$img" > "$STATE_DIR/img_${app}"
     ;;

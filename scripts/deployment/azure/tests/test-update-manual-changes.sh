@@ -66,4 +66,23 @@ start_line="$(grep -n -m1 "^AZ: containerapp revision activate" "$MOCK_LOG" | cu
 job_line="$(grep -n -m1 "^AZ: containerapp job start" "$MOCK_LOG" | cut -d: -f1)"
 [[ -n "$start_line" && -n "$job_line" && "$start_line" -lt "$job_line" ]] || fail "the revision must start before the migrations"
 
+echo "[test] 5. A stopped database is named with the command that starts it, cannot be checked, and starts first"
+database() { sed -n 's/^FDAI_DATABASE_JSON=//p' "$OUT" | tail -n 1 | jq -e "$1" >/dev/null || fail "the database report does not match: $1"; }
+stopped_database() {
+  installed
+  edit 'map(if .name == "ca-custom-ops" then .properties.runningStatus = "Stopped" else . end)
+    + [.[0] | .name = "pg" | .id = "/apps/pg" | .tags = {} | .properties.runningStatus = "Stopped" | .properties.template.containers[0].image = "custacr123.azurecr.io/fdai-pgvector:1.2.0"]'
+}
+stopped_database
+run 0 --dry-run
+change restore app_stopped pg
+database '.mode == "plan" and .result == "not_checked" and .stopped and (.start_command | startswith("az rest --method post --url \"https://") and contains("/containerApps/pg/start?")) and (.backup_command | contains("-n pg "))'
+nothing_written "dry-run"
+run 3 --dry-run --check-database
+database '.mode == "check" and .result == "blocked" and .reason == "stopped" and .stopped'
+has "the database app 'pg' is stopped, so its data cannot be checked. Nothing was changed."
+nothing_written "check"
+run 1 --yes
+grep -m1 "/start?" "$MOCK_LOG" | grep -q "/containerApps/pg/start" || fail "the database must start before the other apps"
+
 echo "[test] PASS: changes made by hand are found, explained and handled before the first change."

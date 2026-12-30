@@ -108,10 +108,24 @@ fn end_restoring(job: &mut AzureDirectUpdateJob, state: &str, now: &str) {
     }
 }
 
+/// Keeps which Azure services the plan changes. The log of a long run no longer holds the lines of its plan.
+fn note_planned_service(job: &mut AzureDirectUpdateJob, line: &str) {
+    let Some((label, status)) = line.split_once(':') else { return };
+    let service = match label.trim() {
+        "Mail Logic App" => "mail",
+        "AI model" => "ai",
+        _ => return,
+    };
+    if status.trim_start().starts_with("WILL BE ") && !job.planned_services.iter().any(|known| known == service) {
+        job.planned_services.push(service.to_string());
+    }
+}
+
 /// Reads a line for a person that tells what happened to one application, or that the database stays as it is.
 pub fn apply_rollout_line(job: &mut AzureDirectUpdateJob, line: &str, now: &str) {
     let line = line.trim();
     let text = line.strip_prefix("[update-console-azure] ").unwrap_or(line);
+    note_planned_service(job, line);
     if text.starts_with("Skipping DB migrations") && job.stage_log.last().is_some_and(|s| s.id == "database") {
         close_running_stage(job, "skipped", now);
     } else if let Some((component, workload, _)) = named_workload(text, "Rolling out ") {
@@ -190,6 +204,29 @@ pub(crate) fn extract_image_tag(image: &str) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
+}
+
+pub(crate) fn extract_image_digest(image: &str) -> Option<String> {
+    let (_, rest) = image.split_once("@sha256:")?;
+    let hex = rest.trim();
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("sha256:{}", hex.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn looks_like_semver(raw: &str) -> Option<String> {
+    let stripped = raw.trim().trim_start_matches(['v', 'V']);
+    let core = stripped.split(['-', '+']).next().unwrap_or(stripped);
+    let mut parts = core.split('.');
+    let _maj = parts.next()?.parse::<u64>().ok()?;
+    let _min = parts.next()?.parse::<u64>().ok()?;
+    let _pat = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(stripped.to_string())
 }
 
 pub(crate) fn classify_component_from_app(name: &str, image: &str) -> Option<&'static str> {

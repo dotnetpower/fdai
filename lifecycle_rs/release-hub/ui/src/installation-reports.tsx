@@ -9,10 +9,17 @@ export type InstallationReport = {
   operation: "install" | "update";
   first_reported_at: string;
   last_reported_at: string;
+  /** The latest one. It is about the version before the update when it is older than the last report. */
   status?: InstallationStatus;
+  status_before?: InstallationStatus;
 };
-/** The health that the installation itself stated when its updater last asked for the release list. */
-export type InstallationStatus = { code: string; code_at: string; unread_at: string };
+/** The health that the installation itself stated when its updater asked for the release list. */
+export type InstallationStatus = {
+  code: string; code_at: string; unread_at: string;
+  /** Why it could not be read, when that is known. */
+  unread_reason?: "stopped" | "unsupported" | string;
+  release_version?: string;
+};
 /** Cause such as N21 with its meaning in Korean and in English. */
 export type CauseMeanings = Record<string, [string, string]>;
 export type ReportsReadback = {
@@ -26,7 +33,8 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 function isStatus(value: unknown): value is InstallationStatus {
   const time = (at: unknown) => typeof at === "string" && (at === "" || Number.isFinite(Date.parse(at)));
-  return record(value) && typeof value.code === "string" && time(value.code_at) && time(value.unread_at);
+  return record(value) && typeof value.code === "string" && time(value.code_at) && time(value.unread_at)
+    && [value.unread_reason, value.release_version].every(text => text === undefined || typeof text === "string");
 }
 function meaningsOf(value: unknown): CauseMeanings {
   const known = record(value) ? Object.entries(value) : [];
@@ -40,7 +48,7 @@ function isReport(value: unknown): value is InstallationReport {
     && typeof value.region === "string" && (value.operation === "install" || value.operation === "update")
     && typeof value.first_reported_at === "string" && Number.isFinite(Date.parse(value.first_reported_at))
     && typeof value.last_reported_at === "string" && Number.isFinite(Date.parse(value.last_reported_at))
-    && (value.status === undefined || isStatus(value.status));
+    && [value.status, value.status_before].every(status => status === undefined || isStatus(status));
 }
 
 /** `H1-0.7.5-2-N21.M11.U1-MX`: format, version, level, causes, check characters. */
@@ -59,17 +67,40 @@ export function readStatusCode(code: string, meanings: CauseMeanings, locale: "e
   };
 }
 
-function StatusCell({ status, meanings, locale }: { status: InstallationStatus | undefined; meanings: CauseMeanings; locale: "en" | "ko" }) {
+/** The state of the version that runs now, and the one before the last update. */
+export function statusesOf(row: InstallationReport): { now?: InstallationStatus; before?: InstallationStatus } {
+  const { status, status_before: before } = row;
+  const arrived = status ? Math.max(Date.parse(status.code_at) || 0, Date.parse(status.unread_at) || 0) : 0;
+  if (status && row.operation === "update" && arrived < Date.parse(row.last_reported_at)) return { before: status };
+  return { ...(status && { now: status }), ...(before && { before }) };
+}
+
+/** Why there is no state, in the words of the list. */
+export function unreadText(status: InstallationStatus, locale: "en" | "ko"): string {
+  const t = (en: string, ko: string) => locale === "ko" ? ko : en;
+  const version = status.release_version ? `${status.release_version} ` : "";
+  if (status.unread_reason === "unsupported") return t(`Version ${version}does not report its state`, `이 버전(${version.trim()})은 상태를 알리지 않음`);
+  if (status.unread_reason === "stopped") return t("The app was stopped", "앱이 꺼져 있었음");
+  return t("Could not be read", "읽지 못함");
+}
+
+function StatusCell({ row, meanings, locale }: { row: InstallationReport; meanings: CauseMeanings; locale: "en" | "ko" }) {
   const t = (en: string, ko: string) => locale === "ko" ? ko : en;
   const date = (value: string) => new Date(value).toLocaleString(locale);
-  if (!status) return <span class="muted">{t("Not received yet", "아직 받지 않음")}</span>;
-  const read = status.code ? readStatusCode(status.code, meanings, locale) : null;
-  const level = read && [t("Healthy", "정상"), t("Attention", "주의"), t("Problem", "문제")][read.level];
+  const { now, before } = statusesOf(row);
+  const levels = [t("Healthy", "정상"), t("Attention", "주의"), t("Problem", "문제")];
+  const state = (status: InstallationStatus) => {
+    const read = status.code ? readStatusCode(status.code, meanings, locale) : null;
+    return <>
+      {read && <><strong class={`reported-level level-${read.level}`}>{levels[read.level]}</strong> <code>{status.code}</code>
+        {read.causes.length > 0 && <ul class="reported-causes">{read.causes.map(cause => <li key={cause}>{cause}</li>)}</ul>}
+        <small>{t("Received", "받은 시각")} {date(status.code_at)}</small></>}
+      {status.unread_at && <small>{unreadText(status, locale)} {date(status.unread_at)}</small>}
+    </>;
+  };
   return <>
-    {read && <><strong class={`reported-level level-${read.level}`}>{level}</strong> <code>{status.code}</code>
-      {read.causes.length > 0 && <ul class="reported-causes">{read.causes.map(cause => <li key={cause}>{cause}</li>)}</ul>}
-      <small>{t("Received", "받은 시각")} {date(status.code_at)}</small></>}
-    {status.unread_at && <small>{t("Could not be read before the update", "업데이트 전에 읽지 못함")} {date(status.unread_at)}</small>}
+    {now ? state(now) : <span class="muted">{t("Not received yet", "아직 받지 않음")}</span>}
+    {before && <div class="reported-before"><small>{t("Before the update", "업데이트 전")}</small>{state(before)}</div>}
   </>;
 }
 
@@ -143,13 +174,13 @@ export function ReportedInstallations({ locale, revision, read }: {
       <table><caption>{t("Unverified: each row is what the installer or the installation itself reported",
         "미확인: 설치 프로그램과 설치된 환경이 스스로 알린 내용이며 확인된 정보가 아닙니다.")}</caption>
         <thead><tr>{[t("Environment", "환경"), t("Subscription", "구독"), t("Version", "버전"),
-          t("State before the update", "업데이트 전 상태"), t("Region", "리전"),
+          t("State", "상태"), t("Region", "리전"),
           t("Last report", "최근 보고"), t("First report", "첫 보고")].map(title => <th scope="col" key={title}>{title}</th>)}</tr></thead>
         <tbody>{readback.reports.map(row => <tr key={row.installation_key}>
           <td><code title={row.installation_key}>{row.installation_key.slice(0, 8)}</code></td>
           <td class="request-subscription">{row.subscription_id}</td>
           <td>{row.release_version}</td>
-          <td class="reported-status"><StatusCell status={row.status} meanings={readback.cause_meanings} locale={locale} /></td>
+          <td class="reported-status"><StatusCell row={row} meanings={readback.cause_meanings} locale={locale} /></td>
           <td>{row.region}</td>
           <td>{date(row.last_reported_at)}<small>{row.operation === "update" ? t("Update", "업데이트") : t("Installation", "설치")}</small></td>
           <td>{date(row.first_reported_at)}</td>

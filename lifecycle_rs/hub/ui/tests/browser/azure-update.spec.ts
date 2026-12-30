@@ -37,6 +37,14 @@ test("an update goes from the choice over the check to the new version", async (
   expect(started.map((call) => call.path)).toEqual(["/v1/azure-installations/update/dry-run", "/v1/azure-installations/update"]);
   expect(started[1]!.body).toMatchObject({ resource_group: GROUP, subscription_id: SUB, target_version: "0.7.1", dry_run: false });
 
+  // The live run works out its plan again. The apps stay what the update is about, also after a reload.
+  hub.job = liveJob("inspect", { plan_items: [], resolved_version: null, requested_version: "0.7.1" });
+  await page.reload();
+  for (const id of COMPONENTS) {
+    await expect(node(page, id)).toContainText("Waiting");
+    await expect(node(page, id)).toContainText("0.7.0 → 0.7.1");
+  }
+
   hub.job = liveJob("rollout", { rollouts: [rollout("core-control-plane", "done"), rollout("operator-service", "rolling")] },
     ["[update-console-azure] Rolling out operator-service (fdai-ca-ops-prd) -> x..."]);
   await expect(page.getByText("Step 6 of 8", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -44,12 +52,14 @@ test("an update goes from the choice over the check to the new version", async (
   await expect(page.getByText("About 2 min left")).toBeVisible();
   await expect(node(page, "core-control-plane")).toContainText("Done");
   await expect(node(page, "operator-service")).toContainText("Working");
-  await expect(node(page, "console-v1")).toContainText("Will be replaced");
+  await expect(node(page, "console-v1")).toContainText("Waiting");
 
   hub.job = updateJob({ job_id: "azupd-live", dry_run: false, stage_log: stageLog("verify", "done", 10), rollouts: COMPONENTS.map((id) => rollout(id, "done")) });
   await expect(page.getByRole("heading", { name: "FDAI now runs v0.7.1" })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("link", { name: "Open Console", exact: true })).toHaveAttribute("href", /fdai-ca-web-prd/);
   await expect(page.getByText("Opens only from the connected network")).toBeVisible();
+  await expect(node(page, "console-v1")).toContainText("Done");
+  await expect(node(page, "console-v1")).toContainText("0.7.0 → 0.7.1");
 });
 
 test("the backup command is copied, and the picture opens in a large view", async ({ page, context }) => {
@@ -68,6 +78,66 @@ test("the backup command is copied, and the picture opens in a large view", asyn
   await expect(large.locator('[data-node="database"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(large).toBeHidden();
+});
+
+test("another edition is chosen, checked and sent with the update", async ({ page }) => {
+  const hub = await serveUpdateHub(page, "ko");
+  await page.goto(URL_UPDATE);
+  const choice = page.getByLabel("에디션");
+  await expect(choice.locator("option").first()).toHaveText("지금 그대로 (Lite)");
+  await expect(choice.locator("option")).toHaveCount(3);
+  await choice.selectOption({ label: "Standard · 운영 메뉴 추가" });
+  await expect(page.locator(".lu-edition")).toContainText("이 에디션을 활성화하지 않으면 FDAI는 관찰만 하고");
+  if (process.env.LU_SHOTS) await page.screenshot({ path: `${process.env.LU_SHOTS}/edition-choice.png`, fullPage: true });
+
+  const edition = { current: "lite-observe-alert", target: "standard-sre", result: "planned" };
+  hub.onStart = (dryRun) => (dryRun ? updateJob({ edition }) : liveJob("inspect"));
+  await page.getByRole("button", { name: "점검 시작" }).click();
+  await expect(page.getByText("Lite → Standard")).toBeVisible();
+  if (process.env.LU_SHOTS) await page.screenshot({ path: `${process.env.LU_SHOTS}/edition-check.png`, fullPage: true });
+  await page.getByRole("button", { name: "업데이트 시작" }).click();
+  await expect.poll(() => hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path)).length).toBe(2);
+  const sent = hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path));
+  expect(sent.map((call) => (call.body as { edition?: string }).edition)).toEqual(["standard-sre", "standard-sre"]);
+
+  // The result names the version only when the version changed.
+  const done = { edition: { ...edition, result: "changed" }, dry_run: false, stage_log: stageLog("verify", "done") };
+  hub.job = updateJob(done);
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "FDAI를 v0.7.1로 업데이트했습니다" })).toBeVisible();
+  await expect(page.getByText("에디션: Lite → Standard")).toBeVisible();
+  hub.job = updateJob({ ...done, plan_items: updateJob().plan_items.map((item) => ({ ...item, current_version: "0.7.1" })) });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "에디션을 바꿨습니다: Lite → Standard" })).toBeVisible();
+});
+
+test("a stopped database shows how to start it instead of a backup that would fail", async ({ page }) => {
+  const hub = await serveUpdateHub(page, "ko");
+  const start_command = 'az rest --method post --url "https://management.azure.com/subscriptions/x/resourceGroups/rg/providers/Microsoft.App/containerApps/pg/start?api-version=2025-01-01"';
+  const database = { mode: "plan", result: "not_checked", managed: false, stopped: true, start_command, backup_command: "az containerapp exec" };
+  hub.job = updateJob({ database });
+  await page.goto(URL_UPDATE);
+  const card = page.getByRole("region", { name: "데이터베이스" });
+  await expect(card).toContainText("중지됨");
+  await expect(card.locator("pre")).toHaveText([start_command]);
+  await expect(card.getByRole("button", { name: "데이터베이스까지 점검" })).toHaveCount(0);
+  if (process.env.LU_SHOTS) await page.screenshot({ path: `${process.env.LU_SHOTS}/stopped.png`, fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test("a stopped app is announced before the update and reported as started after it", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  const manual_changes = [
+    { code: "app_stopped", name: "fdai-ca-web-prd", subject: "", before: "", after: "", decision: "restore", command: "" },
+  ];
+  hub.job = updateJob({ manual_changes });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("The update starts it again")).toBeVisible();
+  hub.job = updateJob({ manual_changes, dry_run: false, stage_log: stageLog("verify", "done") });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("The update started it again")).toBeVisible();
+  await expect(page.getByText("The update starts it again")).toHaveCount(0);
 });
 
 test("a reload during the update shows the same progress", async ({ page }) => {
@@ -134,7 +204,7 @@ test("a failed update says which apps run the earlier version", async ({ page })
   await expect(page.getByRole("heading", { name: "The update failed and went back" })).toBeVisible();
   await expect(page.getByText("Running the earlier version again: Core, Operator.")).toBeVisible();
   await expect(node(page, "operator-service")).toContainText("Earlier version");
-  await expect(node(page, "console-v1")).not.toContainText("Will be replaced");
+  await expect(node(page, "console-v1")).toContainText("Not changed");
   await page.getByRole("button", { name: "Change the selection" }).click();
   await expect(page.getByRole("button", { name: "Start the check" })).toBeEnabled();
 });

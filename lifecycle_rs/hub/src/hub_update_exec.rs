@@ -35,6 +35,9 @@ pub const EMBEDDED_AI_MODEL_LIB: &str =
 pub const EMBEDDED_DATABASE_GUARD_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/database-guard.sh");
 
+/// The edition choice; sourced as `lib/edition.sh`.
+const EMBEDDED_EDITION_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/edition.sh");
+
 /// Disk facts, result and progress of the database job; sourced as `lib/database-update.sh`.
 pub const EMBEDDED_DATABASE_UPDATE_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/database-update.sh");
@@ -106,6 +109,7 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("ai-model.sh", EMBEDDED_AI_MODEL_LIB),
             ("database-guard.sh", EMBEDDED_DATABASE_GUARD_LIB),
             ("database-update.sh", EMBEDDED_DATABASE_UPDATE_LIB),
+            ("edition.sh", EMBEDDED_EDITION_LIB),
         ] {
             let mut lib_opts = fs::OpenOptions::new();
             lib_opts.write(true).create_new(true);

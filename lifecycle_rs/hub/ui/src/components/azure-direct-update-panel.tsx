@@ -23,7 +23,9 @@ import { formatTimestamp } from "../format";
 import { Link } from "./link";
 import { failureCause, UpdateManualChanges, UpdateReportLinks, updateWarnings, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
+import { EditionChoice } from "./azure-update-edition";
 import { UpdateDatabase } from "./azure-update-database";
+import { editionChange, editionFact } from "../update-edition";
 import { databaseDecision } from "../update-database";
 import { AzureUpdateDiagram, type ResourcesState } from "./azure-update-diagram";
 import { CopyButton } from "./azure-update-command";
@@ -187,6 +189,7 @@ export function buildDirectUpdateCliFallback(params: {
   acceptDatabaseChanges?: boolean;
   withoutDatabaseBackup?: boolean;
   growDatabaseDisk?: number;
+  edition?: string;
   noInstallationReport?: boolean;
   dryRun?: boolean;
   checkDatabase?: boolean;
@@ -211,6 +214,7 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.acceptDatabaseChanges ? ["--accept-database-changes"] : []),
     ...(params.withoutDatabaseBackup ? ["--without-database-backup"] : []),
     ...(params.growDatabaseDisk ? [`--grow-database-disk ${params.growDatabaseDisk}`] : []),
+    ...(params.edition ? [`--edition ${params.edition}`] : []),
     ...(params.noInstallationReport ? ["--installation-report off"] : []),
     ...(params.dryRun ? ["--dry-run"] : []),
     ...(params.dryRun && params.checkDatabase ? ["--check-database"] : []),
@@ -230,6 +234,8 @@ export interface DirectUpdateForm {
   overrideAgent: boolean;
   acceptNetworkChanges?: boolean;
   noInstallationReport?: boolean;
+  /** Empty keeps the installed edition. */
+  edition?: string;
 }
 
 function canonicalComponents(components: readonly string[]): string[] {
@@ -253,6 +259,7 @@ export function buildDirectUpdateRequest(form: DirectUpdateForm, dryRun: boolean
     allow_rollback: form.allowRollback,
     override_lifecycle_agent: form.overrideAgent,
     ...(form.acceptNetworkChanges ? { accept_network_changes: true } : {}),
+    ...(form.edition ? { edition: form.edition } : {}),
     ...(form.noInstallationReport ? { installation_report: false } : {}),
   };
 }
@@ -275,6 +282,7 @@ export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpd
       Boolean(r.without_database_backup),
       r.grow_database_disk ?? null,
       r.installation_report ?? null,
+      r.edition ?? "",
     ]);
   return norm(a) === norm(b);
 }
@@ -319,6 +327,7 @@ export function buildLiveRequestFromDryRun(
     ...(sent.accept_database_changes ? { accept_database_changes: true } : {}),
     ...(sent.without_database_backup ? { without_database_backup: true } : {}),
     ...(sent.grow_database_disk ? { grow_database_disk: sent.grow_database_disk } : {}),
+    ...(sent.edition ? { edition: sent.edition } : {}),
     ...(sent.installation_report === undefined ? {} : { installation_report: sent.installation_report }),
   };
 }
@@ -336,6 +345,7 @@ export function buildCheckFromJob(job: AzureDirectUpdateJob): AzureDirectUpdateR
     skip_migrations: false,
     allow_rollback: false,
     override_lifecycle_agent: false,
+    ...(job.edition && job.edition.target !== job.edition.current ? { edition: job.edition.target } : {}),
   };
 }
 
@@ -473,6 +483,10 @@ export function AzureDirectUpdatePanel({
   const [overrideAgent, setOverrideAgent] = useState(false);
   const [acceptNetworkChanges, setAcceptNetworkChanges] = useState(false);
   const [noInstallationReport, setNoInstallationReport] = useState(false);
+  /** The chosen edition belongs to one resource group, so another target starts again with its own edition. */
+  const [editionChoice, setEditionChoice] = useState({ group: "", edition: "" });
+  const editionGroup = resourceGroup.trim().toLowerCase();
+  const chosenEdition = editionChoice.group === editionGroup ? editionChoice.edition : "";
   const [lastRun, setLastRun] = useState<AzureUpdateLastRun | null>(null);
 
   // Merge live completed `/setup` session if it hasn't been persisted into azure_direct_installations yet.
@@ -650,6 +664,7 @@ export function AzureDirectUpdatePanel({
     setOverrideAgent(Boolean(request.override_lifecycle_agent));
     setAcceptNetworkChanges(Boolean(request.accept_network_changes));
     setNoInstallationReport(request.installation_report === false);
+    setEditionChoice({ group: request.resource_group.trim().toLowerCase(), edition: request.edition ?? "" });
   }, [job?.job_id]);
 
   // Poll the running job sequentially: backoff after failures, pause while the tab is hidden,
@@ -792,6 +807,7 @@ export function AzureDirectUpdatePanel({
       overrideAgent,
       acceptNetworkChanges,
       noInstallationReport,
+      edition: chosenEdition,
     },
     true,
   );
@@ -819,6 +835,7 @@ export function AzureDirectUpdatePanel({
       ...(body.grow_database_disk ? { growDatabaseDisk: body.grow_database_disk } : {}),
       checkDatabase: Boolean(body.check_database),
       noInstallationReport: body.installation_report === false,
+      ...(body.edition ? { edition: body.edition } : {}),
       dryRun: body.dry_run,
     });
   }
@@ -1010,6 +1027,8 @@ export function AzureDirectUpdatePanel({
   const fromVersion = (shown ? planned ?? (shown.phase === "ready" && !shown.dry_run ? "" : record?.current_release) : currentVer) ?? "";
   const toVersion = (shown ? shown.resolved_version ?? shown.requested_version : effectiveTargetVer) ?? "";
   const nothingNew = shown?.already_current === true;
+  // The version can be current while the edition still changes.
+  const onlyEdition = shown && fromVersion && fromVersion === toVersion ? editionChange(shown.edition, locale) : "";
   const facts: readonly (readonly [string, ComponentChildren])[] = targetGroup || shown ? [
     [tr(locale, "Subscription", "구독"), subscriptionName || tr(locale, "Signed-in subscription", "로그인한 구독")],
     [tr(locale, "Resource group", "리소스 그룹"), <span class="mono">{targetGroup}</span>],
@@ -1020,6 +1039,7 @@ export function AzureDirectUpdatePanel({
         {toVersion || tr(locale, "Newest", "최신")}
       </span>,
     ],
+    ...(shown && editionFact(shown, locale) ? [[tr(locale, "Edition", "에디션"), editionFact(shown, locale)] as const] : []),
     [tr(locale, "Network", "네트워크"), networkText(resourceData, locale) || (resources.phase === "loading" ? tr(locale, "Reading...", "읽는 중...") : "–")],
   ] : [];
   const shownRuntime = resourceData?.resources.some((row) => row.type === "microsoft.containerservice/managedclusters")
@@ -1149,7 +1169,9 @@ export function AzureDirectUpdatePanel({
             <div role="status"><h3>
               {nothingNew
                 ? tr(locale, `Already on v${toVersion}`, `이미 v${toVersion}입니다`)
-                : tr(locale, `Ready to update to v${toVersion}`, `${versionKo(toVersion)} 업데이트할 수 있습니다`)}
+                : onlyEdition
+                  ? tr(locale, `Ready to change the edition: ${onlyEdition}`, `에디션을 바꿀 수 있습니다: ${onlyEdition}`)
+                  : tr(locale, `Ready to update to v${toVersion}`, `${versionKo(toVersion)} 업데이트할 수 있습니다`)}
             </h3></div>
             {!nothingNew && (
               <p class="lu-ready-facts">
@@ -1357,10 +1379,17 @@ export function AzureDirectUpdatePanel({
             {channel !== "RELEASE" && <ChannelBadges channels={[channel === "all" ? "RELEASE" : channel]} />}
           </div>
           {facts.length > 0 && <UpdateFacts rows={facts.filter((_, index) => index !== 2)} locale={locale} />}
+          <EditionChoice
+            current={selectedRecord?.edition}
+            value={chosenEdition}
+            disabled={isRunning}
+            locale={locale}
+            onChange={(edition) => setEditionChoice({ group: editionGroup, edition })}
+          />
           <div class="lu-actions">
             <button
               type="button"
-              class={`btn ${versionDiff === 0 ? "" : "primary"} lu-main`}
+              class={`btn ${versionDiff === 0 && !chosenEdition ? "" : "primary"} lu-main`}
               disabled={starting || isRunning || installationsPending || !resourceGroup.trim()}
               onClick={() => void handleCheck()}
             >
