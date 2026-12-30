@@ -128,9 +128,7 @@
     "audience": "operator",
     "publication_state": "navigated",
     "derived_sources": [],
-    "diagram_ids": [
-      "fdai-approvals-and-channels-01"
-    ]
+    "diagram_ids": []
   },
   {
     "route": "/concepts/deterministic-first/",
@@ -565,9 +563,7 @@
     "audience": "operator",
     "publication_state": "navigated",
     "derived_sources": [],
-    "diagram_ids": [
-      "fdai-approvals-and-channels-01"
-    ]
+    "diagram_ids": []
   },
   {
     "route": "/ko/concepts/deterministic-first/",

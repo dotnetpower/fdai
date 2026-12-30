@@ -2,7 +2,7 @@
 title: FDAI 시작하기
 description: FDAI를 5분 안에 살펴보세요. 무엇을 하는지, 언제 적합한지, 다음에 무엇을 확인할지 알아봅니다.
 translation_of: get-started.md
-translation_source_sha: 9ba2e83a8b3384d5ca7f7719e2d5e9ffbcacaf02
+translation_source_sha: 5db8f044a5c1d091cf79f25c030df7e77b433075
 translation_revised: 2026-12-31
 ---
 
@@ -48,7 +48,7 @@ FDAI는 하나의 이벤트 기반 코어에서 세 가지 운영 영역을 지�
 요청합니다. 생성된 복구 pull request는 자동으로 병합하지 않습니다.
 
 예시: IaC pull request가 public-egress NSG 규칙을 제안 -> 안전성 검토에서 고위험으로
-판정 -> Teams에 승인 카드 도착 -> 승인자가 승인 선택 -> 통제된 전달 경로에서 검토된
+판정 -> 콘솔에 승인 요청 표시 -> 승인자가 승인 선택 -> 통제된 전달 경로에서 검토된
 작업을 적용하고 감사 기록 생성.
 
 ### 복원력
@@ -80,9 +80,8 @@ FDAI는 이벤트 기반으로 동작하고 클라우드 공급자 중립적인 
   신호, Activity Log 이벤트, 발견된 문제를 컨트롤 루프로 전달합니다.
 - **policy-as-code**: 룰은 클라우드 공급자 중립 스키마로 정규화되어 OPA와 Rego로
   평가됩니다. 따라서 규칙 기반 경로는 기계가 읽을 수 있는 정책을 기반으로 동작합니다.
-- **전달 채널**: 작업은 수정 pull request로 전달할 수 있으며 런타임 승인 요청은 현재
-  Teams 또는 Console의 `approve_hil` 도구로 처리합니다. Slack A1 승인은 계획 상태이며
-  아직 제공되지 않습니다. PR 기반 작업에서는 Git이 변경 기록과 롤백 참조를 보관합니다.
+- **전달 채널**: 작업은 수정 pull request로 전달할 수 있으며 런타임 승인은 콘솔에서
+  합니다. Teams, Slack, Telegram, 메일로는 승인할 수 없고 알림만 받습니다. PR 기반 작업에서는 Git이 변경 기록과 롤백 참조를 보관합니다.
 - **FDAI Console**: 실행기의 특권 신원을 사용하지 않고도 운영 상태를 확인하고 질문하며,
   결정을 검토하고 범위가 제한된 운영 요청을 제출할 수 있습니다.
 
@@ -247,6 +246,6 @@ event -> event-ingest -> trust-router -> T0 | T1 | (T2 -> quality-gate)
   알아봅니다.
 - [변경 승인](guides/approve-change-ko.md) - 운영자가 변경을 승인하는 방법을 알아봅니다.
 - [감사 로그 읽기](guides/read-audit-log-ko.md) - 감사 로그를 확인하는 방법을 알아봅니다.
-- [규칙 재정의](guides/override-a-rule-ko.md) - 특정 범위에 적용되는 규칙을 제한하는
+- [규칙 끄기와 예외 등록](guides/override-a-rule-ko.md) - 맞지 않는 규칙을 다루는
   방법을 알아봅니다.
 - [엔지니어링 로드맵](../roadmap/README-ko.md) - 전체 엔지니어링 참고 자료를 확인합니다.

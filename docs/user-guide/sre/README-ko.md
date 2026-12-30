@@ -2,8 +2,8 @@
 title: 사이트 신뢰성 엔지니어링
 description: 신호와 인시던트부터 대응, 복구, 학습까지 이어지는 FDAI의 SRE 운영 모델을 살펴봅니다.
 translation_of: README.md
-translation_source_sha: 47dab5ca8165729eb23fecd7061d1ec3054195f4
-translation_revised: 2026-11-03
+translation_source_sha: 92094dc0d60871b10b708583c7d9204e2a3df15f
+translation_revised: 2026-12-31
 ---
 
 # 사이트 신뢰성 엔지니어링
@@ -51,8 +51,8 @@ translation_revised: 2026-11-03
   프로바이더 어댑터를 통해 들어옵니다.
 - **관측 시스템**: 메트릭, 로그, 트레이스 프로바이더는 근거를 공급할 뿐 두 번째 실행
   경로가 되지 않습니다.
-- **Git과 ChatOps**: 수정 pull 요청이 변경을 전달하고, Teams나 Slack이 승인과 운영
-  알림을 전달합니다.
+- **Git과 메신저**: 수정 pull 요청이 변경을 전달하고, Teams, Slack, Telegram이 알림을
+  전달합니다. 승인은 콘솔에서 합니다.
 - **감사와 보고**: 모든 최종 결과는 추가 전용 감사 기록과 상관관계 참조로 다시
   재구성할 수 있습니다.
 

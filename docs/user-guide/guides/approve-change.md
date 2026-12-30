@@ -1,100 +1,66 @@
 ---
 title: Approve a change
-description: Learn how to review and approve or reject a change FDAI has queued for human approval.
+description: Read an approval request, check its safeguards, and decide in the Console.
 ---
 
 # Approve a change
 
-When a proposed change needs human approval, FDAI pauses execution and asks a
-person. This guide walks through your side of that interaction: what the request
-looks like, what to check before you approve, and what happens after each
-decision.
+When a change needs a person, FDAI stops and waits for a decision. You decide in the Console. This guide shows what a
+request contains, what to check, and what happens after your decision.
 
-## What an approval request looks like
+The approval screen belongs to the Standard and Enterprise editions. Lite does not change resources, so it has no
+approval requests.
 
-An alert can reach you through any configured notification channel. The approval
-decision itself has to come back through an A1-capable, identity-verified
-surface, such as a Teams Adaptive Card, a configured Slack flow with
-re-authentication, or a review on a fix pull request. Email, SMS, and paging
-systems can tell you that a request is waiting, but they cannot submit the
-approval.
+## Find the requests
 
-Every request shows the same core information, no matter which surface it
-arrives on:
+Open **Operations > Approval requests**. The list has two kinds of requests:
 
-- **Event summary**: what triggered the change, such as drift, a cost anomaly, or
-  a DR drill, and which resource is affected.
-- **Proposed action**: the exact change FDAI would apply, either as a pull
-  request you can review or as a serialized action envelope.
-- **Risk classification**: why this needs approval instead of running
-  automatically. It names the dimension that raised the tier, such as impact
-  scope, novelty, reversibility, or the signal source.
-- **Rollback preview**: the pre-computed rollback path that would run if the
-  change is approved and later has to be reverted.
-- **Stop condition**: the measurable state that halts the change if the world
-  reacts badly after approval.
-- **Audit link**: a deep link to the audit-log entry, so you can follow the event
-  chain that produced this decision.
-- **Approval integrity**: the request deadline, the required quorum, the action
-  hash, the idempotency key, and confirmation that the requester and the
-  approver have to be different people.
+| Kind | What an approval does |
+|------|------------------------|
+| **Takes effect** | The approved action can really run |
+| **Practice** | FDAI records your answer to improve its judgment. No resource changes |
 
-## What to check before approving
+Requests that take effect come first. The filter **Ends within 15 min** shows what is urgent.
+Teams, Slack, and Telegram bring alerts and cannot carry an approval.
 
-Six checks, in order of importance:
+## Check before you approve
 
-1. **Does the risk classification look right?** If the proposed action feels too
-   aggressive for the stated risk, the classification rule probably needs
-   attention. Reject and escalate rather than approving around the rule.
-2. **Impact scope.** Confirm that the scope cap, such as "this resource group
-   only" or "a batch of 5 VMs", matches what you actually want to change.
-3. **Rollback path.** The rollback preview should be non-empty and runnable. An
-   empty or vague rollback is a defect in the action design, not something to
-   approve around.
-4. **Stop condition.** It should be visible in metrics you already watch. If it
-   references a metric you cannot observe, reject it.
-5. **Evidence check, for T2 only.** If this was a T2 decision, confirm that the
-   rules or documents cited in the audit-log entry really support the proposed
-   action.
-6. **Is the approval still bound to this action?** Check the version, the target
-   scope, the deadline, the action hash, and the quorum. If the payload changed
-   after review, ask for a new approval request.
+Select a request and read it in this order:
 
-## Decisions and their consequences
+1. **Resource and action.** Is it the right resource, and is this what you want?
+2. **Why it was asked.** Which problem does it solve?
+3. **What each decision does.** Compare the result of an approval with doing nothing.
+4. **Safeguards.** Look for the way back, the stop condition, the reach, and the dry run. **Not recorded** means that
+   FDAI does not have it, so ask before you approve.
+5. **Freeze.** During a freeze period only an owner can approve, and the change then runs at once.
 
-- **Approve**: once the identity, role, hash, deadline, no-self-approval, and
-  quorum checks pass, the parked change resumes with all its safety controls in
-  place: the stop condition, the rollback path, the impact scope cap, and the
-  audit entry. The audit log records who approved, when, and any comment you
-  left.
-- **Reject**: the change is discarded. FDAI still writes an audit entry with the
-  approver, the reason, and the event ID, so the discovery loop can learn from
-  the pattern.
-- **Timeout**: every request carries a configurable deadline. When it expires,
-  the change is discarded exactly as if you had rejected it. A timeout never
-  approves anything.
+If something is unclear, reject the request or ask about it in the chat. You can always ask for it again.
 
-Duplicate approval submissions are safe to retry and cannot replay the
-execution. Conflicting responses are rejected and raised for review.
+## Decide
 
-## Break-glass approvals
+1. Write a reason if you want. It is optional.
+2. Select **Approve** or **Reject**.
+3. Confirm the resource and the effect once more.
 
-BreakGlass is a separate, time-limited emergency role. It can make an otherwise
-ineligible caller eligible to take part in an emergency approval where policy
-allows it. It does **not** turn a denial into an approval request, raise an
-action to automatic execution, or remove the quorum and no-self-approval
-checks.
+| Decision | What happens |
+|----------|--------------|
+| Approve | FDAI checks the request again and runs it under a separate account, not in your browser |
+| Reject | The request ends and nothing changes |
+| No answer | The request is rejected when its time is over. Silence is never an approval |
 
-Every BreakGlass use records the grant, the reason, the approver, the expiry,
-and the affected action, and it alerts the on-call team. You still have to add
-the post-incident justification. BreakGlass is not a substitute for fixing the
-underlying rule or safety contract.
+You need the Approver or Owner role. You cannot approve a request that you made yourself. The only exception is a
+restart, when an owner has allowed that in the runtime policies.
+
+## Check the result
+
+Open **Trace** in the request. It shows the run and the result check. The approval alone does not mean that the change
+worked. The [audit log](read-audit-log.md) keeps who decided, when, and why.
 
 ## Next steps
 
 | To learn about | Read |
 |----------------|------|
-| How the classification in front of you was produced | [Risk tiers](../concepts/risk-tiers.md) |
-| How to trace what happened after your decision | [Read the audit log](read-audit-log.md) |
-| What to do when a rule keeps producing bad approval cards | [Override a rule](override-a-rule.md) |
-| The channels that carry approval requests | [Channels and Notifications](../../roadmap/interfaces/channels-and-notifications.md) |
+| Why this change needs approval | [Risk tiers](../concepts/risk-tiers.md) |
+| How approvals and alerts reach you | [Approvals and channels](../concepts/approvals-and-channels.md) |
+| What happened after your decision | [Read the audit log](read-audit-log.md) |
+| A rule that keeps creating requests you reject | [Turn off a rule or accept an exception](override-a-rule.md) |
