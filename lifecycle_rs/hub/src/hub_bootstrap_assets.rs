@@ -444,6 +444,35 @@ pub fn describe_missing_console_assets(script_path: &Path, runtime_flag: &str) -
 mod tests {
     use super::*;
 
+    /// The Hub image copies single scripts. One that the Hub embeds but the image does not copy breaks only
+    /// the image build, so every embedded script is compared with the Dockerfile here.
+    #[test]
+    fn the_hub_image_copies_every_embedded_script() {
+        let hub = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dockerfile = std::fs::read_to_string(hub.join("../../deploy_rs/Dockerfile.hubs.rust")).expect("Dockerfile");
+        let copied: Vec<&str> = dockerfile
+            .lines()
+            .filter_map(|line| line.strip_prefix("COPY scripts/"))
+            .filter_map(|rest| rest.split(' ').next())
+            .collect();
+        let mut embedded = 0;
+        for entry in std::fs::read_dir(hub.join("src")).expect("sources").flatten() {
+            let Ok(source) = std::fs::read_to_string(entry.path()) else { continue };
+            for part in source.split("\"../../../scripts/").skip(1) {
+                let script = part.split('"').next().unwrap_or_default();
+                if !script.ends_with(".sh") {
+                    continue;
+                }
+                embedded += 1;
+                assert!(
+                    copied.iter().any(|copy| script == *copy || script.starts_with(&format!("{copy}/"))),
+                    "deploy_rs/Dockerfile.hubs.rust does not copy scripts/{script}"
+                );
+            }
+        }
+        assert!(embedded > 10, "found only {embedded} embedded scripts");
+    }
+
     #[test]
     fn embedded_tree_materializes_repo_layout_so_script_root_resolves_and_is_cleaned_up() {
         for rel in AKS_REQUIRED_ASSETS
