@@ -30,6 +30,8 @@ checks your role with each request. A forwarded or leaked message proves nothing
 
 ## What happens to an approval request
 
+![FDAI stops a change that needs a person and stores exactly what it wants to do. The request appears in the Console, where a signed-in approver or owner decides. After an approval, FDAI checks the stored change, the time, and the approval again. Only then does a separate account run the change, and FDAI checks the result. A rejection, a passed deadline, or a failed check changes nothing. Every outcome is kept in the audit log.](../../diagrams/generated/fdai-approvals-and-channels-01.en.svg)
+
 1. FDAI stops the change and stores exactly what it wants to do.
 2. The request appears in **Operations > Approval requests**.
 3. An approver or an owner checks and decides it.

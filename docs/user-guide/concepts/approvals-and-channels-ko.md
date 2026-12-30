@@ -2,7 +2,7 @@
 title: 승인과 알림 채널(Approvals and channels)
 description: 알림과 승인 요청이 어디로 오는지, 메시지로는 왜 승인할 수 없는지 알아봅니다.
 translation_of: approvals-and-channels.md
-translation_source_sha: 0523eb243fada7dba96b0a6840dbeb051fa94a52
+translation_source_sha: 060b9cab2c0fb2845bf1c65014dac8562bb837d9
 translation_revised: 2026-12-31
 sidebar:
   order: 7
@@ -32,6 +32,8 @@ FDAI가 사람에게 보내는 것은 두 가지입니다. 알려 주기만 하�
 확인합니다. 전달되거나 유출된 메시지로는 누구인지 알 수 없으므로 FDAI는 메시지로 온 승인을 받지 않습니다.
 
 ## 승인 요청이 처리되는 과정
+
+![FDAI는 사람이 정해야 하는 변경을 멈추고 하려는 일을 그대로 저장합니다. 요청은 콘솔에 나타나고, 로그인한 승인자나 소유자가 결정합니다. 승인하면 FDAI가 저장한 변경, 기한, 승인을 다시 점검합니다. 그 뒤에만 따로 분리된 계정이 변경을 실행하고 FDAI가 결과를 확인합니다. 거절하거나 기한이 지나거나 점검에 실패하면 아무것도 바뀌지 않습니다. 모든 결과는 감사 로그에 남습니다.](../../diagrams/generated/fdai-approvals-and-channels-01.ko.svg)
 
 1. FDAI가 변경을 멈추고, 하려는 일을 그대로 저장합니다.
 2. **운영 > 승인 요청**에 요청이 나타납니다.
