@@ -133,7 +133,8 @@ function serviceState(job: AzureDirectUpdateJob | null, type: string): NodeState
 }
 
 function databaseState(job: AzureDirectUpdateJob | null, stopped: boolean): NodeState {
-  const stage = job?.stage_log?.find((row) => row.id === "database");
+  // The database step of a check only tries the changes, so it does not count as work.
+  const stage = job?.dry_run ? undefined : job?.stage_log?.find((row) => row.id === "database");
   if (stage?.state === "running") return "rolling";
   if (stage?.state === "failed") return "failed";
   if (stage?.state === "done") return job?.database?.applied === 0 ? "same" : "done";
