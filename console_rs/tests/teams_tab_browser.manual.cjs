@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Real-browser check of the chat inside Microsoft Teams, with a stand-in for Teams and for the sign-in.
-//   NODE_PATH=<playwright> node console_rs/tests/teams_tab_browser.check.cjs <Console with FDAI_CONSOLE_TEAMS_TAB on> [folder for pictures]
+//   NODE_PATH=<playwright> node console_rs/tests/teams_tab_browser.manual.cjs <Console with FDAI_CONSOLE_TEAMS_TAB on> [folder for pictures]
+// CI does not run it, because it needs a running Console. The unit tests in teams_tab.rs cover who may frame a page.
 // Pages at https://teams.microsoft.com are answered here, so nothing reaches Microsoft. The Console gets an
 // https address in the browser, because the Teams library opens no other.
 const assert = require("node:assert");

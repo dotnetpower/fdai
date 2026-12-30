@@ -1053,7 +1053,7 @@
     "console_rs/tests/support_case_opening_contract.test.cjs": "a4cce1d739b92502594dc93da66a354014225bf75995adb72f43ccbeebed7ebd",
     "console_rs/tests/system_map.test.cjs": "630d2a4ede92693cc1590428727a74f0028f92a994179daefe67aeb9981f9e48",
     "console_rs/tests/task_screens.test.cjs": "46aceb7860c98cd2a8f35cd9888a20cda4369597f7a7e8e8f0bb1332e5117d64",
-    "console_rs/tests/teams_tab_browser.check.cjs": "b244b700a7662a6d3bb38743d3a956954dc18cc459ba197cc1658548a3d7fcda",
+    "console_rs/tests/teams_tab_browser.manual.cjs": "697b6b7ee5e618ff919939a4d2e2c08ee48a7dec3a501edf67a45c5f67833cdc",
     "console_rs/tests/threat_coverage_routes.rs": "5c49fa91cc72ea197a9c3c06ac6f36835aa571257c738306721d368867b448cd",
     "console_rs/tests/top_level_panels_contract.test.cjs": "aec1ad5f46d6d22d8cb6c0149612eba42d7c648f9a9e1dc77b04fafa4b94f913",
     "console_rs/tests/xlsx_export_routes.rs": "3e7afddf34eb8516671102bc16a9ac5ebc506b47f0ba1ee566df111db85e7ae7",
@@ -1822,7 +1822,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
     "tools_rs/fdai-xtask/tests/integration.rs": "c4cc4a9e4b58df256cd0ea18c7f09a886fa96f6c5457bb0583a5b1a30685c888"
   },
-  "generated_at": "2026-12-30T13:20:27Z",
+  "generated_at": "2026-12-30T13:52:01Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
