@@ -267,15 +267,10 @@ pub(super) fn role_satisfies_expected(actual_role: &str, expected_role: &str) ->
     {
         return true;
     }
-    if act.starts_with("fdai vm forensic snapshot reader")
-        && exp == "fdai vm forensic snapshot reader"
-    {
-        return true;
-    }
-    if act.starts_with("fdai vm task runner") && exp == "fdai vm task runner" {
-        return true;
-    }
-    false
+    // These custom roles end with a suffix of the installation.
+    ["fdai vm forensic snapshot reader", "fdai vm task runner", "fdai db restore drill operator"]
+        .iter()
+        .any(|role| exp == *role && act.starts_with(role))
 }
 
 fn is_forbidden_role_hit(entry: &AzureIdentityEntry, ra: &ObservedRoleAssignment) -> bool {
@@ -365,11 +360,13 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment' \
         GROUP BY 1";
 
+    // A row keeps its time while nothing changes, so the last complete scan says when this was checked.
     let fresh_sql = "SELECT \
-        COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), ''), \
-        COALESCE(FLOOR(EXTRACT(EPOCH FROM (now() - max(updated_at))))::bigint::text, '') \
-        FROM ontology_resource \
-        WHERE object_type = 'Resource' AND properties->>'type' IN ('managed-identity', 'authorization.role-assignment')";
+        COALESCE(to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+        COALESCE(FLOOR(EXTRACT(EPOCH FROM (now() - at)))::bigint::text, '') \
+        FROM (SELECT GREATEST((SELECT max(updated_at) FROM ontology_resource \
+             WHERE object_type = 'Resource' AND properties->>'type' IN ('managed-identity', 'authorization.role-assignment')), \
+            (SELECT (value->'deep_scan'->>'observed_at')::timestamptz FROM state_kv WHERE key = 'observation-campaign:source:inventory' AND value->'deep_scan'->>'status' = 'healthy')) AS at) checked";
 
     let (mi_res, ra_res, cnt_res, fresh_res, secrets) = tokio::join!(
         state.db.query_single_readonly(mi_sql),
@@ -1735,10 +1732,10 @@ mod deployment_identities_tests {
         // Strict role check: Storage "Reader and Data Access" must NOT satisfy ARM "Reader"
         assert!(!role_satisfies_expected("Reader and Data Access", "Reader"));
         assert!(role_satisfies_expected("FDAI Reader v1 prod", "Reader"));
-        assert!(role_satisfies_expected(
-            "FDAI VM Task Runner 1a2b3c4d",
-            "FDAI VM Task Runner"
-        ));
+        for role in ["FDAI DB Restore Drill Operator", "FDAI VM Task Runner"] {
+            assert!(role_satisfies_expected(&format!("{role} 1a2b3c4d"), role));
+            assert!(!role_satisfies_expected(&format!("{role} 1a2b3c4d"), "Reader"));
+        }
 
         // Suffix-first disambiguates devgw-executor even with shared component tag
         // and multi-suffix matches ingestion-worker & scheduler without tags

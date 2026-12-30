@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(snap["is_sample"], false);
         assert!(snap["setup_guidance"]["required_permissions"]
             .as_array()
-            .is_some_and(|a| a.len() == 2));
+            .is_some_and(|a| a.contains(&json!("Policy.Read.All"))));
     }
 
     #[test]

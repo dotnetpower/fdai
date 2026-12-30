@@ -17,6 +17,7 @@ pub(super) const DEFINITIONS_HREF: &str = "/governance/rules?framework=mandatory
 /// Console-only causes for controls that no engine advisory explains.
 pub(super) const CAUSE_NO_EVIDENCE: &str = "no_evidence_yet";
 pub(super) const CAUSE_ABSTAINED: &str = "evaluation_abstained";
+pub(super) const CAUSE_NO_COST: &str = "no_budget_alert_yet";
 
 const TELEMETRY_SILENCE_PREFIX: &str = "telemetry_silence_";
 
@@ -175,6 +176,7 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
         Fix::Scope,
     ),
     guide(CAUSE_NO_EVIDENCE, ("No evidence collected yet", "아직 수집된 자료가 없음"), Fix::Scope),
+    guide(CAUSE_NO_COST, ("No budget alert received yet", "예산 경보를 아직 받지 못함"), Fix::AlertIntake),
     guide(
         CAUSE_ABSTAINED,
         ("Not enough data to judge yet", "판단할 자료가 아직 부족함"),
@@ -321,10 +323,7 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
     guide(
         "egress_paths_unwatched",
         ("Some networks reach the internet unrecorded", "인터넷 통신이 기록되지 않는 네트워크가 있음"),
-        instruct(
-            AZURE_CLI,
-            "az network watcher flow-log create --location <region> --name <name> --vnet <vnet-id> --storage-account <storage-account-id> --workspace <workspace-id> --traffic-analytics true",
-        ),
+        Fix::Setup("flow"),
     ),
     guide(
         "prereq_cost_runbook_shadow_and_billing_lag",
@@ -349,7 +348,7 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
     ),
 ];
 
-/// Entra tables are exported tenant-wide, so no Console screen can turn them on.
+/// Entra tables are exported for the whole tenant, with one diagnostic setting.
 const ENTRA_TABLES: [&str; 6] = [
     "auditlogs",
     "signinlogs",
@@ -363,7 +362,11 @@ const ENTRA_TABLES: [&str; 6] = [
 pub(super) fn cause_guide(code: &str) -> Option<CauseGuide> {
     if let Some(table) = code.strip_prefix(TELEMETRY_SILENCE_PREFIX) {
         let fix = if ENTRA_TABLES.contains(&table) {
-            ENTRA_DIAGNOSTICS
+            Fix::Setup("entra")
+        } else if table == "azureactivity" {
+            Fix::Setup("activity")
+        } else if ["appservice", "azurediagnostics", "azkv"].iter().any(|kind| table.starts_with(kind)) {
+            Fix::Setup("resources")
         } else {
             Fix::Scope
         };
@@ -456,7 +459,8 @@ pub(super) fn describe(code: &str, advisory: &Value) -> Value {
             title_ko = format!("{title_ko}: {table}");
         }
     }
-    json!({ "title_en": title_en, "title_ko": title_ko, "fix": fix })
+    let setup = if let Fix::Setup(id) = g.fix { id } else { "" };
+    json!({ "title_en": title_en, "title_ko": title_ko, "fix": fix, "setup": setup })
 }
 
 fn setup_href(id: &str) -> String {

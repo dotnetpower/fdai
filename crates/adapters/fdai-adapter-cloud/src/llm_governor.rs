@@ -239,6 +239,12 @@ impl GlobalLlmGovernor {
         self.mode.store(mode_to_u8(mode), Ordering::Release);
     }
 
+    /// The limits of AI use that this program keeps now.
+    #[must_use]
+    pub fn budget_limits(&self) -> Option<BudgetLimits> {
+        self.ledger.limits()
+    }
+
     pub fn update_budget_limits(&self, limits: BudgetLimits) {
         self.ledger.update_limits(limits);
     }

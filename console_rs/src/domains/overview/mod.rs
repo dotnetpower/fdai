@@ -4,10 +4,12 @@
 //! Domain 1: 전체 현황 (`overview`, 7 panels).
 //! Owned by the `overview` domain stream.
 //!
-//! Pure-Rust Axum handlers for `/` and `/overview`, plus 8 JSON API endpoints:
+//! Pure-Rust Axum handlers for `/` and `/overview`, plus 11 JSON API endpoints:
 //! - `/api/v1/overview/summary`
 //! - `/api/v1/overview/dashboard`
 //! - `/api/v1/overview/resources`
+//! - `/api/v1/overview/resources/map`: every resource in a few numbers, for the 2D and the 3D map
+//! - `/api/v1/overview/resources/view`: the view that this person chose last
 //! - `/api/v1/overview/outcomes`
 //! - `/api/v1/overview/subscriptions`
 //! - `/api/v1/overview/control-assurance`
@@ -49,6 +51,7 @@ use part1_panel_ids::{
     ResourcesQuery, VerticalsQuery, API_ENDPOINTS, MAX_AUTH_HEADER_BYTES, PANELS,
 };
 pub use part1_panel_ids::{panel_ids, router};
+mod resource_map;
 mod part2_overview_cost_governance;
 #[allow(unused_imports)]
 use part2_overview_cost_governance::{api_overview_cost_governance, api_overview_llm_cost};

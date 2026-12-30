@@ -1244,3 +1244,26 @@ mod multi_workspace {
         assert_eq!(cov.subscriptions[0].detail, "workspace_query_failed");
     }
 }
+
+#[test]
+fn a_source_without_any_record_is_told_apart_from_a_few_undecided_ones() {
+    use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
+        evaluate_mandatory_monitoring_readiness, MandatoryMonitoringReport, MandatoryMonitoringRuntimeContext,
+    };
+    let (blind, partly) = (String::from("fdai.mon.ex-10"), String::from("fdai.mon.ex-07"));
+    let mut report = MandatoryMonitoringReport {
+        control_statuses: BTreeMap::from([
+            (blind.clone(), MandatoryEvaluationStatus::Unobserved),
+            (partly.clone(), MandatoryEvaluationStatus::Compliant),
+        ]),
+        ..MandatoryMonitoringReport::default()
+    };
+    let abstention = LaneAbstention { source: String::from("test"), reason: String::from("source_unreadable"), controls: vec![blind.clone(), partly] };
+    for _ in 0..2 {
+        lanes::abstain_controls(&mut report, &abstention, T0);
+    }
+    let context = MandatoryMonitoringRuntimeContext { observer_enabled: true, last_report: Some(report), ..Default::default() };
+    let ready = evaluate_mandatory_monitoring_readiness(&MandatoryMonitoringPolicy::default(), &context);
+    let unread: Vec<_> = ready.controls.iter().filter(|c| c.nothing_read).map(|c| c.control_id.clone()).collect();
+    assert_eq!(unread, [blind]);
+}

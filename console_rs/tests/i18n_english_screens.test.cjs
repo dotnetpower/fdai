@@ -549,3 +549,22 @@ test("the lab screens have no Korean left in English", () => {
   }
   assert.deepEqual([...left], []);
 });
+
+test("every collection state of the detection screen has an English word", () => {
+  const i18n = loadEngine("operations");
+  const source = fs.readFileSync(path.join(ROOT, "templates/operations/scripts/05d-detection-screen.js"), "utf8");
+  const own = vm.runInNewContext(`(${/const DET_WORD_EN = (\{.*?\});/.exec(source)[1]})`);
+  const states = vm.runInNewContext(`(${/const detStateKo = [\s\S]*?const m = (\{[\s\S]*?\});/.exec(source)[1]})`);
+  assert.ok(Object.keys(states).length > 5);
+  assert.deepEqual(Object.values(states).filter((ko) => HANGUL.test(own[ko] || i18n.translate(ko))), []);
+});
+
+test("a conversation without a screen names the chat as its start", () => {
+  const source = fs.readFileSync(path.join(ROOT, "templates/evidence/scripts/records/01-conversations.js"), "utf8");
+  const start = (en) => vm.runInNewContext(`${/function cvStart\(raw\) \{[\s\S]*?\n    \}/.exec(source)[0]}; cvStart`, { gcTx: (ko, english) => (en ? english : ko) });
+  for (const raw of ["온톨로지 · 활성 스코프", "Ontology · 활성 스코프"]) {
+    assert.equal(start(true)(raw), "AI Chat");
+    assert.equal(start(false)(raw), "AI 채팅");
+  }
+  assert.equal(start(false)("운영 / GPU 현황 (item=vm-a) · [focus::vm-a]"), "운영 / GPU 현황");
+});

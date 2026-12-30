@@ -1,5 +1,28 @@
-          <section class="panel-view" data-panel-id="detection-readiness" data-parts data-hub-root="alert-quality" data-panel-title="탐지 커버리지" data-panel-summary="탐지할 수 없는 위협, 데이터 수집기 상태, 필수 관제 준비 상태" hidden>
+          <section class="panel-view" data-panel-id="detection-readiness" data-parts data-hub-root="alert-quality" data-panel-title="탐지 커버리지" data-panel-summary="탐지 중인 필수 관제, 켜야 보이는 것, 위협별 탐지 상태" hidden>
             <div id="detCoverageSummaryItems" class="fp-figures" role="group" aria-label="탐지 커버리지 요약"></div>
+
+            <section class="fp-card" id="mandatoryReadinessCard" aria-labelledby="mandatoryReadinessTitle" data-i18n-skip>
+              <div class="fp-card-head">
+                <h3 id="mandatoryReadinessTitle">켜야 보이는 관제</h3><span class="fp-count" id="mandatoryReadinessCount" role="status"></span>
+                <button type="button" class="cs-btn is-end" id="mandatoryReadinessRefresh" data-action-surface="none">새로고침</button>
+              </div>
+              <div class="fp-card-body" id="mandatoryReadinessBody"></div>
+            </section>
+
+            <section class="fp-card" id="detExactCard" aria-labelledby="detExactTitle" data-i18n-skip hidden>
+              <div class="fp-card-head"><h3 id="detExactTitle">더 정확하게</h3><span class="fp-count" id="detExactCount"></span></div>
+              <div class="fp-card-body" id="detExactBody"></div>
+            </section>
+
+            <section class="fp-card" id="detControlsCard" aria-labelledby="detControlsTitle" data-i18n-skip hidden>
+              <div class="fp-card-head"><h3 id="detControlsTitle">전체 관제</h3><span class="fp-count" id="detControlsCount" role="status"></span></div>
+              <div class="fp-card-body"><div class="fp-toolbar" id="detControlsTools"></div><div id="detControlsBody"></div></div>
+            </section>
+
+            <section class="fp-card" id="detChoiceCard" aria-labelledby="detChoiceTitle" data-i18n-skip hidden>
+              <div class="fp-card-head"><h3 id="detChoiceTitle">필요할 때 켜는 것</h3></div>
+              <div class="fp-card-body" id="detChoiceBody"></div>
+            </section>
 
             <section class="fp-card" id="threatCoverageMatrixCard" aria-label="위협별 탐지 상태">
               <div class="fp-card-head"><h3 id="threatCoverageMatrixTitle">위협별 탐지 상태</h3><span class="fp-count" id="threatCoverageSummaryBadges" role="status"></span></div>
@@ -8,9 +31,10 @@
                   <div class="fp-toolbar">
                     <div class="fp-chips" id="threatCoverageFilters" role="group" aria-label="탐지 상태">
                       <button type="button" class="fp-chip is-active" data-tc-filter="all" aria-pressed="true">전체</button>
-                      <button type="button" class="fp-chip" data-tc-filter="blindspot_unknown" aria-pressed="false">탐지 안 됨</button>
-                      <button type="button" class="fp-chip" data-tc-filter="degraded_stale" aria-pressed="false">일부 · 지연</button>
-                      <button type="button" class="fp-chip" data-tc-filter="verified_covered" aria-pressed="false">탐지 중</button>
+                      <button type="button" class="fp-chip" data-tc-filter="gap" aria-pressed="false">탐지 안 됨</button>
+                      <button type="button" class="fp-chip" data-tc-filter="some" aria-pressed="false">일부만 탐지</button>
+                      <button type="button" class="fp-chip" data-tc-filter="on" aria-pressed="false">탐지 중</button>
+                      <button type="button" class="fp-chip" data-tc-filter="none" aria-pressed="false">관제 밖</button>
                     </div>
                     <select class="cs-select is-end" id="threatCoverageLayer" aria-label="책임 계층">
                       <option value="all">모든 책임 계층</option>
@@ -23,7 +47,7 @@
                 <div id="threatCoverageState"></div>
                 <div class="ops-rows" id="threatCoverageTableWrap" hidden>
                   <table class="cs-table" id="threatCoverageMatrixTable" aria-label="위협별 탐지 상태">
-                    <thead><tr><th scope="col">위협</th><th scope="col">탐지 상태</th><th scope="col">기록이 있는 리소스</th><th scope="col">마지막 기록</th><th scope="col">책임 계층</th></tr></thead>
+                    <thead><tr><th scope="col">위협</th><th scope="col">탐지 상태</th><th scope="col">관련 관제</th><th scope="col">책임 계층</th></tr></thead>
                     <tbody id="threatCoverageMatrixBody"></tbody>
                   </table>
                 </div>
@@ -55,17 +79,6 @@
                   </table>
                 </div>
                 <div id="detPager"></div>
-              </div>
-            </section>
-
-            <section class="fp-card" id="mandatoryReadinessCard" aria-labelledby="mandatoryReadinessTitle" data-i18n-skip>
-              <div class="fp-card-head">
-                <h3 id="mandatoryReadinessTitle">필수 관제 준비 상태</h3>
-                <button type="button" class="cs-btn is-end" id="mandatoryReadinessRefresh" data-action-surface="none">새로고침</button>
-              </div>
-              <div class="fp-card-body mm-root mm-stack">
-                <p class="ops-note" id="mandatoryReadinessDesc"></p>
-                <div class="mm-stack" id="mandatoryReadinessBody"></div>
               </div>
             </section>
           </section>

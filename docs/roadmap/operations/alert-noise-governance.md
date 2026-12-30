@@ -395,6 +395,28 @@ it, and Core checks each message again before it sends it. A mute is one `runtim
 after its end. An older Core ignores these records and sends every message; the screen says so when Core has
 not confirmed a mute.
 
+#### What a mute changed, and what could help next
+
+The alert screen compares each mute with the seven days before it: alerts a day inside its range, alerts a day
+outside it, the messages kept back, and how many of those became an incident. The result reads "better" only when
+the alerts got fewer and none became an incident. It reads "too early to tell" below 20 alerts on either side or
+with less than one day of records before the mute. When incidents cannot be read, the screen says so instead of
+showing zero.
+
+The comparison is counted from the alert, mute and audit records that already exist, each time the screen opens.
+FDAI stores no totals and no record of who opened which screen.
+
+| Suggestion | Condition |
+|------------|-----------|
+| Turn on again | A muted alert became an incident. A person cannot hide this one. |
+| Mute test work | One account caused at least 50 mutable alerts on two or more of the last seven days in places with the same test prefix. After two quick ends within 30 days, the suggestion covers only the places of that work. |
+| Mute a kind | One kind was only checked at least five times on three or more of the last 30 days, and none became an incident. |
+
+The screen shows one suggestion at a time and only after 14 days of records, except for "turn on again". A
+suggestion opens the filled-in form with its preview, and nothing changes before a person saves it. "Do not
+suggest" hides it for 30 days as a `runtime:alert-suggestion:<id>` record that holds only the end time; the audit
+record holds who did it.
+
 ## 9. Delivery sequence and exit evidence
 
 These are dependency-ordered exit conditions, not completion claims or rollout dates. The

@@ -122,6 +122,37 @@ async fn refresh(client: &mut PgWireClient, id: &str, standing: &Standing) -> Re
     client.simple_query(&sql).await.map(|_| ())
 }
 
+/// IDs of the open alerts of `kinds` whose resource was deleted after the alert last saw it. Two records
+/// have to agree: Azure reported the deletion of exactly this resource, and the inventory does not hold
+/// it. A resource that is only missing proves nothing, because the inventory does not cover every type.
+pub(crate) async fn alerts_of_deleted_resources(
+    client: &mut PgWireClient,
+    source: &str,
+    kinds: &[&str],
+) -> Result<BTreeSet<String>, String> {
+    let kinds: Vec<String> = kinds.iter().map(|kind| pg_quote_literal(kind)).collect();
+    let found = client
+        .simple_query(&format!(
+            "WITH open AS MATERIALIZED ( \
+                SELECT value->>'alert_id' AS id, lower(value->>'resource') AS resource, value->>'detected_at' AS seen \
+                FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+                  AND value->>'surface' = {} AND value->>'category' IN ({}) \
+                  AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged')), \
+              gone AS MATERIALIZED (SELECT * FROM open WHERE NOT EXISTS ( \
+                SELECT 1 FROM ontology_resource r WHERE r.object_type <> 'Change' AND lower(r.id) = open.resource)) \
+             SELECT gone.id FROM gone WHERE EXISTS ( \
+                SELECT 1 FROM ontology_resource c WHERE c.object_type = 'Change' \
+                  AND 'arm.resourcechange.delete' IN (c.properties->>'type', c.properties->>'change_kind') \
+                  AND lower(COALESCE(NULLIF(c.properties->>'target_resource_id', ''), c.properties->>'target_ref')) = gone.resource \
+                  AND COALESCE(NULLIF(c.properties->>'effective_at', ''), \
+                        to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) >= gone.seen)",
+            pg_quote_literal(source),
+            kinds.join(",")
+        ))
+        .await?;
+    Ok(found.rows.into_iter().filter_map(|row| row.into_iter().next().flatten()).collect())
+}
+
 /// Raises, refreshes and ends the alerts of `kinds`, and returns the alerts that people get now.
 /// `is_over` gets the alert ID and the evidence of an open alert whose condition is not in `standing`.
 pub(crate) async fn keep_standing_alerts(

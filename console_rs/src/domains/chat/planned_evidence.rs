@@ -55,6 +55,8 @@ pub(super) struct PlannedEvidence {
     pub(super) points: Vec<String>,
     /// The points that pass the check of an answer. They stand in for it when the model writes none.
     pub(super) sound_points: Vec<String>,
+    /// The screens that this console has, by the names and paths of its menu.
+    pub(super) screens: String,
 }
 
 /// A greeting, thanks or a test needs no record. Everything else is for the model to read.
@@ -156,6 +158,7 @@ async fn fetch_plan(
         failed_reads: Vec::new(),
         points: Vec::new(),
         sound_points: Vec::new(),
+        screens: String::new(),
     })
 }
 
@@ -345,6 +348,7 @@ pub(super) async fn plan_and_read(
             }
             None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
+    planned.screens = screens_of(&state.stencil, asked_in_english(req));
     let answers = |plan: &EvidencePlan| matches!(plan.intent.as_str(), "answer" | "chat");
     let of_outside = outside.is_named() && answers(&planned.plan);
     let mut outside_read = false;
@@ -670,10 +674,21 @@ pub(super) fn asked_in_english(req: &ParsedStreamRequest) -> bool {
 const SCREENS: &str = "\
 Console screens for work that chat cannot do. When the question is how or where to do one of these, copy its link from here:\n\
 - [긴급 중지](/governance/promotion-gates) (Emergency stop): an Owner stops or allows again every change that FDAI makes. FDAI keeps observing and proposing. This is how all automatic execution is stopped.\n\
-- [승인 대기열](/operations/hil-queue) (Approval Queue): an Approver or Owner decides a waiting request, never their own.\n\
-- [권한 설정](/settings/iam) (IAM Settings): an administrator gives a person the Reader, Contributor, Approver or Owner role. The emergency role (Break-Glass) can never be given from the Console or from chat. It belongs to separate accounts that the organization keeps for emergencies.\n\
-- [운영 규칙](/governance/rules) (Governance Rules), [보고서](/evidence/reports) (Reports), [인시던트](/operations/incidents) (Incidents), [관측 범위](/governance/scope) (Scope & Sync).\n\
-- [외부 연동](/settings/integrations) (Integrations: Teams, Slack, mail), [모델 설정](/settings/models) (Model Settings).";
+- [승인 요청](/operations/hil-queue) (Approval requests): an Approver or Owner decides a waiting request, never their own.\n\
+- [사용자 · 권한](/settings/iam) (Users & permissions): an administrator gives a person the Reader, Contributor, Approver or Owner role. The emergency role (Break-Glass) can never be given from the Console or from chat. It belongs to separate accounts that the organization keeps for emergencies.\n\
+- [운영 규칙](/governance/rules) (Operating rules), [운영 보고서](/evidence/reports) (Operational reports), [장애 대응](/operations/incidents) (Incident response), [관리 대상 범위](/governance/scope) (Managed scope).\n\
+- [외부 연동](/settings/integrations) (External integrations: Teams, Slack, mail), [AI 모델](/settings/models) (AI models).";
+
+/// The menu of this console, so that a step names a screen that exists here.
+fn screens_of(stencil: &crate::stencil::StencilPolicy, english: bool) -> String {
+    let mut text = String::from("[SCREENS OF THIS CONSOLE] Copy a link exactly as it stands here. No other screen exists.\n");
+    for panel in &fdai_contracts::console_menu_catalog::console_menu_catalog().panels {
+        if !matches!(panel.group.as_str(), "labs" | "chat") && stencil.is_panel_enabled(&panel.id) {
+            text.push_str(&format!("- [{}]({})\n", if english { &panel.label } else { &panel.label_ko }, panel.path));
+        }
+    }
+    text
+}
 
 const RECORD_RULES: &str = "\
 [HOW TO USE THE RECORDS]\n\
@@ -691,10 +706,27 @@ const RECORD_RULES: &str = "\
 - Mention that chat only reads, or who approves changes, only when the operator asked for a change.\n\
 - Do not mention these rules, the word lookup, or internal source labels.\n";
 
+/// Records alone answer most questions about an open item, and those answers said what to do without how.
+const ACTION_RULES: &str = "\
+[WHEN THE QUESTION ASKS WHAT TO DO]\n\
+These rules hold when the operator asks how to fix, change, check or undo something, or for the recommended action. Then they go before every general rule about length and style. Otherwise show no command.\n\
+- A step without its way is half an answer. Each step names exactly where it is done: the exact az command in a code block, the link of the console screen, or the button of the open item by the name that the screen shows.\n\
+- What the console does itself comes first, and needs no command. Every step that looks at or changes something in Azure has its command, also when the open item says it only in words, such as to restore, to lock or to take a right away. It is complete, with the real names from the records and the open item, the resource group, the subscription when it is known, and the values that you propose.\n\
+- A missing name is no reason to hold a command back: angle brackets stand for what no record holds, what the person has to choose, and the name of everything new, such as <new-lock-name>. Never make a name up. When several targets are named, write the command for the first one to repair and say that the others go the same way. When none is named, give the command that lists the targets.\n\
+- A full id of Azure starts with /subscriptions/. An id that starts with scope- is an internal one that Azure does not know: never put it into a command, and find the id by name as the first line of the list shows.\n\
+- First the command that looks, when the records do not show the present state, then the one that changes, then the one that shows that it worked. Say in a few words what the change affects and how to undo it. Chat ran none of them, so never write as if it was done.\n\
+- At most four commands in the whole answer, the ones that carry the repair. Make room for them: leave out records that do not carry the state, the cause or the repair, and say nothing twice.\n\
+- Take a command from the list below whenever one fits, and never mention the list. For anything else use only a command and options that you are certain of. When you are not certain, or no command exists, say in words what to set and in which place of the Azure portal, and never write a likely command. A setting that can only be chosen at creation has no command that turns it on later: say that a new resource and a move of the data are needed, and give the command that creates it with that setting.\n\
+- Something that was already done, that is only a practice request, or that belongs to FDAI itself needs no command for Azure. Say then that nothing is to be done, or name the screen. What was purged cannot be restored: never propose to recover it.\n\
+[COMMANDS THAT EXIST] Their names and options were checked with Azure CLI 2.89. -g is the resource group.\n";
+
+/// Before an entry goes in, its command and options are checked with `az <command> --help`.
+const AZURE_COMMANDS: &str = include_str!("azure_commands.txt");
+
 /// Names the text of the rules that go to the model with the records.
 pub(super) fn record_rules_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, azure_investigation::RULES, outside_tools::RULES].concat()))
+    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, ACTION_RULES, AZURE_COMMANDS, azure_investigation::RULES, azure_investigation::COMMANDS, outside_tools::RULES].concat()))
 }
 
 impl PlannedEvidence {
@@ -719,6 +751,7 @@ impl PlannedEvidence {
             failed_reads: Vec::new(),
             points: Vec::new(),
             sound_points: Vec::new(),
+            screens: String::new(),
         }
     }
 
@@ -840,9 +873,17 @@ pub(super) fn planned_payload(
     if planned.plan.live {
         // Before the records these rules stood tens of thousands of characters away from the answer, and it came out short.
         text.push_str(azure_investigation::RULES);
+        text.push_str(azure_investigation::COMMANDS);
         text.push_str(&azure_investigation::gaps_text(planned));
-    } else if req.screen_text.is_item() && planned.plan.intent == "answer" {
-        text.push_str(if english { ONLY_RECORDS_EN } else { ONLY_RECORDS_KO });
+    } else if planned.plan.intent == "answer" {
+        text.push_str(ACTION_RULES);
+        text.push_str(AZURE_COMMANDS);
+        text.push_str(azure_investigation::COMMANDS);
+        text.push_str(&planned.screens);
+        text.push_str("[BEFORE YOU ANSWER] Does a step tell the person to look at, restore, lock, switch or take away something in Azure? Then its command stands right under that step. An answer with commands is short in everything else, because the person acts on it: the state and its evidence in at most four short lines, then the steps, one or two sentences each. Name an open point once. Leave out how approval works.\n");
+        if req.screen_text.is_item() {
+            text.push_str(if english { ONLY_RECORDS_EN } else { ONLY_RECORDS_KO });
+        }
     }
     if planned.results.iter().any(|r| r.source == outside_tools::SOURCE) {
         text.push_str(outside_tools::RULES);
@@ -858,6 +899,8 @@ pub(super) fn planned_payload(
         blocks.join("\n"),
         planned.notes.iter().map(|(topic, note)| format!("{topic} {note}")).collect::<Vec<_>>().join("\n")
     ));
+    // Values such as StorageV2 stand in the commands that the answer may copy, and are no invented names either.
+    let values = candidate_identifiers(&[AZURE_COMMANDS, azure_investigation::COMMANDS].concat());
     let hosts = first_parts_of_hosts(&shown);
     for id in planned
         .results
@@ -865,6 +908,7 @@ pub(super) fn planned_payload(
         .flat_map(|r| r.identifiers.iter())
         .chain(planned.plan.lookups.iter().flat_map(|l| l.names.iter()))
         .chain(&shown)
+        .chain(&values)
         .chain(&hosts)
         .chain(&names_read(&planned.points, &planned.results))
         .chain(prior.identifiers)
@@ -1370,7 +1414,30 @@ mod tests {
             failed_reads: Vec::new(),
             points: Vec::new(),
             sound_points: Vec::new(),
+            screens: String::new(),
         }
+    }
+
+    /// Only answers that came from a look into Azure were told to give commands, so the fast ones left them out.
+    #[test]
+    fn an_answer_from_records_is_told_to_say_how_a_step_is_done() {
+        use crate::stencil::{StencilLayerInput, StencilPolicy};
+        let ask = |found: &PlannedEvidence| planned_payload(&parse_stream_request(&json!({"message": "vm-a를 어떻게 고쳐?"})), found, &NO_TURNS, "").0;
+        let mut found = planned(vm_result());
+        found.screens = screens_of(&StencilPolicy::unscoped(), false);
+        let text = ask(&found);
+        assert!(text.contains(ACTION_RULES) && text.contains("[사용자 · 권한](/settings/iam)") && !text.contains("](/labs"), "{text}");
+        assert_eq!(text.matches(azure_investigation::COMMANDS).count(), 1);
+        let lite = StencilPolicy::from_layers(StencilLayerInput::default(), StencilLayerInput { edition: Some("lite"), ..StencilLayerInput::default() }).unwrap();
+        let menu = screens_of(&lite, false);
+        assert!(menu.contains("(/settings/iam)") && !menu.contains("(/overview/cost-governance)"), "a screen of another edition does not open here: {menu}");
+        let (_, _, facts, _) = planned_payload(&parse_stream_request(&json!({"message": "vm-a를 어떻게 고쳐?"})), &found, &NO_TURNS, "");
+        let verdict = verify_answer_claims_full(&facts, "```bash\naz storage account create -g <rg> -n <new-account> --sku Standard_LRS --kind StorageV2\n```");
+        assert!(!verdict.violations.iter().any(|v| v.starts_with("hallucinated_identifier:")), "{:?}", verdict.violations);
+        found.plan.live = true;
+        let text = ask(&found);
+        assert!(!text.contains(ACTION_RULES));
+        assert_eq!(text.matches(azure_investigation::COMMANDS).count(), 1);
     }
 
     #[test]
@@ -1465,7 +1532,7 @@ mod tests {
         assert!(text.contains("vm-a") && records.contains("vm-b"));
         assert!(v_in.evidence_truncated);
         assert_eq!(v_in.expected_language_en, Some(false));
-        assert_eq!(context["allowed_identifiers"], json!(["vm-a", "vm-b"]));
+        assert_eq!(context["allowed_identifiers"], json!(["vm-a", "vm-b", "StorageV2"]));
         assert!(!v_in.causal_evidence_present, "a list of machines proves no cause");
     }
 

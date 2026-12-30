@@ -1,7 +1,7 @@
 ---
 title: 심층 DB-DR 복원 훈련 런북
 translation_of: db-dr-drill.md
-translation_source_sha: 952a773c709c91928dfecc727e7d884732af1935
+translation_source_sha: cee7d9773e59f474b6af1e34966c3fc8600b6596
 translation_revised: 2026-12-31
 ---
 
@@ -39,8 +39,9 @@ translation_revised: 2026-12-31
    기본 프로필을 선택합니다. `az account show`가 포크에서 설정한
    `FDAI_EXPECTED_SUBSCRIPTION_ID`와 일치하는 구독을 반환하는지 확인합니다.
 4. 원본 그룹과 다른 격리 대상 리소스 그룹이 있어야 합니다. 자동 훈련 설계에서 전용 DB-DR
-   신원은 원본 서버 Reader, 대상 그룹 범위의 PostgreSQL Flexible Management Service Contributor,
-   ACR 이미지 가져오기, 상태 저장소 시크릿 읽기 권한만 받으며 실행기 신원이 아닙니다.
+   신원은 원본 서버 Reader, 대상 그룹 범위의 사용자 지정 역할 FDAI DB Restore Drill Operator,
+   ACR 이미지 가져오기, 상태 저장소 시크릿 읽기 권한만 받습니다. 이 사용자 지정 역할은 해당 그룹의
+   PostgreSQL 유연한 서버를 읽고 만들고 바꾸고 지우는 일만 할 수 있습니다. 실행기 신원이 아닙니다.
 5. `FDAI_DR_DRILL_INTEGRITY_TABLES`에 작고 안정적인 테이블 1-16개를 지정합니다. 기본값은
    `alembic_version`입니다. 선택한 복원 간격에도 내용이 안정적인 애플리케이션 테이블만
    추가하세요.

@@ -11,6 +11,7 @@ use crate::repos::chat::{format_iso_utc_to_kst_en, LookupResult};
 use crate::repos::evidence::report_schedules::format_utc_rfc3339;
 use crate::repos::governance;
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, SETTING_GROUPS};
+use fdai_domain_core::llm_guardrails::BudgetLimits;
 use fdai_http_runtime::monitoring_settings::{work_hours, SettingKind, AZURE_CHANGE_KEY_PREFIX};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -32,6 +33,7 @@ struct Read {
     budgets: Option<Vec<Value>>,
     /// Names of accounts and subscriptions by their ID.
     names: HashMap<String, String>,
+    ai_use: Option<BudgetLimits>,
 }
 
 pub(super) async fn record(state: &AppState, auth: &SafeAuthHeaders, lookup: &EvidenceLookup, english: bool) -> LookupResult {
@@ -60,7 +62,7 @@ pub(super) async fn record(state: &AppState, auth: &SafeAuthHeaders, lookup: &Ev
         crate::operations_report::subscription_names(&state.db),
     );
     let measured = |read: Value| (read["measurement_status"] == "measured").then_some(read);
-    let mut read = Read { settings: measured(settings), work: measured(work), policy, budgets, names: HashMap::new() };
+    let mut read = Read { settings: measured(settings), work: measured(work), policy, budgets, names: HashMap::new(), ai_use: fdai_adapter_cloud::llm_governor::global_llm_governor().budget_limits() };
     let accounts: BTreeSet<String> = [&read.settings, &read.work]
         .into_iter()
         .flatten()
@@ -185,7 +187,26 @@ fn compose(lookup: &EvidenceLookup, read: &Read, english: bool) -> LookupResult 
             }
         }
     }
+    if let Some(limits) = read.ai_use.as_ref().filter(|_| groups.contains(&"limits")) {
+        result.total = result.total.map(|total| total + 1);
+        result.listed += 1;
+        result.lines.push(ai_use_line(limits, english));
+    }
     if unread == groups.len() { result.failed() } else { result }
+}
+
+/// What was used so far is not said, because every service counts for itself.
+fn ai_use_line(limits: &BudgetLimits, english: bool) -> String {
+    let tokens = |n: u64| {
+        let grouped = n.to_string().as_bytes().rchunks(3).rev().map(String::from_utf8_lossy).collect::<Vec<_>>().join(",");
+        // A Korean answer counts in units of ten thousand, and a number has to stand in the record as it is told.
+        if english || n < 10_000 || n % 10_000 != 0 { grouped } else { format!("{grouped} ({}만)", n / 10_000) }
+    };
+    let dollars = |micro: u64| format!("${:.2}", micro as f64 / 1_000_000.0);
+    format!(
+        "Limits of AI use by FDAI, in force now: {} tokens or {} in one hour, {} tokens or {} in one day. FDAI stops calling AI models at the first one that is reached. Each service counts for itself, and how much was used so far is not known here. They do not belong to the monitoring and are not on that screen.",
+        tokens(limits.hourly_token_cap), dollars(limits.hourly_cost_microusd_cap), tokens(limits.daily_token_cap), dollars(limits.daily_cost_microusd_cap),
+    )
 }
 
 impl Read {
@@ -368,6 +389,7 @@ mod tests {
             policy: Some(json!({ "lists": {}, "account_counts": {}, "numbers_in_use": { "mass_delete": 10, "work_hours": 918 } })),
             budgets: Some(Vec::new()),
             names: HashMap::new(),
+            ai_use: None,
         }
     }
 
@@ -393,6 +415,14 @@ mod tests {
         assert!(text.contains("- AI model model-a, up to capacity 50") && text.contains("sub-a (11111111-"), "{text}");
         assert!(text.contains("NOT registered, only seen") && text.contains("files.example.net"), "{text}");
         assert!(!text.contains("비상 계정"), "only the asked groups: {text}");
+    }
+
+    #[test]
+    fn the_limits_of_ai_use_are_told_with_the_limits_only() {
+        let read = Read { ai_use: Some(BudgetLimits::default()), ..empty() };
+        let told = |kind: &str| compose(&asked(&[kind]), &read, true).lines.join("\n").contains("10,000,000 tokens or $");
+        assert!(told("limits") && !told("egress"));
+        assert!(ai_use_line(&BudgetLimits::default(), false).contains("75,000,000 (7500만) tokens"));
     }
 
     #[test]

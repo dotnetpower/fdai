@@ -219,8 +219,12 @@
     /** A change that the Core describes as "subject from A to B", as [Korean, English]. */
     function opsChangeText(subject, from, to) {
       if (to === "restarted") return ["실행 중인 복제본을 새것으로 바꿈", "the running replicas are replaced by new ones"];
-      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", publicNetworkAccess: "공용 네트워크 접근", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전" }[subject] || subject;
-      const ko = (value) => value === "nothing" ? "없음" : value.replace(/^the settings of (\S+)$/, "$1의 설정으로 만든 새 리비전");
+      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", publicNetworkAccess: "공용 네트워크 접근", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전", "the firewall rules": "WAF 규칙", "the application gateway in front of the web servers": "웹 서버 앞의 Application Gateway" }[subject] || subject;
+      const ko = (value) => value === "nothing" || value === "none" ? "없음" : value
+        .replace(/^the settings of (\S+)$/, "$1의 설정으로 만든 새 리비전")
+        .replace(/^one in the new subnet (\S+), closed to the internet$/, "새 서브넷 $1에 1개, 인터넷에는 닫힌 상태")
+        .replace(/(CVE-[\d-]+): (no rule|a rule that is turned off|a rule that only logs|a rule that blocks)/g,
+          (_, cve, rule) => `${cve} ${{ "no rule": "규칙 없음", "a rule that is turned off": "꺼진 규칙", "a rule that only logs": "기록만 하는 규칙", "a rule that blocks": "차단하는 규칙" }[rule]}`);
       return [`${name}: ${ko(from)} → ${ko(to)}`, `${subject}: ${from} → ${to}`];
     }
     /**
@@ -236,6 +240,7 @@
         [/^(\S+) stayed below ([\d.]+)% while cost rose$/, (m) => `${name(m[1])} 값이 ${m[2]}% 아래인데 비용이 늘었습니다.`],
         [/^(\S+) reaches ([\d.]+)% in (\d+) hours$/, (m) => `${name(m[1])} 값이 약 ${m[3]}시간 뒤에 ${m[2]}%가 됩니다.`],
         [/^(\S+) doubles in about (\d+) hours$/, (m) => `${name(m[1])} 값이 약 ${m[2]}시간 뒤에 두 배가 됩니다.`],
+        [/^Another change waits until somebody has seen this undo work: (.+)$/, (m) => `같은 종류의 변경이 기다리고 있습니다. 되돌리기가 되는지 먼저 시험합니다. 시험 대상: ${opsChangeText(m[1], "", "")[0].split(": ")[0]}`],
         [/^(\d+) configuration changes within one hour$/, (m) => `한 시간 안에 설정이 ${m[1]}번 바뀌었습니다.`],
         [/^(\d+) security events within one hour for (.+)$/, (m) => `${m[2]}에서 한 시간 안에 보안 이벤트가 ${m[1]}건 생겼습니다.`],
       ];
@@ -316,6 +321,22 @@
       "tool.sync-siem-incident": ["보안 관제 장애 동기화", "Synchronize a SIEM incident"],
     };
 
+    /** What chat wrote into a request about its way back, its stop and its reach, as [Korean, English]. */
+    function opsChatOrderText(text) {
+      const known = {
+        "추가한 규칙만 정책에서 제거": "Remove only the added rule from the policy",
+        "이 배포로 만든 리소스를 모두 삭제": "Delete every resource that this deployment created",
+        "되돌리기 전에 요청을 처리하던 리비전으로 복원": "Return to the revision that served the requests before",
+        "선택한 리소스 1개": "One selected resource",
+        "선택한 Container App 1개": "One selected container app",
+        "선택한 WAF 정책을 쓰는 모든 사이트": "Every site that uses the selected WAF policy",
+        "새 게이트웨이와 서브넷. 기존 서버와 DNS는 바뀌지 않음": "A new gateway and subnet. The existing servers and the DNS do not change",
+      }[text];
+      if (known) return [text, known];
+      const set = text.match(/^조치 유형 (\S+)에 정해진 (방식|조건)$/);
+      return set ? [text, `The ${set[2] === "방식" ? "way" : "condition"} that is set for the action type ${set[1]}`] : null;
+    }
+
     /** The way back that an action promises. The audit log says it with the same words (EV_ROLLBACK_WAYS). */
     const OPS_ROLLBACK_WAYS = {
       scripted: ["정해진 절차로 되돌리기", "Undo by a prepared procedure"],
@@ -328,6 +349,8 @@
     function opsRollbackText(raw) {
       const ref = String(raw || "").trim();
       if (!ref) return null;
+      const chat = opsChatOrderText(ref);
+      if (chat) return [`기록된 방법: ${chat[0]}`, `Recorded way: ${chat[1]}`];
       return OPS_ROLLBACK_WAYS[ref.toLowerCase()] || (/^(?:rollback:|sha256:)/i.test(ref)
         ? ["되돌릴 기준이 저장되어 있음", "A state to return to is stored"]
         : [`기록된 방법: ${ref}`, `Recorded way: ${ref}`]);
@@ -418,7 +441,7 @@
         dependent_resource_degraded: ["연결된 리소스가 나빠지면 멈춤", "Stops when a connected resource gets worse"],
         "observer pod fails readinessprobe or gateway rejects enrollment": ["관측기가 준비되지 않거나 게이트웨이가 등록을 거절하면 멈춤", "Stops when the observer is not ready or the gateway rejects it"],
       }[text.toLowerCase()];
-      if (known) return known;
+      if (known || opsChatOrderText(text)) return known || opsChatOrderText(text);
       const back = text.match(/^FDAI stops and restores the resource after: (.+)$/);
       if (back) return [`멈추고 원래대로 되돌림: ${clauses(back[1])}`, `Stops and restores the resource after: ${plain(back[1])}`];
       const tell = text.match(/^FDAI stops and tells people after: (.+)\. It cannot restore the resource$/);
@@ -444,7 +467,7 @@
       if (raw.scope === "resource") return raw.count == null ? ["리소스 단위 (개수 기록 없음)", "Single resources (count not recorded)"] : [`리소스 ${raw.count}개`, `${raw.count} ${Number(raw.count) === 1 ? "resource" : "resources"}`];
       if (raw.scope === "resource_group") return ["리소스 그룹 전체", "The whole resource group"];
       if (raw.scope === "subscription") return ["구독 전체", "The whole subscription"];
-      return text && !/^Not known yet$/i.test(text) ? [text, text] : null;
+      return text && !/^Not known yet$/i.test(text) ? opsChatOrderText(text) || [text, text] : null;
     }
     // </fdai-ops-readable-text>
 

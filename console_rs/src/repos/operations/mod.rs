@@ -75,6 +75,8 @@ pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_r
 mod alert_accounts;
 mod alert_works;
 pub(crate) use alert_works::{fetch_alert_works, open_works, OpenWorks};
+mod alert_mute_effect;
+pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestion};
 mod alert_mutes;
 pub(crate) use alert_mutes::{end_alert_mute, fetch_alert_mutes, is_mute_id, preview_alert_mute, start_alert_mute, MuteRequest};
 mod urgent_alerts;

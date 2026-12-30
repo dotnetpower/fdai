@@ -7,7 +7,7 @@
 //! and the operator sends it with one click to the same endpoint that the screen of that feature uses.
 //! That endpoint checks the role, stores the request and, for a change, asks another person to approve.
 
-use super::change_judgment::{app_name, apps_found, cluster_lines, offered, order_check, without_action, SOURCE as PERMISSION};
+use super::change_judgment::{app_name, apps_found, cluster_lines, offered, order_check, request_note, without_action, SOURCE as PERMISSION};
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidencePlan, EvidencePlanCatalog};
@@ -274,6 +274,7 @@ fn change_order(
         choice("severity", ("중요도", "Severity"), "medium", &SEVERITIES),
         field("reason", ("이유", "Reason"), "textarea", req.raw_prompt.trim()),
     ]);
+    let summary = |english| request_note(&if targets.len() == 1 { check(english) } else { String::new() }, english);
     let named = |id: &str| if in_cluster { name_with_group(id) } else { short_name(id).to_string() };
     PlannedOrder {
         form: Some(json!({
@@ -294,12 +295,8 @@ fn change_order(
                 "rollback_ref": format!("조치 유형 {action}에 정해진 방식"),
                 "stop_condition": format!("조치 유형 {action}에 정해진 조건"),
                 "blast_radius": "선택한 리소스 1개",
-                "dry_run_summary": if targets.len() == 1 {
-                    let summary = format!("채팅에서 만든 요청이며, 모의 실행은 하지 않았습니다. 요청할 때 확인한 조건: {}", check(false).replace("**", ""));
-                    summary.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1500).collect::<String>()
-                } else {
-                    String::from("채팅에서 만든 요청이며, 모의 실행은 하지 않았습니다")
-                },
+                "dry_run_summary": summary(false),
+                "dry_run_summary_en": summary(true),
             },
             "fields": fields,
         })),
@@ -596,6 +593,8 @@ mod tests {
         assert_eq!(form["fields"][0]["value"], VM_A);
         assert_eq!(form["body"]["idempotency_key"], "chat-order-req-1");
         assert!(form["body"]["dry_run_summary"].as_str().unwrap().contains("하지 않았습니다"));
+        let english = form["body"]["dry_run_summary_en"].as_str().unwrap();
+        assert!(english.starts_with("The request came from chat") && !english.contains("요청"), "{english}");
     }
 
     #[test]

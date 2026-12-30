@@ -377,6 +377,7 @@ pub const REQUIRED_HOSTS: &[&str] = &[
     "login.microsoftonline.com",
     "sts.windows.net",
     "login.microsoft.com",
+    "*.login.microsoft.com",
     "*.identity.azure.net",
     "management.azure.com",
     "graph.microsoft.com",

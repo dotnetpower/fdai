@@ -288,7 +288,7 @@
         return "";
       }
       const left = works.length - aqWorkShown;
-      host.replaceChildren(domEl("ul", { className: "aqw-list" }, ...works.slice(0, aqWorkShown).map(aqWorkRow)),
+      host.replaceChildren(...aqSuggestion(), domEl("ul", { className: "aqw-list" }, ...works.slice(0, aqWorkShown).map(aqWorkRow)),
         ...(left > 0 ? [domEl("button", { type: "button", className: "fp-more", text: opsTx(`${Math.min(20, left)}개 더 보기`, `Show ${Math.min(20, left)} more`), attrs: { "data-no-float-open": "true" }, on: { click: () => { const at = aqWorkShown; aqWorkShown += 20; renderOpsAlerts(); host.querySelectorAll(".aqw-row")[at]?.focus(); } } })] : []));
       const items = works.flatMap((w) => w.items);
       const first = items.filter((a) => a.first).length;

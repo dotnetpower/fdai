@@ -595,6 +595,9 @@ pub struct MandatoryMonitoringReport {
     /// Number of `Violated` findings whose control is in shadow mode (notified with `[shadow]`).
     #[serde(default)]
     pub shadow_violation_count: usize,
+    /// Abstained controls of which no record at all could be read, unlike those with a few undecided records.
+    #[serde(default)]
+    pub unread_controls: std::collections::BTreeSet<String>,
 }
 
 /// Evaluates every mandatory control deterministically with zero I/O.
@@ -755,6 +758,7 @@ pub fn evaluate_mandatory_monitoring(
         policy_advisories,
         control_rollout_modes,
         shadow_violation_count,
+        unread_controls: std::collections::BTreeSet::new(),
     }
 }
 

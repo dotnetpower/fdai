@@ -336,9 +336,12 @@ fn wanted_scopes(role: &Value, principal: &str, entry: &Value, rows: &[Value], k
                     .map(|g| format!("/subscriptions/{}", of(g, "subscription_id"))).collect();
             }
             // The Core service watches everything that FDAI watches.
+            // An installation can be limited to its own resource group.
+            let own = installation(entry).rsplit('/').next().unwrap_or_default();
+            let is_own_group = |s: &str| s.split('/').count() == 5 && !own.is_empty() && s.rsplit('/').next().is_some_and(|g| g.eq_ignore_ascii_case(own));
             let Some(core) = core.filter(|c| is_uuid(c)) else { return Vec::new() };
             let watched: Vec<String> = held(&|p| p.eq_ignore_ascii_case(&core), &ROLES[..5]).into_iter()
-                .filter(|s| s.split('/').count() == 3 || s.to_ascii_lowercase().contains("/managementgroups/")).collect();
+                .filter(|s| s.split('/').count() == 3 || s.to_ascii_lowercase().contains("/managementgroups/") || is_own_group(s)).collect();
             watched.iter().filter(|s| !watched.iter().any(|w| !w.eq_ignore_ascii_case(s) && covers(w, s))).cloned().collect()
         }
         _ => Vec::new(),
@@ -700,6 +703,12 @@ mod tests {
         let after = plan("", &snapshot, &design, &steps_after(&Value::Null, "applied", &done, 5));
         assert_eq!(keys(&after.grants), [("design", "Security Reader"), ("design", "AcrPull")]);
         assert!(after.by_hand.is_empty());
+
+        // An installation that watches only its own resource group gets the permission there.
+        let mut limited = LiveRbacSnapshot { role_assignments: vec![assigned(CORE, "Reader", ROLES[0].1, &group, 1)], ..Default::default() };
+        assert_eq!(plan("", &limited, &design, &Map::new()).grants[0]["scope"], group);
+        limited.role_assignments[0].scope = format!("{SUB}/resourceGroups/rg-logs");
+        assert!(!keys(&plan("", &limited, &design, &Map::new()).grants).contains(&("design", "Security Reader")));
 
         // Without a sure scope there is a row, but no button and no invented command.
         design["identities"][1]["missing_secrets"] = json!([]);

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Alerts from Azure Resource Health, and their end when Azure reports the resource as available.
+//! Alerts from Azure Resource Health, and their end when Azure reports the resource as available or
+//! as deleted.
 //!
 //! An unavailable resource is not always an outage: people stop machines on purpose. Azure says
 //! why a resource is unavailable, and only an unplanned cause becomes the alert that may open an
@@ -9,7 +10,7 @@
 
 use crate::operational_alert_dispatcher::{resolve_open_alerts, whole_alert_id, AlertSeverity, OperationalAlertEvent};
 use crate::pantheon_control_loop::incident_promotion::RESOURCE_OUTAGE_KIND;
-use crate::standing_alerts::{keep_standing_alerts, short_name, Sent, Standing};
+use crate::standing_alerts::{alerts_of_deleted_resources, keep_standing_alerts, short_name, Sent, Standing};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::Value;
 use std::collections::BTreeSet;
@@ -174,14 +175,23 @@ fn standing(observed: &[ResourceHealth], now_iso: &str) -> Vec<Standing> {
         .collect()
 }
 
-/// Raises one alert for every resource that is down or impaired, ends the alerts of recovered ones, and
-/// returns those that people get now.
+/// Raises one alert for every resource that is down or impaired, ends the alerts of recovered and of
+/// deleted ones, and returns those that people get now.
 pub(crate) async fn apply_resource_health(
     client: &mut PgWireClient,
     observed: &[ResourceHealth],
     now_iso: &str,
 ) -> Result<Vec<Sent>, String> {
-    let ended = ended_alerts(observed);
+    let mut ended = ended_alerts(observed);
+    // Azure stops listing a deleted resource, so its alert would stay open for ever.
+    let listed: BTreeSet<String> = observed
+        .iter()
+        .flat_map(|health| ALERT_KINDS.map(|kind| whole_alert_id(ALERT_SOURCE, kind, &health.resource_ref())))
+        .collect();
+    match alerts_of_deleted_resources(client, ALERT_SOURCE, &ALERT_KINDS).await {
+        Ok(deleted) => ended.extend(deleted.into_iter().filter(|id| !listed.contains(id))),
+        Err(error) => eprintln!("[resource-health] deleted resources not read: {error}"),
+    }
     let sent =
         keep_standing_alerts(client, ALERT_SOURCE, &ALERT_KINDS, standing(observed, now_iso), |id, _| ended.contains(id)).await?;
     // Resource Health also says why a machine stopped, so its alert replaces the one of the inventory.
@@ -345,6 +355,35 @@ mod tests {
             let many: Vec<_> = (0..200).map(|n| down(&format!("rh-many-{n}"))).collect();
             assert_eq!(cycle(many.clone()).await.len(), 200);
             assert!(cycle(many).await.is_empty());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn an_alert_ends_with_its_resource_only_when_azure_reported_the_deletion() {
+        crate::test_database::with_test_database(|db| async move {
+            let vm = |name: &str| health(name, json!({"availabilityState": "Unavailable", "reasonType": "Unplanned"}));
+            let names = ["gone-a", "gone-b", "gone-c", "gone-d", "gone-e"];
+            let mut client = PgWireClient::connect(&db.cfg).await.expect("connect");
+            let all: Vec<_> = names.iter().map(|name| vm(name)).collect();
+            assert_eq!(apply_resource_health(&mut client, &all, "2026-12-24T10:00:00Z").await.expect("cycle").len(), 5);
+            db.query("INSERT INTO ontology_object_type (name, version, key_field, properties) \
+                      VALUES ('Change', 'v1', 'id', '{}'), ('Resource', 'v1', 'id', '{}') ON CONFLICT DO NOTHING").await;
+            let delete = |name: &str, time: &str| {
+                let change = json!({"type": "arm.resourcechange.delete", "target_resource_id": vm(name).resource_ref(), "effective_at": time});
+                format!("INSERT INTO ontology_resource (id, object_type, properties) VALUES ('change-{name}', 'Change', '{change}')")
+            };
+            // Deleted; missing without a record; deleted before the alert; deleted and there again; still listed.
+            for (name, time) in [("gone-a", "2026-12-24T10:05:00Z"), ("gone-c", "2026-12-24T09:00:00Z"), ("gone-d", "2026-12-24T10:05:00Z"), ("gone-e", "2026-12-24T10:05:00Z")] {
+                db.query(&delete(name, time)).await;
+            }
+            db.query(&format!("INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{}', 'Resource', '{{}}')", vm("gone-d").resource_ref())).await;
+            let sent = apply_resource_health(&mut client, &[health("gone-e", json!({"availabilityState": "Unknown"}))], "2026-12-24T10:10:00Z").await;
+            assert!(sent.expect("cycle").is_empty());
+            let ended = db.query("SELECT value->>'resource' FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND value->>'state' = 'resolved'").await;
+            assert_eq!(ended.len(), 1, "{ended:?}");
+            assert!(format!("{ended:?}").contains("gone-a"));
         })
         .await;
     }

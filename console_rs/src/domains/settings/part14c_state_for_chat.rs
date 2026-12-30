@@ -82,19 +82,32 @@ fn required_monitoring(report: Option<&Value>) -> Vec<Line> {
         )]
     } else {
         vec![(
-            format!("필수 관제: {total}개 항목 중 {working}개 작동"),
-            format!("Required monitoring: {working} of {total} controls work"),
+            format!("필수 관제: {total}개 항목 중 {working}개 탐지 중"),
+            format!("Required monitoring: {working} of {total} controls are detecting"),
         )]
     };
+    let causes = || summary["causes"].as_array().into_iter().flatten();
+    let title = |cause: &Value, key: &str| cause[key].as_str().unwrap_or_default().to_string();
+    let count = |cause: &Value, key: &str| cause[key].as_array().map_or(0, Vec::len);
     // All of them: a reason that is left out reads as if nobody knew it.
-    lines.extend(summary["causes"].as_array().into_iter().flatten().map(|cause| {
-        let count = cause["controls"].as_array().map_or(0, Vec::len);
-        let title = |key: &str| cause[key].as_str().unwrap_or_default().to_string();
+    lines.extend(causes().filter(|cause| count(cause, "gaps") > 0).map(|cause| {
+        let n = count(cause, "gaps");
         (
-            format!("작동하지 않는 필수 관제 {count}개의 이유: {}", title("title_ko")),
-            format!("Why {count} required controls do not work: {}", title("title_en")),
+            format!("탐지하지 못하는 필수 관제 {n}개의 이유: {}", title(cause, "title_ko")),
+            format!("Why {n} required controls detect nothing: {}", title(cause, "title_en")),
         )
     }));
+    let tune = sum("with_conditions");
+    if tune > 0 {
+        let first = causes().find(|cause| count(cause, "controls") > count(cause, "gaps"));
+        let (ko, en) = first.map_or_else(Default::default, |cause| {
+            (format!(". 가장 많은 이유: {}", title(cause, "title_ko")), format!(". Most common reason: {}", title(cause, "title_en")))
+        });
+        lines.push((
+            format!("탐지 중인 {working}개 가운데 {tune}개는 설정이나 기록이 더 있으면 더 정확해짐{ko}"),
+            format!("{tune} of the {working} detecting controls get more exact with more settings or records{en}"),
+        ));
+    }
     lines
 }
 
@@ -156,7 +169,16 @@ mod tests {
             "advisories": [],
         });
         let lines = required_monitoring(Some(&report));
-        assert!(lines[0].0.contains("2개 항목 중 1개 작동") && lines[1].0.contains("1개의 이유"), "{lines:?}");
+        assert!(lines[0].0.contains("2개 항목 중 1개 탐지 중") && lines[1].0.contains("1개의 이유"), "{lines:?}");
+
+        // An empty list makes a control report too much. It still detects, so it is no failure.
+        let noisy = json!({
+            "controls": [{ "control_id": "a", "tier": "core", "operational_state": "needs_policy_configuration", "evaluation_status": "compliant" }],
+            "advisories": [{ "code": "empty_allowed_key_callers", "category": "allowlist_config", "severity": "warning", "affected_controls": ["a"] }],
+        });
+        let lines = required_monitoring(Some(&noisy));
+        assert!(lines[0].0.contains("1개 항목 중 1개 탐지 중") && lines[1].0.contains("키 조회 허용 목록이 비어 있음"), "{lines:?}");
+        assert_eq!(lines.len(), 2, "{lines:?}");
 
         let mut started = report;
         started["first_check_running"] = json!(true);
@@ -169,8 +191,8 @@ mod tests {
     fn no_reason_is_left_out() {
         let ids = ["a", "b", "c", "d", "e"];
         let report = json!({
-            "controls": ids.map(|id| json!({ "control_id": id, "tier": "core", "operational_state": "needs_policy_configuration" })),
-            "advisories": ids.map(|id| json!({ "code": format!("missing_{id}"), "category": "allowlist_config", "severity": "warning", "affected_controls": [id] })),
+            "controls": ids.map(|id| json!({ "control_id": id, "tier": "core", "operational_state": "unobserved" })),
+            "advisories": ids.map(|id| json!({ "code": format!("missing_{id}"), "category": "telemetry_coverage", "severity": "warning", "affected_controls": [id] })),
         });
         let lines = required_monitoring(Some(&report));
         assert_eq!(lines.len(), 6, "the count and five reasons: {lines:?}");

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-    /* ---------------- 15-TREND FLEET THREAT COVERAGE MATRIX (SRP MODULE) ---------------- */
+    /* ---------------- DETECTION BY THREAT: judged from the controls that watch each one ---------------- */
     (() => {
       const TREND_LABELS = {
         identity_session_token_hijack: ["로그인 세션 · 토큰 탈취", "Stolen sign-in sessions and tokens"],
@@ -28,15 +28,37 @@
         living_rule_evolution_threat_intel: ["새로 알려진 위협 반영 지연", "Late response to newly known threats"],
       };
 
+      /** The controls that notice each threat. Where a part of it stays outside, `limit` says so. */
+      const THREAT = {
+        T01: { by: "ex-01 ex-02 ex-08" },
+        T02: { by: "al-14 al-32 al-17 ex-11 ex-05" },
+        T03: { by: "", limit: ["취약점은 관제 대신 취약점 화면에서 확인합니다.", "Vulnerabilities are on their own screen, not in the controls."], see: ["/operations/vulnerability-risk", "취약점 보기", "See the vulnerabilities"] },
+        T04: { by: "al-01 al-02 al-04 al-21 al-29 ex-03 ex-09 pq-03" },
+        T05: { by: "ex-04 al-23" },
+        T06: { by: "al-01 al-09 al-26 al-28 pq-03", limit: ["Azure에 배포한 결과만 봅니다. 개발자 PC 안에서 일어난 일은 보지 않습니다.", "Only what reaches Azure is seen. What happens on the devices of developers is not."] },
+        T07: { by: "al-24 ex-12 al-16" },
+        T08: { by: "ex-07" },
+        T09: { by: "ex-02 ex-15" },
+        T10: { by: "ex-14 ex-13" },
+        T11: { by: "al-17 ex-11 al-07" },
+        T12: { by: "ex-04" },
+        T13: { by: "al-19 al-20 ex-10 al-08" },
+        T14: { by: "", limit: ["사내 장비는 Azure 밖에 있어 FDAI가 보지 않습니다.", "Devices in your own offices are outside Azure, so FDAI does not watch them."] },
+        T15: { by: "al-22 ex-04 ex-09 al-21" },
+      };
+      const controlsOf = (entry) => (THREAT[entry.trend_id]?.by || "").split(" ").filter(Boolean).map((id) => `fdai.mon.${id}`);
+
       let tcCache = null;
       let tcFilter = "all";
       let tcLayer = "all";
       let tcError = false;
       // In the order the table shows them: what goes unseen comes first.
       const STATE_WORD = {
-        blindspot_unknown: ["탐지 안 됨", "Not detected", "neutral"],
-        degraded_stale: ["일부 · 지연", "Partial or late", "sre"],
-        verified_covered: ["탐지 중", "Detected", "live"],
+        gap: ["탐지 안 됨", "Not detected", "sre"],
+        some: ["일부만 탐지", "Partly detected", "sre"],
+        unknown: ["상태 모름", "Unknown", "neutral"],
+        on: ["탐지 중", "Detected", "live"],
+        none: ["관제 밖", "Not monitored", "neutral"],
       };
 
       function tr(ko, en) {
@@ -116,16 +138,6 @@
       }
 
       const observedOf = (entry) => String(entry.evidence_source || "unobserved") !== "unobserved";
-      const lateOf = (entry) => Number(entry.freshness_lag_secs) > Number(entry.max_freshness_secs);
-      const partialOf = (entry) => (Number(entry.observed_assets) || 0) < (Number(entry.total_assets) || 0);
-      /** A threat can be seen late, or on some resources only: say which of the two it is. */
-      function wordOf(entry) {
-        const state = stateOf(entry);
-        if (state !== "degraded_stale") return STATE_WORD[state];
-        if (!partialOf(entry)) return ["기록 지연", "Records late", "sre"];
-        return ["일부만 탐지", "Partly detected", "sre"];
-      }
-
       function assetText(entry) {
         const total = Number(entry.total_assets) || 0;
         if (!total) return tr("대상 리소스 없음", "No resources in scope");
@@ -134,16 +146,47 @@
         return tr(`${total.toLocaleString()}개 중 ${seen.toLocaleString()}개`, `${seen.toLocaleString()} of ${total.toLocaleString()}`);
       }
 
+      const stateOfControl = (id) => (detWatch?.live && detWatch.state.get(id)) || "check";
+      const seeing = (id) => ["on", "tune", "part"].includes(stateOfControl(id));
+      function stateOf(entry) {
+        const ids = controlsOf(entry);
+        if (!ids.length) return "none";
+        if (ids.some((id) => stateOfControl(id) === "check")) return "unknown";
+        const n = ids.filter(seeing).length;
+        return n === ids.length ? "on" : n ? "some" : "gap";
+      }
+      const controlName = (id) => (detWatch?.live ? detWatch.nameOf(id) : id.replace("fdai.mon.", "").toUpperCase());
+      function controlText(entry) {
+        const ids = controlsOf(entry);
+        if (!ids.length) return tr("없음", "None");
+        if (stateOf(entry) === "unknown") return tr(`${ids.length}개`, String(ids.length));
+        return tr(`${ids.length}개 중 ${ids.filter(seeing).length}개 탐지 중`, `${ids.filter(seeing).length} of ${ids.length} detecting`);
+      }
+
+      const badgeOf = (id) => {
+        const [tone, ko, en] = window.fdaiMandatoryMonitoring.WATCH_WORD[stateOfControl(id)];
+        return { text: tr(ko, en), tone };
+      };
+
       function threatStateText(entry) {
-        const state = String(entry.coverage_state || "blindspot_unknown");
-        if (state === "verified_covered") return tr("이 위협을 확인할 기록이 정상으로 들어오고 있습니다.", "Records that show this threat are arriving as expected.");
-        if (state === "degraded_stale") {
-          return [
-            partialOf(entry) ? tr("기록이 일부 리소스에서만 들어옵니다. 빠진 리소스에서 생긴 위협은 알 수 없습니다.", "Records arrive from only some resources. A threat on the missing resources would go unseen.") : "",
-            lateOf(entry) || !partialOf(entry) ? tr("기록이 기준보다 늦게 들어옵니다. 새로 생긴 위협을 늦게 알 수 있습니다.", "Records arrive later than they should. A new threat may be noticed late.") : "",
-          ].filter(Boolean);
-        }
-        return tr("이 위협을 확인할 기록이 들어오지 않습니다. 위협이 없다는 뜻이 아니라, 있어도 알 수 없는 상태입니다.", "No records for this threat are arriving. This does not mean there is no threat; it would go unseen.");
+        const ids = controlsOf(entry), blind = ids.filter((id) => stateOfControl(id) === "gap"), limit = THREAT[entry.trend_id]?.limit;
+        const said = {
+          on: tr(`이 위협을 알아채는 필수 관제 ${ids.length}개가 모두 탐지하고 있습니다.`, ids.length === 1 ? "The control that notices this threat is detecting." : `All ${ids.length} controls that notice this threat are detecting.`),
+          some: tr(`필수 관제 ${ids.length}개 중 ${blind.length}개가 탐지하지 못합니다: ${blind.map(controlName).join(", ")}`, `${blind.length} of ${ids.length} controls detect nothing: ${blind.map(controlName).join(", ")}`),
+          gap: tr("이 위협을 알아채는 관제가 지금은 탐지하지 못합니다. 위협이 없다는 뜻이 아닙니다.", "The controls that notice this threat detect nothing now. This does not mean there is no threat."),
+          unknown: tr("관제 상태를 아직 확인하지 못했습니다.", "The state of the monitoring is not known yet."),
+          none: limit ? "" : tr("이 위협을 지켜보는 필수 관제가 없습니다.", "No mandatory control watches this threat."),
+        }[stateOf(entry)];
+        return [said, limit ? tr(...limit) : ""].filter(Boolean);
+      }
+      function nextOf(entry, state) {
+        const see = THREAT[entry.trend_id]?.see;
+        if (see) return { text: tr("고칠 취약점이 있는지 확인하세요.", "Check whether there is something to fix."), links: [{ label: tr(see[1], see[2]), href: see[0] }] };
+        if (state === "gap" || state === "some") return { text: tr("필요한 기록을 켜면 이 상태가 저절로 바뀝니다.", "Turn on the needed records. This state then changes by itself."), links: [{ label: tr("켜야 보이는 관제", "Turn on to detect"), onClick: () => {
+          window.FdaiParts.drawer.close();
+          window.setTimeout(() => document.getElementById("mandatoryReadinessCard")?.scrollIntoView({ block: "start" }), 80);
+        } }] };
+        return null;
       }
 
       function openThreatDrawer(id, from) {
@@ -152,7 +195,7 @@
         const spec = (tcCache.specs || []).find((s) => s.trend_id === id) || {};
         const state = stateOf(entry);
         const observed = observedOf(entry);
-        const word = wordOf(entry);
+        const word = STATE_WORD[state], ids = controlsOf(entry);
         return window.FdaiParts.drawer.open({
           id,
           title: humanizeTrend(spec, entry),
@@ -160,41 +203,33 @@
           meta: humanizeLayer(String(spec.ownership_layer || entry.ownership_layer || "")),
           summary: threatStateText(entry),
           facts: [
-            [tr("기록이 들어온 리소스", "Resources with records"), assetText(entry)],
+            [tr("관련 관제", "Controls"), controlText(entry)],
+            ...(observed ? [[tr("기록이 들어온 리소스", "Resources with records"), assetText(entry)]] : []),
             // fdai-ignore: fdai-ql/hot-causal-zero-shot-redos reason=fixed pattern that reads one short label written by this screen
             [tr("구독", "Subscription"), window.FdaiParts?.where?.subscription(entry.subscription_id) || ""],
-            [tr("사용하는 기록", "Record source"), observed ? humanizeEvidenceSource(entry.evidence_source).replace(/^[^(]+\((.+)\)$/, "$1") : tr("없음", "None")],
-            [tr("마지막 기록", "Last record"), observed ? lagText(entry.freshness_lag_secs) : "", tr("들어온 기록이 없음", "nothing has arrived")],
+            ...(observed ? [[tr("사용하는 기록", "Record source"), humanizeEvidenceSource(entry.evidence_source).replace(/^[^(]+\((.+)\)$/, "$1")], [tr("마지막 기록", "Last record"), lagText(entry.freshness_lag_secs)]] : []),
             [tr("FDAI가 할 수 있는 일", "What FDAI may do"), autonomyText(spec.default_autonomy)],
             [tr("실행 방법", "Runs through"), humanizeExecPath(spec.execution_path)],
             [tr("조치 결과 확인", "Result check"), spec.requires_independent_effect_check === false ? tr("권장만 하므로 필요 없음", "Not needed, advice only") : tr("별도 에이전트가 확인", "Checked by another agent")],
             [tr("담당 에이전트", "Agents"), Array.isArray(spec.primary_agents) ? spec.primary_agents.join(", ") : ""],
           ],
-          next: state === "verified_covered" ? null : {
-            text: tr("필요한 로그 수집기가 연결되어 있는지 확인하세요. 연결되면 이 상태가 자동으로 바뀝니다.", "Check that the log collector it needs is connected. This state changes by itself once it is."),
-            links: [{ label: tr("필수 관제 준비 상태 보기", "Open monitoring readiness"), onClick: () => {
-              window.FdaiParts.drawer.close();
-              window.setTimeout(() => document.getElementById("mandatoryReadinessCard")?.scrollIntoView({ block: "start" }), 80);
-            } }],
-          },
+          sections: ids.length ? [{ title: tr("관련 관제", "Controls"), count: String(ids.length), list: ids.map((id) => ({ name: controlName(id), badge: badgeOf(id), href: `/governance/rules?tab=watch&item=${id}` })) }] : [],
+          next: nextOf(entry, state),
           refs: [[tr("위협 번호", "Threat number"), id], [tr("분류 이름", "Category name"), spec.slug]],
-          context: { source_domain: "operations", source_panel: "detection-readiness", entity_kind: "capability", trend_id: id, coverage_state: state },
+          context: { source_domain: "operations", source_panel: "detection-readiness", entity_kind: "capability", trend_id: id, detection_state: state },
         }, from);
       }
 
-      const stateOf = (entry) => (STATE_WORD[entry.coverage_state] ? entry.coverage_state : "blindspot_unknown");
       const specOf = (entry) => (tcCache?.specs || []).find((s) => s.trend_id === entry.trend_id) || {};
       const layerOf = (entry) => String(specOf(entry).ownership_layer || entry.ownership_layer || "native_control_plane");
       const cell = (ko, en, text, cls) => domEl("td", { className: cls || "", attrs: { "data-label": tr(ko, en) }, text });
 
       function threatRow(entry) {
-        const [ko, en, tone] = wordOf(entry);
-        const observed = observedOf(entry);
+        const [ko, en, tone] = STATE_WORD[stateOf(entry)];
         const row = domEl("tr", { attrs: { "data-threat-id": entry.trend_id || "" } },
           domEl("td", { className: "ops-cell-main" }, domEl("strong", { text: humanizeTrend(specOf(entry), entry) })),
           domEl("td", { attrs: { "data-label": tr("탐지 상태", "Detection") } }, window.FdaiParts.badge(tr(ko, en), tone)),
-          cell("기록이 있는 리소스", "Resources with records", assetText(entry)),
-          cell("마지막 기록", "Last record", (observed && lagText(entry.freshness_lag_secs)) || tr("기록 없음", "No record"), "ops-cell-time"),
+          cell("관련 관제", "Controls", controlText(entry)),
           cell("책임 계층", "Responsible layer", humanizeLayer(layerOf(entry))));
         return window.FdaiParts.drawer.bindRow(row, (from) => openThreatDrawer(entry.trend_id, from));
       }
@@ -208,11 +243,10 @@
         const all = tcCache?.entries || [];
         const inLayer = all.filter((entry) => tcLayer === "all" || layerOf(entry) === tcLayer);
         const count = (list) => ({ all: list.length, ...Object.fromEntries(Object.keys(STATE_WORD).map((key) => [key, list.filter((e) => stateOf(e) === key).length])) });
-        detThreats = tcCache || tcError ? { counts: all.length ? count(all) : null, filter: (key) => { tcFilter = key; tcLayer = "all"; renderThreatCoverage(); } } : null;
-        renderDetectionFigures();
         const layer = document.getElementById("threatCoverageLayer");
         if (layer) layer.value = tcLayer;
-        opsPaintChips("data-tc-filter", tcFilter, { all: ["전체", "All"], ...STATE_WORD }, tcCache ? count(inLayer) : null);
+        // The numbers wait for the state of the controls, so no chip shows a zero that was not measured.
+        opsPaintChips("data-tc-filter", tcFilter, { all: ["전체", "All"], ...STATE_WORD }, tcCache && detWatch?.live ? count(inLayer) : null);
         const subscriptions = Number(tcCache?.fleet_summary?.subscriptions_monitored);
         const actions = (tcCache?.registered_security_action_types || []).length;
         if (scope) scope.textContent = tcCache ? [Number.isFinite(subscriptions) ? tr(`구독 ${subscriptions}개 기준`, `${subscriptions} subscriptions`) : "", tr(`준비된 보안 조치 ${actions}종`, `${actions} kinds of security action ready`)].filter(Boolean).join(" · ") : "";
@@ -264,6 +298,7 @@
         });
         opsArrowRows(document.getElementById("threatCoverageMatrixBody"));
         window.addEventListener("fdai:locale-change", renderThreatCoverage);
+        window.addEventListener("fdai:monitoring-state", renderThreatCoverage);
         hydrateThreatCoverageMatrix();
       });
     })();

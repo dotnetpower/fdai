@@ -64,3 +64,19 @@ pub(super) async fn end(State(state): State<AppState>, headers: HeaderMap, Json(
     };
     answer(ops_repo::end_alert_mute(&state.db, id, &actor).await)
 }
+
+pub(super) async fn effect(State(state): State<AppState>) -> Response {
+    answer((200, ops_repo::fetch_alert_mute_effect(&state.db).await))
+}
+
+/// Hides one suggestion for 30 days, or shows it again.
+pub(super) async fn suggestion(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    let (Some(id), Some(is_hidden)) = (body["id"].as_str().filter(|id| ops_repo::is_mute_id(id)), body["hidden"].as_bool()) else {
+        return refused(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, error)) => return refused(status, error),
+    };
+    answer(ops_repo::hide_alert_suggestion(&state.db, id, is_hidden, &actor).await)
+}

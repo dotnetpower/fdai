@@ -737,7 +737,7 @@
           "abac_constrained": false
         },
         {
-          "role_name": "PostgreSQL Flexible Management Service Contributor",
+          "role_name": "FDAI DB Restore Drill Operator",
           "scope_kind": "dr_resource_group",
           "optional_flag": null,
           "purpose_ko": "전용 DR 리소스 그룹(rg-...-db-dr) 한정 복구 테스트",

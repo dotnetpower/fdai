@@ -116,6 +116,10 @@ pub const THREAT_MAP_WEBGL_JS: &str = concat!(
     include_str!("../assets/js/threat-map/02-engine-and-ui.js"),
 );
 
+/// The 2D and the 3D map of the resources screen. The page asks for them when a person opens that view.
+pub const RESOURCE_MAP_JS: &str = include_str!("../assets/js/fdai-resource-map.js");
+pub const RESOURCE_CITY_JS: &str = include_str!("../assets/js/fdai-resource-city.js");
+
 const MAX_ICON_CACHE_ENTRIES: usize = 256;
 const MAX_ICON_CACHE_BYTES: usize = 256 * 1024;
 
@@ -219,6 +223,15 @@ fn prebuilt_subscription_shield_js() -> &'static PrebuiltAsset {
 }
 fn prebuilt_threat_map_webgl_js() -> &'static PrebuiltAsset {
     THREAT_MAP_WEBGL_JS_PREBUILT.get_or_init(|| PrebuiltAsset::from_static(THREAT_MAP_WEBGL_JS))
+}
+
+fn prebuilt_resource_map_js() -> &'static PrebuiltAsset {
+    static PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+    PREBUILT.get_or_init(|| PrebuiltAsset::from_static(RESOURCE_MAP_JS))
+}
+fn prebuilt_resource_city_js() -> &'static PrebuiltAsset {
+    static PREBUILT: OnceLock<PrebuiltAsset> = OnceLock::new();
+    PREBUILT.get_or_init(|| PrebuiltAsset::from_static(RESOURCE_CITY_JS))
 }
 
 fn extract_code_highlight_source(shell: &str) -> Option<String> {
@@ -393,6 +406,8 @@ pub fn router() -> Router<AppState> {
             get(serve_threat_map_webgl_js),
         )
         .route("/fdai-threat-map-webgl.js", get(serve_threat_map_webgl_js))
+        .route("/assets/fdai-resource-map.js", get(serve_resource_map_js))
+        .route("/assets/fdai-resource-city.js", get(serve_resource_city_js))
         .route("/assets/fdai-domain/{*path}", get(serve_domain_asset))
         .route("/brand/{*path}", get(serve_brand_asset))
         .route("/favicon.ico", get(serve_root_icon))
@@ -659,6 +674,28 @@ async fn serve_threat_map_webgl_js(headers: HeaderMap, uri: Uri) -> Response {
         "js/fdai-threat-map-webgl.js",
         THREAT_MAP_WEBGL_JS,
         prebuilt_threat_map_webgl_js(),
+        "application/javascript; charset=utf-8",
+    )
+}
+
+async fn serve_resource_map_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-resource-map.js",
+        RESOURCE_MAP_JS,
+        prebuilt_resource_map_js(),
+        "application/javascript; charset=utf-8",
+    )
+}
+
+async fn serve_resource_city_js(headers: HeaderMap, uri: Uri) -> Response {
+    serve_embedded_asset(
+        &headers,
+        &uri,
+        "js/fdai-resource-city.js",
+        RESOURCE_CITY_JS,
+        prebuilt_resource_city_js(),
         "application/javascript; charset=utf-8",
     )
 }

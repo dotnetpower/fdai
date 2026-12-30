@@ -667,7 +667,7 @@
       const back = opsRollbackText(r.rollback_ref) || ((ctx.rollback_steps || []).length ? [`되돌리는 절차 ${ctx.rollback_steps.length}단계`, `${ctx.rollback_steps.length} steps to undo it`] : null);
       const none = opsTx("기록 없음", "Not recorded");
       const oneWay = String(r.rollback_ref || "").toLowerCase() === "state_forward_only";
-      const dryRun = String(ctx.dry_run_summary || "").trim() || (opsApprovalNotes(ctx).map((n) => opsTx(...n)).find((n) => /^(?:미리 실행해 본|The dry run)/.test(n)) || "");
+      const dryRun = opsTx(String(ctx.dry_run_summary || "").trim(), String(ctx.dry_run_summary_en || ctx.dry_run_summary || "").trim()) || (opsApprovalNotes(ctx).map((n) => opsTx(...n)).find((n) => /^(?:미리 실행해 본|The dry run)/.test(n)) || "");
       const guard = (name, said, tone = "live") => ({
         name, sub: said || none, missing: !said, check: !said,
         badge: said ? { text: tone === "live" ? opsTx("기록됨", "Recorded") : opsTx("주의", "Take care"), tone } : { text: none, tone: "neutral" },

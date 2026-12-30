@@ -16,6 +16,8 @@
     /** The screen a conversation started on, without the notes that the Console adds for the AI. */
     function cvStart(raw) {
       const text = String(raw || "").replace(/\s*·?\s*\[focus:[^\]]*\]?/g, "").replace(/\s*\([^)]*=[^)]*\)?/g, "").trim();
+      // The server fills in this second value when a conversation did not start on a screen.
+      if (/^(온톨로지|Ontology) · 활성 스코프$/.test(text)) return gcTx("AI 채팅", "AI Chat");
       return text === "overview" ? gcTx("전체 현황", "Overview") : text;
     }
     function cvAsked(s) {
@@ -106,8 +108,9 @@
       while (walk.nextNode()) texts.push(walk.currentNode);
       texts.filter((t) => t.data.search(re) >= 0).forEach((t) => t.replaceWith(...t.data.split(re).filter(Boolean).map((part, i, all) => (new RegExp(`^(${words.join("|")})$`, "i").test(part) ? gcEl("mark", null, part) : part))));
     }
+    /** Questions and answers stay in their own words; the page translator would change single words in them. */
     function cvAnswer(text) {
-      const box = gcEl("div", { className: "rc-answer" });
+      const box = gcEl("div", { className: "rc-answer", "data-i18n-skip": "" });
       box.append(window.FdaiCodeBlock?.renderMarkdown?.(text, { compact: true }) || text);
       return box;
     }
@@ -127,7 +130,7 @@
           }, { id: "evConvToggleCtx", "aria-expanded": String(cv.ctx), className: "cs-btn cs-btn-sm" }) : null,
           ...shown.map((t) => gcEl("article", { className: "rc-turn" },
             gcEl("div", { className: "rc-turn-head" }, gcEl("strong", null, gcTx("질문", "Question")), gcEl("time", null, gcWhen(t.recorded_at))),
-            gcEl("p", { className: "rc-question" }, String(t.user_message || "")),
+            gcEl("p", { className: "rc-question", "data-i18n-skip": "" }, String(t.user_message || "")),
             gcEl("div", { className: "rc-turn-head" }, gcEl("strong", null, gcTx("답변", "Answer")), gcEl("small", null, t.model ? String(t.model) : gcTx("AI 모델 없이 답함", "Answered without an AI model"))),
             t.assistant_answer ? cvAnswer(String(t.assistant_answer)) : gcEl("p", { className: "gc-note" }, gcTx("답변이 저장되지 않았습니다.", "The answer was not stored.")))),
         ].filter(Boolean));

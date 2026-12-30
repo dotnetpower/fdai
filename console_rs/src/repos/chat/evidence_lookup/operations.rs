@@ -263,7 +263,8 @@ fn fate(status: &str, decision: &str, decided_by: &str, run: &str) -> String {
         "executing" => "Azure works on it now",
         "executed" => "carried out, and FDAI still checks the effect",
         "succeeded" => "done, and FDAI saw the effect",
-        "unverified" => "carried out, but FDAI could not check the effect",
+        // The reason says what is open. The change itself can be seen while nothing measures the health.
+        "unverified" => "carried out, but not everything could be checked afterwards",
         "recorded" => "approved, but only recorded. Nothing was changed, because the action type is in shadow mode or no executor is connected",
         "rejected" => "rejected. Nothing was changed",
         "expired" => "expired. Nothing was changed",
@@ -285,17 +286,35 @@ fn fate(status: &str, decision: &str, decided_by: &str, run: &str) -> String {
     }
 }
 
+/// What a code means for a person, and what they can do. The code alone says nothing to them.
+fn reason_in_words(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "undo_not_tested" => "FDAI has never undone this kind of change, so it has to test the undo once. \
+            For that, a resource that may be used for the test needs the tag fdai-drill=allowed (for an app, its cluster). \
+            FDAI then puts the test on the list of approval requests, and a person approves it. FDAI checks the result of the test itself, and then this request goes on by itself",
+        "executor_not_available" => "the service that carries out changes cannot be reached. The request goes on when it can",
+        "the_executor_needs_an_update" => "the service that carries out changes is older than the rest of FDAI and needs an update",
+        "installation_not_activated" => "FDAI is not activated here, so it carries out no change",
+        "nothing_measured_the_health_after_the_change" => "FDAI saw in Azure that the change is complete. \
+            Only the health of the resource after it is not known, because nothing measures it. Say both",
+        _ => return None,
+    })
+}
+
 pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let of_targets = target_filter_text(lookup);
     let mut result = LookupResult::new(lookup, format!("approval requests{} | {}",
         if of_targets.is_empty() { String::new() } else { format!(" for {}", of_targets.join(", ")) }, period_text(lookup)));
     let mut filter = period_sql(lookup, "updated_at");
     filter.push_str(&target_filter(lookup, "COALESCE(value->'action'->>'target_resource_ref', '')"));
+    // People also call a change by a name of their own, and no record has that name.
+    let (any_name, mut named) = (filter.clone(), String::from("TRUE"));
     if !lookup.names.is_empty() {
         // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=every inserted value is a quoted literal, a number or constant text
         let from = format!("state_kv WHERE (key LIKE 'hil\\_park:%' OR key LIKE 'console\\_v1:operations:hil\\_decision:%'){filter}");
         let (names, note) = name_condition(db, lookup, &from, "value::text").await;
         filter.push_str(&format!(" AND {names}"));
+        named = names;
         result.lines.extend(note);
     }
     // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
@@ -329,10 +348,10 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          COALESCE(run.value->>'state', ''), COALESCE(CASE WHEN run.value->>'state' = 'held' THEN run.value->>'hold_reason' ELSE run.value->>'reason' END, ''), \
          COALESCE(to_char(run.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
          COALESCE(to_char(said.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-         COALESCE(said.value->>'own_request', '') \
-         FROM (SELECT key, value, updated_at FROM state_kv WHERE key LIKE 'hil\\_park:%' \
-                 AND value->'approval_context'->>'origin' = 'incident-action-launchpad'{filter} \
-               ORDER BY updated_at DESC LIMIT 5) park \
+         COALESCE(said.value->>'own_request', ''), park.named \
+         FROM (SELECT key, value, updated_at, {named} AS named FROM state_kv WHERE key LIKE 'hil\\_park:%' \
+                 AND value->'approval_context'->>'origin' = 'incident-action-launchpad'{any_name} \
+               ORDER BY 4 DESC, updated_at DESC LIMIT 5) park \
          LEFT JOIN state_kv said ON said.key = 'console_v1:operations:hil_decision:' || (park.value->>'approval_id') \
          LEFT JOIN LATERAL (SELECT value, updated_at FROM agent_state WHERE agent = 'Thor' AND key LIKE 'run:%' \
                AND value->>'correlation_id' = park.value->>'correlation_id' ORDER BY updated_at DESC LIMIT 1) run ON TRUE \
@@ -380,7 +399,12 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
             result.observed_at = at;
         }
     }
-    let asked = &read[3].rows;
+    let mut asked: Vec<_> = read[3].rows.iter().collect();
+    if asked.iter().any(|r| cell_str(r, 12).starts_with('t')) {
+        asked.retain(|r| cell_str(r, 12).starts_with('t'));
+    } else if !asked.is_empty() {
+        result.lines.push(format!("No request has the name {}. The question may mean one of these, so answer about the one that fits:", lookup.names.join(", ")));
+    }
     if !asked.is_empty() {
         result.lines.push(String::from("Changes that a person asked for in the chat or from an incident, newest first, each with what became of it:"));
     }
@@ -395,7 +419,7 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
                 if cell_str(r, 11) == "true" { ", the same person who asked" } else { "" }, format_iso_utc_to_kst(&x)
             ) },
             fate(&cell_str(r, 4), &cell_str(r, 5), &cell_str(r, 6), &cell_str(r, 7)),
-            match cell_str(r, 8) { x if x.is_empty() => x, x => format!(" | reason {}", brief(&x, 160)) },
+            match cell_str(r, 8) { x if x.is_empty() => x, x => format!(" | reason {}", reason_in_words(&x).map_or_else(|| brief(&x, 160), String::from)) },
             if run_at.is_empty() { run_at } else { format!(" | since {}", format_iso_utc_to_kst(&run_at)) }
         ));
         for x in [&cell_str(r, 1), target.rsplit('/').next().unwrap_or("")] {
@@ -661,6 +685,15 @@ pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
 #[cfg(test)]
 mod tests {
     use super::{open_and_ended, open_whenever};
+
+    #[test]
+    fn a_change_that_waits_says_what_a_person_can_do() {
+        let undo = super::reason_in_words("undo_not_tested").unwrap_or_default();
+        assert!(undo.contains("fdai-drill=allowed") && undo.contains("a person approves it"), "{undo}");
+        let health = super::reason_in_words("nothing_measured_the_health_after_the_change").unwrap_or_default();
+        assert!(health.contains("the change is complete"), "{health}");
+        assert!(super::reason_in_words("a reason that a person wrote").is_none());
+    }
 
     #[test]
     fn a_requested_change_is_called_done_only_when_its_effect_was_seen() {

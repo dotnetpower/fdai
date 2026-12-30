@@ -66,6 +66,15 @@ A subscription without the Reader role is marked and shows the Azure CLI command
 the identity that Core uses. The other subscriptions go on. Core tries again by itself, so the screen
 has no retry button.
 
+## Blocked address
+
+When Core cannot sign in to Azure or read it, the screen shows what the checks in
+[Checks by the running product](../deployment/network-connectivity-matrix.md#checks-by-the-running-product)
+found, from the first failure on: each address that the discovery needs, what was seen, and the other
+blocked addresses, so that one firewall request is enough. A button copies that request. The discovery
+continues by itself once the addresses are open. Without a failed address the screen says in words why
+Azure could not be read.
+
 ## Implementation ledger
 
 Delivery is tracked in the

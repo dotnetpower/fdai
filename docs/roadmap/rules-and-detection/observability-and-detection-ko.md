@@ -1,7 +1,7 @@
 ---
 title: 관측성과 감지(Observability and Detection)
 translation_of: observability-and-detection.md
-translation_source_sha: 967f6465975e395839cb75b91dfc91d0ae801438
+translation_source_sha: 03370f5bc42344c6adccf0a4e95e62201a17beb8
 translation_revised: 2026-12-29
 ---
 # 관측성 및 탐지(Observability and Detection)
@@ -150,7 +150,7 @@ FDAI는 Microsoft Entra ID에서 사람, 앱, 관리 ID의 로그인 기록과 �
 |---|---|---|
 | 로그인 기록과 디렉터리 기록 | 위의 모든 규칙 | Entra ID P1과 `AuditLog.Read.All`, 또는 기록을 작업 영역으로 보내는 진단 설정 |
 | 비대화형 로그인과 서비스 주체 로그인 | 앱 권한 탈취, 스크립트, 남은 세션으로 한 재침입 | 위와 같음. 두 로그 범주를 모두 켜야 함 |
-| 위험 이벤트와 위험 상태 | 유출된 암호처럼 Microsoft만 알 수 있는 징후 | Entra ID P2와 `IdentityRiskEvent.Read.All` |
+| 위험 이벤트와 위험 상태 | 유출된 암호처럼 Microsoft만 알 수 있는 징후 | Entra ID P2, 이벤트는 `IdentityRiskEvent.Read.All`, 상태는 `IdentityRiskyUser.Read.All` |
 | 명명된 위치와 조건부 액세스 정책 | 회사 네트워크 밖에서 한 변경, 막힌 주소에서 한 로그인 | `Policy.Read.All`과 Entra ID에 정의한 신뢰할 수 있는 위치 |
 | Microsoft 365 감사 로그 | 메일함 규칙과 메일함 접근 | 작업 영역의 Microsoft 365 커넥터 |
 

@@ -611,6 +611,7 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "inventory.delta" => "변경 기록".to_string(),
         "network.private-dns-zone-link" => "프라이빗 DNS 영역 링크".to_string(),
         "network.private-dns-zone-group" => "프라이빗 DNS 영역 그룹".to_string(),
+        "network.waf-policy" | "network.front-door-waf-policy" => "WAF 정책".to_string(),
         "network.virtual-network-gateway" => "VPN 게이트웨이".to_string(),
         "network.registered-domain" => "등록된 도메인".to_string(),
         "network.cdn-profile" | "microsoft.cdn/profiles/afdendpoints" => {

@@ -1556,12 +1556,32 @@ resource "azurerm_role_assignment" "dr_drill_source_reader" {
   principal_type       = "ServicePrincipal"
 }
 
+# Azure has no built-in role that manages PostgreSQL flexible servers only. The drill restores into
+# its own resource group, polls the restored server and deletes it, so the role holds nothing else.
+resource "azurerm_role_definition" "dr_drill_restore" {
+  count       = var.dr_drill_enabled ? 1 : 0
+  name        = "FDAI DB Restore Drill Operator ${substr(sha256(lower(module.dr_drill_resource_group[0].id)), 0, 8)}"
+  scope       = module.dr_drill_resource_group[0].id
+  description = "Restores, reads and deletes PostgreSQL flexible servers inside the isolated FDAI restore drill resource group."
+
+  permissions {
+    actions = [
+      "Microsoft.DBforPostgreSQL/flexibleServers/read",
+      "Microsoft.DBforPostgreSQL/flexibleServers/write",
+      "Microsoft.DBforPostgreSQL/flexibleServers/delete",
+      "Microsoft.Resources/subscriptions/resourceGroups/read",
+    ]
+  }
+
+  assignable_scopes = [module.dr_drill_resource_group[0].id]
+}
+
 resource "azurerm_role_assignment" "dr_drill_target_contributor" {
-  count                = var.dr_drill_enabled ? 1 : 0
-  scope                = module.dr_drill_resource_group[0].id
-  role_definition_name = "PostgreSQL Flexible Management Service Contributor"
-  principal_id         = module.dr_drill_identity[0].principal_id
-  principal_type       = "ServicePrincipal"
+  count              = var.dr_drill_enabled ? 1 : 0
+  scope              = module.dr_drill_resource_group[0].id
+  role_definition_id = azurerm_role_definition.dr_drill_restore[0].role_definition_resource_id
+  principal_id       = module.dr_drill_identity[0].principal_id
+  principal_type     = "ServicePrincipal"
 }
 
 resource "azurerm_role_assignment" "operator_api_kv_secrets_user" {

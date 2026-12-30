@@ -19,6 +19,7 @@ This ledger tracks delivery of
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
 | 2026-12-26 | implemented | Added the progress state, the two Console endpoints, and the screen. | `current change`; focused Core and Console tests; browser check; a local first discovery of 2 subscriptions, 391 resources, and 1,561 relations that finished in 26 seconds | A deployed installation, a real environment with 50 or more subscriptions, and a real subscription without permission. |
+| 2026-12-31 | implemented | The screen names the blocked addresses and the firewall request instead of an internal code, and Core tests the sign-in addresses of its region. | `current change`; focused contract tests; `first_discovery_browser.check.cjs` in Korean and English | Seen with a real firewall on a deployed installation. |
 
 ### Remaining work
 

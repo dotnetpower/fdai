@@ -874,6 +874,12 @@ impl InProcessBudgetLedger {
         }
     }
 
+    /// The limits in force. `None` when the ledger cannot be read.
+    #[must_use]
+    pub fn limits(&self) -> Option<BudgetLimits> {
+        self.inner.lock().ok().map(|g| g.limits.clone())
+    }
+
     pub fn update_limits(&self, limits: BudgetLimits) {
         if let Ok(mut g) = self.inner.lock() {
             g.limits = limits.clamped();

@@ -35,32 +35,32 @@ const LISTED: usize = 200;
 const CLOCK_DIFFERENCE_SECS: i64 = 300;
 const SHORTEST_SECS: i64 = 60;
 
-type Refusal = (u16, &'static str);
+pub(super) type Refusal = (u16, &'static str);
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn refused((code, error): Refusal) -> (u16, Value) {
+pub(super) fn refused((code, error): Refusal) -> (u16, Value) {
     (code, json!({ "saved": false, "fail_closed": true, "error": error }))
 }
 
 /// Alerts of one kind, severity, and place in the last seven days.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Row {
-    kind: String,
-    severity: String,
+pub(super) struct Row {
+    pub(super) kind: String,
+    pub(super) severity: String,
     /// Path of the resource group, or of the resource outside a group.
-    place: String,
+    pub(super) place: String,
 }
 
-struct Past {
+pub(super) struct Past {
     /// In lower case. Empty for findings without an account.
-    account: String,
+    pub(super) account: String,
     /// The one kind of a finding without an account.
-    only_kind: String,
-    rows: BTreeMap<Row, usize>,
-    production: BTreeSet<String>,
+    pub(super) only_kind: String,
+    pub(super) rows: BTreeMap<Row, usize>,
+    pub(super) production: BTreeSet<String>,
 }
 
 impl Past {
@@ -69,7 +69,7 @@ impl Past {
     }
 
     /// Starts of names that cover enough groups for tests, the largest first.
-    fn name_starts(&self) -> Vec<(String, usize)> {
+    pub(super) fn name_starts(&self) -> Vec<(String, usize)> {
         let groups: BTreeSet<&str> =
             self.rows.keys().filter(|row| self.can_mute(row)).filter_map(|row| group_name(&row.place)).collect();
         let mut starts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -223,7 +223,8 @@ impl MuteRequest {
     }
 }
 
-async fn stored(db: &DbHandle, condition: &str, limit: usize) -> Result<Vec<Value>, Refusal> {
+pub(super) async fn stored(db: &DbHandle, condition: &str, limit: usize) -> Result<Vec<Value>, Refusal> {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every condition is constant text of this module with at most a number, and no request value reaches it
     let sql = format!(
         "SELECT value::text FROM state_kv WHERE key LIKE '{ALERT_MUTE_KEY_PREFIX}%' AND {condition} \
          ORDER BY (value->>'from')::bigint DESC, key LIMIT {limit}"

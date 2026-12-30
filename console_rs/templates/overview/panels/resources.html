@@ -1,34 +1,55 @@
 <section class="panel-view" data-parts data-panel-id="resources" data-hub-root="dashboard" data-panel-title="리소스 현황" data-panel-summary="문제가 있는 Azure 리소스와 구독, 리소스 그룹별 상태" hidden>
-  <section class="fp-card" aria-label="지금 확인할 리소스">
+  <div class="fp-toolbar ov-res-top">
+    <div class="seg-group" role="tablist" aria-label="보기 전환">
+      <button type="button" role="tab" class="seg-btn" aria-selected="false" data-res-mode="classic">Classic</button>
+      <button type="button" role="tab" class="seg-btn" aria-selected="false" data-res-mode="2d">2D</button>
+      <button type="button" role="tab" class="seg-btn" aria-selected="false" data-res-mode="3d">3D</button>
+    </div>
+    <span class="ov-res-stamp" id="ovResViewBadge"></span>
+    <div class="cs-action-menu is-end">
+      <button type="button" class="cs-btn" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">작업</button>
+      <div class="cs-action-menu-pop" role="menu" hidden>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResChecklistBtn">체크리스트에 추가</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCopyJsonBtn" data-action-surface="copy">요약 데이터 복사</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvQuickBtn" data-action-surface="download" data-ut-title="CSV로 저장" data-ut-body="지금 조건에 맞는 리소스를 모두 저장합니다.">목록 CSV 저장</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResJsonlBtn" data-action-surface="download" data-ut-title="JSONL로 저장" data-ut-body="지금 조건에 맞는 리소스를 모두 저장합니다.">목록 JSONL 저장</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResExpandAllBtn">그룹 모두 펼치기</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCollapseAllBtn">그룹 모두 접기</button>
+        <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResResetBtn">필터 초기화</button>
+      </div>
+    </div>
+  </div>
+  <div id="ovResFigures"></div>
+  <section class="fp-card" id="ovResProblemCard" aria-label="지금 확인할 리소스">
     <div class="fp-card-head"><h3>지금 확인할 리소스</h3><span class="fp-count" id="ovResProblemCount"></span></div>
     <div class="fp-card-body" id="ovResProblems"></div>
   </section>
 
   <section class="fp-card" id="ovResourceWorkbench" aria-label="전체 리소스" data-no-float-open>
     <div class="fp-card-head ov-res-card-head">
-      <h3>전체 리소스</h3><span class="fp-count" id="ovResResultSummary" role="status" aria-live="polite"></span>
-      <span class="ov-res-stamp" id="ovResViewBadge"></span>
+      <h3>전체 리소스</h3><nav class="ov-res-crumbs" id="ovResCrumbs" aria-label="지도에서 보는 곳" hidden></nav><span class="fp-count" id="ovResResultSummary" role="status" aria-live="polite"></span>
       <div class="fp-toolbar">
-        <div class="seg-group" role="tablist" aria-label="리소스 보기 전환">
-          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" aria-pressed="true" data-res-view="cluster">그룹별 맵</button>
-          <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="hex">육각 타일 맵</button>
-          <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="list">목록</button>
+        <div class="seg-group" role="tablist" aria-label="리소스 정리 방식" id="ovResViews">
+          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" aria-pressed="true" data-res-view="list">목록</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="cluster">그룹별</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" aria-pressed="false" data-res-view="hex">육각 타일</button>
         </div>
-        <div class="cs-action-menu">
-          <button type="button" class="cs-btn" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">작업</button>
-          <div class="cs-action-menu-pop" role="menu" hidden>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResChecklistBtn">체크리스트에 추가</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCopyJsonBtn" data-action-surface="copy">요약 데이터 복사</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCsvQuickBtn" data-action-surface="download" data-ut-title="CSV로 저장" data-ut-body="지금 조건에 맞는 리소스를 모두 저장합니다.">목록 CSV 저장</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResJsonlBtn" data-action-surface="download" data-ut-title="JSONL로 저장" data-ut-body="지금 조건에 맞는 리소스를 모두 저장합니다.">목록 JSONL 저장</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResExpandAllBtn">그룹 모두 펼치기</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResCollapseAllBtn">그룹 모두 접기</button>
-            <button type="button" class="cs-action-menu-item" role="menuitem" id="ovResResetBtn">필터 초기화</button>
-          </div>
-        </div>
+        <div class="ov-res-zoom" id="ovResZoom" role="group" aria-label="지도 크기"></div>
+        <button type="button" class="cs-btn" id="ovResFullBtn" aria-pressed="false" hidden>크게 보기</button>
       </div>
     </div>
     <div class="fp-card-body fp-stack">
+      <div class="fp-toolbar ov-res-filters">
+        <div class="search-wrap">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" id="ovResSearch" data-resource-autocomplete="1" maxlength="200" placeholder="이름, 리소스 그룹, 태그 검색" title="리소스명, 리소스 그룹, 태그, IP 또는 type:vm, rg:, tag:, env: 조건 검색" aria-label="리소스 검색" autocomplete="off" spellcheck="false">
+          <button type="button" class="search-clear" id="ovResSearchClear" aria-label="리소스 검색어 지우기" hidden>×</button>
+        </div>
+        <button type="button" class="cs-btn" id="ovResMoreFilters" aria-expanded="false" aria-controls="ovResMoreBox">세부 필터</button>
+        <button type="button" class="ov-active-filter-chip" id="ovResActiveFilterChip" hidden>필터 초기화</button>
+        <button type="button" class="ov-active-filter-chip" id="ovResUndoResetBtn" hidden>되돌리기</button>
+        <span class="ov-res-tools" id="ovResTableTools" hidden></span>
+      </div>
       <div class="fp-chips" role="group" aria-label="리소스 상태 필터" id="ovResStatStrip">
         <button type="button" class="fp-chip" data-res-quick="all" aria-pressed="true">전체<span></span></button>
         <button type="button" class="fp-chip" data-res-quick="live" aria-pressed="false">정상<span></span></button>
@@ -39,58 +60,57 @@
         <button type="button" class="fp-chip" data-res-quick="stateless" aria-pressed="false" data-ut-title="상태 미제공" data-ut-body="Azure가 상태를 알려 주지 않는 유형입니다. 문제가 아닙니다.">상태 미제공<span></span></button>
         <button type="button" class="fp-chip" data-res-quick="uncollected" aria-pressed="false" data-ut-title="상태 미수집" data-ut-body="아직 상태를 읽지 못한 리소스입니다. 정상으로 세지 않습니다.">상태 미수집<span></span></button>
       </div>
-      <div class="fp-chips" role="group" aria-label="리소스 유형 필터" id="ovResTypeChips">
-        <button type="button" class="fp-chip" aria-pressed="true" data-res-type-chip="all">전체 유형<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="vm">컴퓨트<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="aks">컨테이너<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="db">데이터베이스<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="network">네트워크<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="security">보안<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="storage">스토리지<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="telemetry">모니터링<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="agent">AI 에이전트<span></span></button>
-        <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="other">기타<span></span></button>
-      </div>
-      <div class="fp-toolbar ov-res-filters">
-        <div class="search-wrap">
-          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="ovResSearch" data-resource-autocomplete="1" maxlength="200" placeholder="이름, 리소스 그룹, 태그 검색" title="리소스명, 리소스 그룹, 태그, IP 또는 type:vm, rg:, tag:, env: 조건 검색" aria-label="리소스 검색" autocomplete="off" spellcheck="false">
-          <button type="button" class="search-clear" id="ovResSearchClear" aria-label="리소스 검색어 지우기" hidden>×</button>
+      <div class="ov-res-more" id="ovResMoreBox" hidden>
+        <div class="fp-chips" role="group" aria-label="리소스 유형 필터" id="ovResTypeChips">
+          <button type="button" class="fp-chip" aria-pressed="true" data-res-type-chip="all">전체 유형<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="vm">컴퓨트<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="aks">컨테이너<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="db">데이터베이스<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="network">네트워크<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="security">보안<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="storage">스토리지<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="telemetry">모니터링<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="agent">AI 에이전트<span></span></button>
+          <button type="button" class="fp-chip" aria-pressed="false" data-res-type-chip="other">기타<span></span></button>
         </div>
-        <select class="cs-select" aria-label="리소스 그룹 필터" id="ovResRgFilter">
-          <option value="all">리소스 그룹: 전체</option>
-        </select>
-        <select class="cs-select" aria-label="환경 필터" id="ovResEnvFilter">
-          <option value="all">환경: 전체</option>
-          <option value="prod">운영 환경</option>
-          <option value="benchmark">테스트 · 랩 환경</option>
-        </select>
-        <select class="cs-select" aria-label="보는 기준" id="ovResLens">
-          <option value="resource">보는 기준: 유형</option>
-          <option value="operation">보는 기준: 운영 상태</option>
-          <option value="provisioning">보는 기준: 배포 상태</option>
-          <option value="serving">보는 기준: 서비스 응답</option>
-          <option value="availability">보는 기준: 가용성</option>
-          <option value="observation">보는 기준: 마지막 변경 감지</option>
-        </select>
-        <button type="button" class="ov-active-filter-chip" id="ovResActiveFilterChip" hidden>필터 초기화</button>
-        <button type="button" class="ov-active-filter-chip" id="ovResUndoResetBtn" hidden>되돌리기</button>
-        <span class="ov-res-tools" id="ovResTableTools" hidden></span>
+        <div class="fp-toolbar">
+          <select class="cs-select" aria-label="리소스 그룹 필터" id="ovResRgFilter">
+            <option value="all">리소스 그룹: 전체</option>
+          </select>
+          <select class="cs-select" aria-label="환경 필터" id="ovResEnvFilter">
+            <option value="all">환경: 전체</option>
+            <option value="prod">운영 환경</option>
+            <option value="benchmark">테스트 · 랩 환경</option>
+          </select>
+          <select class="cs-select" aria-label="보는 기준" id="ovResLens">
+            <option value="resource">보는 기준: 유형</option>
+            <option value="operation">보는 기준: 운영 상태</option>
+            <option value="provisioning">보는 기준: 배포 상태</option>
+            <option value="serving">보는 기준: 서비스 응답</option>
+            <option value="availability">보는 기준: 가용성</option>
+            <option value="observation">보는 기준: 마지막 변경 감지</option>
+          </select>
+        </div>
       </div>
       <p class="ov-res-calm" id="ovResLensNote" hidden></p>
       <div class="ov-uncollected-box" id="ovResLinkNotice" role="status" hidden></div>
-      <div id="ovResClusterPane" class="ov-stack"></div>
+      <div class="ov-res-map" id="ovResMapPane" hidden>
+        <aside class="ov-res-side" id="ovResSide" aria-label="지도에서 확인할 리소스"></aside>
+        <div class="ov-res-stage" id="ovResStage"></div>
+      </div>
+      <div id="ovResClusterPane" class="ov-stack" hidden></div>
       <div id="ovResHexPane" hidden></div>
-      <div id="ovResListPane" class="table-wrap" hidden></div>
+      <div id="ovResListPane" class="table-wrap"></div>
       <div class="fp-toolbar ov-res-pager" id="ovResPager" hidden>
-        <button type="button" class="cs-btn" id="ovResPrevBtn" disabled>이전</button>
         <span class="fp-count" id="ovResPageMeta"></span>
+        <button type="button" class="cs-btn" id="ovResPrevBtn" disabled>이전</button>
+        <span class="ov-res-pages" id="ovResPages" role="group" aria-label="쪽 번호"></span>
         <button type="button" class="cs-btn" id="ovResNextBtn" disabled>다음</button>
       </div>
     </div>
   </section>
 
-  <section class="fp-card" aria-label="수집 상태">
+  <section class="fp-card" id="ovResCollectionCard" aria-label="수집 상태">
     <div class="fp-card-head"><h3>수집 상태</h3></div>
     <div class="fp-card-body">
       <div id="ovResCollection"></div>

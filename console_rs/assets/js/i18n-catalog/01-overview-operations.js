@@ -1606,6 +1606,7 @@ window.__FDAI_I18N_CATALOG__ = {
   "가드 행을 클릭하면 실측 근거와 기술 상세를 드로어로 확인할 수 있습니다.": "Click a guard row to view measured evidence and technical details in the drawer.",
   "가상 네트워크 (VNet)": "Virtual Network (VNet)",
   "Bastion 호스트": "Bastion Host",
+  "WAF 정책": "WAF policy",
   "방화벽 정책": "Firewall Policy",
   "로그 분석 작업 영역": "Log Analytics Workspace",
   "앱 성능 모니터링": "Application Insights",

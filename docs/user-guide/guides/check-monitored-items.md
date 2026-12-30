@@ -63,41 +63,34 @@ state, area, group, or priority, or search by ID or name. Select an item to see 
 
 | State | Meaning | What to do |
 |-------|---------|------------|
-| **Running** | FDAI is evaluating the item and found nothing | Nothing |
-| **Problem found** | FDAI found something that breaks the rule | Open the item and fix it |
-| **Needs setup** | A required setting, such as an allowlist, is empty | Ask your FDAI administrator to fill it in |
-| **Not running** | A required log had no rows in the last 24 hours, or the item is turned off by policy | Read the reason in the details |
-| **Not enough data** | FDAI hasn't collected a result yet or is still learning what's normal | Check step 1, then wait for the next check |
+| **Detecting** | FDAI watches for this. The row may name a setting that makes it more exact | Handle its alerts |
+| **Detects nothing** | A log or a setting is missing, or the item is turned off | Turn it on in step 3 |
+| **Checking** | The monitoring service has just started | Wait a few minutes |
 | **Unknown** | The monitoring service didn't answer | Try again later. It doesn't mean everything is fine |
 
 ## Step 3: Check what works right now
 
-On the **Mandatory monitoring** tab, select **Detection readiness**. The
-**Mandatory monitoring readiness** card shows how many items work and what is stopping the rest.
+Open **Operations > Detection Readiness**. The figures at the top show how many of the 50 controls detect now.
 
-![The readiness card. 10 of 35 core and 12 of 15 extended controls work, followed by the causes that stop the most items.](images/console-monitored-items/working-state.en.png)
+1. Under **Turn on to detect**, each row names a missing setting and what is not seen without it. Settings
+   that keep the most controls from detecting come first.
+2. Select **Turn on**. Nothing changes until you confirm in the setup window. **Cost and roles** shows what it
+   costs and who may do it.
+3. Under **More exact**, choose your normal work, addresses, and accounts. These controls detect already.
+4. Wait for new data to arrive, then select **Refresh**.
 
-1. Compare the working count with the total for core and extended items.
-2. Work through **What is stopping the rest** from the top. Causes that stop the most items come
-   first, so one fix often restores several items.
-3. Follow the fix shown under each cause. Select an ID to open that item's details.
-4. After a fix, wait for new data to arrive, then select **Refresh**.
-
-Example: `No logs arrived in the last 24 hours: AuditLogs` stops 6 items in the screenshot. An
-administrator adds one diagnostic setting in Microsoft Entra ID, and those items can start working
-once logs arrive.
+**All controls** lists every item. Select one to open its details and alerts.
 
 ## Fix the most common causes
 
 | Cause | Fix | Who does it |
 |-------|-----|-------------|
-| No deployment identities listed | Add your deployment pipeline identities to `cicd_principals` | FDAI administrator |
-| No approved key readers listed | Add the people and automation allowed to read keys to `allowed_key_callers` | FDAI administrator |
+| No deployment identities listed | Under **Register normal work**, choose your deployment pipeline identities | FDAI administrator |
+| No approved key readers listed | Under **Register normal work**, choose the automation that reads keys | FDAI administrator |
 | No logs arrived: `AuditLogs` or `SigninLogs` | Export Microsoft Entra ID logs to your Log Analytics workspace | Entra administrator |
 | No logs arrived: another table | Turn on diagnostic settings for that resource type. If you don't use the service, no logs is expected | Azure administrator |
 
-The allowlists are part of FDAI's monitoring policy, which your administrator sets for the
-deployment, not in the console. For the format, see
+You can also set these lists for a whole deployment. For the format, see
 [Mandatory security monitoring](../../roadmap/rules-and-detection/mandatory-security-monitoring.md).
 
 ## The 50 monitored items

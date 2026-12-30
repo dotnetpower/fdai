@@ -1,8 +1,8 @@
 ---
 title: 네트워크 연결 매트릭스
 translation_of: network-connectivity-matrix.md
-translation_source_sha: 46f31a1a6e197c18eb7866035e2334550ab42a4a
-translation_revised: 2026-12-30
+translation_source_sha: 72bd6363be9b0947d1c4c8034c9e6ff1e6a13220
+translation_revised: 2026-12-31
 ---
 # 네트워크 연결 매트릭스
 
@@ -266,6 +266,10 @@ fdaictl run-runner-preflight \
 콘솔웹과 핵심 제어 서비스는 자신이 쓰는 모든 공개 주소를 자신이 실행되는 네트워크에서 확인합니다. 목록은
 `crates/contracts/fdai-contracts/src/outbound_addresses.rs`의 `OUTBOUND_ADDRESSES`이며, Lifecycle Hub의 방화벽
 목록에도 같은 호스트가 들어 있습니다. 꺼져 있는 기능의 주소는 확인하지 않습니다.
+
+Azure Container Apps에서 관리 ID는 `eastus2.login.microsoft.com`, `control-eastus2.identity.azure.net`처럼 지역별
+주소로 로그인합니다. 핵심 제어 서비스는 두 주소를 모두 확인하고, 방화벽 담당자에게는 설치 전 목록에도 들어 있는
+`*.login.microsoft.com`과 `*.identity.azure.net`을 요청하도록 안내합니다.
 
 | 결과 | 뜻 |
 |------|----|

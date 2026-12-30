@@ -388,6 +388,21 @@ pub(super) fn order_check(judged: Option<&Value>, act: &str, english: bool) -> S
     }).collect::<Vec<_>>().join("\n\n")
 }
 
+/// What the approver reads about a request from chat. The dry run comes later, right before the change.
+pub(super) fn request_note(check: &str, english: bool) -> String {
+    let said = if english {
+        "The request came from chat, without a dry run. The dry run happens right before the change."
+    } else {
+        "채팅에서 만든 요청이며, 요청할 때는 모의 실행을 하지 않았습니다. 모의 실행은 실행하기 직전에 합니다."
+    };
+    let checked = match (check.is_empty(), english) {
+        (true, _) => String::new(),
+        (_, true) => format!(" Checked at the request: {}", check.replace("**", "")),
+        _ => format!(" 요청할 때 확인한 조건: {}", check.replace("**", "")),
+    };
+    format!("{said}{checked}").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1500).collect()
+}
+
 /// The same check for an order that no action fits. What holds for another action of the resource, such
 /// as its shadow mode, says nothing about this order.
 pub(super) fn without_action(judged: Option<&Value>) -> Option<Value> {

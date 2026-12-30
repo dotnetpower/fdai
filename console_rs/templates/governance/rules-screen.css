@@ -151,6 +151,7 @@
 /* switches, change record, extra lists */
 .rx-hero.has-act{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}.rx-hero.has-act>span{display:flex;gap:8px;align-items:center}
 .rx-hero .rx-btn,.rx-btn.is-quiet{height:36px;padding:0 13px;font-size:14px;font-weight:500;border-color:transparent;border-radius:8px;background:none;color:var(--cs-text-soft)}.is-quiet em{font-style:normal;font-size:12px;font-weight:600;color:var(--sig-live-text);margin-left:6px}.rx-btn:hover:not(.is-main){background:var(--cs-hover-tint)}.rx-btn:disabled{opacity:.45;cursor:default}
+.rx-hero .rx-btn.is-main{background:var(--cs-accent);border-color:var(--cs-accent)}
 .rx-hero em.rx-said{font-style:normal;margin:0!important}
 .rx-line{display:grid;grid-template-columns:minmax(0,1fr) 96px;align-items:center;border-top:1px solid var(--cs-hairline-soft)}
 .rx-line .rx-tr{border-top:0}.rx-line:hover{background:var(--cs-hover-tint)}.rx-line:has([aria-expanded=true]){background:var(--cs-accent-soft)}.rx-line .rx-tr:is(:hover,[aria-expanded=true]){background:none}
@@ -333,3 +334,6 @@ html[lang=en] :is(.sh-event h5,.sh-gone h5){padding-right:156px}
 @media(min-width:721px){.td-near .rx-row:is(*,.is-child){grid-template-columns:28px minmax(0,max-content) auto 1fr}.td-near .rx-row>svg{justify-self:end}.td-near .rx-n{padding-left:6px;font-weight:600}}
 .rx-panel .rx-cost{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 20px;margin:16px 0 6px}.rx-panel .rx-cost dt{font-size:12.5px;color:var(--cs-text-muted)}.rx-panel .rx-cost dd{font-size:22px;font-weight:650;letter-spacing:-.02em}
 .rx-panel .rx-plans details{margin:0;padding:10px 0;border-top:1px solid var(--cs-hairline-soft)}.rx-panel .rx-plans details:first-child{border:0}.rx-plans summary small{display:block;font-size:12.5px;font-weight:400;color:var(--cs-text-muted);margin:2px 0 0 14px}.rx-panel .rx-plans summary b{font-size:14px;color:var(--cs-text)}.rx-panel .rx-plans p{margin-top:8px}
+
+/* On a phone the panel is the whole screen: a strip of the page under it only confuses. */
+@media(max-width:680px){#rx .rx-panel{bottom:0}}

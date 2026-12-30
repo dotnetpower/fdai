@@ -872,7 +872,8 @@
         // 2. Dashboard-v2 (Resource Status): ?view=, ?lens= (status/sub/type/q/page handled in syncResFiltersFromUrl)
         if (activePanel === "resources") {
           const rawView = (sp.get("view") || "").trim();
-          const nextView = ["cluster", "hex", "list"].includes(rawView) ? rawView : (resetMissing ? "cluster" : null);
+          const nextView = ["cluster", "hex", "list"].includes(rawView) ? rawView : (resetMissing ? "list" : null);
+          ovResModeFromUrl(sp);
           if (nextView && resState.view !== nextView) {
             resState.view = nextView;
             changed = true;

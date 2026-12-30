@@ -426,7 +426,7 @@
     "entra-aks": [["Entra ID · 비공개 AKS", "Entra ID and private AKS"], ["로그인 위험 정보와, 밖에서 접속할 수 없는 AKS 클러스터의 상태를 읽습니다.", "Reads sign-in risk data and the state of AKS clusters that cannot be reached from outside."]],
   };
   const DOMAIN_NEXT = [
-    [/^graph_permission_not_checked/, ["로그인 위험 정보를 쓰려면 Entra 관리자에게 Graph 앱 권한을 요청하세요. 쓰지 않으면 그대로 두어도 됩니다.", "To use sign-in risk data, ask an Entra administrator for the Graph app permissions. You can leave this as it is if you do not use it."]],
+    [/^graph_permission_not_checked/, ["로그인 위험 정보를 쓰려면 Entra 관리자에게 아래 명령을 전달해 Graph 앱 권한을 받으세요. 쓰지 않으면 그대로 두어도 됩니다.", "To use sign-in risk data, send the command below to an Entra administrator, who grants the Graph app permissions. You can leave this as it is if you do not use it."]],
     [/^aks_private_cluster/, ["배포 · 초기 설정의 비공개 클러스터 연결에서 수집 방식을 고르세요.", "On the deployment screen, choose how to collect from the private cluster."]],
     [/^entra_or_aks_not_measured/, ["먼저 Azure 리소스 목록 수집을 정상으로 만드세요.", "First get the Azure resource list working."]],
     [/^log_analytics_public_query/, ["작업 영역에 비공개 연결을 만들거나 공용 쿼리를 허용하세요.", "Create a private link to the workspace, or allow public queries."]],

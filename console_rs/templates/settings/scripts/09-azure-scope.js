@@ -201,6 +201,21 @@
       case "runtime_5432_write_guard":
       case "db_unconfigured":
         return t("상태 저장소 쓰기 보호로 저장되지 않았습니다.", "The state store write guard blocked the save.");
+      case "pg_mutation_timeout":
+        return t("저장 시간이 초과되어 변경이 저장되었는지 알 수 없습니다. 페이지를 새로고침해 확인한 뒤 다시 시도하세요.", "The save timed out, so it is unknown whether the change was stored. Reload the page and check before retrying.");
+      case "db_semaphore_closed":
+      case "database_write_failed":
+        return t("상태 저장소가 변경을 저장하지 못했습니다. 잠시 후 다시 시도하고, 계속 실패하면 관리자에게 문의하세요.", "The state store could not save the change. Retry shortly, then contact an administrator if it still fails.");
+      case "too_many_subscriptions":
+      case "too_many_resource_groups":
+      case "scope_payload_too_large":
+        return t("선택한 항목이 너무 많습니다. 구독은 256개, 구독별 리소스 그룹은 200개까지입니다. 선택을 줄인 뒤 다시 저장하세요.", "Too many items are selected. The limits are 256 subscriptions and 200 resource groups per subscription. Reduce the selection and save again.");
+      case "invalid_subscription_id":
+      case "invalid_resource_group_name":
+        return t("선택한 항목의 형식이 올바르지 않습니다. 목록을 새로고침한 뒤 다시 선택하세요.", "A selected item has an invalid format. Refresh the list and select it again.");
+      case "duplicate_subscription":
+      case "duplicate_resource_group":
+        return t("같은 항목이 두 번 선택되었습니다. 하나를 제거한 뒤 다시 저장하세요.", "The same item was selected twice. Remove one and save again.");
       case "operator_authenticator_unconfigured":
         return t("이 콘솔에 로그인 설정이 없어 변경하는 사람을 확인할 수 없습니다. 관리자에게 로그인 설정을 요청하세요.", "Sign-in is not set up on this console, so it cannot tell who is making the change. Ask an administrator to set up sign-in.");
       case "authentication_required":
@@ -218,6 +233,11 @@
           ? t("요청을 완료하지 못했습니다", "The request did not complete") + " (" + reason + ")"
           : t("요청을 완료하지 못했습니다. 잠시 후 다시 시도하세요.", "The request did not complete. Retry shortly.");
     }
+  }
+
+  // A timed-out write may still have been stored, so it must not be announced as not done.
+  function failureText(lead, reason) {
+    return reason === "pg_mutation_timeout" ? reasonText(reason) : lead + " " + reasonText(reason);
   }
 
   function sanitizeScopes(raw) {
@@ -505,7 +525,7 @@
       tone: unsaved ? "warn" : "error",
       message: unsaved
         ? () => t("연결이 해제되지 않았습니다. 이 환경에서는 설정 쓰기가 비활성화되어 있습니다.", "Not disconnected. Settings writes are disabled in this environment.")
-        : () => t("연결을 해제하지 못했습니다.", "Not disconnected.") + " " + reasonText(reason),
+        : () => failureText(t("연결을 해제하지 못했습니다.", "Not disconnected."), reason),
     };
     renderCard();
   }
@@ -1124,7 +1144,7 @@
       state.result = { tone: "warn", done: true, text: () => t("선택은 검증되었지만 저장되지 않았습니다. 이 환경에서는 설정 쓰기가 비활성화되어 있습니다.", "The selection is valid but was not saved. Settings writes are disabled in this environment.") };
     } else {
       const reason = refusalReason(data);
-      state.result = { tone: "error", done: false, text: () => t("저장하지 못했습니다.", "Not saved.") + " " + reasonText(reason) };
+      state.result = { tone: "error", done: false, text: () => failureText(t("저장하지 못했습니다.", "Not saved."), reason) };
     }
     announce(resultText());
     renderStep3();

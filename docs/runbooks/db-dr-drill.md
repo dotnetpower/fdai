@@ -39,9 +39,10 @@ and the drill deletes the temporary server when done.
    returns the subscription you set as
    `FDAI_EXPECTED_SUBSCRIPTION_ID`).
 4. You have an isolated target resource group that doesn't match the source group. An automated
-  drill design uses a dedicated DB-DR identity with Reader on the source server, PostgreSQL
-  Flexible Management Service Contributor only on the target group, ACR pull, and read access to
-  the state-store secret. It is not the executor.
+  drill design uses a dedicated DB-DR identity with Reader on the source server, the custom role
+  FDAI DB Restore Drill Operator only on the target group, ACR pull, and read access to the
+  state-store secret. The custom role can only read, create, change and delete PostgreSQL flexible
+  servers in that group. The identity is not the executor.
 5. `FDAI_DR_DRILL_INTEGRITY_TABLES` names 1-16 small, stable tables. The default checks
   `alembic_version`; add application tables only when their contents are stable across the selected
   restore offset.
