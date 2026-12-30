@@ -46,7 +46,7 @@ ENTRA_APP_NONE="00000000-0000-0000-0000-000000000000"
 # True when Microsoft Entra ID refused the request because of the rights of this account or a sign-in
 # policy. Another administrator can do it later. Every other error can pass by itself and still stops.
 entra_denied() {
-  grep -qiE 'Insufficient privileges|Authorization_RequestDenied|Forbidden|Conditional Access|AADSTS(50076|50079|50105|53000|53001|53002|53003|530003|65001)|does not have permission' <<<"$1"
+  grep -qiE -- 'Insufficient privileges|Authorization_RequestDenied|Forbidden|Conditional Access|AADSTS(50076|50079|50105|53000|53001|53002|53003|530003|65001)|does not have permission' <<<"$1"
 }
 
 # Leaves a refused change of the sign-in app to an administrator. Arguments: what failed, error text.
