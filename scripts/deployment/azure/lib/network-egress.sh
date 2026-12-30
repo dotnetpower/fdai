@@ -696,7 +696,8 @@ fdai_net_ensure_egress() {
       ;;
     nat)
       if ! az network nat gateway show -g "$rg" -n "$nat" >/dev/null 2>&1; then
-        if ! err="$(az network public-ip create -g "$rg" -n "$pip" -l "$region" --sku Standard --allocation-method Static ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none --only-show-errors 2>&1)"; then
+        # Unlike the other network commands, this one takes tags only as key=value. JSON becomes one broken tag.
+        if ! err="$(az network public-ip create -g "$rg" -n "$pip" -l "$region" --sku Standard --allocation-method Static ${AZ_COMP_TAG_CLI_ARGS[@]+"${AZ_COMP_TAG_CLI_ARGS[@]}"} -o none --only-show-errors 2>&1)"; then
           printf '%s\n' "$err" >&2
           [[ "$err" == *AllowBringYourOwnPublicIpAddress* ]] && fdai_net_public_ip_handoff
           return 1
@@ -807,9 +808,11 @@ fdai_net_link_zone_to_hub() {
 
 # Fail when the deployment owns an unexpected public IP. Arguments: the resource group of the installation,
 # then the group that Azure manages for it. Somebody can keep an address of their own in the first group. It has
-# no tag of FDAI, so it is only reported.
+# no tag of FDAI, so it is only reported. The address of the NAT gateway is known by its name, because
+# earlier installations gave it a broken tag. An installer with rights on its own group only may not read the
+# group that Azure manages. That is no fault of the installation, so it is reported as not checked.
 fdai_net_assert_public_ips() {
-  local rg ids="" out count allowed=0 id managed own="$1"
+  local rg ids="" out count allowed=0 id managed note own="$1" checked=()
   [[ "$EGRESS_MODE" == "nat" ]] && allowed=1
   for rg in "$@"; do
     if [[ -z "$rg" ]]; then
@@ -817,12 +820,21 @@ fdai_net_assert_public_ips() {
       return 1
     fi
     if ! out="$(az network public-ip list -g "$rg" --query '[].[id, tags."fdai:managed"]' -o tsv --only-show-errors 2>&1)"; then
+      if [[ "$rg" != "$own" && "$out" == *AuthorizationFailed* ]]; then
+        note="Not checked: this account may not read the resource group that Azure manages. The workloads are set to internal addresses only. An administrator can confirm it: az network public-ip list -g ${rg} -o table"
+        fdai_net_log "WARN: Public IPs in ${rg}: ${note}"
+        ! declare -F fdai_run_fact >/dev/null || fdai_run_fact "Public IP addresses" "$rg" attention "$note"
+        continue
+      fi
       echo "ERROR: public IPs in '${rg}' cannot be listed, so the no-public-IP result is unverified: ${out%%$'\n'*}" >&2
       return 1
     fi
+    checked+=("$rg")
     while IFS=$'\t' read -r id managed; do
       [[ -n "$id" ]] || continue
-      if [[ "$rg" == "$own" && "$managed" != "true" ]]; then
+      if [[ "$rg" == "$own" && "$EGRESS_MODE" == "nat" && "${id##*/}" == pip-ng-* ]]; then
+        allowed=0
+      elif [[ "$rg" == "$own" && "$managed" != "true" ]]; then
         fdai_net_changed "Public IP ${id##*/}" "It is in the resource group, but the installation did not create it. It stays, and FDAI does not use it."
       else
         ids+="${id}"$'\n'
@@ -835,7 +847,7 @@ fdai_net_assert_public_ips() {
     printf '%s' "$ids" >&2
     return 1
   fi
-  fdai_net_log "Public IP check passed: ${count} found, ${allowed} allowed (egress=${EGRESS_MODE:-none}) in: $*"
+  fdai_net_log "Public IP check passed: ${count} found, ${allowed} allowed (egress=${EGRESS_MODE:-none}) in: ${checked[*]}"
 }
 
 # Outbound channels a spoke needs, one "required|host" per line. The Hub whitelist manifest lists

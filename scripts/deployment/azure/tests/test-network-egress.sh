@@ -31,7 +31,7 @@ echo "PASS option rules"
 # Library behavior with a mocked Azure CLI.
 # shellcheck source=../lib/network-egress.sh
 source "$SD/lib/network-egress.sh"
-az() { echo "az $*" >>"$T/az.log"; case "$*" in *"public-ip list"*) printf '%s' "${PIPS:-}"; return "${PIP_RC:-0}" ;; esac; return 0; }
+az() { echo "az $*" >>"$T/az.log"; case "$*" in *"public-ip list"*) printf '%s' "${PIPS:-}"; case "$*" in *"-g ${PIP_DENIED:-none} "*) echo "ERROR: (AuthorizationFailed) no read"; return 1 ;; esac; return "${PIP_RC:-0}" ;; esac; return 0; }
 status_of() { jq -r --arg id "$1" 'select(.id == $id) | .status'; }
 
 fdai_net_overlap 10.72.0.0/16 10.72.0.0/24 || fail "overlap missed"
@@ -74,6 +74,16 @@ fdai_net_assert_public_ips rg-a rg-b 2>/dev/null && fail "2 IPs with nat must fa
 PIPS="" ; fdai_net_assert_public_ips rg-a "" 2>/dev/null && fail "an unknown managed group must not pass"
 PIP_RC=1; fdai_net_assert_public_ips rg-a 2>/dev/null && fail "an unreadable group must not pass"
 PIP_RC=0
+# An installer with rights on its own group only: the group of Azure is reported as not checked, never as passed.
+PIPS="" PIP_DENIED=rg-managed EGRESS_MODE=udr
+out="$(fdai_net_assert_public_ips rg-a rg-managed 2>&1)" || fail "an installer without rights on the managed group must finish: $out"
+[[ "$out" == *"rg-managed: Not checked"*"public-ip list -g rg-managed"* && "$out" == *"in: rg-a" ]] || fail "it must say what was not checked: $out"
+fdai_net_assert_public_ips rg-managed 2>/dev/null && fail "the own group must stay readable"
+PIP_DENIED=none
+# The address of the NAT gateway counts as the own one, also with the broken tag of earlier installations.
+PIPS=$'/ip/pip-ng-vnet\tNone' EGRESS_MODE=nat; out="$(fdai_net_assert_public_ips rg-a 2>&1)" || fail "the NAT address must pass"
+[[ "$out" != *"did not create it"* ]] || fail "the NAT address is no foreign address: $out"
+PIPS=$'/ip/pip-ng-vnet\ttrue\n/ip/other\ttrue'; fdai_net_assert_public_ips rg-a >/dev/null 2>&1 && fail "only the NAT address is allowed"
 echo "PASS public IP check"
 
 lb='{"name":"lb","id":"/lb","sku":{"name":"Standard"},"frontendIPConfigurations":[{"id":"/F","privateIPAddress":"10.72.0.36"}],"loadBalancingRules":[{"protocol":"All","frontendPort":0,"backendPort":0,"frontendIPConfiguration":{"id":"/f"}}],"backendAddressPools":[]}'
@@ -351,6 +361,12 @@ out="$(nat "ERROR: not registered for feature Microsoft.Network/AllowBringYourOw
 [[ "$out" == *"ERROR: not registered"*"HANDOFF_BEGIN (azure_provider_admin)"*'--name AllowBringYourOwnPublicIpAddress --subscription "sub-1"'* && "$out" != *CREATED* ]] || fail "public IP handoff: $out"
 out="$(nat "ERROR: PublicIPCountLimitReached")" && fail "a public IP error must stop"
 [[ "$out" == *PublicIPCountLimitReached* && "$out" != *HANDOFF* && "$out" != *CREATED* ]] || fail "other public IP error: $out"
+# This one command turns JSON tags into a single broken tag, so it gets them as key=value.
+out="$(SUB_ID=sub-1 EGRESS_MODE=nat bash -ec 'source "$1"; EGRESS_MODE=nat
+  az_tag_args_for_component() { AZ_COMP_TAG_CLI_ARGS=(--tags fdai:managed=true "fdai:component=$1"); AZ_COMP_AAZ_TAG_CLI_ARGS=(--tags "{\"fdai:managed\":\"true\"}"); }
+  az() { case "$*" in *"nat gateway show"*) return 1 ;; *"public-ip create"*) echo "$*" >&2; echo refused; return 1 ;; esac; }
+  fdai_net_ensure_egress rg vnet region' _ "$SD/lib/network-egress.sh" 2>&1)" && fail "a refused public IP must stop"
+[[ "$out" == *"--tags fdai:managed=true fdai:component=network"* && "$out" != *'{"fdai'* ]] || fail "tags of the public IP: $out"
 echo "PASS public IP feature"
 
 # Without rights on the hub, the zone link command must reach the operator, also on a later run.
