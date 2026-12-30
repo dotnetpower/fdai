@@ -349,11 +349,13 @@ case "$*" in
     if [[ "${MOCK_EASY_AUTH:-0}" == "1" && "${MOCK_APP_UNREADABLE:-0}" == "0" ]]; then
       jq -cn \
         --arg id "obj-app-001" \
+        --argjson creds "${MOCK_APP_CREDS_JSON:-[]}" \
         --argjson spa "${MOCK_APP_SPA_JSON:-[\"https://console.example.invalid/setup/logs\"]}" \
         --argjson idtok "${MOCK_ID_TOKEN_ISSUANCE:-true}" \
         --argjson redirs "${MOCK_APP_REDIRECTS_JSON:-[\"https://console.example.invalid/.auth/login/aad/callback\"]}" \
         '{
           id: $id,
+          passwordCredentials: $creds,
           spa: { redirectUris: $spa },
           web: { redirectUris: $redirs, implicitGrantSettings: { enableIdTokenIssuance: $idtok } },
           appRoles: [{ id: "role-owner-1", value: "Owner", isEnabled: true }]
@@ -377,6 +379,7 @@ case "$*" in
     if [[ "${MOCK_MAIL_APP:-}" == "denied" ]]; then echo "ERROR: Insufficient privileges" >&2; exit 1; fi
     echo "aaaaaaaa-0000-0000-0000-000000000001" ;;
   "ad app credential reset "*)
+    if [[ "${MOCK_CRED_DENIED:-0}" == "1" ]]; then echo "ERROR: Insufficient privileges to complete the operation." >&2; exit 1; fi
     echo "WARNING: The output includes credentials that you must protect." >&2
     printf '%s\n' "clean-rotated-secret-001"
     exit 0

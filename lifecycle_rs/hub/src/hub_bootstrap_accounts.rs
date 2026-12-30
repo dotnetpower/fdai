@@ -543,7 +543,7 @@ fn start_interactive_login(
     if guard.phase == "ready" || guard.deployment_ready {
         guard.clear_completed_session_if_ready();
     }
-    let restore_phase = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
+    let restore_phase = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted" | "ready") {
         guard.phase.clone()
     } else {
         String::from("idle")
@@ -605,7 +605,7 @@ fn start_interactive_login(
                     }
                     Err(err) => {
                         let err_msg = format!("Azure sign-in did not complete ({err}). Run `az login` in a local terminal and refresh.");
-                        s.error_code = Some(String::from("azure_login_failed"));
+                        s.error_code = Some(String::from(crate::hub_bootstrap_identity::login_error_code(&err)));
                         s.message = err_msg.clone();
                         s.push_log("error", "login", &err_msg);
                     }

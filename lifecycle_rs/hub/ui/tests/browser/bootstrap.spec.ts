@@ -42,7 +42,7 @@ const defaultInstallPayload = {
   network_access_mode: "public", vnet_name: "", vnet_cidr: "",
   private_dns_mode: "auto", private_dns_resource_group: "",
   egress_mode: "", egress_next_hop_ip: "", hub_vnet_id: "", hub_peering_name: "", fdai_peering_name: "",
-  observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "", observe_targets: "", ai_model: "auto",
+  observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "", observe_targets: "", observe_reader_group: "", ai_model: "auto",
   console_allowed_cidrs: "", console_entra_app_id: "", console_owner_id: "",
 };
 
@@ -191,13 +191,93 @@ test("fragment session is exchanged once, removed before exchange, and never per
   expect(app.posts[1].body).toEqual({ action: "accounts", payload: {} });
   expect(app.posts[1].headers["x-fdai-csrf"]).toBe("fixture-csrf");
   expect(app.posts[1].headers["content-type"]).toBe("application/json");
-  await page.locator(".signin-options summary").click();
+  await page.locator(".signin-options:not(#signin-blocked) summary").click();
   await page.locator("#tenant").fill("contoso.onmicrosoft.com");
   await page.locator("#login").click();
   await expect.poll(() => app.posts.length).toBe(3);
   expect(app.posts[2].body).toEqual({ action: "login", payload: { tenant_id: "contoso.onmicrosoft.com" } });
   await app.refresh();
   expect(app.posts).toHaveLength(3);
+});
+
+const lang = (page: Page, locale: string) => page.addInitScript(value => { localStorage.setItem("fdai-lifecycle-hub-locale", value); }, locale);
+const shot = async (page: Page, name: string, selector: string) => {
+  if (process.env.FDAI_HUB_SHOTS) await page.locator(selector).screenshot({ path: `${process.env.FDAI_HUB_SHOTS}/${name}.png` });
+};
+const fitsThePage = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+for (const locale of ["en", "ko"]) {
+  test(`missing rights are listed before the installation, with a request to copy (${locale})`, async ({ page }) => {
+    await lang(page, locale);
+    const app = await fixture(page, {
+      ...idle(),
+      telemetry: { operator_user: "operator@example.com", permissions: {
+        probed: true, subscription_role: "verified", rbac_delegation: "verified", entra_directory: "handoff_required",
+        policy_and_providers: "missing", can_register_providers: false, missing_providers: ["Microsoft.App"], registered_providers: 11, total_providers: 12,
+      } },
+    });
+    await app.open();
+    await expect(page.locator("#rights-guide")).toBeVisible();
+    await expect(page.locator("#rights-before li")).toHaveCount(1);
+    await expect(page.locator("#rights-before")).toContainText("Microsoft.App");
+    await expect(page.locator("#rights-later")).toBeVisible();
+    await expect(page.locator("#rights-now")).toBeVisible();
+    await page.locator("#rights-request > summary").click();
+    await expect(page.locator("#rights-request-text")).toContainText("az provider register --namespace Microsoft.App");
+    await expect(page.locator("#rights-request-text")).toContainText(account.id);
+    await expect(page.locator("#rights-request-text")).toContainText("Entra");
+    await shot(page, `rights-${locale}`, "#rights-guide");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fitsThePage(page);
+  });
+
+  test(`a sign-in that a policy refuses opens the ways that stay inside the policy (${locale})`, async ({ page }) => {
+    await lang(page, locale);
+    const app = await fixture(page, { ...idle(), phase: "failed", action: "login", accounts: [], error_code: "azure_login_blocked", message: "AADSTS53003: blocked by Conditional Access" });
+    await app.open();
+    if (!(await page.locator("#step-panel-1").isVisible())) await page.locator("#step-1 .step-trigger").click();
+    await expect(page.locator("#signin-blocked")).toHaveAttribute("open", "");
+    await expect(page.locator("#signin-blocked li")).toHaveCount(3);
+    await shot(page, `blocked-${locale}`, "#account-section");
+    await page.locator("#signin-blocked-mi").click();
+    await expect(page.locator('input[name="auth-mode"][value="uami"]')).toBeChecked();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fitsThePage(page);
+  });
+
+  test(`an installation without a sign-in app says what is left and takes the app ID (${locale})`, async ({ page }) => {
+    await lang(page, locale);
+    const app = await fixture(page, {
+      ...idle(), phase: "ready", action: "install", deployment_ready: true, console_url: "https://console.example.invalid/",
+      console_owner_handoff: { assigned: false, app_setup_required: true, continue_required: true, entra_app_id: null, grant_cli: "az ad app create --display-name fdai-console" },
+    });
+    await app.open();
+    await expect(page.locator("#console-sign-in-finish")).toBeVisible();
+    await shot(page, `finish-${locale}`, "#ready-section");
+    await page.locator("#console-sign-in-app-id").fill("not an id");
+    await page.locator("#console-sign-in-apply").click();
+    await expect(page.locator("#console-sign-in-app-error")).toBeVisible();
+    const before = app.posts.length;
+    await page.locator("#console-sign-in-app-id").fill(account.id);
+    await page.locator("#console-sign-in-apply").click();
+    await expect.poll(() => app.posts.length).toBe(before + 1);
+    expect(JSON.stringify(app.posts.at(-1)?.body)).toContain(account.id);
+  });
+}
+
+test("the reader identities can use one Entra group", async ({ page }) => {
+  const app = await fixture(page);
+  await app.open();
+  await page.locator("#observe-reader-group").selectOption("existing");
+  await expect(page.locator("#observe-reader-group-id")).toBeVisible();
+  await expect(page.locator("#observe-scope-error")).toContainText("object ID");
+  await page.locator("#observe-reader-group-id").fill(account.id);
+  await expect(page.locator("#observe-scope-error")).toBeHidden();
+  await shot(page, "reader-group", "#observe-scope-field");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.payload).toMatchObject({ observe_scope: "management-group", observe_reader_group: account.id });
 });
 
 const signedIn = { principal: "ops@example.com", tenant_id: "11111111-1111-1111-1111-111111111111", tenant_label: "Example", is_default: true };
@@ -479,19 +559,24 @@ test("the completion page shows the commands that are still missing for sign-in 
     guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends", console_exposure: "private" } };
   const app = await fixture(page, { ...ready,
     console_owner_handoff: { assigned: false, app_setup_required: true, grant_cli: "az rest --method PATCH" },
-    console_dns_link_cli: "az network private-dns link vnet create" });
+    console_dns_link_cli: "az network private-dns link vnet create",
+    console_pending_access_cli: "# fdai-id-core: Reader\naz role assignment create" });
   await app.open();
   await expect(page.locator("#console-owner-handoff-heading")).toHaveText("Finish the Console sign-in setup");
   await expect(page.locator("#console-owner-handoff-desc")).not.toContainText("USER_OBJECT_ID");
   await expect(page.locator("#console-dns-link-cli")).toHaveText("az network private-dns link vnet create");
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("#console-owner-handoff-heading")).toHaveText("콘솔 로그인 설정 마치기");
+  await expect(page.locator("#console-pending-access")).toContainText("빠진 권한 주기");
+  await expect(page.locator("#console-pending-access-cli")).toContainText("az role assignment create");
+  await expect(page.locator("#ready-card .run-step-num:visible")).toHaveText(["1", "2", "3", "4"]);
 
   app.set({ ...ready, console_owner_handoff: { assigned: false, app_setup_required: false, grant_cli: "az rest <USER_OBJECT_ID>" } });
   await app.refresh();
   await expect(page.locator("#console-owner-handoff-heading")).toHaveText("관리자가 될 계정에 Owner 역할 부여");
   await expect(page.locator("#console-owner-handoff-desc")).toContainText("<USER_OBJECT_ID>");
   await expect(page.locator("#console-dns-link")).toBeHidden();
+  await expect(page.locator("#console-pending-access")).toBeHidden();
   // The tasks are numbered without a gap, and a single task needs no number.
   await expect(page.locator("#ready-title")).toHaveText("두 가지만 하면 시작할 수 있습니다");
   await expect(page.locator("#ready-card .run-step-num:visible")).toHaveText(["1", "2"]);

@@ -107,3 +107,21 @@ fn a_selection_that_is_empty_wrong_or_unused_is_refused() {
     assert_eq!(parse("selected", &many), Err("too_many_observe_targets"));
     assert_eq!(parse("selected", &many[1..]).map(|p| p.observe_targets.len()), Ok(MAX_OBSERVE_TARGETS));
 }
+
+#[test]
+fn the_reader_group_is_optional_and_needs_a_management_group() {
+    let read = |v: Value| ObserveProfile::from_payload(v.as_object().unwrap());
+    let of = |value: &str| read(json!({"observe_reader_group": value})).unwrap().unwrap().cli_suffix();
+    assert_eq!(of(""), " --observe-scope management-group");
+    assert_eq!(of("create"), " --observe-scope management-group --reader-group create");
+    assert_eq!(of(A), format!(" --observe-scope management-group --reader-group {A}"));
+    assert_eq!(read(json!({"observe_reader_group": "readers; id"})), Err("invalid_observe_reader_group"));
+    assert_eq!(
+        read(json!({"observe_scope": "subscription", "observe_reader_group": "create"})),
+        Err("observe_reader_group_requires_scope")
+    );
+    let mut target = json!({});
+    let chosen = read(json!({"observe_reader_group": A})).unwrap().unwrap();
+    chosen.insert_into(&mut target);
+    assert_eq!(ObserveProfile::from_review_target(Some(&target), &ObserveProfile::default()), chosen);
+}

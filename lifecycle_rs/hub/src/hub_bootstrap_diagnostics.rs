@@ -371,7 +371,7 @@ pub(super) async fn handle_setup_api_preflight(
                 String::from("Signed-in account lacks Contributor/Owner permissions on this subscription or target RG. Have a Subscription Admin create the RG and grant RG-scoped Contributor using the CLI below, or enter an existing RG where you hold Contributor.")
             } else if needs_wider_read && probe.rbac_delegation == "verified" {
                 format!(
-                    "This account can create resources and assign roles in the existing resource group ({}). The selected read scope is wider than that, so the installation pauses once and shows the read role commands for a subscription Owner. To avoid the pause, choose \"Selected resource groups\" as the read scope in Step 2.",
+                    "This account can create resources and assign roles in the existing resource group ({}). The selected read scope is wider than that, so the installation goes on and its log shows the read role commands for a subscription Owner. To need no one else, choose \"Selected resource groups\" as the read scope in Step 2.",
                     probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
                 )
             } else if is_rg_scoped && probe.rbac_delegation == "verified" {
@@ -398,7 +398,7 @@ pub(super) async fn handle_setup_api_preflight(
                 String::from("로그인된 계정에 구독 또는 대상 RG 배포 권한(Contributor/Owner)이 없습니다. 아래 명령을 구독 관리자가 실행해 RG 범위 Contributor를 부여하거나, 권한이 있는 기존 RG 이름을 2단계에 입력하세요.")
             } else if needs_wider_read && probe.rbac_delegation == "verified" {
                 format!(
-                    "이 계정으로 기존 리소스 그룹({})에 리소스를 만들고 역할을 할당할 수 있습니다. 다만 선택한 읽기 범위가 리소스 그룹보다 넓어서, 설치가 한 번 멈추고 구독 Owner가 실행할 읽기 역할 명령을 보여 줍니다. 멈추지 않게 하려면 2단계의 읽기 권한 범위에서 '선택한 리소스 그룹'을 고르세요.",
+                    "이 계정으로 기존 리소스 그룹({})에 리소스를 만들고 역할을 할당할 수 있습니다. 다만 선택한 읽기 범위가 리소스 그룹보다 넓어서, 설치는 계속되고 구독 Owner가 실행할 읽기 역할 명령이 실행 로그에 나옵니다. 다른 사람의 도움 없이 끝내려면 2단계의 읽기 권한 범위에서 '선택한 리소스 그룹'을 고르세요.",
                     probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
                 )
             } else if is_rg_scoped && probe.rbac_delegation == "verified" {
@@ -435,7 +435,7 @@ pub(super) async fn handle_setup_api_preflight(
             "id": "entra-app-registration",
             "label": "Entra app for Console sign-in",
             "label_ko": "콘솔 로그인용 Entra 앱 등록",
-            // The installation starts without it and pauses once for an Entra administrator.
+            // Everything else is installed without it. An Entra administrator can add the sign-in afterwards.
             "reference": entered_app.as_ref().is_none_or(|row| row.1),
             "status": if let Some(row) = &entered_app {
                 row.0
@@ -447,22 +447,22 @@ pub(super) async fn handle_setup_api_preflight(
             "detail": if let Some(row) = &entered_app {
                 row.2.clone()
             } else if probe.entra_directory == "verified" {
-                String::from("Signed-in account can create and configure Microsoft Entra ID app registrations.")
+                String::from("The signed-in account can create the app. The installation uses this permission once and gives the managed identities no Entra role.")
             } else if active_is_mi {
-                String::from("VM Managed Identity typically lacks Microsoft Graph app permissions. Have an Entra Admin pre-create the Entra App ID below (paste into Step 2) and save its client secret on the VM as ~/.fdai/entra-client-secret, or grant Graph Application.ReadWrite.OwnedBy.")
+                String::from("The VM managed identity needs no Entra role, so do not give it Cloud Application Administrator. A person who may register apps (Application Developer, Cloud Application Administrator, Application Administrator or Global Administrator) runs the commands below once. Then enter the App ID in Step 2 and save the client secret on the VM as ~/.fdai/entra-client-secret. The secret expires after one year.")
             } else if probe.entra_directory == "handoff_required" {
-                String::from("You can start the installation now. This tenant does not let regular users register apps, so the installation pauses once and shows the command for an Entra administrator. To avoid the pause, ask an Entra Cloud Application Administrator to run the commands below and enter the App ID in Step 2.")
+                String::from("You can start the installation now. This tenant does not let regular users register apps, so everything else is installed and the last page shows the command for an Entra administrator. To have the sign-in at once, ask an Entra Cloud Application Administrator to run the commands below and enter the App ID in Step 2.")
             } else {
                 String::from("Entra directory policy could not be read; app creation will be attempted during deployment, or an Entra Admin can pre-provision the App ID below and paste it into Step 2.")
             },
             "detail_ko": if let Some(row) = &entered_app {
                 row.3.clone()
             } else if probe.entra_directory == "verified" {
-                String::from("로그인된 계정으로 Microsoft Entra ID 앱 등록 및 구성이 가능합니다.")
+                String::from("로그인한 계정으로 앱을 만들 수 있습니다. 이 권한은 설치할 때 한 번만 쓰고, 관리 ID에는 Entra 역할을 주지 않습니다.")
             } else if active_is_mi {
-                String::from("VM Managed Identity는 기본적으로 Microsoft Graph 앱 등록 권한이 없습니다. 아래 명령으로 Entra 관리자가 앱을 사전 생성(2단계에 App ID 입력)하고 클라이언트 시크릿을 VM의 ~/.fdai/entra-client-secret 파일로 저장하거나, Managed Identity에 Graph Application.ReadWrite.OwnedBy 권한을 부여하세요.")
+                String::from("VM의 관리 ID에는 Entra 역할이 필요 없으므로 Cloud Application Administrator를 부여하지 마세요. 앱을 등록할 수 있는 사람(Application Developer, Cloud Application Administrator, Application Administrator, Global Administrator 중 하나)이 아래 명령을 한 번 실행합니다. 그다음 App ID를 2단계에 입력하고 클라이언트 시크릿을 VM의 ~/.fdai/entra-client-secret 파일로 저장하세요. 시크릿은 1년 뒤 만료됩니다.")
             } else if probe.entra_directory == "handoff_required" {
-                String::from("지금 설치를 시작할 수 있습니다. 이 테넌트에서는 일반 사용자가 앱을 등록할 수 없어, 설치 중 한 번 멈추고 Entra 관리자가 실행할 명령을 안내합니다. 멈추지 않게 하려면 Entra 관리자(Cloud Application Administrator)가 아래 명령을 미리 실행하고, 출력된 App ID를 2단계에 입력하세요.")
+                String::from("지금 설치를 시작할 수 있습니다. 이 테넌트에서는 일반 사용자가 앱을 등록할 수 없어, 다른 설치를 모두 마친 뒤 마지막 화면에서 Entra 관리자가 실행할 명령을 안내합니다. 처음부터 로그인할 수 있게 하려면 Entra 관리자(Cloud Application Administrator)가 아래 명령을 미리 실행하고, 출력된 App ID를 2단계에 입력하세요.")
             } else {
                 String::from("Entra 디렉터리 정책을 조회할 수 없어 배포 단계에서 앱 생성 권한을 확인합니다. 필요 시 아래 명령으로 Entra 관리자가 사전 생성한 App ID를 2단계에 미리 입력할 수 있습니다.")
             },
@@ -1585,10 +1585,11 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         None
     };
     let console_dns_link_cli = ready_actuals.as_ref().and_then(|a| a.hub_dns_link_cli.clone());
+    let console_pending_access_cli = ready_actuals.as_ref().and_then(|a| a.pending_access_cli.clone());
     let console_owner_handoff = ready_actuals.and_then(|a| a.owner_role_handoff);
     let build = crate::hub_build_info();
     let plan_on_screen = dry_run::plan_on_screen(s, st);
-    json!({
+    let mut status = json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
         "request_id": s.request_id,
@@ -1638,7 +1639,10 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "target_subscription_id": s.target_subscription().0,
         "subscriptions": accounts::known_subscriptions(s),
         "subscription_locked": s.retained_plan.is_some(),
-    })
+    });
+    // Outside of the block above, because the macro is at its limit.
+    status["console_pending_access_cli"] = json!(console_pending_access_cli);
+    status
 }
 
 pub(super) async fn handle_verify_handoff_action(
@@ -1741,7 +1745,7 @@ pub(super) async fn handle_managed_identity_login_action(
         if guard.phase == "ready" || guard.deployment_ready {
             guard.clear_completed_session_if_ready();
         }
-        let prev = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
+        let prev = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted" | "ready") {
             guard.phase.clone()
         } else {
             String::from("idle")

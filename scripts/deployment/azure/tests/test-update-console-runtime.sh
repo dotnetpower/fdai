@@ -294,6 +294,41 @@ MOCK_KV=1 MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET_FILE="$STATE_DIR/corrupted_secret.t
 jq -e '.properties.configuration.secrets | length == 2 and all(.[]; .keyVaultUrl != null and (has("value") | not))' "$STATE_DIR/last_con_patch.json" >/dev/null \
   || { echo "FAIL: a Key Vault reference became a stored value" >&2; exit 1; }
 
+# The sign-in was broken before the update, so a missing right leaves a warning and never undoes the update.
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+: > "$MOCK_LOG"
+denied_out="$(MOCK_CRED_DENIED=1 MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET_FILE="$STATE_DIR/corrupted_secret.txt" \
+  FDAI_LIVE_PROBE_ATTEMPTS=1 FDAI_LIVE_PROBE_INTERVAL=0 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --skip-migrations --yes 2>&1)" \
+  || { echo "FAIL: a missing right to renew the client secret stopped the update" >&2; tail -20 <<<"$denied_out" >&2; exit 1; }
+grep -q "WARNING: the client secret of the Console sign-in is no longer valid" <<<"$denied_out"
+! grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1:1.2.0" "$MOCK_LOG" || { echo "FAIL: rolled back" >&2; exit 1; }
+
+# A secret that ends soon is announced; the hint picks the secret in use among several.
+soon="$(date -u -d '+10 days 1 hour' +%Y-%m-%dT%H:%M:%SZ)"; late="$(date -u -d '+300 days' +%Y-%m-%dT%H:%M:%SZ)"
+expiry() {
+  MOCK_APP_CREDS_JSON="$1" MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET="valid-entra-secret" \
+    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>&1
+}
+grep -q "expires in 10 day(s)" <<<"$(expiry "[{\"hint\":\"val\",\"endDateTime\":\"$soon\"},{\"hint\":\"xyz\",\"endDateTime\":\"$late\"}]")" \
+  || { echo "FAIL: no warning about the ending client secret" >&2; exit 1; }
+! grep -q "client secret of the Console sign-in expires" <<<"$(expiry "[{\"hint\":\"val\",\"endDateTime\":\"$late\"},{\"hint\":\"xyz\",\"endDateTime\":\"$soon\"}]")" \
+  || { echo "FAIL: warns about a secret that is not in use" >&2; exit 1; }
+
+# An installation without a sign-in app has nothing to renew. The update says so and leaves it alone.
+jq -cn '{properties: {platform: {enabled: true}, identityProviders: {azureActiveDirectory: {enabled: true, registration: {
+  openIdIssuer: "https://login.microsoftonline.com/22222222-3333-4444-5555-666666666666/v2.0",
+  clientId: "00000000-0000-0000-0000-000000000000", clientSecretSettingName: "microsoft-provider-authentication-secret"}}}}}' > "$STATE_DIR/no-app-auth.json"
+: > "$MOCK_LOG"
+no_app="$(MOCK_AUTH_FILE="$STATE_DIR/no-app-auth.json" MOCK_ENTRA_SECRET=placeholder \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>&1)" || { echo "FAIL: a missing sign-in app stopped the update" >&2; exit 1; }
+grep -q "the Console sign-in is not set up yet" <<<"$no_app" || { echo "FAIL: the missing sign-in is not said" >&2; tail -30 <<<"$no_app" >&2; exit 1; }
+! grep -q "REPAIR REQUIRED" <<<"$no_app" || { echo "FAIL: nothing can be repaired without an app" >&2; exit 1; }
+! grep -q "ad app credential reset\|ad app show" "$MOCK_LOG" || { echo "FAIL: asked Entra for an app that does not exist" >&2; exit 1; }
+
 # --- Test 38: Broken Easy Auth boundary after rollout triggers automatic rollback ---
 echo "[test] 38. Easy Auth boundary violation after rollout (unauth meta=200 or root=500) rolls back updated apps"
 write_aca_list \

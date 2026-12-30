@@ -51,6 +51,9 @@ pub struct NetworkActuals {
     /// Command that links the private Console zone to the hub VNet, when the deployer could not.
     #[serde(default)]
     pub hub_dns_link_cli: Option<String>,
+    /// Commands that give the identities of FDAI the roles that the deployer could not give.
+    #[serde(default)]
+    pub pending_access_cli: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +63,10 @@ pub struct OwnerRoleHandoff {
     /// The deployer had no Microsoft Graph access, so nobody can sign in before `grant_cli` runs.
     #[serde(default)]
     pub app_setup_required: bool,
+    /// The Console still needs its sign-in app or client secret, so the run has to be continued once
+    /// after `grant_cli`.
+    #[serde(default)]
+    pub continue_required: bool,
     #[serde(default)]
     pub entra_app_id: Option<String>,
     #[serde(default)]

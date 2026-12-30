@@ -70,8 +70,8 @@ fn entra_app_create_permission_evaluates_roles_and_policy() {
         None,
     );
     assert!(!mi_split, "a missing Entra right alone must not look like a missing permission");
-    assert!(mi_en.contains("Entra Cloud Application Administrator"));
-    assert!(mi_ko.contains("Entra Cloud Application Administrator"));
+    assert!(mi_en.contains("may need an Entra administrator after the installation"));
+    assert!(mi_ko.contains("설치 뒤 Entra 관리자"));
 }
 
 #[test]

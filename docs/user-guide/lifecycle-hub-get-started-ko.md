@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 7bbb003005c7d89f539c04480d0b09ed983f9e98
+translation_source_sha: 193007c61ceba31f6504853c55bfdfc5713e932c
 translation_revised: 2026-12-30
 ---
 
@@ -37,9 +37,21 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 |-----------|-------------|-----------|-----------|
 | **1. 리소스 프로비저닝** | Azure `Contributor` 또는 `Owner` | 대상 구독 | 리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, Key Vault, Managed Identity 생성 |
 | **2. Managed Identity RBAC 위임** | Azure `Owner` 또는 `User Access Administrator` | 대상 구독, ACR, Key Vault. 모든 구독을 관측하려면 관리 그룹도 포함 | `az role assignment create`(`Microsoft.Authorization/roleAssignments/write`)로 워크로드 UAMI에 `AcrPull`, 각자 사용하는 비밀의 `Key Vault Secrets User`, `Reader` 및 선택 관측 역할 할당 |
-| **3. Entra ID 앱 등록** | Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator` | Microsoft Entra 테넌트 | Entra 앱 등록(`az ad app create`), 리디렉션 URI 및 App Role 구성 |
+| **3. Entra ID 앱 등록** | 사람 계정의 Entra `Application Developer`, `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator` | Microsoft Entra 테넌트 | Entra 앱 등록(`az ad app create`), 리디렉션 URI 및 App Role 구성 |
 
 > **Entra 관리자와 Azure RBAC 관리자를 혼동하지 마세요:** Entra ID 전용 관리자(예: `Cloud Application Administrator`, `User Administrator`)에는 Azure 구독의 `Microsoft.Authorization/roleAssignments/write` 권한이 없으며, 순수 `Contributor` 역시 RBAC 역할을 할당할 수 없습니다. `/setup`이 **Azure RBAC 핸드오프(`az role assignment create`)**에서 일시 중지되면 Entra 전용 계정이 아니라 반드시 Azure 구독의 **`Owner`** 또는 **`User Access Administrator`** 계정으로 해당 명령을 실행하세요.
+
+**관리 ID에는 Entra 역할이 필요 없습니다.** 세 번째 행은 로그인용 앱을 등록하는 사람에게만 해당합니다. FDAI는 관리 ID에 `Cloud Application Administrator` 같은 Entra 디렉터리 역할을 부여하지 않습니다. 로그인 방식에 따라 할 일이 다릅니다:
+
+| 1단계의 로그인 방식 | 콘솔 로그인용 앱 |
+|---------------------|------------------|
+| 앱을 등록할 수 있는 사람 | 설치가 앱을 만듭니다. 더 할 일이 없습니다. |
+| 앱을 등록할 수 없는 사람 | 앱 없이 설치를 끝냅니다. 4단계에 Entra 관리자가 실행할 명령이 하나 나옵니다. 그 전에는 아무도 콘솔에 로그인할 수 없습니다. |
+| VM의 관리 ID | 바로 위 행과 같습니다. 관리 ID에 Entra 역할을 주지 마세요. |
+
+권한이 부족해도 콘솔을 시작할 수 있으면 설치는 멈추지 않습니다. 2단계에서 설치 전에 지금 권한으로 가능한 것, 관리자 도움이 필요한 것, 복사해서 보낼 요청문을 보여 줍니다. 설치 뒤에는 남은 일을 콘솔과 설치 로그에 표시합니다.
+
+**`az login`이 정책으로 막힌 경우:** 정책을 우회하지 마세요. 정책 안에서 쓸 수 있는 방법은 세 가지입니다. Azure VM의 관리 ID로 설치하거나, 조직이 Azure CLI 로그인을 허용한 컴퓨터에서 Lifecycle Hub를 실행하거나, 관리자에게 예외를 요청합니다. 어떤 정책이 막았는지는 관리자가 Entra 로그인 로그에서 확인할 수 있습니다.
 
 ### 필요한 Azure 리소스 공급자 (사전 등록)
 
@@ -555,7 +567,7 @@ VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 �
    - **전역 고유** 표시가 있는 이름(컨테이너 레지스트리, Key Vault, 스토리지 계정, PostgreSQL 서버)은 쓸 수 있는지 마법사가 Azure에 확인합니다. 다른 Azure 사용자, 다른 리소스 그룹, 삭제된 Key Vault가 이미 쓰는 이름이면 이유를 보여 주고, 이름을 바꿀 때까지 계획을 만들지 않습니다. Azure에서 확인하지 못하면 그대로 계속할 수 있습니다.
    - 마지막 계획에 쓴 이름과 지역은 `~/.config/fdai/setup-names.json`에 저장되며, Hub를 재설치해도 다시 채워집니다. **기본값으로 되돌리기**를 누르면 지워집니다. 구독, 네트워크 대역 같은 다른 설정은 여기에 저장하지 않습니다.
    - 리소스 태그나 릴리스 버전 같은 나머지 설정에는 바로 쓸 수 있는 기본값이 있습니다. 바꿀 때만 **선택 항목**을 펼치세요.
-3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 배포 전에 두 가지를 확인할 수 있습니다. 사설망의 **네트워크 테스트**는 권장 사항이고, **드라이런**은 Azure를 바꾸지 않는 선택 사항입니다(Azure Policy 필수 태그·허용 값·허용 리전·Public Network Access 충돌이 감지되면 초기화 없이 인라인으로 수정 후 재검증 가능). 이후 **실제 배포**에서 **배포 시작**을 누릅니다. 이 버튼은 Hub를 `FDAI_BOOTSTRAP_EXECUTE=1`로 실행했을 때 쓸 수 있습니다. 콘솔 로그인용 Entra 앱처럼 **참고사항**으로 표시된 항목은 설치 시작을 막지 않습니다. 계정으로 앱을 등록할 수 없으면 설치 중 한 번 멈추고 Entra 관리자가 실행할 명령을 보여 줍니다.
+3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 배포 전에 두 가지를 확인할 수 있습니다. 사설망의 **네트워크 테스트**는 권장 사항이고, **드라이런**은 Azure를 바꾸지 않는 선택 사항입니다(Azure Policy 필수 태그·허용 값·허용 리전·Public Network Access 충돌이 감지되면 초기화 없이 인라인으로 수정 후 재검증 가능). 이후 **실제 배포**에서 **배포 시작**을 누릅니다. 이 버튼은 Hub를 `FDAI_BOOTSTRAP_EXECUTE=1`로 실행했을 때 쓸 수 있습니다. 콘솔 로그인용 Entra 앱처럼 **참고사항**으로 표시된 항목은 설치 시작을 막지 않습니다. 계정으로 앱을 등록할 수 없으면 나머지 설치를 끝내고 4단계에서 Entra 관리자가 실행할 명령을 보여 줍니다.
    - 설치 중에는 지금 진행 중인 단계, 남은 시간, 단계별 소요 시간, 실시간 로그를 보여 줍니다. 브라우저 창은 닫아도 되지만 Hub 프로그램은 켜 두세요. **설치 중단**은 한 번 더 확인한 뒤 멈춥니다. 지금까지 만든 Azure 리소스는 남고 비용도 계속 발생합니다.
    - 단계가 실패하면 카드 하나에 원인, Azure 오류 원문, **N단계부터 다시 시작** 버튼이 나옵니다. 완료된 단계는 확인만 하고 건너뜁니다. 저장된 상태 점검, **설정 초기화**, 진단은 **다른 방법**에 있습니다.
     - `udr`이나 `nat` 설치가 막힌 주소 때문에 실패했을 수 있으면 그 카드 아래에 **네트워크 다시 테스트** 버튼이 나옵니다. 시작하기 전에 한 번 확인하고, 약 2~5분 걸리며, 설치 기록과 다시 시작할 단계는 그대로 남습니다. 막힌 주소를 방화벽에서 허용하고 다시 테스트한 뒤 설치를 다시 시작하세요. 테스트 없이 바로 다시 시작해도 됩니다. 할당량, 정책, 권한 때문에 실패했거나 직접 설치를 중단했을 때는 이 버튼이 나오지 않습니다.
@@ -581,6 +593,27 @@ VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 �
   printf '%s\n' "FDAI_RG=$FDAI_RG" "CONSOLE_APP=$CONSOLE_APP"
 }
 ```
+
+## 콘솔 로그인용 클라이언트 시크릿 새로 만들기
+
+Azure Container Apps에 설치한 콘솔은 로그인에 클라이언트 시크릿을 사용하며, 이 시크릿은 만든 날부터 1년 뒤 만료됩니다. 만료되면 아무도 로그인할 수 없습니다. 만료 30일 전부터 업데이트할 때 경고가 나옵니다. 새로 만들려면 [설치 환경을 선택](#아래-명령을-실행할-설치-환경-선택)한 뒤, 로그인용 앱의 소유자나 Entra 애플리케이션 관리자 계정으로 이 블록을 실행하세요. 이 계정에는 Key Vault의 `Key Vault Secrets Officer`와 리소스 그룹의 `Contributor`도 필요합니다. Key Vault가 공개 접속을 막고 있으면 사설망에 연결된 컴퓨터에서 실행하세요.
+
+```bash
+{
+  APP_ID=$(az containerapp auth show -g "$FDAI_RG" -n "$CONSOLE_APP" --query identityProviders.azureActiveDirectory.registration.clientId -o tsv)
+  SECRET_URL=$(az containerapp show -g "$FDAI_RG" -n "$CONSOLE_APP" --query "properties.configuration.secrets[?name=='microsoft-provider-authentication-secret'].keyVaultUrl | [0]" -o tsv)
+  IDENTITY=$(az containerapp show -g "$FDAI_RG" -n "$CONSOLE_APP" --query "properties.configuration.secrets[?name=='microsoft-provider-authentication-secret'].identity | [0]" -o tsv)
+  VAULT=${SECRET_URL#https://}; VAULT=${VAULT%%.*}
+  SECRET_NAME=${SECRET_URL##*/secrets/}; SECRET_NAME=${SECRET_NAME%%/*}
+  (umask 077; az ad app credential reset --id "$APP_ID" --append --display-name fdai-console --years 1 --query password -o tsv | tr -d '\r\n' > fdai-secret.txt)
+  [ -s fdai-secret.txt ] && az keyvault secret set --vault-name "$VAULT" --name "$SECRET_NAME" --file fdai-secret.txt -o none &&
+    az containerapp secret set -g "$FDAI_RG" -n "$CONSOLE_APP" --secrets "microsoft-provider-authentication-secret=keyvaultref:$SECRET_URL,identityref:$IDENTITY" -o none &&
+    az containerapp revision restart -g "$FDAI_RG" -n "$CONSOLE_APP" --revision "$(az containerapp show -g "$FDAI_RG" -n "$CONSOLE_APP" --query properties.latestReadyRevisionName -o tsv)"
+  rm -f fdai-secret.txt
+}
+```
+
+이전 시크릿은 원래 만료일까지 유효하므로 로그인이 끊기지 않습니다. AKS 설치는 자체 인그레스를 사용하므로 이 시크릿이 없습니다.
 
 ## 문제 해결 (Troubleshooting)
 

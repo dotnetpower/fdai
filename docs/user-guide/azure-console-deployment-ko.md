@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 997df9b8f53be4785efaa8cf6eedeadf34979036
+translation_source_sha: 623a8ed9e0b7e24a35ba5f6839887941fa88102d
 translation_revised: 2026-12-30
 ---
 
@@ -122,7 +122,7 @@ FDAI의 간소화 Azure 설치 스크립트는 컴퓨팅과 PostgreSQL을 항상
 - 아래 세 가지 권한 영역(단일 전체 관리자 계정이 모두 보유하거나, 1회성 CLI 핸드오프로 계정을 분리해 수행 가능):
   - **리소스 프로비저닝 (Azure `Contributor` 또는 `Owner`):** 대상 구독에서 리소스 그룹, Azure Container Registry(ACR), User-Assigned Managed Identity(UAMI), 선택한 런타임(ACA는 `Microsoft.App`, AKS는 `Microsoft.ContainerService` 및 로컬 `kubectl`), 데이터베이스(`managed` 선택 시 `Microsoft.DBforPostgreSQL`) 생성 권한.
   - **UAMI RBAC 역할 할당 (Azure `Owner` 또는 `User Access Administrator`):** `Microsoft.Authorization/roleAssignments/write`(`az role assignment create`) 권한으로 UAMI에 `AcrPull`, 각자 사용하는 Key Vault 비밀의 읽기 권한, 관측용 읽기 역할을 부여할 권한. 이후에 만드는 구독까지 모두 관측하려면 관리 그룹에서 이 권한이 필요합니다.
-  - **Entra ID 앱 등록 (Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator`):** Microsoft Entra ID에서 앱 등록을 생성하고 운영자 계정에 `Owner` 앱 역할을 할당할 권한.
+  - **Entra ID 앱 등록 (사람 계정의 Entra `Application Developer`, `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator`):** Microsoft Entra ID에서 앱 등록을 생성하고 운영자 계정에 `Owner` 앱 역할을 할당할 권한. 관리 ID에는 Entra 역할이 필요 없습니다. 이 권한이 없으면 나머지를 모두 설치하고 Entra 관리자가 실행할 명령을 출력합니다.
 - 선택 사항: `console.example.com` 같은 사용자 지정 도메인을 연결할 경우 해당 Azure DNS 영역.
 
 > **분리 권한 주의:** Entra ID 디렉터리 역할에는 Azure 구독 RBAC 쓰기 권한(`Microsoft.Authorization/roleAssignments/write`)이 포함되지 않습니다. 구독 `Contributor` 계정으로 배포해 출력된 `az role assignment create` 핸드오프 명령은 Entra 전용 계정이 아니라 반드시 Azure 구독 **`Owner`** 또는 **`User Access Administrator`** 계정으로 실행해야 합니다.
@@ -302,6 +302,20 @@ FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관제할 대상은 
 - **읽기 전용 신원:** `Reader` 역할만 가진 사용자 할당 신원을 구독 수만큼 최대 20개
   (`id-fdai-arg-reader-00`부터 `-19`까지) 만듭니다. Azure Resource Graph는 신원별로 조회 횟수를
   제한하므로, Core가 변경 감지를 여러 신원에 나누어 처리합니다.
+
+**읽기 전용 신원을 Entra 그룹 하나로 묶기 (선택).** 기본값에서는 읽기 전용 신원마다 `Reader` 역할을 따로
+할당합니다. 설치 마법사에서 그룹을 고르거나 `--reader-group create` 또는
+`--reader-group <보안 그룹의 개체 ID>`를 지정하면, 범위마다 그룹에 한 번만 할당합니다.
+
+- 이 그룹에는 읽기 전용 신원만 넣습니다. FDAI는 이 그룹에 `Reader`만 부여합니다. 리소스를 바꿀 수 있는
+  신원을 넣거나, 이미 다른 역할이 있는 그룹을 쓰지 마세요.
+- 그룹을 만들거나 구성원을 추가하려면 Entra 권한이 필요합니다. 그룹을 만들 수 없으면 신원마다 따로
+  할당합니다. 구성원만 추가할 수 없으면 그룹 소유자가 실행할 명령을 출력합니다.
+- Azure가 새 구성원을 적용하기까지 몇 시간이 걸릴 수 있습니다. 그동안 Core는 자기 신원으로 Azure를 읽으며,
+  읽기 전용 신원의 빠른 변경 감지만 동작하지 않습니다.
+- 이미 설치한 환경을 그룹으로 바꿔도 개별 할당은 그대로 둡니다. Core가 그룹 권한으로 읽는 것을 확인한 뒤
+  관리자가 삭제할 수 있습니다. 선택은 FDAI 리소스 그룹의 `fdai_reader_group` 태그에 저장되며 업데이트해도
+  유지됩니다.
 
 쓰기 역할은 부여하지 않습니다. 설치된 구독만 관측하려면 `--observe-scope subscription`을, 해당
 리소스 그룹만 관측하려면 `--observe-scope rg`를 지정하세요. 여기에 `--observe-rgs <이름>,<이름>`을

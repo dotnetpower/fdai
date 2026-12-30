@@ -20,9 +20,20 @@
 # that the operator selected, and creates no identity.
 #
 # Inputs : OA_RG OA_SUB_ID OA_TENANT_ID OA_REGION OA_CORE_PRINCIPAL, optional OA_MANAGEMENT_GROUP
-#          (default: tenant root), OA_TAG_ARGS (array), OA_LOG (log prefix).
+#          (default: tenant root), OA_TAG_ARGS (array), OA_LOG (log prefix), OA_READER_GROUP.
+#
+# OA_READER_GROUP: how the reader identities get the Reader role.
+#   ""            what this installation used before, else "individual"
+#   individual    each reader identity has its own assignment (default)
+#   create        a new Entra security group holds the reader identities, and the group has the assignment
+#   <object id>   the same with an existing security group that is made for this purpose
+# The group is only for the reader identities, and FDAI gives it only the Reader role. Core keeps its own assignments,
+# so the regular collection works at once. A group membership can take several hours until Azure applies it; until
+# then only the fast change detection of the reader identities is missing. Without the right to use a group,
+# the assignments are individual. Assignments that already exist are never removed.
 # Outputs: OA_STATE (ready|pending|unknown), OA_PLAN (array), OA_MODE, OA_POOL_IDS,
-#          OA_POOL_CLIENT_IDS, OA_POOL_NAMES (arrays), OA_SUBS_TOTAL, OA_UNCOVERED_JSON, OA_CORE_ENV.
+#          OA_POOL_CLIENT_IDS, OA_POOL_NAMES (arrays), OA_SUBS_TOTAL, OA_UNCOVERED_JSON, OA_CORE_ENV,
+#          OA_GROUP_ID (empty without a group), OA_GROUP_MISSING (reader principals that are not members yet).
 
 if [[ -n "${_FDAI_OBSERVER_ACCESS_LOADED:-}" ]]; then
   return 0
@@ -31,6 +42,7 @@ _FDAI_OBSERVER_ACCESS_LOADED=1
 
 OA_MAX_POOL=20
 OA_PARALLEL=8
+OA_GROUP_TAG="fdai_reader_group"
 OA_ROLE_READER="acdd72a7-3385-48ef-bd42-f606fba81ae7"
 # Core only: cost, metrics, Defender and log queries. All four are read-only built-in roles.
 OA_CORE_EXTRA_ROLES=(
@@ -51,6 +63,10 @@ _oa_reset() {
   OA_POOL_PRINCIPALS=()
   OA_POOL_NAMES=()
   OA_POOL_MISSING=()
+  OA_GROUP_ID=""
+  OA_GROUP_CREATE=0
+  OA_GROUP_MEMBERS=""
+  OA_GROUP_MISSING=()
   OA_SUBS_JSON='[]'
   OA_IN_BOUNDARY_JSON='[]'
   OA_UNCOVERED_JSON='[]'
@@ -147,19 +163,120 @@ _oa_has() {
 }
 
 _oa_all_readers_present() {
-  local rows="$1" p
-  for p in "$OA_CORE_PRINCIPAL" "${OA_POOL_PRINCIPALS[@]}"; do
-    _oa_has "$rows" "$p" "$OA_ROLE_READER" || return 1
+  local rows="$1" p group=0
+  _oa_has "$rows" "$OA_CORE_PRINCIPAL" "$OA_ROLE_READER" || return 1
+  if [[ -n "$OA_GROUP_ID" ]]; then
+    # Members are checked on their own, because they are the same for every scope.
+    _oa_has "$rows" "$OA_GROUP_ID" "$OA_ROLE_READER" && group=1
+  fi
+  for p in "${OA_POOL_PRINCIPALS[@]}"; do
+    [[ "$group" == "1" ]] || _oa_has "$rows" "$p" "$OA_ROLE_READER" || return 1
   done
 }
 
-# _oa_grant <scope> <principal> <role guid>: rc 0 granted or already there, 2 not permitted, 1 failed.
+_oa_group_url() { printf '%s/v1.0/groups' "${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}"; }
+
+# Selects the group from OA_READER_GROUP or from the tag that an earlier run left. Read-only.
+_oa_load_group() {
+  local want="${OA_READER_GROUP:-}" info
+  if [[ -z "$want" ]]; then
+    want="$(command az group show -n "$OA_RG" --subscription "$OA_SUB_ID" --query "tags.${OA_GROUP_TAG}" -o tsv 2>/dev/null || true)"
+  fi
+  case "${want,,}" in
+    ""|none|null|individual) return 0 ;;
+    create) OA_GROUP_CREATE=1; return 0 ;;
+  esac
+  fdai_is_guid "$want" || { _oa_log "WARN: the reader group '${want}' is not an object ID; the reader identities keep individual assignments." >&2; return 0; }
+  # The object ID is enough for a role assignment, so an account that cannot read the directory can still use it.
+  if _oa_default_tenant_matches \
+    && info="$(FDAI_AZ_ERR_FILE=/dev/null az_retry rest --method GET --url "$(_oa_group_url)/${want}?\$select=id,securityEnabled,groupTypes" -o json 2>/dev/null)" \
+    && ! jq -e '.securityEnabled == true and ((.groupTypes // []) | index("DynamicMembership") | not)' <<<"$info" >/dev/null 2>&1; then
+    _oa_log "WARN: group ${want} is not a security group with assigned members; the reader identities keep individual assignments." >&2
+    return 0
+  fi
+  OA_GROUP_ID="${want,,}"
+  _oa_load_group_members
+}
+
+_oa_load_group_members() {
+  local url rows p
+  OA_GROUP_MISSING=()
+  # Graph lists service principals only in this typed form.
+  url="$(_oa_group_url)/${OA_GROUP_ID}/members/microsoft.graph.servicePrincipal?\$select=id&\$top=999"
+  rows="$(FDAI_AZ_ERR_FILE=/dev/null az_retry rest --method GET --url "$url" -o json 2>/dev/null)" || rows='{}'
+  OA_GROUP_MEMBERS=" $(jq -r '[.value[]?.id | ascii_downcase] | join(" ")' <<<"$rows" 2>/dev/null || true) "
+  for p in "${OA_POOL_PRINCIPALS[@]}"; do
+    [[ "$OA_GROUP_MEMBERS" == *" ${p,,} "* ]] || OA_GROUP_MISSING+=("$p")
+  done
+}
+
+_oa_remember_group() {
+  command az tag update --resource-id "/subscriptions/${OA_SUB_ID}/resourceGroups/${OA_RG}" --operation Merge \
+    --tags "${OA_GROUP_TAG}=$1" -o none >/dev/null 2>&1 \
+    || _oa_log "WARN: the choice of the reader group could not be saved on ${OA_RG}. Pass --reader-group again on the next run." >&2
+}
+
+# Creates the group if asked, and adds the missing members. Never fails: without a group the assignments are
+# individual, and members that could not be added stay in OA_GROUP_MISSING.
+_oa_apply_group() {
+  local body id p err errf left=() attempt
+  if [[ "${OA_READER_GROUP:-}" == "individual" ]]; then _oa_remember_group none; return 0; fi
+  if [[ "$OA_GROUP_CREATE" == "1" ]]; then
+    body="$(jq -cn --arg n "fdai-readers-${OA_RG}" --arg k "fdai-readers-$(printf '%s' "$OA_SUB_ID/$OA_RG" | fdai_sha256 | cut -c1-12)" \
+      '{displayName: $n[:120], description: "FDAI identities that only read Azure. Members get the Reader role.", mailEnabled: false, mailNickname: $k, securityEnabled: true}')"
+    id="$(_oa_default_tenant_matches && FDAI_AZ_ERR_FILE=/dev/null az_retry rest --method POST --url "$(_oa_group_url)" \
+      --headers Content-Type=application/json --body "$body" --query id -o tsv 2>/dev/null || true)"
+    if ! fdai_is_guid "$id"; then
+      _oa_log "NOTE: this account cannot create an Entra group, so each reader identity gets its own assignment. To use a group later, an Entra administrator creates one, and the next run gets --reader-group <object ID>." >&2
+      OA_GROUP_CREATE=0
+      return 0
+    fi
+    OA_GROUP_CREATE=0
+    OA_GROUP_ID="${id,,}"
+    _oa_log "Created the Entra group fdai-readers-${OA_RG} (${OA_GROUP_ID}) for the reader identities."
+    OA_GROUP_MISSING=("${OA_POOL_PRINCIPALS[@]}")
+  elif [[ -n "$OA_GROUP_ID" ]]; then
+    _oa_load_group_members
+  else
+    return 0
+  fi
+  _oa_remember_group "$OA_GROUP_ID"
+  errf="$(mktemp "${TMPDIR:-/tmp}/.fdai-oa-err-XXXXXX")"
+  for p in "${OA_GROUP_MISSING[@]}"; do
+    err=""
+    for attempt in 1 2 3 4 5 6; do
+      if FDAI_AZ_ERR_FILE="$errf" az_retry rest --method POST --url "$(_oa_group_url)/${OA_GROUP_ID}/members/\$ref" \
+        --headers Content-Type=application/json \
+        --body "{\"@odata.id\":\"${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}/v1.0/directoryObjects/${p}\"}" -o none >/dev/null; then
+        continue 2
+      fi
+      err="$(cat "$errf" 2>/dev/null || true)"
+      if grep -qi "already exist" <<<"$err"; then continue 2; fi
+      # A new identity or group takes a moment to reach every Entra ID replica.
+      grep -qiE "ResourceNotFound|does not exist" <<<"$err" || break
+      [[ "$attempt" -eq 6 ]] || sleep "${FDAI_OA_RETRY_DELAY:-10}"
+    done
+    left+=("$p")
+  done
+  rm -f "$errf"
+  OA_GROUP_MISSING=("${left[@]}")
+  if [[ "${#left[@]}" -gt 0 ]]; then
+    {
+      _oa_log "NOTE: ${#left[@]} reader identity(ies) could not be added to the group. The owner of the group or a Groups Administrator can run:"
+      echo "  for p in ${left[*]}; do az ad group member add --group \"${OA_GROUP_ID}\" --member-id \"\$p\"; done"
+    } >&2
+  else
+    _oa_log "NOTE: Azure can take several hours to apply a group membership. Until then FDAI reads Azure with the identity of Core."
+  fi
+}
+
+# _oa_grant <scope> <principal> <role guid> [principal type]: rc 0 granted or already there, 2 not permitted, 1 failed.
 _oa_grant() {
   local scope="$1" principal="$2" role="$3" hash name body errf err rc attempt
   hash="$(printf '%s' "${scope,,}|${principal,,}|${role}" | fdai_sha256)"
   name="${hash:0:8}-${hash:8:4}-${hash:12:4}-${hash:16:4}-${hash:20:12}"
   body="$(jq -cn --arg p "$principal" --arg r "/providers/Microsoft.Authorization/roleDefinitions/${role}" \
-    '{properties: {principalId: $p, principalType: "ServicePrincipal", roleDefinitionId: $r}}')"
+    --arg t "${4:-ServicePrincipal}" '{properties: {principalId: $p, principalType: $t, roleDefinitionId: $r}}')"
   errf="$(mktemp "${TMPDIR:-/tmp}/.fdai-oa-err-XXXXXX")"
   for attempt in 1 2 3 4 5 6; do
     rc=0
@@ -187,12 +304,13 @@ _oa_grant() {
 # Core only widen what it can show, so a failure there is reported and does not count.
 # _oa_grant_scope <scope> [assignment rows]
 _oa_grant_scope() {
-  local scope="$1" rows="${2:-}" p entry rc
+  local scope="$1" rows="${2:-}" p entry rc readers=("${OA_POOL_PRINCIPALS[@]}")
   [[ -n "$rows" ]] || rows="$(_oa_assignments_at "$scope")" || rows='[]'
-  for p in "$OA_CORE_PRINCIPAL" "${OA_POOL_PRINCIPALS[@]}"; do
+  if [[ -n "${OA_GROUP_ID:-}" && "${#readers[@]}" -gt 0 ]]; then readers=("$OA_GROUP_ID"); fi
+  for p in "$OA_CORE_PRINCIPAL" "${readers[@]}"; do
     _oa_has "$rows" "$p" "$OA_ROLE_READER" && continue
     rc=0
-    _oa_grant "$scope" "$p" "$OA_ROLE_READER" || rc=$?
+    _oa_grant "$scope" "$p" "$OA_ROLE_READER" "$([[ "$p" == "${OA_GROUP_ID:-}" ]] && echo Group || echo ServicePrincipal)" || rc=$?
     [[ "$rc" -eq 0 ]] || return "$rc"
   done
   for entry in "${OA_CORE_EXTRA_ROLES[@]}"; do
@@ -254,6 +372,12 @@ fdai_oa_inspect() {
   _oa_load_subscriptions || return 1
   _oa_load_boundary
   _oa_load_pool || return 1
+  _oa_load_group
+  if [[ "$OA_GROUP_CREATE" == "1" ]]; then
+    OA_PLAN+=("create an Entra group for the reader identities")
+  elif [[ "${#OA_GROUP_MISSING[@]}" -gt 0 ]]; then
+    OA_PLAN+=("add ${#OA_GROUP_MISSING[@]} reader identity(ies) to the group ${OA_GROUP_ID}")
+  fi
   if [[ "${#OA_POOL_MISSING[@]}" -gt 0 ]]; then
     OA_PLAN+=("create ${#OA_POOL_MISSING[@]} Resource Graph reader identity(ies) in ${OA_RG}")
   fi
@@ -292,10 +416,12 @@ _oa_create_missing_identities() {
 
 fdai_oa_print_admin_commands() {
   local scope principals="${OA_CORE_PRINCIPAL} ${OA_POOL_PRINCIPALS[*]}"
+  [[ -z "${OA_GROUP_ID:-}" ]] || principals="$OA_CORE_PRINCIPAL"
   {
     _oa_log "An administrator with 'User Access Administrator' or 'Owner' can finish this with:"
     for scope in "$@"; do
       echo "  for p in ${principals}; do az role assignment create --assignee-object-id \"\$p\" --assignee-principal-type ServicePrincipal --role Reader --scope \"${scope}\"; done"
+      [[ -z "${OA_GROUP_ID:-}" ]] || echo "  az role assignment create --assignee-object-id \"${OA_GROUP_ID}\" --assignee-principal-type Group --role Reader --scope \"${scope}\""
       echo "  for r in \"Cost Management Reader\" \"Monitoring Reader\" \"Security Reader\" \"Log Analytics Reader\"; do az role assignment create --assignee-object-id \"${OA_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"\$r\" --scope \"${scope}\"; done"
     done
   } >&2
@@ -306,6 +432,7 @@ fdai_oa_print_admin_commands() {
 fdai_oa_apply() {
   fdai_oa_inspect || return 1
   if [[ "$OA_STATE" == "ready" ]]; then
+    [[ -z "${OA_READER_GROUP:-}" ]] || _oa_remember_group "${OA_GROUP_ID:-none}"
     _oa_log "Observation access is up to date: ${OA_SUBS_TOTAL} subscription(s), ${#OA_POOL_NAMES[@]} reader identity(ies)."
     return 0
   fi
@@ -313,6 +440,7 @@ fdai_oa_apply() {
     _oa_log "Creating ${#OA_POOL_MISSING[@]} Resource Graph reader identity(ies)..."
     _oa_create_missing_identities || return 1
   fi
+  _oa_apply_group
   local rc=0 denied="" left
   if _oa_default_tenant_matches; then
     _oa_log "Granting read-only roles at management group ${OA_MANAGEMENT_GROUP}..."
@@ -369,6 +497,7 @@ _oa_each_target() {
 fdai_oa_grant_targets() {
   local result wider=()
   OA_POOL_PRINCIPALS=()
+  OA_GROUP_ID=""
   result="$(_oa_each_target "$@")"
   mapfile -t OA_DENIED < <(sed -n 's/^denied //p' <<<"$result")
   mapfile -t wider < <(sed -n 's/^wider //p' <<<"$result")

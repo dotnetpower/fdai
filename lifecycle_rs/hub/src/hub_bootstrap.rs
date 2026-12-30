@@ -485,7 +485,8 @@ impl BootstrapSessionState {
     /// out of `phase == "ready"` into a fresh sign-in so stale state never leaks across tenants
     /// or locks Step 2.
     fn clear_completed_session_if_ready(&mut self) {
-        if self.phase != "ready" && !self.deployment_ready {
+        // An administrator may finish the Console sign-in days later, so its plan survives a new sign-in.
+        if (self.phase != "ready" && !self.deployment_ready) || resume::sign_in_unfinished(self) {
             return;
         }
         self.clear_completed_run_state();

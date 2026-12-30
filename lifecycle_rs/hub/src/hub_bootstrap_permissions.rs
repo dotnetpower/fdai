@@ -495,8 +495,8 @@ pub fn build_permissions_probe_summary_for_scope(
     );
     // The Entra app is not needed to start, so it is a note and never a missing permission.
     if entra_directory == "handoff_required" && subscription_role == "verified" {
-        en.push_str(" For reference: the Entra app for Console sign-in may need an Entra Cloud Application Administrator during the installation.");
-        ko.push_str(" 참고: 콘솔 로그인용 Entra 앱은 설치 중 Entra 관리자(Entra Cloud Application Administrator)의 도움이 필요할 수 있습니다.");
+        en.push_str(" For reference: the Entra app for Console sign-in may need an Entra administrator after the installation.");
+        ko.push_str(" 참고: 콘솔 로그인용 Entra 앱은 설치 뒤 Entra 관리자의 도움이 필요할 수 있습니다.");
     }
     (split_mode, en, ko)
 }

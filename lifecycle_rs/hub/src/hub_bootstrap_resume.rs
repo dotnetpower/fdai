@@ -225,6 +225,20 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
     (json_resp(StatusCode::OK, &resp_val), CheckpointIoOp::Clear)
 }
 
+/// Whether an installed Console still waits for its Entra app or client secret. The run then keeps its
+/// plan, and continuing it adds the sign-in.
+pub(super) fn sign_in_unfinished(s: &BootstrapSessionState) -> bool {
+    s.deployment_ready
+        && s.install_target == "console"
+        && s.retained_plan.is_some()
+        && s.execution.as_ref().is_some_and(|e| {
+            !e.dry_run
+                && crate::hub_bootstrap_whitelist::extract_network_actuals(&e.log_tail)
+                    .and_then(|a| a.owner_role_handoff)
+                    .is_some_and(|h| h.continue_required)
+        })
+}
+
 pub(super) fn handle_resume_action(
     ctx: &Arc<BootstrapContext>,
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
@@ -271,9 +285,11 @@ pub(super) fn handle_resume_action(
             CheckpointIoOp::None,
         );
     }
+    let finish_sign_in = guard.phase == "ready" && sign_in_unfinished(&guard);
     let resumable_pair = match (guard.retained_plan.as_ref(), guard.execution.as_ref()) {
         (Some(plan), Some(exec))
-            if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted")
+            if finish_sign_in
+                || matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted")
                 || (guard.phase == "unverified" && !exec.dry_run) =>
         {
             Some((plan.clone(), exec.clone()))
@@ -297,6 +313,8 @@ pub(super) fn handle_resume_action(
                     );
                 }
             }
+        } else if finish_sign_in {
+            Some(String::from("entra_app"))
         } else {
             prev_exec.failed_stage.clone().or_else(|| {
                 resolve_failed_stage(

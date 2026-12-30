@@ -327,6 +327,14 @@
       en: "Enter the management group ID, not its display name or resource path.",
       ko: "표시 이름이나 리소스 경로가 아닌 관리 그룹 ID를 입력하세요.",
     },
+    invalid_observe_reader_group: {
+      en: "Enter the object ID of the Entra security group.",
+      ko: "Entra 보안 그룹의 개체 ID를 입력하세요.",
+    },
+    observe_reader_group_requires_scope: {
+      en: "A group for the reader identities applies only when read access is granted at a management group.",
+      ko: "읽기 전용 관리 ID의 그룹은 읽기 권한 범위가 관리 그룹일 때만 사용합니다.",
+    },
     observe_management_group_requires_scope: {
       en: "A management group ID applies only when read access is granted at a management group.",
       ko: "관리 그룹 ID는 읽기 권한 범위가 관리 그룹일 때만 사용합니다.",
@@ -491,6 +499,7 @@
   function observeInputError(observe) {
     const { observe_scope: scope, observe_management_group: group = "", observe_resource_groups: names = "" } = observe || {};
     if (scope === "management-group" && group && !(/^[A-Za-z0-9][A-Za-z0-9_.()-]{0,89}$/.test(group) && !group.endsWith("."))) return "invalid_observe_management_group";
+    if (scope === "management-group" && !/^(|individual|create|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(observe.observe_reader_group || "")) return "invalid_observe_reader_group";
     if (scope === "selected") {
       const count = String(observe.observe_targets || "").split(",").filter(Boolean).length;
       return count === 0 ? "observe_targets_required" : count > 100 ? "too_many_observe_targets" : "";
@@ -1052,10 +1061,10 @@
     authModeAria: "Azure sign-in method",
     authModeUserTitle: "User Entra ID sign-in",
     authModeUserTag: "Recommended · Workstation",
-    authModeUserDesc: "Sign in via browser or SSH device code. Your user account is automatically assigned as the initial FDAI Console Owner.",
+    authModeUserDesc: "Sign in via browser or SSH device code. Your user account is automatically assigned as the initial FDAI Console Owner. The app for Console sign-in is created with your permission.",
     authModeUamiTitle: "VM Managed Identity (UAMI)",
     authModeUamiTag: "Azure VM",
-    authModeUamiDesc: "For Azure VMs where interactive az login is blocked. Machine identity handles Azure provisioning; specify a human Console Owner in Step 2.",
+    authModeUamiDesc: "For Azure VMs where interactive az login is blocked. Machine identity handles Azure provisioning; specify a human Console Owner in Step 2. It needs no Entra role: a person who may register apps creates the sign-in app once.",
     uamiGuidanceTitle: "UAMI vs. User Entra ID checklist",
     uamiGuidanceBody: "VM Managed Identity is a machine identity for Azure resource deployment, not a human Entra ID login. In Step 2, enter an Initial Console Owner (Entra email or Object ID), and prepare either a pre-provisioned Entra App ID or a 1-time Entra admin CLI handoff.",
     loginUami: "Connect with VM Managed Identity",
@@ -1176,6 +1185,12 @@
     observeScopeHelp: "This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings > Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.",
     observeMgLabel: "Management group ID (optional)",
     observeMgHelp: "Leave empty for the root management group, which covers every subscription in the tenant.",
+    readerGroupLabel: "Read role of the reader identities (up to 20)",
+    readerGroupDefault: "One assignment for each identity (default)",
+    readerGroupCreate: "New Entra group, one assignment for all",
+    readerGroupExisting: "Existing Entra group",
+    readerGroupIdLabel: "Object ID of the group",
+    readerGroupHelp: "Using a group needs the right to create Entra groups or to add members. Without the right to create one, the installation goes on with one assignment for each identity. Azure can take several hours to apply a group; regular collection works in the meantime. Use a group that is made only for this.",
     observeRgsLabel: "Resource groups (optional)",
     observeRgsHelp: "Names in the installation subscription, separated by commas. Leave empty for the FDAI resource group only.",
     reviewTargetObserve: "Read access",
@@ -1281,7 +1296,7 @@
     handoffStepCommand: "Give this command to an administrator", handoffRole: role => `Required role: ${role}`, moreGuidance: "More information",
     copyCommand: "Copy the command", recoveryNote: "Inspect the saved state, reset the setup", refCreated: "Created resources",
     readyFinished: (at, took) => [at && `Finished at ${at}`, took && `took ${took}`].filter(Boolean).join(" · "),
-    readyStart: "Open Console to get started", readyStartHub: "Your Lifecycle Hub is ready", readyTasks: n => n === 1 ? "One task is left" : `Do ${["", "", "two", "three"][n] || n} things to get started`,
+    readyStart: "Open Console to get started", readyStartHub: "Your Lifecycle Hub is ready", readyTasks: n => n === 1 ? "One task is left" : `Do ${["", "", "two", "three", "four"][n] || n} things to get started`,
     readyOpenTitle: "Open Console", readyOpenPrivate: "This is a private installation, so the address opens only from your internal network or VPN.", readyOpenPublic: "Sign in with your company account.",
     accessAgain: "Check again", accessCopyRequest: "Copy the request for the network team",
     readyOpenAllowed: list => `The address opens only from the allowed addresses (${list}). Other addresses get error 403.`,
@@ -1498,7 +1513,12 @@
     consoleOwnerHandoffDesc: "A VM managed identity installed FDAI, so there is no administrator yet. An Entra administrator runs this command once.",
     consoleOwnerPlaceholderHint: "Replace <USER_OBJECT_ID> with the object ID of the person who becomes the administrator.",
     consoleSignInSetupTitle: "Finish the Console sign-in setup",
+    consoleSignInMissingDesc: "Everything else is installed. The account that installed FDAI may not register a sign-in app, so nobody can sign in to Console yet. Give the command to a person who may register apps in Microsoft Entra ID: Cloud Application Administrator, Application Administrator or Global Administrator. The managed identities need no such role. After the command has run, add the sign-in here. You can also come back later: this page keeps the state.",
+    consoleSignInApply: "Add the sign-in",
     consoleSignInSetupDesc: "The identity that installed FDAI cannot read or change the Entra app. Nobody can sign in to Console until an Entra administrator runs the command below once: it sets the sign-in address, the app roles, and the first Owner. If the command already ran for this installation, no further action is needed.",
+    consoleSecretExpiry: "The client secret for Console sign-in expires one year after it was created, and then nobody can sign in. Renew it before that. The installation guide has the steps under \"Renew the client secret for Console sign-in\".",
+    consolePendingAccessTitle: "Give FDAI the missing permissions",
+    consolePendingAccessHelp: "The installing account may not assign roles, so FDAI is running without the permissions below. Until they are there, resources, cost, alerts or logs of these scopes are missing in the Console. Send the commands to an administrator who may assign roles. Nothing has to be installed again.",
     consoleDnsLinkHelp: "The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.",
     
     resourceTagsLabel: "Azure resource tags (optional)",
@@ -1533,6 +1553,27 @@
     themeToggle: "Dark / Light",
     railRuntime: "Runtime", railSubscription: "Subscription", railRegion: "Region", railArtifacts: "Artifacts",
     notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Release images", unavailable: "Unavailable",
+    rightsBefore: "Needed before the installation", rightsLater: "Installs, but an administrator has to help", rightsNow: "Works with your account",
+    rightsRequest: "Request text for the administrator", rightsRequestCopy: "Copy the request",
+    rightsSub: "Create Azure resources", rightsSubNo: "Create Azure resources: this account may not. Contributor on the subscription or on an existing resource group is needed.",
+    rightsRp: "Azure resource providers", rightsRpNo: names => `Register Azure resource providers: ${names}`,
+    rightsRole: "Give the managed identities their roles", rightsRoleNo: "Roles for the managed identities: the installation pauses once and shows the command for an Azure administrator. The Console needs these roles to read its images and secrets. The other roles can follow after the installation.",
+    rightsWide: "Watching outside this resource group: this account cannot give the read role there, so FDAI sees only its own resource group until an administrator adds the role.",
+    rightsApp: "Register the app for the Console sign-in", rightsAppNo: "Console sign-in: everything is installed, but nobody can sign in until an Entra administrator has run one command. The last page of the installation shows it.",
+    rightsAppUnknown: "Console sign-in: it could not be checked whether this account may register an app. If not, the installation still finishes and the last page shows the command for an Entra administrator.",
+    askIntro: (who, sub) => `Request: rights for the installation of FDAI\nInstalling account: ${who}\nTarget subscription: ${sub}\n\nThe rights are needed only during the installation and can be removed afterwards.`,
+    askSub: "Azure: Contributor on the target, so that the resources can be created.",
+    askRole: "Azure: Role Based Access Control Administrator on the target, so that the installation can give the FDAI managed identities their narrow roles. If you do not want to give this role, run the command that the installation shows when it pauses.",
+    askWide: "Azure: Role Based Access Control Administrator on the subscriptions or the management group that FDAI should watch. FDAI gets only read roles there.",
+    askRp: "Azure: register these resource providers:",
+    askApp: "Microsoft Entra ID: the Application Developer role for the installing person, so that the sign-in app of the Console can be registered. If you do not want to give this role, run the command that the last page of the installation shows (Cloud Application Administrator, Application Administrator or Global Administrator).",
+    askAppMi: "Microsoft Entra ID: a person who may register apps (Application Developer or higher) runs one command that the installation shows. The managed identity needs no Entra role.",
+    blockedTitle: "When a company policy blocks the sign-in",
+    blockedLead: "FDAI does not go around a policy. These ways stay inside it. Choose one before the installation.", blockedNow: "The organization refused this sign-in, so trying again does not help. These ways stay inside the policy.",
+    blockedMi: "Managed identity of this VM", blockedMiHelp: "Works on an Azure VM without a personal sign-in. An administrator gives the identity Azure roles on the target. It needs no Entra role. Ask first whether your organization permits this.", blockedMiUse: "Use the managed identity",
+    blockedPc: "Another computer", blockedPcHelp: "Run the Lifecycle Hub on a computer where your organization permits the Azure CLI sign-in. For a private network, that computer has to reach the target network.",
+    blockedAsk: "Exception from the administrator", blockedAskHelp: "The administrator sees in the Entra sign-in logs which policy refused the sign-in, and decides about an exception for the time of the installation.",
+    blockedAskText: detail => `Request: permit the Azure CLI sign-in for the installation of FDAI\n\nThe sign-in with az login was refused.${detail ? `\nMessage: ${detail}` : ""}\nPlease check in the Microsoft Entra sign-in logs which policy refused it, and whether an exception is possible for the installing account, this computer and the time of the installation.\nApplication: Microsoft Azure CLI (04b07795-8ddb-461a-bbee-02f9e1bf7b46)`,
     permRequired: "Required Azure permissions", permConnected: "Azure account connected", permAutoConnected: "Connected with the Azure sign-in on this computer", permVerified: "✓ Account & required permissions verified",
     permSplitBadge: "Split-privilege mode (handoff supported)",
     permSummaryDefault: "Subscription provisioning (Contributor/Owner), UAMI RBAC delegation, and required Azure Resource Providers are checked before deployment.",
@@ -1543,7 +1584,7 @@
     permUamiTitle: "Managed Identity RBAC delegation",
     permUamiDesc: "Assign AcrPull, Reader, and optional observability/OpenAI roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)",
     permEntraTitle: "For reference: Entra app for Console sign-in",
-    permEntraDesc: "You can start without this permission. If your account cannot register the app, the installation pauses once and shows the command for an Entra administrator.",
+    permEntraDesc: "You can start without this permission. If your account cannot register the app, everything else is installed and the last page shows the command for an Entra administrator.",
     permRpTitle: "Azure Policy & Resource Providers",
     permRpDesc: "No blocking Deny assignments; target-matrix Azure Resource Providers registered (auto-register button or 1-time Subscription Admin CLI supported)",
     permStateReady: "Checked on preflight", permStateVerified: "✓ Verified", permStateHandoff: "1-time admin handoff", permStateMissing: "Missing permission",
@@ -1581,10 +1622,10 @@
     authModeAria: "Azure 연결 방식",
     authModeUserTitle: "사용자 Entra ID 로그인",
     authModeUserTag: "권장 · PC / 대화형",
-    authModeUserDesc: "브라우저 또는 SSH 디바이스 코드로 로그인합니다. 로그인한 계정에 초기 FDAI Console 관리자(Owner) 권한이 자동 부여됩니다.",
+    authModeUserDesc: "브라우저 또는 SSH 디바이스 코드로 로그인합니다. 로그인한 계정에 초기 FDAI Console 관리자(Owner) 권한이 자동 부여됩니다. 콘솔 로그인용 앱도 이 계정의 권한으로 만듭니다.",
     authModeUamiTitle: "VM 관리 ID (UAMI)",
     authModeUamiTag: "Azure VM 전용",
-    authModeUamiDesc: "대화형 az login이 정책으로 차단된 Azure VM 환경용입니다. VM 머신 ID로 리소스를 배포하며, 2단계에서 사람 Console 관리자를 지정합니다.",
+    authModeUamiDesc: "대화형 az login이 정책으로 차단된 Azure VM 환경용입니다. VM 머신 ID로 리소스를 배포하며, 2단계에서 사람 Console 관리자를 지정합니다. Entra 역할은 줄 필요가 없습니다. 콘솔 로그인용 앱은 앱을 등록할 수 있는 사람이 한 번 만듭니다.",
     uamiGuidanceTitle: "UAMI와 사용자 Entra ID 구분 안내",
     uamiGuidanceBody: "VM 관리 ID(UAMI)는 Azure 리소스 배포용 머신 신원이며, 사람 Entra ID 로그인이 아닙니다. 2단계에서 초기 Console 관리자(Owner) 이메일 또는 Object ID를 입력하고, 권한 분리 환경이라면 사전 등록 Entra App ID 입력 또는 Entra 관리자 1회 CLI 핸드오프를 준비하세요.",
     loginUami: "VM 관리 ID(UAMI)로 연결",
@@ -1679,7 +1720,12 @@
     consoleOwnerHandoffDesc: "VM의 관리 ID로 설치해서 아직 관리자가 없습니다. Entra 관리자가 이 명령을 한 번 실행합니다.",
     consoleOwnerPlaceholderHint: "<USER_OBJECT_ID>는 관리자가 될 사람의 개체 ID로 바꾸세요.",
     consoleSignInSetupTitle: "콘솔 로그인 설정 마치기",
+    consoleSignInMissingDesc: "다른 설치는 모두 끝났습니다. 설치한 계정에 로그인용 앱을 등록할 권한이 없어, 아직 아무도 콘솔에 로그인할 수 없습니다. Microsoft Entra ID에서 앱을 등록할 수 있는 사람(Cloud Application Administrator, Application Administrator, Global Administrator 중 하나)에게 이 명령을 전달하세요. 관리 ID에는 이런 역할이 필요 없습니다. 명령을 실행한 뒤 여기에서 로그인 설정을 적용하세요. 이 화면은 상태를 보관하므로 나중에 다시 와도 됩니다.",
+    consoleSignInApply: "로그인 설정 적용",
     consoleSignInSetupDesc: "FDAI를 설치한 관리 ID는 Entra 앱을 확인하거나 바꿀 수 없습니다. Entra 관리자가 아래 명령을 한 번 실행해야 콘솔에 로그인할 수 있습니다. 이 명령은 로그인 주소, 앱 역할, 첫 Owner를 설정합니다. 이 설치본에서 이미 실행했다면 더 할 일이 없습니다.",
+    consoleSecretExpiry: "콘솔 로그인용 클라이언트 시크릿은 만든 날부터 1년 뒤 만료되고, 만료되면 아무도 로그인할 수 없습니다. 그 전에 새로 만드세요. 방법은 설치 안내의 \"콘솔 로그인용 클라이언트 시크릿 새로 만들기\"에 있습니다.",
+    consolePendingAccessTitle: "빠진 권한 주기",
+    consolePendingAccessHelp: "설치한 계정이 역할을 줄 수 없어, FDAI가 아래 권한 없이 동작하고 있습니다. 권한을 주기 전에는 해당 범위의 리소스, 비용, 경고, 로그가 콘솔에 나오지 않습니다. 역할을 줄 수 있는 관리자에게 이 명령을 전달하세요. 다시 설치할 필요는 없습니다.",
     consoleDnsLinkHelp: "설치 프로그램이 이 영역을 허브 VNet에 연결하지 못해, 허브를 거치는 사내망에서는 아직 주소가 열리지 않습니다. 허브 VNet 관리자가 아래 명령을 한 번 실행하세요.",
     
     failureHandoffTitle: "권한이 있는 계정으로 이 명령을 실행하세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
@@ -1796,6 +1842,12 @@
     observeScopeHelp: "FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관측할 대상은 설치 후 콘솔 설정 > 관제 범위에서 고릅니다. 읽기 역할만 부여하며 리소스를 변경할 권한은 부여하지 않습니다. 계정에 역할을 부여할 권한이 없어도 설치는 계속되고, 관리자가 실행할 명령이 출력됩니다.",
     observeMgLabel: "관리 그룹 ID (선택)",
     observeMgHelp: "비워 두면 테넌트의 모든 구독을 포함하는 루트 관리 그룹을 사용합니다.",
+    readerGroupLabel: "읽기 전용 관리 ID(최대 20개)에 역할을 주는 방법",
+    readerGroupDefault: "관리 ID마다 하나씩 할당 (기본)",
+    readerGroupCreate: "새 Entra 그룹을 만들어 한 번만 할당",
+    readerGroupExisting: "이미 있는 Entra 그룹 사용",
+    readerGroupIdLabel: "그룹의 개체 ID",
+    readerGroupHelp: "그룹을 쓰려면 Entra 그룹을 만들거나 구성원을 추가할 권한이 필요합니다. 그룹을 만들 권한이 없으면 관리 ID마다 하나씩 할당하고 설치를 계속합니다. Azure가 그룹을 적용하기까지 몇 시간이 걸릴 수 있으며, 그동안에도 기본 수집은 동작합니다. 이 용도로만 쓰는 그룹을 사용하세요.",
     observeRgsLabel: "리소스 그룹 (선택)",
     observeRgsHelp: "설치 구독에 있는 이름을 쉼표로 구분해 입력하세요. 비워 두면 FDAI 리소스 그룹만 사용합니다.",
     reviewTargetObserve: "읽기 권한 범위",
@@ -1901,7 +1953,7 @@
     handoffStepCommand: "관리자에게 이 명령을 전달하세요", handoffRole: role => `필요한 역할: ${role}`, moreGuidance: "자세한 안내",
     copyCommand: "명령 복사", recoveryNote: "저장된 상태 점검, 설정 초기화", refCreated: "만든 리소스",
     readyFinished: (at, took) => [at && `${at} 완료`, took && `${took} 걸림`].filter(Boolean).join(" · "),
-    readyStart: "Console을 열어 시작하세요", readyStartHub: "상시 Lifecycle Hub가 준비되었습니다", readyTasks: n => n === 1 ? "할 일이 한 가지 남았습니다" : `${["", "", "두", "세"][n] || n} 가지만 하면 시작할 수 있습니다`,
+    readyStart: "Console을 열어 시작하세요", readyStartHub: "상시 Lifecycle Hub가 준비되었습니다", readyTasks: n => n === 1 ? "할 일이 한 가지 남았습니다" : `${["", "", "두", "세", "네"][n] || n} 가지만 하면 시작할 수 있습니다`,
     readyOpenTitle: "Console 열기", readyOpenPrivate: "사설망 설치라서 사내망이나 VPN에 연결된 상태에서만 열립니다.", readyOpenPublic: "회사 계정으로 로그인하세요.",
     accessAgain: "다시 확인", accessCopyRequest: "네트워크 담당자 요청문 복사",
     readyOpenAllowed: list => `허용한 주소(${list})에서만 열립니다. 다른 주소에서는 403 오류가 나옵니다.`,
@@ -2130,6 +2182,27 @@
     themeToggle: "다크 / 라이트",
     railRuntime: "배포 런타임", railSubscription: "구독", railRegion: "대상 리전", railArtifacts: "아티팩트",
     notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "릴리스 이미지", unavailable: "사용할 수 없음",
+    rightsBefore: "설치 전에 필요", rightsLater: "설치는 되지만 관리자 도움이 필요", rightsNow: "지금 권한으로 가능",
+    rightsRequest: "관리자에게 보낼 요청문", rightsRequestCopy: "요청문 복사",
+    rightsSub: "Azure 리소스 만들기", rightsSubNo: "Azure 리소스 만들기: 이 계정으로는 할 수 없습니다. 구독이나 기존 리소스 그룹의 Contributor 권한이 필요합니다.",
+    rightsRp: "Azure 리소스 공급자", rightsRpNo: names => `Azure 리소스 공급자 등록: ${names}`,
+    rightsRole: "관리 ID에 역할 부여", rightsRoleNo: "관리 ID의 역할: 설치 중 한 번 멈추고 Azure 관리자가 실행할 명령을 보여 줍니다. 콘솔이 이미지와 시크릿을 읽는 데 필요한 역할입니다. 다른 역할은 설치 뒤에 부여해도 됩니다.",
+    rightsWide: "이 리소스 그룹 밖의 관제: 이 계정으로는 읽기 역할을 부여할 수 없습니다. 관리자가 역할을 추가할 때까지 FDAI가 자기 리소스 그룹만 봅니다.",
+    rightsApp: "콘솔 로그인용 앱 등록", rightsAppNo: "콘솔 로그인: 설치는 끝까지 되지만, Entra 관리자가 명령을 한 번 실행해야 로그인할 수 있습니다. 명령은 설치 마지막 화면에 나옵니다.",
+    rightsAppUnknown: "콘솔 로그인: 이 계정으로 앱을 등록할 수 있는지 확인하지 못했습니다. 등록할 수 없어도 설치는 끝까지 되고, Entra 관리자가 실행할 명령이 마지막 화면에 나옵니다.",
+    askIntro: (who, sub) => `요청: FDAI 설치에 필요한 권한\n설치 계정: ${who}\n대상 구독: ${sub}\n\n아래 권한은 설치하는 동안에만 필요하며, 설치가 끝나면 회수할 수 있습니다.`,
+    askSub: "Azure: 대상의 Contributor. 리소스를 만드는 데 필요합니다.",
+    askRole: "Azure: 대상의 Role Based Access Control Administrator. 설치가 FDAI 관리 ID에 좁은 역할을 부여하는 데 필요합니다. 이 역할을 주지 않으려면 설치가 멈출 때 나오는 명령을 관리자가 실행하면 됩니다.",
+    askWide: "Azure: FDAI가 볼 구독 또는 관리 그룹의 Role Based Access Control Administrator. FDAI는 그곳에서 읽기 역할만 받습니다.",
+    askRp: "Azure: 다음 리소스 공급자 등록",
+    askApp: "Microsoft Entra ID: 설치하는 사람의 Application Developer 역할. 콘솔 로그인용 앱을 등록하는 데 필요합니다. 이 역할을 주지 않으려면 설치 마지막 화면에 나오는 명령을 관리자(Cloud Application Administrator, Application Administrator, Global Administrator 중 하나)가 실행하면 됩니다.",
+    askAppMi: "Microsoft Entra ID: 앱을 등록할 수 있는 사람(Application Developer 이상)이 설치 화면에 나오는 명령을 한 번 실행합니다. 관리 ID에는 Entra 역할이 필요 없습니다.",
+    blockedTitle: "회사 정책으로 로그인이 막힌 경우",
+    blockedLead: "FDAI는 정책을 우회하지 않습니다. 정책 안에서 쓸 수 있는 방법 중 하나를 설치 전에 고르세요.", blockedNow: "조직의 정책이 이 로그인을 막았으므로 다시 시도해도 같습니다. 정책 안에서 쓸 수 있는 방법을 고르세요.",
+    blockedMi: "이 VM의 관리 ID", blockedMiHelp: "Azure VM에서 개인 로그인 없이 설치합니다. 관리자가 이 관리 ID에 대상의 Azure 역할을 부여해야 하며, Entra 역할은 필요 없습니다. 조직에서 허용하는 방법인지 먼저 확인하세요.", blockedMiUse: "관리 ID 사용",
+    blockedPc: "다른 컴퓨터", blockedPcHelp: "조직이 Azure CLI 로그인을 허용한 컴퓨터에서 Lifecycle Hub를 실행합니다. 비공개 네트워크에 설치한다면 그 컴퓨터가 대상 네트워크에 연결되어야 합니다.",
+    blockedAsk: "관리자에게 예외 요청", blockedAskHelp: "어떤 정책이 막았는지는 관리자가 Entra 로그인 로그에서 확인합니다. 설치 기간 동안 예외를 둘지도 관리자가 정합니다.",
+    blockedAskText: detail => `요청: FDAI 설치를 위한 Azure CLI 로그인 허용\n\naz login 로그인이 거부되었습니다.${detail ? `\n메시지: ${detail}` : ""}\nMicrosoft Entra 로그인 로그에서 어떤 정책이 막았는지 확인하고, 설치 계정과 이 컴퓨터에 대해 설치 기간 동안 예외가 가능한지 검토해 주세요.\n애플리케이션: Microsoft Azure CLI (04b07795-8ddb-461a-bbee-02f9e1bf7b46)`,
     permRequired: "필요한 Azure 권한 안내", permConnected: "Azure 계정 연결됨", permAutoConnected: "이 컴퓨터의 Azure 로그인으로 자동 연결됨", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
     permSplitBadge: "분리 권한(협업 설치) 모드",
     permSummaryDefault: "구독 리소스 배포(Contributor/Owner) · UAMI RBAC 위임 · 필수 리소스 공급자를 배포 전 사전 점검에서 확인합니다.",
@@ -2140,7 +2213,7 @@
     permUamiTitle: "Managed Identity RBAC 위임 권한",
     permUamiDesc: "워크로드 UAMI에 AcrPull, Reader 및 선택 관측·OpenAI 권한 할당 (Owner 또는 User Access Admin · Contributor는 1회 CLI 핸드오프 지원)",
     permEntraTitle: "참고사항: 콘솔 로그인용 Entra 앱",
-    permEntraDesc: "이 권한이 없어도 설치를 시작할 수 있습니다. 계정으로 앱을 등록할 수 없으면 설치 중 한 번 멈추고 Entra 관리자가 실행할 명령을 안내합니다.",
+    permEntraDesc: "이 권한이 없어도 설치를 시작할 수 있습니다. 계정으로 앱을 등록할 수 없으면 다른 설치를 모두 마친 뒤 마지막 화면에서 Entra 관리자가 실행할 명령을 안내합니다.",
     permRpTitle: "Azure Policy 및 필수 리소스 공급자",
     permRpDesc: "차단 Deny 정책 없음 · 선택한 런타임/DB 매트릭스 필수 리소스 공급자 등록 (UI 1클릭 등록 또는 구독 관리자 1회 CLI 지원)",
     permStateReady: "사전 점검 예정", permStateVerified: "✓ 검증 완료", permStateHandoff: "관리자 1회 핸드오프", permStateMissing: "권한/등록 필요",
@@ -3456,6 +3529,9 @@
     return {
       observe_scope: scope,
       observe_management_group: scope === "management-group" ? ($("observe-management-group")?.value || "").trim() : "",
+      observe_reader_group: scope !== "management-group" ? ""
+        : $("observe-reader-group")?.value === "existing" ? ($("observe-reader-group-id")?.value || "").trim() || "?"
+        : $("observe-reader-group")?.value || "",
       observe_resource_groups: scope === "rg" ? ($("observe-resource-groups")?.value || "").split(",").map(v => v.trim()).filter(Boolean).join(",") : "",
       observe_targets: scope === "selected" ? [...observeSelected].sort().join(",") : "",
     };
@@ -3666,11 +3742,15 @@
       const saved = isDefault && !approved ? installedObserve() || profile : profile;
       $("observe-scope").value = saved.observe_scope || "management-group";
       $("observe-management-group").value = saved.observe_management_group || "";
+      const readers = saved.observe_reader_group === "individual" ? "" : saved.observe_reader_group || "";
+      $("observe-reader-group").value = ["", "create"].includes(readers) ? readers : "existing";
+      $("observe-reader-group-id").value = ["", "create"].includes(readers) ? "" : readers;
       $("observe-resource-groups").value = (saved.observe_resource_groups || []).join(", ");
       setObserveSelected(saved.observe_targets);
     }
     const observe = getObserveInputs();
     if ($("observe-management-group-field")) $("observe-management-group-field").hidden = observe.observe_scope !== "management-group";
+    if ($("observe-reader-group-id")) $("observe-reader-group-id").hidden = $("observe-reader-group").value !== "existing";
     if ($("observe-resource-groups-field")) $("observe-resource-groups-field").hidden = observe.observe_scope !== "rg";
     if ($("observe-targets-field")) $("observe-targets-field").hidden = observe.observe_scope !== "selected";
     if (observe.observe_scope === "selected") renderObserveTargets();
@@ -3681,6 +3761,7 @@
       setText("observe-scope-error", error ? bootstrapErrorMessage(error, locale) : "");
     }
     $("observe-management-group")?.setAttribute("aria-invalid", String(error === "invalid_observe_management_group"));
+    $("observe-reader-group-id")?.setAttribute("aria-invalid", String(error === "invalid_observe_reader_group"));
     $("observe-resource-groups")?.setAttribute("aria-invalid", String(/resource_groups/.test(error)));
     return error;
   }
@@ -6222,7 +6303,7 @@
       entraPhaseCompleted
         ? (locale === "ko" ? "✓ 단계 완료" : "✓ Stage done")
         : preEntraAppConfigured ? (locale === "ko" ? "✓ 사전 App ID 지정됨" : "✓ Pre-provisioned App ID")
-          : (!perms?.verified && perms?.entra_directory === "handoff_required" ? (locale === "ko" ? "설치 중 안내" : "Guided during setup") : null),
+          : (!perms?.verified && perms?.entra_directory === "handoff_required" ? (locale === "ko" ? "설치 뒤 안내" : "Guided after setup") : null),
     );
     const totalRp = perms?.total_providers || 12;
     const regRp = perms?.registered_providers || 0;
@@ -6238,6 +6319,8 @@
               : (locale === "ko" ? `${regRp}/${totalRp} 등록 (미등록 ${totalRp - regRp}개)` : `${regRp}/${totalRp} RP (${totalRp - regRp} missing)`))
         : null,
     );
+    renderRightsGuide(accountConnected && !entraPhaseCompleted ? perms : null, { who: connectedUser, needsWiderRead, appReady: preEntraAppConfigured, machine: account?.is_managed_identity === true });
+    renderSignInBlocked(accountConnected);
     if ($("perm-summary-text")) {
       if (entraPhaseCompleted && connectedUser) {
         const curStageObj = progNow.catalog[Math.max(0, progNow.currentIdx)] || progNow.catalog[0];
@@ -6273,6 +6356,67 @@
     }
     syncConsoleOwner();
     syncResourceTags();
+  }
+  // What works with the rights of the connected account, what does not, and what to ask an administrator for.
+  function renderRightsGuide(perms, { who, needsWiderRead, appReady, machine }) {
+    const box = $("rights-guide");
+    if (!box) return;
+    const before = [], later = [], now = [], ask = [];
+    if (perms?.probed) {
+      const missingRp = Array.isArray(perms.missing_providers) ? perms.missing_providers : [];
+      if (perms.subscription_role === "missing") { before.push(text("rightsSubNo")); ask.push(text("askSub")); }
+      else if (perms.subscription_role === "verified") now.push(text("rightsSub"));
+      if (missingRp.length && !perms.can_register_providers) {
+        before.push(text("rightsRpNo")(missingRp.join(", ")));
+        ask.push([text("askRp"), ...missingRp.map(name => `az provider register --namespace ${name}`)].join("\n  "));
+      } else if (perms.policy_and_providers === "verified") now.push(text("rightsRp"));
+      if (perms.rbac_delegation === "handoff_required" || perms.rbac_delegation === "missing") { later.push(text("rightsRoleNo")); ask.push(text("askRole")); }
+      else if (perms.rbac_delegation === "verified") {
+        now.push(text("rightsRole"));
+        if (needsWiderRead) { later.push(text("rightsWide")); ask.push(text("askWide")); }
+      }
+      if (appReady || perms.entra_directory === "verified") now.push(text("rightsApp"));
+      else if (perms.entra_directory === "handoff_required") { later.push(text("rightsAppNo")); ask.push(text(machine ? "askAppMi" : "askApp")); }
+      else later.push(text("rightsAppUnknown"));
+    }
+    box.hidden = before.length + later.length === 0;
+    for (const [id, rows] of [["rights-before", before], ["rights-later", later], ["rights-now", now]]) {
+      $(id).hidden = rows.length === 0;
+      const list = $(id).querySelector("ul");
+      if (list.dataset.key === rows.join("\n")) continue;
+      list.dataset.key = rows.join("\n");
+      list.replaceChildren(...rows.map(row => { const li = document.createElement("li"); li.textContent = row; return li; }));
+    }
+    $("rights-request").hidden = ask.length === 0;
+    const target = targetSubscription();
+    setText("rights-request-text", ask.length
+      ? [text("askIntro")(who, target ? [target.name, target.id].filter(Boolean).join(" / ") : "-"), ...ask.map((row, i) => `${i + 1}. ${row}`)].join("\n\n") : "");
+  }
+  // Ways that stay inside a policy that refuses the interactive sign-in. Opens by itself after a refusal.
+  let blockedShown = "";
+  function renderSignInBlocked(connected) {
+    const box = $("signin-blocked");
+    if (!box) return;
+    box.hidden = connected;
+    const refused = status?.error_code === "azure_login_blocked";
+    const failed = !connected && (refused || status?.error_code === "azure_login_failed");
+    $("signin-blocked-lead").dataset.i18n = refused ? "blockedNow" : "blockedLead";
+    setText("signin-blocked-lead", text(refused ? "blockedNow" : "blockedLead"));
+    const key = failed ? `${status.error_code}|${status.message}` : "";
+    if (key && key !== blockedShown) box.open = true;
+    blockedShown = key;
+  }
+  if ($("rights-request-copy")) {
+    $("rights-request-copy").addEventListener("click", () => copyWithFeedback($("rights-request-copy"), $("rights-request-text").textContent));
+    $("signin-blocked-copy").addEventListener("click", () => copyWithFeedback($("signin-blocked-copy"),
+      text("blockedAskText")(status?.error_code === "azure_login_blocked" ? status.message : "")));
+    $("signin-blocked-mi").addEventListener("click", () => {
+      const radio = $("card-auth-uami")?.querySelector("input");
+      if (!radio) return;
+      radio.checked = true;
+      radio.dispatchEvent(new Event("change", { bubbles: true }));
+      radio.focus();
+    });
   }
   // The env tag follows a new environment code until the operator edits the tags. Tags that were saved
   // with this code stay, because a company policy can ask for another value than the code.
@@ -6562,6 +6706,7 @@
     syncNetworkCheckUi();
     const orphan = orphanDeploymentState(status);
     $("resume").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
+    if ($("console-sign-in-apply")) $("console-sign-in-apply").disabled = !available || active || orphan.stillRunning;
     if ($("apply-recovery-continue")) $("apply-recovery-continue").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
     $("inspect").disabled = !available || active;
     if ($("reset")) $("reset").disabled = !available || active || orphan.stillRunning;
@@ -7576,16 +7721,28 @@
       $("console-dns-link").hidden = !dnsLinkCli;
       $("console-dns-link-cli").textContent = dnsLinkCli;
     }
+    if ($("console-pending-access")) {
+      const accessCli = ready && !isHubReady ? status?.console_pending_access_cli || "" : "";
+      $("console-pending-access").hidden = !accessCli;
+      $("console-pending-access-cli").textContent = accessCli;
+    }
+    if ($("console-secret-expiry")) {
+      // Only Container Apps sign people in with a client secret.
+      const runtime = status?.last_decision?.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps";
+      $("console-secret-expiry").hidden = !ready || isHubReady || runtime.toLowerCase() === "aks";
+    }
     const ownerHandoff = status?.console_owner_handoff;
     if ($("console-owner-handoff-section")) {
       const showOwnerHandoff = Boolean(ready && !isHubReady && ownerHandoff && ownerHandoff.assigned === false && ownerHandoff.grant_cli);
       $("console-owner-handoff-section").hidden = !showOwnerHandoff;
       if (showOwnerHandoff && $("console-owner-handoff-cli")) {
         $("console-owner-handoff-cli").textContent = ownerHandoff.grant_cli;
-        const signInSetup = ownerHandoff.app_setup_required === true;
+        const signInSetup = ownerHandoff.app_setup_required === true || ownerHandoff.continue_required === true;
+        $("console-sign-in-finish").hidden = ownerHandoff.continue_required !== true;
+        $("console-sign-in-app").hidden = Boolean(ownerHandoff.entra_app_id);
         const hint = ownerHandoff.grant_cli.includes("<USER_OBJECT_ID>") ? ` ${text("consoleOwnerPlaceholderHint")}` : "";
         $("console-owner-handoff-heading").textContent = text(signInSetup ? "consoleSignInSetupTitle" : "consoleOwnerHandoffTitle");
-        $("console-owner-handoff-desc").textContent = text(signInSetup ? "consoleSignInSetupDesc" : "consoleOwnerHandoffDesc") + hint;
+        $("console-owner-handoff-desc").textContent = text(ownerHandoff.continue_required ? "consoleSignInMissingDesc" : signInSetup ? "consoleSignInSetupDesc" : "consoleOwnerHandoffDesc") + hint;
       }
     }
     if ($("console-ip-allowlist-notice-section")) {
@@ -7603,7 +7760,7 @@
         $("console-ip-allowlist-cli").textContent = cliSnippet;
       }
     }
-    const steps = ["console-owner-handoff-section", "console-dns-link", "ready-open"].filter(id => id === "ready-open" ? url : !$(id).hidden);
+    const steps = ["console-owner-handoff-section", "console-dns-link", "console-pending-access", "ready-open"].filter(id => id === "ready-open" ? url : !$(id).hidden);
     $("ready-open").hidden = !url;
     $("ready-card").hidden = !ready || steps.length === 0;
     $("ready-card").dataset.single = String(steps.length === 1 && Boolean(url));
@@ -8574,7 +8731,7 @@
       renderTelemetryAndArch();
     });
   }
-  for (const [id, event] of [["observe-scope", "change"], ["observe-management-group", "input"], ["observe-resource-groups", "input"]]) {
+  for (const [id, event] of [["observe-scope", "change"], ["observe-management-group", "input"], ["observe-reader-group", "change"], ["observe-reader-group-id", "input"], ["observe-resource-groups", "input"]]) {
     $(id)?.addEventListener(event, observeEdited, listenerOpts);
   }
   $("observe-target-filter")?.addEventListener("input", renderObserveTargets, listenerOpts);
@@ -9477,7 +9634,7 @@
     }
     const observeErr = syncObserveUi();
     if (observeErr) {
-      focusField(/targets/.test(observeErr) ? "observe-target-filter" : /resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
+      focusField(/targets/.test(observeErr) ? "observe-target-filter" : /resource_groups/.test(observeErr) ? "observe-resource-groups" : /reader_group/.test(observeErr) ? "observe-reader-group-id" : "observe-management-group");
       return;
     }
     const consoleEntraAppId = ($("console-entra-app-id")?.value || "").trim();
@@ -9617,7 +9774,7 @@
     for (const id of [
       "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg", "egress-mode", "hub-vnet-id", "egress-next-hop-ip",
       "hub-peering-name", "fdai-peering-name",
-      "observe-management-group", "observe-resource-groups",
+      "observe-management-group", "observe-reader-group-id", "observe-resource-groups",
       "console-entra-app-id", "console-owner-id",
       "hub-app-name", "hub-image", "hub-entra-tenant-id", "hub-entra-client-id", "hub-entra-operator-ids",
       "hub-bind-tenant-id", "hub-bind-client-id", "hub-bind-operator-ids",
@@ -9944,6 +10101,24 @@
       const val = status?.console_dns_link_cli || "";
       if (val) copyWithFeedback($("copy-console-dns-link"), val);
     }, listenerOpts);
+  }
+  if ($("copy-console-pending-access")) {
+    $("copy-console-pending-access").addEventListener("click", () => {
+      const val = status?.console_pending_access_cli || "";
+      if (val) copyWithFeedback($("copy-console-pending-access"), val);
+    }, listenerOpts);
+  }
+  if ($("console-sign-in-apply")) {
+    $("console-sign-in-apply").addEventListener("click", () => {
+      const input = $("console-sign-in-app-id");
+      const asked = !$("console-sign-in-app").hidden;
+      const appId = asked ? input.value.trim() : "";
+      const valid = !asked || (appId !== "" && isValidConsoleEntraAppId(appId));
+      $("console-sign-in-app-error").textContent = valid ? "" : text("invalidConsoleEntraAppId");
+      $("console-sign-in-app-error").hidden = valid;
+      if (!valid) { input.focus(); return; }
+      action("resume", appId ? { console_entra_app_id: appId } : {});
+    });
   }
   if ($("copy-console-owner-cli")) {
     $("copy-console-owner-cli").addEventListener("click", () => {

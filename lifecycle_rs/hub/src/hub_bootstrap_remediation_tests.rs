@@ -400,9 +400,10 @@ fn the_sign_in_handoff_survives_log_masking() {
     let lib = include_str!("../../../scripts/deployment/azure/lib/entra-app.sh");
     let filters: String = lib.split('\'').filter(|part| part.contains("$app.api")).collect();
     assert!(filters.contains("requestedAccessTokenVersion: 2") && filters.contains("preAuthorizedApplications"));
+    let access = "for id in \"00000000-0000-0000-0000-000000000001\"; do for scope in \"/subscriptions/s\"; do\n  az role assignment create --role \"Reader\" --scope \"$scope\" -o none\ndone; done";
     let line = format!(
         "FDAI_NETWORK_ACTUALS_JSON={}",
-        json!({"owner_role_handoff": {"assigned": false, "app_setup_required": true, "grant_cli": filters}, "hub_dns_link_cli": "az network private-dns link vnet create"})
+        json!({"owner_role_handoff": {"assigned": false, "app_setup_required": true, "grant_cli": filters}, "hub_dns_link_cli": "az network private-dns link vnet create", "pending_access_cli": access})
     );
     let masked = crate::hub_bootstrap_exec::redact_log_secrets(&line);
     let actuals = crate::hub_bootstrap_whitelist::extract_network_actuals(&masked).expect("actuals");
@@ -410,6 +411,7 @@ fn the_sign_in_handoff_survives_log_masking() {
     assert!(handoff.app_setup_required);
     assert_eq!(handoff.grant_cli.as_deref(), Some(filters.as_str()));
     assert_eq!(actuals.hub_dns_link_cli.as_deref(), Some("az network private-dns link vnet create"));
+    assert_eq!(actuals.pending_access_cli.as_deref(), Some(access));
 }
 
 #[test]

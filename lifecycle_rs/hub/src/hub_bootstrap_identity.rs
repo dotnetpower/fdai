@@ -433,14 +433,32 @@ where
     match tokio::time::timeout_at(deadline, child.wait()).await {
         Ok(Ok(st)) if st.success() => Ok(String::from("az_login_succeeded")),
         Ok(Ok(_)) => {
-            let first = err_lines
-                .into_iter()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or_else(|| String::from("az_login_failed"));
-            Err(first)
+            Err(login_failure_line(&err_lines))
         }
         Ok(Err(e)) => Err(format!("az_login_wait_failed: {e}")),
         Err(_) => Err(String::from("az_login_timed_out")),
+    }
+}
+
+/// The line that says why `az login` failed. The reason of Entra often follows a general warning.
+fn login_failure_line(lines: &[String]) -> String {
+    lines
+        .iter()
+        .find(|l| l.contains("AADSTS"))
+        .or_else(|| lines.iter().find(|l| !l.trim().is_empty()))
+        .cloned()
+        .unwrap_or_else(|| String::from("az_login_failed"))
+}
+
+/// The status code of a failed sign-in. A refusal by a rule of the organization (Conditional Access, or
+/// Azure CLI not assigned to this user) stays refused, so the page offers other permitted ways.
+#[must_use]
+pub fn login_error_code(error: &str) -> &'static str {
+    let lower = error.to_ascii_lowercase();
+    if ["aadsts530", "aadsts50105", "conditional access"].iter().any(|mark| lower.contains(mark)) {
+        "azure_login_blocked"
+    } else {
+        "azure_login_failed"
     }
 }
 
@@ -448,6 +466,18 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_sign_in_that_a_policy_refused_is_told_apart() {
+        let lines = [
+            String::from("WARNING: A web browser has been opened"),
+            String::from("ERROR: AADSTS53003: Access has been blocked by Conditional Access policies."),
+        ];
+        assert_eq!(login_error_code(&login_failure_line(&lines)), "azure_login_blocked");
+        assert_eq!(login_error_code("az_login_timed_out"), "azure_login_failed");
+        assert_eq!(login_error_code("ERROR: AADSTS50126: Invalid username or password"), "azure_login_failed");
+        assert_eq!(login_failure_line(&[]), "az_login_failed");
+    }
 
     #[test]
     fn managed_identity_validation_and_jwt_oid_decode() {

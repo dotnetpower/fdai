@@ -33,6 +33,7 @@
 #     [--no-m365-mail-app] [--no-mail-logic-app] \
 #     [--observer-relay on|off] [--account-photo] [--no-account-org-name | --org-display-name <name>] \
 #     [--observe-scope management-group|subscription|rg|selected] [--observe-management-group <id>] \
+#     [--reader-group individual|create|<Entra security group object ID>] \
 #     [--observe-targets <subscription>[/<resource group>],...] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--key-vault-name <n> --pe-kv-name <n> --pe-kv-psc-name <n> --dns-link-kv-name <n> --key-vault-purge-protection] \
@@ -64,6 +65,8 @@ fi
 source "$_FDAI_AZ_COMMON_LIB"
 # shellcheck source=lib/observer-access.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
+# shellcheck source=lib/access-record.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/access-record.sh"
 # shellcheck source=lib/network-egress.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/network-egress.sh"
 # shellcheck source=lib/install-readiness.sh
@@ -115,6 +118,7 @@ OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-}"
 OBSERVE_MANAGEMENT_GROUP="${FDAI_OBSERVE_MANAGEMENT_GROUP:-}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
 OBSERVE_TARGETS="${FDAI_OBSERVE_TARGETS:-}"
+READER_GROUP="${FDAI_READER_GROUP:-}"
 # auto (default): use an Azure OpenAI account that already exists, otherwise create one with a chat model.
 # existing: never create an account.
 AI_MODEL_MODE="${FDAI_AI_MODEL:-auto}"
@@ -1362,6 +1366,7 @@ while [[ $# -gt 0 ]]; do
     --also-test-hosts) fdai_net_set_feature_hosts "${2:-}" || { echo "ERROR: --also-test-hosts needs host names with commas between them." >&2; exit 1; }; shift 2 ;;
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
+    --reader-group) READER_GROUP="${2,,}"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
     --observe-targets) OBSERVE_TARGETS="$2"; shift 2 ;;
     --ai-model) AI_MODEL_MODE="${2,,}"; shift 2 ;;
@@ -1674,6 +1679,12 @@ esac
 if [[ -n "$OBSERVE_TARGETS" && "${#OBSERVE_TARGET_LIST[@]}" -eq 0 ]]; then
   echo "ERROR: --observe-targets needs --observe-scope selected." >&2
   exit 2
+fi
+if [[ -n "$READER_GROUP" ]]; then
+  if [[ "$OBSERVE_SCOPE" != "management-group" ]] || ! { [[ "$READER_GROUP" =~ ^(individual|create)$ ]] || fdai_is_guid "$READER_GROUP"; }; then
+    echo "ERROR: --reader-group must be 'individual', 'create' or the object ID of an Entra security group, and needs --observe-scope management-group." >&2
+    exit 2
+  fi
 fi
 if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
   if [[ "$OBSERVE_SCOPE" != "management-group" || ! "$OBSERVE_MANAGEMENT_GROUP" =~ ^[A-Za-z0-9_.()-]{1,90}$ ]]; then
@@ -4079,7 +4090,9 @@ assign_console_log_reader() {
       --role "$role" \
       --scope "$scope" -o none 2>/dev/null \
       && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CONSOLE} -> ${role} (${scope})" \
-      || echo "[deploy-console-azure] NOTE: optional read-only role '${role}' skipped for ${UAMI_CONSOLE} on ${scope} (insufficient privilege or already inherited)" >&2
+      || has_role_assignment_with_rg_fallback "$UAMI_CONSOLE_PRINCIPAL" "$role" "$scope" \
+      || { fdai_access_pending console "$UAMI_CONSOLE" "$UAMI_CONSOLE_PRINCIPAL" "$role" "$scope" console-logs
+        echo "[deploy-console-azure] NOTE: read-only role '${role}' was not assigned to ${UAMI_CONSOLE} on ${scope}" >&2; }
   done
 }
 
@@ -4104,7 +4117,9 @@ print_azure_rbac_handoff() {
     if [[ "${WITH_LIFECYCLE_AGENT:-0}" -eq 1 && -n "${UAMI_AGENT_PRINCIPAL:-}" && "${UAMI_AGENT_PRINCIPAL}" != "${UAMI_CORE_PRINCIPAL}" ]]; then
       echo "az role assignment create --assignee-object-id \"${UAMI_AGENT_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
       if [[ "$RUNTIME" == "aca" ]]; then
-        echo "az role assignment create --assignee-object-id \"${UAMI_AGENT_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
+        while IFS='|' read -r read_role read_scope; do
+          echo "az role assignment create --assignee-object-id \"${UAMI_AGENT_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"${read_role}\" --scope \"${read_scope}\""
+        done < <(fdai_agent_roles "/subscriptions/${SUB_ID}/resourceGroups/${RG}" "$ACR_ID" "$UAMI_CORE_ID")
       fi
     fi
     for read_scope in "${read_scopes[@]}"; do
@@ -4216,6 +4231,7 @@ ensure_role_assignment_with_readback() {
         return 0
       fi
     elif echo "$err_out" | grep -qiE "AuthorizationFailed|roleAssignments/write"; then
+      if [[ "${ROLE_CAN_WAIT:-0}" -eq 1 ]]; then return 2; fi
       echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Authorization/roleAssignments/write (${label} -> ${role_name} @ ${scope}): ${err_out}" >&2
       print_azure_rbac_handoff "$principal_id" "$assign_role" "$scope"
       exit 1
@@ -4223,9 +4239,42 @@ ensure_role_assignment_with_readback() {
     echo "[deploy-console-azure] Waiting for AAD propagation/RBAC (${label} -> ${role_name}, attempt ${attempt}/12)..." >&2
     sleep 5
   done
+  if [[ "${ROLE_CAN_WAIT:-0}" -eq 1 ]]; then return 1; fi
   echo "ERROR: RBAC role assignment failed readback verification (${label} -> ${role_name} @ ${scope}): ${err_out:-unknown}" >&2
   exit 1
 }
+
+# A role that the Console can start without. A missing right is recorded for the Console and never stops the run.
+# grant_or_record <component> <principal> <role> <scope> <label> <purpose>: rc 1 when the role is missing.
+grant_or_record() {
+  if ROLE_CAN_WAIT=1 ensure_role_assignment_with_readback "$2" "$3" "$4" "$5"; then
+    return 0
+  fi
+  fdai_access_pending "$1" "$5" "$2" "$3" "$4" "$6"
+  echo "[deploy-console-azure] WARN: ${5} did not get the role '${3}' on ${4}. The installation continues, and the Console lists it. An administrator can run: az role assignment create --assignee-object-id \"${2}\" --assignee-principal-type ServicePrincipal --role \"${3}\" --scope \"${4}\"" >&2
+  return 1
+}
+
+# An agent of an earlier installation keeps its wider role: taking it away is the decision of an administrator.
+agent_has_former_role() {
+  has_role_assignment_with_rg_fallback "$UAMI_AGENT_PRINCIPAL" "Contributor" "/subscriptions/${SUB_ID}/resourceGroups/${RG}"
+}
+grant_agent_roles() {
+  local role scope rg_id="/subscriptions/${SUB_ID}/resourceGroups/${RG}"
+  if agent_has_former_role; then
+    echo "[deploy-console-azure] NOTE: ${UAMI_AGENT} still holds Contributor on ${RG} from an earlier installation. It works, but four narrower roles are enough. The Console can change them, or an administrator can run:" >&2
+    while IFS='|' read -r role scope; do
+      echo "  az role assignment create --assignee-object-id \"${UAMI_AGENT_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"${role}\" --scope \"${scope}\"" >&2
+    done < <(fdai_agent_roles "$rg_id" "$ACR_ID" "$UAMI_CORE_ID")
+    echo "  az role assignment delete --assignee \"${UAMI_AGENT_PRINCIPAL}\" --role Contributor --scope \"${rg_id}\"" >&2
+    return 0
+  fi
+  while IFS='|' read -r role scope <&3; do
+    grant_or_record lifecycle-agent "$UAMI_AGENT_PRINCIPAL" "$role" "$scope" "$UAMI_AGENT" agent-update || true
+  done 3< <(fdai_agent_roles "$rg_id" "$ACR_ID" "$UAMI_CORE_ID")
+}
+fdai_access_start
+TEMP_FILES+=("$FDAI_ACCESS_FILE")
 
 # 4. Managed Identities (strict least-privilege separation: console/operator = AcrPull (+ OpenAI User); core = AcrPull + Reader)
 # Compute target observation scopes up front so state verification and assignment use identical targets.
@@ -4436,9 +4485,12 @@ try_openai_role() {
 }
 
 # Who configured the account decides what a missing grant does:
-#   explicit   - fail closed with an admin handoff when a role is known to be missing
+#   explicit   - bind it, and record a missing role for the Console
 #   existing   - keep the installed settings and warn per identity
 #   discovered - bind only if Console and Core can use the account, otherwise warn and continue
+openai_component() {
+  case "$1" in "$UAMI_CONSOLE") echo console ;; "$UAMI_OPERATOR") echo operator ;; *) echo core ;; esac
+}
 bind_openai_rbac() {
   local _oai_dns_rg _oai_zone_ok _cog_zone_ok _pair _principal _label
   [[ "$OAI_DEFERRED" -eq 0 ]] || return 0
@@ -4455,8 +4507,9 @@ bind_openai_rbac() {
       _principal="${_pair%%=*}"
       _label="${_pair#*=}"
       if [[ "$OAI_EXPLICIT" -eq 1 && "$(fdai_openai_role_state "$_principal" "$OAI_ID")" == "missing" ]]; then
-        ensure_role_assignment_with_readback "$_principal" "$FDAI_OPENAI_ROLE" "$OAI_ID" "$_label"
+        grant_or_record "$(openai_component "$_label")" "$_principal" "$FDAI_OPENAI_ROLE" "$OAI_ID" "$_label" ai-chat || true
       elif ! try_openai_role "$_principal" "$_label"; then
+        fdai_access_pending "$(openai_component "$_label")" "$_label" "$_principal" "$FDAI_OPENAI_ROLE" "$OAI_ID" ai-chat
         record_openai_warning "AI features of ${_label} fail unless it can use ${OAI_RG}/${OAI_NAME}, and this deployer could not confirm or grant that. An Azure RBAC Admin can run: $(fdai_openai_grant_command "$_principal" "$OAI_ID")"
       fi
     done
@@ -4466,6 +4519,7 @@ bind_openai_rbac() {
     # Console and Core stay bound even when only the operator grant is missing: chat then reports the
     # upstream denial, and starts working once an admin grants the role, without a redeploy.
     if ! try_openai_role "$UAMI_OPERATOR_PRINCIPAL" "$UAMI_OPERATOR"; then
+      fdai_access_pending operator "$UAMI_OPERATOR" "$UAMI_OPERATOR_PRINCIPAL" "$FDAI_OPENAI_ROLE" "$OAI_ID" ai-chat
       record_openai_warning "AI chat will fail until an Azure RBAC Admin grants the operator identity access: $(fdai_openai_grant_command "$UAMI_OPERATOR_PRINCIPAL" "$OAI_ID")"
     fi
   else
@@ -4485,7 +4539,8 @@ bind_openai_rbac() {
   fi
   if [[ -n "$OAI_ENDPOINT" ]] && openai_account_is_ours; then
     openai_allow_console_models "$UAMI_CONSOLE_PRINCIPAL" "$OAI_ID" \
-      || echo "[deploy-console-azure] NOTE: the Console cannot create more AI models in '${OAI_NAME}' until an Azure RBAC Admin grants ${UAMI_CONSOLE} the role '${FDAI_OPENAI_MANAGER_ROLE}' on ${OAI_ID}. AI chat works without it." >&2
+      || { fdai_access_pending console "$UAMI_CONSOLE" "$UAMI_CONSOLE_PRINCIPAL" "$FDAI_OPENAI_MANAGER_ROLE" "$OAI_ID" ai-models
+        echo "[deploy-console-azure] NOTE: the Console cannot create more AI models in '${OAI_NAME}' until an Azure RBAC Admin grants ${UAMI_CONSOLE} the role '${FDAI_OPENAI_MANAGER_ROLE}' on ${OAI_ID}. AI chat works without it." >&2; }
   fi
   if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]] && ! openai_account_is_ours; then
     OAI_PUB_ACCESS="$(az cognitiveservices account show -g "$OAI_RG" -n "$OAI_NAME" --subscription "$(cut -d/ -f3 <<<"$OAI_ID")" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
@@ -4577,8 +4632,10 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
         _UAMI_OK=0; STAGE_DRIFT_REASON="missing AcrPull RBAC for ${UAMI_CORE}"
       elif [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]] && ! has_role_assignment_with_rg_fallback "$UAMI_AGENT_PRINCIPAL" "AcrPull" "$ACR_ID"; then
         _UAMI_OK=0; STAGE_DRIFT_REASON="missing AcrPull RBAC for ${UAMI_AGENT}"
-      elif [[ "$WITH_LIFECYCLE_AGENT" -eq 1 && "$RUNTIME" == "aca" ]] && ! has_role_assignment_with_rg_fallback "$UAMI_AGENT_PRINCIPAL" "Contributor" "/subscriptions/${SUB_ID}/resourceGroups/${RG}"; then
-        _UAMI_OK=0; STAGE_DRIFT_REASON="missing RG-scoped Container Apps Contributor RBAC for ${UAMI_AGENT}"
+      elif [[ "$WITH_LIFECYCLE_AGENT" -eq 1 && "$RUNTIME" == "aca" ]] \
+        && ! has_role_assignment_with_rg_fallback "$UAMI_AGENT_PRINCIPAL" "Container Apps Contributor" "/subscriptions/${SUB_ID}/resourceGroups/${RG}" \
+        && ! agent_has_former_role; then
+        _UAMI_OK=0; STAGE_DRIFT_REASON="missing Container Apps Contributor RBAC for ${UAMI_AGENT}"
       fi
     fi
     # Step 4c grants selected scopes on every run, so a missing one does not repeat this stage.
@@ -4682,7 +4739,7 @@ ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_I
 if [[ -n "${UAMI_AGENT_PRINCIPAL:-}" ]]; then
   ensure_role_assignment_with_readback "$UAMI_AGENT_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_AGENT"
   if [[ "$RUNTIME" == "aca" ]]; then
-    ensure_role_assignment_with_readback "$UAMI_AGENT_PRINCIPAL" "Contributor" "/subscriptions/${SUB_ID}/resourceGroups/${RG}" "$UAMI_AGENT"
+    grant_agent_roles
   fi
 fi
 # The first assignment above shows whether this account may assign roles; the others do not depend on it.
@@ -4694,22 +4751,20 @@ assign_core_read_access() {
   elif [[ "$OBSERVE_SCOPE" == "rg" ]]; then
     echo "[deploy-console-azure] RG-scoped observation enabled (--observe-scope rg): assigning Reader on ${#_OBSERVE_TARGET_SCOPES[@]} resource group(s)."
     for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
-      ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope" "$UAMI_CORE" \
-        || echo "[deploy-console-azure] WARN: RG Reader assignment deferred on '${_obs_scope}'. Admin CLI: az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"${_obs_scope}\"" >&2
+      grant_or_record core "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope" "$UAMI_CORE" observe || true
     done
   else
-    if ! ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"; then
-      echo "[deploy-console-azure] WARN: subscription-level Reader assignment failed for ${UAMI_CORE} (likely RG-scoped or split-privilege deployer)." >&2
-      echo "[deploy-console-azure] Fallback: assigning RG-level Reader on /subscriptions/${SUB_ID}/resourceGroups/${RG} and printing Admin Handoff CLI." >&2
+    if ! grant_or_record core "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE" observe; then
+      echo "[deploy-console-azure] WARN: ${UAMI_CORE} reads only the resource group ${RG} until an administrator grants Reader on the subscription." >&2
       az role assignment create \
         --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
         --assignee-principal-type ServicePrincipal \
         --role "Reader" \
         --scope "/subscriptions/${SUB_ID}/resourceGroups/${RG}" -o none 2>/dev/null || true
-      echo "[deploy-console-azure] Admin Handoff (subscription Reader or custom 'FDAI Reader v1'): az role assignment create --assignee-object-id ${UAMI_CORE_PRINCIPAL} --assignee-principal-type ServicePrincipal --role \"Reader\" --scope /subscriptions/${SUB_ID}" >&2
     fi
   fi
 }
+# An administrator may have made an assignment that this account may not make, so a refusal is checked first.
 # Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
 assign_core_observability_roles() {
   if [[ "${#OBSERVE_TARGET_LIST[@]}" -gt 0 ]]; then return 0; fi # step 4c
@@ -4721,7 +4776,9 @@ assign_core_observability_roles() {
         --role "$ro_role" \
         --scope "$_obs_scope" -o none 2>/dev/null \
         && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CORE} -> ${ro_role} (${_obs_scope})" \
-        || echo "[deploy-console-azure] NOTE: optional read-only role '${ro_role}' skipped for ${UAMI_CORE} on ${_obs_scope} (insufficient privilege or already inherited)" >&2
+        || has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "$ro_role" "$_obs_scope" \
+        || { fdai_access_pending core "$UAMI_CORE" "$UAMI_CORE_PRINCIPAL" "$ro_role" "$_obs_scope" observe-more
+          echo "[deploy-console-azure] NOTE: read-only role '${ro_role}' was not assigned to ${UAMI_CORE} on ${_obs_scope}" >&2; }
     done
   done
 }
@@ -4809,15 +4866,25 @@ if [[ "$OBSERVE_SCOPE" == "subscription" ]]; then
     OA_TENANT_ID="$TENANT_ID"; OA_CORE_PRINCIPAL="$UAMI_CORE_PRINCIPAL"; OA_LOG="deploy-console-azure"
     fdai_oa_grant_targets "${_OBSERVE_TARGET_SCOPES[@]}"
     CORE_OBSERVER_ENV_ARGS+=("FDAI_OBSERVE_TARGETS=${OBSERVE_TARGETS}")
+    for _scope in "${OA_DENIED[@]}"; do fdai_access_pending core "$UAMI_CORE" "$UAMI_CORE_PRINCIPAL" Reader "$_scope" observe; done
   fi
 elif [[ "$OBSERVE_SCOPE" == "management-group" ]]; then
   OA_RG="$RG"; OA_SUB_ID="$SUB_ID"; OA_TENANT_ID="$TENANT_ID"; OA_REGION="$REGION"
   OA_CORE_PRINCIPAL="$UAMI_CORE_PRINCIPAL"; OA_MANAGEMENT_GROUP="$OBSERVE_MANAGEMENT_GROUP"; OA_LOG="deploy-console-azure"
+  OA_READER_GROUP="$READER_GROUP"
   az_tag_args_for_component "core"
   OA_TAG_ARGS=("${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}")
   if fdai_oa_apply; then
     CORE_OBSERVER_ENV_ARGS=("${OA_CORE_ENV[@]}")
     CORE_EXTRA_UAMI_IDS=("${OA_POOL_IDS[@]}")
+    [[ "${#OA_GROUP_MISSING[@]}" -eq 0 ]] \
+      || fdai_access_pending readers "id-fdai-arg-reader" "$(IFS=,; echo "${OA_GROUP_MISSING[*]}")" "Group member" "/groups/${OA_GROUP_ID}" observe-fast
+    # Only what the operator chose to observe. Subscriptions outside a narrower management group are no gap.
+    while IFS= read -r _scope; do
+      fdai_access_pending core "$UAMI_CORE" "$UAMI_CORE_PRINCIPAL" Reader "$_scope" observe
+      [[ "${#OA_POOL_PRINCIPALS[@]}" -eq 0 ]] \
+        || fdai_access_pending readers "id-fdai-arg-reader" "${OA_GROUP_ID:-$(IFS=,; echo "${OA_POOL_PRINCIPALS[*]}")}" Reader "$_scope" observe-fast
+    done < <(jq -r --argjson in "$OA_IN_BOUNDARY_JSON" '($in | map(.id)) as $ids | .[] | select(.id as $i | $ids | index($i)) | "/subscriptions/\(.id)"' <<<"$OA_UNCOVERED_JSON")
   else
     echo "[deploy-console-azure] WARN: could not read the tenant's subscriptions; FDAI observes ${SUB_ID} only. Re-run the installer or update from Lifecycle Hub to retry." >&2
   fi
@@ -4825,6 +4892,11 @@ elif [[ "$OBSERVE_SCOPE" == "management-group" ]]; then
     CORE_OBSERVER_ENV_ARGS+=("FDAI_OBSERVE_MANAGEMENT_GROUP=${OBSERVE_MANAGEMENT_GROUP}")
   fi
 fi
+
+if [[ -s "$FDAI_ACCESS_FILE" ]]; then
+  echo "[deploy-console-azure] NOTE: $(fdai_access_json | jq length) role assignment(s) could not be made with this account. The installation continues without them, and the Console lists each one with the way to finish it (Settings > Users and access > Deployment identities)." >&2
+fi
+CONSOLE_ACCOUNT_ENV_ARGS+=("$(fdai_access_env)")
 
 # 4e. AKS observers send to the Console, which passes their signed requests on to Core. Off by default,
 # because it opens four Console paths without a sign-in.
@@ -5388,48 +5460,18 @@ if [[ -z "$APP_ID" ]]; then
   APP_CREATE_RC=$?
   set -e
   if [[ "$APP_CREATE_RC" -ne 0 ]]; then
-    SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
-    OWNER_TARGET="${SIGNED_IN_OID:-${DEPLOYER_PRINCIPAL_OID:-${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}}}"
-    echo "ERROR: Entra ID app registration failed (${ENTRA_APP_NAME}): ${APP_CREATE_OUT}" >&2
-    if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 ]]; then
-      cat >&2 <<ENTRA_HANDOFF_MI_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin):
-# Target Entra tenant: ${TENANT_ID} (if tenantId below differs, run: az login --tenant "${TENANT_ID}")
-# VM Managed Identities typically lack Microsoft Graph permissions, so before clicking Resume, paste the printed ENTRA_APP_ID into the Entra App ID field in /setup and save the printed client secret on the VM as ~/.fdai/entra-client-secret.
-# To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )
-az account show --query "{user:user.name,tenantId:tenantId}" -o table
-APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
-if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
-if [ -n "\$APP_ID" ]; then
-  az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
-  az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
-  az ad app credential reset --id "\$APP_ID" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
-  echo "ENTRA_APP_ID=\$APP_ID"
-else
-  echo "ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator) in tenant ${TENANT_ID}." >&2
-fi
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_HANDOFF_MI_EOF
-    else
-      cat >&2 <<ENTRA_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-# Target Entra tenant: ${TENANT_ID} (if tenantId below differs, run: az login --tenant "${TENANT_ID}")
-az account show --query "{user:user.name,tenantId:tenantId}" -o table
-APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
-if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
-if [ -n "\$APP_ID" ]; then
-  az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
-  az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
-  echo "ENTRA_APP_ID=\$APP_ID"
-else
-  echo "ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator) in tenant ${TENANT_ID}." >&2
-fi
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_HANDOFF_EOF
+    if ! entra_denied "$APP_CREATE_OUT"; then
+      echo "ERROR: Entra ID app registration failed (${ENTRA_APP_NAME}): ${APP_CREATE_OUT}" >&2
+      exit 1
     fi
-    exit 1
+    # Only the sign-in to Console needs this app, so everything else is installed without it.
+    APP_CREATE_OUT="$(entra_installed_app_id)"
+    if [[ -n "$APP_CREATE_OUT" ]]; then
+      echo "[deploy-console-azure] NOTE: this account cannot read Entra apps. Console keeps its sign-in app ${APP_CREATE_OUT}."
+    else
+      APP_CREATE_OUT="$ENTRA_APP_NONE"
+      echo "[deploy-console-azure] WARNING: this account may not register an app in Microsoft Entra ID. The installation goes on without it. Nobody can sign in to Console until an Entra administrator runs the command printed at the end."
+    fi
   fi
   APP_ID="$APP_CREATE_OUT"
 fi
@@ -5484,16 +5526,7 @@ patch_entra_app() {
   set -e
   rm -f "$entra_patch"
   if [[ "$patch_rc" -ne 0 ]]; then
-    local owner_target="${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
-    echo "ERROR: Entra ID application PATCH failed (appId=${APP_ID}): ${patch_err}" >&2
-    cat >&2 <<ENTRA_PATCH_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
-az ad app owner add --id "${APP_ID}" --owner-object-id "${owner_target}" 2>/dev/null || true
-az ad sp create --id "${APP_ID}" -o none 2>/dev/null || true
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_PATCH_HANDOFF_EOF
+    entra_defer "Entra ID application PATCH failed (appId=${APP_ID})" "$patch_err" && return 0
     exit 1
   fi
 
@@ -5523,17 +5556,7 @@ ENTRA_PATCH_HANDOFF_EOF
   done
   rm -f "$entra_preauth"
   if [[ "$preauth_rc" -ne 0 ]]; then
-    local owner_target="${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
-    echo "ERROR: Entra ID application preAuthorizedApplications PATCH failed (appId=${APP_ID}): ${preauth_err}" >&2
-    cat >&2 <<ENTRA_PREAUTH_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
-az ad app owner add --id "${APP_ID}" --owner-object-id "${owner_target}" 2>/dev/null || true
-az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" --headers "Content-Type=application/json" --body '{"api":{"preAuthorizedApplications":[{"appId":"04b07795-8ddb-461a-bbee-02f9e1bf7b46","delegatedPermissionIds":["${SCOPE_ID}"]}]}}'
-az ad sp create --id "${APP_ID}" -o none 2>/dev/null || true
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_PREAUTH_HANDOFF_EOF
+    entra_defer "Entra ID application preAuthorizedApplications PATCH failed (appId=${APP_ID})" "$preauth_err" && return 0
     exit 1
   fi
 
@@ -5545,20 +5568,7 @@ ENTRA_PREAUTH_HANDOFF_EOF
     sp_rc=$?
     set -e
     if [[ "$sp_rc" -ne 0 ]]; then
-      local approle_principal="${DEPLOYER_OID}"
-      if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && "$EXPLICIT_DEPLOYER_OID" -eq 0 ]]; then
-        approle_principal="<HUMAN_OPERATOR_OBJECT_ID>"
-      fi
-      echo "ERROR: Entra ID Service Principal creation failed (appId=${APP_ID}): ${sp_id}" >&2
-      cat >&2 <<ENTRA_SP_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
-SP_ID=\$(az ad sp show --id "${APP_ID}" --query id -o tsv 2>/dev/null || az ad sp create --id "${APP_ID}" --query id -o tsv)
-# Assign a human operator (User object ID) to the FDAI Owner appRole:
-az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${approle_principal}","resourceId":"'"\${SP_ID}"'","appRoleId":"${ROLE_OWNER}"}'
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_SP_HANDOFF_EOF
+      entra_defer "Entra ID Service Principal creation failed (appId=${APP_ID})" "$sp_id" && return 0
       exit 1
     fi
   fi
@@ -5588,30 +5598,16 @@ ENTRA_SP_HANDOFF_EOF
     role_rc=$?
     set -e
     if [[ "$role_rc" -ne 0 ]] && echo "$role_err" | grep -qiE "Authorization_RequestDenied|Insufficient privileges|Forbidden"; then
-      echo "ERROR: Entra Owner appRole assignment denied for deployer=${DEPLOYER_OID} on app=${APP_ID}: ${role_err}" >&2
-      cat >&2 <<ENTRA_APPROLE_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
-az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"${sp_id}","appRoleId":"${ROLE_OWNER}"}'
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_APPROLE_HANDOFF_EOF
-      exit 1
+      echo "[deploy-console-azure] WARNING: this account may not assign the Owner role of Console to ${DEPLOYER_OID}. An Entra administrator runs the command printed at the end."
+      return 0
     fi
     sleep 3
   done
   assigned="$(az rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
     --query "value[?principalId=='${DEPLOYER_OID}' && appRoleId=='${ROLE_OWNER}'].id | [0]" -o tsv 2>/dev/null || true)"
   if [[ -z "$assigned" ]]; then
-    echo "ERROR: Entra Owner appRole assignment failed readback verification for deployer=${DEPLOYER_OID} on app=${APP_ID}" >&2
-    cat >&2 <<ENTRA_APPROLE_FALLBACK_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
-az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"${sp_id}","appRoleId":"${ROLE_OWNER}"}'
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_APPROLE_FALLBACK_EOF
-    exit 1
+    echo "[deploy-console-azure] WARNING: the Owner role of Console could not be confirmed for ${DEPLOYER_OID}. An Entra administrator can run the command printed at the end."
+    return 0
   fi
   ENTRA_OWNER_ROLE_ASSIGNED=1
   echo "[deploy-console-azure] Entra Owner appRole assignment verified (app=${ENTRA_APP_NAME}, appId=${APP_ID})"
@@ -6788,6 +6784,9 @@ MIG_PRIV_DOCKER_EOF
         && [[ "$(core_image_env <<<"$_CON_APP_ENV")" != "$(CORE_IMAGE_REF="" core_image_env <<<"$_CON_APP_ENV")" ]]; then
         echo "[deploy-console-azure] The Console does not know the installed Core image yet; updating the apps."
         _WL_OK=0
+      elif ! fdai_access_console_current <<<"$_CON_APP_JSON"; then
+        echo "[deploy-console-azure] The Console has an older list of missing roles; updating the apps."
+        _WL_OK=0
       elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
         echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
         _WL_OK=0
@@ -6821,7 +6820,7 @@ MIG_PRIV_DOCKER_EOF
           _WL_OK=0
         fi
       fi
-      if [[ "$_WL_OK" -eq 1 ]]; then
+      if [[ "$_WL_OK" -eq 1 && "$APP_ID" != "$ENTRA_APP_NONE" ]]; then
         # A bound clientId is not enough: an invalid stored client secret or disabled ID token
         # issuance makes every Easy Auth login callback fail while all probes stay green.
         _skip_auth_secret="$(az rest --method POST \
@@ -6899,7 +6898,8 @@ MIG_PRIV_DOCKER_EOF
           --argjson pes "$_pe_json" \
           --argjson owner_handoff "$_skip_owner_handoff_json" \
           --arg dns_link "$(fdai_net_hub_link_command "$RG" "${ENV_DEFAULT_DOMAIN:-}")" \
-          '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
+          --arg access "$(fdai_access_cli)" \
+          '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end),pending_access_cli:(if $access=="" then null else $access end)}')"
         mount_pg_ca_on_enterprise_aca mark
         require_pg_tls_aca || exit 1
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
@@ -6907,6 +6907,7 @@ MIG_PRIV_DOCKER_EOF
         echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
         record_installed_state
         report_run_state
+        entra_print_handoff "$_skip_owner_handoff_json"
         print_openai_warnings
         emit_deploy_complete "$(_fdai_console_url_aca)" aca
         exit 0
@@ -7219,7 +7220,13 @@ MIG_PRIV_DOCKER_EOF
   ENTRA_SECRET_FILE_WAS_STALE=0
   # The setup page cannot set a variable in a running Hub, so the handoff text names this default file.
   FDAI_ENTRA_CLIENT_SECRET_FILE="${FDAI_ENTRA_CLIENT_SECRET_FILE:-${HOME:-}/.fdai/entra-client-secret}"
-  if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
+  ENTRA_SECRET_MISSING=0
+  if [[ "$APP_ID" == "$ENTRA_APP_NONE" ]]; then
+    # Easy Auth needs a value. No app accepts this one, so the sign-in stays closed.
+    ENTRA_SECRET="$(openssl rand -hex 32)"
+    ENTRA_SECRET_MISSING=1
+  fi
+  if [[ -z "$ENTRA_SECRET" && -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
     CANDIDATE_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
     _sec_rc=0
     validate_entra_client_secret "$APP_ID" "$TENANT_ID" "$CANDIDATE_SECRET" || _sec_rc=$?
@@ -7273,35 +7280,18 @@ MIG_PRIV_DOCKER_EOF
       break
     done
     if [[ "$ENTRA_SECRET_RC" -ne 0 || -z "$ENTRA_SECRET" ]]; then
-      SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
-      OWNER_TARGET="${SIGNED_IN_OID:-${DEPLOYER_PRINCIPAL_OID:-${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}}}"
       if [[ "$ENTRA_SECRET_FILE_WAS_STALE" -eq 1 ]]; then
-        echo "ERROR: FDAI_ENTRA_CLIENT_SECRET_FILE contains a stale/mismatched secret for Entra app ${APP_ID} (AADSTS7000215) and automatic credential reset failed: ${ENTRA_SECRET}" >&2
+        _sec_what="FDAI_ENTRA_CLIENT_SECRET_FILE contains a stale/mismatched secret for Entra app ${APP_ID} (AADSTS7000215) and automatic credential reset failed"
       else
-        echo "ERROR: Entra ID app credential reset failed (${APP_ID}): ${ENTRA_SECRET}" >&2
+        _sec_what="Entra ID app credential reset failed (${APP_ID})"
       fi
-      if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 ]]; then
-        cat >&2 <<ENTRA_OWNER_HANDOFF_MI_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator:
-# Option A: Create an Easy Auth client secret on the Entra app and save it on the VM as ~/.fdai/entra-client-secret, then click Verify & Resume in /setup.
-# To save the secret on the VM, run this there, paste the secret, then press Enter and Ctrl+D: ( umask 077; cat > ~/.fdai/entra-client-secret )
-az ad app credential reset --id "${APP_ID}" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
-# Option B: Grant this VM Managed Identity (${OWNER_TARGET}) App Owner + Microsoft Graph Application.ReadWrite.OwnedBy, then click Verify & Resume in /setup:
-az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_OWNER_HANDOFF_MI_EOF
-      else
-        cat >&2 <<ENTRA_OWNER_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
-az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_OWNER_HANDOFF_EOF
-      fi
-      exit 1
+      entra_defer "$_sec_what" "$ENTRA_SECRET" || exit 1
+      ENTRA_SECRET_MISSING=1
+      # An older secret that Entra rejects is not worse than a new one without an app behind it.
+      ENTRA_SECRET="${EXISTING_ENTRA_AUTH_SECRET:-$(openssl rand -hex 32)}"
     fi
+  fi
+  if [[ -n "${_cred_err_file:-}" && "$ENTRA_SECRET_MISSING" -eq 0 ]]; then
     if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -w "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
       (umask 077 && printf '%s\n' "$ENTRA_SECRET" > "${FDAI_ENTRA_CLIENT_SECRET_FILE}") 2>/dev/null || true
     fi
@@ -7568,7 +7558,8 @@ AUTH_EOF
     --argjson pes "$_pe_json" \
     --argjson owner_handoff "$_owner_handoff_json" \
     --arg dns_link "$(fdai_net_hub_link_command "$RG" "${ENV_DEFAULT_DOMAIN:-}")" \
-    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
+    --arg access "$(fdai_access_cli)" \
+    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end),pending_access_cli:(if $access=="" then null else $access end)}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
   require_pg_tls_aca || exit 1
   if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
@@ -7582,6 +7573,7 @@ AUTH_EOF
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
   record_installed_state
   report_run_state
+  entra_print_handoff "$_owner_handoff_json"
   print_openai_warnings
   emit_deploy_complete "$(_fdai_console_url_aca)" aca
   exit 0
@@ -8631,7 +8623,8 @@ _aks_act_json="$(jq -cn \
   --argjson pes "$_aks_pe_json" \
   --argjson owner_handoff "$_aks_owner_handoff_json" \
   --arg dns_link "$(fdai_net_hub_link_command "${AKS_NODE_RG:-}" "${_aks_zone:-}")" \
-  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end)}')"
+  --arg access "$(fdai_access_cli)" \
+  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff,hub_dns_link_cli:(if $dns_link=="" then null else $dns_link end),pending_access_cli:(if $access=="" then null else $access end)}')"
 echo "FDAI_NETWORK_ACTUALS_JSON=${_aks_act_json}"
 if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
   fdai_net_assert_public_ips "$RG" "$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query nodeResourceGroup -o tsv 2>/dev/null || true)" || exit 1
@@ -8645,5 +8638,6 @@ echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."
 record_installed_state
 report_run_state
+entra_print_handoff "$_aks_owner_handoff_json"
 print_openai_warnings
 emit_deploy_complete "$([[ -n "${CUSTOM_DOMAIN:-}" ]] && printf 'https://%s' "$CUSTOM_DOMAIN")" aks
