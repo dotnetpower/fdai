@@ -325,10 +325,27 @@
             .output()
             .await
             .unwrap();
-        srv.abort();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(fs::read_to_string(dir.join("bin/fdai-hub")).unwrap(), program);
         assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+        // Without --tool it installs what the list offers. Only a program asked for by name must be there.
+        let run = |args: &'static [&'static str], bin: &'static str| {
+            let mut c = tokio::process::Command::new("sh");
+            c.arg(dir.join("install.sh")).args(args).arg("--dir").arg(dir.join(bin));
+            c.env("FDAI_INSTALL_RETRY_SECS", "0").env("NO_PROXY", "127.0.0.1");
+            c
+        };
+        let out = run(&[], "all").output().await.unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(fs::read_to_string(dir.join("all/fdai-hub")).unwrap(), program);
+        assert!(text.contains("left out: fdai-console-v1 fdaictl fdai-log"), "{text}");
+        assert!(text.contains("fdai-hub start") && !text.contains("fdai-console-v1 --host"), "{text}");
+        let out = run(&["--tool", "fdai-console-v1"], "one").output().await.unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("not yet published"));
+        srv.abort();
         let _ = fs::remove_dir_all(&dir);
     }
 
