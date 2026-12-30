@@ -3,7 +3,11 @@ import type { AzureDirectUpdateJob, AzureInstallationResources, AzureWorkloadSna
 import { tr, type HubLocale } from "./locale";
 import { componentName } from "./update-progress";
 
-export type NodeState = "same" | "change" | "rolling" | "done" | "failed" | "restoring" | "restored" | "stopped";
+export type NodeState = "same" | "change" | "rolling" | "done" | "failed" | "restoring" | "restored" | "stopped"
+  /** The structure of the database may change. The data stays. */
+  | "structure"
+  /** The update corrects its settings. */
+  | "settings";
 
 export interface DiagramNode {
   key: string;
@@ -111,7 +115,7 @@ export function diagramModel(
         icon: service.icon,
         version: "",
         target: "",
-        state: "same",
+        state: serviceState(job, row.type),
       };
       (linkedNames.has(`${row.type}/${row.name}`.toLowerCase()) ? linked : others).push(node);
     }
@@ -119,11 +123,24 @@ export function diagramModel(
   return { apps, linked, others };
 }
 
+const PLANNED = (label: string) => new RegExp(`\\b${label}\\s*: WILL BE `);
+
+/** Whether the plan announces work on an Azure service. A live run that is over has done it. */
+function serviceState(job: AzureDirectUpdateJob | null, type: string): NodeState {
+  const label = type === "microsoft.logic/workflows" ? "Mail Logic App" : type === "microsoft.cognitiveservices/accounts" ? "AI Model" : "";
+  if (!job || !label || (!job.dry_run && job.phase !== "running")) return "same";
+  return job.logs.some((line) => PLANNED(label).test(line.message)) ? "settings" : "same";
+}
+
 function databaseState(job: AzureDirectUpdateJob | null, stopped: boolean): NodeState {
   const stage = job?.stage_log?.find((row) => row.id === "database");
   if (stage?.state === "running") return "rolling";
   if (stage?.state === "failed") return "failed";
-  if (stage?.state === "done") return "done";
+  if (stage?.state === "done") return job?.database?.applied === 0 ? "same" : "done";
+  // Before the check of the database nobody knows, so the picture does not promise that it stays.
+  if (job && !job.already_current && (job.dry_run || job.phase === "running")) {
+    return job.database?.result === "ok" && !job.database.pending ? "same" : "structure";
+  }
   return !job && stopped ? "stopped" : "same";
 }
 
@@ -157,6 +174,80 @@ const TYPE_NAMES: Readonly<Record<string, readonly [string, string]>> = {
   "microsoft.logic/workflows": ["Logic App", "Logic App"],
   "microsoft.web/connections": ["Mail connection", "메일 연결"],
 };
+
+export function stateText(state: NodeState, locale: HubLocale): string {
+  switch (state) {
+    case "change": return tr(locale, "Will be replaced", "교체 예정");
+    case "structure": return tr(locale, "Structure may change", "구조 변경 가능");
+    case "settings": return tr(locale, "Settings change", "설정 변경");
+    case "rolling": return tr(locale, "Working", "진행 중");
+    case "done": return tr(locale, "✓ Done", "✓ 완료");
+    case "failed": return tr(locale, "Failed", "실패");
+    case "restoring": return tr(locale, "Going back", "되돌리는 중");
+    case "restored": return tr(locale, "Earlier version", "이전 버전");
+    case "stopped": return tr(locale, "Stopped", "정지됨");
+    default: return tr(locale, "Stays", "그대로 유지");
+  }
+}
+
+const TONE: Readonly<Record<NodeState, string>> = {
+  same: "same", change: "change", rolling: "rolling", done: "done", failed: "failed",
+  restoring: "warn", restored: "warn", stopped: "warn", structure: "warn", settings: "warn",
+};
+
+/** What `updateDiagramSvg` of the setup wizard draws. Parts that Azure did not return stay empty. */
+export function updatePicture(
+  model: DiagramModel,
+  resources: AzureInstallationResources | null,
+  job: AzureDirectUpdateJob | null,
+  installed: { runtime: string; group: string; region: string },
+  locale: HubLocale,
+): Record<string, unknown> {
+  const network = resources?.network;
+  const vnet = network?.virtual_network;
+  const names = (type: string) => (resources?.resources ?? []).filter((row) => row.type === type).map((row) => row.name);
+  const planned = job !== null;
+  // A database server of Azure stands beside the apps, not in their environment.
+  const server = names("microsoft.dbforpostgresql/flexibleservers").length > 0;
+  const beside = (item: DiagramNode) => server && item.key === "database";
+  const node = (item: DiagramNode) => ({
+    key: item.key, title: item.title, name: item.name, iconName: item.icon, version: item.version,
+    target: item.state === "restored" ? "" : item.target,
+    tag: planned || item.state !== "same" ? stateText(item.state, locale) : "",
+    tone: TONE[item.state],
+  });
+  const endpointOf = (item: DiagramNode) =>
+    network?.private_endpoints.find((row) => `${row.target_type}/${row.target_name}`.toLowerCase() === item.key.toLowerCase())?.name ?? "";
+  const subnet = (role: string) => vnet?.subnets?.find((row) => row.role === role);
+  const tables = names("microsoft.network/routetables");
+  const nats = names("microsoft.network/natgateways");
+  const all = [...model.apps, ...model.linked, ...model.others];
+  const count = (state: NodeState) => all.filter((item) => item.state === state).length;
+  const legend = !planned ? [] : (["change", "rolling", "done", "failed", "restoring", "restored", "structure", "settings", "same"] as const)
+    .filter((state) => count(state) > 0)
+    .map((state) => ({ tone: TONE[state], text: state === "same" || state === "structure" ? stateText(state, locale) : `${stateText(state, locale)} ${count(state)}` }));
+  const changed = all.filter((item) => item.state !== "same");
+  const versions = [...new Set(model.apps.filter((item) => item.target && item.target !== item.version).map((item) => `${item.version} → ${item.target}`))];
+  return {
+    group: installed.group, region: installed.region, aks: installed.runtime === "aks", access: network?.access ?? "",
+    environment: names(installed.runtime === "aks" ? "microsoft.containerservice/managedclusters" : "microsoft.app/managedenvironments")[0] ?? "",
+    vnet: vnet ? { name: vnet.name, cidrs: vnet.address_space, peerings: vnet.peerings, external: !names("microsoft.network/virtualnetworks").some((name) => name.toLowerCase() === vnet.name.toLowerCase()) } : null,
+    appSubnet: subnet("apps") ?? null,
+    peSubnet: subnet("endpoints") ?? null,
+    apps: model.apps.filter((item) => !beside(item)).map(node),
+    services: model.linked.map((item) => ({ ...node(item), endpoint: endpointOf(item) })),
+    others: [...model.apps.filter(beside), ...model.others].map(node),
+    route: network?.next_hop ? { name: network.route_table || (tables.length === 1 ? tables[0] : ""), nextHop: network.next_hop } : null,
+    nat: nats[0] ? { name: nats[0] } : null,
+    keep: planned ? stateText("same", locale) : "",
+    legend,
+    heading: versions.length === 1 ? versions[0] : "",
+    summary: [
+      tr(locale, "Azure resources of the installation", "설치의 Azure 리소스"),
+      ...changed.map((item) => `${item.title}: ${stateText(item.state, locale)}`),
+    ].join(". "),
+  };
+}
 
 /** Parts that Azure creates for another resource in the list. They only make the list longer. */
 const PARTS = new Set(["microsoft.network/networkinterfaces", "microsoft.network/privatednszones/virtualnetworklinks"]);

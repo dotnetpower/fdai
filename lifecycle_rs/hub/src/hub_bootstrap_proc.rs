@@ -16,8 +16,8 @@ const MAX_STREAM_LINE_BYTES: usize = 16 * 1024;
 const MAX_COMBINED_LOG_BYTES: usize = 256 * 1024;
 /// Grace period between `SIGTERM` and `SIGKILL` for deploy script process groups.
 pub const TERMINATE_GRACE_SECS: u64 = 15;
-/// Default overall wall-clock budget for one deploy run (3h).
-pub const DEFAULT_OVERALL_TIMEOUT_SECS: u64 = 3 * 3600;
+/// Default overall wall-clock budget for one deploy run. The database change alone may take four hours.
+pub const DEFAULT_OVERALL_TIMEOUT_SECS: u64 = 19_800;
 /// Default budget without any `FDAI_STAGE_*` progress marker (30 min per stage).
 pub const DEFAULT_STAGE_TIMEOUT_SECS: u64 = 1800;
 const MAX_TIMEOUT_SECS: u64 = 48 * 3600;

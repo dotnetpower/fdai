@@ -15,7 +15,7 @@ import {
 import type { ReviewedDryRun } from "./azure-update-reviewed";
 
 const form: DirectUpdateForm = {
-  resourceGroup: " hictest2-fdai-rg-poc ",
+  resourceGroup: " contoso2-fdai-rg-poc ",
   subscriptionId: "sub-1",
   runtime: "auto",
   channel: "RELEASE",
@@ -34,7 +34,7 @@ function job(overrides: Partial<AzureDirectUpdateJob> = {}): AzureDirectUpdateJo
     stage_index: 7,
     stage_total: 7,
     dry_run: true,
-    resource_group: "hictest2-fdai-rg-poc",
+    resource_group: "contoso2-fdai-rg-poc",
     subscription_id: "sub-1",
     runtime: "aca",
     channel: "RELEASE",
@@ -86,7 +86,7 @@ describe("Azure direct update gating", () => {
     const ok = job();
     const live = buildLiveRequestFromDryRun(ok, reviewedFor(ok));
     expect(live).toEqual({
-      resource_group: "hictest2-fdai-rg-poc",
+      resource_group: "contoso2-fdai-rg-poc",
       subscription_id: "sub-1",
       runtime: "aca",
       channel: "RELEASE",
@@ -139,10 +139,12 @@ describe("Azure direct update gating", () => {
   it("names the current stage for abort and disables abort during DB migration", () => {
     const rollout = abortAvailability(job({ phase: "running", stage: "rollout", stage_index: 6 }));
     expect(rollout).toMatchObject({ allowed: true, stageId: "rollout", stage: { en: "Rollout" } });
-    const migrate = abortAvailability(job({ phase: "running", stage: "migrate", stage_index: 5 }));
+    const migrate = abortAvailability(job({ phase: "running", dry_run: false, stage: "migrate", stage_index: 5 }));
     expect(migrate).toMatchObject({ allowed: false, stageId: "migrate" });
+    // A check only tries the change and undoes it.
+    expect(abortAvailability(job({ phase: "running", stage: "migrate", check_database: true }))).toMatchObject({ allowed: true });
     // Stage id missing: fall back to the stage index.
-    expect(abortAvailability(job({ phase: "running", stage: "", stage_index: 5 })).allowed).toBe(false);
+    expect(abortAvailability(job({ phase: "running", dry_run: false, stage: "", stage_index: 5 })).allowed).toBe(false);
     expect(abortAvailability(job({ phase: "ready" })).allowed).toBe(false);
     expect(abortAvailability(null).allowed).toBe(false);
   });

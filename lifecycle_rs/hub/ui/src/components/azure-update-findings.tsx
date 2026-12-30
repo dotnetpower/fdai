@@ -1,5 +1,7 @@
 import type { AzureDirectUpdateJob, AzureManualChange } from "../api";
 import { tr } from "../locale";
+import { databaseCause } from "../update-database";
+import { CommandBlock } from "./azure-update-command";
 import { Badge } from "./badge";
 
 type Locale = "en" | "ko";
@@ -76,16 +78,28 @@ export function updateWarnings(job: AzureDirectUpdateJob): string[] {
 
 const WARNING_KO: readonly (readonly [RegExp, string])[] = [
   [
+    /^the database will be updated without a backup, because/,
+    "데이터베이스를 백업 없이 업데이트하게 됩니다. 업데이트 전으로 되돌릴 수 없습니다. 저장된 데이터는 지우지 않습니다.",
+  ],
+  [
     /^mandatory monitoring does not run on this installation/,
     "이 설치에서는 필수 모니터링이 실행되지 않으며, 이번 업데이트도 이를 바꾸지 않습니다. 켜려면 --enable-mandatory-monitoring 옵션으로 업데이트를 다시 실행하세요.",
   ],
   [
-    /^the database '[^']+' has no automatic backup\. Make one before the update: /,
-    "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: ",
+    /^the database was updated without a backup, because its volume/,
+    "데이터베이스 볼륨에 공간이 부족해 백업 없이 업데이트했습니다. 저장된 데이터는 지우지 않았습니다.",
   ],
   [
-    /^self-hosted PostgreSQL '[^']+' has no Azure PITR; recorded pre-migration time /,
-    "이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: ",
+    /^the database was updated without a backup, because making it failed/,
+    "백업을 만들지 못해 백업 없이 업데이트했습니다. 저장된 데이터는 지우지 않았습니다.",
+  ],
+  [
+    /^the sign-in app could not be changed, .* can run: /,
+    "로그인 앱을 바꿀 권한이 없어 빠진 로그인 주소를 추가하지 못했습니다. 업데이트에는 문제가 없지만, Console에서 로그를 켤 때 로그인이 안 될 수 있습니다. Entra 관리자가 Azure Cloud Shell에서 다음 명령을 한 번 실행하면 됩니다: ",
+  ],
+  [
+    /^the sign-in app could not be read, .* can run: /,
+    "로그인 앱을 읽을 권한이 없어 로그인 주소를 확인하지 못했습니다. Console에서 로그를 켤 때 로그인이 안 되면, Entra 관리자가 Azure Cloud Shell에서 다음 명령을 한 번 실행하면 됩니다: ",
   ],
   [/^Observer Access: UPDATE REQUIRED/, "관찰용 읽기 권한을 새 버전에 맞게 추가합니다: "],
   ...(
@@ -130,6 +144,8 @@ export function failureCause(job: AzureDirectUpdateJob, locale: Locale): string 
       `직접 바꾼 항목 ${stops}건 때문에 업데이트가 실패할 수 있어 멈췄습니다. 고친 뒤 다시 점검하세요.`,
     );
   }
+  const database = databaseCause(job, locale);
+  if (database) return database;
   const cause = job.message.replace(/^ERROR:\s*/, "");
   if (job.error_code === "update_timeout") {
     return tr(locale, cause, `제한 시간 안에 끝나지 않아 멈췄습니다. ${cause}`);
@@ -165,7 +181,7 @@ export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob
                 {c.command && (
                   <details class="lc-disclosure lc-disclosure--inline" open={c.decision === "stop"}>
                     <summary>{tr(locale, "Command that repairs it", "고치는 명령")}</summary>
-                    <pre class="lc-code-block">{c.command}</pre>
+                    <CommandBlock command={c.command} label={tr(locale, "Run in a terminal", "터미널에서 실행")} locale={locale} />
                   </details>
                 )}
               </div>
@@ -186,6 +202,23 @@ export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob
   );
 }
 
+/** The command at the end of a warning, which gets its own box. */
+export function warningCommand(warning: string): string {
+  return / can run: (az .+)$/.exec(warning)?.[1] ?? "";
+}
+
+function WarningRow({ warning, locale }: { warning: string; locale: Locale }) {
+  const command = warningCommand(warning);
+  const text = warningText(warning, locale);
+  if (!command || !text.endsWith(command)) return <li>{text}</li>;
+  return (
+    <li>
+      {text.slice(0, -command.length).replace(/:\s*$/, ".").replace(/\.\.$/, ".")}
+      <CommandBlock command={command} label={tr(locale, "Run in Azure Cloud Shell", "Azure Cloud Shell에서 실행")} locale={locale} />
+    </li>
+  );
+}
+
 export function UpdateWarnings({ job, locale }: { job: AzureDirectUpdateJob; locale: Locale }) {
   const warnings = updateWarnings(job);
   if (warnings.length === 0) return null;
@@ -194,7 +227,7 @@ export function UpdateWarnings({ job, locale }: { job: AzureDirectUpdateJob; loc
       <summary>{tr(locale, `Warnings (${warnings.length})`, `경고 ${warnings.length}건`)}</summary>
       <ul class="lc-update-warnings">
         {warnings.map((w) => (
-          <li key={w}>{warningText(w, locale)}</li>
+          <WarningRow key={w} warning={w} locale={locale} />
         ))}
       </ul>
     </details>

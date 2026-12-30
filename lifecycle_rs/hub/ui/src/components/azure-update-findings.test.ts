@@ -38,6 +38,8 @@ describe("update findings", () => {
     expect(failureCause(stopped, "ko")).toContain("직접 바꾼 항목 1건");
     expect(failureCause(stopped, "en")).toContain("1 change(s) made by hand");
     expect(failureCause(job({ phase: "failed", error_code: "update_rolled_back", message: "ERROR: x" }), "ko")).toBe("x");
+    const full = job({ phase: "failed", error_code: "update_guard_blocked", message: "ERROR: x", database: { result: "blocked", reason: "running" } });
+    expect(failureCause(full, "ko")).toContain("다른 작업이 아직 실행 중입니다");
     const slow = job({ phase: "failed", error_code: "update_timeout", message: "over 60 min" });
     expect(failureCause(slow, "ko")).toBe("제한 시간 안에 끝나지 않아 멈췄습니다. over 60 min");
     expect(failureCause(slow, "en")).toBe("over 60 min");
@@ -50,13 +52,14 @@ describe("update findings", () => {
     );
     expect(warnings).toEqual(["Ingress IP Rules: none", "slow"]);
     expect(warningText("Ingress IP Rules: 1 rule", "ko")).toBe("Console에 접속할 수 있는 주소가 제한되어 있습니다: 1 rule");
-    expect(warningText("self-hosted PostgreSQL 'ca-pg' has no Azure PITR; recorded pre-migration time 2026-01-02T03:04:05Z.", "ko"))
-      .toBe("이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: 2026-01-02T03:04:05Z.");
+    expect(warningText("the database was updated without a backup, because its volume has too little space for one. No stored data was removed.", "ko"))
+      .toBe("데이터베이스 볼륨에 공간이 부족해 백업 없이 업데이트했습니다. 저장된 데이터는 지우지 않았습니다.");
+    expect(warningText("the database will be updated without a backup, because its volume has too little space for one. No stored data is removed.", "ko"))
+      .toContain("백업 없이 업데이트하게 됩니다");
     expect(warningText("slow", "ko")).toBe("slow");
+    expect(warningText("the sign-in app could not be changed, so x. An Entra administrator can run: az ad app show --id a", "ko"))
+      .toMatch(/^로그인 앱을 바꿀 권한이 없어.*다음 명령을 한 번 실행하면 됩니다: az ad app show --id a$/);
     expect(warningText("AI model missing (quota): region x has no free quota", "ko")).toMatch(/할당량을 늘리거나.*상세: region x/);
     expect(warningText("AI model missing (create_failed): why", "ko")).toContain("모델을 만들지 못했습니다. 상세: why");
-    expect(warningText("the database 'ca-pg' has no automatic backup. Make one before the update: az containerapp exec -n ca-pg", "ko")).toBe(
-      "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: az containerapp exec -n ca-pg",
-    );
   });
 });

@@ -680,12 +680,53 @@ with an HTTPS address that the agent can reach. The command there sends the conn
 inside the installed agent, so that the request carries the agent's own key. Then compare the key ID
 and approve the request under **Cluster Approvals**.
 
-### Back up the database before an update
+### How an update treats the database
 
-An update can change the database, and `--rollback` does not undo that. A managed PostgreSQL server
-can be restored to a point in time, and the updater prints the command. A database that runs as a
-container in the installation has no such restore point, so back it up first. For Azure Container
-Apps, run this on your PC or on the VM:
+A new version can change the structure of the database. The update checks this before it replaces an app:
+
+| Check | When it finds something |
+|-------|-------------------------|
+| **Order:** every change that is still missing, also of the versions you skipped | The update applies them in order. A change that is already there is not repeated. |
+| **Space:** the size of the data, the free space, and what the change needs | The update stops. For Azure Database for PostgreSQL you can enlarge the disk with one click. |
+| **Data:** the changes are tried with the stored data and undone again | The update stops and names the table and the rule that the data breaks. Changes of very large tables are not tried, because they would block the table twice. |
+| **Removal:** tables, columns, or rows that the new version deletes, and parts that the earlier version still uses | The update stops until you agree. |
+
+A stop changes nothing, and FDAI keeps running. The update never deletes data to make room.
+
+- **Large tables:** A change can take hours with a lot of data. The page shows how many changes are done and
+  which tables pause writing during that time. Each change is applied completely or not at all.
+- **Interruption:** Start the update again. It continues after the last completed change. The apps
+  are replaced only after all changes are done, so the earlier version keeps running until then.
+- **Limits of the check:** The database keeps receiving data after the check, so the update checks again right
+  before the change.
+
+To check the database before you decide on an update, select **Check the database too** on the update page,
+or run:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --dry-run --check-database
+```
+
+This check copies one image to your registry and runs one job, which it deletes afterwards. A plain check does neither.
+
+### Database backup and restore
+
+`--rollback` does not undo a database change. Azure Database for PostgreSQL has automatic
+backups and can be restored to a point in time. A database that runs as a container in the installation
+has none, so the update makes a backup right before the change.
+
+When the volume has too little space for a backup, the update stops before the change and you choose:
+
+- **Enlarge the volume**, and then check again. In Azure Container Apps the volume is a file share. Set a larger
+  size in GiB: `az storage share-rm update -g "$FDAI_RG" --storage-account <account> -n <share> --quota <GiB>`. In
+  AKS, enlarge the volume claim of `fdai-postgres`, if its storage class allows that.
+- **Go on without a backup**, on the page or with `--without-database-backup`. The database then can't go back to the
+  time before the update. An update that removes stored data never runs without a backup.
+
+The backup stays on the database volume as `fdai-pre-update.dump`, and the next backup replaces it. It does
+not protect you if the volume itself is deleted. To make one yourself, copy the command from the
+**Database** card of the update page. In Azure Container Apps you can also run this on your PC or on the VM. It
+writes `fdai-manual.dump`, which an update does not replace:
 
 ```bash
 {
@@ -694,14 +735,36 @@ select DB_APP in $(az containerapp list --resource-group "$FDAI_RG" --query "[?c
 DB_USER=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_USER'].value | [0]" -o tsv)
 DB_NAME=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_DB'].value | [0]" -o tsv)
 az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
-  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-manual.dump"
 }
 ```
 
-The preview of an update prints this command with your names filled in. The backup stays on the
-database volume as `fdai-pre-update.dump`, and the next backup replaces it. It does not protect you if
-the volume itself is deleted. `--pre-migration-dump` saves the backup on your
-machine instead, but only when that machine can connect to the database.
+To restore it, use the same `DB_APP`, `DB_USER`, and `DB_NAME`. First restore into a second database, which changes
+nothing for FDAI and shows whether the backup is complete:
+
+```bash
+in_db() { az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" --command "$1"; }
+# The backup of the update. Use fdai-manual.dump for your own backup
+DUMP=/var/lib/postgresql/data/fdai-pre-update.dump
+# Needs free space for a second copy of the data
+in_db "createdb -U $DB_USER fdai_restore_check"
+in_db "pg_restore -U $DB_USER -d fdai_restore_check --no-owner $DUMP"
+```
+
+Continue only when that ended without an error. Stop the Core, Operator, and Console apps, so that nothing
+writes, and replace the database. Everything stored after the backup is lost:
+
+```bash
+in_db "dropdb -U $DB_USER --force $DB_NAME"
+in_db "createdb -U $DB_USER $DB_NAME"
+in_db "pg_restore -U $DB_USER -d $DB_NAME --no-owner $DUMP"
+in_db "dropdb -U $DB_USER fdai_restore_check"
+```
+
+Then start the apps in the version that belongs to the backup. See [Roll back an update](#roll-back-an-update).
+
+`--pre-migration-dump` saves a backup on your machine instead, but only when that machine can connect to
+the database.
 
 ### Update from the CLI (`fdai-hub update-console`)
 
@@ -762,14 +825,18 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--override-lifecycle-agent` | off | Proceed even when a Lifecycle Agent manages the resource group. |
 | `--accept-network-changes` | off | Continue although a peering, route, or private endpoint that the last run recorded is gone. Use it only when you changed the network on purpose. |
 | `--dry-run` | off | Print the update plan and exit without modifying Azure. |
+| `--check-database` | off | With `--dry-run`: also try the database changes with the stored data and undo them. An update always does this check. |
+| `--accept-database-changes` | off | Agree that the new version removes the stored data that the check listed. |
+| `--without-database-backup` | off | Change a database in the installation although its volume has no room for a backup. Without this option the update stops. Never counts for an update that removes stored data. |
+| `--grow-database-disk <GiB>` | off | Enlarge the disk of Azure Database for PostgreSQL before the change. It can't be made smaller again and costs more. |
 | `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |
 
 Other flags: `--allow-dev`, `--ca-console-name`, `--ca-operator-name`, `--ca-core-name`,
 `--aks-cluster`, `--k8s-namespace` (default `fdai`). Run `fdai-hub update-console --help` for the
 full usage. Exit codes: `0` success, no-op, or dry-run; `1` update failure (after automatic
 rollback); `2` invalid input, missing public key, or non-interactive run without `--yes`; `3`
-downgrade without `--allow-rollback`, Lifecycle Agent detected, or a change made by hand that would
-make the update fail.
+downgrade without `--allow-rollback`, Lifecycle Agent detected, a change made by hand that would
+make the update fail, or a database that is not ready for the change.
 
 ### Update from the web: Direct Update panel
 
@@ -785,10 +852,13 @@ make the update fail.
    the installer sets.
 3. Select **Start the check**. The check takes about two minutes and changes nothing. To choose
    another version or channel, or only some of the apps, open **Version and options** first.
-4. See in the diagram which apps will be replaced, then select **Start the update**. The update does
+4. See under **Database** whether the check covered the database. With a lot of data, or after skipping several
+   versions, select **Check the database too** first. If something is in the way, the page names
+   the cause and offers the next step, such as a larger disk.
+5. See in the diagram which apps will be replaced, then select **Start the update**. The update does
    exactly what was checked. You type the resource group name to confirm only when a risky option is
-   on, such as skipping DB migrations or allowing an older version.
-5. The progress view shows the current stage, the time left, the state of each app, and the live log.
+   on, such as skipping DB migrations, allowing an older version, enlarging the disk, agreeing to a removal, or going on without a backup.
+6. The progress view shows the current stage, the time left, the state of each app, and the live log.
    You can close the window, but keep the Hub program running. At the end, select **Open Console**.
 
 Live updates from the web UI require starting `fdai-hub` with `FDAI_BOOTSTRAP_EXECUTE=1`
@@ -881,7 +951,8 @@ scripts/deployment/azure/update-console-azure.sh --rollback "$SNAPSHOT"
 ```
 
 `--rollback` restores the workload images recorded in the pre-update snapshot. The snapshot covers
-workload images only; expand-first DB migrations are not reverted.
+workload images only; expand-first DB migrations are not reverted. To undo those as well, see
+[Database backup and restore](#database-backup-and-restore).
 
 ### Downgrade to an older release
 
@@ -908,6 +979,7 @@ Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
 | `catalog_trust_not_configured` (HTTP 409) | Catalog trust / public key not configured in the Hub. Configure it under Release Hub connection / catalog trust, or use the CLI with `--hub-public-key`. |
 | `Lifecycle Agent detected` (exit code `3`) | A Lifecycle Agent reconciles this resource group and may overwrite manual updates. Promote the release through Lifecycle Hub, or pass `--override-lifecycle-agent` if you intend to update manually. |
 | `update_guard_blocked` (exit code `3`): a change made by hand would make the update fail | Nothing was changed. Run the repair command that the plan shows, then start the dry-run again. See [Changes made by hand](#changes-made-by-hand). |
+| `update_guard_blocked` (exit code `3`): `The database was not changed` | The database is not ready: too little space for the change or for a backup, data that breaks a new rule, a removal that needs your consent, or a change that still runs. The page and the log name the cause. See [How an update treats the database](#how-an-update-treats-the-database). |
 | `transient_in_progress`, `update_already_running`, or "another operation in progress" | Another update or Azure operation is still running. Wait for it to finish (watch the running job in the panel or `az containerapp revision list`), then resume or retry the update. |
 
 ## Upgrading `fdai-hub` itself

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { diagramModel, networkText } from "../azure-resources";
+import { diagramModel, networkText, updatePicture } from "../azure-resources";
 import {
   hubApi,
   HubApiError,
@@ -23,8 +23,11 @@ import { formatTimestamp } from "../format";
 import { Link } from "./link";
 import { failureCause, UpdateManualChanges, UpdateReportLinks, updateWarnings, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
+import { UpdateDatabase } from "./azure-update-database";
+import { databaseDecision } from "../update-database";
 import { AzureUpdateDiagram, type ResourcesState } from "./azure-update-diagram";
-import { CopyButton, LiveLog, StageList, UpdateDone, UpdateFacts, UpdateFailure, UpdateProgress, UpdateSteps, type UpdateStep } from "./azure-update-run";
+import { CopyButton } from "./azure-update-command";
+import { LiveLog, StageList, UpdateDone, UpdateFacts, UpdateFailure, UpdateProgress, UpdateSteps, type UpdateStep } from "./azure-update-run";
 import { Badge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
 import { safeConsoleUrl } from "./installation-summary";
@@ -181,8 +184,12 @@ export function buildDirectUpdateCliFallback(params: {
   allowRollback?: boolean;
   overrideAgent?: boolean;
   acceptNetworkChanges?: boolean;
+  acceptDatabaseChanges?: boolean;
+  withoutDatabaseBackup?: boolean;
+  growDatabaseDisk?: number;
   noInstallationReport?: boolean;
   dryRun?: boolean;
+  checkDatabase?: boolean;
 }): string {
   const cmdParts = [
     "fdai-hub update-console",
@@ -201,8 +208,12 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.allowRollback ? ["--allow-rollback"] : []),
     ...(params.overrideAgent ? ["--override-lifecycle-agent"] : []),
     ...(params.acceptNetworkChanges ? ["--accept-network-changes"] : []),
+    ...(params.acceptDatabaseChanges ? ["--accept-database-changes"] : []),
+    ...(params.withoutDatabaseBackup ? ["--without-database-backup"] : []),
+    ...(params.growDatabaseDisk ? [`--grow-database-disk ${params.growDatabaseDisk}`] : []),
     ...(params.noInstallationReport ? ["--installation-report off"] : []),
     ...(params.dryRun ? ["--dry-run"] : []),
+    ...(params.dryRun && params.checkDatabase ? ["--check-database"] : []),
   ];
   return cmdParts.join(" ");
 }
@@ -260,6 +271,9 @@ export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpd
       Boolean(r.allow_rollback),
       Boolean(r.override_lifecycle_agent),
       Boolean(r.accept_network_changes),
+      Boolean(r.accept_database_changes),
+      Boolean(r.without_database_backup),
+      r.grow_database_disk ?? null,
       r.installation_report ?? null,
     ]);
   return norm(a) === norm(b);
@@ -302,6 +316,9 @@ export function buildLiveRequestFromDryRun(
     allow_rollback: Boolean(sent.allow_rollback),
     override_lifecycle_agent: Boolean(sent.override_lifecycle_agent),
     ...(sent.accept_network_changes ? { accept_network_changes: true } : {}),
+    ...(sent.accept_database_changes ? { accept_database_changes: true } : {}),
+    ...(sent.without_database_backup ? { without_database_backup: true } : {}),
+    ...(sent.grow_database_disk ? { grow_database_disk: sent.grow_database_disk } : {}),
     ...(sent.installation_report === undefined ? {} : { installation_report: sent.installation_report }),
   };
 }
@@ -335,6 +352,9 @@ export function riskyLiveOptions(req: AzureDirectUpdateRequest | null): string[]
     ...(req.allow_rollback ? ["--allow-rollback"] : []),
     ...(req.override_lifecycle_agent ? ["--override-lifecycle-agent"] : []),
     ...(req.accept_network_changes ? ["--accept-network-changes"] : []),
+    ...(req.accept_database_changes ? ["--accept-database-changes"] : []),
+    ...(req.without_database_backup ? ["--without-database-backup"] : []),
+    ...(req.grow_database_disk ? [`--grow-database-disk ${req.grow_database_disk}`] : []),
   ];
 }
 
@@ -351,7 +371,8 @@ export function abortAvailability(job: AzureDirectUpdateJob | null): {
     UPDATE_STAGES.find((st) => st.id === stageId) ??
     UPDATE_STAGES[(job?.stage_index ?? 0) - 1] ?? { id: stageId, en: stageId || "unknown", ko: stageId || "알 수 없음" };
   return {
-    allowed: job?.phase === "running" && !NON_ABORTABLE_STAGES.has(known.id),
+    // A check undoes everything it tries, so it can be stopped at any time.
+    allowed: job?.phase === "running" && (job.dry_run || !NON_ABORTABLE_STAGES.has(known.id)),
     stageId: known.id,
     stage: { en: known.en, ko: known.ko },
   };
@@ -793,6 +814,10 @@ export function AzureDirectUpdatePanel({
       allowRollback: Boolean(body.allow_rollback),
       overrideAgent: Boolean(body.override_lifecycle_agent),
       acceptNetworkChanges: Boolean(body.accept_network_changes),
+      acceptDatabaseChanges: Boolean(body.accept_database_changes),
+      withoutDatabaseBackup: Boolean(body.without_database_backup),
+      ...(body.grow_database_disk ? { growDatabaseDisk: body.grow_database_disk } : {}),
+      checkDatabase: Boolean(body.check_database),
       noInstallationReport: body.installation_report === false,
       dryRun: body.dry_run,
     });
@@ -888,11 +913,14 @@ export function AzureDirectUpdatePanel({
   }
 
   /** Checks again exactly what the shown run was about. */
-  async function handleCheckAgain() {
+  async function handleCheckAgain(change: Partial<AzureDirectUpdateRequest> = {}) {
     if (!job || starting) return;
     const known = reviewed?.jobId === job.job_id ? reviewed.request : lastRequest;
     const same = known && known.resource_group.toLowerCase() === job.resource_group.toLowerCase();
-    await startUpdate(same ? { ...known, dry_run: true } : buildCheckFromJob(job));
+    // A database that stopped the last run is tried again in the same check.
+    const tried = job.check_database || job.database?.result === "blocked" || job.database?.result === "failed";
+    const next = { ...(same ? known : buildCheckFromJob(job)), ...change, dry_run: true };
+    await startUpdate(tried && localExecuteEnabled && !next.skip_migrations ? { ...next, check_database: true } : next);
   }
 
   async function handleAbort() {
@@ -994,16 +1022,18 @@ export function AzureDirectUpdatePanel({
     ],
     [tr(locale, "Network", "네트워크"), networkText(resourceData, locale) || (resources.phase === "loading" ? tr(locale, "Reading...", "읽는 중...") : "–")],
   ] : [];
+  const shownRuntime = resourceData?.resources.some((row) => row.type === "microsoft.containerservice/managedclusters")
+    ? "aks" : shown?.runtime ?? record?.runtime ?? "aca";
   const diagram = resourcesKey || shown ? (
     <AzureUpdateDiagram
-      model={diagramModel(
+      view={updatePicture(
+        diagramModel(resourceData, shown, { runtime: shownRuntime, release: record?.current_release ?? "", workloads: record?.workloads ?? [] }, locale),
         resourceData,
         shown,
-        { runtime: resourceData?.resources.some((row) => row.type === "microsoft.containerservice/managedclusters") ? "aks" : shown?.runtime ?? record?.runtime ?? "", release: record?.current_release ?? "", workloads: record?.workloads ?? [] },
+        { runtime: shownRuntime, group: targetGroup, region: record?.region ?? "" },
         locale,
       )}
       resources={resources}
-      runtime={shown?.runtime === "aks" || record?.runtime === "aks" ? "aks" : "aca"}
       locale={locale}
       onRetry={() => setResourcesEpoch((epoch) => epoch + 1)}
     />
@@ -1096,7 +1126,7 @@ export function AzureDirectUpdatePanel({
             nextHop={resourceData?.network.next_hop ?? null}
             locale={locale}
           >
-            {checkAgain(true)}
+            {checkAgain(!databaseDecision(shown, locale)?.recommended)}
             {chooseAgain}
             {shown.log_file && <UpdateReportLinks jobId={shown.job_id} locale={locale} />}
           </UpdateFailure>
@@ -1181,6 +1211,16 @@ export function AzureDirectUpdatePanel({
               {chooseAgain}
             </div>
           </section>
+        )}
+
+        {!isRunning && (
+          <UpdateDatabase
+            job={shown}
+            locale={locale}
+            busy={starting}
+            canCheck={localExecuteEnabled}
+            onCheck={(change) => void handleCheckAgain({ ...change, check_database: true })}
+          />
         )}
 
         {diagram}

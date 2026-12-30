@@ -336,7 +336,7 @@ case "$*" in
     elif [[ "${MOCK_EMPTY_DB_SECRET:-0}" == "1" ]]; then
       echo ""
     else
-      echo "postgresql://user:pass@pg:5432/fdai"
+      echo "postgresql://user:pass@${MOCK_DB_HOST:-pg}:5432/fdai"
     fi
     ;;
   "containerapp revision restart "*)
@@ -344,13 +344,15 @@ case "$*" in
     exit 0
     ;;
   "ad app show "*)
-    if [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
+    if [[ "${MOCK_EASY_AUTH:-0}" == "1" && "${MOCK_APP_UNREADABLE:-0}" == "0" ]]; then
       jq -cn \
         --arg id "obj-app-001" \
+        --argjson spa "${MOCK_APP_SPA_JSON:-[\"https://console.example.invalid/setup/logs\"]}" \
         --argjson idtok "${MOCK_ID_TOKEN_ISSUANCE:-true}" \
         --argjson redirs "${MOCK_APP_REDIRECTS_JSON:-[\"https://console.example.invalid/.auth/login/aad/callback\"]}" \
         '{
           id: $id,
+          spa: { redirectUris: $spa },
           web: { redirectUris: $redirs, implicitGrantSettings: { enableIdTokenIssuance: $idtok } },
           appRoles: [{ id: "role-owner-1", value: "Owner", isEnabled: true }]
         }'
@@ -432,6 +434,10 @@ case "$*" in
     exit 0
     ;;
   "rest --method PATCH "*"/applications/"*)
+    if [[ "${MOCK_APP_PATCH_DENIED:-0}" == "1" ]]; then
+      echo "Forbidden({\"error\":{\"code\":\"Authorization_RequestDenied\"}})" >&2
+      exit 1
+    fi
     args=("$@")
     for ((i=0; i<${#args[@]}; i++)); do
       if [[ "${args[$i]}" == "--body" ]]; then
@@ -458,9 +464,18 @@ case "$*" in
     echo "ERROR: (ResourceNotFound) The Resource 'Microsoft.App/jobs/caj-fdai-update-migrate' was not found." >&2
     exit 1
     ;;
+  "containerapp job logs show "*) printf '%s\n' "${MOCK_DB_LOG:-}" ;;
+  "rest --method POST --resource https://api.loganalytics.io "*) printf '%s\n' "${MOCK_DB_WORKSPACE_ROWS:-}" ;;
+  "postgres flexible-server show "*)
+    jq -cn --argjson gb "$(cat "$STATE_DIR/pg_disk" 2>/dev/null || echo 32)" '{id: "/pg/1", storage: {storageSizeGb: $gb, autoGrow: "Enabled"}}' ;;
+  "postgres flexible-server update "*"--storage-size "*)
+    if [[ "${MOCK_GROW_DENIED:-0}" == "1" ]]; then echo "ERROR: (AuthorizationFailed) no write access" >&2; exit 1; fi
+    sed -E 's/.*--storage-size ([0-9]+).*/\1/' <<<"$*" > "$STATE_DIR/pg_disk" ;;
+  "monitor metrics list "*"storage_free"*)
+    jq -cn --argjson mb "${MOCK_DB_FREE_MB:-20000}" '{value: [{timeseries: [{data: [{average: 1}, {average: ($mb * 1048576)}, {average: null}]}]}]}' ;;
   "containerapp job start "*) echo x >> "$STATE_DIR/job_starts"; echo "exec-00$(wc -l < "$STATE_DIR/job_starts" | tr -d ' ')" ;;
   "containerapp job execution show "*)
-    if [[ -n "${MOCK_JOB_IMAGE_AT_START:-}" && "$(wc -l < "$STATE_DIR/job_starts")" -lt "$MOCK_JOB_IMAGE_AT_START" ]]; then echo "Running"; else echo "Succeeded"; fi ;;
+    if [[ -n "${MOCK_JOB_STATUS:-}" ]]; then echo "$MOCK_JOB_STATUS"; elif [[ -n "${MOCK_JOB_IMAGE_AT_START:-}" && "$(wc -l < "$STATE_DIR/job_starts")" -lt "$MOCK_JOB_IMAGE_AT_START" ]]; then echo "Running"; else echo "Succeeded"; fi ;;
   "rest --method GET "*"/executions/"*"/replicas"*)
     echo '{"value":[{"properties":{"containers":[{"runningState":"Waiting","started":false,"restartCount":0}]}}]}' ;;
   "rest --method PUT "*"/jobs/"*)
@@ -563,6 +578,7 @@ case "$*" in
     img="${spec#*=}"
     printf '%s' "$img" > "$STATE_DIR/k8s_${dep}"
     ;;
+  *" logs job/fdai-update-migrate"*) printf '%s\n' "${MOCK_DB_LOG:-}" ;;
   *"apply -f -"*)
     cat > "$STATE_DIR/last_k8s_apply.yaml"
     touch "$STATE_DIR/k8s_job_applied"
@@ -658,6 +674,7 @@ export FDAI_STATE_HOME="$TMPDIR_TEST/fdai-home"
 export FDAI_AZ_RETRY_BASE_DELAY=0
 export FDAI_LIVE_PROBE_INTERVAL=0
 export FDAI_MIGRATION_POLL_INTERVAL=0
+export FDAI_DB_LOG_DELAY=0
 # The script holds one lock for each resource group in this folder. Suites use the same name at the same time.
 export TMPDIR="$TMPDIR_TEST/tmp"
 mkdir -p "$TMPDIR"

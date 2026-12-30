@@ -25,6 +25,8 @@ mkdir -p "$AI_STATE" "$TMPDIR_TEST/ai-bin"
 { printf '#!/usr/bin/env bash\nREAL_AZ=%q\n' "$MOCK_BIN/az"; cat <<'EOF_AZ'
 log() { echo "AZ: $*" >> "$MOCK_LOG"; }
 zone=/subscriptions/$SUB/resourceGroups/${MOCK_DNS_RG:-rg-fdai-mock}/providers/Microsoft.Network/privateDnsZones
+# A network that drops packets: the call gives no answer. The sleep of this suite returns at once, so take the real one.
+[[ -z "${MOCK_HANG:-}" ]] || ! grep -qE "$MOCK_HANG" <<<"$*" || { log "$@"; /bin/sleep 120; exit 1; }
 case "$*" in
   "cognitiveservices account list-deleted "*) echo '[]' ;;
   "cognitiveservices account list "*)
@@ -106,14 +108,14 @@ grep "rest --method put" "$MOCK_LOG" | grep '"env":"prd"' | grep '"fdai:componen
 [[ "$(told https://own.openai.azure.com fdai-t1-gpt-6-luna)" == "$ALL" ]] || oai_fail "every app must know the model: $(told https://own.openai.azure.com fdai-t1-gpt-6-luna)"
 [[ "$(wrote 'role assignment create .*OpenAI User')" == "3" ]] || oai_fail "every app needs the role"
 grep -q "role assignment create .*p-web .*OpenAI Contributor --scope $OWN_ID" "$MOCK_LOG" || oai_fail "the Console may create models in this account"
-oai_has "AI model ready: fdai-t1-gpt-6-luna"; oai_has "READY: updated"
+oai_has "AI model connected in the settings: fdai-t1-gpt-6-luna"; oai_has "over the network was not tested"; oai_has "READY: updated"
 
 echo "[test] 2. an installation on the current release gets its model too, and a second run changes nothing"
 reset; current_images; apps "" "" ""
-oai_run 0 --yes; oai_has "AI model ready"
+oai_run 0 --yes; oai_has "AI model connected in the settings"
 apps "https://own.openai.azure.com=fdai-t1-gpt-6-luna" "https://own.openai.azure.com=fdai-t1-gpt-6-luna" "https://own.openai.azure.com=fdai-t1-gpt-6-luna"
 MOCK_ROLE_HELD="p-core p-ops p-web" oai_run 0 --yes
-oai_has "AI model: ready"; oai_has "No changes needed"; no_change "ready model"
+oai_has "AI model: exists; the connection from the apps is not tested"; oai_has "No changes needed"; no_change "ready model"
 
 echo "[test] 3. without quota, or when Azure refuses, the update goes on and names the reason"
 reset; old_images; apps "" "" ""
@@ -127,7 +129,7 @@ MOCK_QUOTA_USED=100 oai_run 0 --yes; oai_has "No changes needed"; oai_has "WARNI
 
 echo "[test] 4. the choice of the installation counts, and --ai-model is remembered"
 MOCK_GROUP_TAGS='{"fdai-ai-model":"existing"}' oai_run 0 --yes; oai_has "AI model: MISSING (existing_only)"; no_change "only an existing model"
-MOCK_GROUP_TAGS='{"fdai-ai-model":"existing"}' oai_run 0 --yes --ai-model auto; oai_has "AI model ready"
+MOCK_GROUP_TAGS='{"fdai-ai-model":"existing"}' oai_run 0 --yes --ai-model auto; oai_has "AI model connected in the settings"
 oai_run 0 --yes --skip-ai-model; oai_has "AI model: skipped"; no_change "--skip-ai-model"
 oai_run 2 --ai-model other
 reset; old_images; apps "" "" ""
@@ -161,7 +163,7 @@ export MOCK_PRIVATE=1
 oai_run 0 --yes
 grep "rest --method put" "$MOCK_LOG" | grep -q '"publicNetworkAccess":"Disabled"' || oai_fail "public access must be off"
 grep -q "private-endpoint create .*-n pep-$OWN-ai .*--vnet-name vnet-1 --subnet snet-pe .*--private-connection-resource-id $OWN_ID" "$MOCK_LOG" || oai_fail "private endpoint"
-oai_has "AI model ready"
+oai_has "AI model connected in the settings"
 reset; MOCK_PE=fail oai_run 0 --yes
 oai_has "AI model missing (network): the model exists, but the private endpoint"; oai_has "no join"; oai_has "READY: updated"
 [[ "$(wrote "AZURE_OPENAI_ENDPOINT=")" == "0" ]] || oai_fail "no app may get an address that it can't reach"
@@ -169,5 +171,26 @@ reset; MOCK_DNS_RG=rg-hub MOCK_OAI_ZONE=0 oai_run 0 --yes
 oai_has "AI model missing (dns_zone): the private DNS zone 'privatelink.openai.azure.com' does not exist in resource group 'rg-hub'"
 [[ "$(wrote "rest --method put")" == "0" ]] || oai_fail "nothing may be created without the zone"
 unset MOCK_PRIVATE
+
+echo "[test] 9. when Azure gives no answer, the update stops waiting, finishes, and keeps an existing connection"
+export FDAI_AI_MODEL_READ_SECS=4 FDAI_AI_MODEL_CREATE_SECS=4
+hang() { # <pattern> : a complete update must end long before the first call without an answer would
+  local began=$SECONDS
+  MOCK_HANG="$1" MOCK_ROLE_HELD="p-core p-ops p-web" oai_run 0 --yes
+  [[ $((SECONDS - began)) -lt 90 ]] || oai_fail "the update waited $((SECONDS - began)) s for: $1"
+  oai_has "READY: updated"
+}
+for calls in "^cognitiveservices " "cognitiveservices (model|usage) list" "rest --method put .*CognitiveServices" "account deployment create" "account show .*provisioningState"; do
+  reset; old_images; apps "" "" ""
+  hang "$calls"
+  oai_has "AI model missing (network): Azure did not answer in time"
+  [[ "$(wrote "AZURE_OPENAI_ENDPOINT=")" == "0" ]] || oai_fail "no app may get a model that is not there: $calls"
+done
+reset; old_images; apps "" "" "" private-backends
+MOCK_PRIVATE=1 hang "private-endpoint create"; oai_has "AI model missing (network)"
+[[ "$(wrote "AZURE_OPENAI_ENDPOINT=")" == "0" ]] || oai_fail "no app may get an address that it can't reach"
+reset; old_images; O="https://oai-1.openai.azure.com=chat"; apps "$O" "$O" "$O"
+hang "^cognitiveservices "
+[[ "$(wrote "AZURE_OPENAI_|rest --method put|deployment create")" == "0" ]] || oai_fail "an existing connection must stay"
 
 echo "[test] PASS: the AI model checks of the update passed."

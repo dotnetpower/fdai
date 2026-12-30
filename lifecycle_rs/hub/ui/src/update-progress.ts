@@ -25,6 +25,12 @@ export const LIVE_STAGES: readonly StageInfo[] = [
 /** A check stops after the plan and changes nothing. */
 export const CHECK_STAGES: readonly StageInfo[] = LIVE_STAGES.slice(0, 3);
 
+/** A check that also tries the change in the database and undoes it. */
+export const DATABASE_CHECK_STAGES: readonly StageInfo[] = [
+  ...CHECK_STAGES,
+  { id: "database", en: "Try the database change", ko: "데이터베이스 점검", usual: 90 },
+];
+
 /** Stage names that a Hub used before the script announced its stages. */
 const LEGACY_STAGE: Readonly<Record<string, string>> = {
   discover: "inspect", resolve: "release", preflight: "plan", plan: "plan", import: "images",
@@ -45,8 +51,9 @@ function time(value: string | null | undefined): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run">): readonly StageInfo[] {
-  return job.dry_run ? CHECK_STAGES : LIVE_STAGES;
+export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run" | "check_database">): readonly StageInfo[] {
+  if (!job.dry_run) return LIVE_STAGES;
+  return job.check_database ? DATABASE_CHECK_STAGES : CHECK_STAGES;
 }
 
 /** Every stage of the run with its state. `now` is the clock of the Hub in milliseconds. */
@@ -102,6 +109,10 @@ export function durationText(seconds: number, locale: HubLocale): string {
 }
 
 export function timeLeftText(rows: readonly StageRow[], locale: HubLocale): string {
+  const now = rows.find((row) => row.state === "now");
+  if (now?.id === "database" && (now.seconds ?? 0) > now.usual) {
+    return tr(locale, "Takes longer with a lot of data", "데이터가 많아 더 걸립니다");
+  }
   const left = secondsLeft(rows);
   if (left <= 5) return tr(locale, "Almost done", "거의 끝났습니다");
   if (left < 60) return tr(locale, "Less than 1 min left", "1분 안에 끝납니다");
@@ -140,6 +151,7 @@ const ACTIVITIES: readonly Activity[] = [
   [/Importing DB migrator/, "Copying the database tool image", "데이터베이스 도구 이미지 가져오는 중"],
   [/Copied \d+ image signatures/, "Copied the image signatures", "이미지 서명 복사 완료"],
   [/Running (?:ACA|AKS) DB migration/, "Bringing the database to the new version", "데이터베이스를 새 버전에 맞추는 중"],
+  [/Checking the database with the changes/, "Trying the change with the stored data", "저장된 데이터로 변경을 시험하는 중"],
   [/DB migration job succeeded/, "The database is ready", "데이터베이스 준비 완료"],
   [/Rolling out ([a-z0-9-]+) \(/, "Replacing $1", "$1 교체 중"],
   [/Waiting for (?:ACA revision|AKS\S*|\S+) readiness on ([a-z0-9-]+)/, "Waiting until $1 is ready", "$1 준비를 기다리는 중"],
@@ -154,6 +166,11 @@ const ACTIVITIES: readonly Activity[] = [
 
 /** The newest step in the log that a person understands, or nothing. */
 export function activityText(job: AzureDirectUpdateJob, locale: HubLocale): string {
+  const last = job.stage_log?.at(-1);
+  if (job.database_progress && last?.id === "database" && last.state === "running") {
+    const [done, total] = job.database_progress;
+    return tr(locale, `Database change ${done} of ${total}`, `데이터베이스 변경 ${total}건 중 ${done}번째`);
+  }
   for (let i = job.logs.length - 1; i >= 0; i -= 1) {
     const message = job.logs[i]!.message;
     for (const [pattern, en, ko] of ACTIVITIES) {
@@ -190,6 +207,14 @@ export function stateAfterFailure(job: AzureDirectUpdateJob, locale: HubLocale):
   }
   if (stage === "images") {
     return tr(locale, "The apps and the database were not changed.", "앱과 데이터베이스는 바뀌지 않았습니다.");
+  }
+  if (stage === "database" && job.database?.result === "failed") {
+    const applied = job.database.applied ?? 0;
+    return tr(
+      locale,
+      `The apps still run the earlier version. The failed change was undone${applied > 0 ? `, and ${applied} earlier change(s) stay` : ""}. The next update continues there.`,
+      `앱은 이전 버전 그대로 실행됩니다. 실패한 변경은 되돌렸${applied > 0 ? `고, 먼저 끝난 변경 ${applied}건은 남아 있습니다` : "습니다"}. 다음 업데이트는 그 자리부터 이어집니다.`,
+    );
   }
   if (stage === "database") {
     return tr(

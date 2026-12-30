@@ -42,6 +42,27 @@ tests, fixtures, sample data, commit messages, branch names, PR titles, or git h
 - embeddings, vector indexes, or model artifacts derived from customer data
 - rules, thresholds, or policies written for a single customer's setup
 
+## Names and Public Records
+
+Everything that is pushed or written on GitHub is public for good: file history, branch names, commit
+messages, issues, pull requests, comments, release notes, and screenshots. GitHub also keeps the
+earlier text of an edited issue or pull request. A reader MUST NOT be able to guess a customer, a
+meeting, or one installation from them.
+
+- **Name the work by its feature or fault.** This applies to branches, worktrees, task titles, test
+  resource groups, and tags. Write `closed-network-update`, not the name of an occasion.
+- **Leave out the occasion.** Do not mention a customer, a visit, a meeting, a demo, or the date of one
+  as the reason for a change. Say what was wrong and when it happens.
+- **Do not describe one installation.** An exact version together with its network setup, region, size,
+  or time reads like a real site. Write "an earlier version", or list the versions of a test matrix.
+- **Keep private material outside.** Customer guides, meeting preparation, and real screenshots never enter
+  the repository. Replace names in a screenshot before it is added.
+- The product word "customer" is fine in guides, designs, and screens that speak about customers in general.
+
+[`check-private-content.sh`](../../scripts/agent/check-private-content.sh) stops common mistakes in commits,
+pushes, and GitHub text written through Claude Code. It cannot judge every sentence, so read the text once
+as a stranger before you publish it. Real names belong only in `~/.config/fdai/private-terms.txt`.
+
 ## May Contain (Generic Substitutes)
 
 To keep examples concrete without leaking anything, use synthetic placeholders:

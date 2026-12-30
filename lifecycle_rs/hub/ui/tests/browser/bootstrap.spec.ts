@@ -1103,8 +1103,8 @@ test("preflight renders Korean details with optional tool badges and review flag
         label: "Target Azure resource group",
         label_ko: "대상 Azure 리소스 그룹",
         status: "pass",
-        detail: "hictest-fdai-rg-prd (custom · created automatically if absent)",
-        detail_ko: "hictest-fdai-rg-prd (사용자 지정 · 없으면 자동 생성)",
+        detail: "contoso-fdai-rg-prd (custom · created automatically if absent)",
+        detail_ko: "contoso-fdai-rg-prd (사용자 지정 · 없으면 자동 생성)",
       },
     ],
   };
@@ -1115,7 +1115,7 @@ test("preflight renders Korean details with optional tool badges and review flag
   // Configure custom org naming in Step 2 (idle() with an account opens directly on Step 2)
   // while backend lacks naming support (stale binary simulation).
   await page.locator('button[data-naming-preset="org"]').click();
-  await page.locator("#naming-org").fill("hictest");
+  await page.locator("#naming-org").fill("contoso");
   await page.locator("#naming-env").fill("prd");
 
   // Backend responds with legacy review (no planned_resources, default CAF RG).
@@ -1136,12 +1136,12 @@ test("preflight renders Korean details with optional tool badges and review flag
   });
   await app.refresh();
   await expect(page.locator("#review-version-mismatch")).toBeVisible();
-  await expect(page.locator("#review-version-mismatch")).toContainText("hictest-fdai-rg-prd");
+  await expect(page.locator("#review-version-mismatch")).toContainText("contoso-fdai-rg-prd");
   await expect(page.locator("#review-version-mismatch")).toContainText("rg-fdai-aca-koreacentral-ddcc51");
 
   // Preflight panel shows Korean detail_ko and optional tool tags instead of warning dots.
   await page.locator("#advanced-diag-details summary").click();
-  await expect(page.locator("#preflight-list")).toContainText("hictest-fdai-rg-prd (사용자 지정 · 없으면 자동 생성)");
+  await expect(page.locator("#preflight-list")).toContainText("contoso-fdai-rg-prd (사용자 지정 · 없으면 자동 생성)");
   await expect(page.locator('#toolchain-chips .tool-chip[data-optional="true"]')).toHaveCount(2);
   await expect(page.locator("#toolchain-chips")).toContainText("선택");
 });
@@ -1154,36 +1154,36 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
     runtime_platform: "container-apps",
     database_placement: "postgres-aca",
     region: "koreacentral",
-    resource_group: "hictest-fdai-rg-prd",
+    resource_group: "contoso-fdai-rg-prd",
     network_access_mode: "full-private",
     private_dns_mode: "auto",
-    private_dns_rg: "hictest-fdai-rg-prd",
+    private_dns_rg: "contoso-fdai-rg-prd",
     subnet_plan: {
       vnet_enabled: true,
-      vnet_name: "hictest-fdai-vnet-prd",
+      vnet_name: "contoso-fdai-vnet-prd",
       vnet_cidr: "10.20.0.0/24",
       vnet_cidr_resolved: true,
       subnets: [
-        { key: "subnet_aca", name: "hictest-fdai-sbn-aca", cidr: "10.20.0.0/26", purpose: "ACA", purpose_ko: "ACA 인프라 전용" },
-        { key: "subnet_pe", name: "hictest-fdai-sbn-pe", cidr: "10.20.0.64/26", purpose: "PE", purpose_ko: "Private Endpoint 전용" },
+        { key: "subnet_aca", name: "contoso-fdai-sbn-aca", cidr: "10.20.0.0/26", purpose: "ACA", purpose_ko: "ACA 인프라 전용" },
+        { key: "subnet_pe", name: "contoso-fdai-sbn-pe", cidr: "10.20.0.64/26", purpose: "PE", purpose_ko: "Private Endpoint 전용" },
       ],
       aks_overlay: null,
     },
     private_endpoints: [
       {
         key: "pe_acr",
-        pe_name: "pep-hictest-acr",
-        target_resource: "hictestfdaiprdacr",
+        pe_name: "pep-contoso-acr",
+        target_resource: "contosofdaiprdacr",
         target_type: "ACR",
         target_type_ko: "컨테이너 레지스트리 (ACR)",
-        subnet_name: "hictest-fdai-sbn-pe",
+        subnet_name: "contoso-fdai-sbn-pe",
         subnet_cidr: "10.20.0.64/26",
         ip_count: 2,
         assigned_ips: stage === "post-deploy" ? ["10.20.0.68", "10.20.0.69"] : [],
         dns_zone: "privatelink.azurecr.io",
-        dns_rg: "hictest-fdai-rg-prd",
-        dns_link_name: "link-hictest-acr",
-        fqdns: ["hictestfdaiprdacr.azurecr.io", "hictestfdaiprdacr.koreacentral.data.azurecr.io"],
+        dns_rg: "contoso-fdai-rg-prd",
+        dns_link_name: "link-contoso-acr",
+        fqdns: ["contosofdaiprdacr.azurecr.io", "contosofdaiprdacr.koreacentral.data.azurecr.io"],
         ports: "TCP 443",
         public_access_disabled: true,
       },
@@ -1195,10 +1195,10 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
         source_group: "operator",
         source: "Corporate VPN",
         source_ko: "사내 VPN",
-        target_resource: "hictest-fdai-ca-con",
+        target_resource: "contoso-fdai-ca-con",
         purpose: "Console HTTPS",
         purpose_ko: "FDAI Console HTTPS 접속",
-        fqdns: ["hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io"],
+        fqdns: ["contoso-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io"],
         ip_or_cidr: stage === "post-deploy" ? "10.20.0.12" : "10.20.0.0/26 (ACA internal staticIp)",
         service_tag: "VirtualNetwork",
         protocol_ports: "TCP 443 -> 5290",
@@ -1227,7 +1227,7 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
       },
     ],
     resource_endpoints: {
-      acr: { fqdn: "hictestfdaiprdacr.azurecr.io", ports: "TCP 443", via_pe: true },
+      acr: { fqdn: "contosofdaiprdacr.azurecr.io", ports: "TCP 443", via_pe: true },
     },
     dns_notes: [{ en: "Forward privatelink.* to 168.63.129.16", ko: "사내 DNS에서 privatelink.* 조건부 전달자 설정 필요" }],
   });
@@ -1247,7 +1247,7 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
     guided_profile: {
       ...guidedProfile,
       region: "koreacentral",
-      resource_group: "hictest-fdai-rg-prd",
+      resource_group: "contoso-fdai-rg-prd",
       network_access_mode: "full-private",
       network_whitelist: sampleWhitelist("pre-deploy"),
     },
@@ -1262,7 +1262,7 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
   await page.locator("#step2-whitelist-disclosure summary").click();
   await expect(page.locator("#step2-whitelist-card")).toContainText("10.20.0.0/26");
   await expect(page.locator("#step2-whitelist-card")).toContainText("privatelink.azurecr.io");
-  await expect(page.locator("#step2-whitelist-card")).toContainText("hictestfdaiprdacr.koreacentral.data.azurecr.io");
+  await expect(page.locator("#step2-whitelist-card")).toContainText("contosofdaiprdacr.koreacentral.data.azurecr.io");
 
   // Filter pill narrows table rows
   await page.locator('#step2-whitelist-card .wl-filter-pill', { hasText: "배포 시점만" }).click();
@@ -1300,7 +1300,7 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
     ...baseState,
     phase: "ready",
     deployment_ready: true,
-    console_url: "https://hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io",
+    console_url: "https://contoso-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io",
     guided_profile: {
       ...baseState.guided_profile,
       network_whitelist: sampleWhitelist("post-deploy"),

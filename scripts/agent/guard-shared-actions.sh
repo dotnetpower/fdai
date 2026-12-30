@@ -85,6 +85,20 @@ while IFS= read -r line; do
       [[ "${words[*]}" =~ $service ]] && need_lock "this build overwrites the program of a shared local service"
       ;;
     gh)
+      if [[ "${words[1]:-}" == api && " ${words[*]} " =~ \ (-f|-F|--field|--raw-field|--input) ]]; then
+        check_text <<<"$command_text"
+        for ((i = 2; i < ${#words[@]}; i++)); do
+          case "${words[i]}" in
+            --input) file="${words[i + 1]:-}" ;;
+            --input=*) file="${words[i]#*=}" ;;
+            *=@*) file="${words[i]#*=@}" ;;
+            *) continue ;;
+          esac
+          [[ "$file" == /* ]] || file="$dir/$file"
+          [[ ! -f "$file" ]] || check_text <"$file"
+        done
+        continue
+      fi
       [[ "${words[1]:-}" =~ ^(pr|issue|release)$ && "${words[2]:-}" =~ ^(create|edit|comment|review|merge|close)$ ]] || continue
       check_text <<<"$command_text"
       for ((i = 3; i < ${#words[@]}; i++)); do

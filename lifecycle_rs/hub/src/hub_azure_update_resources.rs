@@ -51,6 +51,16 @@ pub struct AzureVirtualNetwork {
     pub name: String,
     pub address_space: Vec<String>,
     pub peerings: Vec<String>,
+    /// Only the subnets that this installation uses.
+    pub subnets: Vec<AzureSubnet>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct AzureSubnet {
+    pub name: String,
+    pub cidr: String,
+    /// `apps`, or `endpoints` for the subnet of the private endpoints.
+    pub role: &'static str,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
@@ -60,6 +70,8 @@ pub struct AzureNetworkFacts {
     pub virtual_network: Option<AzureVirtualNetwork>,
     /// Where the default route sends outbound traffic, when a route table does that.
     pub next_hop: Option<String>,
+    /// Name of that route table.
+    pub route_table: Option<String>,
     pub private_endpoints: Vec<AzurePrivateEndpoint>,
 }
 
@@ -133,9 +145,24 @@ pub fn parse_private_endpoints(raw: &str) -> Vec<AzurePrivateEndpoint> {
         .collect()
 }
 
+/// Ids of the subnets that hold the private endpoints.
+fn endpoint_subnets(raw: &str) -> Vec<String> {
+    rows(raw).iter().map(|r| text(r, "/subnet/id")).filter(|id| !id.is_empty()).collect()
+}
+
+/// Id of the route table on the subnet `subnet`. `None` when the networks in `raw` do not hold that subnet.
+fn table_of_subnet(raw: &str, subnet: &str) -> Option<String> {
+    rows(raw)
+        .iter()
+        .flat_map(|r| r.pointer("/subnets").and_then(Value::as_array).cloned().unwrap_or_default())
+        .find(|s| !subnet.is_empty() && text(s, "/id").eq_ignore_ascii_case(subnet))
+        .map(|s| text(&s, "/routeTable/id"))
+}
+
 /// The virtual network `wanted`, or the only one when nothing says which one the installation uses.
+/// `apps` is the id of the subnet that the apps run in, `endpoints` are those of the private endpoints.
 #[must_use]
-pub fn parse_virtual_network(raw: &str, wanted: &str) -> Option<AzureVirtualNetwork> {
+pub fn parse_virtual_network(raw: &str, wanted: &str, apps: &str, endpoints: &[String]) -> Option<AzureVirtualNetwork> {
     let all = rows(raw);
     let row = match all.iter().find(|r| !wanted.is_empty() && text(r, "/name").eq_ignore_ascii_case(wanted)) {
         Some(row) => row,
@@ -152,18 +179,38 @@ pub fn parse_virtual_network(raw: &str, wanted: &str) -> Option<AzureVirtualNetw
             .map(|p| last_part(&text(p, "/remoteVirtualNetwork/id")))
             .filter(|name| !name.is_empty())
             .collect(),
+        subnets: list("/subnets")
+            .iter()
+            .filter_map(|s| {
+                let id = text(s, "/id");
+                let role = if !apps.is_empty() && id.eq_ignore_ascii_case(apps) {
+                    "apps"
+                } else if endpoints.iter().any(|e| e.eq_ignore_ascii_case(&id)) {
+                    "endpoints"
+                } else {
+                    return None;
+                };
+                // Azure fills one of the two fields.
+                let cidr = [text(s, "/addressPrefix"), text(s, "/addressPrefixes/0")].into_iter().find(|c| !c.is_empty());
+                Some(AzureSubnet { name: text(s, "/name"), cidr: cidr.unwrap_or_default(), role })
+            })
+            .collect(),
     })
 }
 
-/// Address of the firewall that the default route names.
+/// Name of the route table with a default route to a firewall, and the address of that firewall.
+/// With `wanted`, the id of a table, no other table counts.
 #[must_use]
-pub fn parse_next_hop(raw: &str) -> Option<String> {
-    rows(raw)
-        .iter()
-        .flat_map(|table| table.pointer("/routes").and_then(Value::as_array).cloned().unwrap_or_default())
-        .find(|r| text(r, "/addressPrefix") == "0.0.0.0/0" && text(r, "/nextHopType").eq_ignore_ascii_case("virtualappliance"))
-        .map(|r| text(&r, "/nextHopIpAddress"))
-        .filter(|ip| !ip.is_empty())
+pub fn parse_next_hop(raw: &str, wanted: &str) -> Option<(String, String)> {
+    rows(raw).iter().filter(|table| wanted.is_empty() || text(table, "/id").eq_ignore_ascii_case(wanted)).find_map(|table| {
+        table
+            .pointer("/routes")
+            .and_then(Value::as_array)?
+            .iter()
+            .find(|r| text(r, "/addressPrefix") == "0.0.0.0/0" && text(r, "/nextHopType").eq_ignore_ascii_case("virtualappliance"))
+            .map(|r| (text(table, "/name"), text(r, "/nextHopIpAddress")))
+            .filter(|(_, ip)| !ip.is_empty())
+    })
 }
 
 /// Whether the installation answers only inside its network, and the id of the subnet it runs in.
@@ -187,15 +234,9 @@ fn is_resource_id(id: &str) -> bool {
     id.starts_with("/subscriptions/") && id.bytes().all(|b| b.is_ascii_graphic())
 }
 
-/// Next hop of a subnet outside the resource group, for an installation in a network that already existed.
-async fn next_hop_of_subnet(subnet: &str) -> Result<Option<String>, String> {
-    let raw = run_az_stdout(&["network", "vnet", "subnet", "show", "--ids", subnet, "-o", "json"], AZ_TIMEOUT_SECS).await?;
-    let table = rows(&raw).first().map(|r| text(r, "/routeTable/id")).unwrap_or_default();
-    if !is_resource_id(&table) {
-        return Ok(None);
-    }
-    let raw = run_az_stdout(&["network", "route-table", "show", "--ids", &table, "-o", "json"], AZ_TIMEOUT_SECS).await?;
-    Ok(parse_next_hop(&raw))
+/// A network or route table outside the resource group, for an installation in a network that already existed.
+async fn show(kind: &str, id: &str) -> Result<String, String> {
+    run_az_stdout(&["network", kind, "show", "--ids", id, "-o", "json"], AZ_TIMEOUT_SECS).await
 }
 
 /// `GET /v1/azure-installations/resources?subscription_id=&resource_group=`
@@ -255,22 +296,39 @@ pub async fn handle_get_azure_installation_resources(
     let apps = take("apps", apps);
     let apps = parse_apps(&with_running_images(apps, &subscription).await);
     let (access, subnet) = parse_access(&take("environment", environments), &take("cluster", clusters));
-    let (networks, tables) = (take("network", networks), take("routes", tables));
-    let private_endpoints = parse_private_endpoints(&take("private_endpoints", endpoints));
+    let (mut networks, tables) = (take("network", networks), take("routes", tables));
+    let endpoints = take("private_endpoints", endpoints);
+    let (private_endpoints, endpoint_subnets) = (parse_private_endpoints(&endpoints), endpoint_subnets(&endpoints));
 
-    let subnet_network = subnet.split("/subnets/").next().map(last_part).unwrap_or_default();
-    let mut virtual_network = parse_virtual_network(&networks, &subnet_network);
-    let mut next_hop = parse_next_hop(&tables);
-    if virtual_network.is_none() && !subnet_network.is_empty() {
-        virtual_network = Some(AzureVirtualNetwork { name: subnet_network, ..Default::default() });
-        if next_hop.is_none() && is_resource_id(&subnet) {
-            match next_hop_of_subnet(&subnet).await {
-                Ok(found) => next_hop = found,
-                Err(detail) => warnings.push(json!({"part": "routes", "detail": detail})),
+    let network_id = subnet.split("/subnets/").next().unwrap_or_default();
+    let subnet_network = last_part(network_id);
+    let mut virtual_network = parse_virtual_network(&networks, &subnet_network, &subnet, &endpoint_subnets);
+    if virtual_network.is_none() && is_resource_id(network_id) {
+        match show("vnet", network_id).await {
+            Ok(raw) => {
+                virtual_network = parse_virtual_network(&raw, &subnet_network, &subnet, &endpoint_subnets);
+                networks = raw;
             }
+            Err(detail) => warnings.push(json!({"part": "network", "detail": detail})),
         }
+        // Without the right to read it, the name is still known.
+        virtual_network = virtual_network.or(Some(AzureVirtualNetwork { name: subnet_network, ..Default::default() }));
     }
-    let network = AzureNetworkFacts { access, virtual_network, next_hop, private_endpoints };
+    let route = match table_of_subnet(&networks, &subnet) {
+        // Another table in the group says nothing about the way out of the apps.
+        Some(table) if table.is_empty() => None,
+        Some(table) if parse_next_hop(&tables, &table).is_none() && is_resource_id(&table) => match show("route-table", &table).await {
+            Ok(raw) => parse_next_hop(&raw, ""),
+            Err(detail) => {
+                warnings.push(json!({"part": "routes", "detail": detail}));
+                None
+            }
+        },
+        Some(table) => parse_next_hop(&tables, &table),
+        None => parse_next_hop(&tables, ""),
+    };
+    let (route_table, next_hop) = route.unzip();
+    let network = AzureNetworkFacts { access, virtual_network, next_hop, route_table, private_endpoints };
     json_resp(
         StatusCode::OK,
         &json!({

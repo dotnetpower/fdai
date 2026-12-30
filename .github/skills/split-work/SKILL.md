@@ -12,8 +12,9 @@ argument-hint: "The large request to split"
    Shared parts (common styles, navigation, contracts, message catalogs, migrations) belong to one task,
    and it finishes first.
 3. **Write each task down** in a few lines: the result, the files it may edit, what it must not touch, and
-   the check that proves it. Name one task that joins the branches. Only that task updates the
-   shared local services and opens the pull request.
+   the check that proves it. Name each task by its feature, never by a customer, a meeting or a date. Name
+   one task that joins the branches. Only that task updates the shared local services and opens the pull
+   request.
 4. **Show the split** to the user in a short table and start with the first task. Wait for an answer only
    when the split itself changes what the user gets.
 5. **Run it.** Each task gets its own worktree from

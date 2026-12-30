@@ -496,6 +496,34 @@ can_auto_skip_stage() {
 
 emit_stage_start() { _CURRENT_STAGE="$1"; printf 'FDAI_STAGE_START=%s\n' "$1"; }
 emit_stage_done() { printf 'FDAI_STAGE_DONE=%s\n' "$1"; }
+# A large table can take hours. The stage mark tells the Lifecycle Hub that the database still works.
+database_still_changing() { # database_still_changing <start in SECONDS>
+  local minutes=$(( (SECONDS - $1) / 60 ))
+  [[ "$minutes" -lt 1 ]] || echo "[deploy-console-azure] The database is still being changed (${minutes} min). With a lot of data this can take hours."
+  [[ -z "${_CURRENT_STAGE:-}" ]] || printf 'FDAI_STAGE_START=%s\n' "$_CURRENT_STAGE"
+}
+# The same for a command that prints nothing until it ends: start the clock before it and stop it after it.
+_DB_CLOCK_PID=""
+database_clock_start() {
+  (
+    nap=""
+    trap '[[ -z "$nap" ]] || kill "$nap" 2>/dev/null; exit 0' TERM
+    trap - EXIT INT
+    since=$SECONDS
+    while (( SECONDS - since < FDAI_DB_JOB_SECS )); do
+      sleep "${FDAI_DB_PROGRESS_SECS:-60}" >/dev/null 2>&1 & nap=$!
+      wait "$nap" || true
+      database_still_changing "$since"
+    done
+  ) &
+  _DB_CLOCK_PID=$!
+}
+database_clock_stop() {
+  [[ -n "$_DB_CLOCK_PID" ]] || return 0
+  kill -TERM "$_DB_CLOCK_PID" 2>/dev/null || true
+  wait "$_DB_CLOCK_PID" 2>/dev/null || true
+  _DB_CLOCK_PID=""
+}
 emit_stage_skipped() { printf 'FDAI_STAGE_SKIPPED=%s\n' "$1"; }
 emit_stage_repaired() { printf 'FDAI_STAGE_REPAIRED=%s\n' "$1"; }
 
@@ -807,6 +835,7 @@ cleanup_resources() {
     exit "$rc"
   fi
   _CLEANUP_DONE=1
+  database_clock_stop
   fdai_step_stop
   if [[ "${CLEANUP_AKS_MIGRATE_OBJECTS:-0}" == "1" ]] && command -v kubectl >/dev/null 2>&1; then
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete job fdai-pg-migrate --ignore-not-found >/dev/null 2>&1 || true
@@ -5281,9 +5310,11 @@ run_public_managed_pg_migration() {
   TEMP_FILES+=("$PG_MIGRATE_SQL" "$PG_MIGRATE_RUNNER")
   build_migration_sql > "$PG_MIGRATE_SQL"
   fdai_ledger_migrator_script > "$PG_MIGRATE_RUNNER"
+  database_clock_start
   PGPASSWORD="$PUBLIC_PG_PW" PGSSLMODE=require PGHOST="$PG_HOST" PGPORT=5432 PGUSER="$PG_USER" PGDATABASE="$PG_DB" \
     /bin/sh "$PG_MIGRATE_RUNNER" "$PG_MIGRATE_SQL" >"$PG_MIGRATE_LOG" 2>&1
   PG_EXIT=$?
+  database_clock_stop
   set -e
   unset PUBLIC_PG_PW
   az postgres flexible-server firewall-rule delete \
@@ -6389,6 +6420,32 @@ if [[ "$RUNTIME" == "aca" ]]; then
   emit_stage_start db_migrations
   fdai_net_probe_finish || exit 1
   apply_managed_pg_settings || exit 1
+  # A container that never starts has no reason to wait as long as a large table needs.
+  aca_migration_progress() { # aca_migration_progress <job> <execution>: fails when the job should not be waited for
+    (( SECONDS >= _DB_JOB_NEXT )) || return 0
+    _DB_JOB_NEXT=$((SECONDS + ${FDAI_DB_PROGRESS_SECS:-60}))
+    [[ "$_DB_JOB_STARTED" -eq 1 ]] || ! aca_job_runs "$1" "$2" || _DB_JOB_STARTED=1
+    if [[ "$_DB_JOB_STARTED" -eq 1 ]]; then
+      database_still_changing "$_DB_JOB_SINCE"
+    elif (( SECONDS - _DB_JOB_SINCE > ${FDAI_DB_START_SECS:-450} )); then
+      echo "ERROR: the database job '$1' did not start within ${FDAI_DB_START_SECS:-450} seconds." >&2
+      return 1
+    fi
+  }
+  # An earlier run can have ended while its job went on. Deleting that job would waste its work.
+  wait_for_previous_aca_migration() {
+    local since=$SECONDS exec_name
+    while exec_name="$(az containerapp job execution list -g "$RG" -n "$CAJ_MIGRATE_NAME" --query "[?properties.status=='Running' || properties.status=='Processing'].name | [0]" -o tsv </dev/null 2>/dev/null)" \
+      && [[ -n "$exec_name" ]] && aca_job_runs "$CAJ_MIGRATE_NAME" "$exec_name"; do
+      if (( SECONDS - since > FDAI_DB_JOB_SECS )); then
+        echo "ERROR: a database job of an earlier run is still running (${exec_name}). Wait until it ends, then resume." >&2
+        return 1
+      fi
+      echo "[deploy-console-azure] A database job of an earlier run is still changing the database. Waiting for it..."
+      database_still_changing "$since"
+      sleep "${FDAI_DB_PROGRESS_SECS:-60}"
+    done
+  }
   dump_aca_migration_job_logs() {
     local exec_name="${1//[^a-zA-Z0-9_-]/}"
     [[ -n "$exec_name" ]] || return 0
@@ -6463,6 +6520,7 @@ MIG_DOCKER_EOF
 
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
     MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; DB_EXISTS=""; AUTH_OK=0; for _ in $(seq 1 15); do if DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA 2>/dev/null)"; then AUTH_OK=1; break; fi; sleep 2; done; if [ "$AUTH_OK" != "1" ]; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER} after 15 retries." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; '"$(fdai_ledger_migrator_cmd)"
+    wait_for_previous_aca_migration || exit 1
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     for _ in $(seq 1 15); do
       az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query id -o tsv </dev/null >/dev/null 2>&1 || break
@@ -6484,6 +6542,7 @@ MIG_DOCKER_EOF
       --arg pgPw "$PG_PW" \
       --arg pgCaFile "${FDAI_PG_CA_DIR}/ca.crt" \
       --argjson tags "$(az_tags_json_for_component "db-migrator")" \
+      --argjson secs "$FDAI_DB_JOB_SECS" \
       '({
         location: $loc,
         identity: { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } },
@@ -6491,7 +6550,7 @@ MIG_DOCKER_EOF
           environmentId: $envId,
           configuration: {
             triggerType: "Manual",
-            replicaTimeout: 420,
+            replicaTimeout: $secs,
             replicaRetryLimit: 2,
             manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 },
             registries: [{ server: $acr, identity: $uamiId }],
@@ -6532,7 +6591,8 @@ MIG_DOCKER_EOF
       echo "ERROR: ACA migration job '${CAJ_MIGRATE_NAME}' failed provisioning (state=${_mig_prov})." >&2
       exit 1
     fi
-    run_aca_job_execution "$CAJ_MIGRATE_NAME"
+    _DB_JOB_SINCE=$SECONDS _DB_JOB_STARTED=0 _DB_JOB_NEXT=$SECONDS
+    FDAI_ACA_POLL_HOOK=aca_migration_progress run_aca_job_execution "$CAJ_MIGRATE_NAME" "$((FDAI_DB_JOB_SECS / 5))"
     MIG_EXEC_NAME="$ACA_JOB_EXEC"
     MIG_STATUS="$ACA_JOB_STATUS"
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
@@ -6572,6 +6632,7 @@ MIG_PRIV_DOCKER_EOF
     fi
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
     echo "[deploy-console-azure] Running VNet-internal ACA migration job (${CAJ_MIGRATE_NAME}) against private PostgreSQL (${PG_HOST}:5432)..."
+    wait_for_previous_aca_migration || exit 1
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     for _ in $(seq 1 15); do
       az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query id -o tsv </dev/null >/dev/null 2>&1 || break
@@ -6593,6 +6654,7 @@ MIG_PRIV_DOCKER_EOF
       --arg pgDb "$PG_DB" \
       --arg pgPw "$PRIVATE_PG_PW" \
       --argjson tags "$(az_tags_json_for_component "db-migrator")" \
+      --argjson secs "$FDAI_DB_JOB_SECS" \
       '({
         location: $loc,
         identity: { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } },
@@ -6600,7 +6662,7 @@ MIG_PRIV_DOCKER_EOF
           environmentId: $envId,
           configuration: {
             triggerType: "Manual",
-            replicaTimeout: 420,
+            replicaTimeout: $secs,
             replicaRetryLimit: 2,
             manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 },
             registries: [{ server: $acr, identity: $uamiId }],
@@ -6640,7 +6702,8 @@ MIG_PRIV_DOCKER_EOF
       echo "ERROR: ACA migration job '${CAJ_MIGRATE_NAME}' failed provisioning (state=${_mig_prov})." >&2
       exit 1
     fi
-    run_aca_job_execution "$CAJ_MIGRATE_NAME"
+    _DB_JOB_SINCE=$SECONDS _DB_JOB_STARTED=0 _DB_JOB_NEXT=$SECONDS
+    FDAI_ACA_POLL_HOOK=aca_migration_progress run_aca_job_execution "$CAJ_MIGRATE_NAME" "$((FDAI_DB_JOB_SECS / 5))"
     MIG_EXEC_NAME="$ACA_JOB_EXEC"
     MIG_STATUS="$ACA_JOB_STATUS"
     unset PRIVATE_PG_PW
@@ -7991,6 +8054,25 @@ fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-operator "${_K8S_AUTH_VAL
 fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-console "${_K8S_AUTH_VALUES[@]}"
 mount_aks_licensing
 
+# wait_for_aks_migration <job>: fails when the job failed, never started, or needs longer than a large table may take.
+wait_for_aks_migration() {
+  local since=$SECONDS next=$SECONDS started=0 state
+  while (( SECONDS - since < FDAI_DB_JOB_SECS )); do
+    state="$(kubectl -n "$K8S_NAMESPACE" get job "$1" -o json 2>/dev/null \
+      | jq -r '[.status.conditions[]? | select(.status == "True") | .type] as $c
+          | if ($c | index("Complete")) or (.status.succeeded // 0) > 0 then "done" elif $c | index("Failed") then "failed"
+            elif (.status.ready // 0) > 0 or (.status.failed // 0) > 0 then "runs" else "waits" end' 2>/dev/null || true)"
+    case "$state" in done) return 0 ;; failed) return 1 ;; runs) started=1 ;; esac
+    [[ "$started" -eq 1 ]] || (( SECONDS - since < ${FDAI_DB_START_SECS:-450} )) || return 1
+    if [[ "$started" -eq 1 ]] && (( SECONDS >= next )); then
+      next=$((SECONDS + ${FDAI_DB_PROGRESS_SECS:-60}))
+      database_still_changing "$since"
+    fi
+    sleep "${FDAI_ACA_POLL_DELAY:-5}"
+  done
+  return 1
+}
+
 _AKS_MIG_DIGEST="$(compute_migrations_digest)"
 _AKS_MIG_SKIPPED=0
 if can_auto_skip_stage && [[ "$DEFER_PRIVATE_PG_MIGRATION" != "1" && "$DEFER_PUBLIC_PG_MIGRATION" != "1" ]]; then
@@ -8013,10 +8095,12 @@ if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
   PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-aks-pg-migrate-XXXXXX.log)"
   TEMP_FILES+=("$PG_MIGRATE_LOG")
   set +e
+  database_clock_start
   # The pod receives the bundle on stdin and the ledger runner inline; it applies only unrecorded files.
   build_migration_sql | kubectl -n "$K8S_NAMESPACE" exec -i fdai-postgres-0 -- \
     env PGUSER="$PG_USER" PGDATABASE="$PG_DB" /bin/sh -c 'cat > /tmp/fdai-migrations.sql; '"$(fdai_ledger_migrator_cmd)" >"$PG_MIGRATE_LOG" 2>&1
   PG_EXIT=$?
+  database_clock_stop
   set -e
   if [[ "$PG_EXIT" -ne 0 ]] || grep -qiE "FATAL:|could not connect" "$PG_MIGRATE_LOG"; then
     echo "ERROR: AKS PostgreSQL migration failed (exit=${PG_EXIT})" >&2
@@ -8064,7 +8148,7 @@ metadata:
     fdai.io/managed: "true"
 spec:
   backoffLimit: 2
-  activeDeadlineSeconds: 300
+  activeDeadlineSeconds: ${FDAI_DB_JOB_SECS}
   template:
     metadata:
       labels:
@@ -8108,7 +8192,7 @@ spec:
           configMap:
             name: fdai-pg-migration-sql
 MIGJOB_EOF
-  if ! kubectl -n "$K8S_NAMESPACE" wait --for=condition=complete job/fdai-pg-migrate --timeout=300s >/dev/null 2>&1; then
+  if ! wait_for_aks_migration fdai-pg-migrate; then
     echo "ERROR: AKS Private PostgreSQL migration job failed; printing job logs:" >&2
     kubectl -n "$K8S_NAMESPACE" logs job/fdai-pg-migrate >&2 2>/dev/null || true
     unset PRIVATE_PG_PW

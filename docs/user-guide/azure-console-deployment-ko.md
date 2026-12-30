@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: e2af6afd1d32b42796f8a42be476494798310f20
-translation_revised: 2026-12-29
+translation_source_sha: 979de82a639de19e1dd9bc40dcdb30d50274a0ac
+translation_revised: 2026-12-30
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -631,8 +631,9 @@ fdai-hub update-console --resource-group <resource-group> --yes
   실행할 명령을 출력합니다. 이 확인을 건너뛰려면 `--skip-openai-access`를 사용하세요.
 - AI 모델이 있는지 확인하고 결과를 계획의 `AI model` 항목에 표시합니다. 모델이 연결된 앱이 없거나 FDAI가
   만든 모델이 삭제되었으면, 계획을 승인한 뒤 모델을 연결하거나 만듭니다. 이미 있는 모델과 직접 선택한
-  계정은 바꾸지 않습니다. 할당량이 없는 경우처럼 모델을 만들 수 없어도 업데이트는 완료되고, 원인과 할
-  일을 출력합니다. 모델을 만들지 않으려면 `--ai-model existing`을, 확인을 건너뛰려면 `--skip-ai-model`을
+  계정은 바꾸지 않습니다. 정책이 막거나 할당량이 없어 모델을 만들 수 없어도 업데이트는 완료되고,
+  원인과 할 일을 출력합니다. Azure가 응답하지 않으면 확인은 2분, 만들기는 10분 뒤에 기다리기를 멈추고
+  업데이트를 계속합니다. 모델을 만들지 않으려면 `--ai-model existing`을, 확인을 건너뛰려면 `--skip-ai-model`을
   사용하세요. `--ai-model existing`으로 설치한 환경은 이 선택을 리소스 그룹 태그에 보관합니다.
 - `https://hub.msfdai.com`에서 만료되지 않고 회수되지 않은(`recalled_at == null`) 최신 SemVer
   릴리스를 자동 선택합니다(기본 `--channel RELEASE`, 특정 버전 지정은 `--version <semver>`).
@@ -738,8 +739,9 @@ Console에서 **운영 규칙 > 필수 관제**를 엽니다. **먼저 설정할
 | 정상 작업 | Console 소유자 | 없음 |
 
 관리자는 별도 창에서 Microsoft에 로그인합니다. 로그인 정보는 그 창에만 있고, FDAI는 누가 무엇을
-바꿨는지만 기록합니다. 이 버전보다 먼저 만든 설치에는 그 창의 리디렉션 URI가 없습니다. 위 설명대로
-추가하거나 창에 나오는 명령을 사용합니다.
+바꿨는지만 기록합니다. 예전에 만든 설치에는 그 창의 리디렉션 URI가 없습니다. Container Apps에서는
+업데이트가 기존 주소를 그대로 두고 이 주소를 추가합니다. Entra 앱을 바꿀 권한이 없으면 업데이트는
+계속 진행하고 Entra 관리자가 실행할 명령을 보여 줍니다.
 
 중지된 AKS 클러스터를 시작하려면 다음 명령을 실행하세요.
 

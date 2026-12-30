@@ -13,7 +13,8 @@ A live Azure test needs the user's request. For the installation itself use `azu
    stays overnight or for GPU, AKS, a firewall, or several virtual machines.
 2. **Names and tags.** Put everything in new resource groups named `rg-fdai-test-<topic>`, or
    `fdai-<topic>-rg-test` when the installer chooses the name. Tag each group
-   `fdai:test=<topic>` and `fdai:delete-after=<YYYY-MM-DD>`. Never put a test into an existing group.
+   `fdai:test=<topic>` and `fdai:delete-after=<YYYY-MM-DD>`. The topic names the feature, never a customer
+   or a meeting, because names of test resources end up in evidence comments. Never put a test into an existing group.
 3. **Keep a list** in the project memory from the first resource on, so that another session can clean up
    when this one ends. Include what lies outside the groups: Entra apps, role assignments, peerings on a hub
    network, DNS records.

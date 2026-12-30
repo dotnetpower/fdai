@@ -39,6 +39,7 @@
 #     [--allow-skew] \
 #     [--accept-network-changes] \
 #     [--pre-migration-dump] \
+#     [--check-database] [--accept-database-changes] [--without-database-backup] [--grow-database-disk <GiB>] \
 #     [--installation-report on|off] \
 #     [--dry-run] \
 #     [--yes|-y]
@@ -81,6 +82,14 @@
 # or peering to the firewall, so it ends before the first change with exit code 3 and prints the commands that
 # repair it. --accept-network-changes goes on although the network was changed.
 #
+# Database: before the first change a job next to the database runs the missing migrations against the real data and
+# rolls them back. The update stops with exit code 3, and nothing is changed, when stored rows break a new rule, when
+# somebody changed a table by hand, when there is too little space, or when stored data would be removed. It then
+# prints the reason as FDAI_DATABASE_JSON={...}. --check-database with --dry-run runs only this check: it copies the
+# migrator image into the registry and starts one job that it deletes again. --accept-database-changes agrees to
+# the removal. --grow-database-disk enlarges the disk of Azure Database for PostgreSQL, which cannot shrink again.
+# A database in the installation itself is backed up into its volume first (fdai-pre-update.dump).
+#
 # A stopped AKS cluster ends the run with exit code 2 and prints the command that starts it.
 #
 # Exit codes: 0 ok, 1 failure (auto-rolled back), 2 usage/precondition, 3 guard (downgrade /
@@ -109,6 +118,8 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/manual-changes.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/private-endpoint.sh"
 # shellcheck source=lib/ai-model.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/ai-model.sh"
+# shellcheck source=lib/database-update.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/database-update.sh"
 FDAI_LOG_TAG="update-console-azure"
 
 RG=""
@@ -147,6 +158,10 @@ OVERRIDE_LIFECYCLE_AGENT=0
 ALLOW_SKEW=0
 ACCEPT_NETWORK_CHANGES=0
 PRE_MIGRATION_DUMP=0
+CHECK_DATABASE=0
+ACCEPT_DATABASE_CHANGES=0
+WITHOUT_DATABASE_BACKUP=0
+GROW_DATABASE_DISK=""
 ROLLBACK_SNAPSHOT=""
 DRY_RUN=0
 AUTO_YES=0
@@ -156,6 +171,8 @@ TEMP_FILES=()
 _CLEANUP_DONE=0
 UPDATE_STAGE=""
 REPORT_STATE_ON_EXIT=0
+# Command that deletes the job of a database check. Everything a check does is rolled back, so it can end at any time.
+DB_CHECK_JOB_DELETE=()
 
 # update_stage <name>: ends the current stage and starts the next. The Hub measures the time of each stage.
 update_stage() {
@@ -175,6 +192,7 @@ cleanup() {
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
+  if [[ "$rc" -ge 130 && "${#DB_CHECK_JOB_DELETE[@]}" -gt 0 ]]; then "${DB_CHECK_JOB_DELETE[@]}" </dev/null >/dev/null 2>&1 || true; fi
   fdai_release_install_lock
   exit "$rc"
 }
@@ -227,6 +245,10 @@ while [[ $# -gt 0 ]]; do
     --allow-skew) ALLOW_SKEW=1; shift ;;
     --accept-network-changes) ACCEPT_NETWORK_CHANGES=1; shift ;;
     --pre-migration-dump) PRE_MIGRATION_DUMP=1; shift ;;
+    --check-database) CHECK_DATABASE=1; shift ;;
+    --accept-database-changes) ACCEPT_DATABASE_CHANGES=1; shift ;;
+    --without-database-backup) WITHOUT_DATABASE_BACKUP=1; shift ;;
+    --grow-database-disk) require_opt_arg "$1" "$#"; GROW_DATABASE_DISK="$2"; shift 2 ;;
     --installation-report) require_opt_arg "$1" "$#"; fdai_installation_report_option "$2" || exit 2; shift 2 ;;
     --rollback) require_opt_arg "$1" "$#"; ROLLBACK_SNAPSHOT="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -247,6 +269,21 @@ fi
 if [[ ! "$AI_MODEL_MODE" =~ ^(|auto|existing)$ ]]; then
   echo "ERROR: --ai-model must be 'auto' or 'existing' (got '${AI_MODEL_MODE}')" >&2
   exit 2
+fi
+
+if [[ "$CHECK_DATABASE" -eq 1 && ( "$DRY_RUN" -ne 1 || "$SKIP_MIGRATIONS" -eq 1 ) ]]; then
+  echo "ERROR: --check-database belongs to --dry-run and needs the migrations. An update always checks the database." >&2
+  exit 2
+fi
+if [[ -n "$GROW_DATABASE_DISK" ]]; then
+  if [[ " $FDAI_DB_DISK_SIZES " != *" ${GROW_DATABASE_DISK} "* ]]; then
+    echo "ERROR: --grow-database-disk must be one of ${FDAI_DB_DISK_SIZES} (GiB)." >&2
+    exit 2
+  fi
+  if [[ "$SKIP_MIGRATIONS" -eq 1 ]]; then
+    echo "ERROR: --grow-database-disk needs the migrations (omit --skip-migrations)." >&2
+    exit 2
+  fi
 fi
 
 case "$RUNTIME" in
@@ -839,6 +876,7 @@ AUTH_CONFIG_NEEDS_REPAIR=0
 AUTH_CONFIG_JSON=""
 AUTH_DRIFT_REASONS=()
 AUTH_WARNINGS=()
+AUTH_APP_WARNING=""
 AUTH_OWNER_HANDOFF_CLI=""
 OPENAI_GRANTS=()
 OPENAI_WARNINGS=()
@@ -1444,6 +1482,24 @@ build_expected_console_redirects_json() {
   fi
 }
 
+# The sign-in settings that the Console needs in its Entra app. Existing addresses stay. The window that
+# turns on logs signs in by itself, so it needs its own single-page address. The filter has no single
+# quote, because the administrator command quotes it.
+# shellcheck disable=SC2016
+ENTRA_SIGN_IN_JQ='{
+  web: {
+    redirectUris: (((.web.redirectUris // []) + $add) | unique),
+    implicitGrantSettings: ((.web.implicitGrantSettings // {}) + {enableIdTokenIssuance: true})
+  },
+  spa: {redirectUris: (((.spa.redirectUris // []) + [$add[] | split("/.auth/")[0] + "/setup/logs"]) | unique)}
+}'
+
+# One line that an Entra administrator runs in Azure Cloud Shell. It reads the app first, so it is safe to repeat.
+entra_sign_in_admin_command() {
+  printf "az ad app show --id %s -o json | jq -c --argjson add '%s' '%s' > fdai-sign-in.json && az rest --method PATCH --uri \"%s/v1.0/applications(appId='%s')\" --headers Content-Type=application/json --body @fdai-sign-in.json" \
+    "$AUTH_APP_ID" "$(build_expected_console_redirects_json | jq -c .)" "$(tr -s '\n ' ' ' <<<"$ENTRA_SIGN_IN_JQ" | sed 's/ $//')" "$FDAI_GRAPH_ENDPOINT" "$AUTH_APP_ID"
+}
+
 inspect_auth_and_config_preflight() {
   echo "[update-console-azure] Running auth & configuration preflight..."
   if [[ "$RUNTIME" == "aca" ]]; then
@@ -1563,8 +1619,8 @@ inspect_auth_and_config_preflight() {
         fi
         exp_redirects="$(build_expected_console_redirects_json)"
         missing_redirects="$(jq -r --argjson exp "$exp_redirects" '
-          (.web.redirectUris // []) as $cur
-          | [$exp[] | select(($cur | index(.)) == null)] | join(", ")
+          ($exp - (.web.redirectUris // []))
+          + ([$exp[] | split("/.auth/")[0] + "/setup/logs"] - (.spa.redirectUris // [])) | join(", ")
         ' <<<"$app_json" 2>/dev/null || true)"
         if [[ -n "$missing_redirects" ]]; then
           AUTH_APP_NEEDS_PATCH=1
@@ -1586,6 +1642,8 @@ inspect_auth_and_config_preflight() {
             fi
           fi
         fi
+      elif [[ "$SKIP_AUTH_REPAIR" -eq 0 ]]; then
+        AUTH_APP_WARNING="the sign-in app could not be read, so its sign-in addresses were not checked. If turning on logs in the Console fails at the sign-in, an Entra administrator can run: $(entra_sign_in_admin_command)"
       fi
     fi
   elif [[ "$RUNTIME" == "aks" ]]; then
@@ -1909,6 +1967,7 @@ inspect_openai_access() {
   [[ "$SKIP_OPENAI_ACCESS" -eq 0 ]] || return 0
   local comp app cfg endpoint principal account
   local -A accounts=()
+  local FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_READ_SECS))
   AKS_IDENTITIES_JSON='{}'
   if [[ "$RUNTIME" == "aks" ]]; then
     AKS_IDENTITIES_JSON="$(az identity list -g "$RG" -o json 2>/dev/null | jq -c 'map({key: .id, value: {clientId, principalId}}) | from_entries' 2>/dev/null || true)"
@@ -1954,7 +2013,7 @@ inspect_openai_access() {
 
 # Never fails the update: a missing AI role does not make the new release unhealthy.
 grant_openai_access() {
-  local item comp principal account err
+  local item comp principal account err FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_READ_SECS))
   for item in "${OPENAI_GRANTS[@]}"; do
     IFS='|' read -r comp principal account <<<"$item"
     if err="$(fdai_ensure_openai_role "$principal" "$account" 2>&1)"; then
@@ -1966,8 +2025,9 @@ grant_openai_access() {
   done
 }
 
-print_openai_warnings() {
+print_access_warnings() {
   local msg
+  [[ -z "$AUTH_APP_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_APP_WARNING}" >&2
   [[ -z "$AI_MODEL_WARNING" ]] || echo "[update-console-azure] WARNING: ${AI_MODEL_WARNING}" >&2
   [[ "${#OPENAI_WARNINGS[@]}" -gt 0 ]] || return 0
   for msg in "${OPENAI_WARNINGS[@]}"; do
@@ -2019,7 +2079,7 @@ az_tag_args_for_component() { AZ_COMP_AAZ_TAG_CLI_ARGS=(--tags "$(az_tags_json_f
 shell_escape_single_quotes() { printf '%s' "${1//\'/\'\\\'\'}"; }
 
 inspect_ai_model() {
-  local comp cfg account deployment list mode gone=0 rc=0
+  local comp cfg account deployment list mode gone=0 rc=0 FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_READ_SECS))
   if [[ "$SKIP_OPENAI_ACCESS" -ne 0 || "$SKIP_AI_MODEL" != "0" ]]; then AI_MODEL_STATUS="skipped"; return 0; fi
   if [[ "$AI_UNREADABLE" -eq 1 || "${#AI_APPS[@]}" -eq 0 ]]; then AI_MODEL_STATUS="not checked (the settings of the apps could not be read)"; return 0; fi
   prepare_ai_model_context
@@ -2041,7 +2101,7 @@ inspect_ai_model() {
   done
   AI_MODEL_TARGETS+=("${AI_UNBOUND[@]}")
   if [[ "${#AI_MODEL_TARGETS[@]}" -eq 0 ]]; then
-    AI_MODEL_STATUS="ready"
+    AI_MODEL_STATUS="exists; the connection from the apps is not tested"
     [[ "$gone" -eq 0 ]] || AI_MODEL_STATUS="MISSING (the chosen model was deleted)"
     return 0
   fi
@@ -2082,6 +2142,7 @@ inspect_ai_model() {
         3) openai_unbound region "region ${REGION} offers none of ${OAI_MODEL_PREFERENCE[*]}. Use a model in another region: create it, then connect it in the Console"; ai_model_missing; return 0 ;;
         4) openai_unbound quota "$(openai_quota_reason)"; ai_model_missing; return 0 ;;
       esac
+      if openai_time_is_up; then openai_unbound network "the models of region ${REGION} could not be read"; ai_model_missing; return 0; fi
     fi
   fi
   AI_MODEL_PENDING=1
@@ -2315,33 +2376,18 @@ report_installation() {
   fdai_installation_report_send update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "${ACA_REGION:-$RG_LOCATION}" "$RESOLVED_VERSION" update
 }
 self_hosted_backup_command() {
-  # self_hosted_backup_command <dsn> <host>
+  # self_hosted_backup_command <dsn> <host>: prints a command that backs up a database of the installation
+  # itself by hand. The file has a name of its own, so the backup of the update does not replace it.
   local dsn="$1" host="$2" rest user db dump
   rest="${dsn#*://}"; user="${rest%%:*}"
   db="${rest#*@}"; db="${db#*/}"; db="${db%%\?*}"
   [[ "$user" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
-  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-manual.dump"
   if [[ "$RUNTIME" == "aca" && ( "$host" != *.* || "$host" == *.azurecontainerapps.io ) ]]; then
-    echo "  az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
+    echo "az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
   elif [[ "$RUNTIME" == "aks" && "${host%%.*}" == "fdai-postgres" ]]; then
-    echo "  kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
+    echo "kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
   fi
-}
-
-# suggest_backup: a preview is the moment to make a backup. Reads the user and the name of the database, no password.
-suggest_backup() {
-  local spec name user db cmd
-  [[ "$SKIP_MIGRATIONS" -eq 0 ]] || return 0
-  if [[ "$RUNTIME" == "aca" ]]; then
-    spec="$(jq -c 'first(.[]? | {n: .name, e: (.properties.template.containers[0].env // [])} | select(any(.e[]; .name == "POSTGRES_DB"))) // empty' <<<"$ACA_APPS_JSON" 2>/dev/null)" || return 0
-  else
-    spec="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o json 2>/dev/null \
-      | jq -c '{n: .metadata.name, e: (.spec.template.spec.containers[0].env // [])}' 2>/dev/null)" || return 0
-  fi
-  [[ -n "$spec" ]] || return 0
-  IFS=$'\t' read -r name user db < <(jq -r '(.e | map({key: .name, value: (.value // "")}) | from_entries) as $e | [.n, $e.POSTGRES_USER // "", $e.POSTGRES_DB // ""] | @tsv' <<<"$spec")
-  cmd="$(self_hosted_backup_command "postgres://${user}:-@${name}/${db}" "$name")"
-  [[ -z "$cmd" ]] || echo "[update-console-azure] WARNING: the database '${name}' has no automatic backup. Make one before the update:${cmd# }"
 }
 
 # print_final_state: what runs now, one line per app and job. The Hub puts it into the report of the run.
@@ -2371,6 +2417,530 @@ record_baseline() {
   fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "$RESOLVED_VERSION" "$WORKLOAD_SUBNET_ID" "$ns" "${T_NAME[*]}"
 }
 
+# ---------------------------------------------------------------------------
+# Database: migrator image, check, restore point and migrations. The preview uses the check, so these functions come first.
+# ---------------------------------------------------------------------------
+MIGRATOR_IMAGE_REF=""
+
+# Azure copies the images server-side, so a registry without public network access stays private.
+import_failed_hint() {
+  [[ "${TARGET_ACR_PUBLIC_ACCESS,,}" == "disabled" ]] || return 0
+  echo "[update-console-azure] No app or database was changed. The registry has no public network access, so it must allow trusted Azure services. If it does not, run this command and start the update again:" >&2
+  echo "  az acr update -g ${TARGET_ACR_RG} -n ${TARGET_ACR_NAME} --allow-trusted-services true" >&2
+}
+
+# prepare_migrator_image: sets MIGRATOR_IMAGE_REF to an image that the installation can pull.
+prepare_migrator_image() {
+  local mig_repo mig_dg
+  if [[ -z "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
+    if [[ "${ALLOW_UNSIGNED:-0}" == "1" ]]; then
+      echo "[update-console-azure] WARNING: release '${RESOLVED_VERSION}' has no digest-pinned pg-migrator; skipping automated migration (mutable tag fallback disabled)." >&2
+      return 0
+    fi
+    echo "ERROR: release '${RESOLVED_VERSION}' is missing a digest-pinned pg-migrator image (refusing mutable tag fallback; pass --skip-migrations or --allow-unsigned)." >&2
+    exit 1
+  fi
+  mig_repo="${TARGET_REPOS[pg-migrator]}"
+  mig_dg="${TARGET_DIGESTS[pg-migrator]}"
+  if [[ "$USE_DIRECT_PULL" -ne 0 ]]; then
+    MIGRATOR_IMAGE_REF="${SOURCE_REGISTRY}/${mig_repo}@${mig_dg}"
+    return 0
+  fi
+  echo "[update-console-azure] Importing DB migrator ${SOURCE_REGISTRY}/${mig_repo}@${mig_dg} -> ${TARGET_ACR_NAME}/${mig_repo}:${RESOLVED_VERSION}..."
+  if ! az acr import -n "$TARGET_ACR_NAME" \
+    --source "${SOURCE_REGISTRY}/${mig_repo}@${mig_dg}" \
+    -t "${mig_repo}:${RESOLVED_VERSION}" \
+    --force -o none; then
+    echo "ERROR: failed to import signed DB migrator ${SOURCE_REGISTRY}/${mig_repo}@${mig_dg}." >&2
+    import_failed_hint
+    exit 1
+  fi
+  MIGRATOR_IMAGE_REF="${TARGET_ACR_LOGIN}/${mig_repo}@${mig_dg}"
+}
+
+# finish_database_job <check|update> <1 when the job succeeded> <delete command...>: reports DB_LOG and ends the
+# script when the database cannot be updated. A stopped check changed nothing, so its job has no value any more.
+finish_database_job() {
+  local mode="$1" ok="$2" result
+  shift 2
+  if ! fdai_db_read_result; then
+    [[ "$ok" -eq 1 && "$mode" == "update" ]] && return 0
+    if [[ "$ok" -eq 1 ]]; then
+      "$@" >/dev/null 2>&1 || true
+      echo "ERROR: the database was checked, but the result could not be read from the logs of the job. The update makes the same check before it changes anything." >&2
+      exit 1
+    fi
+    return 0
+  fi
+  result="$(jq -r .result <<<"$DB_RESULT")"
+  if [[ "$result" == "blocked" ]]; then
+    "$@" >/dev/null 2>&1 || true
+    echo "ERROR: The database was not changed, because $(fdai_db_explain)" >&2
+    exit 3
+  elif [[ "$result" == "failed" ]]; then
+    echo "ERROR: A database change failed and was undone, because $(fdai_db_explain) The apps were not changed, and the next update continues at this change." >&2
+  fi
+  case "$(jq -r '.backup // empty' <<<"$DB_RESULT")" in
+    done) echo "[update-console-azure] Verified: the database was backed up to /var/lib/postgresql/data/fdai-pre-update.dump on its own volume before the change." ;;
+    no_room | failed) echo "[update-console-azure] WARNING: the database $([[ "$mode" == check ]] && echo "will be updated" || echo "was updated") without a backup, because $([[ "$(jq -r .backup <<<"$DB_RESULT")" == no_room ]] && echo "its volume has too little space for one" || echo "making it failed"). No stored data $([[ "$mode" == check ]] && echo "is" || echo "was") removed." >&2 ;;
+    *) if jq -e '.pending == 0 and (.applied // 0) == 0 and .managed != true and (.result == "ok" or .result == "updated")' >/dev/null <<<"$DB_RESULT"; then
+        echo "[update-console-azure] The database needs no change, so no backup $([[ "$mode" == check ]] && echo "will be" || echo "was") made."
+      fi ;;
+  esac
+}
+
+# run_database_job <check|update>
+run_database_job() {
+  if [[ "$RUNTIME" == "aca" ]]; then
+    run_aca_migration_job "$MIGRATOR_IMAGE_REF" "$1"
+  else
+    run_aks_migration_job "$MIGRATOR_IMAGE_REF" "$1"
+  fi
+}
+
+# The preview has read what Azure knows about the disk. The check runs only when a person asked for it.
+preview_database() {
+  local host dsn
+  [[ "$SKIP_MIGRATIONS" -eq 0 && "$ALL_ALREADY_CURRENT" -eq 0 ]] || return 0
+  dsn="$(read_db_url 2>/dev/null || true)"
+  host="$(database_host_of "$dsn")"
+  # Shown on the page of the Lifecycle Hub. It never holds the password.
+  [[ -z "$host" ]] || DB_BACKUP_COMMAND="$(self_hosted_backup_command "$dsn" "$host")"
+  unset dsn
+  [[ "${host,,}" != *".${FDAI_PG_DNS_SUFFIX,,}" ]] || fdai_db_server_facts "$RG" "${host%%.*}"
+  if [[ "$CHECK_DATABASE" -eq 1 ]]; then
+    update_stage database
+    echo "[update-console-azure] Checking the database with the changes of release '${RESOLVED_VERSION}'. Everything the check does is rolled back."
+    if [[ -n "$GROW_DATABASE_DISK" && -n "$DB_DISK_GB" && "$GROW_DATABASE_DISK" -gt "$DB_DISK_GB" ]]; then
+      # The disk grows only in the update itself, so the check counts the space that it will add.
+      [[ -z "$DB_FREE_MB" ]] || DB_FREE_MB=$((DB_FREE_MB + (GROW_DATABASE_DISK - DB_DISK_GB) * 1024))
+      DB_DISK_GB="$GROW_DATABASE_DISK"
+    fi
+    prepare_migrator_image
+    [[ -n "$MIGRATOR_IMAGE_REF" ]] || return 0
+    run_database_job check
+    DB_CHECK_JOB_DELETE=()
+    update_stage ""
+  elif [[ -n "$host" ]]; then
+    jq -cn --arg server "$DB_SERVER" --arg disk "$DB_DISK_GB" --arg free "$DB_FREE_MB" --arg auto "$DB_AUTOGROW" --arg backup "$DB_BACKUP_COMMAND" '
+      {mode: "plan", result: "not_checked", managed: ($server != "")}
+      + (if $disk != "" then {disk_gb: ($disk | tonumber), autogrow: ($auto == "Enabled")} else {} end)
+      + (if $backup != "" then {backup_command: $backup} else {} end)
+      + (if $free != "" then {free_mb: ($free | tonumber)} else {} end) | "FDAI_DATABASE_JSON=" + tojson' -r
+  fi
+}
+
+# database_host_of <dsn>: prints the host only. An address of an unexpected form prints nothing, because a
+# wrong guess could show a part of the password.
+database_host_of() {
+  [[ "$1" =~ ^postgres(ql)?://[^/?#@]+@([A-Za-z0-9.-]+)(:[0-9]+)?([/?]|$) ]] || return 0
+  printf '%s' "${BASH_REMATCH[2]}"
+}
+
+read_db_url() {
+  if [[ "$RUNTIME" == "aca" ]]; then
+    local ref_app="${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-}}}"
+    [[ -n "$ref_app" ]] || return 1
+    az_read containerapp secret show -g "$RG" -n "$ref_app" --secret-name fdai-database-url --query value -o tsv
+  else
+    fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_DATABASE_URL fdai-kv-core fdai-kv-operator fdai-kv-console fdai-db-secret
+  fi
+}
+
+# Name of the Kubernetes Secret that holds the database URL. The running apps keep an fdai-kv-* Secret alive.
+aks_db_secret_name() {
+  local name
+  for name in fdai-kv-core fdai-kv-operator fdai-kv-console; do
+    if kubectl -n "$K8S_NAMESPACE" get secret "$name" >/dev/null 2>&1; then
+      printf '%s' "$name"
+      return 0
+    fi
+  done
+  printf 'fdai-db-secret'
+}
+
+pg_dump_from_dsn() {
+  # pg_dump_from_dsn <dsn> <out-file>  (credentials only via a 0600 PGPASSFILE, never argv)
+  local dsn="$1" out="$2" rest creds hostpart user pass hostport host port db passfile rc=0
+  rest="${dsn#*://}"; creds="${rest%%@*}"; hostpart="${rest#*@}"
+  user="${creds%%:*}"; pass="${creds#*:}"
+  hostport="${hostpart%%/*}"; host="${hostport%%:*}"
+  port=5432; [[ "$hostport" == *:* ]] && port="${hostport##*:}"
+  db="${hostpart#*/}"; db="${db%%\?*}"
+  user="$(printf '%b' "${user//%/\\x}")"; pass="$(printf '%b' "${pass//%/\\x}")"
+  passfile="$(mktemp "${TMPDIR:-/tmp}/.fdai-update-pgpass-XXXXXX")"
+  TEMP_FILES+=("$passfile")
+  chmod 600 "$passfile"
+  pass="${pass//\\/\\\\}"; pass="${pass//:/\\:}"
+  printf '%s:%s:%s:%s:%s\n' "$host" "$port" "$db" "$user" "$pass" > "$passfile"
+  unset pass
+  env PGPASSFILE="$passfile" PGHOST="$host" PGPORT="$port" PGUSER="$user" PGDATABASE="$db" \
+    PGSSLMODE="${FDAI_UPDATE_PGSSLMODE:-require}" pg_dump --format=custom --no-owner --no-privileges --file="$out" || rc=$?
+  rm -f "$passfile"
+  return "$rc"
+}
+
+# Prints the command that backs up a database that runs in the installation itself. It accepts
+# connections only from inside, so pg_dump on this machine usually cannot reach it.
+record_db_restore_point() {
+  local db_url host pitr dump_file backup_cmd=""
+  if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
+    echo "ERROR: could not read the database URL to record a restore point; aborting before migrations (pass --skip-migrations only if schema is already compatible)." >&2
+    exit 1
+  fi
+  host="${db_url#*://}"; host="${host##*@}"; host="${host%%[:/?]*}"; host="${host,,}"
+  pitr="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  snapshot_set pitr_restore_point "$pitr"
+  snapshot_set database_server "$host"
+  if [[ "$host" == *".${FDAI_PG_DNS_SUFFIX,,}" ]]; then
+    echo "[update-console-azure] PITR restore point recorded before migrations: ${pitr} (az postgres flexible-server restore --source-server ${host%%.*} --restore-time ${pitr} ...)."
+    # Before the migrations, because new indexes need room.
+    fdai_pg_enable_storage_growth "$RG" "${host%%.*}"
+    fdai_db_server_facts "$RG" "${host%%.*}"
+    [[ -z "$GROW_DATABASE_DISK" ]] || fdai_db_grow_disk "$RG" "$GROW_DATABASE_DISK" || exit 1
+  else
+    [[ -z "$GROW_DATABASE_DISK" ]] || fdai_db_grow_disk "$RG" "$GROW_DATABASE_DISK" || exit 1
+    backup_cmd="$(self_hosted_backup_command "$db_url" "$host")"
+    echo "[update-console-azure] The database '${host}' has no backup by Azure. If this update changes it, a backup is made on its own volume first (time before the update: ${pitr})."
+  fi
+  if [[ "$PRE_MIGRATION_DUMP" -eq 1 ]]; then
+    command -v pg_dump >/dev/null 2>&1 || { echo "ERROR: --pre-migration-dump requires pg_dump on PATH." >&2; exit 2; }
+    dump_file="${SNAPSHOT_FILE%.json}.pre-migration.dump"
+    echo "[update-console-azure] Taking pre-migration pg_dump to ${dump_file} (0600)..."
+    if ! (umask 077; pg_dump_from_dsn "$db_url" "$dump_file"); then
+      echo "ERROR: pre-migration pg_dump failed; aborting before migrations (no schema changes applied)." >&2
+      if [[ -n "$backup_cmd" ]]; then
+        echo "This database accepts connections only from inside the installation. Run this command, then update again without --pre-migration-dump: ${backup_cmd}" >&2
+      fi
+      exit 1
+    fi
+    chmod 600 "$dump_file"
+    snapshot_set pre_migration_dump "$dump_file"
+  fi
+  unset db_url
+}
+
+# Migrator command: prebuilt images bake /tmp/fdai-migrations.sql plus an older entrypoint that
+# replays the whole bundle (which fails on any existing database), so every job overrides the
+# entrypoint with the ledger runner from lib/az-common.sh. It applies each migration file at most
+# once, in its own transaction, recorded in public.fdai_schema_migrations.
+
+# Azure names no address when a firewall stops the sign-in that comes before an image pull. With a default
+# route to a firewall this is the usual cause, so name the address in words that the Lifecycle Hub lists.
+refused_pull_host() { # refused_pull_host <what Azure said>: prints the address, or fails for another cause
+  [[ "$RUNTIME" == "aca" && -n "${MC_NET_HOP:-}" ]] || return 1
+  grep -qiE 'unable to pull image|required network access being blocked|operation expired' <<<"$1" || return 1
+  local host="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
+  host="${host#https://}"
+  printf '%s' "${host%%/*}"
+}
+
+print_refused_pull() { # print_refused_pull <what Azure said>
+  local host
+  host="$(refused_pull_host "$1")" || return 0
+  echo "ERROR: Azure Container Apps could not pull the image, most likely because it failed to connect to ${host} through the firewall ${MC_NET_HOP}. Allow TCP 443 to this address from the FDAI network." >&2
+}
+
+run_aca_migration_job() {
+  local mig_img="$1" mode="$2"
+  local db_url
+  if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
+    echo "ERROR: could not read 'fdai-database-url' secret from '${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-?}}}'; aborting before workload rollout (pass --skip-migrations only if schema is already compatible)." >&2
+    exit 1
+  fi
+  local job_name="caj-fdai-update-migrate"
+  echo "[update-console-azure] Running ACA DB $([[ "$mode" == check ]] && echo check || echo migration) job '${job_name}' (${mig_img})..."
+  local _jrc=0 running
+  az_read containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null || _jrc=$?
+  if [[ "$_jrc" -eq 0 ]]; then
+    running="$(az containerapp job execution list -g "$RG" -n "$job_name" --query "[?properties.status=='Running' || properties.status=='Processing'].name" -o tsv 2>/dev/null || echo unknown)"
+    if [[ -n "$running" ]]; then
+      echo "ERROR: a previous migration execution of '${job_name}' is still running (${running//$'\n'/,}); refusing to delete it. Wait for it to finish and retry." >&2
+      exit 1
+    fi
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null
+    for _ in $(seq 1 15); do
+      az containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null 2>&1 || break
+      sleep 3
+    done
+  elif [[ "$_jrc" -ne 3 ]]; then
+    echo "ERROR: could not inspect existing migration job '${job_name}'." >&2
+    exit 1
+  fi
+
+  local reg_cfg='[]'
+  local id_cfg='{"type":"None"}'
+  if [[ "$USE_DIRECT_PULL" -eq 0 && -n "$ACA_UAMI_MIGRATE" ]]; then
+    reg_cfg="$(jq -cn --arg s "$TARGET_ACR_LOGIN" --arg i "$ACA_UAMI_MIGRATE" '[{server:$s, identity:$i}]')"
+    id_cfg="$(jq -cn --arg i "$ACA_UAMI_MIGRATE" '{type:"UserAssigned", userAssignedIdentities:{($i):{}}}')"
+  fi
+
+  # The database URL of a self-hosted PostgreSQL names a CA file, so the job needs that file too.
+  local pg_ca=""
+  if [[ "$db_url" == *"sslrootcert=${FDAI_PG_CA_DIR}/"* ]]; then
+    pg_ca="$(az_read containerapp secret show -g "$RG" -n "${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-}}}" \
+      --secret-name "$FDAI_PG_CA_NAME" -o json | jq -r '.value // empty')" || pg_ca=""
+    if [[ -z "$pg_ca" ]]; then
+      echo "ERROR: could not read the CA certificate of the database ('${FDAI_PG_CA_NAME}'); aborting before workload rollout. Run deploy-console-azure.sh again to restore it." >&2
+      exit 1
+    fi
+  fi
+
+  local mig_cmd
+  mig_cmd="set -eu; $(fdai_ledger_migrator_cmd)"
+
+  local job_loc="${ACA_REGION:-$RG_LOCATION}"
+  # The DB URL reaches jq via stdin (--rawfile /dev/stdin) and ARM via stdin: never argv or a temp file.
+  local job_body
+  job_body="$(printf '%s' "$db_url" | jq -n \
+    --arg loc "$job_loc" \
+    --arg envId "$ACA_ENV_ID" \
+    --arg img "$mig_img" \
+    --arg cmd "$mig_cmd" \
+    --rawfile dbUrl /dev/stdin \
+    --argjson guard "$(fdai_db_job_env "$mode" "$ACCEPT_DATABASE_CHANGES" "$WITHOUT_DATABASE_BACKUP")" \
+    --argjson secs "$FDAI_DB_JOB_SECS" \
+    --argjson regs "$reg_cfg" \
+    --argjson ident "$id_cfg" \
+    '{
+      location: $loc,
+      identity: $ident,
+      properties: {
+        environmentId: $envId,
+        configuration: {
+          triggerType: "Manual",
+          replicaTimeout: $secs,
+          replicaRetryLimit: 0,
+          registries: $regs,
+          secrets: [{ name: "fdai-database-url", value: $dbUrl }],
+          manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 }
+        },
+        template: {
+          containers: [{
+            name: "pg-migrator",
+            image: $img,
+            command: ["/bin/sh", "-c", $cmd],
+            resources: { cpu: 0.5, memory: "1Gi" },
+            env: ([{ name: "FDAI_DATABASE_URL", secretRef: "fdai-database-url" }] + $guard)
+          }]
+        }
+      }
+    }' | fdai_pg_tls_aca_mount "$pg_ca")"
+  unset db_url
+
+  # Azure checks the image when it creates the job, and a closed registry can refuse single pulls while its
+  # private address is not known everywhere. The job has not started yet, so sending it again is safe.
+  local job_prov="" put_err="" attempt refused_host
+  for attempt in 1 2 3 4 5; do
+    job_prov="Failed"
+    if put_err="$(printf '%s' "$job_body" | az rest --method PUT \
+      --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
+      --headers "Content-Type=application/json" --body @/dev/stdin -o none 2>&1)"; then
+      put_err=""
+      for _ in $(seq 1 20); do
+        job_prov="$(az containerapp job show -g "$RG" -n "$job_name" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+        [[ "$job_prov" == "Succeeded" || "$job_prov" == "Failed" || "$job_prov" == "Canceled" ]] && break
+        sleep 3
+      done
+      [[ "$job_prov" == "Failed" ]] || break
+    elif ! fdai_az_error_is_transient "$put_err"; then
+      break
+    fi
+    [[ "$attempt" -lt 5 ]] || break
+    if refused_host="$(refused_pull_host "$put_err")"; then
+      refused_host="the firewall ${MC_NET_HOP} may block ${refused_host}, or the private registry address may still be spreading"
+    else
+      refused_host="the private registry address may still be spreading"
+    fi
+    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; ${refused_host}) - sending it again..." >&2
+    sleep "${FDAI_ACA_RETRY_DELAY:-15}"
+  done
+  unset job_body
+  print_refused_pull "$put_err"
+  [[ -z "$put_err" ]] || printf '%s\n' "${put_err:0:900}" >&2
+  if [[ "$job_prov" != "Succeeded" ]]; then
+    echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
+      || echo "[update-console-azure] WARN: could not delete un-started migration job '${job_name}'." >&2
+    exit 1
+  fi
+
+  local exec_name status
+  [[ "$mode" != check ]] || DB_CHECK_JOB_DELETE=(az containerapp job delete -g "$RG" -n "$job_name" --yes)
+  _DB_PROGRESS_AT=$SECONDS
+  FDAI_ACA_POLL_HOOK=aca_database_progress FDAI_ACA_POLL_DELAY="${FDAI_MIGRATION_POLL_INTERVAL:-5}" \
+    run_aca_job_execution "$job_name" "${FDAI_MIGRATION_POLLS:-$((FDAI_DB_JOB_SECS / 5))}" || {
+    echo "ERROR: could not start the ACA DB migration job '${job_name}'. Aborting before workload rollout." >&2
+    exit 1
+  }
+  exec_name="$ACA_JOB_EXEC"
+  status="$ACA_JOB_STATUS"
+  if [[ "$status" == "Succeeded" ]]; then
+    # The result of a finished update is only information, so a slow log does not hold it up.
+    fdai_db_aca_log "$job_name" "$exec_name" "$([[ "$mode" == check ]] && echo 18 || echo 2)"
+    finish_database_job "$mode" 1 az containerapp job delete -g "$RG" -n "$job_name" --yes
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
+      || echo "[update-console-azure] WARN: could not delete completed migration job '${job_name}'." >&2
+    echo "[update-console-azure] ACA DB $([[ "$mode" == check ]] && echo check || echo migration) job succeeded (${exec_name})."
+    return 0
+  fi
+  if [[ "$status" != "Failed" && "$status" != "Stopped" && "$status" != "Degraded" ]]; then
+    echo "ERROR: ACA DB migration execution '${exec_name}' is still ${status:-running} after the timeout; it was NOT stopped or deleted (deleting it mid-migration could corrupt the schema)." >&2
+    echo "       Monitor: az containerapp job execution show -g ${RG} -n ${job_name} --job-execution-name ${exec_name}" >&2
+    echo "ERROR: Aborting before workload rollout." >&2
+    exit 1
+  fi
+  fdai_db_aca_log "$job_name" "$exec_name" 18
+  finish_database_job "$mode" 0 az containerapp job delete -g "$RG" -n "$job_name" --yes
+  if [[ -n "$DB_LOG" ]]; then
+    echo "[update-console-azure] Last lines of the database job:" >&2
+    grep -vE 'FDAI_DATABASE_JSON=|FDAI_DB_PROGRESS=' <<<"$DB_LOG" | tail -n 20 | cut -c1-500 >&2 || true
+  else
+    echo "[update-console-azure] WARN: Azure did not return the log of the database job." >&2
+  fi
+  echo "ERROR: ACA DB migration job failed (execution=${exec_name}, status=${status}). Execution summary:" >&2
+  az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" -o json >&2 2>/dev/null \
+    || echo "[update-console-azure] WARN: could not read execution summary." >&2
+  echo "ERROR: Aborting before workload rollout (job '${job_name}' kept for inspection)." >&2
+  exit 1
+}
+
+# An installation from before Key Vault keeps working; the installer moves its secrets on the next run.
+print_key_vault_note() {
+  local uses=1
+  if [[ "$RUNTIME" == "aca" ]]; then
+    jq -e 'any(.[]?; any(.properties.configuration.secrets[]?; .name == "fdai-database-url" and (.keyVaultUrl // "") == ""))' \
+      <<<"${ACA_APPS_JSON:-[]}" >/dev/null 2>&1 && uses=0
+  else
+    [[ "$(aks_db_secret_name)" == "fdai-db-secret" ]] && uses=0 # fdai-ignore: fdai-ql/shell-auth-weak-eq reason=compares the name of a Kubernetes Secret, not a credential
+  fi
+  [[ "$uses" -eq 1 ]] && return 0
+  echo "[update-console-azure] NOTE: this installation keeps its application secrets outside Azure Key Vault. Run deploy-console-azure.sh again with the same options to move them to a Key Vault."
+}
+
+# aca_database_progress <job> <execution>: about once a minute, what the running job reached.
+_DB_PROGRESS_AT=0
+aca_database_progress() {
+  (( SECONDS - _DB_PROGRESS_AT >= ${FDAI_DB_PROGRESS_SECS:-60} )) || return 0
+  _DB_PROGRESS_AT=$SECONDS
+  fdai_db_progress "$(az containerapp job logs show -g "$RG" -n "$1" --execution "$2" --container pg-migrator --tail 20 --format text </dev/null 2>/dev/null || true)"
+  echo "[update-console-azure] The database job is still running."
+}
+
+run_aks_migration_job() {
+  local mig_img="$1" mode="$2" guard_env
+  guard_env="$(fdai_db_job_env "$mode" "$ACCEPT_DATABASE_CHANGES" "$WITHOUT_DATABASE_BACKUP" | jq -r '.[] | "            - { name: \(.name), value: \"\(.value)\" }"')"
+  local job="fdai-update-migrate" job_json active
+  echo "[update-console-azure] Running AKS DB $([[ "$mode" == check ]] && echo check || echo migration) job '${job}' (${mig_img})..."
+  job_json="$(kubectl -n "$K8S_NAMESPACE" get job "$job" -o json 2>/dev/null || true)"
+  if [[ -n "${job_json// /}" ]]; then
+    active="$(jq -r '.status.active // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    if [[ "$active" != "0" ]]; then
+      echo "ERROR: a previous migration Job '${job}' is still running (active=${active}); refusing to delete it. Wait for it to finish and retry." >&2
+      exit 1
+    fi
+    kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null
+  fi
+  # JSON string literal == valid YAML flow scalar.
+  local AKS_MIG_CMD_JSON
+  AKS_MIG_CMD_JSON="$(jq -cn --arg c "set -eu; $(fdai_ledger_migrator_cmd)" '$c')"
+  local db_secret pg_ca pg_ca_mount="" pg_ca_volume=""
+  db_secret="$(aks_db_secret_name)"
+  if ! pg_ca="$(fdai_pg_tls_aks_ca "$K8S_NAMESPACE")"; then
+    echo "ERROR: could not read ConfigMap '${FDAI_PG_CA_NAME}'; aborting before workload rollout." >&2
+    exit 1
+  fi
+  # The database URL of a self-hosted PostgreSQL names a CA file, so the job needs that file too.
+  if [[ -n "$pg_ca" ]]; then
+    pg_ca_mount="          volumeMounts: [{ name: ${FDAI_PG_CA_NAME}, mountPath: ${FDAI_PG_CA_DIR}, readOnly: true }]"
+    pg_ca_volume="      volumes: [{ name: ${FDAI_PG_CA_NAME}, configMap: { name: ${FDAI_PG_CA_NAME} } }]"
+  fi
+  kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${job}
+  labels:
+    app: fdai-pg-migrator
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: fdai-pg-migrator
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-migrator
+          image: ${mig_img}
+          command:
+            - /bin/sh
+            - -c
+            - ${AKS_MIG_CMD_JSON}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: FDAI_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ${db_secret}
+                  key: FDAI_DATABASE_URL
+${guard_env}
+${pg_ca_mount}
+${pg_ca_volume}
+EOF
+  _DB_PROGRESS_AT=$SECONDS
+  [[ "$mode" != check ]] || DB_CHECK_JOB_DELETE=(kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found --wait=false)
+  local deadline=$(( SECONDS + FDAI_DB_JOB_SECS )) succeeded=0 failed=0
+  active=1
+  while (( SECONDS < deadline )); do
+    job_json="$(kubectl -n "$K8S_NAMESPACE" get job "$job" -o json 2>/dev/null || true)"
+    [[ -n "${job_json// /}" ]] || job_json='{}'
+    succeeded="$(jq -r '.status.succeeded // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    failed="$(jq -r '.status.failed // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    active="$(jq -r '.status.active // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    [[ "$succeeded" != "0" || "$failed" != "0" ]] && break
+    if (( SECONDS - _DB_PROGRESS_AT >= ${FDAI_DB_PROGRESS_SECS:-60} )); then
+      _DB_PROGRESS_AT=$SECONDS
+      fdai_db_progress "$(kubectl -n "$K8S_NAMESPACE" logs "job/${job}" --tail=20 2>/dev/null || true)"
+      echo "[update-console-azure] The database job is still running."
+    fi
+    sleep "${FDAI_MIGRATION_POLL_INTERVAL:-5}"
+  done
+  DB_LOG="$(kubectl -n "$K8S_NAMESPACE" logs "job/${job}" --tail=100 2>/dev/null || true)"
+  if [[ "$succeeded" != "0" ]]; then
+    finish_database_job "$mode" 1 kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found
+    kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null 2>&1 \
+      || echo "[update-console-azure] WARN: could not delete completed migration job '${job}'." >&2
+    echo "[update-console-azure] AKS DB $([[ "$mode" == check ]] && echo check || echo migration) job succeeded."
+    return 0
+  fi
+  if [[ "$failed" == "0" ]]; then
+    echo "ERROR: AKS DB migration Job '${job}' is still running after the timeout (active=${active}); it was NOT deleted (deleting it mid-migration could corrupt the schema)." >&2
+    echo "       Monitor: kubectl -n ${K8S_NAMESPACE} logs -f job/${job}" >&2
+    echo "ERROR: Aborting before workload rollout." >&2
+    exit 1
+  fi
+  finish_database_job "$mode" 0 kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found
+  echo "ERROR: AKS DB migration job failed. Aborting before workload rollout (job '${job}' kept for inspection)." >&2
+  if [[ -n "$DB_LOG" ]]; then
+    grep -vE 'FDAI_DATABASE_JSON=|FDAI_DB_PROGRESS=' <<<"$DB_LOG" | tail -n 20 | cut -c1-500 >&2 || true
+  else
+    echo "[update-console-azure] WARN: could not read migration job logs." >&2
+  fi
+  exit 1
+}
+
 AUTH_REPAIR_PENDING=0
 if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH_APP_NEEDS_PATCH" -eq 1 ) ]]; then
   AUTH_REPAIR_PENDING=1
@@ -2378,7 +2948,7 @@ fi
 
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   print_monitoring_warning
-  print_openai_warnings
+  print_access_warnings
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   if [[ "$DRY_RUN" -ne 1 ]]; then
     record_baseline
@@ -2392,13 +2962,18 @@ fi
 if [[ "$DRY_RUN" -eq 1 ]]; then
   update_stage ""
   print_monitoring_warning
+  [[ -z "$AUTH_APP_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_APP_WARNING}" >&2
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$AI_MODEL_PENDING" -eq 1 ]]; then echo "AI model"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
-    suggest_backup
-    echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
+    preview_database
+    if [[ "$CHECK_DATABASE" -eq 1 && -n "$MIGRATOR_IMAGE_REF" ]]; then
+      echo "[update-console-azure] DRY-RUN complete, including the database check. No app and no stored data was changed; the registry keeps the migrator image that the update needs."
+    else
+      echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
+    fi
   fi
   exit 0
 fi
@@ -2423,7 +2998,7 @@ fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
 grant_openai_access
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 ]]; then
   print_monitoring_warning
-  print_openai_warnings
+  print_access_warnings
   record_baseline
   print_final_state
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. Only Azure OpenAI access was processed."
@@ -2509,18 +3084,9 @@ fi
 # ---------------------------------------------------------------------------
 # Step 4: Digest-pinned ACR import (anonymous-pull compatible across tenants)
 # ---------------------------------------------------------------------------
-MIGRATOR_IMAGE_REF=""
-
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
   echo "[update-console-azure] All workload images are already on release '${RESOLVED_VERSION}'; skipping ACR import and proceeding to auth repair & verification."
 elif [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
-  # Azure copies the images server-side, so a registry without public network access stays private.
-  import_failed_hint() {
-    [[ "${TARGET_ACR_PUBLIC_ACCESS,,}" == "disabled" ]] || return 0
-    echo "[update-console-azure] No app or database was changed. The registry has no public network access, so it must allow trusted Azure services. If it does not, run this command and start the update again:" >&2
-    echo "  az acr update -g ${TARGET_ACR_RG} -n ${TARGET_ACR_NAME} --allow-trusted-services true" >&2
-  }
-
   for comp in "${IMPORT_COMPONENTS[@]}"; do
     repo="${TARGET_REPOS[$comp]}"
     dg="${TARGET_DIGESTS[$comp]}"
@@ -2536,30 +3102,7 @@ elif [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
     fi
   done
 
-  if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
-  echo "[update-console-azure] Skipping DB migrations (workload images already on release '${RESOLVED_VERSION}')."
-elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
-    if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
-      mig_repo="${TARGET_REPOS[pg-migrator]}"
-      mig_dg="${TARGET_DIGESTS[pg-migrator]}"
-      echo "[update-console-azure] Importing DB migrator ${SOURCE_REGISTRY}/${mig_repo}@${mig_dg} -> ${TARGET_ACR_NAME}/${mig_repo}:${RESOLVED_VERSION}..."
-      if az acr import -n "$TARGET_ACR_NAME" \
-        --source "${SOURCE_REGISTRY}/${mig_repo}@${mig_dg}" \
-        -t "${mig_repo}:${RESOLVED_VERSION}" \
-        --force -o none; then
-        MIGRATOR_IMAGE_REF="${TARGET_ACR_LOGIN}/${mig_repo}@${mig_dg}"
-      else
-        echo "ERROR: failed to import signed DB migrator ${SOURCE_REGISTRY}/${mig_repo}@${mig_dg}." >&2
-        import_failed_hint
-        exit 1
-      fi
-    elif [[ "${ALLOW_UNSIGNED:-0}" == "1" ]]; then
-      echo "[update-console-azure] WARNING: release '${RESOLVED_VERSION}' has no digest-pinned pg-migrator; skipping automated migration (mutable tag fallback disabled)." >&2
-    else
-      echo "ERROR: release '${RESOLVED_VERSION}' is missing a digest-pinned pg-migrator image (refusing mutable tag fallback; pass --skip-migrations or --allow-unsigned)." >&2
-      exit 1
-    fi
-  fi
+  [[ "$SKIP_MIGRATIONS" -eq 1 ]] || prepare_migrator_image
   fdai_copy_image_signatures update-console-azure "$TARGET_ACR_NAME" "$SOURCE_REGISTRY" "${SIGNED_IMAGES[@]}"
   # An update keeps the database image. An earlier installation can have copied it without its signature.
   if [[ "$(installed_database_image)" == "${TARGET_ACR_LOGIN}/fdai-pgvector"[:@]* ]]; then
@@ -2567,387 +3110,8 @@ elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
   fi
 else
   # Direct anonymous pull mode
-  if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
-  echo "[update-console-azure] Skipping DB migrations (workload images already on release '${RESOLVED_VERSION}')."
-elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
-    if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
-      MIGRATOR_IMAGE_REF="${SOURCE_REGISTRY}/${TARGET_REPOS[pg-migrator]}@${TARGET_DIGESTS[pg-migrator]}"
-    elif [[ "${ALLOW_UNSIGNED:-0}" != "1" ]]; then
-      echo "ERROR: release '${RESOLVED_VERSION}' is missing a digest-pinned pg-migrator image (refusing mutable tag fallback; pass --skip-migrations or --allow-unsigned)." >&2
-      exit 1
-    fi
-  fi
+  [[ "$SKIP_MIGRATIONS" -eq 1 ]] || prepare_migrator_image
 fi
-
-# ---------------------------------------------------------------------------
-# Step 5: DB restore point + migrations (expand-first via fdai-pg-migrator job)
-# ---------------------------------------------------------------------------
-read_db_url() {
-  if [[ "$RUNTIME" == "aca" ]]; then
-    local ref_app="${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-}}}"
-    [[ -n "$ref_app" ]] || return 1
-    az_read containerapp secret show -g "$RG" -n "$ref_app" --secret-name fdai-database-url --query value -o tsv
-  else
-    fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_DATABASE_URL fdai-kv-core fdai-kv-operator fdai-kv-console fdai-db-secret
-  fi
-}
-
-# Name of the Kubernetes Secret that holds the database URL. The running apps keep an fdai-kv-* Secret alive.
-aks_db_secret_name() {
-  local name
-  for name in fdai-kv-core fdai-kv-operator fdai-kv-console; do
-    if kubectl -n "$K8S_NAMESPACE" get secret "$name" >/dev/null 2>&1; then
-      printf '%s' "$name"
-      return 0
-    fi
-  done
-  printf 'fdai-db-secret'
-}
-
-pg_dump_from_dsn() {
-  # pg_dump_from_dsn <dsn> <out-file>  (credentials only via a 0600 PGPASSFILE, never argv)
-  local dsn="$1" out="$2" rest creds hostpart user pass hostport host port db passfile rc=0
-  rest="${dsn#*://}"; creds="${rest%%@*}"; hostpart="${rest#*@}"
-  user="${creds%%:*}"; pass="${creds#*:}"
-  hostport="${hostpart%%/*}"; host="${hostport%%:*}"
-  port=5432; [[ "$hostport" == *:* ]] && port="${hostport##*:}"
-  db="${hostpart#*/}"; db="${db%%\?*}"
-  user="$(printf '%b' "${user//%/\\x}")"; pass="$(printf '%b' "${pass//%/\\x}")"
-  passfile="$(mktemp "${TMPDIR:-/tmp}/.fdai-update-pgpass-XXXXXX")"
-  TEMP_FILES+=("$passfile")
-  chmod 600 "$passfile"
-  pass="${pass//\\/\\\\}"; pass="${pass//:/\\:}"
-  printf '%s:%s:%s:%s:%s\n' "$host" "$port" "$db" "$user" "$pass" > "$passfile"
-  unset pass
-  env PGPASSFILE="$passfile" PGHOST="$host" PGPORT="$port" PGUSER="$user" PGDATABASE="$db" \
-    PGSSLMODE="${FDAI_UPDATE_PGSSLMODE:-require}" pg_dump --format=custom --no-owner --no-privileges --file="$out" || rc=$?
-  rm -f "$passfile"
-  return "$rc"
-}
-
-# Prints the command that backs up a database that runs in the installation itself. It accepts
-# connections only from inside, so pg_dump on this machine usually cannot reach it.
-record_db_restore_point() {
-  local db_url host pitr dump_file backup_cmd=""
-  if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
-    echo "ERROR: could not read the database URL to record a restore point; aborting before migrations (pass --skip-migrations only if schema is already compatible)." >&2
-    exit 1
-  fi
-  host="${db_url#*://}"; host="${host##*@}"; host="${host%%[:/?]*}"; host="${host,,}"
-  pitr="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  snapshot_set pitr_restore_point "$pitr"
-  snapshot_set database_server "$host"
-  if [[ "$host" == *".${FDAI_PG_DNS_SUFFIX,,}" ]]; then
-    echo "[update-console-azure] PITR restore point recorded before migrations: ${pitr} (az postgres flexible-server restore --source-server ${host%%.*} --restore-time ${pitr} ...)."
-    # Before the migrations, because new indexes need room.
-    fdai_pg_enable_storage_growth "$RG" "${host%%.*}"
-  else
-    backup_cmd="$(self_hosted_backup_command "$db_url" "$host")"
-    echo "[update-console-azure] WARNING: self-hosted PostgreSQL '${host}' has no Azure PITR; recorded pre-migration time ${pitr}." >&2
-    if [[ -n "$backup_cmd" ]]; then
-      echo "[update-console-azure] To have a restorable backup, run this command before an update. It writes the file to the database volume:" >&2
-      echo "$backup_cmd" >&2
-    else
-      echo "[update-console-azure] Use --pre-migration-dump for a restorable backup, from a machine that can reach the database." >&2
-    fi
-  fi
-  if [[ "$PRE_MIGRATION_DUMP" -eq 1 ]]; then
-    command -v pg_dump >/dev/null 2>&1 || { echo "ERROR: --pre-migration-dump requires pg_dump on PATH." >&2; exit 2; }
-    dump_file="${SNAPSHOT_FILE%.json}.pre-migration.dump"
-    echo "[update-console-azure] Taking pre-migration pg_dump to ${dump_file} (0600)..."
-    if ! (umask 077; pg_dump_from_dsn "$db_url" "$dump_file"); then
-      echo "ERROR: pre-migration pg_dump failed; aborting before migrations (no schema changes applied)." >&2
-      if [[ -n "$backup_cmd" ]]; then
-        echo "This database accepts connections only from inside the installation. Run the command above, then update again without --pre-migration-dump." >&2
-      fi
-      exit 1
-    fi
-    chmod 600 "$dump_file"
-    snapshot_set pre_migration_dump "$dump_file"
-  fi
-  unset db_url
-}
-
-# Migrator command: prebuilt images bake /tmp/fdai-migrations.sql plus an older entrypoint that
-# replays the whole bundle (which fails on any existing database), so every job overrides the
-# entrypoint with the ledger runner from lib/az-common.sh. It applies each migration file at most
-# once, in its own transaction, recorded in public.fdai_schema_migrations.
-
-# Azure names no address when a firewall stops the sign-in that comes before an image pull. With a default
-# route to a firewall this is the usual cause, so name the address in words that the Lifecycle Hub lists.
-refused_pull_host() { # refused_pull_host <what Azure said>: prints the address, or fails for another cause
-  [[ "$RUNTIME" == "aca" && -n "${MC_NET_HOP:-}" ]] || return 1
-  grep -qiE 'unable to pull image|required network access being blocked|operation expired' <<<"$1" || return 1
-  local host="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
-  host="${host#https://}"
-  printf '%s' "${host%%/*}"
-}
-
-print_refused_pull() { # print_refused_pull <what Azure said>
-  local host
-  host="$(refused_pull_host "$1")" || return 0
-  echo "ERROR: Azure Container Apps could not pull the image, most likely because it failed to connect to ${host} through the firewall ${MC_NET_HOP}. Allow TCP 443 to this address from the FDAI network." >&2
-}
-
-run_aca_migration_job() {
-  local mig_img="$1"
-  local db_url
-  if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
-    echo "ERROR: could not read 'fdai-database-url' secret from '${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-?}}}'; aborting before workload rollout (pass --skip-migrations only if schema is already compatible)." >&2
-    exit 1
-  fi
-  local job_name="caj-fdai-update-migrate"
-  echo "[update-console-azure] Running ACA DB migration job '${job_name}' (${mig_img})..."
-  local _jrc=0 running
-  az_read containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null || _jrc=$?
-  if [[ "$_jrc" -eq 0 ]]; then
-    running="$(az containerapp job execution list -g "$RG" -n "$job_name" --query "[?properties.status=='Running' || properties.status=='Processing'].name" -o tsv 2>/dev/null || echo unknown)"
-    if [[ -n "$running" ]]; then
-      echo "ERROR: a previous migration execution of '${job_name}' is still running (${running//$'\n'/,}); refusing to delete it. Wait for it to finish and retry." >&2
-      exit 1
-    fi
-    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null
-    for _ in $(seq 1 15); do
-      az containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null 2>&1 || break
-      sleep 3
-    done
-  elif [[ "$_jrc" -ne 3 ]]; then
-    echo "ERROR: could not inspect existing migration job '${job_name}'." >&2
-    exit 1
-  fi
-
-  local reg_cfg='[]'
-  local id_cfg='{"type":"None"}'
-  if [[ "$USE_DIRECT_PULL" -eq 0 && -n "$ACA_UAMI_MIGRATE" ]]; then
-    reg_cfg="$(jq -cn --arg s "$TARGET_ACR_LOGIN" --arg i "$ACA_UAMI_MIGRATE" '[{server:$s, identity:$i}]')"
-    id_cfg="$(jq -cn --arg i "$ACA_UAMI_MIGRATE" '{type:"UserAssigned", userAssignedIdentities:{($i):{}}}')"
-  fi
-
-  # The database URL of a self-hosted PostgreSQL names a CA file, so the job needs that file too.
-  local pg_ca=""
-  if [[ "$db_url" == *"sslrootcert=${FDAI_PG_CA_DIR}/"* ]]; then
-    pg_ca="$(az_read containerapp secret show -g "$RG" -n "${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-}}}" \
-      --secret-name "$FDAI_PG_CA_NAME" -o json | jq -r '.value // empty')" || pg_ca=""
-    if [[ -z "$pg_ca" ]]; then
-      echo "ERROR: could not read the CA certificate of the database ('${FDAI_PG_CA_NAME}'); aborting before workload rollout. Run deploy-console-azure.sh again to restore it." >&2
-      exit 1
-    fi
-  fi
-
-  local mig_cmd
-  mig_cmd="set -eu; $(fdai_ledger_migrator_cmd)"
-
-  local job_loc="${ACA_REGION:-$RG_LOCATION}"
-  # The DB URL reaches jq via stdin (--rawfile /dev/stdin) and ARM via stdin: never argv or a temp file.
-  local job_body
-  job_body="$(printf '%s' "$db_url" | jq -n \
-    --arg loc "$job_loc" \
-    --arg envId "$ACA_ENV_ID" \
-    --arg img "$mig_img" \
-    --arg cmd "$mig_cmd" \
-    --rawfile dbUrl /dev/stdin \
-    --argjson regs "$reg_cfg" \
-    --argjson ident "$id_cfg" \
-    '{
-      location: $loc,
-      identity: $ident,
-      properties: {
-        environmentId: $envId,
-        configuration: {
-          triggerType: "Manual",
-          replicaTimeout: 1800,
-          replicaRetryLimit: 0,
-          registries: $regs,
-          secrets: [{ name: "fdai-database-url", value: $dbUrl }],
-          manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 }
-        },
-        template: {
-          containers: [{
-            name: "pg-migrator",
-            image: $img,
-            command: ["/bin/sh", "-c", $cmd],
-            resources: { cpu: 0.5, memory: "1Gi" },
-            env: [{ name: "FDAI_DATABASE_URL", secretRef: "fdai-database-url" }]
-          }]
-        }
-      }
-    }' | fdai_pg_tls_aca_mount "$pg_ca")"
-  unset db_url
-
-  # Azure checks the image when it creates the job, and a closed registry can refuse single pulls while its
-  # private address is not known everywhere. The job has not started yet, so sending it again is safe.
-  local job_prov="" put_err="" attempt refused_host
-  for attempt in 1 2 3 4 5; do
-    job_prov="Failed"
-    if put_err="$(printf '%s' "$job_body" | az rest --method PUT \
-      --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
-      --headers "Content-Type=application/json" --body @/dev/stdin -o none 2>&1)"; then
-      put_err=""
-      for _ in $(seq 1 20); do
-        job_prov="$(az containerapp job show -g "$RG" -n "$job_name" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
-        [[ "$job_prov" == "Succeeded" || "$job_prov" == "Failed" || "$job_prov" == "Canceled" ]] && break
-        sleep 3
-      done
-      [[ "$job_prov" == "Failed" ]] || break
-    elif ! fdai_az_error_is_transient "$put_err"; then
-      break
-    fi
-    [[ "$attempt" -lt 5 ]] || break
-    if refused_host="$(refused_pull_host "$put_err")"; then
-      refused_host="the firewall ${MC_NET_HOP} may block ${refused_host}, or the private registry address may still be spreading"
-    else
-      refused_host="the private registry address may still be spreading"
-    fi
-    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; ${refused_host}) - sending it again..." >&2
-    sleep "${FDAI_ACA_RETRY_DELAY:-15}"
-  done
-  unset job_body
-  print_refused_pull "$put_err"
-  [[ -z "$put_err" ]] || printf '%s\n' "${put_err:0:900}" >&2
-  if [[ "$job_prov" != "Succeeded" ]]; then
-    echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
-    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
-      || echo "[update-console-azure] WARN: could not delete un-started migration job '${job_name}'." >&2
-    exit 1
-  fi
-
-  local exec_name status
-  FDAI_ACA_POLL_DELAY="${FDAI_MIGRATION_POLL_INTERVAL:-5}" run_aca_job_execution "$job_name" "${FDAI_MIGRATION_POLLS:-360}" || {
-    echo "ERROR: could not start the ACA DB migration job '${job_name}'. Aborting before workload rollout." >&2
-    exit 1
-  }
-  exec_name="$ACA_JOB_EXEC"
-  status="$ACA_JOB_STATUS"
-  if [[ "$status" == "Succeeded" ]]; then
-    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
-      || echo "[update-console-azure] WARN: could not delete completed migration job '${job_name}'." >&2
-    echo "[update-console-azure] ACA DB migration job succeeded (${exec_name})."
-    return 0
-  fi
-  if [[ "$status" != "Failed" && "$status" != "Stopped" && "$status" != "Degraded" ]]; then
-    echo "ERROR: ACA DB migration execution '${exec_name}' is still ${status:-running} after the timeout; it was NOT stopped or deleted (deleting it mid-migration could corrupt the schema)." >&2
-    echo "       Monitor: az containerapp job execution show -g ${RG} -n ${job_name} --job-execution-name ${exec_name}" >&2
-    echo "ERROR: Aborting before workload rollout." >&2
-    exit 1
-  fi
-  echo "ERROR: ACA DB migration job failed (execution=${exec_name}, status=${status}). Execution summary:" >&2
-  az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" -o json >&2 2>/dev/null \
-    || echo "[update-console-azure] WARN: could not read execution summary." >&2
-  echo "ERROR: Aborting before workload rollout (job '${job_name}' kept for inspection)." >&2
-  exit 1
-}
-
-# An installation from before Key Vault keeps working; the installer moves its secrets on the next run.
-print_key_vault_note() {
-  local uses=1
-  if [[ "$RUNTIME" == "aca" ]]; then
-    jq -e 'any(.[]?; any(.properties.configuration.secrets[]?; .name == "fdai-database-url" and (.keyVaultUrl // "") == ""))' \
-      <<<"${ACA_APPS_JSON:-[]}" >/dev/null 2>&1 && uses=0
-  else
-    [[ "$(aks_db_secret_name)" == "fdai-db-secret" ]] && uses=0 # fdai-ignore: fdai-ql/shell-auth-weak-eq reason=compares the name of a Kubernetes Secret, not a credential
-  fi
-  [[ "$uses" -eq 1 ]] && return 0
-  echo "[update-console-azure] NOTE: this installation keeps its application secrets outside Azure Key Vault. Run deploy-console-azure.sh again with the same options to move them to a Key Vault."
-}
-
-run_aks_migration_job() {
-  local mig_img="$1"
-  local job="fdai-update-migrate" job_json active
-  echo "[update-console-azure] Running AKS DB migration job '${job}' (${mig_img})..."
-  job_json="$(kubectl -n "$K8S_NAMESPACE" get job "$job" -o json 2>/dev/null || true)"
-  if [[ -n "${job_json// /}" ]]; then
-    active="$(jq -r '.status.active // 0' <<<"$job_json" 2>/dev/null || echo 0)"
-    if [[ "$active" != "0" ]]; then
-      echo "ERROR: a previous migration Job '${job}' is still running (active=${active}); refusing to delete it. Wait for it to finish and retry." >&2
-      exit 1
-    fi
-    kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null
-  fi
-  # JSON string literal == valid YAML flow scalar.
-  local AKS_MIG_CMD_JSON
-  AKS_MIG_CMD_JSON="$(jq -cn --arg c "set -eu; $(fdai_ledger_migrator_cmd)" '$c')"
-  local db_secret pg_ca pg_ca_mount="" pg_ca_volume=""
-  db_secret="$(aks_db_secret_name)"
-  if ! pg_ca="$(fdai_pg_tls_aks_ca "$K8S_NAMESPACE")"; then
-    echo "ERROR: could not read ConfigMap '${FDAI_PG_CA_NAME}'; aborting before workload rollout." >&2
-    exit 1
-  fi
-  # The database URL of a self-hosted PostgreSQL names a CA file, so the job needs that file too.
-  if [[ -n "$pg_ca" ]]; then
-    pg_ca_mount="          volumeMounts: [{ name: ${FDAI_PG_CA_NAME}, mountPath: ${FDAI_PG_CA_DIR}, readOnly: true }]"
-    pg_ca_volume="      volumes: [{ name: ${FDAI_PG_CA_NAME}, configMap: { name: ${FDAI_PG_CA_NAME} } }]"
-  fi
-  kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<EOF
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: ${job}
-  labels:
-    app: fdai-pg-migrator
-spec:
-  backoffLimit: 0
-  ttlSecondsAfterFinished: 86400
-  template:
-    metadata:
-      labels:
-        app: fdai-pg-migrator
-    spec:
-      restartPolicy: Never
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 999
-        runAsGroup: 999
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: pg-migrator
-          image: ${mig_img}
-          command:
-            - /bin/sh
-            - -c
-            - ${AKS_MIG_CMD_JSON}
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-          env:
-            - name: FDAI_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: ${db_secret}
-                  key: FDAI_DATABASE_URL
-${pg_ca_mount}
-${pg_ca_volume}
-EOF
-  local deadline=$(( SECONDS + ${FDAI_MIGRATION_TIMEOUT_SECS:-1800} )) succeeded=0 failed=0
-  active=1
-  while (( SECONDS < deadline )); do
-    job_json="$(kubectl -n "$K8S_NAMESPACE" get job "$job" -o json 2>/dev/null || true)"
-    [[ -n "${job_json// /}" ]] || job_json='{}'
-    succeeded="$(jq -r '.status.succeeded // 0' <<<"$job_json" 2>/dev/null || echo 0)"
-    failed="$(jq -r '.status.failed // 0' <<<"$job_json" 2>/dev/null || echo 0)"
-    active="$(jq -r '.status.active // 0' <<<"$job_json" 2>/dev/null || echo 0)"
-    [[ "$succeeded" != "0" || "$failed" != "0" ]] && break
-    sleep "${FDAI_MIGRATION_POLL_INTERVAL:-5}"
-  done
-  if [[ "$succeeded" != "0" ]]; then
-    kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null 2>&1 \
-      || echo "[update-console-azure] WARN: could not delete completed migration job '${job}'." >&2
-    echo "[update-console-azure] AKS DB migration job succeeded."
-    return 0
-  fi
-  if [[ "$failed" == "0" ]]; then
-    echo "ERROR: AKS DB migration Job '${job}' is still running after the timeout (active=${active}); it was NOT deleted (deleting it mid-migration could corrupt the schema)." >&2
-    echo "       Monitor: kubectl -n ${K8S_NAMESPACE} logs -f job/${job}" >&2
-    echo "ERROR: Aborting before workload rollout." >&2
-    exit 1
-  fi
-  echo "ERROR: AKS DB migration job failed. Aborting before workload rollout (job '${job}' kept for inspection)." >&2
-  kubectl -n "$K8S_NAMESPACE" logs "job/${job}" >&2 2>/dev/null \
-    || echo "[update-console-azure] WARN: could not read migration job logs." >&2
-  exit 1
-}
 
 update_stage database
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
@@ -2955,11 +3119,7 @@ if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
 elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
   if [[ -n "$MIGRATOR_IMAGE_REF" ]]; then
     record_db_restore_point
-    if [[ "$RUNTIME" == "aca" ]]; then
-      run_aca_migration_job "$MIGRATOR_IMAGE_REF"
-    else
-      run_aks_migration_job "$MIGRATOR_IMAGE_REF"
-    fi
+    run_database_job update
   else
     echo "[update-console-azure] NOTE: release '${RESOLVED_VERSION}' has no prebuilt fdai-pg-migrator image; skipping automated DB migration."
   fi
@@ -3000,38 +3160,27 @@ repair_aca_auth_if_needed() {
   [[ -n "$con_app" && -n "$AUTH_APP_ID" ]] || return 0
   echo "[update-console-azure] Repairing Easy Auth / Entra ID login configuration for '${con_app}' (app=${AUTH_APP_ID})..."
 
-  # 1. Patch Entra app registration (enableIdTokenIssuance + missing callback redirectUris)
+  # 1. Add what is missing to the Entra app. The sign-in worked this way before the update too, so a
+  # missing right never fails the update: the warning gives the administrator the command.
   if [[ "$AUTH_APP_NEEDS_PATCH" -eq 1 && -n "$AUTH_OBJ_ID" ]]; then
-    local app_json exp_redirects patch_file patch_err="" patch_rc=0
-    app_json="$(az ad app show --id "$AUTH_APP_ID" -o json 2>/dev/null || echo '{}')"
-    exp_redirects="$(build_expected_console_redirects_json)"
+    local app_json patch_file patch_err="" patch_rc=1
     patch_file="$(mktemp /tmp/.fdai-update-entra-XXXXXX.json)"
     TEMP_FILES+=("$patch_file")
-    jq -cn --argjson app "$app_json" --argjson add "$exp_redirects" '
-      {
-        web: {
-          redirectUris: ((($app.web.redirectUris // []) + ($add // [])) | unique),
-          implicitGrantSettings: (($app.web.implicitGrantSettings // {}) + { enableIdTokenIssuance: true })
-        }
-      }' > "$patch_file"
-    set +e
-    patch_err="$(az rest --method PATCH --uri "${FDAI_GRAPH_ENDPOINT}/v1.0/applications/${AUTH_OBJ_ID}" \
-      --headers "Content-Type=application/json" --body "@${patch_file}" -o none 2>&1)"
-    patch_rc=$?
-    set -e
-    rm -f "$patch_file"
-    if [[ "$patch_rc" -ne 0 ]]; then
-      echo "ERROR: failed to patch Entra app '${AUTH_APP_ID}' (enableIdTokenIssuance / redirectUris): ${patch_err}" >&2
-      cat >&2 <<ENTRA_REPAIR_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator, then re-run update:
-az ad app update --id "${AUTH_APP_ID}" --enable-id-token-issuance true
-# Ensure redirect URI includes: https://${CONSOLE_FQDN}/.auth/login/aad/callback
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_REPAIR_HANDOFF_EOF
-      return 1
+    # A failed read must not become an empty list: the patch would then remove the existing addresses.
+    if app_json="$(az ad app show --id "$AUTH_APP_ID" -o json 2>/dev/null)" \
+      && jq -e '(.id // "") != ""' <<<"$app_json" >/dev/null 2>&1 \
+      && jq -c --argjson add "$(build_expected_console_redirects_json)" "$ENTRA_SIGN_IN_JQ" <<<"$app_json" > "$patch_file"; then
+      patch_rc=0
+      patch_err="$(az rest --method PATCH --uri "${FDAI_GRAPH_ENDPOINT}/v1.0/applications/${AUTH_OBJ_ID}" \
+        --headers "Content-Type=application/json" --body "@${patch_file}" -o none 2>&1)" || patch_rc=$?
     fi
-    echo "[update-console-azure] Patched Entra app ${AUTH_APP_ID} (enableIdTokenIssuance=true, redirectUris synced)."
+    rm -f "$patch_file"
+    if [[ "$patch_rc" -eq 0 ]]; then
+      echo "[update-console-azure] Patched Entra app ${AUTH_APP_ID} (enableIdTokenIssuance=true, redirectUris synced)."
+    else
+      [[ -z "$patch_err" ]] || printf '%s\n' "$patch_err" | tail -n 3 | cut -c1-400 >&2
+      AUTH_APP_WARNING="the sign-in app could not be changed, so its missing sign-in addresses were not added and turning on logs in the Console can fail at the sign-in. An Entra administrator can run: $(entra_sign_in_admin_command)"
+    fi
   fi
 
   # 2. Rotate corrupted/expired Easy Auth client secret (strictly separating stdout & stderr!)
@@ -3437,6 +3586,7 @@ grant_ai_model_roles() {
 apply_ai_model_if_needed() {
   [[ "$AI_MODEL_PENDING" -eq 1 ]] || return 0
   local comp app img i kv cfg new=() old=() source_cfg account pe_log ok=1 AI_MODEL_GRANTS=() console_principal
+  local FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_CREATE_SECS))
   echo "[update-console-azure] Preparing the AI model..."
   if [[ "$AI_MODEL_PLAN" == "share" ]]; then
     source_cfg="${AI_APPS[$AI_MODEL_SOURCE]}"
@@ -3483,6 +3633,7 @@ apply_ai_model_if_needed() {
   fi
   OPENAI_WARNINGS+=("${AI_MODEL_GRANTS[@]}")
 
+  FDAI_AZ_DEADLINE="" # the apps below must get their settings, or their earlier ones back
   new=("AZURE_OPENAI_ENDPOINT=${OAI_ENDPOINT}" "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}" "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}"
     "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}" "LLM_MODE=azure" "FDAI_NARRATOR_AUTO_SELECT=0")
   for comp in "${AI_MODEL_TARGETS[@]}"; do
@@ -3493,7 +3644,7 @@ apply_ai_model_if_needed() {
     cfg="$(app_env_json "$comp" || true)"
     for kv in "${new[@]}"; do old+=("${kv%%=*}=$(jq -r --arg k "${kv%%=*}" '[.[] | select(.name == $k) | .value][0] // empty' <<<"${cfg:-[]}")"); done
     if set_app_env "$comp" "$app" "$img" "${new[@]}"; then
-      echo "[update-console-azure] Verified: ${app} uses the AI model '${OAI_DEPLOYMENT}' in ${OAI_NAME}."
+      echo "[update-console-azure] Verified: ${app} has the settings of the AI model '${OAI_DEPLOYMENT}' in ${OAI_NAME}."
       continue
     fi
     ok=0
@@ -3501,7 +3652,7 @@ apply_ai_model_if_needed() {
     echo "[update-console-azure] WARNING: Azure OpenAI: ${OPENAI_WARNINGS[-1]}" >&2
     set_app_env "$comp" "$app" "$img" "${old[@]}" || return 1
   done
-  [[ "$ok" -eq 0 ]] || echo "[update-console-azure] AI model ready: ${OAI_DEPLOYMENT} in ${OAI_RG}/${OAI_NAME}. A new role can take a few minutes to apply."
+  [[ "$ok" -eq 0 ]] || echo "[update-console-azure] AI model connected in the settings: ${OAI_DEPLOYMENT} in ${OAI_RG}/${OAI_NAME}. Whether the apps can reach it over the network was not tested: ask a question in the AI chat. A new role can take a few minutes to apply."
 }
 
 # The Core image carries the AKS observer. The Console offers it for new observers, so it learns the new address.
@@ -3511,6 +3662,14 @@ for _i in "${!T_COMP[@]}"; do
     && "${T_TGT_IMG[$_i]}" == *@sha256:* ]] && _core_image_env=("FDAI_CORE_IMAGE=${T_TGT_IMG[$_i]}")
 done
 
+# The installer tells each Container App which database it uses, without a credential, so that the system
+# map can show it. The map reads this setting from Azure, which has no such record for apps on AKS.
+_db_host_env=()
+if [[ "$RUNTIME" == "aca" && "$ALL_ALREADY_CURRENT" -eq 0 ]]; then
+  _db_host="$(database_host_of "$(read_db_url 2>/dev/null || true)")"
+  [[ -z "$_db_host" ]] || _db_host_env=("FDAI_DATABASE_HOST=${_db_host}")
+fi
+
 update_stage rollout
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
@@ -3518,6 +3677,7 @@ for _i in "${!T_COMP[@]}"; do
   tgt_img="${T_TGT_IMG[$_i]}"
   _new_env=()
   [[ "$comp" != "console-v1" ]] || _new_env=("${_core_image_env[@]}")
+  case "$comp" in core-control-plane | operator-service | console-v1) _new_env+=("${_db_host_env[@]}") ;; esac
   if [[ "${T_CUR_IMG[$_i]}" == "$tgt_img" ]]; then
     echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img} (already current)."
     continue
@@ -3586,7 +3746,7 @@ update_stage ""
 
 echo ""
 print_monitoring_warning
-print_openai_warnings
+print_access_warnings
 print_key_vault_note
 echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${IMPORT_COMPONENTS[*]})."
 if [[ -n "$CONSOLE_FQDN" ]]; then

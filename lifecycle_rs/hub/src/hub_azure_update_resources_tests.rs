@@ -36,22 +36,35 @@ fn a_private_network_with_a_firewall_is_read_from_azure() {
     assert!(is_resource_id(&subnet));
     let vnets = json!([
         {"name": "vnet-b"},
-        {"name": "vnet-a", "addressSpace": {"addressPrefixes": ["10.0.0.0/24"]}, "virtualNetworkPeerings": [
+        {"name": "vnet-a", "addressSpace": {"addressPrefixes": ["10.0.0.0/24"]}, "subnets": [
+            {"id": format!("{NET}/virtualNetworks/VNET-A/subnets/app"), "name": "app", "addressPrefix": "10.0.0.0/26", "routeTable": {"id": format!("{NET}/routeTables/rt")}},
+            {"id": format!("{NET}/virtualNetworks/vnet-a/subnets/pe"), "name": "pe", "addressPrefix": null, "addressPrefixes": ["10.0.0.64/26"], "routeTable": null},
+            {"id": format!("{NET}/virtualNetworks/vnet-a/subnets/other"), "name": "other"},
+        ], "virtualNetworkPeerings": [
             {"peeringState": "Connected", "remoteVirtualNetwork": {"id": format!("{NET}/virtualNetworks/hub")}},
             {"peeringState": "Disconnected", "remoteVirtualNetwork": {"id": format!("{NET}/virtualNetworks/old")}},
         ]},
     ]);
-    let vnet = parse_virtual_network(&vnets.to_string(), "vnet-a").unwrap();
+    let vnets = vnets.to_string();
+    let pe = format!("{NET}/virtualNetworks/vnet-a/subnets/pe");
+    let vnet = parse_virtual_network(&vnets, "vnet-a", &subnet, std::slice::from_ref(&pe)).unwrap();
+    let subnets: Vec<_> = vnet.subnets.iter().map(|s| (s.name.as_str(), s.cidr.as_str(), s.role)).collect();
+    assert_eq!(subnets, [("app", "10.0.0.0/26", "apps"), ("pe", "10.0.0.64/26", "endpoints")]);
+    assert_eq!(table_of_subnet(&vnets, &subnet), Some(format!("{NET}/routeTables/rt")));
+    assert_eq!(table_of_subnet(&vnets, &pe).as_deref(), Some(""), "a subnet without a table");
+    assert_eq!(table_of_subnet(&vnets, ""), None);
     assert_eq!((vnet.address_space, vnet.peerings), (vec![String::from("10.0.0.0/24")], vec![String::from("hub")]));
     // A network of another resource group must not be replaced by the one that happens to be here.
-    assert!(parse_virtual_network(&vnets.to_string(), "vnet-elsewhere").is_none());
+    assert!(parse_virtual_network(&vnets, "vnet-elsewhere", "", &[]).is_none());
 
-    let table = |kind: &str, prefix: &str| json!([{"routes": [{"addressPrefix": prefix, "nextHopType": kind, "nextHopIpAddress": "10.9.0.4"}]}]).to_string();
-    assert_eq!(parse_next_hop(&table("VirtualAppliance", "0.0.0.0/0")).as_deref(), Some("10.9.0.4"));
-    assert_eq!(parse_next_hop(&table("VirtualAppliance", "10.1.0.0/16")), None);
-    assert_eq!(parse_next_hop(&table("Internet", "0.0.0.0/0")), None);
+    let table = |kind: &str, prefix: &str| json!([{"id": "/t/rt", "name": "rt", "routes": [{"addressPrefix": prefix, "nextHopType": kind, "nextHopIpAddress": "10.9.0.4"}]}]).to_string();
+    assert_eq!(parse_next_hop(&table("VirtualAppliance", "0.0.0.0/0"), "/T/rt"), Some((String::from("rt"), String::from("10.9.0.4"))));
+    assert_eq!(parse_next_hop(&table("VirtualAppliance", "0.0.0.0/0"), "/t/other"), None);
+    assert_eq!(parse_next_hop(&table("VirtualAppliance", "10.1.0.0/16"), ""), None);
+    assert_eq!(parse_next_hop(&table("Internet", "0.0.0.0/0"), ""), None);
 
-    let endpoints = json!([{"name": "pe-kv", "privateLinkServiceConnections": [{"privateLinkServiceId": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv"}]}]);
+    let endpoints = json!([{"name": "pe-kv", "subnet": {"id": pe}, "privateLinkServiceConnections": [{"privateLinkServiceId": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv"}]}]);
+    assert_eq!(endpoint_subnets(&endpoints.to_string()), [pe]);
     assert_eq!(parse_private_endpoints(&endpoints.to_string()), [AzurePrivateEndpoint {
         name: String::from("pe-kv"),
         target_type: String::from("microsoft.keyvault/vaults"),

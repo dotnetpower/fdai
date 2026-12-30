@@ -887,6 +887,13 @@ export interface AzureUpdateRollout {
   finished_at?: string | null;
 }
 
+export interface AzureSubnet {
+  name: string;
+  cidr: string;
+  /** `apps` runs the installation, `endpoints` holds its private endpoints, empty for another subnet. */
+  role: "apps" | "endpoints" | "" | string;
+}
+
 export interface AzureInstallationResources {
   subscription_id: string;
   /** Empty when the Hub could not read it. */
@@ -897,8 +904,10 @@ export interface AzureInstallationResources {
   apps: readonly { name: string; component: string; state: string; image: string; version?: string | null }[];
   network: {
     access: "private" | "public" | "unknown" | string;
-    virtual_network?: { name: string; address_space: readonly string[]; peerings: readonly string[] } | null;
+    virtual_network?: { name: string; address_space: readonly string[]; peerings: readonly string[]; subnets?: readonly AzureSubnet[] } | null;
     next_hop?: string | null;
+    /** Name of the route table that sends outbound traffic to `next_hop`. */
+    route_table?: string | null;
     private_endpoints: readonly { name: string; target_type: string; target_name: string }[];
   };
   warnings: readonly { part: string; detail: string }[];
@@ -919,6 +928,39 @@ export interface AzureManualChange {
   before: string;
   after: string;
   command: string;
+}
+
+/** What the update script found in the database. Names of tables and rules, never a stored value. */
+export interface AzureUpdateDatabase {
+  mode?: "plan" | "check" | "update" | string;
+  result: "not_checked" | "ok" | "blocked" | "updated" | "failed" | string;
+  reason?: string;
+  table?: string;
+  rule?: string;
+  file?: string;
+  /** Changes that the installed database does not have yet, how many were tried with its data, and how many were made. */
+  pending?: number;
+  tested?: number;
+  applied?: number;
+  trial?: string;
+  db_mb?: number;
+  need_mb?: number;
+  free_mb?: number;
+  reserve_mb?: number;
+  /** An Azure server, not a container of the installation. */
+  managed?: boolean;
+  disk_gb?: number;
+  autogrow?: boolean;
+  /** The next disk size that is large enough. */
+  grow_to_gb?: number;
+  backup?: "done" | "no_room" | "failed" | string;
+  /** Makes one more backup by hand. Only for a database that runs in the installation itself. */
+  backup_command?: string;
+  /** Room that a backup needs. */
+  backup_mb?: number;
+  tables?: readonly { name: string; mb?: number; rows?: number | null; pauses?: boolean }[];
+  removes?: readonly { table: string; how: string; rows?: number | null }[];
+  breaks_old?: readonly string[];
 }
 
 export interface AzureUpdateLastRun {
@@ -954,6 +996,10 @@ export interface AzureDirectUpdateJob {
   rollouts?: readonly AzureUpdateRollout[];
   auth_warnings?: readonly string[];
   manual_changes?: readonly AzureManualChange[];
+  check_database?: boolean;
+  database?: AzureUpdateDatabase | null;
+  /** Finished and planned changes while the database is updated. */
+  database_progress?: readonly [done: number, total: number] | null;
   log_file?: string | null;
   started_at: string;
   finished_at?: string | null;
@@ -993,6 +1039,13 @@ export interface AzureDirectUpdateRequest {
   allow_rollback?: boolean;
   override_lifecycle_agent?: boolean;
   accept_network_changes?: boolean;
+  /** A check that also tries the change in the database. It needs the same rights as an update. */
+  check_database?: boolean;
+  accept_database_changes?: boolean;
+  /** Change a self-hosted database although no backup can be made. */
+  without_database_backup?: boolean;
+  /** New disk size of the managed database in GiB. */
+  grow_database_disk?: number;
   /** False sends neither the installation report nor the status code. Without it the remembered choice counts. */
   installation_report?: boolean;
 }
@@ -1211,7 +1264,7 @@ export const hubApi = {
     ),
   startAzureDirectUpdate: (body: AzureDirectUpdateRequest) =>
     request<AzureDirectUpdateJob>(
-      body.dry_run ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
+      body.dry_run && !body.check_database ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
       {
         method: "POST",
         body: JSON.stringify(body),

@@ -14,7 +14,7 @@ describe("AzureDirectUpdatePanel helpers", () => {
     const merged = mergeBootstrapDirectInstallations([], {
       phase: "ready",
       deployment_ready: true,
-      console_url: "https://hictest2-fdai-ca-web-poc.example.azurecontainerapps.io",
+      console_url: "https://contoso2-fdai-ca-web-poc.example.azurecontainerapps.io",
       message: "ready",
       guided_profile: {
         region: "koreacentral",
@@ -25,7 +25,7 @@ describe("AzureDirectUpdatePanel helpers", () => {
         edition: "lite-observe-alert",
       },
       last_decision: {
-        resource_group: "hictest2-fdai-rg-poc",
+        resource_group: "contoso2-fdai-rg-poc",
         region: "koreacentral",
         runtime_platform: "container-apps",
         edition: "lite-observe-alert",
@@ -35,7 +35,7 @@ describe("AzureDirectUpdatePanel helpers", () => {
     });
 
     expect(merged).toHaveLength(1);
-    expect(merged[0]?.resource_group).toBe("hictest2-fdai-rg-poc");
+    expect(merged[0]?.resource_group).toBe("contoso2-fdai-rg-poc");
     expect(merged[0]?.runtime).toBe("aca");
     expect(merged[0]?.current_release).toBe("0.5.6");
     expect(runtimeLabel(merged[0]!.runtime)).toBe("ACA");
@@ -49,7 +49,7 @@ describe("AzureDirectUpdatePanel helpers", () => {
     ).toBe("fdai-console-v1@sha256:0123456789ab…");
 
     const cli = buildDirectUpdateCliFallback({
-      resourceGroup: "hictest2-fdai-rg-poc",
+      resourceGroup: "contoso2-fdai-rg-poc",
       runtime: "aca",
       releaseHubUrl: "https://hub.msfdai.com",
       channel: "RELEASE",
@@ -59,7 +59,7 @@ describe("AzureDirectUpdatePanel helpers", () => {
       subscriptionId: "00000000-0000-0000-0000-000000000001",
     });
     expect(cli).toBe(
-      "fdai-hub update-console --resource-group hictest2-fdai-rg-poc --subscription 00000000-0000-0000-0000-000000000001 --runtime aca --hub-url https://hub.msfdai.com --channel RELEASE --version 0.5.7 --only core-control-plane,console-v1 --skip-migrations",
+      "fdai-hub update-console --resource-group contoso2-fdai-rg-poc --subscription 00000000-0000-0000-0000-000000000001 --runtime aca --hub-url https://hub.msfdai.com --channel RELEASE --version 0.5.7 --only core-control-plane,console-v1 --skip-migrations",
     );
     // Only the public Release Hub has its key built in; another one needs it on the command line.
     expect(buildDirectUpdateCliFallback({
@@ -77,11 +77,11 @@ describe("AzureDirectUpdatePanel helpers", () => {
     expect(
       deployPath({
         mode: "upgrade",
-        rg: "hictest2-fdai-rg-poc",
+        rg: "contoso2-fdai-rg-poc",
         release: "0.5.7",
         channel: "RELEASE",
       }),
-    ).toBe("/deploy?mode=upgrade&release=0.5.7&channel=RELEASE&rg=hictest2-fdai-rg-poc");
+    ).toBe("/deploy?mode=upgrade&release=0.5.7&channel=RELEASE&rg=contoso2-fdai-rg-poc");
   });
 
   it("drops out-of-channel target versions so the dropdown never renders blank or leaks DEV versions into RELEASE", () => {
