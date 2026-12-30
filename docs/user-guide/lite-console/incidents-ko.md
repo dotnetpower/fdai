@@ -2,8 +2,8 @@
 title: "3. 장애 대응하기(Respond to incidents)"
 description: 장애를 확인하고 담당자를 정하고 원인과 처리 과정을 추적합니다.
 translation_of: incidents.md
-translation_source_sha: e5426e9440a1b64f24f22ed77c88bb1e3e60adc2
-translation_revised: 2026-12-29
+translation_source_sha: d95cc26a6cbe91e0f92c2a33bd243b1332864a2f
+translation_revised: 2026-12-30
 ---
 
 # 3. 장애 대응하기(Respond to incidents)
@@ -22,8 +22,8 @@ translation_revised: 2026-12-29
 
 ![장애 목록과 선택한 장애의 내용](images/incidents.ko.webp)
 
-위쪽 카드는 미해결, 긴급·높음, 담당자 없음, 해결된 장애의 수입니다. 목록은 미해결 먼저, 최신순, 심각도순,
-영향 리소스순으로 정렬할 수 있습니다. FDAI가 찾지 못한 장애는 **장애 등록**으로 직접 넣습니다.
+위쪽 카드는 미해결, 긴급·높음, 담당자 없음, 해결된 장애의 수입니다. 목록 위의 정렬 상자에서 미해결 먼저,
+최신순, 심각도순, 영향 리소스순 가운데 고릅니다. FDAI가 찾지 못한 장애는 **장애 등록**으로 직접 넣습니다.
 
 장애 내용은 세 단계로 이어집니다.
 
@@ -52,7 +52,7 @@ FDAI는 기록으로 확인된 것만 원인이라고 표시합니다. 시간 �
 
 ![실행 추적 화면](images/trace.ko.webp)
 
-Lite 버전은 관찰만 하므로 실행 단계에는 실제로 바꾼 내용이 없습니다.
+Lite 버전은 찾은 문제를 직접 고치지 않으므로 실행 단계에는 실제로 바꾼 내용이 없습니다.
 
 ## 자주 막히는 부분
 

@@ -2,8 +2,8 @@
 title: Lite 콘솔 매뉴얼(Lite console manual)
 description: FDAI 콘솔 Lite 버전의 26개 화면을 처음 쓰는 사람도 따라 할 수 있게 사진과 함께 설명합니다.
 translation_of: README.md
-translation_source_sha: 5b26e1e74073911e69dcc14224af881db0d5f9d5
-translation_revised: 2026-12-29
+translation_source_sha: f83f0783a2593e3831290179a7ca21467d6d0dd2
+translation_revised: 2026-12-30
 ---
 
 # Lite 콘솔 매뉴얼(Lite console manual)
@@ -13,10 +13,12 @@ translation_revised: 2026-12-29
 
 ## Lite 버전이 하는 일
 
-Lite 버전은 Azure 환경을 관찰하고 문제를 알려 줍니다. 문제의 원인과 조치 방법도 보여 주지만, Azure
-리소스를 직접 바꾸지는 않습니다. 실제 변경은 담당자가 Azure Portal이나 평소 쓰는 배포 방법으로 합니다.
+Lite 버전은 Azure 환경을 관찰하고 문제를 알려 줍니다. 문제의 원인과 조치 방법도 보여 주지만, 스스로
+Azure를 바꾸지는 않습니다. 찾은 문제는 담당자가 Azure Portal이나 평소 쓰는 배포 방법으로 고칩니다.
 
-그래서 화면을 둘러보다가 실수로 리소스를 바꿀 걱정은 하지 않아도 됩니다.
+관제에 필요한 설정은 콘솔에서 켤 수 있습니다. 로그 받기, 예산 알림, Defender 요금제, AI 모델 만들기가 그
+예입니다. 이때는 바뀔 내용을 먼저 보여 주고, 권한이 있는 사람이 확인 버튼을 눌러야 적용합니다. 그래서 화면을
+둘러보기만 해서는 아무것도 바뀌지 않습니다.
 
 ## 목차
 

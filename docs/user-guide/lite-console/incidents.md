@@ -20,7 +20,7 @@ why it happened, and Execution Trace to see how FDAI reached its decision.
 ![Incident list and the selected incident](images/incidents.en.webp)
 
 The cards at the top count open incidents, critical and high ones, ones without an owner, and resolved ones.
-You can sort the list by open first, newest first, severity, or affected resources. Use **Register Incident**
+Use the sort box above the list to order it by open first, newest first, severity, or affected resources. Use **Register Incident**
 to add an incident that FDAI did not find.
 
 An incident moves through three stages:
@@ -52,7 +52,7 @@ approval, execution, verification, and recording. If you know the tracking ID, e
 
 ![Execution Trace screen](images/trace.en.webp)
 
-The Lite edition only watches, so the execution step contains no real change.
+The Lite edition does not fix problems by itself, so the execution step contains no real change.
 
 ## Common problems
 

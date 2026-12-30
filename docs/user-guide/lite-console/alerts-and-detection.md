@@ -25,7 +25,7 @@ Detection Readiness screen to find the threats you cannot see yet.
 | Analyzer signals | Signals from the configuration checks. |
 
 The **By kind** tab shows which alerts come most often. Fix the cause of the most frequent kind first, and the
-total goes down quickly.
+total goes down quickly. **Alerts of deleted resources** lists the alerts of resources that no longer exist.
 
 ## Find threats that are not detected
 
@@ -38,7 +38,8 @@ FDAI cannot tell.
 
 1. Select a threat that is **Not detected**.
 2. Read which logs it needs.
-3. Connect those logs in Azure.
+3. Connect those logs. You can turn on many of them under **Settings that monitoring needs** in the
+   [mandatory monitoring](operating-rules.md#check-the-mandatory-monitoring).
 4. The status changes by itself when records arrive. There is no button to press.
 
 ![Detail panel of one threat](images/detection-detail.en.webp)
