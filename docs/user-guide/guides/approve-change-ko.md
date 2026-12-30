@@ -2,8 +2,8 @@
 title: 변경 승인(Approve a change)
 description: FDAI가 사람 승인을 기다리도록 대기열에 넣은 변경을 검토하고 승인하거나 거부하는 방법을 알아봅니다.
 translation_of: approve-change.md
-translation_source_sha: f4c9d913ff058dc614f1ea759be96f76d45dcce6
-translation_revised: 2026-10-22
+translation_source_sha: cd3201e722800e002f26ffb86c5f7cbe8c09671f
+translation_revised: 2026-12-31
 ---
 
 <span id="변경-승인approve-a-변경"></span>
@@ -81,7 +81,7 @@ BreakGlass는 별도의 시간 제한 긴급 역할입니다. 정책이 허용�
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| 지금 보고 있는 분류가 만들어진 방식 | [../concepts/risk-tiers-ko.md](../concepts/risk-tiers-ko.md) |
-| 판정 후 실제로 무엇이 일어났는지 추적 | [read-audit-log-ko.md](read-audit-log-ko.md) |
-| 같은 룰이 계속 잘못된 승인 카드를 만들어 낼 때 | [override-a-rule-ko.md](override-a-rule-ko.md) |
-| 승인 요청을 나르는 채널 | [../../roadmap/interfaces/channels-and-notifications-ko.md](../../roadmap/interfaces/channels-and-notifications-ko.md) |
+| 지금 보고 있는 분류가 만들어진 방식 | [리스크 티어](../concepts/risk-tiers-ko.md) |
+| 판정 후 실제로 무엇이 일어났는지 추적 | [감사 로그 읽기](read-audit-log-ko.md) |
+| 같은 룰이 계속 잘못된 승인 카드를 만들어 낼 때 | [규칙에 재정의 적용](override-a-rule-ko.md) |
+| 승인 요청을 나르는 채널 | [채널과 알림](../../roadmap/interfaces/channels-and-notifications-ko.md) |

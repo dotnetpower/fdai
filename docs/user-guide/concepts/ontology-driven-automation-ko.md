@@ -2,8 +2,8 @@
 title: 에이전트 기반 자동화(Agent-driven automation)
 description: FDAI 에이전트가 타입 기반 운영 사실과 ActionType 안전 계약을 사용해 클라우드 운영을 자동화하는 방식을 알아봅니다.
 translation_of: ontology-driven-automation.md
-translation_source_sha: edeb2d58cf58d65f5a6af0a0f4d01fbc3578aa30
-translation_revised: 2026-10-22
+translation_source_sha: b2054e51888b828cb99408ffb0e27bf3a04697ac
+translation_revised: 2026-12-31
 sidebar:
   order: 4
 ---
@@ -260,8 +260,8 @@ FDAI는 측정한 전달 경로가 범위가 제한된 교집합 연산과 짧�
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| 서비스, 목표, 결정, 결과에 대한 공유 의미 | [../../roadmap/architecture/operating-ontology-ko.md](../../roadmap/architecture/operating-ontology-ko.md) |
-| 전체 ActionType 스키마와 확장 지점 | [../../roadmap/decisioning/action-ontology-ko.md](../../roadmap/decisioning/action-ontology-ko.md) |
-| 런타임 상한과 실행 경로 | [../../roadmap/decisioning/execution-model-ko.md](../../roadmap/decisioning/execution-model-ko.md) |
-| 온톨로지 저장 구조와 Graph DB 결정 | [../../roadmap/architecture/rule-lookup-ontology-storage-ko.md](../../roadmap/architecture/rule-lookup-ontology-storage-ko.md) |
-| 작업이 적용 권한을 얻는 방식 | [shadow-then-enforce-ko.md](shadow-then-enforce-ko.md) |
+| 서비스, 목표, 결정, 결과에 대한 공유 의미 | [FDAI 운영 온톨로지](../../roadmap/architecture/operating-ontology-ko.md) |
+| 전체 ActionType 스키마와 확장 지점 | [액션 온톨로지](../../roadmap/decisioning/action-ontology-ko.md) |
+| 런타임 상한과 실행 경로 | [실행 모델](../../roadmap/decisioning/execution-model-ko.md) |
+| 온톨로지 저장 구조와 Graph DB 결정 | [규칙 조회 온톨로지 저장소](../../roadmap/architecture/rule-lookup-ontology-storage-ko.md) |
+| 작업이 적용 권한을 얻는 방식 | [먼저 관찰하고, 검증 후 변경 적용](shadow-then-enforce-ko.md) |

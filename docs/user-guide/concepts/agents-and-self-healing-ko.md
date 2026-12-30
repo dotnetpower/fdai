@@ -2,8 +2,8 @@
 title: 에이전트와 자가 치유
 description: FDAI의 고정된 에이전트 조직이 클라우드를 관찰하고 장애 해결을 위해 협력하며, 운영자가 승인 또는 거부에 집중하도록 돕는 방식을 알아봅니다.
 translation_of: agents-and-self-healing.md
-translation_source_sha: a02918b0cf6f109391ba2f621b08e220fc0f3f0a
-translation_revised: 2026-10-22
+translation_source_sha: c5352ac11ce4bac14b37b0c29d139bb712ca53b6
+translation_revised: 2026-12-31
 sidebar:
   order: 5
 ---
@@ -67,7 +67,7 @@ FDAI는 **이름이 지정된 15개 에이전트로 구성된 고정 조직**으
 - Bragi에게 "왜 장애 조치가 일어났지?" 같은 **질문을 평범한 말로** 할 수 있고, 실행기의
   특권 자격 증명 없이도 근거가 붙은 답을 받습니다.
 
-전체 워크스루: [../guides/approve-change-ko.md](../guides/approve-change-ko.md).
+전체 워크스루: [변경 승인](../guides/approve-change-ko.md).
 
 ## 장애는 어떻게 자가 치유되는가
 
@@ -128,8 +128,8 @@ Odin이 충돌을 중재하므로, 상충하는 목표에 따른 작업이 동�
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| 모든 액션이 안전 계약을 물려받는 방식 | [ontology-driven-automation-ko.md](ontology-driven-automation-ko.md) |
-| 결정이 자동 실행과 사람 승인으로 갈리는 방식 | [risk-tiers-ko.md](risk-tiers-ko.md) |
-| 대기 중인 변경 승인 또는 거절 | [../guides/approve-change-ko.md](../guides/approve-change-ko.md) |
-| 감사 로그로 결정 추적하기 | [../guides/read-audit-log-ko.md](../guides/read-audit-log-ko.md) |
-| 전체 FDAI 에이전트 설계 | [../../roadmap/agents/agent-pantheon-ko.md](../../roadmap/agents/agent-pantheon-ko.md) |
+| 모든 액션이 안전 계약을 물려받는 방식 | [에이전트 기반 자동화](ontology-driven-automation-ko.md) |
+| 결정이 자동 실행과 사람 승인으로 갈리는 방식 | [리스크 티어](risk-tiers-ko.md) |
+| 대기 중인 변경 승인 또는 거절 | [변경 승인](../guides/approve-change-ko.md) |
+| 감사 로그로 결정 추적하기 | [감사 로그 읽기](../guides/read-audit-log-ko.md) |
+| 전체 FDAI 에이전트 설계 | [FDAI 에이전트](../../roadmap/agents/agent-pantheon-ko.md) |

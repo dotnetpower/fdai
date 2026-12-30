@@ -2,8 +2,8 @@
 title: 리스크 티어(Risk tiers)
 description: FDAI가 어떤 자율 작업을 자동 실행하고 어떤 작업은 사람의 승인을 기다리게 하는지 알아봅니다.
 translation_of: risk-tiers.md
-translation_source_sha: 9b29311a3d97c56a94ff9379faf3f757fd906252
-translation_revised: 2026-10-22
+translation_source_sha: bf4940d10218f4af381ae5735e90ccd32e9b26f3
+translation_revised: 2026-12-31
 sidebar:
   order: 3
 ---
@@ -130,8 +130,8 @@ FDAI는 이 기준 결정을 신뢰 티어, `ActionType`, 선언된 영향 범�
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| 라우터가 어떤 티어를 고르는지 | [deterministic-first-ko.md](deterministic-first-ko.md) |
-| 새 작업이 관찰에서 자동 실행으로 넘어가는 방식 | [shadow-then-enforce-ko.md](shadow-then-enforce-ko.md) |
-| 사람 승인의 일상 운영자 관점 | [../guides/approve-change-ko.md](../guides/approve-change-ko.md) |
-| 전체 리스크 분류 규정 | [../../roadmap/decisioning/risk-classification-ko.md](../../roadmap/decisioning/risk-classification-ko.md) |
-| 자율성 상한과 승인 재개 계약 | [../../roadmap/decisioning/execution-model-ko.md](../../roadmap/decisioning/execution-model-ko.md) |
+| 라우터가 어떤 티어를 고르는지 | [규칙 우선](deterministic-first-ko.md) |
+| 새 작업이 관찰에서 자동 실행으로 넘어가는 방식 | [먼저 관찰하고, 검증 후 변경 적용](shadow-then-enforce-ko.md) |
+| 사람 승인의 일상 운영자 관점 | [변경 승인](../guides/approve-change-ko.md) |
+| 전체 리스크 분류 규정 | [위험 분류](../../roadmap/decisioning/risk-classification-ko.md) |
+| 자율성 상한과 승인 재개 계약 | [실행 모델](../../roadmap/decisioning/execution-model-ko.md) |

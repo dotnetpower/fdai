@@ -2,8 +2,8 @@
 title: 대화로 FDAI에 묻기(Ask FDAI in conversation)
 description: FDAI가 복합 질문을 제한된 부분으로 나누는 방식, 부분 답변이 뜻하는 것, 챗으로 요청한 변경이 초안으로 돌아오는 이유를 설명합니다.
 translation_of: use-operator-conversations.md
-translation_source_sha: e9296644f07d810f200ce55fbf59523176c9239e
-translation_revised: 2026-10-22
+translation_source_sha: 825cde1a4eb694a5d4032ea56e1db45ba98c260d
+translation_revised: 2026-12-31
 ---
 
 <span id="대화로-fdai에-묻기ask-fdai-in-대화"></span>
@@ -77,6 +77,7 @@ FDAI에 무언가를 고쳐 달라고 하면 적용된 변경이 아니라 형�
 
 | 학습 대상 | 문서 |
 |-----------|------|
+| 채팅 화면에서 질문하는 순서(사진 포함) | [8. AI 채팅(AI chat)](../lite-console/ai-chat-ko.md) |
 | 역할이 명령을 실행할 수 없을 때 벌어지는 일 | [승인과 알림 채널](../concepts/approvals-and-channels-ko.md) |
 | 초안으로 만들어진 변경이 판정되는 방식 | [리스크 티어](../concepts/risk-tiers-ko.md) |
 | 자연어 질의가 추측 대신 보류하는 이유 | [에이전트 기반 자동화](../concepts/ontology-driven-automation-ko.md) |

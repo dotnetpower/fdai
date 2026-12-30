@@ -143,8 +143,8 @@ configuration.
 
 | To learn about | Read |
 |----------------|------|
-| How the router picks the tier | [deterministic-first.md](deterministic-first.md) |
-| How a new action moves from watching to running on its own | [shadow-then-enforce.md](shadow-then-enforce.md) |
-| The operator view of human approval | [../guides/approve-change.md](../guides/approve-change.md) |
-| The full risk-classification rulebook | [../../roadmap/decisioning/risk-classification.md](../../roadmap/decisioning/risk-classification.md) |
-| The autonomy ceiling and approval-resume contracts | [../../roadmap/decisioning/execution-model.md](../../roadmap/decisioning/execution-model.md) |
+| How the router picks the tier | [Deterministic first](deterministic-first.md) |
+| How a new action moves from watching to running on its own | [Observe, then enable changes](shadow-then-enforce.md) |
+| The operator view of human approval | [Approve a change](../guides/approve-change.md) |
+| The full risk-classification rulebook | [Risk Classification](../../roadmap/decisioning/risk-classification.md) |
+| The autonomy ceiling and approval-resume contracts | [Execution Model](../../roadmap/decisioning/execution-model.md) |

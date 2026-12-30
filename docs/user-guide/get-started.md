@@ -121,7 +121,7 @@ review).
 
 Those percentages are targets. FDAI does not claim them until a measured baseline
 exists
-([goals-and-metrics](../roadmap/architecture/goals-and-metrics.md)).
+([Goals and Metrics](../roadmap/architecture/goals-and-metrics.md)).
 
 Two things sit on top of that loop and make it operable:
 
@@ -130,12 +130,12 @@ Two things sit on top of that loop and make it operable:
   entry in a catalog kept as code. When a rule fires or you ask for something, the
   type is turned into a concrete action that inherits the type's safety contract.
   Read
-  [concepts/ontology-driven-automation.md](concepts/ontology-driven-automation.md).
+  [Agent-driven automation](concepts/ontology-driven-automation.md).
 - **An organization of agents.** A fixed set of named agents owns the loop. Some
   observe, one judges, one executes, one carries your approval, and one records
   the audit trail. When something breaks, they work together to resolve it and
   page you only for the high-risk few. Read
-  [concepts/agents-and-self-healing.md](concepts/agents-and-self-healing.md).
+  [Agents and self-healing](concepts/agents-and-self-healing.md).
 
 ## When FDAI is ready to pilot
 
@@ -219,6 +219,8 @@ is not enough on its own.
 
 ## Get started
 
+- **Use a Console that is already installed**: Follow the
+  [Lite console manual](lite-console/README.md), which shows each screen with pictures.
 - **Understand the operating model**: Read
   [Site Reliability Engineering](sre/README.md), then
   [FDAI SRE foundations](concepts/sre-foundations.md) and
@@ -244,6 +246,7 @@ is not enough on its own.
 
 <!-- fdai:cards -->
 
+- [Lite console manual](lite-console/README.md) - Learn the screens step by step, with pictures.
 - [Site Reliability Engineering](sre/README.md) - Observe, respond, recover, and learn across FDAI.
 - [Incident management](sre/incident-management.md) - Follow the incident lifecycle from signal to closure.
 - [Root-cause analysis](sre/root-cause-analysis.md) - Understand tiered, grounded cause hypotheses.

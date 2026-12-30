@@ -1,8 +1,8 @@
 ---
 title: 심층 DB-DR 복원 훈련 런북
 translation_of: db-dr-drill.md
-translation_source_sha: 592ff6c6f35ad502eeced8e51f51b4685a273d83
-translation_revised: 2026-11-30
+translation_source_sha: 952a773c709c91928dfecc727e7d884732af1935
+translation_revised: 2026-12-31
 ---
 
 # 심층 DB-DR 복원 훈련 런북
@@ -211,5 +211,5 @@ PITR은 개인정보 또는 보존 삭제 이전의 데이터베이스 상태를
 ## 관련 문서
 
 - [phase-3-integrated-loop-ko.md § Deep DB-DR (stateful - 전용 설계)](../roadmap/phases/phase-3-integrated-loop-ko.md)
-- [security-and-identity-ko.md](../roadmap/architecture/security-and-identity-ko.md)
+- [보안과 아이덴티티](../roadmap/architecture/security-and-identity-ko.md)
 - [DbDrVerifier 모듈 설명](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)

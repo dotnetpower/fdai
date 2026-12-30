@@ -110,7 +110,8 @@ rule change.
 
 | To learn about | Read |
 |----------------|------|
-| What severity, auto, human approval, and deny mean at execution | [../concepts/risk-tiers.md](../concepts/risk-tiers.md) |
-| How to see whether your override is taking effect | [read-audit-log.md](read-audit-log.md) |
-| The exemption workflow, which is owner-approved and time-boxed | [../../runbooks/exemption-workflow.md](../../runbooks/exemption-workflow.md) |
-| The full Human Override design | [../../../.github/instructions/architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) |
+| Turning a rule on or off on the Console screen, with pictures | [4. Operating rules and security checks](../lite-console/operating-rules.md) |
+| What severity, auto, human approval, and deny mean at execution | [Risk tiers](../concepts/risk-tiers.md) |
+| How to see whether your override is taking effect | [Read the audit log](read-audit-log.md) |
+| The exemption workflow, which is owner-approved and time-boxed | [Exemption Workflow](../../runbooks/exemption-workflow.md) |
+| The full Human Override design | [Architecture Instructions](../../../.github/instructions/architecture.instructions.md) |

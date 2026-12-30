@@ -44,7 +44,7 @@ them on a shared resource key -> one incident enters the loop, not five.
 ## Incident detection and response
 
 The **trust router** scores every correlated event and picks the lowest tier
-that can decide it (see [risk-tiers.md](risk-tiers.md)). Deterministic cases
+that can decide it (see [Risk tiers](risk-tiers.md)). Deterministic cases
 resolve at T0 with no model call, and ambiguous cases move up. Detection stays
 deterministic-first. An anomaly or a prediction raises a detected issue that the
 safety check governs. It never acts on its own.
@@ -122,7 +122,7 @@ The whole point of the deterministic-first design is to remove toil. Because
 rules decide the repeatable majority, you stop hand-approving the same drift,
 cost regression, or policy violation every week. People are reserved for the new
 and the high-risk cases (see
-[deterministic-first.md](deterministic-first.md)).
+[Deterministic first](deterministic-first.md)).
 
 ## Postmortem and learning
 
@@ -162,8 +162,8 @@ console or notification channel inheriting executor authority.
 | The complete operator-facing SRE map | [Site Reliability Engineering](../sre/README.md) |
 | How incidents move from open to closed | [Incident management](../sre/incident-management.md) |
 | How FDAI produces grounded cause hypotheses | [Root-cause analysis](../sre/root-cause-analysis.md) |
-| Why the repeatable majority never reaches an LLM | [deterministic-first.md](deterministic-first.md) |
-| How decisions become auto or human approval | [risk-tiers.md](risk-tiers.md) |
-| How every action inherits a safety contract | [ontology-driven-automation.md](ontology-driven-automation.md) |
-| Which agents run each function and how they self-heal | [agents-and-self-healing.md](agents-and-self-healing.md) |
-| The three verticals end to end | [../get-started.md](../get-started.md) |
+| Why the repeatable majority never reaches an LLM | [Deterministic first](deterministic-first.md) |
+| How decisions become auto or human approval | [Risk tiers](risk-tiers.md) |
+| How every action inherits a safety contract | [Agent-driven automation](ontology-driven-automation.md) |
+| Which agents run each function and how they self-heal | [Agents and self-healing](agents-and-self-healing.md) |
+| The three verticals end to end | [Get Started with FDAI](../get-started.md) |

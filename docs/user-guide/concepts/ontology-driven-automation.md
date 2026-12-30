@@ -252,8 +252,8 @@ ontology itself.
 
 | To learn about | Read |
 |----------------|------|
-| Shared service, objective, decision, and outcome meaning | [../../roadmap/architecture/operating-ontology.md](../../roadmap/architecture/operating-ontology.md) |
-| The complete ActionType schema and extension seams | [../../roadmap/decisioning/action-ontology.md](../../roadmap/decisioning/action-ontology.md) |
-| Runtime ceilings and execution paths | [../../roadmap/decisioning/execution-model.md](../../roadmap/decisioning/execution-model.md) |
-| Ontology storage and the Graph DB decision | [../../roadmap/architecture/rule-lookup-ontology-storage.md](../../roadmap/architecture/rule-lookup-ontology-storage.md) |
-| How actions earn enforcement authority | [shadow-then-enforce.md](shadow-then-enforce.md) |
+| Shared service, objective, decision, and outcome meaning | [FDAI Operating Ontology](../../roadmap/architecture/operating-ontology.md) |
+| The complete ActionType schema and extension seams | [Action Ontology](../../roadmap/decisioning/action-ontology.md) |
+| Runtime ceilings and execution paths | [Execution Model](../../roadmap/decisioning/execution-model.md) |
+| Ontology storage and the Graph DB decision | [Rule Lookup Ontology Storage](../../roadmap/architecture/rule-lookup-ontology-storage.md) |
+| How actions earn enforcement authority | [Observe, then enable changes](shadow-then-enforce.md) |

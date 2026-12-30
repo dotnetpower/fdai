@@ -41,7 +41,7 @@ Saga records every terminal path. No ontology declaration or conversation can by
 2. **Dry-run against policy.** The deterministic tier evaluates the change with
    what-if against policy-as-code. Nothing changes yet.
 3. **Classify the risk.** The safety check places the change on the
-   [risk-classification](../../roadmap/decisioning/risk-classification.md) table
+   [Risk Classification](../../roadmap/decisioning/risk-classification.md) table
    as auto, human approval, or deny.
 4. **Auto-merge or ask.** Low-risk changes merge automatically. High-risk changes
    wait for [approval](../guides/approve-change.md) in your channel.

@@ -2,8 +2,8 @@
 title: FDAI 시작하기
 description: FDAI를 5분 안에 살펴보세요. 무엇을 하는지, 언제 적합한지, 다음에 무엇을 확인할지 알아봅니다.
 translation_of: get-started.md
-translation_source_sha: 4bc5a9274875fb49413095eba4ab5801f7794c13
-translation_revised: 2026-12-21
+translation_source_sha: 9ba2e83a8b3384d5ca7f7719e2d5e9ffbcacaf02
+translation_revised: 2026-12-31
 ---
 
 # FDAI 시작하기
@@ -110,7 +110,7 @@ event -> event-ingest -> trust-router -> T0 | T1 | (T2 -> quality-gate)
 
 이 백분율은 목표치입니다. 측정된 기준선이 마련되기 전까지 FDAI는 이 수치를 달성했다고
 주장하지 않습니다
-([goals-and-metrics-ko](../roadmap/architecture/goals-and-metrics-ko.md)).
+([목표와 메트릭](../roadmap/architecture/goals-and-metrics-ko.md)).
 
 이 컨트롤 루프를 실제로 운영할 수 있도록 두 가지 구성 요소가 지원합니다.
 
@@ -118,12 +118,12 @@ event -> event-ingest -> trust-router -> T0 | T1 | (T2 -> quality-gate)
   FDAI가 수행할 수 있는 모든 변경은 코드로 관리되는 카탈로그의 `ActionType` 항목입니다.
   규칙이 발동하거나 운영자가 작업을 요청하면 해당 타입의 안전 계약을 상속하는 구체적인
   작업이 생성됩니다.
-  [concepts/ontology-driven-automation-ko.md](concepts/ontology-driven-automation-ko.md)를
+  [에이전트 기반 자동화](concepts/ontology-driven-automation-ko.md)를
   참조하세요.
 - **에이전트 조직.** 이름과 역할이 정해진 에이전트 집합이 컨트롤 루프를 담당합니다.
   일부는 관찰하고, 각각의 담당 에이전트가 판단, 승인 전달, 실행, 감사 기록을 맡습니다.
   문제가 발생하면 함께 해결하고 위험도가 높은 일부 사례만 운영자에게 알립니다.
-  [concepts/agents-and-self-healing-ko.md](concepts/agents-and-self-healing-ko.md)를
+  [에이전트와 자가 치유](concepts/agents-and-self-healing-ko.md)를
   참조하세요.
 
 ## FDAI 파일럿을 시작할 준비가 된 경우
@@ -202,6 +202,8 @@ event -> event-ingest -> trust-router -> T0 | T1 | (T2 -> quality-gate)
 
 ## 시작하기
 
+- **이미 설치된 콘솔 쓰기**:
+  [Lite 콘솔 매뉴얼](lite-console/README-ko.md)에서 화면마다 사진과 함께 사용 방법을 볼 수 있습니다.
 - **운영 모델 이해**:
   [사이트 안정성 엔지니어링](sre/README-ko.md)을 읽은 다음
   [FDAI SRE 기초](concepts/sre-foundations-ko.md)와
@@ -227,6 +229,7 @@ event -> event-ingest -> trust-router -> T0 | T1 | (T2 -> quality-gate)
 
 <!-- fdai:cards -->
 
+- [Lite 콘솔 매뉴얼](lite-console/README-ko.md) - 사진을 보며 화면을 하나씩 익힙니다.
 - [사이트 안정성 엔지니어링](sre/README-ko.md) - FDAI 전반에서 관찰, 대응, 복구,
   학습하는 방법을 알아봅니다.
 - [인시던트 관리](sre/incident-management-ko.md) - 신호 탐지부터 종료까지 인시던트

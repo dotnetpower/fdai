@@ -62,7 +62,7 @@ Being on call, or reachable through a paging channel, doesn't lower that minimum
 ## How an approval reaches you
 
 When the safety check classifies an action as **human approval** (see
-[risk-tiers.md](risk-tiers.md)), FDAI pauses execution and routes an approval
+[Risk tiers](risk-tiers.md)), FDAI pauses execution and routes an approval
 request to an A1-capable channel. You approve or reject it, and only then does
 the executor act.
 
@@ -170,7 +170,7 @@ destinations. Those values stay outside the generic upstream repository.
 
 | To learn about | Read |
 |----------------|------|
-| The end-to-end approve or reject walkthrough | [../guides/approve-change.md](../guides/approve-change.md) |
-| How an action becomes AUTO, human approval, or DENY | [risk-tiers.md](risk-tiers.md) |
-| Which agent carries your approval, and who executes | [agents-and-self-healing.md](agents-and-self-healing.md) |
-| The full channel abstraction, trust matrix, and routing policy | [../../roadmap/interfaces/channels-and-notifications.md](../../roadmap/interfaces/channels-and-notifications.md) |
+| The end-to-end approve or reject walkthrough | [Approve a change](../guides/approve-change.md) |
+| How an action becomes AUTO, human approval, or DENY | [Risk tiers](risk-tiers.md) |
+| Which agent carries your approval, and who executes | [Agents and self-healing](agents-and-self-healing.md) |
+| The full channel abstraction, trust matrix, and routing policy | [Channels and Notifications](../../roadmap/interfaces/channels-and-notifications.md) |

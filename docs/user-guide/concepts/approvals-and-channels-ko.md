@@ -2,8 +2,8 @@
 title: 승인과 알림 채널(Approvals and channels)
 description: FDAI가 고위험 승인을 요청하고 알림을 보내는 방법, 콘솔이 변경을 실행하지 않는 이유, 아무도 응답하지 않을 때의 처리 방식을 알아봅니다.
 translation_of: approvals-and-channels.md
-translation_source_sha: ffaadbef7a6481d6083ac6ba2158969096c40a53
-translation_revised: 2026-10-22
+translation_source_sha: 8598d5ca28c78dfcd3c95a141e550185b3ccbea3
+translation_revised: 2026-12-31
 sidebar:
   order: 7
 ---
@@ -60,7 +60,7 @@ No tool was called.
 
 ## 승인이 여러분에게 도달하는 방식
 
-안전성 검토가 작업을 **사람 승인**으로 분류하면([risk-tiers-ko.md](risk-tiers-ko.md)
+안전성 검토가 작업을 **사람 승인**으로 분류하면([리스크 티어](risk-tiers-ko.md)
 참고) FDAI는 실행을 멈추고 A1을 지원하는 채널로 승인 요청을 보냅니다. 여러분의 승인 또는
 거부 결정이 있어야 다음 단계로 진행하며, 거부하면 실행하지 않습니다.
 
@@ -160,7 +160,7 @@ Entra의 신원 매핑, 수신자 멤버십, 마감 시한, 에스컬레이션 �
 
 | 알고 싶은 것 | 읽을 문서 |
 |--------------|-----------|
-| 승인과 거부 전체 워크스루 | [../guides/approve-change-ko.md](../guides/approve-change-ko.md) |
-| 작업이 AUTO, 사람 승인, 거부로 분류되는 방식 | [risk-tiers-ko.md](risk-tiers-ko.md) |
-| 여러분의 승인을 나르는 에이전트와 실행하는 주체 | [agents-and-self-healing-ko.md](agents-and-self-healing-ko.md) |
-| 전체 채널 추상화, 신뢰 매트릭스, 라우팅 정책 | [../../roadmap/interfaces/channels-and-notifications-ko.md](../../roadmap/interfaces/channels-and-notifications-ko.md) |
+| 승인과 거부 전체 워크스루 | [변경 승인](../guides/approve-change-ko.md) |
+| 작업이 AUTO, 사람 승인, 거부로 분류되는 방식 | [리스크 티어](risk-tiers-ko.md) |
+| 여러분의 승인을 나르는 에이전트와 실행하는 주체 | [에이전트와 자가 치유](agents-and-self-healing-ko.md) |
+| 전체 채널 추상화, 신뢰 매트릭스, 라우팅 정책 | [채널과 알림](../../roadmap/interfaces/channels-and-notifications-ko.md) |

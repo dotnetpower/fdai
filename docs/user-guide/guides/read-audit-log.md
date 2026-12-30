@@ -91,7 +91,8 @@ error entry.
 
 | To learn about | Read |
 |----------------|------|
-| The operator interaction that writes approval entries | [approve-change.md](approve-change.md) |
-| Why some entries carry `would-have-been` decisions | [../concepts/shadow-then-enforce.md](../concepts/shadow-then-enforce.md) |
-| How to narrow a rule that keeps auditing badly | [override-a-rule.md](override-a-rule.md) |
-| The audit-log storage and retention design | [../../roadmap/rules-and-detection/observability-and-detection.md](../../roadmap/rules-and-detection/observability-and-detection.md) |
+| The same work on the Console screen, with pictures | [9. Audit log](../lite-console/audit-log.md) |
+| The operator interaction that writes approval entries | [Approve a change](approve-change.md) |
+| Why some entries carry `would-have-been` decisions | [Observe, then enable changes](../concepts/shadow-then-enforce.md) |
+| How to narrow a rule that keeps auditing badly | [Override a rule](override-a-rule.md) |
+| The audit-log storage and retention design | [Observability and Detection](../../roadmap/rules-and-detection/observability-and-detection.md) |

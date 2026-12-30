@@ -65,6 +65,7 @@ export const homeCopy = {
     nextIntro: "An accountable owner, reliable evidence, and a baseline come before broader automation. Choose the guide that fits where you are.",
     next: [
       { label: "Understand FDAI", text: "A short orientation to the product, its fit, and its limits.", action: "Get started", path: "get-started/" },
+      { label: "Use the Console", text: "Learn each screen of an installed Console, step by step and with pictures.", action: "Open the manual", path: "lite-console/" },
       { label: "Plan a pilot", text: "Review deployment prerequisites and prepare a bounded Azure scope.", action: "Read the deployment guide", path: "deploy-quickstart/" },
       { label: "Explore the design", text: "See the agents, evidence boundaries, and operating architecture.", action: "Read the architecture", path: "architecture/" },
     ],
@@ -134,6 +135,7 @@ export const homeCopy = {
     nextIntro: "자동화 범위를 넓히기 전에 책임 담당자, 신뢰할 수 있는 근거, 기준선을 먼저 준비하세요. 현재 단계에 맞는 안내를 선택하세요.",
     next: [
       { label: "FDAI 이해하기", text: "FDAI의 개념과 적용하기 적합한 상황, 현재 제약 사항을 확인합니다.", action: "시작하기", path: "get-started/" },
+      { label: "콘솔 사용하기", text: "설치된 콘솔의 화면을 사진과 함께 하나씩 익힙니다.", action: "매뉴얼 보기", path: "lite-console/" },
       { label: "파일럿 준비하기", text: "배포 전제 조건을 확인하고, 적용할 Azure 범위를 제한해 준비합니다.", action: "배포 안내 읽기", path: "deploy-quickstart/" },
       { label: "설계 살펴보기", text: "에이전트의 역할, 근거의 경계, 운영 아키텍처를 확인합니다.", action: "아키텍처 읽기", path: "architecture/" },
     ],

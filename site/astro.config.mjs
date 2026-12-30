@@ -112,6 +112,7 @@ export default defineConfig({
       // other splash routes to the existing fallback hero.
       components: {
         Banner: "./src/components/StaleTranslationBanner.astro",
+        EditLink: "./src/components/SourceEditLink.astro",
         Header: "./src/components/HomeHeader.astro",
         Hero: "./src/components/HomeHero.astro",
         PageFrame: "./src/components/DocsPageFrame.astro",
@@ -159,6 +160,9 @@ export default defineConfig({
           attrs: { name: "twitter:image", content: OG_IMAGE },
         },
       ],
+      // Grouped by what the reader wants to do: use the Console, install it,
+      // understand it, or develop it. FocusedSidebar.astro needs "/get-started/"
+      // and the SRE group at the top level.
       sidebar: [
         {
           label: "Get started",
@@ -184,65 +188,74 @@ export default defineConfig({
           ],
         },
         {
-          label: "Functional specification",
-          translations: { ko: "기능 정의서" },
-          link: "/concepts/functional-specification/",
-        },
-        {
-          label: "Develop locally",
-          translations: { ko: "로컬 개발" },
-          link: "/local-development-quickstart/",
-        },
-        {
-          label: "Architecture",
-          translations: { ko: "아키텍처" },
-          link: "/architecture/",
-        },
-        {
-          label: "How FDAI decides",
-          translations: { ko: "FDAI의 판단 방식" },
+          label: "Work with FDAI",
+          translations: { ko: "FDAI로 운영하기" },
           items: [
-            {
-              label: "Deterministic first",
-              translations: { ko: "규칙 우선" },
-              link: "/concepts/deterministic-first/",
-            },
-            {
-              label: "Trust tiers (T0/T1/T2)",
-              translations: { ko: "신뢰 단계(T0/T1/T2)" },
-              link: "/concepts/risk-tiers/",
-            },
-            {
-              label: "Observe, then enable changes",
-              translations: { ko: "관찰 후 변경 적용" },
-              link: "/concepts/shadow-then-enforce/",
-            },
+            { label: "Work in the Console", translations: { ko: "콘솔 사용하기" }, link: "/guides/use-console-operations/" },
+            { label: "Set the monitoring scope", translations: { ko: "관제 범위 설정하기" }, link: "/guides/set-monitoring-scope/" },
+            { label: "Check what FDAI monitors", translations: { ko: "관제 항목 확인하기" }, link: "/guides/check-monitored-items/" },
+            { label: "Ask FDAI in conversation", translations: { ko: "대화로 FDAI에 묻기" }, link: "/guides/use-operator-conversations/" },
+            { label: "Investigate an Azure resource", translations: { ko: "Azure 리소스 조사하기" }, link: "/guides/investigate-azure-resources/" },
+            { label: "Approve a change", translations: { ko: "변경 승인하기" }, link: "/guides/approve-change/" },
+            { label: "Approvals & channels", translations: { ko: "승인과 채널" }, link: "/concepts/approvals-and-channels/" },
+            { label: "Override a rule", translations: { ko: "규칙 재정의하기" }, link: "/guides/override-a-rule/" },
+            { label: "Read the audit log", translations: { ko: "감사 로그 읽기" }, link: "/guides/read-audit-log/" },
+            { label: "Review code security findings", translations: { ko: "코드 보안 점검 결과 검토" }, link: "/code-security-workbench/" },
           ],
         },
         {
-          label: "The operating model",
-          translations: { ko: "운영 모델" },
+          label: "Install and update",
+          translations: { ko: "설치와 업데이트" },
           items: [
-            {
-              label: "Ontology-driven automation",
-              translations: { ko: "온톨로지 기반 자동화" },
-              link: "/concepts/ontology-driven-automation/",
-            },
-            {
-              label: "Workflows & processes",
-              translations: { ko: "워크플로와 프로세스" },
-              link: "/reference/roadmap/agents/agent-workflows/",
-            },
-            {
-              label: "The agent organization",
-              translations: { ko: "에이전트 조직" },
-              link: "/concepts/agents-and-self-healing/",
-            },
-            {
-              label: "Agent ownership",
-              translations: { ko: "에이전트 담당 체계" },
-              link: "/concepts/ownership-and-handover/",
-            },
+            { label: "Choose how to install", translations: { ko: "설치 방법 고르기" }, link: "/deploy-quickstart/" },
+            { label: "Install with the Lifecycle Hub", translations: { ko: "Lifecycle Hub로 설치하기" }, link: "/lifecycle-hub-get-started/" },
+            { label: "Install from the command line", translations: { ko: "명령으로 설치하고 업데이트하기" }, link: "/azure-console-deployment/" },
+            { label: "Register a Microsoft Entra application", translations: { ko: "Microsoft Entra 애플리케이션 등록" }, link: "/runbooks/entra-app-registration/" },
+            { label: "Preflight", translations: { ko: "사전 점검" }, link: "/reference/roadmap/deployment/deployment-preflight/" },
+            { label: "Deploy and onboard", translations: { ko: "배포와 온보딩" }, link: "/reference/roadmap/deployment/deploy-and-onboard/" },
+          ],
+        },
+        {
+          label: "Runbooks",
+          translations: { ko: "런북" },
+          collapsed: true,
+          items: [
+            { label: "Runbook index", translations: { ko: "런북 목록" }, link: "/runbooks/" },
+            { label: "Incident triage", translations: { ko: "인시던트 분류" }, link: "/runbooks/incident-triage/" },
+            { label: "SLO burn response", translations: { ko: "SLO 오류 예산 소진 대응" }, link: "/runbooks/slo-burn-response/" },
+            { label: "RCA evidence collection", translations: { ko: "RCA 근거 수집" }, link: "/runbooks/rca-evidence-collection/" },
+            { label: "Mitigation and rollback", translations: { ko: "완화와 롤백" }, link: "/runbooks/incident-mitigation-and-rollback/" },
+            { label: "Postmortem workflow", translations: { ko: "사후 분석 작업 흐름" }, link: "/runbooks/postmortem-workflow/" },
+            { label: "DB-DR restore drill", translations: { ko: "DB-DR 복원 훈련" }, link: "/runbooks/db-dr-drill/" },
+            { label: "Chaos game day", translations: { ko: "카오스 게임 데이" }, link: "/runbooks/chaos-game-day/" },
+            { label: "Alert tuning", translations: { ko: "경보 튜닝" }, link: "/runbooks/alert-tuning/" },
+            { label: "Handle an exemption", translations: { ko: "예외 처리" }, link: "/runbooks/exemption-workflow/" },
+          ],
+        },
+        {
+          label: "How FDAI works",
+          translations: { ko: "FDAI의 작동 방식" },
+          collapsed: true,
+          items: [
+            { label: "Architecture", translations: { ko: "아키텍처" }, link: "/architecture/" },
+            { label: "Deterministic first", translations: { ko: "규칙 우선" }, link: "/concepts/deterministic-first/" },
+            { label: "Trust tiers (T0/T1/T2)", translations: { ko: "신뢰 단계(T0/T1/T2)" }, link: "/concepts/risk-tiers/" },
+            { label: "Observe, then enable changes", translations: { ko: "관찰 후 변경 적용" }, link: "/concepts/shadow-then-enforce/" },
+            { label: "Ontology-driven automation", translations: { ko: "온톨로지 기반 자동화" }, link: "/concepts/ontology-driven-automation/" },
+            { label: "The agent organization", translations: { ko: "에이전트 조직" }, link: "/concepts/agents-and-self-healing/" },
+            { label: "Agent ownership", translations: { ko: "에이전트 담당 체계" }, link: "/concepts/ownership-and-handover/" },
+            { label: "Workflows & processes", translations: { ko: "워크플로와 프로세스" }, link: "/reference/roadmap/agents/agent-workflows/" },
+          ],
+        },
+        {
+          label: "Capabilities",
+          translations: { ko: "주요 기능" },
+          collapsed: true,
+          items: [
+            { label: "Change Safety", translations: { ko: "변경 안전성" }, link: "/capabilities/change-safety/" },
+            { label: "Cost Governance", translations: { ko: "비용 거버넌스" }, link: "/capabilities/cost-governance/" },
+            { label: "Resilience", translations: { ko: "복원력" }, link: "/capabilities/resilience/" },
+            { label: "Operational Readiness (dev to ops)", translations: { ko: "운영 준비성 검토" }, link: "/reference/roadmap/operations/operational-readiness/" },
           ],
         },
         {
@@ -351,235 +364,28 @@ export default defineConfig({
           ],
         },
         {
-          label: "Capabilities",
-          translations: { ko: "기능" },
+          label: "Develop and reference",
+          translations: { ko: "개발과 참조" },
+          collapsed: true,
           items: [
-            {
-              label: "Change Safety",
-              translations: { ko: "변경 안전성" },
-              link: "/capabilities/change-safety/",
-            },
-            {
-              label: "Cost Governance",
-              translations: { ko: "비용 거버넌스" },
-              link: "/capabilities/cost-governance/",
-            },
-            {
-              label: "Resilience",
-              translations: { ko: "복원력" },
-              link: "/capabilities/resilience/",
-            },
-            {
-              label: "Operational Readiness (dev to ops)",
-              translations: { ko: "운영 준비성 검토" },
-              link: "/reference/roadmap/operations/operational-readiness/",
-            },
-          ],
-        },
-        {
-          label: "Deploy & onboard",
-          translations: { ko: "배포와 온보딩" },
-          items: [
-            {
-              label: "Deploy Quickstart",
-              translations: { ko: "배포 빠른 시작" },
-              link: "/deploy-quickstart/",
-            },
-            {
-              label: "Preflight",
-              translations: { ko: "사전 점검" },
-              link: "/reference/roadmap/deployment/deployment-preflight/",
-            },
-            {
-              label: "Deploy and onboard",
-              translations: { ko: "배포와 온보딩" },
-              link: "/reference/roadmap/deployment/deploy-and-onboard/",
-            },
-          ],
-        },
-        {
-          label: "Operate",
-          translations: { ko: "운영" },
-          items: [
-            {
-              label: "Operator console",
-              translations: { ko: "운영자 콘솔" },
-              link: "/reference/roadmap/interfaces/operator-console/",
-            },
-            {
-              label: "Review code security findings",
-              translations: { ko: "코드 보안 점검 결과 검토" },
-              link: "/code-security-workbench/",
-            },
-            {
-              label: "Runbooks",
-              translations: { ko: "런북" },
-              items: [
-                {
-                  label: "Runbook index",
-                  translations: { ko: "런북 목록" },
-                  link: "/runbooks/",
-                },
-                {
-                  label: "Incident triage",
-                  translations: { ko: "인시던트 분류" },
-                  link: "/runbooks/incident-triage/",
-                },
-                {
-                  label: "SLO burn response",
-                  translations: { ko: "SLO 오류 예산 소진 대응" },
-                  link: "/runbooks/slo-burn-response/",
-                },
-                {
-                  label: "RCA evidence collection",
-                  translations: { ko: "RCA 근거 수집" },
-                  link: "/runbooks/rca-evidence-collection/",
-                },
-                {
-                  label: "Mitigation and rollback",
-                  translations: { ko: "완화와 롤백" },
-                  link: "/runbooks/incident-mitigation-and-rollback/",
-                },
-                {
-                  label: "Postmortem workflow",
-                  translations: { ko: "사후 분석 작업 흐름" },
-                  link: "/runbooks/postmortem-workflow/",
-                },
-                {
-                  label: "DB-DR restore drill",
-                  translations: { ko: "DB-DR 복원 훈련" },
-                  link: "/runbooks/db-dr-drill/",
-                },
-                {
-                  label: "Chaos game day",
-                  translations: { ko: "Chaos Game Day" },
-                  link: "/runbooks/chaos-game-day/",
-                },
-                {
-                  label: "Alert tuning",
-                  translations: { ko: "경보 튜닝" },
-                  link: "/runbooks/alert-tuning/",
-                },
-                {
-                  label: "Register a Microsoft Entra application",
-                  translations: { ko: "Microsoft Entra 애플리케이션 등록" },
-                  link: "/runbooks/entra-app-registration/",
-                },
-                {
-                  label: "Handle an exemption",
-                  translations: { ko: "예외 처리" },
-                  link: "/runbooks/exemption-workflow/",
-                },
-              ],
-            },
-            {
-              label: "Approvals & channels",
-              translations: { ko: "승인과 채널" },
-              link: "/concepts/approvals-and-channels/",
-            },
-            {
-              label: "Notification channels",
-              translations: { ko: "알림 채널" },
-              link: "/reference/roadmap/interfaces/channels-and-notifications/",
-            },
-            {
-              label: "Approve a change",
-              translations: { ko: "변경 승인" },
-              link: "/guides/approve-change/",
-            },
-            {
-              label: "Read the audit log",
-              translations: { ko: "감사 로그 읽기" },
-              link: "/guides/read-audit-log/",
-            },
-            {
-              label: "Override a rule",
-              translations: { ko: "규칙 오버라이드" },
-              link: "/guides/override-a-rule/",
-            },
-            {
-              label: "Set the monitoring scope",
-              translations: { ko: "관제 범위 설정하기" },
-              link: "/guides/set-monitoring-scope/",
-            },
-            {
-              label: "Check what FDAI monitors",
-              translations: { ko: "관제 항목 확인하기" },
-              link: "/guides/check-monitored-items/",
-            },
-            {
-              label: "Work in the operator console",
-              translations: { ko: "운영자 콘솔 사용하기" },
-              link: "/guides/use-console-operations/",
-            },
-            {
-              label: "Investigate an Azure resource",
-              translations: { ko: "Azure 리소스 조사하기" },
-              link: "/guides/investigate-azure-resources/",
-            },
-            {
-              label: "Ask FDAI in conversation",
-              translations: { ko: "대화로 FDAI에 묻기" },
-              link: "/guides/use-operator-conversations/",
-            },
-          ],
-        },
-        {
-          label: "Reference",
-          translations: { ko: "참조" },
-          items: [
-            {
-              label: "Diagram gallery",
-              translations: { ko: "다이어그램 갤러리" },
-              link: "/diagram-gallery/",
-            },
-            {
-              label: "Presentation deck",
-              translations: { ko: "프레젠테이션 자료" },
-              link: "/deck/",
-            },
-            {
-              label: "Goals & metrics",
-              translations: { ko: "목표와 메트릭" },
-              link: "/reference/roadmap/architecture/goals-and-metrics/",
-            },
-            {
-              label: "Official agent leaderboards",
-              translations: { ko: "공식 에이전트 리더보드" },
-              link: "/official-agent-leaderboards/",
-            },
-            {
-              label: "Risk classification",
-              translations: { ko: "위험 분류" },
-              link: "/reference/roadmap/decisioning/risk-classification/",
-            },
-            {
-              label: "Architecture Review Board",
-              translations: { ko: "아키텍처 검토 보드" },
-              link: "/reference/roadmap/architecture/architecture-review-board/",
-            },
-            {
-              label: "Implementation plan",
-              translations: { ko: "구현 계획" },
-              link: "/reference/roadmap/fork-and-sequencing/implementation-plan/",
-            },
-            {
-              label: "Preflight active reassembly",
-              translations: { ko: "사전 점검 능동 재조립" },
-              link: "/reference/roadmap/deployment/preflight-active-reassembly/",
-            },
-            {
-              label: "Full roadmap",
-              translations: { ko: "전체 로드맵" },
-              link: "/reference/roadmap/",
-            },
+            { label: "Develop locally", translations: { ko: "로컬 개발" }, link: "/local-development-quickstart/" },
+            { label: "Functional specification", translations: { ko: "기능 정의서" }, link: "/concepts/functional-specification/" },
+            { label: "Operator console design", translations: { ko: "운영자 콘솔 설계" }, link: "/reference/roadmap/interfaces/operator-console/" },
+            { label: "Notification channels design", translations: { ko: "알림 채널 설계" }, link: "/reference/roadmap/interfaces/channels-and-notifications/" },
+            { label: "Risk classification", translations: { ko: "위험 분류" }, link: "/reference/roadmap/decisioning/risk-classification/" },
+            { label: "Goals & metrics", translations: { ko: "목표와 메트릭" }, link: "/reference/roadmap/architecture/goals-and-metrics/" },
+            { label: "Architecture Review Board", translations: { ko: "아키텍처 검토 보드" }, link: "/reference/roadmap/architecture/architecture-review-board/" },
+            { label: "Implementation plan", translations: { ko: "구현 계획" }, link: "/reference/roadmap/fork-and-sequencing/implementation-plan/" },
+            { label: "Preflight active reassembly", translations: { ko: "사전 점검 능동 재조립" }, link: "/reference/roadmap/deployment/preflight-active-reassembly/" },
+            { label: "Official agent leaderboards", translations: { ko: "공식 에이전트 리더보드" }, link: "/official-agent-leaderboards/" },
+            { label: "Diagram gallery", translations: { ko: "다이어그램 갤러리" }, link: "/diagram-gallery/" },
+            { label: "Presentation deck", translations: { ko: "프레젠테이션 자료" }, link: "/deck/" },
+            { label: "Full roadmap", translations: { ko: "전체 로드맵" }, link: "/reference/roadmap/" },
           ],
         },
       ],
       editLink: {
-        // "Edit this page" points at the canonical Markdown under
-        // docs/roadmap/, not at the mounted symlink. Contributors land on
-        // the source of truth.
+        // SourceEditLink.astro adds the path of the canonical Markdown.
         baseUrl: "https://github.com/dotnetpower/fdai/edit/main/",
       },
     }),

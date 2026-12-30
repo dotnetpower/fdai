@@ -22,7 +22,7 @@ test("English and Korean keep the same homepage information structure", () => {
     assert.equal(copy.flow.length, 4);
     assert.equal(copy.outcomes.length, 3);
     assert.equal(copy.navigation.length, 3);
-    assert.equal(copy.next.length, 3);
+    assert.equal(copy.next.length, 4);
     assert.deepEqual(copy.safeguards.map(item => item.id), ["stop", "rollback", "scope", "dry-run", "lock", "idempotency", "audit"]);
     assert.doesNotMatch(JSON.stringify(copy), /\d\s*%|Phase\s*\d|needs_review|policy_guardrail/);
   }
