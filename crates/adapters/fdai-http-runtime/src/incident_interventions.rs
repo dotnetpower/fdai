@@ -37,6 +37,8 @@ pub struct RequestedAction {
     pub stop_condition: Option<String>,
     pub blast_radius: Option<String>,
     pub dry_run_summary: Option<String>,
+    /// The same text for an approver who reads English.
+    pub dry_run_summary_en: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -141,6 +143,7 @@ impl Intervention {
             stop_condition: field("stop_condition"),
             blast_radius: field("blast_radius"),
             dry_run_summary: field("dry_run_summary"),
+            dry_run_summary_en: field("dry_run_summary_en"),
         });
         let ttl_days = match body.get("ttl_days") {
             None | Some(Value::Null) => None,
@@ -337,6 +340,7 @@ impl Intervention {
                 "title": or(&requested.title, &requested.action_type),
                 "reason": self.reason.trim(),
                 "dry_run_summary": requested.dry_run_summary,
+                "dry_run_summary_en": requested.dry_run_summary_en,
                 "expires_at": format_utc_rfc3339(expires),
                 "expires_unix": expires,
                 "origin": LAUNCHPAD_ORIGIN,
@@ -349,7 +353,7 @@ impl RequestedAction {
     fn validate(&self) -> Result<(), InterventionError> {
         let optional = [
             &self.severity, &self.rule_id, &self.category, &self.title, &self.rollback_ref,
-            &self.stop_condition, &self.blast_radius, &self.dry_run_summary,
+            &self.stop_condition, &self.blast_radius, &self.dry_run_summary, &self.dry_run_summary_en,
         ];
         let valid = valid_text(&self.action_type, 160)
             && valid_text(&self.target_resource_ref, 512)
@@ -371,6 +375,7 @@ impl RequestedAction {
         }
     }
 
+    /// What makes two requests the same. The English text only repeats the Korean one.
     fn content(&self) -> Value {
         json!([
             self.action_type, self.target_resource_ref, sorted(&self.parameters), self.enforce,

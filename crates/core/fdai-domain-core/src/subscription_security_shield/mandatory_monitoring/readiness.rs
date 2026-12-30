@@ -79,6 +79,9 @@ pub struct ControlReadinessEntry {
     pub tier: MandatoryControlTier,
     pub operational_state: ControlOperationalState,
     pub evaluation_status: MandatoryEvaluationStatus,
+    /// Abstained because no record could be read at all, so nothing is watched.
+    #[serde(default)]
+    pub nothing_read: bool,
     pub advisory_codes: Vec<String>,
     pub external_prerequisites_en: Vec<String>,
     pub external_prerequisites_ko: Vec<String>,
@@ -1177,6 +1180,8 @@ pub fn evaluate_mandatory_monitoring_readiness(
             tier: mandatory_control_tier(cid).unwrap_or_default(),
             operational_state,
             evaluation_status: eval_status,
+            nothing_read: eval_status == MandatoryEvaluationStatus::Abstained
+                && ctx.last_report.as_ref().is_some_and(|r| r.unread_controls.contains(cid)),
             advisory_codes: ctrl_advs.iter().map(|a| a.code.clone()).collect(),
             external_prerequisites_en: prereq_en,
             external_prerequisites_ko: prereq_ko,

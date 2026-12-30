@@ -20,7 +20,7 @@ const NAMES = [
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes", "opsPersonReason",
-  "opsStillOpenNote", "opsChecksNote", "opsDecisionRefused", "OPS_ROLLBACK_WAYS", "OPS_OTHER_ACTION_NAMES", "OPS_ACTION_NAMES", "opsStopText", "opsRollbackText", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
+  "opsStillOpenNote", "opsChecksNote", "opsDecisionRefused", "OPS_ROLLBACK_WAYS", "OPS_OTHER_ACTION_NAMES", "OPS_ACTION_NAMES", "opsStopText", "opsRollbackText", "opsImpactText", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
@@ -37,6 +37,20 @@ test("an approval request shows what the agent saw and what the change does", ()
   assert.deepEqual(plain(notes.effect), ["인스턴스 수: 2 → 3 · 정가 기준 월 약 86 USD 증가", "instance count: 2 → 3 · about 86 USD more each month at list price"]);
   assert.deepEqual(plain(ops.opsAgentNotes({ reason: "other" })), { reason: ["other", "other"], effect: null });
   assert.deepEqual(plain(ops.opsAgentNotes(null)), { reason: null, effect: null });
+});
+
+test("what chat wrote into a request is also English", () => {
+  const files = ["planned_orders.rs", "revision_orders.rs", "waf_orders.rs"]
+    .map((name) => fs.readFileSync(path.join(__dirname, "../src/domains/chat", name), "utf8")).join("\n");
+  // Every fixed text of the chat forms, read from the source, so that a new one cannot stay Korean.
+  const texts = [...files.matchAll(/"(rollback_ref|stop_condition|blast_radius)": (.+),\n/g)]
+    .flatMap(([, key, value]) => [...value.matchAll(/"([^"]*[가-힣][^"]*)"/g)].map((m) => [key, m[1].replace(/\{\w+\}/, "ops.start-vm")]));
+  assert.ok(texts.length >= 10, `${texts.length} texts`);
+  const show = { rollback_ref: ops.opsRollbackText, stop_condition: ops.opsStopText, blast_radius: (summary) => ops.opsImpactText({ summary }) };
+  for (const [key, text] of texts) {
+    const [ko, en] = show[key](text);
+    assert.ok(ko.includes(text) && !/[가-힣]/.test(en), `${text}: ${en}`);
+  }
 });
 
 test("a decision that did not settle a request says why", () => {
@@ -57,6 +71,12 @@ test("the change of an app in a cluster reads as a sentence", () => {
   assert.equal(effect("replica count from 2 to 3"), "복제본 수: 2 → 3");
   assert.equal(effect("running replicas from running_since_before_the_request to restarted"), "실행 중인 복제본을 새것으로 바꿈");
   assert.equal(effect("the revision that serves the requests from web--b to the settings of web--a"), "요청을 처리하는 리비전: web--b → web--a의 설정으로 만든 새 리비전");
+  assert.equal(effect("the application gateway in front of the web servers from none to one in the new subnet 10.61.0.0/24, closed to the internet"),
+    "웹 서버 앞의 Application Gateway: 없음 → 새 서브넷 10.61.0.0/24에 1개, 인터넷에는 닫힌 상태");
+  assert.equal(effect("the firewall rules from CVE-2026-105519: a rule that only logs to CVE-2026-105519: a rule that blocks"),
+    "WAF 규칙: CVE-2026-105519 기록만 하는 규칙 → CVE-2026-105519 차단하는 규칙");
+  assert.equal(ops.opsAgentNotes({ reason: "Another change waits until somebody has seen this undo work: the firewall rules" }).reason[0],
+    "같은 종류의 변경이 기다리고 있습니다. 되돌리기가 되는지 먼저 시험합니다. 시험 대상: WAF 규칙");
 });
 
 test("a request of a person can be approved only after its checks", () => {
@@ -239,15 +259,13 @@ test("the address moves only when a filter hides the linked incident", () => {
   assert.equal(ops.isHiddenLinkedIncident("", [a, b], [b]), false);
 });
 
-test("a control that needs setup is not counted as stopped", () => {
+test("a control that needs setup still counts as detecting", () => {
   const mm = fs.readFileSync(path.join(__dirname, "../templates/components/mandatory-monitoring.js"), "utf8");
-  const { needsSetup, isStopped, causeCounts } = vm.runInNewContext(`(() => {${block("fdai-mandatory-counts", mm)}\nreturn { needsSetup, isStopped, causeCounts };})()`);
-  assert.equal(needsSetup("needs_policy_configuration"), true);
-  assert.equal(isStopped("needs_policy_configuration"), false);
-  assert.equal(isStopped("degraded_telemetry_silence"), true);
-  assert.equal(isStopped("first_check"), false, "a check that has not run since the start is not stopped");
-  const states = new Map([["a", "needs_policy_configuration"], ["b", "degraded_telemetry_silence"], ["c", "active"]]);
-  assert.deepEqual(plain(causeCounts(["a", "b", "c"], states)), { setup: 1, stopped: 1 });
+  const { watchOf, detects, canImprove } = vm.runInNewContext(`(() => {${block("fdai-mandatory-counts", mm)}\nreturn { watchOf, detects, canImprove };})()`);
+  const count = (test) => ["on", "tune", "part", "gap", "check"].filter((watch) => test({ watch })).join();
+  assert.equal(count(detects), "on,tune,part", "an empty setting or a few undecided records do not stop a control");
+  assert.equal(count(canImprove), "tune,part");
+  assert.equal(watchOf({}), "check", "a control without a verdict is never shown as detecting or as blind");
 });
 
 const detailSource = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/17-detail-panels.js"), "utf8");

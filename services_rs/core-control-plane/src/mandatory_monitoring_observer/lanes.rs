@@ -405,6 +405,9 @@ pub(crate) fn abstain_controls(report: &mut MandatoryMonitoringReport, a: &LaneA
         return;
     };
     for cid in &a.controls {
+        if report.control_statuses.get(cid).is_none_or(|s| *s == MandatoryEvaluationStatus::Unobserved) {
+            report.unread_controls.insert(cid.clone());
+        }
         let entry = report
             .control_statuses
             .entry(cid.clone())

@@ -73,8 +73,8 @@ pub(super) const NO_RESOURCE_GROUP: &str = "none.";
 pub(super) fn resource_bands_sql(where_sql: &str, problem_sql: &str) -> String {
     // fdai-ignore: fdai.rust.sql-format-string reason=both predicates are built by the helpers of this module
     format!(
-        "SELECT max(rg), count(*), count(*) FILTER (WHERE problem) \
-         FROM (SELECT {RESOURCE_GROUP_EXPR_SQL} AS rg, {problem_sql} AS problem \
+        "SELECT max(rg), count(*), count(*) FILTER (WHERE problem), string_agg(DISTINCT scope, ',') \
+         FROM (SELECT {RESOURCE_GROUP_EXPR_SQL} AS rg, {problem_sql} AS problem, substring(id FROM '^scope-[^/]+') AS scope \
          FROM ontology_resource {where_sql}) g \
          GROUP BY LOWER(rg) ORDER BY 3 DESC, LOWER(max(rg)) = '', 2 DESC, 1 ASC LIMIT 5000"
     )

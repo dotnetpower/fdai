@@ -20,7 +20,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
-const { clean, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
+const { clean, comparePanel, samePanels, writtenLines } = require("./lite_drawers.rules.cjs");
 const { FILE, FIXED_NOW } = require("./lite_drawers.record.cjs");
 const { findItems, markItem, readPanels } = require("./lite_drawers.browser.cjs");
 
@@ -79,12 +79,15 @@ function answers(source) {
   };
 }
 
-// The invented answers. An address that only differs in its query gets the answer of that path.
+// The invented answers. An address that only differs in its query gets the answer of that path,
+// in the asked language when there is one.
 function invented(file = FILE) {
   const known = JSON.parse(fs.readFileSync(file, "utf8"));
   return async (address) => {
     const url = new URL(address);
-    const key = known[url.pathname + url.search] ? url.pathname + url.search : Object.keys(known).find((k) => k.split("?")[0] === url.pathname);
+    const same = Object.keys(known).filter((k) => k.split("?")[0] === url.pathname);
+    const lang = `lang=${url.searchParams.get("lang")}`;
+    const key = known[url.pathname + url.search] ? url.pathname + url.search : same.find((k) => k.split(/[?&]/).includes(lang)) || same[0];
     return { status: key ? 200 : 503, contentType: "application/json", body: JSON.stringify(key ? known[key] : { error: "harness" }), known: Boolean(key) };
   };
 }
@@ -105,6 +108,7 @@ async function settled(page, read, { changedFrom, quiet = 400, limit = 4000 } = 
 
 async function checkScreen(browser, screen, { origin, answer, opts }) {
   const opened = [];
+  const written = new Set();
   const started = Date.now();
   const result = { screen, clicked: 0, kinds: 0, findings: [], opened };
   const context = await (await browser()).newContext({ viewport: { width: opts.width, height: 900 }, locale: opts.lang === "en" ? "en-US" : "ko-KR", serviceWorkers: "block" });
@@ -124,6 +128,9 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
     if (STREAM.test(url.pathname)) return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": ready\n\n" });
     const reply = await answer(request.url());
     if (reply.status >= 400 && reply.known !== false) reportOnce("failed-request", `${reply.status} ${url.pathname}`);
+    if (/json/.test(reply.contentType)) {
+      try { writtenLines(url.pathname, JSON.parse(String(reply.body))).forEach((line) => written.add(line)); } catch { /* not an answer to read */ }
+    }
     return route.fulfill({ status: reply.status, contentType: reply.contentType, body: reply.body }).catch(() => {});
   });
   const load = async (address) => {
@@ -225,7 +232,7 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
         continue;
       }
       const siblings = list.siblings[item.kind] || [];
-      const found = comparePanel({ row: item.row, siblings, panel: panel.text, readable: panel.readable, facts: panel.facts, lang: opts.lang });
+      const found = comparePanel({ row: item.row, siblings, panel: panel.text, readable: panel.readable, facts: panel.facts, lang: opts.lang, written: [...written, ...panel.written] });
       found.forEach(({ rule, detail }) => report(rule, detail, item));
       opened.push({ ...item, key: panel.key, panel: panel.text });
       if ((found.length || opts.allPictures) && opts.out) await page.screenshot({ path: path.join(opts.out, `${screen.slice(1).replace(/\//g, "_")}-${result.clicked}.png`) });
@@ -297,11 +304,13 @@ async function run(opts) {
   }));
   // The invented answers always give the same findings, so the ones that wait for the redesign of
   // their screen are listed. A listed one that is gone must leave the list, so it cannot come back.
-  const known = opts.fixedTime && opts.lang === "ko" && opts.width === 1440 && opts.perKind === 3 ? JSON.parse(fs.readFileSync(opts.known, "utf8")) : {};
+  // The list is written for the Korean screens, so an English run may find fewer of them.
+  const complete = opts.lang === "ko" && opts.perKind === 3;
+  const known = opts.fixedTime ? JSON.parse(fs.readFileSync(opts.known, "utf8")) : {};
   const keyOf = (f) => [f.screen, f.rule, f.kind].filter(Boolean).join(" | ");
   // A click or a screen that was too slow on a busy computer gets one more try, with no other screen open.
   for (const [index, { screen, findings }] of results.entries()) {
-    const listed = Object.keys(known).filter((k) => k.startsWith(`${screen} | `));
+    const listed = Object.keys(known).filter((k) => complete && k.startsWith(`${screen} | `));
     const seen = findings.map(keyOf);
     if (seen.some((k) => !known[k]) || listed.some((k) => !seen.includes(k))) results[index] = await checkScreen(browser, screen, { origin, answer, opts });
   }
@@ -311,7 +320,7 @@ async function run(opts) {
   const waiting = new Set();
   for (const result of results) {
     result.findings = result.findings.filter((f) => !known[keyOf(f)] || !waiting.add(keyOf(f)));
-    for (const key of Object.keys(known).filter((k) => k.startsWith(`${result.screen} | `) && !waiting.has(k))) {
+    for (const key of Object.keys(known).filter((k) => complete && k.startsWith(`${result.screen} | `) && !waiting.has(k))) {
       result.findings.push({ screen: result.screen, kind: "", row: "", rule: "fixed", detail: `remove "${key}" from ${path.basename(opts.known)}` });
     }
   }

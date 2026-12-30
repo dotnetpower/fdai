@@ -25,6 +25,9 @@ const PARALLEL = 9;
 const MAX_SWITCHES = 40;
 // A tab whose items open panels of their own, besides the tab that is open at the start.
 const ITEM_VIEWS = { "/evidence/reports": ["?view=report"], "/operations/alert-quality": ["?list=alerts"] };
+// A screen that draws itself in several ways is walked once per way. A click on the choice of the way
+// would hide the menus of the others, so `findSwitches` leaves the buttons with `data-res-mode` alone.
+const WHOLE_VIEWS = { "/overview/resources": ["?mode=classic", "?mode=2d", "?mode=3d"] };
 const EXPLAINED = /^(moved|renamed|removed): \S/;
 
 function sources(dir) {
@@ -73,7 +76,7 @@ function findSwitches(wanted) {
   const names = [];
   document.querySelectorAll("[data-switch]").forEach((e) => e.removeAttribute("data-switch"));
   for (const e of root.querySelectorAll("[role=tab],[class*=seg-btn],[class*=tab-btn],button[aria-expanded=false],button[aria-haspopup],summary")) {
-    if (!e.getClientRects().length || e.disabled || e.closest("nav,[role=dialog],aside,tbody,li,[class*=drawer],[class*=breadcrumb]")) continue;
+    if (!e.getClientRects().length || e.disabled || e.dataset.resMode || e.closest("nav,[role=dialog],aside,tbody,li,[class*=drawer],[class*=breadcrumb]")) continue;
     // Two tabs can each have an export menu with the same title and other entries.
     const tab = e.tagName === "SUMMARY" ? [...root.querySelectorAll("[role=tab][aria-selected=true]")].map((t) => t.innerText).join(" ") : "";
     const name = `${e.tagName} ${e.id} ${`${tab} ${e.getAttribute("aria-label") || e.innerText}`.replace(/[\d\s]+/g, " ").trim()}`;
@@ -110,42 +113,44 @@ async function featuresOf(browser, screen, origin, answer, isStatic, patience = 
     await page.waitForLoadState("networkidle", { timeout: 2000 * patience }).catch(() => {});
     await page.waitForTimeout(900 * patience);
   };
-  await load();
-  await collect(false);
-  // A tab can bring its own menus, so names found on the way join the queue, with the clicks that lead to them.
-  // The menus and folds of a tab go before the next tab, because the next tab hides them.
-  const isButton = (name) => name.startsWith("BUTTON");
-  const atStart = await page.evaluate(findSwitches);
-  const queue = [...atStart.filter((name) => !isButton(name)), ...atStart.filter(isButton)];
-  const pathTo = new Map(queue.map((name) => [name, []]));
-  const press = () => page.locator("[data-switch]").click({ timeout: 700 * patience }).then(() => true, () => false);
-  for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
-    // A menu of the first tab is hidden after another tab was opened, so it is looked for on a fresh page.
-    if (!(await page.evaluate(findSwitches, queue[i])).includes(queue[i])) {
-      await load();
-      for (const step of pathTo.get(queue[i])) {
-        await page.evaluate(findSwitches, step);
-        await press();
-        await page.waitForTimeout(200 * patience);
-      }
-      await page.evaluate(findSwitches, queue[i]);
-    }
-    if (!(await press())) continue;
-    await page.waitForTimeout(200 * patience);
-    if (new URL(page.url()).pathname !== screen) {
-      await load();
-      continue;
-    }
+  for (view of WHOLE_VIEWS[screen] || [""]) {
+    await load();
     await collect(false);
-    for (const name of await page.evaluate(findSwitches)) {
-      if (queue.includes(name)) continue;
-      // Menus come first, so the rows of long lists do not use up MAX_SWITCHES before them.
-      queue.splice(isButton(name) ? queue.length : i + 1, 0, name);
-      pathTo.set(name, [...pathTo.get(queue[i]), queue[i]]);
+    // A tab can bring its own menus, so names found on the way join the queue, with the clicks that lead to them.
+    // The menus and folds of a tab go before the next tab, because the next tab hides them.
+    const isButton = (name) => name.startsWith("BUTTON");
+    const atStart = await page.evaluate(findSwitches);
+    const queue = [...atStart.filter((name) => !isButton(name)), ...atStart.filter(isButton)];
+    const pathTo = new Map(queue.map((name) => [name, []]));
+    const press = () => page.locator("[data-switch]").click({ timeout: 700 * patience }).then(() => true, () => false);
+    for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
+      // A menu of the first tab is hidden after another tab was opened, so it is looked for on a fresh page.
+      if (!(await page.evaluate(findSwitches, queue[i])).includes(queue[i])) {
+        await load();
+        for (const step of pathTo.get(queue[i])) {
+          await page.evaluate(findSwitches, step);
+          await press();
+          await page.waitForTimeout(200 * patience);
+        }
+        await page.evaluate(findSwitches, queue[i]);
+      }
+      if (!(await press())) continue;
+      await page.waitForTimeout(200 * patience);
+      if (new URL(page.url()).pathname !== screen) {
+        await load();
+        continue;
+      }
+      await collect(false);
+      for (const name of await page.evaluate(findSwitches)) {
+        if (queue.includes(name)) continue;
+        // Menus come first, so the rows of long lists do not use up MAX_SWITCHES before them.
+        queue.splice(isButton(name) ? queue.length : i + 1, 0, name);
+        pathTo.set(name, [...pathTo.get(queue[i]), queue[i]]);
+      }
+      await page.keyboard.press("Escape");
     }
-    await page.keyboard.press("Escape");
   }
-  for (view of ["", ...(ITEM_VIEWS[screen] || [])]) {
+  for (view of [...(WHOLE_VIEWS[screen] || [""]), ...(ITEM_VIEWS[screen] || [])]) {
     await load();
     const { items } = await page.evaluate(findItems, 1);
     for (const item of items) {

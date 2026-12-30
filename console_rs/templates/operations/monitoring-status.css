@@ -1,0 +1,23 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
+/* State of the monitoring: one row for each thing to turn on, with its button. */
+.dw-list { list-style: none; margin: 0; padding: 0; }
+.dw-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 20px; padding: 14px 0; border-top: 1px solid var(--cs-hairline-soft); }
+.dw-item:first-child { border-top: 0; padding-top: 4px; }
+.dw-item:last-child { padding-bottom: 2px; }
+.dw-text { display: grid; gap: 4px; min-width: 0; }
+.dw-text > h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--cs-text); font-size: var(--fp-text-row); font-weight: 650; line-height: 1.4; }
+.dw-text > p { margin: 0; max-width: 76ch; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.5; overflow-wrap: anywhere; }
+.dw-text > p > b { color: var(--cs-text); font-weight: 600; }
+.dw-act { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.dw-more { margin: 10px 0 0; border-top: 1px solid var(--cs-hairline-soft); color: var(--cs-text-soft); font-size: var(--fp-text-body); }
+.dw-more > summary { min-height: 40px; padding: 10px 0 6px; cursor: pointer; }
+.dw-more > ul { margin: 0; padding: 0 0 4px 18px; line-height: 1.7; }
+.dw-lead { margin: 0 0 6px; color: var(--cs-text-soft); font-size: var(--fp-text-body); }
+#detControlsBody .fp-list { padding: 8px 0 0; }
+@media (max-width: 720px) {
+  .dw-item { grid-template-columns: minmax(0, 1fr); }
+  .dw-act { justify-content: flex-start; }
+  .dw-act .cs-btn { min-height: 44px; }
+}

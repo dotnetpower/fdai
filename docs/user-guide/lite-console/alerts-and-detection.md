@@ -27,24 +27,28 @@ Detection Readiness screen to find the threats you cannot see yet.
 The **By kind** tab shows which alerts come most often. Fix the cause of the most frequent kind first, and the
 total goes down quickly. **Alerts of deleted resources** lists the alerts of resources that no longer exist.
 
-## Find threats that are not detected
+## Find what is not detected and turn it on
 
-**Operations > Detection Readiness** shows whether 15 typical threats can be detected now.
+**Operations > Detection Readiness** shows how many of the 50 mandatory controls detect now, what the others
+miss, and the button that turns on what they need. The alerts themselves are in the
+[mandatory monitoring](operating-rules.md#check-the-mandatory-monitoring) tab of the operating rules.
+
+1. Under **Turn on to detect**, read what is **Not seen** and select **Cost and roles** if you want to know
+   more first.
+2. Select **Turn on**. A setup window shows what changes, and nothing changes before you confirm there. If
+   your account may not change it, **How to turn it on** shows the steps and a text for the administrator.
+3. The status changes by itself when records arrive. There is no button to press.
+4. Under **More exact**, register your normal work and addresses. These controls detect already, but they
+   also report normal work until you do.
+
+**Detection by threat** shows the same result for 15 typical threats.
 
 ![Detection status by threat](images/detection.en.webp)
 
 **Not detected** does not mean that there is no threat. It means that the needed records do not arrive, so
-FDAI cannot tell.
-
-1. Select a threat that is **Not detected**.
-2. Read which logs it needs.
-3. Connect those logs. You can turn on many of them under **Settings that monitoring needs** in the
-   [mandatory monitoring](operating-rules.md#check-the-mandatory-monitoring).
-4. The status changes by itself when records arrive. There is no button to press.
+FDAI cannot tell. Select a threat to see which controls look for it.
 
 ![Detail panel of one threat](images/detection-detail.en.webp)
-
-From the detail panel you can go to the Mandatory monitoring tab of the operating rules.
 
 ## Common problems
 
@@ -52,7 +56,7 @@ From the detail panel you can go to the Mandatory monitoring tab of the operatin
 |-----------|---------------|
 | The number of alerts to check does not go down | Find the most frequent kind under **By kind** and fix its cause first. |
 | Almost every threat is not detected | This is normal right after an installation. Connect the sign-in logs and the activity log first. |
-| It says **No resources in scope** | The monitoring scope has no resource that this threat applies to. |
+| A threat is **Not monitored** | No mandatory control looks for this threat. It is not a fault of your settings. |
 
 ## Next steps
 

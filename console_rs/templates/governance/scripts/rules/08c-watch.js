@@ -9,15 +9,8 @@
     const watchTitle = (c) => said(c.title_ko, c.title_en) || c.id;
     const checkOf = (id) => st.live?.controls.find((x) => x.control_id === id);
     /** Whether the control can see something now, apart from what it has found. */
-    const runOf = (check) => {
-      const run = check?.operational_state || "";
-      if (!check) return "";
-      if (run === "needs_policy_configuration") return "set";
-      if (run === "first_check") return "check";
-      if (/silence|disabled/.test(run)) return "off";
-      return /^active/.test(run) && /^(compliant|violated)$/.test(check.evaluation_status) ? "ok" : "none";
-    };
-    const RUN = { ok: ["감시 중", "Watching"], set: ["설정 필요", "Needs setup"], off: ["감시 안 됨", "Not watching"], check: ["확인 중", "Checking"], none: ["자료 부족", "Not enough data"], "": ["상태 모름", "Unknown"] };
+    const runOf = (check) => ({ on: "ok", tune: "set", part: "part", gap: "off", check: "check" })[check?.watch] || "";
+    const RUN = { ok: ["탐지 중", "Detecting"], set: ["탐지 중", "Detecting"], part: ["탐지 중", "Detecting"], off: ["탐지 못 함", "Not detecting"], check: ["확인 중", "Checking"], "": ["상태 모름", "Unknown"] };
 
     /** The alerts that nobody has checked, by control. The server says which controls an alert belongs to. */
     async function readWatchAlerts() {
@@ -66,7 +59,7 @@
       return list.length ? `<h4>${T("더 정확히 보려면", "To see more")}</h4><ul class="rx-gap">${list.map(([title, text, setup]) => `<li><b>${title}</b><span>${text}</span>${setup && canOpen(`setup:${setup}`) ? `<button type="button" class="rx-btn" data-goset="setup:${setup}">${esc(tx(setupOf(setup).title))}</button>` : ""}</li>`).join("")}</ul>` : "";
     };
 
-    const WATCH_TONE = { hit: "warn", bad: "warn", off: "blind", check: "blind", none: "blind", "": "blind", set: "ok", ok: "ok" };
+    const WATCH_TONE = { hit: "warn", bad: "warn", off: "blind", check: "blind", "": "blind", set: "ok", part: "ok", ok: "ok" };
     const TONES = ["now", "warn", "blind", "ok"];
     /** One check of the sheet. Several alerts of it are one thing with a number. */
     function watchItem(c) {
@@ -75,7 +68,7 @@
       return {
         id: c.id, pane: "watch", raw: c, k, run, n, at: Date.parse(list[0]?.detected_at) || 0, names, tone: critical ? "now" : WATCH_TONE[k], title: watchTitle(c),
         why: n ? `${ago(Date.parse(list[0].detected_at))} · ${nameList(names, 1)}` : said(c.criteria_ko, c.criteria_en),
-        state: n ? T(`알림 ${num(n)}건`, many(n, "alert")) : k === "bad" ? T("기준과 다름", "Differs from the standard") : k === "ok" ? T("알림 없음", "No alerts") : st.liveDone || check ? tx(RUN[run]) : T("확인 중", "Checking"),
+        state: n ? T(`알림 ${num(n)}건`, many(n, "alert")) : k === "bad" ? T("기준과 다름", "Differs from the standard") : ["ok", "set", "part"].includes(k) ? T("알림 없음", "No alerts") : st.liveDone || check ? tx(RUN[run]) : T("확인 중", "Checking"),
       };
     }
     /** The three newest things, so that the eye has a place to start. */
@@ -97,9 +90,9 @@
       const words = (o) => [o.title, o.why, said(o.raw.criteria_ko, o.raw.criteria_en), o.id, ...o.raw.azure_operations, ...o.raw.mitre_techniques].join(" ").toLowerCase();
       const list = all.filter((o) => (!f.pri || o.raw.priority === f.pri) && (!f.tier || o.raw.tier === f.tier)).map((o) => ({ ...o, dim: Boolean((f.s && o.tone !== f.s) || (q && !words(o).includes(q))), n: o.n || "" }));
       st.pane = settings.concat(all);
-      const waits = new Set(Object.values(st.alerts?.found || {}).flatMap((m) => [...m.keys()])).size, seeing = all.filter((o) => ["ok", "set"].includes(o.run)).length, checking = all.filter((o) => o.run === "check").length, read_ = st.alerts?.direct?.last_success_ms;
+      const waits = new Set(Object.values(st.alerts?.found || {}).flatMap((m) => [...m.keys()])).size, seeing = all.filter((o) => ["ok", "set", "part"].includes(o.run)).length, checking = all.filter((o) => o.run === "check").length, blind = all.filter((o) => o.run === "off").length, read_ = st.alerts?.direct?.last_success_ms;
       const text = [
-        st.live ? T(`관제 ${all.length}개 중 ${seeing}개 감시 중`, `${seeing} of ${all.length} checks are watching`) : st.liveDone ? T("관제 서비스에 연결되지 않아 지금 지켜보는지 알 수 없음", "Unknown whether the checks run: the monitoring service did not answer") : T("관제 상태 확인 중", "Checking the state"),
+        st.live ? T(`관제 ${all.length}개 중 ${seeing}개 탐지 중`, `${seeing} of ${all.length} checks are detecting`) : st.liveDone ? T("관제 서비스에 연결되지 않아 지금 지켜보는지 알 수 없음", "Unknown whether the checks run: the monitoring service did not answer") : T("관제 상태 확인 중", "Checking the state"),
         checking ? T(`관제 서비스가 방금 다시 시작해 ${checking}개 확인 중`, `the monitoring service has just started, ${checking} still being checked`) : "", read_ ? T(`활동 기록 ${ago(read_)} 확인`, `activity read ${ago(read_)}`) : "", st.err.alerts ? T("알림을 읽지 못함", "alerts could not be read") : "",
       ].filter(Boolean).join(" · ");
       const head = !st.alerts ? title : !waits ? T("확인할 알림 없음", "No alerts to check") : st.alerts.more ? T(`확인할 알림 <b>${num(waits)}</b>건 이상`, `More than <b>${num(waits)}</b> alerts to check`) : T(`확인할 알림 <b>${num(waits)}</b>건`, `<b>${num(waits)}</b> ${waits === 1 ? "alert" : "alerts"} to check`);
@@ -108,25 +101,25 @@
       const groups = Object.entries(WATCH_GROUP).map(([k, name]) => ({ key: k, name: tx(name), list: list.filter((o) => o.raw.group === k).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone) || b.n - a.n) }));
       const menu_ = filterMenu(pickFilter("tier", T("구분", "Group"), [["core", T("기본", "Core")], ["extended", T("확장", "Extended")]]) + pickFilter("pri", T("중요도", "Priority"), [["high", T("높음", "High")], ["medium", T("보통", "Medium")]]), [f.tier, f.pri]);
       const plain = !st.open && !f.s && !q && !f.tier && !f.pri;
-      return hero(head, text, `<a class="rx-btn" href="/operations/detection-readiness">${T("탐지 준비 상태", "Detection readiness")}</a>`) + wholeEstate()
+      return hero(head, text, `<a class="rx-btn${blind || settings.some((o) => o.tone === "blind") ? " is-main" : ""}" href="/operations/detection-readiness">${blind ? T(`탐지 못 하는 관제 ${blind}개 켜기`, `Turn on ${many(blind, "blind check")}`) : T("관제 상태와 설정", "State and settings")}</a>`) + wholeEstate()
         + bar(states, nameSearch(T("필수 관제 검색", "Search mandatory monitoring"), f.q), menu_) + (plain ? newestPart(list) : "")
-        + split((known ? sheet(groups) : skel) + (settings.length ? `<div class="sh-sheet is-set"><section><h3>${T("감시에 필요한 설정", "Settings that monitoring needs")}</h3><div>${settings.map((o) => cell({ ...o, n: o.state })).join("")}</div></section></div>` : ""));
+        + split((known ? sheet(groups) : skel) + (settings.some((o) => o.id === st.open) ? `<div class="sh-sheet is-set"><section><h3>${T("감시에 필요한 설정", "Settings that monitoring needs")}</h3><div>${settings.map((o) => cell({ ...o, n: o.state })).join("")}</div></section></div>` : ""));
     }
 
     const pair = (label, html) => `<dt>${label}</dt><dd>${html}</dd>`;
     /** Why a check may not see something now. Empty when it watches. */
     const unseen = (run) => ({
-      set: T("설정이 비어 있어 일부를 놓치거나 정상 작업도 알릴 수 있습니다.", "A setting is empty, so it may miss something or report normal work."),
-      off: T("필요한 기록이 들어오지 않아 지금은 지켜보지 못합니다. 이상이 없다는 뜻이 아닙니다.", "The needed records do not arrive, so it is not watching now. This does not mean that all is well."),
+      set: T("탐지하고 있습니다. 설정이 비어 있어 정상 작업도 알릴 수 있습니다.", "It is detecting. A setting is empty, so it may report normal work too."),
+      part: T("탐지하고 있습니다. 아직 기록이 모자라 판단을 미룬 것이 일부 있습니다.", "It is detecting. A few records could not be judged yet."),
+      off: T("필요한 기록이 들어오지 않아 지금은 탐지하지 못합니다. 이상이 없다는 뜻이 아닙니다.", "The needed records do not arrive, so it detects nothing now. This does not mean that all is well."),
       check: T("관제 서비스가 방금 다시 시작해 아직 확인하고 있습니다. 보통 몇 분 안에 끝납니다.", "The monitoring service has just started and is still checking. This usually takes a few minutes."),
-      none: T("기록이 부족해 이상이 있는지 판단하지 못합니다. 이상이 없다는 뜻이 아닙니다.", "There are too few records to judge. This does not mean that all is well."),
       "": st.liveDone ? T("관제 서비스에 연결되지 않아 지금 상태를 알 수 없습니다.", "The state is unknown, because the monitoring service did not answer.") : T("관제 상태를 확인하고 있습니다.", "Checking the state."),
     })[run] || "";
     BODY.watch = (o) => {
       const c = o.raw, alerts = alertsOf(c.id), needs = checkOf(c.id) || {}, direct = st.alerts?.direct;
       const state = [
         o.n ? "" : o.k === "bad" ? T("마지막 점검에서 기준과 다른 상태가 발견됐습니다.", "The last check found something that differs from the standard.")
-          : st.err.alerts ? T("알림을 읽지 못했습니다.", "The alerts could not be read.") : !st.alerts ? T("알림을 확인하고 있습니다.", "Checking the alerts.") : o.run === "ok" ? T("지켜보고 있으며 확인할 알림이 없습니다.", "It is watching, and no alert waits.") : "",
+          : st.err.alerts ? T("알림을 읽지 못했습니다.", "The alerts could not be read.") : !st.alerts ? T("알림을 확인하고 있습니다.", "Checking the alerts.") : o.run === "ok" ? T("탐지하고 있으며 확인할 알림이 없습니다.", "It is detecting, and no alert waits.") : "",
         unseen(o.run),
       ].filter(Boolean).join(" ");
       const steps = [...new Set(alertGroups(alerts).map((g) => g.next).filter(Boolean))].slice(0, 3);
@@ -147,4 +140,4 @@
       return `<p class="sh-lead">${esc(said(c.risk_ko, c.risk_en))}</p>${state ? `<p class="sh-state">${state}</p>` : ""}${todo}${c.id === "fdai.mon.ex-11" && canOpen("defender:plans") ? `<p><button type="button" class="rx-btn" data-goset="defender:plans">${T("요금제와 예상 비용 보기", "See the plans and their cost")}</button></p>` : ""}${alertPart(alerts, st.alerts?.more)}${gapPart(c.id)}${about}${deep}`;
     };
     /** The words and the color above the title of a check. */
-    const watchBadge = (o) => (o.n ? [sevName(o.tone === "now" ? "critical" : "high"), o.tone === "now" ? "critical" : "high"] : [o.state, o.k === "ok" ? "ok" : ["bad", "off", "set"].includes(o.k) ? "high" : "medium"]);
+    const watchBadge = (o) => (o.n ? [sevName(o.tone === "now" ? "critical" : "high"), o.tone === "now" ? "critical" : "high"] : [o.state, o.k === "ok" ? "ok" : ["set", "part"].includes(o.k) ? "ok" : ["bad", "off"].includes(o.k) ? "high" : "medium"]);

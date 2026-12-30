@@ -81,6 +81,7 @@ fn paths_json(paths: &[PathState], core_known: bool, now: u64) -> Value {
                 "effect": { "ko": address.effect_ko, "en": address.effect_en },
                 "host": path.host,
                 "port": path.port,
+                "firewall_name": address.firewall_name(&path.host),
                 "state": state,
                 "cause": path.cause.map(outbound_paths::Cause::code),
                 "failing_since": path.failing_since,

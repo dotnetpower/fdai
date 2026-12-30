@@ -67,13 +67,16 @@
       document.querySelector(`[data-aq-mute="${CSS.escape(id)}"]`)?.focus();
     }
 
-    async function openMuteForm(w) {
+    /** `start` holds what a suggestion proposes: a start of names, or one kind. The person can change it. */
+    async function openMuteForm(w, start = {}) {
       const f = { work: w.id, w, out: new Set(), place: "these", until: "am", data: null, failed: null };
       aqMuteForm = f;
       renderOpsAlerts();
       try {
         f.data = await window.FdaiParts.fetchJson(`${AQ_MUTES_URL}/preview?alert=${encodeURIComponent(w.items.find((a) => a.canMute).id)}`);
-        f.places = aqMutePlaces(f);
+        f.places = aqMutePlaces(f, start.place);
+        if (f.places.some((p) => p.key === start.place)) f.place = start.place;
+        if (start.kind) f.data.rows.filter((r) => r.kind !== start.kind).forEach((r) => f.out.add(r.kind));
       } catch (err) {
         f.failed = err;
       }
@@ -85,14 +88,14 @@
     }
 
     /** The places of this work, and starts of names that also cover the next test. */
-    function aqMutePlaces(f) {
+    function aqMutePlaces(f, wanted) {
       const mine = new Set(f.w.items.filter((a) => a.canMute).map((a) => a.place));
       const open = f.data.rows.filter((r) => r.can_mute && mine.has(r.place));
       const these = new Set(open.map((r) => r.place));
       const groups = new Set(f.w.items.map((a) => a.group).filter(Boolean));
       const starts = [];
       aqList(f.data.name_starts).filter((s) => Array.from(groups).some((g) => g.startsWith(s.start))).forEach((s) => {
-        if (starts.length < 2 && !starts.some((x) => x.groups === s.groups)) starts.push(s);
+        if (starts.length < 2 && (s.start === wanted || !starts.some((x) => x.groups === s.groups))) starts.push(s);
       });
       const n = these.size;
       const hasGroups = open.some((r) => r.group);
@@ -270,6 +273,7 @@
       aqMuteForm = null;
       const at = aqClock(until);
       offerUndo(opsTx(`${at.day} ${at.time}까지 알림을 껐습니다.`, `Muted until ${at.day} ${at.time}.`), (undo) => endAlertMute(saved.mute.id, undo));
+      readAlertEffect();
       await readAlertMutes();
       document.querySelector(`[data-aq-muted="${CSS.escape(f.work)}"]`)?.focus({ preventScroll: true });
     }
@@ -279,6 +283,7 @@
       const done = await aqMuteSend(`${AQ_MUTES_URL}/end`, { id });
       if (!done) button.disabled = false;
       else window.fdaiShowToast(opsTx("알림을 다시 켰습니다.", "Alerts are on again."));
+      readAlertEffect();
       await readAlertMutes();
     }
 

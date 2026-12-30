@@ -308,6 +308,7 @@ async fn request_action_through_core(
         "stop_condition": requested.stop_condition,
         "blast_radius": requested.blast_radius,
         "dry_run_summary": requested.dry_run_summary,
+        "dry_run_summary_en": requested.dry_run_summary_en,
     });
     let path = format!("/incidents/{corr_id}/interventions");
     let headers = [(IDEMPOTENCY_HEADER, idem)];
@@ -448,6 +449,7 @@ pub(super) async fn api_operations_incident_hil_request(
         stop_condition: text(&req.stop_condition),
         blast_radius: text(&req.blast_radius),
         dry_run_summary: text(&req.dry_run_summary),
+        dry_run_summary_en: text(&req.dry_run_summary_en),
     };
     // The approval request and its link on the incident timeline are stored together.
     let stored = if state.db.mutations_allowed() {

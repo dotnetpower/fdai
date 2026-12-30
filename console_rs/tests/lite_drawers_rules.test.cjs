@@ -7,9 +7,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { moments, figures, named, wrongLanguage, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
+const { moments, figures, named, wrongLanguage, writtenLines, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
 const { invent, FILE } = require("./lite_drawers.record.cjs");
-const { SECOND_ROUND } = require("./lite_drawers_browser.check.cjs");
+const { SECOND_ROUND, invented } = require("./lite_drawers_browser.check.cjs");
 
 const rulesOf = (item) => comparePanel(item).map((f) => f.rule);
 const LONG = "이 항목에 대한 설명이 충분히 길게 적혀 있습니다.";
@@ -58,6 +58,27 @@ test("sentences in the other language are found, product names are not", () => {
   assert.ok(wrongLanguage("Azure no longer reports the outage that opened this incident.", "ko"));
   assert.equal(wrongLanguage("Microsoft Defender for Cloud 권장 조치", "ko"), "");
   assert.ok(wrongLanguage("Status 정상", "en"));
+});
+
+test("what a person wrote stays in its language, and every other Korean text on an English screen is found", () => {
+  const written = writtenLines("/api/v1/governance/documents", { data: {
+    documents: [{ title: "CPU 대응 절차", markdown: "# CPU 대응 절차\n\n- 노드 CPU 사용률을 대시보드에서 확인\n최근 배포 확인" }], items: [{ title: "서버가 쓴 제목" }] } });
+  assert.deepEqual(written, ["CPU 대응 절차", "CPU 대응 절차", "노드 CPU 사용률을 대시보드에서 확인", "최근 배포 확인", "CPU 대응 절차 노드 CPU 사용률을 대시보드에서 확인 최근 배포 확인"]);
+  const left = (text) => wrongLanguage(text, "en", written);
+  for (const own of ["CPU 대응 절차", "Document: CPU 대응 절차", "노드 CPU 사용률을 대시보드에서…", "노드 CPU 사용률을 대시보드에서 확인 최근 배포 확인"]) assert.equal(left(own), "", own);
+  for (const ours of ["확인", "서버가 쓴 제목", "CPU 대응 절차 · 정상", "작성자: CPU 대응 절차 문서"]) assert.equal(left(ours), ours);
+  const people = writtenLines("/api/v1/agents/handover", { data: { steward_overrides: { Odin: { primary: "김예시 (Lead)", sla: "15분 이내" } } } });
+  assert.equal(wrongLanguage("김예시 (Lead) is responsible.", "en", people), "");
+  assert.equal(wrongLanguage("김예시 (Lead) 담당", "en", people), "김예시 (Lead) 담당");
+  assert.equal(wrongLanguage("15분 이내", "en", people), "15분 이내");
+  assert.deepEqual(writtenLines("/api/v1/labs/summary", { data: { title: "실험실 문장" } }), []);
+});
+
+test("a screen in English gets the invented answer that the server writes in English", async () => {
+  const answer = invented(SECOND_ROUND.answers);
+  const guide = async (lang) => JSON.parse((await answer(`http://127.0.0.1/api/v1/labs/agent-gateway/handoff-prompt?target=other&lang=${lang}`)).body).data.prompt_text;
+  assert.doesNotMatch(await guide("en"), /[가-힣]/);
+  assert.match(await guide("ko"), /[가-힣]/);
 });
 
 test("different rows of one kind may not open the same text", () => {

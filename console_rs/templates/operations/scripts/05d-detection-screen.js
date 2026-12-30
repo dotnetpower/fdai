@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
     /* ---------------- 8. DETECTION COVERAGE: DATA COLLECTORS ---------------- */
-    // The threats are in 12-threat-coverage-matrix.js, the required checks in 15-mandatory-readiness.js.
+    // The mandatory monitoring is in 15-mandatory-readiness.js, the threats are in 12-threat-coverage-matrix.js.
     const DET_ROWS = [];
     const DET_PAGE_SIZE = 15;
     let detQuery = "";
@@ -10,10 +10,11 @@
     let detPage = 1;
     let detUnreadReason = "";
     let detKubernetes = 0;
-    let detThreats = null;
+    /** The state of mandatory monitoring, read by 15-mandatory-readiness.js: null while loading, `{ live: false }` when unknown. */
+    let detWatch = null;
 
     /** Words that mean something else in the shared word list. */
-    const DET_WORD_EN = { "연결 불가": "No connection", 지연: "Late", "지연·성능 저하": "Late or slow", "부분 관측": "Partly observed", "일부만 관측": "Partly observed", 미수집: "Not collected" };
+    const DET_WORD_EN = { "연결 불가": "No connection", 지연: "Late", "지연·성능 저하": "Late or slow", "부분 관측": "Partly observed", "일부만 관측": "Partly observed", "세션 부분 관측": "Only sessions observed", 미수집: "Not collected" };
     const detWord = (ko) => opsTx(ko, DET_WORD_EN[ko] || opsEnOf(ko));
     const detIsRead = () => hydratedPanels.has("detection-readiness") && !detUnreadReason;
     const detNeedsCheck = (r) => r.stateTone !== "live" || /^partial/i.test(String(r.raw?.coverage || ""));
@@ -36,15 +37,10 @@
       if (!host || !window.FdaiParts) return;
       const ready = detIsRead();
       const sources = DET_ROWS.filter((r) => r.kind === "source");
-      const groups = DET_ROWS.filter((r) => r.kind === "group");
-      const total = groups.reduce((n, r) => n + (Number(r.raw.total) || 0), 0);
-      const missing = total - groups.reduce((n, r) => n + (Number(r.raw.complete) || 0), 0);
       const bad = sources.filter(detNeedsCheck).length;
       const show = (id, act) => { act(); document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" }); };
-      const threat = (label, state, note) => {
-        const n = detThreats?.counts?.[state];
-        return { label, value: detThreats ? n : "…", note: Number.isFinite(n) ? note : "", alert: state === "blindspot_unknown" && n > 0, onOpen: n ? () => show("threatCoverageMatrixCard", () => detThreats.filter(state)) : undefined };
-      };
+      const known = detWatch?.live;
+      const watch = (label, value, note, id, filter, alert) => ({ label, value: known ? value : detWatch ? undefined : "…", note: known ? note : "", alert: Boolean(known && alert), onOpen: known ? () => show(id, () => detWatch.filter(filter)) : undefined });
       const own = (label, value, note, measured) => ({
         label,
         value: !ready && !detUnreadReason ? "…" : ready && measured ? value : undefined,
@@ -52,12 +48,12 @@
         alert: ready && measured && value > 0,
         onOpen: ready && measured ? () => show("detCollectorCard", () => { detFilter = value ? "attention" : "all"; detPage = 1; renderDetectionMatrix(); }) : undefined,
       });
-      const all = detThreats?.counts?.all;
+      const { all = 0, detects = 0, gap = 0, exact = 0, checking = 0 } = detWatch || {};
       host.replaceChildren(...window.FdaiParts.figures([
-        threat(opsTx("탐지 안 되는 위협", "Threats not detected"), "blindspot_unknown", opsTx(`위협 ${all}가지 중`, `Of ${all} threats`)),
-        threat(opsTx("일부만 · 늦게 탐지하는 위협", "Threats seen in part or late"), "degraded_stale", opsTx(`위협 ${all}가지 중`, `Of ${all} threats`)),
+        watch(opsTx("탐지 중인 관제", "Controls that detect"), detects, checking ? opsTx(`전체 ${all}개, ${checking}개 확인 중`, `Of ${all}, ${checking} being checked`) : opsTx(`전체 ${all}개`, `Of ${all}`), "detControlsCard", "detects"),
+        watch(opsTx("탐지 못 하는 관제", "Controls that detect nothing"), gap, gap ? opsTx("이유와 켜는 방법은 아래에", "Why, and what to turn on, below") : "", gap ? "mandatoryReadinessCard" : "detControlsCard", "gap", gap > 0),
+        watch(opsTx("더 정확해질 관제", "Controls that can be more exact"), exact, opsTx("탐지는 하고 있음", "They already detect"), "detExactCard", "exact"),
         own(opsTx("점검할 수집기", "Collectors to check"), bad, opsTx(`전체 ${sources.length.toLocaleString()}개`, `Of ${sources.length.toLocaleString()}`), sources.length > 0),
-        own(opsTx("정보가 빠진 기록", "Incomplete records"), missing, opsTx(`전체 ${total.toLocaleString()}건`, `Of ${total.toLocaleString()}`), total > 0),
       ]).childNodes);
     }
 

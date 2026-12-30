@@ -318,25 +318,25 @@ test("only critical rule violations that nobody exempted are work", () => {
   assert.deepEqual(plain(rules.map((r) => [r.id, r.n])), [["r.1", 1], ["az.mfa", 3], ["pkg:repo", 1]]);
 });
 
-test("a check counts as running only when the collector judged it, and every other one says why not", () => {
+test("a check counts as detecting when the server says so, with or without a finding", () => {
   const { ovWatchSummary } = work(["ovWatchSummary"]);
   const { watchStateOf } = vm.runInNewContext(`${source("templates/shared/rule-problems.js")}; ({ watchStateOf })`, {});
-  const live = (control_id, operational_state, evaluation_status) => ({ control_id, operational_state, evaluation_status });
-  const watch = ovWatchSummary(["ok", "caveat", "late", "found", "found-high", "quiet", "empty", "warm", "started", "gone"].map((id) => ({ id, priority: id === "found" ? "medium" : "high" })), {
+  const live = (control_id, watch, evaluation_status = "compliant", more = {}) => ({ control_id, watch, evaluation_status, ...more });
+  const watch = ovWatchSummary(["ok", "tune", "part", "found", "found-high", "quiet", "old", "started", "gone"].map((id) => ({ id, priority: id === "found" ? "medium" : "high" })), {
     controls: [
-      live("ok", "active", "compliant"), live("caveat", "active_with_caveats", "compliant"), live("late", "active", "unobserved"),
-      live("found", "active", "violated"), live("found-high", "needs_policy_configuration", "violated"), live("quiet", "degraded_telemetry_silence", "compliant"),
-      live("empty", "needs_policy_configuration", "compliant"), live("warm", "warming_up", "abstained"), live("started", "first_check", "unobserved"),
+      live("ok", "on"), live("tune", "tune"), live("part", "part", "abstained"), live("found", "on", "violated"), live("found-high", "tune", "violated"),
+      live("quiet", "gap"), live("old", "gap", "compliant", { open_high_alerts: 2 }), live("started", "check", "unobserved"),
     ],
   }, watchStateOf);
-  assert.deepEqual(plain(watch.n), { ok: 2, hit: 2, off: 1, set: 1, check: 1, none: 2, unknown: 1 });
-  assert.equal(watch.total, 10);
+  assert.deepEqual(plain(watch.n), { ok: 3, hit: 3, check: 1, unknown: 1, off: 2 });
+  assert.equal(watch.total, 9);
+  assert.equal(watch.detecting, 5, "a finding does not take a check out of the number that detects");
   assert.equal(watch.checking, 1);
-  assert.deepEqual(plain(watch.hits.map((c) => c.id)), ["found", "found-high"]);
-  assert.deepEqual(plain(watch.off.map((c) => c.id)), ["quiet"]);
-  assert.equal(watchStateOf({ ...live("ok", "active", "compliant"), open_critical_alerts: 1 }), "hit", "an unchecked critical alert is never shown as fine");
-  assert.equal(watchStateOf({ ...live("ok", "active", "compliant"), open_critical_alerts: 0, open_high_alerts: 1 }), "hit", "neither is a high one");
-  assert.equal(watchStateOf({ ...live("ok", "active", "compliant"), open_critical_alerts: 0, open_high_alerts: 0 }), "ok");
+  assert.deepEqual(plain(watch.hits.map((c) => c.id)), ["found", "found-high", "old"]);
+  assert.deepEqual(plain(watch.off.map((c) => c.id)), ["quiet", "old"], "an old alert does not hide that nothing is seen now");
+  assert.equal(watchStateOf(live("ok", "on", "compliant", { open_critical_alerts: 1 })), "hit", "an unchecked critical alert is never shown as fine");
+  assert.equal(watchStateOf(live("ok", "on", "compliant", { open_critical_alerts: 0, open_high_alerts: 0 })), "ok");
+  assert.equal(watchStateOf({ control_id: "x", operational_state: "active" }), "", "without a verdict the state is unknown");
 });
 
 test("recommended changes are grouped by kind, without those whose rules are in the list already", () => {

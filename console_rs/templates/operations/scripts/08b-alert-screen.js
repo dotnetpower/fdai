@@ -11,7 +11,7 @@
       resolved: ["해결됨", "Resolved"],
       all: ["전체", "All"],
     };
-    const AQ_LIST_TEXT = { works: ["작업별", "By work"], alerts: ["알림 목록", "Alerts"], kinds: ["종류별 건수", "By kind"], muted: ["꺼 둔 알림", "Muted"] };
+    const AQ_LIST_TEXT = { works: ["작업별", "By work"], alerts: ["알림 목록", "Alerts"], kinds: ["종류별 건수", "By kind"], muted: ["꺼 둔 알림", "Muted"], effect: ["바꾼 효과", "Effect"] };
     const AQ_VIEW_TEXT = {
       core: ["반복된 알림", "Repeated alerts"],
       signals: ["분석기 세부 신호", "Analyzer signals"],
@@ -368,7 +368,7 @@
       opsPaintChips("data-aq-list", aqListView, AQ_LIST_TEXT, { muted: aqMutesOn()?.length || undefined });
       const byKind = aqListView === "kinds";
       const byWork = aqListView === "works";
-      const muted = aqListView === "muted";
+      const muted = aqListView === "muted" || aqListView === "effect";
       renderDeletedAlertsButton();
       const workHost = document.getElementById("aqWorkList");
       const workBy = document.getElementById("aqWorkBy");
@@ -392,7 +392,7 @@
       };
       if (muted) {
         blank("");
-        const said = renderAlertMutes(muteHost);
+        const said = aqListView === "effect" ? renderAlertEffect(muteHost) : renderAlertMutes(muteHost);
         if (sum) sum.textContent = said;
         return;
       }
@@ -623,7 +623,10 @@
       if (!aqListChosen && Object.values(opsQueryFilters.get("alert-quality") || {}).some((v) => v && v !== "all")) aqListView = "alerts";
       if (fresh) aqWorksStale = true;
       if (aqWorksStale && aqListView === "works") readAlertWorks();
-      if (fresh || !aqMutesRead) readAlertMutes();
+      if (fresh || !aqMutesRead) {
+        readAlertMutes();
+        readAlertEffect();
+      }
       if (d) aqUnreadReason = "";
       opsAlertQualityData = d;
       syncLiveScopeSelects(d?.effective_scope);
@@ -728,6 +731,7 @@
       opsWriteUrl({ list: aqListView === "works" ? "" : aqListView });
       if (aqListView === "works" && aqWorksStale && aqIsRead()) readAlertWorks();
       if (aqListView === "muted") readAlertMutes();
+      if (aqListView === "effect") readAlertEffect();
       renderOpsAlerts();
     }));
     ["aqStateTabs", "aqListTabs"].forEach((id) => opsArrowTabs(document.getElementById(id)));

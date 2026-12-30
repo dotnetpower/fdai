@@ -102,6 +102,29 @@ fn classify_campaign_status(entry: Option<&Value>, sub_reason_match: Option<&str
     }
 }
 
+/// Microsoft Graph application permissions that the Entra reads of Core need, all read-only.
+const GRAPH_APP_PERMISSIONS: [&str; 5] = [
+    "AuditLog.Read.All",
+    "Directory.Read.All",
+    "Policy.Read.All",
+    "IdentityRiskEvent.Read.All",
+    "IdentityRiskyUser.Read.All",
+];
+
+/// Commands that grant [`GRAPH_APP_PERMISSIONS`] to the Core identity. A managed identity has no
+/// consent page, so an administrator assigns the app roles through Microsoft Graph.
+const GRAPH_GRANT_CLI: &str = r#"# 1) Entra ID: run in bash (for example Azure Cloud Shell) as Privileged Role Administrator or Global Administrator.
+#    A permission that is already granted only prints an error, and the loop continues.
+CORE_ID="<UAMI_CORE_OBJECT_ID>"
+GRAPH_APP="00000003-0000-0000-c000-000000000000"
+GRAPH_ID=$(az ad sp show --id "$GRAPH_APP" --query id -o tsv)
+for PERMISSION in {permissions}; do
+  ROLE_ID=$(az ad sp show --id "$GRAPH_APP" --query "appRoles[?value=='$PERMISSION'].id | [0]" -o tsv)
+  az rest --method POST --url "https://graph.microsoft.com/v1.0/servicePrincipals/$CORE_ID/appRoleAssignments" \
+    --body "{\"principalId\":\"$CORE_ID\",\"resourceId\":\"$GRAPH_ID\",\"appRoleId\":\"$ROLE_ID\"}"
+done
+# 2) Private AKS or disableLocalAccounts=true clusters: deploy fdai-aks-observer from /v1/connector/render"#;
+
 /// Pure, deterministic builder for the 9-domain Discovery Readiness & Access Matrix.
 /// Contains strictly customer-agnostic placeholders (`<UAMI_CORE_OBJECT_ID>`, `<SUBSCRIPTION_ID>`,
 /// `<RESOURCE_GROUP>`) and never leaks tenant/subscription identifiers or secrets.
@@ -235,9 +258,9 @@ pub(super) fn build_discovery_readiness_matrix(
             "labelKo": "Entra ID Graph 및 Private AKS",
             "status": entra_aks_st,
             "reasonCode": entra_aks_reason,
-            "requiredRole": "Graph App Permissions (AuditLog.Read.All, Policy.Read.All, IdentityRiskEvent.Read.All, Directory.Read.All) / fdai-aks-observer",
+            "requiredRole": format!("Graph App Permissions ({}) / fdai-aks-observer", GRAPH_APP_PERMISSIONS.join(", ")),
             "requiredProvider": "Microsoft.ContainerService",
-            "adminHandoffCli": "# Entra Graph App Roles (run as Entra Global/Privileged Role Admin) & Private AKS Outbound Connector:\n# 1) Grant Graph App Permissions to <UAMI_CORE_OBJECT_ID>\n# 2) For Private AKS / disableLocalAccounts=true clusters, deploy fdai-aks-observer DaemonSet via /v1/connector/render"
+            "adminHandoffCli": GRAPH_GRANT_CLI.replace("{permissions}", &GRAPH_APP_PERMISSIONS.join(" "))
         }),
     ];
 
@@ -466,6 +489,13 @@ mod tests {
         assert_eq!(find("log-analytics")["status"], json!("ready"));
         assert_eq!(find("entra-aks")["status"], json!("partial"));
         assert_eq!(find("entra-aks")["reasonCode"], json!("graph_permission_not_checked"));
+        let entra = find("entra-aks");
+        let command = entra["adminHandoffCli"].as_str().unwrap_or_default();
+        for permission in GRAPH_APP_PERMISSIONS {
+            assert!(entra["requiredRole"].as_str().is_some_and(|role| role.contains(permission)));
+            assert!(command.contains(permission), "{permission}");
+        }
+        assert!(command.contains("/appRoleAssignments") && !command.contains("{permissions}"));
         assert_eq!(matrix["summary"]["ready"], json!(8));
         assert_eq!(matrix["overallStatus"], json!("partial"));
 

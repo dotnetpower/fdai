@@ -44,54 +44,15 @@
         node.replaceChildren(el("span", { cls: "cs-dot", "aria-hidden": "true" }), label);
       }
 
-      function stateMeta(state) {
-        switch (String(state || "")) {
-          case "active":
-            return ["live", tr("동작 중", "Working")];
-          case "active_with_caveats":
-            return ["live", tr("조건부 동작", "Working with conditions")];
-          case "first_check":
-            return ["neutral", tr("확인 중", "Checking")];
-          case "warming_up":
-            return ["sre", tr("자료 축적 중", "Building baseline")];
-          case "needs_policy_configuration":
-            return ["sre", tr("설정 필요", "Needs setup")];
-          case "degraded_telemetry_silence":
-            return ["sec", tr("로그 끊김", "No logs")];
-          case "disabled_by_policy":
-            return ["sec", tr("꺼짐", "Off")];
-          default:
-            return ["neutral", tr("아직 수집되지 않음", "Not observed yet")];
-        }
-      }
-      function evaluationMeta(status) {
-        switch (String(status || "")) {
-          case "violated":
-            return ["sec", tr("위반 탐지", "Violation found")];
-          case "compliant":
-            return ["live", tr("위반 없음", "No violation")];
-          case "abstained":
-            return ["neutral", tr("판단 보류", "Undecided")];
-          default:
-            return ["neutral", tr("결과 없음", "No result")];
-        }
-      }
-      function isWorking(state) {
-        return state === "active" || state === "active_with_caveats";
-      }
       // <fdai-mandatory-counts>
-      /** A control that needs setup still runs and raises alerts, so it is neither working nor stopped. */
-      function needsSetup(state) {
-        return state === "needs_policy_configuration";
-      }
-      function isStopped(state) {
-        return !["active", "active_with_caveats", "first_check"].includes(state) && !needsSetup(state);
-      }
-      /** How many of a cause's controls need setup and how many do not run. */
-      function causeCounts(controlIds, stateById) {
-        const states = controlIds.map((id) => stateById.get(id));
-        return { setup: states.filter(needsSetup).length, stopped: states.filter(isStopped).length };
-      }
+      /** How the server judged a control: whether it can find something now, and whether a setting would make it more exact. */
+      const WATCH_WORD = {
+        gap: ["sre", "탐지 못 함", "Detects nothing"], check: ["neutral", "확인 중", "Checking"],
+        tune: ["live", "탐지 중", "Detecting"], part: ["live", "탐지 중", "Detecting"], on: ["live", "탐지 중", "Detecting"],
+      };
+      const watchOf = (control) => (WATCH_WORD[control?.watch] ? control.watch : "check");
+      const detects = (control) => ["on", "tune", "part"].includes(control?.watch);
+      const canImprove = (control) => ["tune", "part"].includes(control?.watch);
       // </fdai-mandatory-counts>
       function tierLabel(tier) {
         return tier === "extended" ? tr("확장", "Extended") : tr("기본", "Core");
@@ -237,7 +198,7 @@
       }
 
       return {
-        DEFINITIONS_HREF, badge, codeBlock, copyButton, definitionHref, el, evaluationMeta, fixNode, getJson, isEn, isStopped, isWorking,
-        causeCounts, linkedCard, loadReadiness, needsSetup, notice, onReady, pick, setBadge, shortId, stateMeta, tierLabel, tr, unavailableText,
+        DEFINITIONS_HREF, WATCH_WORD, badge, canImprove, codeBlock, copyButton, definitionHref, detects, el, fixNode, getJson, isEn,
+        linkedCard, loadReadiness, notice, onReady, pick, setBadge, shortId, tierLabel, tr, unavailableText, watchOf,
       };
     })();

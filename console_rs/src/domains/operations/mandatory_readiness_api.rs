@@ -11,7 +11,7 @@
 //! only, marked `snapshot_kind = "offline_catalog"`. Every live count is `null` and every state is
 //! `unobserved`, because nothing in it was measured.
 
-use super::mandatory_fix_guide::{describe, CAUSE_ABSTAINED, CAUSE_NO_EVIDENCE};
+use super::mandatory_fix_guide::{describe, CAUSE_ABSTAINED, CAUSE_NO_COST, CAUSE_NO_EVIDENCE};
 use super::*;
 use crate::upstream::{UpstreamClient, UpstreamOutcome};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -153,8 +153,83 @@ pub(super) fn array_of<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 
-fn is_working(state: &str) -> bool {
+/// A state in which nothing asks for attention. Most other states still detect, see [`watch_of`].
+fn is_settled(state: &str) -> bool {
     matches!(state, "active" | "active_with_caveats")
+}
+
+/// Whether a control finds something now. Every screen, the health check and the chat count with
+/// this, so that all of them say the same number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Watch {
+    On,
+    /// It finds everything, and a setting that is still empty makes it report normal work too.
+    Tune,
+    /// It finds most of it. Some records or subscriptions could not be judged, or it still learns.
+    Part,
+    /// It cannot see anything.
+    Gap,
+    /// It waits for the first check after a start of the service.
+    Check,
+}
+
+impl Watch {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Tune => "tune",
+            Self::Part => "part",
+            Self::Gap => "gap",
+            Self::Check => "check",
+        }
+    }
+
+    const fn detects(self) -> bool {
+        matches!(self, Self::On | Self::Tune | Self::Part)
+    }
+}
+
+/// Reasons that keep the records of a control away from FDAI.
+fn hides_records(advisory: &Value) -> bool {
+    str_of(advisory, "severity") == "blocker"
+        || str_of(advisory, "category") == "telemetry_coverage"
+        || matches!(
+            str_of(advisory, "code"),
+            "background_scheduler_disabled_by_policy"
+                | "collector_feed_unobserved"
+                | "log_observer_query_error"
+                | "activity_log_direct_read_partial"
+                | "activity_log_direct_read_failed"
+                | "identity_records_not_readable"
+        )
+}
+
+pub(crate) fn watch_of(report: &Value, control: &Value) -> Watch {
+    let state = state_of(report, control);
+    let judged = str_of(control, "evaluation_status");
+    let waits = report["first_check_running"] == true && judged == "unobserved";
+    if state == FIRST_CHECK || waits && !matches!(state, "disabled_by_policy" | "degraded_telemetry_silence") {
+        return Watch::Check;
+    }
+    // Without any record nobody can tell whether all is well, whatever else is configured.
+    if matches!(state, "" | "disabled_by_policy" | "degraded_telemetry_silence" | "unobserved")
+        || judged == "unobserved"
+        || control["nothing_read"] == true
+    {
+        return Watch::Gap;
+    }
+    let id = str_of(control, "control_id");
+    let mut about = array_of(report, "advisories")
+        .iter()
+        .filter(|a| array_of(a, "affected_controls").iter().any(|c| c.as_str() == Some(id)));
+    if state == "needs_policy_configuration" {
+        // The same state stands for an empty list and for something that stops the check.
+        return if about.any(|a| str_of(a, "severity") == "blocker") { Watch::Gap } else { Watch::Tune };
+    }
+    if state == "warming_up" || judged == "abstained" || about.any(|a| str_of(a, "category") == "telemetry_coverage") {
+        return Watch::Part;
+    }
+    Watch::On
 }
 
 /// Whether `advisory` is the reason a control in `state` is not working. Mirrors how the engine
@@ -169,17 +244,7 @@ fn stops_control(state: &str, advisory: &Value) -> bool {
             str_of(advisory, "severity") == "blocker" || category == "allowlist_config"
         }
         "warming_up" => category == "baseline_warmup",
-        "unobserved" => {
-            matches!(
-                code,
-                "background_scheduler_disabled_by_policy"
-                    | "collector_feed_unobserved"
-                    | "log_observer_query_error"
-                    | "activity_log_direct_read_partial"
-                    | "activity_log_direct_read_failed"
-                    | "identity_records_not_readable"
-            ) || category == "telemetry_coverage"
-        }
+        "unobserved" => hides_records(advisory),
         _ => false,
     }
 }
@@ -217,6 +282,9 @@ fn cause_entry(code: &str, advisory: &Value, controls: &[String]) -> Value {
     entry
 }
 
+/// The control for a cost surge within hours. Only budget alerts of Azure feed it.
+const COST_CONTROL: &str = "fdai.mon.ex-06";
+
 /// Set by the console for a control that the service has not judged since it started a moment ago.
 const FIRST_CHECK: &str = "first_check";
 
@@ -230,11 +298,11 @@ fn state_of<'a>(report: &Value, control: &'a Value) -> &'a str {
 
 /// How many controls wait for their first check after a start of the service.
 pub(crate) fn checking_count(report: &Value) -> usize {
-    array_of(report, "controls").iter().filter(|c| state_of(report, c) == FIRST_CHECK).count()
+    array_of(report, "controls").iter().filter(|c| watch_of(report, c) == Watch::Check).count()
 }
 
-/// `{tiers, causes, notes}`. `causes` stop at least one control, most controls first; a control
-/// with two causes appears under both. `notes` are the advisories that stop nothing right now.
+/// `{tiers, causes, notes}`. `causes` ask for attention at one control or more, most controls first; a
+/// control with two causes appears under both. `gaps` are the controls that see nothing because of it. `notes` are the advisories that stop nothing right now.
 pub(crate) fn console_summary(report: &Value) -> Value {
     let controls = array_of(report, "controls");
     let advisories = array_of(report, "advisories");
@@ -242,43 +310,53 @@ pub(crate) fn console_summary(report: &Value) -> Value {
     let tiers: Vec<Value> = ["core", "extended"]
         .iter()
         .map(|tier| {
-            let members: Vec<&str> = controls
+            let members: Vec<Watch> = controls
                 .iter()
                 .filter(|c| tier_of(c) == *tier)
-                .map(|c| state_of(report, c))
+                .map(|c| watch_of(report, c))
                 .collect();
             json!({
                 "tier": tier,
                 "registered": members.len(),
-                "working": members.iter().filter(|s| is_working(s)).count(),
-                "with_conditions": members.iter().filter(|s| **s == "active_with_caveats").count(),
+                "working": members.iter().filter(|w| w.detects()).count(),
+                "with_conditions": members.iter().filter(|w| matches!(w, Watch::Tune | Watch::Part)).count(),
             })
         })
         .collect();
 
     let mut stopped_by: Vec<Vec<String>> = vec![Vec::new(); advisories.len()];
-    let (mut no_evidence, mut abstained) = (Vec::new(), Vec::new());
+    let (mut no_evidence, mut no_cost, mut abstained) = (Vec::new(), Vec::new(), Vec::new());
+    let mut gaps = Vec::new();
     for control in controls {
         let state = state_of(report, control);
-        if is_working(state) || state == FIRST_CHECK {
+        if is_settled(state) || state == FIRST_CHECK {
             continue;
         }
         let id = str_of(control, "control_id");
+        let is_gap = watch_of(report, control) == Watch::Gap;
+        if is_gap {
+            gaps.push(id.to_string());
+        }
         let mut explained = false;
         for (idx, advisory) in advisories.iter().enumerate() {
             let affects = array_of(advisory, "affected_controls")
                 .iter()
                 .any(|c| c.as_str() == Some(id));
-            if affects && stops_control(state, advisory) {
+            if !affects {
+                continue;
+            }
+            // An empty list never keeps a control from seeing something, so it does not explain a gap.
+            let hides = is_gap && (hides_records(advisory) || state == "disabled_by_policy" && stops_control(state, advisory));
+            if hides || stops_control(state, advisory) {
                 stopped_by[idx].push(id.to_string());
-                explained = true;
+                explained |= hides || !is_gap;
             }
         }
         if !explained {
-            let bucket = if state == "warming_up" {
-                &mut abstained
-            } else {
-                &mut no_evidence
+            let bucket = match (state, id) {
+                ("warming_up", _) if !is_gap => &mut abstained,
+                (_, COST_CONTROL) => &mut no_cost,
+                _ => &mut no_evidence,
             };
             bucket.push(id.to_string());
         }
@@ -306,6 +384,12 @@ pub(crate) fn console_summary(report: &Value) -> Value {
             "이 항목의 로그나 점검 결과가 아직 들어오지 않아 정상으로 표시하지 않습니다.",
         ),
         (
+            CAUSE_NO_COST,
+            no_cost,
+            "FDAI reports a rise of the daily cost after two days, when Azure has completed it. A budget alert from Azure is needed to notice it within hours.",
+            "하루 비용이 크게 늘면 Azure가 금액을 확정하는 이틀 뒤에 알립니다. 몇 시간 안에 알려면 Azure 예산 경보를 받아야 합니다.",
+        ),
+        (
             CAUSE_ABSTAINED,
             abstained,
             "The last check ran but did not have enough data to decide.",
@@ -320,12 +404,26 @@ pub(crate) fn console_summary(report: &Value) -> Value {
             causes.push(cause_entry(code, &advisory, &controls));
         }
     }
+    // What keeps controls blind comes with the ones it blinds; the rest only makes them less exact.
+    for cause in &mut causes {
+        let code = str_of(cause, "code").to_string();
+        let blinds = code == CAUSE_NO_EVIDENCE
+            || code == CAUSE_NO_COST
+            || code == "observer_disabled_by_policy"
+            || advisories.iter().any(|a| str_of(a, "code") == code && hides_records(a));
+        let blind: Vec<Value> = array_of(cause, "controls").iter().filter(|id| blinds && gaps.iter().any(|gap| *id == gap)).cloned().collect();
+        cause["gaps"] = json!(blind);
+    }
     causes.sort_by_key(|c| std::cmp::Reverse(array_of(c, "controls").len()));
     json!({ "tiers": tiers, "causes": causes, "notes": notes })
 }
 
 pub(super) fn live_response(mut report: Value) -> Value {
     let summary = console_summary(&report);
+    let watch: Vec<&'static str> = array_of(&report, "controls").iter().map(|c| watch_of(&report, c).code()).collect();
+    for (control, watch) in report.get_mut("controls").and_then(Value::as_array_mut).into_iter().flatten().zip(watch) {
+        control["watch"] = json!(watch);
+    }
     if report["first_check_running"] == true {
         for control in report.get_mut("controls").and_then(Value::as_array_mut).into_iter().flatten() {
             if control["operational_state"] == "unobserved" {

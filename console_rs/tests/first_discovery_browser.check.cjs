@@ -70,7 +70,8 @@ async function open(browser, origin, first, { lang = "ko", dark = false, width =
   }, [lang, dark]);
   const page = await context.newPage();
   page.setDefaultTimeout(7500);
-  const state = { board: first, asked: 0, slow: 0, errors: [] };
+  const state = { board: first, asked: 0, slow: 0, errors: [], paths: [] };
+  await page.route("**/api/v1/settings/outbound-paths", (route) => route.fulfill({ json: { items: state.paths, core_reported: true } }));
   page.on("pageerror", (error) => { if (/first-discovery|fdisc/i.test(`${error.stack}`)) state.errors.push(String(error)); });
   await page.route("**/api/v1/settings/first-discovery", (route) => {
     state.asked += 1;
@@ -107,6 +108,17 @@ const LAYOUT = () => {
   if (root.scrollWidth > root.clientWidth + 1) bad.push("dialog scrolls sideways");
   return bad.slice(0, 5);
 };
+
+const pathOf = (id, host, firewall_name, name, cause) => ({
+  id, host, firewall_name, port: 443, service: "core-control-plane", name, effect: name, state: cause ? "checking" : "open",
+  cause: cause || null, failing_since: 1, checked_at: 2, private_address: false,
+});
+const BLOCKED = [
+  pathOf("azure-identity", "example.login.microsoft.com", "*.login.microsoft.com", { ko: "관리 ID 로그인", en: "Sign-in of the managed identity" }, "cut_off"),
+  pathOf("azure-resources", "management.azure.com", "management.azure.com", { ko: "Azure 자원 수집과 조치", en: "Reading and changing Azure resources" }, "no_answer"),
+  pathOf("azure-people", "graph.microsoft.com", "graph.microsoft.com", { ko: "사람과 그룹 정보", en: "People and groups" }, "name_not_found"),
+  pathOf("azure-prices", "prices.azure.com", "prices.azure.com", { ko: "Azure 가격표", en: "Azure price list" }, null),
+];
 
 const SCENARIOS = {
   async "progress, follow, search and filter"(browser, origin) {
@@ -210,6 +222,36 @@ const SCENARIOS = {
     return state;
   },
 };
+for (const [lang, width, height] of [["ko", 1440, 900], ["en", 1440, 900], ["ko", 390, 844], ["en", 390, 844]]) {
+  SCENARIOS[`blocked addresses ${lang} ${width}`] = async (browser, origin) => {
+    const { page, state, part } = await open(browser, origin, board("checking", 0, { problem: "identity_unavailable" }), { lang, width, height });
+    await part("problem").waitFor();
+    assert.doesNotMatch(await page.locator("dialog.fdisc").innerText(), /identity_unavailable/, "no code of the program");
+    assert.equal(await page.locator(".fdisc-paths").count(), 0, "nothing is called blocked before it was tested");
+    state.paths = BLOCKED;
+    await page.locator(".fdisc-paths").waitFor({ timeout: 15000 });
+    assert.match(await part("problem").textContent(), /\*\.login\.microsoft\.com, management\.azure\.com\./);
+    const lists = page.locator(".fdisc-paths ul");
+    assert.deepEqual(await lists.nth(0).locator("b").allTextContents(), ["*.login.microsoft.com", "management.azure.com"]);
+    assert.deepEqual(await lists.nth(1).locator("b").allTextContents(), ["graph.microsoft.com"]);
+    assert.match(await page.locator(".fdisc-paths > p").textContent(), lang === "ko" ? /저절로 이어집니다/ : /continues by itself/);
+    assert.deepEqual(await page.evaluate(LAYOUT), []);
+    if (lang === "en") assert.equal(await page.evaluate(() => document.querySelector("dialog.fdisc").innerText.match(/[가-힣]+/g)), null);
+    await page.locator("[data-fdisc-copy]").click();
+    await page.waitForFunction(() => /복사했습니다|Copied/.test(document.querySelector("[data-fdisc-copy]").textContent));
+    const request = await page.evaluate(() => navigator.clipboard.readText());
+    for (const host of ["*.login.microsoft.com", "management.azure.com", "graph.microsoft.com"]) assert.ok(request.includes(`- ${host}  TCP 443`), request);
+    assert.ok(!request.includes("prices.azure.com"), "an open address is not requested");
+    await page.waitForTimeout(1500);
+    assert.match(await page.locator("[data-fdisc-copy]").textContent(), /복사했습니다|Copied/, "the answer stays while the state is read again");
+    await page.locator(".fdisc-paths").scrollIntoViewIfNeeded();
+    await shot(page, `blocked-${lang}-${width}`);
+    state.board = board("resources", 3);
+    await page.locator(".fdisc-paths").waitFor({ state: "detached" });
+    assert.equal(await part("problem").isVisible(), false);
+    return state;
+  };
+}
 // Text is wider where the Console's own font is not installed, as on the CI runner.
 const WIDE = '"DejaVu Sans", Verdana, sans-serif';
 for (const [width, height] of [[1440, 900], [993, 641], [390, 844]]) {

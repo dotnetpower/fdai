@@ -705,6 +705,30 @@ mod tests {
         graph.remove().await;
     }
 
+    /// People call a change by a name that no record has. The requests are listed then, and it is said.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_request_is_found_when_the_question_names_it_in_other_words() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_request_names", &[], &[]).await;
+        graph.run(RECORD_TABLES).await;
+        graph
+            .run(
+                "INSERT INTO state_kv (key, value) SELECT 'hil_park:' || n, jsonb_build_object('status', 'approved', 'approval_id', 'a-' || n, \
+                   'action_type', 'ops.deploy-waf-gateway', 'submitter_oid', 'person-1', 'approval_context', jsonb_build_object('origin', 'incident-action-launchpad'), \
+                   'action', jsonb_build_object('target_resource_ref', 'scope-1/resource-group/rg-1/providers/microsoft.network/virtualnetworks/net-' || n)) \
+                   FROM generate_series(1, 2) n",
+            )
+            .await;
+        let db = graph.db.clone();
+        let ask = |name: &str| EvidenceLookup { source: String::from("approval"), names: vec![name.to_string()], ..EvidenceLookup::default() };
+        let read = run_evidence_lookups(&db, &[ask("shield-of-the-shop"), ask("net-1")]).await;
+        drop(db);
+        graph.remove().await;
+        let (other, exact) = (read[0].lines.join("\n"), read[1].lines.join("\n"));
+        assert!(other.contains("No request has the name shield-of-the-shop") && other.contains("net-1") && other.contains("net-2"), "{other}");
+        assert!(!exact.contains("No request has the name") && exact.contains("  - asked") && !exact.contains("net-2"), "{exact}");
+    }
+
     /// Two versions of the collector wrote the same act, which happened once.
     #[tokio::test]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]

@@ -59,6 +59,8 @@ pub(crate) use scope_sql::{
 };
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};
+mod resource_map;
+pub use resource_map::{fetch_resource_map, load_resource_view, save_resource_view, RESOURCE_VIEWS};
 mod part3_outcomes;
 pub use part3_outcomes::{
     disambiguate_duplicate_outcome_names, fetch_llm_cost, fetch_outcomes,

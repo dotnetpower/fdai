@@ -783,6 +783,7 @@
     ["신뢰 라우팅 →", "Trust Routing →"],
     ["자동 · AI 처리 비율", "Automation & AI Share"],
     ["온톨로지", "Ontology"],
+    ["온톨로지 · 활성 스코프", "Ontology · Active scope"],
     ["관리 대상 범위", "Managed Scope"],
     ["시스템 구성도", "Architecture"],
     ["변경 영향 분석", "Change Impact"],

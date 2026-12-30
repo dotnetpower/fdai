@@ -4,7 +4,7 @@
 //! An order to return a container app to an earlier revision. Core reads the revisions from Azure just
 //! before, because the records hold only the newest one. The person chooses, and another one approves.
 
-use super::change_judgment::{order_check, said, Said, SOURCE as PERMISSION};
+use super::change_judgment::{order_check, request_note, said, Said, SOURCE as PERMISSION};
 use super::planned_orders::{action_name, choice, field, PlannedOrder, APPROVAL_REQUEST, SEVERITIES};
 use super::*;
 use fdai_agents::revision::{REVISION, ROLLBACK};
@@ -156,7 +156,7 @@ pub(super) fn order(req: &ParsedStreamRequest, plan: &EvidencePlan, judged: Opti
     } else {
         ("선택한 리비전과 같은 설정으로 새 리비전을 만듭니다. 새 리비전이 준비될 때까지 지금 리비전이 계속 요청을 처리합니다.", "Azure starts a new revision with the settings of the chosen one. The current one keeps serving until the new one is ready.")
     };
-    let summary = format!("채팅에서 만든 요청이며, 모의 실행은 하지 않았습니다. 요청할 때 확인한 조건: {}", order_check(judged, ROLLBACK, false).replace("**", ""));
+    let summary = |english| request_note(&order_check(judged, ROLLBACK, english), english);
     let form = json!({
         "kind": "order",
         "order": plan.intent,
@@ -175,7 +175,8 @@ pub(super) fn order(req: &ParsedStreamRequest, plan: &EvidencePlan, judged: Opti
             "rollback_ref": "되돌리기 전에 요청을 처리하던 리비전으로 복원",
             "stop_condition": format!("조치 유형 {ROLLBACK}에 정해진 조건"),
             "blast_radius": "선택한 Container App 1개",
-            "dry_run_summary": summary.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1500).collect::<String>(),
+            "dry_run_summary": summary(false),
+            "dry_run_summary_en": summary(true),
             "parameters": {},
         },
         "fields": [

@@ -147,14 +147,14 @@ async function openPage(browser, origin, viewport, fx) {
       if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "PUT") {
         const body = JSON.parse(request.postData() || "{}");
         seen.puts.push({ body, key: request.headers()["idempotency-key"] || "" });
-        if (fx.refuse) return json(route, fx.refuse.status, { error: fx.refuse.error, domain: "settings", persisted: false });
+        if (fx.refuse) return json(route, fx.refuse.status, { error: fx.refuse.error, reason: fx.refuse.reason, domain: "settings", persisted: false });
         if (fx.put === "disabled") return json(route, 200, { source: "local-validator", validated: true, persisted: false, connected: false, scopes: body.scopes });
         if (fx.put === "fail") return json(route, 503, { error: "settings_persistence_failed", reason: "db_unconfigured", persisted: false });
         return json(route, 200, { source: "state_kv", validated: true, persisted: true, connected: true, scopes: body.scopes, auto_include: body.autoInclude });
       }
       if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "DELETE") {
         seen.deletes.push({ key: request.headers()["idempotency-key"] || "" });
-        if (fx.refuse) return json(route, fx.refuse.status, { error: fx.refuse.error, domain: "settings", persisted: false });
+        if (fx.refuse) return json(route, fx.refuse.status, { error: fx.refuse.error, reason: fx.refuse.reason, domain: "settings", persisted: false });
         if (fx.del === "disabled") return json(route, 200, { source: "local-validator", disconnected: false, persisted: false, connected: false, scopes: [] });
         if (fx.del === "fail") return json(route, 503, { error: "settings_persistence_failed", reason: "db_unconfigured", persisted: false });
         fx.saved = [];
@@ -444,8 +444,8 @@ async function mobileAndFailures(browser, origin) {
   await failed.context.close();
 }
 
-// Sign-in and role refusals answer with `error` and no `reason`. Each must name its cause in both
-// languages, for a save and for a disconnect, and must never fall back to "retry shortly".
+// Sign-in and role refusals answer with `error` and no `reason`; storage and validation refusals
+// carry `reason`. Each must name its cause in both languages, for a save and for a disconnect.
 async function refusedChanges(browser, origin) {
   const refusals = [
     { status: 503, error: "operator_authenticator_unconfigured", ko: "로그인 설정이 없어", en: "Sign-in is not set up" },
@@ -453,6 +453,11 @@ async function refusedChanges(browser, origin) {
     { status: 403, error: "insufficient_operator_role", ko: "승인자 또는 소유자 역할", en: "Approver or Owner role" },
     { status: 403, error: "cross_origin_mutation_denied", ko: "다른 주소에서 보낸 요청", en: "came from another address" },
     { status: 500, error: "unlisted_refusal", ko: "(unlisted_refusal)", en: "(unlisted_refusal)" },
+    { status: 503, error: "settings_persistence_failed", reason: "pg_mutation_timeout", ko: "저장되었는지 알 수 없습니다", en: "unknown whether the change was stored", absent: /저장하지 못했습니다|해제하지 못했습니다|Not saved|Not disconnected/ },
+    { status: 503, error: "settings_persistence_failed", reason: "database_write_failed", ko: "변경을 저장하지 못했습니다", en: "could not save the change" },
+    { status: 400, error: "invalid_azure_scope", reason: "too_many_resource_groups", ko: "선택한 항목이 너무 많습니다", en: "Too many items are selected" },
+    { status: 400, error: "invalid_azure_scope", reason: "invalid_subscription_id", ko: "형식이 올바르지 않습니다", en: "has an invalid format" },
+    { status: 400, error: "invalid_azure_scope", reason: "duplicate_resource_group", ko: "두 번 선택되었습니다", en: "was selected twice" },
   ];
   const fx = { saved: [{ subscriptionId: SUB_A, mode: "all", resourceGroups: [] }], reduced: true, i18n: true };
   const { context, page, seen } = await openPage(browser, origin, { width: 390, height: 844 }, fx);
@@ -460,7 +465,7 @@ async function refusedChanges(browser, origin) {
     for (const lang of ["en", "ko"]) {
       await setLang(page, lang);
       const shown = await text(page, selector);
-      check(`${what} refused by ${refusal.error} names the cause (${lang})`, shown.includes(refusal[lang]), shown);
+      check(`${what} refused by ${refusal.reason || refusal.error} names the cause (${lang})`, shown.includes(refusal[lang]) && !refusal.absent?.test(shown), shown);
     }
   };
 
@@ -471,7 +476,7 @@ async function refusedChanges(browser, origin) {
     const before = seen.deletes.length;
     await page.click("#slAzScopeDisconnectConfirmBtn");
     await page.waitForFunction((ko) => document.getElementById("slAzScopeDisconnectStatus").textContent.includes(ko), refusal.ko, { timeout: 5000 }).catch(() => {});
-    check(`disconnect sent once for ${refusal.error}`, seen.deletes.length === before + 1);
+    check(`disconnect sent once for ${refusal.reason || refusal.error}`, seen.deletes.length === before + 1);
     await expectCopy("disconnect", "#slAzScopeDisconnectStatus", refusal);
   }
 
@@ -484,7 +489,7 @@ async function refusedChanges(browser, origin) {
     const before = seen.puts.length;
     await page.click("#slAzScopeNextBtn");
     await page.waitForFunction((ko) => document.getElementById("slAzScopeResultText")?.textContent.includes(ko), refusal.ko, { timeout: 5000 }).catch(() => {});
-    check(`save sent once for ${refusal.error}`, seen.puts.length === before + 1);
+    check(`save sent once for ${refusal.reason || refusal.error}`, seen.puts.length === before + 1);
     await expectCopy("save", "#slAzScopeResultText", refusal);
     if (refusal === refusals[0]) {
       check("refused save fits at 390x844", await overflow(page).then((o) => o.doc <= 0 && o.body <= 0 && o.inViewport), await overflow(page));

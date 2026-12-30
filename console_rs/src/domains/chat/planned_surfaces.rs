@@ -190,6 +190,7 @@ mod tests {
             failed_reads: Vec::new(),
             points: Vec::new(),
             sound_points: Vec::new(),
+            screens: String::new(),
         }
     }
 

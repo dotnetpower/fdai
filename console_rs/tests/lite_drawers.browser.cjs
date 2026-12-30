@@ -15,7 +15,7 @@ function findItems(perKind) {
     if (!visible(e) || e.closest(OUTSIDE) || e.tagName === "TH" || e.disabled || e.getAttribute("aria-disabled") === "true") continue;
     const cls = String(e.className.baseVal ?? e.className);
     if (e.tagName === "A" && !/[?&]item=/.test(e.getAttribute("href") || "")) continue;
-    if (e.tagName === "BUTTON" && !(e.dataset.open || e.dataset.item || e.dataset.itemId || e.dataset.id || e.dataset.drawerTitle || /row|card|item|kpi|tile|chip|node|slot/i.test(cls))) continue;
+    if (e.tagName === "BUTTON" && !(e.dataset.open || e.dataset.item || e.dataset.itemId || e.dataset.id || e.dataset.drawerTitle || /row|card|item|kpi|tile|chip|node|slot|-line\b/i.test(cls))) continue;
     // A row that opens a panel also says whether it is open; a fold or a menu has no data-open.
     if ((e.hasAttribute("aria-expanded") && !e.dataset.open) || /copy|filter/i.test(cls) || /^(복사|copy)$/i.test(e.innerText?.trim().split("\n").pop() || "") && e.tagName === "BUTTON") continue;
     if (!["A", "BUTTON"].includes(e.tagName) && getComputedStyle(e).cursor !== "pointer") continue;
@@ -80,10 +80,15 @@ function readPanels(clicked) {
   const roots = [...new Set(all.filter((e) => !all.some((o) => o !== e && o.contains(e) && !o.contains(row))).filter((e) => !row || !e.contains(row)).map((e) => (isOverlay(e) ? e : grow(e))))];
   return roots.map((root) => {
     const readable = [];
+    const written = [];
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {
       const p = walk.currentNode.parentElement;
-      if (p && walk.currentNode.data.trim() && visible(p) && !p.closest("details,code,pre,script,style,button")) readable.push(walk.currentNode.data.trim());
+      if (p && walk.currentNode.data.trim() && visible(p) && !p.closest("details,code,pre,script,style,button")) {
+        readable.push(walk.currentNode.data.trim());
+        // A question or an answer of a conversation, in pieces because of its bold words and code.
+        if (p.closest(".rc-question, .rc-answer")) written.push(walk.currentNode.data.trim());
+      }
     }
     // "Label value" pairs: two short texts next to each other in one box.
     const facts = [];
@@ -96,7 +101,7 @@ function readPanels(clicked) {
       const value = term.nextElementSibling;
       if (value?.tagName === "DD" && visible(value)) facts.push([term.innerText.trim(), value.innerText.trim().replace(/\s+/g, " ")]);
     }
-    return { key: root.id || String(root.className).slice(0, 60), overlay: isOverlay(root), text: lines(root.innerText).join("\n"), readable: readable.join("\n"), facts };
+    return { key: root.id || String(root.className).slice(0, 60), overlay: isOverlay(root), text: lines(root.innerText).join("\n"), readable: readable.join("\n"), written, facts };
   });
 }
 

@@ -19,10 +19,12 @@ pub(super) const PANELS: [&str; 7] = [
     "llm-cost",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 9] = [
+pub(super) const API_ENDPOINTS: [&str; 11] = [
     "/api/v1/overview/summary",
     "/api/v1/overview/dashboard",
     "/api/v1/overview/resources",
+    "/api/v1/overview/resources/map",
+    "/api/v1/overview/resources/view",
     "/api/v1/overview/outcomes",
     "/api/v1/overview/control-assurance",
     "/api/v1/overview/verticals",
@@ -51,6 +53,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/overview/summary", get(api_overview_summary))
         .route("/api/v1/overview/dashboard", get(api_overview_dashboard))
         .route("/api/v1/overview/resources", get(api_overview_resources))
+        .route("/api/v1/overview/resources/map", get(super::resource_map::api_resource_map))
+        .route(
+            "/api/v1/overview/resources/view",
+            get(super::resource_map::api_resource_view).put(super::resource_map::api_save_resource_view),
+        )
         .route("/api/v1/overview/outcomes", get(api_overview_outcomes))
         .route(
             "/api/v1/overview/control-assurance",
@@ -96,6 +103,8 @@ pub(super) struct ResourcesQuery {
     pub(super) offset: Option<usize>,
     pub(super) sort: Option<String>,
     pub(super) dir: Option<String>,
+    /// The version of the map that the browser holds.
+    pub(super) known: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1125,36 +1134,15 @@ pub(super) async fn api_overview_resources(
         );
     }
     let auth = auth_header(&headers);
-    let subscription = sanitize_rg_token(
-        query
-            .subscription
-            .as_deref()
-            .or(query.sub.as_deref())
-            .or(query.scope.as_deref()),
-        "all",
-    );
-    let resource_type = sanitize_filter_token(
-        query
-            .resource_type
-            .as_deref()
-            .or(query.resource_type_alias.as_deref()),
-        "all",
-    );
-    let raw_status = sanitize_filter_token(query.status.as_deref(), "all");
-    let status_filter = if raw_status.eq_ignore_ascii_case("unobserved") {
-        String::from("uncollected")
-    } else {
-        raw_status
-    };
-    let lens = sanitize_lens(query.lens.as_deref());
-    let rg_raw = sanitize_rg_token(
-        query.rg.as_deref().or(query.resource_group.as_deref()),
-        "all",
-    );
-    let resource_group = (!rg_raw.eq_ignore_ascii_case("all")).then_some(rg_raw.as_str());
-    let env_raw = sanitize_filter_token(query.env.as_deref(), "all");
-    let env_filter = (!env_raw.eq_ignore_ascii_case("all")).then_some(env_raw.as_str());
-    let tag_filter = sanitize_search_query(query.tag.as_deref());
+    let clean = super::resource_map::CleanFilter::of(&query);
+    let subscription = clean.subscription.clone();
+    let resource_type = clean.resource_type.clone();
+    let status_filter = clean.status.clone();
+    let lens = clean.lens;
+    let resource_group = clean.resource_group.as_deref();
+    let env_filter = clean.env.as_deref();
+    let tag_filter = clean.tag.clone();
+    let search = clean.search.clone();
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
     let offset = query.offset.map(|o| o.min(100_000));
     let sort = query
@@ -1162,7 +1150,6 @@ pub(super) async fn api_overview_resources(
         .as_deref()
         .filter(|key| matches!(*key, "name" | "scope" | "rg" | "tags" | "axis" | "status"))
         .map(|key| (key, query.dir.as_deref() == Some("descending")));
-    let search = sanitize_search_query(query.search.as_deref().or(query.q.as_deref()));
 
     let states_path = match &search {
         Some(q) => format!(

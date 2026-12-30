@@ -156,7 +156,7 @@ The alerts belong to the rule `AP-12`, so its switch turns them off. FDAI can on
 |---|---|---|
 | Sign-in and directory logs | Every rule above | Entra ID P1 and `AuditLog.Read.All`, or diagnostic settings that send the logs to the workspace |
 | Non-interactive and service principal sign-ins | Stolen application access, scripts, return with an old session | The same; both log categories must be switched on |
-| Risk events and risk state | Signs that only Microsoft can see, such as leaked passwords | Entra ID P2 and `IdentityRiskEvent.Read.All` |
+| Risk events and risk state | Signs that only Microsoft can see, such as leaked passwords | Entra ID P2, `IdentityRiskEvent.Read.All` for the events and `IdentityRiskyUser.Read.All` for the state |
 | Named locations and Conditional Access policies | Changes from outside the company network, sign-ins from blocked addresses | `Policy.Read.All`, and trusted locations defined in Entra ID |
 | Microsoft 365 audit log | Mailbox rules and mailbox access | The Microsoft 365 connector of the workspace |
 

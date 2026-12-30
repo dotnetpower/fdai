@@ -258,6 +258,10 @@ The Console and Core test every public address that they use, from the network w
 `OUTBOUND_ADDRESSES` in `crates/contracts/fdai-contracts/src/outbound_addresses.rs`, and the firewall list
 of the Lifecycle Hub contains the same hosts. An address that belongs to a function that is off is not tested.
 
+In Azure Container Apps the managed identity signs in over addresses of the region, for example
+`eastus2.login.microsoft.com` and `control-eastus2.identity.azure.net`. Core tests both and asks the firewall
+owner for `*.login.microsoft.com` and `*.identity.azure.net`, which the list before the installation contains.
+
 | Result | Meaning |
 |--------|---------|
 | Blocked | At least four checks in a row failed for three minutes or longer: no answer, refused, cut off after the host name, or answered with the certificate of another device |

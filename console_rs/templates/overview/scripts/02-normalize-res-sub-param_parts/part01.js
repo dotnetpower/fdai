@@ -73,7 +73,7 @@
           type: resState.type && resState.type !== "all" ? resState.type : null,
           env: resState.env && resState.env !== "all" ? resState.env : null,
           q: resState.query && resState.query.trim() ? resState.query.trim() : null,
-          view: resState.view && resState.view !== "cluster" ? resState.view : null,
+          view: resState.view && resState.view !== "list" && !ovResOnMap() ? resState.view : null,
         };
         // A different filter means a different result set, so an old page number no longer applies.
         // Without this the stale page is written back and the shorter result looks empty.
@@ -391,7 +391,7 @@
             const fallbackUrl = window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function"
               ? window.fdaiV1Selection.buildItemUrl("resources", targetItem, {
                 q: targetQuery || undefined,
-                view: resState.view && resState.view !== "cluster" ? resState.view : undefined,
+                view: resState.view && resState.view !== "list" ? resState.view : undefined,
               })
               : `/overview/resources?item=${encodeURIComponent(targetItem)}`;
             try { history.pushState({ panelId: "resources", itemId: targetItem }, "", fallbackUrl); } catch (_e) {}

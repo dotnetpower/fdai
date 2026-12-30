@@ -260,7 +260,7 @@ async fn on_rollback(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
 async fn restore(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     let body = json!({"execution_id": run["execution_id"], "reason": run["restores"]});
     let answer = tx.ports.clone().executor.call("/internal/executor/rollback", &body).await;
-    let (status, answer) = match answer {
+    let (status, mut answer) = match answer {
         Ok((status, answer)) if status == 200 || matches!(status, 400..=499 | 501) => {
             (status, answer)
         }
@@ -268,6 +268,10 @@ async fn restore(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         _ if text(&run, "state") == "rolling_back" => return Ok(()),
         _ => return save(tx, &mut run, "rolling_back").await,
     };
+    // The signed address where the executor follows Azure's work stays with the executor.
+    if let Some(answer) = answer.as_object_mut() {
+        answer.remove("work");
+    }
     run["rollback_answer"] = json!({"status": status, "body": answer});
     // The executor keeps a value that somebody else set after our change.
     let state = match (status, text(&run["rollback_answer"]["body"], "status"), text(&run, "restores")) {
