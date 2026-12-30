@@ -182,6 +182,9 @@ pub struct AzureDirectUpdateJob {
     /// Differences from the end of the last run, each with what this update does about it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_changes: Vec<AzureManualChange>,
+    /// Azure services that the plan prepares or connects: `mail` and `ai`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planned_services: Vec<String>,
     /// The check includes a trial of the database change.
     #[serde(default)]
     pub check_database: bool,
@@ -1535,6 +1538,7 @@ async fn start_azure_update_inner(
         stage_log: Vec::new(),
         rollouts: Vec::new(),
         manual_changes: Vec::new(),
+        planned_services: Vec::new(),
         check_database: parsed_req.check_database,
         database: None,
         database_progress: None,

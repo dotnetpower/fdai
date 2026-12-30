@@ -39,8 +39,7 @@ describe("Picture of an update", () => {
   });
 
   it("marks a service only when the plan changes it", () => {
-    const logs = [{ seq: 1, stream: "stdout", message: "  Mail Logic App   : WILL BE UPDATED" }];
-    expect(part(picture(undefined, updateJob({ logs })), "microsoft.logic/workflows/logic-fdai-mail")[0]).toContain("Settings change");
+    expect(part(picture(undefined, updateJob({ planned_services: ["mail"] })), "microsoft.logic/workflows/logic-fdai-mail")[0]).toContain("Settings change");
   });
 
   it("shows the subnets and the route table, and no firewall without a route", () => {

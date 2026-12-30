@@ -108,10 +108,24 @@ fn end_restoring(job: &mut AzureDirectUpdateJob, state: &str, now: &str) {
     }
 }
 
+/// Keeps which Azure services the plan changes. The log of a long run no longer holds the lines of its plan.
+fn note_planned_service(job: &mut AzureDirectUpdateJob, line: &str) {
+    let Some((label, status)) = line.split_once(':') else { return };
+    let service = match label.trim() {
+        "Mail Logic App" => "mail",
+        "AI model" => "ai",
+        _ => return,
+    };
+    if status.trim_start().starts_with("WILL BE ") && !job.planned_services.iter().any(|known| known == service) {
+        job.planned_services.push(service.to_string());
+    }
+}
+
 /// Reads a line for a person that tells what happened to one application, or that the database stays as it is.
 pub fn apply_rollout_line(job: &mut AzureDirectUpdateJob, line: &str, now: &str) {
     let line = line.trim();
     let text = line.strip_prefix("[update-console-azure] ").unwrap_or(line);
+    note_planned_service(job, line);
     if text.starts_with("Skipping DB migrations") && job.stage_log.last().is_some_and(|s| s.id == "database") {
         close_running_stage(job, "skipped", now);
     } else if let Some((component, workload, _)) = named_workload(text, "Rolling out ") {

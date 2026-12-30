@@ -37,6 +37,14 @@ test("an update goes from the choice over the check to the new version", async (
   expect(started.map((call) => call.path)).toEqual(["/v1/azure-installations/update/dry-run", "/v1/azure-installations/update"]);
   expect(started[1]!.body).toMatchObject({ resource_group: GROUP, subscription_id: SUB, target_version: "0.7.1", dry_run: false });
 
+  // The live run works out its plan again. The apps stay what the update is about, also after a reload.
+  hub.job = liveJob("inspect", { plan_items: [], resolved_version: null, requested_version: "0.7.1" });
+  await page.reload();
+  for (const id of COMPONENTS) {
+    await expect(node(page, id)).toContainText("Waiting");
+    await expect(node(page, id)).toContainText("0.7.0 → 0.7.1");
+  }
+
   hub.job = liveJob("rollout", { rollouts: [rollout("core-control-plane", "done"), rollout("operator-service", "rolling")] },
     ["[update-console-azure] Rolling out operator-service (fdai-ca-ops-prd) -> x..."]);
   await expect(page.getByText("Step 6 of 8", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -44,12 +52,14 @@ test("an update goes from the choice over the check to the new version", async (
   await expect(page.getByText("About 2 min left")).toBeVisible();
   await expect(node(page, "core-control-plane")).toContainText("Done");
   await expect(node(page, "operator-service")).toContainText("Working");
-  await expect(node(page, "console-v1")).toContainText("Will be replaced");
+  await expect(node(page, "console-v1")).toContainText("Waiting");
 
   hub.job = updateJob({ job_id: "azupd-live", dry_run: false, stage_log: stageLog("verify", "done", 10), rollouts: COMPONENTS.map((id) => rollout(id, "done")) });
   await expect(page.getByRole("heading", { name: "FDAI now runs v0.7.1" })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("link", { name: "Open Console", exact: true })).toHaveAttribute("href", /fdai-ca-web-prd/);
   await expect(page.getByText("Opens only from the connected network")).toBeVisible();
+  await expect(node(page, "console-v1")).toContainText("Done");
+  await expect(node(page, "console-v1")).toContainText("0.7.0 → 0.7.1");
 });
 
 test("the backup command is copied, and the picture opens in a large view", async ({ page, context }) => {
@@ -170,7 +180,7 @@ test("a failed update says which apps run the earlier version", async ({ page })
   await expect(page.getByRole("heading", { name: "The update failed and went back" })).toBeVisible();
   await expect(page.getByText("Running the earlier version again: Core, Operator.")).toBeVisible();
   await expect(node(page, "operator-service")).toContainText("Earlier version");
-  await expect(node(page, "console-v1")).not.toContainText("Will be replaced");
+  await expect(node(page, "console-v1")).toContainText("Not changed");
   await page.getByRole("button", { name: "Change the selection" }).click();
   await expect(page.getByRole("button", { name: "Start the check" })).toBeEnabled();
 });

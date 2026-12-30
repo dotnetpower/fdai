@@ -1006,6 +1006,8 @@ export interface AzureDirectUpdateJob {
   rollouts?: readonly AzureUpdateRollout[];
   auth_warnings?: readonly string[];
   manual_changes?: readonly AzureManualChange[];
+  /** Azure services that the plan prepares or connects: `mail` and `ai`. */
+  planned_services?: readonly string[];
   check_database?: boolean;
   database?: AzureUpdateDatabase | null;
   edition?: AzureUpdateEdition | null;
