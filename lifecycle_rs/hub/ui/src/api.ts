@@ -887,6 +887,13 @@ export interface AzureUpdateRollout {
   finished_at?: string | null;
 }
 
+export interface AzureSubnet {
+  name: string;
+  cidr: string;
+  /** `apps` runs the installation, `endpoints` holds its private endpoints, empty for another subnet. */
+  role: "apps" | "endpoints" | "" | string;
+}
+
 export interface AzureInstallationResources {
   subscription_id: string;
   /** Empty when the Hub could not read it. */
@@ -897,8 +904,10 @@ export interface AzureInstallationResources {
   apps: readonly { name: string; component: string; state: string; image: string; version?: string | null }[];
   network: {
     access: "private" | "public" | "unknown" | string;
-    virtual_network?: { name: string; address_space: readonly string[]; peerings: readonly string[] } | null;
+    virtual_network?: { name: string; address_space: readonly string[]; peerings: readonly string[]; subnets?: readonly AzureSubnet[] } | null;
     next_hop?: string | null;
+    /** Name of the route table that sends outbound traffic to `next_hop`. */
+    route_table?: string | null;
     private_endpoints: readonly { name: string; target_type: string; target_name: string }[];
   };
   warnings: readonly { part: string; detail: string }[];
@@ -945,6 +954,8 @@ export interface AzureUpdateDatabase {
   /** The next disk size that is large enough. */
   grow_to_gb?: number;
   backup?: "done" | "no_room" | "failed" | string;
+  /** Makes one more backup by hand. Only for a database that runs in the installation itself. */
+  backup_command?: string;
   /** Room that a backup needs. */
   backup_mb?: number;
   tables?: readonly { name: string; mb?: number; rows?: number | null; pauses?: boolean }[];

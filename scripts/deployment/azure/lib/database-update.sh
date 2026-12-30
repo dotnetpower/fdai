@@ -5,7 +5,7 @@
 #
 # DB_SERVER is empty for a database that runs in the installation itself.
 
-DB_SERVER="" DB_DISK_GB="" DB_FREE_MB="" DB_RESERVE_MB="" DB_AUTOGROW="" DB_RESULT="" DB_LOG=""
+DB_SERVER="" DB_DISK_GB="" DB_FREE_MB="" DB_RESERVE_MB="" DB_AUTOGROW="" DB_RESULT="" DB_LOG="" DB_BACKUP_COMMAND=""
 # Disk sizes that every managed server offers. A disk can only grow.
 FDAI_DB_DISK_SIZES="32 64 128 256 512 1024 2048 4096 8192 16384 32767"
 
@@ -111,8 +111,9 @@ fdai_db_read_result() {
     missing="$(jq -r '(.need_mb // 0) + (.reserve_mb // 0) - (.free_mb // 0) | if . < 0 then 0 else . end' <<<"$line")"
     grow="$(fdai_db_next_disk "$missing")"
   fi
-  DB_RESULT="$(jq -c --arg server "$DB_SERVER" --arg disk "$DB_DISK_GB" --arg auto "$DB_AUTOGROW" --arg grow "$grow" '
+  DB_RESULT="$(jq -c --arg server "$DB_SERVER" --arg disk "$DB_DISK_GB" --arg auto "$DB_AUTOGROW" --arg grow "$grow" --arg backup "${DB_BACKUP_COMMAND:-}" '
     . + {managed: ($server != "")}
+    + (if $backup != "" then {backup_command: $backup} else {} end)
     + (if $disk != "" then {disk_gb: ($disk | tonumber), autogrow: ($auto == "Enabled")} else {} end)
     + (if $grow != "" then {grow_to_gb: ($grow | tonumber)} else {} end)' <<<"$line")"
   echo "FDAI_DATABASE_JSON=${DB_RESULT}"

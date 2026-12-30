@@ -1,6 +1,7 @@
 import type { AzureDirectUpdateJob, AzureManualChange } from "../api";
 import { tr } from "../locale";
 import { databaseCause } from "../update-database";
+import { CommandBlock } from "./azure-update-command";
 import { Badge } from "./badge";
 
 type Locale = "en" | "ko";
@@ -180,7 +181,7 @@ export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob
                 {c.command && (
                   <details class="lc-disclosure lc-disclosure--inline" open={c.decision === "stop"}>
                     <summary>{tr(locale, "Command that repairs it", "고치는 명령")}</summary>
-                    <pre class="lc-code-block">{c.command}</pre>
+                    <CommandBlock command={c.command} label={tr(locale, "Run in a terminal", "터미널에서 실행")} locale={locale} />
                   </details>
                 )}
               </div>
@@ -201,6 +202,23 @@ export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob
   );
 }
 
+/** The command at the end of a warning, which gets its own box. */
+export function warningCommand(warning: string): string {
+  return / can run: (az .+)$/.exec(warning)?.[1] ?? "";
+}
+
+function WarningRow({ warning, locale }: { warning: string; locale: Locale }) {
+  const command = warningCommand(warning);
+  const text = warningText(warning, locale);
+  if (!command || !text.endsWith(command)) return <li>{text}</li>;
+  return (
+    <li>
+      {text.slice(0, -command.length).replace(/:\s*$/, ".").replace(/\.\.$/, ".")}
+      <CommandBlock command={command} label={tr(locale, "Run in Azure Cloud Shell", "Azure Cloud Shell에서 실행")} locale={locale} />
+    </li>
+  );
+}
+
 export function UpdateWarnings({ job, locale }: { job: AzureDirectUpdateJob; locale: Locale }) {
   const warnings = updateWarnings(job);
   if (warnings.length === 0) return null;
@@ -209,7 +227,7 @@ export function UpdateWarnings({ job, locale }: { job: AzureDirectUpdateJob; loc
       <summary>{tr(locale, `Warnings (${warnings.length})`, `경고 ${warnings.length}건`)}</summary>
       <ul class="lc-update-warnings">
         {warnings.map((w) => (
-          <li key={w}>{warningText(w, locale)}</li>
+          <WarningRow key={w} warning={w} locale={locale} />
         ))}
       </ul>
     </details>

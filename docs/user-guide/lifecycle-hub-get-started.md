@@ -724,8 +724,9 @@ When the volume has too little space for a backup, the update stops before the c
   time before the update. An update that removes stored data never runs without a backup.
 
 The backup stays on the database volume as `fdai-pre-update.dump`, and the next backup replaces it. It does
-not protect you if the volume itself is deleted. To make one yourself in Azure Container Apps, run this on
-your PC or on the VM:
+not protect you if the volume itself is deleted. To make one yourself, copy the command from the
+**Database** card of the update page. In Azure Container Apps you can also run this on your PC or on the VM. It
+writes `fdai-manual.dump`, which an update does not replace:
 
 ```bash
 {
@@ -734,7 +735,7 @@ select DB_APP in $(az containerapp list --resource-group "$FDAI_RG" --query "[?c
 DB_USER=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_USER'].value | [0]" -o tsv)
 DB_NAME=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_DB'].value | [0]" -o tsv)
 az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
-  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-manual.dump"
 }
 ```
 
@@ -743,6 +744,7 @@ nothing for FDAI and shows whether the backup is complete:
 
 ```bash
 in_db() { az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" --command "$1"; }
+# The backup of the update. Use fdai-manual.dump for your own backup
 DUMP=/var/lib/postgresql/data/fdai-pre-update.dump
 # Needs free space for a second copy of the data
 in_db "createdb -U $DB_USER fdai_restore_check"

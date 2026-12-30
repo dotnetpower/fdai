@@ -30,6 +30,12 @@ fresh
 MOCK_DB_HOST="$MANAGED" oai_run 0 --dry-run
 result '.mode == "plan" and .managed and .disk_gb == 32 and .free_mb == 20000 and .autogrow'
 not_called "containerapp job (start|delete)|acr import|flexible-server update"
+result '.backup_command == null'
+
+echo "[test] 1b. A preview of a database in the installation itself holds a backup command without the password"
+fresh
+oai_run 0 --dry-run
+result '.managed == false and (.backup_command | startswith("az containerapp exec -g ") and contains("-n pg --command") and contains("fdai-manual.dump") and (contains(":pass") | not))'
 has "No Azure resources were modified"
 
 echo "[test] 2. A preview with the check runs one job in check mode and deletes it"

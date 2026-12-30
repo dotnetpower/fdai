@@ -9,6 +9,7 @@ import {
   removalLines,
   spaceText,
 } from "../update-database";
+import { CommandBlock } from "./azure-update-command";
 import { Badge } from "./badge";
 
 const RESULT: Readonly<Record<string, readonly [variant: "ok" | "info" | "warn" | "fail" | "mute", en: string, ko: string]>> = {
@@ -66,6 +67,23 @@ export function UpdateDatabase({ job, locale, busy, canCheck, onCheck }: {
           </div>
         ))}
       </dl>
+      {job.dry_run && database.backup_command && (
+        <div class="lu-backup">
+          <h4>{tr(locale, "Back up yourself (optional)", "직접 백업하기 (선택)")}</h4>
+          <p class="soft">
+            {tr(
+              locale,
+              "The file fdai-manual.dump goes to the volume of the database and uses its space.",
+              "백업 파일(fdai-manual.dump)은 데이터베이스 볼륨에 저장되며 그 공간을 씁니다.",
+            )}
+          </p>
+          <CommandBlock
+            command={database.backup_command}
+            label={tr(locale, "Run in a terminal that is signed in to Azure", "Azure에 로그인한 터미널에서 실행")}
+            locale={locale}
+          />
+        </div>
+      )}
       {offersCheck && (
         <div class="lu-actions">
           <button type="button" class="btn" disabled={busy} onClick={() => onCheck({})}>

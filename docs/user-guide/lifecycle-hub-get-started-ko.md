@@ -725,7 +725,9 @@ fdai-hub update-console --resource-group "$FDAI_RG" --dry-run --check-database
   전으로 되돌릴 수 없습니다. 저장된 데이터를 지우는 업데이트는 백업 없이 실행되지 않습니다.
 
 백업은 데이터베이스 볼륨에 `fdai-pre-update.dump`로 남고, 다음 백업이 이 파일을 덮어씁니다. 볼륨 자체가
-삭제되면 백업도 함께 사라집니다. Azure Container Apps에서 직접 백업하려면 PC나 VM에서 다음을 실행합니다.
+삭제되면 백업도 함께 사라집니다. 직접 백업하려면 업데이트 화면의 **데이터베이스**
+카드에서 명령을 복사합니다. Azure Container Apps에서는 PC나 VM에서 다음을 실행해도 됩니다. 이 백업은
+`fdai-manual.dump`로 남고 업데이트가 덮어쓰지 않습니다.
 
 ```bash
 {
@@ -734,7 +736,7 @@ select DB_APP in $(az containerapp list --resource-group "$FDAI_RG" --query "[?c
 DB_USER=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_USER'].value | [0]" -o tsv)
 DB_NAME=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_DB'].value | [0]" -o tsv)
 az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
-  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-manual.dump"
 }
 ```
 
@@ -743,6 +745,7 @@ az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
 
 ```bash
 in_db() { az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" --command "$1"; }
+# 업데이트가 만든 백업입니다. 직접 만든 백업은 fdai-manual.dump로 바꿉니다
 DUMP=/var/lib/postgresql/data/fdai-pre-update.dump
 # 데이터를 한 벌 더 담을 빈 공간이 필요합니다
 in_db "createdb -U $DB_USER fdai_restore_check"

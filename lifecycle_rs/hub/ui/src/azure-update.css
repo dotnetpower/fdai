@@ -147,59 +147,28 @@
 .lu-blocked li + li { border-top: 1px solid var(--lc-fail-border); }
 
 /* Diagram */
-.lu-map { display: grid; grid-template-columns: 116px 56px minmax(0, 1fr); align-items: center; }
-.lu-map.has-exit { grid-template-columns: 108px 56px minmax(0, 1fr) 72px 108px; }
-.lu-outside { display: grid; justify-items: center; gap: 4px; text-align: center; font-size: 0.8125rem; overflow-wrap: anywhere; }
-.lu-outside .mono,
-.lu-outside-detail { font-size: 0.75rem; color: var(--cs-text-soft); }
-.lu-edge { position: relative; height: 40px; display: grid; justify-items: center; font-size: 0.6875rem; color: var(--cs-text-soft); text-align: center; }
-.lu-edge::before { content: ""; position: absolute; left: 4px; right: 9px; top: 50%; border-top: 1.5px solid var(--cs-text-soft); }
-.lu-edge::after { content: ""; position: absolute; right: 4px; top: 50%; width: 7px; height: 7px; margin-top: -3px; border: solid var(--cs-text-soft); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
-.lu-edge span { white-space: nowrap; }
-.lu-net { border: 1.5px solid var(--lc-accent); border-radius: 12px; background: var(--lc-accent-tint); padding: 14px; display: grid; gap: 10px; }
-.lu-net.is-plain { border-color: var(--cs-hairline); background: var(--cs-shade); }
-.lu-net-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 0.8125rem; overflow-wrap: anywhere; }
-.lu-zone-title { font-size: 0.75rem; font-weight: 600; color: var(--cs-text-soft); }
-.lu-zone-title--linked { margin-top: 4px !important; }
-.lu-nodes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); gap: 10px; }
-.lu-nodes.is-four { grid-template-columns: repeat(auto-fit, minmax(max(168px, 34%), 1fr)); }
-.lu-nodes.is-flow { gap: 10px 22px; }
-.lu-node {
-  position: relative;
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr);
-  align-content: start;
-  gap: 4px 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 10px;
-  background: var(--cs-card);
-  font-size: 0.8125rem;
+.lu-picture { overflow: auto; border: 1px solid var(--cs-hairline); border-radius: 10px; background: #ffffff; }
+.lu-picture svg { display: block; width: 100%; min-width: 960px; height: auto; }
+.lu-picture-dialog { width: min(96vw, 1800px); max-width: none; height: 94vh; max-height: none; padding: 12px; border: 1px solid var(--cs-hairline); border-radius: 12px; background: var(--cs-card); }
+.lu-picture-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+.lu-picture-dialog > .btn { align-self: flex-end; }
+.lu-picture-dialog .lu-picture { flex: 1; min-height: 0; }
+.lu-picture-dialog svg { min-width: 1200px; }
+.lu-picture-dialog::backdrop { background: rgba(15, 23, 42, 0.55); }
+@media (prefers-reduced-motion: no-preference) {
+  .lu-picture [data-state="rolling"] { animation: lu-working 1.4s ease-in-out infinite alternate; }
 }
-.lu-node img { display: block; }
-.lu-node-blank { width: 26px; height: 26px; border-radius: 6px; background: var(--cs-shade); }
-.lu-node-text { min-width: 0; display: grid; gap: 1px; }
-.lu-node-text strong { font-size: 0.875rem; }
-.lu-node-name { font-size: 0.6875rem; color: var(--cs-text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lu-node-version { font-size: 0.75rem; }
-.lu-node-state { grid-column: 2; font-size: 0.75rem; font-weight: 600; color: var(--cs-text-soft); }
-.lu-node-state .lc-pick-spinner { width: 10px; height: 10px; margin-right: 6px; }
-.lu-node.is-change,
-.lu-node.is-rolling,
-.lu-node.is-done { border-color: var(--lc-accent); }
-.lu-node.is-rolling { box-shadow: 0 0 0 2px var(--lc-focus-ring); }
-.lu-node.is-change .lu-node-state,
-.lu-node.is-rolling .lu-node-state,
-.lu-node.is-done .lu-node-state { color: var(--lc-accent-text, var(--lc-accent)); }
-.lu-node.is-restoring,
-.lu-node.is-restored,
-.lu-node.is-stopped { border-color: var(--lc-warn-border); background: var(--lc-warn-bg); }
-.lu-node.is-restoring .lu-node-state,
-.lu-node.is-restored .lu-node-state,
-.lu-node.is-stopped .lu-node-state { color: var(--lc-warn-text); }
-.lu-node.is-failed { border-color: var(--lc-fail-solid); background: var(--lc-fail-bg); }
-.lu-node.is-failed .lu-node-state { color: var(--lc-fail-text); }
-.lu-others { display: grid; gap: 8px; }
+@keyframes lu-working { to { opacity: 0.55; } }
+
+/* A command to run elsewhere */
+.lu-command { border: 1px solid var(--cs-hairline); border-radius: 10px; overflow: hidden; background: var(--cs-shade); }
+.lu-command-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--cs-hairline); font-size: 0.8125rem; color: var(--cs-text-soft); }
+.lu-command-head .btn { min-height: 30px; padding: 4px 12px; font-size: 0.8125rem; }
+.lu-command pre { margin: 0; padding: 12px 14px; font-size: 0.8125rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lu-backup { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--cs-hairline); display: grid; gap: 10px; }
+.lu-backup h4 { margin: 0; font-size: 0.9375rem; }
+.lu-backup p { margin: 0; font-size: 0.875rem; }
+.lc-update-warnings .lu-command { margin-top: 8px; }
 .lu-diagram-note { font-size: 0.8125rem; color: var(--lc-warn-text); overflow-wrap: anywhere; }
 .lu-inventory > summary { font-size: 0.8125rem; }
 .lu-inventory-grid { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px 24px; }
@@ -215,12 +184,6 @@
 .lu-details .lu-log { min-height: 260px; }
 
 @media (max-width: 860px) {
-  .lu-map,
-  .lu-map.has-exit { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .lu-edge { height: 38px; align-items: center; }
-  .lu-edge span { position: absolute; left: calc(50% + 14px); }
-  .lu-edge::before { left: 50%; right: auto; top: 2px; bottom: 8px; border-top: 0; border-left: 1.5px solid var(--cs-text-soft); }
-  .lu-edge::after { right: auto; left: 50%; top: auto; bottom: 5px; margin: 0 0 0 -3px; transform: rotate(135deg); }
   .lu-board { grid-template-columns: minmax(0, 1fr); }
   .lu-log { min-height: 260px; max-height: 340px; }
 }

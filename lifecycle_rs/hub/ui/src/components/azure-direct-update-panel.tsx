@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { diagramModel, networkText } from "../azure-resources";
+import { diagramModel, networkText, updatePicture } from "../azure-resources";
 import {
   hubApi,
   HubApiError,
@@ -26,7 +26,8 @@ import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure
 import { UpdateDatabase } from "./azure-update-database";
 import { databaseDecision } from "../update-database";
 import { AzureUpdateDiagram, type ResourcesState } from "./azure-update-diagram";
-import { CopyButton, LiveLog, StageList, UpdateDone, UpdateFacts, UpdateFailure, UpdateProgress, UpdateSteps, type UpdateStep } from "./azure-update-run";
+import { CopyButton } from "./azure-update-command";
+import { LiveLog, StageList, UpdateDone, UpdateFacts, UpdateFailure, UpdateProgress, UpdateSteps, type UpdateStep } from "./azure-update-run";
 import { Badge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
 import { safeConsoleUrl } from "./installation-summary";
@@ -1021,16 +1022,18 @@ export function AzureDirectUpdatePanel({
     ],
     [tr(locale, "Network", "네트워크"), networkText(resourceData, locale) || (resources.phase === "loading" ? tr(locale, "Reading...", "읽는 중...") : "–")],
   ] : [];
+  const shownRuntime = resourceData?.resources.some((row) => row.type === "microsoft.containerservice/managedclusters")
+    ? "aks" : shown?.runtime ?? record?.runtime ?? "aca";
   const diagram = resourcesKey || shown ? (
     <AzureUpdateDiagram
-      model={diagramModel(
+      view={updatePicture(
+        diagramModel(resourceData, shown, { runtime: shownRuntime, release: record?.current_release ?? "", workloads: record?.workloads ?? [] }, locale),
         resourceData,
         shown,
-        { runtime: resourceData?.resources.some((row) => row.type === "microsoft.containerservice/managedclusters") ? "aks" : shown?.runtime ?? record?.runtime ?? "", release: record?.current_release ?? "", workloads: record?.workloads ?? [] },
+        { runtime: shownRuntime, group: targetGroup, region: record?.region ?? "" },
         locale,
       )}
       resources={resources}
-      runtime={shown?.runtime === "aks" || record?.runtime === "aks" ? "aks" : "aca"}
       locale={locale}
       onRetry={() => setResourcesEpoch((epoch) => epoch + 1)}
     />

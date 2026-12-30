@@ -2376,16 +2376,17 @@ report_installation() {
   fdai_installation_report_send update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "${ACA_REGION:-$RG_LOCATION}" "$RESOLVED_VERSION" update
 }
 self_hosted_backup_command() {
-  # self_hosted_backup_command <dsn> <host>
+  # self_hosted_backup_command <dsn> <host>: prints a command that backs up a database of the installation
+  # itself by hand. The file has a name of its own, so the backup of the update does not replace it.
   local dsn="$1" host="$2" rest user db dump
   rest="${dsn#*://}"; user="${rest%%:*}"
   db="${rest#*@}"; db="${db#*/}"; db="${db%%\?*}"
   [[ "$user" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
-  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-manual.dump"
   if [[ "$RUNTIME" == "aca" && ( "$host" != *.* || "$host" == *.azurecontainerapps.io ) ]]; then
-    echo "  az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
+    echo "az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
   elif [[ "$RUNTIME" == "aks" && "${host%%.*}" == "fdai-postgres" ]]; then
-    echo "  kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
+    echo "kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
   fi
 }
 
@@ -2499,9 +2500,13 @@ run_database_job() {
 
 # The preview has read what Azure knows about the disk. The check runs only when a person asked for it.
 preview_database() {
-  local host
+  local host dsn
   [[ "$SKIP_MIGRATIONS" -eq 0 && "$ALL_ALREADY_CURRENT" -eq 0 ]] || return 0
-  host="$(database_host_of "$(read_db_url 2>/dev/null || true)")"
+  dsn="$(read_db_url 2>/dev/null || true)"
+  host="$(database_host_of "$dsn")"
+  # Shown on the page of the Lifecycle Hub. It never holds the password.
+  [[ -z "$host" ]] || DB_BACKUP_COMMAND="$(self_hosted_backup_command "$dsn" "$host")"
+  unset dsn
   [[ "${host,,}" != *".${FDAI_PG_DNS_SUFFIX,,}" ]] || fdai_db_server_facts "$RG" "${host%%.*}"
   if [[ "$CHECK_DATABASE" -eq 1 ]]; then
     update_stage database
@@ -2517,9 +2522,10 @@ preview_database() {
     DB_CHECK_JOB_DELETE=()
     update_stage ""
   elif [[ -n "$host" ]]; then
-    jq -cn --arg server "$DB_SERVER" --arg disk "$DB_DISK_GB" --arg free "$DB_FREE_MB" --arg auto "$DB_AUTOGROW" '
+    jq -cn --arg server "$DB_SERVER" --arg disk "$DB_DISK_GB" --arg free "$DB_FREE_MB" --arg auto "$DB_AUTOGROW" --arg backup "$DB_BACKUP_COMMAND" '
       {mode: "plan", result: "not_checked", managed: ($server != "")}
       + (if $disk != "" then {disk_gb: ($disk | tonumber), autogrow: ($auto == "Enabled")} else {} end)
+      + (if $backup != "" then {backup_command: $backup} else {} end)
       + (if $free != "" then {free_mb: ($free | tonumber)} else {} end) | "FDAI_DATABASE_JSON=" + tojson' -r
   fi
 }
@@ -2604,7 +2610,7 @@ record_db_restore_point() {
     if ! (umask 077; pg_dump_from_dsn "$db_url" "$dump_file"); then
       echo "ERROR: pre-migration pg_dump failed; aborting before migrations (no schema changes applied)." >&2
       if [[ -n "$backup_cmd" ]]; then
-        echo "This database accepts connections only from inside the installation. Run the command above, then update again without --pre-migration-dump." >&2
+        echo "This database accepts connections only from inside the installation. Run this command, then update again without --pre-migration-dump: ${backup_cmd}" >&2
       fi
       exit 1
     fi

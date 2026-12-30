@@ -38,8 +38,12 @@ export function resources(overrides: Record<string, unknown> = {}) {
     ],
     network: {
       access: "private",
-      virtual_network: { name: "fdai-vnet-prd", address_space: ["10.20.0.0/24"], peerings: ["vnet-hub"] },
+      virtual_network: { name: "fdai-vnet-prd", address_space: ["10.20.0.0/24"], peerings: ["vnet-hub"], subnets: [
+        { name: "snet-fdai-app", cidr: "10.20.0.0/26", role: "apps" },
+        { name: "snet-fdai-pe", cidr: "10.20.0.64/26", role: "endpoints" },
+      ] },
       next_hop: "10.0.0.4",
+      route_table: "rt-fdai-vnet-prd",
       private_endpoints: [
         { name: "fdai-pe-kv-prd", target_type: "microsoft.keyvault/vaults", target_name: "fdai-kv-prd" },
         { name: "fdai-pe-ai-prd", target_type: "microsoft.cognitiveservices/accounts", target_name: "fdai-oai-prd" },
