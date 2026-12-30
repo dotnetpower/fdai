@@ -120,7 +120,7 @@
     "console_rs/assets/js/shell/04a-icon-catalog.js": "6f39f2a056642262056e1e15753908596ce768ff75e3eb697814e6200fa3efc9",
     "console_rs/assets/js/shell/04a-product-icons.js": "5985b6cf26104f14f003d09ac6c52344bc60db82e28f8f17612d8ea9a7b4b8b7",
     "console_rs/assets/js/shell/04b-parts.js": "f90222714ebc9ffe9a3d068b876506b36a8071c6ecaa8dece9317d1446d379eb",
-    "console_rs/assets/js/shell/04c-canvas.js": "51570ecb684a0b990324585a2e48ed2f19bc2f259d2f879d7e7da4a14d2d94cc",
+    "console_rs/assets/js/shell/04c-canvas.js": "2b746354ee73e166b02c574aa72afd37ac1bb72fcd4c9253bc10ca338564403b",
     "console_rs/assets/js/shell/05-svg-and-charts.js": "61892654a628f681357c32a2a565aaea49e8e0532323e73bbc5a29990917d03b",
     "console_rs/assets/js/shell/06-tooltips-and-zoom.js": "573526ed776879361f8aff4b7e1ab2d88a1543f08e3daa297aefc7b7a369d24d",
     "console_rs/assets/js/shell/07-jobs-and-highlight.js": "ccf8ab9ae82792d786f5fb84457aac9b22b84552280c867db9e8181767b27e96",
@@ -1012,7 +1012,7 @@
     "console_rs/tests/azure_scope_browser.check.cjs": "0939f2f3302cebfd797a903905856eb4572de4d3cf7c99c61a48349bb0572819",
     "console_rs/tests/azure_scope_contract.test.cjs": "cd7766d5de1989aeb674d4cf0e8eeb5768c6e244f41170cadbc7d9aac8d93ca7",
     "console_rs/tests/browser_icon.rs": "d371a9af6a7ceace79b0dbff19a6d9b73840d5670380c49d2dc35227e0cb06e3",
-    "console_rs/tests/canvas_reach_browser.check.cjs": "c79c799166cafe4ad586ac2320a16a8574b826f0fcd55fc9797f64b50428a1b1",
+    "console_rs/tests/canvas_reach_browser.check.cjs": "1f918aedaed291396661a6d3a549332e42e2153804f8cc0cd5e86d0a186d12e2",
     "console_rs/tests/change_registration.test.cjs": "cb06b97dbdd34dc7509ec4ff658d3a2316b1d3ff213150b34a732274ee266777",
     "console_rs/tests/chat_answer_language_browser.check.cjs": "72a14b53720ec9766c93f644a98487deb249956ce6948333a9caf095175b0892",
     "console_rs/tests/chat_answer_state.test.cjs": "e5cabe1ba7fb9a70ed69c8e933ceab998a5b7ff503d64b1ab94f63423ee7679f",
@@ -1868,7 +1868,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "6ad11ca3f7b5e5b13b88f0156158bbf806f28b918803406a3e4c6051f6dbb38d",
     "tools_rs/fdai-xtask/tests/integration.rs": "726c85eb8a29b64af0040ab0cb08a133a213c3af963d895d566018762cf9714b"
   },
-  "generated_at": "2026-12-30T22:11:08Z",
+  "generated_at": "2026-12-30T22:56:09Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

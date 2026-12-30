@@ -30,6 +30,7 @@
     const { tx } = window.FdaiParts;
     const DOT = 22, KEEP = 90, HOME = 40000, FLOAT = ".fp-canvas-float", CLICKS = `button, a, [role="button"], [data-click], ${FLOAT}`;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const ENDS = "onscrollend" in window; // not every browser says when a scroll ends
     const EASE = "cubic-bezier(.3, .3, .2, 1)";
     const play = (node, frames, ms, more) => (reduced.matches || !node ? null : node.animate(frames, { duration: ms, easing: EASE, ...more }));
     const div = (cls, ...kids) => { const n = document.createElement("div"); n.className = cls; n.append(...kids); return n; };
@@ -250,8 +251,12 @@
         // A key has moved the focus: the picture glides there by itself. A drag scrolls nothing.
         if (fingers.size || performance.now() - told < 250) return back();
         kept = [view.scrollLeft, view.scrollTop];
-        clearTimeout(still); still = setTimeout(takeOver, 120); // a smooth scroll comes in many steps
+        // Only the browser scrolls away from the start. A picture that still glides would move its target away.
+        if (frame && (kept[0] !== HOME || kept[1] !== HOME)) { stop(); aim = { ...at }; }
+        // A smooth scroll comes in many steps, and on a slow computer far apart. Taking over between two would end it.
+        if (!ENDS) { clearTimeout(still); still = setTimeout(takeOver, 120); }
       });
+      if (ENDS) view.addEventListener("scrollend", takeOver);
       new ResizeObserver(() => { if (view.clientWidth && view.scrollLeft < HOME / 2) home(); }).observe(view);
       box.addEventListener("focusin", (e) => {
         if (e.target === box || !e.target.matches(":focus-visible") || e.target.closest(FLOAT)) return;
