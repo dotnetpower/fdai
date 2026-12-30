@@ -206,7 +206,7 @@ impl Report {
         let files = Files { xlsx: sheets?, pdf: page?, pptx: slides? };
         consistency::check(b, d, &files.xlsx, &files.pdf, &files.pptx)?;
         if let Some(named) = &self.named {
-            let text = [consistency::workbook_text(&files.xlsx)?, consistency::pdf_text(&files.pdf)?, consistency::slides_text(&files.pptx)?].join("\n");
+            let text = consistency::seen_text(&files.xlsx, &files.pdf, &files.pptx)?;
             let left = mask::leaks(named, &text);
             if !left.is_empty() {
                 return Err(StudioError::Mismatch(vec![format!("{} names could not be hidden", left.len())]).into());

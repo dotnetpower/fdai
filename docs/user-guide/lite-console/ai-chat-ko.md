@@ -2,7 +2,7 @@
 title: "8. AI 채팅(AI chat)"
 description: 운영 상태를 말로 물어보고 답의 근거를 확인합니다.
 translation_of: ai-chat.md
-translation_source_sha: bb225b4a6d7335ef22acf00707e16d89e531e8e5
+translation_source_sha: 358d27551c3165fc87ed5f344998e5f10c63bbb4
 translation_revised: 2026-12-31
 ---
 
@@ -32,6 +32,8 @@ AI 채팅에서는 운영 상태를 평소 말하듯이 물어볼 수 있습니�
 | 변경 내역 | 어제 오후에 바뀐 네트워크 설정이 뭐야? |
 | 리소스 수 | 공인 IP는 몇 개야? |
 | 고치는 방법 | 이 Key Vault 문제는 어떻게 고쳐? |
+
+Owner가 GitHub 같은 [외부 도구를 연결](settings-ko.md#외부-도구-연결하기)했으면 질문에 그 이름을 적으세요. 예: "GitHub에서 timeout 이슈 찾아줘". 채팅은 외부 도구에서 조회만 합니다. 글을 쓰거나 이슈를 닫지는 않습니다.
 
 입력 칸에서는 이런 기능도 쓸 수 있습니다.
 

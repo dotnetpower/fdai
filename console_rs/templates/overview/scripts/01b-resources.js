@@ -368,7 +368,7 @@
         chip.setAttribute("aria-haspopup", "dialog");
         chip.setAttribute("data-res-select", r.id);
         const ico = createEl("img", "ov-az-ico");
-        ico.src = safeRouteHref(r.icon, "/azure-icons/monitor.svg");
+        ico.src = safeRouteHref(r.icon, "/azure-icons/resource-graph.svg");
         ico.alt = "";
         const copy = createEl("span", "ov-res-chip-copy");
         const name = createEl("span", "ov-res-chip-name", r.name || r.id);
@@ -548,7 +548,7 @@
           tile.setAttribute("data-ut-body", [ovResTypeText(r), resState.lens === "resource" ? "" : ovResLensCell(r)].filter(Boolean).join(" · "));
           tile.setAttribute("data-ut-meta", ovResGroup(r));
           const ico = createEl("img", "ov-az-ico-lg");
-          ico.src = safeRouteHref(r.icon, "/azure-icons/monitor.svg");
+          ico.src = safeRouteHref(r.icon, "/azure-icons/resource-graph.svg");
           ico.alt = "";
           tile.append(ico, createEl("span", "ov-hex-tile-name", r.name || r.id), ovResDot(r));
           stage.append(tile);

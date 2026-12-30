@@ -217,7 +217,7 @@
       const recorded = (inc?.history || []).map((h) => {
         const e = h.entry || h;
         const kind = String(e.kind || h.action_kind || "");
-        const actor = String(e.actor || h.actor || "");
+        const actor = personName(e) || personName(h);
         const at = String(e.recorded_at || e.opened_at || "");
         if (kind === "incident.open") return { text: opened++ ? ["다시 열림", "Opened again"] : ["장애로 등록", "Opened as an incident"], at, actor };
         const state = String(e.state || e.outcome || "");
@@ -441,7 +441,7 @@
           : liveRecordTodo(raw, { solved, fix: fix ? [fix, fix] : null, hasTarget: Boolean(raw.target), alone: total === 1, gone: liveIsGone(about) })]),
         why.length ? liveBlock(opsTx("자동으로 처리하지 않은 이유", "Why it was not handled automatically"), domEl("ul", { className: "live-todo-steps" }, ...why.map((pair) => domEl("li", { text: liveTr(pair) })))) : null,
         shown.length ? liveBlock(total > shown.length ? opsTx(`처리 과정 (전체 ${total}단계 중 ${shown.length}단계)`, `Steps (${shown.length} of ${total})`) : opsTx("처리 과정", "Steps"),
-          liveStepList(shown.map((s) => ({ name: label(s.kind), by: String(s.actor || "").replace(/^fdai\.pantheon\.(\w)/, (_, c) => c.toUpperCase()), at: liveStamp(s.at), iso: s.at, current: s.current })))) : null,
+          liveStepList(shown.map((s) => ({ name: label(s.kind), by: personName(s, "actor").replace(/^fdai\.pantheon\.(\w)/, (_, c) => c.toUpperCase()), at: liveStamp(s.at), iso: s.at, current: s.current })))) : null,
         about ? liveResourceFacts(about, raw.target) : null,
         about ? liveFindingsBlock(about) : null,
         about ? liveChangesBlock(about) : null,

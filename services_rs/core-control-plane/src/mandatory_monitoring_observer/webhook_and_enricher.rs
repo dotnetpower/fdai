@@ -16,7 +16,7 @@ use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::parse_iso8601_utc_ms;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     diagnostic_logs_enabled, evaluate_mandatory_monitoring, failed_recon_control_id,
-    internet_open_nsg_source, is_vm_extension_write, request_scalars_from_body, MandatoryArmEvent,
+    internet_open_nsg_source, keeps_installer, request_scalars_from_body, MandatoryArmEvent,
     MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryNotificationChannel, MandatoryPriority, MANDATORY_EXTENDED_CONTROL_IDS,
@@ -268,7 +268,7 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
     let site_state_before = str_at(props, "/siteStateBefore").to_string();
 
     let mut request_scalars = request_scalars_from_body(&operation, &req_body_val);
-    if is_vm_extension_write(&operation) {
+    if keeps_installer(&operation) {
         let installer: BTreeMap<_, _> = installer_columns(ctx.get("claims").unwrap_or(&Value::Null)).into_iter().collect();
         let of = |column| installer.get(column).map_or("", String::as_str);
         put_installer(&mut request_scalars, of(APP_ID_COLUMN), of(RESOURCE_COLUMN));

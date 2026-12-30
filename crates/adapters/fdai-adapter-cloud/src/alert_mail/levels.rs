@@ -111,6 +111,11 @@ impl MailLevels {
             .collect()
     }
 
+    #[must_use]
+    pub fn are_all_off(&self) -> bool {
+        SEVERITIES.iter().all(|severity| self.timing(severity) == MailTiming::Off)
+    }
+
     /// Open alerts of the digest severities that were raised or repeated since `since`, newest first.
     #[must_use]
     pub fn digest_sql(&self, since: i64, limit: usize) -> Option<String> {

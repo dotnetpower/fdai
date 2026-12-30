@@ -124,54 +124,13 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
     }
 }
 
+/// A record without a target is about FDAI itself.
 pub(super) fn target_icon_for(target: &str, resource_type: &str) -> &'static str {
-    use crate::icon_catalog::icon_of_ref;
-    if let Some(icon) = icon_of_ref(target).or_else(|| icon_of_ref(resource_type)) {
-        return icon;
+    let target = target.trim();
+    if resource_type.trim().is_empty() && (target.is_empty() || target.eq_ignore_ascii_case("system")) {
+        return "/azure-icons/monitor.svg";
     }
-    let combined = format!(
-        "{} {}",
-        target.to_ascii_lowercase(),
-        resource_type.to_ascii_lowercase()
-    );
-    if combined.contains("postgres") || combined.contains("psql") || combined.contains("sql") {
-        "/azure-icons/postgresql.svg"
-    } else if combined.contains("container")
-        || combined.contains("caj")
-        || combined.contains("capp")
-    {
-        "/azure-icons/container-apps.svg"
-    } else if combined.contains("aks") || combined.contains("kube") {
-        "/azure-icons/kubernetes-services.svg"
-    } else if combined.contains("keyvault")
-        || combined.contains("key-vault")
-        || combined.contains("kv-")
-    {
-        "/azure-icons/key-vault.svg"
-    } else if combined.contains("redis") || combined.contains("cache") {
-        "/azure-icons/cache-redis.svg"
-    } else if combined.contains("loadbalancer")
-        || combined.contains("load-balancer")
-        || combined.contains("-lb")
-    {
-        "/azure-icons/load-balancer.svg"
-    } else if combined.contains("gateway") {
-        "/azure-icons/application-gateway.svg"
-    } else if combined.contains("network.interface")
-        || combined.contains("nsg")
-        || combined.contains("security-group")
-        || combined.contains("firewall")
-    {
-        "/azure-icons/network-security-group.svg"
-    } else if combined.contains("disk") {
-        "/azure-icons/disks.svg"
-    } else if combined.contains("storage") {
-        "/azure-icons/storage-account.svg"
-    } else if combined.contains("vm") || combined.contains("virtual-machine") {
-        "/azure-icons/virtual-machine.svg"
-    } else {
-        "/azure-icons/monitor.svg"
-    }
+    crate::repos::overview::resource_icon_of_ref(target, resource_type)
 }
 
 pub(super) fn humanize_target_ko(raw: &str) -> String {

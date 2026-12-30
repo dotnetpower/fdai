@@ -178,6 +178,7 @@ pub(super) fn account_for_chat(entry: &Value, names: &Value) -> Option<Value> {
     Some(json!({
         "part": { "ko": entry["display_name_ko"], "en": entry["display_name_en"] },
         "names": instances.iter().map(|i| &i["name"]).collect::<Vec<_>>(),
+        "group": entry["id"].as_str().and_then(|id| id.split_once('@')?.1.rsplit('/').next()),
         "roles": roles, "not_held": entry["missing_required_roles"]
     }))
 }

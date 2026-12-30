@@ -6,6 +6,7 @@
 //! into first-class `Change` ontology nodes (`change_targets_resource` links strictly when the
 //! target exists -> zero dangling links), `azure_telemetry_series` change signals with true
 //! `changeTime` valid_at, and normalized changed resource IDs for Huginn ingress relay.
+use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
 use std::collections::BTreeMap;
 
 use super::defender_cves::{
@@ -324,6 +325,7 @@ fn extract_resource_type_bucket(neutral_resource_id: &str) -> String {
 pub(super) fn build_admin_alerts_from_arg_deltas(
     changes: &[ParsedArmDeltaChange],
     is_new: impl Fn(&ParsedArmDeltaChange) -> bool,
+    mutes: &ActiveMutes,
 ) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
     let mut delete_groups: BTreeMap<(String, String), Vec<&ParsedArmDeltaChange>> = BTreeMap::new();
     for ch in changes {
@@ -341,7 +343,10 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
     for ((scope, bucket), group) in &delete_groups {
         if group.len() >= MASS_DELETE_COALESCE_THRESHOLD {
             coalesced_delete_keys.insert((scope.clone(), bucket.clone()));
-            if !group.iter().any(|ch| is_new(ch)) {
+            let is_told = |ch: &&&ParsedArmDeltaChange| {
+                is_new(ch) && !mutes.covers_mass_deletion(ch.changed_by.as_deref().unwrap_or_default(), &ch.neutral_resource_id)
+            };
+            if !group.iter().any(|ch| is_told(&ch)) {
                 continue;
             }
             // A read after a longer stop covers more time, and then the deletions are no burst.
@@ -422,6 +427,10 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
         } else {
             "high"
         };
+        let who = ch.changed_by.as_deref().unwrap_or_default();
+        if ch.lowers_protection != Some(true) && mutes.covers_change(&ch.neutral_resource_id, who, &ch.neutral_resource_id, severity) {
+            continue;
+        }
         let props_summary = if ch.changed_properties.is_empty() {
             String::from("none")
         } else {
@@ -539,13 +548,14 @@ pub(super) async fn persist_arg_delta_changes(
     // People are told before the change is stored. A stop in between repeats an alert and loses none.
     let unknown = async {
         let mut client = PgWireClient::checkout_pooled(pg_cfg).await?;
-        let unknown = unknown_changes(&mut client, &parsed).await;
+        let unknown = unknown_changes(&mut client, &parsed).await?;
+        let mutes = ActiveMutes::load(&mut client).await;
         PgWireClient::checkin_pooled(pg_cfg, client).await;
-        unknown
+        Ok::<_, String>((unknown, mutes))
     }
     .await;
-    let unknown = match unknown {
-        Ok(unknown) => unknown,
+    let (unknown, mutes) = match unknown {
+        Ok(read) => read,
         Err(err) => {
             eprintln!("[azure-inventory-observer] stored changes not read: {err}");
             stored.complete = false;
@@ -553,7 +563,7 @@ pub(super) async fn persist_arg_delta_changes(
         }
     };
     let is_new = |ch: &ParsedArmDeltaChange| unknown.contains(&deterministic_arg_change_node_id(ch));
-    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed, is_new);
+    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed, is_new, &mutes);
     if overflow_count > 0 {
         delta_alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
             dedup_key: String::from("arm-delta:overflow"),
@@ -1347,7 +1357,7 @@ use super::*;
                 lowers_protection: Some(true),
             },
         ];
-        let alerts = build_admin_alerts_from_arg_deltas(&changes, |_| true);
+        let alerts = build_admin_alerts_from_arg_deltas(&changes, |_| true, &ActiveMutes::default());
         assert_eq!(alerts.len(), 2);
         assert_eq!(alerts[0].severity, "critical");
         assert_eq!(alerts[1].severity, "high");
@@ -1372,7 +1382,7 @@ use super::*;
             parse_arg_delta_change_rows_bounded(&rows, "2026-12-14T05:01:00Z", DEFAULT_ARG_DELTA_MAX_ROWS);
         assert_eq!(overflow, 0);
         assert_eq!(parsed.len(), 120);
-        let alerts = build_admin_alerts_from_arg_deltas(&parsed, |_| true);
+        let alerts = build_admin_alerts_from_arg_deltas(&parsed, |_| true, &ActiveMutes::default());
         assert_eq!(alerts.len(), 120);
 
         let (capped, capped_overflow) =
@@ -1598,7 +1608,7 @@ use super::*;
                 lowers_protection: None,
             });
         }
-        let alerts = build_admin_alerts_from_arg_deltas(&changes, |_| true);
+        let alerts = build_admin_alerts_from_arg_deltas(&changes, |_| true, &ActiveMutes::default());
         assert_eq!(alerts.len(), 2);
         assert!(alerts.iter().any(|a| a.dedup_key.starts_with("arm-delta-burst:delete:") && a.severity == "critical"));
         assert!(alerts.iter().any(|a| a.dedup_key.contains("disk-exposed") && a.severity == "high"));
@@ -1741,7 +1751,7 @@ use super::*;
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].lowers_protection, Some(true));
         assert_eq!(parsed[1].lowers_protection, Some(true));
-        let alerts = build_admin_alerts_from_arg_deltas(&parsed, |_| true);
+        let alerts = build_admin_alerts_from_arg_deltas(&parsed, |_| true, &ActiveMutes::default());
         assert_eq!(alerts.len(), 2);
         assert!(alerts.iter().all(|a| a.severity == "critical"));
 

@@ -1123,7 +1123,11 @@ pub(super) async fn persist_observed_rows(
                         .trim()
                         .to_ascii_lowercase();
                     let st_low = st_low.strip_prefix("powerstate/").unwrap_or(&st_low);
-                    if matches!(st_low, "failed" | "degraded" | "unhealthy" | "stopped" | "error") {
+                    let is_told = st_low == "stopped"
+                        && crate::observation_campaign_resource_health::is_told_by_resource_health(&mut client, &rec.neutral_id).await;
+                    if is_told {
+                        // Resource Health already says that it stopped, and why.
+                    } else if matches!(st_low, "failed" | "degraded" | "unhealthy" | "stopped" | "error") {
                         let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
                             Some(&mut client),
                             crate::operational_alert_dispatcher::OperationalAlertEvent {

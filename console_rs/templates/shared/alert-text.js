@@ -414,6 +414,8 @@
         const at = pair.indexOf("=");
         if (at > 0) fields[pair.slice(0, at).trim()] = pair.slice(at + 1).trim();
       });
+      // The mandatory rules record who did it as `actor`; `unknown-caller` names nobody.
+      if (!fields.caller && fields.actor && !/^unknown/i.test(fields.actor)) fields.caller = fields.actor;
       const threat = observation.match(/^(\S+) on (\S+)(?: \(([A-Z][\w.]*) - (.+)\))?$/);
       const quoted = title.match(/`([^`]+)`/);
       const operation = fields.op || (kind === "activity_threat_hit" && threat ? threat[1] : "") || (quoted && quoted[1].includes("/") ? quoted[1] : "");
@@ -432,6 +434,12 @@
         .map((id) => (id === "pq-02" ? ["네트워크 노출 설정 변경", "Network exposure setting changed"] : OPS_MONITOR_NAME_TEXT[id] || OPS_MONITOR_CHECK_TEXT[id]?.[0]))
         .filter(Boolean);
       if (also.length) add(["같은 작업에서 함께 확인됨", "Also found in the same operation"], [also.map((n) => n[0]).join(", "), also.map((n) => n[1]).join(", ")]);
+      add(["함께 열린 보안 규칙", "Security rules opened together"], String(fields.rules || "").split(",").filter(Boolean).join(", "));
+      if (fields.also_changed_by) {
+        const other = fields.also_changed_by;
+        const by = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(other) ? [`앱 또는 관리 ID (${other.slice(0, 8)}...)`, `App or managed identity (${other.slice(0, 8)}...)`] : [other, other];
+        add(["바로 전에 같은 설정을 바꾼 주체", "Changed the same setting just before"], by);
+      }
       add(["운영 환경으로 표시된 리소스 그룹", "Resource groups marked as production"], String(fields.production_groups || "").split(",").filter(Boolean).join(", "));
       add(["이어서 삭제한 리소스 그룹", "Went on deleting in"], String(fields.also_deleted_in || "").split(",").filter(Boolean).join(", "));
       if (Number(fields.most_deletes_10m) > 0) add(["10분 동안 가장 많이 삭제한 수", "Most deletions in 10 minutes"], [`${fields.most_deletes_10m}개`, fields.most_deletes_10m]);

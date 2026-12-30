@@ -200,3 +200,33 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 .sl-people .sl-note .sl-inline-confirm p { margin: 0; font-size: var(--fp-text-body); }
 .sl-people .sl-filter-row > .cs-select { flex: 0 1 180px; width: auto; }
 .sl-people .sl-note-use { margin: 0; padding: 0 var(--fp-pad-x) 10px; }
+
+/* Outside tools */
+.sl-int .sl-mcp-intro { padding-inline: 2px; }
+.sl-int #slMcpAdd:empty { display: none; }
+.sl-int .sl-mcp-add { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sl-int .sl-mcp-add .sl-msgr-tab { color: inherit; background: var(--cs-card); font: inherit; text-align: left; cursor: pointer; }
+.sl-int .sl-mcp-form, .sl-int .sl-mcp-tools, .sl-int .sl-mcp-problem { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.sl-int .sl-mcp-form > p { margin: 0; }
+.sl-int .sl-mcp-form > p > .cs-btn { margin-left: 6px; }
+.sl-int .sl-mcp-steps { display: grid; gap: 12px; margin: 0 0 4px; padding-left: 20px; }
+.sl-int .sl-mcp-steps strong { display: block; font-weight: 600; }
+.sl-int .sl-mcp-steps li > span { display: block; color: var(--cs-text-soft); }
+.sl-int .sl-mcp-steps .cs-btn { display: table; margin-top: 6px; }
+.sl-int .sl-mcp-why ul { display: grid; gap: 6px; margin: 0; padding-left: 18px; }
+.sl-int .sl-mcp-why p { margin: 12px 0 0; }
+.sl-int .sl-mcp-problem { gap: 4px; }
+.sl-int .sl-mcp-problem .cs-btn { justify-self: start; margin-top: 6px; }
+.sl-int .sl-mcp-tools { padding-top: 14px; border-top: 1px solid var(--cs-hairline-soft); }
+.sl-int .sl-mcp-tools-head { display: flex; align-items: baseline; gap: 10px; font-size: var(--fp-text-row); }
+.sl-int .sl-mcp-tools > .cs-input { max-width: 320px; }
+.sl-int .sl-mcp-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 460px; overflow-y: auto; }
+.sl-int .sl-mcp-tool { padding: 9px 2px; }
+.sl-int div.sl-mcp-tool > .cs-btn { margin: 8px 0 2px 24px; }
+.sl-int .sl-mcp-tool[hidden], .sl-int .sl-mcp-tool small:empty { display: none; }
+.sl-int .sl-mcp-tool + .sl-mcp-tool { border-top: 1px solid var(--cs-hairline-soft); }
+.sl-int .sl-mcp-tool strong { font-size: var(--fp-text-body); font-weight: 600; overflow-wrap: anywhere; }
+@container (max-width: 680px) {
+  .sl-int .sl-mcp-add { grid-template-columns: minmax(0, 1fr); }
+  .sl-int #slMcpList .sl-card-tools { width: auto; margin-left: auto; }
+}

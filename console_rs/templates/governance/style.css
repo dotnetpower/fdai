@@ -960,7 +960,7 @@
     }
     .gov-doc-block-row {
       display: grid;
-      grid-template-columns: 24px 104px minmax(0, 1fr) auto;
+      grid-template-columns: 24px 124px minmax(0, 1fr) auto;
       gap: 6px;
       align-items: start;
       padding: 6px 4px;

@@ -536,45 +536,7 @@ pub(super) fn hash_prefix(hash: &str) -> String {
 }
 
 pub(super) fn icon_for_resource(id_or_type: &str) -> &'static str {
-    if let Some(icon) = crate::icon_catalog::icon_of_ref(id_or_type) {
-        return icon;
-    }
-    let lower = id_or_type.to_ascii_lowercase();
-    if lower.contains("postgres") || lower.contains("pg-") || lower.contains("sql") {
-        "/azure-icons/postgresql.svg"
-    } else if lower.contains("vault") || lower.contains("kv-") || lower.contains("keyvault") {
-        "/azure-icons/key-vault.svg"
-    } else if lower.contains("virtualmachinescalesets") || lower.contains("vmss") {
-        "/azure-icons/vm-scale-sets.svg"
-    } else if lower.contains("virtualmachines") || lower.contains("/vm-") {
-        "/azure-icons/virtual-machine.svg"
-    } else if lower.contains("/disks/") || lower.contains("compute/disks") {
-        "/azure-icons/disks.svg"
-    } else if lower.contains("containerapps") || lower.contains("microsoft.app/jobs") {
-        "/azure-icons/container-apps.svg"
-    } else if lower.contains("containerregistry") {
-        "/azure-icons/container-registry.svg"
-    } else if lower.contains("managedidentity") || lower.contains("userassignedidentities") {
-        "/azure-icons/managed-identity.svg"
-    } else if lower.contains("networkinterfaces") {
-        "/azure-icons/network-interface.svg"
-    } else if lower.contains("networksecuritygroups") || lower.contains("nsg") {
-        "/azure-icons/network-security-group.svg"
-    } else if lower.contains("virtualnetworks") || lower.contains("vnet") {
-        "/azure-icons/virtual-network.svg"
-    } else if lower.contains("loadbalancers") || lower.contains("loadbalancer") {
-        "/azure-icons/load-balancer.svg"
-    } else if lower.contains("privateendpoints") {
-        "/azure-icons/private-endpoint.svg"
-    } else if lower.contains("publicipaddresses") {
-        "/azure-icons/public-ip.svg"
-    } else if lower.contains("storage") || lower.contains("cost") {
-        "/azure-icons/storage-account.svg"
-    } else if lower.contains("network") {
-        "/azure-icons/monitor.svg"
-    } else {
-        "/azure-icons/kubernetes-services.svg"
-    }
+    crate::repos::overview::resource_icon_of_ref(id_or_type, "")
 }
 
 pub(super) fn chat_scope_query_value(raw: &str) -> &str {

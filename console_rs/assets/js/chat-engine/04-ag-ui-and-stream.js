@@ -93,8 +93,8 @@
       keyvault: "/azure-icons/key-vault.svg",
       postgres: "/azure-icons/postgresql.svg",
       database: "/azure-icons/postgresql.svg",
-      disk: "/azure-icons/storage-account.svg",
-      run_command: "/azure-icons/resource-graph.svg",
+      disk: "/azure-icons/disks.svg",
+      run_command: "/azure-icons/virtual-machine.svg",
       container_app: "/azure-icons/container-apps.svg",
       acr: "/azure-icons/container-registry.svg",
       identity: "/azure-icons/managed-identity.svg",
@@ -103,7 +103,7 @@
       openai: "/azure-icons/azure-openai.svg",
       storage: "/azure-icons/storage-account.svg",
       monitor: "/azure-icons/monitor.svg",
-      policy: "/azure-icons/alerts.svg",
+      policy: "/azure-icons/policy.svg",
     };
     return map[String(kind || "").toLowerCase()] || "/azure-icons/resource-graph.svg";
   }

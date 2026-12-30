@@ -819,6 +819,18 @@ impl MandatoryMonitoringObserverState {
         }
     }
 
+    /// Whether a check of this process has not finished once yet. A check that hangs does not
+    /// extend this, or its controls would read as "being checked" for good.
+    pub(crate) async fn first_check_running(&self, now_ms: i64) -> bool {
+        const LONGEST_FIRST_CHECK_MS: i64 = 35 * 60 * 1_000;
+        let started = self.checks_started_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if started == 0 || now_ms.saturating_sub(started) > LONGEST_FIRST_CHECK_MS {
+            return false;
+        }
+        let done = self.lane_status.read().await;
+        [LANE_FAST, LANE_BASELINE, LANE_WEEKLY, LANE_KUDU].iter().any(|lane| !done.contains_key(*lane))
+    }
+
     /// `true` once any lane (or authenticated `/evaluate` feed) collected successfully within
     /// 2x its interval (G9). `false` before the first success.
     pub(crate) async fn live_collection_state(&self) -> (bool, Option<String>) {

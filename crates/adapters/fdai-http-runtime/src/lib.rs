@@ -23,6 +23,7 @@ pub mod installation_entitlement_transport;
 pub mod live_infra;
 pub mod local_ocr;
 pub mod local_ocr_boxed;
+pub mod mcp_client;
 mod measured_claims;
 mod operator_state_sql;
 pub use operator_state_sql::{approval_queue_state_sql, APPROVAL_QUEUE_STATE_KEY};

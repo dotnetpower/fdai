@@ -201,6 +201,7 @@ pub(super) async fn store_changes(
 
 #[cfg(test)]
 mod tests {
+    use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
     use super::super::delta_changes::{build_admin_alerts_from_arg_deltas, parse_arg_delta_change_rows};
     use super::*;
 
@@ -231,13 +232,13 @@ mod tests {
         };
         let rows = [row("2026-12-26T10:00:00Z", "properties.securityRules"), row("2026-12-26T10:03:00Z", "properties.defaultSecurityRules")];
         let parsed = parse_arg_delta_change_rows(&rows, "2026-12-26T10:05:00Z");
-        let all = build_admin_alerts_from_arg_deltas(&parsed, |_| true);
+        let all = build_admin_alerts_from_arg_deltas(&parsed, |_| true, &ActiveMutes::default());
         assert_eq!(all.len(), 2);
         assert_ne!(all[0].dedup_key, all[1].dedup_key, "the bridge would hold the second one back");
-        let new = build_admin_alerts_from_arg_deltas(&parsed, |ch| ch.change_time_iso.contains("10:03"));
+        let new = build_admin_alerts_from_arg_deltas(&parsed, |ch| ch.change_time_iso.contains("10:03"), &ActiveMutes::default());
         assert_eq!(new.len(), 1);
         assert!(new[0].korean.as_ref().is_some_and(|(_, body)| body.contains("2026-12-26 10:03")));
-        assert!(build_admin_alerts_from_arg_deltas(&parsed, |_| false).is_empty());
+        assert!(build_admin_alerts_from_arg_deltas(&parsed, |_| false, &ActiveMutes::default()).is_empty());
     }
 
     #[test]
@@ -247,12 +248,12 @@ mod tests {
                 "targetResourceId": format!("/subscriptions/s-0000000000/resourceGroups/rg/providers/Microsoft.Compute/disks/d{i}") })).collect()
         };
         let quick = parse_arg_delta_change_rows(&rows(0), "2026-12-26T10:05:00Z");
-        let alerts = build_admin_alerts_from_arg_deltas(&quick, |ch| ch.neutral_resource_id.ends_with("d4"));
+        let alerts = build_admin_alerts_from_arg_deltas(&quick, |ch| ch.neutral_resource_id.ends_with("d4"), &ActiveMutes::default());
         assert_eq!(alerts.len(), 1);
         assert!(alerts[0].title.contains("burst"));
-        assert!(build_admin_alerts_from_arg_deltas(&quick, |_| false).is_empty());
+        assert!(build_admin_alerts_from_arg_deltas(&quick, |_| false, &ActiveMutes::default()).is_empty());
         let slow = parse_arg_delta_change_rows(&rows(1), "2026-12-26T10:05:00Z");
-        let alerts = build_admin_alerts_from_arg_deltas(&slow, |_| true);
+        let alerts = build_admin_alerts_from_arg_deltas(&slow, |_| true, &ActiveMutes::default());
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].korean.as_ref().map(|(title, _)| title.as_str()), Some("리소스 5개가 삭제됐습니다"));
     }

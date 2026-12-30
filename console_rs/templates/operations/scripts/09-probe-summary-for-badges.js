@@ -570,6 +570,10 @@
           if (entry) {
             matched = true;
             openAlertRuleEntry(entry, null);
+          } else {
+            // The list by work also holds the alerts that the latest list leaves out. It loads on its own.
+            matched = true;
+            openLinkedAlertWork(targetId);
           }
           break;
         }

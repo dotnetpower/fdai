@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 75e3dcfad0b05ec9eaa6876d09487919403c89f8
+translation_source_sha: c3218a13c9940d3026f44dd78af087efb3dcfb7c
 translation_revised: 2026-12-30
 ---
 # 필수 보안 관제 기준
@@ -230,6 +230,25 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   - *로그인, Key Vault 조회, AI 호출*이 한 시간 이상 쉬지 않고 이어지면 하루에 한 번 알리고, 횟수가 4배이면서
     20 이상으로 늘면 다시 알립니다. 한 사람이 한 구독에서 이어 간 공격 단계는 새 행동 없이 한 시간이 지날
     때까지 알림 하나로 봅니다.
+- **설정을 바꾼 사람:** Azure는 많은 변경을 요청 내용 없이 기록하므로 FDAI가 나중에 리소스를 읽습니다. 이때는
+  여러 변경 가운데 마지막 결과만 보입니다.
+  - 두 계정이 같은 설정을 잇달아 바꾸면 마지막 변경만 판단합니다. 앞선 변경은 판단을 보류하고, 그 계정을 알림에
+    함께 표시합니다. 앞선 변경을 이미 알렸다면 같은 알림을 바로잡습니다.
+  - Azure가 앞선 변경을 나중 변경보다 늦게 기록하기도 합니다. 나중 변경이 같은 값의 반복으로 보였다면 그때 다시
+    판단합니다. 이런 변경은 24시간 동안 보관하며, 이미 보낸 알림은 반복하지 않습니다.
+  - 네트워크 보안 그룹을 한 번 저장해 규칙 여러 개가 열리면 규칙 이름을 모두 적은 알림 하나로 알립니다.
+- **한곳에서만 꺼진 보호:** `al-14`는 서버에서 보호·로그 수집 프로그램이 제거된 것도 알립니다. Defender가 요금제가
+  꺼진 뒤 자기 프로그램을 지운 경우만 뺍니다. `al-17`은 스토리지 계정 하나가 Defender for Storage 요금제에서 빠져
+  꺼진 것도 알립니다. Azure Cosmos DB 계정, Azure SQL, Azure Database for PostgreSQL·MySQL, Synapse 리소스
+  하나에서 위협 탐지가 꺼진 것(`advancedThreatProtectionSettings`, `securityAlertPolicies`)도 알립니다.
+  - Azure는 이 변경을 값 없이 기록하므로, 변경이 있을 때만 그 설정 하나를 읽습니다. 변경이 없으면 읽지 않고, 한
+    번에 최대 60개까지 읽습니다.
+  - 스토리지 계정의 옛 설정은 항상 꺼짐으로 나오므로 새 설정을 대신 읽습니다.
+  - Microsoft Defender for Databases가 직접 바꾼 것은 요금제를 따른 결과이므로 뺍니다.
+- **Azure가 직접 만드는 것:** Azure는 Application Insights를 만들 때 작업 그룹
+  `Application Insights Smart Detection`을 추가합니다. Azure 자체 앱이 만들었고 켜져 있을 때만 `al-14`에서 뺍니다.
+- **중지된 서버:** 리소스 목록이 중지를 먼저 알아챕니다. Azure Resource Health가 중지된 이유를 알려 주면 앞의 알림을
+  끝내므로 중지 한 번에 열린 알림은 하나입니다.
 
 ### 확장 등급 (`al-22` .. `al-32`, `ex-12` .. `ex-15`)
 
@@ -660,7 +679,9 @@ Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `
 한영 Azure 선행 조건을 노출합니다. PostgreSQL 연동 시(잘못된 DSN은 `pg_persistence_error` / `degraded_persistence`로
 명시) 옵저버가 `azure_log_observer`의 실시간 활성 테이블 건수 및 조회 오류(`state_kv`
 `observation-campaign:source:logs`, 30분 스냅샷을 24시간 침묵으로 오판하지 않음)를 자동 동기화하며, 스케줄러
-활성화 후 주기 번들이 아직 도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 주기 ARG 쿼리는
+활성화 후 주기 번들이 아직 도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 관제 서비스가
+시작된 뒤 네 점검이 모두 한 번 끝날 때까지는 최대 35분 동안 `first_check_running = true`를 보고하며, 콘솔과 채팅은
+그동안 관측되지 않은 통제를 고장이 아니라 확인 중으로 표시합니다. 주기 ARG 쿼리는
 하위 `basicPublishingCredentialsPolicies` 리소스(`ARG_BASIC_AUTH_POLICIES_KQL`)를 직접 조회해 SCM/FTP
 Basic Auth 상태를 정확히 반영하며, `/evaluate`는 주기 간 롤링 ARM 이력을 상관 분석하고 `al-05` Stopped 상태를
 보강하며, 웹훅은 `Resolved`로 알림을 만들지 않으며 Defender(`Security` -> `ex-11`) 및 예산

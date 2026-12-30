@@ -222,6 +222,14 @@ pub(crate) async fn read_open_alert(
     db: &DbHandle,
     alert_id: &str,
 ) -> Result<Value, (u16, &'static str)> {
+    let alert = read_alert_to_change(db, alert_id).await?;
+    if alert.get("state").and_then(Value::as_str).unwrap_or("open") != "open" {
+        return Err((409, "alert_already_handled"));
+    }
+    Ok(alert)
+}
+
+async fn read_alert_to_change(db: &DbHandle, alert_id: &str) -> Result<Value, (u16, &'static str)> {
     if !is_alert_id(alert_id) {
         return Err((400, "invalid_alert_id"));
     }
@@ -236,11 +244,7 @@ pub(crate) async fn read_open_alert(
         pg_quote_literal(&format!("runtime:operational-alert:{alert_id}"))
     );
     let rows = db.query_single_readonly(&sql).await.map_err(|_| (503, "postgres_unreachable"))?;
-    let alert = rows.rows.first().map(|row| parse_json_cell(row, 0)).ok_or((404, "alert_not_found"))?;
-    if alert.get("state").and_then(Value::as_str).unwrap_or("open") != "open" {
-        return Err((409, "alert_already_handled"));
-    }
-    Ok(alert)
+    rows.rows.first().map(|row| parse_json_cell(row, 0)).ok_or((404, "alert_not_found"))
 }
 
 /// The newest incident of each alert that opened one: its ID and whether it is still open.
@@ -371,11 +375,11 @@ pub async fn acknowledge_operational_alerts(
         );
     }
     let actor = acknowledging_actor(actor);
-    let (mut acknowledged, mut already_handled) = (0, 0);
+    let (mut done, mut already_handled) = (Vec::new(), 0);
     let mut stopped = None;
     for id in &ids {
         match acknowledge_open_alert(db, id, actor).await {
-            Ok(()) => acknowledged += 1,
+            Ok(()) => done.push(*id),
             Err((404 | 409, _)) => already_handled += 1,
             Err(failure) => {
                 stopped = Some(failure);
@@ -383,6 +387,7 @@ pub async fn acknowledge_operational_alerts(
             }
         }
     }
+    let acknowledged = done.len();
     let (code, status) = match stopped {
         Some((code, status)) if acknowledged == 0 => (code, status),
         Some((_, status)) => (200, status),
@@ -394,12 +399,60 @@ pub async fn acknowledge_operational_alerts(
             "status": status,
             "acknowledged": stopped.is_none(),
             "acknowledged_count": acknowledged,
+            // Only these can be taken back as one step.
+            "acknowledged_ids": done,
             "already_handled_count": already_handled,
             "remaining_count": ids.len() - acknowledged - already_handled,
             "acknowledged_by": actor,
             "execution_authority": false,
         }),
     )
+}
+
+/// Takes back an acknowledgement that the same person gave. An alert that became an incident, that was
+/// judged as planned work, or that somebody else checked stays as it is.
+async fn reopen_own_alert(db: &DbHandle, alert_id: &str, actor: &str) -> Result<(), (u16, &'static str)> {
+    let mut alert = read_alert_to_change(db, alert_id).await?;
+    let text = |key: &str| alert[key].as_str().unwrap_or("");
+    if text("state") != "acknowledged" || text("acknowledged_by") != actor || !text("disposition").is_empty() {
+        return Err((409, "not_your_acknowledgement"));
+    }
+    if let Some(fields) = alert.as_object_mut() {
+        fields.insert(String::from("state"), json!("open"));
+        fields.remove("acknowledged_by");
+        fields.remove("acknowledged_at");
+    }
+    db.execute_audited_kv_mutation(
+        &format!("runtime:operational-alert:{alert_id}"),
+        &alert.to_string(),
+        actor,
+        "operations.alert.reopen",
+        &format!("ops-alert-reopen:{alert_id}:{}", fdai_http_runtime::format_utc_rfc3339_now()),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|_| (403, "mutation_denied"))
+}
+
+/// Undo of `acknowledge_operational_alerts`. Each alert keeps its own audit entry.
+pub async fn reopen_acknowledged_alerts(db: &DbHandle, alert_ids: &[&str], actor: &str) -> (u16, Value) {
+    let ids: std::collections::BTreeSet<&str> = alert_ids.iter().map(|id| id.trim()).collect();
+    if ids.is_empty() || ids.len() > ACKNOWLEDGE_LIMIT || !ids.iter().all(|id| is_alert_id(id)) {
+        return (400, json!({ "error": "invalid_alert_ids", "reopened": false }));
+    }
+    let actor = acknowledging_actor(actor);
+    let (mut reopened, mut kept) = (0, 0);
+    for id in &ids {
+        match reopen_own_alert(db, id, actor).await {
+            Ok(()) => reopened += 1,
+            Err((404 | 409, _)) => kept += 1,
+            Err((code, error)) => {
+                let code = if reopened == 0 { code } else { 200 };
+                return (code, json!({ "error": error, "reopened": false, "reopened_count": reopened, "kept_count": kept }));
+            }
+        }
+    }
+    (200, json!({ "reopened": true, "reopened_count": reopened, "kept_count": kept }))
 }
 
 #[cfg(test)]
@@ -533,6 +586,19 @@ mod tests {
         let (code, body) =
             acknowledge_operational_alerts(&db, &["a1", "a2", "a3", "a9", "a1"], "op").await;
         let (again, _) = acknowledge_operational_alert(&db, "a1", "other").await;
+        graph
+            .run("INSERT INTO state_kv VALUES ('runtime:operational-alert:b1', '{\"state\": \"acknowledged\", \"acknowledged_by\": \"op\", \"acknowledged_at\": \"t\", \"vector\": \"T\"}'), \
+                  ('runtime:operational-alert:b2', '{\"state\": \"acknowledged\", \"acknowledged_by\": \"other\"}'), \
+                  ('runtime:operational-alert:b3', '{\"state\": \"acknowledged\", \"acknowledged_by\": \"op\", \"disposition\": \"promoted\"}')")
+            .await;
+        let (undo, undone) = reopen_acknowledged_alerts(&db, &["b1", "b2", "b3", "a3", "b9"], "op").await;
+        let back = db
+            .query_single_readonly(
+                "SELECT string_agg(value::text, ' ' ORDER BY key) FROM state_kv WHERE key = 'runtime:operational-alert:b1'",
+            )
+            .await
+            .map(|result| cell_str(&result.rows[0], 0));
+        graph.run("DELETE FROM state_kv WHERE key LIKE 'runtime:operational-alert:b%'").await;
         let stored = db
             .query_single_readonly(
                 "SELECT string_agg(concat_ws(':', right(key, 2), value->>'state', value->>'acknowledged_by'), ' ' ORDER BY key) \
@@ -544,6 +610,9 @@ mod tests {
 
         assert_eq!(code, 200);
         assert_eq!(body["acknowledged_count"], 2);
+        assert_eq!(body["acknowledged_ids"], json!(["a1", "a2"]));
+        assert_eq!((undo, &undone["reopened_count"], &undone["kept_count"]), (200, &json!(1), &json!(4)));
+        assert_eq!(back.unwrap(), r#"{"state": "open", "vector": "T"}"#);
         assert_eq!(body["already_handled_count"], 2);
         assert_eq!(body["remaining_count"], 0);
         assert_eq!(again, 409);

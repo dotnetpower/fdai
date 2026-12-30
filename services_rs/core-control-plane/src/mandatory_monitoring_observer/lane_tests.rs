@@ -21,7 +21,7 @@ use super::collectors::{
     format_iso_utc, last_complete_quarter_window, ArgFastLaneRows, ARG_WEB_SITES_HOSTS_KQL,
     LA_AZURE_ACTIVITY_10M_KQL,
 };
-use super::lanes::{decode_arm_ring_blob, encode_arm_ring_blob, LANE_FAST, LANE_KUDU};
+use super::lanes::{decode_arm_ring_blob, encode_arm_ring_blob, LANE_BASELINE, LANE_FAST, LANE_KUDU, LANE_WEEKLY};
 use super::telemetry_source::{KuduGetRequest, MandatoryTelemetrySource, SourceFuture};
 use super::*;
 use fdai_contracts::subscription_security::AttackPathSeverity;
@@ -268,6 +268,28 @@ async fn unconfigured_lane_records_needs_configuration_and_live_flag_false() {
     // No telemetry source at all => needs_configuration too.
     let bare = MandatoryMonitoringObserverState::new(cfg(MandatoryMonitoringPolicy::default()));
     assert!(bare.run_lane_once(LANE_FAST).await.is_none());
+}
+
+#[tokio::test]
+async fn a_service_that_just_started_is_checking_until_every_check_ran_once() {
+    let state = MandatoryMonitoringObserverState::new(cfg(MandatoryMonitoringPolicy::default()));
+    assert!(!state.first_check_running(T0).await, "nothing was started");
+    state.checks_started_ms.store(T0, std::sync::atomic::Ordering::Relaxed);
+    assert!(state.first_check_running(T0 + 60_000).await);
+    assert!(!state.first_check_running(T0 + 36 * 60_000).await, "a check that hangs is no first check");
+    for lane in [LANE_FAST, LANE_BASELINE, LANE_WEEKLY] {
+        state.run_lane_once(lane).await;
+    }
+    assert!(state.first_check_running(T0 + 60_000).await, "one check has not run yet");
+    state.run_lane_once(LANE_KUDU).await;
+    assert!(!state.first_check_running(T0 + 60_000).await);
+
+    state.lane_status.write().await.clear();
+    state.checks_started_ms.store(current_unix_ms(), std::sync::atomic::Ordering::Relaxed);
+    let report = state.build_readiness_report().await;
+    assert!(report.first_check_running);
+    assert_eq!(report.overall_status, "first_check_running");
+    assert!(!report.advisories.iter().any(|a| a.code == "collector_feed_unobserved"));
 }
 
 #[test]

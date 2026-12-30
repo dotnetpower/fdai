@@ -907,7 +907,7 @@
         summary: trSummary,
         primaryFacts: [
           ["기록 시각", recordedAt],
-          change ? ["변경한 주체", trItem.changed_by || "알 수 없음"] : ["기록 완전성", compTxt, "이 기록에 남은 항목의 비율이 없습니다."]
+          change ? ["변경한 주체", personName(trItem, "changed_by") || "알 수 없음"] : ["기록 완전성", compTxt, "이 기록에 남은 항목의 비율이 없습니다."]
         ],
         techFacts: [
           [change ? "변경 기록 ID" : "전환 ID", trItem.raw_transition_id || tid],

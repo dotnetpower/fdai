@@ -121,7 +121,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// `2026-12-28T01:02:03Z` inside a text as `2026-12-28 10:02:03 KST`, so that nobody has to count hours.
-fn korean_times(line: &str) -> String {
+pub(super) fn korean_times(line: &str) -> String {
     let (mut out, mut rest) = (String::with_capacity(line.len()), line);
     while let Some(at) = rest.find("T") {
         let stamp = at.checked_sub(10).and_then(|from| {

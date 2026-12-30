@@ -239,6 +239,22 @@ pub const FEATURES: &[FirewallFeature] = &[
         ..BASE
     },
     FirewallFeature {
+        id: "outside-tools",
+        group: "ai",
+        name: ("외부 도구 (MCP)", "Outside tools (MCP)"),
+        purpose: ("Owner가 연결한 도구 서버(예: GitHub)의 도구 목록 조회", "Read the list of tools of a tool server that an Owner connected, such as GitHub"),
+        hosts: &["api.githubcopilot.com"],
+        own_address: (
+            "GitHub 말고 다른 도구 서버를 연결하면 그 서버의 주소도 적어 주세요.",
+            "When you connect a tool server other than GitHub, add its address too.",
+        ),
+        alternative: (
+            "처음에는 꺼져 있습니다. 연결하지 않으면 열지 않아도 됩니다.",
+            "It is off at first. Without a connection, no opening is needed.",
+        ),
+        ..BASE
+    },
+    FirewallFeature {
         id: "document-reading",
         group: "ai",
         name: ("Azure 문서 인식", "Azure document reading"),

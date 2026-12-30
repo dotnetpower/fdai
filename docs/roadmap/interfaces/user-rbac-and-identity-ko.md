@@ -1,8 +1,8 @@
 ---
 title: 사용자 RBAC 및 Entra 아이덴티티
 translation_of: user-rbac-and-identity.md
-translation_source_sha: 9ad889b43cac464234769c828ebbbacfe075e5de
-translation_revised: 2026-12-30
+translation_source_sha: 19927e612f3e657a4a0cd14ff32c75a498b5e38f
+translation_revised: 2026-12-31
 ---
 # 사용자 RBAC 및 Entra 아이덴티티
 
@@ -340,7 +340,7 @@ Approver나 Owner가 에이전트의 스튜어드를 정합니다. 이 할당은
 | 이 콘솔의 접근 기록에 있는 사람 | 없음 |
 | Microsoft Entra ID의 모든 사용자 | 콘솔 관리 ID의 Microsoft Graph 애플리케이션 권한 `User.ReadBasic.All` |
 | Microsoft Entra ID의 그룹 | 같은 ID의 `Group.ReadBasic.All` |
-| 온톨로지 화면에 나오는 Azure 역할 할당 주체와 운영·보안 보고서에 나오는 계정의 이름 | 위의 두 권한, 앱과 관리 ID의 이름에는 `Application.Read.All` |
+| 온톨로지 화면에 나오는 Azure 역할 할당 주체와 운영·보안 보고서, 작업별 알림에 나오는 계정의 이름 | 위의 두 권한, 앱과 관리 ID의 이름에는 `Application.Read.All` |
 | 보고서 발송 일정을 만든 계정이 삭제됐는지 | `User.ReadBasic.All`과 `Application.Read.All`. ID가 사람과 앱 중 어느 쪽인지 모르기 때문입니다 |
 | 그 계정이 꺼져 있는지 | 사람은 `User.Read.All`, 앱은 `Application.Read.All` |
 

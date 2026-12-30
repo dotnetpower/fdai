@@ -688,6 +688,8 @@
 
         const rowCount = tbody.querySelectorAll("tr").length;
         const toolbar = el("div", "cd-table-tools");
+        // The answer around it is left as written, but these controls are ours and follow the screen language.
+        toolbar.setAttribute("data-i18n-notes", "");
         toolbar.appendChild(el("span", "cd-table-count", rowCount + "행 · 헤더 클릭 정렬"));
         const actions = el("div", "cd-table-actions");
 

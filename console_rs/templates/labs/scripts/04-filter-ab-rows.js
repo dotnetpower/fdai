@@ -734,7 +734,7 @@
         targets: (Array.isArray(d.res) ? d.res : []).map((r) => ({
           name: r.name || "이름 없는 리소스",
           sub: r.sub || "",
-          icon: safeAssetSrc(r.ico, "/azure-icons/monitor.svg"),
+          icon: safeAssetSrc(r.ico, "/azure-icons/resource-graph.svg"),
           badge: { text: r.sev || "미측정", tone: String(r.cls || "tone-neutral").replace("tone-", "") },
           onOpen: (ev) => openTwinResourceDrawer(r, d, k, (ev && ev.currentTarget) || triggerEl)
         })),

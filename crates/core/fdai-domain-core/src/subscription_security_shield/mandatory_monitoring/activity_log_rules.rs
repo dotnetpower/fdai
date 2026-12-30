@@ -16,9 +16,11 @@ use fdai_contracts::subscription_security::AttackPathSeverity;
 use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
+use super::managed_extensions::is_smart_detection_group;
 use super::extended_control_rules::{
     extended_failed_recon_control_id, is_canceled_status, is_unchanged_write, push_unproven_abstention, request_scalar, UnprovenWrites,
     REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_POLICY_EFFECT, REQ_READ_FROM_RESOURCE,
+    REQ_ALSO_CHANGED_BY, REQ_REPLACED_BEFORE_READ,
 };
 use super::{
     contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
@@ -155,6 +157,7 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.authorization/locks/delete",
     // al-17
     "microsoft.security/pricings/write",
+    "microsoft.security/defenderforstoragesettings/write",
     // al-18
     "microsoft.web/sites/basicpublishingcredentialspolicies/write",
     "microsoft.web/sites/slots/basicpublishingcredentialspolicies/write",
@@ -276,6 +279,9 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES: &[&str] = &[
     "/listcredential/action",
     "/listcredentials/action",
     "/listadminkeys/action",
+    // al-17: the protection of one database, server, or account
+    "/advancedthreatprotectionsettings/write",
+    "/securityalertpolicies/write",
     "/listsas/action",
     "/sharedkeys/action",
     "/listclusterusercredential/action",
@@ -546,8 +552,11 @@ pub(super) fn push_violation(
     ev: &MandatoryArmEvent,
     title_en: String,
     title_ko: String,
-    evidence: Vec<String>,
+    mut evidence: Vec<String>,
 ) {
+    if let Some(other) = request_scalar(ev, REQ_ALSO_CHANGED_BY) {
+        evidence.push(format!("{REQ_ALSO_CHANGED_BY}={other}"));
+    }
     out.push(MandatoryControlFinding {
         control_id: control_id.to_string(),
         priority,
@@ -708,7 +717,7 @@ pub fn diagnostic_logs_enabled(logs: &Value) -> Option<bool> {
 /// `true` when the Activity Log record carried its request body, so an absent field means the caller
 /// did not set it rather than that Azure left the body out.
 fn has_request_body(ev: &MandatoryArmEvent) -> bool {
-    if request_scalar(ev, REQ_READ_FROM_RESOURCE).is_some() {
+    if request_scalar(ev, REQ_READ_FROM_RESOURCE).is_some() || request_scalar(ev, REQ_REPLACED_BEFORE_READ).is_some() {
         return false;
     }
     request_scalar(ev, REQ_BODY_PRESENT).is_some()
@@ -1560,7 +1569,8 @@ pub fn evaluate_mandatory_activity_log_rules(
             let added_by_policy = stays_on
                 && !ev.caller.contains('@')
                 && ev.resource_id.to_ascii_lowercase().contains("/diagnosticsettings/setbypolicy");
-            if !benign_ci_reconcile && !added_by_policy {
+            let made_by_azure = stays_on && is_smart_detection_group(ev);
+            if !benign_ci_reconcile && !added_by_policy && !made_by_azure {
                 let (priority, title_en, title_ko) = if stays_on {
                     (
                         MandatoryPriority::Medium,

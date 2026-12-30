@@ -148,7 +148,9 @@
         const of = (state) => list.filter((c) => c.state === state);
         return {
           total: list.length,
-          n: Object.fromEntries(["ok", "hit", "off", "set", "none", ""].map((state) => [state || "unknown", of(state).length])),
+          n: Object.fromEntries(["ok", "hit", "off", "set", "check", "none", ""].map((state) => [state || "unknown", of(state).length])),
+          // A check with an open alert is counted there, also while it waits for its first check.
+          checking: list.filter((c) => now.get(c.id)?.operational_state === "first_check").length,
           hits: of("hit"),
           off: of("off"),
           causes: live.console_summary?.causes || [],
@@ -257,7 +259,7 @@
             read("/api/v1/governance/mandatory-controls"), read("/api/v1/operations/mandatory-monitoring-readiness"),
           ]);
           // Without an answer of the collector the states are not known.
-          if (!live.console_summary || live.live_observer_connected === false) throw new Error("not_connected");
+          if (!live.console_summary || (live.live_observer_connected === false && !live.first_check_running)) throw new Error("not_connected");
           return ovWatchSummary(list.controls, live, watchStateOf);
         };
         const scope = sub === "all" ? "" : `?subscription=${encodeURIComponent(sub)}`;
@@ -660,6 +662,11 @@
         if (!watch) {
           value.textContent = watch === null ? "…" : ovTx("확인 못함", "Unknown");
           foot.textContent = watch === null ? ovTx("상태를 확인하고 있습니다", "Checking the state") : ovTx("관제 서비스가 답하지 않았습니다", "The monitoring service did not answer");
+          return;
+        }
+        if (watch.checking && !watch.n.ok) {
+          value.textContent = ovTx("확인 중", "Checking");
+          foot.textContent = ovTx(`관제 서비스가 방금 다시 시작해 ${watch.total}개 중 ${watch.checking}개를 확인하고 있습니다`, `The monitoring service has just started and is checking ${watch.checking} of ${watch.total}`);
           return;
         }
         value.replaceChildren(createEl("small", "", ovTx("정상 ", "Running ")), String(watch.n.ok), createEl("small", "", ` / ${watch.total}`));

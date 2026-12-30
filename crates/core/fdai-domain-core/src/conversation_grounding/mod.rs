@@ -32,6 +32,7 @@ pub mod cluster_read;
 mod log_query;
 pub mod evidence_plan;
 pub mod number_claims;
+pub mod outside_reads;
 pub mod number_support;
 pub mod table_math;
 

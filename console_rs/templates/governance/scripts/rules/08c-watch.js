@@ -13,10 +13,11 @@
       const run = check?.operational_state || "";
       if (!check) return "";
       if (run === "needs_policy_configuration") return "set";
+      if (run === "first_check") return "check";
       if (/silence|disabled/.test(run)) return "off";
       return /^active/.test(run) && /^(compliant|violated)$/.test(check.evaluation_status) ? "ok" : "none";
     };
-    const RUN = { ok: ["감시 중", "Watching"], set: ["설정 필요", "Needs setup"], off: ["감시 안 됨", "Not watching"], none: ["자료 부족", "Not enough data"], "": ["상태 모름", "Unknown"] };
+    const RUN = { ok: ["감시 중", "Watching"], set: ["설정 필요", "Needs setup"], off: ["감시 안 됨", "Not watching"], check: ["확인 중", "Checking"], none: ["자료 부족", "Not enough data"], "": ["상태 모름", "Unknown"] };
 
     /** The alerts that nobody has checked, by control. The server says which controls an alert belongs to. */
     async function readWatchAlerts() {
@@ -65,7 +66,7 @@
       return list.length ? `<h4>${T("더 정확히 보려면", "To see more")}</h4><ul class="rx-gap">${list.map(([title, text, setup]) => `<li><b>${title}</b><span>${text}</span>${setup && canOpen(`setup:${setup}`) ? `<button type="button" class="rx-btn" data-goset="setup:${setup}">${esc(tx(setupOf(setup).title))}</button>` : ""}</li>`).join("")}</ul>` : "";
     };
 
-    const WATCH_TONE = { hit: "warn", bad: "warn", off: "blind", none: "blind", "": "blind", set: "ok", ok: "ok" };
+    const WATCH_TONE = { hit: "warn", bad: "warn", off: "blind", check: "blind", none: "blind", "": "blind", set: "ok", ok: "ok" };
     const TONES = ["now", "warn", "blind", "ok"];
     /** One check of the sheet. Several alerts of it are one thing with a number. */
     function watchItem(c) {
@@ -96,10 +97,10 @@
       const words = (o) => [o.title, o.why, said(o.raw.criteria_ko, o.raw.criteria_en), o.id, ...o.raw.azure_operations, ...o.raw.mitre_techniques].join(" ").toLowerCase();
       const list = all.filter((o) => (!f.pri || o.raw.priority === f.pri) && (!f.tier || o.raw.tier === f.tier)).map((o) => ({ ...o, dim: Boolean((f.s && o.tone !== f.s) || (q && !words(o).includes(q))), n: o.n || "" }));
       st.pane = settings.concat(all);
-      const waits = new Set(Object.values(st.alerts?.found || {}).flatMap((m) => [...m.keys()])).size, seeing = all.filter((o) => ["ok", "set"].includes(o.run)).length, read_ = st.alerts?.direct?.last_success_ms;
+      const waits = new Set(Object.values(st.alerts?.found || {}).flatMap((m) => [...m.keys()])).size, seeing = all.filter((o) => ["ok", "set"].includes(o.run)).length, checking = all.filter((o) => o.run === "check").length, read_ = st.alerts?.direct?.last_success_ms;
       const text = [
         st.live ? T(`관제 ${all.length}개 중 ${seeing}개 감시 중`, `${seeing} of ${all.length} checks are watching`) : st.liveDone ? T("관제 서비스에 연결되지 않아 지금 지켜보는지 알 수 없음", "Unknown whether the checks run: the monitoring service did not answer") : T("관제 상태 확인 중", "Checking the state"),
-        read_ ? T(`활동 기록 ${ago(read_)} 확인`, `activity read ${ago(read_)}`) : "", st.err.alerts ? T("알림을 읽지 못함", "alerts could not be read") : "",
+        checking ? T(`관제 서비스가 방금 다시 시작해 ${checking}개 확인 중`, `the monitoring service has just started, ${checking} still being checked`) : "", read_ ? T(`활동 기록 ${ago(read_)} 확인`, `activity read ${ago(read_)}`) : "", st.err.alerts ? T("알림을 읽지 못함", "alerts could not be read") : "",
       ].filter(Boolean).join(" · ");
       const head = !st.alerts ? title : !waits ? T("확인할 알림 없음", "No alerts to check") : st.alerts.more ? T(`확인할 알림 <b>${num(waits)}</b>건 이상`, `More than <b>${num(waits)}</b> alerts to check`) : T(`확인할 알림 <b>${num(waits)}</b>건`, `<b>${num(waits)}</b> ${waits === 1 ? "alert" : "alerts"} to check`);
       const known = st.alerts || st.liveDone, names = { now: T("긴급", "Critical"), warn: T("높음", "High"), blind: T("확인 불가", "Cannot check"), ok: T("알림 없음", "No alerts") };
@@ -117,6 +118,7 @@
     const unseen = (run) => ({
       set: T("설정이 비어 있어 일부를 놓치거나 정상 작업도 알릴 수 있습니다.", "A setting is empty, so it may miss something or report normal work."),
       off: T("필요한 기록이 들어오지 않아 지금은 지켜보지 못합니다. 이상이 없다는 뜻이 아닙니다.", "The needed records do not arrive, so it is not watching now. This does not mean that all is well."),
+      check: T("관제 서비스가 방금 다시 시작해 아직 확인하고 있습니다. 보통 몇 분 안에 끝납니다.", "The monitoring service has just started and is still checking. This usually takes a few minutes."),
       none: T("기록이 부족해 이상이 있는지 판단하지 못합니다. 이상이 없다는 뜻이 아닙니다.", "There are too few records to judge. This does not mean that all is well."),
       "": st.liveDone ? T("관제 서비스에 연결되지 않아 지금 상태를 알 수 없습니다.", "The state is unknown, because the monitoring service did not answer.") : T("관제 상태를 확인하고 있습니다.", "Checking the state."),
     })[run] || "";

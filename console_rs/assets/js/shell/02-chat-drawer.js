@@ -1155,7 +1155,7 @@
               const rawType = String(r.resource_type || r.type || r.category || "");
               const resName = String(r.name || r.id || "");
               const fallbackIcon = typeof window.fdaiResolveAzureIcon === "function"
-                ? window.fdaiResolveAzureIcon(rawType, resName)
+                ? window.fdaiResolveAzureIcon(rawType, resName, r.id)
                 : "/azure-icons/resource-graph.svg";
               const iconSrc = safeCmdIconSrc(r.icon) || fallbackIcon;
               const ico = document.createElement("img");

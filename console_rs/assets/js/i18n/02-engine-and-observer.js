@@ -956,7 +956,8 @@
 
   function applyElementAttrs(el, lang) {
     if (!(el instanceof Element)) return;
-    if (el.hasAttribute("data-i18n-skip")) return;
+    // `data-i18n-skip="text"` keeps only the content, such as subscription names in a list. The label is still translated.
+    if (el.hasAttribute("data-i18n-skip") && el.getAttribute("data-i18n-skip") !== "text") return;
     let map = origAttrMap.get(el);
     for (let i = 0; i < TRANSLATABLE_ATTRS.length; i += 1) {
       const attr = TRANSLATABLE_ATTRS[i];

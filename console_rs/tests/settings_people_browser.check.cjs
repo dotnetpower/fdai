@@ -15,6 +15,7 @@ const { invented } = require("./lite_drawers_browser.check.cjs");
 
 const guid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const base = invented();
+const FIXTURES = { lite: require("./lite_drawers.fixtures.json"), roundTwo: require("./round_two_drawers.fixtures.json") };
 const DRAWER = "#fdaiPartsDrawer";
 const template = (name) => fs.readFileSync(path.join(__dirname, "../templates", name), "utf8");
 
@@ -646,6 +647,54 @@ const SCENARIOS = {
       assert.deepEqual(page.errors, []);
       await page.context().close();
     })));
+  },
+
+  async "changes, alerts, incidents, code security and owners show people by name"(browser, origin) {
+    const known = guid(91), unknown = guid(92), name = "김운영";
+    const fixture = (api) => {
+      const all = [FIXTURES.lite, FIXTURES.roundTwo].find((f) => f[api]);
+      return structuredClone(all[api]);
+    };
+    const [requests, calendar, alerts, incidents, security, owners] = ["changes/requests", "changes/calendar", "operations/alert-quality", "operations/incidents", "operations/security", "agents/handover"].map((p) => fixture(`/api/v1/${p}`));
+    const change = requests.items[0], freeze = calendar.windows[0], alert = alerts.data.operational_alerts[0];
+    Object.assign(change, { requested_by: known, requested_by_name: name });
+    change.records = [{ action: "register", actor: known, actor_name: name, at_ms: 1798492800000 }, { action: "approve", actor: unknown, at_ms: 1798496400000 }];
+    freeze.records = [{ action: "register", actor: known, actor_name: name, at_ms: 1798492800000 }];
+    Object.assign(alert, { acknowledged_by: known, acknowledged_by_name: name });
+    const incident = incidents.data.items[0];
+    incident.interventions = [{ key: "k1", action: "guidance", reason: "확인함", actor: "local-azure-cli:kim@example.com", actor_name: name, recorded_at: "2026-12-29T00:00:00Z" },
+      { key: "k2", action: "close", actor: unknown, recorded_at: "2026-12-29T01:00:00Z" }];
+    const finding = security.data.code_security_issues[0];
+    finding.earlier_decision = { decision: "accepted_risk", rationale: "확인함", actor_oid: known, actor_oid_name: name, approver_oid: unknown, created_at: "2026-12-28T00:00:00Z", expired: true };
+    const agent = Object.keys(owners.data.steward_overrides)[0];
+    Object.assign(owners.data.steward_overrides[agent], { updated_by: known, updated_by_name: name });
+    const answers = { "/api/v1/changes/requests": requests, "/api/v1/changes/calendar": calendar, "/api/v1/changes/unauthorized": fixture("/api/v1/changes/unauthorized"), "/api/v1/changes/policies": fixture("/api/v1/changes/policies"),
+      "/api/v1/operations/alert-quality": alerts, "/api/v1/operations/incidents": incidents, "/api/v1/operations/security": security, "/api/v1/agents/handover": owners };
+    const cases = [
+      ["change", `/operations/change-requests?item=${change.change_id}`, true],
+      ["freeze", `/operations/change-calendar?item=${freeze.window_id}`, false],
+      ["alert", `/operations/alert-quality?item=${encodeURIComponent(alert.alert_id)}`, false],
+      ["incident", `/operations/incidents?item=${encodeURIComponent(incident.correlation_id)}`, true],
+      ["code", `/operations/code-security?item=${encodeURIComponent(finding.issue_id)}`, true],
+      ["owner", `/agents/handover?item=${agent.toLowerCase()}`, false],
+    ];
+    const failed = [];
+    for (const [what, url, hasUnknown] of cases) {
+      const page = await open(browser, origin, url, answers);
+      // An incident opens as a page of its own; the others open the drawer.
+      const inPage = page.locator("main").getByText(name).first();
+      const shown = await (what === "incident" ? inPage.waitFor().then(() => page.locator("main").innerText()) : drawerText(page)).catch((e) => `not open: ${e.message}`);
+      if (process.env.PICTURES) {
+        await page.waitForTimeout(600);
+        await (what === "incident" ? inPage : page.locator(DRAWER).getByText(name).first()).scrollIntoViewIfNeeded().catch(() => {});
+        await page.screenshot({ path: path.join(process.env.PICTURES, `people-${what}.png`) });
+      }
+      const wrong = [!shown.includes(name) && "no name", (shown.includes(known) || shown.includes(unknown) || /local-azure-cli/.test(shown)) && "raw account",
+        hasUnknown && !shown.includes(`이름을 모르는 계정 (${unknown.slice(0, 8)}…)`) && "unknown account", page.errors.length && page.errors.join()].filter(Boolean);
+      if (wrong.length) failed.push(`${what}: ${wrong.join(", ")}\n${shown.slice(0, 900)}`);
+      await page.context().close();
+    }
+    assert.deepEqual(failed, []);
   },
 
   async "the audit history shows people by name, and an unknown account as one"(browser, origin) {

@@ -42,7 +42,7 @@
     // ---- who switched what ----
     const onOff = (v) => (v ? T("켬", "On") : T("끔", "Off"));
     const changedRule = (e) => { const x = byId(e.rule_id); return x ? ruleName(x) : tx(NAME[e.rule_id]) || said(e.title_ko, e.title_en) || e.rule_id; };
-    const person = (e) => e.actor_name || e.actor_id || T("알 수 없음", "Unknown");
+    const person = (e) => e.actor_name || personName(e, "actor_id") || T("알 수 없음", "Unknown");
     async function loadChanges(more) {
       const log = st.log, run = (log.run = (log.run || 0) + 1);
       try {

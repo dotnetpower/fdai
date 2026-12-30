@@ -487,6 +487,12 @@ pub fn build_console_alert_deep_link(
         "/operations/change-calendar"
     } else if kind.contains("guard") || kind.contains("policy") {
         "/governance/rules"
+    } else if kind.starts_with("alert_mute_") {
+        // The notice is no alert. The list of mutes shows what it is about.
+        return match base_url.and_then(sanitize_console_base_url) {
+            Some(base) => format!("{base}/operations/alert-quality?list=muted"),
+            None => String::from("/operations/alert-quality?list=muted"),
+        };
     } else {
         "/operations/live"
     };
@@ -1139,6 +1145,7 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
 }
 
 mod alert_digest;
+pub(crate) mod alert_mutes;
 mod amended_alerts;
 pub(crate) use amended_alerts::{amend_security_alert, forget_told_alert, reopen_security_alert};
 pub(crate) mod change_alerts;
@@ -1229,16 +1236,31 @@ async fn dispatch_alert_checked(
     if decision == AlertDeltaDecision::SuppressCooldown {
         // A second act in the same minutes sends no second message, but the Console shows it.
         if deferrable {
-            store_alert(pg_client, &alert_id, &event).await?;
+            store_alert(pg_client.as_deref_mut(), &alert_id, &event).await?;
+            is_muted(pg_client, &alert_id, &event).await;
         }
         return Ok(decision);
     }
 
     let stored = store_alert(pg_client.as_deref_mut(), &alert_id, &event).await;
 
+    if is_muted(pg_client.as_deref_mut(), &alert_id, &event).await {
+        // The next one after the end of the mute is told at once.
+        forget_sent_alert(&event, part.unwrap_or_default());
+        remember_recent(alert_id, event, decision, false);
+        return stored.map(|()| decision);
+    }
     let webhook_ok = send_alert(pg_client, &alert_id, &event, deferrable, now_secs).await;
     remember_recent(alert_id, event, decision, webhook_ok);
     stored.map(|()| decision)
+}
+
+/// Whether a person muted the message of this alert. Without a database nothing is muted.
+async fn is_muted(pg_client: Option<&mut PgWireClient>, alert_id: &str, event: &OperationalAlertEvent) -> bool {
+    match pg_client {
+        Some(client) => alert_mutes::keeps_quiet(client, alert_id, event).await,
+        None => false,
+    }
 }
 
 /// Sends one message to every channel that is set up. `true` when a channel accepted it.
@@ -1440,7 +1462,9 @@ fn instant_mail(
     settings: &MailSettings,
 ) -> Result<Option<AlertTarget>, &'static str> {
     let severity = event.severity.as_str();
-    if settings.levels.timing(severity) != MailTiming::Now {
+    // That somebody muted alerts must reach everybody who gets any alert by mail.
+    let is_notice = event.source == alert_mutes::SOURCE && !settings.levels.are_all_off();
+    if settings.levels.timing(severity) != MailTiming::Now && !is_notice {
         return Ok(None);
     }
     let mail = render_event(alert_id, event, console_url, settings.lang);

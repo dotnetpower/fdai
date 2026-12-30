@@ -149,10 +149,7 @@
         ? (actorDisplay + "에서 " + targetLabel + " 대상 '" + (remediationLabel || actionLabel) + "' 작업을 기록했습니다.")
         : rawSummary);
       var sub = summaryNote.length > 96 ? (summaryNote.slice(0, 95) + "…") : summaryNote;
-      var targetIcon = item.target_icon || "/azure-icons/monitor.svg";
-      if (targetIcon === "/azure-icons/monitor.svg" && /load-?balancer/i.test(rawTarget + " " + (item.resource_type || ""))) {
-        targetIcon = "/azure-icons/load-balancer.svg";
-      }
+      var targetIcon = item.target_icon || "/azure-icons/resource-graph.svg";
       var statusClean = (item.status_ko === "원장 기록 완료") ? "기록됨" : (item.status_ko || "기록됨");
       return withAuditWords({
         seq: seq,

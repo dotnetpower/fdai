@@ -198,6 +198,26 @@ for kind in Deployment CronJob; do
   eq "$(fdai_kv_aks_attach fdai-kv-core K <<<"$once")" "$once" "attach twice $kind"
 done
 
+# 9b. AKS: the Console gets the names of the secrets per identity, never a value.
+eval "$(declare -f fdai_kv_aks_classes | sed '1s/.*/kv_classes_real ()/')"
+fdai_kv_aks_classes() { [[ ! -f "$MOCK_DIR/classes-error" ]] || return 1; cat "$MOCK_DIR/classes.json"; }
+(
+  # shellcheck disable=SC2030  # only for this block
+  FDAI_KV_NAME=kv-mock SUB_ID=sub-1 RG=rg-mock
+  { fdai_kv_spc_json fdai fdai-kv-core CID-core t fdai-database-url=A,B operator-control-token=C
+    fdai_kv_spc_json fdai fdai-kv-settings-core CID-core t fdai-settings-secrets= fdai-database-url=A
+    fdai_kv_spc_json fdai fdai-kv-console CID-con t fdai-database-url=A
+    fdai_kv_spc_json fdai someone-else CID-x t other=A
+  } | jq -cs '{items:.}' > "$MOCK_DIR/classes.json"
+  names="$(fdai_kv_aks_reads_env fdai)"
+  eq "$(sed 's/^FDAI_VAULT_READS_B64=//' <<<"$names" | tr -- '-_' '+/' | base64 -d | jq -c '[.[] | [.c, (.v | split("/") | [.[2], .[4], .[8]] | join(" ")), .s]]')" \
+    '[["cid-con","sub-1 rg-mock kv-mock",["fdai-database-url"]],["cid-core","sub-1 rg-mock kv-mock",["fdai-database-url","fdai-settings-secrets","operator-control-token"]]]' "names per identity"
+  echo '{}' > "$MOCK_DIR/classes.json"; eq "$(fdai_kv_aks_reads_env fdai)" "FDAI_VAULT_READS_B64=" "no Key Vault clears an older list"
+  touch "$MOCK_DIR/classes-error"; eq "$(fdai_kv_aks_reads_env fdai || echo "rc=$?")" "rc=1" "unreadable keeps the older list"
+) || exit 1
+rm "$MOCK_DIR/classes-error"
+eval "$(declare -f kv_classes_real | sed '1s/.*/fdai_kv_aks_classes ()/')"
+
 # 10. AKS values: absent, unreadable, and old values are three different things.
 eq "$(rc_of fdai_kv_aks_first_value fdai K fdai-kv-core fdai-db-secret)" 3 "absent"
 ksecret fdai-db-secret K native; eq "$(fdai_kv_aks_first_value fdai K fdai-kv-core fdai-db-secret)" native "older installation"

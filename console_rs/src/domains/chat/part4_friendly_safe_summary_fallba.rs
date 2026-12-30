@@ -1512,6 +1512,7 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
         || is_rule_prompt(trimmed)
         || is_security_prompt(trimmed)
         || is_iam_identity_prompt(trimmed)
+        || outside_tools::is_about_tools(&trimmed.to_lowercase())
     {
         return ConversationalKind::Operational;
     }
@@ -1977,6 +1978,7 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
         "help me",
         "how do i use",
     ];
+    // What connected tools can do is no question about the assistant.
     if IDENTITY_PATTERNS.iter().any(|p| cleaned.contains(p)) {
         return ConversationalKind::IdentityOrCapability;
     }

@@ -258,6 +258,7 @@ fn monitoring_of(found: &Value) -> Monitoring {
     let stopped: Vec<&str> = controls
         .iter()
         .filter(|c| STOPPED.contains(&c["operational_state"].as_str().unwrap_or_default()))
+        .filter(|c| found["first_check_running"] != true || c["operational_state"] != "unobserved")
         .filter_map(|c| c["control_id"].as_str())
         .collect();
     let causes = console_summary(found)["causes"]

@@ -12,7 +12,12 @@
       if (s.includes("key-vault") || s.includes("keyvault") || s.includes("secret")) return "/azure-icons/key-vault.svg";
       if (s.includes("network") || s.includes("load-balancer") || s.includes("vnet") || s.includes("nsg")) return "/azure-icons/network-security-group.svg";
       if (s.includes("vm") || s.includes("compute")) return "/azure-icons/vm-scale-sets.svg";
-      return "/azure-icons/monitor.svg";
+      return "/azure-icons/resource-graph.svg";
+    }
+
+    /** Icon of a target by its ID. `kind`, such as a rule or an area, counts only when the ID tells no type. */
+    function iconOfTarget(ref, kind) {
+      return iconForResourceType(window.fdaiProducts?.typeOfId?.(ref) ? ref : kind || ref);
     }
 
     function shortRef(raw) {
@@ -135,7 +140,7 @@
           humanTitle: tileTitle,
           target: incResource || inc.correlation_id || "-",
           targetHuman: targetName,
-          icon: iconForResourceType(wholeSub ? "subscription" : (liveRefType(incResource) || inc.vertical)),
+          icon: wholeSub ? iconForResourceType("subscription") : iconOfTarget(incResource, inc.vertical),
           agent: hActor(leadAgent),
           agentIcon: `/agent-icons/${liveAgentId(leadAgent) || "pantheon"}.svg`,
           stage: isResolved ? 5 : 2,
@@ -194,7 +199,7 @@
           humanTitle: parsed.title,
           target: auditTarget,
           targetHuman: auditTarget,
-          icon: iconForResourceType(liveRefType(ev.target) || ev.resource_type || ev.rule_id),
+          icon: iconOfTarget(ev.target, ev.resource_type || ev.rule_id),
           agent: actorName,
           agentIcon: `/agent-icons/${actorSlug}.svg`,
           stage: isDenyEv ? 4 : (isHilEv ? 3 : 5),
@@ -238,7 +243,7 @@
           humanTitle: `${leaf} · ${ruleKo}`,
           target: leaf,
           targetHuman: leaf,
-          icon: iconForResourceType(h.rule_id || h.target),
+          icon: iconOfTarget(h.target, h.rule_id),
           agent: "Var",
           agentIcon: "/agent-icons/var.svg",
           stage: 3,
@@ -481,7 +486,7 @@
             kind: h.action_kind || "",
             time: formatEventClockWithDate(h.created_at || it.opened_at),
             shortTime: shortIncidentTime(h.created_at || it.opened_at),
-            actor: hActor(h.actor || it.lead_agent || "Heimdall"),
+            actor: h.actor_name || hActor(h.actor || it.lead_agent || "Heimdall"),
             actorIcon: `/agent-icons/${String(h.actor || "heimdall").toLowerCase()}.svg`,
             category: said.over ? "verify" : "observe",
             catLabel: opsTx(...(said.over ? ["종결", "Closed"] : ["탐지", "Detected"])),
@@ -511,7 +516,7 @@
             kind: ivAct,
             time: formatEventClockWithDate(iv.recorded_at),
             shortTime: shortIncidentTime(iv.recorded_at),
-            actor: String(iv.actor || "").replace(/^local-azure-cli:/, "") || opsTx("운영자", "Operator"),
+            actor: personName(iv, "actor") || opsTx("운영자", "Operator"),
             actorIcon: "",
             category: ivAct === "triage_status" && iv.target_status === "resolved" ? "verify" : "approval",
             catLabel: opsTx(...(ivAct === "hil_request" ? ["승인 요청", "Approval request"] : ["사람이 한 일", "By a person"])),
@@ -655,7 +660,7 @@
           sub: rawSub,
           resource: resKo,
           origin: it.origin === "human-manual" ? "운영자 수동 등록" : "자동 감지",
-          icon: iconForResourceType(it.vertical),
+          icon: iconOfTarget(resRaw, it.vertical),
           tone: isResolved ? "live" : (needsApproval ? "human" : sevMeta.tone),
           status: statusLabel,
           severity: sevMeta.label,
@@ -793,7 +798,7 @@
           effect: notes.effect ? opsTx(...notes.effect) : "",
           action: actKo,
           sub: defaultSub,
-          icon: iconForResourceType(liveRefType(it.target_resource_ref) || it.rule_id || it.target_resource_ref),
+          icon: iconOfTarget(it.target_resource_ref, it.rule_id),
           tone,
           status: statusKo,
           urgent: isPending && ttlMin !== null && ttlMin <= 15,
@@ -1007,7 +1012,7 @@
           listHint: desc.listHint,
           resource: desc.place,
           typeLabel: String(f.resource_ref || "").includes("/") ? hRes(f.resource_ref) : "",
-          icon: iconForResourceType(String(f.resource_ref || "").match(/providers\/([^/]+\/[^/]+)/i)?.[1] || f.resource_ref || "", ""),
+          icon: iconOfTarget(f.resource_ref || ""),
           exposure,
           expLabel,
           conf,
@@ -1198,7 +1203,7 @@
           rawReasonCode: it.reason_code || "",
           reasonCode,
           filterFacts: { severity: it.severity, status: out, scope: it.subscription || it.scope_ref },
-          icon: iconForResourceType(it.rule_ref || it.resource_ref),
+          icon: iconOfTarget(it.resource_ref, it.rule_ref),
           ver: baselineVersionText(it.generation_id),
           outcome: out,
           valuesCollected: false,

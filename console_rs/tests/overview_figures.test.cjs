@@ -322,15 +322,16 @@ test("a check counts as running only when the collector judged it, and every oth
   const { ovWatchSummary } = work(["ovWatchSummary"]);
   const { watchStateOf } = vm.runInNewContext(`${source("templates/shared/rule-problems.js")}; ({ watchStateOf })`, {});
   const live = (control_id, operational_state, evaluation_status) => ({ control_id, operational_state, evaluation_status });
-  const watch = ovWatchSummary(["ok", "caveat", "late", "found", "found-high", "quiet", "empty", "warm", "gone"].map((id) => ({ id, priority: id === "found" ? "medium" : "high" })), {
+  const watch = ovWatchSummary(["ok", "caveat", "late", "found", "found-high", "quiet", "empty", "warm", "started", "gone"].map((id) => ({ id, priority: id === "found" ? "medium" : "high" })), {
     controls: [
       live("ok", "active", "compliant"), live("caveat", "active_with_caveats", "compliant"), live("late", "active", "unobserved"),
       live("found", "active", "violated"), live("found-high", "needs_policy_configuration", "violated"), live("quiet", "degraded_telemetry_silence", "compliant"),
-      live("empty", "needs_policy_configuration", "compliant"), live("warm", "warming_up", "abstained"),
+      live("empty", "needs_policy_configuration", "compliant"), live("warm", "warming_up", "abstained"), live("started", "first_check", "unobserved"),
     ],
   }, watchStateOf);
-  assert.deepEqual(plain(watch.n), { ok: 2, hit: 2, off: 1, set: 1, none: 2, unknown: 1 });
-  assert.equal(watch.total, 9);
+  assert.deepEqual(plain(watch.n), { ok: 2, hit: 2, off: 1, set: 1, check: 1, none: 2, unknown: 1 });
+  assert.equal(watch.total, 10);
+  assert.equal(watch.checking, 1);
   assert.deepEqual(plain(watch.hits.map((c) => c.id)), ["found", "found-high"]);
   assert.deepEqual(plain(watch.off.map((c) => c.id)), ["quiet"]);
   assert.equal(watchStateOf({ ...live("ok", "active", "compliant"), open_critical_alerts: 1 }), "hit", "an unchecked critical alert is never shown as fine");

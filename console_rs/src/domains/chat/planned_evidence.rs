@@ -10,6 +10,7 @@ use fdai_domain_core::conversation_grounding::evidence_plan::{
 };
 use super::application_log_lines::application_log_lines;
 use super::azure_investigation;
+use super::outside_tools;
 use super::change_judgment;
 use super::asked_agents::{asked_agents_rules, asked_agents_voice, other_records_note, read_asked_agents};
 use super::chat_attachment_analyzer::{columns_of_table, ChatAttachmentAnalysis};
@@ -70,7 +71,7 @@ pub(super) fn needs_plan(req: &ParsedStreamRequest, kind: ConversationalKind) ->
 }
 
 /// The last turns, so that "the second one" can be resolved.
-fn recent_turns(messages: &[Value]) -> String {
+pub(super) fn recent_turns(messages: &[Value]) -> String {
     messages[messages.len().saturating_sub(6)..]
         .iter()
         .map(|m| {
@@ -205,6 +206,14 @@ fn may_lack_something(plan: &EvidencePlan) -> bool {
         && plan.lookups.iter().any(|l| azure_investigation::is_from_azure(&l.source) || matches!(l.source.as_str(), "alert" | "incident" | "finding"))
 }
 
+/// Whether an item of a screen was only looked for as an Azure resource and is none, such as a job, an agent
+/// or a policy of FDAI. Its panel can still hold the answer.
+fn is_no_resource(req: &ParsedStreamRequest, planned: &PlannedEvidence) -> bool {
+    let main = planned.plan.lookups.first();
+    req.screen_text.is_item() && planned.plan.intent == "answer" && !planned.plan.live
+        && main.is_some_and(|main| main.source == "resource" && planned.results.iter().filter(|r| azure_investigation::leaves_open(main, r)).all(|r| r.total == Some(0)))
+}
+
 /// A question from a detail panel about the state of a resource also needs what changed it: a stopped
 /// application is explained by who stopped it, and the plan often leaves that out.
 fn read_changes_of_item(plan: &mut EvidencePlan) {
@@ -277,9 +286,8 @@ async fn look_with_first_words(
     }
 }
 
-/// Asks a fast model whether the records hold what the question asks for. Without a reply they are taken
-/// as they are, because the answer itself says what it does not know.
-async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: &ParsedStreamRequest, turns: &str, planned: &mut PlannedEvidence) -> bool {
+/// Asks a fast model whether the records hold what the question asks for. `None` without a reply.
+async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: &ParsedStreamRequest, turns: &str, planned: &mut PlannedEvidence) -> Option<bool> {
     planned.results.iter_mut().for_each(make_safe);
     let mut records = record_texts(planned).join("\n");
     if let Some(mut screen) = req.screen_text.record(&planned.plan) {
@@ -287,9 +295,9 @@ async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: 
         records.push_str(&screen.lines.join("\n"));
     }
     let ask = json!({ "gate": true, "question": &req.raw_prompt, "history": turns, "records": records, "now": now_utc_iso() });
-    let Some(reply) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await else { return false };
+    let reply = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await?;
     azure_investigation::add_usage(&mut planned.usage, &reply["usage"]);
-    reply["available"] == true && reply["holds"] == false
+    if reply["available"] == true { reply["holds"].as_bool().map(|holds| !holds) } else { None }
 }
 
 /// Whether a later question of a conversation still needs the file that came with an earlier one. Without
@@ -320,8 +328,9 @@ pub(super) async fn plan_and_read(
     let catalog = evidence_plan_catalog(&state.db).await?;
     let (turns, screen) = (recent_turns(history), screen_of(req));
     let plan = || fetch_plan(&state.upstream, auth, &req.raw_prompt, &turns, &screen, &catalog);
-    let mut found = plan().await;
-    if found.as_ref().is_none_or(|planned| reads_nothing(&planned.plan)) {
+    let (mut found, mut outside) = tokio::join!(plan(), outside_tools::connected(state, req, history));
+    // The plan knows no outside tools, so it finds nothing to read for a question about one.
+    if found.as_ref().is_none_or(|planned| reads_nothing(&planned.plan) && !outside.is_named()) {
         // Without a plan the question gets a general overview, so one more try is worth its seconds.
         // A busy service can also hand the plan to a smaller model, which leaves the sources out.
         found = plan().await.or(found);
@@ -336,7 +345,20 @@ pub(super) async fn plan_and_read(
             }
             None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
-    if req.asked_agents.is_empty() && !req.screen_text.is_item() && (reads_nothing(&planned.plan) || status_overview::is_general(&req.raw_prompt)) {
+    let answers = |plan: &EvidencePlan| matches!(plan.intent.as_str(), "answer" | "chat");
+    let of_outside = outside.is_named() && answers(&planned.plan);
+    let mut outside_read = false;
+    // A question about a tool that is not connected is answered with that, and with nothing else.
+    let asks_missing = !matches!(planned.plan.intent.as_str(), "change_resource" | "open_incident" | "send_report" | "schedule_check" | "remember" | "forget" | "support_request");
+    if let Some(record) = outside.take_missing().filter(|_| asks_missing) {
+        planned.plan.lookups.retain(|l| l.source != "feature");
+        planned.results.push(record);
+        outside_read = true;
+    }
+    if !of_outside && !outside_read && !outside.is_empty() && reads_nothing(&planned.plan) && !status_overview::is_general(&req.raw_prompt) {
+        outside_read = outside.read(state, auth, req, history, &mut planned, progress).await;
+    }
+    if !of_outside && !outside_read && req.asked_agents.is_empty() && !req.screen_text.is_item() && (reads_nothing(&planned.plan) || status_overview::is_general(&req.raw_prompt)) {
         status_overview::ask_for_status(&mut planned.plan);
     }
     status_overview::add_parts(&mut planned.plan);
@@ -375,6 +397,7 @@ pub(super) async fn plan_and_read(
         actor_names::name_people(state, auth, &mut records).await;
         records
     };
+    let from_outside = std::mem::take(&mut planned.results);
     let (results, notes, written, judged, guarded) = tokio::join!(
         records,
         notes_of(&state.db, &req.viewer),
@@ -385,6 +408,7 @@ pub(super) async fn plan_and_read(
     (planned.results, planned.notes) = (results, notes);
     status_overview::only_counts(&planned.plan, &mut planned.results);
     planned.results.extend(written);
+    planned.results.extend(from_outside);
     let (judged_records, mut judged): (Vec<LookupResult>, Vec<Option<Value>>) = judged.into_iter().unzip();
     planned.results.extend(judged_records);
     let mut judged = judged.drain(..).next().flatten();
@@ -439,19 +463,41 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
+    if of_outside {
+        // That the own records hold nothing about it is no part of an answer about another service.
+        planned.results.retain(|r| r.total != Some(0));
+        planned.results.iter_mut().for_each(make_safe);
+        outside_read = outside.read(state, auth, req, history, &mut planned, progress).await;
+    }
+    if outside_read {
+        // It was read as small talk or as unclear only because the plan knows no outside tools.
+        planned.plan.intent = String::from("answer");
+        planned.plan.clarify.clear();
+    }
+    let only_outside = outside_read && !["azure", "애저"].iter().any(|name| req.raw_prompt.to_lowercase().contains(name));
     // The clusters were asked for the app of an order just now, so there is nothing left to look for.
     let clusters_read = judged.as_ref().is_some_and(|j| j["apps"].is_object());
     let revisions_read = revision_orders::is_meant(&planned.plan) && revision_orders::is_read(judged.as_ref());
     let of_app = !planned.plan.order.app.is_empty() || !change_judgment::apps_found(judged.as_ref()).is_empty();
+    let (left_open, no_resource) = (needs_a_look(&planned), is_no_resource(req, &planned));
     if firewall_order.is_none() && planned.plan.intent == "change_resource" && (revisions_read || clusters_read && of_app || planned_orders::lacks_its_app(&req.raw_prompt, &planned.plan)) {
         planned.plan.live = false;
-    } else if is_unknown || firewall_order.is_none() && (needs_a_look(&planned) || may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
+    } else if only_outside {
+        planned.plan.live = false;
+    } else if is_unknown || firewall_order.is_none() && left_open && !no_resource {
         planned.plan.live = true;
+    } else if firewall_order.is_none() && (left_open || may_lack_something(&planned.plan)) {
+        planned.plan.live = records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(left_open);
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
     if planned.plan.live {
         look_with_first_words(state, auth, req, history, &turns, &mut planned, progress).await;
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
+        // Neither the stored records nor Azure settled it, or they lead to something that a tool knows.
+        if !outside_read && !outside.is_empty() && answers(&planned.plan) {
+            planned.results.iter_mut().for_each(make_safe);
+            outside.read(state, auth, req, history, &mut planned, progress).await;
+        }
     }
     planned.results.iter_mut().for_each(make_safe);
     let approvals = state.stencil.is_panel_enabled("hil-queue");
@@ -498,7 +544,7 @@ pub(super) async fn read_with_document(
         azure_investigation::add_usage(&mut planned.usage, &usage);
     }
     planned.results.iter_mut().for_each(make_safe);
-    if records_lack_the_answer(state, auth, req, &turns, &mut planned).await {
+    if records_lack_the_answer(state, auth, req, &turns, &mut planned).await == Some(true) {
         planned.plan.live = true;
         azure_investigation::look(state, auth, req, &turns, &mut planned, progress).await;
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
@@ -648,7 +694,7 @@ const RECORD_RULES: &str = "\
 /// Names the text of the rules that go to the model with the records.
 pub(super) fn record_rules_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, azure_investigation::RULES].concat()))
+    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, azure_investigation::RULES, outside_tools::RULES].concat()))
 }
 
 impl PlannedEvidence {
@@ -715,7 +761,7 @@ fn record_numbers(evidence: &str, req: &ParsedStreamRequest, history: &[Value]) 
 
 /// The text of every record, as long as all of them together may be.
 pub(super) fn record_texts(planned: &PlannedEvidence) -> Vec<String> {
-    let records_chars = if planned.has_azure() {
+    let records_chars = if planned.has_azure() || planned.results.iter().any(|r| r.source == outside_tools::SOURCE) {
         RECORDS_CHARS_WITH_AZURE
     } else if planned.has_document() {
         RECORDS_CHARS_WITH_DOCUMENT
@@ -797,6 +843,9 @@ pub(super) fn planned_payload(
         text.push_str(&azure_investigation::gaps_text(planned));
     } else if req.screen_text.is_item() && planned.plan.intent == "answer" {
         text.push_str(if english { ONLY_RECORDS_EN } else { ONLY_RECORDS_KO });
+    }
+    if planned.results.iter().any(|r| r.source == outside_tools::SOURCE) {
+        text.push_str(outside_tools::RULES);
     }
     text.push_str(&asked_agents_voice(&req.asked_agents));
 
@@ -1005,6 +1054,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "permission" => "FDAI가 할 수 있는 일",
         "mitigation" => "WAF 보호 상태",
         "azure" => "Azure 실시간 조회",
+        "outside" => "외부 도구",
         "screen" => "보고 있는 화면",
         "status" => "지금 상태",
         "alert" => "알림",
@@ -1038,6 +1088,7 @@ fn source_label_en(source: &str) -> &'static str {
         "permission" => "What FDAI can do",
         "mitigation" => "Firewall protection",
         "azure" => "Live look into Azure",
+        "outside" => "Outside tool",
         "screen" => "The open screen",
         "status" => "Current state",
         "alert" => "Alerts",
@@ -1047,6 +1098,9 @@ fn source_label_en(source: &str) -> &'static str {
 
 /// The label of what was read, with the agent whose records they are.
 fn result_label(result: &LookupResult, english: bool) -> String {
+    if let Some((server, _)) = result.what.split_once(": ").filter(|_| result.source == outside_tools::SOURCE) {
+        return format!("{} {server}", if english { source_label_en(&result.source) } else { source_label(&result.source) });
+    }
     match (result.agent, english) {
         ("", true) => source_label_en(&result.source).to_string(),
         ("", false) => source_label(&result.source).to_string(),
@@ -1086,6 +1140,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "document" | "product" => ("documents", "/governance/documents"),
         "log" => ("live", "/operations/live"),
         "alert" => ("alert-quality", "/operations/alert-quality"),
+        "outside" => ("settings-integrations", "/settings/integrations"),
         _ => ("audit", "/evidence/audit"),
     }
 }
@@ -1124,11 +1179,13 @@ pub(super) fn apply_plan_to_bundle(
         }
         return;
     }
+    bundle.answer_text = outside_tools::only_known_links(&bundle.answer_text, planned);
     bundle.citations = planned
         .results
         .iter()
         // That an asked agent recorded nothing is an answer too.
         .filter(|r| (r.before_records || r.total.is_some_and(|t| t > 0 || !r.agent.is_empty())) && !["me", "attachment", super::screen_text::SOURCE].contains(&r.source.as_str()))
+        .filter(|r| r.what != outside_tools::CONNECTED)
         .enumerate()
         .map(|(i, r)| {
             let (panel, path) = source_screen(&r.source);

@@ -24,6 +24,11 @@ pub const REQ_EXTENSION_TYPE: &str = "extension_type";
 
 /// Microsoft's own application behind Defender for Cloud; the same in every tenant.
 const DEFENDER_APP_ID: &str = "8edd93e1-2103-40b4-bd70-6e34e586362d";
+/// Microsoft's own application behind Application Insights smart detection; the same in every tenant.
+const SMART_ALERTS_APP_ID: &str = "3af5a1e8-2459-45cb-8683-bcd6cccbcc13";
+const SMART_DETECTION_GROUP: &str = "Application Insights Smart Detection";
+/// "Microsoft Defender for Databases", which carries out what the plan of the subscription says.
+const DATABASE_DEFENDER_APP_ID: &str = "4bf1d72f-eee1-495f-b12c-2e60a0cc3a5a";
 const DEFENDER_PUBLISHER: &str = "microsoft.azure.azuredefenderforservers";
 const DEFENDER_TYPES: [&str; 2] = ["mde.linux", "mde.windows"];
 const AKS_PUBLISHER: &str = "microsoft.aks";
@@ -47,6 +52,37 @@ pub fn is_aks_cluster_id(resource_id: &str) -> bool {
 pub fn may_be_managed_extension_install(ev: &MandatoryArmEvent) -> bool {
     is_vm_extension_write(&ev.operation)
         && (is_defender(ev) || request_scalar(ev, REQ_INSTALLER_RESOURCE).is_some())
+}
+
+/// Whether the token belonged to Defender for Cloud itself.
+pub(super) fn is_installed_by_defender(ev: &MandatoryArmEvent) -> bool {
+    is_defender(ev)
+}
+
+/// Whether Defender itself changed the protection of a resource because its plan changed.
+pub(super) fn is_changed_by_defender(ev: &MandatoryArmEvent) -> bool {
+    is_defender(ev) || request_scalar(ev, REQ_INSTALLER_APP_ID).is_some_and(|id| id.eq_ignore_ascii_case(DATABASE_DEFENDER_APP_ID))
+}
+
+/// Whether Azure made its own action group, which it adds with every Application Insights resource. Its
+/// token names the installer, and the group has the one name that Azure gives it.
+pub(super) fn is_smart_detection_group(ev: &MandatoryArmEvent) -> bool {
+    ev.operation.trim().eq_ignore_ascii_case("microsoft.insights/actiongroups/write")
+        && request_scalar(ev, REQ_INSTALLER_APP_ID).is_some_and(|id| id.eq_ignore_ascii_case(SMART_ALERTS_APP_ID))
+        && resource_name(ev).eq_ignore_ascii_case(SMART_DETECTION_GROUP)
+}
+
+fn resource_name(ev: &MandatoryArmEvent) -> &str {
+    ev.resource_id.trim().trim_end_matches('/').rsplit('/').next().unwrap_or("")
+}
+
+/// Writes and deletions whose installer decides, so the collectors keep who it was.
+#[must_use]
+pub fn keeps_installer(operation: &str) -> bool {
+    is_vm_extension_write(operation)
+        || super::protection_agents::is_vm_extension_delete(operation)
+        || super::extended_control_rules::is_resource_protection_write(operation)
+        || operation.trim().eq_ignore_ascii_case("microsoft.insights/actiongroups/write")
 }
 
 fn is_defender(ev: &MandatoryArmEvent) -> bool {
@@ -138,5 +174,30 @@ mod tests {
         }
         let run = "Microsoft.Compute/virtualMachines/runCommand/action";
         assert!(alerts(run, "MDE.Linux", &[DEFENDER, MDE[0], MDE[1]]), "a command is never an installation");
+    }
+
+    #[test]
+    fn azures_own_action_group_is_no_change_of_monitoring() {
+        let alerts = |app: &str, name: &str, operation: &str, on: bool| {
+            let mut ev = MandatoryArmEvent {
+                operation: operation.into(),
+                resource_id: format!("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Insights/actionGroups/{name}"),
+                caller: "caller".into(),
+                status: "Succeeded".into(),
+                timestamp_ms: 1_780_272_000_000,
+                is_enabled_after: Some(on),
+                ..MandatoryArmEvent::default()
+            };
+            ev.request_scalars.insert(REQ_INSTALLER_APP_ID.into(), app.into());
+            let input = MandatoryMonitoringInput { arm_events: vec![ev], now_ms: 1_780_272_000_000, ..Default::default() };
+            let report = evaluate_mandatory_monitoring(&input, &MandatoryMonitoringPolicy::default());
+            report.findings.iter().any(|f| f.control_id == "fdai.mon.al-14" && f.status == MandatoryEvaluationStatus::Violated)
+        };
+        let write = "Microsoft.Insights/actionGroups/write";
+        assert!(!alerts(SMART_ALERTS_APP_ID, SMART_DETECTION_GROUP, write, true));
+        assert!(alerts(SMART_ALERTS_APP_ID, SMART_DETECTION_GROUP, write, false), "turned off");
+        assert!(alerts(SMART_ALERTS_APP_ID, "ops-team", write, true), "another group");
+        assert!(alerts("00000000-0000-0000-0000-000000000001", SMART_DETECTION_GROUP, write, true), "the name proves nothing");
+        assert!(alerts(SMART_ALERTS_APP_ID, SMART_DETECTION_GROUP, "Microsoft.Insights/actionGroups/delete", true));
     }
 }

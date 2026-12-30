@@ -13,6 +13,7 @@ use crate::azure_log_observer_telemetry::{build_admin_alerts_from_activity_candi
 use crate::realtime_admin_alert_bridge::{
     dispatch_beside_webhooks, dispatch_realtime_admin_alerts, AdminAlertSignal, MAX_ADMIN_ALERTS_PER_CALL,
 };
+use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// So few alerts are easier to read one by one.
@@ -97,7 +98,7 @@ fn signal_of(event: &ActivityLogEventItem) -> Option<AdminAlertSignal> {
     .pop()
 }
 
-pub(super) fn plan(read: &ActivityLogOutcome) -> Alerts {
+pub(super) fn plan(read: &ActivityLogOutcome, mutes: &ActiveMutes) -> Alerts {
     let mut alerts = Alerts::default();
     let (mut late, mut again) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
@@ -131,6 +132,9 @@ pub(super) fn plan(read: &ActivityLogOutcome) -> Alerts {
             alerts.threats.insert(event.event_id.clone(), Threat { key: key.clone(), sends_message });
         }
         let Some(mut signal) = signal else { continue };
+        if !is_threat && mutes.covers_change(&event.operation, &event.caller, &event.resource_id, &signal.severity) {
+            continue;
+        }
         let is_over = signal.dedup_key.starts_with("activity-outage:")
             && ended.get(event.resource_id.as_str()).is_some_and(|end| *end > event.timestamp.as_str());
         if let Some(inbox_key) = read.windows.maybe_told.get(&key) {

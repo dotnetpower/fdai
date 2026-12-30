@@ -278,6 +278,7 @@ AzureActivity \
 'microsoft.authorization/policyassignments/delete', 'microsoft.authorization/policyassignments/write', \
 'microsoft.authorization/policyexemptions/write', \
 'microsoft.authorization/locks/delete', 'microsoft.security/pricings/write', \
+'microsoft.security/defenderforstoragesettings/write', \
 'microsoft.web/sites/basicpublishingcredentialspolicies/write', 'microsoft.web/sites/slots/basicpublishingcredentialspolicies/write', \
 'microsoft.cognitiveservices/accounts/listkeys/action', 'microsoft.cognitiveservices/accounts/regeneratekey/action', \
 'microsoft.cognitiveservices/accounts/deployments/write', \
@@ -345,6 +346,8 @@ AzureActivity \
     or OperationNameValue endswith '/listcredential/action' \
     or OperationNameValue endswith '/listcredentials/action' \
     or OperationNameValue endswith '/listadminkeys/action' \
+    or OperationNameValue endswith '/advancedthreatprotectionsettings/write' \
+    or OperationNameValue endswith '/securityalertpolicies/write' \
     or OperationNameValue endswith '/listsas/action' \
     or OperationNameValue endswith '/sharedkeys/action' \
     or OperationNameValue endswith '/listclusterusercredential/action' \
@@ -398,14 +401,17 @@ AzureActivity \
     PolicyEffect = tostring(Req.properties.parameters.effect.value), \
     KeyName = coalesce(tostring(Req.keyName), tostring(Req.keyType), tostring(Req.KeyType)), \
     AccessSeconds = tostring(Req.durationInSeconds), \
-    LocalAuthOff = tostring(Req.properties.disableLocalAuth) \
+    LocalAuthOff = tostring(Req.properties.disableLocalAuth), \
+    DefenderOn = tostring(Req.properties.isEnabled), \
+    DefenderOwnSetting = tostring(Req.properties.overrideSubscriptionLevelSettings), \
+    ProtectionState = tostring(Req.properties.state) \
 | order by TimeGenerated asc \
 | take 5000";
 
 /// Request-body projection shared with the direct ARM reader: `(column, JSON pointer)` for every
 /// body value [`LA_AZURE_ACTIVITY_10M_KQL`] projects (a unit test keeps the two equal). A column may
 /// repeat when resource providers use different paths; real bodies carry only one of them.
-pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 44] = [
+pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 47] = [
     ("Location", "/location"),
     ("RoleDefinitionId", "/properties/roleDefinitionId"),
     ("PrincipalId", "/properties/principalId"),
@@ -450,10 +456,13 @@ pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 44] = [
     ("KeyName", "/KeyType"),
     ("AccessSeconds", "/durationInSeconds"),
     ("LocalAuthOff", "/properties/disableLocalAuth"),
+    ("DefenderOn", "/properties/isEnabled"),
+    ("DefenderOwnSetting", "/properties/overrideSubscriptionLevelSettings"),
+    ("ProtectionState", "/properties/state"),
 ];
 
 /// Projected column -> `MandatoryArmEvent.request_scalars` key.
-const REQUEST_SCALAR_COLUMNS: [(&str, &str); 15] = [
+const REQUEST_SCALAR_COLUMNS: [(&str, &str); 17] = [
     ("SoftDeleteState", engine::REQ_SOFT_DELETE_STATE),
     ("FederatedIssuer", engine::REQ_FEDERATED_ISSUER),
     ("FederatedSubject", engine::REQ_FEDERATED_SUBJECT),
@@ -469,6 +478,8 @@ const REQUEST_SCALAR_COLUMNS: [(&str, &str); 15] = [
     ("KeyName", engine::REQ_KEY_NAME),
     ("AccessSeconds", engine::REQ_ACCESS_SECONDS),
     ("LocalAuthOff", engine::REQ_LOCAL_AUTH_OFF),
+    ("DefenderOn", engine::REQ_DEFENDER_ON),
+    ("DefenderOwnSetting", engine::REQ_DEFENDER_OWN_SETTING),
 ];
 
 /// Whitelisted request scalars of one projected row; an empty column stays absent so the engine
@@ -486,9 +497,14 @@ fn request_scalars_from_row(r: &Value, operation: &str) -> BTreeMap<String, Stri
     if !digest.is_empty() {
         out.insert(String::from(engine::REQ_SETTINGS_DIGEST), digest);
     }
-    if engine::is_vm_extension_write(operation) {
+    if engine::keeps_installer(operation) {
         use super::extension_installs::{put_installer, APP_ID_COLUMN, RESOURCE_COLUMN};
         put_installer(&mut out, s(r, APP_ID_COLUMN).trim(), s(r, RESOURCE_COLUMN).trim());
+    }
+    // `state` has other meanings elsewhere.
+    let state = s(r, "ProtectionState").trim().to_string();
+    if !state.is_empty() && engine::is_resource_protection_write(operation) {
+        out.insert(String::from(engine::REQ_PROTECTION_STATE), state);
     }
     // Scale sets carry the VM size in `sku.name`; elsewhere `sku.name` means something different.
     if operation

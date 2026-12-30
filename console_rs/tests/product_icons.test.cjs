@@ -36,6 +36,30 @@ test("types that used to show a wrong or a general icon have their own", () => {
   ]) assert.equal(icon(type, ""), file, type);
 });
 
+test("the ID says which part it is, whatever the name or the type of the caller", () => {
+  const { icon, products } = load();
+  const id = (rest, rg = "rg-aks") => `scope-0123456789abcdef/resource-group/${rg}/providers/${rest}`;
+  const NET = "microsoft.network/virtualnetworks";
+  assert.equal(icon(NET, "", id(`${NET}/vnet-a/subnets/snet-a`)), "/azure-icons/subnet.svg");
+  assert.equal(icon("microsoft.sql/servers", "", id("microsoft.sql/servers/s/databases/d")), "/azure-icons/sql-database.svg");
+  assert.equal(icon("", "aks-looks-like-a-cluster", id("microsoft.storage/storageaccounts/staks")), "/azure-icons/storage-account.svg");
+  // A type that says more than the ID stays.
+  assert.equal(icon("compute.function", "", id("microsoft.web/sites/func-a")), "/azure-icons/function-apps.svg");
+  for (const [rest, file] of [
+    ["microsoft.web/sites/app-a", "app-services"],
+    ["microsoft.insights/actiongroups/ag", "alerts"],
+    ["microsoft.insights/scheduledqueryrules/r", "alerts"],
+    ["microsoft.cognitiveservices/locations/koreacentral/resourcegroups/rg/deletedaccounts/a", "azure-openai"],
+    ["microsoft.management/managementgroups/m", "management-groups"],
+    // The name of the group or the resource never picks the icon.
+    ["microsoft.unheard/of/keyvault-storage", "resource-graph"],
+  ]) assert.equal(icon(id(rest), ""), `/azure-icons/${file}.svg`, rest);
+  assert.equal(icon("", "aks-prod", "scope-0123456789abcdef"), "/azure-icons/subscriptions.svg");
+  assert.equal(icon("", "aks-prod", "/subscriptions/11111111-2222-3333-4444-555555555555"), "/azure-icons/subscriptions.svg");
+  assert.equal(icon("", "aks-prod", "scope-0123456789abcdef/resource-group/rg-aks"), "/azure-icons/resource-groups.svg");
+  assert.equal(products.typeOfId("policies/network/deny.rego"), "");
+});
+
 test("a machine shows a product only when its image says so", () => {
   const { icon, products } = load();
   assert.equal(icon("compute.vm", "vm-palo-alto-fortinet", VM), "/azure-icons/virtual-machine.svg");

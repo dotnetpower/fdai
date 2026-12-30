@@ -148,8 +148,8 @@
           moreHref: "/overview/resources?status=failed",
           moreLabel: "전체 보기",
           items: [
-            { icon: "/azure-icons/monitor.svg", title: "pe-events-example", sub: "프라이빗 엔드포인트 · rg-vm-example", href: "/overview/resources?status=failed" },
-            { icon: "/azure-icons/monitor.svg", parent: "pe-events-example", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-example", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/private-endpoint.svg", title: "pe-events-example", sub: "프라이빗 엔드포인트 · rg-vm-example", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/dns-zones.svg", parent: "pe-events-example", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-example", href: "/overview/resources?status=failed" },
           ],
         },
       ],
@@ -716,7 +716,7 @@
           items: shownFail.map((fr) => {
             const p = parseParentChild(fr.id, fr.name);
             return {
-              icon: "/azure-icons/monitor.svg",
+              icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name, fr.id),
               parent: p.parent,
               title: p.name,
               sub: [humanizeType(fr.resource_type), fr.resource_group || ""].filter(Boolean).join(" · "),
@@ -740,7 +740,7 @@
           items: shownStop.map((sr) => {
             const p = parseParentChild(sr.resource_id || sr.id, sr.name);
             return {
-              icon: "/azure-icons/virtual-machine.svg",
+              icon: window.fdaiResolveAzureIcon(sr.resource_type, sr.name, sr.resource_id || sr.id),
               parent: p.parent,
               title: p.name,
               sub: [humanizeType(sr.resource_type), sr.resource_group || ""].filter(Boolean).join(" · "),
@@ -822,7 +822,7 @@
           moreHref: "/operations/incidents",
           moreLabel: "전체 보기",
           items: openInc.slice(0, 4).map((inc) => ({
-            icon: "/azure-icons/monitor.svg",
+            icon: inc.icon || "/azure-icons/monitor.svg",
             title: inc.title || inc.label || inc.id || "진행 중인 장애",
             sub: [inc.severity || inc.tone || "높음", inc.status || inc.raw_status || "진행 중"].filter(Boolean).join(" · "),
             href: inc.deep_link_item ? `/operations/incidents?item=${encodeURIComponent(inc.deep_link_item)}` : "/operations/incidents",
@@ -959,8 +959,8 @@
           moreHref: "/overview/resources?status=failed",
           moreLabel: "전체 보기",
           items: [
-            { icon: "/azure-icons/monitor.svg", title: "pe-postgres-example", sub: "프라이빗 엔드포인트 · rg-private-access-example", href: "/overview/resources?status=failed" },
-            { icon: "/azure-icons/monitor.svg", parent: "pe-events-example", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-example", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/private-endpoint.svg", title: "pe-postgres-example", sub: "프라이빗 엔드포인트 · rg-private-access-example", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/dns-zones.svg", parent: "pe-events-example", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-example", href: "/overview/resources?status=failed" },
           ],
           overflowLabel: "외 5건 더 보기",
           overflowHref: "/overview/resources?status=failed",

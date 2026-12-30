@@ -85,6 +85,25 @@ fn type_in(value: &str) -> String {
     found
 }
 
+/// The type of what an ID names: a resource, "resource-group" or "subscription". Empty for any other value.
+#[must_use]
+pub fn type_of_id(value: &str) -> String {
+    let low = value.trim().trim_end_matches('/').to_ascii_lowercase();
+    let mut parts = low.rsplit('/');
+    let (last, kind, before) = (parts.next().unwrap_or(""), parts.next(), parts.next());
+    if low.contains("/providers/") {
+        let found = type_in(&low);
+        return if found.contains('/') { found } else { String::new() };
+    }
+    let is_scope = |part: &str| part.strip_prefix("scope-").is_some_and(|hash| hash.len() > 7);
+    match kind {
+        Some("resourcegroups" | "resource-group" | "resourcegroup" | "resource-groups") => "resource-group".into(),
+        Some("subscriptions") if before.is_none_or(|b| b.is_empty() || is_scope(b)) => "subscription".into(),
+        None if is_scope(last) => "subscription".into(),
+        _ => String::new(),
+    }
+}
+
 /// The official icon of an Azure type. A part without its own icon has the one of what it belongs to.
 #[must_use]
 pub fn azure_icon(type_or_id: &str) -> Option<&'static str> {
@@ -268,6 +287,24 @@ mod tests {
             "",
         ] {
             assert!(product_of_ref(other).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn an_id_tells_the_type_and_a_name_does_not() {
+        let group = "/subscriptions/s/resourceGroups/rg-aks-sql";
+        for (id, kind) in [
+            (format!("{group}/providers/Microsoft.Network/virtualNetworks/v/subnets/s"), "microsoft.network/virtualnetworks/subnets"),
+            (format!("{group}/providers/Microsoft.Web/sites/kv-app"), "microsoft.web/sites"),
+            (group.to_string(), "resource-group"),
+            ("scope-0123456789abcdef/resource-group/rg".into(), "resource-group"),
+            ("/subscriptions/s/".into(), "subscription"),
+            ("scope-0123456789abcdef".into(), "subscription"),
+            ("compute.vm".into(), ""),
+            ("kv-prod".into(), ""),
+            (String::new(), ""),
+        ] {
+            assert_eq!(type_of_id(&id), kind, "{id}");
         }
     }
 

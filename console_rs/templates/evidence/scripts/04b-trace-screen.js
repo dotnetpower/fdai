@@ -286,7 +286,7 @@
       document.getElementById("evTraceTitle").textContent = tr.title;
       document.getElementById("evTraceSub").textContent = [evTx(fmtNum(tr.spans.length) + "단계", fmtNum(tr.spans.length) + (tr.spans.length === 1 ? " step" : " steps")) + (tr.spanTotal > tr.spans.length ? evTx(" (전체 " + fmtNum(tr.spanTotal) + "단계 중 앞부분)", " (first part of " + fmtNum(tr.spanTotal) + ")") : ""), tr.duration, evShortTime(tr.spans[tr.spans.length - 1].recordedAt)].filter(Boolean).join(" · ");
       var targetHost = document.getElementById("evTraceTarget");
-      targetHost.replaceChildren.apply(targetHost, tr.target ? [window.FdaiParts.resource({ name: tr.target, type: (tr.targetRef.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "" })] : []);
+      targetHost.replaceChildren.apply(targetHost, tr.target ? [window.FdaiParts.resource({ name: tr.target, ref: tr.targetRef, type: (tr.targetRef.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "" })] : []);
       document.getElementById("evTraceCorrChipHost").replaceChildren(makeCopyChip(evTx("추적 번호", "Tracking ID"), traceState.id, evTx("추적 번호를 복사했습니다.", "The tracking ID was copied.")));
 
       var stageHost = document.getElementById("evTraceLifecycle");

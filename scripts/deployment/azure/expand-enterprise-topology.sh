@@ -943,6 +943,11 @@ EOF
   kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service "${K8S_WIRE_ENVS[@]}" >/dev/null
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s
+  # The Console compares the rights of the new identities with what they read. It works without this list too.
+  if [[ -n "$FDAI_KV_NAME" ]] && _vault_reads="$(fdai_kv_aks_reads_env "$K8S_NAMESPACE")"; then
+    kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 "$_vault_reads" >/dev/null \
+      || echo "[expand-enterprise-topology] NOTE: the Console did not get the list of secrets that the new workloads read." >&2
+  fi
 fi
 
 echo "[expand-enterprise-topology] Expanded '${RG}' with ${EDITION} workloads (${WORKLOADS[*]}) & jobs (${JOBS[*]})."

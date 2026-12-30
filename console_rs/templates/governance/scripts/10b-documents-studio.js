@@ -810,7 +810,7 @@
 
         const typeSel = mkEl("select", { className: "cs-select gov-doc-block-type", "aria-label": docT("블록 유형", "Block type") });
         DOC_BLOCK_TYPES.forEach((bt) => {
-          const opt = mkEl("option", { value: bt.key }, bt.label.split(" ")[0]);
+          const opt = mkEl("option", { value: bt.key }, bt.label);
           if (bt.key === blk.type) opt.selected = true;
           typeSel.appendChild(opt);
         });

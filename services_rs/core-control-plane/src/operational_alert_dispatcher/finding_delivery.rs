@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 use super::{
-    build_channel_breaker_upsert_sql, collect_alert_targets, current_unix_secs,
+    alert_mutes, build_channel_breaker_upsert_sql, collect_alert_targets, current_unix_secs,
     evaluate_alert_delta_gate_with_digest, evict_oldest_dedup_key, is_channel_circuit_open, ledger,
     record_channel_outcome, send_timeout, send_to_target, sha256_hex, take_burst_slot,
     AlertDeltaDecision, AlertDispatcherLedger, AlertTarget, OperationalAlertEvent,
@@ -128,6 +128,30 @@ pub(crate) async fn enqueue_finding_deliveries(
     alert_id: &str,
     event: &OperationalAlertEvent,
 ) -> Result<(), &'static str> {
+    if alert_mutes::keeps_quiet(pg, alert_id, event).await {
+        return Ok(());
+    }
+    enqueue(pg, alert_id, event, prepare_delivery).await
+}
+
+/// Queues a message that no repeat gate may drop and that waits up to a day for its channel.
+pub(super) async fn enqueue_notice(
+    pg: &mut PgWireClient,
+    notice_id: &str,
+    event: &OperationalAlertEvent,
+) -> Result<(), &'static str> {
+    let now = current_unix_secs();
+    enqueue(pg, notice_id, event, |id, event, target| prepare_deferred(id, event, target, now)).await?;
+    ensure_delivery_worker();
+    Ok(())
+}
+
+async fn enqueue(
+    pg: &mut PgWireClient,
+    alert_id: &str,
+    event: &OperationalAlertEvent,
+    prepare: impl Fn(&str, &OperationalAlertEvent, &AlertTarget) -> Delivery,
+) -> Result<(), &'static str> {
     let targets = tokio::time::timeout(
         Duration::from_secs(3),
         collect_alert_targets(alert_id, event),
@@ -139,7 +163,7 @@ pub(crate) async fn enqueue_finding_deliveries(
             eprintln!("finding_delivery_email_recipient_unavailable");
             continue;
         }
-        let delivery = prepare_delivery(alert_id, event, target);
+        let delivery = prepare(alert_id, event, target);
         pg.simple_query(&enqueue_sql(&delivery)?)
             .await
             .map_err(|_| "finding_delivery_enqueue_failed")?;
@@ -387,7 +411,14 @@ where
             && target_digest(target) == delivery.target_digest
     });
     let mut breaker_sql = None;
+    // Somebody may have muted it while it waited.
+    let is_muted = alert_mutes::keeps_quiet(pg, &delivery.alert_id, &delivery.event).await;
     let change = match matching {
+        _ if is_muted => json!({
+            "state": "suppressed",
+            "terminal_at": format_utc_rfc3339_now(),
+            "last_error_code": "alert_muted",
+        }),
         None => json!({
             "state": "abandoned",
             "terminal_at": format_utc_rfc3339_now(),

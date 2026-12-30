@@ -162,13 +162,16 @@ pub(crate) async fn keep_standing_alerts(
             }
             forget_sent_alert(&event, &item.part);
         }
-        let (is_untold, result) = record_security_alert(client, &event, &item.part).await;
+        let recorded = record_security_alert(client, &event, &item.part).await;
+        if recorded.is_muted {
+            continue;
+        }
         let sent = Sent { id, event, group_title: item.group_title, line: item.line };
         // The message leaves even when the alert cannot be stored. The next cycle then only stores it.
-        if is_untold {
+        if recorded.is_untold {
             untold.push(sent.clone());
         }
-        match result {
+        match recorded.stored {
             Ok(()) => stored.push(sent),
             Err(code) => eprintln!("[standing-alerts] alert={} not stored: {code}", sent.id),
         }

@@ -502,6 +502,9 @@ notice. Each entry says what does not work, which role on which scope is missing
   permission gets a button only when the inventory shows its exact scope. Otherwise the entry asks you
   to run the update again. A role on Key Vault counts as missing only for a secret that an app reads
   from there, so an installation without a Key Vault needs none.
+- **Secrets on AKS.** Azure does not show which secret an app on AKS reads. The installer and the update
+  give the Console the names of these secrets for each identity, never a value. Until the next update,
+  an older installation on AKS is compared only by role.
 - **Update agent.** An older agent still holds Contributor on the FDAI resource group. The Console
   offers the four narrow roles first and allows Contributor to be removed only when all four exist.
 - **Without the sign-in window.** Every entry has a command that you can send to another administrator.

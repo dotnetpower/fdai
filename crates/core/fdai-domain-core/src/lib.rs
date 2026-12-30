@@ -37,6 +37,7 @@ pub mod cloud_tac_multihop;
 pub mod provenance_anomaly;
 pub mod aks_outbound_connector;
 pub mod change_verification;
+pub mod alert_mute;
 pub mod change_alerts;
 pub mod change_freeze;
 pub mod change_management;

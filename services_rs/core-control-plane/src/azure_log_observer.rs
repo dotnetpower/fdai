@@ -28,6 +28,7 @@ use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 
 use fdai_http_runtime::serde::Serialize;
@@ -330,7 +331,18 @@ impl AzureLogObserverState {
             self.probe_azure_metrics(dsn),
         );
 
-        let alerts = activity_outcome.as_ref().map(activity_alerts::plan).unwrap_or_default();
+        let mutes = match PgConnectionConfig::from_dsn(dsn) {
+            Ok(cfg) => match PgWireClient::checkout_pooled(&cfg).await {
+                Ok(mut client) => {
+                    let mutes = ActiveMutes::load(&mut client).await;
+                    PgWireClient::checkin_pooled(&cfg, client).await;
+                    mutes
+                }
+                Err(_) => ActiveMutes::default(),
+            },
+            Err(_) => ActiveMutes::default(),
+        };
+        let alerts = activity_outcome.as_ref().map(|read| activity_alerts::plan(read, &mutes)).unwrap_or_default();
         alerts.send();
         self.activity_memory.remember(&alerts.raised);
 

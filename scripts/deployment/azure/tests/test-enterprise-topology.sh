@@ -70,7 +70,7 @@ set -uo pipefail
 printf 'kubectl %s\n' "$*" >> "$MOCK_LOG"
 case "$*" in
   *"get secretproviderclass"*)
-    if [[ "${MOCK_KV:-0}" == 1 ]]; then echo '{"items":[{"metadata":{"name":"fdai-kv-core"},"spec":{"parameters":{"keyvaultName":"kv-top","tenantId":"tenant-top"}}}]}'
+    if [[ "${MOCK_KV:-0}" == 1 ]]; then echo '{"items":[{"metadata":{"name":"fdai-kv-core"},"spec":{"parameters":{"clientID":"client-core","keyvaultName":"kv-top","tenantId":"tenant-top","objects":"array:\n  - |\n    objectName: fdai-database-url\n    objectType: secret\n"}}}]}'
     else echo "error: the server doesn't have a resource type \"secretproviderclass\"" >&2; exit 1; fi ;;
   *"get secret fdai-executor-dispatch-secret"*)
     [[ "${MOCK_TOKEN:-0}" == 1 ]] || { echo 'Error from server (NotFound): secrets not found' >&2; exit 1; }
@@ -165,6 +165,7 @@ grep -v '^---' "$MOCK_DIR/applied" | jq -es '
 
 grep -q '"kind":"Secret".*FDAI_EXECUTOR_DISPATCH_TOKEN' "$MOCK_DIR/applied" || fail "the executor token is not created"
 grep -q 'rollout restart' "$MOCK_LOG" || fail "both services read the new token"
+grep -q 'set env deployment/fdai-console-v1 FDAI_VAULT_READS_B64=[A-Za-z0-9_-]' "$MOCK_LOG" || fail "the Console learns what the new identities read"
 
 echo "[test] 4a. A later AKS run keeps the token"
 MOCK_TOKEN=1 MOCK_KV=1 run --runtime aks

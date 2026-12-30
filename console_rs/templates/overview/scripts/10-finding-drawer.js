@@ -345,7 +345,7 @@
         const typeKo = facts.type ? ovHumanize.resourceType(facts.type) : "";
         const isSubscription = facts.type === "subscription";
         return drItemLink({
-          icon: facts.icon || window.fdaiResolveAzureIcon(facts.type || "", parsed.name),
+          icon: facts.icon || window.fdaiResolveAzureIcon(facts.type || "", parsed.name, ref),
           parentPrefix: parsed.parent,
           title: isSubscription ? window.fdaiSubscriptionName?.(ref) || "Azure 구독 전체" : parsed.name,
           sub: [isSubscription ? "Azure 구독" : typeKo, facts.group || extractRgFromArmPath(ref)].filter(Boolean).join(" · "),
