@@ -216,6 +216,21 @@ async fn udr_deployment_needs_a_passing_test_or_the_word_of_the_operator() {
     assert!(argv.contains(&format!("--egress-mode udr --hub-vnet-id {HUB_ID} --egress-next-hop-ip 10.9.0.4")), "{argv}");
     assert!(argv.trim_end().ends_with("--prepare-network") && !argv.contains("--dry-run"), "{argv}");
 
+    assert!(argv.contains("--also-test-hosts api.loganalytics.io,login.microsoft.com,sts.windows.net "), "{argv}");
+
+    // The addresses of the chosen features are tested too, and an unknown feature is refused.
+    let with = |features: Value| {
+        let mut payload = confirmed(&plan);
+        payload["firewall_features"] = features;
+        payload
+    };
+    let (_, refused) = setup.action("prepare_network", with(json!(["telegram", "nonsense"]))).await;
+    assert_eq!(refused["error"], "unknown_firewall_feature");
+    let (code, _) = setup.action("prepare_network", with(json!(["telegram", "azure-alerts"]))).await;
+    assert_eq!(code, StatusCode::OK);
+    setup.tested().await;
+    assert!(setup.argv().contains("--also-test-hosts api.loganalytics.io,api.telegram.org,login.microsoft.com,sts.windows.net "));
+
     // A new plan with another region does not inherit the result; the first inputs still match it.
     let moved = setup.plan(json!({"region": "westus3"})).await;
     assert_eq!(moved["network_test"]["result"]["matches_plan"], false);

@@ -1301,7 +1301,7 @@
     networkTestFixFirst: "Correct the setup first", networkTestLive: "Steps and log",
     networkTestApprove: "Confirm and start the test",
     networkTestAsk: (rg, sub) => `This creates network resources and a temporary container in the resource group ${rg} under the subscription ${sub}. It can incur cost.`,
-    copyFirewall: "Copy firewall addresses", copyBlocked: "Copy blocked addresses", networkDetailTitle: "Details for the network team", copyNetworkDetail: "Copy the details", copyForNetworkTeam: "Copy for the network team", downloadExcel: "Download Excel",
+    copyFirewall: "Copy firewall addresses", copyBlocked: "Copy blocked addresses", networkDetailTitle: "Details for the network team", copyNetworkDetail: "Copy the details", downloadExcel: "Download Excel",
     dryRunHelp: "Asks Azure whether it accepts the planned resources: policies, names, region, sizes, quota, database and release. Nothing changes. The deployment starts with the same check.",
     dryRunStart: "Start the dry run", dryRunAgain: "Run again", dryRunClean: "No problem · 0 Azure changes", dryRunNotes: count => `${count} to look at · 0 Azure changes`, dryRunResults: count => `What was checked (${count})`, dryRunStale: "Inputs changed since the last run",
     deployHeading: "Deployment", deployOpen: "Deploy", deployAnyway: "Deploy anyway",
@@ -1318,6 +1318,12 @@
     installationReportNote: hub => `When the installation is done, the subscription ID, version, region, and a hash that tells installations apart go to ${hub}. Later updates keep your choice.`,
     installationSerialOpen: "Enter a customer installation serial (optional)",
     refSettings: "All settings", refSettingsNote: "Subscription, region, tags, read access, AI model",
+    documentHeading: "Network document", documentTag: "Recommended before the installation",
+    documentHelp: "Give it to the network team first. It holds the architecture diagram, every address to open for the installation, the operation and the updates, the DNS settings and the permissions, so one firewall request is enough. You can also install without it.",
+    documentCopy: "Copy the firewall request", documentDownload: "Download the document",
+    documentRange: "The IP range of the VNet is not set yet, so it is missing in the request. Enter it in step 2 first.",
+    documentFeatures: "Choose what you will connect", documentFeaturesCount: n => `${n} chosen`,
+    documentFeaturesHelp: "Only the addresses of the chosen features go into the request. Choose what you plan to use later too, because each further opening takes its own request.",
     refNetwork: "Network diagram and firewall list", refRules: n => `${n} rules`, refNames: n => `${n} resources`,
     networkTestHeading: "Network test",
     networkTestHelpRecommended: "Finds the addresses that your firewall blocks, before you deploy. The deployment uses the network that the test creates.",
@@ -1915,7 +1921,7 @@
     networkTestFixFirst: "설정을 먼저 고치세요", networkTestLive: "진행 단계와 로그",
     networkTestApprove: "확인하고 테스트 시작",
     networkTestAsk: (rg, sub) => `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만듭니다. 비용이 발생할 수 있습니다.`,
-    copyFirewall: "방화벽 주소 복사", copyBlocked: "막힌 주소 복사", networkDetailTitle: "네트워크 담당자에게 전달할 상세 내용", copyNetworkDetail: "상세 내용 복사", copyForNetworkTeam: "담당자용 복사", downloadExcel: "엑셀 다운로드",
+    copyFirewall: "방화벽 주소 복사", copyBlocked: "막힌 주소 복사", networkDetailTitle: "네트워크 담당자에게 전달할 상세 내용", copyNetworkDetail: "상세 내용 복사", downloadExcel: "엑셀 다운로드",
     dryRunHelp: "만들 리소스를 Azure가 허용하는지 미리 물어봅니다. 정책, 이름, 리전, 크기, 할당량, 데이터베이스, 릴리스를 확인하며 아무것도 바꾸지 않습니다. 배포도 같은 확인부터 시작합니다.",
     dryRunStart: "드라이런 시작", dryRunAgain: "다시 실행", dryRunClean: "문제 없음 · Azure 변경 0건", dryRunNotes: count => `확인할 내용 ${count}건 · Azure 변경 0건`, dryRunResults: count => `확인한 항목 ${count}개`, dryRunStale: "마지막 실행 뒤에 입력이 바뀌었습니다",
     deployHeading: "실제 배포", deployOpen: "배포 시작", deployAnyway: "그래도 배포",
@@ -1932,6 +1938,12 @@
     installationReportNote: hub => `설치가 끝나면 구독 ID, 버전, 리전과 설치를 구분하는 해시를 ${hub}에 보냅니다. 이후 업데이트도 이 선택을 따릅니다.`,
     installationSerialOpen: "고객 설치 시리얼 입력 (선택)",
     refSettings: "전체 설정 보기", refSettingsNote: "구독, 리전, 태그, 읽기 권한, AI 모델",
+    documentHeading: "네트워크 문서", documentTag: "설치 전에 받기 권장",
+    documentHelp: "먼저 네트워크 담당자에게 전달하세요. 아키텍처 다이어그램, 설치와 운영과 업데이트에 열어야 할 주소, DNS 설정, 필요한 권한이 모두 있어 방화벽 요청을 한 번에 끝낼 수 있습니다. 받지 않아도 설치할 수 있습니다.",
+    documentCopy: "방화벽 요청문 복사", documentDownload: "문서 내려받기",
+    documentRange: "VNet의 IP 대역을 아직 정하지 않아 요청문에 대역이 없습니다. 2단계에서 먼저 입력하세요.",
+    documentFeatures: "연결할 기능 고르기", documentFeaturesCount: n => `${n}개 선택`,
+    documentFeaturesHelp: "고른 기능의 주소만 요청에 들어갑니다. 나중에 쓸 기능도 함께 고르세요. 추가로 열 때마다 요청을 다시 해야 합니다.",
     refNetwork: "네트워크 구성도와 방화벽 목록", refRules: n => `규칙 ${n}건`, refNames: n => `${n}개`,
     networkTestHeading: "네트워크 테스트",
     networkTestHelpRecommended: "방화벽이 필요한 주소를 막는지 배포 전에 찾습니다. 여기서 만든 네트워크는 배포에서 다시 사용합니다.",
@@ -4825,11 +4837,76 @@
     a.remove();
     URL.revokeObjectURL(url);
   }
-  function appendNetworkDiagram(panel, wl, isKo) {
+  function networkDiagram(wl, isKo) {
     const egress = wl.egress || {};
     const hub = hubSearch.vnets.find(v => sameText(v.id, egress.hub_vnet_id));
     const hop = hub?.next_hops.find(h => h.ip === egress.next_hop_ip) || null;
-    const svg = globalThis.__fdaiNetworkDiagram?.networkDiagramSvg(wl, { isKo, plain: value => wlPlain(value, isKo), nextHop: hop });
+    return globalThis.__fdaiNetworkDiagram?.networkDiagramSvg(wl, { isKo, plain: value => wlPlain(value, isKo), nextHop: hop }) || "";
+  }
+  // The firewall change can take days, so the choice stays in this browser until the person comes back.
+  const FEATURES_KEY = "fdai_setup_firewall_features";
+  let chosenFeatures = null;
+  try { chosenFeatures = JSON.parse(localStorage.getItem(FEATURES_KEY) || "null"); } catch { /* the defaults apply */ }
+  const installDocument = () => globalThis.__fdaiInstallDocument;
+  const featuresOf = wl => Array.isArray(chosenFeatures) ? chosenFeatures : installDocument()?.defaultFeatures(wl) || [];
+  const withChosenFeatures = wl => installDocument()?.selectFeatures(wl, featuresOf(wl)) || wl;
+  const documentOptions = () => {
+    const isKo = locale === "ko";
+    return { isKo, features: featuresOf(launchPlan), plain: wlPlain, destinations: wlDestinations, ports: wlPorts };
+  };
+  const firewallRequest = () => launchPlan && installDocument() ? installDocument().requestText(launchPlan, documentOptions()) : "";
+  function downloadInstallDocument() {
+    if (!launchPlan) return;
+    const options = documentOptions(), planned = status.review?.planned_resources || status.guided_profile?.planned_resources || [];
+    const html = installDocument().documentHtml(launchPlan, {
+      ...options, diagram: networkDiagram(withChosenFeatures(launchPlan), options.isKo), date: new Date().toLocaleDateString(options.isKo ? "ko-KR" : "en-GB"),
+      version: $("launch-version").textContent, subscription: $("launch-subscription").textContent, resources: planned,
+    });
+    downloadFile(`fdai-network-document-${String(launchPlan.resource_group || "fdai").replace(/[^a-zA-Z0-9_-]/g, "-")}.html`, html, "text/html;charset=utf-8");
+  }
+  function renderInstallDocument() {
+    const wl = launchPlan, isKo = locale === "ko", features = Array.isArray(wl?.features) ? wl.features : [], chosen = featuresOf(wl);
+    $("document-card").hidden = !wl || !installDocument();
+    if (!wl) return;
+    const plan = wl.subnet_plan || {};
+    $("document-range").hidden = !plan.vnet_enabled || !/auto/.test(plan.vnet_cidr || "auto");
+    $("document-features").hidden = features.length === 0;
+    setText("document-features-count", text("documentFeaturesCount")(features.filter(f => chosen.includes(f.id)).length));
+    const host = $("document-feature-list"), key = JSON.stringify([locale, features, chosen]);
+    if (host.dataset.key === key) return;
+    host.dataset.key = key;
+    const pick = (row, name) => (isKo ? row[`${name}_ko`] : "") || row[name] || "";
+    const span = (className, value) => { const el = document.createElement("span"); el.className = className; el.textContent = value; return el; };
+    const focused = document.activeElement?.dataset?.feature;
+    host.replaceChildren(...(wl.feature_groups || []).map(group => {
+      const box = document.createElement("fieldset"), legend = document.createElement("legend");
+      legend.textContent = pick(group, "name");
+      box.append(legend, ...features.filter(f => f.group === group.id).map(f => {
+        const row = document.createElement("label"), input = document.createElement("input"), body = document.createElement("span");
+        row.className = "feature-option";
+        input.type = "checkbox";
+        input.dataset.feature = f.id;
+        input.checked = chosen.includes(f.id);
+        input.addEventListener("change", () => {
+          const now = featuresOf(launchPlan);
+          chosenFeatures = input.checked ? [...now, f.id] : now.filter(id => id !== f.id);
+          try { localStorage.setItem(FEATURES_KEY, JSON.stringify(chosenFeatures)); } catch { /* kept for this page */ }
+          launchWhitelist = withChosenFeatures(launchPlan);
+          renderNetworkWhitelistCard("review-whitelist-card", launchPlan);
+          renderLaunch();
+        });
+        const hosts = wl.rules.find(rule => rule.feature === f.id)?.fqdns || [];
+        body.append(span("feature-name", pick(f, "name")), span("feature-hosts", hosts.join(", ") || pick(f, "own_address")));
+        if (input.checked) for (const note of [hosts.length && pick(f, "own_address"), pick(f, "inbound"), pick(f, "alternative")]) if (note) body.append(span("feature-note", note));
+        row.append(input, body);
+        return row;
+      }));
+      return box;
+    }));
+    if (focused) host.querySelector(`[data-feature="${focused}"]`)?.focus();
+  }
+  function appendNetworkDiagram(panel, wl, isKo) {
+    const svg = networkDiagram(wl, isKo);
     if (!svg) return;
     const parse = () => document.importNode(new DOMParser().parseFromString(svg, "image/svg+xml").documentElement, true);
     const section = document.createElement("section");
@@ -4896,8 +4973,8 @@
     section.append(head, scroll);
     panel.appendChild(section);
   }
-  function renderNetworkWhitelistCard(hostId, wl, summaryPillsId) {
-    const host = $(hostId);
+  function renderNetworkWhitelistCard(hostId, plan, summaryPillsId) {
+    const host = $(hostId), wl = withChosenFeatures(plan);
     const isKo = locale === "ko";
     if (summaryPillsId && $(summaryPillsId)) {
       const pillWrap = $(summaryPillsId);
@@ -6504,7 +6581,7 @@
   let userNavStep = null;
   let pendingBackTarget = null;
   // Step 3 before an installation: which question is open, and which button waits for a new plan.
-  let launchAsk = "", launchPreparing = "", launchWasExpired = false, launchWhitelist = null;
+  let launchAsk = "", launchPreparing = "", launchWasExpired = false, launchWhitelist = null, launchPlan = null;
   let afterResetNotice = "";
   let lastRenderedPhase = "";
   function isDryRunSuccess(st) {
@@ -6675,6 +6752,7 @@
     setText("expired-keep", text(net.passed || net.checks.length ? "planExpiredKeepTest" : "planExpiredKeep"));
     setText("replan", text(launchPreparing === "replan" ? "dryRunLivePreparing" : "replan"));
     renderTargetSummary(source, net);
+    renderInstallDocument();
     setText("checks-note", launchWasExpired || net.running || state.fails || !liveExecutionEnabled() || state.dryRunDone ? "" : text(net.passed || !net.visible ? "checksSkipDry" : "checksSkipAll"));
     renderPrerequisites(needs);
     renderNetworkTest(state);
@@ -6926,8 +7004,9 @@
         }
       }
     }
-    launchWhitelist = withTestedVnetRange(review?.network_whitelist || profile?.network_whitelist || null, networkTestView(status?.network_test).vnetCidr);
-    renderNetworkWhitelistCard("review-whitelist-card", launchWhitelist);
+    launchPlan = withTestedVnetRange(review?.network_whitelist || profile?.network_whitelist || null, networkTestView(status?.network_test).vnetCidr);
+    launchWhitelist = withChosenFeatures(launchPlan);
+    renderNetworkWhitelistCard("review-whitelist-card", launchPlan);
   }
   function updateNavBar(phase, hasAccounts, ready) {
     const prevBtn = $("wizard-prev-btn");
@@ -8911,7 +8990,7 @@
     const reviewId = networkAfterFailure() ? status.execution.review_id : reviewCurrent() && status.review.id;
     if (!reviewId) return;
     launchAsk = "";
-    action("prepare_network", { review_id: reviewId, confirm_create_resources: true });
+    action("prepare_network", { review_id: reviewId, confirm_create_resources: true, firewall_features: featuresOf(launchPlan) });
   });
   onClick("network-test-stop", () => action("cancel"));
   onClick("replan", async () => { if (await replan("replan")) $("review-heading").focus(); });
@@ -8919,9 +8998,8 @@
   onClick("copy-network-handoff", () => copyWithFeedback("copy-network-handoff", $("network-test-handoff-code").textContent));
   onClick("network-copy-evidence", () => copyWithFeedback("network-copy-evidence", $("network-test-evidence-text").textContent, "copiedCmd"));
   onClick("network-copy-blocked", () => copyWithFeedback("network-copy-blocked", blockedHosts(networkTestView(status.network_test).checks).join("\n"), "copiedCmd"));
-  for (const id of ["network-copy-firewall", "network-copy-handoff"]) {
-    onClick(id, () => copyWithFeedback(id, launchWhitelist ? buildWhitelistHandoffText(launchWhitelist, locale === "ko") : "", "copiedCmd"));
-  }
+  for (const id of ["network-copy-firewall", "document-copy-request"]) onClick(id, () => copyWithFeedback(id, firewallRequest(), "copiedCmd"));
+  onClick("document-download", downloadInstallDocument);
   onClick("network-download-xlsx", () => qs('#review-whitelist-card [data-wl-action="download-xlsx"]')?.click());
   if ($("console-allowed-cidrs")) {
     $("console-allowed-cidrs").addEventListener("input", () => {

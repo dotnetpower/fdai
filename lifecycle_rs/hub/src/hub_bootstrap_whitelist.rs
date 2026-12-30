@@ -300,6 +300,15 @@ pub fn build_network_whitelist_manifest_for_cloud(
     input: &NetworkWhitelistInput<'_>,
     cloud: &CloudEndpoints,
 ) -> Value {
+    crate::hub_bootstrap_firewall_plan::complete(
+        resource_plan(input, cloud),
+        input.network_access_mode != "public",
+        cloud.active_directory_host() == "login.microsoftonline.com",
+    )
+}
+
+/// The rows that follow from the planned resources and their network.
+fn resource_plan(input: &NetworkWhitelistInput<'_>, cloud: &CloudEndpoints) -> Value {
     let arm_host = cloud.arm_host();
     let graph_host = cloud.graph_host();
     let aad_host = cloud.active_directory_host();
@@ -992,14 +1001,19 @@ pub fn build_network_whitelist_manifest_for_cloud(
                 pg_name,
                 "Public Managed PG temporary firewall IP check + psql migrations",
                 "Public 관리형 PG 임시 방화벽 등록(ipify) 및 psql 마이그레이션",
-                vec![pg_fqdn.clone(), String::from("api.ipify.org")],
+                vec![
+                    pg_fqdn.clone(),
+                    String::from("api.ipify.org"),
+                    String::from("checkip.amazonaws.com"),
+                    String::from("ifconfig.me"),
+                ],
                 "Public HTTPS + PG 5432",
                 "Internet",
                 "TCP 443, TCP 5432",
                 "deploy-only",
                 "deterministic",
-                "api.ipify.org is queried only in Public Managed PG mode to add a temporary firewall rule.",
-                "Public 관리형 PG 모드에서만 임시 방화벽용 공인 IP 조회(api.ipify.org)와 psql 5432가 필요합니다.",
+                "Only in Public Managed PG mode, to add a temporary firewall rule. One of the three address services is enough.",
+                "Public 관리형 PG 모드에서만 임시 방화벽 등록에 필요합니다. 공인 IP를 알려 주는 주소 3개는 하나만 열려도 됩니다.",
             ));
         }
         resource_endpoints.insert(
@@ -1381,19 +1395,19 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "runtime-entra-oidc",
         "outbound",
         "runtime-outbound",
-        &format!("Operator browser & {app_source_en}"),
-        &format!("운영자 브라우저 및 {app_source_ko}"),
+        &app_source_en,
+        &app_source_ko,
         "Microsoft Entra ID",
-        "Easy Auth OIDC login, managed identity tokens, and JWKS validation",
-        "Entra Easy Auth OIDC 로그인, 관리 ID 토큰 발급 및 JWKS 서명 검증",
+        "Sign-in to the Console and tokens of the managed identities",
+        "콘솔 로그인과 관리 ID 인증",
         entra_fqdns,
         "Microsoft Entra global IPs",
         "AzureActiveDirectory",
         "TCP 443",
         "always-on",
         "deterministic",
-        "Required for browser sign-in redirects and backend JWT verification.",
-        "브라우저 로그인 리다이렉트 및 백엔드 JWT 토큰 검증에 상시 필요합니다.",
+        "Required to check sign-ins and to get tokens for Azure.",
+        "로그인 확인과 Azure 토큰 발급에 상시 필요합니다.",
     ));
     rules.push(rule_row(
         "runtime-arm-monitor",
@@ -1402,8 +1416,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
         &app_source_en,
         &app_source_ko,
         "Azure ARM & Monitor / Log Analytics",
-        "Live Azure inventory/metrics observation and container telemetry",
-        "라이브 Azure 리소스 관측(ARM), KQL 조회 및 컨테이너 로그·메트릭 전송",
+        "Read Azure resources, logs and metrics, and send the container logs",
+        "Azure 리소스, 로그, 지표 조회와 컨테이너 로그 전송",
         vec![
             String::from(arm_host),
             String::from("api.loganalytics.io"),
@@ -1474,7 +1488,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
             &app_source_ko,
             "ACA Platform MCR & Storage",
             "ACA runtime sidecars and platform blob endpoints",
-            "ACA 런타임 사이드카 이미지(MCR) 및 플랫폼 Blob 엔드포인트",
+            "Container Apps가 쓰는 Microsoft 이미지와 저장소",
             vec![
                 String::from("mcr.microsoft.com"),
                 String::from("*.data.mcr.microsoft.com"),
@@ -1499,7 +1513,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "배포 호스트 (fdai-hub / Jumpbox)",
         "Azure ARM & Entra Graph",
         "Provision Azure resources, RBAC, and Entra App registration",
-        "Azure 리소스 생성, RBAC 할당 및 Entra 앱 등록",
+        "Azure 리소스 만들기, 역할 할당, Entra 앱 등록",
         vec![
             String::from(arm_host),
             String::from(aad_host),
@@ -1521,7 +1535,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "배포 호스트 및 Azure ACR Import",
         "FDAI Release Hub & Source Registry",
         "Fetch signed catalog, verify Ed25519 manifests, and import signed images",
-        "서명된 Release Hub 카탈로그·매니페스트 검증 및 이미지 Import",
+        "Release Hub의 서명된 버전 목록과 이미지 받기",
         vec![
             release_hub_host.clone(),
             String::from("crfdairh2610release.azurecr.io"),
@@ -1568,49 +1582,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         &mut private_endpoints,
         &mut rules,
     );
-    rules.push(rule_row(
-        "optional-ai-provider",
-        "outbound",
-        "runtime-outbound",
-        &app_source_en,
-        &app_source_ko,
-        "Azure OpenAI / AI Foundry",
-        "AI chat and model calls to an account with a public endpoint",
-        "공용 엔드포인트가 있는 계정으로 AI 채팅과 모델 호출",
-        vec![
-            String::from("<account>.openai.azure.com"),
-            String::from("<project>.services.ai.azure.com"),
-        ],
-        "Azure Cognitive Services (or PE)",
-        "CognitiveServicesManagement",
-        "TCP 443",
-        "optional",
-        "dynamic-at-deploy",
-        "Not needed in private modes for the account that the installation creates. Open it only for another account.",
-        "비공개 방식에서 설치하면서 만든 계정에는 필요 없습니다. 다른 계정을 쓸 때만 여세요.",
-    ));
-    rules.push(rule_row(
-        "runtime-app-insights-ingestion",
-        "outbound",
-        "runtime-outbound",
-        &app_source_en,
-        &app_source_ko,
-        "Azure Monitor Application Insights",
-        "Optional application telemetry & request traces ingestion",
-        "선택 Application Insights 원격 분석 및 트레이스 수집",
-        vec![
-            String::from("*.in.applicationinsights.azure.com"),
-            String::from("*.livediagnostics.monitor.azure.com"),
-        ],
-        "Azure Monitor / AMPLS Private Endpoint",
-        "AzureMonitor",
-        "TCP 443",
-        "optional",
-        "deterministic",
-        "Routes privately when Azure Monitor Private Link Scope (AMPLS) is linked to this VNet.",
-        "VNet에 Azure Monitor Private Link Scope(AMPLS)가 연결되어 있으면 사설 경로로 전송됩니다.",
-    ));
-    rules.extend(crate::hub_bootstrap_public_information::rules(&app_source_en, &app_source_ko));
+    rules.extend(crate::hub_bootstrap_firewall_plan::feature_rules(&app_source_en, &app_source_ko));
     rules.push(rule_row(
         "optional-lifecycle-agent-hub",
         "outbound",

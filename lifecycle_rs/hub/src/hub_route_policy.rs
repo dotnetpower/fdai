@@ -90,6 +90,7 @@ pub const HUB_ROUTE_POLICY: &[RoutePolicyEntry] = &[
     e(Get, "/setup/setup.css", R),
     e(Get, "/setup/setup.js", R),
     e(Get, "/setup/network-diagram.js", R),
+    e(Get, "/setup/install-document.js", R),
     e(Get, "/setup/console-probe", R),
     e(Get, "/setup/console-probe.js", R),
     e(Get, "/setup/api/console-access", R),

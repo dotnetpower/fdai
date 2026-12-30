@@ -179,6 +179,27 @@ is "failed checks" "$(sed -n 's/^FDAI_NETWORK_CHECK_JSON=//p' "$T/out" | jq -r '
 (( $(grep -n 'container show' "$T/calls" | cut -d: -f1) < $(grep -n 'container delete' "$T/calls" | cut -d: -f1) )) || fail "the facts must be read before the cleanup"
 run_probe "${self}"$'FDAI_PROBE|1|a.example|0|200|1.2.3.4|0.01|0.02|0.03|1|||\nFDAI_PROBE_DONE' || fail "a working network must pass"
 grep -q EVIDENCE "$T/out" && fail "a passed test needs no facts"
+# The way in is asked once, from this computer, and only when the caller wants it.
+way_in() { # way_in CURL_EXIT_CODE -> status of the check
+  ( curl() { echo "$*" >>"$T/curl"; return "$CODE"; }; CODE="$1"; fdai_net_way_in 10.20.0.196 ) | sed -n 's/^FDAI_NETWORK_CHECK_JSON=//p' | jq -r '.id+" "+.status'
+}
+is "refused" "$(way_in 7)" "console-path pass"
+is "silent" "$(way_in 28)" "console-path warn"
+is "no curl" "$(way_in 127)" "console-path unverified"
+is "no address" "$(fdai_net_way_in 'x;id')" ""
+curl() { echo "$*" >>"$T/curl"; return 7; }; : >"$T/curl"
+done_probe="${self}"$'FDAI_PROBE|1|a.example|0|200|1.2.3.4|0.01|0.02|0.03|1|||\nFDAI_PROBE_DONE'
+run_probe "$done_probe" && [[ ! -s "$T/curl" ]] || fail "the way in must not be tested without a request"
+run_probe "$done_probe" FDAI_PROBE_WAY_IN=1 || fail "a reachable network must pass"
+is "asked address" "$(grep -c 'http://10.20.0.196:443/' "$T/curl")" 1
+grep -q '"id":"console-path","status":"pass"' <(tr -d ' ' <"$T/out") || fail "the way in is missing: $(cat "$T/out")"
+unset -f curl
+echo "PASS way in from this computer"
+( fdai_net_set_feature_hosts api.telegram.org,slack.com && fdai_net_channels aca https://hub.example.com ) >"$T/v"
+grep -qx '0|api.telegram.org' "$T/v" && grep -qx '0|slack.com' "$T/v" || fail "the chosen features must be tested: $(cat "$T/v")"
+for bad in '' 'a.example,' 'a b' '*.a.example' '$(id)'; do fdai_net_set_feature_hosts "$bad" && fail "bad host list accepted: $bad"; done
+[[ -z "${FDAI_NET_FEATURE_HOSTS:-}" ]] || fail "a bad list must not stay"
+echo "PASS addresses of chosen features"
 run_probe "" LOGS_RC=1 VNET_RC=1 && fail "a container without output must fail"
 is "logs error" "$(fact container .logs_error)" "(ContainerNotReady) wait"
 is "unread VNet" "$(fact vnet '"\(.unread) \(.error)"')" "true (Denied) read"

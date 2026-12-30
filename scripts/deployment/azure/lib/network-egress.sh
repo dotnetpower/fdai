@@ -853,6 +853,14 @@ fdai_net_channels() {
   if [[ "$runtime" == "aks" ]]; then
     printf '1|%s\n' packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com
   fi
+  # Addresses of the features that the operator chose. Closed ones stop only that feature.
+  for host in ${FDAI_NET_FEATURE_HOSTS:-}; do echo "0|${host}"; done
+}
+
+# Reads the value of --also-test-hosts: host names with commas between them.
+fdai_net_set_feature_hosts() {
+  [[ "$1" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(,[a-z0-9]([a-z0-9.-]*[a-z0-9])?)*$ ]] || return 1
+  FDAI_NET_FEATURE_HOSTS="${1//,/ }"
 }
 
 # Script that runs inside the spoke. It prints one "FDAI_PROBE_SELF|addresses|dns_servers" line, then
@@ -891,6 +899,8 @@ PROBE
     printf 'p %q %q %q &\n' "$req" "$host" "$FDAI_PROBE_RETRY_SECS"
   done
   echo 'wait; echo FDAI_PROBE_DONE'
+  # The container answers only while it runs, and the way in is tested after the logs arrived.
+  [[ -z "${FDAI_PROBE_WAY_IN:-}" ]] || echo 'sleep 90'
 }
 
 # Name the step where a probe stopped: ok, dns-name, dns-timeout, tcp, tls-silent, http-silent, tls or other.
@@ -1024,7 +1034,7 @@ FDAI_PROBE_SUBNET="${FDAI_PROBE_SUBNET:-snet-fdai-probe}"
 # Test every channel from inside the spoke with a temporary container that has no public IP.
 #   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL [MORE HOSTS...]
 fdai_net_probe() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="$FDAI_PROBE_SUBNET" name script out="" read_now logs_error="" rc=0 prefix="${4##*/}" err shown="" line deadline
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="$FDAI_PROBE_SUBNET" name script out="" read_now logs_error="" rc=0 prefix="${4##*/}" err shown="" line deadline way_in=""
   if (( prefix > 24 )); then
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
     return 1
@@ -1050,6 +1060,11 @@ fdai_net_probe() {
         out="$read_now" logs_error=""
       else
         logs_error="$(<"$err")"
+      fi
+      if [[ -n "${FDAI_PROBE_WAY_IN:-}" && -z "$way_in" && "$out" == *FDAI_PROBE_SELF\|* ]]; then
+        way_in="${out#*FDAI_PROBE_SELF|}" way_in="${way_in%%[|,]*}"
+        fdai_net_way_in "$way_in"
+        way_in=done
       fi
       [[ "$out" == *FDAI_PROBE_DONE* ]] && break
       # Show each channel as soon as it answers. The last line can be incomplete, so it waits for the
@@ -1080,6 +1095,22 @@ fdai_net_probe() {
   az container delete -g "$rg" -n "$name" --yes -o none 2>/dev/null || true
   [[ "${FDAI_PROBE_KEEP_SUBNET:-0}" == "1" ]] || fdai_net_probe_delete_subnet "$rg" "$vnet"
   return "$rc"
+}
+
+# Users open an internal Console from the company network, and only that network can show whether it reaches
+# the FDAI VNet. This computer asks the test container on the port of the Console. Nothing listens there,
+# so "refused" is the answer of the container and proves the way there and back. Silence proves nothing
+# about other computers, so this is never a failure.
+#   fdai_net_way_in ADDRESS
+fdai_net_way_in() {
+  local ip="$1" rc=0
+  [[ "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 0
+  curl -s -o /dev/null --noproxy '*' --connect-timeout 5 -m 8 "http://${ip}:443/" 2>/dev/null || rc=$?
+  case "$rc" in
+    28) echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check console-path warn "This computer gets no answer from the FDAI network (${ip}, TCP 443). The Console will not open from here until the firewall and the routes allow TCP 443 from the user computers to the range of the FDAI VNet.")" ;;
+    0|7|52|56) echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check console-path pass "This computer reaches the FDAI network (${ip}, TCP 443), so the Console can open from here after the installation.")" ;;
+    *) echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check console-path unverified "The way from this computer to the FDAI network could not be tested (curl exit ${rc}).")" ;;
+  esac
 }
 
 fdai_net_probe_delete_subnet() {
