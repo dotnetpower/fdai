@@ -119,7 +119,14 @@ cat >"$T/bin/curl" <<'MOCK'
 host="${*: -1}"
 # The TCP test uses plain HTTP to port 443: one address never opens, the other opens and stays silent.
 case "$host" in http://blocked.example:443/) printf 0.000000; exit 28 ;; http://silent.example:443/) printf 0.012345; exit 28 ;; esac
-host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
+host="${host#https://}"; host="${host%/}"
+# The image does not know these two authorities. One is public, the other belongs to a firewall.
+if [[ "$host" == @(public|inspected).example ]]; then case "$1" in
+  -skv) [[ "$host" == public.example ]] && echo "*  issuer: C=US; O=Let's Encrypt; CN=YE1" >&2 || echo "*  issuer: O=Example Corp; CN=DigiCert Proxy" >&2; exit 0 ;;
+  -k) printf '302|1.2.3.4|0.004|0.010|0.030|'; exit 0 ;;
+  *) printf '000||0.004|0.010|0|unable to get local issuer certificate'; exit 60 ;;
+esac; fi
+count="$PROBE_STATE/$host"
 echo x >>"$count"
 if [[ "$host" == @(blocked|silent).example ]] || (( $(wc -l <"$count") < 4 )); then printf '000||0.004|0|0|timed out | after 8001 ms'; exit 28; fi
 printf '200|1.2.3.4|0.004|0.010|0.030|'
@@ -140,6 +147,9 @@ probe 3 '1|blocked.example' '1|silent.example' '0|late.example' >"$T/p"
 grep -qE '^FDAI_PROBE\|1\|blocked.example\|28\|000\|\|0.004\|0\|0\|[0-9]+\|timeout\|1.2.3.9\|timed out \| after 8001 ms$' "$T/p" || fail "a blocked address must fail: $(cat "$T/p")"
 grep -qE '^FDAI_PROBE\|1\|silent.example\|28\|.*\|13\|1.2.3.9\|' "$T/p" || fail "an open port must show its time: $(cat "$T/p")"
 [[ "$(tail -1 "$T/p")" == FDAI_PROBE_DONE ]] || fail "the probe must end after its limit"
+probe 3 '0|public.example' '0|inspected.example' >"$T/p"
+grep -qx 'FDAI_PROBE|0|public.example|0|302|1.2.3.4|0.004|0.010|0.030|1|||' "$T/p" || fail "a public certificate authority is no block: $(cat "$T/p")"
+grep -q '^FDAI_PROBE|0|inspected.example|60|.*Certificate from O=Example Corp; CN=DigiCert Proxy$' "$T/p" || fail "the certificate of a firewall must stay a fault: $(cat "$T/p")"
 grep -q -- '-w "%{http_code}|%{remote_ip}|%{time_namelookup}|' "$T/probe.sh" || fail "the probe must report the lookup time"
 grep -qE '^FDAI_PROBE_SELF\|[^|]*\|' "$T/p" || fail "the probe must name its own address: $(cat "$T/p")"
 echo "PASS probe waits for a new route"

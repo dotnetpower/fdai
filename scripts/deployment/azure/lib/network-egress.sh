@@ -871,13 +871,17 @@ fdai_net_set_feature_hosts() {
 # the first. curl also reports tcp_secs = 0 when TCP connects and TLS stalls, so a failed address gets
 # its own TCP test with plain HTTP: "tcp" is the time in ms, "timeout", "failed", or empty when it was
 # not tested.
+# The image trusts only the certificate authorities that Microsoft services use. Slack or Telegram use others, so
+# an unknown authority is no fault by itself: a public one counts as reached, and any other one is the
+# certificate of a device that inspects the traffic.
 # Seconds that a required address may stay unreachable. A new peering and route can need more than a
 # minute before they carry traffic, so an early timeout is not proof of a blocked channel.
 FDAI_PROBE_RETRY_SECS="${FDAI_PROBE_RETRY_SECS:-180}"
 fdai_net_probe_script() {
   local req host
   cat <<'PROBE'
-c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}" "https://$1/" 2>/dev/null; }
+PUBLIC_CA='O=("?)(DigiCert|GoDaddy|Starfield|Let.s Encrypt|Google Trust Services|Sectigo|COMODO|Amazon|GlobalSign|Microsoft Corporation|SSL Corp|Entrust|IdenTrust|Certum|Asseco|Actalis|Buypass|Cloudflare|ZeroSSL|HARICA|Hellenic|SwissSign|QuoVadis|Certainly)'
+c() { curl $2 -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}" "https://$1/" 2>/dev/null; }
 t() {
   s="$(curl -s -o /dev/null --connect-timeout 8 -m 9 -w "%{time_connect}" "http://$1:443/" 2>/dev/null)"; k=$?; s="${s/[.,]/}"
   while [ "${s#0}" != "$s" ]; do s="${s#0}"; done
@@ -886,7 +890,11 @@ t() {
 p() {
   l="$3"; [ "$1" = 1 ] || l=$((l / 3))
   end=$((SECONDS + l)); n=0; tcp=""; addr=""
-  while :; do n=$((n + 1)); o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done
+  while :; do n=$((n + 1)); o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$r" = 60 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done
+  if [ "$r" = 60 ]; then
+    i="$(curl -skv -o /dev/null --connect-timeout 8 -m 15 "https://$2/" 2>&1 | grep -m 1 -i "issuer: ")"; i="${i#*ssuer: }"
+    if [[ "$i" =~ $PUBLIC_CA ]]; then o="$(c "$2" -k)"; r=$?; else o="$o. Certificate from ${i:-an unknown issuer}"; fi
+  fi
   case "$r" in 7|28) tcp="$(t "$2")"; addr="$(timeout 5 getent ahostsv4 "$2" 2>/dev/null | head -n 1)"; addr="${addr%% *}" ;; esac
   e="${o#*|*|*|*|*|}"
   echo "FDAI_PROBE|$1|$2|$r|${o%"|$e"}|$n|$tcp|$addr|${e//$'\n'/ }"
