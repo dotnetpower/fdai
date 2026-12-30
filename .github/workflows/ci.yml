@@ -722,16 +722,16 @@ jobs:
 
   console-web:
     needs: ci-admission
-    name: Console web script tests & browser checks (${{ matrix.part }}/3)
+    name: Console web script tests & browser checks (${{ matrix.part }}/4)
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 15
-    # The browser checks take about eight minutes one after another, longer than any other job.
+    # The browser checks take about 14 minutes one after another, longer than any other job.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -804,12 +804,26 @@ jobs:
           PARTS: ${{ strategy.job-total }}
         run: |
           set -euo pipefail
+          # Typical seconds of the long checks. A check that is not named here counts as 15 seconds.
+          declare -A seconds=(
+            [lite_features]=205 [round_two_drawers]=110 [round_two_features]=105 [lite_drawers]=75
+            [azure_scope]=40 [record_screens]=35 [chat_side_panes]=30 [mandatory_monitoring]=30
+          )
+          # The longest check goes first, each to the part with the least work. Every part computes the
+          # same plan, so each check, also a new one, always runs in exactly one part.
+          plan="$(for check in console_rs/tests/*.check.cjs; do
+            name="$(basename "$check" _browser.check.cjs)"
+            echo "${seconds[$name]:-15} ${check}"
+          done | LC_ALL=C sort -k1,1nr -k2 | awk -v parts="$PARTS" '{
+            least = 1
+            for (p = 2; p <= parts; p++) if (load[p] < load[least]) least = p
+            load[least] += $1
+            print least, $2
+          }')"
           failed=0
-          index=0
-          # Every third file belongs to this part, so a new check always runs in exactly one of them.
-          for check in console_rs/tests/*.check.cjs; do
-            index=$((index + 1))
-            [ $(((index - 1) % PARTS + 1)) -eq "$PART" ] || continue
+          mine="$(awk -v part="$PART" '$1 == part { print $2 }' <<<"$plan")"
+          [ -n "$mine" ] || { echo "::error::No console web browser check belongs to part ${PART}"; exit 1; }
+          for check in $mine; do
             echo "::group::${check}"
             node "$check" || { echo "::error file=${check}::console web browser check failed"; failed=1; }
             echo "::endgroup::"
