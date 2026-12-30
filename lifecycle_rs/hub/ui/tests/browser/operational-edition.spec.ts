@@ -353,7 +353,8 @@ test("a long lineage fits the page, folds older days, and restores a release fro
     await page.goto(`${origin}/#/edition`);
     const graph = page.locator(".rh-map-plot");
     await expect(graph.locator(".rh-map-build").last()).toHaveAttribute("aria-pressed", "true");
-    expect(await graph.evaluate((plot) => {
+    // The graph measures itself again after the page width changed, so the first drawing can still be wider.
+    await expect.poll(() => graph.evaluate((plot) => {
       const box = plot.getBoundingClientRect();
       const counted = [...plot.querySelectorAll(".rh-map-fold")].reduce((sum, item) => sum + Number(item.textContent), 0);
       return {
