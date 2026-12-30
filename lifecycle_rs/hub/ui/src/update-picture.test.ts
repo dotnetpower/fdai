@@ -4,7 +4,7 @@ import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import type { AzureDirectUpdateJob, AzureInstallationResources } from "./api";
 import { diagramModel, updatePicture } from "./azure-resources";
-import { resources, updateJob } from "../tests/browser/azure-update-fixture";
+import { resources, stageLog, updateJob } from "../tests/browser/azure-update-fixture";
 
 const sandbox: Record<string, unknown> = {};
 runInContext(readFileSync(resolve(import.meta.dirname, "../../assets/fdai_lifecycle_hub/setup_ui/network-diagram.js"), "utf8"), createContext(sandbox));
@@ -30,6 +30,12 @@ describe("Picture of an update", () => {
     expect(part(svg, "database")[0]).toContain("Structure may change");
     expect(part(svg, "microsoft.logic/workflows/logic-fdai-mail")[1]).toBe("same");
     expect(picture(undefined, null)).not.toContain("Will be replaced");
+  });
+
+  it("keeps the mark of the database after its check, unless nothing has to change", () => {
+    const checked = (pending: number) => updateJob({ stage_log: stageLog("database", "done"), database: { mode: "check", result: "ok", pending, applied: 0 } });
+    expect(part(picture(undefined, checked(1)), "database")[0]).toContain("Structure may change");
+    expect(part(picture(undefined, checked(0)), "database")[1]).toBe("same");
   });
 
   it("marks a service only when the plan changes it", () => {
