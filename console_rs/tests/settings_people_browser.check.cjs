@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
+const { fewAtOnce, loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
 const { invented } = require("./lite_drawers_browser.check.cjs");
 
 const guid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -21,6 +21,7 @@ async function open(browser, origin, url, answers = {}, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: "ko-KR", serviceWorkers: "block", ...options });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  page.setDefaultNavigationTimeout(45000);
   page.errors = [];
   page.changes = [];
   page.on("pageerror", (e) => page.errors.push(e.message));
@@ -85,6 +86,7 @@ async function alone(browser, html, { lang = "ko", width = 1280, theme = "dark",
   await context.addInitScript(([l, t]) => { localStorage.setItem("fdai_v1_lang", l); localStorage.setItem("fdai_v1_theme", t); }, [lang, theme]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  page.setDefaultNavigationTimeout(45000);
   page.errors = [];
   page.changes = [];
   page.on("pageerror", (e) => page.errors.push(e.message));
@@ -840,7 +842,7 @@ const SCENARIOS = {
   const browser = await pw.chromium.launch();
   let failed = 0;
   const only = process.argv[2] || "";
-  await Promise.all(Object.entries(SCENARIOS).filter(([name]) => name.includes(only)).map(async ([name, run]) => {
+  await fewAtOnce(Object.entries(SCENARIOS).filter(([name]) => name.includes(only)), async ([name, run]) => {
     try {
       await run(browser, origin);
       console.log(`ok - ${name}`);
@@ -848,7 +850,7 @@ const SCENARIOS = {
       failed += 1;
       console.log(`not ok - ${name}\n    ${String(error.message).split("\n").slice(0, 14).join("\n    ")}`);
     }
-  }));
+  });
   await browser.close();
   server.closeAllConnections();
   server.close();

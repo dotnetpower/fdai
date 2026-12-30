@@ -141,7 +141,21 @@ function loadPlaywright() {
   return null;
 }
 
-module.exports = { assemble, startServer, loadPlaywright, INCIDENT_ID };
+/** Runs `job` for each item, four at a time: with every page open at once, a busy computer needs too long to load one. */
+async function fewAtOnce(items, job) {
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await job(items[index]);
+    }
+  }));
+  return results;
+}
+
+module.exports = { assemble, startServer, loadPlaywright, fewAtOnce, INCIDENT_ID };
 
 if (require.main === module) {
   require("./detail_panel_browser.scenarios.cjs")

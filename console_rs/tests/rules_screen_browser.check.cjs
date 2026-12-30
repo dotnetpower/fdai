@@ -4,7 +4,7 @@
 // Run: node console_rs/tests/rules_screen_browser.check.cjs
 // Exit codes: 0 = passed, 1 = failed, 2 = Playwright or its browser is missing.
 const assert = require("node:assert/strict");
-const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
+const { fewAtOnce, loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
 
 const HANGUL = /[가-힣]/;
 const EVIL = '<img src=x onerror="window.__xss=1">';
@@ -69,6 +69,7 @@ async function open(browser, origin, { query = "", world = estate(), locale = "k
   const context = await browser.newContext({ viewport, locale });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(45000);
   Object.assign(page, { errors: [], world, release: {} });
   page.on("pageerror", (e) => page.errors.push(e.message));
   page.on("dialog", (d) => { page.errors.push(`dialog: ${d.message()}`); d.dismiss(); });
@@ -424,7 +425,7 @@ const SCENARIOS = {
     console.error(`needs-infrastructure: ${error.message.split("\n")[0]}`);
     process.exit(2);
   }
-  const results = await Promise.all(Object.entries(SCENARIOS).map(async ([name, run]) => {
+  const results = await fewAtOnce(Object.entries(SCENARIOS), async ([name, run]) => {
     try {
       await run(browser, origin);
       console.log(`ok - ${name}`);
@@ -433,7 +434,7 @@ const SCENARIOS = {
       console.error(`not ok - ${name}\n${error.stack}`);
       return false;
     }
-  }));
+  });
   await browser.close();
   server.close();
   process.exit(results.every(Boolean) ? 0 : 1);
