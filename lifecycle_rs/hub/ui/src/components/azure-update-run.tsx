@@ -3,6 +3,7 @@ import { CopyButton } from "./azure-update-command";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { AzureDirectUpdateJob } from "../api";
+import { editionChange } from "../update-edition";
 import { tr, type HubLocale } from "../locale";
 import {
   activityText,
@@ -233,6 +234,18 @@ export function UpdateDone({ job, now, consoleUrl, isPrivate, locale, children }
       <div role="status"><h3>{version
         ? tr(locale, `FDAI now runs v${version}`, `FDAI를 ${versionKo(version)} 업데이트했습니다`)
         : tr(locale, "FDAI was updated", "FDAI를 업데이트했습니다")}</h3></div>
+      {job.edition?.result === "changed" && (
+        <p>{tr(locale, `Edition: ${editionChange(job.edition, locale)}`, `에디션: ${editionChange(job.edition, locale)}`)}</p>
+      )}
+      {job.edition?.result === "failed" && (
+        <p class="banner warn">
+          {tr(
+            locale,
+            "The edition could not be changed, so the earlier one was put back. The log says why. Check again to repeat it.",
+            "에디션은 바꾸지 못해 이전 에디션으로 되돌렸습니다. 이유는 로그에 있습니다. 다시 점검한 뒤 한 번 더 바꿀 수 있습니다.",
+          )}
+        </p>
+      )}
       <p class="soft">{tr(locale, `Took ${durationText(elapsedSeconds(job, now), locale)}`, `${durationText(elapsedSeconds(job, now), locale)} 걸렸습니다`)}</p>
       {consoleUrl && (
         <div class="lu-address">

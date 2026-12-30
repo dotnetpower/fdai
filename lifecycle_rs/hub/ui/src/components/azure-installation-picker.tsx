@@ -3,6 +3,7 @@
 import { useMemo, useState } from "preact/hooks";
 import type { AzureDirectInstallation, AzureSubscriptionChoice } from "../api";
 import type { AzureSearchState } from "../azure-search";
+import { editionName } from "../update-edition";
 import { tr, type HubLocale } from "../locale";
 import { azureReleaseStanding } from "../release-order";
 import { Badge } from "./badge";
@@ -229,7 +230,7 @@ export function AzureInstallationPicker({
                   <span class="lc-pick-name">
                     <strong class="mono">{item.resource_group}</strong>
                     <span class="soft">
-                      {[runtimeLabel(item.runtime), item.region, item.edition].filter(Boolean).join(" · ")}
+                      {[runtimeLabel(item.runtime), item.region, editionName(item.edition, locale)].filter(Boolean).join(" · ")}
                     </span>
                   </span>
                   <span class="lc-pick-version">

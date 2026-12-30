@@ -81,6 +81,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         accept_database_changes: false,
         without_database_backup: false,
         grow_database_disk: None,
+        edition: None,
         installation_report: None,
     };
     let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -127,6 +128,9 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
     assert!(argv.contains(&String::from("--check-database")));
     assert!(argv.windows(2).any(|w| w == ["--grow-database-disk", "128"]));
     assert!(!argv.contains(&String::from("--accept-database-changes")));
+    assert!(!argv.contains(&String::from("--edition")), "without a choice the installed edition stays");
+    let (argv, _, _, _) = build(&AzureDirectUpdateRequest { edition: Some(String::from("standard")), ..req.clone() }).map_err(|e| e.code)?;
+    assert!(argv.windows(2).any(|w| w == ["--edition", "standard-sre"]));
     let live = AzureDirectUpdateRequest { check_database: false, accept_database_changes: true, without_database_backup: true, dry_run: false, ..trial.clone() };
     let (argv, _, _, _) = build(&live).map_err(|e| e.code)?;
     for flag in ["--accept-database-changes", "--without-database-backup"] {
@@ -136,6 +140,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         (AzureDirectUpdateRequest { dry_run: false, ..trial.clone() }, "database_check_needs_a_check"),
         (AzureDirectUpdateRequest { skip_migrations: true, ..trial.clone() }, "database_check_needs_a_check"),
         (AzureDirectUpdateRequest { grow_database_disk: Some(100), ..trial.clone() }, "invalid_database_disk_size"),
+        (AzureDirectUpdateRequest { edition: Some(String::from("premium")), ..trial.clone() }, "invalid_edition"),
     ] {
         assert_eq!(build(&wrong).err().map(|e| e.code).as_deref(), Some(code));
     }
@@ -198,6 +203,7 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         accept_database_changes: false,
         without_database_backup: false,
         grow_database_disk: None,
+        edition: None,
         installation_report: None,
     };
     assert!(needs_dry_run_subscription(&req));
@@ -252,6 +258,7 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         check_database: false,
         database: None,
         database_progress: None,
+        edition: None,
         log_file: None,
         started_at: String::from("2026-12-23T00:00:00Z"),
         finished_at: None,
@@ -533,6 +540,7 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
         check_database: false,
         database: None,
         database_progress: None,
+        edition: None,
         log_file: None,
         started_at: String::from("2026-12-24T00:00:00Z"),
         finished_at: None,

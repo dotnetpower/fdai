@@ -315,6 +315,7 @@ case "$*" in
     fi
     if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "logic" && "$*" == *"-n ca-custom-web "*"FDAI_MAIL_LOGIC_APP_URL=https"* ]]; then exit 1; fi
     if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "1" && "$*" == *"FDAI_GRAPH_MAIL_APP_ID=aaaaaaaa"* ]]; then exit 1; fi
+    if [[ "${MOCK_FAIL_EDITION:-0}" == "1" && "$*" == *"FDAI_STENCIL_EDITION=full-enterprise"* ]]; then exit 1; fi
     if [[ "${MOCK_FAIL_MONITORING:-0}" == "1" && "$*" == *"FDAI_MANDATORY_SCHEDULER_ENABLED=true"* ]]; then exit 1; fi
     [[ -z "$img" ]] || printf '%s' "$img" > "$STATE_DIR/img_${app}"
     ;;

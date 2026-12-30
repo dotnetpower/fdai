@@ -192,6 +192,29 @@ pub(crate) fn extract_image_tag(image: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn extract_image_digest(image: &str) -> Option<String> {
+    let (_, rest) = image.split_once("@sha256:")?;
+    let hex = rest.trim();
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("sha256:{}", hex.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn looks_like_semver(raw: &str) -> Option<String> {
+    let stripped = raw.trim().trim_start_matches(['v', 'V']);
+    let core = stripped.split(['-', '+']).next().unwrap_or(stripped);
+    let mut parts = core.split('.');
+    let _maj = parts.next()?.parse::<u64>().ok()?;
+    let _min = parts.next()?.parse::<u64>().ok()?;
+    let _pat = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(stripped.to_string())
+}
+
 pub(crate) fn classify_component_from_app(name: &str, image: &str) -> Option<&'static str> {
     let img_l = image.to_ascii_lowercase();
     let name_l = name.to_ascii_lowercase();
