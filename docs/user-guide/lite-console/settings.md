@@ -166,7 +166,9 @@ logs, your account needs the Contributor role on the resource group.
 
 These two screens are mainly for the person who installs FDAI.
 
-- **Environment & Collectors**: shows whether the collectors work, and the installed version.
+- **Environment & Collectors**: shows whether the collectors work, and the installed version. On the
+  **Vulnerability data** tab you choose how often the public vulnerability lists and the package list arrive.
+  **Download now** gets them at once.
 - **Deployment · Onboarding**: shows which installation steps are done. You can only look here.
 
 ![Environment and collectors](images/settings-collectors.en.webp)

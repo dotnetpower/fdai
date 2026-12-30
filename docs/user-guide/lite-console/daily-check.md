@@ -11,8 +11,8 @@ what just happened.
 ## Every morning
 
 1. Open **Overview > Dashboard**.
-2. If **Needs attention now** lists incidents, open the critical ones first.
-3. See if **Security signs** or **Rule violations** grew a lot since yesterday.
+2. Open the items under **Needs attention now** from the top. They are in order of urgency.
+3. See if **Mandatory monitoring**, **Security signs**, or **Rule violations** changed a lot since yesterday.
 4. Skim what just happened in **Operations > Live Monitoring**.
 5. If something needs work, continue with [Respond to incidents](incidents.md).
 
@@ -22,11 +22,11 @@ what just happened.
 
 | Item | Meaning |
 |------|---------|
-| Needs attention now | Incidents that are not over yet. Select one to see what happened and what to do. |
+| Needs attention now | One list of mandatory monitoring, incidents, critical alerts, and critical rule violations. Choose a kind with the tabs, and select an item to see what happened and what to do. |
+| Mandatory monitoring | How many of the 50 controls you always need to watch are fine. It also counts those with a problem and those without enough data. |
 | Security signs | The number of alerts to check that are about security. |
-| Rule violations | The number of results that did not meet a rule in the latest check. |
+| Rule violations | The number of results that did not meet a rule in the latest check. **Policy escapes**, the decisions that went outside what the policy allows, are counted here too. |
 | Observed Resources | The number of Azure resources that FDAI watches. |
-| Policy escapes | The number of decisions that went outside what the policy allows. |
 | Well-Architected score | Scores for reliability, operations, security, performance, and cost. The list below shows the improvements that raise them most. |
 
 In **Activity and risk over time**, one point is one record. The higher the point, the more severe it is.

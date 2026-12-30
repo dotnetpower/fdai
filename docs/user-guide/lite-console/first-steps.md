@@ -30,8 +30,8 @@ It can take a few minutes until an approved role works.
 |-------|---------------|
 | Left | The menu icons: Overview, Operations, Agents, Governance, and Evidence & Audit. The gear at the bottom opens Settings. |
 | Top | Search, chat, notifications, language, light or dark display, and your account. |
-| Title row | The screen name, the **?** help, the scope selector, and **Ask about this view**. |
-| Bottom | The data connection. **Live data** means that you see real operations data. |
+| Title row | The screen name, the **?** help, the connection state, the scope selector, and **Ask about this view**. **Live** means that new records appear at once. |
+| Bottom | Short notes on how to read the screens and on operations, one at a time. Select **Next** to move on. |
 
 A value that was not collected is never filled with 0 or a sample number. It shows **Not collected** or
 **Not measured**.
@@ -57,7 +57,9 @@ If you know the name of a screen or a resource, search is the fastest way.
 Select a row in a list to open a detail panel on the right. It looks alike on every screen.
 
 - **Summary**: tells you what happened in one or two sentences.
+- **Affected**: shows which resource or subscription it is about.
 - **What to do now**: lists what the owner needs to do, or says that nothing needs to be done.
+- **Details**: shows the values and times behind the result.
 - **Trace details** or **References**: record numbers for a closer check. They are folded by default.
 - **Ask in chat**: asks the AI about this item.
 
