@@ -163,7 +163,7 @@ await trace.page.locator("[data-toggle-explorer]:visible").first().click();
       await trace.done("web: no way");
     },
     async "reports"() {
-      const s = await open("/evidence/reports");
+      const s = await open("/evidence/reports?view=report");
       await s.page.locator("#evRepList button", { hasText: "보관 정책" }).click();
       check("reports: retention policies have names", await s.until(() => /리소스 관계 기록|전체 조회 기록|시험용 조회 기록/.test(document.querySelector("#evRepTable").innerText) && !/_observation|partition_purge/.test(document.querySelector("#evRepTable").innerText)), await s.text("#evRepTable"));
       await s.page.click("#evRepExportMenuBtn");
@@ -192,6 +192,46 @@ await trace.page.locator("[data-toggle-explorer]:visible").first().click();
       check("mail: a new schedule is saved", await said("등록되었습니다") && s.seen.sent.at(-1)[2].recipients[0] === "lead@example.com");
       await s.done("mail");
     },
+    async "reports: a recipient outside and a creator who left"() {
+      const LEFT = "00000000-0000-4000-8000-000000000014";
+      const schedule = (id, by) => ({ id, name: `일정 ${id}`, enabled: true, report_id: "operations-security-live", window: "7d", scope: "all", lang: "ko", pdf_variant: "detailed", hide_names: false, attachments: ["pdf"], recipients: ["lead@example.com"], cadence: "weekly", weekday: 1, day_of_month: 1, hour: 9, minute: 0, timezone: "Asia/Seoul", created_by: by, next_run_at_utc: "2027-01-04T00:00:00Z", last_run_status: "sent" });
+      let creators = [200, { ok: true, closed: { [LEFT]: "deleted" } }];
+      const answer = (url) => (url.pathname.endsWith("/schedules/creators") ? creators
+        : url.pathname.endsWith("/reports/schedules") ? [200, { items: [schedule("a", LEFT.toUpperCase()), schedule("b", "someone")], recent_runs: [], mail_transport: { configured: true, active_transport: "graph_mail" } }]
+          : url.pathname.endsWith("/auth/self") ? [200, { authenticated: true, principal: { username: "me@example.com", roles: ["Owner"] }, session: {} }] : null);
+      const s = await open("/evidence/reports?view=mail", answer, { write: () => [200, { ok: true, schedule: { name: "x" } }] });
+      check("mail: a creator who left is marked", await s.until(() => document.querySelector("#evRepSchedTableBody").innerText.includes("만든 계정이 삭제됨")));
+      check("mail: only that schedule is marked", (await s.page.locator("#evRepSchedTableBody tr", { hasText: "만든 계정" }).count()) === 1);
+      await s.page.locator("#evRepSchedTableBody tr").first().locator("strong").click();
+      check("mail: the drawer says that the mails go on", (await s.drawer()).includes("메일은 계속 나갑니다"));
+      await s.page.keyboard.press("Escape");
+      const hint = s.page.locator("#evRepSchedOutsideHint");
+      await s.page.selectOption("#evRepSchedReportId", "operations-security-live");
+      await s.page.fill("#evRepSchedRecipients", "lead@example.com, a@kr.example.com");
+      await s.page.waitForTimeout(200);
+      check("mail: recipients of the own domain need no hint", !(await hint.isVisible()));
+      await s.page.fill("#evRepSchedRecipients", "lead@example.com, audit@partner.example");
+      check("mail: another domain gives a hint", await s.until(() => { const h = document.querySelector("#evRepSchedOutsideHint"); return !h.hidden && h.innerText.includes("partner.example") && h.innerText.includes("이름 가림"); }));
+      check("mail: the hint fits", await s.fits());
+      await s.page.click("#evRepSchedSubmitBtn");
+      check("mail: the hint does not stop the schedule", await s.until(() => document.querySelector("#evRepSchedFeedback").innerText.includes("등록되었습니다")) && s.seen.sent.at(-1)[2].hide_names === false);
+      await s.page.check("#evRepSchedHideNames");
+      check("mail: hidden names need no hint", await s.until(() => document.querySelector("#evRepSchedOutsideHint").hidden));
+      await s.page.uncheck("#evRepSchedHideNames");
+      await s.page.selectOption("#evRepSchedReportId", "security-posture-live");
+      check("mail: a report that cannot hide names gives no hint", await s.until(() => document.querySelector("#evRepSchedOutsideHint").hidden));
+      await s.done("mail: outside");
+      creators = [500, {}];
+      const none = await open("/evidence/reports?view=mail", answer);
+      await none.until(() => document.querySelector("#evRepSchedTableBody").innerText.includes("일정 a"));
+      await none.page.waitForTimeout(300);
+      check("mail: without an answer nobody is called gone", !(await none.text("#evRepSchedTableBody")).includes("만든 계정"));
+      await none.done("mail: no directory");
+      creators = [200, { ok: true, closed: { [LEFT]: "disabled" } }];
+      const en = await open("/evidence/reports?view=mail", answer, { lang: "en", width: 390 });
+      check("mail: in English", await en.until(() => document.querySelector("#evRepSchedTableBody").innerText.includes("Creator's account disabled")));
+      await en.done("mail: English");
+    },
     async "the hint of the page badge says how much was checked"() {
       const block = (audit_integrity, integrity_alert = false) => (url) => (/evidence\/(reports|audit)$/.test(url.pathname) ? [200, { measurement_state: "measured", audit_integrity, integrity_alert }] : null);
       const cases = [
@@ -201,14 +241,14 @@ await trace.page.locator("[data-toggle-explorer]:visible").first().click();
         ["no check", { status: "not-measured" }, "기록 점검 안 됨"],
       ];
       for (const [name, integrity, text] of cases) {
-        const s = await open("/evidence/reports", block(integrity));
+        const s = await open("/evidence/reports?view=report", block(integrity));
         check(`badge: ${name}`, await s.until((t) => document.querySelector("#evLiveBridgeBadge").getAttribute("data-ut-body")?.includes(t), text));
         await s.done(`badge: ${name}`);
       }
-      const bad = await open("/evidence/reports", block({ status: "tampered", checked_window: 25 }, true));
+      const bad = await open("/evidence/reports?view=report", block({ status: "tampered", checked_window: 25 }, true));
       check("badge: a problem is a warning", await bad.until(() => document.querySelector("#evLiveBridgeBadge").innerText.includes("경고")));
       await bad.done("badge: problem");
-      const en = await open("/evidence/reports", block(cases[0][1]), { lang: "en" });
+      const en = await open("/evidence/reports?view=report", block(cases[0][1]), { lang: "en" });
       check("badge: English", await en.until(() => /newest 25 records checked, no problem/.test(document.querySelector("#evLiveBridgeBadge").getAttribute("data-ut-body"))));
       await en.done("badge: English");
     },

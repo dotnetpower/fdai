@@ -1218,7 +1218,7 @@
         const key = String(raw || "").trim().toLowerCase();
         if (key === "shadow") return "관찰 전용";
         if (key === "enforce") return "실제 적용";
-        if (key === "advisory") return "권고 모드";
+        if (key === "advisory") return "권장 모드";
         if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.mode === "function") {
           return window.fdaiV1Humanize.mode(raw);
         }

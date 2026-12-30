@@ -500,7 +500,7 @@
           const sel = document.getElementById("bpStateFilter");
           if (sel && sel.options.length >= 3) {
             sel.options[0].textContent = "상태: 전체 (0)";
-            sel.options[1].textContent = "승격 완료 (0)";
+            sel.options[1].textContent = "실제 적용 전환 완료 (0)";
             sel.options[2].textContent = "초안 · 관찰 전용 (0)";
           }
           renderBlueprints();

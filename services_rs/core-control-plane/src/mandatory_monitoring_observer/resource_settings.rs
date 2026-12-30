@@ -35,6 +35,7 @@ const MAX_KNOWN_RESOURCES: usize = 20_000;
 const READABLE_WRITES: &[(&str, &str)] = &[
     ("microsoft.authorization/roleassignments/write", "2022-04-01"),
     ("microsoft.authorization/policyassignments/write", "2022-06-01"),
+    ("microsoft.cache/redis/firewallrules/write", "2023-08-01"),
     ("microsoft.cognitiveservices/accounts/write", "2023-05-01"),
     ("microsoft.cognitiveservices/accounts/deployments/write", "2023-05-01"),
     ("microsoft.compute/virtualmachines/write", "2023-09-01"),

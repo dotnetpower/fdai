@@ -9,6 +9,9 @@ const HANDLED: &str = "lower(COALESCE(a.value->>'state', '')) IN ('acknowledged'
 const TARGET: &str = "COALESCE(NULLIF(a.value->>'resource_ref', ''), a.value->>'resource', '')";
 /// When the alert was seen last. The field is text, so another format counts as unknown.
 const SEEN: &str = "(CASE WHEN a.value->>'detected_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN (a.value->>'detected_at')::timestamptz END)";
+/// When the alert was seen first. One that was seen only once has no field for it.
+const FIRST_SEEN: &str = "COALESCE(CASE WHEN a.value->>'first_detected_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN (a.value->>'first_detected_at')::timestamptz END, \
+     CASE WHEN a.value->>'detected_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN (a.value->>'detected_at')::timestamptz END)";
 /// The observers write who caused an event into the observation as `actor=…`.
 const ACTOR: &str = "substring(a.value->>'observation' FROM '[[; ]actor=([^;\\]]+)')";
 
@@ -31,6 +34,28 @@ pub(super) fn labelled_kind(kind: &str) -> String {
 
 fn counted(rows: &[Vec<Option<String>>]) -> String {
     rows.iter().map(|r| format!("{} {}", cell_str(r, 0), cell_i64(r, 1).unwrap_or(0))).collect::<Vec<_>>().join("; ")
+}
+
+/// Open alerts pile up, so their number alone does not say whether anything happened today.
+fn age_line(rows: &[Vec<Option<String>>]) -> Option<String> {
+    let of = |age: &str| {
+        let rows: Vec<Vec<Option<String>>> = rows.iter().filter(|r| cell_str(r, 0) == age).map(|r| r[1..].to_vec()).collect();
+        (rows.iter().filter_map(|r| cell_i64(r, 1)).sum::<i64>(), counted(&rows))
+    };
+    let part = |(count, by_severity): (i64, String)| if count == 0 { String::from("0") } else { format!("{count} ({by_severity})") };
+    let (new, again, old, unknown) = (of("new"), of("again"), of("old"), of("unknown"));
+    if new.0 + again.0 + old.0 + unknown.0 == 0 {
+        return None;
+    }
+    let mut line = format!(
+        "Complete count of the open ones by age: first seen in the last 24 hours: {}; left from before: {}, of which {} were seen again in the last 24 hours and {} were not",
+        part(new), again.0 + old.0, part(again), part(old)
+    );
+    if unknown.0 > 0 {
+        line.push_str(&format!("; without a time: {}", unknown.0));
+    }
+    line.push_str(". Give both numbers whenever you give the number of open alerts");
+    Some(line)
 }
 
 pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
@@ -105,6 +130,10 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
                  FROM state_kv a WHERE {condition} \
                  ORDER BY ({HANDLED}), CASE a.value->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, \
                  {SEEN} DESC NULLS LAST, 1 LIMIT {LISTED_ROWS}"),
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
+        format!("SELECT CASE WHEN {FIRST_SEEN} IS NULL THEN 'unknown' WHEN {FIRST_SEEN} >= now() - interval '24 hours' THEN 'new' \
+                 WHEN {SEEN} >= now() - interval '24 hours' THEN 'again' ELSE 'old' END, COALESCE(NULLIF(a.value->>'severity', ''), 'not set'), count(*) \
+                 FROM state_kv a WHERE {condition} AND NOT ({HANDLED}) GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"),
     ];
     let refs: Vec<&str> = sqls.iter().map(String::as_str).collect();
     let Ok(read) = db.query_many_readonly(&refs).await else {
@@ -122,11 +151,25 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
     }
     // The model adds up parts wrongly, so the number that people ask for most is given as one.
     let sum = |column: usize| read[1].rows.iter().filter_map(|r| cell_i64(r, column)).sum::<i64>();
-    result.lines.push(format!("Complete count by state: {} open, {} closed", sum(1), sum(2)));
+    // A lookup of one state read nothing of the other one, so no zero may stand for it.
+    result.lines.push(match (open, closed) {
+        (true, false) => format!("Complete count: {} open. Closed alerts were not counted", sum(1)),
+        (false, true) => format!("Complete count: {} closed. Open alerts were not counted", sum(2)),
+        _ => format!("Complete count by state: {} open, {} closed", sum(1), sum(2)),
+    });
+    let by_state = |n_open: i64, n_closed: i64| match (open, closed) {
+        (true, false) => format!("{n_open} open"),
+        (false, true) => format!("{n_closed} closed"),
+        _ => format!("{n_open} open, {n_closed} closed"),
+    };
     result.lines.push(format!("Complete count by state and severity: {}", counted(&read[0].rows)));
+    // A lookup of a period already says how old its alerts are.
+    if period_sql(lookup, SEEN).is_empty() {
+        result.lines.extend(age_line(&read[5].rows));
+    }
     result.lines.push(format!(
         "Complete count by kind: {}",
-        read[1].rows.iter().map(|r| format!("{}: {} open, {} closed", labelled_kind(&cell_str(r, 0)), cell_i64(r, 1).unwrap_or(0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
+        read[1].rows.iter().map(|r| format!("{}: {}", labelled_kind(&cell_str(r, 0)), by_state(cell_i64(r, 1).unwrap_or(0), cell_i64(r, 2).unwrap_or(0)))).collect::<Vec<_>>().join("; ")
     ));
     if !read[2].rows.is_empty() {
         result.lines.push(format!("Who caused them, where that is recorded (most first, at most 10): {}", counted(&read[2].rows)));
@@ -216,8 +259,24 @@ mod tests {
         assert!(read[4].lines.iter().any(|l| l.contains("signal-1") && l.contains("cpu 93")), "{:?}", read[4].lines);
         let joined = run_evidence_lookups(&db, &[ask("alert", &[], &["fdai.mon.al-08"], "")]).await;
         assert_eq!(joined[0].total, Some(1), "{joined:?}");
+        let open_only = EvidenceLookup { states: vec![String::from("open")], ..ask("alert", &[], &["mass_delete"], "") };
+        let open_only = &run_evidence_lookups(&db, &[open_only]).await[0].lines;
+        assert!(open_only.iter().any(|l| l.starts_with("Complete count: 2 open.")), "{open_only:?}");
+        assert!(!open_only.iter().any(|l| l.contains("0 closed")), "a state that was not read is no zero: {open_only:?}");
+        graph
+            .run(
+                "INSERT INTO state_kv (key, value) SELECT 'runtime:operational-alert:age-' || n, jsonb_build_object('id', 'AGE-' || n, 'category', 'aged', \
+                   'severity', CASE WHEN n < 3 THEN 'critical' ELSE 'low' END, 'state', CASE WHEN n = 5 THEN 'resolved' ELSE 'open' END, \
+                   'first_detected_at', CASE WHEN n = 2 THEN '2026-12-01T00:00:00Z' ELSE '' END, \
+                   'detected_at', CASE WHEN n = 4 THEN '' ELSE to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') END) FROM generate_series(1, 5) n",
+            )
+            .await;
+        let aged = &run_evidence_lookups(&db, &[EvidenceLookup { states: vec![String::from("open")], ..ask("alert", &[], &["aged"], "") }]).await[0].lines;
+        let age = aged.iter().find(|l| l.starts_with("Complete count of the open ones by age")).expect("age");
+        assert!(age.contains("first seen in the last 24 hours: 2 (critical 1; low 1); left from before: 1, of which 1 (critical 1) were seen again"), "{age}");
+        assert!(age.contains("and 0 were not; without a time: 1."), "{age}");
         let kinds = db.query_single_readonly(KINDS_SQL).await.expect("kinds");
-        assert_eq!(kinds.rows.iter().map(|r| cell_str(r, 0)).collect::<Vec<_>>(), ["agent_issue", "fdai.mon.al-08", "fdai.mon.pq-02", "mass_delete"]);
+        assert_eq!(kinds.rows.iter().map(|r| cell_str(r, 0)).collect::<Vec<_>>(), ["aged", "agent_issue", "fdai.mon.al-08", "fdai.mon.pq-02", "mass_delete"]);
         drop(db);
         graph.remove().await;
     }

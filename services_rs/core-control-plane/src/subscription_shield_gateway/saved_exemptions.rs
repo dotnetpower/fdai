@@ -14,15 +14,21 @@ const KEY_PREFIX: &str = "operator-state:governance:exemption:";
 const INTERVAL: Duration = Duration::from_secs(30);
 
 /// Keeps the ledger equal to the stored exemptions, the guard to the stored switches, and mandatory
-/// monitoring to the registered normal work, while Core runs.
+/// monitoring to the saved settings and the registered normal work, while Core runs.
 pub fn spawn_saved_exemptions_sync(state: SubscriptionShieldGatewayState, dsn: String) {
     tokio::spawn(async move {
         loop {
             if let Err(error) = crate::rule_switches::refresh(&dsn).await {
                 eprintln!("[subscription-shield] rule switches not read: {error}");
             }
+            if let Err(error) = crate::monitoring_settings::refresh(&dsn).await {
+                eprintln!("[subscription-shield] monitoring settings not read: {error}");
+            }
             if let Err(error) = crate::normal_work::refresh(&dsn).await {
                 eprintln!("[subscription-shield] normal work not read: {error}");
+            }
+            if let Err(error) = crate::setting_changes::record(&dsn).await {
+                eprintln!("[subscription-shield] setting changes not in the audit log yet: {error}");
             }
             if let Err(error) = state.apply_saved_exemptions(&dsn).await {
                 eprintln!("[subscription-shield] saved exemptions not read: {error}");

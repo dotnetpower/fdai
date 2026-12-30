@@ -272,6 +272,9 @@ fn exports_say_how_many_findings_a_shortened_list_leaves_out() {
         "incidents": lists(25), "hil_pending": lists(40), "code_security": lists(40), "analyzer_findings": lists(60),
         "confirmed_vulnerabilities": [{"cve_id": "CVE-2026-1"}],
         "totals": {"incidents": 131, "incidents_open": 97, "code_security": 1234, "hil_pending": 77, "analyzer_findings": 555},
+        "code_security_left_out": {"not_listed": 9, "places": 3, "findings": 21, "not_stored": 0},
+        "code_security_decisions": {"accepted": 2, "false_positive": 6, "fixed": 1, "unread": false},
+        "code_security_accepted": [{"severity": "high", "rule_id": "CVE-2026-7", "repo": "reg.example/a:1", "accepted_until": "2027-01-31T00:00:00Z"}],
     });
     payload["security_summary"] = serde_json::json!({
         "confirmed_cve_count": 1, "exposure_risk_count": 98, "precheck_signal_count": 691,
@@ -286,6 +289,7 @@ fn exports_say_how_many_findings_a_shortened_list_leaves_out() {
     );
     let source = doc.typst_source.replace('\u{200b}', "");
     assert!(source.contains("77 pending human approvals and 1234 code security findings"));
+    assert!(source.contains("The newest checks of 3 images or repositories are not included. They hold 21 findings."));
 
     let entra = serde_json::json!({"measurement_state": "not-measured", "summary": {}});
     let pdf = wef_vector_pdf::security_report_typst::compose_security_report_typst(
@@ -298,7 +302,13 @@ fn exports_say_how_many_findings_a_shortened_list_leaves_out() {
     );
     let source = pdf.typst_source.replace('\u{200b}', "");
     assert!(source.contains("먼저 볼 위험 24건만 표시했습니다. 전체 건수는 요약에 있습니다."));
+    assert!(source.contains("취약점 2건은 기한이 있어 따로 셌고") && source.contains("오탐 6건과 조치를 확인한 1건은 세지 않았습니다."));
+    assert!(source.contains("이미지·저장소 3곳의 최근 점검은 담지 못했습니다. 여기에 취약점 21건이 있습니다."));
     assert!(source.contains("691"));
+    use fdai_contracts::xlsx_workbook::WorkbookLocale;
+    let book = crate::domains::evidence::security_report_export_xlsx::build_security_report_workbook_spec(&payload, &entra, WorkbookLocale::Ko, false, "sha256:totals");
+    let sheet = book.sheets.iter().find(|sheet| sheet.id == "accepted_risks").expect("accepted risks have their own sheet");
+    assert!(sheet.rows.len() == 1 && sheet.description.contains("급한 순서로 1건만"), "{}", sheet.description);
     // Nobody rated this vulnerability, so the report must not call it high.
     assert!(source.contains("미분류"));
 }

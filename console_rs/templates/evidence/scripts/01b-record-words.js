@@ -151,6 +151,41 @@
       return account && (rec[field + "_name"] || account);
     }
 
+    /** Settings of the monitoring that people change in the Console, by their stored kind. */
+    var EV_SETTING_NAMES = {
+      egress_address: ["허용한 외부 주소", "Allowed internet address"], ai_model: ["승인한 AI 모델", "Approved AI model"],
+      ai_sku: ["승인한 AI 배포 방식", "Approved AI deployment type"], ai_subscription: ["AI를 써도 되는 구독", "Subscription that may use AI"],
+      ai_region: ["AI를 써도 되는 지역", "Region that may use AI"], emergency_account: ["비상 계정", "Emergency account"],
+      slot_name: ["평소 쓰는 배포 슬롯", "Usual deployment slot"], web_job: ["평소 쓰는 WebJob", "Usual WebJob"],
+      key_vault_caller: ["Key Vault를 읽는 계정", "Account that reads Key Vault"], egress_volume_mb: ["한 번에 나가면 알리는 양", "Amount leaving at once that alerts", " MB"],
+      mass_delete: ["한꺼번에 지우면 알리는 개수", "Deletions at once that alert"], secret_reads: ["비밀을 연달아 읽으면 알리는 횟수", "Secret reads in a row that alert"],
+      log_retention_days: ["감사 기록을 지켜야 하는 날수", "Days that audit records must be kept"], work_hours: ["업무 시간", "Working hours"],
+      work_weekdays_only: ["쉬는 날", "Days off"]
+    };
+    var EV_SETTING_LISTS = {
+      egress: ["허용한 외부 주소", "Allowed internet addresses"], ai: ["승인한 AI 사용", "Approved use of AI"], emergency: ["비상 계정", "Emergency accounts"],
+      apps: ["평소 쓰는 앱 구성", "Usual app parts"], limits: ["알림 기준", "Alert limits"]
+    };
+    var EV_AZURE_SETTINGS = {
+      entra: ["로그인 · 관리자 기록 받기", "Sign-in and admin logs"], resources: ["앱 · Key Vault · AI 서비스 기록 받기", "App, Key Vault and AI service logs"],
+      flow: ["네트워크 흐름 기록 받기", "Network flow logs"], activity: ["구독 활동 로그 받기", "Activity log of subscriptions"], budget: ["구독 예산 알림", "Budget alerts of subscriptions"],
+      defender: ["Defender 요금제", "Defender plan"], policy: ["Azure Policy로 위험한 설정 찾기", "Finding risky settings with Azure Policy"],
+      access: ["FDAI 관리 ID의 권한", "Permissions of FDAI identities"]
+    };
+    var EV_WORK_NAMES = {
+      deploy: ["배포와 설정 변경", "deployments and setting changes"], key_read: ["키 읽기", "reading keys"], role_assignment: ["권한 부여", "role assignments"],
+      disk_export: ["디스크 내보내기", "disk exports"], high_cost_compute: ["비싼 컴퓨팅 만들기", "creating expensive compute"]
+    };
+
+    /** A changed number as people read it: working hours are stored as 918 for 9 to 18. */
+    function evSettingValue(kind, amount) {
+      if (amount == null || amount === "") return "";
+      var n = Number(amount);
+      if (kind === "work_hours") return Math.floor(n / 100) + ":00~" + (n % 100) + ":00";
+      if (kind === "work_weekdays_only") return n ? evTx("토요일과 일요일", "Saturday and Sunday") : evTx("없음", "None");
+      return n + (EV_SETTING_NAMES[kind][2] || "");
+    }
+
     /** Who asked and who decided, for records that hold a person. */
     function evPeopleFacts(e) {
       return [
@@ -210,6 +245,8 @@
       var unchanged = rec.watchOnly ? evTx(" 감시 전용이라 리소스는 바꾸지 않았습니다.", " The resource was not changed, because FDAI only watches.") : "";
       var agent = String(e.agent || (String(e.title || "").match(/^Agent (\S+) is /) || [])[1] || "");
       var route = String(e.gate_route || e.route || e.decision || "").toLowerCase();
+
+      var place = evTx("관제 설정", "Monitoring settings");
 
       switch (kind) {
       case "agent.event":
@@ -314,6 +351,65 @@
           (chooser ? evTx(chooser + " 님이 ", chooser + " ") : evTx("소유자가 ", "An owner "))
             + (allows ? evTx("재시작을 요청한 사람이 직접 승인할 수 있게 했습니다.", "let people approve a restart that they asked for.") : evTx("요청한 사람이 직접 승인할 수 없게 했습니다.", "took back that people approve their own restarts.")),
           allows ? evTx("허용함", "Allowed") : evTx("금지함", "Not allowed"), allows ? "sre" : "neutral");
+      }
+      case "governance.monitoring_setting_changed": {
+        var owner = evPersonText(e, "actor_id") || e.actor_name || "";
+        var by = owner ? evTx(owner + " 님이 ", owner + " ") : evTx("소유자가 ", "An owner ");
+        var list = e.kind === "none" && EV_SETTING_LISTS[e.name];
+        if (list) return words(evTx("등록할 것 없음 확인: ", "Nothing to register: ") + evTx(list[0], list[1]),
+          by + evTx("'" + list[0] + "' 목록에 넣을 것이 없다고 확인했습니다.", "confirmed that nothing belongs on the list “" + list[1] + "”."), evTx("확인함", "Confirmed"), "neutral", { target: place });
+        var setting = EV_SETTING_NAMES[e.kind];
+        if (!setting) return null;
+        var kept = String(e.kept) === "true";
+        var before = evSettingValue(e.kind, e.amount_before), after = kept ? evSettingValue(e.kind, e.amount) : "";
+        var label = evTx(setting[0], setting[1]);
+        var facts = [[evTx("이전 값", "Before"), before], [evTx("바꾼 값", "After"), after]];
+        var state = kept ? evTx("적용함", "Saved") : evTx("되돌림", "Removed");
+        if (!e.name) return words(evTx("관제 기준 변경: ", "Monitoring limit changed: ") + label,
+          by + (kept ? evTx("'" + label + "' 값을 바꿨습니다. 새 값은 " + after + "입니다.", "set “" + label + "” to " + after + ".") : evTx("'" + label + "' 값을 원래 기준으로 되돌렸습니다.", "put “" + label + "” back to the default.")), state, "neutral", { facts: facts, target: place });
+        return words(label + (kept ? (before ? evTx(" 변경: ", " changed: ") : evTx(" 추가: ", " added: ")) : evTx(" 삭제: ", " removed: ")) + e.name,
+          by + (kept && before ? evTx("'" + label + "' 목록에서 " + e.name + "의 최대 용량을 바꿨습니다.", "changed the largest capacity of " + e.name + " on the list “" + label + "”.") : kept ? evTx("'" + label + "' 목록에 넣었습니다.", "added " + e.name + " to the list “" + label + "”.") : evTx("'" + label + "' 목록에서 뺐습니다.", "took " + e.name + " off the list “" + label + "”.")), state, "neutral", { facts: facts, target: place });
+      }
+      case "governance.azure_setting_changed": {
+        var azureSetting = EV_AZURE_SETTINGS[e.kind];
+        if (!azureSetting) return null;
+        var what = evTx(azureSetting[0], azureSetting[1]);
+        var who = evPersonText(e, "actor_id") || e.actor_name || "";
+        var undo = String(e.phase).indexOf("und") === 0;
+        var step = { started: ["변경 시작", "Change started", "neutral"], applied: ["적용함", "Applied", "live"], failed: ["바꾸지 못함", "Not changed", "sre"], undo_started: ["되돌리기 시작", "Undo started", "neutral"], undone: ["되돌림", "Undone", "neutral"] }[e.phase] || ["기록됨", "Recorded", "neutral"];
+        var number = function (n, unit) { return n == null ? evTx("없음", "None") : Number(n).toLocaleString() + (unit ? " " + unit : ""); };
+        if (e.kind === "access") {
+          var rows = Array.isArray(e.details) ? e.details : [], count = Number(e.changed) || 0;
+          var given = { started: ["권한 주기 시작", "Started", "neutral"], applied: ["권한 줌", "Given", "live"], failed: ["바꾸지 못함", "Not changed", "sre"], undo_started: ["회수 시작", "Started", "neutral"], undone: ["회수함", "Taken back", "neutral"] }[e.phase] || ["기록됨", "Recorded", "neutral"];
+          var actor = who ? evTx(who + " 님이 ", who + " ") : evTx("소유자가 ", "An owner ");
+          return words(undo ? evTx("FDAI 권한 회수", "Permission of FDAI taken back") : e.phase === "failed" ? evTx("FDAI 권한 변경 실패", "Permission of FDAI not changed") : evTx("FDAI에 권한 부여", "Permission given to FDAI"),
+            actor + (e.phase === "failed" ? evTx("관리 ID의 권한을 바꾸려 했지만 바뀐 것은 없습니다.", "tried to change permissions of a managed identity, but nothing was changed.")
+              : /started$/.test(e.phase) ? (undo ? evTx("관리 ID의 권한을 회수하기 시작했습니다.", "started to take back permissions of a managed identity.") : evTx("관리 ID에 권한을 주기 시작했습니다.", "started to give permissions to a managed identity."))
+              : undo ? evTx("관리 ID의 권한 " + count + "개를 회수했습니다.", "took back " + count + " permission(s) of a managed identity.") : evTx("관리 ID에 권한 " + count + "개를 줬습니다.", "gave " + count + " permission(s) to a managed identity."))
+              + (Number(e.failed) && count ? evTx(" " + e.failed + "개는 바꾸지 못했습니다.", " " + e.failed + " could not be changed.") : ""),
+            evTx(given[0], given[1]), given[2], { target: "Azure", facts: [[evTx("Azure 계정", "Azure account"), e.azure_account || ""]].concat(rows.slice(0, 20).map(function (d) {
+              var at = String(d.scope || "").split("/");
+              return [d.name, d.role + " · " + (at.length === 3 ? evTx("구독 ", "subscription ") + (window.fdaiSubscriptionName?.(at[2]) || at[2]) : at.pop())]; })) });
+        }
+        return words(evTx("Azure 설정 변경: ", "Azure setting changed: ") + what,
+          (who ? evTx(who + " 님이 ", who + " ") : evTx("담당자가 ", "A person "))
+            + (e.phase === "started" || e.phase === "undo_started" ? (undo ? evTx("이 설정을 되돌리기 시작했습니다.", "started to undo this setting.") : evTx("이 설정을 바꾸기 시작했습니다.", "started to change this setting."))
+              : e.phase === "failed" ? evTx("이 설정을 바꾸려 했지만 바뀐 것은 없습니다.", "tried to change this setting, but nothing was changed.")
+              : (undo ? evTx("이 설정 " + e.changed + "개를 되돌렸습니다.", "undid " + e.changed + " of these settings.") : evTx("이 설정 " + e.changed + "개를 바꿨습니다.", "changed " + e.changed + " of these settings.")) + (Number(e.failed) ? evTx(" " + e.failed + "개는 바꾸지 못했습니다.", " " + e.failed + " could not be changed.") : "")),
+          evTx(step[0], step[1]), step[2], { target: "Azure", facts: (Array.isArray(e.details) ? e.details : []).slice(0, 20).map(function (d) {
+            if (d.plan) return [d.name, d.plan + ": " + (undo ? evTx("켜짐 → 꺼짐", "On → Off") : evTx("꺼짐 → 켜짐", "Off → On"))];
+            if (Array.isArray(d.checks)) return [d.name, evTx("정책 할당 " + d.checks.length + "개: ", d.checks.length + " assignment(s): ") + d.checks.join(", ")];
+            return [d.name, number(d.amount_before, d.unit) + " → " + number(d.amount, d.unit)]; }) });
+      }
+      case "governance.normal_work_changed": {
+        var work = EV_WORK_NAMES[e.kind];
+        if (!work) return null;
+        var person = evPersonText(e, "actor_id") || e.actor_name || "";
+        var registered = String(e.registered) === "true";
+        return words(registered ? evTx("정상 작업 등록: ", "Normal work registered: ") + evTx(work[0], work[1]) : evTx("정상 작업 등록 해제: ", "Normal work removed: ") + evTx(work[0], work[1]),
+          (person ? evTx(person + " 님이 ", person + " ") : evTx("소유자가 ", "An owner "))
+            + (registered ? evTx("계정 " + e.principal + "의 '" + work[0] + "' 작업은 알리지 않게 했습니다.", "turned off alerts about " + work[1] + " by the account " + e.principal + ".") : evTx("계정 " + e.principal + "의 '" + work[0] + "' 작업을 다시 알리게 했습니다.", "turned alerts about " + work[1] + " by the account " + e.principal + " on again.")),
+          registered ? evTx("등록함", "Registered") : evTx("해제함", "Removed"), "neutral", { target: place });
       }
       case "hil.approved":
       case "hil.rejected": {

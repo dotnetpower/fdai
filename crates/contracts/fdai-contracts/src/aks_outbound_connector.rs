@@ -861,6 +861,25 @@ pub struct InventorySnapshotResource {
     pub namespace: String,
     pub name: String,
     pub resource_version: String,
+    /// The images that a workload runs, or a Pod that belongs to none. Left out when there are none, so that the digest of a snapshot
+    /// from an observer that does not read them stays the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
+    /// Images that run only until the containers in `images` start. None of them is also in `images`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub init_images: Vec<String>,
+}
+
+/// More images than any workload has.
+pub const MAX_WORKLOAD_IMAGES: usize = 64;
+
+/// Whether a text can be the name of a container image and nothing else.
+#[must_use]
+pub fn is_image_name(image: &str) -> bool {
+    !image.is_empty()
+        && image.len() <= 512
+        && image.bytes().all(|b| b.is_ascii_alphanumeric() || b"/:._-@+".contains(&b))
+        && !contains_secret_or_control_chars(image)
 }
 
 impl InventorySnapshotResource {
@@ -888,6 +907,12 @@ impl InventorySnapshotResource {
             if contains_secret_or_control_chars(field) {
                 return Err("inventory snapshot resource contains forbidden control or secret markers");
             }
+        }
+        if [&self.images, &self.init_images]
+            .iter()
+            .any(|images| images.len() > MAX_WORKLOAD_IMAGES || !images.iter().all(|image| is_image_name(image)))
+        {
+            return Err("inventory snapshot resource names an image that is not valid");
         }
         Ok(())
     }

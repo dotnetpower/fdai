@@ -42,6 +42,7 @@ function loadEngine(page, { catalog = true, languages = [], ready = [], timers =
 
 const CASES = {
   labs: [
+    ["누적 보안 발견 항목 1,354건 · 활성 점검 신호 40건", "Security findings in total: 1,354 · active check signals: 40"],
     ["관측 리소스 759개 (전체 항목 34,934건) 기준으로 실험실 데이터가 자동 동기화됩니다. 운영 환경과는 완전히 격리되어 있습니다.", /^Lab data syncs automatically from 759 observed resources /],
     ["확인 실패 12/27/2026, 16:41:01 KST", "The check failed at 12/27/2026, 16:41:01 KST"],
     ["연결 정상 · 2.33s · 12/27/2026, 16:41:10 KST", "Connected, 2.33s, 12/27/2026, 16:41:10 KST"],
@@ -64,7 +65,7 @@ const CASES = {
     ["Live event detected: agent.drift (상태 모니터링 · Heimdall)", /^Live event detected: agent\.drift \(State monitoring, Heimdall\)$/],
     ["리소스와 연결 관계 · 12 Azure resources", "Resources and links: 12 Azure resources"],
     ["정상 준수 · 안전 관찰 현황 (30일)", /^Compliant and observe-only status \(30 days\)$/],
-    ["시나리오 검증 119 / 427건 통과 (미통과 항목은 승격 차단)", "119 of 427 scenario checks passed (items that did not pass cannot be promoted)"],
+    ["시나리오 검증 119 / 427건 통과 (미통과 항목은 실제 적용 차단)", "119 of 427 scenario checks passed (items that did not pass cannot be promoted)"],
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
     ["11/25, 점검 1건, 담당자 승인 요청 12건", "11/25, 1 check, 12 approval requests"],
     ["확인·승인 0건", "0 for review or approval"],
@@ -104,6 +105,7 @@ const CASES = {
     ["관찰 전용 (리소스 미변경) · 상관 작업 40단계", "Observe only (no resource changed), 40 linked steps"],
   ],
   evidence: [
+    ["최근 운영 이력 무결성 100%", "Integrity of the latest history: 100%"],
     ["인과 경로 없음 · 클릭하여 상세 확인", "No causal path · Click for details"],
     ["원인에서 제외", "Ruled out as a cause"],
     ["무관한 관측 전이 5건 원인에서 분리", "5 unrelated state changes were ruled out"],
@@ -129,6 +131,7 @@ const CASES = {
     ["정기 발송 일정 등록", "Save schedule"],
   ],
   governance: [
+    ["5. 독립 지표 검증 · Saga 감사 봉인 (Vidar·Saga): Verify & Audit (Vidar·Saga)", "5. Independent metric check, sealed by Saga (Vidar·Saga): Verify & Audit (Vidar·Saga)"],
     ["위반이 탐지된 규칙", "Rules with violations"],
     ["Defender for Cloud가 보고한 CVE 중 53건은 대상 리소스가 현재 인벤토리에 없어 탐지에서 제외했습니다. 삭제된 리소스의 기록일 수 있습니다.", "53 CVEs that Defender for Cloud reports are left out, because the resource is not in the current inventory. It may have been deleted."],
     ["Defender for Cloud가 Azure 리소스 20개에서 이 취약점을 보고하고 있습니다.", "Defender for Cloud reports this vulnerability on 20 Azure resources."],
@@ -142,22 +145,24 @@ const CASES = {
     ["FDAI가 평가하지 않는 수집 규칙 8,518건", "8,518 collected rules that FDAI does not evaluate"],
     ["Azure Policy 정의에서 수집한 기준입니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다.", "These come from Azure Policy definitions. Assign the policy in Azure Policy to check them."],
     // A person approves every change, so the English never calls it automatic.
-    ["관찰 전용 → 승인 후 적용 승격 필수", "Observe only → applied after approval, needs promotion"],
+    ["관찰 전용 → 승인 후 실제 적용 전환 필수", "Observe only → applied after approval, needs promotion"],
     ["선택 대상(test-sub)에서 관측된 직접·간접 파급 리소스가 없습니다.", "No resource was observed to be affected by test-sub, directly or indirectly."],
     ["Test Item (TestItem) 중심 1단계 관계 · 클릭하여 상세 보기", "Direct relations of Test Item (TestItem). Click to see details"],
     ["버전 v1.2.0 · 유입 3 / 유출 4", "Version v1.2.0, 3 in, 4 out"],
-    ["2-Hop 영향 반경 시뮬레이션 표시 중", "Showing the 2-hop blast radius simulation"],
+    ["2-Hop 영향 범위 시뮬레이션 표시 중", "Showing the 2-hop blast radius simulation"],
     ["보호 설정을 끌 수 있는 권한을 아직 계산하지 않아 판정할 수 없습니다.", /^Not judged: /],
     ["위험 높음 (A3) · 총 306개 영향 · 조회 전용", "Risk: high (A3), 306 resources affected, read-only"],
     ["1단계 이내 표시 · 누적 70개", "Within 1 step, 70 in total"],
     ["직접 영향 1건", "1 direct effect"],
     ["컨테이너 앱 · 직접 영향 3", "Container App, 3 direct effects"],
     ["표시 25개 · 2단계 누적 1,070개", "Showing 25 of 1,070 within 2 steps"],
-    ["결정론 99.8%", "Rules 99.8%"],
+    ["규칙 기반 99.8%", "Rules 99.8%"],
     ["내 환경 1건", "1 in my environment"],
     ["WARA 규칙 비활성(OFF) 1건", "1 WARA rule off"],
   ],
   settings: [
+    ["연결할 메신저", "Messenger to connect"],
+    ["Telegram 연결 요약", "Telegram connection summary"],
     ["0/8회", "0 of 8"],
     ["미측정 (2개 서비스 미연결)", "not measured (2 services not connected)"],
     ["마지막 검증: 확인 중", "Last checked: checking"],

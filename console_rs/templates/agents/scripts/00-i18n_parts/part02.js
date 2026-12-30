@@ -57,7 +57,7 @@
     [/^(\d[\d,]*) \/ (\d[\d,]*)개 표시$/, (_, a, b) => `Showing ${a} / ${b}`],
     [/^(\d[\d,]*) \/ (\d[\d,]*)개 표시 \(전체 (\d[\d,]*)개\)$/, (_, a, b, c) => `Showing ${a} / ${b} (${c} total)`],
     [/^(\d[\d,]*) \/ (\d[\d,]*)건 표시 \(전체 (\d[\d,]*)건\)$/, (_, a, b, c) => `Showing ${a} / ${b} (${c} total)`],
-    [/^판테온 \((\d[\d,]*)\)$/, (_, n) => `Pantheon (${n})`],
+    [/^FDAI 에이전트 \((\d[\d,]*)\)$/, (_, n) => `Pantheon (${n})`],
     [/^임시 변경 (\d[\d,]*)건$/, (_, n) => `${n} draft change${n === "1" ? "" : "s"}`],
     [/^수정 미리보기 (\d[\d,]*)건$/, (_, n) => `${n} draft edit${n === "1" ? "" : "s"}`],
     [/^(\d[\d,]*) \/ (\d[\d,]*) 완료$/, (_, a, b) => `${a} / ${b} done`],
@@ -87,7 +87,7 @@
     [/^전담 영역 (\d+)종$/, (_, n) => `${n} owned types`],
     [/^허용 에이전트 \((\d+) · 클릭 시 필터\)$/, (_, n) => `Allowed Agents (${n} · click to filter)`],
     [/^허용 에이전트 \((\d+)명\): (.+)$/, (_, n, list) => `Allowed Agents (${n}): ${list}`],
-    [/^허용: (.+) · 권한 승격: 해당 없음$/, (_, list) => `Allowed: ${list} · Promotion: N/A`],
+    [/^허용: (.+) · 권한 상승: 해당 없음$/, (_, list) => `Allowed: ${list} · Promotion: N/A`],
     [/^참여 에이전트 \((\d+) · 클릭 시 이동\)$/, (_, n) => `Participating Agents (${n} · click to open)`],
     [/^참여 에이전트 (\d+)명$/, (_, n) => `${n} participating agent${n === "1" ? "" : "s"}`],
     [/^참여 에이전트 (.+) · (\d+)개 관측 원천 동기화$/,
@@ -107,7 +107,7 @@
 
     // Live / SSE / Sync status lines
     [/^Live · 미측정 \((.+)\)$/, (_, d) => `Live · Not measured (${tr(d)})`],
-    [/^Live · (.+) · 권한 승격: 해당 없음$/, (_, d) => `Live · ${tr(d)} · Promotion: N/A`],
+    [/^Live · (.+) · 권한 상승: 해당 없음$/, (_, d) => `Live · ${tr(d)} · Promotion: N/A`],
     [/^Live · (.+) · 실행 권한 부여: 0건$/, (_, d) => `Live · ${tr(d)} · Execution grants: 0`],
     [/^Live · (.+)$/, (_, d) => `Live · ${tr(d)}`],
     [/^미측정 \((.+)\)$/, (_, r) => `Not measured (${tr(r)})`],
@@ -204,9 +204,9 @@
     [/^([A-Za-z]+) · (.+) · (인계 준비 완료|검토 진행 중)$/,
       (_, name, rev, st) => `${name} · ${tr(rev)} · ${st === "인계 준비 완료" ? "Ready for handover" : "Review in progress"}`],
     [/^1\. ([A-Za-z]+) 담당자 매핑 확인$/, (_, name) => `1. Verify ${name} steward mapping`],
-    [/^전체 판테온 활동 대비 ([A-Za-z]+) 처리 비중 \((.+)\)$/,
+    [/^전체 FDAI 에이전트 활동 대비 ([A-Za-z]+) 처리 비중 \((.+)\)$/,
       (_, name, val) => `${name} share of total Pantheon activity (${tr(val)})`],
-    [/^전체 판테온 활동의 ([0-9.]+)% \(([0-9,]+) \/ ([0-9,]+)건\)를 처리 중입니다\.\s*(.*)$/,
+    [/^전체 FDAI 에이전트 활동의 ([0-9.]+)% \(([0-9,]+) \/ ([0-9,]+)건\)를 처리 중입니다\.\s*(.*)$/,
       (_, pct, ev, tot, rest) =>
         `Handling ${pct}% of total Pantheon activity (${ev} / ${tot} events).${rest ? ` ${tr(rest)}` : ""}`],
     [/^보고 상위: (.+)$/, (_, r) => `Reports to: ${tr(r)}`],
@@ -225,7 +225,7 @@
     [/^커버리지 경고 (\d+)건 확인 · 백업 지정 필요$/, (_, n) => `${n} coverage warning${n === "1" ? "" : "s"} · Assign backup steward`],
 
     // Handover filter & CSV toast
-    [/^전체 (\d+)개 판테온 에이전트 담당자 매핑을 표시합니다\.$/,
+    [/^전체 (\d+)개 FDAI 에이전트 담당자 매핑을 표시합니다\.$/,
       (_, n) => `Showing stewardship mappings for all ${n} Pantheon agents.`],
     [/^단독 담당 위험 필터: (\d+) \/ (\d+)명 \(Loki 자율 예외 제외\)$/,
       (_, a, b) => `Single-point risk filter: ${a} / ${b} (excluding Loki autonomous exception)`],
@@ -430,7 +430,7 @@
       if (tl === left && trr === right) return full;
       return `${tl} : ${trr}`;
     }],
-    [/^(.+?)\s*\((관찰 전용|승인 후 적용|사전 검증|권고 전용|미측정|표본|실측)\)$/, (full, head, mode) => {
+    [/^(.+?)\s*\((관찰 전용|승인 후 적용|사전 검증|권장만 표시|미측정|표본|실측)\)$/, (full, head, mode) => {
       const th = tr(head);
       const tm = tr(mode);
       if (th === head && tm === mode) return full;

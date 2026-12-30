@@ -842,6 +842,7 @@ agent_tests! {
             microsoft.network/applicationgatewaywebapplicationfirewallpolicies/waf-1";
         const NETWORK: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/\
             microsoft.network/virtualnetworks/vnet-1";
+        const CONTAINER_APP: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/microsoft.app/containerapps/web";
         // The catalog that ships, and not the short one of the other tests.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (shipped, _) = crate::catalog_materializer::build_action_types(&root);
@@ -853,6 +854,7 @@ agent_tests! {
             ("waf-1", "remediate.add-waf-rule", WAF, json!({"cves": gateway["cves"], "effect": "block"})),
             ("waf-2", "ops.deploy-waf-gateway", NETWORK, gateway.clone()),
             ("aks-1", "ops.scale-out", APP_IN_CLUSTER, json!({"replica_count": 4})),
+            ("app-1", "ops.rollback-container-app", CONTAINER_APP, json!({"revision": "web--0000001"})),
         ] {
             let change = fdai_agents::change::plan(action, resource, &parameters).expect("plan").expect("change");
             let kind = change.undo_kind(resource).expect("undo");

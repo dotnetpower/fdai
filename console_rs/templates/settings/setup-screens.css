@@ -75,7 +75,7 @@
 /* Outside connections and the operation log */
 .sl-setup > .cs-subtabs { width: fit-content; max-width: 100%; overflow-x: auto; }
 .sl-setup .cs-subtabs button { font-family: inherit; }
-.sl-setup [data-diag-panel][hidden] { display: none; }
+.sl-setup [data-diag-panel][hidden], .sl-setup [data-env-panel][hidden] { display: none; }
 .sl-diag-tab-badge { margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--sig-sec-soft); color: var(--sig-sec-text); font-size: var(--fp-text-meta); }
 .sl-diag-tab-badge[hidden] { display: none; }
 .sl-log-note { margin: 0; padding: 0 var(--fp-pad-x) 12px; }

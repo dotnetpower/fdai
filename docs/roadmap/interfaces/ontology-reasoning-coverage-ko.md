@@ -130,4 +130,4 @@ Rust 채팅의 목표는 SRE 팀이 실제로 하는 질문의 80% 이상에 엔
 | 현재 구조 커버리지 계약 | [계층형 대화 계획](hierarchical-conversation-planning-ko.md) |
 | 유한 질문 공간과 캠페인 | [연속 질문 공간](continuous-question-space-ko.md) |
 | ObjectSet 한도와 타입 함수 | [FDAI 온톨로지 안전 인프라](../architecture/operating-ontology-platform-ko.md) |
-| 에이전트 소유권 | [에이전트 판테온](../agents/agent-pantheon-ko.md) |
+| 에이전트 소유권 | [FDAI 에이전트](../agents/agent-pantheon-ko.md) |

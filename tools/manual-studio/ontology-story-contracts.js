@@ -133,7 +133,7 @@ export function contractSlides() {
       title: "검증된 의미 계획도 실행 권한은 없습니다",
       lead: "모든 용어와 인자를 고정할 근거가 있어야 후보를 검증된 계획으로 바꿀 수 있습니다.",
       body: `<div class="oe-proof"><div class="oe-proof-names"><div><small>후보</small><code>SemanticInterpretationCandidate</code></div><div><small>모든 용어 해결 후</small><code>VerifiedSemanticPlan</code></div></div>
-        ${table(["허용되는 의미 근거", "확인하는 것"], [["EXACT_CATALOG", "활성 릴리스의 정확한 선언"], ["PROMOTED_SURFACE", "검토 후 승격된 의미 표현"], ["OPERATOR_CONFIRMATION", "인증된 운영자의 대상·범위 확인"]])}</div>`,
+        ${table(["허용되는 의미 근거", "확인하는 것"], [["EXACT_CATALOG", "활성 릴리스의 정확한 선언"], ["PROMOTED_SURFACE", "검토 후 실제 적용으로 전환된 의미 표현"], ["OPERATOR_CONFIRMATION", "인증된 운영자의 대상·범위 확인"]])}</div>`,
       takeaway: "하나라도 미해결이면 계획을 만들지 않습니다. VerifiedSemanticPlan.execution_authority는 항상 false입니다.",
       evidence: [s.platform, s.agentLoop],
     }),

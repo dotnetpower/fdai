@@ -23,6 +23,7 @@ import { formatTimestamp } from "../format";
 import { Link } from "./link";
 import { failureCause, UpdateManualChanges, UpdateReportLinks, updateWarnings, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
+import { AzureVulnerabilityData } from "./azure-vulnerability-data";
 import { EditionChoice } from "./azure-update-edition";
 import { UpdateDatabase } from "./azure-update-database";
 import { editionChange, editionFact } from "../update-edition";
@@ -1164,6 +1165,8 @@ export function AzureDirectUpdatePanel({
           </UpdateDone>
         )}
 
+        {step === "done" && <AzureVulnerabilityData subscription={targetSubscription} group={targetGroup} busy={isRunning} locale={locale} />}
+
         {step === "check" && shown.phase === "ready" && (
           <section class="lu-card lu-result is-ok" aria-label={tr(locale, "Result", "결과")}>
             <div role="status"><h3>
@@ -1409,6 +1412,11 @@ export function AzureDirectUpdatePanel({
             </span>
           </div>
         </section>
+      )}
+      {typing && !shown ? (
+        <AzureVulnerabilityData subscription={selectedRecord?.subscription_id || activeSubscription} group={resourceGroup.trim()} typed busy={isRunning} locale={locale} />
+      ) : (
+        <AzureVulnerabilityData subscription={targetSubscription} group={targetGroup} busy={isRunning} locale={locale} />
       )}
       {!targetGroup && !resourceGroup.trim() && (
         <p class="note">{tr(locale, "Choose the FDAI to update.", "업데이트할 FDAI를 고르세요.")}</p>

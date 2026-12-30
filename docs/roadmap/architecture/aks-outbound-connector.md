@@ -285,8 +285,14 @@ every signature. An observer that reaches Core over a private network needs no r
 operator then supplies an HTTPS gateway in front of Core. The installed network policy admits only the
 Operator and the Console to Core, so a further policy must admit the gateway's Pods to port 8014.
 
-**Delivery.** The observer lists object metadata only, so no Secret, ConfigMap, annotation, or
-environment value is read into a snapshot. It sends a snapshot at start and then every five minutes,
+**Delivery.** The observer lists most objects as metadata only and never asks for a Secret or a ConfigMap.
+It reads workloads and Pods in full, because only their specification names the images. It keeps the image
+names and drops the rest while it reads, so no environment value, argument, or annotation enters a snapshot.
+A workload names its main containers and sidecars, and separately the init containers that run only at the start.
+The images of a Pod count for the workload that owns it, which adds containers that the cluster injected, debug
+containers, and the old version during a rollout. A Pod without a known workload, such as a static Pod or one
+that somebody created directly, names its own images. A Pod that has ended names none.
+It sends a snapshot at start and then every five minutes,
 and retries a failure after one minute. A partial listing is never sent. The Pod reads its key, its
 principal, and an optional gateway certificate from the Secret `<observer name>-edge-key`. The Pod
 starts without that Secret and delivers nothing until it exists.

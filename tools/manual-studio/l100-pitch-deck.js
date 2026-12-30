@@ -82,7 +82,7 @@ export const l100PitchDeckSlides = [
     sources: ["graph", "causality"],
   }),
   slide({
-    id: "hypotheses", chapter: "07 / 원인 가설 비교", kind: "hypothesis-board", example: true,
+    id: "hypotheses", chapter: "07 / 추정 원인 비교", kind: "hypothesis-board", example: true,
     title: "원인을 확정하기 전에 경쟁 가설을 검증합니다",
     lead: "가능한 원인별로 지지 증거와 반박 증거를 확인합니다. 가설을 구별할 수 있는 다음 관측을 정해 불확실성을 줄입니다.",
     visual: `<table class="lp-table lp-hypotheses"><thead><tr><th>원인 후보</th><th>확인할 정보</th><th>아직 모르는 점</th></tr></thead><tbody>
@@ -99,7 +99,7 @@ export const l100PitchDeckSlides = [
     lead: "T0·T1·T2는 판단에 필요한 추론 수준을 구분합니다. 어느 수준에서든 모델의 제안만으로 실행이 승인되지는 않습니다.",
     visual: `<dl class="lp-tier-list">
       <div><dt>T0</dt><dd><h3>규칙과 정책</h3><p>모델 없이 판단합니다. 같은 검증 입력·정책 버전·맥락에는 같은 판정을 적용합니다.</p></dd></div>
-      <div><dt>T1</dt><dd><h3>검증된 재사용과 경량 판단</h3><p>사례·패턴과 경량 모델을 활용합니다. 제안된 대상과 의도는 결정론적으로 검증합니다.</p></dd></div>
+      <div><dt>T1</dt><dd><h3>검증된 재사용과 경량 판단</h3><p>사례·패턴과 경량 모델을 활용합니다. 제안된 대상과 의도는 정해진 규칙대로 검증합니다.</p></dd></div>
       <div><dt>T2</dt><dd><h3>남은 모호성에 대한 심층 추론</h3><p>근거 기반 추론에 서로 다른 모델의 교차 확인과 별도 검증을 적용합니다.</p></dd></div>
     </dl>`,
     takeaway: "판단에 충분한 최소 수준을 선택합니다. 근거가 부족하면 추가 증거를 확보하거나 판단을 보류하며, 실행에는 별도의 권한과 승인 조건이 적용됩니다.",
@@ -135,7 +135,7 @@ export const l100PitchDeckSlides = [
     lead: "롤백 요청이 수락되었다는 응답만으로 복구를 완료 처리하지 않습니다. 실행 채널과 독립된 관측 결과를 사용해 기대한 효과가 실제로 나타났는지 확인합니다.",
     visual: `<div class="lp-effect-stages"><section><span class="lp-kicker">작업 전</span><h3>확인할 기준</h3><p>정확한 대상·리비전<br>오류 상태와 기대 회복 조건</p></section><section><span class="lp-kicker">승인된 작업</span><h3>롤백 수행</h3><p>실행 증적과 감사 기록<br>수락 응답은 효과의 증거가 아님</p></section><section><span class="lp-kicker">별도 관측</span><h3>실제 상태 비교</h3><p>관측 구간·출처·완전성<br>기대한 회복 여부 확인</p></section></div>
       <div class="lp-outcomes"><p><b>회복 확인</b>기대한 효과가 확인되면 완료합니다.</p><p><b>회복 미확인</b>성공으로 표시하지 않습니다. 등록된 복구 절차에 따르거나 사람 검토를 요청합니다.</p></div>`,
-    takeaway: "복구 효과가 확인되어도 원인 가설이 입증되는 것은 아닙니다. 효과 검증과 원인 검증은 별도로 관리합니다.",
+    takeaway: "복구 효과가 확인되어도 추정 원인이 입증되는 것은 아닙니다. 효과 검증과 원인 검증은 별도로 관리합니다.",
     sources: ["constitution", "causality"],
   }),
   slide({

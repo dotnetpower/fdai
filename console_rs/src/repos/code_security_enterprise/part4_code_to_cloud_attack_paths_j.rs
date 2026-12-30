@@ -1078,9 +1078,10 @@ pub(super) async fn read_security_finding_signals(db: &DbHandle) -> CodeFindings
         for row in &r.rows {
             all_read &= cell_str(row, 2) == "true";
             let repo = cell_str(row, 0);
-            let issues = parse_json_cell(row, 1);
-            if let Some(arr) = issues.as_array() {
+            let mut issues = parse_json_cell(row, 1);
+            if let Some(arr) = issues.as_array_mut() {
                 for item in arr {
+                    super::image_results::own_identity(item);
                     if let Some(sig) = extract_issue(item, &repo) {
                         if seen.insert(sig.finding_id.clone()) {
                             if signals.len() < SIGNAL_CAP {

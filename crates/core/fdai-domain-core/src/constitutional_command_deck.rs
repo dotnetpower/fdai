@@ -794,7 +794,7 @@ fn category_labels(cat: EpistemicClaimCategory7) -> (&'static str, &'static str)
     match cat {
         EpistemicClaimCategory7::ObservedProviderFact => ("관측 원천 사실", "Observed Provider Fact"),
         EpistemicClaimCategory7::ExecutedLedgerReceipt => ("실행 원장 영수증", "Executed Ledger Receipt"),
-        EpistemicClaimCategory7::DeterministicRuleVerdict => ("결정론 규칙 판정", "Deterministic Rule Verdict"),
+        EpistemicClaimCategory7::DeterministicRuleVerdict => ("정해진 규칙 판정", "Deterministic Rule Verdict"),
         EpistemicClaimCategory7::StatisticalTemporalInference => ("통계·인과 추론", "Statistical/Causal Inference"),
         EpistemicClaimCategory7::CounterfactualSimulation => ("디지털 트윈 반사실", "Counterfactual Simulation"),
         EpistemicClaimCategory7::ModelCandidateProposal => ("모델 후보 제안", "Model Candidate Proposal"),
@@ -998,7 +998,7 @@ pub fn build_seven_safeguard_action_proposal(
     let summary = sanitize_proposal_text(
         action_summary,
         300,
-        "Review and remediate verified topology drift under HIL approval",
+        "Review and remediate verified topology changes under HIL approval",
     );
     let normalized_risk = match risk_class.trim().to_ascii_uppercase().as_str() {
         "A0" | "A1" | "A2" | "A3" | "A4" => risk_class.trim().to_ascii_uppercase(),
@@ -1212,7 +1212,7 @@ pub fn run_real_pantheon_deliberation_with_scope(
         rationale_en: if has_mutation_intent {
             String::from("Direct mutation blocked at chat boundary: route to explicit HIL approval after policy check.")
         } else if has_network_risk {
-            String::from("Network isolation/NSG/PE policy drift detected: distill Norns T0 Shadow Rego rule.")
+            String::from("Network isolation/NSG/PE policy change detected: distill Norns T0 Shadow Rego rule.")
         } else {
             String::from("No policy violations detected within observed scope.")
         },
@@ -1249,7 +1249,7 @@ pub fn run_real_pantheon_deliberation_with_scope(
         },
         confidence_pct: 90,
         rationale_ko: if failed_pe_count > 0 || overlap_count > 0 {
-            String::from("PE 장애·CIDR 중복은 피어링·트래픽 단절의 직접 위험 요인: 비용보다 복원력 우선으로 카나리 단계 조치 권고.")
+            String::from("PE 장애·CIDR 중복은 피어링·트래픽 단절의 직접 위험 요인: 비용보다 복원력 우선으로 카나리 단계 조치 권장 사항.")
         } else {
             String::from("현재 토폴로지 기준 즉각적인 SLO 연쇄 장애 신호 없음.")
         },

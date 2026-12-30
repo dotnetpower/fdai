@@ -10,7 +10,7 @@
 
     // ---- the other tabs ----
     const STANDARD = {
-      msrc: ["Microsoft 긴급 보안 권고 (MSRC)", "Microsoft security updates (MSRC)"], mcsb: ["Microsoft 보안 기준 (MCSB)", "Microsoft cloud security benchmark (MCSB)"],
+      msrc: ["Microsoft 긴급 보안 공지 (MSRC)", "Microsoft security updates (MSRC)"], mcsb: ["Microsoft 보안 기준 (MCSB)", "Microsoft cloud security benchmark (MCSB)"],
       caf: ["클라우드 도입 (CAF)", "Cloud Adoption Framework (CAF)"], waf: ["아키텍처 모범 사례 (WAF)", "Well-Architected Framework (WAF)"], wara: ["신뢰성 (WARA)", "Reliability assessment (WARA)"],
       casa: ["보안 성숙도 (CASA)", "Security maturity (CASA)"], golive: ["운영 전환 준비 (Go-Live)", "Go-live readiness"], "alz-review": ["랜딩 존 (ALZ)", "Azure landing zone (ALZ)"],
       "mission-critical": ["중요 업무 시스템", "Mission-critical workloads"], "waf-maturity": ["아키텍처 성숙도 (WAF)", "Architecture maturity (WAF)"], finops: ["비용 관리 (FinOps)", "Cost management (FinOps)"], devops: ["DevOps 역량", "DevOps capability"],

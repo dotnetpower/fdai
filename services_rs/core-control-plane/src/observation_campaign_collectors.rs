@@ -11,10 +11,12 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use crate::observation_campaign_network::NetworkRead;
 use crate::azure_log_observer_telemetry::{
     parse_all_configured_subscriptions, persist_telemetry_series_point,
 };
 use crate::cost_collection::{self, ScopeCosts};
+use crate::observation_campaign_recovery::{failing_items, FailedItem, RecoveryRead, VaultRead};
 use crate::observation_campaign_resource_health::ResourceHealth;
 use crate::observation_campaign_service_health::{
     latest_by_tracking_id, parse_service_health_event, EventStatus, ServiceHealthRead,
@@ -202,7 +204,7 @@ impl ObservationCampaignCollectorsState {
         let cached_cost = load_fresh_cost_outcome_if_within_cooldown(dsn, cost_min_refresh_secs).await;
         let cost_reused_from_cooldown = cached_cost.is_some();
 
-        let ((rh, rh_observed), (sh, sh_reads), (cost, costs), rec, net, guest) = tokio::join!(
+        let ((rh, rh_observed), (sh, sh_reads), (cost, costs), (rec, rec_reads), (net, net_read), guest) = tokio::join!(
             probe_resource_health_multi(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), &now_iso),
             probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             async {
@@ -217,36 +219,36 @@ impl ObservationCampaignCollectorsState {
             probe_guest_logs_from_pg(dsn, &now_iso),
         );
 
+        let sh_impacted = crate::observation_campaign_service_health::impacted::read_impacted_resources(
+            &sh_reads,
+            &rg_allow_map,
+            token_res.as_deref().ok(),
+        )
+        .await;
+
         let mut outcomes = vec![rh, sh, cost, rec, net, guest];
         let scope = primary_sub
             .as_deref()
             .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
             .unwrap_or_else(|| String::from("scope-local"));
-        let alert_signals =
-            build_admin_alerts_from_campaign_outcomes(&outcomes, &scope, subs_slice.len());
-        if !alert_signals.is_empty() {
-            let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(
-                &alert_signals,
-            );
-        }
         let mut service_health_tracked = false;
         if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
             if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
                 service_health_tracked = true;
                 // Runs before the source rows are written so that a write failure degrades them.
-                for read in &sh_reads {
-                    if let Err(reason) =
-                        crate::observation_campaign_service_health::apply_service_health_read(
-                            &mut client,
-                            read,
-                            &now_iso,
-                        )
-                        .await
-                    {
-                        eprintln!("[observation-campaign] source=service-health reason={reason}");
-                        mark_service_health_degraded(&mut outcomes, &reason);
-                    }
+                let (sent, result) =
+                    crate::observation_campaign_service_health::apply_service_health_reads(
+                        &mut client,
+                        &sh_reads,
+                        &sh_impacted,
+                        &now_iso,
+                    )
+                    .await;
+                if let Err(reason) = result {
+                    eprintln!("[observation-campaign] source=service-health reason={reason}");
+                    mark_service_health_degraded(&mut outcomes, &reason);
                 }
+                crate::realtime_admin_alert_bridge::dispatch_beside_webhooks(&outage_signals(&sent));
                 // A separate pass: every scope's alerts are handled before any signal write.
                 if self.service_health_signals {
                     for read in &sh_reads {
@@ -315,12 +317,22 @@ impl ObservationCampaignCollectorsState {
                     )
                     .await;
                 }
-                crate::observation_campaign_resource_health::apply_resource_health(
+                // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=every value of the statements behind this call is a quoted literal
+                let health = crate::observation_campaign_resource_health::apply_resource_health(
                     &mut client,
                     &rh_observed,
                     &now_iso,
                 )
                 .await;
+                tell_chat_apps(&mut client, "resource-health", health, "check_the_resource_and_what_depends_on_it").await;
+                let backups =
+                // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=every value of the statements behind this call is a quoted literal
+                    crate::observation_campaign_recovery::apply_recovery(&mut client, &rec_reads, &now_iso).await;
+                tell_chat_apps(&mut client, "recovery", backups, "check_the_failed_backup_and_run_it_again").await;
+                if let Some(read) = &net_read {
+                    let open = crate::observation_campaign_network::apply_network(&mut client, read, &now_iso).await;
+                    tell_chat_apps(&mut client, "network-config", open, "limit_the_rule_to_known_addresses_or_remove_it").await;
+                }
                 for scope_costs in &costs {
                     if let Err(err) = store_costs(&mut client, scope_costs, &now_iso).await {
                         eprintln!("[observation-campaign] source=cost not stored: {err}");
@@ -509,6 +521,10 @@ pub(crate) async fn arm_request_json(
             .uri(url)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .header(header::ACCEPT, "application/json");
+        if crate::azure_log_observer_telemetry::is_cost_query(url) {
+            let (name, client) = crate::azure_log_observer_telemetry::COST_CLIENT;
+            builder = builder.header(name, client);
+        }
         let req_body = if let Some(ref b) = body {
             builder = builder.header(header::CONTENT_TYPE, "application/json");
             Full::new(Bytes::from(b.clone()))
@@ -536,13 +552,7 @@ pub(crate) async fn arm_request_json(
             }
         };
         let status = resp.status().as_u16();
-        let retry_after = resp
-            .headers()
-            .get(header::RETRY_AFTER)
-            .or_else(|| resp.headers().get("x-ms-ratelimit-microsoft.costmanagement-entity-retry-after"))
-            .or_else(|| resp.headers().get("x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after"))
-            .and_then(|v| v.to_str().ok())
-            .map(String::from);
+        let retry_after = crate::azure_log_observer_telemetry::retry_after_of(resp.headers());
         let limited = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES);
         let bytes = limited
             .collect()
@@ -616,65 +626,48 @@ pub fn should_persist_campaign_telemetry(oc: &DomainCollectorOutcome) -> bool {
         || oc.degraded_items > 0
 }
 
-#[must_use]
-pub fn build_admin_alerts_from_campaign_outcomes(
-    outcomes: &[DomainCollectorOutcome],
-    scope: &str,
-    subscriptions_configured: usize,
-) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
-    let mut alerts = Vec::new();
-    for oc in outcomes {
-        if oc.degraded_items == 0 {
-            continue;
-        }
-        let (severity, recommended_action) = match oc.source_id.as_str() {
-            "service-health" => (
-                "critical",
-                "inspect_azure_service_health_outage_and_prepare_failover",
-            ),
-            "resource-health" => (
-                if oc.degraded_items >= 3 {
-                    "critical"
-                } else {
-                    "high"
-                },
-                "inspect_unhealthy_azure_resources_and_mitigate_blast_radius",
-            ),
-            "recovery" => (
-                if oc.degraded_items >= 5 {
-                    "critical"
-                } else {
-                    "high"
-                },
-                "verify_recovery_vault_backup_jobs_and_restore_rpo_compliance",
-            ),
-            _ => continue,
-        };
-        alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
-            dedup_key: format!("campaign:{}:{}:{}", oc.source_id, scope, oc.degraded_items),
-            source: format!("observation_campaign:{}", oc.source_id),
-            severity: String::from(severity),
-            scope: scope.to_string(),
-            title: format!(
-                "Azure {} degradation detected ({} degraded across {} subscriptions)",
-                oc.source_id,
-                oc.degraded_items,
-                subscriptions_configured.max(1)
-            ),
-            body: format!(
-                "Collector {} ({}) observed {} items with {} degraded (status={}, coverage={}).",
-                oc.source_id,
-                oc.owner_agent,
-                oc.items_observed,
-                oc.degraded_items,
-                oc.status,
-                oc.coverage
-            ),
-            recommended_action: String::from(recommended_action),
-            requires_hil_approval: false,
-        });
+/// Sends new alerts to the chat apps that the alert dispatcher does not reach itself. Each alert is
+/// about one resource and names it.
+async fn tell_chat_apps(
+    client: &mut PgWireClient,
+    source_id: &str,
+    sent: Result<Vec<crate::standing_alerts::Sent>, String>,
+    next_step: &str,
+) {
+    let sent = sent.unwrap_or_else(|reason| {
+        eprintln!("[observation-campaign] source={source_id} alerts not complete: {reason}");
+        Vec::new()
+    });
+    if sent.is_empty() {
+        return;
     }
-    alerts
+    let names = crate::observation_campaign_service_health::alerts::subscription_names(client).await.unwrap_or_default();
+    // The bridge sends this many at once and only keeps the rest in memory.
+    for signals in crate::standing_alerts::chat_signals(&sent, &names, next_step)
+        .chunks(crate::realtime_admin_alert_bridge::MAX_ADMIN_ALERTS_PER_CALL)
+    {
+        crate::realtime_admin_alert_bridge::dispatch_beside_webhooks(signals);
+    }
+}
+
+/// New outages for the chat apps that the alert dispatcher does not reach itself.
+fn outage_signals(
+    sent: &[crate::operational_alert_dispatcher::OperationalAlertEvent],
+) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+    sent.iter()
+        .filter(|event| event.severity == crate::operational_alert_dispatcher::AlertSeverity::Critical)
+        .map(|event| crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            dedup_key: format!("campaign:service-health:{}", event.resource_id),
+            source: String::from("observation_campaign:service-health"),
+            severity: String::from("critical"),
+            scope: event.subscription_id.clone(),
+            title: event.title.clone(),
+            body: event.summary.clone(),
+            korean: None,
+            recommended_action: String::from("inspect_azure_service_health_outage_and_prepare_failover"),
+            requires_hil_approval: false,
+        })
+        .collect()
 }
 
 fn unconfigured_outcome(
@@ -755,6 +748,8 @@ fn merge_multi_subscription_outcomes(outcomes: Vec<DomainCollectorOutcome>) -> D
     agg
 }
 
+/// Vaults of one subscription whose backup jobs are read.
+const MAX_VAULTS_WITH_JOBS: usize = 8;
 const MAX_ARM_PAGES: usize = 10;
 
 async fn arm_get_paginated_values(initial_url: &str, token: &str) -> Result<Vec<Value>, String> {
@@ -863,7 +858,11 @@ async fn probe_service_health_multi(
             reads.extend(read);
         }
     }
-    (merge_multi_subscription_outcomes(outcomes), reads)
+    let mut merged = merge_multi_subscription_outcomes(outcomes);
+    // An outage that several subscriptions report is one outage.
+    let outages: std::collections::BTreeSet<&str> = reads.iter().flat_map(active_outages).collect();
+    merged.degraded_items = outages.len() as u64;
+    (merged, reads)
 }
 
 async fn probe_cost_management_multi(
@@ -904,7 +903,7 @@ async fn probe_recovery_vaults_multi(
     rg_allow_map: &std::collections::BTreeMap<String, Vec<String>>,
     token: Option<&str>,
     now_iso: &str,
-) -> DomainCollectorOutcome {
+) -> (DomainCollectorOutcome, Vec<RecoveryRead>) {
     if subs.is_empty() {
         return probe_recovery_vaults(None, None, token, now_iso).await;
     }
@@ -922,12 +921,14 @@ async fn probe_recovery_vaults_multi(
         });
     }
     let mut outcomes = Vec::with_capacity(subs.len());
+    let mut reads = Vec::new();
     while let Some(res) = set.join_next().await {
-        if let Ok(oc) = res {
+        if let Ok((oc, read)) = res {
             outcomes.push(oc);
+            reads.extend(read);
         }
     }
-    merge_multi_subscription_outcomes(outcomes)
+    (merge_multi_subscription_outcomes(outcomes), reads)
 }
 
 async fn probe_resource_health_via_arg(sub: &str, token: &str) -> Result<Vec<Value>, String> {
@@ -1060,6 +1061,15 @@ async fn probe_service_health(
     }
 }
 
+/// Tracking IDs of the outages that one subscription reports as active.
+fn active_outages(read: &ServiceHealthRead) -> Vec<&str> {
+    latest_by_tracking_id(&read.events)
+        .into_iter()
+        .filter(|(_, e)| e.status == EventStatus::Active && e.event_type.eq_ignore_ascii_case("ServiceIssue"))
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// Only active `ServiceIssue` events count as degraded items.
 fn service_health_read_outcome(
     sub: &str,
@@ -1068,15 +1078,15 @@ fn service_health_read_outcome(
     now_iso: &str,
 ) -> (DomainCollectorOutcome, ServiceHealthRead) {
     let events: Vec<_> = items.iter().filter_map(parse_service_health_event).collect();
-    let active_outages = latest_by_tracking_id(&events)
-        .values()
-        .filter(|e| {
-            e.status == EventStatus::Active && e.event_type.eq_ignore_ascii_case("ServiceIssue")
-        })
-        .count();
+    let read = ServiceHealthRead {
+        subscription_id: sub.to_string(),
+        unparsed_events: items.len().saturating_sub(events.len()),
+        events,
+        gap: truncated.then_some("read_truncated"),
+    };
     let error = if truncated {
         Some("service_health_read_truncated")
-    } else if events.len() < items.len() {
+    } else if read.unparsed_events > 0 {
         Some("service_health_unparseable_events")
     } else {
         None
@@ -1095,17 +1105,12 @@ fn service_health_read_outcome(
             coverage: String::from(coverage),
             freshness: String::from("fresh"),
             items_observed: items.len() as u64,
-            degraded_items: active_outages as u64,
+            degraded_items: active_outages(&read).len() as u64,
             duration_ms: 0,
             observed_at: now_iso.to_string(),
             error: error.map(String::from),
         },
-        ServiceHealthRead {
-            subscription_id: sub.to_string(),
-            unparsed_events: items.len().saturating_sub(events.len()),
-            events,
-            gap: truncated.then_some("read_truncated"),
-        },
+        read,
     )
 }
 
@@ -1155,135 +1160,140 @@ async fn probe_recovery_vaults(
     rg_allowlist: Option<&[String]>,
     token: Option<&str>,
     now_iso: &str,
-) -> DomainCollectorOutcome {
+) -> (DomainCollectorOutcome, Vec<RecoveryRead>) {
     let (Some(sub), Some(tok)) = (sub_id, token) else {
-        return unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, "subscription_or_token_unavailable");
+        return (
+            unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, "subscription_or_token_unavailable"),
+            Vec::new(),
+        );
     };
     let started = Instant::now();
-    let mut unread_group = None;
+    let mut unread = None;
     let vaults_res = if let Some(rgs) = rg_allowlist.filter(|r| !r.is_empty()) {
         let mut combined = Vec::new();
         let mut any_ok = false;
         let mut last_err = None;
         for rg in rgs {
             let rg_url = format!("{ARM_BASE_URL}/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.RecoveryServices/vaults?api-version=2024-04-01");
-            match arm_get_paginated_values(&rg_url, tok).await {
-                Ok(mut items) => {
+            match arm_get_paginated_values_bounded(&rg_url, tok).await {
+                Ok((mut items, truncated)) => {
                     any_ok = true;
                     combined.append(&mut items);
+                    if truncated {
+                        last_err = Some(String::from("list_truncated"));
+                    }
                 }
                 Err(err) => last_err = Some(err),
             }
         }
         if any_ok {
-            unread_group = last_err;
+            unread = last_err;
             Ok(combined)
         } else {
             Err(last_err.unwrap_or_else(|| String::from("rg_recovery_vaults_failed")))
         }
     } else {
         let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.RecoveryServices/vaults?api-version=2024-04-01");
-        arm_get_paginated_values(&url, tok).await
+        arm_get_paginated_values_bounded(&url, tok).await.map(|(items, truncated)| {
+            unread = truncated.then(|| String::from("list_truncated"));
+            items
+        })
     };
-    match vaults_res {
-        Ok(items) => {
-            let mut degraded = items
-                .iter()
-                .filter(|it| {
-                    it.pointer("/properties/provisioningState")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.eq_ignore_ascii_case("Succeeded"))
-                })
-                .count() as u64;
-            // Also probe recent Failed Backup Jobs inside up to 8 vaults (vault provisioningState alone misses backup failures!)
-            let mut failed_backup_jobs = 0u64;
-            let mut backup_job_probe_err: Option<String> = unread_group.map(|err| format!("vaults_unread: {err}"));
-            if items.len() > 8 && backup_job_probe_err.is_none() {
-                backup_job_probe_err = Some(format!("only the first 8 of {} vaults were read", items.len()));
-            }
-            for vault in items.iter().take(8) {
-                if let Some(vid) = vault.get("id").and_then(Value::as_str).filter(|s| s.starts_with("/subscriptions/")) {
-                    let jobs_url = format!(
-                        "{ARM_BASE_URL}{vid}/backupJobs?api-version=2024-04-01&$filter=status%20eq%20'Failed'"
-                    );
-                    match arm_request_json(Method::GET, &jobs_url, tok, None).await {
-                        Ok(jobs_val) => {
-                            let cnt = jobs_val.get("value").and_then(Value::as_array).map_or(0, Vec::len) as u64;
-                            failed_backup_jobs = failed_backup_jobs.saturating_add(cnt);
-                        }
-                        Err(err) => {
-                            if backup_job_probe_err.is_none() {
-                                backup_job_probe_err = Some(format!("backup_jobs_probe_failed: {err}"));
-                            }
-                        }
+    let items = match vaults_res {
+        Ok(items) => items,
+        Err(err) => {
+            return (
+                DomainCollectorOutcome {
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    ..unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, &err)
+                },
+                Vec::new(),
+            );
+        }
+    };
+    let vaults_complete = unread.is_none();
+    let state = |vault: &Value| {
+        vault.pointer("/properties/provisioningState").and_then(Value::as_str).unwrap_or("Succeeded").to_string()
+    };
+    let not_ready = items.iter().filter(|it| !state(it).eq_ignore_ascii_case("Succeeded")).count() as u64;
+    // The state of a vault says nothing about its backups, so the jobs of up to 8 vaults are read too.
+    let mut probe_err: Option<String> = unread.map(|err| format!("vaults_unread: {err}"));
+    if items.len() > MAX_VAULTS_WITH_JOBS && probe_err.is_none() {
+        probe_err = Some(format!("only the first {MAX_VAULTS_WITH_JOBS} of {} vaults were read", items.len()));
+    }
+    let mut vaults = Vec::new();
+    for (index, vault) in items.iter().enumerate() {
+        let Some(vid) = vault.get("id").and_then(Value::as_str).filter(|s| s.starts_with("/subscriptions/")) else {
+            continue;
+        };
+        let mut read = VaultRead {
+            arm_id: vid.to_string(),
+            is_failed: state(vault).eq_ignore_ascii_case("Failed"),
+            jobs_complete: false,
+            failing: Vec::new(),
+        };
+        if index < MAX_VAULTS_WITH_JOBS {
+            match read_failing_items(vid, tok).await {
+                Ok((failing, complete)) => {
+                    read.failing = failing;
+                    read.jobs_complete = complete;
+                    if !complete && probe_err.is_none() {
+                        probe_err = Some(String::from("backup_jobs_probe_failed: list_truncated"));
                     }
                 }
-            }
-            degraded = degraded.saturating_add(failed_backup_jobs);
-            let sub_scope = format!("scope-{}", &sha256_hex(sub.as_bytes())[..16]);
-            let backup_rid = format!("{sub_scope}/recovery/backup-jobs");
-            if failed_backup_jobs > 0 {
-                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                    None,
-                    crate::operational_alert_dispatcher::OperationalAlertEvent {
-                        source: String::from("observation_campaign_collectors"),
-                        alert_kind: String::from("backup_job_failure"),
-                        severity: crate::operational_alert_dispatcher::AlertSeverity::High,
-                        subscription_id: sub_scope.clone(),
-                        resource_id: backup_rid,
-                        title: format!("Recovery Vault Backup Jobs Failed ({failed_backup_jobs})"),
-                        summary: format!("Detected {failed_backup_jobs} failed Azure Backup job(s) across {} vaults", items.len()),
-                        recommended_guard: Some(String::from("azure_backup_job_failure_alert")),
-                        evidence_digest: format!("backup-fail:{sub_scope}:{failed_backup_jobs}"),
-                        observed_at: now_iso.to_string(),
-                    },
-                )
-                .await;
-            } else if backup_job_probe_err.is_none() {
-                // An unread vault can still have failed jobs.
-                let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
-                    None,
-                    "observation_campaign_collectors",
-                    "backup_job_failure",
-                    &backup_rid,
-                )
-                .await;
-            }
-            DomainCollectorOutcome {
-                source_id: String::from("recovery"),
-                domain: String::from("recovery"),
-                owner_agent: String::from("Vidar"),
-                status: if failed_backup_jobs > 0 {
-                    String::from("degraded")
-                } else if backup_job_probe_err.is_some() {
-                    String::from("partial_degraded")
-                } else {
-                    String::from("healthy")
-                },
-                coverage: if backup_job_probe_err.is_some() {
-                    String::from("partial")
-                } else {
-                    String::from("ready")
-                },
-                freshness: String::from("fresh"),
-                items_observed: items.len() as u64,
-                degraded_items: degraded,
-                duration_ms: started.elapsed().as_millis() as u64,
-                observed_at: now_iso.to_string(),
-                error: backup_job_probe_err,
+                Err(err) => {
+                    probe_err.get_or_insert(format!("backup_jobs_probe_failed: {err}"));
+                }
             }
         }
-        Err(err) => DomainCollectorOutcome {
-            duration_ms: started.elapsed().as_millis() as u64,
-            ..unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, &err)
-        },
+        vaults.push(read);
+    }
+    let failing = vaults.iter().map(|vault| vault.failing.len()).sum::<usize>() as u64;
+    let is_partial = probe_err.is_some();
+    let outcome = DomainCollectorOutcome {
+        source_id: String::from("recovery"),
+        domain: String::from("recovery"),
+        owner_agent: String::from("Vidar"),
+        status: String::from(if failing > 0 {
+            "degraded"
+        } else if is_partial {
+            "partial_degraded"
+        } else {
+            "healthy"
+        }),
+        coverage: String::from(if is_partial { "partial" } else { "ready" }),
+        freshness: String::from("fresh"),
+        items_observed: items.len() as u64,
+        degraded_items: not_ready.saturating_add(failing),
+        duration_ms: started.elapsed().as_millis() as u64,
+        observed_at: now_iso.to_string(),
+        error: probe_err,
+    };
+    (outcome, vec![RecoveryRead { subscription_id: sub.to_string(), vaults_complete, vaults }])
+}
+
+/// The protected items of a vault whose last job failed, and whether the jobs were read completely.
+async fn read_failing_items(vault_id: &str, token: &str) -> Result<(Vec<FailedItem>, bool), String> {
+    let jobs_url = format!("{ARM_BASE_URL}{vault_id}/backupJobs?api-version=2024-04-01");
+    let (failed, complete) =
+        arm_get_paginated_values_bounded(&format!("{jobs_url}&$filter=status%20eq%20'Failed'"), token).await?;
+    if failed.is_empty() {
+        return Ok((Vec::new(), complete));
+    }
+    // A later job of the same item may have succeeded. Without that answer the failures stand.
+    match arm_get_paginated_values_bounded(&jobs_url, token).await {
+        Ok((mut jobs, rest_complete)) => {
+            jobs.extend(failed);
+            Ok((failing_items(&jobs), complete && rest_complete))
+        }
+        Err(_) => Ok((failing_items(&failed), false)),
     }
 }
 
-async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollectorOutcome {
+async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> (DomainCollectorOutcome, Option<NetworkRead>) {
     let started = Instant::now();
     let Ok(cfg) = PgConnectionConfig::from_dsn(dsn) else {
-        return unconfigured_outcome("network-config", "network-config", "Heimdall", now_iso, "pg_unconfigured");
+        return (unconfigured_outcome("network-config", "network-config", "Heimdall", now_iso, "pg_unconfigured"), None);
     };
     // Inspect real ARM network properties (`properties->'properties'->'properties'` as projected by
     // `azure_inventory_observer`, with flat `properties->'properties'` fallback). Freshness holds when
@@ -1313,52 +1323,27 @@ async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollect
                         )), \
                       count(*) FILTER (WHERE properties->>'type' = 'network.subnet' \
                         AND NOT EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) AND l.link_type = 'attached_to' \
-                                          AND NOT jsonb_exists(l.properties, 'mapping_id'))), \
-                      count(*) FILTER (WHERE properties->>'type' = 'network.nsg' \
-                        AND EXISTS ( \
-                            SELECT 1 FROM jsonb_array_elements(COALESCE(properties->'properties'->'properties'->'securityRules', properties->'properties'->'securityRules', '[]'::jsonb)) sr \
-                            WHERE LOWER(COALESCE(sr->'properties'->>'access', '')) = 'allow' \
-                              AND LOWER(COALESCE(sr->'properties'->>'direction', '')) = 'inbound' \
-                              AND COALESCE(sr->'properties'->>'sourceAddressPrefix', '') IN ('*', '0.0.0.0/0', 'Internet') \
-                              AND COALESCE(sr->'properties'->>'destinationPortRange', '') IN ('*', '22', '3389', '5432', '1433', '6379') \
-                        )) \
+                                          AND NOT jsonb_exists(l.properties, 'mapping_id'))) \
                FROM ontology_resource \
                WHERE object_type = 'Resource' AND properties->>'type' LIKE 'network.%'";
-    match PgWireClient::query_once(&cfg, sql).await {
+    let read = match crate::observation_campaign_network::read_groups(&cfg).await {
+        Ok(read) => read,
+        Err(err) => {
+            let failed = DomainCollectorOutcome {
+                duration_ms: started.elapsed().as_millis() as u64,
+                ..unconfigured_outcome("network-config", "network-config", "Heimdall", now_iso, &err)
+            };
+            return (failed, None);
+        }
+    };
+    let outcome = match PgWireClient::query_once(&cfg, sql).await {
         Ok(qr) => {
             let total = qr.rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
             let measured = qr.rows.first().and_then(|r| r.get(1)).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
             let unprot_subnets = qr.rows.first().and_then(|r| r.get(2)).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-            let risky_nsgs = qr.rows.first().and_then(|r| r.get(3)).and_then(|c| c.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-            let unprot = unprot_subnets.saturating_add(risky_nsgs);
-            if risky_nsgs > 0 {
-                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                    None,
-                    crate::operational_alert_dispatcher::OperationalAlertEvent {
-                        source: String::from("observation_campaign_collectors"),
-                        alert_kind: String::from("nsg_risky_port"),
-                        severity: crate::operational_alert_dispatcher::AlertSeverity::High,
-                        subscription_id: String::from("scope-network"),
-                        resource_id: String::from("scope-network/nsg-risky-inbound"),
-                        title: format!("Risky Inbound NSG Rules Open to Internet ({risky_nsgs} NSG)"),
-                        summary: format!("Detected {risky_nsgs} NSG(s) allowing inbound */0.0.0.0/0/Internet to sensitive ports (22/3389/5432/1433/6379/*)"),
-                        recommended_guard: Some(String::from("zero_trust_nsg_guard")),
-                        evidence_digest: format!("nsg-risky:{risky_nsgs}"),
-                        observed_at: now_iso.to_string(),
-                    },
-                )
-                .await;
-            } else if measured > 0 {
-                let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
-                    None,
-                    "observation_campaign_collectors",
-                    "nsg_risky_port",
-                    "scope-network/nsg-risky-inbound",
-                )
-                .await;
-            }
+            let unprot = unprot_subnets.saturating_add(read.open_groups());
             if measured == 0 {
-                return DomainCollectorOutcome {
+                let unmeasured = DomainCollectorOutcome {
                     source_id: String::from("network-config"),
                     domain: String::from("network-config"),
                     owner_agent: String::from("Heimdall"),
@@ -1371,6 +1356,7 @@ async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollect
                     observed_at: String::new(),
                     error: Some(String::from("network_config_rules_or_routes_unmeasured")),
                 };
+                return (unmeasured, Some(read));
             }
             DomainCollectorOutcome {
                 source_id: String::from("network-config"),
@@ -1390,7 +1376,8 @@ async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollect
             duration_ms: started.elapsed().as_millis() as u64,
             ..unconfigured_outcome("network-config", "network-config", "Heimdall", now_iso, &err)
         },
-    }
+    };
+    (outcome, Some(read))
 }
 
 async fn probe_guest_logs_from_pg(dsn: &str, now_iso: &str) -> DomainCollectorOutcome {
@@ -1619,30 +1606,6 @@ mod tests {
             "token_missing",
         );
         assert!(!should_persist_campaign_telemetry(&fully_failed));
-
-        let sh_degraded = DomainCollectorOutcome {
-            source_id: String::from("service-health"),
-            domain: String::from("service-health"),
-            owner_agent: String::from("Heimdall"),
-            status: String::from("healthy"),
-            coverage: String::from("ready"),
-            freshness: String::from("fresh"),
-            items_observed: 4,
-            degraded_items: 1,
-            duration_ms: 8,
-            observed_at: String::from("2026-12-13T00:00:00Z"),
-            error: None,
-        };
-        let alerts = build_admin_alerts_from_campaign_outcomes(
-            &[merged, sh_degraded, fully_failed],
-            "scope-fleet-60",
-            60,
-        );
-        assert_eq!(alerts.len(), 2);
-        assert_eq!(alerts[0].source, "observation_campaign:resource-health");
-        assert_eq!(alerts[0].severity, "high");
-        assert_eq!(alerts[1].source, "observation_campaign:service-health");
-        assert_eq!(alerts[1].severity, "critical");
     }
 
     #[test]

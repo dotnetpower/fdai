@@ -71,7 +71,7 @@ impl Default for SharedLeaseLedgerState {
     fn default() -> Self {
         Self {
             window_id: String::from("rolling-24h"),
-            daily_token_cap: 15_000_000,
+            daily_token_cap: 75_000_000,
             daily_cost_microusd_cap: 100_000_000,
             emergency_reserve_pct: 20,
             leased_tokens: 0,

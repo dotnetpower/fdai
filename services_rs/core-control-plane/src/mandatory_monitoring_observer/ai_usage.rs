@@ -186,7 +186,7 @@ impl MandatoryMonitoringObserverState {
             .collect()
             .await;
 
-        let policy = &self.config.policy;
+        let policy = &self.policy();
         let mut logs: BTreeMap<(String, i64), AoaiUsageWindowSample> =
             from_logs.into_iter().map(|s| ((norm(&s.resource_id), s.timestamp_ms), s)).collect();
         let mut store = self.baselines.write().await;

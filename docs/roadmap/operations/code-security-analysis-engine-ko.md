@@ -112,7 +112,7 @@ Tree-sitter 문법은 텍스트의 구조를 알려 주며, 컴파일러처럼 �
 
 ### 패키지 0: 계약, 라이선스, 벤치마크 기준선
 
-스키마는 없어졌습니다. 벤치마크는 있습니다. [측정과 승격](#측정과-승격)을 참고해 주십시오.
+스키마는 없어졌습니다. 벤치마크는 있습니다. [측정과 실제 적용 전환](#측정과-실제-적용-전환)을 참고해 주십시오.
 
 ### 패키지 1: Python SQL 삽입 수직 시나리오
 
@@ -134,7 +134,7 @@ Console은 점검 결과를 경로와 함께 보여 줍니다. 자동 수정은 
 
 Java와 C#은 Tree-sitter 문법으로 구현되어 있습니다. Java나 C# 컴파일러는 쓰지 않습니다.
 
-## 측정과 승격
+## 측정과 실제 적용 전환
 
 [README](../../../README-ko.md)에는 OWASP Benchmark와 NIST Juliet 같은 공개 시험 모음의 결과가 있습니다.
 `bash scripts/security/run-code-security-benchmarks.sh`와 `bash scripts/security/run-official-leaderboards.sh`로 다시 실행할 수

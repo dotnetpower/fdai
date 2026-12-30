@@ -9,7 +9,7 @@ translation_revised: 2026-12-01
 FDAI는 Azure 진단 설정(`diagnosticSettings`), 다중 Log Analytics Workspace, Application
 Insights, 그리고 명시적으로 등록된 오픈소스 텔레메트리 백엔드를 단일 자격증명 보유 쿼리
 게이트웨이를 통해 관측합니다. 모든 쿼리는 승인된 범위 경계(Envelope), 사전 개인정보 거버넌스,
-결정론적 쿼리 가드, 영속 운영자 거절 원장의 제약을 받습니다.
+규칙 기반 쿼리 가드, 영속 운영자 거절 원장의 제약을 받습니다.
 
 > **권한 경계:** 발견(Discovery)은 의미를 기록할 뿐 절대 권한을 부여하지 않습니다
 > ([온톨로지 구조 모델](ontology-structural-model-ko.md)). 발견된 태그, ConfigMap, 진단
@@ -50,7 +50,7 @@ Zero-I/O 도메인 정책 커널(`fdai-domain-core::telemetry_governance`)과 �
    잠깁니다. `L4` Break-Glass는 시간 제한 인간 승인이 필요하며 외부 LLM, 로컬 LLM, 채팅
    히스토리 저장, 캐싱, 파일 내보내기를 모두 금지합니다. 로그인한 Approver나 Owner 한 명이 세션을
    요청하면, 다른 한 명이 15분 안에 요청한 조건 그대로 엽니다. 세션은 요청한 사람만 쓸 수 있습니다.
-   마찬가지로 자신이 제안한 레시피는 스스로 승격할 수 없습니다. 이 두 규칙을 끄는 설정은 없으므로,
+   마찬가지로 자신이 제안한 레시피는 스스로 실제 적용으로 전환할 수 없습니다. 이 두 규칙을 끄는 설정은 없으므로,
    운영자가 한 명인 설치에서는 둘 다 할 수 없습니다.
 5. **정직한 부분 결과 및 오류 의미 보존:** Azure Log Analytics는 `HTTP 200` 응답에서도 본문에
    `PartialError`나 절단 메타데이터를 포함할 수 있습니다. 게이트웨이는 본문 오류 필드를 필수
@@ -74,11 +74,11 @@ Zero-I/O 도메인 정책 커널(`fdai-domain-core::telemetry_governance`)과 �
 | `L3` | `deny_governance_pii` | 네트워크 호출 0건, 미분류 커스텀 테이블 및 스트림 기본값 | 금지 | `governance_restricted_pii` |
 | `L4` | `hil_breakglass_only` | 시간 제한 Approver/DPO 승인, 격리된 운영자 마스킹 뷰 전용 | 금지(외부 및 로컬 모두) | `hil_privacy_exception_granted` |
 
-## 쿼리 모드 및 결정론적 가드
+## 쿼리 모드 및 규칙 기반 가드
 
 쿼리 신뢰 모드는 FDAI의 `T0/T1/T2` 런타임 계층과 엄격히 분리합니다.
 
-- **`QueryMode::ReviewedRecipe`:** 대상 리소스, 기준 시각, 시간창, 행/바이트 상한만 바인딩하는
+- **`QueryMode::ReviewedRecipe`:** 대상 리소스, 기준 시각, 시간창, 행/바이트 상한만 연결하는
   검토 완료 파라미터화 레시피입니다.
 - **`QueryMode::SchemaAst`:** 캐시된 Zero-Row `/metadata` 및 ARM `/tables` 플랜 제약
   (`Analytics` 대 `Basic`/`Auxiliary`/`Archive`)에 맞춰 Rust가 컴파일하는 구조화 AST입니다.
@@ -86,7 +86,7 @@ Zero-I/O 도메인 정책 커널(`fdai-domain-core::telemetry_governance`)과 �
   `app()`, `resource()`, `adx()`, `arg()`, `cluster()` 차단), 플랜 호환성, 엄격한 비용/시간
   예산을 Zero-I/O 가드로 검증하는 제한적 애드혹 쿼리입니다.
 
-반환된 모든 페이로드는 `InputTrustOrigin::UntrustedLogPayload`로 태깅되고 결정론적 PII/시크릿
+반환된 모든 페이로드는 `InputTrustOrigin::UntrustedLogPayload`로 태깅되고 규칙 기반 PII/시크릿
 마스커를 통과하며, 비식별화할 수 없는 민감 데이터가 감지되면 HIL로 라우팅됩니다.
 
 ## 리소스 그룹(RG) 한정 최소권한 및 거절 원장
@@ -102,7 +102,7 @@ Zero-I/O 도메인 정책 커널(`fdai-domain-core::telemetry_governance`)과 �
 
 승인 피로를 방지하기 위해 `telemetry_permission_decision_ledger`는 주체, 테넌트, 스코프,
 정렬된 액션, 백엔드, 데이터 분류, `policy_revision`, `role_assignment_etag`로 계산한
-결정론적 `permission_fingerprint`를 키로 사용합니다.
+규칙 기반 `permission_fingerprint`를 키로 사용합니다.
 
 - **운영자 거절 유형:** `deny_permanent`(기본값), `deny_until_ttl`, `deny_with_downgrade`
   (예: Resource-Centric 또는 `L2`로 자동 강등), `deny_once`.
@@ -117,7 +117,7 @@ Zero-I/O 도메인 정책 커널(`fdai-domain-core::telemetry_governance`)과 �
 |---|---|---|
 | **Wave 1 (Vertical Slice)** | Zero-I/O `telemetry_governance` 커널, `config/telemetry-privacy-policy.yaml`, IAM Reader 메타데이터 액션, PostgreSQL 거절/스키마/영수증 마이그레이션, `telemetry_gateway` 단일 게이트웨이, `azure_log_observer` 다중 LAW + App Insights 핵심 테이블 + `PartialError` 파싱, `azure_inventory_observer` `diagnosticSettings` + `hidden-link`, OPA `diagnostic_settings` 투영, Bragi 스냅샷/거절/영수증 그라운딩 | 누출(L1/L2/L3), SSRF, `PartialError`, `401/429` 분리, 비재요청 테스트 통과 |
 | **Wave 2 (엔터프라이즈 동적 운영)** | Event Grid + ARG `resourcechanges` + Activity Log 3중 델타 및 주기 정합/Tombstone, 90분 warming-up, `AzureDiagnostics` <-> `Dedicated` `union`, AMPLS `Private Only` 분리, Classic App Insights, Basic/Aux/Archive 플랜 라우팅, 콘솔 거버넌스 UI | 동적 생성, 모드 전환, RG 한정 폴백, AMPLS 분류 테스트 통과 |
-| **Wave 3 (OSS 및 거버넌스 진화)** | 명시적 등록/핀닝된 Prometheus(PromQL), `grafana_loki`(LogQL), Managed Grafana Proxy, Tempo, `QueryMode::GuardedAdhoc`, L4 격리 Break-Glass 세션, Event-Bus + 권위 승격 레지스트리 기반 커스텀 테이블 레시피 승격 | 멀티 언어 가드, L4 격리, Shadow-to-Promotion 거버넌스 테스트 통과 |
+| **Wave 3 (OSS 및 거버넌스 진화)** | 명시적 등록/핀닝된 Prometheus(PromQL), `grafana_loki`(LogQL), Managed Grafana Proxy, Tempo, `QueryMode::GuardedAdhoc`, L4 격리 Break-Glass 세션, Event-Bus + 권위 실제 적용 등록부 기반 커스텀 테이블 레시피 실제 적용 전환 | 멀티 언어 가드, L4 격리, Shadow-to-Promotion 거버넌스 테스트 통과 |
 
 ## 관련 문서
 

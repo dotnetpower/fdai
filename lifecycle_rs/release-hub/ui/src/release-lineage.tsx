@@ -348,7 +348,7 @@ export function ReleaseLineageSection({
       <div class="rh-lineage-header">
         <div class="rh-lineage-title-row">
           <h2 id="rh-lineage-heading">
-            {t("Release Topology & Stage Pipeline", "릴리스 토폴로지 및 승격 파이프라인")}
+            {t("Release Topology & Stage Pipeline", "릴리스 토폴로지 및 단계 전환 파이프라인")}
           </h2>
         </div>
         <div class="rh-lineage-summary-strip" aria-label={t("Lineage status summary", "버전 계통 상태 요약")}>
@@ -409,7 +409,7 @@ export function ReleaseLineageSection({
           const next = nextPromotionTransition(node.release);
           if (!next) return null;
           const shortTarget = next.targetChannel === "RELEASE_CANDIDATE" ? "RC" : "RELEASE";
-          return t(`Promote -> ${shortTarget}`, `${shortTarget} 즉시 승격 ->`);
+          return t(`Promote -> ${shortTarget}`, `${shortTarget} 즉시 단계 전환 ->`);
         }}
         onNodePrimaryAction={(node) => {
           if (!node.release || disabled) return;
@@ -460,7 +460,7 @@ export function ReleaseLineageSection({
                 >
                   {t(
                     `1-Click Promote to ${nextPromotionTransition(selectedRelease)!.targetChannel}`,
-                    `${nextPromotionTransition(selectedRelease)!.targetChannel} 원클릭 승격`,
+                    `${nextPromotionTransition(selectedRelease)!.targetChannel} 원클릭 단계 전환`,
                   )}
                 </button>
               )}
@@ -568,10 +568,10 @@ export function ReleaseStageLineage({
             return t("Sign DEV ->", "DEV 서명·발행 ->");
           }
           if (node.id === "promote-rc-canary" && transition?.targetChannel === "RELEASE_CANDIDATE") {
-            return t("1-Click Promote RC ->", "RC 즉시 승격 ->");
+            return t("1-Click Promote RC ->", "RC 즉시 단계 전환 ->");
           }
           if (node.id === "release-production" && transition?.targetChannel === "RELEASE") {
-            return t("1-Click Promote RELEASE ->", "RELEASE 즉시 승격 ->");
+            return t("1-Click Promote RELEASE ->", "RELEASE 즉시 단계 전환 ->");
           }
           return null;
         }}

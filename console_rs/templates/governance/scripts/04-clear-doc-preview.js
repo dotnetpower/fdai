@@ -1,44 +1,3 @@
-    /* ── 7b. Ontology Canvas Keyboard Zoom Shortcuts (+ / - / 0 / f) ───────── */
-    function triggerActiveOntologyZoomFit() {
-      const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-      if (!panel || panel.hidden) return false;
-      const activeView = panel.getAttribute("data-active-graph-view") || "instance";
-      let targetBtn = null;
-      if (activeView === "knowledge") targetBtn = document.getElementById("fdaiOntologyKgFit");
-      else if (activeView === "lineage") targetBtn = document.getElementById("linZoomFitBtn");
-      else if (activeView === "semantic") targetBtn = document.getElementById("ontoSemanticZoomFit");
-      else {
-        const pane = panel.querySelector(`[data-graph-view-pane="${CSS.escape(activeView)}"]`);
-        targetBtn = pane?.querySelector('[data-svg-zoom="reset"]') || null;
-      }
-      if (targetBtn) {
-        targetBtn.click();
-        return true;
-      }
-      return false;
-    }
-    document.getElementById("fdaiOntologyKgCanvas")?.addEventListener("keydown", (e) => {
-      if (e.key === "+" || e.key === "=") {
-        e.preventDefault();
-        document.getElementById("fdaiOntologyKgZoomIn")?.click();
-      } else if (e.key === "-") {
-        e.preventDefault();
-        document.getElementById("fdaiOntologyKgZoomOut")?.click();
-      } else if (e.key === "0" || e.key === "f" || e.key === "F") {
-        e.preventDefault();
-        document.getElementById("fdaiOntologyKgFit")?.click();
-      }
-    });
-    document.addEventListener("keydown", (e) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (activeGovernancePanelId() !== "ontology") return;
-      const t = e.target;
-      if (t instanceof Element && (t.closest("input, textarea, select, [contenteditable='true']") || t.isContentEditable)) return;
-      if (e.key === "0" || e.key === "f" || e.key === "F") {
-        if (triggerActiveOntologyZoomFit()) e.preventDefault();
-      }
-    });
-
     /* ── 8. Cross-panel Jump Buttons & Row Delegation ───── */
     document.addEventListener("click", (e) => {
       if (!(e.target instanceof Element)) return;
@@ -64,9 +23,7 @@
     const PANEL_API_MAP = {
       "rules": "/api/v1/governance/rules",
       "trust-routing": "/api/v1/governance/trust-routing",
-      "ontology": "/api/v1/governance/ontology/instances",
       "scope": "/api/v1/governance/scope",
-      "architecture": "/api/v1/governance/architecture",
       "blast-radius": "/api/v1/governance/blast-radius",
       "promotion-gates": "/api/v1/governance/promotion-gates",
       "change-policies": "/api/v1/changes/policies",
@@ -85,35 +42,6 @@
       if (!s) return "";
       const parts = s.split("/").filter(Boolean);
       return parts.length ? parts[parts.length - 1] : s;
-    }
-
-    function setPanelStatPillMeta(panelId, idx, val, meta, facts, body, tech, opts) {
-      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
-      if (!panel) return;
-      const pill = panel.querySelectorAll(".stat-strip .stat-pill")[idx];
-      if (!pill) return;
-      const vEl = pill.querySelector(".stat-pill-v");
-      if (vEl && val != null) vEl.textContent = String(val);
-      if (meta != null) pill.setAttribute("data-drawer-meta", String(meta));
-      if (facts != null) pill.setAttribute("data-drawer-facts", String(facts));
-      if (body != null) pill.setAttribute("data-drawer-body", String(body));
-      if (tech != null && String(tech).trim()) pill.setAttribute("data-drawer-tech", String(tech));
-      else pill.removeAttribute("data-drawer-tech");
-      if (opts && typeof opts === "object") {
-        if (opts.href) pill.setAttribute("data-drawer-href", String(opts.href));
-        else if (opts.href === "") pill.removeAttribute("data-drawer-href");
-        if (opts.hrefLabel) pill.setAttribute("data-drawer-href-label", String(opts.hrefLabel));
-        else if (opts.href === "") pill.removeAttribute("data-drawer-href-label");
-        if (opts.badge) pill.setAttribute("data-drawer-badge", String(opts.badge));
-        else if (opts.badge === "") pill.removeAttribute("data-drawer-badge");
-        if (opts.tone) pill.setAttribute("data-drawer-tone", String(opts.tone));
-        else if (opts.tone === "") pill.removeAttribute("data-drawer-tone");
-      }
-      // A measured value replaces the waiting badge that setNeutralStatPills left on the pill.
-      if (!opts?.badge && /^(?:불러오는 중|연결 대기)$/.test(pill.getAttribute("data-drawer-badge") || "")) {
-        pill.removeAttribute("data-drawer-badge");
-        pill.removeAttribute("data-drawer-tone");
-      }
     }
 
     // The head of an inline inspector is written once from its aria-label. Name the open item instead.
@@ -211,30 +139,6 @@
       sel.value = unique.includes(prev) ? prev : "all";
     }
 
-    function bindLiveGraphTreeClicks(panelEl) {
-      if (!panelEl) return;
-      panelEl.querySelectorAll(".graph-tree .tree-node-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          panelEl.querySelectorAll(".graph-tree .tree-node-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
-          const isOntoScope = panelEl.getAttribute("data-panel-id") === "ontology"
-            || panelEl.hasAttribute("data-onto-grid")
-            || Boolean(panelEl.closest && panelEl.closest('[data-panel-id="ontology"]'));
-          const inspScope = (isOntoScope && typeof getOntologyInspectorAside === "function"
-            ? getOntologyInspectorAside()
-            : null) || panelEl;
-          const setField = (sel, attr) => {
-            const el = inspScope.querySelector(sel) || panelEl.querySelector(sel);
-            const v = btn.getAttribute(attr);
-            if (el && v) el.textContent = v;
-          };
-          setField("[data-ginsp-name]", "data-gnode-name");
-          setField("[data-ginsp-type]", "data-gnode-type");
-          setField("[data-ginsp-status]", "data-gnode-status");
-          setField("[data-ginsp-lineage]", "data-gnode-lineage");
-          setField("[data-ginsp-note]", "data-gnode-note");
-        });
-      });
-    }
     function setPanelStatPillValues(panelId, values) {
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       if (!panel) return;
@@ -245,9 +149,9 @@
         }
       });
     }
-    function iconForResourceType(resType) {
+    function iconForResourceType(resType, ref) {
       if (typeof window.fdaiResolveAzureIcon === "function") {
-        return window.fdaiResolveAzureIcon(resType, "");
+        return window.fdaiResolveAzureIcon(resType, "", ref);
       }
       const t = String(resType || "").toLowerCase();
       if (t.includes("resource-group") || t.includes("resourcegroup")) return "/azure-icons/resource-groups.svg";

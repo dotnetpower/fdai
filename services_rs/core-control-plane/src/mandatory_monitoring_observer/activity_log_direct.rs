@@ -18,16 +18,17 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_vm_extension_write;
 use fdai_http_runtime::serde_json::{self, Map, Value};
 use futures_util::stream::{self, StreamExt as _};
 
 use super::collectors::{format_iso_utc, COVERAGE_ARM_CONCURRENCY};
 use super::source_windows::FIRST_READ_MS;
-use super::telemetry_source::MandatoryTelemetrySource;
+use super::telemetry_source::{MandatoryTelemetrySource, SourceFuture};
 use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use crate::azure_log_observer::ARM_BASE_URL;
 use crate::azure_log_observer_telemetry::{
-    build_activity_log_rg_batches, extract_safe_arm_next_link, MAX_ACTIVITY_LOG_PAGES,
+    activity_log_group_reads, extract_safe_arm_next_link, MAX_ACTIVITY_LOG_PAGES,
 };
 
 /// Lane source name (status, errors, truncation).
@@ -40,6 +41,9 @@ const CHUNK_MS: i64 = 6 * 60 * 60 * 1_000;
 const MIN_CHUNK_MS: i64 = 60 * 1_000;
 
 const OID_CLAIM: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
+
+/// Path before the ID of a management group.
+pub const MANAGEMENT_GROUPS: &str = "/providers/Microsoft.Management/managementGroups/";
 
 /// One subscription to read. `resource_groups` is the operator-authorized scope, if narrowed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +58,8 @@ pub enum DirectReadState {
     Complete,
     /// Read, but only for the authorized resource groups: subscription-level operations are unseen.
     Scoped,
+    /// Like `Scoped`, and the workspace holds the log of the whole subscription.
+    Routed,
     /// The page bound was reached; older events in the window are missing.
     Truncated,
     Failed(String),
@@ -74,6 +80,13 @@ impl DirectActivityRead {
     #[must_use]
     pub fn complete_count(&self) -> usize {
         self.subscriptions.values().filter(|s| **s == DirectReadState::Complete).count()
+    }
+
+    /// `true` when every requested subscription was read as far as its scope allows.
+    #[must_use]
+    pub fn all_read(&self) -> bool {
+        !self.subscriptions.is_empty()
+            && self.subscriptions.values().all(|s| matches!(s, DirectReadState::Complete | DirectReadState::Scoped | DirectReadState::Routed))
     }
 
     /// `true` only when every requested subscription was read completely.
@@ -103,8 +116,8 @@ fn is_valid_subscription_id(sub: &str) -> bool {
 
 fn is_valid_resource_group(rg: &str) -> bool {
     !rg.is_empty()
-        && rg.len() <= 90
-        && rg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')'))
+        && rg.chars().count() <= 90
+        && rg.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '(' | ')'))
 }
 
 pub(crate) fn encode(raw: &str) -> String {
@@ -119,17 +132,31 @@ pub(crate) fn encode(raw: &str) -> String {
     })
 }
 
-fn first_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), groups: Option<&[String]>) -> Result<String, String> {
+/// Start of the path of a log above the subscriptions: `""` for the tenant, else a management group.
+fn log_path_above(scope: &str, (since_ms, until_ms): (i64, Option<i64>)) -> Result<String, String> {
+    let group = scope.strip_prefix(MANAGEMENT_GROUPS);
+    let is_group_id = |id: &str| !id.is_empty() && id.len() <= 90 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')'));
+    if !scope.is_empty() && !group.is_some_and(is_group_id) {
+        return Err(String::from("invalid_scope"));
+    }
     let mut filter = format!("eventTimestamp ge '{}'", format_iso_utc(since_ms));
     if let Some(until) = until_ms {
         filter.push_str(&format!(" and eventTimestamp le '{}'", format_iso_utc(until)));
     }
-    if let Some(groups) = groups {
-        if !groups.iter().all(|g| is_valid_resource_group(g)) {
+    let version = if scope.is_empty() { "2015-04-01" } else { "2017-03-01-preview" };
+    Ok(format!("{scope}/providers/Microsoft.Insights/eventtypes/management/values?api-version={version}&$filter={}", encode(&filter)))
+}
+
+fn first_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), group: Option<&str>) -> Result<String, String> {
+    let mut filter = format!("eventTimestamp ge '{}'", format_iso_utc(since_ms));
+    if let Some(until) = until_ms {
+        filter.push_str(&format!(" and eventTimestamp le '{}'", format_iso_utc(until)));
+    }
+    if let Some(group) = group {
+        if !is_valid_resource_group(group) {
             return Err(String::from("invalid_resource_group_scope"));
         }
-        let any: Vec<String> = groups.iter().map(|g| format!("resourceGroupName eq '{g}'")).collect();
-        filter.push_str(&format!(" and ({})", any.join(" or ")));
+        filter.push_str(&format!(" and resourceGroupName eq '{group}'"));
     }
     Ok(format!(
         "/subscriptions/{sub}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}",
@@ -137,16 +164,34 @@ fn first_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), groups: 
     ))
 }
 
-/// Reads one subscription, oldest part first, and says up to when it is complete. A part with more
-/// events than one read returns is read again in halves.
 async fn read_subscription(
     src: &dyn MandatoryTelemetrySource,
     target: &DirectReadTarget,
-    (since_ms, now_ms): (i64, i64),
+    window: (i64, i64),
     per_call: Duration,
     deadline: Instant,
 ) -> (ActivityRows, DirectReadState, Option<i64>) {
     let mut builder = ActivityRowBuilder::new(target.subscription_id.trim());
+    let get = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { src.arm_get(&path).await }) };
+    let (state, read_through) =
+        read_events(&get, target, window, per_call, deadline, &mut |event| builder.push(event)).await;
+    let all_read = matches!(state, DirectReadState::Complete | DirectReadState::Scoped);
+    (builder.finish(all_read.then_some(window.1)), state, read_through)
+}
+
+/// Answers an ARM path with one page.
+pub(crate) type ReadPage<'s> = dyn Fn(String) -> SourceFuture<'s, Value> + Send + Sync + 's;
+
+/// Reads the events of one subscription, oldest part first, and says up to when it is complete. A part
+/// with more events than one read returns is read again in halves.
+pub(crate) async fn read_events(
+    get: &ReadPage<'_>,
+    target: &DirectReadTarget,
+    (since_ms, now_ms): (i64, i64),
+    per_call: Duration,
+    deadline: Instant,
+    keep: &mut (dyn FnMut(&Value) + Send),
+) -> (DirectReadState, Option<i64>) {
     // The newest part has no upper end, so that a clock difference hides nothing.
     let mut parts: Vec<(i64, i64)> = Vec::new();
     let mut from = since_ms;
@@ -160,7 +205,7 @@ async fn read_subscription(
     let mut state = DirectReadState::Complete;
     while let Some((from, to)) = parts.pop() {
         let window = (from, (to < now_ms).then_some(to));
-        match read_pages(src, target, window, per_call, deadline, &mut builder).await {
+        match read_pages(get, target, window, per_call, deadline, keep).await {
             DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
                 let middle = from + (to - from) / 2;
                 parts.push((middle, to));
@@ -183,25 +228,39 @@ async fn read_subscription(
             }
         }
     }
-    let all_read = matches!(state, DirectReadState::Complete | DirectReadState::Scoped);
-    (builder.finish(all_read.then_some(now_ms)), state, read_through)
+    (state, read_through)
 }
 
 async fn read_pages(
-    src: &dyn MandatoryTelemetrySource,
+    get: &ReadPage<'_>,
     target: &DirectReadTarget,
     window: (i64, Option<i64>),
     per_call: Duration,
     deadline: Instant,
-    builder: &mut ActivityRowBuilder,
+    keep: &mut (dyn FnMut(&Value) + Send),
 ) -> DirectReadState {
     let sub = target.subscription_id.trim();
     if !is_valid_subscription_id(sub) {
         return DirectReadState::Failed(String::from("invalid_subscription_id"));
     }
+    let groups = activity_log_group_reads(target.resource_groups.as_deref());
+    let paths = groups.into_iter().map(|group| first_page_path(sub, window, group.as_deref())).collect();
+    match follow_pages(get, paths, per_call, deadline, keep).await {
+        DirectReadState::Complete if target.resource_groups.as_ref().is_some_and(|g| !g.is_empty()) => DirectReadState::Scoped,
+        state => state,
+    }
+}
+
+async fn follow_pages(
+    get: &ReadPage<'_>,
+    first_pages: Vec<Result<String, String>>,
+    per_call: Duration,
+    deadline: Instant,
+    keep: &mut (dyn FnMut(&Value) + Send),
+) -> DirectReadState {
     let mut truncated = false;
-    for batch in build_activity_log_rg_batches(target.resource_groups.as_deref()) {
-        let mut next = match first_page_path(sub, window, batch.as_deref()) {
+    for first in first_pages {
+        let mut next = match first {
             Ok(p) => Some(p),
             Err(e) => return DirectReadState::Failed(e),
         };
@@ -215,7 +274,7 @@ async fn read_pages(
             if Instant::now() >= deadline {
                 return DirectReadState::Failed(String::from("lane_deadline_exceeded"));
             }
-            let page = match tokio::time::timeout(per_call, src.arm_get(&path)).await {
+            let page = match tokio::time::timeout(per_call, get(path)).await {
                 Ok(Ok(v)) => v,
                 Ok(Err(e)) => return DirectReadState::Failed(status_only(&e)),
                 Err(_) => return DirectReadState::Failed(String::from("source_call_timeout")),
@@ -223,7 +282,7 @@ async fn read_pages(
             let Some(events) = page.get("value").and_then(Value::as_array) else {
                 return DirectReadState::Failed(String::from("malformed_response"));
             };
-            events.iter().for_each(|e| builder.push(e));
+            events.iter().for_each(&mut *keep);
             next = extract_safe_arm_next_link(&page, ARM_BASE_URL)
                 .and_then(|u| u.strip_prefix(ARM_BASE_URL).map(String::from));
             // A present but rejected link means unread pages, not the end of the data.
@@ -234,11 +293,64 @@ async fn read_pages(
     }
     if truncated {
         DirectReadState::Truncated
-    } else if target.resource_groups.as_ref().is_some_and(|g| !g.is_empty()) {
-        DirectReadState::Scoped
     } else {
         DirectReadState::Complete
     }
+}
+
+/// Which log a read is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogScope {
+    Subscription(DirectReadTarget),
+    /// The path of a management group, or `""` for the tenant.
+    Above(String),
+}
+
+impl LogScope {
+    /// Name under which read positions are kept.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::Subscription(t) => t.subscription_id.trim().to_ascii_lowercase(),
+            Self::Above(path) if path.is_empty() => String::from("tenant"),
+            Self::Above(path) => path.trim().to_ascii_lowercase(),
+        }
+    }
+}
+
+/// Reads one log from `from_ms` to `to_ms`. An error means that nothing of the part counts as read; a
+/// crowded part is read in halves.
+pub async fn read_activity_log_part(
+    src: &dyn MandatoryTelemetrySource,
+    scope: &LogScope,
+    (from_ms, to_ms): (i64, i64),
+    per_call: Duration,
+    deadline: Instant,
+) -> Result<Vec<Value>, String> {
+    let sub = match scope {
+        LogScope::Subscription(t) => t.subscription_id.trim(),
+        LogScope::Above(_) => "",
+    };
+    let mut builder = ActivityRowBuilder::new(sub);
+    let get = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { src.arm_get(&path).await }) };
+    let mut parts = vec![(from_ms, to_ms)];
+    while let Some((from, to)) = parts.pop() {
+        let mut keep = |event: &Value| builder.push(event);
+        let state = match scope {
+            LogScope::Subscription(t) => read_pages(&get, t, (from, Some(to)), per_call, deadline, &mut keep).await,
+            LogScope::Above(path) => follow_pages(&get, vec![log_path_above(path, (from, Some(to)))], per_call, deadline, &mut keep).await,
+        };
+        match state {
+            DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
+                let middle = from + (to - from) / 2;
+                parts.push((middle, to));
+                parts.push((from, middle));
+            }
+            DirectReadState::Failed(e) => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(builder.finish(None).rows)
 }
 
 /// ARM error bodies can echo principals and resource names, so only `http <status>` survives.
@@ -527,6 +639,7 @@ fn event_row(event: &Value, subscription_id: &str) -> Option<Map<String, Value>>
     put("SubscriptionId", subscription_id.trim().to_ascii_lowercase());
     put("Caller", text(event, "/caller"));
     put("CallerIpAddress", text(event, "/httpRequest/clientIpAddress"));
+    put("CorrelationId", text(event, "/correlationId"));
     put("OperationNameValue", operation);
     put("ResourceId", text(event, "/resourceId"));
     put("ActivityStatusValue", text(event, "/status/value"));
@@ -543,6 +656,11 @@ fn event_row(event: &Value, subscription_id: &str) -> Option<Map<String, Value>>
     put("StatusCode", if status_code.is_empty() { text(event, "/subStatus/value") } else { status_code });
     for (column, value) in request_columns(event) {
         put(column, value);
+    }
+    if is_vm_extension_write(&text(event, "/operationName/value")) {
+        for (column, value) in super::extension_installs::installer_columns(&event["claims"]) {
+            put(column, value);
+        }
     }
     Some(row)
 }

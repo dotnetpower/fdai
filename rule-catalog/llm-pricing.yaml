@@ -56,6 +56,22 @@ models:
     input_per_1k: "0.00500"
     output_per_1k: "0.02500"
     currency: USD
+  gpt-6-astra:
+    input_per_1k: "0.01000"
+    output_per_1k: "0.05000"
+    currency: USD
+  gpt-6.3-astra:
+    input_per_1k: "0.00800"
+    output_per_1k: "0.04000"
+    currency: USD
+  gpt-6.1-sol:
+    input_per_1k: "0.00200"
+    output_per_1k: "0.01000"
+    currency: USD
+  gpt-6.1-terra:
+    input_per_1k: "0.00100"
+    output_per_1k: "0.00500"
+    currency: USD
   mai-thinking-1:
     input_per_1k: "0.00300"
     output_per_1k: "0.01500"

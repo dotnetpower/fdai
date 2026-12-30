@@ -72,6 +72,18 @@ async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_l
         Some(10)
     );
 
+    // Without a database the places are unknown, which must not read as "none".
+    let req_places = Request::builder()
+        .uri("/api/v1/governance/security/places?fresh=1")
+        .body(Body::empty())
+        .map_err(|e| format!("req build error: {e}"))?;
+    let Ok(resp_places) = app.clone().oneshot(req_places).await;
+    assert_eq!(resp_places.status(), StatusCode::OK);
+    let places: Value = serde_json::from_str(&read_body_string(resp_places).await?)
+        .map_err(|e| format!("json error: {e}"))?;
+    assert_eq!(places["measurement_state"], json!("not-measured"));
+    assert!(places["data"].get("places").is_none());
+
     let req_pos = Request::builder()
         .uri("/api/v1/governance/security/posture")
         .body(Body::empty())
@@ -94,6 +106,10 @@ async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_l
             .is_some(),
         "governance/security/cves must expose live_feed_sync freshness metadata"
     );
+    // The screen says how often the lists update themselves, or that this is off (null).
+    assert!(parsed_cves
+        .pointer("/data/live_feed_sync/auto_sync_secs")
+        .is_some_and(|v| v.is_null() || v.as_u64().is_some_and(|s| s >= 300)));
 
     // Cross-origin CSRF guard on manual CVE feed sync route must fail closed (403 FORBIDDEN).
     let req_sync_csrf = Request::builder()

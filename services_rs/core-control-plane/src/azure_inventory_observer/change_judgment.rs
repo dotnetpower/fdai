@@ -7,6 +7,7 @@
 use super::*;
 use fdai_agents::change::{self, requestable};
 use fdai_agents::permission::{self, Check};
+use fdai_agents::revision::{self, ROLLBACK};
 use fdai_agents::waf_gateway::DEPLOY;
 use fdai_agents::workload;
 use fdai_agents::promotion::{stopped, KILL_SWITCH_KEY, MODE_KEY_PREFIX, RUNTIME_POLICY_KEY};
@@ -201,6 +202,18 @@ impl Reader<'_> {
         (if stops { Check::Stops } else { Check::Passes }, json!(found))
     }
 
+    /// The revisions of a container app, which no record holds.
+    async fn revisions(&self, place: &Place) -> Value {
+        const API: &str = "api-version=2024-03-01";
+        let app = format!("{}{}?{API}", self.base, place.path);
+        let path = format!("{}/revisions?{API}", place.path);
+        let (app, all) = tokio::join!(send_arm_json(Method::GET, &app, self.token, None), self.list(&path));
+        match (app, all) {
+            (Ok(app), Some(all)) => revision::overview(&app, &all),
+            _ => Value::Null,
+        }
+    }
+
     /// Whether Azure offers the type in this region, with the newest version of its interface.
     async fn offer(&self, place: &Place, kind: &str, location: &str) -> (Check, Value) {
         let (provider, name) = kind.split_once('/').unwrap_or((kind, ""));
@@ -375,8 +388,14 @@ async fn judge_place(reader: Result<&Reader<'_>, ()>, asked: &Asked, place: &Pla
             Err(()) => ((Check::Unread, Value::Null), (Check::Unread, Value::Null)),
         }
     };
-    let ((executor_check, executor), (lock_check, locks), ((offer_check, offer), (policy_check, policy))) =
-        tokio::join!(executor, locks, policy);
+    let revisions = async {
+        match reader {
+            Ok(reader) if asked.act == ROLLBACK && has_action => reader.revisions(place).await,
+            _ => Value::Null,
+        }
+    };
+    let ((executor_check, executor), (lock_check, locks), ((offer_check, offer), (policy_check, policy)), revisions) =
+        tokio::join!(executor, locks, policy, revisions);
     let azure = [executor_check, lock_check, offer_check, policy_check];
     let mode = if has_action && !asked.act.is_empty() { mode_for(asked, place, settings) } else { None };
     let ready = has_action && mode == Some("enforce") && settings["stopped"].is_null();
@@ -393,7 +412,7 @@ async fn judge_place(reader: Result<&Reader<'_>, ()>, asked: &Asked, place: &Pla
         "possible_actions": requestable(&place.id),
         // Told also when the rights could not be read, because the operation alone decides it.
         "usual_role": needs.last().map(|op| permission::usual_role(op)).or(asked.creates().then_some("Contributor")),
-        "executor": executor, "locks": locks, "offer": offer, "policy": policy,
+        "executor": executor, "locks": locks, "offer": offer, "policy": policy, "revisions": revisions,
         "policy_checked": wants_policy && policy_check != Check::Unread, "policy_wanted": wants_policy,
     })
 }
@@ -568,6 +587,10 @@ mod tests {
         assert_eq!(asked("ops.restart-service", "").needs(&vm),
             (["read", "restart/action"].map(|right| format!("microsoft.compute/virtualmachines/{right}")).to_vec(), true));
         assert_eq!(asked("remediate.enable-rbac", "").needs(&vm), (Vec::new(), false));
+        let app = place("scope-0/resource-group/rg/providers/microsoft.app/containerapps/web");
+        let (needs, possible) = asked(ROLLBACK, "").needs(&app);
+        assert!(possible && needs.last().is_some_and(|op| op == "microsoft.app/containerapps/write"), "{needs:?}");
+        assert!(!asked(ROLLBACK, "").needs(&vm).1);
         let row = [Some(String::from(VM)), None, None];
         assert!(place_of(&row, true).is_none(), "a place without its subscription is no place");
     }

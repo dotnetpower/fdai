@@ -16,11 +16,11 @@ translation_revised: 2026-10-19
 ## 한눈에 보는 설계
 
 Bragi는 `object.post-turn-review`에 범위가 제한된 completed-turn 묶음 하나를 발행합니다. Learner인
-Norns는 결정론적 충족 여부를 적용하고 선택적으로 서로 다른 두 모델 계열에 동일한 타입이 지정된
+Norns는 규칙 기반 충족 여부를 적용하고 선택적으로 서로 다른 두 모델 계열에 동일한 타입이 지정된
 제안을 요청합니다. 완전한 합의가 이루어지면 대상 산출물의 소유자 subsystem에 초안을 만들
 수 있습니다. 그 밖의 모든 결과는 범위가 제한된 최종 기록이 됩니다.
 
-![한눈에 보는 설계. 주요 단계는 완료 turn 저장, Bounded non-blocking queue, Bragi가 object.post-turn-review 발행, Norns eligibility 검사, Durable terminal record, 서로 다른 두 model family, 완전한 합의와 결정론적 검사, Operator-memory draft, Runtime-skill draft, Norns RuleCandidate 경로, Read-only projection입니다.](../../diagrams/generated/fdai-roadmap-decisioning-post-turn-improvement-review-01.ko.svg)
+![한눈에 보는 설계. 주요 단계는 완료 turn 저장, Bounded non-blocking queue, Bragi가 object.post-turn-review 발행, Norns eligibility 검사, Durable terminal record, 서로 다른 두 model family, 완전한 합의와 규칙 기반 검사, Operator-memory draft, Runtime-skill draft, Norns RuleCandidate 경로, Read-only projection입니다.](../../diagrams/generated/fdai-roadmap-decisioning-post-turn-improvement-review-01.ko.svg)
 
 ## 입력 계약
 
@@ -102,14 +102,14 @@ Norns는 기존 영속 StateStore에서 `(현재 - UTC 7일, 현재]` 안의 서
 신원이나 인자 값을 게시하지 않고, 버전 다이제스트와 정본 도구 이름 및 범위가 제한된 근거
 참조를 전달합니다.
 
-기존 세 관점 합의, 비율 제한, 현재 발견 활성화 상한, Mimir 검토와 shadow 승격은 그대로
+기존 세 관점 합의, 비율 제한, 현재 발견 활성화 상한, Mimir 검토와 shadow 실제 적용 전환은 그대로
 적용합니다. Norns 상태는 수집 사용 가능 여부, 게시 활성화와 비활성 모드를 구분합니다.
 영속 저장소가 없으면 사용 불가로 유지합니다. 로컬 구성 요소 및 격리 PostgreSQL 검사로 배포
 환경 전송, 운영 정책, 실제 Rule 생성이나 운영 안정화를 검증했다고 주장하지 않습니다.
 
 ## 충족 여부
 
-`PostTurnEligibilityPolicy`는 모델 호출 전에 저렴한 결정론적 신호를 평가합니다:
+`PostTurnEligibilityPolicy`는 모델 호출 전에 저렴한 규칙 기반 신호를 평가합니다:
 
 | 신호 | 대상 조건 |
 |--------|----------|
@@ -150,8 +150,8 @@ Accepted 제안은 기존 소유자 작업 흐름 뒤에 남습니다:
 
 런타임 authorizer는 검토와 구체화를 허용하지 않습니다. 별도로 인증된 human 경로가
 초안을 검토해야 합니다. Operator 기억은 계속 서로 다른 승인자를 요구합니다. Runtime-skill
-승격은 발행기 trust를 다시 확인하고 비활성화된 상태로 install합니다. Rule 후보는 계속
-Mimir quality 및 승격 게이트를 통과해야 합니다.
+실제 적용 전환은 발행기 trust를 다시 확인하고 비활성화된 상태로 install합니다. Rule 후보는 계속
+Mimir quality 및 실제 적용 조건을 통과해야 합니다.
 
 ## 내구성 및 멱등성
 

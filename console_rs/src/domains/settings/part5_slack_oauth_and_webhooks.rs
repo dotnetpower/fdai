@@ -484,7 +484,7 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
                 };
                 items.push(json!({
                     "id": binding_id,
-                    "label": format!("{} 알림 바인딩 ({kind})", provider.to_ascii_uppercase()),
+                    "label": format!("{} 알림 연결 ({kind})", provider.to_ascii_uppercase()),
                     "provider": provider,
                     "trust_tier": "a2_operational_alert",
                     "boundary": "notification_only",
@@ -500,6 +500,9 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
 }
 
 pub(super) fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
+    if fdai_contracts::runtime_settings::is_channel_off(key) {
+        return None;
+    }
     let meta = std::fs::metadata(path).ok()?;
     if meta.len() > 65_536 {
         return None;
@@ -1698,6 +1701,7 @@ pub(super) fn build_a1_bidirectional_summary(
         "magic_link_approval_prohibited": true,
         "secrets_exposed": false,
         "teams": teams_summary,
+        "telegram": build_telegram_summary(saved_kv, workspace_root),
         "slack": {
             "team_id": detected_team_id,
             "app_id": detected_app_id,
@@ -1900,15 +1904,22 @@ pub(super) async fn api_settings_a1_channel_patch(
                 .and_then(Value::as_str)
         }));
 
-    let normalized = json!({
-        "provider": provider,
-        "slack_inbound_mode": slack_inbound_mode,
-        "slack_approval_channel_id": slack_approval_channel_id,
-        "slack_app_id": slack_app_id,
-        "app_display_name": app_display_name,
-        "secrets_exposed": false,
-        "execution_authority": false
-    });
+    // The record also holds what the Teams and Telegram forms saved.
+    let mut normalized = existing
+        .clone()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    for (key, value) in [
+        ("provider", json!(provider)),
+        ("slack_inbound_mode", json!(slack_inbound_mode)),
+        ("slack_approval_channel_id", json!(slack_approval_channel_id)),
+        ("slack_app_id", json!(slack_app_id)),
+        ("app_display_name", json!(app_display_name)),
+        ("secrets_exposed", json!(false)),
+        ("execution_authority", json!(false)),
+    ] {
+        normalized[key] = value;
+    }
 
     let root_opt = if state.db.is_configured() {
         Some(state.workspace_root.as_path())

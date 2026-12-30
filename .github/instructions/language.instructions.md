@@ -185,14 +185,19 @@ assets, reports, PDF exports, and backend humanizers) MUST use plain Korean inst
 internal jargon or em-dash (`U+2014`) punctuation while keeping machine keys and authority
 boundaries intact:
 
+- [`config/plain-terms.json`](../../config/plain-terms.json) is the one glossary: the plain name of each
+  ontology concept, and the words FDAI does not show, such as `드리프트`, `판테온`, `보안 주체`, and
+  English `drift` on screens. `fdai-xtask check-plain-terms` refuses these words in commits and CI for
+  screens, messages, reports, and Korean documents. To retire another word, add it with its
+  replacement, run `cargo run -p fdai-xtask -- plain-terms`, and read the changed sentences. Keep code
+  names, stored records, and official Azure names as they are.
 - Replace bare `HIL` / `(HIL)` / `사람 승인` with `담당자 승인` or `승인 대기함`.
 - Replace `감사 원장` / `추가 전용 감사 원장` with `운영 이력` (or `변경 불가 운영 이력` when
   the append-only guarantee is the subject).
 - Replace `조회 전용 투영` / `실측 투영` with `조회 전용` / `실제 운영 데이터`.
 - Avoid generic `근거` in headers and metadata; use `사유 및 영향`, `확인 시각`, `데이터 출처 구분`,
   `관련 화면`, or `확인 결과` according to context.
-- Replace `관측 사각지대` with `아직 수집되지 않은 항목`, `아티팩트` with `수집 자료`,
-  `상태 전이` with `상태 변경 이력`, and `결정론적` with `규칙 기반` in primary UI copy.
+- Replace `관측 사각지대` with `아직 수집되지 않은 항목`, `상태 전이` with `상태 변경 이력`, and `결정론적` with `규칙 기반` in primary UI copy.
 - Never use em-dash (`U+2014`) in titles, labels, prose, or empty table cells; use `:`, `·`,
   parentheses, or `없음` / `-` instead.
 - Share this normalization centrally in code (`console_rs/src/shell.rs` and

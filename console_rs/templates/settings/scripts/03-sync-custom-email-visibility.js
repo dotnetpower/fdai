@@ -338,7 +338,6 @@
       P.fail("integrations", res, () => hydrateIntegrationsPanel());
       if (P.data("integrations")) return;
       const missing = tx("확인하지 못함", "Not checked");
-      setBadgeElement(document.getElementById("slA1StateBadge"), "neutral", missing);
       document.getElementById("slWebhookList")?.replaceChildren(P.parts().state("error", { title: tx("등록한 웹훅을 불러오지 못했습니다", "The registered webhooks could not be loaded") }));
       ["slEmailLoginSub", "slOcrLocalSub", "slOcrAzureSub"].forEach((id) => { const node = document.getElementById(id); if (node) node.textContent = missing; });
       if (!isFormPanelDirty("settings-integrations")) setControlInitial(document.getElementById("slCustomEmailInput"), "");

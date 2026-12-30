@@ -81,8 +81,8 @@ nodes:
     parent: policy-assurance
     kind: process
     shape: bar
-    label: { en: Promotion evidence, ko: 승격 근거 }
-    description: { en: "Promotion evidence is critical-path, at 15 percent progress.", ko: "승격 근거는 critical 경로이며 진행률은 15퍼센트입니다." }
+    label: { en: Promotion evidence, ko: 실제 적용 근거 }
+    description: { en: "Promotion evidence is critical-path, at 15 percent progress.", ko: "실제 적용 근거는 critical 경로이며 진행률은 15퍼센트입니다." }
     after: scenario-regression
     duration: 2
     status: critical

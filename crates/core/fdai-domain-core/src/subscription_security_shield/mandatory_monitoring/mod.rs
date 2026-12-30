@@ -9,7 +9,7 @@
 //!
 //! Extended tier ([`MANDATORY_EXTENDED_CONTROL_IDS`]):
 //! - `al-22`..`al-32`: further Activity Log controls (`extended_control_rules`)
-//! - `ex-12`: mass deletion (`extended_control_rules`)
+//! - `ex-12`: mass deletion (`mass_deletion`)
 //! - `ex-13`..`ex-15`: Entra directory audit controls (`entra_directory_rules`)
 //!
 //! Customer-agnostic: all allowlists, approved regions/subscriptions/models/capacities,
@@ -30,6 +30,8 @@ pub mod cost_containment_runbook;
 pub mod entra_directory_rules;
 pub mod extended_control_rules;
 pub mod identity_sources;
+mod managed_extensions;
+mod mass_deletion;
 pub mod network_egress;
 pub mod periodic_and_extended_rules;
 pub mod readiness;
@@ -58,8 +60,9 @@ pub use activity_log_coverage::{
     AZURE_ACTIVITY_DEPENDENT_CONTROLS, TELEMETRY_COVERAGE_CATEGORY,
 };
 pub use activity_log_rules::{
+    is_vm_extension_write,
     is_internet_open_nsg_prefix,
-    diagnostic_logs_enabled, evaluate_mandatory_activity_log_rules, failed_recon_control_id,
+    diagnostic_logs_enabled, evaluate_mandatory_activity_log_rules, failed_recon_control_id, is_failed_activity,
     internet_open_nsg_source, is_internet_open_sql_fw,
     is_mandatory_activity_log_operation, ipv4_in_cidr, needs_request_body_marker, MandatoryArmEvent,
     activity_took_effect, is_judged_activity_operation, role_label,
@@ -77,7 +80,8 @@ pub use cost_containment_runbook::{
 pub use entra_directory_rules::{evaluate_entra_directory_rules, EntraDirectoryAuditEvent};
 pub use extended_control_rules::{
     evaluate_extended_activity_log_rules, request_scalars_from_body, REQ_ACR_ADMIN_ENABLED,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_READ_FROM_RESOURCE, REQ_ENFORCEMENT_MODE, REQ_FEDERATED_ISSUER,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_READ_FROM_RESOURCE, REQ_ENFORCEMENT_MODE,
+    REQ_ACCESS_SECONDS, REQ_ERROR_CODE, REQ_KEY_NAME, REQ_LOCAL_AUTH_OFF, REQ_POLICY_EFFECT, REQ_FEDERATED_ISSUER,
     REQ_SETTINGS_DIGEST, REQ_SETTINGS_UNCHANGED, is_settings_write, is_whole_request_write,
     REQ_FEDERATED_SUBJECT,
     REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
@@ -86,12 +90,16 @@ pub use extended_control_rules::{
 pub use identity_sources::{
     IdentityKindStatus, IdentityRecordKind, IdentityRecordSource, IdentitySourceStatus,
 };
+pub use managed_extensions::{
+    is_aks_cluster_id, is_managed_extension_install, may_be_managed_extension_install, REQ_EXTENSION_PUBLISHER,
+    REQ_EXTENSION_TYPE, REQ_INSTALLER_APP_ID, REQ_INSTALLER_RESOURCE,
+};
 pub use network_egress::{
     AzureEgressSample, EgressBypass, EgressEvidence, EgressPath, EgressWatch, FirewallThreatSample, UnreadLog, WayOut,
 };
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,
-    aoai_usage_jump, is_posture_finding, is_suspicious_i5_filename_with_options, AoaiUsageJump, AoaiUsageWindowSample, AppDeploymentEvent,
+    aoai_usage_jump, is_allowed_egress_target, is_posture_finding, is_suspicious_i5_filename_with_options, AoaiUsageJump, AoaiUsageWindowSample, AppDeploymentEvent,
     AppServiceConfigDriftSample, AppServiceTrafficSample, CostUsageSpikeSample,
     DefenderPlanPosture, EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample,
     EntraSpAuditEvent, InfraDriftDelta, KeyVaultAccessSample, KuduArtifactProbeSnapshot,
@@ -373,6 +381,9 @@ pub struct MandatoryMonitoringPolicy {
     pub privileged_directory_roles: Vec<String>,
     /// A person went through the lists of normal work, so an empty one means that nobody does it.
     pub normal_work_reviewed: bool,
+    /// Groups of the monitoring settings that a person went through (`egress`, `ai`, `apps`), so an
+    /// empty list means that nothing is allowed and not that somebody forgot it.
+    pub reviewed_groups: BTreeSet<String>,
 }
 
 /// Lowercased non-blank entries of `configured`, or `defaults` when nothing usable is configured.
@@ -505,6 +516,7 @@ impl Default for MandatoryMonitoringPolicy {
                 .map(String::from)
                 .to_vec(),
             normal_work_reviewed: false,
+            reviewed_groups: BTreeSet::new(),
         }
     }
 }
@@ -807,7 +819,10 @@ fn concerns_current_event(f: &MandatoryControlFinding, current: &BTreeSet<(i64, 
     // caller inside that window (records can arrive out of order) makes it current.
     if f.control_id == "fdai.mon.ex-12" {
         let window = f.event_time_ms.saturating_sub(TEN_MINUTES_MS)..=f.event_time_ms;
-        return current.iter().any(|(at, caller, _)| window.contains(at) && *caller == actor);
+        let deleted_for = mass_deletion::deleted_for(f);
+        return current
+            .iter()
+            .any(|(at, caller, _)| window.contains(at) && (*caller == actor || deleted_for.contains(&caller.as_str())));
     }
     if !f.control_id.starts_with("fdai.mon.al-") && f.control_id != "fdai.mon.ex-03" {
         return true;

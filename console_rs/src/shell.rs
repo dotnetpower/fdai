@@ -302,6 +302,9 @@ pub fn finalize_v1_html_with_stencil(
         "defaultPanel": default_panel,
         "canonicalPath": canonical_panel_path(default_panel),
         "operatorUrl": operator_url,
+        "productVersion": crate::domains::settings::product_version(),
+        // Without a version the header says whether this is a development run or an installation that does not state one.
+        "developmentRun": crate::upstream::is_loopback_base_url(operator_url),
         "assetVersions": {
             "i18nCatalog": crate::assets::asset_version_token("fdai-console-i18n-catalog.js"),
             "chatEngine": crate::assets::asset_version_token("fdai-chat-engine.js")
@@ -537,7 +540,7 @@ mod tests {
         );
         assert_eq!(plain_korean_ui_text("—"), "-");
         assert_eq!(
-            plain_korean_ui_text("사람 승인 대기 · 웹 수집 아티팩트 · 상태 전이 · 결정론적"),
+            plain_korean_ui_text("사람 승인 대기 · 웹 수집 아티팩트 · 상태 전이 · 규칙 기반"),
             "담당자 승인 대기 · 웹 수집 자료 · 상태 변경 이력 · 규칙 기반"
         );
         assert_eq!(attach_particle("AKS", ParticlePair::IGa), "AKS가");

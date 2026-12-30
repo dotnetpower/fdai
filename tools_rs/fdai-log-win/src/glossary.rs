@@ -890,7 +890,7 @@ pub const SECURITY_GLOSSARY: &[GlossaryEntry] = &[
         summary_en: "Forces a DC or server to authenticate to an attacker host and relays the NTLM handshake to AD CS HTTP enrollment or LDAP to escalate privileges.",
         risk_ko: "단 한 번의 강제 인증 중계로 도메인 컨트롤러 컴퓨터 계정을 장악하고 DCSync까지 이어질 수 있습니다.",
         risk_en: "A single successful relay against a DC can lead directly to Domain Controller takeover and DCSync.",
-        action_ko: "LDAP 서명·채널 바인딩, SMB 서명, AD CS EPA(확장 인증 보호)를 강제 적용하고 불필요한 EFS/Print Spooler RPC를 차단하세요.",
+        action_ko: "LDAP 서명·채널 연결, SMB 서명, AD CS EPA(확장 인증 보호)를 강제 적용하고 불필요한 EFS/Print Spooler RPC를 차단하세요.",
         action_en: "Enforce SMB/LDAP signing, LDAP Channel Binding, and AD CS Extended Protection for Authentication (EPA).",
         match_prefixes: &["AD-COERCION", "AD-NTLMV1", "AD-ZEROLOGON", "AD-NOPAC", "DB-MSSQL-NTLM"],
     },

@@ -559,13 +559,21 @@
     btn.setAttribute("aria-expanded", state.detailsOpen ? "true" : "false");
     if (btnText) btnText.textContent = state.detailsOpen ? t("세부 정보 숨기기", "Hide details") : t("세부 정보 표시", "Show details");
     list.hidden = !state.detailsOpen;
-    clear(list);
-    if (!state.detailsOpen) return;
+    if (!state.detailsOpen) return clear(list);
+    // Listings arrive late. A row that did not change stays, so a click or the focus on it is not lost.
+    const old = Array.from(list.children);
     state.saved.scopes.forEach((scope, index) => {
       const item = scopeItem(scope, "az-scope-detail-item", index);
       window.FdaiParts?.drawer.bindRow(item, (node) => openScope(scope.subscriptionId, node));
-      list.appendChild(item);
+      const before = old[index];
+      if (!before) list.appendChild(item);
+      else if (!before.isEqualNode(item)) {
+        const focused = before === document.activeElement;
+        before.replaceWith(item);
+        if (focused) item.focus({ preventScroll: true });
+      }
     });
+    old.slice(state.saved.scopes.length).forEach((item) => item.remove());
   }
 
   /* One monitored subscription in the shared detail drawer. False when it is not part of the saved scope. */

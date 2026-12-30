@@ -5,10 +5,12 @@
 //! because someone connected Microsoft 365 for reports.
 
 use super::{
-    email_payload, extract_console_custom_email_from_json, post_webhook_bounded, AlertTarget,
+    email_payload, extract_console_custom_email_from_json, AlertTarget,
     WebhookDispatchOutcome, WEBHOOK_TIMEOUT_SECS,
 };
 use crate::effect_observation_gateway::require_internal_control_operator;
+use super::chat_channels::post_with_fallbacks;
+use fdai_adapter_cloud::alert_mail::chat::{SubscriptionNames, SUBSCRIPTIONS_SQL};
 use fdai_adapter_cloud::alert_mail::{MailLang, MailLevels, RenderedMail};
 use fdai_adapter_cloud::graph_mail::{
     check_connection, effective_setting, is_mail_address, sign_in, GraphBody, GraphMail,
@@ -50,6 +52,7 @@ pub(super) struct MailSettings {
     pub(super) console_origin: Option<String>,
     pub(super) lang: MailLang,
     pub(super) levels: MailLevels,
+    pub(super) subscriptions: SubscriptionNames,
     connection: Option<Value>,
     sign_in: Option<Value>,
 }
@@ -68,8 +71,9 @@ async fn read_mail_settings() -> Option<MailSettings> {
          WHERE key IN ('settings:integrations:v1', '{GRAPH_MAIL_CONFIG_KV_KEY}', '{MAIL_SIGN_IN_KV_KEY}')"
     );
     let result = pg.simple_query(&sql).await.ok();
+    let names = pg.simple_query(SUBSCRIPTIONS_SQL).await.map(|names| names.rows).unwrap_or_default();
     let _ = pg.terminate().await;
-    let mut settings = MailSettings::default();
+    let mut settings = MailSettings { subscriptions: SubscriptionNames::from_rows(&names), ..MailSettings::default() };
     for row in result?.rows {
         let [Some(key), Some(raw)] = row.as_slice() else {
             continue;
@@ -234,7 +238,7 @@ pub(super) async fn send_to_target(url: &str, payload: &Value) -> WebhookDispatc
             let result = send_through_logic_app(payload).await;
             logic_app_outcome(&result, started.elapsed().as_millis() as u64)
         }
-        _ => post_webhook_bounded(url, payload).await,
+        _ => post_with_fallbacks(url, payload).await,
     }
 }
 

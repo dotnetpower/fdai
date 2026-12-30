@@ -151,6 +151,7 @@ pub(super) fn vec_s(items: &[&str]) -> Vec<String> {
 #[must_use]
 pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<PolicyReadinessAdvisory> {
     let mut advisories = Vec::new();
+    let reviewed = |group: &str| policy.reviewed_groups.contains(group);
 
     if !policy.enable_kudu_artifact_probe {
         advisories.push(PolicyReadinessAdvisory {
@@ -165,7 +166,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             remediation_en: s("Set FDAI_MANDATORY_KUDU_PROBE_ENABLED=true (or enable_kudu_artifact_probe=true) and ensure Entra Bearer SCM access without Private Endpoint blockage."),
             remediation_ko: s("필요 시 FDAI_MANDATORY_KUDU_PROBE_ENABLED=true로 활성화하고, SCM Entra Bearer 권한 및 Private Endpoint 접근 경로를 확인하세요."),
         });
-    } else if policy.approved_webjobs.is_empty() {
+    } else if policy.approved_webjobs.is_empty() && !reviewed("apps") {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_approved_webjobs"),
             severity: ReadinessAdvisorySeverity::Info,
@@ -175,8 +176,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             affected_controls: vec_s(&["fdai.mon.pq-03"]),
             summary_en: s("No WebJob is approved yet, so every WebJob is reported."),
             summary_ko: s("승인된 WebJob이 하나도 등록되지 않아 모든 WebJob을 알립니다."),
-            remediation_en: s("List the names of the approved WebJobs in the policy JSON (approved_webjobs)."),
-            remediation_ko: s("정책 JSON에 승인된 WebJob 이름을 등록하세요 (approved_webjobs)."),
+            remediation_en: s("Pick the approved WebJobs in the Console: Operating rules, Mandatory monitoring, Settings that monitoring needs."),
+            remediation_ko: s("콘솔의 운영 규칙, 필수 관제, 감시에 필요한 설정에서 승인된 WebJob을 고르세요."),
         });
     }
 
@@ -255,7 +256,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
         });
     }
 
-    if policy.approved_ai_subscriptions.is_empty() || policy.approved_ai_regions.is_empty() {
+    if (policy.approved_ai_subscriptions.is_empty() || policy.approved_ai_regions.is_empty()) && !reviewed("ai") {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_approved_ai_scope"),
             severity: ReadinessAdvisorySeverity::Warning,
@@ -265,12 +266,12 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             affected_controls: vec_s(&["fdai.mon.al-08"]),
             summary_en: s("The approved subscriptions or regions for AI are not listed, so every new or changed AI service is reported as unapproved."),
             summary_ko: s("AI를 써도 되는 구독이나 리전이 등록되지 않아 AI 서비스를 만들거나 바꾸면 모두 미승인으로 알립니다."),
-            remediation_en: s("List the approved subscriptions (approved_ai_subscriptions) and regions (approved_ai_regions) in the policy JSON, and the regions in Terraform (mandatory_allowed_ai_regions)."),
-            remediation_ko: s("승인된 구독 (approved_ai_subscriptions)과 리전 (approved_ai_regions)을 정책 JSON에, 리전은 Terraform (mandatory_allowed_ai_regions)에도 등록하세요."),
+            remediation_en: s("Pick the approved subscriptions and regions in the Console: Operating rules, Mandatory monitoring, Settings that monitoring needs."),
+            remediation_ko: s("콘솔의 운영 규칙, 필수 관제, 감시에 필요한 설정에서 승인된 구독과 리전을 고르세요."),
         });
     }
 
-    if policy.approved_aoai_model_max_capacity.is_empty() {
+    if policy.approved_aoai_model_max_capacity.is_empty() && !reviewed("ai") {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_approved_aoai_models"),
             severity: ReadinessAdvisorySeverity::Warning,
@@ -280,12 +281,12 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             affected_controls: vec_s(&["fdai.mon.al-20"]),
             summary_en: s("No approved AI model is listed, so every model deployment is reported as unapproved."),
             summary_ko: s("승인된 AI 모델이 등록되지 않아 모든 모델 배포를 미승인으로 알립니다."),
-            remediation_en: s("List the approved models and their largest capacity (TPM or PTU) in the policy JSON (approved_aoai_model_max_capacity)."),
-            remediation_ko: s("승인된 모델 이름과 최대 용량(TPM 또는 PTU)을 정책 JSON에 등록하세요 (approved_aoai_model_max_capacity)."),
+            remediation_en: s("Pick the approved models and their largest capacity in the Console: Operating rules, Mandatory monitoring, Settings that monitoring needs."),
+            remediation_ko: s("콘솔의 운영 규칙, 필수 관제, 감시에 필요한 설정에서 승인된 모델과 최대 용량을 고르세요."),
         });
     }
 
-    if policy.allowed_egress_destinations.is_empty() && policy.allowed_egress_cidrs.is_empty() {
+    if policy.allowed_egress_destinations.is_empty() && policy.allowed_egress_cidrs.is_empty() && !reviewed("egress") {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_allowed_egress_allowlist"),
             severity: ReadinessAdvisorySeverity::Warning,
@@ -295,8 +296,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             affected_controls: vec_s(&["fdai.mon.ex-04"]),
             summary_en: s("No allowed internet destination is listed, so all outbound traffic is reported, except normal calls to basic Microsoft services such as sign-in and Azure management."),
             summary_ko: s("허용된 인터넷 주소가 등록되지 않아, 로그인과 Azure 관리 같은 Microsoft 기본 서비스를 쓰는 평소 통신을 뺀 나머지 외부 통신을 모두 알립니다."),
-            remediation_en: s("List the allowed domains (allowed_egress_destinations) and IPv4 ranges (allowed_egress_cidrs) in the policy JSON and in Terraform."),
-            remediation_ko: s("허용할 도메인 (allowed_egress_destinations)과 IPv4 대역 (allowed_egress_cidrs)을 정책 JSON과 Terraform에 등록하세요."),
+            remediation_en: s("Pick the allowed addresses from the observed ones in the Console: Operating rules, Mandatory monitoring, Settings that monitoring needs."),
+            remediation_ko: s("콘솔의 운영 규칙, 필수 관제, 감시에 필요한 설정에서 관찰된 주소 중 허용할 것을 고르세요."),
         });
     }
 
@@ -315,8 +316,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             ]),
             summary_en: s("The usual IP addresses of each account are not known yet, so FDAI itself cannot find access from a new IP. The Log Analytics rules find it once they have 14 days of logs."),
             summary_ko: s("계정별로 평소 쓰는 IP 기록이 없어 FDAI가 새 IP의 접근을 직접 찾지 못합니다. Log Analytics 규칙은 로그가 14일 쌓이면 찾습니다."),
-            remediation_en: s("Record 14 days of usual IP addresses in the policy JSON (known_ips_by_actor), or wait until Log Analytics holds 14 days of logs."),
-            remediation_ko: s("14일 동안의 평소 IP를 정책 JSON에 등록하거나 (known_ips_by_actor), Log Analytics에 로그가 14일 쌓일 때까지 기다리세요."),
+            remediation_en: s("Nothing has to be done. FDAI learns the usual addresses by itself and uses them after 14 days of records."),
+            remediation_ko: s("따로 할 일은 없습니다. 기록이 14일 쌓이면 FDAI가 평소 쓰는 IP를 스스로 익혀 사용합니다."),
         });
     }
 
@@ -330,8 +331,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             affected_controls: vec_s(&["fdai.mon.ex-09"]),
             summary_en: s("The usual callers of each Key Vault are not known yet, so a new caller is not found. Reading many secrets at once is still found."),
             summary_ko: s("Key Vault를 평소 쓰는 ID 기록이 없어 새로 접근한 ID를 찾지 못합니다. 한꺼번에 많이 조회하는 경우는 찾습니다."),
-            remediation_en: s("List the usual callers of each Key Vault (known_kv_callers) and the platform services such as backup (allowed_kv_service_callers)."),
-            remediation_ko: s("Key Vault마다 평소 쓰는 ID (known_kv_callers)와 백업 같은 플랫폼 서비스 (allowed_kv_service_callers)를 등록하세요."),
+            remediation_en: s("FDAI learns the callers from the Key Vault logs by itself. Turn on the logs of the Key Vaults if they are off."),
+            remediation_ko: s("Key Vault 로그가 들어오면 FDAI가 평소 쓰는 ID를 스스로 익힙니다. 로그가 꺼져 있으면 켜세요."),
         });
     }
 
@@ -345,8 +346,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             affected_controls: vec_s(&["fdai.mon.ex-10"]),
             summary_en: s("The usual callers of Azure OpenAI are not known yet, so a new IP address or caller is not found. A jump in tokens or errors is still found."),
             summary_ko: s("Azure OpenAI를 평소 쓰는 IP와 ID 기록이 없어 새 IP나 새 호출자를 찾지 못합니다. 토큰이나 오류가 갑자기 늘어나는 경우는 찾습니다."),
-            remediation_en: s("List the usual IP addresses (known_aoai_ips) and, for private endpoints, the usual callers (known_aoai_callers)."),
-            remediation_ko: s("평소 쓰는 IP (known_aoai_ips)를 등록하고, 프라이빗 엔드포인트로 쓰는 계정은 호출자 ID (known_aoai_callers)를 등록하세요."),
+            remediation_en: s("FDAI learns the usual addresses and callers from the Azure OpenAI logs by itself. Turn on the logs if they are off."),
+            remediation_ko: s("Azure OpenAI 로그가 들어오면 FDAI가 평소 쓰는 IP와 ID를 스스로 익힙니다. 로그가 꺼져 있으면 켜세요."),
         });
     }
 
@@ -366,13 +367,13 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             auto_detectable: true,
             affected_controls: shadow_controls,
             summary_en: s("FDAI-layer controls in shadow mode: findings are evaluated, recorded, and still paged at full priority with a `[shadow]` title tag; promote to active once the false-positive review is done (the Azure-native Activity Log alert path stays independent)."),
-            summary_ko: s("FDAI 계층 통제가 섀도 모드입니다: 탐지 결과는 평가·기록되고 원래 우선순위로 `[shadow]` 제목 표시와 함께 계속 발송됩니다. 오탐 검토 후 active로 승격하세요(Azure 네이티브 Activity Log 알람 경로는 독립적으로 유지됩니다)."),
+            summary_ko: s("FDAI 계층 통제가 섀도 모드입니다: 탐지 결과는 평가·기록되고 원래 우선순위로 `[shadow]` 제목 표시와 함께 계속 발송됩니다. 오탐 검토 후 active로 전환하세요(Azure 네이티브 Activity Log 알람 경로는 독립적으로 유지됩니다)."),
             remediation_en: s("Promote individual controls to `active` via control_rollout_modes (or default_rollout_mode) after shadow-period false-positive review."),
-            remediation_ko: s("섀도 기간 오탐 검토 후 control_rollout_modes(또는 default_rollout_mode)로 개별 항목을 active로 승격하세요."),
+            remediation_ko: s("섀도 기간 오탐 검토 후 control_rollout_modes(또는 default_rollout_mode)로 개별 항목을 active로 전환하세요."),
         });
     }
 
-    if policy.break_glass_accounts.is_empty() {
+    if policy.break_glass_accounts.is_empty() && !reviewed("emergency") {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_break_glass_accounts"),
             severity: ReadinessAdvisorySeverity::Info,
@@ -382,8 +383,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             affected_controls: vec_s(&["fdai.mon.ex-02"]),
             summary_en: s("No emergency account is listed, so a sign-in with one does not send its own immediate SMS."),
             summary_ko: s("비상 계정이 등록되지 않아 비상 계정으로 로그인해도 전용 문자 알림을 바로 보내지 않습니다."),
-            remediation_en: s("List the emergency accounts in the policy JSON (break_glass_accounts) and in Terraform (mandatory_break_glass_upns)."),
-            remediation_ko: s("비상 계정을 정책 JSON (break_glass_accounts)과 Terraform (mandatory_break_glass_upns)에 등록하세요."),
+            remediation_en: s("Register the emergency accounts in the Console: Operating rules, Mandatory monitoring, Settings that monitoring needs."),
+            remediation_ko: s("콘솔의 운영 규칙, 필수 관제, 감시에 필요한 설정에서 비상 계정을 등록하세요."),
         });
     }
 
@@ -802,14 +803,16 @@ fn join_capped<'a>(items: impl Iterator<Item = &'a str>) -> String {
 /// every configured subscription is covered).
 #[must_use]
 pub fn activity_log_coverage_gap_advisory(coverage: &ActivityLogCoverageReport) -> Option<PolicyReadinessAdvisory> {
-    if !coverage.has_gap() {
-        return None;
-    }
     let unreadable = coverage.count(ActivityLogCoverageState::Unreadable);
     let unrouted = coverage.count(ActivityLogCoverageState::Unrouted);
+    // A log read for some resource groups has its own advisory.
+    if unreadable + unrouted == 0 {
+        return None;
+    }
     let covered = coverage.count(ActivityLogCoverageState::Covered)
         + coverage.count(ActivityLogCoverageState::CoveredDirect);
-    let subs = join_capped(coverage.non_covered().map(|s| s.subscription_id.as_str()));
+    let gaps = coverage.non_covered().filter(|s| s.state != ActivityLogCoverageState::ScopedDirect);
+    let subs = join_capped(gaps.map(|s| s.subscription_id.as_str()));
     let ws_set = coverage.unreadable_workspaces();
     let workspaces = join_capped(ws_set.iter().map(String::as_str));
     let ws_en = if workspaces.is_empty() {

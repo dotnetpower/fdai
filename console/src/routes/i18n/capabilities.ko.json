@@ -18,7 +18,7 @@
   },
   "banner": {
     "title": "카탈로그 선언 전용입니다.",
-    "body": "소스: {source}. 항목은 관리되는 계약을 설명하며 공급자 바인딩, 런타임 상태 또는 실행 적격성을 증명하지 않습니다."
+    "body": "소스: {source}. 항목은 관리되는 계약을 설명하며 공급자 연결, 런타임 상태 또는 실행 적격성을 증명하지 않습니다."
   },
   "kpi": {
     "declarations": "선언",
@@ -62,7 +62,7 @@
     "defaultMode": "기본 모드",
     "requiredRole": "필수 역할",
     "operatorPath": "운영자 경로",
-    "openPromotionEvidence": "ActionType 승격 근거 열기",
+    "openPromotionEvidence": "ActionType 실제 적용 근거 열기",
     "tags": "태그",
     "openRelated": "{surface} 열기",
     "openAccess": "ID 및 접근 권한 검토"
@@ -72,7 +72,7 @@
     "declaration": "카탈로그 선언",
     "declared": "선언됨",
     "runtime": "런타임 가용성",
-    "binding": "프로바이더 바인딩",
+    "binding": "프로바이더 연결",
     "role": "내 역할",
     "execution": "실행 권한",
     "notMeasured": "측정되지 않음",
@@ -85,7 +85,7 @@
   "parity": {
     "native": "기본 제공",
     "safer-alternative": "더 안전한 대안",
-    "external-binding": "외부 바인딩 필요"
+    "external-binding": "외부 연결 필요"
   },
   "provenance": {
     "title": "근거 및 출처",
@@ -111,7 +111,7 @@
     "github": "GitHub",
     "azureDevOps": "Azure DevOps",
     "skills": "스킬",
-    "promotionGates": "승격 게이트",
+    "promotionGates": "실제 적용 조건",
     "approvals": "승인",
     "reports": "보고서",
     "operatingOutcomes": "운영 성과",

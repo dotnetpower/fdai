@@ -264,7 +264,7 @@ pub(super) fn read_lines(name: &str, extension: &str, bytes: &[u8]) -> Option<At
         overview.push(String::from("Each · at the beginning of a line stands for one space of its indentation. Write spaces when you quote it."));
     }
     let (parts, notable) = blocks_of(&lines, &notable, &mut overview, log);
-    Some(AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable })
+    Some(AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable, ..AttachedDocument::default() })
 }
 
 /// What a log says over all rows of a table, or the rows that tell of an error when it is no log.

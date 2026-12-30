@@ -15,7 +15,7 @@ translation_revised: 2026-09-27
 > 지원하지 않습니다.
 ## 한눈에 보는 설계
 
-요청은 검토된 출처를 SHA-256 다이제스트 및 안정적인 멱등성 키에 바인딩합니다. FDAI는
+요청은 검토된 출처를 SHA-256 다이제스트 및 안정적인 멱등성 키에 연결합니다. FDAI는
 출처를 검증하고 서버가 소유한 샌드박스 프로파일을 적용하며, 짧은 수명의 실행 기능을 발급한
 뒤 변경할 수 없는 실행 명세를 주입된 `ProgrammaticPipelineRunner`에 보냅니다. 하위는 생성된
 `PipelineClient`만 호출할 수 있으며, 각 호출은 상위 브로커와 기존 등록 `ToolExecutor` dispatch
@@ -83,7 +83,7 @@ Linux 기능 없음, scrubbed 환경만 받습니다.
 - **Azure-compatible 실행기:** 출처, 생성된 클라이언트, submission 다이제스트와 바이트 한도를 검증한 뒤
   주입된 managed submission 클라이언트에 위임합니다. 어댑터는 Azure 리소스를 provision하지 않고 cloud
   자격 증명도 전달하지 않습니다. 배포는 pre-provisioned isolated 작업과 managed 신원
-  전송 계층에 바인딩할 수 있습니다.
+  전송 계층에 연결할 수 있습니다.
 
 ## 영속성
 

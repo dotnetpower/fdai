@@ -866,7 +866,7 @@
         } else {
           const cvssNote = cvss != null ? ` (CVSS ${cvss.toFixed(1)})` : "";
           const pkgNote = pkgName ? `'${pkgName}${it.installed_version ? "@" + it.installed_version : ""}' 패키지에서 ` : "";
-          const fixNote = it.fixed_version ? ` · 패치 권고: ${it.fixed_version}` : "";
+          const fixNote = it.fixed_version ? ` · 패치 권장 사항: ${it.fixed_version}` : "";
           const reachKo = it.code_reachability === "reachable"
             ? " · 코드 도달성: 직접 도달 (Reachable)"
             : it.code_reachability === "direct_unused"
@@ -926,12 +926,14 @@
           add: "",
           pack: `기한 ${it.due_days != null ? "D-" + it.due_days : "미정"} · ${hMode(it.confidence || "보고됨")}`,
           reachability: it.reachability && typeof it.reachability === "object" ? it.reachability : null,
+          runningOn: Array.isArray(it.running_on) ? it.running_on : [],
           enterprisePriority: it.enterprise_priority || meta.prio,
           slaDueDays: it.sla_due_days != null ? Number(it.sla_due_days) : null,
           riskScore100: it.risk_score_100 != null ? Number(it.risk_score_100) : null,
           priorityRationale: it.priority_rationale || "",
           triageState: it.triage_state || "open",
           adjudication: it.adjudication && typeof it.adjudication === "object" ? it.adjudication : null,
+          earlierDecision: it.earlier_decision && typeof it.earlier_decision === "object" ? it.earlier_decision : null,
           fixGroupId: it.fix_group_id || "",
         };
       });
@@ -1147,7 +1149,7 @@
           [opsTx("클라우드 설정 점검 결과", "Cloud settings findings"), each(cloudSourceList.length)],
           [opsTx("인터넷에서 보이는 주소", "Addresses visible from the internet"), outside.measured ? opsTx(`${outside.total.toLocaleString()}개 (관리 목록에 없는 주소 ${outside.unknown.toLocaleString()}개)`, `${outside.total.toLocaleString()} (${outside.unknown.toLocaleString()} not in the inventory)`) : opsTx("점검 기록 없음", "No check on record")],
           cb && typeof cb.ontology_public_network_resources === "number" ? [opsTx("공용 네트워크를 쓰는 리소스", "Resources on a public network"), opsTx(`${cb.ontology_public_network_resources.toLocaleString()}개`, cb.ontology_public_network_resources.toLocaleString())] : null,
-          cb && Number(cb.ontology_tag_drift_grouped_count) > 0 ? [opsTx("설정 기준선에서 따로 보는 태그 누락", "Missing tags, listed under configuration baselines"), each(cb.ontology_tag_drift_grouped_count)] : null,
+          cb && Number(cb.ontology_tag_drift_grouped_count) > 0 ? [opsTx("기준 설정에서 따로 보는 태그 누락", "Missing tags, listed under configuration baselines"), each(cb.ontology_tag_drift_grouped_count)] : null,
           typeof abstained === "number" ? [opsTx("판정하지 못한 기준선 점검", "Baseline checks without a verdict"), each(abstained)] : cb && cb.baseline_coverage_measured === false ? [opsTx("기준선 점검", "Baseline checks"), opsTx("점검 기록 없음", "No check on record")] : null,
         ].filter(Boolean);
         vrUnEl.replaceChildren(domEl("dl", { className: "ops-scope" }, ...rows.map(([k, v]) => domEl("div", null, domEl("dt", { text: k }), domEl("dd", { text: v })))));

@@ -164,7 +164,7 @@
             [tr("마지막 기록", "Last record"), observed ? lagText(entry.freshness_lag_secs) : "", tr("들어온 기록이 없음", "nothing has arrived")],
             [tr("FDAI가 할 수 있는 일", "What FDAI may do"), autonomyText(spec.default_autonomy)],
             [tr("실행 방법", "Runs through"), humanizeExecPath(spec.execution_path)],
-            [tr("조치 결과 확인", "Result check"), spec.requires_independent_effect_check === false ? tr("권고만 하므로 필요 없음", "Not needed, advice only") : tr("별도 에이전트가 확인", "Checked by another agent")],
+            [tr("조치 결과 확인", "Result check"), spec.requires_independent_effect_check === false ? tr("권장만 하므로 필요 없음", "Not needed, advice only") : tr("별도 에이전트가 확인", "Checked by another agent")],
             [tr("담당 에이전트", "Agents"), Array.isArray(spec.primary_agents) ? spec.primary_agents.join(", ") : ""],
           ],
           next: state === "verified_covered" ? null : {

@@ -430,7 +430,7 @@ fn compose_db_grounded_reply(
         String::new()
     } else {
         let mut rows = vec![
-            "| 권고 / 규칙 | 저장소 · 위치 | 패키지 | 심각도 · 우선순위 |".to_string(),
+            "| 권장 사항 / 규칙 | 저장소 · 위치 | 패키지 | 심각도 · 우선순위 |".to_string(),
             "| --- | --- | --- | --- |".to_string(),
         ];
         for f in ev.code_security_findings.iter().take(5) {
@@ -717,7 +717,7 @@ fn compose_db_grounded_reply(
                     _ => "저장소 스캔 항목".to_string(),
                 };
                 let fix_line = if !first.fixed_version.is_empty() {
-                    format!("권고 패치 버전: **`{}`**", first.fixed_version)
+                    format!("권장 패치 버전: **`{}`**", first.fixed_version)
                 } else if !first.remediation.is_empty() {
                     first.remediation.clone()
                 } else {
@@ -737,7 +737,7 @@ fn compose_db_grounded_reply(
                 "실측 코드 보안 스캔 원장(`runtime:code-security-issues`)에서 질문과 직접 일치하는 CVE/패키지 항목은 확인되지 않았으나, 연관 런타임 온톨로지 리소스를 대조했습니다[1].\n\n\
                  - **연관 런타임 대상**: {resource_summary}\n\
                  - **온톨로지 계통**: {link_summary}[2]\n\
-                 - **안전한 패치 가이드**: 대상 manifest(예: `requirements.txt`)의 취약 패키지 버전을 벤더 보안 권고 패치 버전 이상으로 상향 → 로컬/CI 의존성 해결 및 단위·통합 테스트 실행 → 컨테이너 이미지 재스캔 후 승인된 배포 파이프라인으로 롤아웃하세요.\n\
+                 - **안전한 패치 가이드**: 대상 manifest(예: `requirements.txt`)의 취약 패키지 버전을 벤더 보안 공지 패치 버전 이상으로 상향 → 로컬/CI 의존성 해결 및 단위·통합 테스트 실행 → 컨테이너 이미지 재스캔 후 승인된 배포 파이프라인으로 롤아웃하세요.\n\
                  - **미수집 범위 안내**: 로컬 DB 실측만으로는 패키지별 코드 호출 경로(AST) 및 업스트림 어드바이저리 패치 버전이 자동 확인되지 않으므로, 운영 코드 보안(`/operations/code-security`)에서 스캔 원문을 함께 확인하세요[3].{resource_table}"
             )
             };

@@ -19,6 +19,8 @@ fdai-agents = { path = "../crates/core/fdai-agents" }
 fdai-contracts = { path = "../crates/contracts/fdai-contracts" }
 fdai-domain-core = { path = "../crates/core/fdai-domain-core" }
 fdai-http-runtime = { path = "../crates/adapters/fdai-http-runtime" }
+fdai-report-studio = { path = "../crates/adapters/fdai-report-studio" }
+fdai-vulnerability-package = { path = "../crates/core/fdai-vulnerability-package" }
 fdai-pdf-extract = { path = "../crates/adapters/fdai-pdf-extract" }
 fdai-xlsx-export = { path = "../crates/adapters/fdai-xlsx-export" }
 base64 = { workspace = true }

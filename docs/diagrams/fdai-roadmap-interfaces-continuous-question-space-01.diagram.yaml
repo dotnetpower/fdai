@@ -14,7 +14,7 @@ locales:
   ko:
     title: 설계 개요
     description: 설계 개요에 대한 FDAI 흐름입니다.
-    alt: 설계 개요. 주요 단계는 정확한 principal 매니페스트, 결정론적 질문 집합, 변경 우선 선택, 후보 생성기, 결정론적 독립 검증, 인증된 의미 턴, 대화 보증, 인식론적 증명, 추가 전용 캠페인
+    alt: 설계 개요. 주요 단계는 정확한 principal 매니페스트, 규칙 기반 질문 집합, 변경 우선 선택, 후보 생성기, 규칙 기반 독립 검증, 인증된 의미 턴, 대화 보증, 인식론적 증명, 추가 전용 캠페인
       원장입니다.
 canvas:
   width: 1350
@@ -33,7 +33,7 @@ nodes:
     shape: card
     label:
       en: Deterministic question universe
-      ko: 결정론적 질문 집합
+      ko: 규칙 기반 질문 집합
   - id: s
     kind: process
     shape: card
@@ -51,7 +51,7 @@ nodes:
     shape: card
     label:
       en: Deterministic and independent validation
-      ko: 결정론적 독립 검증
+      ko: 규칙 기반 독립 검증
   - id: t
     kind: process
     shape: card

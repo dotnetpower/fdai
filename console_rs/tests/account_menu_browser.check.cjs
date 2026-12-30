@@ -34,13 +34,14 @@ const PROFILE = {
   principal: { ...ENTRA.principal, tenant_name: "Contoso & Partners", photo_url: "/api/v1/auth/self/photo" },
 };
 
-async function open(browser, origin, { self, photo = null, lang = "ko", dark = false, width = 1440, height = 900 }) {
+async function open(browser, origin, { self, photo = null, lang = "ko", dark = false, width = 1440, height = 900, boot = null }) {
   const page = await browser.newPage({ viewport: { width, height } });
   page.setDefaultTimeout(7500);
   await page.addInitScript(([l, d]) => {
     localStorage.setItem("fdai-console-browser-prefs", JSON.stringify({ lang: l }));
     if (d) localStorage.setItem("fdai-mockup-theme", "dark");
   }, [lang, dark]);
+  if (boot) await page.addInitScript((b) => { window.__FDAI_V1_BOOTSTRAP__ = b; }, boot);
   const state = { self, photo, photoRequests: 0 };
   await page.route("**/api/v1/auth/self/photo", (route) => {
     state.photoRequests += 1;
@@ -190,6 +191,32 @@ async function checkBounds(browser, origin) {
   }));
 }
 
+/** The header states the installed version and never a made-up one, and it keeps clear of the buttons. */
+async function checkVersion(browser, origin) {
+  const said = [
+    [{ productVersion: "0.7.14" }, "0.7.14", "0.7.14"],
+    [{ productVersion: "10.12.134-rc.1", developmentRun: true }, "10.12.134-rc.1", "10.12.134-rc.1"],
+    [{ productVersion: "", developmentRun: true }, "개발 실행", "Development run"],
+    [{ productVersion: "", developmentRun: false }, "버전 기록 없음", "Version not recorded"],
+  ];
+  for (const [boot, ko, en] of said) {
+    for (const lang of ["ko", "en"]) {
+      const { page } = await open(browser, origin, { self: ENTRA, lang, boot });
+      for (const width of [1440, 1100, 993, 901, 900, 768, 721, 600, 481, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const version = page.locator("#fdaiTopbar .brand-version");
+        assert.equal((await version.textContent()).trim(), lang === "en" ? en : ko);
+        assert.equal(await version.isVisible(), width > 480, `version at ${width}`);
+        const gap = await page.evaluate(() => document.querySelector(".topbar-right").getBoundingClientRect().left - document.querySelector(".brand-link").getBoundingClientRect().right);
+        const cut = await page.locator("#fdaiTopbar button:visible").evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().right > innerWidth).length);
+        assert.ok(gap >= 0 && !cut, `${lang} ${ko} at ${width}: ${Math.round(gap)}px to the buttons, ${cut} cut off`);
+        if (boot === said[0][0] || boot === said[3][0]) await shot(page, `version-${lang}-${ko.length}-${width}`);
+      }
+      await page.close();
+    }
+  }
+}
+
 async function main() {
   const playwright = loadPlaywright();
   if (!playwright) throw new Error("Playwright is required for the account menu browser check.");
@@ -199,7 +226,7 @@ async function main() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
     // Every scenario owns its pages, so they run side by side.
-    await Promise.all([checkSignedIn, checkLocal, checkProfile, checkUntrusted, checkBounds].map((check) => check(browser, origin)));
+    await Promise.all([checkSignedIn, checkLocal, checkProfile, checkUntrusted, checkBounds, checkVersion].map((check) => check(browser, origin)));
     console.log("Account menu browser check passed.");
   } finally {
     await browser.close();

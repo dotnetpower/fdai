@@ -59,3 +59,32 @@ async fn the_map_names_every_group_and_an_undecided_profile_is_no_ai_agent() {
     assert_eq!(items.len(), 1, "{problems}");
     assert_eq!(items[0]["status"], "sre");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_machine_from_the_image_of_another_company_is_found_and_a_name_is_not_enough() {
+    let graph = TestGraph::create("image_products", &[], &[]).await;
+    graph
+        .run(
+            "INSERT INTO ontology_resource (id, object_type, properties) VALUES \
+               ('scope-1/vm/edge', 'Resource', '{\"type\": \"compute.vm\", \"properties\": {\"providerRef\": \"/subscriptions/S/providers/Microsoft.Compute/virtualMachines/edge\", \
+                 \"properties\": {\"storageProfile\": {\"imageReference\": {\"publisher\": \"PaloAltoNetworks\"}}}}}'), \
+               ('scope-1/vmss/edge', 'Resource', '{\"type\": \"compute.vm-scale-set\", \"properties\": {\"properties\": \
+                 {\"virtualMachineProfile\": {\"storageProfile\": {\"imageReference\": {\"publisher\": \"fortinet\"}}}}}}'), \
+               ('scope-1/vm/palo-alto', 'Resource', '{\"type\": \"compute.vm\", \"name\": \"palo-alto\", \"properties\": \
+                 {\"properties\": {\"storageProfile\": {\"imageReference\": {\"publisher\": \"Canonical\"}}}}}')",
+        )
+        .await;
+    let found = crate::icon_catalog::load_image_products(&graph.db).await;
+    graph.remove().await;
+    assert_eq!(
+        found,
+        [
+            json!({ "id": "scope-1/vm/edge", "ref": "/subscriptions/S/providers/Microsoft.Compute/virtualMachines/edge", "product": "palo-alto" }),
+            json!({ "id": "scope-1/vmss/edge", "ref": "", "product": "fortinet" }),
+        ]
+    );
+    let shown = |id: &str| (resource_icon_of(id, "compute.vm", "", "Resource"), resource_kind_ko(id, "compute.vm"));
+    assert_eq!(shown("scope-1/vm/edge"), ("/vendor-icons/kind-firewall.svg", String::from("가상 머신 · Palo Alto Networks")));
+    assert_eq!(shown("scope-1/vm/palo-alto"), ("/azure-icons/virtual-machine.svg", String::from("가상 머신")));
+}

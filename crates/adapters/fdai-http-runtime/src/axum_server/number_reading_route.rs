@@ -59,7 +59,7 @@ pub(super) async fn handle_number_reading(body: Body) -> Response {
     let reading = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
         // Without thinking, the model wrote two equal meanings and called them different. Nobody waits for it.
         Some("low"),
-        with_patience(&config.deployment, std::time::Duration::ZERO, None, |_| {
+        with_patience(&config, std::time::Duration::ZERO, None, |_| {
             adapter.complete_chat_with_history_usage_capped_and_cache_key(
                 &config,
                 &system,

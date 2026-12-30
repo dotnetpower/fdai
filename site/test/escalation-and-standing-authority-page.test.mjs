@@ -123,7 +123,7 @@ test("Round 13 regression: Korean page has no space-detached particles at the pr
   for (const broken of [
     "묶음 로",
     "계층 로",
-    "정족수 으로",
+    "필요한 승인 수 으로",
     "경계 으로",
     "거부 로",
   ]) {

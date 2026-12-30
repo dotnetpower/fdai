@@ -73,7 +73,7 @@ test("page and diagram expose all fixed agents without authority shortcuts", asy
   assert.match(manifest.nodes.find((node) => node.id === "norns").label.en, /proposes candidate/u);
   assert.doesNotMatch(manifest.locales.ko.alt, /\b(?:discovery|coverage|failover)\b/iu);
   assert.match(english, /configured\s+and promoted approval channel/u);
-  assert.match(korean, /구성되고 승격된 승인 채널/u);
+  assert.match(korean, /구성되고 실제 적용으로 전환된 승인 채널/u);
 });
 
 function imageAlt(source, locale) {

@@ -279,6 +279,46 @@ pub enum LockReason {
     LockedByDeployment,
     /// A service outside a deployed environment may not start sending alerts or calling models.
     OutboundOffOutsideDeployment,
+    /// This process works on a copy of the database, whose channels belong to the original.
+    OffOnDatabaseCopy,
+}
+
+/// `on` lets a local service on a copy of the database use its channels after all.
+pub const COPY_CHANNELS_ENV: &str = "FDAI_CHANNELS_ON_DATABASE_COPY";
+
+const CHANNEL_NAMES: [&str; 10] = [
+    "FDAI_SLACK_", "FDAI_TEAMS_", "FDAI_TELEGRAM_", "FDAI_SMTP_", "FDAI_ALERT_WEBHOOK_", "FDAI_ALERT_EMAIL_",
+    "FDAI_EMAIL_WEBHOOK_", "FDAI_ACS_EMAIL_", "FDAI_GRAPH_MAIL_", "FDAI_MAIL_",
+];
+
+/// The runtime database of a computer is `fdai` on port 5432. Any other local one is a copy or a test.
+fn is_local_copy(dsn: &str) -> bool {
+    let Some((_, address)) = dsn.trim().split_once("://") else { return false };
+    let address = address.split('?').next().unwrap_or_default();
+    let (authority, name) = address.split_once('/').unwrap_or((address, ""));
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    crate::loopback::loopback_authority_host(authority).is_some()
+        && (!(authority.ends_with(":5432") || !authority.trim_end_matches(']').contains(':')) || name != "fdai")
+}
+
+fn channel_is_off(name: &str, dsn: Option<&str>, allowed: bool, deployed: bool) -> bool {
+    !deployed && !allowed && CHANNEL_NAMES.iter().any(|start| name.starts_with(start)) && dsn.is_some_and(is_local_copy)
+}
+
+/// Whether this process may not use the channel setting `name`, because its database is a local copy. A bot
+/// answers one reader only, so a test service on a copy took the messages of the real one.
+#[must_use]
+pub fn is_channel_off(name: &str) -> bool {
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    let dsn = ["FDAI_DATABASE_URL", "FDAI_STATE_STORE_DSN"].iter().find_map(|key| installed_value(key));
+    let allowed = installed_value(COPY_CHANNELS_ENV).is_some_and(|v| v.eq_ignore_ascii_case("on"));
+    let off = channel_is_off(name, dsn.as_deref(), allowed, is_deployed_venue());
+    if off {
+        TOLD.call_once(|| {
+            eprintln!("channels are off: this service uses a copy of the database. {COPY_CHANNELS_ENV}=on turns them on.");
+        });
+    }
+    off
 }
 
 /// Decides if a saved value applies. A saved value can always turn an outbound channel off. Outside a
@@ -323,6 +363,9 @@ pub fn is_deployed_venue() -> bool {
 /// The lock that this process applies to a saved value.
 #[must_use]
 pub fn current_lock_reason(spec: &SettingSpec, saved: &str) -> Option<LockReason> {
+    if is_channel_off(&spec.name) {
+        return Some(LockReason::OffOnDatabaseCopy);
+    }
     lock_reason(
         spec,
         saved,
@@ -338,6 +381,9 @@ pub fn current_lock_reason(spec: &SettingSpec, saved: &str) -> Option<LockReason
 /// # Errors
 /// Returns the error of `std::env::var` when neither source has a value.
 pub fn var(name: &str) -> Result<String, VarError> {
+    if is_channel_off(name) {
+        return Err(VarError::NotPresent);
+    }
     if let Some(saved) = saved_value(name) {
         if let Some(spec) = catalog().get(name) {
             if current_lock_reason(spec, &saved).is_none() {
@@ -406,6 +452,18 @@ pub fn normalize_value(spec: &SettingSpec, raw: &str) -> Result<String, InvalidS
                 "This is a different kind of token. Check how it starts.",
             ));
         }
+    }
+    let fits_telegram = match spec.name.as_str() {
+        crate::telegram::BOT_TOKEN_SETTING => crate::telegram::is_bot_token(value),
+        crate::telegram::CHAT_ID_SETTING => crate::telegram::is_chat_id(value),
+        _ => true,
+    };
+    if !fits_telegram {
+        return Err(invalid(
+            "invalid_telegram_value",
+            "Telegram 형식이 아닙니다. 봇 토큰은 123456789:AA..., 채팅 ID는 -1001234567890이나 @채널이름처럼 생겼습니다.",
+            "This is not a Telegram value. A bot token looks like 123456789:AA..., a chat ID like -1001234567890 or @channelname.",
+        ));
     }
     match spec.kind {
         SettingKind::Bool => match value.to_ascii_lowercase().as_str() {

@@ -803,8 +803,6 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
         "#evAuditSearch",
         "#evRcaCaseSearch",
         "#agSearchInput",
-        "#linResSearch",
-        "#fdaiOntologyKgSearch",
         "#govScopeSearch",
         "#scopeDraftRg",
         "#slIamUserScopeCustom",
@@ -842,15 +840,9 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
     }
 
     // 6. Custom resource autocomplete mounts must upgrade default auto-mounts instead of bailing on csAcMounted
-    let gov_onto_js = include_str!("../../../templates/governance/scripts/06-load-live-ontology-explore.js");
-    let gov_onto_kg_js = include_str!("../../../templates/governance/scripts/07-hydrate-live-ontology.js");
-    let gov_lin_arch_js = include_str!("../../../templates/governance/scripts/08-select-lineage-graph-node.js");
     let gov_blast_js = include_str!("../../../templates/governance/scripts/09-hydrate-live-architecture.js");
     let gov_wf_js = include_str!("../../../templates/governance/scripts/10c-workflow-studio.js");
     for (name, src) in [
-        ("06-load-live-ontology-explore.js", gov_onto_js),
-        ("07-hydrate-live-ontology.js", gov_onto_kg_js),
-        ("08-select-lineage-graph-node.js", gov_lin_arch_js),
         ("09-hydrate-live-architecture.js", gov_blast_js),
         ("10c-workflow-studio.js", gov_wf_js),
     ] {
@@ -859,12 +851,6 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
             "{name} must guard on csAcMountKind instead of csAcMounted so shell default auto-mount never shadows custom onSelect handlers"
         );
     }
-    assert!(
-        gov_onto_js.contains("inp.dataset.csAcMountKind === \"custom\"")
-            && gov_onto_kg_js.contains("kgInp.dataset.csAcMountKind === \"custom\"")
-            && gov_lin_arch_js.contains("linSearchInp?.addEventListener(\"fdai:ac-select\""),
-        "ontology instance, knowledge-graph, and lineage search controls must wire custom autocomplete selection"
-    );
 }
 
 #[test]

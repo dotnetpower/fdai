@@ -25,6 +25,8 @@ pub const TELEMETRY_COVERAGE_CATEGORY: &str = "telemetry_coverage";
 pub const ABSTAIN_ACTIVITY_LOG_WORKSPACE_UNREADABLE: &str = "activity_log_workspace_unreadable";
 /// Abstain reason: the subscription has no Log Analytics Activity Log destination.
 pub const ABSTAIN_ACTIVITY_LOG_NOT_ROUTED: &str = "activity_log_not_routed";
+/// Abstain reason: only the operations of the chosen resource groups are seen.
+pub const ABSTAIN_ACTIVITY_LOG_SCOPED: &str = "activity_log_resource_groups_only";
 /// Abstain reason: a Log Analytics query hit its row cap, so absence of findings is unproven.
 pub const ABSTAIN_LA_RESULT_TRUNCATED: &str = "la_result_truncated";
 /// Actor recorded on coverage carrier findings (exempt from current-batch ARM filtering).
@@ -95,6 +97,8 @@ pub enum ActivityLogCoverageState {
     Covered,
     /// Read directly from the ARM management Activity Log API this cycle (no workspace needed).
     CoveredDirect,
+    /// Read directly, but only for the resource groups that FDAI may see.
+    ScopedDirect,
     /// Routes to a workspace outside the configured set, invisible, or failing to query (or the
     /// diagnostic settings themselves could not be read — fail closed).
     Unreadable,
@@ -114,6 +118,7 @@ impl ActivityLogCoverageState {
     pub const fn abstain_reason(self) -> Option<&'static str> {
         match self {
             Self::Covered | Self::CoveredDirect => None,
+            Self::ScopedDirect => Some(ABSTAIN_ACTIVITY_LOG_SCOPED),
             Self::Unreadable => Some(ABSTAIN_ACTIVITY_LOG_WORKSPACE_UNREADABLE),
             Self::Unrouted => Some(ABSTAIN_ACTIVITY_LOG_NOT_ROUTED),
         }
@@ -124,6 +129,7 @@ impl ActivityLogCoverageState {
         match self {
             Self::Covered => "covered",
             Self::CoveredDirect => "covered_direct",
+            Self::ScopedDirect => "scoped_direct",
             Self::Unreadable => "unreadable",
             Self::Unrouted => "unrouted",
         }
@@ -190,6 +196,10 @@ fn coverage_finding(
         ActivityLogCoverageState::Unrouted => (
             String::from("Activity Log of this subscription is not routed to any Log Analytics workspace; Activity Log controls abstain"),
             String::from("이 구독의 Activity Log가 어떤 Log Analytics 작업 영역으로도 전송되지 않아 Activity Log 기반 관제를 판단 보류합니다."),
+        ),
+        ActivityLogCoverageState::ScopedDirect => (
+            String::from("Only the operations of the chosen resource groups are seen; changes on the whole subscription are not judged"),
+            String::from("고른 리소스 그룹의 작업만 보여, 구독 전체에 대한 변경은 판단을 보류합니다."),
         ),
         _ => (
             String::from("Activity Log of this subscription lands in a Log Analytics workspace FDAI cannot read; Activity Log controls abstain"),

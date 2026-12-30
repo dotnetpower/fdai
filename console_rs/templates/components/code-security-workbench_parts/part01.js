@@ -23,7 +23,7 @@
       kind,
       title: t("의존성 업그레이드", "Dependency upgrade"),
       steps: [
-        t(`${target}의 공식 권고에서 현재 버전의 영향 범위와 수정 버전을 확인하세요. 수집된 수정 버전 정보는 없습니다.`, `Check the official advisory for affected and fixed versions of ${target}. No fixed version has been collected.`),
+        t(`${target}의 공식 공지에서 현재 버전의 영향 범위와 수정 버전을 확인하세요. 수집된 수정 버전 정보는 없습니다.`, `Check the official advisory for affected and fixed versions of ${target}. No fixed version has been collected.`),
         t("전이 의존성이면 먼저 이를 가져온 상위 패키지를 확인하세요. 호환 가능한 상위 패키지와 매니페스트를 변경하고 패키지 관리자로 lockfile을 다시 생성하세요.", "For a transitive dependency, identify its parent first. Update compatible parent packages and manifests, then regenerate the lockfile with the package manager."),
         t("대상 워크스페이스의 테스트와 동일 스캐너 재검사를 수행하세요. 결과 누락이나 불완전 스캔은 해결 확인이 아닙니다.", "Run the affected workspace tests and the same scanner. Missing results or incomplete coverage do not verify a fix.")
       ],
@@ -66,7 +66,7 @@
     };
     if (/sbom-drift-unlisted-package/.test(rule)) return {
       kind: "dependency",
-      title: t("첨부 SBOM 드리프트 해소 및 서명 재발행", "Resolve Attached SBOM Drift & Re-Sign"),
+      title: t("첨부 SBOM 불일치 해소 및 서명 재발행", "Resolve Attached SBOM Mismatch & Re-Sign"),
       steps: [
         t("이미지에 첨부된 SBOM에 누락된 실제 레이어/정적 ELF 패키지가 발견되었습니다.", "Actual packages extracted from image layers or static ELF binaries are missing from the attached SBOM."),
         t("`fdai-code-analyzer scan-image --sbom-out sbom.cdx.json`으로 전체 레이어·정적 바이너리 포함 CycloneDX 1.5 SBOM을 재생성하세요.", "Regenerate a full CycloneDX 1.5 SBOM covering all layers and static binaries via `fdai-code-analyzer scan-image --sbom-out`."),
@@ -100,7 +100,7 @@
     if (/sql.injection|sql-format|cwe-89/.test(rule)) return {
       kind, title: t("SQL 데이터 바인딩", "Bind SQL data parameters"),
       steps: [
-        t("SQL 데이터 값을 드라이버의 파라미터 바인딩으로 전달하세요. 테이블·열 식별자는 바인딩 대신 허용 목록으로 검증하세요.", "Bind data values using driver parameters. Validate table and column identifiers with allowlists rather than value binding."),
+        t("SQL 데이터 값을 드라이버의 파라미터 바인딩으로 전달하세요. 테이블·열 식별자는 연결 대신 허용 목록으로 검증하세요.", "Bind data values using driver parameters. Validate table and column identifiers with allowlists rather than value binding."),
         t("기존 조회 결과와 트랜잭션 동작을 보존하고, 따옴표·주입 입력 회귀 테스트 후 동일 룰을 재검사하세요.", "Preserve query results and transactions, test quoted and injection inputs, and rescan the same rule.")
       ]
     };
@@ -325,7 +325,7 @@
         ];
         return buildHunk(
           filePath, lines, hitIdx, replacement,
-          t("allowed_root를 실제 허용 기준 디렉터리로 바인딩하고 심볼릭 링크 우회 거부 테스트를 추가하세요.", "Bind allowed_root to the actual permitted directory and add traversal/symlink rejection tests."),
+          t("allowed_root를 실제 허용 기준 디렉터리로 연결하고 심볼릭 링크 우회 거부 테스트를 추가하세요.", "Bind allowed_root to the actual permitted directory and add traversal/symlink rejection tests."),
           t("규칙 기반 초안", "Rule-based draft")
         );
       }
@@ -404,7 +404,7 @@
         );
       }
       return t(
-        `${locChip}에 고정된 \`${pkg}\` 패키지에서 ${advChip} 취약점이 탐지되었습니다. 스캐너에 수정 버전이 기록되지 않았으므로 공식 권고에서 안전 버전을 확인한 뒤 매니페스트와 lockfile을 함께 갱신하세요.${reachPart}`,
+        `${locChip}에 고정된 \`${pkg}\` 패키지에서 ${advChip} 취약점이 탐지되었습니다. 스캐너에 수정 버전이 기록되지 않았으므로 공식 공지에서 안전 버전을 확인한 뒤 매니페스트와 lockfile을 함께 갱신하세요.${reachPart}`,
         `${advChip} was reported for \`${pkg}\` pinned in ${locChip}. No fixed version was recorded by the scanner; verify the patched version in the official advisory and update both manifest and lockfile.${reachPart}`
       );
     }
@@ -687,13 +687,13 @@
       }
     } else if (guidance.kind === "dependency" && !changeset && safePkg) {
       if (isNpm) {
-        upgradeCmd = t(`# 1. 도입 경로 확인\nnpm ls ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\nnpm install ${pkgBase}@<안전버전>`, `# 1. Find what pulls it in\nnpm ls ${pkgBase}\n# 2. Update to the safe version named in the official advisory\nnpm install ${pkgBase}@<safe-version>`);
+        upgradeCmd = t(`# 1. 도입 경로 확인\nnpm ls ${pkgBase}\n# 2. 공식 공지에서 확인한 안전 버전으로 갱신\nnpm install ${pkgBase}@<안전버전>`, `# 1. Find what pulls it in\nnpm ls ${pkgBase}\n# 2. Update to the safe version named in the official advisory\nnpm install ${pkgBase}@<safe-version>`);
         upgradeLabel = t("패키지 매니저 갱신 절차 (로컬 실행)", "Package manager upgrade steps (run locally)");
       } else if (isCargo) {
-        upgradeCmd = t(`# 1. 도입 경로 확인\ncargo tree --locked -i ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\ncargo update -p ${pkgBase} --precise <안전버전>`, `# 1. Find what pulls it in\ncargo tree --locked -i ${pkgBase}\n# 2. Update to the safe version named in the official advisory\ncargo update -p ${pkgBase} --precise <safe-version>`);
+        upgradeCmd = t(`# 1. 도입 경로 확인\ncargo tree --locked -i ${pkgBase}\n# 2. 공식 공지에서 확인한 안전 버전으로 갱신\ncargo update -p ${pkgBase} --precise <안전버전>`, `# 1. Find what pulls it in\ncargo tree --locked -i ${pkgBase}\n# 2. Update to the safe version named in the official advisory\ncargo update -p ${pkgBase} --precise <safe-version>`);
         upgradeLabel = t("패키지 매니저 갱신 절차 (로컬 실행)", "Package manager upgrade steps (run locally)");
       } else if (isPip) {
-        upgradeCmd = t(`# 1. 도입 경로 확인\nuv pip tree --package ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\nuv lock --upgrade-package ${pkgBase}==<안전버전>`, `# 1. Find what pulls it in\nuv pip tree --package ${pkgBase}\n# 2. Update to the safe version named in the official advisory\nuv lock --upgrade-package ${pkgBase}==<safe-version>`);
+        upgradeCmd = t(`# 1. 도입 경로 확인\nuv pip tree --package ${pkgBase}\n# 2. 공식 공지에서 확인한 안전 버전으로 갱신\nuv lock --upgrade-package ${pkgBase}==<안전버전>`, `# 1. Find what pulls it in\nuv pip tree --package ${pkgBase}\n# 2. Update to the safe version named in the official advisory\nuv lock --upgrade-package ${pkgBase}==<safe-version>`);
         upgradeLabel = t("패키지 매니저 갱신 절차 (로컬 실행)", "Package manager upgrade steps (run locally)");
       }
     }
@@ -1276,6 +1276,12 @@
       "compute.vm-run-command": [t("VM 실행 명령", "VM Run Command"), "vm"],
       "kubernetes-cluster": [t("AKS 클러스터", "AKS Cluster"), "k8s"],
       "kubernetes-node-pool": [t("AKS 노드 풀", "AKS Node Pool"), "k8s"],
+      "kubernetes.deployment": [t("쿠버네티스 배포", "Kubernetes Deployment"), "k8s"],
+      "kubernetes.daemon-set": [t("쿠버네티스 데몬셋", "Kubernetes DaemonSet"), "k8s"],
+      "kubernetes.stateful-set": [t("쿠버네티스 스테이트풀셋", "Kubernetes StatefulSet"), "k8s"],
+      "kubernetes.cron-job": [t("쿠버네티스 예약 작업", "Kubernetes CronJob"), "k8s"],
+      "kubernetes.job": [t("쿠버네티스 작업", "Kubernetes Job"), "k8s"],
+      "kubernetes.pod": [t("쿠버네티스 Pod", "Kubernetes Pod"), "k8s"],
       "container-registry": [t("컨테이너 레지스트리", "Container Registry"), "registry"],
       "compute.web-app": [t("웹 앱", "Web App"), "web"],
       "static-web-app": [t("정적 웹 앱", "Static Web App"), "web"],
@@ -1545,9 +1551,9 @@
     qInput.type = "search";
     qInput.value = state.query;
     qInput.placeholder = t("패키지명, PURL, CVE, 라이선스 역추적 검색...", "Search package, PURL, CVE, or license...");
-    qInput.setAttribute("aria-label", t("SBOM 영향 반경 검색", "SBOM blast-radius search"));
+    qInput.setAttribute("aria-label", t("SBOM 영향 범위 검색", "SBOM blast-radius search"));
 
-    const searchBtn = node("button", "cs-btn cs-btn-accent", t("영향 반경 역추적", "Trace Blast Radius"));
+    const searchBtn = node("button", "cs-btn cs-btn-accent", t("영향 범위 역추적", "Trace Blast Radius"));
     searchBtn.type = "submit";
     searchForm.append(qInput, searchBtn);
     searchForm.addEventListener("submit", (ev) => {

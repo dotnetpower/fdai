@@ -4,7 +4,7 @@ use super::collectors::format_iso_utc;
 use super::*;
 use crate::pantheon_control_loop::incident_promotion::{ATTACK_CHAIN_KIND, DEFENDER_ALERT_KIND, DEFENDER_SIGNAL_KIND};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::attack_stage_chain::{
-    find_attack_stage_chains, AttackStageChain,
+    attack_stage_of, find_attack_stage_chains, AttackStageChain, ATTACK_CHAIN_WINDOW_MS,
 };
 
 /// The alert category of a finding. A security alert that Defender raised is evidence of its own;
@@ -65,10 +65,33 @@ impl MandatoryMonitoringObserverState {
     /// Looks for attack chains in the last hour of activity, across polls and webhooks.
     pub(super) async fn emit_attack_chains(&self) {
         let events = self.rolling_arm_events_snapshot().await;
-        for chain in find_attack_stage_chains(&events, &self.config.policy) {
+        for chain in find_attack_stage_chains(&events, &self.policy()) {
             let event = chain_alert(&chain);
             let mut log = self.dispatch_log.lock().await;
             if log.knows(&event.evidence_digest) {
+                continue;
+            }
+            // The hour that is looked at moves on, so the same acts make a chain with other first steps.
+            let of_actor = events.iter().filter(|e| e.caller.trim().eq_ignore_ascii_case(&chain.actor) && attack_stage_of(&e.operation).is_some());
+            let at = of_actor.map(|e| e.timestamp_ms).max().unwrap_or(chain.completed_at_ms);
+            let run = format!("attack chain|{}|{}", chain.actor.to_ascii_lowercase(), chain.subscription_id.to_ascii_lowercase());
+            if log.goes_on(&run, at, ATTACK_CHAIN_WINDOW_MS.unsigned_abs()) {
+                let identity = event.evidence_digest.clone();
+                // A person who checked the first one has not seen a later act, but has seen the same acts.
+                let mut client = if log.is_later(&run, at) { self.persistence.checkout_client().await } else { None };
+                if let Some(client) = client.as_mut() {
+                    let is_told = match reopen_security_alert(client, &event, &chain.actor).await {
+                        Ok(true) => dispatch_security_alert(Some(client), event, &chain.actor).await.is_ok(),
+                        Ok(false) => true,
+                        Err(_) => false,
+                    };
+                    if !is_told {
+                        continue;
+                    }
+                }
+                log.first_time(&identity);
+                log.note(run, at, false);
+                self.save_dispatch_log(&mut log).await;
                 continue;
             }
             // The ring still holds the events, so a chain that could not be stored is found again.
@@ -76,6 +99,7 @@ impl MandatoryMonitoringObserverState {
             let mut client = self.persistence.checkout_client().await;
             if dispatch_security_alert(client.as_mut(), event, &chain.actor).await.is_ok() {
                 log.first_time(&identity);
+                log.note(run, at, true);
                 self.save_dispatch_log(&mut log).await;
             }
         }

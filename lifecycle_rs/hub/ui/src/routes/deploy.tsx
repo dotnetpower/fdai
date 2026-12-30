@@ -538,7 +538,7 @@ export function DeployPage() {
             {tr(
               locale,
               "Pick what you want to do. Recommended defaults are pre-selected so you can start right away.",
-              "원하는 작업을 선택하세요. 추천 설정이 기본으로 채워져 있어 바로 시작할 수 있습니다.",
+              "원하는 작업을 선택하세요. 권장 설정이 기본으로 채워져 있어 바로 시작할 수 있습니다.",
             )}
           </p>
         </div>
@@ -576,7 +576,7 @@ export function DeployPage() {
                 "새 Azure 구독에 FDAI와 데이터베이스를 처음 설치합니다.",
               ),
               badge: bootstrapAvailable
-                ? tr(locale, "Recommended", "처음 시작 · 추천")
+                ? tr(locale, "Recommended", "처음 시작 · 권장")
                 : tr(locale, "CLI install", "CLI 설치"),
             },
             {
@@ -656,7 +656,7 @@ export function DeployPage() {
               >
                 <div class="lc-preset-head">
                   <strong>{tr(locale, "Lightweight (ACA · Container Apps)", "간편 시작 (ACA · Container Apps)")}</strong>
-                  <span class="badge">{tr(locale, "Recommended", "추천")}</span>
+                  <span class="badge">{tr(locale, "Recommended", "권장")}</span>
                 </div>
                 <span class="lc-scenario-desc">
                   {tr(locale, "Managed Container Apps without Kubernetes cluster operations. Defaults to self-hosted PostgreSQL.", "Kubernetes 클러스터 운영 부담 없이 가볍게 시작 (PostgreSQL 자체 호스팅 기본)")}

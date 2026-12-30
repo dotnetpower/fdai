@@ -839,7 +839,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         }
         // A repository belongs to no subscription, so its issues count only for all of them.
         if subscription_matches("repository", subscription_filter) {
-            for issue in &issues {
+            for issue in issues.iter().filter(|issue| !crate::repos::code_security_enterprise::is_settled(issue)) {
                 let sev = cell_or_empty(issue, "severity").to_ascii_lowercase();
                 if !is_high_risk(&sev) {
                     continue;

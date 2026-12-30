@@ -278,7 +278,7 @@
       "path": "/operations/configuration-baselines",
       "group": "operations",
       "label": "Configuration baselines",
-      "label_ko": "설정 기준선",
+      "label_ko": "기준 설정",
       "locked": false,
       "edition_tier": "lite",
       "workloads": [],
@@ -680,8 +680,8 @@
     {
       "id": "workflow-builder",
       "path": "/governance/workflow-builder",
-      "group": "governance",
-      "label": "Automation builder",
+      "group": "labs",
+      "label": "Automation editor",
       "label_ko": "자동화 편집기",
       "locked": false,
       "edition_tier": "standard",
@@ -699,7 +699,7 @@
     {
       "id": "automation-blueprints",
       "path": "/governance/automation-blueprints",
-      "group": "governance",
+      "group": "labs",
       "label": "Automation blueprints",
       "label_ko": "자동화 템플릿",
       "locked": false,
@@ -1268,7 +1268,7 @@
       "title": "Role Template: SRE Agent & Incident Triage",
       "title_ko": "역할 템플릿: SRE 에이전트 · 장애 대응 전용",
       "description": "Focused SRE Agent edition with 15-agent pantheon, live monitoring, incidents, RCA, trace, ontology, and AI Chat without Change Management, FinOps, or Labs.",
-      "description_ko": "15-에이전트 판테온, 실시간 모니터링, 장애 대응, RCA, 온톨로지, AI 채팅에만 집중한 SRE 에이전트 전용 템플릿입니다. 커스텀 편집으로 원하는 메뉴를 자유롭게 가감할 수 있습니다.",
+      "description_ko": "FDAI 에이전트 15종, 실시간 모니터링, 장애 대응, RCA, 온톨로지, AI 채팅에만 집중한 SRE 에이전트 전용 템플릿입니다. 커스텀 편집으로 원하는 메뉴를 자유롭게 가감할 수 있습니다.",
       "topology_profile": "standard-sre",
       "workloads": [
         "core-control-plane",

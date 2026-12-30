@@ -110,12 +110,12 @@ AKS 기반을 만들며, 기본 서비스 다섯 개를 배포합니다. 또한 
 모든 변경 checkpoint는 exact-plan 승인, 변경 전 불변 claim, 범위가 제한된 중지 및 정리 경로,
 대상 lock, 안정적 멱등성 및 독립적인 효과 재확인을 유지합니다. 기본 standalone `dev` 경로는
 각 exact plan마다 현재 로컬 사용자 승인 하나를 받습니다. Staging과 production은 구성된 독립
-정족수와 승인된 실행 호스트를 계속 요구합니다.
+필요한 승인 수와 승인된 실행 호스트를 계속 요구합니다.
 Apply 결과가 모호하면 다음 호출은 변경 없음 plan과 권위 있는 재확인만 실행합니다. 보존된
 claim으로 apply를 반복하지 않습니다. Foundation run, network/state handoff, Entra binding,
 provider 구성 또는 서명 키트가 바뀌면 별도의 준비 context가 필요합니다.
 검증 plan이 zero change가 아니라 잔여 변경을 입증하면 원 claim은 불변으로 남습니다. 조정기는 원 claim과 갱신된 state에 연결한 별도 이름의 residual plan 하나만 제시할 수 있습니다. 새 exact residual 승인과 효과 전 residual claim이 필요하며 잔여 효과는 자동으로 실행되지 않습니다. Residual 효과가 모호하면 다른 apply가 아니라 검증만 허용합니다. 단계 완료에는 독립 재조회와 residual zero change가 필요합니다.
-AKS baseline 복구에서 권위 있는 management-plane 재조회가 현재 기존 Key Vault 또는 document storage account를 public-disabled 상태로 보고하면 해당 focused private-access 복구를 선택할 수 있습니다. 복구는 검증된 Managed Host VNet을 결속하고 공유 양방향 애플리케이션 peering과 선택된 Key Vault 또는 Blob/DFS private endpoint 및 DNS link만 만들며 각 선택을 retained context에 기록합니다. 전체 설치를 상세 private-network profile로 묵시적으로 승격하지 않으며 각각 별도로 검토하는 residual plan에 계속 포함합니다. Focused 복구는 일반 substrate plan 전에 별도의 정확한 `access` plan과 승인을 거칩니다. Managed Host의 읽기 전용 data-plane probe가 성공해야 완료되므로 secret 및 filesystem 생성이 endpoint, DNS 또는 peering 전파와 경합할 수 없습니다.
+AKS baseline 복구에서 권위 있는 management-plane 재조회가 현재 기존 Key Vault 또는 document storage account를 public-disabled 상태로 보고하면 해당 focused private-access 복구를 선택할 수 있습니다. 복구는 검증된 Managed Host VNet을 결속하고 공유 양방향 애플리케이션 peering과 선택된 Key Vault 또는 Blob/DFS private endpoint 및 DNS link만 만들며 각 선택을 retained context에 기록합니다. 전체 설치를 상세 private-network profile로 묵시적으로 전환하지 않으며 각각 별도로 검토하는 residual plan에 계속 포함합니다. Focused 복구는 일반 substrate plan 전에 별도의 정확한 `access` plan과 승인을 거칩니다. Managed Host의 읽기 전용 data-plane probe가 성공해야 완료되므로 secret 및 filesystem 생성이 endpoint, DNS 또는 peering 전파와 경합할 수 없습니다.
 Foundation이 실행기 VNet의 Blob 영역 링크를 이미 소유하면 집중 복구는 해당 링크를 하나로 유지하고 문서 엔드포인트 A 레코드를 기존 운영 영역에 씁니다. DFS 영역은 별도의 실행기 링크를 유지합니다.
 호출 시간 예산은 준비 전에 시작합니다. 승인 대기와 애플리케이션 인계에는 현재 남은 시간을
 사용하며 예산이 만료되면 다음 단계를 시작하거나 준비 완료 결과를 만들지 않습니다.
@@ -145,7 +145,7 @@ fdaictl provision inspect --output json
 
 점검은 로컬 Azure CLI, Terraform, 제한된 online 산출물 접근,
 offline-kit 후보, Azure 워크로드 신원 엔드포인트를 검사합니다. `mutation_performed=false`,
-필수 승인 정책과 정족수, 선택된 프로파일이 포함된 안정적인 JSON 계약을 반환합니다. 도구를
+필수 승인 정책과 필요한 승인 수, 선택된 프로파일이 포함된 안정적인 JSON 계약을 반환합니다. 도구를
 설치하거나 구성을 기록하거나 리소스를 생성하거나 실행기를 등록하거나 Terraform을
 적용하지 않습니다.
 
@@ -202,7 +202,7 @@ Linux 환경을 사용한다고 물리적 PC까지 Azure VM이어야 하는 것�
 
 | 단계 | 필요한 결과 | 이 단계의 선행 조건이 아닌 항목 |
 |------|-------------|------------------------------|
-| 기본 배포 | API Server VNet Integration, 워크로드 및 API 서버 전용 서브넷을 포함한 AKS Standard, 기본 서비스 5개와 필수 의존성, 영속 상태와 마이그레이션, 최소 워크로드 신원·RBAC, 인증된 Console URL, 제한된 공개 관리 접근, 독립적인 기본 상태 검증과 재시작 후 데이터 보존. | 비공개 엔드포인트, VNet 피어링, 비공개 DNS, 비공개 클러스터 모드, 전체 리소스 검색, 모델 용량 인증, 선택 연동·ChatOps, 조직별 정책, 운영 규모 튜닝이나 자율 실행 승격. |
+| 기본 배포 | API Server VNet Integration, 워크로드 및 API 서버 전용 서브넷을 포함한 AKS Standard, 기본 서비스 5개와 필수 의존성, 영속 상태와 마이그레이션, 최소 워크로드 신원·RBAC, 인증된 Console URL, 제한된 공개 관리 접근, 독립적인 기본 상태 검증과 재시작 후 데이터 보존. | 비공개 엔드포인트, VNet 피어링, 비공개 DNS, 비공개 클러스터 모드, 전체 리소스 검색, 모델 용량 인증, 선택 연동·ChatOps, 조직별 정책, 운영 규모 튜닝이나 자율 실행 단계 전환. |
 | 상세 프로비저닝 | 기존 설치에 선택한 비공개 네트워크, 운영 범위, 모델, 연동, 정책과 용량을 추가하고 기능별 정확한 계획, 준비 상태와 승인을 검증. | 기본 구성 재설치, 검증된 리소스 재생성, 영속 데이터나 Trial 시작 시점 초기화. |
 
 기본 배포에서는 대상·리전·런타임과 DB 선택·필수 비용 및 접근 결정만 수집하고 바뀌지 않은 선택은
@@ -310,10 +310,10 @@ digest가 고정된 실행 묶음을 staging할 수 있습니다. 정확한 프�
 구현은 관리형 command 리소스가 아니라 Action Run Command(`az vm run-command invoke`)를
 사용합니다. 정상 VM agent, WSL에서 중계 주소로 이어지는 기존 비공개 경로, 동시 command 1개,
 4 KiB 응답 범위 안의 완료 표식, 서비스의 90분 상한 안에서 완료가 필요합니다. Linux 호스트는
-검토된 비공개 주소와 포트를 바인딩할 수 있고 Python과 OpenSSL을 제공해야 합니다. 이 제한은
+검토된 비공개 주소와 포트를 연결할 수 있고 Python과 OpenSSL을 제공해야 합니다. 이 제한은
 조정기의 더 짧은 기한을 완화하지 않습니다.
-명시적 adapter는 승인 정족수 1인 `dev`에서만 사용할 수 있습니다. staging과 production은 이
-전송 경로가 보호된 승인 정족수를 지원하고 검증할 때까지 차단합니다.
+명시적 adapter는 필요한 승인 수 1명인 `dev`에서만 사용할 수 있습니다. staging과 production은 이
+전송 경로가 보호된 필요한 승인 수를 지원하고 검증할 때까지 차단합니다.
 
 대상 지정 substrate 계획에는 격리 실행기 Event Hubs 역할과 수집 송신 역할처럼 AKS 워크로드가
 시작할 때 필요한 모든 역할 할당이 포함됩니다. 배포 ID가 위임할 수 없는 구독 범위 역할은 대상에서
@@ -335,7 +335,7 @@ Terraform 범위 하나를 실행합니다.
 
 - 비공개 운영자 프로파일에는 정확한 테넌트, 구독, VM, 실행 주체 클라이언트 ID와 백엔드 계정,
   컨테이너, 상태 키, 리소스 그룹을 지정합니다. 승인 프로파일은 `dev-single-operator`만
-  허용합니다. staging과 production은 이 경로가 보호된 승인 정족수를 지원할 때까지 차단합니다.
+  허용합니다. staging과 production은 이 경로가 보호된 필요한 승인 수를 지원할 때까지 차단합니다.
 - 소스는 새로 fetch한 뒤 `origin/main`에 포함된 커밋에서 범위 루트를 `git archive`로 가져옵니다.
   고정 수신기도 같은 커밋에서 가져옵니다. 소스, 수신기, 변수
   digest와 백엔드, 실행 주체, VM은 내용 기반 작업 ID에 연결되며 수신기가 이 ID를 다시
@@ -392,7 +392,7 @@ Deployment CLI는 `fdai.runtime-release.v3` 매니페스트도 검증합니다. 
 [Lifecycle 릴리스와 채널](lifecycle-releases-and-channels-ko.md)에 정의된 허용 스키마 범위, 기능 최대치,
 다운타임, 설치 에이전트 이미지를 추가합니다. 순수 검사는 허용 스키마 범위를 벗어난 업그레이드나
 롤백, 회수된 릴리스나 기능을 거부합니다. 릴리스 식별자는 정규 ASCII semantic version이어야 합니다.
-이 검사는 승격이나 적용 권한을 부여하지 않습니다.
+이 검사는 실제 적용 전환이나 적용 권한을 부여하지 않습니다.
 
 같은 모듈은 `parse_runtime_release_manifest`로 아티팩트 트리를 읽지 않고 매니페스트 바이트만으로도
 검증하며, semantic version 우선순위와 식별자 검사를 위한 `compare_release_ids`와 `is_release_id`를
@@ -433,7 +433,7 @@ Terraform 인자를 허용하지 않습니다.
 삭제, replacement, 역할 변경, state-backend 변경, temporary-access creation,
 temporary-access 정리는 사람용 출력과 JSON 출력에서 별도로 강조합니다. 모두 같은
 one-approver 프로비저닝 정책을 사용합니다. 이 배포 정책은 high-impact 자율
-런타임 액션의 기존 정족수 룰을 낮추지 않습니다.
+런타임 액션의 기존 필요한 승인 수 룰을 낮추지 않습니다.
 
 목표 수명 주기는 다음과 같습니다.
 

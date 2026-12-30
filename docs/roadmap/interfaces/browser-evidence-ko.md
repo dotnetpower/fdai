@@ -91,10 +91,10 @@ HTTP, 다른 포트, URL에 든 사용자 정보와 조각은 항상 거부합�
 
 Console 화면에는 보존 상태, 발견 여부, 글 필터가 있습니다.
 
-## Shadow 측정 및 승격
+## Shadow 측정 및 실제 적용 전환
 
 캡처를 사람이나 API가 알려 준 내용과 비교할 수 있습니다. 서로 다르거나 비교할 것이 없으면 답하지
-않습니다. 비교만으로 승격하지 않습니다. 승격을 검토하기 전에 정책과 브라우저 이미지는 고정된 표본에서
+않습니다. 비교만으로 실제 적용으로 전환하지 않습니다. 실제 적용 전환을 검토하기 전에 정책과 브라우저 이미지는 고정된 표본에서
 측정한 정확도, 네트워크·로그인·마스킹 규칙 이탈 0건, 시간 초과·중단·보존 훈련 성공을 보여야 합니다.
 
 ## 운영 및 인시던트 응답
@@ -124,7 +124,7 @@ Console 화면과 Operator 경로의 테스트는 `console_rs/src/domains/eviden
 | 만료 정리 | not-started | `infra/modules/compute/container-apps/browser_evidence_cleanup_job.tf` | 이 작업은 켤 수 없습니다. |
 | Operator 메타데이터 경로 | implemented | `crates/adapters/fdai-http-runtime/src/axum_server/part2b_dispatch_axum_routes.rs` | 캡처가 없는 동안 `404`를 반환합니다. |
 | Console 화면 | implemented | `console_rs/src/repos/evidence/part3_browser_evidence.rs` | 메타데이터만 보여줍니다. |
-| 승격 근거 | not-started | 없음 | 구현되지 않았습니다. |
+| 실제 적용 근거 | not-started | 없음 | 구현되지 않았습니다. |
 
 ### 구현 이력
 

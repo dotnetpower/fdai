@@ -28,7 +28,7 @@ mod part5_precision;
 pub use part5_precision::FileScanOutcome;
 use part5_precision::{has_pem_body, is_accepted, is_word_identifier, opens_to_internet, FileFlow, LineFacts};
 #[allow(unused_imports)]
-pub use part2_scan_sast_line::{scan_file_deterministic, scan_file_with_outcome, parse_sarif_2_1_0, merge_and_corroborate_findings};
+pub use part2_scan_sast_line::{scan_file_deterministic, scan_file_with_outcome, parse_sarif_2_1_0, merge_and_corroborate_findings, severity_of_cvss};
 #[allow(unused_imports)]
 use part2_scan_sast_line::{scan_sast_line, scan_iac_line_all, scan_sast_line_all, sanitize_sarif_uri, severity_rank, map_sarif_severity, extract_cwe_from_tags, classify_weakness_from_cwe_or_rule};
 

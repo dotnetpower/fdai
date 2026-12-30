@@ -243,7 +243,7 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
         "title_ko": "1. 관찰 전용 기본 잠금",
         "title_en": "1. Shadow Mode Default Lock",
         "passed": mode_ok,
-        "detail_ko": if mode_ok { "관찰 전용 잠금 확인됨" } else { "관찰 전용 이외 모드는 저장·승격 전 차단됩니다." },
+        "detail_ko": if mode_ok { "관찰 전용 잠금 확인됨" } else { "관찰 전용 이외 모드는 저장·실제 적용 전환 전 차단됩니다." },
         "detail_en": if mode_ok { "mode=shadow verified" } else { "Non-shadow modes are blocked prior to promotion." }
     }));
 
@@ -358,10 +358,10 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
     checks.push(json!({
         "id": "policy_risk_guard",
-        "title_ko": "3. 정책·영향 반경 가드(Forseti)",
+        "title_ko": "3. 정책·영향 범위 가드(Forseti)",
         "title_en": "3. Policy & Risk Guard (Forseti)",
         "passed": gate_ok,
-        "detail_ko": if gate_ok { "정책·영향 반경 가드 선행 배치 확인됨" } else { "실행 단계 앞에 정책 가드 단계와 참조 기준을 배치하세요." },
+        "detail_ko": if gate_ok { "정책·영향 범위 가드 선행 배치 확인됨" } else { "실행 단계 앞에 정책 가드 단계와 참조 기준을 배치하세요." },
         "detail_en": if gate_ok { "Policy/blast-radius gate precedes action" } else { "Place a valid gate step before action steps." }
     }));
 
@@ -391,7 +391,7 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
         "title_ko": "4. 담당자 승인(Var) · 자가승인 금지",
         "title_en": "4. Human Approval (Var) · No Self-Approval",
         "passed": approval_ok,
-        "detail_ko": if approval_ok { "실행 선행 · 자가승인 차단 · 정족수/제한시간 충족" } else { "실행 단계 앞에 담당자 승인(자가승인 차단·정족수·제한시간)을 배치하세요." },
+        "detail_ko": if approval_ok { "실행 선행 · 자가승인 차단 · 필요한 승인 수/제한시간 충족" } else { "실행 단계 앞에 담당자 승인(자가승인 차단·필요한 승인 수·제한시간)을 배치하세요." },
         "detail_en": if approval_ok { "Precedes action · no_self_approval=true · quorum/timeout ok" } else { "Place approval step before action with no_self_approval & valid timeout." }
     }));
 
@@ -455,10 +455,10 @@ pub fn validate_workflow_draft_static(doc: &Value) -> Value {
     }
     checks.push(json!({
         "id": "stop_condition_and_promotion_gate",
-        "title_ko": "6. 중지 조건 · 승격 최소 기준",
+        "title_ko": "6. 중지 조건 · 실제 적용 전환 최소 기준",
         "title_en": "6. Stop Condition (anti_scope) & Promotion Floor",
         "passed": stop_ok,
-        "detail_ko": if stop_ok { format!("관찰 {}일 · 표본 {}건 · 위반 0건", pg_days, pg_samples) } else { "중지 조건(12자 이상)과 승격 최소 기준(14일·20건)을 보강하세요.".to_string() },
+        "detail_ko": if stop_ok { format!("관찰 {}일 · 표본 {}건 · 위반 0건", pg_days, pg_samples) } else { "중지 조건(12자 이상)과 실제 적용 전환 최소 기준(14일·20건)을 보강하세요.".to_string() },
         "detail_en": if stop_ok { format!("Shadow {pg_days}d · {pg_samples} samples · 0 escapes") } else { "Strengthen anti_scope (12+ chars) and promotion floor.".to_string() }
     }));
 

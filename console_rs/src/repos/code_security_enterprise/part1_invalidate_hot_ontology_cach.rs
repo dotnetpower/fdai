@@ -470,7 +470,8 @@ pub fn read_osv_db_freshness() -> Value {
                         "ecosystems": v.get("ecosystems").cloned().unwrap_or_else(|| json!([])),
                         "total_advisories": v.get("total_advisories").and_then(Value::as_u64).unwrap_or(0),
                         "total_packages": v.get("total_packages").and_then(Value::as_u64).unwrap_or(0),
-                        "sharded": v.get("sharded").and_then(Value::as_bool).unwrap_or(false)
+                        "sharded": v.get("sharded").and_then(Value::as_bool).unwrap_or(false),
+                        "package": package_of(&dir)
                     });
                 }
             }
@@ -501,6 +502,43 @@ pub async fn refresh_offline_osv_db(repo_root: &Path) -> Result<Value, String> {
 
 /// Runs the download itself. The caller holds the permit of [`osv_refresh_semaphore`].
 pub(super) async fn download_osv_db(repo_root: &Path, lists: &str) -> Result<Value, String> {
+    // Every way to start a download ends here, so the choice of the installation holds for all of them.
+    if fdai_contracts::outbound_addresses::public_downloads_off() {
+        return Err(String::from("public_downloads_off"));
+    }
+    let started_s = now_epoch_s();
+    let folder = resolve_offline_osv_db_dir();
+    let result = match folder.filter(|dir| package_of(dir).is_some()) {
+        Some(packaged) => replace_package_by_download(repo_root, &packaged, lists).await,
+        None => run_osv_download(repo_root, lists, None).await,
+    };
+    note_download(started_s, &result);
+    result
+}
+
+/// A downloaded index is built from the downloaded archives alone, and a package has none of them. So the
+/// download gets its own folder with all lists, and it takes the place of the package only when it is complete.
+async fn replace_package_by_download(repo_root: &Path, packaged: &Path, lists: &str) -> Result<Value, String> {
+    let fresh = packaged.with_extension("download");
+    let _ = std::fs::remove_dir_all(&fresh);
+    let mut result = run_osv_download(repo_root, &with_all_lists(lists), Some(&fresh)).await;
+    if let Ok(done) = &mut result {
+        if done["update_receipt"]["ok"] == true {
+            let swapped = swap_in(&fresh, packaged);
+            invalidate_scanner_inventory_cache();
+            done["freshness"] = read_osv_db_freshness();
+            if let Err(reason) = swapped {
+                result = Err(reason);
+            }
+        } else {
+            result = Err(String::from("addresses_unreachable"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&fresh);
+    result
+}
+
+async fn run_osv_download(repo_root: &Path, lists: &str, folder: Option<&Path>) -> Result<Value, String> {
     let (bin_path, _) = resolve_fdai_code_analyzer_binary(repo_root)
         .ok_or_else(|| String::from("fdai_code_analyzer_not_installed"))?;
 
@@ -511,7 +549,7 @@ pub(super) async fn download_osv_db(repo_root: &Path, lists: &str) -> Result<Val
         // The known-exploited list decides which findings come first, so it must not go stale.
         .arg("--with-kev")
         .kill_on_drop(true);
-    if let Some(dir) = resolve_offline_osv_db_dir() {
+    if let Some(dir) = folder.map(Path::to_owned).or_else(resolve_offline_osv_db_dir) {
         cmd.arg("--dir").arg(dir);
     }
 
@@ -523,7 +561,8 @@ pub(super) async fn download_osv_db(repo_root: &Path, lists: &str) -> Result<Val
         .map_err(|_| String::from("osv_db_refresh_exec_failed"))?;
 
     if !out.status.success() {
-        return Err(String::from("osv_db_refresh_failed"));
+        let no_answer = String::from_utf8_lossy(&out.stderr).contains("all OSV ecosystem downloads failed");
+        return Err(String::from(if no_answer { "addresses_unreachable" } else { "osv_db_refresh_failed" }));
     }
     invalidate_scanner_inventory_cache();
     let parsed: Value =
@@ -558,7 +597,7 @@ pub(super) fn detect_installed_scanners_uncached(repo_root: &Path) -> Vec<Value>
     let candidates = [
         ("fdai-code-analyzer", "FDAI Code Analyzer · CodeQL 대체 심층 의미 엔진 (IFDS · WCOJ · SMT Veto · 8-Lang AST · MaD)", &["/usr/local/bin/fdai-code-analyzer", "/usr/bin/fdai-code-analyzer"][..]),
         ("fdai-sca", "FDAI Pure-Rust SCA · Trivy FS 대체 (6-Eco 락파일 · OSV 오프라인 DB · CycloneDX SBOM · Reachable SCA)", &["/usr/local/bin/fdai-code-analyzer", "/usr/bin/fdai-code-analyzer"][..]),
-        ("fdai-image-scanner", "FDAI Pure-Rust OCI/ACR 심층 이미지 스캐너 (유령 시크릿 · Distroless ELF · DT_NEEDED 도달성 · Layer Blame · SBOM 드리프트)", &["/usr/local/bin/fdai-code-analyzer", "/usr/bin/fdai-code-analyzer"][..]),
+        ("fdai-image-scanner", "FDAI Pure-Rust OCI/ACR 심층 이미지 스캐너 (유령 시크릿 · Distroless ELF · DT_NEEDED 도달성 · Layer Blame · SBOM 불일치)", &["/usr/local/bin/fdai-code-analyzer", "/usr/bin/fdai-code-analyzer"][..]),
         ("fdai-rust-sast", "FDAI Pure-Rust SAST Engine (CWE-78 · 79 · 89 · 95 · 295 · 328 · 502 · 918 · 22)", &[][..]),
         ("fdai-rust-secrets", "FDAI Pure-Rust Secrets Engine (Gitleaks-Style + Shannon Entropy)", &[][..]),
         ("fdai-rust-iac", "FDAI Pure-Rust IaC & CI/CD Engine (K8s · Terraform · Docker · GHA)", &[][..]),
@@ -741,8 +780,9 @@ pub(super) fn recompute_corroborated_priority(
         .and_then(Value::as_str)
         .unwrap_or("");
     let prio = compute_enterprise_priority(sev, conf, kev, epss, reach);
-    let (adj_prio, adj_score, adj_rationale, due_days) =
+    let (score_tier, adj_score, adj_rationale, _) =
         apply_code_reachability_priority(&prio, code_reach);
+    let (adj_prio, due_days) = super::advisory_facts::deadline(ex_map, score_tier);
     ex_map.insert("priority".to_string(), json!(adj_prio));
     ex_map.insert("enterprise_priority".to_string(), json!(adj_prio));
     ex_map.insert("sla_due_days".to_string(), json!(due_days));
@@ -856,6 +896,7 @@ pub async fn fetch_policy(db: &DbHandle) -> (PrGatePolicy, Value) {
                 "updated_by": updated_by,
                 "updated_at": updated_at
             });
+            crate::repos::remediation_deadline::remember(&json_val);
             return (policy, json_val);
         }
     }
@@ -881,6 +922,7 @@ pub async fn fetch_policy(db: &DbHandle) -> (PrGatePolicy, Value) {
         "updated_by": "default",
         "updated_at": ""
     });
+    crate::repos::remediation_deadline::remember(&json_val);
     (fallback, json_val)
 }
 
@@ -1035,7 +1077,8 @@ pub async fn list_repositories(db: &DbHandle) -> Vec<Value> {
                     "default_branch": "main",
                     "exposure_tier": "internet_exposed",
                     "codeowners": "",
-                    "schedule_cron": "0 20 * * *",
+                    // A report from outside has no source here, so nothing scans it again.
+                    "schedule_cron": "",
                     "enabled": true,
                     "last_scan_run_id": format!("kv-{}", &sha.chars().take(8).collect::<String>()),
                     "last_commit_sha": sha,

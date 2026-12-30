@@ -63,6 +63,29 @@ pub fn parse_hhmmss_reset_secs(raw: &str) -> Option<u64> {
     Some(total.clamp(1, MAX_RETRY_AFTER_SECS))
 }
 
+/// The name that FDAI gives Cost Management. Callers without one share a single small quota with every
+/// other nameless caller, so their questions are refused although nobody at FDAI asked before.
+pub const COST_CLIENT: (&str, &str) = ("ClientType", "fdai");
+
+#[must_use]
+pub fn is_cost_query(url: &str) -> bool {
+    url.to_ascii_lowercase().contains("/providers/microsoft.costmanagement/")
+}
+
+/// How long Azure asks to wait. Cost Management says it in headers of its own, one for each quota, and only
+/// the longest of them helps. Asking earlier uses up the quota of the subscription as well.
+#[must_use]
+pub fn retry_after_of(headers: &fdai_http_runtime::hyper::HeaderMap) -> Option<String> {
+    let seconds = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<u64>().ok();
+    ["entity", "clienttype", "tenant", "qpu"]
+        .iter()
+        .filter_map(|quota| seconds(&format!("x-ms-ratelimit-microsoft.costmanagement-{quota}-retry-after")))
+        .chain(seconds("retry-after"))
+        .max()
+        .map(|seconds| seconds.to_string())
+        .or_else(|| headers.get("retry-after")?.to_str().ok().map(String::from))
+}
+
 #[must_use]
 pub fn parse_retry_after_secs(
     retry_after: Option<&str>,
@@ -134,7 +157,7 @@ pub fn clear_workspace_circuit(ws_id: &str) {
     }
 }
 
-const ALERT_SOURCE: &str = "azure_log_observer";
+pub(crate) const ALERT_SOURCE: &str = "azure_log_observer";
 
 /// Persists all observed `(timeStamp, value)` series points, evaluates directional stress on the
 /// latest point to trigger the `metric_stress_critical` alert of this metric (>= 0.90) or end it (<= 0.65),
@@ -231,7 +254,6 @@ pub const MAX_METRIC_CONCURRENCY: usize = 8;
 /// Length of the time buckets that the metric query asks for (`PT5M`).
 const METRIC_BUCKET_SECS: i64 = 300;
 pub const MAX_ACTIVITY_LOG_PAGES: usize = 25;
-pub const ACTIVITY_LOG_RG_BATCH_SIZE: usize = 8;
 
 /// Expanded multi-SLO metric vector per canonical neutral resource type.
 #[must_use]
@@ -368,16 +390,13 @@ pub fn primary_metric_for_resource_type(rt: &str) -> Option<&'static str> {
     default_metrics_for_resource_type(rt).first().copied()
 }
 
-/// Split authorized resource groups into OData-safe batches of <= 8 so >8 RGs are NEVER silently dropped.
+/// One read of the Activity Log for each authorized resource group. The log refuses a filter with
+/// parentheses, and without them it reads only the first of several groups and says nothing about it.
 #[must_use]
-pub fn build_activity_log_rg_batches(rgs: Option<&[String]>) -> Vec<Option<Vec<String>>> {
+pub fn activity_log_group_reads(rgs: Option<&[String]>) -> Vec<Option<String>> {
     match rgs {
-        None => vec![None],
-        Some(list) if list.is_empty() => vec![None],
-        Some(list) => list
-            .chunks(ACTIVITY_LOG_RG_BATCH_SIZE)
-            .map(|chunk| Some(chunk.to_vec()))
-            .collect(),
+        None | Some([]) => vec![None],
+        Some(list) => list.iter().cloned().map(Some).collect(),
     }
 }
 
@@ -454,7 +473,7 @@ pub fn build_admin_alerts_from_activity_candidates(
     events: &[ActivityAlertCandidate<'_>],
 ) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
     let mut signals = Vec::new();
-    for ev in events.iter().take(MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE) {
+    for ev in events {
         let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
             fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
             &format!(
@@ -467,8 +486,8 @@ pub fn build_admin_alerts_from_activity_candidates(
             if crate::realtime_admin_alert_bridge::is_actionable_severity(sev) {
                 signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
                     dedup_key: format!(
-                        "activity-threat:{}:{}:{}",
-                        ev.scope_ref, top_hit.rule.id, ev.resource_id
+                        "activity-threat:{}:{}:{}:{}",
+                        ev.scope_ref, top_hit.rule.id, ev.resource_id, ev.caller
                     ),
                     source: String::from("azure_log_observer"),
                     severity: sev.to_string(),
@@ -486,6 +505,7 @@ pub fn build_admin_alerts_from_activity_candidates(
                         ev.operation_status,
                         ev.level
                     ),
+                    korean: None,
                     recommended_action: String::from("inspect_activity_event_and_verify_actor"),
                     requires_hil_approval: true,
                 });
@@ -544,6 +564,10 @@ pub fn build_admin_alerts_from_activity_candidates(
                     "Resource {} reported {} ({}) in scope {}",
                     ev.resource_id, ev.level, ev.operation_status, ev.scope_ref
                 ),
+                korean: Some((
+                    format!("리소스를 사용할 수 없습니다: {}", ev.resource_id.rsplit('/').next().unwrap_or_default()),
+                    String::from("Azure가 이 리소스의 장애를 보고했습니다."),
+                )),
                 recommended_action: String::from("triage_resource_health_and_prepare_failover"),
                 requires_hil_approval: true,
             });
@@ -562,7 +586,7 @@ pub fn build_admin_alerts_from_activity_candidates(
                 "high"
             };
             signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
-                dedup_key: format!("activity-control:{}:{}:{}", ev.scope_ref, op_low, ev.resource_id),
+                dedup_key: format!("activity-control:{}:{}:{}:{}", ev.scope_ref, op_low, ev.resource_id, ev.caller),
                 source: String::from("azure_log_observer"),
                 severity: String::from(severity),
                 scope: ev.scope_ref.to_string(),
@@ -571,6 +595,10 @@ pub fn build_admin_alerts_from_activity_candidates(
                     "Operation {} ({}, level={}) targeted {} by caller={} ip={} (event={})",
                     ev.operation, ev.operation_status, ev.level, ev.resource_id, ev.caller, ev.caller_ip, ev.event_id
                 ),
+                korean: Some((
+                    format!("위험이 큰 Azure 설정 변경: {}", ev.resource_id.rsplit('/').next().unwrap_or_default()),
+                    format!("실행된 작업: {} | 실행 계정: {} | IP 주소: {}", ev.operation, ev.caller, ev.caller_ip),
+                )),
                 recommended_action: String::from("verify_change_authorization_and_rollback_if_unapproved"),
                 requires_hil_approval: true,
             });
@@ -1276,12 +1304,12 @@ mod tests {
     }
 
     #[test]
-    fn rg_batches_split_over_eight_without_silent_truncation() {
+    fn every_authorized_group_gets_its_own_activity_log_read() {
         let rgs: Vec<String> = (1..=19).map(|i| format!("rg-{i}")).collect();
-        let batches = build_activity_log_rg_batches(Some(&rgs));
-        assert_eq!(batches.len(), 3);
-        let total: usize = batches.iter().filter_map(|b| b.as_ref().map(Vec::len)).sum();
-        assert_eq!(total, 19);
+        let reads = activity_log_group_reads(Some(&rgs));
+        assert_eq!(reads.into_iter().flatten().collect::<Vec<_>>(), rgs);
+        assert_eq!(activity_log_group_reads(Some(&[])), vec![None]);
+        assert_eq!(activity_log_group_reads(None), vec![None]);
     }
 
     #[test]
@@ -1435,6 +1463,13 @@ mod tests {
         assert!(!is_retryable_azure_status(404));
         assert_eq!(parse_retry_after_secs(Some("7"), None, 0), 7);
         assert_eq!(parse_retry_after_secs(Some("120"), None, 0), MAX_RETRY_AFTER_SECS);
+
+        let mut headers = fdai_http_runtime::hyper::HeaderMap::new();
+        assert_eq!(retry_after_of(&headers), None);
+        headers.insert("x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after", "5".parse().unwrap());
+        headers.insert("x-ms-ratelimit-microsoft.costmanagement-entity-retry-after", "24".parse().unwrap());
+        assert_eq!(retry_after_of(&headers).as_deref(), Some("24"));
+        assert!(is_cost_query("https://management.azure.com/subscriptions/x/providers/Microsoft.CostManagement/query?a=1") && !is_cost_query("https://management.azure.com/x"));
         assert_eq!(parse_retry_after_secs(None, Some("00:00:04.2"), 0), 5);
         assert_eq!(parse_retry_after_secs(None, None, 0), 1);
         assert_eq!(parse_retry_after_secs(None, None, 2), 4);

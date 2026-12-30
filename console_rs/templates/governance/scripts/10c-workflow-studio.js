@@ -66,9 +66,9 @@
       description: "PostgreSQL 연결 풀 포화 시 7대 안전장치와 담당자 승인 하에 격리 조치를 준비하는 Shadow 워크플로입니다.",
       trigger: { kind: "signal", signal_type: "pg_pool_utilization >= 90% for 5m" },
       promotion_gate: { min_shadow_days: 21, min_samples: 40, min_accuracy: 0.98, max_policy_escapes: 0 },
-      anti_scope: "영향 반경이 미측정이거나 롤백 검증이 없는 변경은 자동 차단되며, 승인자 자가승인을 금지합니다.",
+      anti_scope: "영향 범위가 미측정이거나 롤백 검증이 없는 변경은 자동 차단되며, 승인자 자가승인을 금지합니다.",
       steps: [
-        { id: "blast_radius_guard", kind: "gate", title: "영향 반경 · Rego 정책 가드", gate_ref: "ontology-function:decision.blast_radius" },
+        { id: "blast_radius_guard", kind: "gate", title: "영향 범위 · Rego 정책 가드", gate_ref: "ontology-function:decision.blast_radius" },
         { id: "sre_lead_approval", kind: "approval", title: "담당자 명시적 승인 관문", approval_role: "sre_lead", quorum: 1, no_self_approval: true, timeout_seconds: 900 },
         { id: "adjust_pool_action", kind: "action", title: "격리 연결 풀 증설 (Shadow)", action_type_ref: "pg.adjust_pool_size", target_resource_ref: "${event.resource_ref}" },
         { id: "independent_verify", kind: "verify", title: "독립 지표 검증 · Saga 감사 봉인", verify_ref: "vidar.independent_metrics+saga.seal" }
@@ -354,7 +354,7 @@
       const pgDays = Number(m.promotion_gate?.min_shadow_days || 0);
       const pgSamples = Number(m.promotion_gate?.min_samples || 0);
       const stopOk = antiLen >= 12 && pgDays >= 14 && pgSamples >= 20;
-      if (!stopOk) errors.push(wfStudioT("anti_scope(12자+) 및 승격 게이트(14일+/20표본+)가 필요합니다.", "anti_scope (12+ chars) and promotion gate floor (14d+/20+ samples) required."));
+      if (!stopOk) errors.push(wfStudioT("anti_scope(12자+) 및 실제 적용 조건(14일+/20표본+)가 필요합니다.", "anti_scope (12+ chars) and promotion gate floor (14d+/20+ samples) required."));
       checks.push({
         id: "stop_condition_and_promotion_gate",
         title_ko: "6. 중지 조건과 관찰 기준",
@@ -474,7 +474,7 @@
     const WF_TRIGGER_NAMES = {
       "change.request.submitted": ["변경 요청을 받으면", "When a change is requested"],
       "release.ready": ["배포 준비가 끝나면", "When a release is ready"],
-      "object.drift": ["설정이 기준과 달라지면", "When a setting drifts"],
+      "object.drift": ["설정이 기준과 달라지면", "When a setting changes from the baseline"],
       "object.capacity-forecast": ["용량이 부족할 것 같으면", "When capacity may run out"],
       "control_plane.defect": ["FDAI에서 결함을 찾으면", "When FDAI finds a defect in itself"],
       "chaos.experiment.requested": ["장애 실험을 요청하면", "When a failure experiment is requested"],
@@ -753,7 +753,7 @@
       const safeKind = ["gate", "approval", "action", "verify"].includes(kind) ? kind : "verify";
       const newStep = { id: nextUniqueWorkflowStepId(safeKind, wfStudioState.steps), kind: safeKind, title: "" };
       if (safeKind === "gate") {
-        newStep.title = wfStudioT("정책 · 영향 반경 가드", "Policy & Blast-Radius Guard");
+        newStep.title = wfStudioT("정책 · 영향 범위 가드", "Policy & Blast-Radius Guard");
         newStep.gate_ref = "ontology-function:decision.blast_radius";
       } else if (safeKind === "approval") {
         newStep.title = wfStudioT("담당자 승인 관문", "Human Approval Gate");
@@ -828,7 +828,7 @@
           localWorkflowDraftActive = true;
           syncWorkflowStudioUi(true);
         });
-        const sigInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("결정론 조건 또는 신호", "Deterministic condition or signal"), value: String(wfStudioState.trigger?.signal_type || "") });
+        const sigInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("규칙 기반 조건 또는 신호", "Deterministic condition or signal"), value: String(wfStudioState.trigger?.signal_type || "") });
         sigInp.addEventListener("input", () => {
           wfStudioState.trigger.signal_type = sigInp.value;
           localWorkflowDraftActive = true;
@@ -904,7 +904,7 @@
       } else if (st.kind === "approval") {
         const roleInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("승인 역할", "Approval role"), value: String(st.approval_role || "owner") });
         roleInp.addEventListener("input", () => { st.approval_role = roleInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-        const qInp = mkEl("input", { type: "number", className: "cs-input", "aria-label": wfStudioT("최소 정족수", "Minimum quorum"), min: "1", max: "5", value: String(st.quorum || 1) });
+        const qInp = mkEl("input", { type: "number", className: "cs-input", "aria-label": wfStudioT("최소 승인 수", "Minimum quorum"), min: "1", max: "5", value: String(st.quorum || 1) });
         qInp.addEventListener("input", () => { st.quorum = Math.max(1, Math.min(5, Number(qInp.value || 1))); localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
         const tInp = mkEl("input", { type: "number", className: "cs-input", "aria-label": wfStudioT("승인 만료 시간(초)", "Approval timeout seconds"), min: "60", max: "86400", value: String(st.timeout_seconds || 900) });
         tInp.addEventListener("input", () => { st.timeout_seconds = Math.max(60, Math.min(86400, Number(tInp.value || 900))); localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
@@ -1285,7 +1285,7 @@
         wfStudioState.trigger = { kind: "signal", signal_type: `blueprint:${rawSlug}` };
         wfStudioState.anti_scope = "자동화 템플릿 초안은 Shadow 모드로 고정되며 7대 안전장치 및 담당자 승인 없이 실행할 수 없습니다.";
         wfStudioState.steps = [
-          { id: "policy_guard", kind: "gate", title: "정책 · 영향 반경 가드", gate_ref: "ontology-function:decision.blast_radius" },
+          { id: "policy_guard", kind: "gate", title: "정책 · 영향 범위 가드", gate_ref: "ontology-function:decision.blast_radius" },
           { id: "human_approval", kind: "approval", title: "담당자 명시적 승인 관문", approval_role: "sre_lead", quorum: 1, no_self_approval: true, timeout_seconds: 900 },
           { id: "blueprint_shadow_action", kind: "action", title: `${title} (Shadow)`, action_type_ref: rawSlug, target_resource_ref: scopeTxt },
           { id: "independent_verify", kind: "verify", title: "독립 지표 검증 · 감사 봉인", verify_ref: "vidar.independent_metrics+saga.seal" }
@@ -1385,9 +1385,9 @@
         wfStudioState.description = "신규 관찰 전용(Shadow) 자동화 초안";
         wfStudioState.trigger = { kind: "signal", signal_type: "change.request.submitted" };
         wfStudioState.promotion_gate = { min_shadow_days: 21, min_samples: 40, min_accuracy: 0.98, max_policy_escapes: 0 };
-        wfStudioState.anti_scope = "영향 반경 미측정 또는 담당자 승인 없는 변경을 자동 차단하며 Shadow 모드로 잠금 유지합니다.";
+        wfStudioState.anti_scope = "영향 범위 미측정 또는 담당자 승인 없는 변경을 자동 차단하며 Shadow 모드로 잠금 유지합니다.";
         wfStudioState.steps = [
-          { id: "policy_guard", kind: "gate", title: "정책 · 영향 반경 가드", gate_ref: "ontology-function:decision.blast_radius" },
+          { id: "policy_guard", kind: "gate", title: "정책 · 영향 범위 가드", gate_ref: "ontology-function:decision.blast_radius" },
           { id: "human_approval", kind: "approval", title: "담당자 승인 관문", approval_role: "sre_lead", quorum: 1, no_self_approval: true, timeout_seconds: 900 },
           { id: "isolated_action", kind: "action", title: "격리 안전 조치 (Shadow)", action_type_ref: "remediate.tag-add", target_resource_ref: "${event.resource_ref}" },
           { id: "independent_verify", kind: "verify", title: "독립 효과 검증 · 감사 봉인", verify_ref: "vidar.independent_metrics+saga.seal" }

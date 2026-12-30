@@ -1,0 +1,94 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Plain titles for the alerts whose records only hold a short English line.
+
+use super::{group, one_line, MailLang};
+
+/// The title and the first sentence, or `None` when the record already says it well.
+pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Option<(String, String)> {
+    let after = |mark: &str| title.split_once(mark).map(|(_, rest)| rest.trim().to_string()).filter(|rest| !rest.is_empty());
+    let own = |ko: &str, en: &str| Some((lang.pick(ko, en).to_string(), String::new()));
+    let named = |ko: &str, en: &str, name: String| Some((format!("{}: {name}", lang.pick(ko, en)), String::new()));
+    let with = |ko: &str, en: &str, lead: String| Some((lang.pick(ko, en).to_string(), lead));
+    if let Some(words) = group::single(kind, title, text, lang) {
+        return Some(words);
+    }
+    match kind {
+        "agent_agent_health" => {
+            let name = title.strip_prefix("Agent ")?.strip_suffix(" is stopped")?;
+            named("에이전트가 멈췄습니다", "An agent stopped", name.to_string())
+        }
+        "agent_verdict" => own("에이전트가 스스로 판단하지 못한 이상 신호가 있습니다", "The agents could not judge an unusual signal on their own"),
+        "agent_issue" if title.starts_with("Audit entry ") => named(
+            "저장된 뒤에 바뀐 감사 기록",
+            "An audit record that was changed after it was written",
+            title["Audit entry ".len()..].split(' ').next().unwrap_or_default().to_string(),
+        ),
+        "activity_threat_hit" => {
+            let done = text.split(" on ").next().unwrap_or_default();
+            let done = if done.contains('/') { format!("{}: {}", lang.pick("실행된 작업", "Operation"), one_line(done)) } else { String::new() };
+            Some((format!("{}: {}", lang.pick("공격에 쓰이는 방법과 비슷한 작업", "Work that resembles an attack"), after(": ")?), done))
+        }
+        "metric_stress_critical" => {
+            let value = text.split_whitespace().find(|word| word.contains('=') && !word.starts_with('(')).and_then(|word| word.split_once('='));
+            let lead = value.map(|(name, value)| format!("{}: {name} {value}", lang.pick("측정값", "Measured"))).unwrap_or_default();
+            with("리소스 지표가 위험 수준입니다", "A metric of a resource is critical", lead)
+        }
+        "log_error_burst" => {
+            let lead = title.rsplit_once('(').and_then(|(_, counts)| counts.trim_end_matches(')').split_once('/')).map(|(errors, all)| match lang {
+                MailLang::Ko => format!("로그 {all}건 중 {errors}건이 오류입니다."),
+                MailLang::En => format!("{errors} of {all} log lines are errors."),
+            });
+            with("로그 오류가 갑자기 늘었습니다", "Log errors rose suddenly", lead.unwrap_or_default())
+        }
+        "resource_health_outage" | "resource_health_unavailable" => with(
+            "리소스를 사용할 수 없습니다",
+            "A resource is not available",
+            lang.pick("Azure가 이 리소스를 사용할 수 없는 상태로 보고했습니다.", "Azure reports that this resource is not available.").to_string(),
+        ),
+        "resource_state_degraded" => with(
+            "리소스가 실패 상태입니다",
+            "A resource is in a failed state",
+            lang.pick("Azure에서 확인한 이 리소스의 상태가 정상이 아닙니다.", "Azure does not show a healthy state for this resource.").to_string(),
+        ),
+        "service_health_outage" => named("Azure 서비스 장애", "Azure service issue", after(": ")?),
+        "service_health_planned_maintenance" => named("Azure 예정된 점검", "Azure planned maintenance", after(": ")?),
+        "service_health_advisory" => named("Azure 서비스 공지", "Azure health advisory", after(": ")?),
+        "attack_stage_chain" if title == "One actor gained privilege, removed logs, and read credentials" => {
+            own("한 계정이 권한을 얻고, 로그를 지우고, 자격 증명을 읽었습니다", title)
+        }
+        "nsg_risky_port" => own("위험한 포트가 인터넷에 열려 있습니다", "Risky ports are open to the internet"),
+        "two_layer_rca" => named("장애 원인을 추정했습니다", "A likely cause was found", after(": ").or_else(|| Some(title.to_string()))?),
+        "hot_calibration_drift" => own("예측과 실제 측정값의 차이가 커졌습니다", "Predictions and measurements differ more"),
+        "defender_cve_confirmed" => named("취약점이 있는 구성 요소", "A component with a vulnerability", title.to_string()),
+        _ => None,
+    }
+}
+
+/// What a person does first when no rule names a fix.
+pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang) -> String {
+    if let (Some(actor), MailLang::Ko) = (actor, lang) {
+        return format!("{actor} 계정이 직접 한 작업인지 확인하세요. 아니면 계정 사용을 막고 대상 리소스를 점검하세요.");
+    }
+    if let Some(actor) = actor {
+        return format!("Check whether the account {actor} did this on purpose. If not, block the account and check the resource.");
+    }
+    if let Some((ko, en)) = group::todo(kind) {
+        return lang.pick(ko, en).to_string();
+    }
+    let (ko, en) = match kind {
+        k if k.starts_with("fdai.mon.") || k == "activity_threat_hit" => {
+            ("계획된 작업인지 확인하세요. 아니면 대상 리소스를 점검하세요.", "Check whether this was planned. If not, check the resource.")
+        }
+        k if k.starts_with("service_health_") => ("안내된 시간과 영향받는 리소스를 확인하세요.", "Check the announced time and the affected resources."),
+        "agent_agent_health" => ("FDAI의 시스템 상태에서 이 에이전트를 확인하세요.", "Check this agent in the system state of FDAI."),
+        "agent_issue" => ("FDAI의 감사 기록을 확인하고 누가 바꿨는지 찾으세요.", "Check the audit records of FDAI and find who changed one."),
+        "defender_cve_confirmed" => ("고쳐진 버전으로 업데이트하세요.", "Update to a fixed version."),
+        _ if matches!(source, "azure_policy" | "defender_for_cloud") => {
+            ("리소스 설정을 고치거나, 필요한 설정이면 예외로 등록하세요.", "Fix the setting, or register an exception when it is needed.")
+        }
+        _ => ("대상 리소스의 상태와 최근 변경을 확인하세요.", "Check the state and the latest changes of the resource."),
+    };
+    lang.pick(ko, en).to_string()
+}

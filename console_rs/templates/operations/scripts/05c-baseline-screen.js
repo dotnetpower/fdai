@@ -185,7 +185,7 @@
           source_domain: "operations", source_panel: "configuration-baselines", entity_kind: "baseline",
           observed_at: cur.timeMs ? new Date(cur.timeMs).toISOString() : "", raw_reason: cur.reasonCode || cur.rawRuleRef || "",
         },
-        ask: opsTx(`[설정 기준선] ${view.title} (${view.badge.text}): 이 판정의 원인과 안전하게 고치는 방법을 알려 줘.`, `[Configuration baseline] ${view.title} (${view.badge.text}): explain the cause of this result and a safe way to fix it.`),
+        ask: opsTx(`[기준 설정] ${view.title} (${view.badge.text}): 이 판정의 원인과 안전하게 고치는 방법을 알려 줘.`, `[Configuration baseline] ${view.title} (${view.badge.text}): explain the cause of this result and a safe way to fix it.`),
       }, trigger);
     }
 

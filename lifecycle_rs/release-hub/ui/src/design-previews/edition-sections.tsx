@@ -42,7 +42,7 @@ const SAMPLE_REQUESTS = [
 const SAMPLE_ACTIVITY = [
   { id: "example-event-04", releaseId: "0.5.4", label: "초안 준비", note: "등록 전 검토 단계. 감사 이벤트가 아닙니다." },
   { id: "example-event-03", releaseId: "0.5.3", label: "RC 단계 검토", note: "카나리 검사 결과는 제공되지 않았습니다." },
-  { id: "example-event-02", releaseId: "0.5.2", label: "RELEASE 소속 예시", note: "실제 승격이나 설치 완료의 증거는 아닙니다." },
+  { id: "example-event-02", releaseId: "0.5.2", label: "RELEASE 소속 예시", note: "실제 실제 적용 전환이나 설치 완료의 증거는 아닙니다." },
   { id: "example-event-01", releaseId: "0.5.1", label: "출처 미확인", note: "서명과 아티팩트 관측이 없습니다." },
 ] as const;
 
@@ -123,7 +123,7 @@ export function EditionSections({ area, release, selectRelease, children }: {
       </div>
     </>}
     {area === "releases" && <>
-      <div class="dp-edition-stage" role="group" aria-label="릴리스 승격 단계">
+      <div class="dp-edition-stage" role="group" aria-label="릴리스 단계 전환 단계">
         {RINGS.map((ring, index) => <section key={ring.id} class="dp-edition-paper">
           <span class="dp-kicker">0{index + 1} / {ring.id}</span><h3>{ring.name}</h3>
           <p>{release.channel === ring.id ? `v${release.id} · 이 링의 예시` : "선택한 릴리스의 이 링 소속 증거 없음"}</p>
@@ -133,11 +133,11 @@ export function EditionSections({ area, release, selectRelease, children }: {
       <div class="dp-edition-actions">
         <button type="button" onClick={() => review("신규 릴리스 등록", "새 릴리스", "정확한 버전·매니페스트, 사유, 리비전 및 대상 확인이 필요합니다.")}>신규 등록 흐름</button>
         <button type="button" onClick={() => review("DEV 서명·발행", release.id, "서명·발행은 운영 서버가 매니페스트를 검증한 뒤 수행합니다.")}>DEV 발행 검토</button>
-        <button type="button" onClick={() => review("다음 채널 승격", release.id, "출발 링, 레이블, 리콜·카나리·관찰 시간 검사가 필요합니다.")}>승격 근거 검토</button>
+        <button type="button" onClick={() => review("다음 채널로 전환", release.id, "출발 링, 레이블, 리콜·카나리·관찰 시간 검사가 필요합니다.")}>단계 전환 근거 검토</button>
         <button type="button" onClick={() => review("릴리스 회수", release.id, "회수에는 정확한 대상과 별도 확인·사유가 필요합니다.")}>회수 절차 검토</button>
       </div>
       <div class="dp-edition-info-grid">
-        <section class="dp-edition-paper"><h3>승격 근거 / {release.id}</h3>
+        <section class="dp-edition-paper"><h3>단계 전환 근거 / {release.id}</h3>
           <ul class="dp-edition-evidence"><li>서명·매니페스트: 이 예시에 검증 자료 없음</li>
             <li>레이블·리콜: 서버 검증 결과 없음</li><li>카나리 정상 수 / 관찰 시간: 기록 없음</li>
             <li>발행·배포 작업 상태: 이 프리뷰에서 제공하지 않음</li></ul></section>
@@ -169,7 +169,7 @@ export function EditionSections({ area, release, selectRelease, children }: {
         </section>)}
       </div>
       <p class="dp-edition-small">채널 소속은 배포 자격의 예시일 뿐, 설치본 적용이나 승인·성공을 뜻하지 않습니다.</p>
-      <button type="button" onClick={() => review("수동 채널 추가", release.id, "별도의 대상 채널·사유·리비전 확인이 필요합니다. 수동 편집은 검증된 단계 승격이 아닙니다.")}>수동 채널 편집 검토</button>
+      <button type="button" onClick={() => review("수동 채널 추가", release.id, "별도의 대상 채널·사유·리비전 확인이 필요합니다. 수동 편집은 검증된 단계 단계 전환이 아닙니다.")}>수동 채널 편집 검토</button>
     </>}
     {area === "deployment-requests" && <>
       <label class="dp-edition-filter">요청 검색<input type="search" value={requestQuery}

@@ -185,7 +185,7 @@ Rego 정책은 제한된 형식화 입력에 대해 규칙을 평가합니다. �
 | 산출물 | 소유자 |
 |--------|--------|
 | 외부 신호와 변경 | Huginn. 객체와 링크는 인벤토리 관측기가 씁니다. |
-| 이상, 드리프트, 예측, 관측된 효과 | Heimdall |
+| 이상, 달라진 설정, 예측, 관측된 효과 | Heimdall |
 | 비용과 용량 사실 | Njord와 Freyr |
 | 카오스 실험과 복원력 점수 | Loki |
 | 판정과 사전 계보 | Forseti |
@@ -251,5 +251,5 @@ Rego 정책은 제한된 형식화 입력에 대해 규칙을 평가합니다. �
 | 기록된 근거에 대한 채팅 질문 | [지속형 질문 공간](../interfaces/continuous-question-space-ko.md) |
 | 헌법적 권한 | [FDAI 헌법](fdai-constitution-ko.md) |
 | 액션 안전장치 | [액션 온톨로지](../decisioning/action-ontology-ko.md) |
-| 에이전트 소유권 | [에이전트 판테온](../agents/agent-pantheon-ko.md) |
+| 에이전트 소유권 | [FDAI 에이전트](../agents/agent-pantheon-ko.md) |
 | 제공 상태와 남은 작업 | [구현 원장](../../roadmap-implementation/architecture/operating-ontology-metamodel.md) |

@@ -15,6 +15,7 @@ pub mod hub_azure_update_edition;
 pub mod hub_azure_update_report;
 pub mod hub_azure_running_images;
 pub mod hub_azure_update_resources;
+mod hub_vulnerability_data;
 pub mod hub_bootstrap_exec;
 pub mod hub_update_exec;
 pub mod hub_bootstrap_identity;

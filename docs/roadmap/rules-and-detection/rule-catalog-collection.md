@@ -18,8 +18,9 @@ The continuous update pipeline is [phase-2-quality-and-t1.md](../phases/phase-2-
 > **Status (2026-12-27):** The collected rules and their YAML files are in the repository, but the collector, the
 > importers, the watcher, and the shadow evaluation were Python and aren't built in Rust. New content is added by
 > a reviewed change to the files. Rust loads the reviewed rules
-> ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)); the Console refreshes Microsoft security
-> update data itself ([`live_cve_feed.rs`](../../../console_rs/src/repos/governance/live_cve_feed.rs)).
+> ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)); the Console refreshes the public lists of
+> Microsoft, CISA, and NVIDIA itself ([`live_cve_feed.rs`](../../../console_rs/src/repos/governance/live_cve_feed.rs)). When one source does not answer, its earlier
+> entries stay with their own date. Settings, Environment, Vulnerability data shows every list with its age.
 
 ## What We Collect
 

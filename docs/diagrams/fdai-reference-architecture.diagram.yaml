@@ -256,7 +256,7 @@ nodes:
     icon: lucide-search-check
     presentation: icon
     label: { en: OPA / Rego + IQL, ko: OPA / Rego + IQL }
-    description: { en: Deterministic policy evaluation and bounded inventory queries, ko: 결정론적 policy 평가 및 범위가 제한된 inventory query }
+    description: { en: Deterministic policy evaluation and bounded inventory queries, ko: 규칙 기반 policy 평가 및 범위가 제한된 inventory query }
     width: 192
   - id: ontology-catalogs
     parent: governed-capabilities

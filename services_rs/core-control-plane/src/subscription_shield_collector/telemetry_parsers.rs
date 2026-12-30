@@ -326,16 +326,13 @@ pub fn parse_resource_graph_response(
 
         // Extract inbound Allow rules from Network Security Groups
         if rtype_low.contains("network/networksecuritygroups") {
-            if let Some(rules) = props
-                .pointer("/securityRules")
-                .and_then(Value::as_array)
-            {
+            if let Some(rules) = props.pointer("/securityRules") {
                 let target_id = props
                     .pointer("/subnets/0/id")
                     .or_else(|| props.pointer("/networkInterfaces/0/id"))
                     .and_then(Value::as_str)
                     .unwrap_or(id);
-                for rule in rules {
+                for rule in fdai_domain_core::inbound_rules::without_shut_rules(rules) {
                     let rp = rule.get("properties").unwrap_or(rule);
                     let direction = rp
                         .get("direction")

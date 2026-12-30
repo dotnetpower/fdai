@@ -573,7 +573,7 @@ pub(super) fn chat_12000_question_rules_security_and_sre_coverage_suite() {
         "VNet DDoS 보호 플랜 및 방화벽 경로",
         "코드 보안 CVE 치명/높음 취약 패키지",
         "MCSB 530개 보안 통제 항목 준수 현황",
-        "WARA 복원력 및 보안 권고 규칙",
+        "WARA 복원력 및 보안 권장 사항 규칙",
         "시크릿 키 만료 및 회전 기한 초과",
         "Blob 공용 접근 차단 및 버전 관리",
         "ACR 공용 네트워크 노출 및 Basic SKU 격리 한계",
@@ -1648,7 +1648,7 @@ pub(super) fn code_security_findings_survive_vclaim_240_cap_and_pass_verificatio
     let llm_answer =
         "실측 코드 보안 스캔 원장에서 `CS-SEC-2026-0042` (`CVE-2024-12224`, `CWE-1333`) 항목이 \
                       `services/api/requirements.txt`의 `idna` 패키지에서 확인되었습니다. \
-                      권고 패치 버전 `3.7`로 상향 후 의존성 잠금과 회귀 테스트를 실행하세요.";
+                      권장 패치 버전 `3.7`로 상향 후 의존성 잠금과 회귀 테스트를 실행하세요.";
     let verdict = verify_answer_claims_full(&v_in, llm_answer);
     assert!(
         verdict.passed && verdict.violations.is_empty(),
@@ -1875,7 +1875,7 @@ pub(super) fn friendly_safe_summary_fallback_contains_zero_raw_vclaim_jargon_acr
     for (label, md) in [("incident", &fc_inc), ("rule", &fc_rule)] {
         assert!(
             !md.contains("v_claim_guard")
-                && !md.contains("V-CLAIM 결정론적 검증 보류")
+                && !md.contains("V-CLAIM 규칙 기반 검증 보류")
                 && !md.contains("V-CLAIM"),
             "{label} fallback must contain ZERO raw internal V-CLAIM jargon: {md}"
         );

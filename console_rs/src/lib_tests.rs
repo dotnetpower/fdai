@@ -534,6 +534,9 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
     let html = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(html.contains("window.__FDAI_V1_STENCIL__="));
     assert!(html.contains("\"stencilId\":\"lite-custom\""));
+    // The header reads the installed version from here. A test run has none and says so.
+    assert!(html.contains("\"productVersion\":\"\""));
+    assert!(html.contains("\"developmentRun\":"));
 
     // Disabled panel page fails closed with 404 + x-fdai-stencil-blocked header
     for blocked in [
@@ -684,6 +687,7 @@ async fn every_builtin_edition_serves_the_full_users_and_permissions_surface(
             ("GET", "/settings/iam"),
             ("GET", "/api/v1/settings/iam"),
             ("GET", "/api/v1/settings/iam/azure-groups"),
+            ("GET", "/api/v1/settings/iam/directory?q=kim"),
             ("GET", "/api/v1/settings/iam/identities?mode=blueprint"),
             ("GET", "/api/v1/settings/iam/vm-forensic-danger-zone"),
             ("POST", "/api/v1/settings/iam/users"),

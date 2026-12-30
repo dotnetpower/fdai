@@ -164,3 +164,12 @@ fn text_that_breaks_off_is_not_an_answer() {
     assert!(result.answer.is_none());
     assert_eq!(result.status, MODEL_BUSY);
 }
+
+#[test]
+fn a_reached_limit_is_named() {
+    let error = "event: error\ndata: {\"error\":{\"status\":503,\"code\":\"model_budget_reached\"}}\n\n";
+    let status = parse_upstream_sse_payload(error, 200).status;
+    assert_eq!(status, MODEL_LIMIT);
+    assert!(no_model_answer_notice(false, true, status).contains("사용량 한도"));
+    assert!(no_model_answer_notice(true, true, status).contains("limit"));
+}

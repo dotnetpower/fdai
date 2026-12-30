@@ -165,6 +165,30 @@ const SCENARIOS = {
     assert.deepEqual(page.errors, []);
   },
 
+  async "a resource group list that arrives late does not take the focus from a subscription"(browser, origin) {
+    const page = await open(browser, origin, "/settings/scope", {
+      "/api/v1/settings/azure-scope": (b) => ({ ...b, scopes: [1, 2].map((n) => ({ subscriptionId: guid(n), mode: n === 1 ? "resourceGroups" : "all", resourceGroups: n === 1 ? ["rg-app"] : [] })) }),
+    });
+    let answer;
+    const late = new Promise((resolve) => { answer = resolve; });
+    await page.route("**/azure-scope/resource-groups*", async (route) => {
+      await late;
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ measurement_status: "measured", resourceGroups: [{ name: "rg-other" }] }) });
+    });
+    await page.click("#slAzScopeDetailsBtn");
+    const items = page.locator("#slAzScopeDetails > li");
+    await page.waitForFunction(() => /찾을 수 없음/.test(document.querySelector("#slAzScopeDetails > li:last-child")?.innerText || ""));
+    // The first row changes with the answer, the last one stays as it is.
+    await items.first().focus();
+    answer();
+    await page.locator("#slAzScopeDetails [data-az-missing]").waitFor();
+    assert.ok(await items.first().evaluate((e) => e === document.activeElement), "the changed row keeps the focus");
+    await page.keyboard.press("Enter");
+    assert.match(await drawerText(page), /rg-app/);
+    await closeDrawer(page);
+    assert.deepEqual(page.errors, []);
+  },
+
   async "my own mark on a setup item does not change what was measured"(browser, origin) {
     const page = await open(browser, origin, "/settings/scope", {
       "/api/v1/operations/onboarding": (b) => ({ ...b, data: { ...b.data, onboarding: { ...b.data.onboarding, ready: false, missing_resources: ["example-vault"], missing_role_assignments: [] } } }),

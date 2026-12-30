@@ -572,9 +572,9 @@
     "규칙 기반 기준": "Rule-based criteria",
     "엄격": "strict",
     "운영 이력에서 상세 확인": "See details in the operations history",
-    "자동화 승격 심사 게이트": "Automation promotion gates",
+    "자동화 실제 적용 심사 게이트": "Automation promotion gates",
     "3. 독립 효과 · 결과 사후 검증": "3. Independent check of results",
-    "4. 영향 반경 · 안전 심사 준수": "4. Impact scope and safety review",
+    "4. 영향 범위 · 안전 심사 준수": "4. Impact scope and safety review",
     "소유 영역 귀속 정보를 대조한 결과입니다. 미귀속 항목은 다른 영역에 임의로 합산하지 않습니다.": "Result of comparing area ownership. Items without an area are never added to another area.",
     "귀속 · 통제 대조 결과": "Ownership and control comparison",
     "온톨로지 태그 · 귀속 점검": "Check ontology tags and ownership",
@@ -590,7 +590,7 @@
     "감사 기록에서 귀속 이력 확인": "See ownership history in audit records",
     "FOCUS 비용 수집기가 비활성 상태여서 청구 금액·예산·절감액을 수집하지 못했습니다.": "The FOCUS cost collector is off, so billed cost, budget, and savings were not collected.",
     "비용 분석 실행 요약": "Cost analysis run summary",
-    "관측 · 권고 건수": "Observations and recommendations",
+    "관측 · 권장 건수": "Observations and recommendations",
     "완료 / 비활성 실행": "Completed / disabled runs",
     "비용 수집 비활성": "Cost collection off",
     "리소스 그룹 비용 관측 상태": "Resource group cost status",
@@ -702,7 +702,7 @@
       "Authorized Action Scope: Before Baseline vs. Current (After)",
     "자율 조치 또는 승인 후 조치 권한이 활성화된 규칙에 한해 복구 속도와 반복 개입 감소 효과를 측정합니다. 감시 전용 규칙은 변경을 실행하지 않으므로 집계에서 분리합니다.":
       "Measures recovery speed and reduction in repetitive manual intervention only for rules with autonomous or post-approval action authority. Observe-only rules are excluded from execution metrics.",
-    "자동화 적용 심사 (승격 검토) →": "Automation Promotion Review →",
+    "자동화 적용 심사 (실제 적용 검토) →": "Automation Promotion Review →",
     "1. 권한 부여 범위 자동 해결률": "1. Auto-Resolution Rate (Authorized Scope)",
     "기준선": "Baseline",
     "2. 100건당 반복 수동 개입 (낮을수록 좋음)": "2. Repeat Manual Interventions per 100 (Lower is Better)",
@@ -746,25 +746,25 @@
 
     // Control Assurance panel
     "Shadow에서 Enforce로의 자율성 성숙도 게이지": "Autonomy Maturity Gauge (Shadow to Enforce)",
-    "6대 결정론적 안전 가드 임계값 매트릭스": "6 Deterministic Safety Guard Threshold Matrix",
-    "필수 결정론적 안전 가드 4/4 통과 · 안전 정책 위반 0건 · 승인 요청 12건 검토 대기":
+    "6대 규칙 기반 안전 가드 임계값 매트릭스": "6 Deterministic Safety Guard Threshold Matrix",
+    "필수 규칙 기반 안전 가드 4/4 통과 · 안전 정책 위반 0건 · 승인 요청 12건 검토 대기":
       "4/4 required deterministic safety guards passed · 0 policy escapes · 12 approvals pending",
     "7대 안전장치 충족률 100%": "7 Safeguards Compliance 100%",
     "차단 1건 (미귀속 추적 완료 대기)": "1 Blocked (Awaiting unattributed tracking completion)",
     "2. 장애 주입 자동 롤백 검증": "2. Fault-Injection Auto-Rollback Verification",
     "3. 독립 효과 사후 검증": "3. Independent Post-Effect Verification",
-    "4. 영향 반경 상한 준수": "4. Blast-Radius Limit Compliance",
+    "4. 영향 범위 상한 준수": "4. Blast-Radius Limit Compliance",
     "비용 수집기 미연결로 정산 일치율을 미측정으로 표시합니다.":
       "Settlement match rate is shown as not measured because the cost collector is not connected.",
-    "2. 승격 심사 차단 항목": "2. Promotion Gate Blockers",
+    "2. 실제 적용 심사 차단 항목": "2. Promotion Gate Blockers",
     "최근 14일 실험": "Experiments (Last 14d)",
     "롤백 검증 완료": "Rollback Verified",
     "감지 공백 · 롤백 실패": "Detection Gaps · Rollback Failures",
     "평균 자동 복구": "Avg Auto-Recovery",
-    "관찰 모드 → 실행 모드 승격 원칙": "Shadow → Enforce Promotion Principle",
+    "관찰 모드 → 실행 모드 전환 원칙": "Shadow → Enforce Promotion Principle",
     "새 자동화는 먼저 관찰 모드로 안전을 확인한 뒤, 정책 위반 0건과 복구 검증을 통과해야 실행 모드로 전환됩니다. 이상이 생기면 즉시 자동 중단됩니다.":
       "New automations first prove safety in Shadow mode and promote to Enforce only after 0 policy escapes and verified rollback. Any anomaly triggers immediate automatic halt.",
-    "안전 통제 현황 · 결정론적 안전 가드": "Control Assurance · Deterministic Safety Guard",
+    "안전 통제 현황 · 규칙 기반 안전 가드": "Control Assurance · Deterministic Safety Guard",
     "모든 자동화 실행 전후 안전 정책 위반 0건 불변식을 상시 검증합니다.":
       "Continuously verifies the zero-policy-escape invariant before and after every automated execution.",
     "운영 이력에서 근거 확인 →": "Verify Evidence in Audit Log →",
@@ -773,9 +773,9 @@
     "카오스 검증 화면 열기 →": "Open Chaos Verification →",
     "실행 API 응답과 독립된 권위 관측을 대조해 실제 운영 효과를 검증합니다.":
       "Verifies real operational effects by comparing execution API responses against independent authoritative observations.",
-    "모든 변경 실행 전 영향 반경 상한과 사전 시뮬레이션을 확인합니다.":
+    "모든 변경 실행 전 영향 범위 상한과 사전 시뮬레이션을 확인합니다.":
       "Verifies blast-radius limits and pre-execution dry-run simulation before every change.",
-    "영향 반경 화면 열기 →": "Open Blast-Radius View →",
+    "영향 범위 화면 열기 →": "Open Blast-Radius View →",
     "소유 영역이 불명확한 상태 변경을 운영 이력과 대조해 분리 추적합니다.":
       "Separately tracks state changes with unclear ownership against the operations audit ledger.",
     "운영 이력에서 추적 →": "Track in Audit Log →",
@@ -849,11 +849,11 @@
     "현재 구성": "Current Config",
     "제안 구성": "Proposed Config",
     "예상 절감": "Est. Savings",
-    "권고": "Recommended",
+    "권장 사항": "Recommended",
     "스냅샷 후 삭제": "Snapshot & Delete",
     "스냅샷 보관 후 삭제": "Archive Snapshot & Delete",
     "일치하는 후보 리소스가 없습니다.": "No matching candidate resources.",
-    "비용 관측부터 후보 선별, 정책 검토 케이스, 독립 정산까지의 단계별 흐름입니다.":
+    "비용 관측부터 후보 선별, 정책 검토 건, 독립 정산까지의 단계별 흐름입니다.":
       "Step-by-step flow from cost observation to candidate selection, policy review cases, and independent billing settlement.",
     "현재 생성된 비용 최적화 케이스가 없습니다": "No cost optimization cases created yet",
     "수집기 연동 대기": "Awaiting Collector Integration",
@@ -915,7 +915,7 @@
     "Azure OpenAI · 혼합 모델 교차 검증": "Azure OpenAI · Mixed-Model Cross-Verification",
     "고위험 A3 제안의 교차 검증 및 근거 일치 확인에만 제한적으로 호출됩니다.":
       "Invoked selectively only for cross-verifying high-risk A3 proposals and evidence consistency.",
-    "모델 바인딩 설정 →": "Model Binding Settings →",
+    "모델 연결 설정 →": "Model Binding Settings →",
     "실측 LLM 계량 데이터가 없어 CSV를 생성할 수 없습니다 (예제 대체 금지).":
       "No live LLM metering data available to export CSV (sample substitution forbidden).",
     "■ T1 경량 (하단) · ■ T2 심층 추론 (상단) · 단위 k토큰":
@@ -1028,7 +1028,7 @@
     "영역 도메인 필터": "Vertical Domain Filter",
     "상위 비용 리소스 정렬": "Top Cost Resource Sort",
     "실시간 API 연결 다시 시도": "Retry Live API Connection",
-    "T0 결정론 규칙 비중": "T0 Deterministic Rules Share",
+    "T0 정해진 규칙 비중": "T0 Deterministic Rules Share",
     "T1 경량 분류 모델 비중": "T1 Lightweight Model Share",
     "T2 심층 추론 모델 비중": "T2 Deep Reasoning Model Share",
     "보기 저장": "Save View",
@@ -1329,11 +1329,11 @@
     "비용 / 절감": "Cost / Savings",
     "영역 키": "Vertical Key",
     "전체 실측 스코프": "All Live Scope",
-    "실측 비용 분석 실행 및 관측·권고 추이를 표시합니다.":
+    "실측 비용 분석 실행 및 관측·권장 사항 추이를 표시합니다.":
       "Displays live cost analysis runs, observations, and recommendations.",
     "실측 비용 관측": "Live Cost Observations",
     "연결된 예산 수": "Connected Budgets",
-    "절감 권고 후보": "Savings Recommendations",
+    "절감 권장 사항 후보": "Savings Recommendations",
     "완료된 분석 실행": "Completed Analysis Runs",
     "일별 비용 분석 실행 및 관측 건수": "Daily Cost Analysis Runs & Observations",
     "아직 기록된 비용 분석 실행 이력이 없습니다. 수집기 설정을 확인하세요.":
@@ -1341,7 +1341,7 @@
     "대상 스코프": "Target Scope",
     "실행 상태": "Run Status",
     "관측 레코드": "Observation Records",
-    "절감 권고": "Savings Recommendations",
+    "절감 권장 사항": "Savings Recommendations",
     "실행 ID": "Run ID",
     "비용 분석 실행 원장에 기록된 실제 수행 결과입니다. FOCUS 비용 수집기가 비활성 상태일 때는 금액을 0으로 추정하지 않습니다.":
       "Actual execution results from the cost analysis ledger. Amounts are never estimated as 0 while the FOCUS collector is disabled.",
@@ -1358,10 +1358,10 @@
     "관측된 리소스 그룹 분포 데이터가 없습니다 (0 대체 금지).":
       "No observed resource group distribution data (never substitute 0).",
     "수집 중": "Collecting",
-    "실제 비용 분석 실행 이력, 대상 스코프, 관측·권고 건수를 표시합니다.":
+    "실제 비용 분석 실행 이력, 대상 스코프, 관측·권장 건수를 표시합니다.":
       "Shows live cost analysis run history, target scopes, and observation/recommendation counts.",
     "스코프": "Scope",
-    "비용 거버넌스 분석 실행 이력입니다. FOCUS 비용 수집기 연결 상태에 따라 관측 및 절감 권고가 산출됩니다.":
+    "비용 거버넌스 분석 실행 이력입니다. FOCUS 비용 수집기 연결 상태에 따라 관측 및 절감 권장 사항이 산출됩니다.":
       "Cost governance analysis run history. Observations and recommendations depend on FOCUS collector connectivity.",
     "일치하는 비용 분석 실행 이력이 없습니다.": "No matching cost analysis runs.",
     "기록된 비용 분석 실행 이력이 없습니다 (예제 후보 미표시).":
@@ -1369,13 +1369,13 @@
     "수집기 활성 · 검증 중": "Collector Active · Verifying",
     "(로컬 시각)": "(Local Time)",
     "최근 기록:": "Latest record:",
-    "T0 결정론 규칙 엔진 (무토큰 처리)": "T0 Deterministic Rule Engine (Zero-Token)",
-    "T0 결정론 규칙 (LLM 미호출)": "T0 Deterministic Rules (No LLM Call)",
+    "T0 정해진 규칙 엔진 (무토큰 처리)": "T0 Deterministic Rule Engine (Zero-Token)",
+    "T0 정해진 규칙 (LLM 미호출)": "T0 Deterministic Rules (No LLM Call)",
     "호출 건수": "Invocation Count",
     "0 토큰 (무토큰)": "0 tokens (Zero-token)",
     "추정 비용": "Estimated Cost",
-    "운영 이력 (T0 결정론 규칙)": "Audit Ledger (T0 Deterministic Rules)",
-    "반복 운영 이벤트를 LLM 호출 없이 결정론적 규칙으로 즉시 해결한 실측 건수입니다.":
+    "운영 이력 (T0 정해진 규칙)": "Audit Ledger (T0 Deterministic Rules)",
+    "반복 운영 이벤트를 LLM 호출 없이 정해진 규칙으로 즉시 해결한 실측 건수입니다.":
       "Live count of repeatable operational events resolved immediately by deterministic rules without LLM calls.",
     "모델 배포": "Model Deployment",
     "호출 계층": "Invocation Tier",
@@ -1446,11 +1446,11 @@
     "안전 불변식": "Safety Invariant",
     "위반 허용치 0 · 즉시 회수 활성": "Zero escape tolerance · Immediate recall active",
     "연계 안전장치": "Linked Safeguards",
-    "결정론적 가드 상시 평가": "Continuous deterministic guard evaluation",
+    "규칙 기반 가드 상시 평가": "Continuous deterministic guard evaluation",
     "즉시 회수(Recall) 최우선": "Immediate recall takes precedence",
     "운영 이력 2단계 기록": "Two-phase audit recording",
     "운영 이력에서 가드 평가 근거 확인": "Verify guard evaluation evidence in Audit Log",
-    "자동화 승격 심사 게이트 검토": "Review Automation Promotion Gates",
+    "자동화 실제 적용 심사 게이트 검토": "Review Automation Promotion Gates",
     "승인 대기열 및 운영자 개입 확인": "Check Approval Queue & Operator Interventions",
     "시뮬레이션": "Simulation",
     "Live 모드에서는 미측정 분리": "Separated as not measured in Live mode",
@@ -1482,7 +1482,7 @@
     "제어 판단 경로 분포": "Control Decision Path Distribution",
     "자동 준수 완료": "Auto-Compliant",
     "실제 승인 대기열 항목을 불러오는 중...": "Loading live approval queue items...",
-    "반복 승인 규칙의 자동화 승격 심사 검토": "Review promotion gates for repeated approval rules",
+    "반복 승인 규칙의 자동화 실제 적용 심사 검토": "Review promotion gates for repeated approval rules",
     "승인 완료 · 실행 대기": "Approved · Awaiting Execution",
     "승인 검토": "Approval Review",
     "현재 대기 중인 승인 요청 항목이 없습니다.": "No pending approval requests.",
@@ -1490,10 +1490,10 @@
     "자율성 성숙도 & AI 호출 절감": "Autonomy Maturity & AI Call Reduction",
     "T0 무토큰 / T1 경량": "T0 Zero-Token / T1 Lightweight",
     "T2 심층 추론 호출": "T2 Deep Reasoning Calls",
-    "6대 결정론적 안전 가드 요약": "6 Deterministic Safety Guards Summary",
+    "6대 규칙 기반 안전 가드 요약": "6 Deterministic Safety Guards Summary",
     "6대 안전 가드 평가 현황을 불러오는 중...": "Loading 6 safety guard evaluations...",
-    "6대 안전 가드 상세 및 벤치마크 검증 확인": "Inspect 6 safety guards and benchmark results",
-    "관찰 → 실행 승격 심사 게이트 검토": "Review Shadow → Enforce promotion gates",
+    "6대 안전 가드 상세 및 진단 시험 확인": "Inspect 6 safety guards and benchmark results",
+    "관찰 → 실행 단계 전환 심사 게이트 검토": "Review Shadow → Enforce promotion gates",
     "안전 가드 실측 데이터를 불러올 수 없습니다.": "Unable to load live safety guard data.",
     "보안 취약점 심각도 분포 및 최우선 CVE (Top 4)":
       "Security Vulnerability Severity Distribution & Top 4 CVEs",
@@ -1577,9 +1577,9 @@
       "Transient latency (142ms) auto-recovery confirmed · alert suppressed",
     "3개 Azure 구독에서 2,213개 리소스를 상시 관측합니다. 미관측 14개는 0이나 정상으로 합산하지 않고 별도 분리해 관리합니다.":
       "Continuously observing 2,213 resources across 3 Azure subscriptions. 14 unobserved resources are tracked separately, never counted as healthy or 0.",
-    "반복 변경 1,258건은 결정론 규칙으로 자동 처리되었고, 담당자 승인이 꼭 필요한 12건만 승인 요청으로 전달되었습니다.":
+    "반복 변경 1,258건은 정해진 규칙으로 자동 처리되었고, 담당자 승인이 꼭 필요한 12건만 승인 요청으로 전달되었습니다.":
       "1,258 repeatable changes were auto-resolved by deterministic rules; only 12 requiring human judgment were escalated for approval.",
-    "모든 승격 게이트에서 안전 정책 위반 0건이 유지되고 있으며, 신규 기능은 관찰 모드(Shadow)에서 검증 후에만 실행 모드(Enforce)로 승격됩니다.":
+    "모든 실제 적용 조건에서 안전 정책 위반 0건이 유지되고 있으며, 신규 기능은 관찰 모드(Shadow)에서 검증 후에만 실행 모드(Enforce)로 전환됩니다.":
       "Zero policy escapes maintained across all promotion gates; new capabilities promote to Enforce only after Shadow verification.",
     "노드 풀 CPU 85% 초과 예상: 사전 자동 확장 기준을 검토할 수 있습니다.":
       "Node pool CPU expected to exceed 85%: review proactive auto-scaling criteria.",
@@ -1593,15 +1593,15 @@
       "Connection pool approaching 78%: please review the read-replica offload draft.",
     "일시적 응답 지연(142ms)이 자동 회복되어 운영자 알림 노이즈를 생략했습니다.":
       "Transient latency (142ms) auto-recovered; operator alert noise suppressed.",
-    "야간 유휴 노드 6대 축소 권고 (활용률 P95 14%) · Njord 분석":
+    "야간 유휴 노드 6대 축소 권장 사항 (활용률 P95 14%) · Njord 분석":
       "Recommend scaling down 6 idle nightly nodes (P95 util 14%) · Njord analysis",
-    "30일 미연결 프리미엄 SSD 정리 권고 · 스냅샷 롤백 검증됨":
+    "30일 미연결 프리미엄 SSD 정리 권장 사항 · 스냅샷 롤백 검증됨":
       "Recommend cleaning up 30d unattached Premium SSD · snapshot rollback verified",
-    "저활용 개발 PostgreSQL 티어 적정화 권고 (평균 CPU 18%)":
+    "저활용 개발 PostgreSQL 티어 적정화 권장 사항 (평균 CPU 18%)":
       "Recommend rightsizing underutilized dev PostgreSQL tier (avg CPU 18%)",
     "티어 적정화 적용 · 청구 대조 및 SLO 회귀 0건 검증 완료":
       "Tier rightsizing applied · billing reconciled with 0 SLO regressions",
-    "야간 시간대 CPU 활용률 12% 미만인 배치 노드 6대의 자동 축소 권고입니다. 조회 전용 화면이므로 승인 요청을 통해서만 반영됩니다.":
+    "야간 시간대 CPU 활용률 12% 미만인 배치 노드 6대의 자동 축소 권장 사항입니다. 조회 전용 화면이므로 승인 요청을 통해서만 반영됩니다.":
       "Recommendation to auto-scale down 6 batch nodes below 12% nightly CPU utilization. Read-only view; applied only via approval request.",
     "30일간 VM에 연결되지 않은 프리미엄 SSD입니다. 스냅샷 백업 및 복구 절차 포함 승인 요청이 등록되어 있습니다.":
       "Premium SSD unattached to any VM for 30 days. Approval request filed with snapshot backup and recovery procedure.",
@@ -1609,7 +1609,7 @@
       "Dev analytics PostgreSQL server observed below 20% CPU/memory utilization for 14 consecutive days.",
     "티어 적정화 적용 후 14일간 지연·적중률 회귀 없음과 청구서 절감액이 독립 검증되었습니다.":
       "Independently verified zero latency/hit-rate regression over 14 days and confirmed billing savings after rightsizing.",
-    "야간 유휴 노드 축소 권고": "Nightly Idle Node Scale-Down Recommendation",
+    "야간 유휴 노드 축소 권장 사항": "Nightly Idle Node Scale-Down Recommendation",
     "미연결 프리미엄 SSD 정리": "Unattached Premium SSD Cleanup",
     "저활용 DB 티어 적정화": "Underutilized DB Tier Rightsizing",
     "청구 검증 완료 절감": "Billing-Verified Savings",
@@ -1621,12 +1621,12 @@
     "Bastion 포함": "Includes Bastion",
     "유휴 AKS 노드 및 미연결 디스크 11건의 절감 후보가 승인 검토 대기 중입니다.":
       "11 savings candidates (idle AKS nodes & unattached disks) await approval review.",
-    "반복 운영 이벤트 14,001건을 결정론 규칙으로 즉시 처리해 모델 비용과 응답 지연을 제거했습니다.":
+    "반복 운영 이벤트 14,001건을 정해진 규칙으로 즉시 처리해 모델 비용과 응답 지연을 제거했습니다.":
       "Resolved 14,001 repeatable operational events via deterministic rules, eliminating model cost and latency.",
     "방화벽 예외 만료 패턴 + 정책 시뮬레이션 기반": "Firewall exception expiry pattern + policy simulation",
     "최근 추세 가중(EWMA) + 14일 주기 대조 기반": "EWMA recent trend + 14-day cycle comparison",
     "노드 풀 CPU 85% 도달 예측": "Predicted node pool CPU hitting 85%",
-    "임시 IP 예외 회수 권고": "Recommend revoking temporary IP exception",
+    "임시 IP 예외 회수 권장 사항": "Recommend revoking temporary IP exception",
     "SRE 포화 예측 (+5m)": "SRE Saturation Forecast (+5m)",
     "보안 노출 예측 (+5m)": "Security Exposure Forecast (+5m)",
     "30일 T0/T1/T2 호출 절감 스택 &amp; 모델 토큰 추이": "30d T0/T1/T2 Call Reduction Stack & Model Token Trend",
@@ -1635,7 +1635,7 @@
     "Live 모드에서 아직 해당 영역의 실측 집계 응답을 받지 못했습니다. 예제 수치나 0으로 대체하지 않습니다.":
       "Live aggregation data for this vertical has not been received yet. Never substituted with sample figures or 0.",
     "1. 운영 이력에서 가드 평가 근거 확인": "1. Verify guard evaluation evidence in Audit Log",
-    "2. 자동화 승격 심사 게이트 검토": "2. Review Automation Promotion Gates",
+    "2. 자동화 실제 적용 심사 게이트 검토": "2. Review Automation Promotion Gates",
     "3. 승인 대기열 및 운영자 개입 확인": "3. Check Approval Queue & Operator Interventions",
     "서비스 복원력 운영 성과 상세": "Service Resilience Operating Outcomes Detail",
     "최근 30일 실측 집계": "Last 30d Live Aggregation",
@@ -1643,7 +1643,7 @@
     "안전 정책 위반 차단": "Safety Policy Escape Blocking",
     "장애 주입 자동 롤백 검증": "Fault-Injection Auto-Rollback Verification",
     "독립 효과 사후 검증": "Independent Post-Effect Verification",
-    "영향 반경 상한 준수": "Blast-Radius Limit Compliance",
+    "영향 범위 상한 준수": "Blast-Radius Limit Compliance",
     "상태 변경 귀속 완전성": "State-Change Attribution Completeness",
     "외부 청구 정산 일치율": "External Billing Settlement Match Rate",
     "T0 규칙 평가 (제어 루프)": "T0 Rule Evaluation (Control Loop)",
@@ -1652,7 +1652,7 @@
     "판단 보류 · 추가 근거 대기": "Abstained · Awaiting Evidence",
     "운영 규칙 준수 확인": "Operational Rule Compliance Verified",
     "자동 분석기 이상 징후 감지": "Analyzer Anomaly Detected",
-    "장애 원인 가설 도출 (RCA)": "Root-Cause Hypothesis (RCA)",
+    "장애 원인 추정 (RCA)": "Root-Cause Hypothesis (RCA)",
     "통합 위험 관문 평가": "Unified Risk Gate Evaluation",
     "규칙 원천 관측 동기화": "Rule Source Observation Sync",
     "런타임 운영 상태 기록": "Runtime Operational State Recorded",
@@ -1715,7 +1715,7 @@
     [/^총 ([\d,]+)단계$/, (_m, n) => `${n} steps`],
     [/^지금까지 ([\d,]+)번 기록되었습니다\. 단계로 이어지는 처리는 없습니다\.$/, (_m, n) => `Recorded ${n} times so far. No steps follow from it.`],
     [/^정상 준수 · 안전 관찰 현황 \((.+)\)$/, (_m, p) => `Compliant and observe-only status (${p.replace(/^(\d+)일$/, (_d, n) => (n === "1" ? "1 day" : `${n} days`))})`],
-    [/^시나리오 검증 ([\d,]+) \/ ([\d,]+)건 통과 \(미통과 항목은 승격 차단\)$/, (_m, a, b) => `${a} of ${b} scenario checks passed (items that did not pass cannot be promoted)`],
+    [/^시나리오 검증 ([\d,]+) \/ ([\d,]+)건 통과 \(미통과 항목은 실제 적용 차단\)$/, (_m, a, b) => `${a} of ${b} scenario checks passed (items that did not pass cannot be promoted)`],
     // Figures added by the overview audit fixes. Middle-dot lists are split first, so segments are enough.
     [/^상태 미제공\s+([\d,]+)$/, (_m, n) => `${n} without a state`],
     [/^미수집\s+([\d,]+)$/, (_m, n) => `${n} not collected`],
@@ -1968,7 +1968,7 @@
     [/^기준:\s*(.+)$/, (_m, v) => `Target: ${tr(v)}`],
     [/^관측값:\s*(.+)$/, (_m, v) => `Observed: ${tr(v)}`],
     [/^임계치:\s*(.+)$/, (_m, v) => `Threshold: ${tr(v)}`],
-    [/^승격 준비\s+([\d,]+)건$/, (_m, n) => `${n} ready for promotion`],
+    [/^실제 적용 준비\s+([\d,]+)건$/, (_m, n) => `${n} ready for promotion`],
     [/^미측정\s+([\d,]+)건 분리$/, (_m, n) => `${n} not measured (separated)`],
     [/^미귀속 상태 변경\s+([\d,]+)건$/, (_m, n) => `${n} unattributed state changes`],
     [/^미귀속 상태 변경\s*\(([^)]+)\)$/, (_m, s) => `Unattributed State Changes (${tr(s)})`],
@@ -2005,8 +2005,8 @@
     [/^비용 거버넌스 실측 현황\s*\(([^)]+)\)$/, (_m, s) => `Cost Governance Live Status (${tr(s)})`],
     [/^관측 리소스 그룹 분포\s*\(([\d,]+)개 스코프\s*·\s*([\d,]+)개 리소스\)$/, (_m, a, b) => `Observed Resource Group Distribution (${a} scopes · ${b} resources)`],
     [/^관측 리소스 스코프\s*·\s*FOCUS 수집기\s+(.+)$/, (_m, s) => `Observed Resource Scope · FOCUS Collector ${tr(s)}`],
-    [/^관측\s+([\d,]+)건\s*·\s*권고\s+([\d,]+)건(.*)$/, (_m, a, b, r) => `${a} observations · ${b} recommendations${r ? " " + tr(r.trim()) : ""}`],
-    [/^관측\s+([\d,]+)\s*\/\s*권고\s+([\d,]+)$/, (_m, a, b) => `Obs ${a} / Rec ${b}`],
+    [/^관측\s+([\d,]+)건\s*·\s*권장 사항\s+([\d,]+)건(.*)$/, (_m, a, b, r) => `${a} observations · ${b} recommendations${r ? " " + tr(r.trim()) : ""}`],
+    [/^관측\s+([\d,]+)\s*\/\s*권장 사항\s+([\d,]+)$/, (_m, a, b) => `Obs ${a} / Rec ${b}`],
     [/^([\d,]+)개 예산$/, (_m, n) => `${n} budgets`],
     [/^([\d,]+)개 관측 리소스$/, (_m, n) => `${n} observed resources`],
     [/^([\d,]+)개 리소스$/, (_m, n) => `${n} resources`],
@@ -2064,7 +2064,7 @@
     [/^증거 수락\s+([\d,]+)건\s*·\s*기준선 완전성 완료$/, (_m, n) => `${n} evidence admitted · Baseline completeness verified`],
     [/^증거 수락\s+([\d,]+)건\s*·\s*최근 기준선 스냅샷 대기$/, (_m, n) => `${n} evidence admitted · Awaiting recent baseline snapshot`],
     [/^제어 루프 실측\s+([\d,]+)건\s*·\s*전이 커버리지\s+([\d,]+)구간\s*·\s*감사\s+([\d,]+)건$/, (_m, a, b, c) => `Control loop ${a} live · Transition coverage ${b} segments · ${c} audit events`],
-    [/^벤치마크 검증\s+([\d,]+)\s*\/\s*([\d,]+)건 통과$/, (_m, a, b) => `Benchmark verification ${a} / ${b} passed`],
+    [/^진단 시험\s+([\d,]+)\s*\/\s*([\d,]+)건 통과$/, (_m, a, b) => `Benchmark verification ${a} / ${b} passed`],
     [/^통합 위험 관문\s+([\d,]+)건 평가\s*·\s*승인 인계\s+([\d,]+)건$/, (_m, a, b) => `${a} unified risk gates evaluated · ${b} approval handovers`],
     [/^귀속 완료\s+([\d,]+)\s*\/\s*([\d,]+)건\s*\(미귀속\s+([\d,]+)건 별도 분리\)$/, (_m, a, b, c) => `Attributed ${a} / ${b} (${c} unattributed separated)`],
     [/^비용 관측\s+([\d,]+)건 정산 대조$/, (_m, n) => `${n} cost observations reconciled`],
@@ -2081,7 +2081,7 @@
     [/^안전 정책 위반 차단 준수율\s+([\d.]+%)$/, (_m, p) => `Policy-escape block compliance ${p}`],
     [/^장애 주입 자동 롤백 성공률\s+([\d.]+%)$/, (_m, p) => `Fault-injection auto-rollback success ${p}`],
     [/^독립 효과 사후 검증률\s+([\d.]+%)$/, (_m, p) => `Independent post-effect verification ${p}`],
-    [/^영향 반경 상한 준수율\s+([\d.]+%)$/, (_m, p) => `Blast-radius limit compliance ${p}`],
+    [/^영향 범위 상한 준수율\s+([\d.]+%)$/, (_m, p) => `Blast-radius limit compliance ${p}`],
     [/^상태 변경 귀속률\s+([\d.]+%)$/, (_m, p) => `State-change attribution rate ${p}`],
     [/^최근\s+(\d+)일\s+([\d,]+)\/([\d,]+)\s*통과(\s*·\s*평균\s+(\d+)초)?$/, (_m, d, a, b, _t, s) => `Last ${d}d ${a}/${b} passed${s ? ` · avg ${s}s` : ""}`],
     [/^평균\s+(\d+)초$/, (_m, s) => `Avg ${s}s`],
@@ -2161,7 +2161,7 @@
     [/^최근\s+([0-9]+[일시간분dhm]+)\s+실측 집계$/, (_m, p) => `Last ${tr(p)} Live Aggregation`],
     [/^(\d+)\.\s*(.+?)\s*평가 결과입니다\.\s*관측값:\s*(.+?)\s*\(임계치:\s*(.+)\)$/, (_m, num, title, obs, th) => `${num}. ${tr(title)} evaluation result. Observed: ${tr(obs)} (Threshold: ${tr(th)})`],
     [/^(\d+)\.\s*(.+?)\s*평가 결과입니다\.\s*(.+?)\s*\(([^)]+)\)$/, (_m, num, title, detail, th) => `${num}. ${tr(title)} evaluation result. ${tr(detail)} (${tr(th)})`],
-    [/^반복 운영 이벤트는 T0 결정론 규칙\(현재 실측 ([0-9.]+%), 토큰 0\)으로 먼저 해결하고, 분류는 T1, 잔여 모호성만 T2 모델을 호출해 AI 비용을 최소화합니다\.?$/, (_m, pct) => `Repeatable operational events are resolved first by T0 deterministic rules (currently ${pct} live, 0 tokens); T1 handles classification and T2 is invoked only for residual ambiguity to minimize AI cost.`],
+    [/^반복 운영 이벤트는 T0 정해진 규칙\(현재 실측 ([0-9.]+%), 토큰 0\)으로 먼저 해결하고, 분류는 T1, 잔여 모호성만 T2 모델을 호출해 AI 비용을 최소화합니다\.?$/, (_m, pct) => `Repeatable operational events are resolved first by T0 deterministic rules (currently ${pct} live, 0 tokens); T1 handles classification and T2 is invoked only for residual ambiguity to minimize AI cost.`],
     [/^([\d,]+)\s*\/\s*([\d,]+)개 표시 중$/, (_m, shown, total) => `Showing ${shown} / ${total}`],
     [/^([0-9:]+)\s*·\s*SRE·보류\s*\(([^)]+)\)$/, (_m, ts, mode) => `${ts} · SRE · Deferred (${tr(mode)})`],
     [/^([0-9:]+)\s*·\s*보안·위험관문\s*\(([^)]+)\)$/, (_m, ts, mode) => `${ts} · Security · Risk Gate (${tr(mode)})`],

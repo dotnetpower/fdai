@@ -209,6 +209,9 @@ the subject. In FinOps and product copy, translate `spend anomaly` as `비용 �
 `비용 이상 징후`, not `지출 이상`. Prefer `비용 급증` or `예상 범위를 벗어난 비용` when the
 source specifically describes a spike or baseline deviation.
 
+Product names and retired words come first from `config/plain-terms.json`: for example, `drift` is
+`기준과 달라진 설정`, and `fdai-xtask check-plain-terms` refuses `드리프트`.
+
 | English | Korean | English | Korean |
 |---------|--------|---------|--------|
 | planner | 플래너 | evidence in prose | 문맥에 따라 정보, 근거, 증거, 징후 |

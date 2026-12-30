@@ -47,6 +47,7 @@ fn values_are_checked_against_their_kind() {
         ("FDAI_PRIVATE_ALLOWED_DOMAINS", ".corp.example.com", ".corp.example.com"),
         ("FDAI_ALERT_EMAIL_TO", "a@example.com b@example.com", "a@example.com,b@example.com"),
         ("FDAI_SMTP_TLS_MODE", "PLAIN", "plain"),
+        ("FDAI_TELEGRAM_CHAT_ID", " -1001234567890 ", "-1001234567890"),
         ("FDAI_MANDATORY_POLICY_JSON", "{\"a\":1}", "{\"a\":1}"),
     ] {
         assert_eq!(normalize_value(spec(name), good).as_deref(), Ok(stored), "{name}");
@@ -62,6 +63,8 @@ fn values_are_checked_against_their_kind() {
         ("FDAI_PROD_SUBSCRIPTIONS", "not-a-guid"),
         ("FDAI_ALERT_EMAIL_TO", "a@example.com\r\nBcc: b@example.com"),
         ("FDAI_SLACK_BOT_TOKEN", "xapp-000000000000"),
+        ("FDAI_TELEGRAM_BOT_TOKEN", "xoxb-000000000000"),
+        ("FDAI_TELEGRAM_CHAT_ID", "https://t.me/ops"),
         ("FDAI_MANDATORY_POLICY_JSON", "[1]"),
         ("FDAI_SMTP_HOST", ""),
     ] {
@@ -212,4 +215,19 @@ fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+#[test]
+fn a_service_on_a_copy_of_the_database_uses_no_channel() {
+    let off = |name: &str, dsn: &str| super::channel_is_off(name, Some(dsn), false, false);
+    let token = "FDAI_TELEGRAM_BOT_TOKEN";
+    for copy in ["postgresql://u:p@127.0.0.1:55439/fdai", "postgresql+psycopg://u@localhost:5432/fdai2?sslmode=disable", "postgres://[::1]:5433/fdai"] {
+        assert!(off(token, copy) && off("FDAI_SLACK_BOT_TOKEN", copy) && off("FDAI_MAIL_LOGIC_APP_URL", copy), "{copy}");
+        assert!(!off("FDAI_DATABASE_URL", copy));
+        assert!(!super::channel_is_off(token, Some(copy), true, false) && !super::channel_is_off(token, Some(copy), false, true));
+    }
+    for own in ["postgresql://u:p@127.0.0.1:5432/fdai?options=-c%20role%3Dx", "postgresql://u@localhost/fdai", "postgresql://u@db.example.com:6432/other"] {
+        assert!(!off(token, own), "{own}");
+    }
+    assert!(!super::channel_is_off(token, None, false, false));
 }

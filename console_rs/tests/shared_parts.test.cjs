@@ -7,7 +7,7 @@ const { problemsIn } = require("./drawer_contract.cjs");
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
 const CSS = read("assets/css/fdai-console-parts.css").replace(/\/\*[\s\S]*?\*\//g, "");
-const JS = read("assets/js/shell/04b-parts.js");
+const JS = read("assets/js/shell/04b-parts.js") + read("assets/js/shell/04c-canvas.js");
 
 test("text sizes come from the six tokens", () => {
   const tokens = Object.fromEntries(Array.from(CSS.matchAll(/--fp-text-([\w-]+):\s*(\d+)px/g), (m) => [m[1], Number(m[2])]));
@@ -41,7 +41,8 @@ test("parts never build markup from text", () => {
 test("the binary and the reload mode serve the same files", () => {
   const rust = read("src/assets.rs");
   assert.match(rust, /include_str!\("\.\.\/assets\/js\/shell\/04b-parts\.js"\)/);
-  assert.match(read("assets/js/fdai-console-shell.js"), /shell\/04-panels-and-settings\.js \*\/\n\/\* @include: js\/shell\/04b-parts\.js/);
+  assert.match(rust, /include_str!\("\.\.\/assets\/js\/shell\/04b-parts\.js"\),\n\s*include_str!\("\.\.\/assets\/js\/shell\/04c-canvas\.js"\)/);
+  assert.match(read("assets/js/fdai-console-shell.js"), /shell\/04-panels-and-settings\.js \*\/\n\/\* @include: js\/shell\/04b-parts\.js \*\/\n\/\* @include: js\/shell\/04c-canvas\.js/);
   assert.match(rust, /asset_text\("css\/fdai-console-parts\.css", PARTS_CSS\)/);
 });
 

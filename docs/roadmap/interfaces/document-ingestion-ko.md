@@ -39,7 +39,7 @@ translation_revised: 2026-11-04
 ## 인제스트 파이프라인의 에이전트 소유
 
 문서 인제스트는 독립적인 결정 서비스를 만들지 않고 에이전트 주도 제어 루프를 재사용합니다.
-단계별 에이전트 맵, 타입이 지정된 객체, 승격 규율 및 필수 Saga 감사 경계는 [문서 인제스트 에이전트 소유권](document-ingestion-agent-ownership-ko.md)을 참조하세요.
+단계별 에이전트 맵, 타입이 지정된 객체, 실제 적용 전환 규율 및 필수 Saga 감사 경계는 [문서 인제스트 에이전트 소유권](document-ingestion-agent-ownership-ko.md)을 참조하세요.
 클라우드 참조 패키지는 출처 날짜, 서명 반입, 같은 승인 조건과 어휘 전용 색인을 유지합니다([수명 주기](cloud-resource-knowledge-lifecycle-ko.md)). 원본을 제외한 v2가 기본값이며, 명시적으로 선택하는 [구조화된 v3 확장](cloud-resource-knowledge-structured-rag-ko.md)은 개발 중입니다.
 
 ## 투입 구역 제품 계약
@@ -341,9 +341,9 @@ StorageV2 계정을 사용합니다. HNS 계정에는 Blob versioning을 사용�
 변경할 수 없는 보존과 legal 보류는 수집 정책으로 유지합니다. Customer-managed 키는
 업스트림에 하드코딩하는 값이 아니라 포크 정책 선택입니다.
 
-격리 구역 승격 전에 ADLS 어댑터는 통제된 HNS 상위 디렉터리를 각각 멱등적하게
+격리 구역 실제 적용 전환 전에 ADLS 어댑터는 통제된 HNS 상위 디렉터리를 각각 멱등적하게
 생성합니다. 이름 변경 응답이 유실된 경우 재시도는 통제된 대상이 존재하면 성공으로
-처리합니다. 출처와 대상 어느 쪽으로도 승격을 완료할 수 없을 때만 누락된 출처를
+처리합니다. 출처와 대상 어느 쪽으로도 실제 적용 전환을 완료할 수 없을 때만 누락된 출처를
 보고합니다.
 
 공개 콘솔은 인증된 게이트웨이를 통해 비공개 ADLS로 바이트를 스트림하고 SHA-256과 크기
@@ -425,7 +425,7 @@ Knowledge 인덱싱과 수동 정제는 이 묶음을 소비합니다. 온톨로
 문서/버전 신원을 유지합니다. 안정적인 버전 범위 조각 id로 재시도를 멱등적하게
 처리합니다.
 
-로컬 API와 워커는 같은 결정론적 로컬 embedding 알고리즘과 Docker PostgreSQL pgvector
+로컬 API와 워커는 같은 규칙 기반 로컬 embedding 알고리즘과 Docker PostgreSQL pgvector
 인덱스를 사용합니다. pgvector 어댑터는 데이터베이스 트랜잭션을 열기 전에 모든 임베딩을 계산하고, 하나의 문서
 버전을 원자적으로 교체하며 문서/버전 신원으로 삭제합니다. 수집에는 수집과
 명시적으로 허용된 접근 서술자 참조 집합이 모두 필요합니다. 같은 권한 적용 관계에서 범위가
@@ -508,7 +508,7 @@ Compound는 `127.0.0.1:8011`의 독립 문서 인제스트 API와 `127.0.0.1:801
 readiness 서버를 시작합니다. 두 서비스 모두 Docker PostgreSQL의 역할 범위 DSN을 사용합니다.
 출처 바이트와 derived envelope는 `.fdai/document-store`에 영속되고, lifecycle 이벤트는 Docker
 Redpanda를 사용하며, malware 검사는 Docker ClamAV를 사용하고, 검색/인덱스 vector는 같은
-결정론적 로컬 embedding 알고리즘을 사용합니다. 브라우저 인증은 계속 Entra를 사용합니다. 로컬
+규칙 기반 로컬 embedding 알고리즘을 사용합니다. 브라우저 인증은 계속 Entra를 사용합니다. 로컬
 launcher는 `FDAI_EXECUTION_VENUE=local`로 이러한 adapter를 선택합니다. Azure 배포는
 `FDAI_EXECUTION_VENUE=deployed`를 사용해 ADLS, Azure Database for PostgreSQL, Event Hubs,
 Azure embedding 및 managed identity를 선택합니다.
@@ -519,7 +519,7 @@ Microsoft Graph 사용자나 그룹을 해석하고, 보고선용 정확한 활�
 확인합니다. 신원에는 최소 권한 Graph 애플리케이션 역할인 `User.Read.All`과 `Group.Read.All`이
 필요합니다. 일치 항목이 없거나 모호하거나 충돌하거나 사용할 수 없으면 검토 전용으로
 보류합니다. 근거에 기반한 mixed-model `HandoverInterpreter`가 없으면 판단을 보류하면서
-결정론적 추출을 계속합니다. Report-line 소비자는 명시적 행과 지원되는 Office 표 셀을
+규칙 기반 추출을 계속합니다. Report-line 소비자는 명시적 행과 지원되는 Office 표 셀을
 허용하며 지원하지 않는 시각적 관계는 보류하고 API는 edge를 활성화하지 않습니다.
 Azure 구독 테넌트와 Microsoft 365 테넌트가 다르면 FDAI-native SharePoint 커넥터를
 사용합니다. Power Platform 커넥터는 제품 설계 참고 모델일 뿐이며 FDAI는 Power Platform
@@ -610,7 +610,7 @@ ADLS Gen2 출처/산출물 저장소, Microsoft Graph/SharePoint 델타 동기�
 | 배치 | 일반 구현 제공됨: DOCX paragraph/heading/표 cell, PPTX slide/형태/표 cell/speaker note 및 strict `pypdf` native PDF 페이지 블록. PDF 파싱은 encryption을 거부하고 바이트, 페이지, 객체, 단위 및 extracted-character 상한을 독립적으로 적용합니다. 파서 실패는 문서 내용 없이 정제된 오류 하나만 노출합니다. Scanned PDF는 OCR 경계가 연결된 경우에만 사용합니다. 미리 보기는 프로바이더 후속 작업입니다. |
 | 채널 근거 | 일반 구현 제공됨: 범위가 제한된 opaque Slack/Teams 메타데이터, credential-fetcher 경계, 바이트/해시 검증, 전체 protected 인제스트, reject-before-tool gating, citation-only `doc:` 참조. PNG/JPEG/GIF/WebP 서명은 metadata-only 묶음을 만들며 OCR 및 벤더 자격 증명 조립은 프로바이더 연결로 남습니다. |
 | 보호 | 일반 구현 제공됨: PDF/Office/컨테이너 암호화 감지, 다이제스트가 결합된 Purview/RMS 호환 검사, 영속 임대 기반 철회 확인, 원자적인 버전/조각 사용 중지, 재시도 가능한 산출물 정리, 위임된 독자 권한 확인, 범위가 제한된 추출 결과 미리 보기를 제공합니다. 프로바이더 엔드포인트 연결과 실제 철회 조정 근거는 배포 작업으로 남습니다. |
-| 커넥터와 규모 | 일부 제공됨: ADLS는 플러시된 업로드 접두부를 보존하고, 다시 전송된 바이트를 검증한 후 추가하며, 콘텐츠 다이제스트를 봉인하고, 영속 범위를 보고하고, 만료된 부분 객체를 제한된 수만 정리합니다. FDAI-native 교차 테넌트 SharePoint 커넥터는 비밀 없는 workload identity federation, 펜스가 적용된 Graph delta, 허용된 콘텐츠 redirect, 결정론적 업로드 식별자, 통제된 버전 binding, legal hold를 인식하는 삭제를 사용합니다. 측정된 용량 근거는 남아 있습니다. |
+| 커넥터와 규모 | 일부 제공됨: ADLS는 플러시된 업로드 접두부를 보존하고, 다시 전송된 바이트를 검증한 후 추가하며, 콘텐츠 다이제스트를 봉인하고, 영속 범위를 보고하고, 만료된 부분 객체를 제한된 수만 정리합니다. FDAI-native 교차 테넌트 SharePoint 커넥터는 비밀 없는 workload identity federation, 펜스가 적용된 Graph delta, 허용된 콘텐츠 redirect, 규칙 기반 업로드 식별자, 통제된 버전 binding, legal hold를 인식하는 삭제를 사용합니다. 측정된 용량 근거는 남아 있습니다. |
 
 롤아웃 순서는 다음과 같습니다.
 
@@ -656,7 +656,7 @@ ADLS Gen2 출처/산출물 저장소, Microsoft Graph/SharePoint 델타 동기�
 
 | 알아볼 내용 | 참고 자료 |
 |-------------|-----------|
-| 매뉴얼을 결정론적 산출물로 컴파일 | [매뉴얼 증류](../rules-and-detection/manual-distillation-ko.md) |
+| 매뉴얼을 규칙 기반 산출물로 컴파일 | [매뉴얼 증류](../rules-and-detection/manual-distillation-ko.md) |
 | Root-cause analysis의 knowledge 근거 | [관찰 가능성과 탐지](../rules-and-detection/observability-and-detection-ko.md) |
 | 데이터 분류, 보존, privacy 근거 | [데이터 거버넌스 and Privacy 근거](../architecture/data-governance-ko.md) |
 | Human 역할과 Entra 권한 확인 | [User RBAC and Entra 신원](user-rbac-and-identity-ko.md) |
@@ -668,4 +668,4 @@ ADLS Gen2 출처/산출물 저장소, Microsoft Graph/SharePoint 델타 동기�
 | 알아볼 내용 | 읽을 문서 |
 |-------------|-----------|
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/interfaces/document-ingestion.md) |
-| 임시 업로드, 승격, 산출물, 검증된 삭제 | [문서 수명 주기 거버넌스](document-lifecycle-governance-ko.md) |
+| 임시 업로드, 실제 적용 전환, 산출물, 검증된 삭제 | [문서 수명 주기 거버넌스](document-lifecycle-governance-ko.md) |

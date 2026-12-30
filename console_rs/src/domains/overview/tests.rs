@@ -1049,7 +1049,7 @@ fn overview_repo_resource_icons_match_all_azure_types_and_exist_on_disk() {
             "network.firewall-policy",
             "microsoft.network/firewallpolicies",
             "Resource",
-            "/azure-icons/waf-policy.svg",
+            "/azure-icons/firewall-policy.svg",
         ),
         (
             "api-gateway",

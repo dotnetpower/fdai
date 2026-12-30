@@ -132,7 +132,7 @@ cargo run --locked -p fdai-operator-service
 ## 어디에 뭐가 있나
 
 - [`services_rs/operator-service/src/main.rs`](../../../services_rs/operator-service/src/main.rs) - Axum 바이너리 진입점 및 라이브 서버 연결.
-- [`services_rs/operator-service/src/lib.rs`](../../../services_rs/operator-service/src/lib.rs) - 서비스 라우터 조립, 이관 핸들러 바인딩, 상태/메트릭 표면.
+- [`services_rs/operator-service/src/lib.rs`](../../../services_rs/operator-service/src/lib.rs) - 서비스 라우터 조립, 이관 핸들러 연결, 상태/메트릭 표면.
 - [`services_rs/operator-service/src/subscription_shield_projection.rs`](../../../services_rs/operator-service/src/subscription_shield_projection.rs) - 읽기 전용 구독 보안 투영.
 - [`crates/adapters/fdai-http-runtime/src/axum_server/`](../../../crates/adapters/fdai-http-runtime/src/axum_server/) 및 [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - 검증된 Axum 서버 수명 주기, CORS 정책, Entra JWT 인증 및 SSE 스트리밍.
 - [`crates/adapters/fdai-adapter-postgres/src/lib.rs`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs) - TLS(`tokio-rustls`) 및 타임아웃이 적용된 실제 비동기 PostgreSQL 드라이버.

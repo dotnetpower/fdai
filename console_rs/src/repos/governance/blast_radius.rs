@@ -116,6 +116,7 @@ pub async fn fetch_blast_radius_list(
          ORDER BY deg DESC, r.id LIMIT 12"
     );
 
+    crate::icon_catalog::refresh_image_products(db).await;
     let (t_res, c_res) = tokio::join!(
         db.query_single_readonly(&target_sql),
         db.query_single_readonly(&cand_sql),
@@ -136,9 +137,10 @@ pub async fn fetch_blast_radius_list(
                     let rtype = cell_str(row, 2);
                     let ptype = cell_str(row, 4);
                     let ot = cell_str(row, 5);
-                    let icon = crate::repos::overview::resource_icon_for(&rtype, &ptype, &ot);
+                    let id = cell_str(row, 0);
+                    let icon = crate::repos::overview::resource_icon_of(&id, &rtype, &ptype, &ot);
                     json!({
-                        "id": cell_str(row, 0),
+                        "id": id,
                         "name": cell_str(row, 1),
                         "resource_type": rtype,
                         "icon": icon,
@@ -172,7 +174,7 @@ pub async fn fetch_blast_radius_list(
     let target_ptype = cell_str(t_row, 4);
     let target_ot = cell_str(t_row, 5);
     let target_icon =
-        crate::repos::overview::resource_icon_for(&target_type, &target_ptype, &target_ot);
+        crate::repos::overview::resource_icon_of(&target_id, &target_type, &target_ptype, &target_ot);
     let q_tid = pg_quote_literal(&target_id);
     let target_is_subscription = target_type.eq_ignore_ascii_case("subscription")
         || target_type.to_ascii_lowercase().ends_with("/subscriptions")
@@ -364,7 +366,7 @@ pub async fn fetch_blast_radius_list(
         let ptype = cell_str(row, 8);
         let dname = resolve_ontology_display_name(&nid, &ot, &props);
         let sub_scope = extract_subscription_scope_from_id(&nid, &props);
-        let icon = crate::repos::overview::resource_icon_for(&rtype, &ptype, &ot);
+        let icon = crate::repos::overview::resource_icon_of(&nid, &rtype, &ptype, &ot);
         edges.push(json!({
             "source": parent_id,
             "target": nid,

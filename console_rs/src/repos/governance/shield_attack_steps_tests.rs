@@ -199,6 +199,13 @@ fn a_role_that_was_not_read_is_counted_and_opens_nothing() {
 }
 
 #[test]
+fn a_build_task_is_not_reached_through_its_registry() {
+    let resources = [("registry", "container-registry", Value::Null), ("task", "container-registry-task", Value::Null)];
+    let (steps, _) = steps_of(&resources, &["registry contains task"]);
+    assert!(steps.steps.is_empty());
+}
+
+#[test]
 fn a_security_group_that_keeps_the_internet_out_ends_the_path() {
     let with = |rules: Value| paths(&exposed_vm(blob_reader("rg"), rules), VM_LINKS).len();
     assert_eq!(with(json!([])), 0);
@@ -208,7 +215,10 @@ fn a_security_group_that_keeps_the_internet_out_ends_the_path() {
     // Blocking one port leaves the others open.
     let mut one_port = nsg_rule(100, "Deny", "*");
     one_port["properties"]["destinationPortRange"] = json!("22");
-    assert_eq!(with(json!([one_port, nsg_rule(200, "Allow", "*")])), 1);
+    assert_eq!(with(json!([one_port.clone(), nsg_rule(200, "Allow", "*")])), 1);
+    let mut same_port = nsg_rule(200, "Allow", "*");
+    same_port["properties"]["destinationPortRange"] = json!("22");
+    assert_eq!(with(json!([one_port.clone(), same_port])), 0, "the port that is blocked is the only one");
     // Keeping the cloud out leaves the rest of the internet.
     let cloud = nsg_rule(100, "Deny", "AzureCloud");
     assert_eq!(with(json!([cloud, nsg_rule(200, "Allow", "Internet")])), 1);

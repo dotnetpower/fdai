@@ -260,7 +260,11 @@ pub(crate) fn build_evidence_report_workbook_spec(
     let open_incidents = u64_at(eff_obj, "incidents_open").unwrap_or(0);
 
     let rules_sheet = build_operational_rules_sheet(rules_obj, locale);
-    let problems_sheet = build_problem_resources_sheet(problems_obj, locale);
+    let problems_sheet = build_problem_resources_sheet(
+        problems_obj,
+        crate::repos::evidence::left_out_note(payload, locale == WorkbookLocale::En, true),
+        locale,
+    );
     let assets_sheet = build_monitored_assets_sheet(assets_obj, locale);
     let governance_sheet = build_governance_assurance_sheet(const_obj, gov_obj, rules_obj, locale);
 
@@ -294,7 +298,7 @@ pub(crate) fn build_evidence_report_workbook_spec(
         },
         KpiCardSpec {
             label: locale
-                .pick("Deterministic Handling (T0/T1)", "결정론 처리율 (T0/T1)")
+                .pick("Deterministic Handling (T0/T1)", "규칙 기반 처리율 (T0/T1)")
                 .to_string(),
             value: KpiValueSource::Static {
                 value: det_pct.map(CellValue::Float).unwrap_or(CellValue::NotMeasured),
@@ -307,7 +311,7 @@ pub(crate) fn build_evidence_report_workbook_spec(
             delta_note: locale
                 .pick(
                     "Rule & policy resolved before T2 escalation",
-                    "T2 호출 전 결정론 정책·규칙 우선 해결",
+                    "T2 호출 전 규칙 기반 정책·규칙 우선 해결",
                 )
                 .to_string(),
             tone: match det_pct {
@@ -469,12 +473,15 @@ pub(crate) fn build_evidence_report_workbook_spec(
             problems_sheet,
             assets_sheet,
             governance_sheet,
-        ],
+        ]
+        .into_iter()
+        .chain(super::accepted_risks_sheet::accepted_risks_sheet(payload, locale))
+        .collect(),
     }
 }
 
 /// The text of `key`. An English workbook gets its English wording, or `fallback` when there is none.
-fn in_locale(item: &Value, key: &str, fallback: &str, locale: WorkbookLocale) -> String {
+pub(super) fn in_locale(item: &Value, key: &str, fallback: &str, locale: WorkbookLocale) -> String {
     let text = item.get(key).and_then(Value::as_str).unwrap_or("-");
     let lang = match locale {
         WorkbookLocale::Ko => wef_vector_pdf::PdfLang::Ko,
@@ -558,7 +565,7 @@ fn build_operational_rules_sheet(
         description: locale
             .pick(
                 "Deterministic T0/T1 rule evaluation volume, violations, pending human approvals, and compliance ratio.",
-                "결정론 T0/T1 규칙별 평가 건수, 위반·승인 대기 건수, 준수율(데이터 바) 상세 내역입니다.",
+                "규칙 기반 T0/T1 규칙별 평가 건수, 위반·승인 대기 건수, 준수율(데이터 바) 상세 내역입니다.",
             )
             .to_string(),
         category: SheetCategory::Governance,
@@ -601,6 +608,7 @@ fn build_operational_rules_sheet(
 
 fn build_problem_resources_sheet(
     problems_obj: Option<&Value>,
+    left_out: Option<String>,
     locale: WorkbookLocale,
 ) -> DetailSheetSpec {
     let mut rows: Vec<Vec<CellValue>> = Vec::new();
@@ -711,7 +719,8 @@ fn build_problem_resources_sheet(
                 "Consolidated operational attention queue across incidents, HIL approvals, code security, and posture anomalies.",
                 "운영 장애, 담당자 승인 대기(HIL), 코드 보안 사전 점검 항목, 노출·연계 위험을 통합 정리했습니다.",
             )
-            .to_string(),
+            .to_string()
+            + &left_out.map(|note| format!(" {note}")).unwrap_or_default(),
         category: SheetCategory::Security,
         columns: vec![
             col_text(locale.pick("Category", "분류"), Some(20.0), ColumnTotal::Count),
@@ -902,7 +911,7 @@ fn build_governance_assurance_sheet(
             let en = locale.pick("en", "ko") == "en";
             rows.push(vec![
                 CellValue::text("GATE"),
-                CellValue::text(locale.pick("Promotion Gate", "승격 게이트")),
+                CellValue::text(locale.pick("Promotion Gate", "실제 적용 조건")),
                 CellValue::text(name),
                 CellValue::text(crate::repos::governance::gate_state_text(item, en)),
                 CellValue::text(crate::repos::governance::gate_evidence_text(item, en)),
@@ -918,13 +927,13 @@ fn build_governance_assurance_sheet(
         title: locale
             .pick(
                 "Constitutional Zero-Violation & Promotion Gate Verification",
-                "FDAI 거버넌스 무위반 점검 · 승격 게이트 현황",
+                "FDAI 거버넌스 무위반 점검 · 실제 적용 조건 현황",
             )
             .to_string(),
         description: locale
             .pick(
                 "Zero-violation controls, core operating principles, and ActionType promotion gates. A control that was not counted reads Not measured.",
-                "무위반 통제, 핵심 운영 원칙의 근거, ActionType 승격 게이트 상태입니다. 위반을 세지 않은 통제는 미측정으로 표시합니다.",
+                "무위반 통제, 핵심 운영 원칙의 근거, ActionType 실제 적용 조건 상태입니다. 위반을 세지 않은 통제는 미측정으로 표시합니다.",
             )
             .to_string(),
         category: SheetCategory::Governance,
@@ -1248,7 +1257,7 @@ fn build_evidence_highlights(
     items
 }
 
-fn col_text(header: &str, min_width: Option<f64>, total: ColumnTotal) -> ColumnSpec {
+pub(super) fn col_text(header: &str, min_width: Option<f64>, total: ColumnTotal) -> ColumnSpec {
     ColumnSpec {
         header: header.to_string(),
         kind: ColumnKind::Text,
@@ -1259,7 +1268,7 @@ fn col_text(header: &str, min_width: Option<f64>, total: ColumnTotal) -> ColumnS
     }
 }
 
-fn col_kind(header: &str, kind: ColumnKind, total: ColumnTotal) -> ColumnSpec {
+pub(super) fn col_kind(header: &str, kind: ColumnKind, total: ColumnTotal) -> ColumnSpec {
     ColumnSpec {
         header: header.to_string(),
         kind,

@@ -158,7 +158,8 @@
   function openById(panelId, id) {
     const subscription = panelId === "settings-scope" && /^subscription:(.+)$/i.exec(String(id || ""));
     if (subscription) return answered("scope") && window.fdaiSettingsAzureScope.openScope(subscription[1]);
-    const own = panelId === "settings-diagnostics" ? window.fdaiSelfObservation?.openById(String(id || "")) : null;
+    const own = panelId === "settings-diagnostics" ? window.fdaiSelfObservation?.openById(String(id || ""))
+      : panelId === "settings-environment" ? window.fdaiVulnerabilityData?.openById(String(id || "")) : null;
     if (typeof own === "boolean") return own;
     const row = findRow(panelId, id);
     if (!row) return false;

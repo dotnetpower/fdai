@@ -370,5 +370,7 @@ and email the maintainer listed in
 
 ## License
 
-FDAI ships under MIT (see [LICENSE](LICENSE)); by opening a PR you
-agree to license your contribution under the same terms.
+FDAI is licensed under the Business Source License 1.1 (see [LICENSE](LICENSE)), except
+[`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/), which is licensed under the Apache License,
+Version 2.0. By opening a PR you agree to license your contribution under the same terms as the
+files it changes.

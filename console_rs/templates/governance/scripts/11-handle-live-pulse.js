@@ -43,15 +43,7 @@
       const lastPanelRefresh = Number(govLastPanelPulseRefreshMs.get(pid) || 0);
 
       if (pid === "ontology") {
-        // Non-destructive live-pulse refresh on Ontology Studio: NEVER reset camera zoom/pan, selected node, or open explorer
-        if (deltaWm > 0 && !livePulseRefreshing && (nowMs - lastPanelRefresh) >= 60000) {
-          govLastPanelPulseRefreshMs.set(pid, nowMs);
-          lastPulseGraphRefreshMs = nowMs;
-          livePulseRefreshing = true;
-          Promise.resolve(typeof probeLiveOntologyStates === "function" ? probeLiveOntologyStates() : null)
-            .then(() => (!isGovInteractionBlockedForPulse() && typeof probeLiveLineageSummary === "function" ? probeLiveLineageSummary() : null))
-            .finally(() => { livePulseRefreshing = false; });
-        }
+        if (deltaWm > 0) window.fdaiOntologyScreen?.pulse();
         return;
       }
 
@@ -251,22 +243,6 @@
           }
         }
       });
-
-      // 3. Persist active Ontology view tab within sessionStorage when URL has no explicit ?tab=
-      document.querySelectorAll('.panel-view[data-panel-id="ontology"] [data-graph-view-btn]').forEach((btn) => {
-        btn.addEventListener("click", () => {
-          try {
-            window.sessionStorage.setItem("fdai:gov:ontoTab", btn.getAttribute("data-graph-view-btn") || "instance");
-          } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
-        });
-      });
-      try {
-        const hasUrlTab = new URLSearchParams(location.search || "").has("tab");
-        const savedTab = !hasUrlTab ? window.sessionStorage.getItem("fdai:gov:ontoTab") : null;
-        if (savedTab && savedTab !== "instance" && activeGovernancePanelId() === "ontology") {
-          document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${CSS.escape(savedTab)}"]`)?.click();
-        }
-      } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
     })();
 
     if (!window.__govPulseWired) {
@@ -293,15 +269,10 @@
       window.addEventListener("fdai:timezone-change", (ev) => {
         window.__govActiveTimezone = ev?.detail?.tz || ev?.detail?.timezone || (window.fdaiTimezone && typeof window.fdaiTimezone.get === "function" ? window.fdaiTimezone.get() : "KST") || "KST";
         const pid = activeGovernancePanelId();
-        if (pid === "ontology") {
-          if (window.__ontoSelectedNodeObj && typeof updateOntologyInspectorForNode === "function") {
-            updateOntologyInspectorForNode(window.__ontoSelectedNodeObj, { exploreData: window.__ontoExploreLatest || null, isCenter: true });
-          }
-          if (typeof renderLineageInspectorTab === "function") renderLineageInspectorTab();
-        } else if (pid === "scope" && govScopeState.payload) {
+        if (pid === "scope" && govScopeState.payload) {
           drawScope();
-        } else if (pid === "architecture" && typeof archLastPayload !== "undefined" && archLastPayload && typeof hydrateLiveArchitecture === "function") {
-          hydrateLiveArchitecture(archLastPayload);
+        } else if (pid === "architecture") {
+          window.fdaiSystemMap.redraw();
         } else if (pid === "promotion-gates") {
           govActionControls.render();
         } else if (pid === "workflow-builder" && typeof syncWorkflowStudioUi === "function") {
@@ -327,26 +298,10 @@
         markGovDeepLinkDismissed(activeGovernancePanelId());
       }
     }, true);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) {
-        if (activeGovernancePanelId() === "ontology" && document.querySelector('.panel-view[data-panel-id="ontology"]')?.getAttribute("data-active-graph-view") === "lineage") {
-          scheduleLineageRender();
-        }
-      }
-    });
     // Wave 9 (R085/R088): Immediate Light ↔ Dark theme sync for WebGL/2D Canvas & SVG graphs + keyboard refresh on live badge
     if (typeof MutationObserver === "function") {
       const govThemeObserver = new MutationObserver(() => {
-        lastOnto3ZoneSig = "";
-        lastOntoKgSig = "";
-        lastOntoSchemaSig = "";
-        if (typeof scheduleLineageRender === "function") scheduleLineageRender();
-        if (activeGovernancePanelId() === "ontology" && liveOntologyGraphData) {
-          const ontoPanel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-          const tab = ontoPanel?.getAttribute("data-active-graph-view") || "instance";
-          if (tab === "knowledge") renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
-          else if (tab === "schema") renderLiveOntologySchemaSvg(liveOntologyGraphData);
-        } else if (activeGovernancePanelId() === "documents" && typeof renderDocOntologyTab === "function") {
+        if (activeGovernancePanelId() === "documents" && typeof renderDocOntologyTab === "function") {
           const curDoc = DOCS.find((d) => d.id === selectedDocId);
           if (curDoc) renderDocOntologyTab(curDoc);
         }
@@ -364,7 +319,7 @@
     async function prehydrateRemainingLivePanels() {
       if (bgPrehydrateStarted) return;
       bgPrehydrateStarted = true;
-      const order = ["scope", "ontology", "trust-routing", "architecture", "blast-radius", "knowledge", "repositories", "promotion-gates", "workflow-builder", "documents"];
+      const order = ["scope", "trust-routing", "architecture", "blast-radius", "knowledge", "repositories", "promotion-gates", "workflow-builder", "documents"];
       for (const pid of order) {
         if (!panelStates.has(pid)) {
           await probeGovernanceApi(pid, false);
@@ -398,17 +353,6 @@
       }
       if (e.target.closest("[data-panel-tab], [data-hub-trigger]")) {
         window.setTimeout(() => syncActiveGovernancePanelApi(false), 40);
-      }
-      if (e.target.closest('[data-graph-view-btn="lineage"]')) {
-        window.setTimeout(probeLiveLineageSummary, 40);
-      }
-      if (e.target.closest('[data-graph-view-btn="knowledge"], [data-graph-view-btn="schema"], [data-graph-view-btn="semantic"]')) {
-        if (!liveOntologyGraphData) window.setTimeout(probeLiveOntologyGraph, 40);
-      }
-      const ontoPicked = e.target.closest('.panel-view[data-panel-id="ontology"] .graph-node[data-resource-id], .panel-view[data-panel-id="ontology"] .graph-node[data-gnode-id], .panel-view[data-panel-id="ontology"] .tree-node-btn[data-gnode-id]');
-      if (ontoPicked) {
-        const rid = ontoPicked.getAttribute("data-resource-id") || ontoPicked.getAttribute("data-gnode-id") || "";
-        if (rid) selSetItem(rid);
       }
     });
     window.addEventListener("hashchange", () => {
@@ -445,15 +389,9 @@
       let selectedTitle = "";
       if (pid === "rules") selectedTitle = window.fdaiRulesSelectedTitle?.() || "";
       else if (pid === "documents") selectedTitle = DOCS.find((d) => d.id === item)?.name || "";
-      else if (pid === "architecture") selectedTitle = govInspectorTitleOf("archDetailInspector");
+      else if (pid === "architecture") selectedTitle = window.fdaiSystemMap.title();
       else if (pid === "workflow-builder") selectedTitle = govInspectorTitleOf("wfStepInspector");
-      else if (pid === "ontology") {
-        const activeOntoAside = document.querySelector('body > aside.wb-col-inspector.is-float-open')
-          || document.getElementById("ontoDetailInspector")
-          || document.getElementById("ontoKgDetailInspector")
-          || panel;
-        selectedTitle = govInspectorTitleOf(activeOntoAside?.id);
-      }
+      else if (pid === "ontology") selectedTitle = window.fdaiOntologyScreen?.title() || "";
       else selectedTitle = panel?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
       const subVal = document.querySelector("select[data-sub-filter]")?.value || "all";
       return {
@@ -558,21 +496,6 @@
         const pid = activeGovernancePanelId();
         if (pid === "scope") {
           if (govScopeState.payload) { govScopeState.page = 1; drawScopeFigures(false); renderScopeRows(); }
-        } else if (pid === "architecture") {
-          const archSel = document.getElementById("archScopeSelect");
-          if (archSel) {
-            const match = Array.from(archSel.options).find((o) => o.value === subVal || (subVal !== "all" && o.value.includes(subVal)));
-            if (match && archSel.value !== match.value) {
-              archSel.value = match.value;
-              archSel.dispatchEvent(new Event("change"));
-            }
-          }
-        } else if (pid === "ontology") {
-          const ontoInp = document.getElementById("ontoInstSearch");
-          if (ontoInp && subVal !== "all") {
-            ontoInp.value = subVal;
-            ontoInp.dispatchEvent(new Event("input"));
-          }
         }
         syncGovernanceChatContext();
       });
@@ -583,16 +506,6 @@
     window.addEventListener("popstate", () => {
       window.setTimeout(() => {
         const pid = activeGovernancePanelId();
-        if (pid === "ontology") {
-          const sp = new URLSearchParams(location.search || "");
-          const tabParam = sp.get("tab") || "";
-          const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
-          const mappedTab = aliasMap[tabParam] || tabParam || "instance";
-          const curTab = document.querySelector('.panel-view[data-panel-id="ontology"]')?.getAttribute("data-active-graph-view") || "instance";
-          if (mappedTab !== curTab) {
-            document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${CSS.escape(mappedTab)}"]`)?.click();
-          }
-        }
         applyDeepLinkSelection(pid, undefined, { fromPopstate: true });
         syncGovernanceChatContext();
       }, 30);
@@ -600,90 +513,17 @@
     function applyUrlStateToActivePanel(params, restoreSelection = true, opts = {}) {
       if (!params || applyingGovernanceUrlState) return Promise.resolve();
       const pid = activeGovernancePanelId();
+      if (pid === "ontology") { window.fdaiOntologyScreen?.arrive(); return Promise.resolve(); }
       const selItem = selGetItem();
       applyingGovernanceUrlState = true;
       try {
-        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "automation-blueprints": "govBpSearchInput" }[pid];
+        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", "automation-blueprints": "govBpSearchInput" }[pid];
         const searchInput = searchId ? document.getElementById(searchId) : null;
         if (searchInput && searchInput.value !== (params.q || "")) {
           searchInput.value = params.q || "";
           searchInput.dispatchEvent(new Event("input", { bubbles: true }));
         }
-        if (pid === "architecture") {
-          const desiredScope = params.scope || "";
-          const targetNode = selItem || params.node || "";
-          const resolvedArchId = targetNode && typeof resolveArchTargetNodeId === "function"
-            ? resolveArchTargetNodeId(targetNode, archLastPayload)
-            : (targetNode && archNodesById.has(targetNode) ? targetNode : "");
-          if (desiredScope && desiredScope !== archCurrentScope) {
-            archCurrentScope = desiredScope;
-            selectedArchNodeId = resolvedArchId || null;
-            panelStates.delete("architecture");
-            probeGovernanceApi("architecture", true);
-          } else if (targetNode && !resolvedArchId && window.__archLastFetchedItem !== targetNode) {
-            window.__archLastFetchedItem = targetNode;
-            selectedArchNodeId = null;
-            panelStates.delete("architecture");
-            probeGovernanceApi("architecture", true);
-          } else if (resolvedArchId && resolvedArchId !== selectedArchNodeId) {
-            selectArchNode(resolvedArchId, {
-              updateUrl: false,
-              openInspector: true,
-              scrollCanvas: true,
-              highlightFocus: true,
-              focusContainerId: archLastPayload?.focused_container_id || ""
-            });
-          }
-          if (params.view === "netpath") {
-            switchArchViewMode("netpath", false);
-            const srcSel = document.getElementById("archPathSrc");
-            const dstSel = document.getElementById("archPathDst");
-            if (srcSel && params.src && archNodesById.has(params.src)) srcSel.value = params.src;
-            if (dstSel && params.dst && archNodesById.has(params.dst)) dstSel.value = params.dst;
-            updateArchPath(false);
-          } else if (params.view === "topology" || params.view === "topo") {
-            switchArchViewMode("topo", false);
-          }
-          const archPanel = document.querySelector('.panel-view[data-panel-id="architecture"]');
-          if (archPanel && typeof archActiveEdgeFilters !== "undefined") {
-            const allLayers = ["traffic", "pe", "peering", "security"];
-            const rawLayers = params.layers ? String(params.layers).trim() : "";
-            const nextSet = rawLayers === "none"
-              ? new Set()
-              : (rawLayers
-                ? new Set(rawLayers.split(",").map((s) => s.trim()).filter((k) => allLayers.includes(k)))
-                : new Set(allLayers));
-            archActiveEdgeFilters.clear();
-            nextSet.forEach((k) => archActiveEdgeFilters.add(k));
-            archPanel.querySelectorAll("[data-svg-edge-filter]").forEach((cb) => {
-              const kind = cb.getAttribute("data-svg-edge-filter") || "";
-              cb.checked = archActiveEdgeFilters.has(kind);
-            });
-            if (typeof applyArchEdgeFilters === "function") applyArchEdgeFilters();
-          }
-        } else if (pid === "ontology") {
-          const aliasMap = { instances: "instance", graph: "knowledge", lineage: "lineage", schema: "schema", semantic: "semantic" };
-          const rawTab = params.tab || params.view || "";
-          const mapped = aliasMap[rawTab] || rawTab || "instance";
-          const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-          const btn = panel?.querySelector(`[data-graph-view-btn="${CSS.escape(mapped)}"]`);
-          if (btn && panel.getAttribute("data-active-graph-view") !== mapped) btn.click();
-          if (params.insp_tab && typeof activateOntoInspTab === "function") {
-            activateOntoInspTab(params.insp_tab);
-          }
-          if (params.lin_tab) {
-            const ltBtn = panel?.querySelector(`.lin-tab-btn[data-lin-tab="${CSS.escape(params.lin_tab)}"]`);
-            if (ltBtn && !ltBtn.classList.contains("is-active")) ltBtn.click();
-          }
-          if (params.lin_lod && mapped === "lineage") {
-            const lodBtn = panel?.querySelector(`[data-lin-lod="${CSS.escape(String(params.lin_lod))}"]`);
-            if (lodBtn && !lodBtn.classList.contains("is-active")) lodBtn.click();
-          }
-          if (params.kg_focus === "ego" && mapped === "knowledge") {
-            const fBtn = document.getElementById("fdaiOntologyKgFocusToggle");
-            if (fBtn && fBtn.getAttribute("aria-pressed") !== "true") fBtn.click();
-          }
-        } else if (pid === "scope") {
+        if (pid === "scope") {
           const saSel = document.getElementById("govScopeActionFilter");
           const saVal = params.scope_action || "all";
           if (saSel && saSel.value !== saVal) {
@@ -744,7 +584,7 @@
       } finally {
         applyingGovernanceUrlState = false;
       }
-      const targetItem = selItem || (pid === "architecture" ? params.node : "") || "";
+      const targetItem = selItem || "";
       return restoreSelection && !opts?.fromPulse ? applyDeepLinkSelection(pid, targetItem, opts) : Promise.resolve();
     }
 
@@ -765,79 +605,18 @@
         const params = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
         Promise.resolve(applyUrlStateToActivePanel(params, false)).then(async () => {
           await probeGovernanceApi(nextPid, false);
-          if (nextPid === "ontology") {
-            window.requestAnimationFrame(() => {
-              const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-              const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
-              if (activeTab === "instance") {
-                const instSvg = panel?.querySelector('[data-graph-view-pane="instance"] svg.graph-canvas-svg');
-                if (liveOntologyItems.length > 0 && (!instSvg || instSvg.childElementCount <= 1) && typeof loadLiveOntologyExplore === "function") {
-                  loadLiveOntologyExplore("");
-                }
-              } else if (activeTab === "knowledge") {
-                lastOntoKgSig = "";
-                if (liveOntologyGraphData && typeof renderLiveOntologyKnowledgeGraph === "function") {
-                  renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
-                } else if (typeof ensureOntologyTabHydrated === "function") {
-                  ensureOntologyTabHydrated("knowledge");
-                }
-              } else if (activeTab === "schema") {
-                lastOntoSchemaSig = "";
-                if (liveOntologyGraphData && typeof renderLiveOntologySchemaSvg === "function") {
-                  renderLiveOntologySchemaSvg(liveOntologyGraphData);
-                } else if (typeof ensureOntologyTabHydrated === "function") {
-                  ensureOntologyTabHydrated("schema");
-                }
-              } else if (activeTab === "semantic") {
-                if (liveOntologyGraphData && typeof renderLiveOntologySemanticTriples === "function") {
-                  renderLiveOntologySemanticTriples(liveOntologyGraphData);
-                } else if (typeof ensureOntologyTabHydrated === "function") {
-                  ensureOntologyTabHydrated("semantic");
-                }
-              } else if (activeTab === "lineage") {
-                if (linGraphState?.data && typeof scheduleLineageRender === "function") {
-                  scheduleLineageRender();
-                } else if (typeof ensureOntologyTabHydrated === "function") {
-                  ensureOntologyTabHydrated("lineage");
-                }
-              }
-            });
-          }
         });
       });
       Promise.resolve().then(async () => {
         const initParams = window.FdaiUrlState ? window.FdaiUrlState.get() : {};
         const pid = activeGovernancePanelId();
         const initItem = selGetItem();
-        if (pid === "architecture" && initParams.scope) {
-          archCurrentScope = initParams.scope;
-        }
-        if (pid === "architecture" && (initItem || initParams.node)) {
-          selectedArchNodeId = initItem || initParams.node;
-        }
         await applyUrlStateToActivePanel(initParams, false);
         await probeGovernanceApi(pid, false);
       });
       window.addEventListener("fdai:locale-change", () => {
         const pid = activeGovernancePanelId();
-        if (pid === "ontology") {
-          const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-          const activeTab = panel?.getAttribute("data-active-graph-view") || "instance";
-          if (activeTab === "instance" && typeof loadLiveOntologyExplore === "function") {
-            lastOnto3ZoneSig = "";
-            loadLiveOntologyExplore(liveOntologySelectedNodeId || "");
-          } else if (activeTab === "knowledge" && liveOntologyGraphData && typeof renderLiveOntologyKnowledgeGraph === "function") {
-            lastOntoKgSig = "";
-            renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
-          } else if (activeTab === "schema" && liveOntologyGraphData && typeof renderLiveOntologySchemaSvg === "function") {
-            lastOntoSchemaSig = "";
-            renderLiveOntologySchemaSvg(liveOntologyGraphData);
-          } else if (activeTab === "semantic" && liveOntologyGraphData && typeof renderLiveOntologySemanticTriples === "function") {
-            renderLiveOntologySemanticTriples(liveOntologyGraphData);
-          } else if (activeTab === "lineage" && linGraphState?.data && typeof scheduleLineageRender === "function") {
-            scheduleLineageRender();
-          }
-        } else if (["knowledge", "documents", "repositories"].includes(pid)) {
+        if (["knowledge", "documents", "repositories"].includes(pid)) {
           renderDocsTable();
           renderKnowledgeScreen();
           renderRepositoryScreen();

@@ -95,6 +95,75 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 .sl-int .sl-int-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 0; }
 .sl-int .sl-int-step + .sl-int-step, .sl-int .sl-int-divide { border-top: 1px solid var(--cs-hairline-soft); }
 .sl-int .sl-int-step[hidden] { display: none; }
+
+/* Marks of the messengers and other connections */
+.sl-icon-store { position: absolute; width: 0; height: 0; overflow: hidden; }
+.sl-brand { flex: 0 0 auto; width: 20px; height: 20px; color: var(--cs-text-soft); }
+.sl-named { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+
+/* Choosing the messenger: one tile each, with its state */
+.sl-int .sl-msgr-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 2px var(--fp-pad-x) 12px; }
+.sl-int .sl-msgr-tab { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-md); background: var(--cs-card); color: var(--cs-text); font: inherit; text-align: left; cursor: pointer; transition: border-color 140ms ease, background-color 140ms ease; }
+.sl-int .sl-msgr-tab .sl-brand { width: 28px; height: 28px; }
+.sl-int .sl-msgr-tab:hover { border-color: var(--cs-edge); }
+.sl-int .sl-msgr-tab.is-active { border-color: var(--sig-live); background: color-mix(in srgb, var(--sig-live) 7%, var(--cs-card)); box-shadow: inset 0 0 0 1px var(--sig-live); }
+.sl-int .sl-msgr-name { display: grid; gap: 1px; min-width: 0; }
+.sl-int .sl-msgr-name strong { font-size: 14px; }
+.sl-int .sl-msgr-name small { color: var(--cs-text-soft); font-size: 12px; }
+.sl-int .sl-msgr-state { margin-left: auto; }
+
+/* Connecting Telegram */
+.sl-int .sl-tg-steps { display: grid; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-md); }
+.sl-int .sl-tg-steps[hidden] { display: none; }
+.sl-int .sl-tg-steps, .sl-int .sl-tg-step, .sl-int .sl-tg-body { grid-template-columns: minmax(0, 1fr); }
+.sl-int #slTeamsChat .sl-tg-head { flex-wrap: wrap; }
+.sl-int #slTeamsChat code { white-space: normal; overflow-wrap: anywhere; }
+.sl-int .sl-tg-step { display: grid; gap: 12px; padding: 14px 16px; }
+.sl-int .sl-tg-step + .sl-tg-step, .sl-int #slA1TelegramBackRow { border-top: 1px solid var(--cs-hairline-soft); }
+.sl-int #slA1TelegramBackRow { padding: 12px 16px; }
+.sl-int .sl-tg-step.is-waiting .sl-tg-head { opacity: .55; }
+.sl-int .sl-tg-head { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: 14px; }
+.sl-int .sl-tg-value { min-width: 0; color: var(--cs-text-soft); font-size: 13px; overflow-wrap: anywhere; }
+.sl-int .sl-tg-head > .cs-btn { margin-left: auto; }
+.sl-int .sl-tg-body { display: grid; gap: 12px; padding-left: 32px; }
+.sl-int .sl-tg-body[hidden] { display: none; }
+.sl-int .sl-tg-facts { display: grid; gap: 6px; margin: 10px 0 14px; font-size: 13px; }
+.sl-int .sl-tg-facts > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; }
+.sl-int .sl-tg-facts dt { color: var(--cs-text-soft); }
+.sl-int .sl-tg-facts dd { margin: 0; }
+.sl-int .sl-tg-line { display: flex; gap: 8px; align-items: stretch; }
+.sl-int .sl-tg-line > .cs-input { flex: 1 1 auto; min-width: 0; max-width: 520px; }
+.sl-int .sl-tg-line > .cs-btn { flex: 0 0 auto; }
+.sl-int .sl-tg-note { font-size: 13px; color: var(--cs-text-soft); }
+.sl-int .sl-tg-note:empty { display: none; }
+.sl-int [data-tone="bad"] { color: var(--sig-sec); }
+.sl-int [data-tone="good"] { color: var(--sig-live); }
+.sl-int .sl-tg-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sl-int .sl-tg-way { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--cs-edge); border-radius: var(--cs-radius-md); background: var(--cs-card); color: var(--cs-text); text-decoration: none; }
+.sl-int .sl-tg-way .cs-act-ico { position: absolute; top: 14px; right: 14px; color: var(--cs-text-soft); }
+.sl-int .sl-tg-way[href]:hover { border-color: var(--sig-live); }
+.sl-int .sl-tg-way:not([href]) { opacity: .55; }
+.sl-int .sl-tg-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
+.sl-int .sl-tg-wait > .cs-btn { margin-left: auto; }
+.sl-int .sl-tg-wait > [role="status"] { flex: 1 1 200px; min-width: 0; }
+.sl-int .sl-tg-spin { width: 14px; height: 14px; border: 2px solid var(--cs-hairline); border-top-color: var(--sig-live); border-radius: 50%; animation: sl-tg-spin 900ms linear infinite; }
+.sl-int .sl-tg-spin[hidden] { display: none; }
+@keyframes sl-tg-spin { to { transform: rotate(1turn); } }
+.sl-int .sl-tg-chats { display: grid; gap: 8px; }
+.sl-int .sl-tg-chats:empty { display: none; }
+.sl-int .sl-tg-chat { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-md); }
+.sl-int .sl-tg-chat .sl-two-line { min-width: 0; overflow-wrap: anywhere; }
+.sl-int .sl-tg-chat small { color: var(--cs-text-soft); font-size: 12px; }
+.sl-int .sl-tg-more > summary { width: fit-content; cursor: pointer; font-size: 13px; color: var(--cs-text-soft); }
+.sl-int .sl-tg-more[open] > summary { margin-bottom: 8px; }
+.sl-int .sl-tg-more .wb-item-sub { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .sl-int .sl-tg-spin { animation: none; } }
+@media (max-width: 720px) {
+  .sl-int .sl-msgr-tabs, .sl-int .sl-tg-ways { grid-template-columns: minmax(0, 1fr); }
+  .sl-int .sl-tg-body { padding-left: 0; }
+  .sl-int .sl-tg-line { flex-wrap: wrap; }
+  .sl-int .sl-tg-line > .cs-input { flex-basis: 100%; }
+}
 .sl-int .sl-int-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 20px; }
 /* The mail and alert cards keep their own forms and take the look of the shared card */
 .sl-int .settings-group { min-width: 0; padding: 0 0 16px; gap: 14px; border: 1px solid var(--cs-edge); border-radius: var(--cs-radius); background: var(--cs-card); box-shadow: var(--cs-card-lift); overflow: hidden; }

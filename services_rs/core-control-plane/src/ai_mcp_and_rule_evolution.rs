@@ -594,13 +594,13 @@ pub fn synthesize_unknown_vuln_rule_candidate(
 
     let reason_ko = if eligible_for_shadow_promotion {
         format!(
-            "30일 리플레이 백테스트 통과(정밀도 {:.2}%, 오탐률 {:.2}%): Shadow 모드 승격 및 Var(HIL) 승인 요청 가능.",
+            "30일 리플레이 백테스트 통과(정밀도 {:.2}%, 오탐률 {:.2}%): Shadow 모드 전환 및 Var(HIL) 승인 요청 가능.",
             f64::from(precision_bps) / 100.0,
             f64::from(fp_bps) / 100.0
         )
     } else {
         format!(
-            "백테스트 게이트 미충족(정밀도 {:.2}%, 오탐률 {:.2}%, 정상샘플 {}건): 후보 보류(Shadow 승격 차단).",
+            "백테스트 게이트 미충족(정밀도 {:.2}%, 오탐률 {:.2}%, 정상샘플 {}건): 후보 보류(Shadow 실제 적용 차단).",
             f64::from(precision_bps) / 100.0,
             f64::from(fp_bps) / 100.0,
             replay_total_benign
@@ -657,7 +657,7 @@ pub fn synthesize_unknown_vuln_rule_candidate_with_hot(
     if negative_ledger.is_blocked(&candidate.structural_pattern, invariant_id) {
         candidate.eligible_for_shadow_promotion = false;
         candidate.reason_ko = String::from(
-            "Negative Conformance 원장에 이미 기각 이력이 등록된 패턴이므로 중복 Shadow 승격을 영구 차단했습니다.",
+            "Negative Conformance 원장에 이미 기각 이력이 등록된 패턴이므로 중복 Shadow 실제 적용 전환을 영구 차단했습니다.",
         );
         return (candidate, None);
     }
@@ -692,7 +692,7 @@ pub fn synthesize_unknown_vuln_rule_candidate_with_hot(
     {
         candidate.eligible_for_shadow_promotion = false;
         candidate.reason_ko = format!(
-            "HOT 승격 게이트 차단({}): Brier {:.4}, 드리프트 {:.4} - Shadow 승격을 보류합니다.",
+            "HOT 실제 적용 조건 차단({}): Brier {:.4}, 분포 변화 {:.4} - Shadow 실제 적용 전환을 보류합니다.",
             settlement.verdict_summary,
             settlement.hot_brier_error,
             settlement.hot_calibration_drift

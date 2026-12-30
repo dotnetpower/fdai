@@ -76,6 +76,8 @@ async fn p0_01_azure_update_routes_enforce_csrf_origin_content_type_and_remote_m
         "/v1/azure-installations/update/dry-run",
         "/v1/azure-installations/update",
         "/v1/azure-installations/update/abort",
+        "/v1/azure-installations/vulnerability-data/review",
+        "/v1/azure-installations/vulnerability-data/apply",
     ] {
         let (code, _) = send_custom(addr.port(), "POST", path, &[], Some(String::from("{}"))).await;
         assert_eq!(code, StatusCode::UNSUPPORTED_MEDIA_TYPE, "path={path}");

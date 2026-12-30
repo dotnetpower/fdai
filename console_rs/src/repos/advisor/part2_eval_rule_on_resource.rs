@@ -1652,7 +1652,7 @@ pub fn build_review_fix_plan(rule: &EvaluatedRuleSummary, target_resource_ids: &
         })).collect::<Vec<_>>(),
         "pantheon_pipeline": [
             { "step": 1, "agent": "Bragi", "role": "Intent & Context Briefing", "role_ko": "의도·컨텍스트 브리핑", "status": "ready", "detail": format!("Packaged {} target resource(s) and ontology evidence", count), "detail_ko": format!("대상 리소스 {}개와 확인된 설정을 모았습니다", count) },
-            { "step": 2, "agent": "Mimir", "role": "Rule & ActionType Binding", "role_ko": "규칙 · ActionType 바인딩", "status": "ready", "detail": format!("{} ({})", rule.action_type_ref, rule.waf_ref) },
+            { "step": 2, "agent": "Mimir", "role": "Rule & ActionType Binding", "role_ko": "규칙 · ActionType 연결", "status": "ready", "detail": format!("{} ({})", rule.action_type_ref, rule.waf_ref) },
             { "step": 3, "agent": "Odin", "role": "Cross-Pillar Mediation", "role_ko": "교차 필러 충돌 중재", "status": "ready", "detail": rule.odin_verdict_ko, "detail_ko": rule.odin_verdict_ko },
             { "step": 4, "agent": "Forseti", "role": "Risk & Policy Verdict", "role_ko": "위험도·정책 판정", "status": if execution_blocked { "blocked" } else { "ready" }, "detail": format!("Risk {} · Downtime {} · Fail-Closed={}", rule.risk_tier, rule.downtime_class, execution_blocked), "detail_ko": format!("위험 등급 {} · 다운타임 분류 {} · Fail-Closed 차단={}", rule.risk_tier, rule.downtime_class, execution_blocked) },
             { "step": 5, "agent": "Var", "role": "Independent Human Approval", "role_ko": "독립 담당자 승인", "status": if execution_blocked { "blocked" } else { "pending_approval" }, "detail": "Console stays read-only and routes to approval queue (hil-queue) or Fix PR review", "detail_ko": "콘솔은 읽기 전용 권한 경계를 유지하며 승인 큐(hil-queue) 또는 Fix PR 리뷰로 라우팅" },

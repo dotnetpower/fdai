@@ -1362,9 +1362,9 @@ pub(crate) fn humanize_incident_text_ko(raw: &str) -> String {
     }
     if low.contains("configuration baseline drift") || low.contains("baseline drift reconciled") {
         return if res_label.is_empty() {
-            String::from("구성 기준선 편차(Drift) 감지 및 정합성 확인")
+            String::from("기준과 달라진 설정 감지 및 정합성 확인")
         } else {
-            format!("{res_label} 구성 기준선 편차(Drift) 확인")
+            format!("{res_label} 기준과 달라진 설정 확인")
         };
     }
     if low.contains("connection pool")

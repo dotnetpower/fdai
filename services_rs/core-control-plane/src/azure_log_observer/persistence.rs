@@ -3,10 +3,17 @@
 
 use super::activity_record;
 use super::metrics::MetricsOutcome;
-use super::{format_utc_rfc3339_offset_secs, current_unix_secs, five_minute_slot_iso, sha256_hex, ActivityLogOutcome, LogAnalyticsOutcome, LOG_OBSERVER_SOURCE_IDENTITY};
+use super::activity_alerts::Threat;
+use super::{format_utc_rfc3339_offset_secs, current_unix_secs, five_minute_slot_iso, sha256_hex, ActivityLogEventItem, ActivityLogOutcome, LogAnalyticsOutcome, LOG_OBSERVER_SOURCE_IDENTITY};
 use crate::agent_runtime::{ObservedAnomaly, METRIC_STRESS};
+use crate::operational_alert_dispatcher::{
+    alert_id, record_security_alert, send_security_alert, AlertSeverity, OperationalAlertEvent,
+};
+use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 pub(super) async fn persist_metrics_outcome(
     client: &mut PgWireClient,
@@ -184,11 +191,36 @@ pub(super) async fn persist_logs_outcome(
     Ok(())
 }
 
+/// What a cycle did not store. The next read has to start before it.
+#[derive(Debug, Default)]
+pub(super) struct Left {
+    /// The time of the oldest such event of a subscription, by its scope.
+    pub(super) waiting_since: BTreeMap<String, i64>,
+    /// Threats that the Console does not have, so they raise their alert again.
+    pub(super) unrecorded: BTreeSet<String>,
+}
+
+impl Left {
+    fn add(&mut self, ev: &ActivityLogEventItem) {
+        if let Some(at) = parse_iso8601_utc_ms(&ev.timestamp) {
+            let oldest = self.waiting_since.entry(ev.scope_ref.clone()).or_insert(at);
+            *oldest = at.min(*oldest);
+        }
+    }
+}
+
+/// How long a cycle stores events beyond its usual number, such as after a stop.
+pub(super) const STORE_LIMIT: Duration = Duration::from_secs(60);
+
+/// `threats` are the events that raise an alert now. Any other threat raised its alert before.
 pub(super) async fn persist_activity_outcome(
     client: &mut PgWireClient,
     outcome: &ActivityLogOutcome,
+    threats: &HashMap<String, Threat>,
+    limit: Duration,
     now_iso: &str,
-) -> Result<(), String> {
+) -> Result<Left, String> {
+    let (started, mut left) = (Instant::now(), Left::default());
     let reason_codes: Vec<&str> = if outcome.error.is_some() {
         vec!["activity_log_error"]
     } else {
@@ -261,16 +293,21 @@ pub(super) async fn persist_activity_outcome(
         let running_since = format_utc_rfc3339_offset_secs(-activity_record::RUNNING_IS_RECORDED_AFTER_S);
         let mut others = 0;
         let mut waiting = 0;
+        // Refused since the last event that was stored. An event that the database refuses while it
+        // takes others must not hold the start of the next read back for ever.
+        let mut refused = Vec::new();
         for ev in &outcome.events {
-            let threat_hits = ev.threat_hits();
+            let new_threat = threats.get(&ev.event_id);
+            let threat_hits = if new_threat.is_some() { ev.threat_hits() } else { Vec::new() };
             // The limit protects the cycle time. It never applies to a threat, and what is left over
             // follows in the next cycle, because it is not remembered as stored.
             if threat_hits.is_empty() {
                 if activity_record::was_stored(&ev.event_id) {
                     continue;
                 }
-                if others >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE {
+                if others >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE && started.elapsed() >= limit {
                     waiting += 1;
+                    left.add(ev);
                     continue;
                 }
                 others += 1;
@@ -301,7 +338,10 @@ pub(super) async fn persist_activity_outcome(
                     &props_str, &ev.scope_ref, &ev.operation, &ev.operation_status, obs_ts,
                 ).await {
                     is_stored = false;
+                    refused.push(ev);
                     eprintln!("[azure-log-observer] activity journal insert error: {err}");
+                } else {
+                    refused.clear();
                 }
             }
             // The series explains symptoms by changes, so reads, health events, and requests that did not
@@ -317,7 +357,7 @@ pub(super) async fn persist_activity_outcome(
             if is_stored && (row_key.is_some() || !activity_record::may_be_recorded_later(ev)) {
                 activity_record::remember_stored(&ev.event_id);
             }
-            if let Some(top_hit) = threat_hits.first() {
+            if let (Some(top_hit), Some(threat)) = (threat_hits.first(), new_threat) {
                 let clean_eid: String = ev
                     .event_id
                     .chars()
@@ -348,10 +388,32 @@ pub(super) async fn persist_activity_outcome(
                         "synthetic": false
                     });
                     let _ = upsert_state_kv(client, &kv_key, &kv_val).await;
-                    crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(client, "activity_threat_hit", crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(top_hit.rule.severity.as_str()), &ev.scope_ref, &ev.resource_id, top_hit.rule.id, format!("Activity Threat {}: {}", top_hit.rule.id, top_hit.rule.title), format!("{} on {} ({})", ev.operation, ev.resource_id, top_hit.rule.mitre), clean_eid, obs_ts).await;
+                    let event = OperationalAlertEvent {
+                        source: String::from(crate::azure_log_observer_telemetry::ALERT_SOURCE),
+                        alert_kind: String::from("activity_threat_hit"),
+                        severity: AlertSeverity::parse_lossy(top_hit.rule.severity.as_str()),
+                        subscription_id: ev.scope_ref.clone(),
+                        resource_id: ev.resource_id.clone(),
+                        title: format!("Activity Threat {}: {}", top_hit.rule.id, top_hit.rule.title),
+                        summary: format!("{} on {} ({})", ev.operation, ev.resource_id, top_hit.rule.mitre),
+                        recommended_guard: Some(String::from("azure_diagnostic_settings_and_telemetry_watchdog")),
+                        evidence_digest: clean_eid,
+                        observed_at: obs_ts.to_string(),
+                    };
+                    // A second person who does the same is an alert of its own.
+                    let part = format!("{}|{}", top_hit.rule.id, ev.caller);
+                    let (is_untold, stored) = record_security_alert(client, &event, &part).await;
+                    if stored.is_err() {
+                        refused.push(ev);
+                        left.unrecorded.insert(threat.key.clone());
+                    }
+                    if is_untold && threat.sends_message {
+                        send_security_alert(client, &alert_id(&event, &part), &event).await;
+                    }
                 }
             }
         }
+        refused.into_iter().for_each(|ev| left.add(ev));
         if waiting > 0 {
             eprintln!("[azure-log-observer] {waiting} activity events wait for the next cycle");
         }
@@ -381,7 +443,7 @@ pub(super) async fn persist_activity_outcome(
             .await;
         }
     }
-    Ok(())
+    Ok(left)
 }
 
 async fn upsert_state_kv(client: &mut PgWireClient, key: &str, value: &Value) -> Result<(), String> {

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teams 시안</title>
+<style>
+:root{--bg:#f4f6f9;--fg:#14202e;--sub:#5a6878;--line:#dbe1e8;--card:#fff;--on:#14202e;--onfg:#fff;--ok:#107c41;--mid:#a5480f;--no:#c4314b}
+body.dark{--bg:#0e141b;--fg:#e8edf3;--sub:#9aa8b7;--line:#283442;--card:#151d27;--on:#e8edf3;--onfg:#14202e;--ok:#6ccb8f;--mid:#f7a35c;--no:#f1707b}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+button,input{font:inherit;color:inherit}button{cursor:pointer}
+button:focus-visible,summary:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #2f7de1;outline-offset:2px}
+.wrap{max-width:1320px;margin:0 auto;padding:24px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--sub);font-size:14px;margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:12px 20px;margin:18px 0}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:3px}
+.seg button{border:0;background:none;padding:7px 14px;border-radius:6px;color:var(--sub);min-height:36px}
+.seg button[aria-pressed=true]{background:var(--on);color:var(--onfg);font-weight:600}
+.lab{display:inline-flex;align-items:center;gap:8px;color:var(--sub);font-size:14px}
+
+/* comparison */
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.cmp{border-collapse:collapse;width:100%;min-width:860px;table-layout:fixed}.cmp thead td{width:150px}
+.cmp th,.cmp td{padding:13px 16px;text-align:left;vertical-align:top;border-top:1px solid var(--line)}
+.cmp thead th{border-top:0;font-size:16px}.cmp thead small{display:block;font-weight:400;color:var(--sub);font-size:13px}
+.cmp tbody th{font-weight:600;color:var(--sub)}
+.ok,.mid,.no{font-weight:700;display:block}.ok{color:var(--ok)}.mid{color:var(--mid)}.no{color:var(--no)}
+.src{color:var(--sub);font-size:13px;margin-top:14px}.src a{color:inherit}
+
+/* Teams frame */
+.win{--b:#fff;--t:#242424;--s:#616161;--l:#e0e0e0;--p:#5b5fc7;--r:#ebebeb;--k:#f5f5f5;--g:#0f766e;--gs:#dcebe8;--red:#c4314b;--org:#c2570c;--blu:#2f6fd0;--gry:#8a94a0;--grn:#107c41;
+ display:grid;grid-template-columns:64px minmax(0,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--k);color:var(--t);min-height:720px}
+.dark .win{--b:#2b2b2b;--t:#f5f5f5;--s:#adadad;--l:#454545;--p:#7f85f5;--r:#141414;--k:#1f1f1f;--g:#4fd1c0;--gs:#1f3d3a;--red:#f1707b;--org:#f7a35c;--blu:#7db4f5;--gry:#9aa4af;--grn:#6ccb8f}
+.rail{background:var(--r);padding:10px 4px;display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--s)}
+.rail span{text-align:center;padding:8px 0;border-radius:6px}.rail .on{background:var(--b);color:var(--p);font-weight:700}
+.rail i{display:block;font-style:normal;font-size:18px;line-height:1.3}
+.win.phone{max-width:400px;margin:0 auto;grid-template-columns:minmax(0,1fr)}.phone .rail{display:none}
+.top{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--l);background:var(--b);font-weight:700}
+.top small{font-weight:400;color:var(--s)}.top .r{margin-left:auto}
+.feed{padding:18px;max-width:860px}.phone .feed{padding:12px}
+.post{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;margin-bottom:22px}
+.av{width:34px;height:34px;border-radius:50%;background:#0b1f3a;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+.who{font-size:13px;color:var(--s)}.who b{color:var(--t);margin-right:6px}
+
+/* card */
+.ac{background:var(--b);border:1px solid var(--l);border-radius:8px;overflow:hidden;margin-top:6px}
+.hd{padding:12px 18px;border-bottom:1px solid var(--l)}.hd span{color:var(--red);font-weight:700;font-size:13px}
+.hd h2{font-size:18px;line-height:1.4;margin:2px 0 0}
+.bd{padding:14px 18px 18px}.bd p{margin:0 0 14px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;margin-bottom:14px}.phone .two{grid-template-columns:minmax(0,1fr);gap:14px}
+.bd h3,.ans h3{font-size:14px;margin:0 0 8px}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 14px;margin:0;font-size:14px}dt{color:var(--s)}dd{margin:0}
+.tbl{overflow-x:auto;border:1px solid var(--l);border-radius:6px;margin:0 0 14px}
+.tbl table{border-collapse:collapse;width:100%;font-size:14px}
+.tbl th,.tbl td{padding:8px 12px;text-align:left;border-top:1px solid var(--l)}.tbl tr:first-child>*{border-top:0}
+.tbl th{color:var(--s);font-weight:600;background:var(--k)}.n{text-align:right!important;font-variant-numeric:tabular-nums}
+.steps{display:flex;gap:0;margin:0 0 16px;padding:0;list-style:none;font-size:13px}
+.steps li{flex:1;border-top:3px solid var(--l);padding:7px 6px 0 0;color:var(--s)}.steps .d{border-color:var(--grn);color:var(--t)}.steps .w{border-color:var(--org);color:var(--t);font-weight:700}
+.bt{border:1px solid var(--l);background:none;border-radius:4px;padding:7px 14px;font-weight:600;margin:0 8px 8px 0;min-height:36px}.bt.p{background:var(--p);border-color:var(--p);color:#fff}.dark .bt.p{color:#1a1a1a}
+.fold{border-top:1px solid var(--l);margin-top:8px;padding-top:12px;font-size:14px}.fold ul{margin:0;padding-left:18px}
+.ch{width:100%;height:auto;display:block}.ch text{fill:var(--s);font-size:11px}.ch .v{fill:var(--t);font-weight:600}
+.leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--s)}.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+
+/* tab */
+.tabs{display:flex;gap:18px;padding:0 18px;background:var(--b);border-bottom:1px solid var(--l);font-size:14px;color:var(--s)}
+.tabs span{padding:9px 0}.tabs .on{color:var(--t);font-weight:700;box-shadow:inset 0 -2px var(--p)}
+.con{display:grid;grid-template-columns:220px minmax(0,1fr);height:640px}.phone .con{grid-template-columns:minmax(0,1fr)}.phone .con>aside{display:none}
+.con aside{border-right:1px solid var(--l);padding:14px;background:var(--b);font-size:14px;overflow:auto}
+.con aside b{display:block;font-size:12px;color:var(--s);margin:14px 0 6px}
+.con aside button{display:block;width:100%;text-align:left;border:0;background:none;border-radius:6px;padding:8px}.con aside button:hover{background:var(--k)}
+.con aside .new{background:var(--gs);color:var(--g);font-weight:700;text-align:center}
+.chat{display:flex;flex-direction:column;min-height:0}
+.log{flex:1;overflow:auto;padding:18px}.log>*{max-width:760px;margin:0 auto 16px}
+.q{width:max-content;max-width:80%!important;background:var(--gs);border-radius:12px;padding:9px 14px;margin-right:max(0px,calc(50% - 380px))!important}
+.ans{background:var(--b);border:1px solid var(--l);border-radius:10px;padding:16px 18px}.ans p{margin:0 0 12px}
+.ans .bt.p{background:var(--g);border-color:var(--g)}
+.sug{display:grid;grid-template-columns:1fr 1fr;gap:10px}.phone .sug{grid-template-columns:1fr}
+.sug button{border:1px solid var(--l);background:var(--b);border-radius:8px;padding:12px 14px;text-align:left}.sug small{display:block;color:var(--s)}
+form{display:flex;gap:8px;margin:0 18px 14px;border:1.5px solid var(--g);border-radius:12px;padding:8px;background:var(--b)}
+form input{flex:1;min-width:0;border:0;background:none;padding:6px 8px;outline-offset:0}form button{border:0;background:var(--g);color:#fff;border-radius:8px;padding:6px 16px;font-weight:700}.dark form button{color:#10201e}
+.block{max-width:520px;margin:120px auto 0;text-align:center;padding:0 20px}.block h2{font-size:19px;margin:0 0 6px}.block p{color:var(--s);margin:0 0 18px}
+.ev summary{cursor:pointer;font-weight:600;font-size:14px}.ev ul{margin:8px 0 0;padding-left:18px;font-size:14px;color:var(--s)}
+#note{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--on);color:var(--onfg);padding:10px 16px;border-radius:8px;font-size:14px;max-width:90vw}
+@media(max-width:760px){.wrap{padding:16px 12px}.win{grid-template-columns:minmax(0,1fr)}.rail{display:none}.two,.sug,.con{grid-template-columns:minmax(0,1fr)}.con>aside{display:none}.steps{font-size:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Teams 시안</h1><p class="sub">이름과 수치는 가상입니다. 메시지를 보내거나 설정을 바꾸지 않습니다.</p>
+<div class="bar">
+  <div class="seg" id="view" role="group" aria-label="보기"></div>
+  <div class="lab" id="devL">기기 <span class="seg" id="dev" role="group" aria-label="기기"></span></div>
+  <div class="lab" id="netL">콘솔 접속 <span class="seg" id="net" role="group" aria-label="콘솔 접속 범위"></span></div>
+  <div class="seg" id="theme" role="group" aria-label="화면 밝기"></div>
+</div>
+<main id="out"></main>
+</div>
+<div id="note" role="status" hidden></div>
+<script>
+const S = { view: "cmp", dev: "pc", net: "any", theme: "light" };
+const OPT = {
+  view: [["cmp", "세 방법 비교"], ["card", "1. 풍부한 카드"], ["tab", "2. Teams 앱 탭"]],
+  dev: [["pc", "PC"], ["phone", "휴대폰"]],
+  net: [["any", "어디서나"], ["policy", "사내망 (브라우저 정책 있음)"], ["private", "사내망 (정책 없음)"]],
+  theme: [["light", "밝게"], ["dark", "어둡게"]],
+};
+const $ = (q, r = document) => r.querySelector(q);
+const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let timer;
+const say = (t) => { const n = $("#note"); n.textContent = t; n.hidden = false; clearTimeout(timer); timer = setTimeout(() => (n.hidden = true), 2600); };
+const table = (head, rows) => `<div class="tbl"><table><tr>${head.map((h, i) => `<th scope="col"${i === head.length - 1 ? ' class="n"' : ""}>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c, i) => `<td${i === r.length - 1 ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</table></div>`;
+const bars = (data, hot) => { const top = Math.max(...data.map((d) => d[1])); const w = 320 / data.length;
+  return `<svg class="ch" viewBox="0 0 320 130" role="img" aria-label="${data.map((d) => d.join(" ")).join(", ")}">${data.map(([l, v], i) => { const h = Math.max(2, (v / top) * 85);
+    return `<rect x="${i * w + 5}" y="${108 - h}" width="${w - 10}" height="${h}" rx="3" fill="var(--${i === hot ? "red" : "gry"})"/><text class="v" x="${i * w + w / 2}" y="${103 - h}" text-anchor="middle">${v}</text><text x="${i * w + w / 2}" y="123" text-anchor="middle">${l}</text>`; }).join("")}</svg>`; };
+const donut = (data) => { const sum = data.reduce((a, d) => a + d[1], 0); let at = 0; const C = 2 * Math.PI * 40;
+  return `<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="${data.map((d) => d[0] + " " + d[1] + "건").join(", ")}">${data.map(([, v, c]) => { const len = (v / sum) * C; const s = `<circle cx="60" cy="60" r="40" fill="none" stroke="var(--${c})" stroke-width="18" stroke-dasharray="${Math.max(0, len - 2)} ${C}" stroke-dashoffset="${-at}" transform="rotate(-90 60 60)"/>`; at += len; return s; }).join("")}<text x="60" y="66" text-anchor="middle" font-size="20" font-weight="700" fill="var(--t)">${sum}</text></svg><div class="leg" style="flex-direction:column">${data.map(([l, v, c]) => `<span><i style="background:var(--${c})"></i>${l} ${v}건</span>`).join("")}</div></div>`; };
+
+const LINK = { any: "콘솔에서 확인하기", policy: "콘솔 열기 (사내망)", private: "콘솔 열기 (사내망)" };
+const frame = (rail, top, body) => `<div class="win${S.dev === "phone" ? " phone" : ""}"><nav class="rail" aria-label="Teams 메뉴">${[["🔔", "활동"], ["💬", "채팅"], ["👥", "팀"], ["🟢", "FDAI"]].map(([i, t]) => `<span class="${t === rail ? "on" : ""}"><i>${i}</i>${t}</span>`).join("")}</nav><div>${top}${body}</div></div>`;
+
+const DELETED = [["AKS 클러스터", "rg-shop-aks", "1"], ["가상 머신", "rg-shop-app", "38"], ["디스크", "rg-shop-app", "41"], ["그 밖", "2개 그룹", "14"]];
+function card() {
+  return frame("팀", `<div class="top"># 운영 알림 <small>shop-platform</small></div>`, `<div class="feed"><div class="post"><div class="av">FDAI</div><div><div class="who"><b>FDAI</b>오전 2:36</div>
+  <article class="ac"><div class="hd"><span>● 심각 · 운영</span><h2>한 계정이 10분 안에 리소스 94개를 삭제했습니다</h2></div><div class="bd">
+  <ol class="steps"><li class="d">발견<br>02:35</li><li class="d">원인 확인<br>02:36</li><li class="w">담당자 확인<br>대기 중</li><li>해결</li></ol>
+  <div class="two"><div><h3>10분마다 삭제한 수</h3>${bars([["02:00", 2], ["02:10", 0], ["02:20", 5], ["02:30", 94], ["02:40", 31]], 3)}</div>
+  <div><h3>요약</h3><dl><dt>구독</dt><dd>shop-production</dd><dt>실행 계정</dt><dd>ops.admin@example.com</dd><dt>기준</dt><dd>10분에 20개</dd><dt>발견 시각</dt><dd>12월 30일 02:35</dd></dl></div></div>
+  <h3>삭제된 리소스</h3>${table(["종류", "리소스 그룹", "수"], DELETED)}
+  <p><b>지금 할 일</b><br>계정 담당자에게 직접 한 작업인지 확인하세요. 아니면 계정을 잠그고 남은 리소스를 점검하세요.</p>
+  <button class="bt p" data-say="${S.net === "any" ? "콘솔의 이 알림 화면이 열립니다." : "사내망이나 VPN에서만 열립니다."}">${LINK[S.net]}</button><button class="bt" data-fold="ev" aria-expanded="false">근거 보기</button><button class="bt" data-fold="tr" aria-expanded="false">추적 정보</button>
+  <div class="fold" id="ev" hidden><ul><li>02:31부터 02:40까지 Azure 활동 로그에 삭제 94건이 남았습니다.</li><li>같은 계정이 지난 30일 동안 하루에 삭제한 수는 최대 6개입니다.</li><li>이 시간에 등록된 작업이나 변경 요청은 없습니다.</li></ul></div>
+  <div class="fold" id="tr" hidden><dl><dt>판단 근거</dt><dd>FDAI 필수 모니터링</dd><dt>규칙</dt><dd>bulk-delete</dd><dt>알림 번호</dt><dd>7c1e04ab93d2f586</dd></dl></div>
+  ${S.net === "any" ? "" : `<p class="sub" style="margin:6px 0 0">콘솔은 사내망이나 VPN에서 열립니다.</p>`}
+  </div></article></div></div></div>`);
+}
+
+const ANSWERS = {
+  "지금 심각한 알림이 몇 건이야?": () => `<p><b>열린 알림 12건 중 심각은 3건입니다.</b></p>${donut([["심각", 3, "red"], ["높음", 5, "org"], ["중간", 4, "blu"]])}${table(["알림", "대상", "발견"], [["리소스 94개 삭제", "rg-shop-app", "02:35"], ["백업 실패가 3일째 이어짐", "vault-shop", "01:10"], ["DB 저장 공간 91%", "pg-shop", "00:42"]])}<button class="bt p" data-ask="첫 번째 알림의 원인을 알려줘">첫 번째 원인 보기</button>${EV("알림 저장소에서 02:41에 읽었습니다.", "해결된 알림은 뺐습니다.")}`,
+  "첫 번째 알림의 원인을 알려줘": () => `<p><b>사람이 직접 실행한 삭제로 보입니다.</b> 자동 작업의 흔적은 없습니다.</p>${bars([["02:00", 2], ["02:10", 0], ["02:20", 5], ["02:30", 94], ["02:40", 31]], 3)}<p style="margin-top:12px">ops.admin@example.com 계정이 Azure 포털에서 리소스 그룹 두 곳을 지웠습니다.</p><button class="bt p" data-say="승인 화면이 같은 탭에서 열립니다.">계정 잠금 승인 요청 보기</button>${EV("Azure 활동 로그 94건", "로그인 기록 1건", "변경 요청 0건")}`,
+  "이번 달 비용이 왜 늘었어?": () => `<p><b>지난달보다 18% 늘었습니다.</b> 가장 큰 이유는 가상 머신입니다.</p>${table(["항목", "지난달", "이번 달"], [["가상 머신", "$4,120", "$5,310"], ["PostgreSQL", "$1,480", "$1,510"], ["저장소", "$620", "$640"]])}${EV("Azure 비용 데이터, 12월 29일까지")}`,
+};
+const EV = (...e) => `<details class="ev"><summary>근거 ${e.length}개</summary><ul>${e.map((x) => `<li>${x}</li>`).join("")}</ul></details>`;
+const QS = [["지금 심각한 알림이 몇 건이야?", "심각도별 수와 목록"], ["이번 달 비용이 왜 늘었어?", "항목별 비교"], ["첫 번째 알림의 원인을 알려줘", "시간대별 흐름과 근거"]];
+let log = [];
+function tab() {
+  const top = `<div class="top">FDAI <small>shop-platform</small></div><div class="tabs"><span class="on">AI 채팅</span></div>`;
+  if (S.net === "private") return frame("FDAI", top, `<div class="block"><h2>콘솔을 Teams 안에서 열 수 없습니다</h2><p>회사 브라우저 정책이 사내 주소를 막고 있습니다.<br>새 창에서는 바로 열립니다.</p><button class="bt p" data-say="회사 PC의 브라우저에서 FDAI 채팅이 열립니다.">새 창에서 채팅 열기</button></div>`);
+  const body = log.length ? log.map((m) => (m.q ? `<div class="q">${esc(m.q)}</div>` : `<div class="ans">${m.a}</div>`)).join("") : `<div class="sug">${QS.map(([q, s]) => `<button data-ask="${q}"><b>${q}</b><small>${s}</small></button>`).join("")}</div>`;
+  return frame("FDAI", top, `<div class="con"><aside><button class="new" data-new>+ 새 대화</button><b>오늘</b>${QS.map(([q]) => `<button data-ask="${q}">${q}</button>`).join("")}</aside><section class="chat"><div class="log" id="log">${body}</div><form><input aria-label="질문" placeholder="리소스, 장애, 운영 이력을 물어보세요"><button>보내기</button></form></section></div>`);
+}
+function ask(q) {
+  log.push({ q }, { a: `<p style="margin:0">확인하고 있습니다…</p>` }); draw();
+  const at = log.length - 1, mine = log;
+  setTimeout(() => { mine[at].a = ANSWERS[q] ? ANSWERS[q]() : `<p style="margin:0">시안에서는 준비된 질문 세 개에만 답합니다.</p>`; if (S.view === "tab" && log === mine) draw(); }, 600);
+}
+
+const ROWS = [
+  ["모습", ["표, 그래프, 단계, 접는 근거, 버튼", "ok", "알림에 충분"], ["콘솔 채팅 화면 그대로", "ok", "콘솔과 같음"], ["대화마다 카드로 답", "mid", "카드 수준"]],
+  ["질문하기", ["버튼으로 콘솔을 열어 질문", "no", "안 됨"], ["Teams 안에서 바로 질문", "ok", "됨"], ["Teams 채팅과 채널에서 질문", "ok", "됨"]],
+  ["콘솔 채팅에 비해 빠지는 것", ["질문, 이어지는 대화, 승인. 한 장은 28KB까지", "mid", "많음"], ["거의 없음. 파일 저장과 새 창은 확인 필요", "ok", "거의 없음"], ["실시간 화면, 대화 목록, 넓은 표", "mid", "일부"]],
+  ["관리자 작업", ["지금 연결한 주소를 그대로 사용", "ok", "없음"], ["Entra 앱 등록에 Teams 로그인 추가, 관리자 동의, Teams 관리 센터에 앱 올리기", "mid", "한 번 필요"], ["Azure Bot 만들기, 앱 등록, Teams 앱 올리기, 공개 입구 만들기", "no", "가장 많음"]],
+  ["비용", ["지금 연결을 그대로 사용", "ok", "추가 없음"], ["탭 자체의 요금은 없음", "ok", "추가 없음"], ["Teams 대화는 요금표에 무료. 공개 입구의 비용이 따로 듦", "mid", "입구 비용"]],
+  ["사내망 전용 설치", ["FDAI가 밖으로 보내기만 함", "ok", "됨"], ["Edge와 Chrome이 사내 주소를 다른 사이트 안에 넣는 것을 막음. 회사 브라우저 정책이 필요하고, 없으면 새 창으로 열기", "mid", "조건부"], ["Microsoft가 부를 수 있는 공개 https 주소가 꼭 필요하고, 허용할 IP 목록도 제공되지 않음", "no", "안 됨"]],
+  ["주소와 인증서", ["조건 없음", "ok", "없음"], ["https와 공인 또는 회사가 신뢰하는 인증서. 자체 서명은 안 됨", "mid", "필요"], ["공개 https 주소", "no", "필요"]],
+  ["휴대폰", ["카드는 보임. 그래프는 확인 필요", "ok", "됨"], ["사내망 설치는 휴대폰 VPN 필요", "mid", "조건부"], ["카드로 답을 봄", "ok", "됨"]],
+  ["FDAI에서 할 일", ["카드 꾸미기만", "ok", "작음"], ["Teams 안 표시 허용, Teams 로그인, 좁은 화면 손질", "mid", "중간"], ["봇 서버와 본인 확인", "no", "큼"]],
+];
+function cmp() {
+  const cell = ([text, tone, word]) => `<td><span class="${tone}">${word}</span>${text}</td>`;
+  const L = "https://learn.microsoft.com/en-us/";
+  const src = [["카드 버튼과 요소", L + "microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using"], ["그래프", L + "microsoftteams/platform/task-modules-and-cards/cards/charts-in-adaptive-cards"], ["탭 조건", L + "microsoftteams/platform/tabs/how-to/tab-requirements"], ["Teams 로그인", L + "microsoftteams/platform/tabs/how-to/authentication/tab-sso-register-aad"], ["Edge의 사내 주소 제한", L + "deployedge/ms-edge-local-network-access"], ["봇의 공개 주소", L + "azure/bot-service/bot-service-resources-faq-security"], ["채널 글 읽기 제한", L + "graph/api/resources/teams-api-overview"], ["봇 요금", "https://azure.microsoft.com/en-us/pricing/details/bot-services/"]];
+  return `<div class="scroll"><table class="cmp"><thead><tr><td></td><th scope="col">1. 풍부한 카드<small>알림용으로 추천</small></th><th scope="col">2. Teams 앱 탭<small>채팅용으로 추천</small></th><th scope="col">3. Teams 봇 대화<small>공개 주소가 있을 때만</small></th></tr></thead><tbody>${ROWS.map(([h, ...c]) => `<tr><th scope="row">${h}</th>${c.map(cell).join("")}</tr>`).join("")}</tbody></table></div>
+  <p class="src">아직 확인하지 못한 것: 지금 쓰는 연결로 보낸 표와 그래프가 실제로 보이는지, Teams PC 앱도 사내 주소를 막는지. 둘 다 시험이 필요합니다.</p>
+  <p class="src">3번의 대안으로 FDAI가 Teams 채널 글을 주기적으로 읽는 방법도 보았지만, Microsoft가 하루 한 번만 허용해 대화에는 쓸 수 없습니다.</p>
+  <p class="src">공식 문서: ${src.map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`).join(" · ")}</p>`;
+}
+
+function draw() {
+  document.body.classList.toggle("dark", S.theme === "dark");
+  for (const k in OPT) $("#" + k).innerHTML = OPT[k].map(([v, t]) => `<button data-set="${k}" data-v="${v}" aria-pressed="${S[k] === v}">${t}</button>`).join("");
+  $("#devL").hidden = $("#netL").hidden = S.view === "cmp";
+  $("#out").innerHTML = { cmp, card, tab }[S.view]();
+  const l = $("#log"); if (l) { const q = l.querySelectorAll(".q"); if (q.length) l.scrollTop = q[q.length - 1].offsetTop - l.offsetTop - 12; }
+}
+addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset;
+  if (d.set) { S[d.set] = d.v; draw(); $(`[data-set=${d.set}][data-v=${d.v}]`).focus(); }
+  else if (d.fold) { const f = $("#" + d.fold); f.hidden = !f.hidden; b.setAttribute("aria-expanded", !f.hidden); }
+  else if (d.ask) ask(d.ask);
+  else if ("new" in d) { log = []; draw(); }
+  else if (d.say) say(d.say);
+});
+addEventListener("submit", (e) => { e.preventDefault(); const q = $("form input").value.trim(); if (q) ask(q); });
+draw();
+</script>
+</body>
+</html>

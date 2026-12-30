@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 pub(super) const SCOPE_HREF: &str = "/settings/scope";
 pub(super) const ALERT_INTAKE_HREF: &str = "/settings/integrations#slAzureAlertIntakeCard";
+pub(super) const ENVIRONMENT_HREF: &str = "/settings/environment";
 pub(super) const DEFINITIONS_HREF: &str = "/governance/rules?framework=mandatory-monitoring";
 
 /// Console-only causes for controls that no engine advisory explains.
@@ -25,8 +26,12 @@ pub(super) enum Fix {
     Scope,
     /// Settings > integrations: the Azure alert intake card.
     AlertIntake,
-    /// The definition of the first affected control.
-    Definition,
+    /// Operating rules > mandatory monitoring: the setting with this name, changed with clicks.
+    Setup(&'static str),
+    /// Settings > environment: a saved value that the services read when they start.
+    Environment,
+    /// FDAI fills it by itself as records arrive.
+    Learned,
     /// The definition list.
     DefinitionList,
     /// Only the environment or Azure can fix it: where to apply, and the exact text to copy.
@@ -84,7 +89,7 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
     guide(
         "observer_disabled_by_policy",
         ("Mandatory monitoring is turned off", "필수 관제가 꺼져 있음"),
-        instruct(CORE_ENV, "FDAI_MANDATORY_MONITORING_ENABLED=true"),
+        Fix::Environment,
     ),
     guide(
         "policy_file_load_failed",
@@ -94,7 +99,7 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
     guide(
         "background_scheduler_disabled_by_policy",
         ("Scheduled checks are turned off", "주기 점검이 꺼져 있음"),
-        instruct(CORE_ENV, "FDAI_MANDATORY_SCHEDULER_ENABLED=true"),
+        Fix::Environment,
     ),
     guide(
         "collector_feed_unobserved",
@@ -129,6 +134,11 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
         "activity_log_direct_read",
         ("Activity Log is read directly from Azure", "Activity Log를 Azure에서 직접 읽는 중"),
         Fix::NothingToDo,
+    ),
+    guide(
+        "activity_log_direct_read_scoped",
+        ("Only the chosen resource groups are visible", "고른 리소스 그룹의 작업만 보임"),
+        Fix::Scope,
     ),
     guide(
         "activity_log_direct_read_partial",
@@ -189,65 +199,65 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
         Fix::AlertIntake,
     ),
     // Allowlists, baselines and thresholds
-    guide("empty_approved_webjobs", ("No approved WebJobs listed", "승인된 WebJob 목록이 비어 있음"), Fix::Definition),
+    guide("empty_approved_webjobs", ("No approved WebJobs listed", "승인된 WebJob 목록이 비어 있음"), Fix::Setup("apps")),
     guide(
         "empty_cicd_principals_allowlist",
         ("No deployment identities listed", "배포 파이프라인 ID 목록이 비어 있음"),
-        Fix::Definition,
+        Fix::Setup("work"),
     ),
-    guide("empty_allowed_key_callers", ("No approved key readers listed", "키 조회 허용 목록이 비어 있음"), Fix::Definition),
+    guide("empty_allowed_key_callers", ("No approved key readers listed", "키 조회 허용 목록이 비어 있음"), Fix::Setup("work")),
     guide(
         "empty_allowed_observer_principals",
         ("FDAI's own identity is not listed", "FDAI 점검용 ID가 허용 목록에 없음"),
-        Fix::Definition,
+        Fix::Setup("work"),
     ),
     guide(
         "empty_allowed_rbac_callers",
         ("No approved role administrators listed", "역할 할당 허용 목록이 비어 있음"),
-        Fix::Definition,
+        Fix::Setup("work"),
     ),
     guide(
         "empty_approved_ai_scope",
         ("No approved AI subscriptions or regions", "승인된 AI 구독·리전이 비어 있음"),
-        Fix::Definition,
+        Fix::Setup("ai"),
     ),
-    guide("empty_approved_aoai_models", ("No approved AI models listed", "승인된 AI 모델 목록이 비어 있음"), Fix::Definition),
+    guide("empty_approved_aoai_models", ("No approved AI models listed", "승인된 AI 모델 목록이 비어 있음"), Fix::Setup("ai")),
     guide(
         "empty_allowed_egress_allowlist",
         ("No approved internet destinations listed", "허용된 인터넷 목적지가 비어 있음"),
-        Fix::Definition,
+        Fix::Setup("egress"),
     ),
-    guide("empty_actor_ip_baseline", ("No usual IP addresses recorded", "평소 접속 IP 기준선이 없음"), Fix::Definition),
+    guide("empty_actor_ip_baseline", ("No usual IP addresses recorded", "평소 접속 IP 기준선이 없음"), Fix::Learned),
     guide(
         "empty_kv_caller_baseline",
         ("No usual Key Vault callers recorded", "평소 Key Vault 호출자 기준선이 없음"),
-        Fix::Definition,
+        Fix::Learned,
     ),
     guide(
         "empty_aoai_caller_ip_baseline",
         ("No usual Azure OpenAI callers recorded", "평소 Azure OpenAI 호출자 기준선이 없음"),
-        Fix::Definition,
+        Fix::Learned,
     ),
-    guide("empty_break_glass_accounts", ("No emergency accounts listed", "비상 계정 목록이 비어 있음"), Fix::Definition),
+    guide("empty_break_glass_accounts", ("No emergency accounts listed", "비상 계정 목록이 비어 있음"), Fix::Setup("emergency")),
     guide(
         "extended_controls_without_cicd_principals",
         ("Deployment identities are reported like anyone else", "배포 파이프라인도 일반 호출자로 탐지됨"),
-        Fix::Definition,
+        Fix::Setup("work"),
     ),
     guide(
         "data_key_lookup_without_allowed_key_callers",
         ("Every data key lookup is reported", "모든 데이터 키 조회가 탐지됨"),
-        Fix::Definition,
+        Fix::Setup("work"),
     ),
     guide(
         "empty_allowed_disk_export_callers",
         ("Every disk export is reported", "모든 디스크 반출이 탐지됨"),
-        Fix::Definition,
+        Fix::Setup("work"),
     ),
     guide(
         "empty_approved_high_cost_compute_callers",
         ("Every high-cost VM request is reported", "모든 고비용 VM 요청이 탐지됨"),
-        Fix::Definition,
+        Fix::Setup("work"),
     ),
     guide(
         "fdai_layer_rollout_shadow_mode",
@@ -258,7 +268,7 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
     guide(
         "kudu_artifact_probe_disabled_by_policy",
         ("The optional app file check is off", "앱 파일 점검(선택)이 꺼져 있음"),
-        instruct(CORE_ENV, "FDAI_MANDATORY_KUDU_PROBE_ENABLED=true"),
+        Fix::Environment,
     ),
     guide(
         "prereq_entra_p2_identity_protection",
@@ -378,8 +388,8 @@ fn link(href: String, en: &str, ko: &str) -> Value {
     json!({ "kind": "link", "href": href, "label_en": en, "label_ko": ko })
 }
 
-/// `{title_en, title_ko, fix}` for one advisory. `first_control` picks the definition to open.
-pub(super) fn describe(code: &str, advisory: &Value, first_control: Option<&str>) -> Value {
+/// `{title_en, title_ko, fix}` for one advisory.
+pub(super) fn describe(code: &str, advisory: &Value) -> Value {
     let Some(g) = cause_guide(code) else {
         // Safe default: the engine's own instruction, copyable, never a link that goes nowhere.
         return json!({
@@ -405,18 +415,17 @@ pub(super) fn describe(code: &str, advisory: &Value, first_control: Option<&str>
             "Open Azure alert intake",
             "Azure 경보 수신 설정 열기",
         ),
-        Fix::Definition => match first_control {
-            Some(id) => link(
-                definition_href(id),
-                "Open the rule definition",
-                "규칙 정의 열기",
-            ),
-            None => link(
-                DEFINITIONS_HREF.to_string(),
-                "Open the rule definitions",
-                "규칙 정의 목록 열기",
-            ),
-        },
+        Fix::Setup(id) => link(setup_href(id), "Open this setting", "설정 열기"),
+        Fix::Environment => link(
+            ENVIRONMENT_HREF.to_string(),
+            "Open the environment settings",
+            "환경 설정 열기",
+        ),
+        Fix::Learned => json!({
+            "kind": "none",
+            "label_en": "Learned from the records by itself",
+            "label_ko": "기록이 쌓이면 저절로 익힘",
+        }),
         Fix::DefinitionList => link(
             DEFINITIONS_HREF.to_string(),
             "Open the rule definitions",
@@ -447,11 +456,6 @@ pub(super) fn describe(code: &str, advisory: &Value, first_control: Option<&str>
     json!({ "title_en": title_en, "title_ko": title_ko, "fix": fix })
 }
 
-pub(super) fn definition_href(control_id: &str) -> String {
-    // Control IDs are `[a-z0-9.-]`; anything else is dropped rather than escaped.
-    let safe: String = control_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
-        .collect();
-    format!("{DEFINITIONS_HREF}&control={safe}")
+fn setup_href(id: &str) -> String {
+    format!("/governance/rules?tab=watch&item=setup:{id}")
 }

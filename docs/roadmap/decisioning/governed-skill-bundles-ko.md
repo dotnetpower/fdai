@@ -10,7 +10,7 @@ translation_revised: 2026-11-30
 에이전트 허용 목록을 넓히며, 변경을 승인하거나 액션을 실행하지 않습니다.
 
 > **범위:** 버전 1은 direct 스킬 구성원만 지원합니다. 중첩된 번들과 automatic 선택은
-> 지원하지 않습니다. 수동 호출과 결정론적 작업 흐름 첨부는 명시적 입력입니다.
+> 지원하지 않습니다. 수동 호출과 규칙 기반 작업 흐름 첨부는 명시적 입력입니다.
 
 ## Design at a glance
 
@@ -57,7 +57,7 @@ Event는 행위자, 사유, 시각, ID, 버전, 다이제스트, before/after �
 또는 구성원 본문은 기록하지 않습니다.
 
 `SkillWorkshop`은 별도 번들 제안 저장소를 통해 번들 propose, 검토, materialize, 비활성화된
-승격을 제공합니다. 제안자는 self-review할 수 없습니다. 승격은 서명 검증을
+실제 적용 전환을 제공합니다. 제안자는 self-review할 수 없습니다. 실제 적용 전환은 서명 검증을
 다시 수행하며 번들을 활성화하지 않습니다.
 
 ## 해석 and 기능 intersection
@@ -77,7 +77,7 @@ Event는 행위자, 사유, 시각, ID, 버전, 다이제스트, before/after �
 ## 프롬프트, 작업 흐름, and 재생
 
 `SkillDisclosureRequest.selected_bundle_names`는 명시적 ID를 최대 2개 받습니다. 작성기는 번들을
-순위하거나 auto-select하지 않습니다. 작업 흐름은 결정론적 입력에 같은 fixed ID를 첨부할 수 있습니다.
+순위하거나 auto-select하지 않습니다. 작업 흐름은 규칙 기반 입력에 같은 fixed ID를 첨부할 수 있습니다.
 
 선택한 번들 하나는 완전한 번들 instruction과 ordered 완전한 구성원 본문을 포함한 하나의
 `skill-bundle` 프롬프트 계층이 됩니다. `PromptReplayManifest.skill_bundle_records`는 번들
@@ -91,7 +91,7 @@ ID/버전/다이제스트, raw 매니페스트 SHA-256, 구성원 버전 및 본
 재구성하고 트래픽을 받기 전에 두 스냅샷을 하나의 `RuntimeSkillDisclosure`에 publish합니다.
 
 Bragi는 `list_skill_bundles`, `describe_skill_bundle`, `load_skill_bundle`을 사용할 수 있습니다.
-Exact 명령은 결정론적하게 실행되고 natural-language 턴에는 같은 스키마가 제공됩니다. 타입이 지정된
+Exact 명령은 규칙 기반하게 실행되고 natural-language 턴에는 같은 스키마가 제공됩니다. 타입이 지정된
 RPC는 같은 연산을 읽기 범위의 `skill_bundles.*`로 노출합니다.
 
 읽기 전용 거버넌스 > Skills 패널은 구성원 순서, exact 버전, 의존성, 호환성, trust

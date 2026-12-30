@@ -39,7 +39,7 @@ release, 자산 inventory 및 안정적인 식별자 집합으로 수렴한 뒤�
 | FinOps 패키지 | `extensions_rs/cost-governance/`, 패키지 빌드, 리소스, 이미지, 수명 주기 테스트 및 이슈 #902 live dev 증적 | 기본 전용 프로필은 패키지 자산을 제외하며, 새 독립 계획이 보존된 N-1 롤백과 exact casefold 복원을 입증했습니다. 적격 campaign과 검토는 W7 작업으로 남습니다. |
 | 비용 자문 | 주입된 Njord 자문 프로바이더, 활성화 gate가 적용된 수집, 분리된 signed 효과 추정 및 복원 collector 실행 `caj-fdai-dev-cost-collect-kbom2sn` | 하나의 live-authoritative 완결 수집을 보존했습니다. 이는 30일 및 표본 100개의 정산 cohort가 아닙니다. |
 | 온톨로지 | 정확한 의미 프로파일, 추가 선언, F1-F8 긍정과 부정 고정본, 그리고 완전한 Identifiable 인터페이스 커버리지 | 프로파일은 활성 온톨로지 release를 핀으로 고정하며 실제 근거는 같은 release에 연결되어야 합니다. |
-| 에이전트 런타임 | 고정 판테온, 소유 topic, 전체 책임 replay, 복구, 정산 및 학습 테스트 | 출처와 합성 근거는 운영 자율성을 입증하지 않습니다. |
+| 에이전트 런타임 | 고정된 FDAI 에이전트, 소유 topic, 전체 책임 replay, 복구, 정산 및 학습 테스트 | 출처와 합성 근거는 운영 자율성을 입증하지 않습니다. |
 | 자산 | 안정적인 id를 유지하는 패키지 소유 Rule 12개, Policy 12개, 수정 template 12개 및 Workflow 1개 | Live dev 롤백을 검증했습니다. Production cutover와 W7 검토 gate가 완료될 때까지 더 이상 사용하지 않는 Core facade를 동등성 검사에 유지합니다. |
 | 확장 수명 주기 | 원자적인 가용성, 활성화, upgrade, 비활성화 및 N-1 롤백 메커니즘과 live revision 10-15 | Live dev 롤백 및 복원 sequence를 완료했습니다. 적격 campaign과 독립 promotion 결정은 열려 있습니다. |
 
@@ -124,7 +124,7 @@ release, 자산 inventory 및 안정적인 식별자 집합으로 수렴한 뒤�
 - 패키지가 없어도 기본 컨트롤 플레인이 정상이며 비용 거버넌스 unavailable을 보고합니다.
 
 패키지 검증과 이미지 빌드는 명시적으로 활성화한 탄력적 CI 풀을 사용할 수 있습니다.
-이 러너 프로필을 선택하더라도 비용 거버넌스 패키지를 선택하거나 활성화하거나 승격하지 않습니다.
+이 러너 프로필을 선택하더라도 비용 거버넌스 패키지를 선택하거나 활성화하거나 실제 적용으로 전환하지 않습니다.
 이미지 게시 작업은 자체 보호된 main 소스 검증, 권한, 환경, 명시적 이미지 선택을 유지합니다.
 별도의 main 전용 풀 canary는 패키지 이미지를 게시하지 않습니다. 러너 준비 상태와 실제 용량
 수용 검증은 [CI 풀 설계](../deployment/deployment-resource-conventions-ko.md#명시적-ci-경로-전환과-독립-canary-검증)를 따릅니다.

@@ -169,7 +169,7 @@ fn trim_route_trailing_punct(raw: &str) -> (&str, &str) {
     (&raw[..end], &raw[end..])
 }
 
-fn is_markdown_table_separator(line: &str) -> bool {
+pub(crate) fn is_markdown_table_separator(line: &str) -> bool {
     let trimmed = line.trim();
     if !trimmed.starts_with('|') || !trimmed.ends_with('|') {
         return false;
@@ -185,7 +185,7 @@ fn is_markdown_table_separator(line: &str) -> bool {
         })
 }
 
-fn parse_markdown_table_row(line: &str) -> Option<Vec<String>> {
+pub(crate) fn parse_markdown_table_row(line: &str) -> Option<Vec<String>> {
     let trimmed = line.trim();
     if !trimmed.starts_with('|') || !trimmed.ends_with('|') || trimmed.len() < 3 {
         return None;
@@ -513,6 +513,52 @@ fn truncate_slack_section_safe(text: &str, max_chars: usize) -> String {
     }
 }
 
+fn slack_section(text: &str) -> Value {
+    json!({ "type": "section", "text": { "type": "mrkdwn", "text": truncate_slack_section_safe(text, MAX_SLACK_SECTION_CHARS) } })
+}
+
+/// The first table of an answer as a Slack table, with the lines before and after it. Slack takes one table
+/// per message and limits its size. Other tables stay lists.
+fn split_slack_table(raw: &str) -> Option<(String, Value, String)> {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut in_code = false;
+    let head = lines.iter().enumerate().position(|(i, line)| {
+        in_code ^= line.trim_start().starts_with("```");
+        !in_code && parse_markdown_table_row(line).is_some() && lines.get(i + 1).is_some_and(|next| is_markdown_table_separator(next))
+    })?;
+    let rows: Vec<Vec<String>> = std::iter::once(lines[head])
+        .chain(lines[head + 2..].iter().copied())
+        .map_while(parse_markdown_table_row)
+        .collect();
+    let columns = rows.iter().map(Vec::len).max()?;
+    let cell = |text: Option<&String>| {
+        let text = text.map(|t| table_cell_text(t)).filter(|t| !t.is_empty()).unwrap_or_else(|| String::from("-"));
+        json!({ "type": "raw_text", "text": text })
+    };
+    let drawn: Vec<Value> = rows.iter().map(|row| (0..columns).map(|at| cell(row.get(at))).collect()).collect();
+    let chars: usize = rows.iter().flatten().map(|c| c.chars().count()).sum();
+    if columns > 20 || drawn.len() > 100 || chars > 9000 {
+        return None;
+    }
+    let after = lines[head + 1 + rows.len()..].join("\n");
+    Some((lines[..head].join("\n"), json!({ "type": "table", "rows": drawn }), after))
+}
+
+/// A cell holds text only, so a link leaves its label and marks disappear.
+fn table_cell_text(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    let mut rest = cell;
+    while let Some(start) = rest.find('[') {
+        let found = rest[start..].find("](").map(|m| start + m).and_then(|m| Some((m, m + rest[m..].find(')')?)));
+        let Some((middle, end)) = found else { break };
+        out.push_str(&rest[..start]);
+        out.push_str(&rest[start + 1..middle]);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace('`', "").trim().to_string()
+}
+
 /// Builds Slack Block Kit blocks (`section` mrkdwn + optional read-only URL `actions` buttons).
 #[must_use]
 pub fn build_slack_route_action_blocks(
@@ -521,14 +567,13 @@ pub fn build_slack_route_action_blocks(
     base_url: &str,
     is_local: bool,
 ) -> Vec<Value> {
-    let section_text = truncate_slack_section_safe(formatted_text, MAX_SLACK_SECTION_CHARS);
-    let mut blocks = vec![json!({
-        "type": "section",
-        "text": {
-            "type": "mrkdwn",
-            "text": section_text
+    let mut blocks = match split_slack_table(raw_text) {
+        Some((before, table, after)) => {
+            let text = |part: &str| Some(format_slack_reply(part.trim(), base_url, is_local)).filter(|t| !t.is_empty()).map(|t| slack_section(&t));
+            [text(&before), Some(table), text(&after)].into_iter().flatten().collect()
         }
-    })];
+        None => vec![slack_section(formatted_text)],
+    };
 
     let routes = extract_console_route_links(raw_text, base_url);
     if !routes.is_empty() {
@@ -638,6 +683,21 @@ echo \"| keep | pipe | /governance/scope\"
 
         let local_out = format_slack_reply("확인: (`/governance/scope`)", "http://127.0.0.1:5290", true);
         assert!(local_out.contains("<http://127.0.0.1:5290/governance/scope|/governance/scope (로컬)>"));
+    }
+
+    #[test]
+    fn the_first_table_of_an_answer_becomes_a_slack_table() {
+        let raw = "## 요약\n| 이름 | 수 |\n|---|---|\n| **a** [열기](/operations/live) | 3 |\n| `b` | |\n끝\n| x | y |\n|---|---|\n| 1 | 2 |";
+        let blocks = build_slack_route_action_blocks("", raw, "https://console.example.com", false);
+        let kinds: Vec<_> = blocks.iter().filter_map(|b| b["type"].as_str()).collect();
+        assert_eq!(kinds, ["section", "table", "section", "actions"]);
+        let cells: Vec<Vec<&str>> = blocks[1]["rows"].as_array().into_iter().flatten()
+            .map(|row| row.as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect()).collect();
+        assert_eq!(cells, [["이름", "수"], ["a 열기", "3"], ["b", "-"]]);
+        assert!(blocks[2]["text"]["text"].as_str().is_some_and(|t| t.starts_with("끝") && t.contains("• *1*")));
+        assert!(split_slack_table("```\n| a | b |\n|---|---|\n```").is_none());
+        let long = format!("| a | b |\n|---|---|\n{}", "| 1 | 2 |\n".repeat(100));
+        assert!(split_slack_table(&long).is_none());
     }
 
     #[test]

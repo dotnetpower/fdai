@@ -1,8 +1,8 @@
 ---
 title: 리포팅 서브시스템
 translation_of: reporting-subsystem.md
-translation_source_sha: 8ff9f53e5b6b74dd30aec7566a618c06ef049753
-translation_revised: 2026-12-25
+translation_source_sha: 1d9bdddd0cb57cc3f0ee3c63afa178565b776ffa
+translation_revised: 2026-12-30
 ---
 # 리포팅 서브시스템
 
@@ -10,7 +10,7 @@ translation_revised: 2026-12-25
 새 데이터 원본은 어댑터 하나로 추가합니다. 새로운 시각화 형태에는 데이터 빌더와 검토된 렌더러가
 모두 필요합니다.
 
-> **현재 상태(2026-12-27 확인):** 선언형 엔진은 Rust 버전에 구현되지 않았습니다.
+> **현재 상태(2026-12-30 확인):** 선언형 엔진은 Rust 버전에 구현되지 않았습니다.
 > `rule-catalog/reports/*.yaml`을 읽는 Rust 코드가 없고, 네 가지 레지스트리도 없으며, Operator
 > 서비스는 모든 `/reports` 경로에 `404`를 반환합니다. 실제로 동작하는 것은 Console의 고정된 리포트
 > 모음입니다. [지금 Console이 보여주는 것](#지금-console이-보여주는-것)에서 확인할 수 있습니다.
@@ -59,6 +59,29 @@ Console은 `/evidence/reports`에서 자체 리포트 화면을 제공합니다.
 | `console_rs/src/repos/evidence/part3_browser_evidence.rs` | PostgreSQL에서 `security-posture-live`, `executive-brief-live`, `audit-governance-live`, `retention-policy-live` 리포트를 만듭니다. |
 | `console_rs/src/domains/evidence/part2_evidence_reports_export_pdf.rs`와 `part3_evidence_reports_export_xlsx.rs` | `GET /api/v1/evidence/reports/export.pdf`와 `export.xlsx`를 제공합니다. |
 | `console_rs/src/repos/evidence/report_schedules.rs` | 매일, 매주, 매월 PDF나 Excel 파일을 첨부해 리포트 메일을 보냅니다. 측정된 데이터가 없는 리포트는 보내지 않습니다. |
+| `console_rs/src/operations_report.rs`와 `console_rs/src/domains/evidence/operations_report_api.rs` | 운영·보안 보고서 `operations-security-live`를 제공합니다. 미리보기와 같은 자료로 만든 Excel, PDF, PowerPoint 파일을 내려받을 수 있습니다. |
+| `crates/adapters/fdai-report-studio` | Core의 조사 자료를 하나의 자료로 정리하고, 그 자료로 세 파일을 만듭니다. |
+
+**운영·보안 보고서.** 조사 자료는 Core가 제공하며 Console이 따로 판단을 만들지 않습니다. 이 보고서는
+다음 규칙을 따릅니다.
+
+- **같은 숫자:** 세 파일은 같은 자료로 만듭니다. Console은 완성된 파일을 다시 읽어 숫자나 ID가 다르면
+  어떤 파일도 내보내지 않습니다.
+- **빈 항목 표시:** 자료가 없는 항목은 0으로 쓰지 않고 이유와 함께 보여줍니다.
+- **입력:** Contributor 이상은 조치의 담당과 기한을 정하고 완료했다고 보고할 수 있습니다. Azure 기록으로
+  확인된 조치만 완료로 셉니다.
+- **이름 가림:** 외부 공유용은 계정, 리소스, 구독, 주소를 번호로 바꿉니다. 가려야 할 이름이 파일에
+  남아 있으면 내보내지 않습니다.
+- **저장하지 않음:** 만든 파일은 만든 사람만 쓸 수 있도록 20분 동안 메모리에만 둡니다.
+- **정기 메일:** 일정에 세 파일을 첨부할 수 있습니다. 예약 작업에는 로그인한 사람이 없으므로
+  Console은 설치마다 Key Vault에 이미 들어 있는 임의 값 `FDAI_OPERATOR_CONTROL_TOKEN`을 관리 ID로 읽어
+  사용합니다. 사람이 없는 요청이면 Core는 `x-fdai-purpose: scheduled-report` 헤더가 함께 있을 때만 이 값으로
+  사례 읽기를 허용합니다. Console의 전달 기능은 이 값을 붙이지만 이 헤더는 붙이지 않습니다. 사례의 상세 기록
+  조회와 입력에는 여전히 사람의 로그인이 필요합니다. Core가 거절하면 이유와 함께 보내지 않음으로 기록합니다.
+- **외부 수신자:** 수신자의 메일 도메인이 로그인한 사람과 다르면 등록 화면이 이름 가림을 권합니다. 등록을
+  막지는 않습니다.
+- **떠난 사람이 만든 일정:** 만든 사람의 계정이 삭제됐거나 꺼진 것을 디렉터리에서 확인하면 목록에 표시합니다.
+  사람이 일시정지하거나 삭제할 때까지 메일은 계속 나갑니다.
 
 `console/`의 예전 브라우저 앱에는 [`widget-capabilities.json`](../../../rule-catalog/reports/widget-capabilities.json)의
 위젯 38종을 그리는 렌더러가 남아 있지만, 이 앱이 호출하는 `/reports` 경로에 답하는 서비스가 없습니다.
@@ -66,7 +89,7 @@ Console은 `/evidence/reports`에서 자체 리포트 화면을 제공합니다.
 ### 측정된 카오스 결과 원본
 
 Rust 버전에는 구현되지 않았습니다. 설계에서는 통제된 장애 주입이 끝난 뒤 나온 제한된 리포트만 가져와
-각 결과를 `report_signal` 행으로 보관하며, 이를 Incident, 감사 항목, 승격 결정으로 바꾸지 않습니다.
+각 결과를 `report_signal` 행으로 보관하며, 이를 Incident, 감사 항목, 실제 적용 결정으로 바꾸지 않습니다.
 이 읽기를 위한 데이터베이스 보기 `operator_chaos_report_signal`은
 있지만(`migrations/services/0158_branches__operator-service__versions__20260921_operator_chaos_report_read.sql`),
 카오스 결과를 쓰거나 이 보기로 읽는 Rust 코드는 없습니다.
@@ -189,7 +212,7 @@ patch 컨트롤, 우선순위별 교정, CVE 적용 가능성, 데이터 출처 
   `ServiceIssue`, `HealthAdvisory`, `PlannedMaintenance`는 `workload` 신호가 됩니다. 프로바이더
   문구는 제목에만 들어갑니다.
 - **심각도**: 프로바이더 level로 정합니다. 알 수 없는 level은 유형별 기본값 중 더 심각한 쪽을
-  적용하며, 보안 권고와 장애는 `medium` 아래로 내려가지 않습니다.
+  적용하며, 보안 공지와 장애는 `medium` 아래로 내려가지 않습니다.
 - **범위와 반복**: 신호는 `scope-<digest>`를 가리키며 subscription id는 담지 않습니다. 신호 id에
   범위와 UTC 날짜가 들어가므로 활성 이벤트는 하루에 한 번 다시 확인됩니다.
 - **불완전한 조회**: 실패했거나, 잘렸거나, 일부를 해석하지 못한 조회는 기록하는 이벤트를

@@ -780,7 +780,7 @@ pub fn evaluate_azure_resource_hot_causal_shield(
         let conf_high = round4((saturation_score + half_width).clamp(0.0, 1.0));
         let summary_ko = if probe_confirmed {
             format!(
-                "[독립 프로브 확정] Azure `{}`({})에서 미지 경로 포화 위험 {:.0}% (신뢰구간 {:.0}~{:.0}%, n={conformal_sample_count}, 인과 등급 `{}`): 즉시 HIL 보호 가드 적용 권고.",
+                "[독립 프로브 확정] Azure `{}`({})에서 미지 경로 포화 위험 {:.0}% (신뢰구간 {:.0}~{:.0}%, n={conformal_sample_count}, 인과 등급 `{}`): 즉시 HIL 보호 가드 적용 권장.",
                 node.name,
                 node.resource_type,
                 saturation_score * 100.0,

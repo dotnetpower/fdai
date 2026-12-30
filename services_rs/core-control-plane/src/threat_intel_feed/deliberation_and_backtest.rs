@@ -346,7 +346,7 @@ pub fn deliberate_and_backtest_threat_cluster(
             cluster.sources.len()
         ),
         summary_ko: format!(
-            "판테온 3자 토론(Heimdall/Norns ↔ Mimir ↔ Forseti) 검증 완료: {}개 교차 출처 `{}` 갭 확인, Mimir Pearl Rung-3 `{chosen_pearl_action}`(위험 감소 {mimir_risk_red_pct:.1}%), Forseti 레드팀 거부권 통과.",
+            "FDAI 에이전트 3자 토론(Heimdall/Norns ↔ Mimir ↔ Forseti) 검증 완료: {}개 교차 출처 `{}` 갭 확인, Mimir Pearl Rung-3 `{chosen_pearl_action}`(위험 감소 {mimir_risk_red_pct:.1}%), Forseti 레드팀 거부권 통과.",
             cluster.sources.len(),
             cluster.cluster_key
         ),

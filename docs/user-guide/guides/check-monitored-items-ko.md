@@ -2,8 +2,8 @@
 title: 관제 항목 확인하기(Check what FDAI monitors)
 description: 신호가 수집되는지 확인하고, 필수 관제 항목 50개와 지금 동작하는 항목을 살펴봅니다.
 translation_of: check-monitored-items.md
-translation_source_sha: bf946b85054615629c1170338c6e009e0acd2557
-translation_revised: 2026-12-29
+translation_source_sha: cb392437457627e63f10c08da4e543cdc80dc5bd
+translation_revised: 2026-12-30
 ---
 
 # 관제 항목 확인하기(Check what FDAI monitors)
@@ -134,7 +134,7 @@ Microsoft Entra ID에 진단 설정을 하나 추가하면, 로그가 들어온 
 | AL-21 | Storage 키 조회 | 보통 |
 | AL-23 | AKS 관리자 자격 증명 조회·원격 명령 실행 | 높음 |
 | AL-25 | Key Vault 접근 정책 변경·삭제·영구 삭제 | 높음 |
-| AL-29 | 데이터·메시징·레지스트리 키 조회 | 보통 |
+| AL-29 | 데이터·메시징·레지스트리·VPN·IoT 키 조회 | 보통 |
 | EX-03 | 역할 할당 직후의 키 조회 | 높음 |
 | EX-09 | Key Vault 비밀 조회 이상 | 보통 |
 

@@ -47,7 +47,8 @@
     const askedSlot = el("span", { className: "ed-asked", "data-i18n-skip": "" });
     showAskedAgents(askedSlot, citations);
 
-    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose" });
+    // The answer keeps the language of the question on every screen.
+    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose", "data-i18n-skip": "" });
     const evidenceWrap = el("div", { className: "ed-evidence", "data-sse-evidence": "" });
     const linker = createEvidenceLinker(proseWrap, evidenceWrap);
     const highlightCite = (num) => {
@@ -116,7 +117,7 @@
       onQuickAsk: o.onQuickAsk,
     });
 
-    const storedInsightCard = turn.session_insight ? buildSessionInsightCard(turn.session_insight) : null;
+    const storedInsightCard = turn.session_insight ? buildSessionInsightCard(turn.session_insight, isMeasured) : null;
     const remainingSurfaces = Array.isArray(turn.surfaces)
       ? mountInlineSurfaceAnchors(proseWrap, turn.surfaces, { onQuickAsk: o.onQuickAsk })
       : [];
@@ -185,10 +186,15 @@
     const askedSlot = el("span", { className: "ed-asked", "data-i18n-skip": "", hidden: true });
     const trajWidget = createTrajectoryWidget({ live: true });
     const refsRail = createReferenceRail({ live: true });
-    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose is-streamed", "data-sse-prose": "" });
+    // While the answer appears, "12월 29일" can stand in two text parts, so a translator would see "2월 29일".
+    const proseWrap = el("div", { className: "agent-prose chat-md ed-prose is-streamed", "data-sse-prose": "", "data-i18n-skip": "" });
     const skeletonEl = createAnswerSkeleton();
     proseWrap.appendChild(skeletonEl);
 
+    /* What the records show while Azure is still being read. The answer takes its place. */
+    const firstWordsEl = el("div", { className: "ed-first-words", "data-first-words": "", hidden: true });
+    /* Under the text while it is a draft. The answer counts only after its check. */
+    const draftNote = el("p", { className: "ed-draft-note", "data-draft-note": "", "data-i18n-skip": "", hidden: true });
     const surfaceSlot = el("div", { className: "ed-surface-slot", "data-sse-surfaces": "", hidden: true });
     const evidenceEl = el("div", { className: "ed-evidence", "data-sse-evidence": "", hidden: true });
     const insightSlot = el("div", { className: "ed-insight-slot", hidden: true });
@@ -216,7 +222,7 @@
         "data-live": "true",
         "aria-busy": "true",
       },
-      [buildAgentHead(badgeEl, askedSlot), refsRail.el, proseWrap, surfaceSlot, evidenceEl, recordEl, footEl]
+      [buildAgentHead(badgeEl, askedSlot), refsRail.el, firstWordsEl, proseWrap, draftNote, surfaceSlot, evidenceEl, recordEl, footEl]
     );
     transcriptEl.appendChild(agentTurn);
     if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
@@ -229,7 +235,7 @@
     const announce = (text) => {
       let region = document.getElementById("chatAnswerAnnouncer");
       if (!region) {
-        region = el("div", { id: "chatAnswerAnnouncer", className: "fx-sr-only", role: "status", "aria-live": "polite" });
+        region = el("div", { id: "chatAnswerAnnouncer", className: "fx-sr-only", role: "status", "aria-live": "polite", "data-i18n-skip": "" });
         document.body.appendChild(region);
       }
       region.textContent = text;
@@ -287,15 +293,16 @@
     if (!p.attachmentFile && keptFiles.has(reqBody.session_id)) reqBody.kept_attachment = keptFiles.get(reqBody.session_id);
     let resolvedSessionId = reqBody.session_id;
     let firstDeltaSeen = false;
-    let rewriting = false;
     let pendingDonePayload = null;
     let lastSurfaces = null;
     let serverError = null;
+    const waitingWords = { records: [], live: [] };
 
     const dropSkeleton = () => {
       if (firstDeltaSeen) return;
       firstDeltaSeen = true;
       skeletonEl.remove();
+      firstWordsEl.remove();
       recordEl.prepend(refsRail.el);
     };
 
@@ -426,15 +433,28 @@
         const label = softenCopy(publicText(payload.label) || publicText(payload.message) || publicText(payload.text));
         if (label) refsRail.setActivity(label);
         if (typeof p.onEvent === "function") p.onEvent(evName, payload);
+      } else if (evName === "first_words") {
+        const words = String(payload.text || "").split("\n").map((line) => publicText(line)).filter(Boolean);
+        if (words.length && !firstDeltaSeen) {
+          const title = tUi("먼저, 기록으로 확인한 내용", "First, what the records show");
+          const wait = tUi("Azure를 직접 확인하고 있습니다. 끝나면 전체 답변으로 바뀝니다.", "Azure is being read directly. The full answer replaces this when it is done.");
+          const liveTitle = tUi("Azure에서 지금까지 확인한 내용", "What Azure shows so far");
+          waitingWords[payload.live === true ? "live" : "records"] = words;
+          const part = (head, body) => (body.length ? [el("strong", {}, head), ...body.map((line) => el("p", { "data-i18n-skip": "" }, line))] : []);
+          firstWordsEl.replaceChildren(...part(title, waitingWords.records), ...part(liveTitle, waitingWords.live), el("p", { className: "ed-turn-note" }, wait));
+          firstWordsEl.hidden = false;
+          announce(`${payload.live === true ? liveTitle : title}. ${words.join(" ")}`);
+        }
       } else if (evName === "restart") {
-        rewriting = true;
         streamBuf.restart();
+        draftNote.textContent = tUi("기록과 대조하며 답변을 고치고 있습니다.", "The answer is being corrected against the records.");
         setBadge(badgeEl, "tone-sre", tUi("근거 재확인 · 답변 고쳐 쓰는 중…", "Rechecking evidence · Rewriting…"), true);
       } else if (evName === "delta") {
-        if (!firstDeltaSeen || rewriting) {
-          rewriting = false;
+        if (!firstDeltaSeen) {
           dropSkeleton();
-          setBadge(badgeEl, "tone-live", "답변 스트리밍 중…", true);
+          setBadge(badgeEl, "tone-sre", tUi("초안 작성 중…", "Writing a draft…"), true);
+          draftNote.textContent = tUi("아직 확인하지 않은 초안입니다.", "This is a draft that is not checked yet.");
+          draftNote.hidden = false;
           flowUi.setRespond("running", null);
         }
         streamBuf.push(payload.text || "");
@@ -499,7 +519,7 @@
     hardTimer = window.setTimeout(() => {
       timedOutReason = "stream_hard_timeout";
       turnCtrl.abort();
-    }, 180000);
+    }, 300000);
     // Reading an image takes the model up to a minute, and the page hears nothing until then.
     resetIdleWatchdog(p.attachmentFile ? 85000 : 25000);
 
@@ -622,6 +642,7 @@
       dropSkeleton();
       const finalAns = String((pendingDonePayload && pendingDonePayload.answer) || streamBuf.getText());
       await streamBuf.finish(finalAns);
+      draftNote.remove();
       if (Array.isArray(lastSurfaces) && lastSurfaces.length > 0) {
         const remainingAfterFinish = mountInlineSurfaceAnchors(proseWrap, lastSurfaces, { onQuickAsk: p.onQuickAsk });
         const dockAfterFinish = renderAgUiSurfaceDock(remainingAfterFinish, { onQuickAsk: p.onQuickAsk });
@@ -699,6 +720,7 @@
       };
     } catch (err) {
       skeletonEl.remove();
+      draftNote.remove();
       const isTimeoutAbort = Boolean(timedOutReason);
       const interrupted = !isTimeoutAbort && err && err.name === "AbortError" ? "aborted" : "failed";
       trajWidget.settle(interrupted);
@@ -709,7 +731,7 @@
       if (interrupted === "aborted") {
         setBadge(badgeEl, "tone-neutral", tUi("중단됨", "Aborted"), true);
         streamBuf.abort("");
-        proseWrap.append(el("p", { className: "ed-turn-note", role: "status" }, tUi(
+        proseWrap.after(el("p", { className: "ed-turn-note", role: "status" }, tUi(
           "여기서 표시를 멈췄습니다. 답변은 끝까지 작성되어 이 대화에 저장됩니다.",
           "Stopped here. The answer is still written to the end and saved in this conversation."
         )));
@@ -732,7 +754,7 @@
           "연결이 끊겼습니다. 서버가 답변을 마치면 여기에 표시합니다…",
           "The connection was lost. The answer appears here once the server has finished it…"
         ));
-        proseWrap.append(note);
+        proseWrap.after(note);
         fetchFinishedTurn(resolvedSessionId, lastRequestId).then((turn) => {
           if (!agentTurn.isConnected) return;
           if (!turn) {

@@ -193,6 +193,47 @@ fn main() {
     }
 
     assemble_all_templates();
+    embed_icons();
+}
+
+/// Puts the icons into the program. It names them by itself, so it must not depend on the files of the
+/// folder it runs from, which can belong to another version.
+fn embed_icons() {
+    let manifest_dir = PathBuf::from(
+        env::var("CARGO_MANIFEST_DIR")
+            .unwrap_or_else(|_| fail_build("CARGO_MANIFEST_DIR is not set")),
+    );
+    let out_dir = PathBuf::from(
+        env::var("OUT_DIR").unwrap_or_else(|_| fail_build("OUT_DIR is not set")),
+    );
+    let folders = [
+        ("azure-icons", manifest_dir.join("../tools/architecture-diagrams/assets/azure")),
+        ("agent-icons", manifest_dir.join("assets/agent-icons")),
+        ("vendor-icons", manifest_dir.join("assets/vendor-icons")),
+    ];
+    let mut entries = Vec::new();
+    for (route, folder) in &folders {
+        println!("cargo:rerun-if-changed={}", folder.display());
+        let files = fs::read_dir(folder)
+            .unwrap_or_else(|e| fail_build(&format!("cannot read {}: {e}", folder.display())));
+        for file in files.flatten() {
+            let (name, path) = (file.file_name(), file.path());
+            let Some(name) = name.to_str().filter(|n| n.ends_with(".svg")) else {
+                continue;
+            };
+            println!("cargo:rerun-if-changed={}", path.display());
+            let path = fs::canonicalize(&path)
+                .unwrap_or_else(|e| fail_build(&format!("cannot find {}: {e}", path.display())));
+            let key = format!("{route}/{name}");
+            entries.push(format!("    ({key:?}, include_bytes!({:?})),\n", path.display().to_string()));
+        }
+    }
+    entries.sort();
+    let code = format!("pub static EMBEDDED_ICONS: &[(&str, &[u8])] = &[\n{}];\n", entries.concat());
+    let out_path = out_dir.join("embedded_icons.rs");
+    if fs::read_to_string(&out_path).ok().as_deref() != Some(code.as_str()) {
+        fs::write(&out_path, code).unwrap_or_else(|e| fail_build(&format!("cannot write the icons: {e}")));
+    }
 }
 
 fn validate_rel_path(rel: &str) -> Result<PathBuf, String> {

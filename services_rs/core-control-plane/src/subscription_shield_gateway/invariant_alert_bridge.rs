@@ -379,7 +379,7 @@ pub(super) fn build_invariant_and_discovery_notifications(
                 chain.actor_id
             ),
             title_ko: format!(
-                "[FDAI CRITICAL][MULTILAYER-CHAIN] 다계층 약신호 연쇄 승격 — 주체: {}",
+                "[FDAI CRITICAL][MULTILAYER-CHAIN] 다계층 약신호 연쇄 실제 적용 전환 — 주체: {}",
                 chain.actor_id
             ),
             body_en: format!(

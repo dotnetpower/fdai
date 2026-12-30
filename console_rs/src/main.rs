@@ -145,7 +145,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "WARNING: fdai-console-v1 listens on {addr} without a sign-in check, so anyone who can reach the address can read its data. Set FDAI_ENTRA_TENANT_ID and FDAI_API_AUDIENCE, or bind to 127.0.0.1."
         );
     }
-    state.db.start_self_observation();
+    state.db.start_self_observation(addr);
     let db_configured = state.db.is_configured();
     let settings_writes_allowed = state.db.settings_mutations_allowed();
     fdai_console_v1::domains::settings::spawn_status_code_log(state.clone());
@@ -164,6 +164,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         state.workspace_root.clone(),
         state.db.clone(),
     );
+    fdai_console_v1::repos::vulnerability_package::spawn_package_reader(state.workspace_root.clone(), state.db.clone());
     fdai_console_v1::repos::operations::easm_live_poller::spawn_easm_live_poller_worker();
     fdai_console_v1::repos::operations::entra_log_monitor::spawn_entra_log_monitor_worker(
         state.db.clone(),
@@ -172,9 +173,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         state.workspace_root.clone(),
         state.db.clone(),
     );
+    fdai_console_v1::repos::code_security_enterprise::spawn_package_list_worker(
+        state.workspace_root.clone(),
+        state.db.clone(),
+    );
     fdai_console_v1::repos::repository_documents::spawn_repository_reader(state.db.clone());
     fdai_console_v1::repos::evidence::report_schedules::spawn_report_schedule_worker(
         state.db.clone(),
+        state.operator_url.clone(),
+        state.trust_easy_auth,
     );
     let app = if addr.ip().is_loopback() {
         // A page can re-point its own DNS name at 127.0.0.1; only the Host header reveals it.

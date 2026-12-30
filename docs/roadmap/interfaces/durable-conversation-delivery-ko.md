@@ -30,7 +30,7 @@ session id가 아니라 서버에서 파생한 불투명한 session 참조
 ## 읽기 조사 최종 완료
 
 Core는 변경할 수 없는 background-task 결과와 보류 중인 완료 발신함이 commit된 뒤에만
-`read-investigation-completion` `1.0.0`을 publish합니다. 권한이 없는 계약은 결정론적 완료 id,
+`read-investigation-completion` `1.0.0`을 publish합니다. 권한이 없는 계약은 규칙 기반 완료 id,
 정본 task 및 attempt identity, 요청 멱등성 키, principal, correlation 및 origin binding, 범위가
 제한된 최종 결과와 근거 참조, 사용량, 순서가 보장된 timestamp, 보존 기한,
 `trusted=false`, `execution_authority=false`를 전달합니다. Task id가 partition key입니다.
@@ -39,7 +39,7 @@ Core는 Operator 구현을 import하거나 Operator conversation, inbox 또는 d
 
 Operator 완료 consumer는 exact 계약과 digest를 검증한 뒤 일치하는 영속
 `read_investigation.start` 제안이 있어야 기록을 수락합니다. 하나의 Operator 소유 database
-transaction이 완료 inbox 기록을 insert 또는 replay하고, 결정론적인 신뢰되지 않는 assistant
+transaction이 완료 inbox 기록을 insert 또는 replay하고, 규칙 기반의 신뢰되지 않는 assistant
 turn을 append하며, 변경할 수 없는 outbound response를 enqueue해야 합니다. Broker offset은 이
 transaction 뒤에 commit합니다. 기존 delivery worker가 provider claim, send, acknowledgement,
 ambiguous-send 처리 및 retry를 소유합니다. Delivery 실패는 Core에 조사를 다시 실행하거나 결과를
@@ -53,7 +53,7 @@ Operator 완료 보존 처리는 consumer와 함께 실행됩니다. 계약이 �
 첫 codec은 exact `1.0.0`을 수락합니다. 가산 후속 버전은 N 및 N-1 decoder를 유지해야 하며 새
 payload를 downgrade할 수 없습니다. Malformed 기록은 즉시 sibling DLQ로 이동합니다. 일치하는
 제안이 아직 보이지 않는 완료는 범위가 제한된 횟수만큼 retry한 뒤 quarantine합니다. Inbox,
-turn 및 outbound identity는 결정론적이므로 중복 전송은 같은 기록을 재사용합니다. Broker는 일반
+turn 및 outbound identity는 결과가 항상 같으므로 중복 전송은 같은 기록을 재사용합니다. Broker는 일반
 기록을 1일, DLQ 기록을 7일 보존합니다. 영속 inbox 및 delivery 행은 계약이 제공한 기한과 최종
 delivery 보존 규칙이 purge를 허용할 때까지 데이터를 유지합니다.
 
@@ -102,7 +102,7 @@ pending -> sending -> delivered
 
 완전한 `OutboundResponse`, 응답 다이제스트, destination, 연산, principal, 범위,
 대화, 연결, 출처 참조, 최신성 기한, 보존 기한을 전송 전에
-저장합니다. 고정된 출처와 destination 및 연산으로 결정론적 멱등성 키를
+저장합니다. 고정된 출처와 destination 및 연산으로 규칙 기반 멱등성 키를
 만듭니다. 동일 키를 다른 응답 내용에 재사용하면 차단됩니다.
 
 Core의 메모리 내 전달 저장소는 출처 참조를 파생된 키 안뿐 아니라 별도 필드에도 보관합니다.
@@ -144,7 +144,7 @@ processing lease와 completed deduplication table을 추가하고 Operator role�
 - `delivered`, `ambiguous`, `abandoned` 행 갱신을 거부하는 트리거입니다.
 - 최종 행이 `retention_until`에 도달한 뒤에만 보존 삭제를 허용합니다.
 
-메모리 내 구현은 결정론적 테스트를 위해 동일한 전이 규칙을 따릅니다. Operator-local
+메모리 내 구현은 항상 결과가 같은 테스트를 위해 동일한 전이 규칙을 따릅니다. Operator-local
 PostgreSQL store와 standalone 운영 조립은 Operator distribution에 있으며 통제된 배포 근거는
 열린 상태입니다.
 

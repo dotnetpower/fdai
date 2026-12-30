@@ -3089,3 +3089,9 @@
         background: transparent !important;
       }
     }
+
+    /* Inside Microsoft Teams: only the chat, because Teams has its own menu. */
+    html[data-in-teams] .console-app { grid-template-rows: minmax(0, 1fr); }
+    html[data-in-teams] #fdaiTopbar,
+    html[data-in-teams] #fdaiRail,
+    html[data-in-teams] #fdaiGlobalTickerBar { display: none !important; }

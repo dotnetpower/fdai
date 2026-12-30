@@ -209,7 +209,7 @@ pub(super) fn prompt_is_console_item_or_agent_ops_ask(prompt: &str) -> bool {
 }
 
 /// Detect whether a short follow-up prompt refers back to the previous focused item
-/// (e.g. "이거 왜 관찰 전용이야?", "승격하려면 어떻게 해?", "자세히 설명해줘").
+/// (e.g. "이거 왜 관찰 전용이야?", "실제 적용으로 전환하려면 어떻게 해?", "자세히 설명해줘").
 #[must_use]
 pub(super) fn is_focus_followup_prompt(prompt: &str) -> bool {
     let trimmed = prompt.trim();
@@ -228,6 +228,7 @@ pub(super) fn is_focus_followup_prompt(prompt: &str) -> bool {
         || low.contains("why shadow")
         || low.contains("observe-only")
         || (trimmed.contains("승격") && trimmed.chars().count() <= 40)
+        || (trimmed.contains("실제 적용") && trimmed.chars().count() <= 40)
         || (trimmed.contains("자세히") && trimmed.chars().count() <= 30)
 }
 
@@ -439,9 +440,9 @@ fn pantheon_agent_role_ko(prompt: &str) -> Option<(&'static str, &'static str)> 
         ("thor", "Thor (토르)", "승인된 변경을 격리 실행기로 수행하는 유일한 실행자 (승인자 Var와 분리)"),
         ("forseti", "Forseti (포르세티)", "정책·위험 판정과 보안 이벤트 분류 (실행하지 않음)"),
         ("huginn", "Huginn (후긴)", "외부 신호 수집·정규화·중복 제거"),
-        ("heimdall", "Heimdall (헤임달)", "이상·드리프트 탐지와 변경 효과의 독립 확인 (읽기 전용)"),
+        ("heimdall", "Heimdall (헤임달)", "이상·달라진 설정 탐지와 변경 효과의 독립 확인 (읽기 전용)"),
         ("vidar", "Vidar (비다르)", "실패한 변경의 복구 준비와 요청"),
-        ("var", "Var (바르)", "담당자 승인 수집·직무 분리·정족수 확인 (실행자 Thor와 분리)"),
+        ("var", "Var (바르)", "담당자 승인 수집·직무 분리·필요한 승인 수 확인 (실행자 Thor와 분리)"),
         ("bragi", "Bragi (브라기)", "운영자 대화·설명·진행 상황 안내 (조회 전용)"),
         ("saga", "Saga (사가)", "변조를 확인할 수 있는 감사 기록 보존"),
         ("mimir", "Mimir (미미르)", "규칙 후보 검토와 규칙·정책 카탈로그 관리"),
@@ -525,7 +526,8 @@ pub(super) fn build_focused_item_grounded_reply(
     let asks_why_shadow = req.prompt.contains("관찰 전용")
         || req.prompt.contains("왜 관찰")
         || req.prompt.to_ascii_lowercase().contains("shadow")
-        || req.prompt.contains("승격");
+        || req.prompt.contains("승격")
+        || req.prompt.contains("실제 적용");
 
     let ledger_snippet = focus_ev
         .filter(|fe| fe.ledger_found && !fe.evidence_block.trim().is_empty())
@@ -646,11 +648,11 @@ pub(super) fn build_focused_item_grounded_reply(
         }
         if asks_why_shadow {
             lines.push(String::from(
-                "- **관찰 전용(Shadow) 동작 이유**: FDAI 안전 원칙상 모든 지원 기능과 자동화 도구는 기본적으로 **관찰 전용(Shadow)** 단계로 시작해 실제 클라우드 상태를 변경하지 않고 영향·근거를 검증합니다. 실행 단계(Enforce)로 전환하려면 거버넌스 승격 게이트(`/governance/promotion-gates`)에서 게이트 증적과 7대 안전장치 검증 및 명시적 승인을 통과해야 합니다 [1].",
+                "- **관찰 전용(Shadow) 동작 이유**: FDAI 안전 원칙상 모든 지원 기능과 자동화 도구는 기본적으로 **관찰 전용(Shadow)** 단계로 시작해 실제 클라우드 상태를 변경하지 않고 영향·근거를 검증합니다. 실행 단계(Enforce)로 전환하려면 거버넌스 실제 적용 조건(`/governance/promotion-gates`)에서 게이트 증적과 7대 안전장치 검증 및 명시적 승인을 통과해야 합니다 [1].",
             ));
         }
         if let Some((aname, arole)) = agent_hit {
-            lines.push(format!("- **판테온 역할 · 권한 경계**: **{aname}** — {arole} [1]."));
+            lines.push(format!("- **FDAI 에이전트 역할 · 권한 경계**: **{aname}** — {arole} [1]."));
         }
         if is_cost_kpi_card {
             if ev.focus_cost_export_count > 0 {
@@ -739,7 +741,7 @@ pub(super) fn build_focused_item_grounded_reply(
                 "capability" | "agent" | "skill" => {
                     if !asks_why_shadow {
                         lines.push(String::from(
-                            "- **권한 · 실행 경계**: 카탈로그에 등록된 지원 기능·도구는 기본 **관찰 전용(Shadow)**으로 동작하며, 실행 권한은 거버넌스 승격 게이트(`/governance/promotion-gates`)와 승인자·실행자 분리 검증을 통과해야 부여됩니다 [1].",
+                            "- **권한 · 실행 경계**: 카탈로그에 등록된 지원 기능·도구는 기본 **관찰 전용(Shadow)**으로 동작하며, 실행 권한은 거버넌스 실제 적용 조건(`/governance/promotion-gates`)와 승인자·실행자 분리 검증을 통과해야 부여됩니다 [1].",
                         ));
                     }
                     lines.push(format!(
@@ -747,7 +749,7 @@ pub(super) fn build_focused_item_grounded_reply(
                         ev.azure_resources_total, ev.resources_total, ev.rules_total, ev.hil_pending_total, ev.incidents_total
                     ));
                     lines.push(String::from(
-                        "- **권장 확인 절차**: 승격 요건과 안전장치 충족 여부는 `/governance/promotion-gates`에서, 에이전트 역할 분리는 `/agents/pantheon`에서 확인하세요.",
+                        "- **권장 확인 절차**: 실제 적용 전환 요건과 안전장치 충족 여부는 `/governance/promotion-gates`에서, 에이전트 역할 분리는 `/agents/pantheon`에서 확인하세요.",
                     ));
                 }
                 "policy_evaluation" | "rule" => {

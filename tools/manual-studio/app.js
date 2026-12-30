@@ -174,7 +174,7 @@ const manualSlides = {
           </section>
           <section class="executive-decision-outcomes">
             <header><small>RISK + AUTHORITY GATE</small><strong>판단 결과는 세 갈래입니다</strong></header>
-            <article class="automatic"><b>자동 처리</b><span>낮은 영향 · 완전한 근거 · 승격된 기능</span></article>
+            <article class="automatic"><b>자동 처리</b><span>낮은 영향 · 완전한 근거 · 실제 적용으로 전환된 기능</span></article>
             <article class="human"><b>사람 판단</b><span>중요한 영향 · 정책상 승인 · 목표 충돌</span></article>
             <article class="hold"><b>보류·거부</b><span>근거 부족 · 오래된 맥락 · 검증 실패 · 권한 없음</span></article>
             <p><strong>승인 요청도 운영 부하입니다.</strong> FDAI는 재확인·규칙 처리·안전한 축소를 먼저 수행하고, 사람이 꼭 필요한 사안만 전달합니다.</p>
@@ -244,7 +244,7 @@ const manualSlides = {
           <article><span>01</span><small>REGISTER</small><strong>범위, 책임자, 안전장치</strong><p>시나리오와 권한 상한을 정합니다.</p></article><i></i>
           <article><span>02</span><small>OBSERVE</small><strong>판단</strong><p>사람의 실제 결정과 비교합니다.</p></article><i></i>
           <article><span>03</span><small>COMPARE</small><strong>품질·안전성 비교</strong><p>정확도와 검토 부하를 동일한 사건 집합으로 측정합니다.</p></article><i></i>
-          <article><span>04</span><small>REVIEW</small><strong>운영자 승격 검토</strong><p>관찰 근거를 보고 실행 여부를 결정합니다.</p></article><i></i>
+          <article><span>04</span><small>REVIEW</small><strong>운영자 실제 적용 검토</strong><p>관찰 근거를 보고 실행 여부를 결정합니다.</p></article><i></i>
           <article class="enforce"><span>05</span><small>BOUNDED ENFORCEMENT</small><strong>승인된 범위만 실행</strong><p>회귀하면 즉시 관찰 모드로 돌아갑니다.</p></article>
         </div>
         <div class="executive-measures"><span>판단 정확도</span><span>사람에 의한 검토 비율</span><span>정책 위반 건수</span><span>복구 절차 검증률</span><span>별도 관측을 통한 효과 확인률</span></div>`,

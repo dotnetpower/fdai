@@ -126,7 +126,7 @@ Interrupt는 최종 trace를 발행하지 않고 부분 프롬프트 또는 응�
 Trace 선호 설정은 큐, interrupt, steer 또는 모델 권한을 변경하지 않습니다.
 Semantic-plan rerun은 동일한 범위가 제한된 기능 매니페스트를 strict structured-output 스키마로
 변환 결과하고 selection 검증 또는 전달 전에 nullable optional-argument 자리 표시자를 제거합니다.
-결정론적 근거 fast 경로는 rerun 중 shadow answer-planning round를 생략하므로 사용하지 않는
+규칙 기반 근거 fast 경로는 rerun 중 shadow answer-planning round를 생략하므로 사용하지 않는
 기여자 브리지가 최종 전달을 지연시킬 수 없습니다.
 Assistant 턴이 영속 영속성된 뒤 user-context 온톨로지 변환 결과는 2초 기한을 가진
 보조 연산입니다. 변환 결과 시간 초과 또는 실패는 기록되지만 권위 있는 최종
@@ -137,26 +137,26 @@ Assistant 턴이 영속 영속성된 뒤 user-context 온톨로지 변환 결과
 유지하며 rerun은 fuzzy 인시던트 selection으로 돌아가지 않습니다. 명시적 인계는 Bragi로 돌아갑니다.
 Exact selected-incident 턴은 direct correlation-filtered 조회를 유지하며 rerun 중 관련 없는
 인벤토리, agent 또는 공개 웹 가지를 시작하지 않습니다.
-결정론적 답변은 감지된 워크로드 상태, 워크로드 실패 사유 및 notification 전달 실패를
+규칙 기반 답변은 감지된 워크로드 상태, 워크로드 실패 사유 및 notification 전달 실패를
 별도 section으로 유지합니다. Rerun은 전달 실패를 워크로드 또는 root-cause 근거로
-승격하지 않습니다.
+실제 적용으로 전환하지 않습니다.
 영어 또는 한국어 current-screen explanation 의도와 120단어 walkthrough 한계도 유지합니다. Steer
 guidance는 해당 턴을 제한 없는 스냅샷 반복으로 확장할 수 없습니다.
 Bragi가 선택한 current-screen data 범위도 유지합니다. Steer rerun은 화면 fact 질문을 인벤토리,
 인시던트, agent 또는 공개 웹 근거로 넓힐 수 없습니다.
 의도 범위도 유지합니다. Steer rerun은 활성 턴의 구조화된 `web`, `local` 또는 `none` search
 경로를 유지하고, 대기 중 next 턴은 자신의 내용을 분류합니다. 인시던트 collection-summary 후속
-입력은 운영자에게 인시던트 하나를 선택하도록 요청하지 않고 범위가 제한된 matching set을 결정론적으로
+입력은 운영자에게 인시던트 하나를 선택하도록 요청하지 않고 범위가 제한된 matching set을 정해진 규칙대로
 렌더링합니다. Cause analysis처럼 인시던트 하나가 필요한 질문은 ambiguous-selection 동작을 유지합니다.
 최종 페이로드는 initial 턴과 같은 범위가 제한된 incident-candidate 산출물을 유지합니다. 버튼 선택은
 별도의 exact incident-bound 대화를 시작하고 localized 읽기 전용 조사 턴을 즉시
 제출합니다. 명시적인 선택은 완료된 턴을 mutate, interrupt 또는 steer하지 않습니다.
 일반적인 service-outage 질문은 initial 또는 대기 중 턴에서 server-scoped subscription-health 읽기를
-결정론적으로 선택합니다. Steer rerun은 해당 읽기 권한을 유지하며 구성된 구독 또는
+정해진 규칙대로 선택합니다. Steer rerun은 해당 읽기 권한을 유지하며 구성된 구독 또는
 resource-group 허용 목록을 운영자 텍스트로 바꿀 수 없습니다.
 Current-subscription 신원 질문도 대기 중 및 steer rerun에서 server-configured 범위를 유지하고
-서술기 세대를 생략하며 결정론적 검증이 반환한 masked 구독 ID만 렌더링합니다.
-결정론적 로컬 인벤토리 의도는 semantic 계획이 공개 웹을 선택했더라도 rerun에서 로컬로
+서술기 세대를 생략하며 규칙 기반 검증이 반환한 masked 구독 ID만 렌더링합니다.
+규칙 기반 로컬 인벤토리 의도는 semantic 계획이 공개 웹을 선택했더라도 rerun에서 로컬로
 유지합니다. 여기에는 `중지된 db` 같은 구어체 데이터베이스 상태 필터도 포함되며 서버가 소유한
 인벤토리 가지를 유지하고 agent 또는 공개 웹 가지를 시작하지 않습니다. 명시적인 웹 검색
 표현만 예외입니다. 관찰된 활동은 검증기가 승인한 전체 인벤토리 조회를 rerun과 영속
@@ -189,7 +189,7 @@ assistant 턴을 유지합니다. JSON과 SSE에서 동일한 읽기 전용 know
 또는 리소스로 범위를 넓히지 않으며 대기 중 또는 steered 산문을 기억, review, proposal, 승인 또는
 skill 수명 주기 쓰기로 바꾸지 않습니다.
 정확한 구성된 configuration-baseline 파일 이름은 idle, 대기 중 또는 steered 턴에서도
-action-context term보다 결정론적 우선순위를 유지합니다. 변경 또는 완화를
+action-context term보다 규칙 우선순위를 유지합니다. 변경 또는 완화를
 금지하는 부정 표현은 이 읽기 전용 경로를 바꾸지 않습니다. Rerun은 server-pinned 기준선과 DOCX
 인용을 다시 읽고 사용할 수 없는 구조화된 topology는 unknown으로 유지합니다.
 검증된 fresh 인벤토리 답변은 최대 40개의 범위가 제한된 선택자로 구성된 versioned 결과 set도 유지할 수
@@ -203,7 +203,7 @@ Ordinal 후속 조치는 저장된 순서에서 선택자를 선택한 다음 ex
 증적을 저장합니다. Partial-source 후속 조치는 available 출처 fact와 exact 공백을 분리하고 사유와
 last 관측이 있으면 함께 표시하며 다른 권한으로 대체하지 않습니다.
 대기 중 analytical 구체화는 검증된 server-issued `analysis_context`만 재사용할 수 있습니다. 구현된 LLM 사용량 anchor는 토큰 measure, 그룹화, `usage_scope` 및 주/월 변환을 포함한 numeric 1-90일 lookback을 보존합니다. 패널이 `conversation_tool`을 선언하면 chat-enabled 구성에서 해당 등록된 기능이 필요하며 mismatch는 시작을 차단합니다.
-검증된 current-turn 이미지 첨부는 prompt-only semantic 도구 계획 수립과 주어가 생략된 LLM 사용량 구체화를 우회하므로 대기 중 및 steered 이미지 턴도 vision 서술을 유지합니다. 최종 검증은 해당 해석을 현재 `conversation-image` ref가 있는 검증되지 않은 답변으로 보존합니다. 측정된 LLM 사용량을 명시한 요청은 결정론적 도구 요청으로 유지됩니다.
+검증된 current-turn 이미지 첨부는 prompt-only semantic 도구 계획 수립과 주어가 생략된 LLM 사용량 구체화를 우회하므로 대기 중 및 steered 이미지 턴도 vision 서술을 유지합니다. 최종 검증은 해당 해석을 현재 `conversation-image` ref가 있는 검증되지 않은 답변으로 보존합니다. 측정된 LLM 사용량을 명시한 요청은 규칙 기반 도구 요청으로 유지됩니다.
 기간, 그룹화, 표 또는 chart만 바꾸는 후속 조치는 측정된 metering 기록을 다시 읽습니다. 검증된 chart는 근거 참조가 포함된 `chart_artifact` v1을 전달하고 fenced chart 텍스트는 compatibility 대체 경로로 유지합니다. 비교, 내보내기, missing-anchor 및 client-supplied-anchor 요청은 context-required 보류를 반환하며 구독 health 또는 인벤토리로 넓히지 않습니다.
 
 ## 큐 동작

@@ -1688,9 +1688,9 @@
     .inc-change p { margin: 4px 0 0; font-size: var(--fp-text-body); line-height: 1.5; overflow-wrap: anywhere; }
     .inc-code { max-height: 320px; margin: 0; padding: 12px 14px; overflow: auto; border-radius: 8px; background: var(--cs-shade); font-family: var(--cs-font-mono); font-size: var(--fp-text-meta); line-height: 1.6; white-space: pre; }
     .inc-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: var(--fp-text-body); }
-    .inc-field > label, .inc-field > span { flex: 0 0 84px; color: var(--cs-text-soft); }
+    .inc-field > label, .inc-field > span:not(.cs-ac-wrap) { flex: 0 0 84px; color: var(--cs-text-soft); }
     .inc-field > .cs-select { flex: 0 1 200px; min-width: 0; }
-    .inc-field > .cs-input { flex: 1 1 180px; min-width: 0; }
+    .inc-field > .cs-input, .inc-field > .cs-ac-wrap { flex: 1 1 180px; min-width: 0; }
     .inc-checks { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: var(--fp-text-body); }
     .inc-checks > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
     .inc-checks small { color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
@@ -1711,7 +1711,7 @@
       .inc-steps > li:not(:last-child)::after { top: 16px; right: auto; bottom: -8px; left: 6px; width: 1px; height: auto; }
       #incFigures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .inc-change { grid-template-columns: minmax(0, 1fr); }
-      .inc-field > label, .inc-field > span { flex: 1 0 100%; }
+      .inc-field > label, .inc-field > span:not(.cs-ac-wrap) { flex: 1 0 100%; }
     }
 
     /* ---------------- FINDINGS SCREENS: vulnerabilities, baselines, alerts, detection ---------------- */

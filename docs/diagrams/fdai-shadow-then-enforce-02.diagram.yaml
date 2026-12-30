@@ -98,7 +98,7 @@ nodes:
     label: { en: Risk and authority gate, ko: 위험 및 권한 게이트 }
     content:
       - { en: Most conservative result wins, ko: 가장 보수적인 결과를 적용 }
-      - { en: Promotion never bypasses approval, ko: 승격은 승인을 우회하지 않음 }
+      - { en: Promotion never bypasses approval, ko: 실제 적용 전환은 승인을 우회하지 않음 }
   - id: final-decision
     parent: lifecycle-branch
     kind: decision

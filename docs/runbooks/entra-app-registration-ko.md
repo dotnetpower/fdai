@@ -68,7 +68,7 @@ Microsoft Graph **애플리케이션** 권한을 실행기 서비스 principal�
 테넌트 관리자 동의를 완료해야 합니다. 여기에는 Access Review 정의를 위한
 `AccessReview.Read.All`과 인증 방법 정책을 위한
 `Policy.Read.AuthenticationMethod`가 포함됩니다. 또한 실행기에는 프로필에
-바인딩된 범위의 정책 할당을 읽을 수 있는 Azure RBAC 권한이 필요합니다.
+연결된 범위의 정책 할당을 읽을 수 있는 Azure RBAC 권한이 필요합니다.
 
 이러한 애플리케이션 권한을 대화형 Azure CLI 범위로 다시 요청하지 마세요. 사람
 로그인에 사용하는 Azure CLI는 Microsoft 자사 클라이언트이므로 이 권한을
@@ -313,4 +313,4 @@ az ad app delete --id "$API_APPID"
 앱 등록을 삭제하면 해당 서비스 principal과 역할 할당도 함께 제거됩니다. 클라이언트
 시크릿을 추가했다면 먼저 교체하세요. 위 절차에서는 시크릿을 추가하지 않습니다. SPA는
 공용 클라이언트이고 API는 토큰을 검증하며, 승인 봇 인증은 배포가 소유하는 Managed
-Identity 바인딩으로 남습니다.
+Identity 연결로 남습니다.

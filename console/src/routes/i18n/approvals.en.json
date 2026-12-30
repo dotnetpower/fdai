@@ -100,6 +100,7 @@
     "ops.scale-in": "Scale in capacity",
     "ops.rollback-kubernetes-rollout": "Roll back Kubernetes rollout",
     "ops.failover-primary": "Fail over primary instance",
+    "ops.rollback-container-app": "Return to an earlier revision",
     "ops.deploy-waf-gateway": "Deploy an application gateway with a firewall",
     "remediate.add-waf-rule": "Add firewall rules against a vulnerability",
     "ops.rotate-cert": "Rotate certificate",

@@ -279,6 +279,381 @@
       "file": "waf-policy.svg",
       "productName": "Web Application Firewall Policies",
       "sha256": "b790e4e7b7617c8155025ab238cfab39a303df74dc030dbe9943a6eef2732255"
+    },
+    "app-services": {
+      "file": "app-services.svg",
+      "productName": "App Services",
+      "sha256": "529d83fc80637a96b6d27f6cfac7536e1c5f9b1b67f58aef4e2e3d6f47fd4925"
+    },
+    "api-connections": {
+      "file": "api-connections.svg",
+      "productName": "API Connections",
+      "sha256": "1b9fd9c3d3c8ac55b06b1798c9c1f5bedcff0134440454b97adcbbf72dc19cb3"
+    },
+    "bot-services": {
+      "file": "bot-services.svg",
+      "productName": "Bot Services",
+      "sha256": "df1d3d5d84d2f1fa27ccbbd5198cec7e67834b3cd1d7a58d7e4343f128a55ea8"
+    },
+    "private-link": {
+      "file": "private-link.svg",
+      "productName": "Private Link",
+      "sha256": "9990bbce78fc1ef3838fbe86e2ff3b297e721b1f6a6d037b4d3f3ce9abf4a5a2"
+    },
+    "diagnostics-settings": {
+      "file": "diagnostics-settings.svg",
+      "productName": "Diagnostics Settings",
+      "sha256": "139e635c9acb08a1726bd477ee396ed31907256e78c331409206d4f070fd6366"
+    },
+    "azure-files": {
+      "file": "azure-files.svg",
+      "productName": "Azure Fileshares",
+      "sha256": "663097915add9d66e5b4973cb259b4c6fe5e3de86734e1467852d2483bd91d0b"
+    },
+    "app-service-certificates": {
+      "file": "app-service-certificates.svg",
+      "productName": "App Service Certificates",
+      "sha256": "b90934a8b965334d25af050f044a8c3a802c62fa91f81b3f43540ef3ed4e0e75"
+    },
+    "ssh-keys": {
+      "file": "ssh-keys.svg",
+      "productName": "SSH Keys",
+      "sha256": "4a83c1223baec12447aa22d7ed1993265ca741c5f06e16788ef197e1f038c75c"
+    },
+    "log-analytics-workspaces": {
+      "file": "log-analytics-workspaces.svg",
+      "productName": "Log Analytics Workspaces",
+      "sha256": "7a244a8d7260e84be5c904185db7b04994fe6ed345e2b224163bc5f7e3d97ce0"
+    },
+    "application-insights": {
+      "file": "application-insights.svg",
+      "productName": "Application Insights",
+      "sha256": "36c73dea8b1598fbfff84890a2b409600f1339eec8c1bf1a896439e9da8f9dca"
+    },
+    "network-watcher": {
+      "file": "network-watcher.svg",
+      "productName": "Network Watcher",
+      "sha256": "1e4b0ae5284577e33bbbc05b9e38e58acfa9b7947041e4768e8c82d4fff43413"
+    },
+    "query-pack": {
+      "file": "query-pack.svg",
+      "productName": "Log Analytics Query Pack",
+      "sha256": "9fed1069fd90aa63daed3d91d8987fa5417e97256ef8a07d8a1f8308ffb4af46"
+    },
+    "solutions": {
+      "file": "solutions.svg",
+      "productName": "Solutions",
+      "sha256": "94561524ddfb3c4eae418185ff01a1b64bf4e28c97d8ed1a3c7387a498486d40"
+    },
+    "dashboard": {
+      "file": "dashboard.svg",
+      "productName": "Dashboard",
+      "sha256": "02d8bbfea856e4878f321339633933427d7b1fd852d5cd40a96f1f012113275f"
+    },
+    "workbooks": {
+      "file": "workbooks.svg",
+      "productName": "Azure Workbooks",
+      "sha256": "20b3064d62ff3c7944d71f852d34f0ecba8b3bcd2f3ff3e8d14634a116e57da4"
+    },
+    "event-grid-system-topic": {
+      "file": "event-grid-system-topic.svg",
+      "productName": "System Topic",
+      "sha256": "5a6e9cee136d3049a85bdcc07ed14053383d41b6d8feeb4f9aa8400885386658"
+    },
+    "cognitive-search": {
+      "file": "cognitive-search.svg",
+      "productName": "Cognitive Search",
+      "sha256": "f7af1213ce089236593835cb5564d6d3f01358cba6488fe562aa8bbc8adc3b38"
+    },
+    "entra-domain-services": {
+      "file": "entra-domain-services.svg",
+      "productName": "Entra Domain Services",
+      "sha256": "8b606d30fecf67a1b8e7194e38060f056db61c2c7052798cb9ac38809fe6f86d"
+    },
+    "app-configuration": {
+      "file": "app-configuration.svg",
+      "productName": "App Configuration",
+      "sha256": "d39322382b9894cee4c3608e56e44217376ac8e4fa98a5d2e9c0c7ed27155e6a"
+    },
+    "automation-accounts": {
+      "file": "automation-accounts.svg",
+      "productName": "Automation Accounts",
+      "sha256": "4ad2825c024842fa6ea8875cf4098a8574b33b329301163282a7c6df43d6d7b4"
+    },
+    "azure-vmware-solution": {
+      "file": "azure-vmware-solution.svg",
+      "productName": "Azure VMware Solution",
+      "sha256": "d1ed36fccc4644e5adee7173ad5db9ab29e366cd07a59d5acdd922d0c76ce6ad"
+    },
+    "batch-accounts": {
+      "file": "batch-accounts.svg",
+      "productName": "Batch Accounts",
+      "sha256": "1868b4c6597d8d009df1d62dd24e7a53d7d50326a540d3ec07e7ce860dbbe418"
+    },
+    "front-door-and-cdn": {
+      "file": "front-door-and-cdn.svg",
+      "productName": "Front Door and CDN Profiles",
+      "sha256": "b2e9c9a8b091a0694532257354dea94bb8c65b33876826e44dbc9b2aae01cf17"
+    },
+    "azure-databricks": {
+      "file": "azure-databricks.svg",
+      "productName": "Azure Databricks",
+      "sha256": "ea499005b9f8ed811d14e5e048fe6138ca2aa89250373c71e32f39793acb8dc4"
+    },
+    "azure-virtual-desktop": {
+      "file": "azure-virtual-desktop.svg",
+      "productName": "Azure Virtual Desktop",
+      "sha256": "34e8873ecd2196493128bbc74a328fb97febeec1c619c374870b74e044fd93ed"
+    },
+    "iot-hub": {
+      "file": "iot-hub.svg",
+      "productName": "IoT Hub",
+      "sha256": "919f07454d5648351455a60965a443c83b51e1f725ab70478d5f579349a29649"
+    },
+    "machine-learning": {
+      "file": "machine-learning.svg",
+      "productName": "Azure Machine Learning",
+      "sha256": "66af628f9dd7e49def76a4f6d90f262a5b47866098bc7b97042b541017992ad2"
+    },
+    "netapp-files": {
+      "file": "netapp-files.svg",
+      "productName": "Azure NetApp Files",
+      "sha256": "7602c24ecbcefe06bc16605f9ae2ba37aa1bca534cc2f1752a5b2926a1695d0a"
+    },
+    "connections": {
+      "file": "connections.svg",
+      "productName": "Connections",
+      "sha256": "5a6783188564d37aea1f12750e3757342b6c37ee9cef2a2dca2fe2153759e401"
+    },
+    "ddos-protection-plans": {
+      "file": "ddos-protection-plans.svg",
+      "productName": "DDoS Protection Plans",
+      "sha256": "6ac2a54b00df9df74d7a4492a6d5136b75eaa498cb1f5f85b8d031c7149103ce"
+    },
+    "expressroute-direct": {
+      "file": "expressroute-direct.svg",
+      "productName": "ExpressRoute Direct",
+      "sha256": "b63e2d789a6f2d6c47c7208ec0692878576b9a822b3239869aa6c5330eef4030"
+    },
+    "traffic-manager": {
+      "file": "traffic-manager.svg",
+      "productName": "Traffic Manager Profiles",
+      "sha256": "b4305970b3d623a9a7bd59d77df41cd9f6821128e2f95a2fb8d13f64c8ebe071"
+    },
+    "virtual-router": {
+      "file": "virtual-router.svg",
+      "productName": "Virtual Router",
+      "sha256": "35e8c944c421df784968527da67e7e17dac41ff3b0d2de945abc90d0e699f0ef"
+    },
+    "local-network-gateways": {
+      "file": "local-network-gateways.svg",
+      "productName": "Local Network Gateways",
+      "sha256": "b11a95d1fef776087490069e6280fc85c4a10734ea8466051ea6a7e481885c30"
+    },
+    "traffic-collector": {
+      "file": "traffic-collector.svg",
+      "productName": "Express Route Traffic Collector",
+      "sha256": "691cac7938fb5fb6195c5dd692b7a0ea9cf4e1e39b889b6d863668815ef57f37"
+    },
+    "backup-vault": {
+      "file": "backup-vault.svg",
+      "productName": "Backup Vault",
+      "sha256": "932c4eba9a66ec9ba56ec3747fef4ccc4014881199569410a9068209a2d63117"
+    },
+    "recovery-services-vaults": {
+      "file": "recovery-services-vaults.svg",
+      "productName": "Recovery Services Vaults",
+      "sha256": "f086695b1a1afd7e2988e3a858e68105a0f3ad5ef798d7ab37f4266c4f32a6b8"
+    },
+    "signalr": {
+      "file": "signalr.svg",
+      "productName": "SignalR",
+      "sha256": "ccacc371b9823f3d9a5b1cbc27a287e33e07e261d2caf4f0940d65751b37e0ad"
+    },
+    "sql-managed-instance": {
+      "file": "sql-managed-instance.svg",
+      "productName": "SQL Managed Instance",
+      "sha256": "ecf79797b7a8f7825eb4c987b1269d035fe3408f999149f29106fc24a62b0452"
+    },
+    "stream-analytics-jobs": {
+      "file": "stream-analytics-jobs.svg",
+      "productName": "Stream Analytics Jobs",
+      "sha256": "4a3377b4e4100ed087bd659abd8d22a014703947a74cb33b3b5cffb1a3803ca0"
+    },
+    "image-templates": {
+      "file": "image-templates.svg",
+      "productName": "Image Templates",
+      "sha256": "92cf6ee7a44373285788d29122523d71bcd6c7fe960475a75bffd9291b704733"
+    },
+    "images": {
+      "file": "images.svg",
+      "productName": "Images",
+      "sha256": "0186fc7e9b576458be95e89c55f60ee931a2206c39b0cccd5f6a895ddf081e98"
+    },
+    "compute-galleries": {
+      "file": "compute-galleries.svg",
+      "productName": "Azure Compute Galleries",
+      "sha256": "4d7b7c107b9291356d0c5fc6908e24efb1b87b3054ebf84a39bc7ca8e0ce4343"
+    },
+    "oracle-database": {
+      "file": "oracle-database.svg",
+      "productName": "Oracle Database",
+      "sha256": "f5216b8e4f0b791e8be27015c8b8773765937c5f2602d09db66d917a91392b75"
+    },
+    "templates": {
+      "file": "templates.svg",
+      "productName": "Templates",
+      "sha256": "0954b8e97393268d70a32c7979b39d19625f9fddd21411e41efa601799f4e9ca"
+    },
+    "restore-points-collections": {
+      "file": "restore-points-collections.svg",
+      "productName": "Restore Points Collections",
+      "sha256": "c426334f739e27481e5cc0f258f42e39824e0c012c30d87f09843e9720a0f345"
+    },
+    "maps-accounts": {
+      "file": "maps-accounts.svg",
+      "productName": "Azure Maps Accounts",
+      "sha256": "d99cc697685c16facf94e3db5d60b6e4fff9503c7d64b676d9ea889dfcbdbd91"
+    },
+    "arc-sql-server": {
+      "file": "arc-sql-server.svg",
+      "productName": "Arc SQL Server",
+      "sha256": "11b53cdfac65319c855a02a125993e11de782bfa5cc7ee0d9950edae2f22870b"
+    },
+    "device-provisioning-services": {
+      "file": "device-provisioning-services.svg",
+      "productName": "Device Provisioning Services",
+      "sha256": "830289414574d42a0ef2ac87f95d5d4a2fbb3eff40686bc4b30d79b37e0bcbc8"
+    },
+    "data-explorer-clusters": {
+      "file": "data-explorer-clusters.svg",
+      "productName": "Azure Data Explorer Clusters",
+      "sha256": "9095fd99f805f8db4945f1958c12205618ef508ea108a315deeeb13a9bc4de0c"
+    },
+    "application-security-groups": {
+      "file": "application-security-groups.svg",
+      "productName": "Application Security Groups",
+      "sha256": "006bd4e287d64816894faa2d807f451d00dad7c175edc5385a9ce1ac60613178"
+    },
+    "digital-twins": {
+      "file": "digital-twins.svg",
+      "productName": "Digital Twins",
+      "sha256": "8c2a83a86465df6411ce0af0a880ef2fe650bc57d0dcd65d027bafd4d9fcedc5"
+    },
+    "cost-budgets": {
+      "file": "cost-budgets.svg",
+      "productName": "Cost Budgets",
+      "sha256": "6a008c26c89270871396f87249d9827846882811e49bc0073b82023e9a2bcafc"
+    },
+    "azure-migrate": {
+      "file": "azure-migrate.svg",
+      "productName": "Azure Migrate",
+      "sha256": "8298e248913fbbb5f0ad36b1e0f7954146e8026c5ab39c58cf47d0477c8dc4f2"
+    },
+    "video-indexer": {
+      "file": "video-indexer.svg",
+      "productName": "Azure Video Indexer",
+      "sha256": "3ecdd40015f543c4d524a927efd86f0711b5791b4c06c9fa794749b2ec13a3d9"
+    },
+    "device-update": {
+      "file": "device-update.svg",
+      "productName": "Device Update IoT Hub",
+      "sha256": "322a31a89e630a4fb200e06978520064f77a5e18035a4460613479494d04845a"
+    },
+    "container-instances": {
+      "file": "container-instances.svg",
+      "productName": "Container Instances",
+      "sha256": "7d8c8ebd6a298a2cbc892b1ec73e9c379bd97ea5715ac5923d816bc132db7d77"
+    },
+    "container-apps-environments": {
+      "file": "container-apps-environments.svg",
+      "productName": "Container Apps Environments",
+      "sha256": "3cf4ba9242e31496f778a27e92c9c2b2a09664f105c58325d5e2dcb142d3c3b9"
+    },
+    "firewall-policy": {
+      "file": "firewall-policy.svg",
+      "productName": "Azure Firewall Policy",
+      "sha256": "6a42c15570ee4715c73a44e47f451f4c3ebb6db197862a54da0802700a5a99c9"
+    },
+    "data-factories": {
+      "file": "data-factories.svg",
+      "productName": "Data Factories",
+      "sha256": "a16a9c345c72e9342874425ea5883900df601ec815e5babbcf67085d5e2fa582"
+    },
+    "synapse-analytics": {
+      "file": "synapse-analytics.svg",
+      "productName": "Azure Synapse Analytics",
+      "sha256": "7eacb3ab0ffd5b76cc06e34ff41333aed79db0d41852397468486ddb63c2c314"
+    },
+    "red-hat-openshift": {
+      "file": "red-hat-openshift.svg",
+      "productName": "Azure Red Hat OpenShift",
+      "sha256": "c905492c8573b89175a4009097c1b07a3ab88692287bee7b47f6ed2ad499e78c"
+    },
+    "arc-machines": {
+      "file": "arc-machines.svg",
+      "productName": "Arc Machines",
+      "sha256": "36eb636c190e60a0c04065d09acbd6ef12caed68f12e18490526da8a25fe4db3"
+    },
+    "availability-sets": {
+      "file": "availability-sets.svg",
+      "productName": "Availability Sets",
+      "sha256": "9c2a26c99984f3f25d87fca6924582e6b35e883ab372a53b446f1de3e7d39c23"
+    },
+    "disk-encryption-sets": {
+      "file": "disk-encryption-sets.svg",
+      "productName": "Disk Encryption Sets",
+      "sha256": "21b32ff79d83428db39b30226c14a5645d203a00e92dbb605dfeb1de3981919a"
+    },
+    "private-link-service": {
+      "file": "private-link-service.svg",
+      "productName": "Private Link Service",
+      "sha256": "99d9a16f622290d191470c90abdcec41081bdc370879dc85d105303b383d5a4f"
+    },
+    "public-ip-prefixes": {
+      "file": "public-ip-prefixes.svg",
+      "productName": "Public IP Prefixes",
+      "sha256": "0679e1130ca80178045c022f43d846bc837e1395ef1de3ff24eeecf63b167d93"
+    },
+    "policy": {
+      "file": "policy.svg",
+      "productName": "Policy",
+      "sha256": "c3dc70003e793bf73b497f8d8501cdc81f930ce1777fdbfe9b7450afe477771a"
+    },
+    "managed-redis": {
+      "file": "managed-redis.svg",
+      "productName": "Azure Managed Redis",
+      "sha256": "fa4b65d5946115084be1e842ecb934ab7f01b3019a450d19640ea3c3eaf9bab0"
+    },
+    "defender-for-cloud": {
+      "file": "defender-for-cloud.svg",
+      "productName": "Microsoft Defender for Cloud",
+      "sha256": "23ab6fbba1cd0ac5ffdc6ee7084e7cac3029c402dc18b8896331626f135c9513"
+    },
+    "sentinel": {
+      "file": "sentinel.svg",
+      "productName": "Azure Sentinel",
+      "sha256": "754537541da48fd4957180d452bd64dfc4a9bbe4de4cbfdfa833ef8af556d16f"
+    },
+    "elastic-san": {
+      "file": "elastic-san.svg",
+      "productName": "Elastic SAN",
+      "sha256": "48bbb63fc096cb063ad4c9d751704856d346187c7d24595d41dd1314c78b53ff"
+    },
+    "roles": {
+      "file": "roles.svg",
+      "productName": "Entra Identity Roles and Administrators",
+      "sha256": "5e88e52170776cc04df1ad5ffe86f0c76db85c29535a09433654368590bccb3c"
+    },
+    "monitor-workspace": {
+      "file": "monitor-workspace.svg",
+      "productName": "promethus",
+      "sha256": "22d60885fa362baf7b10682a9f896f0b7f6a3827f98cda06309df4668a8466b0"
+    },
+    "vnet-appliance": {
+      "file": "vnet-appliance.svg",
+      "productName": "VNet Appliance",
+      "sha256": "4c8925dc7ebaaa0316b15a0c1a7762ac910fa2dd6683c9ad68bce47664574975"
     }
   }
 }

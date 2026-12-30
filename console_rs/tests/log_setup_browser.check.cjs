@@ -8,7 +8,7 @@ const path = require("node:path");
 const { loadPlaywright } = require("./detail_panel_browser.check.cjs");
 
 const file = (name) => fs.readFileSync(path.join(__dirname, "../templates/setup", name), "utf8");
-const PAGE = file("logs.html").replace("/*FDAI_SETUP_STYLE*/", () => file("logs.css")).replace("/*FDAI_SETUP_SCRIPT*/", () => file("logs.js"));
+const PAGE = file("logs.html").replace("/*FDAI_SETUP_STYLE*/", () => file("logs.css")).replace("/*FDAI_SETUP_SCRIPT*/", () => ["budget.js", "defender.js", "policy.js", "access.js", "logs.js"].map(file).join(""));
 const HOME = "https://console.example.com";
 const WORKSPACE = "/subscriptions/s/resourceGroups/rg/providers/microsoft.operationalinsights/workspaces/log";
 const PATH = "/providers/microsoft.aadiam/diagnosticSettings";
@@ -74,6 +74,62 @@ async function openWindow(browser, { cloud, setup = plan(), query = "?item=entra
 }
 
 const SCENARIOS = {
+  async "a missing permission is given exactly as planned, and one that is not needed is taken back"(browser) {
+    const scope = "/subscriptions/s", me = "11111111-0000-0000-0000-000000000001", base = `${scope}/providers/Microsoft.Authorization/roleAssignments`;
+    const part = (role) => ({ principal: me, path: `${base}/${role}`, list_path: base, list_query: `api-version=2022-04-01&$filter=${role}`, body: { properties: { roleDefinitionId: `/providers/x/${role}`, principalId: me } } });
+    const row = (key, change, role, more = {}) => ({ path: key, key, change, reason: change === "grant" ? "pending" : "extra", component: "core", name: "id-core", role, role_id: role, scope, place: { ko: "구독 s", en: "Subscription s" }, effect: { ko: "비용이 보이지 않습니다.", en: "The cost is not shown." }, parts: [part(role)], command: `az role ${change} ${role}`, ...more });
+    const found = new Map([[`${base}/old`, { principalId: me, roleDefinitionId: "/x/old", scope }], [`${base}/kept`, { principalId: "someone", roleDefinitionId: "/x/kept", scope }]]);
+    const writes = [];
+    let refuse = false;
+    const run = (method, url, body) => {
+      if (method !== "GET") { writes.push([method, url, body]); if (refuse) return { status: 403, body: { error: { code: "AuthorizationFailed" } } }; }
+      if (method === "PUT") found.set(url, { ...body.properties, scope });
+      if (method === "DELETE") { found.delete(url); return { status: 200, body: null }; }
+      if (url === base) return { status: 200, body: { value: [...found.values()].filter((p) => p.principalId === me).map((properties) => ({ properties })) } };
+      return found.has(url) ? { status: 200, body: { properties: found.get(url) } } : { status: 404, body: null };
+    };
+    const setup = plan({ item: "access", workspaces: [], groups: [], targets: [row("a1", "grant", "cost"), row("a2", "grant", "logs", { reason: "taken" }), row("r1", "revoke", "old"), row("r2", "revoke", "kept"), row("r3", "revoke", "wide", { blocked: true, reason: "narrow" })], poll_ms: 1 });
+    const open = (query) => openWindow(browser, { cloud: { run }, setup, query: `?item=access&lang=en${query}` });
+
+    const all = await open("");
+    await all.page.click('[data-act="check"]');
+    await all.page.waitForSelector('[data-act="review"]');
+    assert.equal(await all.page.isChecked('[data-pick="a1"]'), true);
+    assert.equal(await all.page.isChecked('[data-pick="a2"]'), false, "what somebody took back is a choice");
+    await all.page.click('[data-act="review"]');
+    assert.match(await all.text(), /Missing → Given[\s\S]*The cost is not shown/);
+    assert.deepEqual(writes, []);
+    refuse = true;
+    await all.go();
+    await all.page.waitForSelector('[data-act="back"]');
+    assert.match(await all.text(), /does not have the needed role[\s\S]*az role grant cost/);
+    assert.deepEqual(all.records, ["started:0", "failed:0"]);
+    refuse = false;
+
+    const single = await open("&scope=&plan=a1");
+    await single.page.click('[data-act="check"]');
+    await single.page.waitForSelector('[data-act="go"]');
+    await single.go();
+    assert.deepEqual(writes.pop(), ["PUT", `${base}/cost`, part("cost").body]);
+    assert.deepEqual(single.records, ["started:0", "applied:1"]);
+    assert.doesNotMatch(await single.text(), /[가-힣]/);
+
+    const off = await open("&scope=&plan=r1&do=undo");
+    assert.match(await off.text(), /Take back a permission/);
+    await off.check();
+    await off.go();
+    assert.ok(!found.has(`${base}/old`) && found.has(`${base}/kept`));
+    assert.deepEqual(off.records, ["undo_started:0", "undone:1"]);
+
+    writes.length = 0;
+    for (const [key, words] of [["r2", /not the one on the screen/], ["r3", /four narrow permissions/]]) {
+      const no = await open(`&scope=&plan=${key}&do=undo`);
+      await no.page.click('[data-act="check"]');
+      await no.page.waitForSelector(".ls-note.bad");
+      assert.match(await no.text(), words);
+    }
+    assert.deepEqual(writes, []);
+  },
   async "turning on keeps every other setting, and undo deletes only the own one"(browser) {
     const cloud = azure({ theirs: setting("/other", "AuditLogs") });
     const on = await openWindow(browser, { cloud });
@@ -141,6 +197,47 @@ const SCENARIOS = {
       assert.doesNotMatch(await on.page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }])), /TOKEN|CODE/);
     }
   },
+  async "many subscriptions get the activity log at once, and one that sends it to a central workspace is not picked"(browser) {
+    const base = (id) => `/subscriptions/${id}/providers/Microsoft.Insights/diagnosticSettings`;
+    const settings = { a: {}, b: { old: setting(WORKSPACE.toUpperCase(), "Administrative") }, c: { team: setting("/subscriptions/x/resourceGroups/y/providers/z/workspaces/central", "Administrative", "Policy") }, d: {}, e: {} };
+    const writes = [];
+    const run = (method, url, body) => {
+      const id = url.split("/")[2], name = url.slice(base(id).length + 1);
+      if (id === "e") return { status: 403, body: { error: { code: "AuthorizationFailed" } } };
+      if (method !== "GET") writes.push(`${method} ${id} ${name}`);
+      if (method === "PUT") settings[id][name] = body;
+      if (method === "DELETE") { delete settings[id][name]; return { status: 200, body: null }; }
+      if (!name) return { status: 200, body: { value: Object.entries(settings[id]).map(([key, value]) => ({ name: key, ...value })) } };
+      return settings[id][name] ? { status: 200, body: { name, ...settings[id][name] } } : { status: 404, body: null };
+    };
+    const setup = plan({
+      item: "activity", setting_name: "fdai-activity-log", groups: [{ name: "subscription", categories: ["Administrative"], licence: "free" }],
+      targets: Object.keys(settings).map((id) => ({ path: base(id), name: `Subscription ${id}`, kind: "subscription" })), target_total: 5,
+    });
+    const open = (query = "") => openWindow(browser, { cloud: { run }, setup, query: `?item=activity&lang=en${query}` });
+    const on = await open();
+    await on.check();
+    const shown = await on.text();
+    assert.match(shown, /2 subscription\(s\) will be connected[\s\S]*Sent to: central[\s\S]*1 subscription\(s\) could not be checked[\s\S]*Monitoring Contributor[\s\S]*Expected cost: \$0/);
+    assert.match(shown, /Log Analytics Reader" --scope "[^"]*\/workspaces\/central"/);
+    assert.equal((shown.match(/az rest --method put/g) || []).length, 3, "one command for each picked subscription, and one for the person with the role");
+    assert.equal(await on.page.locator("[data-pick]").count(), 3);
+    assert.equal(await on.page.isChecked(`[data-pick="${base("c")}"]`), false);
+    assert.deepEqual(writes, []);
+    await on.page.check("[data-all]");
+    assert.equal(await on.page.isChecked(`[data-pick="${base("c")}"]`), true);
+    await on.page.uncheck(`[data-pick="${base("c")}"]`);
+    await on.go();
+    assert.deepEqual(writes.sort(), ["PUT a fdai-activity-log", "PUT d fdai-activity-log"]);
+    assert.deepEqual(settings.a["fdai-activity-log"].properties, { workspaceId: WORKSPACE, logs: [{ category: "Administrative", enabled: true }] });
+    assert.deepEqual(on.records, ["started:0", "applied:2"]);
+    assert.doesNotMatch(await on.text(), /[가-힣]/);
+    const off = await open("&do=undo");
+    await off.check();
+    await off.go();
+    assert.deepEqual(Object.values(settings).map((s) => Object.keys(s).join()), ["", "old", "team", "", ""]);
+    assert.deepEqual(off.records, ["undo_started:0", "undone:2"]);
+  },
   async "flow logs are made only for picked networks, and undo keeps what others use"(browser) {
     const NET = "/subscriptions/s/resourceGroups/rg/providers/microsoft.network/virtualnetworks/";
     const WATCHER = "/subscriptions/s/resourceGroups/NetworkWatcherRG/providers/Microsoft.Network/networkWatchers/w";
@@ -190,6 +287,163 @@ const SCENARIOS = {
     await rest.go();
     assert.deepEqual(Object.keys(things), [`${WATCHER}/flowLogs/theirs`]);
     assert.deepEqual(rest.records, ["undo_started:0", "undone:1"]);
+  },
+  async "a budget is made only after a review, others stay, and undo deletes only the own one"(browser) {
+    const base = (id) => `/subscriptions/${id}/providers/Microsoft.Consumption/budgets`;
+    const budgets = { a: {}, b: { team: { properties: { amount: 900 } } }, c: {} }, writes = [];
+    const run = (method, url, body) => {
+      const id = url.split("/")[2], name = url.slice(base(id).length + 1);
+      if (id === "c") return { status: 403, body: { error: { code: "RBACAccessDenied" } } };
+      if (method === "POST") return { status: 200, body: { properties: { columns: [{ name: "Cost" }, { name: "Currency" }], rows: [[id === "a" ? 1234.5 : 40, "USD"]] } } };
+      if (method !== "GET") writes.push(`${method} ${id} ${name}`);
+      if (method === "PUT") { budgets[id][name] = { eTag: "1", ...body }; return { status: 201, body }; }
+      if (method === "DELETE") { delete budgets[id][name]; return { status: 200, body: null }; }
+      if (!url.endsWith("/budgets")) return budgets[id][name] ? { status: 200, body: { name, ...budgets[id][name] } } : { status: 404, body: null };
+      return { status: 200, body: { value: Object.entries(budgets[id]).map(([key, value]) => ({ name: key, ...value })) } };
+    };
+    const NAMED = "fdai-console-budget";
+    const setup = plan({ item: "budget", setting_name: NAMED, groups: [], workspaces: [], workspace_configured: false, cost_question: { type: "ActualCost" }, target_total: 3,
+      targets: Object.keys(budgets).map((id) => ({ path: base(id), cost_path: `/subscriptions/${id}/providers/Microsoft.CostManagement/query`, name: `Subscription ${id}`, kind: "subscription" })) });
+    const open = async (query = "") => {
+      const w = await openWindow(browser, { cloud: { run }, setup, query: `?item=budget&lang=en${query}` });
+      await w.page.click('[data-act="check"]');
+      await w.page.waitForSelector(query ? '[data-act="go"]' : '[data-act="review"]');
+      return w;
+    };
+    const on = await open(), amount = (id) => on.page.locator(`[data-amount="${base(id)}"]`);
+    assert.equal(await amount("a").inputValue(), "1500");
+    assert.match(await on.text(), /Last month 1,234\.5 USD[\s\S]*1 other budget\(s\): team[\s\S]*Not readable/);
+    assert.equal(await on.page.locator("[data-pick]:checked").count(), 0);
+    await on.page.click('[data-act="review"]');
+    assert.match(await on.text(), /Pick a subscription/);
+    await amount("a").fill("2,000");
+    await on.page.click('[data-act="review"]');
+    assert.match(await on.text(), /correct e-mail addresses/);
+    assert.equal(await amount("a").inputValue(), "2,000");
+    await on.page.fill("[data-people]", "Ops@example.com; finance@example.com");
+    await on.page.click('[data-act="review"]');
+    assert.match(await on.text(), /New budget fdai-console-budget[\s\S]*2,000 USD a month[\s\S]*finance@example\.com, ops@example\.com/);
+    assert.deepEqual(writes, []);
+    await on.go();
+    assert.deepEqual(writes, [`PUT a ${NAMED}`]);
+    const made = budgets.a[NAMED].properties;
+    assert.equal(made.amount, 2000);
+    assert.match(made.timePeriod.startDate, /^\d{4}-\d\d-01T00:00:00Z$/);
+    assert.deepEqual(Object.values(made.notifications).map((n) => `${n.thresholdType} ${n.threshold}`), ["Forecasted 50", "Forecasted 80", "Forecasted 100", "Actual 100"]);
+    assert.deepEqual(on.records, ["started:0", "applied:1"]);
+    assert.doesNotMatch(await on.text(), /[가-힣]/);
+    const again = await open();
+    assert.match(await again.page.inputValue("[data-people]"), /finance@example\.com/);
+    await again.page.check(`[data-pick="${base("a")}"]`);
+    await again.page.click('[data-act="review"]');
+    assert.match(await again.text(), /nothing to change/);
+    await again.page.fill(`[data-amount="${base("a")}"]`, "3000");
+    await again.page.click('[data-act="review"]');
+    assert.match(await again.text(), /Now 2,000 USD[\s\S]*3,000 USD a month/);
+    await again.go();
+    assert.equal(budgets.a[NAMED].properties.amount, 3000);
+    assert.equal(budgets.a[NAMED].properties.timePeriod.startDate, made.timePeriod.startDate);
+    const off = await open("&do=undo");
+    await off.go();
+    assert.deepEqual(budgets, { a: {}, b: { team: { properties: { amount: 900 } } }, c: {} });
+    assert.deepEqual(off.records, ["undo_started:0", "undone:1"]);
+  },
+  async "one Defender plan is turned on after its cost is shown, and only the own one goes off"(browser) {
+    const SUB = "00000000-0000-0000-0000-00000000000a", base = `/subscriptions/${SUB}/providers/Microsoft.Security/pricings`;
+    const FREE = { pricingTier: "Free", freeTrialRemainingTime: "P29DT4H" }, ON = { properties: { pricingTier: "Standard", subPlan: "PerKeyVault" } }, OFF = { properties: { pricingTier: "Free" } };
+    const state = { KeyVaults: FREE, Containers: FREE }, writes = [];
+    const run = (method, url, body) => {
+      const name = url.slice(base.length + 1);
+      if (method === "PUT") { writes.push([name, body]); state[name] = body.properties.pricingTier === "Free" ? FREE : { ...body.properties, enablementTime: new Date().toISOString(), extensions: [{ name: "Extra", isEnabled: "True" }] }; }
+      return { status: 200, body: { name, properties: state[name] } };
+    };
+    const costs = [{ name: "KeyVaults", unit: "resource", unit_usd: 0.25, units: 3, usd: 0.75 }, { name: "Containers", unit: "vcore", unit_usd: null }];
+    const open = async ({ lang = "en", plan: name = "KeyVaults", records = [], undo = "", next = "go" } = {}) => {
+      const setup = plan({ item: "defender", setting_name: "defender-plan", groups: [], workspaces: [], workspace_configured: false, bodies: { on: { KeyVaults: ON, Containers: ON }, off: OFF },
+        targets: [{ path: base, scope: SUB, name: "Payments", kind: "subscription", plans: costs, records }] });
+      const w = await openWindow(browser, { cloud: { run }, setup, query: `?item=defender&scope=${SUB}&plan=${name}&lang=${lang}${undo}` });
+      await w.page.click('[data-act="check"]');
+      await w.page.waitForSelector(next === "go" ? '[data-act="go"]' : next);
+      return w;
+    };
+    const blind = await open({ plan: "Containers", next: ".ls-note.bad" });
+    assert.match(await blind.text(), /expected cost is not known yet/);
+    const ko = await open({ lang: "ko" });
+    assert.match(await ko.text(), /꺼짐 → 켜짐[\s\S]*월 \$0\.75[\s\S]*대상 3개[\s\S]*30일 남음/);
+    const on = await open();
+    assert.match(await on.text(), /Key Vault[\s\S]*Payments[\s\S]*\$0\.75 a month[\s\S]*30 left/);
+    assert.deepEqual(writes, []);
+    await on.go();
+    assert.deepEqual(writes, [["KeyVaults", ON]]);
+    assert.match(await on.text(), /The plan is on[\s\S]*Azure also turned on: Extra/);
+    assert.deepEqual(on.records, ["started:0", "applied:1"]);
+    assert.doesNotMatch(await on.text(), /[가-힣]/);
+    const again = await open({ next: ".ls-note.ok" });
+    assert.match(await again.text(), /on already/);
+    const made = (ago) => [{ scope: SUB, plan: "KeyVaults", made: true, turned_on_ms: Date.now() - ago }];
+    // Without a record, or when somebody turned it on again an hour later, it is not the one of FDAI.
+    for (const records of [[], made(3600e3)]) {
+      const theirs = await open({ undo: "&do=undo", records, next: '[data-act="close"]' });
+      assert.match(await theirs.text(), /was not turned on with FDAI/);
+      assert.equal(await theirs.page.locator('[data-act="go"]').count(), 0);
+    }
+    const off = await open({ undo: "&do=undo", records: made(1000) });
+    await off.go();
+    assert.deepEqual(writes[1], ["KeyVaults", OFF]);
+    assert.deepEqual(off.records, ["undo_started:0", "undone:1"]);
+  },
+  async "policies only report, are made only after a review, and undo deletes only the own ones"(browser) {
+    const SUFFIX = "/providers/Microsoft.Authorization/policyAssignments", base = (id) => `/subscriptions/${id}${SUFFIX}`;
+    const body = (key) => ({ properties: { displayName: key, policyDefinitionId: `/providers/Microsoft.Authorization/policyDefinitions/${key}`, enforcementMode: "Default", parameters: { effect: { value: "Audit" } } } });
+    const checks = ["storage-public", "app-ftp", "kv-purge"].map((key) => ({ key, name: `fdai-audit-${key}`, in_benchmark: key === "storage-public", body: body(key) }));
+    const benchmark = { properties: { enforcementMode: "Default", policyDefinitionId: "/providers/Microsoft.Authorization/policySetDefinitions/1f3afdf9-d0c9-4c3d-847f-89da613e70a8" } };
+    const store = { a: {}, b: { SecurityCenterBuiltIn: benchmark }, c: {}, d: {} }, writes = [];
+    let broken = false;
+    const run = (method, url, sent) => {
+      const id = url.split("/")[2], name = url.slice(base(id).length + 1);
+      if (id === "c") return { status: 403, body: { error: { code: "AuthorizationFailed" } } };
+      if (method !== "GET") writes.push(`${method} ${id} ${name}`);
+      if (method === "PUT" && broken && name.endsWith("kv-purge")) return { status: 409, body: { error: { code: "Conflict" } } };
+      if (method === "PUT") { store[id][name] = sent; return { status: 201, body: sent }; }
+      if (method === "DELETE") { delete store[id][name]; return { status: 200, body: null }; }
+      const row = (key) => ({ name: key, id: `${base(id)}/${key}`, ...store[id][key] });
+      if (name) return store[id][name] ? { status: 200, body: row(name) } : { status: 404, body: null };
+      return { status: 200, body: { value: Object.keys(store[id]).map(row) } };
+    };
+    const setup = plan({ item: "policy", setting_name: "fdai-audit", groups: [], workspaces: [], workspace_configured: false, checks, list_query: "x=1", target_total: 4,
+      targets: Object.keys(store).map((id) => ({ path: base(id), name: `Subscription ${id}`, kind: "subscription" })) });
+    const open = async (query = "", lang = "en") => {
+      const w = await openWindow(browser, { cloud: { run }, setup, query: `?item=policy&lang=${lang}${query}` });
+      await w.page.click('[data-act="check"]');
+      await w.page.waitForSelector(query ? '[data-act="go"]' : '[data-act="review"]');
+      return w;
+    };
+    const on = await open();
+    assert.match(await on.text(), /1 already covered by the Microsoft cloud security benchmark[\s\S]*Not readable/);
+    await on.page.uncheck(`[data-pick="${base("d")}"]`);
+    await on.page.uncheck('[data-policy="kv-purge"]');
+    await on.page.click('[data-act="review"]');
+    assert.match(await on.text(), /2 new assignment\(s\)[\s\S]*1 new assignment\(s\)[\s\S]*does not block a deployment/);
+    assert.deepEqual(writes, []);
+    await on.go();
+    assert.deepEqual([...writes].sort(), ["PUT a fdai-audit-app-ftp", "PUT a fdai-audit-storage-public", "PUT b fdai-audit-app-ftp"]);
+    assert.deepEqual(store.a["fdai-audit-app-ftp"], body("app-ftp"));
+    assert.deepEqual(on.records, ["started:0", "applied:2"]);
+    assert.doesNotMatch(await on.text(), /[가-힣]/);
+    // A subscription gets all of its checks or none of them.
+    broken = true;
+    const half = await open();
+    await half.page.uncheck(`[data-pick="${base("a")}"]`);
+    await half.page.uncheck(`[data-pick="${base("b")}"]`);
+    await half.page.click('[data-act="review"]');
+    await half.go();
+    assert.deepEqual(store.d, {});
+    assert.deepEqual(half.records, ["started:0", "failed:0"]);
+    const off = await open("&do=undo", "ko");
+    assert.match(await off.text(), /FTP 기본 인증을 허용한 웹 앱/);
+    await off.go();
+    assert.deepEqual(store, { a: {}, b: { SecurityCenterBuiltIn: benchmark }, c: {}, d: {} });
+    assert.deepEqual(off.records, ["undo_started:0", "undone:2"]);
   },
 };
 

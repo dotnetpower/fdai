@@ -35,7 +35,8 @@ lock file. Workspace lints forbid `unsafe` code and deny `unwrap`, `expect`, and
 
 Dependencies point inward. A crate may use the crates in the last column and no others from this
 repository. The document adapters `fdai-pdf-extract` and `fdai-table-vision` use none, and
-`fdai-xlsx-export` uses only `fdai-contracts`.
+`fdai-xlsx-export` uses only `fdai-contracts`. The report writer `fdai-report-studio` uses
+`fdai-domain-core` and these two export adapters: `fdai-pdf-extract` and `fdai-xlsx-export`.
 
 | Crate | May depend on |
 |-------|---------------|

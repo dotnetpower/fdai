@@ -50,7 +50,10 @@ struct Delivery {
 /// Names where a delivery goes, not how it reads: a new wording, language, or Console address must not
 /// drop an alert that is already queued.
 fn target_digest(target: &AlertTarget) -> String {
-    sha256_hex(&json!([target.2, target.3["to"], target.3["connection"]]).to_string())
+    let mut place = vec![json!(target.2), target.3["to"].clone(), target.3["connection"].clone()];
+    // The address of Telegram names only the bot. Other digests stay as they are in the queue.
+    place.extend(target.3.get("chat_id").cloned());
+    sha256_hex(&json!(place).to_string())
 }
 
 fn prepare_delivery(
@@ -215,6 +218,7 @@ pub(crate) fn record_committed_finding_alert(alert_id: String, event: Operationa
     }
 }
 
+/// The most urgent message leaves first. A new one goes before one that was tried already.
 fn claim_sql(now: u64) -> String {
     let lease = now + LEASE_SECS;
     format!(
@@ -222,7 +226,8 @@ fn claim_sql(now: u64) -> String {
            WHERE key >= 'runtime:alert-delivery:fdg' AND key < 'runtime:alert-delivery:fdh' \
              AND key LIKE '{PREFIX}%' AND value->>'state' = 'pending' \
              AND (value->>'next_at')::bigint <= {now} AND (value->>'expires_at')::bigint > {now} \
-           ORDER BY COALESCE((value->>'admitted')::boolean, false), updated_at, key \
+           ORDER BY array_position(ARRAY['critical','high','medium','low'], value->'event'->>'severity') NULLS LAST, \
+             COALESCE((value->>'admitted')::boolean, false), updated_at, key \
            LIMIT 1 FOR UPDATE SKIP LOCKED) \
          UPDATE state_kv q SET updated_at = now(), value = q.value || jsonb_build_object(\
            'state', 'sending', 'lease_until', {lease}, 'revision', (q.value->>'revision')::bigint + 1) \
@@ -299,7 +304,7 @@ fn admit_with_ledger(
     let event = &delivery.event;
     let kind = format!("{}|{}", event.source, event.alert_kind);
     if delivery.admitted {
-        return if take_burst_slot(guard, &kind, now) {
+        return if take_burst_slot(guard, &kind, event.severity, now) {
             Admission::Permit
         } else {
             Admission::Defer
@@ -323,7 +328,7 @@ fn admit_with_ledger(
         return Admission::Suppress;
     }
     // Share the budget with the existing dispatcher rather than creating a second sender budget.
-    if !take_burst_slot(guard, &kind, now) {
+    if !take_burst_slot(guard, &kind, event.severity, now) {
         return Admission::Defer;
     }
     if guard.last_seen.len() >= MAX_DEDUP_KEYS && !guard.last_seen.contains_key(&dedup_key) {
@@ -581,6 +586,13 @@ mod tests {
             json!({"to": ["fixture@example.com"], "body_html": "new"}),
         );
         assert_eq!(delivery.target_digest, target_digest(&other_wording));
+        // What is queued at an update must still find its target.
+        assert_eq!(
+            delivery.target_digest,
+            sha256_hex(&json!(["https://example.com/fixture-url", ["fixture@example.com"], null]).to_string())
+        );
+        let chat = |id: &str| ("telegram", "default", String::from("https://example.com/bot"), json!({"chat_id": id}));
+        assert_ne!(target_digest(&chat("1")), target_digest(&chat("2")));
     }
 
     #[test]
@@ -629,6 +641,30 @@ mod tests {
         let mut old = serde_json::to_value(&finding).unwrap();
         old.as_object_mut().unwrap().remove("admitted");
         assert!(!serde_json::from_value::<Delivery>(old).unwrap().admitted);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_most_urgent_message_in_the_queue_leaves_first() {
+        crate::test_database::with_test_database(|db| async move {
+            let mut pg = PgWireClient::connect(&db.cfg).await.expect("connect");
+            let target = ("webhook", "fixture", String::from("https://example.com"), json!({}));
+            let now = current_unix_secs();
+            for (id, severity) in [("m", AlertSeverity::Medium), ("h", AlertSeverity::High), ("c", AlertSeverity::Critical), ("h2", AlertSeverity::High)] {
+                let event = OperationalAlertEvent { severity, resource_id: id.into(), ..event() };
+                let mut delivery = prepare_deferred(id, &event, &target, now);
+                delivery.next_at = now;
+                pg.simple_query(&enqueue_sql(&delivery).expect("sql")).await.expect("enqueue");
+            }
+            let mut order = Vec::new();
+            for _ in 0..4 {
+                let claimed = pg.simple_query(&claim_sql(now)).await.expect("claim");
+                let raw = claimed.rows[0][1].clone().expect("a delivery");
+                order.push(serde_json::from_str::<Delivery>(&raw).expect("decode").alert_id);
+            }
+            assert_eq!(order, ["c", "h", "h2", "m"]);
+        })
+        .await;
     }
 
     #[test]

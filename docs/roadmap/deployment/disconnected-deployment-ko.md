@@ -72,7 +72,7 @@ fdaictl offline prepare \
   --output json
 ```
 
-프로필은 `offline`, 대상 바인딩, 양수인 월 비용 상한을 선택합니다. 작업 디렉터리는 아직
+프로필은 `offline`, 대상 연결, 양수인 월 비용 상한을 선택합니다. 작업 디렉터리는 아직
 존재하지 않아야 합니다. 준비 과정은 Azure, 레지스트리, 모델, 작업 흐름을 호출하거나
 아카이브를 실행하지 않습니다. 도구만 담긴 키트는 차단됩니다.
 
@@ -257,7 +257,7 @@ CLI 및 platform 버전을 연결하며, symlink와 추가 파일을 거부하�
 wheelhouse만 사용해 CLI를 설치합니다.
 
 런타임 이미지, Terraform 번들, 도구 모음, Console은 계속 검증된 키트가 제공합니다. 실행
-바인딩과 관리형 호스트 작업 디렉터리에는 제어 패키지 다이제스트가 포함되므로 패키지가 바뀌면
+연결과 관리형 호스트 작업 디렉터리에는 제어 패키지 다이제스트가 포함되므로 패키지가 바뀌면
 새 준비 컨텍스트가 필요합니다. 배포 결과는 키트 소스 커밋과 함께 제어 패키지 다이제스트와
 버전을 보고합니다. 제어 패키지는 승인, 적용 또는 런타임 권한을 부여하지 않습니다.
 
@@ -283,10 +283,10 @@ wheelhouse만 사용해 CLI를 설치합니다.
 ([rule-catalog-collection-ko.md](../rules-and-detection/rule-catalog-collection-ko.md)).
 
 오프라인 키트는 `--rule-activation-profile`, `--rule-activation-profile-id`,
-`--rule-activation-profile-created-at`으로 하나의 Rule 활성화 profile을 바인딩할 수 있습니다.
+`--rule-activation-profile-created-at`으로 하나의 Rule 활성화 profile을 연결할 수 있습니다.
 서명된 매니페스트는 정확한 profile 바이트, ID 및 source 시각을 포함합니다. `offline prepare`는
 검토된 멤버십을 배포 로컬 PostgreSQL 세대에 조정하는 데 필요한 profile digest와 Core 환경
-바인딩을 반환합니다. 준비 단계에서는 profile을 적용하거나 enforce 권한을 부여하지 않습니다.
+연결을 반환합니다. 준비 단계에서는 profile을 적용하거나 enforce 권한을 부여하지 않습니다.
 
 ### 6. 조작된 증거가 아니라 저하된 증거를 기대할 것
 
@@ -390,7 +390,7 @@ Verify 단계가 순서대로 단정하는 것: 이름 공간에 정말로 egres
 
 ## 완전 air 공백
 
-Azure 도달성이 전혀 없는 사이트도 결정론적 코어는 돌릴 수 있습니다. 정책 엔진은 이미지 안의 정적
+Azure 도달성이 전혀 없는 사이트도 규칙 기반 코어는 돌릴 수 있습니다. 정책 엔진은 이미지 안의 정적
 binary이고, 룰 카탈로그와 온톨로지는 파일이며, declarative 인벤토리 어댑터는 클라우드 어댑터가
 만족하는 것과 같은 `Inventory` 계약으로 손으로 작성한 리소스 그래프를 제공합니다. 그 사이트가
 얻지 못하는 것은 실시간 클라우드 증거이므로, 클라우드 리소스에 대한 자율 조치는 구조적으로 범위

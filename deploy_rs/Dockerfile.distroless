@@ -34,6 +34,7 @@ COPY crates/contracts/fdai-contracts/Cargo.toml crates/contracts/fdai-contracts/
 COPY crates/contracts/fdai-diagnostics/Cargo.toml crates/contracts/fdai-diagnostics/Cargo.toml
 COPY crates/core/fdai-agents/Cargo.toml crates/core/fdai-agents/Cargo.toml
 COPY crates/core/fdai-domain-core/Cargo.toml crates/core/fdai-domain-core/Cargo.toml
+COPY crates/core/fdai-vulnerability-package/Cargo.toml crates/core/fdai-vulnerability-package/Cargo.toml
 COPY crates/ports/fdai-ports/Cargo.toml crates/ports/fdai-ports/Cargo.toml
 COPY crates/adapters/fdai-adapter-postgres/Cargo.toml crates/adapters/fdai-adapter-postgres/Cargo.toml
 COPY crates/adapters/fdai-adapter-kafka/Cargo.toml crates/adapters/fdai-adapter-kafka/Cargo.toml
@@ -41,6 +42,7 @@ COPY crates/adapters/fdai-adapter-cloud/Cargo.toml crates/adapters/fdai-adapter-
 COPY crates/adapters/fdai-pdf-extract/Cargo.toml crates/adapters/fdai-pdf-extract/Cargo.toml
 COPY crates/adapters/fdai-table-vision/Cargo.toml crates/adapters/fdai-table-vision/Cargo.toml
 COPY crates/adapters/fdai-xlsx-export/Cargo.toml crates/adapters/fdai-xlsx-export/Cargo.toml
+COPY crates/adapters/fdai-report-studio/Cargo.toml crates/adapters/fdai-report-studio/Cargo.toml
 COPY crates/adapters/fdai-http-runtime/Cargo.toml crates/adapters/fdai-http-runtime/Cargo.toml
 COPY benchmarks_rs/cybergym/Cargo.toml benchmarks_rs/cybergym/Cargo.toml
 COPY benchmarks_rs/leaderboard-kit/Cargo.toml benchmarks_rs/leaderboard-kit/Cargo.toml
@@ -141,11 +143,13 @@ ENV FDAI_STENCIL_ID=${FDAI_STENCIL_ID} \
     FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=${FDAI_STENCIL_ENFORCE_INACTIVE_MENUS}
 # Copy only compile-time inputs for the 7 service/console binaries. Non-built workspace
 # dirs (lifecycle_rs, extensions_rs, benchmarks_rs, tools_rs) remain stubbed from `deps`,
-# and runtime-only assets (policies, docs/roadmap, full migrations, architecture-diagrams)
+# and runtime-only assets (policies, docs/roadmap, full migrations)
 # are copied directly into the runtime stages so editing them never busts Cargo compilation.
 COPY crates ./crates
 COPY services_rs ./services_rs
 COPY console_rs ./console_rs
+# The Console carries its icons in the program.
+COPY tools/architecture-diagrams/assets/azure ./tools/architecture-diagrams/assets/azure
 COPY rule-catalog ./rule-catalog
 COPY config ./config
 COPY migrations/0002_temporal_causal_ontology.sql \

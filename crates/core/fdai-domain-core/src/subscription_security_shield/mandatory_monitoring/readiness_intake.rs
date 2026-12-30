@@ -19,6 +19,8 @@ use super::MandatoryMonitoringPolicy;
 pub struct ActivityLogDirectReadStatus {
     pub subscriptions_total: usize,
     pub subscriptions_ok: usize,
+    /// Read, but only for the resource groups that FDAI may see.
+    pub subscriptions_scoped: usize,
     pub last_success_ms: Option<i64>,
     pub last_error: Option<String>,
 }
@@ -30,10 +32,16 @@ impl ActivityLogDirectReadStatus {
         self.subscriptions_total > 0 && self.subscriptions_ok >= self.subscriptions_total
     }
 
+    /// Subscriptions that were read, completely or for the resource groups that FDAI may see.
+    #[must_use]
+    pub fn read(&self) -> usize {
+        self.subscriptions_ok + self.subscriptions_scoped
+    }
+
     /// At least one subscription was read.
     #[must_use]
     pub fn any_ok(&self) -> bool {
-        self.subscriptions_total > 0 && self.subscriptions_ok > 0
+        self.subscriptions_total > 0 && self.read() > 0
     }
 }
 
@@ -106,7 +114,7 @@ pub(super) fn activity_log_direct_advisory(
     if direct.subscriptions_total == 0 {
         return None;
     }
-    let (ok, total) = (direct.subscriptions_ok, direct.subscriptions_total);
+    let (ok, total) = (direct.read(), direct.subscriptions_total);
     let affected_controls = vec_s(AZURE_ACTIVITY_DEPENDENT_CONTROLS);
     if direct.all_ok() {
         return Some(PolicyReadinessAdvisory {
@@ -120,6 +128,21 @@ pub(super) fn activity_log_direct_advisory(
             summary_ko: format!("FDAI가 구독 {total}개의 Activity Log를 Azure 관리 API에서 직접 읽고 있어 AzureActivity 테이블이 비어 있어도 관제가 중단되지 않습니다."),
             remediation_en: s("No action needed. Add a subscription diagnostic setting to Log Analytics only if you also want long-term history in a workspace."),
             remediation_ko: s("별도 조치가 필요하지 않습니다. 작업 영역에 장기 이력을 보관하려는 경우에만 구독 진단 설정(Log Analytics)을 추가하세요."),
+        });
+    }
+    if ok >= total {
+        let scoped = direct.subscriptions_scoped;
+        return Some(PolicyReadinessAdvisory {
+            code: s("activity_log_direct_read_scoped"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s(TELEMETRY_COVERAGE_CATEGORY),
+            policy_key: s("activity_log_direct"),
+            auto_detectable: true,
+            affected_controls,
+            summary_en: format!("In {scoped} of {total} subscription(s) FDAI sees only the operations of the chosen resource groups. Role grants and policy changes on the whole subscription are not seen."),
+            summary_ko: format!("구독 {total}개 중 {scoped}개는 고른 리소스 그룹의 작업만 보입니다. 구독 전체에 준 역할과 정책 변경은 보이지 않습니다."),
+            remediation_en: s("Send the Activity Log of the subscription to the workspace that FDAI reads, or monitor the whole subscription and grant the FDAI identity Reader on it."),
+            remediation_ko: s("구독 활동 로그를 FDAI가 읽는 작업 영역으로 보내거나, 구독 전체를 관제 범위로 정하고 FDAI ID에 구독의 Reader 권한을 주세요."),
         });
     }
     let error = error_suffix(direct.last_error.as_deref());

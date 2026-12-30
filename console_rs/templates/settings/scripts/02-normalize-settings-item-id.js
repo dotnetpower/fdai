@@ -551,7 +551,7 @@
           ? tx("두 모델의 공급사가 달라야 저장할 수 있습니다.", "The two models must come from different providers.")
           : unused || (pVal || sVal
               ? tx("고른 모델은 다음 분석부터 씁니다.", "The chosen models are used from the next analysis.")
-              : tx("고르지 않으면 FDAI가 모델 목록에서 정합니다.", "Without a choice, FDAI takes a model from its list."));
+              : window.fdaiPeoplePanels.sharedModelText() || tx("고르지 않으면 FDAI가 모델 목록에서 정합니다.", "Without a choice, FDAI takes a model from its list."));
       }
       return distinct;
     }

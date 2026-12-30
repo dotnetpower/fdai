@@ -270,7 +270,7 @@ pub(super) fn handle_resume_action(
                     "error": "bind_failure_not_resumable",
                     "actions": ["bind_hub_entra"],
                     "message": "The Phase-2 Entra bind failed on its own job; the Hub deployment is unchanged. Fix the bind cause and run Bind Entra again instead of resuming the deploy plan.",
-                    "message_ko": "Phase-2 Entra 바인딩이 별도 작업에서 실패했으며 Hub 배포는 변경되지 않았습니다. 배포 계획을 재개하지 말고 원인을 해결한 뒤 'Entra 바인딩'을 다시 실행하세요.",
+                    "message_ko": "Phase-2 Entra 연결이 별도 작업에서 실패했으며 Hub 배포는 변경되지 않았습니다. 배포 계획을 재개하지 말고 원인을 해결한 뒤 'Entra 연결'을 다시 실행하세요.",
                 }),
             ),
             CheckpointIoOp::None,

@@ -27,7 +27,7 @@ digest만 보며, 비공개 서명 키나 평문 사용권 내용은 보지 않�
 오프라인으로 인계하는 경우도 같은 검증기를 사용합니다.
 
 Release, Plan, 채널 구독, 구성 리비전, Hub 서명 또는 등록은 사용권을 만들지 않습니다.
-사용권 적격성은 실행, 승인, 승격 또는 정책 권한을 부여하지 않으며 Release 최대 범위나
+사용권 적격성은 실행, 승인, 단계 전환 또는 정책 권한을 부여하지 않으며 Release 최대 범위나
 헌법의 강제 제약을 넘지 않습니다.
 
 ## 고객 설치 시리얼
@@ -140,7 +140,7 @@ Trial을 자동으로 초기화하려면 기존 `FDAI_INSTALLATION_BINDING`과
 Core는 `FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=postgres`를 설정해 PostgreSQL에서 이미
 수락한 전체 사용권을 읽거나, 기존 비공개 입력인 `FDAI_LICENSE_TOKEN`으로 제공된 전체 사용권을
 검증할 수 있습니다. 두 출처를 동시에 선택하지 않습니다. 이 경로는 원본 발급자 서명과 두
-바인딩을 검증하며, 시리얼을 사용권으로 교환하지는 않습니다. 인증된 Operator의
+연결을 검증하며, 시리얼을 사용권으로 교환하지는 않습니다. 인증된 Operator의
 `/v1/licensing/notice`는 Core가 최근에 확인한 상태만 표시하고 사용권을 공개하지 않습니다.
 상태를 확인할 수 없거나 정보가 오래된 경우에는 활성화되지 않은 것으로 표시합니다. 단,
 Operator와 Console 양쪽 모두에서 엄격한 관찰 전용 Lite Stencil(`lite-observe-alert` 또는 정식

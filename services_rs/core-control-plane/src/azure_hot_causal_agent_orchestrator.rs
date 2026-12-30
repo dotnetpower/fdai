@@ -465,7 +465,7 @@ pub async fn run_autonomous_hot_causal_protection_cycle(
                 c.candidate_id
             )
         } else {
-            String::from("신규 후보 규칙 승격 조건 미해당 또는 백테스트 대기 (자동 승격 금지 준수).")
+            String::from("신규 후보 규칙 실제 적용 조건 미해당 또는 백테스트 대기 (자동 전환 금지 준수).")
         },
         execution_authority: false,
         self_reward_zero: true,

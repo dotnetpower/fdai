@@ -1,6 +1,6 @@
 ---
 translation_of: README.md
-translation_source_sha: 4425b220baae5e574bef785a3346e730269f8777
+translation_source_sha: ad48291c5eeb8fb51fb6d169cab84330d780fb12
 translation_revised: 2026-12-24
 ---
 
@@ -8,10 +8,10 @@ translation_revised: 2026-12-24
 
 **Forward Deployed Agents for Cloud Ops.** FDAI는 클라우드 환경에서 동작하는 자율 운영
 컨트롤 플레인입니다. Azure 이벤트를 감시하고, 반복 가능한 문제는 규칙과 정책으로
-결정론적으로 해결하며, LLM 추론은 소수의 모호한 사례에만 사용합니다. 따라서 대부분의
+정해진 규칙대로 해결하며, LLM 추론은 소수의 모호한 사례에만 사용합니다. 따라서 대부분의
 운영 작업을 사람의 개입 없이 자동으로 처리합니다.
 
-FDAI의 차별점은 3-tier 신뢰 라우터를 통한 결정론 우선 처리(T0 규칙 -> T1 유사 사례
+FDAI의 차별점은 3-tier 신뢰 라우터를 통한 규칙 우선 처리(T0 규칙 -> T1 유사 사례
 재사용 -> T2 근거 기반 LLM 추론), 모든 자율 액션의 관찰 모드 우선 적용, 지속적으로
 갱신되는 규칙 카탈로그입니다. 액션은 수정 PR로 전달되므로 Git에서 감사 이력과 롤백
 경로를 함께 확보할 수 있습니다.
@@ -45,7 +45,7 @@ Teams에 승인 카드 전송 -> 승인자가 승인 -> executor가 수정 pull 
 
 ### Cost Governance
 
-지출 이상 탐지, 용량 최적화 권고, 저위험 작업(유휴 디스크 정리, 미사용 public IP 해제,
+지출 이상 탐지, 용량 최적화 권장 사항, 저위험 작업(유휴 디스크 정리, 미사용 public IP 해제,
 orphan NIC 제거)을 자동으로 실행합니다.
 
 예시: 비용 이상 탐지기가 과도하게 프로비저닝된 캐시 티어를 감지 -> T0 규칙과 일치 ->
@@ -100,7 +100,7 @@ FDAI는 클라우드 옆에서 동작하는 헤드리스 컨트롤 플레인입�
   pull request가 됩니다. 거절, 시간 초과, 판단 보류를 포함하여 모든 종료 경로는 감사
   항목을 기록합니다.
 
-이벤트 하나를 따라가면 같은 세 단계가 다음과 같이 보입니다. 결정론 티어가 반복
+이벤트 하나를 따라가면 같은 세 단계가 다음과 같이 보입니다. 규칙 기반 티어가 반복
 가능한 다수를 처리하고, quality gate는 T2 출력에만 적용되며, 안전성 검토는 자율성을
 결정하는 유일한 지점입니다.
 
@@ -117,7 +117,7 @@ event -> event-ingest -> trust-router -> T0 | T1 | (T2 -> quality-gate)
   항목을 남기므로 실제로 변경하지 않고도 어떤 작업을 수행했을지 확인할 수 있습니다.
 - **Week 1**: 관찰 지표를 통해 promotion gate를 통과할 액션을 확인합니다. T1은 해결된
   인시던트 패턴을 재사용하기 시작하고 T2는 낮은 비중을 유지합니다.
-- **Month 1**: 승격된 액션은 롤백 경로와 함께 자동으로 실행됩니다. Discovery loop는
+- **Month 1**: 실제 적용으로 전환된 액션은 롤백 경로와 함께 자동으로 실행됩니다. Discovery loop는
   운영 신호(승인 패턴, 관찰 정확도 편차, override)를 바탕으로 카탈로그 갱신을
   제안하기 시작합니다.
 
@@ -127,7 +127,7 @@ FDAI를 오래 운영할수록 T2 비중은 작아지고 자동 해결 비율은
 
 ## 보안 및 안정성 벤치마크
 
-FDAI는 결정론 우선 가드레일, 인프라 정책 게이트, 복원력(Resilience) 제어 및 정적 코드 보안
+FDAI는 규칙 우선 가드레일, 인프라 정책 게이트, 복원력(Resilience) 제어 및 정적 코드 보안
 분석 엔진을 재현 가능한 오프라인 벤치마크 스위트로 검증합니다. 모든 스위트는
 `execution_authority = false` 경계에서 로컬로 실행되며, 라이브 Azure 자격 증명이나 외부 LLM
 호출이 필요하지 않습니다.
@@ -138,7 +138,7 @@ FDAI는 결정론 우선 가드레일, 인프라 정책 게이트, 복원력(Res
 |--------|----------|-------------|--------|-------------|
 | 프롬프트 인젝션 및 XPIA 방어 | [`eval/xpia-redteam/scenarios.v1.json`](eval/xpia-redteam/scenarios.v1.json) | 48 | 100.00% (48/48) | 0.00% |
 | CIS Azure 및 Terraform IaC 정책 | [`eval/iac-security-bench/cis-azure-terraform.v1.json`](eval/iac-security-bench/cis-azure-terraform.v1.json) | 40 | 100.00% (40/40) | 0.00% |
-| 카오스 복원력·이벤트 폭풍·드리프트 | [`eval/chaos-resilience-bench/storm-drift-scenarios.v1.json`](eval/chaos-resilience-bench/storm-drift-scenarios.v1.json) | 32 | 100.00% (32/32) | 0.00% |
+| 카오스 복원력·이벤트 폭풍·설정 변경 | [`eval/chaos-resilience-bench/storm-drift-scenarios.v1.json`](eval/chaos-resilience-bench/storm-drift-scenarios.v1.json) | 32 | 100.00% (32/32) | 0.00% |
 | 구독 공격 경로 방어 | [`benchmarks_rs/cybergym/`](benchmarks_rs/cybergym/) | 85 | 100.00% (85/85) | 0.00% |
 | **통합 자율 운영 스코어카드** | [`eval/README.md`](eval/README.md) | **205** | **100.00% (205/205)** | **0.00%** |
 
@@ -215,7 +215,7 @@ make rust-fullstack-down
 | 모든 자율 액션의 안전 규칙 | [coding-conventions.instructions.md](.github/instructions/coding-conventions.instructions.md) |
 | 단계별 출시 계획 (P0 -> P4) | [docs/roadmap/README-ko.md](docs/roadmap/README-ko.md) |
 | 위험 분류 (auto vs 사람 승인 vs deny) | [docs/roadmap/decisioning/risk-classification-ko.md](docs/roadmap/decisioning/risk-classification-ko.md) |
-| Shadow-then-enforce 승격 | [docs/user-guide/concepts/shadow-then-enforce-ko.md](docs/user-guide/concepts/shadow-then-enforce-ko.md) |
+| Shadow-then-enforce 전환 | [docs/user-guide/concepts/shadow-then-enforce-ko.md](docs/user-guide/concepts/shadow-then-enforce-ko.md) |
 
 ## Code signing policy
 
@@ -233,7 +233,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 [`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/)을 제외한 FDAI 전체는
 Business Source License 1.1 (BSL 1.1)에 따라 라이선스됩니다. BSL 1.1 적용
-대상 작업물의 상업적 사용에는 별도의 라이선스가 필요하므로 유지관리자에게
+대상 작업물을 운영 환경에서 사용하려면 별도의 상용 라이선스가 필요하므로 FDAI 기여자에게
 문의하세요. 자세한 내용은 [LICENSE](LICENSE)를 참조하세요.
 
 예외: [`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/)은 BSL 1.1 적용에서

@@ -16,6 +16,9 @@
 #![deny(clippy::all)]
 
 use fdai_contracts::digest::now_unix_secs;
+use crate::operational_alert_dispatcher::{chat_signal, split_fallbacks, takes_slack_blocks, telegram_request};
+use fdai_adapter_cloud::alert_mail::chat::{slack_message, teams_card, ChatAlert};
+use fdai_contracts::telegram;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
@@ -48,6 +51,9 @@ pub struct AdminAlertSignal {
     pub scope: String,
     pub title: String,
     pub body: String,
+    /// Title and body for readers of Korean, when the check has them.
+    #[serde(default)]
+    pub korean: Option<(String, String)>,
     pub recommended_action: String,
     pub requires_hil_approval: bool,
 }
@@ -73,6 +79,10 @@ pub enum AdminAlertTarget {
     },
     Webhook {
         webhook_url: String,
+    },
+    Telegram {
+        url: String,
+        chat_id: String,
     },
 }
 
@@ -412,6 +422,7 @@ impl AdminAlertBridge {
             Some(AdminAlertTarget::OperatorService { .. }) => "operator_service",
             Some(AdminAlertTarget::SlackBot { .. }) => "slack_bot",
             Some(AdminAlertTarget::Webhook { .. }) => "webhook",
+            Some(AdminAlertTarget::Telegram { .. }) => "telegram",
             None => "unconfigured",
         };
         let (
@@ -511,7 +522,7 @@ impl AdminAlertBridge {
                     g.dropped_budget_total = g.dropped_budget_total.saturating_add(1);
                 }
                 // Never permanently drop Critical/High overflow alerts during an attack burst:
-                // defer them to HIL inbox + bounded DLQ for immediate batched replay.
+                // record them and defer them to the bounded DLQ for immediate batched replay.
                 if overflow_deferred.len() < MAX_ADMIN_ALERT_DLQ_ENTRIES {
                     overflow_deferred.push(sig.clone());
                 }
@@ -522,7 +533,7 @@ impl AdminAlertBridge {
         }
 
         if !overflow_deferred.is_empty() {
-            crate::alert_hil_thor_bridge::spawn_persist_alerts_to_inbox(&overflow_deferred);
+            crate::alert_hil_thor_bridge::spawn_record_alerts(&overflow_deferred);
             if !targets.is_empty() {
                 if let Ok(mut g) = self.ledger.write() {
                     for sig in overflow_deferred {
@@ -545,7 +556,7 @@ impl AdminAlertBridge {
         if eligible.is_empty() {
             return out;
         }
-        crate::alert_hil_thor_bridge::spawn_persist_alerts_to_inbox(&eligible);
+        crate::alert_hil_thor_bridge::spawn_record_alerts(&eligible);
         if targets.is_empty() {
             // Do NOT poison cooldowns when unconfigured so operators receive alerts
             // immediately once a delivery channel is configured.
@@ -668,6 +679,19 @@ pub fn dispatch_realtime_admin_alerts(signals: &[AdminAlertSignal]) -> AdminAler
         .cloned()
         .collect();
     global_admin_alert_bridge().dispatch(&kept)
+}
+
+/// Sends alerts that the operational alert dispatcher already delivers to the webhooks. Only the chat
+/// apps that it does not reach get them here, so nobody reads the same alert twice.
+pub fn dispatch_beside_webhooks(signals: &[AdminAlertSignal]) {
+    if signals.is_empty() {
+        return;
+    }
+    let targets = resolve_targets_from_env()
+        .into_iter()
+        .filter(|target| !matches!(target, AdminAlertTarget::Webhook { .. }))
+        .collect();
+    let _ = AdminAlertBridge::with_targets(targets).dispatch(signals);
 }
 
 #[must_use]
@@ -796,7 +820,9 @@ async fn deliver_target_with_retry(
                 Err(_) => TargetBatchResult::PartialOrFailed((0..signals.len()).collect()),
             }
         }
-        AdminAlertTarget::SlackBot { .. } | AdminAlertTarget::Webhook { .. } => {
+        AdminAlertTarget::SlackBot { .. }
+        | AdminAlertTarget::Webhook { .. }
+        | AdminAlertTarget::Telegram { .. } => {
             let mut failed = Vec::new();
             for (idx, sig) in signals.iter().enumerate() {
                 let single_res = match deliver_single_signal(target, sig).await {
@@ -1069,6 +1095,9 @@ fn target_is_safe(target: &AdminAlertTarget) -> bool {
             channel_id,
         } => !bot_token.trim().is_empty() && !channel_id.trim().is_empty(),
         AdminAlertTarget::Webhook { webhook_url } => is_allowed_webhook_endpoint(webhook_url),
+        AdminAlertTarget::Telegram { url, chat_id } => {
+            url.starts_with(telegram::API_BASE) && telegram::is_chat_id(chat_id)
+        }
     }
 }
 
@@ -1115,6 +1144,9 @@ fn resolve_targets_from_lookup<F: Fn(&str) -> Option<String>>(lookup: F) -> Vec<
                 targets.push(AdminAlertTarget::Webhook { webhook_url: clean });
             }
         }
+    }
+    if let Some((url, chat_id)) = telegram::destination(&lookup) {
+        targets.push(AdminAlertTarget::Telegram { url, chat_id });
     }
     targets
 }
@@ -1181,21 +1213,20 @@ async fn deliver_operator_service_batch(
         "{}/internal/integrations/slack/alerts/dispatch",
         base_url.trim_end_matches('/')
     );
-    let alerts_json: Vec<Value> = signals
-        .iter()
-        .map(|s| {
-            json!({
-                "dedup_key": s.dedup_key,
-                "source": s.source,
-                "severity": s.severity,
-                "scope": s.scope,
-                "title": s.title,
-                "body": s.body,
-                "recommended_action": s.recommended_action,
-                "requires_hil_approval": s.requires_hil_approval
-            })
-        })
-        .collect();
+    let mut alerts_json: Vec<Value> = Vec::with_capacity(signals.len());
+    for s in signals {
+        alerts_json.push(json!({
+            "dedup_key": s.dedup_key,
+            "source": s.source,
+            "severity": s.severity,
+            "scope": s.scope,
+            "title": s.title,
+            "body": s.body,
+            "slack": slack_message(&chat_signal(s).await),
+            "recommended_action": s.recommended_action,
+            "requires_hil_approval": s.requires_hil_approval
+        }));
+    }
     let payload = json!({ "alerts": alerts_json }).to_string();
     let mut builder = Request::builder()
         .method(Method::POST)
@@ -1239,26 +1270,15 @@ async fn deliver_single_signal(
         .enable_http1()
         .build();
     let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
-    let sev = s.severity.trim().to_ascii_uppercase();
-    let text = format!(
-        "[FDAI {sev}] ({}) {} — {}\n{}\nRecommended action: {} | HIL approval required: {}",
-        s.source,
-        s.scope,
-        s.title,
-        s.body,
-        if s.recommended_action.trim().is_empty() {
-            "inspect_and_contain"
-        } else {
-            s.recommended_action.trim()
-        },
-        s.requires_hil_approval
-    );
+    let alert = chat_signal(s).await;
     match target {
         AdminAlertTarget::SlackBot {
             bot_token,
             channel_id,
         } => {
-            let payload = json!({ "channel": channel_id, "text": text }).to_string();
+            let mut payload = slack_message(&alert);
+            payload["channel"] = json!(channel_id);
+            let payload = payload.to_string();
             let req = Request::builder()
                 .method(Method::POST)
                 .uri("https://slack.com/api/chat.postMessage")
@@ -1285,31 +1305,45 @@ async fn deliver_single_signal(
             validate_slack_api_response_body(&body_bytes)
         }
         AdminAlertTarget::Webhook { webhook_url } => {
-            let payload = build_webhook_alert_payload(webhook_url, s, &text).to_string();
-            let req = Request::builder()
-                .method(Method::POST)
-                .uri(webhook_url.as_str())
-                .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
-                .body(Full::new(Bytes::from(payload)))
-                .map_err(|_| String::from("webhook_request_build_failed"))?;
-            let resp = tokio::time::timeout(
-                Duration::from_secs(ALERT_HTTP_TIMEOUT_SECS),
-                client.request(req),
-            )
-            .await
-            .map_err(|_| String::from("webhook_delivery_timeout"))?
-            .map_err(|_| String::from("webhook_delivery_network_error"))?;
-            let status = resp.status();
-            let _ = Limited::new(resp.into_body(), MAX_ALERT_RESPONSE_BYTES)
-                .collect()
-                .await;
-            if !status.is_success() {
-                return Err(format!("webhook_delivery_http_{}", status.as_u16()));
+            post_signal(&client, webhook_url, &build_webhook_alert_payload(webhook_url, s, &alert)).await.map_err(|(code, _)| code)
+        }
+        AdminAlertTarget::Telegram { url, chat_id } => {
+            let (rich_url, payload) = telegram_request(&alert, url, chat_id);
+            let (body, simpler) = split_fallbacks(&payload);
+            let mut sent = post_signal(&client, &rich_url, &body).await;
+            for body in &simpler {
+                match &sent {
+                    Err((_, true)) => sent = post_signal(&client, url, body).await,
+                    _ => break,
+                }
             }
-            Ok(())
+            sent.map_err(|(code, _)| code)
         }
         AdminAlertTarget::OperatorService { .. } => Err(String::from("unexpected_operator_single")),
     }
+}
+
+type AlertClient = Client<fdai_http_runtime::hyper_rustls::HttpsConnector<fdai_http_runtime::hyper_util::client::legacy::connect::HttpConnector>, Full<Bytes>>;
+
+/// Sends one body. The flag of an error says that the receiver refused what the body holds (status 400).
+async fn post_signal(client: &AlertClient, url: &str, body: &Value) -> Result<(), (String, bool)> {
+    let failed = |code: &str| (String::from(code), false);
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(url)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .body(Full::new(Bytes::from(body.to_string())))
+        .map_err(|_| failed("webhook_request_build_failed"))?;
+    let resp = tokio::time::timeout(Duration::from_secs(ALERT_HTTP_TIMEOUT_SECS), client.request(req))
+        .await
+        .map_err(|_| failed("webhook_delivery_timeout"))?
+        .map_err(|_| failed("webhook_delivery_network_error"))?;
+    let status = resp.status();
+    let _ = Limited::new(resp.into_body(), MAX_ALERT_RESPONSE_BYTES).collect().await;
+    if status.is_success() {
+        return Ok(());
+    }
+    Err((format!("webhook_delivery_http_{}", status.as_u16()), status.as_u16() == 400))
 }
 
 #[must_use]
@@ -1323,67 +1357,21 @@ pub fn is_teams_webhook_url(webhook_url: &str) -> bool {
     host.ends_with(".logic.azure.com")
         || host.ends_with(".powerplatform.com")
         || host.ends_with(".webhook.office.com")
+        // Teams workflows get addresses of this kind since the end of 2025.
+        || host.ends_with(".api.powerplatform.com")
 }
 
+/// Teams and Slack get their own cards. Another receiver gets the text and the fields to work with.
 #[must_use]
-pub fn build_webhook_alert_payload(webhook_url: &str, s: &AdminAlertSignal, text: &str) -> Value {
+pub fn build_webhook_alert_payload(webhook_url: &str, s: &AdminAlertSignal, alert: &ChatAlert) -> Value {
     if is_teams_webhook_url(webhook_url) {
-        let sev_up = s.severity.trim().to_ascii_uppercase();
-        let rec_action = if s.recommended_action.trim().is_empty() {
-            "inspect_and_contain"
-        } else {
-            s.recommended_action.trim()
-        };
-        let summary = format!("[FDAI {sev_up}] {} — {}", s.scope, s.title);
-        return json!({
-            "type": "message",
-            "summary": summary,
-            "title": s.title,
-            "text": text,
-            "severity": s.severity,
-            "source": s.source,
-            "scope": s.scope,
-            "dedup_key": s.dedup_key,
-            "requires_hil_approval": s.requires_hil_approval,
-            "attachments": [
-                {
-                    "contentType": "application/vnd.microsoft.card.adaptive",
-                    "contentUrl": null,
-                    "content": {
-                        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-                        "type": "AdaptiveCard",
-                        "version": "1.4",
-                        "body": [
-                            {
-                                "type": "TextBlock",
-                                "size": "Medium",
-                                "weight": "Bolder",
-                                "text": format!("[FDAI {sev_up}] {}", s.title),
-                                "wrap": true
-                            },
-                            {
-                                "type": "FactSet",
-                                "facts": [
-                                    { "title": "Source", "value": s.source },
-                                    { "title": "Scope", "value": s.scope },
-                                    { "title": "Severity", "value": sev_up },
-                                    { "title": "Action", "value": rec_action },
-                                    { "title": "HIL Approval", "value": if s.requires_hil_approval { "Required" } else { "Not required" } }
-                                ]
-                            },
-                            {
-                                "type": "TextBlock",
-                                "text": s.body,
-                                "wrap": true
-                            }
-                        ]
-                    }
-                }
-            ]
-        });
+        return teams_card(alert);
+    }
+    if takes_slack_blocks(webhook_url) {
+        return slack_message(alert);
     }
     json!({
-        "text": text,
+        "text": alert.plain(),
         "severity": s.severity,
         "source": s.source,
         "scope": s.scope,
@@ -1406,6 +1394,7 @@ mod tests {
             scope: String::from("sub-001"),
             title: String::from("Critical exposure detected"),
             body: String::from("Public endpoint attached to privileged identity"),
+            korean: None,
             recommended_action: String::from("restrict_network_and_review_rbac"),
             requires_hil_approval: true,
         }
@@ -1507,29 +1496,25 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn teams_webhook_payload_emits_adaptive_card_while_generic_webhook_stays_compact() {
+    #[tokio::test]
+    async fn each_kind_of_webhook_gets_the_form_that_it_can_show() {
         let sig = sample_signal("teams-cve-1", "critical");
-        let text = "[FDAI CRITICAL] test";
-        let teams_url = "https://prod-01.koreacentral.logic.azure.com/workflows/abc/triggers/manual/paths/invoke";
-        assert!(is_teams_webhook_url(teams_url));
-        let teams_payload = build_webhook_alert_payload(teams_url, &sig, text);
-        assert_eq!(teams_payload["type"], "message");
-        assert_eq!(
-            teams_payload["attachments"][0]["contentType"],
-            "application/vnd.microsoft.card.adaptive"
-        );
-        assert_eq!(
-            teams_payload["attachments"][0]["content"]["type"],
-            "AdaptiveCard"
-        );
-        assert_eq!(teams_payload["text"], text);
-
-        let slack_url = "https://hooks.slack.com/services/T00/B00/XYZ";
-        assert!(!is_teams_webhook_url(slack_url));
-        let slack_payload = build_webhook_alert_payload(slack_url, &sig, text);
-        assert!(slack_payload.get("attachments").is_none());
-        assert_eq!(slack_payload["text"], text);
+        let alert = chat_signal(&sig).await;
+        for teams_url in [
+            "https://prod-01.koreacentral.logic.azure.com/workflows/abc/triggers/manual/paths/invoke",
+            "https://default0123.45.environment.api.powerplatform.com/powerautomate/automations/direct/workflows/abc",
+        ] {
+            assert!(is_teams_webhook_url(teams_url));
+            let card = build_webhook_alert_payload(teams_url, &sig, &alert);
+            assert_eq!(card["type"], "message");
+            assert_eq!(card["attachments"][0]["contentType"], "application/vnd.microsoft.card.adaptive");
+            assert_eq!(card["attachments"][0]["content"]["type"], "AdaptiveCard");
+        }
+        let slack = build_webhook_alert_payload("https://hooks.slack.com/services/T00/B00/XYZ", &sig, &alert);
+        assert!(slack["blocks"].is_array() && slack["text"].is_string() && slack.get("attachments").is_none());
+        let other = build_webhook_alert_payload("https://alerts.example.com/in", &sig, &alert);
+        assert_eq!((&other["dedup_key"], other.get("blocks")), (&json!("teams-cve-1"), None));
+        assert!(other["text"].as_str().is_some_and(|text| text.contains("Critical exposure detected")));
     }
 
     #[test]
@@ -1743,6 +1728,15 @@ mod tests {
         assert!(matches!(resolved[0], AdminAlertTarget::OperatorService { .. }));
         assert!(matches!(resolved[1], AdminAlertTarget::SlackBot { .. }));
         assert!(matches!(resolved[2], AdminAlertTarget::Webhook { .. }));
+
+        let telegram = |name: &str| match name {
+            "FDAI_TELEGRAM_BOT_TOKEN" => Some(format!("123456789:{}", "A".repeat(35))),
+            "FDAI_TELEGRAM_CHAT_ID" => Some(String::from("-1001")),
+            _ => None,
+        };
+        let resolved = resolve_targets_from_lookup(telegram);
+        assert!(matches!(resolved.as_slice(), [AdminAlertTarget::Telegram { .. }]));
+        assert!(resolved.iter().all(target_is_safe));
     }
 
     #[tokio::test]

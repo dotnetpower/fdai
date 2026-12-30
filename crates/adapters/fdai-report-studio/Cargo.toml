@@ -1,0 +1,27 @@
+[package]
+name = "fdai-report-studio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Builds the operations report as Excel, PDF and PowerPoint from one set of facts"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+fdai-domain-core = { path = "../../core/fdai-domain-core" }
+fdai-pdf-extract = { path = "../fdai-pdf-extract" }
+fdai-xlsx-export = { path = "../fdai-xlsx-export" }
+rust_xlsxwriter = { version = "0.106", features = ["constant_memory"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The slide file is compressed on this computer by flate2. The slower zopfli of "deflate" is not needed.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+typst = "0.15"
+typst-layout = "0.15"
+typst-pdf = "0.15"

@@ -45,7 +45,7 @@ export function ConfirmationsPage() {
         tr(
           locale,
           `Recorded ${updated.status} decision for ${item.installation_id} (${item.plan_id}) bound to ${item.exact_plan_digest}.`,
-          `${item.installation_id} (${item.plan_id})에 대해 다이제스트 ${item.exact_plan_digest}에 바인딩된 ${updated.status} 결정을 기록했습니다.`,
+          `${item.installation_id} (${item.plan_id})에 대해 다이제스트 ${item.exact_plan_digest}에 연결된 ${updated.status} 결정을 기록했습니다.`,
         ),
       );
       setConfirmationText("");
@@ -77,7 +77,7 @@ export function ConfirmationsPage() {
             {tr(
               locale,
               "Confirm or hold Azure resource deletion, replacement, and uninstall Plans. Every confirmation is bound to an exact Plan digest and invalidated if the Plan changes.",
-              "Azure 리소스 삭제, 교체 및 제거 계획을 확인하거나 보류합니다. 모든 확인은 정확한 계획 다이제스트에 바인딩되며 계획이 변경되면 무효화됩니다.",
+              "Azure 리소스 삭제, 교체 및 제거 계획을 확인하거나 보류합니다. 모든 확인은 정확한 계획 다이제스트에 연결되며 계획이 변경되면 무효화됩니다.",
             )}
           </div>
         </div>
@@ -273,7 +273,7 @@ export function ConfirmationsPage() {
                     {tr(
                       locale,
                       "Record digest-bound confirmation decision",
-                      "다이제스트 바인딩 확인 결정 기록",
+                      "다이제스트 연결 확인 결정 기록",
                     )}
                   </h2>
                   <label>

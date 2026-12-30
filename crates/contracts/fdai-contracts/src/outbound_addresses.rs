@@ -12,6 +12,8 @@ pub enum UsedWhen {
     Always,
     /// The public lists of known vulnerabilities are read, which is the default.
     PublicFeeds,
+    /// The list for packages and images is downloaded, which is the default.
+    PackageList,
     /// One of these settings has a value.
     AnySet(&'static [&'static str]),
     /// The address is the value of one of these settings.
@@ -143,6 +145,17 @@ pub const OUTBOUND_ADDRESSES: &[OutboundAddress] = &[
         effect_en: "New GPU driver vulnerabilities do not appear in the list.",
     },
     OutboundAddress {
+        id: "package-vulnerabilities",
+        service: CONSOLE,
+        host: "osv-vulnerabilities.storage.googleapis.com",
+        address_settings: &[],
+        used_when: UsedWhen::PackageList,
+        name_ko: "패키지와 이미지 취약점 목록",
+        name_en: "Vulnerabilities of packages and images",
+        effect_ko: "코드 저장소와 컨테이너 이미지에서 새로 알려진 취약점을 찾지 못합니다.",
+        effect_en: "Newly known vulnerabilities in code and container images are not found.",
+    },
+    OutboundAddress {
         id: "azure-prices",
         service: CORE,
         host: "prices.azure.com",
@@ -150,8 +163,8 @@ pub const OUTBOUND_ADDRESSES: &[OutboundAddress] = &[
         used_when: UsedWhen::Always,
         name_ko: "Azure 가격표",
         name_en: "Azure price list",
-        effect_ko: "변경에 드는 예상 비용을 계산하지 못합니다.",
-        effect_en: "The expected cost of a change cannot be calculated.",
+        effect_ko: "변경과 Defender 요금제의 예상 비용을 계산하지 못합니다.",
+        effect_en: "The expected cost of changes and of Defender plans cannot be calculated.",
     },
     OutboundAddress {
         id: "slack",
@@ -187,6 +200,17 @@ pub const OUTBOUND_ADDRESSES: &[OutboundAddress] = &[
         effect_en: "Alerts do not reach the Teams channel.",
     },
     OutboundAddress {
+        id: "telegram-alerts",
+        service: CORE,
+        host: "api.telegram.org",
+        address_settings: &[],
+        used_when: UsedWhen::AnySet(&["FDAI_TELEGRAM_BOT_TOKEN"]),
+        name_ko: "Telegram 알림",
+        name_en: "Telegram alerts",
+        effect_ko: "Telegram으로 알림이 가지 않습니다.",
+        effect_en: "Alerts do not reach Telegram.",
+    },
+    OutboundAddress {
         id: "webhook-alerts",
         service: CORE,
         host: "",
@@ -209,6 +233,18 @@ pub const OUTBOUND_ADDRESSES: &[OutboundAddress] = &[
         effect_en: "Alert mail is not sent.",
     },
 ];
+
+/// Settings that stop every download of public vulnerability data.
+const DOWNLOADS_OFF: [&str; 2] = ["FDAI_AIRGAPPED_MODE", "FDAI_DISABLE_PUBLIC_THREAT_FEEDS"];
+
+/// Whether the installation forbids downloads of public vulnerability data, also those that a person starts.
+#[must_use]
+pub fn public_downloads_off() -> bool {
+    DOWNLOADS_OFF.iter().any(|name| {
+        runtime_settings::var(name)
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    })
+}
 
 /// Host and port of an address setting. Path and query stay out, because a webhook address holds
 /// its secret there.
@@ -248,11 +284,8 @@ impl OutboundAddress {
         };
         let used = match self.used_when {
             UsedWhen::Always | UsedWhen::AddressSet => true,
-            UsedWhen::PublicFeeds => {
-                !(is_off("FDAI_LIVE_CVE_FEED_SYNC")
-                    || is_on("FDAI_AIRGAPPED_MODE")
-                    || is_on("FDAI_DISABLE_PUBLIC_THREAT_FEEDS"))
-            }
+            UsedWhen::PublicFeeds => !is_off("FDAI_LIVE_CVE_FEED_SYNC") && !DOWNLOADS_OFF.iter().any(|name| is_on(name)),
+            UsedWhen::PackageList => !is_off("FDAI_OSV_REFRESH") && !DOWNLOADS_OFF.iter().any(|name| is_on(name)),
             UsedWhen::AnySet(names) => names.iter().any(|name| setting(name).is_some()),
         };
         if !used {
@@ -313,6 +346,10 @@ mod tests {
             _ => None,
         };
         assert_eq!(address("exploited-vulnerabilities").target_with(set), None);
+        assert_eq!(address("package-vulnerabilities").target_with(set), None);
+        let own_switch = |name: &str| (name == "FDAI_OSV_REFRESH").then(|| String::from("false"));
+        assert_eq!(address("package-vulnerabilities").target_with(own_switch), None);
+        assert!(address("exploited-vulnerabilities").target_with(own_switch).is_some());
         assert_eq!(address("ai-model").target_with(set), Some((String::from("model.example.com"), 443)));
         assert_eq!(address("azure-logs").target_with(set), Some((String::from("api.loganalytics.io"), 443)));
     }

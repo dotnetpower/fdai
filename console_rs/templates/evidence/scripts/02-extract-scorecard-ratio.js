@@ -507,7 +507,7 @@
         if (pdfVariant === "detailed") {
           tocEntries.push({
             no: String(tocEntries.length + 1).padStart(2, "0"),
-            title: "문제 리소스 상세 · 모니터링 자산 · 판테온 활동 · FDAI 원칙 증명",
+            title: "문제 리소스 상세 · 모니터링 자산 · FDAI 에이전트 활동 · FDAI 원칙 증명",
             desc: "장애·코드 보안·승인 대기·이상 탐지 전체, Azure 자산 분포, 관측 커버리지 및 보관 정책",
             page: "P.0" + (tocEntries.length + 2) + "+"
           });
@@ -596,7 +596,7 @@
       /* ===== SECTION 01: KEY FINDINGS (SERIF INDEX + BOLD NUMBERS + KPI ANCHOR) ===== */
       if (highlights.length > 0) {
         var sec1Lead = "실측 원장과 온톨로지 투영에서 도출된 핵심 운영 사실 3가지를 요약합니다.";
-        drawSectionHeading("핵심 분석 요약", "결정론적 실측 사실 기반 · 종합 점수 합성 없음", 160, sec1Lead);
+        drawSectionHeading("핵심 분석 요약", "규칙 기반 실측 사실 기반 · 종합 점수 합성 없음", 160, sec1Lead);
         var anchorColW = 196;
         var bodyMaxW = CW - 66 - anchorColW - 28;
         highlights.forEach(function (rawLine, idx) {
@@ -831,7 +831,7 @@
       /* ===== SECTION 03: PRIORITIZED DECISIONS & REVIEW TABLE (BOOKTABS · MICRO-HAIRLINE) ===== */
       if (decisions.length > 0) {
         var sec3Lead = "진행 중 장애 및 고위험 승인 대기 항목을 우선순위 순으로 정렬했습니다.";
-        drawSectionHeading("주요 승인 대기 · 검토 요청 사항", "심각도 우선 정렬 · 승인 대기와 검토 권고 분리", 170, sec3Lead);
+        drawSectionHeading("주요 승인 대기 · 검토 요청 사항", "심각도 우선 정렬 · 승인 대기와 검토 권장 사항 분리", 170, sec3Lead);
         var dCols = [132, Math.floor(CW * 0.34), Math.floor(CW * 0.32), CW - 132 - Math.floor(CW * 0.34) - Math.floor(CW * 0.32)];
         var dHeads = ["구분 · 심각도", "결정 · 검토 사항", "핵심 사유 및 영향", "담당 · 시점"];
         function drawDecHeader() {
@@ -894,7 +894,7 @@
             drawDecHeader();
           }
 
-          drawStatusMarker(M + 8, y + 14, dec.kind || "검토 권고", dec.tone || "human");
+          drawStatusMarker(M + 8, y + 14, dec.kind || "검토 권장 사항", dec.tone || "human");
           ctx.fillStyle = BRAND.soft;
           ctx.font = "500 12px " + FONT_SANS;
           ctx.fillText("심각도 " + sevLbl, M + 20, y + 34);

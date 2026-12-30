@@ -219,6 +219,7 @@
         return rec;
       }
       rec.words = w;
+      if (w.target) rec.targetText = w.target;
       rec.title = w.title;
       rec.summaryNote = w.summary;
       rec.sub = w.summary;
@@ -669,7 +670,7 @@
           }) : [],
           decisions: Array.isArray(r.decisions) ? r.decisions.map(function (dec) {
             return {
-              kind: dec.kind || "검토 권고",
+              kind: dec.kind || "검토 권장 사항",
               severity: dec.severity || "",
               tone: safeTone(dec.tone || "human"),
               title: dec.title || "-",

@@ -3,12 +3,14 @@
 //! every proposed read again before it asks Azure.
 
 use super::evidence_plan_route::model_for;
+use fdai_adapter_cloud::model_routing_policy::untimed_choice;
 use super::patient_model::{with_patience, PLAN_PATIENCE};
 use super::*;
 use fdai_domain_core::conversation_grounding::azure_reads::{
-    build_about_file_prompts, build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_about_file, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads, ReadScope,
+    build_about_file_prompts, build_first_words_prompts, build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_about_file, parse_first_words, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads, ReadScope,
     MAX_STEPS,
 };
+use fdai_domain_core::conversation_grounding::table_math::{build_table_prompts, parse_table_reply};
 
 /// An investigation holds one of these for each of its steps, not for its whole time.
 const MAX_AT_ONCE: usize = 12;
@@ -49,7 +51,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         let cache_key = fdai_adapter_cloud::derive_prompt_cache_key(if about_file { "aboutfile" } else { "recordsgate" }, &config.deployment, &system);
         let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
             Some("minimal"),
-            with_patience(&config.deployment, PLAN_PATIENCE, None, |_| {
+            with_patience(&config, PLAN_PATIENCE, None, |_| {
                 adapter.complete_chat_with_history_usage_capped_and_cache_key(&config, &system, &[], &user, true, Some(300), Some(&cache_key))
             }),
         )
@@ -72,6 +74,37 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         });
         return json_api_response(StatusCode::OK, &body, &[], false);
     }
+    if request["first_words"] == true && !text("question").is_empty() {
+        let (system, user) = build_first_words_prompts(text("question"), text("history"), text("records"), text("now"));
+        let (config, adapter) = match model_for("t1.standard") {
+            Ok(model) => model,
+            Err(reason) => return unavailable(&reason),
+        };
+        let cache_key = fdai_adapter_cloud::derive_prompt_cache_key("firstwords", &config.deployment, &system);
+        let words = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+            Some("low"),
+            with_patience(&config, PLAN_PATIENCE, None, |_| {
+                adapter.complete_chat_with_history_usage_capped_and_cache_key(&config, &system, &[], &user, false, Some(1500), Some(&cache_key))
+            }),
+        );
+        // They come beside the look into Azure. One slow sentence moved the whole look to a weaker model.
+        let answer = fdai_adapter_cloud::model_routing_policy::untimed(words).await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(e) => return unavailable(&e.message),
+        };
+        let body = serde_json::json!({
+            "available": true, "text": parse_first_words(&answer.text), "model": answer.model,
+            "usage": {
+                "input_tokens": answer.prompt_tokens, "output_tokens": answer.completion_tokens, "cached_tokens": answer.cached_tokens,
+                "reasoning_tokens": answer.reasoning_tokens, "total_tokens": answer.total_tokens
+            }
+        });
+        return json_api_response(StatusCode::OK, &body, &[], false);
+    }
+    if !text("table_columns").is_empty() && !text("question").is_empty() {
+        return choose_calculations(&request).await;
+    }
     let scope = ReadScope::list_from_json(&request["scope"]);
     if text("question").is_empty() || scope.is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "question and scope are required");
@@ -87,7 +120,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         let steps_left = request["steps_left"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0).min(MAX_STEPS);
         build_next_reads_prompts(text("question"), text("history"), text("records"), text("results"), text("now"), &scope, steps_left)
     };
-    let (config, adapter) = match model_for("t1.standard") {
+    let (config, adapter) = match untimed_choice(|| model_for("t1.standard")) {
         Ok(model) => model,
         Err(reason) => return unavailable(&reason),
     };
@@ -95,7 +128,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
     let proposal = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
         // The next read is a small choice. The verdict over all of them is the hard part.
         Some(if judged { "medium" } else { "low" }),
-        with_patience(&config.deployment, PATIENCE, None, |_| {
+        with_patience(&config, PATIENCE, None, |_| {
             adapter.complete_chat_with_history_usage_capped_and_cache_key(
                 &config,
                 &system,
@@ -121,6 +154,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         "reason": if next.is_some() { "" } else { "next_reads_schema_validation_failed" },
         "reads": next.as_ref().map(|n| n.reads.clone()),
         "refused": next.as_ref().map(refused),
+        "settled": next.as_ref().map(|n| n.settled.clone()),
         "gaps": next.as_ref().map(|n| n.gaps.clone()),
         "points": next.as_ref().map(|n| n.points.clone()),
         "fact": next.as_ref().is_some_and(|n| n.fact),
@@ -136,6 +170,40 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         "prompt_version": if judged { judgement_prompt_version() } else { next_reads_prompt_version() }
     });
     json_api_response(StatusCode::OK, &body, &[], false)
+}
+
+/// Which calculations over the rows of an attached table answer the question. The Console carries them
+/// out, so no figure comes from a model.
+async fn choose_calculations(request: &serde_json::Value) -> Response {
+    let text = |key: &str| request[key].as_str().unwrap_or("").trim();
+    let reply = |body: serde_json::Value| json_api_response(StatusCode::OK, &body, &[], false);
+    let unavailable = |reason: &str| reply(serde_json::json!({"available": false, "reason": reason}));
+    let (system, user) = build_table_prompts(text("question"), text("history"), text("table_columns"), text("table_rows"), text("problem"));
+    // The smallest model finds no calculation in most questions that need one.
+    let (config, adapter) = match model_for("t1.standard") {
+        Ok(model) => model,
+        Err(reason) => return unavailable(&reason),
+    };
+    let cache_key = fdai_adapter_cloud::derive_prompt_cache_key("tablemath", &config.deployment, &system);
+    let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+        Some("low"),
+        with_patience(&config, PLAN_PATIENCE, None, |_| {
+            adapter.complete_chat_with_history_usage_capped_and_cache_key(&config, &system, &[], &user, true, Some(3000), Some(&cache_key))
+        }),
+    )
+    .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(e) => return unavailable(&e.message),
+    };
+    let Some(calculations) = parse_table_reply(&answer.text) else { return unavailable("calculations_schema_validation_failed") };
+    reply(serde_json::json!({
+        "available": true, "calculations": calculations, "model": answer.model,
+        "usage": {
+            "input_tokens": answer.prompt_tokens, "output_tokens": answer.completion_tokens, "cached_tokens": answer.cached_tokens,
+            "reasoning_tokens": answer.reasoning_tokens, "total_tokens": answer.total_tokens
+        }
+    }))
 }
 
 #[cfg(test)]

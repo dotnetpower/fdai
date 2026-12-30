@@ -110,7 +110,7 @@
       .replace(/"/g, "&quot;");
 
     const GLOSSARY = [
-      { re: /\bT0\b/, title: "T0 결정론적 규칙 계층", body: "LLM 호출 없이 검증된 규칙·정책으로 즉시 처리하는 0ms 경로입니다.", tone: "live" },
+      { re: /\bT0\b/, title: "T0 정해진 규칙 계층", body: "LLM 호출 없이 검증된 규칙·정책으로 즉시 처리하는 0ms 경로입니다.", tone: "live" },
       { re: /\bT1\b/, title: "T1 경량 분류·요약 계층", body: "저지연 경량 모델로 분류·정규화를 수행하며 위험 변경 권한은 없습니다.", tone: "auto" },
       { re: /\bT2\b/, title: "T2 심층 추론 계층", body: "잔여 모호성 해소에 한해 혼합 모델·검증기·승인 관문을 거쳐 실행됩니다.", tone: "human" },
       { re: /\bA4\b/, title: "A4 금지/즉시 차단 등급", body: "정책 위반 또는 비가역 위험으로 자동 실행이 전면 차단되는 등급입니다.", tone: "sec" },
@@ -118,7 +118,7 @@
       { re: /\bA2\b/, title: "A2 제한적 자동 복구 등급", body: "7대 안전장치와 롤백 검증이 통과된 범위에서만 제한 자동 실행됩니다.", tone: "live" },
       { re: /\bA1\b/, title: "A1 조회·진단 전용 등급", body: "상태 변경 없이 원천 지표·로그·토폴로지만 읽기 전용으로 조사합니다.", tone: "auto" },
       { re: /\bShadow\b|모의 검증/, title: "Shadow (관찰·모의 검증 모드)", body: "실제 인프라 변경 없이 판단·계획만 시뮬레이션하고 감사 기록으로 축적합니다.", tone: "sre" },
-      { re: /\bEnforce\b|실제 적용/, title: "Enforce (실제 적용 모드)", body: "승격 심사를 통과한 작업만 7대 안전장치와 독립 효과 검증을 거쳐 적용합니다.", tone: "live" },
+      { re: /\bEnforce\b|실제 적용/, title: "Enforce (실제 적용 모드)", body: "실제 적용 심사를 통과한 작업만 7대 안전장치와 독립 효과 검증을 거쳐 적용합니다.", tone: "live" },
       { re: /\bHIL\b|승인 대기|승인 요청/, title: "사람 확인·승인 관문 (HIL)", body: "고위험 조치는 승인자와 실행자 분리 원칙에 따라 명시적 승인이 필요합니다.", tone: "human" },
       { re: /\bEWMA\b/, title: "EWMA 지수 가중 이동 평균", body: "최근 관측값에 높은 가중치를 부여해 +5분 임계치 도달을 선행 예측합니다.", tone: "sre" },
       { re: /\bMTTR\b/, title: "MTTR (평균 복구 시간)", body: "장애 탐지 시점부터 독립 관측으로 서비스 정상 회복이 검증될 때까지의 시간입니다.", tone: "live" },
@@ -126,7 +126,7 @@
       { re: /\bMCSB\b/, title: "MCSB (Microsoft Cloud Security Benchmark)", body: "Azure 보안 통제 표준 프레임워크 기준입니다.", tone: "auto" },
       { re: /\bCAF\b/, title: "CAF (Cloud Adoption Framework)", body: "클라우드 거버넌스·아키텍처 운영 모범 사례 기준입니다.", tone: "auto" },
       { re: /\bWARA\b/, title: "WARA (Well-Architected Reliability)", body: "복원력·가용성·장애 격리 검증 기준입니다.", tone: "auto" },
-      { re: /\bMSRC\b/, title: "MSRC 보안 권고", body: "취약점·CVE 대응 보안 패치 및 완화 기준입니다.", tone: "sec" },
+      { re: /\bMSRC\b/, title: "MSRC 보안 공지", body: "취약점·CVE 대응 보안 패치 및 완화 기준입니다.", tone: "sec" },
       { re: /\bSLO\b/, title: "SLO (서비스 수준 목표)", body: "가용성·응답 지연·오류 예산의 정량적 운영 목표입니다.", tone: "live" },
       { re: /\bRCA\b/, title: "RCA (원인 분석)", body: "검증된 시간·관계 근거를 연결해 근본 원인과 무관 이벤트를 분리합니다.", tone: "sre" },
       { re: /\bFOCUS\b/, title: "FOCUS 원가 표준 스키마", body: "클라우드 비용 귀속·구독별 원가 정산을 위한 표준 데이터 포맷입니다.", tone: "auto" },
@@ -1200,40 +1200,6 @@
   /* ==========================================================================
      Component-First Diagram Canvas UX (Google Maps Ctrl+Scroll Zoom & Deselect)
      ========================================================================== */
-  const zoomHintTimers = new WeakMap();
-  const isMacPlatform = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
-
-  function showCanvasZoomHint(host) {
-    if (!(host instanceof Element)) return;
-    host.classList.add("cs-zoom-host");
-    let layer = host.querySelector(":scope > .cs-zoom-hint-layer");
-    if (!layer) {
-      layer = document.createElement("div");
-      layer.className = "cs-zoom-hint-layer";
-      layer.setAttribute("role", "status");
-      layer.setAttribute("aria-live", "polite");
-      const keyLbl = isMacPlatform ? "⌘" : "Ctrl";
-      layer.innerHTML = `<div class="cs-zoom-hint-pill"><kbd>${keyLbl}</kbd> + 스크롤로 다이어그램을 확대 · 축소할 수 있습니다</div>`;
-      host.appendChild(layer);
-    }
-    layer.classList.add("is-visible");
-    const prev = zoomHintTimers.get(host);
-    if (prev) window.clearTimeout(prev);
-    const tid = window.setTimeout(() => {
-      layer?.classList.remove("is-visible");
-    }, 1700);
-    zoomHintTimers.set(host, tid);
-  }
-
-  function hideCanvasZoomHint(host) {
-    if (!(host instanceof Element)) return;
-    const prev = zoomHintTimers.get(host);
-    if (prev) window.clearTimeout(prev);
-    host.querySelector(":scope > .cs-zoom-hint-layer")?.classList.remove("is-visible");
-  }
-  window.fdaiShowCanvasZoomHint = showCanvasZoomHint;
-  window.fdaiHideCanvasZoomHint = hideCanvasZoomHint;
-
   function releaseDiagramSelection(container, skipDrawerClose) {
     const scope = container instanceof Element ? container : document;
     scope.querySelectorAll(".graph-node.is-selected, [data-ag-node].is-selected, [data-org-node].is-selected, .ev-rca-node.is-selected").forEach((el) => {
@@ -1314,6 +1280,7 @@
       const host = svg.closest(".svg-graph-scroll, .ag-org-svg-wrap, #evRcaSvgWrap, .graph-canvas-stage") || svg.parentElement;
       if (!host) return;
       host.classList.add("cs-zoom-host");
+      if (!host.querySelector(".fp-zoom-note")) { const note = window.FdaiParts.zoomNote(), buttons = host.querySelector(".cs-canvas-zoom-hud"); if (buttons) buttons.prepend(note); else { note.classList.add("is-corner"); host.append(note); } }
 
       let panState = null;
       host.addEventListener("pointerdown", (e) => {
@@ -1373,11 +1340,11 @@
 
       host.addEventListener("wheel", (e) => {
         if (!(e.ctrlKey || e.metaKey)) {
-          showCanvasZoomHint(host);
+          window.FdaiParts.zoomFlash(host);
           return;
         }
         e.preventDefault();
-        hideCanvasZoomHint(host);
+        window.FdaiParts.zoomKnown();
         const curZ = parseFloat(svg.getAttribute("data-zoom") || "1");
         const curPx = parseFloat(svg.getAttribute("data-pan-x") || "0");
         const curPy = parseFloat(svg.getAttribute("data-pan-y") || "0");
@@ -1515,7 +1482,7 @@
       if (/^\/labs(\/|$)/.test(location.pathname)) return { href: "", label: "" };
       const txt = (titleText || "").toLowerCase();
       if (id === "ovLlmTrendSvg" || txt.includes("토큰") || txt.includes("t1") || txt.includes("t2")) {
-        return { href: panelUrl("settings-models"), label: "AI 모델 바인딩 설정 →" };
+        return { href: panelUrl("settings-models"), label: "AI 모델 연결 설정 →" };
       }
       if (id === "ovCostTrendSvg" || txt.includes("비용") || txt.includes("예산")) {
         return { href: panelUrl("cost-governance"), label: "비용 거버넌스 상세 →" };

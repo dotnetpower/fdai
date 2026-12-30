@@ -46,7 +46,7 @@ incident-postmortem 작업 흐름.
 | 템플릿 | [`rule-catalog/remediation/change_summary/publish_change_summary.tftpl`](../../../rule-catalog/remediation/change_summary/publish_change_summary.tftpl) |
 
 이 6개 파일을 복사해 자기 비즈니스 오브젝트에 맞게 이름을 바꾸세요. 아래 전체 walkthrough는 작업 흐름이 수명 주기 (검토자,
-승인 정족수, 결정 발행)을 필요로 할 때 single-shot 리포트가 아닌 그 위에
+필요한 승인 수, 결정 발행)을 필요로 할 때 single-shot 리포트가 아닌 그 위에
 무엇이 자라나는지 보여줌.
 
 **Contents**
@@ -59,7 +59,7 @@ incident-postmortem 작업 흐름.
 6. [전달 어댑터 (결정 발행기)](#6-전달-어댑터-결정-발행기)
 7. [읽기 패널](#7-읽기-패널)
 8. [entry.py에서 배선](#8-entrypy에서-배선)
-9. [Shadow-first 승격 경로](#9-shadow-first-승격-경로)
+9. [Shadow-first 실제 적용 전환 경로](#9-shadow-first-실제-적용-전환-경로)
 10. [Anti-pattern](#10-anti-pattern)
 
 ## 1. 개요와 설계 제약
@@ -85,7 +85,7 @@ incident-postmortem 작업 흐름.
 - **Deterministic-first**: 검토자 라우팅은 T0 룰이지 LLM 호출이
   아님. 컴포넌트-오너 매핑은 포크 룰 카탈로그의 조회 테이블.
 - **Shadow-first**: 모든 신규 ActionType은 `default_mode: shadow`
-  배포. §9가 승격 다룸.
+  배포. §9가 실제 적용 전환 다룸.
 - **읽기 전용 콘솔**: 대시보드는 상태를 project; 승인은 콘솔 버튼에서
   오지 않음.
 - **수명 주기당 하나의 작업 흐름 ObjectType**: 상태 필드
@@ -319,7 +319,7 @@ provenance:
 
 두 룰 모두 `policies/` 아래 자체 폴더에 정책을 배포합니다. Rego는
 제안이 올바른 상태 (검토자 배정을 위해 `under_review`, 발행을
-위해 정족수 충족한 `approved`)인지 평가하고 결정론적 판정 반환.
+위해 필요한 승인 수 충족한 `approved`)인지 평가하고 규칙 기반 판정 반환.
 **이 결정 경로에는 어떤 LLM 호출도 닿지 않음** - 순수 상태-기계 로직.
 
 ## 6. 전달 어댑터 (결정 발행기)
@@ -335,7 +335,7 @@ Recipe 참조:
 - `title` - `"Governance Decision: <proposal-id>"`
 - `body` - 템플릿된 Markdown / storage-format XML. 필드는 온톨로지
   에서 옴: 제안 요약, 영향 컴포넌트 리스트, 검토자 투표, 최종
-  결과, 정당화. **모든 필드는 결정론적 온톨로지 데이터** - 배포된
+  결과, 정당화. **모든 필드는 규칙 기반 온톨로지 데이터** - 배포된
   템플릿에 LLM narrative 없음.
 - `labels` - `("governance", "decision", proposal.state)`.
 
@@ -343,7 +343,7 @@ Recipe 참조:
 원하면, 배포된 quality 게이트 (5.7)와 abstain-on-ungrounded 룰을 통해
 생성을 라우팅 MUST. 온톨로지 필드를 인용할 수 없는 요약은 폐기
 되고 페이지는 요약 없이 발행. LLM에게 판정을 쓰게 하지 말 것;
-판정은 결정론적.
+판정은 규칙 기반.
 
 ## 7. 읽기 패널
 
@@ -372,9 +372,9 @@ Rust에는 Python 진입점이 필요하지 않습니다. 포크는 카탈로그
 **순서가 중요합니다**: LinkType이 참조하는 ObjectType이 먼저 있어야 하고, Rule이 `remediates`에서 이름을 적는
 ActionType이 먼저 있어야 합니다.
 
-## 9. Shadow-first 승격 경로
+## 9. Shadow-first 실제 적용 전환 경로
 
-두 포크 ActionType 모두 `default_mode: shadow` 배포. 강제 적용으로 승격은
+두 포크 ActionType 모두 `default_mode: shadow` 배포. 강제 적용으로 전환은
 `promotion_gate` 블록이 green인 것을 게이트로 하는 **별도 PR**이고 한
 필드를 flip.
 
@@ -394,7 +394,7 @@ Jobs, 처음 몇 번은 수동 notebook)이 각 shadow 창 끝에 비교 쿼리 
 shadow 증거에 대해 리뷰됨.
 
 **회귀 demote**: 강제 적용 후, 포크의 KPI 대시보드가 룰
-정밀도가 승격 하한 아래로 떨어짐을 보이면, demote 경로는
+정밀도가 실제 적용 전환 하한 아래로 떨어짐을 보이면, demote 경로는
 모드를 다시 `shadow`로 flip 하는 same-shape PR. 오늘 auto-demote 없음;
 포크의 on-call이 회귀 경보를 읽고 PR 제출.
 
@@ -408,15 +408,15 @@ shadow 증거에 대해 리뷰됨.
   로그는 추가 전용; 상태 전이는 오브젝트에 있고, 전이 자체가
   자체 감사 행을 생성하는 신호로 발행.
 - **T2 (LLM)를 통한 검토자 라우팅**. 여기서 어떤 T2 호출도 red
-  플래그 - 컴포넌트-오너 매핑은 결정론적 테이블 조회이지 reasoning이
+  플래그 - 컴포넌트-오너 매핑은 규칙 기반 테이블 조회이지 reasoning이
   아님. 검토자 세트가 진짜로 모호하면 올바른 결과는 HIL
   (`escalate`)이지 LLM 추측이 아님.
 - **모든 것을 하나의 거대한 포크 PR로 번들링**. §8 순서로 포크를
   shipping: 온톨로지 먼저, ActionType 둘째, 룰 셋째, 전달
   넷째, 패널 마지막. 각 PR은 recipe 5.11의
   통과하는 테스트 슬라이스를 carry.
-- **측정된 증거 없이 ActionType 자동-승격**. 모든 승격 PR은
-  shadow-window 리포트를 참조; 증거 없는 승격 PR은 리뷰어가 반드시
+- **측정된 증거 없이 ActionType 자동-실제 적용 전환**. 모든 실제 적용 전환 PR은
+  shadow-window 리포트를 참조; 증거 없는 실제 적용 전환 PR은 리뷰어가 반드시
   거부 해야 하는 정책 bypass.
 
 ## 관련 문서

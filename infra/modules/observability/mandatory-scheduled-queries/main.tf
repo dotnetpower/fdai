@@ -625,9 +625,9 @@ locals {
             | where TimeGenerated > ago(48h)
             | where OperationName in (kvOps)
             | extend Claim = parse_json(tostring(Identity)).claim, CallerIp = CallerIpAddress
-            | extend OidV2 = tostring(Claim["http://schemas.microsoft.com/identity/claims/objectidentifier"]),
+            | extend OidV2 = coalesce(tostring(Claim.oid), tostring(Claim["http://schemas.microsoft.com/identity/claims/objectidentifier"])),
                      AppId = tostring(Claim.appid),
-                     Upn = tostring(Claim["http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn"])
+                     Upn = coalesce(tostring(Claim.upn), tostring(Claim["http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn"]))
             | project TimeGenerated, _ResourceId, OperationName, CallerIp, CallerOid = tolower(coalesce(OidV2, AppId, Upn, CallerIp)));
         let baselineCallers = kvReads
           | where TimeGenerated < ago(15m)
@@ -658,7 +658,7 @@ locals {
           | extend CallerIp = tostring(column_ifexists("CallerIPAddress", "")),
                    OidV2 = tostring(column_ifexists("identity_claim_oid_g", "")),
                    OidV1 = tostring(column_ifexists("identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g", ""))
-          | extend CallerOid = tolower(coalesce(OidV2, OidV1))
+          | extend CallerOid = tolower(coalesce(tostring(parse_json(tostring(column_ifexists("properties_s", ""))).objectId), OidV2, OidV1))
           | summarize
               KnownIPs = make_set_if(CallerIp, isnotempty(CallerIp)),
               KnownOids = make_set_if(CallerOid, isnotempty(CallerOid))
@@ -671,7 +671,7 @@ locals {
                  OidV1 = tostring(column_ifexists("identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g", "")),
                  ResSig = tostring(column_ifexists("ResultSignature", "")),
                  ResType = tostring(column_ifexists("ResultType", ""))
-        | extend CallerOid = tolower(coalesce(OidV2, OidV1))
+        | extend CallerOid = tolower(coalesce(tostring(parse_json(tostring(column_ifexists("properties_s", ""))).objectId), OidV2, OidV1))
         | summarize
             Err401 = countif(ResSig == "401" or ResType == "401"),
             Err429 = countif(ResSig == "429" or ResType == "429"),

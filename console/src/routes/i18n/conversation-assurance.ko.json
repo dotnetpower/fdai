@@ -24,7 +24,7 @@
   "turnUnavailable": "principal 범위 대화 본문을 사용할 수 없습니다.",
   "criteria": "기준별 점수",
   "evidence": "근거 참조",
-  "noCriteria": "이 결정론적 평가에는 모델 루브릭이 필요하지 않았습니다.",
+  "noCriteria": "이 규칙 기반 평가에는 모델 루브릭이 필요하지 않았습니다.",
   "reportTitle": "잘못된 답변 보고",
   "reportBody": "append-only 이의를 기록하고 재평가를 시작합니다. 정책을 승인하거나 편집하지 않습니다.",
   "reason": "문제 유형",

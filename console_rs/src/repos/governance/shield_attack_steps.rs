@@ -7,6 +7,7 @@
 //! data or keys its permissions open.
 
 use fdai_contracts::subscription_security::{SecurityNode, SecurityRelation};
+use fdai_domain_core::inbound_rules::inbound_rules;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::activity_log_rules::{
     CONTRIBUTOR_ROLE_DEF_GUID, OWNER_ROLE_DEF_GUID, RBAC_ADMIN_ROLE_DEF_GUID,
     USER_ACCESS_ADMIN_ROLE_DEF_GUID,
@@ -78,49 +79,18 @@ pub(super) fn has_only_private_frontends(props: &Value) -> Option<bool> {
     }))
 }
 
-/// Whether a network security group lets any internet address in. `None` without its rules.
+/// Whether a network security group lets any internet address in. `None` without its rules. The
+/// default rules of Azure deny what no rule allows.
 fn admits_internet(nsg: &Value) -> Option<bool> {
-    let texts = |rule: &Value, one: &str, many: &str| -> Vec<String> {
-        lower(&rule[one])
-            .into_iter()
-            .chain(rule[many].as_array().into_iter().flatten().filter_map(lower))
-            .collect()
-    };
-    let mut rules: Vec<(i64, bool, &Value)> = nsg["securityRules"]
-        .as_array()?
-        .iter()
-        .map(|rule| &rule["properties"])
-        .filter(|rule| lower(&rule["direction"]).as_deref() == Some("inbound"))
-        .map(|rule| {
-            let allows = lower(&rule["access"]).as_deref() == Some("allow");
-            (rule["priority"].as_i64().unwrap_or(i64::MAX), allows, rule)
-        })
-        .collect();
-    rules.sort_by_key(|(priority, ..)| *priority);
-    for (_, allows, rule) in rules {
-        let sources = texts(rule, "sourceAddressPrefix", "sourceAddressPrefixes");
-        let from_anywhere = sources
+    let inbound = inbound_rules(nsg.get("securityRules").filter(|rules| rules.is_array())?);
+    Some(inbound.iter().any(|rule| {
+        // Anyone can rent an address in the cloud.
+        let from_cloud = rule
+            .values("sourceAddressPrefix", "sourceAddressPrefixes")
             .iter()
-            .any(|s| matches!(s.as_str(), "*" | "any" | "internet" | "0.0.0.0/0" | "::/0"));
-        // Anyone can rent an address in the cloud, but blocking those leaves the others.
-        if allows && (from_anywhere || sources.iter().any(|s| s.starts_with("azurecloud"))) {
-            return Some(true);
-        }
-        if allows || !from_anywhere {
-            continue;
-        }
-        let every = |one: &str, many: &str, all: &[&str]| {
-            texts(rule, one, many).iter().any(|s| all.contains(&s.as_str()))
-        };
-        if every("destinationPortRange", "destinationPortRanges", &["*", "0-65535"])
-            && every("protocol", "", &["*"])
-            && every("destinationAddressPrefix", "destinationAddressPrefixes", &["*", "0.0.0.0/0"])
-        {
-            return Some(false);
-        }
-    }
-    // The default rules of Azure deny what no rule allows.
-    Some(false)
+            .any(|source| source.to_ascii_lowercase().starts_with("azurecloud"));
+        rule.is("access", "allow") && (rule.is_from_anywhere() || from_cloud) && !rule.is_shut(&inbound)
+    }))
 }
 
 /// Whether an operation matches a role action, in which `*` stands for any text.
@@ -581,6 +551,8 @@ impl AttackFacts {
             // Sharing a subnet or a group gives no access to its other members.
             (_, "network.subnet") => None,
             ("resource-group" | "subscription", _) if link_type == "contains" => None,
+            // Reaching a registry gives no control over its build tasks and their identities.
+            ("container-registry", _) if link_type == "contains" => None,
             (host, "managed-identity") if !runs_code(host) => None,
             _ if is_identity_binding(link_type, from, to) => Some((false, SecurityRelation::HasIdentity)),
             _ => Some((false, map_ontology_link_to_security_relation(link_type))),

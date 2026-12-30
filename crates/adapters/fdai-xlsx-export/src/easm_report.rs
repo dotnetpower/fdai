@@ -105,7 +105,7 @@ pub fn build_easm_triage_workbook_spec(
             )),
             subtitle: String::from(locale.pick(
                 "Deterministic 12-domain attacker-ROI prioritization and 3-tier classification",
-                "결정론적 12대 도메인 공격자 ROI 우선순위 및 3계층 분류",
+                "규칙 기반 12대 도메인 공격자 ROI 우선순위 및 3계층 분류",
             )),
             organization: String::from("FDAI"),
             locale,

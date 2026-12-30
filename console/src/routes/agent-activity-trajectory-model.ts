@@ -995,7 +995,7 @@ export function trajectorySubtitle(trajectory: AgentTrajectory, locale: "en" | "
   }
   if (actions.length > 0) {
     const actionLabel = ACTION_TYPE_LABELS[actions[0]!]?.[locale] ?? actions[0]!;
-    parts.push(locale === "ko" ? `권고 조치: ${actionLabel}` : `Action: ${actionLabel}`);
+    parts.push(locale === "ko" ? `권장 조치: ${actionLabel}` : `Action: ${actionLabel}`);
   }
   if (trajectory.modes.length > 0) {
     parts.push(locale === "ko" ? `${trajectory.modes.join(" / ")} 모드` : `${trajectory.modes.join(" / ")} mode`);
@@ -1331,7 +1331,7 @@ export function presentStepSummary(
     const ruleText = step.ruleId ? (RULE_LABELS[step.ruleId]?.[locale] ?? step.ruleId) : "";
     const actionText = step.actionType ? (ACTION_TYPE_LABELS[step.actionType]?.[locale] ?? step.actionType) : "";
     if (locale === "ko") {
-      return `${ruleText || subject}${targetSuffix} 위반 확인${actionText ? ` -> ${actionText} 조치 권고` : ""}`;
+      return `${ruleText || subject}${targetSuffix} 위반 확인${actionText ? ` -> ${actionText} 조치 권장 사항` : ""}`;
     }
     return `Confirmed ${ruleText || subject}${targetSuffix} violation${actionText ? ` -> recommended ${actionText}` : ""}`;
   }

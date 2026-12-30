@@ -1,7 +1,7 @@
 ---
 title: Action 온톨로지
 translation_of: action-ontology.md
-translation_source_sha: b69e661de5989a4a13b93182134f79b7c22487cb
+translation_source_sha: 4b6f78b65883bf2b7ddc936f515b389cbabf6b12
 translation_revised: 2026-11-30
 ---
 
@@ -50,7 +50,7 @@ trigger_kind:
   fail 룰) MAY. 온톨로지 항목 는 합집합을 declare; 런타임 이 경로 선택.
 
 이 축을 제외하고 스키마의 어느 것도 trigger-specific 이 아니다; 실행기,
-RiskGate, 감사 계약은 둘 다 동일합니다. `ops.revoke-human-access`는 명시적인 대체 사례 ID와 정확한 리비전을 결속하는 제한된 `replacement_revisions` 맵을 받습니다. 전용 어댑터는 shadow 모드에서 기본·백업 담당 범위와 다른 활성 배정의 역할 수요를 확인합니다. 인자나 성공한 shadow 계획은 권한 회수, 임무 제거, 적용 모드를 허가하지 않습니다. 현재 승인, 7개 안전장치, 독립적인 승격·결과 근거는 계속 필요합니다.
+RiskGate, 감사 계약은 둘 다 동일합니다. `ops.revoke-human-access`는 명시적인 대체 사례 ID와 정확한 리비전을 결속하는 제한된 `replacement_revisions` 맵을 받습니다. 전용 어댑터는 shadow 모드에서 기본·백업 담당 범위와 다른 활성 배정의 역할 수요를 확인합니다. 인자나 성공한 shadow 계획은 권한 회수, 임무 제거, 적용 모드를 허가하지 않습니다. 현재 승인, 7개 안전장치, 독립적인 실제 적용 전환·결과 근거는 계속 필요합니다.
 
 ## 2. 스키마
 
@@ -257,7 +257,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 - Reversible 액션은 모든 forward 효과에 `rollback_operation_ref`를 선언하고 롤백 효과가
   모든 `(effect_id, target_id)` 쌍을 포함해야 합니다. Irreversible 액션은 계획에 표시되며,
   복구 연산이 선언되지 않은 효과에 가짜 롤백을 만들지 않습니다.
-- 계획은 트랜잭션 모드, 잠금 범위, 정렬된 결정론적 대상 잠금 키, 선언된 최대 affected
+- 계획은 트랜잭션 모드, 잠금 범위, 정렬된 규칙 기반 대상 잠금 키, 선언된 최대 affected
   객체 수를 결합합니다. Set-cardinality 대상에는 `target_set` 잠금이 필요합니다.
 
 컴파일러는 선택된 ObjectType 또는 컴파일된 InterfaceType 대상과 정확한 대상 개정 번호도 검증합니다. 기존 버전 2 계획을 받으면 제안을 다시 빌드하고 다이제스트와
@@ -314,7 +314,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 - `ops.failover-primary` - 복제 리소스에서 장애 조치 트리거. 더 큰 계층으로 장애 조치할 때는 `cost_impact_monthly` 선언이 필요합니다.
 - `ops.switch-t2-proposer-route` - Heimdall이 요청 내 모든 후보의 실패를 확인한 뒤 T2 제안자 역할 하나를 검증된 보조 경로로 전환합니다. Shadow-first를 유지하고 사람 승인을 요구하며 전환 후 검증이 실패하면 이전 경로를 복원합니다.
 - `ops.apply-human-access` - 검토된 FDAI 역할 그룹 멤버 자격 부여를 계획합니다. Direct 어댑터는
-  별도 승격 전까지 관찰 모드를 유지합니다.
+  별도 실제 적용 전환 전까지 관찰 모드를 유지합니다.
 - `ops.revoke-human-access` - 검토된 대체 담당 범위 케이스가 준비될 때까지 역할 그룹 멤버 자격
   제거를 보류합니다.
 - `ops.publish-change-summary` - 리소스 그룹 하나와 제한된 시간 구간의 Markdown 변경 요약을
@@ -327,6 +327,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 - `ops.upsert-network-rule` / `ops.delete-network-rule` - 개발 operations 게이트웨이를 통해
   범위가 제한된 NSG 룰 하나를 생성, 교체 또는 삭제합니다. 삭제는 Owner-tier 승인이 필요하며 복구는
   별도로 통제된 state-forward 액션입니다.
+- `ops.rollback-container-app` - Container App 하나를 사람이 고른 이전 리비전으로 되돌립니다. [Container App의 이전 리비전](#322-container-app의-이전-리비전)을 참고하세요.
 - `ops.deploy-waf-gateway` - 앞단이 없는 웹 서버 앞에 WAF가 있는 Application Gateway를 닫힌 상태로 배포합니다. [알려진 취약점을 막는 WAF 규칙](#321-알려진-취약점을-막는-waf-규칙)을 참고하세요.
 - `ops.update-alert-routing` - 공급자 중립의 정확한 계획으로 기존 알림 대상 하나를 교체합니다.
 - `ops.set-alert-notification-window` - 기존 비활성 규칙 하나에 유한한 억제 구간을 설정합니다.
@@ -339,7 +340,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 리소스 프로비저닝은 `ops.deploy-waf-gateway` 하나를 빼고는 운영자 요청 ActionType이 아닙니다. FDAI는 코드형 인프라가 리소스 생성을 소유하는 환경을 대상으로 하므로 그 밖의 모델 배포나 클라우드 리소스 생성을 요청하는 대화는 지원되지 않으며 아무것도 제출하지 않습니다. 같은 대화 화면에서 권한이 있는 인벤토리를 조회하여 이미 존재하는 리소스를 확인할 수 있습니다.
 
 **버티컬 매핑:** [버티컬](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals)은 태깅된 작업을 소유하며 `remediates:`로 참조합니다.
-`ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout`은 복원력, `ops.scale-in` / `ops.scale-out`은 비용 거버넌스, `ops.drain-connection` / `ops.rotate-cert`는 변경 안전성에 속합니다.
+`ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout` / `ops.rollback-container-app`은 복원력, `ops.scale-in` / `ops.scale-out`은 비용 거버넌스, `ops.drain-connection` / `ops.rotate-cert`는 변경 안전성에 속합니다.
 `ops.flush-cache` / `ops.publish-change-summary`는 여러 버티컬에 걸친 운영자 작업입니다. Azure VM/네트워크 게이트웨이 연결은 소유권을 바꾸지 않습니다.
 
 지연에 민감한 운영 작업은 보통 `execution_path: direct_api`를 사용합니다. 규정상 모든 변경을 검토 가능한 차이로 남겨야 한다면
@@ -361,9 +362,23 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 - **알 수 없는 사실:** 인벤토리에는 서버의 IIS 설치 여부와 패치 상태가 없습니다. 채팅은 이를 밝히고 확인 명령을 알려 줍니다.
 - **승인 화면이 없을 때:** Lite 에디션은 규칙, 출처, 직접 하는 방법을 보여 주고 요청은 만들지 않습니다.
 
+#### 3.2.2 Container App의 이전 리비전
+
+잘못된 배포 뒤에 `ops.rollback-container-app`으로 Container App 하나를 이전 리비전으로 되돌립니다. 인벤토리에는 최신 리비전만 있으므로 채팅이 리비전 목록을 Azure에서 읽고, 사람이 리비전을 고른 뒤에 승인 요청을 보냅니다.
+
+| 앱의 리비전 모드 | 바꾸는 것 | 되돌리기 |
+|------------------|-----------|----------|
+| 단일 | 고른 리비전과 같은 설정으로 새 리비전을 시작. 새 리비전이 준비될 때까지 지금 리비전이 계속 요청을 처리 | 전에 요청을 처리하던 설정으로 새 리비전을 시작 |
+| 다중 | 모든 요청을 고른 리비전으로 이동. 고른 리비전은 활성 상태여야 하고, 레이블은 유지 | 전의 요청 배분을 복원 |
+
+- **새 리비전의 이름:** 이름에 원래 리비전을 가리키는 짧은 번호가 들어갑니다. 그래서 실행기가 아닌 관찰자도 인벤토리에서 효과를 확인할 수 있습니다.
+- **시작하지 못한 리비전:** 새 리비전이 실패하거나 240초 안에 준비되지 않으면 변경을 멈추고 되돌리기를 시작합니다. 이때 실패한 설정도 전의 설정으로 바꿉니다.
+- **한계:** `Labels` 모드인 앱, 다중 모드에서 꺼진 리비전, Azure에 더는 남아 있지 않은 리비전은 거절합니다. 비밀 값과 데이터는 리비전과 함께 돌아가지 않습니다.
+- **안전장치:** shadow 모드로 시작하고, 요청자가 아닌 승인자가 필요하며, 되돌리기가 동작하는 것을 확인하기 전에는 실행하지 않습니다.
+
 ### 3.3 `governance.*`
 
-온톨로지 / 카탈로그 / 예외 / 승격 변경. 현재 온톨로지에 8개 항목이 있으며
+온톨로지 / 카탈로그 / 예외 / 실제 적용 전환 변경. 현재 온톨로지에 8개 항목이 있으며
 **5개는 소스에 디스패처가 구현되어 있습니다**. 나머지 3개는 PR-native writer를 기다리거나 사용하는
 catalog-as-code 산출물입니다.
 
@@ -373,7 +388,7 @@ catalog-as-code 산출물입니다.
   근거 다이제스트 및 Owner HIL로 제한됩니다.
   **디스패처 shipped:** Thor 뒤의 `OperationalPromotionDirectApiExecutor`. Shadow는 변경
   없이 검증하며 HIL-only 권한 초기화만 강제 적용 모드를 제공합니다.
-- `governance.promote-effect-model` - 하나의 exact reviewed `GraphEffectModel` 승격 또는
+- `governance.promote-effect-model` - 하나의 exact reviewed `GraphEffectModel` 실제 적용 전환 또는
   rollback receipt를 적용해 active pointer만 원자적으로 변경합니다. Owner HIL, exact receipt와
   slot digest, fresh graph, idempotency, audit 및 scripted rollback을 모두 요구합니다.
   **디스패처 shipped:** Thor 뒤의 assurance-twin graph model promotion provider입니다.
@@ -395,16 +410,16 @@ catalog-as-code 산출물입니다.
   상한 의 operator-측 재정의 (포크 확장).
   Python 디스패처는 제거했으며 Rust에는 이를 쓰는 구현이 없습니다.
 - `governance.override-promote-action-type` - 하나의 attributed operator
-  override 승격을 런타임 모드 레지스트리에 적용합니다. `governance.promote-action-type`과
+  override 실제 적용 전환을 런타임 모드 레지스트리에 적용합니다. `governance.promote-action-type`과
   같은 Thor 소유 direct promotion adapter 계열을 사용하지만 요청은 별도이므로 레지스트리는
   `promotion_kind: operator_override`, 승인 시점의 게이트 상태와 근거 다이제스트, 운영자, 사유,
   Var 승인 증적을 기록합니다. 이 ActionType은 일곱 가지 safeguard proof digest를 요구하며
-  override 증적은 gate-evidence 승격으로 계산되지 않습니다.
+  override 증적은 gate-evidence 실제 적용 전환으로 계산되지 않습니다.
   **디스패처 shipped:** Thor 뒤의 `OperatorOverridePromotionDirectApiExecutor`.
   Shadow는 변경 없이 검증하며 enforce 모드는 Forseti, Var, Thor, Saga를 지나는 통제된
   override review를 요구합니다.
 
-거버넌스 액션은 검토된 `pr_native` 카탈로그 변경이며, 위의 포인터 승격 ActionType 네 개만 예외입니다.
+거버넌스 액션은 검토된 `pr_native` 카탈로그 변경이며, 위의 포인터 실제 적용 전환 ActionType 네 개만 예외입니다.
 이들은 Owner 또는 활성 프로필의 거버넌스 HIL과 정확한 증적 검증 이후에만 `direct_api`를 사용합니다.
 등록된 런타임·읽기·모델 포인터만 변경하며 카탈로그 데이터나 관리되는 기반 리소스는 변경하지 않습니다.
 다른 거버넌스 ActionType은 이 예외를 사용할 수 없습니다.
@@ -442,7 +457,7 @@ ActionType 과 동일한 7개 안전조건을 carry 하므로, 워크플로 스�
 
 `tool.*` ActionType 은 `ceiling_by_tier` 를 declare SHOULD. reversible,
 resource-scoped, control-plane, low-cost 인 도구 은 risk-classification
-테이블의 `auto-low-risk` 행에 매칭되므로, **상한 이 없으면 강제 적용 승격 후
+테이블의 `auto-low-risk` 행에 매칭되므로, **상한 이 없으면 강제 적용 전환 후
 `auto` 로 분류될 수 있다** - 멱등적 리포트 렌더엔 괜찮지만 알림/티켓 도구
 엔 잘못된 것이다. 상한 은 테이블과 무관하게 자율성 를 `enforce_hil` 로
 캡한다; shipped `tool.generate-pdf` 는 이 이유로 `t0.max_autonomy: enforce_hil`
@@ -507,7 +522,7 @@ single-gate 연산이고 data-minimization 이 두 번째 축을 필요로 하�
 ([`ontology_catalog_sync.rs`](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs)).
 
 ActionType **실행** 은 의도적으로 `purpose_binding` 을 carry 하지 않음; 그 인가는 `ceiling_by_tier.min_role` 에 더해 full 6-축 RiskGate 상한 (risk 표, 계층 상한, static
-영향, 실제 운영 영향, 역할, env), 정족수, HIL 게이트, shadow-first 승격. 따라서 실행 은 읽기 보다 더 적은 게 아니라 더 많은 차원으로 게이트 됨 - 비대칭은 누락된 게이트 가 아니라 의도된 것. Purpose-scoped
+영향, 실제 운영 영향, 역할, env), 필요한 승인 수, HIL 게이트, shadow-first 실제 적용 전환. 따라서 실행 은 읽기 보다 더 적은 게 아니라 더 많은 차원으로 게이트 됨 - 비대칭은 누락된 게이트 가 아니라 의도된 것. Purpose-scoped
 실행 (오퍼레이터가 용도 X 에 한해서만 이 액션 실행 가능) 은 future 범위; `ceiling_by_tier` 에 `min_purpose` 축과 전달 principal 에 용도 를 추가하는 것이고, 현재 risk 모델엔 불필요 (비평 #30).
 
 ## 5. 인자 스키마 (`operator_request` 만)
@@ -626,7 +641,7 @@ live_probe_ref: probes/vm_traffic_last_5m
   `rule-catalog/action-types-custom/` 아래에 ship 하고 그 루트 를
   concat 한다 (7.6 참조).
 - 매 병합 는 감사 항목
-  (`action_kind=catalog.load.action_type_overlay`) 를 쓰기 → 승격된
+  (`action_kind=catalog.load.action_type_overlay`) 를 쓰기 → 실제 적용으로 전환된
   재정의 는 traceable.
 
 ```yaml
@@ -791,7 +806,7 @@ ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 �
 ```
 
 `resolved_ceiling` 블록은 risk-classification 표 + 6 축 가 결정에 도달한
-방식의 readable 증명; 그 정확한 형태 (risk_table 축 와 정족수 포함) 은
+방식의 readable 증명; 그 정확한 형태 (risk_table 축 와 필요한 승인 수 포함) 은
 [execution-model.md § 8](execution-model-ko.md#8-resolved_ceiling-감사-블록)
 에서 권위적. 향후 오버레이 변경은 전달 시점에 in 효과 였던 상한 이
 verbatim 기록되므로 과거 감사 항목 를 절대 break 하지 않음.
@@ -806,7 +821,7 @@ verbatim 기록되므로 과거 감사 항목 를 절대 break 하지 않음.
   RiskGate + 실행기 + live-probe combinator.
 - [operator-console.md](../interfaces/operator-console-ko.md) - operator-request
   트리거 표면; 도구 스키마는 `argument_schema`.
-- [rule-governance.md](../rules-and-detection/rule-governance-ko.md) - ActionType 승격,
+- [rule-governance.md](../rules-and-detection/rule-governance-ko.md) - ActionType 실제 적용 전환,
   retirement, 재정의 가 카탈로그 PR 파이프라인을 통해 흐름 하는 방식.
 - [phase-1-rule-catalog-t0.md](../phases/phase-1-rule-catalog-t0-ko.md) -
   원본 ActionType 도입과 룰 → ActionType 전달.

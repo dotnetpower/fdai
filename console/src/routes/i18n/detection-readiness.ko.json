@@ -228,7 +228,7 @@
   },
   "ceiling": {
     "disabled": "비활성화",
-    "deterministic_fallback": "결정론적 대체",
+    "deterministic_fallback": "규칙 기반 대체",
     "shadow": "관찰 전용",
     "human_approval": "사람 승인",
     "deployment": "배포 상한"
@@ -237,7 +237,7 @@
     "targets": "저장된 스냅샷",
     "ready": "근거 축 6개",
     "attention": "부분 준비, 차단, 오래됨 또는 알 수 없음",
-    "shadowLimited": "비활성화, 결정론적 대체 또는 shadow"
+    "shadowLimited": "비활성화, 규칙 기반 대체 또는 shadow"
   },
   "history": {
     "navigation": "보존된 Finding 이력 페이지",

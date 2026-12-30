@@ -395,7 +395,7 @@
       "source_digest": "sha256:57311d770a5a1d46ee7586f581c5dd5726aac0464664abbd09ba3b26629414cd",
       "content": {
         "title": {"en": "Avoid using ExpressRoute circuits for VNet to VNet communication", "ko": "VNet 간 통신에 ExpressRoute 회로 사용 지양"},
-        "summary": {"en": "While multiple VNets can connect via the same ExpressRoute gateway, Microsoft recommends using alternatives like VNet peering, Azure Firewall, NVA, Azure Route Server, site-to-site VPN, virtual WAN, or SD-WAN for VNet-to-VNet communication to optimize network performance and management.", "ko": "여러 VNet을 같은 ExpressRoute Gateway에 연결할 수 있지만, VNet 간 통신에는 네트워크 성능과 관리를 최적화하도록 VNet 피어링, Azure Firewall, NVA, Azure Route Server, 사이트 간 VPN, Virtual WAN 또는 SD-WAN 같은 대안을 사용하는 것이 Microsoft의 권고입니다."},
+        "summary": {"en": "While multiple VNets can connect via the same ExpressRoute gateway, Microsoft recommends using alternatives like VNet peering, Azure Firewall, NVA, Azure Route Server, site-to-site VPN, virtual WAN, or SD-WAN for VNet-to-VNet communication to optimize network performance and management.", "ko": "여러 VNet을 같은 ExpressRoute Gateway에 연결할 수 있지만, VNet 간 통신에는 네트워크 성능과 관리를 최적화하도록 VNet 피어링, Azure Firewall, NVA, Azure Route Server, 사이트 간 VPN, Virtual WAN 또는 SD-WAN 같은 대안을 사용하는 것이 Microsoft의 권장 사항입니다."},
         "benefits": {"en": "Enhanced VNet integration efficiency", "ko": "VNet 통합 효율을 높입니다."}
       }
     },
@@ -512,7 +512,7 @@
       "source_digest": "sha256:4defeabd8b9fcf5be84d8ab881fab0ce1ae8e43ac2118ebe669243f4901f6c6f",
       "content": {
         "title": {"en": "Provide narrowly scoped paths to required AVD destinations", "ko": "필수 AVD 대상에 한정된 연결 경로 제공"},
-        "summary": {"en": "Provide scoped paths to current required AVD destinations using supported service/FQDN tags and effective-route checks. The recommendation is not permission to add a blanket Internet route, bypass inspection for all traffic or invent a fixed control-plane subnet.", "ko": "지원되는 서비스/FQDN 태그와 유효 경로 검사를 사용해 현재 필요한 AVD 대상에 한정된 경로를 제공합니다. 이 권고는 포괄적인 인터넷 경로 추가, 모든 트래픽의 검사 우회 또는 존재하지 않는 고정 컨트롤 플레인 서브넷 가정을 허용하지 않습니다."},
+        "summary": {"en": "Provide scoped paths to current required AVD destinations using supported service/FQDN tags and effective-route checks. The recommendation is not permission to add a blanket Internet route, bypass inspection for all traffic or invent a fixed control-plane subnet.", "ko": "지원되는 서비스/FQDN 태그와 유효 경로 검사를 사용해 현재 필요한 AVD 대상에 한정된 경로를 제공합니다. 이 권장 사항은 포괄적인 인터넷 경로 추가, 모든 트래픽의 검사 우회 또는 존재하지 않는 고정 컨트롤 플레인 서브넷 가정을 허용하지 않습니다."},
         "benefits": {"en": "Scoped supported connectivity preserves AVD access without unnecessarily weakening unrelated network controls.", "ko": "지원되는 연결의 범위를 한정하면 관련 없는 네트워크 제어를 불필요하게 약화하지 않고 AVD 액세스를 유지할 수 있습니다."}
       }
     },
@@ -1943,7 +1943,7 @@
       "source_digest": "sha256:e659672c7c2db4b27aefa527654b48879495760fe1eb4f55ebbec71ef2eb1957",
       "content": {
         "title": {"en": "Enable versioning for accidental modification and keep the number of versions below 1000", "ko": "실수로 인한 변경에 대비해 버전 관리 사용 및 버전 수 1,000개 미만 유지"},
-        "summary": {"en": "Consider enabling versioning for Azure Storage Accounts to recover from accidental modifications or deletions and manage blob operation latency. Microsoft advises maintaining fewer than 1000 versions per blob to optimize performance. Lifecycle management can help delete old versions automatically.", "ko": "실수로 수정하거나 삭제한 데이터를 복구하고 Blob 작업 지연을 관리하도록 Azure Storage Account에서 버전 관리를 사용합니다. Microsoft는 성능 최적화를 위해 Blob당 버전을 1,000개 미만으로 유지할 것을 권고합니다. 수명 주기 관리로 이전 버전을 자동 삭제할 수 있습니다."},
+        "summary": {"en": "Consider enabling versioning for Azure Storage Accounts to recover from accidental modifications or deletions and manage blob operation latency. Microsoft advises maintaining fewer than 1000 versions per blob to optimize performance. Lifecycle management can help delete old versions automatically.", "ko": "실수로 수정하거나 삭제한 데이터를 복구하고 Blob 작업 지연을 관리하도록 Azure Storage Account에서 버전 관리를 사용합니다. Microsoft는 성능 최적화를 위해 Blob당 버전을 1,000개 미만으로 유지할 것을 권장합니다. 수명 주기 관리로 이전 버전을 자동 삭제할 수 있습니다."},
         "benefits": {"en": "Recover data, manage latency", "ko": "데이터를 복구하고 지연 시간을 관리합니다."}
       }
     },
@@ -2087,7 +2087,7 @@
       "source_digest": "sha256:6022e4828af69d8ec0f309ed341a4ce6ab95450e64489b43dc3bfb6f4fd66b37",
       "content": {
         "title": {"en": "Configure Service Health Alerts", "ko": "Service Health 경고 구성"},
-        "summary": {"en": "Service health gives a personalized health view of Azure services and regions used, offering the best place for notifications on outages, planned maintenance, and health advisories by knowing the services used.", "ko": "Service Health는 사용 중인 Azure 서비스와 지역의 맞춤형 상태 보기를 제공합니다. 사용 중인 서비스를 기준으로 장애, 계획된 유지 관리, 상태 권고 알림을 확인할 수 있습니다."},
+        "summary": {"en": "Service health gives a personalized health view of Azure services and regions used, offering the best place for notifications on outages, planned maintenance, and health advisories by knowing the services used.", "ko": "Service Health는 사용 중인 Azure 서비스와 지역의 맞춤형 상태 보기를 제공합니다. 사용 중인 서비스를 기준으로 장애, 계획된 유지 관리, 상태 공지 알림을 확인할 수 있습니다."},
         "benefits": {"en": "Proactive outage and maintenance alerts", "ko": "장애 및 유지 관리 경고를 사전에 받을 수 있습니다."}
       }
     },
@@ -2591,7 +2591,7 @@
       "source_digest": "sha256:daa92171c88fa96711ac99b78bd3b844df22eb9f6ca5f5938588474f8d092abb",
       "content": {
         "title": {"en": "Disable Force strictly even balance across zones to avoid scale in and out fail attempts", "ko": "확장 또는 축소 실패를 방지하도록 영역 간 엄격한 균등 배포 강제 비활성화"},
-        "summary": {"en": "Microsoft advises disabling strictly even VM instance distribution across Availability Zones in VMSS to improve scalability and flexibility, noting that uneven distribution may better serve application load demands despite the potential trade-off in resilience.", "ko": "Microsoft는 VMSS에서 가용성 영역 간 VM 인스턴스를 엄격하게 균등 분산하는 설정을 비활성화해 확장성과 유연성을 개선할 것을 권고합니다. 복원력이 일부 절충될 수 있지만 불균등 분산이 애플리케이션 부하 요구를 더 잘 충족할 수 있습니다."},
+        "summary": {"en": "Microsoft advises disabling strictly even VM instance distribution across Availability Zones in VMSS to improve scalability and flexibility, noting that uneven distribution may better serve application load demands despite the potential trade-off in resilience.", "ko": "Microsoft는 VMSS에서 가용성 영역 간 VM 인스턴스를 엄격하게 균등 분산하는 설정을 비활성화해 확장성과 유연성을 개선할 것을 권장합니다. 복원력이 일부 절충될 수 있지만 불균등 분산이 애플리케이션 부하 요구를 더 잘 충족할 수 있습니다."},
         "benefits": {"en": "Improves scaling, reduces fail attempts", "ko": "확장을 개선하고 실패 시도를 줄입니다."}
       }
     },
@@ -2816,7 +2816,7 @@
       "source_digest": "sha256:4defeabd8b9fcf5be84d8ab881fab0ce1ae8e43ac2118ebe669243f4901f6c6f",
       "content": {
         "title": {"en": "Select and safely apply a supported FSLogix baseline", "ko": "지원되는 FSLogix 기준 구성을 선택해 안전하게 적용"},
-        "summary": {"en": "Select a named FSLogix baseline appropriate to Standard, Cloud Cache and session concurrency. Validate effective settings, permissions and existing profile attachment; do not copy naming or profile-deletion recommendations into a live deployment without migration protection.", "ko": "Standard, Cloud Cache, 세션 동시성에 적합한 명명된 FSLogix 기준 구성을 선택합니다. 실제 적용된 설정, 권한, 기존 프로필 연결을 검증합니다. 마이그레이션 보호 조치 없이 명명 또는 프로필 삭제 권고를 운영 배포에 그대로 적용하지 않습니다."},
+        "summary": {"en": "Select a named FSLogix baseline appropriate to Standard, Cloud Cache and session concurrency. Validate effective settings, permissions and existing profile attachment; do not copy naming or profile-deletion recommendations into a live deployment without migration protection.", "ko": "Standard, Cloud Cache, 세션 동시성에 적합한 명명된 FSLogix 기준 구성을 선택합니다. 실제 적용된 설정, 권한, 기존 프로필 연결을 검증합니다. 마이그레이션 보호 조치 없이 명명 또는 프로필 삭제 권장 사항을 운영 배포에 그대로 적용하지 않습니다."},
         "benefits": {"en": "A selected supported baseline makes host behavior consistent while preserving existing profile data and access.", "ko": "지원되는 기준 구성을 선택하면 기존 프로필 데이터와 액세스를 보존하면서 호스트 동작을 일관되게 유지할 수 있습니다."}
       }
     },
@@ -3806,7 +3806,7 @@
       "source_digest": "sha256:2e8d5813002257fc1fabd62420a22e22e5619aad0eb1b6d80bc449efb4a5bb78",
       "content": {
         "title": {"en": "Coordinate maintenance for Dedicated and Isolated VM SKUs", "ko": "Dedicated 및 Isolated VM SKU의 유지 관리 조율"},
-        "summary": {"en": "This APRL recommendation concerns maintenance configuration for eligible Dedicated or Isolated compute. The pinned source impact is Medium. Review the maintenance scope before applying scheduling prerequisites: Host, OS image and Guest control different update layers.", "ko": "이 APRL 권고는 적용 가능한 Dedicated 또는 Isolated 컴퓨팅의 유지 관리 구성에 관한 것입니다. 고정된 원본의 영향 수준은 Medium입니다. 일정 지정 선행 조건을 적용하기 전에 유지 관리 범위를 검토합니다. Host, OS image, Guest는 서로 다른 업데이트 계층을 제어합니다."},
+        "summary": {"en": "This APRL recommendation concerns maintenance configuration for eligible Dedicated or Isolated compute. The pinned source impact is Medium. Review the maintenance scope before applying scheduling prerequisites: Host, OS image and Guest control different update layers.", "ko": "이 APRL 권장 사항은 적용 가능한 Dedicated 또는 Isolated 컴퓨팅의 유지 관리 구성에 관한 것입니다. 고정된 원본의 영향 수준은 Medium입니다. 일정 지정 선행 조건을 적용하기 전에 유지 관리 범위를 검토합니다. Host, OS image, Guest는 서로 다른 업데이트 계층을 제어합니다."},
         "benefits": {"en": "Scheduled updates for VMs", "ko": "VM 업데이트를 예약할 수 있습니다."}
       }
     },
@@ -3976,9 +3976,9 @@
       "source_revision": "1f421a90c157bc8894b3a47b05ba08b8650a0bd5",
       "source_digest": "sha256:0a17b8428d700205edf51f927055940ce89e2e105c70226c2f70b5b9341594b9",
       "content": {
-        "title": {"en": "Historical AVD recovery: distinguish recreation, replication and backup", "ko": "과거 AVD 복구 권고: 재생성, 복제, 백업의 구분"},
-        "summary": {"en": "This Disabled APRL recommendation is historical, not an active ASR mandate or a product-support denial. Choose reproducible host recreation or currently supported VM replication for the actual AVD state model; ASR is not a synonym for independent backup.", "ko": "이 Disabled 상태 APRL 권고는 과거 기록이며 현재 ASR 사용을 의무화하거나 제품 지원을 부정하는 내용이 아닙니다. 실제 AVD 상태 모델에 맞춰 재현 가능한 호스트 재생성 또는 현재 지원되는 VM 복제를 선택합니다. ASR은 독립적인 백업과 동의어가 아닙니다."},
-        "benefits": {"en": "An explicit historical/current distinction supports a suitable AVD recovery plan without conflating replication, backup and host recreation.", "ko": "과거 권고와 현재 지침을 명확히 구분하면 복제, 백업, 호스트 재생성을 혼동하지 않고 적절한 AVD 복구 계획을 수립할 수 있습니다."}
+        "title": {"en": "Historical AVD recovery: distinguish recreation, replication and backup", "ko": "과거 AVD 복구 권장 사항: 재생성, 복제, 백업의 구분"},
+        "summary": {"en": "This Disabled APRL recommendation is historical, not an active ASR mandate or a product-support denial. Choose reproducible host recreation or currently supported VM replication for the actual AVD state model; ASR is not a synonym for independent backup.", "ko": "이 Disabled 상태 APRL 권장 사항은 과거 기록이며 현재 ASR 사용을 의무화하거나 제품 지원을 부정하는 내용이 아닙니다. 실제 AVD 상태 모델에 맞춰 재현 가능한 호스트 재생성 또는 현재 지원되는 VM 복제를 선택합니다. ASR은 독립적인 백업과 동의어가 아닙니다."},
+        "benefits": {"en": "An explicit historical/current distinction supports a suitable AVD recovery plan without conflating replication, backup and host recreation.", "ko": "과거 권장 사항과 현재 지침을 명확히 구분하면 복제, 백업, 호스트 재생성을 혼동하지 않고 적절한 AVD 복구 계획을 수립할 수 있습니다."}
       }
     },
     "38c3bca1-97a1-eb42-8cd3-838b243f35ba": {
@@ -4023,7 +4023,7 @@
       "content": {
         "title": {"en": "Create updated image version and replace session hosts rather than updating host directly", "ko": "호스트를 직접 업데이트하지 말고 새 이미지 버전으로 세션 호스트 교체"},
         "summary": {"en": "Establish a process for handling image updates in your AVD environment. Instead of updating session hosts directly, create a new version of the updated image. This involves creating and configuring a golden image with the necessary updates and configurations.", "ko": "AVD 환경에서 이미지 업데이트를 처리하는 절차를 마련합니다. 세션 호스트를 직접 업데이트하는 대신 필요한 업데이트와 구성을 반영한 골든 이미지를 만들고 구성해 새 이미지 버전을 생성합니다."},
-        "benefits": {"en": "Ensures consistency; minimizes drift", "ko": "일관성을 유지하고 구성 드리프트를 최소화합니다."}
+        "benefits": {"en": "Ensures consistency; minimizes drift", "ko": "일관성을 유지하고 설정이 기준과 달라지는 일을 최소화합니다."}
       }
     },
     "2912472d-0198-4bdc-aa90-37f145790edc": {
@@ -4221,7 +4221,7 @@
           },
           "description": {
             "en": "This recommendation-specific concept shows a supported VM backup policy, disk snapshots, transfer to a Recovery Services vault and restore verification. Temporary disks are excluded. Guest consistency depends on the selected Windows VSS, Linux script or agentless crash-consistent mode. It is not a discovered deployment.",
-            "ko": "이 권고에 맞춘 개념도는 지원되는 VM 백업 정책, 디스크 스냅샷, Recovery Services vault로의 전송과 복원 확인을 보여 줍니다. 임시 디스크는 제외됩니다. 게스트 일관성은 선택한 Windows VSS, Linux 스크립트 또는 agentless crash-consistent 방식에 따라 달라집니다. 실제 배포를 관측한 그림은 아닙니다."
+            "ko": "이 권장 사항에 맞춘 개념도는 지원되는 VM 백업 정책, 디스크 스냅샷, Recovery Services vault로의 전송과 복원 확인을 보여 줍니다. 임시 디스크는 제외됩니다. 게스트 일관성은 선택한 Windows VSS, Linux 스크립트 또는 agentless crash-consistent 방식에 따라 달라집니다. 실제 배포를 관측한 그림은 아닙니다."
           },
           "nodes": [
             {

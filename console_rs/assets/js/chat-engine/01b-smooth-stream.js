@@ -230,6 +230,7 @@
     let rafId = null;
     let lastFrameTs = 0;
     let rewriting = false;
+    let rewriteText = "";
     let finalText = null;
     let completeTimer = null;
     let closing = false;
@@ -269,7 +270,8 @@
       window.clearTimeout(completeTimer);
       liveStreamBuffers.delete(api);
       unwrapFreshText(proseNode);
-      proseNode.classList.remove("is-rewriting");
+      // Together with the checked text, so that what stays the same only gets its full colour.
+      proseNode.classList.remove("is-draft");
       if (finalText) {
         const streamed = targetText.trimEnd();
         const revealClass = streamed && streamed !== finalText && !instant() ? "ed-block-in" : "";
@@ -327,33 +329,30 @@
       push(chunk) {
         if (settled || finalText !== null) return;
         let s = String(chunk || "");
-        if (rewriting && s.trim()) {
-          rewriting = false;
-          targetText = "";
-          shown = 0;
-          visibleLen = 0;
-          marks = [];
-          pacer = createStreamPacer();
-          proseNode.classList.remove("is-rewriting");
+        if (rewriting) {
+          rewriteText += s;
+          return;
         }
         if (!targetText) s = s.trimStart();
         if (!s) return;
+        proseNode.classList.add("is-draft");
         targetText += s;
         pacer.arrive(nowMs());
         if (document.hidden) return;
         if (instant()) showAll();
         else schedule();
       },
-      /* The shown draft failed its evidence check. It stays readable, but dimmed, until the rewrite starts. */
+      /* The shown draft failed its evidence check. It stays where it is, still as a draft, while the
+         rewrite arrives out of sight. finish() then replaces only the parts that changed. */
       restart() {
-        if (settled) return;
+        if (settled || !targetText) return;
         rewriting = true;
-        proseNode.classList.add("is-rewriting");
+        rewriteText = "";
       },
       /* Resolves when the whole checked answer is on screen. */
       finish(answer) {
         if (settled) return Promise.resolve();
-        finalText = typeof answer === "string" && answer.trim() ? answer.trim() : targetText;
+        finalText = typeof answer === "string" && answer.trim() ? answer.trim() : api.getText().trim();
         const done = new Promise((resolve) => { resolveFinish = resolve; });
         // Continue into the checked answer when it agrees with everything already shown.
         const agrees = finalText.startsWith(targetText.slice(0, Math.ceil(shown)));
@@ -383,7 +382,7 @@
         settled = true;
         stopFrame();
         liveStreamBuffers.delete(api);
-        proseNode.classList.remove("is-rewriting");
+        // An answer that was stopped was never checked, so it keeps the look of a draft.
         const seen = healStreamingMarkdown(targetText.slice(0, streamCutIndex(targetText, shown)));
         renderMarkdownToNode(proseNode, seen || fallbackMsg || "", { streaming: false, onCitationClick });
         unwrapFreshText(proseNode);
@@ -399,7 +398,7 @@
         }
       },
       getText() {
-        return targetText;
+        return settled ? targetText : rewriteText || targetText;
       },
     };
     liveStreamBuffers.add(api);

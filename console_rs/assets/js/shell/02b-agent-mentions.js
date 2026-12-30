@@ -29,7 +29,7 @@
       ["Forseti", "포르세티", "Judgment", "Judges findings and signals by rules and risk"],
       ["Var", "바르", "Approvals", "Asks people for approval and checks who may answer"],
       ["Vidar", "비다르", "Undo", "Brings a wrong change back to the earlier state"],
-      ["Heimdall", "헤임달", "Anomalies", "Finds unusual behavior and drift, and checks changes"],
+      ["Heimdall", "헤임달", "Anomalies", "Finds unusual behavior and changed settings, and checks changes"],
       ["Huginn", "후긴", "Signals", "Collects changes, alerts, metrics and cost"],
       ["Njord", "뇨르드", "Cost", "Finds unusual cost and watches budgets"],
       ["Freyr", "프레이르", "Capacity", "Forecasts when a resource is full"],

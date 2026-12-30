@@ -34,13 +34,13 @@ pub(super) fn distill_core_fdai_terms(workspace_root: &Path) -> Vec<ProductKnowl
                 "deterministic-first reasoning".to_string(),
             ],
             disambiguation_not: vec!["telecom T1/T2 lines".to_string()],
-            one_line_summary_ko: "반복 가능한 운영 판단은 T0(규칙/정책)와 T1(결정론적 모델/그래프)로 우선 해결하고, 잔여 모호성만 검증·승인 게이트가 붙은 T2(LLM 추론)로 라우팅하는 FDAI 핵심 추론 계층입니다.".to_string(),
+            one_line_summary_ko: "반복 가능한 운영 판단은 T0(규칙/정책)와 T1(규칙 기반 모델/그래프)로 우선 해결하고, 잔여 모호성만 검증·승인 게이트가 붙은 T2(LLM 추론)로 라우팅하는 FDAI 핵심 추론 계층입니다.".to_string(),
             one_line_summary_en: "FDAI's deterministic-first reasoning tiers: T0 rules/policies, T1 deterministic analytical models, and T2 verifier-checked LLM reasoning only for residual ambiguity.".to_string(),
-            core_definition_ko: "FDAI는 **결정론 우선(Deterministic-first)** 원칙에 따라 의사결정과 응답을 세 계층으로 분리합니다. **T0**는 OPA/Rego 규칙·정책 및 검증된 정형 카탈로그(0ms, $0)로 즉시 판정하고, **T1**은 온톨로지 그래프·시계열·인과 분석 모델로 결정론적 진단을 수행하며, **T2**는 잔여 모호성이 남을 때만 근거 팩·품질 검증기·리스크/승인 게이트 아래에서 LLM 추론을 사용합니다.".to_string(),
+            core_definition_ko: "FDAI는 **규칙 우선(Deterministic-first)** 원칙에 따라 의사결정과 응답을 세 계층으로 분리합니다. **T0**는 OPA/Rego 규칙·정책 및 검증된 정형 카탈로그(0ms, $0)로 즉시 판정하고, **T1**은 온톨로지 그래프·시계열·인과 분석 모델로 규칙 기반 진단을 수행하며, **T2**는 잔여 모호성이 남을 때만 근거 팩·품질 검증기·리스크/승인 게이트 아래에서 LLM 추론을 사용합니다.".to_string(),
             core_definition_en: "FDAI separates operational reasoning into T0 (deterministic rules/policies and compiled catalogs), T1 (deterministic graph and analytical models), and T2 (grounded, verifier-checked, risk- and approval-gated LLM reasoning for residual ambiguity only).".to_string(),
             logic_steps_ko: vec![
                 "T0: OPA/Rego 정책 평가 및 정형 카탈로그/고속 경로로 100% 재현 가능한 판정".to_string(),
-                "T1: 온톨로지 계통·인과 사슬·이상 탐지 모델 기반 결정론적 분석".to_string(),
+                "T1: 온톨로지 계통·인과 사슬·이상 탐지 모델 기반 규칙 분석".to_string(),
                 "T2: 근거 팩 + 근거 대조 검증기 + 승인 게이트 통제 하의 잔여 모호성 추론".to_string(),
             ],
             logic_steps_en: vec![
@@ -90,9 +90,9 @@ pub(super) fn distill_core_fdai_terms(workspace_root: &Path) -> Vec<ProductKnowl
                 "seven safeguards".to_string(),
             ],
             disambiguation_not: vec!["Hardware-in-the-Loop (embedded/automotive testing)".to_string()],
-            one_line_summary_ko: "상태 변경 실행 전 명시적 사람 승인(HIL)과 7대 안전장치(중단 조건·검증된 롤백·영향 반경 제한·드라이런·논리 대상 잠금·멱등키·2단계 감사)를 강제하는 안전 자율성 경계입니다.".to_string(),
+            one_line_summary_ko: "상태 변경 실행 전 명시적 사람 승인(HIL)과 7대 안전장치(중단 조건·검증된 롤백·영향 범위 제한·드라이런·논리 대상 잠금·멱등키·2단계 감사)를 강제하는 안전 자율성 경계입니다.".to_string(),
             one_line_summary_en: "FDAI's Human-in-the-Loop approval gate enforcing explicit human authorization and all seven safeguards before state mutation.".to_string(),
-            core_definition_ko: "FDAI에서 **HIL(Human-in-the-Loop)**은 침묵은 결코 권한을 부여하지 않는다는 헌법 원칙 아래, 모든 상태 변경에 명시적 사람 승인과 **7대 안전장치**(중단 조건, 검증된 롤백, 영향 반경 제한, 드라이런 성공, 논리 대상 잠금, 안정 멱등키, 2단계 감사)를 강제하는 승인 경계입니다. 승인자 신원과 실행자 신원은 항상 분리됩니다.".to_string(),
+            core_definition_ko: "FDAI에서 **HIL(Human-in-the-Loop)**은 침묵은 결코 권한을 부여하지 않는다는 헌법 원칙 아래, 모든 상태 변경에 명시적 사람 승인과 **7대 안전장치**(중단 조건, 검증된 롤백, 영향 범위 제한, 드라이런 성공, 논리 대상 잠금, 안정 멱등키, 2단계 감사)를 강제하는 승인 경계입니다. 승인자 신원과 실행자 신원은 항상 분리됩니다.".to_string(),
             core_definition_en: "In FDAI, HIL enforces explicit human approval and all seven safeguards (stop condition, tested rollback, blast-radius limit, dry-run, logical-target lock, stable idempotency key, two-phase audit) with distinct approver and executor identities.".to_string(),
             logic_steps_ko: vec![
                 "1. 위험도/정책 평가(Forseti, RiskGate) 후 승인 필요 여부 결정".to_string(),
@@ -310,13 +310,13 @@ pub(super) fn distill_ontology_catalog_summary(workspace_root: &Path) -> Vec<Pro
                 "What is an ActionType in FDAI?".to_string(),
             ],
             disambiguation_not: Vec::new(),
-            one_line_summary_ko: "위험 등급·사전조건·롤백 계약·영향 반경 제한을 명시하는 FDAI의 타입 지정 실행 계약입니다.".to_string(),
+            one_line_summary_ko: "위험 등급·사전조건·롤백 계약·영향 범위 제한을 명시하는 FDAI의 타입 지정 실행 계약입니다.".to_string(),
             one_line_summary_en: "Typed action contract declaring risk class, preconditions, rollback contract, and blast-radius bounds.".to_string(),
             core_definition_ko: "FDAI에서 **ActionType**은 `rule-catalog/action-types/`에 선언된 타입 지정 작업 계약으로, 모든 상태 변경이 리스크 평가·사람 승인(HIL)·7대 안전장치·검증된 롤백 없이 실행되지 못하도록 경계를 강제합니다.".to_string(),
             core_definition_en: "In FDAI, ActionType declarations under rule-catalog/action-types/ bind every state mutation to risk evaluation, HIL approval, and rollback contracts.".to_string(),
             logic_steps_ko: vec![
                 "1. 제안된 작업은 반드시 등록된 ActionType ID에 매핑되어야 합니다.".to_string(),
-                "2. 신규 ActionType은 Shadow Mode로 시작하며 승인된 승격 레지스트리를 통해서만 모드가 전환됩니다.".to_string(),
+                "2. 신규 ActionType은 Shadow Mode로 시작하며 승인된 실제 적용 등록부를 통해서만 모드가 전환됩니다.".to_string(),
             ],
             logic_steps_en: vec![
                 "1. Every proposed change binds to a registered ActionType.".to_string(),
@@ -384,7 +384,7 @@ pub(super) fn distill_pantheon_stewardship(workspace_root: &Path) -> Option<Prod
         atom_id: "concept.agent-pantheon".to_string(),
         kind: "AgentRole".to_string(),
         canonical_name_en: "FDAI 15-Agent Pantheon & Stewardship".to_string(),
-        canonical_name_ko: "FDAI 15-에이전트 판테온 (Agent Pantheon) 및 스튜어드십".to_string(),
+        canonical_name_ko: "FDAI 에이전트 15종 (Agent Pantheon) 및 스튜어드십".to_string(),
         acronyms: vec![
             "Pantheon".to_string(),
             "Odin".to_string(),
@@ -409,7 +409,7 @@ pub(super) fn distill_pantheon_stewardship(workspace_root: &Path) -> Option<Prod
         disambiguation_not: Vec::new(),
         one_line_summary_ko: "관측·판단·승인·실행·복구·감사·설명을 스키마 검증 이벤트 버스로 분리해 담당하는 FDAI 고정 15개 에이전트 체계입니다.".to_string(),
         one_line_summary_en: "FDAI's fixed 15 accountable agents collaborating solely through schema-validated pub/sub events.".to_string(),
-        core_definition_ko: "FDAI의 **15-에이전트 판테온**은 각 운영 책임을 독립 실행 가능한 에이전트에 배정하고, 권한이 수반되는 협업은 직접 호출이나 공유 가변 상태 없이 스키마 검증된 이벤트 버스 pub/sub으로만 수행합니다.".to_string(),
+        core_definition_ko: "**FDAI 에이전트 15종**은 각 운영 책임을 독립 실행 가능한 에이전트에 배정하고, 권한이 수반되는 협업은 직접 호출이나 공유 가변 상태 없이 스키마 검증된 이벤트 버스 pub/sub으로만 수행합니다.".to_string(),
         core_definition_en: "FDAI assigns every operational capability to an independently runnable agent in its fixed 15-agent pantheon, communicating authority-bearing state solely over schema-validated pub/sub events.".to_string(),
         logic_steps_ko: vec![
             "직접 에이전트 호출 금지 · 이벤트 버스 pub/sub으로만 상태 전이".to_string(),
@@ -422,7 +422,7 @@ pub(super) fn distill_pantheon_stewardship(workspace_root: &Path) -> Option<Prod
         grammar_facts_ko: vec![format!("스튜어드십 등록 에이전트 ({count}개): `{roster}`")],
         grammar_facts_en: vec![format!("Stewardship agents ({count}): {roster}")],
         boundaries_ko: vec![
-            "포크나 커스터마이징에서 15개 에이전트 이름을 변경하거나 역할 바인딩을 임의로 재지정할 수 없습니다.".to_string(),
+            "포크나 커스터마이징에서 15개 에이전트 이름을 변경하거나 역할 연결을 임의로 재지정할 수 없습니다.".to_string(),
         ],
         boundaries_en: vec![
             "Forks cannot rename Pantheon agents or repoint their role bindings.".to_string(),

@@ -6,10 +6,15 @@
 //! alert is joined: it lists every control, and a control that finds the act later completes the alert.
 //!
 //! Acts of two persons, on two resources, or at two times stay apart. So does a mass deletion (`ex-12`)
-//! from the deletion of one Key Vault or firewall, because those are two dangers.
+//! from the deletion of one Key Vault or firewall, because those are two dangers. An act that goes on for
+//! a while is one act as well; `act_course` tells when it has to be said again.
+
+use std::collections::BTreeSet;
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::MandatoryControlFinding;
 use fdai_http_runtime::serde::{Deserialize, Serialize};
+
+use super::act_course::{is_counted, Course};
 
 const MINUTE_MS: i64 = 60 * 1_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -18,13 +23,9 @@ const STATE_SEEN_AFTER_MS: i64 = HOUR_MS;
 /// Azure lists a resource before the event of its creation is finished.
 const STATE_SEEN_BEFORE_MS: i64 = 15 * MINUTE_MS;
 const REPEATED_KEY_READING_MS: i64 = 10 * MINUTE_MS;
-/// A mass deletion that grew this much is told again at once.
-const MUCH_GROWN: u64 = 4;
 /// The Activity Log can be hours late.
 const REMEMBER_MS: i64 = 6 * HOUR_MS;
 const MAX_ACTS: usize = 400;
-/// Resource groups that one alert about a long deletion names.
-const MAX_PLACES: usize = 20;
 const UNKNOWN_CALLER: &str = "unknown-caller";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,38 +33,29 @@ const UNKNOWN_CALLER: &str = "unknown-caller";
 pub struct ToldAct {
     /// The findings of this act; the first one gave the alert its place in the Console.
     findings: Vec<MandatoryControlFinding>,
+    /// How far the act has come, when a rule that counts within minutes found it.
+    #[serde(default)]
+    course: Option<Course>,
 }
 
-fn control(f: &MandatoryControlFinding) -> &str {
+pub(super) fn control(f: &MandatoryControlFinding) -> &str {
     f.control_id.strip_prefix("fdai.mon.").unwrap_or(&f.control_id)
 }
 
-fn evidence<'a>(f: &'a MandatoryControlFinding, key: &str) -> Option<&'a str> {
+pub(super) fn evidence<'a>(f: &'a MandatoryControlFinding, key: &str) -> Option<&'a str> {
     f.evidence.iter().find_map(|item| item.split_once('=').filter(|(k, _)| *k == key).map(|(_, value)| value))
 }
 
-fn target(f: &MandatoryControlFinding) -> String {
+pub(super) fn target(f: &MandatoryControlFinding) -> String {
     f.target_resource.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
-fn is_unknown(actor: &str) -> bool {
+pub(super) fn is_unknown(actor: &str) -> bool {
     actor.trim().is_empty() || actor.trim().eq_ignore_ascii_case(UNKNOWN_CALLER)
 }
 
-fn same_actor(a: &MandatoryControlFinding, b: &MandatoryControlFinding) -> bool {
+pub(super) fn same_actor(a: &MandatoryControlFinding, b: &MandatoryControlFinding) -> bool {
     a.actor.trim().eq_ignore_ascii_case(b.actor.trim())
-}
-
-fn deleted(f: &MandatoryControlFinding) -> u64 {
-    evidence(f, "distinct_deletes_10m").and_then(|n| n.parse().ok()).unwrap_or(0)
-}
-
-/// Name of the resource group in which the last deletion of a burst happened.
-fn deleted_in(f: &MandatoryControlFinding) -> String {
-    let target = f.target_resource.trim().trim_end_matches('/');
-    let parts: Vec<&str> = target.split('/').collect();
-    let group = parts.windows(2).find(|pair| pair[0].eq_ignore_ascii_case("resourceGroups")).map(|pair| pair[1]);
-    group.or(parts.last().copied()).unwrap_or("").to_string()
 }
 
 /// Whether the state change that `state` reports is what `event` did.
@@ -103,13 +95,6 @@ fn is_same_act(told: &MandatoryControlFinding, new: &MandatoryControlFinding, is
         ("pq-02", "pq-02") => false,
         ("pq-02", _) => is_event(new) && event_made_state(new, told),
         (_, "pq-02") => is_event(told) && event_made_state(told, new),
-        ("ex-12", "ex-12") => {
-            same_actor(told, new)
-                && told.subscription_id.eq_ignore_ascii_case(&new.subscription_id)
-                && told.source_ip.trim() == new.source_ip.trim()
-                && told.event_time_ms.abs_diff(new.event_time_ms) < HOUR_MS.unsigned_abs()
-                && deleted(new) < deleted(told).saturating_mul(MUCH_GROWN)
-        }
         (a, b) if a != b && is_event(told) && is_event(new) => {
             let apart = told.event_time_ms.abs_diff(new.event_time_ms);
             let is_key_reading = is_waiting && (a == "ex-03" || b == "ex-03");
@@ -140,7 +125,7 @@ fn is_same_statement(a: &MandatoryControlFinding, b: &MandatoryControlFinding) -
 }
 
 /// What a finding adds to an alert about the same act.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Added {
     /// The alert already says all of it.
     Nothing,
@@ -148,6 +133,8 @@ pub(super) enum Added {
     Detail,
     /// Something that a person who already checked the alert could not know.
     News,
+    /// The act became so much worse that it has to be told again.
+    Again,
 }
 
 /// Only findings of these controls can share an act.
@@ -157,8 +144,8 @@ pub(super) fn can_join(f: &MandatoryControlFinding) -> bool {
 }
 
 impl ToldAct {
-    pub(super) fn new(first: &MandatoryControlFinding) -> Self {
-        Self { findings: vec![first.clone()] }
+    pub(super) fn new(first: &MandatoryControlFinding, production: &BTreeSet<String>) -> Self {
+        Self { findings: vec![first.clone()], course: Course::of(first, production) }
     }
 
     /// The finding under which the Console keeps the alert.
@@ -166,68 +153,79 @@ impl ToldAct {
         &self.findings[0]
     }
 
-    /// The Console keeps an alert under its actor, which a finding of the same read can still name.
+    /// The alert that still waits says everything now. The Console keeps it under its actor, which a
+    /// finding of the same read can still name.
     pub(super) fn sent_as(&mut self, alert: &MandatoryControlFinding) {
         self.findings[0].actor.clone_from(&alert.actor);
         self.findings[0].source_ip.clone_from(&alert.source_ip);
+        if let Some(course) = &mut self.course {
+            course.tell();
+        }
+    }
+
+    /// Acts that an earlier version saved do not know their course.
+    pub(super) fn complete(&mut self) {
+        if self.course.is_none() && self.findings.first().is_some_and(is_counted) {
+            let nothing = BTreeSet::new();
+            self.course = Course::of(&self.findings[0], &nothing);
+            if let Some(course) = &mut self.course {
+                let first = &self.findings[0];
+                for f in self.findings[1..].iter().filter(|f| f.control_id == first.control_id) {
+                    course.add(f, &nothing);
+                }
+                course.tell();
+            }
+            let first = self.findings[0].control_id.clone();
+            let mut is_first = true;
+            self.findings.retain(|f| std::mem::take(&mut is_first) || f.control_id != first);
+        }
+    }
+
+    fn goes_on_with(&self, new: &MandatoryControlFinding) -> bool {
+        self.course.as_ref().is_some_and(|course| course.goes_on_with(self.first(), new))
+    }
+
+    /// Another control found the newest event of an act that goes on. A control that is already named
+    /// has to say the same as before.
+    fn is_at_newest_event(&self, new: &MandatoryControlFinding) -> bool {
+        let first = self.first();
+        let is_newest = self.course.as_ref().is_some_and(|course| {
+            course.last_ms() == new.event_time_ms && first.event_time_ms != new.event_time_ms
+        });
+        is_newest
+            && first.control_id != new.control_id
+            && control(first) != "ex-12"
+            && !is_unknown(&new.actor)
+            && same_actor(first, new)
+            && target(first) == target(new)
+            && self.findings.iter().all(|f| f.control_id != new.control_id || evidence(f, "op") == evidence(new, "op"))
     }
 
     /// `false` for another act, and for a graver finding, which has to be sent.
     pub(super) fn takes(&self, new: &MandatoryControlFinding, is_waiting: bool) -> bool {
-        let is_deletion = control(new) == "ex-12";
         self.findings.first().is_some_and(|first| first.priority <= new.priority)
-            // The same control finds one act once; a second time is another act.
-            && (!is_deletion || self.has_room_for(new))
-            && (is_deletion || self.findings.iter().all(|f| f.control_id != new.control_id))
-            // A deletion is compared with what was told, or one that never ends would stay silent.
-            && self.findings.iter().take(if is_deletion { 1 } else { usize::MAX }).any(|told| is_same_act(told, new, is_waiting))
+            && (self.goes_on_with(new)
+                || self.is_at_newest_event(new)
+                // The same control finds one act once; a second time is another act.
+                || (self.findings.iter().all(|f| f.control_id != new.control_id)
+                    && self.findings.iter().any(|told| is_same_act(told, new, is_waiting))))
     }
 
-    pub(super) fn add(&mut self, new: &MandatoryControlFinding) -> Added {
-        if control(new) != "ex-12" {
-            let is_known = self.findings.iter().any(|told| is_same_statement(told, new));
-            self.findings.push(new.clone());
-            return if is_known { Added::Detail } else { Added::News };
+    pub(super) fn add(&mut self, new: &MandatoryControlFinding, production: &BTreeSet<String>) -> Added {
+        if self.goes_on_with(new) {
+            return self.course.as_mut().map_or(Added::Nothing, |course| course.add(new, production));
         }
-        let before = self.further_deletions();
-        let place = deleted_in(new);
-        match self.findings.iter_mut().skip(1).find(|f| deleted_in(f).eq_ignore_ascii_case(&place)) {
-            Some(known) if deleted(known) < deleted(new) => known.clone_from(new),
-            Some(_) => {}
-            None => self.findings.push(new.clone()),
+        if self.findings.iter().any(|f| f.control_id == new.control_id) {
+            return Added::Nothing;
         }
-        let after = self.further_deletions();
-        if after.0.len() > before.0.len() {
-            Added::News
-        } else if after != before {
-            Added::Detail
-        } else {
-            Added::Nothing
-        }
-    }
-
-    fn has_room_for(&self, new: &MandatoryControlFinding) -> bool {
-        let place = deleted_in(new);
-        self.findings.len() <= MAX_PLACES || self.findings.iter().any(|f| deleted_in(f).eq_ignore_ascii_case(&place))
-    }
-
-    /// Other resource groups in which the same person went on deleting, and the most deletions in ten
-    /// minutes when they grew.
-    fn further_deletions(&self) -> (Vec<String>, Option<u64>) {
-        let first = self.first();
-        let mut places: Vec<String> = Vec::new();
-        for f in &self.findings[1..] {
-            let place = deleted_in(f);
-            if !place.eq_ignore_ascii_case(&deleted_in(first)) && !place.is_empty() {
-                places.push(place);
-            }
-        }
-        (places, self.findings.iter().map(deleted).max().filter(|most| *most > deleted(first)))
+        let is_known = self.findings.iter().any(|told| is_same_statement(told, new));
+        self.findings.push(new.clone());
+        if is_known { Added::Detail } else { Added::News }
     }
 
     /// The alert about the whole act.
     pub(super) fn alert(&self) -> MandatoryControlFinding {
-        let mut out = self.first().clone();
+        let mut out = self.course.as_ref().map_or_else(|| self.first().clone(), |course| course.alert(self.first()));
         if is_unknown(&out.actor) {
             if let Some(known) = self.findings.iter().find(|f| !is_unknown(&f.actor)) {
                 out.actor.clone_from(&known.actor);
@@ -238,18 +236,6 @@ impl ToldAct {
         if others.is_empty() {
             return out;
         }
-        if control(&out) == "ex-12" {
-            let (places, most) = self.further_deletions();
-            if !places.is_empty() {
-                out.title_ko.push_str(&format!(" 이어서 다른 리소스 그룹에서도 삭제했습니다: {}.", places.join(", ")));
-                out.evidence.push(format!("also_deleted_in={}", places.join(",")));
-            }
-            if let Some(most) = most {
-                out.title_ko.push_str(&format!(" 그 뒤 10분 동안 최대 {most}개를 삭제했습니다."));
-                out.evidence.push(format!("most_deletes_10m={most}"));
-            }
-            return out;
-        }
         for other in others {
             if !out.title_ko.contains(other.title_ko.as_str()) {
                 out.title_ko.push_str(&format!(" 함께 확인된 내용: {}", other.title_ko));
@@ -258,11 +244,17 @@ impl ToldAct {
         out.evidence.push(format!("also_controls={}", others.iter().map(control).collect::<Vec<_>>().join(",")));
         out
     }
+
+    /// Time of the newest event of the act.
+    fn last_ms(&self) -> i64 {
+        let first = self.findings.first().map_or(0, |f| f.event_time_ms);
+        self.course.as_ref().map_or(first, |course| course.last_ms().max(first))
+    }
 }
 
 pub(super) fn forget_old(acts: &mut Vec<ToldAct>) {
-    let newest = acts.iter().filter_map(|act| act.findings.first()).map(|f| f.event_time_ms).max().unwrap_or(0);
-    acts.retain(|act| act.findings.first().is_some_and(|f| f.event_time_ms >= newest.saturating_sub(REMEMBER_MS)));
+    let newest = acts.iter().map(ToldAct::last_ms).max().unwrap_or(0);
+    acts.retain(|act| act.last_ms() >= newest.saturating_sub(REMEMBER_MS));
     let extra = acts.len().saturating_sub(MAX_ACTS);
     acts.drain(..extra);
 }
@@ -384,23 +376,69 @@ mod tests {
         assert_eq!(sent(&[finding("al-25", vault, WHO, 0, &["op=delete"]), many]), 2);
     }
 
+    fn deletion(minute: i64, group: &str, count: u64) -> MandatoryControlFinding {
+        let target = format!("/subscriptions/s/resourceGroups/{group}/providers/Microsoft.Compute/disks/d{minute}");
+        finding("ex-12", &target, WHO, minute, &[&format!("distinct_deletes_10m={count}")])
+    }
+
+    /// Messages: new alerts, and alerts that are told again.
+    fn told(findings: &[MandatoryControlFinding]) -> (usize, usize) {
+        let mut log = DispatchLog::default();
+        findings.iter().fold((0, 0), |(new, again), f| {
+            log.enqueue(f);
+            (new + std::mem::take(&mut log.pending).len(), again + std::mem::take(&mut log.again).len())
+        })
+    }
+
     #[test]
-    fn a_long_deletion_is_told_once_an_hour_and_when_it_grows_much() {
-        let deletion = |minute: i64, count: u64, who: &str| {
-            finding("ex-12", &format!("/subscriptions/s/resourceGroups/g{minute}"), who, minute, &[&format!("distinct_deletes_10m={count}")])
+    fn a_deletion_that_goes_on_is_one_alert_until_it_pauses_or_grows_much() {
+        let same = |minutes: &[i64]| told(&minutes.iter().map(|m| deletion(*m, "g", 24)).collect::<Vec<_>>());
+        assert_eq!(same(&[0, 5, 10]), (1, 0));
+        assert_eq!(same(&[0, 25, 50, 75, 100]), (1, 1), "never paused, and 120 deletions are five times 24");
+        assert_eq!(same(&[0, 31]), (2, 0), "it was over, and another one began");
+        assert_eq!(told(&[deletion(0, "g", 24), deletion(5, "g", 95)]), (1, 0));
+        assert_eq!(told(&[deletion(0, "g", 24), deletion(5, "g", 96), deletion(8, "g", 300)]), (1, 1), "four times what was told last");
+        let by = |who: &str, ip: &str, subscription: &str| MandatoryControlFinding {
+            actor: who.to_string(),
+            source_ip: ip.to_string(),
+            subscription_id: subscription.to_string(),
+            ..deletion(5, "g", 24)
         };
-        assert_eq!(sent(&[deletion(0, 24, WHO), deletion(5, 60, WHO), deletion(10, 90, WHO)]), 1);
-        assert_eq!(sent(&[deletion(0, 24, WHO), deletion(5, 96, WHO), deletion(10, 120, WHO)]), 2, "much grown");
-        assert_eq!(sent(&[deletion(0, 24, WHO), deletion(5, 24, "other@example.invalid")]), 2, "another person");
-        assert_eq!(sent(&[deletion(0, 24, WHO), deletion(61, 24, WHO)]), 2, "still going on after an hour");
+        let elsewhere = MandatoryControlFinding { event_time_ms: T + 6 * MINUTE_MS, ..by(WHO, "192.0.2.2", "s") };
+        assert_eq!(told(&[deletion(0, "g", 24), by("other@example.invalid", "", "s")]), (2, 0), "another person");
+        assert_eq!(told(&[deletion(0, "g", 24), by(WHO, "", "t")]), (2, 0), "another subscription");
+        assert_eq!(told(&[deletion(0, "g", 24), by(WHO, "192.0.2.1", "s"), by(WHO, "", "s")]), (1, 0), "Azure does not always record the address");
+        assert_eq!(told(&[deletion(0, "g", 24), by(WHO, "192.0.2.1", "s"), elsewhere]), (2, 0), "another address");
+        // Windows that overlap hold the same deletions, so their numbers are not added up.
+        let overlapping = [0, 4, 8, 12, 16].map(|m| deletion(m, "g", 24 + m as u64));
+        assert_eq!(told(&overlapping), (1, 0));
+        let mut log = DispatchLog::default();
+        overlapping.iter().for_each(|f| { log.enqueue(f); });
+        assert_eq!(log.pending[0].evidence, ["distinct_deletes_10m=24", "most_deletes_10m=40"]);
+        // The count of deletions between two findings keeps the act together as well.
+        let mut late = deletion(70, "g", 24);
+        late.evidence.push(format!("run_start_ms={}", T - MINUTE_MS));
+        assert_eq!(told(&[deletion(0, "g", 24), late]), (1, 0));
+    }
+
+    #[test]
+    fn a_deletion_that_reaches_production_is_told_again_once() {
+        let mut log = DispatchLog::default();
+        let id = |group: &str| crate::azure_inventory_observer::to_neutral_id(&format!("/subscriptions/s/resourceGroups/{group}"));
+        log.production.extend([id("shop"), id("pay")]);
+        log.enqueue(&deletion(0, "test-a", 24));
+        log.pending.clear();
+        log.enqueue(&deletion(2, "test-b", 24));
+        assert_eq!((log.pending.len(), log.again.len()), (0, 0));
+        log.enqueue(&deletion(4, "Shop", 24));
+        let (_, whole) = log.again.pop().expect("told again");
+        assert!(whole.title_ko.contains("운영 환경으로 표시된 리소스 그룹: shop."), "{}", whole.title_ko);
+        log.enqueue(&deletion(6, "pay", 24));
+        assert_eq!((log.pending.len(), log.again.len()), (0, 0));
     }
 
     #[test]
     fn a_deletion_that_goes_on_elsewhere_completes_the_alert() {
-        let deletion = |minute: i64, group: &str, count: u64| {
-            let target = format!("/subscriptions/s/resourceGroups/{group}/providers/Microsoft.Compute/disks/d{minute}");
-            finding("ex-12", &target, WHO, minute, &[&format!("distinct_deletes_10m={count}")])
-        };
         let mut log = DispatchLog::default();
         log.enqueue(&deletion(0, "rg-a", 24));
         assert_eq!(std::mem::take(&mut log.pending).len(), 1);
@@ -408,14 +446,60 @@ mod tests {
         assert!(log.completed.is_empty(), "nothing new to say");
         log.enqueue(&deletion(20, "rg-b", 22));
         log.enqueue(&deletion(25, "rg-b", 40));
-        log.enqueue(&deletion(50, "rg-c", 21));
-        assert!(log.pending.is_empty(), "no further message");
+        assert!(log.pending.is_empty() && log.again.is_empty(), "no further message");
         let (first, whole) = log.continued.last().expect("continued");
         assert_eq!(first, &deletion(0, "rg-a", 24));
-        assert_eq!(whole.evidence[1..], ["also_deleted_in=rg-b,rg-c", "most_deletes_10m=40"]);
-        assert!(whole.title_ko.contains("rg-b, rg-c"));
-        log.enqueue(&deletion(70, "rg-d", 22));
-        assert_eq!(log.pending.len(), 1, "an hour after the message, not after the last deletion");
+        assert_eq!(whole.evidence[1..], ["also_deleted_in=rg-b", "most_deletes_10m=40", "total_deletes=64"]);
+        assert!(whole.title_ko.starts_with("한 호출자가 10분 안에 서로 다른 리소스 40개를 삭제했습니다."), "{}", whole.title_ko);
+        assert!(whole.title_ko.contains("다른 리소스 그룹에서도 삭제했습니다: rg-b.") && whole.title_ko.contains("모두 합하면 64개"));
+        log.enqueue(&deletion(50, "rg-c", 40));
+        assert_eq!((log.continued.len(), log.again.len()), (0, 1), "104 is more than four times 24, so the waiting text is told");
+    }
+
+    #[test]
+    fn refused_attempts_on_many_resources_are_one_alert_and_a_success_is_another() {
+        let account = |name: &str| format!("/subscriptions/s/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/{name}");
+        let refused = |minute: i64, name: &str, count: u64| {
+            finding("al-21", &account(name), WHO, minute, &["op=x", &format!("recon_failed_attempts_10m={count}")])
+        };
+        let mut log = DispatchLog::default();
+        log.enqueue(&refused(0, "a", 3));
+        assert_eq!(std::mem::take(&mut log.pending).len(), 1);
+        log.enqueue(&refused(4, "b", 5));
+        assert!(log.pending.is_empty());
+        assert!(log.continued[0].1.title_ko.contains("다른 리소스에도 시도했습니다: b."));
+        log.enqueue(&finding("al-21", &account("b"), WHO, 5, &["op=x"]));
+        assert_eq!(log.pending.len(), 1, "one attempt succeeded");
+    }
+
+    #[test]
+    fn the_same_reading_again_is_one_alert_and_a_different_one_is_not() {
+        let app = |name: &str| format!("/subscriptions/s/resourceGroups/g/providers/Microsoft.Web/sites/{name}");
+        let read = |minute: i64, name: &str, count: u64, more: &str| {
+            finding("al-03", &app(name), WHO, minute, &["op=list", &format!("count_10m={count}"), more])
+        };
+        let known = "non_allowed=true";
+        assert_eq!(told(&[read(0, "a", 1, known), read(8, "a", 2, known), read(35, "a", 1, known)]), (1, 0));
+        assert_eq!(told(&[read(0, "a", 1, known), read(8, "b", 2, known)]), (2, 0), "another app");
+        assert_eq!(told(&[read(0, "a", 1, "non_allowed=false"), read(8, "a", 2, known)]), (2, 0), "another reason");
+        assert_eq!(told(&[read(0, "a", 1, known), read(8, "a", 20, known)]), (1, 1), "much more of it");
+        // The control that names every reading joins the alert about the repeated ones.
+        let key = |control: &str, minute: i64, op: &str| finding(control, &app("a"), WHO, minute, &[op, if control == "ex-03" { "count_10m=3" } else { "x=y" }]);
+        let acts = [key("ex-03", 0, "z=1"), key("al-29", 0, "op=list"), key("ex-03", 9, "z=1"), key("al-29", 9, "op=list")];
+        assert_eq!(sent(&acts), 1);
+        assert_eq!(sent(&[&acts[..3], &[key("al-29", 9, "op=regenerate")]].concat()), 2, "a new key is another act");
+    }
+
+    #[test]
+    fn an_act_that_an_earlier_version_saved_goes_on() {
+        let saved = fdai_http_runtime::serde_json::json!({"acts": [{"findings": [deletion(0, "a", 24), deletion(4, "b", 30)]}]});
+        let mut log = DispatchLog::default();
+        log.hydrate(fdai_http_runtime::serde_json::from_value(saved).expect("log"));
+        log.enqueue(&deletion(8, "b", 30));
+        assert!(log.pending.is_empty() && log.continued.is_empty() && log.completed.is_empty(), "nothing new");
+        log.enqueue(&deletion(12, "c", 30));
+        assert_eq!(log.pending.len(), 0);
+        assert!(log.continued[0].1.title_ko.contains("b, c"));
     }
 
     #[test]
@@ -451,7 +535,7 @@ mod tests {
         log.enqueue(&deletion(1, 1, 24));
         log.enqueue(&deletion(1, 2, 40));
         assert_eq!((log.completed.len(), log.continued.len()), (0, 1), "the newest text waits once, as news");
-        for group in 2..=40 {
+        for group in 2..=60 {
             log.enqueue(&deletion(group, 3, 24));
         }
         assert_eq!(log.pending.len(), 1, "a full alert is followed by another one");

@@ -54,6 +54,13 @@ const ALIAS_PATHS: &[(&str, &[&str])] = &[
     ("microsoft.web/staticsites", &["properties.defaultHostname"]),
 ];
 
+/// Where a container app or job names other resources in its environment variables.
+const ENV_VALUE_PATH: &str = "properties.template.containers[].env[].value";
+const ENV_NAME_PATH: &str = "properties.template.containers[].env[].name";
+const CONTAINER_APP_TYPE: &str = "microsoft.app/containerapps";
+/// Last words of a variable name that announce an address.
+const ADDRESS_WORDS: &[&str] = &["addr", "address", "endpoint", "host", "hostname", "server", "uri", "url"];
+
 /// Where a role assignment names what it applies to.
 const ROLE_SCOPE_PATH: &str = "properties.scope";
 
@@ -295,6 +302,53 @@ fn build_aliases(rows: &[Value]) -> HashMap<String, Option<&str>> {
     aliases
 }
 
+/// The container apps of each environment by app name. Inside one environment the name is an address.
+struct Neighbours<'a>(HashMap<(String, String), &'a str>);
+
+impl<'a> Neighbours<'a> {
+    fn new(rows: &'a [Value]) -> Self {
+        Self(
+            rows.iter()
+                .filter(|row| row_type(row) == CONTAINER_APP_TYPE)
+                .filter_map(|row| {
+                    let id = row_id(row)?;
+                    let name = id.rsplit('/').next()?.to_ascii_lowercase();
+                    Some(((environment_of(row)?, name), id))
+                })
+                .collect(),
+        )
+    }
+
+    /// The app that the environment variable at `trail` calls by its short name.
+    ///
+    /// An app name is an ordinary word, so it counts only where an address is expected: with a
+    /// scheme or a port, or in a variable whose name ends in a word such as `HOST` or `URL`.
+    fn called_by(&self, row: &Value, trail: &[usize], value: &str) -> Option<&'a str> {
+        let host = alias_keys(value).pop()?;
+        let has_port = value
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()));
+        let announced = || {
+            values_at(row, ENV_NAME_PATH).iter().any(|(at, name)| {
+                let last = name.rsplit(['_', '-', '.']).next().unwrap_or("").to_ascii_lowercase();
+                // `PGHOST` has no separator before its last word.
+                at == trail && (ADDRESS_WORDS.contains(&last.as_str()) || last.ends_with("host"))
+            })
+        };
+        if !(value.contains("://") || has_port || announced()) {
+            return None;
+        }
+        self.0.get(&(environment_of(row)?, host)).copied()
+    }
+}
+
+/// The lowercase ID of the environment that a container app or job runs in.
+fn environment_of(row: &Value) -> Option<String> {
+    ["properties.managedEnvironmentId", "properties.environmentId"]
+        .into_iter()
+        .find_map(|path| values_at(row, path).first().map(|(_, id)| id.to_ascii_lowercase()))
+}
+
 /// Links of one complete generation, with the mapping that explains each of them.
 ///
 /// A pair that `derived` already connects is skipped in both directions.
@@ -316,6 +370,7 @@ pub(super) fn project_mapped_links<'a>(
         })
         .collect();
     let aliases = build_aliases(rows);
+    let neighbours = Neighbours::new(rows);
     let mut out = BTreeMap::new();
     for row in rows {
         let Some(owner_arm_id) = row_id(row) else { continue };
@@ -340,6 +395,9 @@ pub(super) fn project_mapped_links<'a>(
                     found.dedup();
                     match found.as_slice() {
                         [Some(id)] => Some(String::from(*id)),
+                        [] if mapping.path == ENV_VALUE_PATH => {
+                            neighbours.called_by(row, &trail, value).map(String::from)
+                        }
                         _ => None,
                     }
                 };

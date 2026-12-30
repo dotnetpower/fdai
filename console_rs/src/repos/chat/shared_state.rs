@@ -32,7 +32,12 @@ fn cipher(token: &str) -> Option<LessSafeKey> {
 
 fn seal<T: Serialize>(row: &str, token: &str, content: &T) -> Option<String> {
     let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
-    packed.write_all(&serde_json::to_vec(content).ok()?).ok()?;
+    let json = serde_json::to_vec(content).ok()?;
+    // More than this could not be opened again.
+    if json.len() as u64 > MAX_OPENED_BYTES {
+        return None;
+    }
+    packed.write_all(&json).ok()?;
     let mut text = packed.finish().ok()?;
     if text.len() > MAX_SEALED_BYTES {
         return None;

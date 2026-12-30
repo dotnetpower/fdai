@@ -12,8 +12,8 @@ explicit standing authorization.
 
 > **Scope:** Azure is the implemented target. All allowlists (CI/CD service principals,
 > approved subscriptions, regions, AOAI models, capacity ceilings, egress domains/CIDRs,
-> break-glass accounts, and Teams/SMS receivers) are supplied externally via configuration or
-> Terraform variables and never committed to this repository.
+> break-glass accounts, and Teams/SMS receivers) are supplied by an Owner in the Console, or
+> externally via configuration or Terraform variables, and never committed to this repository.
 
 ## Design at a glance
 
@@ -58,7 +58,7 @@ and backed by the subscription Activity Log plus resource diagnostic settings
   Administrator, Key Vault Administrator, AOAI Contributor, Website Contributor, Storage Key
   Operator, custom privileged roles, or outside KST business-hour allowlist); `#8`
   AOAI/Cognitive creation (unapproved subscription/region); `#10` inbound NSG rules and full
-  NSG overwrites (singular and plural prefixes, `/8` or wider CIDRs), SQL/PostgreSQL/MySQL
+  NSG overwrites (singular and plural prefixes, `/8` or wider CIDRs), SQL/PostgreSQL/MySQL/Redis
   wide internet firewall rules (e.g. `0.0.0.1-255.255.255.254`), new Public IP writes, and
   PaaS `publicNetworkAccess=Enabled` / `networkAcls.defaultAction=Allow`; `#14` alert/diagnostic
   `write` tampering (filtering benign CI/CD reconciles, except alert processing rules, which can
@@ -95,8 +95,12 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
 - **PQ-02 (Configuration and network drift):** Diffs persisted consecutive Azure Resource
   Graph (ARG) snapshots for `restore-*` or unapproved slots, newly added
   `Microsoft.Web/serverFarms` subnet delegations, SCM/FTP Basic Auth `false -> true`,
-  inbound NSG / SQL / PostgreSQL / MySQL internet-open rules, new Public IPs, and PaaS
-  `publicNetworkAccess=Enabled`. Native KQL routing is split by caller: `PQ-02` (non-CI/CD
+  inbound NSG / SQL / PostgreSQL / MySQL / Redis internet-open rules, new Public IPs, and PaaS
+  `publicNetworkAccess=Enabled`. An NSG allow rule that an earlier deny rule shuts completely isn't
+  open until that deny rule changes. ARG doesn't list database firewall rules, so the observer reads
+  them from every server that allows public access. A Redis cache without any rule counts as open. A
+  server that doesn't answer keeps its last known rules, and a database that is already open to every
+  address at its first read is told once. Native KQL routing is split by caller: `PQ-02` (non-CI/CD
   callers) pages the critical Action Group and `PQ-02b` (CI/CD callers) routes to the medium group.
 - **PQ-03 (Non-CI deployment, weekly drift, optional Kudu probe):** Detects non-CI
   `AppServiceAuditLogs` (`OneDeploy`/`ZipDeploy`/`Kudu`/`FTP`/`WebDeploy`) and ARM
@@ -236,6 +240,23 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   Terraform drops a plan from that list when its opt-in toggle is on.
 - **Repeat notifications:** `ex-11` plan posture and `pq-03` weekly drift describe a state, not an
   event, so an unchanged violation is sent at most once per UTC day. A changed state is sent at once.
+- **Acts that go on:** Rules that count within a short time find a long act again in every window. The
+  first finding is sent at once. Later ones add their numbers and places to the same alert.
+  - *Mass deletion (`ex-12`), refused attempts, and repeated readings of one resource.* An act is over
+    after 30 minutes without a further finding. FDAI sends a message again when the act reaches a
+    resource group marked as production for the first time, or when it grows to four times what was told
+    and at least 20. If someone already checked the alert, another resource group opens it again.
+  - *What stays a separate alert:* another account, another known IP address, another subscription, and
+    an act after a pause. Activity Log records without an address belong to the same act.
+  - *Azure services that delete along.* When a resource group is deleted, Azure services remove parts such
+    as private endpoint records under their own account. FDAI counts them for the person when Azure
+    recorded a deletion of that service with the operation ID of the person, in the same resource group
+    and within 10 minutes. The alert names the service. Two people are never joined.
+  - *Production* means the tag `fdai:env`, `env`, or `environment` with `prod`, `prd`, or `production` on
+    the resource group. FDAI does not guess for groups without the tag.
+  - *Sign-ins, vault reads, and AI calls* that go on without an hour's pause are told once a day, or again
+    when a counter grows to four times and at least 20. The attack stage chain of one person in one
+    subscription is one alert until an hour passes without a new act.
 
 ### Extended tier (`al-22` .. `al-32`, `ex-12` .. `ex-15`)
 
@@ -252,7 +273,7 @@ start in `shadow`, and are listed in the catalog with a `tier` field.
 | `al-26` | Federated credential added to a managed identity |
 | `al-27` | Subscription management delegated to another tenant (Lighthouse) |
 | `al-28` | Automation runbook, webhook, or deployment script change |
-| `al-29` | Data store, messaging, or registry key lookup |
+| `al-29` | Data store, messaging, registry, VPN, or IoT key lookup |
 | `al-30` | WAF or firewall policy weakened or deleted, a machine on the way to the internet deleted, or a subnet that no longer passes its firewall |
 | `al-31` | Unapproved GPU or high-cost compute |
 | `al-32` | Log store deleted, purged, or shortened |
@@ -275,6 +296,85 @@ when Azure omits the body. `ex-13` to `ex-15` need the tenant's `AuditLogs` in a
 
 An empty size list, or `0` for a number, falls back to the default, so a blank setting never turns a
 control off.
+
+### Settings that an Owner changes in the Console
+
+Terraform is not required to tune monitoring. **Governance > Operating rules > Mandatory monitoring >
+Settings that monitoring needs** changes the values below. The Core reads them every 30 seconds, so no
+restart is needed.
+
+| Setting | Policy keys | Effect |
+|---|---|---|
+| Allowed internet addresses | `allowed_egress_destinations`, `allowed_egress_cidrs` | `ex-04` stays quiet for the address and the names below it |
+| Approved AI models, types, subscriptions, regions | `approved_aoai_model_max_capacity`, `approved_aoai_skus`, `approved_ai_*` | `al-08`, `al-20` |
+| Emergency accounts | `break_glass_accounts` | `ex-02` reports every sign-in attempt as critical |
+| Usual slots, WebJobs, and Key Vault readers | `approved_slot_names`, `approved_webjobs`, Key Vault caller baseline | `al-09`, `pq-02`, `pq-03`, `ex-09` |
+| Limits and working hours | `egress_high_volume_bytes`, `mass_delete_threshold_10m`, `kv_mass_read_threshold`, `min_log_retention_days`, `kst_business_hours_*`, `business_hours_weekdays_only` | `ex-04`, `ex-12`, `ex-09`, `al-32`, `al-06` |
+
+- Entries seen in the alerts of the last 30 days are offered as candidates. None is selected in
+  advance, because being seen is no evidence that an address is safe. New addresses, bare IP
+  addresses, shared platforms, and file-transfer services carry a warning.
+- Lists are added to the deployment policy. A number saved in the Console replaces the deployment
+  number until an Owner returns to it. The screen shows both values and which one applies.
+- Only an Owner can save. Wildcards, whole platforms, and public ranges wider than `/16` are refused,
+  both when the Console saves and when the Core reads. Each change is in the audit log.
+- The rows are in PostgreSQL, so an update of FDAI keeps them.
+- A large transfer is reported even to an allowed address. The Azure alert rule for `ex-04` that
+  Terraform creates uses only the deployment list.
+
+**Budget alerts of subscriptions** are made on the same screen. An Owner of the Console who also has
+Cost Management Contributor on the subscription enters a monthly amount and e-mail addresses, reviews
+the exact change, and confirms it.
+
+- The browser uses the person's own Azure sign-in. FDAI makes, changes, and deletes only the budget
+  named `fdai-console-budget`. Every other budget is only read.
+- Azure sends an e-mail at 50%, 80%, and 100% of the forecast and at 100% of the real cost. The budget
+  has no action group, so it starts no program and stops no resource.
+- The audit log keeps who made the change with the amounts before and after. This also applies to the
+  log settings on this screen. E-mail addresses stay in Azure.
+
+**Defender plans and their expected cost** are shown on the same screen, and an Owner of the Console who
+is also Owner or Security Admin on the subscription can turn on one plan in one subscription at a time.
+
+- The person sees the expected cost, the free days that Azure reports, and side effects such as agents
+  on virtual machines, and then confirms. When the cost is not known, the plan is not turned on.
+- The malware scan of uploaded files in Storage is charged separately and stays off. The plan for APIs
+  needs a size, so it is turned on in the Azure portal.
+- Only a plan that was turned on here can be turned off here. The record of each plan and subscription
+  is a row `settings:logs:defender:<subscription>:<plan>` in `state_kv`. A plan that somebody turned on
+  again later counts as theirs. Turning a plan off raises `al-17`.
+
+- When Core reads the plan state for `ex-11`, it also counts the covered resources, and once a day it
+  reads the public Azure price list. The request names only a service and regions. The result is the
+  one row `runtime:defender-plans` in `state_kv`, so the Console still shows the last result with its
+  time when Core is down.
+- The expected cost is the number of resources that exist now, times 730 hours, times the list price
+  in US dollars. Deallocated virtual machines are not counted. Tax, discounts, free days, and the
+  higher list price of a few regions are not taken into account.
+- Plans charged by use, such as tokens or vCores, show only the unit price and are left out of the
+  totals. When a price or a count cannot be read, the cost is shown as unknown, never as zero.
+
+**Azure Policy that only reports** is turned on from the same screen by an Owner of the Console who also
+has Resource Policy Contributor, Security Admin, or Owner on the subscription.
+
+- Nine built-in policies are offered: public and shared-key storage, Key Vault purge protection, basic
+  sign-in for FTP and SCM, HTTPS for web apps, keys of AI services, and public access to Azure SQL and
+  PostgreSQL. Each becomes one assignment named `fdai-audit-*` on the subscription.
+- The effect is always `Audit` or `AuditIfNotExists`. It blocks no deployment and changes no resource.
+  The screen offers no `Deny` or automatic fix.
+- A policy that another assignment or the Microsoft cloud security benchmark already covers is not
+  assigned again. A subscription gets all picked policies or, after a failure, none of them.
+- Undo deletes only the `fdai-audit-*` assignments. Violations appear on the operating rules screen after
+  Azure has evaluated the resources, usually after about 30 minutes. `al-15` can report the new
+  assignments once for review.
+- In a deployed Console the browser sends these changes to Azure with the person's own sign-in, so the
+  Azure role of that person is the limit. A Console that uses the Azure CLI sign-in also checks each
+  request against the fixed list above.
+
+**Chat** answers questions about these settings and about the accounts of normal work from the store of FDAI,
+and only reads them. It tells what is registered apart from what was only seen in an alert, and adds what the
+installation set. The store does not hold budgets that were made in Azure itself, so a question about budgets
+alone is read from Azure when no budget is recorded.
 
 ## Rule evaluation semantics
 
@@ -485,6 +585,11 @@ settings through ARM and classifies the subscription:
 `subscriptions_unrouted`, and `la_result_truncated`. Any gap raises the `Warning` readiness
 advisory `activity_log_coverage_gap`.
 
+Subscriptions that are not `covered`, and new ones, are checked again every 15 minutes with the
+baseline lane, so a corrected setting counts without a restart. Covered subscriptions wait for the
+weekly check. A recheck costs one settings read for each remaining subscription, and nothing when
+all are covered. Closing some of the reported gaps raises no new alert.
+
 **Truncation.** The 10-minute Activity Log query is pre-filtered to the operations the rules
 consume. If a result is still truncated (Query API limit 500,000 records or about 100 MiB), the
 cycle sets `la_result_truncated` and abstains with `la_result_truncated`. It never reports
@@ -519,6 +624,57 @@ two query groups. Keep
 Query API allows 200 requests per 30 seconds). Use the weekly coverage result to find subscriptions
 whose Activity Log is not routed to any listed workspace. Fix their routing in the customer's own
 landing-zone policy; FDAI does not create the setting.
+
+## Breach investigation: what the records can and cannot show
+
+FDAI joins these records into cases: who read a secret, why Azure allowed it, whether the key was used
+afterward, and whether the fix is on record. A case is confirmed, suspected, attempted, open for review, a
+response, or presumed normal, and each estimate is marked as one. FDAI keeps the verdict and a short
+evidence line in its database. Azure keeps the original records, and FDAI reads them again for a report.
+
+A source that FDAI cannot read is listed with its open questions. It never counts as "nothing found".
+
+| Record | Questions it answers | What to switch on | What it never shows |
+|---|---|---|---|
+| Activity Log of the subscription | Who asked for a key, issued disk access, ran a command, or gave a role, and whether Azure refused it. Whether a key was replaced or access was taken back | Reader on the subscription | Plain reads (`GET`), the returned value, the client program, commands typed inside a cluster |
+| Activity Log of management groups | Policy and role changes above the subscription | Reader on the management group | - |
+| Activity Log of the tenant | Who raised their own access to the whole tenant | Monitoring Reader at the root scope | - |
+| Microsoft Entra sign-in logs | Whether an account was taken over, and which network and carrier it came from | A diagnostic setting that sends Entra logs to Log Analytics | Who held a stolen token |
+| Microsoft Entra audit logs | Who added or removed an app secret | The same diagnostic setting | - |
+| AI service request logs | Which addresses called the account after a key was read, and whether calls go on | A diagnostic setting with `RequestResponse` on each account | Which of the two keys was used, the full caller address (the last part is hidden), the request text |
+| Storage request logs | Whether requests signed with an account key or a shared access signature arrived | A diagnostic setting for blob, file, queue, and table | Downloads through a disk access link |
+| Key Vault logs | Who read a secret in the vault | `AuditEvent` on each vault | - |
+| App Service audit logs | Who signed in to publish or reached the management site | `AppServiceAuditLogs` on each app | Commands typed in the management site |
+| Role assignments and definitions | Why an act was allowed: direct, group, inherited, or time-limited role | Reader on the subscription. Group names need directory read access | Roles as they were at the time of the act. FDAI combines today's roles with recorded changes and says so |
+
+Limits that follow from these records:
+
+- **Internal service logs:** Microsoft investigators can use logs that customers cannot read. FDAI cannot
+  confirm a use that only those logs show.
+- **VPN, IoT, messaging, and registry keys:** the Activity Log shows that the key was read. No record that
+  FDAI reads shows its use, so the use stays unknown.
+- **Reads inside a Key Vault:** a case covers only the identities under suspicion, going back up to 30 days.
+  `EX-09` judges everyone else. FDAI does not check the rights inside the vault, so a case says that the
+  reason for the access is not known.
+- **Replaced keys without a name:** when Azure does not record which key was replaced, FDAI does not count
+  both keys as replaced.
+- **Age of records:** the Activity Log goes back 90 days. Older acts are visible only when the log was sent
+  to a workspace that keeps it longer.
+
+Permissions that the managed identity of the Core needs for an investigation. The table lists the smallest
+right for each question. FDAI never changes a tenant permission itself.
+
+| To answer | Smallest permission | Granted at install | Who grants it |
+|---|---|---|---|
+| Subscription Activity Log, roles, role definitions, and roles inherited from above | Reader on the subscription | Yes | Owner of the subscription |
+| Log Analytics tables | Log Analytics Reader on the workspace or subscription | Yes, for the monitored subscriptions | Owner of the subscription |
+| Activity Log of a management group | Reader on that management group | Only when the monitoring scope is a management group | Owner of the management group |
+| Activity Log of the tenant | Monitoring Reader at the root scope (`/`) | No | Global Administrator who raised their access for this step |
+| Whether a person's account is disabled and its sessions were ended | Microsoft Graph `User.Read.All` (`User.ReadBasic.All` doesn't return these fields) | No | Privileged Role Administrator |
+| Whether an app or a managed identity is disabled | Microsoft Graph `Application.Read.All` | No | Privileged Role Administrator |
+
+Without Reader, Azure answers a role query with an empty list instead of an error. FDAI therefore checks its
+own rights first and reports the roles as not readable instead of "no role".
 
 ## False-positive, false-negative, and over-alerting controls
 
@@ -606,7 +762,7 @@ for tenant-root privilege elevation. Defender Continuous Export uses separate `r
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation (`Deny` on `GuardWebAppVnetRouteAll` also blocks non-VNet-integrated sites) | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
 | `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset, invalid DSN, or both webhook auth paths unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; invalid PG DSN degrades persistence; if neither `FDAI_MANDATORY_WEBHOOK_TOKEN` nor Entra `OperatorAuthenticator` JWT is configured, webhooks fail with HTTP `503` | Live missing webhook auth escalates to a `Blocker` (`overall_status = blocked_by_configuration`) and elevates affected controls in `/readiness` and Console UI; wire `mandatory_monitoring_core_service_config` into `infra/services/core-control-plane` |
 | Subscription Activity Log not readable directly, and not routed to a readable listed workspace | All Activity Log-driven controls | The affected subscriptions abstain (`activity_log_not_routed`, `activity_log_workspace_unreadable`); a truncated Log Analytics result abstains the cycle (`la_result_truncated`) | `/status` coverage counters and the `activity_log_coverage_gap` `Warning` advisory; list the workspace in `mandatory_log_analytics_workspaces`, grant `Log Analytics Reader` and subscription `Reader`/`Monitoring Reader`, or fix routing in the customer landing zone |
-| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 36 rules covering 108 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 63 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 36 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 94 slots at once, so free capacity first when more than 6 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 63 other rules exist before applying |
+| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 36 rules covering 118 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 63 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 36 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 94 slots at once, so free capacity first when more than 6 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 63 other rules exist before applying |
 
 ## IaC routing, guardrails, and cost alerts
 

@@ -75,6 +75,7 @@ pub async fn fetch_ontology_instances(
     db: &DbHandle,
     search: Option<&str>,
     object_type: Option<&str>,
+    record_kind: Option<&str>,
     limit: Option<usize>,
     offset: Option<usize>,
 ) -> Value {
@@ -87,6 +88,10 @@ pub async fn fetch_ontology_instances(
         clauses.push(format!(
             "(object_type = {q_ot} OR COALESCE(properties->>'type','') = {q_ot} OR COALESCE(properties->>'type','') ILIKE {pat_ot} ESCAPE '\\')"
         ));
+    }
+    let one_kind = clean_opt(record_kind);
+    if let Some(kind) = one_kind {
+        clauses.push(format!("object_type = {}", pg_quote_literal(kind)));
     }
     let mut free_str = String::new();
     if let Some(raw_q) = clean_opt(search) {
@@ -164,6 +169,9 @@ pub async fn fetch_ontology_instances(
              (SELECT count(*) FROM ontology_link l WHERE l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) DESC, \
              COALESCE(properties->>'name', id) ASC"
         )
+    } else if one_kind.is_some() {
+        // The index on this order answers without sorting every change record.
+        String::from("ORDER BY updated_at DESC")
     } else {
         String::from(
             "ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC",
@@ -1110,16 +1118,15 @@ pub async fn fetch_ontology_instances_explore(
         "SELECT value->>'rule_ref', value->>'outcome' \
          FROM state_kv \
          WHERE key LIKE 'baseline-evaluation:outcomes:%' \
-           AND (value->>'resource_ref' = {q_root} OR value->>'resource_ref' = {}) \
-         LIMIT 100",
+           AND (value->>'resource_ref' = {q_root} OR value->>'resource_ref' = {})",
         pg_quote_literal(&cell_str(root_row, 2))
     );
 
+    // One row for each rule, so a long history of closed violations never hides an open one.
     let root_findings_sql = format!(
-        "SELECT rule_id, severity, state, COALESCE(details->>'observation', '') \
-         FROM ontology_finding \
-         WHERE resource_ref = {q_root} \
-         ORDER BY detected_at DESC LIMIT 100"
+        "SELECT rule_id, bool_or(state = 'open') FROM ontology_finding \
+         WHERE resource_ref = {q_root} AND state IN ('open', 'resolved') \
+         GROUP BY 1 ORDER BY 2 DESC, max(detected_at) DESC, 1"
     );
 
     let (nodes_res, act_res, root_props_res, root_rules_res, root_findings_res) = tokio::join!(
@@ -1305,71 +1312,10 @@ pub async fn fetch_ontology_instances_explore(
         extract_recorded_state_3axis(&root_props_val, root_updated_secs, latest_src);
     let applicable_actions = resolve_applicable_actions_for_resource_type(&root_rt_str);
 
-    let mut rule_violated_cnt = 0usize;
-    let mut rule_compliant_cnt = 0usize;
-    let mut rule_abstained_cnt = 0usize;
-    let mut violated_rules: Vec<String> = Vec::new();
-    let mut rules_evaluated = false;
-    let mut rules_truncated = false;
-    if let Ok(fr) = root_findings_res {
-        if fr.rows.len() >= 100 {
-            rules_truncated = true;
-        }
-        for row in &fr.rows {
-            let rid = cell_str(row, 0);
-            let f_state = cell_str(row, 2).to_ascii_lowercase();
-            if rid.is_empty() {
-                continue;
-            }
-            rules_evaluated = true;
-            if matches!(f_state.as_str(), "open" | "active" | "violated" | "failed") {
-                if !violated_rules.contains(&rid) {
-                    rule_violated_cnt += 1;
-                    if violated_rules.len() < 12 {
-                        violated_rules.push(rid);
-                    }
-                }
-            } else if matches!(f_state.as_str(), "resolved" | "compliant" | "closed") {
-                rule_compliant_cnt += 1;
-            }
-        }
-    }
-    if let Ok(rr) = root_rules_res {
-        if rr.rows.len() >= 100 {
-            rules_truncated = true;
-        }
-        for row in &rr.rows {
-            let rref = cell_str(row, 0);
-            let rid = rref.strip_prefix("rule:").unwrap_or(&rref).to_string();
-            let outc = cell_str(row, 1).to_ascii_lowercase();
-            if rid.is_empty() {
-                continue;
-            }
-            rules_evaluated = true;
-            match outc.as_str() {
-                "violated" => {
-                    if !violated_rules.contains(&rid) {
-                        rule_violated_cnt += 1;
-                        if violated_rules.len() < 12 {
-                            violated_rules.push(rid);
-                        }
-                    }
-                }
-                "compliant" => rule_compliant_cnt += 1,
-                "abstained" => rule_abstained_cnt += 1,
-                _ => {}
-            }
-        }
-    }
-    let governance_context = json!({
-        "evaluated": rules_evaluated,
-        "violated_count": rule_violated_cnt,
-        "compliant_count": rule_compliant_cnt,
-        "abstained_count": rule_abstained_cnt,
-        "violated_rules": violated_rules,
-        "rules_truncated": rules_truncated,
-        "execution_authority": false
-    });
+    let governance_context = match (root_findings_res, root_rules_res) {
+        (Ok(findings), Ok(outcomes)) => super::rule_standing::rule_standing(&findings.rows, &outcomes.rows),
+        _ => json!({ "evaluated": false, "execution_authority": false }),
+    };
 
     let root_rt_low = root_rt_str.to_ascii_lowercase();
     let root_selection_reason = if let Some(reason) = resolved_reason_override {

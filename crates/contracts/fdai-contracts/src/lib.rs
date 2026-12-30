@@ -21,6 +21,7 @@ pub mod firewall_needs;
 pub mod outbound_addresses;
 pub mod runtime_settings;
 pub mod sse_guard;
+pub mod telegram;
 pub use sse_guard::{MAX_CONCURRENT_SSE_LEASES, SseLeaseDropGuard};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

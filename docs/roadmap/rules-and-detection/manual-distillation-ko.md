@@ -8,12 +8,12 @@ translation_revised: 2026-11-30
 # 매뉴얼 증류(수동 정제)
 
 FDAI가 도입 회사의 **운영/배포 매뉴얼**을 런타임에 RAG로 *검색*하는 대신, 빌드 타임에
-결정론적 규칙/워크플로우/정책으로 *컴파일*해서 흡수하는 방법. 이 문서가 답하는 것:
+정해진 규칙/워크플로우/정책으로 *컴파일*해서 흡수하는 방법. 이 문서가 답하는 것:
 *산문 매뉴얼이 어떻게 실행 가능한 T0/T1 아티팩트가 되고, 그 증류가 충실한지 실행 전에
 어떻게 검증하는가?*
 
 [rule-catalog-collection-ko.md](rule-catalog-collection-ko.md) 의 소스 수집 메커니즘,
-[rule-governance-ko.md](rule-governance-ko.md) 의 저작/스코핑/승격 모델,
+[rule-governance-ko.md](rule-governance-ko.md) 의 저작/스코핑/실제 적용 전환 모델,
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) 의
 품질 게이트 및 living-rules 원칙을 재진술하지 않고 보완. 이 문서가 꽂히는 지속 파이프라인은
 [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md).
@@ -25,7 +25,7 @@ FDAI가 도입 회사의 **운영/배포 매뉴얼**을 런타임에 RAG로 *검
 > 업스트림은 일반적인 **증류 메커니즘**(수집기 종류 + 검증 파이프라인)만 제공한다.
 > 아래 모든 예시는 합성 자리 표시자를 사용한다.
 
-> **상태(2026-12-27):** 설계만 있습니다. [구현 표면](#구현-표면)에 있는 결정론적 단계는 Python 버전에 있었고 Rust에는
+> **상태(2026-12-27):** 설계만 있습니다. [구현 표면](#구현-표면)에 있는 규칙 기반 단계는 Python 버전에 있었고 Rust에는
 > 하나도 없습니다. Rust에서 업로드한 문서는 검색 가능한 텍스트와 온톨로지 링크가 되며, 규칙이나 워크플로우가 되지는
 > 않습니다.
 
@@ -37,7 +37,7 @@ RAG는 매뉴얼 질문에 런타임에 답한다: 쿼리를 임베딩하고, �
 **반복 가능한 절차, 임계값, 결정 트리**이므로, 매 이벤트에 T2로 태우는 것은
 `deterministic-first` 원칙(목표: LLM 추론 ~5-10%)에 어긋난다.
 
-컴파일은 대신 LLM 비용을 **오프라인에서 한 번** 지불해, 매뉴얼을 버전 관리되는 결정론적
+컴파일은 대신 LLM 비용을 **오프라인에서 한 번** 지불해, 매뉴얼을 버전 관리되는 규칙 기반
 아티팩트로 바꾼다. 이 아티팩트는 T0/T1 계층이 무료로 평가하고 감사 추적을 갖는다. RAG는
 제거되지 않고 잔여 역할로 강등된다([RAG가 남는 곳](#rag가-남는-곳) 참조).
 
@@ -45,7 +45,7 @@ RAG는 매뉴얼 질문에 런타임에 답한다: 쿼리를 임베딩하고, �
 |---|---|---|
 | LLM 실행 시점 | 매 이벤트 (런타임) | 한 번, 빌드 타임 |
 | 계층 | T2 | T0 / T1 |
-| 결정론 | 쿼리마다 재판단 | 고정, 버전 관리 아티팩트 |
+| 규칙 기반 | 쿼리마다 재판단 | 고정, 버전 관리 아티팩트 |
 | Grounding | 최선 노력 | `provenance` 필수 또는 거부 |
 | 감사 / 롤백 | 기본 없음 | 카탈로그 버저닝 + PR |
 
@@ -122,7 +122,7 @@ Confluence나 Notion 규모에서 문제는 인제스션이 아니라 이것이 
 긍정이 함께 폭발한다. 답은 FDAI 자신의 tiering 철학을 코퍼스에 적용하는 것이다: 싸게
 거르고, 비싸게 컴파일하되 소수에만.
 
-1. **무료 결정론적 필터 먼저** (T0급, LLM 없음). 라벨(`runbook`, `sop`, `ops`), 소스
+1. **무료 규칙 기반 필터 먼저** (T0급, LLM 없음). 라벨(`runbook`, `sop`, `ops`), 소스
    스페이스/데이터베이스, 페이지 트리 위치, Notion "검증된 페이지" 상태, 조회수, 최근 수정
    recency로 죽은 long tail을 어떤 모델보다 먼저 버린다.
 2. **다음은 싼 분류기** (T1급). 소형 모델 또는 임베딩 분류기가 생존자에 대해 "이것이 운영
@@ -194,7 +194,7 @@ manual (PDF / wiki / docs)
 
 모델 호출은 offline 후보 추출과 source-fidelity 검증(back-translation 및
 mixed-model 비교)에 한정되고 이벤트마다가 아니라 **매뉴얼 리비전당 한 번** 실행됩니다.
-그 뒤 structural, shadow 및 회귀 게이트는 결정론적 검증 + human 검토입니다.
+그 뒤 structural, shadow 및 회귀 게이트는 규칙 기반 검증 + human 검토입니다.
 
 ## 증류 검증
 
@@ -235,7 +235,7 @@ mixed-model 비교)에 한정되고 이벤트마다가 아니라 **매뉴얼 리
 - **회귀 스위트 (escape 0).** 알려진 매뉴얼 시나리오를 골든 테스트로 만들고, 조각은
   policy-violation escape 0으로 통과해야 하며, 모든 규칙 변경은 회귀 테스트를 추가한다.
 
-강제 적용 승격은 절대 자동이 아니다: 측정된 shadow 정확도 -> 명시적 human 승인 PR,
+강제 적용 전환은 절대 자동이 아니다: 측정된 shadow 정확도 -> 명시적 human 승인 PR,
 [rule-catalog-collection-ko.md](rule-catalog-collection-ko.md) 와
 [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md) 에 문서화된 동일
 `collect -> shadow -> regression -> promote` 순서를 따른다.
@@ -263,7 +263,7 @@ mixed-model 비교)에 한정되고 이벤트마다가 아니라 **매뉴얼 리
 
 증류는 검색을 없애지 않고 범위를 좁힌다. 깔끔하게 컴파일되지 않는 서술형 지식(인시던트
 포스트모템, 팀 컨벤션, 근거 산문)은 **T2 품질 게이트가 grounding하는** 인용 청크로 남는다.
-주 경로는 컴파일된 결정론적 아티팩트이고, RAG는 잔여 T2 grounding 백업이며, 근거를 인용하지
+주 경로는 컴파일된 규칙 기반 아티팩트이고, RAG는 잔여 T2 grounding 백업이며, 근거를 인용하지
 못하면 계층은 HIL로 abstain한다. 관계 순회가 중요할 때는 평면 벡터 RAG보다 (새 서비스 없이
 기존 PostgreSQL 상태 저장소 위의) 구조적 knowledge-graph 검색이 선호된다.
 
@@ -273,7 +273,7 @@ mixed-model 비교)에 한정되고 이벤트마다가 아니라 **매뉴얼 리
 Norns는 독립적으로 수락된 원본의 정확한 문서 버전, 현재 검토자, ACL, 보존 기간,
 `manual_distillation` 목적이 유효할 때만 컴파일합니다. 일부 조각이 아닌 같은 실행 환경의
 완전한 정규화 묶음을 읽습니다. Mimir는 패키지 내용보다 원본을 먼저 독립적으로 확인하고
-모델 없이 결정론적으로 재컴파일합니다. Saga와 버스에는 내용 없는 참조만 전달합니다.
+모델 없이 정해진 규칙대로 재컴파일합니다. Saga와 버스에는 내용 없는 참조만 전달합니다.
 
 정확한 `fdai.rule.candidate.v1` JSON 단위를 Rule 후보로 컴파일하면서 문자열 값, 원래 위치,
 정책, 복구 자료, 스키마 다이제스트를 보존합니다. 단일 추출기의 산문 Rule은 보류하며 온톨로지
@@ -286,7 +286,7 @@ Norns는 독립적으로 수락된 원본의 정확한 문서 버전, 현재 검
 `legal_hold`가 명시적으로 `false`일 때만 내용을 제거합니다. 법적 보존, 누락되거나 알 수 없는
 정책, 원본 장애는 삭제 권한이 아닙니다. 예약 신원, 증적, 다이제스트, 감사는 남으며 법적 보존
 해제는 내용 제거만 허용하고 사용을 재개하지 않습니다. 기존 스케줄러는 알림당 최대 25개를
-순환 처리하고 감사를 원자적으로 기록합니다. 카탈로그, 그래프, 변경, 승격 권한은 없습니다. 잔여 구현 이후 [최종 소스 검토 12회](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation)를 완료했으며 미해결로 확인된 Medium/High 소스 문제는 없습니다.
+순환 처리하고 감사를 원자적으로 기록합니다. 카탈로그, 그래프, 변경, 실제 적용 전환 권한은 없습니다. 잔여 구현 이후 [최종 소스 검토 12회](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/internals/handover-lifecycle-hardening-20260914.md#final-integrated-critique-after-remaining-source-implementation)를 완료했으며 미해결로 확인된 Medium/High 소스 문제는 없습니다.
 소스 게시는 [PR #1014](https://github.com/dotnetpower/fdai/pull/1014)에서 완료했고 로컬 UI 후속
 작업은 [PR #1031](https://github.com/dotnetpower/fdai/pull/1031)에서 완료했습니다. 남은 사람 및
 운영 근거 절차는 [검증 가이드](../../user-guide/guides/validate-ownership-handover-ko.md)에
@@ -302,7 +302,7 @@ abstaining 기본값을 갖는 포크 경계이다.
 |---|---|---|
 | 접근 경계 | `ManualSource` + `DropDirectoryManualSource`, `bind_drop_directory_manual_source`로 배선 | [`manual_source.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/manual_source.py) |
 | 민감도 가드 | `scan_sensitivity` - 값-free findings, `HOLD` -> HIL | [`sensitivity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/sensitivity.py) |
-| 분류 (결정론) | `triage_filter`, `dedupe_exact`, `authority_score`, `prioritize` | [`triage.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/triage.py) |
+| 분류 (규칙 기반) | `triage_filter`, `dedupe_exact`, `authority_score`, `prioritize` | [`triage.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/triage.py) |
 | 분류기 경계 | `ManualClassifier` (abstaining 기본값은 전부 `UNCERTAIN` -> HIL) | [`manual_classifier.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/shared/providers/manual_classifier.py) |
 | 최신성 + 삭제 | `diff_snapshot`, `plan_retirements` (tombstone) | [`freshness.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/freshness.py) |
 | 커버리지 차이 | `analyze_coverage` | [`coverage.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/rule_catalog/pipeline/distill/coverage.py) |
@@ -343,7 +343,7 @@ abstaining 기본값을 갖는 포크 경계이다.
 | 알아볼 것 | 읽을 문서 |
 |---|---|
 | 규칙이 어디서 오고 YAML 형상은 무엇인가 | [rule-catalog-collection-ko.md](rule-catalog-collection-ko.md) |
-| 저작, 스코핑, 예외, 승격 | [rule-governance-ko.md](rule-governance-ko.md) |
+| 저작, 스코핑, 예외, 실제 적용 전환 | [rule-governance-ko.md](rule-governance-ko.md) |
 | Runbook-as-code 워크플로우 스키마 | [rule-catalog/workflows](../../../rule-catalog/workflows/) |
 | 근거 기반 온톨로지 변경 제안 | [document-ontology-distillation-ko.md](document-ontology-distillation-ko.md) |
 | 지속 품질 + T1 파이프라인 | [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md) |

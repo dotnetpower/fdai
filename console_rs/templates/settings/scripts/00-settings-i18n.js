@@ -323,7 +323,7 @@
       "Reset the search query or status filter to view all collectors and startup probes again.",
 
     // ===== settings-models.html =====
-    "T0 결정론적 규칙·정책": "T0 Deterministic Rules & Policies",
+    "T0 정해진 규칙·정책": "T0 Deterministic Rules & Policies",
     "반복 운영 판단을 AI 호출 없이 규칙·정책 엔진으로 즉시 처리합니다.":
       "Handles repeatable operational decisions immediately via rules and policy engines without LLM calls.",
     "T1 경량 분류·요약": "T1 Lightweight Classification & Summary",
@@ -354,7 +354,7 @@
 
     // ===== settings-runtime.html =====
     "시범 관찰 시작 규칙": "Shadow-Mode Entry Rule",
-    "신규 자동화 기능은 승격 심사를 통과하기 전까지 시범 관찰(Shadow) 모드로만 동작해 실제 변경을 막습니다.":
+    "신규 자동화 기능은 실제 적용 심사를 통과하기 전까지 시범 관찰(Shadow) 모드로만 동작해 실제 변경을 막습니다.":
       "New automation capabilities start in Shadow mode until passing promotion review, preventing live mutations.",
     "침묵 자동 거부 · 미수집 분리": "Silence Auto-Deny · Uncollected Separation",
     "승인 요청이 만료되면 자동으로 거부 처리되며, 수집되지 않은 지표는 0으로 꾸미지 않고 미수집으로 표시합니다.":
@@ -416,7 +416,7 @@
     "검토 사유 입력 (최소 20자 필수)...": "Enter review rationale (min 20 chars required)...",
     "req-iam-104 검토 사유": "Review rationale for req-iam-104",
     "자가 승인 금지 불변식": "No Self-Approval Invariant",
-    "본인 권한 승격 요청은 승인자·실행자 분리 원칙에 따라 다른 Owner만 검토·승인할 수 있습니다.":
+    "본인 권한 상승 요청은 승인자·실행자 분리 원칙에 따라 다른 Owner만 검토·승인할 수 있습니다.":
       "Self-escalation requests can only be reviewed and approved by another Owner under approver/executor separation.",
     "승인자 ≠ 실행자 · 자가 승인 차단": "Approver ≠ Executor · Self-Approval Blocked",
     "4명": "4",
@@ -445,10 +445,10 @@
     "Entra ID 그룹 경계": "Entra ID group boundary",
     "직접 인프라 변경 실행": "Direct Infrastructure Mutation",
     "격리 실행기 전용": "Isolated executor only",
-    "Azure 권한 그룹 (3단계 · 별도 특권 승격(PIM) 불필요)": "Azure Permission Groups (3 Tiers · No PIM Required)",
+    "Azure 권한 그룹 (3단계 · 별도 특권 상승(PIM) 불필요)": "Azure Permission Groups (3 Tiers · No PIM Required)",
     "구독 단위 기본 생성 · Entra ID 무료/P1 호환 · 권한 변경·리소스 그룹 삭제·비밀값 유출 상시 차단":
       "Created at subscription scope by default · Entra ID Free/P1 compatible · IAM mutations, RG deletion, and secret exfiltration always blocked",
-    "3개 역할 · 특권 승격 미필수 · 구독 기본": "3 roles · No PIM required · Subscription default",
+    "3개 역할 · 특권 상승 미필수 · 구독 기본": "3 roles · No PIM required · Subscription default",
     "2. Operator (안전 조치)": "2. Operator (Safe Actions)",
     "3. Contributor (개발 RG 한정)": "3. Contributor (Dev RG Only)",
     "권한 그룹": "Permission Group",
@@ -516,7 +516,7 @@
     "사용자 · 관측 주체 디렉터리 (4명)": "Users & Observed Principals Directory (4)",
     "범위 · 활동": "Scope · Activity",
     "15-에이전트 담당자 배정 (주 담당 · 예비 · 에스컬레이션)": "15-Agent Stewardship Assignment (Primary · Backup · Escalation)",
-    "15개 공식 판테온 에이전트별로 책임자(주 담당), 예비 담당자, 에스컬레이션 경로를 지정합니다. 담당자 배정은 실행 권한이 아닌 책임·알림 라우팅을 정의합니다.":
+    "15개 공식 FDAI 에이전트별로 책임자(주 담당), 예비 담당자, 에스컬레이션 경로를 지정합니다. 담당자 배정은 실행 권한이 아닌 책임·알림 라우팅을 정의합니다.":
       "Assign primary steward, backup steward, and escalation path for each of the 15 official pantheon agents. Stewardship defines accountability and alert routing, not execution authority.",
     "Forseti (정책 · 거버넌스)": "Forseti (Policy · Governance)",
     "Heimdall (보안 · 경계)": "Heimdall (Security · Boundary)",
@@ -537,14 +537,14 @@
     "주 담당과 예비 담당을 모두 지정하면 단일 장애 지점(Bus Factor 1)을 해소할 수 있습니다.":
       "Assigning both primary and backup stewards eliminates single points of failure (Bus Factor 1).",
     "담당자 배정 저장": "Save Steward Assignment",
-    "15-판테온 담당자 배정 현황 (15종)": "15-Pantheon Stewardship Coverage (15)",
+    "FDAI 에이전트 15종 담당자 배정 현황 (15종)": "15-Pantheon Stewardship Coverage (15)",
     "주 담당": "Primary",
     "예비 담당": "Backup",
     "에스컬레이션": "Escalation",
     "커버리지": "Coverage",
     "미배정": "Unassigned",
     "신규 권한 요청 제출": "Submit New Permission Request",
-    "권한 부여 또는 승격이 필요하면 사유(20자 이상)와 함께 요청을 제출하세요. 요청자 본인은 자신의 요청을 승인·반려할 수 없습니다.":
+    "권한 부여 또는 상승이 필요하면 사유(20자 이상)와 함께 요청을 제출하세요. 요청자 본인은 자신의 요청을 승인·반려할 수 없습니다.":
       "Submit a request with a rationale (20+ chars) when requesting role grant or elevation. Requesters cannot approve or reject their own requests.",
     "요청자 이메일 · ID": "Requester Email · ID",
     "대상 사용자 · 그룹 (비우면 본인)": "Target User · Group (blank = self)",
@@ -653,7 +653,7 @@
     "채널 등록 (마스킹)": "Register Channel (Masked)",
     "연결 해제": "Disconnect",
     "등록 출처": "Registration Source",
-    "바인딩 환경변수": "Binding Env Var",
+    "연결 환경변수": "Binding Env Var",
     "에이전트·담당자 검색...": "Search agents or stewards...",
     "공급자·모델·계층 검색...": "Search providers, models, or tiers...",
     "모델·역할·공급자 검색...": "Search models, roles, or providers...",
@@ -946,13 +946,13 @@
       "Background worker processing asynchronous OCR and knowledge indexing jobs.",
     "승인된 조치만 7대 안전장치와 함께 실행하는 별도 신원 실행 서비스입니다.":
       "Isolated-identity execution service running only approved actions under all seven safeguards.",
-    "15-판테온 에이전트 조정, 온톨로지 및 정책 평가를 수행합니다.":
+    "FDAI 에이전트 15종 조정, 온톨로지 및 정책 평가를 수행합니다.":
       "Orchestrates the 15-pantheon agents, ontology, and policy evaluation.",
     "실행 환경 준비 상태를 검증하는 점검 항목입니다.":
       "Startup readiness probe validating the runtime environment.",
     "없음": "None",
     "모델 기능": "Model Capability",
-    "승인된 AI 모델 카탈로그에 바인딩된 운영 기능입니다.":
+    "승인된 AI 모델 카탈로그에 연결된 운영 기능입니다.":
       "Operational capability bound to the approved AI model catalog.",
     "관측 범위": "Observed Scope",
     "연결된 Azure 구독": "Connected Azure Subscriptions",
@@ -1266,7 +1266,7 @@
     "변경 사항이 운영 감사 이력에 영구 기록됨을 확인":
       "Confirm this change is permanently recorded in the operational audit trail",
     "자가 승인 차단 사유": "Self-Approval Block Reason",
-    "승인자 ≠ 실행자 헌법 불변식에 따라 요청자 본인의 권한 승격·역할 부여 요청은 UI와 서버 양측에서 모두 차단됩니다. 반드시 다른 Owner 계정으로 검토·승인해야 합니다.":
+    "승인자 ≠ 실행자 헌법 불변식에 따라 요청자 본인의 권한 상승·역할 부여 요청은 UI와 서버 양측에서 모두 차단됩니다. 반드시 다른 Owner 계정으로 검토·승인해야 합니다.":
       "Under the approver ≠ executor constitutional invariant, self-approval of privilege elevation or role grants is blocked in both UI and server. Another Owner account must review and approve.",
     "DLQ (실패·재시도)": "DLQ (Failed · Retrying)",
     "6대 핵심 서비스 및 4종 인프라 헬스 프로브를 일괄 재측정할 수 있습니다.":
@@ -1502,7 +1502,7 @@
     "공급자 · 계층": "Provider · Tier",
     "실측 호출 · 비용": "Live Calls · Cost",
     "선택 방식": "Selection Mode",
-    "고정 바인딩": "Pinned binding",
+    "고정 연결": "Pinned binding",
     "자동": "Auto",
     "최근 사용 시각": "Last Used",
     "원본 기능 키": "Raw Capability Key",
@@ -1532,7 +1532,7 @@
     "✓ 충분": "✓ Covered",
     "! 단일 담당": "! Single steward",
     "- 미배정": "- Unassigned",
-    "사용자 · 권한 (IAM) · 15-판테온 스튜어드십": "Users & Permissions (IAM) · 15-Pantheon Stewardship",
+    "사용자 · 권한 (IAM) · FDAI 에이전트 15종 스튜어드십": "Users & Permissions (IAM) · 15-Pantheon Stewardship",
     "커버리지 상태": "Coverage Status",
     "에이전트 키": "Agent Key",
     "배정 API": "Assignment API",
@@ -1663,7 +1663,7 @@
       "Permission request rationale must be at least 20 characters and specific.",
     "권한 요청 사유는 500자를 초과할 수 없습니다.":
       "Permission request rationale cannot exceed 500 characters.",
-    "15개 공식 판테온 에이전트 중 하나를 선택해야 합니다.":
+    "15개 공식 FDAI 에이전트 중 하나를 선택해야 합니다.":
       "Select one of the 15 official pantheon agents.",
     "담당 직무는 primary(주 담당), backup(예비), escalation(에스컬레이션) 중 하나여야 합니다.":
       "Stewardship duty must be one of primary, backup, or escalation.",

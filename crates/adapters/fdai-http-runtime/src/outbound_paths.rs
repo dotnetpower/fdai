@@ -14,7 +14,8 @@ use fdai_adapter_postgres::{pg_quote_literal, tls_client_config, PgConnectionCon
 use fdai_contracts::outbound_addresses::{OutboundAddress, OUTBOUND_ADDRESSES};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_rustls::TlsConnector;
+use tokio::net::TcpStream;
+use tokio_rustls::{client::TlsStream, TlsConnector};
 
 use crate::service_log::{self, Level};
 
@@ -145,8 +146,8 @@ async fn probe(host: &str, port: u16, tls: &TlsConnector) -> (Outcome, bool) {
     (Outcome::Failed(cause), private)
 }
 
-async fn reach(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<Option<String>, Cause> {
-    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(address))
+async fn open(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<TlsStream<TcpStream>, Cause> {
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
         .await
         .map_err(|_| Cause::NoAnswer)?
         .map_err(|e| match e.kind() {
@@ -154,7 +155,7 @@ async fn reach(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<Op
             _ => Cause::NoAnswer,
         })?;
     let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| Cause::NameNotFound)?;
-    let mut stream = tokio::time::timeout(TLS_TIMEOUT, tls.connect(name, tcp))
+    tokio::time::timeout(TLS_TIMEOUT, tls.connect(name, tcp))
         .await
         .map_err(|_| Cause::CutOff)?
         .map_err(|e| {
@@ -163,7 +164,24 @@ async fn reach(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<Op
                 .and_then(|inner| inner.downcast_ref::<rustls::Error>())
                 .is_some_and(|inner| matches!(inner, rustls::Error::InvalidCertificate(_)));
             if bad_certificate { Cause::ForeignCertificate } else { Cause::CutOff }
-        })?;
+        })
+}
+
+pub(crate) fn tls_connector() -> Option<TlsConnector> {
+    Some(TlsConnector::from(Arc::new(tls_client_config(None, true).ok()?)))
+}
+
+/// Whether a connection to `host` opens, up to its certificate. Nothing is sent over it.
+pub(crate) async fn connects(host: &str, port: u16, tls: &TlsConnector) -> Result<(), Cause> {
+    let mut addresses: Vec<SocketAddr> =
+        tokio::net::lookup_host((host, port)).await.map_err(|_| Cause::NameNotFound)?.collect();
+    addresses.sort_by_key(SocketAddr::is_ipv6);
+    let address = addresses.first().ok_or(Cause::NameNotFound)?;
+    open(host, *address, tls).await.map(drop)
+}
+
+async fn reach(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<Option<String>, Cause> {
+    let mut stream = open(host, address, tls).await?;
     let ask = format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: fdai-path-check\r\nConnection: close\r\n\r\n");
     let mut answer = [0_u8; 12];
     let exchange = async {
@@ -177,6 +195,16 @@ async fn reach(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<Op
         Some(status) if answered => Some(format!("HTTP {status}")),
         _ => Some(String::from("no_http_answer")),
     })
+}
+
+/// Tests `host` once, on request of a person. Nothing is sent over the connection.
+///
+/// # Errors
+/// The step at which the connection stopped.
+pub async fn check_once(host: &str, port: u16) -> Result<(), Cause> {
+    let tls = tls_connector().ok_or(Cause::CutOff)?;
+    let limit = LOOKUP_TIMEOUT + CONNECT_TIMEOUT + TLS_TIMEOUT;
+    tokio::time::timeout(limit, connects(host, port, &tls)).await.unwrap_or(Err(Cause::NoAnswer))
 }
 
 type States = BTreeMap<String, PathState>;
@@ -200,8 +228,7 @@ pub fn spawn(service: &str, database: Option<PgConnectionConfig>) {
     if used.is_empty() || STARTED.set(()).is_err() {
         return;
     }
-    let Ok(config) = tls_client_config(None, true) else { return };
-    let tls = TlsConnector::from(Arc::new(config));
+    let Some(tls) = tls_connector() else { return };
     let key = format!("{STATE_KEY_PREFIX}{service}");
     tokio::spawn(async move {
         // A restart must not reset since when a path is blocked.

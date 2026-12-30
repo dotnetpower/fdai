@@ -844,7 +844,7 @@ function MsrcCsafDrawer({
                               ? `공식 보안 업데이트 적용 (권장 패치 버전: >= ${rem.fixed_version})`
                               : rem.workaround_property
                                 ? `임시 구성 완화 속성(${rem.workaround_property} = ${String(rem.workaround_expected_value)}) 강제 적용`
-                                : "Microsoft 공식 보안 권고에 따른 패치 또는 완화 조치 적용"
+                                : "Microsoft 공식 보안 공지에 따른 패치 또는 완화 조치 적용"
                             : rem.details}
                         </span>
                         {rem.fixed_version ? <code>fixed_version &gt;= {rem.fixed_version}</code> : null}
@@ -963,7 +963,7 @@ function MsrcCsafDrawer({
                   label="Huginn + Heimdall"
                   value={
                     locale === "ko"
-                      ? "이벤트 정규화(object.event) + 버전 드리프트 탐지(object.drift) + 사전 위험 예측(object.forecast)"
+                      ? "이벤트 정규화(object.event) + 버전 차이 탐지(object.drift) + 사전 위험 예측(object.forecast)"
                       : "object.event + object.drift + object.forecast (msrc_csaf.proactive_risk_forecast)"
                   }
                   mono={locale !== "ko"}
@@ -972,7 +972,7 @@ function MsrcCsafDrawer({
                   label="Forseti + Odin"
                   value={
                     locale === "ko"
-                      ? `위험 게이트 판정(HIL, 정족수 ${evaluatePantheonProactiveReadiness(row).forseti_quorum_required}명) + 롤아웃 중재 결정(${evaluatePantheonProactiveReadiness(row).odin_rollout_strategy})`
+                      ? `위험 게이트 판정(HIL, 필요한 승인 수 ${evaluatePantheonProactiveReadiness(row).forseti_quorum_required}명) + 롤아웃 중재 결정(${evaluatePantheonProactiveReadiness(row).odin_rollout_strategy})`
                       : `object.verdict (hil, quorum=${evaluatePantheonProactiveReadiness(row).forseti_quorum_required}) + object.arbitration-decision (${evaluatePantheonProactiveReadiness(row).odin_rollout_strategy})`
                   }
                   mono={locale !== "ko"}

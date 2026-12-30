@@ -4,11 +4,13 @@
 //! reads with its own reader identity. Sums, averages, ranks and overlaps are computed here, never by the
 //! model. Nothing here changes a resource. What was not read is said in a note.
 
+use super::metric_series::{seconds_of, Series};
 use super::*;
 use fdai_domain_core::conversation_grounding::azure_reads::{checked_read, row_lines, ReadScope, MAX_READS};
 use fdai_http_runtime::axum::{extract::State, http::HeaderMap, http::StatusCode, response::Response, Json};
 use fdai_http_runtime::{format_utc_rfc3339, json_no_store};
 
+mod actors;
 mod app_checks;
 pub(super) mod cluster;
 mod free_query;
@@ -28,6 +30,8 @@ const SHOWN_OF_TYPE: usize = 20;
 #[serde(default, crate = "fdai_http_runtime::serde")]
 pub(super) struct Asked {
     reads: Vec<Value>,
+    /// Acts of the stored activity log whose person is asked for.
+    who: Vec<actors::Act>,
 }
 
 /// The lines of one read, and what they leave out.
@@ -57,7 +61,7 @@ fn strings<'a>(read: &'a Value, key: &str) -> Vec<&'a str> {
 }
 
 /// `2026-12-28T01:00` as `12-28 10:00`. Every time that an operator sees is Korean time.
-fn in_korea(at: &str) -> String {
+pub(super) fn in_korea(at: &str) -> String {
     let secs = fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(&format!("{at}:00Z"));
     let secs = secs.and_then(|secs| u64::try_from(secs + 9 * 3600).ok());
     secs.map_or_else(|| at.to_string(), |secs| format_utc_rfc3339(secs)[5..16].replace('T', " "))
@@ -100,13 +104,29 @@ fn quota_lines(rows: &[Value]) -> Option<Vec<String>> {
     Some(used.into_iter().map(|(_, line)| line).chain(rest).collect())
 }
 
+/// The versions of Kubernetes that a region offers, one line each, without the long lists of upgrades.
+fn version_lines(answer: &Value) -> Option<Vec<String>> {
+    let number = |text: &str| text.split('.').map(|part| part.parse().unwrap_or(0)).collect::<Vec<u32>>();
+    let mut rows: Vec<(&str, String)> = Vec::new();
+    for row in answer["values"].as_array()? {
+        let version = row["version"].as_str()?;
+        let mut patches: Vec<&String> = row["patchVersions"].as_object()?.keys().collect();
+        patches.sort_by_key(|patch| std::cmp::Reverse(number(patch)));
+        let plans: Vec<&str> = row["capabilities"]["supportPlan"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let kind = if row["isPreview"] == true { ", preview" } else if row["isDefault"] == true { ", default for new clusters" } else { "" };
+        rows.push((version, format!("{version} | support plans {}{kind} | patches, newest first: {}", plans.join(" and "), patches.into_iter().map(String::as_str).collect::<Vec<_>>().join(", "))));
+    }
+    rows.sort_by_key(|(version, _)| std::cmp::Reverse(number(version)));
+    (!rows.is_empty()).then(|| rows.into_iter().map(|(_, line)| line).collect())
+}
+
 fn in_url(raw: &str) -> String {
     raw.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~/:(),$".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
 }
 
-fn round(value: f64) -> f64 {
+pub(super) fn round(value: f64) -> f64 {
     let digits = if value.abs() >= 100.0 { 10.0 } else { 1000.0 };
     (value * digits).round() / digits
 }
@@ -117,7 +137,8 @@ fn last_part(id: &str) -> &str {
 
 impl Reader<'_> {
     async fn get(&self, path: &str) -> Result<Value, String> {
-        send_arm_json(Method::GET, &format!("{}{path}", self.base), self.token, None).await
+        let answer = send_arm_json(Method::GET, &format!("{}{path}", self.base), self.token, None).await?;
+        Ok(super::hidden_values::without_secrets(&answer))
     }
 
     async fn graph(&self, query: &str) -> Result<(Vec<Value>, usize), String> {
@@ -128,7 +149,8 @@ impl Reader<'_> {
         });
         let url = format!("{}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01", self.base);
         let answer = send_arm_json(Method::POST, &url, self.token, Some(body)).await?;
-        let rows = answer["data"].as_array().cloned().ok_or("the answer has no rows")?;
+        let rows = answer["data"].as_array().ok_or("the answer has no rows")?;
+        let rows: Vec<Value> = rows.iter().map(super::hidden_values::without_secrets).collect();
         let total = answer["totalRecords"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(rows.len());
         Ok((rows, total))
     }
@@ -136,6 +158,10 @@ impl Reader<'_> {
     async fn arm(&self, path: &str) -> Result<Found, String> {
         let answer = self.get(path).await?;
         let Some(rows) = answer["value"].as_array() else {
+            if let Some(lines) = version_lines(&answer) {
+                let note = "all versions of this region are listed. A version that is missing is no longer offered. One that has only AKSLongTermSupport is out of the standard support. Azure gives no end date here";
+                return Ok(Found { total: lines.len(), lines, notes: vec![String::from(note)] });
+            }
             return Ok(Found::of_rows(std::slice::from_ref(&answer), 1));
         };
         if let Some(lines) = quota_lines(rows).filter(|lines| !lines.is_empty()) {
@@ -195,10 +221,11 @@ impl Reader<'_> {
     async fn metrics(&self, read: &Value) -> Result<Found, String> {
         let (from, to) = period(read["hours"].as_i64().unwrap_or(24));
         let kind = read["aggregation"].as_str().unwrap_or("Average");
+        let step = read["interval"].as_str().unwrap_or("PT1H");
         let query = format!(
             "api-version=2023-10-01&metricnames={}&aggregation={kind}&interval={}&timespan={}/{}",
             in_url(&strings(read, "metrics").join(",")),
-            read["interval"].as_str().unwrap_or("PT1H"),
+            step,
             in_url(&from),
             in_url(&to)
         );
@@ -235,7 +262,7 @@ impl Reader<'_> {
         let (mut series, mut unread) = (Vec::new(), Vec::new());
         for (id, answer) in resources.iter().zip(answers) {
             match answer {
-                Ok(answer) => series.extend(answer["value"].as_array().into_iter().flatten().map(|metric| Series::of(&label(id), metric, kind))),
+                Ok(answer) => series.extend(answer["value"].as_array().into_iter().flatten().map(|metric| Series::of(&label(id), metric, kind, step))),
                 Err(why) => unread.push(format!("{} was not read: {why}", label(id))),
             }
         }
@@ -251,7 +278,11 @@ impl Reader<'_> {
         // The highest first, and one metric after the other.
         series.sort_by(|a, b| a.metric.cmp(&b.metric).then(b.rank(kind).total_cmp(&a.rank(kind))));
         found.total = series.len();
-        found.lines.push(format!("period {from} to {to}, {kind} of each {}", read["interval"].as_str().unwrap_or("")));
+        if matches!(kind, "Maximum" | "Minimum") && step != "PT1M" {
+            let exact = futures_util::future::join_all(series.iter().take(MAX_SERIES).map(|one| self.minute_of(one, kind))).await;
+            series.iter_mut().zip(exact).for_each(|(one, at)| one.minute = at);
+        }
+        found.lines.push(format!("period {from} to {to}, {kind} of each {step}. A time is the START of its interval unless it says to the minute"));
         if !every.is_empty() {
             found.lines.extend(ranks_of_type(&series, kind, every, resources.len()));
             return Ok(found);
@@ -260,18 +291,29 @@ impl Reader<'_> {
         Ok(found)
     }
 
+    /// The minute of the peak. A value per hour only says in which hour it was.
+    async fn minute_of(&self, one: &Series, kind: &str) -> Option<String> {
+        let (start, value) = one.peak(kind)?;
+        let from = fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(&format!("{start}:00Z")).and_then(|at| u64::try_from(at).ok())?;
+        let path = format!(
+            "{}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames={}&aggregation={kind}&interval=PT1M&timespan={}/{}",
+            one.id, in_url(&one.metric), in_url(&format_utc_rfc3339(from)), in_url(&format_utc_rfc3339(from + seconds_of(&one.step)))
+        );
+        // Some metrics have no value per minute. Then the hour is all that is known.
+        let near = Series::of("", &self.get(&path).await.ok()?["value"][0], kind, "PT1M");
+        near.peak(kind).filter(|(_, found)| (found - value).abs() <= value.abs() * 0.001).map(|(at, _)| at.clone())
+    }
+
     /// Who did what. The steps of one operation count as one, with its last result.
     async fn activity(&self, read: &Value) -> Result<Found, String> {
         let (from, to) = period(read["hours"].as_i64().unwrap_or(24));
         let text = |key: &str| read[key].as_str().unwrap_or("");
-        let subscription = if text("resource").is_empty() {
-            text("subscription").to_string()
-        } else {
-            extract_subscription_from_arm_id(text("resource"))
-        };
+        let named = text("resource");
+        let resource = if named.is_empty() || named.starts_with('/') { named.to_string() } else { the_one(named, self.real_ids(&[named]).await)? };
+        let subscription = if resource.is_empty() { text("subscription").to_string() } else { extract_subscription_from_arm_id(&resource) };
         let mut filter = format!("eventTimestamp ge '{from}' and eventTimestamp le '{to}'");
-        if !text("resource").is_empty() {
-            filter.push_str(&format!(" and resourceUri eq '{}'", text("resource").replace('\'', "''")));
+        if !resource.is_empty() {
+            filter.push_str(&format!(" and resourceUri eq '{}'", resource.replace('\'', "''")));
         } else if !text("group").is_empty() {
             filter.push_str(&format!(" and resourceGroupName eq '{}'", text("group")));
         }
@@ -311,7 +353,10 @@ impl Reader<'_> {
     }
 
     async fn events(&self, place: &ReadScope, filter: &str) -> Result<(Vec<Value>, Option<String>), String> {
-        let fields = "caller,operationName,status,subStatus,eventTimestamp,resourceId,resourceGroupName,correlationId,category,properties";
+        self.events_with(place, filter, "caller,operationName,status,subStatus,eventTimestamp,resourceId,resourceGroupName,correlationId,category,properties").await
+    }
+
+    async fn events_with(&self, place: &ReadScope, filter: &str, fields: &str) -> Result<(Vec<Value>, Option<String>), String> {
         let first = format!(
             "{}/subscriptions/{}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}&$select={fields}",
             self.base, place.subscription, in_url(filter)
@@ -335,9 +380,14 @@ impl Reader<'_> {
         Ok((events, Some(format!("too many events in subscription {}: nothing before {oldest}Z was read", place.name))))
     }
 
-    /// This month up to now beside the same days of last month, the largest increase first.
+    /// The last days beside as many days before them, or this month beside the same days of last month.
+    /// The largest increase comes first.
     async fn cost_change(&self, read: &Value, by: &str) -> Result<Found, String> {
         let now = fdai_contracts::digest::now_unix_secs_i64().max(0).unsigned_abs();
+        let days = read["days"].as_i64().unwrap_or(0).max(0).unsigned_abs();
+        if days > 0 {
+            return self.cost_change_of_days(read, by, days_and_before(now, days), days).await;
+        }
         let [this, before, whole] = months(now);
         let frame = |(from, to): &(String, String)| json!({"timeframe": "Custom", "timePeriod": {"from": from, "to": to}});
         let (this_sums, before_sums, whole_sums) = tokio::join!(
@@ -346,17 +396,8 @@ impl Reader<'_> {
             self.cost_sums(read, by, frame(&whole))
         );
         let (this_sums, before_sums, whole_sums) = (this_sums?, before_sums?, whole_sums?);
-        let mut notes: Vec<String> = Vec::new();
-        for note in [&this_sums.1, &before_sums.1, &whole_sums.1].into_iter().flatten() {
-            if !notes.contains(note) {
-                notes.push(note.clone());
-            }
-        }
-        if !notes.is_empty() {
-            // One month without a subscription would look like a saving.
-            return Err(format!("the months cannot be compared: {}", notes.join("; ")));
-        }
-        let lines = change_lines(&this_sums.0, &before_sums.0, &whole_sums.0);
+        comparable(&[&this_sums.1, &before_sums.1, &whole_sums.1])?;
+        let lines = change_lines(&this_sums.0, &before_sums.0, Some(&whole_sums.0), ("this month", "same days of last month"));
         let head = format!("this month is {} to {}, compared with the same days {} to {}", this.0, this.1, before.0, before.1);
         Ok(Found {
             total: lines.len(),
@@ -365,26 +406,55 @@ impl Reader<'_> {
         })
     }
 
+    async fn cost_change_of_days(&self, read: &Value, by: &str, [this, before]: [(String, String); 2], days: u64) -> Result<Found, String> {
+        let frame = |(from, to): &(String, String)| json!({"timeframe": "Custom", "timePeriod": {"from": from, "to": to}});
+        let (this_sums, before_sums) = tokio::join!(self.cost_sums(read, by, frame(&this)), self.cost_sums(read, by, frame(&before)));
+        let (this_sums, before_sums) = (this_sums?, before_sums?);
+        comparable(&[&this_sums.1, &before_sums.1])?;
+        let lines = change_lines(&this_sums.0, &before_sums.0, None, ("these days", "the days before"));
+        let head = format!("these {days} days are {} to {}, compared with the {days} days before, {} to {}", this.0, this.1, before.0, before.1);
+        Ok(Found {
+            total: lines.len(),
+            lines: std::iter::once(head).chain(lines).collect(),
+            notes: vec![String::from("today and yesterday are left out, because their costs are not complete yet")],
+        })
+    }
+
     async fn cost(&self, read: &Value) -> Result<Found, String> {
         let by = read["by"].as_str().unwrap_or("ServiceName");
         if read["period"] == "change" {
             return self.cost_change(read, by).await;
         }
-        let frame = match read["period"].as_str() {
-            Some("this_month") => json!({"timeframe": "MonthToDate"}),
+        let now = fdai_contracts::digest::now_unix_secs_i64().max(0).unsigned_abs();
+        let days = read["days"].as_i64().unwrap_or(30);
+        let asked = read["period"].as_str().unwrap_or("days");
+        let ((from, to), head) = cost_period(asked, days, now);
+        let frame = match asked {
+            "this_month" => json!({"timeframe": "MonthToDate"}),
             // Azure refuses "TheLastMonth" for a subscription, so the days are given.
-            Some("last_month") => {
-                let (from, to) = last_month(fdai_contracts::digest::now_unix_secs_i64().max(0).unsigned_abs());
-                json!({"timeframe": "Custom", "timePeriod": {"from": from, "to": to}})
-            }
-            _ => {
-                let (from, to) = period(read["days"].as_i64().unwrap_or(30) * 24);
-                json!({"timeframe": "Custom", "timePeriod": {"from": from, "to": to}})
-            }
+            _ => json!({"timeframe": "Custom", "timePeriod": {"from": from, "to": to}}),
         };
         let (sums, mut notes) = self.cost_sums(read, by, frame).await?;
-        notes.push(String::from("the newest one or two days are not complete"));
-        Ok(Found { total: sums.len(), lines: cost_lines(&sums, by), notes })
+        if asked != "last_month" {
+            notes.push(String::from("the newest one or two days are not complete"));
+        }
+        Ok(Found { total: sums.len(), lines: std::iter::once(head).chain(cost_lines(&sums, by)).collect(), notes })
+    }
+
+    /// One answer of Cost Management. It refuses more than a few questions in a minute and its amounts
+    /// change only every few hours, so a subscription is asked one question at a time and an answer is kept.
+    async fn cost_answer(&self, url: String, body: Value) -> Result<Value, String> {
+        static KEPT: std::sync::OnceLock<std::sync::Mutex<BTreeMap<String, CostAnswers>>> = std::sync::OnceLock::new();
+        let of_url = KEPT.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(url.clone()).or_default().clone();
+        let mut kept = of_url.lock().await;
+        kept.retain(|_, (at, _)| at.elapsed() < COSTS_KEPT_FOR);
+        let key = cost_key(&body);
+        if let Some((_, answer)) = kept.get(&key) {
+            return Ok(answer.clone());
+        }
+        let answer = send_arm_json(Method::POST, &url, self.token, Some(body)).await?;
+        kept.insert(key, (std::time::Instant::now(), answer.clone()));
+        Ok(answer)
     }
 
     /// The sums by currency and name over all observed subscriptions, and what was not read.
@@ -394,7 +464,8 @@ impl Reader<'_> {
             "dataset": {"granularity": if by == "Day" { "Daily" } else { "None" }, "aggregation": {"totalCost": {"name": "Cost", "function": "Sum"}}},
         });
         if by != "Day" {
-            body["dataset"]["grouping"] = json!([{"type": "Dimension", "name": by}]);
+            let names = cost_groupings(by);
+            body["dataset"]["grouping"] = names.iter().map(|name| json!({"type": "Dimension", "name": name})).collect();
         }
         body["timeframe"] = frame["timeframe"].clone();
         if !frame["timePeriod"].is_null() {
@@ -409,7 +480,7 @@ impl Reader<'_> {
                 body["dataset"]["filter"] = json!({"dimensions": {"name": "ResourceGroupName", "operator": "In", "values": groups}});
             }
             let url = format!("{}/subscriptions/{}/providers/Microsoft.CostManagement/query?api-version=2023-11-01", self.base, place.subscription);
-            async move { (place, send_arm_json(Method::POST, &url, self.token, Some(body)).await) }
+            async move { (place, self.cost_answer(url, body).await) }
         }))
         .await;
         let (mut notes, mut sums) = (Vec::new(), CostSums::new());
@@ -821,7 +892,12 @@ fn plain_error(why: &str, query: &str) -> String {
         let of = |key: &str| error[key].as_str().unwrap_or("");
         return if of("message").is_empty() { why.to_string() } else { format!("{}: {}", of("code"), of("message").chars().take(300).collect::<String>()) };
     }
-    format!("the query is not valid. {}", said.join("; "))
+    let mut out = format!("the query is not valid. {}", said.join("; "));
+    // Azure names the column, but neither the side nor why it is missing there.
+    if out.contains("join") && out.contains("Failed to resolve") {
+        out.push_str(". A column behind on must exist on its own side of the join: the left one in everything before it, the right one inside its brackets. project and summarize drop every column that they do not name");
+    }
+    out
 }
 
 /// Azure lists the revisions of an application from the oldest on, so the previous one was cut off.
@@ -1052,72 +1128,6 @@ fn ranks_of_type(series: &[Series], kind: &str, every: &str, resources: usize) -
     lines
 }
 
-/// One metric of one resource over time.
-struct Series {
-    resource: String,
-    metric: String,
-    unit: String,
-    points: Vec<(String, f64)>,
-}
-
-impl Series {
-    fn of(resource: &str, metric: &Value, kind: &str) -> Self {
-        let field = kind.to_ascii_lowercase();
-        let text = |value: &Value| value.as_str().unwrap_or("").to_string();
-        let points = metric["timeseries"][0]["data"].as_array().into_iter().flatten();
-        let unit = text(&metric["unit"]);
-        // Nobody reads nine digits, and a model divides them wrongly.
-        let (unit, part) = if unit == "Bytes" { (String::from("MiB"), 1_048_576.0) } else { (unit, 1.0) };
-        Self {
-            resource: resource.to_string(),
-            metric: text(&metric["name"]["value"]),
-            unit,
-            points: points.filter_map(|p| Some((p["timeStamp"].as_str()?.get(..16)?.to_string(), p[&field].as_f64()? / part))).collect(),
-        }
-    }
-
-    fn sum(&self) -> f64 {
-        self.points.iter().map(|p| p.1).sum()
-    }
-
-    fn mean(&self) -> f64 {
-        self.sum() / self.points.len().max(1) as f64
-    }
-
-    fn rank(&self, kind: &str) -> f64 {
-        match kind {
-            _ if self.points.is_empty() => f64::NEG_INFINITY,
-            "Total" | "Count" => self.sum(),
-            "Maximum" => self.points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
-            _ => self.mean(),
-        }
-    }
-
-    fn line(&self, kind: &str, with_points: bool) -> String {
-        let head = format!("{} | {} ({})", self.resource, self.metric, self.unit);
-        let by_value = |a: &&(String, f64), b: &&(String, f64)| a.1.total_cmp(&b.1);
-        let (Some(low), Some(high), Some(last)) =
-            (self.points.iter().min_by(by_value), self.points.iter().max_by(by_value), self.points.last())
-        else {
-            return format!("{head} | no value in this period (switched off, not used or not measured)");
-        };
-        let whole = match kind {
-            "Total" | "Count" => format!("sum {}", round(self.sum())),
-            _ => format!("mean {}", round(self.mean())),
-        };
-        let mut line = format!(
-            "{head} | {whole} | lowest {} at {}Z | highest {} at {}Z | latest {} at {}Z | {} points",
-            round(low.1), low.0, round(high.1), high.0, round(last.1), last.0, self.points.len()
-        );
-        if with_points {
-            let every = self.points.len().div_ceil(48).max(1);
-            let some: Vec<String> = self.points.iter().step_by(every).map(|(at, value)| format!("{}={}", in_korea(at), round(*value))).collect();
-            line.push_str(&format!(" | over time (Korean time{}): {}", if every > 1 { format!(", every {every}th") } else { String::new() }, some.join(" ")));
-        }
-        line
-    }
-}
-
 /// The steps of one operation on one resource share a correlation. Its result is the furthest step.
 fn operations(events: &[Value], failed_only: bool) -> Vec<Value> {
     let text = |value: &Value| value.as_str().unwrap_or("").to_string();
@@ -1205,6 +1215,26 @@ fn callers(operations: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// Answers of one subscription by their question. The lock lets one question at a time through.
+type CostAnswers = std::sync::Arc<tokio::sync::Mutex<BTreeMap<String, (std::time::Instant, Value)>>>;
+const COSTS_KEPT_FOR: Duration = Duration::from_secs(20 * 60);
+
+/// The same question within one hour is the same one: the amounts are per day.
+fn cost_key(body: &Value) -> String {
+    let mut body = body.clone();
+    for end in ["from", "to"] {
+        if let Some(hour) = body["timePeriod"][end].as_str().and_then(|at| at.get(..13)).map(String::from) {
+            body["timePeriod"][end] = Value::String(hour);
+        }
+    }
+    body.to_string()
+}
+
+/// Groups and services are asked for together, so that both questions are one.
+fn cost_groupings(by: &str) -> Vec<&str> {
+    if matches!(by, "ResourceGroupName" | "ServiceName") { vec!["ResourceGroupName", "ServiceName"] } else { vec![by] }
+}
+
 fn cost_rows(answer: &Value, by: &str) -> Vec<(String, String, f64)> {
     let columns = answer["properties"]["columns"].as_array().map(Vec::as_slice).unwrap_or_default();
     let place = |name: &str| columns.iter().position(|c| c["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)));
@@ -1235,8 +1265,22 @@ fn months(now: u64) -> [(String, String); 3] {
     ]
 }
 
-/// One line for each name with both months, the largest increase first and the decreases at the end.
-fn change_lines(this: &CostSums, before: &CostSums, whole: &CostSums) -> Vec<String> {
+/// The last complete days and as many days before them.
+fn days_and_before(now: u64, days: u64) -> [(String, String); 2] {
+    let end = (now - now % 86_400).saturating_sub(86_400);
+    let start = end.saturating_sub(days * 86_400);
+    let of = |from: u64, to: u64| (format_utc_rfc3339(from), format_utc_rfc3339(to.saturating_sub(1)));
+    [of(start, end), of(start.saturating_sub(days * 86_400), start)]
+}
+
+/// One period without a subscription would look like a saving, so both have to be complete.
+fn comparable(notes: &[&Vec<String>]) -> Result<(), String> {
+    let missing: BTreeSet<&str> = notes.iter().copied().flatten().map(String::as_str).collect();
+    if missing.is_empty() { Ok(()) } else { Err(format!("the periods cannot be compared: {}", missing.into_iter().collect::<Vec<_>>().join("; "))) }
+}
+
+/// One line for each name with both periods, the largest increase first and the decreases at the end.
+fn change_lines(this: &CostSums, before: &CostSums, whole: Option<&CostSums>, (now_is, then_is): (&str, &str)) -> Vec<String> {
     let at = |sums: &CostSums, key: &(String, String)| sums.get(key).copied().unwrap_or(0.0);
     let mut lines = Vec::new();
     let currencies: BTreeSet<&String> = this.keys().chain(before.keys()).map(|(currency, _)| currency).collect();
@@ -1244,8 +1288,9 @@ fn change_lines(this: &CostSums, before: &CostSums, whole: &CostSums) -> Vec<Str
         let names: BTreeSet<&(String, String)> = this.keys().chain(before.keys()).filter(|(c, _)| c == currency).collect();
         let sum = |sums: &CostSums| sums.iter().filter(|((c, _), _)| c == currency).map(|(_, amount)| amount).sum::<f64>();
         lines.push(format!(
-            "all together: this month {:.2} {currency}, same days of last month {:.2} {currency}, change {:+.2} {currency}; the whole last month {:.2} {currency}",
-            sum(this), sum(before), sum(this) - sum(before), sum(whole)
+            "all together: {now_is} {:.2} {currency}, {then_is} {:.2} {currency}, change {:+.2} {currency}{}",
+            sum(this), sum(before), sum(this) - sum(before),
+            whole.map(|whole| format!("; the whole last month {:.2} {currency}", sum(whole))).unwrap_or_default()
         ));
         let mut rows: Vec<(&str, f64, f64)> = names.iter().map(|key| (key.1.as_str(), at(this, key), at(before, key))).collect();
         rows.sort_by(|a, b| (b.1 - b.2).total_cmp(&(a.1 - a.2)));
@@ -1254,13 +1299,33 @@ fn change_lines(this: &CostSums, before: &CostSums, whole: &CostSums) -> Vec<Str
         for (_, (name, now, then)) in shown {
             let short = name.rsplit("/resourcegroups/").next().unwrap_or(name);
             let factor = if *then >= 0.01 { format!("{:+.0}%", (now - then) / then * 100.0) } else { String::from("new") };
-            lines.push(format!("{} | this month {now:.2} | same days of last month {then:.2} | change {:+.2} {currency} ({factor})", if short.is_empty() { "(without a name)" } else { short }, now - then));
+            lines.push(format!("{} | {now_is} {now:.2} | {then_is} {then:.2} | change {:+.2} {currency} ({factor})", if short.is_empty() { "(without a name)" } else { short }, now - then));
         }
         if rows.len() > 2 * edge {
             lines.push(format!("{} more with smaller changes are left out", rows.len() - 2 * edge));
         }
     }
     lines
+}
+
+fn nameless(by: &str) -> &'static str {
+    if by == "ResourceGroupName" { "(in no resource group: billed to the subscription itself, such as GitHub or a marketplace offer)" } else { "(without a name)" }
+}
+
+/// The time of a sum of costs and the words for it. Without them the sums of the calendar month before were
+/// given as those of the last 30 days, and another resource came first.
+fn cost_period(asked: &str, days: i64, now: u64) -> ((String, String), String) {
+    let (time, name) = match asked {
+        "this_month" => {
+            let [this, ..] = months(now);
+            (this, String::from("this calendar month up to now"))
+        }
+        "last_month" => (last_month(now), String::from("the calendar month before this one, which is not the last 30 days")),
+        _ => ((format_utc_rfc3339(now.saturating_sub(days.unsigned_abs() * 86_400)), format_utc_rfc3339(now)), format!("the last {days} days")),
+    };
+    let day = |at: &str| at.get(..10).unwrap_or(at).to_string();
+    let head = format!("period {} to {}: {name}. Give these dates with every sum", day(&time.0), day(&time.1));
+    (time, head)
 }
 
 fn cost_lines(sums: &BTreeMap<(String, String), f64>, by: &str) -> Vec<String> {
@@ -1277,7 +1342,7 @@ fn cost_lines(sums: &BTreeMap<(String, String), f64>, by: &str) -> Vec<String> {
         for (at, (name, sum)) in rows.iter().take(shown).enumerate() {
             let short = if by == "ResourceId" { name.rsplit("/resourcegroups/").next().unwrap_or(name) } else { name };
             let share = if total > 0.0 { sum / total * 100.0 } else { 0.0 };
-            lines.push(format!("{} {} | {sum:.2} {currency} | {share:.1}%", at + 1, if short.is_empty() { "(without a name)" } else { short }));
+            lines.push(format!("{} {} | {sum:.2} {currency} | {share:.1}%", at + 1, if short.is_empty() { nameless(by) } else { short }));
         }
         if shown < rows.len() {
             let rest: f64 = rows[shown..].iter().map(|row| row.1).sum();
@@ -1463,16 +1528,33 @@ fn way_out_lines(networks: &[Value], names: &[&str], routes: &[Value], holders: 
     lines.into_iter().map(|(_, line)| line).take(30).collect()
 }
 
+/// The names of the observed subscriptions. Each step of a look needs them and they hardly ever change,
+/// so they are kept for a few minutes. What is observed is still decided anew for every request.
+async fn names_of(reader: &Reader<'_>) -> Vec<Value> {
+    const KEPT_FOR: Duration = Duration::from_secs(300);
+    static KEPT: tokio::sync::RwLock<Option<(Instant, Vec<Value>)>> = tokio::sync::RwLock::const_new(None);
+    let named = |names: &[Value]| {
+        reader.scope.iter().all(|place| names.iter().any(|n| n["subscriptionId"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(&place.subscription))))
+    };
+    if let Some((at, names)) = KEPT.read().await.as_ref() {
+        if at.elapsed() < KEPT_FOR && named(names) {
+            return names.clone();
+        }
+    }
+    let query = "resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subscriptionId, name";
+    let names = reader.graph(query).await.map(|found| found.0).unwrap_or_default();
+    if !names.is_empty() {
+        *KEPT.write().await = Some((Instant::now(), names.clone()));
+    }
+    names
+}
+
 /// What FDAI observes, with the names of the subscriptions.
 async fn scope_of(state: &AzureInventoryObserverState, base: &str, token: &str) -> Result<Vec<ReadScope>, String> {
     let ids = state.resolve_subscriptions(base, token).await?;
     let groups = scope_spec::rg_allowlist_map(&state.load_saved_scope_specs().await);
     let all: Vec<ReadScope> = ids.iter().map(|id| ReadScope { subscription: id.clone(), ..ReadScope::default() }).collect();
-    let names = Reader { base, token, scope: &all }
-        .graph("resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subscriptionId, name")
-        .await
-        .map(|found| found.0)
-        .unwrap_or_default();
+    let names = names_of(&Reader { base, token, scope: &all }).await;
     Ok(all
         .into_iter()
         .map(|place| {
@@ -1487,7 +1569,7 @@ async fn scope_of(state: &AzureInventoryObserverState, base: &str, token: &str) 
 }
 
 async fn read_all(state: &AzureInventoryObserverState, asked: &Asked) -> Result<Value, (StatusCode, &'static str)> {
-    if asked.reads.len() > MAX_READS {
+    if asked.reads.len() > MAX_READS || actors::too_many(&asked.who) {
         return Err((StatusCode::BAD_REQUEST, "too_many_reads"));
     }
     let token = state.acquire_cached_arm_token(false).await.map_err(|_| (StatusCode::BAD_GATEWAY, "azure_access_unavailable"))?;
@@ -1502,10 +1584,13 @@ async fn read_all(state: &AzureInventoryObserverState, asked: &Asked) -> Result<
             Ok(read) => reader.run(&read).await,
             Err(why) => json!({"title": read["title"], "kind": read["kind"], "ok": false, "error": why}),
         }
-    }))
-    .await;
+    }));
+    let who = async {
+        if asked.who.is_empty() { Value::Null } else { reader.actors(&asked.who).await }
+    };
+    let (results, who) = tokio::join!(results, who);
     Ok(json!({
-        "scope": scope.iter().map(ReadScope::to_json).collect::<Vec<_>>(), "results": results,
+        "who": who, "scope": scope.iter().map(ReadScope::to_json).collect::<Vec<_>>(), "results": results,
         "read_at": format_utc_rfc3339_now(), "execution_authority": false,
     }))
 }
@@ -1524,21 +1609,19 @@ pub(super) async fn handle_azure_read(
     }
 }
 
+/// The place of a resource that was asked by its name. The log needs one full id.
+fn the_one(name: &str, mut ids: Vec<String>) -> Result<String, String> {
+    match ids.len() {
+        // A deleted resource is still in the log, only not under its name.
+        0 => Err(format!("no observed resource has the name {name} now. If it was deleted, read its resource group with \"group\" instead")),
+        1 => Ok(ids.remove(0)),
+        many => Err(format!("{many} resources have the name {name}. Use one full id: {}", ids.iter().take(3).cloned().collect::<Vec<_>>().join(" or "))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_metric_is_computed_here_and_an_empty_one_is_no_zero() {
-        let metric = |data: Value| json!({"name": {"value": "Percentage CPU"}, "unit": "Percent", "timeseries": [{"data": data}]});
-        let series = Series::of("vm-a", &metric(json!([
-            {"timeStamp": "2026-12-28T01:00:00Z", "average": 10.0}, {"timeStamp": "2026-12-28T02:00:00Z", "average": 30.0}, {"timeStamp": "2026-12-28T03:00:00Z"}
-        ])), "Average");
-        let line = series.line("Average", true);
-        assert!(line.contains("mean 20 | lowest 10 at 2026-12-28T01:00Z | highest 30 at 2026-12-28T02:00Z | latest 30"), "{line}");
-        assert!(line.ends_with("12-28 10:00=10 12-28 11:00=30"), "{line}");
-        assert!(Series::of("vm-b", &metric(json!([])), "Average").line("Average", true).contains("no value in this period"));
-    }
 
     #[test]
     fn the_steps_of_one_operation_count_once_with_its_result() {
@@ -1659,6 +1742,9 @@ mod tests {
         assert_eq!(plain_error(why, query), "the query is not valid. ParserFailure at '=' near: | extend kind = tolower(type)");
         assert_eq!(plain_error(r#"HTTP 404: {"error":{"code":"ResourceGroupNotFound","message":"rg-x could not be found."}}"#, ""), "ResourceGroupNotFound: rg-x could not be found.");
         assert_eq!(plain_error("no answer in time", ""), "no answer in time");
+        let lost = r#"HTTP 400: {"error":{"code":"BadRequest","details":[{"code":"InvalidQuery","message":"Query is invalid."},{"code":"Operator_FailedToResolveEntity","message":"'join' operator: Failed to resolve column named 'rid'"}]}}"#;
+        let said = plain_error(lost, "resources");
+        assert!(said.contains("column named 'rid'. A column behind on must exist") && said.len() < 500, "{said}");
     }
 
     #[test]
@@ -1742,15 +1828,48 @@ mod tests {
         assert_eq!(months(at("2026-12-31T06:00:00Z"))[1].1, "2026-11-30T23:59:59Z");
 
         let of = |rows: &[(&str, f64)]| rows.iter().map(|(name, sum)| ((String::from("USD"), (*name).to_string()), *sum)).collect::<CostSums>();
-        let lines = change_lines(&of(&[("Models", 100.0), ("Machines", 50.0)]), &of(&[("Machines", 80.0), ("Models", 10.0)]), &of(&[("Machines", 90.0), ("Models", 12.0)]));
+        let (this, before, whole) = (of(&[("Models", 100.0), ("Machines", 50.0)]), of(&[("Machines", 80.0), ("Models", 10.0)]), of(&[("Machines", 90.0), ("Models", 12.0)]));
+        let lines = change_lines(&this, &before, Some(&whole), ("this month", "same days of last month"));
         assert!(lines[0].contains("this month 150.00 USD, same days of last month 90.00 USD, change +60.00 USD; the whole last month 102.00 USD"), "{}", lines[0]);
         assert_eq!(lines[1], "Models | this month 100.00 | same days of last month 10.00 | change +90.00 USD (+900%)");
         assert!(lines[2].starts_with("Machines") && lines[2].ends_with("change -30.00 USD (-38%)"), "{}", lines[2]);
+
+        let [week, earlier] = days_and_before(at("2026-12-30T06:00:00Z"), 7);
+        assert_eq!((week.0.as_str(), week.1.as_str()), ("2026-12-22T00:00:00Z", "2026-12-28T23:59:59Z"));
+        assert_eq!((earlier.0.as_str(), earlier.1.as_str()), ("2026-12-15T00:00:00Z", "2026-12-21T23:59:59Z"));
+        let lines = change_lines(&this, &before, None, ("these days", "the days before"));
+        assert_eq!(lines[0], "all together: these days 150.00 USD, the days before 90.00 USD, change +60.00 USD");
+        assert!(comparable(&[&Vec::new()]).is_ok() && comparable(&[&Vec::new(), &vec![String::from("x was not read")]]).is_err());
+    }
+
+    #[test]
+    fn costs_by_group_and_by_service_are_one_question_within_an_hour() {
+        let ask = |by: &str, to: &str| cost_key(&json!({"dataset": {"grouping": cost_groupings(by)}, "timePeriod": {"from": "2026-12-01T00:00:00Z", "to": to}}));
+        assert_eq!(ask("ResourceGroupName", "2026-12-30T04:01:00Z"), ask("ServiceName", "2026-12-30T04:59:00Z"));
+        assert_ne!(ask("ServiceName", "2026-12-30T04:01:00Z"), ask("ServiceName", "2026-12-30T05:01:00Z"));
+        assert_ne!(ask("ServiceName", "2026-12-30T04:01:00Z"), ask("ResourceId", "2026-12-30T04:01:00Z"));
+        assert_eq!(cost_key(&json!({"timeframe": "MonthToDate"})), cost_key(&json!({"timeframe": "MonthToDate"})));
+        let answer = json!({"properties": {"columns": [{"name": "Cost"}, {"name": "ResourceGroupName"}, {"name": "ServiceName"}, {"name": "Currency"}],
+            "rows": [[2.0, "rg-a", "VM", "USD"], [3.0, "rg-a", "Disk", "USD"]]}});
+        assert_eq!(cost_rows(&answer, "ResourceGroupName").iter().map(|row| row.2).sum::<f64>(), 5.0);
+        assert_eq!(cost_rows(&answer, "ServiceName")[1].0, "Disk");
+        let sums = CostSums::from([((String::from("USD"), String::new()), 5.0)]);
+        assert!(cost_lines(&sums, "ResourceGroupName")[1].starts_with("1 (in no resource group") && cost_lines(&sums, "ServiceName")[1].starts_with("1 (without a name)"));
+    }
+
+    #[test]
+    fn versions_of_kubernetes_are_one_line_each_without_their_upgrades() {
+        let one = |version: &str, plans: &[&str], patches: &[&str]| json!({"version": version, "capabilities": {"supportPlan": plans}, "isDefault": version == "1.35",
+            "patchVersions": patches.iter().map(|p| ((*p).to_string(), json!({"upgrades": ["9.9.9"]}))).collect::<serde_json::Map<_, _>>()});
+        let lines = version_lines(&json!({"values": [one("1.9", &["AKSLongTermSupport"], &["1.9.2", "1.9.10"]), one("1.35", &["KubernetesOfficial", "AKSLongTermSupport"], &["1.35.1"])]})).unwrap();
+        assert_eq!(lines, ["1.35 | support plans KubernetesOfficial and AKSLongTermSupport, default for new clusters | patches, newest first: 1.35.1",
+            "1.9 | support plans AKSLongTermSupport | patches, newest first: 1.9.10, 1.9.2"]);
+        assert_eq!(version_lines(&json!({"name": "x"})), None);
     }
 
     #[test]
     fn a_rank_over_a_type_counts_what_it_does_not_show() {
-        let one = |name: usize, points: Vec<(String, f64)>| Series { resource: format!("app-{name}"), metric: String::from("Cpu"), unit: String::from("Percent"), points };
+        let one = |name: usize, points: Vec<(String, f64)>| Series { resource: format!("app-{name}"), metric: String::from("Cpu"), unit: String::from("Percent"), points, ..Series::default() };
         let mut series: Vec<Series> = (0..25_u32).map(|i| one(i as usize, vec![(String::from("2026-12-28T01:00"), f64::from(100 - i))])).collect();
         series.push(one(99, Vec::new()));
         let lines = ranks_of_type(&series, "Average", "microsoft.app/containerapps", 26);
@@ -1771,5 +1890,21 @@ mod tests {
         let lines = needed_lines(&off, &networks);
         assert_eq!((lines.len(), &lines[1]), (2, &networks[0]));
         assert!(needed_lines(&BTreeSet::from([String::from("vm-test")]), &networks).is_empty());
+    }
+
+    #[test]
+    fn a_name_for_the_activity_log_must_mean_one_resource() {
+        assert_eq!(the_one("a", vec![String::from("/s/a")]).expect("one"), "/s/a");
+        assert!(the_one("a", Vec::new()).expect_err("none").contains("\"group\""));
+        assert!(the_one("a", vec![String::from("/s/a"), String::from("/t/a")]).expect_err("two").contains("/s/a or /t/a"));
+    }
+
+    #[test]
+    fn a_sum_of_costs_names_its_days() {
+        let now = 1_772_323_210; // 2026-03-01
+        let head = |asked: &str| cost_period(asked, 30, now).1;
+        assert!(head("last_month").starts_with("period 2026-02-01 to 2026-02-28: the calendar month before"));
+        assert!(head("this_month").starts_with("period 2026-03-01 to 2026-03-01: this calendar month"));
+        assert!(head("days").starts_with("period 2026-01-30 to 2026-03-01: the last 30 days"));
     }
 }

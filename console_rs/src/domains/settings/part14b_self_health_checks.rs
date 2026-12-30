@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 const MB: u64 = 1024 * 1024;
 const GB: u64 = 1024 * MB;
+const HOUR: u64 = 3_600;
 
 /// Korean and English.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,9 +42,13 @@ impl State {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Item {
     pub name: Text,
     pub sub: Text,
+    pub badge: Option<(Text, &'static str)>,
+    /// First and last time, which the screen writes in the time zone of the reader.
+    pub seen: Option<(u64, u64)>,
 }
 
 pub(super) struct Check {
@@ -110,7 +115,12 @@ impl Check {
             "steps": self.steps.iter().map(Text::json).collect::<Vec<_>>(),
             "facts": self.facts.iter().map(|(label, value)| json!([label.json(), value])).collect::<Vec<_>>(),
             "items_title": self.items_title.json(),
-            "items": self.items.iter().map(|i| json!({ "name": i.name.json(), "sub": i.sub.json() })).collect::<Vec<_>>(),
+            "items": self.items.iter().map(|i| json!({
+                "name": i.name.json(),
+                "sub": i.sub.json(),
+                "badge": i.badge.as_ref().map(|(words, tone)| json!({ "text": words.json(), "tone": tone })),
+                "seen": i.seen,
+            })).collect::<Vec<_>>(),
             "links": self.link.iter().map(|(label, href)| json!({ "label": label.json(), "href": href })).collect::<Vec<_>>(),
         })
     }
@@ -185,7 +195,10 @@ pub(super) struct AiUse {
     pub failures: u64,
 }
 
+#[derive(Default)]
 pub(super) struct Migrations {
+    /// The installer writes the record. A database that was made in another way has none.
+    pub no_record: bool,
     pub expected: u64,
     pub missing: Vec<String>,
 }
@@ -196,11 +209,41 @@ pub(super) struct Work {
     pub set_aside: u64,
 }
 
+#[derive(Default)]
 pub(super) struct ErrorKind {
-    pub service: String,
+    pub service: Text,
     pub title: Text,
     pub times: u64,
     pub crash: bool,
+    /// How many of them came within minutes of a start or stop of a service.
+    pub around_restart: u64,
+    pub first: u64,
+    pub last: u64,
+    /// In how many different hours it came.
+    pub hours: u64,
+    /// The last start of the service.
+    pub started: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Course {
+    Ongoing,
+    Over,
+    OnlyAroundRestart,
+}
+
+impl ErrorKind {
+    pub(super) fn course(&self, now: u64) -> Course {
+        let ago = now.saturating_sub(self.last);
+        let quiet_since_start = self.started > self.last && now.saturating_sub(self.started) >= 600;
+        if self.around_restart >= self.times {
+            Course::OnlyAroundRestart
+        } else if !quiet_since_start && (ago <= HOUR || (self.hours >= 3 && ago <= 6 * HOUR)) {
+            Course::Ongoing
+        } else {
+            Course::Over
+        }
+    }
 }
 
 /// `None` is a fact that could not be read.
@@ -271,7 +314,7 @@ const fn verb(n: usize) -> &'static str {
 
 fn services(facts: &Facts) -> Check {
     const ID: &str = "services";
-    let item = |s: &Service, sub: Text| Item { name: s.name.clone(), sub };
+    let item = |s: &Service, sub: Text| Item { name: s.name.clone(), sub, ..Item::default() };
     let expected: Vec<&Service> = facts.services.iter().filter(|s| s.expected).collect();
     let silent: Vec<&Service> = expected.iter().copied().filter(|s| !s.answers).collect();
     if !silent.is_empty() {
@@ -346,7 +389,7 @@ fn database(facts: &Facts) -> Check {
         Check::ok(ID, 'D', text(format!("{}, {} ms 안에 답합니다", bytes(db.size), db.answer_ms.max(1)), format!("{}, answers within {} ms", bytes(db.size), db.answer_ms.max(1))))
     };
     let not_yet = json!({ "ko": "여섯 시간 넘게 재면 나옵니다", "en": "Known after six hours of measuring" });
-    let tables = db.tables.iter().map(|(name, size)| Item { name: text(name, name), sub: text(bytes(*size), bytes(*size)) }).collect();
+    let tables = db.tables.iter().map(|(name, size)| Item { name: text(name, name), sub: text(bytes(*size), bytes(*size)), ..Item::default() }).collect();
     check
         .fact("크기", "Size", bytes(db.size))
         .fact("하루 증가량", "Growth a day", growth.map_or(not_yet, |day| json!(bytes(day))))
@@ -370,10 +413,10 @@ fn collection(facts: &Facts) -> Check {
         .collect();
     late.sort_by_key(|(_, age)| std::cmp::Reverse(*age));
     let never: Vec<&Scope> = scopes.iter().filter(|s| s.read_at.is_none()).collect();
-    let mut items: Vec<Item> = never.iter().map(|s| Item { name: text(&s.name, &s.name), sub: text("아직 읽은 적이 없습니다", "Not read yet") }).collect();
+    let mut items: Vec<Item> = never.iter().map(|s| Item { name: text(&s.name, &s.name), sub: text("아직 읽은 적이 없습니다", "Not read yet"), ..Item::default() }).collect();
     items.extend(late.iter().map(|(s, age)| {
         let Text(ko, en) = span(*age);
-        Item { name: text(&s.name, &s.name), sub: text(format!("마지막으로 읽은 때 {ko} 전"), format!("Last read {en} ago")) }
+        Item { name: text(&s.name, &s.name), sub: text(format!("마지막으로 읽은 때 {ko} 전"), format!("Last read {en} ago")), ..Item::default() }
     }));
     let waiting = items.len();
     let check = if waiting == scopes.len() {
@@ -413,6 +456,8 @@ const JOB_NAMES: &[(&str, &str, &str)] = &[
     ("ai-agents", "AI 에이전트 기록", "AI agent telemetry"),
     ("pg-direct-access", "데이터베이스 직접 접속", "Direct database access"),
     ("defender-cves", "Defender 취약점", "Defender vulnerabilities"),
+    ("package-vulnerabilities", "패키지와 이미지 취약점 목록", "Package and image vulnerabilities"),
+    ("threat-feeds", "위협 정보", "Threat feeds"),
     ("entra-logs", "로그인 기록", "Sign-in logs"),
     ("recovery-points", "복구 지점", "Restore points"),
     ("readiness", "시작 점검", "Startup check"),
@@ -433,8 +478,8 @@ fn jobs(facts: &Facts) -> Check {
             let name = JOB_NAMES.iter().find(|n| n.0 == job.id).map_or_else(|| text(&job.id, &job.id), |n| text(n.1, n.2));
             let Text(ko, en) = since(facts.now, job.last_run?);
             match (late, job.failed) {
-                (true, _) => Some(Item { name, sub: text(format!("마지막 실행 {ko}"), format!("Last run {en}")) }),
-                (false, true) => Some(Item { name, sub: text(format!("{ko} 실행이 실패했습니다"), format!("The run {en} failed")) }),
+                (true, _) => Some(Item { name, sub: text(format!("마지막 실행 {ko}"), format!("Last run {en}")), ..Item::default() }),
+                (false, true) => Some(Item { name, sub: text(format!("{ko} 실행이 실패했습니다"), format!("The run {en} failed")), ..Item::default() }),
                 _ => None,
             }
         })
@@ -466,7 +511,7 @@ fn permissions(facts: &Facts) -> Check {
         format!("읽지 못하는 자료: {}", names(|t| &t.0)),
         format!("Cannot be read: {}", names(|t| &t.1)),
     ))
-    .list("읽지 못하는 자료", "Cannot be read", missing.iter().map(|name| Item { name: name.clone(), sub: Text::default() }).collect())
+    .list("읽지 못하는 자료", "Cannot be read", missing.iter().map(|name| Item { name: name.clone(), sub: Text::default(), ..Item::default() }).collect())
     .step("관제 범위 화면의 수집 준비에서 필요한 역할과 명령을 확인하세요.", "The monitoring scope screen shows the role and the command for each one.")
     .link("관제 범위 보기", "Open the monitoring scope", "/settings/scope")
 }
@@ -479,7 +524,7 @@ fn monitoring(facts: &Facts) -> Check {
     if m.without_data == 0 {
         return Check::ok(ID, 'M', text(format!("{}개 항목 모두 자료가 들어오고 있습니다", m.total), format!("Data arrives for every item ({})", m.total)));
     }
-    let items = m.causes.iter().map(|(name, n)| Item { name: name.clone(), sub: text(format!("항목 {n}개"), if *n == 1 { "1 item".into() } else { format!("{n} items") }) }).collect();
+    let items = m.causes.iter().map(|(name, n)| Item { name: name.clone(), sub: text(format!("항목 {n}개"), if *n == 1 { "1 item".into() } else { format!("{n} items") }), ..Item::default() }).collect();
     Check::found(ID, if m.without_data * 2 > m.total { "M12" } else { "M11" }, text(
         format!("{}개 항목 중 {}개에 판단할 자료가 없습니다", m.total, m.without_data),
         format!("{} of {} items have no data to judge", m.without_data, m.total),
@@ -514,10 +559,19 @@ fn channel_name(kind: &str) -> Text {
     match kind {
         "teams" => text("Teams", "Teams"),
         "slack" => text("Slack", "Slack"),
+        "telegram" => text("Telegram", "Telegram"),
         "email" | "mail" => text("메일", "Mail"),
         "webhook" => text("웹훅", "Webhook"),
         other => text(other, other),
     }
+}
+
+/// What the other side answered, in words when its code is known.
+fn channel_answer(raw: &str) -> Value {
+    if raw.contains("WorkflowTriggerIsNotEnabled") {
+        return text(format!("받는 쪽 워크플로가 꺼져 있습니다 ({raw})"), format!("The receiving workflow is switched off ({raw})")).json();
+    }
+    json!(raw)
 }
 
 fn alerts(facts: &Facts) -> Check {
@@ -532,7 +586,7 @@ fn alerts(facts: &Facts) -> Check {
         ))
         .step("받는 쪽의 설정이 켜져 있는지 확인한 뒤, 연동 화면에서 시험 알림을 보내세요.", "Check that the receiving side is switched on, then send a test alert from the integrations screen.")
         .link("연동 보기", "Open the integrations", "/settings/integrations")
-        .fact("상대의 답", "Their answer", first.reason.clone());
+        .fact("상대의 답", "Their answer", channel_answer(&first.reason));
         if let Some(since) = first.since {
             check = check.fact("멈춘 때", "Stopped at", at(since));
         }
@@ -558,7 +612,7 @@ fn outside(facts: &Facts) -> Check {
     if blocked.is_empty() {
         return Check::ok(ID, 'X', text(format!("주소 {tested}곳에 모두 연결됩니다"), format!("Every address can be reached ({tested})")));
     }
-    let items = blocked.iter().map(|(name, host, effect)| Item { name: name.clone(), sub: text(format!("{host} · {}", effect.0), format!("{host} · {}", effect.1)) }).collect();
+    let items = blocked.iter().map(|(name, host, effect)| Item { name: name.clone(), sub: text(format!("{host} · {}", effect.0), format!("{host} · {}", effect.1)), ..Item::default() }).collect();
     Check::found(ID, "X11", text(format!("주소 {tested}곳 중 {}곳이 막혔습니다", blocked.len()), format!("{} of {tested} addresses {} blocked", blocked.len(), verb(blocked.len()))))
         .list("막힌 주소", "Blocked addresses", items)
         .step("네트워크 담당자에게 외부 연결 탭의 요청문을 보내세요.", "Send the request text of the outside connections tab to the network team.")
@@ -570,12 +624,18 @@ fn version(facts: &Facts) -> Check {
     let shown = if facts.version.is_empty() { text("버전 기록 없음", "Version not recorded") } else { text(&facts.version, &facts.version) };
     match &facts.migrations {
         None => Check::unknown(ID, 'V', text(format!("{}, 데이터베이스 변경 기록을 읽지 못했습니다", shown.0), format!("{}, the record of database changes could not be read", shown.1))),
+        Some(m) if m.no_record => Check::unknown(ID, 'V', text(
+            format!("{}, 설치 프로그램으로 만든 데이터베이스가 아니어서 변경 기록이 없습니다", shown.0),
+            format!("{}, the database was not made by the installer, so there is no record of its changes", shown.1),
+        ))
+        .step("개발용 컴퓨터에서는 정상이며 할 일이 없습니다.", "This is normal on a computer for development. Nothing needs to be done.")
+        .step("Azure에 설치한 FDAI라면 업데이트를 한 번 실행하세요. 그때 기록이 만들어집니다.", "For FDAI in Azure, run an update once. It makes the record."),
         Some(m) if m.missing.is_empty() => Check::ok(ID, 'V', text(format!("{}, 데이터베이스 변경 {}개가 모두 적용됐습니다", shown.0, m.expected), format!("{}, every database change is applied ({})", shown.1, m.expected))),
         Some(m) => Check::found(ID, "V11", text(
             format!("{}, 데이터베이스 변경 {}개가 적용되지 않았습니다", shown.0, m.missing.len()),
             format!("{}, {} database changes are not applied", shown.1, m.missing.len()),
         ))
-        .list("적용되지 않은 변경", "Changes that are not applied", m.missing.iter().map(|name| Item { name: text(name, name), sub: Text::default() }).collect())
+        .list("적용되지 않은 변경", "Changes that are not applied", m.missing.iter().map(|name| Item { name: text(name, name), sub: Text::default(), ..Item::default() }).collect())
         .step("같은 버전으로 업데이트를 한 번 더 실행하면 남은 변경만 적용됩니다.", "Run the update to the same version once more. It applies only what is left."),
     }
 }
@@ -599,21 +659,44 @@ fn errors(facts: &Facts) -> Check {
     let Some(kinds) = &facts.errors else {
         return Check::unknown(ID, 'R', text("동작 로그를 읽지 못했습니다", "The operation log could not be read"));
     };
-    let times: u64 = kinds.iter().map(|k| k.times).sum();
-    if times == 0 {
+    if kinds.is_empty() {
         return Check::ok(ID, 'R', text("최근 하루 오류가 없습니다", "No error in the last day"));
     }
+    let of = |course: Course| kinds.iter().filter(move |k| k.course(facts.now) == course);
+    let ongoing = of(Course::Ongoing).count();
     let crashes: u64 = kinds.iter().filter(|k| k.crash).map(|k| k.times).sum();
-    let items = kinds.iter().map(|k| Item { name: k.title.clone(), sub: text(format!("{} · {}번", k.service, k.times), format!("{} · {} times", k.service, k.times)) }).collect();
+    let items = [Course::Ongoing, Course::Over, Course::OnlyAroundRestart].into_iter().flat_map(|course| {
+        let badge = match course {
+            Course::Ongoing => (text("계속 남", "Still coming"), "sre"),
+            Course::Over => (text("멈춤", "Stopped"), "neutral"),
+            Course::OnlyAroundRestart => (text("재시작 때만", "Only at a restart"), "neutral"),
+        };
+        of(course).map(move |k| Item {
+            name: k.title.clone(),
+            sub: text(format!("{} · {}번", k.service.0, k.times), format!("{} · {}", k.service.1, if k.times == 1 { "once".into() } else { format!("{} times", k.times) })),
+            badge: Some(badge.clone()),
+            seen: Some((k.first, k.last)),
+        })
+    });
+    let items: Vec<Item> = items.collect();
     let check = if crashes > 0 {
         Check::found(ID, "R12", text(format!("최근 하루에 작업이 비정상 종료한 일이 {crashes}번 있었습니다"), format!("Tasks crashed {crashes} times in the last day")))
+    } else if ongoing > 0 {
+        Check::found(ID, "R11", text(format!("지금도 나는 오류가 {ongoing}가지 있습니다"), format!("{ongoing} {} of errors still {}", if ongoing == 1 { "kind" } else { "kinds" }, if ongoing == 1 { "comes" } else { "come" })))
     } else {
-        Check::found(ID, "R11", text(format!("최근 하루에 오류가 {times}번 있었습니다"), format!("{times} errors in the last day")))
+        Check::ok(ID, 'R', text("최근 하루에 오류가 있었지만 지금은 나지 않습니다", "There were errors in the last day, but none comes now"))
     };
+    let check = check
+        .fact("지금도 나는 오류", "Still coming", text(format!("{ongoing}가지"), ongoing.to_string()).json())
+        .fact("마지막 오류", "Last error", at(kinds.iter().map(|k| k.last).max().unwrap_or(0)))
+        .list("최근 하루의 오류", "Errors of the last day", items)
+        .link("동작 로그 보기", "Open the operation log", "/settings/diagnostics?view=log");
+    if crashes == 0 && ongoing == 0 {
+        return check;
+    }
     check
-        .list("오류 종류", "Kinds of errors", items)
-        .step("계속 늘면 진단 파일을 전달하세요.", "Hand over the diagnostic file when they keep coming.")
-        .link("동작 로그 보기", "Open the operation log", "/settings/diagnostics?view=log")
+        .step("‘계속 남’ 표시가 있는 오류의 화면을 열어, 지금도 안 되는지 확인하세요.", "Open the screen of an error that is marked as still coming, and see whether it fails now.")
+        .step("안 되거나 비정상 종료가 있었다면 진단 파일을 전달하세요. ‘멈춤’과 ‘재시작 때만’은 할 일이 없습니다.", "When it fails, or when a task crashed, hand over the diagnostic file. The others need nothing.")
 }
 
 /// Most important first. The code lists its causes in this order.

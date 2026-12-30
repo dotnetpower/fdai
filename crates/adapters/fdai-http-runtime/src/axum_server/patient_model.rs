@@ -32,6 +32,10 @@ pub(super) struct ModelFailure {
 
 impl ModelFailure {
     fn read(message: String) -> Self {
+        // FDAI's own limit for an hour or a day. Asking again within seconds changes nothing.
+        if message.contains("llm_governor_blocked: sliding_") {
+            return Self { status: 503, code: "model_budget_reached", message, wait: None };
+        }
         let (status, wait) = refusal_of(&message);
         let (status, code) = match status {
             Some(429) => (429, "model_rate_limited"),
@@ -50,6 +54,11 @@ impl ModelFailure {
             message: format!("deployment {deployment} asked to wait another {} ms", wait.as_millis()),
             wait: Some(wait),
         }
+    }
+
+    /// The network does not lead to the model, so waiting or asking again changes nothing.
+    pub(super) fn unreachable(message: String) -> Self {
+        Self { status: 503, code: "model_unreachable", message, wait: None }
     }
 
     /// A refused request and a request that already took its whole time would only fail again.
@@ -113,9 +122,23 @@ async fn wait_for_turn(
     Ok(())
 }
 
+/// Asks a model with patience, but not one that the network does not reach.
+pub(super) async fn with_patience<T, F, R>(
+    config: &AzureOpenAiConfig,
+    patience: Duration,
+    notice: Option<&tokio::sync::mpsc::Sender<Event>>,
+    call: F,
+) -> Result<T, ModelFailure>
+where
+    F: FnMut(bool) -> R,
+    R: std::future::Future<Output = Result<T, String>>,
+{
+    model_reach::while_reachable(&config.endpoint, ask_patiently(&config.deployment, patience, notice, call)).await
+}
+
 /// Runs `call`, and once more when it failed in a way that can pass. The flag tells the call whether it
 /// is a repeat after a broken answer, which is then fetched in one piece.
-pub(super) async fn with_patience<T, F, R>(
+async fn ask_patiently<T, F, R>(
     deployment: &str,
     patience: Duration,
     notice: Option<&tokio::sync::mpsc::Sender<Event>>,
@@ -208,7 +231,7 @@ impl ChatModel<'_> {
         live: bool,
     ) -> Result<ChatCompletionResult, ModelFailure> {
         let patience = if self.long { LONG_ANSWER_PATIENCE } else { ANSWER_PATIENCE };
-        let answer = with_patience(&self.config.deployment, patience, Some(client), |in_one_piece| async move {
+        let answer = with_patience(self.config, patience, Some(client), |in_one_piece| async move {
             if in_one_piece {
                 return self
                     .adapter

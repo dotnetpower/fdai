@@ -406,7 +406,7 @@ pub(super) fn build_handoff_prompt(
                 "  - `{}` (Tier {}, {}: {}): {}",
                 s.id,
                 s.tier.tier_num(),
-                if english { "Pantheon read scope" } else { "판테온 읽기 범위" },
+                if english { "Pantheon read scope" } else { "FDAI 에이전트 읽기 범위" },
                 s.pantheon_agents.join(", "),
                 s.description
             )
@@ -483,7 +483,7 @@ claude mcp add --transport http fdai-control-plane \"{mcp_url}\" \\\n\
         sections.push(format!(
             "## 3. 활성화된 A2A Skills ({}개 스킬)\n\
 {skill_lines}\n\
-- 단일 Facade Agent Card를 통해서만 호출하며 내부 판테온 에이전트 직접 호출 및 중첩 A2A(`X-FDAI-A2A-Hop > 1`)를 금지합니다.\n",
+- 단일 Facade Agent Card를 통해서만 호출하며 내부 FDAI 에이전트 직접 호출 및 중첩 A2A(`X-FDAI-A2A-Hop > 1`)를 금지합니다.\n",
             enabled_skills.len()
         ));
     }
@@ -1380,7 +1380,7 @@ pub(super) async fn run_a2a_task_execution(
         .and_then(Value::as_str)
         .unwrap_or("not-measured");
     let summary_text = format!(
-        "[{}] 분석 완료 (측정 상태: {}, 관여 판테온 읽기 범위: {}, 실행 부작용: 0건, 감사 순번: #{}).",
+        "[{}] 분석 완료 (측정 상태: {}, 관여 FDAI 에이전트 읽기 범위: {}, 실행 부작용: 0건, 감사 순번: #{}).",
         skill.title_ko,
         m_status,
         skill.pantheon_agents.join("·"),

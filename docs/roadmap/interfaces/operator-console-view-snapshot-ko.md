@@ -1,7 +1,7 @@
 ---
 title: Operator Console - View Snapshot Contract
 translation_of: operator-console-view-snapshot.md
-translation_source_sha: ee50910b53c2b487b8498ef0ae414afb4e7a8563
+translation_source_sha: 45e0da968fec4a76d3626b6f7276cf3ea8515560
 translation_revised: 2026-11-30
 ---
 
@@ -38,7 +38,8 @@ Rust Console은 `POST /api/v1/chat/stream`에 다음 필드를 보냅니다.
 #### 13.4.2 Progressive 답변 검증
 
 글은 모델이 쓰는 동안 바로 보입니다. 그다음 Operator 서비스가 두 번째 모델 없이 이름, 숫자, 주장을 근거와
-비교합니다(`crates/core/fdai-domain-core/src/conversation_grounding/`).
+비교합니다(`crates/core/fdai-domain-core/src/conversation_grounding/`). 마지막 단어가 빠진 이름은 이어지는 이름이 하나뿐일 때
+먼저 채워 넣어서 답을 다시 쓰지 않게 합니다.
 
 1. 답이 통과합니다.
 2. 추론이나 예측인 답에는 그렇다고 밝히는 문장을 덧붙입니다.
@@ -49,7 +50,7 @@ Rust Console은 `POST /api/v1/chat/stream`에 다음 필드를 보냅니다.
 응답에는 `v_claim_passed`, `v_claim_retried_passed`, `fail_closed_verified_evidence` 같은 확인 결과와 이유가
 들어갑니다. 마지막 글만 저장합니다.
 
-#### 13.4.2.1 결정론적 AnswerPlan
+#### 13.4.2.1 규칙 기반 AnswerPlan
 
 **구현되지 않았습니다.** 답의 구성, 길이, 형식을 정하는 계획은 없습니다. 모델의 근거 계획은 어떤 기록을 읽을지만
 정합니다.

@@ -27,13 +27,13 @@ translation_revised: 2026-10-01
 ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 ## 환경(Environments)
 
-승격은 **단방향** (`dev → staging → prod`) 이며 **아티팩트 단위** 입니다: staging을
-통과한 동일한 서명된 이미지가 prod로 승격됩니다 - 절대 환경별로 재빌드하지 않습니다.
+실제 적용 전환은 **단방향** (`dev → staging → prod`) 이며 **아티팩트 단위** 입니다: staging을
+통과한 동일한 서명된 이미지가 prod로 전환됩니다 - 절대 환경별로 재빌드하지 않습니다.
 Staging은 prod 토폴로지를 미러링하여 shadow 평가가 대표성을 갖도록 합니다.
 
 | 환경 | 목적 | 자율성 수준 |
 |------|------|-------------|
-| `dev` | 개발 및 통합 검증 | 권위 있는 승격 상태, 동일한 risk/HIL 게이트 |
+| `dev` | 개발 및 통합 검증 | 권위 있는 실제 적용 상태, 동일한 risk/HIL 게이트 |
 | `staging` | pre-prod 검증, 신규 규칙/액션 shadow 평가 (prod 미러) | shadow, 선택적 강제 적용 |
 | `prod` | 라이브 운영 | 저위험은 강제 적용; 고위험은 HIL |
 
@@ -235,7 +235,7 @@ Staging은 prod 토폴로지를 미러링하여 shadow 평가가 대표성을 �
   배포는 롤아웃 전에 정확한 소스 개정 번호, 신뢰하는 서명 작업 흐름, 증명 및 이미지
   다이제스트를 계속 검증합니다.
 - **근거 재사용**: 배포 검증기가 소스와 근거를 수락하면 일치하는 기존 검증 다이제스트를
-  다시 빌드하지 않고 승격합니다. 적용되는 최신성 요건과 정책을 다시 확인합니다. 로컬 검증
+  다시 빌드하지 않고 실제 적용으로 전환합니다. 적용되는 최신성 요건과 정책을 다시 확인합니다. 로컬 검증
   캐시, PR 검사 또는 이미지 태그만으로는 배포 권한을 얻을 수 없습니다.
 - **아티팩트 레지스트리**: 이미지와 그 SBOM/증명을 명시적 보존 정책으로 유지하여 어떤
   prod 개정 번호도 추적·재검증 가능.
@@ -246,7 +246,7 @@ Staging은 prod 토폴로지를 미러링하여 shadow 평가가 대표성을 �
   수락하지 않습니다. Private-runner 실행기 계획은 하나의 출처 개정 번호를 attested GHCR
   다이제스트로 해석합니다. OCI 검증은 workflow 토큰을 프로세스 내부에서 mode 0700의 일시적
   Docker 구성 안의 mode 0600 파일로 렌더링하고 프로세스 인자나 출력에 넣지 않으며 단계가 끝날 때
-  자격 증명 디렉터리를 제거합니다. 계획은 명시적 승격
+  자격 증명 디렉터리를 제거합니다. 계획은 명시적 실제 적용 전환
   입력이 있을 때만 해당 exact 대상을 가져오기하며 ACR Terraform 출력 또는 검증된 배포 Job
   이미지를 정확한 Azure login host로 정규화합니다. 이후 ACR 다이제스트가 동일한지 검증하고
   Terraform에 연결합니다. Exact 적용은 protected 계획에 기록된 이미지를 promote하거나 교체할
@@ -263,10 +263,10 @@ Staging은 prod 토폴로지를 미러링하여 shadow 평가가 대표성을 �
   인벤토리 새로 고침은 검토된 실제 Job 템플릿으로 안정 ARM 시작 작업을 호출하고 정식
   `inventory` 컨테이너 이미지만 바꿉니다. 컨테이너 이름, 명령, 환경을 교체하는 CLI 이미지
   단축 경로는 사용하지 않습니다.
-- **승격 게이트 체크리스트** (모두 통과 필수): T0-engine과 risk-gate 단위 테스트가 커버리지
+- **실제 적용 조건 체크리스트** (모두 통과 필수): T0-engine과 risk-gate 단위 테스트가 커버리지
   바에서 green; IaC + 의존성 + 시크릿 스캔 클린; shadow 평가에서 **정책 위반 escape 0**
   + 회귀 스위트 통과; staging SLO 건강.
-- 새로운 자율 액션의 **강제 적용 승격**은 **별도의 명시적 승인** - 코드 배포가 강제 적용을
+- 새로운 자율 액션의 **강제 적용 전환**은 **별도의 명시적 승인** - 코드 배포가 강제 적용을
   자동 활성화하지 않음(기본은 shadow 유지,
   [security-and-identity-ko.md](../architecture/security-and-identity-ko.md) 참조).
 
@@ -279,7 +279,7 @@ id, 구독, 컴포넌트 tag, 이미지 다이제스트 및 개정 번호를 검
 실패하면 복구 개정 번호를 자동 생성하고 검증합니다. 비정상 기준은 적용을 차단합니다. SLO 구간
 트래픽 롤백은 계속 목표 설계입니다.
 
-- **Core (Container Apps revisions)**: 트래픽 스플릿에 의한 **canary**. 단계로 승격(예: 5% →
+- **Core (Container Apps revisions)**: 트래픽 스플릿에 의한 **canary**. 단계로 전환(예: 5% →
   25% → 100%) 하며 헬스 신호로 게이팅. SLO burn, 에러율 급증, 가드 메트릭 상승 시 **자동
   롤백**([goals-and-metrics-ko.md](../architecture/goals-and-metrics-ko.md)).
 - **Console (정적 호스팅)**: **blue/green** - 새 버전을 기존 옆에 게시하고 원자적으로 컷오버.
@@ -292,7 +292,7 @@ id, 구독, 컴포넌트 tag, 이미지 다이제스트 및 개정 번호를 검
   두 번 적용하지 않습니다. 연결은 10초 안에 실패하고 잠금 대기는 5분 안에 실패하며 protected
   migration 단계는 20분 안에 종료됩니다. 2시간 배포 예산이 첫 migration deadline이 되지 않습니다.
   Operator migration이 성공하면 배포는 별도의 Core-image Job을 실행해
-  변경 불가능한 리포지토리 catalog projection을 결정론적으로 새로 고칩니다. 이 행은 검토된 참조
+  변경 불가능한 리포지토리 catalog projection을 정해진 규칙대로 새로 고칩니다. 이 행은 검토된 참조
   선언을 설명할 뿐 finding, inventory, incident, readiness 또는 실행 권한을 만들지 않습니다.
 
 ## 릴리스와 롤백(release and Rollback)
@@ -317,8 +317,8 @@ id, 구독, 컴포넌트 tag, 이미지 다이제스트 및 개정 번호를 검
 - **액션 롤백**: PR-네이티브 액션은 git으로 되돌림; stateful 액션(예: DB DR)은 액션당 롤백 경로
   (스냅샷/복제본 복원)를 따르고 종료 전에 액션의 stop-condition에 대해 **복원을 검증**.
 - **Rule-catalog 롤백**: 규칙은 catalog-as-code이며 버전 관리; 나쁜 규칙 세트는 업데이트
-  파이프라인으로 되돌림. 규칙 세트 승격은 **회귀 스위트가 escape 0으로 통과** 를 요구; 실패한
-  회귀는 승격을 블록하거나 규칙 세트를 강등 (
+  파이프라인으로 되돌림. 규칙 세트 실제 적용 전환은 **회귀 스위트가 escape 0으로 통과** 를 요구; 실패한
+  회귀는 실제 적용 전환을 블록하거나 규칙 세트를 강등 (
   [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md) 참조).
 
 ## 컨트롤 플레인 재해 복구(Disaster 복구)
@@ -363,7 +363,7 @@ point-in-time 복원이 아닙니다. 각 운영 배포는 명시적 이벤트 �
   `infra/` HCL이 소유합니다([tech-stack-ko.md](../architecture/tech-stack-ko.md) 참조).
 - [x] Compute 대상 - **해결: Azure Container Apps + Jobs**. AKS는 custom networking,
   DaemonSet, GPU 같은 측정된 요구가 생길 때만 재검토합니다.
-- [ ] 강제 적용 승격을 위한 canary 스텝 함수와 자동 롤백 임계값.
+- [ ] 강제 적용 전환을 위한 canary 스텝 함수와 자동 롤백 임계값.
 - [x] Azure 원격 상태와 신원 - **해결: 비공개 Storage 백엔드 + VNet Managed Host에
   연결된 안정적인 배포 UAMI**, 환경별 상태 키. 비-Azure 대상의 per-CSP 신원은 TBD;
       [FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)

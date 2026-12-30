@@ -33,7 +33,7 @@
   const CONTROL = {
     "시나리오 · 복구 검증 통과율": "Scenario and recovery checks passed",
     "독립 효과 · 결과 사후 검증": "Effects checked independently",
-    "영향 반경 · 안전 심사 준수": "Blast radius and safety review met",
+    "영향 범위 · 안전 심사 준수": "Blast radius and safety review met",
   };
 
   /** The record names the server writes for the sources of an answer (`source_label`). */
@@ -56,6 +56,8 @@
       const more = rest ? list(rest) : "";
       return korean(more) ? "" : `${mark || ""}${n} ${CHAT_RECORD[what]}${more ? `, ${more}` : ""}`;
     }],
+    [re("수집한 리소스: 전체 #건\\(#개 유형\\) · 실패 #건 · 중지/할당해제 #건 · 최근 24h 변경 #건"), (_, all, kinds, failed, stopped, changed) =>
+      `Collected resources: ${all} of ${count(kinds, "type")}, ${failed} failed, ${stopped} stopped or deallocated, ${changed} changed in 24 hours`],
     [re("기록 #종 조회 · (.+)"), (_, n, check) => (CHAT_CHECK[check] ? `${count(n, "kind")} of records read, ${CHAT_CHECK[check]}` : "")],
     [re("(?:변경 #건|# changes) · 생성 # · 수정 # · 삭제 # \\(한국 시간\\)"), (_, a, b, made, changed, gone) => `${a || b} changes: ${made} created, ${changed} updated, ${gone} deleted (KST)`],
     // Overview
@@ -67,7 +69,7 @@
     [/^미래 예측 \(\+(\d+)m\)$/, (_, n) => `Forecast (+${n}m)`],
     [/^\+(\d+)분 \(미측정\)$/, (_, n) => `+${n} min (not measured)`],
     [re("관찰 모드 ~% · 실행 모드 ~% \\(운영 이력 #건 기준\\)"), (_, a, b, n) => `Observe mode ${a}%, execution mode ${b}% (from ${count(n, "record")} of the operations history)`],
-    [/^(\d)\. (시나리오 · 복구 검증 통과율|독립 효과 · 결과 사후 검증|영향 반경 · 안전 심사 준수)(?::? (?:([\d.]+%)|(미측정)))?$/,
+    [/^(\d)\. (시나리오 · 복구 검증 통과율|독립 효과 · 결과 사후 검증|영향 범위 · 안전 심사 준수)(?::? (?:([\d.]+%)|(미측정)))?$/,
       (_, i, name, p, none) => `${i}. ${CONTROL[name]}${p ? ` ${p}` : none ? ", not measured" : ""}`],
     [re("FDAI가 평가하지 않는 수집 규칙 #건"), (_, n) => `${n} collected rules that FDAI does not evaluate`],
     [re("미충족·주의 #건"), (_, n) => `${n} not met or need attention`],
@@ -116,8 +118,8 @@
     [/^보안 하위 보기 전환: (.+?)([\d,]+(?: CP)?)?$/, (_, view, n) => whole([view], (v) => `Security view: ${v}${n ? ` ${n}` : ""}`)],
     [/^대상 잠금: 확인 - (.+) 논리 잠금$/, (_, target) => `Target lock: verified, ${target} locked`],
     [/^2단계 감사: 확인 - 이력 #([\d,]+) 연결됨$/, (_, n) => `Two-phase audit: verified, linked to record #${n}`],
-    [/^(사전 모의 검증|중지 조건|롤백 검증|영향 반경|대상 잠금|중복 실행 방지|2단계 감사): (확인|미확인) - (.+)$/, (_, what, ok, why) => whole([why], (w) => `${{
-      "사전 모의 검증": "Dry run", "중지 조건": "Stop condition", "롤백 검증": "Rollback", "영향 반경": "Blast radius", "대상 잠금": "Target lock", "중복 실행 방지": "No double run", "2단계 감사": "Two-phase audit" }[what]}: ${ok === "확인" ? "verified" : "not verified"}, ${w}`)],
+    [/^(사전 모의 검증|중지 조건|롤백 검증|영향 범위|대상 잠금|중복 실행 방지|2단계 감사): (확인|미확인) - (.+)$/, (_, what, ok, why) => whole([why], (w) => `${{
+      "사전 모의 검증": "Dry run", "중지 조건": "Stop condition", "롤백 검증": "Rollback", "영향 범위": "Blast radius", "대상 잠금": "Target lock", "중복 실행 방지": "No double run", "2단계 감사": "Two-phase audit" }[what]}: ${ok === "확인" ? "verified" : "not verified"}, ${w}`)],
     [re("실측 실행 #건 \\(정상 #건\\)( · .+)?"), (_, n, ok, rest) => `${count(n, "measured run")} (${ok} healthy)${rest ? `, ${tr(rest.slice(3))}` : ""}`],
     [re("실측 소요\\(표본 #건\\): 중앙 (\\S+) · p95 (\\S+)"), (_, n, med, p95) => `duration (${count(n, "sample")}): median ${med}, p95 ${p95}`],
     [re("리소스 동기화 진행 이력(?: · #단계)?"), (_, n) => `Resource sync history${n ? `, ${count(n, "step")}` : ""}`],
@@ -159,7 +161,7 @@
     [/^([\w .:/-]+) 조치$/, (_, what) => `Remediation: ${what}`],
 
     // Trust routing, ontology, architecture, blast radius
-    [re("T0 결정론 규칙 즉시 처리 · ~% \\(#건 · LLM 미사용 · 비용 \\$0\\)"), (_, p, n) => `T0, handled by rules: ${p}% (${n}, no LLM, cost $0)`],
+    [re("T0 정해진 규칙 즉시 처리 · ~% \\(#건 · LLM 미사용 · 비용 \\$0\\)"), (_, p, n) => `T0, handled by rules: ${p}% (${n}, no LLM, cost $0)`],
     [re("T1 정책·온톨로지 정밀 분류 · ~% \\(#건 · 정상 # · 승인요청 #\\)"), (_, p, n, ok, ask) => `T1, classified by policy and ontology: ${p}% (${n}, ${ok} normal, ${count(ask, "approval request")})`],
     [re("T2 잔여 모호성 AI 추론 · ~% \\(#건 · 안전 보류 #건\\)"), (_, p, n, held) => `T2, AI reasoning for unclear cases: ${p}% (${n}, ${held} held for safety)`],
     [re("(.+) · T0 규칙 즉시 ~% \\(#건 · AI 미사용\\)"), (_, what, p, n) => whole([what], (w) => `${w}: ${p}% by T0 rules (${n}, no AI)`)],
@@ -180,7 +182,7 @@
     [re("전체 관계 보기 \\(#\\)"), (_, n) => `See all relations (${n})`],
     [/^(\S+) · (.+) \[(.+)\]$/, (_, name, kind, group) => (korean(name + group) ? "" : whole([kind], (k) => `${name}, ${k} [${group}]`))],
     [re("#단계 잔여 영향 리소스 #개 목록으로 이동"), (_, s, n) => `Go to the other ${count(n, "affected resource")} in step ${s}`],
-    [/^(\d)\. ((?:담당자 명시적|격리 연결|독립 지표|영향 반경 · Rego).+?)(?: · |: )([a-z].+)$/, (_, i, step, detail) => whole([step], (s) => `${i}. ${s}: ${detail}`)],
+    [/^(\d)\. ((?:담당자 명시적|격리 연결|독립 지표|영향 범위 · Rego).+?)(?: · |: )([a-z].+)$/, (_, i, step, detail) => whole([step], (s) => `${i}. ${s}: ${detail}`)],
 
     // Labs
     [re("변경 \\+#건 반영 · (.+) · 읽기 전용 격리"), (_, n, scope) => whole([scope], (s) => `${count(n, "change")} added, ${s}, read-only and isolated`)],
@@ -211,7 +213,7 @@
     // Settings
     [re("접속 # · 등록 # · 관측 #"), (_, a, b, c) => `${a} signed in, ${b} registered, ${c} observed`],
     [re("사용자 · 관측 주체 디렉터리 \\(접속 #명 · 등록 #명 · 관측 #개 · 담당자 접근 (.+)\\)"), (_, a, b, c, st) => `Users and observed identities (${a} signed in, ${b} registered, ${c} observed, owner access: ${tr(st)})`],
-    [/^(.+) · 바인딩 키: (\S+)$/, (_, src, key) => whole([src], (s) => `${s}, variable: ${key}`)],
+    [/^(.+) · 연결 키: (\S+)$/, (_, src, key) => whole([src], (s) => `${s}, variable: ${key}`)],
     [re("이미 단방향 알림 채널 #건이 연결되어 있습니다\\. 추가 채널이 필요할 때만 새 앱을 만들거나 웹훅을 등록하세요\\."), (_, n) => `${count(n, "one-way alert channel")} already connected. Make a new app or add a webhook only if you need another channel.`],
     [re("알림 채널 #건 연결됨"), (_, n) => `${count(n, "alert channel")} connected`],
     [re("Tier 1 도메인 #개 감시"), (_, n) => `Watching ${count(n, "Tier 1 domain")}`],
@@ -254,7 +256,7 @@
       return korean(by) ? "" : `Live event detected: ${tr(what)} (${by})`;
     }],
     [/^(리소스와 연결 관계|인시던트와 승인|대화 전달과 AI 호출) · (.+)$/, (_, what, facts) => whole([what, facts], (w, f) => `${w}: ${f}`)],
-    [/^(\d)-Hop 영향 반경 시뮬레이션 표시 중$/, (_, n) => `Showing the ${n}-hop blast radius simulation`],
+    [/^(\d)-Hop 영향 범위 시뮬레이션 표시 중$/, (_, n) => `Showing the ${n}-hop blast radius simulation`],
     [re("#건 \\(취약점 #건 포함\\)"), (_, n, v) => `${n} (${count(v, "vulnerability", "vulnerabilities")} included)`],
     [re("◀ 마지막 기록 구간 보기 \\((\\S+) · #건\\)"), (_, at, n) => `◀ Show the last period with records (${at}, ${count(n, "record")})`],
     [/^(\S+ drift) 점검$/, (_, what) => `Check of ${what}`],
@@ -339,7 +341,7 @@
     [/^(\d)단계 파급 · (.+)$/, (_, s, kind) => whole([kind], (k) => `Step ${s} effect, ${k}`)],
     [/^변경 중심 대상 \((.+)\)$/, (_, kind) => whole([kind], (k) => `Center of the change (${k})`)],
     [/^조회 전용 시뮬레이션입니다\. '(.+)' 경로의 '(.+)' 관계를 통해 (\d)단계 범위에서 영향을 받는 (.+) 리소스이며, 7대 안전장치 및 사전 승인 검증 대상입니다\.$/, (_, path, link, s, kind) => whole([link, kind], (l, k) => `This is a read-only simulation. The change reaches this resource (${k}) in step ${s}, through the '${l}' relation on the path '${path}'. It needs the 7 safeguards and an approval first.`)],
-    [/^조회 전용 시뮬레이션입니다\. (.+) '(.+)' 변경 전 7대 안전장치\(중지 조건·검증된 롤백·영향 반경 한도·드라이런·잠금·멱등키·2단계 감사\) 및 담당자 승인 검증이 필수입니다\.$/, (_, kind, name) => whole([kind], (k) => `This is a read-only simulation. A change to '${name}' (${k}) needs the 7 safeguards (stop condition, tested rollback, blast radius limit, dry run, lock, idempotency key, two-phase audit) and the approval of an owner.`)],
+    [/^조회 전용 시뮬레이션입니다\. (.+) '(.+)' 변경 전 7대 안전장치\(중지 조건·검증된 롤백·영향 범위 한도·드라이런·잠금·멱등키·2단계 감사\) 및 담당자 승인 검증이 필수입니다\.$/, (_, kind, name) => whole([kind], (k) => `This is a read-only simulation. A change to '${name}' (${k}) needs the 7 safeguards (stop condition, tested rollback, blast radius limit, dry run, lock, idempotency key, two-phase audit) and the approval of an owner.`)],
     [re("1단계 # · 2단계 # · 3단계 #(?: · (A\\d))?"), (_, a, b, c, lv) => `Step 1: ${a}, step 2: ${b}, step 3: ${c}${lv ? `, ${lv}` : ""}`],
     [re("(.+) · (.+) · (A\\d) \\((1단계 .+)\\)"), (_, name, kind, lv, steps) => whole([kind, steps], (k, s) => `${name}, ${k}, ${lv} (${s})`)],
     [re("전체 #건 중 (.+) 비중입니다\\."), (_, n, what) => whole([what], (w) => `Share of '${w}' in all ${count(n, "record")}.`)],
@@ -368,6 +370,10 @@
     [re("현재 화면 \\((\\d+)px → (\\d+)px\\)"), (_, a, b) => `This screen (${a}px → ${b}px)`],
     [/^하루 (\S+) \((저장됨|기본값)\)$/, (_, amount, kind) => `${amount} a day (${kind === "저장됨" ? "saved" : "default"})`],
     [/^(\S+) · 연결 차수 (\d+)$/, (_, name, n) => `${name}, ${count(n, "link")}`],
+    [/^실측 자료 기반 Bragi 답변 작성 중… \(([\d.]+)초\)$/, (_, n) => `Bragi is writing the answer from the records… (${n} s)`],
+    [/^AI 모델에 요청이 많아 잠시 기다리는 중… \(([\d.]+)초\)$/, (_, n) => `The AI model is busy, waiting a moment… (${n} s)`],
+    [/^실측 자료 확보 \(Azure 리소스 ([\d,]+)건 · 미해결 인시던트 ([\d,]+)건 · 감사 ([\d,]+)건\) · Bragi 답변 작성 중…$/,
+      (_, a, b, c) => `Records read (${count(a, "Azure resource")}, ${count(b, "open incident")}, ${count(c, "audit record")}). Bragi is writing the answer…`],
   ];
 
   window.fdaiV1I18n.registerRules(RULES.map(([pattern, fn]) => [pattern, (...m) => fn(...m) || m[0]]), true);

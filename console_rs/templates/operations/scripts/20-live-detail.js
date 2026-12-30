@@ -187,7 +187,13 @@
           ["확인이 끝나면 장애 대응 화면에서 결과를 남기고 종료하세요. 보안 장애는 자동으로 종료되지 않습니다.", "Then record the result and close the incident on the Incidents screen. A security incident never closes by itself."],
         ];
       }
-      if (/resource_health|service_health/.test(rule)) {
+      if (/service_health/.test(rule)) {
+        return [
+          OPS_HEALTH_TEXT.serviceissue.next,
+          ["Azure가 복구를 보고하면 자동으로 해결 처리됩니다.", "The incident is resolved automatically when Azure reports the recovery."],
+        ];
+      }
+      if (/resource_health/.test(rule)) {
         return [
           ["중단 직전에 사람이 중지하거나 삭제했는지 아래의 변경 기록에서 확인하세요.", "Check in the changes below whether a person stopped or deleted it just before."],
           ["Azure가 복구를 보고하면 자동으로 해결 처리됩니다. 리소스를 이미 지웠다면 장애 대응 화면에서 직접 종료하세요.", "The incident is resolved automatically when Azure reports the recovery. If the resource was deleted, close the incident yourself on the Incidents screen."],

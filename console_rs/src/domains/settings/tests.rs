@@ -1864,3 +1864,16 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
     }
 }
 include!("settings_tests_tail.rs");
+
+#[test]
+fn one_model_for_chat_and_analysis_is_said_and_a_missing_one_too() {
+    use super::part2_merge_models_catalog_and_ver::say_shared_model;
+    let mut policy = serde_json::Map::new();
+    say_shared_model(&mut policy, Some("only".to_string()));
+    assert_eq!(policy["shared_model"], "only");
+    say_shared_model(&mut policy, None);
+    assert!(policy["shared_model"].is_null());
+    policy.insert("active_primary".to_string(), json!({ "publisher": "OpenAI", "family": "deep" }));
+    say_shared_model(&mut policy, Some("only".to_string()));
+    assert!(policy["shared_model"].is_null());
+}

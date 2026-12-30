@@ -497,7 +497,7 @@ resource "azurerm_policy_virtual_machine_configuration_assignment" "encryption_c
             actionType: "governance.policy.batch_vm_backup",
             riskClass: "A2 · 백업 보호 일괄 등록 (무중단 · 과금 발생)",
             rollback: "az backup protection disable --backup-management-type AzureIaasVM --delete-backup-data false",
-            stopCondition: "Vault 생성 실패 또는 백업 정책 바인딩 오류 시 즉시 중단",
+            stopCondition: "Vault 생성 실패 또는 백업 정책 연결 오류 시 즉시 중단",
             before: [
               `- policyDefinitionName = ${pid} (${policyKo})`,
               `- complianceState = NonCompliant (${cnt} VMs · Azure Backup 미등록)`,
@@ -1053,7 +1053,7 @@ done`;
           stopCondition: "DNS 해석 실패 또는 앱 연결 오류 시 즉시 중단",
           blastRadius: blast,
           before: [`- storage_account(${resLeaf}).private_endpoints = []`],
-          after: [`+ private_endpoint = pe-${resLeaf}-blob (VNet 서브넷 바인딩)`, `+ private_dns_zone = privatelink.blob.core.windows.net`],
+          after: [`+ private_endpoint = pe-${resLeaf}-blob (VNet 서브넷 연결)`, `+ private_dns_zone = privatelink.blob.core.windows.net`],
           cliCmd: `set -euo pipefail
 SUB_ID="${subId}"
 SA_ID="${armId || `/subscriptions/${subId}/resourceGroups/${rgName}/providers/Microsoft.Storage/storageAccounts/${resLeaf}`}"
@@ -1291,14 +1291,14 @@ fi`,
           riskClass: "A1 · 사후 검증 (읽기 전용)",
           mode: "shadow",
           rollback: drift ? "변경 없음 (종결된 기준선 유지 상태)" : "해당 없음 (조회 명령만 제공)",
-          stopCondition: drift ? "신규 드리프트 재감지 시 즉시 조사 재개" : "해당 없음 (조회 명령만 제공)",
+          stopCondition: drift ? "설정이 다시 달라지면 즉시 조사 재개" : "해당 없음 (조회 명령만 제공)",
           blastRadius: blast,
-          before: [drift ? `- 대상(${resLeaf}): 설정 기준선 이탈 감지 이력` : opsTx(`- 대상(${resLeaf}): 장애 발생 이력`, `- Target (${resLeaf}): incident on record`)],
-          after: [drift ? `+ 현재 상태: 기준선 정합화 완료 · 정기 드리프트 감시 유지` : opsTx(`+ 기록된 상태: ${cur.status}`, `+ Recorded state: ${opsEnOf(cur.status)}`)],
+          before: [drift ? `- 대상(${resLeaf}): 기준과 달라진 설정 감지 이력` : opsTx(`- 대상(${resLeaf}): 장애 발생 이력`, `- Target (${resLeaf}): incident on record`)],
+          after: [drift ? `+ 현재 상태: 기준선 정합화 완료 · 정기 설정 변경 감시 유지` : opsTx(`+ 기록된 상태: ${cur.status}`, `+ Recorded state: ${opsEnOf(cur.status)}`)],
           cliCmd: subId !== "<subscription-id>"
             ? `# 구독 정책 준수 요약 확인 (읽기 전용)\naz policy state summarize --subscription "${subId}" --query "results.{nonCompliantResources:nonCompliantResources, nonCompliantPolicies:nonCompliantPolicies}" -o table`
             : `# 운영 기준선 및 최신 인벤토리 정합 상태 확인 (읽기 전용)\naz account list --query "[].{name:name, id:id, state:state}" -o table`,
-          terraformHcl: `# Terraform 상태와 실제 리소스 간 드리프트 재검증 (변경 없음)\nterraform plan -refresh-only`,
+          terraformHcl: `# Terraform 상태와 실제 리소스의 차이를 다시 확인 (변경 없음)\nterraform plan -refresh-only`,
         };
       }
 
@@ -1319,7 +1319,7 @@ fi`,
           : isHashedResourceName(resLeaf)
           ? `# 저장된 대상 이름(${resLeaf})은 해시 값이라 리소스를 검색할 수 없습니다. 구독과 상태를 확인하세요 (읽기 전용)\naz account list --query "[].{name:name, id:id, state:state}" -o table`
           : `# 대상(${resLeaf}) 리소스 검색 (읽기 전용)\naz resource list${subId !== "<subscription-id>" ? ` --subscription "${subId}"` : ""} --query "[?contains(name, '${resLeaf}')].{name:name, type:type, rg:resourceGroup}" -o table`,
-        terraformHcl: `# 대상(${resLeaf}) 기준선 드리프트 확인\nterraform plan -refresh-only`,
+        terraformHcl: `# 대상(${resLeaf}) 설정이 기준과 다른지 확인\nterraform plan -refresh-only`,
       };
     }
 
@@ -1513,7 +1513,10 @@ fi`,
       if (!targets.length) return;
       let ownerName = "";
       if (kind === "assign") {
-        ownerName = (window.prompt(`선택한 ${targets.length}건에 지정할 담당자 이름 또는 이메일을 입력하세요:`, "sre-oncall") || "").trim();
+        ownerName = await window.fdaiPeoplePicker.ask({
+          title: opsTx(`장애 ${targets.length}건의 담당자`, `Owner of ${targets.length} incidents`),
+          action: opsTx("담당자 정하기", "Set the owner"),
+        });
         if (ownerName.length < 2) return;
       }
       const labelMap = { exempt: "30일 기한부 예외 일괄 적용", assign: `담당자(${ownerName}) 일괄 지정` };

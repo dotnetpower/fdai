@@ -124,7 +124,7 @@ const WARNING_COPY: Record<
   ko: {
     expiring_soon: {
       title: "기능 라이선스 만료 임박",
-      detail: "읽기 전용 모드로 전환되지 않도록 만료 전에 갱신된 토큰을 발급하고 바인딩하십시오.",
+      detail: "읽기 전용 모드로 전환되지 않도록 만료 전에 갱신된 토큰을 발급하고 연결하십시오.",
     },
     expired: {
       title: "평가 기간 또는 기능 라이선스가 만료되었습니다",

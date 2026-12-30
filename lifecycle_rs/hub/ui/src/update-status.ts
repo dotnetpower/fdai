@@ -172,7 +172,7 @@ export function describeIntegrity(result: IntegrityResult, locale: HubLocale = "
               tr(
                 locale,
                 "Operator-override promotions return to shadow mode until then.",
-                "그때까지 운영자 재정의 승격은 shadow 모드로 전환됩니다.",
+                "그때까지 운영자 재정의 단계 전환은 shadow 모드로 전환됩니다.",
               ),
             ]
           : []),

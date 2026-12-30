@@ -101,7 +101,7 @@ translation_revised: 2026-12-27
 | <span id="f08-1">F08.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 카탈로그가 액션마다 위험과 되돌리는 방법을 설명합니다. 실행기는 그중 16개를 수행합니다. [`README.md`](../../../rule-catalog/action-types/README.md) | Azure, 2026년 12월 | 나머지 액션은 설명뿐이며, 요청하면 거절합니다. |
 | <span id="f08-2">F08.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 비용, 용량, 복원력 전문 에이전트가 의견을 내고 Odin이 조정합니다. [`domain.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/domain.rs) | 테스트에서만 | 계획과 오퍼레이터의 선택 비교. |
 | <span id="f08-3">F08.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 발견 항목, 신호, 사람, 일정이 작업을 시작합니다. 저장한 Python 작업은 실행마다 승인을 받아 일정대로 실행됩니다. [`tasks.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tasks.rs) | Azure의 Python 작업, 2026년 12월 | 여러 단계 워크플로에는 실행기가 없습니다. |
-| <span id="f08-4">F08.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Thor가 안전장치를 확인하고 dry run을 한 뒤 사람에게 묻고 변경합니다. Heimdall이 효과를 확인하고 Vidar가 되돌립니다. [`thor.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/thor.rs) | Azure, 2026년 12월, 현재 안전장치 이전 | 현재 안전장치를 Azure에서 실행한 적이 없습니다. 승격 근거가 있는 액션 유형이 없습니다. |
+| <span id="f08-4">F08.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Thor가 안전장치를 확인하고 dry run을 한 뒤 사람에게 묻고 변경합니다. Heimdall이 효과를 확인하고 Vidar가 되돌립니다. [`thor.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/thor.rs) | Azure, 2026년 12월, 현재 안전장치 이전 | 현재 안전장치를 Azure에서 실행한 적이 없습니다. 실제 적용 근거가 있는 액션 유형이 없습니다. |
 
 ## F09. 운영자 조사 및 협업
 
@@ -121,7 +121,7 @@ translation_revised: 2026-12-27
 | <span id="f10-3">F10.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 사람이 규칙을 켜고 끄며, 후보를 등록하고, 두 번째 사람이 확인한 뒤 활성화합니다. [`rule.rs`](../../../crates/core/fdai-agents/src/rule.rs) | 로컬 | 예외에는 한 사람만 필요합니다. 규칙 검증 요청을 읽는 것이 없습니다. |
 | <span id="f10-4">F10.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 문서가 원인과 규칙의 초안이 되며, 사람이 처리할 때까지 비활성입니다. [`document_causal_distiller.rs`](../../../console_rs/src/repos/governance/document_causal_distiller.rs) | 로컬 | 초안을 사실과 비교하는 검사와 출처의 철회. |
 
-## F11. 평가 및 학습과 승격
+## F11. 평가 및 학습과 실제 적용 전환
 
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|

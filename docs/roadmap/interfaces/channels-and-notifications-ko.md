@@ -1,8 +1,8 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 7a3f17d30406e095c7cd2d0ee91c1353c3e4f5d3
-translation_revised: 2026-12-26
+translation_source_sha: 122a999b39b974699d0b665614ff13be00b9788e
+translation_revised: 2026-12-30
 ---
 
 # 채널과 알림(Channels and Notifications)
@@ -10,8 +10,8 @@ translation_revised: 2026-12-26
 이 문서는 FDAI가 화면 밖에서 사람에게 연락하는 방법을 설명합니다. 어떤 채널이 있고, 각 채널이 무엇을 전달할 수
 있으며, 어떤 규칙을 지켜야 하는지 다룹니다.
 
-> **현재 상태(2026-12-27 확인):** Core는 Slack, Microsoft Teams, 일반 웹훅, 이메일로 알림을 보냅니다. Slack에서
-> FDAI와 채팅할 수 있습니다. 승인은 Console에서만 합니다. Teams 채팅, Slack이나 Teams에서 하는 승인, 호출 서비스,
+> **현재 상태(2026-12-30 확인):** Core는 Slack, Microsoft Teams, Telegram, 일반 웹훅, 이메일로 알림을 보냅니다. Slack과
+> Telegram에서 FDAI와 채팅할 수 있습니다. 승인은 Console에서만 합니다. Teams 봇, 메신저에서 하는 승인, 호출 서비스,
 > SMS, Direct Line 채널, 보낸 사람 등록, 구성 파일로 정하는 라우팅은 구현되지 않았습니다. 제거된 Python 설계는
 > [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/channels-and-notifications-ko.md)에 있습니다.
 
@@ -36,9 +36,10 @@ translation_revised: 2026-12-26
 
 | 발신 코드 | 파일 | 보내는 것 |
 |-----------|------|-----------|
-| 운영 알림 | `services_rs/core-control-plane/src/operational_alert_dispatcher.rs` | 관찰 프로그램의 알림을 Slack, Teams, 웹훅, 이메일로 보냅니다. |
+| 운영 알림 | `services_rs/core-control-plane/src/operational_alert_dispatcher.rs` | 관찰 프로그램의 알림을 Slack, Teams, Telegram, 웹훅, 이메일로 보냅니다. |
 | 긴급 알림 | `services_rs/core-control-plane/src/realtime_admin_alert_bridge.rs` | 보안 알림을 구성된 주소로, Slack은 Operator 서비스를 거쳐 보냅니다. |
 | Slack | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack 봇으로 채팅 답과 알림을 보냅니다. |
+| Telegram 질문 | `services_rs/operator-service/src/telegram_gateway.rs` | Telegram 봇에 온 메시지를 읽고, 연결한 개인 채팅에 답합니다. |
 | 보고서 | `console_rs/` | 예약된 보고서 이메일을 보냅니다. |
 
 메시지를 보냈다고 무언가를 바꿀 권한이 생기지 않습니다.
@@ -72,6 +73,7 @@ translation_revised: 2026-12-26
 | **Console** | Microsoft Entra 로그인과 역할 | A1, A2, A3 | 구현됨 |
 | **Slack** | Slack 서명, Slack 사용자와 FDAI 사람을 잇는 구성 | A2, A3. A1은 설계만 있음 | A2와 A3 구현됨 |
 | **Teams** | 같은 테넌트 로그인 | A2, A4. A1과 A3은 설계만 있음 | A2 구현됨 |
+| **Telegram** | 설정 화면에서 여는 일회용 코드 링크 | A2, A3. A1은 절대 안 됨 | 구현됨 |
 | **이메일** | 없음 | A2, A4. A1은 절대 안 됨 | 구현됨 |
 | **일반 웹훅** | 없음 | A2 | 구현됨, 서명 없음 |
 | **호출 서비스, SMS, Direct Line** | - | A2 | 구현되지 않음 |
@@ -85,8 +87,29 @@ translation_revised: 2026-12-26
 
 ### 4.2 Rich 스레드 및 전달 행동
 
-Slack 답은 질문의 스레드를 쓰며, 답이 진행 메시지 하나를 대신합니다. Teams 알림은 Adaptive Card입니다. 채널마다
-무엇을 보여줄 수 있는지 설명하는 공통 형식은 구현되지 않았습니다.
+Slack 답은 질문의 스레드를 쓰며, 답이 진행 메시지 하나를 대신합니다. Teams 알림은 Adaptive Card입니다.
+
+공유 클라우드 어댑터의 `alert_mail/chat.rs`가 알림을 쉬운 말로 바꿉니다. 무슨 일인지, 도움이 되는 사실 몇
+가지, 할 일, 추적 정보의 순서입니다. Telegram, Slack, Teams는 같은 내용을 각자의 모양으로 그립니다.
+
+| 채널 | 알림 | 질문에 대한 답 |
+|------|------|----------------|
+| **Telegram** | 표가 있는 Rich 메시지 또는 기본 서식 | 제목, 목록, 표와 버튼 최대 두 개 |
+| **Slack** | 항목과 버튼이 있는 블록 | 글, 첫 번째 표는 표 블록 |
+| **Teams** | 사실, 버튼, 접는 추적 정보가 있는 Adaptive Card | 없음 |
+
+- **채널이 모양을 거부하면** 같은 메시지를 더 단순한 모양으로 다시 보내며, 마지막은 서식 없는 글입니다.
+- **Telegram 서식** (`FDAI_TELEGRAM_FORMAT`): `auto`는 일대일 채팅에 Rich 메시지를, 그룹에 기본 서식을
+  보냅니다. 오래된 앱은 Rich 메시지를 보여 주지 못하는데 Telegram은 오류를 알리지 않기 때문입니다.
+- **콘솔이 열리는 곳** (`FDAI_ALERT_CONSOLE_REACH`): `auto`는 설치의 네트워크 방식과 주소를 봅니다. 콘솔이
+  사내망에서만 열리면 메시지에 자세한 내용을 함께 담습니다. 연결한 Telegram 일대일 채팅에서는 버튼을 누르면
+  답장으로 보냅니다. 다른 사람이 열 수 있는 주소가 없으면 링크를 넣지 않고, 추적 정보에
+  주소를 등록하는 곳을 적습니다.
+- **구독**: 설치가 구독을 둘 이상 관찰하면 메시지에 구독 이름을 표시합니다.
+- **한 메시지에 담은 여러 알림**: 같은 Azure 점검에서 함께 시작된 알림은 표 하나가 됩니다. 표에는 리소스와 그
+  점검에서 중요한 값(예: 열린 포트)이 있습니다. 처음 다섯 건은 늘 보이고 나머지는 펼쳐서 봅니다. 리소스 그룹이
+  모두 같으면 표 위에 한 번만, 다르면 각 이름 아래에 적습니다. Telegram 기본
+  서식과 Slack은 목록으로 보여 줍니다. 들어가지 않는 항목은 건수로 알립니다.
 
 ### 4.3 영속 회신 전달 및 어댑터 컨트롤
 
@@ -106,9 +129,11 @@ Slack 답은 질문의 스레드를 쓰며, 답이 진행 메시지 하나를 �
 
 - `https` 주소만 받고, 내부 네트워크 주소는 거부합니다.
 - 같은 알림은 심각도가 오르지 않는 한 5분 안에 다시 보내지 않습니다.
-- 1분에 같은 종류는 3건, 전체는 6건까지만 보냅니다.
+- 1분에 같은 종류는 3건, 전체는 6건까지만 보냅니다. 심각도가 치명적인 알림은 같은 크기의 한도를 따로 쓰므로 덜
+  급한 알림 때문에 기다리지 않습니다.
+- 기다리는 메시지가 여럿이면 가장 급한 것부터 보냅니다.
 - 계속 실패하는 채널은 몇 분 동안 멈춥니다.
-- Slack, Teams, 웹훅은 심각도가 높음 또는 치명적인 알림만 받습니다. 이메일은 이메일 설정이 정합니다.
+- Slack, Teams, Telegram, 웹훅은 심각도가 높음 또는 치명적인 알림만 받습니다. 이메일은 이메일 설정이 정합니다.
 
 ### 5.1 오디언스 파생 (channel-as-audience)
 
@@ -119,7 +144,7 @@ Slack 답은 질문의 스레드를 쓰며, 답이 진행 메시지 하나를 �
 
 ### 5.2 능동적 이해관계자 브리핑 (A4 종합)
 
-별도 브리핑은 **구현되지 않았습니다.** Console에는 보고서 네 가지가 있고 일정에 맞춰 보낼 수 있습니다.
+별도 브리핑은 **구현되지 않았습니다.** Console에는 보고서 다섯 가지가 있고 일정에 맞춰 보낼 수 있습니다.
 [보고](reporting-subsystem-ko.md)를 참고하세요.
 
 ## 6. 라우팅 정책 (config-driven)
@@ -135,10 +160,11 @@ Rust에서는 주소를 구성하면 채널이 켜집니다.
 |------|------|
 | `FDAI_SLACK_OPS_WEBHOOK_URL`, `FDAI_SLACK_WEBHOOK_URL` | Slack |
 | `FDAI_TEAMS_OPS_ENDPOINT`, `FDAI_TEAMS_WEBHOOK_URL` | Teams |
+| `FDAI_TELEGRAM_BOT_TOKEN`과 `FDAI_TELEGRAM_CHAT_ID`(둘 다 필요) | Telegram |
 | `FDAI_ALERT_WEBHOOK_URL` | 일반 웹훅 |
 | [7.2](#72-보고서와-알림-이메일은-microsoft-365로-발송합니다) 참고 | 이메일 |
 
-Owner는 Console의 설정 > 연동에서 Slack과 Teams 주소를 정할 수 있습니다. 구성된 채널이 모두 알림을 받으며, 우선
+Owner는 Console의 설정 > 연동에서 Slack, Teams, Telegram 연결을 정할 수 있습니다. 구성된 채널이 모두 알림을 받으며, 우선
 채널이나 대체 채널은 없습니다.
 
 **구현되지 않은 것.** 승인 부하 계획, 방해 금지 시간, 묶어 보내기, 다시 알리기, 경로마다 채널이 있는지 시작할 때
@@ -152,6 +178,7 @@ Owner는 Console의 설정 > 연동에서 Slack과 Teams 주소를 정할 수 �
 | 채널 | 참고 |
 |------|------|
 | **Teams** | Teams Workflows 주소로 보내기만 합니다. |
+| **Telegram** | `api.telegram.org`의 Bot API를 씁니다. Operator가 새 메시지를 가져오므로 밖에서 들어오는 주소가 필요 없습니다. 연결한 개인 채팅에만 답하고, 답은 데이터를 읽기만 합니다. 그룹은 누구나 들어올 수 있어 알림만 보냅니다. Telegram은 봇마다 읽는 프로그램을 하나만 허용하므로, Operator 복제본이 둘이면 하나가 읽는 동안 다른 하나는 기다립니다. 봇 토큰이 요청 주소에 들어가므로 이 주소는 로그, 기록, 메시지에 남기지 않습니다. 개발용 컴퓨터에 저장한 토큰은 질문에 답하고 테스트 메시지를 보내지만 알림은 보내지 않습니다. |
 | **Slack** | 웹훅이나 봇으로 알림을 보냅니다. 구성에 있는 사용자는 버튼으로 알림을 확인하거나 미룰 수 있습니다. |
 | **이메일** | Microsoft 365나 HTTPS 중계 주소로 보내기만 합니다([7.2](#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)). 승인 링크는 넣지 않습니다. |
 | **일반 웹훅** | 알림과 심각도, Console 링크가 든 JSON입니다. 서명이 없으므로 받는 쪽은 누가 보냈는지 확인할 수 없습니다. |
@@ -159,11 +186,41 @@ Owner는 Console의 설정 > 연동에서 Slack과 Teams 주소를 정할 수 �
 ### 7.1 Teams 준비 상태는 카테고리별로 보고합니다
 
 > **현재 Rust 런타임:** Teams는 단방향입니다. Rust Console은 알림용 Workflows 웹훅을 연결하고 Core가 그 주소로
-> 보냅니다. Operator 서비스에는 동작하는 Teams 채팅이 없습니다. 그래서 Console은 Teams 봇을 제공하지 않고, Azure
-> Bot을 만들지 않으며, Teams의 승인과 채팅을 준비된 상태로 보고하지 않습니다.
+> 보냅니다. Operator 서비스에는 Teams 봇이 없어 채널에서 FDAI에 말을 걸 수 없습니다. Console은 Azure Bot을 만들지
+> 않으며, Teams의 승인을 준비된 상태로 보고하지 않습니다. Console의 채팅은 Teams 안에서 열 수
+> 있습니다([7.1.1](#711-teams-안에서-여는-console-채팅)).
 
 **설계입니다.** Teams의 승인과 채팅은 준비 상태를 따로 보여야 합니다. 절반만 구성된 승인 경로는 약한 경로가 아니라
 사용할 수 없는 경로로 봅니다.
+
+#### 7.1.1 Teams 안에서 여는 Console 채팅
+
+개인용 탭이 Console의 채팅 화면을 Teams 안에 그대로 보여 주므로 표와 차트가 똑같이 보입니다. 스위치
+`FDAI_CONSOLE_TEAMS_TAB`은 기본으로 꺼져 있습니다. 소유자(Owner)가 **설정 > 외부 연동 > Teams**에서 켭니다.
+
+- **프레임.** 스위치가 켜져 있는 동안 `/teams`와 `/chat`만 `frame-ancestors`에 `teams.microsoft.com`,
+  `*.teams.microsoft.com`, `*.cloud.microsoft`를 적습니다. 다른 화면과 다른 사이트는 계속 막혀 있습니다.
+- **로그인.** `/teams`는 로그인 전에 열리며 데이터를 담지 않습니다. Microsoft 로그인 화면은 프레임 안에서 열리지 않으므로
+  Console의 평소 로그인을 새 창으로 엽니다. 새 앱 등록이나 권한, 동의는 필요 없습니다. 역할은 브라우저와 똑같이 확인합니다.
+- **링크.** 다른 Console 화면으로 가는 링크는 새 창으로 엽니다. 승인은 계속 Console에서 합니다.
+- **앱 파일.** Console이 자기 주소를 넣은 앱 패키지를 만듭니다. 앱 ID는 주소로만 정해지므로 나중에 다시 올리면 같은 앱이
+  업데이트됩니다.
+
+**관리자가 할 단계입니다.**
+
+1. 스위치를 켜고 앱 파일을 받습니다. Console에는 신뢰할 수 있는 인증서를 쓰는 `https` 주소가 필요합니다.
+2. Teams 관리 센터의 **Teams 앱 > 앱 관리**에서 **새 앱 업로드**를 누르고 파일을 고릅니다.
+3. 모두의 메뉴에 FDAI를 두려면 **설정 정책**의 고정된 앱에 추가합니다.
+
+**사설 주소를 쓰는 Console입니다.** 사용자는 사내망이나 VPN에 연결해야 합니다. 브라우저로 여는 Teams는 공개 페이지이고,
+Edge와 Chrome은 공개 페이지가 프레임 안에서 사설 주소를 여는 것을 막습니다. Edge 146 이상에서는 관리자가
+`LocalNetworkAccessPermissionsPolicyDefaultEnabled`를 켜고 `LocalNetworkAccessAllowedForUrls`에
+`https://teams.microsoft.com`과 `https://teams.cloud.microsoft`를
+넣습니다([Microsoft Edge 안내](https://learn.microsoft.com/deployedge/ms-edge-local-network-access)). 정책이 없으면 탭 위의
+**브라우저에서 열기**로 채팅을 새 창에서 엽니다. Teams 데스크톱 앱에는 이 정책이 필요하지 않을 것으로 봅니다. 공개 주소와 사설
+주소 모두 실제 Teams 테넌트에서는 아직 시험하지 않았습니다.
+
+이 기능보다 먼저 설치한 Console은 다음 업데이트 때 `/teams` 경로가 열립니다.
 
 ### 7.2 보고서와 알림 이메일은 Microsoft 365로 발송합니다
 
@@ -302,8 +359,9 @@ Core의 알림 이메일은 다음 규칙을 따릅니다.
 
 | 항목 | 이 저장소에 있음 | 배포에서 정함 |
 |------|------------------|---------------|
-| Slack, Teams, 웹훅, 이메일 발신 코드 | 예 | 주소와 자격 증명 |
+| Slack, Teams, Telegram, 웹훅, 이메일 발신 코드 | 예 | 주소와 자격 증명 |
 | Slack 채팅 | 예 | Slack 앱과 사용자 구성 |
+| Telegram 채팅 | 예 | 봇 토큰과 연결한 채팅 |
 | Console 승인 | 예 | 승인자 역할을 가진 사람 |
 | Microsoft 365나 중계 주소로 보내는 이메일([7.2](#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)) | 예 | 사서함과 받는 사람 |
 | 호출 서비스, SMS, Direct Line, Slack이나 Teams의 승인 | 아니요 | - |
@@ -317,7 +375,8 @@ Core의 알림 이메일은 다음 규칙을 따릅니다.
 ## 11. Localization (L2)
 
 - 알림 이메일의 언어는 Console에서 한국어나 영어로 고릅니다.
-- Slack과 Teams 알림은 알림을 만든 점검의 글을 그대로 씁니다. 언어와 채널별 템플릿은 구현되지 않았습니다.
+- Slack, Teams, Telegram 알림은 알림 이메일의 언어를 따릅니다. 영어 글만 있는 점검은 한국어 틀 안에 영어 글을
+  그대로 보여 줍니다.
 - id, 심각도, 리소스 이름은 언어와 관계없이 같습니다.
 
 ## 관련 문서

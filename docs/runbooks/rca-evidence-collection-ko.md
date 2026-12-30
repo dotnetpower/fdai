@@ -1,6 +1,6 @@
 ---
 title: RCA 근거 수집 런북
-description: 근본 원인 가설을 수락하기 전에 범위가 제한되고 출처를 인용할 수 있는 근거 집합을 구성하는 템플릿입니다.
+description: 추정 근본 원인을 수락하기 전에 범위가 제한되고 출처를 인용할 수 있는 근거 집합을 구성하는 템플릿입니다.
 translation_of: rca-evidence-collection.md
 translation_source_sha: 48dad24651773181f23079d8f71a6571b4df54bd
 translation_revised: 2026-10-22

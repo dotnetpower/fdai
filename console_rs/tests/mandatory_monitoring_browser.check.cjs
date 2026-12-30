@@ -14,13 +14,15 @@ const SHOTS = process.env.FDAI_MANDATORY_SHOTS || "";
 /** Only the fields the definitions API returns, so the page cannot rely on others. */
 const API_FIELDS = [
   "id", "section", "tier", "title_en", "title_ko", "priority", "azure_operations", "data_sources",
-  "criteria_ko", "rollout_mode", "mitre_techniques", "existing_det_refs",
+  "rollout_mode", "mitre_techniques", "existing_det_refs",
 ];
+/** Subject, title, criteria and risk come from the words file, as in the handler. */
+const WORDS = JSON.parse(fs.readFileSync(path.join(ROOT, "src/domains/governance/mandatory_words.json"), "utf8"));
 const DETECTORS = JSON.parse(fs.readFileSync(path.join(ROOT, "../rule-catalog/subscription-security/extended-148-detectors.json"), "utf8")).detectors;
 const detections = (c) => c.existing_det_refs.map((id) => DETECTORS.find((d) => d.id === id)).filter(Boolean)
   .map(({ id, rule_id, title_en, title_ko }) => ({ id, rule_id, title_en, title_ko }));
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "../rule-catalog/subscription-security/mandatory-controls.json"), "utf8")).controls
-  .map((c) => ({ ...Object.fromEntries(API_FIELDS.map((k) => [k, c[k]])), criteria_en: "English criteria", detections: detections(c) }));
+  .map((c) => ({ ...Object.fromEntries(API_FIELDS.map((k) => [k, c[k]])), ...WORDS[c.id], detections: detections(c) }));
 const RULES = DETECTORS.filter((d) => d.rule_id?.startsWith("sub-shield.")).filter((d, i, all) => all.findIndex((x) => x.rule_id === d.rule_id) === i)
   .map((d) => ({ id: d.rule_id, title_ko: d.title_ko, title_en: d.title_en, type: "subscription", source: "subscription-shield", severity: "high", detect_only: true, exemption_allowed: false, on: true, judged: true, violated: 0, checked: 1, at_ms: 1 }));
 const EVIL = "<img src=x onerror=\"window.__xss=1\">";
@@ -109,6 +111,8 @@ async function open(browser, origin, url, fx, viewport = { width: 1440, height: 
     if (pathname.endsWith("/rules/index")) return send({ data: { measurement_status: "measured", scope: null, checked_at_ms: 1, named_per_rule: 200, rules: RULES, hits: {}, findings: [] } });
     if (pathname.endsWith("/mandatory-monitoring-alert-intake")) return send(fx.intake);
     if (pathname.endsWith("/settings/logs/flow") && fx.flow) return send(fx.flow);
+    if (pathname.endsWith("/settings/defender-plans") && fx.defender) return send(fx.defender);
+    if (pathname.endsWith("/settings/logs/defender") && fx.plans) return send(fx.plans);
     return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
   });
   await p.goto(origin + url, { waitUntil: "load" });
@@ -185,20 +189,20 @@ async function readiness(browser, origin) {
 
 async function definitions(browser, origin) {
   const PANEL = "#rx .rx-panel";
-  const ROWS = "#rx .rx-row[data-open^='fdai.mon.']";
+  const ROWS = "#rx .sh-cell[data-open^='fdai.mon.']";
   const URL_24 = "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24";
   const loaded = (p, words) => p.waitForFunction((w) => document.querySelector("#rx")?.innerText.includes(w), words);
   const press = (p, value) => p.click(`#rx [data-fset="${value}"]`);
   for (const url of [URL_24, "/governance/rules?view=mandatory&control=fdai.mon.al-24"]) {
     const p = await open(browser, origin, url, {});
     await p.waitForSelector(`${PANEL} h3`);
-    await loaded(p, "먼저 설정할 것");
+    await loaded(p, "감시에 필요한 설정");
     check(`deep link opens the definition: ${url}`, await p.locator('#rx [role=tab][data-tab="watch"][aria-selected=true]').count() === 1);
     check("50 definitions", (await p.locator(ROWS).count()) === 50, await p.locator(ROWS).count());
     await p.evaluate(() => document.querySelectorAll("#rx .rx-panel details").forEach((d) => { d.open = true; }));
     const body = await p.innerText(PANEL);
     check("definition shows operations, DET and the setting", /recoveryservices/i.test(body) && body.includes("DET-075") && body.includes("정책에 등록하세요"), body.slice(0, 400));
-    check("panel says what the state means and what must be in place", body.includes("기준에 맞지 않는 상태가 발견됐습니다.") && body.includes("진단 설정 필요"), body.slice(0, 400));
+    check("panel says what the state means and what must be in place", body.includes("마지막 점검에서 기준과 다른 상태가 발견됐습니다.") && body.includes("진단 설정 필요"), body.slice(0, 400));
     check("related settings show their titles", body.includes("규칙 한도"));
     check("names in service text are shown as code", (await p.locator(`${PANEL} details code`).allInnerTexts()).includes("100"));
     check("a linked detection opens its rule", await p.waitForSelector(`${PANEL} [data-rule^="sub-shield."]`, { state: "attached", timeout: 5000 }).then(() => true, () => false));
@@ -211,15 +215,16 @@ async function definitions(browser, origin) {
     await p.waitForSelector(PANEL, { state: "detached" });
     check("closing returns focus to the row", await p.evaluate(() => document.activeElement?.dataset.open === "fdai.mon.al-24"), await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
     await shot(p, "definition-desktop", "#rx");
-    check("the headline counts what runs", (await p.innerText("#rx .rx-hero")).includes("21가지가 작동하고 있습니다"), await p.innerText("#rx .rx-hero"));
-    await press(p, "s=off");
-    check("not running filter", (await p.locator(ROWS).count()) === 29, await p.locator(ROWS).count());
-    await press(p, "s=");
-    await p.selectOption('#rx [data-fpick="area"]', "periodic_query");
-    check("area filter", (await p.locator(ROWS).count()) === 3);
-    await p.selectOption('#rx [data-fpick="area"]', "");
+    check("the headline counts what runs", (await p.innerText("#rx .rx-hero")).includes("관제 50개 중 21개 감시 중"), await p.innerText("#rx .rx-hero"));
+    check("the six subjects hold every control", (await p.locator("#rx .sh-sheet:not(.is-set) h3").count()) === 6);
+    await press(p, "s=blind");
+    check("what cannot be checked stands out and the rest stays in place", (await p.locator(`${ROWS}:not(.is-dim)`).count()) === 29 && (await p.locator(ROWS).count()) === 50, await p.locator(`${ROWS}:not(.is-dim)`).count());
+    await press(p, "s=blind");
+    check("a second click shows all again", (await p.locator(`${ROWS}.is-dim`).count()) === 0);
+    await p.click("#rx .rx-filter > summary");
     await p.selectOption('#rx [data-fpick="tier"]', "extended");
     check("extended filter", (await p.locator(ROWS).count()) === 15);
+    check("the filter menu stays open and says that a filter is set", await p.locator("#rx .rx-filter[open]").count() === 1 && (await p.innerText("#rx .rx-filter > summary")).includes("1"), await p.innerText("#rx .sh-bar"));
     await p.fill("#rx .rx-search", "no such control");
     await loaded(p, "조건에 맞는 항목이 없습니다");
     await p.fill("#rx .rx-search", "");
@@ -249,18 +254,18 @@ async function definitions(browser, origin) {
     await c.context().close();
   }
   const p = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-22", { lang: "en", readiness: OFFLINE }, { width: 390, height: 844 });
-  await loaded(p, "it is unknown whether they run now");
+  await loaded(p, "Unknown whether the checks run");
   await shot(p, "definition-panel-narrow-offline-en", "body");
   const en = await p.evaluate(() => document.querySelector("#rx").textContent);
   check("English definitions have no Korean", !HANGUL.test(en), en.match(/.{0,20}[\uAC00-\uD7A3].{0,20}/)?.[0]);
-  check("offline states are unknown and not counted", en.includes("Unknown, because the monitoring service did not answer.") && !en.includes("of them are running") && await p.locator('#rx [data-fset^="s="]').count() === 0);
+  check("offline states are unknown and not counted", en.includes("The state is unknown, because the monitoring service did not answer.") && !en.includes("checks are watching") && (await p.locator('#rx [data-fset^="s="]').evaluateAll((l) => l.map((x) => x.dataset.fset))).join() === "s=blind");
   await p.click("#rx [data-close]");
   check("definitions fit a narrow screen", await fits(p, "#rx"));
   await shot(p, "definition-narrow-offline-en", "#rx");
   await p.context().close();
 
   const dark = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring", { dark: true });
-  await loaded(dark, "먼저 설정할 것");
+  await loaded(dark, "감시에 필요한 설정");
   check("no link opens no panel", await dark.locator(PANEL).count() === 0);
   await shot(dark, "definition-dark", "#rx");
   await dark.context().close();
@@ -343,6 +348,63 @@ async function waysOut(browser, origin) {
   }
 }
 
+/** Defender plans of three subscriptions. Only an Owner gets buttons, and they open the setup window. */
+async function defenderPlans(browser, origin) {
+  const PANEL = "#rx .rx-panel", none = { unit_usd: null };
+  const plan = (name, needed, unit, unit_usd, subscriptions) => ({ name, needed, unit, unit_usd, subscriptions });
+  const plans = [
+    plan("StorageAccounts", true, "resource", 9.78, [{ id: "a", on: true, units: 2, usd: 19.56, scans_uploads: true }, { id: "b", on: false, units: 3, usd: 29.35, trial_days: 30 }, { id: "c", on: true, sub_plan: "PerTransaction", by_use: true }]),
+    plan("KeyVaults", true, "resource", 0.25, [{ id: "a", on: true, units: 1, usd: 0.25, trial_days: 12 }, { id: "b", on: true, units: 0, usd: 0 }]),
+    plan("AI", true, "million_tokens", 0.8, [{ id: "a", on: false, trial_days: 30 }]),
+    plan("VirtualMachines", false, "resource", 14.6, [{ id: "a", on: false, units: 5, usd: 73 }]),
+  ];
+  const report = { read_at_ms: Date.now(), prices_at_ms: Date.now(), unread: ["d"], plans };
+  const names = { a: "Production", b: EVIL, c: "Test", d: "Archive" };
+  for (const lang of ["ko", "en"]) {
+    const ko = lang === "ko";
+    const p = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring", { defender: { report, names }, lang }, ko ? undefined : { width: 390, height: 844 });
+    await p.click('#rx [data-open="defender:plans"]');
+    await p.waitForSelector(`${PANEL} .rx-plans`);
+    const totals = await p.innerText(`${PANEL} .rx-cost`);
+    // On: 19.56 + 0.25. Missing and needed: 29.35, without the 73 of a plan that monitoring does not need.
+    check(`totals hold only what is on or needed (${lang})`, totals.includes("$19.81") && totals.includes("$29.35") && !totals.includes("73"), totals);
+    await shot(p, `defender-${lang}`, PANEL);
+    for (const s of await p.locator(`${PANEL} .rx-plans summary`).all()) await s.click();
+    const body = await p.innerText(PANEL);
+    const words = ko ? ["3개 구독 중 1개 꺼짐", "모두 켜면 월 +$29.35", "처음 30일 무료", "무료 기간 12일 남음", "토큰 100만 개에 $0.80", "쓰는 만큼", "올린 파일 검사", "확인하지 못한 구독 1개", "Archive"]
+      : ["off in 1 of 3 subscriptions", "+$29.35 a month for all", "first 30 days free", "12 free days left", "$0.80 per million tokens", "by use", "scans of uploaded files", "1 subscription not read", "Archive"];
+    check(`plans tell their state and cost (${lang})`, words.every((w) => body.includes(w)), words.filter((w) => !body.includes(w)));
+    check(`nothing here changes a plan (${lang})`, !(await p.locator(`${PANEL} :is(form, input, .rx-act, .rx-btn)`).count()));
+    check(`no error, no foreign markup, fits (${lang})`, !p.errors.length && !(await p.evaluate(() => window.__xss)) && await fits(p, PANEL), p.errors);
+    if (!ko) check("no Korean in the English plans", !HANGUL.test(body), body.match(/.{0,20}[\uAC00-\uD7A3].{0,20}/)?.[0]);
+    await shot(p, `defender-open-${lang}`, PANEL);
+    await p.context().close();
+  }
+  // Without a price list there is a count and no cost, and above all no zero.
+  const blind = plans.map((x) => ({ ...x, ...none, subscriptions: x.subscriptions.map(({ usd, ...s }) => s) }));
+  const p = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring", { defender: { report: { ...report, prices_at_ms: null, plans: blind }, names }, lang: "ko" });
+  await p.click('#rx [data-open="defender:plans"]');
+  await p.waitForSelector(`${PANEL} .rx-plans`);
+  const body = await p.innerText(PANEL);
+  check("an unknown cost is not a zero", body.includes("계산 못함") && body.includes("가격표를 읽지 못함") && !body.includes("$"), body);
+  await p.context().close();
+  // An Owner: a button where a plan is off, an undo only where FDAI turned the plan on.
+  const step = (scope, name, phase, made) => ({ scope, records: [{ plan: name, phase, made, at_ms: report.read_at_ms + 1000 }] });
+  const setup = { may_change: true, bodies: { on: { StorageAccounts: {}, KeyVaults: {}, VirtualMachines: {} } }, workspaces: [], targets: [{ scope: "a", records: [] }, step("b", "KeyVaults", "applied", true)] };
+  setup.targets[0] = step("a", "VirtualMachines", "applied", true);
+  const o = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring", { defender: { report, names }, plans: setup, lang: "en" }, { width: 390, height: 844 });
+  await o.click('#rx [data-open="defender:plans"]');
+  await o.waitForSelector(`${PANEL} .rx-plans`);
+  for (const s of await o.locator(`${PANEL} .rx-plans summary`).all()) await s.click();
+  const links = await o.locator(`${PANEL} [data-job="setup-open"]`).evaluateAll((all) => all.map((b) => `${b.textContent} ${b.dataset.more}`));
+  check("an Owner gets a button only where it can do something", JSON.stringify(links) === JSON.stringify(["See the cost and turn on &scope=b&plan=StorageAccounts", "Undo &scope=b&plan=KeyVaults&do=undo", "Undo &scope=a&plan=VirtualMachines&do=undo"]), links);
+  const [popup] = await Promise.all([o.waitForEvent("popup"), o.locator(`${PANEL} [data-job="setup-open"]`).first().click()]);
+  check("the button opens the setup window for that plan", /\/setup\/logs\?item=defender&scope=b&plan=StorageAccounts&lang=en$/.test(popup.url()), popup.url());
+  check("the buttons fit on a phone", !o.errors.length && await fits(o, PANEL), o.errors);
+  await shot(o, "defender-owner", PANEL);
+  await o.context().close();
+}
+
 (async () => {
   let playwright;
   try {
@@ -365,7 +427,7 @@ async function waysOut(browser, origin) {
     console.error(`needs-infrastructure: ${e.message.split("\n")[0]}`);
     process.exit(2);
   }
-  for (const [name, run] of Object.entries({ readiness, definitions, intake, waysOut })) {
+  for (const [name, run] of Object.entries({ readiness, definitions, intake, waysOut, defenderPlans })) {
     try {
       await run(browser, origin);
     } catch (e) {

@@ -2480,8 +2480,8 @@ if [[ -n "${ENROLLMENT_TENANT:-}" ]] && {
   exit 2
 fi
 if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
-  if [[ -z "$RELEASE_HUB_URL" || -z "$RELEASE_VERSION" ]]; then
-    echo "ERROR: --publish-release-hub requires both --release-hub-url and --release-version" >&2
+  if [[ -z "$RELEASE_HUB_URL" || -z "$RELEASE_VERSION" || "$RELEASE_VERSION" == 0.0.0* ]]; then
+    echo "ERROR: --publish-release-hub requires both --release-hub-url and --release-version other than 0.0.0" >&2
     exit 2
   fi
 fi
@@ -3983,6 +3983,8 @@ ENV FDAI_REPO_ROOT=/app \
     FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
     FDAI_CONSOLE_V1_HOST=0.0.0.0 \
     FDAI_CONSOLE_V1_PORT=5290
+ARG FDAI_PRODUCT_VERSION=""
+ENV FDAI_PRODUCT_VERSION=${FDAI_PRODUCT_VERSION}
 USER 65532:65532
 EXPOSE 5290
 ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]
@@ -4009,7 +4011,7 @@ DOCKER_EOF
   # The images run as an unprivileged user, so a strict umask on this machine must not reach them.
   chmod -R a+rX "$WORK"/*
   acr_retry az acr login -n "$ACR_NAME" >/dev/null
-  docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}" "$WORK"
+  docker build -f "$WORK/Dockerfile.stack" --target console --build-arg "FDAI_PRODUCT_VERSION=${RELEASE_VERSION}" -t "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target operator -t "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target core -t "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "$WORK"
   acr_retry docker push "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
@@ -6810,8 +6812,8 @@ MIG_PRIV_DOCKER_EOF
           STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} does not let the Microsoft 365 mail approval return"
           _WL_OK=0
         fi
-        if [[ "$_WL_OK" -eq 1 ]] && ! fdai_easy_auth_allows_path "${FDAI_CONSOLE_ICON_PATHS[@]}" <<<"$_AUTH_CUR"; then
-          STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} hides the FDAI icon from the browser"
+        if [[ "$_WL_OK" -eq 1 ]] && ! fdai_easy_auth_allows_path "${FDAI_CONSOLE_OPEN_PATHS[@]}" <<<"$_AUTH_CUR"; then
+          STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} hides the FDAI icon or the Teams start page"
           _WL_OK=0
         fi
         if [[ "$_WL_OK" -eq 1 ]] && { ! fdai_easy_auth_observer_paths_match "$OBSERVER_RELAY" <<<"$_AUTH_CUR" \
@@ -6943,10 +6945,14 @@ MIG_PRIV_DOCKER_EOF
     CORE_PRIVATE_ENV_ARGS+=("FDAI_OBSERVE_RGS=${OBSERVE_RGS}")
   fi
 
+  # The database address without any credential, so that the system map can show which app uses it.
+  DATABASE_HOST_LABEL="${PG_HOST:-$CA_POSTGRES_NAME}"
+
   CORE_APP_ENV=(
     FDAI_EXECUTION_VENUE=deployed
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
     FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
+    "FDAI_DATABASE_HOST=${DATABASE_HOST_LABEL}"
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
     "FDAI_CONNECTOR_EDGE_HMAC_KEY=secretref:${FDAI_KV_OBSERVER_KEY_SECRET}"
     "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
@@ -7090,6 +7096,7 @@ MIG_PRIV_DOCKER_EOF
     "FDAI_API_AUDIENCE=api://${APP_ID}"
     FDAI_DATABASE_URL=secretref:fdai-database-url
     FDAI_STATE_STORE_DSN=secretref:fdai-database-url
+    "FDAI_DATABASE_HOST=${DATABASE_HOST_LABEL}"
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token
     "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
@@ -7131,6 +7138,7 @@ MIG_PRIV_DOCKER_EOF
     FDAI_ALLOW_RUNTIME_5432_MUTATION=1
     FDAI_DATABASE_URL=secretref:fdai-database-url
     FDAI_STATE_STORE_DSN=secretref:fdai-database-url
+    "FDAI_DATABASE_HOST=${DATABASE_HOST_LABEL}"
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token
     "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
@@ -7337,7 +7345,7 @@ MIG_PRIV_DOCKER_EOF
     exit 1
   fi
 
-  _AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH" "${FDAI_CONSOLE_ICON_PATHS[@]}")
+  _AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH" "${FDAI_CONSOLE_OPEN_PATHS[@]}")
   [[ "$OBSERVER_RELAY" != "on" ]] || _AUTH_OPEN_PATHS+=("${FDAI_OBSERVER_PATHS[@]}")
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
   TEMP_FILES+=("$AUTH_CFG")

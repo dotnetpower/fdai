@@ -40,19 +40,24 @@ pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/01b-account-menu.js"),
     include_str!("../assets/js/shell/01c-first-discovery.js"),
     include_str!("../assets/js/shell/01d-outbound-paths.js"),
+    include_str!("../assets/js/shell/01e-access-gaps.js"),
     include_str!("../assets/js/shell/02a-chat-side-panes.js"),
     include_str!("../assets/js/shell/02b-agent-mentions.js"),
     include_str!("../assets/js/shell/02c-screen-text.js"),
     include_str!("../assets/js/shell/02-chat-drawer.js"),
     include_str!("../assets/js/shell/03-ontology-graph.js"),
+    include_str!("../assets/js/shell/04a-icon-catalog.js"),
+    include_str!("../assets/js/shell/04a-product-icons.js"),
     include_str!("../assets/js/shell/04-panels-and-settings.js"),
     include_str!("../assets/js/shell/04b-parts.js"),
+    include_str!("../assets/js/shell/04c-canvas.js"),
     include_str!("../assets/js/shell/05-svg-and-charts.js"),
     include_str!("../assets/js/shell/06-tooltips-and-zoom.js"),
     include_str!("../assets/js/shell/07-jobs-and-highlight.js"),
     include_str!("../assets/js/shell/08-bootstrap-and-utils.js"),
     include_str!("../assets/js/shell/09-extensions.js"),
     include_str!("../assets/js/shell/10-tail.js"),
+    include_str!("../assets/js/shell/11-people-picker.js"),
 );
 pub const LIVE_CLIENT_JS: &str = concat!(
     include_str!("../assets/js/live/01-hydration-and-pulse.js"),
@@ -82,6 +87,8 @@ pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/20-page-text-ai-chat.js"),
     include_str!("../assets/js/i18n-catalog/20-page-text-resource-screens.js"),
     include_str!("../assets/js/i18n-catalog/21-resource-screen-patterns.js"),
+    include_str!("../assets/js/i18n-catalog/22-concept-names.js"),
+    include_str!("../assets/js/i18n-catalog/23-page-text-remaining.js"),
 );
 pub const I18N_JS: &str = concat!(
     include_str!("../assets/js/i18n/01-exact-dictionary.js"),
@@ -388,6 +395,7 @@ pub fn router() -> Router<AppState> {
         .route("/apple-touch-icon.png", get(serve_root_icon))
         .route("/azure-icons/{*path}", get(serve_azure_icon))
         .route("/agent-icons/{*path}", get(serve_agent_icon))
+        .route("/vendor-icons/{*path}", get(serve_vendor_icon))
 }
 
 fn domain_asset_kind(domain_path: &str) -> Option<(&str, &'static str)> {
@@ -669,7 +677,7 @@ async fn serve_azure_icon(
     headers: HeaderMap,
     AxumPath(rel): AxumPath<String>,
 ) -> Response {
-    serve_contained_file(&state.azure_icons_dir, &rel, &headers).await
+    serve_icon("azure-icons", &state.azure_icons_dir, &rel, &headers).await
 }
 
 async fn serve_agent_icon(
@@ -677,7 +685,47 @@ async fn serve_agent_icon(
     headers: HeaderMap,
     AxumPath(rel): AxumPath<String>,
 ) -> Response {
-    serve_contained_file(&state.agent_icons_dir, &rel, &headers).await
+    serve_icon("agent-icons", &state.agent_icons_dir, &rel, &headers).await
+}
+
+async fn serve_vendor_icon(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(rel): AxumPath<String>,
+) -> Response {
+    let dir = state.workspace_root.join("console_rs/assets/vendor-icons");
+    serve_icon("vendor-icons", &dir, &rel, &headers).await
+}
+
+mod embedded_icons {
+    include!(concat!(env!("OUT_DIR"), "/embedded_icons.rs"));
+}
+
+/// The icon as it was when this program was built.
+pub(crate) fn embedded_icon(route: &str, rel: &str) -> Option<&'static [u8]> {
+    let key = format!("{route}/{rel}");
+    let icons = embedded_icons::EMBEDDED_ICONS;
+    icons.binary_search_by(|(name, _)| (*name).cmp(key.as_str())).ok().map(|at| icons[at].1)
+}
+
+/// Icons come from the program itself, because the folder it runs from can be of another version. A
+/// file on disk is used for names the program does not carry, and first while templates are reloaded.
+async fn serve_icon(route: &str, dir: &Path, rel: &str, headers: &HeaderMap) -> Response {
+    let own = embedded_icon(route, rel);
+    if own.is_none() || crate::template_loader::dev_reload_enabled() {
+        let from_disk = serve_contained_file(dir, rel, headers).await;
+        if own.is_none() || from_disk.status() != StatusCode::NOT_FOUND {
+            return from_disk;
+        }
+    }
+    let key = PathBuf::from(format!("embedded:{route}")).join(rel);
+    if let Some(hit) = contained_file_cache().read().await.get(&key) {
+        return build_cached_file_response(hit, headers);
+    }
+    let entry = cached_static_file(Bytes::from_static(own.unwrap_or_default()), content_type_for_path(&key));
+    let response = build_cached_file_response(&entry, headers);
+    remember_file(key, entry).await;
+    response
 }
 
 fn sanitize_relative_path(raw: &str) -> Option<PathBuf> {
@@ -772,6 +820,33 @@ fn build_cached_file_response(entry: &CachedStaticFile, headers: &HeaderMap) -> 
     resp
 }
 
+fn cached_static_file(raw: Bytes, content_type: &'static str) -> CachedStaticFile {
+    let gzip = if is_compressible_content_type(content_type) && raw.len() >= MIN_GZIP_COMPRESS_BYTES {
+        gzip_compress_bytes(&raw, Compression::default())
+            .filter(|gz| gz.len() < raw.len())
+            .map(Bytes::from)
+    } else {
+        None
+    };
+    CachedStaticFile { etag: fnv1a_etag_hex(&raw), raw, gzip, content_type, inserted_at: Instant::now() }
+}
+
+/// Keeps a small file in memory. The oldest one leaves when the cache is full.
+async fn remember_file(key: PathBuf, entry: CachedStaticFile) {
+    if entry.raw.len() > MAX_ICON_CACHE_BYTES {
+        return;
+    }
+    let mut guard = contained_file_cache().write().await;
+    if guard.len() >= MAX_ICON_CACHE_ENTRIES && !guard.contains_key(&key) {
+        if let Some(oldest_key) =
+            guard.iter().min_by_key(|(_, e)| e.inserted_at).map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
+    }
+    guard.insert(key, entry);
+}
+
 async fn serve_contained_file(base_dir: &Path, rel: &str, headers: &HeaderMap) -> Response {
     let Some(clean_rel) = sanitize_relative_path(rel) else {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
@@ -795,40 +870,39 @@ async fn serve_contained_file(base_dir: &Path, rel: &str, headers: &HeaderMap) -
     }
     match tokio::fs::read(&file_canon).await {
         Ok(bytes) => {
-            let content_type = content_type_for_path(&file_canon);
-            let etag = fnv1a_etag_hex(&bytes);
-            let gzip = if is_compressible_content_type(content_type)
-                && bytes.len() >= MIN_GZIP_COMPRESS_BYTES
-            {
-                gzip_compress_bytes(&bytes, Compression::default())
-                    .filter(|gz| gz.len() < bytes.len())
-                    .map(Bytes::from)
-            } else {
-                None
-            };
-            let entry = CachedStaticFile {
-                raw: Bytes::from(bytes),
-                gzip,
-                etag,
-                content_type,
-                inserted_at: Instant::now(),
-            };
+            let entry = cached_static_file(Bytes::from(bytes), content_type_for_path(&file_canon));
             let resp = build_cached_file_response(&entry, headers);
-            if !dev_reload && entry.raw.len() <= MAX_ICON_CACHE_BYTES {
-                let mut guard = contained_file_cache().write().await;
-                if guard.len() >= MAX_ICON_CACHE_ENTRIES && !guard.contains_key(&candidate) {
-                    if let Some(oldest_key) = guard
-                        .iter()
-                        .min_by_key(|(_, e)| e.inserted_at)
-                        .map(|(k, _)| k.clone())
-                    {
-                        guard.remove(&oldest_key);
-                    }
-                }
-                guard.insert(candidate, entry);
+            if !dev_reload {
+                remember_file(candidate, entry).await;
             }
             resp
         }
         Err(_) => (StatusCode::NOT_FOUND, "Not Found").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn icons_come_from_the_program_when_the_folder_lacks_them() {
+        let empty = std::env::temp_dir().join("fdai-no-such-icon-folder");
+        for (route, name) in [
+            ("azure-icons", "log-analytics-workspaces.svg"),
+            ("azure-icons", "resource-graph.svg"),
+            ("vendor-icons", "kind-firewall.svg"),
+            ("agent-icons", "thor.svg"),
+        ] {
+            let found = serve_icon(route, &empty, name, &HeaderMap::new()).await;
+            assert_eq!(found.status(), StatusCode::OK, "{route}/{name}");
+            assert_eq!(found.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        }
+        for name in ["no-such.svg", "README.md"] {
+            let missing = serve_icon("azure-icons", &empty, name, &HeaderMap::new()).await;
+            assert_eq!(missing.status(), StatusCode::NOT_FOUND, "{name}");
+        }
+        let outside = serve_icon("azure-icons", &empty, "../Cargo.toml", &HeaderMap::new()).await;
+        assert_eq!(outside.status(), StatusCode::FORBIDDEN);
     }
 }

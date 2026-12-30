@@ -23,6 +23,7 @@ fn arg_generation_diff_detects_all_five_pq02_drifts_and_elevates_non_ci_callers(
             String::from("/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Web/sites/app"),
             false,
         )]),
+        firewall_query: super::database_firewalls::GENERATION,
         ..ArgSecuritySnapshot::default()
     };
 

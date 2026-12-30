@@ -428,7 +428,7 @@ pub async fn fetch_rca(
             competing_hypotheses.push(json!({
                 "verdict": "abstained",
                 "verdict_label": "근거 부족 보류",
-                "title": format!("{title_ko} — 직접 원인 가설"),
+                "title": format!("{title_ko} — 직접 추정 원인"),
                 "supporting": format!("인시던트 투영 이력 {history_count}건 관측 ({})", human_actor_meta(&actor).0),
                 "missing_or_refuting": "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집 (0 대체·추측 확정 금지)"
             }));
@@ -519,7 +519,7 @@ pub async fn fetch_rca(
                 "scope_note": if has_direct_evidence {
                     String::from("연결된 상태 전이 및 온톨로지 기준 영향 범위 확인")
                 } else {
-                    String::from("직접 인과 경로 미확정으로 영향 반경 추측 보류 (미측정)")
+                    String::from("직접 인과 경로 미확정으로 영향 범위 추측 보류 (미측정)")
                 }
             },
             "linked_hil": filter_linked_hil_for_case(&hil_items, &target_hint, "")
@@ -587,7 +587,7 @@ pub async fn fetch_rca(
                 .map(ToString::to_string)
                 .unwrap_or_else(|| {
                     if h_rule.is_empty() {
-                        String::from("정책 위반 원인 가설")
+                        String::from("정책 위반 추정 원인")
                     } else {
                         humanize_rule_id_ko(&h_rule)
                     }
@@ -632,8 +632,8 @@ pub async fn fetch_rca(
                 "history_count": repeat_count,
                 "actor": h.get("actor").and_then(Value::as_str).unwrap_or("Mimir"),
                 "target_icon": h_icon,
-                "title": format!("{rule_ko} 위반 원인 가설"),
-                "title_ko": format!("{rule_ko} 위반 원인 가설"),
+                "title": format!("{rule_ko} 위반 추정 원인"),
+                "title_ko": format!("{rule_ko} 위반 추정 원인"),
                 "summary": cause_raw,
                 "summary_ko": if cause_ko.is_empty() { cause_raw.to_string() } else { cause_ko },
                 "status": "grounded",
@@ -670,7 +670,7 @@ pub async fn fetch_rca(
                     { "offset": format!("#{h_seq}"), "kind": "hypothesis", "title": format!("{rule_ko} 위반 식별"), "source": h.get("actor_role").and_then(Value::as_str).unwrap_or("원인 분석 엔진 (Mimir)"), "timestamp": created_at, "is_causal": true }
                 ],
                 "competing_hypotheses": [
-                    { "verdict": "adopted", "verdict_label": "정책 근거 확인", "title": rule_ko, "supporting": cause_raw, "missing_or_refuting": "OPA Rego 결정론 규칙 평가로 검증됨 (감시 전용)" }
+                    { "verdict": "adopted", "verdict_label": "정책 근거 확인", "title": rule_ko, "supporting": cause_raw, "missing_or_refuting": "OPA Rego 정해진 규칙 평가로 검증됨 (감시 전용)" }
                 ],
                 "evidence_citations": [
                     { "source_tag": format!("감사 #{h_seq}"), "title": format!("{rule_ko} (rca.hypothesis)"), "summary": cause_raw, "timestamp": created_at, "tab": "audit", "audit_seq": h_seq }
@@ -898,6 +898,7 @@ pub async fn fetch_conversations(
                 "web" => "웹 콘솔",
                 "teams" => "Microsoft Teams",
                 "slack" => "Slack",
+                "telegram" => "Telegram",
                 _ => "채널",
             };
             let status_ko = match state.to_ascii_lowercase().as_str() {
@@ -1290,7 +1291,7 @@ pub async fn fetch_reports(
                     1,
                     10_000,
                     json!({
-                        "kind": "검토 권고",
+                        "kind": "검토 권장 사항",
                         "severity": sev_disp,
                         "tone": "sec",
                         "title": format!("진행 중 장애 {num} 원인 확정 및 대응 점검"),
@@ -1313,7 +1314,7 @@ pub async fn fetch_reports(
             3,
             cs_crit_high,
             json!({
-                "kind": "검토 권고",
+                "kind": "검토 권장 사항",
                 "severity": "높음",
                 "tone": "sec",
                 "title": format!("코드 보안 중요·높음 사전 점검 항목 {}건 우선 개선 계획 승인", fmt_ko_num(cs_crit_high)),

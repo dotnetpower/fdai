@@ -131,6 +131,10 @@ pub const KNOWN_SETTINGS_BLOB_KEY: &str = "known_settings";
 pub const STOPPED_SINCE_BLOB_KEY: &str = "stopped_since";
 /// Blob key of the ways to the internet: one small row per network, no traffic.
 pub const EGRESS_PATHS_BLOB_KEY: &str = "egress_paths";
+/// Blob key of the facts of an investigation: one per act and day, no log records.
+pub const INVESTIGATION_FACTS_BLOB_KEY: &str = "investigation_facts";
+/// Blob key of the cases and their verdicts.
+pub const INVESTIGATION_CASES_BLOB_KEY: &str = "investigation_cases";
 /// State-blob key for learned 14-day identity baselines (`ex-08` / `ex-09` / `ex-10` / `al-04`).
 pub const LEARNED_IDENTITIES_BLOB_KEY: &str = "learned_identities";
 /// State-blob key prefix for per-app Kudu known artifact sets (`pq-03` ③ new-since-last-snapshot).

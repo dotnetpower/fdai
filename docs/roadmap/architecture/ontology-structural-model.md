@@ -677,10 +677,26 @@ properties, so it writes only `contains` links.
   identity or the resource with its own identity that holds it, a container app and its registry, or an environment variable that names a
   Key Vault. `contains` and Kubernetes mappings aren't read here.
 
+A resource whose ID names a parent, such as a VM extension or a DNS zone link, starts its `contains`
+link at that parent when the parent is observed or stored. Otherwise the resource group holds it. The
+next deep cycle removes the link from the group after the parent is known.
+
 A mapping can resolve a name, such as a sign-in server or a principal ID, instead of a resource ID.
 It does so only within one complete generation and only when exactly one resource carries that
-name. Environment values are compared in memory and never stored. A mapped link keeps the
+name. Environment values are compared in memory, and a link never carries one. A mapped link keeps the
 `mapping_id` in its properties. It carries no verification receipt.
+
+A stored resource keeps the names of its settings, but not every value. Values of environment variables
+and app settings, passwords, keys, connection strings, and credentials in commands or addresses are
+stored as `[hidden]`. The same applies to what the chat reads live from Azure. Observations that were
+recorded before this rule keep their content, because the journal is append-only.
+
+An environment variable can also name a database server or another app by its address, which gives a
+`depends_on` link. A container app answers to its short name only inside its own environment, so the
+short name counts only there, and only when the value has a scheme or a port or the variable is
+called a host, address, or URL. An address that exists only in a secret isn't read, so that link
+stays unknown. Front Door origins aren't in Resource Graph. They are read through Azure Resource
+Manager and give `routes_to` links, and a disabled origin gives none.
 
 A deep cycle also removes `attached_to`, `authorization_targets`, `depends_on`, `emits_to`,
 `peered_with`, and `routes_to` links that the resources no longer show, and closes their history:
@@ -760,6 +776,7 @@ subscription in another. It follows a stored link only in the direction that giv
 | a role assignment and its scope | to each sensitive resource in the scope whose data or keys its permissions open. The right to assign roles leads to the scope itself |
 | a key vault without role-based access | from each identity that an access policy lets read secrets or use keys, to the vault. Roles on the data of such a vault open nothing |
 | a subnet, or `contains` from a resource group or subscription | none, because sharing one gives no access |
+| `contains` from a container registry | none, because reaching a registry gives no control over its build tasks |
 | any other link | from the resource that holds the reference to the resource it names |
 
 A network security group that lets no internet address in ends the path before the interface. When its

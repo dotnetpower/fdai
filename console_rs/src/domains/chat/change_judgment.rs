@@ -92,6 +92,9 @@ fn record_of(lookup: &EvidenceLookup, answer: Option<&Value>) -> LookupResult {
     for target in targets {
         let name = short(target);
         record.lines.push(format!("- {name}: {}", verdict_of(target).1));
+        record.lines.extend(super::revision_orders::revision_lines(target).into_iter().map(|(_, en)| format!("  - {en}")));
+        let revisions = list(&target["revisions"]["revisions"]);
+        record.identifiers.extend(revisions.iter().map(|one| clean(&one["name"])));
         record.lines.extend(reasons(target, &lookup.act).into_iter().map(|(_, en)| format!("  - {en}")));
         record.identifiers.extend([name, clean(&target["usual_role"])]);
         for lock in list(&target["locks"]) {

@@ -157,7 +157,7 @@ test("implementation, validation, target, and production-blocked states remain e
 
   assert.match(text, /5개 서비스와 독립 identity 경계는 검증됐습니다/);
   assert.match(text, /Workflow와 격리 실행 경로.*진행 중/s);
-  assert.match(text, /자동 dev-to-staging-to-prod 승격.*목표 상태/s);
+  assert.match(text, /자동 dev-to-staging-to-prod 실제 적용 전환.*목표 상태/s);
   assert.match(text, /PRODUCTION BLOCKED/);
   assert.match(text, /DESIGN CONDITIONAL/);
   assert.match(text, /운영 측정값 아님/);

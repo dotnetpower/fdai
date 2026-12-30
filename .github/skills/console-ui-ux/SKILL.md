@@ -83,6 +83,7 @@ The first eight come from the user's own requests.
 2. **No inflated severity.** A finding is not an incident. Red is for what is broken now.
 3. **Short and plain.** Headings are short nouns ("요약", not "왜 문제인가요?"). No question headings and
    no sentences that explain the screen. No internal codes, agent names or policy numbers in prose.
+   Take names from `config/plain-terms.json`; its check refuses words such as "드리프트" and "drift".
 4. **Nothing twice.** Merge duplicate status displays and drop buttons that nobody uses.
 5. **Pretty and easy, real data first.** Never show an example, a guess or a zero as if it was measured.
    Say "기록 없음" and why.
@@ -96,6 +97,8 @@ The first eight come from the user's own requests.
 
 - Put `data-parts` on the `.panel-view` section. Build with `window.FdaiParts`: `card`, `figures`,
   `list`, `row`, `badge`, `severity`, `chips`, `resource`, `state`, `loading`, `failure`, `fetchJson`.
+- A diagram to move and zoom is built on `FdaiParts.canvas` (`04c-canvas.js`). It owns the motion, pointing,
+  and the drawer beside it, so all diagrams feel the same. The comment at its top shows the use.
 - The shell script is deferred. Use `FdaiParts` from `DOMContentLoaded` on. `tUi` is not visible inside
   templates, so write texts as `FdaiParts.tx("한국어", "English")`.
 - All scripts of one page share one scope. A function name that another script of the page uses
@@ -320,7 +323,9 @@ machine keys, API contracts, and safety boundaries while keeping operator-facing
 | `조회 전용 투영`, `실측 투영` | `조회 전용`, `실제 운영 데이터` | Keep `execution_authority: false` read-only meaning explicit. |
 | Generic `근거` (`근거 성격`, `근거 기준 시각`, `근거 원천`, `근거 및 영향`) | `데이터 출처 구분`, `확인 시각`, `관련 화면`, `사유 및 영향`, `확인 결과` | Reserve `근거` only when explaining a specific causal judgment. |
 | `관측 사각지대` | `아직 수집되지 않은 항목` | Keep the honest no-zero-substitution rule explicit. |
-| `아티팩트`, `상태 전이`, `결정론적` | `수집 자료`, `상태 변경 이력`, `규칙 기반` | Keep technical names inside collapsible technical details only. |
+| `상태 전이`, `결정론적` | `상태 변경 이력`, `규칙 기반` | Keep technical names inside collapsible technical details only. |
+| `권고`, `승격`, `바인딩`, `정족수` | `권장 사항`, `실제 적용으로 전환`, `연결`, `필요한 승인 수` | A security advisory is a `보안 공지`; a privilege elevation is a `권한 상승`. |
+| Keep as they are | `증적`, `원장`, `멱등 키`, `드라이런`, `토폴로지`, `프로비저닝`, `아티팩트`, `봉인` | Established terms of operators. Do not replace them. |
 | Em-dash (`U+2014`) in titles, prose, or blank cells | `:`, `·`, parentheses, or `없음` / `-` for empty cells | Matches `language.instructions.md` ASCII punctuation policy. |
 
 - Route shared UI text through the common Console humanizer (`window.fdaiV1Humanize.plainKo` in

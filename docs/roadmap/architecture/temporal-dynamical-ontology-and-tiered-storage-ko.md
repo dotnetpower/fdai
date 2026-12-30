@@ -6,9 +6,9 @@ translation_revised: 2026-12-27
 ---
 # 시계열 동역학 온톨로지 및 Hot/Warm/Cold 계층화 스토리지
 
-이 문서는 LLM의 환각 없이 시계열 데이터에 근거한 결정론적 인과 추론과 예측을 수행하기 위한 FDAI의 **2-Plane 통합 온톨로지 아키텍처**와, 장기 운영 시 데이터가 무한히 증가하지 않도록 보장하는 **Hot / Warm / Cold 계층화 스토리지 수명주기**를 정의합니다.
+이 문서는 LLM의 환각 없이 시계열 데이터에 근거한 규칙 기반 인과 추론과 예측을 수행하기 위한 FDAI의 **2-Plane 통합 온톨로지 아키텍처**와, 장기 운영 시 데이터가 무한히 증가하지 않도록 보장하는 **Hot / Warm / Cold 계층화 스토리지 수명주기**를 정의합니다.
 
-> **권한 경계:** Plane A와 Plane B 모두 실행 권한이나 승인 권한을 부여하지 않습니다. 결정론적 추론·예측·시뮬레이션·환각 루브릭 필터는 모두 근거에 바인딩된 판정(`execution_authority = false`)만 생성하며, 실제 변경 실행은 위험 게이트와 Thor를 통해서만 수행됩니다.
+> **권한 경계:** Plane A와 Plane B 모두 실행 권한이나 승인 권한을 부여하지 않습니다. 규칙 기반 추론·예측·시뮬레이션·환각 루브릭 필터는 모두 근거에 연결된 판정(`execution_authority = false`)만 생성하며, 실제 변경 실행은 위험 게이트와 Thor를 통해서만 수행됩니다.
 
 ## 1. 2-Plane 통합 온톨로지 아키텍처
 
@@ -21,7 +21,7 @@ translation_revised: 2026-12-27
 
 - **`TimeSeriesSpec`** (`contracts/ontology/time-series-spec.json`, `rule-catalog/vocabulary/time-series-specs.yaml`): 메트릭 개념 슬러그, 수집 주기(초), 집계 방식(`gauge`/`counter`/`histogram`/`quantile`), 정규 단위, 보간 금지(`allow_interpolation = false`), 지연 도착 워터마크, Hot/Warm/Cold 보존 기간을 1급 메타모델로 선언합니다.
 - **`LinkType` 동역학 확장** (`contracts/ontology/link-type.json`): `causal_polarity`(`excitatory`/`inhibitory`/`homeostatic`), `mechanism_kind`(`linear`/`piecewise_saturation`/`queueing_kingman`/`threshold_breaker`), `propagation_lag_seconds`, `unless_guard_predicates` 선택 필드를 추가합니다.
-- **준실험 등급 승격 브리지**: 카나리 배포·리전 격리·카오스 프로브·이중차분(DiD)/단절 시계열(ITS) 검증을 통과하면 Rung 1.5(`temporal_granger_supported`)를 `quasi_experimental` 또는 `interventional_verified`로 승격합니다.
+- **준실험 등급 전환 브리지**: 카나리 배포·리전 격리·카오스 프로브·이중차분(DiD)/단절 시계열(ITS) 검증을 통과하면 Rung 1.5(`temporal_granger_supported`)를 `quasi_experimental` 또는 `interventional_verified`로 전환합니다.
 - **비선형 포화 및 시간 펼침(Time-Unrolled) 피드백 솔버**: 재시도 폭풍·커넥션 풀 고갈 같은 순환 피드백 장애를 정적 사이클 오류로 중단하는 대신 유한 시간 펼침(`steps <= 32`, `0 < damping < 1`)과 비선형 포화/큐잉/임계치 함수로 예측합니다.
 - **온라인 적응 학습 및 Conformal 불확실성 구간**: 64건 영구 동결을 제거하고 망각인자 RLS(`lambda in [0.85, 0.999]`, 롤링 잔차 `N <= 1000`)와 분위수 기반 Conformal 예측 구간(`90%`/`95%`)을 산출합니다.
 - **인식론적 7범주 분리 & 에코챔버 차단**: 관측 사실·추론·TTL 만료 기본 가정을 분리하고 원천 계보 해시 중복 제거로 단일 스냅샷 파생 알림의 표본 부풀리기를 차단합니다.

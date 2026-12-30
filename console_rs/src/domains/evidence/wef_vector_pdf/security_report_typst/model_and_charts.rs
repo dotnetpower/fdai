@@ -342,6 +342,17 @@ pub(super) fn build_cover_verdict(model: &SecurityPdfModel, is_en: bool) -> Stri
     }
 }
 
+/// A lower value is more urgent.
+fn severity_order(severity: &str) -> u8 {
+    match severity.trim().to_ascii_lowercase().as_str() {
+        "critical" => 0,
+        "high" | "error" => 1,
+        "medium" | "moderate" | "warning" => 2,
+        "low" => 3,
+        _ => 4,
+    }
+}
+
 pub(super) fn extract_pdf_model(
     data: &Value,
     entra_snapshot: &Value,
@@ -793,8 +804,8 @@ pub(super) fn extract_pdf_model(
                 severity,
                 rule_id,
                 resource: item
-                    .get("file_path")
-                    .or_else(|| item.get("resource"))
+                    .get("resource")
+                    .or_else(|| item.get("file_path"))
                     .and_then(Value::as_str)
                     .unwrap_or("-")
                     .to_string(),
@@ -808,6 +819,8 @@ pub(super) fn extract_pdf_model(
         }
     }
 
+    // The table shows the first rows only, so the most urgent of every source come first.
+    risks.sort_by_key(|row| (row.tier_index, severity_order(&row.severity)));
     if is_en {
         for row in &mut risks {
             row.summary = en_risk_summary(&row.summary, row.tier_index);
@@ -1202,6 +1215,7 @@ pub(super) fn extract_pdf_model(
         confirmed_cve_count,
         exposure_risk_count,
         precheck_signal_count,
+        code_left_out: crate::repos::evidence::left_out_note(data, is_en, false),
         risks_read: data.pointer("/security_summary/risks_read") != Some(&Value::Bool(false)),
         zero_pii_enforced,
         integrity_status,

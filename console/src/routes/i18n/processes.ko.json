@@ -48,7 +48,7 @@
     "approval_revision": "승인 리비전",
     "deadline_at": "기한",
     "approval_role": "승인 역할",
-    "quorum": "승인 정족수",
+    "quorum": "필요한 승인 수",
     "no_self_approval": "자기 승인 방지",
     "approved_count": "승인 완료",
     "remaining_quorum": "남은 승인 수",

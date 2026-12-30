@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use super::*;
-use fdai_agents::python_task;
+use fdai_agents::{python_task, revision};
 use crate::store::Memory;
 use fdai_http_runtime::axum::response::IntoResponse as _;
 use fdai_agents::promotion::{
@@ -121,6 +121,21 @@ fn cluster_answer(
     (StatusCode::OK, Json(stored["app"].clone()))
 }
 
+/// A new template becomes a new revision, which serves as soon as it runs.
+fn deploy_revision(stored: &mut Value, suffix: &str) {
+    let name = format!("vm-1--{suffix}");
+    let template = stored["properties"]["template"].clone();
+    let starts = template["containers"][0]["image"] != stored["does_not_start"];
+    let made = format!("2026-12-29T00:00:{:02}Z", stored["revisions"].as_array().map_or(0, Vec::len));
+    let one = json!({"name": name, "properties": {"active": true, "createdTime": made, "template": template,
+        "provisioningState": if starts { "Provisioned" } else { "Failed" }}});
+    stored["revisions"].as_array_mut().expect("revisions").push(one);
+    stored["properties"]["latestRevisionName"] = json!(name);
+    if starts {
+        stored["properties"]["latestReadyRevisionName"] = json!(name);
+    }
+}
+
 async fn azure_answer(
     State(azure): State<Arc<FakeAzure>>,
     method: fdai_http_runtime::axum::http::Method,
@@ -201,6 +216,16 @@ async fn azure_answer(
         return (StatusCode::OK, Json(json!({"kubeconfigs": []})));
     }
     // The replicas of a container app are below its revisions.
+    if let (Some((_, below)), Some(known)) = (uri.path().split_once("/revisions"), stored["revisions"].as_array()) {
+        assert_eq!(method, "GET", "a revision is never changed");
+        return match below.strip_prefix('/') {
+            None => (StatusCode::OK, Json(json!({"value": known}))),
+            Some(name) => match known.iter().find(|one| one["name"] == name) {
+                Some(one) => (StatusCode::OK, Json(one.clone())),
+                None => (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "RevisionNotFound"}}))),
+            },
+        };
+    }
     if let Some((_, below)) = uri.path().split_once("/revisions") {
         let stopped = || json!({"name": "app--1", "properties": {"active": false}});
         return match below {
@@ -245,6 +270,9 @@ async fn azure_answer(
         _ if method == "PUT" => (body.clone(), body),
         _ => {
             merge(&mut stored, &body);
+            if let (Some(suffix), true) = (body["properties"]["template"]["revisionSuffix"].as_str(), stored["revisions"].is_array()) {
+                deploy_revision(&mut stored, suffix);
+            }
             return (StatusCode::OK, Json(stored.clone()));
         }
     };
@@ -890,6 +918,82 @@ async fn a_container_app_gets_one_more_replica_and_back() {
     let (_, undone) = lab.call("rollback", order).await;
     assert_eq!(undone["status"], "rolled_back", "{undone}");
     assert_eq!(lab.shown(), now);
+}
+
+/// An app whose revision `b` serves after `a`.
+fn app_with_revisions(mode: &str) -> Value {
+    let one = |name: &str, day: u32| json!({"name": format!("vm-1--{name}"), "properties": {
+        "active": true, "createdTime": format!("2026-12-{day}T00:00:00Z"), "provisioningState": "Provisioned",
+        "template": {"containers": [{"name": "web", "image": name}]},
+    }});
+    json!({"revisions": [one("a", 10), one("b", 11)], "properties": {
+        "provisioningState": "Succeeded", "latestRevisionName": "vm-1--b", "latestReadyRevisionName": "vm-1--b",
+        "configuration": {"activeRevisionsMode": mode, "ingress": {"traffic": [{"latestRevision": true, "weight": 100}]}},
+        "template": {"containers": [{"name": "web", "image": "b"}], "volumes": [{"name": "new"}]},
+    }})
+}
+
+#[tokio::test]
+async fn a_container_app_returns_to_the_settings_of_an_earlier_revision_and_back() {
+    let lab = Lab::new().await;
+    let wanted = json!({"revision": "vm-1--a"});
+    let request = lab.approved(revision::ROLLBACK, APP, wanted.clone(), app_with_revisions("Single")).await;
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
+    let now = lab.shown()["properties"].clone();
+    assert_eq!((&now["template"]["containers"][0]["image"], &now["template"]["volumes"]), (&json!("a"), &Value::Null));
+    let copy = now["latestReadyRevisionName"].as_str().expect("copy").to_string();
+    assert_eq!(revision::version_of(&copy), revision::version_of("vm-1--a"), "{copy}");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    // The inventory shows the same, and Heimdall reads it there.
+    let change = change::plan(revision::ROLLBACK, &resource(APP), &wanted).expect("plan").expect("change");
+    let seen = change.observed(&lab.shown()).expect("observed");
+    assert!(Change::shows(&seen, &done["value_after"]), "{seen}");
+
+    let order = lab.order_rollback(&done).await;
+    let (_, undone) = lab.call("rollback", order).await;
+    assert_eq!(undone["status"], "rolled_back", "{undone}");
+    assert_eq!(lab.shown()["properties"]["template"]["containers"][0]["image"], "b");
+    assert!(Change::shows(&change.observed(&lab.shown()).expect("observed"), &change.restored(&done["value_before"])));
+}
+
+#[tokio::test]
+async fn a_revision_that_does_not_start_is_undone_and_an_unknown_one_is_refused() {
+    let lab = Lab::new().await;
+    let mut app = app_with_revisions("Single");
+    app["does_not_start"] = json!("a");
+    let request = lab.approved(revision::ROLLBACK, APP, json!({"revision": "vm-1--a"}), app).await;
+    let (_, stopped) = lab.call("execute", request.clone()).await;
+    assert_eq!((&stopped["status"], &stopped["provider_effect_applied"]), (&json!(AWAITING_VERIFICATION), &json!(true)), "{stopped}");
+    assert!(stopped["stopped_by"].is_string(), "{stopped}");
+    assert_eq!(lab.shown()["properties"]["latestReadyRevisionName"], "vm-1--b", "the newer one kept serving");
+    let order = lab.order_rollback(&stopped).await;
+    let (_, undone) = lab.call("rollback", order).await;
+    assert_eq!(undone["status"], "rolled_back", "{undone}");
+    let now = lab.shown()["properties"].clone();
+    assert_eq!((&now["template"]["containers"][0]["image"], &now["latestRevisionName"]), (&json!("b"), &now["latestReadyRevisionName"]));
+
+    for (name, code) in [("vm-1--gone", "the_revision_is_gone_or_never_worked"), ("api--a", "revision_missing_or_invalid")] {
+        let mut plan = request.clone();
+        plan["parameters"] = json!({"revision": name});
+        let (_, answer) = lab.call("dry-run", plan).await;
+        assert!(answer.to_string().contains(code), "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_with_several_revisions_only_moves_its_requests() {
+    let lab = Lab::new().await;
+    let request = lab.approved(revision::ROLLBACK, APP, json!({"revision": "vm-1--a"}), app_with_revisions("Multiple")).await;
+    let (_, done) = lab.call("execute", request).await;
+    assert_eq!(done["provider_effect_applied"], true, "{done}");
+    let traffic = |lab: &Lab| lab.shown()["properties"]["configuration"]["ingress"]["traffic"].clone();
+    assert_eq!(traffic(&lab), json!([{"revisionName": "vm-1--a", "weight": 100}]));
+    assert_eq!(lab.shown()["revisions"].as_array().map(Vec::len), Some(2), "no copy is made");
+    let order = lab.order_rollback(&done).await;
+    let (_, undone) = lab.call("rollback", order).await;
+    assert_eq!(undone["status"], "rolled_back", "{undone}");
+    assert_eq!(traffic(&lab), json!([{"latestRevision": true, "weight": 100}]));
 }
 
 /// The seal token belongs to the whole process, and one of these tests changes it at its end. Only

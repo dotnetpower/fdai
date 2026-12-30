@@ -188,6 +188,97 @@ fn configured_endpoints_become_dependencies_only_on_an_exact_host() {
     );
 }
 
+fn app_in(environment: &str, name: &str, env: &[(&str, &str)]) -> Value {
+    let env: Vec<Value> = env.iter().map(|(k, v)| json!({ "name": k, "value": v })).collect();
+    row(
+        "Microsoft.App/containerApps",
+        name,
+        json!({
+            "managedEnvironmentId": arm("Microsoft.App/managedEnvironments", environment),
+            "template": { "containers": [{ "env": env }] }
+        }),
+    )
+}
+
+#[test]
+fn a_shutdown_schedule_is_attached_to_the_machine_it_stops() {
+    let rows = [
+        row("Microsoft.Compute/virtualMachines", "vm1", json!({})),
+        row(
+            "Microsoft.DevTestLab/schedules",
+            "shutdown-computevm-vm1",
+            json!({ "targetResourceId": arm("Microsoft.Compute/virtualMachines", "VM1") }),
+        ),
+    ];
+    assert_eq!(keys(&rows), ["shutdown-computevm-vm1 -attached_to-> vm1"]);
+}
+
+#[test]
+fn an_app_name_is_an_address_only_inside_its_environment() {
+    let linked = |environment: &str, key: &str, value: &str| {
+        let rows = [app_in("env1", "web", &[("MODE", "x"), (key, value)]), app_in(environment, "ca-pg", &[])];
+        project(&rows).contains_key("web -depends_on-> ca-pg")
+    };
+    for (key, value) in [
+        ("DATABASE_HOST", "ca-pg"),
+        ("PGHOST", "CA-PG"),
+        ("X", "ca-pg:5432"),
+        ("X", "http://ca-pg/health"),
+        ("X", "tcp://ca-pg:5432"),
+    ] {
+        assert!(linked("env1", key, value), "{key}={value}");
+        assert!(!linked("env2", key, value), "{key}={value} in another environment");
+    }
+    for (key, value) in [("ROLE_NAME", "ca-pg"), ("GHOST_MODE", "ca-pg"), ("DATABASE_HOST", "ca-pg2"), ("X", "ca-pg:latest")] {
+        assert!(!linked("env1", key, value), "{key}={value}");
+    }
+    // A variable that only points to a secret has no value to compare.
+    let mut app = app_in("env1", "web", &[]);
+    app["properties"]["template"]["containers"][0]["env"] = json!([{ "name": "DATABASE_HOST", "secretRef": "ca-pg" }]);
+    assert!(!project(&[app, app_in("env1", "ca-pg", &[])]).contains_key("web -depends_on-> ca-pg"));
+}
+
+#[test]
+fn a_link_is_found_although_the_stored_value_is_hidden() {
+    let rows = [app_in("env1", "web", &[("DATABASE_HOST", "ca-pg"), ("DB_PASSWORD", "hunter2")]), app_in("env1", "ca-pg", &[])];
+    assert!(project(&rows).contains_key("web -depends_on-> ca-pg"));
+    let stored = &project_arg_row(&rows[0]).0[0].envelope_json;
+    let text = stored.to_string();
+    assert!(!text.contains("hunter2") && !text.contains("\"ca-pg\"") && text.contains("DB_PASSWORD"), "{text}");
+
+    // A record from before values were hidden differs, so the next complete cycle replaces it.
+    let mut before = stored.clone();
+    before["properties"]["properties"] = rows[0]["properties"].clone();
+    let raw = serde_json::to_vec(&rows[0]["properties"]).expect("settings");
+    before["properties"]["_raw_props_sha256"] = json!(sha256_hex(&raw));
+    assert_ne!(existing_row_fingerprint(&before), existing_row_fingerprint(stored));
+}
+
+#[test]
+fn a_job_reaches_an_app_of_its_environment_by_name() {
+    let mut job = row(
+        "Microsoft.App/jobs",
+        "migrate",
+        json!({ "environmentId": arm("Microsoft.App/managedEnvironments", "ENV1") }),
+    );
+    job["properties"]["template"] = json!({ "containers": [{ "env": [{ "name": "PGHOST", "value": "ca-pg" }] }] });
+    assert!(project(&[job, app_in("env1", "ca-pg", &[])]).contains_key("migrate -depends_on-> ca-pg"));
+}
+
+#[test]
+fn front_door_is_linked_to_the_origins_it_sends_traffic_to() {
+    let mut door = row("Microsoft.Cdn/profiles", "afd1", json!({}));
+    door["properties"][super::super::setting_reads::OBSERVED_SETTINGS_KEY] =
+        json!({ "origin_hosts": ["app1.example.io", "elsewhere.example.com"] });
+    assert_eq!(
+        project(&[door, container_app(&[])]),
+        BTreeMap::from([(
+            String::from("afd1 -routes_to-> app1"),
+            "azure.front-door-routes-to-configured-origin"
+        )])
+    );
+}
+
 #[test]
 fn a_name_that_two_resources_carry_links_neither() {
     let registry = |name: &str| {

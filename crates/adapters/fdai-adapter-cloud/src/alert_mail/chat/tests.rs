@@ -1,0 +1,340 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
+use super::*;
+use serde_json::json;
+
+const LINK: &str = "https://console.example.com/operations/live?alert=7c1e04ab93d2f586";
+
+fn deletion() -> AlertMail<'static> {
+    AlertMail {
+        alert_id: "7c1e04ab93d2f586",
+        severity: "critical",
+        kind: "fdai.mon.ex-12",
+        source: "mandatory_monitoring_observer",
+        title: "[shadow] One caller deleted 94 distinct resources within 10 minutes",
+        summary: "한 호출자가 10분 안에 서로 다른 리소스 94개를 삭제했습니다. 이어서 다른 리소스 그룹에서도 삭제했습니다: rg-b. [actor=ops@example.com; caller=ops@example.com; distinct_deletes_10m=94; sample_resources=/subscriptions/s/resourcegroups/rg-a/providers/x/y/one,/subscriptions/s/resourcegroups/rg-a/providers/x/y/two,/subscriptions/s/resourcegroups/rg-a/providers/x/y/three (+91)]",
+        resource_id: "/subscriptions/s/resourcegroups/rg-a/providers/Microsoft.Network/privateDnsZones/zone",
+        observed_at: "2026-12-29T17:35:13Z",
+        console_url: LINK,
+        ..AlertMail::default()
+    }
+}
+
+fn rule() -> AlertMail<'static> {
+    AlertMail {
+        alert_id: "b20f7a916ce4d358",
+        severity: "high",
+        kind: "forseti_opa_violation",
+        source: "pantheon_forseti_opa",
+        title: "secret-store.diagnostic-settings-required",
+        summary: "secret-store.diagnostic-settings-required - kv-a (no_diagnostic_settings)",
+        resource_id: "scope-0123/resource-group/rg-a/providers/microsoft.keyvault/vaults/kv-a",
+        rule: Some("secret-store.diagnostic-settings-required"),
+        observed_at: "2026-12-29T17:14:25Z",
+        console_url: LINK,
+        ..AlertMail::default()
+    }
+}
+
+fn row<'a>(rows: &'a [(&'static str, String)], label: &str) -> Option<&'a str> {
+    rows.iter().find(|(l, _)| *l == label).map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn an_alert_says_what_happened_and_keeps_codes_for_the_record() {
+    let alert = ChatAlert::of_alert(&deletion(), Some("shop-production"), Reach::Anywhere);
+    assert_eq!(alert.title, "한 호출자가 10분 안에 서로 다른 리소스 94개를 삭제했습니다");
+    assert_eq!(alert.lead, "이어서 다른 리소스 그룹에서도 삭제했습니다: rg-b.");
+    assert_eq!(row(&alert.facts, "구독"), Some("shop-production"));
+    assert_eq!(row(&alert.facts, "대상"), Some("rg-a"));
+    assert_eq!(row(&alert.facts, "실행 계정"), Some("ops@example.com"));
+    assert_eq!(row(&alert.facts, "발견 시각"), Some("2026-12-30 02:35 KST"));
+    assert_eq!(row(&alert.trace, "삭제된 리소스"), Some("one, two 외 92개"));
+    assert_eq!(row(&alert.trace, "규칙 상태"), Some("시험 중"));
+    assert!(alert.todo.contains("ops@example.com"));
+
+    let alert = ChatAlert::of_alert(&rule(), None, Reach::Anywhere);
+    assert_eq!((alert.title.as_str(), alert.lead.as_str()), ("Key Vault 접근 기록 없음", "비밀값이 유출되어도 추적하기 어렵습니다."));
+    assert_eq!((row(&alert.facts, "구독"), row(&alert.facts, "대상"), row(&alert.facts, "리소스 그룹")), (None, Some("kv-a"), Some("rg-a")));
+    let english = ChatAlert::of_alert(&AlertMail { lang: MailLang::En, ..deletion() }, None, Reach::Anywhere);
+    assert_eq!(english.title, "One caller deleted 94 distinct resources within 10 minutes");
+    assert!(!english.plain().chars().any(is_hangul), "{}", english.plain());
+}
+
+#[test]
+fn measured_values_leave_the_title_but_not_the_details() {
+    let alert = ChatAlert::of_alert(
+        &AlertMail {
+            kind: "fdai.mon.ex-04",
+            title: "[shadow] Outbound internet egress anomaly",
+            summary: "인터넷 방향 통신 이상 탐지 (목적지=`a.example.com`, 전송량=0B). [actor=azure_firewall; destination=a.example.com]",
+            resource_id: "10.0.0.4",
+            ..deletion()
+        },
+        None,
+        Reach::Private,
+    );
+    assert_eq!(alert.title, "인터넷 방향 통신 이상 탐지");
+    assert_eq!(alert.points, ["인터넷 방향 통신 이상 탐지 (목적지=a.example.com, 전송량=0B)."]);
+    assert_eq!((row(&alert.facts, "대상"), row(&alert.facts, "실행 계정")), (Some("10.0.0.4"), None));
+    assert_eq!(without_values("a (b (c, d): `e`) f (g) h"), "a f (g) h");
+    assert_eq!(without_values("open ( bracket"), "open ( bracket");
+}
+
+#[test]
+fn a_reader_sees_the_resource_and_never_a_number_of_fdai() {
+    let name = |id| place(id).name;
+    assert_eq!(name("/subscriptions/s/resourceGroups/g/providers/Microsoft.Web/sites/app/slots/x/config/web"), Some("app"));
+    assert_eq!(name("scope-1/resource-group/g/providers/microsoft.keyvault/vaults/kv/providers/microsoft.authorization/roleassignments/1"), Some("kv"));
+    assert_eq!(name("/subscriptions/s/resourceGroups/g/providers/Microsoft.Authorization/locks/l"), None);
+    assert_eq!(name("scope-1/resource-group/g/microsoft.storage/storageaccounts/st"), Some("st"));
+    for own in ["service-health:scope-1:2", "/subscriptions/s", "scope-network/nsg", ""] {
+        assert_eq!(name(own), None, "{own}");
+    }
+}
+
+#[test]
+fn where_the_console_opens_decides_what_a_message_offers() {
+    assert_eq!(Reach::of("", "public", LINK), Reach::Anywhere);
+    assert_eq!(Reach::of("auto", "full-private", LINK), Reach::Private);
+    assert_eq!(Reach::of("anywhere", "full-private", LINK), Reach::Anywhere);
+    assert_eq!(Reach::of("private", "public", LINK), Reach::Private);
+    for inside in ["https://app.internal.blue.azurecontainerapps.io/x", "https://10.0.0.4/x", "https://console/x"] {
+        assert_eq!(Reach::of("auto", "", inside), Reach::Private, "{inside}");
+    }
+    for none in ["/operations/live?alert=1", "http://127.0.0.1:5290/x", "https://localhost/x", ""] {
+        assert_eq!(Reach::of("anywhere", "", none), Reach::Unknown, "{none}");
+    }
+
+    let send = |reach, chat| telegram_message(&ChatAlert::of_alert(&deletion(), None, reach), chat, TelegramStyle::of("", chat));
+    let (method, open) = send(Reach::Anywhere, "42");
+    assert_eq!(method, "sendRichMessage");
+    assert_eq!(open["reply_markup"]["inline_keyboard"], json!([[{ "text": "콘솔에서 확인하기", "url": LINK, "style": "primary" }]]));
+    let (_, private) = send(Reach::Private, "42");
+    let rows = &private["reply_markup"]["inline_keyboard"];
+    assert_eq!(rows[0][0]["callback_data"], "detail:7c1e04ab93d2f586");
+    assert_eq!(rows[1][0]["text"], "콘솔 열기 (사내망)");
+    // Nobody in a group can ask back, so the message brings the details.
+    let (method, group) = send(Reach::Private, "-100");
+    assert_eq!((method, group["reply_markup"]["inline_keyboard"].as_array().map(Vec::len)), ("sendMessage", Some(1)));
+    assert!(group["text"].as_str().is_some_and(|t| t.contains("지금 할 일")));
+    let (_, nowhere) = send(Reach::Unknown, "-100");
+    let text = nowhere["text"].as_str().unwrap_or_default();
+    assert!(text.split_once("추적 정보").is_some_and(|(seen, record)| !seen.contains("콘솔 공개 주소") && record.contains("콘솔 공개 주소")), "{text}");
+    assert!(nowhere.get("reply_markup").is_none() && !nowhere.to_string().contains("https://"));
+}
+
+#[test]
+fn a_refused_format_has_two_simpler_ones_behind_it() {
+    let alert = ChatAlert::of_alert(&deletion(), None, Reach::Anywhere);
+    let (_, rich) = telegram_message(&alert, "42", TelegramStyle::Rich);
+    let rest = rich[FALLBACKS].as_array().cloned().unwrap_or_default();
+    assert_eq!(rest.len(), 2);
+    assert_eq!((&rest[0]["parse_mode"], &rest[1]["parse_mode"]), (&json!("HTML"), &Value::Null));
+    assert!(rest[1]["text"].as_str().is_some_and(|t| t.ends_with(LINK)));
+}
+
+#[test]
+fn names_cannot_add_markup() {
+    let hostile = AlertMail { title: "<b>x</b> [y](https://evil.example) *z*", summary: "", kind: "k", source: "s", ..deletion() };
+    let alert = ChatAlert::of_alert(&hostile, Some("a<b>&\"c"), Reach::Anywhere);
+    for style in [TelegramStyle::Rich, TelegramStyle::Basic] {
+        let (_, body) = telegram_message(&alert, "42", style);
+        let html = body["rich_message"]["html"].as_str().or_else(|| body["text"].as_str()).unwrap_or_default();
+        assert!(html.contains("&lt;b&gt;x") && html.contains("a&lt;b&gt;&amp;&quot;c"), "{html}");
+    }
+    assert!(slack_message(&alert).to_string().contains("a&lt;b&gt;&amp;"));
+    assert!(teams_card(&alert).to_string().contains(r"\\[y\\]"));
+}
+
+#[test]
+fn slack_and_teams_stay_inside_the_limits_of_their_cards() {
+    let long = "가".repeat(5000);
+    let alert = ChatAlert::of_alert(&AlertMail { summary: &long, ..deletion() }, Some(&long), Reach::Private);
+    let slack = slack_message(&alert);
+    let blocks = slack["blocks"].as_array().cloned().unwrap_or_default();
+    let chars = |v: &Value| v.as_str().map_or(0, |s| s.chars().count());
+    assert!(chars(&blocks[0]["text"]["text"]) <= 150);
+    assert!(blocks.iter().all(|b| chars(&b["text"]["text"]) <= 3000));
+    assert!(blocks.iter().any(|b| b["text"]["text"].as_str().is_some_and(|t| t.contains("지금 할 일"))));
+
+    let card = |reach| teams_card(&ChatAlert::of_alert(&rule(), None, reach))["attachments"][0]["content"]["actions"].clone();
+    assert_eq!((&card(Reach::Anywhere)[0]["type"], &card(Reach::Anywhere)[1]["title"]), (&json!("Action.OpenUrl"), &json!("추적 정보")));
+    assert_eq!((&card(Reach::Private)[0]["title"], &card(Reach::Private)[1]["title"]), (&json!("자세히 보기"), &json!("콘솔 열기 (사내망)")));
+    assert_eq!(card(Reach::Unknown).as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_live_signal_loses_its_marks_and_names_the_next_step() {
+    let signal = SignalText {
+        source: "subscription_shield",
+        severity: "critical",
+        title: "[FDAI CRITICAL][AP-01] 구독 공격 경로 탐지 — 핵심 차단점: vm-a",
+        body: "vm-a에 외부에서 접근할 수 있습니다 | 공격 경로: internet -> vm-a | 권장 승인 조치(Shadow 모드, 자동변경 없음): `x` (`vm-a`) | MITRE: T1190",
+        action: "restrict_nsg",
+        console_url: LINK,
+        ..SignalText::default()
+    };
+    let alert = ChatAlert::of_signal(&signal, None, Reach::Anywhere);
+    assert!(alert.title.starts_with("구독 공격 경로 탐지"), "{}", alert.title);
+    assert_eq!(alert.points.len(), 2);
+    assert_eq!(row(&alert.trace, "규칙"), Some("AP-01"));
+    let done = ChatAlert::of_signal(&SignalText { severity: "resolved", ..signal }, None, Reach::Anywhere);
+    assert!(done.heading().starts_with("✅ 해결됨") && done.todo == "할 일이 없습니다.");
+}
+
+/// The rules screen of the Console and the channels name a problem in the same words.
+#[test]
+fn the_words_of_the_rules_are_those_of_the_console() {
+    let screen = include_str!("../../../../../../console_rs/templates/shared/rule-problems.js");
+    let words: BTreeMap<String, Value> = serde_json::from_str(include_str!("../rule_words.json")).unwrap_or_default();
+    let problems = screen.split_once("const PROBLEM = {").map_or("", |(_, rest)| rest.split("\n    };").next().unwrap_or(rest));
+    let mut seen = 0;
+    for line in problems.lines() {
+        let Some((id, rest)) = line.trim().strip_prefix('"').and_then(|l| l.split_once("\": [")) else { continue };
+        seen += 1;
+        for lang in ["ko", "en"] {
+            let known: Vec<String> = serde_json::from_value(words.get(id).map(|w| w[lang].clone()).unwrap_or_default()).unwrap_or_default();
+            assert_eq!(known.len(), 4, "add {id} to rule_words.json");
+            for word in known.iter().filter(|w| !w.is_empty()) {
+                assert!(rest.contains(&serde_json::to_string(word).unwrap_or_default()), "{id}: {word}");
+            }
+        }
+    }
+    assert!(seen > 15, "{seen}");
+}
+
+#[test]
+fn a_service_health_alert_names_everything_that_it_affects() {
+    let facts = super::super::HealthFacts {
+        event_type: String::from("ServiceIssue"),
+        event_id: String::from("AAA-1"),
+        title: String::from("Example outage"),
+        subscriptions: vec![String::from("Example production"), String::from("Example test")],
+        services: vec![String::from("Virtual Machines")],
+        ..Default::default()
+    };
+    let (title, summary) = (facts.alert_title(), facts.summary());
+    let alert = AlertMail {
+        alert_id: "abc1234567890def",
+        severity: "critical",
+        kind: "service_health_outage",
+        title: &title,
+        summary: &summary,
+        resource_id: "service-health:scope-0123:abcdef",
+        observed_at: "2026-12-25T15:43:10Z",
+        ..AlertMail::default()
+    };
+    let text = ChatAlert::of_alert(&alert, Some("one"), Reach::Anywhere).plain();
+    for expected in ["Azure 서비스 장애: Example outage", "영향받는 구독: Example production, Example test", "영향받는 서비스: Virtual Machines", "발견 시각"] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+    assert!(!text.contains("scope-") && !text.contains("구독: one"), "{text}");
+}
+
+fn group(count: usize) -> String {
+    (0..count).fold(String::from("Subscription: shop-production"), |text, n| format!("{text}\n- vm-{n:03} (rg-a)"))
+}
+
+fn outages<'a>(title: &'a str, summary: &'a str) -> AlertMail<'a> {
+    AlertMail {
+        alert_id: "7c1e04ab93d2f586",
+        severity: "critical",
+        kind: "resource_health_outage",
+        source: "observation_campaign_collectors",
+        title,
+        summary,
+        resource_id: "shop-production",
+        observed_at: "2026-12-29T17:35:13Z",
+        console_url: LINK,
+        ..AlertMail::default()
+    }
+}
+
+#[test]
+fn several_alerts_become_a_table_and_the_rest_unfolds() {
+    let summary = group(8);
+    let alert = ChatAlert::of_alert(&outages("Azure Resource Health: unplanned outages (8)", &summary), Some("shop-production"), Reach::Private);
+    assert_eq!(alert.title, "리소스 장애 8건");
+    assert_eq!((row(&alert.facts, "구독"), row(&alert.facts, "대상"), row(&alert.trace, "알림 번호")), (Some("shop-production"), None, None));
+    assert_eq!(row(&alert.facts, "리소스 그룹"), Some("rg-a"));
+
+    let (method, rich) = telegram_message(&alert, "1", TelegramStyle::Rich);
+    let html = rich["rich_message"]["html"].as_str().unwrap_or_default();
+    assert_eq!(method, "sendRichMessage");
+    assert!(html.contains("<tr><th>리소스</th></tr><tr><td>vm-000</td></tr>"), "{html}");
+    let (seen, folded) = html.split_once("<details><summary>나머지 3건 보기</summary><table").unwrap_or_default();
+    assert!(seen.contains("vm-004") && !seen.contains("vm-005") && folded.contains("vm-007"), "{html}");
+    assert!(!rich.to_string().contains("callback_data"), "one alert cannot tell the details of all");
+
+    let basic = telegram_message(&alert, "-1", TelegramStyle::Basic).1["text"].to_string();
+    assert!(basic.contains("• vm-004\\n") && basic.contains("<blockquote expandable><b>나머지 3건 보기</b>"), "{basic}");
+    assert!(slack_message(&alert).to_string().contains("• *vm-007*"));
+
+    let card = teams_card(&alert);
+    let content = &card["attachments"][0]["content"];
+    assert_eq!(content["actions"][0]["targetElements"], json!(["items"]));
+    let rest = content["body"].as_array().and_then(|body| body.iter().find(|part| part["id"] == "items")).map(|part| part["items"].as_array().map_or(0, Vec::len));
+    assert_eq!(rest, Some(3));
+    assert!(alert.plain().contains("- vm-007\n"));
+}
+
+#[test]
+fn a_long_list_fits_every_channel_and_counts_the_rest() {
+    let summary = group(400) + "\n- and 100 more in the Console";
+    let alert = ChatAlert::of_alert(&outages("Azure Resource Health: unplanned outages (500)", &summary), None, Reach::Private);
+    assert_eq!(alert.title, "리소스 장애 500건");
+    let (_, basic) = telegram_message(&alert, "-1", TelegramStyle::Basic);
+    assert!(basic["text"].as_str().is_some_and(|text| text.chars().count() < 4_096));
+    let (_, rich) = telegram_message(&alert, "1", TelegramStyle::Rich);
+    assert!(rich["rich_message"]["html"].as_str().is_some_and(|html| html.chars().count() < 32_768 && html.contains("외 400건은")), "{rich}");
+    assert!(teams_card(&alert).to_string().len() < 28_000);
+    let slack = slack_message(&alert);
+    assert!(slack["blocks"].as_array().is_some_and(|all| all.iter().all(|block| block["text"]["text"].as_str().map_or(0, str::len) <= 3_000)));
+    assert!(alert.plain().chars().count() < 4_096);
+}
+
+#[test]
+fn every_azure_check_has_its_own_columns_and_words() {
+    let read = |kind: &'static str, title: &str, summary: &str, lang| {
+        ChatAlert::of_alert(&AlertMail { lang, kind, ..outages(title, summary) }, None, Reach::Anywhere)
+    };
+    let jobs = "Subscription: s\n- sql-a (vault-a): Backup, started 2026-12-29T17:35:13Z\n- an item without a name: Restore, started 2026-12-29T17:36:13Z";
+    let alert = read("backup_job_failure", "Azure Backup jobs failed (2)", jobs, MailLang::Ko);
+    assert_eq!(alert.title, "백업 작업 실패 2건");
+    let items = alert.items.unwrap_or_else(|| panic!("a list"));
+    assert_eq!(items.rows, [["sql-a\nvault-a", "백업", "2026-12-30 02:35 KST"], ["이름 없는 항목", "복원", "2026-12-30 02:36 KST"]]);
+    let ports = "Subscription: s\n- nsg-a (rg-a): rule allow-all, every port\n- nsg-b (rg-b): rule admin, port 22, 3389";
+    let alert = read("nsg_risky_port", "Risky ports open to the internet (2)", ports, MailLang::En);
+    let items = alert.items.clone().unwrap_or_else(|| panic!("a list"));
+    assert_eq!(items.rows, [["nsg-a\nrg-a", "allow-all", "Every port"], ["nsg-b\nrg-b", "admin", "22 (SSH), 3389 (RDP)"]]);
+    assert!(!alert.plain().chars().any(is_hangul));
+    assert!(alert.plain().contains("- nsg-a · rg-a · allow-all"));
+    assert!(telegram_message(&alert, "1", TelegramStyle::Rich).1.to_string().contains("<td>nsg-a<br><i>rg-a</i></td>"));
+    assert!(slack_message(&alert).to_string().contains("• *nsg-a* · rg-a · allow-all"));
+    assert!(!teams_card(&alert).to_string().contains("nsg-a\\n"), "two texts, because Teams may join the lines");
+
+    let one = read("nsg_risky_port", "Risky port open to the internet: rule admin", "Inbound rule admin (priority 100) lets any internet address reach port 22 over TCP.", MailLang::Ko);
+    assert_eq!((one.lead.as_str(), one.items.is_none()), ("규칙 admin: 모든 인터넷 주소에서 접속할 수 있습니다. 열린 포트: 22 (SSH)", true));
+    let one = read("backup_job_failure", "Azure Backup job failed: sql-a", "Last failed job of sql-a (vault-a): Backup, started 2026-12-29T17:35:13Z.", MailLang::Ko);
+    assert_eq!(one.lead, "sql-a (vault-a): 2026-12-30 02:35 KST에 시작한 백업 작업이 실패했습니다.");
+}
+
+#[test]
+fn a_live_signal_of_a_check_gets_the_same_words() {
+    let signal = SignalText {
+        source: "observation_campaign:resource_health_degraded",
+        severity: "high",
+        title: "Azure Resource Health: resource degraded",
+        body: "Resource reported Degraded from Microsoft.ResourceHealth (cause: PlatformInitiated)\nResource: vm-a (rg-a)\nSubscription: shop",
+        console_url: LINK,
+        ..SignalText::default()
+    };
+    let alert = ChatAlert::of_signal(&signal, Some("shop"), Reach::Anywhere);
+    assert_eq!(alert.title, "리소스 성능이 떨어졌습니다");
+    assert_eq!((row(&alert.facts, "대상"), row(&alert.facts, "리소스 그룹"), row(&alert.facts, "구독")), (Some("vm-a"), Some("rg-a"), Some("shop")));
+    let summary = group(2);
+    let list = SignalText { source: "observation_campaign:resource_health_outage", title: "Azure Resource Health: unplanned outages (2)", body: &summary, ..signal };
+    assert!(ChatAlert::of_signal(&list, None, Reach::Anywhere).items.is_some());
+}

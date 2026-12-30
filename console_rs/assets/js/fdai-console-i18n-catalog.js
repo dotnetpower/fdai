@@ -21,3 +21,5 @@
 /* @include: js/i18n-catalog/20-page-text-ai-chat.js */
 /* @include: js/i18n-catalog/20-page-text-resource-screens.js */
 /* @include: js/i18n-catalog/21-resource-screen-patterns.js */
+/* @include: js/i18n-catalog/22-concept-names.js */
+/* @include: js/i18n-catalog/23-page-text-remaining.js */

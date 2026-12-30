@@ -245,7 +245,7 @@
     });
     adj[linState.selectedId] = true;
 
-    // Layer 1: WebGL2 smooth cubic Bézier polylines + subtle halo glow behind cards (matches 07-hydrate-live-ontology.js)
+    // Layer 1: WebGL2 smooth cubic Bézier polylines + subtle halo glow behind cards (matches ontology/04-lineage-picture.js)
     if (linState.backend === "webgl2" && linState.gl) {
       var gl = linState.gl;
       gl.viewport(0, 0, linCanvas.width, linCanvas.height);
@@ -351,7 +351,7 @@
       gl.deleteBuffer(nSizeBuf);
     }
 
-    // Layer 2: Unified Ontology Card + Cubic Bézier Arrows + Dashed Parent Envelope (100% parity with 07-hydrate-live-ontology.js)
+    // Layer 2: Unified Ontology Card + Cubic Bézier Arrows + Dashed Parent Envelope (100% parity with ontology/04-lineage-picture.js)
     var lctx = linLabelCanvas.getContext("2d");
     if (lctx) {
       lctx.setTransform(dpr, 0, 0, dpr, 0, 0);

@@ -30,7 +30,7 @@ translation_revised: 2026-12-26
 | [클러스터 내부 PostgreSQL 운영](in-cluster-postgres-operations-ko.md) | AKS 안의 데이터베이스에 백업, 복원, 감사 기록 보존 또는 암호 결정이 필요할 때 |
 | [심층 DB-DR 복원 훈련](db-dr-drill-ko.md) | PostgreSQL 복원 근거를 갱신할 때 |
 | [컨트롤 플레인 지역 간 장애 조치와 원상 복귀](control-plane-failover-ko.md) | 지역 장애를 선언하거나 예정된 컨트롤 플레인 전체 복구 훈련을 시작할 때 |
-| [Chaos Game Day](chaos-game-day-ko.md) | 승격된 장애 시나리오로 훈련할 때 |
+| [Chaos Game Day](chaos-game-day-ko.md) | 실제 적용으로 전환된 장애 시나리오로 훈련할 때 |
 | [경보 튜닝](alert-tuning-ko.md) | 불필요한 경보, 탐지 누락, 오래된 라우팅을 측정해 개선해야 할 때 |
 | [알림 과다 수신 관리](alert-noise-governance-ko.md) | shadow 우선 알림 평가나 정확한 계획에 따른 네 수동 PR 작업의 선행 조건, 검증, 복구 안내가 필요할 때 |
 

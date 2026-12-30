@@ -1216,6 +1216,12 @@
       "unsupported_reason": "No alert provider mutation adapter is registered.",
       "note": "The provider-neutral recovery plan remains shadow-only and requires separately current recovery authority plus independent observation."
     },
+    "ops.rollback-container-app@1.0.0": {
+      "bindings": {
+        "isolated-executor-azure": "isolated-executor-restorable"
+      },
+      "note": "The isolated Executor performs and restores it for a container app, after a person chose the revision and another person approved the request."
+    },
     "ops.rollback-kubernetes-rollout@1.0.0": {
       "bindings": {
         "core-kubernetes-direct-api": "core-kubernetes",

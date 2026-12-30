@@ -342,6 +342,7 @@
   initAccountMenu();
   initFirstDiscovery();
   initOutboundPaths();
+  initAccessGaps();
   initGlobalAsyncJobMonitor();
   renderRailAndExplorer();
   renderChatSidebar();
@@ -357,9 +358,6 @@
   ensureAccessibilityInvariants();
   initViewportFitDisclosures();
   initResponsiveChartEngine();
-  initOntologyInstanceSearch();
-  initArchitectureResourceSearch();
-  initForensicDataLineage();
   // Raise clicked SVG graph nodes or scatter points AFTER click dispatch completes.
   // Doing appendChild during pointerdown detaches the node before mousedown and swallows the click!
   document.addEventListener("click", (ev) => {
@@ -1117,7 +1115,7 @@
     "/operations/incidents": ["인시던트", "Incidents"],
     "/operations/code-security": ["코드 보안", "Code Security"],
     "/operations/vulnerability-risk": ["취약점 · 노출 위험", "Vulnerability & Risk"],
-    "/operations/configuration-baselines": ["구성 기준선", "Config Baselines"],
+    "/operations/configuration-baselines": ["기준 설정", "Config Baselines"],
     "/operations/hil-queue": ["승인 대기열", "Approval Queue"],
     "/operations/alert-quality": ["경보 품질", "Alert Quality"],
     "/operations/detection-readiness": ["탐지 준비도", "Detection Readiness"],
@@ -1140,10 +1138,10 @@
     "/governance/scope": ["관측 범위 · 동기화", "Scope & Sync"],
     "/governance/architecture": ["아키텍처 토폴로지", "Architecture"],
     "/governance/blast-radius": ["영향 범위", "Blast Radius"],
-    "/governance/promotion-gates": ["승격 게이트", "Promotion Gates"],
+    "/governance/promotion-gates": ["실제 적용 조건", "Promotion Gates"],
     "/governance/change-policies": ["변경 정책", "Change Policies"],
-    "/governance/workflow-builder": ["워크플로 빌더", "Workflow Builder"],
-    "/governance/automation-blueprints": ["자동화 블루프린트", "Automation Blueprints"],
+    "/governance/workflow-builder": ["자동화 편집기", "Automation editor"],
+    "/governance/automation-blueprints": ["자동화 템플릿", "Automation Blueprints"],
     "/governance/knowledge": ["지식 베이스", "Knowledge Base"],
     "/governance/documents": ["거버넌스 문서", "Documents"],
     "/evidence/audit": ["운영 이력", "Audit Trail"],
@@ -1213,7 +1211,7 @@
       routeInfo.ko,
       routeInfo.en,
       routeInfo.ko === "거버넌스 온톨로지" ? "온톨로지" : "",
-      routeInfo.ko === "승격 게이트" ? "거버넌스 승격 게이트" : "",
+      routeInfo.ko === "실제 적용 조건" ? "거버넌스 실제 적용 조건" : "",
       routeInfo.ko === "관측 범위 · 동기화" ? "거버넌스 스코프" : "",
       routeInfo.ko === "연동 설정" ? "설정" : "",
     ].filter(Boolean);
@@ -1929,6 +1927,8 @@
       const block = fdaiCreateCodeBlock(src, hint, { title, preId: pre.id || "" });
       const innerPre = block.querySelector("pre");
       if (innerPre) innerPre.dataset.hlDone = "1";
+      // A sample whose comments the console wrote itself keeps its mark, so they show in the chosen language.
+      if (innerPre && pre.hasAttribute("data-i18n-notes")) innerPre.setAttribute("data-i18n-notes", "");
       if (pre.id && innerPre && innerPre.id === pre.id) pre.removeAttribute("id");
       pre.replaceWith(block);
     });

@@ -25,70 +25,6 @@
       }
     })();
 
-    let liveOntologyItems = [];
-    let liveOntologyTotalRes = null;
-    let liveOntologyLinkCnt = null;
-    let liveOntologyGraphData = null;
-    let liveLineagePayload = null;
-    let liveLineageActiveTab = "transform";
-    let liveLineageSelectedId = "__all__";
-    let liveLineageTargetDetail = null;
-    let liveKgZoom = 1;
-    let liveKgSelectedId = null;
-    let liveOntologySelectedNodeId = null;
-    let liveSchemaCenterId = "Resource";
-    const liveSchemaHistory = [];
-    let lastOntoSchemaSig = "";
-
-    const linGraphState = {
-      mode: "full",
-      cache: new Map(),
-      data: null,
-      nodes: [],
-      edges: [],
-      outAdj: [],
-      inAdj: [],
-      childrenByParent: new Map(),
-      types: [],
-      edgeKinds: [],
-      camX: 0.5,
-      camY: 0.5,
-      zoom: 1.0,
-      animRaf: 0,
-      selectedIdx: -1,
-      hoveredIdx: -1,
-      highlightNodes: new Set(),
-      highlightEdges: new Set(),
-      searchMatches: new Set(),
-      showAncestors: true,
-      showDescendants: true,
-      backend: "uninitialized",
-      gl: null,
-      glNodeProg: null,
-      glEdgeProg: null,
-      glNodeBuf: null,
-      glEdgeBuf: null,
-      ctx2d: null,
-      rafPending: false,
-      dragging: false,
-      dragMoved: false,
-      dragStartX: 0,
-      dragStartY: 0,
-      dragCamX: 0.5,
-      dragCamY: 0.5,
-      dragW: 960,
-      dragH: 580,
-      layoutCacheKey: "",
-      layoutCardIndices: [],
-      lastRenderMs: 0,
-      wheelToastTimer: 0,
-      wired: false,
-      reqSeq: 0
-    };
-
-    let archLastContainers = [];
-    let ontoSearchSeq = 0;
-    let linTargetSeq = 0;
     let docCausalSeq = 0;
     let docUploadSeq = 0;
 
@@ -130,7 +66,7 @@
 
     function safeAssetPath(value) {
       const s = String(value || "");
-      return /^\/azure-icons\/[a-z0-9-]+\.svg$/.test(s) ? s : "/azure-icons/resource-groups.svg";
+      return /^\/(azure|vendor)-icons\/[a-z0-9-]+\.svg$/.test(s) ? s : "/azure-icons/resource-groups.svg";
     }
 
     function deepClone(obj) {
@@ -200,13 +136,13 @@
       "azure.subscription-graph": "전체 리소스",
       "azure.subscription": "Azure 구독",
       "subscriptions": "Azure 구독",
-      "frameworkcontrol": "프레임워크 통제",
+      "frameworkcontrol": "보안·운영 표준 항목",
       "actiontype": "자동화 조치 유형",
-      "benchmarkvalidation": "벤치마크 검증",
-      "diagnosticmechanism": "진단 메커니즘",
+      "benchmarkvalidation": "진단 시험",
+      "diagnosticmechanism": "진단 방법",
       "policyartifact": "정책 아티팩트",
-      "ruleobjectivebinding": "규칙-목표 연결",
-      "controlobjective": "통제 목표",
+      "ruleobjectivebinding": "규칙과 목표 연결",
+      "controlobjective": "지켜야 할 목표",
       "authorization.role-assignment": "역할 할당 (RBAC)",
       "authorization.roleassignments": "역할 할당 (RBAC)",
       "microsoft.authorization/roleassignments": "역할 할당 (RBAC)",
@@ -270,6 +206,8 @@
       "network.private-endpoint": "비공개 엔드포인트 (PE)",
       "network.public-ip": "공용 IP 주소",
       "network.application-gateway": "애플리케이션 게이트웨이",
+      "nosql-database": "Azure Cosmos DB",
+      "observability.dashboard-service": "Azure Managed Grafana",
       "network.firewall": "Azure 방화벽",
       "network.subnet": "서브넷 (Subnet)",
       "subnet": "서브넷 (Subnet)",
@@ -392,27 +330,27 @@
       vulnerability_enables_vulnerability: "이어지는 취약점",
       vulnerability_instance_of_weakness: "약점 유형",
       advances: "진행 연결", applies_to: "적용 대상", assigned_to: "할당 대상", attached_to: "연결됨",
-      attests_grant: "권한 부여 증명", authorization_targets: "인가 대상", based_on: "근거 기반", baseline_used_by_drift_check: "드리프트 기준선",
-      binding_targets_rule: "규칙 바인딩", binding_validated_by: "바인딩 검증", binds_workflow_definition: "워크플로 연결", budget_implements_cost_objective: "비용 목표 구현",
+      attests_grant: "권한 부여 증명", authorization_targets: "인가 대상", based_on: "근거 기반", baseline_used_by_drift_check: "비교한 기준 설정",
+      binding_targets_rule: "규칙 연결", binding_validated_by: "연결 검증", binds_workflow_definition: "워크플로 연결", budget_implements_cost_objective: "비용 목표 구현",
       capacity_forecast_targets_resource: "용량 예측", case_evaluates_change: "변경 검토", change_bounded_by_envelope: "영향 범위 제한", change_conflicts_with_change: "변경 충돌",
       change_instantiates_process: "프로세스 실행", change_recovered_by_plan: "복구 계획 연결", change_resulted_in_outcome: "변경 결과", change_scheduled_in_window: "변경 창 예약",
       change_targets_resource: "변경 대상", conducted_by: "수행 주체", configured_by: "구성 정책", considers: "검토 고려",
       contains: "포함", contains_check: "점검 포함", conversation_belongs_to: "대화 소속", cost_anomaly_derived_from: "비용 이상 근거",
       cost_observation_targets_resource: "비용 관측", delivered_by: "전달 주체", demands_capability: "역량 요구", depends_on: "의존 관계",
       derived_from_turn: "대화 턴 파생", derived_from_workflow: "워크플로 파생", detects: "탐지 연결", diagnostic_finding_affects_resource: "진단 탐지",
-      diagnostic_finding_derived_from: "진단 근거", diagnostic_finding_produced_by: "진단 생성", drift_check_produces_finding: "드리프트 산출", drift_check_supported_by_evidence: "드리프트 근거",
-      drift_finding_affects_resource: "드리프트 탐지", emits_to: "신호 전송", envelope_bounds_action_option: "조치 범위 제한", envelope_bounds_experiment: "실험 범위 제한",
+      diagnostic_finding_derived_from: "진단 근거", diagnostic_finding_produced_by: "진단 생성", drift_check_produces_finding: "달라진 설정 찾음", drift_check_supported_by_evidence: "설정이 달라진 근거",
+      drift_finding_affects_resource: "달라진 설정 탐지", emits_to: "신호 전송", envelope_bounds_action_option: "조치 범위 제한", envelope_bounds_experiment: "실험 범위 제한",
       envelope_protects_objective: "목표 보호", escalates: "상위 인계", evaluates: "평가 대상", evidence_refutes_hypothesis: "가설 반증",
       evidence_supports_hypothesis: "가설 뒷받침", executed_as: "실행 형태", executes_task: "작업 실행", expects: "기대 효과",
-      follows: "후속 진행", framework_contains_control: "통제 항목 포함", framework_control_maps_objective: "통제 목표 매핑", governs_capability: "역량 거버넌스",
+      follows: "후속 진행", framework_contains_control: "통제 항목 포함", framework_control_maps_objective: "지켜야 할 목표 매핑", governs_capability: "역량 거버넌스",
       granted_by: "권한 부여 주체", has_approval: "승인 보유", has_conversation_policy: "대화 정책 적용", has_turn: "대화 턴 포함",
-      hypothesis_claims_change: "변경 원인 추정", hypothesis_claims_experiment: "실험 원인 추정", hypothesis_explains_drift_finding: "드리프트 원인", hypothesis_explains_finding: "탐지 원인 설명",
-      hypothesis_informs_expected_effect: "기대 효과 제시", hypothesis_precedes_hypothesis: "선행 원인 가설", implemented_by: "구현 주체", implemented_by_policy: "정책 구현",
+      hypothesis_claims_change: "변경 원인 추정", hypothesis_claims_experiment: "실험 원인 추정", hypothesis_explains_drift_finding: "설정이 달라진 원인", hypothesis_explains_finding: "탐지 원인 설명",
+      hypothesis_informs_expected_effect: "기대 효과 제시", hypothesis_precedes_hypothesis: "앞선 추정 원인", implemented_by: "구현 주체", implemented_by_policy: "정책 구현",
       implements_capability: "역량 구현", instantiates_workflow: "워크플로 실행", kubernetes_backed_by: "클러스터 백엔드", kubernetes_exposes_endpoints: "엔드포인트 노출",
       kubernetes_exposes_endpoint_slice: "슬라이스 노출", kubernetes_owned_by: "컨트롤러 소유", kubernetes_scheduled_on: "노드 배치", kubernetes_selects: "파드 선택",
       mechanism_validated_by: "메커니즘 검증", memory_of: "기억 소속", objective_bound_by: "목표 제약 연결", objective_owned_by: "목표 소유 주체",
       observation_targets_resource: "관측 대상", outcome_evaluates_envelope: "영향 범위 평가", outcome_tests_hypothesis: "가설 결과 검증", owns: "소유",
-      owns_workflow_binding: "바인딩 소유", peered_with: "네트워크 피어링", permits_profile: "실행 프로필 허용", precedes: "선행 단계",
+      owns_workflow_binding: "연결 소유", peered_with: "네트워크 피어링", permits_profile: "실행 프로필 허용", precedes: "선행 단계",
       preference_of: "선호 설정 주체", produced_briefing: "브리핑 생성", produces_finding: "탐지 결과 생성", proposes: "조치 제안",
       raises: "경보 제기", received_briefing: "브리핑 수신", recovery_addresses_hypothesis: "가설 기반 복구", recovery_realized_as_process: "복구 절차 실행",
       recovery_targets_resource: "복구 대상", remediates: "자동 완화", reports_to: "상위 보고", requires_authorization: "인가 필요",
@@ -420,7 +358,7 @@
       resource_type_member_of_class: "분류 소속", resulted_in: "결과 산출", routes_to: "트래픽 경로", runs_on: "실행 호스트",
       runs_review: "검토 실행", runtime_calls: "런타임 호출", satisfies_requirement: "요구사항 충족", scoped_to: "적용 범위",
       service_has_architecture_constraint: "아키텍처 제약", service_has_budget: "서비스 예산", service_has_cost_objective: "서비스 비용 목표", service_has_recovery_objective: "서비스 복구 목표",
-      service_has_service_objective: "서비스 수준 목표", service_owned_by: "서비스 소유", sizing_recommendation_based_on: "규모 권고 근거", sizing_recommendation_targets_resource: "적정 규모 대상",
+      service_has_service_objective: "서비스 수준 목표", service_owned_by: "서비스 소유", sizing_recommendation_based_on: "규모 권장 근거", sizing_recommendation_targets_resource: "크기 조정 대상",
       subscribed_to_briefing: "브리핑 구독", summarizes: "요약 대상", supported_by: "근거 뒷받침", targets: "대상 지정",
       triggered_by: "유발 원인", workload_depends_on: "워크로드 의존", workload_owned_by: "워크로드 소유", workload_runs_on: "워크로드 실행",
       private_endpoint: "비공개 연결", reads_secret: "비밀키 접근", emits_logs: "로그 전송", linked: "연결 관계",
@@ -431,7 +369,7 @@
       // A person approves every change of a resource, so nothing is applied automatically.
       "enforce": "승인 후 적용",
       "shadow": "관찰 전용",
-      "advise": "권고 안내",
+      "advise": "권장 사항 안내",
       "disabled": "비활성",
       "abstain": "근거 부족 보류",
       "compliant": "규칙 준수",
@@ -490,6 +428,8 @@
     function hResourceType(raw) {
       const s = String(raw || "").trim();
       if (!s) return "관측 리소스";
+      const product = window.fdaiProducts?.label(s);
+      if (product) return product;
       const low = s.toLowerCase();
       if (low === "database") return "데이터베이스";
       if (low === "security.canary-honeytoken" || low === "canary honeytoken") return "카나리 허니토큰 (미끼 자산)";
@@ -662,15 +602,6 @@
       return govFormatTimezone(isoOrMs, { timeOnly: true });
     }
 
-    function hDisplayName(rawName, rawType) {
-      const s = String(rawName || "").trim();
-      if (!s) return hResourceType(rawType);
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) {
-        return `${hResourceType(rawType || "authorization.role-assignment")} · ${s.slice(0, 8)}`;
-      }
-      return s;
-    }
-
     const PANTHEON_ACTOR_KO = {
       odin: "Odin (오케스트레이터)",
       huginn: "Huginn (인벤토리·변경 관측)",
@@ -720,7 +651,7 @@
         if (tokenSet.has("cost") || tokenSet.has("finops") || tokenSet.has("billing")) return "비용 수집기 (FinOps)";
         if (tokenSet.has("security") || tokenSet.has("defender") || tokenSet.has("trivy") || tokenSet.has("codeql") || tokenSet.has("sast")) return "보안 스캔 수집기";
         if (tokenSet.has("activity") || tokenSet.has("audit") || tokenSet.has("log") || tokenSet.has("logs")) return "활동·감사 로그 수집기";
-        if (tokenSet.has("notification") || tokenSet.has("teams") || tokenSet.has("slack") || tokenSet.has("email") || tokenSet.has("webhook")) return "알림 전송 어댑터";
+        if (tokenSet.has("notification") || tokenSet.has("teams") || tokenSet.has("slack") || tokenSet.has("telegram") || tokenSet.has("email") || tokenSet.has("webhook")) return "알림 전송 어댑터";
         return "외부 관측 수집기 (Delivery)";
       }
       if (low.startsWith("fdai.core.") || low === "fdai.operator") {
@@ -785,9 +716,9 @@
         diagnostic_finding_for: "진단 탐지",
         diagnostic_finding_target: "진단 탐지",
         diagnostic_finding: "진단 탐지",
-        drift_finding_for: "드리프트 탐지",
-        drift_finding_target: "드리프트 탐지",
-        drift_finding: "드리프트 탐지",
+        drift_finding_for: "달라진 설정 탐지",
+        drift_finding_target: "달라진 설정 탐지",
+        drift_finding: "달라진 설정 탐지",
         observation_for: "관측 대상",
         observation_target: "관측 대상",
         classified_as: "유형 분류",
@@ -798,7 +729,7 @@
         mitigates: "위험 완화",
         references: "참조 연결",
         linked_to: "연관 연결",
-        bound_to: "바인딩 연결",
+        bound_to: "연결",
         evaluated_by: "평가 기준",
         approved_by: "승인 주체",
         executed_by: "실행 주체"
@@ -808,7 +739,7 @@
       if (low.includes("change") && low.includes("target")) return "변경 대상";
       if (low.includes("cost") && low.includes("observ")) return "비용 관측";
       if (low.includes("diagnostic")) return "진단 탐지";
-      if (low.includes("drift")) return "드리프트 탐지";
+      if (low.includes("drift")) return "달라진 설정 탐지";
       if (low.includes("observ")) return "관측 대상";
       if (low.includes("appli")) return "적용 대상";
       if (low.includes("assign")) return "할당 대상";
@@ -817,7 +748,7 @@
       if (low.includes("attach")) return "연결됨";
       if (low.includes("attest")) return "권한 증명";
       if (low.includes("based_on")) return "근거 기반";
-      if (low.includes("binding")) return "바인딩 대상";
+      if (low.includes("binding")) return "연결 대상";
       if (low.includes("peered") || low.includes("peering")) return "VNet 피어링";
       if (low.includes("subnet_of") || low.includes("in_subnet")) return "서브넷 소속";
       if (low.includes("routes_to") || low.includes("route")) return "트래픽 라우팅";
@@ -899,12 +830,12 @@
       const s = String(raw || "").trim();
       if (!s) return "자동화 조치";
       return hCleanParens(
-        s.replace(/override[-_\s]+promote[-_\s]+action[-_\s]+type/gi, "승격 조치 유형 강제 조정")
-          .replace(/promote[-_\s]+action[-_\s]+type/gi, "조치 유형 승격")
+        s.replace(/override[-_\s]+promote[-_\s]+action[-_\s]+type/gi, "조치 유형 실제 적용 강제 전환")
+          .replace(/promote[-_\s]+action[-_\s]+type/gi, "조치 유형 실제 적용 전환")
           .replace(/demote[-_\s]+action[-_\s]+type/gi, "조치 유형 강등")
-          .replace(/promote[-_\s]+effect[-_\s]+model/gi, "효과 모델 승격")
+          .replace(/promote[-_\s]+effect[-_\s]+model/gi, "효과 모델 실제 적용 전환")
           .replace(/retire[-_\s]+rule/gi, "규칙 폐기")
-          .replace(/promote[-_\s]+typed[-_\s]+selection[-_\s]+read/gi, "유형별 조회 승격")
+          .replace(/promote[-_\s]+typed[-_\s]+selection[-_\s]+read/gi, "유형별 조회 실제 적용 전환")
           .replace(/reapply[-_\s]+rule[-_\s]+assignment/gi, "규칙 할당 다시 적용")
           .replace(/override[-_\s]+ceiling/gi, "예외 상한선 조정")
           .replace(/grant[-_\s]+exemption/gi, "거버넌스 예외 승인")
@@ -1043,6 +974,17 @@
       return td;
     }
 
+    // What a reader can do about each reason. The service names it with a code.
+    function govReadFailureText(reason) {
+      const code = String(reason || "");
+      if (code === "database_not_configured") return "콘솔이 데이터베이스에 연결되어 있지 않습니다. 설정의 시스템 상태 진단에서 연결을 확인하세요.";
+      if (code === "database_read_failed") return "데이터베이스에서 읽지 못했습니다. 잠시 뒤 다시 시도하고, 계속되면 설정의 시스템 상태 진단을 확인하세요.";
+      if (code.includes("unreachable")) return "운영 서비스에 연결하지 못했습니다. 잠시 뒤 다시 시도하고, 계속되면 설정의 시스템 상태 진단을 확인하세요.";
+      if (code.includes("authentication")) return "로그인이 끝났거나 이 화면을 볼 권한이 없습니다. 다시 로그인한 뒤 확인하세요.";
+      if (code.includes("not enabled")) return "이 버전에서는 아직 지원하지 않습니다.";
+      return "잠시 뒤 다시 시도하고, 계속되면 설정의 시스템 상태 진단을 확인하세요.";
+    }
+
     function setGovPanelInlineNotice(panelId, kind, title, detail, opts) {
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       if (!panel) return;
@@ -1057,7 +999,7 @@
       const copy = mkEl("div", { className: "gov-inline-notice-copy" });
       const tone = kind === "stale" ? "sre" : (kind === "degraded" || kind === "notfound" ? "neutral" : "sec");
       const statusWrap = mkEl("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" });
-      statusWrap.appendChild(mkStatusInline(tone, kind === "stale" ? "스냅샷 갱신 권장" : (kind === "degraded" ? "원장 미연결 · 안전 대기" : (kind === "notfound" ? "대상 없음" : "API 조회 오류"))));
+      statusWrap.appendChild(mkStatusInline(tone, kind === "stale" ? "스냅샷 갱신 권장" : (kind === "degraded" ? "읽지 못함" : (kind === "notfound" ? "대상 없음" : "API 조회 오류"))));
       statusWrap.appendChild(mkEl("strong", null, title));
       copy.appendChild(statusWrap);
       if (detail) copy.appendChild(mkEl("span", null, detail));
@@ -1897,16 +1839,19 @@
       observer.observe(document.body, { childList: true, characterData: true, subtree: true });
     }
 
+    function govPrefersReducedMotion() {
+      if (document.documentElement.getAttribute("data-reduced-motion") === "true") return true;
+      try {
+        return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      } catch (_e) {
+        return false;
+      }
+    }
+
     function shimmerBorder(el, ms) {
       if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
       if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
         window.fdaiV1Shimmer.border(el, ms || 1100);
-      }
-    }
-    function shimmerBg(el, ms) {
-      if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
-      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.bg === "function") {
-        window.fdaiV1Shimmer.bg(el, ms || 1100);
       }
     }
     function shimmerPulse(el, ms) {
@@ -1921,17 +1866,6 @@
         window.fdaiV1Shimmer.markStreaming(el, Boolean(on && !reduced));
       }
     }
-
-    /* Block fdai-console-shell.js mock-hardcoded search & lineage controllers before defer runs;
-       governance.html provides its own implementations below. */
-    (function claimGovernanceShellHooks() {
-      const ontoSearch = document.getElementById("ontoInstSearch");
-      if (ontoSearch) ontoSearch.dataset.searchWired = "1";
-      const archSearch = document.getElementById("archResSearch");
-      if (archSearch) archSearch.dataset.searchWired = "1";
-      const linSearch = document.getElementById("linResSearch");
-      if (linSearch) linSearch.dataset.linWired = "1";
-    })();
 
     function bindRowKeyboardActivation(containerId, rowSelector) {
       const el = document.getElementById(containerId);

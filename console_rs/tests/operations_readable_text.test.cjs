@@ -53,6 +53,7 @@ test("the change of an app in a cluster reads as a sentence", () => {
   const effect = (text) => ops.opsAgentNotes({ summary: `Changes one resource after your approval. The dry run shows: ${text}.` }).effect[0];
   assert.equal(effect("replica count from 2 to 3"), "복제본 수: 2 → 3");
   assert.equal(effect("running replicas from running_since_before_the_request to restarted"), "실행 중인 복제본을 새것으로 바꿈");
+  assert.equal(effect("the revision that serves the requests from web--b to the settings of web--a"), "요청을 처리하는 리비전: web--b → web--a의 설정으로 만든 새 리비전");
 });
 
 test("a request of a person can be approved only after its checks", () => {
@@ -279,6 +280,16 @@ test("an alert about a mass deletion names where the same person went on deletin
   assert.match(texts(read.facts), /Most deletions in 10 minutes.*40/);
 });
 
+test("an alert about an act that goes on names all of it", () => {
+  const facts = (more) => texts(detail.opsReadAlert({ category: "fdai.mon.ex-12", title: "x", observation: `x [actor=a; ${more}]`, resource: "/r/a" }).facts);
+  const deletion = facts("total_deletes=485; also_deleted_by=00000000-0000-0000-0000-0000000000d1; production_groups=shop,pay");
+  for (const part of [/모두 합한 수.*485개/, /Deletions in all.*485/, /서비스 계정.*1개/, /marked as production.*shop, pay/]) assert.match(deletion, part);
+  assert.doesNotMatch(deletion, /d1/);
+  const refused = facts("also_attempted_on=b,c; most_calls_10m=9; total_calls=31");
+  for (const part of [/이어서 시도한 리소스.*b, c/, /Most calls in 10 minutes.*9/, /Calls in all.*31/]) assert.match(refused, part);
+  assert.doesNotMatch(facts("distinct_deletes_10m=24"), /in all|서비스 계정|production/);
+});
+
 test("an alert about an unknown target says so and still has a next step", () => {
   const read = detail.opsReadAlert({ category: "something_new", title: "Unmapped alert", observation: "" });
   assert.equal(read.title, null);
@@ -306,6 +317,32 @@ test("a service health notice that asks for a change is not called an outage", (
   const read = (event) => detail.opsReadAlert({ category: "service_health_outage", title: `Azure Service Health Active Outage: ${event}`, observation: "" });
   assert.equal(read("Action required: Move to managed identity by 2027").title[0], "Azure 조치 요청: Move to managed identity by 2027");
   assert.equal(read("Allocation failures in West US 2").title[0], "Azure 서비스 장애: Allocation failures in West US 2");
+});
+
+test("a failed backup names its item, and a slow resource is not called stopped", () => {
+  const read = (category, title, observation = "") => detail.opsReadAlert({ category, title, observation, resource: `/subscriptions/${SUB}/resourceGroups/rg-a/providers/Microsoft.RecoveryServices/vaults/rsv-a` });
+  const job = (name, what) => read("backup_job_failure", `Azure Backup job failed: ${name}`, `Last failed job of ${name} (rg-b): ${what}, started 2026-12-02T01:00:00Z.`);
+  assert.deepEqual([...job("vm-a", "Backup").title], ["백업 실패: vm-a", "Backup failed: vm-a"]);
+  assert.match(job("vm-a", "Backup").summary[0], /저절로 끝납니다/);
+  assert.equal(job("vm-a", "Backup").facts[0][1][0], "rg-b");
+  assert.equal(job("vm-a", "Restore").title[0], "복원 실패: vm-a");
+  assert.match(read("backup_vault_failed", "Backup vault is in a failed state").summary[0], /rsv-a/);
+  assert.match(read("resource_health_degraded", "Azure Resource Health: degraded").summary[0], /멈춘 것은 아닙니다/);
+});
+
+test("an open network rule names the rule, its ports and what to do", () => {
+  const read = (rule, summary) => detail.opsReadAlert({
+    category: "nsg_risky_port", title: `Risky port open to the internet: rule ${rule}`, observation: summary,
+    resource: `/subscriptions/${SUB}/resourceGroups/rg-a/providers/Microsoft.Network/networkSecurityGroups/nsg-a`,
+  });
+  const two = read("allow-admin", "Inbound rule allow-admin (priority 200) lets any internet address reach port 22, 3389 over TCP.");
+  assert.deepEqual([...two.title], ["위험 포트 인터넷 개방: allow-admin", "Risky port open to the internet: allow-admin"]);
+  assert.match(two.summary[0], /nsg-a.*allow-admin 규칙이 .*22 \(SSH\), 3389 \(RDP\) 포트를/);
+  assert.deepEqual([...two.facts].map((fact) => fact[1][1]).slice(0, 4), ["allow-admin", "22 (SSH), 3389 (RDP)", "TCP", "200"]);
+  assert.match(two.next[0], /원본을 꼭 필요한 주소로 제한/);
+  const all = read("without a name", "Inbound rule without a name (priority 4096) lets any internet address reach every port over any protocol.");
+  assert.match(all.summary[1], /a rule without a name opens every port/);
+  assert.equal(all.title[0], "위험 포트 인터넷 개방: 이름 없는 규칙");
 });
 
 test("a sign says that nothing is confirmed, and every evidence kind has its own title", () => {

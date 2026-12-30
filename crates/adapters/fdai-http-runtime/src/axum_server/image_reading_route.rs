@@ -59,7 +59,7 @@ pub(super) async fn handle_image_reading(body: Body) -> Response {
     };
     let reading = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
         Some("low"),
-        with_patience(&config.deployment, PATIENCE, None, |_| {
+        with_patience(&config, PATIENCE, None, |_| {
             fdai_adapter_cloud::image_input::with_image(
                 image.clone(),
                 adapter.complete_chat_with_history_usage_capped_and_cache_key(&config, READ, &[], "Write down what this image shows.", false, Some(MAX_OUTPUT_TOKENS), None),

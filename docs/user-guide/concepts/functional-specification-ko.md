@@ -74,14 +74,14 @@ Azure 리소스의 운영 이상을 감지하고, 운영자의 신속한 대응�
 |  | [F03.3 용량 및 성능](functional-readiness-ko.md#f03-3) | 사용률, 성능 추세, 용량 부족 위험, 근거 기반 예측을 평가합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F03.4 탐지 품질](functional-readiness-ko.md#f03-4) | 비정상 상태와 추세를 탐지하고 불필요한 알림을 평가하며 권한 부족, 오래된 신호, 불완전한 관찰 범위를 명시합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 | **F04. 인시던트 관리** <br><span class="fdai-readiness-badge" data-readiness="ready">Ready 0/3</span><br><span class="fdai-readiness-badge" data-readiness="partial">Partial 3/3</span> | [F04.1 인시던트 수명 주기](functional-readiness-ko.md#f04-1) | 이벤트를 정규화하고 중복을 제거하며 관련 신호를 연결합니다. 심각도를 분류하고 확인, 담당 배정, 진행 상황, 종결을 추적합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
-|  | [F04.2 조사 및 원인 분석](functional-readiness-ko.md#f04-2) | 범위가 제한된 근거를 수집하고 서비스 영향을 평가하며 원인 가설, 확인된 사실, 충돌하는 근거를 구분합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
+|  | [F04.2 조사 및 원인 분석](functional-readiness-ko.md#f04-2) | 범위가 제한된 근거를 수집하고 서비스 영향을 평가하며 추정 원인, 확인된 사실, 충돌하는 근거를 구분합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F04.3 대응 및 후속 관리](functional-readiness-ko.md#f04-3) | 완화 조치를 제안하고 독립적으로 검증된 복구를 추적하며 미해결 결과를 보존합니다. 사후 검토와 후속 작업을 준비합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 | **F05. 복원력 및 복구 관리** <br><span class="fdai-readiness-badge" data-readiness="ready">Ready 0/3</span><br><span class="fdai-readiness-badge" data-readiness="partial">Partial 3/3</span> | [F05.1 백업 및 복구 준비](functional-readiness-ko.md#f05-1) | 백업 범위, 복구 지점의 가용성, 복원 사전 조건을 평가합니다. 백업 성공만으로 복구 가능성이 입증된 것으로 간주하지 않습니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F05.2 재해 복구 훈련](functional-readiness-ko.md#f05-2) | 복원 및 장애 조치 훈련을 계획하고 승인을 받으며 복구 지점 목표(RPO)와 복구 시간 목표(RTO)를 측정합니다. 복구와 원래 환경으로의 복귀 효과를 검증합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F05.3 카오스 실험](functional-readiness-ko.md#f05-3) | 영향 범위 제한, 지속적인 중단 조건 확인, 검증된 복구를 갖춘 장애 주입 실험을 별도 승인 아래 계획합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 | **F06. 변경 및 아키텍처 거버넌스** <br><span class="fdai-readiness-badge" data-readiness="ready">Ready 0/3</span><br><span class="fdai-readiness-badge" data-readiness="partial">Partial 3/3</span> | [F06.1 변경 사전 평가](functional-readiness-ko.md#f06-1) | 제안된 인프라 및 구성 변경을 살펴보고 정책과 위험을 평가하며 변경 전 시뮬레이션과 롤백 근거를 제시합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F06.2 구성 불일치 및 정책 준수](functional-readiness-ko.md#f06-2) | 구성 불일치와 통제 미비를 탐지하고 예외와 근거를 보존하며 관리 절차에 따른 수정을 제안합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
-|  | [F06.3 아키텍처 및 준비 상태 검토](functional-readiness-ko.md#f06-3) | 아키텍처 검토 위원회(ARB)를 위한 근거를 구성하고 아키텍처 제약을 평가하며 인수인계나 승격 전에 담당 체계와 운영 준비 상태를 확인합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
+|  | [F06.3 아키텍처 및 준비 상태 검토](functional-readiness-ko.md#f06-3) | 아키텍처 검토 위원회(ARB)를 위한 근거를 구성하고 아키텍처 제약을 평가하며 인수인계나 실제 적용 전환 전에 담당 체계와 운영 준비 상태를 확인합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 | **F07. 비용 거버넌스** <br><span class="fdai-readiness-badge" data-readiness="ready">Ready 0/4</span><br><span class="fdai-readiness-badge" data-readiness="partial">Partial 3/4</span><br><span class="fdai-readiness-badge" data-readiness="planned">Planned 1/4</span> | [F07.1 비용 가시성 및 배분](functional-readiness-ko.md#f07-1) | 비용과 사용률을 리소스 및 서비스와 연결하고 비용 배분의 공백과 수집원의 관찰 범위를 설명합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F07.2 예산 및 예측](functional-readiness-ko.md#f07-2) | 비용을 예산 및 기준선과 비교하고 이상을 탐지하며 가정을 명시해 비용을 예측합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F07.3 최적화 계획](functional-readiness-ko.md#f07-3) | 리소스 크기 조정과 정리를 권장하고 신뢰성 및 용량 목표 사이의 상충을 평가하며 실행 가능한 작업을 승인 및 실행 절차로 전달합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
@@ -103,9 +103,9 @@ Azure 리소스의 운영 이상을 감지하고, 운영자의 신속한 대응�
 |  | [F10.2 지식 조회 및 최신성](functional-readiness-ko.md#f10-2) | 출처, 버전, 범위, 수집 시각, 최신성과 함께 운영 지식과 과거 사례를 조회하고 지식의 부재나 충돌을 설명합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F10.3 규칙 거버넌스](functional-readiness-ko.md#f10-3) | 규칙을 작성하고 적용 범위를 지정하며 버전, 활성화, 예외를 관리합니다. 추가, 개정, 폐기 제안을 검토합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F10.4 운영 지식의 검증된 변환](functional-readiness-ko.md#f10-4) | 검토된 문서에서 규칙, 워크플로, 온톨로지 사실을 제안하고 출처 이력과 의미를 검증한 뒤 별도의 승인 및 활성화 절차를 적용합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
-| **F11. 평가 및 학습과 승격** <br><span class="fdai-readiness-badge" data-readiness="ready">Ready 0/3</span><br><span class="fdai-readiness-badge" data-readiness="partial">Partial 3/3</span> | [F11.1 운영 피드백](functional-readiness-ko.md#f11-1) | 운영자 피드백과 변경 불가능한 인시던트 및 작업 결과를 출처가 명시된 학습 후보로 수집합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
+| **F11. 평가 및 학습과 실제 적용 전환** <br><span class="fdai-readiness-badge" data-readiness="ready">Ready 0/3</span><br><span class="fdai-readiness-badge" data-readiness="partial">Partial 3/3</span> | [F11.1 운영 피드백](functional-readiness-ko.md#f11-1) | 운영자 피드백과 변경 불가능한 인시던트 및 작업 결과를 출처가 명시된 학습 후보로 수집합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F11.2 평가 및 재현](functional-readiness-ko.md#f11-2) | 시나리오 테스트, 과거 이력 재현, 비교 가능한 결과 측정을 통해 탐지, 추론, 계획, 복구를 평가합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
-|  | [F11.3 기능 승격 및 회수](functional-readiness-ko.md#f11-3) | 관찰 모드에서 기능을 평가하고 활성화와 승격을 관리하며 회귀 시 하향 조정하거나 회수합니다. 학습 결과가 권한을 부여하지 못하도록 합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
+|  | [F11.3 기능 실제 적용 전환 및 회수](functional-readiness-ko.md#f11-3) | 관찰 모드에서 기능을 평가하고 활성화와 실제 적용 전환을 관리하며 회귀 시 하향 조정하거나 회수합니다. 학습 결과가 권한을 부여하지 못하도록 합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 | **F12. 권한 및 근거와 자체 운영 관리** <br><span class="fdai-readiness-badge" data-readiness="ready">Ready 0/4</span><br><span class="fdai-readiness-badge" data-readiness="partial">Partial 4/4</span> | [F12.1 계정 및 승인](functional-readiness-ko.md#f12-1) | 승인 계정과 실행 계정을 분리하면서 역할, 개별 작업 승인, 조건부 사전 승인, 승인 프로필, 만료, 철회를 관리합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F12.2 정책 및 안전](functional-readiness-ko.md#f12-2) | 버전이 지정된 정책, 위험 제한, 비상 중지 통제, 필수 실행 안전 조건을 적용합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
 |  | [F12.3 감사 및 데이터 거버넌스](functional-readiness-ko.md#f12-3) | 책임을 추적할 수 있는 판단과 효과 기록을 보존하고 재현을 지원하며 데이터 접근, 보존, 개인정보 보호, 근거 반출 경계를 적용합니다. | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> |
@@ -203,9 +203,9 @@ F10과 F11에 전달되어 검토를 거치는 지식 및 규칙 개선의 후�
 | 구분 | 기능 요구사항 |
 |------|---------------|
 | **관리 범위 및 접근 제어** | 관리할 구독과 리소스 그룹의 범위, 사용자 역할, 실행 계정, 최소 권한을 정의합니다. 접근 권한이 없거나 관찰하지 못한 리소스는 관찰 범위의 한계로 명시합니다. |
-| **근거 및 판단** | 출처, 이력, 시각, 최신성, 완전성을 보존합니다. 반복 가능한 판단에는 결정론적 규칙을 우선 적용하고, 남은 모호함에는 범위가 제한되고 근거가 검증된 추론을 사용합니다. 근거 부족은 정상이 아니라 알 수 없음으로 처리합니다. |
+| **근거 및 판단** | 출처, 이력, 시각, 최신성, 완전성을 보존합니다. 반복 가능한 판단에는 정해진 규칙을 우선 적용하고, 남은 모호함에는 범위가 제한되고 근거가 검증된 추론을 사용합니다. 근거 부족은 정상이 아니라 알 수 없음으로 처리합니다. |
 | **정책 및 실행 안전** | 위험도와 승인 정책을 적용합니다. 모든 자율 상태 변경에는 중단 조건, 검증된 롤백 또는 범위가 제한된 복구, 영향 범위 제한, 성공한 사전 검증 또는 명시적으로 허용된 동등한 검증, 논리적 대상 잠금, 중복 방지, 실행 전후 감사 기록이 필요합니다. |
-| **기능 수명 주기** | 사용 가능 여부, 활성화 여부, 실행 권한을 구분합니다. 새 기능은 제안된 변경을 적용하지 않고 판단과 기록만 수행하는 관찰 모드에서 시작하며, 모드 변경에는 정해진 승격 절차를 적용합니다. |
+| **기능 수명 주기** | 사용 가능 여부, 활성화 여부, 실행 권한을 구분합니다. 새 기능은 제안된 변경을 적용하지 않고 판단과 기록만 수행하는 관찰 모드에서 시작하며, 모드 변경에는 정해진 실제 적용 절차를 적용합니다. |
 | **감사 및 추적성** | 관찰, 판단, 알림, 승인, 실행, 검증, 복구를 연결합니다. 각 결과를 재구성하는 데 필요한 계정 정보, 버전, 시각, 근거를 보존합니다. |
 | **FDAI 자체 운영 상태** | 수집 및 알림 장애와 필수 구성요소의 가용성을 표시합니다. 안전 관련 의존성이 없으면 통제를 생략하지 않고 해당 변경을 차단합니다. |
 
@@ -304,7 +304,7 @@ SRE는 전체 운영 모델입니다. F03-F07은 아래의 4개 운영 영역을
 | **기능 및 구현** | 안정적인 기능 ID, 담당자, 별도로 근거가 확인된 설계 단계, 부분 구현, 구현 완료 범위입니다. |
 | **지원 범위** | 리소스 및 작업 유형, 접점, 알려진 제외 대상, 배포 사전 조건입니다. |
 | **연결 구성 및 권한** | 실제 수집원과 채널의 연결, 유효 범위, 기능 모드, 승인 요구사항입니다. |
-| **검증** | 로컬 테스트 결과, 실제 운영 관찰, 승격 또는 운영 준비 완료 근거를 구분합니다. |
+| **검증** | 로컬 테스트 결과, 실제 운영 관찰, 실제 적용 전환 또는 운영 준비 완료 근거를 구분합니다. |
 | **추적성** | 정확한 소스 또는 릴리스 개정 버전, 테스트 참조, 관찰 시각, 근거의 출처 이력, 남은 작업입니다. |
 
 ## 관련 문서

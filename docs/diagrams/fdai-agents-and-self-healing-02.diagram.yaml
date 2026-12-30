@@ -123,7 +123,7 @@ nodes:
       ko: Norns / 후보 제안
     description:
       en: Proposes an inert candidate without promoting or executing it.
-      ko: 승격하거나 실행하지 않고 비활성 후보를 제안합니다.
+      ko: 실제 적용으로 전환하거나 실행하지 않고 비활성 후보를 제안합니다.
 edges:
   - id: flow-01
     from: huginn

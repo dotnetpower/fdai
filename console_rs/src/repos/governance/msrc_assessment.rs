@@ -228,7 +228,7 @@ pub(super) fn build_msrc_framework_controls_page(
             .unwrap_or("P2")
             .to_string();
         let sla_ko = item
-            .get("kev_sla_ko")
+            .get("due_ko")
             .and_then(Value::as_str)
             .unwrap_or("표준 조치")
             .to_string();
@@ -250,7 +250,7 @@ pub(super) fn build_msrc_framework_controls_page(
             item.get("primary_product_name")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("MSRC CSAF 보안 권고")
+                .unwrap_or("MSRC CSAF 보안 공지")
                 .to_string()
         };
         let assessed = build_msrc_advisory_assessment(&item, onto_index, interviews, 12);
@@ -502,7 +502,7 @@ pub(super) fn build_msrc_advisory_assessment(
             "reason_unobservable_ko": if effective_obs_tier == "partially_observed" {
                 "구독 내 후보 리소스가 식별되었으나 게스트 OS/내부 패키지 패치 여부가 자동 관측 불가해 운영자 확인을 요청합니다."
             } else {
-                "글로벌 KEV/긴급 보안 권고이나 현재 구독의 런타임 스캐너 실측 탐지가 없어 적용·패치 여부 확인을 요청합니다."
+                "글로벌 KEV/긴급 보안 공지나 현재 구독의 런타임 스캐너 실측 탐지가 없어 적용·패치 여부 확인을 요청합니다."
             },
             "question_ko": format!(
                 "{} ({})에 대한 실제 워크로드 영향·패치 또는 완화 조치 적용 여부를 확인해 주세요.",
@@ -784,11 +784,12 @@ pub(super) fn collect_runtime_cve_rows_from_ops_security(
 
 /// How the CVEs found in this environment spread over severity and exploitation. The counts of the
 /// published catalog say nothing about that.
-pub(super) fn runtime_detected_facets(
+/// Every CVE found here, as the CVE list shows it.
+pub(super) fn detected_cve_entries(
     ops_sec: &Value,
     catalog: &MsrcCsafCatalogCache,
     known_runtime_cves: &HashSet<String>,
-) -> Value {
+) -> Vec<Value> {
     let mut runtime_cves = known_runtime_cves.clone();
     let rows =
         collect_runtime_cve_rows_from_ops_security(ops_sec, catalog, None, None, &mut runtime_cves);
@@ -808,6 +809,15 @@ pub(super) fn runtime_detected_facets(
         )
         .items,
     );
+    found
+}
+
+pub(super) fn runtime_detected_facets(
+    ops_sec: &Value,
+    catalog: &MsrcCsafCatalogCache,
+    known_runtime_cves: &HashSet<String>,
+) -> Value {
+    let found = detected_cve_entries(ops_sec, catalog, known_runtime_cves);
     let with = |key: &str, value: &str| {
         found.iter().filter(|c| c.get(key).and_then(Value::as_str) == Some(value)).count()
     };
@@ -857,22 +867,11 @@ pub(super) fn build_extra_runtime_cve_entries(
             .and_then(Value::as_str)
             .unwrap_or("medium");
         let cvss = rc.get("cvss_score").and_then(Value::as_f64).unwrap_or(0.0);
-        let (ptier, ksla, kslako) = classify_cve_priority_and_sla(sev, exploit_st, false, cvss);
-        let rc_pri = rc
-            .get("priority")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(ptier)
-            .to_ascii_uppercase();
-        if let Some(ref p) = pri_filter {
-            if p != "ALL" && rc_pri != *p {
-                continue;
-            }
+        // The same rule as for the published list, so a CVE has one deadline wherever it is shown.
+        let ptier = cve_priority_tier(sev, exploit_st, false, cvss);
+        if pri_filter.as_deref().is_some_and(|p| p != "ALL" && ptier != p) {
+            continue;
         }
-        let (ksla, kslako) = match finding_facts::deadline_for_priority(&rc_pri) {
-            Some(deadline) if rc_pri != ptier => deadline,
-            _ => (ksla, kslako),
-        };
         let sev_ko = match sev {
             "critical" => "긴급",
             "high" => "높음",
@@ -949,9 +948,10 @@ pub(super) fn build_extra_runtime_cve_entries(
             "exploit_status": exploit_st,
             "exploit_status_ko": if kev { "실제 악용 확인 (KEV)" } else { "런타임 스캐너 탐지" },
             "publicly_disclosed": false,
-            "priority_tier": rc_pri,
-            "kev_sla_tier": ksla,
-            "kev_sla_ko": kslako,
+            "priority_tier": ptier,
+            "due_days": remediation_deadline::days(ptier),
+            "due_ko": remediation_deadline::label_ko(ptier),
+            "severity_source": if from_defender { "defender" } else { "cvss" },
             "kev_watermark_alert": kev,
             "runtime_detected": true,
             "release_date": "",

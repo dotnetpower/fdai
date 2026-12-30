@@ -4,7 +4,7 @@ use super::*;
 
 /// Key of the result, id for the page, and the usual seconds between two runs.
 /// Zero means that the job runs only when the Core starts.
-const JOBS: [(&str, &str, i64); 18] = [
+const JOBS: [(&str, &str, i64); 20] = [
     ("observation-campaign:source:inventory", "inventory", 60),
     ("observation-campaign:source:activity-log", "activity-log", 60),
     ("observation-campaign:source:metrics", "metrics", 60),
@@ -19,6 +19,8 @@ const JOBS: [(&str, &str, i64); 18] = [
     ("observation-campaign:source:ai-agent-telemetry-delta", "ai-agents", 60),
     ("observation-campaign:source:pg-direct-access", "pg-direct-access", 60),
     ("runtime:cloud-defender-cves:v1", "defender-cves", 60),
+    ("runtime:vulnerability-list:latest:v1", "package-vulnerabilities", 86_400),
+    ("runtime:threat-feeds:latest:v1", "threat-feeds", 0),
     ("runtime:entra-log-analysis:latest", "entra-logs", 900),
     ("azure_inventory:recovery_points", "recovery-points", 3_600),
     ("runtime:startup-readiness:latest", "readiness", 60),
@@ -33,7 +35,7 @@ const FIELDS: &[&str] = &[
     "degraded_items", "event_count", "row_count", "error_count", "open_findings",
     "compliant_checks", "abstained_checks", "resources_scanned", "targets_probed",
     "targets_succeeded", "observed_resources_count", "inserted_count", "updated_count",
-    "deleted_count", "alerts_retained", "count", "decision", "poll_interval_secs",
+    "deleted_count", "alerts_retained", "count", "decision", "poll_interval_secs", "exploited_cves",
 ];
 
 fn jobs_sql() -> String {
@@ -57,7 +59,7 @@ fn read_jobs(rows: &[Vec<Option<String>>]) -> Vec<Value> {
             let row = rows.iter().find(|row| cell_str(row, 0) == *key)?;
             let mut item = parse_json_cell(row, 1);
             let fields = item.as_object_mut()?;
-            // Only the Entra job writes its own interval.
+            // A job whose interval is a setting writes it itself.
             let interval = fields.remove("poll_interval_secs").and_then(|v| v.as_i64()).unwrap_or(*interval);
             fields.insert(String::from("id"), json!(id));
             fields.insert(String::from("interval_seconds"), json!(interval));

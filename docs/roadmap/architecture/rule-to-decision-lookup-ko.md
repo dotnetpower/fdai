@@ -6,7 +6,7 @@ translation_revised: 2026-11-30
 ---
 # Rule-to-Decision 조회
 
-이 문서는 결정론적 Rule 전달 온톨로지와 계층화된 T0, 재사용, 유사도, 캐시 및 잔여 T2 조회
+이 문서는 규칙 기반 Rule 전달 온톨로지와 계층화된 T0, 재사용, 유사도, 캐시 및 잔여 T2 조회
 경로를 소유합니다. 의미 서명과 감사 계보를 정의하지만 판단 또는 실행 권한을 부여하지 않으며,
 저장소는 [Rule 조회 온톨로지 저장소](rule-lookup-ontology-storage-ko.md)가 소유합니다.
 
@@ -15,11 +15,11 @@ translation_revised: 2026-11-30
 [모델 티어](llm-strategy-ko.md#모델-티어) 의 티어 백분율은 의도적인 **계층 조회 파이프라인** 의 *결과* : 들어오는
 이벤트가 저렴-비싼 레이어를 traverse하고, 프론티어 LLM(L5) 은 모든 저렴 레이어가 abstain할 때만
 도달. 파이프라인은 타입된 **온톨로지** 에 빌드: 규칙, 리소스, 신호, 액션이 온톨로지 엔티티,
-매칭은 텍스트-유사도 추측이 아니라 결정론 그래프 탐색.
+매칭은 텍스트-유사도 추측이 아니라 규칙 기반 그래프 탐색.
 
 온톨로지 프레이밍은 이전 AGI 온톨로지 설계(cardinality-aware 링크 있는 타입 객체, `required_
 interfaces` 와 `submission_criteria` 통해 액션에 통합된 함수) 로부터 object-type / link-type
-/ action-type 분리를 차용, CSP 리소스와 규칙에 적용. 이것이 모든 규칙에 결정론 전달 경로와
+/ action-type 분리를 차용, CSP 리소스와 규칙에 적용. 이것이 모든 규칙에 규칙 기반 전달 경로와
 모든 재사용에 정본, hashable 서명을 부여.
 
 ### 온톨로지 기반
@@ -31,7 +31,7 @@ interfaces` 와 `submission_criteria` 통해 액션에 통합된 함수) 로부�
 | ObjectType | 의미 | 백업 |
 |------------|------|------|
 | `Resource` | 거버넌스 아래의 대상(Azure 리소스; CSP-중립 스키마, 프로바이더 어댑터가 채움) | `shared/providers/` |
-| `Rule` | 의도 있는 결정론 컨트롤(`applies_to`, `evaluates`, `remediates`) | `rule-catalog/` |
+| `Rule` | 의도 있는 규칙 기반 컨트롤(`applies_to`, `evaluates`, `remediates`) | `rule-catalog/` |
 | `Signal` | 타입된 관찰(Activity Log 라인, 표류 차이, 비용 이상, canary 결과) - `event-ingest` 에 진입하는 기본형 | `shared/contracts/event` |
 | `Finding` | 시점의 리소스에 대한 규칙 매칭, 컨텍스트와 심각도 포함 | 런타임에 파생; 감사 저장소에 지속 |
 
@@ -96,7 +96,7 @@ SDK 로 조회하지 않음. 새 링크 종류는 어댑터가 발행 하기 전
 동기화 도구는 카탈로그를 구성하기 전에 Rego 패키지 ID와 속성 읽기를 검증합니다.
 
 원시 이벤트는 `vocabulary/signal-types.yaml`을 통해 해석됩니다. 정확한 pattern 일치는 전문화된
-형식을 선택하고, 일치하지 않는 이벤트는 검토된 단일 구성 기준선 형식을 선택합니다. 의미
+형식을 선택하고, 일치하지 않는 이벤트는 검토된 단일 기준 설정 형식을 선택합니다. 의미
 수집은 후보 Rule의 순위를 매길 수 있지만 정확한 ID와 그래프 링크가 전달 및 근거 확인의
 권위로 유지됩니다.
 
@@ -114,7 +114,7 @@ source: authored
 severity: high
 category: security
 resource_type: object-storage
-check_logic: <opa-package-ref>            # 결정론 평가기
+check_logic: <opa-package-ref>            # 규칙 기반 평가기
 remediation: <action-ref>                 # 온톨로지 ActionType 인스턴스 가리킴
 
 # ── ontology fields (new; CI-validated) ──
@@ -173,7 +173,7 @@ catch-all이지 추론된 신호가 아님. TrustRouter와 T0는 같은 `applies
 | `abstain` | 어떤 레이어 | 감사된 no-op | grounding 없음 또는 검증기 abstain | ✓ |
 | `deny` | 어떤 레이어 | 감사된 no-op | risk-classification이 액션 차단 | ✓ |
 
-`L5_reason` 만 LLM 호출. 다른 모든 스테이지는 결정론이며 마이크로초-밀리초에 실행.
+`L5_reason` 만 LLM 호출. 다른 모든 스테이지는 규칙 기반이며 마이크로초-밀리초에 실행.
 
 ### ActionType 계약
 
@@ -188,18 +188,18 @@ catch-all이지 추론된 신호가 아님. TrustRouter와 T0는 같은 `applies
   구성.
 - `rollback_contract` - 인스턴스를 되돌리는 방법. **`none` 은 유효 값 아님**; 모든 ActionType 은
   최선 노력 라도 undo 경로를 선언해야 함. 정말로 되돌릴 수 없는 변경 은
-  `irreversible: true` (아래) 를 설정하고 risk-classification 이 HIL+정족수 으로 라우팅 -
+  `irreversible: true` (아래) 를 설정하고 risk-classification 이 HIL과 필요한 승인 수로 라우팅 -
   롤백 을 침묵시키는 방식이 아님.
 - `irreversible` - 액션 이전 상태가 완전히 복원 불가능할 때만 true (예: soft-delete 된 리소스의
   `purge`). Rollback_contract 은 여전히 필수이며 최선 노력 복구를 기술.
 - `default_mode` - 모든 업스트림 ActionType은 반드시 `shadow`로 출시합니다. 강제 적용로의
-  승격은 승격 게이트 통과 후 별도 통제된 액션으로 수행합니다.
-- `promotion_gate` - 어사인먼트가 shadow-mode ActionType 을 강제 적용 로 승격시키기 전에 고정
+  실제 적용 전환은 실제 적용 조건 통과 후 별도 통제된 액션으로 수행합니다.
+- `promotion_gate` - 어사인먼트가 shadow-mode ActionType 을 강제 적용 로 전환시키기 전에 고정
   시나리오 세트에서 통과해야 할 측정 기준 (`min_shadow_days`, `min_samples`, `min_accuracy`,
   `max_policy_escapes`). Rule 배정 는 이 값을 tighten 만 가능, loosen 불가.
-- `preconditions[]` - 액션이 risk-gate 에 도달하기 **전에** T0 검증기 가 결정론적으로 평가하는
+- `preconditions[]` - 액션이 risk-gate 에 도달하기 **전에** T0 검증기 가 정해진 규칙대로 평가하는
   검사. 실패하는 전제조건은 abstain, 부분 적용 절대 금지.
-- `stop_conditions[]` - 적용 **도중 또는 이후에** 실행기 가 결정론적으로 평가하는 조건. 참
+- `stop_conditions[]` - 적용 **도중 또는 이후에** 실행기 가 정해진 규칙대로 평가하는 조건. 참
   값이 하나라도 나오면 자동 halt + `rollback_contract` 로 롤백 트리거.
 - `blast_radius` - risk-gate 가 이 ActionType 인스턴스의 blast-radius 분류 차원을 계산하는
   방법. `static_enum` 은 고정 버킷; `graph_derived` 는 Resource → Resource 링크 (기본:
@@ -245,7 +245,7 @@ ActionType 의 `interfaces` 집합은 실행기 가 지켜야 하는 런타임 �
 | `RateLimited` | 버킷 상한(per-resource, per-tier, global) 준수 필수; 오버플로우는 HIL 로 degrade. |
 | `RequiresInventoryFresh` | 대상 Resource 의 인벤토리 레코드가 `freshness_ttl` 초과 stale 이면 실행 금지. 유령 리소스 액션 방지 - 인벤토리 계약 ([csp-neutrality-ko.md § 5](csp-neutrality-ko.md#5-인벤토리-계약---리소스-그래프)) 이 최신성 커서 공급. |
 | `GraphTraversalRequired` | blast-radius 계산이 Resource → Resource 링크 (`contains` / `attached_to` / `depends_on`) 트래버설에 의존. 그래프 없으면 ActionType abstain. |
-| `CrossResource` | 여러 Resource 를 변경; 실행기 가 deadlock-free 결정론적 순서로 N 개 per-resource 락 획득. |
+| `CrossResource` | 여러 Resource 를 변경; 실행기 가 deadlock-free 항상 같은 순서로 N 개 per-resource 락 획득. |
 | `AsymmetricRollback` | 롤백 경로 가 정확한 역이 아님 (예: PITR 이 Δ-data 유실). auto → HIL demotion 강제; 다른 차원 무관하게 auto 선택 안 됨. |
 | `RequiresMaintenanceWindow` | 승인된 구간 안에서만 실행 (P3 chaos / DR). 구간 스케줄러 없으면 abstain, 그냥 실행 금지. |
 
@@ -271,7 +271,7 @@ ActionType 의 `interfaces` 집합은 실행기 가 지켜야 하는 런타임 �
   주 전체 T2 cascade가 든 반복 케이스는 이번 주 해시 조회. 이것이 "LLM을 덜 쓴다" 원칙 뒤의
   구체 메커니즘.
 - **규칙 변경이 올바른 행을 자동으로 무효화** (아래 참조). 수동 캐시 bust 없음; stale 재사용은
-  승격이나 강등에서 살아남지 않음.
+  실제 적용 전환이나 강등에서 살아남지 않음.
 
 ### 서명 구성
 

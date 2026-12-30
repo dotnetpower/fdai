@@ -1,14 +1,14 @@
 ---
-title: 에이전트 판테온 지원 부록
+title: FDAI 에이전트 지원 부록
 translation_of: README.md
 translation_source_sha: ad9113d9b5515c797507ed65dc2ee7a04b4d594f
 translation_revised: 2026-12-26
 ---
 
-# 에이전트 판테온 지원 부록
+# FDAI 에이전트 지원 부록
 
 주요 에이전트 문서가 너무 길어지지 않도록 세부 내용을 이 문서에 모았습니다. 보안 이벤트가 사람에게 전달되는 방법, 포크가 바꿀 수
-있는 것, FDAI가 받아들이지 않는 우회 방식을 다룹니다. 에이전트가 처음이라면 [에이전트 판테온](agent-pantheon-ko.md)부터
+있는 것, FDAI가 받아들이지 않는 우회 방식을 다룹니다. 에이전트가 처음이라면 [FDAI 에이전트](agent-pantheon-ko.md)부터
 읽으세요.
 
 ## 구현 상태
@@ -17,7 +17,7 @@ translation_revised: 2026-12-26
 
 | 영역 | 상태 | 상태와 근거 |
 |------|------|-------------|
-| 15개 에이전트와 이벤트 로그 | implemented | [에이전트 판테온 구현 계획](agent-pantheon-implementation-ko.md#구현-상태) |
+| 15개 에이전트와 이벤트 로그 | implemented | [FDAI 에이전트 구현 계획](agent-pantheon-implementation-ko.md#구현-상태) |
 | 보안 이벤트와 사람에게 보내는 메시지 | implemented | [`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs)의 `repeated_security_events`와 테스트 |
 | 에이전트 사이의 흐름 | implemented | [에이전트 워크플로우](agent-workflows-ko.md#구현-상태) |
 | 운영 근거로 하는 실제 변경 | not-started | [에이전트 작업 흐름 Shadow 롤아웃](agent-workflow-rollout-ko.md#구현-상태) |
@@ -119,9 +119,9 @@ translation_revised: 2026-12-26
 ## 처음 구축한 순서
 
 이 그림은 Python으로 처음 구축했을 때의 기록이며 계획이 아닙니다. 지금 에이전트는 Rust로 동작하고,
-무엇을 만들었는지는 [에이전트 판테온 구현 계획](agent-pantheon-implementation-ko.md)에 있습니다.
+무엇을 만들었는지는 [FDAI 에이전트 구현 계획](agent-pantheon-implementation-ko.md)에 있습니다.
 
-![타임라인 형태, commitment 아님. 주요 단계는 W0: 문서 기반, 워크플로 + 판테온 상세 + 온톨로지 YAML, W1: Python 스캐폴딩, agents 패키지 + 레지스트리 + 테스트, W2: 거버넌스, Saga + Mimir + Muninn + Norns, W3: 파이프라인, Huginn + Heimdall + Forseti + Var + Vidar + Thor, W4: 인터페이스, Bragi + Odin, W5: 전문 에이전트, Njord + Freyr + Loki, W6: 인계 + 보안, 이슈 중복 제거 + 관리자 알림, W7: 작업 흐름, shadow 상태의 작업 흐름 13개, W8: KPI + 승격, 근거 상태 + 드릴 15개 + 통제된 수명 주기입니다.](../../diagrams/generated/fdai-agent-waves-01.ko.svg)
+![타임라인 형태, commitment 아님. 주요 단계는 W0: 문서 기반, 워크플로 + FDAI 에이전트 상세 + 온톨로지 YAML, W1: Python 스캐폴딩, agents 패키지 + 레지스트리 + 테스트, W2: 거버넌스, Saga + Mimir + Muninn + Norns, W3: 파이프라인, Huginn + Heimdall + Forseti + Var + Vidar + Thor, W4: 인터페이스, Bragi + Odin, W5: 전문 에이전트, Njord + Freyr + Loki, W6: 인계 + 보안, 이슈 중복 제거 + 관리자 알림, W7: 작업 흐름, shadow 상태의 작업 흐름 13개, W8: KPI + 실제 적용 전환, 근거 상태 + 드릴 15개 + 통제된 수명 주기입니다.](../../diagrams/generated/fdai-agent-waves-01.ko.svg)
 
 ## 범위 밖
 
@@ -133,7 +133,7 @@ translation_revised: 2026-12-26
 
 | 알아볼 내용 | 문서 |
 |-------------|------|
-| 에이전트의 책임, 토픽, 한도 | [에이전트 판테온](agent-pantheon-ko.md) |
-| 만든 것과 남은 것 | [에이전트 판테온 구현 계획](agent-pantheon-implementation-ko.md) |
+| 에이전트의 책임, 토픽, 한도 | [FDAI 에이전트](agent-pantheon-ko.md) |
+| 만든 것과 남은 것 | [FDAI 에이전트 구현 계획](agent-pantheon-implementation-ko.md) |
 | 에이전트 사이의 흐름 | [에이전트 워크플로우](agent-workflows-ko.md) |
 | 포크가 사용하는 경계 | [다운스트림 포크 가이드](../fork-and-sequencing/downstream-fork-guide-ko.md) |

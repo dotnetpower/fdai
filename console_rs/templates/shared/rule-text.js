@@ -137,7 +137,7 @@
     /** Recorded English sentence of a posture finding -> Korean headline. The first match wins. */
     const DEFENDER_TITLE_KO = [
       [/^Elevated container restart rate on monitored workload$/i, "컨테이너 재시작 급증"],
-      [/^Configuration baseline drift reconciled after inventory sync$/i, "리소스 동기화 후 설정 기준선 이탈 자동 복구 완료"],
+      [/^Configuration baseline drift reconciled after inventory sync$/i, "리소스 동기화 후 기준과 달라진 설정 자동 복구 완료"],
       [/^Authentication should be enabled on Azure Container Apps/i, "Container Apps 인증 비활성화"],
       [/^Azure Container Apps should not be exposed to the public internet/i, "Container Apps 인터넷 공개 노출 감지"],
       [/^Machines should be configured to periodically check for missing system updates/i, "VM 시스템 업데이트 주기 점검 미설정"],

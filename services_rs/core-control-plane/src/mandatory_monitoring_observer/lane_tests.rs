@@ -39,6 +39,8 @@ struct MockSource {
     arm: Mutex<BTreeMap<String, Result<Value, String>>>,
     /// Flow logs that only a storage account has.
     flow_files: super::flow_log_blobs::tests::Storage,
+    /// Answers of the price list, the next one last.
+    prices: Mutex<Vec<Result<Value, String>>>,
 }
 
 impl MockSource {
@@ -65,6 +67,10 @@ impl MockSource {
 impl MandatoryTelemetrySource for MockSource {
     fn storage_get<'a>(&'a self, account: &'a str, path: &'a str, range: Option<(u64, u64)>) -> SourceFuture<'a, Vec<u8>> {
         self.flow_files.storage_get(account, path, range)
+    }
+    fn list_prices<'a>(&'a self, _filter: &'a str) -> SourceFuture<'a, Value> {
+        let next = self.prices.lock().unwrap().pop();
+        Box::pin(async move { next.unwrap_or_else(|| Err(String::from("prices_timeout"))) })
     }
     fn microsoft_addresses<'a>(&'a self, s: &'a str, l: &'a str) -> SourceFuture<'a, super::flow_log_blobs::AddressRanges> {
         self.flow_files.microsoft_addresses(s, l)
@@ -193,6 +199,30 @@ async fn mock_fast_lane_builds_request_evaluates_and_is_idempotent_with_caller_j
     let status = state.lane_status.read().await.get(LANE_FAST).cloned().unwrap();
     assert!(status.last_success_ms.is_some());
     assert!(state.live_collection_state().await.0);
+}
+
+/// Azure lists the rules of a database only on the server, and one that does not answer must not stop
+/// the comparison of everything else.
+#[tokio::test]
+async fn a_database_that_opens_is_found_and_a_silent_one_hides_nothing() {
+    const CACHE: &str = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Cache/Redis/cache";
+    const SQL: &str = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Sql/servers/db";
+    let src = Arc::new(MockSource::default());
+    src.set_arg(super::database_firewalls::ARG_DATABASE_SERVERS_KQL, Ok(vec![
+        json!({"id": CACHE, "type": "microsoft.cache/redis"}), json!({"id": SQL, "type": "microsoft.sql/servers"}),
+    ]));
+    src.set_arm(SQL, Err(String::from("http 403: AuthorizationFailed")));
+    let answer = |start: &str, end: &str| Ok(json!({"value": [{"id": format!("{CACHE}/firewallRules/a"), "properties": {"startIP": start, "endIP": end}}]}));
+    src.set_arm(CACHE, answer("203.0.113.4", "203.0.113.4"));
+    let state = state_with(MandatoryMonitoringPolicy::default(), src.clone());
+    let found = |r: &MandatoryMonitoringReport| r.findings.iter().filter(|f| f.control_id == "fdai.mon.pq-02" && f.status == MandatoryEvaluationStatus::Violated).map(|f| f.target_resource.clone()).collect::<Vec<_>>();
+    let r1 = state.run_fast_lane_with(src.as_ref(), T0).await.expect("report");
+    assert!(found(&r1).is_empty());
+    src.set_arm(CACHE, answer("0.0.0.0", "255.255.255.255"));
+    let r2 = state.run_fast_lane_with(src.as_ref(), T0 + 300_000).await.expect("report");
+    assert_eq!(found(&r2), [format!("{CACHE}/firewallRules/a")]);
+    let status = state.lane_status.read().await.get(LANE_FAST).cloned().unwrap();
+    assert!(status.source_errors.contains_key("arm_database_firewalls"));
 }
 
 #[tokio::test]
@@ -336,6 +366,21 @@ fn learned_identity_baselines_merge_with_seeds_and_set_sample_days() {
     // Rolling window prunes stale values.
     learned.prune(T0 + 20 * DAY_MS);
     assert!(learned.actor_ips.is_empty());
+}
+
+/// Addresses may have been learned for weeks when the first caller becomes known.
+#[test]
+fn a_caller_of_an_ai_service_is_new_only_after_callers_were_learned_for_days() {
+    let policy = MandatoryMonitoringPolicy::default();
+    let mut learned = LearnedIdentityBaselines::default();
+    let account = "/subscriptions/sub-1/providers/microsoft.cognitiveservices/accounts/ai1";
+    let call = AoaiUsageWindowSample { timestamp_ms: T0, resource_id: String::from(account), caller_identity: String::from("app-1"), ..AoaiUsageWindowSample::default() };
+    learned.observe_cycle(T0, &[], &[], &[], &[call]);
+    assert!(!learned.merge_into_policy(&policy, T0 + DAY_MS).known_aoai_callers.contains_key(account));
+    assert!(learned.merge_into_policy(&policy, T0 + 14 * DAY_MS).known_aoai_callers[account].contains("app-1"));
+    let mut seeded = policy;
+    seeded.known_aoai_callers.insert(String::from(account), [String::from("app-0")].into_iter().collect());
+    assert_eq!(learned.merge_into_policy(&seeded, T0 + DAY_MS).known_aoai_callers[account].len(), 2);
 }
 
 #[test]
@@ -551,13 +596,13 @@ async fn arm_ring_blob_round_trip_survives_a_long_stop() {
 }
 
 #[test]
-fn arg_rows_map_to_snapshot_with_nsg_open_rules_and_sql_fallback() {
+fn arg_rows_map_to_snapshot_with_nsg_open_rules() {
     let rows = ArgFastLaneRows {
         sites: vec![json!({
             "id": "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app/slots/restore-1",
             "type": "microsoft.web/sites/slots", "subscriptionId": "sub-1", "state": "Stopped"
         })],
-        nsg_and_fw: vec![json!({
+        nsg: vec![json!({
             "id": "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/nsg1",
             "type": "microsoft.network/networksecuritygroups", "subscriptionId": "sub-1",
             "properties": {"securityRules": [
@@ -566,11 +611,6 @@ fn arg_rows_map_to_snapshot_with_nsg_open_rules_and_sql_fallback() {
                 {"name": "vnet", "properties": {"access": "Allow", "direction": "Inbound", "sourceAddressPrefix": "VirtualNetwork"}}
             ]}
         })],
-        sql_fw_fallback: super::collectors::arm_firewall_rules_to_rows(
-            "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Sql/servers/sql1",
-            &json!({"value": [{"id": "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Sql/servers/sql1/firewallRules/all",
-                    "properties": {"startIpAddress": "0.0.0.0", "endIpAddress": "255.255.255.255"}}]}),
-        ),
         ..ArgFastLaneRows::default()
     };
     let snaps = build_arg_security_snapshots(&[String::from("SUB-1")], &rows);
@@ -578,8 +618,13 @@ fn arg_rows_map_to_snapshot_with_nsg_open_rules_and_sql_fallback() {
     assert_eq!(snap.slots.values().next().map(String::as_str), Some("restore-1"));
     assert_eq!(snap.stopped_app_ids.len(), 1);
     assert_eq!(snap.nsg_internet_allow_rules.len(), 1);
-    assert_eq!(snap.sql_open_firewall_rules.len(), 1);
-    assert!(super::collectors::arg_missing_sql_firewall_rules(&rows.nsg_and_fw));
+    let mut shut = rows.clone();
+    shut.nsg[0]["properties"]["securityRules"][0]["properties"]["destinationPortRange"] = json!("22");
+    shut.nsg[0]["properties"]["securityRules"][0]["properties"]["priority"] = json!(300);
+    let deny = json!({"name": "no", "properties": {"access": "Deny", "direction": "Inbound", "priority": 200, "protocol": "*",
+        "sourceAddressPrefix": "*", "destinationAddressPrefix": "*", "destinationPortRange": "*"}});
+    shut.nsg[0]["properties"]["securityRules"].as_array_mut().unwrap().push(deny);
+    assert!(build_arg_security_snapshots(&[String::from("sub-1")], &shut)["sub-1"].nsg_internet_allow_rules.is_empty());
     assert_eq!(format_iso_utc(T0), "2026-06-01T00:00:00Z");
 }
 
@@ -727,7 +772,8 @@ mod multi_workspace {
         resolve_workspace_ids, subscription_diagnostic_settings_path, workspace_customer_id_map,
         ARG_LOG_ANALYTICS_WORKSPACES_KQL, LA_AZURE_ACTIVITY_10M_KQL, MAX_MANDATORY_WORKSPACES,
     };
-    use super::super::lanes::{coverage_gap_digest, LANE_FAST};
+    use super::super::activity_log_coverage::coverage_gap_digest;
+    use super::super::lanes::LANE_FAST;
     use super::super::telemetry_source::{
         build_la_multi_query_body, chunk_workspaces, classify_la_error_response,
         run_multi_workspace_query, LaGroupError,
@@ -1120,6 +1166,41 @@ mod multi_workspace {
             .advisories
             .iter()
             .any(|a| a.code == ACTIVITY_LOG_COVERAGE_GAP_ADVISORY));
+    }
+
+    #[tokio::test]
+    async fn a_corrected_setting_counts_at_the_next_baseline_run_and_reads_only_the_gaps() {
+        let setting = |sub: &str| format!("/subscriptions/{sub}/providers/Microsoft.Insights/diagnosticSettings");
+        let reads = |src: &MockSource, sub: &str| src.calls().iter().filter(|c| c.contains(&setting(sub))).count();
+        let to = |law: &str| Ok(json!({"value": [{"properties": {"workspaceId": law}}]}));
+        const SUB_C: &str = "00000000-0000-0000-0000-0000000000cc";
+        let src = Arc::new(MockSource::default());
+        src.set_arg(ARG_LOG_ANALYTICS_WORKSPACES_KQL, Ok(vec![json!({"id": LAW_1, "customerId": "ws-1"})]));
+        src.set_arm(&setting(SUB_A), to(LAW_1));
+        src.set_arm(&setting(SUB_B), Ok(json!({"value": []})));
+        src.set_arm(&setting(SUB_C), Ok(json!({"value": []})));
+        let st = state(&["ws-1"], &[SUB_A, SUB_B, SUB_C], src.clone());
+        // Nothing stored yet: the first run checks every subscription.
+        st.recheck_activity_log_gaps(src.as_ref(), T0).await;
+        let count = |c: &ActivityLogCoverageReport| (c.count(ActivityLogCoverageState::Covered), c.count(ActivityLogCoverageState::Unrouted));
+        assert_eq!(count(&st.coverage.read().await.report.clone().unwrap()), (1, 2));
+        assert_eq!(st.lane_metrics.read().await.activity_log_coverage_alerts_emitted, 1);
+
+        // B is corrected, C gives no answer: B counts, C keeps its state, and nothing is alerted.
+        src.set_arm(&setting(SUB_B), to(LAW_1));
+        src.set_arm(&setting(SUB_C), Err(String::from("http 503")));
+        st.recheck_activity_log_gaps(src.as_ref(), T0 + 900_000).await;
+        assert_eq!(count(&st.coverage.read().await.report.clone().unwrap()), (2, 1));
+        assert_eq!(st.lane_metrics.read().await.activity_log_coverage_alerts_emitted, 1);
+        assert_eq!((reads(&src, SUB_A), reads(&src, SUB_B), reads(&src, SUB_C)), (1, 2, 2));
+
+        // Everything covered: the next run asks Azure nothing at all.
+        src.set_arm(&setting(SUB_C), to(LAW_1));
+        st.recheck_activity_log_gaps(src.as_ref(), T0 + 1_800_000).await;
+        let asked = src.calls().len();
+        st.recheck_activity_log_gaps(src.as_ref(), T0 + 2_700_000).await;
+        assert_eq!((count(&st.coverage.read().await.report.clone().unwrap()), src.calls().len()), ((3, 0), asked));
+        assert!(st.coverage.read().await.alerted_digest.is_none());
     }
 
     #[tokio::test]

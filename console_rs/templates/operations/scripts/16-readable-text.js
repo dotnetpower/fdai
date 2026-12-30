@@ -28,10 +28,12 @@
       log_error_burst: ["로그 오류 급증", "Log error burst"],
       activity_threat_hit: ["의심 활동 로그", "Suspicious activity"],
       k8s_workload_anomaly: ["AKS 워크로드 이상", "AKS workload anomaly"],
-      hot_calibration_drift: ["판정 보정 이탈", "Calibration drift"],
+      hot_calibration_drift: ["판정 보정 이탈", "Calibration change"],
       forseti_opa_violation: ["정책 위반", "Policy violation"],
       cost_anomaly_spike: ["비용 급증", "Cost spike"],
       backup_job_failure: ["백업 작업 실패", "Backup job failure"],
+      backup_vault_failed: ["백업 저장소 오류", "Backup vault problem"],
+      resource_health_degraded: ["리소스 성능 저하", "Resource degraded"],
       resource_health_outage: ["Azure 리소스 장애", "Azure resource outage"],
       defender_security_alert: ["Defender 보안 경고", "Defender security alert"],
       defender_security_signal: ["Defender 보안 신호", "Defender security signal"],
@@ -40,10 +42,13 @@
       agent_agent_health: ["에이전트 상태 이상", "Agent problem"],
       agent_verdict: ["에이전트 판단 요청", "Agent asks for a decision"],
       agent_issue: ["에이전트가 보고한 문제", "Problem reported by an agent"],
-      cloud_security_posture_drift: ["보안 설정 이탈", "Security setting drift"],
+      cloud_security_posture_drift: ["보안 설정 이탈", "Changed security setting"],
       defender_cve_confirmed: ["확인된 취약점", "Confirmed vulnerability"],
       service_health_planned_maintenance: ["Azure 예정 점검", "Azure planned maintenance"],
-      service_health_advisory: ["Azure 서비스 권고", "Azure service advisory"],
+      service_health_advisory: ["Azure 서비스 공지", "Azure service advisory"],
+      service_health_security_advisory: ["Azure 보안 공지", "Azure security advisory"],
+      service_health_billing_notice: ["Azure 청구 안내", "Azure billing notice"],
+      service_health_unclassified: ["Azure 서비스 알림", "Azure service notice"],
     };
 
     const OPS_ALERT_SOURCE_TEXT = {
@@ -88,9 +93,10 @@
         [/^AKS workload anomaly:\s*(.+)$/i, (m) => `AKS 워크로드 이상: ${m[1]}`],
         [/^Resource (.+) entered '(.+)' state$/i, (m) => `리소스 상태 저하: ${m[2]} (${m[1]})`],
         [/^Azure ResourceHealth Unavailable \((.+)\)$/i, (m) => `Azure 리소스 사용 불가 (${m[1]})`],
-        [/^Azure Service Health Active Outage:\s*(.+)$/i, (m) => `Azure 서비스 장애: ${m[1]}`],
+        [/^Azure Service Health (?:Active Outage|\w+):\s*(?:Active - )?(.+)$/i, (m) => `${(OPS_HEALTH_TEXT[opsHealthNotice(m[0]).type] || OPS_HEALTH_TEXT.other).name[0]}: ${m[1]}`],
         [/^Daily Azure Cost Spike \(([\d.]+)x 7d baseline\)$/i, (m) => `일일 Azure 비용 급증 (7일 평균의 ${m[1]}배)`],
         [/^Recovery Vault Backup Jobs Failed \((\d+)\)$/i, (m) => `백업 작업 실패 ${m[1]}건`],
+        [/^Risky port open to the internet: rule (.+)$/i, (m) => `위험 포트 인터넷 개방: ${m[1] === "without a name" ? "이름 없는 규칙" : m[1]}`],
         [/^Risky Inbound NSG Rules Open to Internet \((\d+) NSG\)$/i, (m) => `인터넷에 위험 포트를 연 NSG ${m[1]}개`],
         [/^Forseti T0 OPA Violation:\s*(.+)$/i, (m) => `정책 위반: ${opsRuleNameKo(m[1]) || m[1]}`],
         [/^HOT Calibration Drift on domain '(.+)' \((.+)\)$/i, (m) => `판정 보정 이탈: ${m[1]} (${m[2]})`],
@@ -210,8 +216,9 @@
     /** A change that the Core describes as "subject from A to B", as [Korean, English]. */
     function opsChangeText(subject, from, to) {
       if (to === "restarted") return ["실행 중인 복제본을 새것으로 바꿈", "the running replicas are replaced by new ones"];
-      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", publicNetworkAccess: "공용 네트워크 접근", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱" }[subject] || subject;
-      return [`${name}: ${from === "nothing" ? "없음" : from} → ${to === "nothing" ? "없음" : to}`, `${subject}: ${from} → ${to}`];
+      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", publicNetworkAccess: "공용 네트워크 접근", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱", "the revision that serves the requests": "요청을 처리하는 리비전" }[subject] || subject;
+      const ko = (value) => value === "nothing" ? "없음" : value.replace(/^the settings of (\S+)$/, "$1의 설정으로 만든 새 리비전");
+      return [`${name}: ${ko(from)} → ${ko(to)}`, `${subject}: ${from} → ${to}`];
     }
     /**
      * What an agent wrote into an approval request, as [Korean, English]: why it asks, and what the
@@ -585,6 +592,7 @@
       "ops.scale-in": ["처리 용량 줄이기", "Scale in"],
       "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],
       "remediate.add-waf-rule": ["WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"],
+      "ops.rollback-container-app": ["이전 리비전으로 되돌리기", "Return to an earlier revision"],
       "ops.deploy-waf-gateway": ["WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"],
     };
 

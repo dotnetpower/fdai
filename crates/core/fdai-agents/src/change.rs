@@ -6,6 +6,7 @@
 use crate::waf_gateway::{self, DEPLOY, NETWORK, SERVERS};
 use crate::waf_rules::{self, Effect, Mitigation, POLICY as WAF_POLICY};
 use crate::workload::{self, Workload, MOST_REPLICAS, PAUSED};
+use crate::revision::{self, REVISION, ROLLBACK};
 use crate::{open_port, python_task};
 use serde_json::{json, Value};
 
@@ -93,6 +94,8 @@ pub enum Change {
     Capacity { api: &'static str, step: i64, write: Write },
     /// Raises or lowers the number of replicas that a container app always keeps.
     Replicas { step: i64 },
+    /// Returns a container app to one of its earlier revisions.
+    Revision { to: String },
     /// Replaces every running replica of a container app that is older than the request.
     Restart { since: i64 },
     /// Restarts a virtual machine or a web app. The resource looks the same before and after, so only
@@ -126,6 +129,7 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "ops.scale-in",
     "ops.failover-primary",
     RESTART,
+    ROLLBACK,
     waf_rules::ADD,
     DEPLOY,
     "tool.run-chaos-experiment",
@@ -248,6 +252,10 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             let since = parameters[REQUESTED_AT].as_i64().filter(|at| *at > 0);
             Change::Restart { since: since.ok_or("requested_at_missing_or_invalid")? }
         }
+        (ROLLBACK, CONTAINER_APP) => {
+            let to = parameters[REVISION].as_str().filter(|name| revision::is_of(resource, name));
+            Change::Revision { to: to.ok_or("revision_missing_or_invalid")?.to_string() }
+        }
         // Only a request of a person carries a time, so no rule restarts a machine or an app.
         (RESTART, VM | WEB_APP) => {
             parameters[REQUESTED_AT].as_i64().ok_or("requested_at_missing_or_invalid")?;
@@ -297,6 +305,7 @@ pub fn example_parameters(action: &str, resource: &str) -> Value {
             let scope = resource.split('/').next().unwrap_or("");
             json!({"cves": cves, "effect": "log", "servers": [format!("{scope}{}", any_path(VM))]})
         }
+        ROLLBACK => json!({REVISION: format!("{}--x", resource.rsplit('/').next().unwrap_or(""))}),
         _ => dated(action, &json!({}), 1),
     }
 }
@@ -339,11 +348,11 @@ pub fn dated(action: &str, parameters: &Value, asked_at_s: i64) -> Value {
 }
 
 /// Whether the person who asks chooses the values of this action. The approver sees them, and
-/// `plan` accepts only values from the reviewed list. Every other action takes its values from the
+/// `plan` accepts only values from a reviewed list, or the name of a revision of that app. Every other action takes its values from the
 /// judgment of the agents.
 #[must_use]
 pub fn chosen_by_person(action: &str) -> bool {
-    matches!(action, waf_rules::ADD | DEPLOY)
+    matches!(action, waf_rules::ADD | DEPLOY | ROLLBACK)
 }
 
 /// The actions that a person can ask for on this resource without any further value. Experiments and
@@ -536,6 +545,7 @@ impl Change {
                 }
                 Some(json!({"min": next, "max": most.max(next)}))
             }
+            Self::Revision { to } => revision::goal(current, to)?,
             Self::Restart { .. } if current.is_null() => return Err("no_replica_is_running"),
             Self::Restart { .. } => (current != RESTARTED).then(|| json!(RESTARTED)),
             Self::Rollout { .. } if current.is_null() => return Err("no_replica_is_running"),
@@ -600,6 +610,7 @@ impl Change {
             // The other subnets of the network are none of our business.
             Self::WafGateway { .. } => json!({"gateway": before["gateway"]}),
             Self::Copies { .. } => json!({"replicas": before["replicas"]}),
+            Self::Revision { .. } => revision::restored(before),
             _ => before.clone(),
         }
     }
@@ -607,7 +618,11 @@ impl Change {
     /// Whether a part of the change exists that only an undo removes.
     #[must_use]
     pub fn is_partly_done(&self, value: &Value) -> bool {
-        matches!(self, Self::WafGateway { .. }) && !value["gateway"].is_null()
+        match self {
+            Self::WafGateway { .. } => !value["gateway"].is_null(),
+            Self::Revision { to } => revision::is_own_failure(value, to),
+            _ => false,
+        }
     }
 
     /// Whether a second request could do harm after the first one was accepted.
@@ -676,6 +691,7 @@ impl Change {
             }
             Self::Power { on } => String::from(if *on { "power-on" } else { "power-off" }),
             Self::Failover => String::from("failover"),
+            Self::Revision { .. } => String::from("revision"),
             Self::Copies { step, .. } => {
                 String::from(if *step > 0 { "replicas-up" } else { "replicas-down" })
             }
@@ -709,6 +725,7 @@ impl Change {
             Self::Capacity { .. } => String::from("instance count"),
             Self::Replicas { .. } | Self::Copies { .. } => String::from("replica count"),
             Self::Restart { .. } | Self::Rollout { .. } => String::from("running replicas"),
+            Self::Revision { .. } => String::from("the revision that serves the requests"),
             Self::Reboot { machine } => String::from(if *machine { "virtual machine" } else { "web app" }),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
@@ -747,6 +764,7 @@ impl Change {
                 Some(if failed { Value::Null } else { row.pointer("/sku/capacity")?.clone() })
             }
             Self::Replicas { .. } => replicas(raw),
+            Self::Revision { .. } => revision::state(raw),
             Self::Power { .. } => {
                 let code = raw.pointer("/extended/instanceView/powerState/code")?.as_str()?;
                 Some(json!(code.trim_start_matches("PowerState/")))
@@ -772,6 +790,7 @@ impl Change {
                 Some(subnet) => json!(format!("one in the new subnet {subnet}, closed to the internet")),
                 None => json!("none"),
             },
+            Self::Revision { to } => json!(revision::in_words(value, to)),
             _ => value.clone(),
         }
     }
@@ -943,7 +962,7 @@ mod tests {
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
             "retention_days": 14, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
             "requested_at_s": 1, "cves": ["CVE-2026-142748"], "effect": "log",
-            "servers": [path(VM)],
+            "servers": [path(VM)], "revision": "name-1--a",
         });
         let artifact = format!("python-task:check@1#{}", "a".repeat(64));
         let task = json!({
@@ -975,7 +994,7 @@ mod tests {
         }
         // Neither can be asked for without the values that chat works out.
         assert!(requestable(&path(NETWORK)).is_empty() && requestable(&path(WAF_POLICY)).is_empty());
-        for (action, kind) in [(DEPLOY, NETWORK), (waf_rules::ADD, WAF_POLICY)] {
+        for (action, kind) in [(DEPLOY, NETWORK), (waf_rules::ADD, WAF_POLICY), (ROLLBACK, CONTAINER_APP)] {
             let example = example_parameters(action, &path(kind));
             assert!(matches!(plan(action, &path(kind), &example), Ok(Some(_))), "{action}");
         }

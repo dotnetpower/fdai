@@ -457,7 +457,7 @@ pub(super) fn classify_bind_failure(log_text: &str) -> crate::hub_bootstrap_exec
             String::from("hub_entra_bind_permission_denied"),
             false,
             String::from("Entra bind was denied: the signed-in identity cannot update the Entra app registration or Easy Auth settings. Have an Entra Application Administrator (app) and Container App Contributor (Hub app) run Bind Entra, then retry."),
-            String::from("Entra 바인딩이 거부되었습니다. 로그인한 ID가 Entra 앱 등록 또는 Easy Auth 설정을 변경할 권한이 없습니다. Entra 애플리케이션 관리자(앱)와 Container App Contributor(Hub 앱) 권한으로 'Entra 바인딩'을 다시 실행하세요."),
+            String::from("Entra 연결이 거부되었습니다. 로그인한 ID가 Entra 앱 등록 또는 Easy Auth 설정을 변경할 권한이 없습니다. Entra 애플리케이션 관리자(앱)와 Container App Contributor(Hub 앱) 권한으로 'Entra 연결'을 다시 실행하세요."),
         )
     } else if lower.contains("request_resourcenotfound")
         || (lower.contains("does not exist") && (lower.contains("application") || lower.contains("appid")))
@@ -466,14 +466,14 @@ pub(super) fn classify_bind_failure(log_text: &str) -> crate::hub_bootstrap_exec
             String::from("hub_entra_bind_app_not_found"),
             false,
             String::from("The Entra client (app) ID was not found in the given tenant. Verify the tenant ID / client ID pair, then retry Bind Entra."),
-            String::from("지정한 테넌트에서 Entra 클라이언트(앱) ID를 찾을 수 없습니다. 테넌트 ID / 클라이언트 ID 조합을 확인한 뒤 'Entra 바인딩'을 다시 실행하세요."),
+            String::from("지정한 테넌트에서 Entra 클라이언트(앱) ID를 찾을 수 없습니다. 테넌트 ID / 클라이언트 ID 조합을 확인한 뒤 'Entra 연결'을 다시 실행하세요."),
         )
     } else if lower.contains("resourcenotfound") || lower.contains("was not found") {
         (
             String::from("hub_entra_bind_hub_app_not_found"),
             false,
             String::from("The Lifecycle Hub Container App or resource group was not found. Confirm the Hub app name / resource group (and subscription), then retry Bind Entra."),
-            String::from("Lifecycle Hub Container App 또는 리소스 그룹을 찾을 수 없습니다. Hub 앱 이름/리소스 그룹(및 구독)을 확인한 뒤 'Entra 바인딩'을 다시 실행하세요."),
+            String::from("Lifecycle Hub Container App 또는 리소스 그룹을 찾을 수 없습니다. Hub 앱 이름/리소스 그룹(및 구독)을 확인한 뒤 'Entra 연결'을 다시 실행하세요."),
         )
     } else {
         (

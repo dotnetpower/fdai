@@ -4,19 +4,17 @@
 //! why a resource is unavailable, and only an unplanned cause becomes the alert that may open an
 //! incident. An unknown cause stays a sign for a person to check.
 
-use crate::operational_alert_dispatcher::{
-    dispatch_operational_alert, resolve_persisted_operational_alert, AlertSeverity,
-    OperationalAlertEvent,
-};
+use crate::operational_alert_dispatcher::{whole_alert_id, AlertSeverity, OperationalAlertEvent};
 use crate::pantheon_control_loop::incident_promotion::RESOURCE_OUTAGE_KIND;
+use crate::standing_alerts::{keep_standing_alerts, short_name, Sent, Standing};
 use fdai_http_runtime::pg_adapter::PgWireClient;
 use fdai_http_runtime::serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const ALERT_SOURCE: &str = "observation_campaign_collectors";
 const UNAVAILABLE_KIND: &str = "resource_health_unavailable";
-/// Alerts that one cycle raises.
-const MAX_ALERTS_PER_CYCLE: usize = 64;
+const DEGRADED_KIND: &str = "resource_health_degraded";
+const ALERT_KINDS: [&str; 3] = [RESOURCE_OUTAGE_KIND, UNAVAILABLE_KIND, DEGRADED_KIND];
 
 /// The health of one resource as Azure reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,11 +68,16 @@ impl ResourceHealth {
         self.state.eq_ignore_ascii_case("Unavailable")
     }
 
+    pub(crate) fn is_degraded(&self) -> bool {
+        self.state.eq_ignore_ascii_case("Degraded")
+    }
+
     /// The alert that this state calls for.
     fn alert_kind(&self) -> Option<&'static str> {
         match (self.is_unavailable(), self.is_unplanned) {
             (true, true) => Some(RESOURCE_OUTAGE_KIND),
             (true, false) => Some(UNAVAILABLE_KIND),
+            _ if self.is_degraded() => Some(DEGRADED_KIND),
             _ => None,
         }
     }
@@ -82,7 +85,10 @@ impl ResourceHealth {
     /// Severity, title, cause, and evidence mark of the alert. A machine that somebody stopped is
     /// worth a record, but nothing failed, so it does not look like an outage of unknown cause.
     fn wording(&self) -> (AlertSeverity, &'static str, &'static str, &'static str) {
-        if self.is_unplanned {
+        if self.is_degraded() {
+            let severity = if self.is_requested { AlertSeverity::Low } else { AlertSeverity::High };
+            (severity, "Azure Resource Health: degraded", "the resource runs with reduced performance", ":degraded")
+        } else if self.is_unplanned {
             (AlertSeverity::High, "Azure Resource Health: unplanned outage", "unplanned", "")
         } else if self.is_requested {
             (AlertSeverity::Low, "Stopped on request, so it is not available", "a person or automation asked for it", ":requested")
@@ -108,83 +114,67 @@ impl ResourceHealth {
     }
 }
 
-/// Alerts, as `(resource_ref, kind)`, that no longer match what Azure reports. A resource that
-/// Azure does not list, or whose state is unknown, proves no recovery.
-fn ended_alerts(open: &[(String, String)], observed: &[ResourceHealth]) -> Vec<(String, String)> {
-    if open.is_empty() {
-        return Vec::new();
-    }
-    let now: BTreeMap<String, Option<&'static str>> = observed
+/// IDs of the alerts that no longer match what Azure reports. A resource that Azure does not list,
+/// or whose state is unknown, proves no recovery.
+fn ended_alerts(observed: &[ResourceHealth]) -> BTreeSet<String> {
+    observed
         .iter()
-        .filter(|health| health.is_available() || health.is_unavailable())
-        .map(|health| (health.resource_ref(), health.alert_kind()))
-        .collect();
-    open.iter()
-        .filter(|(resource, kind)| {
-            now.get(resource).is_some_and(|current| *current != Some(kind.as_str()))
+        .filter(|health| health.is_available() || health.alert_kind().is_some())
+        .flat_map(|health| {
+            let (resource, now) = (health.resource_ref(), health.alert_kind());
+            ALERT_KINDS
+                .into_iter()
+                .filter(move |kind| Some(*kind) != now)
+                .map(move |kind| whole_alert_id(ALERT_SOURCE, kind, &resource))
         })
-        .cloned()
         .collect()
 }
 
-/// Raises an alert for every unavailable resource, and ends the alerts of recovered ones.
-pub(crate) async fn apply_resource_health(
-    client: &mut PgWireClient,
-    observed: &[ResourceHealth],
-    now_iso: &str,
-) {
-    let open_sql = format!(
-        "SELECT value->>'resource_ref', value->>'category' FROM state_kv \
-         WHERE key LIKE 'runtime:operational-alert:%' AND value->>'source_table' = '{ALERT_SOURCE}' \
-           AND value->>'category' IN ('{UNAVAILABLE_KIND}', '{RESOURCE_OUTAGE_KIND}') \
-           AND COALESCE(value->>'state', 'open') <> 'resolved'"
-    );
-    match client.simple_query(&open_sql).await {
-        Ok(result) => {
-            let open: Vec<(String, String)> = result
-                .rows
-                .iter()
-                .filter_map(|row| Some((row.first()?.clone()?, row.get(1)?.clone()?)))
-                .collect();
-            for (resource, kind) in ended_alerts(&open, observed) {
-                if let Err(error) =
-                    resolve_persisted_operational_alert(client, ALERT_SOURCE, &kind, &resource).await
-                {
-                    eprintln!("[observation-campaign] resource health alert not ended: {error}");
-                }
-            }
-        }
-        Err(error) => eprintln!("[observation-campaign] resource health alerts not read: {error}"),
-    }
-    // Outages come first, so the bound never drops one in favor of a machine that somebody stopped.
-    let mut unavailable: Vec<_> = observed
-        .iter()
-        .filter_map(|health| health.alert_kind().map(|kind| (kind, health)))
-        .collect();
-    unavailable.sort_by_key(|(kind, health)| (*kind != RESOURCE_OUTAGE_KIND, health.is_requested));
-    for (kind, health) in unavailable.into_iter().take(MAX_ALERTS_PER_CYCLE) {
-        let resource_id = health.resource_ref();
-        let (severity, title, cause, mark) = health.wording();
-        let digest = fdai_contracts::digest::sha256_prefixed_hex(health.arm_id.as_bytes());
-        let _ = dispatch_operational_alert(
-            Some(&mut *client),
-            OperationalAlertEvent {
+fn standing(observed: &[ResourceHealth], now_iso: &str) -> Vec<Standing> {
+    // Outages come first, so their message is the first to leave.
+    let mut affected: Vec<_> =
+        observed.iter().filter_map(|health| health.alert_kind().map(|kind| (kind, health))).collect();
+    affected.sort_by_key(|(kind, health)| (*kind != RESOURCE_OUTAGE_KIND, health.is_requested));
+    affected
+        .into_iter()
+        .map(|(kind, health)| {
+            let (severity, title, cause, mark) = health.wording();
+            let digest = fdai_contracts::digest::sha256_prefixed_hex(health.arm_id.as_bytes());
+            let state = if health.is_degraded() { "Degraded" } else { "Unavailable" };
+            let event = OperationalAlertEvent {
                 source: String::from(ALERT_SOURCE),
                 alert_kind: String::from(kind),
                 severity,
                 subscription_id: health.scope(),
-                resource_id,
+                resource_id: health.resource_ref(),
                 title: String::from(title),
-                summary: format!(
-                    "Resource reported Unavailable from Microsoft.ResourceHealth (cause: {cause})"
-                ),
+                summary: format!("Resource reported {state} from Microsoft.ResourceHealth (cause: {cause})"),
                 recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
                 evidence_digest: format!("rh:{}{mark}", &digest[7..23]),
                 observed_at: now_iso.to_string(),
-            },
-        )
-        .await;
-    }
+            };
+            // Azure moves the time of the last change with every read, so it says nothing about a new outage.
+            let group_title = match kind {
+                RESOURCE_OUTAGE_KIND => "Azure Resource Health: unplanned outages",
+                DEGRADED_KIND => "Azure Resource Health: degraded resources",
+                _ if health.is_requested => "Resources stopped on request",
+                _ => "Azure Resource Health: unavailable resources",
+            };
+            let line = short_name(&event.resource_id);
+            Standing { event, part: String::new(), occurrence: None, reach: Vec::new(), group_title, line }
+        })
+        .collect()
+}
+
+/// Raises one alert for every resource that is down or impaired, ends the alerts of recovered ones, and
+/// returns those that people get now.
+pub(crate) async fn apply_resource_health(
+    client: &mut PgWireClient,
+    observed: &[ResourceHealth],
+    now_iso: &str,
+) -> Result<Vec<Sent>, String> {
+    let ended = ended_alerts(observed);
+    keep_standing_alerts(client, ALERT_SOURCE, &ALERT_KINDS, standing(observed, now_iso), |id, _| ended.contains(id)).await
 }
 
 #[cfg(test)]
@@ -222,7 +212,8 @@ mod tests {
             })),
             Some(UNAVAILABLE_KIND)
         );
-        assert_eq!(kind(json!({"availabilityState": "Degraded", "reasonType": "Unplanned"})), None);
+        assert_eq!(kind(json!({"availabilityState": "Degraded", "reasonType": "Unplanned"})), Some(DEGRADED_KIND));
+        assert_eq!(kind(json!({"availabilityState": "Unknown"})), None);
         assert_eq!(kind(json!({"availabilityState": "Available"})), None);
     }
 
@@ -239,17 +230,58 @@ mod tests {
 
     #[test]
     fn an_alert_ends_only_when_azure_reports_another_state() {
-        let vm = health("vm", json!({"availabilityState": "Available"}));
-        let open = |kind: &str| vec![(vm.resource_ref(), kind.to_string())];
-        assert_eq!(ended_alerts(&open(RESOURCE_OUTAGE_KIND), &[vm.clone()]).len(), 1);
-        assert!(ended_alerts(&open(RESOURCE_OUTAGE_KIND), &[]).is_empty());
+        let ends = |state: &str, reason: &str, kind: &str| {
+            let vm = health("vm", json!({"availabilityState": state, "reasonType": reason}));
+            ended_alerts(&[vm.clone()]).contains(&whole_alert_id(ALERT_SOURCE, kind, &vm.resource_ref()))
+        };
+        assert!(ends("Available", "", RESOURCE_OUTAGE_KIND));
+        assert!(!ends("Unknown", "", RESOURCE_OUTAGE_KIND));
+        assert!(ends("Unavailable", "User Initiated", RESOURCE_OUTAGE_KIND));
+        assert!(!ends("Unavailable", "User Initiated", UNAVAILABLE_KIND));
+        assert!(ends("Degraded", "Unplanned", RESOURCE_OUTAGE_KIND));
+        assert!(ended_alerts(&[]).is_empty());
+    }
 
-        let unknown = health("vm", json!({"availabilityState": "Unknown"}));
-        assert!(ended_alerts(&open(RESOURCE_OUTAGE_KIND), &[unknown]).is_empty());
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn every_resource_is_told_once_until_it_recovers_or_gets_worse() {
+        use crate::operational_alert_dispatcher::forget_sent_alert;
+        crate::test_database::with_test_database(|db| async move {
+            let state = |name: &str, state: &str, reason: &str| health(name, json!({"availabilityState": state, "reasonType": reason}));
+            let cycle = |observed: Vec<ResourceHealth>| {
+                let cfg = db.cfg.clone();
+                async move {
+                    let mut client = PgWireClient::connect(&cfg).await.expect("connect");
+                    let sent = apply_resource_health(&mut client, &observed, "2026-12-24T10:00:00Z").await.expect("cycle");
+                    sent.into_iter().map(|sent| sent.event.resource_id.rsplit('/').next().unwrap_or("").to_string()).collect::<Vec<_>>()
+                }
+            };
+            let down = |name: &str| state(name, "Unavailable", "Unplanned");
+            assert_eq!(cycle(vec![down("rh-a"), state("rh-b", "Degraded", "")]).await, ["rh-a", "rh-b"]);
+            for item in standing(&[down("rh-a"), state("rh-b", "Degraded", "")], "") {
+                forget_sent_alert(&item.event, "");
+            }
+            assert!(cycle(vec![down("rh-a"), state("rh-b", "Degraded", "")]).await.is_empty(), "a restart repeats nothing");
+            assert_eq!(cycle(vec![down("rh-a"), down("rh-c")]).await, ["rh-c"], "another resource is another alert");
+            assert_eq!(cycle(vec![down("rh-b")]).await, ["rh-b"], "it got worse");
 
-        let stopped =
-            health("vm", json!({"availabilityState": "Unavailable", "reasonType": "User Initiated"}));
-        assert_eq!(ended_alerts(&open(RESOURCE_OUTAGE_KIND), &[stopped.clone()]).len(), 1);
-        assert!(ended_alerts(&open(UNAVAILABLE_KIND), &[stopped]).is_empty());
+            // A machine that somebody stopped, and that later stays down for an unknown reason.
+            assert_eq!(cycle(vec![state("rh-d", "Unavailable", "Customer Initiated")]).await, ["rh-d"]);
+            assert_eq!(cycle(vec![state("rh-d", "Unavailable", "")]).await, ["rh-d"]);
+            assert!(cycle(vec![state("rh-d", "Unavailable", "Customer Initiated")]).await.is_empty());
+
+            // Checked by a person, back, and down again.
+            db.query("UPDATE state_kv SET value = value || '{\"state\": \"acknowledged\"}' WHERE key LIKE 'runtime:operational-alert:%'").await;
+            assert!(cycle(vec![down("rh-a")]).await.is_empty());
+            assert!(cycle(vec![state("rh-a", "Unknown", "")]).await.is_empty());
+            assert!(cycle(vec![state("rh-a", "Available", "")]).await.is_empty());
+            assert_eq!(cycle(vec![down("rh-a")]).await, ["rh-a"]);
+
+            // Everything that begins at once is told at once.
+            let many: Vec<_> = (0..200).map(|n| down(&format!("rh-many-{n}"))).collect();
+            assert_eq!(cycle(many.clone()).await.len(), 200);
+            assert!(cycle(many).await.is_empty());
+        })
+        .await;
     }
 }

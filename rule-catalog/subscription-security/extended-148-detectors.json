@@ -201,7 +201,7 @@
       "rule_id": "sub-shield.ap-18",
       "mitre": "T1098.003",
       "title_en": "Two-step Graph API self privilege escalation",
-      "title_ko": "Graph API 2단계 자가 권한 승격",
+      "title_ko": "Graph API 2단계 자가 권한 상승",
       "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
     },
     {
@@ -1141,7 +1141,7 @@
       "rule_id": "sub-shield.ap-27",
       "mitre": "T1562",
       "title_en": "Synchronized multi-subscription policy baseline drift surge",
-      "title_ko": "50+ 구독 정책 드리프트 동시 확산 이상",
+      "title_ko": "50+ 구독의 정책이 동시에 기준과 달라지는 이상",
       "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_k_multisub_control.rs"
     },
     {

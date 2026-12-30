@@ -15,7 +15,7 @@ use super::super::cross_plane_correlator::{
 };
 use super::extended_control_rules::{
     extended_failed_recon_control_id, is_canceled_status, is_unchanged_write, push_unproven_abstention, request_scalar, UnprovenWrites,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_READ_FROM_RESOURCE,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_POLICY_EFFECT, REQ_READ_FROM_RESOURCE,
 };
 use super::{
     contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
@@ -101,6 +101,7 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.compute/virtualmachinescalesets/extensions/write",
     "microsoft.compute/virtualmachinescalesets/virtualmachines/extensions/write",
     "microsoft.hybridcompute/machines/extensions/write",
+    "microsoft.serialconsole/serialports/connect/action",
     // al-08 / al-10 (PaaS)
     "microsoft.cognitiveservices/accounts/write",
     // al-09
@@ -144,6 +145,9 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.authorization/policyassignments/delete",
     "microsoft.authorization/policyassignments/write",
     "microsoft.authorization/policyexemptions/write",
+    "microsoft.authorization/policydefinitions/write",
+    "microsoft.authorization/policydefinitions/versions/write",
+    "microsoft.authorization/policysetdefinitions/write",
     // al-16
     "microsoft.authorization/locks/delete",
     // al-17
@@ -156,6 +160,7 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.cognitiveservices/accounts/regeneratekey/action",
     // al-20
     "microsoft.cognitiveservices/accounts/deployments/write",
+    "microsoft.quota/quotas/write",
     // al-21
     "microsoft.storage/storageaccounts/listkeys/action",
     "microsoft.storage/storageaccounts/listaccountsas/action",
@@ -168,11 +173,14 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.compute/disks/begingetaccess/action",
     "microsoft.compute/snapshots/begingetaccess/action",
     "microsoft.compute/restorepointcollections/restorepoints/retrievesasuris/action",
+    "microsoft.compute/virtualmachinescalesets/disks/begingetaccess/action",
+    "microsoft.compute/restorepointcollections/restorepoints/diskrestorepoints/begingetaccess/action",
     // al-23
     "microsoft.containerservice/managedclusters/listclusteradmincredential/action",
     "microsoft.containerservice/managedclusters/accessprofiles/listcredential/action",
     "microsoft.containerservice/managedclusters/runcommand/action",
     "microsoft.containerinstance/containergroups/containers/exec/action",
+    "microsoft.app/containerapps/exec/action",
     // al-24
     "microsoft.recoveryservices/vaults/delete",
     "microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems/delete",
@@ -203,6 +211,12 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.servicebus/namespaces/authorizationrules/listkeys/action",
     "microsoft.eventhub/namespaces/authorizationrules/listkeys/action",
     "microsoft.containerregistry/registries/listcredentials/action",
+    "microsoft.network/connections/sharedkey/action",
+    "microsoft.network/vpngateways/vpnconnections/vpnlinkconnections/sharedkeys/default/listsharedkey/action",
+    "microsoft.devices/iothubs/listkeys/action",
+    "microsoft.devices/iothubs/iothubkeys/listkeys/action",
+    "microsoft.devices/provisioningservices/listkeys/action",
+    "microsoft.devices/provisioningservices/keys/listkeys/action",
     // al-30
     "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete",
     "microsoft.network/frontdoorwebapplicationfirewallpolicies/delete",
@@ -231,10 +245,18 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.compute/virtualmachines/delete",
     "microsoft.compute/virtualmachinescalesets/delete",
     "microsoft.network/loadbalancers/delete",
+    // ex-12: the whole subscription
+    "microsoft.subscription/cancel/action",
+    // What ended an exposure (breach investigation)
+    "microsoft.network/connections/sharedkey/write",
+    "microsoft.network/vpngateways/vpnconnections/vpnlinkconnections/sharedkeys/default/write",
+    "microsoft.containerservice/managedclusters/rotateclustercertificates/action",
+    "microsoft.web/sites/newpassword/action",
+    "microsoft.web/sites/slots/newpassword/action",
 ];
 
 /// Lowercase `OperationNameValue` suffixes consumed generically (`al-10` DB firewall rules on any
-/// SQL/PostgreSQL/MySQL provider, `ex-03` key/SAS enumeration on any provider, `ex-12` deletion of
+/// SQL/PostgreSQL/MySQL provider, `ex-03` key/SAS enumeration on any provider, the end of an exposure, `ex-12` deletion of
 /// any resource type).
 pub const MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES: &[&str] = &[
     "/firewallrules/write",
@@ -243,6 +265,19 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES: &[&str] = &[
     "/listaccountsas/action",
     "/listservicesas/action",
     "/listpublishingcredentials/action",
+    "/regeneratekeys/action",
+    "/regeneratecredential/action",
+    "/regeneratesharedkey/action",
+    "/listsecrets/action",
+    "/listconnectionstrings/action",
+    "/listcredential/action",
+    "/listcredentials/action",
+    "/listadminkeys/action",
+    "/listsas/action",
+    "/sharedkeys/action",
+    "/listclusterusercredential/action",
+    "/begingetaccess/action",
+    "/endgetaccess/action",
     "/delete",
 ];
 
@@ -268,6 +303,12 @@ const ATTRIBUTION_ONLY_OPERATIONS: &[&str] = &[
     "microsoft.compute/virtualmachines/delete",
     "microsoft.compute/virtualmachinescalesets/delete",
     "microsoft.network/loadbalancers/delete",
+    // They end an exposure; the breach investigation follows them.
+    "microsoft.network/connections/sharedkey/write",
+    "microsoft.network/vpngateways/vpnconnections/vpnlinkconnections/sharedkeys/default/write",
+    "microsoft.containerservice/managedclusters/rotateclustercertificates/action",
+    "microsoft.web/sites/newpassword/action",
+    "microsoft.web/sites/slots/newpassword/action",
 ];
 
 /// `true` when a control judges `operation` itself, from its request, caller and time. A detector that
@@ -367,6 +408,10 @@ pub struct MandatoryArmEvent {
     /// `al-30`..`al-32`). A key is absent when the Activity Log record did not carry the value.
     #[serde(default)]
     pub request_scalars: BTreeMap<String, String>,
+    /// Azure's ID of the whole operation, kept for deletions only (`ex-12`). Services that clean up for a
+    /// person's deletion carry the ID of that deletion.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub correlation_id: String,
 }
 
 impl From<&ArmActivityRecord> for MandatoryArmEvent {
@@ -416,6 +461,12 @@ fn weighted_key_lookup_priority(
     Some((priority, score))
 }
 
+/// `true` when an Activity Log record says that the request was refused or ended with an error.
+#[must_use]
+pub fn is_failed_activity(status: &str) -> bool {
+    is_failed_status(status)
+}
+
 pub(super) fn is_failed_status(status: &str) -> bool {
     let s = status.trim().to_ascii_lowercase();
     s == "failed" || s == "failure" || s == "denied" || s == "forbidden" || s == "unauthorized"
@@ -449,11 +500,15 @@ fn push_policy_assignment_write(
     is_ci: bool,
 ) {
     let mode = request_scalar(ev, REQ_ENFORCEMENT_MODE);
-    let enforced = mode.is_some_and(|m| m.eq_ignore_ascii_case("default"));
+    // An existing assignment that no longer blocks is weaker; a new one that only reports is not.
+    let effect = request_scalar(ev, REQ_POLICY_EFFECT)
+        .filter(|e| ["audit", "auditifnotexists", "disabled"].iter().any(|w| e.eq_ignore_ascii_case(w)))
+        .filter(|_| !ev.is_new_resource);
+    let enforced = mode.is_some_and(|m| m.eq_ignore_ascii_case("default")) && effect.is_none();
     if enforced && is_ci {
         return;
     }
-    let weakened = mode.is_some() && !enforced;
+    let weakened = effect.is_some() || mode.is_some() && !enforced;
     let shown = mode.unwrap_or("unknown");
     push_violation(
         out,
@@ -466,10 +521,11 @@ fn push_policy_assignment_write(
         vec![
             format!("op={}", ev.operation),
             format!("{REQ_ENFORCEMENT_MODE}={shown}"),
+            format!("{REQ_POLICY_EFFECT}={}", effect.unwrap_or("not_weakened")),
             format!("is_ci={is_ci}"),
         ],
     );
-    if mode.is_none() && is_ci {
+    if mode.is_none() && effect.is_none() && is_ci {
         if let Some(f) = out.last_mut() {
             f.status = MandatoryEvaluationStatus::Abstained;
             f.severity = AttackPathSeverity::Low;
@@ -762,6 +818,7 @@ fn is_func_listkeys_op(op: &str) -> bool {
         || op.contains("microsoft.web/sites/host/default/listkeys/action")
         || op.contains("microsoft.web/sites/slots/host/listkeys/action")
         || op.contains("microsoft.web/sites/slots/host/default/listkeys/action")
+        || (op.starts_with("microsoft.web/sites/") && op.contains("/functions/") && crate::subscription_security_shield::breach_investigation::operations::is_secret_read(op))
 }
 
 fn is_site_start_op(op: &str) -> bool {
@@ -803,7 +860,10 @@ fn is_alert_processing_rule_write(op: &str) -> bool {
 }
 
 /// VM, VMSS (model and instance), and Azure Arc extension writes (`al-07`).
-fn is_vm_extension_write(op: &str) -> bool {
+#[must_use]
+pub fn is_vm_extension_write(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    let op = op.as_str();
     op.contains("microsoft.compute/virtualmachines/extensions/write")
         || op.contains("microsoft.compute/virtualmachinescalesets/extensions/write")
         || op.contains("microsoft.compute/virtualmachinescalesets/virtualmachines/extensions/write")
@@ -842,6 +902,13 @@ fn is_key_enumeration_op(op: &str) -> bool {
         || op.contains("listservicesas")
         || op.contains("regeneratekey")
         || op.contains("microsoft.containerregistry/registries/listcredentials/action")
+        || (crate::subscription_security_shield::breach_investigation::operations::is_secret_read(op) && !is_everyday_secret_read(op))
+}
+
+/// Tools ask for these many times a day, and they alone open little, so without other signs only the
+/// breach investigation follows them. A publish profile has a control of its own (`al-01`).
+fn is_everyday_secret_read(op: &str) -> bool {
+    op.contains("/listclusterusercredential") || is_publishxml_op(op) || op.contains("microsoft.operationalinsights/workspaces/")
 }
 
 /// Control credited with repeated failed or denied calls of `operation`, or `None` when failures of
@@ -862,7 +929,7 @@ pub fn failed_recon_control_id(operation: &str) -> Option<&'static str> {
         Some("fdai.mon.al-03")
     } else if is_func_listkeys_op(op) {
         Some("fdai.mon.al-04")
-    } else if op.contains("runcommand") || is_vm_extension_write(op) {
+    } else if op.contains("runcommand") || op.contains("microsoft.serialconsole/serialports/connect/action") || is_vm_extension_write(op) {
         Some("fdai.mon.al-07")
     } else if op.contains("microsoft.authorization/elevateaccess/action") {
         Some("fdai.mon.al-12")
@@ -874,6 +941,8 @@ pub fn failed_recon_control_id(operation: &str) -> Option<&'static str> {
         Some("fdai.mon.al-19")
     } else if is_storage_key_or_sas_op(op) {
         Some("fdai.mon.al-21")
+    } else if is_key_enumeration_op(op) {
+        Some("fdai.mon.al-29")
     } else {
         None
     }
@@ -1200,7 +1269,8 @@ pub fn evaluate_mandatory_activity_log_rules(
         // AL-07: VM/VMSS Run Command and VM/VMSS/Arc extensions such as CSE (Immediate High)
         if op.contains("microsoft.compute/virtualmachines/runcommand/action")
             || op.contains("microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action")
-            || is_vm_extension_write(&op)
+            || op.contains("microsoft.serialconsole/serialports/connect/action")
+            || (is_vm_extension_write(&op) && !super::managed_extensions::is_managed_extension_install(ev))
         {
             push_violation(
                 out,
@@ -1543,6 +1613,38 @@ pub fn evaluate_mandatory_activity_log_rules(
         // AL-15: Policy assignment write
         if op.contains("microsoft.authorization/policyassignments/write") {
             push_policy_assignment_write(out, ev, is_ci);
+        }
+
+        // AL-15: the policy itself. Assignments that use it change with it.
+        if (op.contains("microsoft.authorization/policydefinitions/") || op.contains("microsoft.authorization/policysetdefinitions/"))
+            && (op.ends_with("/write") || op.ends_with("/delete"))
+            && !ev.is_new_resource
+            && !is_ci
+        {
+            push_violation(
+                out,
+                "fdai.mon.al-15",
+                MandatoryPriority::Medium,
+                false,
+                ev,
+                format!("Azure Policy definition changed (`{}`)", ev.operation),
+                format!("정책 정의가 바뀌었습니다(`{}`). 이 정의를 쓰는 할당도 함께 바뀝니다.", ev.operation),
+                vec![format!("op={}", ev.operation), format!("caller={}", ev.caller)],
+            );
+        }
+
+        // AL-20: a higher quota is how stolen access becomes a large bill.
+        if op.contains("microsoft.quota/quotas/write") && !is_ci {
+            push_violation(
+                out,
+                "fdai.mon.al-20",
+                MandatoryPriority::Medium,
+                false,
+                ev,
+                String::from("Quota change requested by a non-CI/CD caller"),
+                String::from("배포 파이프라인 외 호출자가 할당량 변경을 요청했습니다."),
+                vec![format!("op={}", ev.operation), format!("caller={}", ev.caller)],
+            );
         }
 
         // AL-16: Microsoft.Authorization/locks/delete (Immediate)

@@ -133,8 +133,8 @@ Azure가 알린 변경을 모은 묶음 | Changes reported by Azure, in groups
 기록 완전성 | Completeness
 재는 수집기가 없습니다. | Nothing collects this value.
 수집기 없음 | No collector
-관측 신호 | Observed signals
-관측 신호 목록 | List of observed signals
+수집 신호 | Observed signals
+수집 신호 목록 | List of observed signals
 구독 전체에서 센 현재 값입니다. | Current values counted in the whole subscription.
 신호를 불러오는 중입니다. | Loading the signals.
 Azure가 알린 변경 | Changes reported by Azure
@@ -335,7 +335,7 @@ MCP · A2A 연동 카탈로그와 운영 이력 집계 | Totals of the MCP and A
 품질 평가 전 | Quality not evaluated
 판정 확인 필요 | Decision needs a check
 응답함 | Answered
-권고로 응답 | Answered with advice
+권장 사항으로 응답 | Answered with advice
 질문 분석 | Question analysis
 자동으로 고른 모델 | Model chosen automatically
 두 모델은 하는 일이 다릅니다. 토큰이 적다고 더 나은 방식이라는 뜻은 아닙니다. | The two models do different work. Fewer tokens do not mean a better method.
@@ -546,7 +546,7 @@ AI가 답한 기록과 사용량을 모아 봅니다. 답의 품질은 아직 �
 트래픽 폭주 | Traffic flood
 평면 1.0배 | Flat 1.0x
 보안 탐지를 읽고 있습니다. | Reading the security detections.
-끌어서 움직이고 Ctrl과 휠로 확대합니다. 점을 누르면 자세한 내용이 열립니다. | Drag to move, Ctrl and wheel to zoom. Select a dot to see its details.
+끌어서 움직입니다. 점을 누르면 자세한 내용이 열립니다. | Drag to move. Select a dot to see its details.
 누르면 지도에서 위치를 보여 주고 자세한 내용을 엽니다. | Select one to see it on the map with its details.
 탐지와 대상 | Detection and target
 탐지 종류 | Kind
@@ -672,8 +672,8 @@ MCP 자료를 불러오는 중입니다... | Loading the MCP resources...
 열린 인시던트와 원인 분석 기록을 읽습니다. | Reads the open incidents and their causes.
 감사 기록과 위변조 점검 결과를 읽습니다. | Reads the audit records and the integrity check.
 구독의 보안 상태를 읽고, 외부 도구와 글에 위험한 내용이 있는지 확인합니다. | Reads the security status and checks outside tools and texts for risks.
-비용 권고 | Cost advice
-비용과 안정성 권고, 곧 종료되는 Azure 서비스를 읽습니다. | Reads the cost and reliability advice and the Azure services that end soon.
+비용 권장 사항 | Cost advice
+비용과 안정성 권장 사항, 곧 종료되는 Azure 서비스를 읽습니다. | Reads the cost and reliability advice and the Azure services that end soon.
 문서와 담당자 | Documents and owners
 운영 문서를 찾고 에이전트별 담당자를 봅니다. | Finds documents and shows the owner of each agent.
 질문과 초안 | Questions and drafts
@@ -703,8 +703,8 @@ MCP 자료를 불러오는 중입니다... | Loading the MCP resources...
 외부 도구가 안전한지 확인 | Check an outside tool
 외부 MCP 도구의 설명이 몰래 바뀌었거나 위험한 지시가 들어 있는지 확인합니다. | Checks whether the description of an outside MCP tool changed or contains risky instructions.
 글에 숨은 문자나 AI를 속이는 문구, 정보를 빼내는 주소가 있는지 확인합니다. | Checks a text for hidden characters, wording that tricks an AI, and addresses that leak data.
-Azure 권고 보기 | Azure advice
-비용과 안정성 권고, 곧 종료되는 서비스를 보여 줍니다. | Shows the cost and reliability advice and the services that end soon.
+Azure 권장 사항 보기 | Azure advice
+비용과 안정성 권장 사항, 곧 종료되는 서비스를 보여 줍니다. | Shows the cost and reliability advice and the services that end soon.
 운영 문서 찾기 | Find documents
 작업 절차서와 구성 문서를 찾습니다. | Finds runbooks and architecture documents.
 에이전트 담당자 보기 | Agent owners
@@ -744,14 +744,14 @@ FDAI가 관리하는 구독과 리소스 그룹입니다. | The subscriptions an
 인시던트 초기 정리 | First look at an incident
 열린 인시던트, 원인, 담당자, 작업 절차서를 한 번에 모아 줍니다. | Collects the open incidents, causes, owners and runbooks.
 구독 보안 점검 | Security check
-보안 약점, Azure 권고, 외부 도구 점검 결과를 함께 봅니다. | Combines weaknesses, Azure advice and the checks of outside tools.
+보안 약점, Azure 권장 사항, 외부 도구 점검 결과를 함께 봅니다. | Combines weaknesses, Azure advice and the checks of outside tools.
 인시던트 조사 맡기기 | Hand over an incident investigation
 인시던트의 원인 자료와 담당자를 모아 조사 결과를 만듭니다. | Collects the evidence and the owners of an incident and writes a result.
 배포나 변경 전에 영향과 일정, 정책을 확인합니다. | Checks the impact, the calendar and the policies before a change.
 구독 보안 점검 맡기기 | Hand over a security check
 보안 약점, 보안 알림, 외부 도구 위험을 점검합니다. | Checks weaknesses, security alerts and risks of outside tools.
 비용 분석 맡기기 | Hand over a cost analysis
-안정성을 먼저 지키면서 비용 권고와 종료 예정 서비스를 분석합니다. | Analyses cost advice and services that end soon, with reliability first.
+안정성을 먼저 지키면서 비용 권장 사항과 종료 예정 서비스를 분석합니다. | Analyses cost advice and services that end soon, with reliability first.
 자료 정리 맡기기 | Hand over a summary of records
 운영 기록과 문서를 모아 정리합니다. 근거가 없으면 답을 보류합니다. | Summarises records and documents. Without evidence, the answer is withheld.
 조치 초안 받기 | Get an action draft

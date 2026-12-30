@@ -116,6 +116,39 @@ pub(super) async fn confirmed_cves(
     )
 }
 
+/// Resources that one unconfirmed CVE names.
+const MAX_NAMED: usize = 20;
+/// The list is one stored value, and a tenant can have thousands of deleted images.
+const MAX_UNCONFIRMED: usize = 2_000;
+
+/// What Defender for Cloud named with each CVE that belongs to no resource of the inventory, the worst
+/// first. Without this only a number of such CVEs would be left.
+pub(super) fn describe_unconfirmed(cves: &[&String], findings: &[CloudPostureFindingRecord]) -> Vec<Value> {
+    let mut named: BTreeMap<&str, Vec<&CloudPostureFindingRecord>> = BTreeMap::new();
+    for finding in findings {
+        for cve in &finding.cve_ids {
+            named.entry(cve).or_default().push(finding);
+        }
+    }
+    let mut rows: Vec<(u8, Value)> = cves
+        .iter()
+        .map(|cve| {
+            let on = named.get(cve.as_str()).map_or(&[][..], Vec::as_slice);
+            let worst = on.iter().map(|finding| finding.severity.as_str()).min_by_key(|word| severity_rank(word));
+            let refs: BTreeSet<&str> = on.iter().map(|finding| finding.resource_ref.as_str()).collect();
+            let resources: Vec<Value> = refs
+                .iter()
+                .take(MAX_NAMED)
+                .map(|id| json!({ "id": id, "name": id.rsplit('/').next().unwrap_or(id) }))
+                .collect();
+            let row = json!({ "cve": cve, "severity": worst, "resource_count": refs.len(), "resources": resources });
+            (worst.map_or(4, severity_rank), row)
+        })
+        .collect();
+    rows.sort_by_key(|(rank, _)| *rank);
+    rows.into_iter().take(MAX_UNCONFIRMED).map(|(_, row)| row).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{delta_changes::parse_defender_and_policy_findings, to_neutral_id};
@@ -149,6 +182,11 @@ mod tests {
         assert_eq!(findings[1].resource_ref, to_neutral_id(&app));
         assert_eq!(findings[1].cve_ids.len(), 20);
         assert_eq!(cves.len(), 22);
+        let gone = [String::from("CVE-2026-2000"), String::from("CVE-2026-1002"), String::from("CVE-2026-9999")];
+        let gone = describe_unconfirmed(&gone.iter().collect::<Vec<_>>(), &findings);
+        assert_eq!((&gone[0]["cve"], &gone[0]["severity"]), (&json!("CVE-2026-1002"), &json!("high")));
+        assert_eq!(gone[0]["resources"][0]["name"], json!("acr01"));
+        assert_eq!(gone[2]["resource_count"], json!(0), "a CVE that names no resource stays in the list");
         // Three underscores mean a container only below a container app.
         assert_eq!(owning_arm_id("/subscriptions/s/x/a___b"), "/subscriptions/s/x/a___b");
     }

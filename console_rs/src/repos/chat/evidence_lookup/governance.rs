@@ -77,7 +77,7 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
     if let Some(r) = read[3].rows.first() {
         let n = |i: usize| cell_i64(r, i).unwrap_or(0);
         result.lines.push(format!(
-            "Of these, vulnerabilities as the dashboard counts them (a known CVE, too many rights, or open to the internet): {} findings on {} resources. With a CVE number: {} findings, {} different CVE numbers. This is the number for how many vulnerabilities there are.",
+            "Of these, vulnerabilities as the dashboard counts them (a known CVE, too many rights, or open to the internet): {} findings on {} resources. With a CVE number: {} findings, {} different CVE numbers. The dashboard counts findings. The number of the vulnerability screen also has images and code, so it differs.",
             n(0), n(1), n(2), n(3)
         ));
     }
@@ -125,7 +125,7 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     let lookup = &lookup;
     let mut result = LookupResult::new(lookup, format!("Azure cost | {}", period_text(lookup)));
     let (from, to) = period(lookup);
-    let day = |bound: String| format!("({bound} AT TIME ZONE 'Asia/Seoul')::date");
+    let day = |bound: String| format!("(({bound}) AT TIME ZONE 'Asia/Seoul')::date");
     let mut condition = String::from("true");
     if let Some(from) = from {
         condition.push_str(&format!(" AND c.event_day >= {}", day(from)));
@@ -133,12 +133,13 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     if let Some(to) = to {
         condition.push_str(&format!(" AND c.event_day < {}", day(to)));
     }
-    if !lookup.names.is_empty() {
-        condition.push_str(&format!(
+    let named = if lookup.names.is_empty() { String::new() } else {
+        format!(
             " AND ({})",
             lookup.names.iter().map(|n| format!("c.service_id ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
-        ));
-    }
+        )
+    };
+    condition.push_str(&named);
     let base = format!("FROM cost_observation_current c JOIN cost_observation o USING (observation_id) WHERE {condition}");
     let sqls = [
         format!("SELECT c.currency, sum(o.amount)::numeric(18,2), count(DISTINCT c.event_day), min(c.event_day)::text, max(c.event_day)::text {base} GROUP BY 1 ORDER BY 2 DESC"),
@@ -147,11 +148,24 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         String::from("SELECT count(*) FROM cost_observation o WHERE NOT EXISTS (SELECT 1 FROM cost_observation_current c WHERE c.observation_id = o.observation_id) \
                       AND o.source_uri <> 'azure://cost-management/daily-by-service'"),
         String::from("SELECT COALESCE(to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') FROM cost_observation_current"),
+        // The days of the period beside as many days right before them, for "what rose".
+        format!(
+            "WITH w AS (SELECT min(c.event_day) AS f, max(c.event_day) AS t FROM cost_observation_current c WHERE {condition}), \
+             d AS (SELECT c.service_id AS s, c.currency AS u, c.event_day AS day, c.event_day >= w.f AS cur, o.amount AS a \
+               FROM cost_observation_current c JOIN cost_observation o USING (observation_id), w \
+               WHERE c.event_day BETWEEN w.f - (w.t - w.f + 1) AND w.t{named}), \
+             n AS (SELECT count(DISTINCT day) FILTER (WHERE cur) = max(w.t - w.f + 1) AND count(DISTINCT day) FILTER (WHERE NOT cur) = max(w.t - w.f + 1) AS whole, \
+               (max(w.t) - max(w.f) + 1)::bigint AS days FROM d, w) \
+             SELECT s, u, COALESCE(sum(a) FILTER (WHERE cur), 0)::numeric(18,2), COALESCE(sum(a) FILTER (WHERE NOT cur), 0)::numeric(18,2), \
+               (COALESCE(sum(a) FILTER (WHERE cur), 0) - COALESCE(sum(a) FILTER (WHERE NOT cur), 0))::numeric(18,2), n.days \
+             FROM d, n WHERE n.whole GROUP BY 1, 2, n.days ORDER BY 5 DESC, 1"
+        ),
     ];
     let refs: Vec<&str> = sqls.iter().map(String::as_str).collect();
     let Ok(read) = db.query_many_readonly(&refs).await else {
         return result.failed();
     };
+    result.settings_unheld = !lookup.resource_groups.is_empty() || matches!(lookup.group_by.as_str(), "resource" | "group");
     result.observed_at = read[4].rows.first().map(|r| cell_str(r, 0)).unwrap_or_default();
     let old = rows_total(&read[3].rows, 0);
     if read[0].rows.is_empty() {
@@ -175,6 +189,14 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         result.lines.push(format!("  - {} | {} {}", cell_str(r, 0), cell_str(r, 2), cell_str(r, 1)));
         result.identifier(&cell_str(r, 0));
     }
+    if let Some(days) = read[5].rows.first().and_then(|r| cell_i64(r, 5)) {
+        let rows = &read[5].rows;
+        result.lines.push(format!("Change by service, these {days} days beside the {days} days right before them, largest increase first. The newest two days can still rise:"));
+        // The largest increases and the largest decreases decide. What lies between hardly changed.
+        for (_, r) in rows.iter().enumerate().filter(|(i, _)| *i < 12 || i + 5 >= rows.len()) {
+            result.lines.push(format!("  - {} | {} {} | before {} | change {}", cell_str(r, 0), cell_str(r, 2), cell_str(r, 1), cell_str(r, 3), cell_str(r, 4)));
+        }
+    }
     result.lines.push(format!(
         "By day: {}",
         read[2].rows.iter().map(|r| format!("{} {} {}", cell_str(r, 0), cell_str(r, 2), cell_str(r, 1))).collect::<Vec<_>>().join("; ")
@@ -188,8 +210,8 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
                 .filter_map(|r| Some((cell_str(r, 0), cell_str(r, 2).parse().ok()?))).collect(),
         });
     }
-    if !lookup.resource_groups.is_empty() || matches!(lookup.group_by.as_str(), "resource" | "group") {
-        result.lines.push(String::from("Cost is stored per service and day only. Say that a split per resource or resource group is not available here."));
+    if result.settings_unheld {
+        result.lines.push(String::from("These records hold the cost per service and day only, over everything. The split per resource or resource group comes from the read of Azure below. Without one, say that the split is not known."));
     }
     result
 }
@@ -258,11 +280,41 @@ pub(super) async fn documents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
 
 #[cfg(test)]
 mod tests {
-    use super::missing_words;
+    use super::*;
+    use crate::repos::test_graph::TestGraph;
 
     #[test]
     fn a_section_names_the_searched_words_it_lacks() {
         assert_eq!(missing_words(&["failover", "runbook"], "01"), " | does NOT mention: failover");
         assert!(missing_words(&["runbook"], "1").is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn costs_of_the_last_days_are_read_and_a_split_by_group_stays_open() {
+        let graph = TestGraph::create("chat_costs", &[], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE cost_observation (observation_id text, amount numeric, source_uri text); \
+                 CREATE TABLE cost_observation_current (observation_id text, service_id text, currency text, event_day date, recorded_at timestamptz); \
+                 INSERT INTO cost_observation SELECT 'o' || d, 10, 'azure://cost-management/daily-by-service' FROM generate_series(1, 20) d; \
+                 INSERT INTO cost_observation_current SELECT 'o' || d, 'Storage', 'USD', (now() AT TIME ZONE 'Asia/Seoul')::date - d, now() FROM generate_series(1, 20) d",
+            )
+            .await;
+        let of = |last_minutes: i64, by: &str| EvidenceLookup { source: String::from("cost"), last_minutes, group_by: by.to_string(), ..EvidenceLookup::default() };
+        let week = costs(&graph.db, &of(7 * 24 * 60, "service")).await;
+        graph.run("UPDATE cost_observation SET amount = 1 WHERE observation_id IN (SELECT observation_id FROM cost_observation_current WHERE event_day < (now() AT TIME ZONE 'Asia/Seoul')::date - 7)").await;
+        let risen = costs(&graph.db, &of(7 * 24 * 60, "service")).await;
+        graph.run("UPDATE cost_observation SET amount = 10").await;
+        let by_group = costs(&graph.db, &of(0, "group")).await;
+        graph.remove().await;
+
+        assert_eq!((week.total, week.settings_unheld), (Some(1), false), "{:?}", week.lines);
+        assert!(week.lines[0].starts_with("Total 70.00 USD for the 7 days"), "{}", week.lines[0]);
+        assert!(risen.lines.iter().any(|l| l == "  - Storage | 70.00 USD | before 7.00 | change 63.00"), "{:?}", risen.lines);
+        // Nothing is stored before these 20 days, so there is nothing to compare them with.
+        assert!(!by_group.lines.iter().any(|l| l.contains("Change by service")), "{:?}", by_group.lines);
+        assert_eq!((by_group.total, by_group.settings_unheld), (Some(1), true), "{:?}", by_group.lines);
+        assert!(by_group.lines[0].starts_with("Total 200.00 USD for the 20 days"), "{}", by_group.lines[0]);
     }
 }

@@ -369,6 +369,7 @@ fn ops_webhook_configured() -> bool {
     .iter()
     .find_map(|name| fdai_contracts::runtime_settings::var(name).ok())
     .is_some_and(|value| !value.trim().is_empty())
+        || fdai_contracts::telegram::alert_destination().is_some()
 }
 
 pub(super) async fn api_operations_incident_hil_request(
@@ -641,12 +642,9 @@ pub(super) async fn api_operations_hil_queue(
             None
         }
     };
-    let (person, queue, contacts, db_fallback) = tokio::join!(
+    let (person, queue, db_fallback) = tokio::join!(
         state.upstream.get_json("/iam/self", auth),
         state.upstream.get_json(&queue_path, auth),
-        state
-            .upstream
-            .get_json("/hil/report-line-contact-requests", auth),
         db_fut,
     );
     aggregate_upstream_response(
@@ -655,11 +653,6 @@ pub(super) async fn api_operations_hil_queue(
         "/hil-queue",
         vec![
             ("queue", "/hil-queue", queue),
-            (
-                "report_line_contacts",
-                "/hil/report-line-contact-requests",
-                contacts,
-            ),
         ],
         db_fallback,
         json!({
@@ -1334,75 +1327,27 @@ pub(super) async fn api_operations_baselines(State(state): State<AppState>) -> R
 
 pub(super) async fn api_operations_conversation_delivery(State(state): State<AppState>) -> Response {
     let read = ops_repo::fetch_conversation_delivery(&state.db);
-    database_response(&state, "conversation-delivery", read, json!({ "channels": ["web", "teams", "slack", "webhook", "email"] })).await
+    database_response(&state, "conversation-delivery", read, json!({ "channels": ["web", "teams", "slack", "telegram", "webhook", "email"] })).await
 }
 
-pub(super) async fn api_operations_automation(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (workflows, bg_tasks, me_context, db_fallback) = tokio::join!(
-        state.upstream.get_json("/views/workflow-apps", auth),
-        state.upstream.get_json("/background-tasks", auth),
-        state.upstream.get_json("/me/context", auth),
-        db_fut,
-    );
-    aggregate_upstream_response(
-        &state,
-        "automation",
-        "/views/workflow-apps",
-        vec![
-            ("workflow_apps", "/views/workflow-apps", workflows),
-            ("background_tasks", "/background-tasks", bg_tasks),
-            ("continuations_context", "/me/context", me_context),
+pub(super) async fn api_operations_automation(State(state): State<AppState>) -> Response {
+    let extra = json!({
+        "covered_panels": [
+            "workflow-apps",
+            "automation-blueprints",
+            "processes",
+            "scheduler-runs",
+            "background-tasks",
+            "scheduled-continuations"
         ],
-        db_fallback,
-        json!({
-            "covered_panels": [
-                "workflow-apps",
-                "automation-blueprints",
-                "processes",
-                "scheduler-runs",
-                "background-tasks",
-                "scheduled-continuations"
-            ],
-            "background_tasks_read_only": true
-        }),
-    )
+        "background_tasks_read_only": true
+    });
+    database_response(&state, "automation", ops_repo::fetch_workflows_and_processes(&state.db), extra).await
 }
 
-pub(super) async fn api_operations_workflow_apps(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_workflows_and_processes(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) = tokio::join!(
-        state.upstream.get_json("/views/workflow-apps", auth),
-        db_fut,
-    );
-    single_upstream_response(
-        &state,
-        "workflow-apps",
-        "/views/workflow-apps",
-        up,
-        db_fallback,
-        json!({ "default_mode": "shadow" }),
-    )
+pub(super) async fn api_operations_workflow_apps(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_workflows_and_processes(&state.db);
+    database_response(&state, "workflow-apps", read, json!({ "default_mode": "shadow" })).await
 }
 
 pub(super) async fn api_operations_automation_blueprints(State(state): State<AppState>) -> Response {

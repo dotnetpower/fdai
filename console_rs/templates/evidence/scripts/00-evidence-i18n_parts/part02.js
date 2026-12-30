@@ -63,10 +63,10 @@
     "인과 사슬로 검증된 가설과 동시 발생 상관 신호를 명확히 구분해 표기합니다.":
       "Clearly separates verified causal hypotheses from co-occurring correlation signals.",
     "상관 ≠ 인과 검증": "Correlation ≠ Causation Check",
-    "인과 가설 검증됨 · 상관≠인과": "Causal Hypothesis Verified · Corr ≠ Causation",
+    "추정 원인 검증됨 · 상관≠인과": "Causal Hypothesis Verified · Corr ≠ Causation",
     "정책 가설 · 인과 검증 중": "Policy Hypothesis · Causal Verification Pending",
     "상관 신호 관측 · 인과 미확정(보류)": "Correlation Signal Only · Causation Unproven (Abstained)",
-    "인과 가설 (채택)": "Causal Hypothesis (Adopted)",
+    "추정 원인 (채택)": "Causal Hypothesis (Adopted)",
     "상관 신호 (반증 기각)": "Correlation Signal (Refuted)",
     "상관·후보 가설 (보류)": "Correlation / Candidate Hypothesis (Abstained)",
     "상관 신호 · 원인 제외": "Correlation Signal · Excluded",
@@ -186,7 +186,7 @@
     "내보낼 데이터가 없습니다.": "No data available to export.",
     "운영 보고서 PDF 생성 완료": "Operational Report PDF Ready",
     "운영 보고서 PDF 생성 실패": "Operational Report PDF Failed",
-    "인과 가설 검증됨 (헌법 제3조: 상관≠인과 충족)": "Causal Hypothesis Verified (Art. 3: Correlation ≠ Causation met)",
+    "추정 원인 검증됨 (헌법 제3조: 상관≠인과 충족)": "Causal Hypothesis Verified (Art. 3: Correlation ≠ Causation met)",
     /* ===== Wave 5 (W5-065..075) Evidence Domain Upgrades ===== */
     "인쇄": "Print",
     "감사 로그 인쇄": "Print Audit Log",
@@ -586,16 +586,16 @@
     [/^(.+): 정책 준수 검증 완료$/, function (_m, subj) { return subTr(subj) + ": Policy Compliance Verified"; }],
     [/^(.+): T0 OPA 정책 규칙 평가$/, function (_m, subj) { return subTr(subj) + ": T0 OPA Policy Rule Evaluation"; }],
     [/^(.+): 운영 제어 루프 관측 완료$/, function (_m, subj) { return subTr(subj) + ": Control-Loop Observation Completed"; }],
-    [/^(.+?)\s+대상\s+T0 OPA 결정론 정책 규칙을 평가했습니다\.\s*\((.+)\)$/, function (_m, target, why) {
+    [/^(.+?)\s+대상\s+T0 OPA 규칙 기반 정책 규칙을 평가했습니다\.\s*\((.+)\)$/, function (_m, target, why) {
       return "Evaluated T0 OPA deterministic policy rules for " + subTr(target) + ". (" + subTr(why) + ")";
     }],
-    [/^(.+?)\s+대상\s+T0 OPA 결정론 정책 규칙을 평가했습니다\.\s*\((.+?)(?:…|\.{3})$/, function (_m, target, why) {
+    [/^(.+?)\s+대상\s+T0 OPA 규칙 기반 정책 규칙을 평가했습니다\.\s*\((.+?)(?:…|\.{3})$/, function (_m, target, why) {
       return "Evaluated T0 OPA deterministic policy rules for " + subTr(target) + ". (" + subTr(why) + "…)";
     }],
-    [/^(.+?)\s+대상\s+T0 OPA 결정론 정책 규칙을 평가했습니다\.$/, function (_m, target) {
+    [/^(.+?)\s+대상\s+T0 OPA 규칙 기반 정책 규칙을 평가했습니다\.$/, function (_m, target) {
       return "Evaluated T0 OPA deterministic policy rules for " + subTr(target) + ".";
     }],
-    [/^(.+) T0 OPA 결정론 정책 규칙을 평가했습니다\.(?:\s*\((.+?)(?:\)|…|\.{3}))?$/, function (_m, pre, why) {
+    [/^(.+) T0 OPA 규칙 기반 정책 규칙을 평가했습니다\.(?:\s*\((.+?)(?:\)|…|\.{3}))?$/, function (_m, pre, why) {
       return "Evaluated T0 OPA deterministic policy rules (" + subTr(pre) + ")." + (why ? (" (" + subTr(why) + ")") : "");
     }],
     [/^담당자 승인 대기 (\d[\d,]*)건\((?:침묵≠승인|승인 전 변경 미실행)\) · 승인 후 조치 (\d[\d,]*)건 · 자동 조치 (\d[\d,]*)건 · 실제 변경 실행 (\d[\d,]*)건$/, function (_m, a, b, c, d) {
@@ -604,7 +604,7 @@
     [/^승인 대기 (\d[\d,]*)건 \(([^·]+) · (?:침묵≠승인|승인 전 변경 미실행)\) · 승인자\/실행자 100% 분리$/, function (_m, n, id) {
       return n + " pending approval (" + id.trim() + " · no mutation before approval) · 100% approver/executor separation";
     }],
-    [/^직접 인과 경로 미확정으로 영향 반경 추측 보류 \(미측정\)$/, function () {
+    [/^직접 인과 경로 미확정으로 영향 범위 추측 보류 \(미측정\)$/, function () {
       return "Blast radius withheld without a confirmed direct causal path (unmeasured)";
     }],
     [/^(.+): 과거 사례 대조 결과 (.+)$/, function (_m, subj, why) { return subTr(subj) + ": Historical Comparison: " + subTr(why); }],
@@ -635,10 +635,10 @@
     [/^(.+)에서 (.+) 위반 사유를 식별했습니다\. (.+)$/, function (_m, target, subj, reason) {
       return "Identified " + subTr(subj) + " violation on " + subTr(target) + ". " + subTr(reason);
     }],
-    [/^(.+) 관련 원인 가설을 도출했습니다\. (.+)$/, function (_m, subj, reason) {
+    [/^(.+) 관련 추정 원인을 도출했습니다\. (.+)$/, function (_m, subj, reason) {
       return "Derived root cause hypothesis for " + subTr(subj) + ". " + subTr(reason);
     }],
-    [/^(.+) 기반 근본 원인 가설을 도출해 운영 이력에 기록했습니다\.$/, function (_m, pre) {
+    [/^(.+) 기반 추정 근본 원인을 도출해 운영 이력에 기록했습니다\.$/, function (_m, pre) {
       return "Derived root cause hypothesis (" + subTr(pre) + ") and recorded it in the operational ledger.";
     }],
     [/^(.+) 규칙 기반 확인 정보가 충분하지 않아 자동 조치 없이 보류했습니다\.$/, function (_m, pre) {
@@ -690,7 +690,7 @@
     [/^(.+) · (.+) \((\d[\d,]*)단계\)$/, function (_m, a, b, n) { return subTr(a) + " · " + subTr(b) + " (" + n + " steps)"; }],
     [/^(.+) \((\d[\d,]*)단계\)$/, function (_m, a, n) { return subTr(a) + " (" + n + " steps)"; }],
     [/^(.+) 컨테이너 재시작 비율 급증 감지$/, function (_m, r) { return r + " Container Restart Rate Surge Detected"; }],
-    [/^(.+) 구성 기준선 편차\(Drift\) 확인$/, function (_m, r) { return r + " Configuration Drift Detected"; }],
+    [/^(.+) 기준과 달라진 설정 확인$/, function (_m, r) { return r + " Settings changed from the baseline"; }],
     [/^(.+) 커넥션 풀 포화 감지$/, function (_m, r) { return r + " Connection Pool Saturation Detected"; }],
     [/^(.+) CPU 사용률 임계치 초과$/, function (_m, r) { return r + " CPU Utilization Threshold Exceeded"; }],
     [/^(.+) 메모리 압박 감지$/, function (_m, r) { return r + " Memory Pressure Detected"; }],
@@ -955,7 +955,7 @@
     [/^보고서 라이브러리 \((\d[\d,]*)종 · 실측\)$/, function (_m, n) { return "Report Library (" + n + " · Live)"; }],
     [/^보고서 라이브러리 \((\d[\d,]*)종 · Sample\)$/, function (_m, n) { return "Report Library (" + n + " · Sample)"; }],
     [/^(\d[\d,]*)개 출처$/, function (_m, n) { return n + " sources"; }],
-    [/^보완 권고: (.+)$/, function (_m, rest) { return "Recommendation: " + subTr(rest); }],
+    [/^보완 권장 사항: (.+)$/, function (_m, rest) { return "Recommendation: " + subTr(rest); }],
     [/^기대 효과: (.+)$/, function (_m, rest) { return "Expected Impact: " + subTr(rest); }],
     [/^(.+) JSON 파일을 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " JSON file."; }],
     [/^(.+) Markdown 파일을 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " Markdown file."; }],
@@ -988,7 +988,7 @@
     [/^발생 (.+)$/, function (_m, t) { return "Occurred " + t; }],
     [/^만료 (.+)$/, function (_m, t) { return "Expires " + t; }],
     [/^현황 (.+)$/, function (_m, rest) { return "Status: " + subTr(rest); }],
-    [/^권고 (.+)$/, function (_m, rest) { return "Action: " + subTr(rest); }],
+    [/^권장 사항 (.+)$/, function (_m, rest) { return "Action: " + subTr(rest); }],
     [/^기대 효과 (.+)$/, function (_m, rest) { return "Impact: " + subTr(rest); }],
 
     [/^가장 높은 비중은 '(.+)'\((\d[\d,]*)건\)이며, 1~2건 소수 항목도 진행 중 장애 여부를 우선 확인해야 합니다\.$/, function (_m, k, n) {
@@ -1040,7 +1040,7 @@
     [/^사건 추적 번호 (.+) 기준 운영 이력 조회$/, function (_m, cid) { return "Query operational ledger for correlation ID " + cid; }],
     [/^사건 추적 번호\((.+)\) 기준 배포·설정 변경 감사 기록 확인$/, function (_m, cid) { return "Check deployment & config change audit records for correlation ID (" + cid + ")"; }],
     [/^사건 추적 번호 (.+)$/, function (_m, cid) { return "Correlation ID " + cid; }],
-    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(반복 (\d[\d,]*)건 · 감시 전용\)$/, function (_m, n, r) {
+    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 추정 원인이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(반복 (\d[\d,]*)건 · 감시 전용\)$/, function (_m, n, r) {
       return "Key Conclusion: Policy violation hypothesis from OPA rule evaluation sealed in Ledger #" + n + " (" + r + " occurrences · Shadow-only).";
     }],
     [/^단일 정책 평가 기록\(#(\d+)\) · 선행 전이 Δt 미측정$/, function (_m, n) {
@@ -1054,13 +1054,13 @@
     }],
     [/^반복 (\d[\d,]*)건 · 감시 전용$/, function (_m, r) { return r + " occurrences · Shadow"; }],
     [/^정책 가설 · (\d[\d,]*)회$/, function (_m, r) { return "Policy Hypothesis · " + r + "x"; }],
-    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(감시 전용\)$/, function (_m, n) {
+    [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 추정 원인이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(감시 전용\)$/, function (_m, n) {
       return "Key Conclusion: Policy violation hypothesis from OPA rule evaluation sealed in Ledger #" + n + " (Shadow-only).";
     }],
     [/^(.+)에 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다\.$/, function (_m, ts) {
       return "State transition observed at " + subTr(ts) + ", excluded because no direct causal path to this policy hypothesis exists.";
     }],
-    [/^(.+) 위반 원인 가설 도출$/, function (_m, r) { return subTr(r) + " Violation Hypothesis Derived"; }],
+    [/^(.+) 위반 원인 추정$/, function (_m, r) { return subTr(r) + " Violation Hypothesis Derived"; }],
     [/^(?:규칙|Rule) (.+) 대상 리소스 유형 매칭$/, function (_m, r) { return "Matched resource type for rule " + r; }],
     [/^규칙 ([^\s]+)$/, function (_m, r) { return "Rule " + r; }],
     [/^(.+) \(담당 관측: (.+)\)$/, function (_m, msg, act) { return subTr(msg) + " (Observed by: " + subTr(act) + ")"; }],
@@ -1078,7 +1078,7 @@
     [/^무관한 상태 전이 (\d[\d,]*)건 분리$/, function (_m, n) { return "Excluded " + n + " unrelated transitions"; }],
     [/^연관 전이 (\d[\d,]*)건 · 가설 (\d[\d,]*)건 대조$/, function (_m, a, b) { return "Cross-checked " + a + " transitions · " + b + " hypotheses"; }],
     [/^(\d[\d,]*)개 리소스$/, function (_m, n) { return n + " resources"; }],
-    [/^(.+) 위반 원인 가설$/, function (_m, r) { return subTr(r) + " Violation Hypothesis"; }],
+    [/^(.+) 위반 추정 원인$/, function (_m, r) { return subTr(r) + " Violation Hypothesis"; }],
     [/^감사 기록 #(\d+) 상세 보기$/, function (_m, n) { return "Inspect Audit Record #" + n; }],
     /* Offline / Not-measured dynamic reason notices */
     [/^현재 백엔드 또는 데이터베이스 응답을 확인할 수 없어 값을 0으로 대체하지 않고 미측정 상태로 유지합니다\.\s*\(([^)]+)\)$/, function (_m, r) {
@@ -1256,7 +1256,7 @@
       return subTr(t) + "   ·   Read-only · Internal Operations Review";
     }],
     [/^현황\s+(.+)$/, function (_m, r) { return "Status: " + subTr(r); }],
-    [/^권고\s+(.+)$/, function (_m, r) { return "Action: " + subTr(r); }],
+    [/^권장 사항\s+(.+)$/, function (_m, r) { return "Action: " + subTr(r); }],
     [/^기대 효과\s+(.+)$/, function (_m, r) { return "Expected Outcome: " + subTr(r); }],
     [/^Status:\s*(.+)$/, function (_m, r) { return "Status: " + subTr(r); }],
     [/^Action:\s*(.+)$/, function (_m, r) { return "Action: " + subTr(r); }],

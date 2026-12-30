@@ -1,0 +1,11 @@
+{
+  "icons": {
+    "new-relic": {
+      "file": "new-relic.svg",
+      "productName": "New Relic emblem, green",
+      "source": "https://newrelic.com/sites/default/files/2026-05/%20New-relic-emblem-green.svg",
+      "sourcePage": "https://newrelic.com/about/media-assets",
+      "sha256": "0f388966542315f44a9df225b7c126c8e816cfa70c54c2f8cd3088d5abca667f"
+    }
+  }
+}

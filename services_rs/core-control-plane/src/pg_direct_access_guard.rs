@@ -674,6 +674,10 @@ fn pg_alert_to_realtime_signal(
             alert.database,
             alert.matched_signals.join(",")
         ),
+        korean: Some((
+            format!("허가되지 않은 데이터베이스 직접 접속: {tool}"),
+            format!("접속 계정: {} | IP 주소: {} | 데이터베이스: {}", alert.principal, alert.client_ip, alert.database),
+        )),
         recommended_action: alert.approval_proposal.action_type.clone(),
         requires_hil_approval: alert.approval_proposal.requires_human_approval,
     }

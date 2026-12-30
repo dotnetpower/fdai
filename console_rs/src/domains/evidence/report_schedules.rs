@@ -19,7 +19,7 @@ use crate::repos::evidence::report_schedules::{
     apply_patch_input, build_schedules_overview_payload, compute_next_run_epoch_s,
     execute_schedule_delivery, format_utc_rfc3339, load_schedules, now_epoch_s, save_schedules,
     validate_create_input, CreateReportScheduleInput, PatchReportScheduleInput,
-    MAX_REPORT_SCHEDULES,
+    ReportSource, MAX_REPORT_SCHEDULES,
 };
 
 fn is_valid_schedule_id(raw: &str) -> bool {
@@ -57,6 +57,22 @@ async fn verify_schedule_write_actor(
 pub(super) async fn api_evidence_report_schedules_list(State(state): State<AppState>) -> Response {
     let payload = build_schedules_overview_payload(&state.db).await;
     json_api_response(StatusCode::OK, payload)
+}
+
+/// Creators of schedules whose account is certainly deleted or disabled. Asked apart from the list, so
+/// that a slow directory does not hold the list up. It changes no schedule.
+pub(super) async fn api_evidence_report_schedules_creators(State(state): State<AppState>) -> Response {
+    let (schedules, _) = load_schedules(&state.db).await;
+    let mut ids: Vec<String> = schedules.into_iter().map(|s| s.created_by.to_ascii_lowercase()).collect();
+    ids.retain(|id| crate::account_profile::is_uuid(id));
+    ids.sort_unstable();
+    ids.dedup();
+    let closed = if ids.is_empty() {
+        Default::default()
+    } else {
+        crate::directory_search::closed_accounts(state.trust_easy_auth, &ids).await
+    };
+    json_api_response(StatusCode::OK, json!({ "schema_version": SCHEMA_VERSION, "ok": true, "closed": closed }))
 }
 
 pub(super) async fn api_evidence_report_schedules_create(
@@ -330,7 +346,7 @@ pub(super) async fn api_evidence_report_schedules_run_now(
     };
 
     let sched_snapshot = schedules[pos].clone();
-    match execute_schedule_delivery(&state.db, &sched_snapshot, "manual", &actor).await {
+    match execute_schedule_delivery(&state.db, &ReportSource { operator_url: &state.operator_url, by: crate::operations_report::Reader::Person(super::extract_auth(&headers)), trust_easy_auth: state.trust_easy_auth }, &sched_snapshot, "manual", &actor).await {
         Ok((receipt, outcome)) => {
             let now_s = now_epoch_s();
             schedules[pos].last_run_at_utc = Some(receipt.executed_at_utc.clone());

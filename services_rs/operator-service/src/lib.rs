@@ -4,8 +4,10 @@ macro_rules! eprintln {
 }
 
 mod approval_queue_state;
+mod chat_alerts;
 pub mod slack_bidirectional_gateway;
 pub mod slack_channel_formatter;
+pub mod telegram_gateway;
 pub mod stencil_guard;
 pub use fdai_contracts::sse_guard;
 pub mod subscription_shield_projection;
@@ -46,6 +48,8 @@ pub fn build_service_axum_routes_with_stencil(
         .with_projection_sink(base_projection.clone())
         .with_approvals_enabled(stencil.check_path("/hil-queue").is_ok());
     slack_bidirectional_gateway::spawn_slack_socket_mode_worker(slack_state.clone());
+    let telegram = telegram_gateway::TelegramGateway::default();
+    telegram_gateway::spawn(telegram.clone());
     let shield_projection = base_projection.with_slack_notifier(slack_state.clone());
     let stencil_guard = std::sync::Arc::new(stencil);
     fdai_http_runtime::axum::Router::new()
@@ -58,6 +62,7 @@ pub fn build_service_axum_routes_with_stencil(
         .merge(
             slack_bidirectional_gateway::build_slack_bidirectional_routes(slack_state),
         )
+        .merge(telegram_gateway::routes(telegram))
         .layer(fdai_http_runtime::axum::middleware::from_fn_with_state(
             stencil_guard,
             stencil_guard::stencil_guard_middleware,

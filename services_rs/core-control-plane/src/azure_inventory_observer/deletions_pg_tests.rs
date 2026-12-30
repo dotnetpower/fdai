@@ -580,3 +580,32 @@ async fn changes_without_a_request_are_told_together_and_a_muted_one_stays_visib
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_part_moves_from_the_group_to_its_parent_and_stays_there() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        let holders = "SELECT string_agg(split_part(from_id, '/', -1), ' ' ORDER BY from_id) \
+             FROM ontology_link WHERE link_type = 'contains' AND to_id LIKE '%/parts/p'";
+
+        // The parent is not known yet, so the group holds the part.
+        azure.set(&["a/parts/p"], &["a/parts/p"]);
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, holders).await, "rg-test");
+
+        azure.set(&["a", "a/parts/p"], &["a", "a/parts/p"]);
+        for _ in 0..2 {
+            observer.run_sync_once().await?;
+            assert_eq!(cell(&db, holders).await, "a");
+            observer.run_fast_sync_once().await?;
+            assert_eq!(cell(&db, holders).await, "a");
+        }
+        let group = "SELECT count(*) FROM ontology_link WHERE link_type = 'contains' AND to_id LIKE '%/storageaccounts/a'";
+        assert_eq!(cell(&db, group).await, "1");
+        TestResult::Ok(())
+    })
+    .await;
+}

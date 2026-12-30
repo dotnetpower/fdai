@@ -12,6 +12,7 @@
 //! Always sets `execution_authority = false` and performs zero external I/O.
 #![deny(clippy::all)]
 
+use crate::inbound_rules::{inbound_rules, Rule};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -199,31 +200,6 @@ fn is_internet_source_prefix(src: &str) -> bool {
     )
 }
 
-fn port_spec_covers(spec: &str, target_port: u16) -> bool {
-    for part in spec.split(',') {
-        let s = part.trim();
-        if s.is_empty() {
-            continue;
-        }
-        if s == "*" || s.eq_ignore_ascii_case("any") {
-            return true;
-        }
-        if let Ok(p) = s.parse::<u16>() {
-            if p == target_port {
-                return true;
-            }
-        }
-        if let Some((a, b)) = s.split_once('-') {
-            if let (Ok(lo), Ok(hi)) = (a.trim().parse::<u16>(), b.trim().parse::<u16>()) {
-                if target_port >= lo && target_port <= hi {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 /// Run complete deterministic network posture analysis across observed VNet/Subnet/NSG/PE rows.
 #[must_use]
 pub fn analyze_network_posture(
@@ -368,95 +344,34 @@ pub fn analyze_network_posture(
             }
             "network.nsg" => {
                 rep.nsgs_total += 1;
-                if let Some(rules) = props.get("securityRules").and_then(Value::as_array) {
-                    // Sort NSG rules by ascending Azure priority so higher-priority Deny rules shadow lower Allow rules
-                    let mut sorted_rules: Vec<(u32, &Value)> = rules
-                        .iter()
-                        .map(|r| {
-                            let rp = r.get("properties").unwrap_or(r);
-                            let prio = rp
-                                .get("priority")
-                                .and_then(Value::as_u64)
-                                .and_then(|p| u32::try_from(p).ok())
-                                .unwrap_or(4096);
-                            (prio, r)
-                        })
-                        .collect();
-                    sorted_rules.sort_by_key(|(prio, _)| *prio);
-                    let mut denied_internet_ports: Vec<String> = Vec::new();
-                    for (_prio, rule) in sorted_rules {
-                        let rname = rule.get("name").and_then(Value::as_str).unwrap_or("unnamed");
-                        let rp = rule.get("properties").unwrap_or(rule);
-                        let dir = rp.get("direction").and_then(Value::as_str).unwrap_or("");
-                        let acc = rp.get("access").and_then(Value::as_str).unwrap_or("");
-                        if !dir.eq_ignore_ascii_case("inbound") {
+                if let Some(rules) = props.get("securityRules").filter(|rules| rules.is_array()) {
+                    let inbound = inbound_rules(rules);
+                    let mut by_priority: Vec<&Rule<'_>> = inbound.iter().collect();
+                    by_priority.sort_by_key(|rule| rule.priority());
+                    for rule in by_priority {
+                        let from_internet = rule
+                            .values("sourceAddressPrefix", "sourceAddressPrefixes")
+                            .into_iter()
+                            .any(is_internet_source_prefix);
+                        // An earlier deny rule may already keep out what this rule allows.
+                        if !from_internet || !rule.is("access", "allow") || rule.is_shut(&inbound) {
                             continue;
                         }
-                        let mut internet_src = rp
-                            .get("sourceAddressPrefix")
-                            .and_then(Value::as_str)
-                            .is_some_and(is_internet_source_prefix);
-                        if !internet_src {
-                            if let Some(srcs) = rp.get("sourceAddressPrefixes").and_then(Value::as_array) {
-                                internet_src = srcs
-                                    .iter()
-                                    .filter_map(Value::as_str)
-                                    .any(is_internet_source_prefix);
-                            }
-                        }
-                        if !internet_src {
-                            continue;
-                        }
-                        let mut port_list: Vec<String> = Vec::new();
-                        if let Some(pr) = rp.get("destinationPortRange").and_then(Value::as_str) {
-                            if !pr.trim().is_empty() {
-                                port_list.push(pr.trim().to_string());
-                            }
-                        }
-                        if let Some(prs) = rp.get("destinationPortRanges").and_then(Value::as_array) {
-                            for p in prs.iter().filter_map(Value::as_str) {
-                                if !p.trim().is_empty() {
-                                    port_list.push(p.trim().to_string());
-                                }
-                            }
-                        }
+                        let rname = if rule.name.is_empty() { "unnamed" } else { rule.name };
+                        let port_list = rule.values("destinationPortRange", "destinationPortRanges");
                         let port_spec = if port_list.is_empty() {
                             String::from("*")
                         } else {
                             port_list.join(",")
                         };
-                        if acc.eq_ignore_ascii_case("deny") {
-                            denied_internet_ports.push(port_spec);
-                            continue;
-                        }
-                        if !acc.eq_ignore_ascii_case("allow") {
-                            continue;
-                        }
-                        let ssh_shadowed = denied_internet_ports.iter().any(|d| port_spec_covers(d, 22));
-                        let rdp_shadowed = denied_internet_ports.iter().any(|d| port_spec_covers(d, 3389));
-                        let opens_ssh = port_list.iter().any(|p| port_spec_covers(p, 22)) && !ssh_shadowed;
-                        let opens_rdp = port_list.iter().any(|p| port_spec_covers(p, 3389)) && !rdp_shadowed;
-                        let shadowed_by_deny = port_list
-                            .iter()
-                            .all(|p| {
-                                let p_ssh = port_spec_covers(p, 22);
-                                let p_rdp = port_spec_covers(p, 3389);
-                                (p_ssh && ssh_shadowed && !p_rdp)
-                                    || (p_rdp && rdp_shadowed && !p_ssh)
-                                    || (p_ssh && p_rdp && ssh_shadowed && rdp_shadowed)
-                            })
-                            && !denied_internet_ports.is_empty();
-                        if shadowed_by_deny {
-                            continue;
-                        }
-                        let opens_ssh_rdp = opens_ssh || opens_rdp;
-                        let is_wildcard = port_list.iter().any(|p| p == "*" || p.eq_ignore_ascii_case("any"));
+                        let opens_ssh_rdp = [22, 3389].iter().any(|port| rule.opens(&inbound, "tcp", *port));
+                        let is_wildcard = port_list.iter().any(|p| *p == "*" || p.eq_ignore_ascii_case("any"));
                         let is_web_only = !port_list.is_empty()
-                            && port_list.iter().all(|p| matches!(p.as_str(), "80" | "443"));
+                            && port_list.iter().all(|p| matches!(*p, "80" | "443"));
                         let severity = if opens_ssh_rdp && !is_wildcard {
                             rep.ssh_rdp_internet_open_count += 1;
                             "high_ssh_rdp"
-                        } else if is_wildcard && !(ssh_shadowed && rdp_shadowed) {
+                        } else if is_wildcard && opens_ssh_rdp {
                             rep.ssh_rdp_internet_open_count += 1;
                             "high_wildcard"
                         } else if is_web_only {

@@ -1,8 +1,8 @@
 ---
 title: 코드 보안 점검 결과
 translation_of: code-security-findings.md
-translation_source_sha: cb1192717457e3cc1b28b346e0d76bee1fb4b8ff
-translation_revised: 2026-11-01
+translation_source_sha: 8f9b23deee493e51f1018a1c9aaad2936b0a913a
+translation_revised: 2026-12-30
 ---
 
 # 코드 보안 점검 결과
@@ -64,7 +64,7 @@ SARIF는 스캔 결과에 흔히 쓰는 파일 형식입니다. Console은 `POST
 | 노출 | 코드가 실행 중인지, 누가 접근할 수 있는지 | 배포되지 않음, 내부, 인터넷, 방화벽 뒤의 인터넷 |
 | 우선순위 | 무엇을 먼저 고칠지 | P0, P1, P2, P3 |
 
-- 심각도는 규칙이나 도구에서 나옵니다. 두 도구가 다르면 더 높은 쪽을 씁니다. `severity-rubric.yaml`의 심각도 범위 기준은
+- 알려진 취약점의 심각도는 CVSS 점수를 따릅니다. 그 밖의 심각도는 규칙이나 도구에서 나옵니다. 두 도구가 다르면 더 높은 쪽을 씁니다. `severity-rubric.yaml`의 심각도 범위 기준은
   사용하지 않습니다.
 - 두 개 이상의 도구가 같은 위치를 보고하면 신뢰도가 `corroborated`로 올라갑니다.
 - `proven`은 [코드 보안 스캔](code-security-scanning-ko.md#입증-레인선택)에서 설명하는 시험에서 나옵니다. 먼저 그 문서에서
@@ -80,11 +80,12 @@ SARIF는 스캔 결과에 흔히 쓰는 파일 형식입니다. Console은 `POST
 | 32점 이상 | P2 | 30일 |
 | 그보다 낮음 | P3 | 90일 |
 
-가설(hypothesis)은 P0가 될 수 없습니다. 기한은 정책에서 바꿀 수 있습니다.
+가설(hypothesis)은 P0가 될 수 없습니다. 기한은 정책에서 바꿀 수 있습니다. 운영 규칙 화면도 Azure 리소스의
+취약점에 같은 기한을 쓰므로, 취약점 하나에 서로 다른 기한이 표시되지 않습니다.
 
 ## 정본 이슈와 수정 그룹
 
-저장소, 파일, 줄, 약점 종류가 같으면 같은 이슈입니다. 라이브러리는 보안 권고와 패키지도 비교합니다. 따라서 문제가 다른 줄로
+저장소, 파일, 줄, 약점 종류가 같으면 같은 이슈입니다. 라이브러리는 보안 공지와 패키지도 비교합니다. 따라서 문제가 다른 줄로
 옮겨 가면 새 이슈가 됩니다.
 
 수정 그룹에는 약점 종류와 고칠 위치가 같은 이슈가 들어갑니다. 우선순위가 높은 순서대로 `FG-001`, `FG-002`처럼 번호를 붙입니다.
@@ -157,7 +158,7 @@ GPL-3.0, SSPL-1.0입니다. 다른 도구의 결과에는 그 도구의 이름�
 
 파이프라인 전체에 대해서는 **구현되지 않았습니다.** `rule-catalog/code-security/evaluation/`의 YAML과 JSON 파일은 Python 버전의
 시험 사례와 결과입니다. 분석기에는 자체 측정이 있습니다.
-[코드 보안 분석 엔진](code-security-analysis-engine-ko.md#측정과-승격)을 참고해 주십시오.
+[코드 보안 분석 엔진](code-security-analysis-engine-ko.md#측정과-실제-적용-전환)을 참고해 주십시오.
 
 ## 검증
 
@@ -169,9 +170,9 @@ GPL-3.0, SSPL-1.0입니다. 다른 도구의 결과에는 그 도구의 이름�
 | 알아볼 내용 | 문서 |
 |-------------|------|
 | 제공 상태와 남은 작업 | [구현 원장](../../roadmap-implementation/operations/code-security-findings.md) |
-| 결정론 스캔 레인과 샌드박스 | [코드 보안 스캔](code-security-scanning-ko.md) |
+| 규칙 기반 스캔 레인과 샌드박스 | [코드 보안 스캔](code-security-scanning-ko.md) |
 | 클라우드 보안 평가 | [Assurance Twin](assurance-twin-ko.md) |
 | 취약점과 위협 정보 출처 | [규칙 카탈로그 수집](../rules-and-detection/rule-catalog-collection-ko.md) |
-| 고정된 에이전트 역할 | [에이전트 판테온](../agents/agent-pantheon-ko.md) |
+| 고정된 에이전트 역할 | [FDAI 에이전트](../agents/agent-pantheon-ko.md) |
 | LLM 계층과 데이터 상주 | [LLM 전략](../architecture/llm-strategy-ko.md) |
 | 추적 이슈 | [Issue #1966](https://github.com/dotnetpower/fdai/issues/1966) |

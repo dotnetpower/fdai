@@ -30,13 +30,15 @@ use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWire
 use fdai_http_runtime::serde::Serialize;
 use fdai_http_runtime::serde_json::{self, json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, KeylessAzureAdapter};
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
+mod activity_alerts;
+mod activity_handover;
 mod activity_record;
+mod activity_window;
 mod change_actors;
 pub(crate) mod lines;
 mod metrics;
@@ -162,6 +164,7 @@ pub struct AzureLogObserverState {
     in_flight: Arc<AtomicBool>,
     log_token_cache: Arc<RwLock<Option<CachedToken>>>,
     arm_token_cache: Arc<RwLock<Option<CachedToken>>>,
+    activity_memory: Arc<activity_window::Memory>,
     anomaly_tx: tokio::sync::broadcast::Sender<Vec<crate::agent_runtime::ObservedAnomaly>>,
 }
 
@@ -210,6 +213,7 @@ impl AzureLogObserverState {
             in_flight: Arc::new(AtomicBool::new(false)),
             log_token_cache: Arc::new(RwLock::new(None)),
             arm_token_cache: Arc::new(RwLock::new(None)),
+            activity_memory: Arc::default(),
             anomaly_tx: tokio::sync::broadcast::channel(256).0,
         }
     }
@@ -323,31 +327,9 @@ impl AzureLogObserverState {
             self.probe_azure_metrics(dsn),
         );
 
-        if let Some(ref ao) = activity_outcome {
-            if !ao.events.is_empty() {
-                let candidates: Vec<crate::azure_log_observer_telemetry::ActivityAlertCandidate<'_>> =
-                    ao.events
-                        .iter()
-                        .filter(|ev| ev.raises_alerts())
-                        .map(|ev| crate::azure_log_observer_telemetry::ActivityAlertCandidate {
-                            event_id: ev.event_id.as_str(),
-                            operation: ev.operation.as_str(),
-                            operation_status: ev.operation_status.as_str(),
-                            resource_id: ev.resource_id.as_str(),
-                            resource_type: ev.resource_type.as_str(),
-                            scope_ref: ev.scope_ref.as_str(),
-                            level: ev.level.as_str(),
-                            caller: ev.caller.as_str(),
-                            caller_ip: ev.caller_ip.as_str(),
-                            user_agent: ev.user_agent.as_str(),
-                        })
-                        .collect();
-                let alerts = crate::azure_log_observer_telemetry::build_admin_alerts_from_activity_candidates(&candidates);
-                if !alerts.is_empty() {
-                    let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&alerts);
-                }
-            }
-        }
+        let alerts = activity_outcome.as_ref().map(activity_alerts::plan).unwrap_or_default();
+        alerts.send();
+        self.activity_memory.remember(&alerts.raised);
 
         if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
             if let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await {
@@ -355,7 +337,10 @@ impl AzureLogObserverState {
                     let _ = persist_logs_outcome(&mut client, lo, &now_iso).await;
                 }
                 if let Some(ref ao) = activity_outcome {
-                    let _ = persist_activity_outcome(&mut client, ao, &now_iso).await;
+                    match persist_activity_outcome(&mut client, ao, &alerts.threats, persistence::STORE_LIMIT, &now_iso).await {
+                        Ok(left) => self.activity_memory.store(&mut client, ao, &alerts, left).await,
+                        Err(err) => eprintln!("[azure-log-observer] {err}"),
+                    }
                     if let Err(err) = change_actors::name_change_actors(&mut client, &ao.events).await {
                         eprintln!("[azure-log-observer] {err}");
                     }
@@ -674,111 +659,8 @@ impl AzureLogObserverState {
                 return None;
             }
         }
-        let primary_sub = sub_ids[0].clone();
-        let started = Instant::now();
-        let token = match Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, false).await {
-            Ok(t) => t,
-            Err(err) => {
-                return Some(ActivityLogOutcome {
-                    subscription_id: primary_sub,
-                    status: String::from("degraded"),
-                    coverage: String::from("unreachable"),
-                    freshness: String::from("unavailable"),
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    events: Vec::new(),
-                    error: Some(format!("arm token error: {err}")),
-                });
-            }
-        };
-
-        let since_iso = format_utc_rfc3339_offset_secs(-1800);
-        let mut all_events: Vec<ActivityLogEventItem> = Vec::new();
-        let active_tok = token;
-        let mut any_ok = false;
-        let mut first_err: Option<String> = None;
-        let active_subs: Vec<String> = sub_ids
-            .iter()
-            .take(crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUBSCRIPTIONS)
-            .cloned()
-            .collect();
-        let saved_rg_map = Arc::new(
-            crate::azure_log_observer_telemetry::load_saved_scope_rg_map_from_pg(dsn).await,
-        );
-        let run_pass = |tok_in: &str| {
-            let sem = Arc::new(tokio::sync::Semaphore::new(
-                crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUB_CONCURRENCY,
-            ));
-            let futs = active_subs.iter().cloned().map(|sub_id| {
-                let sem_c = Arc::clone(&sem);
-                let tok = tok_in.to_string();
-                let since = since_iso.clone();
-                let rg_map_c = Arc::clone(&saved_rg_map);
-                async move {
-                    let _permit = sem_c.acquire_owned().await;
-                    let rg_scopes = match parse_authorized_rg_scopes_for_subscription(&sub_id) {
-                        Ok(Some(scopes)) => Some(scopes),
-                        Ok(None) => rg_map_c.get(&sub_id.to_ascii_lowercase()).cloned(),
-                        Err(err) => return (false, Vec::new(), Some(err)),
-                    };
-                    let judged = crate::mandatory_monitoring_observer::controls_judge_subscription(&sub_id);
-                    let mut sub_events = Vec::new();
-                    let mut sub_ok = false;
-                    let mut sub_err: Option<String> = None;
-                    for batch in crate::azure_log_observer_telemetry::build_activity_log_rg_batches(rg_scopes.as_deref()) {
-                        let filter = match batch {
-                            Some(rgs) if rgs.len() == 1 => format!("eventTimestamp ge '{since}' and resourceGroupName eq '{}'", rgs[0]),
-                            Some(rgs) => format!("eventTimestamp ge '{since}' and ({})", rgs.iter().map(|rg| format!("resourceGroupName eq '{rg}'")).collect::<Vec<_>>().join(" or ")),
-                            None => format!("eventTimestamp ge '{since}'"),
-                        };
-                        let mut next_url = Some(format!("{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}&$top=100", encode_odata_query_value(&filter)));
-                        let mut page = 0usize;
-                        while let Some(url) = next_url.take() {
-                            if page >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_PAGES { break; }
-                            page += 1;
-                            match http_json_request(Method::GET, &url, &tok, None).await {
-                                Ok(val) => { sub_ok = true; sub_events.extend(parse_activity_log_events(&val, &sub_id, judged)); next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL); }
-                                Err(err) => { if sub_err.is_none() { sub_err = Some(err); } }
-                            }
-                        }
-                    }
-                    (sub_ok, sub_events, sub_err)
-                }
-            });
-            futures_util::future::join_all(futs)
-        };
-        let mut results = run_pass(&active_tok).await;
-        if !results.is_empty() && results.iter().all(|(ok, _, e)| !ok && e.as_deref().is_some_and(is_auth_token_error)) {
-            if let Ok(refreshed) = Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, true).await {
-                results = run_pass(&refreshed).await;
-            }
-        }
-        for (sub_ok, sub_events, sub_err) in results {
-            if sub_ok { any_ok = true; }
-            all_events.extend(sub_events);
-            if first_err.is_none() && sub_err.is_some() { first_err = sub_err; }
-        }
-        let duration_ms = started.elapsed().as_millis() as u64;
-        if any_ok {
-            Some(ActivityLogOutcome {
-                subscription_id: primary_sub,
-                status: String::from(if first_err.is_some() { "partial" } else { "healthy" }),
-                coverage: String::from(if first_err.is_some() { "partial" } else { "ready" }),
-                freshness: String::from("fresh"),
-                duration_ms,
-                events: all_events,
-                error: first_err,
-            })
-        } else {
-            Some(ActivityLogOutcome {
-                subscription_id: primary_sub,
-                status: String::from("degraded"),
-                coverage: String::from("unreachable"),
-                freshness: String::from("unavailable"),
-                duration_ms,
-                events: Vec::new(),
-                error: first_err,
-            })
-        }
+        sub_ids.truncate(crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUBSCRIPTIONS);
+        Some(self.read_activity_log(dsn, &sub_ids).await)
     }
 }
 
@@ -843,8 +725,11 @@ struct ActivityLogOutcome {
     coverage: String,
     freshness: String,
     duration_ms: u64,
+    /// Oldest first.
     events: Vec<ActivityLogEventItem>,
     error: Option<String>,
+    /// What is known about each subscription after this read, by its scope.
+    windows: activity_window::Windows,
 }
 
 pub fn build_log_observer_routes(state: AzureLogObserverState) -> Router {
@@ -957,7 +842,7 @@ pub(crate) fn is_auth_token_error(err: &str) -> bool {
 
 use crate::azure_log_observer_telemetry::{parse_jwt_exp_unix_secs, parse_log_analytics_summary};
 
-fn compute_token_cache_ttl(token: &str, now_unix_secs: u64) -> Duration {
+pub(crate) fn compute_token_cache_ttl(token: &str, now_unix_secs: u64) -> Duration {
     match parse_jwt_exp_unix_secs(token) {
         Some(exp) => {
             let safe_until = exp.saturating_sub(TOKEN_EXPIRY_SAFETY_MARGIN_SECS);
@@ -1062,20 +947,6 @@ pub(crate) async fn http_json_request(
     Err(String::from("http retry exhausted"))
 }
 
-fn encode_odata_query_value(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() * 2);
-    for b in raw.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(b));
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
-/// Parse `FDAI_AZURE_RESOURCE_GROUP_SCOPES` supporting both `rg-name` and `sub-id/rg-name`.
-/// Fails closed on ANY malformed token (even when mixed with valid tokens) or unmatched subscription.
 pub(crate) fn parse_authorized_rg_scopes_for_subscription(sub_id: &str) -> Result<Option<Vec<String>>, String> {
     let Ok(raw) = std::env::var("FDAI_AZURE_RESOURCE_GROUP_SCOPES") else {
         return Ok(None);
@@ -1296,116 +1167,115 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
 // `parse_log_analytics_summary` lives in `azure_log_observer_telemetry` for SRP compliance.
 
 /// `controls_judge` says whether the mandatory controls currently read this subscription.
+#[cfg(test)]
 fn parse_activity_log_events(val: &Value, subscription_id: &str, controls_judge: bool) -> Vec<ActivityLogEventItem> {
-    let scope_ref = format!("scope-{}", &sha256_hex(subscription_id.as_bytes())[..16]);
-    let Some(items) = val.get("value").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for item in items.iter().take(250) {
-        let event_id = item
-            .get("eventDataId")
-            .or_else(|| item.get("id"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if event_id.is_empty() {
-            continue;
-        }
-        let operation = item
-            .get("operationName")
-            .and_then(|v| v.get("value").or(Some(v)))
-            .and_then(Value::as_str)
-            .unwrap_or("azure.activity.event")
-            .to_string();
-        let operation_status = item
-            .get("status")
-            .and_then(|v| v.get("value").or(Some(v)))
-            .and_then(Value::as_str)
-            .unwrap_or("Observed")
-            .to_string();
-        let category = item
-            .get("category")
-            .and_then(|v| v.get("value").or(Some(v)))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let raw_rid = item
-            .get("resourceId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        let neutral_rid = neutralize_arm_resource_id(raw_rid, &scope_ref);
-        let resource_type = item
-            .get("resourceType")
-            .and_then(|v| v.get("value").or(Some(v)))
-            .and_then(Value::as_str)
-            .unwrap_or("activity-log")
-            .to_ascii_lowercase();
-        let timestamp = item
-            .get("eventTimestamp")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let level = item
-            .get("level")
-            .and_then(Value::as_str)
-            .unwrap_or("Informational")
-            .to_string();
-        let caller = item
-            .get("caller")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let caller_name = item
-            .pointer("/claims/xms_mirid")
-            .and_then(Value::as_str)
-            .and_then(|id| id.rsplit('/').next())
-            .filter(|name| name.len() <= 128 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
-            .unwrap_or("")
-            .to_string();
-        let caller_ip = item
-            .pointer("/httpRequest/clientIpAddress")
-            .or_else(|| item.get("callerIpAddress"))
-            .or_else(|| item.pointer("/properties/callerIpAddress"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let user_agent = item
-            .pointer("/httpRequest/headers/User-Agent")
-            .or_else(|| item.pointer("/httpRequest/headers/user-agent"))
-            .or_else(|| item.pointer("/properties/userAgent"))
-            .or_else(|| item.get("userAgent"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .chars()
-            .take(256)
-            .collect();
-        let correlation_id = item.get("correlationId").and_then(Value::as_str).unwrap_or("").trim().chars().take(128).collect();
-        let judged_by_control = controls_judge
-            && fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation(&operation);
-        out.push(ActivityLogEventItem {
-            event_id,
-            correlation_id,
-            judged_by_control,
-            operation,
-            operation_status,
-            category,
-            resource_id: neutral_rid,
-            resource_type,
-            scope_ref: scope_ref.clone(),
-            timestamp,
-            level,
-            caller,
-            caller_name,
-            caller_ip,
-            user_agent,
-        });
+    let items = val.get("value").and_then(Value::as_array).into_iter().flatten();
+    items.filter_map(|item| parse_activity_log_event(item, subscription_id, controls_judge)).collect()
+}
+
+fn parse_activity_log_event(item: &Value, subscription_id: &str, controls_judge: bool) -> Option<ActivityLogEventItem> {
+    let scope_ref = activity_window::scope_of(subscription_id);
+    let event_id = item
+        .get("eventDataId")
+        .or_else(|| item.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if event_id.is_empty() {
+        return None;
     }
-    out
+    let operation = item
+        .get("operationName")
+        .and_then(|v| v.get("value").or(Some(v)))
+        .and_then(Value::as_str)
+        .unwrap_or("azure.activity.event")
+        .to_string();
+    let operation_status = item
+        .get("status")
+        .and_then(|v| v.get("value").or(Some(v)))
+        .and_then(Value::as_str)
+        .unwrap_or("Observed")
+        .to_string();
+    let category = item
+        .get("category")
+        .and_then(|v| v.get("value").or(Some(v)))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let raw_rid = item
+        .get("resourceId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let neutral_rid = neutralize_arm_resource_id(raw_rid, &scope_ref);
+    let resource_type = item
+        .get("resourceType")
+        .and_then(|v| v.get("value").or(Some(v)))
+        .and_then(Value::as_str)
+        .unwrap_or("activity-log")
+        .to_ascii_lowercase();
+    let timestamp = item
+        .get("eventTimestamp")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let level = item
+        .get("level")
+        .and_then(Value::as_str)
+        .unwrap_or("Informational")
+        .to_string();
+    let caller = item
+        .get("caller")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let caller_name = item
+        .pointer("/claims/xms_mirid")
+        .and_then(Value::as_str)
+        .and_then(|id| id.rsplit('/').next())
+        .filter(|name| name.len() <= 128 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+        .unwrap_or("")
+        .to_string();
+    let caller_ip = item
+        .pointer("/httpRequest/clientIpAddress")
+        .or_else(|| item.get("callerIpAddress"))
+        .or_else(|| item.pointer("/properties/callerIpAddress"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let user_agent = item
+        .pointer("/httpRequest/headers/User-Agent")
+        .or_else(|| item.pointer("/httpRequest/headers/user-agent"))
+        .or_else(|| item.pointer("/properties/userAgent"))
+        .or_else(|| item.get("userAgent"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(256)
+        .collect();
+    let correlation_id = item.get("correlationId").and_then(Value::as_str).unwrap_or("").trim().chars().take(128).collect();
+    let judged_by_control = controls_judge
+        && fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation(&operation);
+    Some(ActivityLogEventItem {
+        event_id,
+        correlation_id,
+        judged_by_control,
+        operation,
+        operation_status,
+        category,
+        resource_id: neutral_rid,
+        resource_type,
+        scope_ref,
+        timestamp,
+        level,
+        caller,
+        caller_name,
+        caller_ip,
+        user_agent,
+    })
 }
 
 async fn load_saved_scope_subscriptions_from_pg(dsn: &str) -> Vec<String> {

@@ -15,7 +15,7 @@ const VULNERABILITY_SUFFIX_TRANSLATIONS: readonly (readonly [RegExp, string])[] 
   [/\bSpoofing on IE Mode$/i, "IE 모드 스푸핑(Spoofing) 취약점"],
   [/\bSpoofing(?:\s+Vuln?erability)?$/i, "스푸핑(Spoofing) 취약점"],
   [/\bTampering(?:\s+Vuln?erability)?$/i, "데이터·구성 변조(Tampering) 취약점"],
-  [/\bDefense in Depth(?:\s+Vuln?erability)?(?:\s*-\s*Rejected)?$/i, "심층 방어(Defense in Depth) 보안 권고"],
+  [/\bDefense in Depth(?:\s+Vuln?erability)?(?:\s*-\s*Rejected)?$/i, "심층 방어(Defense in Depth) 보안 권장 사항"],
   [/\bSignature Validation(?:\s+Vuln?erability)?$/i, "전자 서명 검증 미흡 취약점"],
   [/\bUnsigned Code Execution(?:\s+Vuln?erability)?$/i, "미서명 코드 실행 취약점"],
   [/\bCross-Site Scripting \(XSS\)(?:\s+Vuln?erability)?$/i, "사이트 간 스크립팅(XSS) 취약점"],
@@ -54,8 +54,8 @@ const VULNERABILITY_SUFFIX_TRANSLATIONS: readonly (readonly [RegExp, string])[] 
   [/\bContainer Escape and Privilege Escalation$/i, "컨테이너 이스케이프 및 권한 상승 취약점"],
   [/\bProtocol Downgrade and Session Hijacking$/i, "프로토콜 다운그레이드 및 세션 하이재킹 취약점"],
   [/\bLegacy TLS Downgrade$/i, "레거시 TLS 프로토콜 다운그레이드 취약점"],
-  [/\bUnmapped Advisory$/i, "미매핑 레거시 어플라이언스 보안 권고"],
-  [/\bHardening changes for ReFS volumes on removable media$/i, "이동식 미디어 ReFS 볼륨 보안 강화 권고"],
+  [/\bUnmapped Advisory$/i, "미매핑 레거시 어플라이언스 보안 공지"],
+  [/\bHardening changes for ReFS volumes on removable media$/i, "이동식 미디어 ReFS 볼륨 보안 강화 권장 사항"],
   [/\bUnauthenticated Administrative API Exposure$/i, "비인증 관리 API 노출 취약점"],
   [/\bVuln?erability$/i, "보안 취약점"],
 ];
@@ -215,7 +215,7 @@ export function msrcCsafDisplayTitle(
       return translated.replace(pattern, replacement);
     }
   }
-  return `${translated} (보안 권고)`;
+  return `${translated} (보안 공지)`;
 }
 
 export interface CvssVectorDimension {
@@ -364,7 +364,7 @@ export function buildMsrcCsafGuidance(
     ? "MSRC에서 실제 악용(Exploited in the wild)이 확인된 고위험 취약점입니다."
     : row.exploit_status === "exploitation_more_likely"
       ? "공격 표면과 익스플로잇 성숙도 기준상 악용 가능성이 높은(Exploitation More Likely) 취약점입니다."
-      : "버전이 고정된 MSRC CSAF 2.0 보안 권고 코퍼스에서 추적 중인 취약점입니다.";
+      : "버전이 고정된 MSRC CSAF 2.0 보안 공지 코퍼스에서 추적 중인 취약점입니다.";
 
   // V41: Include CWE classification, KEV SLA tier, and risk score in summary
   const summary = text(
@@ -392,7 +392,7 @@ export function buildMsrcCsafGuidance(
 
   const benefits = text(
     `Eliminates ${row.cve_id} exposure on ${row.primary_resource_type} resources and records cryptographic CSAF provenance plus Pantheon audit evidence.`,
-    `${row.primary_resource_type} 리소스에서 ${row.cve_id} 취약점 노출을 제거하고 CSAF 서명 검증 출처와 판테온 감사 증적을 남깁니다.`,
+    `${row.primary_resource_type} 리소스에서 ${row.cve_id} 취약점 노출을 제거하고 CSAF 서명 검증 출처와 FDAI 에이전트 감사 증적을 남깁니다.`,
   );
 
   const before = text(
@@ -402,7 +402,7 @@ export function buildMsrcCsafGuidance(
 
   const after = text(
     `${fixTextEn}${workaroundEn}, verified by deterministic T0 observation in shadow mode.`,
-    `${fixTextKo}${workaroundKo}하고 결정론적 T0 인벤토리 관측으로 완화 상태를 검증합니다.`,
+    `${fixTextKo}${workaroundKo}하고 규칙 기반 T0 인벤토리 관측으로 완화 상태를 검증합니다.`,
   );
 
   const verify = text(
@@ -412,7 +412,7 @@ export function buildMsrcCsafGuidance(
 
   const pantheonDetail = text(
     `Heimdall emits msrc_csaf.vulnerability_drift -> Forseti records risk_verdict=hil (shadow_only) -> Saga appends audit-entry -> Norns ${row.disposition === "new_rule_candidate" ? `extracts inert RuleCandidate (msrc-csaf.${row.cve_id.toLowerCase()})` : "retains existing rule mapping"}.`,
-    `Heimdall이 취약점 드리프트(msrc_csaf.vulnerability_drift)를 감지하고 Forseti가 HIL/Shadow 판정을 내리면 Saga가 감사 원장에 기록하며 Norns가 ${row.disposition === "new_rule_candidate" ? `불활성 규칙 후보(msrc-csaf.${row.cve_id.toLowerCase()})를 추출` : "기존 규칙 매핑을 유지"}합니다.`,
+    `Heimdall이 취약점 변화(msrc_csaf.vulnerability_drift)를 감지하고 Forseti가 HIL/Shadow 판정을 내리면 Saga가 감사 원장에 기록하며 Norns가 ${row.disposition === "new_rule_candidate" ? `불활성 규칙 후보(msrc-csaf.${row.cve_id.toLowerCase()})를 추출` : "기존 규칙 매핑을 유지"}합니다.`,
   );
 
   const nodeBefore = text(
@@ -437,7 +437,7 @@ export function buildMsrcCsafGuidance(
   );
   const nodePantheon = text(
     `Heimdall drift -> Forseti HIL/Shadow -> Saga audit (${row.disposition})`,
-    `Heimdall 드리프트 -> Forseti HIL/Shadow -> Saga 감사 (${row.disposition})`,
+    `Heimdall 변화 감지 -> Forseti HIL/Shadow -> Saga 감사 (${row.disposition})`,
   );
   const nodeOutcome = text(
     `Close ${row.cve_id} exposure on ${row.primary_resource_type.slice(0, 36)} (SLA ${row.due_days}d)`,
@@ -465,7 +465,7 @@ export function buildMsrcCsafGuidance(
     },
     {
       id: "pantheon",
-      label: text("Pantheon drift and HIL governance", "판테온 드리프트 탐지 및 HIL 거버넌스"),
+      label: text("Pantheon drift and HIL governance", "FDAI 에이전트의 변화 탐지 및 HIL 거버넌스"),
       detail: nodePantheon,
       role: "dependency",
     },
@@ -483,7 +483,7 @@ export function buildMsrcCsafGuidance(
     benefits,
     rationale: text(
       `Advisory ${row.advisory_tracking_id} (${row.advisory_title}) pins CVSS vector ${row.cvss_vector}. Disposition is ${row.disposition} (${row.mapping_state} mapping)${row.existing_rule_id ? ` linked to T0 rule ${row.existing_rule_id}` : ""}${row.candidate_action_type ? ` and candidate ActionType ${row.candidate_action_type}` : ""}.`,
-      `권고문 ${row.advisory_tracking_id}(${row.advisory_title})는 CVSS 벡터 ${row.cvss_vector}를 기록합니다. 처분 유형은 ${row.disposition}(매핑 상태: ${row.mapping_state})이며${row.existing_rule_id ? ` T0 규칙 ${row.existing_rule_id}` : ""}${row.candidate_action_type ? ` 및 후보 ActionType ${row.candidate_action_type}` : ""}와 연결됩니다.`,
+      `공지 ${row.advisory_tracking_id}(${row.advisory_title})는 CVSS 벡터 ${row.cvss_vector}를 기록합니다. 처분 유형은 ${row.disposition}(매핑 상태: ${row.mapping_state})이며${row.existing_rule_id ? ` T0 규칙 ${row.existing_rule_id}` : ""}${row.candidate_action_type ? ` 및 후보 ActionType ${row.candidate_action_type}` : ""}와 연결됩니다.`,
     ),
     applicability: [
       text(
@@ -518,7 +518,7 @@ export function buildMsrcCsafGuidance(
     implementation_steps: [
       text(
         `Verify the detached signature and advisory integrity of ${row.advisory_tracking_id}.`,
-        `권고문(${row.advisory_tracking_id})의 분리 서명 검증 상태와 무결성을 확인합니다.`,
+        `공지(${row.advisory_tracking_id})의 분리 서명 검증 상태와 무결성을 확인합니다.`,
       ),
       after,
       text(
@@ -530,7 +530,7 @@ export function buildMsrcCsafGuidance(
       verify,
       text(
         "Confirm Heimdall vulnerability drift clears on the next complete inventory generation and Saga records the verification receipt.",
-        "다음 완전한 인벤토리 세대에서 Heimdall 취약점 드리프트가 해소되고 Saga 감사 원장에 검증 증적이 기록되는지 확인합니다.",
+        "다음 완전한 인벤토리 세대에서 Heimdall 취약점 변화가 해소되고 Saga 감사 원장에 검증 증적이 기록되는지 확인합니다.",
       ),
       text(
         "Ensure no unverified or unsupported product mapping is marked fixed without independent version readback.",
@@ -540,7 +540,7 @@ export function buildMsrcCsafGuidance(
     cautions: [
       text(
         "Advisory presence in the MSRC CSAF catalog never grants automatic execution authority; all remediation proposals remain shadow-mode and HIL-gated.",
-        "MSRC CSAF 카탈로그에 권고문이 등록되어 있다는 사실만으로 자동 실행 권한이 부여되지 않으며, 모든 교정 제안은 Shadow 모드 및 HIL 승인 게이트를 따릅니다.",
+        "MSRC CSAF 카탈로그에 공지가 등록되어 있다는 사실만으로 자동 실행 권한이 부여되지 않으며, 모든 교정 제안은 Shadow 모드 및 HIL 승인 게이트를 따릅니다.",
       ),
       text(
         row.workaround_property
@@ -557,7 +557,7 @@ export function buildMsrcCsafGuidance(
       title,
       description: text(
         "Illustrative CVE exposure, remediation and 15-agent Pantheon defense flow; not an observed installation result.",
-        "실제 설치 환경의 관측 결과가 아닌, CVE 취약점 노출·패치 완화 및 15인 판테온 에이전트 방어 흐름 도식입니다.",
+        "실제 설치 환경의 관측 결과가 아닌, CVE 취약점 노출·패치 완화 및 FDAI 에이전트 15종 방어 흐름 도식입니다.",
       ),
       nodes,
       edges: [
@@ -570,7 +570,7 @@ export function buildMsrcCsafGuidance(
         {
           from: "subject",
           to: "pantheon",
-          label: text("Heimdall detects version drift", "Heimdall 취약 버전 드리프트 감지"),
+          label: text("Heimdall detects version drift", "Heimdall 취약 버전 변화 감지"),
           style: "solid",
         },
         {

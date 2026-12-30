@@ -62,6 +62,7 @@ mod dynamic_rules_routes;
 pub use dynamic_rules_routes::spawn_initial_operator_projection_sync;
 pub mod dynamic_rules_runtime;
 mod handlers_core;
+pub mod threat_feed_schedule;
 pub mod threat_intel_cycle;
 mod invariant_alert_bridge;
 mod ontology_causal_hot_bridge;

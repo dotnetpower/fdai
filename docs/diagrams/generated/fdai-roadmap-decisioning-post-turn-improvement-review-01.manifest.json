@@ -12,7 +12,7 @@
     "ko": {
       "title": "한눈에 보는 설계",
       "description": "한눈에 보는 설계에 대한 FDAI 흐름입니다.",
-      "alt": "한눈에 보는 설계. 주요 단계는 완료 turn 저장, Bounded non-blocking queue, Bragi가 object.post-turn-review 발행, Norns eligibility 검사, Durable terminal record, 서로 다른 두 model family, 완전한 합의와 결정론적 검사, Operator-memory draft, Runtime-skill draft, Norns RuleCandidate 경로, Read-only projection입니다."
+      "alt": "한눈에 보는 설계. 주요 단계는 완료 turn 저장, Bounded non-blocking queue, Bragi가 object.post-turn-review 발행, Norns eligibility 검사, Durable terminal record, 서로 다른 두 model family, 완전한 합의와 규칙 기반 검사, Operator-memory draft, Runtime-skill draft, Norns RuleCandidate 경로, Read-only projection입니다."
     }
   },
   "assets": {
@@ -108,11 +108,11 @@
       "shape": "card",
       "label": {
         "en": "Exact agreement and deterministic checks",
-        "ko": "완전한 합의와 결정론적 검사"
+        "ko": "완전한 합의와 규칙 기반 검사"
       },
       "description": {
         "en": "Exact agreement and deterministic checks",
-        "ko": "완전한 합의와 결정론적 검사"
+        "ko": "완전한 합의와 규칙 기반 검사"
       }
     },
     {

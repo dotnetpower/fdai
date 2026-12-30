@@ -1,5 +1,6 @@
 /* FDAI Console v1 - Settings: the Azure accounts that FDAI uses, compared with what they should have.
- * Reads only. Nothing on this tab changes a permission in Azure. */
+ * Missing permissions and those that are not needed open the setup window, where an Owner changes them
+ * with their own Azure sign-in. */
 (function () {
   "use strict";
 
@@ -44,6 +45,11 @@
     unexpected: { text: t("설계에 없음", "Not in the design"), tone: "sre" },
   }[code] || { text: t("미측정", "Not measured"), tone: "neutral" });
 
+  // Why this installation needs no role on a Key Vault, or why it cannot be told.
+  const NOT_USED = {
+    no_key_vault: ["필요 없음 (Key Vault 없음)", "Not needed (no Key Vault)"],
+    key_vault_access_policy: ["확인 불가 (Key Vault 접근 정책 사용)", "Cannot be checked (Key Vault uses access policies)"],
+  };
   const SCOPES = {
     subscription: ["구독", "Subscription"], target_subscriptions: ["관제하는 구독", "Watched subscriptions"], app_resource_group: ["FDAI 리소스 그룹", "FDAI resource group"],
     target_resource_group: ["대상 리소스 그룹", "Target resource group"], ops_resource_group: ["운영 리소스 그룹", "Operations resource group"], dr_resource_group: ["재해 복구 리소스 그룹", "Recovery resource group"],
@@ -51,6 +57,8 @@
     key_vault_secret: ["Key Vault 비밀값 하나", "One Key Vault secret"], event_hubs_topic: ["Event Hubs 토픽", "Event Hubs topic"], azure_openai: ["Azure OpenAI", "Azure OpenAI"], aks_cluster: ["AKS 클러스터", "AKS cluster"],
     document_storage: ["문서 저장소", "Document storage"], document_intelligence: ["Document Intelligence", "Document Intelligence"], communication_service: ["메일 발송 서비스", "Email service"],
     case_history_storage: ["사례 저장소", "Case storage"], state_storage_account: ["Terraform 상태 저장소", "Terraform state storage"], source_postgres_server: ["원본 데이터베이스", "Source database"],
+    watched_scope: ["관제하는 범위", "Watched scope"], management_group_or_target_subscriptions: ["관제하는 관리 그룹이나 구독", "Watched management group or subscriptions"], core_identity: ["판단 서비스의 관리 ID", "Identity of the Core service"],
+    storage_account: ["저장 계정", "Storage account"], storage_container: ["저장 계정의 컨테이너 하나", "One container of a storage account"], mail_connection: ["메일 연결", "Mail connection"],
     virtual_machine: ["VM 하나", "One VM"], forbidden: ["금지", "Forbidden"], unplanned: ["설계에 없음", "Not in the design"],
   };
   const scopeName = (kind) => (SCOPES[kind] ? t(...SCOPES[kind]) : String(kind || ""));
@@ -63,6 +71,7 @@
     const s = String(scope || "");
     const parts = s.split("/").filter(Boolean);
     if (!parts.length) return "";
+    if (/^managementGroups$/i.test(parts[parts.length - 2])) return t(`관리 그룹 ${parts[parts.length - 1]}`, `Management group ${parts[parts.length - 1]}`);
     if (parts.length <= 2) return t("구독 전체", "Whole subscription");
     if (/resourceGroups$/i.test(parts[parts.length - 2])) return t(`리소스 그룹 ${parts[parts.length - 1]}`, `Resource group ${parts[parts.length - 1]}`);
     return parts[parts.length - 1];
@@ -70,7 +79,44 @@
   const nameOf = (item) => String((isEn() ? item.display_name_en : item.display_name_ko) || item.name_pattern || item.id);
   const roleNames = (rows) => [...new Set(list(rows).map((r) => r.role_name).filter(Boolean))];
   const measured = () => Boolean(state.payload?.db_measured) && state.payload.mode !== "blueprint";
-  const canChange = (item) => (item.identity_kind === "none" ? t("없음", "None") : item.allows_target_write ? t("승인 후 가능", "After approval") : t("읽기만", "Read only"));
+  // The update agent changes FDAI itself, never what FDAI watches.
+  const canChange = (item) => (item.identity_kind === "none" ? t("없음", "None") : item.entry_id === "installed-agent" ? t("FDAI만 변경", "Only FDAI itself") : item.allows_target_write ? t("승인 후 가능", "After approval") : t("읽기만", "Read only"));
+
+  /* ---------- Permissions to give or take back ---------- */
+
+  const gaps = () => window.fdaiAccessGaps;
+  const gapRow = (r) => ({ badge: badge(gaps().badgeOf(r)), title: gaps().roleText(r), sub: gaps().words(r.effect), end: gaps().account(r), onOpen: (trigger) => gaps().openRow(r, trigger) });
+
+  function drawGaps() {
+    const kit = gaps();
+    if (!kit) return;
+    const { data, failure } = kit.state();
+    const missing = kit.missing();
+    // What the design allows can be taken back in the drawer of the account. Here stands what should go.
+    const extra = list(data?.removable).filter((r) => !["console", "optional"].includes(r.reason));
+    const fill = (id, rows) => {
+      const card = byId(`${id}Card`), box = byId(`${id}Body`);
+      if (!card || !box) return;
+      card.hidden = !rows.length;
+      setText(`${id}Count`, rows.length ? P.count(rows.length) : "");
+      box.replaceChildren(...(rows.length ? [P.parts().list(rows.map(gapRow), { page: FEW })] : []));
+    };
+    fill("slIamIdMissing", missing);
+    fill("slIamIdExtra", extra);
+    const all = byId("slIamIdGiveAllBtn");
+    if (all) all.hidden = !(data?.may_change && data.can_sign_in && list(data.missing).length > 1);
+    if (!data && failure) {
+      byId("slIamIdMissingCard").hidden = false;
+      byId("slIamIdMissingBody").replaceChildren(P.parts().failure(failure, () => kit.refresh()));
+    }
+  }
+
+  // The permissions of one account that can be changed, for its drawer.
+  function gapsOf(item) {
+    const data = gaps()?.state().data;
+    const ids = new Set(list(item.observed_instances).map((i) => String(i.principal_id || "").toLowerCase()));
+    return [...list(data?.missing), ...list(data?.removable)].filter((r) => list(r.parts).some((p) => ids.has(String(p.principal).toLowerCase())));
+  }
 
   /* ---------- Screen ---------- */
 
@@ -94,7 +140,7 @@
   function checkText(inv) {
     const s = state.payload.summary || {};
     const known = {
-      zero_console_mi: [t("콘솔 화면에는 Azure 권한이 없어야 함", "The Console page has no Azure permission"), inv.status === "pass" ? t("연결된 관리 ID가 없습니다.", "No managed identity is attached.") : ""],
+      zero_console_mi: [t("정적 웹 호스팅에는 관리 ID가 없어야 함", "A static web host has no managed identity"), inv.status === "pass" ? t("연결된 관리 ID가 없습니다.", "No managed identity is attached.") : ""],
       single_target_writer: [t("정해진 실행기만 변경할 수 있어야 함", "Only the planned runner can change resources"), s.over_privileged_count == null ? "" : s.over_privileged_count ? t(`금지된 권한을 가진 계정이 ${s.over_privileged_count}개 있습니다.`, `${s.over_privileged_count} accounts have a forbidden permission.`) : t("금지된 권한을 가진 FDAI 계정이 없습니다.", "No FDAI account has a forbidden permission.")],
       zero_scope_escalations: [t("권한 범위가 설계보다 넓지 않아야 함", "No permission reaches further than planned"), s.scope_escalated_count == null ? "" : s.scope_escalated_count ? t(`설계보다 넓은 범위를 가진 계정이 ${s.scope_escalated_count}개 있습니다.`, `${s.scope_escalated_count} accounts reach further than planned.`) : t("모두 설계한 범위 안에 있습니다.", "All stay within the planned scope.")],
       zero_unmatched_high_priv: [t("모르는 관리 ID에 큰 권한이 없어야 함", "No unknown identity has wide permissions"), s.unmatched_high_priv_count == null ? "" : s.unmatched_high_priv_count ? t(`설계에 없는데 변경 권한을 가진 관리 ID가 ${s.unmatched_high_priv_count}개 있습니다.`, `${s.unmatched_high_priv_count} identities outside the design can change resources.`) : t("해당하는 관리 ID가 없습니다.", "There is none.")],
@@ -152,7 +198,7 @@
       const has = el("td", "cell-num", real);
       has.title = actual.map(roleName).join(", ");
       tr.append(
-        el("td", "", el("span", "sl-two-line", el("strong", "", nameOf(item)), el("small", "", item.name_pattern || ""))),
+        el("td", "", el("span", "sl-two-line", el("strong", "", nameOf(item)), el("small", "", [item.name_pattern, item.installation].filter(Boolean).join(" · ")))),
         el("td", "cell-muted", [categoryName(item.category), list(item.assigned_agents).join(", ")].filter(Boolean).join(" · ")),
         el("td", "cell-muted", canChange(item)), needs, has,
         el("td", "", badge(statusOf(item.verification_status))),
@@ -215,6 +261,7 @@
     const d = state.payload;
     P.notice("slIamIdStatusBanner", d?.mode === "blueprint" ? t("배포 전 설계입니다. 실제 권한과는 비교하지 않았습니다.", "This is the design before deployment. It was not compared with real permissions.") : d && !d.db_measured ? t("Azure 구독의 권한을 아직 읽지 못해 설계한 권한만 보여 드립니다.", "The permissions in Azure were not read yet, so only the design is shown.") : "");
     drawFigures();
+    drawGaps();
     drawChecks();
     drawTable();
     drawUnmatched();
@@ -251,11 +298,15 @@
       const pending = item.verification_status === "not_deployed" && r.status === "missing_required";
       return {
         name: roleName(r.role_name),
-        badge: pending ? { text: t("배포하면 부여", "Granted on deployment"), tone: "neutral" } : diffOf(r.status),
+        badge: NOT_USED[r.optional_flag] && r.status === "optional_not_assigned" ? { text: t(...NOT_USED[r.optional_flag]), tone: "neutral" } : pending ? { text: t("배포하면 부여", "Granted on deployment"), tone: "neutral" } : diffOf(r.status),
         sub: [planned ? (isEn() ? r.purpose_en : r.purpose_ko) : "", planned ? t(`설계 ${scopeName(r.expected_scope_kind)}`, `Planned: ${scopeName(r.expected_scope_kind)}`) : "", where ? t(`실제 ${where}`, `Actual: ${where}`) : ""].filter(Boolean).join(" · "),
       };
     });
   }
+
+  // The Console may not read roles in Entra, such as Cloud Application Administrator. No identity of FDAI needs one.
+  const entraCheck = (instances) => instances.filter((i) => i.principal_id).slice(0, 20)
+    .map((i) => `az rest --method get --url "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignments?\\$filter=principalId eq '${i.principal_id}'&\\$expand=roleDefinition" --query "value[].roleDefinition.displayName"`).join("\n");
 
   function describeIdentity(id) {
     const item = list(state.payload?.identities).find((i) => String(i.id).toLowerCase() === id);
@@ -270,12 +321,14 @@
       extra.length ? t(`설계에 없는 권한이 있습니다: ${roleNames(extra).map(roleName).join(", ")}.`, `Permissions outside the design: ${roleNames(extra).map(roleName).join(", ")}.`) : "",
     ].filter(Boolean);
     const instances = list(item.observed_instances);
-    const rows = compared(item);
+    // The installer gives these again. A line that starts with # is a note, not a command.
+    const repair = String(item.remediation_cli || "").startsWith("#") ? "" : item.remediation_cli;
+    const rows = compared(item), changeable = gapsOf(item);
     const unread = measured() ? t("구독에서 찾지 못함", "not found in the subscriptions") : t("실제 권한을 읽지 못함", "the real permissions were not read");
     return {
       title: nameOf(item),
       badge: status,
-      meta: [categoryName(item.category), list(item.assigned_agents).join(", ")].filter(Boolean).join(" · "),
+      meta: [categoryName(item.category), list(item.assigned_agents).join(", "), item.installation].filter(Boolean).join(" · "),
       summary: problem.length ? problem.join(" ") : (isEn() ? item.summary_en : item.summary_ko),
       facts: [
         [t("변경 권한", "Can change"), canChange(item)],
@@ -287,11 +340,16 @@
       sections: [
         { title: t("따로 쓰는 이유", "Why it is separate"), text: isEn() ? item.separation_rationale_en : item.separation_rationale_ko },
         { title: t("권한 비교", "Permissions compared"), count: rows.length || undefined, list: rows },
-        { title: t("찾은 관리 ID", "Identities found"), count: instances.length || undefined, list: instances.map((i) => ({ name: i.name, sub: [i.resource_group, roleNames(i.roles).map(roleName).join(", ")].filter(Boolean).join(" · ") })) },
+        { title: t("찾은 관리 ID", "Identities found"), count: instances.length || undefined, list: instances.map((i) => ({ name: i.name, sub: [i.resource_group, roleNames(i.roles).map(roleName).join(", "), list(i.roles).some((r) => r.via_group) ? t("읽기 그룹으로 받은 권한 포함", "partly through the reader group") : ""].filter(Boolean).join(" · ") })) },
+        { title: t("콘솔에서 바꿀 수 있는 권한", "Permissions that can be changed here"), count: changeable.length || undefined, list: changeable.map((r) => ({ name: gaps().roleText(r), badge: gaps().badgeOf(r), sub: [gaps().words(r.place), gaps().words(r.effect)].filter(Boolean).join(" · "), onOpen: (trigger) => gaps().openRow(r, trigger) })) },
         command(t("Azure에서 직접 확인하는 명령", "Command to check it in Azure"), item.verify_cli),
-        command(t("고칠 때 쓰는 명령 (검토 후 직접 실행)", "Command to fix it (review it and run it yourself)"), item.remediation_cli),
+        command(t("Entra 관리자 역할을 확인하는 명령 (결과가 비어 있어야 정상)", "Command to check administrator roles in Entra (an empty result is right)"), entraCheck(instances)),
+        command(t("고칠 때 쓰는 명령 (검토 후 직접 실행)", "Command to fix it (review it and run it yourself)"), repair),
       ].filter((s) => s && (s.text || s.node || s.list?.length)),
-      next: status.rank < 4 ? { text: t("FDAI는 Azure 권한을 바꾸지 않습니다. 권한 관리자가 아래 명령을 검토한 뒤 직접 실행하세요.", "FDAI does not change permissions in Azure. An administrator reviews the command and runs it.") } : null,
+      next: status.rank >= 4 ? null : changeable.length
+        ? { text: t("아래 '콘솔에서 바꿀 수 있는 권한'을 누르면 소유자가 본인의 Azure 로그인으로 처리합니다.", "Press a permission under “Permissions that can be changed here”. An Owner changes it with their own Azure sign-in.") }
+        : !repair ? { text: t("Hub에서 업데이트를 다시 실행하면 설치 프로그램이 부족한 권한을 다시 확인하고, 주지 못한 권한을 이 화면에 알려 줍니다.", "Run the update in the Hub again. The installer checks the permissions again and lists here what it could not give.") }
+        : { text: t("권한 관리자가 아래 명령을 검토한 뒤 직접 실행하세요.", "An administrator reviews the command below and runs it.") },
       refs: [[t("이름 규칙", "Name pattern"), item.name_pattern], [t("Terraform 위치", "Terraform source"), item.terraform_module], [t("켜는 설정", "Setting that turns it on"), item.enable_flag], ...instances.flatMap((i) => [[t(`${i.name} 주체 ID`, `${i.name} principal ID`), i.principal_id], [t(`${i.name} 구독 ID`, `${i.name} subscription ID`), i.subscription_id]])],
       context: { entity_kind: "setting", actor: item.name_pattern },
     };
@@ -339,6 +397,7 @@
     state.abort?.abort();
     const controller = new AbortController();
     state.abort = controller;
+    gaps()?.refresh();
     try {
       const params = new URLSearchParams(buildQueryParams());
       params.delete("q"); // the search runs on this page
@@ -359,6 +418,8 @@
 
   function bindEvents() {
     const on = (id, event, fn) => byId(id)?.addEventListener(event, fn);
+    gaps()?.onChange(() => { if (P.parts()) drawGaps(); });
+    on("slIamIdGiveAllBtn", "click", () => gaps()?.openWindow());
     const refetch = (key, value) => { state[key] = value || "all"; state.all = false; hydrate(); };
     on("slIamIdModeSelect", "change", (ev) => { state.mode = ev.target.value || "live"; hydrate(); });
     on("slIamIdRefreshBtn", "click", () => hydrate());

@@ -49,16 +49,24 @@ separately. For every step, see [Set the monitoring scope](../guides/set-monitor
 ![State of the connections](images/settings-integrations.en.webp)
 
 1. See on the **Connections** tab what is connected.
-2. Connect a channel on the **Teams and Slack** tab and send a test message.
+2. Connect Teams, Slack, or Telegram on the **Messenger** tab and send a test message.
 3. Connect the sender account on the **Mail** tab.
 4. For each severity, choose whether mail goes out at once, as a digest, or not at all.
 5. If an alert does not arrive, look for the reason under **Sent alerts**.
 
-In Slack you receive alerts and can ask questions. Teams only receives alerts.
+In Slack and Telegram you receive alerts and can ask questions. Teams only receives alerts. Approvals are given in the console.
+
+To connect Telegram:
+
+1. In Telegram, send `/newbot` to **@BotFather**, and paste the bot token it returns.
+2. Select **My chat** or **A group**, and press **Start** in Telegram. The screen connects by itself, and the first message arrives in Telegram.
+3. If you connected your own chat, send a question there.
+
+Questions work only in the connected private chat. Anybody can join a group, so a group gets alerts only. The firewall must allow `api.telegram.org`.
 
 ![Mail settings](images/settings-mail.en.webp)
 
-Teams and Slack get critical and high alerts whatever you choose for mail. For mail, **Sign in with the sender account** is the simplest way. Choose **Microsoft Graph app** if mail should not
+Teams, Slack, and Telegram get critical and high alerts whatever you choose for mail. For mail, **Sign in with the sender account** is the simplest way. Choose **Microsoft Graph app** if mail should not
 depend on a person's sign-in. It needs the approval of a Microsoft 365 administrator.
 
 ## Choose the AI models
@@ -140,7 +148,7 @@ An update sends it to the Release Hub with its request for the release list, unl
 | Outside connections | `X11` some addresses are blocked |
 | Version and database changes | `V11` some database changes are not applied |
 | Agent work queue | `E11` work is waiting<br>`E12` some work was set aside |
-| Service errors | `R11` there are errors<br>`R12` a crash happened |
+| Service errors | `R11` errors still come<br>`R12` a crash happened |
 
 ### When the Console doesn't open
 

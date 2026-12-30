@@ -169,7 +169,7 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   expect(unexpected).toEqual([]);
   await releaseStage.click();
   const evidence = page.locator("details.release-disclosure").filter({
-    has: page.getByText("승격 근거 및 차단 이유", { exact: true }),
+    has: page.getByText("단계 전환 근거 및 차단 이유", { exact: true }),
   });
   await expect(evidence).toHaveAttribute("open", "");
   await expect(evidence.locator("summary")).toBeFocused();

@@ -135,7 +135,7 @@ the console.
 | AL-21 | Storage account keys lookup | Medium |
 | AL-23 | AKS admin credential or remote container command | High |
 | AL-25 | Key Vault access policy change, delete, or purge | High |
-| AL-29 | Data store, messaging, or registry key lookup | Medium |
+| AL-29 | Data store, messaging, registry, VPN, or IoT key lookup | Medium |
 | EX-03 | Key lookup soon after a role assignment | High |
 | EX-09 | Key Vault secret access anomaly | Medium |
 

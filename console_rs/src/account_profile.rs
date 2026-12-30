@@ -52,10 +52,10 @@ pub(crate) struct Photo {
 
 /// Bounded in-memory cache. A stored `None` remembers "no value" so that a failure is not retried
 /// on every page load.
-struct TtlCache<T>(Mutex<HashMap<String, (Instant, Option<T>)>>);
+pub(crate) struct TtlCache<T>(Mutex<HashMap<String, (Instant, Option<T>)>>);
 
 impl<T: Clone> TtlCache<T> {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Mutex::new(HashMap::new()))
     }
 
@@ -63,13 +63,13 @@ impl<T: Clone> TtlCache<T> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn get(&self, key: &str) -> Option<Option<T>> {
+    pub(crate) fn get(&self, key: &str) -> Option<Option<T>> {
         let entries = self.entries();
         let (expires_at, value) = entries.get(key)?;
         (*expires_at > Instant::now()).then(|| value.clone())
     }
 
-    fn put(&self, key: &str, value: Option<T>, ttl: Duration) {
+    pub(crate) fn put(&self, key: &str, value: Option<T>, ttl: Duration) {
         let now = Instant::now();
         let mut entries = self.entries();
         if entries.len() >= MAX_CACHE_ENTRIES && !entries.contains_key(key) {
@@ -116,7 +116,7 @@ fn cloud_endpoints(authority_host: Option<&str>) -> (&'static str, &'static str)
     }
 }
 
-fn active_endpoints() -> (&'static str, &'static str) {
+pub(crate) fn active_endpoints() -> (&'static str, &'static str) {
     cloud_endpoints(std::env::var("AZURE_AUTHORITY_HOST").ok().as_deref())
 }
 
@@ -128,7 +128,7 @@ pub(crate) fn is_uuid(value: &str) -> bool {
         })
 }
 
-async fn bearer_for(resource: &str, credential: ProfileCredential) -> Option<String> {
+pub(crate) async fn bearer_for(resource: &str, credential: ProfileCredential) -> Option<String> {
     static ADAPTER: OnceLock<Option<KeylessAzureAdapter>> = OnceLock::new();
     let adapter = ADAPTER.get_or_init(|| KeylessAzureAdapter::try_new(None).ok()).as_ref()?;
     let mode = match credential {
@@ -143,6 +143,39 @@ async fn bearer_for(resource: &str, credential: ProfileCredential) -> Option<Str
 /// One GET without redirects or retries. `None` covers transport errors, timeouts, any status other
 /// than 200, and bodies over `limit`.
 async fn get_bounded(url: &str, bearer: &str, limit: usize) -> Option<Bytes> {
+    get_answer(url, bearer, limit, HTTP_TIMEOUT).await.ok()
+}
+
+/// Like [`get_bounded`], but a refused request carries its status. `Err(None)` means that no complete
+/// answer came back.
+pub(crate) async fn get_answer(
+    url: &str,
+    bearer: &str,
+    limit: usize,
+    wait: Duration,
+) -> Result<Bytes, Option<StatusCode>> {
+    ask(axum::http::Request::get(url), bearer, Bytes::new(), limit, wait).await
+}
+
+/// A question that is too long for an address. It reads and changes nothing.
+pub(crate) async fn post_question(
+    url: &str,
+    bearer: &str,
+    body: Vec<u8>,
+    limit: usize,
+    wait: Duration,
+) -> Result<Bytes, Option<StatusCode>> {
+    let request = axum::http::Request::post(url).header(header::CONTENT_TYPE, "application/json");
+    ask(request, bearer, Bytes::from(body), limit, wait).await
+}
+
+async fn ask(
+    request: axum::http::request::Builder,
+    bearer: &str,
+    body: Bytes,
+    limit: usize,
+    wait: Duration,
+) -> Result<Bytes, Option<StatusCode>> {
     let connector = HttpsConnectorBuilder::new().with_webpki_roots();
     #[cfg(not(test))]
     let connector = connector.https_only();
@@ -150,21 +183,23 @@ async fn get_bounded(url: &str, bearer: &str, limit: usize) -> Option<Bytes> {
     let connector = connector.https_or_http();
     let client: Client<_, Full<Bytes>> =
         Client::builder(TokioExecutor::new()).build(connector.enable_http1().build());
-    let request = axum::http::Request::get(url)
+    let request = request
         .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
         .header(header::USER_AGENT, "fdai-console-account-menu/1.0")
-        .body(Full::new(Bytes::new()))
-        .ok()?;
-    tokio::time::timeout(HTTP_TIMEOUT, async {
-        let response = client.request(request).await.ok()?;
+        // Microsoft Graph searches the directory only with this header. Other services ignore it.
+        .header("ConsistencyLevel", "eventual")
+        .body(Full::new(body))
+        .map_err(|_| None)?;
+    tokio::time::timeout(wait, async {
+        let response = client.request(request).await.map_err(|_| None)?;
         if response.status() != StatusCode::OK {
-            return None;
+            return Err(Some(response.status()));
         }
-        let body = Limited::new(response.into_body(), limit).collect().await.ok()?;
-        Some(body.to_bytes())
+        let body = Limited::new(response.into_body(), limit).collect().await.map_err(|_| None)?;
+        Ok(body.to_bytes())
     })
     .await
-    .ok()?
+    .unwrap_or(Err(None))
 }
 
 async fn fetch_photo(graph: &str, object_id: &str, bearer: &str) -> Option<Photo> {

@@ -15,6 +15,7 @@ const event = {
   type_label_ko: "보안 권고",
   title: '<img src=x onerror="alert(1)">',
   observed_at: "2026-12-25T03:50:00Z",
+  subscriptions: ["scope-a", "scope-b"],
 };
 
 test("active events show the localized type and an escaped title", () => {
@@ -27,6 +28,9 @@ test("active events show the localized type and an escaped title", () => {
   assert.ok(en.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
   assert.ok(!en.includes("<img"));
   assert.ok(render(data, "ko").includes("보안 권고"));
+  assert.ok(en.includes("2 subscriptions · resources not known"));
+  const known = { ...data, service_health_events: [{ ...event, affected: { resource_count: 1 } }] };
+  assert.ok(render(known, "ko").includes("구독 2개 · 리소스 1개"));
 });
 
 test("an unmeasured state keeps its note instead of an empty healthy list", () => {

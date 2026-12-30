@@ -129,7 +129,7 @@ pub(super) fn build_friendly_safe_summary_fallback(
                 if english {
                     format!(" · fixed `{}`", f.fixed_version)
                 } else {
-                    format!(" · 패치 권고 `{}`", f.fixed_version)
+                    format!(" · 패치 권장 사항 `{}`", f.fixed_version)
                 }
             } else {
                 String::new()
@@ -1072,6 +1072,8 @@ pub(super) async fn run_console_secondary_grounding_guard(
 pub(super) const MODEL_TOO_SLOW: u16 = 504;
 /// The status of an answer that the model refused because it has too many requests.
 pub(super) const MODEL_BUSY: u16 = 429;
+/// The network does not lead to the model. A 503 can also come from a proxy in front of the service.
+pub(super) const MODEL_UNREACHABLE: u16 = 523;
 
 /// How long an answer may take, and one that judges a look into Azure or writes a plan.
 const ANSWER_DEADLINE: Duration = Duration::from_secs(35);
@@ -1339,8 +1341,7 @@ pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> Upstrea
                             streamed_delta.push_str(chunk);
                         }
                     } else if current_event == "error" {
-                        let reported = parsed.pointer("/error/status").and_then(Value::as_u64);
-                        failed_status = Some(reported.and_then(|s| u16::try_from(s).ok()).unwrap_or(502));
+                        failed_status = Some(status_of_failed_call(&parsed));
                     } else if current_event == "done"
                         || parsed.get("answer").is_some()
                         || parsed.get("reply").is_some()
@@ -1530,6 +1531,7 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
         "롤백",
         "감사",
         "원장",
+        "운영 이력",
         "추적",
         "규칙",
         "정책",
@@ -1558,6 +1560,7 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
         "분포",
         "관찰",
         "승격",
+        "실제 적용",
         "권한",
         "도구",
         "스킬",

@@ -1,7 +1,8 @@
-//! The inbox of real-time alerts, and the client for the isolated executor (`:8013`).
+//! The records of real-time alerts, and the client for the isolated executor (`:8013`).
 //!
 //! An alert here only informs. A change starts from an agent's proposal or an operator's request,
-//! because only the agents check the emergency stop, the mode, the approvals, and the audit.
+//! because only the agents check the emergency stop, the mode, the approvals, and the audit. The
+//! requests that wait for a person are `hil_park:` records, and nothing here touches them.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -16,10 +17,17 @@ use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{self, json, Value};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// One document with every alert that an older version raised. It is only read.
 pub const REALTIME_ALERT_INBOX_KV_KEY: &str = "operator-state:inbox:realtime-alerts";
-const MAX_INBOX_ITEMS: usize = 128;
+/// One record for each alert.
+const ALERT_PREFIX: &str = "operator-state:realtime-alert:";
+const ALERT_KEPT_DAYS: u32 = 30;
+const MAX_KEPT_ALERTS: usize = 5_000;
+const CLEAN_EVERY_S: u64 = 3_600;
 /// Longer than the provider calls that one executor request can make.
 const THOR_DISPATCH_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -55,7 +63,7 @@ pub fn steward_agent_for_source(source: &str) -> &'static str {
 }
 
 #[must_use]
-pub fn signal_to_inbox_item(sig: &AdminAlertSignal, recorded_at_s: u64) -> Value {
+fn alert_record(sig: &AdminAlertSignal, recorded_at_s: u64) -> Value {
     let digest = sha256_prefixed_hex(format!("{}:{}", sig.source, sig.dedup_key).as_bytes());
     let alert_id = format!("alert-{}", &digest[7..19]);
     json!({
@@ -69,77 +77,12 @@ pub fn signal_to_inbox_item(sig: &AdminAlertSignal, recorded_at_s: u64) -> Value
         "body": sig.body,
         "recommended_action": sig.recommended_action,
         "requires_hil_approval": sig.requires_hil_approval,
-        "approval_status": if sig.requires_hil_approval { "pending" } else { "informational" },
+        "approval_status": "informational",
         "recorded_at_s": recorded_at_s,
     })
 }
 
-/// Merges newly raised alerts into the inbox.
-///
-/// A pending alert that is raised again stays the same request with a fresh time. An alert that was
-/// already decided becomes a new occurrence, and the earlier decision stays on the item. The size
-/// cap removes decided and informational items first, and never a pending approval.
-#[must_use]
-pub fn merge_inbox_items(existing: Vec<Value>, incoming: Vec<Value>) -> Vec<Value> {
-    let key = |item: &Value| {
-        item.get("dedup_key")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    let mut merged: Vec<Value> = Vec::with_capacity(existing.len() + incoming.len());
-    let mut remaining = existing;
-    let mut seen = std::collections::BTreeSet::new();
-    for mut item in incoming {
-        let dedup_key = key(&item);
-        if !dedup_key.is_empty() && !seen.insert(dedup_key.clone()) {
-            continue;
-        }
-        let prior = (!dedup_key.is_empty())
-            .then(|| remaining.iter().position(|known| key(known) == dedup_key))
-            .flatten()
-            .map(|index| remaining.remove(index));
-        if let (Some(prior), Some(fields)) = (prior, item.as_object_mut()) {
-            let occurrence = occurrence_of(&prior);
-            if is_pending(&prior) {
-                fields.insert(String::from("occurrence"), json!(occurrence));
-            } else {
-                fields.insert(String::from("occurrence"), json!(occurrence.saturating_add(1)));
-                fields.insert(
-                    String::from("previous_decision"),
-                    json!({
-                        "occurrence": occurrence,
-                        "approval_status": prior.get("approval_status"),
-                        "approved_by": prior.get("approved_by"),
-                        "execution_id": prior.get("execution_id"),
-                    }),
-                );
-            }
-        }
-        merged.push(item);
-    }
-    merged.extend(remaining);
-    let mut excess = merged.len().saturating_sub(MAX_INBOX_ITEMS);
-    while excess > 0 {
-        let Some(index) = merged.iter().rposition(|item| !is_pending(item)) else {
-            break;
-        };
-        merged.remove(index);
-        excess -= 1;
-    }
-    merged
-}
-
-fn is_pending(item: &Value) -> bool {
-    item.get("approval_status").and_then(Value::as_str) == Some("pending")
-}
-
-/// Which time this alert was raised after an earlier decision. The first occurrence is 1.
-fn occurrence_of(item: &Value) -> u64 {
-    item.get("occurrence").and_then(Value::as_u64).unwrap_or(1)
-}
-
-fn parse_inbox_document(raw: Option<&str>) -> Result<Vec<Value>, String> {
+fn parse_older_alerts(raw: Option<&str>) -> Result<Vec<Value>, String> {
     let Some(raw) = raw else {
         return Ok(Vec::new());
     };
@@ -149,70 +92,95 @@ fn parse_inbox_document(raw: Option<&str>) -> Result<Vec<Value>, String> {
         .ok_or_else(|| String::from("alert_inbox_document_invalid"))
 }
 
-/// Reads the inbox. A failed read is an error, so a caller never mistakes it for an empty inbox.
-pub async fn load_inbox_items_pg(pg: &PgConnectionConfig) -> Result<Vec<Value>, String> {
-    let sql = format!(
-        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1;",
-        pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY)
-    );
-    let rows = PgWireClient::query_once(pg, &sql).await?.rows;
-    parse_inbox_document(
-        rows.first()
-            .and_then(|row| row.first())
-            .and_then(|cell| cell.as_deref()),
-    )
-}
-
-/// Changes the inbox in one transaction. The advisory lock makes concurrent alerts and approvals
-/// wait for each other, so none of them overwrites the other.
-async fn update_inbox_items_pg(
-    pg: &PgConnectionConfig,
-    change: impl FnOnce(Vec<Value>) -> Vec<Value>,
-) -> Result<(), String> {
-    let key = pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY);
-    let mut client = PgWireClient::connect(pg).await?;
-    client.simple_query("BEGIN").await?;
-    let outcome = async {
-        client
+/// The newest alerts first, and then those that an older version recorded. A failed read is an error, so a
+/// caller never mistakes it for no alert.
+async fn load_alerts(pg: &PgConnectionConfig) -> Result<Vec<Value>, String> {
+    let mut client = PgWireClient::checkout_pooled(pg).await?;
+    let read = async {
+        let kept = client
             .simple_query(&format!(
-                "SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))"
+                "SELECT value::text FROM state_kv WHERE starts_with(key, {}) ORDER BY updated_at DESC, key",
+                pg_quote_literal(ALERT_PREFIX)
             ))
             .await?;
-        let stored = client
+        let older = client
             .simple_query(&format!(
-                "SELECT value::text FROM state_kv WHERE key = {key} LIMIT 1"
+                "SELECT value::text FROM state_kv WHERE key = {}",
+                pg_quote_literal(REALTIME_ALERT_INBOX_KV_KEY)
             ))
             .await?;
-        let items = change(parse_inbox_document(
-            stored
-                .rows
-                .first()
-                .and_then(|row| row.first())
-                .and_then(|cell| cell.as_deref()),
-        )?);
-        let doc = json!({
-            "updated_at_s": unix_now_s(),
-            "count": items.len(),
-            "items": items,
-        });
-        client
-            .simple_query(&format!(
-                "INSERT INTO state_kv (key, value, updated_at) VALUES ({key}, {}::jsonb, NOW()) \
-                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
-                pg_quote_literal(&doc.to_string()),
-            ))
-            .await?;
-        client.simple_query("COMMIT").await.map(|_| ())
+        Ok::<_, String>((kept.rows, older.rows))
     }
     .await;
-    if outcome.is_err() {
-        let _ = client.simple_query("ROLLBACK").await;
-    }
-    let _ = client.terminate().await;
-    outcome
+    PgWireClient::checkin_pooled(pg, client).await;
+    let (kept, older) = read?;
+    let mut alerts: Vec<Value> = kept
+        .iter()
+        .filter_map(|row| serde_json::from_str(row.first()?.as_deref()?).ok())
+        .collect();
+    let known: HashSet<String> = alerts.iter().map(alert_key).collect();
+    let older = parse_older_alerts(older.first().and_then(|row| row.first()).and_then(Option::as_deref))?;
+    alerts.extend(older.into_iter().filter(|item| !known.contains(&alert_key(item))));
+    Ok(alerts)
 }
 
-pub fn spawn_persist_alerts_to_inbox(signals: &[AdminAlertSignal]) {
+/// The same for every time that an alert is raised.
+fn alert_key(item: &Value) -> String {
+    let text = |name: &str| item[name].as_str().unwrap_or_default();
+    let id = format!("{}:{}", text("source"), text("dedup_key"));
+    format!("{ALERT_PREFIX}{}", &sha256_prefixed_hex(id.as_bytes())[7..39])
+}
+
+/// Writes only the records of these alerts, however many others there are.
+async fn store_alerts(pg: &PgConnectionConfig, raised: &[Value]) -> Result<(), String> {
+    // Sorted, so that two writers never wait for each other.
+    let rows: BTreeMap<String, &Value> = raised.iter().map(|item| (alert_key(item), item)).collect();
+    let values: Vec<String> = rows
+        .iter()
+        .map(|(key, item)| format!("({}, {}::jsonb, NOW())", pg_quote_literal(key), pg_quote_literal(&item.to_string())))
+        .collect();
+    if values.is_empty() {
+        return Ok(());
+    }
+    let sql = format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES {} ON CONFLICT (key) DO UPDATE SET \
+           value = EXCLUDED.value || jsonb_build_object( \
+             'first_recorded_at_s', COALESCE(state_kv.value->'first_recorded_at_s', state_kv.value->'recorded_at_s'), \
+             'times', COALESCE((state_kv.value->>'times')::bigint, 1) + 1), \
+           updated_at = NOW()",
+        values.join(", ")
+    );
+    run(pg, &sql).await
+}
+
+/// Removes old alerts. No request for an approval is among them, because those have keys of their own.
+async fn remove_old_alerts(pg: &PgConnectionConfig, days: u32, most: usize) -> Result<(), String> {
+    let prefix = pg_quote_literal(ALERT_PREFIX);
+    let sql = format!(
+        "DELETE FROM state_kv WHERE starts_with(key, {prefix}) AND (updated_at < NOW() - INTERVAL '{days} days' \
+           OR key IN (SELECT key FROM state_kv WHERE starts_with(key, {prefix}) \
+             ORDER BY updated_at DESC, key OFFSET {most}))"
+    );
+    run(pg, &sql).await
+}
+
+async fn run(pg: &PgConnectionConfig, sql: &str) -> Result<(), String> {
+    let mut client = PgWireClient::checkout_pooled(pg).await?;
+    let done = client.simple_query(sql).await.map(|_| ());
+    PgWireClient::checkin_pooled(pg, client).await;
+    done
+}
+
+/// Whether the hourly removal is due. Only one caller gets `true`.
+fn is_cleaning_due(now_s: u64) -> bool {
+    static CLEANED_AT_S: AtomicU64 = AtomicU64::new(0);
+    let last = CLEANED_AT_S.load(Ordering::Relaxed);
+    now_s.saturating_sub(last) >= CLEAN_EVERY_S
+        && CLEANED_AT_S.compare_exchange(last, now_s, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+}
+
+/// Records alerts for later, whether or not a channel is set up.
+pub fn spawn_record_alerts(signals: &[AdminAlertSignal]) {
     if signals.is_empty() || tokio::runtime::Handle::try_current().is_err() {
         return;
     }
@@ -220,19 +188,20 @@ pub fn spawn_persist_alerts_to_inbox(signals: &[AdminAlertSignal]) {
         return;
     };
     let now = unix_now_s();
-    let incoming: Vec<Value> = signals
-        .iter()
-        .map(|signal| signal_to_inbox_item(signal, now))
-        .collect();
+    let raised: Vec<Value> = signals.iter().map(|signal| alert_record(signal, now)).collect();
     tokio::spawn(async move {
         for attempt in 1_u64..=4 {
-            let raised = incoming.clone();
-            match update_inbox_items_pg(&pg, |items| merge_inbox_items(items, raised)).await {
-                Ok(()) => return,
+            match store_alerts(&pg, &raised).await {
+                Ok(()) => break,
                 Err(err) if attempt == 4 => {
-                    eprintln!("[alert-inbox] {} alerts were not stored: {err}", incoming.len());
+                    eprintln!("[alert-inbox] {} alerts were not stored: {err}", raised.len());
                 }
                 Err(_) => tokio::time::sleep(Duration::from_millis(500 * attempt)).await,
+            }
+        }
+        if is_cleaning_due(now) {
+            if let Err(err) = remove_old_alerts(&pg, ALERT_KEPT_DAYS, MAX_KEPT_ALERTS).await {
+                eprintln!("[alert-inbox] old alerts were not removed: {err}");
             }
         }
     });
@@ -286,7 +255,7 @@ async fn get_alert_inbox() -> (StatusCode, Json<Value>) {
             Json(json!({"items": [], "count": 0, "persisted_pg": false})),
         );
     };
-    let items = match load_inbox_items_pg(&pg).await {
+    let items = match load_alerts(&pg).await {
         Ok(items) => items,
         Err(_) => {
             return (
@@ -311,64 +280,85 @@ pub fn build_alert_hil_thor_routes() -> Router {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::test_database::with_test_database;
 
     #[test]
-    fn steward_routing_and_inbox_dedup_merge_preserve_newest_signals() {
+    fn every_alert_has_a_steward_and_one_record() {
         assert_eq!(steward_agent_for_source("azure_inventory_observer"), "Heimdall");
         assert_eq!(steward_agent_for_source("subscription_shield"), "Heimdall");
         assert_eq!(steward_agent_for_source("pantheon_control_loop"), "Forseti");
         assert_eq!(steward_agent_for_source("pg_direct_access_guard"), "Saga");
 
-        let sig = AdminAlertSignal {
-            dedup_key: String::from("arm-delta:delete:sub-1/nsg-1"),
+        let first = alert_record(&alert("nsg-1", true), 100);
+        assert_eq!((&first["steward_agent"], &first["approval_status"]), (&json!("Heimdall"), &json!("informational")));
+        assert_eq!(alert_key(&first), alert_key(&alert_record(&alert("nsg-1", false), 200)));
+        assert_ne!(alert_key(&first), alert_key(&alert_record(&alert("nsg-2", true), 100)));
+    }
+
+    fn alert(name: &str, requires_hil_approval: bool) -> AdminAlertSignal {
+        AdminAlertSignal {
+            dedup_key: format!("arm-delta:delete:sub-1/{name}"),
             source: String::from("azure_inventory_observer"),
             severity: String::from("critical"),
             scope: String::from("sub-1"),
             title: String::from("NSG deleted"),
             body: String::from("Unexpected deletion"),
+            korean: None,
             recommended_action: String::from("verify_deletion_change_ticket_and_restore_if_unplanned"),
-            requires_hil_approval: true,
-        };
-        let item1 = signal_to_inbox_item(&sig, 100);
-        let item2 = signal_to_inbox_item(&sig, 200);
-        assert_eq!(item1["steward_agent"], "Heimdall");
-        assert_eq!(item1["approval_status"], "pending");
-        let merged = merge_inbox_items(vec![item1], vec![item2]);
-        assert_eq!(merged.len(), 1);
-        assert_eq!(merged[0]["recorded_at_s"], 200);
-        assert_eq!(occurrence_of(&merged[0]), 1);
+            requires_hil_approval,
+        }
     }
 
     #[test]
-    fn a_decided_alert_that_returns_is_a_new_request_and_keeps_its_history() {
-        let decided = json!({
-            "dedup_key": "nsg-1", "approval_status": "dispatched_to_thor",
-            "approved_by": "approver-1", "execution_id": "exec-1",
-        });
-        let raised = json!({"dedup_key": "nsg-1", "approval_status": "pending"});
-        let merged = merge_inbox_items(vec![decided], vec![raised]);
-        assert_eq!(merged.len(), 1);
-        assert_eq!(occurrence_of(&merged[0]), 2);
-        assert_eq!(merged[0]["previous_decision"]["execution_id"], "exec-1");
+    fn the_removal_runs_once_an_hour() {
+        let now = 10 * CLEAN_EVERY_S;
+        assert!(is_cleaning_due(now) && !is_cleaning_due(now) && !is_cleaning_due(now + CLEAN_EVERY_S - 1));
+        assert!(is_cleaning_due(now + CLEAN_EVERY_S));
     }
 
-    #[test]
-    fn the_size_cap_never_removes_a_pending_approval() {
-        let pending = json!({"dedup_key": "old-pending", "approval_status": "pending"});
-        let raised = (0..MAX_INBOX_ITEMS + 20)
-            .map(|n| json!({"dedup_key": format!("info-{n}"), "approval_status": "informational"}))
-            .collect();
-        let merged = merge_inbox_items(vec![pending], raised);
-        assert_eq!(merged.len(), MAX_INBOX_ITEMS);
-        assert!(merged.iter().any(|item| item["dedup_key"] == "old-pending"));
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn alerts_have_a_record_each_and_the_removal_touches_nothing_else() {
+        with_test_database(|db| async move {
+            let old = json!({ "items": [alert_record(&alert("nsg-1", true), 50), alert_record(&alert("nsg-old", true), 40)] });
+            db.query(&format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES \
+                 ('{REALTIME_ALERT_INBOX_KV_KEY}', '{old}'::jsonb, NOW() - INTERVAL '90 days'), \
+                 ('hil_park:waits', '{{\"status\": \"pending\"}}'::jsonb, NOW() - INTERVAL '90 days')"
+            ))
+            .await;
+            let others = format!("SELECT md5(string_agg(key || value::text || updated_at::text, ' ' ORDER BY key)) \
+                FROM state_kv WHERE NOT starts_with(key, '{ALERT_PREFIX}')");
+            let before = db.scalar(&others).await;
+
+            let twice = [alert_record(&alert("nsg-1", true), 100), alert_record(&alert("nsg-2", true), 100), alert_record(&alert("nsg-2", true), 100)];
+            store_alerts(&db.cfg, &twice).await.expect("stored");
+            store_alerts(&db.cfg, &[alert_record(&alert("nsg-1", true), 200)]).await.expect("stored again");
+            let alerts = load_alerts(&db.cfg).await.expect("alerts");
+            let shown: Vec<_> = alerts.iter().map(|one| (one["dedup_key"].as_str().unwrap_or_default().rsplit('/').next().unwrap_or_default(), one["recorded_at_s"].as_u64())).collect();
+            assert_eq!(shown, [("nsg-1", Some(200)), ("nsg-2", Some(100)), ("nsg-old", Some(40))]);
+            assert_eq!((&alerts[0]["first_recorded_at_s"], &alerts[0]["times"]), (&json!(100), &json!(2)));
+
+            let many: Vec<Value> = (0..20).map(|n| alert_record(&alert(&format!("many-{n}"), true), 300)).collect();
+            store_alerts(&db.cfg, &many).await.expect("many");
+            db.query(&format!("UPDATE state_kv SET updated_at = NOW() - INTERVAL '31 days' WHERE key = '{}'", alert_key(&many[0]))).await;
+            let count = format!("SELECT count(*)::text FROM state_kv WHERE starts_with(key, '{ALERT_PREFIX}')");
+            for (most, left) in [(5_000, "21"), (8, "8")] {
+                remove_old_alerts(&db.cfg, ALERT_KEPT_DAYS, most).await.expect("removed");
+                assert_eq!(db.scalar(&count).await, left);
+            }
+            assert_eq!(db.scalar(&others).await, before, "the requests and the older alerts stay as they were");
+        })
+        .await;
     }
 
     #[test]
     fn a_damaged_inbox_is_an_error_and_not_an_empty_inbox() {
-        assert_eq!(parse_inbox_document(None), Ok(Vec::new()));
-        assert!(parse_inbox_document(Some("{}")).is_err());
-        assert!(parse_inbox_document(Some("not json")).is_err());
+        assert_eq!(parse_older_alerts(None), Ok(Vec::new()));
+        assert!(parse_older_alerts(Some("{}")).is_err());
+        assert!(parse_older_alerts(Some("not json")).is_err());
     }
 }

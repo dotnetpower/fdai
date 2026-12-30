@@ -151,6 +151,7 @@ struct AlertDispatcherLedger {
     over: BTreeSet<String>,
     burst_by_kind: BTreeMap<String, VecDeque<u64>>,
     burst_global: VecDeque<u64>,
+    burst_critical: VecDeque<u64>,
     channel_circuits: BTreeMap<String, ChannelCircuitState>,
     recent: VecDeque<StoredOperationalAlert>,
     total_emitted: u64,
@@ -282,29 +283,36 @@ pub fn parse_webhook_error_body(status: u16, body: &str) -> (String, String, boo
 }
 
 /// Takes one slot of the shared per-kind and global webhook budget; `false` when it is used up.
-fn take_burst_slot(ledger: &mut AlertDispatcherLedger, kind_key: &str, now_secs: u64) -> bool {
+/// Critical alerts have a budget of the same size for themselves, so that others never hold them up.
+fn take_burst_slot(ledger: &mut AlertDispatcherLedger, kind_key: &str, severity: AlertSeverity, now_secs: u64) -> bool {
     let cutoff = now_secs.saturating_sub(BURST_WINDOW_SECS);
-    while ledger.burst_global.front().is_some_and(|&ts| ts < cutoff) {
-        ledger.burst_global.pop_front();
+    let (all, kind_key) = if severity == AlertSeverity::Critical {
+        (&mut ledger.burst_critical, format!("{kind_key}|critical"))
+    } else {
+        (&mut ledger.burst_global, kind_key.to_string())
+    };
+    while all.front().is_some_and(|&ts| ts < cutoff) {
+        all.pop_front();
     }
-    let kind_queue = ledger.burst_by_kind.entry(kind_key.to_string()).or_default();
+    let kind_queue = ledger.burst_by_kind.entry(kind_key).or_default();
     while kind_queue.front().is_some_and(|&ts| ts < cutoff) {
         kind_queue.pop_front();
     }
-    if kind_queue.len() >= BURST_MAX_PER_KIND || ledger.burst_global.len() >= BURST_MAX_GLOBAL {
+    if kind_queue.len() >= BURST_MAX_PER_KIND || all.len() >= BURST_MAX_GLOBAL {
         return false;
     }
     kind_queue.push_back(now_secs);
-    ledger.burst_global.push_back(now_secs);
+    all.push_back(now_secs);
     true
 }
 
 fn check_and_record_burst_gate(
     ledger: &mut AlertDispatcherLedger,
     kind_key: &str,
+    severity: AlertSeverity,
     now_secs: u64,
 ) -> bool {
-    let permitted = take_burst_slot(ledger, kind_key, now_secs);
+    let permitted = take_burst_slot(ledger, kind_key, severity, now_secs);
     if !permitted {
         ledger.total_burst_suppressed = ledger.total_burst_suppressed.saturating_add(1);
         ledger.total_suppressed = ledger.total_suppressed.saturating_add(1);
@@ -489,67 +497,6 @@ pub fn build_console_alert_deep_link(
         Some(base) => format!("{base}{path}"),
         None => path,
     }
-}
-
-#[must_use]
-pub fn build_teams_adaptive_card_payload(
-    alert_id: &str,
-    ev: &OperationalAlertEvent,
-    console_url: &str,
-) -> Value {
-    let sev = ev.severity.as_str().to_ascii_uppercase();
-    let guard = ev.recommended_guard.as_deref().unwrap_or("review_in_console");
-    let mut actions = Vec::new();
-    if console_url.starts_with("https://") || console_url.starts_with("http://") {
-        actions.push(json!({
-            "type": "Action.OpenUrl",
-            "title": "Open in FDAI Console",
-            "url": console_url,
-        }));
-    }
-    let mut card_content = json!({
-        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "type": "AdaptiveCard",
-        "version": "1.4",
-        "body": [
-            {
-                "type": "TextBlock",
-                "size": "Medium",
-                "weight": "Bolder",
-                "text": format!("[FDAI {sev}] {}", ev.title),
-            },
-            {
-                "type": "TextBlock",
-                "wrap": true,
-                "text": ev.summary,
-            },
-            {
-                "type": "FactSet",
-                "facts": [
-                    {"title": "Alert ID", "value": alert_id},
-                    {"title": "Kind", "value": ev.alert_kind},
-                    {"title": "Target", "value": ev.resource_id},
-                    {"title": "Recommended Guard", "value": guard},
-                    {"title": "Observed At", "value": ev.observed_at},
-                    {"title": "Console Link", "value": console_url},
-                ],
-            }
-        ],
-    });
-    if !actions.is_empty() {
-        if let Some(obj) = card_content.as_object_mut() {
-            obj.insert(String::from("actions"), Value::Array(actions));
-        }
-    }
-    json!({
-        "type": "message",
-        "attachments": [{
-            "contentType": "application/vnd.microsoft.card.adaptive",
-            "contentUrl": Value::Null,
-            "content": card_content
-        }],
-        "execution_authority": false,
-    })
 }
 
 fn render_event(
@@ -849,7 +796,12 @@ pub(crate) async fn retire_unconditional_alert(
     }
 }
 
+mod chat_channels;
 mod graph_mail;
+pub(crate) use chat_channels::{chat_signal, split_fallbacks, takes_slack_blocks, telegram_request};
+use chat_channels::chat_alert;
+use fdai_adapter_cloud::alert_mail::chat::{slack_message, teams_card};
+use fdai_contracts::telegram;
 use fdai_adapter_cloud::alert_mail::{
     render_alert_mail, AlertMail, MailLang, MailTiming, RenderedMail,
 };
@@ -942,7 +894,7 @@ pub fn build_channel_breaker_upsert_sql(
     now_iso: &str,
 ) -> String {
     let clean_ch = match channel {
-        "teams" | "slack" | "webhook" | "email" => channel,
+        "teams" | "slack" | "telegram" | "webhook" | "email" => channel,
         _ => "webhook",
     };
     let adapter_id = format!("adapter:{clean_ch}-primary");
@@ -962,7 +914,7 @@ pub fn build_channel_breaker_upsert_sql(
         "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb, NOW()) \
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();"
     );
-    if matches!(clean_ch, "webhook" | "email") {
+    if matches!(clean_ch, "telegram" | "webhook" | "email") {
         // The conversation breaker table only admits web, Slack, and Teams.
         return upsert_kv;
     }
@@ -1042,7 +994,12 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
                     not_sent: false,
                 }
             } else {
-                let (code, detail, permanent) = parse_webhook_error_body(status, &body_text);
+                let (mut code, mut detail, permanent) = parse_webhook_error_body(status, &body_text);
+                if valid_url.starts_with(telegram::API_BASE) {
+                    if let Some(said) = telegram::failure(status, &body_text) {
+                        (code, detail) = said;
+                    }
+                }
                 WebhookDispatchOutcome {
                     ok: false,
                     http_status: Some(status),
@@ -1150,9 +1107,28 @@ pub(crate) fn conditional_alert_id(source: &str, alert_kind: &str, resource_id: 
     sha256_hex(&dedup_key(source, alert_kind, resource_id, Some(condition)))[..16].to_string()
 }
 
+/// ID of an alert that stands for a resource as a whole.
+pub(crate) fn whole_alert_id(source: &str, alert_kind: &str, resource_id: &str) -> String {
+    sha256_hex(&dedup_key(source, alert_kind, resource_id, None))[..16].to_string()
+}
+
 fn dedup_key(source: &str, alert_kind: &str, resource_id: &str, part: Option<&str>) -> String {
     let parts = [source, alert_kind, resource_id].into_iter().chain(part.filter(|part| !part.trim().is_empty()));
     parts.map(|part| part.trim().to_ascii_lowercase()).collect::<Vec<_>>().join("|")
+}
+
+/// ID of the alert of an event. `part` is empty for an alert that stands for the resource as a whole.
+pub(crate) fn alert_id(event: &OperationalAlertEvent, part: &str) -> String {
+    sha256_hex(&alert_dedup_key(event, Some(part)))[..16].to_string()
+}
+
+/// Lets the next dispatch of this alert send a message at once.
+pub(crate) fn forget_sent_alert(event: &OperationalAlertEvent, part: &str) {
+    let key = alert_dedup_key(event, Some(part));
+    if let Ok(mut guard) = ledger().lock() {
+        guard.last_seen.remove(&key);
+        guard.last_digest.remove(&key);
+    }
 }
 
 fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String {
@@ -1161,8 +1137,10 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
 
 mod alert_digest;
 mod amended_alerts;
-pub(crate) use amended_alerts::{amend_security_alert, reopen_security_alert};
+pub(crate) use amended_alerts::{amend_security_alert, forget_told_alert, reopen_security_alert};
 pub(crate) mod change_alerts;
+mod shared_message;
+pub(crate) use shared_message::{record_security_alert, send_security_alert};
 mod finding_delivery;
 use finding_delivery::defer_delivery;
 pub(crate) use finding_delivery::{
@@ -1195,25 +1173,10 @@ async fn store_alert(
     }
 }
 
-async fn dispatch_alert_checked(
-    mut pg_client: Option<&mut PgWireClient>,
-    event: OperationalAlertEvent,
-    part: AlertPart<'_>,
-) -> Result<AlertDeltaDecision, &'static str> {
-    let (deferrable, part) = match part {
-        AlertPart::Whole => (false, None),
-        AlertPart::Condition(condition) => (false, Some(condition)),
-        AlertPart::Actor(actor) => (true, Some(actor)),
-    };
-    let now_secs = current_unix_secs();
-    let dedup_key = alert_dedup_key(&event, part);
-    let kind_key = format!(
-        "{}|{}",
-        event.source.trim().to_ascii_lowercase(),
-        event.alert_kind.trim().to_ascii_lowercase()
-    );
+/// The ID of the alert, and whether its message is new or a repeat.
+fn admit_alert(event: &OperationalAlertEvent, part: Option<&str>, now_secs: u64) -> (String, AlertDeltaDecision) {
+    let dedup_key = alert_dedup_key(event, part);
     let alert_id = sha256_hex(&dedup_key)[..16].to_string();
-
     let decision = if let Ok(mut guard) = ledger().lock() {
         let prev = guard.last_seen.get(&dedup_key).copied();
         let prev_digest = guard.last_digest.get(&dedup_key).map(String::as_str);
@@ -1245,6 +1208,21 @@ async fn dispatch_alert_checked(
     } else {
         AlertDeltaDecision::EmitFirst
     };
+    (alert_id, decision)
+}
+
+async fn dispatch_alert_checked(
+    mut pg_client: Option<&mut PgWireClient>,
+    event: OperationalAlertEvent,
+    part: AlertPart<'_>,
+) -> Result<AlertDeltaDecision, &'static str> {
+    let (deferrable, part) = match part {
+        AlertPart::Whole => (false, None),
+        AlertPart::Condition(condition) => (false, Some(condition)),
+        AlertPart::Actor(actor) => (true, Some(actor)),
+    };
+    let now_secs = current_unix_secs();
+    let (alert_id, decision) = admit_alert(&event, part, now_secs);
     if decision == AlertDeltaDecision::SuppressCooldown {
         // A second act in the same minutes sends no second message, but the Console shows it.
         if deferrable {
@@ -1255,17 +1233,35 @@ async fn dispatch_alert_checked(
 
     let stored = store_alert(pg_client.as_deref_mut(), &alert_id, &event).await;
 
+    let webhook_ok = send_alert(pg_client, &alert_id, &event, deferrable, now_secs).await;
+    remember_recent(alert_id, event, decision, webhook_ok);
+    stored.map(|()| decision)
+}
+
+/// Sends one message to every channel that is set up. `true` when a channel accepted it.
+async fn send_alert(
+    mut pg_client: Option<&mut PgWireClient>,
+    alert_id: &str,
+    event: &OperationalAlertEvent,
+    deferrable: bool,
+    now_secs: u64,
+) -> bool {
+    let kind_key = format!(
+        "{}|{}",
+        event.source.trim().to_ascii_lowercase(),
+        event.alert_kind.trim().to_ascii_lowercase()
+    );
     let mut webhook_ok = false;
-    let mut dispatch_targets = collect_alert_targets(&alert_id, &event).await;
+    let mut dispatch_targets = collect_alert_targets(alert_id, event).await;
     // The mail settings decide about mail. Every other channel carries high and critical alerts only.
     dispatch_targets.retain(|target| target.0 == "email" || event.severity >= AlertSeverity::High);
     if !dispatch_targets.is_empty() {
         // Only an alert that goes somewhere uses the budget, so the others cannot hold it up.
         let within_budget = ledger().lock().map_or(true, |mut guard| {
             if deferrable {
-                take_burst_slot(&mut guard, &kind_key, now_secs)
+                take_burst_slot(&mut guard, &kind_key, event.severity, now_secs)
             } else {
-                check_and_record_burst_gate(&mut guard, &kind_key, now_secs)
+                check_and_record_burst_gate(&mut guard, &kind_key, event.severity, now_secs)
             }
         });
         for target in dispatch_targets {
@@ -1276,7 +1272,7 @@ async fn dispatch_alert_checked(
                     continue;
                 }
                 // Without a queue the Console record is missing too, so over budget beats lost.
-                if defer_delivery(&alert_id, &event, &target, now_secs).await {
+                if defer_delivery(alert_id, event, &target, now_secs).await {
                     continue;
                 }
             }
@@ -1288,7 +1284,7 @@ async fn dispatch_alert_checked(
                 .unwrap_or(false);
             if circuit_open {
                 if deferrable {
-                    defer_delivery(&alert_id, &event, &target, now_secs).await;
+                    defer_delivery(alert_id, event, &target, now_secs).await;
                 }
                 continue;
             }
@@ -1297,7 +1293,7 @@ async fn dispatch_alert_checked(
             let retry_later = outcome.http_status == Some(429)
                 || (outcome.not_sent && !outcome.permanent_client_error);
             if deferrable && retry_later {
-                defer_delivery(&alert_id, &event, &target, now_secs).await;
+                defer_delivery(alert_id, event, &target, now_secs).await;
             }
             if outcome.ok {
                 webhook_ok = true;
@@ -1316,11 +1312,11 @@ async fn dispatch_alert_checked(
                 .lock()
                 .map(|mut g| record_channel_outcome(&mut g, channel, &outcome, now_secs, &now_iso))
                 .unwrap_or_else(|_| (String::from("closed"), String::from("ledger_poisoned")));
-            let delivery_id = alert_delivery_id(channel, binding, &alert_id, now_secs);
+            let delivery_id = alert_delivery_id(channel, binding, alert_id, now_secs);
             let delivery_state = if outcome.ok { "accepted" } else { "failed" };
             let receipt_sql = build_alert_delivery_receipt_sql(
                 &delivery_id,
-                &alert_id,
+                alert_id,
                 channel,
                 delivery_state,
                 &outcome,
@@ -1335,7 +1331,10 @@ async fn dispatch_alert_checked(
             }
         }
     }
+    webhook_ok
+}
 
+fn remember_recent(alert_id: String, event: OperationalAlertEvent, decision: AlertDeltaDecision, webhook_ok: bool) {
     let decision_label = match decision {
         AlertDeltaDecision::EmitFirst => "emit_first",
         AlertDeltaDecision::EmitEscalated => "emit_escalated",
@@ -1355,7 +1354,6 @@ async fn dispatch_alert_checked(
             recorded_at: format_utc_rfc3339_now(),
         });
     }
-    stored.map(|()| decision)
 }
 
 type AlertTarget = (&'static str, &'static str, String, Value);
@@ -1384,6 +1382,7 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
         "observed_at": event.observed_at,
         "execution_authority": false,
     });
+    let chat = chat_alert(alert_id, event, &console_url, settings.lang, &settings.subscriptions);
     let mut seen_urls = std::collections::BTreeSet::<String>::new();
     let mut dispatch_targets = Vec::new();
     for (env_key, channel, binding) in [
@@ -1394,7 +1393,14 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
         if let Ok(raw_url) = fdai_contracts::runtime_settings::var(env_key) {
             let trimmed = raw_url.trim().to_string();
             if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
-                dispatch_targets.push((channel, binding, trimmed, webhook_payload.clone()));
+                let payload = if takes_slack_blocks(&trimmed) {
+                    slack_message(&chat)
+                } else if crate::realtime_admin_alert_bridge::is_teams_webhook_url(&trimmed) {
+                    teams_card(&chat)
+                } else {
+                    webhook_payload.clone()
+                };
+                dispatch_targets.push((channel, binding, trimmed, payload));
             }
         }
     }
@@ -1405,10 +1411,13 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
         if let Ok(teams_url) = fdai_contracts::runtime_settings::var(env_key) {
             let trimmed = teams_url.trim().to_string();
             if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
-                let card = build_teams_adaptive_card_payload(alert_id, event, &console_url);
-                dispatch_targets.push(("teams", binding, trimmed, card));
+                dispatch_targets.push(("teams", binding, trimmed, teams_card(&chat)));
             }
         }
+    }
+    if let Some((url, chat_id)) = telegram::alert_destination() {
+        let (url, body) = telegram_request(&chat, &url, &chat_id);
+        dispatch_targets.push(("telegram", "default", url, body));
     }
     match instant_mail(alert_id, event, &console_url, &settings) {
         Ok(target) => dispatch_targets.extend(target.filter(|t| seen_urls.insert(t.2.clone()))),
@@ -1478,8 +1487,12 @@ pub fn build_operational_alert_routes() -> Router {
                 } else {
                     mail.ready
                 };
-                let webhook_configured =
-                    check_env("FDAI_ALERT_WEBHOOK_URL") || slack_configured || teams_configured || email_configured;
+                let telegram_configured = telegram::alert_destination().is_some();
+                let webhook_configured = check_env("FDAI_ALERT_WEBHOOK_URL")
+                    || slack_configured
+                    || teams_configured
+                    || telegram_configured
+                    || email_configured;
                 let console_url_configured = console_base(&load_mail_settings().await).is_some();
                 let snap = ledger()
                     .lock()
@@ -1496,6 +1509,7 @@ pub fn build_operational_alert_routes() -> Router {
                             "webhook_configured": webhook_configured,
                             "slack_configured": slack_configured,
                             "teams_configured": teams_configured,
+                            "telegram_configured": telegram_configured,
                             "email_configured": email_configured,
                             "email_transport": mail.transport,
                             "email_settings_error": mail.settings_error,
@@ -1641,12 +1655,19 @@ mod tests {
     #[test]
     fn simultaneous_receipts_for_distinct_bindings_of_the_same_channel_do_not_collide() {
         let alert = "alert-test";
-        for channel in ["slack", "teams"] {
+        for channel in ["slack", "teams", "telegram"] {
             let ops = alert_delivery_id(channel, "ops", alert, 1000);
             let default = alert_delivery_id(channel, "default", alert, 1000);
             assert_ne!(ops, default);
             assert_eq!(ops, alert_delivery_id(channel, "ops", alert, 1000));
         }
+    }
+
+    #[test]
+    fn telegram_keeps_its_own_breaker_outside_the_conversation_table() {
+        let sql = build_channel_breaker_upsert_sql("telegram", "open", "telegram_chat_not_found", "2026-01-01T00:00:00Z");
+        assert!(sql.contains("runtime:alert-channel-breaker:telegram"));
+        assert!(!sql.contains("conversation_adapter_breaker"));
     }
 
     #[test]
@@ -1764,11 +1785,13 @@ mod tests {
             build_console_alert_deep_link(Some("http://evil.example.com"), "alt03", &gov_ev),
             "/operations/change-calendar?alert=alt03"
         );
-        let card = build_teams_adaptive_card_payload(
+        let card = teams_card(&chat_alert(
             "alt01",
             &base_ev,
             "https://console.example.com/operations/vulnerability-risk?alert=alt01",
-        );
+            MailLang::En,
+            &Default::default(),
+        ));
         assert_eq!(card["execution_authority"], json!(false));
         assert_eq!(
             card["attachments"][0]["content"]["actions"][0]["url"],
@@ -1888,10 +1911,15 @@ mod tests {
     #[test]
     fn burst_gate_and_permanent_4xx_circuit_breaker_suppress_storms() {
         let mut l = AlertDispatcherLedger::default();
-        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", 1000));
-        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", 1001));
-        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", 1002));
-        assert!(!check_and_record_burst_gate(&mut l, "obs|unavail", 1003));
+        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", AlertSeverity::High, 1000));
+        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", AlertSeverity::High, 1001));
+        assert!(check_and_record_burst_gate(&mut l, "obs|unavail", AlertSeverity::High, 1002));
+        assert!(!check_and_record_burst_gate(&mut l, "obs|unavail", AlertSeverity::High, 1003));
+        // A critical alert does not wait for the others, and has a limit of its own.
+        for _ in 0..BURST_MAX_PER_KIND {
+            assert!(take_burst_slot(&mut l, "obs|unavail", AlertSeverity::Critical, 1003));
+        }
+        assert!(!take_burst_slot(&mut l, "obs|unavail", AlertSeverity::Critical, 1003));
         assert_eq!(l.total_burst_suppressed, 1);
         assert_eq!(l.total_suppressed, 1);
 
@@ -1920,7 +1948,7 @@ mod tests {
     }
 
     #[test]
-    fn teams_card_includes_content_url_null_and_omits_empty_actions() {
+    fn teams_card_includes_content_url_null_and_omits_a_link_that_opens_nothing() {
         let ev = OperationalAlertEvent {
             source: String::from("obs"),
             alert_kind: String::from("service_health_outage"),
@@ -1933,8 +1961,8 @@ mod tests {
             evidence_digest: String::from("d1"),
             observed_at: String::from("2026-12-11T12:00:00Z"),
         };
-        let card = build_teams_adaptive_card_payload("alt99", &ev, "/operations/live?alert=alt99");
+        let card = teams_card(&chat_alert("alt99", &ev, "/operations/live?alert=alt99", MailLang::Ko, &Default::default()));
         assert_eq!(card["attachments"][0]["contentUrl"], Value::Null);
-        assert!(card["attachments"][0]["content"].get("actions").is_none());
+        assert!(!card.to_string().contains("Action.OpenUrl"));
     }
 }

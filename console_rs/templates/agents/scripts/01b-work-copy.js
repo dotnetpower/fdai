@@ -129,10 +129,11 @@
 
     /** English names of the record types an agent owns (Korean names are in OBJECT_TYPE_KO). */
     function objectTypeWords(type) {
+      if (type === "Drift") return "Changed setting";
       const words = String(type || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
       return words.charAt(0).toUpperCase() + words.slice(1);
     }
-    const OBJECT_TYPE_EXTRA_KO = { AgentHealth: "에이전트 상태", PostTurnReview: "답변 점검" };
+    const OBJECT_TYPE_EXTRA_KO = { AgentHealth: "에이전트 상태", PostTurnReview: "답변 품질 검토" };
 
     /** Name of a record type in the language of the screen, never the internal type name in Korean. */
     function objectTypeText(type) {

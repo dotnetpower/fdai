@@ -43,7 +43,7 @@ groups:
     presentation: lane
     label:
       en: Layer 1 - Existing deterministic core (unchanged)
-      ko: 계층 1 - 기존 결정론적 코어 (변경 없음)
+      ko: 계층 1 - 기존 규칙 기반 코어 (변경 없음)
     direction: DOWN
 nodes:
   - id: cli

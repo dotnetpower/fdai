@@ -1,8 +1,8 @@
 ---
 title: Near-real-time detection paths
 translation_of: near-real-time-detection-paths.md
-translation_source_sha: e1427a545fd2bc94b4507d59e1a0b8dbda396d2c
-translation_revised: 2026-12-29
+translation_source_sha: 0c636cbe61fbd04cbd5556e7d155e86eba965241
+translation_revised: 2026-12-30
 ---
 
 # 근실시간 감지 경로
@@ -27,6 +27,30 @@ translation_revised: 2026-12-29
 | Activity Log와 Log Analytics 신호 | 기본값 60초 (`FDAI_LOG_OBSERVER_INTERVAL_SECS`)에 Azure의 게시 지연이 더해짐 | [`azure_log_observer.rs`](../../../services_rs/core-control-plane/src/azure_log_observer.rs) |
 | 필수 보안 점검 | 세 가지 주기이며 가장 빠른 주기는 5분. Event Hub는 선택 사항 | [필수 보안 모니터링](mandatory-security-monitoring-ko.md) |
 | Event Grid, 액션 그룹, 파이프라인, OTLP 메트릭의 push | 배포에서 보내는 쪽을 연결하면 도착 즉시 | [`realtime_event_ingress.rs`](../../../services_rs/core-control-plane/src/realtime_event_ingress.rs) |
+
+Core는 변경 기록을 어디까지 읽고 저장했는지를 구독별로 기억합니다. 다음 조회는 그 시각보다 20분
+앞에서 시작하므로, 수집 간격이 길거나 조회가 실패하거나 Core가 멈췄다 켜져도 빈 구간이 없습니다.
+Azure는 이 기록을 14일 동안 보관하므로, 그보다 오래 멈추면 더 오래된 변경은 읽을 수 없습니다. 같은
+변경은 처음 읽을 때만 알림을 만듭니다. 새 설치는 최근 20분부터 시작합니다. Activity Log도 같은
+방식으로 30분씩 겹쳐 읽으며, Azure가 90일 동안 보관합니다. 필수 보안 점검은 Activity Log를 멈춘
+시점부터 따로 읽습니다.
+
+Activity Log를 20분 넘게 읽지 못한 뒤 보낼 알림이 세 건보다 많으면 모두 따로 보내지 않습니다.
+위험이 가장 큰 알림은 작업 종류와 실행한 사람별로 최근 한 건씩, 열 건까지 따로 보냅니다. 나머지는
+"FDAI가 멈춘 동안 생긴 일" 메시지 하나로 묶고, 하나하나는 콘솔의 실시간 모니터링에서 볼 수 있습니다.
+이미 끝난 장애는 이 메시지에만 나옵니다. 아주 오래 멈췄으면 여러 번에 나누어 읽으므로, 읽은
+구간마다 이 메시지를 하나씩 보냅니다.
+
+이 상태가 없던 버전에서 업데이트한 뒤의 첫 읽기는 이전 버전이 이미 읽은 몇 분을 다시 읽습니다. 같은
+사건의 알림이 남긴 모든 전달 기록에서 채널이 받은 것으로 확인되면 다시 보내지 않습니다. 이전 버전의
+알림 기록에만 있는 알림은 실제로 도착했는지 알 수 없으므로, 이미 알렸을 수 있다고 적어 다시 보냅니다.
+이런 알림이 세 건을 넘으면 메시지 하나로 묶습니다.
+
+알림은 상황을 알릴 뿐이며 승인을 기다리지 않습니다. 사람의 승인을 기다리는 요청은 승인 요청 화면에
+있고, 에이전트나 운영자가 하나씩 만듭니다. Core는 알림마다 `operator-state:realtime-alert:` 아래에 기록
+하나를 두며, 30일 동안 최대 5,000건을 보관합니다. 이전 버전은 모든 알림을
+`operator-state:inbox:realtime-alerts` 기록 하나에 모았습니다. Core는 이 기록을 읽기만 하고 더는 바꾸지
+않습니다.
 
 Core는 다음 주소로 push를 받습니다. 모든 호출자는 Entra ID 토큰이 필요합니다. Contributor, Approver,
 Owner이거나, Azure용 두 주소에서는 `FDAI_EVENTGRID_AAD_APP_ID` 또는 `FDAI_EVENTGRID_AAD_OBJECT_ID`에
@@ -73,7 +97,7 @@ Core 전달 확인이나 실행 권한을 충족하지 않습니다.
 | Pod 삭제나 카운터 초기화를 재시작으로 오해할 수 있음 | 불변 Pod UID, 소유자, 종료 및 상태, 보존 이력과 복구 근거를 연결함 |
 | 반복 분석이나 재연결이 알림을 중복 생성할 수 있음 | 게시 시간 구간의 식별자와 별개로 안정적인 Finding 식별자와 알림 버전을 유지함 |
 | 보존 한도나 불완전한 근거가 활성 장애를 지울 수 있음 | 현재 상태와 한도가 있는 이력을 분리하고 부재로 복구를 추론하지 않음 |
-| 프런트엔드 전달이 Incident 또는 실행 권한을 뜻하는 것으로 보일 수 있음 | 읽기 전용 Finding 프로젝션과 닫힌 형식의 근거 링크를 사용하고 Incident 승격과 작업 실행을 바꾸지 않음 |
+| 프런트엔드 전달이 Incident 또는 실행 권한을 뜻하는 것으로 보일 수 있음 | 읽기 전용 Finding 프로젝션과 닫힌 형식의 근거 링크를 사용하고 Incident 전환과 작업 실행을 바꾸지 않음 |
 
 이는 구현 계약이지 실시간 지연을 보장하는 주장이 아닙니다. 집중 테스트 데이터와 로컬 브라우저
 검사만으로 배포 환경의 Azure 또는 Kubernetes 관측 연결이 사용 가능하다고 판단하지 않습니다.
@@ -210,7 +234,7 @@ Rust 주소를 쓰려면 액션 그룹의 웹훅 수신기에서 Entra ID 인증
 per-alert-rule Terraform 반복 작업을 피하고 싶을 때. 리소스당 진단
 설정 하나가 해당 리소스가 발행하는 모든 네이티브 메트릭을 커버;
 포크의 `DiagnosticNormalizerOptions.metric_whitelist`가 어떤 것을 실제
-이벤트로 승격할지 고름.
+이벤트로 전환할지 고름.
 
 **Seams**
 
@@ -303,7 +327,7 @@ Forseti는 이후 권한을 낮출 수 있습니다. 누락되거나 오래되�
   `azure.metric_alert.fired`, `azure.metric_alert.resolved`,
   `azure.metric_sample`.
 - **모든 발행 이벤트는 기본값이 `Mode.SHADOW`**. 첫 배선에서 실제 운영 push
-  신호에 자동 실행되지 않고, `Mode.ENFORCE`로의 승격은 분리된
+  신호에 자동 실행되지 않고, `Mode.ENFORCE`로의 전환은 분리된
   검토를 거친 명시적 변경.
 - **멱등성 키는 소스 이벤트마다 결정적**. 경보 정규화기는
   `alertId + monitorCondition + firedDateTime`으로 접기; 진단
@@ -318,7 +342,7 @@ Forseti는 이후 권한을 낮출 수 있습니다. 누락되거나 오래되�
 
 ## 포크 픽 가이드
 
-| 포크 프로파일 | 추천 조합 |
+| 포크 프로파일 | 권장 조합 |
 |---------------|-----------|
 | 첫 배포, 일반 AKS | Pull 기준선만 (Prom + Metrics API + Logs). Push 배선 없음. |
 | 큐레이션된 경보 카탈로그를 가진 prod | Pull 기준선 + 포크가 신경 쓰는 경보들에 대해 push 경로 #1. |

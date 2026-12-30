@@ -114,6 +114,8 @@ struct SecurityPdfModel {
     precheck_signal_count: u64,
     /// False when the console could not read the risks, so the counts and the list lack some.
     risks_read: bool,
+    /// Checks and findings that the report could not include.
+    code_left_out: Option<String>,
     zero_pii_enforced: bool,
     integrity_status: String,
     unobserved_sources: Vec<String>,
@@ -710,7 +712,7 @@ pub fn compose_security_report_typst_with_captures(
         typst_str_lit(if is_en {
             "All values rendered in full with soft-wrap formatting."
         } else {
-            "모든 카테고리 및 권고 조치 항목은 생략 없이 전체 내용을 줄바꿈하여 표시합니다."
+            "모든 카테고리 및 권장 조치 항목은 생략 없이 전체 내용을 줄바꿈하여 표시합니다."
         }),
     );
     write_categories_table(&mut src, &model, is_en);
@@ -762,7 +764,7 @@ pub fn compose_security_report_typst_with_captures(
         typst_str_lit(if is_en {
             "Read-only advisory guidance; every operational change requires explicit human approval."
         } else {
-            "읽기 전용 권고 조치 목록이며 모든 실제 변경 작업은 담당자의 명시적 승인을 거쳐 수행합니다."
+            "읽기 전용 권장 조치 목록이며 모든 실제 변경 작업은 담당자의 명시적 승인을 거쳐 수행합니다."
         }),
     );
     write_remediation_table(&mut src, &model, is_en);
@@ -869,7 +871,7 @@ fn write_categories_table(src: &mut String, model: &SecurityPdfModel, is_en: boo
         if is_en {
             "Recommended Action"
         } else {
-            "권고 조치"
+            "권장 조치"
         },
     );
 
@@ -1132,6 +1134,13 @@ fn write_risks_table(src: &mut String, model: &SecurityPdfModel, is_en: bool) {
                 typst_cell(&note)
             );
         }
+    }
+    if let Some(note) = &model.code_left_out {
+        let _ = writeln!(
+            src,
+            "  table.cell(colspan: 5)[#text(size: 7.8pt, fill: rgb(\"#475569\"))[{}]],",
+            typst_cell(note)
+        );
     }
     let _ = writeln!(src, ")\n#v(6pt)");
 }
@@ -1524,7 +1533,7 @@ fn write_glossary_table(src: &mut String, is_en: bool) {
             ),
             (
                 "③ 사전 점검 신호",
-                "사전 보안 강화 및 운영 위생 점검을 위한 예방적 권고 신호입니다.",
+                "사전 보안 강화 및 운영 위생 점검을 위한 예방적 권장 사항 신호입니다.",
             ),
         ]
     };

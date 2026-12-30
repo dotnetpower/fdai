@@ -61,7 +61,7 @@
                 <h3>WebGL2 온톨로지 · 지식 그래프 · 실시간 관제 산점도 · 토폴로지 시각화</h3>
                 <p>실제 Pure-Rust Console v1(<code class="inline-code">/governance/ontology</code>, <code class="inline-code">/overview/dashboard</code>, <code class="inline-code">/governance/blast-radius</code>, <code class="inline-code">/operations/live</code>)에서 동작하는 WebGL2 셰이더(+ 2D 자동 폴백) 및 인터랙티브 캔버스 시각화 5종입니다.</p>
               </div>
-              <span class="sec-src">07-hydrate-live-ontology.js · 04-ensure-panel-live-reset.js · lineage_graph_layout.rs</span>
+              <span class="sec-src">ontology/04-lineage-picture.js · 04-ensure-panel-live-reset.js · lineage_graph_layout.rs</span>
             </div>
             <!-- @include: components/webgl-visuals.html -->
           </section>
@@ -256,7 +256,7 @@
               <div class="specimen-box" style="grid-column:1/-1;">
                 <div class="specimen-title"><span>6. 공용 코드 블록 · 구문 하이라이트 (채팅 · IaC · JSON · Rego · CLI 통합)</span><span class="specimen-src">.cs-code-block · .ed-hl · window.fdaiCodeHighlight</span></div>
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-top:8px;">
-                  <pre class="cs-code-enhance" data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
+                  <pre class="cs-code-enhance" data-i18n-notes data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
 resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
   name: 'nic-prod-vm-01'
   properties: {
@@ -280,7 +280,7 @@ deny contains msg if {
   input.nic.enableAcceleratedNetworking == false
   msg := "WAF PE:07 violation: SR-IOV disabled"
 }</pre>
-                  <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
+                  <pre class="cs-code-enhance" data-i18n-notes data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
 az network nic show --name nic-prod-vm-01 \
   --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
                   <pre class="cs-code-enhance" data-code-rich="1" style="grid-column:1/-1;">### 보안 격리 사전 점검 (vm-prod-01)
@@ -329,7 +329,7 @@ az network nic show --name nic-prod-vm-01 \
                 </div>
               </div>
               <div class="specimen-box">
-                <div class="specimen-title"><span>2. ChangeGateChecklist</span><span class="specimen-src">5대 결정론적 게이트 (Fail-Closed)</span></div>
+                <div class="specimen-title"><span>2. ChangeGateChecklist</span><span class="specimen-src">5대 규칙 기반 게이트 (Fail-Closed)</span></div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
                   <span class="status-pill pill-live">Policy What-If ✓</span>
                   <span class="status-pill pill-live">Baseline Drift ✓</span>
@@ -540,7 +540,7 @@ az network nic show --name nic-prod-vm-01 \
                       <p class="cs-option-summary">변경 위험은 없지만 정책 기준 이탈 상태가 유지됩니다.</p>
                     </div>
                     <div class="cs-option-col is-recommended">
-                      <div class="cs-option-head"><h5 class="cs-option-title">대안 B · 제안 조치 적용</h5><span class="cs-badge tone-live"><span class="cs-dot"></span>검토 권고</span></div>
+                      <div class="cs-option-head"><h5 class="cs-option-title">대안 B · 제안 조치 적용</h5><span class="cs-badge tone-live"><span class="cs-dot"></span>검토 권장 사항</span></div>
                       <p class="cs-option-summary">사전 모의 검증 통과 후 승인 범위 내에서만 제한 적용합니다.</p>
                     </div>
                   </div>
@@ -668,7 +668,7 @@ az network nic show --name nic-prod-vm-01 \
                     </div>
                     <p class="cs-delib-turn-body"><button type="button" class="cs-mention-chip">@Njord</button> 야간 저부하 노드풀 스케일인 검토를 위해 비용 영향과 예약 인스턴스 제약을 확인해 주세요.</p>
                     <div class="cs-delib-turn-foot">
-                      <span class="cs-delib-tok-pills"><span class="cs-delib-model-pill">결정론 규칙</span><span>0 토큰</span></span>
+                      <span class="cs-delib-tok-pills"><span class="cs-delib-model-pill">정해진 규칙</span><span>0 토큰</span></span>
                     </div>
                   </div>
                 </div>
@@ -715,8 +715,8 @@ az network nic show --name nic-prod-vm-01 \
           <section class="cat-section" data-section="runtime_missing">
             <div class="sec-head">
               <div>
-                <h3>실제 콘솔웹 런타임 공용 컴포넌트 (구독 실드 · 판테온 15종 · 티커 · 감사 스트림 · API 15종)</h3>
-                <p>실제 <code class="inline-code">console_rs/</code> 전수 조사로 확인된 운영 런타임 컴포넌트(구독 보안 실드, 전역 티커, Shimmer, 운영 이력 이벤트 스트림, 관측 커버리지 스트립, 15-에이전트 판테온 SVG, 셸 공용 런타임 API 15종)를 한눈에 확인합니다.</p>
+                <h3>실제 콘솔웹 런타임 공용 컴포넌트 (구독 실드 · FDAI 에이전트 15종 · 티커 · 감사 스트림 · API 15종)</h3>
+                <p>실제 <code class="inline-code">console_rs/</code> 전수 조사로 확인된 운영 런타임 컴포넌트(구독 보안 실드, 전역 티커, Shimmer, 운영 이력 이벤트 스트림, 관측 커버리지 스트립, FDAI 에이전트 15종 SVG, 셸 공용 런타임 API 15종)를 한눈에 확인합니다.</p>
               </div>
               <span class="sec-src">fdai-subscription-shield-inline.js · fdai-console-live.js · assets/agent-icons/*.svg</span>
             </div>
@@ -1400,7 +1400,7 @@ az network nic show --name nic-prod-vm-01 \
         });
 
         const GLOSS = [
-          [/\bT0\b/, "T0 결정론적 규칙 계층", "LLM 호출 없이 검증된 규칙·정책으로 즉시 처리합니다.", "live"],
+          [/\bT0\b/, "T0 정해진 규칙 계층", "LLM 호출 없이 검증된 규칙·정책으로 즉시 처리합니다.", "live"],
           [/\bA3-H\b/, "A3-H 고위험 승인 필수 등급", "운영자의 명시적 승인 없이 절대 실행되지 않습니다.", "human"],
           [/\bShadow\b/, "Shadow (관찰·모의 검증 모드)", "실제 인프라 변경 없이 판단만 시뮬레이션하고 감사 기록합니다.", "sre"],
           [/미수집|데이터 없음/, "미측정 · 데이터 없음 보존 원칙", "수집되지 않은 값은 0으로 대체하지 않고 미수집으로 명시합니다.", "neutral"]

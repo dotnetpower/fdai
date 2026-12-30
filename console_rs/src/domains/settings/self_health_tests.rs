@@ -18,7 +18,7 @@ fn healthy() -> Facts {
         ai: Some(AiUse { configured: true, last_use: Some(NOW - 60), calls: 5, failures: 0 }),
         alerts: Some(Alerts::default()),
         outside: Some((Vec::new(), 12)),
-        migrations: Some(Migrations { expected: 172, missing: Vec::new() }),
+        migrations: Some(Migrations { expected: 172, ..Migrations::default() }),
         work: Some(Work::default()),
         errors: Some(Vec::new()),
     }
@@ -128,9 +128,9 @@ fn the_other_checks_find_their_cause() {
     facts.ai = Some(AiUse { configured: true, failures: 2, ..AiUse::default() });
     facts.alerts = Some(Alerts { channels: vec![Channel { kind: "teams".into(), stopped: true, since: Some(NOW), reason: "404".into() }], sent: 0, failed: 1 });
     facts.outside = Some((vec![(text("가", "a"), "h".into(), text("나", "b"))], 12));
-    facts.migrations = Some(Migrations { expected: 172, missing: vec!["0172".into()] });
+    facts.migrations = Some(Migrations { expected: 172, missing: vec!["0172".into()], ..Migrations::default() });
     facts.work = Some(Work { waiting: 0, set_aside: 1 });
-    facts.errors = Some(vec![ErrorKind { service: "Core".into(), title: text("오류", "Error"), times: 3, crash: false }]);
+    facts.errors = Some(vec![ErrorKind { times: 3, last: NOW, ..ErrorKind::default() }]);
     for (id, expected) in [
         ("jobs", "J11"), ("permissions", "P11"), ("monitoring", "M11"), ("ai", "A11"), ("alerts", "N21"),
         ("outside", "X11"), ("version", "V11"), ("events", "E12"), ("errors", "R11"),
@@ -142,12 +142,54 @@ fn the_other_checks_find_their_cause() {
 }
 
 #[test]
+fn only_errors_that_still_come_ask_for_action() {
+    use super::Course::{Ongoing, OnlyAroundRestart, Over};
+    let kind = |ago: u64, hours, around_restart, started_ago: u64| ErrorKind {
+        times: 10, last: NOW - ago, hours, around_restart, started: NOW - started_ago, ..ErrorKind::default()
+    };
+    for (what, found, expected) in [
+        ("minutes ago", kind(300, 1, 0, 90_000), Ongoing),
+        ("comes back every few hours", kind(4 * 3_600, 4, 0, 90_000), Ongoing),
+        ("one bad moment", kind(4 * 3_600, 1, 0, 90_000), Over),
+        ("gone with the new build", kind(1_800, 9, 0, 1_200), Over),
+        ("the new build is too young to tell", kind(400, 9, 0, 300), Ongoing),
+        ("a swap", kind(300, 1, 10, 300), OnlyAroundRestart),
+    ] {
+        assert_eq!(found.course(NOW), expected, "{what}");
+        let facts = Facts { errors: Some(vec![found]), ..healthy() };
+        let answer = check(&facts, "errors");
+        assert_eq!(answer.cause, (expected == Ongoing).then_some("R11"), "{what}");
+        assert_eq!(answer.items.len(), 1, "{what}: what is over stays visible");
+    }
+    let crash = ErrorKind { crash: true, ..kind(80_000, 1, 10, 90_000) };
+    assert_eq!(cause(&Facts { errors: Some(vec![crash]), ..healthy() }, "errors"), "R12");
+}
+
+#[test]
+fn a_database_without_a_record_of_changes_says_why() {
+    let facts = Facts { migrations: Some(Migrations { no_record: true, ..Migrations::default() }), ..healthy() };
+    let found = check(&facts, "version");
+    assert_eq!((found.state, found.cause), (State::Unknown, None));
+    assert!(found.reason.0.contains("변경 기록이 없습니다"), "{}", found.reason.0);
+}
+
+#[test]
 fn every_check_belongs_to_an_area_with_a_name() {
     let ids: HashSet<&str> = assess(&healthy()).iter().map(|c| c.id).collect();
     assert_eq!(ids.len(), 12);
     for c in report(&healthy())["checks"].as_array().expect("a list") {
         assert!(c["name"]["ko"].as_str().is_some_and(|n| !n.is_empty()), "{c}");
     }
+}
+
+#[test]
+fn a_build_without_a_version_is_not_shown_as_a_version() {
+    use super::super::part14_self_health::stated_version;
+    for raw in ["", " ", "0.0.0", "0.0.0-ci", "v0.0.0+dev"] {
+        assert_eq!(stated_version(raw), "", "{raw}");
+        assert!(code_of(&Facts { version: stated_version(raw), ..healthy() }, &[]).text().starts_with("H1-0-"), "{raw}");
+    }
+    assert_eq!(stated_version("v0.7.13"), "0.7.13");
 }
 
 /// The updater finds the code in the log of the container by this text and these characters.

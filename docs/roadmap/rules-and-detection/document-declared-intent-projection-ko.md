@@ -55,7 +55,7 @@ Rust 버전에서는 올린 문서를 글로 검색할 수 있습니다. 문서�
 
 | 알아볼 내용 | 읽을 문서 |
 |-------------|-----------|
-| 문서 승인과 구분되는 공유 Core 프로필 및 내구성 있는 안전 바인딩 | [운영자 거버넌스 프로필](../decisioning/operator-governance-profiles-ko.md) |
+| 문서 승인과 구분되는 공유 Core 프로필 및 내구성 있는 안전 연결 | [운영자 거버넌스 프로필](../decisioning/operator-governance-profiles-ko.md) |
 | 더 넓은 제안 수명 주기 | [문서 온톨로지 증류](document-ontology-distillation-ko.md) |
 | 기존 원본 책임 | [문서 수집 에이전트 책임](../interfaces/document-ingestion-agent-ownership-ko.md) |
 | 근거와 남은 작업 | [구현 원장](../../roadmap-implementation/rules-and-detection/document-declared-intent-projection.md) |

@@ -1473,8 +1473,6 @@ mod tests {
                     exploit_status: String::from("unproven"),
                     publicly_disclosed: true,
                     priority_tier: String::from("P1"),
-                    kev_sla_tier: String::from("P1"),
-                    kev_sla_ko: String::from("72시간 긴급"),
                     release_date: String::from("2025-04-29T18:15:00Z"),
                     source_url: String::from("https://nvidia.custhelp.com/app/answers/detail/a_id/5630"),
                     signature_verified: true,

@@ -201,7 +201,7 @@ export default defineConfig({
           items: [
             {
               label: "Deterministic first",
-              translations: { ko: "결정론 우선" },
+              translations: { ko: "규칙 우선" },
               link: "/concepts/deterministic-first/",
             },
             {

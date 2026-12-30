@@ -104,26 +104,7 @@ pub(super) fn resolve_rule_catalog_root() -> Option<PathBuf> {
     None
 }
 
-pub(super) fn classify_cve_priority_and_sla(
-    severity: &str,
-    exploit_status: &str,
-    publicly_disclosed: bool,
-    cvss: f64,
-) -> (&'static str, &'static str, &'static str) {
-    let sev = severity.trim().to_ascii_lowercase();
-    let exp = exploit_status.trim().to_ascii_lowercase();
-    if exp == "exploited" {
-        ("P0", "immediate_24h", "24시간 긴급 조치 (KEV)")
-    } else if publicly_disclosed || sev == "critical" || cvss >= 9.0 {
-        ("P1", "urgent_72h", "72시간 우선 조치")
-    } else if exp == "exploitation_more_likely" || sev == "high" || cvss >= 7.0 {
-        ("P2", "high_14d", "14일 이내 조치")
-    } else if sev == "medium" || cvss >= 4.0 {
-        ("P3", "standard_30d", "30일 표준 조치")
-    } else {
-        ("P3", "monitor_90d", "90일 정기 모니터링")
-    }
-}
+pub(super) use crate::repos::remediation_deadline::tier as cve_priority_tier;
 
 pub(super) fn severity_sort_rank(severity: &str) -> u8 {
     match severity.trim().to_ascii_lowercase().as_str() {
@@ -356,7 +337,7 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
                     .get("publicly_disclosed")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let (priority_tier, kev_sla_tier, kev_sla_ko) = classify_cve_priority_and_sla(
+                let priority_tier = cve_priority_tier(
                     &severity,
                     &exploit_status,
                     publicly_disclosed,
@@ -446,8 +427,6 @@ pub(super) fn build_msrc_csaf_catalog() -> MsrcCsafCatalogCache {
                     exploit_status,
                     publicly_disclosed,
                     priority_tier: priority_tier.to_string(),
-                    kev_sla_tier: kev_sla_tier.to_string(),
-                    kev_sla_ko: kev_sla_ko.to_string(),
                     release_date: release_date.clone(),
                     source_url: vuln_url,
                     signature_verified: sig_ok,
@@ -517,7 +496,7 @@ pub(super) fn lens_title_ko(lens_id: &str) -> &'static str {
     match lens_id {
         "missing-authorization" => "인가 누락 · 객체 권한 우회 (IDOR/BOLA)",
         "authentication-bypass" => "인증 우회 · 토큰/세션 검증 누락",
-        "sql-injection" => "SQL 인젝션 · 비바인딩 쿼리 조합",
+        "sql-injection" => "SQL 인젝션 · 입력값을 분리하지 않은 쿼리",
         "command-injection" => "OS 명령어 인젝션 · 셸 호출 오염",
         "path-traversal" => "경로 순회 · 임의 파일 읽기/쓰기",
         "server-side-request-forgery" => "서버 측 요청 위조 (SSRF · 메타데이터 노출)",
@@ -955,7 +934,8 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
         WHERE sk.key LIKE 'runtime:code-security-issues:%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 10";
     let cloud_cve_sql = "SELECT (COALESCE(sk.value->'cves', '[]') \
-          || COALESCE(sk.value->'unconfirmed_cves', '[]'))::text \
+          || COALESCE(sk.value->'unconfirmed_cves', '[]'))::text, \
+          COALESCE(sk.value->'unconfirmed', '[]')::text \
         FROM state_kv sk \
         WHERE sk.key = 'runtime:cloud-defender-cves:v1' \
         LIMIT 1";
@@ -1065,7 +1045,16 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
     let unconfirmed =
         finding_facts::split_reported_cves(reported, defender_findings.as_ref(), &mut rt_set);
     if let Some(obj) = ops_sec_val.as_object_mut() {
-        obj.insert("defender_unconfirmed_cves".to_string(), json!(unconfirmed));
+        let kept = cloud_cve_res
+            .iter()
+            .flat_map(|result| &result.rows)
+            .find_map(|row| serde_json::from_str::<Value>(&cell_str(row, 1)).ok())
+            .unwrap_or_default();
+        obj.insert("defender_unconfirmed_cves".to_string(), json!(unconfirmed.len()));
+        obj.insert(
+            "defender_unconfirmed".to_string(),
+            json!(finding_facts::describe_unconfirmed(&unconfirmed, &kept)),
+        );
     }
     let rt_arc = Arc::new(rt_set);
     let ops_arc = Arc::new(ops_sec_val);
@@ -1097,7 +1086,7 @@ pub(super) fn humanize_msrc_title_ko(raw_title: &str, primary_product: &str) -> 
         if !primary_product.trim().is_empty() {
             return format!("{} 보안 취약점", primary_product.trim());
         }
-        return "보안 취약점 권고".to_string();
+        return "보안 취약점 공지".to_string();
     }
     let mut s = trimmed.to_string();
     for (en, ko) in [
@@ -1314,6 +1303,17 @@ pub(super) fn normalize_msrc_remediation(
     (String::new(), kb_articles)
 }
 
+/// Who rated the severity. Microsoft rates how a flaw can be used in its products, so its word can differ
+/// from what the CVSS score alone would give.
+fn severity_source(c: &MsrcCveEntry) -> &'static str {
+    let by_score = severity_of_cvss(c.cvss_base_score);
+    if c.source_url.contains("microsoft.com") && by_score.is_some_and(|word| word != c.severity) {
+        "microsoft"
+    } else {
+        "cvss"
+    }
+}
+
 pub(super) fn cve_entry_to_json(c: &MsrcCveEntry, runtime_detected: bool) -> Value {
     let exploit_ko = match c.exploit_status.as_str() {
         "exploited" => "실제 악용 확인 (KEV)",
@@ -1346,8 +1346,9 @@ pub(super) fn cve_entry_to_json(c: &MsrcCveEntry, runtime_detected: bool) -> Val
         "exploit_status_ko": exploit_ko,
         "publicly_disclosed": c.publicly_disclosed,
         "priority_tier": c.priority_tier,
-        "kev_sla_tier": c.kev_sla_tier,
-        "kev_sla_ko": c.kev_sla_ko,
+        "due_days": remediation_deadline::days(&c.priority_tier),
+        "due_ko": remediation_deadline::label_ko(&c.priority_tier),
+        "severity_source": severity_source(c),
         "kev_watermark_alert": kev_triggered && (c.exploit_status == "exploited" || c.publicly_disclosed),
         "runtime_detected": runtime_detected,
         "release_date": c.release_date,
@@ -1627,6 +1628,7 @@ pub async fn fetch_security_cves(
         "crosswalk_digest": catalog.crosswalk_digest,
         "loaded_at_unix": catalog.loaded_at_unix,
         "live_feed_sync": effective.live_meta,
+        "deadline_days": remediation_deadline::days_by_tier(),
         "summary": {
             "msrc_total_cves": catalog.cves.len(),
             "baseline_msrc_cves": effective.live_meta.baseline_cve_count,

@@ -647,7 +647,7 @@ pub(super) fn build_detection_categories_sheet(
         description: locale
             .pick(
                 "Grouped security anomaly categories across Entra sign-in, directory audit, and posture planes.",
-                "Entra 로그인, 디렉터리 감사, 보안 태세 평면의 탐지 카테고리별 이벤트 건수와 권고 조치입니다.",
+                "Entra 로그인, 디렉터리 감사, 보안 태세 평면의 탐지 카테고리별 이벤트 건수와 권장 조치입니다.",
             )
             .to_string(),
         category: SheetCategory::Security,
@@ -657,7 +657,7 @@ pub(super) fn build_detection_categories_sheet(
             col_kind(locale.pick("Severity", "심각도"), ColumnKind::StatusBadge, ColumnTotal::None),
             col_kind(locale.pick("Event Count", "이벤트 수"), ColumnKind::Integer, ColumnTotal::Sum),
             col_kind(locale.pick("Share %", "비중 %"), ColumnKind::Percent, ColumnTotal::None),
-            col_text(locale.pick("Recommended Action", "권고 조치"), Some(40.0), ColumnTotal::None),
+            col_text(locale.pick("Recommended Action", "권장 조치"), Some(40.0), ColumnTotal::None),
         ],
         rows,
         freeze_header: true,
@@ -1022,7 +1022,7 @@ pub(super) fn build_sp_secret_tracking_sheet(
             col_kind(locale.pick("Severity", "심각도"), ColumnKind::StatusBadge, ColumnTotal::None),
             col_text(locale.pick("First Seen", "최초 관측"), Some(20.0), ColumnTotal::None),
             col_text(locale.pick("Last Seen", "최근 관측"), Some(20.0), ColumnTotal::None),
-            col_text(locale.pick("Recommendation", "권고 조치"), Some(38.0), ColumnTotal::None),
+            col_text(locale.pick("Recommendation", "권장 조치"), Some(38.0), ColumnTotal::None),
         ],
         rows,
         freeze_header: true,
@@ -1095,7 +1095,8 @@ pub(super) fn build_cve_and_exposure_sheet(
                 .to_string()
             } else {
                 String::new()
-            },
+            }
+            + &m.code_left_out.as_ref().map(|note| format!(" {note}")).unwrap_or_default(),
         category: SheetCategory::Security,
         columns: vec![
             col_text(locale.pick("Risk Tier", "위험 계층"), Some(28.0), ColumnTotal::Count),
@@ -1142,7 +1143,7 @@ pub(super) fn build_remediation_checklist_sheet(
         description: locale
             .pick(
                 "Actionable P0/P1/P2 remediation steps. All state changes require explicit operator approval.",
-                "P0/P1/P2 우선순위별 보안 권고 조치입니다. 모든 상태 변경 작업은 담당자의 명시적 승인이 필요합니다.",
+                "P0/P1/P2 우선순위별 보안 권장 조치입니다. 모든 상태 변경 작업은 담당자의 명시적 승인이 필요합니다.",
             )
             .to_string(),
         category: SheetCategory::Governance,
@@ -1371,7 +1372,7 @@ pub(super) fn build_glossary_guide_sheet(
             CellValue::text(locale.pick("Privacy Policy", "개인정보 보호 정책")),
             CellValue::text(locale.pick(
                 "All user principals, emails, and raw client IPs are replaced with deterministic salted HMAC pseudonyms before export.",
-                "모든 사용자 계정(UPN), 이메일, 원시 IP는 보고서 생성 전 결정론적 HMAC 가명 ID로 치환되어 외부로 노출되지 않습니다.",
+                "모든 사용자 계정(UPN), 이메일, 원시 IP는 보고서 생성 전 규칙 기반 HMAC 가명 ID로 치환되어 외부로 노출되지 않습니다.",
             )),
         ],
         vec![

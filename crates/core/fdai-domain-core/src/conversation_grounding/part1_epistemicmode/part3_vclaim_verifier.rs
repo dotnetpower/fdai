@@ -41,11 +41,11 @@ fn states_certainty(sentence_lower: &str, phrase: &str) -> bool {
     !denied
 }
 
-/// Corrects a GUID that was copied wrongly. A long GUID gets garbled in its later groups. When the
+/// Corrects a GUID that was copied wrongly and completes a name that lost its last word. A long GUID gets garbled in its later groups. When the
 /// records hold exactly one GUID with the same first eight characters, that one was meant. Every other
 /// unknown GUID stays, so that the check still finds it.
 #[must_use]
-pub fn correct_miscopied_guids(input: &VClaimInput, answer_text: &str) -> String {
+pub fn correct_miscopied_names(input: &VClaimInput, answer_text: &str) -> String {
     let is_guid = |word: &str| {
         let groups: Vec<&str> = word.split('-').collect();
         groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.chars().all(|c| c.is_ascii_hexdigit()))
@@ -62,7 +62,50 @@ pub fn correct_miscopied_guids(input: &VClaimInput, answer_text: &str) -> String
             text = text.replace(&wrong, right);
         }
     }
-    text
+    complete_shortened_names(input, &text)
+}
+
+/// Puts the full name where the answer left out its last word, such as `vm-hub-prod-east` for
+/// `vm-hub-prod-east-appliance`. Only when exactly one known name goes on like this, and the missing
+/// word names no part of a resource: the machine of `vm-a-b-c-nic` is another resource than its card.
+/// Every other unknown name stays, so that the check still finds it.
+fn complete_shortened_names(input: &VClaimInput, answer_text: &str) -> String {
+    const PARTS: [&str; 18] = [
+        "nic", "ip", "pip", "nsg", "disk", "osdisk", "datadisk", "vnet", "subnet", "snet", "pe", "lb", "rg", "kv", "id", "identity", "plan", "logs",
+    ];
+    let known: std::collections::BTreeMap<String, &str> = input
+        .allowed_identifiers
+        .iter()
+        .filter_map(|id| id.trim().rsplit('/').next())
+        .map(|name| (name.to_ascii_lowercase(), name))
+        .collect();
+    let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
+    let full_name = |word: &str| -> Option<&str> {
+        let low = word.to_ascii_lowercase();
+        if low.matches('-').count() < 3 || known.contains_key(&low) || !is_concrete_instance_identifier(word) {
+            return None;
+        }
+        let start = format!("{low}-");
+        let mut longer = known.range(start.clone()..).take_while(|(name, _)| name.starts_with(&start));
+        let (name, full) = longer.next()?;
+        let rest = &name[start.len()..];
+        let one_word = rest.len() > 2 && rest.bytes().all(|b| b.is_ascii_alphabetic()) && !PARTS.contains(&rest);
+        (one_word && longer.next().is_none()).then_some(*full)
+    };
+    let mut out = String::with_capacity(answer_text.len());
+    let mut rest = answer_text;
+    while let Some(start) = rest.find(is_name) {
+        out.push_str(&rest[..start]);
+        let end = rest[start..].find(|c| !is_name(c)).map_or(rest.len(), |len| start + len);
+        let word = rest[start..end].trim_end_matches('.');
+        out.push_str(full_name(word).unwrap_or(word));
+        rest = &rest[start + word.len()..];
+        let dots = rest.len() - rest.trim_start_matches('.').len();
+        out.push_str(&rest[..dots]);
+        rest = &rest[dots..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Deterministic post-generation V-CLAIM verifier.
@@ -716,7 +759,7 @@ pub fn apply_soft_disclosure_annotation(
             .unwrap_or_default();
         if use_korean {
             notes.push(format!(
-                "\n\n> 안내: 이 응답은 지연된 온톨로지 스냅샷{age_suffix_ko}을 기준으로 작성되어 실시간 상태와 차이가 있을 수 있으며, 최신 상태 확인을 위해 인벤토리 동기화를 권고합니다."
+                "\n\n> 안내: 이 응답은 지연된 온톨로지 스냅샷{age_suffix_ko}을 기준으로 작성되어 실시간 상태와 차이가 있을 수 있으며, 최신 상태 확인을 위해 인벤토리 동기화를 권장합니다."
             ));
         } else {
             notes.push(format!(

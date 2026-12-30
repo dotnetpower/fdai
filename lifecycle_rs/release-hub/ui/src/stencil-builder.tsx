@@ -461,13 +461,13 @@ export function StencilBuilder({
   const [composing, setComposing] = useState(false);
 
   const [stencilId, setStencilId] = useState("lite-observe-alert");
-  const [title, setTitle] = useState("Lite: Agent-Driven Observe, Drift & Alert");
+  const [title, setTitle] = useState("Lite: Agent-Driven Observe, Check Settings & Alert");
   const [titleKo, setTitleKo] = useState("경량 에디션: 에이전트 주도 변경·장애 감지 및 알림");
   const [description, setDescription] = useState(
     "Minimal Azure resource footprint. Runs Core 15-agent pantheon and Operator API only for continuous resource change/drift detection, deterministic anomaly detection, and notifications.",
   );
   const [descriptionKo, setDescriptionKo] = useState(
-    "최소한의 Azure 리소스만 생성하는 경량 버전입니다. Core 15-에이전트 판테온과 Operator API만으로 리소스 변경/드리프트 감지, 장애 감지, 알림 발송만 수행합니다.",
+    "최소한의 Azure 리소스만 생성하는 경량 버전입니다. Core FDAI 에이전트 15종과 Operator API만으로 리소스 변경과 달라진 설정 감지, 장애 감지, 알림 발송만 수행합니다.",
   );
   const [topologyProfile, setTopologyProfile] = useState<
     "lite-observe-alert" | "standard-sre" | "full-enterprise"
@@ -1006,7 +1006,7 @@ export function StencilBuilder({
                   </summary>
                   <div class="stencil-grid" style="margin-top: 8px;">
                   <label class="stencil-provenance-span">
-                    {t("Source commit provenance", "소스 커밋 출처 (자동 바인딩)")}
+                    {t("Source commit provenance", "소스 커밋 출처 (자동 연결)")}
                     <select
                       value={sourceMode}
                       onChange={(e) => {
@@ -1045,7 +1045,7 @@ export function StencilBuilder({
                       <option value="derived">
                         {t(
                           "Auto-derive deterministic SHA from Stencil + SemVer",
-                          "Stencil 구성 + 버전 기반 결정론적 SHA 자동 생성",
+                          "Stencil 구성 + 버전 기반 규칙 기반 SHA 자동 생성",
                         )}
                       </option>
                       {releaseProvenanceList.map((item) => (
@@ -1069,9 +1069,9 @@ export function StencilBuilder({
                       <div class="stencil-provenance-preview">
                         <span class="stencil-pill locked">
                           {sourceMode === "auto"
-                            ? t("Git HEAD bound", "Git HEAD 자동 바인딩")
+                            ? t("Git HEAD bound", "Git HEAD 자동 연결")
                             : sourceMode === "derived"
-                              ? t("Deterministic SHA", "결정론적 자동 파생")
+                              ? t("Deterministic SHA", "규칙 기반 자동 파생")
                               : t("Release inherited", "릴리스 상속됨")}
                         </span>
                         {sourceMode === "auto" && catalog.detected_source_ref && (
@@ -1161,7 +1161,7 @@ export function StencilBuilder({
                 <p>
                   {t(
                     "The 15-agent pantheon runs in-process inside core-control-plane. Resource change detection, anomaly detection, notifications, and Saga audit remain locked on. Optional add-ons can be chosen below; required add-ons stay linked until their dependency is removed.",
-                    "15-에이전트 판테온은 core-control-plane 단일 컨테이너 내부에서 동작합니다. 리소스 변경 감지, 장애 감지, 알림 발송, 해시 체인 감사는 안전 코어로 항상 활성화됩니다. 선택적 부가 기능은 아래에서 고를 수 있으며 필수 의존 기능은 원인을 제거할 때까지 연동됩니다.",
+                    "FDAI 에이전트 15종은 core-control-plane 단일 컨테이너 내부에서 동작합니다. 리소스 변경 감지, 장애 감지, 알림 발송, 해시 체인 감사는 안전 코어로 항상 활성화됩니다. 선택적 부가 기능은 아래에서 고를 수 있으며 필수 의존 기능은 원인을 제거할 때까지 연동됩니다.",
                   )}
                 </p>
                 <div class="stencil-axis-sections">

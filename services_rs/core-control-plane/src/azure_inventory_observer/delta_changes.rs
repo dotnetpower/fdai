@@ -1,5 +1,5 @@
 //! SRP Submodule `azure_inventory_observer::delta_changes`:
-//! Consumes Azure Resource Graph `resourcechanges` delta rows (`RESOURCE_CHANGES_DELTA_KQL`)
+//! Consumes Azure Resource Graph `resourcechanges` delta rows (`change_window::resource_changes_kql`)
 //! into first-class `Change` ontology nodes (`change_targets_resource` links strictly when the
 //! target exists -> zero dangling links), `azure_telemetry_series` change signals with true
 //! `changeTime` valid_at, and normalized changed resource IDs for Huginn ingress relay.
@@ -10,6 +10,7 @@ use super::defender_cves::{
 };
 #[allow(unused_imports)]
 use super::*;
+use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ParsedArmDeltaChange {
@@ -19,8 +20,9 @@ pub(super) struct ParsedArmDeltaChange {
     pub change_time_iso: String,
     pub changed_by: Option<String>,
     pub changed_properties: Vec<String>,
-    pub public_exposure_observed: Option<bool>,
-    pub exposed_ports_observed: Vec<u16>,
+    /// The new values lower a protection or raise a cost. Whether the internet can reach the resource
+    /// is judged from all its settings in `public_exposure`, never from a change.
+    pub lowers_protection: Option<bool>,
 }
 
 pub(super) const DEFAULT_ARG_DELTA_MAX_ROWS: usize = 16_384;
@@ -29,7 +31,7 @@ pub(super) const CHANGE_NODE_RETENTION_DAYS: u32 = 90;
 
 /// Builds a deterministic, cycle-independent `Change` node identifier for an ARM
 /// `resourcechanges` delta event so `ON CONFLICT (id) DO NOTHING` reliably deduplicates
-/// identical events re-observed across overlapping 20-minute ARG sliding windows.
+/// identical events that overlapping reads of the change history return again.
 #[must_use]
 pub(super) fn deterministic_arg_change_node_id(ch: &ParsedArmDeltaChange) -> String {
     let event_key = format!(
@@ -41,13 +43,12 @@ pub(super) fn deterministic_arg_change_node_id(ch: &ParsedArmDeltaChange) -> Str
     format!("change:arg:{}:{}", &event_digest[..16], &resource_digest[..12])
 }
 
-fn inspect_arg_change_diff(changes: Option<&Value>) -> (Vec<String>, Option<bool>, Vec<u16>) {
+fn inspect_arg_change_diff(changes: Option<&Value>) -> (Vec<String>, Option<bool>) {
     let Some(obj) = changes.and_then(Value::as_object) else {
-        return (Vec::new(), None, Vec::new());
+        return (Vec::new(), None);
     };
     let mut paths = Vec::new();
-    let mut exposure_signal: Option<bool> = None;
-    let mut ports: BTreeSet<u16> = BTreeSet::new();
+    let mut lowers_protection: Option<bool> = None;
     for (prop_key, diff_val) in obj {
         let trimmed_key = prop_key.trim();
         if !trimmed_key.is_empty() && paths.len() < 32 {
@@ -56,52 +57,32 @@ fn inspect_arg_change_diff(changes: Option<&Value>) -> (Vec<String>, Option<bool
         let key_low = trimmed_key.to_ascii_lowercase();
         let new_val = diff_val.get("newValue");
         let new_str = new_val
-            .map(|v| v.to_string().to_ascii_lowercase())
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), String::from).to_ascii_lowercase())
             .unwrap_or_default();
         if key_low.contains("publicnetworkaccess") || key_low.contains("networkaccesspolicy") {
             if new_str.contains("enabled") || new_str.contains("allowall") {
-                exposure_signal = Some(true);
+                lowers_protection = Some(true);
             } else if new_str.contains("disabled") || new_str.contains("denyall") {
-                exposure_signal.get_or_insert(false);
+                lowers_protection.get_or_insert(false);
             }
-        } else if key_low.contains("allowblobpublicaccess")
-            || key_low.contains("enablenonsslport")
-            || key_low.contains("publicipaddress")
-        {
-            if new_str == "true" || (key_low.contains("publicipaddress") && new_val.is_some_and(|v| !v.is_null())) {
-                exposure_signal = Some(true);
+        } else if key_low.contains("allowblobpublicaccess") || key_low.contains("enablenonsslport") {
+            if new_str == "true" {
+                lowers_protection = Some(true);
             } else if new_str == "false" {
-                exposure_signal.get_or_insert(false);
+                lowers_protection.get_or_insert(false);
             }
         } else if key_low.contains("networkacls") && key_low.contains("defaultaction") {
             if new_str.contains("allow") {
-                exposure_signal = Some(true);
+                lowers_protection = Some(true);
             } else if new_str.contains("deny") {
-                exposure_signal.get_or_insert(false);
+                lowers_protection.get_or_insert(false);
             }
         } else if key_low.contains("disablelocalauth") || key_low.contains("enablerbacauthorization") {
             if new_str == "false" {
-                exposure_signal = Some(true);
-            }
-        } else if key_low.contains("securityrules") || key_low.contains("firewallrules") || key_low.contains("rulecollections") {
-            let allows_internet = new_str.contains("0.0.0.0/0")
-                || new_str.contains("internet")
-                || new_str.contains("\"*\"")
-                || new_str.contains("allow");
-            if allows_internet && !new_str.contains("deny") {
-                exposure_signal = Some(true);
-                for candidate in [22u16, 3389, 1433, 5432, 3306, 6379, 445, 80, 443] {
-                    if new_str.contains(&candidate.to_string()) {
-                        ports.insert(candidate);
-                    }
-                }
-                if ports.is_empty() && (new_str.contains("\"*\"") || new_str.contains("0.0.0.0/0")) {
-                    ports.insert(22);
-                    ports.insert(3389);
-                }
+                lowers_protection = Some(true);
             }
         } else if key_low.contains("policysettings.mode") && new_str.contains("detection") {
-            exposure_signal = Some(true);
+            lowers_protection = Some(true);
         } else if key_low.contains("vmsize")
             || key_low.contains("sku.name")
             || key_low.contains("sku.capacity")
@@ -121,11 +102,11 @@ fn inspect_arg_change_diff(changes: Option<&Value>) -> (Vec<String>, Option<bool
                 || key_low.contains("raipolicies")
                 || key_low.contains("defenderforaisettings");
             if is_gpu_new || is_aoai_cap_or_tier {
-                exposure_signal = Some(true);
+                lowers_protection = Some(true);
             }
         }
     }
-    (paths, exposure_signal, ports.into_iter().collect())
+    (paths, lowers_protection)
 }
 
 #[must_use]
@@ -193,7 +174,7 @@ pub(super) fn parse_arg_delta_change_rows_bounded(
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= 160 && !s.chars().any(char::is_control))
             .map(String::from);
-        let (changed_properties, public_exposure_observed, exposed_ports_observed) =
+        let (changed_properties, lowers_protection) =
             inspect_arg_change_diff(row.get("changes").or_else(|| row.pointer("/properties/changes")));
         if seen.insert((neutral_id.clone(), change_type.clone(), change_time_iso.clone())) {
             out.push(ParsedArmDeltaChange {
@@ -203,8 +184,7 @@ pub(super) fn parse_arg_delta_change_rows_bounded(
                 change_time_iso,
                 changed_by,
                 changed_properties,
-                public_exposure_observed,
-                exposed_ports_observed,
+                lowers_protection,
             });
         }
     }
@@ -304,7 +284,7 @@ fn is_ephemeral_high_churn_resource(neutral_resource_id: &str) -> bool {
 }
 
 fn is_benign_metadata_only_change(ch: &ParsedArmDeltaChange) -> bool {
-    if ch.public_exposure_observed == Some(true) || ch.changed_properties.is_empty() {
+    if ch.lowers_protection == Some(true) || ch.changed_properties.is_empty() {
         return false;
     }
     ch.changed_properties.iter().all(|p| {
@@ -335,9 +315,12 @@ fn extract_resource_type_bucket(neutral_resource_id: &str) -> String {
 /// Converts high-risk ARM `resourcechanges` deltas into real-time admin alert signals with
 /// diff-aware benign-metadata suppression, ephemeral high-churn dampening, and mass-deletion
 /// burst coalescing (>= 5 deletions in same subscription & type -> 1 critical wiper-burst alert).
+/// Overlapping reads return a change more than once, so only one that `is_new` raises an alert. The
+/// known ones still count towards a burst.
 #[must_use]
 pub(super) fn build_admin_alerts_from_arg_deltas(
     changes: &[ParsedArmDeltaChange],
+    is_new: impl Fn(&ParsedArmDeltaChange) -> bool,
 ) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
     let mut delete_groups: BTreeMap<(String, String), Vec<&ParsedArmDeltaChange>> = BTreeMap::new();
     for ch in changes {
@@ -355,6 +338,14 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
     for ((scope, bucket), group) in &delete_groups {
         if group.len() >= MASS_DELETE_COALESCE_THRESHOLD {
             coalesced_delete_keys.insert((scope.clone(), bucket.clone()));
+            if !group.iter().any(|ch| is_new(ch)) {
+                continue;
+            }
+            // A read after a longer stop covers more time, and then the deletions are no burst.
+            let at = |ch: &&ParsedArmDeltaChange| parse_iso8601_utc_ms(&ch.change_time_iso);
+            let first = group.iter().filter_map(at).min().unwrap_or_default();
+            let last = group.iter().filter_map(at).max().unwrap_or_default();
+            let at_once = last - first <= 2 * super::change_window::OVERLAP_MS;
             let sample_names: Vec<&str> = group
                 .iter()
                 .take(4)
@@ -365,15 +356,20 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
                 source: String::from("azure_inventory_observer"),
                 severity: String::from("critical"),
                 scope: scope.clone(),
-                title: format!(
-                    "Mass ARM DELETE burst detected ({} x {bucket} in {scope})",
-                    group.len()
-                ),
+                title: if at_once {
+                    format!("Mass ARM DELETE burst detected ({} x {bucket} in {scope})", group.len())
+                } else {
+                    format!("Many ARM deletions found ({} x {bucket} in {scope})", group.len())
+                },
                 body: format!(
                     "Observed {} ARM deletions for {bucket} in {scope} (sample: {})",
                     group.len(),
                     sample_names.join(", ")
                 ),
+                korean: Some((
+                    format!("{}리소스 {}개가 삭제됐습니다", if at_once { "짧은 시간에 " } else { "" }, group.len()),
+                    format!("종류: {bucket} | 삭제된 리소스: {}", sample_names.join(", ")),
+                )),
                 recommended_action: String::from(
                     "verify_mass_deletion_change_ticket_and_contain_wiper_risk",
                 ),
@@ -382,7 +378,7 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
         }
     }
 
-    for ch in changes {
+    for ch in changes.iter().filter(|ch| is_new(ch)) {
         let is_delete = ch.change_type.eq_ignore_ascii_case("delete");
         let is_sec_critical = is_security_critical_arm_resource(&ch.neutral_resource_id);
         let is_ephemeral = is_ephemeral_high_churn_resource(&ch.neutral_resource_id);
@@ -395,13 +391,13 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
             let low_id = ch.neutral_resource_id.to_ascii_lowercase();
             let is_compute_gpu_or_exposure = (low_id.contains("compute/virtualmachines")
                 || low_id.contains("compute/virtualmachinescalesets"))
-                && ch.public_exposure_observed == Some(true);
+                && ch.lowers_protection == Some(true);
             if (!is_sec_critical && !is_compute_gpu_or_exposure)
                 || is_benign_metadata_only_change(ch)
             {
                 continue;
             }
-            if is_ephemeral && ch.public_exposure_observed != Some(true) {
+            if is_ephemeral && ch.lowers_protection != Some(true) {
                 continue;
             }
         }
@@ -412,7 +408,7 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
             || low.contains("cognitiveservices/accounts/deployments")
             || low.contains("raipolicies")
             || low.contains("defenderforaisettings")
-            || (ch.public_exposure_observed == Some(true)
+            || (ch.lowers_protection == Some(true)
                 && (low.contains("virtualmachines")
                     || low.contains("cognitiveservices")
                     || low.contains("managedclusters")))
@@ -434,7 +430,13 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
                 .join(", ")
         };
         alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
-            dedup_key: format!("arm-delta:{}:{}", ch.change_type, ch.neutral_resource_id),
+            // A change is reported once, so another change of the same resource needs its own key.
+            dedup_key: format!(
+                "arm-delta:{}:{}:{}",
+                ch.change_type,
+                ch.neutral_resource_id,
+                &sha256_hex(format!("{:?}|{:?}", ch.changed_properties, ch.lowers_protection).as_bytes())[..8]
+            ),
             source: String::from("azure_inventory_observer"),
             severity: String::from(severity),
             scope: ch.scope_prefix.clone(),
@@ -444,14 +446,23 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
                 ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource")
             ),
             body: format!(
-                "ARM resourcechange ({}) observed at {} for {} (changed_props=[{}], exposure={:?}, actor={})",
+                "ARM resourcechange ({}) observed at {} for {} (changed_props=[{}], lowers_protection={:?}, actor={})",
                 ch.change_type,
                 ch.change_time_iso,
                 ch.neutral_resource_id,
                 props_summary,
-                ch.public_exposure_observed,
+                ch.lowers_protection,
                 ch.changed_by.as_deref().unwrap_or("unknown")
             ),
+            korean: {
+                let name = ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource");
+                let what = if is_delete { "삭제됐습니다" } else { "바뀌었습니다" };
+                let who = ch.changed_by.as_deref().map(|who| format!("실행 계정: {who}")).unwrap_or_default();
+                let props = if ch.changed_properties.is_empty() { String::new() } else { format!("바뀐 항목: {props_summary}") };
+                let when = format!("변경 시각(UTC): {}", ch.change_time_iso.get(..16).unwrap_or(&ch.change_time_iso).replace('T', " "));
+                let body: Vec<String> = [when, who, props].into_iter().filter(|part| !part.is_empty()).collect();
+                Some((format!("보안에 중요한 리소스가 {what}: {name}"), body.join(" | ")))
+            },
             recommended_action: if is_delete {
                 String::from("verify_deletion_change_ticket_and_restore_if_unplanned")
             } else {
@@ -461,65 +472,6 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
         });
     }
     alerts
-}
-
-/// Evaluates high-risk ARM `resourcechanges` public-exposure deltas within the sub-5-minute SLA
-/// window into shadow-mode T0 containment proposals backed by the seven execution safeguards and
-/// independent external effect verification.
-#[must_use]
-pub(super) fn build_sub5m_exposure_containment_proposals_from_arg_deltas(
-    changes: &[ParsedArmDeltaChange],
-    detected_latency_secs: u64,
-) -> Vec<fdai_domain_core::subscription_security_shield::ShadowContainmentProposal> {
-    let deltas: Vec<fdai_domain_core::subscription_security_shield::ArmPublicExposureDelta> =
-        changes
-            .iter()
-            .filter(|ch| {
-                if ch.change_type.eq_ignore_ascii_case("delete")
-                    || !is_security_critical_arm_resource(&ch.neutral_resource_id)
-                {
-                    return false;
-                }
-                if ch.public_exposure_observed == Some(false) {
-                    return false;
-                }
-                if !ch.changed_properties.is_empty() && ch.public_exposure_observed != Some(true) {
-                    let only_benign_meta = ch.changed_properties.iter().all(|p| {
-                        let low = p.to_ascii_lowercase();
-                        low.starts_with("tags")
-                            || low.contains("etag")
-                            || low.contains("provisioningstate")
-                            || low.contains("lastmodified")
-                    });
-                    if only_benign_meta {
-                        return false;
-                    }
-                }
-                ch.public_exposure_observed == Some(true) || ch.changed_properties.is_empty()
-            })
-            .map(|ch| {
-                let low = ch.neutral_resource_id.to_ascii_lowercase();
-                let exposed_ports = if !ch.exposed_ports_observed.is_empty() {
-                    ch.exposed_ports_observed.clone()
-                } else if ch.changed_properties.is_empty()
-                    && (low.contains("networksecuritygroups") || low.contains("firewall"))
-                {
-                    vec![22, 3389]
-                } else {
-                    Vec::new()
-                };
-                fdai_domain_core::subscription_security_shield::ArmPublicExposureDelta {
-                    neutral_resource_id: ch.neutral_resource_id.clone(),
-                    scope_prefix: ch.scope_prefix.clone(),
-                    change_type: ch.change_type.clone(),
-                    change_time_iso: ch.change_time_iso.clone(),
-                    detected_latency_secs,
-                    public_access_enabled: ch.public_exposure_observed.unwrap_or(true),
-                    exposed_ports,
-                }
-            })
-            .collect();
-    fdai_domain_core::subscription_security_shield::propose_sub5m_exposure_containment(&deltas)
 }
 
 /// Ends the findings and alerts about unapproved changes where nobody manages changes here. An earlier
@@ -543,49 +495,77 @@ pub(super) async fn end_unauthorized_changes_without_change_management(pg_cfg: &
     PgWireClient::checkin_pooled(pg_cfg, client).await;
 }
 
+/// What became of the change rows of one read.
+#[derive(Debug, Default)]
+pub(super) struct StoredChanges {
+    pub(super) changed_ids: Vec<String>,
+    /// The rows from the start that were looked at. The rest did not fit into one round.
+    pub(super) rows_taken: usize,
+    /// Every row that was looked at is stored. Otherwise the same rows have to be read again.
+    pub(super) complete: bool,
+}
+
+/// The changes that have no node yet.
+async fn unknown_changes(client: &mut PgWireClient, parsed: &[ParsedArmDeltaChange]) -> Result<BTreeSet<String>, String> {
+    let mut unknown: BTreeSet<String> = parsed.iter().map(deterministic_arg_change_node_id).collect();
+    let ids: Vec<String> = unknown.iter().map(|id| pg_quote_literal(id)).collect();
+    for part in ids.chunks(1_000) {
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every id is a hash made here and is quoted
+        let sql = format!("SELECT id FROM ontology_resource WHERE id IN ({})", part.join(","));
+        for row in client.simple_query(&sql).await?.rows {
+            if let Some(id) = row.first().and_then(Option::as_deref) {
+                unknown.remove(id);
+            }
+        }
+    }
+    Ok(unknown)
+}
+
 pub(super) async fn persist_arg_delta_changes(
     pg_cfg: &PgConnectionConfig,
     rows: &[Value],
     cycle_seq: u64,
     now_iso: &str,
-) -> Vec<String> {
+) -> StoredChanges {
     let max_rows = resolve_arg_delta_max_rows();
     let (parsed, overflow_count) = parse_arg_delta_change_rows_bounded(rows, now_iso, max_rows);
-    if parsed.is_empty() && overflow_count == 0 {
-        return Vec::new();
+    let mut stored = StoredChanges { rows_taken: rows.len() - overflow_count, complete: true, ..StoredChanges::default() };
+    if parsed.is_empty() {
+        return stored;
     }
-    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed);
-    let shadow_proposals = build_sub5m_exposure_containment_proposals_from_arg_deltas(&parsed, 60);
-    for prop in &shadow_proposals {
-        delta_alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
-            dedup_key: format!("arm-delta-sub5m:{}", prop.idempotency_key),
-            source: String::from("azure_inventory_observer_easm_sub5m"),
-            severity: String::from("high"),
-            scope: prop.scope_prefix.clone(),
-            title: format!(
-                "Shadow containment proposal ({}) for {}",
-                prop.action_type,
-                prop.target_resource_id
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("resource")
-            ),
-            body: prop.rationale_en.clone(),
-            recommended_action: prop.action_type.clone(),
-            requires_hil_approval: true,
-        });
+    // People are told before the change is stored. A stop in between repeats an alert and loses none.
+    let unknown = async {
+        let mut client = PgWireClient::checkout_pooled(pg_cfg).await?;
+        let unknown = unknown_changes(&mut client, &parsed).await;
+        PgWireClient::checkin_pooled(pg_cfg, client).await;
+        unknown
     }
+    .await;
+    let unknown = match unknown {
+        Ok(unknown) => unknown,
+        Err(err) => {
+            eprintln!("[azure-inventory-observer] stored changes not read: {err}");
+            stored.complete = false;
+            return stored;
+        }
+    };
+    let is_new = |ch: &ParsedArmDeltaChange| unknown.contains(&deterministic_arg_change_node_id(ch));
+    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed, is_new);
     if overflow_count > 0 {
         delta_alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
-            dedup_key: format!("arm-delta:overflow:cycle-{cycle_seq}"),
+            dedup_key: String::from("arm-delta:overflow"),
             source: String::from("azure_inventory_observer"),
             severity: String::from("critical"),
             scope: String::from("multi-subscription"),
             title: format!("ARM delta burst exceeded batch cap ({overflow_count} rows deferred)"),
             body: format!(
-                "Observed {} ARM delta rows exceeding cap {max_rows}; triggering full reconcile to prevent silent drop.",
+                "Observed {} ARM delta rows exceeding cap {max_rows}; the next cycle reads the rest.",
                 rows.len()
             ),
+            korean: Some((
+                String::from("리소스 변경이 한꺼번에 너무 많이 발생했습니다"),
+                format!("변경 {}건 중 {overflow_count}건은 다음 수집에서 이어서 처리합니다.", rows.len()),
+            )),
             recommended_action: String::from("trigger_full_inventory_reconcile_and_inspect_burst"),
             requires_hil_approval: false,
         });
@@ -593,9 +573,8 @@ pub(super) async fn persist_arg_delta_changes(
     if !delta_alerts.is_empty() {
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&delta_alerts);
     }
-    let mut changed_ids = Vec::with_capacity(parsed.len());
     if let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await {
-        for ch in &parsed {
+        for ch in parsed.iter().filter(|ch| is_new(ch)) {
             let chg_id = deterministic_arg_change_node_id(ch);
             let kind = format!("arm.resourcechange.{}", ch.change_type);
             let change = crate::change_nodes::ObservedChange {
@@ -611,7 +590,7 @@ pub(super) async fn persist_arg_delta_changes(
                     "change_type": ch.change_type,
                     "changed_by": ch.changed_by,
                     "changed_properties": ch.changed_properties,
-                    "public_exposure_observed": ch.public_exposure_observed,
+                    "lowers_protection": ch.lowers_protection,
                     "effective_at": ch.change_time_iso,
                     "source": OBSERVER_SOURCE_IDENTITY,
                 }),
@@ -625,6 +604,7 @@ pub(super) async fn persist_arg_delta_changes(
                 Ok(_) => {}
                 Err(err) => {
                     eprintln!("[azure-inventory-observer] change node not stored: {err}");
+                    stored.complete = false;
                     continue;
                 }
             }
@@ -647,7 +627,7 @@ pub(super) async fn persist_arg_delta_changes(
             // Skip unauthorized_change alert noise on benign metadata/tag/heartbeat updates while
             // preserving the Change ontology node and telemetry series above for forensic audit.
             if !ch.change_type.eq_ignore_ascii_case("delete") && is_benign_metadata_only_change(ch) {
-                changed_ids.push(ch.neutral_resource_id.clone());
+                stored.changed_ids.push(ch.neutral_resource_id.clone());
                 continue;
             }
             // Reconcile against approved `change_request` windows; record unmatched changes as
@@ -678,7 +658,7 @@ pub(super) async fn persist_arg_delta_changes(
             if let Err(err) = client.simple_query(&unchg_sql).await {
                 eprintln!("[azure-inventory-observer] change without a request not stored: {err}");
             }
-            changed_ids.push(ch.neutral_resource_id.clone());
+            stored.changed_ids.push(ch.neutral_resource_id.clone());
         }
         if cycle_seq > 0 && cycle_seq % 60 == 0 {
             let prune_sql = format!(
@@ -698,8 +678,10 @@ pub(super) async fn persist_arg_delta_changes(
             let _ = client.simple_query(&prune_sql).await;
         }
         PgWireClient::checkin_pooled(pg_cfg, client).await;
+    } else {
+        stored.complete = false;
     }
-    changed_ids
+    stored
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1239,6 +1221,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
             "count": confirmed.len(),
             "cves": confirmed,
             "unconfirmed_cves": unconfirmed,
+            "unconfirmed": super::defender_cves::describe_unconfirmed(&unconfirmed, &findings),
         });
         let kv_sql = format!(
             "INSERT INTO state_kv (key, value, updated_at) \
@@ -1311,8 +1294,7 @@ use super::*;
             change_time_iso: String::from("2026-12-16T01:54:26.527Z"),
             changed_by: Some(String::from("sp-deployer")),
             changed_properties: vec![String::from("properties.provisioningState")],
-            public_exposure_observed: None,
-            exposed_ports_observed: Vec::new(),
+            lowers_protection: None,
         };
         let ch_replay = ch_a.clone();
         let mut ch_later = ch_a.clone();
@@ -1341,8 +1323,7 @@ use super::*;
                 change_time_iso: String::from("2026-12-13T01:00:00Z"),
                 changed_by: None,
                 changed_properties: Vec::new(),
-                public_exposure_observed: None,
-                exposed_ports_observed: Vec::new(),
+                lowers_protection: None,
             },
             ParsedArmDeltaChange {
                 neutral_resource_id: String::from("sub-01/rg-prod/microsoft.compute/virtualmachines/vm-2"),
@@ -1351,8 +1332,7 @@ use super::*;
                 change_time_iso: String::from("2026-12-13T01:01:00Z"),
                 changed_by: Some(String::from("operator@example.com")),
                 changed_properties: Vec::new(),
-                public_exposure_observed: None,
-                exposed_ports_observed: Vec::new(),
+                lowers_protection: None,
             },
             ParsedArmDeltaChange {
                 neutral_resource_id: String::from("sub-02/rg-sec/microsoft.network/networksecuritygroups/nsg-edge"),
@@ -1361,11 +1341,10 @@ use super::*;
                 change_time_iso: String::from("2026-12-13T01:02:00Z"),
                 changed_by: Some(String::from("netops@example.com")),
                 changed_properties: vec![String::from("properties.securityRules")],
-                public_exposure_observed: Some(true),
-                exposed_ports_observed: vec![22],
+                lowers_protection: Some(true),
             },
         ];
-        let alerts = build_admin_alerts_from_arg_deltas(&changes);
+        let alerts = build_admin_alerts_from_arg_deltas(&changes, |_| true);
         assert_eq!(alerts.len(), 2);
         assert_eq!(alerts[0].severity, "critical");
         assert_eq!(alerts[1].severity, "high");
@@ -1390,7 +1369,7 @@ use super::*;
             parse_arg_delta_change_rows_bounded(&rows, "2026-12-14T05:01:00Z", DEFAULT_ARG_DELTA_MAX_ROWS);
         assert_eq!(overflow, 0);
         assert_eq!(parsed.len(), 120);
-        let alerts = build_admin_alerts_from_arg_deltas(&parsed);
+        let alerts = build_admin_alerts_from_arg_deltas(&parsed, |_| true);
         assert_eq!(alerts.len(), 120);
 
         let (capped, capped_overflow) =
@@ -1400,58 +1379,7 @@ use super::*;
     }
 
     #[test]
-    fn sub5m_exposure_containment_proposals_wire_arg_deltas_in_shadow_mode() {
-        let changes = vec![
-            ParsedArmDeltaChange {
-                neutral_resource_id: String::from(
-                    "sub-02/rg-sec/microsoft.network/networksecuritygroups/nsg-edge",
-                ),
-                scope_prefix: String::from("sub-02"),
-                change_type: String::from("update"),
-                change_time_iso: String::from("2026-12-15T10:00:00Z"),
-                changed_by: Some(String::from("ops@example.com")),
-                changed_properties: vec![String::from("properties.securityRules")],
-                public_exposure_observed: Some(true),
-                exposed_ports_observed: vec![22, 3389],
-            },
-            ParsedArmDeltaChange {
-                neutral_resource_id: String::from(
-                    "sub-02/rg-data/microsoft.storage/storageaccounts/stpublic01",
-                ),
-                scope_prefix: String::from("sub-02"),
-                change_type: String::from("update"),
-                change_time_iso: String::from("2026-12-15T10:00:30Z"),
-                changed_by: Some(String::from("ops@example.com")),
-                changed_properties: vec![String::from("properties.publicNetworkAccess")],
-                public_exposure_observed: Some(true),
-                exposed_ports_observed: Vec::new(),
-            },
-            ParsedArmDeltaChange {
-                neutral_resource_id: String::from(
-                    "sub-02/rg-data/microsoft.storage/storageaccounts/stbenigntag",
-                ),
-                scope_prefix: String::from("sub-02"),
-                change_type: String::from("update"),
-                change_time_iso: String::from("2026-12-15T10:00:45Z"),
-                changed_by: Some(String::from("ops@example.com")),
-                changed_properties: vec![String::from("tags.costCenter")],
-                public_exposure_observed: None,
-                exposed_ports_observed: Vec::new(),
-            },
-        ];
-        let proposals = build_sub5m_exposure_containment_proposals_from_arg_deltas(&changes, 45);
-        assert_eq!(proposals.len(), 2);
-        assert!(proposals.iter().all(|p| p.autonomy_mode == "shadow"));
-        assert!(proposals.iter().all(|p| p.within_sub5m_sla));
-        assert!(proposals
-            .iter()
-            .all(|p| p.requires_dry_run && p.requires_two_phase_audit && p.requires_external_effect_verification));
-        assert_eq!(proposals[0].action_type, "remediate.restrict-network-access");
-        assert_eq!(proposals[1].action_type, "remediate.disable-public-access");
-    }
-
-    #[test]
-    fn arg_delta_diff_parser_extracts_changed_by_and_exposure_signal() {
+    fn arg_delta_diff_parser_extracts_changed_by_and_lowers_protection() {
         let rows = vec![
             json!({
                 "targetResourceId": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-a/providers/Microsoft.Storage/storageAccounts/st01",
@@ -1471,15 +1399,28 @@ use super::*;
                     "tags.env": { "previousValue": "dev", "newValue": "prod" }
                 }
             }),
+            // Azure writes switches as text.
+            json!({
+                "targetResourceId": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-a/providers/Microsoft.Storage/storageAccounts/st03",
+                "changeType": "Update",
+                "changeTime": "2026-12-15T11:02:00Z",
+                "changes": { "properties.allowBlobPublicAccess": { "previousValue": "False", "newValue": "True" } }
+            }),
+            // A private rule for port 22443 says nothing about the internet or about port 22.
+            json!({
+                "targetResourceId": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-a/providers/Microsoft.Network/networkSecurityGroups/nsg-a",
+                "changeType": "Update",
+                "changeTime": "2026-12-15T11:03:00Z",
+                "changes": { "properties.securityRules[0].properties": { "newValue": { "access": "Allow", "destinationPortRange": "22443" } } }
+            }),
         ];
         let parsed = parse_arg_delta_change_rows(&rows, "2026-12-15T11:05:00Z");
-        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.len(), 4);
         assert_eq!(parsed[0].changed_by.as_deref(), Some("admin@example.com"));
-        assert_eq!(parsed[0].public_exposure_observed, Some(true));
-        assert_eq!(parsed[1].public_exposure_observed, None);
-        let proposals = build_sub5m_exposure_containment_proposals_from_arg_deltas(&parsed, 30);
-        assert_eq!(proposals.len(), 1);
-        assert!(proposals[0].target_resource_id.contains("st01"));
+        assert_eq!(parsed[0].lowers_protection, Some(true));
+        assert_eq!(parsed[1].lowers_protection, None);
+        assert_eq!(parsed[2].lowers_protection, Some(true));
+        assert_eq!(parsed[3].lowers_protection, None);
     }
 
     #[test]
@@ -1519,8 +1460,6 @@ use super::*;
             );
         }
         assert!(AUTHORIZATION_RESOURCES_KQL.contains("microsoft.authorization/roledefinitions"));
-        assert!(RESOURCE_CHANGES_DELTA_KQL.contains("properties.changes"));
-        assert!(RESOURCE_CHANGES_DELTA_KQL.contains("changedBy"));
 
         let aks_ver = extract_runtime_version_properties(
             "Microsoft.ContainerService/managedClusters",
@@ -1621,8 +1560,7 @@ use super::*;
                 change_time_iso: String::from("2026-12-15T12:00:00Z"),
                 changed_by: Some(String::from("arc-agent")),
                 changed_properties: vec![String::from("properties.status"), String::from("tags.heartbeat")],
-                public_exposure_observed: None,
-                exposed_ports_observed: Vec::new(),
+                lowers_protection: None,
             },
             // Ephemeral disk benign update -> MUST be suppressed
             ParsedArmDeltaChange {
@@ -1632,8 +1570,7 @@ use super::*;
                 change_time_iso: String::from("2026-12-15T12:00:01Z"),
                 changed_by: None,
                 changed_properties: Vec::new(),
-                public_exposure_observed: None,
-                exposed_ports_observed: Vec::new(),
+                lowers_protection: None,
             },
             // Ephemeral disk flipped to public AllowAll -> MUST still alert immediately
             ParsedArmDeltaChange {
@@ -1643,8 +1580,7 @@ use super::*;
                 change_time_iso: String::from("2026-12-15T12:00:02Z"),
                 changed_by: Some(String::from("attacker@example.com")),
                 changed_properties: vec![String::from("properties.networkAccessPolicy")],
-                public_exposure_observed: Some(true),
-                exposed_ports_observed: Vec::new(),
+                lowers_protection: Some(true),
             },
         ];
         // 8 disk deletions in the same subscription -> coalesced into 1 critical burst alert
@@ -1656,11 +1592,10 @@ use super::*;
                 change_time_iso: String::from("2026-12-15T12:00:10Z"),
                 changed_by: Some(String::from("ops@example.com")),
                 changed_properties: Vec::new(),
-                public_exposure_observed: None,
-                exposed_ports_observed: Vec::new(),
+                lowers_protection: None,
             });
         }
-        let alerts = build_admin_alerts_from_arg_deltas(&changes);
+        let alerts = build_admin_alerts_from_arg_deltas(&changes, |_| true);
         assert_eq!(alerts.len(), 2);
         assert!(alerts.iter().any(|a| a.dedup_key.starts_with("arm-delta-burst:delete:") && a.severity == "critical"));
         assert!(alerts.iter().any(|a| a.dedup_key.contains("disk-exposed") && a.severity == "high"));
@@ -1801,9 +1736,9 @@ use super::*;
         ];
         let parsed = parse_arg_delta_change_rows(&rows, "2026-12-22T01:02:00Z");
         assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].public_exposure_observed, Some(true));
-        assert_eq!(parsed[1].public_exposure_observed, Some(true));
-        let alerts = build_admin_alerts_from_arg_deltas(&parsed);
+        assert_eq!(parsed[0].lowers_protection, Some(true));
+        assert_eq!(parsed[1].lowers_protection, Some(true));
+        let alerts = build_admin_alerts_from_arg_deltas(&parsed, |_| true);
         assert_eq!(alerts.len(), 2);
         assert!(alerts.iter().all(|a| a.severity == "critical"));
 

@@ -118,6 +118,9 @@ fn every_signal_shape() -> Vec<ServiceHealthRead> {
                 event_level: Some(level.to_string()),
                 impact_start_time: None,
                 last_update_time: None,
+                services: Vec::new(),
+                regions: Vec::new(),
+                region_count: 0,
             });
         }
     }

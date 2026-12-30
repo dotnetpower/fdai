@@ -130,7 +130,6 @@
         { id: "blast-radius", label: "변경 영향 분석" },
         { id: "promotion-gates", label: "자동화 적용 심사", sub: true },
         { id: "change-policies", label: "변경 정책 · 표준 카탈로그", sub: true },
-        { id: "workflow-builder", label: "자동화 편집기" },
         { id: "knowledge", label: "지식 관리" },
         { id: "repositories", label: "코드 저장소", sub: true },
         { id: "documents", label: "운영 문서", sub: true }
@@ -160,6 +159,7 @@
         { id: "settings-diagnostics", label: "시스템 상태 진단" },
         { id: "settings-memory", label: "저장된 운영 메모", sub: true },
         { id: "labs", label: "실험실 개요" },
+        { id: "workflow-builder", label: "자동화 편집기" },
         { id: "aks-commerce", label: "AKS 데모 환경", sub: true },
         { id: "assurance-twin", label: "사전 검증 시뮬레이션" },
         { id: "forecast-learning", label: "예측 모델 학습", sub: true },
@@ -244,6 +244,11 @@
     "components-visuals"
   ]);
 
+  // Screens listed in the lab menu that keep the page and the address of another area, so bookmarks
+  // and links to them stay valid. Nothing runs a saved automation yet, so they are experiments.
+  const LAB_LISTED_PANELS = new Map([["workflow-builder", "governance"], ["automation-blueprints", "governance"]]);
+  const LABS_LABEL = "개발 전용 실험실";
+
   const IS_STATIC_MOCK = /\.html$/i.test(location.pathname || "");
   const MOCK_DOMAIN_FILE = {
     overview: "mockup-overview.html",
@@ -277,7 +282,7 @@
   const NAV_CHILD_PANELS = [
     { id: "gpu", parent: "live", label: "GPU 현황" },
     { id: "code-security", parent: "vulnerability-risk", label: "코드 보안" },
-    { id: "configuration-baselines", parent: "vulnerability-risk", label: "설정 기준선" },
+    { id: "configuration-baselines", parent: "vulnerability-risk", label: "기준 설정" },
     { id: "processes", parent: "workflow-apps", label: "실행 중인 작업" },
     { id: "scheduler-runs", parent: "workflow-apps", label: "정기 작업 이력" },
     { id: "background-tasks", parent: "workflow-apps", label: "백그라운드 작업" },
@@ -347,6 +352,8 @@
       (d.items || []).forEach((it) => {
         if (it.id === "labs" || LAB_SUBPANELS.has(it.id)) {
           map.set(it.id, "labs");
+        } else if (LAB_LISTED_PANELS.has(it.id)) {
+          map.set(it.id, LAB_LISTED_PANELS.get(it.id));
         } else if (it.id.startsWith("settings-")) {
           map.set(it.id, "settings");
         } else {
@@ -1020,6 +1027,14 @@
   }
   applySavedTheme();
 
+  // The server reads the version from the installed image. A run without one never shows a made-up number.
+  function installedVersion() {
+    const boot = window.__FDAI_V1_BOOTSTRAP__ || {};
+    const version = String(boot.productVersion || "");
+    if (/^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$/.test(version)) return version;
+    return boot.developmentRun ? "개발 실행" : "버전 기록 없음";
+  }
+
   function renderTopbar() {
     const el = document.getElementById("fdaiTopbar");
     if (!el) return;
@@ -1029,6 +1044,7 @@
           <img class="brand-logo" src="/brand/fdai-logo.png" alt="FDAI">
           <span>FDAI</span>
           <span class="brand-sub">운영 콘솔</span>
+          <span class="brand-version"></span>
         </a>
       </div>
       <div class="topbar-right">
@@ -1060,6 +1076,7 @@
         <section class="fdai-account-panel" id="fdaiAccountPanel" popover="auto" aria-labelledby="fdaiAccountTitle"></section>
       </div>
     `;
+    el.querySelector(".brand-version").textContent = installedVersion();
     document.getElementById("fdaiQuickJumpBtn")?.addEventListener("click", () => openCommandPalette());
     document.getElementById("fdaiChatTrigger")?.addEventListener("click", () => toggleChatSidebar());
     const langToggleBtn = document.getElementById("fdaiLangToggle");
@@ -1171,7 +1188,7 @@
     const explorer = document.getElementById("fdaiExplorer");
     if (!explorer) return;
     const sl = NAV_DOMAINS.find((d) => d.id === "settings_labs") || { id: "settings_labs", label: "설정 · 실험실", file: "/settings", items: [] };
-    const labsDomainObj = { id: "labs_only", label: "개발 전용 실험실", file: "/labs", items: sl.items.filter((it) => !it.id.startsWith("settings-")) };
+    const labsDomainObj = { id: "labs_only", label: LABS_LABEL, file: "/labs", items: sl.items.filter((it) => !it.id.startsWith("settings-")) };
     const settingsDomainObj = { id: "settings_only", label: "시스템 설정", file: "/settings", items: sl.items.filter((it) => it.id.startsWith("settings-")) };
     const isLabsOnly = !explorerShowAll && explorerDomainId === "labs_only";
     const isSettingsOnly = !explorerShowAll && explorerDomainId === "settings_only";
@@ -1260,6 +1277,30 @@
 
   let currentPanelId = "";
 
+  /** The menu that lists the open screen. It differs from the page for screens of LAB_LISTED_PANELS. */
+  function menuDomain() {
+    return LAB_LISTED_PANELS.has(currentPanelId) ? "labs" : activeDomain;
+  }
+  function menuDomainLabel() {
+    return LAB_LISTED_PANELS.has(currentPanelId) ? LABS_LABEL : activeDomainLabel;
+  }
+  /** One page can hold screens of two menus, so the marked menu and the page title follow the screen. */
+  function syncMenuDomain() {
+    const dom = menuDomain();
+    document.querySelectorAll("#fdaiRail [data-rail-domain], #railLabsBtn").forEach((btn) => {
+      const labs = dom === "labs" || (dom === "settings_labs" && !currentPanelId.startsWith("settings-"));
+      const on = btn.id === "railLabsBtn" ? labs : btn.getAttribute("data-rail-domain") === dom;
+      btn.classList.toggle("is-active", on);
+      if (on) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    });
+    const crumb = document.querySelector(".page-breadcrumb .breadcrumb-trigger");
+    if (crumb && activeDomain === "governance" && crumb.dataset.menuDomain !== dom) {
+      crumb.dataset.menuDomain = dom;
+      crumb.textContent = menuDomainLabel();
+    }
+  }
+
   function openExplorerForDomain(domId, opts) {
     window.fdaiTip?.hide?.();
     const explorer = document.getElementById("fdaiExplorer");
@@ -1284,11 +1325,11 @@
     const explorer = document.getElementById("fdaiExplorer");
     if (rail) {
       const topHtml = NAV_DOMAINS.filter((d) => d.id !== "settings_labs").map((d) => `
-        <button type="button" class="rail-btn${d.id === activeDomain ? " is-active" : ""}"${d.id === activeDomain ? ` aria-current="page"` : ""} data-rail-domain="${d.id}" data-tip="${d.label}" aria-label="${d.label} 하위 메뉴 열기" aria-haspopup="true" aria-expanded="false" aria-controls="fdaiExplorer">
+        <button type="button" class="rail-btn${d.id === menuDomain() ? " is-active" : ""}"${d.id === menuDomain() ? ` aria-current="page"` : ""} data-rail-domain="${d.id}" data-tip="${d.label}" aria-label="${d.label} 하위 메뉴 열기" aria-haspopup="true" aria-expanded="false" aria-controls="fdaiExplorer">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d.icon}"/></svg>
         </button>
       `).join("");
-      const isLabsActive = activeDomain === "labs" || (activeDomain === "settings_labs" && !currentPanelId.startsWith("settings-"));
+      const isLabsActive = menuDomain() === "labs" || (activeDomain === "settings_labs" && !currentPanelId.startsWith("settings-"));
       const isSettingsActive = activeDomain === "settings" || (activeDomain === "settings_labs" && currentPanelId.startsWith("settings-"));
       const slDom = NAV_DOMAINS.find((d) => d.id === "settings_labs");
       const hasLabsEnabled = Boolean(slDom && slDom.items.some((it) => !it.id.startsWith("settings-")));
@@ -1350,7 +1391,8 @@
   }
 
   function toggleExplorer() {
-    const dom = activeDomain === "chat" ? "overview" : (activeDomain === "labs" ? "labs_only" : (activeDomain === "settings" ? "settings_only" : activeDomain));
+    const at = menuDomain();
+    const dom = at === "chat" ? "overview" : (at === "labs" ? "labs_only" : (at === "settings" ? "settings_only" : at));
     openExplorerForDomain(dom);
   }
 
@@ -1509,8 +1551,8 @@
       return;
     }
     const turns = (thread.messages || []).map((m) => `
-        <div class="chat-turn-user"><div class="chat-turn-meta"><span>내 질문</span><span>${escapeShellHtml(m.ts || "")}</span></div><div class="chat-bubble-user">${escapeShellHtml(m.user || m.content || "")}</div></div>
-        ${m.agent ? `<div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>운영 기록으로 답변</span></div><div class="agent-prose"><p>${escapeShellHtml(m.agent)}</p></div></div>` : ""}
+        <div class="chat-turn-user"><div class="chat-turn-meta"><span>내 질문</span><span>${escapeShellHtml(m.ts || "")}</span></div><div class="chat-bubble-user" data-i18n-skip>${escapeShellHtml(m.user || m.content || "")}</div></div>
+        ${m.agent ? `<div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>운영 기록으로 답변</span></div><div class="agent-prose" data-i18n-skip><p>${escapeShellHtml(m.agent)}</p></div></div>` : ""}
       `).join("");
     inner.innerHTML = turns;
     return;

@@ -1384,13 +1384,15 @@ pub(super) fn build_epistemic_and_verification_payload(
     prepend_epistemic_header.push('\n');
     if is_en_contract {
         prepend_epistemic_header.push_str(
-            "[LANGUAGE CONTRACT]\n- The operator asked in English. Write the ENTIRE response strictly in clear, natural English (headings, verdict, observations, inference, and next checks; zero Korean characters).\n- Do not use em-dashes (—) or raw internal verification codes.\n\n",
+            "[LANGUAGE CONTRACT]\n- The operator asked in English. Write the ENTIRE response strictly in clear, natural English (headings, verdict, observations, inference, and next checks; zero Korean characters).\n- Do not use em-dashes (—) or raw internal verification codes.\n",
         );
     } else {
         prepend_epistemic_header.push_str(
-            "[LANGUAGE CONTRACT]\n- 운영자가 한국어로 질문했습니다. 리소스 식별자·고유명사를 제외한 모든 제목·판정·관측·추론 설명을 자연스러운 한국어로 작성하세요.\n- 영문 내부 라벨(Measured Evidence 등), 원시 검증 코드, em-dash(—)를 사용하지 마세요.\n\n",
+            "[LANGUAGE CONTRACT]\n- 운영자가 한국어로 질문했습니다. 리소스 식별자·고유명사를 제외한 모든 제목·판정·관측·추론 설명을 자연스러운 한국어로 작성하세요.\n- 영문 내부 라벨(Measured Evidence 등), 원시 검증 코드, em-dash(—)를 사용하지 마세요.\n",
         );
     }
+    prepend_epistemic_header.push_str(&super::plain_words::plain_word_rules(&req.raw_prompt, is_en_contract));
+    prepend_epistemic_header.push('\n');
     let ctx = format!("{prepend_epistemic_header}{base_ctx}");
 
     // Build bounded deterministic 3-Slot budgeted EvidenceWhitelist (768 cap):

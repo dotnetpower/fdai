@@ -173,7 +173,7 @@ pub(super) fn compute_snapshot_staleness_warning(
         ))
     } else {
         Some(format!(
-            "[STALE_EVIDENCE_WARNING: severity={severity} | snapshot_age_minutes={age_mins} | latest_observed_utc={newest_iso}]\n- 이 온톨로지 스냅샷은 현재 시각 대비 약 {age_mins}분 전 관측 데이터이므로 실시간 상태와 차이가 있을 수 있음을 명시하고, 최신 상태 확인이 필요하면 인벤토리 동기화를 권고하세요."
+            "[STALE_EVIDENCE_WARNING: severity={severity} | snapshot_age_minutes={age_mins} | latest_observed_utc={newest_iso}]\n- 이 온톨로지 스냅샷은 현재 시각 대비 약 {age_mins}분 전 관측 데이터이므로 실시간 상태와 차이가 있을 수 있음을 명시하고, 최신 상태 확인이 필요하면 인벤토리 동기화를 권장하세요."
         ))
     }
 }

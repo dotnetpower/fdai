@@ -5,13 +5,13 @@ translation_revised: 2026-09-29
 ---
 # 운영 계획
 
-이 문서는 FDAI의 고정된 15개 에이전트 판테온이 전문 증거를 제한된 계획으로 바꾸고, 관리
+이 문서는 고정된 FDAI 에이전트 15종이 전문 증거를 제한된 계획으로 바꾸고, 관리
 리소스를 변경하지 않고 후보 효과를 시험하며, 적격한 선택만 기존 결정 및 실행 경로로 보내는
 방법을 정의합니다. 중앙 플래너나 다른 권한 표면을 추가하지 않고 작업 흐름, 프로세스,
 DecisionCase, ActionOption, 타입이 지정된 온톨로지 함수, Assurance Twin을 재사용합니다.
 
 > **권한 경계:** 계획, 최적화, 시뮬레이션은 A0 활동입니다. 증거와 제안을 만들 수 있지만 승인,
-> 실행, 승격 또는 외부 효과를 주장할 수 없습니다.
+> 실행, 실제 적용 전환 또는 외부 효과를 주장할 수 없습니다.
 >
 > **에이전트 경계:** 에이전트는 권한이 있는 작업을 스키마 검증된 이벤트로 교환합니다. 읽기 전용
 > 대화형 숙의는 같은 증거를 설명할 수 있지만, 그 텍스트는 프로세스를 진행하거나 DecisionCase를
@@ -37,7 +37,7 @@ DecisionCase와 ActionOption은 변경할 수 없는 의미 기반 결정 산출
 | 승인 | Var `Approval` | 승인은 계획 텍스트나 시뮬레이션 점수에서 나오지 않습니다. |
 | 실행 | Thor `ActionRun` | 선택된 ActionType은 일반 risk, 잠금, 예행 실행, 감사 경로에 다시 진입합니다. |
 | 효과 종결 | Heimdall 관측과 `ObservedOutcome` | 프로바이더 수락과 관측된 수렴을 구분합니다. |
-| 감사 및 학습 | Saga, Muninn, Norns | 거절된 옵션과 실패한 시뮬레이션도 증거로 남으며 스스로 승격하지 않습니다. |
+| 감사 및 학습 | Saga, Muninn, Norns | 거절된 옵션과 실패한 시뮬레이션도 증거로 남으며 스스로 실제 적용으로 전환하지 않습니다. |
 
 Bragi는 운영자 요청을 타입이 지정된 유입으로 번역하고 읽기 모델을 렌더링할 수 있습니다. Bragi는
 DecisionCase를 만들거나 옵션을 선택하거나 실행을 승인하거나 실행기를 호출하지 않습니다.
@@ -80,12 +80,12 @@ Prediction, optimization, 시뮬레이션은 새 실행 경로가 아니라 해�
 - 정확한 함수 버전, 산출물 다이제스트, 발행기, 온톨로지 release 다이제스트
 - 입력 및 출력 JSON 스키마
 - 제한된 ObjectSet 읽기 집합과 근거 기준 시점
-- 결정론적 또는 seeded-stochastic 실행 등급
+- 규칙 기반 또는 seeded-stochastic 실행 등급
 - 재생 가능한 stochastic 함수를 위한 server-derived 시드 정책
 - CPU, 기억, 시간 초과, 출력, 네트워크, 자격 증명 상한
 - 필요한 역할, 허용 용도, 호출 가능한 에이전트
 - 모델 또는 algorithm 버전, training 또는 learning 기준 시점, 근거 grade
-- shadow 근거, 승격 criteria, 롤백에 사용하는 이전 버전
+- shadow 근거, 실제 적용 전환 criteria, 롤백에 사용하는 이전 버전
 
 함수 레지스트리는 입력 및 출력 스키마와 호출자 권한 확인을 검증합니다. 함수는 Thor의
 실행기 신원을 받지 않으며 프로바이더 변경을 호출할 수 없습니다. 호출 증적은
@@ -98,8 +98,8 @@ Forseti는 필요한 전문가 근거가 닫힌 뒤에만 DecisionCase를 구성
 기존 에이전트 소유 산출물을 사용합니다.
 
 - Heimdall은 예측과 관측 근거를 제공합니다.
-- Freyr는 용량 예측과 sizing 권고를 제공합니다.
-- Njord는 제한된 비용 근거와 권고를 제공합니다.
+- Freyr는 용량 예측과 sizing 권장 사항을 제공합니다.
+- Njord는 제한된 비용 근거와 권장 사항을 제공합니다.
 - Loki는 요청에 실험이 포함되면 복원력 시나리오를 제공합니다.
 - Mimir는 참조된 Rule, ActionType, 작업 흐름, logic 선언을 검증합니다.
 
@@ -109,7 +109,7 @@ ActionOption은 proposing 에이전트, logic 호출 증적, 시뮬레이션 증
 
 ## 제약 및 optimization
 
-후보 선택에는 세 개의 결정론적 단계가 있습니다.
+후보 선택에는 세 개의 규칙 기반 단계가 있습니다.
 
 1. **Hard-constraint 충족 여부:** 순수 정책 및 온톨로지 검사가 안전성, security, 신원,
    데이터 무결성, 복구, 승인된 SLO, RTO, RPO, 영향 또는 변경 제약을 위반하는 후보를
@@ -120,7 +120,7 @@ ActionOption은 proposing 에이전트, logic 호출 증적, 시뮬레이션 증
    가까운 margin, non-finite 점수, 미지원 도메인 또는 활성/challenger divergence는 사람 검토가
    필요합니다.
 
-초기 optimizer는 schema-valid 후보를 결정론적 순서로 최대 32개 열거합니다. 상한을 초과하는 입력은
+초기 optimizer는 schema-valid 후보를 항상 같은 순서로 최대 32개 열거합니다. 상한을 초과하는 입력은
 분해하거나 검토를 위해 보류하며 조용히 자르지 않습니다. 고정된 고정본이 범위가 제한된 enumeration으로
 필요한 문제를 표현할 수 없음을 증명한 뒤에만 solver 어댑터를 추가합니다.
 
@@ -140,7 +140,7 @@ ActionOption은 proposing 에이전트, logic 호출 증적, 시뮬레이션 증
 | Non-production staging | 격리된 실제 대상에 등록된 ActionType을 실행합니다. | 전용 워크로드 신원과 정확한 staging 범위입니다. | 일반 risk, 승인, 실행, 롤백, 감사 룰입니다. |
 
 성공한 compute 또는 twin 실행은 staging 또는 운영 권한 확인을 충족하지 않습니다. Staging
-결과는 독립적인 관측이 예상 효과를 닫은 경우에만 승격 근거가 됩니다.
+결과는 독립적인 관측이 예상 효과를 닫은 경우에만 실제 적용 근거가 됩니다.
 
 ## 실패 처리
 
@@ -191,7 +191,7 @@ Saga seal을 요구합니다. 누락되거나 일치하지 않는 readiness는 �
 나중에 같은 prospective 객체를 재사용하고 ActionRun과 독립적으로 관측된 완전한 효과 집합만
 추가합니다.
 
-Risk evaluation은 현재 정책, 승격 상태, 역할, 환경, 영향, 승인, 대상 개정 번호,
+Risk evaluation은 현재 정책, 실제 적용 상태, 역할, 환경, 영향, 승인, 대상 개정 번호,
 일곱 safeguard를 다시 검사합니다. 계획 수립 근거는 결과 권한을 유지하거나 낮출 수만
 있습니다. T2가 만든 후보 내용도 ActionOption이 되기 전에 일반 mixed-model, grounding,
 스키마, 정책, 검증기 검사를 통과합니다.
@@ -231,7 +231,7 @@ causal-evidence 검증기로 하나의 변경할 수 없는 기능 상태를 계
 Heimdall은 현재 관측을 제공하고, Freyr는 제한된 복제본 개수를 제안하며, Njord는 비용을
 추정하고, Assurance Twin은 no-action 및 규모 가지를 비교합니다. Reliability 및 복구
 제약이 비용과 efficiency를 Odin이 검토하기 전에 후보를 필터링합니다. `ops.scale-out`은
-shadow-first를 유지하며 기존 승인 및 승격 게이트를 따릅니다.
+shadow-first를 유지하며 기존 승인 및 실제 적용 조건을 따릅니다.
 
 고정된 시나리오 묶음에는 다음이 포함됩니다.
 
@@ -252,7 +252,7 @@ shadow-first를 유지하며 기존 승인 및 승격 게이트를 따릅니다.
 `clamp(forecast_util, 0, 1)`을 사용합니다. Forseti는 비교 가능한 magnitude를 소유 토픽인
 `object.arbitration-request`로 전달하며 도메인 메트릭을 다시 해석하지 않습니다.
 
-Odin은 다음 규칙에 따라 결정론적 `MultiObjectiveArbiter`를 적용합니다.
+Odin은 다음 규칙에 따라 규칙 기반 `MultiObjectiveArbiter`를 적용합니다.
 
 - Forseti와 risk 게이트는 점수 계산 전에 안전성, security, 신원, 데이터 무결성, 복구 또는
   service-objective 제약을 위반하는 옵션을 제거합니다.
@@ -261,7 +261,7 @@ Odin은 다음 규칙에 따라 결정론적 `MultiObjectiveArbiter`를 적용�
   security 또는 용량 도메인은 weighted 중재로 이어집니다.
 - 조건을 충족한 soft-objective 점수는 `weight * impact`를 사용합니다. 기본 priority는
   `resilience > security > change_safety > cost > capacity`입니다. 포크는 `1.0`과 `0.4`에 기준점된
-  convex/concave curve를 포함한 static 가중치 또는 결정론적 `weight_fn`을 공급할 수 있습니다.
+  convex/concave curve를 포함한 static 가중치 또는 규칙 기반 `weight_fn`을 공급할 수 있습니다.
 - 같은 영향은 이전 방식 priority winner를 재현합니다. 낮은 priority 목표는 조건을 충족한 soft tradeoff
   안에서 measured 영향이 더 큰 경우에만 이길 수 있습니다.
 - Top-two margin이 구성된 human-approval band(기본 `0.10`) 이내이거나 도메인이 알 수 없음이면
@@ -273,7 +273,7 @@ Arbiter는 I/O 또는 모델 호출을 수행하지 않습니다. 선택적 읽�
 Odin이 조건을 충족한 옵션을 받기 전에 Pareto pruning을 적용합니다. 계획 수립 근거가 없거나 unscorable이면
 별도 실행 경로를 만들지 않고 검토로 이동합니다.
 
-Temporal 정책은 명시적 선택이며 결정론적합니다. `AlternatingFairnessPolicy`는 `streak_threshold` 이후
+Temporal 정책은 명시적 선택이며 규칙 기반합니다. `AlternatingFairnessPolicy`는 `streak_threshold` 이후
 repeated loser에게 범위가 제한된 가중을 주고 반대편 승리 한 번이 streak를 reset합니다.
 `HysteresisPolicy`는 최근 `window` 라운드가 실제로 flapping할 때만 most recent winner를 가중합니다. 둘 다
 `(base_weights, domains, history)`의 pure 함수이며 human-approval margin과 non-finite 검사를 유지하고

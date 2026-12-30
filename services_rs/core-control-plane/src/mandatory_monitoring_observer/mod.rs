@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
-    amend_security_alert, dispatch_security_alert, reopen_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
+    amend_security_alert, dispatch_security_alert, forget_told_alert, reopen_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -48,23 +48,30 @@ use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
 use tokio::sync::RwLock;
 
+mod act_course;
 mod actor_roles;
+mod activity_log_coverage;
 mod ai_usage;
 pub mod activity_log_direct;
 mod attack_chain;
+mod breach_investigation;
 mod activity_log_lane;
 pub(crate) use activity_log_lane::controls_judge_subscription;
 pub mod alert_intake;
 pub mod arg_and_kudu;
 pub mod baselines;
 pub mod collectors;
+pub mod database_firewalls;
+mod defender_plans;
 mod dispatch_log;
+mod extension_installs;
 mod identity_logs;
 mod joined_alerts;
 mod firewall_logs;
 mod flow_log_blobs;
 mod log_volume;
 mod network_egress;
+mod production_groups;
 mod virtual_hubs;
 pub mod lanes;
 pub mod persistence;
@@ -92,7 +99,7 @@ pub use arg_and_kudu::{
     extract_weekly_app_config_drift, merge_weekly_app_config_drift,
     merge_weekly_app_config_drift_with_basic_auth, parse_kudu_readonly_probe_metadata,
     validate_kudu_readonly_probe_target, ArgSecuritySnapshot, KuduProbePaths,
-    ResourceCallerAttribution, ARG_BASIC_AUTH_POLICIES_KQL, ARG_NSG_AND_SQL_FW_KQL,
+    ResourceCallerAttribution, ARG_BASIC_AUTH_POLICIES_KQL, ARG_NSG_KQL,
     ARG_PAAS_PUBLIC_ACCESS_KQL, ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL,
     ARG_WEB_SITES_AND_SLOTS_KQL,
 };
@@ -415,8 +422,12 @@ pub struct MandatoryMonitoringObserverState {
     /// Ways from each network to the internet, and which machines they led over.
     egress_state: Arc<RwLock<network_egress::EgressPathState>>,
     flow_logs: Arc<flow_log_blobs::FlowLogReader>,
+    /// When the list prices of the Defender plans were read, and the prices.
+    defender_prices: Arc<tokio::sync::Mutex<(i64, BTreeMap<String, f64>)>>,
     /// Day whose log volume was judged last.
     log_volume_day: Arc<std::sync::atomic::AtomicI64>,
+    /// When the production resource groups were last read.
+    production_read_ms: Arc<std::sync::atomic::AtomicI64>,
     /// The baseline lane counted the tables itself; the counts of the log observer cover a shorter time.
     table_health_measured: Arc<std::sync::atomic::AtomicBool>,
     lane_locks: Arc<[tokio::sync::Mutex<()>; 4]>,
@@ -431,6 +442,10 @@ pub struct MandatoryMonitoringObserverState {
     activity_log_direct: Arc<RwLock<Option<activity_log_lane::DirectReadRecord>>>,
     /// Latest result of each control, kept across lanes that do not evaluate it.
     control_results: Arc<RwLock<activity_log_lane::ControlResults>>,
+    /// Facts and cases about possible breaches.
+    investigation: Arc<tokio::sync::Mutex<breach_investigation::Investigation>>,
+    /// One reader of the records of a case at a time.
+    record_reads: Arc<tokio::sync::Semaphore>,
     alert_intake: Arc<RwLock<alert_intake::AlertIntakeRuntime>>,
     alert_intake_settings: Arc<alert_intake::AlertIntakeSettings>,
 }
@@ -498,6 +513,7 @@ impl MandatoryMonitoringObserverState {
             app_inventory: Arc::new(RwLock::new(Vec::new())),
             lane_status: Arc::new(RwLock::new(BTreeMap::new())),
             dispatch_log: Arc::default(),
+            production_read_ms: Arc::default(),
             source_positions: Arc::default(),
             seen_events: Arc::default(),
             identity_sources: Arc::default(),
@@ -507,6 +523,7 @@ impl MandatoryMonitoringObserverState {
             known_settings: Arc::default(),
             egress_state: Arc::default(),
             flow_logs: Arc::default(),
+            defender_prices: Arc::default(),
             log_volume_day: Arc::default(),
             table_health_measured: Arc::default(),
             lane_locks: Arc::new([
@@ -521,6 +538,8 @@ impl MandatoryMonitoringObserverState {
             saved_scopes: Arc::new(RwLock::new((0, Vec::new()))),
             activity_log_direct: Arc::new(RwLock::new(None)),
             control_results: Arc::new(RwLock::new(BTreeMap::new())),
+            investigation: Arc::default(),
+            record_reads: Arc::new(tokio::sync::Semaphore::new(1)),
             alert_intake: Arc::new(RwLock::new(alert_intake::AlertIntakeRuntime::default())),
             alert_intake_settings: Arc::new(alert_intake::AlertIntakeSettings::default()),
         }
@@ -739,6 +758,9 @@ impl MandatoryMonitoringObserverState {
     /// Queues every violation that was not alerted before and saves the queue. `false` means the
     /// queue is only in memory, so the evidence must not be marked as read yet.
     async fn enqueue_findings(&self, findings: &[MandatoryControlFinding]) -> bool {
+        if findings.iter().any(act_course::is_counted) {
+            self.refresh_production_groups(current_unix_ms()).await;
+        }
         let mut log = self.dispatch_log.lock().await;
         let waiting = log.pending.len();
         let mut shadow = 0_u64;
@@ -808,7 +830,7 @@ impl MandatoryMonitoringObserverState {
     /// Sends what is queued. An alert the Console could not store stays queued for the next cycle.
     async fn flush_pending_alerts(&self) {
         let mut log = self.dispatch_log.lock().await;
-        if log.pending.is_empty() && log.completed.is_empty() && log.continued.is_empty() {
+        if log.pending.is_empty() && log.completed.is_empty() && log.continued.is_empty() && log.again.is_empty() {
             return;
         }
         let mut pg_client = self.persistence.checkout_client().await;
@@ -837,16 +859,22 @@ impl MandatoryMonitoringObserverState {
         // Without a database there is no record to complete. A failed write is tried in the next cycle.
         let completed = std::mem::take(&mut log.completed);
         let continued = std::mem::take(&mut log.continued);
+        let again = std::mem::take(&mut log.again);
         if let Some(client) = pg_client.as_mut() {
             for (first, whole) in completed {
                 if amend_security_alert(client, &self.alert_event_of(&first), &first.actor, &self.alert_event_of(&whole)).await.is_err() {
                     log.completed.push((first, whole));
                 }
             }
-            for (first, whole) in continued {
+            let news = continued.into_iter().map(|alert| (alert, false));
+            for ((first, whole), is_worse) in news.chain(again.into_iter().map(|alert| (alert, true))) {
                 let (raised, now) = (self.alert_event_of(&first), self.alert_event_of(&whole));
                 let is_stored = match amend_security_alert(client, &raised, &first.actor, &now).await {
-                    Ok(()) => reopen_security_alert(client, &raised, &first.actor).await,
+                    Ok(()) => match reopen_security_alert(client, &raised, &first.actor).await {
+                        // It is still open, but what was said about it is no longer enough.
+                        Ok(false) if is_worse => forget_told_alert(client, &raised, &first.actor).await.map(|()| true),
+                        other => other,
+                    },
                     Err(code) => Err(code),
                 };
                 match is_stored {
@@ -855,12 +883,14 @@ impl MandatoryMonitoringObserverState {
                         let _ = dispatch_security_alert(Some(client), now, &first.actor).await;
                     }
                     Ok(false) => {}
+                    Err(_) if is_worse => log.again.push((first, whole)),
                     Err(_) => log.continued.push((first, whole)),
                 }
             }
         } else if no_database {
             log.completed = completed;
             log.continued = continued;
+            log.again = again;
         }
         log.unsaved = true;
         self.save_dispatch_log(&mut log).await;
@@ -970,6 +1000,7 @@ impl MandatoryMonitoringObserverState {
         incoming_snapshots.extend(req.arg_snapshot);
         incoming_snapshots.extend(req.arg_snapshots);
 
+        let mut replaced_events: Vec<MandatoryArmEvent> = Vec::new();
         // Idempotency: overlapping Activity Log pulls (10m window every 5m) must not re-inject
         // events already in the rolling ring.
         if !current_arm_events.is_empty() {
@@ -996,7 +1027,17 @@ impl MandatoryMonitoringObserverState {
                 let replaced: BTreeSet<_> =
                     current_arm_events.iter().map(arm_event_key).filter(|k| known.contains_key(k)).collect();
                 if !replaced.is_empty() {
-                    self.rolling_arm_events.write().await.retain(|ev| !replaced.contains(&arm_event_key(ev)));
+                    let mut ring = self.rolling_arm_events.write().await;
+                    replaced_events.extend(ring.iter().filter(|ev| replaced.contains(&arm_event_key(ev))).cloned());
+                    // Older than the ring, but judged: the first copy had no details.
+                    let in_ring: BTreeSet<_> = replaced_events.iter().map(arm_event_key).collect();
+                    replaced_events.extend(
+                        current_arm_events
+                            .iter()
+                            .filter(|ev| replaced.contains(&arm_event_key(ev)) && !in_ring.contains(&arm_event_key(ev)))
+                            .map(breach_investigation::without_details),
+                    );
+                    ring.retain(|ev| !replaced.contains(&arm_event_key(ev)));
                 }
                 if dropped > 0 {
                     let mut m = self.lane_metrics.write().await;
@@ -1050,9 +1091,13 @@ impl MandatoryMonitoringObserverState {
 
         let mut snapshots_to_save = Vec::with_capacity(incoming_snapshots.len());
         let mut infra_drift_observed = !incoming_snapshots.is_empty();
-        for curr_snap in incoming_snapshots {
+        for mut curr_snap in incoming_snapshots {
             let sub_key = curr_snap.subscription_id.trim().to_ascii_lowercase();
             let mut guard = self.previous_arg_by_sub.write().await;
+            if let Some(before) = guard.get(&sub_key) {
+                database_firewalls::keep_known(before, &mut curr_snap);
+            }
+            infra_deltas.append(&mut database_firewalls::already_open(guard.get(&sub_key), &curr_snap, now_ms));
             if let Some(prev_snap) = guard.get(&sub_key) {
                 let mut diffed = diff_arg_snapshots_to_infra_deltas(
                     prev_snap,
@@ -1145,7 +1190,7 @@ impl MandatoryMonitoringObserverState {
             .learned
             .read()
             .await
-            .merge_into_policy(&crate::normal_work::added_to(&self.config.policy), now_ms);
+            .merge_into_policy(&self.policy(), now_ms);
         let mut report = evaluate_mandatory_monitoring(&input, &effective_policy);
         // Multi-workspace read-in-place: non-covered subscriptions and truncated LA results are
         // abstentions, never `Compliant` (abstained findings are not dispatched).
@@ -1158,6 +1203,8 @@ impl MandatoryMonitoringObserverState {
         // The alerts are saved first. Only then may the evidence count as judged, so a stop at any
         // point in between leads to a second look and never to a missed alert.
         let safe = self.enqueue_findings(&report.findings).await;
+        let noted = self.investigate_events(&current_arm_events, &replaced_events, &report.findings, now_ms).await;
+        let safe = safe && noted;
         if !current_arm_events.is_empty() {
             self.push_rolling_arm_events(&current_arm_events, now_ms, safe).await;
             self.emit_attack_chains().await;
@@ -1221,10 +1268,27 @@ impl MandatoryMonitoringObserverState {
                 reason: String::from("non_common_alert_schema_payload"),
             };
         }
+        if let Some(ev) = self.managed_install_in(payload, now_ms).await {
+            let alert_rule = payload.pointer("/data/essentials/alertRule").and_then(Value::as_str).unwrap_or("").to_string();
+            self.push_rolling_arm_events(&[ev], now_ms, true).await;
+            self.alert_intake.write().await.record_alert(now_ms, &alert_rule, false);
+            let mut m = self.lane_metrics.write().await;
+            m.webhook_alerts_received = m.webhook_alerts_received.saturating_add(1);
+            m.webhook_alerts_suppressed = m.webhook_alerts_suppressed.saturating_add(1);
+            return WebhookAlertDispatchResult {
+                schema_valid: true,
+                alert_rule,
+                dispatch_action: String::from("suppressed"),
+                enriched_stopped_state: false,
+                violated_control_ids: Vec::new(),
+                findings: Vec::new(),
+                reason: String::from("extension_installed_by_azure_itself"),
+            };
+        }
         let prior_events = self.rolling_arm_events_snapshot().await;
 
         // Same policy as the polling lanes, so an address the baseline already knows is not "new" here.
-        let policy = self.learned.read().await.merge_into_policy(&crate::normal_work::added_to(&self.config.policy), now_ms);
+        let policy = self.learned.read().await.merge_into_policy(&self.policy(), now_ms);
         let arg_cache = self.previous_arg_by_sub.read().await;
         let (result, parsed_ev) = evaluate_azure_alert_webhook_with_history(
             payload,
@@ -1241,6 +1305,10 @@ impl MandatoryMonitoringObserverState {
             self.enqueue_findings(&result.findings).await
         };
         if let Some(ev) = parsed_ev {
+            // The lane may have read the same act before its alert arrived.
+            let is_known = self.seen_events.read().await.contains_key(&arm_event_hash(&ev));
+            let noted = is_known || self.investigate_events(std::slice::from_ref(&ev), &[], &[], now_ms).await;
+            let safe = safe && noted;
             self.push_rolling_arm_events(&[ev], now_ms, safe).await;
             self.emit_attack_chains().await;
         }
@@ -1274,6 +1342,11 @@ impl MandatoryMonitoringObserverState {
         result
     }
 
+    /// The policy in use: the deployment with what people saved in the Console.
+    pub(crate) fn policy(&self) -> MandatoryMonitoringPolicy {
+        crate::monitoring_settings::in_use(&self.config.policy)
+    }
+
     /// Computes the deterministic Policy-Dependent Readiness Report (`false_healthy_blocked = true`).
     pub async fn build_readiness_report(&self) -> MandatoryMonitoringReadinessReport {
         let (live_observer_connected, _) = self.live_collection_state().await;
@@ -1298,7 +1371,9 @@ impl MandatoryMonitoringObserverState {
             egress_unread_logs: self.egress_state.read().await.unread.clone(),
             alert_intake: self.alert_intake_status().await,
         };
-        evaluate_mandatory_monitoring_readiness(&crate::normal_work::added_to(&self.config.policy), &ctx)
+        // What FDAI learned counts too, or the report asks for a list that nobody has to write.
+        let policy = self.learned.read().await.merge_into_policy(&self.policy(), current_unix_ms());
+        evaluate_mandatory_monitoring_readiness(&policy, &ctx)
     }
 }
 
@@ -1320,6 +1395,7 @@ pub fn build_mandatory_monitoring_routes(state: MandatoryMonitoringObserverState
             "/api/v1/mandatory-monitoring/readiness",
             get(handle_readiness),
         )
+        .merge(breach_investigation::report::routes())
         .route(
             "/api/v1/mandatory-monitoring/alert-intake",
             get(alert_intake::handle_alert_intake),
@@ -1581,8 +1657,9 @@ async fn handle_health(State(state): State<MandatoryMonitoringObserverState>) ->
 async fn handle_readiness(
     State(state): State<MandatoryMonitoringObserverState>,
 ) -> impl IntoResponse {
-    let readiness = state.build_readiness_report().await;
-    (StatusCode::OK, Json(readiness))
+    let mut body = json!(state.build_readiness_report().await);
+    body["deployment_policy"] = crate::monitoring_settings::of_deployment(&state.config.policy, &state.config.policy_source);
+    (StatusCode::OK, Json(body))
 }
 
 async fn handle_evaluate(

@@ -888,7 +888,7 @@ async fn dispatch(
                     Err(error) => return provider_error(state, record, error).await,
                 };
             }
-        } else if !untouched && change.changes_at_once() {
+        } else if !untouched && change.changes_at_once() && !change.is_partly_done(&seen.value) {
             return keep(state, record).await;
         }
     }
@@ -1079,7 +1079,7 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
     if !restored(&seen) && seen.settled {
         let ours = Change::shows(&seen.value, &record["value_after"]);
         let first = record["restoring_at_s"].is_null() || record["undo_waits"] == true;
-        if first && !ours && change.changes_at_once() {
+        if first && !ours && change.changes_at_once() && !change.is_partly_done(&seen.value) {
             record["rolled_back_at_s"] = json!(now_unix_secs());
             step(&mut record, "replaced_by_another_change", "Vidar", "a_newer_value_was_kept");
             state.store.save(&mut record, true).await.map_err(store_failed)?;

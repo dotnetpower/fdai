@@ -1,7 +1,7 @@
 //! Reads the settings the rules judge but Azure Resource Graph does not return with a resource:
 //! diagnostic settings, blob protection, PostgreSQL TLS, SQL encryption and auditing, the age of
-//! Key Vault secrets, disk backup, how privileged subscription roles are granted, and what each
-//! assigned role permits. Resource Graph lists the definitions of custom roles only.
+//! Key Vault secrets, disk backup, how privileged subscription roles are granted, what each assigned
+//! role permits, and where Front Door sends its traffic. Resource Graph lists the definitions of custom roles only.
 //!
 //! Every read is a GET or a Resource Graph query that the `Reader` role allows. A key vault listing
 //! goes through ARM, which returns secret attributes and never a secret value.
@@ -53,6 +53,7 @@ pub(super) enum SettingRead {
     SecretAge,
     PrivilegedRoleGrants,
     RolePermissions,
+    FrontDoorOrigins,
     /// Answered for all disks at once by two Resource Graph queries, never read for one disk.
     DiskBackup,
 }
@@ -72,6 +73,7 @@ fn settings_of(read: SettingRead) -> &'static [&'static str] {
         SettingRead::RolePermissions => {
             &["role_name", "role_actions", "role_not_actions", "role_data_actions", "role_not_data_actions"]
         }
+        SettingRead::FrontDoorOrigins => &["origin_hosts"],
         SettingRead::DiskBackup => &["snapshot_policy_present"],
     }
 }
@@ -93,9 +95,17 @@ fn reads_for(row: &Value) -> Vec<SettingRead> {
         }
         "microsoft.resources/subscriptions" => vec![PrivilegedRoleGrants],
         "microsoft.authorization/roleassignments" => vec![RolePermissions],
+        // Only Front Door Standard and Premium keep their origins in origin groups.
+        "microsoft.cdn/profiles" if is_front_door(row) => vec![FrontDoorOrigins],
         "microsoft.compute/disks" => vec![DiskBackup],
         _ => Vec::new(),
     }
+}
+
+fn is_front_door(row: &Value) -> bool {
+    row.pointer("/sku/name")
+        .and_then(Value::as_str)
+        .is_some_and(|sku| sku.to_ascii_lowercase().ends_with("_azurefrontdoor"))
 }
 
 /// The resource a read asks Azure about. Assignments of one role share a single read.
@@ -278,6 +288,18 @@ impl Reader<'_> {
                     .await?,
             )?,
             SettingRead::RolePermissions => role_permissions(&self.get(id, "2022-04-01").await?)?,
+            SettingRead::FrontDoorOrigins => {
+                const VERSION: &str = "api-version=2024-02-01";
+                let mut origins = Vec::new();
+                for group in self.list(&format!("{id}/originGroups?{VERSION}")).await? {
+                    let name = group["name"].as_str()?;
+                    // One unread group leaves the whole answer out: a part of it reads as complete.
+                    origins.extend(
+                        self.list(&format!("{id}/originGroups/{name}/origins?{VERSION}")).await?,
+                    );
+                }
+                origin_hosts(&origins)
+            }
             SettingRead::DiskBackup => return None,
         };
         match settings {
@@ -389,6 +411,19 @@ fn role_grants(rows: &[Value]) -> Option<Value> {
         }));
     }
     Some(json!({ "role_assignments": grants }))
+}
+
+/// The hosts of the origins that take traffic. Azure keeps a paused origin in the listing.
+fn origin_hosts(origins: &[Value]) -> Value {
+    let hosts: BTreeSet<String> = origins
+        .iter()
+        .map(|origin| &origin["properties"])
+        .filter(|origin| !origin["enabledState"].as_str().is_some_and(|s| s.eq_ignore_ascii_case("disabled")))
+        .filter_map(|origin| origin["hostName"].as_str())
+        .map(|host| host.trim().to_ascii_lowercase())
+        .filter(|host| !host.is_empty())
+        .collect();
+    json!({ "origin_hosts": hosts })
 }
 
 fn role_permissions(answer: &Value) -> Option<Value> {

@@ -793,7 +793,7 @@
       if (low === "no_neighbour_found") return "유사 과거 사례 없음";
       if (low === "no_rule_matches_resource_and_signal_type") return "일치하는 자동화 규칙 없음";
       if (low.indexOf("config_drift control violated") === 0 || low.indexOf(".rego") !== -1) {
-        return "구성 기준선 이탈(Config Drift) 정책 위반이 감지되었습니다.";
+        return "기준 설정을 벗어난 정책 위반이 감지되었습니다.";
       }
       if (low === "hil") return "담당자 승인 필요";
       if (low === "deny" || low === "block") return "정책 차단";

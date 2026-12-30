@@ -2,16 +2,8 @@
        The graph screens keep their own side panels. Opening one writes the item into the address
        and closing it writes detail=closed, so a reload or a shared link shows the same thing. */
     const GOV_DRAWER_ADDRESS = {
-      ontoDetailInspector: { panel: "ontology", item: () => (govOntoViewIs("instance") ? String(window.__ontoSelectedNodeObj?.id || "") : "") },
-      ontoKgDetailInspector: { panel: "ontology", item: () => (liveKgSelectedId ? `kg:${liveKgSelectedId}` : "") },
-      archDetailInspector: { panel: "architecture", item: () => String(selectedArchNodeId || "") },
       wfStepInspector: { panel: "workflow-builder", item: () => govWorkflowStepItem() }
     };
-
-    function govOntoViewIs(view) {
-      const btn = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-btn].is-active');
-      return (btn?.getAttribute("data-graph-view-btn") || "instance") === view;
-    }
 
     function govWorkflowStepItem() {
       const key = String(document.getElementById("wfTemplateSelect")?.value || "");

@@ -103,11 +103,12 @@ pub async fn run_container_image_scan(
         let mut item = f.to_json("live-scan");
         let reach =
             evaluate_code_to_cloud_reachability(repo_id, f.package_name.as_deref(), &workloads);
-        let prio = compute_enterprise_priority(&f.severity, &f.confidence, false, None, &reach);
+        let prio = compute_enterprise_priority(&f.severity, &f.confidence, f.known_exploited, None, &reach);
         let code_reach = f.code_reachability.as_deref().unwrap_or("");
-        let (adj_prio, adj_score, adj_rationale, adj_due) =
+        let (score_tier, adj_score, adj_rationale, _) =
             apply_code_reachability_priority(&prio, code_reach);
         if let Value::Object(ref mut map) = item {
+            let (adj_prio, adj_due) = super::advisory_facts::deadline(map, score_tier);
             map.insert("priority".to_string(), json!(adj_prio));
             map.insert("enterprise_priority".to_string(), json!(adj_prio));
             map.insert("sla_due_days".to_string(), json!(adj_due));
@@ -126,12 +127,13 @@ pub async fn run_container_image_scan(
                 }),
             );
         }
-        curr_fps.push(f.fingerprint);
+        super::image_results::own_identity(&mut item);
+        curr_fps.push(item["fingerprint"].as_str().unwrap_or("").to_string());
         issues_json.push(item);
     }
 
     let run_id = format!("imgscan-{}-{}", repo_id, now_epoch_ms());
-    let prev_fps = fetch_latest_run_fingerprints(db, repo_id).await;
+    let prev_fps = fetch_latest_run_fingerprints(db, repo_id, &format!("image:{target}")).await;
     let lane = ScannerLaneStatus {
         scanner_id: String::from("fdai-image-scanner"),
         installed: true,
@@ -160,7 +162,7 @@ pub async fn run_container_image_scan(
         "installed_unused_vulns": inv_props.get("installedUnusedVulns"),
         "base_image_fix_groups": inv_props.get("baseImageFixGroups"),
         "acr_gap": inv_props.get("acrGap"),
-        "analyzer_coverage_limits": coverage_limits,
+        "analyzer_coverage_limits": &coverage_limits,
         "vulnerability_lists_on_the_way": lists_on_the_way,
         "truncated_findings_count": not_listed,
         "osv_db": read_osv_db_freshness(),
@@ -202,11 +204,12 @@ pub async fn run_container_image_scan(
          (run_id, repo_id, commit_sha, git_ref, trigger_kind, status, prepared_digest, \
           coverage_complete, coverage_receipt, diff_summary, issues_count, sbom_count, \
           secrets_count, issues_json, duration_ms, actor_oid, started_at, completed_at) \
-         VALUES ({}, {}, {}, {}, 'manual', {}, {}, {}, {}::jsonb, {}::jsonb, {}, {}, {}, {}::jsonb, {}, {}, NOW(), NOW());",
+         VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}::jsonb, {}::jsonb, {}, {}, {}, {}::jsonb, {}, {}, NOW(), NOW());",
         pg_quote_literal(&run_id),
         pg_quote_literal(repo_id),
         pg_quote_literal(&commit_sha),
         pg_quote_literal(&target),
+        pg_quote_literal(if actor == IMAGE_SCHEDULE_ACTOR { "schedule" } else { "manual" }),
         pg_quote_literal(if coverage_complete { "completed" } else { "partial" }),
         pg_quote_literal(&prepared_digest),
         if coverage_complete { "TRUE" } else { "FALSE" },
@@ -241,10 +244,11 @@ pub async fn run_container_image_scan(
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let direct = comp.get("direct").and_then(Value::as_bool).unwrap_or(true);
-        let vex = comp
-            .get("vex_status")
-            .and_then(Value::as_str)
-            .unwrap_or("not_affected");
+        // Without a list for its kind, nobody knows whether a package has a vulnerability.
+        let vex = match comp.get("vex_status").and_then(Value::as_str).unwrap_or("not_affected") {
+            "not_affected" if !super::unchecked_images::was_compared(comp, &coverage_limits) => "under_investigation",
+            status => status,
+        };
         let vulns = dedupe_json_string_array(
             comp.get("vulnerability_ids")
                 .cloned()
@@ -477,17 +481,9 @@ pub(super) async fn resolve_real_issues_for_pack(
     requested_ids: &[String],
 ) -> Vec<EnterpriseIssueSummary> {
     let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
-    let runs_sql =
-        "SELECT issues_json::text FROM code_security_scan_run ORDER BY started_at DESC LIMIT 10";
-    if let Ok(res) = db.query_single_readonly(runs_sql).await {
-        for r in &res.rows {
-            if let Some(arr) = parse_json_cell(r, 0).as_array() {
-                for it in arr {
-                    if let Some(iid) = it.get("issue_id").and_then(Value::as_str) {
-                        by_id.entry(iid.to_string()).or_insert_with(|| it.clone());
-                    }
-                }
-            }
+    for it in newest_run_issues(db).await.into_iter().flat_map(|(_, _, issues)| issues) {
+        if let Some(iid) = it.get("issue_id").and_then(Value::as_str).map(String::from) {
+            by_id.entry(iid).or_insert(it);
         }
     }
     let kv_sql =
@@ -887,18 +883,114 @@ async fn query_sbom_rows(
     })
 }
 
+/// What a run looked at: an imported report of one tool, one image, or the source code.
+macro_rules! run_source_sql {
+    () => {
+        "COALESCE('sarif:' || lower(NULLIF(coverage_receipt #>> '{sarif_import,tool_name}', '')), \
+         'image:' || NULLIF(coverage_receipt->>'image_target', ''), 'local_scan')"
+    };
+}
+pub(super) const RUN_SOURCE_SQL: &str = run_source_sql!();
+pub(super) const SOURCE_CODE: &str = "local_scan";
+
+/// The same text as [`RUN_SOURCE_SQL`], for a receipt that was read already.
+fn run_source(receipt: &Value) -> String {
+    let text = |path: &str| receipt.pointer(path).and_then(Value::as_str).filter(|s| !s.is_empty());
+    match (text("/sarif_import/tool_name"), text("/image_target")) {
+        (Some(tool), _) => format!("sarif:{}", tool.to_ascii_lowercase()),
+        (None, Some(image)) => format!("image:{image}"),
+        (None, None) => String::from(SOURCE_CODE),
+    }
+}
+
 /// Newest scan runs. The issue list is read only for the runs that
-/// [`merge_latest_scan_run_issues`] uses: the newest one per repository and source.
-pub(crate) const SCAN_RUNS_SQL: &str = "SELECT run_id, repo_id, commit_sha, git_ref, \
+/// [`merge_latest_scan_run_issues`] uses: the newest one per repository and source. Those come along
+/// however old they are, so many checks of one image never hide what another one still has.
+pub(crate) const SCAN_RUNS_SQL: &str = concat!(
+    "SELECT run_id, repo_id, commit_sha, git_ref, \
      trigger_kind, status, prepared_digest, coverage_complete, coverage_receipt::text, \
      diff_summary::text, issues_count, sbom_count, secrets_count, \
-     CASE WHEN row_number() OVER ( \
-         PARTITION BY lower(repo_id), \
-         COALESCE('sarif:' || lower(NULLIF(coverage_receipt #>> '{sarif_import,tool_name}', '')), 'local_scan') \
-         ORDER BY started_at DESC) = 1 THEN issues_json::text ELSE '[]' END, \
+     CASE WHEN of_source = 1 THEN issues_json::text ELSE '[]' END, \
      duration_ms, actor_oid, \
      to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-     FROM code_security_scan_run ORDER BY started_at DESC LIMIT 25";
+     FROM (SELECT *, row_number() OVER (ORDER BY started_at DESC) AS of_all, \
+         row_number() OVER (PARTITION BY lower(repo_id), ",
+    run_source_sql!(),
+    " \
+         ORDER BY started_at DESC) AS of_source FROM code_security_scan_run) runs \
+     WHERE of_all <= 25 OR of_source = 1 ORDER BY started_at DESC LIMIT 125"
+);
+
+/// What [`SCAN_RUNS_SQL`] and the ten state entries of pushed scans leave out: images and repositories,
+/// their issues, and the issues that the read runs did not store themselves.
+pub(crate) const LEFT_OUT_SQL: &str = concat!(
+    "WITH runs AS (SELECT started_at, issues_count, coverage_receipt->'truncated_findings_count' AS cut, \
+         row_number() OVER (ORDER BY started_at DESC) AS of_all, \
+         row_number() OVER (PARTITION BY lower(repo_id), ",
+    run_source_sql!(),
+    " ORDER BY started_at DESC) AS of_source FROM code_security_scan_run), \
+     listed AS (SELECT *, row_number() OVER (ORDER BY started_at DESC) AS place FROM runs \
+         WHERE of_all <= 25 OR of_source = 1), \
+     pushed AS (SELECT split_part(key, ':', 3) AS repo, value::jsonb->'issues' AS issues, \
+         row_number() OVER (ORDER BY updated_at DESC) AS place FROM state_kv \
+         WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%'), \
+     newest AS (SELECT DISTINCT ON (repo) * FROM pushed ORDER BY repo, place), \
+     unread AS (SELECT issues_count::bigint AS issues FROM listed WHERE of_source = 1 AND place > 125 \
+         UNION ALL SELECT CASE WHEN jsonb_typeof(issues) = 'array' THEN jsonb_array_length(issues) ELSE 0 END \
+         FROM newest WHERE place > 10) \
+     SELECT count(*), COALESCE(sum(issues), 0)::bigint, \
+         (SELECT COALESCE(sum(CASE WHEN jsonb_typeof(cut) = 'number' THEN (cut #>> '{}')::numeric ELSE 0 END), 0)::bigint \
+          FROM listed WHERE of_source = 1 AND place <= 125) FROM unread"
+);
+
+/// Repository, issues and time of the newest run of every repository, image and imported tool. One run
+/// per repository is not enough: all images share one repository, so all but one image would be missing.
+pub(crate) const NEWEST_RUNS_SQL: &str = concat!(
+    "SELECT repo_id, issues_json::text, to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+     FROM (SELECT DISTINCT ON (lower(repo_id), ",
+    run_source_sql!(),
+    ") repo_id, issues_json, started_at FROM code_security_scan_run ORDER BY lower(repo_id), ",
+    run_source_sql!(),
+    ", started_at DESC) newest ORDER BY started_at DESC LIMIT 125"
+);
+
+/// The runs of [`NEWEST_RUNS_SQL`] as `(repository, time, issues)`.
+pub(crate) async fn newest_run_issues(db: &DbHandle) -> Vec<(String, String, Vec<Value>)> {
+    let Ok(runs) = db.query_single_readonly(NEWEST_RUNS_SQL).await else {
+        return Vec::new();
+    };
+    runs.rows
+        .iter()
+        .map(|row| {
+            let Value::Array(mut issues) = parse_json_cell(row, 1) else {
+                return (cell_str(row, 0), cell_str(row, 2), Vec::new());
+            };
+            issues.iter_mut().for_each(super::image_results::own_identity);
+            (cell_str(row, 0), cell_str(row, 2), issues)
+        })
+        .collect()
+}
+
+/// Where an issue was found. Two scanners that report the same key found the same problem. The same
+/// package in two images is two problems, because each image needs its own fix.
+fn location_key(item: &Value, repo_id: &str) -> Option<String> {
+    let text = |name: &str| item.get(name).and_then(Value::as_str);
+    let repo = text("repo").unwrap_or(repo_id).to_ascii_lowercase();
+    let file = text("file_path").unwrap_or("").replace('\\', "/");
+    let line = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
+    let class = canonical_weakness_class(text("weakness_class").unwrap_or(""));
+    if repo.is_empty() || file.is_empty() || line <= 0 || class.is_empty() {
+        return None;
+    }
+    let image = text("image_target").unwrap_or("");
+    let place = format!("{repo}|{image}|{file}|{line}|{class}");
+    if class != "vulnerable_dependency" {
+        return Some(place);
+    }
+    let advisory = item.pointer("/advisory_ids/0").and_then(Value::as_str).or(text("rule_id")).unwrap_or("");
+    let package = text("package_name").unwrap_or("");
+    Some(format!("{place}|{}|{}", advisory.to_ascii_lowercase(), package.to_ascii_lowercase()))
+}
 
 /// Adds the issues of the newest scan runs to `code_issues` and returns the run history.
 pub(crate) fn merge_latest_scan_run_issues(
@@ -919,41 +1011,7 @@ pub(crate) fn merge_latest_scan_run_issues(
         .collect();
     let mut loc_idx: BTreeMap<String, usize> = BTreeMap::new();
     for (idx, item) in code_issues.iter().enumerate() {
-        let rp = item
-            .get("repo")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let fp = item
-            .get("file_path")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .replace('\\', "/");
-        let ln = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
-        let wc = canonical_weakness_class(
-            item.get("weakness_class")
-                .and_then(Value::as_str)
-                .unwrap_or(""),
-        );
-        if !rp.is_empty() && !fp.is_empty() && ln > 0 && !wc.is_empty() {
-            let key = if wc == "vulnerable_dependency" {
-                let adv = item
-                    .get("advisory_ids")
-                    .and_then(Value::as_array)
-                    .and_then(|a| a.first())
-                    .and_then(Value::as_str)
-                    .or_else(|| item.get("rule_id").and_then(Value::as_str))
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                let pkg_k = item
-                    .get("package_name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                format!("{rp}|{fp}|{ln}|{wc}|{adv}|{pkg_k}")
-            } else {
-                format!("{rp}|{fp}|{ln}|{wc}")
-            };
+        if let Some(key) = location_key(item, "") {
             loc_idx.insert(key, idx);
         }
     }
@@ -966,63 +1024,18 @@ pub(crate) fn merge_latest_scan_run_issues(
             let commit_sha = cell_str(r, 2);
             let started_at = cell_str(r, 16);
             let cov_receipt = parse_json_cell(r, 8);
-            let channel = if let Some(tool) = cov_receipt
-                .pointer("/sarif_import/tool_name")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                format!("sarif:{}", tool.to_ascii_lowercase())
-            } else {
-                String::from("local_scan")
-            };
+            let channel = run_source(&cov_receipt);
             let is_latest_for_channel =
                 seen_channels.insert((repo_id.to_ascii_lowercase(), channel));
             if is_latest_for_channel {
-                if let Some(arr) = parse_json_cell(r, 13).as_array() {
+                if let Some(arr) = parse_json_cell(r, 13).as_array_mut() {
                     for item in arr {
+                        super::image_results::own_identity(item);
                         let iid = item.get("issue_id").and_then(Value::as_str).unwrap_or("");
                         if iid.is_empty() {
                             continue;
                         }
-                        let rp = item
-                            .get("repo")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&repo_id)
-                            .to_ascii_lowercase();
-                        let fp = item
-                            .get("file_path")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .replace('\\', "/");
-                        let ln = item.get("start_line").and_then(Value::as_i64).unwrap_or(0);
-                        let wc = canonical_weakness_class(
-                            item.get("weakness_class")
-                                .and_then(Value::as_str)
-                                .unwrap_or(""),
-                        );
-                        let loc_key =
-                            if !rp.is_empty() && !fp.is_empty() && ln > 0 && !wc.is_empty() {
-                                if wc == "vulnerable_dependency" {
-                                    let adv = item
-                                        .get("advisory_ids")
-                                        .and_then(Value::as_array)
-                                        .and_then(|a| a.first())
-                                        .and_then(Value::as_str)
-                                        .or_else(|| item.get("rule_id").and_then(Value::as_str))
-                                        .unwrap_or("")
-                                        .to_ascii_lowercase();
-                                    let pkg_k = item
-                                        .get("package_name")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .to_ascii_lowercase();
-                                    Some(format!("{rp}|{fp}|{ln}|{wc}|{adv}|{pkg_k}"))
-                                } else {
-                                    Some(format!("{rp}|{fp}|{ln}|{wc}"))
-                                }
-                            } else {
-                                None
-                            };
+                        let loc_key = location_key(item, &repo_id);
                         if let Some(ref lk) = loc_key {
                             if let Some(&ex_idx) = loc_idx.get(lk) {
                                 if let Some(Value::Object(ref mut ex_map)) =
@@ -1113,6 +1126,7 @@ pub(crate) fn merge_latest_scan_run_issues(
             }));
         }
     }
+    super::advisory_facts::align_severity(code_issues);
     scan_runs
 }
 
@@ -1124,22 +1138,14 @@ pub async fn enrich_and_build_enterprise_posture(
     repo_root: &Path,
     code_issues: &mut Vec<Value>,
 ) -> Value {
-    let adj_sql = format!("SELECT DISTINCT ON (issue_id) adjudication_id, issue_id, repo_id, decision, \
-                          rationale, actor_oid, approver_oid, assignee, \
-                          COALESCE(EXTRACT(EPOCH FROM expires_at)::bigint, 0), \
-                          COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-                          requires_rescan_verification, audit_digest, \
-                          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                          {RISK_APPROVED_SQL} \
-                   FROM code_security_adjudication a \
-                   ORDER BY issue_id, created_at DESC LIMIT 500");
+    let adj_sql = super::decisions::decisions_sql();
     let pack_sql = "SELECT pack_id, group_id, repo_id, provider_id, mode, issue_ids::text, \
                            pack_digest, safeguards_json::text, actor_oid, \
                            COALESCE(rescan_verified_run_id, ''), \
                            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM code_security_remediation_pack ORDER BY created_at DESC LIMIT 30";
 
-    let (workloads, repos, (policy_struct, policy_json), sbom_bundle, runs_res, adj_res, pack_res) = tokio::join!(
+    let (workloads, repos, (policy_struct, policy_json), sbom_bundle, runs_res, adj_res, pack_res, running, cve_list) = tokio::join!(
         fetch_live_ontology_workloads(db),
         list_repositories(db),
         fetch_policy(db),
@@ -1147,28 +1153,9 @@ pub async fn enrich_and_build_enterprise_posture(
         db.query_single_readonly(SCAN_RUNS_SQL),
         db.query_single_readonly(&adj_sql),
         db.query_single_readonly(pack_sql),
+        super::running_images::load(db),
+        crate::repos::governance::load_effective_cve_catalog_async(db),
     );
-
-    let policy_sla_due_days = |prio: &str| -> i64 {
-        match prio {
-            "P0" => policy_json
-                .get("sla_p0_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(3),
-            "P1" => policy_json
-                .get("sla_p1_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(14),
-            "P2" => policy_json
-                .get("sla_p2_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(30),
-            _ => policy_json
-                .get("sla_p3_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(90),
-        }
-    };
 
     let forbidden_license_repos: BTreeSet<String> = sbom_bundle
         .get("components")
@@ -1194,56 +1181,21 @@ pub async fn enrich_and_build_enterprise_posture(
         runs_res.as_ref().map_or(&[][..], |r| &r.rows),
         &workloads,
     );
+    super::advisory_facts::mark_used_in_attacks(code_issues, &cve_list.entry_cisa_kev);
+    super::advisory_facts::add_running(code_issues, &running, &workloads);
+    super::fixed_versions::add(code_issues).await;
 
-    // Index latest adjudications & evaluate automatic TTL expiration.
-    let now_s = now_epoch_s();
-    let mut adj_by_issue: BTreeMap<String, Value> = BTreeMap::new();
-    let mut expiring_soon_count: usize = 0;
-    let mut expired_reopened_count: usize = 0;
-    let mut suppressed_count: usize = 0;
-    let mut adjudications_list: Vec<Value> = Vec::new();
-    if let Ok(adjs) = adj_res {
-        for r in &adjs.rows {
-            let iid = cell_str(r, 1);
-            let mut decision = cell_str(r, 3);
-            let exp_epoch = cell_i64(r, 8).unwrap_or(0);
-            let exp_iso = cell_str(r, 9);
-            let mut expired = false;
-            if decision == "accepted_risk" && exp_epoch > 0 {
-                if exp_epoch <= now_s {
-                    expired = true;
-                    expired_reopened_count += 1;
-                    decision = String::from("open");
-                } else if exp_epoch - now_s <= 7 * 86_400 {
-                    expiring_soon_count += 1;
-                }
-            }
-            let approved = cell_str(r, 13) == "t";
-            if decision == "accepted_risk" && !approved {
-                decision = String::from("risk_acceptance_requested");
-            }
-            if matches!(decision.as_str(), "false_positive" | "accepted_risk") {
-                suppressed_count += 1;
-            }
-            let obj = json!({
-                "adjudication_id": cell_str(r, 0),
-                "issue_id": iid,
-                "repo_id": cell_str(r, 2),
-                "decision": decision,
-                "rationale": cell_str(r, 4),
-                "actor_oid": cell_str(r, 5),
-                "approver_oid": if approved { cell_str(r, 6) } else { String::new() },
-                "assignee": cell_str(r, 7),
-                "expires_at": exp_iso,
-                "expired": expired,
-                "requires_rescan_verification": cell_str(r, 10) == "t",
-                "audit_digest": cell_str(r, 11),
-                "created_at": cell_str(r, 12)
-            });
-            adj_by_issue.insert(iid, obj.clone());
-            adjudications_list.push(obj);
-        }
-    }
+    let adjudications_list = super::decisions::current(adj_res.as_ref().map_or(&[][..], |r| &r.rows));
+    let mut adj_by_issue = super::decisions::by_issue(&adjudications_list);
+
+    let earlier = super::earlier_decisions::apply(db, code_issues, &mut adj_by_issue).await;
+    let counted = |test: fn(&Value) -> bool| {
+        let current = |adj: &&Value| adj["issue_id"].as_str().and_then(|id| earlier.get(id)) != Some(&false);
+        adjudications_list.iter().filter(current).filter(|adj| test(adj)).count()
+    };
+    let suppressed_count = counted(|adj| matches!(adj["decision"].as_str(), Some("false_positive" | "accepted_risk")));
+    let expiring_soon_count = counted(|adj| adj["expires_soon"] == true);
+    let expired_reopened_count = counted(|adj| adj["expired"] == true);
 
     // Enrich EVERY issue with Code-to-Cloud reachability, 5-axis priority, and adjudication state.
     let mut reach_exposed: usize = 0;
@@ -1289,7 +1241,8 @@ pub async fn enrich_and_build_enterprise_posture(
             .unwrap_or(false);
         let epss = map.get("epss_score").and_then(Value::as_f64);
 
-        let reach = evaluate_code_to_cloud_reachability(&repo, pkg.as_deref(), &workloads);
+        let reach = super::advisory_facts::reach_of_image(map)
+            .unwrap_or_else(|| evaluate_code_to_cloud_reachability(&repo, pkg.as_deref(), &workloads));
         match reach.exposure_label.as_str() {
             "deployed_internet_exposed" => reach_exposed += 1,
             "deployed_internet_waf_mitigated" => reach_waf += 1,
@@ -1307,9 +1260,9 @@ pub async fn enrich_and_build_enterprise_posture(
             "transitive_only" => sca_transitive_only_count += 1,
             _ => {}
         }
-        let (adj_prio, adj_score, adj_rationale, _) =
+        let (score_tier, adj_score, adj_rationale, _) =
             apply_code_reachability_priority(&prio, code_reach);
-        let due_days = policy_sla_due_days(adj_prio);
+        let (adj_prio, due_days) = super::advisory_facts::deadline(map, score_tier);
         let lic_forb = forbidden_license_repos.contains(&repo);
         map.insert(
             "reachability".to_string(),
@@ -1322,6 +1275,7 @@ pub async fn enrich_and_build_enterprise_posture(
                 "unless_guards": reach.unless_guards
             }),
         );
+        map.insert("priority".to_string(), json!(adj_prio));
         map.insert("enterprise_priority".to_string(), json!(adj_prio));
         map.insert("sla_due_days".to_string(), json!(due_days));
         map.insert("risk_score_100".to_string(), json!(adj_score));
@@ -1361,7 +1315,7 @@ pub async fn enrich_and_build_enterprise_posture(
             weakness_class: wc,
             fix_site: site,
             severity: sev,
-            priority: prio.priority,
+            priority: String::from(adj_prio),
             known_exploited: kev,
             license_forbidden: lic_forb,
             active_secret: map
@@ -1478,6 +1432,10 @@ pub async fn enrich_and_build_enterprise_posture(
 
     let mut env = Map::new();
     env.insert(
+        "running_images".to_string(),
+        json!({ "read": running.read, "unread_clusters": running.unread_clusters }),
+    );
+    env.insert(
         "ontology_workloads_evaluated".to_string(),
         json!(workloads.len()),
     );
@@ -1540,7 +1498,9 @@ pub async fn enrich_and_build_enterprise_posture(
             "fail_closed": approved_providers.is_empty()
         }),
     );
-    env.insert("osv_db_freshness".to_string(), read_osv_db_freshness());
+    let lists = read_osv_db_freshness();
+    env.insert("unchecked_images".to_string(), json!(super::unchecked_images::unchecked_images(&scan_runs, &lists)));
+    env.insert("osv_db_freshness".to_string(), lists);
     env.insert(
         "scanner_inventory".to_string(),
         json!(detect_installed_scanners_with_root(repo_root)),

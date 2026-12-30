@@ -84,14 +84,15 @@ records; it never means that an unqueried source is healthy.
 
 The `service-health` source reads every event type in a 30-day window and keeps one lifecycle
 record per tracking id and hashed subscription scope. It reads the tracking id, event type, status,
-title, event level, impact start time, and last update time, each bounded in length. It never stores
-the free-text body.
+title, event level, impact start time, last update time, and the affected services and regions, each
+bounded in length. It never stores the free-text body.
 
 | Observation | Result |
 |-------------|--------|
 | New `Active` event | Opened and alerted |
-| Still `Active` | Updated; alerted again once per UTC day |
-| Explicit `Resolved` status | Resolved through the alert resolve path |
+| Still `Active` | Updated without another message |
+| `Active` in another subscription | Added to the same alert; sent again only when the alert was already acknowledged |
+| Explicit `Resolved` status | Resolved through the alert resolve path when no subscription is affected anymore |
 | `Active` after `Resolved` | Reopened and alerted |
 | Event absent from the read | Unchanged; absence never resolves |
 | Failed or truncated read | Unchanged; recorded as a source gap |
@@ -106,8 +107,24 @@ the free-text body.
 | Any other value | `service_health_unclassified` | Low |
 
 Low alerts are recorded for the Console without webhook or email dispatch. Only active
-`ServiceIssue` events count as degraded items. An alert that an operator already acknowledged keeps
-that state when its event resolves.
+`ServiceIssue` events count as degraded items, and one outage counts once however many subscriptions
+it affects. An alert resolves with its event, also after an operator acknowledged it.
+
+One event is one alert for every subscription it affects. After each cycle Core compares the active
+events of all scopes with the open alerts, and merges alerts that an earlier version raised per
+subscription without sending a message. The alert names the affected subscriptions, services, and
+regions.
+
+The affected resources come from one Azure Resource Graph query over `servicehealthresources` per
+cycle. The alert keeps a short list of resource IDs and the full count, and nothing else about them.
+It never infers a resource from a service or region:
+
+| Answer | What the alert says |
+|--------|---------------------|
+| Resources named | The resources and their count; those outside the allowed resource groups are only counted |
+| No resource named | Azure names no resource for this event |
+| No resource named for a security advisory | Azure names no resource, or the identity lacks the role that Azure requires for security advisory details |
+| Failed or partial query | The earlier answer stays; without one, the resources could not be read |
 
 State is stored in `state_kv` under `observation-campaign:service-health:<scope>`, so resolution also
 works after a restart. It holds at most 256 events per scope and drops the oldest resolved entries
@@ -121,6 +138,32 @@ The Console Advisor screen and chat read this state without changing it. They re
 events only when every tracked scope has a complete read within the source freshness budget, and
 otherwise label the view as out of date, partly missing, or not measured. The state row decides
 status and completeness; the `ServiceHealthEvent` ontology row only adds the title and times.
+
+### Resource and backup alerts
+
+A lasting problem has one alert per affected thing, so two problems never hide each other. The stored
+alert decides whether people hear about it, so neither time nor a restart of Core repeats a message.
+
+| Observation | Alert |
+|-------------|-------|
+| Resource `Unavailable` or `Degraded` | One alert per resource |
+| Last finished backup or restore job of an item failed | One alert per protected item and operation |
+| Recovery Services vault in the `Failed` provisioning state | One alert per vault |
+| Inbound NSG rule that opens port 22, 1433, 3389, 5432, or 6379 to the internet | One alert per rule |
+
+A message is sent when a problem begins, begins again after it ended, or gets more severe, when a job
+fails again after an operator acknowledged the earlier failure, and when an NSG rule opens a further
+port. Otherwise the alert is updated without a message. It ends when Azure reports the resource as
+available, a later job of the item succeeds, or a complete read no longer lists the failure or the open
+rule. An unknown state, an unread vault, stale NSG rules, and an incomplete list end nothing.
+
+Alerts of the same kind and severity that begin in the same cycle share one message per subscription,
+which lists each of them. The message leaves in that cycle and never waits for further alerts. Chat apps
+get as many lines as fit and the count of the rest, and the Console keeps every record.
+
+An NSG rule counts as open when its source is any address, also in a list or a port range. A port that an
+earlier rule denies to everybody is not reported. Azure Resource Health moves the time of the last change with every read, so that time
+is not used to recognize a new problem.
 
 ## Permission and coverage model
 

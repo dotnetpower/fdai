@@ -3,17 +3,17 @@ translation_of: service-graduation-and-ownership.md
 translation_source_sha: b99ab8a8b3da39de1e42c0b9248876ce6d33be0d
 translation_revised: 2026-11-30
 ---
-# 서비스 승격과 데이터 소유권
+# 서비스 전환과 데이터 소유권
 
 이 문서는 FDAI 패키지를 독립 배포 서비스로 전환할 수 있는 시점을 결정합니다. 또한 프로세스
 분리가 숨은 권한 또는 두 번째 쓰기 담당을 만들지 않도록 프로세스 간 계약, 영속 데이터,
 신원, 이행을 할당합니다.
 
-> **결정 범위:** 패키지 경계가 서비스를 의미하지는 않습니다. 승격에는 측정된 forcing
+> **결정 범위:** 패키지 경계가 서비스를 의미하지는 않습니다. 실제 적용 전환에는 측정된 forcing
 > 트리거 하나와 아래의 모든 준비 상태 게이트가 필요합니다. 근거가 없으면 보류하고 권한,
 > 소유권, 전송 계층 또는 롤백 위반이 있으면 거절합니다.
 >
-> **근거 범위:** Synthetic 테스트는 mechanics를 증명합니다. 운영 규모 증가는 승격할
+> **근거 범위:** Synthetic 테스트는 mechanics를 증명합니다. 운영 규모 증가는 실제 적용으로 전환할
 > 정확한 이미지, 토폴로지, 신원, 스키마, 계약 버전의 현재 staging 또는 실제 운영 smoke
 > 근거가 필요합니다.
 >
@@ -43,8 +43,8 @@ translation_revised: 2026-11-30
 | 영역 | 상태 | 근거 | 참고 |
 |------|------|------|------|
 | Pod 수명 주기 탐지 축약과 프로젝션 분리 | Rust에 없음 | Python 모듈은 제거했습니다 | 설계에서는 Core가 축약과 `runtime:detection-lifecycle:` 단일 기록자를 소유하고, Operator 서비스는 저장된 프로젝션을 검증하고 집계해 기존 인증된 `/detection-readiness` 계열에 제공하며 이를 위해 어떤 `fdai.*` 모듈도 가져오지 않습니다. 저장된 행에 결함이 있으면 판독기가 재해석하지 않고 명시된 사유와 함께 해당 구획을 사용 불가로 만듭니다. |
-| 5개 서비스 승격 결정과 권한 전환 | validated | `config/independent-services.json`; [서비스 분해 근거 로그](service-decomposition-execution-plan-ko.md#근거-로그) | 필수 및 승인된 서비스 후보는 정확한 토폴로지, 신원, 상태, 롤백 및 원격 전이 근거를 완료했습니다. |
-| 시스템 지식 서비스 후보 | in-progress | [`services_rs/system-knowledge-service/`](../../../services_rs/system-knowledge-service) | 검증된 5개 서비스 기준선을 바꾸지 않고 상호 배타적인 Bot Framework 및 Team 범위 Outgoing Webhook transport를 지원하는 독립 읽기 전용 패키지와 이미지를 구현했습니다. 운영 승격 근거는 남아 있습니다. |
+| 5개 서비스 전환 결정과 권한 전환 | validated | `config/independent-services.json`; [서비스 분해 근거 로그](service-decomposition-execution-plan-ko.md#근거-로그) | 필수 및 승인된 서비스 후보는 정확한 토폴로지, 신원, 상태, 롤백 및 원격 전이 근거를 완료했습니다. |
+| 시스템 지식 서비스 후보 | in-progress | [`services_rs/system-knowledge-service/`](../../../services_rs/system-knowledge-service) | 검증된 5개 서비스 기준선을 바꾸지 않고 상호 배타적인 Bot Framework 및 Team 범위 Outgoing Webhook transport를 지원하는 독립 읽기 전용 패키지와 이미지를 구현했습니다. 운영 전환 근거는 남아 있습니다. |
 | 단일 쓰기 담당 데이터 소유권과 서비스 migration 가지 | validated | [`migrations/services/`](../../../migrations/services); 실행 계획의 독립 서비스 도입 및 peer-isolation 근거 | 5개 migration 가지와 서비스 역할은 보호된 N/N-1/N 전이 전체에서 겹치지 않는 쓰기 담당 소유권을 유지합니다. |
 | 버전이 지정된 프로세스 간 계약과 격리된 신원 | validated | [`services_rs/`](../../../services_rs); [`infra/services/`](../../../infra/services); IS-03, IS-05, IS-07 및 IS-09 근거 | 서비스 분포는 다른 서비스 구현을 가져오지 않고 공유 계약 SDK를 소비하며 Isolated 실행기만 효과 권한을 보유할 수 있습니다. |
 | 보류 및 거절된 향후 후보 | deferred | [후보 결정](#후보-결정) | Operator 애플리케이션, 읽기, SSE 분리 및 background 읽기 작업은 측정된 강제 트리거와 완전한 게이트 근거가 생길 때까지 보류됩니다. A3 channel edge는 별도 구현 gate가 있는 non-distribution adapter workload로 승인했습니다. Ad hoc 제어 루프 서비스 분리는 계속 거절됩니다. |
@@ -61,28 +61,28 @@ CI `34928980843`이 통과한 보호된 main `91ff893cb` 병합 후의 카탈로
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
-| 2026-09-15 | implemented | 금지된 Operator 또는 격리 실행기 가져오기 경계는 유지하면서 알림 런타임 구성·중계 모듈 10개를 정확한 Core wheel 목록에 등록했습니다. | `current change`; [Core 패키징 테스트](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/services/test_core_service_package.py). | wheel은 소스 패키징이며 런타임 승격이나 배포 근거가 아닙니다. |
+| 2026-09-15 | implemented | 금지된 Operator 또는 격리 실행기 가져오기 경계는 유지하면서 알림 런타임 구성·중계 모듈 10개를 정확한 Core wheel 목록에 등록했습니다. | `current change`; [Core 패키징 테스트](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/services/test_core_service_package.py). | wheel은 소스 패키징이며 런타임 실제 적용 전환이나 배포 근거가 아닙니다. |
 | 2026-09-15 | implemented | Operator 소유의 알림 PostgreSQL 통합 테스트를 추가하고 실제 드라이버에 맞게 발신함 네임스페이스를 매개변수화했습니다. | `current change`; [PostgreSQL 알림 검사](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests/test_alert_quality_postgres.py) 4개를 일회용 로컬 데이터베이스의 `fdai_operator` 역할로 실행하여 건너뛴 검사 없이 통과했습니다. | 최소 상태 저장 연산을 검증했으며 전체 서비스 마이그레이션이나 배포 신원은 검증하지 않았습니다. |
-| 2026-09-15 | implemented | 서명된 알림 결과의 선확정과 재생 테스트를 Operator 통합 테스트 그룹에 등록했습니다. 최종 수신함과 범위별 조회 결과의 작성자는 Operator 하나로 유지합니다. | `current change`; [브리지 테스트](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests/test_alert_quality_bridge.py) 3개 통과. | 데이터베이스 동시성과 운영 증적은 알림 조정 원장의 남은 작업이며 서비스나 권한은 변경하지 않았습니다. |
+| 2026-09-15 | implemented | 서명된 알림 결과의 선확정과 재생 테스트를 Operator 통합 테스트 그룹에 등록했습니다. 최종 수신함과 범위별 조회 결과의 작성자는 Operator 하나로 유지합니다. | `current change`; [브리지 테스트](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests/test_alert_quality_bridge.py) 3개 통과. | 데이터베이스 동시성과 운영 근거는 알림 조정 원장의 남은 작업이며 서비스나 권한은 변경하지 않았습니다. |
 | 2026-09-14 | implemented | 검토된 신원 안내를 최신 보호 출처 리비전에 rebase한 뒤 System Knowledge 카탈로그를 다시 생성했습니다. | `current change`, 생성된 카탈로그, 번역 동등성 및 파생 출처 게이트. | 서비스 경계, 쓰기 담당 또는 권한은 변경되지 않았습니다. |
 | 2026-09-14 | implemented | 검토된 사람 신원 안내가 변경되어 파생된 System Knowledge 카탈로그를 새로 고쳤습니다. | `current change`, 생성된 카탈로그와 파생 출처 게이트. | 서비스 경계, 쓰기 담당 또는 권한은 변경되지 않았습니다. |
 | 2026-09-13 | implemented | 자율성 측정 변환 결과 테스트를 Operator 단위 테스트 모음에 등록하고, 보존된 가용성 상태 회귀 검사를 검토된 공급자 기능 분류와 일치시켰습니다. | `current change`, `tests/integration/service-suites.json`, 집중 서비스 모음 및 기록 상태 검사 통과 | 서비스 경계, 쓰기 담당 또는 권한은 변경되지 않았습니다. |
-| 2026-09-12 | implemented | 새 Operator Dashboard 집계 및 출처 테스트를 소유 서비스 스위트에 등록했습니다. | `current change`, 서비스 스위트 소유권 테스트 통과. | 이 테스트 등록에는 서비스 승격 또는 권한 변경 잔여 작업이 없습니다. |
+| 2026-09-12 | implemented | 새 Operator Dashboard 집계 및 출처 테스트를 소유 서비스 스위트에 등록했습니다. | `current change`, 서비스 스위트 소유권 테스트 통과. | 이 테스트 등록에는 서비스 전환 또는 권한 변경 잔여 작업이 없습니다. |
 | 2026-09-11 | implemented | 복구 결정 및 semantic coverage 레코드 변경 뒤 파생 System Knowledge catalog를 갱신했습니다. | `current change`; 파생 소스 gate. | 서비스 권한 변경은 없습니다. |
 | 2026-09-11 | implemented | 최종 upstream rebase 뒤 파생 System Knowledge catalog를 갱신하고 Core runtime module 2개를 wheel inventory에 등록했습니다. | `current change`; 집중 catalog 및 Core package 테스트 11개 통과. | 안전조건 runtime module의 package 잔여 작업은 없습니다. |
 | 2026-09-11 | implemented | payload 신원을 신뢰하지 않고 Core 복구 관측 수신을 명시적인 배포 구성 신뢰 observer 신원에 결속했습니다. | `current change`; Core 서비스 Terraform, observer ingress, 운영 writer 테스트. | 배포 신원의 통제된 런타임 근거를 보존합니다. |
 | 2026-09-11 | implemented | Core의 정확한 안전조건 묶음에 대한 Isolated 실행기 읽기 전용 접근을 추가하고 명시적 Core 이행 의존성과 일치하는 JSONB 인덱스를 결속했습니다. 기본 효과 서비스는 기존 결속되지 않은 명령을 차단하며, 권한 전환 중에만 사용할 수 있는 제한된 업그레이드 또는 rollback 전환 플래그는 기본값이 꺼짐입니다. | `current change`; Isolated 묶음 resolver, 이행, 소유권 매니페스트, 서비스 Terraform, 런타임 구성, 집중 rollout 테스트. | 최종 revision에서 전환을 끈 상태의 통제된 서비스 간 rollout 근거를 보존합니다. |
 | 2026-09-11 | implemented | 서비스 소유 테스트 모음 매니페스트에서 Isolated 실행기 기한 helper 테스트를 unit 범위로, 안전조건 묶음 재검증 테스트를 contract 범위로 등록했습니다. | `current change`; `tests/integration/service-suites.json`; 집중 서비스 모음 소유권 테스트 29개 통과. | 모든 새 서비스 테스트를 정확히 하나의 서비스 소유 그룹에 할당합니다. |
 | 2026-09-11 | implemented | 안전조건 결속 실행기 명령 및 관측 스키마 변경 뒤 저장소 소유 Python 및 Console TypeScript 서비스 계약 변환 결과를 다시 생성했습니다. 5개 서비스 토폴로지와 권한 할당은 바뀌지 않았습니다. | `current change`; [`generate_service_contracts.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/contracts/generate_service_contracts.py); 집중 생성 drift 테스트. | 새 명령을 운영에서 활성화하기 전에 통제된 서비스 간 근거를 보존합니다. |
-| 2026-09-11 | implemented | Isolated 실행기 기한 검사를 timezone-aware 단일 경계로 통합하고 정확한 기한 시각에는 새 프로바이더 호출 전에 만료되도록 했습니다. | `current change`; [`effect_safety.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/isolated-executor/src/fdai_executor_service/effect_safety.py); Isolated 실행기 효과 안전성 테스트. | 승격된 서비스 revision에서 통제된 기한 및 프로바이더 상태 조정 근거를 보존합니다. |
+| 2026-09-11 | implemented | Isolated 실행기 기한 검사를 timezone-aware 단일 경계로 통합하고 정확한 기한 시각에는 새 프로바이더 호출 전에 만료되도록 했습니다. | `current change`; [`effect_safety.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/isolated-executor/src/fdai_executor_service/effect_safety.py); Isolated 실행기 효과 안전성 테스트. | 실제 적용으로 전환된 서비스 revision에서 통제된 기한 및 프로바이더 상태 조정 근거를 보존합니다. |
 | 2026-09-11 | implemented | 브로커 역압 시 범위가 제한된 각 outbox claim이 전체 테이블 스캔으로 바뀌지 않도록 미발행 증적 전용 Isolated 실행기 소유 부분 인덱스를 추가했습니다. 이행은 서비스 가지의 최신 revision을 따르며 명시적인 rollback을 제공합니다. | `current change`; `executor_outbox_pending_index_20260911`; 집중 서비스 이행 inventory 검사. | 정확히 배포된 이행 revision에서 통제된 런타임 큐 깊이와 claim 지연 시간 근거를 보존합니다. |
-| 2026-09-09 | in-progress | 저장소 지식을 Core, Operator Service 또는 A3 edge에 합치지 않고 시스템 지식 서비스를 여섯 번째 읽기 전용 후보로 승인하고 구현했습니다. | `current change`, 패키지, 계약, 카탈로그, Teams 멘션, 원장, 이미지 및 집중 검사 경로입니다. | 운영 승격 전에 persistent volume, 신원, 비용, 프로바이더 canary, 비활성화 및 15분 이내 롤백 근거를 기록합니다. |
-| 2026-09-06 | validated | 서비스, 작성자 또는 서비스 간 구현 가져오기를 추가하지 않고 기존 Core, delivery, Operator 및 Console 소유권에 이유 기반 기록 Resource 상태를 추가했습니다. | `current change`, 집중 경계 검사, 로컬 PostgreSQL로 실제 ARG 수집 및 인증된 표준 포트 브라우저 검증이 통과했습니다. | 범위가 제한된 이 읽기 경로에는 서비스 승격 작업이 남아 있지 않습니다. |
+| 2026-09-09 | in-progress | 저장소 지식을 Core, Operator Service 또는 A3 edge에 합치지 않고 시스템 지식 서비스를 여섯 번째 읽기 전용 후보로 승인하고 구현했습니다. | `current change`, 패키지, 계약, 카탈로그, Teams 멘션, 원장, 이미지 및 집중 검사 경로입니다. | 운영 전환 전에 persistent volume, 신원, 비용, 프로바이더 canary, 비활성화 및 15분 이내 롤백 근거를 기록합니다. |
+| 2026-09-06 | validated | 서비스, 작성자 또는 서비스 간 구현 가져오기를 추가하지 않고 기존 Core, delivery, Operator 및 Console 소유권에 이유 기반 기록 Resource 상태를 추가했습니다. | `current change`, 집중 경계 검사, 로컬 PostgreSQL로 실제 ARG 수집 및 인증된 표준 포트 브라우저 검증이 통과했습니다. | 범위가 제한된 이 읽기 경로에는 서비스 전환 작업이 남아 있지 않습니다. |
 | 2026-09-06 | validated | 서비스 또는 작성자 소유권을 바꾸지 않고 새로 병합된 `llm-model-deployment` 유형을 기존 Operator 읽기 변환 결과에 분류했습니다. | `current change`, 병합된 main 스냅샷에서 정확한 카탈로그 일치와 집중 backend 검사 268개가 통과했습니다. | 이후 ResourceType을 추가할 때는 같은 읽기 계약을 갱신해야 합니다. |
-| 2026-09-06 | implemented | Application Insights와 Log Analytics에서 연결되지 않은 Azure Resource Health 출처를 일반적인 공급자 사용 불가와 구분했습니다. | `current change`, 공급자 호출, 영속성 또는 권한을 추가하지 않고 기존 Operator 읽기 변환 결과와 Console 지역화를 변경했습니다. | 가용성 값을 표시하기 전에 별도로 검토한 출처 바인딩으로 Resource Health 관측을 영속화해야 합니다. |
+| 2026-09-06 | implemented | Application Insights와 Log Analytics에서 연결되지 않은 Azure Resource Health 출처를 일반적인 공급자 사용 불가와 구분했습니다. | `current change`, 공급자 호출, 영속성 또는 권한을 추가하지 않고 기존 Operator 읽기 변환 결과와 Console 지역화를 변경했습니다. | 가용성 값을 표시하기 전에 별도로 검토한 출처 연결로 Resource Health 관측을 영속화해야 합니다. |
 | 2026-08-31 | implemented | Pod 수명 주기 탐지 축약을 Core에 두고 Operator 서비스에는 `runtime:detection-lifecycle:`에 대한 검증 프로젝션만 남겼습니다. 그 결과 이슈 #291을 위해 추가한 보고 표면은 서비스 경계를 넘지 않았고 공유 모듈도 추가하지 않았습니다. | `current change`, `check-independent-services` OK(services=5, service_forbidden=0), `check-operator-api-boundaries` OK, 집중 Python 테스트 122건 통과. 여기에는 하나의 리비전에 고정된 서비스 간 증명 8건이 포함됩니다. | 실제 Pod 수명 주기 근거는 여전히 `FDAI_POD_LIFECYCLE_EVIDENCE_JSON` 구성 이음새로만 Core에 도달합니다. |
 | 2026-08-14 | validated | 원장 도입 이전의 설계 이력을 재구성하지 않고 완료된 5개 서비스 근거와 보류된 향후 후보를 분리해 기록했습니다. | `current change`; 구현 범위 표에 인용한 머신 매니페스트, 서비스 migration 가지, 공유 계약 및 보존된 전이 근거입니다. | 관찰 가능한 강제 트리거와 완전한 점수표 근거가 생긴 보류 후보만 다시 평가합니다. |
-| 2026-08-15 | validated | Norns가 소유하는 객체 이름을 `PatternObservation`에서 `Pattern`으로 변경해 에이전트 스펙, 등록된 토픽, 판테온 표, Console 에이전트 계약이 하나의 기록을 가리키게 했습니다. | `current change`, `PANTHEON_SPECS`, [`topics.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/agents/_framework/topics.py), `console/src/routes/agents.model.ts`, 집중 판테온 레이아웃, 문서 파리티, 카탈로그 테스트 통과 | 아직 어느 것도 이 기록을 생산하지 않으며, 발행 또는 폐기는 prediction-learning 원장에서 추적합니다. |
+| 2026-08-15 | validated | Norns가 소유하는 객체 이름을 `PatternObservation`에서 `Pattern`으로 변경해 에이전트 스펙, 등록된 토픽, FDAI 에이전트 표, Console 에이전트 계약이 하나의 기록을 가리키게 했습니다. | `current change`, `PANTHEON_SPECS`, [`topics.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/agents/_framework/topics.py), `console/src/routes/agents.model.ts`, 집중 FDAI 에이전트 레이아웃, 문서 파리티, 카탈로그 테스트 통과 | 아직 어느 것도 이 기록을 생산하지 않으며, 발행 또는 폐기는 prediction-learning 원장에서 추적합니다. |
 | 2026-08-19 | implemented | Operator writer 또는 새 서비스를 만들지 않고 재구성 가능한 temporal 인시던트 roster projection을 추가했습니다. Database trigger는 Saga 감사 append transaction 안에서 이전 correlation version을 닫고 다음 as-of version을 삽입하며, Operator branch는 Core schema prerequisite가 존재한 뒤 읽기 권한만 부여합니다. | `current change`, [이슈 #169](https://github.com/dotnetpower/fdai/issues/169), local PostgreSQL migration, trigger, temporal cursor, platform 제외, role grant 검사 통과, 집중 Operator 및 service-migration suite 117개 통과 | 보호된 migration과 service rollout 뒤 deployed latency 근거를 보존합니다. |
 | 2026-08-19 | 진행 중 | 승인된 A3 edge를 Core package 및 migration 소유권에서 이미 conversation writer와 semantic EventBus bridge를 소유한 Operator distribution의 별도 workload로 교정했습니다. | `current change`, `operator_a3_channel_delivery_20260819`, [운영 A3 채널 런타임](../interfaces/production-a3-channel-runtime-ko.md), service-migration 검사 47개 통과 | 여섯 번째 distribution을 추가하지 않고 A3 구현, hardening 및 통제된 runtime 근거를 완료합니다. |
 | 2026-08-20 | 구현됨 | Five-service inventory 또는 executor 권한을 바꾸지 않고 Operator distribution 안에서 non-distribution A3 edge 구현과 10개 round hardening 캠페인을 완료했습니다. | `current change`, [운영 A3 채널 런타임](../interfaces/production-a3-channel-runtime-ko.md), 집중 edge 검사 81개, Ruff 및 strict mypy 통과 | Edge runtime을 validated로 분류하기 전에 통제된 provider 및 보호된 배포 근거를 보존합니다. |
@@ -90,7 +90,7 @@ CI `34928980843`이 통과한 보호된 main `91ff893cb` 병합 후의 카탈로
 | 2026-08-20 | 구현됨 | Service ownership을 바꾸지 않고 강제 module size 경계를 복원했습니다. Vertical identity 구성은 기존 bootstrap binding 소유자로 이동했고, 순수 inventory row 및 graph projection helper는 PostgreSQL snapshot provider 옆으로 이동했습니다. | `current change`, 집중 bootstrap 검사 54개, loopback inventory 검사 28개, strict mypy, Ruff 및 전체 file-size gate 통과 | 이 refactor에 남은 runtime 동작 또는 권한 변경은 없습니다. |
 | 2026-08-20 | 구현됨 | 테스트된 private vertical-identity seam을 보존하도록 bootstrap size refactor를 교정하고 logical topic registry만 focused runtime module로 이동했습니다. | `current change`, 집중 bootstrap 및 identity-seam 검사 55개, Ruff 및 formatting 통과, bootstrap 792줄 | 이 교정에 남은 runtime 동작 또는 권한 변경은 없습니다. |
 | 2026-08-20 | 구현됨 | 추출한 topic module을 Core wheel 계약에 등록하고 검토된 unclassified resource type에 unknown type 전용 fallback과 구분되는 명시적 abbreviation을 부여했습니다. | `current change`, 집중 Core wheel 및 Console architecture 검사 | 이 교정에 남은 package 또는 Console catalog parity 작업은 없습니다. |
-| 2026-08-23 | 진행 중 | Operator 소유 영속 발신함에서 Core 소유 background-task 조정기로 이어지는 권한 없는 버전 지정 `read-investigation-request` 전송을 정의했습니다. 조정기를 별도 서비스로 승격하지 않습니다. | `current change`, 이 소유 문서와 [Azure 읽기 조사](../interfaces/azure-read-investigations-ko.md) | 실행 가능한 경로를 주장하기 전에 N/N-1 코덱, 발신함 발행, Core 소비, 중복/재시작 검사 및 운영 조합을 구현합니다. |
+| 2026-08-23 | 진행 중 | Operator 소유 영속 발신함에서 Core 소유 background-task 조정기로 이어지는 권한 없는 버전 지정 `read-investigation-request` 전송을 정의했습니다. 조정기를 별도 서비스로 전환하지 않습니다. | `current change`, 이 소유 문서와 [Azure 읽기 조사](../interfaces/azure-read-investigations-ko.md) | 실행 가능한 경로를 주장하기 전에 N/N-1 코덱, 발신함 발행, Core 소비, 중복/재시작 검사 및 운영 조합을 구현합니다. |
 | 2026-08-23 | 구현됨 | 정확한 `1.0.0` 요청 및 취소 codec, Operator CAS publish, Core wake 전 영속 소비, 중복 및 poison 처리, 선택적 coordinator 조합 및 로컬/deployed 논리 토픽 구성을 5개 서비스 토폴로지를 바꾸지 않고 구현했습니다. | `current change`; 집중 교차 프로세스, background-task, PostgreSQL, Operator, 토픽 및 로컬 환경 게이트 152개가 skip 또는 warning 없이 통과했습니다. | 버전이 지정된 최종 완료 전송을 정의하고 관리되는 재시작, 배포 및 롤백 근거를 보존합니다. |
 | 2026-08-23 | 구현됨 | 서로 독립적이던 시작 및 취소 partition key를 소유자 범위의 정본 background-task 수명 주기 identity로 교체했습니다. 이제 한 작업의 시작 및 취소 기록이 같은 partition을 사용하며 Core는 영속화 또는 취소 전에 같은 identity를 다시 검증합니다. | `current change`; 시작/취소 partition 동등성 검사를 포함한 집중 계약 및 전송 검사 22개가 통과했고 작업 범위 Ruff 및 strict mypy가 통과했습니다. | Core에 Operator 대화 writer를 추가하지 않고 역방향 최종 완료 계약을 정의합니다. |
 | 2026-08-26 | 진행 중 | 역방향 완료 계약을 Core 발신함과 Operator 소유 writer에 연결했습니다. Operator migration은 대화 쓰기와 inbox sequence 사용을 부여하고 하나의 transaction이 서비스 토폴로지 또는 Core 권한을 바꾸지 않으면서 제안, Web assistant turn 및 inbox 행을 dedupe합니다. | `current change`; 집중 Operator readiness, 완료 저장소 및 migration 권한 검사가 통과했습니다. | 채널 outbound enqueue, 보존 정리 및 통제된 배포/rollback 근거를 추가합니다. |
@@ -101,8 +101,8 @@ CI `34928980843`이 통과한 보호된 main `91ff893cb` 병합 후의 카탈로
 ### 남은 작업
 
 - [ ] 정확한 이미지의 Teams, Blob claim, 신원, 비용, 비활성화 및 롤백 근거가 적용 가능한
-  모든 scorecard 행을 충족한 후에만 시스템 지식 서비스를 승격합니다.
-- [x] 승인된 5개 서비스 토폴로지에 남은 작업이 없습니다. 승격, 쓰기 담당 소유권, 신원 격리, 롤백 및 원격 전이 근거는 분해 프로그램에 보존돼 있습니다.
+  모든 scorecard 행을 충족한 후에만 시스템 지식 서비스를 실제 적용으로 전환합니다.
+- [x] 승인된 5개 서비스 토폴로지에 남은 작업이 없습니다. 실제 적용 전환, 쓰기 담당 소유권, 신원 격리, 롤백 및 원격 전이 근거는 분해 프로그램에 보존돼 있습니다.
 - [ ] Operator 애플리케이션, 읽기 변환 결과 및 SSE 후보 중 하나가 고정된 개정 번호에서 점수표 강제 트리거와 모든 binary 게이트 근거를 기록한 뒤에만 다시 평가합니다.
 - [ ] 구현된 non-distribution A3 edge의 통제된 provider 및 보호된 배포 근거를 소유 설계에
   보존합니다. Background 읽기 작업 실행기만 독립 전송 계층, 신원, 영속성, 비용 또는 실패
@@ -115,7 +115,7 @@ CI `34928980843`이 통과한 보호된 main `91ff893cb` 병합 후의 카탈로
   수락된 inbox 및 outbound delivery 행을 보존하는 rollback 증명을 포함한 통제된 배포 및
   rollback 근거를 보존합니다.
 
-## 승격 점수표
+## 실제 적용 전환 점수표
 
 모든 측정 행에 동일한 관측 구간과 후보 개정 번호를 사용합니다. Binary 권한
 요구사항으로 기다리는 것이 안전하지 않은 경우를 제외하고 최소 구간은 연속 30일입니다. Raw
@@ -158,13 +158,13 @@ channel을 multiplex할 수 있습니다. Broker entity를 공유해도 서비�
 | 문서 인제스트 API | 승인 | 권한과 scaling 격리, 타입이 지정된 전송 계층, role-scoped 데이터베이스 접근, 탐색, co-host 롤백이 구현됐습니다. |
 | 문서 인제스트 워커 | 승인 | 영속 임차 기간/CAS 점유, 재시작/reorder/DLQ 테스트, 내부 상태, dedicated 신원, 규모 게이트가 구현됐습니다. |
 | 대화 채널 런타임 | 여섯 번째 distribution이 아닌 edge adapter workload로 승인 | 공개 프로바이더 인증 유입과 channel-secret 격리가 forcing trigger입니다. Operator distribution, conversation writer, migration branch 및 semantic EventBus bridge를 사용하고 executor 권한이 없는 전용 신원을 받으며 [운영 A3 채널 런타임](../interfaces/production-a3-channel-runtime-ko.md)의 gate를 통과해야 합니다. |
-| 시스템 지식 서비스 | 독립 구현 승인, 운영 승격 보류 | 전용 봇은 저장소 기반 release 산출물, Teams 신원 및 검색 장애를 Core, Operator Service 및 운영 A3 edge 밖에 둡니다. 패키지, Managed Identity Blob CAS 및 Terraform을 구현했지만 운영 활성화에는 [시스템 지식 서비스](../interfaces/system-knowledge-service-ko.md)의 정확한 이미지 canary, 비용, 신원 및 15분 이내 롤백 근거가 필요합니다. |
-| Background read-task 실행기 | 별도 서비스로는 보류 | 영속 시도는 있습니다. 첫 운영 바인딩은 버전 지정 전송을 사용하는 선택적 Core 조정기로 실행합니다. 독립 서비스 승격에는 측정된 비용/실패 트리거와 완전한 점수표가 계속 필요합니다. |
+| 시스템 지식 서비스 | 독립 구현 승인, 운영 전환 보류 | 전용 봇은 저장소 기반 release 산출물, Teams 신원 및 검색 장애를 Core, Operator Service 및 운영 A3 edge 밖에 둡니다. 패키지, Managed Identity Blob CAS 및 Terraform을 구현했지만 운영 활성화에는 [시스템 지식 서비스](../interfaces/system-knowledge-service-ko.md)의 정확한 이미지 canary, 비용, 신원 및 15분 이내 롤백 근거가 필요합니다. |
+| Background read-task 실행기 | 별도 서비스로는 보류 | 영속 시도는 있습니다. 첫 운영 연결은 버전 지정 전송을 사용하는 선택적 Core 조정기로 실행합니다. 독립 서비스 전환에는 측정된 비용/실패 트리거와 완전한 점수표가 계속 필요합니다. |
 | 스케줄러, 인벤토리, 측정, canary 작업 | 작업으로 승인 | 범위가 제한된 run-to-completion 계약과 dedicated 신원이 out-of-band Container Apps 작업을 이미 정당화합니다. |
 | 권위 있는 control-loop 단계 | Ad hoc 서비스로 거절 | 에이전트 single-writer 소유권, 필수 의존성, 타입이 지정된 pub/sub, 완전한 실행 safeguard를 보존하지 않으면 단계를 분리할 수 없습니다. |
 
 서비스가 소유하는 Operator parity 매니페스트에는 인증된 읽기 전용 `/agents/activity`
-변환 결과가 포함됩니다. 이 소유권은 보류된 서비스 승격 결정을 변경하지 않으며 해당 경로에 결정,
+변환 결과가 포함됩니다. 이 소유권은 보류된 서비스 전환 결정을 변경하지 않으며 해당 경로에 결정,
 승인 또는 실행 권한을 부여하지 않습니다.
 
 Console 라우트 전용 카탈로그는 표현 계층이 소유하는 자산으로 유지됩니다. 공유 정적 키 검증에
@@ -189,9 +189,9 @@ Logical 기록 또는 수명 주기 전이 하나에는 쓰기 담당 하나만 
 | `background_task_attempt`, `background_task_progress`, `background_task_completion`, `background_task_projection_outbox` ([이행 0040/0051/0088](../../../migrations/alembic/)) | Background-task 조정기/저장소 | Owner-scoped Operator API 변환 결과와 완료 전달 | SQL 마이그레이션 |
 | `read_investigation_run`, `read_investigation_run_progress`, `read_investigation_run_completion` | Core 대화형 읽기 조사 조정기/저장소 | 소유자 범위 Operator API 재생 및 완료 전달 | Core 서비스 migration, Operator 서비스 읽기 권한 |
 | `scheduled_task`, `schedule_dispatch_run`, `scheduled_conversation_anchor` | 정의와 CAS-claimed 전달 실행의 스케줄러 서비스/저장소 | Operator API 스케줄러/실행 변환 결과와 이어가기 전달 | SQL 마이그레이션 |
-| `inventory_snapshot*`, `inventory_active` | Full-snapshot 승격의 인벤토리 synchronization 작업 | Core 인벤토리 프로바이더와 authorized Operator API 인벤토리 변환 결과 | SQL 마이그레이션 |
+| `inventory_snapshot*`, `inventory_active` | Full-snapshot 실제 적용 전환의 인벤토리 synchronization 작업 | Core 인벤토리 프로바이더와 authorized Operator API 인벤토리 변환 결과 | SQL 마이그레이션 |
 | `inventory_realtime_resource`, `inventory_realtime_link` | 정규화된 프로바이더 이벤트의 realtime 인벤토리 projector | 인벤토리 materializer와 authorized 그래프 변환 결과 | SQL 마이그레이션 |
-| `measurement.*` 추가 전용 감사/상태 이름 공간 | 추가 전용 감사와 namespaced StateStore 프로바이더를 통한 측정 실행기 | 승격 검토, KPI, Operator API 측정 변환 결과 | Shared StateStore와 SQL 마이그레이션 |
+| `measurement.*` 추가 전용 감사/상태 이름 공간 | 추가 전용 감사와 namespaced StateStore 프로바이더를 통한 측정 실행기 | 실제 적용 검토, KPI, Operator API 측정 변환 결과 | Shared StateStore와 SQL 마이그레이션 |
 | Canary 브로커 이벤트와 resulting 최종 감사 | Canary 작업이 synthetic 이벤트를 쓰고 normal 에이전트 파이프라인과 Saga가 resulting 상태/감사를 소유 | 시작/배포 검증과 상태 변환 결과 | Event 스키마 소유자. Canary 표 없음 |
 | `document_upload_session`, `document_version` - 생성/업로드/received/취소 전이 | 문서 인제스트 API 서비스 | 인제스트 API 상태/검색 권한 확인과 워커 처리 | SQL 마이그레이션 |
 | `document_upload_session`, `document_version` - quarantined부터 최종 처리 전이 | 문서 인제스트 워커 | 인제스트 API 상태/검색 변환 결과 | SQL 마이그레이션 |
@@ -201,7 +201,7 @@ Logical 기록 또는 수명 주기 전이 하나에는 쓰기 담당 하나만 
 | `document_worker_outbox` | 워커 소유 수명 주기 이벤트의 문서 처리 워커 | 워커 발신함 drainer | 문서 처리 워커 이행 가지 |
 | `executor_receipt_outbox` | 최종 증적 전달의 Isolated 실행기 | 실행기 증적 drainer | Isolated 실행기 이행 가지 |
 | `operator_assignment_receipt` | Operator가 인증된 명령과 발신 제안을 원자적으로 추가하며 런타임 수정·삭제는 금지 | Core의 정확한 참조 읽기 | Core의 `core_assignment_receipts_20260914`와 이에 의존하는 Operator 추가·읽기 권한 |
-| `licensing_trial` | Core가 단일 행을 한 번 활성화하고 리비전 조건으로 관측을 진행하며, 트리거가 활성화 시각·바인딩·시계 거부를 불변으로 유지하고 어떤 역할도 DELETE를 받지 않음 | 없음. 사용권 해석기가 Core를 통해 읽음 | Core의 `core_licensing_trial_20260929` |
+| `licensing_trial` | Core가 단일 행을 한 번 활성화하고 리비전 조건으로 관측을 진행하며, 트리거가 활성화 시각·연결·시계 거부를 불변으로 유지하고 어떤 역할도 DELETE를 받지 않음 | 없음. 사용권 해석기가 Core를 통해 읽음 | Core의 `core_licensing_trial_20260929` |
 | `licensing_entitlement_state` | Core가 단일 행의 안내 값과 관측 시각을 기록하며 그 시각을 과거로 되돌리지 않고, 어떤 역할도 DELETE를 받지 않음 | Console 워터마크용으로 인증된 응답에 표시하기 위한 Operator의 `SELECT`만 허용 | Core의 `core_licensing_entitlement_state_20261001`, Operator 읽기 권한 `operator_entitlement_state_read_20261001` |
 | `state_kv` `human_assignment:` | Core의 감사된 배정 수명 주기이며 데이터베이스가 Operator 쓰기를 거부 | Operator의 정확한 사례 효과 조회와 발신함 리비전 확인 | Core가 공유 테이블과 추가 방어를 소유하며 증적이 남아 있으면 파괴적 롤백은 차단 |
 | `state_kv` namespaced 기록 | 각 키 이름 공간이 이름으로 지정한 subsystem | 해당 subsystem 프로바이더 계약이 명시한 변환 결과 | SQL 마이그레이션 |
@@ -209,7 +209,7 @@ Logical 기록 또는 수명 주기 전이 하나에는 쓰기 담당 하나만 
 | Agent-owned control-loop 객체와 토픽 | 각 객체 타입에 선언된 single pantheon 에이전트 | 등록된 타입이 지정된 구독자와 cited 읽기 변환 결과 | Shared 계약/카탈로그 소유자. Service-local 이행 없음 |
 
 새 후보는 구현 전에 데이터 행을 추가합니다. 쓰기 담당이 겹치는 행, 소유자가 "shared 서비스"인
-행, 이름이 없는 이행 경로는 승격을 차단합니다.
+행, 이름이 없는 이행 경로는 실제 적용 전환을 차단합니다.
 
 Direct 및 streamed 읽기 실행은 기존 Core distribution 안에 유지됩니다. Core만 프로바이더 I/O
 전에 모드를 선택하고 실행, 진행 상황, 취소 및 완료 발신함 전이를 씁니다. Operator는 제안과 취소

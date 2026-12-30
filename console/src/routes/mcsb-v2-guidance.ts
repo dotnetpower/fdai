@@ -37,7 +37,7 @@ const AI_CONTROLS: Readonly<Record<string, AiControlAuthored>> = {
     ),
     after: text(
       "Bind workloads only to catalog-approved Azure AI / Foundry model deployments with pinned versions, regional compliance, and audit logging.",
-      "버전이 고정되고 리전 규정 준수 및 감사 로깅이 적용된 승인된 Azure AI / Foundry 모델 배포만 워크로드에 바인딩합니다.",
+      "버전이 고정되고 리전 규정 준수 및 감사 로깅이 적용된 승인된 Azure AI / Foundry 모델 배포만 워크로드에 연결합니다.",
     ),
     verify: text(
       "Reconcile active model deployment endpoints and model versions against the approved model inventory and Azure Policy guardrails.",
@@ -74,7 +74,7 @@ const AI_CONTROLS: Readonly<Record<string, AiControlAuthored>> = {
     ),
     caution: text(
       "Content filters reduce risk but cannot replace deterministic authorization and schema validation on downstream actions.",
-      "콘텐츠 필터는 위험을 줄여주지만 하위 작업에 대한 결정론적 권한 검증과 스키마 검증을 대체할 수 없습니다.",
+      "콘텐츠 필터는 위험을 줄여주지만 하위 작업에 대한 규칙 기반 권한 검증과 스키마 검증을 대체할 수 없습니다.",
     ),
   },
   "AI-3": {
@@ -116,7 +116,7 @@ const AI_CONTROLS: Readonly<Record<string, AiControlAuthored>> = {
     ),
     benefits: text(
       "Contains the blast radius of a confused-deputy or prompt-injected agent to bounded, authorized operations only.",
-      "프롬프트 인젝션이나 대리인 혼동(Confused Deputy) 발생 시에도 에이전트의 영향 반경을 허용된 최소 범위로 제한합니다.",
+      "프롬프트 인젝션이나 대리인 혼동(Confused Deputy) 발생 시에도 에이전트의 영향 범위를 허용된 최소 범위로 제한합니다.",
     ),
     before: text(
       "An AI agent holds subscription-wide contributor credentials or can invoke shell/API tools with unvalidated free-form parameters.",
@@ -153,7 +153,7 @@ const AI_CONTROLS: Readonly<Record<string, AiControlAuthored>> = {
     ),
     after: text(
       "Enforce risk-gate classification, dry-run preview, blast-radius check, and distinct human approver sign-off before any high-risk action.",
-      "고위험 작업 실행 전 위험 게이트 분류, 사전 시뮬레이션(Dry-run), 영향 반경 확인, 요청자와 분리된 승인자의 명시적 서명을 강제합니다.",
+      "고위험 작업 실행 전 위험 게이트 분류, 사전 시뮬레이션(Dry-run), 영향 범위 확인, 요청자와 분리된 승인자의 명시적 서명을 강제합니다.",
     ),
     verify: text(
       "Verify that high-risk and irreversible ActionTypes cannot transition to execution without a valid, non-expired human approval receipt.",
@@ -215,7 +215,7 @@ const AI_CONTROLS: Readonly<Record<string, AiControlAuthored>> = {
     ),
     verify: text(
       "Review red-team evaluation receipts, failure reproduction records, and verified mitigations before promoting a model or prompt revision.",
-      "모델이나 프롬프트 리비전을 승격하기 전에 레드팀 평가 증적, 실패 재현 기록, 완화 조치 검증 결과를 대조하여 확인합니다.",
+      "모델이나 프롬프트 리비전을 실제 적용으로 전환하기 전에 레드팀 평가 증적, 실패 재현 기록, 완화 조치 검증 결과를 대조하여 확인합니다.",
     ),
     caution: text(
       "Passing a static benchmark does not guarantee immunity to novel attacks; red-team corpora must evolve with new threat intelligence.",
@@ -276,12 +276,12 @@ const MCSB_DOMAIN_PROFILES: Readonly<Record<string, {
     kind: "mcsb-v2-privileged-access",
     nameEn: "Privileged Access",
     nameKo: "권한 있는 액세스",
-    configLabel: text("Least privilege RBAC and JIT PIM policy", "최소 권한 RBAC 및 JIT 권한 승격 정책"),
+    configLabel: text("Least privilege RBAC and JIT PIM policy", "최소 권한 RBAC 및 JIT 권한 상승 정책"),
     mechLabel: text("Approval workflow and break-glass isolation", "승인 워크플로 및 비상 계정 격리 경계"),
     evLabel: text("Access review and role assignment audit", "정기 액세스 검토 및 역할 배정 감사"),
     mechanism: text(
       "Privileged access controls eliminate standing administrative permissions, enforce just-in-time elevation, and bound blast radius per scope.",
-      "권한 있는 액세스 통제는 상시 관리자 권한을 제거하고 적시(JIT) 권한 승격을 강제하며 범위별 영향 반경을 최소화합니다.",
+      "권한 있는 액세스 통제는 상시 관리자 권한을 제거하고 적시(JIT) 권한 상승을 강제하며 범위별 영향 범위를 최소화합니다.",
     ),
   },
   DP: {
@@ -302,7 +302,7 @@ const MCSB_DOMAIN_PROFILES: Readonly<Record<string, {
     nameKo: "자산 관리",
     configLabel: text("Approved service catalog and tagging policy", "승인된 서비스 목록 및 메타데이터 태깅 정책"),
     mechLabel: text("Azure Resource Graph inventory and lifecycle gate", "리소스 그래프 인벤토리 및 수명주기 경계"),
-    evLabel: text("Inventory completeness and drift verification", "자산 인벤토리 완전성 및 드리프트 검증"),
+    evLabel: text("Inventory completeness and drift verification", "자산 인벤토리 완전성 및 달라진 설정 확인"),
     mechanism: text(
       "Asset management tracks every cloud resource, enforces approved service types and ownership metadata, and governs decommissioning.",
       "자산 관리는 모든 클라우드 리소스를 실시간 인벤토리로 추적하고 승인된 서비스 유형과 소유자 메타데이터를 강제하며 수명주기를 통제합니다.",
@@ -336,12 +336,12 @@ const MCSB_DOMAIN_PROFILES: Readonly<Record<string, {
     kind: "mcsb-v2-posture-vulnerability",
     nameEn: "Posture and Vulnerability Management",
     nameKo: "보안 태세 및 취약성 관리",
-    configLabel: text("Secure configuration baseline and vulnerability scan", "보안 구성 기준선 및 지속적 취약점 스캔"),
+    configLabel: text("Secure configuration baseline and vulnerability scan", "보안 기준 설정 및 지속적 취약점 스캔"),
     mechLabel: text("Automated patching and red-team validation loop", "패치 자동화 및 레드팀 검증 파이프라인"),
     evLabel: text("Baseline drift and CVE exposure verification", "기준선 이탈 및 CVE 노출 해소 검증"),
     mechanism: text(
       "Posture management audits resource configurations and software versions against hardened baselines and MSRC advisories.",
-      "보안 태세 및 취약성 관리는 리소스 구성과 소프트웨어 버전을 강화된 보안 기준선 및 MSRC 권고와 지속적으로 대조합니다.",
+      "보안 태세 및 취약성 관리는 리소스 구성과 소프트웨어 버전을 강화된 보안 기준선 및 MSRC 공지와 지속적으로 대조합니다.",
     ),
   },
   ES: {
@@ -442,7 +442,7 @@ export function buildMcsbV2Guidance(detail: McsbControlDetail): GuidancePresenta
       ? authored.benefits
       : text(
           `Establishes a verifiable ${profile.nameEn.toLowerCase()} boundary for ${detail.control_id} and reduces exposure to configuration drift.`,
-          `${titleKo}(${detail.control_id}) 기준에 따라 검증 가능한 ${profile.nameKo} 경계를 수립하고 구성 드리프트 노출을 줄입니다.`,
+          `${titleKo}(${detail.control_id}) 기준에 따라 검증 가능한 ${profile.nameKo} 경계를 수립하고 설정이 기준과 달라질 위험을 줄입니다.`,
         );
   const before = ai
     ? ai.before
@@ -534,7 +534,7 @@ export function buildMcsbV2Guidance(detail: McsbControlDetail): GuidancePresenta
         before,
         text(
           `Illustrative gap: ${detail.control_id} has no reviewed v2-preview evidence bundle or automated rule binding yet.`,
-          `예시 공백: ${detail.control_id} 항목에 대해 검토된 v2 미리 보기 근거 묶음이나 자동 규칙 바인딩이 아직 연결되지 않았습니다.`,
+          `예시 공백: ${detail.control_id} 항목에 대해 검토된 v2 미리 보기 근거 묶음이나 자동 규칙 연결이 아직 연결되지 않았습니다.`,
         ),
       ],
       after: [

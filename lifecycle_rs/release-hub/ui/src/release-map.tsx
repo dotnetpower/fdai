@@ -157,7 +157,7 @@ export function ReleaseMap({ builds, days, live, selected, focusOnOpen, visible,
       onMouseLeave={() => setHovered(null)}>
       {width > 0 && <>
         {boundary !== null && pending > 0 && <div class="rh-map-pending" style={{ left: boundary, height: buildTop + BUILD_LANE_HEIGHT }}>
-          {width - boundary > noteLeft + 210 && <span style={{ left: noteLeft }}>{t(`${pending} releases not promoted yet`, `아직 승격하지 않은 빌드 ${pending}개`)}</span>}
+          {width - boundary > noteLeft + 210 && <span style={{ left: noteLeft }}>{t(`${pending} releases not promoted yet`, `아직 다음 단계로 전환하지 않은 빌드 ${pending}개`)}</span>}
         </div>}
         <svg width={width} height={height} aria-hidden="true">
           {lanes.map((channel, lane) => {

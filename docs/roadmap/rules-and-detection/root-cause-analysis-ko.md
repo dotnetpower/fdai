@@ -9,7 +9,7 @@ translation_revised: 2026-11-30
 이 문서는 근본원인 분석(RCA)을 기존 trust 티어가 생성하는 인용 가능하고 범위가 제한된 가설로
 정의합니다. RCA는 인시던트를 설명하지만 승인 또는 실행 권한을 부여하지 않습니다.
 
-> **안전 경계:** 결정론적 검증, 정책, what-if, risk, 승인, 실행 및 효과 관측은 모든 RCA
+> **안전 경계:** 규칙 기반 검증, 정책, what-if, risk, 승인, 실행 및 효과 관측은 모든 RCA
 > 가설보다 높은 권위를 유지합니다.
 
 > **상태(2026-12-27):** 아래의 티어별 가설은 Rust에 없으며, 여기에 나오는 모듈은 Python 버전의 것입니다. Rust에는 읽기
@@ -48,11 +48,11 @@ RCA를 암묵적 부작용이 아니라 티어의 일급 출력으로 만듭니�
 | 티어 | RCA 역할 |
 |------|---------|
 | **T0** | 직접 원인: 매칭된 규칙 또는 정책이 위반된 제어와 교정을 명명합니다. |
-| **T1** | 상관관계 원인: 재검증된 해결 인시던트를 재사용하거나 범위가 제한된 상관 이벤트에서 결정론적 인과사슬을 재구성합니다. |
+| **T1** | 상관관계 원인: 재검증된 해결 인시던트를 재사용하거나 범위가 제한된 상관 이벤트에서 규칙 기반 인과사슬을 재구성합니다. |
 | **T2** | Reasoning 원인: 새로운 또는 모호한 인시던트에 대해 공급된 근거를 인용하고 quality gate를 통과하는 grounded 가설을 생성합니다. |
 
 - RCA 출력은 권위 있는 결정이 아니라 **인용이 있는 가설**입니다. RCA 텍스트나 예보가 아니라
-  결정론적 검증이 실행 자격을 부여합니다.
+  규칙 기반 검증이 실행 자격을 부여합니다.
 - T2에 공급되는 원격 측정 및 상관 이벤트는 신뢰할 수 없는 입력입니다. 검증기와 정책 재검사가
   모든 모델 텍스트보다 높은 권위를 유지합니다.
 - T1 재사용은 이전 원인과 학습된 작업이 여전히 적용되는지 재검증합니다. 결과 작업은 risk gate
@@ -69,7 +69,7 @@ RCA를 암묵적 부작용이 아니라 티어의 일급 출력으로 만듭니�
 데이터가 포함될 수 있습니다. 잘못된 작업 영역을 성공적으로 조회하면 완전한 빈 근거처럼 보일
 수도 있습니다.
 
-개정된 설계는 출처 선택과 정보 공개를 결정론적으로 유지합니다.
+개정된 설계는 출처 선택과 정보 공개를 정해진 규칙대로 유지합니다.
 
 1. Azure 전달 어댑터는 읽기 전용 Diagnostic Settings와 작업 영역 기반 Application Insights
   관계를 통해서만 정확한 ARM 리소스를 해석합니다. 서버에 구성된 작업 영역은 명시적인 대체
@@ -81,7 +81,7 @@ RCA를 암묵적 부작용이 아니라 티어의 일급 출력으로 만듭니�
 3. 검토된 KQL 변환 결과는 정확한 리소스와 시간 범위를 유지합니다. 프로바이더별 테이블과 열은
   Azure 전달 코드에 남고 코어는 클라우드 공급자 중립적인 로그 및 추적 레코드를 받습니다.
 4. 원격 측정 후보는 불투명한 인용과 범위가 제한된 의미 fact token을 함께 전달합니다. Token은
-  신호, 심각도, 출처, 지속 시간, 프로토콜 및 결정론적 원인 표지를 위한 고정된 기계 문법을
+  신호, 심각도, 출처, 지속 시간, 프로토콜 및 규칙 기반 원인 표지를 위한 고정된 기계 문법을
   사용합니다. 원시 로그 본문, 리소스 ID, 작업 영역 ID, URL, 주소 및 자격 증명 형태 값은 이
   원격 측정 경로를 통해 모델 요청에 들어가지 않으며 감사 행에도 들어가지 않습니다.
 5. 원격 측정 수집은 관리되는 문서 가용성과 독립적입니다. 필수 관리 문서가 없으면 최종 RCA를
@@ -135,7 +135,7 @@ T0 구성 규칙 원인은 기본적으로 `infrastructure`를 사용하며, 더
 ## 분산 추적 원인 구분
 
 연속성 감지기는 관측된 형태만 보고하며 원인을 추측하지 않습니다.
-[`trace_continuity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/trace_continuity.py)의 결정론적 T1 분류기는 감지 결과와 독립적인
+[`trace_continuity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/trace_continuity.py)의 규칙 기반 T1 분류기는 감지 결과와 독립적인
 `TraceCauseEvidence` 신호 하나만 받습니다.
 
 | 원인 | 필요한 일치 조건 |
@@ -168,10 +168,10 @@ grounding에 사용한 근거 집합을 자르지 않고 판단을 보류합니�
 
 ## 업스트림 구현
 
-`core/rca/`는 RCA 계약(`RootCauseHypothesis`, `Citation`), 결정론적 T0 원인
+`core/rca/`는 RCA 계약(`RootCauseHypothesis`, `Citation`), 규칙 기반 T0 원인
 (`t0_root_cause`), grounding gate(`enforce_grounding`)를 제공합니다. Grounding이 없거나 신뢰도
 미만인 가설은 사람 검토로 보냅니다. `RcaReasoner` Protocol은 선택적 T2 경계입니다. 업스트림
-[`llm.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/llm.py)는 `LlmRcaReasoner`와 `RcaModel` 경계를 제공합니다. 결정론적 parser는 잘못된
+[`llm.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/llm.py)는 `LlmRcaReasoner`와 `RcaModel` 경계를 제공합니다. 규칙 기반 parser는 잘못된
 답변, 만들어 낸 인용, grounded되지 않은 답변을 거부합니다.
 
 Azure 연결은 [`rca_model.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/llm/rca_model.py)의 `AzureOpenAIRcaModel`입니다. Managed identity
@@ -183,7 +183,7 @@ root는 `resolved-models.json`의 `t2.rca` 기능에서 이를 연결합니다. 
 로컬 모델 모드에 적용되며 DSN이 없을 때 빈 소스를 사용하는 안전한 대체 동작을 유지합니다.
 
 `RcaCoordinator`는 T0, stale-safe T1 상관 재사용, 인용 범위가 제한된 T2를 조정합니다.
-`ControlLoop`은 발견마다 상관된 `incident_id`를 포함하는 결정론적 T0 `rca.hypothesis` 감사
+`ControlLoop`은 발견마다 상관된 `incident_id`를 포함하는 규칙 기반 T0 `rca.hypothesis` 감사
 항목을 추가합니다. 연결된 T2 reasoner는 새로운 사례에 grounded 가설 또는 판단 보류 하나를
 추가합니다. 이는 "왜"에 대한 설명이며 새 실행 경로가 아닙니다.
 
@@ -224,12 +224,12 @@ Knowledge 수집은 `doc_id`별 완전한 교체 의미 체계를 사용합니�
 
 자동 Incident T2는 목적이 `incident-review`인 고정 `principal:fdai-rca` Forseti 읽기 맥락을
 통해 이 경로로 들어갑니다. 배포는 별도의 읽기 전용 PostgreSQL secret, 컬렉션 하나, 정확한 접근
-설명자 참조 및 정확한 문서 읽기 그룹을 제공합니다. 검색은 결정론적 lexical ranking 전에
+설명자 참조 및 정확한 문서 읽기 그룹을 제공합니다. 검색은 규칙 기반 lexical ranking 전에
 컬렉션 및 접근 참조 조건을 적용하고 이후 메타데이터와 그룹 권한을 다시 확인합니다. 요청은
 인시던트, 리소스, 근거 기준 시각, 온톨로지 릴리스 및 카탈로그 개정 번호를 결속합니다. 일부
 구성만 제공하면 startup이 실패하며 완전한 구성이 없으면 관리되는 문서 근거를 사용할 수 없습니다.
 
-## 결정론적 T1 인과사슬
+## 규칙 기반 T1 인과사슬
 
 [`causal_chain.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/causal_chain.py)의 `CausalChainAnalyzer`와 [`t1.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/rca/t1.py)는 실패에서 끝나는 가장
 가능성 높은 multi-hop 사슬 `root change -> symptom -> ... -> failure`를 재구성합니다. Root는

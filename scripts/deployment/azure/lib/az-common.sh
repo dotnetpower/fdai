@@ -603,7 +603,9 @@ FDAI_MAIL_APPROVAL_PATH="/setup/mail-approval"
 
 # The FDAI icons. A browser asks for them before the sign-in too; when Easy Auth answers with the Microsoft
 # sign-in page instead, the tab and the shortcuts keep the Microsoft icon. They hold nothing but the logo.
-FDAI_CONSOLE_ICON_PATHS=(/favicon.ico /apple-touch-icon.png /brand/fdai-favicon.svg)
+# /teams is the start page of the chat inside Teams. It holds no data and does not exist until an
+# administrator turns it on. The Microsoft sign-in page refuses to open inside Teams, so this page must come first.
+FDAI_CONSOLE_OPEN_PATHS=(/favicon.ico /apple-touch-icon.png /brand/fdai-favicon.svg /teams)
 
 # fdai_easy_auth_allows_path <path...> - reads the authConfigs JSON from stdin; true when all of them are open.
 fdai_easy_auth_allows_path() {

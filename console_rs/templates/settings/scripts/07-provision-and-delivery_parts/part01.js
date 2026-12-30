@@ -723,7 +723,7 @@
         const rec = cl.recommendation || {};
         const options = Array.isArray(rec.options) ? rec.options : [];
         if (rec.detected_exposure) {
-          card.appendChild(mkKv("추천 연결 경로", EXPOSURE_LABEL_KO[rec.detected_exposure] || rec.detected_exposure));
+          card.appendChild(mkKv("권장 연결 경로", EXPOSURE_LABEL_KO[rec.detected_exposure] || rec.detected_exposure));
         }
 
         const chanLabel = el("label", "sl-field-stack");
@@ -733,7 +733,7 @@
         options.forEach((opt) => {
           const o = document.createElement("option");
           o.value = opt.option_id;
-          const prefix = opt.recommended ? "[추천] " : opt.eligible ? "" : "[사용 불가] ";
+          const prefix = opt.recommended ? "[권장] " : opt.eligible ? "" : "[사용 불가] ";
           const supCount = Array.isArray(opt.supporting_resources) ? opt.supporting_resources.length : 0;
           o.textContent = `${prefix}${CHANNEL_LABEL_KO[opt.channel] || opt.channel} (추가 리소스 ${supCount}개)`;
           o.disabled = !opt.eligible;

@@ -27,6 +27,11 @@ const MAX_DIGESTS: usize = 10_000;
 const MAX_EPISODES: usize = 20_000;
 /// Longer than the longest catch-up, so a repeated read never looks new.
 const REMEMBER_EPISODES_MS: i64 = 9 * DAY_MS;
+/// Counters of repeated telemetry. When one grows this much, the same is told again.
+const COUNTERS: [&str; 7] = ["secret_reads", "tokens", "requests", "http_401", "http_429", "count", "bytes_sent"];
+const MUCH_GROWN: f64 = 4.0;
+/// Growth of small numbers says little.
+const MANY: f64 = 20.0;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(crate = "fdai_http_runtime::serde", default)]
@@ -36,11 +41,20 @@ pub struct DispatchLog {
     pub completed: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
     /// Like `completed`, with something that a person who already checked the alert could not know.
     pub continued: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
+    /// Like `continued`, and so much worse that a message goes out even while the alert is open.
+    pub again: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
     /// What was alerted in the last hours, so that one act is one alert.
     acts: Vec<ToldAct>,
     digests: VecDeque<String>,
     /// `finding statement -> event times it was alerted for`.
     episodes: BTreeMap<String, Vec<i64>>,
+    /// When the same was last found again. What goes on is not said again every hour.
+    seen: BTreeMap<String, i64>,
+    /// `counter of a finding -> value when it was alerted`.
+    counts: BTreeMap<String, f64>,
+    /// Resource groups that are marked as production, by their ID in the inventory.
+    #[serde(skip)]
+    pub production: BTreeSet<String>,
     #[serde(skip)]
     known: BTreeSet<String>,
     /// Changes that are not saved yet.
@@ -85,7 +99,7 @@ fn starts_with_number(value: &str) -> bool {
 }
 
 /// The evidence without its counters.
-fn statements(f: &MandatoryControlFinding) -> BTreeSet<String> {
+pub(super) fn statements(f: &MandatoryControlFinding) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for item in &f.evidence {
         match item.split_once('=') {
@@ -130,20 +144,73 @@ impl DispatchLog {
         true
     }
 
+    /// Whether the same was told before `at` and goes on since then. An act that lasts longer than a day
+    /// is told once a day.
+    pub(super) fn goes_on(&self, key: &str, at: i64, span: u64) -> bool {
+        let Some(told) = self.episodes.get(key) else {
+            return false;
+        };
+        told.iter().any(|t| t.abs_diff(at) < span)
+            || (self.seen.get(key).is_some_and(|last| last.abs_diff(at) < span)
+                && told.iter().any(|t| (0..DAY_MS).contains(&at.saturating_sub(*t))))
+    }
+
+    /// Whether `at` is after everything that was noted about the same.
+    pub(super) fn is_later(&self, key: &str, at: i64) -> bool {
+        self.seen.get(key).is_none_or(|last| at > *last)
+    }
+
+    /// Notes that the same was found at `at`, and that it was told when `is_told`.
+    pub(super) fn note(&mut self, key: String, at: i64, is_told: bool) {
+        if is_told {
+            self.episodes.entry(key.clone()).or_default().push(at);
+        }
+        let last = self.seen.entry(key).or_insert(at);
+        self.unsaved |= is_told || at > *last;
+        *last = at.max(*last);
+    }
+
     fn first_statement(&mut self, f: &MandatoryControlFinding) -> bool {
         let span = episode_ms(f).unsigned_abs();
         let base = [&f.control_id, &f.target_resource, &f.actor, &f.source_ip]
             .map(|s| s.trim().to_ascii_lowercase())
             .join("|");
+        let at = f.event_time_ms;
         let mut is_new = false;
         for statement in statements(f) {
-            let times = self.episodes.entry(short_hash(&format!("{base}|{statement}"))).or_default();
-            if !times.iter().any(|at| at.abs_diff(f.event_time_ms) < span) {
-                times.push(f.event_time_ms);
-                is_new = true;
+            let key = short_hash(&format!("{base}|{statement}"));
+            if is_lasting(f) {
+                let times = self.episodes.entry(key).or_default();
+                if !times.iter().any(|t| t.abs_diff(at) < span) {
+                    times.push(at);
+                    is_new = true;
+                    self.unsaved = true;
+                }
+                continue;
             }
+            let is_told = !self.goes_on(&key, at, span);
+            is_new |= is_told;
+            self.note(key, at, is_told);
         }
-        self.unsaved |= is_new;
+        if is_lasting(f) {
+            return is_new;
+        }
+        let counters: Vec<(String, f64)> = f
+            .evidence
+            .iter()
+            .filter_map(|e| e.split_once('='))
+            .filter(|(key, _)| COUNTERS.contains(key))
+            .filter_map(|(key, value)| Some((short_hash(&format!("{base}|{key}#")), value.trim().parse().ok()?)))
+            .collect();
+        is_new |= counters.iter().any(|(key, now)| self.counts.get(key).is_some_and(|told| *now >= (told * MUCH_GROWN).max(MANY)));
+        for (key, now) in counters {
+            // The counts of a new finding are told with it; zero is told by no number.
+            if is_new || !self.counts.contains_key(&key) {
+                self.counts.insert(key.clone(), now.max(1.0));
+                self.unsaved = true;
+            }
+            self.seen.insert(key, at);
+        }
         is_new
     }
 
@@ -155,7 +222,8 @@ impl DispatchLog {
             self.first_statement(f)
         };
         if is_new && !(joined_alerts::can_join(f) && self.join(f)) {
-            self.pending.push(f.clone());
+            let alert = self.acts.last().filter(|act| joined_alerts::can_join(f) && act.first() == f);
+            self.pending.push(alert.map_or_else(|| f.clone(), ToldAct::alert));
         }
         is_new
     }
@@ -169,7 +237,7 @@ impl DispatchLog {
             if !act.takes(f, waiting.is_some()) {
                 continue;
             }
-            let added = act.add(f);
+            let added = act.add(f, &self.production);
             if added != Added::Nothing {
                 let whole = act.alert();
                 match waiting {
@@ -179,21 +247,31 @@ impl DispatchLog {
                     }
                     None => {
                         let first = act.first().clone();
-                        // The newest text says everything, so an older one that still waits is not needed.
-                        self.completed.retain(|(of, _)| *of != first);
-                        let had_news = self.continued.iter().any(|(of, _)| *of == first);
-                        self.continued.retain(|(of, _)| *of != first);
-                        if had_news || added == Added::News {
-                            self.continued.push((first, whole));
-                        } else {
-                            self.completed.push((first, whole));
+                        // The newest text says everything, so an older one that still waits is not needed,
+                        // but its weight stays.
+                        let mut weight = added;
+                        for (list, of) in [
+                            (&mut self.completed, Added::Detail),
+                            (&mut self.continued, Added::News),
+                            (&mut self.again, Added::Again),
+                        ] {
+                            let before = list.len();
+                            list.retain(|(waits, _)| *waits != first);
+                            if list.len() < before {
+                                weight = weight.max(of);
+                            }
+                        }
+                        match weight {
+                            Added::Again => self.again.push((first, whole)),
+                            Added::News => self.continued.push((first, whole)),
+                            Added::Detail | Added::Nothing => self.completed.push((first, whole)),
                         }
                     }
                 }
             }
             return true;
         }
-        self.acts.push(ToldAct::new(f));
+        self.acts.push(ToldAct::new(f, &self.production));
         joined_alerts::forget_old(&mut self.acts);
         false
     }
@@ -204,12 +282,16 @@ impl DispatchLog {
             times.retain(|at| *at >= cutoff);
             !times.is_empty()
         });
+        self.seen.retain(|_, at| *at >= cutoff);
         if self.episodes.len() > MAX_EPISODES {
             let mut newest: Vec<i64> = self.episodes.values().filter_map(|t| t.iter().max().copied()).collect();
             newest.sort_unstable();
             let keep_from = newest[newest.len() - MAX_EPISODES];
             self.episodes.retain(|_, times| times.iter().any(|at| *at >= keep_from));
+            self.seen.retain(|_, at| *at >= keep_from);
         }
+        let seen = &self.seen;
+        self.counts.retain(|key, _| seen.contains_key(key));
     }
 
     /// Takes over what an earlier process had recorded.
@@ -220,10 +302,21 @@ impl DispatchLog {
         for (key, times) in saved.episodes {
             self.episodes.entry(key).or_default().extend(times);
         }
+        for (key, at) in saved.seen {
+            let last = self.seen.entry(key).or_insert(at);
+            *last = at.max(*last);
+        }
+        for (key, told) in saved.counts {
+            self.counts.entry(key).or_insert(told);
+        }
         self.pending.splice(0..0, saved.pending);
         self.completed.splice(0..0, saved.completed);
         self.continued.splice(0..0, saved.continued);
-        self.acts.splice(0..0, saved.acts);
+        self.again.splice(0..0, saved.again);
+        self.acts.splice(0..0, saved.acts.into_iter().map(|mut act| {
+            act.complete();
+            act
+        }));
     }
 }
 
@@ -253,11 +346,29 @@ mod tests {
         assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=60"], T)));
         assert!(!log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=95"], T + 60_000)));
         assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=KeyBackup", "secret_reads=95"], T + 60_000)));
-        // Still going on an hour later: say so again.
-        assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=70"], T + HOUR_MS)));
+        // What goes on is not said every hour, but it is said when it grew much and once a day.
+        for half_hour in 1..=6 {
+            let f = finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=70"], T + half_hour * HOUR_MS / 2);
+            assert!(!log.enqueue(&f), "{half_hour}");
+        }
+        assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=380"], T + 3 * HOUR_MS + 1)));
+        assert!(!log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=400"], T + 3 * HOUR_MS + 2)));
+        assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=70"], T + 5 * HOUR_MS)), "it was over");
+        // From 1 to 4 is no news.
+        assert!(log.enqueue(&finding("fdai.mon.ex-01", &["http_401=1"], T)));
+        assert!(!log.enqueue(&finding("fdai.mon.ex-01", &["http_401=4"], T + 1)));
+        assert!(log.enqueue(&finding("fdai.mon.ex-01", &["http_401=20"], T + 2)));
         // Reading the first one again must not wake it up.
         assert!(!log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=60"], T)));
-        assert_eq!(log.pending.len(), 3);
+        assert_eq!(log.pending.len(), 6);
+    }
+
+    #[test]
+    fn an_act_that_never_ends_is_told_once_a_day() {
+        let mut log = DispatchLog::default();
+        let at = |half_hour: i64| finding("fdai.mon.ex-09", &["operation=SecretGet"], T + half_hour * HOUR_MS / 2);
+        let told: Vec<i64> = (0..=100).filter(|h| log.enqueue(&at(*h))).collect();
+        assert_eq!(told, [0, 48, 96]);
     }
 
     #[test]

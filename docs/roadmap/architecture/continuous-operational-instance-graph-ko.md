@@ -1,6 +1,6 @@
 ---
 translation_of: continuous-operational-instance-graph.md
-translation_source_sha: f5e96df924c31ca11f8a49a3bc51086aa5674570
+translation_source_sha: 4c3b95a47cb3f23c3e11daed141b6fe435f60ad2
 translation_revised: 2026-11-03
 ---
 # 지속형 운영 인스턴스 그래프
@@ -38,7 +38,7 @@ Core의 관찰기는 긴 검사 사이에 쉬지 않고 Azure를 읽습니다. �
 | Resource Graph의 리소스 변경 | 생성, 변경, 삭제된 것과 그 시각 |
 | 활동 로그, Log Analytics, 메트릭 | 이벤트와 측정값(`azure_log_observer.rs`, `telemetry_series_collector.rs`) |
 | AKS 클러스터 안의 관찰기 | Core가 닿지 못하는 클러스터의 Kubernetes 객체 |
-| Azure Resource Manager 추가 읽기 | 진단 설정, 시크릿의 나이처럼 Resource Graph에 없는 설정 |
+| Azure Resource Manager 추가 읽기 | 진단 설정, 시크릿의 나이, Front Door의 원본처럼 Resource Graph에 없는 설정 |
 
 리소스의 속성이 다른 리소스를 가리키고, 카탈로그의 검토된 매핑이 그 속성을 알 때만 관계를 저장합니다
 (`mapped_links.rs`). 그래서 연결이 없다고 해서 두 리소스가 이어져 있지 않다는 증거는 아닙니다.

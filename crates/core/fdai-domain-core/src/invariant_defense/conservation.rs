@@ -457,7 +457,7 @@ pub fn evaluate_conservation_laws_strict(
                             ev.actor_principal, parent_priv, ev.privilege_level, ev.host_or_resource_id
                         ),
                         format!(
-                            "권한 단조성 위반: '{}'가 '{}'에서 검증된 승격 계보 없이 권한 등급 {} -> {}로 비인가 도약함",
+                            "권한 단조성 위반: '{}'가 '{}'에서 검증된 실제 적용 전환 계보 없이 권한 등급 {} -> {}로 비인가 도약함",
                             ev.actor_principal, ev.host_or_resource_id, parent_priv, ev.privilege_level
                         ),
                     ));

@@ -1039,19 +1039,20 @@ pub(super) fn severity_rank(sev: &str) -> u8 {
     }
 }
 
+/// The severity word that CVSS gives a score. A score of 0 or an impossible one has none.
+pub fn severity_of_cvss(score: f64) -> Option<&'static str> {
+    match score {
+        s if !(s > 0.0 && s <= 10.0) => None,
+        s if s >= 9.0 => Some("critical"),
+        s if s >= 7.0 => Some("high"),
+        s if s >= 4.0 => Some("medium"),
+        _ => Some("low"),
+    }
+}
+
 pub(super) fn map_sarif_severity(level: &str, security_severity: Option<f64>) -> &'static str {
-    if let Some(score) = security_severity {
-        if score.is_finite() {
-            if score >= 9.0 {
-                return "critical";
-            } else if score >= 7.0 {
-                return "high";
-            } else if score >= 4.0 {
-                return "medium";
-            } else if score > 0.0 {
-                return "low";
-            }
-        }
+    if let Some(word) = security_severity.and_then(severity_of_cvss) {
+        return word;
     }
     match level.trim().to_ascii_lowercase().as_str() {
         "error" => "high",
@@ -1273,7 +1274,13 @@ pub fn parse_sarif_2_1_0(
                 .and_then(Value::as_str)
                 .map(|s| s.trim().to_ascii_lowercase())
                 .filter(|s| matches!(s.as_str(), "critical" | "high" | "medium" | "low"));
-            let severity = explicit_sev.unwrap_or_else(|| map_sarif_severity(level, res_sec_sev).to_string());
+            // A published vulnerability has a score, and its word must not say something else.
+            let published = res.pointer("/properties/cvssScore").and_then(Value::as_f64);
+            let severity = published
+                .and_then(severity_of_cvss)
+                .map(ToOwned::to_owned)
+                .or(explicit_sev)
+                .unwrap_or_else(|| map_sarif_severity(level, res_sec_sev).to_string());
             let msg = res
                 .pointer("/message/text")
                 .and_then(Value::as_str)

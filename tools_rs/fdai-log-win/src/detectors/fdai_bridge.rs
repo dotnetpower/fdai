@@ -617,7 +617,7 @@ pub fn build_inspection_checklist(
             "Kill-Chain",
             count_kind("weak_signal_chain"),
             "Escalates actors triggering weak signals across >=2 distinct telemetry layers within 4h.",
-            "단독으로는 낮아 보이지만 4시간 내 2개 이상 이종 로그 계층에서 결합된 은밀한 침해를 승격 탐지합니다.",
+            "단독으로는 낮아 보이지만 4시간 내 2개 이상 이종 로그 계층에서 결합된 은밀한 침해를 실제 적용 전환 탐지합니다.",
         ),
         (
             "ENG-OFF-HOURS-PRIV",

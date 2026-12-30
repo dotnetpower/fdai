@@ -234,7 +234,7 @@ test("lists recommendations with their Korean title in Korean and the source tit
   for (const locale of ["ko", "en"] as const) {
     await page.goto(`/rules?view=controls&framework=azure-wara&locale=${locale}`);
     await expect(page.locator(".wara-controls-view .data-table")).toBeVisible();
-    await expect(page.locator(".wara-controls-view .data-table thead")).toContainText(locale === "ko" ? "권고" : "Recommendation");
+    await expect(page.locator(".wara-controls-view .data-table thead")).toContainText(locale === "ko" ? "권장 사항" : "Recommendation");
     await expect(page.locator(".wara-controls-view .data-table thead")).not.toContainText(/원문 제목|source title/i);
     for (const control of controls) {
       const row = page.locator(`[data-recommendation-id="${control.id}"]`);

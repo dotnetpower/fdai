@@ -4,6 +4,10 @@
 //! resource, and the current inventory does not hold it. A resource that is only missing from the
 //! inventory stays out, because the inventory does not cover every resource type.
 //!
+//! What a resource holds, such as a command on a VM, goes with the resource. While the VM is there, a
+//! removed command does not make its alert old: removing it is what an intruder would do. An alert
+//! about a deletion is never listed either, because the missing resource is what it reports.
+//!
 //! The list changes nothing. Closing is a separate request by a person, and it never closes an alert
 //! about an act or an attack, because a deletion does not explain who did it.
 
@@ -27,14 +31,19 @@ const DELETED_SQL: &str = "WITH alerts AS ( \
       THEN 'scope-' || left(encode(sha256(convert_to(split_part(ref, '/', 3), 'UTF8')), 'hex'), 16) || '/' \
         || regexp_replace(ref, '^/subscriptions/[^/]+/resourcegroups/', 'resource-group/') \
       ELSE ref END AS id FROM alerts), \
+  placed AS (SELECT *, array_to_string((string_to_array(id, '/'))[1:7], '/') AS host FROM named \
+    WHERE COALESCE(value->>'observation', '') !~* 'op=[^];]*/(delete|purge/action)'), \
+  here AS (SELECT lower(id) AS id FROM ontology_resource WHERE object_type = 'Resource' AND id IS NOT NULL), \
   deleted AS (SELECT DISTINCT lower(COALESCE(NULLIF(properties->>'target_resource_id', ''), properties->>'target_ref')) AS id \
     FROM ontology_resource WHERE object_type = 'Change' \
-      AND 'arm.resourcechange.delete' IN (properties->>'type', properties->>'change_kind')) \
-  SELECT named.key, named.value::text, \
-    to_char(named.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-  FROM named JOIN deleted USING (id) \
-  WHERE NOT EXISTS (SELECT 1 FROM ontology_resource here WHERE here.object_type = 'Resource' AND lower(here.id) = named.id) \
-  ORDER BY named.updated_at DESC, named.key";
+      AND 'arm.resourcechange.delete' IN (properties->>'type', properties->>'change_kind') \
+      AND COALESCE(NULLIF(properties->>'target_resource_id', ''), properties->>'target_ref') IS NOT NULL) \
+  SELECT placed.key, placed.value::text, \
+    to_char(placed.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+  FROM placed \
+  WHERE (id IN (SELECT id FROM deleted) OR host IN (SELECT id FROM deleted)) \
+    AND id NOT IN (SELECT id FROM here) AND host NOT IN (SELECT id FROM here) \
+  ORDER BY placed.updated_at DESC, placed.key";
 
 /// Whether the inventory was read lately, when it was read, and how many alerts are open.
 const BASIS_SQL: &str = "SELECT COALESCE(extract(epoch FROM now() - max(updated_at))::bigint, -1), \
@@ -229,13 +238,22 @@ mod tests {
         for name in ["here", "back"] {
             sql.push_str(&format!("INSERT INTO ontology_resource VALUES ('{}', 'Resource', '{{}}');", resource(name)));
         }
-        for name in ["gone", "back"] {
+        for name in ["gone", "back", "here/slots/removed"] {
             sql.push_str(&format!(
                 "INSERT INTO ontology_resource VALUES ('c-{name}', 'Change', '{{\"type\": \"arm.resourcechange.delete\", \"target_resource_id\": \"{}\"}}');",
                 resource(name)
             ));
         }
         let arm = |name: &str| format!("/subscriptions/{SUB}/resourceGroups/RG/providers/Microsoft.Web/sites/{name}");
+        for (id, category, target, observation) in [
+            ("inside", "agent_verdict", arm("gone/slots/blue"), "x [actor=a; op=Microsoft.Web/sites/slots/write]"),
+            ("removed", "agent_verdict", arm("here/slots/removed"), "a part removed from a site that is still there"),
+            ("deletion", "agent_verdict", arm("gone"), "x [actor=a; op=Microsoft.Web/sites/delete; is_delete=true]"),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO state_kv VALUES ('runtime:operational-alert:{id}', '{{\"category\": \"{category}\", \"resource\": \"{target}\", \"observation\": \"{observation}\"}}');"
+            ));
+        }
         for (id, category, target, state) in [
             ("arm", "metric_stress_critical", arm("Gone"), "open"),
             ("neutral", "agent_verdict", resource("gone"), "open"),
@@ -275,16 +293,16 @@ mod tests {
         let (stale_code, _) = close_deleted_resource_alerts(&db, &["neutral"], "op").await;
         graph.remove().await;
 
-        assert_eq!(ids(&shown["closable"]), ["arm", "neutral"]);
+        assert_eq!(ids(&shown["closable"]), ["arm", "inside", "neutral"]);
         assert_eq!(ids(&shown["security"]), ["attack", "nokind"]);
-        assert_eq!(ids(&after_reading["closable"]), ["arm", "neutral"]);
-        assert_eq!(shown["open_count"], 7);
+        assert_eq!(ids(&after_reading["closable"]), ["arm", "inside", "neutral"]);
+        assert_eq!(shown["open_count"], 10);
         assert_eq!(code, 200);
         assert_eq!((&closed["closed_count"], &closed["kept_count"]), (&json!(1), &json!(5)));
-        assert_eq!(ids(&left["closable"]), ["neutral"]);
+        assert_eq!(ids(&left["closable"]), ["inside", "neutral"]);
         assert_eq!(
             stored.unwrap(),
-            "arm:resolved:op attack:open back:open handled:acknowledged here:open neutral:open nokind:open unknown:open"
+            "arm:resolved:op attack:open back:open deletion handled:acknowledged here:open inside neutral:open nokind:open removed unknown:open"
         );
         assert_eq!(stale["reason"], "inventory_stale");
         assert_eq!(stale_code, 503);

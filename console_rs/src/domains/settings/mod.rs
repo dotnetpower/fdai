@@ -163,6 +163,11 @@ use part5c_teams_setup::{
     api_settings_a1_teams_send_test_post, build_teams_summary, parse_teams_channel_link,
     ParsedTeamsChannelLink, TeamsConfigRequest, TeamsParseLinkRequest, TeamsSendTestRequest,
 };
+mod part5g_telegram_setup;
+use part5g_telegram_setup::{
+    api_settings_a1_telegram_chats_post, api_settings_a1_telegram_config_post,
+    api_settings_a1_telegram_send_test_post, build_telegram_summary,
+};
 mod part7_azure_scope;
 mod part7b_azure_subscription_listing;
 mod part7c_azure_scope_record;
@@ -175,15 +180,22 @@ use part7_azure_scope::{
     AzureScopeEntry, AzureScopeMode, AZURE_SCOPE_KV_KEY,
 };
 mod part8_deployment_identities;
+mod part8b_vault_secrets;
 mod part9_deployment_identity_audit;
 mod part10_discovery_readiness;
 mod part12_first_discovery;
 mod part13_self_observation;
 mod part14_self_health;
-pub use part14_self_health::spawn_status_code_log;
+pub use part14_self_health::{product_version, spawn_status_code_log};
 mod part14b_self_health_checks;
+mod part14c_state_for_chat;
+mod part14d_limit_prices;
+pub(crate) use part14c_state_for_chat::state_for_chat;
+pub(crate) use part15_log_setup::own_identities_for_chat;
 mod part15_diagnostic_file;
 mod part15b_aliases;
+mod part16_vulnerability_data;
+mod part17_firewall_needs;
 #[allow(unused_imports)]
 use part8_deployment_identities::{
     api_settings_iam_identities_export, api_settings_iam_identities_get, resolve_azure_role_name,

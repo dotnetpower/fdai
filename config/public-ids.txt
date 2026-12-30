@@ -21,6 +21,11 @@ a97b65f3-24c7-4388-baec-2e87135dc908 Cognitive Services User
 09976791-48a7-449e-bb21-39d1a415f350 Communication and Email Service Owner
 b24988ac-6180-42a0-ab88-20f7382dd24c Contributor
 434105ed-43f6-45c7-a02f-909b2ba83430 Cost Management Contributor
+358470bc-b998-42bd-ab17-a7e34c199c0f Container Apps Contributor
+4e3d2b60-56ae-4dc6-a233-09c8e5a82e68 Container Apps Jobs Contributor
+577a9874-89fd-4f24-9dbd-b5034d0ad23a Container Registry Data Importer and Data Reader
+87a39d53-fc1b-424a-814c-f7e04687dc9e Logic App Contributor
+f1a07417-d97a-45cb-824c-7a7467783830 Managed Identity Operator
 72fafb9e-0641-4937-9268-a91bfd8191a3 Cost Management Reader
 b50d9833-a0cb-478e-945f-707fcc997c13 Disk Restore Operator
 1e241071-0855-49ea-94dc-649edcd759de EventGrid Contributor
@@ -54,6 +59,8 @@ de139f84-1756-47ae-9be6-808fbbe84772 Website Contributor
 62e90394-69f5-4237-9190-012177145e10 Global Administrator
 
 # Microsoft applications
+01fc33a7-78ba-4d2f-a4b7-768e336e890e MS-PIM (Privileged Identity Management), Microsoft first-party application
+8edd93e1-2103-40b4-bd70-6e34e586362d Windows Azure Security Resource Provider (Defender for Cloud), owned by the Microsoft Services tenant
 1b730954-1685-4b74-9bfd-dac224a7b894 Azure Active Directory PowerShell
 04b07795-8ddb-461a-bbee-02f9e1bf7b46 Azure CLI
 4962773b-9cdb-44cf-a8bf-237846a00ab7 Azure Event Grid
@@ -69,6 +76,7 @@ c0b7cfc6-3172-465a-b378-53c7ff2cc0d5 Used in the incident screen
 f97aa83c-9b63-4f9a-99f6-b22c4398f936 Used in the incident screen
 
 # Azure Policy definitions outside the collected catalog
+1f3afdf9-d0c9-4c3d-847f-89da613e70a8 Microsoft cloud security benchmark (policy set definition)
 14de9e63-22d0-43b9-984d-a18f2b12b8e2 Used in ai.cognitive-services.governance-hardening.yaml
 1b4d1c4e-9580-49f1-9621-2c0606b7f0a3 Used in ai.cognitive-services.governance-hardening.yaml
 47ba1dd7-d434-4391-8176-6f73e4c36d21 Used in ai.cognitive-services.governance-hardening.yaml

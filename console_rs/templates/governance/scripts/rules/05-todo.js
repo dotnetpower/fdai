@@ -6,24 +6,36 @@
       const off = st.items.filter(muted).length;
       return `<p class="rx-foot" data-foot>${off ? `${T(`규칙을 꺼서 보이지 않는 항목 ${off}개.`, `${many(off, "item is", "items are")} hidden because the rule is off.`)} <button type="button" data-offs>${T("꺼진 규칙 보기", "Show the rules that are off")}</button><br>` : ""}<button type="button" data-ref="exempt" data-from="todo">${T("예외", "Exemptions")}</button><button type="button" data-tab="rules">${T("탐지 규칙 전체", "All detection rules")}</button></p>`;
     };
+    /** What to do, in one sentence. The detail has the rest and what to be careful with. */
+    const doText = (o) => (tx(o.text.todo) || (o.pk ? tx(o.text.why) : "")).split(/(?<=\.)\s/)[0].replace(/\.$/, "");
+    /** The names of the things that are counted. Other resources that belong to the problem would not fit the number. */
+    const whereText = (o) => { const names = o.hits.length === o.n ? o.hits.map((h) => h.name).filter(Boolean) : []; return nameList([...new Set(names)], 2); };
+    const itemIcon = (o) => `<span class="rx-ic">${o.icon ? pic(o.icon) : ic(o.theme)}</span>`;
+    const head = (tone, name, n, text = "") => `<header>${tone ? dot(tone) : ""}<h3>${name}</h3><b>${num(n)}</b>${text ? `<p>${text}</p>` : ""}</header>`;
+    const ITEM = {
+      card: (o) => `${itemIcon(o)}<span><b class="td-t">${esc(titleOf(o))}</b><em>${esc(amountOf(o))}</em><span class="td-why">${esc(o.pk ? counted("cve", o.cves) : whyOf(o))}</span>${doText(o) ? `<span class="td-do">${esc(doText(o))}</span>` : ""}<span class="td-at">${[o.due && T(`발견 후 ${dueText(o.due)} 안에 조치`, `Fix within ${dueText(o.due)} of detection`), whereText(o)].filter(Boolean).join(" · ")}</span></span>`,
+      row: (o) => `${itemIcon(o)}<span><b class="td-t">${esc(titleOf(o))}</b><em>${esc(amountOf(o))}</em><span class="td-do">${esc(doText(o) || whyOf(o))}</span></span>`,
+      line: (o) => `<span><b class="td-t">${esc(titleOf(o))}</b><em>${esc(amountOf(o))}</em></span>`,
+    };
+    const FIRST_ITEMS = 24;
+    /** The problems, the most serious ones first and largest. `look` is how much of each one is shown. */
+    const bySeverity = (items) => `<div class="td-secs">${SEV.map(([k, name]) => [k, name, items.filter((o) => o.sev === k)]).filter(([, , l]) => l.length).map(([k, name, l]) => {
+      const look = { critical: "card", high: "row" }[k] || "line", every = st.all[`s:${k}`] || l.length <= FIRST_ITEMS + 2 || l.slice(FIRST_ITEMS).some((o) => o.id === st.open), shown = every ? l : l.slice(0, FIRST_ITEMS);
+      return `<section class="td-sec">${head(SEV_TONE[k], tx(name), l.length)}<div class="td-${look}s">${shown.map((o) => `<button type="button" class="td-item look-${look} is-${look} is-${SEV_TONE[k]}" data-open="${esc(o.id)}" aria-expanded="${st.open === o.id}">${ITEM[look](o)}</button>`).join("")}</div>${every ? "" : `<button type="button" class="sh-more" data-sheet-more="${k}">${T(`${num(l.length - shown.length)}개 더 보기`, `Show ${num(l.length - shown.length)} more`)}</button>`}</section>`;
+    }).join("")}</div>`;
     function todoTab() {
       const title = T("조치할 항목", "To fix");
       if (st.view === "path") return pathView();
       if (st.err.index) return hero(title) + failed();
       if (!st.items) return waiting(title);
-      const all = st.items.filter((o) => !muted(o)), count = (s) => all.filter((o) => o.sev === s).length, urgent = count("critical"), q = st.q.trim().toLowerCase();
-      const hit = all.filter((o) => (st.theme === "all" || o.theme === st.theme) && (!st.sev || o.sev === st.sev) && (!q || wordsOf(o).includes(q)));
-      const narrowed = st.theme !== "all" || st.sev || q, shown = narrowed || st.low ? hit : hit.filter((o) => rank[o.sev] < 2), rest = hit.length - shown.length;
-      const line = (o) => row({ id: o.id, sev: o.sev, icon: o.icon, title: titleOf(o), why: whyOf(o), state: amountOf(o) }, o.theme);
-      const list = st.view === "res" ? resourceView(hit, q) : SEV.map(([k, name]) => {
-        const group = shown.filter((o) => o.sev === k), most = st.all[k] || (narrowed ? PAGE : 8), cut = group.length <= most + 2 ? group : group.slice(0, most), more = group.length - cut.length;
-        return group.length ? `<h3 class="rx-group s-${k}">${tx(name)}</h3>${cut.map(line).join("")}${more ? `<button type="button" class="rx-more is-in" data-more="${k}">${T(`${tx(name)} ${more}개 더 보기`, `Show ${more} more`)}</button>` : ""}` : "";
-      }).join("");
-      const text = [urgent && T(`긴급 ${urgent}개를 먼저 확인하세요.`, `Start with the ${urgent} critical ones.`), st.ix.at && T(`마지막 확인: ${ago(st.ix.at)}`, `Last check: ${ago(st.ix.at)}`)].filter(Boolean).join(" ");
-      return hero(all.length ? T(`조치할 항목 ${num(all.length)}개`, `${many(all.length, "item")} to fix`) : T("조치할 항목 없음", "Nothing to fix"), text, `<button type="button" class="rx-btn" data-job="refresh">${T("새로 고침", "Refresh")}</button>`)
-        + `<div class="rx-sev${st.sev ? " has-pick" : ""}" role="group" aria-label="${T("심각도로 보기", "By severity")}">${SEV.filter(([k]) => count(k)).map(([k, name]) => `<button type="button" class="s-${k}" data-sev="${k}" aria-pressed="${st.sev === k}" style="flex:${count(k)} 1 0"><i></i>${tx(name)}<b>${count(k)}</b></button>`).join("")}</div>
-        <div class="rx-tools">${THEMES.map(([k, t]) => `<button type="button" class="rx-chip" data-theme-pick="${k}" aria-pressed="${st.theme === k}">${tx(t)}</button>`).join("")}${viewSwitch()}${search(T("이름, 리소스, CVE 검색", "Search name, resource, CVE"), T("조치할 항목 검색", "Search the items"), st.q)}</div>`
-        + split(`<div class="rx-list">${list || (all.length ? nothing() : `<div class="rx-empty">${T("지금 고칠 문제가 없습니다.", "There is no problem to fix right now.")}</div>`)}${rest && st.view !== "res" ? `<button type="button" class="rx-more" data-low>${T("보통, 낮음 항목 보기", "Show medium and low items")}</button>` : ""}</div>${subscription() === "all" ? "" : `<p class="rx-foot">${T("취약한 패키지는 모든 구독의 결과입니다.", "Vulnerable packages cover every subscription.")}</p>`}${todoFoot()}`);
+      const all = st.items.filter((o) => !muted(o)), q = st.q.trim().toLowerCase(), themed = all.filter((o) => st.theme === "all" || o.theme === st.theme);
+      const hits = (o) => (!st.sev || o.sev === st.sev) && (!q || wordsOf(o).includes(q));
+      const states = legend(T("심각도로 보기", "By severity"), SEV.map(([k, name]) => [k, SEV_TONE[k], tx(name), themed.filter((o) => o.sev === k).length]), (k) => `data-sev="${k}"`, st.sev);
+      const themes = chooser("data-theme-pick", "theme", T("분야", "Subject"), THEMES.filter(([k]) => k !== "all").map(([k, t]) => [k, tx(t)]), st.theme === "all" ? "" : st.theme);
+      const list = !all.length ? `<div class="rx-list"><div class="rx-empty">${T("지금 고칠 문제가 없습니다.", "There is no problem to fix right now.")}</div></div>` : st.view === "res" ? `<div class="rx-list td-near">${resourceView(themed.filter(hits), q) || nothing()}</div>` : themed.some(hits) ? bySeverity(themed.filter(hits)) : `<div class="rx-list">${nothing()}</div>`;
+      return hero(all.length ? T(`조치할 항목 <b>${num(all.length)}</b>개`, `<b>${num(all.length)}</b> ${all.length === 1 ? "item" : "items"} to fix`) : T("조치할 항목 없음", "Nothing to fix"), st.ix.at ? T(`마지막 확인 ${ago(st.ix.at)}`, `Last check ${ago(st.ix.at)}`) : "", `<button type="button" class="rx-btn" data-job="refresh">${T("새로 고침", "Refresh")}</button>`)
+        + bar(states, viewSwitch(), search(T("이름, 리소스, CVE 검색", "Search name, resource, CVE"), T("조치할 항목 검색", "Search the items"), st.q), themes)
+        + split(`${list}${subscription() === "all" ? "" : `<p class="rx-foot">${T("취약한 패키지는 모든 구독의 결과입니다.", "Vulnerable packages cover every subscription.")}</p>`}${todoFoot()}`);
     }
     function resourceView(items, q) {
       const groups = {};
@@ -79,14 +91,14 @@
       }).sort((a, b) => b.to.length - a.to.length);
     }
     function pathView() {
-      const title = T("공격 경로", "Attack paths"), views = `<div class="rx-tools is-views">${viewSwitch()}</div>`;
+      const title = T("공격 경로", "Attack paths"), views = bar("<span></span>", viewSwitch());
       if (st.err.path) return hero(title) + views + failed();
       if (!st.shield) return hero(title) + views + skel;
       const s = st.shield, paths = attackPaths(s), links = subscriptionLinks(s), roads = paths.filter((p) => p.raw.steps.length > 1), open = paths.filter((p) => p.raw.steps.length < 2);
       const subs = s.subscriptions.filter((x) => !st.ix?.scope || x.subscription_id === st.ix.scope), stale = (s.stale_subscription_count || 0) + (s.missing_subscription_count || 0);
       st.pane = paths.concat(links);
-      const lines = (l, empty) => `<div class="rx-list">${l.map((o) => row(o, "door")).join("") || `<div class="rx-empty">${empty}</div>`}</div>`;
-      return hero(roads.length ? T(`공격 경로 ${num(roads.length)}개`, many(roads.length, "attack path")) : T("공격 경로 없음", "No attack path"), `${T("인터넷에서 핵심 자산까지 이어지는 길입니다. 한 곳만 막아도 끊깁니다.", "Ways from the internet to critical assets. Blocking one place cuts the way.")} ${T("마지막 확인", "Last check")}: ${ago(s.observed_at_ms)}`) + views
+      const lines = (l, empty) => `<div class="rx-list td-near">${l.map((o) => row(o, "door")).join("") || `<div class="rx-empty">${empty}</div>`}</div>`;
+      return hero(roads.length ? T(`공격 경로 <b>${num(roads.length)}</b>개`, `<b>${num(roads.length)}</b> attack ${roads.length === 1 ? "path" : "paths"}`) : T("공격 경로 없음", "No attack path"), `${T("인터넷에서 핵심 자산까지 이어지는 길입니다. 한 곳만 막아도 끊깁니다.", "Ways from the internet to critical assets. Blocking one place cuts the way.")} ${T("마지막 확인", "Last check")}: ${ago(s.observed_at_ms)}`) + views
         + split(`${lines(roads, T("찾은 공격 경로가 없습니다.", "No attack path was found."))}${open.length ? `<h3 class="rx-h">${T("인터넷에 열린 핵심 자산", "Critical assets open to the internet")}</h3>${lines(open)}` : ""}
         <h3 class="rx-h">${T("구독 사이 연결", "Links between subscriptions")}</h3>${lines(links, T("위험한 연결이 없습니다.", "No risky link was found."))}
         <h3 class="rx-h">${T("확인한 구독", "Checked subscriptions")}</h3><ul class="rx-res is-box">${subs.map((x) => `<li>${pic(SUB_ICON)}<b>${esc(x.subscription_name)}</b><span>${T(`리소스 ${num(x.evaluated_resources)}개, 방어 점수 ${x.defense_score_100}점`, `${many(x.evaluated_resources, "resource")}, defense score ${x.defense_score_100}`)}</span></li>`).join("")}</ul>${stale || s.unread_role_count ? `<p class="rx-foot">${T(`자료가 오래됐거나 없는 구독 ${num(stale)}개, 읽지 못한 권한 ${num(s.unread_role_count)}개는 계산에서 빠졌습니다.`, `Left out: ${many(stale, "subscription")} with old or no data and ${many(s.unread_role_count, "permission")} that could not be read.`)}</p>` : ""}`);

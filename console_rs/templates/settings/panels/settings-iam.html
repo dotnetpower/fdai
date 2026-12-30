@@ -28,8 +28,8 @@
 <div class="fp-card-body sl-fold-body">
 <div class="sl-iam-form-grid" id="slIamAssignUserForm">
 <label class="sl-field-stack" for="slIamUserSubject">
-<span data-i18n-en="Email or group ID">이메일 또는 그룹 ID</span>
-<input type="text" class="cs-input" id="slIamUserSubject" maxlength="200" placeholder="이메일 또는 그룹 ID" aria-label="사용자 또는 그룹">
+<span data-i18n-en="Person or group">사용자 또는 그룹</span>
+<input type="text" class="cs-input" id="slIamUserSubject" maxlength="200" placeholder="이름 또는 이메일로 찾기" aria-label="사용자 또는 그룹" data-person-search="id" data-person-recorded data-person-name="slIamUserDisplayName" data-person-kind-field="slIamUserKind">
 </label>
 <label class="sl-field-stack" for="slIamUserDisplayName">
 <span data-i18n-en="Display name (optional)">표시 이름 (선택)</span>
@@ -177,8 +177,8 @@
 <select class="cs-select" id="slIamStewardDuty" aria-label="맡는 일"><option value="primary" selected data-i18n-en="Main owner">주 담당</option><option value="backup" data-i18n-en="Backup owner">예비 담당</option><option value="escalation" data-i18n-en="Next contact">상위 보고 대상</option></select>
 </label>
 <label class="sl-field-stack" for="slIamStewardId">
-<span data-i18n-en="Email or ID of the owner">담당자 이메일 또는 ID</span>
-<input type="text" class="cs-input" id="slIamStewardId" maxlength="200" placeholder="이메일 또는 ID" aria-label="담당자 이메일 또는 ID">
+<span data-i18n-en="Owner">담당자</span>
+<input type="text" class="cs-input" id="slIamStewardId" maxlength="200" placeholder="이름 또는 이메일로 찾기" aria-label="담당자" data-person-search="id" data-person-kind="person" data-person-name="slIamStewardName">
 </label>
 <label class="sl-field-stack" for="slIamStewardName">
 <span data-i18n-en="Display name (optional)">표시 이름 (선택)</span>
@@ -270,11 +270,11 @@
 <div class="sl-iam-form-grid" id="slIamNewReqForm">
 <label class="sl-field-stack" for="slIamReqRequester">
 <span data-i18n-en="Requested by (empty means yourself)">요청하는 사람 (비우면 본인)</span>
-<input type="text" class="cs-input" id="slIamReqRequester" maxlength="200" placeholder="이메일 또는 ID" aria-label="요청하는 사람">
+<input type="text" class="cs-input" id="slIamReqRequester" maxlength="200" placeholder="이름 또는 이메일로 찾기" aria-label="요청하는 사람" data-person-search="id" data-person-kind="person">
 </label>
 <label class="sl-field-stack" for="slIamReqTarget">
 <span data-i18n-en="For (empty means the person who asks)">받을 사람 (비우면 요청하는 사람)</span>
-<input type="text" class="cs-input" id="slIamReqTarget" maxlength="200" placeholder="이메일 또는 그룹 ID" aria-label="권한을 받을 사람 또는 그룹">
+<input type="text" class="cs-input" id="slIamReqTarget" maxlength="200" placeholder="이름 또는 이메일로 찾기" aria-label="권한을 받을 사람 또는 그룹" data-person-search="id">
 </label>
 <label class="sl-field-stack" for="slIamReqRole">
 <span data-i18n-en="Role">역할</span>
@@ -499,6 +499,23 @@ vm_forensic_inspection_mode    = "off"</pre>
 <div id="slIamPanel-identities" role="tabpanel" data-iam-subpanel="iam-identities" class="fp-stack" hidden>
 <div id="slIamIdFigures" data-i18n-skip></div>
 <p class="sl-notice" id="slIamIdStatusBanner" role="status" aria-live="polite" data-i18n-skip hidden></p>
+<section class="fp-card" id="slIamIdMissingCard" hidden>
+<div class="fp-card-head">
+<h3 data-i18n-en="Missing permissions">부족한 권한</h3>
+<span class="fp-count" id="slIamIdMissingCount" data-i18n-skip></span>
+<div class="sl-card-tools">
+<button type="button" class="cs-btn cs-btn-sm" id="slIamIdGiveAllBtn" data-action-surface="none" data-i18n-en="Give several" hidden>한꺼번에 주기</button>
+</div>
+</div>
+<div id="slIamIdMissingBody" data-i18n-skip></div>
+</section>
+<section class="fp-card" id="slIamIdExtraCard" hidden>
+<div class="fp-card-head">
+<h3 data-i18n-en="More than needed">필요 이상의 권한</h3>
+<span class="fp-count" id="slIamIdExtraCount" data-i18n-skip></span>
+</div>
+<div id="slIamIdExtraBody" data-i18n-skip></div>
+</section>
 <section class="fp-card" id="slIamIdReadinessCard">
 <div class="fp-card-head">
 <h3 data-i18n-en="Permission safety checks">권한 안전 점검</h3>

@@ -61,7 +61,7 @@
 .gm-quote { margin: 0; padding: 4px 0 4px 10px; border-inline-start: 3px solid var(--sig-sec-text); color: var(--sig-sec-text); }
 .gm-body[hidden], .gm-guide[hidden], .gm-methods[hidden], .gm-body > .mm-row:not(:has(> :not([hidden]))) { display: none; }
 #slGraphMailCard .cs-btn:disabled { opacity: .5; cursor: not-allowed; }
-#slGraphMailRecipient, #slMailSignInRecipient { flex: 0 1 280px; }
+#slGraphMailRecipient, #slMailSignInRecipient, .mm-row > .cs-ac-wrap { flex: 0 1 280px; }
 #slGraphMailCard .gm-body .mm-list { border-bottom: 1px solid var(--cs-hairline); }
 #slGraphMailCard .gm-body .mm-list > li { grid-template-columns: 120px minmax(0, 1fr); align-items: start; padding: 10px 0; }
 #slGraphMailCard h4 { font-size: 13px; }

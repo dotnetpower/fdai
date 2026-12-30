@@ -71,7 +71,7 @@
       sel.addEventListener("change", () => {
         const val = sel.value;
         const badge = document.getElementById("chatCtxBadge");
-        const baseCtx = currentPanelTitle === activeDomainLabel ? currentPanelTitle : `${activeDomainLabel} / ${currentPanelTitle}`;
+        const baseCtx = currentPanelTitle === menuDomainLabel() ? currentPanelTitle : `${menuDomainLabel()} / ${currentPanelTitle}`;
         if (badge) badge.textContent = val === "all" ? baseCtx : `${baseCtx} · ${val}`;
       });
     });
@@ -355,7 +355,7 @@
             const r = parseInt(el.getAttribute("data-hop-ring") || "1", 10);
             el.style.opacity = r <= hop ? "1" : "0.22";
           });
-          showToast(`${hop}-Hop 영향 반경 시뮬레이션 표시 중`);
+          showToast(`${hop}-Hop 영향 범위 시뮬레이션 표시 중`);
         });
       });
       const selectNode = (el) => {

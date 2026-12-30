@@ -187,6 +187,7 @@ else
     echo "ERROR: --only-stack requires --image-tag (or --version)" >&2
     [[ -n "$VERSION" ]] || exit 2
   fi
+  # CI builds before the version is known. The publication writes it into the images.
   VERSION="${VERSION:-0.0.0-ci}"
 fi
 if [[ -n "$VERSION_TRACK" && ! "$VERSION_TRACK" =~ ^[0-9]+\.[0-9]+$ ]]; then
@@ -337,6 +338,10 @@ if [[ "$BUILD_ONLY" -eq 0 ]]; then
     echo "ERROR: --version must be canonical SemVer or 'auto' (got '$VERSION')" >&2
     exit 2
   fi
+  if [[ "$VERSION" == 0.0.0* ]]; then
+    echo "ERROR: ${VERSION} stands for a build without a version and cannot be published" >&2
+    exit 2
+  fi
   IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
   LABEL="${LABEL:-FDAI Console Stack ${VERSION}}"
 
@@ -468,6 +473,47 @@ mirror_single_image() {
     -t "${repo}:${tag}" \
     --force -o none
   echo "[publish-console-release] Mirrored ${repo}@${dg} -> ${MIRROR_ACR}"
+}
+
+# The version that a component states about itself: its variable and its label, one per line.
+image_versions() { # <component>
+  docker buildx imagetools inspect "${ACR_LOGIN}/${COMP_REPOS[$1]}@${COMP_DIGESTS[$1]}" --format '{{json .Image}}' \
+    | jq -r '.config | ([.Env[]? | select(startswith("FDAI_PRODUCT_VERSION=")) | ltrimstr("FDAI_PRODUCT_VERSION=")] | last // "none"),
+        (.Labels["org.opencontainers.image.version"] // "none")'
+}
+
+# CI builds the images before the release has a version, so the Console would state 0.0.0-ci in its health
+# check, its status code and its diagnostic file. This writes the version into the settings of the scanned
+# image and keeps its layers. The new digest goes to the mirror, the signature and the release.
+VERSIONED_COMPS=(core-control-plane operator-service console-v1)
+write_release_version() {
+  local comp image dg
+  for comp in "${VERSIONED_COMPS[@]}"; do
+    [[ "$(image_versions "$comp")" != "${VERSION}"$'\n'"${VERSION}" ]] || continue
+    image="${ACR_LOGIN}/${COMP_REPOS[$comp]}"
+    docker buildx build --push --provenance=false --metadata-file "$WORK_TMP/version-${comp}.json" \
+      -t "${image}:${IMAGE_TAG}" - >/dev/null <<DOCKERFILE || return 1
+FROM ${image}@${COMP_DIGESTS[$comp]}
+ENV FDAI_PRODUCT_VERSION=${VERSION}
+LABEL org.opencontainers.image.version=${VERSION}
+DOCKERFILE
+    dg="$(jq -r '."containerimage.digest" // empty' "$WORK_TMP/version-${comp}.json")" || return 1
+    [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "ERROR: no digest for ${comp} with version ${VERSION}" >&2; return 1; }
+    COMP_DIGESTS["$comp"]="$dg"
+    echo "[publish-console-release] Wrote version ${VERSION} into ${comp} -> ${image}@${dg}"
+  done
+}
+
+# Reads the images back from the registry. An empty version, 0.0.0 or another version stops the release.
+check_release_version() {
+  local comp found failed=0
+  for comp in "${VERSIONED_COMPS[@]}"; do
+    found="$(image_versions "$comp")" || found="unreadable"
+    [[ "$found" == "${VERSION}"$'\n'"${VERSION}" ]] && continue
+    echo "${comp} states version '${found//$'\n'/ / }' instead of '${VERSION}'" >&2
+    failed=1
+  done
+  return "$failed"
 }
 
 WORK_TMP="$(mktemp -d /tmp/fdai-publish-work-XXXXXX)"
@@ -1035,6 +1081,19 @@ else
       exit 1
     fi
   done
+fi
+
+if [[ "$BUILD_ONLY" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
+  az acr login -n "$ACR_NAME" >/dev/null
+  if [[ "$ALREADY_REGISTERED" -eq 0 ]]; then
+    if ! write_release_version || ! check_release_version; then
+      echo "ERROR: release ${VERSION} is not published, because its images do not state its version" >&2
+      exit 1
+    fi
+  elif ! check_release_version; then
+    # The digests of a registered release cannot change, so a promotion only says so.
+    echo "[publish-console-release] WARNING: the images of the registered release ${VERSION} do not state its version. Its status code shows no version." >&2
+  fi
 fi
 
 if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then

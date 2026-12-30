@@ -389,7 +389,7 @@
       if (liveRecentBriefings.length === 0) {
         frag.appendChild(createEl("div", {
           style: "font-size:12px;color:var(--cs-text-soft);padding:6px 4px",
-          text: "실시간 판테온 활동 수신 대기 중입니다."
+          text: "실시간 FDAI 에이전트 활동 수신 대기 중입니다."
         }));
         listEl.replaceChildren(frag);
         return;
@@ -805,7 +805,7 @@
         stopLiveSyncClock();
         updateLivePulseBanner(
           "not-measured",
-          "실시간 판테온 동기화 대기 (미측정)",
+          "실시간 FDAI 에이전트 동기화 대기 (미측정)",
           "저장소 연결 대기",
           false
         );

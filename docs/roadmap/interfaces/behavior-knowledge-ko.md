@@ -11,7 +11,7 @@ translation_revised: 2026-09-27
 시스템 동작을 설명하는 방식을 정의합니다. 답변에 사용하는 행동 지식과 권위 및 최신성
 확인에만 사용하는 소스 근거를 분리합니다.
 
-> 범위: 행동 검색은 읽기 전용입니다. 검색된 근거는 액션을 승인, 실행, 승격하거나 다른 방식으로
+> 범위: 행동 검색은 읽기 전용입니다. 검색된 근거는 액션을 승인, 실행, 실제 적용으로 전환하거나 다른 방식으로
 > 권한을 부여할 수 없습니다.
 
 ## 설계 요약
@@ -112,12 +112,12 @@ reciprocal-rank fusion을 사용합니다. In-memory lexical scorer는 정규화
 | Odin cross-domain 중재 및 non-intervention | `Odin`, 트리거 소유자는 `Forseti` | Forseti/Odin 코드, 중재 코드, 중재 테스트 |
 | Issue 지문 deduplication | `Saga` | Saga 코드, 거버넌스 테스트, Issue 수명 주기 스키마 |
 | Trust 라우팅 및 T2 quality 게이트 | `TrustRouter`, `QualityGate` | Core 구현과 focused 테스트 |
-| 사람 승인 및 shadow 승격 | `RiskGate`, `Var`, `ActionPromotionRegistry` | 에이전트/코어 구현과 회귀 테스트 |
+| 사람 승인 및 shadow 실제 적용 전환 | `RiskGate`, `Var`, `ActionPromotionRegistry` | 에이전트/코어 구현과 회귀 테스트 |
 | 실행기 안전성, 이벤트 deduplication, 롤백 | `ShadowExecutor`, `EventIngest`, `Vidar` | Core/에이전트 구현과 멱등성 테스트 |
-| Console 신원 경계 및 로컬 근거 동등성 | Operator API 조립과 `Thor` | App Shape 설계 지침. 현재 운영 증적 없음 |
+| Console 신원 경계 및 로컬 근거 동등성 | Operator API 조립과 `Thor` | App Shape 설계 지침. 현재 운영 근거 없음 |
 | Narrator translator-only 경로 | `Bragi` | 에이전트 구현, typed-pipeline re-entry 및 기본/기여자 정규화 테스트 |
 
-Odin 계약은 single-domain 및 unanimous 권고를 명시적으로 제외합니다. Portfolio 검토는
+Odin 계약은 single-domain 및 unanimous 권장 사항을 명시적으로 제외합니다. Portfolio 검토는
 designed-only로, temporal fairness는 선택적 dependency-injected 행동으로 표시합니다.
 
 ## Command Deck 답변 경로
@@ -134,7 +134,7 @@ designed-only로, temporal fairness는 선택적 dependency-injected 행동으�
   띄어쓰기와 조사 차이가 있는 한국어 paraphrase를 처리하고 exact 별칭은 hybrid 일치보다 계속
   우선합니다. 수집 하한보다 점수가 낮을 때도 다음 권한으로 넘깁니다.
 3. 관련 없는 operational, 에이전트, 도구, glossary, web 근거 경로를 건너뜁니다.
-4. Narrator 백엔드를 호출하지 않고 결정론적 근거 fast 경로를 사용합니다.
+4. Narrator 백엔드를 호출하지 않고 규칙 기반 근거 fast 경로를 사용합니다.
 5. 최신성을 검증하고 질문 focus를 선택한 다음 localized 필수 섹션을 렌더링합니다.
 6. 최종 검증 메타데이터에 인용 참조를 반환합니다.
 

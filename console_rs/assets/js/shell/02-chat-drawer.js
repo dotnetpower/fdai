@@ -382,7 +382,7 @@
 
   /* What the operator is looking at, filters included, so "these" and "here" can be understood. */
   function chatScreenContext() {
-    const screen = `${activeDomainLabel} / ${currentPanelTitle}`;
+    const screen = `${menuDomainLabel()} / ${currentPanelTitle}`;
     const filters = Array.from(new URLSearchParams(window.location.search))
       .filter(([key, value]) => value && !/^(chat|fs|theme|lang|prompt|q$|token|code|state$)/i.test(key))
       .map(([key, value]) => `${key}=${value.slice(0, 80)}`);
@@ -534,7 +534,7 @@
 
     const u = document.createElement("div");
     u.className = "chat-turn-user";
-    u.innerHTML = `<div class="chat-turn-meta"><span>내 질문</span><span>${now}</span></div>${att}<div class="chat-bubble-user"></div>`;
+    u.innerHTML = `<div class="chat-turn-meta"><span>내 질문</span><span>${now}</span></div>${att}<div class="chat-bubble-user" data-i18n-skip></div>`;
     u.querySelector(".chat-bubble-user").textContent = text;
     inner.appendChild(u);
 
@@ -656,6 +656,7 @@
     // The open list has its own New conversation button; a second one in the header only repeats it.
     const quickNew = document.getElementById("chatQuickNewBtn");
     if (quickNew) quickNew.hidden = chatFullscreen && showHist;
+    if (chatOpen && !chatFullscreen) hintChatFullscreen();
   }
 
   let toastTimer = null;
@@ -1012,7 +1013,7 @@
         const actionMatches = buildActionCommands().filter((a) => !actionQ || a.label.toLowerCase().includes(actionQ) || a.action.includes(actionQ));
         const matched = isActionMode
           ? []
-          : allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${x.id} ${panelUrl(x.id)}`.toLowerCase().includes(q));
+          : allItems.filter((x) => !q || `${x.domLbl} ${x.label} ${window.fdaiV1I18n?.t?.(x.label) || ""} ${x.id} ${panelUrl(x.id)}`.toLowerCase().includes(q));
         if (!q && (pinnedIds.length || recentIds.length)) {
           matched.sort((a, b) => {
             const pa = pinnedIds.indexOf(a.id);
@@ -1396,9 +1397,31 @@
     }
   }
 
+  const FULLSCREEN_USED_KEY = "fdai-chat-fullscreen-used";
+  const FULLSCREEN_HINT_MS = 4200;
+
+  /* The window beside a screen is narrow. Its full screen button draws attention once per browser
+     session, until the person has used full screen. */
+  function hintChatFullscreen() {
+    const btn = document.getElementById("chatFullscreenToggle");
+    if (!btn || window.innerWidth <= 760) return;
+    try {
+      if (localStorage.getItem(FULLSCREEN_USED_KEY) || sessionStorage.getItem(FULLSCREEN_USED_KEY)) return;
+      sessionStorage.setItem(FULLSCREEN_USED_KEY, "hinted");
+    } catch (_e) {
+      return;
+    }
+    btn.classList.add("is-hinting");
+    window.setTimeout(() => btn.classList.remove("is-hinting"), FULLSCREEN_HINT_MS);
+  }
+
   function setChatFullscreen(fs) {
     chatOpen = true;
     chatFullscreen = fs;
+    if (fs) {
+      try { localStorage.setItem(FULLSCREEN_USED_KEY, "1"); } catch (_e) { /* The hint may then come again. */ }
+      document.getElementById("chatFullscreenToggle")?.classList.remove("is-hinting");
+    }
     if (!fs) {
       dockHistoryOpen = false;
     } else {
@@ -1518,6 +1541,7 @@
     const title = target.getAttribute("data-panel-title") || activeDomainLabel;
     const summary = target.getAttribute("data-panel-summary") || "";
     currentPanelTitle = title;
+    syncMenuDomain();
     renderExplorerContents();
     applyLayoutTier(currentPanelId, summary);
 
@@ -1542,7 +1566,7 @@
     const inspSum = document.getElementById("chatInspSummary");
     if (titleEl) titleEl.textContent = title;
     if (subEl && summary) subEl.textContent = summary;
-    const ctxText = title === activeDomainLabel ? title : `${activeDomainLabel} / ${title}`;
+    const ctxText = title === menuDomainLabel() ? title : `${menuDomainLabel()} / ${title}`;
     if (badgeEl) badgeEl.textContent = ctxText;
     if (inspCtx) inspCtx.textContent = ctxText;
     if (inspSum && summary) inspSum.textContent = `${title} 컨텍스트 요약: ${summary} (정책 위반 0건 · 조회 전용)`;

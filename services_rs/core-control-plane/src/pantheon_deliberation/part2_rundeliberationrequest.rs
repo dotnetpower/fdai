@@ -733,7 +733,7 @@ impl PantheonDeliberationState {
                 "deliberation_bidding",
                 "bidding",
                 Some("Odin"),
-                Some(String::from("✋ 15개 판테온 에이전트 자율 발언권 입찰(Floor-Bidding) 진행 중...")),
+                Some(String::from("✋ FDAI 에이전트 15종 자율 발언권 입찰(Floor-Bidding) 진행 중...")),
                 Some(String::from("✋ Evaluating autonomous floor bids across the 15-agent Pantheon...")),
                 None,
                 None,

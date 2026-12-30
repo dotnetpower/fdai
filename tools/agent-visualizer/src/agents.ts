@@ -5,7 +5,7 @@ export const agents = [
   { id: "Huginn", family: "observe", position: [-21, 3, 1], role: copy("Event collector", "이벤트 수집"),
     capabilities: [copy("Event intake", "이벤트 수신"), copy("Deduplication", "중복 제거"), copy("Change intake", "변경 수신")] },
   { id: "Heimdall", family: "observe", position: [-13, 11, 4], role: copy("Independent observer", "독립 관측"),
-    capabilities: [copy("Signal observation", "신호 관측"), copy("Drift detection", "드리프트 탐지"), copy("Effect observation", "효과 관측")] },
+    capabilities: [copy("Signal observation", "신호 관측"), copy("Drift detection", "달라진 설정 탐지"), copy("Effect observation", "효과 관측")] },
   { id: "Forseti", family: "reason", position: [-3, 5, 10], role: copy("Evidence-grounded judge", "근거 기반 판정"),
     capabilities: [copy("Rule evaluation", "규칙 평가"), copy("Safety judgment", "안전성 판정"), copy("Evidence review", "근거 검토")] },
   { id: "Odin", family: "reason", position: [0, 16, -1], role: copy("Portfolio arbitration", "포트폴리오 중재"),

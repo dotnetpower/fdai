@@ -16,6 +16,24 @@ fn skipped(key: &str) -> bool {
         .any(|s| k.contains(s))
 }
 
+/// `allowSharedKeyAccess: false` says whether a key works. It is no key.
+fn hidden(key: &str, value: &Value) -> bool {
+    skipped(key) && !value.is_boolean()
+}
+
+/// What Azure does when a setting was never set. Azure then returns no value, so the collected settings hold
+/// none either. A setting that only this kind of resource has shows that its settings were collected.
+fn unset_means(properties: &Value, name: &str) -> Option<String> {
+    let settings = properties.pointer("/properties/properties")?;
+    let (kind, meaning) = match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
+        "allowsharedkeyaccess" => ("primaryEndpoints", "allowed"),
+        "enablepurgeprotection" => ("vaultUri", "off"),
+        _ => return None,
+    };
+    settings.get(kind)?;
+    Some(format!("{name}=never set, so the default of Azure holds: {meaning}"))
+}
+
 fn leaf(value: &str) -> &str {
     if value.starts_with("/subscriptions/") || value.starts_with("scope-") {
         value.rsplit('/').next().unwrap_or(value)
@@ -30,7 +48,7 @@ fn blank(value: &Value) -> bool {
         Value::Null => true,
         Value::String(s) => s.trim().is_empty(),
         Value::Array(items) => items.iter().all(blank),
-        Value::Object(map) => map.iter().all(|(k, v)| (skipped(k) && k != "id") || blank(v)),
+        Value::Object(map) => map.iter().all(|(k, v)| (hidden(k, v) && k != "id") || blank(v)),
         _ => false,
     }
 }
@@ -50,7 +68,7 @@ fn inline(value: &Value) -> String {
             .join("; "),
         Value::Object(map) => {
             let content: Vec<(&String, &Value)> =
-                map.iter().filter(|(k, v)| !skipped(k) && !blank(v)).collect();
+                map.iter().filter(|(k, v)| !hidden(k, v) && !blank(v)).collect();
             if content.is_empty() {
                 return map.get("id").and_then(Value::as_str).map(|s| leaf(s).to_string()).unwrap_or_default();
             }
@@ -82,7 +100,7 @@ pub(super) fn setting_lines(properties: &Value) -> Vec<String> {
         let Some(map) = level.as_object() else { continue };
         for (key, value) in map {
             if key == "properties" || matches!(key.as_str(), "name" | "location" | "type" | "state" | "status")
-                || skipped(key) || seen.contains(key)
+                || hidden(key, value) || seen.contains(key)
             {
                 continue;
             }
@@ -98,21 +116,27 @@ pub(super) fn setting_lines(properties: &Value) -> Vec<String> {
             }
         }
     }
+    for name in ["allowSharedKeyAccess", "enablePurgeProtection"] {
+        if !seen.iter().any(|key| key == name) {
+            out.extend(unset_means(properties, name).map(|line| format!("  {line}")));
+        }
+    }
     out
 }
 
 /// The values of the asked settings, wherever they stand in the resource. A setting is asked by its name
-/// or by the end of its path (`networkAcls.defaultAction`). One that is not there is left out.
+/// or by the end of its path (`networkAcls.defaultAction`). One that is not there is left out, unless
+/// Azure documents what that means.
 pub(super) fn asked_settings(properties: &Value, asked: &[String]) -> Vec<String> {
     fn walk<'a>(value: &'a Value, path: &[String], out: &mut Option<&'a Value>) {
         let Some(map) = value.as_object() else { return };
-        for (key, inner) in map.iter().filter(|(key, _)| !skipped(key)) {
+        for (key, inner) in map.iter().filter(|(key, value)| !hidden(key, value)) {
             if out.is_some() {
                 return;
             }
             if key.eq_ignore_ascii_case(&path[0]) {
                 let found = path[1..].iter().try_fold(inner, |at, part| {
-                    at.as_object()?.iter().find(|(k, _)| k.eq_ignore_ascii_case(part) && !skipped(k)).map(|(_, v)| v)
+                    at.as_object()?.iter().find(|(k, v)| k.eq_ignore_ascii_case(part) && !hidden(k, v)).map(|(_, v)| v)
                 });
                 if let Some(found) = found.filter(|v| !v.is_null()) {
                     *out = Some(found);
@@ -128,7 +152,7 @@ pub(super) fn asked_settings(properties: &Value, asked: &[String]) -> Vec<String
             let path: Vec<String> = name.trim_start_matches("properties.").split('.').map(String::from).collect();
             let mut found = None;
             walk(properties, &path, &mut found);
-            let value = found?;
+            let Some(value) = found else { return unset_means(properties, name) };
             if path.last().is_some_and(|last| last.eq_ignore_ascii_case("defaultSecurityRules")) {
                 // They are the same six rules in every group and would crowd out the rules that people made.
                 return Some(format!("{name}=the defaults of Azure (inbound only from the virtual network and the load balancer, all else denied)"));
@@ -156,6 +180,19 @@ mod tests {
             ["properties.publicnetworkaccess=Disabled", "networkAcls.defaultAction=Deny", "ipRules=none", "enabled=false"]
         );
         assert!(ask(&["adminPassword", "minimumTlsVersion", "networkAcls.bypass"]).is_empty());
+    }
+
+    #[test]
+    fn a_switch_for_keys_is_shown_and_an_unset_one_has_its_default() {
+        let ask = |settings: Value, name: &str| asked_settings(&json!({"properties": {"properties": settings}}), &[name.to_string()]);
+        assert_eq!(ask(json!({"allowSharedKeyAccess": false}), "allowSharedKeyAccess"), ["allowSharedKeyAccess=false"]);
+        assert_eq!(ask(json!({"primaryEndpoints": {}}), "allowSharedKeyAccess"), ["allowSharedKeyAccess=never set, so the default of Azure holds: allowed"]);
+        assert_eq!(ask(json!({"vaultUri": "v"}), "properties.enablePurgeProtection"), ["properties.enablePurgeProtection=never set, so the default of Azure holds: off"]);
+        // Nothing was collected, so nothing is known.
+        assert!(ask(json!({}), "enablePurgeProtection").is_empty());
+        assert!(ask(json!({"sharedKey": "abc", "primaryEndpoints": {}}), "sharedKey").is_empty());
+        let lines = setting_lines(&json!({"properties": {"properties": {"vaultUri": "v", "allowSharedKeyAccess": true}}}));
+        assert!(lines.contains(&String::from("  allowSharedKeyAccess: true")) && lines.iter().any(|l| l.contains("enablePurgeProtection=never set")), "{lines:?}");
     }
 
     #[test]

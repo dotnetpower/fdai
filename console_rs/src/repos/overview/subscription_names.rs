@@ -36,9 +36,10 @@ fn combine(named: &[(String, String)], saved_scope: &Value) -> Vec<Value> {
 }
 
 pub async fn fetch_subscription_names(db: &DbHandle) -> Value {
-    let (named, saved) = tokio::join!(
+    let (named, saved, products) = tokio::join!(
         db.query_single_readonly(NAMES_SQL),
         db.query_single_readonly(EFFECTIVE_AZURE_SCOPE_SELECT),
+        crate::icon_catalog::load_image_products(db),
     );
     if named.is_err() && saved.is_err() {
         return json!({ "measurement_status": "not-measured", "subscriptions": [], "execution_authority": false });
@@ -54,6 +55,8 @@ pub async fn fetch_subscription_names(db: &DbHandle) -> Value {
     json!({
         "measurement_status": "measured",
         "subscriptions": combine(&named, &saved),
+        // Virtual machines that run the image of another company, for their icon and name.
+        "products": products,
         "execution_authority": false,
     })
 }

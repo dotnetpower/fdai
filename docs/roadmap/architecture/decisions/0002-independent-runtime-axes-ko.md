@@ -17,7 +17,7 @@ translation_revised: 2026-10-02
 
 **Amended:** 2026-10-02에
 [ADR-0003](0003-hub-managed-lifecycle-and-operator-governance-ko.md)이 개정했습니다. 이 개정은 설치
-경로, release channel, 승인 프로필, 승격 종류, 모델 다양성 축을 추가하고, Mimir가 서명한 설치
+경로, release channel, 승인 프로필, 실제 적용 전환 종류, 모델 다양성 축을 추가하고, Mimir가 서명한 설치
 정책 개정을 권한 확인 정책으로 쓸 수 있게 합니다.
 
 ## 맥락
@@ -41,7 +41,7 @@ FDAI는 다음 축을 독립 구성으로 취급합니다.
 | 배포 환경 | `dev`, `staging`, `production` | 배포 구성 |
 | 제품 표면 프로필 | `observation-first`와 명시적 독립 추가 기능 | 배포가 주입한 타입 지정 프로필 |
 | 근거 프로파일 | `authoritative`, `fixture` | 조립 루트 |
-| 액션 수명 주기 | `shadow`, `enforce` | ActionType 및 작업 흐름별 승격 레지스트리 |
+| 액션 수명 주기 | `shadow`, `enforce` | ActionType 및 작업 흐름별 실제 적용 등록부 |
 | 사용자 신원 | Entra principal 및 App 역할 | 브라우저 토큰 및 RBAC 정책 |
 | 실행기 신원 | managed 워크로드 신원 | deployed 실행기 경계 |
 | 권한 확인 정책 | Signed scoped 정책 번들 또는 Mimir가 서명한 설치 정책 개정, 그리고 effective-access 근거 | execution-authorization 해석기 |
@@ -53,8 +53,8 @@ FDAI는 다음 축을 독립 구성으로 취급합니다.
 | 설치 경로 | `source`, `offline-package`, `hub-managed` | 설치 등록 기록 |
 | Release channel 구독 | `DEV`, `RELEASE_CANDIDATE`, `RELEASE`, 사용자 지정 채널, 선택적 버전 범위 | Lifecycle Hub 설치 설정 |
 | 승인 프로필 | `multi-operator`, `single-operator-production`, `full-authority-development` | 승인 정책 개정 또는 검토된 배포 구성 |
-| 승격 종류 | `gate-evidence`, `operator-override` | ActionType 및 작업 흐름별 승격 레지스트리 |
-| 모델 다양성 정책 | `mixed-publisher`, `same-publisher-distinct-models` | 배포 모델 바인딩 |
+| 실제 적용 전환 종류 | `gate-evidence`, `operator-override` | ActionType 및 작업 흐름별 실제 적용 등록부 |
+| 모델 다양성 정책 | `mixed-publisher`, `same-publisher-distinct-models` | 배포 모델 연결 |
 
 어떤 축의 값도 다른 축의 값을 선택하지 않습니다. 특히 다음 계약을 적용합니다.
 
@@ -62,7 +62,7 @@ FDAI는 다음 축을 독립 구성으로 취급합니다.
   강제하지 않습니다.
 - 기본 제품 프로필은 헤드리스 관찰 우선입니다. Console, 알림, `governed-execution` 및
   `enterprise-identity-governance`는 명시적으로 선택해야 합니다. 선택은 조립 가능성만 바꾸며
-  사용 가능성, 활성화, 인가, 승격 및 실행 권한은 독립 축으로 유지됩니다.
+  사용 가능성, 활성화, 인가, 실제 적용 전환 및 실행 권한은 독립 축으로 유지됩니다.
 - 개발 배포는 운영과 같은 risk, 승인, blast-radius, 롤백, 감사 게이트를
   통과할 때 promoted 액션을 강제 적용 모드로 실행할 수 있습니다.
 - 운영 배포도 어떤 액션이든 shadow 모드로 유지할 수 있습니다.
@@ -73,14 +73,14 @@ FDAI는 다음 축을 독립 구성으로 취급합니다.
   outcome을 대체하지 않습니다. 증적이 없으면 현재 catalog state에서 복구할 수 없습니다.
 - 해결되지 않은 근거 충돌은 충돌한 Property 의미 규칙을 요구하는 ActionType만 권한을 낮춥니다.
   실행 위치, 환경, 수명 주기 또는 승인으로 충돌을 해제하거나 권한을 높일 수 없습니다.
-- 대화 경로 완료는 근거 권한이 아닙니다. 결정론적 assurance는 venue,
+- 대화 경로 완료는 근거 권한이 아닙니다. 규칙 기반 assurance는 venue,
   환경 또는 답변 출처와 무관하게 비어 있지 않은 최종 근거 매니페스트를 요구합니다.
-- Chat-policy 승격은 통계적으로 양수인 measured gain을 요구합니다. Venue, 환경 또는
-  배포 기본값은 동점을 승격 근거로 바꿀 수 없습니다.
+- Chat-policy 실제 적용 전환은 통계적으로 양수인 measured gain을 요구합니다. Venue, 환경 또는
+  배포 기본값은 동점을 실제 적용 근거로 바꿀 수 없습니다.
 - 하나의 변경할 수 없는 read-investigation 의도 spec이 계획 ID, 도구 및 조회 구간을 소유합니다. 카탈로그
   ID와 계획 ID는 이 spec과 정확히 일치해야 하며 venue 또는 환경이 요청 시점에 누락 의미 규칙을 공급할 수 없습니다.
 - 적응형 조사 전략은 미리 검증된 읽기 전용 관측 가운데 다음 관측을 바꿀 수 있습니다. 근거, 수명 주기,
-  신원, 권한 확인, 승인 또는 실행 축은 바꾸지 않으며 조사 결과가 액션을 승격하거나 권한을 부여할 수
+  신원, 권한 확인, 승인 또는 실행 축은 바꾸지 않으며 조사 결과가 액션을 실제 적용으로 전환하거나 권한을 부여할 수
   없습니다.
 - 포크는 모든 환경에 배포가 없거나 여러 개 있을 수 있습니다. 업스트림도 직접
   deploy할 수 있습니다.
@@ -97,9 +97,9 @@ FDAI는 다음 축을 독립 구성으로 취급합니다.
   있습니다.
 - 설치 경로와 release channel 구독은 FDAI 자체를 설치하고 업데이트하는 방식만 정합니다. 제품
   추가 기능, 액션 수명 주기, 승인 프로필, 권한 확인 정책 또는 실행 권한을 선택하지 않습니다.
-- 승인 프로필은 누가 승인을 충족할 수 있는지만 정합니다. 위험 등급, 승격 상태 또는 실행기
+- 승인 프로필은 누가 승인을 충족할 수 있는지만 정합니다. 위험 등급, 실제 적용 상태 또는 실행기
   신원을 바꾸지 않습니다.
-- 승격 종류는 기능이 강제 적용 모드에 도달한 방식을 기록합니다. 운영자 재정의는 그 설치의 액션
+- 실제 적용 전환 종류는 기능이 강제 적용 모드에 도달한 방식을 기록합니다. 운영자 재정의는 그 설치의 액션
   수명 주기만 바꾸며 다른 축을 높일 수 없습니다.
 - 모델 다양성 정책은 T2에 쓸 수 있는 모델 쌍을 정합니다. 자율성을 높이지 않으며, 모든 T2 결정은
   어떤 정책이 적용되었는지 기록합니다.
@@ -113,7 +113,7 @@ FDAI는 다음 축을 독립 구성으로 취급합니다.
   브라우저는 배포와 같은 Entra JWT 및 App 역할 검사를 사용합니다.
 - Azure CLI 자격 증명은 개발 데이터 평면을 읽는 로컬 Azure 프로바이더 어댑터로 제한합니다.
   브라우저 principal 또는 실행기 신원을 대체하지 않습니다.
-- 동일한 에이전트 pantheon, 카탈로그, 승격 레지스트리, risk 게이트, 프로세스 저널, 단계 이벤트를
+- 동일한 에이전트 pantheon, 카탈로그, 실제 적용 등록부, risk 게이트, 프로세스 저널, 단계 이벤트를
   로컬에서도 실행합니다.
 - 명시적 전체 스택 추가 기능은 독립 패키지로 구성된 백엔드 서비스 5개를 별도 로컬 프로세스로 실행합니다. 상태 저장 서비스는
   Docker PostgreSQL의 역할 범위 DSN을 사용하고, 서비스 간 이벤트는 Docker Redpanda를 사용하며,
@@ -140,10 +140,10 @@ Automated 테스트와 명시적인 mock 애플리케이션은 `fixture` 근거 
 Offline interactive 작업은 저장소 카탈로그 및 참조 화면으로 제한하며 런타임 점유를
 만들지 않습니다.
 
-### Shadow 및 승격
+### Shadow 및 실제 적용 전환
 
 Shadow-first는 development-environment 정책이 아니라 기능 수명 주기 불변식입니다. 새
-ActionType과 작업 흐름은 모든 위치에서 shadow로 시작합니다. 승격 근거를 통과한 후 모든
+ActionType과 작업 흐름은 모든 위치에서 shadow로 시작합니다. 실제 적용 근거를 통과한 후 모든
 실행 위치는 같은 권위 있는 수명 주기 상태를 관찰합니다. 로컬 플래그는 액션을 promote할 수
 없으며 로컬 실행은 risk 또는 승인 결정을 낮출 수 없습니다.
 
@@ -155,7 +155,7 @@ ActionType과 작업 흐름은 모든 위치에서 shadow로 시작합니다. �
 - 지원되는 경계를 통해 기능, 카탈로그, 정책, 표현 오버레이를 추가하거나 제거합니다.
 - 업스트림 안전성 불변식을 유지하면서 더 좁거나 넓은 product 프로파일을 패키지합니다.
 
-배포 값, 환경 이름, 테넌트 식별자, 시크릿, 런타임 승격 상태는 배포
+배포 값, 환경 이름, 테넌트 식별자, 시크릿, 런타임 실제 적용 상태는 배포
 구성입니다. 포크가 소유한 배포 저장소에서 제공할 수 있지만 이러한 값이
 포크를 정의하지 않으며 포크도 운영을 의미하지 않습니다.
 
@@ -172,7 +172,7 @@ ActionType과 작업 흐름은 모든 위치에서 shadow로 시작합니다. �
 
 - 로컬 시작은 기본적으로 실제 Entra, Azure data-plane 연결, 전용 개발 소비자
   신원이 필요합니다.
-- 동일한 입력과 승격 상태에 대해 로컬 및 deployed 결정 스냅샷을 비교할 수 있습니다.
+- 동일한 입력과 실제 적용 상태에 대해 로컬 및 deployed 결정 스냅샷을 비교할 수 있습니다.
 - 테스트 고정본에는 명시적인 pytest 또는 mock 프로파일이 필요합니다.
 - Documentation 및 구성 키는 자신이 제어하는 축을 이름에 나타내야 합니다.
 - Instruction 및 design-document 라우팅에는 기계가 읽는 매니페스트와 edit-time 게이트가

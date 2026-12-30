@@ -81,7 +81,7 @@ impl Default for SecurityInvariantDsl {
                     title: "Cumulative Intent Risk Ceiling (Split-Task Evasion Guard)",
                     severity: AttackPathSeverity::High,
                     mitre: "AML.T0048",
-                    description_ko: "개별 호출이 저위험으로 보이더라도 주체·세션 누적 위험 점수가 임계치를 초과하면 분할 공격으로 승격한다.",
+                    description_ko: "개별 호출이 저위험으로 보이더라도 주체·세션 누적 위험 점수가 임계치를 초과하면 분할 공격으로 전환한다.",
                 },
                 SecurityInvariantRule {
                     id: "INV-07",
@@ -382,7 +382,7 @@ pub fn correlate_multilayer_weak_signals(
                 distinct_layers,
                 cumulative_risk,
                 summary_ko: format!(
-                    "[다계층 약신호 연쇄 승격] 주체 `{actor}`에서 {distinct_layers}개 계층의 이상 신호가 {window_ms}ms 슬라이딩 창 내 결합되었습니다(누적 위험점수 {cumulative_risk})."
+                    "[다계층 약신호 연쇄 실제 적용 전환] 주체 `{actor}`에서 {distinct_layers}개 계층의 이상 신호가 {window_ms}ms 슬라이딩 창 내 결합되었습니다(누적 위험점수 {cumulative_risk})."
                 ),
             });
         }

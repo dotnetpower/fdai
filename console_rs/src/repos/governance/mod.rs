@@ -12,6 +12,8 @@ use crate::governance_security_policy::{
 use crate::lineage_graph_layout::{
     lineage_coverage_wilson_lb95, lineage_stage_ratio, LineageGraphMetrics,
 };
+use crate::repos::remediation_deadline;
+use fdai_domain_core::code_security_rules::severity_of_cvss;
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -42,6 +44,10 @@ pub use rules_cache::{
 };
 pub(crate) use rules_cache::resolve_rule_display_meta_map;
 mod inventory_now;
+pub(crate) mod lineage_flow;
+pub(crate) mod lineage_records;
+pub(crate) mod relation_map;
+pub(crate) mod access_rights;
 mod ontology_graph;
 mod ontology_instances_states;
 mod temporal_causal_hot_summary;
@@ -65,6 +71,8 @@ use rule_guidance_en::{
 mod finding_facts;
 mod ontology_type_index;
 pub(crate) mod public_exposure;
+mod system_map;
+pub use system_map::{fetch_system_map, map_edits, save_map_groups};
 mod shield_attack_steps;
 mod shield_live_evaluator;
 mod framework_property_check;
@@ -110,9 +118,12 @@ use rules_evaluation::{
 };
 mod rules_index;
 pub use rules_index::{fetch_reference_rules, fetch_rules_index};
+mod monitoring_settings;
+pub use monitoring_settings::{fetch_monitoring_settings, save_monitoring_settings};
 mod normal_work;
 pub use normal_work::{fetch_normal_work, save_normal_work, NormalWorkRefusal};
 mod rule_changes;
+mod rule_standing;
 pub use rule_changes::fetch_rule_changes;
 mod exemptions_and_gates_p1;
 mod scope_groups;
@@ -186,13 +197,13 @@ use msrc_assessment::{
     build_extra_runtime_cve_entries, build_msrc_advisory_assessment,
     build_msrc_framework_controls_page, classify_msrc_advisory_state,
     collect_runtime_cve_rows_from_ops_security, infer_canonical_azure_resource_types,
-    runtime_detected_facets,
+    detected_cve_entries, runtime_detected_facets,
     MsrcAdvisoryAssessmentBundle, MsrcAdvisoryEvalState, MsrcFrameworkPageOutput,
 };
 mod security_csaf_catalog_p1;
 #[allow(unused_imports)]
 use security_csaf_catalog_p1::{
-    build_code_security_governance_cache, build_msrc_csaf_catalog, classify_cve_priority_and_sla,
+    build_code_security_governance_cache, build_msrc_csaf_catalog, cve_priority_tier,
     cve_entry_to_json, encode_query_component, exploit_sort_rank,
     fetch_msrc_projection_and_runtime_cves, fetch_msrc_projection_and_runtime_cves_with_ops_sec,
     humanize_msrc_title_ko, humanize_runtime_cve_title_ko, invalidate_msrc_runtime_cache,
@@ -209,8 +220,13 @@ pub use security_csaf_catalog_p1::{
     fetch_security_cves, invalidate_msrc_runtime_cache as invalidate_security_runtime_cache,
     load_code_security_governance_cached, load_msrc_csaf_catalog_cached, CodeSecurityCatalogCache,
 };
+mod cve_feed_sources;
+pub use cve_feed_sources::public_lists;
+mod packaged_lists;
+pub use packaged_lists::use_packaged_lists;
 mod live_cve_feed;
 pub use live_cve_feed::{
+    public_feed_schedule, RenewalSchedule,
     load_effective_cve_catalog_async, load_live_cve_sync_history, spawn_live_cve_feed_sync_worker,
     trigger_live_cve_feed_sync, EffectiveCveCatalog, LiveCveFeedMeta, LiveCveSyncRunRecord,
 };
@@ -226,6 +242,8 @@ pub use nvidia_gpu_cve_feed::{
 };
 mod security_csaf_catalog_p2;
 pub use security_csaf_catalog_p2::fetch_security_unknown_vulns;
+mod vulnerability_places;
+pub use vulnerability_places::fetch_vulnerability_places;
 mod security_vulns;
 #[allow(unused_imports)]
 use security_vulns::{
@@ -283,5 +301,7 @@ pub(crate) use subscription_shield_projection::load_identity_access;
 
 #[cfg(test)]
 mod ontology_start_pg_tests;
+#[cfg(test)]
+mod lineage_flow_tests;
 #[cfg(test)]
 mod tests;

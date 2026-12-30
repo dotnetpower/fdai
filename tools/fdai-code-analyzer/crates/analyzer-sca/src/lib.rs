@@ -89,23 +89,11 @@ pub struct ScaReport {
     pub elapsed_ms: u64,
 }
 
-fn normalize_sca_severity(raw_sev: &str, cvss: Option<f64>, is_kev: bool) -> String {
-    if is_kev || cvss.is_some_and(|c| c >= 9.0) {
-        return String::from("critical");
-    }
-    let low = raw_sev.trim().to_ascii_lowercase();
-    if low.is_empty() || low == "unknown" {
-        if let Some(c) = cvss {
-            return if c >= 7.0 {
-                String::from("high")
-            } else if c >= 4.0 {
-                String::from("medium")
-            } else {
-                String::from("low")
-            };
-        }
-    }
-    low
+/// The severity word of a published vulnerability. It follows the score. That attackers use it is told
+/// apart, because it changes how soon to act and not how severe it is.
+#[must_use]
+pub fn normalize_sca_severity(raw_sev: &str, cvss: Option<f64>) -> String {
+    cvss.and_then(osv::severity_of_score).map_or_else(|| raw_sev.trim().to_ascii_lowercase(), String::from)
 }
 
 fn severity_rank(s: &str) -> u8 {
@@ -254,7 +242,7 @@ pub fn run_sca_analysis(
             }
             let kev_date_added = kev_hit.map(|k| k.date_added.clone());
             let epss_score = intel.lookup_epss(&rule_id, &m.aliases);
-            let effective_severity = normalize_sca_severity(&m.severity, m.cvss_score, is_kev);
+            let effective_severity = normalize_sca_severity(&m.severity, m.cvss_score);
             let reach_label = match reach_status {
                 CodeReachabilityStatus::Reachable => "imported_and_called",
                 CodeReachabilityStatus::DirectUnused => "unused",
@@ -403,7 +391,7 @@ mod tests {
         assert!(fs::create_dir_all(&db_dir).is_ok());
         assert!(fs::create_dir_all(&repo_dir).is_ok());
 
-        // KEV CVE-2023-44487 + CVSS 9.8 labeled as HIGH -> must normalize to critical & is_kev=true
+        // Known to be exploited, without a score: is_kev tells it, and the rating stays.
         let adv = r#"{
           "id": "GHSA-w8-0001",
           "aliases": ["CVE-2023-44487"],
@@ -443,7 +431,9 @@ mod tests {
         assert_eq!(rep.findings.len(), 1);
         let f = &rep.findings[0];
         assert!(f.is_kev);
-        assert_eq!(f.severity, "critical");
+        assert_eq!(f.severity, "high");
+        assert_eq!(normalize_sca_severity("medium", Some(7.8)), "high");
+        assert_eq!(normalize_sca_severity("HIGH", Some(9.8)), "critical");
         assert_eq!(f.epss_score, Some(0.96));
         assert!(f.introduced_by.iter().any(|p| p == "hyper"));
         assert!(rep.sbom_components.iter().any(|c| c.ecosystem == "pub" && c.name == "http"));

@@ -89,10 +89,20 @@
     const pick = (ko, english) => (en ? english : ko);
     const events = data.service_health_events || [];
     const when = (iso) => (iso ? advLocalTime(iso) : "-");
+    /* Azure does not always say which resources are affected. That is not "none". */
+    const affects = (e) => {
+      const known = Number(e.affected?.resource_count) || 0;
+      const subs = (e.subscriptions || []).length;
+      return [
+        pick(`구독 ${subs}개`, `${subs} ${subs === 1 ? "subscription" : "subscriptions"}`),
+        known ? pick(`리소스 ${known}개`, `${known} ${known === 1 ? "resource" : "resources"}`) : pick("리소스는 알 수 없음", "resources not known"),
+      ].join(" · ");
+    };
     const rows = events.map((e) => `
       <tr>
         <td><span class="adv-pill">${esc(en ? e.type_label_en : e.type_label_ko)}</span></td>
         <td>${esc(e.title || pick("제목 기록 없음", "Title not recorded"))}<div class="cell-muted">${esc(e.event_id)}</div></td>
+        <td>${esc(affects(e))}</td>
         <td>${esc(when(e.impact_start_time))}</td>
         <td>${esc(when(e.observed_at))}</td>
       </tr>`).join("");
@@ -108,7 +118,7 @@
         </div>
         ${rows ? `<div class="adv-inline-table-wrap">
           <table class="adv-inline-table">
-            <thead><tr><th>${esc(pick("유형", "Type"))}</th><th>${esc(pick("제목", "Title"))}</th><th>${esc(pick("영향 시작", "Impact start"))}</th><th>${esc(pick("마지막 확인", "Last observed"))}</th></tr></thead>
+            <thead><tr><th>${esc(pick("유형", "Type"))}</th><th>${esc(pick("제목", "Title"))}</th><th>${esc(pick("영향 범위", "Affects"))}</th><th>${esc(pick("영향 시작", "Impact start"))}</th><th>${esc(pick("마지막 확인", "Last observed"))}</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
         </div>` : ""}
@@ -125,7 +135,7 @@
   });
   /* Rule texts arrive with internal shorthand; the reader gets the same statement in plain words. */
   const ADV_PLAIN_KO = {
-    "A0 무위험 거버넌스 작업: 일괄 자동화 승격 최우선 후보": "서비스에 영향을 주지 않는 작업이라 한꺼번에 처리하기 좋습니다.",
+    "A0 무위험 거버넌스 작업: 일괄 자동화 실제 적용 전환 최우선 후보": "서비스에 영향을 주지 않는 작업이라 한꺼번에 처리하기 좋습니다.",
     "완전 무중단 메타데이터 작업": "태그 정보만 바꾸므로 서비스가 멈추지 않습니다.",
     "온톨로지 자동 귀속·FinOps 비용 배부 정확도 100% 및 신속한 장애 에스컬레이션": "비용을 담당 업무별로 정확히 나누고, 장애가 나면 담당자를 바로 찾을 수 있습니다.",
     "동일 워크로드 성능 유지 상태에서 계약 단가(Contractual) 기반 대규모 고정비 절감": "성능은 그대로 두고 약정 단가로 고정 비용을 줄입니다.",
@@ -133,16 +143,16 @@
     "인프라 변경 없음(결제 할인 모델 전환): 가용성/성능 영향 0": "결제 방식만 바뀌므로 가용성과 성능에 영향이 없습니다.",
     "무중단 순수 재무 최적화; 30일 이상 안정 가동 워크로드 기준 P1Y/P3Y 비교 후 재무 승인": "30일 이상 꾸준히 쓴 리소스를 기준으로 1년과 3년 약정을 비교한 뒤 재무 담당자의 승인을 받으세요.",
     "AI 토큰·용량 단가 절감 및 불필요한 추론 전력·탄소 감축": "AI 토큰과 용량 비용, 불필요한 전력 사용을 줄입니다.",
-    "배포별 TPM/RPM 할당 한도를 실측 피크에 맞춰 조정하고 T0/T1 결정론적 캐시 적중률을 높이세요.": "배포별 분당 토큰·요청 한도를 실제 최대 사용량에 맞추고, 규칙과 캐시로 먼저 처리하는 비율을 높이세요.",
-    "초과 TPM 예약 축소 및 T0/T1 결정론적 우선 처리로 AI 호출 비용 절감": "남는 토큰 한도를 줄이고 규칙으로 먼저 처리하면 AI 호출 비용이 줄어듭니다.",
+    "배포별 TPM/RPM 할당 한도를 실측 피크에 맞춰 조정하고 T0/T1 규칙 처리 캐시 적중률을 높이세요.": "배포별 분당 토큰·요청 한도를 실제 최대 사용량에 맞추고, 규칙과 캐시로 먼저 처리하는 비율을 높이세요.",
+    "초과 TPM 예약 축소 및 T0/T1 규칙 우선 처리로 AI 호출 비용 절감": "남는 토큰 한도를 줄이고 규칙으로 먼저 처리하면 AI 호출 비용이 줄어듭니다.",
     "레이트 리밋(429) 방지 안전 마진 30% 유지 필요": "요청 제한 오류(429)가 나지 않도록 한도에 30% 여유를 두세요.",
-    "T2 품질 게이트 회귀 없음 확인 후 점진적 라우팅 조정 권고": "답변 품질이 떨어지지 않는지 확인하면서 조금씩 조정하세요.",
-    "성능+비용 동시 개선 항목: Freyr 예측 범위 기반 min/max 적용 권고": "성능과 비용이 함께 좋아집니다. 예측한 사용량에 맞춰 최소·최대 노드 수를 정하세요.",
+    "T2 품질 게이트 회귀 없음 확인 후 점진적 라우팅 조정 권장 사항": "답변 품질이 떨어지지 않는지 확인하면서 조금씩 조정하세요.",
+    "성능+비용 동시 개선 항목: Freyr 예측 범위 기반 min/max 적용 권장": "성능과 비용이 함께 좋아집니다. 예측한 사용량에 맞춰 최소·최대 노드 수를 정하세요.",
     "D-18 임박 긴급 은퇴 항목: DCR 미연결 작업 영역 즉시 우선 전환": "지원 종료가 다가옵니다. 데이터 수집 규칙(DCR)에 연결되지 않은 작업 영역부터 전환하세요.",
     "기한 엄수 필수 항목: 비용 영향 0, 즉시 Fix PR 및 호출 로그 점검 착수": "기한을 꼭 지켜야 합니다. 비용 영향은 없으니 코드 수정과 호출 로그 점검을 바로 시작하세요.",
     "AI LLMjacking 차단 필수 통제: Audit→Deny 6대 Azure Policy 및 기존 리소스 격리 병행": "AI 계정 도용을 막는 필수 설정입니다. 6가지 Azure Policy를 감사에서 차단으로 바꾸고, 기존 리소스도 함께 격리하세요.",
-    "네트워크 핵심 경로 SPOF 제거를 위해 우선 적용 권고": "한 곳이 멈추면 전체가 끊기는 경로를 없애므로 먼저 적용하는 것이 좋습니다.",
-    "프로덕션 워크로드는 신뢰성 우선 승인; 임시 CI 워커는 상위 프로비저너 IaC 템플릿 일괄 변경 권고": "운영 VM부터 적용하고, 임시 CI VM은 생성 템플릿에서 한 번에 바꾸는 것이 좋습니다.",
+    "네트워크 핵심 경로 SPOF 제거를 위해 우선 적용 권장": "한 곳이 멈추면 전체가 끊기는 경로를 없애므로 먼저 적용하는 것이 좋습니다.",
+    "프로덕션 워크로드는 신뢰성 우선 승인; 임시 CI 워커는 상위 프로비저너 IaC 템플릿 일괄 변경 권장 사항": "운영 VM부터 적용하고, 임시 CI VM은 생성 템플릿에서 한 번에 바꾸는 것이 좋습니다.",
     "정적 시크릿 제거를 위해 Managed Identity 우선 적용, Host Encryption은 ChangeWindow 반영": "저장된 비밀번호를 없애도록 Managed Identity를 먼저 적용하고, 호스트 암호화는 변경 작업 시간에 적용하세요.",
     "프로덕션 컨테이너 앱 환경 우선 적용; 블루/그린 ChangeWindow 수립 필요": "운영 환경부터 적용하고, 새 환경으로 옮길 변경 작업 시간을 잡으세요.",
     "알림 노이즈 방지를 위해 alert-quality SNR 기준과 함께 구성": "불필요한 알림이 늘지 않도록 알림 품질 기준과 함께 설정하세요.",

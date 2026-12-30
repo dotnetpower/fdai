@@ -72,7 +72,7 @@
           var areaLines = wrapCanvasLines(ctx, bs.area || "-", leftColW - 10);
           var rLines = wrapCanvasLines(ctx, "현황  " + fmtInlineNumbersKo(bs.reason || ""), rightColW);
           ctx.font = "600 13px " + FONT_SANS;
-          var aLines = wrapCanvasLines(ctx, "권고  " + fmtInlineNumbersKo(bs.recommendation || ""), rightColW);
+          var aLines = wrapCanvasLines(ctx, "권장 사항  " + fmtInlineNumbersKo(bs.recommendation || ""), rightColW);
           var oLines = expOutcome ? wrapCanvasLines(ctx, "기대 효과  " + expOutcome, rightColW) : [];
           var leftH = areaLines.length * 20 + 44;
           var rightH = (rLines.length + aLines.length + oLines.length) * 19 + 14;
@@ -254,6 +254,28 @@
             }),
             "식별된 코드 보안 사전 점검 항목 없음 (실제 운영 데이터 기준)"
           );
+          var decided = pr.code_security_decisions || {};
+          if (decided.accepted || decided.false_positive || decided.fixed) {
+            ctx.fillStyle = BRAND.muted;
+            ctx.font = "500 12.5px " + FONT_SANS;
+            ctx.fillText(
+              "위 건수와 따로 센 항목: 위험 수용 " + fmtNum(decided.accepted || 0) + "건, 오탐 " + fmtNum(decided.false_positive || 0) + "건, 조치 확인 " + fmtNum(decided.fixed || 0) + "건",
+              M,
+              y
+            );
+            y += 30;
+          }
+          var leftOut = pr.code_security_left_out;
+          if (leftOut && (leftOut.places || leftOut.not_stored)) {
+            ctx.fillStyle = BRAND.muted;
+            ctx.font = "500 12.5px " + FONT_SANS;
+            ctx.fillText(
+              "이 목록에 담지 못한 점검: 이미지·저장소 " + fmtNum(leftOut.places || 0) + "곳(취약점 " + fmtNum(leftOut.findings || 0) + "건), 저장하지 못한 취약점 " + fmtNum(leftOut.not_stored || 0) + "건",
+              M,
+              y
+            );
+            y += 30;
+          }
 
           var dHil = Array.isArray(pr.hil_pending) ? pr.hil_pending : [];
           drawSubTitle("3) 담당자 승인 대기 목록", countText("hil_pending", dHil) + " · 승인 전 실행 없음");
@@ -355,10 +377,10 @@
 
         /* Detailed Section C: Observability Coverage & 15-Agent Pantheon Activity */
         drawSectionHeading(
-          "관측 커버리지 · 15-에이전트 판테온 활동",
+          "관측 커버리지 · FDAI 에이전트 15종 활동",
           winLabel + " 실측 기준",
           160,
-          "상태 전이 수집 완전성과 FDAI 15-에이전트 판테온의 기간 내 운영 이력 처리 분포를 기록합니다."
+          "상태 전이 수집 완전성과 FDAI 에이전트 15종의 기간 내 운영 이력 처리 분포를 기록합니다."
         );
         if (!ob) {
           ctx.fillStyle = BRAND.muted;
@@ -383,7 +405,7 @@
           );
 
           var agAct = Array.isArray(ob.agent_activity) ? ob.agent_activity : [];
-          drawSubTitle("2) 15-에이전트 판테온 기간별 처리 활동", fmtNum(agAct.length) + "개 주체 활성");
+          drawSubTitle("2) FDAI 에이전트 15종 기간별 처리 활동", fmtNum(agAct.length) + "개 주체 활성");
           drawDetailedTable(
             ["에이전트", "담당 역할", "처리 건수", "주요 실행 모드"],
             [180, 412, 200, 240],

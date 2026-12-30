@@ -319,7 +319,7 @@
             <div class="v2-sec-title"><span class="v2-sec-num">12</span><h2 id="h-webgl">WebGL2 온톨로지 · 지식 그래프 · 실시간 관제 산점도 · 토폴로지</h2><button type="button" class="v2-anchor" data-copy-link="#sec-webgl" aria-label="섹션 링크 복사">#</button></div>
             <p class="v2-sec-desc">실제 Pure-Rust Console v1(<code class="inline-code">/governance/ontology</code>, <code class="inline-code">/overview/dashboard</code>, <code class="inline-code">/governance/blast-radius</code>, <code class="inline-code">/operations/live</code>)에서 동작하는 WebGL2 셰이더(+ 2D 자동 폴백) 및 인터랙티브 캔버스 시각화 5종입니다.</p>
             <div class="v2-src">
-              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/governance/scripts/07-hydrate-live-ontology.js">07-hydrate-live-ontology.js</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/templates/governance/scripts/ontology/04-lineage-picture.js">ontology/04-lineage-picture.js</button>
               <button type="button" class="v2-src-chip" data-copy="console_rs/templates/overview/scripts/04-ensure-panel-live-reset.js">04-ensure-panel-live-reset.js</button>
               <button type="button" class="v2-src-chip" data-copy="console_rs/src/lineage_graph_layout.rs">lineage_graph_layout.rs</button>
             </div>
@@ -594,7 +594,7 @@
               <header class="v2-card-head"><h3>6. 공용 코드 블록 · 구문 하이라이트 (채팅 · IaC · JSON · Rego · CLI 통합)</h3><div class="v2-card-meta"><span class="v2-card-src">.cs-code-block · .ed-hl · window.fdaiCodeHighlight</span></div></header>
               <div class="v2-stage">
                 <div class="cs-code-grid">
-                  <pre class="cs-code-enhance" data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
+                  <pre class="cs-code-enhance" data-i18n-notes data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
 resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
   name: 'nic-prod-vm-01'
   properties: {
@@ -618,7 +618,7 @@ deny contains msg if {
   input.nic.enableAcceleratedNetworking == false
   msg := "WAF PE:07 violation: SR-IOV disabled"
 }</pre>
-                  <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
+                  <pre class="cs-code-enhance" data-i18n-notes data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
 az network nic show --name nic-prod-vm-01 \
   --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
                   <pre data-code-rich="1" style="grid-column:1/-1;">### Security Containment Preflight (`vm-prod-01`)
@@ -669,7 +669,7 @@ az network nic show --name nic-prod-vm-01 \
               </div>
             </article>
             <article class="v2-card" data-sel="ChangeGateChecklist">
-              <header class="v2-card-head"><h3>2. ChangeGateChecklist</h3><div class="v2-card-meta"><span class="v2-card-src">5대 결정론적 게이트 (Fail-Closed)</span></div></header>
+              <header class="v2-card-head"><h3>2. ChangeGateChecklist</h3><div class="v2-card-meta"><span class="v2-card-src">5대 규칙 기반 게이트 (Fail-Closed)</span></div></header>
               <div class="v2-stage">
                 <div class="pill-row">
                   <span class="status-pill pill-live">Policy What-If ✓</span>
@@ -902,7 +902,7 @@ az network nic show --name nic-prod-vm-01 \
                     <span class="cs-option-summary">변경 위험은 없지만 정책 기준 이탈 상태가 유지됩니다.</span>
                   </button>
                   <button type="button" class="cs-option-col is-recommended" aria-pressed="true">
-                    <span class="cs-option-head"><span class="cs-option-title">대안 B · 제안 조치 적용</span><span class="cs-badge tone-live"><span class="cs-dot"></span>검토 권고</span></span>
+                    <span class="cs-option-head"><span class="cs-option-title">대안 B · 제안 조치 적용</span><span class="cs-badge tone-live"><span class="cs-dot"></span>검토 권장 사항</span></span>
                     <span class="cs-option-summary">사전 모의 검증 통과 후 승인 범위 내에서만 제한 적용합니다.</span>
                   </button>
                 </div>
@@ -967,8 +967,8 @@ az network nic show --name nic-prod-vm-01 \
         <!-- 17. Missing Runtime Components (Shield, Pantheon 15, Ticker, Audit Stream, Coverage, Runtime APIs) -->
         <section class="v2-sec" id="sec-runtime" data-cat="runtime_missing" aria-labelledby="h-runtime">
           <header class="v2-sec-head">
-            <div class="v2-sec-title"><span class="v2-sec-num">21</span><h2 id="h-runtime">구독 실드 · 판테온 15종 · 티커 · 감사 스트림 · 공용 런타임 API</h2><button type="button" class="v2-anchor" data-copy-link="#sec-runtime" aria-label="섹션 링크 복사">#</button></div>
-            <p class="v2-sec-desc">실제 Pure-Rust <code class="inline-code">console_rs/</code> 전수 조사로 확인된 운영 런타임 컴포넌트(구독 보안 실드, 전역 티커, Shimmer, 운영 이력 스트림, 관측 커버리지, 15-에이전트 판테온 SVG, 셸 공용 런타임 API 15종)입니다.</p>
+            <div class="v2-sec-title"><span class="v2-sec-num">21</span><h2 id="h-runtime">구독 실드 · FDAI 에이전트 15종 · 티커 · 감사 스트림 · 공용 런타임 API</h2><button type="button" class="v2-anchor" data-copy-link="#sec-runtime" aria-label="섹션 링크 복사">#</button></div>
+            <p class="v2-sec-desc">실제 Pure-Rust <code class="inline-code">console_rs/</code> 전수 조사로 확인된 운영 런타임 컴포넌트(구독 보안 실드, 전역 티커, Shimmer, 운영 이력 스트림, 관측 커버리지, FDAI 에이전트 15종 SVG, 셸 공용 런타임 API 15종)입니다.</p>
             <div class="v2-src">
               <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-subscription-shield-inline.js">fdai-subscription-shield-inline.js</button>
               <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-live.js">fdai-console-live.js</button>
@@ -1052,7 +1052,7 @@ az network nic show --name nic-prod-vm-01 \
                   <div class="cp3-dock" id="cp3Dock" role="group" aria-label="하단 세그먼트 독 표본">
                     <button type="button" aria-pressed="true">현황</button>
                     <button type="button" aria-pressed="false">승인</button>
-                    <button type="button" aria-pressed="false">판테온</button>
+                    <button type="button" aria-pressed="false">FDAI 에이전트</button>
                     <button type="button" aria-pressed="false">안내</button>
                     <button type="button" aria-pressed="false">상세</button>
                   </div>
@@ -1110,7 +1110,7 @@ az network nic show --name nic-prod-vm-01 \
                     <li data-st="ok"><b>2단계 감사</b><em>확인됨</em></li>
                   </ul>
                   <div class="v2-between">
-                    <span class="v2-readout">정족수 <strong id="cp3Quorum">1 / 2</strong> · 안전장치 <strong id="cp3GuardCount">7 / 7</strong></span>
+                    <span class="v2-readout">필요한 승인 수 <strong id="cp3Quorum">1 / 2</strong> · 안전장치 <strong id="cp3GuardCount">7 / 7</strong></span>
                     <div class="v2-row">
                       <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="cp3ApproveBtn">승인 (시연)</button>
                       <button type="button" class="cs-btn cs-btn-sm" id="cp3DryBtn" aria-pressed="false">시뮬레이션 실패 시연</button>
@@ -1120,7 +1120,7 @@ az network nic show --name nic-prod-vm-01 \
                   <p class="cp3-msg" id="cp3ApprMsg" role="status" aria-live="polite"></p>
                 </div>
               </div>
-              <p class="v2-card-note">이 버튼은 표본 상태만 바꾸며 어떤 리소스도 변경하지 않습니다. 불가역 작업은 2인 이상 정족수가 필요하고 요청자 본인은 승인할 수 없습니다.</p>
+              <p class="v2-card-note">이 버튼은 표본 상태만 바꾸며 어떤 리소스도 변경하지 않습니다. 불가역 작업은 2명 이상의 승인이 필요하고 요청자 본인은 승인할 수 없습니다.</p>
             </article>
 
             <article class="v2-card" data-sel=".cp3-insp">
@@ -1154,12 +1154,12 @@ az network nic show --name nic-prod-vm-01 \
                 <div class="cp3-points" aria-label="아이콘 포인트 색 4종">
                   <span><i style="background:#4b5b6b"></i>브러시드 슬레이트 골격 #4b5b6b ~ #6e7f91</span>
                   <span><i style="background:#1f7a72"></i>틸 포인트 6</span>
-                  <span><i style="background:#6d5a94"></i>슬레이트 아메시스트 포인트 6 + 판테온</span>
+                  <span><i style="background:#6d5a94"></i>슬레이트 아메시스트 포인트 6 + FDAI 에이전트</span>
                   <span><i style="background:#967346"></i>슬레이트 브론즈 포인트 2</span>
                   <span><i style="background:#9e525d"></i>로즈 슬레이트 포인트 1</span>
                 </div>
               </div>
-              <p class="v2-card-note">아이콘 세트 v2.1.0은 차분한 슬레이트 듀오톤입니다. 모든 아이콘이 같은 브러시드 슬레이트 골격과 절제된 포인트 하나만 갖습니다. 에이전트 15명과 판테온 대표 마크 1개를 합쳐 16개 파일이며, 색은 SVG 안에 담겨 있어 라이트와 다크 표면에서 같은 파일을 무필터로 그대로 보여 줍니다. CSS 필터나 마스크, 색 덧입히기를 쓰지 않고, 아바타 주변 칩과 배지는 중립 슬레이트 판 위에만 놓습니다.</p>
+              <p class="v2-card-note">아이콘 세트 v2.1.0은 차분한 슬레이트 듀오톤입니다. 모든 아이콘이 같은 브러시드 슬레이트 골격과 절제된 포인트 하나만 갖습니다. 에이전트 15명과 FDAI 에이전트 대표 마크 1개를 합쳐 16개 파일이며, 색은 SVG 안에 담겨 있어 라이트와 다크 표면에서 같은 파일을 무필터로 그대로 보여 줍니다. CSS 필터나 마스크, 색 덧입히기를 쓰지 않고, 아바타 주변 칩과 배지는 중립 슬레이트 판 위에만 놓습니다.</p>
             </article>
 
             <article class="v2-card v2-span" data-sel=".cp3-tp">

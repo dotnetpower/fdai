@@ -1,5 +1,5 @@
     // Drawing, clicks, saving, and the address of the page.
-    const NOW = { todo: () => st.items, path: () => st.pane, res: () => [...(st.res?.values() || [])], rules: () => st.shown, watch: () => st.pane, adv: () => st.pane, ask: () => st.asks, std: () => st.ref?.rows, vuln: () => (st.vv ? st.pane : st.ref?.rows) };
+    const NOW = { todo: () => st.items, path: () => st.pane, res: () => [...(st.res?.values() || [])], rules: () => st.shown, watch: () => st.pane, adv: () => st.pane, ask: () => st.asks, std: () => st.ref?.rows, vuln: () => (vulnView() === "all" ? st.ref.rows : st.pane) };
     const listed = () => (st.open?.startsWith("res:") ? NOW.res() : NOW[st.tab === "todo" && st.view === "path" ? "path" : st.tab]()) || [];
     const chosen = () => listed().find((o) => o.id === st.open);
     const VIEW = { todo: todoTab, ask: askTab, rules: rulesTab, watch: watchTab, std: standardsTab, vuln: vulnTab, adv: adviceTab };
@@ -44,7 +44,7 @@
     const LEGACY = ["framework", "control", "sec_rt", "sec_page", "adv_pillar", "adv_rule", "advisor_view", "search", "q", "rule", "sev", "act", "cat", "src", "mode", "page"];
     let written = null;
     const active = () => (window.fdaiResolvePanelFromLocation?.() || "rules") === "rules";
-    const subview = () => (st.tab === "todo" ? (st.view === "issue" ? "" : st.view) : st.tab === "rules" ? (st.log ? "log" : "") : st.tab === "vuln" ? st.vv : st.ref?.key || "");
+    const subview = () => (st.tab === "todo" ? (st.view === "issue" ? "" : st.view) : st.tab === "rules" ? (st.log ? "log" : "") : st.tab === "vuln" ? vulnView() : st.ref?.key || "");
     const placeOf = (id) => ({ tab: st.tab === "todo" && !subview() && !id ? null : st.tab, view: subview() || null, item: id || null });
     function writePlace() {
       if (!st.settled || !active()) return;
@@ -54,7 +54,7 @@
     }
     const linkTo = (id) => `${location.pathname}?${new URLSearchParams(Object.entries(placeOf(id)).filter(([, v]) => v))}`;
     const openRef = (key, more) => { st.ref = { key, page: 1, ...more }; st.rq = ""; };
-    const everything = () => { st.all = Object.fromEntries(SEV.map(([k]) => [k, 1e6])); st.low = true; st.wait = true; };
+    const everything = () => { st.all = { groups: 1e6 }; st.wait = true; };
     function readPlace() {
       const sp = new URLSearchParams(location.search), get = (k) => (sp.get(k) || "").trim(), known = TABS.some(([k]) => k === get("tab"));
       let item = get("item") || get("rule");
@@ -64,8 +64,11 @@
       if (known) {
         const view = get("view");
         go(get("tab"));
+        // An address from before the setting could be changed here.
+        if (st.tab === "watch" && item.startsWith("cause:")) { const s = SETUPS.find((x) => x.owns({ code: item.slice(6) })); if (s) st.open = `setup:${s.id}`; }
         if (st.tab === "todo" && ["res", "path"].includes(view)) st.view = view;
         if (st.tab === "vuln" && ["lens", "policy"].includes(view)) st.vv = view;
+        if (st.tab === "vuln" && view === "all") openRef("cves", { all: true });
         if (st.tab === "rules" && view === "log") st.log = {};
         if (st.tab === "std" && view) openRef(view, view === "exempt" ? { from: "todo" } : {});
         if (st.tab === "std" && item) st.rq = view === "exempt" ? "" : item;
@@ -111,7 +114,7 @@
       const result = root.querySelector(`[data-outcome="${CSS.escape(x.id)}"]`);
       if (result) result.textContent = outcome(x);
       if (st.tab !== "todo" || !st.items) return;
-      st.items.forEach((o) => { if (o.rules.includes(x.id)) root.querySelector(`.rx-row[data-open="${CSS.escape(o.id)}"]`)?.classList.toggle("is-mute", muted(o)); });
+      st.items.forEach((o) => { if (o.rules.includes(x.id)) root.querySelector(`.td-item[data-open="${CSS.escape(o.id)}"]`)?.classList.toggle("is-mute", muted(o)); });
       const foot = root.querySelector("[data-foot]");
       foot?.replaceWith(...nodesOf(todoFoot()));
     }
@@ -192,6 +195,28 @@
         const n = await saveWork(items, true);
         return toast(T(`정상 작업 ${n}개를 등록했습니다.`, `${n} registered.`));
       },
+      async setting(form) {
+        const items = [...form.querySelectorAll('[name="setting"]:checked')].map((box) => JSON.parse(box.value));
+        if (!items.length) return say(T("허용할 것을 고르세요.", "Select what to allow."), form);
+        const n = await saveSettings(form.dataset.group, items, true);
+        return toast(T(`${n}개를 허용했습니다.`, `${n} allowed.`));
+      },
+      async "setting-add"(form) {
+        const { kind, name, amount } = form.elements, k = kind?.value || SETTING_GROUP[form.dataset.group].kinds[0];
+        await saveSettings(form.dataset.group, [{ kind: k, name: name.value.trim(), amount: k === "ai_model" ? Number(amount.value) : null }], true);
+        return toast(T("추가했습니다.", "Added."));
+      },
+      async limits(form) {
+        const { start, end, work_hours: hours } = form.elements;
+        if (start.value && end.value) {
+          if (Number(start.value) >= Number(end.value)) return say(T("끝나는 시각이 시작보다 늦어야 합니다.", "The end must be later than the start."), form);
+          hours.value = Number(start.value) * 100 + Number(end.value);
+        }
+        const items = [...form.querySelectorAll("[data-was]")].filter((f) => f.value !== "" && f.value !== f.dataset.was).map((f) => ({ kind: f.name, amount: Number(f.value) }));
+        if (!items.length) return say(T("바꾼 값이 없습니다.", "Nothing was changed."), form);
+        await saveSettings("limits", items, true);
+        return toast(T("저장했습니다.", "Saved."));
+      },
       async assess(form) {
         const { workload, framework } = form.elements, name = `${tx(EVALUATION[framework.value])} ${T("평가", "assessment")}`;
         await call(`${ADV}assessments`, "POST", { name, framework: framework.value, workload: workload.value.trim() });
@@ -204,13 +229,16 @@
     /** Runs a save with its button locked, and says next to it why it failed. */
     async function attempt(button, work) {
       busy(button, true);
-      try { await work(); } catch (e) { say(e instanceof ApiError ? (e.status === 422 || e.status === 400) && e.message ? `${whyNot(e)} (${e.message})` : whyNot(e) : whyNot({ status: -1, code: "" }), button); if (!(e instanceof ApiError)) window.__fdaiReportDiag?.("governance", e); } finally { busy(button, false); }
+      try { await work(); } catch (e) { say(e instanceof ApiError ? (e.status === 422 || e.status === 400) && e.message && e.code !== "setting_not_accepted" ? `${whyNot(e)} (${e.message})` : whyNot(e) : whyNot({ status: -1, code: "" }), button); if (!(e instanceof ApiError)) window.__fdaiReportDiag?.("governance", e); } finally { busy(button, false); }
     }
-    const reload = () => { forget("index", "reference", "path", "ask", "adv", "advice", "std", "vuln", "watch", "live", "setup"); ruleDetails.clear(); if (st.ref) st.ref.every = null; NEED[st.tab](); if (st.view === "path") NEED.path(); if (st.ref) loadRef(); if (st.log) loadChanges(); };
+    const reload = () => { forget("index", "reference", "path", "ask", "adv", "advice", "std", "vuln", "watch", "live", "alerts", "setup"); ruleDetails.clear(); delete st.err.vx; st.vx = null; if (st.ref) st.ref.every = null; NEED[st.tab](); if (st.view === "path") NEED.path(); if (st.ref) loadRef(); if (st.log) loadChanges(); };
     const JOB = {
       "work-none": (b) => attempt(b, async () => { await saveWork([], true); toast(T("확인한 것으로 기록했습니다.", "Recorded as reviewed.")); }),
       "work-undo": (b) => attempt(b, async () => { await saveWork([{ kind: b.dataset.kind, principal: b.dataset.principal }], false); toast(T("되돌렸습니다. 다시 알립니다.", "Undone. It is reported again.")); }),
-      "setup-open": (b) => { const url = `/setup/logs?item=${chosen().setup}${b.dataset.more}&lang=${isEn() ? "en" : "ko"}`; if (!open(url, "fdai-log-setup", "popup,width=740,height=880")) location.assign(url); },
+      "setting-none": (b) => attempt(b, async () => { await saveSettings(b.dataset.group, [], true); toast(T("확인한 것으로 기록했습니다.", "Recorded as reviewed.")); }),
+      "setting-undo": (b) => attempt(b, async () => { await saveSettings(chosen().setup, [{ kind: b.dataset.kind, name: b.dataset.name, amount: b.dataset.amount ? Number(b.dataset.amount) : null }], false); toast(T("되돌렸습니다.", "Undone.")); }),
+      ack: (b) => sendOpsAlerts(AQ_ACK, b.dataset.ids.split(" "), b, async () => { forget("alerts"); await load("alerts", readWatchAlerts, "watch"); again(); }),
+      "setup-open": (b) => { const url = `/setup/logs?item=${chosen().setup || "defender"}${b.dataset.more}&lang=${isEn() ? "en" : "ko"}`; if (!open(url, "fdai-log-setup", "popup,width=740,height=880")) location.assign(url); },
       "setup-ask": () => { const o = chosen(); copyText(T(`FDAI 설정 요청: ${o.title}\n${o.why}\n콘솔에서 내용을 확인하고 켤 수 있습니다: `, `FDAI setup request: ${o.title}\n${o.why}\nReview it and turn it on in the Console: `) + location.origin + linkTo(o.id), T("요청", "Request")); },
       reload,
       refresh: (b) => attempt(b, async () => { forget("index"); await needIndex(); if (st.err.index) throw st.err.index; toast(T("새로 고쳤습니다.", "Refreshed.")); }),
@@ -241,9 +269,9 @@
       }),
       sync: (b) => attempt(b, async () => {
         say(T("공개 목록을 받는 중입니다.", "Reading the public lists."), b);
-        await call(`${GOV}security/cves/sync`, "POST");
-        st.said = T("동기화했습니다.", "Synced.");
-        await loadRef();
+        const done = await call(`${GOV}security/cves/sync`, "POST");
+        st.said = done?.status === "partial" ? T("일부 목록만 갱신했습니다.", "Only some of the lists were updated.") : T("갱신했습니다.", "Updated.");
+        await Promise.all([loadRef(), loadPlaces(true)]);
         st.said = "";
       }),
     };
@@ -257,48 +285,53 @@
     // What a button with this data attribute does. The first attribute that a button has decides.
     const CLICK = {
       sw: flip,
-      tab(tab) { Object.assign(st, { f: {}, keep: null, log: null, tab, view: "issue", open: null, ref: null, vv: "", rq: "", form: "" }); if (tab === "vuln") openRef("cves"); show(); root.querySelector(`.rx-tabs [data-tab="${tab}"]`)?.focus({ preventScroll: true }); },
+      tab(tab) { Object.assign(st, { f: {}, filters: false, all: {}, keep: null, log: null, tab, view: "issue", open: null, ref: null, vv: "", rq: "", form: "" }); if (tab === "vuln") openRef("cves"); show(); root.querySelector(`.rx-tabs [data-tab="${tab}"]`)?.focus({ preventScroll: true }); },
       fset(set) { const [k, v] = set.split("="); st.f[k] = (st.f[k] || "") === v ? "" : v; st.open = null; draw(`[data-fset="${set}"]`); },
       log(on) { Object.assign(st, { log: on ? {} : null, open: null, keep: null }); if (on) loadChanges(); draw(on ? "[data-log]" : '[data-log="1"]'); },
       offs() { Object.assign(st, { tab: "rules", open: null, log: null, keep: null }); st.rf = { ...noFilter(), use: "off" }; show(); },
       rule: showRule,
+      goset(id) { Object.assign(st, { open: id, form: "" }); Object.assign(st.f, { s: "", pri: "", tier: "", q: "" }); draw(); root.querySelector(`[data-open="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }); root.querySelector(".rx-panel")?.focus({ preventScroll: true }); },
       cve(id) { Object.assign(st, { tab: "vuln", view: "issue", vv: "", log: null, open: id, form: "" }); openRef("cves", { all: true }); st.rq = id; show(); },
       csv: exportCsv,
-      vv(v) { Object.assign(st, { vv: v, open: null }); if (v) { st.ref = null; NEED.vuln(); } else { openRef("cves"); loadRef(); } draw(`[data-vv="${v}"]`); },
+      vv(v) { Object.assign(st, { vv: ["lens", "policy"].includes(v) ? v : "", open: null, f: {}, said: "" }); if (st.vv) { st.ref = null; NEED.vuln(); } else { openRef("cves", { all: v === "all" }); loadRef(); } draw(`[data-vv="${v}"]`); },
+      rescan,
+      regap: rescanGaps,
+      cmd: (text) => copyText(text, T("명령", "Command")),
       job: (name, b) => JOB[name]?.(b),
       advise: (action, b) => attempt(b, () => advise(action, {}, b)),
       helpful: (v, b) => attempt(b, async () => { await call(`${ADV}recommendations/${encodeURIComponent(chosen().adv.id)}/feedback`, "POST", { helpful: v === "1" }); b.closest(".rx-ask").replaceChildren(...nodesOf(`<span>${T("의견을 저장했습니다.", "Your answer was saved.")}</span>`)); }),
       form(name) { st.form = name; draw(); root.querySelector(".rx-panel form [name], .rx-form [name]")?.focus({ preventScroll: true }); root.querySelector(".rx-form, .rx-panel form")?.scrollIntoView({ block: "nearest" }); },
       view(v) { Object.assign(st, { view: v, open: null, f: {} }); if (v === "path") NEED.path(); draw(`[data-view="${v}"]`); },
-      more(k, b) { const now = k === "groups" ? st.all.groups || PAGE : b.parentElement.querySelectorAll(`.rx-row.s-${k}`).length; st.all[k] = now + PAGE; draw(); },
+      more() { st.all.groups = (st.all.groups || PAGE) + PAGE; draw(); },
+      sheetMore(key) { st.all[`s:${key}`] = true; draw(); },
       group(name, b) { st.all[`g:${name}`] = b.getAttribute("aria-expanded") !== "true"; draw(`[data-group="${CSS.escape(name)}"]`); },
-      goto(id) { const o = st.items.find((x) => x.id === id); Object.assign(st, { view: "issue", open: id, sev: null, theme: "all", q: "", low: st.low || rank[o.sev] > 1 }); st.all[o.sev] = 1e6; draw(); root.querySelector(`[data-open="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }); fit(); },
+      goto(id) { Object.assign(st, { view: "issue", open: id, sev: null, theme: "all", q: "" }); draw(); root.querySelector(`[data-open="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }); fit(); },
       use(v) { Object.assign(st, { keep: null, open: null }); Object.assign(st.rf, { use: v, page: 1 }); draw(`[data-use="${v}"]`); },
       svc(v) { Object.assign(st, { keep: null, open: null }); Object.assign(st.rf, { s: v, page: 1, d: "" }); draw(`[data-svc="${v}"]`); },
       dist(v) { st.open = null; Object.assign(st.rf, { d: v, page: 1 }); draw(`[data-dist="${v}"]`); },
       page(n) { st.open = null; if (st.ref) { st.ref.page = Number(n); loadRef().then(atTools); } else { st.rf.page = Number(n); draw(); atTools(); } },
-      open(id) { Object.assign(st, { open: st.open === id ? null : id, form: "" }); draw(`[data-open="${CSS.escape(id)}"]`); },
+      open(id) { Object.assign(st, { open: st.open === id ? null : id, form: "" }); glide(() => draw(`[data-open="${CSS.escape(id)}"]`)); },
       ref(key, b) { const from = b.dataset.from; Object.assign(st, { tab: "std", open: null, form: "" }); openRef(key, { from }); show(); root.querySelector("[data-back]")?.focus({ preventScroll: true }); root.scrollIntoView({ block: "nearest" }); },
       back() { const { key, from } = st.ref; Object.assign(st, { tab: from || "std", ref: null, open: null }); show(); root.querySelector(`[data-ref="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }); },
-      all(v) { Object.assign(st.ref, { all: v === "1", page: 1, rows: null }); st.open = null; draw(`[data-all="${v}"]`); loadRef(); },
       state(v) { Object.assign(st.ref, { state: v, page: 1 }); st.open = null; loadRef(); },
-      close() { const id = st.open; Object.assign(st, { open: null, form: "" }); draw(`[data-open="${CSS.escape(id)}"]`); },
+      close() { const id = st.open; Object.assign(st, { open: null, form: "" }); glide(() => draw(`[data-open="${CSS.escape(id)}"]`)); },
       sev(k) { st.sev = st.sev === k ? null : k; st.open = null; draw(`[data-sev="${k}"]`); },
-      themePick(k) { st.theme = k; st.open = null; draw(`[data-theme-pick="${k}"]`); },
-      low() { st.low = true; draw(); },
-      wait() { st.wait = true; draw(); },
+      wait() { const all = root.querySelector("[data-wait]")?.getAttribute("aria-expanded") === "true"; if (all && st.asks.some((o) => o.wait && o.id === st.open)) st.open = null; st.wait = !all; draw("[data-wait]"); },
     };
     // "ref" comes with "from", and "rule" can sit in a row, so the order of the table decides, not the order in the markup.
     function click(e) {
-      const button = e.target.closest("button");
+      const button = e.target.closest("button"), name = button && Object.keys(CLICK).find((k) => k in button.dataset);
+      // A menu closes when something else is clicked or its choice is made. Several filters can be set in one go.
+      root.querySelectorAll(".rx-menu[open]").forEach((m) => { if (!m.contains(e.target) || (name && !m.classList.contains("rx-filter"))) m.open = false; });
+      // The page opens or closes the menu after this click, so its next state is noted here.
+      st.filters = Boolean(root.querySelector(".rx-filter[open]")) !== Boolean(e.target.closest(".rx-filter > summary"));
       if (!button || !root.contains(button)) return;
-      const name = Object.keys(CLICK).find((k) => k in button.dataset);
-      root.querySelectorAll(".rx-menu[open]").forEach((m) => { if (!m.contains(button) || name) m.open = false; });
       if (name) CLICK[name](button.dataset[name], button);
     }
     function change(e) {
       const el = e.target, d = el.dataset;
       if (el.name === "res") return countPicked();
+      if (d.themePick) { st.theme = el.value || "all"; st.open = null; return draw("[data-theme-pick]"); }
       if (d.fpick) { st.f[d.fpick] = el.value; st.open = null; return draw(`[data-fpick="${d.fpick}"]`); }
       if (d.rpick) { Object.assign(st.ref, { [d.rpick]: el.value, page: 1 }); st.open = null; return loadRef(); }
       if (d.pick) Object.assign(st.rf, { [d.pick]: el.value, page: 1 });
@@ -315,6 +348,7 @@
       clearTimeout(typing);
       let run = draw;
       if (st.log) st.log.q = text;
+      else if (st.tab === "vuln" && vulnView() === "") st.rq = text;
       else if (st.ref) { st.rq = text; st.ref.page = 1; run = loadRef; }
       else if (st.tab === "rules") Object.assign(st.rf, { q: text, page: 1 });
       else if (st.tab === "todo") st.q = text;
@@ -343,6 +377,8 @@
       if (!st.settled || !active() || document.hidden || Date.now() - measuredAt < 60000 || !st.ix) return;
       measuredAt = Date.now();
       detected().then(() => redraw("todo", "rules"), () => {});
+      if (st.vx) loadPlaces();
+      if (st.tab === "watch") readWatchAlerts().then(() => redraw("watch"), () => {});
     }
     // The ontology screen shows the same rule names, and the chat gets the open item by its name.
     window.fdaiRuleTitle = (id) => (NAME[id] ? ruleName({ id, n: "", ko: "" }) : "");
@@ -351,6 +387,9 @@
       root = document.getElementById("rx");
       if (!root) return;
       for (const [type, run] of Object.entries({ click, change, input, submit })) root.addEventListener(type, run);
+      root.addEventListener("toggle", (e) => { if (e.target.classList.contains("rx-filter")) st.filters = e.target.open; }, true);
+      // A picture that does not load becomes the plain one. Its error does not bubble, so it is caught on the way down.
+      root.addEventListener("error", (e) => { const x = e.target; if (x.matches?.("img.rx-az") && x.getAttribute("src") !== GENERIC) x.src = GENERIC; }, true);
       document.addEventListener("keydown", keydown);
       addEventListener("scroll", fit, { capture: true, passive: true });
       addEventListener("resize", fit);

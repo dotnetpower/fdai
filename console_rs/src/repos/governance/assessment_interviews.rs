@@ -1350,7 +1350,7 @@ pub(super) fn active_rule_guidance_ko(
         "compute.vm.environment-tag.required" => Some((
             "가상 머신에 `environment` 태그가 누락되어 해당 리소스의 운영 등급과 수명주기 정책 범위를 식별할 수 없습니다.",
             "`remediate.tag-add` 교정 템플릿을 통해 표준화된 `environment` 태그(예: prod, staging, dev)를 부여합니다.",
-            "운영·스테이징·개발 환경을 결정론적으로 구분하여 변경 안전성, 패치 일정, 비용 거버넌스 정책을 정확히 적용합니다.",
+            "운영·스테이징·개발 환경을 정해진 규칙대로 구분하여 변경 안전성, 패치 일정, 비용 거버넌스 정책을 정확히 적용합니다.",
             "다음 인벤토리 관측에서 `property.compute.vm.tags.required_tag` 값이 정상적으로 존재하는지 확인합니다.",
         )),
         "compute.vm.managed-identity.assigned" => Some((
@@ -1386,7 +1386,7 @@ pub(super) fn active_rule_guidance_ko(
         "kubernetes-cluster.rbac-enabled" => Some((
             "`azure_rbac_enabled`가 비활성화되어 공유 로컬 관리자 kubeconfig 자격 증명에 의존하고 있습니다.",
             "`remediate.enable-rbac` 조치를 통해 Kubernetes 권한 부여용 Azure RBAC 통합(`azure_rbac_enabled = true`)을 활성화합니다.",
-            "클러스터 권한 제어를 Entra ID 조건부 액세스, PIM 권한 승격, 중앙 감사 로그와 단일 체계로 통합합니다.",
+            "클러스터 권한 제어를 Entra ID 조건부 액세스, PIM 권한 상승, 중앙 감사 로그와 단일 체계로 통합합니다.",
             "클러스터 인벤토리 레코드에서 `property.kubernetes-cluster.azure_rbac_enabled == true` 상태를 확인합니다.",
         )),
         "kubernetes-node-pool.multi-zone" => Some((
@@ -1404,7 +1404,7 @@ pub(super) fn active_rule_guidance_ko(
         "managed-identity.role-assignment.no-privileged-subscription-scope" => Some((
             "워크로드 관리 ID에 구독 전체 범위(`/subscriptions/<id>`)의 Owner, Contributor 등 고권한 역할이 부여되어 있습니다.",
             "`remediate.right-size-role` 조치를 통해 권한 범위를 실제 필요한 리소스 또는 리소스 그룹의 최소 권한 역할로 축소합니다.",
-            "단일 워크로드 관리 ID가 침해되더라도 구독 전체 리소스의 탈취나 삭제(전체 영향 반경 확산)로 이어지는 것을 차단합니다.",
+            "단일 워크로드 관리 ID가 침해되더라도 구독 전체 리소스의 탈취나 삭제(전체 영향 범위 확산)로 이어지는 것을 차단합니다.",
             "`property.managed-identity.role_assignments`를 검사하여 구독 범위의 고권한 역할 할당이 완전히 제거되었는지 확인합니다.",
         )),
         "managed-identity.role-assignment.no-wildcard-action" => Some((
@@ -1512,7 +1512,7 @@ pub(super) fn active_rule_guidance_ko(
         "ops.change-summary" => Some((
             "운영자 또는 예약 작업이 `request_kind == 'change-summary'` 마커가 포함된 리소스 그룹 이벤트를 발행합니다.",
             "`ops.publish-change-summary` ActionType을 실행하여 감사 로그 기반 변경 요약 보고서를 생성·게시합니다.",
-            "운영자 요청이나 예약 주기에 따라 운영 이력 기반의 변경 요약 보고서를 결정론적으로 생성·발행합니다.",
+            "운영자 요청이나 예약 주기에 따라 운영 이력 기반의 변경 요약 보고서를 정해진 규칙대로 생성·발행합니다.",
             "생성된 `ChangeSummary` 산출물과 대상 리소스 그룹의 Saga 감사 증적을 확인합니다.",
         )),
         "postgresql-server.diagnostic-settings-required" => Some((
@@ -1681,8 +1681,6 @@ pub struct MsrcCveEntry {
     pub exploit_status: String,
     pub publicly_disclosed: bool,
     pub priority_tier: String,
-    pub kev_sla_tier: String,
-    pub kev_sla_ko: String,
     pub release_date: String,
     pub source_url: String,
     pub signature_verified: bool,

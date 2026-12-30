@@ -67,7 +67,7 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
   const status = release.state === "recalled" ? t("Recalled", "회수됨")
     : release.state === "draft" ? t("Draft / unsigned", "초안 / 서명 없음")
     : release.channels.includes("RELEASE") ? t("In RELEASE channel", "RELEASE 채널 소속")
-    : release.channels.includes("RELEASE_CANDIDATE") ? t("Staged in RC", "RC 카나리 승격 완료")
+    : release.channels.includes("RELEASE_CANDIDATE") ? t("Staged in RC", "RC 카나리 단계 전환 완료")
     : t("Development published", "개발용 발행 완료");
   function reveal(target: HTMLDetailsElement | null) {
     if (!target) return;
@@ -125,7 +125,7 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
               else if (step === "review") reveal(evidence.current);
               else reveal(history.current);
             }}>{step === "publish" ? t("Review DEV publication", "DEV 발행 검토")
-              : step === "review" ? t("Review promotion evidence", "승격 근거 검토")
+              : step === "review" ? t("Review promotion evidence", "단계 전환 근거 검토")
               : t("Review recall activity", "회수 활동 검토")}</button>}
             {!readOnly && step === "review" && transition && blockedCaps.length === 0 && !catalog.expired && (
               <button type="button" class="chip-btn" disabled={disabled} onClick={() => act("promote", release)}>
@@ -138,7 +138,7 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
     </div>
     <section class="rh-workspace-pipeline-section" aria-labelledby="release-stage-title">
       <div class="rh-workspace-pipeline-head">
-        <h2 id="release-stage-title">{t("Release & Workload Topology", "릴리스 승격 및 워크로드 토폴로지")}</h2>
+        <h2 id="release-stage-title">{t("Release & Workload Topology", "릴리스 단계 전환 및 워크로드 토폴로지")}</h2>
         <div class="stage-pills">
           {stages.map((name) => (
             <span key={name} class={`stage-pill ${release.channels.includes(name) ? (release.state === "recalled" ? "recalled" : "done") : ""}`}>
@@ -235,14 +235,14 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
       </details>
     )}
     <details ref={evidence} class="release-disclosure">
-      <summary>{t("Promotion evidence and blockers", "승격 근거 및 차단 이유")}</summary>
-      <p>{t("The existing server-side promotion evaluator owns source membership, labels, canary health, soak, timeout and recall checks. This catalog API does not expose its run results. No passed gate is inferred here.", "기존 서버 측 승격 검증기가 원본 채널 소속, 레이블, 카나리 상태, 관찰 시간, 제한 시간 및 회수를 검사합니다. 현재 카탈로그 API에는 실행 결과가 없습니다. 이 화면은 검사 통과를 추정하지 않습니다.")}</p>
+      <summary>{t("Promotion evidence and blockers", "단계 전환 근거 및 차단 이유")}</summary>
+      <p>{t("The existing server-side promotion evaluator owns source membership, labels, canary health, soak, timeout and recall checks. This catalog API does not expose its run results. No passed gate is inferred here.", "기존 서버 측 단계 전환 검증기가 원본 채널 소속, 레이블, 카나리 상태, 관찰 시간, 제한 시간 및 회수를 검사합니다. 현재 카탈로그 API에는 실행 결과가 없습니다. 이 화면은 검사 통과를 추정하지 않습니다.")}</p>
       <dl>
-        <dt>{t("Next gated stage", "다음 승격 단계")}</dt><dd>{transition
+        <dt>{t("Next gated stage", "다음 단계 전환 단계")}</dt><dd>{transition
           ? `${transition.sourceChannel} -> ${transition.targetChannel}`
           : release.channels.includes("RELEASE")
           ? t("Already in RELEASE", "이미 RELEASE 채널에 소속됨")
-          : t("Not eligible for stage promotion", "단계 승격 대상이 아님")}</dd>
+          : t("Not eligible for stage promotion", "단계 단계 전환 대상이 아님")}</dd>
         <dt>{t("Gate run results", "검사 실행 결과")}</dt><dd>{t("Unavailable in this workspace", "이 작업 영역에서 제공되지 않음")}</dd>
         <dt>{t("Build / publish job", "빌드 / 발행 작업")}</dt><dd>{t("No durable job status is provided by this API", "이 API는 영속적인 작업 상태를 제공하지 않음")}</dd>
         <dt>{t("Release recall", "릴리스 회수")}</dt><dd>{release.recalled_at ?? t("No release recall recorded; capability recalls are checked by the server", "릴리스 회수 기록 없음. 기능 회수는 서버에서 검사함")}</dd>
@@ -254,7 +254,7 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
       </dl>
       {apolloReadiness && (
         <div style="margin: 16px 0;">
-          <h3>{t("Apollo Promotion Gate Pre-check", "Apollo 승격 게이트 사전 검증")}</h3>
+          <h3>{t("Apollo Promotion Gate Pre-check", "Apollo 단계 전환 게이트 사전 검증")}</h3>
           <ul class="apollo-diff-list">
             {apolloReadiness.gates.map((g) => (
               <li key={g.id} class={g.id === "stencil-labels" || g.id === "soak-window"
@@ -273,11 +273,11 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
       {!readOnly && transition && blockedCaps.length === 0 && !catalog.expired && (
         <div class="actions">
           <button type="button" class="primary" disabled={disabled} onClick={() => act("promote", release)}>
-            {t(`Promote ${transition.sourceChannel} -> ${transition.targetChannel}`, `${transition.sourceChannel} -> ${transition.targetChannel} 승격`)}
+            {t(`Promote ${transition.sourceChannel} -> ${transition.targetChannel}`, `${transition.sourceChannel} -> ${transition.targetChannel} 단계 전환`)}
           </button>
         </div>
       )}
-      <p>{t("Use the supported promotion pipeline for gated advancement. Advanced channel curation below is a separate manual operation, not verified promotion.", "검사가 적용되는 승격에는 지원되는 승격 파이프라인을 사용하세요. 아래 고급 채널 편집은 별도의 수동 작업이며 검증된 승격이 아닙니다.")}</p>
+      <p>{t("Use the supported promotion pipeline for gated advancement. Advanced channel curation below is a separate manual operation, not verified promotion.", "검사가 적용되는 단계 전환에는 지원되는 단계 전환 파이프라인을 사용하세요. 아래 고급 채널 편집은 별도의 수동 작업이며 검증된 단계 전환이 아닙니다.")}</p>
     </details>
     <details ref={technicalDetails} class="release-disclosure">
       <summary>{t("Technical details and advanced operations", "기술 세부 정보 및 고급 작업")}</summary>
@@ -297,7 +297,7 @@ export function ReleaseWorkspace({ release, catalog, locale: externalLocale, onL
         <dt>{t("All channels", "모든 채널")}</dt><dd>{sortChannels(release.channels).join(" / ") || t("None", "없음")}</dd>
       </dl>
       <h2>{t("Declared artifacts & OCI v2 registry manifests", "선언된 컨테이너 아티팩트 및 OCI v2 레지스트리 매니페스트")}</h2>
-      <p>{t("Bound component image digests. Click any OCI v2 manifest link below to verify its published registry manifest and Docker-Content-Digest header.", "바인딩된 컴포넌트 이미지 다이제스트입니다. 아래 OCI v2 매니페스트 링크를 클릭하면 레지스트리에 발행된 실제 매니페스트와 Docker-Content-Digest 헤더를 검증할 수 있습니다.")}</p>
+      <p>{t("Bound component image digests. Click any OCI v2 manifest link below to verify its published registry manifest and Docker-Content-Digest header.", "연결된 컴포넌트 이미지 다이제스트입니다. 아래 OCI v2 매니페스트 링크를 클릭하면 레지스트리에 발행된 실제 매니페스트와 Docker-Content-Digest 헤더를 검증할 수 있습니다.")}</p>
       <div class="artifact-list">{declaredArtifacts.map((artifact) => <article key={artifact.component}>
         <div class="preset-card-head">
           <h3>{artifact.component}</h3>

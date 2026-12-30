@@ -504,7 +504,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
         // The status says whether an answer came, not whether it was a good one.
         let (verdict, badge, tone, status_ko) = match status.as_str() {
             "answered" | "direct_response" => ("review", "평가 전", "tone-neutral", "응답함"),
-            "advisory_response" => ("review", "평가 전", "tone-neutral", "권고로 응답"),
+            "advisory_response" => ("review", "평가 전", "tone-neutral", "권장 사항으로 응답"),
             "held" => ("review", "판단 보류", "tone-neutral", "판단 보류"),
             _ => ("fail", "응답 실패", "tone-sec", "응답 실패"),
         };
@@ -588,7 +588,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             let mode_ko = match mode.as_str() {
                 "enforce" => "실제 적용",
                 "shadow" => "관찰 전용",
-                "advisory" => "권고 모드",
+                "advisory" => "권장 모드",
                 _ => mode.as_str(),
             };
             let total_call_tok = p_tok + c_tok;
@@ -826,7 +826,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
         let cache_ratio = if tok > 0.0 { (cached / tok) * 100.0 } else { 0.0 };
         let answered = match st.as_str() {
             "answered" | "direct_response" => "응답함",
-            "advisory_response" => "권고로 응답",
+            "advisory_response" => "권장 사항으로 응답",
             "held" => "판단 보류",
             _ => "응답 실패",
         };

@@ -78,7 +78,7 @@ locals {
       control_id  = "fdai.mon.al-07"
       priority    = "high"
       direct_sms  = true
-      description = "FDAI AL-07 [High/Immediate]: VM or VMSS Run Command executed, or a VM, VMSS, or Azure Arc extension written."
+      description = "FDAI AL-07 [High/Immediate]: VM or VMSS Run Command executed, or a VM, VMSS, or Azure Arc extension written, or a serial console opened."
       operations = [
         "Microsoft.Compute/virtualMachines/runCommand/action",
         "Microsoft.Compute/virtualMachines/extensions/write",
@@ -86,6 +86,7 @@ locals {
         "Microsoft.Compute/virtualMachineScaleSets/extensions/write",
         "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/extensions/write",
         "Microsoft.HybridCompute/machines/extensions/write",
+        "Microsoft.SerialConsole/serialPorts/connect/action",
       ]
     }
     "al-08-contextual" = {
@@ -274,6 +275,8 @@ locals {
         "Microsoft.Compute/disks/beginGetAccess/action",
         "Microsoft.Compute/snapshots/beginGetAccess/action",
         "Microsoft.Compute/restorePointCollections/restorePoints/retrieveSasUris/action",
+        "Microsoft.Compute/restorePointCollections/restorePoints/diskRestorePoints/beginGetAccess/action",
+        "Microsoft.Compute/virtualMachineScaleSets/disks/beginGetAccess/action",
       ]
     }
     "al-23-contextual" = {
@@ -286,6 +289,7 @@ locals {
         "Microsoft.ContainerService/managedClusters/accessProfiles/listCredential/action",
         "Microsoft.ContainerService/managedClusters/runCommand/action",
         "Microsoft.ContainerInstance/containerGroups/containers/exec/action",
+        "Microsoft.App/containerApps/exec/action",
       ]
     }
     "al-24-immediate" = {
@@ -366,7 +370,7 @@ locals {
       control_id  = "fdai.mon.al-29"
       priority    = "medium"
       direct_sms  = false
-      description = "FDAI AL-29 [Medium]: Data store, messaging, or registry keys listed or regenerated."
+      description = "FDAI AL-29 [Medium]: Data store, messaging, registry, VPN, or IoT keys listed or regenerated."
       operations = [
         "Microsoft.DocumentDB/databaseAccounts/listKeys/action",
         "Microsoft.DocumentDB/databaseAccounts/regenerateKey/action",
@@ -374,6 +378,12 @@ locals {
         "Microsoft.ServiceBus/namespaces/authorizationRules/listKeys/action",
         "Microsoft.EventHub/namespaces/authorizationRules/listKeys/action",
         "Microsoft.ContainerRegistry/registries/listCredentials/action",
+        "Microsoft.Network/connections/sharedKey/action",
+        "Microsoft.Network/vpnGateways/vpnConnections/vpnLinkConnections/sharedKeys/default/listSharedKey/action",
+        "Microsoft.Devices/iotHubs/listkeys/action",
+        "Microsoft.Devices/iotHubs/iotHubKeys/listkeys/action",
+        "Microsoft.Devices/provisioningServices/listkeys/action",
+        "Microsoft.Devices/provisioningServices/keys/listkeys/action",
       ]
     }
     "al-30-immediate" = {

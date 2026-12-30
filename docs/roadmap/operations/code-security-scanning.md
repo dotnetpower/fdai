@@ -23,7 +23,12 @@ results feed the canonical issue model, severity, priority, and remediation pack
 > [saved schedule](../../../console_rs/src/repos/code_security_enterprise/scan_schedule.rs). It uses Trivy
 > when that is installed. The Console image contains the analyzer. The list of known vulnerabilities
 > is not in the image: the first scan after a start downloads it from OSV.dev and CISA (about 400 MB) and
-> waits up to two minutes for it. A list older than 14 days is renewed in the background. When the network
+> waits up to two minutes for it. After that the list is renewed once a day. Settings, Environment, Vulnerability
+> data shows when it was received and lets an owner renew it, switch the renewal off, or change the interval.
+> An installation without internet access can receive the lists as a
+> [vulnerability data package](../deployment/vulnerability-data-package.md). Registered container images are
+> scanned again once a day, one at a time, because new vulnerabilities appear in an unchanged image.
+> When the network
 > blocks the download, the scan still lists the packages, and the result says that known vulnerabilities
 > were not checked. The list covers the packages of Debian, Alpine, and Azure Linux. The Ubuntu list has
 > 1 GB, so it is downloaded in the background after the first scan of an Ubuntu image, and that scan tells

@@ -9,8 +9,9 @@ use super::application_log_lines::application_log_lines;
 use super::azure_investigation;
 use super::change_judgment;
 use super::asked_agents::{asked_agents_rules, asked_agents_voice, other_records_note, read_asked_agents};
-use super::chat_attachment_analyzer::ChatAttachmentAnalysis;
+use super::chat_attachment_analyzer::{columns_of_table, ChatAttachmentAnalysis};
 use super::chat_attachment_document::{with_document, AttachedDocument};
+use super::chat_attachment_table::calculated;
 use super::planned_orders::{planned_order, PlannedOrder};
 use fdai_domain_core::conversation_grounding::number_support::{dates_in, numbers_in};
 use fdai_domain_core::conversation_grounding::{candidate_identifiers, V_CLAIM_RULES};
@@ -23,6 +24,8 @@ const RECORDS_CHARS: usize = 16_000;
 const RECORDS_CHARS_WITH_SETTINGS: usize = 24_000;
 /// A check of one or two seconds. A busy service must not hold up an answer that needs nothing else.
 const GATE_DEADLINE: Duration = Duration::from_secs(6);
+/// The short text from the records helps only while the look into Azure is still at its beginning.
+const FIRST_WORDS_DEADLINE: Duration = Duration::from_secs(20);
 /// The same after a look into the live Azure. The operator service takes 80,000 characters of evidence.
 const RECORDS_CHARS_WITH_AZURE: usize = 60_000;
 /// The same with an attached document, and what the document can take of it.
@@ -46,6 +49,8 @@ pub(super) struct PlannedEvidence {
     pub(super) failed_reads: Vec<String>,
     /// What the answer has to say, worked out when the look ended.
     pub(super) points: Vec<String>,
+    /// The points that pass the check of an answer. They stand in for it when the model writes none.
+    pub(super) sound_points: Vec<String>,
 }
 
 /// A greeting, thanks or a test needs no record. Everything else is for the model to read.
@@ -131,6 +136,8 @@ async fn fetch_plan(
     let v = post_to_operator(upstream, auth, "/chat/evidence-plan", &payload, PLAN_DEADLINE).await?;
     // The operator service is another process, so its plan is bound to the lists here again.
     let plan = parse_evidence_plan(&v.get("plan")?.to_string(), catalog)?;
+    let mut plan = plan;
+    status_overview::without_missing_screen(&mut plan, screen);
     Some(PlannedEvidence {
         plan,
         results: Vec::new(),
@@ -144,6 +151,7 @@ async fn fetch_plan(
         gaps: Vec::new(),
         failed_reads: Vec::new(),
         points: Vec::new(),
+        sound_points: Vec::new(),
     })
 }
 
@@ -187,8 +195,83 @@ fn needs_a_look(planned: &PlannedEvidence) -> bool {
 
 /// Whether the plan expects that the stored records answer and Azure could know more than they do.
 fn may_lack_something(plan: &EvidencePlan) -> bool {
-    !plan.live && plan.intent == "answer" && plan.clarify.is_empty()
+    // The general state is answered by its own record. Judged by a small model, it sometimes started a
+    // look into Azure that read nothing and made the answer four times slower.
+    let general = plan.lookups.iter().any(|l| l.source == status_overview::SOURCE) && plan.lookups.iter().all(|l| l.names.is_empty());
+    !plan.live && !general && plan.intent == "answer" && plan.clarify.is_empty()
         && plan.lookups.iter().any(|l| azure_investigation::is_from_azure(&l.source) || matches!(l.source.as_str(), "alert" | "incident" | "finding"))
+}
+
+/// A question from a detail panel about the state of a resource also needs what changed it: a stopped
+/// application is explained by who stopped it, and the plan often leaves that out.
+fn read_changes_of_item(plan: &mut EvidencePlan) {
+    let of = |source: &str| plan.lookups.iter().find(|l| l.source == source && !l.names.is_empty());
+    let judged = ["metric", "health", "alert"].iter().any(|source| of(source).is_some());
+    let Some(names) = of("resource").filter(|_| judged && plan.intent == "answer" && plan.lookups.iter().all(|l| l.source != "change")).map(|l| l.names.clone()) else { return };
+    plan.lookups.push(EvidenceLookup { source: String::from("change"), names, ..EvidenceLookup::default() });
+}
+
+/// What the records show, in a few sentences, while Azure is still being read. It is only shown when it
+/// passes the same check as an answer. It never becomes a part of the conversation.
+async fn first_words(state: &AppState, auth: &SafeAuthHeaders, turns: &str, ask: &Value, facts: &VClaimInput, tx: &tokio::sync::mpsc::Sender<Event>, used: &mut Option<Value>) {
+    let ask = json!({ "first_words": true, "question": ask["question"], "history": turns, "records": ask["records"], "now": now_utc_iso() });
+    let Some(reply) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, FIRST_WORDS_DEADLINE).await else { return };
+    azure_investigation::add_usage(used, &reply["usage"]);
+    let Some(text) = reply["text"].as_str().map(clean_line).filter(|text| !text.is_empty()) else { return };
+    show_words(&sound_lines(facts, &[text]), false, tx).await;
+}
+
+/// The lines that pass the check of an answer.
+pub(super) fn sound_lines(facts: &VClaimInput, lines: &[String]) -> Vec<String> {
+    let mut sound = Vec::new();
+    for line in lines {
+        let line = fdai_domain_core::conversation_grounding::correct_miscopied_names(facts, line);
+        let verdict = verify_answer_claims_full(facts, &line);
+        if verdict.violations.iter().all(|v| is_soft_disclosure_violation(v)) {
+            sound.push(line);
+        } else {
+            eprintln!("chat evidence: words before the answer did not pass the check: {}", verdict.violations.join(", ").chars().take(300).collect::<String>());
+        }
+    }
+    sound
+}
+
+/// Words for the time of waiting, from the records or, when `live`, from what Azure has shown so far.
+pub(super) async fn show_words(lines: &[String], live: bool, tx: &tokio::sync::mpsc::Sender<Event>) {
+    if !lines.is_empty() {
+        let _ = tx.send(make_sse_event("first_words", &json!({ "text": lines.join("\n"), "live": live }))).await;
+    }
+}
+
+/// Looks into Azure. A question gets what the records show in the meantime.
+async fn look_with_first_words(
+    state: &AppState,
+    auth: &SafeAuthHeaders,
+    req: &ParsedStreamRequest,
+    history: &[Value],
+    turns: &str,
+    planned: &mut PlannedEvidence,
+    progress: Option<&tokio::sync::mpsc::Sender<Event>>,
+) {
+    planned.results.iter_mut().for_each(make_safe);
+    let shows_something = planned.plan.intent == "answer" && planned.results.iter().any(|r| r.source != screen_text::SOURCE && r.total.is_some_and(|t| t > 0));
+    let Some(tx) = progress.filter(|_| shows_something) else {
+        azure_investigation::look(state, auth, req, turns, planned, progress).await;
+        return;
+    };
+    let records = record_texts(planned).join("\n").replace("[REDACTED:EMAIL]", "(a person, name hidden)");
+    let records = if asked_in_english(req) { iso_dates(&records) } else { records };
+    let ask = json!({ "question": &req.raw_prompt, "records": records });
+    let facts = planned_payload(req, planned, &PriorTurns { identifiers: &[], history }, "").2;
+    let mut used = None;
+    tokio::select! {
+        () = azure_investigation::look(state, auth, req, turns, planned, progress) => {}
+        // The look decides when this ends.
+        () = async { first_words(state, auth, turns, &ask, &facts, tx, &mut used).await; std::future::pending::<()>().await } => {}
+    }
+    if let Some(used) = used {
+        azure_investigation::add_usage(&mut planned.usage, &used);
+    }
 }
 
 /// Asks a fast model whether the records hold what the question asks for. Without a reply they are taken
@@ -208,8 +291,11 @@ async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: 
 
 /// Whether a later question of a conversation still needs the file that came with an earlier one. Without
 /// a reply only a question that names a file does.
-pub(super) async fn is_about_file(state: &AppState, auth: &SafeAuthHeaders, question: &str, history: &[Value], file: &str) -> bool {
-    let ask = json!({ "about_file": file, "question": question, "history": recent_turns(history) });
+pub(super) async fn is_about_file(state: &AppState, auth: &SafeAuthHeaders, question: &str, history: &[Value], token: &str, file: &str) -> bool {
+    // A short question about a table names a column, not the file.
+    let columns = columns_of_table(&state.db, token).await;
+    let known = if columns.is_empty() { file.to_string() } else { format!("{file}, a table with these columns: {}", columns.join(", ")) };
+    let ask = json!({ "about_file": known, "question": question, "history": recent_turns(history) });
     match post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await {
         Some(reply) if reply["available"] == true => reply["about_file"] == true,
         _ => {
@@ -242,10 +328,19 @@ pub(super) async fn plan_and_read(
             Some(planned) => planned,
             // An order without a plan keeps its refusal.
             None if req.mutation_blocked => return None,
-            None if req.asked_agents.is_empty() && !req.screen_text.is_item() => plan_of_names(&req.raw_prompt)?,
+            None if req.asked_agents.is_empty() && !req.screen_text.is_item() => {
+                plan_of_names(&req.raw_prompt).or_else(|| status_overview::plan_without_model(&req.raw_prompt))?
+            }
             None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
+    if req.asked_agents.is_empty() && !req.screen_text.is_item() && (reads_nothing(&planned.plan) || status_overview::is_general(&req.raw_prompt)) {
+        status_overview::ask_for_status(&mut planned.plan);
+    }
+    status_overview::add_parts(&mut planned.plan);
     read_asked_agents(&mut planned.plan, &req.asked_agents);
+    if req.screen_text.is_item() {
+        read_changes_of_item(&mut planned.plan);
+    }
     change_judgment::judge_every_order(&mut planned.plan);
     let firewall_order = waf_orders::claim(&mut planned.plan, &req.raw_prompt);
     waf_orders::bind_numbers(&mut planned.plan, &req.raw_prompt);
@@ -272,14 +367,20 @@ pub(super) async fn plan_and_read(
         };
         Some((found, judged))
     };
+    let records = async {
+        let mut records = run_evidence_lookups(&state.db, &planned.plan.lookups).await;
+        actor_names::name_people(state, auth, &mut records).await;
+        records
+    };
     let (results, notes, written, judged, guarded) = tokio::join!(
-        run_evidence_lookups(&state.db, &planned.plan.lookups),
+        records,
         notes_of(&state.db, &req.viewer),
         written,
         judged,
         guarded,
     );
     (planned.results, planned.notes) = (results, notes);
+    status_overview::only_counts(&planned.plan, &mut planned.results);
     planned.results.extend(written);
     let (judged_records, mut judged): (Vec<LookupResult>, Vec<Option<Value>>) = judged.into_iter().unzip();
     planned.results.extend(judged_records);
@@ -328,20 +429,25 @@ pub(super) async fn plan_and_read(
                 });
             }
             "me" => planned.results.push(viewer_record(principal)),
+            monitoring_setting_record::SOURCE => planned.results.push(monitoring_setting_record::record(state, auth, lookup, asked_in_english(req)).await),
+            own_identity_record::SOURCE => planned.results.push(own_identity_record::record(state, asked_in_english(req)).await),
+            // The first thing to read, also when no model writes about it.
+            status_overview::SOURCE => planned.results.insert(0, status_overview::record(state, auth, asked_in_english(req)).await),
             _ => {}
         }
     }
     // The clusters were asked for the app of an order just now, so there is nothing left to look for.
     let clusters_read = judged.as_ref().is_some_and(|j| j["apps"].is_object());
+    let revisions_read = revision_orders::is_meant(&planned.plan) && revision_orders::is_read(judged.as_ref());
     let of_app = !planned.plan.order.app.is_empty() || !change_judgment::apps_found(judged.as_ref()).is_empty();
-    if firewall_order.is_none() && planned.plan.intent == "change_resource" && (clusters_read && of_app || planned_orders::lacks_its_app(&req.raw_prompt, &planned.plan)) {
+    if firewall_order.is_none() && planned.plan.intent == "change_resource" && (revisions_read || clusters_read && of_app || planned_orders::lacks_its_app(&req.raw_prompt, &planned.plan)) {
         planned.plan.live = false;
     } else if is_unknown || firewall_order.is_none() && (needs_a_look(&planned) || may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
         planned.plan.live = true;
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
     if planned.plan.live {
-        azure_investigation::look(state, auth, req, &turns, &mut planned, progress).await;
+        look_with_first_words(state, auth, req, history, &turns, &mut planned, progress).await;
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
     }
     planned.results.iter_mut().for_each(make_safe);
@@ -379,11 +485,16 @@ pub(super) async fn read_with_document(
     read_asked_agents(&mut planned.plan, &req.asked_agents);
     let started = Instant::now();
     planned.results = run_evidence_lookups(&state.db, &planned.plan.lookups).await;
+    actor_names::name_people(state, auth, &mut planned.results).await;
     // A name in the question can stand only in the document.
     planned.results.retain(|r| r.total != Some(0));
-    let mut planned = with_document(planned, &attached.filename, document, &req.raw_prompt);
-    planned.results.iter_mut().for_each(make_safe);
     let turns = recent_turns(history);
+    let mut planned = with_document(planned, &attached.filename, document, &req.raw_prompt);
+    if let Some((record, usage)) = calculated(state, auth, &attached.filename, document, &req.raw_prompt, &turns).await {
+        planned.results.insert(0, record);
+        azure_investigation::add_usage(&mut planned.usage, &usage);
+    }
+    planned.results.iter_mut().for_each(make_safe);
     if records_lack_the_answer(state, auth, req, &turns, &mut planned).await {
         planned.plan.live = true;
         azure_investigation::look(state, auth, req, &turns, &mut planned, progress).await;
@@ -418,7 +529,7 @@ fn screen_of(req: &ParsedStreamRequest) -> String {
 
 /// Names, tags and log lines are written by anyone. A secret never leaves, and no line can end the
 /// records or look like a rule.
-fn clean_line(text: &str) -> String {
+pub(super) fn clean_line(text: &str) -> String {
     sanitize_prompt_contract_markers(&redact_sensitive_text(text)).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -474,7 +585,7 @@ fn viewer_record(principal: Option<&Value>) -> LookupResult {
 }
 
 /// `2026년 12월 26일` as `2026-12-26`, so that an English answer has nothing Korean to copy.
-fn iso_dates(text: &str) -> String {
+pub(super) fn iso_dates(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('년') {
@@ -558,6 +669,7 @@ impl PlannedEvidence {
             gaps: Vec::new(),
             failed_reads: Vec::new(),
             points: Vec::new(),
+            sound_points: Vec::new(),
         }
     }
 
@@ -626,6 +738,9 @@ pub(super) fn record_texts(planned: &PlannedEvidence) -> Vec<String> {
         .collect()
 }
 
+const ONLY_RECORDS_KO: &str = "[ONLY RECORDS WERE READ] Neither log lines nor Azure's own diagnosis were read for this. When a record shows who stopped, deleted or changed the item and when, that explains its state: say it near the beginning, with the person and the time. When the answer judges a state or gives a cause or a next step, its last sentence says so and ends with: 더 깊은 확인이 필요하면 이렇게 물어보세요: \"Azure에서 로그와 원인까지 조사해 줘\". Leave the sentence out when the question asks for one fact or an explanation, or when a record holds the log lines.\n";
+const ONLY_RECORDS_EN: &str = "[ONLY RECORDS WERE READ] Neither log lines nor Azure's own diagnosis were read for this. When a record shows who stopped, deleted or changed the item and when, that explains its state: say it near the beginning, with the person and the time. When the answer judges a state or gives a cause or a next step, its last sentence says so and ends with: For a deeper look, ask: \"Check the logs and the cause in Azure\". Leave the sentence out when the question asks for one fact or an explanation, or when a record holds the log lines.\n";
+
 /// `(evidence text, verification context, verifier input, answer without a model)`.
 pub(super) fn planned_payload(
     req: &ParsedStreamRequest,
@@ -640,6 +755,7 @@ pub(super) fn planned_payload(
     } else {
         "[LANGUAGE CONTRACT]\n- 운영자가 한국어로 질문했습니다. 이름과 식별자를 빼고 모두 자연스러운 한국어로 답하세요. 기록 안의 영어 문장도 한국어로 옮겨 쓰세요. 줄표(—)는 쓰지 마세요.\n"
     });
+    text.push_str(&super::plain_words::plain_word_rules(&req.raw_prompt, english));
     text.push_str(super::ledger_census_context::INFERENCE_CONFIDENCE_CONTRACT);
     text.push_str(&asked_agents_rules(&req.asked_agents));
     // Without it, the date of the newest record was taken for today, and "yesterday" became a day too early.
@@ -676,6 +792,8 @@ pub(super) fn planned_payload(
         // Before the records these rules stood tens of thousands of characters away from the answer, and it came out short.
         text.push_str(azure_investigation::RULES);
         text.push_str(&azure_investigation::gaps_text(planned));
+    } else if req.screen_text.is_item() && planned.plan.intent == "answer" {
+        text.push_str(if english { ONLY_RECORDS_EN } else { ONLY_RECORDS_KO });
     }
     text.push_str(&asked_agents_voice(&req.asked_agents));
 
@@ -688,12 +806,15 @@ pub(super) fn planned_payload(
         blocks.join("\n"),
         planned.notes.iter().map(|(topic, note)| format!("{topic} {note}")).collect::<Vec<_>>().join("\n")
     ));
+    let hosts = first_parts_of_hosts(&shown);
     for id in planned
         .results
         .iter()
         .flat_map(|r| r.identifiers.iter())
         .chain(planned.plan.lookups.iter().flat_map(|l| l.names.iter()))
         .chain(&shown)
+        .chain(&hosts)
+        .chain(&names_read(&planned.points, &planned.results))
         .chain(prior.identifiers)
     {
         let id: String = id.chars().take(120).collect();
@@ -720,6 +841,7 @@ pub(super) fn planned_payload(
         record_numbers: record_numbers(&text, req, prior.history),
         ..VClaimInput::default()
     };
+    text.push_str(&unknown_names_note(&planned.points, &v_in));
     let context = json!({
         "epistemic_mode": v_in.epistemic_mode,
         "absence_verified": false,
@@ -732,6 +854,47 @@ pub(super) fn planned_payload(
     });
     let records = records_as_answer(planned, english, None);
     (text, context, v_in, records)
+}
+
+/// `kv-one` of `kv-one.vault.azure.net`: an answer calls the vault by its name, not by its address.
+fn first_parts_of_hosts(shown: &[String]) -> Vec<String> {
+    shown
+        .iter()
+        .filter(|name| !name.contains('/') && [".net", ".com", ".io"].iter().any(|end| name.to_ascii_lowercase().ends_with(end)))
+        .filter_map(|host| host.split_once('.').filter(|(_, rest)| rest.contains('.')))
+        .map(|(first, _)| first.to_string())
+        .collect()
+}
+
+/// The names in the points that stand in what was read, also where the answer sees only a part of it, or
+/// where they are the first part of an address such as `<vault>.vault.azure.net`.
+fn names_read(points: &[String], results: &[LookupResult]) -> Vec<String> {
+    let mut names = candidate_identifiers(&points.join("\n"));
+    let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    let lines: Vec<String> = if names.is_empty() { Vec::new() } else { results.iter().flat_map(|r| &r.lines).map(|line| line.to_ascii_lowercase()).collect() };
+    names.retain(|name| {
+        let name = name.to_ascii_lowercase();
+        lines.iter().any(|line| {
+            line.match_indices(name.as_str()).any(|(at, _)| {
+                !line[..at].ends_with(is_name) && !line[at + name.len()..].starts_with(is_name)
+            })
+        })
+    });
+    names
+}
+
+/// A wrong name in a point would be copied, fail the check, and cost a second answer.
+fn unknown_names_note(points: &[String], facts: &VClaimInput) -> String {
+    let points = fdai_domain_core::conversation_grounding::correct_miscopied_names(facts, &points.join("\n"));
+    let unknown: Vec<String> = verify_answer_claims_full(facts, &points)
+        .violations
+        .iter()
+        .filter_map(|v| v.strip_prefix("hallucinated_identifier:").map(String::from))
+        .collect();
+    if unknown.is_empty() {
+        return String::new();
+    }
+    format!("[NAMES IN THE POINTS THAT NO RECORD HOLDS] {}. Never write one of them. Use the name that the records give, or describe the thing without a name.\n", unknown.join(", "))
 }
 
 /// What the plan says the operator wants. It replaces the word list that marked questions as orders.
@@ -823,6 +986,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "health" => "상태 정보",
         "incident" => "인시던트",
         "finding" => "규칙 위반",
+        "vulnerability" => "취약점",
         "approval" => "승인 요청",
         "audit" => "FDAI 활동 기록",
         "cost" => "비용",
@@ -831,12 +995,15 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "document" => "올린 문서",
         "attachment" => "첨부 문서",
         "note" => "저장된 운영 메모",
+        "setting" => "관제 설정",
+        "own_identity" => "FDAI 관리 ID",
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
         "permission" => "FDAI가 할 수 있는 일",
         "mitigation" => "WAF 보호 상태",
         "azure" => "Azure 실시간 조회",
         "screen" => "보고 있는 화면",
+        "status" => "지금 상태",
         "alert" => "알림",
         _ => "기록",
     }
@@ -853,6 +1020,7 @@ fn source_label_en(source: &str) -> &'static str {
         "health" => "Health",
         "incident" => "Incidents",
         "finding" => "Rule violations",
+        "vulnerability" => "Vulnerabilities",
         "approval" => "Approval requests",
         "audit" => "FDAI activity",
         "cost" => "Cost",
@@ -860,12 +1028,15 @@ fn source_label_en(source: &str) -> &'static str {
         "agent" => "Agent state",
         "document" => "Uploaded documents",
         "attachment" => "Attached document",
+        "setting" => "Monitoring settings",
+        "own_identity" => "Identities of FDAI",
         "product" => "FDAI guide",
         "me" => "Signed-in person",
         "permission" => "What FDAI can do",
         "mitigation" => "Firewall protection",
         "azure" => "Live look into Azure",
         "screen" => "The open screen",
+        "status" => "Current state",
         "alert" => "Alerts",
         _ => "Records",
     }
@@ -886,6 +1057,7 @@ fn counted_label(result: &LookupResult, english: bool) -> String {
     match (result.total, english) {
         (None, true) if result.before_records => format!("{label}: not recorded yet"),
         (None, false) if result.before_records => format!("{label} 시작 전"),
+        _ if result.source == status_overview::SOURCE => label,
         (Some(total), true) => format!("{label}: {total}"),
         (Some(total), false) => format!("{label} {total}건"),
         (None, true) => format!("{label}: not read"),
@@ -900,11 +1072,14 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "relation" => ("ontology", "/governance/ontology"),
         "incident" => ("incidents", "/operations/incidents"),
         "finding" => ("rules", "/governance/rules"),
+        "vulnerability" => ("rules", "/governance/rules?tab=vuln"),
         "approval" => ("hil-queue", "/operations/hil-queue"),
         "cost" => ("cost-governance", "/overview/cost-governance"),
         "deliberation" => ("deliberations", "/agents/deliberations"),
         "agent" => ("agents", "/agents"),
         "note" => ("settings-memory", "/settings/memory"),
+        "setting" => ("rules", "/governance/rules?tab=watch"),
+        "own_identity" => ("settings-iam", "/settings/iam?tab=identities"),
         "document" | "product" => ("documents", "/governance/documents"),
         "log" => ("live", "/operations/live"),
         "alert" => ("alert-quality", "/operations/alert-quality"),
@@ -918,7 +1093,11 @@ pub(super) fn apply_plan_to_bundle(
     planned: &PlannedEvidence,
     req: &ParsedStreamRequest,
 ) {
-    let last = bundle.trajectory.pop();
+    let mut last = bundle.trajectory.pop();
+    if let Some(last) = &mut last {
+        // The whole turn minus the steps before it, so the times on the screen add up to the turn.
+        last["duration_ms"] = json!(bundle.elapsed_ms.saturating_sub(planned.plan_ms).saturating_sub(planned.read_ms));
+    }
     let mut steps = vec![plan_step(planned)];
     if !planned.results.is_empty() {
         steps.push(records_step(planned, asked_in_english(req)));
@@ -1037,6 +1216,8 @@ pub(super) fn records_without_model(
                 (true, _) => "order_form",
                 (_, MODEL_BUSY) => "model_rate_limited",
                 (_, MODEL_TOO_SLOW) => "model_timeout",
+                (_, MODEL_UNREACHABLE) => "model_unreachable",
+                (_, MODEL_LIMIT) => "model_budget_reached",
                 _ => "no_model_answer",
             },
             "checks_completed": if order { Value::Null } else { json!(0) },
@@ -1052,6 +1233,10 @@ pub(super) fn records_without_model(
 /// its call ended), or nothing that passed the check.
 fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Option<u16>) -> String {
     let mut out = String::from(match (english, unanswered) {
+        (true, Some(MODEL_UNREACHABLE)) => "FDAI cannot connect to the AI model: the network between them is blocked. [System diagnostics](/settings/diagnostics) shows the blocked address. Here are the records without a conclusion.\n",
+        (false, Some(MODEL_UNREACHABLE)) => "FDAI에서 AI 모델까지 네트워크가 연결되지 않아, 조회한 기록을 결론 없이 그대로 보여 드립니다. 막힌 주소는 [시스템 상태 진단](/settings/diagnostics)에서 볼 수 있습니다.\n",
+        (true, Some(MODEL_LIMIT)) => "The limit that FDAI sets for the use of AI models is reached, so here are the records without a conclusion. Answers come again when earlier use is an hour or a day old.\n",
+        (false, Some(MODEL_LIMIT)) => "FDAI에 정해 둔 AI 모델 사용량 한도에 도달해, 조회한 기록을 결론 없이 그대로 보여 드립니다. 앞서 쓴 양이 한도 기간(1시간 또는 하루)을 지나면 다시 답합니다.\n",
         (true, Some(MODEL_BUSY)) => "The AI model has too many requests right now, so here are the records without a conclusion. Ask again in a minute for a written answer.\n",
         (true, Some(MODEL_TOO_SLOW)) => "The AI model did not answer in time, so here are the records without a conclusion.\n",
         (true, Some(_)) => "The AI model did not answer, so here are the records without a conclusion.\n",
@@ -1062,6 +1247,15 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
         (false, None) => "작성한 답변이 기록과 맞지 않아, 조회한 기록을 그대로 보여 드립니다.\n",
     });
     let dated = |line: &str| if english { iso_dates(line) } else { line.to_string() };
+    if unanswered.is_some() && !planned.sound_points.is_empty() {
+        // The results were weighed before the answer failed, so the verdict is not lost.
+        out = String::from(if english {
+            "The AI model did not write the whole answer. This is the verdict from the look into Azure, and below it the records.\n\n"
+        } else {
+            "AI 모델이 전체 답변을 쓰지 못했습니다. Azure를 확인해 얻은 판단을 먼저 보여 드리고, 그 아래에 조회한 기록을 붙입니다.\n\n"
+        });
+        planned.sound_points.iter().for_each(|point| out.push_str(&format!("- {}\n", dated(point))));
+    }
     for r in &planned.results {
         let total = r.total.map_or_else(
             || String::from(match (r.before_records, english) {
@@ -1074,7 +1268,8 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
         );
         let live = r.source == super::azure_investigation::SOURCE;
         let label = if live && !r.what.is_empty() { r.what.clone() } else { result_label(r, english) };
-        out.push_str(&format!("\n**{label}: {total}**\n"));
+        let counted = if r.source == status_overview::SOURCE { label } else { format!("{label}: {total}") };
+        out.push_str(&format!("\n**{counted}**\n"));
         if live {
             r.lines.iter().take(5).for_each(|line| out.push_str(&format!("- {}\n", dated(line.chars().take(300).collect::<String>().trim()))));
             continue;
@@ -1114,7 +1309,57 @@ mod tests {
             gaps: Vec::new(),
             failed_reads: Vec::new(),
             points: Vec::new(),
+            sound_points: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_general_state_needs_no_second_opinion() {
+        let of = |source: &str, names: &[&str]| EvidenceLookup { source: source.into(), names: names.iter().map(|n| n.to_string()).collect(), ..EvidenceLookup::default() };
+        let plan = |lookups| EvidencePlan { intent: String::from("answer"), lookups, ..EvidencePlan::default() };
+        assert!(!may_lack_something(&plan(vec![of("status", &[]), of("alert", &[])])));
+        assert!(may_lack_something(&plan(vec![of("status", &[]), of("alert", &["vm-app-01"])])), "a named thing can need more than the records");
+        assert!(may_lack_something(&plan(vec![of("alert", &[])])));
+    }
+
+    /// A point can name what the answer sees only as a part of an address, or what was made up.
+    #[test]
+    fn a_point_brings_no_unknown_name_into_the_answer() {
+        let mut read = vm_result();
+        read.lines.push(String::from("  - cannot reach https://shop21-fdai-kv-prd.vault.azure.net/secrets/x of vm-hub-prod-east-appliance"));
+        let points = ["`shop21-fdai-kv-prd` is not reached, `vm-hub-prod-east-nic` neither.", "`shop21-fdai-web-prd` is slow."].map(String::from);
+        assert_eq!(names_read(&points, &[read.clone()]), ["shop21-fdai-kv-prd"]);
+        let mut with_points = planned(read);
+        with_points.points = points.to_vec();
+        let (_, _, facts, _) = planned_payload(&parse_stream_request(&json!({"message": "왜 느려?"})), &with_points, &NO_TURNS, "");
+        let note = unknown_names_note(&with_points.points, &facts);
+        assert!(note.contains("shop21-fdai-web-prd") && !note.contains("shop21-fdai-kv-prd"), "{note}");
+        assert!(unknown_names_note(&points[..0], &facts).is_empty());
+    }
+
+    #[test]
+    fn a_verdict_that_was_checked_outlives_a_model_that_writes_no_answer() {
+        let mut read = vm_result();
+        read.lines.push(String::from("  - vm-hub-prod-east-appliance is off"));
+        let mut found = planned(read);
+        let (_, _, facts, _) = planned_payload(&parse_stream_request(&json!({"message": "왜 느려?"})), &found, &NO_TURNS, "");
+        let said = ["`vm-hub-prod-east-appliance`가 꺼져 있습니다.", "`shop21-fdai-web-prd`가 느립니다."].map(String::from);
+        found.sound_points = sound_lines(&facts, &said);
+        assert_eq!(found.sound_points, said[..1]);
+        let answer = records_as_answer(&found, false, Some(MODEL_TOO_SLOW));
+        assert!(answer.contains(&said[0]) && answer.contains("먼저 보여") && !answer.contains("결론 없이"), "{answer}");
+        // An answer that did not match the records says nothing about the verdict.
+        assert!(!records_as_answer(&found, false, None).contains(&said[0]));
+    }
+
+    #[test]
+    fn a_resource_that_stands_only_in_an_address_may_be_named() {
+        let mut read = vm_result();
+        read.lines.push(String::from("  - cannot reach https://shop21-fdai-kv-prd.vault.azure.net/secrets/x"));
+        let (_, _, facts, _) = planned_payload(&parse_stream_request(&json!({"message": "왜 느려?"})), &planned(read), &NO_TURNS, "");
+        let wrong = |answer: &str| verify_answer_claims_full(&facts, answer).violations.iter().any(|v| v.starts_with("hallucinated_identifier:"));
+        assert!(!wrong("Key Vault `shop21-fdai-kv-prd`에 연결하지 못했습니다."));
+        assert!(wrong("Key Vault `shop22-fdai-kv-prd`에 연결하지 못했습니다."));
     }
 
     fn vm_result() -> LookupResult {
@@ -1181,11 +1426,48 @@ mod tests {
     }
 
     #[test]
+    fn the_times_of_the_steps_add_up_to_the_turn() {
+        let req = parse_stream_request(&json!({"message": "VM이 몇 대야?"}));
+        let mut bundle = ChatTurnBundle {
+            upstream_measured: true,
+            db_measured: true,
+            measurement_state: "measured",
+            source_name: "test",
+            policy_guard: "read_only_enforced",
+            topic_tag: "",
+            answer_text: String::new(),
+            citations: Vec::new(),
+            proposal_draft: None,
+            followups: Vec::new(),
+            agent_discussion: Vec::new(),
+            trajectory: vec![json!({"phase": "generation", "duration_ms": 210})],
+            elapsed_ms: 210,
+        };
+        apply_plan_to_bundle(&mut bundle, &PlannedEvidence { plan_ms: 2, read_ms: 124, ..planned(vm_result()) }, &req);
+        let times: Vec<u64> = bundle.trajectory.iter().filter_map(|s| s["duration_ms"].as_u64()).collect();
+        assert_eq!(times, [2, 124, 84]);
+    }
+
+    #[test]
     fn any_hangul_makes_the_answer_korean() {
         let req = parse_stream_request(&json!({"message": "list all VM in rg-a 알려줘"}));
         assert!(!asked_in_english(&req));
         let req = parse_stream_request(&json!({"message": "List all VMs in rg-a"}));
         assert!(asked_in_english(&req));
+    }
+
+    #[test]
+    fn a_state_question_from_a_panel_reads_what_changed_the_item() {
+        let of = |source: &str| EvidenceLookup { source: source.to_string(), names: vec![String::from("app-a")], ..EvidenceLookup::default() };
+        let sources = |lookups: Vec<EvidenceLookup>| {
+            let mut planned = PlannedEvidence::unread();
+            planned.plan.lookups = lookups;
+            read_changes_of_item(&mut planned.plan);
+            planned.plan.lookups.iter().map(|l| format!("{}:{}", l.source, l.names.join(","))).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(sources(vec![of("resource"), of("metric")]), "resource:app-a metric:app-a change:app-a");
+        assert_eq!(sources(vec![of("resource"), of("change"), of("metric")]), "resource:app-a change:app-a metric:app-a");
+        assert_eq!(sources(vec![of("resource")]), "resource:app-a");
     }
 
     #[test]

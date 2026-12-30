@@ -96,8 +96,15 @@
     const nameOf = (id) => { const x = byId(id); return x ? ruleName(x) : NAME[id] ? tx(NAME[id]) : id; };
 
     // ---- things to fix ----
-    const dueDays = (c) => ({ P0: 1, P1: 3, P2: 14 })[c.priority_tier] || (c.severity === "low" ? 90 : 30);
-    const dueText = (d) => (d < 4 ? T(`${d * 24}시간`, `${d * 24} hours`) : T(`${d}일`, `${d} days`));
+    /** The days of each tier in the code security policy. The server sends them with every list of CVEs. */
+    const DEADLINE = { P0: 3, P1: 14, P2: 30, P3: 90 };
+    const dueDays = (c) => c.due_days || DEADLINE[c.priority_tier] || DEADLINE.P3;
+    const dueText = (d) => T(`${d}일`, d === 1 ? "1 day" : `${d} days`);
+    const DUE_KIND = { P0: ["실제 악용 확인", "Used in real attacks"], P1: ["긴급", "Critical"], P2: ["높음", "High"], P3: ["나머지", "The rest"] };
+    const dueChoices = () => Object.entries(DEADLINE).map(([tier, days]) => [tier, `${dueText(days)} (${tx(DUE_KIND[tier])})`]);
+    /** "긴급 (Microsoft 평가), CVSS 8.8": the word and the score can come from different raters. */
+    const RATER = { microsoft: ["Microsoft 평가", "rated by Microsoft"], defender: ["Defender 평가", "rated by Defender"] };
+    const rated = (c, name) => name + (RATER[c.severity_source] ? ` (${tx(RATER[c.severity_source])})` : "");
     /** An icon stands for the item only when all its resources are of one kind. */
     const commonIcon = (hits, type) => {
       const icons = new Set(hits.map((h) => azIcon(h.type, h.id, h.name)));
@@ -147,7 +154,7 @@
       const places = {};
       for (const c of cves) {
         const [where, ...rest] = String(c.primary_product_name || "").split(" · "), what = rest.join(" · ") || where, sev = c.severity in rank ? c.severity : "low";
-        const p = (places[where] ||= { sev: "low", kinds: {}, n: 0, due: 90 }), k = (p.kinds[what] ||= { sev: "low", ids: [] });
+        const p = (places[where] ||= { sev: "low", kinds: {}, n: 0, due: DEADLINE.P3 }), k = (p.kinds[what] ||= { sev: "low", ids: [] });
         p.n += 1; p.due = Math.min(p.due, dueDays(c)); k.ids.push(c.cve_id);
         if (rank[sev] < rank[k.sev]) k.sev = sev;
         if (rank[sev] < rank[p.sev]) p.sev = sev;
@@ -156,6 +163,8 @@
         const pk = Object.entries(p.kinds).map(([name, v]) => ({ name, ...v })).sort((a, b) => rank[a.sev] - rank[b.sev] || b.ids.length - a.ids.length);
         const top = pk.filter((k) => !k.name.includes("/")).slice(0, 2).map((k) => k.name.split(/==|@/)[0]).join(", ") || pk[0].name, image = where === "container-image";
         const title = image ? ["컨테이너 이미지의 취약한 패키지", "Vulnerable packages in container images"] : [`${where} 저장소의 취약한 패키지`, `Vulnerable packages in the ${where} repository`];
+        // Defender names the resource and not the packages, so there is no package to begin with.
+        if (pk.length === 1 && pk[0].name === where) return { id: `pkg:${where}`, sev: p.sev, theme: "pkg", unit: "cve", n: p.n, text: { title: [`${where}의 취약점`, `Vulnerabilities in ${where.replace(/ 외 (\d+)개$/, " and $1 more")}`], todo: ["Defender for Cloud 권장 사항에서 대상을 확인하고 새 버전으로 바꾸세요.", "Look up what is affected in the Defender for Cloud recommendations and move to newer versions."] }, due: p.due, pk, cves: p.n, bare: true, rules: [], hits: [] };
         return { id: `pkg:${where}`, sev: p.sev, theme: "pkg", unit: "pkg", n: pk.length, text: { title, why: [`${top}부터 업데이트하세요`, `Update ${top} first`] }, due: p.due, pk, cves: p.n, image, rules: [], hits: [] };
       });
     }
@@ -191,6 +200,7 @@
       let all = [], total;
       do {
         const d = await read(`${GOV}security/cves?runtime_only=1&limit=300&offset=${all.length}`);
+        Object.assign(DEADLINE, d.deadline_days);
         if (!d.cves.length) break;
         all = all.concat(d.cves);
         total = d.summary.filtered_total;
@@ -237,6 +247,7 @@
           }
           st.liveDone = true;
         }, "watch");
+        load("alerts", readWatchAlerts, "watch");
       },
       adv: () => load("adv", async () => {
         const [items, overview, evals] = await Promise.all([advice(), read(`${ADV}overview`), call(`${ADV}assessments`)]);

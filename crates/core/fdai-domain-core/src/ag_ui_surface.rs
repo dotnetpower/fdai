@@ -1266,7 +1266,7 @@ pub fn build_pantheon_tradeoff_surface(
     Some(AgUiSurface {
         surface_id: sanitize_text(surface_id, 64),
         kind: "pantheon_tradeoff_matrix",
-        title_ko: format!("15-판테온 {}대 도메인 상충 심의 차트", delib.agents.len()),
+        title_ko: format!("FDAI 에이전트 15종 {}대 도메인 상충 심의 차트", delib.agents.len()),
         title_en: format!("Pantheon {}-Domain Trade-Off Deliberation", delib.agents.len()),
         subtitle_ko: delib.conflict_summary_ko.clone(),
         subtitle_en: delib.conflict_summary_en.clone(),

@@ -548,7 +548,7 @@ impl MandatoryMonitoringObserverState {
         let places = Places {
             microsoft,
             networks: AddressRanges::new(ranges.iter().flat_map(|r| r["prefixes"].as_array().into_iter().flatten()).filter_map(Value::as_str)),
-            allowed: self.config.policy.allowed_egress_cidrs.clone(),
+            allowed: self.policy().allowed_egress_cidrs,
         };
         let mut progress = self.flow_logs.progress.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let mut total = Flows::default();

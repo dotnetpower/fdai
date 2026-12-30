@@ -1,14 +1,14 @@
-    /* ---- operational reports: the three views and what opens in the detail drawer ---- */
-    const RP_VIEWS = ["report", "mail", "login"];
+    /* ---- operational reports: the views and what opens in the detail drawer ---- */
+    const RP_VIEWS = ["ops", "report", "mail", "login"];
     function rpShow(view, push) {
-      const now = RP_VIEWS.includes(view) ? view : "report";
+      const now = RP_VIEWS.includes(view) ? view : "ops";
       document.querySelectorAll("#evRepViews [data-rep-view]").forEach((tab) => {
         const on = tab.dataset.repView === now;
         tab.setAttribute("aria-selected", String(on));
         tab.tabIndex = on ? 0 : -1;
       });
       document.querySelectorAll("[data-rep-section]").forEach((s) => { s.hidden = s.dataset.repSection !== now; });
-      if (push) window.FdaiUrlState?.set({ view: now === "report" ? null : now }, { push: true });
+      if (push) window.FdaiUrlState?.set({ view: now === "ops" ? null : now }, { push: true });
     }
     (function bindReportViews() {
       const tabs = [...document.querySelectorAll("#evRepViews [data-rep-view]")];
@@ -23,7 +23,8 @@
           next.focus();
         });
       });
-      const fromAddress = () => rpShow(new URLSearchParams(location.search).get("view"));
+      // An older link names one report of the list and has no view.
+      const fromAddress = () => { const at = new URLSearchParams(location.search); rpShow(at.get("view") || (at.get("report_id") ? "report" : "")); };
       window.addEventListener("popstate", fromAddress);
       fromAddress();
     })();
@@ -130,6 +131,7 @@
     function rpOpenSchedule(item, words, trigger) {
       const state = words.state(item.last_run_status);
       const people = Array.isArray(item.recipients) ? item.recipients : [];
+      const creator = words.creator?.(item) || "";
       return rpOpen({
         title: item.name || gcTx("이름 없는 일정", "Schedule without a name"),
         badge: item.enabled ? { text: state.text, tone: state.tone.replace("tone-", "") } : { text: gcTx("일시정지됨", "Paused"), tone: "neutral" },
@@ -139,9 +141,11 @@
           [gcTx("다음 발송", "Next"), item.enabled ? rpWhen(item.next_run_at_utc) : gcTx("멈춤", "Paused")],
           [gcTx("집계 기간", "Period"), evTr(windowLabelKo(item.window || "7d"))],
           [gcTx("범위", "Scope"), evTr(hzShortSub(item.scope || "all"))],
-          [gcTx("첨부 파일", "Attachments"), (item.attachments || []).map((a) => (a === "xlsx" ? "Excel" : "PDF")).join(", ")],
+          [gcTx("첨부 파일", "Attachments"), (item.attachments || []).map((a) => (a === "xlsx" ? "Excel" : a === "pptx" ? "PowerPoint" : "PDF")).join(", ")],
+          item.report_id === "operations-security-live" ? [gcTx("이름 가림", "Names hidden"), item.hide_names ? gcTx("예", "Yes") : gcTx("아니오", "No")] : null,
+          creator ? [gcTx("만든 사람", "Creator"), creator] : null,
           [gcTx("보고서 언어", "Language"), String(item.lang || "ko") === "en" ? "English" : gcTx("한국어", "Korean")],
-        ],
+        ].filter(Boolean),
         sections: [
           { title: gcTx("받는 사람", "Recipients"), count: gcNum(people.length), list: people.map((name) => ({ name })), empty: gcTx("받는 사람이 없습니다.", "Nobody receives it.") },
           { title: gcTx("최근 발송", "Latest mails"), list: (words.runs || []).filter((r) => r.schedule_id === item.id || r.schedule_name === item.name).slice(0, 10).map((r) => ({ name: rpWhen(r.executed_at_utc), sub: r.detail || "", badge: { text: words.state(r.status).text, tone: words.state(r.status).tone.replace("tone-", "") } })), empty: gcTx("아직 보낸 기록이 없습니다.", "Nothing was sent yet.") },
@@ -149,7 +153,8 @@
         refs: [[gcTx("일정 ID", "Schedule ID"), item.id], [gcTx("시간대", "Time zone"), item.timezone]],
         next: item.last_run_status === "failed" || item.last_run_status === "dry_run_unconfigured"
           ? { text: gcTx("메일 연결을 확인한 뒤 '지금 발송'으로 다시 보내세요.", "Check the mail connection, then choose Send Now to send it again."), links: gcLinks({ panel: "settings-integrations", label: gcTx("메일 연결 설정", "Set up mail"), href: "/settings/integrations#slGraphMailCard" }) }
-          : item.last_run_status === "skipped_unmeasured" ? { text: gcTx("보고서에 넣을 측정값이 없었습니다. 데이터베이스 연결을 확인하세요.", "There was no measured data for the report. Check the database connection.") } : null,
+          : item.last_run_status === "skipped_unmeasured" ? { text: gcTx("보고서에 넣을 측정값이 없었습니다. 데이터베이스 연결을 확인하세요.", "There was no measured data for the report. Check the database connection.") }
+            : creator && item.enabled ? { text: gcTx("만든 사람의 계정은 더 쓸 수 없지만 메일은 계속 나갑니다. 필요한 보고서인지 확인하세요. 필요 없으면 목록에서 일시정지하거나 삭제하고, 계속 쓰려면 담당자가 새로 등록하세요.", "The creator's account can no longer be used, but the mails go on. Check whether the report is still needed. If not, pause or delete it in the list. To keep it, let the person in charge register it again.") } : null,
       }, trigger);
     }
     /** The login page of one web site as the browser saw it. */

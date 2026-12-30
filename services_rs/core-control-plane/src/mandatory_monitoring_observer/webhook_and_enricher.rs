@@ -13,7 +13,7 @@ use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::parse_iso8601_utc_ms;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     diagnostic_logs_enabled, evaluate_mandatory_monitoring, failed_recon_control_id,
-    internet_open_nsg_source, request_scalars_from_body, MandatoryArmEvent,
+    internet_open_nsg_source, is_vm_extension_write, request_scalars_from_body, MandatoryArmEvent,
     MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryNotificationChannel, MandatoryPriority, MANDATORY_EXTENDED_CONTROL_IDS,
@@ -22,6 +22,7 @@ use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::Value;
 
 use super::arg_and_kudu::ArgSecuritySnapshot;
+use super::extension_installs::{installer_columns, put_installer, APP_ID_COLUMN, RESOURCE_COLUMN};
 
 /// Dispatch verdict returned by `/api/v1/mandatory-monitoring/webhook/azure-alert`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,10 +216,12 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
 
     let sql_fw_start_ip = first_non_empty(&[
         str_at(&req_body_val, "/properties/startIpAddress"),
+        str_at(&req_body_val, "/properties/startIP"),
         str_at(props, "/startIpAddress"),
     ]);
     let sql_fw_end_ip = first_non_empty(&[
         str_at(&req_body_val, "/properties/endIpAddress"),
+        str_at(&req_body_val, "/properties/endIP"),
         str_at(props, "/endIpAddress"),
     ]);
 
@@ -261,9 +264,15 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
 
     let site_state_before = str_at(props, "/siteStateBefore").to_string();
 
-    let request_scalars = request_scalars_from_body(&operation, &req_body_val);
+    let mut request_scalars = request_scalars_from_body(&operation, &req_body_val);
+    if is_vm_extension_write(&operation) {
+        let installer: BTreeMap<_, _> = installer_columns(ctx.get("claims").unwrap_or(&Value::Null)).into_iter().collect();
+        let of = |column| installer.get(column).map_or("", String::as_str);
+        put_installer(&mut request_scalars, of(APP_ID_COLUMN), of(RESOURCE_COLUMN));
+    }
 
     Some(MandatoryArmEvent {
+        correlation_id: super::collectors::deletion_id(&operation, str_at(ctx, "/correlationId")),
         timestamp_ms,
         subscription_id,
         caller,

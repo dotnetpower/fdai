@@ -59,7 +59,7 @@ pub const CAUSES: &[(&str, &str, &str)] = &[
     ("V11", "적용되지 않은 데이터베이스 변경이 있음", "some database changes are not applied"),
     ("E11", "일이 밀려 있음", "work is waiting"),
     ("E12", "처리하지 못하고 제외한 일이 있음", "some work was set aside"),
-    ("R11", "오류가 있음", "there are errors"),
+    ("R11", "계속 나는 오류가 있음", "errors still come"),
     ("R12", "비정상 종료가 있음", "a crash happened"),
 ];
 

@@ -1,8 +1,10 @@
 pub mod doc_anchors;
 pub mod doc_paths;
-pub mod issue_ops;
-pub mod ops;
 pub mod external_addresses;
+pub mod issue_ops;
+pub mod license_headers;
+pub mod ops;
+pub mod plain_terms;
 pub mod public_ids;
 pub mod repo_contracts;
 pub mod repo_ops;
@@ -665,7 +667,7 @@ fn check_srp_and_i18n_hygiene(path: &Path, src: &str) -> Result<(), String> {
     if rel.contains("/generated/") {
         return Ok(());
     }
-    let line_count = src.lines().count();
+    let line_count = license_headers::lines_without_header(src);
     if line_count > SRP_MAX_LINES {
         return Err(format!(
             "SRP 2000-line ceiling violated ({line_count} > {SRP_MAX_LINES}) in {}",

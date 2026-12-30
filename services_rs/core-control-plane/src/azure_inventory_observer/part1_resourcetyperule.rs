@@ -21,7 +21,6 @@ pub(super) const MAX_SYNC_INTERVAL_SECS: u64 = 3_600;
 pub(super) const ARG_PAGE_SIZE: usize = 1_000;
 pub(super) const ARG_MAX_PAGES: usize = 128;
 pub(super) const ARM_LIST_MAX_PAGES: usize = 64;
-pub(super) const TOKEN_CACHE_TTL: Duration = Duration::from_secs(45 * 60);
 pub(super) const SSE_BROADCAST_CAPACITY: usize = 128;
 pub(super) const MAX_RECENT_CYCLES: usize = 24;
 pub(super) const MAX_ARM_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
@@ -48,19 +47,6 @@ pub(super) const AUTHORIZATION_RESOURCES_KQL: &str = concat!(
     "| where type =~ 'microsoft.authorization/roleassignments' ",
     "or type =~ 'microsoft.authorization/roledefinitions' ",
     "| project id, name, type, subscriptionId, resourceGroup, properties"
-);
-
-pub const RESOURCE_CHANGES_DELTA_KQL: &str = concat!(
-    "resourcechanges ",
-    "| extend changeTime = todatetime(properties.changeAttributes.timestamp), ",
-    "targetResourceId = tostring(properties.targetResourceId), ",
-    "changeType = tostring(properties.changeType), ",
-    "changedBy = tostring(properties.changeAttributes.changedBy), ",
-    "changedByType = tostring(properties.changeAttributes.changedByType), ",
-    "clientType = tostring(properties.changeAttributes.clientType), ",
-    "changes = properties.changes ",
-    "| where changeTime > ago(20m) ",
-    "| project changeTime, targetResourceId, changeType, changedBy, changedByType, clientType, changes, subscriptionId, resourceGroup"
 );
 
 /// Resource types that are nested sub-resources or populated by specialized collectors
@@ -334,7 +320,8 @@ impl ObserverConfig {
 #[derive(Clone)]
 pub(super) struct CachedArmToken {
     pub(super) token: String,
-    pub(super) acquired_at: Instant,
+    /// Azure CLI and the managed identity can give a token that ends soon.
+    pub(super) use_until: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -417,7 +404,7 @@ impl AzureInventoryObserverState {
     pub(super) async fn acquire_cached_arm_token(&self, force_refresh: bool) -> Result<String, String> {
         if !force_refresh {
             if let Some(cached) = self.token_cache.read().await.as_ref() {
-                if cached.acquired_at.elapsed() < TOKEN_CACHE_TTL {
+                if Instant::now() < cached.use_until {
                     return Ok(cached.token.clone());
                 }
             }
@@ -427,9 +414,10 @@ impl AzureInventoryObserverState {
         let token = adapter
             .acquire_bearer_token(AZURE_ARM_RESOURCE_SCOPE, imds_override.as_deref())
             .await?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         *self.token_cache.write().await = Some(CachedArmToken {
             token: token.clone(),
-            acquired_at: Instant::now(),
+            use_until: Instant::now() + crate::azure_log_observer::compute_token_cache_ttl(&token, now),
         });
         Ok(token)
     }
@@ -1669,7 +1657,9 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     if let Some(pid) = &parent_id {
         inner.insert(String::from("parent_id"), Value::String(pid.clone()));
     }
-    inner.insert(String::from("properties"), raw_props.clone());
+    // What is stored, hashed, compared and sent on never holds a value that can be a secret.
+    let stored_props = super::hidden_values::without_secrets(&raw_props);
+    inner.insert(String::from("properties"), stored_props.clone());
     inner.insert(
         String::from("providerType"),
         Value::String(canonical_provider_type),
@@ -1722,9 +1712,9 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
 
     // Hash the zones and the principal too, so a stored row without them is refreshed.
     let raw_props_sha256 = match (&zones, principal) {
-        (None, None) => serde_json::to_vec(&raw_props),
-        (Some(zones), None) => serde_json::to_vec(&(&raw_props, zones)),
-        _ => serde_json::to_vec(&(&raw_props, &zones, principal)),
+        (None, None) => serde_json::to_vec(&stored_props),
+        (Some(zones), None) => serde_json::to_vec(&(&stored_props, zones)),
+        _ => serde_json::to_vec(&(&stored_props, &zones, principal)),
     }
     .ok()
     .map(|b| sha256_hex(&b))
@@ -1917,12 +1907,17 @@ pub(super) async fn send_arm_json(
     };
 
     for attempt in 0..crate::azure_log_observer_telemetry::MAX_AZURE_HTTP_ATTEMPTS {
-        let req = Request::builder()
+        let mut req = Request::builder()
             .method(method.clone())
             .uri(url)
             .header("Authorization", format!("Bearer {bearer_token}"))
             .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
+            .header("Accept", "application/json");
+        if crate::azure_log_observer_telemetry::is_cost_query(url) {
+            let (name, client) = crate::azure_log_observer_telemetry::COST_CLIENT;
+            req = req.header(name, client);
+        }
+        let req = req
             .body(Full::new(payload.clone()))
             .map_err(|e| format!("failed to build ARM request: {e}"))?;
 
@@ -1932,11 +1927,7 @@ pub(super) async fn send_arm_json(
             .map_err(|e| format!("ARM request failed: {e}"))?;
 
         let status = resp.status();
-        let retry_after = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .map(String::from);
+        let retry_after = crate::azure_log_observer_telemetry::retry_after_of(resp.headers());
         let quota_reset = resp
             .headers()
             .get("x-ms-user-quota-resets-after")

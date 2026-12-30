@@ -25,14 +25,14 @@ translation_revised: 2026-11-30
 
 규칙 카탈로그는 이제 작성된 Rego를 1급 `PolicyArtifact`로 모델링합니다. 제공되는 모든 Rule은
 구체적인 `SignalType`과 정본 `Property` 참조를 사용하고, `implemented_by_policy`는 Rule을
-결정론적 정책에 연결합니다. 정책이 읽는 속성을 Rule 메타데이터와 비교하던 Python 프로그램은 Rust
+규칙 기반 정책에 연결합니다. 정책이 읽는 속성을 Rule 메타데이터와 비교하던 Python 프로그램은 Rust
 대체 프로그램이 없으므로 둘 사이의 표류는 검토에서 찾아야 합니다. 설계에서는 의미 매니페스트와 T0
 평가기가 정확한 deny 판정 경로와 정규화된 AST 의미 다이제스트를
 공유하고, 결정된 평가는 OPA 버전, 소스 다이제스트, 정본 입력 다이제스트,
 결과 다이제스트를 포함하며 정책 검색만으로는 계속 판정을 주장할 수 없습니다.
 
-검토된 하나의 구성 기준선 SignalType이 일치하지 않는 원시 이벤트 형식을 처리합니다. 따라서
-와일드카드 온톨로지 링크 없이 결정론적 T0 범위를 보존합니다. 이러한 카탈로그 선언은 의미만
+검토된 하나의 기준 설정 SignalType이 일치하지 않는 원시 이벤트 형식을 처리합니다. 따라서
+와일드카드 온톨로지 링크 없이 규칙 기반 T0 범위를 보존합니다. 이러한 카탈로그 선언은 의미만
 설명하며 현재 프로바이더 상태를 주장하거나 실행 권한을 부여하지 않습니다.
 
 카탈로그는 고정된 CAF 및 WAF 지침을 위한 `Framework`와 `FrameworkControl`도 선언합니다.
@@ -45,7 +45,7 @@ translation_revised: 2026-11-30
 동일한 비권한 투영에는 고정된 WARA/APRL lifecycle 전체도 포함됩니다. 자문 영향도, 출처
 리소스 종류, 활성 또는 비활성 상태, 제품 그룹 검증 여부, 자동화 가용성, 태그, 쿼리
 다이제스트를 가진 `FrameworkControl` 레코드 456개를 제공합니다. 외부 쿼리 본문은 투영하거나
-실행하지 않습니다. WARA 하위 그래프는 검색 후보를 좁힐 수 있지만 리소스가 권고를 통과하거나
+실행하지 않습니다. WARA 하위 그래프는 검색 후보를 좁힐 수 있지만 리소스가 권장 사항을 통과하거나
 실패했다고 주장할 수 없습니다.
 
 Catalog-owned `Property` ObjectType은 룰 속성 참조를 위한 meta 객체로 유지됩니다.
@@ -53,7 +53,7 @@ Catalog-owned `Property` ObjectType은 룰 속성 참조를 위한 meta 객체�
 검토된 정본 `semantic_id`, 값 종류, 선택적 단위, enum 또는 범위, 정규화 룰, 권한과 최신성 정책,
 equivalent 프로바이더 경로, 그리고 그 근거를 데이터로 추가합니다. 프로바이더 경로는 코어 코드를
 분기시키지 않습니다. 아래 커버리지는 2026-12-08 이전에 Python 게이트가 측정했습니다. 다시 측정하는 Rust 게이트가 없으므로 수치가 오래되었을 수 있습니다.
-Azure 인벤토리 관측기는 문서화된 Azure Resource Manager 필드, 확장 리소스, 스스로 완전성을 증명하는 역할 할당 읽기에서 이 정규화된 프로바이더 경로를 만듭니다. 원본이 없거나 읽을 수 없으면 값을 추론하지 않고 속성을 비워 둡니다. 프로덕션 제어 임계값도 의미와 활성 정책을 같은 방식으로 분리합니다. 고정된 `ontology/detection-routing-bounds@1.0.0` 계약은 LLM 라우팅 제어 7개와 인시던트 탐지 제어 5개의 형식, 단위, 적용 범위 및 절대 허용 구간을 선언하고, 활성 기본값과 값은 버전이 지정된 구성에 남습니다. 활성 구성 범위와 온톨로지 범위를 비교하는 Rust 검사는 없습니다. 이 선언은 값을 선택하거나 판단, 승격 또는 실행 권한을 부여할 수 없습니다.
+Azure 인벤토리 관측기는 문서화된 Azure Resource Manager 필드, 확장 리소스, 스스로 완전성을 증명하는 역할 할당 읽기에서 이 정규화된 프로바이더 경로를 만듭니다. 원본이 없거나 읽을 수 없으면 값을 추론하지 않고 속성을 비워 둡니다. 프로덕션 제어 임계값도 의미와 활성 정책을 같은 방식으로 분리합니다. 고정된 `ontology/detection-routing-bounds@1.0.0` 계약은 LLM 라우팅 제어 7개와 인시던트 탐지 제어 5개의 형식, 단위, 적용 범위 및 절대 허용 구간을 선언하고, 활성 기본값과 값은 버전이 지정된 구성에 남습니다. 활성 구성 범위와 온톨로지 범위를 비교하는 Rust 검사는 없습니다. 이 선언은 값을 선택하거나 판단, 실제 적용 전환 또는 실행 권한을 부여할 수 없습니다.
 
 <!-- property-semantic-coverage:begin -->
 마지막 측정의 검토 커버리지: 룰이 평가하는 Property 참조 63개 중 **63개**(100.0%)이며 검토된 의미는 46개입니다. 당시에는
@@ -98,7 +98,7 @@ SREGym absorption 원장은 검토된 진단 방식 61개를 `DiagnosticMechanis
 실제 운영 Kubernetes evaluation은 control-loop judgment 전에 `DiagnosticEvidence`와 hold-only `DiagnosticFinding` 객체를 변환 결과합니다. 각 발견 사항은 exact
 `derive` 함수 release, Heimdall 호출자, 정본 입력/출력 다이제스트 및 내용 기반 주소를 가진 호출 신원에 연결됩니다. 현재 토폴로지는 선택된 kubeconfig API 서버와 certificate 권한에서 파생한
 cluster-scoped 리소스 신원을 사용합니다. 완전한 관측은 현재 관계를 교체하고, 불완전한 관측은 리소스 객체를 삭제하지 않으면서 지원되지 않는 관계를 철회하며, 사용 불가 인벤토리는 기존 변환 결과를 유지합니다. 이러한 객체는 액션, 승인,
-승격 또는 실행 권한을 부여하지 않습니다.
+실제 적용 전환 또는 실행 권한을 부여하지 않습니다.
 
 ### Pod 텔레메트리 역량 런타임
 
@@ -123,7 +123,7 @@ Composition이 발급한 secured 조회 결과와 해당 그래프에 보존된 
 
 ## 한눈에 보는 설계
 
-운영 온톨로지는 현재 리소스 중심 그래프가 하나의 결정론적 경로로 답하지 못하는 네 가지
+운영 온톨로지는 현재 리소스 중심 그래프가 하나의 규칙 기반 경로로 답하지 못하는 네 가지
 질문을 연결합니다. 무엇을 운영하는지, 좋은 상태가 무엇인지, 지금 무엇이 일어나거나 앞으로
 일어날 수 있는지, intervention이 의도한 효과를 냈는지를 연결합니다. Reliability, 아키텍처
 검토, predictive 비용 거버넌스, operational learning이 같은 언어를 사용합니다.
@@ -207,7 +207,7 @@ bag에만 정보를 두는 대신 명시적인 시간 및 prediction 개념을 �
 | `ExpectedEffect` | Predicted 메트릭 범위, 관측 구간, uncertainty, predictor 버전입니다. |
 | `ActionRun` | 기존 실행 신원과 최종 증적입니다. |
 | `ObservedOutcome` | 관측된 효과, 롤백, SLO 복구, recurrence, 채점 상태입니다. |
-| `Pattern` | Balanced sealed-case 집단에서 compile된 inert 범용 방식이며, 별도 관측을 검토해 일반화한 것이 아니라 [하나의 층위](../rules-and-detection/operational-learning-ontology-ko.md#pattern은-두-층위가-아니라-하나입니다)입니다. `Pattern`과 `Forecast`를 모두 선언한 이유는 각각 고정 판테온 소유자와 생산 방식을 이미 갖추었기 때문입니다. [두 타입을 선언한 이유](../rules-and-detection/operational-learning-ontology-ko.md#forecast와-pattern을-선언한-이유)를 참고하세요. |
+| `Pattern` | Balanced sealed-case 집단에서 compile된 inert 범용 방식이며, 별도 관측을 검토해 일반화한 것이 아니라 [하나의 층위](../rules-and-detection/operational-learning-ontology-ko.md#pattern은-두-층위가-아니라-하나입니다)입니다. `Pattern`과 `Forecast`를 모두 선언한 이유는 각각 고정된 소유 에이전트와 생산 방식을 이미 갖추었기 때문입니다. [두 타입을 선언한 이유](../rules-and-detection/operational-learning-ontology-ko.md#forecast와-pattern을-선언한-이유)를 참고하세요. |
 
 `DecisionCase`는 RiskGate 결정 또는 감사 기록을 대체하지 않습니다. Forseti, Odin, Var,
 Saga, 재생 소비자가 같은 사실을 참조하게 하는 변경할 수 없는 의미 입력입니다.
@@ -257,7 +257,7 @@ Cardinality, causal direction, temporal 정렬, allowed 엔드포인트 combinat
 `service_has_architecture_constraint`, `service_owned_by`, `workload_owned_by`,
 `objective_owned_by`와 같은 명시적인 물리 이름으로 compile합니다. 표의 나머지 행은 모두
 `rule-catalog/vocabulary/link-types/` 아래에 선언된 LinkType입니다. 엔드포인트 검증은
-결정론적하게 유지됩니다.
+규칙 기반하게 유지됩니다.
 
 `predicts_breach_of`와 `learned_as`는 의도적으로 빠져 있습니다. 두 엔드포인트 ObjectType은 이제 모두
 제공되지만 어느 쌍도 생산할 수 없으므로,
@@ -338,7 +338,7 @@ owning 에이전트, 하나 이상의 생성 기준, 선택적인 중복 제거 
 
 **설계상 판정 범위.** 판정하는 쌍은 두 개입니다.
 
-첫 번째는 같은 소스 안의 쌍입니다. 승격된 하나의 인벤토리
+첫 번째는 같은 소스 안의 쌍입니다. 실제 적용으로 전환된 하나의 인벤토리
 세대 안에서 같은 중립 리소스 신원을 관측한 둘 이상의 권위 있는 관측입니다.
 순수 함수가 그 신원에
 대한 모든 관측 내용을 비교하고, `build_inventory_ontology_projection`이 그 판정을 변환된
@@ -447,7 +447,7 @@ ObjectType 선언이 없는 버스 계약이고, `DecisionCase`는 버스 토픽
 - **검토된 의도는 판단자가 저작하지 않고 변환해 옵니다.** Muninn이 운영 spine과 서비스 및 복구
   목표를, Mimir가 아키텍처 제약과 변경 창을, Njord가 비용 목표를 소유합니다. Forseti는 그것들로
   구성한 결정 맥락을 소유할 뿐, 자신이 판단 기준으로 삼는 목표를 소유하지 않습니다.
-- **온톨로지, 액션, 룰 정의는 런타임 쓰기가 아닙니다.** Mimir는 카탈로그 항목의 승격과 철회를
+- **온톨로지, 액션, 룰 정의는 런타임 쓰기가 아닙니다.** Mimir는 카탈로그 항목의 실제 적용 전환과 철회를
   관리하며, 정의 자체는 Git의 catalog-as-code로 남습니다.
 
 `lifecycle` 블록이 없는 ObjectType에는 선언된 온톨로지 소유자가 없지만 기존 권한의 쓰기를 막지는
@@ -487,7 +487,7 @@ Forseti가 각 결정 기준 시점에 변경할 수 없는 `OperationalContextS
 - 현재 관측과 범위가 제한된 예측;
 - 출처 최신성, 출처 이력, 해결되지 않은 충돌, 카탈로그 버전.
 
-스냅샷은 데이터 표면을 넓히지 않으면서 재생 계보를 보존합니다. 도달 가능한 각 맥락 객체에 대해 객체 id, 타입, 개정 번호, effective 간격, 허용 목록에 포함된 출처 이력 참조, 대상 리소스에서 시작하는 하나의 결정론적 최단 타입이
+스냅샷은 데이터 표면을 넓히지 않으면서 재생 계보를 보존합니다. 도달 가능한 각 맥락 객체에 대해 객체 id, 타입, 개정 번호, effective 간격, 허용 목록에 포함된 출처 이력 참조, 대상 리소스에서 시작하는 하나의 규칙 기반 최단 타입이
 지정된 경로를 기록합니다. 각 출처의 관측 시간과 허용된 최대 age도 유지합니다. 스냅샷 신원은 이러한 개정 번호, 경로, effective 간격, 출처 이력 참조, 최신성 증적, stale-source 결과, 충돌을 포함하므로 토폴로지, 개정
 번호, validity, 출처 이력 또는 최신성이 바뀌면 이전 신원을 재사용할 수 없습니다. Raw 객체 속성은 권위 있는 프로바이더에 남으며 스냅샷에 복사하지 않습니다. 스냅샷 시간은 정본 UTC로 normalize합니다. 신원에는 신뢰된 기록된
 시간, trusted 시계 신원, 조회가 검증된 링크를 요구했는지도 포함합니다. Historical 재생은 새 wall 시계를 sampling하지 않고 보존된 기록된 시간을 제공합니다.
@@ -509,13 +509,13 @@ synthetic, after-cutoff 또는 검증되지 않은 링크는 명시적인 맥락
 그래프만으로 자동 실행 권한을 유지하지 않습니다.
 
 `OperationalEvidenceBundle` 기반은 권한을 합치지 않고 그래프 및 문서 근거를 결합합니다.
-선택적 출처와 인증된 principal Context 제공자는 하나의 쌍으로 바인딩됩니다. Core는 답변된
+선택적 출처와 인증된 principal Context 제공자는 하나의 쌍으로 연결됩니다. Core는 답변된
 리소스 범위 턴을 승인한 뒤 Operator 변환 결과에 번들과 Context를 전달합니다. 신원, 최신성,
 그래프, 모순, 인용, 승인 결과 또는 예산 문제가 있으면 응답을 보류하고 쌍이 없으면 기존 응답을
 유지합니다. 번들은 Forseti 밖에 있고 운영 권한을 바꾸지 않습니다.
 
 - **온톨로지 근거:** Operational 그래프에서 가져온 secured 타입이 지정된 사실과 closed, acyclic
-  결정론적 경로입니다. Secured ObjectSet 스냅샷 증적이 권장 입력이며, 모든 중첩된 링크의
+  규칙 기반 경로입니다. Secured ObjectSet 스냅샷 증적이 권장 입력이며, 모든 중첩된 링크의
   검증, 최신성, 완전성, 충돌 및 synthetic 상태를 검사합니다.
 - **상태 근거:** 원래의 관찰된, derived, desired 또는 실행 `StateFactMetadata`입니다.
 - **카탈로그 근거:** 검토된 catalog-as-code의 exact 룰 또는 카탈로그 참조입니다.
@@ -632,7 +632,7 @@ deprecation 구간, 재생 테스트를 사용합니다.
 
 ## 역량 질문
 
-온톨로지 품질은 객체 수가 아니라 결정론적 질문으로 측정합니다. 버전 1은 근거와
+온톨로지 품질은 객체 수가 아니라 규칙 기반 질문으로 측정합니다. 버전 1은 근거와
 명시적인 알 수 없음을 사용하여 다음 질문에 답하는 것이 좋습니다.
 
 1. 이 리소스 변경이 어떤 business 서비스와 목표에 영향을 줄 수 있습니까?
@@ -656,8 +656,8 @@ deprecation 구간, 재생 테스트를 사용합니다.
 | Wave | Deliverable | 종료 기준 |
 |------|-------------|-----------|
 | O0 - Constitution | 이 권한, competency 고정본, 신원/시간 룰, 소유권 매트릭스입니다. | 스키마 작업 전에 용어, 권한, 알 수 없음 처리, 확장 경계 검토가 합의됩니다. |
-| O1 - 의미 spine | 구현됨: 카탈로그 선언과 결정론적 조회 고정본입니다. | Catalog-owned 런타임 쓰기 담당 없이 로더, 출처 이력, cardinality, versioning, 조회 테스트가 통과합니다. |
-| O2 - 맥락 변환 결과 | 구현됨: 변경할 수 없는 `OperationalContextSnapshot`, materializer, 런타임 저장소 공유, Forseti 상한입니다. Decision-evidence 제공자가 바인딩되었지만 필수가 아닌 경우 상한은 `SHADOW_ONLY`(bypass closure)이며, 제공자가 없는 경우 그래프 기반 상한(충돌/staleness)이 권한입니다. | Fresh 맥락은 권한을 유지하고 stale, conflicting, unmapped 맥락은 auto를 사람 승인으로 낮춥니다. |
+| O1 - 의미 spine | 구현됨: 카탈로그 선언과 규칙 기반 조회 고정본입니다. | Catalog-owned 런타임 쓰기 담당 없이 로더, 출처 이력, cardinality, versioning, 조회 테스트가 통과합니다. |
+| O2 - 맥락 변환 결과 | 구현됨: 변경할 수 없는 `OperationalContextSnapshot`, materializer, 런타임 저장소 공유, Forseti 상한입니다. Decision-evidence 제공자가 연결되었지만 필수가 아닌 경우 상한은 `SHADOW_ONLY`(bypass closure)이며, 제공자가 없는 경우 그래프 기반 상한(충돌/staleness)이 권한입니다. | Fresh 맥락은 권한을 유지하고 stale, conflicting, unmapped 맥락은 auto를 사람 승인으로 낮춥니다. |
 | O3 - Reliability 루프 | Core 구현됨: objective-aware 결정 사례, 옵션 선택, `ResponseOutcome` 종결입니다. | 고정된 테스트가 서비스 -> 목표 -> 옵션 -> 액션 -> 효과를 하나의 상관관계로 통과합니다. |
 | O4 - ARB 및 비용 루프 | Core 구현됨: architecture-constraint exclusion, 타입이 지정된 변경 수명 주기 선언, protected-objective 비용 tradeoff입니다. | 변경 및 비용 옵션은 protected reliability 목표를 희생하거나 그래프에서 권한을 얻을 수 없습니다. |
 | O5 - 통제된 learning | Operational-learning O2까지 구현됨: strict Huginn 사례 이벤트, Muninn 지문 집단, balanced inert Norns 후보입니다. Mimir 카탈로그 행동은 변경하지 않았습니다. | Success-only 및 raw-response 집단을 보류하고 후보가 변경할 수 없는 개정 번호를 인용하며 결과는 실제 운영 카탈로그 선언을 직접 수정하지 않습니다. |

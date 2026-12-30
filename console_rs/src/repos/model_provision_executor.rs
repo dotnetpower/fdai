@@ -464,8 +464,33 @@ pub async fn recompute_t1_routing_snapshot(
     snap
 }
 
-/// Collects all verifiable T1 (`nano` + `mini`) candidate deployments from `resolved-models-local.json`
-/// and PostgreSQL custom deployments.
+/// Adds the models that this process can already answer with. An installation in Azure has no model
+/// manifest, so its only model is known from the settings alone.
+fn add_connected_models(
+    out: &mut Vec<(String, String, String, String, String)>,
+    connected: impl IntoIterator<Item = (String, String)>,
+) {
+    for (deployment, endpoint) in connected {
+        let (deployment, endpoint) = (deployment.trim(), endpoint.trim().trim_end_matches('/'));
+        if deployment.is_empty()
+            || endpoint.is_empty()
+            || out.iter().any(|known| known.0.eq_ignore_ascii_case(deployment))
+        {
+            continue;
+        }
+        let sub_class = if deployment.to_ascii_lowercase().contains("nano") { "nano" } else { "mini" };
+        out.push((
+            deployment.to_string(),
+            deployment.to_string(),
+            String::from("OpenAI"),
+            endpoint.to_string(),
+            sub_class.to_string(),
+        ));
+    }
+}
+
+/// Collects all verifiable T1 (`nano` + `mini`) candidate deployments from `resolved-models-local.json`,
+/// PostgreSQL custom deployments, and the model that this process is connected to.
 pub async fn collect_t1_probe_candidates(
     workspace_root: &Path,
     db: &DbHandle,
@@ -614,6 +639,14 @@ pub async fn collect_t1_probe_candidates(
         }
     }
 
+    let installed = |name: &str| fdai_contracts::runtime_settings::installed_value(name);
+    add_connected_models(
+        &mut out,
+        AzureOpenAiConfig::from_env().map(|cfg| (cfg.deployment, cfg.endpoint)).into_iter().chain(
+            installed("AZURE_OPENAI_DEPLOYMENT_NAME")
+                .zip(installed("AZURE_OPENAI_ENDPOINT").or_else(|| installed("FDAI_LLM_ENDPOINT"))),
+        ),
+    );
     out
 }
 
@@ -1277,6 +1310,17 @@ pub async fn start_governed_provision_job(
 mod tests {
     use super::*;
     use fdai_http_runtime::model_routing_policy::PassiveCircuitState;
+
+    #[test]
+    fn the_only_connected_model_is_a_fast_model_once() {
+        let mut out = Vec::new();
+        add_connected_models(&mut out, []);
+        assert!(out.is_empty(), "without a model the screen must still say that one is missing");
+        let one = ("fdai-t1-a".to_string(), "https://one.openai.azure.com/".to_string());
+        add_connected_models(&mut out, [one.clone(), one, ("b".into(), String::new())]);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].0.as_str(), out[0].3.as_str()), ("fdai-t1-a", "https://one.openai.azure.com"));
+    }
 
     #[test]
     fn policy_routing_pins_primary_fails_over_on_429_and_syncs_profile_manifest() {

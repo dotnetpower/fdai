@@ -498,11 +498,7 @@ pub fn analyze_loaded_image_bundle(
                     kev_vulns_count += 1;
                 }
                 let epss_score = intel.lookup_epss(&rule_id, &m.aliases);
-                let eff_sev = if is_kev || m.cvss_score.is_some_and(|c| c >= 9.0) {
-                    String::from("critical")
-                } else {
-                    m.severity
-                };
+                let eff_sev = analyzer_sca::normalize_sca_severity(&m.severity, m.cvss_score);
                 let reach_key = match reach_status {
                     ImageReachabilityStatus::EntrypointReachable => "entrypoint_reachable",
                     ImageReachabilityStatus::CodeReachable => "runtime_loaded",
@@ -698,6 +694,8 @@ pub fn image_report_to_sarif(report: &ImageScanReport) -> Value {
                 "fixedVersion": v.fixed_version,
                 "purl": v.purl,
                 "cvssScore": v.cvss_score,
+                "severity": v.severity,
+                "kevExploited": v.is_kev,
                 "codeReachability": reach_mapped,
                 "imageReachability": v.image_reachability,
                 "reachabilityProof": v.reachability_proof,

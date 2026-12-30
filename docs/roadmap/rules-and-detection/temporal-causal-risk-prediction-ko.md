@@ -11,7 +11,7 @@ translation_revised: 2026-12-27
 
 ## 1. 목적 및 권한 경계
 
-이 문서는 FDAI가 PostgreSQL에 저장된 양시제(Bitemporal) 운영 온톨로지와 Azure 리소스 변경·메트릭 시계열을 결합하여 **원인-결과 검증(Rung 1.5), 사전 변경 파급 예측(Rung 2), 개입 반사실 평가(Rung 3), 2계층 근본 원인 분석(Two-Layer RCA), 동일 클래스 전역 수평 예방 갭 탐지**를 결정론적으로 수행하는 아키텍처와 불변식을 정의한다.
+이 문서는 FDAI가 PostgreSQL에 저장된 양시제(Bitemporal) 운영 온톨로지와 Azure 리소스 변경·메트릭 시계열을 결합하여 **원인-결과 검증(Rung 1.5), 사전 변경 파급 예측(Rung 2), 개입 반사실 평가(Rung 3), 2계층 근본 원인 분석(Two-Layer RCA), 동일 클래스 전역 수평 예방 갭 탐지**를 정해진 규칙대로 수행하는 아키텍처와 불변식을 정의한다.
 
 > **권한 경계 (불변):** 인과추론과 위험 예측 결과는 `DecisionCase`, 변경 위험 등급, 리뷰 게이트의 **근거(Evidence)** 로만 제공된다. 실제 실행 허가와 변경 적용 권한은 기존 컨트롤 루프의 규칙 검증기, 안전성 검사, 승인 정책, 감사 원장에 유지된다.
 
@@ -23,7 +23,7 @@ translation_revised: 2026-12-27
 |---|---|---|---|
 | **Domain Core** | `crates/core/fdai-domain-core` | Zero-I/O 순수 Rust 인과 그래프(`causal_ontology.rs`), 시계열 인과·예측·2계층 RCA와 양시제 체인 커널(`temporal_causal.rs`) | `std` 전용, `#![forbid(unsafe_code)]`, `unwrap`/`expect`/`panic` 금지 |
 | **Ports** | `crates/ports/fdai-ports` | 저장소 독립 트레이트 `TemporalCausalStorePort` | I/O 드라이버 의존 금지 |
-| **Postgres Adapter** | `crates/adapters/fdai-adapter-postgres` | `as_of` 기준 양시제 토폴로지 조회, Azure 시계열 조회, 실측 승격 인과 간선 upsert SQL 빌더 및 `PgWireClient` 실행 | SQL 인젝션 차단, 유한 수치 및 식별자 정규화 강제 |
+| **Postgres Adapter** | `crates/adapters/fdai-adapter-postgres` | `as_of` 기준 양시제 토폴로지 조회, Azure 시계열 조회, 실측 실제 적용 전환 인과 간선 upsert SQL 빌더 및 `PgWireClient` 실행 | SQL 인젝션 차단, 유한 수치 및 식별자 정규화 강제 |
 | **Database Schema** | `migrations/0002_temporal_causal_ontology.sql` | PostgreSQL 양시제 토폴로지, Azure 변경·메트릭 시계열, 인과 근거 원장, 예방 가드 갭 테이블 | `CHECK` 제약으로 오염·분산 0·비유한 값 차단 |
 
 ---
@@ -44,7 +44,7 @@ translation_revised: 2026-12-27
 - **Activity Log:** 관리(`Administrative`) 범주에서 성공한 쓰기·삭제와 설정을 바꾸는 작업(`restart`, `regenerateKey` 등)만 변경 이벤트로 저장한다. 읽기, 감사, 상태 알림, 정책 평가, 자동 확장 알림, 시작됐거나 실패한 요청은 저널에만 남긴다. 워커는 이전 버전이 저장한 행에도 같은 규칙을 적용한다.
 - **로그 오류율:** 오류가 없는 리소스도 0으로 저장한다. 작업 영역마다 오류가 많은 순서로 100행까지 읽는다.
 
-### 3.3 실측 승격 인과 간선 원장 (`causal_edge_evidence`)
+### 3.3 실측 실제 적용 전환 인과 간선 원장 (`causal_edge_evidence`)
 - 워커는 매 주기 비교한 쌍의 결과를 등급과 함께 `(cause_concept, relation_type, effect_concept, evidence_grade, optimal_lag_seconds, granger_r2_gain, confounder_controlled, counterfactual_verified, evidence_cutoff, graph_digest)`로 저장한다. 읽는 쪽은 `temporal_granger_supported` 이상만 근거로 사용한다.
 - 저장은 한 트랜잭션에서 지난 주기의 결과를 **교체**한다. 이번 주기에 확인되지 않은 관계는 근거로 남지 않는다. 텔레메트리를 읽지 못한 주기는 아무것도 바꾸지 않는다.
 - 결론이 난 리소스 쌍은 `CausalHypothesis`와 측정값을 담은 `EvidenceArtifact`로 저장한다. 연결은 `EvidenceArtifact → evidence_supports_hypothesis / evidence_refutes_hypothesis → CausalHypothesis`, `EvidenceArtifact → evidence_concerns_resource → Resource`이다.
@@ -86,7 +86,7 @@ translation_revised: 2026-12-27
   - `CapacityExhaustionFailure`: 디스크 고갈, OOM/메모리 압박, 커넥션 풀 고갈, SKU 축소
   - `CredentialOrCertExpiryFailure`: TLS 인증서 만료, KeyVault 시크릿/토큰 만료, 관리 ID 권한 만료
   - `ObservabilityBlindspot`: Diagnostic Settings 제거, Alert Rule 누락, 텔레메트리 지연/끊김
-  - `ControlPlaneDriftFailure`: NSG/방화벽 드리프트, RBAC 과권한 변경, 롤아웃 정체/재시작 루프
+  - `ControlPlaneDriftFailure`: NSG/방화벽 설정 변경, RBAC 과권한 변경, 롤아웃 정체/재시작 루프
 - 변경 적용 전 `do(change_concept)` 그래프 수술을 수행하며, 각 간선의 억제 가드(`unless_inhibitors`)는 `Allow`, `Inhibit`, `Unknown` 3값으로 평가한다. `Unknown` 가드는 무효화하지 않고 `uncertain_edges`로 분리 보고하여 운영자가 과신하지 않게 한다.
 
 ### 4.4 2계층 인시던트 RCA & Azure 전역 수평 예방 갭 추론
@@ -119,6 +119,6 @@ translation_revised: 2026-12-27
 14. 근거 부족 인시던트 2계층 RCA 정직 기권
 15. 동일 상위 클래스(`is_a`) Azure 리소스 전역 수평 예방 갭 추론
 16. 오염 식별자(URL/파일경로/로그라인/제어문자) 거부
-17. 자연실험·복구 반전 증거 등급 승격(`TemporalGrangerSupported -> QuasiExperimental -> InterventionalVerified`) 및 동일 출처 에코챔버 중복 제거
+17. 자연실험·복구 반전 증거 등급 전환(`TemporalGrangerSupported -> QuasiExperimental -> InterventionalVerified`) 및 동일 출처 에코챔버 중복 제거
 18. 역순 도착(Late-Arriving) 과거 이벤트로부터 최신 `valid_at` 헤드 보호(`BitemporalEntityChain`)
 19. 관계없는 시계열의 오탐 상한(쌍 단위, 40쌍 묶음 단위)과 측정 공백 처리

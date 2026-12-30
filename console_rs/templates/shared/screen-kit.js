@@ -115,17 +115,7 @@
         gcButton(gcTx("체크리스트 추가", "Add to checklist"), (btn) => gcPage.todo(todo, meta, btn))),
     });
 
-    /** Closes the drawer and then runs the rest. Closing steps back in the history, which would undo an address that is set at once. */
-    function gcAfterClose(run) {
-      const linked = Boolean(window.FdaiUrlState?.getParam?.("item", ""));
-      const open = window.FdaiParts.drawer.isOpen();
-      if (open) window.FdaiParts.drawer.close();
-      if (!open || !linked) { run(); return; }
-      let done = false;
-      const go = () => { if (!done) { done = true; window.setTimeout(run, 10); } };
-      window.addEventListener("popstate", go, { once: true });
-      window.setTimeout(go, 300);
-    }
+    const gcAfterClose = (run) => window.FdaiParts.drawer.closeThen(run);
 
     /* ---- screens and their data ---- */
     const gcScreens = new Map();

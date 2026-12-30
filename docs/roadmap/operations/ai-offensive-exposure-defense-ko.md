@@ -1,7 +1,7 @@
 ---
 title: AI 자동화 공격 위협, 공격자 ROI 및 노출-신원 방어 전략
 translation_of: ai-offensive-exposure-defense.md
-translation_source_sha: 7ef1c36406c0f8e060797699cac7e4a0be7b0709
+translation_source_sha: a8292249785d853d418caa6f8aad59187dcf84cd
 translation_revised: 2026-12-15
 ---
 
@@ -26,7 +26,7 @@ translation_revised: 2026-12-15
 공격자는 더 이상 수동 정찰에 의존하지 않습니다. 자동화 스캐너가 새로 열린 포트를 5~60분 안에
 색인화하며, 에이전트형 공격 프레임워크는 정찰, 고 ROI 표적 선별, 크리덴셜 공격, 클라우드 지속성
 확보를 기계 속도로 연쇄 실행합니다. 자동화된 ROI 중심 공격에 맞서려면 주기적인 수동 점검 대신,
-결정론 우선(T0: 규칙 기반 판단, T1: 경량 유사 사례 재사용) 실시간 탐지와 승인 기반 즉시 격리
+규칙 우선(T0: 규칙 기반 판단, T1: 경량 유사 사례 재사용) 실시간 탐지와 승인 기반 즉시 격리
 루프로 대응 시간을 맞춰야 합니다.
 
 예: 운영자가 테스트 VM의 TCP `3389` 포트를 열거나 MFA가 없는 스테이징 로그인 포털을 외부에
@@ -48,7 +48,7 @@ Report 등)가 보여 주는 방어 허용 시간은 매우 짧습니다.
 
 ## 에이전트형 AI 공격 프레임워크 (ARTEX 계열 위협 모델)
 
-2026년 공개된 보안 권고(Storm-0940, Storm-3358 등 위협 그룹이 악용한 오픈소스 Go 및 멀티-LLM
+2026년 공개된 보안 공지(Storm-0940, Storm-3358 등 위협 그룹이 악용한 오픈소스 Go 및 멀티-LLM
 에이전트 공격 프레임워크 ARTEX에 대한 Microsoft Security 및 FBI IC3 보고서 포함)는 AI가 공격자의
 운영 비용을 어떻게 붕괴시키는지 보여 줍니다.
 
@@ -92,12 +92,20 @@ FDAI는 이미 이 공격 연쇄의 주요 단계를 직접 차단하는 내부 
 - **실시간 노출 변화 감시 (`services_rs/core-control-plane/src/azure_inventory_observer/delta_changes.rs`):**
   50개 이상 구독의 Azure `resourcechanges` 델타를 스트리밍해 퍼블릭 액세스, NSG 규칙, 네트워크 경계
   변경 시 즉시 관리자에게 알립니다.
+- **확인된 공개 노출 (`services_rs/core-control-plane/src/azure_inventory_observer/public_exposure.rs`):**
+  변경 기록에는 새 리소스의 설정값이 없으므로 FDAI는 변경 기록만으로 노출이라고 판단하지 않습니다.
+  리소스를 전체 조회할 때마다 현재 규칙으로 판단하고, 이전 조회 이후 새로 열린 경우에만 알립니다.
+  처음부터 열린 채 만든 리소스, 나중에 추가한 규칙, 열린 네트워크에 연결한 공용 IP가 모두
+  해당합니다. 알림에는 규칙 이름과 그 규칙의 포트만 적습니다. 판단할 수 없으면 알리지 않고 다음
+  조회에서 다시 판단합니다. 구독을 처음 조회할 때는 이미 열린 항목을 기록만 합니다. SQL 서버나
+  Azure Cache for Redis처럼 Azure Resource Graph가 방화벽 규칙을 돌려주지 않는 서비스는 여기서
+  노출이라고 알리지 않으며, 이런 서비스의 변경은 계속 알립니다.
 - **실시간 악용 취약점 피드 (`console_rs/src/repos/governance/live_cve_feed.rs`):**
   엄격한 HTTPS 허용 목록과 SSRF 가드 아래 `CISA KEV`와 `MSRC SUG v2.0` 피드를 동기화합니다.
 
 ## 4대 고 ROI 방어 고도화 과제
 
-ARTEX 계열 자동화 공격에 대한 잔여 공백을 메우기 위해 FDAI의 결정론 우선 아키텍처와 7대 실행
+ARTEX 계열 자동화 공격에 대한 잔여 공백을 메우기 위해 FDAI의 규칙 우선 아키텍처와 7대 실행
 안전장치에 맞춘 네 가지 고도화 과제를 정의합니다.
 
 ### 1. 분산 IP 순환 패스워드 스프레이 탐지
@@ -111,7 +119,7 @@ ARTEX 계열 자동화 공격에 대한 잔여 공백을 메우기 위해 FDAI�
 
 - **현재 한계:** 실시간 `resourcechanges` 델타가 경보를 띄우더라도 새로 열린 고위험 포트(`22`,
   `3389`, `1433`, `5432`, `6379`, `9200`)와 의도치 않은 퍼블릭 개방의 차단은 수동 분류를 거칩니다.
-- **고도화 방향:** 고신뢰 위험 개방 델타를 기존 통제 액션(`remediate.disable-public-access`,
+- **고도화 방향:** 확인된 공개 노출을 기존 통제 액션(`remediate.disable-public-access`,
   `remediate.restrict-network-access`, `ops.upsert-network-rule`)의 T0 차단 제안으로 직접 연결합니다.
   관찰 모드에서 시작하며, 명시적 사전 승인 권한 또는 신속한 담당자 승인(human-in-the-loop, HIL)과
   자동 사후 효과 검증을 지원합니다.
@@ -145,5 +153,5 @@ ARTEX 계열 자동화 공격에 대한 잔여 공백을 메우기 위해 FDAI�
 | 12대 EASM 탐지 항목 전체 분류 | [easm-detection-taxonomy-ko.md](easm-detection-taxonomy-ko.md) |
 | 격리 화면 캡처, 로그인/VPN 프로브 및 보고서 자동화 | [easm-visual-probe-and-reporting-ko.md](easm-visual-probe-and-reporting-ko.md) |
 | 구현 현황 및 남은 작업 원장 | [ai-offensive-exposure-defense.md (원장)](../../roadmap-implementation/operations/ai-offensive-exposure-defense.md) |
-| 관측, 이벤트 상관 분석 및 결정론 우선 탐지 | [observability-and-detection-ko.md](../rules-and-detection/observability-and-detection-ko.md) |
+| 관측, 이벤트 상관 분석 및 규칙 우선 탐지 | [observability-and-detection-ko.md](../rules-and-detection/observability-and-detection-ko.md) |
 | 보안 경계 및 신원 분리 원칙 | [security-and-identity-ko.md](../architecture/security-and-identity-ko.md) |

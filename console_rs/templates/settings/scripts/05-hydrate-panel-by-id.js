@@ -830,7 +830,7 @@
       const nameEl = document.getElementById("slIamUserDisplayName");
       const kindEl = document.getElementById("slIamUserKind");
       const roleEl = document.getElementById("slIamUserRole");
-      if (subEl) subEl.value = btn.getAttribute("data-iam-quick-assign-user") || "";
+      window.fdaiPeoplePicker.set(subEl, { id: btn.getAttribute("data-iam-quick-assign-user") || "", name: btn.getAttribute("data-iam-quick-name") || "" });
       if (nameEl) nameEl.value = btn.getAttribute("data-iam-quick-name") || "";
       if (kindEl) {
         const k = btn.getAttribute("data-iam-quick-kind") || "user";
@@ -851,8 +851,9 @@
       const roleEl = document.getElementById("slIamUserRole");
       const reasonEl = document.getElementById("slIamUserReason");
       const fb = document.getElementById("slIamAssignUserFeedback");
-      const subjectId = (subEl?.value || "").trim();
-      const displayName = (nameEl?.value || "").trim() || subjectId;
+      const person = window.fdaiPeoplePicker.read(subEl);
+      const subjectId = person.id;
+      const displayName = (nameEl?.value || "").trim() || person.name || subjectId;
       const principalKind = kindEl?.value || "user";
       const role = roleEl?.value || "Reader";
       const scopeRes = resolveScopedSelectValue("slIamUserScope", "slIamUserScopeCustom");
@@ -863,10 +864,10 @@
       }
       const scope = scopeRes.value;
       const justification = (reasonEl?.value || "").trim();
-      if (!subjectId) {
+      if (!person.ok) {
         subEl?.setAttribute("aria-invalid", "true");
         subEl?.classList.add("sl-input-invalid");
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("이메일이나 Entra 그룹 ID를 쓰세요.", "Enter an email or an Entra group ID."); }
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("목록에서 고르거나 이메일을 끝까지 입력하세요.", "Choose from the list, or type the whole email."); }
         subEl?.focus();
         return;
       }
@@ -897,7 +898,7 @@
             : tx("입력은 올바르지만 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but this Console is read-only and nothing was saved.");
         }
         if (res.data?.persisted) {
-          if (subEl) subEl.value = "";
+          window.fdaiPeoplePicker.clear(subEl);
           if (nameEl) nameEl.value = "";
           if (reasonEl) reasonEl.value = "";
           setIamAssignUserOpen(false);
@@ -1029,14 +1030,15 @@
       const fb = document.getElementById("slIamStewardFeedback");
       const agent = agEl?.value || "Odin";
       const duty = dutyEl?.value || "primary";
-      const assigneeId = (idEl?.value || "").trim();
-      const assigneeName = (nameEl?.value || "").trim() || assigneeId;
+      const person = window.fdaiPeoplePicker.read(idEl);
+      const assigneeId = person.id;
+      const assigneeName = (nameEl?.value || "").trim() || person.name || assigneeId;
       const role = roleEl?.value || "Approver";
       const justification = (reasonEl?.value || "").trim();
-      if (!assigneeId) {
+      if (!person.ok) {
         idEl?.setAttribute("aria-invalid", "true");
         idEl?.classList.add("sl-input-invalid");
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("담당자의 이메일이나 ID를 쓰세요.", "Enter the email or ID of the owner."); }
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("목록에서 고르거나 이메일을 끝까지 입력하세요.", "Choose from the list, or type the whole email."); }
         idEl?.focus();
         return;
       }
@@ -1067,7 +1069,7 @@
             : tx("입력은 올바르지만 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but this Console is read-only and nothing was saved.");
         }
         if (res.data?.persisted) {
-          if (idEl) idEl.value = "";
+          window.fdaiPeoplePicker.clear(idEl);
           if (nameEl) nameEl.value = "";
           if (reasonEl) reasonEl.value = "";
           setIamAssignStewardOpen(false);
@@ -1092,7 +1094,7 @@
       }
       if (open) {
         const reqEl = document.getElementById("slIamReqRequester");
-        if (reqEl && !reqEl.value.trim()) reqEl.value = currentIamActorEmail;
+        if (reqEl && !reqEl.value.trim()) window.fdaiPeoplePicker.set(reqEl, { id: currentIamActorEmail });
         iamNewReqCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
       }
     };
@@ -1117,7 +1119,7 @@
       const tgtEl = document.getElementById("slIamReqTarget");
       const roleEl = document.getElementById("slIamReqRole");
       const requester = iamRequester();
-      const target = (tgtEl?.value || "").trim() || requester;
+      const target = window.fdaiPeoplePicker.read(tgtEl).id || requester;
       const requestedRole = roleEl?.value || "Approver";
       const scopeRes = resolveScopedSelectValue("slIamReqScope", "slIamReqScopeCustom");
       if (!scopeRes.ok) {
@@ -1130,6 +1132,11 @@
       if (!requester) {
         toast(tx("요청하는 사람의 이메일이나 ID를 쓰세요.", "Enter the email or ID of the person who asks."));
         reqEl?.focus();
+        return;
+      }
+      if (!iamRequestPeopleOk()) {
+        toast(tx("목록에서 고르거나 이메일을 끝까지 입력하세요.", "Choose from the list, or type the whole email."));
+        [reqEl, tgtEl].find((el) => el?.value.trim() && !window.fdaiPeoplePicker.read(el).ok)?.focus();
         return;
       }
       const origLabel = iamReqSubmitBtn.textContent || "권한 요청 제출";
@@ -1147,8 +1154,8 @@
           return;
         }
         if (res.data?.persisted) {
-          if (reqEl) reqEl.value = "";
-          if (tgtEl) tgtEl.value = "";
+          window.fdaiPeoplePicker.clear(reqEl);
+          window.fdaiPeoplePicker.clear(tgtEl);
           if (iamReqReasonEl) iamReqReasonEl.value = "";
           setIamNewReqOpen(false);
           panelHydratedAt.delete("settings-iam");

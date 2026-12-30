@@ -1174,10 +1174,10 @@ pub(super) fn distill_iql_atom(workspace_root: &Path) -> Option<ProductKnowledge
     }
 
     let core_def_ko = if extra_guide_note.is_empty() {
-        "FDAI에서 **IQL(Inventory Query Language)**은 자연어 운영 질문을 서버가 검증하는 타입 지정(typed) 인벤토리 읽기 질의로 결정론적 컴파일하기 위한 **Catalog-as-Code 기반 인벤토리 질의 언어**입니다. OPA/Rego가 정책 평가를 담당하는 반면, IQL은 온톨로지 스냅샷 위에서 리소스·상태·범위·커버리지·관계를 안전하게 조회하는 읽기 전용 계약을 담당합니다.".to_string()
+        "FDAI에서 **IQL(Inventory Query Language)**은 자연어 운영 질문을 서버가 검증하는 타입 지정(typed) 인벤토리 읽기 질의로 정해진 규칙대로 컴파일하기 위한 **Catalog-as-Code 기반 인벤토리 질의 언어**입니다. OPA/Rego가 정책 평가를 담당하는 반면, IQL은 온톨로지 스냅샷 위에서 리소스·상태·범위·커버리지·관계를 안전하게 조회하는 읽기 전용 계약을 담당합니다.".to_string()
     } else {
         format!(
-            "FDAI에서 **IQL(Inventory Query Language)**은 자연어 운영 질문을 서버가 검증하는 타입 지정(typed) 인벤토리 읽기 질의로 결정론적 컴파일하기 위한 **Catalog-as-Code 기반 인벤토리 질의 언어**입니다. OPA/Rego가 정책 평가를 담당하는 반면, IQL은 온톨로지 스냅샷 위에서 리소스·상태·범위·커버리지·관계를 안전하게 조회합니다. (설계 문서 반영 요약: {})",
+            "FDAI에서 **IQL(Inventory Query Language)**은 자연어 운영 질문을 서버가 검증하는 타입 지정(typed) 인벤토리 읽기 질의로 정해진 규칙대로 컴파일하기 위한 **Catalog-as-Code 기반 인벤토리 질의 언어**입니다. OPA/Rego가 정책 평가를 담당하는 반면, IQL은 온톨로지 스냅샷 위에서 리소스·상태·범위·커버리지·관계를 안전하게 조회합니다. (설계 문서 반영 요약: {})",
             truncate_chars(&extra_guide_note, 240)
         )
     };
@@ -1387,7 +1387,7 @@ pub(super) fn korean_title_for_system_record(kid: &str, fallback: &str) -> Strin
         "behavior-knowledge" => "행동 지식 인덱스 (Behavior Knowledge)".to_string(),
         "bragi-conversation-boundary" => "Bragi 대화 표현 경계 (Conversation Boundary)".to_string(),
         "operating-ontology" => "FDAI 운영 온톨로지 (Operating Ontology)".to_string(),
-        "pantheon" => "FDAI 15-에이전트 판테온 (Agent Pantheon)".to_string(),
+        "pantheon" => "FDAI 에이전트 15종 (Agent Pantheon)".to_string(),
         "root-cause-analysis" => "근본 원인 분석 (RCA · Root Cause Analysis)".to_string(),
         "rules-and-framework-governance" => "운영 규칙 및 프레임워크 거버넌스 (MCSB/WARA/OPA)".to_string(),
         "semantic-routing" => "의미 기반 라우팅 및 T0/T1/T2 계층 (Semantic Routing)".to_string(),

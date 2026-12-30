@@ -33,7 +33,8 @@ pub const MAX_REPORT_SCHEDULES: usize = 50;
 pub const MAX_SCHEDULE_RECIPIENTS: usize = 20;
 pub const MAX_SCHEDULE_RUN_HISTORY: usize = 50;
 
-pub const ALLOWED_REPORT_IDS: [&str; 5] = [
+pub const ALLOWED_REPORT_IDS: [&str; 6] = [
+    crate::operations_report::REPORT_ID,
     "security-posture-live",
     "executive-brief-live",
     "audit-governance-live",
@@ -63,6 +64,9 @@ pub struct ReportEmailSchedule {
     pub scope: String,
     pub lang: String,
     pub pdf_variant: String,
+    /// Only for the operations report: the edition without names.
+    #[serde(default)]
+    pub hide_names: bool,
     pub attachments: Vec<String>,
     pub recipients: Vec<String>,
     pub cadence: String,
@@ -115,6 +119,9 @@ pub struct CreateReportScheduleInput {
     pub lang: String,
     #[serde(default = "default_pdf_variant")]
     pub pdf_variant: String,
+    /// Only for the operations report: the edition without names.
+    #[serde(default)]
+    pub hide_names: bool,
     pub attachments: Vec<String>,
     pub recipients: Vec<String>,
     pub cadence: String,
@@ -139,6 +146,7 @@ pub struct PatchReportScheduleInput {
     pub scope: Option<String>,
     pub lang: Option<String>,
     pub pdf_variant: Option<String>,
+    pub hide_names: Option<bool>,
     pub attachments: Option<Vec<String>>,
     pub recipients: Option<Vec<String>>,
     pub cadence: Option<String>,
@@ -361,11 +369,13 @@ fn sanitize_scope(raw: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
-fn validate_and_normalize_attachments(raw: &[String]) -> Result<Vec<String>, String> {
+/// PowerPoint exists for the operations report only.
+fn validate_and_normalize_attachments(raw: &[String], report_id: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for item in raw {
         let low = item.trim().to_ascii_lowercase();
-        if !matches!(low.as_str(), "xlsx" | "pdf") {
+        let known = matches!(low.as_str(), "xlsx" | "pdf") || (low == "pptx" && report_id == crate::operations_report::REPORT_ID);
+        if !known {
             return Err(format!("unsupported_attachment_format:{low}"));
         }
         if !out.contains(&low) {
@@ -458,15 +468,13 @@ pub fn build_auto_schedule_name(p: &AutoScheduleNameParams<'_>) -> String {
             other => other.to_string(),
         }
     };
-    let att_label = match (
-        p.attachments.iter().any(|a| a == "xlsx"),
-        p.attachments.iter().any(|a| a == "pdf"),
-    ) {
-        (true, true) => "Excel+PDF",
-        (true, false) => "Excel",
-        (false, true) => "PDF",
-        (false, false) => "Report",
-    };
+    let att_label = [("xlsx", "Excel"), ("pdf", "PDF"), ("pptx", "PPT")]
+        .iter()
+        .filter(|(kind, _)| p.attachments.iter().any(|a| a == kind))
+        .map(|(_, name)| *name)
+        .collect::<Vec<_>>()
+        .join("+");
+    let att_label = if att_label.is_empty() { "Report" } else { att_label.as_str() };
     let full = format!("[{cadence_tag}] {title} ({win_label} · {att_label})");
     full.chars().take(120).collect()
 }
@@ -493,7 +501,7 @@ pub fn validate_create_input(
     if !ALLOWED_PDF_VARIANTS.contains(&pdf_variant.as_str()) {
         return Err(String::from("invalid_pdf_variant"));
     }
-    let attachments = validate_and_normalize_attachments(&input.attachments)?;
+    let attachments = validate_and_normalize_attachments(&input.attachments, report_id)?;
     let recipients = validate_and_normalize_recipients(&input.recipients)?;
     let cadence = input.cadence.trim().to_ascii_lowercase();
     if !ALLOWED_CADENCES.contains(&cadence.as_str()) {
@@ -560,6 +568,7 @@ pub fn validate_create_input(
         scope,
         lang,
         pdf_variant,
+        hide_names: input.hide_names,
         attachments,
         recipients,
         cadence,
@@ -629,7 +638,12 @@ pub fn apply_patch_input(
         updated.pdf_variant = v;
     }
     if let Some(ref att) = patch.attachments {
-        updated.attachments = validate_and_normalize_attachments(att)?;
+        updated.attachments = att.clone();
+    }
+    // The report can change without its files, so both are checked together.
+    updated.attachments = validate_and_normalize_attachments(&updated.attachments, &updated.report_id)?;
+    if let Some(hide) = patch.hide_names {
+        updated.hide_names = hide;
     }
     if let Some(ref rec) = patch.recipients {
         updated.recipients = validate_and_normalize_recipients(rec)?;
@@ -800,6 +814,8 @@ pub async fn append_run_receipt(
 #[must_use]
 pub fn report_title_for_locale(report_id: &str, is_en: bool) -> &'static str {
     match (report_id, is_en) {
+        (crate::operations_report::REPORT_ID, false) => "운영·보안 보고서",
+        (crate::operations_report::REPORT_ID, true) => "Operations and Security Report",
         ("security-posture-live", false) => "보안 · Entra 로그인·감사 종합 분석 보고서",
         ("security-posture-live", true) => "Security & Entra Log Forensics Report",
         ("audit-governance-live", false) => "운영 이력 · 위변조 점검 보고서",
@@ -813,10 +829,22 @@ pub fn report_title_for_locale(report_id: &str, is_en: bool) -> &'static str {
     }
 }
 
+/// Where the operations report comes from: Core, with the sign-in of the person who sends it now. A scheduled
+/// mail has no person; Core then knows the Console by the token that every
+/// installation keeps in its Key Vault.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReportSource<'a> {
+    pub operator_url: &'a str,
+    pub by: crate::operations_report::Reader<'a>,
+    /// Whether the Console runs behind its sign-in. It then looks names up with its own identity.
+    pub trust_easy_auth: bool,
+}
+
 /// Generates the real `.xlsx` and/or `.pdf` report artifacts for a schedule and dispatches
 /// them via the configured enterprise mail transport (ACS Email / Microsoft Graph / SMTP).
 pub async fn execute_schedule_delivery(
     db: &DbHandle,
+    from: &ReportSource<'_>,
     schedule: &ReportEmailSchedule,
     trigger: &str,
     triggered_by: &str,
@@ -825,6 +853,9 @@ pub async fn execute_schedule_delivery(
     // A failed read keeps the last known settings; the settings screen reports the failure.
     let _ = hydrate_graph_mail_config(db).await;
     let is_en = schedule.lang.eq_ignore_ascii_case("en");
+    if schedule.report_id == crate::operations_report::REPORT_ID {
+        return deliver_operations_report(db, from, schedule, trigger, triggered_by, is_en).await;
+    }
     let locale = if is_en {
         WorkbookLocale::En
     } else {
@@ -1111,6 +1142,16 @@ async fn skip_unmeasured_delivery(
     } else {
         format!("보내지 않았습니다. {cause}{reason}. 이 보고서에 쓸 측정값이 없습니다.")
     };
+    record_skipped(db, schedule, trigger, triggered_by, detail).await
+}
+
+async fn record_skipped(
+    db: &DbHandle,
+    schedule: &ReportEmailSchedule,
+    trigger: &str,
+    triggered_by: &str,
+    detail: String,
+) -> Result<(ReportScheduleRunReceipt, EmailDeliveryOutcome), String> {
     let outcome = EmailDeliveryOutcome {
         status: String::from(STATUS_SKIPPED_UNMEASURED),
         transport: String::from("none"),
@@ -1119,6 +1160,118 @@ async fn skip_unmeasured_delivery(
         attachments_summary: Vec::new(),
     };
     record_delivery(db, schedule, trigger, triggered_by, now_epoch_s(), outcome).await
+}
+
+/// Why the operations report was not mailed, and what helps.
+fn operations_report_missing(f: &crate::operations_report::Failure, trigger: &str, is_en: bool) -> String {
+    use crate::domains::operations::CoreUnavailable;
+    use crate::operations_report::Failure;
+    let (en, ko) = match f {
+        Failure::Core(CoreUnavailable::Refused) if trigger == "scheduler" => (
+            "FDAI Core did not accept the scheduled report. Update the Console and Core to the same version. Until then, use \"Send now\" or download the report on the screen.",
+            "FDAI Core가 예약 보고서의 요청을 받아들이지 않았습니다. Console과 Core를 같은 버전으로 업데이트하세요. 그 전에는 '지금 발송'을 쓰거나 화면에서 내려받을 수 있습니다.",
+        ),
+        Failure::Core(CoreUnavailable::Refused) => ("Your sign-in cannot read the investigation.", "지금 로그인으로는 조사 자료를 읽을 수 없습니다."),
+        Failure::Core(CoreUnavailable::Unsupported) => ("This version of FDAI Core has no investigation yet.", "지금 버전의 FDAI Core에는 조사 자료가 없습니다."),
+        Failure::Core(_) => ("FDAI Core did not answer.", "FDAI Core가 응답하지 않았습니다."),
+        _ => ("The files could not be made.", "파일을 만들지 못했습니다."),
+    };
+    if is_en { format!("Not sent. {en}") } else { format!("보내지 않았습니다. {ko}") }
+}
+
+/// Mails the operations report. All its files come from the same facts, as on the screen.
+async fn deliver_operations_report(
+    db: &DbHandle,
+    from: &ReportSource<'_>,
+    schedule: &ReportEmailSchedule,
+    trigger: &str,
+    triggered_by: &str,
+    is_en: bool,
+) -> Result<(ReportScheduleRunReceipt, EmailDeliveryOutcome), String> {
+    use crate::operations_report::{build, investigation, people, subscription_names, Choice, Period};
+    use fdai_report_studio::model::{Audience, Locale};
+    let (names, scopes) = subscription_names(db).await;
+    let mut subscriptions = std::collections::BTreeSet::new();
+    if schedule.scope != "all" {
+        let Some(id) = scopes.get(&schedule.scope).or_else(|| names.get_key_value(&schedule.scope).map(|(id, _)| id)) else {
+            let detail = if is_en { "Not sent. The chosen subscription is no longer connected." } else { "보내지 않았습니다. 고른 구독이 더 이상 연결되어 있지 않습니다." };
+            return record_skipped(db, schedule, trigger, triggered_by, detail.into()).await;
+        };
+        subscriptions.insert(id.clone());
+    }
+    let choice = Choice {
+        locale: if is_en { Locale::En } else { Locale::Ko },
+        audience: if schedule.pdf_variant == "executive" { Audience::Executive } else { Audience::Security },
+        period: Period::parse(Some(&schedule.window), None, None).unwrap_or(Period::LastDays(7)),
+        subscriptions,
+        hide_names: schedule.hide_names,
+        offset: match schedule.timezone.as_str() {
+            "Asia/Seoul" => (540, "KST"),
+            "Asia/Tokyo" => (540, "JST"),
+            _ => (0, "UTC"),
+        },
+    };
+    let made = async {
+        let found = investigation(from.operator_url, from.by).await?;
+        let people = people(from.trust_easy_auth, &found, &choice).await;
+        let made = std::sync::Arc::new(build(&found, &choice, names, people, now_epoch_s())?);
+        made.files().await?;
+        Ok(made)
+    }
+    .await;
+    let made = match made {
+        Ok(r) => r,
+        Err(f) => return record_skipped(db, schedule, trigger, triggered_by, operations_report_missing(&f, trigger, is_en)).await,
+    };
+    let files = made.files().await.map_err(|f| f.code().to_string())?;
+    let outcome = send_email_with_attachments(&operations_report_mail(schedule, &choice, &made, files, is_en)).await;
+    record_delivery(db, schedule, trigger, triggered_by, now_epoch_s(), outcome).await
+}
+
+/// The mail with the chosen files. Its text comes from the same facts as the files.
+pub(crate) fn operations_report_mail(
+    schedule: &ReportEmailSchedule,
+    choice: &crate::operations_report::Choice,
+    made: &crate::operations_report::Report,
+    files: &crate::operations_report::Files,
+    is_en: bool,
+) -> EmailMessage {
+    let attachments: Vec<EmailAttachment> = [
+        ("xlsx", XLSX_CONTENT_TYPE, &files.xlsx),
+        ("pdf", "application/pdf", &files.pdf),
+        ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", &files.pptx),
+    ]
+    .into_iter()
+    .filter(|(kind, _, _)| schedule.attachments.iter().any(|a| a == kind))
+    .map(|(kind, content_type, bytes)| EmailAttachment {
+        filename: crate::domains::evidence::operations_report_api::file_name(made.id(), choice, kind),
+        content_type: content_type.to_string(),
+        bytes: bytes.clone(),
+    })
+    .collect();
+    let title = report_title_for_locale(&schedule.report_id, is_en);
+    let about = made.preview();
+    let about = |key: &str| about["report"][key].as_str().unwrap_or_default().to_string();
+    let list = attachments.iter().map(|a| a.filename.as_str()).collect::<Vec<_>>();
+    let files_word = if is_en { "Attached files" } else { "첨부 파일" };
+    let text_body = format!("{title}\n{}\n\n{}\n\n{files_word}\n- {}\n", about("subtitle"), about("lead"), list.join("\n- "));
+    let html_body = format!(
+        "<!doctype html><html><body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0b1733;line-height:1.6\">\
+         <h2 style=\"margin:0 0 6px;font-size:18px\">{}</h2><p style=\"margin:0 0 16px;color:#5b6785;font-size:13px\">{}</p>\
+         <p style=\"margin:0 0 16px;font-size:14px\">{}</p><p style=\"margin:0 0 4px;font-weight:600;font-size:13px\">{files_word}</p>\
+         <ul style=\"margin:0;padding-left:18px;font-size:13px\">{}</ul></body></html>",
+        escape_html_basic(title),
+        escape_html_basic(&about("subtitle")),
+        escape_html_basic(&about("lead")),
+        list.iter().map(|f| format!("<li>{}</li>", escape_html_basic(f))).collect::<String>(),
+    );
+    EmailMessage {
+        recipients: schedule.recipients.clone(),
+        subject: format!("[FDAI] {title} ({})", made.id()),
+        text_body,
+        html_body,
+        attachments,
+    }
 }
 
 async fn record_delivery(
@@ -1172,7 +1325,7 @@ fn escape_html_basic(s: &str) -> String {
 }
 
 /// Evaluates all enabled schedules and executes any due items (`next_run_epoch_s <= now_s`).
-pub async fn run_due_schedules_once(db: &DbHandle) -> usize {
+pub async fn run_due_schedules_once(db: &DbHandle, operator_url: &str, trust_easy_auth: bool) -> usize {
     let now_s = now_epoch_s();
     let (mut schedules, _) = load_schedules(db).await;
     let mut executed = 0_usize;
@@ -1183,7 +1336,7 @@ pub async fn run_due_schedules_once(db: &DbHandle) -> usize {
             continue;
         }
         if let Ok((receipt, _)) =
-            execute_schedule_delivery(db, sched, "scheduler", "system:report-scheduler").await
+            execute_schedule_delivery(db, &ReportSource { operator_url, by: crate::operations_report::Reader::Schedule, trust_easy_auth }, sched, "scheduler", "system:report-scheduler").await
         {
             sched.last_run_at_utc = Some(receipt.executed_at_utc.clone());
             sched.last_run_status = receipt.status.clone();
@@ -1222,7 +1375,7 @@ pub async fn run_due_schedules_once(db: &DbHandle) -> usize {
 }
 
 /// Spawns the periodic background worker that dispatches due scheduled report emails.
-pub fn spawn_report_schedule_worker(db: DbHandle) {
+pub fn spawn_report_schedule_worker(db: DbHandle, operator_url: String, trust_easy_auth: bool) {
     let disabled = fdai_contracts::runtime_settings::var("FDAI_REPORT_SCHEDULER_DISABLED")
         .ok()
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"));
@@ -1235,7 +1388,7 @@ pub fn spawn_report_schedule_worker(db: DbHandle) {
         interval.tick().await;
         loop {
             interval.tick().await;
-            let _ = run_due_schedules_once(&db).await;
+            let _ = run_due_schedules_once(&db, &operator_url, trust_easy_auth).await;
         }
     });
 }
@@ -1307,7 +1460,7 @@ mod tests {
             window: String::from("7d"),
             scope: String::from("all"),
             lang: String::from("ko"),
-            pdf_variant: String::from("detailed"),
+            pdf_variant: String::from("detailed"), hide_names: false,
             attachments: vec![String::from("xlsx"), String::from("pdf"), String::from("xlsx")],
             recipients: vec![String::from("SecOps@Example.COM, ciso@example.com")],
             cadence: String::from("weekly"),
@@ -1355,7 +1508,7 @@ mod tests {
                     window: String::from("7d"),
                     scope: String::from("all"),
                     lang: String::from(lang),
-                    pdf_variant: String::from("detailed"),
+                    pdf_variant: String::from("detailed"), hide_names: false,
                     attachments: vec![String::from("xlsx"), String::from("pdf")],
                     recipients: vec![String::from("secops@example.com")],
                     cadence: String::from("daily"),
@@ -1369,7 +1522,7 @@ mod tests {
                 1_797_379_200,
             )?;
             let (receipt, outcome) =
-                execute_schedule_delivery(&db, &schedule, "scheduler", "test").await?;
+                execute_schedule_delivery(&db, &ReportSource::default(), &schedule, "scheduler", "test").await?;
             assert_eq!(receipt.status, STATUS_SKIPPED_UNMEASURED);
             assert!(receipt.detail.contains(expected), "{}", receipt.detail);
             assert_eq!(receipt.transport, "none");

@@ -13,6 +13,9 @@ fn event(tracking_id: &str, event_type: &str, level: Option<&str>) -> ObservedSe
         event_level: level.map(str::to_string),
         impact_start_time: Some(String::from("2026-12-25T09:00:00.1234567Z")),
         last_update_time: None,
+        services: Vec::new(),
+        regions: Vec::new(),
+        region_count: 0,
     }
 }
 

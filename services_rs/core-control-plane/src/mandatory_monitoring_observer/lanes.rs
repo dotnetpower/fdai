@@ -15,7 +15,7 @@ use std::time::Duration;
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    ActivityLogCoverageReport, ActivityLogCoverageState, AppServiceTrafficSample, IdentityRecordKind,
+    AppServiceTrafficSample, IdentityRecordKind,
     IdentityRecordSource, IdentitySourceStatus,
     KuduArtifactProbeSnapshot, MandatoryControlFinding, MandatoryEvaluationStatus,
     MandatoryMonitoringReport, MandatoryNotificationChannel, MandatoryPriority, TelemetryTableHealth,
@@ -26,13 +26,15 @@ use fdai_http_runtime::serde_json::{json, Value};
 use futures_util::stream::{self, StreamExt as _};
 use tokio::time::Instant;
 
+use super::breach_investigation::{sign_in_from_graph, sign_in_of, BaselineRecords};
+use super::database_firewalls;
 use super::arg_and_kudu::{
     extract_basic_auth_map_from_arg_rows, extract_run_from_package_flag_from_arm_appsettings,
     merge_weekly_app_config_drift_with_basic_auth, parse_kudu_readonly_probe_metadata,
-    ARG_BASIC_AUTH_POLICIES_KQL, ARG_NSG_AND_SQL_FW_KQL, ARG_PAAS_PUBLIC_ACCESS_KQL,
+    ARG_BASIC_AUTH_POLICIES_KQL, ARG_NSG_KQL, ARG_PAAS_PUBLIC_ACCESS_KQL,
     ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL, ARG_WEB_SITES_AND_SLOTS_KQL,
 };
-use super::activity_log_direct::{read_activity_log_direct, DirectActivityRead, DIRECT_OVERLAP_MS, SOURCE_ACTIVITY_LOG_DIRECT};
+use super::activity_log_direct::{read_activity_log_direct, DirectActivityRead, DirectReadState, DIRECT_OVERLAP_MS, SOURCE_ACTIVITY_LOG_DIRECT};
 use super::source_windows::{IngestionWindow, INGESTION_OVERLAP_MS, SIGNIN_OVERLAP_MS};
 use super::activity_log_lane::dedupe_arm_events;
 use super::identity_logs::{
@@ -42,20 +44,18 @@ use super::ai_usage::SOURCE_AI_METRICS;
 use super::network_egress::SOURCE_PATHS;
 use super::baselines::{LearnedIdentityBaselines, DAY_MS, QUARTER_HOUR_MS};
 use super::collectors::{
-    arg_missing_sql_firewall_rules, arm_firewall_rules_to_rows, build_app_inventory,
+    build_app_inventory,
     build_arg_security_snapshots, build_metrics_path, build_table_health_24h_kql,
     derive_caller_attributions, kudu_metadata_only, last_complete_quarter_window,
     map_activity_rows_to_arm_events, map_aoai_rows, map_app_service_audit_rows, map_audit_rows,
     map_defender_rows, map_directory_audit_rows, map_egress_rows, map_http_log_counts, map_keyvault_rows,
     map_risk_event_rows, map_signin_rows, map_sp_signin_rows, map_table_health_rows,
     format_iso_utc, parse_metric_series, MetricSeries, app_metric_names, metric_names_without_refused, app_requests_from_metrics, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
-    ARG_SQL_SERVERS_KQL, ARG_WEB_SITES_HOSTS_KQL, LA_AOAI_15M_KQL, LA_APPSVC_HTTP_15M_KQL,
+    ARG_WEB_SITES_HOSTS_KQL, LA_AOAI_15M_KQL, LA_APPSVC_HTTP_15M_KQL,
     LA_APP_SERVICE_AUDIT_10M_KQL, LA_AUDIT_15M_KQL, LA_AZURE_ACTIVITY_10M_KQL, LA_EGRESS_15M_KQL,
     LA_KEYVAULT_15M_KQL, LA_RISK_EVENTS_15M_KQL, LA_SIGNIN_15M_KQL, LA_SP_SIGNIN_15M_KQL,
-    classify_activity_log_coverage, dedupe_activity_rows, la_query_row_cap,
-    la_source_affected_controls, merge_workspace_ids, subscription_diagnostic_settings_path,
-    workspace_customer_id_map, ARG_LOG_ANALYTICS_WORKSPACES_KQL, COVERAGE_ARM_CONCURRENCY,
-    LA_AZURE_ACTIVITY_PROBE_KQL, MAX_COVERAGE_SUBSCRIPTIONS,
+    dedupe_activity_rows, la_query_row_cap,
+    la_source_affected_controls, merge_workspace_ids,
 };
 use super::persistence::{
     build_upsert_baseline_series_sql, ACTIVITY_LOG_COVERAGE_BLOB_KEY, EGRESS_PATHS_BLOB_KEY, KUDU_KNOWN_BLOB_PREFIX,
@@ -68,8 +68,6 @@ use super::{
     MandatoryMonitoringObserverState,
 };
 
-/// Source key of the weekly `AzureActivity` readability probe.
-pub const LA_SOURCE_ACTIVITY_PROBE: &str = "la_azure_activity_probe";
 /// Source key of the Activity Log copy in Log Analytics.
 pub(crate) const LA_SOURCE_ACTIVITY: &str = "la_azure_activity_10m";
 /// Workspace discovery cache TTL (`azure_log_observer` ontology/env discovery).
@@ -127,7 +125,7 @@ pub struct KuduKnownArtifacts {
 
 /// Bounded per-lane source call recorder.
 pub(crate) struct LaneRun {
-    deadline: Instant,
+    pub(super) deadline: Instant,
     pub(crate) per_call: Duration,
     started: Instant,
     pub(crate) errors: BTreeMap<String, String>,
@@ -144,7 +142,7 @@ pub(crate) struct LaneRun {
 }
 
 impl LaneRun {
-    fn new(total_budget: Duration, per_call: Duration) -> Self {
+    pub(super) fn new(total_budget: Duration, per_call: Duration) -> Self {
         let now = Instant::now();
         Self {
             deadline: now + total_budget,
@@ -239,7 +237,7 @@ impl LaneRun {
         }
     }
 
-    fn need(&mut self, what: &str) {
+    pub(super) fn need(&mut self, what: &str) {
         self.needs_configuration.insert(what.to_string());
     }
 }
@@ -490,7 +488,7 @@ impl MandatoryMonitoringObserverState {
 
     /// One LA query read in place across `workspaces` with per-workspace failure isolation,
     /// failure bookkeeping, and row-cap truncation detection.
-    async fn la_multi(
+    pub(crate) async fn la_multi(
         &self,
         run: &mut LaneRun,
         src: &dyn MandatoryTelemetrySource,
@@ -888,6 +886,7 @@ impl MandatoryMonitoringObserverState {
         match lane {
             LANE_FAST => self.run_fast_lane_with(src.as_ref(), now).await,
             LANE_BASELINE => {
+                self.recheck_activity_log_gaps(src.as_ref(), now).await;
                 let report = self.run_baseline_lane_with(src.as_ref(), now).await;
                 self.watch_log_volume(src.as_ref(), now).await;
                 report
@@ -916,7 +915,7 @@ impl MandatoryMonitoringObserverState {
             let sites = run.call("arg_sites", src.query_resource_graph(&subs, ARG_WEB_SITES_HOSTS_KQL)).await;
             let basic = run.call("arg_basic_auth", src.query_resource_graph(&subs, ARG_BASIC_AUTH_POLICIES_KQL)).await;
             let subnets = run.call("arg_subnets", src.query_resource_graph(&subs, ARG_SUBNET_DELEGATIONS_KQL)).await;
-            let nsg = run.call("arg_nsg_sql_fw", src.query_resource_graph(&subs, ARG_NSG_AND_SQL_FW_KQL)).await;
+            let nsg = run.call("arg_nsg", src.query_resource_graph(&subs, ARG_NSG_KQL)).await;
             let pips = run.call("arg_public_ips", src.query_resource_graph(&subs, ARG_PUBLIC_IPS_KQL)).await;
             let paas = run.call("arg_paas_public", src.query_resource_graph(&subs, ARG_PAAS_PUBLIC_ACCESS_KQL)).await;
             if let Some(site_rows) = sites.as_ref() {
@@ -924,72 +923,29 @@ impl MandatoryMonitoringObserverState {
                 self.note_stopped_apps(&inventory, now_ms).await;
                 *self.app_inventory.write().await = inventory;
             }
-            // G12: ARG may not index `microsoft.sql/servers/firewallrules`; bounded ARM fallback.
-            let mut sql_fallback: Option<Vec<Value>> = Some(Vec::new());
-            if let Some(nsg_rows) = nsg.as_ref() {
-                if arg_missing_sql_firewall_rules(nsg_rows) {
-                    match run.call("arg_sql_servers", src.query_resource_graph(&subs, ARG_SQL_SERVERS_KQL)).await {
-                        Some(servers) => {
-                            let mut ids: Vec<String> = servers
-                                .iter()
-                                .map(|r| super::collectors::s(r, "id"))
-                                .filter(|s| !s.is_empty())
-                                .collect();
-                            // Always the same servers, otherwise their rules would look new or gone.
-                            ids.sort();
-                            if ids.len() > self.collection.max_sql_fw_fallback_servers {
-                                run.incomplete.insert(String::from("arm_sql_firewall_rules"), ABSTAIN_COLLECTION_LIMIT);
-                                ids.truncate(self.collection.max_sql_fw_fallback_servers);
-                            }
-                            let per_call = run.per_call;
-                            let results: Vec<(String, Result<Value, String>)> = stream::iter(ids)
-                                .map(|id| async move {
-                                    let path = format!("{}/firewallRules?api-version=2021-11-01", id.trim_end_matches('/'));
-                                    let r = bounded(per_call, src.arm_get(&path)).await;
-                                    (id, r)
-                                })
-                                .buffer_unordered(ARM_CONCURRENCY)
-                                .collect()
-                                .await;
-                            let mut rows = Vec::new();
-                            for (id, r) in results {
-                                match r {
-                                    Ok(v) => rows.extend(arm_firewall_rules_to_rows(&id, &v)),
-                                    Err(e) => {
-                                        run.errors.insert(String::from("arm_sql_firewall_rules"), sanitize_error(&e));
-                                        sql_fallback = None;
-                                    }
-                                }
-                            }
-                            if let Some(acc) = sql_fallback.as_mut() {
-                                *acc = rows;
-                                run.ok.insert(String::from("arm_sql_firewall_rules"));
-                            }
-                        }
-                        None => sql_fallback = None,
-                    }
-                }
-            }
+            let limit = self.collection.max_database_firewalls;
+            let firewalls = database_firewalls::read(src, &mut run, &subs, limit).await;
             // All-or-nothing: an incomplete generation would fabricate "new" drift next cycle.
-            if let (Some(sites), Some(basic), Some(subnets), Some(nsg), Some(pips), Some(paas), Some(sql_fw)) =
-                (sites, basic, subnets, nsg, pips, paas, sql_fallback)
+            if let (Some(sites), Some(basic), Some(subnets), Some(nsg), Some(pips), Some(paas), Some(firewalls)) =
+                (sites, basic, subnets, nsg, pips, paas, firewalls)
             {
                 let rows = ArgFastLaneRows {
                     sites,
                     basic_auth: basic,
                     subnets,
-                    nsg_and_fw: nsg,
+                    nsg,
                     public_ips: pips,
                     paas_public: paas,
-                    sql_fw_fallback: sql_fw,
+                    firewalls,
                 };
                 arg_snapshots = build_arg_security_snapshots(&subs, &rows).into_values().collect();
             }
         }
 
         let direct = self.read_direct_activity(src, &mut run, now_ms).await;
-        let activity_log_observed = direct.all_complete();
-        let mut activity_rows = direct.rows;
+        let activity_log_observed = direct.all_read();
+        let whole_log_read = direct.all_complete();
+        let mut activity_rows = self.with_logs_above(direct.rows, src, &mut run, now_ms).await;
         let mut app_deployments = Vec::new();
         let workspaces = self.effective_workspace_ids().await;
         if workspaces.is_empty() {
@@ -1001,7 +957,7 @@ impl MandatoryMonitoringObserverState {
             {
                 activity_rows.extend(rows);
             }
-            if activity_log_observed {
+            if whole_log_read {
                 // The cap only cost rows that the complete direct read already has.
                 run.truncated.remove(LA_SOURCE_ACTIVITY);
             }
@@ -1026,12 +982,13 @@ impl MandatoryMonitoringObserverState {
         dedupe_arm_events(&mut arm_events);
         self.read_missing_settings(src, &run, &mut arm_events).await;
         self.read_creation_times(src, &run, &mut arm_events).await;
+        self.read_installed_extensions(src, &run, &mut arm_events).await;
 
         // G6: resource -> (caller, ip) join from the current pull + rolling 65m ARM ring.
         let ring: Vec<_> = self.rolling_arm_events.read().await.iter().cloned().collect();
         let caller_attributions = derive_caller_attributions(&arm_events, &ring);
 
-        let learned_events = arm_events.clone();
+        let (learned_events, publishing) = (arm_events.clone(), app_deployments.clone());
         let req = MandatoryEvaluationRequest {
             now_ms: Some(now_ms),
             arm_events,
@@ -1054,6 +1011,7 @@ impl MandatoryMonitoringObserverState {
         };
         self.observe_learned(now_ms, |l| l.observe_cycle(now_ms, &learned_events, &[], &[], &[]))
             .await;
+        self.investigate_publishing(&publishing, now_ms).await;
         self.commit_positions(&mut run, now_ms).await;
         self.record_lane_status(LANE_FAST, &run, report.as_ref(), None).await;
         report
@@ -1089,17 +1047,18 @@ impl MandatoryMonitoringObserverState {
                 })
                 .collect()
         };
-        let read = read_activity_log_direct(src, &scopes, &since, now_ms, run.per_call, deadline).await;
+        let mut read = read_activity_log_direct(src, &scopes, &since, now_ms, run.per_call, deadline).await;
         for (sub, at) in &read.read_through {
             run.advances.push((String::from(SOURCE_ACTIVITY_LOG_DIRECT), sub.clone(), *at));
         }
         if let Some(e) = read.first_error() {
             run.errors.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), e);
         }
-        if read.complete_count() > 0 {
+        if read.subscriptions.values().any(|s| matches!(s, DirectReadState::Complete | DirectReadState::Scoped)) {
             run.ok.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT));
         }
         self.remember_as_judged(&map_activity_rows_to_arm_events(&read.repeats, now_ms)).await;
+        self.mark_routed(src, run, &mut read).await;
         self.record_direct_read(&read, now_ms).await;
         read
     }
@@ -1141,6 +1100,7 @@ impl MandatoryMonitoringObserverState {
         };
         let mut aoai_usage = Vec::new();
         let mut signins = Vec::new();
+        let mut records = BaselineRecords::default();
         let mut identity_tables: BTreeSet<IdentityRecordKind> = BTreeSet::new();
         if workspaces.is_empty() {
             run.need("workspace_id");
@@ -1185,6 +1145,7 @@ impl MandatoryMonitoringObserverState {
                     ids.learn(r["UserPrincipalName"].as_str().unwrap_or(""), r["UserId"].as_str().unwrap_or(""));
                 }
                 drop(ids);
+                records.sign_ins.extend(rows.iter().filter_map(|r| sign_in_of(r, now_ms)));
                 signins = map_signin_rows(&rows, now_ms);
             }
             if let Some(rows) = self.la_window(&mut run, src, ws, "la_risk_events_15m", LA_RISK_EVENTS_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
@@ -1198,6 +1159,7 @@ impl MandatoryMonitoringObserverState {
                 req.entra_ca_policy_events = ca;
                 req.sp_audit_events = sp;
                 req.entra_directory_events = map_directory_audit_rows(&rows, now_ms);
+                records.directory_rows = rows;
             }
             if let Some(rows) = self.la_window(&mut run, src, ws, "la_keyvault_15m", LA_KEYVAULT_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await {
                 req.kv_access_samples = map_keyvault_rows(&rows, now_ms);
@@ -1228,6 +1190,7 @@ impl MandatoryMonitoringObserverState {
         }
 
         let graph = self.read_identity_from_graph(&mut run, src, &identity_tables, now_ms).await;
+        records.sign_ins.extend(graph.signins.iter().filter_map(sign_in_from_graph));
         signins.extend(graph.signins);
         let mut signin_groups = group_signins(dedupe_signins(signins));
         req.entra_signins = signin_groups.pop().unwrap_or_default();
@@ -1238,6 +1201,7 @@ impl MandatoryMonitoringObserverState {
             req.entra_ca_policy_events.extend(ca);
             req.sp_audit_events.extend(sp);
             req.entra_directory_events.extend(map_directory_audit_rows(&graph.directory_rows, now_ms));
+            records.directory_rows.extend(graph.directory_rows);
         }
         use IdentityRecordKind as Kind;
         for (la_source, kinds) in [
@@ -1277,6 +1241,7 @@ impl MandatoryMonitoringObserverState {
             run.need("subscriptions");
         } else if let Some(rows) = run.call("arg_defender_pricings", src.query_resource_graph(&subs, ARG_DEFENDER_PRICINGS_KQL)).await {
             req.defender_postures = map_defender_rows(&subs, &rows);
+            self.keep_defender_plans(src, &subs, &rows, now_ms).await;
         }
 
         // G5: learned baselines -> sample days (BEFORE folding this cycle's observations).
@@ -1320,6 +1285,7 @@ impl MandatoryMonitoringObserverState {
                 self.commit_ways_out(reading, egress_paths, now_ms).await;
             }
         }
+        self.investigate_baseline(src, &mut run, &workspaces, records, now_ms).await;
         self.commit_positions(&mut run, now_ms).await;
         self.record_lane_status(LANE_BASELINE, &run, report.as_ref(), None).await;
         report
@@ -1752,6 +1718,7 @@ impl MandatoryMonitoringObserverState {
                 *self.egress_state.write().await = saved;
             }
         }
+        self.hydrate_investigation(now_ms).await?;
         for (key, blob) in self.persistence.load_state_blobs(KUDU_KNOWN_BLOB_PREFIX, true, now_ms).await? {
             if let Ok(k) = fdai_http_runtime::serde_json::from_value::<KuduKnownArtifacts>(blob) {
                 let app = key.trim_start_matches(KUDU_KNOWN_BLOB_PREFIX).to_string();
@@ -1790,175 +1757,6 @@ impl MandatoryMonitoringObserverState {
             }
         }
         Ok(())
-    }
-}
-
-/// Stable digest of the non-covered subscription set (`None` when fully covered).
-#[must_use]
-pub fn coverage_gap_digest(report: &ActivityLogCoverageReport) -> Option<String> {
-    let mut lines: Vec<String> = report
-        .non_covered()
-        .map(|s| {
-            format!(
-                "{}|{}|{}",
-                s.subscription_id.trim().to_ascii_lowercase(),
-                s.state.as_str(),
-                s.detail
-            )
-        })
-        .collect();
-    if lines.is_empty() {
-        return None;
-    }
-    lines.sort();
-    lines.dedup();
-    let hash = fdai_http_runtime::ring::digest::digest(
-        &fdai_http_runtime::ring::digest::SHA256,
-        lines.join("\n").as_bytes(),
-    );
-    let mut hex = String::with_capacity(64);
-    for b in hash.as_ref() {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    Some(hex)
-}
-
-impl MandatoryMonitoringObserverState {
-    /// Weekly coverage check: workspace readability probe + ARG workspace map + bounded ARM
-    /// diagnostic-settings reads, classified per subscription (`covered` / `unreadable` /
-    /// `unrouted`). Stores, persists, and alerts (Console-only) when the non-covered set changes.
-    pub(crate) async fn run_activity_log_coverage(
-        &self,
-        src: &dyn MandatoryTelemetrySource,
-        run: &mut LaneRun,
-        subs: &[String],
-        now_ms: i64,
-    ) -> Option<ActivityLogCoverageReport> {
-        let workspaces = self.effective_workspace_ids().await;
-        let configured: BTreeSet<String> = workspaces.iter().map(|w| w.to_ascii_lowercase()).collect();
-        let mut readable: BTreeSet<String> = BTreeSet::new();
-        if workspaces.is_empty() {
-            run.need("workspace_id");
-        } else if self
-            .la_multi(run, src, &workspaces, LA_SOURCE_ACTIVITY_PROBE, LA_AZURE_ACTIVITY_PROBE_KQL, "PT1H")
-            .await
-            .is_some()
-        {
-            let failed: BTreeSet<String> = self
-                .workspace_failures
-                .read()
-                .await
-                .get(LA_SOURCE_ACTIVITY_PROBE)
-                .map(|f| f.keys().map(|w| w.to_ascii_lowercase()).collect())
-                .unwrap_or_default();
-            readable = configured.difference(&failed).cloned().collect();
-        }
-        let customer_ids = run
-            .call(
-                "arg_log_analytics_workspaces",
-                src.query_resource_graph(subs, ARG_LOG_ANALYTICS_WORKSPACES_KQL),
-            )
-            .await
-            .map(|rows| workspace_customer_id_map(&rows))
-            .unwrap_or_default();
-
-        let per_call = run.per_call;
-        let deadline = run.deadline;
-        let targets: Vec<String> = subs.iter().take(MAX_COVERAGE_SUBSCRIPTIONS).cloned().collect();
-        let results: Vec<(String, Result<Value, String>)> = stream::iter(targets)
-            .map(|sub| async move {
-                if Instant::now() >= deadline {
-                    return (sub, Err(String::from("lane_deadline_exceeded")));
-                }
-                let r = match subscription_diagnostic_settings_path(&sub) {
-                    Some(path) => bounded(per_call, src.arm_get(&path)).await,
-                    None => Err(String::from("invalid_subscription_id")),
-                };
-                (sub, r)
-            })
-            .buffered(COVERAGE_ARM_CONCURRENCY)
-            .collect()
-            .await;
-        let mut entries = Vec::with_capacity(results.len());
-        let mut diag_errors = 0_usize;
-        for (sub, r) in results {
-            if let Err(e) = &r {
-                diag_errors += 1;
-                run.errors
-                    .insert(String::from("arm_diagnostic_settings"), sanitize_error(e));
-            }
-            let diag = r.as_ref().map_err(String::as_str);
-            entries.push(classify_activity_log_coverage(&sub, diag, &customer_ids, &configured, &readable));
-        }
-        if diag_errors < entries.len() {
-            run.ok.insert(String::from("arm_diagnostic_settings"));
-        }
-        let report = ActivityLogCoverageReport {
-            evaluated_at_ms: now_ms,
-            subscriptions: entries,
-        };
-        self.store_activity_log_coverage(report.clone(), now_ms).await;
-        Some(report)
-    }
-
-    /// Stores + persists the coverage snapshot; dispatches ONE Console-only (`Medium`) alert when
-    /// the non-covered set changes (idempotent across restarts via the persisted digest).
-    pub(crate) async fn store_activity_log_coverage(&self, report: ActivityLogCoverageReport, now_ms: i64) {
-        // Store the routing facts as they are, but alert only on what nobody can read: a
-        // subscription read directly from ARM is not a gap.
-        let gaps = self.effective_coverage(Some(report.clone()), now_ms).await.unwrap_or_else(|| report.clone());
-        let digest = coverage_gap_digest(&gaps);
-        let previous = self.coverage.read().await.alerted_digest.clone();
-        let should_alert = digest.is_some() && digest != previous;
-        // The gap counts as reported only when the Console has the alert; otherwise the next check
-        // reports it again.
-        let alerted_digest = match &digest {
-            Some(hex) if should_alert && !self.dispatch_coverage_alert(&gaps, hex).await => previous,
-            _ => digest.clone(),
-        };
-        let blob = CoverageStateBlob { report: Some(report), alerted_digest };
-        *self.coverage.write().await = blob.clone();
-        if let Ok(v) = fdai_http_runtime::serde_json::to_value(&blob) {
-            self.save_blob(ACTIVITY_LOG_COVERAGE_BLOB_KEY, &v, now_ms).await;
-        }
-    }
-
-    async fn dispatch_coverage_alert(&self, report: &ActivityLogCoverageReport, digest_hex: &str) -> bool {
-        use crate::operational_alert_dispatcher::{dispatch_security_alert, AlertSeverity, OperationalAlertEvent};
-        let unreadable = report.count(ActivityLogCoverageState::Unreadable);
-        let unrouted = report.count(ActivityLogCoverageState::Unrouted);
-        let subs: Vec<&str> = report
-            .non_covered()
-            .take(10)
-            .map(|s| s.subscription_id.as_str())
-            .collect();
-        let event = OperationalAlertEvent {
-            source: String::from("mandatory_monitoring_observer"),
-            alert_kind: String::from("fdai.mon.activity_log_coverage_gap"),
-            // Medium = Console only (never paged / webhooked): a coverage gap is an
-            // operational configuration issue, not a security violation.
-            severity: AlertSeverity::Medium,
-            subscription_id: String::new(),
-            resource_id: String::from("mandatory-monitoring/activity-log-coverage"),
-            title: format!(
-                "Activity Log coverage gap: {unreadable} unreadable, {unrouted} unrouted subscription(s)"
-            ),
-            summary: format!(
-                "Activity Log 수집 범위 공백: 읽을 수 없는 작업 영역 {unreadable}개 구독, Log Analytics 미전송 {unrouted}개 구독 [{}]",
-                subs.join(", ")
-            ),
-            recommended_guard: Some(String::from(
-                "Grant Log Analytics Reader on the destination workspace and add it to FDAI_MANDATORY_WORKSPACE_IDS, or add a subscription diagnostic setting to an existing central workspace.",
-            )),
-            evidence_digest: format!("sha256:{digest_hex}"),
-            observed_at: fdai_http_runtime::format_utc_rfc3339_now(),
-        };
-        let mut pg_client = self.persistence.checkout_client().await;
-        let stored = dispatch_security_alert(pg_client.as_mut(), event, "").await.is_ok();
-        let mut m = self.lane_metrics.write().await;
-        m.activity_log_coverage_alerts_emitted = m.activity_log_coverage_alerts_emitted.saturating_add(1);
-        stored
     }
 }
 

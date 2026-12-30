@@ -125,7 +125,7 @@ Narrator 대상은 TTFT p95 2.5초 이내로 유지합니다
 
 - **Process-critical**: 잘못된 구성, 토큰/시크릿 실패, PostgreSQL 상태 접근 실패, 감사 추가 실패, 확인된 감사 hash-chain 불일치, 정책 compile 실패 또는 필수 Kafka 실패는 `/ready`를 닫습니다.
 - **Authority-critical**: 완료되지 않은 전체 감사 hash-chain 검증, 읽을 수 없는 비상 정지, 누락된 T2 검증 또는 사용 불가 승인은 shadow나 사람 승인을 강제합니다. Core는 관찰과 복구를 위해 계속 사용할 수 있지만 검증되지 않은 자동 액션을 활성화하지 않습니다.
-- **선택적 기능**: 서술기, 검색, 알림 또는 텔레메트리 실패는 결정론적 대체 경로 또는 비활성화된 상태와 함께 `degraded`로 보고하며 healthy로 가장하지 않습니다.
+- **선택적 기능**: 서술기, 검색, 알림 또는 텔레메트리 실패는 규칙 기반 대체 경로 또는 비활성화된 상태와 함께 `degraded`로 보고하며 healthy로 가장하지 않습니다.
 - **탐색 안전성**: 검사는 범위가 제한된, safe to 재시도, 정제된이며 전용 synthetic 리소스 외에는 읽기 전용입니다. 부분 필수 탐색은 `ready`가 아니라 `blocked`가 됩니다.
 
 ### 제공되는 런타임 경계
@@ -156,7 +156,7 @@ Console이 보여 줍니다. 이 결과는 이벤트 처리를 멈추거나 에�
 
 텔레메트리
 또는 이전 파이프라인 스냅샷이 누락되면 `ready`가 아니라 `partial`이 됩니다. 완전한 스냅샷도
-준비 상태 작업 흐름의 초기 `shadow` 상한 아래에 유지되며 액션을 승격할 수 없습니다.
+준비 상태 작업 흐름의 초기 `shadow` 상한 아래에 유지되며 액션을 실제 적용으로 전환할 수 없습니다.
 
 ### 실제 운영 검증 근거
 
@@ -196,7 +196,7 @@ stopped/deallocated 상태로 되돌렸습니다.
 첫날 카탈로그에 적용되는 규칙:
 
 - 모든 규칙은 심각도와 무관하게 **`effect: audit` (shadow)** 기본이어야 함. 강제 적용으로 시작하는
-  규칙을 출시할 방법 없음; 첫날에 강제 적용으로 랜딩할 규칙은 승격 게이트 실패
+  규칙을 출시할 방법 없음; 첫날에 강제 적용으로 랜딩할 규칙은 실제 적용 조건 실패
   ([rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md)).
 - 모든 규칙은 시드 규칙 포함해서 근거에 기반한 **`provenance`** (출처 URL + resolved 개정 번호 +
   내용 해시 + license + `redistribution` 플래그) 를 운반해야 함. 출처 이력 없는 규칙은
@@ -253,22 +253,22 @@ T2가 실행되기 전에 기능→배포 매핑을 해결해야 합니다. 운�
 
 ## Shadow-First 롤아웃 레시피
 
-모든 새 배포는 전체 footprint에 대해 **shadow-only 모드** 로 랜딩. 승격은 액션별, 규칙별,
+모든 새 배포는 전체 footprint에 대해 **shadow-only 모드** 로 랜딩. 실제 적용 전환은 액션별, 규칙별,
 도메인별 - 절대 글로벌 flip 아님. 제안된 마일스톤 (모든 타임라인은 **방향성** ; 게이트는 하드):
 
 | 마일스톤 | 초점 | 진행 게이트 |
 |----------|------|-------------|
 | **D+0 → D+7** | 루프가 shadow에서 종단 실행 검증: 이벤트 랜딩 → 티어 결정 → 감사 기록 | 조용한 드롭 0, 미인증 액션 0, canary green |
-| **D+7 → D+14** | 규칙별 shadow 정확도 + false-positive 비율 측정; 저위험 승격 후보 식별 | [goals-and-metrics-ko.md](../architecture/goals-and-metrics-ko.md) 에 따른 shadow 표본 크기와 정확도 임계 |
-| **D+14 → D+30** | 소수의 첫 저위험 규칙 배치를 `remediate` (PR-only) 로 승격, 모호한 것은 HIL | shadow 윈도우 내 정책 위반 escape 0 |
-| **D+30 →** | 지속적 승격 사이클, 한 번에 한 규칙, 각각 enforce-promotion 승인 게이트에 따라 | 회귀 스위트 green, 측정된 정확도 안정 |
+| **D+7 → D+14** | 규칙별 shadow 정확도 + false-positive 비율 측정; 저위험 실제 적용 후보 식별 | [goals-and-metrics-ko.md](../architecture/goals-and-metrics-ko.md) 에 따른 shadow 표본 크기와 정확도 임계 |
+| **D+14 → D+30** | 소수의 첫 저위험 규칙 배치를 `remediate` (PR-only) 로 전환, 모호한 것은 HIL | shadow 윈도우 내 정책 위반 escape 0 |
+| **D+30 →** | 지속적 실제 적용 전환 사이클, 한 번에 한 규칙, 각각 enforce-promotion 승인 게이트에 따라 | 회귀 스위트 green, 측정된 정확도 안정 |
 
 전 구간 적용되는 규칙:
 
-- 어떤 회귀는 승격된 규칙을 **자동으로 shadow로 강등** - 강등은 승격 승인자를 절대 필요로 하지
+- 어떤 회귀는 실제 적용으로 전환된 규칙을 **자동으로 shadow로 강등** - 강등은 실제 적용 승인자를 절대 필요로 하지
   않아 안전 방향 저하는 항상 빠름
   ([rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md#effects-모드)).
-- 강제 적용 승격은 제안한 운영자와 **별도 승인** 필요
+- 강제 적용 전환은 제안한 운영자와 **별도 승인** 필요
   ([security-and-identity-ko.md](../architecture/security-and-identity-ko.md)).
 - 비상 정지는 D+7 종료 전에 도달 가능성 검증.
 
@@ -277,7 +277,7 @@ T2가 실행되기 전에 기능→배포 매핑을 해결해야 합니다. 운�
 > **현재 경계**: 사람은 Console에서 승인합니다. Python 버전의 Teams 콜백은 만들지 않았습니다. Operator 경로
 > `/hil/teams-activity`는 있지만 고정된 응답만 반환하고 아무것도 기록하지 않습니다.
 
-어떤 enforce-mode 규칙도 승격되기 전에 승인자 그룹이 프로비저닝되어야 함. 승인자가 없으면
+어떤 enforce-mode 규칙도 실제 적용으로 전환되기 전에 승인자 그룹이 프로비저닝되어야 함. 승인자가 없으면
 고위험 발견 사항은 대체 경로 채널을 통해 큐잉되고 알림; **절대 auto-execute 안 함**. Entra 그룹
 모델은 [user-rbac-and-identity-ko.md](../interfaces/user-rbac-and-identity-ko.md) 에 정의.
 
@@ -292,17 +292,17 @@ T2가 실행되기 전에 기능→배포 매핑을 해결해야 합니다. 운�
 3. `aw-approvers`/`aw-owners` 에 Conditional 접근 적용: phishing-resistant MFA 필수,
    이전 방식 auth 블록; `aw-owners` 에 compliant-device 추가
    ([user-rbac-and-identity-ko.md#43-conditional-access](../interfaces/user-rbac-and-identity-ko.md#43-conditional-접근)).
-4. 강제 적용 승격, 예외, 재정의에 **quorum-2** 규칙을 유지하는 데 필요한 최소 멤버 수로
+4. 강제 적용 전환, 예외, 재정의에 **quorum-2** 규칙을 유지하는 데 필요한 최소 멤버 수로
    `aw-approvers` 채움
    ([user-rbac-and-identity-ko.md#51-codeowners-single-approver-group-path-based-reviewer-count](../interfaces/user-rbac-and-identity-ko.md#51-목표-codeowners-단일-승인자-그룹-경로-기반-리뷰어-카운트)).
 5. Teams에서 승인하려면(목표) Core와 Operator에 같은 팀 id와 채널 id를 제공합니다. 5개 Entra 그룹 id는 역할
-   슬롯에만 사용합니다. Teams는 구성된 봇에 발급되고, 콜백 행위자에 매핑되며, 해당 팀/채널 대상에 바인딩된 API
+   슬롯에만 사용합니다. Teams는 구성된 봇에 발급되고, 콜백 행위자에 매핑되며, 해당 팀/채널 대상에 연결된 API
    대상 OBO 토큰만 수락해야 합니다.
 6. **Slack 워크스페이스 프로비저닝** (P1 A1 채널): FDAI Slack 앱 설치, `chat:write`
    부여, 필수 Slack userId ↔ Entra OID 매핑 저장소 채움; 매핑이 비어 있지 않을 때까지 Slack
    어댑터는 A1 트래픽 거부
    ([channels-and-notifications-ko.md#7-channel-specific-notes](../interfaces/channels-and-notifications-ko.md#7-채널-특이-노트)).
-7. 첫 액션을 승격하기 전에 시험용 이벤트로 승인을 한 번 예행 연습합니다. 이전의 로컬 예행 스크립트는
+7. 첫 액션을 실제 적용으로 전환하기 전에 시험용 이벤트로 승인을 한 번 예행 연습합니다. 이전의 로컬 예행 스크립트는
    Python이었고 이제 없습니다.
 
 ## 자율 발견 루프 시동
@@ -314,12 +314,12 @@ Rust에서 **사람이 결정하기 전까지 동작하지 않습니다**. Norns
 만들지 않았습니다. 목표에서 `discovery.enabled`는 기본값이 `false`인 감사 가능한 런타임 정책 설정이며, 다음의 최신
 근거가 모두 있을 때까지 루프는 비활성 상태로 유지됩니다.
 
-1. 실행 중인 판테온이 최소 **`N` shadow 결정**을 관측하여 관찰 단계에 실제 기준선을
+1. 실행 중인 FDAI 에이전트가 최소 **`N` shadow 결정**을 관측하여 관찰 단계에 실제 기준선을
    제공합니다. `N`은 설정할 수 있으며, 권장값은 아직 결정되지 않았지만 수천 단위가
    적절합니다. 프로세스를 다시 시작하면 이 보수적인 카운터가 초기화되므로 임계값을 다시
    관측할 때까지 게이트가 닫힙니다.
 2. 최소 하나의 컬렉터가 성공 실행(배선 + 출처 이력 증명).
-3. Mixed-model 교차 검사 대상과 결정론적 검증기가 건강.
+3. Mixed-model 교차 검사 대상과 규칙 기반 검증기가 건강.
 4. Post-deploy smoke 테스트가 green
    ([operating-and-verification-ko.md](operating-and-verification-ko.md#post-deploy-smoke-테스트-계약)).
 
@@ -331,9 +331,9 @@ Rust에서 **사람이 결정하기 전까지 동작하지 않습니다**. Norns
 
 런타임은 이 결정을 Norns의 `RuleCandidate` 게시 경계에만 주입합니다. Norns는 비활성 상태에서도
 범위가 제한된 오프패스 패턴을 계속 축적할 수 있지만, 게이트가 활성화되기 전에는 후보를 Mimir에
-게시할 수 없습니다. 게시 후에도 후보는 기존 품질, 승인, 회귀 및 shadow 우선 승격 게이트가
+게시할 수 없습니다. 게시 후에도 후보는 기존 품질, 승인, 회귀 및 shadow 우선 실제 적용 조건이
 수락할 때까지 비활성 상태입니다. 활성화와 정책 비활성화 모두 카탈로그 항목을 편집하거나
-승격하거나 제거하지 않습니다.
+실제 적용으로 전환하거나 제거하지 않습니다.
 
 루프 비활성화는 코드 변경이 아니라 **정책 토글**입니다. 다음 평가가 게시 게이트를 닫고,
 반복되는 재정의 신호는 이후 활성화를 위해 계속 축적됩니다.
@@ -346,7 +346,7 @@ Rust에서 **사람이 결정하기 전까지 동작하지 않습니다**. Norns
 - **Rule / rule-set** - `draft → audit(shadow) ⇄ enforce(deny/remediate) → deprecated`,
   `disabled` 은 어떤 활성 상태에서도 도달 가능
   ([rule-governance-ko.md#lifecycle-and-versioning](../rules-and-detection/rule-governance-ko.md#라이프사이클과-버전-관리)).
-- **배정** - 스코프, `effect`, `enforcement` 플래그에 바인딩. Effects는 승격 게이트 하에
+- **배정** - 스코프, `effect`, `enforcement` 플래그에 연결. Effects는 실제 적용 조건 하에
   전이; 회귀는 자동 강등.
 - **Exemption** - `active → expired` (time-boxed; auto-renew 없음)
   ([rule-governance-ko.md#exemptions](../rules-and-detection/rule-governance-ko.md#exemption)).

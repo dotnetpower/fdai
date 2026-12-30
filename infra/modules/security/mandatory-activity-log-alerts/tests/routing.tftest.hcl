@@ -28,10 +28,10 @@ run "grouping_stays_far_below_the_quota" {
 
   assert {
     condition = (
-      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 108 &&
-      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 108
+      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 118 &&
+      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 118
     )
-    error_message = "All 108 operations must be present and no operation may appear in two rules."
+    error_message = "All 118 operations must be present and no operation may appear in two rules."
   }
 
   assert {
@@ -82,7 +82,7 @@ run "extended_operations_land_in_the_expected_rule" {
           "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action",
           "microsoft.compute/virtualmachinescalesets/extensions/write",
           "microsoft.compute/virtualmachinescalesets/virtualmachines/extensions/write",
-          "microsoft.hybridcompute/machines/extensions/write",
+          "microsoft.hybridcompute/machines/extensions/write", "microsoft.serialconsole/serialports/connect/action",
         ]
         "al-11-standard" = [
           "microsoft.compute/virtualmachines/runcommands/write",
@@ -106,12 +106,14 @@ run "extended_operations_land_in_the_expected_rule" {
         "al-22-contextual" = [
           "microsoft.compute/disks/begingetaccess/action", "microsoft.compute/snapshots/begingetaccess/action",
           "microsoft.compute/restorepointcollections/restorepoints/retrievesasuris/action",
+          "microsoft.compute/restorepointcollections/restorepoints/diskrestorepoints/begingetaccess/action",
+          "microsoft.compute/virtualmachinescalesets/disks/begingetaccess/action",
         ]
         "al-23-contextual" = [
           "microsoft.containerservice/managedclusters/listclusteradmincredential/action",
           "microsoft.containerservice/managedclusters/accessprofiles/listcredential/action",
           "microsoft.containerservice/managedclusters/runcommand/action",
-          "microsoft.containerinstance/containergroups/containers/exec/action",
+          "microsoft.containerinstance/containergroups/containers/exec/action", "microsoft.app/containerapps/exec/action",
         ]
         "al-24-immediate" = [
           "microsoft.recoveryservices/vaults/delete",
@@ -143,7 +145,10 @@ run "extended_operations_land_in_the_expected_rule" {
           "microsoft.documentdb/databaseaccounts/regeneratekey/action", "microsoft.cache/redis/listkeys/action",
           "microsoft.servicebus/namespaces/authorizationrules/listkeys/action",
           "microsoft.eventhub/namespaces/authorizationrules/listkeys/action",
-          "microsoft.containerregistry/registries/listcredentials/action",
+          "microsoft.containerregistry/registries/listcredentials/action", "microsoft.network/connections/sharedkey/action",
+          "microsoft.network/vpngateways/vpnconnections/vpnlinkconnections/sharedkeys/default/listsharedkey/action",
+          "microsoft.devices/iothubs/listkeys/action", "microsoft.devices/iothubs/iothubkeys/listkeys/action",
+          "microsoft.devices/provisioningservices/listkeys/action", "microsoft.devices/provisioningservices/keys/listkeys/action",
         ]
         "al-30-immediate" = [
           "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete",

@@ -363,7 +363,7 @@ test.describe("Configuration baselines", () => {
     expect(shortTabs).toEqual([]);
 
     await page.goto("/configuration-baselines?locale=ko");
-    await expect(page.getByRole("heading", { name: /구성 기준선/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /기준 설정/ })).toBeVisible();
     await expect(page.getByRole("tab")).toHaveText(["기준선", "구성 차이", "검토"]);
     await expectNoPageOverflow(page);
     await expect(page.locator("html")).toHaveAttribute("lang", "ko");

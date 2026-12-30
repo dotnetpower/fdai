@@ -39,7 +39,7 @@ Python 코드는 2026-12-08에 제거했으며 [Git 이력](https://github.com/d
 fdai/
 ├── Cargo.toml                         # Pure-Rust 워크스페이스 매니페스트 + 엄격한 Clippy/forbid(unsafe_code) 린트
 ├── Cargo.lock                         # 단일 잠금 워크스페이스 의존성 그래프
-├── deny.toml                          # 라이선스/보안 권고 정책 + pyo3 / rustpython / inline-python 금지
+├── deny.toml                          # 라이선스/보안 공지 정책 + pyo3 / rustpython / inline-python 금지
 ├── rust_cutover_manifest.json         # 전환 상태 (`cutover_complete: true`) 및 관리 크레이트 해시 목록
 ├── crates/                            # 헥사고널 공유 라이브러리
 │   ├── core/fdai-domain-core/         # I/O 금지 도메인 코어: 인과 온톨로지(Pearl Rung 2/3), 환각 방지, 보증 트윈, 변경 검증, 대화 근거화, 커맨드 덱, IAM 카탈로그, 코드 보안, K8s/네트워크 분석기
@@ -54,7 +54,7 @@ fdai/
 │   │   └── fdai-http-runtime/         # 공유 Axum 0.8 런타임, Entra 인증, CORS, SSE, 로컬 Rust OCR, 라이브 인프라 연결
 │   └── domain/evaluation-sdk/         # 평가 및 벤치마크 SDK 계약
 ├── services_rs/                       # 독립 배포 가능한 6개 Pure-Rust Axum 서비스
-│   ├── core-control-plane/            # 판테온 컨트롤 루프, 숙의, Azure 관측기, AKS 아웃바운드 커넥터, 온톨로지 동기화, AI MCP 및 규칙 진화
+│   ├── core-control-plane/            # FDAI 에이전트 컨트롤 루프, 숙의, Azure 관측기, AKS 아웃바운드 커넥터, 온톨로지 동기화, AI MCP 및 규칙 진화
 │   ├── operator-service/              # 인증된 운영자 API, 조회 모델, SSE 중계, 구독 보호 투영
 │   ├── document-ingestion-api/        # 문서 업로드 접수, 커넥터 상태, 수집 정책
 │   ├── document-processing-worker/    # 영속 추출, Rust OCR, 인덱싱, 게시
@@ -89,5 +89,5 @@ fdai/
 | Pure-Rust 전환 결정 | [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md) |
 | 모듈 경계, 확장 seam 및 조립 | [프로젝트 구조](project-structure-ko.md) |
 | 서비스 추출 근거 및 폐기된 호환 경로 | [서비스 분해 실행 계획](service-decomposition-execution-plan-ko.md) |
-| 서비스 승격 및 데이터 소유권 | [서비스 승격과 데이터 소유권](service-graduation-and-ownership-ko.md) |
+| 서비스 전환 및 데이터 소유권 | [서비스 전환과 데이터 소유권](service-graduation-and-ownership-ko.md) |
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/architecture/multi-service-repository-layout.md) |

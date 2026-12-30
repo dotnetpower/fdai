@@ -792,7 +792,7 @@ async fn end_settled_alerts(tx: &mut AgentTx<'_>) -> Result<(), String> {
                        AND found.rule_id = alert.value->>'recommended_guard') \
                    OR NOT EXISTS (SELECT 1 FROM ontology_resource known \
                      WHERE known.id = alert.value->>'resource'))) \
-               OR (alert.value->>'category' IN ('metric_stress_critical', 'resource_health_unavailable') \
+               OR (alert.value->>'category' IN ('metric_stress_critical', 'resource_health_unavailable', 'resource_health_degraded') \
                  AND alert.value->>'surface' IN ('azure_log_observer', 'observation_campaign_collectors') \
                  AND alert.value->>'resource' NOT LIKE '%/resource-health/%' \
                  AND alert.updated_at < to_timestamp({now}) - interval '1 day' \

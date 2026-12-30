@@ -517,6 +517,10 @@ pub(super) async fn handle_upsert_hot_cves(
                 body: format!(
                     "Zero-LLM Fast-Path Hot-CVE {cve_id} registered via Threat-Intel API (expires_at_ms={exp_ms}). Immediate exposure verification recommended."
                 ),
+                korean: Some((
+                    format!("실제 공격에 쓰이는 취약점이 등록됐습니다: {cve_id}"),
+                    String::from("이 취약점에 영향받는 리소스가 있는지 확인하세요."),
+                )),
                 recommended_action: String::from("verify_cve_exposure_and_patch"),
                 requires_hil_approval: true,
             })

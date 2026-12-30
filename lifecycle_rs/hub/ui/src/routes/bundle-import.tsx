@@ -118,7 +118,7 @@ export function BundleImportPage() {
           {tr(
             locale,
             "When catalog metadata expires, this Target Hub accepts only recall roll-off Plans and returns operator-override promotions to shadow mode until fresh signed metadata is imported.",
-            "카탈로그 메타데이터가 만료되면 이 Target Hub는 리콜 롤오프 계획만 허용하며, 새 서명 메타데이터를 가져올 때까지 운영자 재정의 승격을 관찰(shadow) 모드로 되돌립니다.",
+            "카탈로그 메타데이터가 만료되면 이 Target Hub는 리콜 롤오프 계획만 허용하며, 새 서명 메타데이터를 가져올 때까지 운영자 재정의 단계 전환을 관찰(shadow) 모드로 되돌립니다.",
           )}
         </p>
       </div>

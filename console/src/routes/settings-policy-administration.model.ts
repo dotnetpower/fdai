@@ -188,9 +188,9 @@ const ko: Record<keyof typeof en, string> = {
     "Mimir 검증, Key Vault 서명 및 활성화를 위해 불변 승인 프로필과 제한된 OPA/Rego 허용 정책 개정 요청을 제출합니다.",
   openComposer: "정책 개정 작성기 열기",
   closeComposer: "정책 개정 작성기 닫기",
-  promotionsLink: "기능 승격 게이트 및 리콜 현황 검토",
+  promotionsLink: "기능 실제 적용 조건 및 리콜 현황 검토",
   quorumNotice:
-    "다중 운영자에서 단일 운영자 프로덕션 프로필로 전환할 때는 현재 프로필의 거버넌스 정족수를 따릅니다. 감사 로그에는 approval_profile, original_quorum(2), effective_quorum(1), 운영자 주체가 기록됩니다.",
+    "다중 운영자에서 단일 운영자 프로덕션 프로필로 전환할 때는 현재 프로필의 필요한 거버넌스 승인 수를 따릅니다. 감사 로그에는 approval_profile, original_quorum(2), effective_quorum(1), 운영자 주체가 기록됩니다.",
   hardBoundsCallout:
     "Core는 운영자 정책 평가 이후에 헌법적 절대 제약(7대 안전장치, A4 거부, Var/Thor 분리, 릴리스 상한)을 적용하므로 어떤 정책 개정도 이를 완화할 수 없습니다. 새 개정은 활성화 이후 시작되는 결정에만 적용됩니다.",
   validationTitle: "Mimir 검증 및 활성화 게이트",
@@ -198,7 +198,7 @@ const ko: Record<keyof typeof en, string> = {
   checkRego: "제한된 Rego 컴파일 및 릴리스 정책 테스트",
   checkReleaseMax: "릴리스 기능 상한 미초과 (리콜 우선순위 강제)",
   kindLabel: "정책 분류",
-  kindApproval: "승인 정책 (프로필 및 정족수)",
+  kindApproval: "승인 정책 (프로필 및 필요한 승인 수)",
   kindAdmission: "허용 (OPA/Rego) 정책",
   profileLabel: "승인 프로필",
   profileSingle: "단일 운영자 프로덕션 (single-operator-production)",

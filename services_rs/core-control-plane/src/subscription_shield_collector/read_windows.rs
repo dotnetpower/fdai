@@ -126,7 +126,7 @@ pub(super) struct WindowRows {
 }
 
 /// The answer names every table that the workspace lacks as well, which loses nothing.
-fn is_partial(error: &Value) -> bool {
+pub(crate) fn is_partial(error: &Value) -> bool {
     if error.is_null() {
         return false;
     }

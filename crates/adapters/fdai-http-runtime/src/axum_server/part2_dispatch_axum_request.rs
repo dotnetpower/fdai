@@ -608,10 +608,10 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             } else {
                 "t1.standard"
             };
-            if let Some(az_cfg) =
-                crate::AzureOpenAiConfig::from_env_for_profile(chat_profile)
-                    .or_else(crate::AzureOpenAiConfig::from_env)
-            {
+            let choose = || crate::AzureOpenAiConfig::from_env_for_profile(chat_profile).or_else(crate::AzureOpenAiConfig::from_env);
+            let long = parsed_req["long_answer"] == true;
+            let chosen = if long { fdai_adapter_cloud::model_routing_policy::untimed_choice(choose) } else { choose() };
+            if let Some(az_cfg) = chosen {
                 static SHARED_AZURE_ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> =
                     std::sync::OnceLock::new();
                 let adapter = if let Some(existing) = SHARED_AZURE_ADAPTER.get() {
@@ -663,7 +663,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
 \n\
 === 3. GROUNDING, EPISTEMIC & ZERO-HALLUCINATION RULES ===\n\
 - Answer in the same language as the operator (natural technical Korean when the user writes in Korean; clear English when in English).\n\
-- Ground all runtime numbers and resource names strictly in the [FDAI Measured Evidence] block attached to the current turn.\n\
+- Ground all runtime numbers and resource names strictly in the measured records that come with the current turn. When none come with it, say in one sentence what you do not know. The operator cannot see how the records reach you: never name a block, section or marker of this input, and never ask the operator to attach anything.\n\
 - Never substitute 0 for uncollected or unmeasured metrics; explicitly state '미측정' / 'not measured' with the exact reason when data is absent.\n\
 - When [VERIFIED ABSENCE] is indicated for a requested resource type (e.g., Azure Firewall or Redis absent from observed types), clearly confirm it is not present in the measured inventory and cite related observed types if provided.\n\
 - When the operator asks for cause/impact reasoning or future forecasting, DO NOT refuse: actively provide structured ontology-grounded reasoning or forecast while explicitly labeling it as inference/forecast with its evidence chain and key assumptions.\n\
@@ -966,7 +966,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
 
                             if let Some(vin) = v_input.as_ref() {
                                 v_claim_epistemic = vin.epistemic_mode.clone();
-                                final_text = fdai_domain_core::conversation_grounding::correct_miscopied_guids(vin, &final_text);
+                                final_text = fdai_domain_core::conversation_grounding::correct_miscopied_names(vin, &final_text);
                                 let verdict = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
                                     vin,
                                     &final_text,
@@ -1000,7 +1000,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                                     .await;
                                     match repair_res {
                                         Ok(mut comp2) => {
-                                            comp2.text = fdai_domain_core::conversation_grounding::correct_miscopied_guids(vin, &comp2.text);
+                                            comp2.text = fdai_domain_core::conversation_grounding::correct_miscopied_names(vin, &comp2.text);
                                             let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
                                             if let Some(p) = comp2.prompt_tokens {
                                                 total_in = total_in.saturating_add(p);

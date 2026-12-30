@@ -125,12 +125,12 @@ export function buildTargetArchitectureDeployment() {
       chapter: 5,
       state: "STATUS",
       diagramKind: "delivery",
-      title: "코드 산출물 배포와 기능의 적용 모드 승격은 두 개의 독립 제어 경로입니다",
+      title: "코드 산출물 배포와 기능의 적용 모드 전환은 두 개의 독립 제어 경로입니다",
       lead: "같은 서명 이미지를 exact plan으로 배포해도 ActionType은 관찰 모드에 남을 수 있습니다. 적용 모드는 별도의 scenario evidence와 독립 승인을 요구합니다.",
       evidence: ["deployment", "security", "axes"],
-      takeaway: "공급망과 protected apply는 구현됐습니다. 자동 dev-to-staging-to-prod 승격, traffic canary, SLO rollback, Console blue/green은 목표 상태입니다.",
+      takeaway: "공급망과 protected apply는 구현됐습니다. 자동 dev-to-staging-to-prod 실제 적용 전환, traffic canary, SLO rollback, Console blue/green은 목표 상태입니다.",
       body: `
-        <div class="ta-release-promotion" data-ta-diagram="release-promotion-architecture" data-diagram-kind="delivery" role="img" aria-label="서명 이미지 배포 경로와 ActionType 관찰 모드 승격 경로를 독립적으로 보여 주는 release architecture">
+        <div class="ta-release-promotion" data-ta-diagram="release-promotion-architecture" data-diagram-kind="delivery" role="img" aria-label="서명 이미지 배포 경로와 ActionType 관찰 모드 전환 경로를 독립적으로 보여 주는 release architecture">
           ${archBoundary("TRACK A · ARTIFACT DELIVERY", "Can this exact artifact be deployed?", `
             <div class="ta-release-track">
               ${archNode("release-source", "SOURCE", "Reviewed change", "tests · IaC · dependency · secret scan", { tone: "service", status: "IMPLEMENTED" })}
@@ -165,7 +165,7 @@ export function buildTargetArchitectureDeployment() {
       title: "이 아키텍처 기준선을 조건부 승인하시겠습니까?",
       lead: "L0 경계, 다섯 서비스, 제어 루프, 신원, 실행과 Azure day-zero 배치를 수락하고 production gate의 열린 근거는 별도 소유자에게 남깁니다.",
       evidence: ["arb", "reviewState", "constitution", "architectureGuide"],
-      takeaway: "이 결정은 아키텍처 기준선만 고정합니다. 프로덕션 배포, 기능 승격, 사람 승인, Executor 권한은 각각의 기존 통제 경로를 다시 통과합니다.",
+      takeaway: "이 결정은 아키텍처 기준선만 고정합니다. 프로덕션 배포, 기능 실제 적용 전환, 사람 승인, Executor 권한은 각각의 기존 통제 경로를 다시 통과합니다.",
       body: `
         <div class="ta-architecture-decision-map" data-ta-diagram="architecture-decision-map" data-diagram-kind="decision-map" role="img" aria-label="검토한 아키텍처 기준선, production blockers, 조건부 승인과 수정 또는 보류의 결정 경로">
           ${archBoundary("BASELINE UNDER REVIEW", "FDAI Target Architecture", `

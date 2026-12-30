@@ -580,7 +580,7 @@ pub(super) const PANELS: [&str; 13] = [
     "documents",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 16] = [
+pub(super) const API_ENDPOINTS: [&str; 17] = [
     "/api/v1/governance/summary",
     "/api/v1/governance/rules",
     "/api/v1/governance/rules/findings-summary",
@@ -597,6 +597,7 @@ pub(super) const API_ENDPOINTS: [&str; 16] = [
     "/api/v1/governance/security/posture",
     "/api/v1/governance/security/cves",
     "/api/v1/governance/security/unknown-vulns",
+    "/api/v1/governance/security/places",
 ];
 
 pub fn panel_ids() -> &'static [&'static str] {
@@ -631,6 +632,10 @@ pub fn router() -> Router<AppState> {
             ),
         )
         .route("/api/v1/governance/rules/changes", get(api_governance_rule_changes))
+        .route(
+            "/api/v1/governance/monitoring-settings",
+            get(api_governance_monitoring_settings).post(api_governance_monitoring_settings_save),
+        )
         .route(
             "/api/v1/governance/normal-work",
             get(api_governance_normal_work).post(
@@ -702,9 +707,19 @@ pub fn router() -> Router<AppState> {
             "/api/v1/governance/ontology/lineage/graph",
             get(api_governance_ontology_lineage_graph),
         )
+        .merge(super::lineage_routes::routes())
+        .merge(super::concept_icons::routes())
         .route(
             "/api/v1/governance/architecture",
             get(api_governance_architecture),
+        )
+        .route(
+            "/api/v1/governance/architecture/map",
+            get(api_governance_system_map),
+        )
+        .route(
+            "/api/v1/governance/architecture/groups",
+            post(api_governance_system_map_groups_save.layer(DefaultBodyLimit::max(4 * 1024 * 1024))),
         )
         .route(
             "/api/v1/governance/blast-radius",
@@ -828,6 +843,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/governance/security/unknown-vulns",
             get(api_governance_security_unknown_vulns),
+        )
+        .route(
+            "/api/v1/governance/security/places",
+            get(api_governance_security_places),
         )
         .route(
             "/api/v1/governance/security/subscription-shield",
@@ -1037,6 +1056,19 @@ pub(super) fn not_measured_response(
         obj.insert("upstream_status".to_string(), Value::from(outcome.status));
         obj.insert("contract".to_string(), contract);
     }
+    json_no_store_response(base)
+}
+
+/// The answer of a screen that only the database feeds, when the database gave nothing. The screen
+/// then says that it could not read, and never shows an empty list.
+pub(super) fn not_stored_response(state: &AppState, endpoint: &str, contract: Value) -> Response {
+    let reason = if state.db.is_configured() { "database_read_failed" } else { "database_not_configured" };
+    let mut base = state.upstream.not_measured_envelope("governance", endpoint, reason);
+    base["source"] = json!("postgres-direct");
+    base["measurement_status"] = json!("not-measured");
+    base["execution_authority"] = json!(false);
+    base["no_store"] = json!(true);
+    base["contract"] = contract;
     json_no_store_response(base)
 }
 

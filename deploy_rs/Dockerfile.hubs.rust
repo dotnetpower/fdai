@@ -56,6 +56,7 @@ COPY crates/contracts/fdai-contracts/Cargo.toml crates/contracts/fdai-contracts/
 COPY crates/contracts/fdai-diagnostics/Cargo.toml crates/contracts/fdai-diagnostics/Cargo.toml
 COPY crates/core/fdai-agents/Cargo.toml crates/core/fdai-agents/Cargo.toml
 COPY crates/core/fdai-domain-core/Cargo.toml crates/core/fdai-domain-core/Cargo.toml
+COPY crates/core/fdai-vulnerability-package/Cargo.toml crates/core/fdai-vulnerability-package/Cargo.toml
 COPY crates/ports/fdai-ports/Cargo.toml crates/ports/fdai-ports/Cargo.toml
 COPY crates/adapters/fdai-adapter-postgres/Cargo.toml crates/adapters/fdai-adapter-postgres/Cargo.toml
 COPY crates/adapters/fdai-adapter-kafka/Cargo.toml crates/adapters/fdai-adapter-kafka/Cargo.toml
@@ -63,6 +64,7 @@ COPY crates/adapters/fdai-adapter-cloud/Cargo.toml crates/adapters/fdai-adapter-
 COPY crates/adapters/fdai-pdf-extract/Cargo.toml crates/adapters/fdai-pdf-extract/Cargo.toml
 COPY crates/adapters/fdai-table-vision/Cargo.toml crates/adapters/fdai-table-vision/Cargo.toml
 COPY crates/adapters/fdai-xlsx-export/Cargo.toml crates/adapters/fdai-xlsx-export/Cargo.toml
+COPY crates/adapters/fdai-report-studio/Cargo.toml crates/adapters/fdai-report-studio/Cargo.toml
 COPY crates/adapters/fdai-http-runtime/Cargo.toml crates/adapters/fdai-http-runtime/Cargo.toml
 COPY benchmarks_rs/cybergym/Cargo.toml benchmarks_rs/cybergym/Cargo.toml
 COPY benchmarks_rs/leaderboard-kit/Cargo.toml benchmarks_rs/leaderboard-kit/Cargo.toml

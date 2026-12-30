@@ -507,7 +507,7 @@ pub(super) async fn loopback_observer(arm: String, dsn: String) -> TestResult<Az
     });
     *state.token_cache.write().await = Some(CachedArmToken {
         token: String::from("test-token"),
-        acquired_at: Instant::now(),
+        use_until: Instant::now() + Duration::from_secs(600),
     });
     // Hold the 403 token refresh in cooldown so no identity endpoint is contacted.
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
@@ -756,5 +756,17 @@ async fn an_unreachable_lock_database_stops_the_cycle_before_any_azure_call() ->
     let snapshot = observer.snapshot.read().await;
     assert!(!snapshot.running);
     assert_eq!(snapshot.skipped_cycles, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_that_ran_out_is_not_used_again() -> TestResult {
+    let state = loopback_observer(String::from("http://127.0.0.1:9"), String::new()).await?;
+    assert_eq!(state.acquire_cached_arm_token(false).await?, "test-token");
+    if let Some(cached) = state.token_cache.write().await.as_mut() {
+        cached.use_until = Instant::now();
+    }
+    // Whether or not this computer has an identity, the old token is gone.
+    assert_ne!(state.acquire_cached_arm_token(false).await.ok().as_deref(), Some("test-token"));
     Ok(())
 }

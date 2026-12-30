@@ -11,10 +11,10 @@ translation_revised: 2026-11-30
 의미 구조에는 온톨로지를, 통제된 재사용에는 기존 룰 및 액션 카탈로그를 사용합니다.
 
 > **권한 경계:** 벤치마크 통과는 근거이지 권한이 아닙니다. 기본 관찰 우선
-> 프로필에서 학습 패턴과 예측은 모두 자문으로 남고 승격 레지스트리는 enforce로
+> 프로필에서 학습 패턴과 예측은 모두 자문으로 남고 실제 적용 등록부는 enforce로
 > 전환할 수 없습니다. `governed-execution` 추가 기능을 선택해도 그 선택만으로
-> 활성 규칙 생성, `ActionType` 승격 또는 자율성 상향 권한이 생기지 않습니다.
-> 따라서 #343은 자문 보정, 재생, 드리프트, 코호트 및 보호 조건 근거만 유지하며 승격,
+> 활성 규칙 생성, `ActionType` 실제 적용 전환 또는 자율성 상향 권한이 생기지 않습니다.
+> 따라서 #343은 자문 보정, 재생, 분포 변화, 코호트 및 보호 조건 근거만 유지하며 실제 적용 전환,
 > 관리 효과 및 롤백은 선택적 `governed-execution` 범위로 남깁니다.
 > 이 추가 기능이 없으면 예측, Freyr 용량 중재, 학습된 패턴의 T1 재사용도 작업을 제안하지
 > 않습니다. Thor는 종결된 중재의 상관관계를 영속적으로 유지하므로 재시작 뒤에도 그
@@ -37,8 +37,8 @@ translation_revised: 2026-11-30
 ## 한눈에 보는 설계
 
 FDAI는 두 계층으로 학습합니다. **Operational 사례**는 관측, 결정, 시도, 검증, 롤백을
-기록한 불변 레코드입니다. **승격된 운영 패턴**은 기존 카탈로그 관계인
-`Rule -> remediates -> ActionType`이며, 집단 분석, 재생, shadow 비교, 일반 승격
+기록한 불변 레코드입니다. **실제 적용으로 전환된 운영 패턴**은 기존 카탈로그 관계인
+`Rule -> remediates -> ActionType`이며, 집단 분석, 재생, shadow 비교, 일반 실제 적용 전환
 게이트를 통과한 후에만 수락됩니다.
 
 ![한눈에 보는 설계. 주요 단계는 Benchmark or live incident, Saga audit evidence, Muninn operational case revision, Deterministic failure fingerprint, Norns cohort analysis, Inert RuleCandidate, Mimir replay and shadow gate, Rule catalog, ActionType catalog, T1 similarity reuse with current checks, Risk, approval, execution, and audit입니다.](../../diagrams/generated/fdai-roadmap-rules-and-detection-operational-learning-ontology-01.ko.svg)
@@ -63,7 +63,7 @@ Operational 사례는 `kind: incident` 또는 `kind: action`인 `CaseHistoryRevi
 
 - **관측:** 정규화된 신호 코드, 리소스 타입, 토폴로지 역할, 근거 다이제스트,
   event-time 기준 시점.
-- **진단:** 결정론적 발견 사항 참조, 근거에 기반한 RCA 인용, 실패 방식,
+- **진단:** 규칙 기반 발견 사항 참조, 근거에 기반한 RCA 인용, 실패 방식,
   모호함 또는 abstention 사유.
 - **결정:** 선택된 `ActionType`, 거부된 대안, 검증기 결과, risk 결정,
   승인 참조.
@@ -124,30 +124,30 @@ Norns는 게시 전에 완전성, 최신성, 출처 분류, 충돌, 중복 수�
 타입이 지정된 learning 핸들러는 Norns 인스턴스별로 serialize됩니다. Pending 제안 큐는 5,000개로
 범위가 제한된되며 포화 시 먼저 배출을 재시도하고, 여전히 가득 차면 새 신호의 learner 상태를
 바꾸지 않은 채 전송 계층을 backpressure합니다. 런타임 조립은 생성자 경계를 통해
-결정론적 `OperatingPatternCompiler`를 교체할 수 있습니다.
+규칙 기반 `OperatingPatternCompiler`를 교체할 수 있습니다.
 
-성공한 벤치마크 사례 하나만으로는 승격 가능한 후보를 만들 수 없습니다. 초기 게이트는
-최소 하나의 성공 처리, 하나의 부정 또는 컨트롤 사례, 결정론적 재생, 정책 escape
-0건을 요구합니다. 액션 승격에는 여전히 `ActionType`이 선언한 더 엄격한 샘플 및 관측
+성공한 벤치마크 사례 하나만으로는 실제 적용 전환 가능한 후보를 만들 수 없습니다. 초기 게이트는
+최소 하나의 성공 처리, 하나의 부정 또는 컨트롤 사례, 항상 같은 결과의 재생, 정책 escape
+0건을 요구합니다. 액션 실제 적용 전환에는 여전히 `ActionType`이 선언한 더 엄격한 샘플 및 관측
 요건이 적용됩니다.
 
-### 승격된 운영 패턴
+### 실제 적용으로 전환된 운영 패턴
 
-승격된 패턴은 기존 카탈로그 객체와 링크를 사용합니다.
+실제 적용으로 전환된 패턴은 기존 카탈로그 객체와 링크를 사용합니다.
 
 - `Rule -> triggered_by -> SignalType`은 관련 관측을 선택합니다.
 - `Rule -> applies_to -> ResourceType`은 호환 대상을 제한합니다.
 - `Rule -> remediates -> ActionType`은 통제된 응답을 지정합니다.
 - `ActionType`은 precondition, stop 조건, 영향 범위, 롤백, 계층 상한,
-  shadow 승격 게이트를 제공합니다.
+  shadow 실제 적용 조건을 제공합니다.
 
 별도 벤치마크 룰 형식이나 learned-action 실행기를 도입하지 않습니다. 구현이 이 링크로
 필요한 조회를 표현할 수 없다면 먼저 실패하는 온톨로지 조회 테스트를 추가해야 합니다.
 그때에만 범위가 명확한 `ObjectType` 또는 `LinkType` 확장을 제안할 수 있습니다.
 
 후보 또는 초안 검토 패키지 게시는 권한을 부여하지 않습니다. 관찰 우선 배포는 enforce
-레지스트리를 조립하지 않고 검토, 재생, 보정, 예측 결과 및 드리프트 근거를 보존합니다. 별도로
-인가된 `governed-execution` 추가 기능만 정확한 후보, 패키지, 결정론적 재생 다이제스트,
+레지스트리를 조립하지 않고 검토, 재생, 보정, 예측 결과 및 분포 변화 근거를 보존합니다. 별도로
+인가된 `governed-execution` 추가 기능만 정확한 후보, 패키지, 항상 같은 결과의 재생 다이제스트,
 FDAI 수정본, 시나리오 세트 및 O7 근거 다이제스트에 대한 독립 검토를 요청할 수 있습니다.
 재시작 시 같은 귀속 정보를 다시 검증하며 중복은 no-op이고 롤백 또는 강등은 레지스트리를
 shadow로 되돌립니다.
@@ -175,7 +175,7 @@ challenger만 기록합니다. 이는 저장된 적격 Pattern의 T1 편입, 새
 현재 보관된 변환 결과를 사용하므로 원본이 삭제되거나 교체돼도 재시작 뒤 적격 상태의 영속
 shadow 복사본이 남지 않습니다. 같은 T1 전체 기한과 요청 전체에 적용하는 차단 조건을
 유지합니다. 호스트 DI와 비교 활성화를 명시해야 하며 기본 비활성 상태에서는 출처 I/O를
-추가하지 않습니다. 기존 감사에는 한도가 있는 다이제스트/건수와 실행, 승격, 운영 입증이
+추가하지 않습니다. 기존 감사에는 한도가 있는 다이제스트/건수와 실행, 실제 적용 전환, 운영 입증이
 false라는 값만 저장합니다. 저장형 인가를 사용한 집중 픽스처는 운영 검증이 아니라 배선을 확인합니다.
 
 독립적인 출처를 순서대로 다시 읽는 것만으로는 전체 상태의 일관성이 보장되지 않습니다. 따라서 최종
@@ -249,7 +249,7 @@ Wilson 신뢰 구간을 분리해 보고합니다. 실행하지 않은 후보에
    영속 집단에서 패턴을 다시 계산합니다. 현재 봉인된 사례 산출물을 검증한 뒤 불변 패턴을
    저장합니다. 조회 시 사례 개정 번호와 산출물을 다시 확인하므로 산출물이 삭제되거나 후보가
    바뀌면 기록을 사용할 수 없습니다. Saga는 저장 스냅샷을 감사합니다. 이는 비활성 패턴의
-   발행과 저장을 완성하지만 규칙 승격이나 새 온톨로지 관계를 추가하지 않습니다.
+   발행과 저장을 완성하지만 규칙 실제 적용 전환이나 새 온톨로지 관계를 추가하지 않습니다.
 
 파생 기록은 원본 삭제와 쓰기를 함께 보호하는 사례 저장소를 사용합니다. Muninn의 보존 틱은
 원본의 최종 삭제 표시 전에 복사된 사례 집단, 스냅샷, 패턴, 발행 표시의 본문을 제거합니다.
@@ -263,13 +263,13 @@ Mimir, 카탈로그 컴파일러에 fixture 사례의 보존 기간과 검토 �
 그래서 `learned_as`(`ObservedOutcome -> Pattern`)에는 생산 가능한 엔드포인트 쌍이 없습니다. Cohort는
 sealed 사례를 `case-history:<case_id>:<revision>:<manifest_digest>`로 인용할 뿐 `ObservedOutcome`
 신원을 받지 않으므로 이 링크는 날조로만 만들 수 있습니다. 언젠가 선언되더라도 검토된 학습 투영으로
-남으며, 학습 기록에서 활성 카탈로그 항목이나 임계값으로 가는 경로를 만들어서는 안 됩니다. 승격은
+남으며, 학습 기록에서 활성 카탈로그 항목이나 임계값으로 가는 경로를 만들어서는 안 됩니다. 실제 적용 전환은
 독립적으로 검토되는 registry의 권한으로 남습니다.
 
 ### Forecast와 Pattern을 선언한 이유
 
 두 타입은 카탈로그가 선언하기 전부터 콘솔 band에 있었기 때문에, 가용성 필터가 아무 신호 없이 둘을
-제외했습니다. 지금 둘을 선언하는 이유는 각각 고정 판테온 소유자와 생산 방식을 이미 갖추었기
+제외했습니다. 지금 둘을 선언하는 이유는 각각 고정된 소유 에이전트와 생산 방식을 이미 갖추었기
 때문입니다. Heimdall은
 [`forecast.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/detection/forecast.rs)에서
 `Forecast`를 생산하고, Norns는 `OperatingPatternCompiler`에서 `Pattern`을 생산합니다. Band에서 두
@@ -301,7 +301,7 @@ sealed 사례를 `case-history:<case_id>:<revision>:<manifest_digest>`로 인용
 | Saga | 결정, 시도, postcondition, 롤백 근거를 덧붙이기합니다. |
 | Muninn | Access-scoped operational 사례 개정 번호를 봉인하고 메타데이터를 인덱싱합니다. |
 | Norns | Balanced 집단을 구성하고 inert `RuleCandidate` 객체를 방출합니다. |
-| Mimir | 후보를 재생하고 활성/challenger 행동을 shadow에서 비교하며 승격 또는 demotion을 통제합니다. |
+| Mimir | 후보를 재생하고 활성/challenger 행동을 shadow에서 비교하며 실제 적용 전환 또는 demotion을 통제합니다. |
 | Forseti | 일반 quality/정책 게이트를 통해 현재 사례와 후보 응답을 판정합니다. |
 | Var | Resolved 상한이 요구할 때 독립적인 사람 승인을 기록합니다. |
 | Thor | 현재 실행 자격이 있는 promoted 액션만 실행합니다. |
@@ -328,7 +328,7 @@ Evaluation 결과는 다음을 모두 제공할 때만 case-history 입력 자�
 
 어댑터는 이 필드를 일반 사례 출처 기록으로 매핑합니다. Hidden oracle 텍스트, 판정자 예상
 답변, 벤치마크 구현 상세, raw 자격 증명은 거부됩니다. 벤치마크 점수는 외부
-검증으로 저장되며 root-cause 라벨이나 승격 결정이 되지 않습니다.
+검증으로 저장되며 root-cause 라벨이나 실제 적용 결정이 되지 않습니다.
 
 ## 운영 대상 흡수
 
@@ -359,7 +359,7 @@ Evaluation 결과는 다음을 모두 제공할 때만 case-history 입력 자�
 
 ## 런타임 재사용
 
-T1은 유사도 순위 전에 결정론적 필터로 이전 사례를 검색합니다.
+T1은 유사도 순위 전에 규칙 기반 필터로 이전 사례를 검색합니다.
 
 1. Resource 타입, 실패 방식, 필수 토폴로지 역할을 일치시킵니다.
 2. Stale 근거, censored 결과, 해결되지 않은 롤백, 정책 escape를 제외합니다.
@@ -385,11 +385,11 @@ T1은 유사도 순위 전에 결정론적 필터로 이전 사례를 검색합�
 | O0 - 계약 고정본 | 구현됨: 정본 operational-case 및 failure-fingerprint 모델과 고정본입니다. | 이름이 다른 두 환경이 같은 지문을 만들고 방식 또는 토폴로지 변경은 다른 지문을 만듭니다. |
 | O1 - 사례 변환 결과 | 구현됨: 변경할 수 없는 입력, 허용 목록 증적 compilation, 변환 결과, artifact-first 쓰기 담당 intake, 범용 메타데이터 영속성, 개정 번호 backfill입니다. | 정본 다이제스트, 민감정보 제거, 바이트 상한, 중복 전달, negative-outcome, StateStore, PostgreSQL, 이전 방식 예측 호환성 테스트가 통과합니다. 어댑터는 룰/액션 카탈로그를 쓰지 않습니다. |
 | O2 - 집단 컴파일러 | 구현됨: Huginn이 strict operational-case 이벤트를 전달하고 Muninn이 범위가 제한된 지문 집단을 봉인 및 저장하며 Norns가 합의와 비율 한도를 거쳐 기존 inert `RuleCandidate` 대응을 발행합니다. | 이름이 다른 같은 지문 사례는 합류하고 다른 방식은 합류하지 않습니다. Success-only 및 raw `ResponseOutcome` 근거는 보류되며 balanced 근거는 변경할 수 없는 개정 번호 인용과 함께 한 번만 발행됩니다. |
-| O3 - 카탈로그 compilation | 선택적인 보호된 AKS one-shot으로 구현했습니다. frozen case는 Huginn에 들어가고 Muninn이 봉인하며 Norns가 비활성 후보를 내보내고 Mimir가 내용 주소 방식 초안 검토 하나를 컴파일하고 게시하며 Saga가 이벤트 chain을 봉인합니다. 비공개 GitHub App 게시자는 정확한 열린 초안, label, head commit과 review document, base, merge 및 auto-merge 상태를 독립적으로 읽습니다. | 실패하거나 충돌하는 증적은 후보를 격리합니다. 동시 재시도는 한 번만 publish하고 해결되지 않은 용량은 제거 없이 backpressure하며 어떤 검토 패키지도 활성화, merge, 승격 또는 관리 리소스 변경 권한을 부여하지 않습니다. |
+| O3 - 카탈로그 compilation | 선택적인 보호된 AKS one-shot으로 구현했습니다. frozen case는 Huginn에 들어가고 Muninn이 봉인하며 Norns가 비활성 후보를 내보내고 Mimir가 내용 주소 방식 초안 검토 하나를 컴파일하고 게시하며 Saga가 이벤트 chain을 봉인합니다. 비공개 GitHub App 게시자는 정확한 열린 초안, label, head commit과 review document, base, merge 및 auto-merge 상태를 독립적으로 읽습니다. | 실패하거나 충돌하는 증적은 후보를 격리합니다. 동시 재시도는 한 번만 publish하고 해결되지 않은 용량은 제거 없이 backpressure하며 어떤 검토 패키지도 활성화, merge, 실제 적용 전환 또는 관리 리소스 변경 권한을 부여하지 않습니다. |
 | O4 - T1 reuse | Core 및 영속성 구현됨: T1은 변경할 수 없는 operational-case 맥락을 저장하고 injected current-evidence 검증기를 받아 실패 지문, 리소스 타입, 토폴로지 역할, 그래프, 소유자, precondition, 신원, 영향 범위, 정책, 예행 실행, 멱등성, 롤백 상태를 다시 확인합니다. 서명은 정본 매개변수와 full 사례 맥락을 연결합니다. 구체적인 Kubernetes 및 Azure 수집기는 O5/O6 연결입니다. | 검증기 또는 근거 누락, stale 또는 변경된 맥락, 안전성 검사 실패는 변경 없이 항상 검토 보류됩니다. Azure는 evaluation 시계 기준 범위가 제한된 캐시 age를 평가하면서 이벤트 인제스트 직전 recent 캐시를 허용합니다. 이전 방식 인시던트 pattern은 기존 동작을 유지합니다. |
 | O5 - AKS 전달 | 구현 및 non-production 실제 운영 검증 완료: 기존 Kubernetes 및 Azure 읽기 경계가 현재 reuse, temporal causality, Dynamic 요청에 근거를 제공합니다. One-pod invalid-image fault는 서버 예행 실행, isolated 이름 공간, 45초 관측 구간을 사용했습니다. | Kubernetes는 `ErrImagePull` 및 `ImagePullBackOff`를 보고했고 Azure Monitor는 pod `Pending`, Log Analytics는 pull 실패와 terminating 근거, Activity Log는 클러스터 수명 주기를 보존했습니다. 이름 공간 삭제로 롤백을 완료하고 one-node 클러스터는 `Stopped` / `Succeeded`로 돌아갔습니다. 운영은 사용 불가로 유지했습니다. |
-| O6 - Azure 리소스 absorption | 구현됨: strict promoted-inventory 스냅샷과 구성된 Azure 메트릭이 Kubernetes 및 non-Kubernetes 리소스 타입에 범용 current-reuse, causal, Dynamic 근거 연결을 제공합니다. | 읽기 전용 non-production Container App 훈련에서 healthy 활성 개정 번호 1개, 복제본 1개, 재시작 0회, administrative 쓰기 없이 동일한 pre/게시 상태를 관측했습니다. 단위 근거는 벤치마크 가져오기 없이 정책/precondition/예행 실행 실패 시 차단, 온톨로지 변환 결과, 범위가 제한된 조회, 결정론적 재시작 재생을 증명합니다. |
-| O7 - 승격 측정 | Core 구현됨: 변경할 수 없는 FDAI 개정 번호, ActionType 다이제스트, 시나리오 사례, 권위 있는 측정 단위, 최신 correction, 정확한 임계값 정책 다이제스트가 고정된 벤치마크와 live-shadow 집단을 결합합니다. Correction은 집단, 사례, 관측 시간, causal 계보를 바꿀 수 없습니다. Audited 멱등적 실행기는 separate Wilson 95% 집단 한계, 서로 다른 실제 운영 일, executed-action 롤백과 완전한 recurrence 구간, zero escape, 검증된 causal 증적, Dynamic 검토 비율을 측정합니다. Closed causal 증적은 confirmed 종결일 때만 조건을 충족합니다. 배포는 근거 출처와 증적/단위 검증기를 연결합니다. | Raw scalar 메트릭은 promote할 수 없습니다. 내용 주소 기반 승격 판정 다이제스트는 근거와 정책 다이제스트를 합성하며, 검토, 증적 저장, 직접 승격 요청, 영속 적용, 재시작 readback은 모두 이 ID를 결속합니다. 임계값을 바꾸려면 새로 검토된 증적이 필요합니다. 실패한 evaluation 감사는 이후 successful 증적을 막지 않고 repeated 증적은 original 승격 시간을 보존하며 저장된 적용은 재시작 후 다시 verify됩니다. 모든 액션별 게이트가 통과해야 별도 검토가 가능하며 현재 훈련은 필요한 action-specific 일과 확신도 샘플 크기가 없어 보류 상태입니다. |
+| O6 - Azure 리소스 absorption | 구현됨: strict promoted-inventory 스냅샷과 구성된 Azure 메트릭이 Kubernetes 및 non-Kubernetes 리소스 타입에 범용 current-reuse, causal, Dynamic 근거 연결을 제공합니다. | 읽기 전용 non-production Container App 훈련에서 healthy 활성 개정 번호 1개, 복제본 1개, 재시작 0회, administrative 쓰기 없이 동일한 pre/게시 상태를 관측했습니다. 단위 근거는 벤치마크 가져오기 없이 정책/precondition/예행 실행 실패 시 차단, 온톨로지 변환 결과, 범위가 제한된 조회, 규칙 기반 재시작 재생을 증명합니다. |
+| O7 - 실제 적용 전환 측정 | Core 구현됨: 변경할 수 없는 FDAI 개정 번호, ActionType 다이제스트, 시나리오 사례, 권위 있는 측정 단위, 최신 correction, 정확한 임계값 정책 다이제스트가 고정된 벤치마크와 live-shadow 집단을 결합합니다. Correction은 집단, 사례, 관측 시간, causal 계보를 바꿀 수 없습니다. Audited 멱등적 실행기는 separate Wilson 95% 집단 한계, 서로 다른 실제 운영 일, executed-action 롤백과 완전한 recurrence 구간, zero escape, 검증된 causal 증적, Dynamic 검토 비율을 측정합니다. Closed causal 증적은 confirmed 종결일 때만 조건을 충족합니다. 배포는 근거 출처와 증적/단위 검증기를 연결합니다. | Raw scalar 메트릭은 promote할 수 없습니다. 내용 주소 기반 실제 적용 판정 다이제스트는 근거와 정책 다이제스트를 합성하며, 검토, 증적 저장, 직접 실제 적용 요청, 영속 적용, 재시작 readback은 모두 이 ID를 결속합니다. 임계값을 바꾸려면 새로 검토된 증적이 필요합니다. 실패한 evaluation 감사는 이후 successful 증적을 막지 않고 repeated 증적은 original 실제 적용 전환 시간을 보존하며 저장된 적용은 재시작 후 다시 verify됩니다. 모든 액션별 게이트가 통과해야 별도 검토가 가능하며 현재 훈련은 필요한 action-specific 일과 확신도 샘플 크기가 없어 보류 상태입니다. |
 
 O0부터 O4까지는 cloud-provider-neutral입니다. O5와 O6는 learned pattern이나 control-loop
 권한 모델을 바꾸지 않고 Azure 근거 연결을 제공합니다.
@@ -429,7 +429,7 @@ O0부터 O2 배치는 Python에서 다음 기반을 구현했습니다. Rust에�
 ## Norns 합의 및 카탈로그 경계
 
 Norns는 카탈로그 또는 임계값을 변경하지 않고 Saga-to-learning 루프를 닫습니다. 모든 출력은 publish
-전에 세 가지 결정론적 내부 perspective를 요구하는 inert `RuleCandidate`입니다.
+전에 세 가지 규칙 기반 내부 perspective를 요구하는 inert `RuleCandidate`입니다.
 
 | Perspective | 범위가 제한된 검사 |
 |-------------|---------------|
@@ -439,10 +439,10 @@ Norns는 카탈로그 또는 임계값을 변경하지 않고 Saga-to-learning �
 
 이 perspective는 에이전트나 버스 principal이 아닙니다. Norns가 sole 쓰기 담당으로 유지됩니다. `3/3` agreement는
 범위가 제한된 `norns_consensus` 하나를 발행하고 disagreement는 free-form reasoning 없이 집계 보류를
-유지합니다. 결정론적 후보 출처에는 repeated 지문, rollback-rate adjustment, 재정의 또는
+유지합니다. 규칙 기반 후보 출처에는 repeated 지문, rollback-rate adjustment, 재정의 또는
 승인 거절, retirement 및 선택적 시나리오 공백이 포함됩니다.
 독립적으로 재현되고 exact versioned 대상 Rule을 가진 의미 수집 공백도 포함됩니다. 해당
-후보는 게시 전에 저장되며 승격 권한을 갖지 않습니다.
+후보는 게시 전에 저장되며 실제 적용 전환 권한을 갖지 않습니다.
 
 Trajectory intake는 검토된 집계만 받습니다. Muninn은 strict operational 사례를 봉인하고 범위가 제한된
 failure-fingerprint 집단을 publish합니다. Norns는 구체화 전에 100개 초과 집단을 차단하고 하나의
@@ -484,7 +484,7 @@ Manifest는 `schema_version: 1.0.0`을 사용하며 정확히 다음 필드를 �
 - `unit_evidence_refs`: 정본 측정 단위 id와 정확한 근거 digest 집합의 매핑입니다.
 
 각 batch는 전체 FDAI 개정 번호, 시나리오 집합 버전, ActionType 이름, 버전 및 digest, 봉인 시각,
-범위가 제한된 record를 바인딩합니다. Record는 정본 시나리오 사례, cohort, 관측 시각, 실행 및
+범위가 제한된 record를 연결합니다. Record는 정본 시나리오 사례, cohort, 관측 시각, 실행 및
 rollback 사실, 재발 구간 상태, causal receipt, Dynamic 검토 상태, 고유 근거 digest를 담습니다.
 Correction은 같은 측정 단위의 `audit_sequence`만 높일 수 있고 cohort, 사례, 관측 시각 또는
 causal 계보를 바꿀 수 없습니다.
@@ -493,7 +493,7 @@ Terraform은 `operational_promotion_measurement_enabled=true`일 때만 Containe
 생성합니다. 배포는 전체 불변 `operational_promotion_measurement_revision`, 절대 경로인
 `operational_promotion_evidence_root`, 상대 경로인 `operational_promotion_manifest`도 제공합니다.
 작업은 기존 managed identity와 Key Vault 기반 StateStore DSN을 재사용합니다. 측정하고 증적을
-저장할 뿐 카탈로그, 승격 registry 또는 실행기 권한은 갖지 않습니다.
+저장할 뿐 카탈로그, 실제 적용 전환 registry 또는 실행기 권한은 갖지 않습니다.
 ## 관련 문서
 
 | 알아볼 내용 | 읽을 문서 |
@@ -501,7 +501,7 @@ Terraform은 `operational_promotion_measurement_enabled=true`일 때만 Containe
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/rules-and-detection/operational-learning-ontology.md) |
 | 공유 서비스, 목표, 결정, 효과 의미 | [FDAI 운영 온톨로지](../architecture/operating-ontology-ko.md) |
 | 변경할 수 없는 사례 개정 번호와 통제된 analysis | [Prediction learning and 사례 이력](prediction-learning-and-case-history-ko.md) |
-| 액션 안전성 및 승격 필드 | [액션 온톨로지](../decisioning/action-ontology-ko.md) |
+| 액션 안전성 및 실제 적용 전환 필드 | [액션 온톨로지](../decisioning/action-ontology-ko.md) |
 | 외부 실행 장치 권한 경계 | [벤치마크 어댑터](../interfaces/benchmark-adapters-ko.md) |
-| Rule 후보 및 승격 거버넌스 | [Rule 거버넌스](rule-governance-ko.md) |
+| Rule 후보 및 실제 적용 전환 거버넌스 | [Rule 거버넌스](rule-governance-ko.md) |
 | 검토된 trajectory intake | [통제된 trajectory datasets](../interfaces/governed-trajectory-datasets-ko.md) |

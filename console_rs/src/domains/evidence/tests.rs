@@ -752,7 +752,7 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
     let ko_drift = crate::repos::evidence::humanize_incident_text_ko(
         "Configuration baseline drift reconciled on resource:compute/vm/vm-02",
     );
-    assert!(ko_drift.contains("기준선 편차"), "got: {ko_drift}");
+    assert!(ko_drift.contains("기준과 달라진 설정"), "got: {ko_drift}");
     assert!(
         !ko_drift.contains("resource:"),
         "raw prefix leaked: {ko_drift}"

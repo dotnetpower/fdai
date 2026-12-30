@@ -48,7 +48,7 @@
           return;
         }
         showToast(decision === "promote"
-          ? opsTx("인시던트로 승격했습니다. 몇 분 안에 인시던트 목록에 나타납니다.", "Promoted to an incident. It appears in the incident list within a few minutes.")
+          ? opsTx("인시던트로 전환했습니다. 몇 분 안에 인시던트 목록에 나타납니다.", "Promoted to an incident. It appears in the incident list within a few minutes.")
           : opsTx("정상 작업으로 기록했습니다.", "Recorded as planned work."));
         window.FdaiParts?.drawer.close();
         opsPanelFetchedAt.delete("incidents");
@@ -61,7 +61,7 @@
         attrs: { "data-alert-decision": decision },
         on: { click: (ev) => decide(ev.currentTarget, decision, impact) },
       });
-      const promote = action("promote", "인시던트로 승격", "Promote to incident",
+      const promote = action("promote", "인시던트로 전환", "Promote to incident",
         opsTx("이 알림으로 인시던트를 등록합니다. 클라우드 리소스는 바꾸지 않습니다.", "Opens an incident from this alert. No cloud resource changes."), true);
       const expected = action("expected", "정상 작업으로 확인", "Mark as planned work",
         opsTx("이 알림을 정상 작업으로 기록하고 닫힌 목록으로 옮깁니다. 같은 일이 다시 생기면 새로 알립니다.", "Records this alert as planned work. The same event raises a new alert."), false);
@@ -177,7 +177,7 @@
       const mapped = bps.map((b) => {
         const stRaw = String(b.state || "draft").toLowerCase();
         const isMat = stRaw === "accepted" || stRaw === "materialized" || Boolean(b.enabled);
-        const stKo = stRaw === "accepted" ? "승인 완료" : (stRaw === "materialized" ? "승격 완료" : (stRaw === "draft" ? "초안" : hMode(b.state)));
+        const stKo = stRaw === "accepted" ? "승인 완료" : (stRaw === "materialized" ? "실제 적용 전환 완료" : (stRaw === "draft" ? "초안" : hMode(b.state)));
         const rawTools = Array.isArray(b.required_tools) && b.required_tools.length ? b.required_tools : ["read-only"];
         const toolsKo = rawTools.map(bpToolKo).join(", ");
         const costUsd = typeof b.estimated_cost_microusd === "number" && b.estimated_cost_microusd > 0
@@ -206,7 +206,7 @@
         const matCnt = mapped.filter((x) => x.state === "materialized").length;
         const draftCnt = mapped.filter((x) => x.state === "draft").length;
         sel.options[0].textContent = `상태: 전체 (${mapped.length})`;
-        sel.options[1].textContent = `승격 완료 (${matCnt})`;
+        sel.options[1].textContent = `실제 적용 전환 완료 (${matCnt})`;
         sel.options[2].textContent = `초안 · 모의 실행 (${draftCnt})`;
       }
       renderBlueprints();
@@ -492,7 +492,7 @@
           id: "onb-db-5",
           done: stewCount >= 15,
           title: `에이전트 스튜어드십 매핑 (${stewCount} / 15 에이전트)`,
-          detail: "판테온 책임 담당자 및 에스컬레이션 경로 확인",
+          detail: "FDAI 에이전트 책임 담당자 및 에스컬레이션 경로 확인",
           link: null,
         },
         {

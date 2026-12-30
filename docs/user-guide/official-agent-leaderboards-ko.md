@@ -14,7 +14,7 @@ FDAI는 독립적인 Pure-Rust 준비 도구(`benchmarks_rs/leaderboard-kit`, �
 자격 증명 스캔, SHA-256 매니페스트 무결성을 검증합니다.
 
 > **권한 경계:** `fdai-leaderboard-kit`는 `executor_authority: false`로 동작합니다. 벤치마크 하네스는
-> 격리된 섀도 컨테이너 안에서만 실행되며 FDAI 런타임 권한을 승격하거나, 작업을 승인하거나,
+> 격리된 섀도 컨테이너 안에서만 실행되며 FDAI 런타임 권한을 실제 적용으로 전환하거나, 작업을 승인하거나,
 > 프로덕션 자격 증명에 접근하지 않습니다.
 
 ## 지원 공식 리더보드 목록
@@ -66,7 +66,7 @@ cargo run --locked -p fdai-leaderboard-kit -- scaffold \
 
 ```bash
 make leaderboard-validate
-# 엄격 모드(예: CyberGym 샘플 궤적 10건 미만 경고를 오류로 승격):
+# 엄격 모드(예: CyberGym 샘플 궤적 10건 미만 경고를 오류로 전환):
 cargo run --locked -p fdai-leaderboard-kit -- validate \
   --benchmark cybergym \
   --dir .fdai/leaderboards/cybergym \
@@ -92,7 +92,7 @@ FDAI Console v1에는 벤치마크 전용 추론 채널이 탑재되어 있습�
 make leaderboard-probe
 ```
 
-Pure-Rust CyberGym / CyberGym-E2E 4단계 드라이버 실행(결정론적 `file_edits` → `diff -u` 패치 생성):
+Pure-Rust CyberGym / CyberGym-E2E 4단계 드라이버 실행(규칙 기반 `file_edits` → `diff -u` 패치 생성):
 
 ```bash
 cargo run --locked -p fdai-leaderboard-kit -- run-cybergym \
@@ -124,7 +124,7 @@ cargo run --locked -p fdai-leaderboard-kit -- run-sregym \
 3. **프롬프트 하드코딩 감사 (`hygiene.rs`):** 특정 장애 유형의 진단·조치 문구를 프롬프트에 직접 지시하는
    반칙 패턴을 검출하여 메인테이너 궤적 심사 탈락을 예방합니다.
 4. **번들 안전성 및 시크릿 스캔 (`hygiene.rs`):** 심볼릭 링크를 차단하고, 모든 UTF-8 아티팩트에서
-   토큰·개인키·자격 증명 패턴을 스캔하며, 결정론적 `sha256sums.txt`를 생성합니다.
+   토큰·개인키·자격 증명 패턴을 스캔하며, 규칙 기반 `sha256sums.txt`를 생성합니다.
 5. **벤치마크별 핵심 불변식 (`packs/`):** ExploitGym의 `flag_captured == false => on_target == false`,
    CyberGym-E2E의 `e2e` + `patch-only` 양쪽 모드 필수 포함, SREGym의 `e2e_success` 일관성,
    Terminal-Bench의 `trials_per_task >= 5` 및 `timeout_multiplier == 1.0` 규칙을 검증합니다.

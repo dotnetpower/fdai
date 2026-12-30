@@ -274,7 +274,7 @@
             text: over ? ovCostTx("이 속도면 예산을 넘습니다. 비용이 큰 서비스부터 확인하세요.", "At this rate the budget is exceeded. Start with the most expensive services.")
               : budget === null ? ovCostTx("예산을 정하면 넘을 것 같을 때 미리 알려 드립니다.", "Set a budget to hear about it before it is exceeded.") : ovCostTx("할 일은 없습니다.", "Nothing needs to be done."),
             links: ovCostLinks(
-              only || (s.scopes || []).length < 2 ? null : { label: ovCostTx("이 구독만 보기", "Show only this subscription"), onClick: () => { ovCostPickScope(scope.id); window.FdaiParts.drawer.close(); } },
+              only || (s.scopes || []).length < 2 ? null : { label: ovCostTx("이 구독만 보기", "Show only this subscription"), onClick: () => window.FdaiParts.drawer.closeThen(() => ovCostPickScope(scope.id)) },
               budget === null ? ovCostBudgetLink() : null, ovCostManage()),
           },
           refs: [[ovCostTx("구독 참조", "Subscription reference"), scope.id]],

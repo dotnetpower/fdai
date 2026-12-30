@@ -223,7 +223,7 @@ describe("agent trajectory projection", () => {
     expect(presentTrajectoryTitle(rcaFlow, "en")).toBe(
       "Virtual Machine required environment tag check (vm-prod-01) - awaiting approval (Add required governance tag)",
     );
-    expect(presentStepSummary(rcaFlow.steps[0]!, "ko")).toContain("필수 거버넌스 태그 추가 조치 권고");
+    expect(presentStepSummary(rcaFlow.steps[0]!, "ko")).toContain("필수 거버넌스 태그 추가 조치 권장 사항");
     expect(presentStepSummary(rcaFlow.steps[1]!, "en")).toContain("Created human approval (HIL) request");
     expect(presentReasonLabel("inventory_baseline_no_rule_match", "ko")).toBe(
       "해당 리소스 유형에 적용할 정책 규칙 없음",

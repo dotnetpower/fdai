@@ -123,10 +123,11 @@
       const { al, reading } = a;
       const source = al.source ? opsAlertSourceKo(al.source) || hRes(al.source) : "";
       const reason = a.reasonCode ? opsReasonText(a.reasonCode) : "";
-      const decided = { promoted: ["인시던트로 승격함", "Promoted to an incident"], expected_work: ["정상 작업으로 확인함", "Marked as planned work"] }[al.disposition];
+      const decided = { promoted: ["인시던트로 전환함", "Promoted to an incident"], expected_work: ["정상 작업으로 확인함", "Marked as planned work"] }[al.disposition];
       const tidied = a.state === "resolved" && !al.disposition && Boolean(al.disposition_reason);
       const auditQuery = leafResourceName(al.resource) || a.target;
       const nowhere = opsTx("대상 기록 없음", "no recorded target");
+      const health = opsHealthAffected(al, formatEventClockWithDate);
       clearDeepLinkNotFound("alert-quality");
       return window.FdaiParts.drawer.open({
         id: a.id,
@@ -134,7 +135,7 @@
         badge: aqSeverity(a.severity),
         meta: opsTx(...(AQ_STATE_TEXT[a.state] || AQ_STATE_TEXT.open)),
         summary: reading.summary ? opsPair(reading.summary) : opsTx(`${a.target || nowhere}에서 확인된 문제: ${reason || a.title}.`, `Problem found on ${a.target || nowhere}: ${reason || a.title.replace(/[.]$/, "")}.`),
-        targets: a.target ? [{ name: a.target, ref: al.resource, icon: iconForResourceType(al.resource) }] : [],
+        targets: health ? health.targets : a.target ? [{ name: a.target, ref: al.resource, icon: iconForResourceType(al.resource) }] : [],
         facts: [
           [opsTx("발생 시각", "Detected"), a.atMs ? formatEventClockWithDate(a.at) : ""],
           source ? [opsTx("감지한 곳", "Detected by"), opsTx(source, opsEnOf(source))] : null,
@@ -147,13 +148,16 @@
           tidied ? [opsTx("일괄 정리", "Closed together"), al.disposition_reason] : null,
           decided ? [opsTx("사람의 판단", "Decision"), [opsPair(decided), al.disposition_reason].filter(Boolean).join(" · ")] : null,
         ].filter(Boolean),
-        sections: a.state === "open" && !al.incident_is_open ? [{ title: opsTx("판단하기", "Decide"), node: mountAlertDecision(a.id, a.title, aqAckButton(a.id)) }] : [],
+        sections: [
+          ...(health ? health.sections : []),
+          a.state === "open" && !al.incident_is_open ? { title: opsTx("판단하기", "Decide"), node: mountAlertDecision(a.id, a.title, aqAckButton(a.id)) } : null,
+        ].filter(Boolean),
         next: {
           ...(a.state === "resolved" ? { text: opsTx("해결된 알림이라 할 일이 없습니다.", "This alert is resolved. Nothing needs to be done.") } : { steps: [opsFixStep(a.reasonCode) || opsPair(reading.next)] }),
           links: [
             a.kind === "unauthorized_change" && !window.fdaiIsPanelDisabled?.("change-calendar") ? { label: opsTx("변경 캘린더 열기", "Open the change calendar"), href: "/operations/change-calendar" } : null,
             al.incident_id ? { label: opsTx("연결된 인시던트 열기", "Open the linked incident"), href: buildPanelItemUrl("incidents", al.incident_id) } : null,
-            auditQuery ? { label: opsTx("관련 운영 이력 검색", "Search the related history"), href: buildAuditSearchUrl(auditQuery) } : null,
+            health ? { label: opsTx("Azure 서비스 상태 열기", "Open Azure Service Health"), href: "https://portal.azure.com/#view/Microsoft_Azure_Health/AzureHealthBrowseBlade/~/serviceIssues" } : auditQuery ? { label: opsTx("관련 운영 이력 검색", "Search the related history"), href: buildAuditSearchUrl(auditQuery) } : null,
           ].filter(Boolean),
         },
         refs: [
@@ -202,7 +206,7 @@
             onOpen: () => openOpsAlert(a, true),
           })),
         }],
-        next: first.state === "resolved" ? null : { steps: [opsFixStep(first.reasonCode) || opsPair(first.reading.next), first.state === "open" ? opsTx("바로 고쳐야 하는 알림은 아래에서 열어 인시던트로 승격하세요.", "Open an alert that needs a fix now and promote it to an incident.") : ""].filter(Boolean) },
+        next: first.state === "resolved" ? null : { steps: [opsFixStep(first.reasonCode) || opsPair(first.reading.next), first.state === "open" ? opsTx("바로 고쳐야 하는 알림은 아래에서 열어 인시던트로 전환하세요.", "Open an alert that needs a fix now and promote it to an incident.") : ""].filter(Boolean) },
         context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", observed_at: first.at, raw_reason: first.kind },
         ask: opsTx(`'${group.name}' 알림이 ${n}건 있어. 공통 원인과 먼저 할 일을 알려 줘.`, `There are ${n} alerts "${group.name}". What is the common cause, and what should be done first?`),
       }, trigger);

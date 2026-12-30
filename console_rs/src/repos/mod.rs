@@ -20,8 +20,10 @@ mod private_aks_commands;
 mod direct_change;
 pub(crate) mod sample_records;
 pub mod private_aks_executor;
+pub mod remediation_deadline;
 pub mod repository_documents;
 pub mod service_health;
 pub mod settings;
+pub mod vulnerability_package;
 #[cfg(test)]
 pub(crate) mod test_graph;

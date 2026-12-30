@@ -373,7 +373,7 @@
          <p class="chat-side-note">${esc(tUi("질문을 보내면 여기에서 질문을 다시 찾고, 답변이 참고한 출처를 볼 수 있습니다.", "When you ask, your questions and the sources of the answers appear here."))}</p>`
       : `<h4 class="chat-side-head">${esc(tUi("이 대화의 질문", "Questions in this conversation"))}<span data-i18n-skip>${questions.length}</span></h4>
          <ol class="chat-side-outline">
-           ${questions.map((q, i) => `<li><button type="button" data-chat-question="${i}" title="${esc(q.text)}"><span class="chat-side-num" aria-hidden="true">${i + 1}</span><span class="chat-side-text" data-i18n-skip>${esc(q.text)}</span></button></li>`).join("")}
+           ${questions.map((q, i) => `<li><button type="button" data-i18n-skip data-chat-question="${i}" title="${esc(q.text)}"><span class="chat-side-num" aria-hidden="true">${i + 1}</span><span class="chat-side-text" data-i18n-skip>${esc(q.text)}</span></button></li>`).join("")}
          </ol>
          ${sources.length ? `
          <h4 class="chat-side-head">${esc(tUi("참고한 출처", "Sources used"))}<span data-i18n-skip>${sources.length}</span></h4>
@@ -435,7 +435,7 @@
       ? Number(value).toLocaleString()
       : tUi("미측정", "Not measured"));
     const row = (panel, label, value) => `<a class="chat-side-stat" href="${esc(panelUrl(panel))}"><span>${esc(label)}</span>${value == null ? CHAT_SIDE_ICONS.go : `<strong data-i18n-skip>${esc(value)}</strong>`}</a>`;
-    const screen = currentPanelTitle === activeDomainLabel ? currentPanelTitle : `${activeDomainLabel} / ${currentPanelTitle}`;
+    const screen = currentPanelTitle === menuDomainLabel() ? currentPanelTitle : `${menuDomainLabel()} / ${currentPanelTitle}`;
     const middle = `
         <section class="chat-side-sec">
           <h4 class="chat-side-head">${esc(tUi("운영 현황", "Operations now"))}</h4>

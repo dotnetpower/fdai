@@ -201,5 +201,5 @@ Service, 문서 서비스, Isolated Executor 및 운영 A3 edge는 바뀌지 않
 |-------------|------|
 | 서비스 설계와 실패 동작 | [시스템 지식 서비스](../roadmap/interfaces/system-knowledge-service-ko.md) |
 | 비공개 배포 runner | [배포 및 온보딩](../roadmap/deployment/deploy-and-onboard-ko.md) |
-| 서비스 승격 gate | [서비스 승격 및 데이터 소유권](../roadmap/architecture/service-graduation-and-ownership-ko.md) |
+| 서비스 전환 gate | [서비스 전환 및 데이터 소유권](../roadmap/architecture/service-graduation-and-ownership-ko.md) |
 | 운영 Teams 대화 | [운영 A3 채널 런타임](../roadmap/interfaces/production-a3-channel-runtime-ko.md) |

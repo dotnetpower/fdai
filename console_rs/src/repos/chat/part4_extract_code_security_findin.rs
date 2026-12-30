@@ -395,105 +395,96 @@ pub(super) async fn extract_code_security_findings_stage(
         // Also include latest Pure-Rust `code_security_scan_run` issues (`fdai-code-analyzer` / `fdai-sca`)
         // so AI Chat answers reflect live local Deep SAST & Reachable SCA findings alongside legacy state_kv.
         if wants_cs {
-            let scan_run_sql = "SELECT DISTINCT ON (repo_id) repo_id, issues_json::text, \
-                                to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                                FROM code_security_scan_run ORDER BY repo_id, started_at DESC LIMIT 6";
-            if let Ok(sr) = db.query_single_readonly(scan_run_sql).await {
-                for row in &sr.rows {
-                    let repo_name = cell_str(row, 0);
-                    let updated_at = cell_str(row, 2);
-                    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&cell_str(row, 1))
-                    else {
+            for (repo_name, updated_at, items) in crate::repos::code_security_enterprise::newest_run_issues(db).await {
+                for iss in &items {
+                    let Some(obj) = iss.as_object() else {
                         continue;
                     };
-                    for iss in items.iter().take(200) {
-                        let Some(obj) = iss.as_object() else {
-                            continue;
-                        };
-                        let get_s = |keys: &[&str]| -> String {
-                            for k in keys {
-                                if let Some(s) = obj.get(*k).and_then(Value::as_str) {
-                                    let t = s.trim();
-                                    if !t.is_empty() {
-                                        return t.to_string();
-                                    }
+                    let get_s = |keys: &[&str]| -> String {
+                        for k in keys {
+                            if let Some(s) = obj.get(*k).and_then(Value::as_str) {
+                                let t = s.trim();
+                                if !t.is_empty() {
+                                    return t.to_string();
                                 }
                             }
-                            String::new()
-                        };
-                        let issue_id = get_s(&["issue_id", "id"]);
-                        if !issue_id.is_empty()
-                            && !seen_issue_ids.insert(issue_id.to_ascii_lowercase())
-                        {
-                            continue;
                         }
-                        let mut advisory_ids: Vec<String> = obj
-                            .get("advisory_ids")
-                            .and_then(Value::as_array)
-                            .map(|a| {
-                                a.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(|s| s.trim().to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let rule_id = get_s(&["rule_id", "rule"]);
-                        if (rule_id.starts_with("CVE-")
-                            || rule_id.starts_with("GHSA-")
-                            || rule_id.starts_with("RUSTSEC-"))
-                            && !advisory_ids
-                                .iter()
-                                .any(|x| x.eq_ignore_ascii_case(&rule_id))
-                        {
-                            advisory_ids.insert(0, rule_id.clone());
-                        }
-                        let code_reach = get_s(&["code_reachability"]);
-                        let mut title = get_s(&["title", "summary"]);
-                        if !code_reach.is_empty() && !title.contains(&code_reach) {
-                            title = format!("{title} [{code_reach}]");
-                        }
-                        let fixed_version = get_s(&["fixed_version", "patched_version"]);
-                        let remediation = if !fixed_version.is_empty() {
-                            format!(
-                                "권고 패치 버전 {fixed_version} 이상으로 업그레이드 후 재스캔 검증"
-                            )
-                        } else {
-                            get_s(&["priority_rationale"])
-                        };
-                        let candidate = ChatCodeSecurityRow {
-                            repo: repo_name.clone(),
-                            issue_id,
-                            rule_id,
-                            severity: get_s(&["severity"]),
-                            priority: get_s(&["priority"]),
-                            package_name: get_s(&["package_name", "package"]),
-                            package_version: get_s(&["installed_version", "package_version"]),
-                            fixed_version,
-                            file_path: get_s(&["file_path", "path"]),
-                            line: obj.get("start_line").and_then(Value::as_i64),
-                            advisory_ids,
-                            title,
-                            remediation,
-                            updated_at: updated_at.clone(),
-                        };
-                        let mut score = score_finding(&candidate);
-                        if code_reach == "reachable" {
-                            score += 12;
-                        }
-                        if matches!(
-                            candidate.severity.to_ascii_lowercase().as_str(),
-                            "critical" | "p0"
-                        ) {
-                            score += 5;
-                        } else if matches!(
-                            candidate.severity.to_ascii_lowercase().as_str(),
-                            "high" | "p1"
-                        ) {
-                            score += 3;
-                        }
-                        scored.push((score.max(1), candidate));
+                        String::new()
+                    };
+                    let issue_id = get_s(&["issue_id", "id"]);
+                    if !issue_id.is_empty()
+                        && !seen_issue_ids.insert(issue_id.to_ascii_lowercase())
+                    {
+                        continue;
                     }
+                    let mut advisory_ids: Vec<String> = obj
+                        .get("advisory_ids")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let rule_id = get_s(&["rule_id", "rule"]);
+                    if (rule_id.starts_with("CVE-")
+                        || rule_id.starts_with("GHSA-")
+                        || rule_id.starts_with("RUSTSEC-"))
+                        && !advisory_ids
+                            .iter()
+                            .any(|x| x.eq_ignore_ascii_case(&rule_id))
+                    {
+                        advisory_ids.insert(0, rule_id.clone());
+                    }
+                    let code_reach = get_s(&["code_reachability"]);
+                    let mut title = get_s(&["title", "summary"]);
+                    if !code_reach.is_empty() && !title.contains(&code_reach) {
+                        title = format!("{title} [{code_reach}]");
+                    }
+                    let fixed_version = get_s(&["fixed_version", "patched_version"]);
+                    let remediation = if !fixed_version.is_empty() {
+                        format!(
+                            "권장 패치 버전 {fixed_version} 이상으로 업그레이드 후 재스캔 검증"
+                        )
+                    } else {
+                        get_s(&["priority_rationale"])
+                    };
+                    // All images share one repository, so the image is what tells them apart.
+                    let image = get_s(&["image_target"]);
+                    let candidate = ChatCodeSecurityRow {
+                        repo: if image.is_empty() { repo_name.clone() } else { image.trim_start_matches("registry://").to_string() },
+                        issue_id,
+                        rule_id,
+                        severity: get_s(&["severity"]),
+                        priority: get_s(&["priority"]),
+                        package_name: get_s(&["package_name", "package"]),
+                        package_version: get_s(&["installed_version", "package_version"]),
+                        fixed_version,
+                        file_path: get_s(&["file_path", "path"]),
+                        line: obj.get("start_line").and_then(Value::as_i64),
+                        advisory_ids,
+                        title,
+                        remediation,
+                        updated_at: updated_at.clone(),
+                    };
+                    let mut score = score_finding(&candidate);
+                    if code_reach == "reachable" {
+                        score += 12;
+                    }
+                    if matches!(
+                        candidate.severity.to_ascii_lowercase().as_str(),
+                        "critical" | "p0"
+                    ) {
+                        score += 5;
+                    } else if matches!(
+                        candidate.severity.to_ascii_lowercase().as_str(),
+                        "high" | "p1"
+                    ) {
+                        score += 3;
+                    }
+                    scored.push((score.max(1), candidate));
                 }
             }
         }
@@ -572,4 +563,31 @@ pub(super) async fn extract_code_security_findings_stage(
     };
 
     code_security_findings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_same_vulnerability_in_two_images_is_found_in_both() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_image_runs", &[], &[]).await;
+        // Both images were checked before images had an identity of their own, the first one twice.
+        graph
+            .run(
+                "CREATE TABLE code_security_scan_run (run_id text, repo_id text, coverage_receipt jsonb, issues_json jsonb, started_at timestamptz); \
+                 INSERT INTO code_security_scan_run SELECT 'r' || n, 'container-image', \
+                   jsonb_build_object('image_target', 'registry://reg.example/' || image), \
+                   jsonb_build_array(jsonb_build_object('issue_id', 'CS-SCA-1', 'image_target', 'registry://reg.example/' || image, \
+                     'severity', 'high', 'package_name', 'openssl', 'advisory_ids', jsonb_build_array(cve))), NOW() - n * INTERVAL '1 hour' \
+                 FROM (VALUES (1, 'a:1', 'CVE-2026-1'), (2, 'b:1', 'CVE-2026-1'), (3, 'a:1', 'CVE-2026-9')) v(n, image, cve)",
+            )
+            .await;
+        let found = extract_code_security_findings_stage(&graph.db, "코드 보안 취약점 CVE-2026-1 CVE-2026-9 openssl", &[], None, None).await;
+        graph.remove().await;
+        let mut images: Vec<(&str, &str)> = found.iter().filter(|r| r.package_name == "openssl").map(|r| (r.repo.as_str(), r.advisory_ids[0].as_str())).collect();
+        images.sort_unstable();
+        assert_eq!(images, [("reg.example/a:1", "CVE-2026-1"), ("reg.example/b:1", "CVE-2026-1")]);
+    }
 }

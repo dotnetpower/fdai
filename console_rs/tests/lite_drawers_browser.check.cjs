@@ -29,7 +29,7 @@ const WITHOUT_ITEMS = new Set(["/settings/general", "/chat",
   // The component catalogue shows samples that open nothing on purpose.
   "/labs/components-overview", "/labs/components-drawer", "/labs/components-actions", "/labs/components-data", "/labs/components-chat", "/labs/components-visuals"]);
 // Tabs with lists of their own. Each is opened and clicked like a screen.
-const TABS = { "/governance/rules": ["ask", "rules", "watch", "std&view=mcsb", "vuln", "vuln&view=lens", "vuln&view=policy", "adv"], "/overview/cost-governance": ["efficiency", "cases"] };
+const TABS = { "/settings/environment": ["&view=vulnerability-data"], "/governance/rules": ["ask", "rules", "watch", "std&view=mcsb", "vuln", "vuln&view=lens", "vuln&view=policy", "adv"], "/overview/cost-governance": ["efficiency", "cases"], "/evidence/reports": ["report&view=report"], "/governance/ontology": ["schema", "lineage", "lineage&stage=2", "instances&root=*"] };
 const STREAM = /\/stream|\/pulse$/;
 
 const MAIN_TEXT = () => (document.querySelector("main") || document.body).innerText;
@@ -57,7 +57,7 @@ function options(argv, round = { screens: liteScreens, known: KNOWN, answers: FI
     data: read("--data", ""), console: read("--console", ""), lang: read("--lang", "ko"), out: read("--out", ""), allPictures: argv.includes("--all-pictures"),
     width: Number(read("--width", 1440)), perKind: Number(read("--per-kind", 3)),
     known: round.known, answers: round.answers,
-    screens: round.screens().flatMap((p) => [p, ...(TABS[p] || []).map((tab) => `${p}?tab=${tab}`)]).filter((p) => !only.length || only.some((o) => o === p || o === p.split("?")[0] || p.endsWith(`/${o}`))),
+    screens: round.screens().flatMap((p) => [p, ...(TABS[p] || []).map((tab) => `${p}?tab=${tab}`)]).filter((p) => !only.length || only.some((o) => o === p || o === p.split("?")[0] || p.split("?")[0].endsWith(`/${o}`))),
   };
 }
 
@@ -167,6 +167,8 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
       const beforeUrl = page.url();
       const press = async () => {
         await page.locator("[data-drawer-check]").evaluate((e) => e.scrollIntoView({ block: "center" }), undefined, { timeout: 2500 });
+        // A canvas does not scroll: it brings a card into view when the keyboard reaches it.
+        await page.locator("[data-drawer-check]").evaluate((n) => n.closest(".fp-canvas") && n.focus({ focusVisible: true })).catch(() => {});
         await page.locator("[data-drawer-check]").click({ timeout: 2500 });
       };
       try {

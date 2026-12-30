@@ -136,13 +136,15 @@ pub(super) fn arm_scope_depth(scope: &str) -> (u8, &'static str) {
 
 pub(super) fn expected_scope_depth(scope_kind: &str) -> u8 {
     match scope_kind.trim().to_ascii_lowercase().as_str() {
+        // The person who installs picks subscriptions, resource groups or a management group.
+        "watched_scope" | "management_group_or_target_subscriptions" => 0,
         "subscription" | "target_subscriptions" => 1,
         "app_resource_group"
         | "target_resource_group"
         | "ops_resource_group"
         | "dr_resource_group"
         | "resource_group" => 2,
-        "key_vault_secret" | "event_hubs_topic" => 4,
+        "key_vault_secret" | "event_hubs_topic" | "storage_container" => 4,
         _ => 3,
     }
 }
@@ -321,7 +323,7 @@ pub(super) fn evaluate_per_subscription_gaps(
             exp.optional_flag.is_none()
                 && matches!(
                     exp.scope_kind.as_str(),
-                    "subscription" | "target_subscriptions"
+                    "subscription" | "target_subscriptions" | "watched_scope"
                 )
         })
         .map(|exp| exp.role_name.as_str())
@@ -330,9 +332,12 @@ pub(super) fn evaluate_per_subscription_gaps(
         return Vec::new();
     }
     let mut roles_by_sub: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // A role on a management group holds for every subscription. A role on a registry or a secret of
+    // FDAI does not make its subscription a watched one.
+    let everywhere: Vec<&str> = assignments.iter().filter(|(ra, _)| arm_scope_depth(&ra.scope).0 == 0).map(|(ra, _)| ra.role_name.as_str()).collect();
     for &(ra, _) in assignments {
         let sub = extract_subscription_from_arm_id(&ra.scope);
-        if !sub.is_empty() {
+        if !sub.is_empty() && arm_scope_depth(&ra.scope).0 == 1 {
             roles_by_sub
                 .entry(sub)
                 .or_default()
@@ -349,6 +354,8 @@ pub(super) fn evaluate_per_subscription_gaps(
             .filter(|req| {
                 !present_roles
                     .iter()
+                    .map(String::as_str)
+                    .chain(everywhere.iter().copied())
                     .any(|act| role_satisfies_expected(act, req))
             })
             .map(|s| (*s).to_string())
@@ -529,7 +536,7 @@ pub(super) fn evaluate_deployment_readiness(inputs: &ReadinessInputs) -> Deploym
             status: "blueprint".to_string(),
             title_ko: "미등록 고권한 MI 0건".to_string(),
             title_en: "Zero Unmatched Privileged MIs".to_string(),
-            detail_ko: "매니페스트 외부 FDAI MI의 고권한(Contributor/Owner/UAA) 드리프트를 차단합니다."
+            detail_ko: "매니페스트 외부 FDAI MI의 고권한(Contributor/Owner/UAA) 추가를 차단합니다."
                 .to_string(),
             detail_en: "Flags unregistered FDAI MIs holding Owner/Contributor/Admin roles."
                 .to_string(),
@@ -735,15 +742,22 @@ pub(super) fn build_remediation_cli(
         }
     }
     if !missing_required_roles.is_empty() {
-        lines.push(format!(
-            "# [HUMAN REVIEW REQUIRED] Missing required role(s) [{}] — inspect Terraform module {}:",
-            missing_required_roles.join(", "),
-            entry.terraform_module
-        ));
-        lines.push(format!(
-            "terraform -chdir=infra plan -var='enable_{}=true'",
-            entry.enable_flag.trim_start_matches("enable_")
-        ));
+        if entry.terraform_module.starts_with("scripts/") {
+            lines.push(format!(
+                "# Missing required role(s) [{}]: grant them in the Console, or run the update of the Hub again.",
+                missing_required_roles.join(", ")
+            ));
+        } else {
+            lines.push(format!(
+                "# [HUMAN REVIEW REQUIRED] Missing required role(s) [{}] — inspect Terraform module {}:",
+                missing_required_roles.join(", "),
+                entry.terraform_module
+            ));
+            lines.push(format!(
+                "terraform -chdir=infra plan -var='enable_{}=true'",
+                entry.enable_flag.trim_start_matches("enable_")
+            ));
+        }
     }
     if !unexpected_roles.is_empty() {
         lines.push("# [AUDIT REVIEW] Unexpected extra role(s) not declared in manifest:".to_string());
@@ -1023,6 +1037,7 @@ mod deployment_identity_audit_tests {
             role_definition_id: String::new(),
             role_name: "Reader".to_string(),
             scope: "/subscriptions/11111111-1111-1111-1111-111111111111".to_string(),
+            ..Default::default()
         };
         let kv_vault_secret_user = ObservedRoleAssignment {
             principal_id: "pid-op".to_string(),
@@ -1030,6 +1045,7 @@ mod deployment_identity_audit_tests {
             role_definition_id: String::new(),
             role_name: "Key Vault Secrets User".to_string(),
             scope: "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.KeyVault/vaults/kv-fdai".to_string(),
+            ..Default::default()
         };
         let log_extra = ObservedRoleAssignment {
             principal_id: "pid-op".to_string(),
@@ -1037,6 +1053,7 @@ mod deployment_identity_audit_tests {
             role_definition_id: String::new(),
             role_name: "Log Analytics Reader".to_string(),
             scope: "/subscriptions/11111111-1111-1111-1111-111111111111".to_string(),
+            ..Default::default()
         };
 
         let pairs = vec![

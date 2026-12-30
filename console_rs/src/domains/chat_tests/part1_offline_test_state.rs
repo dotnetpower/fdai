@@ -581,7 +581,7 @@ pub(super) fn chat_nameless_ontology_entities_format_natural_display_names() {
             "BenchmarkValidation",
             ""
         ),
-        "벤치마크 검증 (0122ce51c2)"
+        "진단 시험 (0122ce51c2)"
     );
     assert_eq!(
         display_name_for_entity("class.compute-resource", "ResourceClass", ""),

@@ -22,6 +22,9 @@ const MAX_CODES_IN_BODY: usize = 12;
 pub struct ToldAlert {
     target: String,
     title: String,
+    /// Records of earlier versions have none.
+    #[serde(default)]
+    title_ko: String,
     told_at_ms: i64,
     last_seen_ms: i64,
     severity: AttackPathSeverity,
@@ -156,6 +159,7 @@ pub(super) fn messages(
             let entry = told.entry(alert.dedup_key.clone()).or_insert_with(|| ToldAlert {
                 target: target.clone(),
                 title: alert.title_en.clone(),
+                title_ko: alert.title_ko.clone(),
                 told_at_ms: now_ms,
                 last_seen_ms: now_ms,
                 severity: alert.severity,
@@ -208,6 +212,10 @@ fn corrected(told: &mut BTreeMap<String, ToldAlert>, subscription_id: &str, now_
                 scope: String::from(subscription_id),
                 title: format!("[FDAI RESOLVED] No longer found: {}", first.title),
                 body: format!("`{target}` was checked for an hour without these findings: {}.", codes.join(", ")),
+                korean: Some(first.title_ko.as_str()).filter(|title| !title.is_empty()).map(|title| {
+                    let plain = title.rsplit("] ").next().unwrap_or(title);
+                    (format!("더 이상 발견되지 않습니다: {plain}"), format!("{target}을(를) 한 시간 동안 다시 확인했습니다."))
+                }),
                 recommended_action: String::from("verify_recovery_and_archive"),
                 requires_hil_approval: false,
             }
@@ -221,10 +229,11 @@ fn message(
     dedup_key: String,
     others: &[&SecurityAlertNotification],
 ) -> AdminAlertSignal {
-    let mut body = alert.body_en.clone();
+    let (mut body, mut more_ko) = (alert.body_en.clone(), String::new());
     if !others.is_empty() {
         let codes: BTreeSet<&str> = others.iter().map(|other| code_of(&other.title_en)).collect();
         let shown: Vec<&str> = codes.iter().take(MAX_CODES_IN_BODY).copied().collect();
+        more_ko = format!(" | 같은 리소스의 다른 문제 {}건: {}", others.len(), shown.join(", "));
         body.push_str(&format!(" | {} more finding(s) on the same resource: {}", others.len(), shown.join(", ")));
     }
     AdminAlertSignal {
@@ -234,6 +243,7 @@ fn message(
         scope: String::from(subscription_id),
         title: alert.title_en.clone(),
         body,
+        korean: Some((alert.title_ko.clone(), format!("{}{more_ko}", alert.body_ko))),
         recommended_action: if alert.proposed_action_types.is_empty() {
             String::from("inspect_and_contain")
         } else {

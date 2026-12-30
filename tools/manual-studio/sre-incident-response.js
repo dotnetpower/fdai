@@ -338,7 +338,7 @@ export function buildSreIncidentResponseDeck({ sourceLabel, statusLabel }) {
           <div class="sre-delivery-path">
             <header><small>진행 경로</small><strong>첫 검증 시나리오에서 운영 확장까지</strong></header>
             <ol><li><small>01</small><strong>기준선</strong><span>현재 절차와 시간</span></li><li><small>02</small><strong>관찰 모드</strong><span>판단 품질 비교</span></li><li><small>03</small><strong>통제 실행</strong><span>작은 범위와 승인</span></li><li><small>04</small><strong>성과 검토</strong><span>확장 · 유지 · 축소</span></li></ol>
-            <aside><small>시작 방법</small><strong>첫 검증 시나리오 1개 선택</strong><p>예: 배포 직후 오류 증가, 인증서 만료, 용량 임계치 대응</p><b>산출물: 기준선 + 통합 설계 + 복구 계획 + 운영 증적 + 결과 보고서</b></aside>
+            <aside><small>시작 방법</small><strong>첫 검증 시나리오 1개 선택</strong><p>예: 배포 직후 오류 증가, 인증서 만료, 용량 임계치 대응</p><b>산출물: 기준선 + 통합 설계 + 복구 계획 + 운영 근거 + 결과 보고서</b></aside>
           </div>
         </section>`,
     }),

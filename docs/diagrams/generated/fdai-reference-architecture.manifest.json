@@ -249,7 +249,7 @@
       },
       "description": {
         "en": "Deterministic policy evaluation and bounded inventory queries",
-        "ko": "결정론적 policy 평가 및 범위가 제한된 inventory query"
+        "ko": "규칙 기반 policy 평가 및 범위가 제한된 inventory query"
       }
     },
     {

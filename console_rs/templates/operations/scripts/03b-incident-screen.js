@@ -129,7 +129,7 @@
           : Object.keys(INC_SEVERITY).map((key) => [opsTx(...INC_SEVERITY[key]), incCount(view.rows.filter((it) => it.sevKey === key).length)]),
         sections: [{
           title: opsTx("장애 목록", "Incidents"),
-          list: view.rows.map((it) => ({ name: it.title, sub: [incSubLine(it), it.shortTime].filter(Boolean).join(" · "), badge: incBadge(it), onOpen: () => { window.FdaiParts.drawer.close(); resetIncidentFilters(); selectIncident(it.id); } })),
+          list: view.rows.map((it) => ({ name: it.title, sub: [incSubLine(it), it.shortTime].filter(Boolean).join(" · "), badge: incBadge(it), onOpen: () => window.FdaiParts.drawer.closeThen(() => { resetIncidentFilters(); selectIncident(it.id); }) })),
           empty: opsTx("해당하는 장애가 없습니다.", "No incident here."),
         }],
         next: view.rows.length && kind !== "done" ? { text: kind === "owner" ? opsTx("장애를 고른 뒤 '상태, 담당자, 예외'에서 담당자를 정하세요.", "Choose an incident and name an owner under \"State, owner, exception\".") : opsTx("맨 위 장애부터 열어 원인과 조치 방법을 확인하세요.", "Open the first incident and check its cause and what to do.") } : null,
@@ -288,15 +288,16 @@
     }
 
     function openApprovalOf(id) {
-      window.FdaiParts.drawer.close();
-      selectedHilId = id;
-      renderHilQueue();
-      if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("hil-queue");
-      else location.hash = "tab=hil-queue";
-      window.setTimeout(() => {
-        reflectSelectedItemUrl(id);
-        applyDeepLinkSelection("hil-queue", id);
-      }, 40);
+      window.FdaiParts.drawer.closeThen(() => {
+        selectedHilId = id;
+        renderHilQueue();
+        if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("hil-queue");
+        else location.hash = "tab=hil-queue";
+        window.setTimeout(() => {
+          reflectSelectedItemUrl(id);
+          applyDeepLinkSelection("hil-queue", id);
+        }, 40);
+      });
     }
 
     let incDrawerPart = "";

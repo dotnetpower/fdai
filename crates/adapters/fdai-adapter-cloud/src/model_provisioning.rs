@@ -1661,7 +1661,7 @@ impl KeylessAzureAdapter {
             "fdai-t1-latency-probe",
             format!("probe:{}:{}", cfg.deployment, ts / 60),
             fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BackgroundProbe,
-            &cfg.deployment,
+            &self.billed_model(cfg).await,
             64,
             256,
         )

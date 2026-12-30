@@ -1,17 +1,17 @@
 ---
-title: Phase 1 - 규칙 카탈로그와 T0 결정론적 엔진
+title: Phase 1 - 규칙 카탈로그와 T0 규칙 기반 엔진
 translation_of: phase-1-rule-catalog-t0.md
 translation_source_sha: ae2ef34410593a117e00678680df32030bc4d60f
 translation_revised: 2026-11-30
 ---
 
-# 단계 1 - 규칙 카탈로그와 T0 결정론적 엔진
+# 단계 1 - 규칙 카탈로그와 T0 규칙 기반 엔진
 
-> **Pure-Rust 워크스페이스 전환:** [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 T0 결정론적 엔진과 규칙 카탈로그 파이프라인은 `rule-catalog/` 및 `policies/` 위에서 `crates/core/fdai-domain-core/`와 `services_rs/core-control-plane/`으로 실행합니다.
+> **Pure-Rust 워크스페이스 전환:** [ADR-0005](../architecture/decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라 T0 규칙 기반 엔진과 규칙 카탈로그 파이프라인은 `rule-catalog/` 및 `policies/` 위에서 `crates/core/fdai-domain-core/`와 `services_rs/core-control-plane/`으로 실행합니다.
 
-**목표**: LLM 없이 이벤트의 다수를 해결하는 결정론적 코어(T0) 를 세우고, 첫 자율 버티컬 -
+**목표**: LLM 없이 이벤트의 다수를 해결하는 규칙 기반 코어(T0) 를 세우고, 첫 자율 버티컬 -
 변경 안전성 - 를 완전히 **shadow 모드**(판정자와 로그, 실행 없음) 로 딜리버리. 이 단계는
-커버리지와 측정을 구축, 강제(적용) 아님; 강제 적용 승격은 범위 밖이며
+커버리지와 측정을 구축, 강제(적용) 아님; 강제 적용 전환은 범위 밖이며
 [phase-2-quality-and-t1-ko.md](phase-2-quality-and-t1-ko.md) 소속.
 
 이 단계는
@@ -31,7 +31,7 @@ translation_revised: 2026-11-30
 
 ## 범위
 
-- **범위 내**: 규칙 카탈로그 스키마와 컬렉터, T0 결정론 엔진(policy-as-code + what-if + 표류),
+- **범위 내**: 규칙 카탈로그 스키마와 컬렉터, T0 규칙 기반 엔진(policy-as-code + what-if + 표류),
   shadow-mode remediation-PR 생성, 변경 안전성을 위한 out-of-band 변경 감지.
 - **범위 밖**: 어떤 enforce-mode 실행, auto-revert, T1/T2 티어, LLM quality 게이트, 지속적 규칙-
   업데이트 파이프라인 - 모두 단계 2로 연기.
@@ -71,7 +71,7 @@ translation_revised: 2026-11-30
   `remediate.enable-tde`. 각각 `default_mode: shadow` + 측정 가능한 `promotion_gate` 선언;
   로더 가 부하 시점에 shadow-first 불변식을 강제하여 실수로 `default_mode: enforce` 가
   배송되는 것을 차단.
-- **T0 결정론 엔진**: policy-as-code 게이트(OPA/Rego) + what-if(예행 실행) + 표류 감지, 모든
+- **T0 규칙 기반 엔진**: policy-as-code 게이트(OPA/Rego) + what-if(예행 실행) + 표류 감지, 모든
   이벤트에 대해 판정과 인용 규칙 id 발행.
   사전 권한 근거는 control loop에 주입된 clock을 사용하므로 고정 replay는 host wall clock이
   아니라 작업 생성 및 감사와 동일한 시간축에서 최신성을 평가합니다.
@@ -107,7 +107,7 @@ Phase 1은 소스 가져오기, 내용 기반 주소 스냅샷 보존, 파서 �
 Phase 2는 shadow 평가, 회귀, Mimir가 통제하는 catalog-as-code 검토, 활성화, 마지막 정상 개정으로
 롤백을 소유합니다. 수집 검토 패키지는 출처 이력과 `grants_authority=false`를 전달하며 이를
 병합하거나 저장해도 런타임 카탈로그를 변경할 수 없습니다. 첫 설계에서는 수집기 출력을 Phase 1에서
-직접 승격하는 방안을 검토했습니다. 이 방식은 관측과 카탈로그 권한을 결합하고 검토를 우회합니다.
+직접 실제 적용으로 전환하는 방안을 검토했습니다. 이 방식은 관측과 카탈로그 권한을 결합하고 검토를 우회합니다.
 수정된 설계는 검토 아티팩트를 비활성 상태로 유지하고 활성화를 별도 Phase 2 전환으로 만듭니다.
 
 ## 규칙 카탈로그
@@ -125,7 +125,7 @@ Phase 2는 shadow 평가, 회귀, Mimir가 통제하는 catalog-as-code 검토, 
 | `severity` | enum | `critical` > `high` > `medium` > `low` (우선순위 주도) |
 | `category` | enum | 도메인 그룹(예: `security`, `reliability`, `cost`, `config-drift`) |
 | `resource-type` | CSP-중립 문자열 | 벤더 특이 ARM 경로가 아닌 정규화된 대상 타입 |
-| `check-logic` | 참조/expr | 결정론적 조건식 (OPA/Rego 모듈 참조 또는 표현식) |
+| `check-logic` | 참조/expr | 규칙 기반 조건식 (OPA/Rego 모듈 참조 또는 표현식) |
 | `remediation` | 참조 | IaC/PR 차이 생산하는 교정 템플릿 |
 | `remediates` | ActionType id (M:1) | 온톨로지 전달: 매치 시 이 규칙이 제안하는 `ActionType`. 부하 시점에 [`rule-catalog/action-types/`](../../../rule-catalog/action-types) 와 교차 검증; 선택적 `alternatives[]` 는 T2 quality 게이트 만 swap 가능한 대안을 우선순위대로 나열 |
 | `provenance` | 객체 | 소스 URL/커밋, imported-at 타임스탬프, 매핑 저자 |
@@ -148,7 +148,7 @@ CSP-중립 어휘로 정규화되어 한 프로바이더용으로 작성된 규�
 
 ### 중복제거, 충돌, 우선순위
 
-여러 소스가 하나의 이벤트에 대해 겹치는 규칙을 발행하는 것은 흔함. 해결은 결정론적:
+여러 소스가 하나의 이벤트에 대해 겹치는 규칙을 발행하는 것은 흔함. 해결은 규칙 기반:
 
 1. **`id` 로 중복제거** ; 여러 소스로부터의 동일 로직은 병합된 `provenance` 있는 하나의 규칙으로
    접힘.
@@ -161,14 +161,14 @@ CSP-중립 어휘로 정규화되어 한 프로바이더용으로 작성된 규�
 
 ### 버전 관리
 
-카탈로그는 **catalog-as-code** 로 저장; 각 승격은 rule-set 버전을 고정, 나쁜 세트는 버전으로
-되돌릴 수 있음. (*지속적* 수집 → shadow-eval → 회귀 → 승격 파이프라인은 단계 2; 단계 1은
+카탈로그는 **catalog-as-code** 로 저장; 각 실제 적용 전환은 rule-set 버전을 고정, 나쁜 세트는 버전으로
+되돌릴 수 있음. (*지속적* 수집 → shadow-eval → 회귀 → 실제 적용 전환 파이프라인은 단계 2; 단계 1은
 버전된 수동 리뷰 카탈로그를 로드.)
 
 ## T0 엔진
 
 엔진은 각 정규화·중복제거된 이벤트(게시 `event-ingest`) 를 평가하고 판정 + 인용 규칙 id 산출.
-세 결정론 검사:
+세 규칙 기반 검사:
 
 - **정책 평가** - 이벤트에 대해 `check-logic` (OPA/Rego) 과 체크리스트 실행; 매칭이 규칙 id
   있는 위반 산출.
@@ -200,7 +200,7 @@ ActionType에 작성된 상한을 측정값처럼 Action에 복사하지 않습�
 
 단계 1에서 아무것도 머지되지 않지만, 각 생성된 PR은
 [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md)
-의 7개 안전조건을 이미 운반해야 함 - 단계 2가 승격할 때 아티팩트가 enforce-ready:
+의 7개 안전조건을 이미 운반해야 함 - 단계 2가 실제 적용으로 전환할 때 아티팩트가 enforce-ready:
 
 - **멱등** - 이벤트의 안정 멱등성 키에 keyed; 같은 이벤트에 재생성은 같은 차이, 절대 중복
   변경 아님.
@@ -229,12 +229,12 @@ PR은 `shadow` 라벨되고 초안으로(또는 shadow 브랜치에 대해) 오�
   전; 억제 사유 기록.
 - **false 부정**: 신호 피드는 lag하거나 드롭 가능; 감지 완전성은 측정된 가드(Exit 기준 참조),
   가정 아님.
-- **인벤토리 경계**: 인벤토리 최신성은 결정론적 발견 사항 형성을 억제하지 않습니다. Action
+- **인벤토리 경계**: 인벤토리 최신성은 규칙 기반 발견 사항 형성을 억제하지 않습니다. Action
   생성 후 risk 판단 전에 평가합니다. 필수 인벤토리가 없거나 오래되면 권한을 HIL 또는
   차단으로 낮추므로 침묵이 발견 사항을 숨기거나 오래된 상태가 실행을 허용할 수 없습니다.
 
 첫 설계는 출시된 완전성 계약 없이 여러 미래 신호 계열을 나열하고 판정 전 인벤토리 순서를
-암시했습니다. 이 방식은 관측되지 않은 피드를 거짓 부재로 만들거나 유효한 결정론적 발견 사항을
+암시했습니다. 이 방식은 관측되지 않은 피드를 거짓 부재로 만들거나 유효한 규칙 기반 발견 사항을
 억제할 수 있습니다. 수정된 설계는 감지를 구현된 Activity Log 계약으로 좁히고 인벤토리
 최신성을 액션 권한 경계로 이동하여 자율성을 유지하거나 낮추기만 하도록 합니다.
 - **응답 (shadow)**: 정책 위반 리소스의 out-of-band 변경은 *shadow* revert-or-reconcile PR과
@@ -243,7 +243,7 @@ PR은 `shadow` 라벨되고 초안으로(또는 shadow 브랜치에 대해) 오�
 ## 자율성 레벨
 
 - 모든 것이 **shadow 모드** 로 출시: 엔진은 판단하고 로그; 강제 적용 경로 없음.
-- 저위험 auto-merge/조정과 고위험 HIL 라우팅은 `risk-gate` 를 통해 배선되지만 단계 2 승격
+- 저위험 auto-merge/조정과 고위험 HIL 라우팅은 `risk-gate` 를 통해 배선되지만 단계 2 실제 적용 전환
   까지 게이팅 오프.
 - 이 단계에 property-level 불변식 성립: **shadow 모드는 절대 상태 변형 안 함** - PR 머지 안
   됨, 리소스 변경 안 됨, 테스트에서 단언.
@@ -256,7 +256,7 @@ PR은 `shadow` 라벨되고 초안으로(또는 shadow 브랜치에 대해) 오�
   모순-remediation 픽스처 포함.
 - **회귀 스위트** 커버: 정책 판정, what-if blast-radius 계산, 표류 델타, 충돌/우선순위 해결,
   out-of-band 귀속, false-positive 억제.
-- **안전-코어 커버리지**: 결정론 엔진과 `risk-gate` 경로가 coding-conventions가 요구하는 높은
+- **안전-코어 커버리지**: 규칙 기반 엔진과 `risk-gate` 경로가 coding-conventions가 요구하는 높은
   커버리지 바 충족.
 - **Property 테스트**: "shadow는 절대 변형 안 함", "교정은 멱등(재적용은 no-op)", "미해결
   규칙 충돌은 절대 auto-select 안 함".

@@ -37,7 +37,7 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 확장은 arbitrary 코드를 부하하지 않고 기존 타입이 지정된 기능에 연결되고, background 작업은
 영속 원장과 범위가 제한된 장애 조치를 갖게 됩니다.
 
-| 우선순위 | 의미 | 승격 규칙 |
+| 우선순위 | 의미 | 실제 적용 전환 규칙 |
 |----------|------|-----------|
 | P0 | 필수 platform 기반 | 통합 또는 user experience를 넓히기 전에 완료 |
 | P1 | 높은 가치의 operational experience | 의존하는 P0에 executable 게이트가 생긴 후 시작 |
@@ -48,14 +48,14 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 
 | ID | 기능 | Python 버전의 상태 | Exit 게이트 |
 |----|------------|------|-----------|
-| P0-01 | 설치형 `fdaictl` 항목 지점 | 구현됨 | 출처 및 휠 항목 지점이 해석되고 결정론적 `version` 텍스트 및 JSON 통과 |
+| P0-01 | 설치형 `fdaictl` 항목 지점 | 구현됨 | 출처 및 휠 항목 지점이 해석되고 규칙 기반 `version` 텍스트 및 JSON 통과 |
 | P0-02 | Toolchain 및 Azure 계정 doctor | 구현됨 | 누락된 도구/auth가 테넌트, 계정, user 식별자를 출력하지 않고 실패 시 차단 |
 | P0-03 | 안전한 로컬 onboarding 구성 | 구현됨 | 스키마로 검증한 gitignored JSON이 모드 `0600`, overwrite는 `--force` 필요 |
 | P0-04 | 활성 Azure 대상 mismatch 가드 | 구현됨 | 구성된 및 활성 테넌트/구독 mismatch가 작업 흐름 제출 전에 차단 |
-| P0-05 | Static 배포 preflight | 구현됨 | 결정론적 입력, Terraform 계획 JSON, 실제 운영 Azure Policy/할당량/신원/시크릿, hash-only 근거 및 실패 시 차단 오류를 사용하는 범위가 제한된 실행기 TLS egress 통과 |
+| P0-05 | Static 배포 preflight | 구현됨 | 규칙 기반 입력, Terraform 계획 JSON, 실제 운영 Azure Policy/할당량/신원/시크릿, hash-only 근거 및 실패 시 차단 오류를 사용하는 범위가 제한된 실행기 TLS egress 통과 |
 | P0-06 | 원격 계획 제출 | 구현됨 | 대상 id를 전송 계층 산출물에 넣지 않는 doctor-gated plan-only 전달, exact-commit 가드, 비공개 변경할 수 없는 binary 계획, 정제된 메타데이터 상태, 다이제스트/만료, 범위가 제한된 정리 통과 |
 | P0-07 | Exact-plan 적용 | 구현됨 | Protected 계획이 완전한 enforce-mode Policy/할당량/신원/시크릿 검사 커버리지 및 범위가 제한된 egress 근거를 요구하며 separate 변경할 수 없는 근거 다이제스트를 점유, approval-gated 적용, convergence, 이행, 상태, 증적 전에 복원하고 verify |
-| P0-08 | Signed 배포 번들 | 부분 구현 | 추적되는 허용 목록, 결정론적 CycloneDX 빌드/보관, 외부 Ed25519 서명, 검증기 round-trip 통과. 재현 가능한 double-build 검증과 승인이 필요한 게시는 남은 작업 |
+| P0-08 | Signed 배포 번들 | 부분 구현 | 추적되는 허용 목록, 규칙 기반 CycloneDX 빌드/보관, 외부 Ed25519 서명, 검증기 round-trip 통과. 재현 가능한 double-build 검증과 승인이 필요한 게시는 남은 작업 |
 | P0-09 | 로컬 security 감사 | 구현됨 | 고정된 발견 사항이 auth bypass, Entra 구성, 실행 플래그, 샌드박스 준비 상태, 구성 hygiene 포함 |
 | P0-10 | Narrow security auto-fix | 구현됨 | Regular 파일 `0600` 및 상위 디렉터리 `0700` 변경만 허용 |
 | P0-11 | Bidirectional 채널 계약 | 구현됨 | 범위가 제한된 `InboundTurn` 및 thread-preserving `OutboundResponse` 프로토콜 테스트 통과 |
@@ -69,7 +69,7 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 | P0-19 | 확장 및 스킬 supply-chain 정책 | 구현됨 | Domain-separated source-keyed Ed25519 검증, lifecycle-first 비활성화된 install, PostgreSQL raw 산출물/서명 상태, exact 개정 번호 CAS, restart-safe 확장/스킬 분리 통과 |
 | P0-20 | 영속 스케줄러 전달 원장 | 구현됨 | Atomic 점유, publish/fail, stale-to-lost 조정, 재시도, 이행, 운영 배선 통과 |
 | P0-21 | Invariant-safe T2 기본 장애 조치 | 구현됨 | 각 same-publisher 후보를 최대 한 번 시도, all-failed는 검토로 경로 |
-| P0-22 | 타입이 지정된 외부 RPC 및 클라이언트 계약 | 구현됨 | Scoped 발견, strict HTTP 상관관계, SHA-256 PostgreSQL 점유/재생 CAS, 결정론적 compilable Python stub, built-in 도구 메서드, 명시적 standalone 운영 조립 통과 |
+| P0-22 | 타입이 지정된 외부 RPC 및 클라이언트 계약 | 구현됨 | Scoped 발견, strict HTTP 상관관계, SHA-256 PostgreSQL 점유/재생 CAS, 규칙 기반 compilable Python stub, built-in 도구 메서드, 명시적 standalone 운영 조립 통과 |
 | P0-23 | 통제된 샌드박스 프로파일 | 구현됨 | Default-deny 명령, VM-task, MCP/도구, document-converter 프로파일이 구체적인 어댑터 경계에서 서버가 소유한 기능, 모드, 접미사, 시간 초과, workspace/네트워크, 바이트 상한을 적용 |
 | P0-24 | Full release 검증 | 부분 구현 | 로컬 release 스크립트가 범위가 제한된 구성과 검증을 수행. 보호되는 작업 흐름에서 clean-checkout full 및 productization 게이트, disposable pgvector 이행/통합 테스트, 고정된 의존성 감사, clean-tree 확인, 재현 가능한 signed 번들 검증, 선택적 GitHub release 게시를 아직 강제해야 함 |
 
@@ -78,7 +78,7 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 | ID | 기능 | 의존성 | Exit 게이트 |
 |----|------------|--------|-----------|
 | P1-01 | 고정된, beta, 개발 release 채널 | P0-08 | 구현됨: 채널을 매니페스트에 서명하고 atomic mode-0600 업그레이드/롤백 상태가 구성 바이트를 보존하며 채널, CLI 범위, 버전, 다이제스트, 이력 mismatch를 차단. Hub 경로를 위한 계획: [Lifecycle Release와 채널](../deployment/lifecycle-releases-and-channels-ko.md)에서 사용자 지정 채널과 함께 `DEV`, `RELEASE_CANDIDATE`, `RELEASE`로 이름 변경 |
-| P1-02 | Portable 백업 및 복원 | P0-08 | 구현됨: 결정론적 허용 목록 보관이 secret-provider 값 또는 Terraform 상태를 읽거나 내보내기하지 않고 검증된 구성, opaque 참조, 감사 해시 메타데이터, consented user 맥락을 복구 |
+| P1-02 | Portable 백업 및 복원 | P0-08 | 구현됨: 규칙 기반 허용 목록 보관이 secret-provider 값 또는 Terraform 상태를 읽거나 내보내기하지 않고 검증된 구성, opaque 참조, 감사 해시 메타데이터, consented user 맥락을 복구 |
 | P1-03 | Guided 배포 onboarding | P0-02부터 P0-08 | 구현됨: 실패 시 차단 wizard가 로컬 적용 경로 없이 toolchain 및 대상 doctor, 비공개 구성, 실제 운영 preflight, plan-only 실행기 제출, 범위가 제한된 정제된 상태 post-check를 순서대로 실행 |
 | P1-04 | Rich Teams 및 Slack 스레드 행동 | P0-15 | 구현됨: 범위가 제한된 벤더 중립적인 mention 및 exclusive 스트림/편집/reaction 의도가 fixed Slack 및 Teams API로 대응되고 capability-off 경로는 originating 스레드를 텍스트로 보존하며 accepted 전송은 타입이 지정된 벤더 확인 응답을 반환 |
 | P1-05 | 채널 발신자 pairing 및 허용 목록 | P0-15 | 구현됨: atomic 영속 pending 상한 및 승인, expiring 다이제스트, 서로 다른 승인자, principal 해석, same-thread native 도전자 전달 |
@@ -86,20 +86,20 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 | P1-07 | 멀티모달 근거 첨부 | P0-15 | 구현됨: 범위가 제한된 opaque 채널 첨부가 protected 인제스트를 통과해 citation-only `doc:` 참조가 되며 bitmap 근거는 metadata-only |
 | P1-08 | Managed MCP 카탈로그 | P0-18 | 구현됨: add/갱신/활성화/비활성화/remove가 revision-CAS, audited, 허용 목록에 있는, health-checked, healthy-only, restart-safe |
 | P1-09 | Portable 스킬 instruction | P0-19 | 구현됨: versioned strict Markdown 매니페스트, 발행기 trust, 도구 게이트, 에이전트 허용 목록, whole-block 프롬프트 예산 통과 |
-| P1-10 | 스킬 제안 workshop | P1-09 | 구현됨: inert 초안, 권한 확인, 서로 다른 검토, 감사, dedupe, PostgreSQL state-CAS 영속성, trust-verified 비활성화된 승격 통과 |
-| P1-11 | 런타임 도구 검색 및 describe | P0-18 | 구현됨: installed-only RBAC-filtered 검색, 결정론적 순위, non-invoking 서술자를 채널 동사 및 타입이 지정된 읽기 RPC로 제공 |
+| P1-10 | 스킬 제안 workshop | P1-09 | 구현됨: inert 초안, 권한 확인, 서로 다른 검토, 감사, dedupe, PostgreSQL state-CAS 영속성, trust-verified 비활성화된 실제 적용 전환 통과 |
+| P1-11 | 런타임 도구 검색 및 describe | P0-18 | 구현됨: installed-only RBAC-filtered 검색, 규칙 기반 순위, non-invoking 서술자를 채널 동사 및 타입이 지정된 읽기 RPC로 제공 |
 | P1-12 | 모델 상태, cooldown, 복구 상태 | P0-21 | 구현됨: role-agnostic 민감정보가 제거된 실패/복구/선택 전이를 PostgreSQL에 저장, 범위가 제한된 cooldown 및 장애 조치는 텔레메트리 실패 시에도 유지 |
 | P1-13 | Operator-visible 모델 라우팅 | P1-12 | 구현됨: Settings > Models가 라우팅 컨트롤 또는 프로바이더 시크릿 없이 선택된 배포, 민감정보가 제거된 대체 경로 사유, cooldown, 복구 표시 |
 | P1-14 | User-editable 영속 기억 화면 | 기존 운영자 기억 | 구현됨: 읽기 전용 Settings 화면이 출처 이력, 범위, 만료, supersession, 승인 노출, 편집은 approved HIL/ChatOps 작업 흐름 유지 |
-| P1-15 | Memory compaction 및 승격 작업 흐름 | P1-14 | 구현됨: 근거에 기반한 후보, 서로 다른 검토, atomic 영속 승격, source-preserving 롤백, no 액션 권한 통과 |
-| P1-16 | Expanded 예약 타입 | P0-20 | 구현됨: one-shot, 간격, IANA-timezone cron, 정규화된 event-exit 예약을 kind-qualified 결정론적 occurrence id와 함께 저장 |
+| P1-15 | Memory compaction 및 실제 적용 전환 작업 흐름 | P1-14 | 구현됨: 근거에 기반한 후보, 서로 다른 검토, atomic 영속 실제 적용 전환, source-preserving 롤백, no 액션 권한 통과 |
+| P1-16 | Expanded 예약 타입 | P0-20 | 구현됨: one-shot, 간격, IANA-timezone cron, 정규화된 event-exit 예약을 kind-qualified 규칙 기반 occurrence id와 함께 저장 |
 | P1-17 | 스케줄러 실행 이력 API 및 콘솔 화면 | P0-20 | 구현됨: reader-role GET 패널 및 읽기 전용 콘솔 화면이 task-scoped 상태, 시도, 실패 종류, 고정된 커서 페이지 나누기를 노출 |
 | P1-18 | Scheduled-run 격리 프로파일 | P0-23 | 구현됨: 영속 default-deny 프로파일이 세션/맥락/도구 상한 및 선택적 명령 샌드박스 id를 고정하고 모든 scheduled 페이로드가 프로파일 포함 |
 | P1-19 | 타입이 지정된 웹훅 대응 | P0-22 | 구현됨: 인증된 서버가 소유한 scalar 대응이 허용 목록에 있는 이벤트/에이전트 대상을 고정하고 범위가 제한된 hashed 세션 키 도출, 잘못된 페이로드는 publish하지 않음 |
 | P1-20 | OpenTelemetry 내보내기 도구 및 라우팅 전이 | 기존 텔레메트리 | 구현됨: secure 선택적 OTLP/gRPC 내보내기 및 범위가 제한된 고정된 구간/메트릭을 채널, 확장, 모델, 스케줄러, security 전이에 기본값 제공 |
 | P1-21 | 공개 확장 authoring 키트 | P0-17부터 P0-19 | 구현됨: strict 템플릿/스키마, `fdaictl extension validate`, 보관 다이제스트, 호스트 호환성, disabled-first, mandatory security checklist 동시 제공 |
 | P1-22 | 더 넓은 localization 커버리지 | 기존 i18n | 구현됨: 모든 새 CLI/채널/admin 표면이 English 대체 경로 또는 paired 카탈로그 사용, productization 게이트가 카탈로그 동등성, translation, punctuation 강제 |
-| P1-23 | Heterogeneous 모델 엔드포인트 및 게이트웨이 계약 | P0-21 | 구현됨: 기능 연결이 Azure OpenAI 또는 자체 호스팅 프로바이더, direct 또는 APIM 경로, Azure 또는 OpenAI-v1 프로토콜, Entra 대상, 타입이 지정된 용량, feature, 검증된 출처 이력을 분리하며 코어 정족수 및 서술기 전송 계층이 연결을 실패 시 차단 방식으로 사용 |
+| P1-23 | Heterogeneous 모델 엔드포인트 및 게이트웨이 계약 | P0-21 | 구현됨: 기능 연결이 Azure OpenAI 또는 자체 호스팅 프로바이더, direct 또는 APIM 경로, Azure 또는 OpenAI-v1 프로토콜, Entra 대상, 타입이 지정된 용량, feature, 검증된 출처 이력을 분리하며 코어 필요한 승인 수 및 서술기 전송 계층이 연결을 실패 시 차단 방식으로 사용 |
 | P1-24 | PTU-aware 용량 및 APIM 라우팅 | P1-23 | 구현됨: Standard TPM과 regional/global/data-zone PTU를 별도로 검증하고 실제 운영 모델 Capacities 발견 및 정확한 Terraform PTU 개수가 통과하며 선택적 existing-APIM 정책이 day-zero 인벤토리 변경 없이 Entra, managed-identity 백엔드, PTU-first 범위가 제한된 Standard spillover, 영속 경로 근거를 적용 |
 | P1-25 | 모델 엔드포인트 발견 및 Settings 인벤토리 | P1-23 | 구현됨: installable 발견이 구체적인 Azure OpenAI 계정/배포 및 APIM API/백엔드/정책 상태를 검증하고 protected resolved 메타데이터에 연결을 atomic 병합하며 domain-separated signed GPU 등록을 지원하고 런타임 상태가 있는 정제된 읽기 전용 Settings 인벤토리를 변환 결과 |
 | P1-26 | 선택적 code-assurance 패키지 | P0-17부터 P1-10 | 구현됨: 독립 휠이 범위가 제한된 읽기 전용 GitHub pull-request 코드/security 도구, exact-SHA 근거, 통제된 스킬, package-carried 도구 메타데이터, disabled-first 확장 activation을 제공하며 GitHub 쓰기 표면은 없음 |
@@ -120,7 +120,7 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 | P2-05 | Conditional 스케줄러 watcher | State-change 트리거의 측정된 필요 | 읽기 전용 스크립트, strict 도구 상한, 시간 예산, state-size 상한, 별도 액션 페이로드 |
 | P2-06 | Proactive 운영자 commitment | 승인된 알림 정책 | 명시적 명시적 선택, 만료, same-principal 범위, inferred 변경 금지 |
 | P2-07 | OpenAI-compatible 읽기 인터페이스 | 클라이언트 interoperability 수요 | 읽기 전용 또는 proposal-only 범위, 실행기 bypass 금지, 명시적 auth 범위 |
-| P2-08 | 추가 기억 백엔드 | 규모 또는 수집 근거 | One 정본, 결정론적 재구축, 테넌트 격리, measured 재현율 quality |
+| P2-08 | 추가 기억 백엔드 | 규모 또는 수집 근거 | One 정본, 규칙 기반 재구축, 테넌트 격리, measured 재현율 quality |
 
 ## 채택하지 않는 기능
 
@@ -151,7 +151,7 @@ Install과 진단은 단순해지고, 채널은 실행 권한 없이 bidirection
 2. release/백업/onboarding, 채널 richness, 확장 및 스킬 UX, 모델 상태, 기억,
    예약, 웹훅, observability, authoring 키트 순으로 P1을 구현합니다.
 3. 각 P2 항목을 측정된 운영자 demand, 비용, threat 모델에 대해 평가합니다.
-4. 모든 새 액션은 자체 승격 게이트를 통과할 때까지 shadow 모드로 유지합니다.
+4. 모든 새 액션은 자체 실제 적용 조건을 통과할 때까지 shadow 모드로 유지합니다.
 
 ## 검증
 

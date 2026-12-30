@@ -21,7 +21,7 @@ export function StudioShell({ hub, design, dark = false, children }: {
         </nav>}
       <a class="dp-exit" href="/">운영 화면으로 <span aria-hidden="true">↗</span></a>
     </header>
-    <div class="dp-notice"><strong>예시 데이터 · SAMPLE</strong><span>디자인 검토 전용. 실제 운영 상태가 아니며 서명·승격·배포를 실행하지 않습니다.</span></div>
+    <div class="dp-notice"><strong>예시 데이터 · SAMPLE</strong><span>디자인 검토 전용. 실제 운영 상태가 아니며 서명·단계 전환·배포를 실행하지 않습니다.</span></div>
     <main id="preview-content" tabIndex={-1}>{children}</main>
     <footer class="dp-footer"><span>{current?.name} / {current?.subtitle}</span><span>고정 예시 · 운영 API 연결 없음</span></footer>
   </div>;

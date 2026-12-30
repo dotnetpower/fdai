@@ -20,6 +20,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 mod cluster;
+mod revision;
 
 const ARM: &str = "https://management.azure.com";
 const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021-04-01";
@@ -319,6 +320,7 @@ impl Azure {
                 let missing = || ProviderError::Unknown(String::from("azure_scale_missing_in_answer"));
                 Seen::new(replicas(&answer["properties"]).ok_or_else(missing)?, settled(&answer))
             }
+            Change::Revision { to } => self.read_revision(scope, to).await?,
             Change::Restart { since } => {
                 let (mut started, mut all_run) = (Vec::new(), true);
                 for revision in self.active_revisions(scope).await? {
@@ -508,6 +510,10 @@ impl Azure {
             Change::Replicas { .. } => {
                 let scale = json!({"minReplicas": value["min"], "maxReplicas": value["max"]});
                 let body = json!({"properties": {"template": {"scale": scale}}});
+                (Method::PATCH, format!("{scope}?api-version={APP_API}"), body)
+            }
+            Change::Revision { .. } => {
+                let body = self.revision_body(scope, value).await?;
                 (Method::PATCH, format!("{scope}?api-version={APP_API}"), body)
             }
             // With several active revisions, each serves a part of the requests.

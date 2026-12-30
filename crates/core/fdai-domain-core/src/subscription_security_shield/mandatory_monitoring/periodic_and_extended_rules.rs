@@ -54,6 +54,8 @@ pub enum InfraDriftKind {
     BasicAuthEnabled { channel: String }, // "scm" or "ftp"
     NsgInternetAllowAdded { source_prefix: String },
     SqlFirewallOpenAdded { start_ip: String, end_ip: String },
+    /// Open before the firewall was read for the first time.
+    DatabaseAlreadyOpen { start_ip: String, end_ip: String },
     PublicIpCreated,
     PaasPublicAccessEnabled { resource_type: String },
 }
@@ -428,7 +430,9 @@ pub(crate) const MICROSOFT_PLATFORM_HOSTS: &[&str] = &[
     "gcs.prod.monitoring.core.windows.net",
 ];
 
-fn is_allowed_egress_target(dest: &str, policy: &MandatoryMonitoringPolicy) -> bool {
+/// Whether the policy, or the list of Microsoft platform addresses, allows traffic to `dest`.
+#[must_use]
+pub fn is_allowed_egress_target(dest: &str, policy: &MandatoryMonitoringPolicy) -> bool {
     let d = dest.trim().to_ascii_lowercase();
     if d.is_empty() {
         return true;
@@ -746,6 +750,21 @@ pub fn evaluate_periodic_controls(
                 format!("NSG 인터넷 허용 규칙(`{source_prefix}`)이 추가되었습니다."),
                 vec![format!("source={source_prefix}"), format!("is_ci={is_ci}")],
             ),
+            InfraDriftKind::DatabaseAlreadyOpen { start_ip, end_ip } => (
+                is_internet_open_sql_fw(start_ip, end_ip),
+                format!("DB firewall is already open to the internet ({start_ip}..{end_ip})"),
+                format!("DB 방화벽이 이미 인터넷에 열려 있습니다({start_ip}~{end_ip})."),
+                vec![format!("range={start_ip}..{end_ip}")],
+            ),
+            // A cache without any rule lets every address in.
+            InfraDriftKind::SqlFirewallOpenAdded { start_ip, end_ip }
+                if !delta.resource_id.to_ascii_lowercase().contains("/firewallrules/") =>
+            (
+                is_internet_open_sql_fw(start_ip, end_ip),
+                String::from("Database without a firewall rule is open to every internet address"),
+                String::from("방화벽 규칙이 없어 모든 인터넷 주소에서 접속할 수 있습니다."),
+                vec![format!("range={start_ip}..{end_ip}"), format!("is_ci={is_ci}")],
+            ),
             InfraDriftKind::SqlFirewallOpenAdded { start_ip, end_ip } => (
                 is_internet_open_sql_fw(start_ip, end_ip),
                 format!("DB firewall internet-open rule added ({start_ip}..{end_ip})"),
@@ -827,7 +846,7 @@ pub fn evaluate_periodic_controls(
                 subscription_id: cfg.subscription_id.clone(),
                 event_time_ms: input.now_ms,
                 title_en: format!(
-                    "Weekly App Service config drift (WEBSITE_RUN_FROM_PACKAGE=`{}`, scm_basic_auth={})",
+                    "Weekly App Service settings check found a change (WEBSITE_RUN_FROM_PACKAGE=`{}`, scm_basic_auth={})",
                     cfg.website_run_from_package, cfg.scm_basic_auth_enabled
                 ),
                 title_ko: format!(

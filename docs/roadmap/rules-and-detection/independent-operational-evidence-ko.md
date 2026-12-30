@@ -23,8 +23,8 @@ translation_revised: 2026-11-30
 > 검토된 신뢰 레지스트리도 남아 있습니다. 이 근거를 발급하거나 읽는 Rust 코드는 없으며, 아래에 나오는 모듈은 Python
 > 버전의 것입니다.
 >
-> **에이전트 경계:** 판테온은 정확히 15개 에이전트로 유지합니다. 이 설계는 에이전트나 토픽을 추가하지 않고,
-> 어떤 에이전트의 `owns`나 `subscribes`도 바꾸지 않으며, 실행 권한이나 승격 권한을 부여하지 않습니다.
+> **에이전트 경계:** FDAI 에이전트는 정확히 15개로 유지합니다. 이 설계는 에이전트나 토픽을 추가하지 않고,
+> 어떤 에이전트의 `owns`나 `subscribes`도 바꾸지 않으며, 실행 권한이나 실제 적용 전환 권한을 부여하지 않습니다.
 
 ## 설계 요약
 
@@ -43,7 +43,7 @@ Core는 비공개 의도, 계보, 게시 복구를 위해 `document_intent_proje
 참조 콘텐츠의 기존 정책 레코드는 별도의 권한 입력이며 운영 측정이나 검증기가 발급한
 `DecisionEvidenceAdmission`이 아닙니다. API가 정책 및 요청 데이터를 소유하고 Var가
 정확한 사람 권한을 독립 조회하며 Saga가 감사한 뒤 Muninn이 색인을 생성합니다.
-이 레코드로 예측 개입, 사례 이력 재사용, 운영 승격을 검증할 수 없습니다.
+이 레코드로 예측 개입, 사례 이력 재사용, 운영 전환을 검증할 수 없습니다.
 [요청자 적용](../interfaces/cloud-resource-knowledge-lifecycle-ko.md#요청자-직접-적용-목표)을 참조하세요.
 
 명시적 Operator 토론은 별도의 `agent-discussion-read` 목적을 추가합니다. 독립적으로 보관된
@@ -94,10 +94,10 @@ Operator 서비스 제품 프로필 해석도 같은 근거 경계를 따릅니�
 Resource Health 서술 주장은 타입이 지정된 읽기 증적에 붙는 답변 검증 동반 자료입니다.
 표현 전에 서술을 보존하거나 거부할 수 있지만, 독립 운영 근거 검증기의 수락 기록이 아니며
 거버넌스가 적용되는 어떤 의사결정 출처도 충족할 수 없습니다. 기록 없음이나 식별하지 못한 대상 같은 범위 공백은 정확한 코드 옆에 운영자의 언어로 설명합니다.
-Forseti는 Var와 HIL 재개 경로가 원래 정족수와 유효 정족수를 기록할 수 있도록 고정된 단독
+Forseti는 Var와 HIL 재개 경로가 원래 필요한 승인 수와 실제 필요한 승인 수를 기록할 수 있도록 고정된 단독
 운영자 승인 프로필 개정을 Verdict에 실어 보낼 수 있습니다. 이 프로필 메타데이터는 승인 문맥일
 뿐입니다. 검증기 출처 산출물, `DecisionEvidenceAdmission`, 실제 프로바이더 상태의 증명이 아닙니다.
-재정의 승격 중 기록된 운영자 증언 게이트 스냅샷도 레지스트리 문맥입니다. 이 검증기 경계 아래에서
+재정의 실제 적용 전환 중 기록된 운영자 증언 게이트 스냅샷도 레지스트리 문맥입니다. 이 검증기 경계 아래에서
 별도의 gate-evidence 저장소가 스냅샷을 검증하기 전에는 독립 운영 근거가 되지 않습니다.
 Forseti의 버전 2 baseline 평가 커버리지와 그로부터 도출한 T0 규칙 근거는
 [프레임워크 규칙 근거](framework-rule-evidence-ko.md)를 위한 프레임워크 평가 근거입니다. 이 검증기가
@@ -127,7 +127,7 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준이며, 그 밖의 �
   미리 만든 증명을 읽기만 합니다. 유일한 발급 경로는 정책 파일로
   `deployment-apply`에 묶여 있고 증명을 직접 만들므로 이런 출처를 인증할 수 없습니다.
 - **게이트는 두 신원만 봅니다.** `DecisionEvidenceReadinessGate`는 `source_identity`나 `producer_id`와 같은
-  검증기만 거부하고 검토자나 실행기는 보지 못하며, 보존된 검증 증적의 바인딩 철회도 다시 확인하지 않습니다.
+  검증기만 거부하고 검토자나 실행기는 보지 못하며, 보존된 검증 증적의 연결 철회도 다시 확인하지 않습니다.
 - **Core는 자신을 검증할 수 없습니다.** Core 앱은 실행기 Managed Identity(`infra/main.tf`의
   `module "identity"`)로 실행되므로, 프로세스 내부 검증기는 생산자 및 실행기와 신원을 공유하게 됩니다.
 
@@ -139,9 +139,9 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준이며, 그 밖의 �
 격리된 검증 환경을 위한 일관된 보관 패턴 최종 검증기를 연결하며(#2194), 외부 프로덕션 시작 경로는
 명시적 선택 사항으로 유지합니다.
 
-검증기는 전용 사용자 할당 Managed Identity를 사용하는 내부 전용 결정론적 서비스입니다. 모델을 호출하지
+검증기는 전용 사용자 할당 Managed Identity를 사용하는 내부 전용 규칙 기반 서비스입니다. 모델을 호출하지
 않으며 에이전트도 아닙니다. 인벤토리 프로젝터처럼 자신의 비에이전트 영속 출력인 운영 증명 저장소만
-소유합니다. 어떤 토픽도 게시하거나 구독하지 않고 판단, 승인, 실행, 승격을 하지 않으며, 검증하는 어떤
+소유합니다. 어떤 토픽도 게시하거나 구독하지 않고 판단, 승인, 실행, 실제 적용 전환을 하지 않으며, 검증하는 어떤
 출처에도 쓰기 역할을 갖지 않습니다.
 
 | 역할 | 현재 신원 | 분리 규칙 | 강제 방식 |
@@ -180,7 +180,7 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준이며, 그 밖의 �
    만들어 [`decision_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/readiness/decision_evidence.py)의 `DecisionEvidenceReadinessGate`로 평가한 뒤, 검증 증적 또는
    실패한 유형을 담은 거부 기록을 생성 전용으로 씁니다. 본문 없는 응답에는 상태와 그 기록의 digest만 담습니다.
 4. **수용.** 소유자는 변경되지 않은 `admit`을 호출하고, 운영 검증 증적 공급자는
-   `parse_decision_evidence_record`로 기록을 검증하며 바인딩과 분리 앵커를 다시 확인합니다. 검증 증적이
+   `parse_decision_evidence_record`로 기록을 검증하며 연결과 분리 앵커를 다시 확인합니다. 검증 증적이
    없으면 `outcome`은 이번 시도의 응답이 지목한 거부 기록만 받아들이며, 같은 조회의 이전 거부 기록을 포함한
    그 밖의 모든 경우는 `unavailable`입니다.
 
@@ -217,7 +217,7 @@ Pattern 읽기 상태가 여기에 해당합니다. `conflicting`은 항상 자�
 | `authority_class`, `method_*`, `freshness_policy_*` | 요청이 아니라 해당 목적의 고정된 레지스트리 항목 |
 | `source_identity`, `producer_id`, `producer_version` | `operator-service.test-context-outbox` 같은 논리적 출처 id와 등록된 생산자 |
 | `evidence_digest`, `scope_digest`, `source_revision` | 다시 계산한 뒤에만 수용하는 소비자의 정확한 조회 값 |
-| `authentication_evidence_digest` | 출처 산출물 신원, 작성자 앵커 바인딩, 사람 인증 증적, 일치한 권한 부여 개정 |
+| `authentication_evidence_digest` | 출처 산출물 신원, 작성자 앵커 연결, 사람 인증 증적, 일치한 권한 부여 개정 |
 | `completeness_evidence_digest` | 필수 구성 요소, 체크포인트, 워터마크, 종료 커서, 검증된 체인 경계 |
 | `conflict_evidence_digest` | 비교한 출처와 그 일치 여부. 불일치가 하나라도 있으면 근거 증적은 `conflicting`이 됨 |
 | `provenance_digest` | 위치 지정자 digest, 출처 기록 참조, 출처 개정, 두 레지스트리 개정 |
@@ -225,7 +225,7 @@ Pattern 읽기 상태가 여기에 해당합니다. `conflicting`은 항상 자�
 | `completeness_basis_points`, `conflict_status`, `synthetic` | 발급하는 모든 검증 증적에서 `10000`, `clear`, `false` |
 
 각 증명의 `subject_digest`는 `expected_verification_subjects`를 통해 해당 근거 증적 필드와 같습니다. 묶음의
-`valid_until`은 `fresh_until`, 바인딩의 `valid_until`, 영역별 상한 중 가장 이른 값이므로,
+`valid_until`은 `fresh_until`, 연결의 `valid_until`, 영역별 상한 중 가장 이른 값이므로,
 `_validate_relations`가 요구하는 대로 보존된 검증 증적의 유효 구간은 묶음의 유효 구간과 같습니다. 실패한
 유형은 발급된 근거 증적이 아니라 거부 기록을 남깁니다.
 
@@ -253,14 +253,14 @@ Core 상태 저장소와 분리됩니다.
 
 고정되고 검토된 신뢰 레지스트리가 목적별 근거 계약을 정의합니다. 업스트림 파일(제안:
 `config/operational-evidence-trust-registry.json`)에는 논리 식별자만 두고, 배포 구성이 신뢰 앵커를 워크로드
-principal과 증명 저장소 주소에 바인딩합니다. 이런 값은 리포지토리에 절대 들어가지 않습니다.
+principal과 증명 저장소 주소에 연결합니다. 이런 값은 리포지토리에 절대 들어가지 않습니다.
 
 | 항목 필드 | 의미 |
 |-----------|------|
 | `purpose_id`, `authority_class`, `method_*` | 목적 id 열한 개 중 하나와 그 재조회 계약. 어떤 목적도 다른 목적을 대신하지 못함 |
 | `producers`, `sources` | 등록된 요청 경계, 권한 있는 출처와 교차 확인 출처, 각각의 앵커 |
 | `freshness_policy` | 정책 id, 버전, 상한. 이 정책의 digest가 최신성 정책 증명의 대상 |
-| `verifiers` | 하나 이상의 바인딩. 각 바인딩에는 `verifier_id`, `verifier_version`, `trust_anchor_id`, `valid_from`, `valid_until`, `revoked`가 있으며, 교체 시 기존 바인딩 옆에 새 바인딩을 추가함 |
+| `verifiers` | 하나 이상의 연결. 각 연결에는 `verifier_id`, `verifier_version`, `trust_anchor_id`, `valid_from`, `valid_until`, `revoked`가 있으며, 교체 시 기존 연결 옆에 새 연결을 추가함 |
 | `separation` | 검증기와 달라야 하는 출처, 생산자, 검토자, 모든 실행기 계열 앵커 |
 | `evidence_class` | 배포 환경에서는 `live`이며, 로컬 환경 밖에서는 `local-loopback` 앵커를 거부 |
 
@@ -269,18 +269,18 @@ principal과 증명 저장소 주소에 바인딩합니다. 이런 값은 리포
   검토자는 서로 다른 사람이어야 하며, 전체 권한 개발 프로필의 단일 Owner만 둘을 겸하고 개발 전용으로 기록합니다.
   검증기와 모든 소비자는 같은 고정값을 적재하며, digest 불일치, 알 수 없는 필드, 중복 키, 누락된 앵커가 있거나
   검증기 신뢰 앵커가 생산자, 출처, 분리 앵커로도 쓰이면 해당 목적을 사용할 수 없습니다. 따라서 신원 분리 검사는
-  검증기 바인딩만 쓰는 앵커만 건너뜁니다.
-- **교체와 철회.** 적재기는 각 개정을 이름표가 아니라 내용으로 분류합니다. 바인딩, 권한 부여, 목적, 사례 범위에
+  검증기 연결만 쓰는 앵커만 건너뜁니다.
+- **교체와 철회.** 적재기는 각 개정을 이름표가 아니라 내용으로 분류합니다. 연결, 권한 부여, 목적, 사례 범위에
   대한 제거, 축소, 유효 기간 단축, `revoked` 표시가 하나라도 있으면 철회 개정이며, 작성자는 항목을 삭제하지 않고
   철회합니다. 철회 개정은 이전 고정값 아래에서 사용 중인 검증 증적을 폐기하고(경계가 다시 요청함), 일치했던
-  바인딩이나 권한 부여를 철회한 계보를 끝냅니다. 대체할 검증기 버전 옆에 새 버전을 추가하는 것 같은 그 밖의 변경은
-  일상적 교체이며 이전 기록을 만료될 때까지 유효하게 둡니다. `admit`은 매번 바인딩을 다시 확인하며, 검증기를 0으로
+  연결이나 권한 부여를 철회한 계보를 끝냅니다. 대체할 검증기 버전 옆에 새 버전을 추가하는 것 같은 그 밖의 변경은
+  일상적 교체이며 이전 기록을 만료될 때까지 유효하게 둡니다. `admit`은 매번 연결을 다시 확인하며, 검증기를 0으로
   축소하면 새 발급이 멈춥니다.
 - **기능 상태.** 각 목적은 기존 기능 및 설정 화면에서 `available`, `enabled`, `mode`와 선행 조건을
-  보고합니다. 레지스트리, 검증기 바인딩, 작성자 재조회, 선언된 모든 출처가 바인딩되고 정상일 때만
+  보고합니다. 레지스트리, 검증기 연결, 작성자 재조회, 선언된 모든 출처가 연결되고 정상일 때만
   `available`이며, 사용 가능 여부는 어떤 권한도 부여하지 않습니다.
 
-## Principal-사례 범위와 목적 바인딩
+## Principal-사례 범위와 목적 연결
 
 권한 부여는 digest 간의 일치가 아니라 명시적으로 검토된 기록입니다. 배포가 소유하는 사례 범위 권한 부여
 레지스트리는 신뢰 레지스트리처럼 고정되고 철회되며, 세 부분으로 구성됩니다.
@@ -344,7 +344,7 @@ compare-and-set(CAS) 쓰기 전에 발급을 요청합니다. 조회: 진술 dig
 
 | 증명 | 재조회 대상 |
 |------|-------------|
-| 인증 | 현재 바인딩에서 출처로부터 다시 검증함: 검토 완료 개정의 체인과 원자적 감사 항목, 두 수명 주기 명령. 인용된 `test-context-transition` 검증 증적은 계보이며, 고정값 이력에서 그 바인딩과 그것이 일치시킨 모든 권한 부여가 `verified_at`부터 현재 고정값까지 존재하고 철회되지 않았을 때만 인정됨 |
+| 인증 | 현재 연결에서 출처로부터 다시 검증함: 검토 완료 개정의 체인과 원자적 감사 항목, 두 수명 주기 명령. 인용된 `test-context-transition` 검증 증적은 계보이며, 고정값 이력에서 그 연결과 그것이 일치시킨 모든 권한 부여가 `verified_at`부터 현재 고정값까지 존재하고 철회되지 않았을 때만 인정됨 |
 | 근거 | 맥락의 현재 개정이 진술과 같고, `reviewed` 상태이며, 평가 시점을 포함하고, 대상이 여전히 범위 안에 있음 |
 | 완전성 | 대상의 전체 이력에 이후 개정이나 미래 시각으로 기록된 개정이 없음 |
 | 충돌 | 대상과 신호에 대해 활성 검토 완료 진술이 정확히 하나임 |
@@ -358,13 +358,13 @@ compare-and-set(CAS) 쓰기 전에 발급을 요청합니다. 조회: 진술 dig
 | 증명 | 재조회 대상 |
 |------|-------------|
 | 인증 | 검증기 자체 읽기 신원으로 수행한 공급자 재조회. 이벤트 페이로드의 값은 신뢰하지 않음 |
-| 근거 | 정확한 대상, 메트릭, 차원, 집계, `observed_at`에 대한 공급자 표본이 `observed_value`와 같음. 검토된 운영 범위의 모든 운영 환경 의존성이 바인딩된 상태 출처에서 정상일 때만 `service_impact=none`이며, `protected_signal`은 현재 정책 개정에서 가져옴 |
+| 근거 | 정확한 대상, 메트릭, 차원, 집계, `observed_at`에 대한 공급자 표본이 `observed_value`와 같음. 검토된 운영 범위의 모든 운영 환경 의존성이 연결된 상태 출처에서 정상일 때만 `service_impact=none`이며, `protected_signal`은 현재 정책 개정에서 가져옴 |
 | 완전성 | 대상이 범위 안에 있고, 단일 시계열이 정확한 구간에 표본을 가지며, 매핑되지 않은 의존성이 없고(`OperatingScopeCoverage.complete`), 모든 의존성에 상태 관측이 있음 |
 | 충돌 | 충돌하는 표본, 시계열, 상태 출처가 없음 |
 | 최신성 정책 | 공급자를 읽은 시점부터 300초 |
 
-**출처 바인딩.** [`test_observation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/test_observation.py)는 검증기 쪽
-`OperationalTestObservationReadback`을 제공합니다. 검증기 workload는 배포 환경에서만 이 목적을 바인딩하며, 배포
+**출처 연결.** [`test_observation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/test_observation.py)는 검증기 쪽
+`OperationalTestObservationReadback`을 제공합니다. 검증기 workload는 배포 환경에서만 이 목적을 연결하며, 배포
 구성은 세 가지 출처 계약을 모두 제공해야 합니다. Log Analytics workspace, 검토된 KQL metric template, 검토된 운영
 범위 관측 행입니다. [`operational_evidence_readbacks.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence_readbacks.py)는 검증기 소유 Azure Monitor Logs metric
 provider를 정확한 구간 표본 reader로 감싸고, 검토된 운영 범위 reader와 결합합니다. 배포된 검증기 신원은 구성된
@@ -389,7 +389,7 @@ resource group 범위에서 `Monitoring Reader`를 가져야 하며, own-role �
 시각의 충돌 기록을 다루며, 최신성은 출처 워터마크부터 3,600초이되 출처별 이력의 `valid_until`을 넘지
 않습니다. 범위 소속은 `FDAI_FORECAST_TARGETS_JSON`이 아니라 검토된 운영 범위에서 가져옵니다. 원본 이력
 생산은 계속 [#1021](https://github.com/dotnetpower/fdai/issues/1021) 범위이며, 구현되지 않은 출처에는 발급하지
-않습니다. AKS 진단 영수증은 권한이 없는 증거 행이며 최근 N건(승격 8회분)으로 보존하므로, 반복 승격이 추적 상태를 무한히 늘리지 않습니다.
+않습니다. AKS 진단 영수증은 권한이 없는 증거 행이며 최근 N건(실제 적용 전환 8회분)으로 보존하므로, 반복 실제 적용 전환이 추적 상태를 무한히 늘리지 않습니다.
 
 **설계 참고: `forecast-history-actions`.** 작업 생산자는 기존 Thor/Saga StateStore 감사 체인을 읽지만 Thor,
 Saga, 검토자, 실행자가 되지 않습니다. 고정 매개변수 `SECURITY DEFINER` 함수는 요청 구간의 각
@@ -405,7 +405,7 @@ Saga, 검토자, 실행자가 되지 않습니다. 고정 매개변수 `SECURITY
 이 방식은 실행 권한을 부여하지 않고 Thor 또는 Saga 소유권도 바꾸지 않습니다.
 
 **수정.** 첫 구현은 `forecast-history-actions`를 `fdai.thor_saga_state_store.action_audit` 출처와
-`forecast-action-audit-chain.v1` 개정에 바인딩하고, 검증기 역할에는 함수 `EXECUTE`만 부여합니다. Activity Log는
+`forecast-action-audit-chain.v1` 개정에 연결하고, 검증기 역할에는 함수 `EXECUTE`만 부여합니다. Activity Log는
 교차 확인 준비 상태로 남습니다. `forecast-history-excluded_windows`는 revision이 있는 `ChangeWindow` 이력 생산자가
 생길 때까지 계속 사용할 수 없습니다.
 
@@ -425,11 +425,11 @@ digest, 검증 시각, 객체 수, 워터마크를 기록합니다. 따라서 fo
 허용적으로 만들지는 않습니다.
 
 **수정.** `forecast-history-excluded_windows`는 출처 ID `fdai.operating_intent.change_window_history`와 개정
-`forecast-change-window-history.v1`에 바인딩됩니다. 출처 어댑터는 append-only 보존 이력을 읽고, 정확한
+`forecast-change-window-history.v1`에 연결됩니다. 출처 어댑터는 append-only 보존 이력을 읽고, 정확한
 operating-intent 출처 개정과 일치하는 관측 범위 워터마크를 요구하며, 초기 상태가 있는 included/excluded 상태 체인을
 도출합니다. 관측 범위 누락, 대체 관계 충돌, 같은 시각의 상태 충돌, 오래된 워터마크, 불완전한 페이지는 fail-closed로
 처리됩니다. 이 네 번째 출처별 이력이 인정되면 `forecast-context`는 같은 범위, 대상, 구간에 대한 네 개의 출처별
-검증 증적을 모두 요구하는 기존 집계 규칙을 통해 바인딩될 수 있습니다.
+검증 증적을 모두 요구하는 기존 집계 규칙을 통해 연결될 수 있습니다.
 
 ### 예측 맥락 집계
 
@@ -439,7 +439,7 @@ operating-intent 출처 개정과 일치하는 관측 범위 워터마크를 요
 
 | 증명 | 재조회 대상 |
 |------|-------------|
-| 인증 | 같은 범위, 대상, 구간에 대해 이 바인딩으로 발급된 현재 출처별 검증 증적 네 개. 집계는 이를 대신하지 못함 |
+| 인증 | 같은 범위, 대상, 구간에 대해 이 연결로 발급된 현재 출처별 검증 증적 네 개. 집계는 이를 대신하지 못함 |
 | 근거 | `_retain`과 같은 집계 규칙으로 다시 만든 집계가 조회와 일치함 |
 | 완전성 | 네 종류가 모두 있고 완전하며, 정정은 정확한 현재 선행 개정을 지정함 |
 | 충돌 | 출처별 이력 사이에 신원이나 구간 불일치가 없음 |
@@ -489,7 +489,7 @@ P2 traversal 모집단 개수, E12 앵커별 커버리지 행, E11 레시피 기
 | 충돌 | 세대, 사례 개정, 증적 사이에 불일치가 없음 |
 | 최신성 정책 | 스냅숏 관측 시점부터 300초이며, 현재의 5분 스냅숏 한도와 같음 |
 
-**출처 바인딩.** [`current_case_reuse.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/current_case_reuse.py)는 검증기 쪽 readback을 정의하고,
+**출처 연결.** [`current_case_reuse.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/readback/current_case_reuse.py)는 검증기 쪽 readback을 정의하고,
 [`operational_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/operational_evidence.py)는 실시간 T1(가벼운 유사성 재사용) 경로에 쓰는
 `AzureCurrentReuseVerifier`를 정의합니다. 검증기는 이제 `current-case-reuse` 증적을 요청하기 전에 조회 가능한 출처
 행을 보존합니다. 이 행에는 다시 계산한 검증 결과, 현재 인벤토리 세대, Muninn 사례 참조, 일곱 가지 결정적 안전 증적
@@ -502,7 +502,7 @@ P2 traversal 모집단 개수, E12 앵커별 커버리지 행, E11 레시피 기
 | 유형 | 탐지 방식 | 기록되는 결과 |
 |------|-----------|---------------|
 | 오래됨(stale) | 검증기 사전 점검 `stale`, 소비자 `not_current`, 경계의 시간 구간 | 거부 기록 `stale`. 소유자는 해당 유형으로 보류하거나 평가에서 제외 |
-| 철회됨(revoked) | 발급 시 권한 부여나 바인딩 철회, 내용으로 분류한 철회 개정, `admit`마다 수행하는 바인딩 재확인, 소비자의 최신 출처 읽기 | 거부 기록 `revoked` 또는 경계가 다시 요청하는 폐기된 검증 증적. 철회된 근거는 만료 전이라도 아무것도 수용하게 하지 못함 |
+| 철회됨(revoked) | 발급 시 권한 부여나 연결 철회, 내용으로 분류한 철회 개정, `admit`마다 수행하는 연결 재확인, 소비자의 최신 출처 읽기 | 거부 기록 `revoked` 또는 경계가 다시 요청하는 폐기된 검증 증적. 철회된 근거는 만료 전이라도 아무것도 수용하게 하지 못함 |
 | 충돌(conflicting) | 출처와 교차 확인 출처 사이의 충돌 증명 | 충돌 근거 digest가 있는 거부 기록 `conflicting`. 소유자는 자율성을 낮추는 명시적 충돌을 기록하며 충돌을 평균 내지 않음 |
 | 부분(partial) | 10,000 basis point 미만의 완전성, 누락된 체크포인트, 잘린 페이지, 매핑되지 않은 의존성 | 거부 기록 `partial`. 빈 결과는 부재를 증명하지 못함 |
 | 합성 근거의 실운영 사용(synthetic-live) | `synthetic=true`, 고정 앵커 밖의 출처, 배포 환경의 `local-loopback` 앵커나 증적 | 거부 기록 `synthetic_live` |
@@ -511,7 +511,7 @@ P2 traversal 모집단 개수, E12 앵커별 커버리지 행, E11 레시피 기
 | 자체 검증(self-verified) | 출처, 생산자, 검토자, 실행기 계열 앵커와 같은 검증기 앵커, 또는 다른 principal이 쓸 수 있는 증명 저장소 | 검증기는 시작이나 발급을 거부하며, 기능 상태는 장애가 아니라 `self_verified`를 표시. 이 유형은 기능 상태에만 존재하며 거부 기록을 쓰지 않고, 소유자는 일반 보류를 유지함 |
 | 사용 불가(unavailable) | 검증기, 출처, 저장소, 레지스트리 누락, 시간 초과, `429`, `503` | 기록 없음. 소유자는 현재의 일반 사유를 유지하고, 기능 상태는 누락된 의존성을 표시 |
 
-## 판테온 소유권과 토픽
+## FDAI 에이전트 소유권과 토픽
 
 | 목적 | 출처 소유자 | 책임 있는 소비 에이전트 |
 |------|-------------|--------------------------|
@@ -524,8 +524,8 @@ P2 traversal 모집단 개수, E12 앵커별 커버리지 행, E11 레시피 기
 | `case-history-read` | 권한 부여 레지스트리와 Muninn 사례 메타데이터 | 읽기 함수를 호출하는 Bragi([`semantic_query_invocation_context.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/composition/semantic_query_invocation_context.py)의 `caller_agent="Bragi"`). 사례 소유자는 계속 Muninn |
 | `current-case-reuse` | 인벤토리 그래프, Muninn 사례, 안전 증적 | Forseti이며 Thor가 다시 검증 |
 
-검증기는 모든 목적에 대해 발급하지만 판테온에 합류하거나, 소유 객체를 게시하거나, 판단, 승인, 실행,
-승격을 하지 않습니다. 토픽을 추가하거나 소유자를 바꾸지도 않습니다. Var는 계속 `object.approval`, Mimir는
+검증기는 모든 목적에 대해 발급하지만 FDAI 에이전트가 되거나, 소유 객체를 게시하거나, 판단, 승인, 실행,
+실제 적용 전환을 하지 않습니다. 토픽을 추가하거나 소유자를 바꾸지도 않습니다. Var는 계속 `object.approval`, Mimir는
 `object.policy`, Forseti는 `object.verdict`, Thor는 `object.action-run`, Heimdall은 `object.forecast-outcome`을
 게시합니다. 소비자는 전이 감사의 `admission_ref`처럼 이미 소유한 기록에 검증 증적과 거부 기록 digest를
 인용합니다. 책임은 경계별로 유지합니다. 위의 각 소비 판단에는 이미 담당 에이전트가 있으며, 이는 현재 주입된
@@ -534,7 +534,7 @@ shadow로 내려가지만 발급 장애는 해당 목적만 `unavailable`로 만
 
 ## 로컬 검증 가능성과 연결 환경 인계
 
-로컬 결정론적 검사는 실제 모델, Azure 서비스, 원격 데이터베이스 없이 실행합니다.
+로컬 규칙 기반 검사는 실제 모델, Azure 서비스, 원격 데이터베이스 없이 실행합니다.
 
 - **Digest 일치와 정확한 출처.** 검증기와 각 소비자는 목적마다 하나의 정규화 함수를 공유합니다. Operator 발신함
   행, 감사 항목이 있는 `test-context-target:v1` 기록, 저널 페이지, incarnation 행, `ChangeWindow` 개정, 메트릭
@@ -579,8 +579,8 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
   `ForecastOutcome` 스키마 `1.2.0`의 `operational_evidence_*` 유형과 `operational-evidence-rejection:` 근거 참조로
   점수 산정을 제외합니다. T1 사유 코드와 Pattern 읽기의 거부도 유형을 밝히고 기록을 인용합니다.
 - **Forseti 판단 표.** Forseti는 규칙 및 위험 결과를 주입 가능한 digest가 찍힌 판단 표에서
-  읽고, 결정론적 결정마다 표 digest와 안정적인 결정 키를 기록합니다. `auto` 결정은 상한일 뿐입니다.
-  거버넌스가 적용된 되돌릴 수 있는 `ActionType` 의미가 없거나, 작업을 알 수 없거나, 필요한 정족수가
+  읽고, 규칙 기반 결정마다 표 digest와 안정적인 결정 키를 기록합니다. `auto` 결정은 상한일 뿐입니다.
+  거버넌스가 적용된 되돌릴 수 있는 `ActionType` 의미가 없거나, 작업을 알 수 없거나, 필요한 승인 수가
   `>= 2`이거나, 일치한 규칙이 retired 또는 revoked이면 Forseti는 사람 승인(`hil`)으로 낮춥니다.
 - **검증기.** [`issuance.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/issuance.py)와 [`proofs.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/proofs.py)는 레지스트리 항목과 자체 재확인으로 근거 증적, 다섯 증명,
   묶음을 만들고 `DecisionEvidenceReadinessGate`로 평가한 뒤 발급 기록 하나 또는 거부 기록 하나를 작성합니다.
@@ -594,27 +594,27 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
   별도 내부 워크로드로 렌더링할 수 있습니다. 독립 실행형 배포 CLI는 이 입력을 기본적으로 끈 상태로 두며,
   비공개 검토 JSON 파일에서만 받습니다. 알 수 없는 필드, 누락된 고정값, 자리 표시자, 시크릿 키 자료,
   GUID가 아닌 principal, `fdai_operational_evidence_verifier` 이외의 검증기 데이터베이스 역할을 거부합니다.
-  이를 선택해도 Terraform 신원 플래그와 애플리케이션 워크로드 바인딩만 설정합니다. 루트 Terraform 단계는 사용 설정된 경우에만 그 신원을 만들고, 이미지
+  이를 선택해도 Terraform 신원 플래그와 애플리케이션 워크로드 연결만 설정합니다. 루트 Terraform 단계는 사용 설정된 경우에만 그 신원을 만들고, 이미지
   pull, 정확한 상태 저장소 DSN 시크릿, 리소스 그룹 `Monitoring Reader`를 부여하며, 이 할당들을 AKS 기반
   대상 집합에 포함하고, 같은 구성에서 만든 Managed Identity 역할 할당에
   `principal_type = "ServicePrincipal"`을 사용합니다. 검증기 입력 없이 시작한 보존 호스트 컨텍스트는 재개 시
-  새로 제공한 입력을 바인딩할 수 있으며, 이후의 누락이나 digest 변경은 거부합니다. 현재 호출자 인증기는 배포가 제공한 JWKS 스냅샷을 사용합니다. 알 수 없는
+  새로 제공한 입력을 연결할 수 있으며, 이후의 누락이나 digest 변경은 거부합니다. 현재 호출자 인증기는 배포가 제공한 JWKS 스냅샷을 사용합니다. 알 수 없는
   `kid`는 나중에 제한된 JWKS 갱신 provider가 추가될 때까지 명확한 인증 거부입니다. 워크로드는 자신의 검증기 버전에
-  해당하는 정확한 바인딩으로만 발급하므로, 일상적 교체 후에도 이전 워크로드와 이미 보관된 발급 기록은 만료될 때까지 유효하고, 철회 개정은 이를 폐기합니다. 재실행된
+  해당하는 정확한 연결로만 발급하므로, 일상적 교체 후에도 이전 워크로드와 이미 보관된 발급 기록은 만료될 때까지 유효하고, 철회 개정은 이를 폐기합니다. 재실행된
   시도는 동시에 실행된 작성자가 먼저 삽입한 경우에도 저장된 결과를 반환하며, 다른 조회에 다시 사용된 시도 ID는
   `unavailable`입니다.
 - **실행 환경.** `resolve_execution_venue`가 해석한 `FDAI_EXECUTION_VENUE`가 기준입니다. 앵커 문서가 다른 실행
   환경을 지정하거나 키를 반복하면 모든 목적이 사용할 수 없는 상태가 되고 검증기 워크로드가 멈춥니다. 로컬 워크로드는
-  루프백 호출자만 받습니다. 배포 워크로드는 루프백이 아닌 엔드포인트에 바인딩할 수 있지만 호출자 인증기, 실행기 앵커
+  루프백 호출자만 받습니다. 배포 워크로드는 루프백이 아닌 엔드포인트에 연결할 수 있지만 호출자 인증기, 실행기 앵커
   사전 점검, 작성자 재확인, 자체 역할 재확인이 모두 통과한 뒤에만 시작합니다.
 - **레지스트리.** `config/operational-evidence-trust-registry.json`은 검토된 업스트림 레지스트리입니다.
   [`trust_registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/trust_registry.py), [`grant_registry.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/grant_registry.py), 각각의 로더 모듈, [`revision_history.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/operational_evidence/revision_history.py)는 고정된 개정을 엄격하게 읽고, 각 개정을 내용으로
-  분류하며, 철회 개정 이후 이전 고정값을 폐기하고, 일치한 바인딩이나 권한 부여가 철회될 때만 계보를 끝냅니다.
+  분류하며, 철회 개정 이후 이전 고정값을 폐기하고, 일치한 연결이나 권한 부여가 철회될 때만 계보를 끝냅니다.
   아직 유효 기간이 시작되지 않은 일치 권한 부여는 권한을 주지도 거부하지도 않으며, 철회되었거나 만료된 일치 항목만
   거부합니다. 검증기 신뢰 앵커가 생산자, 출처, 분리 앵커로도 쓰이는 목적은 `verifier_anchor_not_exclusive`를
   보고합니다. 업스트림 `forecast-context` 항목은 이제 검증기 신뢰 앵커가 아니라 Core가 소유한 예측 맥락 보존 출처와
   Core가 소유한 조각 검증 증적 인덱스를 가리킵니다. 따라서 레지스트리는 그 결함 없이 적재되지만, 원본 예측 출처가
-  생길 때까지 재확인은 연결하지 않습니다. 권한 부여 레지스트리, 고정값, 앵커 바인딩은 배포가 제공합니다.
+  생길 때까지 재확인은 연결하지 않습니다. 권한 부여 레지스트리, 고정값, 앵커 연결은 배포가 제공합니다.
 - **증명 저장소와 출처.** core-control-plane 서비스 마이그레이션 `core_operational_evidence_20260928`은 삽입 전용
   테이블 다섯 개, 검증기 역할과 읽기 역할, 변경 방지 트리거를 만듭니다. 또한 Operator 신원만 테스트 맥락 명령 행을
   삽입하게 하고, 그 요청 필드와 증적을 변경할 수 없게 하며, 그 행과 Mimir 이력, 감사 행 위에 읽기 전용 보안 장벽
@@ -627,13 +627,13 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
   요청 digest 안이 아니라 그 옆에 보관합니다. 의미 요청은 Bragi 호출 맥락에 증적 digest 참조만 전달합니다. 검증기는 나중에 그 참조로 본문 없는 증적을 읽으며 토큰 자료를 받지 않습니다.
 - **재확인.**  `operator-test-context-command`, `test-context-transition`, `operational-test-context`는 실제 출처를
   읽습니다. 현재 맥락은 인용한 전이 발급 기록의 조회가 그 맥락과 직전 기록으로 다시 만든 조회와 같을 때만 인정되며,
-  다른 발급 기록을 인용하면 `replay_substituted`입니다. `admit`은 보관된 기록마다 정확한 검증기 바인딩과 현재 앵커
-  기준의 그 바인딩 준비 상태를 다시 확인합니다. `forecast-history-actions`, `forecast-history-changes`,
+  다른 발급 기록을 인용하면 `replay_substituted`입니다. `admit`은 보관된 기록마다 정확한 검증기 연결과 현재 앵커
+  기준의 그 연결 준비 상태를 다시 확인합니다. `forecast-history-actions`, `forecast-history-changes`,
   `forecast-history-excluded_windows`, `forecast-history-resource_lifecycle` 목적은 이제
   `operational_state_transition*`의 실제 파생 출처 행을 읽고, `forecast-context`는 네 개의 출처별 이력에
-  바인딩됩니다. `operational-test-observation`은 배포된 검증기 workload가 `Monitoring Reader`, Log Analytics metric
-  template, 검토된 운영 범위 관측 행을 모두 가질 때 바인딩됩니다. `current-case-reuse`는 근거 발급 전에 인벤토리
-  세대, Muninn 사례 참조, 안전 증적, 권한 부여 좌표를 보존하는 현재 재사용 출처 행을 통해 바인딩됩니다.
+  연결됩니다. `operational-test-observation`은 배포된 검증기 workload가 `Monitoring Reader`, Log Analytics metric
+  template, 검토된 운영 범위 관측 행을 모두 가질 때 연결됩니다. `current-case-reuse`는 근거 발급 전에 인벤토리
+  세대, Muninn 사례 참조, 안전 증적, 권한 부여 좌표를 보존하는 현재 재사용 출처 행을 통해 연결됩니다.
   사례 이력에는 이제 삽입 전용 Operator semantic 인증 증적 스키마, `operator-core-request` `1.9.0` 증적 참조,
   Core에서 Bragi로 이어지는 참조 전파, 연결된 정확한 재확인 모듈이 있습니다. Operator 설정
   `FDAI_SEMANTIC_AUTHENTICATION_RECEIPT_REF_ENABLED`는 기본적으로 꺼져 있으며, `operator-core-request` `1.9.0`을
@@ -644,7 +644,7 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
   Settings 구체화는 모든 실패를 관측되지 않음으로 처리하는 제한된 읽기로 검증기 준비 상태 엔드포인트를 한 번
   관측하고, 형식이 지정된 `OperationalEvidenceVerifierReadiness` 스냅샷을 프로젝션에 전달합니다. 행은 스냅샷이
   120초 이내이고, 이 검증기와 같은 레지스트리 고정값을 가리키며, 검증기만 쓸 수 있는 증명 저장소를 보고하고,
-  목적을 연결했고, 자신의 검증기 버전에 활성 바인딩이 있으며, 제한된 탐침 읽기 뒤에 목적이 선언한 모든 출처를
+  목적을 연결했고, 자신의 검증기 버전에 활성 연결이 있으며, 제한된 탐침 읽기 뒤에 목적이 선언한 모든 출처를
   정상으로 보고할 때만 `available`입니다. 충족하지 못한 전제 조건은 각각 이름이 표시되고, 구성만으로는 행을 사용 가능하게 만들 수 없으며, 사용 가능 여부는
   권한을 부여하지 않습니다.
   [`operational_evidence_handoff_cli.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/operational_evidence_handoff_cli.py)는 자동화할 수 있는 연결 환경 인계 단계를 실행하며 남은 훈련을
@@ -660,7 +660,7 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
 
 ## 목표가 아닌 것
 
-- 새 에이전트나 토픽, `owns`, `subscribes`, 역할 바인딩 변경이 없고, 실행 권한이나 승격 권한도 부여하지 않습니다.
+- 새 에이전트나 토픽, `owns`, `subscribes`, 역할 연결 변경이 없고, 실행 권한이나 실제 적용 전환 권한도 부여하지 않습니다.
 - `deployment-apply` 정책, 그 워크플로 증명, 그 컨테이너를 재사용하지 않습니다.
 - Operator `conversation_dialogue_snapshot` 테이블은 운영 근거 역할이 없습니다. 파생된 대화 맥락이며 발급, 권한 부여, 재확인, 증명을 추가하지 않습니다. 1.12.0 `dialogue_state` 요청 필드도 운영 근거를 담지 않습니다.
 - 분석기가 파생한 현재 Finding 색인과 Reader용 `GET /findings` 조회는 운영 근거 역할이 없으며 발급, 권한 부여, 읽기 검증이나 증명 권한을 갖지 않습니다.
@@ -689,6 +689,6 @@ Core 경로는 `services_rs/core-control-plane/src/` 기준 상대 경로입니�
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/rules-and-detection/independent-operational-evidence.md) |
 | 소비자, 맥락 계약, 예측 근거 수용 | [예측 학습 및 케이스 히스토리](prediction-learning-and-case-history-ko.md) |
 | 의사결정 핵심 근거 규칙 | [FDAI 헌법](../architecture/fdai-constitution-ko.md) |
-| 에이전트 소유권 및 토픽 | [에이전트 판테온](../agents/agent-pantheon-ko.md) |
+| 에이전트 소유권 및 토픽 | [FDAI 에이전트](../agents/agent-pantheon-ko.md) |
 | 고정된 배포 소유 출처 | [배포 소유 Operating-Intent 출처](../architecture/operating-intent-source-ko.md) |
 | 공유 Workflow 검증 계약 | [프로세스 자동화](../decisioning/process-automation-ko.md#71-공유-검증-소유자-설계) |

@@ -344,6 +344,20 @@ fn is_executor_authority_boundary(service_id: &str, path: &str) -> bool {
     service_id == "isolated-executor" || path.starts_with("/internal/executor/")
 }
 
+/// Header and value that the scheduler of the Console adds when it reads the facts of a scheduled report.
+/// Several forwarders attach the service token to whatever they pass on. The token alone therefore proves
+/// nothing about the purpose, and no forwarder adds or copies this header.
+pub const SCHEDULED_REPORT: (&str, &str) = ("x-fdai-purpose", "scheduled-report");
+
+/// Whether the scheduler of this installation asks for the facts of a report. It proves no person, so a
+/// handler that shows names may accept it only for that report.
+#[must_use]
+pub fn is_scheduled_report(headers: &HeaderMap) -> bool {
+    !headers.contains_key(header::AUTHORIZATION)
+        && headers.get(SCHEDULED_REPORT.0).is_some_and(|v| v == SCHEDULED_REPORT.1)
+        && verify_internal_service_token(headers)
+}
+
 fn verify_internal_service_token(headers: &HeaderMap) -> bool {
     ct_header_matches_env(headers, "FDAI_INTERNAL_SERVICE_TOKEN", "x-fdai-internal-token", 16)
         || ct_header_matches_env(headers, "FDAI_OPERATOR_CONTROL_TOKEN", "x-fdai-operator-token", 16)
@@ -662,7 +676,8 @@ pub(super) async fn serve_axum_http_inner(
     );
     // The hubs keep an audit log of their own and have no Console.
     if !own_host_guard {
-        let database = crate::runtime_settings_store::database_from_env();
+        let database = crate::runtime_settings_store::database_from_env()
+            .filter(|_| crate::service_log::is_the_service(&cfg.service_id, local_addr));
         crate::service_log::start(&cfg.service_id, database.clone());
         crate::outbound_paths::spawn(&cfg.service_id, database);
     }

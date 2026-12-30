@@ -2,20 +2,23 @@
 //!
 //! Only an explicit provider `Resolved` status resolves an event; absence never does. A failed,
 //! partial, or truncated read changes nothing except the recorded source gap. The free-text event
-//! body is never parsed or stored.
+//! body is never parsed or stored. [`alerts`] turns the records of all scopes into one alert per event.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
 use crate::observation_campaign_collectors::upsert_kv;
 use crate::operational_alert_dispatcher::{
-    dispatch_operational_alert, resolve_persisted_operational_alert, AlertSeverity,
-    OperationalAlertEvent,
+    resolve_persisted_operational_alert, whole_alert_id, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{self, json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) mod alerts;
+pub mod impacted;
+use impacted::ImpactedRead;
 
 const ALERT_SOURCE: &str = "observation_campaign_collectors";
 const OUTAGE_ALERT_KIND: &str = "service_health_outage";
@@ -24,6 +27,9 @@ pub const MAX_TRACKED_EVENTS: usize = 256;
 const MAX_TRACKING_ID_CHARS: usize = 128;
 const MAX_TITLE_CHARS: usize = 256;
 const MAX_LABEL_CHARS: usize = 64;
+const MAX_SERVICES: usize = 10;
+const MAX_REGIONS: usize = 10;
+const STATE_KEY_PREFIX: &str = "observation-campaign:service-health:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,6 +47,10 @@ pub struct ObservedServiceHealthEvent {
     pub event_level: Option<String>,
     pub impact_start_time: Option<String>,
     pub last_update_time: Option<String>,
+    pub services: Vec<String>,
+    /// Regions that Azure still reports as affected, the first few by name.
+    pub regions: Vec<String>,
+    pub region_count: usize,
 }
 
 /// One subscription read. `gap` is set when the read failed or was incomplete.
@@ -84,24 +94,9 @@ pub struct ServiceHealthTransition {
     pub state: ServiceHealthState,
     pub opened: Vec<String>,
     pub updated: Vec<String>,
-    /// Subset of `updated` observed for the first time on a new UTC day.
-    pub reaffirmed: Vec<String>,
     pub resolved: Vec<String>,
     pub reopened: Vec<String>,
     pub untracked_over_capacity: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ServiceHealthAlertOp {
-    Raise {
-        tracking_id: String,
-        alert_kind: &'static str,
-        severity: AlertSeverity,
-    },
-    Resolve {
-        tracking_id: String,
-        alert_kind: &'static str,
-    },
 }
 
 fn bounded(raw: &str, max_chars: usize) -> String {
@@ -139,6 +134,7 @@ pub fn parse_service_health_event(item: &Value) -> Option<ObservedServiceHealthE
     } else {
         return None;
     };
+    let (services, regions) = impact(item, status);
     Some(ObservedServiceHealthEvent {
         tracking_id: tracking_id.to_string(),
         event_type: label("/properties/eventType").unwrap_or_else(|| String::from("Unknown")),
@@ -150,7 +146,26 @@ pub fn parse_service_health_event(item: &Value) -> Option<ObservedServiceHealthE
         event_level: label("/properties/eventLevel"),
         impact_start_time: label("/properties/impactStartTime"),
         last_update_time: label("/properties/lastUpdateTime"),
+        services: services.into_iter().take(MAX_SERVICES).collect(),
+        region_count: regions.len(),
+        regions: regions.into_iter().take(MAX_REGIONS).collect(),
     })
+}
+
+/// The services that Azure names, and the regions in which the event has the status of the event.
+fn impact(item: &Value, status: EventStatus) -> (BTreeSet<String>, BTreeSet<String>) {
+    let name = |value: &Value| value.as_str().map(|raw| bounded(raw, MAX_LABEL_CHARS)).filter(|name| !name.is_empty());
+    let (mut services, mut regions) = (BTreeSet::new(), BTreeSet::new());
+    for part in item.pointer("/properties/impact").and_then(Value::as_array).into_iter().flatten() {
+        services.extend(name(&part["impactedService"]));
+        for region in part["impactedRegions"].as_array().into_iter().flatten() {
+            let is_over = region["status"].as_str().is_some_and(|raw| raw.eq_ignore_ascii_case("Resolved"));
+            if !is_over || status == EventStatus::Resolved {
+                regions.extend(name(&region["impactedRegion"]));
+            }
+        }
+    }
+    (services, regions)
 }
 
 /// One entry per tracking id: the latest update wins, and a tie never resolves.
@@ -217,12 +232,7 @@ pub fn advance_service_health_state(
             continue;
         };
         match (record.status, event.status) {
-            (EventStatus::Active, EventStatus::Active) => {
-                if record.last_seen_at.get(..10) < now_iso.get(..10) {
-                    out.reaffirmed.push(key.clone());
-                }
-                out.updated.push(key);
-            }
+            (EventStatus::Active, EventStatus::Active) => out.updated.push(key),
             (EventStatus::Active, EventStatus::Resolved) => {
                 record.resolved_at = Some(now_iso.to_string());
                 out.resolved.push(key);
@@ -293,73 +303,6 @@ pub fn service_health_alert_profile(event_type: &str) -> (&'static str, AlertSev
     }
 }
 
-#[must_use]
-pub fn plan_service_health_alerts(
-    previous: &ServiceHealthState,
-    transition: &ServiceHealthTransition,
-    observed: &[ObservedServiceHealthEvent],
-) -> Vec<ServiceHealthAlertOp> {
-    let latest = latest_by_tracking_id(observed);
-    let previous_kind = |id: &str| {
-        previous
-            .events
-            .get(id)
-            .map(|r| service_health_alert_profile(&r.event_type).0)
-    };
-    let raise = |id: &str| {
-        latest.get(id).map(|event| {
-            let (alert_kind, severity) = service_health_alert_profile(&event.event_type);
-            ServiceHealthAlertOp::Raise {
-                tracking_id: id.to_string(),
-                alert_kind,
-                severity,
-            }
-        })
-    };
-    let resolve = |id: &str, alert_kind| ServiceHealthAlertOp::Resolve {
-        tracking_id: id.to_string(),
-        alert_kind,
-    };
-    let mut ops: Vec<ServiceHealthAlertOp> = transition
-        .opened
-        .iter()
-        .chain(&transition.reopened)
-        .chain(&transition.reaffirmed)
-        .filter_map(|id| raise(id))
-        .collect();
-    for id in &transition.updated {
-        let current = latest
-            .get(id.as_str())
-            .map(|e| service_health_alert_profile(&e.event_type).0);
-        let Some(old) = previous_kind(id).filter(|old| Some(*old) != current) else {
-            continue;
-        };
-        ops.push(resolve(id, old));
-        if !transition.reaffirmed.contains(id) {
-            ops.extend(raise(id));
-        }
-    }
-    for id in &transition.resolved {
-        if let Some(kind) = previous_kind(id) {
-            ops.push(resolve(id, kind));
-        }
-    }
-    // Before lifecycle tracking every active event was raised as an outage. The first complete
-    // read closes those alerts for events that are resolved or are not outages.
-    if previous.last_complete_read_at.is_none() && transition.state.last_complete_read_at.is_some()
-    {
-        for (&id, event) in &latest {
-            if !previous.events.contains_key(id)
-                && (event.status == EventStatus::Resolved
-                    || service_health_alert_profile(&event.event_type).0 != OUTAGE_ALERT_KIND)
-            {
-                ops.push(resolve(id, OUTAGE_ALERT_KIND));
-            }
-        }
-    }
-    ops
-}
-
 pub(crate) fn scope_for(subscription_id: &str) -> String {
     let digest = fdai_contracts::digest::sha256_hex_raw(subscription_id.as_bytes());
     format!("scope-{}", &digest[..16])
@@ -385,19 +328,29 @@ pub(crate) fn pg_failure_code(error: &str) -> String {
         )
 }
 
-async fn load_state(client: &mut PgWireClient, key: &str) -> Result<ServiceHealthState, String> {
-    let key_q = pg_quote_literal(key);
-    let result = client
-        .simple_query(&format!(
-            "SELECT value::text FROM state_kv WHERE key = {key_q} LIMIT 1"
-        ))
+/// The record of every scope. `None` stands for a record that cannot be read back, which is never
+/// overwritten.
+async fn load_states(
+    client: &mut PgWireClient,
+) -> Result<BTreeMap<String, Option<ServiceHealthState>>, String> {
+    let sql = format!(
+        "SELECT key, value::text FROM state_kv WHERE key LIKE {}",
+        pg_quote_literal(&format!("{STATE_KEY_PREFIX}scope-%"))
+    );
+    let answer = client
+        .simple_query(&sql)
         .await
         .map_err(|e| format!("state_read_failed:{}", pg_failure_code(&e)))?;
-    match result.rows.first().and_then(|r| r.first()).and_then(Option::as_deref) {
-        None => Ok(ServiceHealthState::default()),
-        // Never overwrite a state that cannot be read back.
-        Some(raw) => serde_json::from_str(raw).map_err(|_| String::from("state_unreadable")),
-    }
+    Ok(answer
+        .rows
+        .into_iter()
+        .filter_map(|row| {
+            let mut cells = row.into_iter();
+            let scope = cells.next()??.strip_prefix(STATE_KEY_PREFIX)?.to_string();
+            let raw = cells.next().flatten().unwrap_or_default();
+            Some((scope, serde_json::from_str(&raw).ok()))
+        })
+        .collect())
 }
 
 async fn write_ontology_node(
@@ -445,116 +398,93 @@ async fn write_ontology_node(
         .map_err(|e| format!("ontology_write_failed:{}", pg_failure_code(&e)))
 }
 
-fn alert_event(
-    scope: &str,
-    event: &ObservedServiceHealthEvent,
-    alert_kind: &str,
-    severity: AlertSeverity,
-    now_iso: &str,
-) -> OperationalAlertEvent {
-    let day = now_iso.get(..10).unwrap_or(now_iso);
-    let (id, kind, title) = (&event.tracking_id, &event.event_type, &event.title);
-    OperationalAlertEvent {
-        source: String::from(ALERT_SOURCE),
-        alert_kind: alert_kind.to_string(),
-        severity,
-        subscription_id: scope.to_string(),
-        resource_id: node_id(scope, id),
-        title: format!("Azure Service Health {kind}: {title}"),
-        summary: format!("Active Azure Service Health {kind} event {id}: {title}"),
-        recommended_guard: (alert_kind == OUTAGE_ALERT_KIND)
-            .then(|| String::from("azure_health_probe_and_availability_alert")),
-        evidence_digest: format!("{id}:{day}"),
-        observed_at: now_iso.to_string(),
-    }
-}
-
-/// Applies one subscription read to the durable state in `state_kv` and emits its alerts.
+/// Applies the reads of one cycle to the records in `state_kv` and brings the alerts in line.
 ///
-/// Returns a bounded, secret-free reason when any part could not be persisted. A failed alert
-/// resolution keeps the previous record so that the next cycle retries it.
-pub async fn apply_service_health_read(
+/// Returns the alerts that people were told about, and a bounded, secret-free reason when any part
+/// could not be persisted. An event whose alert could not be stored keeps its earlier record, so the
+/// next cycle raises it again.
+pub async fn apply_service_health_reads(
     client: &mut PgWireClient,
-    read: &ServiceHealthRead,
+    reads: &[ServiceHealthRead],
+    impacted: &ImpactedRead,
     now_iso: &str,
-) -> Result<(), String> {
-    let scope = scope_for(&read.subscription_id);
-    let key = format!("observation-campaign:service-health:{scope}");
-    let previous = load_state(client, &key).await?;
-    let mut next = advance_service_health_state(&previous, &scope, &read.events, read.gap, now_iso);
-    let ops = plan_service_health_alerts(&previous, &next, &read.events);
-    let latest = latest_by_tracking_id(&read.events);
+) -> (Vec<OperationalAlertEvent>, Result<(), String>) {
+    let stored = match load_states(client).await {
+        Ok(stored) => stored,
+        Err(reason) => return (Vec::new(), Err(reason)),
+    };
     let mut failures = BTreeSet::new();
-    if read.gap.is_none() {
-        for (&id, event) in &latest {
-            if next.state.events.contains_key(id) {
-                if let Err(reason) = write_ontology_node(client, &scope, event, now_iso).await {
-                    failures.insert(reason);
-                }
+    let mut unreadable = BTreeSet::new();
+    let mut scopes: BTreeMap<String, alerts::ScopeView> = BTreeMap::new();
+    for (scope, state) in stored {
+        match state {
+            Some(state) => {
+                scopes.insert(scope, alerts::ScopeView { previous: state.clone(), current: state });
+            }
+            None => {
+                unreadable.insert(scope);
             }
         }
     }
-    for op in ops {
-        match op {
-            ServiceHealthAlertOp::Raise {
-                tracking_id,
-                alert_kind,
-                severity,
-            } => {
-                if let Some(event) = latest.get(tracking_id.as_str()) {
-                    let alert = alert_event(&scope, event, alert_kind, severity, now_iso);
-                    let _ = dispatch_operational_alert(Some(&mut *client), alert).await;
-                }
-            }
-            ServiceHealthAlertOp::Resolve {
-                tracking_id,
-                alert_kind,
-            } => {
-                let resource_id = node_id(&scope, &tracking_id);
-                if let Err(error) = resolve_persisted_operational_alert(
-                    client,
-                    ALERT_SOURCE,
-                    alert_kind,
-                    &resource_id,
-                )
-                .await
-                {
-                    failures.insert(format!("alert_resolve_failed:{}", pg_failure_code(&error)));
-                    match previous.events.get(&tracking_id) {
-                        Some(record) => {
-                            next.state.events.insert(tracking_id, record.clone());
-                        }
-                        None => {
-                            next.state.events.remove(&tracking_id);
-                        }
-                    }
-                    if previous.last_complete_read_at.is_none() {
-                        next.state.last_complete_read_at = None;
+    let mut read_scopes = BTreeSet::new();
+    for read in reads {
+        let scope = scope_for(&read.subscription_id);
+        if unreadable.contains(&scope) {
+            failures.insert(String::from("state_unreadable"));
+            continue;
+        }
+        let view = scopes.entry(scope.clone()).or_default();
+        let next = advance_service_health_state(&view.previous, &scope, &read.events, read.gap, now_iso);
+        if next.untracked_over_capacity > 0 {
+            failures.insert(String::from("tracking_capacity_exceeded"));
+        }
+        view.current = next.state;
+        if read.gap.is_none() {
+            for (&id, event) in &latest_by_tracking_id(&read.events) {
+                if view.current.events.contains_key(id) {
+                    if let Err(reason) = write_ontology_node(client, &scope, event, now_iso).await {
+                        failures.insert(reason);
                     }
                 }
             }
         }
+        read_scopes.insert(scope);
     }
-    match serde_json::to_value(&next.state) {
-        Ok(value) => {
-            if let Err(error) = upsert_kv(client, &key, &value).await {
-                failures.insert(format!("state_write_failed:{}", pg_failure_code(&error)));
+    let cycle = alerts::Cycle { scopes: &scopes, unreadable: &unreadable, reads, impacted, now: now_iso };
+    let outcome = alerts::reconcile(client, &cycle).await;
+    failures.extend(outcome.failures);
+    for scope in read_scopes {
+        let Some(view) = scopes.remove(&scope) else { continue };
+        let mut state = view.current;
+        for id in &outcome.failed {
+            match view.previous.events.get(id) {
+                Some(record) => state.events.insert(id.clone(), record.clone()),
+                None => state.events.remove(id),
+            };
+        }
+        match serde_json::to_value(&state) {
+            Ok(value) => {
+                if let Err(error) = upsert_kv(client, &format!("{STATE_KEY_PREFIX}{scope}"), &value).await {
+                    failures.insert(format!("state_write_failed:{}", pg_failure_code(&error)));
+                }
+            }
+            Err(_) => {
+                failures.insert(String::from("state_serialization_failed"));
             }
         }
-        Err(_) => {
-            failures.insert(String::from("state_serialization_failed"));
-        }
     }
-    if next.untracked_over_capacity > 0 {
-        failures.insert(String::from("tracking_capacity_exceeded"));
-    }
-    if failures.is_empty() {
+    let result = if failures.is_empty() {
         Ok(())
     } else {
         Err(failures.into_iter().collect::<Vec<_>>().join(","))
-    }
+    };
+    (outcome.sent, result)
 }
 
 #[cfg(test)]
 #[path = "observation_campaign_service_health_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "observation_campaign_service_health_pg_tests.rs"]
+mod pg_tests;

@@ -1942,10 +1942,10 @@ inspect_mail_app() {
 
 inspect_mail_app
 
-# The FDAI icons must open without a sign-in. This goes with an update and never causes one.
+# The FDAI icons and the Teams start page must open without a sign-in. This goes with an update and never causes one.
 ICON_PATHS_PENDING=0
 if [[ -n "$AUTH_CONFIG_JSON" && "$SKIP_AUTH_REPAIR" -eq 0 && "${COMP_SELECTED[console-v1]:-0}" == "1" ]] \
-  && ! fdai_easy_auth_allows_path "${FDAI_CONSOLE_ICON_PATHS[@]}" <<<"$AUTH_CONFIG_JSON"; then
+  && ! fdai_easy_auth_allows_path "${FDAI_CONSOLE_OPEN_PATHS[@]}" <<<"$AUTH_CONFIG_JSON"; then
   ICON_PATHS_PENDING=1
 fi
 
@@ -2281,7 +2281,7 @@ if [[ -n "$ACCOUNT_PHOTO_STATUS" ]]; then
     fdai_photo_grant_command "$ACCOUNT_PHOTO_PRINCIPAL" | sed 's/^/      /'
   fi
 fi
-[[ "$ICON_PATHS_PENDING" -eq 0 ]] || echo "  Browser Icon     : the FDAI icon files (${FDAI_CONSOLE_ICON_PATHS[*]}) will open without a sign-in"
+[[ "$ICON_PATHS_PENDING" -eq 0 ]] || echo "  Open Pages       : the FDAI icon files and the Teams start page (${FDAI_CONSOLE_OPEN_PATHS[*]}) will open without a sign-in"
 echo "  M365 Mail App    : ${MAIL_APP_STATUS}"
 if [[ "$MAIL_APP_PENDING" -eq 1 ]]; then
   for _mp in "${MAIL_APP_PLAN[@]}"; do echo "    - ${_mp}"; done
@@ -3589,8 +3589,8 @@ apply_icon_paths_if_needed() {
   local err
   err="$(mktemp)"
   TEMP_FILES+=("$err")
-  open_console_paths "${APP_NAMES[console-v1]}" "$err" "${FDAI_CONSOLE_ICON_PATHS[@]}" \
-    || echo "[update-console-azure] WARNING: a browser may show the Microsoft icon instead of the FDAI icon ($(head -n 1 "$err")). The next update tries again." >&2
+  open_console_paths "${APP_NAMES[console-v1]}" "$err" "${FDAI_CONSOLE_OPEN_PATHS[@]}" \
+    || echo "[update-console-azure] WARNING: a browser may show the Microsoft icon instead of the FDAI icon, and the chat cannot open inside Teams ($(head -n 1 "$err")). The next update tries again." >&2
 }
 
 # Prepares the Microsoft 365 mail app and records its ID on the Console. A missing right never fails the

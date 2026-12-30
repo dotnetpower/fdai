@@ -246,7 +246,40 @@ button.fp-item-btn { display: block; width: 100%; border: 0; background: none; f
 /* Text to hand to somebody else, or the original wording of a record */
 .fp-copy-text { margin: 0 0 8px; padding: 10px 12px; border-radius: 6px; background: var(--cs-shade); color: var(--cs-text); font-size: var(--fp-text-meta); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* The shared canvas for diagrams (FdaiParts.canvas, assets/js/shell/04c-canvas.js). */
+.fp-canvas { position: relative; overflow: hidden; cursor: grab; touch-action: none; background: var(--cs-bg); }
+.fp-canvas.is-dragged { cursor: grabbing; }
+.fp-canvas:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
+.fp-canvas-dots { position: absolute; inset: -22px; pointer-events: none; background-image: radial-gradient(color-mix(in srgb, var(--cs-text-soft) 22%, transparent) 1px, transparent 1.2px); background-size: 22px 22px; }
+.fp-canvas-view { position: absolute; inset: 0; overflow: hidden; touch-action: none; overflow-anchor: none; scrollbar-width: none; }
+.fp-canvas-home { position: absolute; width: 100%; height: 100%; }
+.fp-canvas-layer { position: absolute; inset: 0; }
+.fp-canvas-layer.is-old, .fp-canvas-world > .is-gone { pointer-events: none; }
+.fp-canvas-layer.is-going { will-change: transform, opacity; }
+.fp-canvas-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.fp-canvas-world.is-moving { will-change: transform; }
+.fp-canvas-float { position: absolute; cursor: default; }
+.fp-canvas-zoom { right: 14px; bottom: 14px; display: flex; overflow: hidden; background: var(--cs-card); border: 1px solid var(--cs-hairline); border-radius: 8px; box-shadow: var(--cs-shadow); }
+.fp-canvas-zoom button { min-width: 36px; height: 34px; padding: 0 10px; border: 0; background: none; color: var(--cs-text); font: inherit; font-size: var(--fp-text-body); white-space: nowrap; cursor: pointer; }
+.fp-canvas-zoom button:hover { background: var(--cs-hover-tint); }
+.fp-canvas-zoom button:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
+.fp-canvas-zoom button, .fp-canvas-zoom button + button { border-left: 1px solid var(--cs-hairline-soft); }
+/* How to change the size of a diagram: always beside the buttons, and for a moment after a scroll without the key. */
+.fp-zoom-note { align-self: center; padding: 0 10px; color: var(--cs-text-soft); font-size: var(--fp-text-meta); line-height: 18px; white-space: nowrap; pointer-events: none; }
+.fp-zoom-note.is-corner { position: absolute; right: 12px; bottom: 10px; z-index: 6; padding: 3px 9px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card); }
+.fp-zoom-note .is-touch { display: none; }
+@media (max-width: 680px) { .fp-canvas-zoom { display: grid; grid-template-columns: repeat(3, auto); } .fp-canvas-zoom > .fp-zoom-note { grid-column: 1 / -1; padding: 5px 10px; text-align: center; border-bottom: 1px solid var(--cs-hairline-soft); } }
+.fp-zoom-flash { position: absolute; left: 50%; z-index: 32; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; border-radius: 8px; background: var(--cs-text); color: var(--cs-card); font-size: var(--fp-text-body); font-weight: 600; white-space: nowrap; pointer-events: none; transition: opacity .18s ease-out; }
+.fp-zoom-flash.is-going { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .fp-zoom-flash { transition: none; } }
+@media (pointer: coarse) { .fp-zoom-note .is-mouse { display: none; } .fp-zoom-note .is-touch { display: inline; } .fp-zoom-note:not(:has(.is-touch)) { display: none; } }
+@media (pointer: coarse) { .fp-canvas-zoom button { min-width: 44px; height: 44px; } }
+/* The picture stays bright and usable beside the detail drawer: the next card is one click away. */
+body:has(.panel-view.is-active .fp-canvas) #fdaiDrawerBackdrop:not(.is-pin-docked) { background: none; pointer-events: none; }
+body:has(.panel-view.is-active .fp-canvas) #fdaiDrawerBackdrop > .drawer-panel { pointer-events: auto; }
+
 /* </fdai-parts> */
 
 /* Subscription and resource group under the item that a drawer is about. */
 .fp-place { margin-top: 8px; }
+.fp-fact-icon { display: inline-block; width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }

@@ -26,7 +26,7 @@ translation_revised: 2026-10-07
 - **목표:** 지역이나 인시던트 상태 같은 조건에 전용 필드를 두고, FDAI가 모르는 값이면 답변을 멈춥니다.
 - **현재:** 계획에는 유형, 그룹, 상태, 메트릭, 시간 필드가 있습니다. 목록에 없는 값은 일치하지 않는 값으로 표시합니다. 지역 필드는 없습니다.
 
-### E2 바인딩 증적을 통한 피연산자 출처
+### E2 연결 증적을 통한 피연산자 출처
 
 - **목표:** 조회에 쓰는 이름은 모두 질문, 이전 턴, 기록된 조회에서 나와야 하므로 모델이 지어낼 수 없습니다.
 - **현재:** 유형, 그룹, 메트릭, 액션 유형은 목록과 비교합니다. 리소스 이름은 인벤토리에서 찾고, 일치하는 것이 없으면 그렇게 표시합니다.
@@ -100,5 +100,5 @@ translation_revised: 2026-10-07
 | 전달 상태와 남은 작업 | [구현 원장](../../roadmap-implementation/interfaces/ontology-reasoning-coverage-expansion.md) |
 | 컴파일러, 검사, 전달 라운드 | [온톨로지 추론 컴파일러](ontology-reasoning-compiler-ko.md) |
 | 핸들과 이어 읽기 | [결과 핸들과 이어 읽기](ontology-reasoning-result-handles-ko.md) |
-| 프로덕션 shadow, 검증된 답변, 승격 | [승격 프로그램](ontology-reasoning-promotion-program-ko.md) |
+| 프로덕션 shadow, 검증된 답변, 실제 적용 전환 | [실제 적용 전환 프로그램](ontology-reasoning-promotion-program-ko.md) |
 | 커버리지 레인과 완결 테스트 | [온톨로지 추론 커버리지](ontology-reasoning-coverage-ko.md) |

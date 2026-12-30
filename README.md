@@ -231,9 +231,9 @@ See [`tools_rs/fdai-log-win/README.md#code-signing-policy`](tools_rs/fdai-log-wi
 ## License
 
 Licensed under the Business Source License 1.1 (BSL 1.1), excluding
-[`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/). Commercial use of the
-BSL 1.1-licensed work requires a separate license - contact the FDAI
-maintainers. See [LICENSE](LICENSE).
+[`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/). Any production use
+of the BSL 1.1-licensed work requires a separate commercial license - contact
+the FDAI contributors. See [LICENSE](LICENSE).
 
 Exception: [`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/) is licensed
 separately under the Apache License, Version 2.0 (see

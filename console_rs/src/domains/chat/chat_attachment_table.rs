@@ -3,8 +3,13 @@
 
 use super::chat_attachment_document::{AttachedDocument, LINES};
 use super::chat_attachment_log::{blocks_of, notable_rows};
-use super::redact_sensitive_text;
+use super::planned_evidence::post_to_operator;
+use super::{redact_sensitive_text, SafeAuthHeaders};
+use crate::repos::chat::LookupResult;
+use crate::AppState;
 use std::collections::BTreeMap;
+use fdai_domain_core::conversation_grounding::table_math::{calculate, Table};
+use serde_json::{json, Value};
 use std::net::IpAddr;
 
 pub(super) const TABLE_ROWS: &str = "FDAI_CHAT_TABLE_ROWS_TO_MODEL";
@@ -12,6 +17,9 @@ const MAX_COLUMNS: usize = 60;
 const CELL_CHARS: usize = 300;
 /// A column with more different values than this is described by its numbers or not at all.
 const MAX_VALUES: usize = 20;
+/// The rows that show how the values are written.
+const SAMPLE_ROWS: usize = 3;
+const CHOICE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(25);
 
 #[derive(Default)]
 struct Mask {
@@ -118,10 +126,13 @@ pub(super) fn table_document(file: &str, headers: &[String], rows: &[Vec<String>
     let names: Vec<String> = headers.iter().take(MAX_COLUMNS).enumerate().map(|(n, name)| if name.trim().is_empty() { format!("column {}", n + 1) } else { mask.cell(name.trim_start_matches('\u{feff}')) }).collect();
     let mut columns: Vec<Column> = names.iter().map(|_| Column::default()).collect();
     let mut lines = Vec::with_capacity(rows.len());
+    let mut table = Table { columns: names.clone(), rows: Vec::with_capacity(rows.len()) };
     for row in rows.iter().filter(|row| row.iter().any(|cell| !cell.trim().is_empty())) {
         let mut cells = Vec::new();
+        let mut kept = Vec::with_capacity(names.len());
         for ((name, column), cell) in names.iter().zip(&mut columns).zip(row) {
             let value = if cell.trim().is_empty() {
+                kept.push(String::new());
                 continue;
             } else if is_secret_name(name) {
                 String::from("[REDACTED]")
@@ -130,7 +141,9 @@ pub(super) fn table_document(file: &str, headers: &[String], rows: &[Vec<String>
             };
             column.add(&value);
             cells.push(format!("{name}={value}"));
+            kept.push(value);
         }
+        table.rows.push(kept);
         lines.push(cells.join(" | "));
     }
     let mut overview = vec![
@@ -143,10 +156,71 @@ pub(super) fn table_document(file: &str, headers: &[String], rows: &[Vec<String>
     overview.extend(names.iter().zip(&columns).map(|(name, column)| column.line(name, lines.len())));
     let notable = notable_rows(&lines, &mut overview);
     let (parts, notable) = blocks_of(&lines, &notable, &mut overview, true);
-    AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable }
+    AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable, table, masked: mask.known.into_iter().map(|(address, name)| (hash_of(&address), name)).collect() }
+}
+
+fn hash_of(address: &str) -> String {
+    fdai_contracts::digest::sha256_hex_raw(address.as_bytes())
+}
+
+/// A question that names an address asks for rows that hold only its masked name.
+fn with_masked_names(question: &str, masked: &BTreeMap<String, String>) -> String {
+    let inside = |c: char| c.is_alphanumeric() || "@._%+-:'".contains(c);
+    question.split_inclusive(|c: char| !inside(c)).map(|piece| {
+        let word = piece.trim_end_matches(|c: char| !inside(c)).trim_matches(|c| ".:'-".contains(c));
+        // `kim@contoso.example의` and `10.1.2.3에서` carry a Korean ending.
+        let core = word.trim_end_matches(|c: char| !c.is_ascii());
+        match masked.get(&hash_of(&core.to_lowercase())) {
+            Some(name) => piece.replacen(core, name, 1),
+            None => piece.to_string(),
+        }
+    }).collect()
+}
+
+/// What the question needs from all rows of the table, calculated here. A model only chooses the
+/// calculations. `None` when the question needs none or no model can choose.
+pub(super) async fn calculated(state: &AppState, auth: &SafeAuthHeaders, file: &str, document: &AttachedDocument, question: &str, history: &str) -> Option<(LookupResult, Value)> {
+    if document.table.rows.is_empty() {
+        return None;
+    }
+    let asked = with_masked_names(question, &document.masked);
+    let sample: Vec<String> = document.parts.first().map(|(_, text)| text.lines().take(SAMPLE_ROWS).map(String::from).collect()).unwrap_or_default();
+    let columns = document.overview.join("\n");
+    let (mut lines, mut problems, mut usage) = (Vec::new(), Vec::new(), Value::Null);
+    // A wrong name of a column or a value is corrected once.
+    for _ in 0..2 {
+        let ask = json!({"question": asked, "history": history, "table_columns": columns, "table_rows": sample.join("\n"), "problem": problems.join("\n")});
+        let reply = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, CHOICE_DEADLINE).await.filter(|reply| reply["available"] == true);
+        let Some(reply) = reply else { break };
+        let mut sum = (!usage.is_null()).then(|| usage.clone());
+        super::azure_investigation::add_usage(&mut sum, &reply["usage"]);
+        usage = sum.unwrap_or(Value::Null);
+        let outcomes = calculate(&document.table, reply["calculations"].as_array().map(Vec::as_slice).unwrap_or_default());
+        lines = outcomes.iter().flat_map(|one| one.lines.clone()).collect();
+        problems = outcomes.into_iter().filter_map(|one| one.problem).collect();
+        if problems.is_empty() {
+            break;
+        }
+    }
+    if lines.is_empty() && problems.is_empty() {
+        return None;
+    }
+    let mut record = LookupResult {
+        source: String::from("attachment"),
+        what: format!("calculations over every row of the attached table {file}"),
+        lines: vec![String::from("FDAI calculated these figures from all rows of the file, not from the rows shown elsewhere. Take them as they are and never calculate them again from single rows. Times are written as in the file. Name a time zone only when the file does.")],
+        ..LookupResult::default()
+    };
+    record.lines.extend(lines);
+    record.lines.extend(problems.iter().map(|problem| format!("One figure could not be calculated: {problem}. Say so, and do not estimate it.")));
+    if asked != question {
+        record.lines.push(String::from("An address in the question stands in the table under its masked name."));
+    }
+    Some((record, usage))
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -171,6 +245,21 @@ mod tests {
         assert!(all.contains("status=failed: denied for [email 1] | owner=[email 1] | from=[IP 2]") && all.contains("from=[IP 1] | seconds=1"), "{all}");
         assert!(all.contains("numbers from 1 to 20.5, sum 31.5, average 10.500") && all.contains("values: sync=2; backup=1"), "{all}");
         assert!(all.contains("a table with 3 rows and 6 columns"), "{all}");
+    }
+
+    #[test]
+    fn a_calculation_reads_masked_rows_and_a_question_finds_them() {
+        let of = |row: &[&str]| row.iter().map(|c| (*c).to_string()).collect::<Vec<String>>();
+        let rows = [of(&["Kim@contoso.example", "10.1.2.3", "", "2"]), of(&["", "", "", ""]), of(&["lee@contoso.example", "10.1.2.3", "x", "3"])];
+        let document = table_document("a.csv", &of(&["who", "from", "token", "n"]), &rows);
+        assert_eq!(document.table.rows, vec![of(&["[email 1]", "[IP 1]", "", "2"]), of(&["[email 2]", "[IP 1]", "[REDACTED]", "3"])]);
+        let asked = with_masked_names("10.1.2.3에서 온 kim@contoso.example의 n 합계, 9.9.9.9는?", &document.masked);
+        assert_eq!(asked, "[IP 1]에서 온 [email 1]의 n 합계, 9.9.9.9는?");
+        let sealed = serde_json::to_string(&document).unwrap();
+        assert!(!sealed.contains("contoso") && !sealed.contains("10.1.2.3"), "{sealed}");
+        assert_eq!(serde_json::from_str::<AttachedDocument>(&sealed).unwrap(), document);
+        let out = calculate(&document.table, &[json!({"where": [{"column": "from", "test": "equal", "values": ["[IP 1]"]}], "measures": [{"of": "sum", "column": "n"}]})]);
+        assert!(out[0].lines.last().unwrap().ends_with("sum of n = 5"), "{out:?}");
     }
 
     #[test]
