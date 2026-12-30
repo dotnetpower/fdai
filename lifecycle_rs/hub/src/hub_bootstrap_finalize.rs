@@ -407,6 +407,9 @@ pub(super) fn apply_job_outcome(
                 s.message.push(' ');
                 s.message.push_str(crate::hub_bootstrap_egress::INTERNAL_ACCESS_NOTE);
             }
+            if super::resume::sign_in_unfinished(s) {
+                return PostCheckpointOp::Persist(checkpoint::snapshot_for_persist(s, ctx.checkpoint_path.as_deref()).map(Box::new));
+            }
             return PostCheckpointOp::Clear;
         }
         s.phase = String::from("unverified");

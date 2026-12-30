@@ -31,6 +31,9 @@ pub struct ObserveProfile {
     pub observe_resource_groups: Vec<String>,
     /// `<subscription>` for a whole subscription, or `<subscription>/<resource group>`.
     pub observe_targets: Vec<String>,
+    /// Role assignment of the reader identities: empty keeps what is installed (individual for a new
+    /// installation), else `individual`, `create`, or the object ID of an Entra security group.
+    pub observe_reader_group: String,
 }
 
 impl Default for ObserveProfile {
@@ -40,6 +43,7 @@ impl Default for ObserveProfile {
             observe_management_group: None,
             observe_resource_groups: Vec::new(),
             observe_targets: Vec::new(),
+            observe_reader_group: String::new(),
         }
     }
 }
@@ -133,14 +137,33 @@ impl ObserveProfile {
             observe_management_group: management_group,
             observe_resource_groups: names,
             observe_targets: targets,
+            observe_reader_group: String::new(),
         })
+    }
+
+    /// Adds the reader group choice. It applies only to a management group, where the reader identities exist.
+    pub fn with_reader_group(mut self, raw: Option<&str>) -> Result<Self, &'static str> {
+        let value = raw.map(str::trim).unwrap_or_default().to_ascii_lowercase();
+        if !matches!(value.as_str(), "" | "individual" | "create") {
+            validate_optional_uuid(&value, "invalid_observe_reader_group")?;
+        }
+        if !value.is_empty() && self.observe_scope != "management-group" {
+            return Err("observe_reader_group_requires_scope");
+        }
+        self.observe_reader_group = value;
+        Ok(self)
     }
 
     /// Reads the flat request fields. Returns `None` when the request names none of them.
     /// Resource groups and targets arrive as an array or as comma-separated text.
     pub fn from_payload(payload: &Map<String, Value>) -> Result<Option<Self>, &'static str> {
-        const KEYS: [&str; 4] =
-            ["observe_scope", "observe_management_group", "observe_resource_groups", "observe_targets"];
+        const KEYS: [&str; 5] = [
+            "observe_scope",
+            "observe_management_group",
+            "observe_resource_groups",
+            "observe_targets",
+            "observe_reader_group",
+        ];
         if !KEYS.iter().any(|k| payload.contains_key(*k)) {
             return Ok(None);
         }
@@ -161,7 +184,8 @@ impl ObserveProfile {
         };
         let names = list("observe_resource_groups", "invalid_observe_resource_groups")?;
         let targets = list("observe_targets", "invalid_observe_targets")?;
-        Self::parse(scope, group, &names, &targets).map(Some)
+        let readers = text("observe_reader_group", "invalid_observe_reader_group")?;
+        Self::parse(scope, group, &names, &targets)?.with_reader_group(readers).map(Some)
     }
 
     /// Command-line options for `deploy-console-azure.sh`. The stored values are validated again,
@@ -172,10 +196,14 @@ impl ObserveProfile {
             self.observe_management_group.as_deref(),
             &self.observe_resource_groups,
             &self.observe_targets,
-        )?;
+        )?
+        .with_reader_group(Some(&self.observe_reader_group))?;
         let mut args = vec![String::from("--observe-scope"), valid.observe_scope];
         if let Some(id) = valid.observe_management_group {
             args.extend([String::from("--observe-management-group"), id]);
+        }
+        if !valid.observe_reader_group.is_empty() {
+            args.extend([String::from("--reader-group"), valid.observe_reader_group]);
         }
         if !valid.observe_resource_groups.is_empty() {
             args.extend([String::from("--observe-rgs"), valid.observe_resource_groups.join(",")]);
@@ -224,17 +252,23 @@ impl ObserveProfile {
                 None => String::from("root management group"),
             },
         };
-        format!("Read access: {scope} (read roles only; the observed scope is chosen in Console Settings)")
+        let readers = match self.observe_reader_group.as_str() {
+            "" | "individual" => String::new(),
+            "create" => String::from("; reader identities in a new Entra group"),
+            id => format!("; reader identities in Entra group {id}"),
+        };
+        format!("Read access: {scope}{readers} (read roles only; the observed scope is chosen in Console Settings)")
     }
 
     /// The flat fields shown in status, review and decision payloads.
     #[must_use]
-    pub fn to_fields(&self) -> [(&'static str, Value); 4] {
+    pub fn to_fields(&self) -> [(&'static str, Value); 5] {
         [
             ("observe_scope", json!(self.observe_scope)),
             ("observe_management_group", json!(self.observe_management_group)),
             ("observe_resource_groups", json!(self.observe_resource_groups)),
             ("observe_targets", json!(self.observe_targets)),
+            ("observe_reader_group", json!(self.observe_reader_group)),
         ]
     }
 

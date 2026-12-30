@@ -122,6 +122,7 @@ source "$COMMON_LIB"
 source "$(dirname "$COMMON_LIB")/run-report.sh"
 source "$(dirname "$COMMON_LIB")/ai-model.sh"
 FDAI_LOG_TAG=deploy-console-azure
+fdai_access_pending() { echo "PENDING $*"; }
 az_tags_json_for_component() { printf '{"fdai:component":"%s"}' "$1"; }
 verify_private_endpoint_and_dns() { return 1; }
 ensure_private_endpoint_and_dns() { echo "ENDPOINT $*"; [[ "${MOCK_ENDPOINT:-ok}" == "ok" ]] || { echo "ERROR: no join" >&2; exit 1; }; }
@@ -135,6 +136,7 @@ UAMI_CONSOLE_PRINCIPAL=p-console UAMI_OPERATOR_PRINCIPAL=p-operator UAMI_CORE_PR
 EOF_HEAD
   awk '
     /^print_azure_rbac_handoff\(\)/,/^}/ { print }
+    /^grant_or_record\(\)/,/^}/ { print }
     /^has_role_assignment_with_rg_fallback\(\)/,/^}/ { print }
     /^ensure_role_assignment_with_readback\(\)/,/^}/ { print }
     /^OAI_RG=""$/ { on = 1 }
@@ -198,11 +200,13 @@ has "BOUND endpoint=$REMOTE deployment=chat" "explicit values must be kept"
 hasnt "WARNING" "a verified explicit account must not warn"
 ! grep -q "containerapp show" "$T/az.log" || fail "explicit settings must not read the installed apps"
 
-echo "[test] 6. explicit endpoint fails closed on a missing role and the handoff lists it once"
+echo "[test] 6. explicit endpoint goes on without a missing role, records it for the Console and names the command once"
 for endpoint_args in "AZURE_OPENAI_ENDPOINT=https://oai-1.example" "AZURE_OPENAI_ENDPOINT=$REMOTE AZURE_OPENAI_DEPLOYMENT_NAME=chat"; do
   # shellcheck disable=SC2086
-  PRESET_ROLES="p-console p-core" run 1 $endpoint_args MOCK_DENY="p-operator"
-  [[ "$(grep -c '^az role assignment create .*p-operator.*OpenAI User' "$T/out")" -eq 1 ]] || fail "handoff must list the operator grant once"
+  PRESET_ROLES="p-console p-core" run 0 $endpoint_args MOCK_DENY="p-operator"
+  has "PENDING operator id-operator p-operator Cognitive Services OpenAI User" "the missing role must be recorded"
+  has "BOUND endpoint=" "the explicit account stays bound"
+  [[ "$(grep -c 'az role assignment create .*p-operator.*OpenAI User' "$T/out")" -eq 1 ]] || fail "the operator grant must be listed once"
 done
 
 echo "[test] 6b. explicit endpoint never matches another account, and unverifiable access only warns"

@@ -49,3 +49,72 @@ CONSOLE_OWNER=owner@example.com
 DEPLOYER_OID=me
 jq -e '.assigned and .grant_cli == null and .assigned_principal_id == "me"' <<<"$(entra_owner_handoff_json 1 sp-1)" >/dev/null || fail "an assigned Owner still gets a command"
 echo "PASS Owner handoff"
+
+# An installing account without Entra rights: the sign-in part of the deployer, with a fake Azure CLI.
+D="$SD/deploy-console-azure.sh"
+{
+  awk '/^APP_ID="\$\{ENTRA_APP_ID:-\}"/ {on=1} on {print} on && /emit_stage_done entra_app/ {last=1; next} last && /^fi$/ {exit}' "$D"
+  awk '/^patch_entra_app\(\)/,/^}/' "$D"
+  echo 'client_secret() {'
+  awk '/^  ENTRA_SECRET=""$/ {on=1} /# Store the Entra client secret in Key Vault/ {on=0} on' "$D"
+  echo '}'
+} > "$T/deployer.sh"
+grep -q 'ENTRA_SECRET_MISSING=1' "$T/deployer.sh" && grep -q 'patch_entra_app' "$T/deployer.sh" || fail "the deployer parts were not found"
+cat > "$T/bin/az" <<'AZ'
+#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+denied() { echo "ERROR: Insufficient privileges to complete the operation." >&2; exit 1; }
+case "$*" in
+  "ad app list"*) printf '%s' "${FOUND:-}" ;;
+  "ad app create"*) [[ "${CREATE:-denied}" != denied ]] || denied; [[ "$CREATE" != broken ]] || { echo "ERROR: Connection reset" >&2; exit 1; }; echo "$CREATE" ;;
+  "ad app show"*"--query id"*) [[ -z "${READ:-}" ]] || echo obj ;;
+  "ad app show"*"-o json"*) [[ -z "${READ:-}" ]] || echo '{"id":"obj"}' ;;
+  "ad app show"*) ;;
+  "ad app credential reset"*) denied ;;
+  *"--method PATCH"*) denied ;;
+  *authConfigs*) printf '%s' "${INSTALLED:-}" ;;
+esac
+AZ
+cat > "$T/run.sh" <<'RUN'
+set -euo pipefail
+source "$SD/lib/entra-app.sh"
+ENTRA_APP_NAME=fdai-console-test RUNTIME=aca SUB_HASH=abc SUB_ID=sub RG=rg CA_CONSOLE_NAME=con REGION=koreacentral ARM_ENDPOINT=https://arm
+TENANT_ID=00000000-0000-0000-0000-0000000000f0 TEMP_FILES=() ENTRA_OWNER_ROLE_ASSIGNED=0 ENTRA_SP_OBJECT_ID=""
+DEPLOYER_OID=00000000-0000-0000-0000-0000000000d0 DEPLOYER_PRINCIPAL_OID=$DEPLOYER_OID EXPLICIT_DEPLOYER_OID=0 ACTIVE_AZ_USER=me
+CONSOLE_OWNER=$DEPLOYER_OID
+can_auto_skip_stage() { return 0; }
+emit_stage_start() { :; }; emit_stage_done() { :; }; emit_stage_skipped() { :; }; emit_stage_repaired() { :; }; report_stage_drift() { :; }
+uuid5_dns() { echo "id-$1"; }
+validate_entra_client_secret() { [[ "$3" == good ]]; }
+source "$T/deployer.sh"
+patch_entra_app '["https://con/.auth/login/aad/callback"]'
+client_secret
+jq -c --arg app "$APP_ID" --arg secret "$ENTRA_SECRET" '. + {app: $app, secret: $secret}' <<<"$(entra_owner_handoff_json 0 "" "$ENTRA_REDIRECTS_JSON")" > "$T/result"
+entra_print_handoff "$(cat "$T/result")" > "$T/todo"
+RUN
+export SD T CALLS="$T/calls" HOME="$T"
+sign_in() { : > "$CALLS"; : > "$T/result"; env PATH="$T/bin:$PATH" "$@" bash "$T/run.sh" > "$T/log" 2>&1; }
+NONE=00000000-0000-0000-0000-000000000000 REAL=00000000-0000-0000-0000-0000000000a9
+
+sign_in DEPLOYER_IS_MANAGED_IDENTITY=0 || fail "a missing right to register apps stopped the installation: $(cat "$T/log")"
+jq -e --arg none "$NONE" '.app == $none and .entra_app_id == null and .continue_required and .app_setup_required and (.secret | length) == 64
+  and (.grant_cli | contains("az ad app create")) and (.grant_cli | contains("app owner add")) and (.grant_cli | contains("credential reset") | not)' "$T/result" >/dev/null || fail "wrong result without a sign-in app: $(cat "$T/result")"
+grep -q 'run this installation again' "$T/todo" || fail "the last step is not printed"
+! grep -qi 'insufficient privileges\|FDAI_PRIVILEGED_HANDOFF' "$T/log" || fail "the setup page would report a later failure as missing Entra rights"
+jq -r .grant_cli "$T/result" | bash -n || fail "the command for the administrator is not valid"
+sign_in DEPLOYER_IS_MANAGED_IDENTITY=1 || fail "a managed identity stopped the installation"
+jq -e '(.grant_cli | contains("credential reset")) and (.grant_cli | contains("app owner add") | not)' "$T/result" >/dev/null || fail "a managed identity needs the client secret from the administrator"
+! sign_in DEPLOYER_IS_MANAGED_IDENTITY=0 CREATE=broken || fail "a network error must still stop"
+echo "PASS an installation without Entra rights goes on"
+
+# The account cannot read the directory, but the installed Console already has its app and secret.
+sign_in DEPLOYER_IS_MANAGED_IDENTITY=0 INSTALLED="$REAL" EXISTING_ENTRA_AUTH_SECRET=good || fail "an update of the installation stopped"
+jq -e --arg real "$REAL" '.app == $real and .secret == "good" and .continue_required == false' "$T/result" >/dev/null || fail "a working sign-in was replaced: $(cat "$T/result")"
+# The administrator made the app, but the client secret is still refused.
+sign_in DEPLOYER_IS_MANAGED_IDENTITY=0 FOUND="$REAL" READ=1 || fail "a refused change of the app stopped the installation: $(cat "$T/log")"
+jq -e --arg real "$REAL" '.app == $real and .entra_app_id == $real and .continue_required and .app_setup_required' "$T/result" >/dev/null || fail "wrong result with a refused secret"
+# The same with a client secret from the administrator: nothing is left to continue.
+mkdir -p "$T/.fdai"; echo good > "$T/.fdai/entra-client-secret"
+sign_in DEPLOYER_IS_MANAGED_IDENTITY=1 ENTRA_APP_ID="$REAL" || fail "a prepared app and secret stopped the installation"
+jq -e '.secret == "good" and .continue_required == false' "$T/result" >/dev/null || fail "the prepared client secret is not used"
+echo "PASS later runs keep or complete the sign-in"

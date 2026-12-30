@@ -147,7 +147,8 @@ fn build_persisted_checkpoint(s: &BootstrapSessionState) -> Option<PersistedBoot
     if !matches!(
         s.phase.as_str(),
         "working" | "failed" | "blocked" | "interrupted" | "unverified"
-    ) {
+    ) && !(s.phase == "ready" && resume::sign_in_unfinished(s))
+    {
         return None;
     }
     let plan = s.retained_plan.as_ref()?.clone();
@@ -433,7 +434,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     if ckpt.execution.dry_run
         || !matches!(
             ckpt.phase.as_str(),
-            "working" | "failed" | "blocked" | "interrupted" | "unverified"
+            "working" | "failed" | "blocked" | "interrupted" | "unverified" | "ready"
         )
     {
         return;
@@ -580,7 +581,8 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     s.action = ckpt.action.clone();
     s.request_id = ckpt.request_id.clone();
     s.error_code = ckpt.error_code.clone();
-    s.deployment_ready = false;
+    // Only an installation that still waits for its Console sign-in is saved as ready.
+    s.deployment_ready = ckpt.phase == "ready";
     s.console_url = ckpt.execution.console_url.clone();
     s.message = ckpt.message.clone();
     s.last_failure_diagnosis = ckpt.last_failure_diagnosis.clone();
@@ -951,6 +953,94 @@ exit 0
             lines[1].contains("--entra-app-id 11111111-2222-3333-4444-555555555555"),
             "resumed execution must forward console_entra_app_id supplied on resume"
         );
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    async fn wait_for_ready(port: u16) -> Value {
+        for _ in 0..600 { // up to 30 s for a busy CI machine
+            let (_, cur) = send_setup(port, "GET", "/setup/api/status", None, None).await;
+            if cur["phase"] == "ready" {
+                return cur;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Value::Null
+    }
+
+    #[tokio::test]
+    async fn an_installation_without_a_sign_in_app_is_ready_and_can_add_it_after_a_restart() {
+        let tmp_dir = std::env::temp_dir().join(format!("fdai-sign-in-later-{}", generate_hex_random(6)));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let argv_log = tmp_dir.join("argv.log");
+        let mock_script = tmp_dir.join("mock-deploy.sh");
+        let command = "az ad app credential reset --id \\\"$APP_ID\\\" --append --years 1 --query password -o tsv";
+        let script_body = format!(
+            r#"#!/usr/bin/env bash
+printf '%s\n' "$*" >> "{argv_log}"
+again=true
+[[ "$*" != *"--entra-app-id"* ]] || again=false
+for st in providers_rg acr_images identities_rbac database entra_app runtime_infra db_migrations workloads_verify; do
+  echo "FDAI_STAGE_START=$st"
+  echo "FDAI_STAGE_DONE=$st"
+done
+cat <<JSON
+FDAI_NETWORK_ACTUALS_JSON={{"owner_role_handoff":{{"assigned":false,"app_setup_required":true,"continue_required":$again,"entra_app_id":null,"grant_cli":"{command}"}}}}
+JSON
+echo "[deploy-console-azure] READY (ACA, db=self-hosted, network=private-backends): https://console-sign-in-later.example.invalid"
+"#,
+            argv_log = argv_log.display(),
+            command = command.replace('$', "\\$"),
+        );
+        std::fs::write(&mock_script, script_body).expect("write mock script");
+        std::fs::set_permissions(&mock_script, std::fs::Permissions::from_mode(0o700)).expect("chmod script");
+        let ckpt_path = tmp_dir.join("bootstrap-checkpoint.json");
+        let start = |hub: &Arc<LifecycleHubState>| {
+            build_bootstrap_routes_with_test_executor(Arc::clone(hub), BootstrapDefaults::from_env(), mock_script.clone(), true)
+        };
+
+        let hub1 = open_state_backed_hub(&tmp_dir);
+        let (port1, srv1) = spawn_setup_server(start(&hub1), hub1).await;
+        let (_, init) = send_setup(port1, "GET", "/setup/api/status", None, None).await;
+        let csrf1 = init["csrf_token"].as_str().expect("csrf1").to_string();
+        let install = json!({"action": "install", "payload": {
+            "runtime_platform": "container-apps", "database_placement": "postgres-aca", "deployment_mode": "production",
+            "region": "koreacentral", "resource_group": "rg-sign-in-later", "network_access_mode": "private-backends", "egress_mode": "nat"
+        }});
+        let (_, plan) = send_setup(port1, "POST", "/setup/api/actions", Some(&csrf1), Some(install)).await;
+        let (st, _) = send_setup(port1, "POST", "/setup/api/decisions", Some(&csrf1), Some(json!({
+            "approved": true, "request_id": plan["request_id"], "review_id": plan["review"]["id"],
+            "digest": plan["review"]["digest"], "confirmation": plan["review"]["confirmation_required"], "execute_live": true
+        }))).await;
+        assert_eq!(st, StatusCode::OK);
+        let ready = wait_for_ready(port1).await;
+        assert_eq!(ready["deployment_ready"], true, "{ready}");
+        assert_eq!(ready["console_owner_handoff"]["continue_required"], true);
+        assert!(ckpt_path.exists(), "the plan must survive until the sign-in is there");
+        srv1.abort();
+
+        let hub2 = open_state_backed_hub(&tmp_dir);
+        let (port2, srv2) = spawn_setup_server(start(&hub2), hub2).await;
+        let (_, restored) = send_setup(port2, "GET", "/setup/api/status", None, None).await;
+        assert_eq!((&restored["phase"], &restored["deployment_ready"]), (&json!("ready"), &json!(true)), "{restored}");
+        assert_eq!(restored["console_url"], "https://console-sign-in-later.example.invalid");
+        assert_eq!(
+            restored["console_owner_handoff"]["grant_cli"],
+            command.replace('\\', ""),
+            "the command must stay complete"
+        );
+        let csrf2 = restored["csrf_token"].as_str().expect("csrf2").to_string();
+        let (st, body) = send_setup(port2, "POST", "/setup/api/actions", Some(&csrf2), Some(json!({
+            "action": "resume", "payload": {"console_entra_app_id": "11111111-2222-3333-4444-555555555555"}
+        }))).await;
+        assert_eq!((st, &body["phase"]), (StatusCode::OK, &json!("working")), "{body}");
+        let done = wait_for_ready(port2).await;
+        assert_eq!(done["console_owner_handoff"]["continue_required"], false, "{done}");
+        assert!(!ckpt_path.exists(), "a finished installation keeps no checkpoint");
+        srv2.abort();
+
+        let argv = std::fs::read_to_string(&argv_log).expect("argv log");
+        let second = argv.lines().nth(1).expect("second run");
+        assert!(second.contains("--resume-from entra_app") && second.contains("--entra-app-id 11111111-2222-3333-4444-555555555555"), "{second}");
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 

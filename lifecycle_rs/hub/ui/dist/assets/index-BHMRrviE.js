@@ -136,6 +136,16 @@ const e=`<!doctype html>
               <button id="toggle-perm-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="perm-drawer" data-i18n="showPermDetails">Permission details</button>
             </div>
           </div>
+          <div id="rights-guide" class="rights-guide" hidden>
+            <div id="rights-before" class="rights-group" data-kind="stop"><h3 data-i18n="rightsBefore">Needed before the installation</h3><ul></ul></div>
+            <div id="rights-later" class="rights-group" data-kind="later"><h3 data-i18n="rightsLater">Installs, but an administrator has to help</h3><ul></ul></div>
+            <div id="rights-now" class="rights-group" data-kind="ok"><h3 data-i18n="rightsNow">Works with your account</h3><ul></ul></div>
+            <details id="rights-request">
+              <summary data-i18n="rightsRequest">Request text for the administrator</summary>
+              <pre id="rights-request-text" class="run-code"></pre>
+              <button id="rights-request-copy" type="button" class="secondary" data-i18n="rightsRequestCopy">Copy the request</button>
+            </details>
+          </div>
           <div id="perm-drawer" class="perm-drawer" hidden>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permSubTitle">Subscription provisioning</span>
@@ -149,7 +159,7 @@ const e=`<!doctype html>
             </div>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permEntraTitle">For reference: Entra app for Console sign-in</span>
-              <span class="perm-row-desc" data-i18n="permEntraDesc">You can start without this permission. If your account cannot register the app, the installation pauses once and shows the command for an Entra administrator.</span>
+              <span class="perm-row-desc" data-i18n="permEntraDesc">You can start without this permission. If your account cannot register the app, everything else is installed and the last page shows the command for an Entra administrator.</span>
               <span id="perm-entra-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
@@ -185,7 +195,7 @@ const e=`<!doctype html>
                       <strong data-i18n="authModeUserTitle">User Entra ID sign-in</strong>
                       <span class="seg-card-tag" data-i18n="authModeUserTag">Recommended · Workstation</span>
                     </span>
-                    <span class="seg-card-desc" data-i18n="authModeUserDesc">Sign in via browser or SSH device code. Your user account is automatically assigned as the initial FDAI Console Owner.</span>
+                    <span class="seg-card-desc" data-i18n="authModeUserDesc">Sign in via browser or SSH device code. Your user account is automatically assigned as the initial FDAI Console Owner. The app for Console sign-in is created with your permission.</span>
                   </label>
                   <label class="seg-card" id="card-auth-uami">
                     <input type="radio" name="auth-mode" value="uami">
@@ -193,7 +203,7 @@ const e=`<!doctype html>
                       <strong data-i18n="authModeUamiTitle">VM Managed Identity (UAMI)</strong>
                       <span class="seg-card-tag seg-card-tag--muted" data-i18n="authModeUamiTag">Azure VM</span>
                     </span>
-                    <span class="seg-card-desc" data-i18n="authModeUamiDesc">For Azure VMs where interactive az login is blocked. Machine identity handles Azure provisioning; specify a human Console Owner in Step 2.</span>
+                    <span class="seg-card-desc" data-i18n="authModeUamiDesc">For Azure VMs where interactive az login is blocked. Machine identity handles Azure provisioning; specify a human Console Owner in Step 2. It needs no Entra role: a person who may register apps creates the sign-in app once.</span>
                   </label>
                 </div>
               </div>
@@ -217,6 +227,15 @@ const e=`<!doctype html>
                   <button id="accounts" type="button" class="secondary" disabled data-i18n="accounts">Refresh active subscription</button>
                 </div>
               </div>
+              <details id="signin-blocked" class="signin-options">
+                <summary data-i18n="blockedTitle">When a company policy blocks the sign-in</summary>
+                <p id="signin-blocked-lead" class="hint" data-i18n="blockedLead">FDAI does not go around a policy. These ways stay inside it. Choose one before the installation.</p>
+                <ol class="blocked-ways">
+                  <li><strong data-i18n="blockedMi">Managed identity of this VM</strong><p class="hint" data-i18n="blockedMiHelp">Works on an Azure VM without a personal sign-in. An administrator gives the identity Azure roles on the target. It needs no Entra role. Ask first whether your organization permits this.</p><button id="signin-blocked-mi" type="button" class="secondary" data-i18n="blockedMiUse">Use the managed identity</button></li>
+                  <li><strong data-i18n="blockedPc">Another computer</strong><p class="hint" data-i18n="blockedPcHelp">Run the Lifecycle Hub on a computer where your organization permits the Azure CLI sign-in. For a private network, that computer has to reach the target network.</p></li>
+                  <li><strong data-i18n="blockedAsk">Exception from the administrator</strong><p class="hint" data-i18n="blockedAskHelp">The administrator sees in the Entra sign-in logs which policy refused the sign-in, and decides about an exception for the time of the installation.</p><button id="signin-blocked-copy" type="button" class="secondary" data-i18n="rightsRequestCopy">Copy the request</button></li>
+                </ol>
+              </details>
               <details class="signin-options">
                 <summary data-i18n="signInOptions">Sign-in options</summary>
                 <div class="field compact-field">
@@ -591,6 +610,14 @@ const e=`<!doctype html>
                       <label class="field-label" for="observe-management-group" data-i18n="observeMgLabel">Management group ID (optional)</label>
                       <input id="observe-management-group" name="observe_management_group" type="text" maxlength="90" placeholder="mg-platform" autocomplete="off" spellcheck="false" aria-describedby="observe-management-group-help observe-scope-error">
                       <p id="observe-management-group-help" class="hint" data-i18n="observeMgHelp">Leave empty for the root management group, which covers every subscription in the tenant.</p>
+                      <label class="field-label" for="observe-reader-group" data-i18n="readerGroupLabel">Read role of the reader identities (up to 20)</label>
+                      <select id="observe-reader-group" name="observe_reader_group" aria-describedby="observe-reader-group-help">
+                        <option value="" data-i18n="readerGroupDefault">One assignment for each identity (default)</option>
+                        <option value="create" data-i18n="readerGroupCreate">New Entra group, one assignment for all</option>
+                        <option value="existing" data-i18n="readerGroupExisting">Existing Entra group</option>
+                      </select>
+                      <input id="observe-reader-group-id" type="text" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" data-i18n-aria-label="readerGroupIdLabel" aria-label="Object ID of the group" aria-describedby="observe-reader-group-help observe-scope-error" hidden>
+                      <p id="observe-reader-group-help" class="hint" data-i18n="readerGroupHelp">Using a group needs the right to create Entra groups or to add members. Without the right to create one, the installation goes on with one assignment for each identity. Azure can take several hours to apply a group; regular collection works in the meantime. Use a group that is made only for this.</p>
                     </div>
                     <div id="observe-targets-field" class="observe-scope-detail" hidden>
                       <label for="observe-target-filter" data-i18n="observeFilterLabel">Find a subscription or resource group</label>
@@ -1298,6 +1325,16 @@ const e=`<!doctype html>
                     <p id="console-owner-handoff-desc" class="run-sub"></p>
                     <pre id="console-owner-handoff-cli" class="run-code"></pre>
                     <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyCommand">Copy the command</button>
+                    <div id="console-sign-in-finish" class="run-sign-in" hidden>
+                      <div id="console-sign-in-app">
+                        <label class="field-label" for="console-sign-in-app-id" data-i18n="recoveryEntraAppIdLabel">Enter the app ID that the command prints</label>
+                        <input id="console-sign-in-app-id" type="text" maxlength="64" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-sign-in-app-error">
+                        <p id="console-sign-in-app-error" class="field-error" role="alert" hidden></p>
+                      </div>
+                      <div class="launch-buttons run-buttons">
+                        <button id="console-sign-in-apply" type="button" data-i18n="consoleSignInApply">Add the sign-in</button>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <div id="console-dns-link" class="run-step" hidden>
@@ -1319,6 +1356,7 @@ const e=`<!doctype html>
                       <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
                       <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy the address</button>
                     </div>
+                    <p id="console-secret-expiry" class="run-sub" hidden data-i18n="consoleSecretExpiry">The client secret for Console sign-in expires one year after it was created.</p>
                     <div id="console-access" class="access-check" hidden>
                       <div class="access-head">
                         <span id="console-access-mark" class="launch-mark" aria-hidden="true"></span>

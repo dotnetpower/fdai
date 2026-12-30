@@ -21,6 +21,8 @@ arg() { local want="$1"; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$want" ]] &
 case "$1 $2" in
   "account show") echo "${MOCK_DEFAULT_TENANT:-$MOCK_TENANT}" ;;
   "containerapp list") cat "$MOCK_DIR/apps.json"; exit "${MOCK_APPS_RC:-0}" ;;
+  "group show") cat "$MOCK_DIR/group-tag" 2>/dev/null || true ;;
+  "tag update") tag="$(arg --tags "$@")"; echo "${tag#*=}" > "$MOCK_DIR/group-tag" ;;
   "account list") cat "$MOCK_DIR/account-list.json" ;;
   "identity list")
     jq -sc '.' "$MOCK_DIR"/identity-*.json 2>/dev/null || echo '[]' ;;
@@ -30,7 +32,18 @@ case "$1 $2" in
     jq -cn --arg n "$n" '{name:$n, id:("/ids/"+$n), clientId:("client-"+$n), principalId:("principal-"+$n)}' > "$MOCK_DIR/identity-$n.json" ;;
   "identity federated-credential") [[ "$3" == "show" ]] && exit 3; exit 0 ;;
   "rest "*)
-    url="$(arg --url "$@")"; path="${url#https://management.azure.com}"; path="${path%%\?*}"
+    url="$(arg --url "$@")"
+    if [[ "$url" == https://graph.example.invalid/* ]]; then
+      [[ "${MOCK_DENY_GRAPH:-}" != *"$(arg --method "$@")"* ]] || { echo "Forbidden (Authorization_RequestDenied)" >&2; exit 1; }
+      case "$(arg --method "$@") $url" in
+        "POST "*/groups) echo "$MOCK_GROUP" ;;
+        "POST "*/members/*) jq -r '."@odata.id" | split("/")[-1]' <<<"$(arg --body "$@")" >> "$MOCK_DIR/members" ;;
+        "GET "*/members/*) jq -Rn '{value: [inputs | {id: .}]}' < <(cat "$MOCK_DIR/members" 2>/dev/null || true) ;;
+        "GET "*) echo "{\"id\":\"$MOCK_GROUP\",\"securityEnabled\":${MOCK_GROUP_SECURITY:-true},\"groupTypes\":[]}" ;;
+      esac
+      exit 0
+    fi
+    path="${url#https://management.azure.com}"; path="${path%%\?*}"
     if [[ "$(arg --method "$@")" == "PUT" ]]; then
       scope="${path%/providers/Microsoft.Authorization/*}"
       if grep -qxF -- "$scope" "$MOCK_DIR/deny"; then
@@ -62,7 +75,8 @@ esac
 MOCK
 chmod +x "$T/bin/az"
 export PATH="$T/bin:$PATH" FDAI_OA_RETRY_DELAY=0 FDAI_AZ_RETRY_ATTEMPTS=1
-export FDAI_ARM_ENDPOINT=https://management.azure.com
+export FDAI_ARM_ENDPOINT=https://management.azure.com FDAI_GRAPH_ENDPOINT=https://graph.example.invalid
+export MOCK_GROUP="00000000-0000-0000-0000-0000000000ee"
 
 sub_id() { printf '00000000-0000-0000-0000-%012d' "$1"; }
 reset_state() {
@@ -286,4 +300,36 @@ apps "FDAI_OBSERVE_SCOPE=other"; if installed; then fail "accepted an unknown sc
 echo '(ResourceGroupNotFound) none' > "$MOCK_DIR/apps.json"; eq "$(MOCK_APPS_RC=3 installed)" "" "no resource group"
 echo '(AuthorizationFailed) denied' > "$MOCK_DIR/apps.json"; if MOCK_APPS_RC=1 installed; then fail "a failed read looks like a new installation"; fi
 
+
+echo "[23] reader group: one assignment for the group, members added, and the next run changes nothing"
+at_mg() { jq -sr --arg s "$MG" '[.[] | select(.scope == $s) | .properties | "\(.principalType) \(.principalId)"] | unique | join(",")' "$MOCK_DIR"/ra-*.json; }
+reset_state 3
+OA_READER_GROUP=create fdai_oa_apply >/dev/null 2>&1
+eq "$OA_GROUP_ID" "$MOCK_GROUP" "group"; eq "${#OA_GROUP_MISSING[@]}" 0 "all members added"
+eq "$(sort "$MOCK_DIR/members" | paste -sd,)" "principal-id-fdai-arg-reader-00,principal-id-fdai-arg-reader-01,principal-id-fdai-arg-reader-02" "members"
+eq "$(at_mg)" "Group $MOCK_GROUP,ServicePrincipal $CORE" "assignments at the management group"
+eq "$(jq -sr --arg g "$MOCK_GROUP" '[.[] | select(.properties.principalId == $g) | .properties.roleDefinitionId | split("/")[-1]] | join(",")' "$MOCK_DIR"/ra-*.json)" "$OA_ROLE_READER" "the group only reads"
+: > "$MOCK_DIR/log"
+fdai_oa_apply >/dev/null 2>&1
+eq "$OA_STATE" ready "remembered group"; eq "$(grep -cE -- "--method (PUT|POST)" "$MOCK_DIR/log" || true)" 0 "second run writes"
+
+echo "[24] reader group: moving an existing installation keeps the individual assignments"
+reset_state 2; fdai_oa_apply >/dev/null 2>&1; before="$(ls "$MOCK_DIR"/ra-*.json | wc -l)"
+OA_READER_GROUP="$MOCK_GROUP" fdai_oa_apply >/dev/null 2>&1
+eq "$(ls "$MOCK_DIR"/ra-*.json | wc -l)" "$((before + 1))" "only the group assignment is new"
+! grep -q -- "--method DELETE\|assignment delete" "$MOCK_DIR/log" || fail "an assignment was removed"
+OA_READER_GROUP=individual fdai_oa_apply >/dev/null 2>&1; fdai_oa_inspect
+eq "$OA_GROUP_ID" "" "back to individual"; eq "$OA_STATE" ready "individual assignments are still there"
+
+echo "[25] reader group: missing Entra rights never stop the run"
+reset_state 2
+out="$(MOCK_DENY_GRAPH=POST; export MOCK_DENY_GRAPH; OA_READER_GROUP=create fdai_oa_apply 2>&1)" || fail "a denied group stopped the run"
+[[ "$out" == *"each reader identity gets its own assignment"* && "$(at_mg)" != *Group* ]] || fail "no individual assignments: $out"
+reset_state 2
+export MOCK_DENY_GRAPH=POST; OA_READER_GROUP="$MOCK_GROUP" fdai_oa_apply >"$T/out" 2>&1 || fail "a denied membership stopped the run"; unset MOCK_DENY_GRAPH
+eq "${#OA_GROUP_MISSING[@]}" 2 "members left to add"; eq "$(at_mg)" "Group $MOCK_GROUP,ServicePrincipal $CORE" "group assignment"
+grep -q "az ad group member add --group \"$MOCK_GROUP\"" "$T/out" || fail "no command for the group owner"
+reset_state 2
+MOCK_GROUP_SECURITY=false; export MOCK_GROUP_SECURITY; OA_READER_GROUP="$MOCK_GROUP" fdai_oa_apply >/dev/null 2>&1; unset MOCK_GROUP_SECURITY
+eq "$OA_GROUP_ID" "" "a group that cannot hold roles is not used"
 echo "observer-access: all checks passed"

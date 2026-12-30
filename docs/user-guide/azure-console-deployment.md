@@ -125,7 +125,7 @@ Confirm the following prerequisites before running the script:
 - Required permissions across three distinct domains (held by one full-admin account, or split across separate accounts via one-time CLI handoffs):
   - **Resource provisioning (Azure `Contributor` or `Owner`):** Create resource groups, Azure Container Registry (ACR), User-Assigned Managed Identities (UAMIs), your chosen runtime (`Microsoft.App` for ACA or `Microsoft.ContainerService` plus `kubectl` for AKS), and database (`Microsoft.DBforPostgreSQL` for `managed`).
   - **UAMI RBAC role assignment (Azure `Owner` or `User Access Administrator`):** Execute `Microsoft.Authorization/roleAssignments/write` (`az role assignment create`) to grant the UAMIs `AcrPull`, read access to their own Key Vault secrets, and read-only observation roles. To cover every subscription, including ones created later, hold this permission at the management group.
-  - **Entra ID app registration (Entra `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator`):** Create the Entra App Registration and assign its `Owner` app role to the operator account.
+  - **Entra ID app registration (a person with Entra `Application Developer`, `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator`):** Create the Entra App Registration and assign its `Owner` app role to the operator account. Managed identities need no Entra role. Without this right, the script installs everything else and prints the command for an Entra administrator.
 - Optional: an Azure DNS zone if you want to bind a custom domain such as `console.example.com`.
 
 > **Split-privilege note:** Entra ID directory roles do **not** grant Azure subscription RBAC write permission (`Microsoft.Authorization/roleAssignments/write`). If you deploy as a subscription `Contributor`, the printed `az role assignment create` handoff commands must be run by an Azure subscription **`Owner`** or **`User Access Administrator`** - not by an Entra ID-only administrator account.
@@ -313,6 +313,20 @@ the most that FDAI can read. You choose what it monitors later, in
 - **Reader identities:** The script creates up to 20 user-assigned identities
   (`id-fdai-arg-reader-00` to `-19`, one per subscription) with `Reader` only. Azure Resource Graph
   limits queries per identity, so Core spreads its change detection across them.
+
+**One Entra group for the reader identities (optional).** By default each reader identity has its own `Reader`
+assignment. Choose a group in the setup wizard, or pass `--reader-group create` or
+`--reader-group <object ID of a security group>`, to have one assignment for all of them at each scope.
+
+- The group is only for the reader identities. FDAI gives it only `Reader`. Do not add an identity that can change
+  resources, and do not use a group that already holds other roles.
+- Creating a group or adding members needs an Entra right. If the group cannot be created, each identity gets its own
+  assignment. If only the members cannot be added, the script prints the command for the owner of the group.
+- Azure can take several hours to apply a new membership. Until then Core reads Azure with its own identity, and only
+  the fast change detection of the reader identities is missing.
+- Changing an existing installation to a group keeps the individual assignments. After Core reads with the group, an
+  administrator can delete them. The choice is saved as the tag `fdai_reader_group` on the FDAI resource group, and
+  updates keep it.
 
 No write role is granted. To observe only the installation subscription, pass
 `--observe-scope subscription`; to observe only its resource group, pass `--observe-scope rg`. Add

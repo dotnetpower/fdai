@@ -889,6 +889,7 @@ AUTH_CONFIG_JSON=""
 AUTH_DRIFT_REASONS=()
 AUTH_WARNINGS=()
 AUTH_APP_WARNING=""
+AUTH_SECRET_WARNING=""
 AUTH_OWNER_HANDOFF_CLI=""
 OPENAI_GRANTS=()
 OPENAI_WARNINGS=()
@@ -1519,6 +1520,30 @@ entra_sign_in_admin_command() {
     "$AUTH_APP_ID" "$(build_expected_console_redirects_json | jq -c .)" "$(tr -s '\n ' ' ' <<<"$ENTRA_SIGN_IN_JQ" | sed 's/ $//')" "$FDAI_GRAPH_ENDPOINT" "$AUTH_APP_ID"
 }
 
+# What an administrator runs to renew the client secret of the sign-in. The secret passes through a private file only.
+entra_secret_admin_command() {
+  local app="${APP_NAMES[console-v1]:-}" ref url identity vault store
+  ref="$(az containerapp show -g "$RG" -n "$app" --query "properties.configuration.secrets[?name=='${AUTH_SECRET_NAME}'] | [0]" -o json 2>/dev/null || true)"
+  url="$(jq -r '.keyVaultUrl // empty' <<<"${ref:-null}" 2>/dev/null || true)"
+  identity="$(jq -r '.identity // empty' <<<"${ref:-null}" 2>/dev/null || true)"
+  if [[ -n "$url" ]]; then
+    vault="${url#https://}"; vault="${vault%%.*}"; url="${url%/}"
+    store="az keyvault secret set --vault-name ${vault} --name ${url##*/secrets/} --file fdai-secret.txt -o none && az containerapp secret set -g ${RG} -n ${app} --secrets ${AUTH_SECRET_NAME}=keyvaultref:${url},identityref:${identity} -o none"
+  else
+    store="az containerapp secret set -g ${RG} -n ${app} --secrets ${AUTH_SECRET_NAME}=\"\$(cat fdai-secret.txt)\" -o none"
+  fi
+  echo "(umask 077; az ad app credential reset --id ${AUTH_APP_ID} --append --display-name fdai-console --years 1 --query password -o tsv | tr -d '\\r\\n' > fdai-secret.txt) && ${store} && az containerapp revision restart -g ${RG} -n ${app} --revision \"\$(az containerapp show -g ${RG} -n ${app} --query properties.latestReadyRevisionName -o tsv)\"; rm -f fdai-secret.txt"
+}
+
+# Whole days until the client secret in use expires. Entra shows its first three characters as a hint.
+entra_secret_days_left() { # <app JSON> <first three characters>
+  jq -r --arg hint "$2" '
+    [(.passwordCredentials // [])[] | select(.endDateTime != null)] as $all
+    | ([$all[] | select($hint != "" and .hint == $hint)] | if length > 0 then . else $all end)
+    | map(.endDateTime | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) | max // empty
+    | (. - now) / 86400 | floor' <<<"$1" 2>/dev/null || true
+}
+
 inspect_auth_and_config_preflight() {
   echo "[update-console-azure] Running auth & configuration preflight..."
   if [[ "$RUNTIME" == "aca" ]]; then
@@ -1566,7 +1591,11 @@ inspect_auth_and_config_preflight() {
         AUTH_TENANT_ID="${BASH_REMATCH[1]}"
       fi
       [[ -z "$AUTH_TENANT_ID" ]] && AUTH_TENANT_ID="$t_con"
-      if [[ "$plat_en" == "true" && "$aad_en" == "true" && -n "$AUTH_APP_ID" ]]; then
+      if [[ "$AUTH_APP_ID" == "00000000-0000-0000-0000-000000000000" ]]; then
+        # Installed without the right to register an Entra app. There is no secret to renew and nobody can sign in yet.
+        AUTH_APP_ID=""
+        AUTH_WARNINGS+=("the Console sign-in is not set up yet, so nobody can sign in. The update does not change that. Finish it with the command on the last page of the setup, or run the installer again with --entra-app-id <application ID>")
+      elif [[ "$plat_en" == "true" && "$aad_en" == "true" && -n "$AUTH_APP_ID" ]]; then
         CONSOLE_AUTH_ENABLED=1
         AUTH_CONFIG_JSON="$auth_json"
       elif [[ -n "$t_con" || -n "$a_con" ]]; then
@@ -1624,12 +1653,17 @@ inspect_auth_and_config_preflight() {
           AUTH_WARNINGS+=("Could not reach Entra token endpoint to validate '${AUTH_SECRET_NAME}' (network unavailable)")
         fi
       fi
+      local secret_hint="${cur_entra_secret:0:3}" secret_days
       unset cur_entra_secret
 
       local app_json=""
       app_json="$(az ad app show --id "$AUTH_APP_ID" -o json 2>/dev/null || true)"
       if [[ -n "$app_json" ]] && jq -e 'type == "object" and ((.id // "") != "")' <<<"$app_json" >/dev/null 2>&1; then
         AUTH_OBJ_ID="$(jq -r '.id // empty' <<<"$app_json")"
+        secret_days="$(entra_secret_days_left "$app_json" "$secret_hint")"
+        if [[ "$AUTH_SECRET_NEEDS_REPAIR" -eq 0 && -n "$secret_days" && "$secret_days" -le 30 ]]; then
+          AUTH_SECRET_WARNING="the client secret of the Console sign-in expires in ${secret_days} day(s). After that nobody can sign in. An Entra administrator or the owner of the app can renew it now: $(entra_secret_admin_command)"
+        fi
         local id_tok_en exp_redirects missing_redirects owner_role_id
         id_tok_en="$(jq -r '.web.implicitGrantSettings.enableIdTokenIssuance // false' <<<"$app_json" 2>/dev/null || echo false)"
         if [[ "$id_tok_en" != "true" ]]; then
@@ -2049,6 +2083,7 @@ grant_openai_access() {
 print_access_warnings() {
   local msg
   [[ -z "$AUTH_APP_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_APP_WARNING}" >&2
+  [[ -z "$AUTH_SECRET_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_SECRET_WARNING}" >&2
   [[ -z "$AI_MODEL_WARNING" ]] || echo "[update-console-azure] WARNING: ${AI_MODEL_WARNING}" >&2
   [[ "${#OPENAI_WARNINGS[@]}" -gt 0 ]] || return 0
   for msg in "${OPENAI_WARNINGS[@]}"; do
@@ -3015,6 +3050,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   update_stage ""
   print_monitoring_warning
   [[ -z "$AUTH_APP_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_APP_WARNING}" >&2
+  [[ -z "$AUTH_SECRET_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_SECRET_WARNING}" >&2
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
@@ -3266,15 +3302,10 @@ repair_aca_auth_if_needed() {
     done
     rm -f "$cred_err_file"
     if [[ "$cred_rc" -ne 0 || -z "$new_secret" ]]; then
-      echo "ERROR: failed to rotate Entra Easy Auth secret for app '${AUTH_APP_ID}': ${cred_err}" >&2
-      cat >&2 <<ENTRA_SECRET_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator to rotate Easy Auth secret:
-NEW_SECRET=\$(az ad app credential reset --id "${AUTH_APP_ID}" --append --display-name "aca-easy-auth-${ACA_REGION:-${RG_LOCATION:-azure}}" --years 1 --query password -o tsv)
-# Then update secret '${AUTH_SECRET_NAME}' on Container App '${con_app}' in RG '${RG}' and restart its active revision.
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_SECRET_HANDOFF_EOF
-      return 1
+      # The sign-in was already broken before this update, so going back to the old version would not help.
+      printf '%s\n' "$cred_err" | tail -n 3 | cut -c1-400 >&2
+      AUTH_SECRET_WARNING="the client secret of the Console sign-in is no longer valid and this account could not create a new one, so nobody can sign in to the Console. The update itself continues. An Entra administrator or the owner of the app can renew it: $(entra_secret_admin_command)"
+      return 0
     fi
 
     # Wait for Entra secret propagation before updating ACA secret
@@ -3313,8 +3344,8 @@ ENTRA_SECRET_HANDOFF_EOF
         || ! printf '%s' "$new_secret" | fdai_kv_put_secret "$(jq -r '.[0].keyVaultUrl | sub("^https://[^/]+/secrets/"; "") | sub("/.*$"; "")' <<<"$kv_ref")" \
         || ! fdai_aca_patch_secrets "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${con_app}" "$existing_secrets"; then
         unset new_secret existing_secrets
-        echo "ERROR: could not store the new Easy Auth client secret of '${con_app}' in its Key Vault." >&2
-        return 1
+        AUTH_SECRET_WARNING="the client secret of the Console sign-in is no longer valid and the new one could not be stored in the Key Vault, so nobody can sign in to the Console. The update itself continues. An administrator who may write secrets there can run: $(entra_secret_admin_command)"
+        return 0
       fi
     else
       jq -cn --argjson existing "$existing_secrets" --arg sname "$AUTH_SECRET_NAME" --rawfile esec /dev/fd/3 '

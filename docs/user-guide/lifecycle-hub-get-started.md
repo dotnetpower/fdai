@@ -34,9 +34,21 @@ Deploying through `/setup` touches three separate permission domains. One accoun
 |-------------------|---------------|-------|----------|
 | **1. Resource provisioning** | Azure `Contributor` or `Owner` | Target subscription | Creating resource groups, VNet, ACR, ACA/AKS, PostgreSQL, Storage, Key Vault, and Managed Identities |
 | **2. Managed Identity RBAC delegation** | Azure `Owner` or `User Access Administrator` | Target subscription, ACR and Key Vault. Also the management group, to observe every subscription | Running `az role assignment create` (`Microsoft.Authorization/roleAssignments/write`) to grant UAMIs `AcrPull`, `Key Vault Secrets User` on their own secrets, `Reader`, and optional observability roles |
-| **3. Entra ID app registration** | Entra `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator` | Microsoft Entra tenant | Creating the Entra app registration (`az ad app create`), redirect URI, and App Roles |
+| **3. Entra ID app registration** | A person with Entra `Application Developer`, `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator` | Microsoft Entra tenant | Creating the Entra app registration (`az ad app create`), redirect URI, and App Roles |
 
 > **Do not mix Entra ID and Azure RBAC handoffs:** An Entra ID-only administrator (for example `Cloud Application Administrator` or `User Administrator`) does **not** hold Azure subscription `Microsoft.Authorization/roleAssignments/write` permission, and a pure `Contributor` cannot assign RBAC roles either. When `/setup` pauses at an **Azure RBAC handoff (`az role assignment create`)**, run those commands as an Azure subscription **`Owner`** or **`User Access Administrator`** - not with the Entra-only admin account.
+
+**The managed identities need no Entra role.** The third row is only for the person who registers the sign-in app. FDAI never gives a managed identity `Cloud Application Administrator` or another Entra directory role. What to do depends on how you sign in:
+
+| Sign-in in Step 1 | Console sign-in app |
+|-------------------|---------------------|
+| A person who may register apps | The installation creates the app. Nothing else to do. |
+| A person who may not register apps | The installation finishes without the app. Step 4 shows one command for an Entra administrator. Until it has run, nobody can sign in to Console. |
+| Managed identity of the VM | The same as the row above. Do not give the identity an Entra role. |
+
+Rights that are missing do not stop the installation when Console can start without them. Step 2 lists before the start what works with your account, what an administrator has to help with, and a request text to copy. After the installation, Console and the installation log list what is still open.
+
+**When a policy blocks `az login`:** Do not work around the policy. Three ways stay inside it: install from an Azure VM with its managed identity, run Lifecycle Hub on a computer where the organization allows Azure CLI sign-in, or ask the administrator for an exception. The administrator can see in the Entra sign-in logs which policy refused the sign-in.
 
 ### Required Azure Resource Providers (pre-registration)
 
@@ -547,7 +559,7 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - The wizard asks Azure whether the names with the **Global** mark (container registry, Key Vault, storage account, PostgreSQL server) can be used. If another Azure customer, another resource group, or a deleted Key Vault holds a name, the wizard shows the reason and does not create the plan until you change it. If Azure does not answer, you can continue.
    - The names and the region of your last plan are kept in `~/.config/fdai/setup-names.json` and are filled in again after you reinstall the Hub. **Use the defaults** forgets them. Subscriptions, network ranges, and other settings are not kept there.
    - Other settings, such as resource tags or the release version, have working defaults. Open **Optional settings** only to change them.
-3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Two checks are available before the deployment: the **Network test** for a private network (recommended) and the **Dry run** (optional, 0 Azure changes). If the dry run detects Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions), adjust them inline and re-run dry-run without resetting. Then select **Deploy**, which is available when the Hub runs with `FDAI_BOOTSTRAP_EXECUTE=1`. A **For reference** row, such as the Entra app for Console sign-in, does not block the start: if your account cannot register the app, the installation pauses once and shows the command for an Entra administrator.
+3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Two checks are available before the deployment: the **Network test** for a private network (recommended) and the **Dry run** (optional, 0 Azure changes). If the dry run detects Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions), adjust them inline and re-run dry-run without resetting. Then select **Deploy**, which is available when the Hub runs with `FDAI_BOOTSTRAP_EXECUTE=1`. A **For reference** row, such as the Entra app for Console sign-in, does not block the start: if your account cannot register the app, the installation finishes everything else and Step 4 shows the command for an Entra administrator.
    - While the installation runs, the screen shows the current stage, the time left, every stage with its duration, and the live log. You can close the browser window, but keep the Hub program running. **Stop the installation** asks once and then stops; the Azure resources created so far stay and cost money.
    - If a stage fails, one card shows the cause, the error message from Azure, and **Resume from stage N**. Completed stages are only checked, then skipped. **Other ways** contains the saved-state check, **Reset setup**, and the diagnostics.
     - If a blocked address can explain the failure of a `udr` or `nat` installation, **Test the network again** appears below that card. It asks before it starts, takes about 2 to 5 minutes, and keeps the installation record and the resume point. Allow the blocked addresses on your firewall, test again, then resume. You can also resume without the test. The button does not appear for a quota, policy or permission failure, or after you stopped the installation yourself.
@@ -573,6 +585,27 @@ The commands in the following sections use `$FDAI_RG` and `$CONSOLE_APP`. Run th
   printf '%s\n' "FDAI_RG=$FDAI_RG" "CONSOLE_APP=$CONSOLE_APP"
 }
 ```
+
+## Renew the client secret for Console sign-in
+
+On Azure Container Apps, Console sign-in uses a client secret that expires one year after it was created. After that nobody can sign in. An update warns 30 days before the date. To renew the secret, [select the installation](#select-an-installation-for-the-commands-below) and run this block as an owner of the sign-in app or an Entra application administrator. The account also needs `Key Vault Secrets Officer` on the vault and `Contributor` on the resource group. If the vault has no public access, run it from a computer that reaches the private network.
+
+```bash
+{
+  APP_ID=$(az containerapp auth show -g "$FDAI_RG" -n "$CONSOLE_APP" --query identityProviders.azureActiveDirectory.registration.clientId -o tsv)
+  SECRET_URL=$(az containerapp show -g "$FDAI_RG" -n "$CONSOLE_APP" --query "properties.configuration.secrets[?name=='microsoft-provider-authentication-secret'].keyVaultUrl | [0]" -o tsv)
+  IDENTITY=$(az containerapp show -g "$FDAI_RG" -n "$CONSOLE_APP" --query "properties.configuration.secrets[?name=='microsoft-provider-authentication-secret'].identity | [0]" -o tsv)
+  VAULT=${SECRET_URL#https://}; VAULT=${VAULT%%.*}
+  SECRET_NAME=${SECRET_URL##*/secrets/}; SECRET_NAME=${SECRET_NAME%%/*}
+  (umask 077; az ad app credential reset --id "$APP_ID" --append --display-name fdai-console --years 1 --query password -o tsv | tr -d '\r\n' > fdai-secret.txt)
+  [ -s fdai-secret.txt ] && az keyvault secret set --vault-name "$VAULT" --name "$SECRET_NAME" --file fdai-secret.txt -o none &&
+    az containerapp secret set -g "$FDAI_RG" -n "$CONSOLE_APP" --secrets "microsoft-provider-authentication-secret=keyvaultref:$SECRET_URL,identityref:$IDENTITY" -o none &&
+    az containerapp revision restart -g "$FDAI_RG" -n "$CONSOLE_APP" --revision "$(az containerapp show -g "$FDAI_RG" -n "$CONSOLE_APP" --query properties.latestReadyRevisionName -o tsv)"
+  rm -f fdai-secret.txt
+}
+```
+
+The old secret stays valid until its own date, so sign-in is not interrupted. An installation on AKS uses its own ingress and has no such secret.
 
 ## Troubleshooting
 

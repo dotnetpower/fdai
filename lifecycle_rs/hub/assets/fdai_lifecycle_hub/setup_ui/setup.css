@@ -575,6 +575,16 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .run-step-num { width: 22px; height: 22px; border-radius: 50%; background: var(--setup-active); color: var(--setup-accent); font-size: 13px; font-weight: 700; line-height: 22px; text-align: center; }
 .run-step strong, .setup-wizard-root .run-step .field-label { font-size: 14px; }
 .run-step input { width: 100%; max-width: 420px; margin-top: 6px; }
+.run-sign-in { margin-top: 16px; }
+.rights-guide { display: grid; gap: 14px; margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-surface); }
+.rights-guide[hidden], .rights-group[hidden], .rights-guide details[hidden] { display: none; }
+.rights-group h3 { margin: 0 0 4px; font-size: 13px; color: var(--setup-text); }
+.rights-group[data-kind="stop"] h3 { color: var(--setup-danger); }
+.rights-group[data-kind="ok"] h3 { color: var(--setup-success); }
+.rights-group ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--setup-muted); overflow-wrap: anywhere; }
+.rights-guide summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.blocked-ways { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 14px; }
+.blocked-ways .hint { margin: 2px 0 6px; }
 .run-card > .handoff-verify-panel { margin: 12px 0 0 36px; }
 .run-card[data-kind="note"]:has(> .run-step:not([hidden])) > .run-buttons { margin-left: 36px; }
 #ready-card[data-single="true"] .run-step-num, #ready-card[data-single="true"] #ready-open-title { display: none; }

@@ -60,6 +60,10 @@ pub struct OwnerRoleHandoff {
     /// The deployer had no Microsoft Graph access, so nobody can sign in before `grant_cli` runs.
     #[serde(default)]
     pub app_setup_required: bool,
+    /// The Console still needs its sign-in app or client secret, so the run has to be continued once
+    /// after `grant_cli`.
+    #[serde(default)]
+    pub continue_required: bool,
     #[serde(default)]
     pub entra_app_id: Option<String>,
     #[serde(default)]
