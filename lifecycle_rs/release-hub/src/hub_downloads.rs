@@ -611,6 +611,8 @@ verify_sha256() {{
   fi
 }}
 
+INSTALLED=""
+SKIPPED=""
 for tool in $TOOLS; do
   artifact="${{tool}}-${{TARGET}}"
   out="$TMP_DIR/${{tool}}"
@@ -618,6 +620,10 @@ for tool in $TOOLS; do
   attempt=1
   while :; do
     manifest_sha="$(awk -v a="$artifact" '$2 == a {{print $1; exit}}' "$CHECKSUMS_TXT")"
+    if [ -z "$manifest_sha" ] && [ "$REQUESTED_TOOL" = "all" ]; then
+      SKIPPED="$SKIPPED ${{tool}}"
+      continue 2
+    fi
     if [ -z "$manifest_sha" ]; then
       echo "[fdai-install] ERROR: Prebuilt binary ${{artifact}} is not yet published on ${{HUB_URL}} (/v1/downloads/checksums.txt)." >&2
       echo "[fdai-install] Run from source instead:" >&2
@@ -653,12 +659,26 @@ for tool in $TOOLS; do
   mv -f "$STAGED_TMP" "${{INSTALL_DIR}}/${{tool}}"
   STAGED_TMP=""
   echo "[fdai-install] Verified and installed ${{INSTALL_DIR}}/${{tool}} (sha256=${{manifest_sha}})"
+  INSTALLED="$INSTALLED ${{tool}}"
 done
 
+if [ -z "$INSTALLED" ]; then
+  echo "[fdai-install] ERROR: ${{HUB_URL}} has no programs for ${{TARGET}}." >&2
+  exit 1
+fi
+
 echo ""
-echo "[fdai-install] Done. Ensure ${{INSTALL_DIR}} is on your PATH, then choose your workflow:"
-echo "  1) Direct Console Web (local / quick test): fdai-console-v1 --host 127.0.0.1 --port 5290"
-echo "  2) Lifecycle Hub guided Azure install (ACA/AKS x Managed/Self-hosted PG): fdai-hub start --release-hub ${{HUB_URL}}"
+echo "[fdai-install] Done. Installed in ${{INSTALL_DIR}}:${{INSTALLED}}"
+if [ -n "$SKIPPED" ]; then
+  echo "[fdai-install] Not offered here for ${{TARGET}}, so left out:${{SKIPPED}}"
+fi
+echo "[fdai-install] Ensure ${{INSTALL_DIR}} is on your PATH."
+case "$INSTALLED " in
+  *" fdai-hub "*) echo "  Install or update FDAI on Azure: fdai-hub start --release-hub ${{HUB_URL}}" ;;
+esac
+case "$INSTALLED " in
+  *" fdai-console-v1 "*) echo "  Try the Console on this computer: fdai-console-v1 --host 127.0.0.1 --port 5290" ;;
+esac
 "#
     )
 }
