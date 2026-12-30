@@ -116,7 +116,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          ), \
          samples AS ( \
            SELECT rule_id, severity, \
-                  string_agg(split_part(resource_ref, '/', array_length(string_to_array(resource_ref, '/'), 1)), ',' ORDER BY detected_at DESC) AS refs \
+                  string_agg(resource_ref, ',' ORDER BY detected_at DESC) AS refs \
            FROM ranked WHERE rn <= 3 AND resource_ref <> '' \
            GROUP BY rule_id, severity \
          ) \
@@ -497,12 +497,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let severity = cell_str(row, 1);
             let cnt = cell_i64(row, 2).unwrap_or(0);
             let refs_raw = cell_str(row, 3);
-            let sample_resources: Vec<String> = refs_raw
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
-                .collect();
+            let sample_refs: Vec<&str> = refs_raw.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+            let sample_resources: Vec<&str> =
+                sample_refs.iter().map(|r| r.rsplit('/').next().unwrap_or(r)).collect();
             let summary = if sample_resources.is_empty() {
                 format!("{rule_id} 규칙 위반 {cnt}건")
             } else {
@@ -513,6 +510,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 "severity": severity,
                 "count": cnt,
                 "sample_resources": sample_resources,
+                "sample_refs": sample_refs,
                 "summary": summary,
             }));
         }

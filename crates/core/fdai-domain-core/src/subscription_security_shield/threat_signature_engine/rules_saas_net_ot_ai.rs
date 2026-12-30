@@ -202,7 +202,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
     },
     ThreatRuleSpec {
         id: "MITRE-CLOUD-NET-009",
-        title: "Cloud VPC Peering / Transit Gateway Shadow Exfiltration Route",
+        title: "Virtual Network Peering or Transit Route Created or Changed",
         framework: Fw::MitreAttackCloud,
         standard_ref: "MITRE ATT&CK v18 Cloud / T1599",
         mitre: "T1599 - Network Boundary Bridging (Shadow Peering)",

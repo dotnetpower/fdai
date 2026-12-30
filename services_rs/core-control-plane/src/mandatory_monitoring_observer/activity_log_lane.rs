@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
+    REQ_INSTALLER_APP_ID, REQ_INSTALLER_RESOURCE, REQ_REPLACED_BEFORE_READ,
     ActivityLogCoverageReport, ActivityLogCoverageState, ActivityLogDirectReadStatus,
     ActivityLogSubscriptionCoverage, MandatoryArmEvent, MandatoryEvaluationStatus,
     MandatoryMonitoringReport, AZURE_ACTIVITY_DEPENDENT_CONTROLS,
@@ -327,7 +328,13 @@ fn is_judged_at(judged_at_ms: Option<i64>, since_ms: Option<i64>, now_ms: i64) -
 
 /// `true` when the event carries any value of the request, so a rule could judge it.
 pub(crate) fn has_request_details(ev: &MandatoryArmEvent) -> bool {
-    !ev.request_scalars.is_empty()
+    // Neither says what was set. The installer is the whole answer only for an extension.
+    let is_no_detail = |key: &str| {
+        key == REQ_REPLACED_BEFORE_READ
+            || (matches!(key, REQ_INSTALLER_APP_ID | REQ_INSTALLER_RESOURCE)
+                && !ev.operation.to_ascii_lowercase().contains("/extensions/"))
+    };
+    ev.request_scalars.keys().any(|key| !is_no_detail(key))
         || [
             &ev.location,
             &ev.role_definition,

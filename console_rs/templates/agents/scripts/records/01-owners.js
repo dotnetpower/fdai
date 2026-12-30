@@ -254,7 +254,7 @@
     }
 
     const owContext = (id) => ({ source_domain: "agents", source_panel: "handover", entity_kind: "agent", entity_id: id });
-    const owSavedBy = (row) => (row.saved ? (String(row.saved.updated_by || "") === "console-operator" ? gcTx("이름이 기록되지 않은 콘솔 사용자", "A Console user, name not recorded") : String(row.saved.updated_by || "").replace(/^local-azure-cli:/, "")) : "");
+    const owSavedBy = (row) => (row.saved ? (String(row.saved.updated_by || "") === "console-operator" ? gcTx("이름이 기록되지 않은 콘솔 사용자", "A Console user, name not recorded") : personName(row.saved, "updated_by")) : "");
     function owOpen(name, trigger, edit) {
       const row = owRows().find((r) => r.name === name);
       if (!row) return false;

@@ -86,6 +86,12 @@ const LIVE = {
     notes: [{ code: "quota", controls: ["fdai.mon.al-24"], title_en: "Quota", title_ko: "규칙 한도", summary_en: "Up to `100` rules", summary_ko: "규칙은 `100`개까지", fix: { kind: "none", label_en: "No action needed", label_ko: "조치 필요 없음" } }, { code: "bad", controls: [], title_en: "Bad link", title_ko: "잘못된 링크", fix: { kind: "link", href: "javascript:alert(1)", label_en: "x", label_ko: "x" } }],
   },
 };
+/** Right after a start of the service: no check has run yet and the collector has not connected. */
+const STARTED = {
+  snapshot_kind: "live", live_observer_connected: false, first_check_running: true,
+  controls: controls.map((c) => ({ ...c, evaluation_status: "unobserved", operational_state: "first_check" })),
+  console_summary: { tiers: LIVE.console_summary.tiers.map((t) => ({ ...t, working: 0, with_conditions: 0 })), causes: [], notes: [] },
+};
 const OFFLINE = { snapshot_kind: "offline_catalog", unavailable_reason: "core_unreachable", console_summary: null, controls };
 const TF = { event_hub: "enable_mandatory_alert_eventhub_intake = true", event_hub_verified: null, webhook: "mandatory_webhook_aad_object_id = \"<id>\"" };
 const EH = { mode: "event_hub", local_venue: false, connected: true, topic: "mandatory-alerts", last_alert_ms: null, last_alert_rule: null, alerts_received: 0, alerts_dispatched: 0, last_error: null, webhook_auth_configured: false, activity_log_direct: { subscriptions_total: 2, subscriptions_ok: 2 } };
@@ -181,6 +187,15 @@ async function readiness(browser, origin) {
   await shot(p, "readiness-narrow-dark-en", "#mandatoryReadinessCard");
   await p.context().close();
 
+  for (const [lang, words, wrong] of [["ko", "50개를 아직 확인하고 있습니다", /미동작|연결되지 않았습니다|조치가 필요한 통제가 없습니다/], ["en", "still checking 50 controls", /not running|not connected|No control needs/]]) {
+    p = await open(browser, origin, url, { readiness: STARTED, lang });
+    await p.waitForSelector("#mandatoryReadinessBody dl");
+    const text = await p.innerText("#mandatoryReadinessBody");
+    check(`a service that just started is checking, not stopped (${lang})`, text.includes(words) && !wrong.test(text), text);
+    await shot(p, `readiness-started-${lang}`, "#mandatoryReadinessCard");
+    await p.context().close();
+  }
+
   p = await open(browser, origin, url, { readiness: OFFLINE });
   await p.waitForSelector("#mandatoryReadinessBody [role=alert]");
   const off = await p.innerText("#mandatoryReadinessBody");
@@ -266,6 +281,15 @@ async function definitions(browser, origin) {
   check("definitions fit a narrow screen", await fits(p, "#rx"));
   await shot(p, "definition-narrow-offline-en", "#rx");
   await p.context().close();
+
+  for (const [lang, words] of [["ko", "50개 확인 중"], ["en", "50 still being checked"]]) {
+    const c = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-22", { lang, readiness: STARTED });
+    await loaded(c, words);
+    const text = await c.innerText(PANEL);
+    check(`a check that has not run since the start says so (${lang})`, text.includes(lang === "ko" ? "아직 확인하고 있습니다" : "still checking"), text.slice(0, 300));
+    await shot(c, `definition-started-${lang}`, "body");
+    await c.context().close();
+  }
 
   const dark = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring", { dark: true });
   await loaded(dark, "감시에 필요한 설정");

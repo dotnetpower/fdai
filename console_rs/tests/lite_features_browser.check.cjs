@@ -24,7 +24,7 @@ const TEMPLATES = path.join(__dirname, "../templates");
 const PARALLEL = 9;
 const MAX_SWITCHES = 40;
 // A tab whose items open panels of their own, besides the tab that is open at the start.
-const ITEM_VIEWS = { "/evidence/reports": ["?view=report"] };
+const ITEM_VIEWS = { "/evidence/reports": ["?view=report"], "/operations/alert-quality": ["?list=alerts"] };
 const EXPLAINED = /^(moved|renamed|removed): \S/;
 
 function sources(dir) {

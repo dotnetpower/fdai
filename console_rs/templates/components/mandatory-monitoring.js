@@ -50,6 +50,8 @@
             return ["live", tr("동작 중", "Working")];
           case "active_with_caveats":
             return ["live", tr("조건부 동작", "Working with conditions")];
+          case "first_check":
+            return ["neutral", tr("확인 중", "Checking")];
           case "warming_up":
             return ["sre", tr("자료 축적 중", "Building baseline")];
           case "needs_policy_configuration":
@@ -83,7 +85,7 @@
         return state === "needs_policy_configuration";
       }
       function isStopped(state) {
-        return state !== "active" && state !== "active_with_caveats" && !needsSetup(state);
+        return !["active", "active_with_caveats", "first_check"].includes(state) && !needsSetup(state);
       }
       /** How many of a cause's controls need setup and how many do not run. */
       function causeCounts(controlIds, stateById) {

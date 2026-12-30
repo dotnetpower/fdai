@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
     /* ---- the operations report: choose, look at it, download three files of the same facts ---- */
-    const opr = { window: "30d", from: "", to: "", subscriptions: new Set(), audience: "security", lang: "", hide: false, known: null, data: null, failed: null, busy: false, seq: 0, stop: null, note: null };
+    const opr = { window: "30d", from: "", to: "", subscriptions: new Set(), audience: "security", lang: "", hide: false, known: null, data: null, failed: null, busy: false, seq: 0, stop: null, note: null, view: "risks", choosing: false, unfolded: new Set() };
     const OPR_URL = "/api/v1/evidence/operations-report";
     const OPR_FILES = [["xlsx", "Excel"], ["pdf", "PDF"], ["pptx", "PowerPoint"]];
     const oprLang = () => opr.lang || (gcPage.en() ? "en" : "ko");
@@ -164,22 +164,26 @@
     }
 
     /* ---- preview: the same data that the PDF is drawn from ---- */
-    const oprSentences = (list) => list.map((s) => ({ name: s.text, sub: [s.kind, s.refs.join(", ")].filter(Boolean).join(" · ") }));
-    const oprWho = (a) => (a.owner === "-" ? "" : `${opr.data.report.labels.owner}: ${a.owner}`);
-    const oprDue = (a) => (a.due ? `${opr.data.report.labels.due}: ${[a.due, a.left].filter(Boolean).join(" · ")}` : a.left);
+    const oprSentences = (list) => list.map((s) => ({ name: s.text, sub: String(s.kind || "").replace(/^\[|\]$/g, "") }));
+    const oprRefs = (list) => [...new Set(list.flatMap((s) => s.refs || []))].join(", ");
+    const oprPriority = (f) => [f.priority.code, opr.data.report.priorities.find((p) => p.code === f.priority.code)?.meaning].filter(Boolean).join(" · ");
+    /** An action without an owner or a date says nothing about them: the list says once how many are missing. */
+    const oprWho = (a) => (!a.owned ? "" : `${opr.data.report.labels.owner}: ${a.owner}`);
+    const oprDue = (a) => (a.done ? "" : a.dated ? `${opr.data.report.labels.due}: ${[a.due, a.left].filter(Boolean).join(" · ")}` : a.left);
     function oprOpenFinding(f, trigger) {
       const r = opr.data.report;
       const why = r.reasons.find((x) => x.id === f.id);
       const todo = r.actions.filter((a) => a.findings.includes(f.id));
+      const first = todo.find((a) => !a.done);
       return rpOpen({
-        id: f.id, title: f.title, badge: { text: `${f.priority.code} · ${f.verdict}`, tone: f.priority.code === "P1" ? "sec" : "neutral" }, summary: f.plain,
-        facts: [[gcTx("판정", "Verdict"), f.verdict], [gcTx("지난번 대비", "Change"), f.change], [gcTx("보고서", "Report"), r.report_id]],
-        next: todo.length ? { text: todo[0].title, links: [] } : null,
+        id: f.id, title: f.title, badge: { text: f.verdict, tone: f.priority.code === "P1" ? "sec" : "neutral" }, summary: f.plain,
+        next: first ? { text: first.title, links: [{ label: gcTx("조치 열기", "Open the action"), onClick: () => oprOpenAction(first) }] } : null,
+        facts: [[gcTx("우선순위", "Priority"), oprPriority(f)], opr.data.compared ? [gcTx("지난번 대비", "Change"), f.change] : null].filter(Boolean),
         sections: [
-          { title: gcTx("조치", "Actions"), count: gcNum(todo.length), list: todo.map((a) => ({ name: a.title, sub: [oprWho(a), oprDue(a), a.seen].filter(Boolean).join(" · "), badge: { text: a.state, tone: a.alarm || a.late ? "sec" : "neutral" } })), empty: gcTx("정해진 조치가 없습니다.", "No action is set.") },
-          why ? { title: gcTx("판단 근거", "Reasons and records"), list: oprSentences(why.sentences) } : null,
+          { title: gcTx("조치", "Actions"), count: gcNum(todo.length), list: todo.map((a) => ({ name: a.title, sub: [oprWho(a), oprDue(a), a.seen].filter(Boolean).join(" · "), badge: { text: a.state, tone: a.alarm || a.late ? "sec" : "neutral" }, onOpen: () => oprOpenAction(a) })), empty: gcTx("정해진 조치가 없습니다.", "No action is set.") },
+          why ? { title: gcTx("판단 근거", "Reasons"), list: oprSentences(why.sentences) } : null,
         ].filter(Boolean),
-        refs: [["ID", f.id]],
+        refs: [["ID", f.id], [gcTx("보고서", "Report"), r.report_id], [gcTx("기록", "Records"), oprRefs(why?.sentences || [])]],
       }, trigger);
     }
     const oprZone = () => (window.fdaiTimezone?.get?.() === "UTC" ? "UTC" : "Asia/Seoul");
@@ -221,21 +225,26 @@
         : !was.owner || !was.due_ms ? gcTx("담당과 기한을 정하세요.", "Set the owner and the due date.") : gcTx("조치를 마치면 완료했다고 보고하세요.", "Report it as done when it is finished.") };
     }
     function oprOpenAction(a, trigger, note) {
-      const foot = oprEntry(a);
-      if (foot && note) foot.lastChild.textContent = note;
+      const entry = oprEntry(a);
+      const risks = opr.data.report.findings.filter((f) => a.findings.includes(f.id));
+      if (entry && note) entry.lastChild.textContent = note;
       return rpOpen({
-        foot,
-        id: a.id, title: a.title, badge: { text: a.state, tone: a.alarm || a.late ? "sec" : "neutral" },
-        facts: [[gcTx("담당", "Owner"), a.owner], [gcTx("기한", "Due"), [a.due, a.left].filter(Boolean).join(" · "), gcTx("기한 없음", "No due date")], [gcTx("확인 결과", "What the check saw"), a.seen, gcTx("기록 없음", "No record")]],
-        sections: [{ title: gcTx("관련 위험", "Related risks"), list: opr.data.report.findings.filter((f) => a.findings.includes(f.id)).map((f) => ({ name: f.title, sub: `${f.id} · ${f.verdict}` })) }],
-        next: oprNext(a), refs: [["ID", a.id], [gcTx("근거", "Records"), a.refs.join(", ")]],
+        id: a.id, title: a.title, badge: { text: a.state, tone: a.alarm || a.late ? "sec" : "neutral" }, summary: risks[0]?.plain || "",
+        next: oprNext(a),
+        sections: [
+          entry ? { title: gcTx("담당과 기한", "Owner and due date"), node: entry } : null,
+          { title: gcTx("내용", "Details"), facts: [entry ? null : [gcTx("담당", "Owner"), a.owner], entry && !oprDue(a) ? null : [gcTx("기한", "Due"), [a.due, a.left].filter(Boolean).join(" · "), gcTx("기한 없음", "No due date")], risks[0] ? [gcTx("우선순위", "Priority"), oprPriority(risks[0])] : null, [gcTx("확인 결과", "What the check saw"), a.seen, gcTx("기록 없음", "No record")]].filter(Boolean) },
+          { title: gcTx("관련 위험", "Related risks"), list: risks.map((f) => ({ name: f.title, sub: f.verdict, onOpen: () => oprOpenFinding(f) })) },
+        ].filter(Boolean),
+        refs: [["ID", a.id], [gcTx("근거", "Records"), a.refs.join(", ")]],
       }, trigger);
     }
     function oprOpenIncident(i, trigger) {
       return rpOpen({
-        title: i.title, summary: i.timing || "",
+        title: i.title, summary: [i.timing, i.questions.at(-1)?.judgement],
         facts: i.questions.map((q) => [q.question, q.fact]),
-        flow: i.steps.map((s) => ({ title: s.title, text: [s.label, s.detail, s.refs.join(", ")].filter(Boolean).join(" · "), time: s.at })),
+        flow: i.steps.map((s) => ({ title: s.title, text: [s.label, s.detail].filter(Boolean).join(" · "), time: s.at })),
+        refs: [[gcTx("기록", "Records"), oprRefs(i.steps)]],
         sections: [{ title: gcTx("판단과 한계", "Judgement and limits"), list: i.questions.map((q) => ({ name: q.judgement, sub: q.limit })) }],
       }, trigger);
     }
@@ -246,35 +255,109 @@
       const a = r?.actions.find((x) => x.id === id);
       return f ? oprOpenFinding(f) : a ? oprOpenAction(a) : false;
     }
+    /** How the open risks are spread. One period needs no name, and only priorities that occur are explained. */
     function oprTrend(r) {
       const top = Math.max(1, ...r.trend.map((t) => t.total));
-      const bars = r.trend.map((t) => gcEl("div", { className: "rp-bar" },
-        gcEl("span", { className: "rp-bar-name" }, t.label),
+      const several = r.trend.length > 1;
+      const now = r.trend.at(-1).values;
+      const bars = r.trend.map((t) => gcEl("div", { className: `rp-bar${several ? "" : " is-only"}` },
+        several ? gcEl("span", { className: "rp-bar-name" }, t.label) : null,
         gcEl("span", { className: "rp-bar-line" }, t.values.map((v, i) => (v ? gcEl("i", { className: `is-p${i + 1}`, style: `width:${(v / top) * 100}%`, title: `${r.priorities[i].code} ${v}` }) : null))),
-        gcEl("strong", null, gcNum(t.total))));
-      return gcEl("div", { className: "rp-bars" }, bars, gcEl("p", { className: "rp-keys" }, r.priorities.map((p, i) => gcEl("span", null, gcEl("i", { className: `is-p${i + 1}`, "aria-hidden": "true" }), `${p.code} ${p.meaning}`))));
+        several ? gcEl("strong", null, gcNum(t.total)) : null));
+      const keys = r.priorities.map((p, i) => (r.trend.some((t) => t.values[i]) ? gcEl("span", null, gcEl("i", { className: `is-p${i + 1}`, "aria-hidden": "true" }), `${p.code} ${p.meaning} `, gcEl("b", null, gcNum(now[i]))) : null));
+      return gcEl("div", { className: "rp-bars", role: "group", "aria-label": r.labels.trend }, several ? gcEl("strong", null, r.labels.trend) : null, bars, gcEl("p", { className: "rp-keys" }, keys));
+    }
+    /** Rows of the same kind become one row that opens in place. The kind is what stands before the name in the title. */
+    function oprGroups(items, { page, mark, note, open, empty }) {
+      const parts = window.FdaiParts;
+      if (!items.length) return parts.state("empty", { title: empty });
+      const groups = new Map();
+      items.forEach((it) => {
+        const cut = it.title.indexOf(": ");
+        const kind = cut < 0 ? it.title : it.title.slice(0, cut);
+        const badge = mark(it);
+        const key = `${page}|${kind}|${badge.text}`;
+        if (!groups.has(key)) groups.set(key, { key, kind, badge, rows: [] });
+        groups.get(key).rows.push({ it, name: cut < 0 ? it.title : it.title.slice(cut + 2) });
+      });
+      const tag = (b) => parts.badge(b.text, b.tone);
+      return gcEl("ul", { className: `fp-list rp-groups is-${page}` }, [...groups.values()].map((g) => {
+        if (g.rows.length === 1) return gcEl("li", null, parts.row({ badge: tag(g.badge), title: g.rows[0].it.title, sub: note(g.rows[0].it), onOpen: (n) => open(g.rows[0].it, n) }));
+        const names = [...new Set(g.rows.map((x) => x.name))];
+        const head = parts.row({ badge: tag(g.badge), title: g.kind, sub: names.slice(0, 2).join(", ") + (names.length > 2 ? gcTx(` 외 ${gcNum(names.length - 2)}곳`, ` and ${gcNum(names.length - 2)} more`) : ""), end: gcTx(`${gcNum(g.rows.length)}건`, gcNum(g.rows.length)) });
+        const box = gcEl("details", { className: "rp-group" }, gcEl("summary", { className: head.className }, ...head.childNodes, gcEl("i", { className: "fp-chev", "aria-hidden": "true" })));
+        const fill = () => { if (box.open && !box.querySelector(".fp-list")) box.append(parts.list(g.rows.map((x) => ({ title: x.name, sub: note(x.it), onOpen: (n) => open(x.it, n) })), { page: 10 })); };
+        box.open = opr.unfolded.has(g.key);
+        fill();
+        box.addEventListener("toggle", () => { if (box.open) opr.unfolded.add(g.key); else opr.unfolded.delete(g.key); fill(); });
+        return gcEl("li", null, box);
+      }));
+    }
+    /** A title as the lists write it, with long IDs shortened. */
+    const oprPlain = (title) => window.FdaiParts.row({ title }).querySelector("strong").textContent;
+    /** The one thing to begin with: the first risk of the report and the action that ends it. */
+    function oprFirst(r) {
+      const f = r.findings.find((x) => x.open && x.id === r.headlines[0]?.refs[0]);
+      if (!f) return gcEl("section", { className: "fp-card rp-first" }, gcEl("span", { className: "rp-kicker" }, gcTx("먼저 할 일", "Start here")), gcEl("h3", null, gcTx("남은 위험이 없습니다", "No open risk")), r.lead ? gcEl("p", null, r.lead) : null);
+      const a = r.actions.find((x) => !x.done && x.findings.includes(f.id));
+      const was = a && opr.data.entered?.[a.id];
+      const missing = Boolean(was) && !was.proven && (!was.owner || !was.due_ms);
+      const go = a ? gcButton(missing ? gcTx("담당과 기한 정하기", "Set owner and due date") : gcTx("조치 열기", "Open the action"), (btn) => oprOpenAction(a, btn), { className: "cs-btn rp-go", id: "evOprFirst" }) : null;
+      return gcEl("section", { className: "fp-card rp-first", "aria-label": gcTx("먼저 할 일", "Start here") },
+        gcEl("span", { className: "rp-kicker" }, gcTx("먼저 할 일", "Start here")),
+        gcEl("h3", null, oprPlain((a || f).title)),
+        gcEl("p", null, f.plain),
+        gcEl("p", { className: "rp-first-facts" }, [oprPriority(f), a ? [oprWho(a), oprDue(a)].filter(Boolean).join(" · ") : f.verdict].filter(Boolean).join("  ·  ")),
+        gcEl("div", { className: "rp-first-do" }, go, gcButton(gcTx("판단 근거 보기", "See the reasons"), (btn) => oprOpenFinding(f, btn), { className: `cs-btn${a ? " is-quiet" : " rp-go"}` })));
+    }
+    /** The numbers of the report, each a way to its list. */
+    function oprNumbers(r) {
+      const to = ["risks", "risks", "actions", "limits"];
+      return gcEl("section", { className: "fp-card rp-numbers", "aria-label": gcTx("보고서 숫자", "Figures of the report") }, r.cards.map((c, i) =>
+        gcEl("button", { type: "button", className: c.value === "0" ? "is-zero" : "", "data-action-surface": "none", on: { click: () => { oprShow(to[i] || "risks"); document.getElementById("evOprList")?.scrollIntoView({ block: "nearest" }); } } },
+          gcEl("span", null, c.label, c.note ? gcEl("small", null, c.note) : null), gcEl("strong", null, c.value))));
+    }
+    function oprViews(r) {
+      const L = r.labels;
+      const parts = window.FdaiParts;
+      const open = r.findings.filter((f) => f.open);
+      const left = r.actions.filter((a) => !a.done);
+      const done = r.actions.filter((a) => a.done);
+      const unread = r.sources.filter((s) => s.gap);
+      const say = (text) => (text ? gcEl("p", { className: "rp-note rp-pad" }, text) : null);
+      const pairs = (title, rows) => (rows.length ? [title ? gcEl("h4", { className: "rp-sub" }, title) : null, gcEl("dl", { className: "rp-pairs" }, rows.flatMap(([name, text]) => [gcEl("dt", null, name), gcEl("dd", null, text)]))] : []);
+      const steps = (rows, page) => oprGroups(rows, { page, mark: (a) => ({ text: a.state, tone: a.alarm || a.late ? "sec" : "neutral" }), note: (a) => [oprWho(a), oprDue(a)].filter(Boolean).join(" · "), open: oprOpenAction, empty: gcTx("남은 조치가 없습니다", "No action is left") });
+      const news = r.headlines.filter((h) => ![r.lead, r.actions_note, r.limits_line].includes(h.text));
+      const doneHead = gcEl("details", { className: "rp-done", on: { toggle: () => { if (doneHead.open && !doneHead.querySelector("ul")) doneHead.append(steps(done, "done")); } } }, gcEl("summary", null, gcTx("기록으로 완료를 확인한 조치", "Actions that a record shows as done"), gcEl("span", null, gcNum(done.length)), gcEl("i", { className: "fp-chev", "aria-hidden": "true" })));
+      return [
+        { key: "risks", label: L.risks, count: open.length, body: () => [
+          r.trend.length && open.length ? oprTrend(r) : null, news.map((h) => say(h.text)),
+          oprGroups(open, { page: "risks", mark: (f) => ({ text: f.priority.code, tone: f.priority.code === "P1" ? "sec" : "neutral" }), note: (f) => { const a = r.actions.find((x) => x.findings.includes(f.id) && !x.done); return a ? `${L.action}: ${a.title.split(": ")[0]}` : f.verdict; }, open: oprOpenFinding, empty: gcTx("남은 위험이 없습니다", "No open risk") })] },
+        { key: "actions", label: gcTx("남은 조치", "Actions left"), count: left.length, body: () => [
+          r.actions.length ? gcEl("div", { className: "rp-meter", role: "img", "aria-label": `${done.length} / ${r.actions.length}` }, gcEl("i", { style: `width:${(done.length / r.actions.length) * 100}%` })) : null,
+          say(r.actions_note), steps(left, "left"), done.length ? doneHead : null] },
+        r.incidents.length ? { key: "timeline", label: L.timeline, count: r.incidents.length, body: () => [parts.list(r.incidents.map((i) => ({ title: i.title, sub: i.steps[0] ? `${i.steps[0].at} ${i.steps[0].title}` : "", end: gcTx(`${i.steps.length}단계`, `${i.steps.length} steps`), onOpen: (n) => oprOpenIncident(i, n) })))] } : null,
+        r.corrections.length ? { key: "corrections", label: L.corrections, count: r.corrections.length, body: () => pairs("", r.corrections.map((c) => [c.title, `${c.from} → ${c.to}. ${c.reasons.map((s) => s.text).join(" ")}`])) } : null,
+        { key: "limits", label: L.limits, count: unread.length, body: () => [
+          say(r.limits_line),
+          unread.length || r.gaps.length ? null : parts.state("empty", { title: gcTx("모든 자료를 확인했습니다", "Every source was read") }),
+          pairs(gcTx("확인이 제한된 자료", "Sources with limited data"), unread.map((s) => [`${s.name} (${s.coverage})`, s.gap])),
+          pairs(L.empty, r.gaps.map((g) => [g.name, g.reason]))] },
+      ].filter(Boolean);
+    }
+    function oprShow(key) {
+      const host = document.getElementById("evOprList");
+      const r = opr.data?.report;
+      if (!host || !r) return;
+      const views = oprViews(r);
+      const now = views.find((v) => v.key === key) || views[0];
+      opr.view = now.key;
+      const bar = window.FdaiParts.chips({ label: gcTx("보고서 내용", "Contents of the report"), items: views, active: now.key, onChange: (k) => { oprShow(k); host.querySelector('.rp-views [aria-pressed="true"]')?.focus(); } });
+      bar.classList.add("rp-views");
+      host.replaceChildren(bar, ...now.body().flat(3).filter(Boolean));
     }
     function oprPreview(r) {
-      const parts = window.FdaiParts;
-      const L = r.labels;
-      const open = r.findings.filter((f) => f.open);
-      const mark = (text, bad) => parts.badge(text, bad ? "sec" : "neutral");
-      const card = (title, count, body, note) => parts.card({ title, count, body: [note ? gcEl("p", { className: "rp-note rp-pad" }, note) : null, ...[].concat(body)].filter(Boolean) });
-      const pairs = (rows) => gcEl("dl", { className: "rp-pairs" }, rows.flatMap(([name, text]) => [gcEl("dt", null, name), gcEl("dd", null, text)]));
-      const numbers = parts.figures(r.cards);
-      return [
-        r.lead ? gcEl("section", { className: "fp-card rp-lead", "aria-label": L.first }, gcEl("span", null, L.first), gcEl("p", null, r.lead)) : null,
-        numbers,
-        gcEl("div", { className: "rp-two" },
-          card(L.lines, "", pairs(r.headlines.slice(1).map((h) => [h.title, h.text]))),
-          r.trend.length ? card(L.trend, "", oprTrend(r)) : null),
-        card(L.risks, gcNum(open.length), parts.list(open.map((f) => ({ badge: mark(f.priority.code, f.priority.code === "P1"), title: f.title, sub: f.plain, end: f.verdict, onOpen: (n) => oprOpenFinding(f, n) })), { empty: gcTx("남은 위험이 없습니다", "No open risk"), page: 10 })),
-        r.incidents.length ? card(L.timeline, gcNum(r.incidents.length), parts.list(r.incidents.map((i) => ({ title: i.title, sub: i.steps[0] ? `${i.steps[0].at} ${i.steps[0].title}` : "", end: gcTx(`${i.steps.length}단계`, `${i.steps.length} steps`), onOpen: (n) => oprOpenIncident(i, n) })))) : null,
-        card(L.actions, gcNum(r.actions.length), parts.list(r.actions.map((a) => ({ badge: mark(a.state, a.alarm || a.late), title: a.title, sub: [oprWho(a), oprDue(a)].filter(Boolean).join(" · "), onOpen: (n) => oprOpenAction(a, n) })), { empty: gcTx("정해진 조치가 없습니다", "No action is set"), page: 10 }), r.actions.length ? r.actions_note : ""),
-        r.corrections.length ? card(L.corrections, gcNum(r.corrections.length), pairs(r.corrections.map((c) => [c.title, `${c.from} → ${c.to}. ${c.reasons.map((s) => s.text).join(" ")}`]))) : null,
-        card(L.empty, gcNum(r.gaps.length), r.gaps.length ? pairs(r.gaps.map((g) => [g.name, g.reason])) : parts.state("empty", { title: gcTx("비어 있는 항목이 없습니다", "Nothing is empty") })),
-        card(L.limits, gcNum(r.sources.filter((s) => s.gap).length), r.sources.some((s) => s.gap) ? pairs(r.sources.filter((s) => s.gap).map((s) => [`${s.name} (${s.coverage})`, s.gap])) : parts.state("empty", { title: gcTx("모든 자료를 확인했습니다", "Every source was read") })),
-      ].filter(Boolean);
+      return [gcEl("div", { className: "rp-top" }, oprFirst(r), oprNumbers(r)), gcEl("section", { className: "fp-card", id: "evOprList", "aria-label": gcTx("보고서 내용", "Contents of the report") })];
     }
     function oprNote() {
       const bar = document.getElementById("evOprNote");
@@ -283,6 +366,12 @@
       bar.textContent = opr.note?.text || "";
       bar.className = `rp-status is-${opr.note?.tone || "done"}`;
     }
+    /** The conditions stay closed until they are asked for. The line under the title says which ones apply. */
+    function oprChoosing() {
+      const box = document.getElementById("evOprOptions");
+      if (box) box.hidden = !opr.choosing;
+      document.getElementById("evOprChoose")?.setAttribute("aria-expanded", String(opr.choosing));
+    }
     function oprDraw() {
       const host = document.getElementById("evOprBody");
       const parts = window.FdaiParts;
@@ -290,22 +379,26 @@
       const ready = Boolean(opr.data) && !opr.busy && oprReady();
       const r = opr.data?.report;
       const files = OPR_FILES.map(([kind, name]) => {
-        const btn = gcButton(gcTx(`${name} 내려받기`, `Download ${name}`), (b) => oprDownload(kind, name, b), { className: "cs-btn cs-btn-accent", id: `evOpr-${kind}`, "data-action-surface": "download" });
+        const btn = gcButton(name, (b) => oprDownload(kind, name, b), { id: `evOpr-${kind}`, "aria-label": gcTx(`${name} 내려받기`, `Download ${name}`), "data-action-surface": "download" });
         btn.disabled = !ready;
         return btn;
       });
-      const keep = gcButton(gcTx("비교 기준으로 저장", "Keep for comparison"), oprKeep, { id: "evOprKeep", title: gcTx("다음 보고서에서 지금 상태와 달라진 점을 보여 줍니다.", "The next report shows what changed since now.") });
+      const keep = gcButton(gcTx("비교 기준으로 저장", "Keep for comparison"), oprKeep, { id: "evOprKeep", className: "cs-btn is-quiet", title: gcTx("다음 보고서에서 지금 상태와 달라진 점을 보여 줍니다.", "The next report shows what changed since now.") });
       keep.disabled = !ready;
+      const choose = gcButton(gcTx("조건 바꾸기", "Change conditions"), () => { opr.choosing = !opr.choosing; oprChoosing(); }, { id: "evOprChoose", className: "cs-btn is-quiet", "aria-controls": "evOprOptions" });
+      const focused = document.activeElement?.id;
       document.getElementById("evOprHead")?.replaceChildren(
         gcEl("div", { className: "rp-head-copy" }, gcEl("h2", null, r && !opr.failed ? r.title : gcTx("운영·보안 보고서", "Operations and security report")),
-          gcEl("p", null, ready ? [r.report_id, r.subtitle, r.mark].filter(Boolean).join("  ·  ") : "")),
-        gcEl("div", { className: "rp-head-actions", role: "toolbar", "aria-label": gcTx("보고서 내려받기", "Download the report") }, files, keep));
+          gcEl("p", null, ready ? [r.subtitle, opr.subscriptions.size ? oprPickText() : "", r.mark, r.report_id].filter(Boolean).join("  ·  ") : "")),
+        gcEl("div", { className: "rp-head-actions" }, choose, keep, gcEl("div", { className: "rp-files", role: "toolbar", "aria-label": gcTx("보고서 내려받기", "Download the report") }, gcEl("span", { "aria-hidden": "true" }, gcTx("내려받기", "Download")), files)));
+      if (/^evOpr(Choose|Keep|-)/.test(focused || "")) document.getElementById(focused)?.focus();
+      oprChoosing();
       oprNote();
       host.setAttribute("aria-busy", String(opr.busy));
       if (!oprReady()) host.replaceChildren(gcEl("section", { className: "fp-card" }, parts.state("empty", { title: gcTx("시작일과 종료일을 고르세요", "Choose the first and the last day") })));
       else if (opr.busy) host.replaceChildren(gcEl("section", { className: "fp-card" }, parts.loading(5, gcTx("보고서를 만들고 있습니다", "Making the report"))));
       else if (opr.failed) host.replaceChildren(gcEl("section", { className: "fp-card" }, parts.state("error", { ...oprWhy(opr.failed.code, opr.failed.status), onRetry: oprLoad })));
-      else if (r) host.replaceChildren(...oprPreview(r));
+      else if (r) { host.replaceChildren(...oprPreview(r)); oprShow(opr.view); }
     }
     async function oprStart() {
       if (opr.started || !window.FdaiParts || !document.getElementById("evOprBody")) return;

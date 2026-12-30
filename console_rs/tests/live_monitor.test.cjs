@@ -90,6 +90,7 @@ test("a reason that an agent wrote reads in both languages", () => {
   assert.equal(live.liveSignalRule("signal.drift")[0], "짧은 시간에 반복된 변경");
   assert.equal(live.liveSignalRule("object-storage.public-access.deny"), null);
   assert.equal(live.liveRefType("scope-aaaa/resource-group/rg-example/providers/microsoft.app/containerapps/app-example"), "microsoft.app/containerapps");
+  assert.equal(live.liveRefType("scope-aaaa/resource-group/rg-example/providers/microsoft.network/virtualnetworks/vnet-a/subnets/snet-a"), "microsoft.network/virtualnetworks/subnets");
 });
 
 test("agents and collectors have a name and an icon", () => {
@@ -125,7 +126,7 @@ const feed = (payload) => {
   const context = {
     liveScopeSubs: SUBS, opsTx: (ko) => ko, hRes: same, hSev: same, hAct: same, hRule: same, hMode: same, hActor: same, hTime: same,
     humanizeIncidentText: same, formatScopeLabelKo: same, shortRef: same, opsIncidentStateKo: same,
-    leafResourceName: (v) => same(v).split("/").pop(), iconForResourceType: () => "", safeTone: same,
+    leafResourceName: (v) => same(v).split("/").pop(), iconForResourceType: () => "", iconOfTarget: () => "", safeTone: same,
     hSub: same, isOpenLiveIncidentTile: (t) => t.id.startsWith("inc:") && t.tone !== "live",
     humanizeAuditEventForTicker: (ev) => ({ badge: ev.action_kind, title: ev.target, tone: "live", id: `audit-${ev.seq}`, eventMs: 0 }),
   };
@@ -335,7 +336,8 @@ const detailLogic = between(read("20-live-detail.js"), "// <fdai-ops-live-detail
 const DETAIL_NAMES = ["LIVE_LEAD_TEXT", "LIVE_ROUTE_TEXT", "liveLeadText", "liveOperationText", "liveCallerText", "liveAttackChain", "liveIncidentLead",
   "liveIncidentTodo", "liveIncidentSteps", "liveFlowSteps", "liveManualReasons", "liveFlowSolved", "liveIsGone", "liveAgentHealth", "liveAgentTodo", "liveRecordTodo", "liveResourceTodo"];
 const cveLogic = between(read("../../shared/rule-text.js"), "    function opsCveOfRule(", "    /** What the check found");
-const detail = vm.runInNewContext(`(() => {${cveLogic}\n${detailLogic}\nreturn { ${DETAIL_NAMES.join(", ")} };})()`);
+const nameLogic = read("../../shared/person-name.js");
+const detail = vm.runInNewContext(`(() => {const window = {};\n${nameLogic}\n${cveLogic}\n${detailLogic}\nreturn { ${DETAIL_NAMES.join(", ")} };})()`);
 const REF = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-example/providers";
 const CHAIN = `[actor=person@example.com; privilege_gain: Microsoft.Authorization/roleAssignments/write on ${REF}/Microsoft.Authorization/roleAssignments/66666666-7777-8888-9999-aaaaaaaaaaaa; `
   + `credential_read: Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action on ${REF}/Microsoft.ContainerService/managedClusters/aks-example; `
@@ -375,6 +377,8 @@ test("the progress of an incident shows people, closing and opening again in tim
   }));
   assert.deepEqual(steps.map((s) => s.text[1]), ["Opened as an incident", "A person set it to resolved", "Resolved", "Opened again"]);
   assert.ok(!JSON.stringify(steps).includes("example.com"));
+  const [byPerson] = plain(detail.liveIncidentSteps({ history: [{ actor: "00000000-0000-4000-8000-000000000091", actor_name: "김운영", action_kind: "incident.open", entry: { kind: "incident.open" } }] }));
+  assert.equal(byPerson.actor, "김운영");
   assert.deepEqual(plain(detail.liveIncidentSteps({})), []);
 });
 

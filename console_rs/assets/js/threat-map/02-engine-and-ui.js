@@ -198,10 +198,11 @@
     m = v.match(/^Outbound internet egress anomaly \(dest=`?([^`,)]+)(?:`?, bytes=(\d+))?/i);
     if (m) return { id: "egress", dest: m[1], bytes: m[2] };
     if (/^Monitoring\/diagnostic defense evasion/i.test(v)) return { id: "logStop" };
-    if (/^Cloud VPC Peering/i.test(v)) return { id: "peering" };
+    if (/^(?:Cloud VPC Peering|Virtual Network Peering or Transit Route)/i.test(v)) return { id: "peering" };
     if (/^Log store or data collection rule deleted or purged/i.test(v)) return { id: "logDelete" };
     if (/^Azure ResourceHealth Unavailable/i.test(v)) return { id: "resourceHealth" };
     if (/^Unauthorized Shadow AI Endpoint/i.test(v)) return { id: "shadowAi" };
+    if (/^AI Service Protection Settings/i.test(v)) return { id: "aiGuard" };
     if (/^Disk or snapshot export link issued/i.test(v)) return { id: "diskLink" };
     if (/^Key Vault or managed HSM deleted or purged/i.test(v)) return { id: "vaultDelete" };
     if (/^Storage account key\/SAS operation/i.test(v)) return { id: "sasCaller" };
@@ -233,12 +234,13 @@
       case "egress": return tUi("평소와 다른 바깥 통신 · ", "Unusual outbound traffic · ") + k.dest;
       case "logDelete": return tUi("로그 저장소 삭제", "Log store deleted");
       case "logStop": return tUi("로그 수집 설정 변경 (기록 숨기기 의심)", "Log collection changed (possible hiding of traces)");
-      case "peering": return tUi("가상 네트워크 연결 추가 (유출 경로 의심)", "Virtual network peering added (possible way out for data)");
+      case "peering": return tUi("가상 네트워크 연결 추가 또는 변경", "Virtual network peering added or changed");
       case "diskLink": return tUi("디스크 내보내기 링크 발급", "Disk export link issued");
       case "appDrift": return tUi("App Service 설정이 기준과 다름", "App Service settings differ from the baseline");
       case "serviceHealth": return tUi("Azure 서비스 공지", "Azure service notice");
       case "resourceHealth": return tUi("리소스 사용 불가 보고", "Resource reported unavailable");
       case "shadowAi": return tUi("승인되지 않은 AI 모델 배포 의심", "Possible unapproved AI model deployment");
+      case "aiGuard": return tUi("AI 서비스의 보호 설정 변경", "AI service protection settings changed");
       case "sasCaller": return tUi("허용 목록 밖 계정의 스토리지 키 사용", "Storage key used by an account not on the allow list");
       case "role": return tUi("역할 할당 추가 (권한 상승 의심)", "Role assignment added (possible escalation)");
       case "sas": return tUi("스토리지 SAS 발급 (유출 의심)", "Storage SAS issued (possible data theft)");
@@ -342,6 +344,11 @@
         return {
           summary: tUi("Azure가 " + q + "를 사용할 수 없는 상태로 보고했습니다. 침입 신호는 아닙니다.", "Azure reported that " + q + " is unavailable. It is not a sign of an intrusion."),
           next: tUi("일부러 중지한 것인지 확인하고, 아니라면 Azure Portal의 리소스 상태에서 원인을 확인하세요.", "Check whether it was stopped on purpose. If not, see the cause under Resource health in the Azure portal.")
+        };
+      case "aiGuard":
+        return {
+          summary: tUi(q + "의 AI 보호 설정이 바뀌거나 지워졌습니다.", "AI protection settings on " + q + " were changed or removed."),
+          next: activityLog
         };
       case "shadowAi":
         return {

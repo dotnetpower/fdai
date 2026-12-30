@@ -75,6 +75,8 @@
     }
 
     /* @include: operations/scripts/08b-alert-screen.js */
+    /* @include: operations/scripts/08c-alert-works.js */
+    /* @include: operations/scripts/08d-alert-mutes.js */
 
     function hydrateDeliveryPanel(d) {
       const items = Array.isArray(d?.items) ? d.items : [];

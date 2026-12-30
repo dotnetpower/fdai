@@ -102,7 +102,7 @@
       if (!st.setup) return loading();
       if (!plan) return unread();
       const last = plan.last, open = (more, text) => [`data-job="setup-open" data-more="${more}"`, text];
-      const who = last && o.made ? part(T("켠 사람", "Turned on by"), `${esc(last.actor_name || last.actor_id || "")} · ${when(last.at_ms)}`) : "";
+      const who = last && o.made ? part(T("켠 사람", "Turned on by"), `${esc(last.actor_name || personName(last, "actor_id"))} · ${when(last.at_ms)}`) : "";
       const blocked = !plan.workspaces.length && !owner ? `<p>${plan.workspace_configured
         ? T("FDAI가 읽는 작업 영역이 리소스 목록에 없습니다. 관제 범위에 그 구독이 있는지 확인하세요.", "The workspace that FDAI reads is not in the resource list. Check that its subscription is monitored.")
         : T("기록을 받을 Log Analytics 작업 영역을 먼저 정해야 합니다.", "A Log Analytics workspace has to be set first.")}</p><p><a class="rx-btn" href="${plan.workspace_configured ? "/settings/scope" : "/settings/environment"}">${plan.workspace_configured ? T("관제 범위 열기", "Open the monitoring scope") : T("환경 설정 열기", "Open the environment settings")}</a></p>` : "";

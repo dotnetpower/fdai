@@ -146,7 +146,7 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn array_of<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+pub(super) fn array_of<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v.get(key)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
@@ -217,6 +217,22 @@ fn cause_entry(code: &str, advisory: &Value, controls: &[String]) -> Value {
     entry
 }
 
+/// Set by the console for a control that the service has not judged since it started a moment ago.
+const FIRST_CHECK: &str = "first_check";
+
+/// The state of a control. Nothing is wrong yet with one that waits for its first check.
+fn state_of<'a>(report: &Value, control: &'a Value) -> &'a str {
+    match str_of(control, "operational_state") {
+        "unobserved" if report["first_check_running"] == true => FIRST_CHECK,
+        state => state,
+    }
+}
+
+/// How many controls wait for their first check after a start of the service.
+pub(crate) fn checking_count(report: &Value) -> usize {
+    array_of(report, "controls").iter().filter(|c| state_of(report, c) == FIRST_CHECK).count()
+}
+
 /// `{tiers, causes, notes}`. `causes` stop at least one control, most controls first; a control
 /// with two causes appears under both. `notes` are the advisories that stop nothing right now.
 pub(crate) fn console_summary(report: &Value) -> Value {
@@ -229,7 +245,7 @@ pub(crate) fn console_summary(report: &Value) -> Value {
             let members: Vec<&str> = controls
                 .iter()
                 .filter(|c| tier_of(c) == *tier)
-                .map(|c| str_of(c, "operational_state"))
+                .map(|c| state_of(report, c))
                 .collect();
             json!({
                 "tier": tier,
@@ -243,8 +259,8 @@ pub(crate) fn console_summary(report: &Value) -> Value {
     let mut stopped_by: Vec<Vec<String>> = vec![Vec::new(); advisories.len()];
     let (mut no_evidence, mut abstained) = (Vec::new(), Vec::new());
     for control in controls {
-        let state = str_of(control, "operational_state");
-        if is_working(state) {
+        let state = state_of(report, control);
+        if is_working(state) || state == FIRST_CHECK {
             continue;
         }
         let id = str_of(control, "control_id");
@@ -308,8 +324,15 @@ pub(crate) fn console_summary(report: &Value) -> Value {
     json!({ "tiers": tiers, "causes": causes, "notes": notes })
 }
 
-fn live_response(mut report: Value) -> Value {
+pub(super) fn live_response(mut report: Value) -> Value {
     let summary = console_summary(&report);
+    if report["first_check_running"] == true {
+        for control in report.get_mut("controls").and_then(Value::as_array_mut).into_iter().flatten() {
+            if control["operational_state"] == "unobserved" {
+                control["operational_state"] = json!(FIRST_CHECK);
+            }
+        }
+    }
     if let Some(map) = report.as_object_mut() {
         map.insert("snapshot_kind".into(), json!("live"));
         map.insert("console_summary".into(), summary);

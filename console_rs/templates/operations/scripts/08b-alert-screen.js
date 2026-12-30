@@ -11,7 +11,7 @@
       resolved: ["해결됨", "Resolved"],
       all: ["전체", "All"],
     };
-    const AQ_LIST_TEXT = { alerts: ["알림 목록", "Alerts"], kinds: ["종류별 건수", "By kind"] };
+    const AQ_LIST_TEXT = { works: ["작업별", "By work"], alerts: ["알림 목록", "Alerts"], kinds: ["종류별 건수", "By kind"], muted: ["꺼 둔 알림", "Muted"] };
     const AQ_VIEW_TEXT = {
       core: ["반복된 알림", "Repeated alerts"],
       signals: ["분석기 세부 신호", "Analyzer signals"],
@@ -19,7 +19,9 @@
     };
     let aqUnreadReason = "";
     let aqState = "open";
-    let aqListView = "alerts";
+    const aqListLinked = new URLSearchParams(location.search).get("list");
+    let aqListChosen = aqListLinked in AQ_LIST_TEXT;
+    let aqListView = aqListChosen ? aqListLinked : "works";
     let aqAlertPage = 1;
     let aqRulePage = 1;
     let aqGrouped = true;
@@ -122,6 +124,16 @@
       });
     }
 
+    function aqReopenButton(id) {
+      return domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        text: opsTx("되돌리기", "Undo"),
+        attrs: { "data-aq-reopen-id": id, "data-no-float-open": "true" },
+        on: { click: (ev) => sendOpsAlerts(AQ_REOPEN, [id], ev.currentTarget, aqReadAgain) },
+      });
+    }
+
     function openOpsAlert(a, trigger) {
       const { al, reading } = a;
       const source = al.source ? opsAlertSourceKo(al.source) || hRes(al.source) : "";
@@ -144,15 +156,17 @@
           source ? [opsTx("감지한 곳", "Detected by"), opsTx(source, opsEnOf(source))] : null,
           [opsTx("종류", "Kind"), a.kindName],
           ...reading.facts.map(([label, value]) => [opsPair(label), opsPair(value)]),
-          al.acknowledged_by ? [tidied ? opsTx("정리를 결정한 사람", "Closing decided by") : opsTx("확인한 사람", "Acknowledged by"), al.acknowledged_by] : null,
+          al.acknowledged_by ? [tidied ? opsTx("정리를 결정한 사람", "Closing decided by") : opsTx("확인한 사람", "Acknowledged by"), personName(al, "acknowledged_by")] : null,
           al.earlier_decision && a.state === "open" ? [opsTx("다시 열린 이유", "Why it is open again"), opsTx(
-            `${al.earlier_decision.by ? `${al.earlier_decision.by} 확인` : "해결"} 뒤에 새로운 내용이 더해졌습니다.`,
-            `Something new was found after ${al.earlier_decision.by ? `${al.earlier_decision.by} checked it` : "it was resolved"}.`)] : null,
+            `${al.earlier_decision.by ? `${personName(al.earlier_decision, "by")} 확인` : "해결"} 뒤에 새로운 내용이 더해졌습니다.`,
+            `Something new was found after ${al.earlier_decision.by ? `${personName(al.earlier_decision, "by")} checked it` : "it was resolved"}.`)] : null,
           tidied ? [opsTx("일괄 정리", "Closed together"), al.disposition_reason] : null,
           decided ? [opsTx("사람의 판단", "Decision"), [opsPair(decided), al.disposition_reason].filter(Boolean).join(" · ")] : null,
         ].filter(Boolean),
         sections: [
           ...(health ? health.sections : []),
+          // A decision with a reason stays; a plain acknowledgement can be taken back by the same person.
+          a.state === "acknowledged" && !al.disposition && !al.incident_id ? { title: opsTx("확인 되돌리기", "Take the check back"), text: opsTx("잘못 눌렀다면 다시 확인할 알림으로 돌려놓을 수 있습니다. 확인한 사람만 되돌릴 수 있습니다.", "If this was a mistake, put the alert back to be checked. Only the person who checked it can do this."), node: aqReopenButton(a.id) } : null,
           a.state === "open" && !al.incident_is_open ? { title: opsTx("판단하기", "Decide"), node: mountAlertDecision(a.id, a.title, aqAckButton(a.id)) } : null,
         ].filter(Boolean),
         next: {
@@ -266,7 +280,7 @@
       const btn = document.getElementById("aqDeletedBtn");
       if (!btn) return;
       const n = aqDeleted ? aqDeleted.closable.length + aqDeleted.security.length : 0;
-      btn.hidden = !n || aqListView === "kinds" || aqState !== "open";
+      btn.hidden = !n || aqListView === "kinds" || (aqListView === "alerts" && aqState !== "open");
       btn.replaceChildren(opsTx("삭제된 리소스의 알림", "Alerts of deleted resources"), " ", domEl("span", { className: "fp-count", text: n.toLocaleString() }));
       btn.onclick = () => openDeletedAlerts(btn);
     }
@@ -351,13 +365,22 @@
       const filtered = matching.length !== AQ_ALERTS.length;
       const count = (s) => (!filtered && ack && Number.isFinite(Number(ack[s === "all" ? "total" : s])) ? Number(ack[s === "all" ? "total" : s]) : matching.filter((a) => s === "all" || a.state === s).length);
       opsPaintChips("data-aq-state", aqState, AQ_STATE_TEXT, ready ? Object.fromEntries(Object.keys(AQ_STATE_TEXT).map((s) => [s, count(s)])) : null);
-      opsPaintChips("data-aq-list", aqListView, AQ_LIST_TEXT, null);
+      opsPaintChips("data-aq-list", aqListView, AQ_LIST_TEXT, { muted: aqMutesOn()?.length || undefined });
       const byKind = aqListView === "kinds";
+      const byWork = aqListView === "works";
+      const muted = aqListView === "muted";
       renderDeletedAlertsButton();
+      const workHost = document.getElementById("aqWorkList");
+      const workBy = document.getElementById("aqWorkBy");
+      workHost.hidden = workBy.hidden = !byWork;
+      const muteHost = document.getElementById("aqMuteList");
+      muteHost.hidden = !muted;
+      document.getElementById("aqAlertTools")?.toggleAttribute("hidden", muted);
+      ["aqStateTabs", "aqFilterCollapseHost"].forEach((id) => document.getElementById(id)?.toggleAttribute("hidden", byWork));
       const groupBtn = document.getElementById("aqGroupBtn");
       if (groupBtn) {
         groupBtn.setAttribute("aria-pressed", String(aqGrouped));
-        groupBtn.hidden = byKind;
+        groupBtn.hidden = byKind || byWork;
       }
       const blank = (node) => {
         wrap.hidden = true;
@@ -367,8 +390,20 @@
         state.replaceChildren(node);
         if (sum) sum.textContent = "";
       };
+      if (muted) {
+        blank("");
+        const said = renderAlertMutes(muteHost);
+        if (sum) sum.textContent = said;
+        return;
+      }
       if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림을 읽지 못했습니다", "The alerts could not be read")));
       if (!ready) return blank(window.FdaiParts.loading(10, opsTx("알림을 읽는 중", "Reading the alerts")));
+      if (byWork) {
+        blank("");
+        const said = renderAlertWorks(workHost, workBy);
+        if (sum) sum.textContent = said;
+        return;
+      }
       if (byKind) {
         blank(kinds.length ? "" : window.FdaiParts.state("empty", { title: aqOpenKinds().length ? opsTx("조건에 맞는 종류가 없습니다", "No kind matches") : opsTx("확인할 알림이 없습니다", "Nothing to check") }));
         if (sum) sum.textContent = opsTx(`확인할 알림 ${kinds.reduce((n, k) => n + k.count, 0).toLocaleString()}건 · ${kinds.length.toLocaleString()}가지`, `${kinds.reduce((n, k) => n + k.count, 0).toLocaleString()} to check · ${kinds.length.toLocaleString()} kinds`);
@@ -439,7 +474,7 @@
         alert: ready && alert,
         onOpen: ready && measured && value ? onOpen : undefined,
       });
-      const showState = (s) => aqShow("aqLiveAlertsCard", () => { aqState = s; aqListView = "alerts"; aqAlertPage = 1; renderOpsAlerts(); });
+      const showState = (s) => aqShow("aqLiveAlertsCard", () => { aqState = s; aqListView = "alerts"; aqListChosen = true; aqAlertPage = 1; renderOpsAlerts(); });
       const showRules = (v) => aqShow("aqRulesCard", () => { aqViewMode = v; aqViewChosen = true; aqRulePage = 1; hydrateAlertQualityPanel(opsAlertQualityData); });
       host.replaceChildren(...window.FdaiParts.figures([
         figure(opsTx("확인할 알림", "Alerts to check"), open, open ? [critical ? opsTx(`긴급 ${critical.toLocaleString()}건`, `${critical.toLocaleString()} critical`) : "", kinds ? opsTx(`${kinds.toLocaleString()}가지 종류`, `${kinds.toLocaleString()} kinds`) : "", opsTx("보안 외 알림도 포함", "all topics, not only security")].filter(Boolean).join(" · ") : opsTx("모두 확인함", "All checked"), () => showState("open"), open > 0),
@@ -584,6 +619,11 @@
         return;
       }
       const fresh = d !== opsAlertQualityData || !AQ_ALERTS.length;
+      // A link with a filter is about single alerts, which the list by work does not filter.
+      if (!aqListChosen && Object.values(opsQueryFilters.get("alert-quality") || {}).some((v) => v && v !== "all")) aqListView = "alerts";
+      if (fresh) aqWorksStale = true;
+      if (aqWorksStale && aqListView === "works") readAlertWorks();
+      if (fresh || !aqMutesRead) readAlertMutes();
       if (d) aqUnreadReason = "";
       opsAlertQualityData = d;
       syncLiveScopeSelects(d?.effective_scope);
@@ -684,6 +724,10 @@
     }));
     document.querySelectorAll("[data-aq-list]").forEach((tab) => tab.addEventListener("click", () => {
       aqListView = tab.getAttribute("data-aq-list") || "alerts";
+      aqListChosen = true;
+      opsWriteUrl({ list: aqListView === "works" ? "" : aqListView });
+      if (aqListView === "works" && aqWorksStale && aqIsRead()) readAlertWorks();
+      if (aqListView === "muted") readAlertMutes();
       renderOpsAlerts();
     }));
     ["aqStateTabs", "aqListTabs"].forEach((id) => opsArrowTabs(document.getElementById(id)));

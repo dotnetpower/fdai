@@ -8321,11 +8321,13 @@ if [[ "$OBSERVER_RELAY" == "on" && -z "$_RELAY_HOST" ]]; then
   echo "[deploy-console-azure] WARNING: the Console accepts AKS observers, but their address is unknown. Run again with --custom-domain <host name of your HTTPS gateway>." >&2
 fi
 mapfile -t _CORE_IMAGE_ENV_ARGS < <(core_image_env <<<"$_CONSOLE_RECORDED_ENV")
+mapfile -t _VAULT_READS_ENV_ARGS < <(fdai_kv_aks_reads_env "$K8S_NAMESPACE")
 
 K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "${_RELAY_ENV_ARGS[@]}"
   "${_CORE_IMAGE_ENV_ARGS[@]}"
+  "${_VAULT_READS_ENV_ARGS[@]}"
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"

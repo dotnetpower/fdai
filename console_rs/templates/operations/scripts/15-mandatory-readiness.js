@@ -17,6 +17,7 @@
         ["extended", () => mm.tierLabel("extended"), (c) => c.tier === "extended"],
         ["working", () => tr("동작", "Working"), (c) => mm.isWorking(c.operational_state)],
         ["setup", () => tr("설정 필요", "Needs setup"), (c) => mm.needsSetup(c.operational_state)],
+        ["checking", () => tr("확인 중", "Checking"), (c) => c.operational_state === "first_check"],
         ["stopped", () => tr("미동작", "Not running"), (c) => mm.isStopped(c.operational_state)],
       ];
 
@@ -117,8 +118,10 @@
       function liveView(data) {
         const { tiers = [], causes = [], notes = [] } = data.console_summary;
         const stateById = new Map((data.controls || []).map((c) => [c.control_id, c.operational_state]));
+        const checking = [...stateById.values()].filter((state) => state === "first_check").length;
         return [
-          data.live_observer_connected ? null : el("p", { cls: "mm-muted", text: tr("관제 서비스는 응답했지만 로그 수집기가 연결되지 않았습니다.", "The monitoring service answered, but its log collector is not connected.") }),
+          checking ? el("p", { cls: "mm-muted", role: "status", text: tr(`관제 서비스가 방금 다시 시작해 ${checking}개를 아직 확인하고 있습니다. 보통 몇 분 안에 끝납니다.`, `The monitoring service has just started and is still checking ${checking} controls. This usually takes a few minutes.`) }) : null,
+          data.live_observer_connected || checking ? null : el("p", { cls: "mm-muted", text: tr("관제 서비스는 응답했지만 로그 수집기가 연결되지 않았습니다.", "The monitoring service answered, but its log collector is not connected.") }),
           el("dl", { cls: "mm-tiers" }, tiers.map(tierBlock)),
           causes.length
             ? el(
@@ -128,7 +131,7 @@
               el("p", { cls: "mm-muted", text: tr("영향이 큰 순서입니다. 한 통제에 이유가 둘 이상일 수 있습니다.", "Largest impact first. A control can have more than one cause.") }),
               el("ol", { cls: "mm-list" }, causes.map((c) => causeItem(c, false, stateById)))
             )
-            : el("p", { text: tr("조치가 필요한 통제가 없습니다.", "No control needs attention.") }),
+            : checking ? null : el("p", { text: tr("조치가 필요한 통제가 없습니다.", "No control needs attention.") }),
           controlsTable(Array.isArray(data.controls) ? data.controls : []),
           notes.length
             ? el(

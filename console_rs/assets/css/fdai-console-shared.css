@@ -5474,6 +5474,9 @@ table thead th[style*="sticky"] {
   .fdai-heartbeat-trace { stroke-dasharray: none !important; stroke-dashoffset: 0 !important; }
 }
 
+/* What the keyboard or a search brings into view stops above the notice strip, never under it. */
+.main-canvas:has(.fdai-global-ticker) { scroll-padding-bottom: 48px; }
+
 /* =====================================================================
    Global Bottom Ticker Bar + Compact Recent-3 Hover Popover
    (Applied across all Console v1 domains; neutral hairlines only)

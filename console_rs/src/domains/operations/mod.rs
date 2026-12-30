@@ -29,6 +29,8 @@ use crate::{
     upstream::UpstreamOutcome, AppState, SseLeaseDropGuard,
 };
 
+mod alert_mutes_api;
+mod alert_reopen;
 mod part1_panel_ids;
 mod entra_logs_api;
 mod live_item_api;

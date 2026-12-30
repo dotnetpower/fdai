@@ -13,6 +13,7 @@ use fdai_domain_core::conversation_grounding::azure_reads::{
     build_about_file_prompts, build_first_words_prompts, build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_about_file, parse_first_words, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads, ReadScope,
     MAX_STEPS,
 };
+use fdai_domain_core::conversation_grounding::outside_reads::{build_outside_prompts, outside_prompt_version, parse_outside_calls, OutsideTool};
 use fdai_domain_core::conversation_grounding::table_math::{build_table_prompts, parse_table_reply};
 
 /// An investigation holds one of these for each of its steps, not for its whole time.
@@ -107,6 +108,9 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
     }
     if !text("table_columns").is_empty() && !text("question").is_empty() {
         return choose_calculations(&request).await;
+    }
+    if request["outside"].is_array() && !text("question").is_empty() {
+        return choose_outside_calls(&request).await;
     }
     let scope = ReadScope::list_from_json(&request["scope"]);
     if text("question").is_empty() || scope.is_empty() {
@@ -209,6 +213,50 @@ async fn choose_calculations(request: &serde_json::Value) -> Response {
     }))
 }
 
+/// Which connected outside tools (MCP) are asked, and with what. The Console calls them, after it checked
+/// the values once more.
+async fn choose_outside_calls(request: &serde_json::Value) -> Response {
+    let text = |key: &str| request[key].as_str().unwrap_or("").trim();
+    let reply = |body: serde_json::Value| json_api_response(StatusCode::OK, &body, &[], false);
+    let unavailable = |reason: &str| reply(serde_json::json!({"available": false, "reason": reason}));
+    let tools = OutsideTool::list_from_json(&request["outside"]);
+    if tools.is_empty() {
+        return reply(serde_json::json!({"available": true, "calls": [], "refused": []}));
+    }
+    // A text from outside must not get to choose which of the stored records are sent next.
+    if !text("records").is_empty() && !text("results").is_empty() {
+        let err = serde_json::json!({"error": {"status": 400, "message": "records and results of outside tools never go together"}});
+        return json_api_response(StatusCode::BAD_REQUEST, &err, &[], false);
+    }
+    let calls_left = request["calls_left"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+    let (system, user) = build_outside_prompts(text("question"), text("history"), text("records"), text("results"), text("now"), &tools, calls_left);
+    let (config, adapter) = match model_for("t1.standard") {
+        Ok(model) => model,
+        Err(reason) => return unavailable(&reason),
+    };
+    let cache_key = fdai_adapter_cloud::derive_prompt_cache_key("outsidecalls", &config.deployment, &system);
+    let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+        Some("low"),
+        with_patience(&config, PLAN_PATIENCE, None, |_| {
+            adapter.complete_chat_with_history_usage_capped_and_cache_key(&config, &system, &[], &user, true, Some(3000), Some(&cache_key))
+        }),
+    )
+    .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(e) => return unavailable(&e.message),
+    };
+    let Some(found) = parse_outside_calls(&answer.text, &tools) else { return unavailable("outside_calls_schema_validation_failed") };
+    let refused: Vec<_> = found.refused.iter().map(|(tool, why)| serde_json::json!({"tool": tool, "why": why})).collect();
+    reply(serde_json::json!({
+        "available": true, "calls": found.calls, "refused": refused, "why": found.why, "model": answer.model, "prompt_version": outside_prompt_version(),
+        "usage": {
+            "input_tokens": answer.prompt_tokens, "output_tokens": answer.completion_tokens, "cached_tokens": answer.cached_tokens,
+            "reasoning_tokens": answer.reasoning_tokens, "total_tokens": answer.total_tokens
+        }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +269,14 @@ mod tests {
         }
         let large = format!(r#"{{"question":"{}"}}"#, "x".repeat(MAX_BODY_BYTES));
         assert_eq!(handle_next_reads(Body::from(large)).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn outside_texts_and_stored_records_are_never_given_together() {
+        let ask = |more: &str| Body::from(format!(r#"{{"question":"why?","outside":[{{"id":"1:find","input":{{}}}}]{more}}}"#));
+        assert_eq!(handle_next_reads(ask(r#","records":"a","results":"b""#)).await.status(), StatusCode::BAD_REQUEST);
+        let none = handle_next_reads(Body::from(r#"{"question":"why?","outside":[]}"#)).await;
+        assert_eq!(none.status(), StatusCode::OK);
+        assert!(String::from_utf8(to_bytes(none.into_body(), 4096).await.unwrap().to_vec()).unwrap().contains(r#""calls":[]"#));
     }
 }

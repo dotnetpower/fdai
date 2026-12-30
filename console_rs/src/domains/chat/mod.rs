@@ -219,6 +219,7 @@ mod chat_attachment_analyzer;
 mod actor_names;
 mod application_log_lines;
 mod azure_investigation;
+mod outside_tools;
 mod change_judgment;
 mod asked_agents;
 mod chat_attachment_cli_summary;

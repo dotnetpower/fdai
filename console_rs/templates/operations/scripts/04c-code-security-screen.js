@@ -471,7 +471,7 @@
       const rows = [
         [opsTx("판정", "Decision"), old.expired || old.decision === "accepted_risk" ? opsTx("위험 수용", "Risk accepted") : csEntTriageLabel(old.decision)],
         [opsTx("이유", "Reason"), old.rationale],
-        [opsTx("판정한 사람", "Decided by"), [old.actor_oid, old.approver_oid].filter(Boolean).join(", ")],
+        [opsTx("판정한 사람", "Decided by"), [csWho(old), csWho(old, "approver_oid")].filter(Boolean).join(", ")],
         [opsTx("판정 시각", "Decided at"), old.created_at ? formatEventClockWithDate(old.created_at) : ""],
       ].filter(([, value]) => value);
       return { title: opsTx("예전 판정", "Earlier decision"), text: why, facts: rows };

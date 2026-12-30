@@ -221,7 +221,7 @@
       const id = n > 1 ? `rule:${String(b.rawRuleRef || b.id).toLowerCase().replace(/^rule:/, "")}` : b.id;
       const row = domEl("tr", { attrs: { "data-bl-id": id } },
         domEl("td", { className: "ops-cell-main" },
-          domEl("div", { className: "ops-cell-res" }, mkIcon(b.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"),
+          domEl("div", { className: "ops-cell-res" }, mkIcon(b.icon, "ops-ico-sm"),
             domEl("div", null, domEl("strong", null, opsHighlightNode(blRuleName(b), blQuery)), domEl("small", null, opsHighlightNode(sub, blQuery))))),
         domEl("td", label("판정", "Result"), window.FdaiParts.badge(blToneText(b.tone), BL_BADGE_TONE[b.tone])),
         domEl("td", { ...label("이탈", "Violations"), text: count }),

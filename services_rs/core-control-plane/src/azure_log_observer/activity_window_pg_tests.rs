@@ -4,6 +4,7 @@
 //! PostgreSQL integration tests: no activity event is missed, and none raises an alert twice.
 #![allow(clippy::expect_used, clippy::panic)]
 
+use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
 use super::super::{activity_alerts, persistence::persist_activity_outcome};
 use super::*;
 use crate::test_database::{with_test_database, TestDatabase};
@@ -48,7 +49,7 @@ fn page(log: &Log, start_ms: i64, path: &str) -> Result<Value, String> {
 async fn cycle(db: &TestDatabase, state: &AzureLogObserverState, log: &Log, start_ms: i64) -> (usize, ActivityLogOutcome) {
     let get = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { page(log, start_ms, &path) }) };
     let read = state.read_activity_log_through(&get, &db.dsn, &[String::from(SUB)]).await;
-    let alerts = activity_alerts::plan(&read);
+    let alerts = activity_alerts::plan(&read, &ActiveMutes::default());
     state.activity_memory.remember(&alerts.raised);
     let mut client = PgWireClient::connect(&db.cfg).await.expect("connection");
     let left = persist_activity_outcome(&mut client, &read, &alerts.threats, Duration::ZERO, &format_iso_utc(now_ms())).await.expect("stored");
@@ -159,7 +160,7 @@ async fn after_an_update_only_a_delivered_alert_is_not_sent_again() {
         assert_eq!(raised, 6, "all but the delivered one");
         assert_eq!(read.windows.maybe_told.values().collect::<Vec<_>>(), ["old-h-inbox"]);
         assert!(!read.windows.by_scope[&scope_of(SUB)].follows_older);
-        let threats = activity_alerts::plan(&read).threats;
+        let threats = activity_alerts::plan(&read, &ActiveMutes::default()).threats;
         assert!(threats.contains_key("threat-one-failed") && !threats.contains_key("threat-delivered"));
         let (raised, read) = cycle(&db, &AzureLogObserverState::from_env(), &events, t0).await;
         assert_eq!((raised, read.windows.maybe_told.len()), (0, 0), "only the first read compares");

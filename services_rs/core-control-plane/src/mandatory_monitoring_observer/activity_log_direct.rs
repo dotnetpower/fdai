@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_vm_extension_write;
+use fdai_domain_core::subscription_security_shield::mandatory_monitoring::keeps_installer;
 use fdai_http_runtime::serde_json::{self, Map, Value};
 use futures_util::stream::{self, StreamExt as _};
 
@@ -660,7 +660,7 @@ fn event_row(event: &Value, subscription_id: &str) -> Option<Map<String, Value>>
     for (column, value) in request_columns(event) {
         put(column, value);
     }
-    if is_vm_extension_write(&text(event, "/operationName/value")) {
+    if keeps_installer(&text(event, "/operationName/value")) {
         for (column, value) in super::extension_installs::installer_columns(&event["claims"]) {
             put(column, value);
         }

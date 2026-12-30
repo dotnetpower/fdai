@@ -9,6 +9,11 @@ use fdai_http_runtime::serde_json::{json, Value};
 const NSG: &str = "Microsoft.Network/networkSecurityGroups";
 const GAP: Gap = Gap { since_ms: 1_798_538_400_000, until_ms: 1_798_556_400_000, why: Why::Stopped };
 
+/// Without mutes.
+fn plan(read: &ActivityLogOutcome) -> Alerts {
+    super::plan(read, &ActiveMutes::default())
+}
+
 fn record(id: usize, operation: &str, resource: &str, minute: usize) -> Value {
     json!({
         "eventDataId": format!("e{id}"), "correlationId": format!("c{id}"), "operationName": { "value": operation },
@@ -156,4 +161,28 @@ fn what_the_older_version_may_have_sent_comes_again_and_says_so() {
             assert_eq!(korean(again[0]).0, "FDAI 업데이트 직전에 생긴 일 4건");
         }
     }
+}
+
+#[test]
+fn a_muted_change_sends_no_live_message_and_another_person_or_place_does() {
+    let place = |group: &str| format!("/subscriptions/s/resourceGroups/{group}/providers/{NSG}/n");
+    let opened = |id: usize, group: &str, caller: &str| {
+        let mut one = record(id, &format!("{NSG}/delete"), "n", id);
+        one["resourceId"] = json!(place(group));
+        one["caller"] = json!(caller);
+        one
+    };
+    let read = read(&[opened(1, "rg-a", "a@example.com"), opened(2, "rg-b", "a@example.com"), opened(3, "rg-a", "b@example.com")], None);
+    assert_eq!(sent(&plan(&read)).len(), 3);
+    let path = fdai_domain_core::alert_mute::neutral_path(&place("rg-a"));
+    let mute = fdai_domain_core::alert_mute::AlertMute {
+        id: String::from("m"),
+        account: String::from("a@example.com"),
+        kinds: vec![String::from("fdai.mon.al-10")],
+        places: vec![fdai_domain_core::alert_mute::group_path(&path).unwrap().to_string()],
+        until: 3600,
+        ..Default::default()
+    };
+    let muted = super::plan(&read, &ActiveMutes::of(mute));
+    assert_eq!(sent(&muted).len(), 2);
 }

@@ -1257,7 +1257,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             ],
             "resources": [
                 {
-                    "ico": "/azure-icons/kubernetes-services.svg",
+                    "ico": "/azure-icons/resource-graph.svg",
                     "name": format!("{repo_slug} · 커밋 {short_sha}"),
                     "sub": format!("제공자: {provider} · 기록 시각: {updated}"),
                     "sev": "검토 필요",
@@ -1311,7 +1311,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
                 ],
                 "resources": [
                     {
-                        "ico": "/azure-icons/kubernetes-services.svg",
+                        "ico": "/azure-icons/resource-graph.svg",
                         "name": format!("{repo_slug} · 커밋 {short_sha}"),
                         "sub": format!("실측 보안 이슈 {issue_cnt}건 · 기록 시각: {updated}"),
                         "sev": if issue_cnt > 0 { "높음" } else { "정상" },
@@ -1372,7 +1372,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             ],
             "resources": [
                 {
-                    "ico": "/azure-icons/container-apps.svg",
+                    "ico": "/azure-icons/resource-graph.svg",
                     "name": format!("{sig_ko} · {status_ko}"),
                     "sub": format!("탐지 주체: {assessed_by} · 기록 시각: {updated}"),
                     "sev": sev_ko,
@@ -1416,15 +1416,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             ("clear", "이상 없음", "tone-live", "준수", "tone-live")
         };
 
-        let icon = if short_rule.contains("network") || short_rule.contains("nsg") {
-            "/azure-icons/virtual-network.svg"
-        } else if short_rule.contains("compute") || short_rule.contains("vm") {
-            "/azure-icons/kubernetes-services.svg"
-        } else if short_rule.contains("secret") || short_rule.contains("key") {
-            "/azure-icons/key-vault.svg"
-        } else {
-            "/azure-icons/monitor.svg"
-        };
+        let icon = crate::repos::overview::resource_icon_of_ref("", &short_rule);
 
         reviews.push(json!({
             "id": format!("rule-{idx}"),
@@ -1478,15 +1470,10 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             let rtype = cell_str(r, 2);
             let remediates = cell_str(r, 3);
             let updated = cell_str(r, 4);
-            let icon = if rule_id.contains("network") || rule_id.contains("nsg") {
-                "/azure-icons/virtual-network.svg"
-            } else if rule_id.contains("kubernetes") || rule_id.contains("compute") {
-                "/azure-icons/kubernetes-services.svg"
-            } else if rule_id.contains("secret") || rule_id.contains("key") {
-                "/azure-icons/key-vault.svg"
-            } else {
-                "/azure-icons/monitor.svg"
-            };
+            let icon = crate::repos::overview::resource_icon_of_ref(
+                "",
+                if rtype.is_empty() { &rule_id } else { &rtype },
+            );
             let rtype_ko = humanize_resource_type_ko(&rtype);
             let sev_ko = humanize_severity_ko(&sev);
             let rule_ko = humanize_rule_ko(&rule_id, &rtype);

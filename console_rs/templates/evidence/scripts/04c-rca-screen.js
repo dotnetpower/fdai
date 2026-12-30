@@ -50,7 +50,7 @@
       var what = evTx(b.change || "", RCA_CHANGE_WORDS[b.change] || "") || evTx("변경", "Changed");
       return {
         id: "before-" + i, before: true, name: name, change: what, title: what + " · " + name,
-        verdict: evTx("확인할 후보", "To be checked"), tone: "human", at: b.at || "", target: name, ref: b.target_ref || "", by: b.changed_by || "",
+        verdict: evTx("확인할 후보", "To be checked"), tone: "human", at: b.at || "", target: name, ref: b.target_ref || "", by: b.changed_by_name || b.changed_by || "", account: b.changed_by || "",
         source: /resource.?(graph|changes)|arm|azure_inventory/i.test(b.source || "") ? evTx("Azure 변경 기록", "Azure change record") : (b.source || ""),
         basis: evTx("장애 전 1시간 안에 같은 리소스가 바뀌었습니다.", "The same resource changed in the hour before the incident."),
         missing: evTx("이 변경이 원인이라는 증거는 아직 없습니다.", "Nothing proves yet that this change was the cause.")
@@ -337,7 +337,7 @@
       el("evRcaTitle").textContent = c.name;
       el("evRcaSub").textContent = [c.incidentNumber, evShortTime(c.openedAt)].filter(Boolean).join(" · ");
       fill("evRcaBadges", [parts.badge(c.badge.text, c.badge.tone), c.byRule ? null : parts.badge(c.state.text, c.state.tone), c.severityRaw ? parts.severity(c.severityRaw) : null]);
-      fill("evRcaTarget", [c.target ? parts.resource({ name: c.target, type: rcaType(c.ref) }) : null]);
+      fill("evRcaTarget", [c.target ? parts.resource({ name: c.target, ref: c.ref, type: rcaType(c.ref) }) : null]);
       fill("evRcaCorrChipHost", [c.corr ? makeCopyChip(evTx("추적 번호", "Tracking ID"), c.corr, evTx("추적 번호를 복사했습니다.", "The tracking ID was copied.")) : null]);
       el("evRcaSummary").textContent = [c.what, c.why].filter(Boolean).join(" ");
 
@@ -451,7 +451,7 @@
 
     function rcaItemView(c, id) {
       var when = function (iso) { return iso ? safeFormatTimezone(iso, "full") : ""; };
-      var target = c.target ? [{ name: c.target, type: rcaType(c.ref), sub: auditTargetGroup(c.ref) }] : [];
+      var target = c.target ? [{ name: c.target, ref: c.ref, type: rcaType(c.ref), sub: auditTargetGroup(c.ref) }] : [];
       var next = { text: c.steps[0], steps: c.steps.slice(1), links: rcaLinks(c) };
       var ask = function (what) { return evTx("원인 분석 " + c.id + " (" + c.title + ")에서 " + what + "에 대해 쉽게 설명하고, 무엇을 더 확인하면 좋은지 알려 줘.", "In root cause analysis " + c.id + " (" + c.title + "), explain " + what + " in simple words and say what else to check."); };
       var chain = rcaNodes(c);
@@ -473,7 +473,7 @@
           ],
           flow: flow("root"),
           next: { text: evTx("이 변경이 예정된 작업이었는지 바꾼 쪽에 확인하세요. 아니라면 되돌릴 수 있는지 보세요.", "Ask whoever changed it whether it was planned. If not, see whether it can be undone."), links: rcaLinks(c) },
-          refs: [[evTx("바뀐 리소스 원본", "Changed resource reference"), cand.ref], [evTx("바꾼 계정", "Account that made the change"), cand.by]],
+          refs: [[evTx("바뀐 리소스 원본", "Changed resource reference"), cand.ref], [evTx("바꾼 계정", "Account that made the change"), cand.account]],
           ask: ask(evTx("장애 전에 일어난 변경 '" + cand.title + "'", "the change before the incident '" + cand.title + "'"))
         };
       }

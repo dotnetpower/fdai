@@ -250,11 +250,14 @@ button.fp-item-btn { display: block; width: 100%; border: 0; background: none; f
 .fp-copy-text { margin: 0 0 8px; padding: 10px 12px; border-radius: 6px; background: var(--cs-shade); color: var(--cs-text); font-size: var(--fp-text-meta); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The shared canvas for diagrams (FdaiParts.canvas, assets/js/shell/04c-canvas.js). */
-.fp-canvas { position: relative; overflow: hidden; cursor: grab; touch-action: none; background: var(--cs-bg); }
+/* `clip`, because the box itself must never scroll: the dots reach over its edge, and the browser would scroll those
+   few pixels first, which moves the cards and is lost again. Only .fp-canvas-view scrolls. */
+.fp-canvas { position: relative; overflow: hidden; overflow: clip; cursor: grab; touch-action: none; background: var(--cs-bg); }
 .fp-canvas.is-dragged { cursor: grabbing; }
 .fp-canvas:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
 .fp-canvas-dots { position: absolute; inset: -22px; pointer-events: none; background-image: radial-gradient(color-mix(in srgb, var(--cs-text-soft) 22%, transparent) 1px, transparent 1.2px); background-size: 22px 22px; }
-.fp-canvas-view { position: absolute; inset: 0; overflow: hidden; touch-action: none; overflow-anchor: none; scrollbar-width: none; }
+.fp-canvas-view { position: absolute; inset: 0; overflow: hidden; touch-action: none; overflow-anchor: none; scrollbar-width: none;
+  scroll-padding: 16px 16px 88px; } /* what the browser scrolls to stops above the zoom buttons */
 .fp-canvas-home { position: absolute; width: 100%; height: 100%; }
 .fp-canvas-layer { position: absolute; inset: 0; }
 .fp-canvas-layer.is-old, .fp-canvas-world > .is-gone { pointer-events: none; }
@@ -282,6 +285,13 @@ body:has(.panel-view.is-active .fp-canvas) #fdaiDrawerBackdrop:not(.is-pin-docke
 body:has(.panel-view.is-active .fp-canvas) #fdaiDrawerBackdrop > .drawer-panel { pointer-events: auto; }
 
 /* </fdai-parts> */
+
+/* Says what was done and takes it back. It stays above the drawer. */
+.fp-undo { position: fixed; bottom: 26px; left: 50%; z-index: 1200; display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 32px); padding: 8px 10px 8px 18px; border-radius: 10px; transform: translateX(-50%); background: var(--cs-text); color: var(--cs-card); font-size: var(--fp-text-row); box-shadow: var(--cs-shadow); }
+.fp-undo button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--cs-card) 18%, transparent); color: inherit; font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.fp-undo button:hover { background: color-mix(in srgb, var(--cs-card) 28%, transparent); }
+.fp-undo button:focus-visible { outline: 2px solid var(--cs-card); outline-offset: 2px; }
+@media (max-width: 680px) { .fp-undo button { min-height: 44px; } }
 
 /* Subscription and resource group under the item that a drawer is about. */
 .fp-place { margin-top: 8px; }

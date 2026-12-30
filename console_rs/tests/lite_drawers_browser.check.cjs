@@ -107,7 +107,7 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
   const opened = [];
   const started = Date.now();
   const result = { screen, clicked: 0, kinds: 0, findings: [], opened };
-  const context = await browser.newContext({ viewport: { width: opts.width, height: 900 }, locale: opts.lang === "en" ? "en-US" : "ko-KR", serviceWorkers: "block" });
+  const context = await (await browser()).newContext({ viewport: { width: opts.width, height: 900 }, locale: opts.lang === "en" ? "en-US" : "ko-KR", serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const report = (rule, detail, item) => result.findings.push({ screen, kind: item?.kind || "", row: clean(item?.row).slice(0, 100), rule, detail });
@@ -169,9 +169,20 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
       const beforeMain = await page.evaluate(MAIN_TEXT);
       const beforeUrl = page.url();
       const press = async () => {
+        // A mouse that rests on the notice strip keeps its list open over the page.
+        await page.mouse.move(0, 0);
         await page.locator("[data-drawer-check]").evaluate((e) => e.scrollIntoView({ block: "center" }), undefined, { timeout: 2500 });
         // A canvas does not scroll: it brings a card into view when the keyboard reaches it.
         await page.locator("[data-drawer-check]").evaluate((n) => n.closest(".fp-canvas") && n.focus({ focusVisible: true })).catch(() => {});
+        // The picture glides there. On a busy computer it can start late, so the click waits until the card rests.
+        await page.locator("[data-drawer-check]").evaluate(async (n) => {
+          if (!n.closest(".fp-canvas")) return;
+          for (let i = 0, still = 0, last = ""; i < 40 && still < 4; i += 1) {
+            await new Promise((r) => setTimeout(r, 50)); await new Promise(requestAnimationFrame);
+            const r = n.getBoundingClientRect(), now = `${r.x} ${r.y}`;
+            still = now === last ? still + 1 : 0; last = now;
+          }
+        }).catch(() => {});
         await page.locator("[data-drawer-check]").click({ timeout: 2500 });
       };
       try {
@@ -247,7 +258,7 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
   } catch (error) {
     report("check-failed", clean(error.message).slice(0, 200));
   }
-  await context.close();
+  await context.close().catch(() => {});
   result.seconds = Math.round((Date.now() - started) / 1000);
   return result;
 }
@@ -268,7 +279,17 @@ async function run(opts) {
   const server = opts.console ? null : await startServer({ runtimeAssets: true });
   const origin = opts.console || `http://127.0.0.1:${server.address().port}`;
   const answer = live ? answers(live) : invented(opts.answers);
-  const browser = await playwright.chromium.launch();
+  // A browser that stops by itself is started again. Its screens fail in the first round and get their second try.
+  let launched = playwright.chromium.launch();
+  const browser = async () => {
+    const mine = launched;
+    if ((await mine).isConnected()) return mine;
+    if (launched === mine) {
+      console.log("the browser stopped by itself and was started again");
+      launched = playwright.chromium.launch();
+    }
+    return launched;
+  };
   const queue = [...opts.screens];
   const results = [];
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
@@ -284,7 +305,7 @@ async function run(opts) {
     const seen = findings.map(keyOf);
     if (seen.some((k) => !known[k]) || listed.some((k) => !seen.includes(k))) results[index] = await checkScreen(browser, screen, { origin, answer, opts });
   }
-  await browser.close();
+  await (await launched).close();
   server?.closeAllConnections();
   server?.close();
   const waiting = new Set();

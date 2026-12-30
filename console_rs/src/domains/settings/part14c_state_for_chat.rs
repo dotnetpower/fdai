@@ -8,7 +8,7 @@
 use super::part13_self_observation::{now_ms, outbound_paths_now};
 use super::part14_self_health::{scopes, CORE_TIMEOUT};
 use super::part14b_self_health_checks::Scope;
-use crate::domains::operations::mandatory_readiness_api::{console_summary, core_client, fetch_core_readiness, CoreServiceTokens};
+use crate::domains::operations::mandatory_readiness_api::{checking_count, console_summary, core_client, fetch_core_readiness, CoreServiceTokens};
 use crate::repos::chat::format_iso_utc_to_kst;
 use crate::AppState;
 use fdai_http_runtime::format_utc_rfc3339;
@@ -74,11 +74,20 @@ fn required_monitoring(report: Option<&Value>) -> Vec<Line> {
     };
     let sum = |key: &str| summary["tiers"].as_array().into_iter().flatten().filter_map(|t| t[key].as_u64()).sum::<u64>();
     let (total, working) = (sum("registered"), sum("working"));
-    let mut lines = vec![(
-        format!("필수 관제: {total}개 항목 중 {working}개 작동"),
-        format!("Required monitoring: {working} of {total} controls work"),
-    )];
-    lines.extend(summary["causes"].as_array().into_iter().flatten().take(3).map(|cause| {
+    let checking = report.map_or(0, checking_count);
+    let mut lines = if checking > 0 {
+        vec![(
+            format!("필수 관제: 관제 서비스가 방금 다시 시작해 {total}개 항목 중 {checking}개를 아직 확인하는 중. 고장이 아니며 보통 몇 분 안에 끝남. 지금까지 작동을 확인한 항목 {working}개"),
+            format!("Required monitoring: the monitoring service has just started, so {checking} of {total} controls are still being checked. This is no failure and usually takes a few minutes. {working} controls are confirmed to work so far"),
+        )]
+    } else {
+        vec![(
+            format!("필수 관제: {total}개 항목 중 {working}개 작동"),
+            format!("Required monitoring: {working} of {total} controls work"),
+        )]
+    };
+    // All of them: a reason that is left out reads as if nobody knew it.
+    lines.extend(summary["causes"].as_array().into_iter().flatten().map(|cause| {
         let count = cause["controls"].as_array().map_or(0, Vec::len);
         let title = |key: &str| cause[key].as_str().unwrap_or_default().to_string();
         (
@@ -148,6 +157,23 @@ mod tests {
         });
         let lines = required_monitoring(Some(&report));
         assert!(lines[0].0.contains("2개 항목 중 1개 작동") && lines[1].0.contains("1개의 이유"), "{lines:?}");
+
+        let mut started = report;
+        started["first_check_running"] = json!(true);
+        let lines = required_monitoring(Some(&started));
+        assert_eq!(lines.len(), 1, "a check that has not run yet is no fault: {lines:?}");
+        assert!(lines[0].0.contains("2개 항목 중 1개를 아직 확인하는 중") && lines[0].1.contains("1 of 2 controls are still being checked"), "{lines:?}");
+    }
+
+    #[test]
+    fn no_reason_is_left_out() {
+        let ids = ["a", "b", "c", "d", "e"];
+        let report = json!({
+            "controls": ids.map(|id| json!({ "control_id": id, "tier": "core", "operational_state": "needs_policy_configuration" })),
+            "advisories": ids.map(|id| json!({ "code": format!("missing_{id}"), "category": "allowlist_config", "severity": "warning", "affected_controls": [id] })),
+        });
+        let lines = required_monitoring(Some(&report));
+        assert_eq!(lines.len(), 6, "the count and five reasons: {lines:?}");
     }
 
     #[test]

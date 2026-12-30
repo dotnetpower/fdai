@@ -135,9 +135,10 @@
       return id.startsWith("signal.anomaly") ? ["이상 징후", "Anomaly"] : ["에이전트 신호", "Agent signal"];
     }
 
-    /** Azure resource type inside a resource reference, or "". */
+    /** Azure resource type inside a resource reference with the types of nested parts, or "". */
     function liveRefType(ref) {
-      return String(ref || "").match(/\/providers\/([^/]+\/[^/]+)\//i)?.[1] || "";
+      const [provider, ...parts] = (String(ref || "").match(/^.*\/providers\/(.+)$/i)?.[1] || "").split("/");
+      return parts[1] ? [provider, ...parts.filter((part, i) => part && i % 2 === 0)].join("/") : "";
     }
 
     /** Seconds until the next connection attempt after `failures` failed ones in a row. */

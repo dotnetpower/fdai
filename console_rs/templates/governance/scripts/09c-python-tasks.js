@@ -74,7 +74,7 @@
             el("dt", { text: tr("시각", "Time") }), el("dd", { text: whenText(schedule.cron), title: schedule.cron }),
             el("dt", { text: tr("작업", "Task") }), el("dd", { text: pythonTaskName(schedule.artifact_ref), title: schedule.artifact_ref }),
             el("dt", { text: tr("마지막 실행 요청", "Last run requested") }), el("dd", { text: last || tr("마지막으로 저장한 뒤 아직 없음", "None since it was last saved") }),
-            el("dt", { text: tr("이유", "Reason") }), el("dd", { text: `${schedule.reason || "-"} (${who(schedule.created_by)})` })),
+            el("dt", { text: tr("이유", "Reason") }), el("dd", { text: `${schedule.reason || "-"} (${who(schedule, "created_by")})` })),
           host);
       }
 

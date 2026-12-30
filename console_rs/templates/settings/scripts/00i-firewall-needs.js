@@ -14,6 +14,7 @@
     "integration:azure-alerts": ["azure-alerts"],
     "integration:document-ocr": ["document-reading"],
     "integration:easm-byok": ["attack-surface"],
+    "integration:mcp": ["outside-tools"],
   };
   const parts = () => window.FdaiParts;
   const t = (ko, en) => parts().tx(ko, en);

@@ -17,6 +17,23 @@ const CARDS = (sel) => [...document.querySelectorAll(`.fp-canvas-layer:not(.is-o
 const PLACE = `(sel, i) => { const n = (${CARDS})(sel)[i], b = n.closest(".fp-canvas").getBoundingClientRect(), r = n.getBoundingClientRect();
   const x = r.left + r.width / 2, y = r.top + r.height / 2; return { x: x - b.left, y: y - b.top, seen: x > b.left && x < b.right && y > b.top && y < b.bottom }; }`;
 
+const FOCUS = `(n) => (n.matches("button, a, [tabindex]") ? n : n.querySelector("button, a, [tabindex]")).focus({ focusVisible: true })`;
+
+// What the keyboard reaches lies under no button of the canvas and under no notice of the page.
+const COVERED = ["/governance/architecture", "/governance/ontology", "/governance/ontology?tab=lineage"];
+async function uncovered(page, address) {
+  await page.goto(address, { waitUntil: "load" });
+  const all = `[...document.querySelectorAll(".fp-canvas-layer:not(.is-old) :is(button, a, [tabindex])")].filter((n) => n.offsetWidth)`;
+  await page.waitForFunction(`${all}.length > 1`); await page.waitForTimeout(700);
+  const count = await page.evaluate(`${all}.length`);
+  for (let i = 0; i < count; i += 1) {
+    await page.evaluate(`${all}[${i}].focus({ focusVisible: true })`); await page.waitForTimeout(700);
+    const cover = await page.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(), h = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return e.contains(h) ? "" : h ? `${h.tagName}.${h.className}` : "outside the window"; });
+    assert.equal(cover, "", `"${await page.evaluate(() => document.activeElement.innerText.slice(0, 40))}" is covered after the keyboard reached it`);
+  }
+  return count;
+}
+
 async function check(page, origin, screen, { card, open }) {
   const place = (i) => page.evaluate(`(${PLACE})(${JSON.stringify(card)}, ${i})`);
   const at = (i, how) => page.evaluate(`(${how})((${CARDS})(${JSON.stringify(card)})[${i}])`);
@@ -27,6 +44,7 @@ async function check(page, origin, screen, { card, open }) {
   assert.ok(await canvas.getAttribute("aria-label"), "the canvas has a name");
   const nameless = await page.evaluate(`(${CARDS})(${JSON.stringify(card)}).filter((n) => !(n.getAttribute("aria-label") || n.innerText).trim()).length`);
   assert.equal(nameless, 0, "every card has a name");
+  assert.equal(await canvas.evaluate((n) => { n.scrollTop = 20; const by = n.scrollTop; n.scrollTop = 0; return by; }), 0, "only the view scrolls, never the box around it");
   const buttons = () => page.evaluate(() => { const [a, b] = [".fp-canvas-zoom", ".fp-canvas"].map((q) => document.querySelector(q).getBoundingClientRect()); return [a.left - b.left, a.top - b.top].map(Math.round); });
   const fixed = await buttons();
   const away = async (key) => { await canvas.focus(); for (let i = 0; i < 25; i += 1) await page.keyboard.press(key); await page.waitForTimeout(600); };
@@ -63,6 +81,12 @@ async function check(page, origin, screen, { card, open }) {
     if (way > 200) assert.ok(Math.hypot(next.x - from.x, next.y - from.y) < way * 0.8, "the picture glides to the focus");
     await page.evaluate(() => document.activeElement.blur());
   }
+  // A press while the picture glides and the browser has just scrolled it: the card stays under the pointer.
+  await away("ArrowUp");
+  const jump = await at(count - 1, `async (n) => { (${FOCUS})(n); await new Promise((r) => setTimeout(r, 50)); const view = n.closest(".fp-canvas-view"); view.scrollTop += 60;
+    const a = n.getBoundingClientRect(), p = { bubbles: true, pointerId: 7, clientX: a.x + 5, clientY: a.y + 5 }; n.dispatchEvent(new PointerEvent("pointerdown", p));
+    const b = n.getBoundingClientRect(); n.dispatchEvent(new PointerEvent("pointerup", p)); return Math.hypot(a.x - b.x, a.y - b.y); }`);
+  assert.ok(jump < 2, `the picture jumps ${Math.round(jump)}px under a press`);
   assert.ok(hidden > 3, `the check has to start with cards out of sight (${hidden})`);
   assert.deepEqual(await buttons(), fixed, "the zoom buttons stay in their corner");
 
@@ -81,7 +105,7 @@ async function check(page, origin, screen, { card, open }) {
   const server = await startServer({ runtimeAssets: true }), origin = `http://127.0.0.1:${server.address().port}`;
   const answer = invented(SECOND_ROUND.answers), browser = await playwright.chromium.launch();
   let code = 0;
-  for (const [screen, parts] of Object.entries(SCREENS)) for (const width of [1440, 390]) {
+  const open = async (width) => {
     const context = await browser.newContext({ viewport: { width, height: 900 }, locale: "ko-KR", serviceWorkers: "block" }), page = await context.newPage(), errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await context.route("**/*", async (route) => {
@@ -92,8 +116,18 @@ async function check(page, origin, screen, { card, open }) {
       const reply = await answer(route.request().url());
       return route.fulfill({ status: reply.status, contentType: reply.contentType, body: reply.body }).catch(() => {});
     });
+    return { context, page, errors };
+  };
+  for (const [screen, parts] of Object.entries(SCREENS)) for (const width of [1440, 390]) {
+    const { context, page, errors } = await open(width);
     try { const hidden = await check(page, origin, screen, parts); assert.deepEqual(errors, []); console.log(`ok - ${screen} at ${width}px: ${hidden} cards out of sight were reached`); }
     catch (e) { code = 1; console.log(`not ok - ${screen} at ${width}px: ${e.message.split("\n").slice(0, 4).join(" ")}`); }
+    await context.close();
+  }
+  for (const screen of COVERED) {
+    const { context, page } = await open(390);
+    try { console.log(`ok - ${screen} at 390px: nothing covers the ${await uncovered(page, origin + screen)} places the keyboard reaches`); }
+    catch (e) { code = 1; console.log(`not ok - ${screen} at 390px: ${e.message.split("\n").slice(0, 4).join(" ")}`); }
     await context.close();
   }
   await browser.close(); server.closeAllConnections(); server.close();

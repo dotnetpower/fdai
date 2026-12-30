@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 0419f62398cc49154f9644397a43797168d5c6d0
+translation_source_sha: 23dbcb54c5548a2bda315ead8e6588ce36afc746
 translation_revised: 2026-12-30
 ---
 
@@ -484,6 +484,9 @@ Service `sitecontainers` API를 사용해 단일 Linux B1 App Service에 3개 di
   수집한 기록에서 정확한 범위를 알 수 있을 때만 버튼으로 줄 수 있고, 그렇지 않으면 업데이트를 다시
   실행하도록 안내합니다. Key Vault 역할은 앱이 실제로 읽는 비밀값에 없을 때만 부족하다고 봅니다. Key
   Vault가 없는 설치에는 필요하지 않습니다.
+- **AKS의 비밀값:** AKS에서는 앱이 어떤 비밀값을 읽는지 Azure가 알려 주지 않습니다. 그래서 설치와 업데이트가
+  관리 ID마다 읽는 비밀값의 이름만 콘솔에 전달하고, 값은 전달하지 않습니다. 예전에 AKS에 설치한 환경은 다음
+  업데이트 전까지 역할이 있는지만 비교합니다.
 - **업데이트 에이전트:** 예전에 설치한 에이전트는 아직 FDAI 리소스 그룹의 기여자입니다. 콘솔은 좁은 권한
   4개를 먼저 주도록 안내하고, 4개가 모두 있을 때만 기여자를 회수할 수 있게 합니다.
 - **로그인 창을 쓸 수 없을 때:** 항목마다 다른 관리자에게 보낼 명령이 있습니다. 콘솔은 Entra 그룹을 바꾸지

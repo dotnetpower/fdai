@@ -146,7 +146,7 @@
       if (!ms) return "";
       return new Intl.DateTimeFormat(opsTx("ko-KR", "en-US"), { timeZone: chgZone(), month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
     }
-    const chgIcon = (raw) => mkIcon(safeIcon(iconForResourceType(liveRefType(`${raw || ""}/`) || String(raw || "")), "/azure-icons/monitor.svg"), "ops-ico-sm");
+    const chgIcon = (raw) => mkIcon(safeIcon(iconForResourceType(liveRefType(`${raw || ""}/`) || String(raw || "")), "/azure-icons/resource-graph.svg"), "ops-ico-sm");
     const chgUnread = (name) => (chgData[name] === null
       ? window.FdaiParts.loading(4)
       : window.FdaiParts.state("unavailable", {
@@ -270,9 +270,9 @@
           [opsTx("예정 시각", "Planned"), chgRange(r.startMs, r.endMs), opsTx("일정을 정하지 않았습니다", "No time was set")],
           [opsTx("위험도", "Risk"), CHG_RISK_TEXT[r.risk_tier] ? opsTx(...CHG_RISK_TEXT[r.risk_tier]) : ""],
           [opsTx("승인", "Approvals"), need ? opsTx(`${need}명 중 ${got}명`, `${got} of ${need}`) : opsTx("필요 없음", "Not needed")],
-          chgLetThrough(r).length ? [opsTx("동결 기간", "Freeze"), opsTx(`소유자 ${r.records.find((x) => x.let_through?.length)?.actor || ""} 승인으로 통과`, `Let through by owner ${r.records.find((x) => x.let_through?.length)?.actor || ""}`)] : null,
+          chgLetThrough(r).length ? [opsTx("동결 기간", "Freeze"), opsTx(`소유자 ${personName(r.records.find((x) => x.let_through?.length))} 승인으로 통과`, `Let through by owner ${personName(r.records.find((x) => x.let_through?.length))}`)] : null,
           [opsTx("되돌리는 방법", "Way back"), back ? opsTx(...back) : ""],
-          [opsTx("요청한 쪽", "Requested by"), r.requested_by ? opsTx(hActor(r.requested_by), opsEnOf(hActor(r.requested_by))) : ""],
+          [opsTx("요청한 쪽", "Requested by"), r.requested_by ? r.requested_by_name || opsTx(hActor(r.requested_by), opsEnOf(hActor(r.requested_by))) : ""],
           r.external_ticket_ref ? [opsTx("외부 티켓", "Outside ticket"), r.external_ticket_ref] : null,
         ].filter(Boolean),
         flow: chgHistory(r),
@@ -408,16 +408,16 @@
           [opsTx("시작", "Starts"), w.startMs ? formatEventClockWithDate(w.startMs) : ""],
           [opsTx("끝", "Ends"), w.endMs ? formatEventClockWithDate(w.endMs) : ""],
           [opsTx("등록한 시간대", "Entered in time zone"), w.timezone],
-          [opsTx("등록한 사람", "Registered by"), w.records?.find((x) => x.action === "register")?.actor || "", opsTx("등록 기록이 없습니다", "Nothing was recorded")],
+          [opsTx("등록한 사람", "Registered by"), personName(w.records?.find((x) => x.action === "register")), opsTx("등록 기록이 없습니다", "Nothing was recorded")],
         ],
         flow: chgHistory(w),
         sections: [
           chgWindowActs(w),
           hit.length ? { title: opsTx("이 기간에 걸리는 변경 요청", "Change requests in this time"), count: String(hit.length), list: hit.map((r) => ({ name: chgTitle(r), sub: chgRange(r.startMs, r.endMs), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
-          passedRequests.length ? { title: opsTx("소유자가 허용한 변경 요청", "Change requests that an owner let through"), count: String(passedRequests.length), list: passedRequests.map((r) => ({ name: chgTitle(r), sub: [r.records.find((x) => x.let_through?.includes(w.id))?.actor, chgRange(r.startMs, r.endMs)].filter(Boolean).join(" · "), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
+          passedRequests.length ? { title: opsTx("소유자가 허용한 변경 요청", "Change requests that an owner let through"), count: String(passedRequests.length), list: passedRequests.map((r) => ({ name: chgTitle(r), sub: [personName(r.records.find((x) => x.let_through?.includes(w.id))), chgRange(r.startMs, r.endMs)].filter(Boolean).join(" · "), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
           w.kindView.blocks && passed === null ? { title: opsTx("FDAI가 실행한 조치", "What FDAI did in this time"), empty: opsTx("기록을 읽지 못했습니다. 없다는 뜻이 아닙니다.", "The record could not be read. This does not mean that there is nothing.") } : null,
           passed?.length ? { title: opsTx("소유자가 허용한 FDAI 조치", "FDAI actions that an owner let through"), count: String(passed.length), list: passed.map((x) => ({
-            name: chgLeaf(x.resource_id), sub: [taskActionName(x.action_type), x.by, x.at_ms ? formatEventClockWithDate(Number(x.at_ms)) : ""].filter(Boolean).join(" · "),
+            name: chgLeaf(x.resource_id), sub: [taskActionName(x.action_type), personName(x, "by"), x.at_ms ? formatEventClockWithDate(Number(x.at_ms)) : ""].filter(Boolean).join(" · "),
             onOpen: off("hil-queue") ? undefined : () => { location.href = buildPanelItemUrl("hil-queue", x.approval_id); },
           })) } : null,
           opsDrawerTools({ window_id: w.id, kind: w.window_kind, title: w.title, scope: w.scope_pattern, start_utc: w.start_utc, end_utc: w.end_utc }, "변경 일정", w.title || w.id, w.id),

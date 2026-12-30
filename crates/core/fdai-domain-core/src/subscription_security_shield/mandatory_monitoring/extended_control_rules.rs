@@ -71,6 +71,16 @@ pub const REQ_READ_FROM_RESOURCE: &str = "read_from_resource";
 pub const REQ_SETTINGS_DIGEST: &str = "settings_digest";
 /// Set when the write left the settings as an earlier, already judged write had made them.
 pub const REQ_SETTINGS_UNCHANGED: &str = "settings_unchanged";
+/// Set when somebody else replaced the settings of this write before they were read, so that nobody
+/// knows what this write had set.
+pub const REQ_REPLACED_BEFORE_READ: &str = "replaced_before_read";
+/// Who else wrote the same settings shortly before, when only the result of both could be read.
+pub const REQ_ALSO_CHANGED_BY: &str = "also_changed_by";
+/// Defender for Storage of one account: on or off, and whether the account leaves the plan (`al-17`).
+pub const REQ_DEFENDER_ON: &str = "defender_on";
+pub const REQ_DEFENDER_OWN_SETTING: &str = "defender_own_setting";
+/// `Enabled` or `Disabled` protection of one database or server (`al-17`).
+pub const REQ_PROTECTION_STATE: &str = "protection_state";
 /// Container registry `adminUserEnabled`. Collected as evidence; no rule reads it yet.
 pub const REQ_ACR_ADMIN_ENABLED: &str = "acr_admin_enabled";
 
@@ -111,6 +121,8 @@ const REQUEST_SCALAR_POINTERS: &[(&str, &[&str])] = &[
     (REQ_KEY_NAME, &["/keyName", "/keyType", "/KeyType"]),
     (REQ_ACCESS_SECONDS, &["/durationInSeconds"]),
     (REQ_LOCAL_AUTH_OFF, &["/properties/disableLocalAuth"]),
+    (REQ_DEFENDER_ON, &["/properties/isEnabled"]),
+    (REQ_DEFENDER_OWN_SETTING, &["/properties/overrideSubscriptionLevelSettings"]),
 ];
 
 const MAX_SCALAR_LEN: usize = 256;
@@ -131,6 +143,10 @@ pub fn request_scalars_from_body(operation: &str, body: &Value) -> BTreeMap<Stri
     let op = operation.trim().to_ascii_lowercase();
     if needs_request_body_marker(&op) && body.as_object().is_some_and(|o| !o.is_empty()) {
         out.insert(String::from(REQ_BODY_PRESENT), String::from("true"));
+    }
+    // `state` has other meanings elsewhere.
+    if is_resource_protection_write(&op) {
+        out.extend(scalar_text(body.pointer("/properties/state")).map(|state| (String::from(REQ_PROTECTION_STATE), state)));
     }
     // Scale sets carry the VM size in `sku.name`; elsewhere `sku.name` means something different.
     if !out.contains_key(REQ_VM_SIZE) && op_is(&op, OP_VMSS_WRITE) {
@@ -380,6 +396,8 @@ enum ConditionalRule {
     FirewallThreatIntel,
     HighCostCompute,
     LogRetention,
+    StorageDefender,
+    ResourceProtection,
 }
 
 const CONDITIONAL_OPERATIONS: &[(&str, ConditionalRule)] = &[
@@ -424,6 +442,10 @@ const CONDITIONAL_OPERATIONS: &[(&str, ConditionalRule)] = &[
         "microsoft.operationalinsights/workspaces/tables/write",
         ConditionalRule::LogRetention,
     ),
+    (
+        "microsoft.security/defenderforstoragesettings/write",
+        ConditionalRule::StorageDefender,
+    ),
 ];
 
 enum ScalarVerdict {
@@ -441,6 +463,7 @@ impl ConditionalRule {
             Self::WafPolicy | Self::FirewallThreatIntel => "fdai.mon.al-30",
             Self::HighCostCompute => "fdai.mon.al-31",
             Self::LogRetention => "fdai.mon.al-32",
+            Self::StorageDefender | Self::ResourceProtection => "fdai.mon.al-17",
         }
     }
 
@@ -465,6 +488,14 @@ impl ConditionalRule {
             Self::LogRetention => (
                 "Log retention shortened below the required minimum",
                 "로그 보존 기간이 필수 최소 기준보다 짧게 설정되었습니다",
+            ),
+            Self::StorageDefender => (
+                "Defender for Storage turned off for one storage account",
+                "스토리지 계정 하나에서 Defender for Storage가 꺼졌습니다",
+            ),
+            Self::ResourceProtection => (
+                "Defender threat protection turned off for one resource",
+                "리소스 하나에서 Defender 위협 탐지가 꺼졌습니다",
             ),
         }
     }
@@ -495,6 +526,8 @@ impl ConditionalRule {
             ),
             Self::HighCostCompute => judge_vm_size(ev, policy),
             Self::LogRetention => judge_retention(ev, policy),
+            Self::StorageDefender => judge_storage_defender(ev),
+            Self::ResourceProtection => judge_resource_protection(ev),
         }
     }
 }
@@ -556,6 +589,32 @@ fn judge_vm_size(ev: &MandatoryArmEvent, policy: &MandatoryMonitoringPolicy) -> 
     }
 }
 
+/// An account without a setting of its own follows the plan of the subscription, and turning that plan
+/// off is reported by itself.
+fn judge_storage_defender(ev: &MandatoryArmEvent) -> ScalarVerdict {
+    let own = request_scalar(ev, REQ_DEFENDER_OWN_SETTING).map(str::to_ascii_lowercase);
+    match (request_scalar(ev, REQ_DEFENDER_ON).map(str::to_ascii_lowercase).as_deref(), own.as_deref()) {
+        (Some("true"), _) | (Some("false"), Some("false")) => ScalarVerdict::Benign,
+        (Some("false"), Some("true")) => ScalarVerdict::Violation(format!("{REQ_DEFENDER_ON}=false")),
+        _ => ScalarVerdict::Unproven("request_scalar_missing:defender_on"),
+    }
+}
+
+/// Defender for Databases switches every server with the plan, which `al-17` reports by itself. A storage
+/// account answers with its own setting, because the older one always reads as off there.
+fn judge_resource_protection(ev: &MandatoryArmEvent) -> ScalarVerdict {
+    if super::managed_extensions::is_changed_by_defender(ev) {
+        return ScalarVerdict::Benign;
+    }
+    if request_scalar(ev, REQ_PROTECTION_STATE).is_some() {
+        return judge_values(ev, &[(REQ_PROTECTION_STATE, &["disabled"], &["enabled"])], "request_scalar_missing:protection_state");
+    }
+    if ev.resource_id.to_ascii_lowercase().contains("/microsoft.storage/storageaccounts/") {
+        return judge_storage_defender(ev);
+    }
+    judge_values(ev, &[(REQ_DEFENDER_ON, &["false"], &["true"])], "request_scalar_missing:defender_on")
+}
+
 fn judge_retention(ev: &MandatoryArmEvent, policy: &MandatoryMonitoringPolicy) -> ScalarVerdict {
     let Some(raw) = request_scalar(ev, REQ_RETENTION_IN_DAYS) else {
         return ScalarVerdict::Unproven("request_scalar_missing:retention_in_days");
@@ -604,6 +663,14 @@ fn conditional_rule_for(op: &str) -> Option<ConditionalRule> {
         .iter()
         .find(|(name, _)| op_is(op, name))
         .map(|(_, rule)| *rule)
+        .or_else(|| is_resource_protection_write(op).then_some(ConditionalRule::ResourceProtection))
+}
+
+/// Writes of the threat protection of one resource, whatever its provider.
+#[must_use]
+pub fn is_resource_protection_write(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    op.ends_with("/advancedthreatprotectionsettings/write") || op.ends_with("/securityalertpolicies/write")
 }
 
 /// Control credited with repeated failed or denied attempts on an extended high-risk operation.
@@ -635,6 +702,20 @@ pub fn is_settings_write(operation: &str) -> bool {
         || op.ends_with("/basicpublishingcredentialspolicies/write")
         || op_is(&op, "microsoft.cognitiveservices/accounts/deployments/write")
         || op_is(&op, "microsoft.security/pricings/write")
+}
+
+/// Writes that set everything the rules judge, whatever was there before. After two of them the resource
+/// shows only what the later one did.
+#[must_use]
+pub fn is_replacing_write(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    op.ends_with("/firewallrules/write")
+        || op.ends_with("/basicpublishingcredentialspolicies/write")
+        || is_resource_protection_write(&op)
+        || ["microsoft.security/pricings/write", "microsoft.security/defenderforstoragesettings/write",
+            "microsoft.network/networksecuritygroups/securityrules/write", "microsoft.insights/diagnosticsettings/write"]
+            .iter()
+            .any(|name| op_is(&op, name))
 }
 
 /// Settings writes that every change of matters for, not only a change of single values.
@@ -694,6 +775,9 @@ pub fn evaluate_extended_activity_log_rules(
             continue;
         }
         let op = ev.operation.trim().to_ascii_lowercase();
+        if super::protection_agents::is_vm_extension_delete(&op) {
+            super::protection_agents::judge_removal(ev, out);
+        }
         if let Some(rule) = always_rule_for(&op) {
             if !rule.exempt.allows(&ev.caller, policy) {
                 push_always_violation(rule, ev, out);

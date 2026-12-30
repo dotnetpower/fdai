@@ -9,8 +9,8 @@ use crate::domains::operations::mandatory_fix_guide::{
     cause_guide, describe, Fix, ALERT_INTAKE_HREF, CAUSE_GUIDES, SCOPE_HREF,
 };
 use crate::domains::operations::mandatory_readiness_api::{
-    add_open_alerts, console_summary, fetch_core_readiness, offline_response, CoreServiceTokens,
-    CoreUnavailable,
+    add_open_alerts, array_of, checking_count, console_summary, fetch_core_readiness, live_response,
+    offline_response, CoreServiceTokens, CoreUnavailable,
 };
 use crate::upstream::UpstreamClient;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -419,6 +419,33 @@ fn summary_counts_working_controls_and_ranks_causes_by_impact() {
     assert_eq!(causes[1]["fix"]["href"], "/governance/rules?tab=watch&item=setup:work");
     // A prerequisite that stops nothing is a note, not a cause.
     assert_eq!(summary["notes"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_service_that_just_started_reads_as_checking_and_not_as_stopped() -> Result<(), String> {
+    let report = |first_check_running| {
+        let context = MandatoryMonitoringRuntimeContext {
+            observer_enabled: true,
+            scheduler_enabled: true,
+            first_check_running,
+            ..MandatoryMonitoringRuntimeContext::default()
+        };
+        serde_json::to_value(evaluate_mandatory_monitoring_readiness(&MandatoryMonitoringPolicy::default(), &context))
+            .map_err(|e| e.to_string())
+    };
+    let waiting = |code: &Value| code == "no_evidence_yet" || code == "collector_feed_unobserved";
+    let started = live_response(report(true)?);
+    let states = |body: &Value, state: &str| array_of(body, "controls").iter().filter(|c| c["operational_state"] == state).count();
+    let checking = states(&started, "first_check");
+    assert!(checking > 0 && states(&started, "unobserved") == 0, "{checking}");
+    assert_eq!(checking_count(&report(true)?), checking);
+    for list in ["causes", "notes"] {
+        assert!(!array_of(&started["console_summary"], list).iter().any(|c| waiting(&c["code"])), "{list}");
+    }
+    let settled = live_response(report(false)?);
+    assert_eq!((states(&settled, "first_check"), checking_count(&report(false)?)), (0, 0));
+    assert!(array_of(&settled["console_summary"], "causes").iter().any(|c| waiting(&c["code"])));
+    Ok(())
 }
 
 #[test]

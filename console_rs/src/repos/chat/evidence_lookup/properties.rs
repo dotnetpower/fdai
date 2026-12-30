@@ -31,6 +31,7 @@ fn unset_means(properties: &Value, name: &str) -> Option<String> {
     let (kind, meaning) = match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
         "allowsharedkeyaccess" => ("primaryEndpoints", "allowed"),
         "enablepurgeprotection" => ("vaultUri", "off"),
+        "requireinfrastructureencryption" | "infrastructureencryption" => ("primaryEndpoints", "off, and it can only be turned on when an account is created"),
         _ => return None,
     };
     settings.get(kind)?;
@@ -119,8 +120,9 @@ pub(super) fn setting_lines(properties: &Value) -> Vec<String> {
             }
         }
     }
-    for name in ["allowSharedKeyAccess", "enablePurgeProtection"] {
-        if !seen.iter().any(|key| key == name) {
+    for name in ["allowSharedKeyAccess", "enablePurgeProtection", "requireInfrastructureEncryption"] {
+        // It can also stand inside a block, such as encryption.
+        if !seen.iter().any(|key| key == name) && !out.iter().any(|line| line.contains(name)) {
             out.extend(unset_means(properties, name).map(|line| format!("  {line}")));
         }
     }
@@ -163,7 +165,13 @@ pub(super) fn asked_settings(properties: &Value, asked: &[String]) -> Vec<String
             let value = if blank(value) { String::from("none") } else { inline(value) };
             let shown: String = value.chars().take(1_500).collect();
             let cut = if shown.len() < value.len() { " ... (cut, more entries exist)" } else { "" };
-            Some(format!("{name}={shown}{cut}"))
+            // The whole block was asked, and Azure leaves out of it what was never turned on.
+            let unset = if path.last().is_some_and(|last| last.eq_ignore_ascii_case("encryption")) && !value.contains("requireInfrastructureEncryption") {
+                unset_means(properties, "requireInfrastructureEncryption").map(|line| format!(", {line}")).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            Some(format!("{name}={shown}{cut}{unset}"))
         })
         .collect()
 }
@@ -191,6 +199,13 @@ mod tests {
         assert_eq!(ask(json!({"allowSharedKeyAccess": false}), "allowSharedKeyAccess"), ["allowSharedKeyAccess=false"]);
         assert_eq!(ask(json!({"primaryEndpoints": {}}), "allowSharedKeyAccess"), ["allowSharedKeyAccess=never set, so the default of Azure holds: allowed"]);
         assert_eq!(ask(json!({"vaultUri": "v"}), "properties.enablePurgeProtection"), ["properties.enablePurgeProtection=never set, so the default of Azure holds: off"]);
+        assert!(ask(json!({"primaryEndpoints": {}, "encryption": {}}), "encryption.requireInfrastructureEncryption")[0].contains("off, and it can only"));
+        assert!(ask(json!({"primaryEndpoints": {}}), "infrastructureEncryption")[0].contains("only be turned on when"));
+        assert!(ask(json!({"primaryEndpoints": {}, "encryption": {"keySource": "Microsoft.Storage"}}), "encryption")[0].contains("requireInfrastructureEncryption=never set"));
+        assert!(!ask(json!({"primaryEndpoints": {}, "encryption": {"requireInfrastructureEncryption": true}}), "encryption")[0].contains("never set"));
+        let shown = |settings: Value| setting_lines(&json!({"properties": {"properties": settings}})).iter().any(|l| l.contains("requireInfrastructureEncryption=never set"));
+        assert!(shown(json!({"primaryEndpoints": {"blob": "b"}, "encryption": {"keySource": "Microsoft.Storage"}})));
+        assert!(!shown(json!({"primaryEndpoints": {"blob": "b"}, "encryption": {"requireInfrastructureEncryption": true}})));
         // Nothing was collected, so nothing is known.
         assert!(ask(json!({}), "enablePurgeProtection").is_empty());
         assert!(ask(json!({"sharedKey": "abc", "primaryEndpoints": {}}), "sharedKey").is_empty());

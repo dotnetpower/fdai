@@ -429,6 +429,8 @@ pub struct MandatoryMonitoringObserverState {
     defender_prices: Arc<tokio::sync::Mutex<(i64, BTreeMap<String, f64>)>>,
     /// Day whose log volume was judged last.
     log_volume_day: Arc<std::sync::atomic::AtomicI64>,
+    /// When this process began to check, so that a restart does not read as a failure.
+    checks_started_ms: Arc<std::sync::atomic::AtomicI64>,
     /// When the production resource groups were last read.
     production_read_ms: Arc<std::sync::atomic::AtomicI64>,
     /// The baseline lane counted the tables itself; the counts of the log observer cover a shorter time.
@@ -528,6 +530,7 @@ impl MandatoryMonitoringObserverState {
             flow_logs: Arc::default(),
             defender_prices: Arc::default(),
             log_volume_day: Arc::default(),
+            checks_started_ms: Arc::default(),
             table_health_measured: Arc::default(),
             lane_locks: Arc::new([
                 tokio::sync::Mutex::new(()),
@@ -667,6 +670,9 @@ impl MandatoryMonitoringObserverState {
     /// when `enabled && scheduler_enabled` (strictly `execution_authority = false`).
     pub fn spawn_background_lanes_if_enabled(&self) {
         let state = self.clone();
+        if self.config.enabled && self.config.scheduler_enabled {
+            self.checks_started_ms.store(current_unix_ms(), std::sync::atomic::Ordering::Relaxed);
+        }
         tokio::spawn(async move {
             state.hydrate_until_complete().await;
             if state.config.enabled && state.config.scheduler_enabled {
@@ -1089,7 +1095,15 @@ impl MandatoryMonitoringObserverState {
 
         if !current_arm_events.is_empty() {
             let snapshots = self.previous_arg_by_sub.read().await;
-            self.known_settings.write().await.mark_repeats(&mut current_arm_events, &snapshots);
+            let again = self.known_settings.write().await.mark_repeats(&mut current_arm_events, &snapshots);
+            if !again.is_empty() {
+                let keys: BTreeSet<_> = again.iter().map(arm_event_key).collect();
+                let mut ring = self.rolling_arm_events.write().await;
+                replaced_events.extend(ring.iter().filter(|ev| keys.contains(&arm_event_key(ev))).cloned());
+                ring.retain(|ev| !keys.contains(&arm_event_key(ev)));
+                drop(ring);
+                current_arm_events.extend(again);
+            }
         }
 
         let mut snapshots_to_save = Vec::with_capacity(incoming_snapshots.len());
@@ -1364,6 +1378,7 @@ impl MandatoryMonitoringObserverState {
             webhook_auth_configured: self.config.webhook_auth_configured(),
             webhook_entra_auth_available: webhook_entra_auth_available(),
             live_observer_connected,
+            first_check_running: self.first_check_running(current_unix_ms()).await,
             log_observer_error: self.last_log_observer_error.read().await.clone(),
             observed_tables: self.last_table_health.read().await.clone(),
             last_report: self.current_report().await,

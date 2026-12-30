@@ -246,6 +246,7 @@
     }
 
     async function hydrateIntegrationsPanel() {
+      void window.fdaiOutsideTools.load();
       const res = await callSettingsApi("/api/v1/settings/integrations", "GET");
       if (res?.aborted) return null;
       if (!isMeasuredResp(res) || !res.data.data) {

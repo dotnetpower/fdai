@@ -149,7 +149,7 @@ async fn probe(host: &str, port: u16, tls: &TlsConnector) -> (Outcome, bool) {
     (Outcome::Failed(cause), private)
 }
 
-async fn open(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<TlsStream<TcpStream>, Cause> {
+pub(crate) async fn open(host: &str, address: SocketAddr, tls: &TlsConnector) -> Result<TlsStream<TcpStream>, Cause> {
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
         .await
         .map_err(|_| Cause::NoAnswer)?

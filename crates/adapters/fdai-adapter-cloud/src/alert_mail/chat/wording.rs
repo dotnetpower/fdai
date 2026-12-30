@@ -15,6 +15,8 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
         return Some(words);
     }
     match kind {
+        // These are written in the language of the alert settings.
+        k if k.starts_with("alert_mute_") => Some((title.to_string(), text.to_string())),
         "agent_agent_health" => {
             let name = title.strip_prefix("Agent ")?.strip_suffix(" is stopped")?;
             named("에이전트가 멈췄습니다", "An agent stopped", name.to_string())
@@ -84,6 +86,9 @@ pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang
         k if k.starts_with("service_health_") => ("안내된 시간과 영향받는 리소스를 확인하세요.", "Check the announced time and the affected resources."),
         "agent_agent_health" => ("FDAI의 시스템 상태에서 이 에이전트를 확인하세요.", "Check this agent in the system state of FDAI."),
         "agent_issue" => ("FDAI의 감사 기록을 확인하고 누가 바꿨는지 찾으세요.", "Check the audit records of FDAI and find who changed one."),
+        "alert_mute_started" => ("모르는 일이면 콘솔의 꺼 둔 알림에서 다시 켜세요.", "If you do not know about this, turn the alerts on again in the Console."),
+        "alert_mute_ended" => ("콘솔의 알림 화면에서 기록된 알림을 확인하세요.", "Check the recorded alerts in the Console."),
+        "alert_mute_left" => ("콘솔에서 하나씩 열어 확인하고 고치세요.", "Open each of them in the Console and fix it."),
         "defender_cve_confirmed" => ("고쳐진 버전으로 업데이트하세요.", "Update to a fixed version."),
         _ if matches!(source, "azure_policy" | "defender_for_cloud") => {
             ("리소스 설정을 고치거나, 필요한 설정이면 예외로 등록하세요.", "Fix the setting, or register an exception when it is needed.")

@@ -68,7 +68,7 @@
       if (name === x.steps.at(-1) && azIcon(x.kind, "", name)) return azIcon(x.kind, "", name);
       if (/ (User|Contributor|Reader|Owner|Officer|Operator)$/.test(name)) return PEOPLE;
       if (/^(id|umi|mi)-|-id-/.test(name)) return azIcon("microsoft.managedidentity/userassignedidentities") || PEOPLE;
-      if (/^func-/.test(name)) return azIcon("microsoft.web/sites", "", name) || GENERIC;
+      if (/^func-/.test(name)) return azIcon("compute.function", "", name) || GENERIC;
       return /(^|-)ca-/.test(name) ? "/azure-icons/container-apps.svg" : GENERIC;
     };
     function attackPaths(s) {

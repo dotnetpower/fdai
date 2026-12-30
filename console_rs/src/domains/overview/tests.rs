@@ -1218,6 +1218,32 @@ fn overview_repo_resource_icons_match_all_azure_types_and_exist_on_disk() {
         );
     }
 }
+#[test]
+fn an_icon_follows_the_type_in_the_id_and_never_a_name() {
+    use crate::repos::overview::{resource_icon_for, resource_icon_of_ref};
+    let group = "/subscriptions/s/resourceGroups/rg-aks-sql-kv";
+    let id = |rest: &str| format!("{group}/providers/{rest}");
+    for (target, kind, expected) in [
+        (id("Microsoft.Network/virtualNetworks/v/subnets/snet-aks"), "", "subnet"),
+        (id("Microsoft.Compute/disks/vm-sql-nsg"), "", "disks"),
+        (id("Microsoft.Storage/storageAccounts/stpg-lb"), "compute.vm.rule-of-another-type", "storage-account"),
+        (id("Microsoft.Web/sites/x"), "compute.function", "function-apps"),
+        (id("Microsoft.Web/sites/x"), "", "app-services"),
+        (id("Microsoft.Unheard/things/kv-sql"), "", "resource-graph"),
+        (group.to_string(), "", "resource-groups"),
+        ("scope-0123456789abcdef".into(), "", "subscriptions"),
+        ("resource:compute/vm/gpu-kv-sql".into(), "", "virtual-machine"),
+        ("compute.vm.environment-tag.required".into(), "", "virtual-machine"),
+        ("Microsoft.Compute/disks".into(), "", "disks"),
+        ("kv-prod-sql".into(), "", "resource-graph"),
+        ("vm-name".into(), "network.nsg", "network-security-group"),
+        (String::new(), "", "resource-graph"),
+    ] {
+        assert_eq!(resource_icon_of_ref(&target, kind), format!("/azure-icons/{expected}.svg"), "{target} {kind}");
+    }
+    assert_eq!(resource_icon_for("", group, "Resource"), "/azure-icons/resource-groups.svg");
+    assert_eq!(resource_icon_for("", &id("Microsoft.Compute/disks/nsg"), "Resource"), "/azure-icons/disks.svg");
+}
 include!("overview_tests_tail.rs");
 
 #[test]

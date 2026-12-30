@@ -416,8 +416,10 @@ apply_in_place_edition_upgrade() {
     if [[ -z "${STENCIL_PROFILE:-}" ]]; then
       k8s_remove_panel_args=("FDAI_STENCIL_ENABLED_PANELS-")
     fi
+    local -a vault_reads=()
+    mapfile -t vault_reads < <(fdai_kv_aks_reads_env "$K8S_NAMESPACE")
     kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
-      "${k8s_remove_panel_args[@]}" "${env_list[@]}" >/dev/null
+      "${k8s_remove_panel_args[@]}" "${env_list[@]}" "${vault_reads[@]}" >/dev/null
     kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
       "${k8s_remove_panel_args[@]}" "${env_list[@]}" >/dev/null
     kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-console-v1 --timeout=240s

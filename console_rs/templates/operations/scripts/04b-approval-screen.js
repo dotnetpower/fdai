@@ -155,7 +155,7 @@
       const why = v.rule || v.because || v.why[0];
       const row = domEl("tr", { className: done ? "is-done" : "", attrs: { "data-hil-id": it.id, title: it.rawTarget || v.place } },
         domEl("td", { className: "ops-cell-main" },
-          domEl("div", { className: "ops-cell-res" }, mkIcon(safeIcon(it.icon, "/azure-icons/monitor.svg"), "ops-ico-sm"),
+          domEl("div", { className: "ops-cell-res" }, mkIcon(safeIcon(it.icon, "/azure-icons/resource-graph.svg"), "ops-ico-sm"),
             domEl("div", null, domEl("strong", { text: v.place }), domEl("small", { text: [v.action, v.type].filter(Boolean).join(" · ") }), v.frozen && !done ? domEl("small", { className: "chg-warn", text: opsTx("동결 기간 · 소유자 승인 필요", "Freeze · needs an owner") }) : null))),
         domEl("td", label("종류", "Kind"), window.FdaiParts.badge(opsTx(...v.kind.label), v.kind.tone)),
         domEl("td", { ...label("이유", "Reason"), className: "hil-why", text: why || opsTx("기록 없음", "Not recorded") }),
@@ -389,7 +389,7 @@
         summary: hilDecisions[cur.id]
           ? [hilDecisions[cur.id].kind === "approve" ? opsTx("이 요청을 승인했습니다.", "You approved this request.") : opsTx("이 요청을 거절했습니다. 이 요청은 실행되지 않습니다.", "You rejected this request. It will not run.")]
           : said,
-        targets: [{ name: v.place, ref: target, icon: safeIcon(cur.icon, "/azure-icons/monitor.svg"), sub: v.type }],
+        targets: [{ name: v.place, ref: target, icon: safeIcon(cur.icon, "/azure-icons/resource-graph.svg"), sub: v.type }],
         facts: v.facts,
         sections: [
           dec && dec.decision ? { title: opsTx("기록된 결정", "Recorded decision"), facts: [

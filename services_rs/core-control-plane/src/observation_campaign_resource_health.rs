@@ -7,10 +7,10 @@
 //! why a resource is unavailable, and only an unplanned cause becomes the alert that may open an
 //! incident. An unknown cause stays a sign for a person to check.
 
-use crate::operational_alert_dispatcher::{whole_alert_id, AlertSeverity, OperationalAlertEvent};
+use crate::operational_alert_dispatcher::{resolve_open_alerts, whole_alert_id, AlertSeverity, OperationalAlertEvent};
 use crate::pantheon_control_loop::incident_promotion::RESOURCE_OUTAGE_KIND;
 use crate::standing_alerts::{keep_standing_alerts, short_name, Sent, Standing};
-use fdai_http_runtime::pg_adapter::PgWireClient;
+use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -18,6 +18,11 @@ const ALERT_SOURCE: &str = "observation_campaign_collectors";
 const UNAVAILABLE_KIND: &str = "resource_health_unavailable";
 const DEGRADED_KIND: &str = "resource_health_degraded";
 const ALERT_KINDS: [&str; 3] = [RESOURCE_OUTAGE_KIND, UNAVAILABLE_KIND, DEGRADED_KIND];
+
+/// The alert of the inventory about the state of a resource, which it reads within seconds.
+pub(crate) const INVENTORY_SOURCE: &str = "azure_inventory_observer";
+pub(crate) const INVENTORY_KIND: &str = "resource_state_degraded";
+const INVENTORY_STOPPED: &str = ":stopped";
 
 /// The health of one resource as Azure reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,7 +182,34 @@ pub(crate) async fn apply_resource_health(
     now_iso: &str,
 ) -> Result<Vec<Sent>, String> {
     let ended = ended_alerts(observed);
-    keep_standing_alerts(client, ALERT_SOURCE, &ALERT_KINDS, standing(observed, now_iso), |id, _| ended.contains(id)).await
+    let sent =
+        keep_standing_alerts(client, ALERT_SOURCE, &ALERT_KINDS, standing(observed, now_iso), |id, _| ended.contains(id)).await?;
+    // Resource Health also says why a machine stopped, so its alert replaces the one of the inventory.
+    let mut told = BTreeSet::new();
+    for health in observed.iter().filter(|health| health.is_unavailable()) {
+        let resource = health.resource_ref();
+        if is_told_by_resource_health(client, &resource).await {
+            told.insert(whole_alert_id(INVENTORY_SOURCE, INVENTORY_KIND, &resource));
+        }
+    }
+    if !told.is_empty() {
+        let is_over = |id: &str, evidence: &str| told.contains(id) && evidence.ends_with(INVENTORY_STOPPED);
+        resolve_open_alerts(client, INVENTORY_SOURCE, INVENTORY_KIND, is_over).await?;
+    }
+    Ok(sent)
+}
+
+/// Whether an alert is open that says that the resource is not available. An error counts as no.
+pub(crate) async fn is_told_by_resource_health(client: &mut PgWireClient, resource: &str) -> bool {
+    let keys: Vec<String> = [RESOURCE_OUTAGE_KIND, UNAVAILABLE_KIND]
+        .iter()
+        .map(|kind| pg_quote_literal(&format!("runtime:operational-alert:{}", whole_alert_id(ALERT_SOURCE, kind, resource))))
+        .collect();
+    let sql = format!(
+        "SELECT 1 FROM state_kv WHERE key IN ({}) AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged') LIMIT 1",
+        keys.join(",")
+    );
+    client.simple_query(&sql).await.is_ok_and(|found| !found.rows.is_empty())
 }
 
 #[cfg(test)]
@@ -272,6 +304,35 @@ mod tests {
             assert_eq!(cycle(vec![state("rh-d", "Unavailable", "Customer Initiated")]).await, ["rh-d"]);
             assert_eq!(cycle(vec![state("rh-d", "Unavailable", "")]).await, ["rh-d"]);
             assert!(cycle(vec![state("rh-d", "Unavailable", "Customer Initiated")]).await.is_empty());
+
+            // The inventory saw the stop first. Its alert ends when Azure says why, a failure stays.
+            let mut client = PgWireClient::connect(&db.cfg).await.expect("connect");
+            let inventory = |name: &str, state: &str| {
+                let resource_id = health(name, json!({"availabilityState": "Unavailable"})).resource_ref();
+                OperationalAlertEvent {
+                    source: String::from(INVENTORY_SOURCE),
+                    alert_kind: String::from(INVENTORY_KIND),
+                    severity: AlertSeverity::Medium,
+                    subscription_id: String::from("scope"),
+                    resource_id,
+                    title: String::from("t"),
+                    summary: String::from("s"),
+                    recommended_guard: None,
+                    evidence_digest: format!("inv-state:x:{state}"),
+                    observed_at: String::from("2026-12-24T10:00:00Z"),
+                }
+            };
+            for (name, state) in [("rh-s", "stopped"), ("rh-f", "failed")] {
+                crate::operational_alert_dispatcher::dispatch_operational_alert(Some(&mut client), inventory(name, state)).await;
+            }
+            let stop = |name: &str| state(name, "Unavailable", "Customer Initiated");
+            assert!(!is_told_by_resource_health(&mut client, &stop("rh-s").resource_ref()).await);
+            assert_eq!(cycle(vec![stop("rh-s"), stop("rh-f")]).await, ["rh-s", "rh-f"]);
+            assert!(is_told_by_resource_health(&mut client, &stop("rh-s").resource_ref()).await);
+            let open = db.query("SELECT value->>'evidence_digest' FROM state_kv WHERE value->>'category' = 'resource_state_degraded' AND COALESCE(value->>'state', 'open') = 'open'").await;
+            assert_eq!(open, [["inv-state:x:failed"]]);
+            assert!(cycle(vec![state("rh-s", "Available", ""), state("rh-f", "Available", "")]).await.is_empty());
+            assert!(!is_told_by_resource_health(&mut client, &stop("rh-s").resource_ref()).await, "started again");
 
             // Checked by a person, back, and down again.
             db.query("UPDATE state_kv SET value = value || '{\"state\": \"acknowledged\"}' WHERE key LIKE 'runtime:operational-alert:%'").await;

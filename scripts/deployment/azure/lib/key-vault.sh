@@ -513,6 +513,26 @@ fdai_kv_aks_classes() {
   fi
 }
 
+# fdai_kv_aks_reads_env <namespace> : the Console setting with the names of the secrets that each identity
+# reads on AKS, so that the Console can compare its rights. Azure does not know this for AKS, and the Console has
+# no right to read it from Kubernetes. Names only, never a value. Needs SUB_ID and RG. Prints nothing and
+# returns 1 when the cluster could not be read, so the caller keeps the setting that is there.
+fdai_kv_aks_reads_env() {
+  local classes rows
+  classes="$(fdai_kv_aks_classes "$1" 2>/dev/null)" || return 1
+  rows="$(jq -c --arg vaults "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.KeyVault/vaults/" '
+    [.items[]? | select(.metadata.name | startswith("fdai-kv-")) | .spec.parameters // {}
+      | select((.clientID // "") != "" and (.keyvaultName // "") != "")
+      | {c: (.clientID | ascii_downcase), v: ($vaults + .keyvaultName),
+         s: [.objects // "" | scan("objectName: *\"?([0-9A-Za-z-]+)") | .[0]]}]
+    | group_by([.c, .v]) | map({c: .[0].c, v: .[0].v, s: (map(.s[]) | unique)}) | map(select(.s != []))' <<<"$classes")" || return 1
+  if [[ "$rows" == "[]" ]]; then
+    echo "FDAI_VAULT_READS_B64="
+  else
+    echo "FDAI_VAULT_READS_B64=$(printf '%s' "$rows" | base64 | tr -d '\n' | tr '+/' '-_')"
+  fi
+}
+
 # fdai_kv_aks_ensure_driver <cluster> : turns on the CSI driver add-on when a cluster does not have it yet.
 fdai_kv_aks_ensure_driver() {
   local cluster="$1" enabled err attempt

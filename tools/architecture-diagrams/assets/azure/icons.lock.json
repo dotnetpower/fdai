@@ -654,6 +654,11 @@
       "file": "vnet-appliance.svg",
       "productName": "VNet Appliance",
       "sha256": "4c8925dc7ebaaa0316b15a0c1a7762ac910fa2dd6683c9ad68bce47664574975"
+    },
+    "management-groups": {
+      "file": "management-groups.svg",
+      "productName": "Management Groups",
+      "sha256": "d8371735319fa4971c01e682810d0b67207c2c901f4fd19c2374a80c3e328829"
     }
   }
 }

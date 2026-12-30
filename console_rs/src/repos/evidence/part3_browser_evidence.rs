@@ -333,7 +333,7 @@ pub async fn fetch_rca(
             _ => "관측 중",
         };
         let target_hint = format!("{raw_title} {summary}");
-        let t_icon = target_icon_for(&target_hint, &vertical);
+        let t_icon = target_icon_for(&target_ref, "");
 
         let excluded_transitions = excluded_for(&corr);
 
@@ -601,7 +601,7 @@ pub async fn fetch_rca(
             let h_icon = h
                 .get("target_icon")
                 .and_then(Value::as_str)
-                .unwrap_or("/azure-icons/monitor.svg");
+                .unwrap_or("/azure-icons/resource-graph.svg");
             let hyp_matched_trans: Vec<Value> = transitions
                 .iter()
                 .filter(|t| {

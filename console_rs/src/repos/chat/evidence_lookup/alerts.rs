@@ -6,6 +6,8 @@
 use super::operations::brief;
 use super::*;
 use crate::domains::chat::question_labels::alert_category_names;
+use crate::repos::operations::{open_works, OpenWorks};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 const KIND: &str = "COALESCE(NULLIF(a.value->>'category', ''), a.value->>'alert_kind', '')";
 const HANDLED: &str = "lower(COALESCE(a.value->>'state', '')) IN ('acknowledged', 'resolved')";
@@ -59,6 +61,82 @@ fn age_line(rows: &[Vec<Option<String>>]) -> Option<String> {
     }
     line.push_str(". Give both numbers whenever you give the number of open alerts");
     Some(line)
+}
+
+/// Pieces of work that are described one by one. The rest is counted.
+const LISTED_WORKS: usize = 12;
+
+/// The open alerts by the work that caused them, as the alert screen groups them. `asked` holds the keys
+/// of the alerts that the question is about.
+fn work_lines(read: &OpenWorks, asked: &HashSet<String>) -> Vec<String> {
+    let of = |alert: usize, key: &str| read.alerts[alert][key].as_str().unwrap_or("");
+    let mut works: Vec<(&Value, Vec<usize>)> = read
+        .works
+        .iter()
+        .map(|work| {
+            let alerts = work["alerts"].as_array().into_iter().flatten().filter_map(|n| usize::try_from(n.as_u64()?).ok());
+            (work, alerts.filter(|&n| read.keys.get(n).is_some_and(|key| asked.contains(key))).collect::<Vec<usize>>())
+        })
+        .filter(|(_, alerts)| !alerts.is_empty())
+        .collect();
+    works.sort_by_key(|(_, alerts)| std::cmp::Reverse(alerts.len()));
+    let first_of = |alerts: &[usize]| alerts.iter().filter(|&&n| read.alerts[n]["look_first"] == true).count();
+    let all: usize = works.iter().map(|(_, alerts)| alerts.len()).sum();
+    if all == 0 {
+        return Vec::new();
+    }
+    let by = |who: &str| works.iter().filter(|(work, _)| work["by"] == who).count();
+    let mut lines = vec![format!(
+        "Open alerts by the work that caused them, the same groups as on the alert screen [Alerts](/operations/alert-quality): {all} alerts in {} groups, {} of them to look at first. By whom: {} groups of persons, {} of service accounts, {} of problems that the system found without an account. \
+         What one account did without a pause of more than 2 hours is one piece of work. When the question asks for the alerts by work, answer with these groups in this order, and not with the counts by kind",
+        works.len(), first_of(&works.iter().flat_map(|(_, alerts)| alerts.clone()).collect::<Vec<_>>()), by("person"), by("service"), by("system")
+    )];
+    if read.more {
+        lines.push(String::from("More alerts are open than were read, so these groups are not complete"));
+    }
+    for (work, alerts) in works.iter().take(LISTED_WORKS) {
+        let account = work["account"].as_str().unwrap_or("");
+        let who = match work["by"].as_str() {
+            Some("person") => format!("work of the person {account}"),
+            Some("service") if work["account_named"] == true => format!("work of the service account {account}"),
+            Some("service") => format!("work of a service account without a known name (ID starts with {account})"),
+            _ => format!("no account recorded: {}", alert_category_names(work["category"].as_str().unwrap_or("")).0),
+        };
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        alerts.iter().for_each(|&n| *kinds.entry(of(n, "category")).or_default() += 1);
+        let mut kinds: Vec<(&str, usize)> = kinds.into_iter().collect();
+        kinds.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        let mut named: Vec<String> = kinds.iter().take(4).map(|(kind, count)| format!("{} {count}", alert_category_names(kind).0)).collect();
+        if kinds.len() > 4 {
+            named.push(format!("{} other kinds {}", kinds.len() - 4, kinds[4..].iter().map(|(_, count)| count).sum::<usize>()));
+        }
+        let when = |n: usize| {
+            let at = ["first_detected_at", "detected_at", "updated_at"].iter().map(|key| of(n, key)).find(|at| !at.is_empty());
+            format_iso_utc_to_kst(at.unwrap_or(""))
+        };
+        let groups: BTreeSet<String> = alerts.iter().filter_map(|&n| group_of(of(n, "resource"))).collect();
+        let places = match groups.len() {
+            0 => String::from("in no resource group"),
+            1..=3 => format!("resource groups: {}", groups.into_iter().collect::<Vec<_>>().join(", ")),
+            many => format!("{many} resource groups"),
+        };
+        let first = first_of(alerts);
+        lines.push(format!(
+            "- {} alerts | {who} | {} to {} | {} | {places} | look first: {first}, ordinary: {}",
+            alerts.len(), when(alerts[0]), when(alerts[alerts.len() - 1]), named.join("; "), alerts.len() - first
+        ));
+    }
+    if works.len() > LISTED_WORKS {
+        let rest: usize = works[LISTED_WORKS..].iter().map(|(_, alerts)| alerts.len()).sum();
+        lines.push(format!("{} smaller groups with {rest} alerts together are not listed here. The alert screen shows them all", works.len() - LISTED_WORKS));
+    }
+    lines
+}
+
+fn group_of(id: &str) -> Option<String> {
+    let parts: Vec<&str> = id.split('/').collect();
+    let at = parts.iter().position(|part| ["resourcegroups", "resource-groups", "resource-group", "resourcegroup"].contains(&part.to_ascii_lowercase().as_str()))?;
+    parts.get(at + 1).filter(|name| !name.is_empty()).map(|name| name.to_ascii_lowercase())
 }
 
 pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
@@ -139,7 +217,22 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
                  FROM state_kv a WHERE {condition} AND NOT ({HANDLED}) GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"),
     ];
     let refs: Vec<&str> = sqls.iter().map(String::as_str).collect();
-    let Ok(read) = db.query_many_readonly(&refs).await else {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
+    let keys = format!("SELECT a.key FROM state_kv a WHERE {condition} AND NOT ({HANDLED})");
+    let by_work = async {
+        if lookup.group_by != "work" || closed && !open {
+            return Vec::new();
+        }
+        // The same names as on the alert screen.
+        let names = |ids: Vec<(String, String)>| async move { crate::directory_search::names_of(crate::trust_easy_auth_from_env(), &ids).await };
+        let (works, asked) = tokio::join!(open_works(db, names), db.query_single_readonly(&keys));
+        match (works, asked) {
+            (Ok(works), Ok(asked)) => work_lines(&works, &asked.rows.iter().map(|row| cell_str(row, 0)).collect()),
+            _ => vec![String::from("The groups by work could not be read now. Say so, and that the alert screen shows them: [Alerts](/operations/alert-quality)")],
+        }
+    };
+    let (read, by_work) = tokio::join!(db.query_many_readonly(&refs), by_work);
+    let Ok(read) = read else {
         return result.failed();
     };
     let rows = &read[4].rows;
@@ -152,6 +245,7 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
         result.lines.push(String::from("No alert matches. This is a measured zero, not proof that everything is safe."));
         return result;
     }
+    result.lines.extend(by_work);
     // The model adds up parts wrongly, so the number that people ask for most is given as one.
     let sum = |column: usize| read[1].rows.iter().filter_map(|r| cell_i64(r, column)).sum::<i64>();
     // A lookup of one state read nothing of the other one, so no zero may stand for it.
@@ -262,6 +356,13 @@ mod tests {
         assert!(read[4].lines.iter().any(|l| l.contains("signal-1") && l.contains("cpu 93")), "{:?}", read[4].lines);
         let joined = run_evidence_lookups(&db, &[ask("alert", &[], &["fdai.mon.al-08"], "")]).await;
         assert_eq!(joined[0].total, Some(1), "{joined:?}");
+        let by_work = |kinds: &[&str]| EvidenceLookup { group_by: String::from("work"), ..ask("alert", &[], kinds, "") };
+        let works = run_evidence_lookups(&db, &[by_work(&[]), by_work(&["mass_delete"]), ask("alert", &[], &[], "")]).await;
+        let of = |n: usize| works[n].lines.iter().filter(|l| l.starts_with("- ") && l.contains("work of")).cloned().collect::<Vec<_>>();
+        assert!(works[0].lines.iter().any(|l| l.contains("4 alerts in 2 groups")), "{:?}", works[0].lines);
+        assert!(of(0).len() == 2 && of(0).iter().all(|l| l.starts_with("- 2 alerts")) && of(0).iter().any(|l| l.contains("rg-1, rg-5")), "{:?}", of(0));
+        assert!(of(1).len() == 2 && of(1).iter().all(|l| l.starts_with("- 1 alerts")), "only the asked kind counts: {:?}", of(1));
+        assert!(of(2).is_empty(), "nobody asked for the work");
         let open_only = EvidenceLookup { states: vec![String::from("open")], ..ask("alert", &[], &["mass_delete"], "") };
         let open_only = &run_evidence_lookups(&db, &[open_only]).await[0].lines;
         assert!(open_only.iter().any(|l| l.starts_with("Complete count: 2 open.")), "{open_only:?}");

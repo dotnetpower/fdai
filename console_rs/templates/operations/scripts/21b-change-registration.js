@@ -256,7 +256,7 @@
     function chgHistory(item) {
       const all = Array.isArray(item.records) ? item.records : [];
       return all.map((r, i) => ({
-        title: `${r.let_through?.length ? opsTx("동결 기간 통과 ", "Through the freeze: ") : ""}${CHG_DID[r.action] ? opsTx(...CHG_DID[r.action]) : r.action} · ${r.actor || opsTx("이름 없음", "No name")}`,
+        title: `${r.let_through?.length ? opsTx("동결 기간 통과 ", "Through the freeze: ") : ""}${CHG_DID[r.action] ? opsTx(...CHG_DID[r.action]) : r.action} · ${personName(r) || opsTx("이름 없음", "No name")}`,
         text: r.reason || "",
         time: r.at_ms ? formatEventClockWithDate(Number(r.at_ms)) : "",
         current: i === all.length - 1,
@@ -316,7 +316,7 @@
         instant: opsTx("바뀐 리소스마다 바로 알립니다. 한꺼번에 4개 이상 바뀌면 한 건으로 묶습니다.", "Each changed resource sends a message. More than three at once leave as one."),
         off: opsTx("알림이 꺼져 있습니다. 바뀐 리소스는 계속 찾아서 아래에 기록합니다.", "Messages are off. Changed resources are still found and listed below."),
       }[alerts.mode];
-      const who = alerts.by && alerts.at_ms ? opsTx(`정한 사람 ${alerts.by}, ${chgShort(alerts.at_ms)}.`, `Chosen by ${alerts.by}, ${chgShort(alerts.at_ms)}.`) : opsTx("기본값입니다.", "This is the default.");
+      const who = alerts.by && alerts.at_ms ? opsTx(`정한 사람 ${personName(alerts, "by")}, ${chgShort(alerts.at_ms)}.`, `Chosen by ${personName(alerts, "by")}, ${chgShort(alerts.at_ms)}.`) : opsTx("기본값입니다.", "This is the default.");
       const last = alerts.mode !== "off" && Date.parse(alerts.last_sent_at || "") ? opsTx(`마지막 알림 ${chgShort(Date.parse(alerts.last_sent_at))}.`, `Last message ${chgShort(Date.parse(alerts.last_sent_at))}.`) : "";
       return [text, who, last].filter(Boolean).join(" ");
     }
@@ -347,7 +347,7 @@
       const before = chgAlerts;
       chgAlertSaving = true;
       chgAlertSaid = "";
-      chgAlerts = { ...before, mode, by: "", at_ms: 0 };
+      chgAlerts = { ...before, mode, by: "", by_name: "", at_ms: 0 };
       renderChangeCalendar();
       try {
         chgAlerts = { ...before, ...(await chgSend("/api/v1/changes/alerts", { mode })) };

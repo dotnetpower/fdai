@@ -228,11 +228,8 @@ pub(super) fn relationship_surface(surface_id: &str, graph: &Value, as_of: &str)
             node["kind_label_ko"] = json!(ko);
             node["kind_label_en"] = json!(en.strip_suffix('s').unwrap_or(&en));
         }
-        match kind {
-            "subscription" => node["icon"] = json!("/azure-icons/subscriptions.svg"),
-            "workflow.logic-app" => node["icon"] = json!("/azure-icons/logic-apps.svg"),
-            "compute.container-app-environment" => node["icon"] = json!("/azure-icons/container-apps.svg"),
-            _ => {}
+        if !kind.is_empty() || !crate::icon_catalog::type_of_id(&id).is_empty() {
+            node["icon"] = json!(crate::repos::overview::resource_icon_of_ref(&id, kind));
         }
     }
     let is_seed = |v: &Value| v.as_str().is_some_and(|id| seeds.iter().any(|s| s == id));

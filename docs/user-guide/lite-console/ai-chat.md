@@ -30,6 +30,8 @@ Name the target and the period, and the answer becomes more precise.
 | Number of resources | How many public IP addresses do we have? |
 | How to fix it | How do I fix this Key Vault problem? |
 
+When an Owner has [connected an outside tool](settings.md#connect-outside-tools) such as GitHub, name it in the question: "Find GitHub issues about the timeout". The chat only reads there. It can't write, comment, or close anything.
+
 The input box can do more:
 
 - Type `/` for a list of commands.

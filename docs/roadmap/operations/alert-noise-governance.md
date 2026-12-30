@@ -373,6 +373,28 @@ Required approvals and urgent safety escalations bypass optional digest preferen
 one proposal or approval card for each of hundreds of recipients. Per-audience interruption budgets
 can prioritize advice or aggregate optional FDAI messages, never silently drop protected traffic.
 
+### Muting FDAI messages for a while
+
+The alert screen groups open alerts by the work that caused them, and a person can mute the messages of
+one piece of work for a while. This stops FDAI's own messages only. Detection, the stored alert, incidents,
+and every Azure alert rule stay as they are.
+
+| Rule | Behavior |
+|------|----------|
+| Who | The acts of one recorded account, or one kind of finding that has no account. The same act by another account is told. |
+| Where | Resource groups that this account used in the last seven days, or names that start with a test prefix that covers at least three of them. A group tagged as production is always told. |
+| How long | Three hours, until 09:00, or seven days at most. Critical alerts stay muted for at most 24 hours in total; a longer mute leaves them out. |
+| Never muted | Kinds that report an act of an intruder or an outage of now, kinds that nobody has classified yet, questions to a person, and changes that lower the protection or the monitoring. |
+| Uncertain | When a mute, the account, or the production tags cannot be read, the message is sent. |
+| Preview | Before saving, the screen counts from the records of the last seven days what the mute would have kept back and what would still have been told. |
+| Start and end | Every channel gets one message at the start and one at the end. A risk that began during the mute and is still open is told again. |
+
+The list of kinds is in `crates/core/fdai-domain-core/src/alert_mute.rs`. The Console checks a request against
+it, and Core checks each message again before it sends it. A mute is one `runtime:alert-mute:<id>` record in
+`state_kv`, with an audit record for its start and its early end, so it survives a restart. It is removed 90 days
+after its end. An older Core ignores these records and sends every message; the screen says so when Core has
+not confirmed a mute.
+
 ## 9. Delivery sequence and exit evidence
 
 These are dependency-ordered exit conditions, not completion claims or rollout dates. The

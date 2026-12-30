@@ -245,6 +245,7 @@ test("a control that needs setup is not counted as stopped", () => {
   assert.equal(needsSetup("needs_policy_configuration"), true);
   assert.equal(isStopped("needs_policy_configuration"), false);
   assert.equal(isStopped("degraded_telemetry_silence"), true);
+  assert.equal(isStopped("first_check"), false, "a check that has not run since the start is not stopped");
   const states = new Map([["a", "needs_policy_configuration"], ["b", "degraded_telemetry_silence"], ["c", "active"]]);
   assert.deepEqual(plain(causeCounts(["a", "b", "c"], states)), { setup: 1, stopped: 1 });
 });
@@ -275,6 +276,14 @@ test("an alert summary keeps recorded values out of its sentences and does not r
 test("an alert names what other controls found in the same operation", () => {
   const read = detail.opsReadAlert({ category: "fdai.mon.al-08", title: "New account", observation: "x [actor=a; also_controls=pq-02,zz]", resource: "/r/a" });
   assert.match(texts(read.facts), /같은 작업에서 함께 확인됨.*네트워크 노출 설정 변경/);
+});
+
+test("an alert names the rules one write opened and who changed the same setting before", () => {
+  const read = detail.opsReadAlert({ category: "fdai.mon.al-10", title: "x", observation: "x [actor=a; rules=ssh,rdp; also_changed_by=policy-app]", resource: "/r/a" });
+  assert.match(texts(read.facts), /실행한 주체.*a/);
+  assert.doesNotMatch(texts(detail.opsReadAlert({ category: "fdai.mon.al-10", title: "x", observation: "x [actor=unknown-caller]" }).facts), /실행한 주체/);
+  assert.match(texts(read.facts), /함께 열린 보안 규칙.*ssh, rdp/);
+  assert.match(texts(read.facts), /Changed the same setting just before.*policy-app/);
 });
 
 test("an alert about a mass deletion names where the same person went on deleting", () => {
@@ -384,6 +393,8 @@ function mapIncidents(items, lite = false) {
   known.INC_STATES = new Function(`return (${screen.match(/const INC_STATES = (\{[\s\S]*?\n    \});/)[1]})`)();
   known.shortIncidentTime = new Function(`return (${cut("shortIncidentTime")})`)();
   known.opsIncidentEvent = new Function("scope", `with (scope) { return (${cut("opsIncidentEvent")}); }`)(scope);
+  known.window = {};
+  known.personName = new Function("scope", `with (scope) { return (${fs.readFileSync(path.join(__dirname, "../templates/shared/person-name.js"), "utf8").replace(/^[\s\S]*?(?=function personName)/, "")}); }`)(known);
   known.payload = { items };
   new Function("scope", `with (scope) { (${file.slice(start, end)})(payload); }`)(scope);
   return out;

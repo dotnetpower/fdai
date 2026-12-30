@@ -268,8 +268,8 @@ pub fn icon_path_for_node_kind(kind: &str) -> &'static str {
         "aks" | "pod" => "/azure-icons/kubernetes-services.svg",
         "vm" => "/azure-icons/virtual-machine.svg",
         "vmss" => "/azure-icons/vm-scale-sets.svg",
-        "disk" => "/azure-icons/storage-account.svg",
-        "run_command" => "/azure-icons/resource-graph.svg",
+        "disk" => "/azure-icons/disks.svg",
+        "run_command" => "/azure-icons/virtual-machine.svg",
         "keyvault" => "/azure-icons/key-vault.svg",
         "postgres" | "database" => "/azure-icons/postgresql.svg",
         "storage" => "/azure-icons/storage-account.svg",
@@ -281,7 +281,7 @@ pub fn icon_path_for_node_kind(kind: &str) -> &'static str {
         "openai" => "/azure-icons/azure-openai.svg",
         "rg" => "/azure-icons/resource-groups.svg",
         "monitor" => "/azure-icons/monitor.svg",
-        "policy" => "/azure-icons/alerts.svg",
+        "policy" => "/azure-icons/policy.svg",
         _ => "/azure-icons/resource-graph.svg",
     }
 }

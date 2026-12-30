@@ -151,6 +151,60 @@ pub fn pdf_text(bytes: &[u8]) -> Result<String, StudioError> {
     Ok(serde_json::to_string(&doc)?.replace('\u{200b}', "").replace("\\u200b", ""))
 }
 
+/// The text and the attributes of a part that a reader can see, without the words of the file format.
+fn seen_in_part(xml: &str, out: &mut String) {
+    let mut rest = xml;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&unescape(&rest[..i]));
+        out.push('\n');
+        // The writer escapes `>` in attributes, so the next one ends the tag.
+        let Some(j) = rest[i..].find('>') else { return };
+        let tag = &rest[i..i + j];
+        for name in ["name", "display", "tooltip", "location", "descr", "title", "prompt", "Target"] {
+            if let Some(v) = attribute(tag, name) {
+                out.push_str(&unescape(v));
+                out.push('\n');
+            }
+        }
+        rest = &rest[i + j + 1..];
+    }
+    out.push_str(&unescape(rest));
+}
+
+fn seen_in_pdf(v: &serde_json::Value, out: &mut String) {
+    match v {
+        serde_json::Value::String(s) => {
+            out.push_str(&s.replace('\u{200b}', ""));
+            out.push('\n');
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|v| seen_in_pdf(v, out)),
+        // These hold the words of the PDF reader, not of the page.
+        serde_json::Value::Object(o) => o
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "id" | "kind" | "route" | "source_route" | "cell_type" | "code" | "severity" | "message"))
+            .for_each(|(_, v)| seen_in_pdf(v, out)),
+        _ => {}
+    }
+}
+
+/// What a reader can see in the three files, for the search for hidden names. A resource can be called
+/// `core` or `center`, which are also words of the file formats, so those words are left out here.
+///
+/// # Errors
+/// Fails when a file cannot be read.
+pub fn seen_text(xlsx: &[u8], pdf: &[u8], pptx: &[u8]) -> Result<String, StudioError> {
+    let mut out = String::new();
+    for (name, xml) in parts(xlsx)? {
+        // Types, fonts and colours. No fact is written there.
+        if name != "[Content_Types].xml" && name != "xl/styles.xml" && !name.starts_with("xl/theme/") {
+            seen_in_part(&xml, &mut out);
+        }
+    }
+    seen_in_pdf(&serde_json::from_str(&pdf_text(pdf)?)?, &mut out);
+    out.push_str(&slides_text(pptx)?);
+    Ok(out)
+}
+
 fn check_workbook(b: &ReportBundle, d: &Derived, bytes: &[u8], bad: &mut Vec<String>) -> Result<(), StudioError> {
     let l = b.meta.locale;
     let p = parts(bytes)?;
