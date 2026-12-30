@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
     /* Building blocks of shared/screen-kit.js. */
     .gc-tools, .gc-chip-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
     .gc-tools { margin-bottom: 8px; }

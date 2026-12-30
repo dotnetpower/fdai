@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Test whether the past of one series helps to predict another one (Granger, with controls).
 //!
 //! Series are values on a regular time grid, `None` where nothing was observed. A row of the

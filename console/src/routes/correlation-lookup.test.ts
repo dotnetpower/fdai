@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, it } from "vitest";
 import { rcaCorrelationHref } from "./rca";
 import { traceCorrelationHref } from "./rule-trace";

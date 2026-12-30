@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // cards.mjs - remark plugin that turns a marked Markdown list into a
 // responsive card grid, so a "Next steps" style link list renders like a
 // docs-site card deck without leaving the canonical Markdown behind.

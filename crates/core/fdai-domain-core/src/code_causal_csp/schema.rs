@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Versioned schemas (`#[serde(default)]` backward-compatible), Pareto Witness Lattice,
 //! and `ChallengerWindow`-backed promotion gate for Code-Vulnerability Causal CSP.
 

@@ -2,6 +2,10 @@
 # Build standalone release binaries for fdai-log-win (Linux + Windows x86_64)
 # with automatic patch-version increment on every local build (0.1.0 -> 0.1.1 -> ...).
 # Pass --no-bump (or set CI=true / FDAI_NO_VERSION_BUMP=1) to keep the current version.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

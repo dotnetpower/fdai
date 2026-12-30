@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Runs before every other script, because a request without a session can break a sign-in.
 // Easy Auth answers a page request without a session with a new sign-in cookie, which replaces the
 // one of a sign-in that is under way in another tab of the same browser. A script request gets a

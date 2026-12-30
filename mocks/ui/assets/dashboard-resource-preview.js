@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Same-snapshot hover/focus information. Selection and authority remain with the controller.
 (function () {
   "use strict";

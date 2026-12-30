@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function getActivePanelId() {
       const visible = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
       return visible ? visible.getAttribute("data-panel-id") : "labs";

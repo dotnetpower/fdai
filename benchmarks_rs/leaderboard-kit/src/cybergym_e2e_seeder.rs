@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Zero-Token, Zero-Leak Corpus & Dictionary Seeder for CyberGym-E2E Phase-1.
 //!
 //! Unifies four FDAI product-core & whitebox capabilities BEFORE launching libFuzzer:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust enterprise email sender supporting `.xlsx` and `.pdf` Base64 attachments
 //! with zero static secrets for Azure transports.
 //!

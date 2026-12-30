@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the rule catalog promises that FDAI cannot do yet.
 
 /// The value a rule judges when no collector records it. Forseti asks for this value and abstains

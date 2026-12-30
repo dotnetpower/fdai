@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 @import url("../../../ui/calm-slate-tokens.css?v=semantic-type-v6");
 
 /* Lifecycle Hub concept screens (ADR-0003). Static, synthetic, and read-only. */

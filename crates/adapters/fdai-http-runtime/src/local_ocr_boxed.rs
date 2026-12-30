@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! High-accuracy Pure-Rust OCR preprocessing, exact Tesseract TSV bounding-box parsing,
 //! multi-PSM candidate selection, Korean OCR text normalization, and PDF page PNG rendering.
 //!

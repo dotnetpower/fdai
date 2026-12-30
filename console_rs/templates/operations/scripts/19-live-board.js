@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- LIVE: the four cards of the live monitoring screen ---------------- */
     // <fdai-ops-live-board-logic>
     const LIVE_HOUR_MS = 3600000;

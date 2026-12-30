@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     const GOV_STATIC_PULSE_PANELS = new Set([
       "rules", "scope", "architecture", "blast-radius", "change-policies",
       "workflow-builder", "knowledge", "repositories", "documents"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     "미응답(침묵)은 자동 거부되며, 승인 필수 변경은 7대 안전장치 확인과 명시적 담당자 승인이 필요합니다.":
       "Silence auto-denies; approval-required changes require 7 safeguards verification and explicit operator approval.",
     "캐시 히트율": "Cache hit rate",

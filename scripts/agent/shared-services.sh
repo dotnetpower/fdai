@@ -12,6 +12,10 @@
 # --no-backup is for a plain restart that changes no program and no data. The lock is a folder in the
 # Git common directory, so all worktrees see it. A lock older than FDAI_SERVICES_LOCK_HOURS (3) belongs
 # to a session that ended without releasing it and is replaced. guard-shared-services.sh reads it.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 common_dir="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)"

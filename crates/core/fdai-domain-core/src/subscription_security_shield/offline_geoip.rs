@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, zero-I/O, zero-external-dependency Offline GeoIP & Network Classifier.
 //!
 //! Designed specifically for air-gapped / closed-network FDAI deployments:

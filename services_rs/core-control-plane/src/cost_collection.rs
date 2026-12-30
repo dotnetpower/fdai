@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What Azure Cost Management says about each finished day, and how Core stores it.
 //!
 //! The answer of Azure has one row for each day and service, or for each day, resource and service.

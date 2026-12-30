@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-Dependency Pure-Rust Kubernetes Workload & AKS PowerState Posture Analyzer.
 //!
 //! Combines three grounded sources without hallucination (`execution_authority = false`):

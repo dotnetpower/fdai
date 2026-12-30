@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym v2 T2 Prefix-Cache Evidence Builder, Single-Constraint Prompt Compiler,
 //! and Python 3.5.2-safe Container `python_poc` Executor (`GAP-02`, `GAP-09`).
 

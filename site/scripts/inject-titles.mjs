@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // inject-titles.mjs - one-shot migration that adds a YAML `title`
 // frontmatter field to every docs/roadmap/**/*.md and refreshes the
 // paired -ko.md's translation_source_sha to match.

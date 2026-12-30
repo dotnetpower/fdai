@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! NIST SP 800-207 Zero-Trust Service Mesh, SPIFFE/SPIRE, Envoy, Cilium & Workload Identity Security Module (`zerotrust_service_mesh_workload_id_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

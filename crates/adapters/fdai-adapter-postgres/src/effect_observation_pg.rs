@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust PostgreSQL Writer & Reader for Constitution Principle 8 (`independent_effect_observation`).
 //!
 //! Enforces every invariant of `0053_branches__core-control-plane__versions__20260913_core_effect_observation.sql`

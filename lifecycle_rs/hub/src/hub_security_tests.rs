@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::hub_catalog::{adopt_export_into_state, apply_catalog_trust_approval};
 use crate::hub_route_policy::enforce_route_rbac;

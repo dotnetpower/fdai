@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { architectureNetworkIconUrlForResourceType } from "../components/architecture-network-icon-urls";
 
 const appServicePlans = new URL(

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Real-Time Event & OTLP Metric Push Ingress (`realtime_event_ingress`).
 //!
 //! Eliminates polling-only MTTD lag by accepting bounded, RBAC-authenticated real-time pushes from:

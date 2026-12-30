@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
 import {

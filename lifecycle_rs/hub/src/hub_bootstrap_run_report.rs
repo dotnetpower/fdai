@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Explains one run from its log file, so an engineer who was not there understands it at once.
 //!
 //! The order follows the questions: did it work, what was asked, where did the time go, what did the network

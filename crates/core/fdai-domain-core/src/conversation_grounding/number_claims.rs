@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether every number of an answer says what its record says: the same thing, of the same owner, for
 //! the same period, and the whole or only a part.
 //!

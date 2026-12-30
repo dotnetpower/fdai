@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Built-in 500k-Node Explosion-Defense Stress Benchmark & 8-Ecosystem Vulnerable/Safe-Twin Parity Suite.
 
 

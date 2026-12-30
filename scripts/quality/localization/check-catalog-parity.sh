@@ -22,6 +22,9 @@
 #
 # Exit codes: 0 on success, 1 on any orphan translation key.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"

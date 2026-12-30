@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the database migration of a release as a Container Apps job, before an app gets a new image.
 //!
 //! The job uses the migrator image of the release. That image records each migration file in the database and

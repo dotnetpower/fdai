@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use std::collections::BTreeMap;
 pub const MAX_TRACE_REF_CHARS: i64 = 256;
 pub const MAX_OUTPUT_BYTES: i64 = 65536;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, Zero-I/O Advanced Entra ID Behavioral Threat Detectors (SRP submodule).
 //!
 //! Complements `entra_signin_detector` with high-precision cross-event behavioral rules:

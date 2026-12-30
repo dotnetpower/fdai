@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Reference fork panel - a minimal FinOps cost summary.
  *

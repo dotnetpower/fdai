@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pillar 6: Sub-linear Landmark Filtration Persistent Homology (H0/H1 Persistence Diagrams +
 //! Exact 1-Wasserstein / Bottleneck Distance) + Gibbs-Candes ACI & Anytime-Valid e-value
 //! Proof-Carrying 4-State Decision Calibration + Hybrid On-Premises <-> Cloud Kill-Chain Fusion.

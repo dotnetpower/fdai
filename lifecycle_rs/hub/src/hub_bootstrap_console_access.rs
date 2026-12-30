@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks from this computer whether a new installation opens, and which step stops it.
 //!
 //! The installation itself can be correct while the operator's network does not know the private name

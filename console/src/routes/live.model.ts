@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Live cockpit model - state shape, reducer, and pure helpers.
  *

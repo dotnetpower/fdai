@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic Step-0 T0 Healers for 4 high-multiplier Kubernetes & Datastore anomalies
 //! already surfaced by `sregym_audit.rs` / `sregym_probes.rs`:
 //! 1. `MONGODB_FSYNC_WRITE_LOCK` -> `db.fsyncUnlock()`

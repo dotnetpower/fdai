@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Commit only changed presentation values; repeated frames must not invalidate stable DOM. */
 export function setText(element: Node, value: string) {
   if (element.textContent !== value) element.textContent = value;

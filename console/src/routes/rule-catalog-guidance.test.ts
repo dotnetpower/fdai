@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, test } from "vitest";
 import { buildMcsbV2Guidance, mcsbDisplayTitle, resolveMcsbAiTaxonomy } from "./mcsb-v2-guidance";
 import { EMPTY_MSRC_CSAF_FILTERS, PINNED_MSRC_CSAF_CATALOG, filterMsrcCsafRows } from "./msrc-csaf-controls.model";

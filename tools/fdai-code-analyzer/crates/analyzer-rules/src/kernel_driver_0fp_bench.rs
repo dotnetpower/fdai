@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 7: Blind Kernel-Driver 21-Bug 0-FP & Historical CVE Retrospective Recall Benchmark.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

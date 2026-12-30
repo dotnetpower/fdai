@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the screens a new installation shows first: shipped shell, CSS and scripts.
 // Every API of the harness answers 503 unless a scenario gives an answer.
 //

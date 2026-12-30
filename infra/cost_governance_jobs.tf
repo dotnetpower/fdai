@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Optional Cost Governance package jobs are isolated from the broad compute
 // module dependency graph. They bind existing platform prerequisites by exact
 // identity and remain absent until a deployment supplies both schedules.

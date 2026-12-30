@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Release Hub deployment requests, Stencil composition/grants, customer-scoped APIs, and workflow jobs.
 
 use crate::hub_routes::{build_negotiated_response, build_response, err_resp, etag_matches, json_resp, read_strict_json_body, require_str};

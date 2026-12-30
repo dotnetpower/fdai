@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, type Locator } from "@playwright/test";
 
 /** Verify that typography, spacing, and a shared left edge distinguish headings from fields. */

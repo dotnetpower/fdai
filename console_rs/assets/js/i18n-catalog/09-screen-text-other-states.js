@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English text of the Lite screens that a normal visit does not show: tooltips, loading and error
  * states, confirmations, and the action plans of incidents. One entry is one whole phrase. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {

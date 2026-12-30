@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! IAM lifecycle guards and audited revocation handlers for FDAI Console v1 Settings.
 //!
 //! Enforces:

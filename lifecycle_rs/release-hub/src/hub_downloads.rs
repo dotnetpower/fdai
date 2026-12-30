@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Global Release Hub one-line installer (`GET /install`, `GET /install.sh`),
 //! Ed25519-signed downloads manifest (`GET /v1/downloads/manifest`, `/v1/downloads/manifest.sig`),
 //! exact tuple checksums (`GET /v1/downloads/checksums.txt`), and bounded, symlink-safe

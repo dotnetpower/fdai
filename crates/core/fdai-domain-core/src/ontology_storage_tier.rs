@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-I/O Hot / Warm / Cold Tiered Storage Policy, Hourly Telemetry Rollup Aggregator,
 //! Content-Addressed Cold Archive Summarizer, and Bounded-Growth Compaction Planner.
 //!

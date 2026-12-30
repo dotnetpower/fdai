@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::{
     build_channel_breaker_upsert_sql, collect_alert_targets, current_unix_secs,
     evaluate_alert_delta_gate_with_digest, evict_oldest_dedup_key, is_channel_circuit_open, ledger,

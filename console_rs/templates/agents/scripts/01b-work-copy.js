@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* =======================================================================
        WORK COPY: one plain title and one plain sentence for every recorded kind of work.
        Lists, timelines and drawers all read this table, so the same record has the same name everywhere.

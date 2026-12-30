@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { PillKind } from "../components/ui";
 import type { BestPracticeControl } from "./best-practice-controls.model";
 import type { FacetMap } from "./rule-catalog-components";

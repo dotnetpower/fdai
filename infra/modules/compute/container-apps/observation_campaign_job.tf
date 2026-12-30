@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Permission-aware read campaign. PostgreSQL due state keeps every source on
 // its own cadence even though the Container Apps Job wakes once per minute.
 resource "azurerm_container_app_job" "observation_campaign" {

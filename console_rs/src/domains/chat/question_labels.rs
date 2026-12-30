@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reader-facing names of the groups in a chart: `(Korean, English)`.
 
 use super::*;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Limits how many PostgreSQL connections one process opens to one database.
 //!
 //! The smallest Azure server accepts about 35 connections for all FDAI services together. Without a

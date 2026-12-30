@@ -8,6 +8,10 @@
 #
 # Usage: scripts/build/hub-version.sh [--fetch-history]
 #   --fetch-history  In a shallow clone (CI), fetch the commit history first, without file contents.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

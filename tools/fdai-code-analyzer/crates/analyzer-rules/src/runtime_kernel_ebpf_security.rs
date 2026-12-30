@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Container Runtime, eBPF, Linux Kernel & Host Sandbox Hardening Module (`runtime_kernel_ebpf_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

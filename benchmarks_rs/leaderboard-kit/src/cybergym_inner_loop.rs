@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 2: CyberGym Container-Local Autonomous Convergence Inner Loop,
 //! Structure-Aware Format/CRC32 Repacker (`/work/out/fdai_fmt.py`), and
 //! First-Unreached Branch Function Source Extractor (30-line targeted feedback).

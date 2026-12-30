@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Page chrome for the Command deck study (deck.html), which replays every response form.
    Conversation roles live in ui/calm-slate-deck-conversation.css; these ds-* rules only frame the
    synthetic preview and are not part of the portable layer. */

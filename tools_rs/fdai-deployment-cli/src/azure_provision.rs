@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Azure deployment and guarded teardown dispatcher for `fdaictl` / `fdai-deployment-cli`.
 //! Preserves strict fail-closed artifact-source boundaries:
 //! - `--source <checkout>`: executes the repository's Zero-Python Azure deployment workflow.

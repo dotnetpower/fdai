@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // ---- settings that detection needs, made with clicks ----
     // The causes of the readiness report that belong to one setting become one row.
     const WORK_CAUSE = /^empty_(cicd_principals_allowlist|allowed_key_callers|allowed_observer_principals|allowed_rbac_callers)$/;

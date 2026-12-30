@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ── 8. Cross-panel Jump Buttons & Row Delegation ───── */
     document.addEventListener("click", (e) => {
       if (!(e.target instanceof Element)) return;

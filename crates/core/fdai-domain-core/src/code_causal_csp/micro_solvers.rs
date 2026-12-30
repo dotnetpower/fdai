@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! T1.5 Deterministic 0-LLM Micro-Solvers:
 //! 1. Direct branch predicate inversion (`==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `memcmp`)
 //! 2. CWE boundary sweep generators (OOB, integer overflow, UAF lifecycle, recursion, MSan)

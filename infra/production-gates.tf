@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Fail closed before a production plan can become an apply. These checks cover
 # environment-independent minimums; customer-approved RPO/RTO, privacy, owner,
 # and operational evidence remain in config/architecture-review.yaml.

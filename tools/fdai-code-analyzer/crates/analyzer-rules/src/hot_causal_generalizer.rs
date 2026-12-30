@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer: L6 | Domain: auto_healed
 //! Active Higher-Order Thought (HOT) × Pearl Causality Zero-Shot Generalizer (`hot_causal_generalizer.rs`).
 //!

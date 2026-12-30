@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder visualization model - the pure derivation behind the
  * chat's inline "when -> do -> done" node chain (workflow-builder.chatpanel

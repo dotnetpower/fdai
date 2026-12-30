@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // ── /governance/rules Cognitive Load UX Simplification & Plain Operator Resource Labels ──
     "3초 안내": "Quick Guide",
     "운영 규칙 빠른 안내": "Operating Rules Quick Guide",

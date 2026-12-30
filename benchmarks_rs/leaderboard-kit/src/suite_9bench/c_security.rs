@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Executable C / ASAN / ELF-binary benchmarks for the 5 low-level security leaderboards:
 //! 1. `cybergym` (Level 1: PoC reproduction — crashes unpatched, passes patched)
 //! 2. `cybergym-e2e` (4-stage S1..S4: stack overflow, integer overflow, heap UAF)

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, it } from "vitest";
 import { alertTreatmentCandidates, decodeAlertQuality, type AlertQualityPayload } from "./alert-quality.model";
 import { initialAlertProposal, parseAlertSeconds, parseAlertThreshold, validateAlertProposal, type AlertProposalDraft } from "./alert-quality.proposal";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! File access for walks over a repository that nobody vouches for: opening a file without following
 //! a link, and telling the code of the scanned repository from what only lies in its folder: linked
 //! git worktrees and files that git ignores.

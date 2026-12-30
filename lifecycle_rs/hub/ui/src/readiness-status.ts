@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { HubApiError, type InstallationDetail, type PlanReportView, type Suppression } from "./api";
 import { isTimingReason } from "./constraint-status";
 import { tr, type HubLocale } from "./locale";

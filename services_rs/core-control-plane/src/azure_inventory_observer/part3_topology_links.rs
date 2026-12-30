@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_topology_links` — distills Azure ARM resource properties and identities
 //! into canonical CSP-neutral operational topology links (`attached_to`, `depends_on`), and hosts
 //! paginated subscription discovery and 1,000-subscription chunked ARG querying.

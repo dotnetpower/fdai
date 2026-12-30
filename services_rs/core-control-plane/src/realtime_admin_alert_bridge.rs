@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Real-time Admin Alert Bridge for `core-control-plane`.
 //!
 //! Ensures autonomous background detectors (50+ subscription security shield scans,

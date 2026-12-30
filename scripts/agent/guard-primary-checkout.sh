@@ -11,6 +11,10 @@
 #
 # Input: the hook payload on stdin. Exit 0 allows the command; exit 2 blocks it and returns the
 # reason on stderr. Override one command by prefixing it with FDAI_ALLOW_PRIMARY_WRITE=1.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 payload="$(cat)"

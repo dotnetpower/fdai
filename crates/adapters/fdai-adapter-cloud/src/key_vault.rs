@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Writes console-entered secrets to Azure Key Vault and reads them back. Services read through this
 //! path because the platform renews the mounted copy late; see `runtime_settings_store`.
 

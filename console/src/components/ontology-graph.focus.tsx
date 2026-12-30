@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Right-column focus panel for the ontology graph - description,
  * property list, and grouped in/out edges for the currently selected

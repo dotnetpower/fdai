@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Serves the Console until it is told to stop, and makes sure that it then really ends.
 //!
 //! A live screen keeps its event stream open for as long as the tab is open. Waiting for every

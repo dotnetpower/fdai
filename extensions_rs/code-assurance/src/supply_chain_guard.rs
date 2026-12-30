@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-Ecosystem Software Supply-Chain, CI/CD, Hidden-Unicode, and SLSA Provenance Guard.
 //!
 //! Protects repositories and connected CI/CD pipelines against 2024-2026 real-world supply-chain

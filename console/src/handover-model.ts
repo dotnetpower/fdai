@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { PANTHEON_NAME_SET } from "./pantheon-names";
 
 function normalizeAgentTarget(value: unknown): string | null {

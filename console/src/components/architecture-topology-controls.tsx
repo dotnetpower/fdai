@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { Tooltip } from "./tooltip";
 import { t } from "../routes/i18n/architecture";
 import {

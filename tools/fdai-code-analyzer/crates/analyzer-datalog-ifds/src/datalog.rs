@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stratified Semi-Naive Datalog Engine with WCOJ, Disk-Spill Arena, and Hard Budget Guards.
 
 use std::collections::{BTreeMap, BTreeSet};

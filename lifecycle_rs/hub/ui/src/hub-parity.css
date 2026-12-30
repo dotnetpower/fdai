@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* FDAI Lifecycle Hub — Release Hub 1:1 Design Parity & Onboarding Layer
  * Loaded last in main.tsx so shell chrome, sticky 52px workspace-bar, 248px sidebar,
  * kicker+h1 headers, 3-tier product guide, auth comparison, and grouped subnav

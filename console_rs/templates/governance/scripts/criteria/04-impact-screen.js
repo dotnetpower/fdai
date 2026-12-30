@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- change impact: which resources a change of one resource can reach, in up to three steps ---- */
     const IM_RISK = {
       A1: { tone: "live", name: ["변경 위험 낮음", "Low change risk"] },

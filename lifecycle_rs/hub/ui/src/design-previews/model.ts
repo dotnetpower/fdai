@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Presentation-only domain. Never accepted as an API request or operational evidence.
 export const DESIGNS = {
   release: [

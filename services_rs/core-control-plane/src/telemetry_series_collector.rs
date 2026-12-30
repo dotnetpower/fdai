@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Telemetry Series Collector (`azure_telemetry_series`) & Hot/Warm/Cold Storage
 //! Compaction Service (`GET /ontology/storage/tiers`, `POST /ontology/telemetry/ingest`,
 //! `POST /ontology/storage/compact`, and periodic background compaction loop).

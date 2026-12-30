@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Regulatory Compliance Security Module: PCI-DSS 4.0, GDPR, HIPAA, SOC2 & EU AI Act (`data_privacy_compliance_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

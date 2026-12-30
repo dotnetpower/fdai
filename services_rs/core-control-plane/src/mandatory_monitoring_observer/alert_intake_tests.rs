@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::mandatory_monitoring_observer::{MandatoryMonitoringObserverConfig, MandatoryMonitoringObserverState};
 use fdai_adapter_kafka::KafkaFetchedRecord;

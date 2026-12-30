@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tests whether this process still reaches the addresses outside that it needs.
 //!
 //! Every service of an installation leaves through the same firewall, but each one tests only the

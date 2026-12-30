@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // One search of an Azure subscription for installed FDAI, shared by the update and the connect page.
 import { hubApi, HubApiError, type AzureDirectInstallation } from "./api";
 import { describeHubError } from "./hub-errors";

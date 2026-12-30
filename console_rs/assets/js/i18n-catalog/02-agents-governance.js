@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   "가상 머신 확장 집합 (VMSS) · VMSS 가용 영역 중복": "Virtual Machine Scale Set (VMSS) · VMSS availability zone redundancy",
   "가상 머신 확장 집합 (VMSS) 가용 영역 중복 구성 필수": "Virtual Machine Scale Set (VMSS) zone-redundant configuration required",
   "가상 머신 확장 집합 (VMSS) 영역 중복 구성 점검": "Virtual Machine Scale Sets (VMSS) zone-redundancy configuration check",

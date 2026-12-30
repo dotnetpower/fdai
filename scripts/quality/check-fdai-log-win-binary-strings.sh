@@ -2,6 +2,10 @@
 # Audit compiled fdai-log-win release binaries to ensure no raw offensive tool/module
 # signature strings (which trigger Windows Defender HackTool false positives) appear
 # in cleartext ASCII or UTF-16LE inside the binary.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then

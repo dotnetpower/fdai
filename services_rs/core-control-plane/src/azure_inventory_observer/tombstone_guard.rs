@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Mass-Tombstone Protection Guard for Azure Inventory Observer.
 //!
 //! Azure Resource Graph silently RBAC-trims results and returns HTTP `200 OK` with `0` or fewer

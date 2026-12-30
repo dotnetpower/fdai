@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Azure operational CLI commands (Wave 3 — Group A, 18 migrated scripts):
 //! - `azure-postgres-power-window`
 //! - `azure-export-wara-database-context`

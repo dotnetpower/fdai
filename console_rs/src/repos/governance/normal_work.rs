@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Normal work for mandatory monitoring: what people registered, and what they could register next.
 //!
 //! A suggestion is an account that raised alerts of one kind of work in the last 14 days. Only a

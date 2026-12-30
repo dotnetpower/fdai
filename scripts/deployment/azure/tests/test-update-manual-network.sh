@@ -2,6 +2,10 @@
 # Synthetic mock regression suite for the search for changes made by hand (lib/manual-changes.sh) in
 # update-console-azure.sh: the network, locks, the record of a run and
 # the final state. Continues the numbers of test-update-manual-changes.sh.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

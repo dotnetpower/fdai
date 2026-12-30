@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Where the records of Entra ID sign-ins and directory changes come from, and what stays unseen.
 //!
 //! Log Analytics is read first, Microsoft Graph (beta) where a kind of record is not exported there,

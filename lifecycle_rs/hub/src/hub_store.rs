@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Lifecycle Hub persistence: signing-key loading, fail-closed state loading, synchronous
 //! PostgreSQL CAS writes, PG hydration with backoff, audit archival, retention, and the
 //! out-of-blob pending candidate export.

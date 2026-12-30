@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only lists for the read-access scope of `/setup`: the resource groups that the operator can
 //! select, and the scope that an existing installation already uses.
 //!

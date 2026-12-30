@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Unit tests for the record that lib/manual-changes.sh keeps after a run: AKS documents without values, the peering
 # that leads to the firewall, and what stays when Azure or the cluster cannot be read. No script runs, no cloud call.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The function list of lite_features_browser.check.cjs for the screens the lite edition does not have.
 // Their functions are in round_two_features.json.
 //

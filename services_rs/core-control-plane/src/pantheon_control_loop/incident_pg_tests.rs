@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL tests for the incidents that evidence opens and that rule violations no longer do.
 #![allow(clippy::expect_used, clippy::panic)]
 

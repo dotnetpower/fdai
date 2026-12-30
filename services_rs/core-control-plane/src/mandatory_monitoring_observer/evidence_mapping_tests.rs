@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Request-body evidence reaches the engine the same way from every source: workspace rows, direct
 //! ARM reads, and alert webhooks.
 

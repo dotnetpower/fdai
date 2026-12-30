@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included by chat_benchmark.rs to keep the parent source below the 2,000-line SRP ceiling.
 async fn invoke_openai_compatible_chat(
     state: &AppState,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Rules of the live monitoring screen (18-live-monitor.js), its feed (07), its stream (09) and its cards (19), run as shipped.
 const test = require("node:test");
 const assert = require("node:assert/strict");

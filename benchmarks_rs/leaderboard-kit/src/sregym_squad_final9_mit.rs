@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic SREGym Final-9 Mitigation Remediators (Pure-Rust 2021 `std`-only).
 //! Covers: (1) `gitlab_notification_*_replicated` 3x (`staging.dump` validation skipping 32B
 //! `latest.dump` decoys, atomic restore, all-replica convergence, settled audit reconciliation),

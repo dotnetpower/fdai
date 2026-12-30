@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-Surface Agentic Intrusion Telemetry Detectors & Live Read-Only Collectors.
 //!
 //! SRP submodules:

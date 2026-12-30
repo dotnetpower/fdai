@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only facts that only Azure knows and that the setup checks need: the FDAI version that
 //! already runs in the target resource group, and whether the entered Entra app exists.
 //!

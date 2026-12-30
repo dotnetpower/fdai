@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live `CodeEdb` Scanner Dispatcher for Research-Backed Security Engines (`research_live_dispatch.rs`).
 //!
 //! Connects `fdai-code-analyzer`'s live scan loop (`part4_wave12_srp_dispatch.rs`) directly to:

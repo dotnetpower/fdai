@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Contract catalogs, evidence custody, authorized search, and ingestion review. */
 .catalog-workbench { grid-template-columns: 260px minmax(0, 1fr); }
 .catalog-group { padding: 8px; }

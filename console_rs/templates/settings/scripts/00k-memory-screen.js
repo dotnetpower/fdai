@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: what the operations notes screen shows and what its detail drawer says.
  * 04 reads /api/v1/settings/memory and hands the answer over; 03 and 05 send the requests. */
 (function () {

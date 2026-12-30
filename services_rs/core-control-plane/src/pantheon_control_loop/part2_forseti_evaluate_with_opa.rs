@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_forseti_evaluate_with_opa` split from `pantheon_control_loop`.
 
 #[allow(unused_imports)]

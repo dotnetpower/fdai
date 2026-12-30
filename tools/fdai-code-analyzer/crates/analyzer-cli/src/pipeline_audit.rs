@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 11: Real-Data-Chained 7-Stage Pipeline Audit CLI Subcommand (`pipeline_audit.rs`).
 //!
 //! Chains real Git commit churn + source files through Stage 1 (Prepare risk ranker),

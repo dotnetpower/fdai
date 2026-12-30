@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Workload SLO burn job - one bounded read-only metric evaluation pass.
 // The job publishes breach Events to the normal ingest topic and never holds
 // executor identity or managed-resource mutation authority.

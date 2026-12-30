@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Real-time Threat Detection Map repository (`GET /api/v1/operations/threat-map`).
 //!
 //! Combines bounded read-only PostgreSQL queries across:

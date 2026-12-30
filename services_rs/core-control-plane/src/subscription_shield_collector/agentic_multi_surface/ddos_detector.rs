@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Air-Gapped Pure-Rust L3/L4 Volumetric DDoS & L7 HTTP Flood / Botnet Detector.
 //!
 //! Zero external dependencies, zero third-party threat feeds required:

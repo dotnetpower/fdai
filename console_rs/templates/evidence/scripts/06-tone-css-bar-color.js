@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function toneCssBarColor(tone) {
       var t = safeTone(tone);
       if (t === "live") return "var(--sig-live, #059669)";

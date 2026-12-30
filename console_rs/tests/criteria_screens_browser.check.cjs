@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check of the screens about the criteria of automation: the share of each way of judging,
 // change policies and change impact. The API is a fixture, and nothing but GET may leave the page.
 //

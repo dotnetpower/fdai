@@ -7,6 +7,10 @@
 # Without a mode argument the command verifies the signed Release Hub release and deploys its
 # images. --source . builds the images from this checkout instead and needs no Hub or key.
 # Offline installation isn't available in this version, so --offline-kit is refused.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 caller_root="$PWD"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Confirms findings of the generic Rust passes against the source of the function they are in.
 //!
 //! Those passes match names (`from_raw`, `*_KEY`, `duration_since`) and coarse taint, which is

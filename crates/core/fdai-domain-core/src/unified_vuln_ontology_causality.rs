@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Multi-Layer Security Ontology Distillation & Pearl Rung-3 Causal Inference.
 //!
 //! Bridges the 7-stage code-security pipeline (`ProofCarryingFindingContract` + patch clusters +

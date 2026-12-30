@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { chatUrl, requestHeaders } from "./backend-endpoints";
 
 export type BusyMode = "queue" | "interrupt" | "steer";

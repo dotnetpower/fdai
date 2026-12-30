@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain A: Entra ID Auth Bypass, Token & Session Survival Detectors (`DET-001`..`DET-011`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

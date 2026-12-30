@@ -26,6 +26,9 @@
 # Non-interactive runs must set FDAI_INFRA_DOWN_CONFIRM=destroy-fdai and
 # FDAI_INFRA_DOWN_PG_BACKUP=export|skip when a database is in the plan.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 umask 077
 

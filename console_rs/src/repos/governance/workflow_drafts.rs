@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Submodule `workflow_drafts` split from `repos::governance` for SRP compliance.
 
 #[allow(unused_imports)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 4: Patch-Equivalence Semantic Deduplication (`patch_semantic_dedupe.rs`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

@@ -12,6 +12,9 @@
 # Check functions print one JSON object per line: {id, status, detail}. Status is pass, warn, fail
 # or unverified. Callers must treat only "pass" as proof.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 EGRESS_MODE="${FDAI_EGRESS_MODE:-}"
 NET_HUB_VNET_ID="${FDAI_HUB_VNET_ID:-}"
 EGRESS_NEXT_HOP_IP="${FDAI_EGRESS_NEXT_HOP_IP:-}"

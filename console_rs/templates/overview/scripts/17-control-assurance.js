@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* ---------------- CONTROL ASSURANCE ---------------- */
       const ovCtrlTx = (ko, en) => window.FdaiParts.tx(ko, en);
       const ovCtrlCount = (n, unit = "건") => (typeof n === "number" ? ovCtrlTx(`${fmtNum(n)}${unit}`, fmtNum(n)) : "");

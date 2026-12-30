@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Post-Quantum Cryptography (NIST FIPS 203/204/205 & CNSA 2.0) & CBOM Readiness Module (`post_quantum_crypto_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

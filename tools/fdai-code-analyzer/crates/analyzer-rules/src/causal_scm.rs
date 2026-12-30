@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Structural Causal Model (Code-SCM) & Counterfactual `do`-Calculus Verifier (`causal_scm.rs`).
 //!
 //! Elevates static analysis from correlation ("a path exists") to Pearl/Halpern-Pearl Causality:

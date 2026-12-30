@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     use super::*;
     use crate::hub_routes::build_release_hub_router_with_state;
     use fdai_http_runtime::http_body_util::{BodyExt as _, Full};

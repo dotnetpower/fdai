@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust vector PDF compiler powered by `typst` + `typst-pdf`.
 //!
 //! Provides an isolated, deterministic in-memory `typst::World` with:

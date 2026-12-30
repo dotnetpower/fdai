@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tier B Zero-Loss Semantic Overlays (SCIP/Compiler JSON, JVM `.class` Bytecode,
 //! ECMA-335 `.dll` IL Metadata Header, and LLVM-IR `.ll`) — 100% Pure-Rust (`#![forbid(unsafe_code)]`).
 //!

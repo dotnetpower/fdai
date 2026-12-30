@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* FDAI Shared Component: WebGL2 Global Real-Time Threat Detection Map
  * Used in Component Catalog (/components, /components-v2) and Operations (/operations/threat-map).
  * Invariants: >= 12px typography, 0 colored left/top accent rails, quiet 1px borders, Light/Dark CSS vars. */

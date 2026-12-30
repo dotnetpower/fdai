@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`ast_mutation_holdout`).
 //! Layer: L6/L7 | Domain: autonomous_synth/ast_mutation_holdout
 //! Goal: 외부 대외 검증에서 Zero-Overfitting을 정량 입증하는 AST/어휘 의미보존 변이(Identifier Renaming) Holdout 모듈 ast_mutation_holdout 스캐폴딩 합성

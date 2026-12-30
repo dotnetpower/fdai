@@ -17,6 +17,10 @@
 #   export FDAI_OPS_RUNNER_VM='<caf-runner-vm>'
 #
 # Legacy OPS_RG / VM env names are still honoured for back-compat.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 OPS_RG="${FDAI_OPS_RG:-${OPS_RG:-}}"

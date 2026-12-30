@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Static asset and icon serving with strict path-traversal containment,
 //! pre-compressed gzip caching, zero-copy static bytes, and ETag/304 support.
 

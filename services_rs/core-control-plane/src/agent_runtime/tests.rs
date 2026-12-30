@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL tests for the agents: delivery rules first, then complete situations.
 #![allow(clippy::expect_used, clippy::panic)]
 
@@ -484,8 +487,7 @@ agent_tests! {
 
     events_of_one_resource_stay_in_order_while_others_continue(lab) {
         lab.settle().await;
-        let before: i64 =
-            lab.db.scalar("SELECT max(seq) FROM agent_event").await.parse().expect("seq");
+        let before: i64 = lab.db.scalar("SELECT max(seq) FROM agent_event").await.parse().expect("seq");
         for n in 0..6 {
             let resource = if n % 2 == 0 { "r-even" } else { "r-odd" };
             let event = NewEvent::new(topic::VERDICT, "c", format!("k{n}"), json!({"kind": "x"}));

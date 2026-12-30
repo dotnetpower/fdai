@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A signal that no rule and no similar case solves: the agents discuss it, and two different models
 //! then choose an action from the catalog. Forseti judges the choice, and only as a dry run.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Generalized Gen-3 Patch-Only Group B assurance and breakthrough engine.
 //!
 //! Addresses six structural failure axes observed across C/C++ vulnerability

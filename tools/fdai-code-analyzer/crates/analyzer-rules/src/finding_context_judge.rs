@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Confirms findings of the pattern rules against the statement and the block they point at.
 //!
 //! The pattern rules look at one node or one line. What makes such a line harmless often stands next

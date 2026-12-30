@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust T0 Pearl Common-Cause FinOps anomaly attribution for `ITBench-Lite`.
 //!
 //! Computes deterministic baseline vs anomaly-day cost deltas per `instance_family`

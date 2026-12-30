@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust RFC3339/ISO-8601 UTC millisecond parser, bounded 2-pass URL percent-decoder,
 //! obfuscated IMDS IP detector, ASCII word-boundary matcher, Log Analytics table normalizer,
 //! and SSRF base-URL allowlists.

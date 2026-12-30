@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
     /* ── 7a. Knowledge, operational documents and repositories ──
        Both document lists read the same documents (`DOCS`). A click opens the common drawer; on the document

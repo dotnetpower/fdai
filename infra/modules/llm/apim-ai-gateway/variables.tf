@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "resource_group_name" {
   description = "Resource group containing the existing API Management instance."
   type        = string

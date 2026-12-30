@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, Zero-I/O Azure Entra ID Sign-in Log Normalizer & Behavioral Threat Detector.
 //!
 //! Unifies three real-world Entra ID sign-in schemas into one deterministic detection pipeline:

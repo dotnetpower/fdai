@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a failure reaches, and how two resources are connected, over the recorded links.
 
 use super::properties::setting_lines;

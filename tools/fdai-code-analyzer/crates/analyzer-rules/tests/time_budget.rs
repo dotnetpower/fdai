@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A scan that runs out of time still reports what it has and names what it left out.
 #![forbid(unsafe_code)]
 

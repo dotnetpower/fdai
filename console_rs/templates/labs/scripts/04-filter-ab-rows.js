@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function filterAbRows() {
       const q = (document.getElementById("slAbSearch")?.value || "").trim().toLowerCase();
       const st = document.getElementById("slAbFilter")?.value || "all";

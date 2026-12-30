@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { matchingTurnIndexes } from "./command-deck-session";
 import type { Turn } from "./command-deck-presenters";

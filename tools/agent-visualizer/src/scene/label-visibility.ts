@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const REVEAL_DISTANCE = 44;
 const FULL_DISTANCE = 22;
 export const LABEL_INTERACTION_OPACITY = 0.5;

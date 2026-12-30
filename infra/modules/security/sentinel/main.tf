@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Dedicated Microsoft Sentinel (SIEM/SOAR) onboarding on an uncapped security Log Analytics workspace.
 # Prevents MITRE T1562.008 Audit Blinding caused by low daily ingestion caps.
 

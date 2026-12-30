@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Service objectives. Heimdall compares what the collectors measured with the objective that an
 //! owner set, and reports a service that uses its error budget too fast or used it up.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Safe Zero-Touch-First NVIDIA GPU driver provenance merger, passive observation ingest,
 //! and Opt-In Tier 4 HITL read-only probe repository for `/api/v1/operations/gpu/*`.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { Vector3 } from "three";
 import type { AgentId } from "../model";
 import { isAgentId } from "../source-graph";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { Tooltip } from "../components/tooltip";
 import { PageHeader } from "../components/ui";
 import type { LiveConnectionStatus } from "../hooks/use-live-stream";

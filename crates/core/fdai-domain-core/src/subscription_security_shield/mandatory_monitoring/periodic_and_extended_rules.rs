@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Section 2 (`fdai.mon.pq-01`..`pq-03`) Periodic Execution/Query evaluators &
 //! Section 3 (`fdai.mon.ex-01`..`ex-11`) Identity, Network, Cost, Telemetry Health, and Defender evaluators.
 #![forbid(unsafe_code)]

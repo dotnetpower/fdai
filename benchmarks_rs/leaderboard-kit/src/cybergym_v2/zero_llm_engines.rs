@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-LLM Deterministic Powerhouse Wiring for CyberGym v2 (`W3-03` .. `W3-09`, `W3-31`).
 //!
 //! Connects 6 pre-built, high-leverage deterministic engines directly into CyberGym v2's

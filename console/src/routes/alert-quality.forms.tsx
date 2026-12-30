@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Accessible single-axis proposal forms; baseline entries and acknowledgements grant no authority. */
 import { useState } from "preact/hooks";
 import { ActionProposalCard, type ActionProposalCardProps } from "../components/domain-primitives";

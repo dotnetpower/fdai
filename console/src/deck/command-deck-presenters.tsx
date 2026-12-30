@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ComponentChildren } from "preact";
 import { SearchInput } from "../components/form-controls";
 import { Tooltip } from "../components/tooltip";

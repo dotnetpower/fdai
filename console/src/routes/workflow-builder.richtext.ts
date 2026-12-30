@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder chat rich-text tokenizer - the pure parsing half of the
  * chat's minimal inline markdown. Splitting the parser out of the React

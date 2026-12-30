@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! `POST /chat/evidence-plan`: which records one question needs, proposed by the model and bound
 //! to the lists that the caller sends. It reads nothing and changes nothing.
 

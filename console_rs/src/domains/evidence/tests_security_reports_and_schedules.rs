@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Focused E2E Axum route tests for Security Posture XLSX/PDF exports,
 //! Entra Sign-in/Audit Log automatic analysis API, and Scheduled Email Delivery CRUD.
 

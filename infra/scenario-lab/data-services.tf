@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "random_password" "mysql_admin" {
   length           = 32
   special          = true

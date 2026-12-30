@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Approver-gated installation administration (W2-10): Lifecycle Agent key rotation and
 //! installation decommissioning, both audited.
 

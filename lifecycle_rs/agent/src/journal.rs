@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Persistent atomic idempotency and fencing journal for Lifecycle Agent transitions,
 //! including the signed report outbox (re-sent idempotently until Hub acknowledges).
 

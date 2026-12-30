@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { hubApi, HubApiError } from "../api";
 import type { ExecutionSettings, MaintenanceWindow } from "../api";

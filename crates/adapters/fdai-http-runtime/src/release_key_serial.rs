@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use crate::base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use crate::ring::{
     digest::{digest, SHA256},

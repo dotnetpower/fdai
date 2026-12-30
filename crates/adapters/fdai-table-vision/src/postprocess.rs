@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Softmax + cxcywh-to-xyxy object-detection postprocessing.
 
 use crate::config::VisionProfile;

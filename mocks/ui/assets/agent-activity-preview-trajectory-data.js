@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Synthetic trajectory fixtures shaped like the governed TrajectoryEnvelope (schema 1.0).
    Steps carry only observable inputs, outputs, decisions, and receipts; hidden reasoning is never modeled. */
 (function () {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Scheduled Operational & Security Report Email Delivery Repository (`repos::evidence::report_schedules`).
 //!
 //! Manages recurring report delivery schedules (`daily` / `weekly` / `monthly`) with real

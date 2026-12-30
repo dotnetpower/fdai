@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2b_dispatch_axum_routes` split from `part2_dispatch_axum_request`.
 
 #[allow(unused_imports)]

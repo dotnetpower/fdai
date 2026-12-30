@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_http_runtime::hub_jobs::{run_hub_bootstrap, run_hub_migration, HubMigration};
 
 async fn bootstrap() -> Result<(), String> {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- ROOT CAUSE ANALYSIS (shared parts and shared drawer) ----------------
        Incidents and recorded rule findings on the left, what is known about the cause on the right.
        A cause is named only when a record is tied to the incident. Every row shows its own time and

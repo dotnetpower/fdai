@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 2: 운영 (`operations`, 18 panels).
 //! Pure-Rust Axum HTML, JSON, and SSE endpoints with fail-closed `not-measured` fallback.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Paired homepage copy. Orientation only; no runtime metrics or authority. */
 export const homeCopy = {
   en: {

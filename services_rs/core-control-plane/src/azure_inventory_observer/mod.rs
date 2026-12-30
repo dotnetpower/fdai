@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keyless Live Azure Inventory Observer (`Heimdall` -> PostgreSQL `ontology_resource`).
 //!
 //! Strictly read-only Azure Resource Graph collector that observes subscriptions,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live Authoritative CVE Feed Synchronizer (`MSRC SUG v2.0` + `CISA KEV` + `threat-intel` Hot-CVEs).
 //!
 //! Layers continuously refreshed vulnerability intelligence on top of the pinned offline

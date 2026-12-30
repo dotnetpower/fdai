@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { InstallationDetail, ReleaseInventoryItem } from "../api";
 import { tr, useHubLocale } from "../locale";
 import { Badge, HealthBadge } from "./badge";

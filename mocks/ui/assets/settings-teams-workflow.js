@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const mounts = [...document.querySelectorAll("[data-teams-workflow-preview]")];
 
 async function loadPreview() {

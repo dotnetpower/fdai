@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Staged Static Taint Analysis for CI/CD Workflows & Actions (`cicd_taint_flow.rs`,
 //! grounded in ARGUS USENIX Security 2023 + Supply Chain Reaction IEEE 2025/26).
 //!

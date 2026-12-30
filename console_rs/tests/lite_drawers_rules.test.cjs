@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The rules behind lite_drawers_browser.check.cjs, without a browser.
 // Run: node --test console_rs/tests/lite_drawers_rules.test.cjs
 const test = require("node:test");

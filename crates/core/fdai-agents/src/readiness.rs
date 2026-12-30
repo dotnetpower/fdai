@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether the agents can see enough of one resource to change it without a person.
 
 use serde::{Deserialize, Serialize};

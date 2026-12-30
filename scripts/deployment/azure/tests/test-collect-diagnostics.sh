@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # collect-diagnostics.sh against an invented Azure: what is collected, what is hidden, what a failure leaves.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 AZURE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"

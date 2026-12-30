@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 
 const SUB: &str = "00000000-0000-0000-0000-00000000000a";

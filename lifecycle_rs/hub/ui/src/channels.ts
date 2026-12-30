@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { tr, type HubLocale } from "./locale";
 
 export const CANONICAL_CHANNEL_ORDER = ["DEV", "RELEASE_CANDIDATE", "RELEASE"] as const;

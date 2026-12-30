@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![allow(unused_imports)]
 use super::*;
 use crate::rust_source_judge::{is_confirmed, Finding};

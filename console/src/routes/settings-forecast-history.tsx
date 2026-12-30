@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ForecastHistoryDetails } from "./settings-runtime.model";
 import { settingsIntegrationsText as text } from "./settings-integrations.i18n";
 

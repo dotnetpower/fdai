@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a change costs each month, from public list prices.
 
 use crate::change::{azure_type, Change};

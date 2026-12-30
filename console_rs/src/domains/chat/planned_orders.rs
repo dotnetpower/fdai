@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What happens with an order that was given in chat.
 //!
 //! Chat carries nothing out. It prepares the request as a form with the values that the operator named,

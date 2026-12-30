@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .cg-visual { min-width: 0; padding: 0; border: 0; }
 .ow-page.cg-page .ov-tabs { margin: 8px 0 12px; padding: 8px 0; }
 .cg-context-bar { display: flex; flex-wrap: wrap; align-items: start; gap: 8px 24px; padding: 8px 0; }

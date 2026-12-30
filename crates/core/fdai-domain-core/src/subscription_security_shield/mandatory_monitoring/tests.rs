@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Comprehensive deterministic unit tests for the core mandatory monitoring controls.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

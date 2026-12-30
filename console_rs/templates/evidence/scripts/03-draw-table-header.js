@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       function drawTableHeader() {
         ensureSpace(46);
         drawHLine(ctx, M, y, W - M, BRAND.ruleDark, 1.2);

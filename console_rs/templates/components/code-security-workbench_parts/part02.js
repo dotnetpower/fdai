@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Sort select
     const sortSelect = node("select", "cs-select cs-sbom-select");
     sortSelect.setAttribute("aria-label", t("정렬 기준", "Sort order"));

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Disposable PostgreSQL graphs for the `pg_tests` modules.
 #![allow(clippy::expect_used, clippy::panic)]
 

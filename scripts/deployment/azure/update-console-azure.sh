@@ -100,6 +100,9 @@
 # Exit codes: 0 ok, 1 failure (auto-rolled back), 2 usage/precondition, 3 guard (downgrade /
 #             lifecycle agent / skew), 4 rollback verification failed (manual action required).
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 umask 077

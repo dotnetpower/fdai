@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bounded-Memory Streaming Advanced Entra ID & Service Principal Secret Detectors (SRP submodule).
 //!
 //! Covers A1..A9 and E1..E2 in O(1) bounded memory with reverse-chronological order invariance:

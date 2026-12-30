@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Executable SRE, ITBench (CISO/FinOps), CVE-Bench (live vulnerable HTTP server),
 //! and Terminal-Bench (isolated shell execution + end-state verification) evaluators.
 

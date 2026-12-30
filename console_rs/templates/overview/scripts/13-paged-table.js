@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* ---------------- TABLE THAT HOLDS THE WHOLE LIST ---------------- */
       // <ov-paged-table>
       /** Order of two cell values. Unknown values come last in both directions. */

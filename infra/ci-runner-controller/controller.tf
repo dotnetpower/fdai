@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # AzureRM Container App Read calls ListSecrets, including ignored secrets. The
 # generic AzAPI resource uses ARM GET only; real values belong to the operator.
 resource "azapi_resource" "controller" {

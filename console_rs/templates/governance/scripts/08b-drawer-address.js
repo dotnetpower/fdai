@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ── 9b-2. The address names the open detail panel ─────────────────────────
        The graph screens keep their own side panels. Opening one writes the item into the address
        and closing it writes detail=closed, so a reload or a shared link shows the same thing. */

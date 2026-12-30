@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // FDAI - full-WebGL card UI. Cards fade in cleanly (no particles).
 // Text is rendered with SDF glyphs (troika-three-text) so it stays crisp at any scale;
 // card backgrounds/shadows use a canvas texture. English-only, customer-agnostic, synthetic.

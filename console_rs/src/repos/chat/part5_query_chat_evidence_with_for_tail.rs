@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included at the tail of query_chat_evidence_with_for to keep the parent below 2,000 lines.
 {
     let telemetry_observability_summary = {

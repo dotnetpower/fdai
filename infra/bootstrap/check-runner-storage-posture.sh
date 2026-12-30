@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Verify that the deploy runner still uses the reviewed local ephemeral OS disk.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 EXPECTED_SUBSCRIPTION="${1:?expected subscription is required}"

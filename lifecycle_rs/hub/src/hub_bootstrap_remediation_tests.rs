@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Regression tests for the Wave-4 bootstrap remediation (W4-2..W4-17).
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]

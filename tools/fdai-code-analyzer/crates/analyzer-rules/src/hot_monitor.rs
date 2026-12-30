@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer: L6 | Domain: auto_healed
 //! Zero-CVE Pure-Rust Higher-Order Thought (HOT) Metacognitive Evaluator for `fdai-code-analyzer`.
 //!

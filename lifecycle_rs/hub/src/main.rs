@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_hub::hub_bootstrap::{
     validate_azure_resource_group, validate_bootstrap_edition, validate_bootstrap_lang,
     validate_bootstrap_matrix, validate_release_hub_url, BootstrapDefaults,

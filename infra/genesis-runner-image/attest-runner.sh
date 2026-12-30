@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Verify the exact image, managed identity, Azure target, and runner services.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 ulimit -c 0

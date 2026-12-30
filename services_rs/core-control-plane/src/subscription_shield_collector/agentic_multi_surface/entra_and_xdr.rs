@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Entra ID / Microsoft Graph, Defender XDR / EDR / Identity / Cloud, and Dataplane PII Cadence
 //! deterministic telemetry detectors.
 #![forbid(unsafe_code)]

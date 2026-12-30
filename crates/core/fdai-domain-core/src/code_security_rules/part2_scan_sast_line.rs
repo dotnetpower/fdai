@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_scan_sast_line` split from `code_security_rules`.
 
 #[allow(unused_imports)]

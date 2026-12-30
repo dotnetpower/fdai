@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only telemetry source abstraction for the Mandatory 35-Control observer lanes.
 //!
 //! `MandatoryTelemetrySource` isolates every network read (ARG query POST, Log Analytics query POST,

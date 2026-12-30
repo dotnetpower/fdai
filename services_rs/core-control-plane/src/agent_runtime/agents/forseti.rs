@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Forseti judges findings and signals. It decides what may happen, and never does it.
 
 use super::*;

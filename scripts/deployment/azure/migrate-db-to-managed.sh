@@ -21,6 +21,9 @@
 # Exit codes: 0 success, 1 failure (workloads restored), 2 usage/precondition,
 #             5 refused because cutover already happened (use --force).
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 umask 077

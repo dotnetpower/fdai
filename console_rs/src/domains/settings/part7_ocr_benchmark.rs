@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Document OCR performance benchmark endpoints under Settings > Integrations.
 //!
 //! Strictly non-persistent (`persisted: false`) and read-only (`execution_authority: false`),

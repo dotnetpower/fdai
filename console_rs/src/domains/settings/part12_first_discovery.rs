@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! First resource discovery of an installation, read from the Core control plane.
 //!
 //! Core keeps the progress in memory. The Console adds nothing to it: when Core cannot answer, the

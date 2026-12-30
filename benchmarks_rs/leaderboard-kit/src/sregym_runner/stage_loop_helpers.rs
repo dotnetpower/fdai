@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Derives a sibling FDAI Benchmark Channel sub-endpoint URL (e.g. `verify-submission`,
 /// `topology-rca`, `t1-case`) from `channel_url`.
 #[must_use]

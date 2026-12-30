@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Expanded evidence uses the dashboard's existing color, type, and focus tokens. */
 .cs-dashboard-essential .de-evidence-body {
   display: grid;

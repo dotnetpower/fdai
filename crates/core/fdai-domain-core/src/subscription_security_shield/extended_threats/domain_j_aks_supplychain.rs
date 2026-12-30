@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain J: AKS, Containers, CI/CD, Supply Chain & Billing Abuse Detectors (`DET-100`..`DET-110`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

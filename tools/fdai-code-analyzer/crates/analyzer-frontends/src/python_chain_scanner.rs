@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Multi-File Python Flask Cross-Module Attack-Chain & Mitigation Scanner (`#![forbid(unsafe_code)]`).
 //!
 //! Groups sibling `.py` modules in the same application directory (`2..=8` files with cross-module imports

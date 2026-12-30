@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A question that names FDAI agents with `@`: their own records are read for it.
 //!
 //! The composer sends the chosen names in `asked_agents`, so no word of the question is guessed to be

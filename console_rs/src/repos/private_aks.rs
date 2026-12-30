@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live PostgreSQL repository for Private AKS Outbound Connector discovery, recommendation,
 //! operator configuration, and audited HIL approval submission in Console v1.
 //!

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   github_app = var.github.token_secret_id == ""
   github_secrets = local.github_app ? [{

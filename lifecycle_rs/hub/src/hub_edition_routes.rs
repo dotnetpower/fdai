@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Edition upgrade, stencil reconciliation, and transport-only entitlement handoff routes.
 
 use crate::hub_routes::{empty_resp, err_resp, json_resp, read_json_limited};

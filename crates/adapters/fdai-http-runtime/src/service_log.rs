@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The operation log of a service, readable in the Console.
 //!
 //! A service keeps its latest lines in memory and writes them to the `service_log` table every few

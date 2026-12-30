@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The first step of an Azure direct update: choose one of the FDAI installations found in Azure.
 // Typing a resource group stays possible for an installation that the search cannot see.
 import { useMemo, useState } from "preact/hooks";

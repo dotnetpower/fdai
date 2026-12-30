@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 — Full English Translation Catalog (69 screens + rules 21 sub-tabs + Canvas + 58 live tickers)
  * Loaded before `/assets/fdai-console-i18n.js` for O(1) exact lookups with zero mixed KO/EN fragments.
  */

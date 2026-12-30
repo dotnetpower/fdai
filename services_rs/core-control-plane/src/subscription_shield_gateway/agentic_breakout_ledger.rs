@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Long-Horizon (24h) Failure-to-Success Breakout Ledger, 30-Minute 5-Stage Ransomware
 //! Kill-Chain Tracker, Runtime Provenance Graph Alert Bridge (`provenance_anomaly.rs`), and
 //! 2-Hop Indirect Prompt Injection Taint-to-Sink Alert Bridge (`INV-12..INV-15`).

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_format_iso_utc_to_kst` split from `chat`.
 
 #[allow(unused_imports)]

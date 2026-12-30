@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Synthetic LLM usage exploration only; no provider access or billing inference. */
 (() => {
   "use strict";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Precision-hardened CVE-to-ontology canonical resource inference and word-boundary matching.
 //!
 //! Eliminates false positives (substring collisions like `"aks"` in `"leaks"`, `"network"` in

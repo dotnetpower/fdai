@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Shared by the direct Console installer and Lifecycle Hub's approved bootstrap.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 fdai_stat_mode_uid() {
   local path="$1"
   stat -c '%a:%u' "$path" 2>/dev/null || stat -f '%Lp:%u' "$path" 2>/dev/null

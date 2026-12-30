@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Short names of the rules. The English names of the subscription guard come from the catalog.
     const NAME = {
       "sub-shield.ap-01": ["인터넷에서 핵심 자산 접근 차단", ""],

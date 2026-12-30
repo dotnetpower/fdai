@@ -14,6 +14,10 @@
 #   CARGO_FLAGS              Extra cargo flags (default: --locked).
 #   FDAI_ANALYZER_CACHE_DIR  Cache root (default: ${XDG_CACHE_HOME:-~/.cache}/fdai-code-analyzer/bin).
 #   FDAI_ANALYZER_CACHE_KEEP Entries to keep, most recently used first (default: 8).
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

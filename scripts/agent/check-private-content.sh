@@ -15,6 +15,10 @@
 # that file only the secret patterns apply. Ids of cloud accounts are checked by `fdai-xtask check-public-ids`.
 # A finding names the kind and the place, never the value. Exit 1 means something was found.
 # FDAI_ALLOW_PRIVATE_CONTENT=1 skips the check once, for a value that is proven to be made up.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 [[ "${FDAI_ALLOW_PRIVATE_CONTENT:-0}" != "1" ]] || exit 0

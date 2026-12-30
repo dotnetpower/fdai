@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym v2 Turn-over-Turn Prompt Delta Compression, Compact Causal Bundle Projection,
 //! and Compact Turn-History Ring Buffer.
 //!

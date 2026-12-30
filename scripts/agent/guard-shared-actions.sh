@@ -7,6 +7,10 @@
 #
 # Like guard-primary-checkout.sh it prevents accidents and is not a security boundary: a command hidden
 # in another script is allowed. Exit 0 allows the command; exit 2 blocks it with the reason on stderr.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 payload="$(cat)"

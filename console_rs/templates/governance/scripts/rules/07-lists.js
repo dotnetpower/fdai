@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // The tabs that are plain lists: answers, monitoring, standards, vulnerabilities, and Azure recommendations.
     const nameSearch = (label, value) => search(T("이름 검색", "Search name"), label, value);
     const pickFilter = (k, label, options) => chooser("data-fpick", k, label, options, st.f[k]);

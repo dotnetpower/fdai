@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Registering normal work, so that mandatory monitoring alerts only on what is unusual.
 
 use super::*;

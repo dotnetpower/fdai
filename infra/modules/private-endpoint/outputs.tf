@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "private_endpoint_id" {
   value = azurerm_private_endpoint.this.id
 }

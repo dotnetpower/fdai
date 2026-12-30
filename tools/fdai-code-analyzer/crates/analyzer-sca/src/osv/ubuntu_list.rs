@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Chooses the Ubuntu advisories that say something about a container image.
 //!
 //! The Ubuntu archive is ten times larger than all others together, because it repeats each kernel

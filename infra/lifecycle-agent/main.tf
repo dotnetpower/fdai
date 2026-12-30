@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   agent_namespace = var.installation.agent_namespace
   service_account = "fdai-lifecycle-agent"

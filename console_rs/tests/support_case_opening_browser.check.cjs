@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the Azure support case-opening wait state. It assembles the chat engine
 // from its @include manifest, serves it with the shipped shared CSS from a loopback-only server,
 // renders one stored chat turn through the public engine API, clicks "Azure 지원 요청" and drives

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Enterprise Code Security (ASPM) Repository & Deterministic Local Scanner Runner.
 //!
 //! Connects `fdai_domain_core::code_security_enterprise` to:

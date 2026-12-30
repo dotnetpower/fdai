@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What waits for a person, what the agents published, and the captured browser evidence, read from
 //! PostgreSQL. `None` means that the read failed or that no database is configured. It is never an
 //! empty list.

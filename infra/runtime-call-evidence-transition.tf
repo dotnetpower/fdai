@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "runtime_call_evidence_transition" {
   description = "Require the protected runtime-call evidence updater to find its existing Inventory Job target."
   type        = bool

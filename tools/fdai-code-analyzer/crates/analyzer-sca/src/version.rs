@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ecosystem-aware deterministic version parsing and range comparison
 //! (SemVer for crates.io / npm / Go / NuGet, PEP 440 for PyPI, Maven comparator).
 

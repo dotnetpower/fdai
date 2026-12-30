@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # registry_source capability-mode toggle.
 #
 # Data-only module. Emits the base registry hostname + image prefix a

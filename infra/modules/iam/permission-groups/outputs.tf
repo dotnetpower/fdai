@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "role_definition_resource_ids" {
   description = "Map of FDAI group id (reader, operator, contributor) to Azure role_definition_resource_id."
   value = {

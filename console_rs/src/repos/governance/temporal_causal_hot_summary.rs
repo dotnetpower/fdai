@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP Submodule `repos::governance::temporal_causal_hot_summary`:
 //! Read-only PostgreSQL telemetry, bitemporal topology, empirical causal evidence,
 //! preventive guard gap, and HOT calibration/ticket summary exposed via

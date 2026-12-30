@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live Threat Detection Map HTTP API (`GET /api/v1/operations/threat-map`).
 //!
 //! Combines PostgreSQL direct threat telemetry (`ops_repo::fetch_threat_map`) with

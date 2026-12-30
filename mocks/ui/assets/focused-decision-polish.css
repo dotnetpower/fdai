@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Fifth focused pass: alternative states and operator decision support. */
 .decision-shelf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
 .decision-shelf article { min-width: 0; padding: 11px; border: 1px solid var(--cs-hairline); border-radius: 7px; background: var(--cs-card); }

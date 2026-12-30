@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live ARM / Resource Graph / Activity Log / Locks -> 148-Detector Extended Security Shield Bridge.
 //!
 //! Converts live read-only Azure telemetry payloads collected by `subscription_shield_collector`

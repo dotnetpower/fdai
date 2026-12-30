@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only view of the Azure Service Health events that Core tracks.
 //!
 //! The `state_kv` row of each scope is authoritative for status and completeness. The

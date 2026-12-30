@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_xtask::doc_anchors::{find_broken_anchors, find_broken_files, section_ids, slugify, BrokenLink};
 use fdai_xtask::issue_ops::{
     issue_fingerprint, label_for_hostname, select_next_issues, Issue,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export const AUDIT_ACTION_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   bootstrap_plan_created: ["Bootstrap plan created", "부트스트랩 계획 생성"],
   bootstrap_plan_approved: ["Bootstrap plan approved", "부트스트랩 계획 승인"],

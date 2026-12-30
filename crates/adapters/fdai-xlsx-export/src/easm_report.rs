@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Formula-safe executive Excel (`.xlsx`) workbook builder for External Attack Surface Management
 //! (EASM) triage reports (`EasmTriageReport`), shared by FDAI Console and CLI exports.
 #![forbid(unsafe_code)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What was already alerted, and what still has to be.
 //!
 //! A finding enters `pending` before the evidence behind it is marked as read, and leaves it only when

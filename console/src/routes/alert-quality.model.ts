@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Bounded alert-noise read contracts and inert proposal inputs, never authorization. */
 import { panelContractError, panelRecord } from "./panel-decode";
 import { isRfc3339Timestamp } from "../time-format";

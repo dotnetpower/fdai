@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The lists "작업 실행": running work, regular jobs, background work, automations and GPUs.
 // They must never call old, unknown or stopped work "running" or "done".
 const test = require("node:test");

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CodeQL Models-as-Data (MaD) Native YAML/CSV Loader + Built-in 8-Language Security Models.
 //!
 //! Natively ingests CodeQL-style `sourceModel`, `sinkModel`, `summaryModel`, and `neutralModel`

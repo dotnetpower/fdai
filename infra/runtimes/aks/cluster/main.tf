@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   name = "aks-${var.workload}-${var.environment}-${var.region_short}"
   cluster_resource_id = format(

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
   // Side panes of the chat. Left: conversations to go back to. Right: what this conversation asked
   // and which sources it used, then the operations figures and the answer settings.

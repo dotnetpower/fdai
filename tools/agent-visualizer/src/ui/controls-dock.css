@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 :root { --dock-bottom: 24px; --dock-toolbar-height: 38px; }
 .controls-dock {
   position: absolute; left: 32px; right: 32px; bottom: var(--dock-bottom);

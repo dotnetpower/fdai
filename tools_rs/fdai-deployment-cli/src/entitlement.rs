@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust cryptographic entitlement verifier and durable 30-day CLI trial engine for `fdaictl`.
 //!
 //! Security & licensing contract:

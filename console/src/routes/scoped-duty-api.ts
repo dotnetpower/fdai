@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** The six scoped-duty routes only: strict read projections and proposal-only, non-retrying writes. */
 import type { OperatorApiClient } from "../api";
 import { PANTHEON } from "./agents.model";

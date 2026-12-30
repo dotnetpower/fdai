@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Readable text and list rules of the operations screens (16-readable-text.js and shared/rule-text.js), run as shipped.
 const test = require("node:test");
 const assert = require("node:assert/strict");

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Subscription-wide preventive Azure Policy guardrails (`Deny` / `Audit` / `DeployIfNotExists`).
 # Blocks IaC-bypass creation of public IPs, public Storage/KeyVault/Postgres/ACR access,
 # local auth/shared keys, and missing Key Vault Purge Protection.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: what the AI model screen shows and what its detail drawer says. */
 (function () {
   "use strict";

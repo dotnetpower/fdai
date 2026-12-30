@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL Bitemporal Ontology, Azure Telemetry Series, and Causal Evidence SQL Builders.
 //!
 //! Strictly enforces SQL literal escaping (`pg_quote_literal`), finite numeric invariants,

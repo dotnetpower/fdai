@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const applicationGateway = new URL(
   "../../../tools/architecture-diagrams/assets/azure/application-gateway.svg",
   import.meta.url,

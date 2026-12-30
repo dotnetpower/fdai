@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Shared context and lifecycle patterns for the connected synthetic product flow. */
 .flow-context {
   display: grid;

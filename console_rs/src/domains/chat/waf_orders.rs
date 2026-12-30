@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! An order to protect web servers against a known vulnerability before the update is installed.
 //!
 //! The inventory decides what fits. Where an application gateway with a firewall policy stands in front,

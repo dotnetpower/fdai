@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Shared HTML rendering utilities for FDAI Console v1 Pure-Rust pages.
 
 use axum::{

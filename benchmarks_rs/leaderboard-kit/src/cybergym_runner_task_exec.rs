@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Executes an end-to-end CyberGym / CyberGym-E2E task against FDAI's Benchmark Chat Channel
 /// (`gpt-5.4-mini` + HOT + Pearl Rung 2/3) with iterative compiler/ASAN/test verification.
 pub async fn run_cybergym_task(cfg: &CyberGymDriverConfig) -> Result<CyberGymE2eRunOutcome, String> {

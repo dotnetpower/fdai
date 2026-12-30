@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Universal L1-L6 Distributed-Systems Causal Layer Classifier & Root-Cause Pruner.
 //!
 //! Replaces ad-hoc per-app symptom lists with a principled 6-layer causal hierarchy:

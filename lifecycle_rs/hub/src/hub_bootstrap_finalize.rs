@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Background deploy job runner and result finalization for Bootstrap executions.
 //!
 //! The final result is applied field-by-field to the *live* session under a single write lock

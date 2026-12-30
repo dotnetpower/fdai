@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5_slack_oauth_and_webhooks`: Tenant-owned Slack App
 //! (Manifest 1-Click + OAuth v2 `scope=incoming-webhook`) and non-secret
 //! one-way A2/A4 notification webhook channel management.

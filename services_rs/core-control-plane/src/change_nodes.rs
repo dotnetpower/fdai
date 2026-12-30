@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One way to store an observed change as a `Change` node with a link to its target.
 #![deny(clippy::all)]
 

@@ -3,6 +3,10 @@
 #
 # Genesis-image runners pin an older Terraform whose azurerm backend rejects the managed-identity
 # Azure CLI session that protected workflows use. Stop before any Azure, state, or provider work.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 readonly minimum_version="1.16.1"

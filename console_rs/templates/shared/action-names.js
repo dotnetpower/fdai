@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /** Names of the actions that FDAI can take: [Korean, English]. */
     const ACTION_NAMES = {
       "governance.action_mode_enforce": ["실제 변경 켬", "Real changes turned on"],

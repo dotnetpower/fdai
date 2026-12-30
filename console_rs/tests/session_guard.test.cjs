@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // A background request without a session must not replace the sign-in cookie of another tab.
 const test = require("node:test");
 const assert = require("node:assert/strict");

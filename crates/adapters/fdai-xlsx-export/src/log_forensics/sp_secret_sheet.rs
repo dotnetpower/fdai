@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dedicated Service Principal Secret & Credential Lifecycle Worksheet (`SP 시크릿 추적` / `SP Secret Tracking`)
 //! plus bilingual (`Ko`/`En`) descriptions for extended streaming detection categories.
 #![forbid(unsafe_code)]

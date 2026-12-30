@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The error lines that applications wrote. Core reads them from Log Analytics with one fixed query,
 //! because Core knows the workspaces that may be read and holds the access to them.
 

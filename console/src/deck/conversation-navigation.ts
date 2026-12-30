@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { conversationContextMode, conversationPath, type ConversationSummary } from "./conversation-sessions";
 
 interface ConversationNavigationActions {

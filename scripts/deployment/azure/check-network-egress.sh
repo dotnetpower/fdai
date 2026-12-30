@@ -11,6 +11,10 @@
 # With FDAI_NETWORK_TRACE=1 it also prints each Azure read as FDAI_NETWORK_COMMAND=<command>, so that
 # the Lifecycle Hub can show what runs now.
 # Exit 0: no check failed. Exit 1: at least one failed. Exit 2: invalid options.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/az-common.sh

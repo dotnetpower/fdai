@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 1: Identity, Session, OAuth, MFA/CA & Helpdesk Containment Engine (T01, T08, T09, T10).
 //!
 //! Deterministic T0 identity threat classification, ITSM ticket cross-verification for helpdesk

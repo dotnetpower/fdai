@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test } from "@playwright/test";
 
 test("real Python session exchange recovers from same-document launch and strips denied fragments", async ({ page, context }) => {

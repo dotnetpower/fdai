@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder chat builders - the pure, stateless half of the
  * conversational engine: the option-token grammar, chip builders, form/slot

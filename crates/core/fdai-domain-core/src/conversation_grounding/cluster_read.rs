@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What may be read inside a Kubernetes cluster for one question: fixed kinds of objects and the lines of
 //! one pod. Secrets, configuration maps and service accounts are no kind of this list.
 

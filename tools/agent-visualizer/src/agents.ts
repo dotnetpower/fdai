@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { copy, FAMILY_COLORS, type Agent, type AgentId } from "./model";
 
 /** Curated visual positions and capability labels, not runtime bindings or a call graph. */

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP Submodule `azure_inventory_observer::delta_changes`:
 //! Consumes Azure Resource Graph `resourcechanges` delta rows (`change_window::resource_changes_kql`)
 //! into first-class `Change` ontology nodes (`change_targets_resource` links strictly when the

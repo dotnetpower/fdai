@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Runs inside the Azure runner VM. Arguments are base64 encoded so the local
 # command shell never interprets GitHub tokens or runner coordinates.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO="$(printf '%s' "${1:?repository payload is required}" | base64 -d)"

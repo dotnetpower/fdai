@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Exhaustive positive (every rule fires) and negative (0% false-positive benign calibration)
 //! unit tests for the 136-rule Authoritative Pure-Rust Threat Signature Engine.
 #![forbid(unsafe_code)]

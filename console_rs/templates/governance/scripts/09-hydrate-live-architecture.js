@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function hydrateLiveWorkflows(payload) {
       if (!payload) return;
       if (localWorkflowDraftActive) return;

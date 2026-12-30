@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One situation that must be reported and one ordinary situation that must stay quiet, for every
 //! mandatory control. A new control without both fails here.
 #![forbid(unsafe_code)]

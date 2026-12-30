@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Reference consumer for the `disk_provisioning` capability-mode toggle.
 #
 # This is the copy-paste pattern a fork wires into its own compute module so

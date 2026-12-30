@@ -15,6 +15,10 @@
 #   plain  : one CIDR per line (default)
 #   tfvars : ops_address_space = "..." / app_vnet_address_space = "..." (when --count 2)
 #   json   : JSON array of selected CIDR strings
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 SUBSCRIPTION_ID=""

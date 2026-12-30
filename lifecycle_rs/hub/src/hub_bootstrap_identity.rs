@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure VM Managed Identity (System-Assigned & User-Assigned) sign-in,
 //! identity-key discrimination, and zero-Graph ARM JWT `oid` extraction.
 

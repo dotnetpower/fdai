@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Embedded deploy-asset tree materialization and private runtime directories for Bootstrap.
 //!
 //! The deploy scripts resolve `ROOT="$(dirname "$0")/../../.."`, so running a lone script from a

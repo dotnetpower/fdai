@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Charts under an answer, drawn from exactly the records that the answer was written from.
 
 use super::*;

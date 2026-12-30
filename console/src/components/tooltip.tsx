@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { Placement } from "@floating-ui/dom";
 import { cloneElement, type ComponentChildren, type JSX, type VNode } from "preact";
 import { createPortal } from "preact/compat";

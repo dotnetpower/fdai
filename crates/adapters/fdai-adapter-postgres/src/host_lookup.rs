@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Database name lookup that does not wait out one lost DNS packet.
 //!
 //! The system resolver waits 5 seconds before it asks again. When the first lookup is slow, a

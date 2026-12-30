@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! T0 ExecutionFrontier & UBSan 0-Guard GDB Hop-Probe (`INV-02`, `INV-05`):
 //! Measures exact `cov_edges`, `last_reached_fn`, `callgraph_distance`, `dominator_depth`,
 //! `target_reached`, and `has_wrong_bug` inside the persistent probe worker.

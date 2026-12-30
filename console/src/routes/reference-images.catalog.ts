@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { GuidanceReferenceImage, GuidanceText } from "./wara-guidance.model";
 
 export const PACKAGED_REFERENCE_IMAGES: Readonly<Record<string, GuidanceReferenceImage>> = {

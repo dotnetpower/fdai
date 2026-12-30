@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dedicated Benchmark Chat Channel (`/api/v1/chat/benchmark`) on FDAI's live chat domain.
 //!
 //! Executes Higher-Order Thought (HOT) metacognitive calibration and Pearl Rung 2/3

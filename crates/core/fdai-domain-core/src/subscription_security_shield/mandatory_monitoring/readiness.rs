@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Policy-Dependent Operational Readiness & Non-Operating Visibility Engine.
 //!
 //! Guarantees that no mandatory security control ever silently reports false-green

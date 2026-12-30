@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A stand-in model server that refuses, breaks off or answers, to see what the operator service does.
 
 use super::*;

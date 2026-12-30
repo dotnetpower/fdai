@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! FDAI Universal Agent Architecture Bridge:
 //! 1. **T1 Cross-Episode Case Memory (`T1CaseMemoryStore`)** — benchmark-agnostic verified pattern
 //!    reuse (`benchmark_id` / `task_id` / app names stripped; `self_reward == 0.0` enforced).

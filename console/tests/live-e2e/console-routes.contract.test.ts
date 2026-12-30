@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";

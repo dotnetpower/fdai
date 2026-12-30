@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure resources and what they depend on.
 
 use super::properties::{asked_settings, setting_lines};

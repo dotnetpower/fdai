@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust operational, CI, Azure deployment, drift, and service-lifecycle CLI modules.
 //! Consolidates all migrated operational tooling with zero Python runtime dependency.
 #![forbid(unsafe_code)]

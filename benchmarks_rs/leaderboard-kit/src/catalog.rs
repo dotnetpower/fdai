@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Canonical catalog of official AI agent benchmark leaderboards (verified 2026-12).
 
 use serde::{Deserialize, Serialize};

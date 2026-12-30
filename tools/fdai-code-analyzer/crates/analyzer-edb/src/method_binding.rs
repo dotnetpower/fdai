@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Decides whether a method call can bind to a candidate function when only names are known.
 //!
 //! A bare method name says little: `payload.get("x")` on a JSON value and `Registry::get` share a

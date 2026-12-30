@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The agent registry: 15 agents, the topics each one owns, and the topics each one receives.
 
 use serde::{Deserialize, Serialize};

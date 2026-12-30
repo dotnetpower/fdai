@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Server-backed Resource selection for the read-only Impact scope query. */
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";

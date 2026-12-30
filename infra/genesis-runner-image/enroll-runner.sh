@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Read one short-lived GitHub registration token from stdin. Never accept it as an argument.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 ulimit -c 0

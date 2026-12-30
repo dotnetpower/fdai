@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain L (`AP-28`, `DET-122`..`DET-132`): Proactive Outage Prevention & Resilience Drift.
 //! Pure-Rust, zero-I/O, zero-serde deterministic detectors preventing top Azure operational outages.
 #![forbid(unsafe_code)]

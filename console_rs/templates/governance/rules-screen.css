@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Operating rules screen. Its scripts are in governance/scripts/rules. */
 #rx{--gap:28px;max-width:1240px;margin:0 auto;padding:8px 0 72px;color:var(--cs-text);font-family:var(--cs-font);width:100%;box-sizing:border-box}
 #rx *{box-sizing:border-box}

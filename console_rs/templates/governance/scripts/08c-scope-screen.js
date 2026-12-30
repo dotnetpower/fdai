@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ── Managed scope: what FDAI reads and what it may change ─────────────── */
     const govScopeState = { payload: null, page: 1, size: 25, sort: null, empty: "" };
     const scopeTx = (ko, en) => window.FdaiParts.tx(ko, en);

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useState } from "preact/hooks";
 import { hubApi, type InstallationDetail, type ReleaseInventoryItem } from "../api";
 import { visibleStandardChannels } from "../channels";

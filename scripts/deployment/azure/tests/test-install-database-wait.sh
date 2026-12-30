@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # The installer waits for a large database, but not for a job that never starts, and it keeps the Lifecycle Hub informed.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT

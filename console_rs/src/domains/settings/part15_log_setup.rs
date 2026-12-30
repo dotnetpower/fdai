@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Turning on the logs that detection needs. An administrator signs in to Microsoft in their own
 //! browser, and the browser asks Azure for the change with that sign-in. The Console never gets
 //! the sign-in: it says what to change, and records who changed it.

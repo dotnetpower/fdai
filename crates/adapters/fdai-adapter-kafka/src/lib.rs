@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Kafka Binary Wire Protocol (+TLS, Produce/Fetch/OffsetCommit, Timeouts) Adapter.
 use fdai_ports::EventBusConsumerPort;
 use rustls::pki_types::ServerName;

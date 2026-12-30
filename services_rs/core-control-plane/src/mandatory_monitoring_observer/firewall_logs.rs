@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads the logs of firewalls from any vendor.
 //!
 //! The vendors share the Common Event Format but not its words: one says `accept`, the next

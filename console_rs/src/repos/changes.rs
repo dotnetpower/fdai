@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Change Management Repository (`console_rs/src/repos/changes.rs`).
 //!
 //! Bridges `fdai-contracts::change_management`, `fdai-domain-core::change_management`,

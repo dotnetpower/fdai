@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads network flow logs directly from the storage account that Azure writes them to.
 //!
 //! Traffic Analytics copies the same records into a workspace and costs several times the log itself.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tells a credential value from the text that only names its format.
 //!
 //! Detectors, validators and error messages hold token prefixes (`"xoxb-"`, `"ghp_"`) and PEM headers.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5_detect_situational_trigger` split from `pantheon_deliberation`.
 
 #[allow(unused_imports)]

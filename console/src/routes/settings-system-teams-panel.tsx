@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type preact from "preact";
 import type { OperatorApiClient } from "../api";
 import type { AuthContext } from "../auth";

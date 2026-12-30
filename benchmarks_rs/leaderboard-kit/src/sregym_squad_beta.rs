@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![forbid(unsafe_code)]
 
 //! Generalized Pure-Rust T0 probes and deterministic healers for:

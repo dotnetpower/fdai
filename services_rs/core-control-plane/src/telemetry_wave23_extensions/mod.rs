@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 2 + Wave 3 Governed Telemetry Runtime Extensions (`core-control-plane`).
 //!
 //! Provides:

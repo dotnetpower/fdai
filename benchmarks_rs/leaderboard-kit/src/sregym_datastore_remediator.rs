@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Smart feature-flag consumer restart guard & MongoDB authentication T0 remediator.
 //!
 //! 1. Prevents blind restarts of healthy Ready JVM/Kafka consumers after `flagd` updates

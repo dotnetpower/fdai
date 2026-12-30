@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: what the four setup screens say.
  *
  * Turns the answers of the setup APIs into rows and drawer texts for deployment, monitoring scope,

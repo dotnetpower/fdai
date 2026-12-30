@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
     /* Operational reports. */
     #evRepViews .fp-chip[aria-selected="true"] { border-color: var(--sig-live); background: var(--sig-live-soft); color: var(--sig-live-text); font-weight: 700; }
     .rp-title { margin: 0; color: var(--cs-text); font-size: var(--fp-text-title); font-weight: 700; line-height: 1.35; }

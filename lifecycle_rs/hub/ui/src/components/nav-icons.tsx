@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * SVG glyphs for the sidebar's two nav items. Same line-icon convention as
  * console/src/components/rail-icons.tsx (``currentColor`` stroke, no fill), sized

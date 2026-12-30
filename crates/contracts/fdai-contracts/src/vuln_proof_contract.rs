@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Canonical Proof-Carrying Vulnerability Finding & Fail-Closed Traversal Budget Contracts.
 //!
 //! Single source of truth shared across static analysis (`fdai-code-analyzer`), domain core

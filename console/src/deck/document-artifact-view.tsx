@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useState } from "preact/hooks";
 import type { ConversationDocumentArtifact } from "./backend-types";
 import { chatUrl, requestHeaders } from "./backend-endpoints";

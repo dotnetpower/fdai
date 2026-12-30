@@ -9,6 +9,10 @@
 #   3. --replace refuses while a client is connected, then switches and keeps the old database;
 #   4. a damaged backup, and a restore that differs from the backup, are refused;
 #   5. a new server without any FDAI role accepts the backup (lost volume).
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

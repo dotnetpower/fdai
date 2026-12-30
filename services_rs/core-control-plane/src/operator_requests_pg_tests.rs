@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks the shared operator API on a real database: what a person asks for on an incident is
 //! stored before the answer and takes effect, and a list never hides a failed read.
 #![allow(clippy::expect_used, clippy::panic)]

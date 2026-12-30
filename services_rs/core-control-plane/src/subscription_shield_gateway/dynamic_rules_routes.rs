@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Operator-authenticated HTTP routes for Dynamic Threat-Intelligence AST Rules & Hot-CVE Fast-Path
 //! (`GET /threat-intel/dynamic-rules`, `POST .../promote`, `POST .../report-fp`, `POST /threat-intel/hot-cves`).
 #![forbid(unsafe_code)]

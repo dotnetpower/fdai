@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useState } from "preact/hooks";
 
 /** What one environment said about itself after its last installation or update. */

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Attack paths and posture of every observed subscription, from the stored ontology graph.
 
 use super::cross_subscription_graph::{CrossSubEdge, CrossSubNodeMeta};

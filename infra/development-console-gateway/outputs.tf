@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "console_static_web_app_id" {
   description = "Static Web App resource id used by the bounded Console publisher."
   value       = module.console.static_web_app_id

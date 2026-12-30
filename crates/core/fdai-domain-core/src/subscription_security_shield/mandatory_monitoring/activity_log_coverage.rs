@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Activity Log multi-workspace coverage overlay (read-in-place, never copy).
 //!
 //! Customers route subscription Activity Logs to several existing Log Analytics workspaces. The

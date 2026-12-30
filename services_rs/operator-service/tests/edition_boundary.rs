@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Edition boundaries must hold on the fully composed Operator router, including the shared
 //! console dispatcher that serves every route the service does not register itself.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CycloneDX 1.5 SBOM Generator & License Policy Evaluator (`sbom.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};

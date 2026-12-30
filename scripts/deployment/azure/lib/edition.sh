@@ -5,6 +5,9 @@
 # Sourced by update-console-azure.sh, which provides app_env_json, set_app_env, APP_NAMES, CURRENT_IMAGES,
 # T_COMP, T_NAME and T_TGT_IMG.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 EDITION_WANTED=""
 EDITION_PENDING=0
 EDITION_CHANGED=0

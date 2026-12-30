@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: the connection list of the integrations screen and what its detail drawer says.
  * 04 reads /api/v1/settings/integrations, 07 the sent alerts, 12 the Azure alert intake, 13 and 14 the mail
  * connection. They hand their answers over; the forms of the other tabs are wired in 02a, 02b and 12 to 15. */

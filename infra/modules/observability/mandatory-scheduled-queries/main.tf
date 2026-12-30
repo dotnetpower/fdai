@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Mandatory Scheduled Query Rules v2 (KQL) & AOAI Dynamic Metric Alerts
 # Hardened Waves 1-3: covers Table 1 (Failed Recon, filtered AL-12/AL-17/AL-18), Table 2 (#1, #2 split by CI/CD caller, #3a),
 # Table 3 (#1, #2, #3, #4, #7, #8, #9, #10 incl. 401/429 dynamic metric alert), and the extended ex-12..ex-15.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // rewrite-links.mjs - remark plugin that rewrites Markdown links so
 // cross-file navigation works on the deployed site.
 //

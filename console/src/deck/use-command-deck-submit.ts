@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useCallback } from "preact/hooks";
 import { t } from "../i18n";
 import { modelCallLabel } from "./model-call-text";

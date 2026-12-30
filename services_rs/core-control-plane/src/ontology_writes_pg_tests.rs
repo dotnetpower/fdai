@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks that every graph write uses declared types and connects what the link type declares.
 #![allow(clippy::expect_used, clippy::panic)]
 

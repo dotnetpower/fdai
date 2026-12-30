@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! True Axum 0.8 + Tokio + Tower-HTTP CORS + Native SSE + Console SPA + Auth/RBAC Runtime.
 
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // System diagnostics: the health check of FDAI itself, its status code, and the diagnostic file.
 (() => {
   const byId = (id) => document.getElementById(id);

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Squad Alpha Round 4 (`sregym_squad_alpha_r4`) — Diagnosis-Sharpening Probes & T0 Healers.
 //!
 //! Pure-Rust (`#![forbid(unsafe_code)]`, Rust 2021, zero `.expect()`/`.unwrap()`, zero Python)

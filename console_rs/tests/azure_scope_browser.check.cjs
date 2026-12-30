@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the Settings "Azure scope" onboarding flow. It assembles the shipped
 // settings template from its @include manifest, serves it with the shipped shared CSS and shell
 // from a loopback-only server at the real route (/settings/provision?view=onboarding), and drives

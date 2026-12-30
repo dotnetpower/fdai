@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Disk-backed persistence and restart hydration for Lifecycle Hub bootstrap checkpoints.
 //!
 //! Stores strictly non-secret execution checkpoint metadata (`RetainedExecutionPlan`,

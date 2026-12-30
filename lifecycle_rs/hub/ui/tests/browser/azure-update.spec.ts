@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type Page } from "@playwright/test";
 import { GROUP, liveJob, rollout, serveUpdateHub, stageLog, SUB, updateJob } from "./azure-update-fixture";
 

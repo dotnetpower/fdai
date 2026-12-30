@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { Tooltip } from "../components/tooltip";
 import type { DocumentVersionSummary } from "../ingestion-api";
 import { knowledgeText, type KnowledgeMessageKey } from "./knowledge-sources.i18n";

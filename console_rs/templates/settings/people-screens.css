@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Settings: general, AI models, people and access, integrations on the shared parts (data-parts).
    Builds on .sl-setup of setup-screens.css. */
 .sl-people .fp-card { min-width: 0; }

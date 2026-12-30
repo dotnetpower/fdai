@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 mod pr_delivery;
 
 fn run_parallel_rust_gates(root: &std::path::Path) -> Result<(usize, usize, usize), String> {
@@ -100,6 +103,7 @@ fn main() {
             let anchors = fdai_xtask::doc_anchors::check_doc_anchors(&root)?;
             fdai_xtask::public_ids::check_public_ids(&root)?;
             fdai_xtask::plain_terms::check_plain_terms(&root)?;
+            fdai_xtask::license_headers::check_license_headers(&root)?;
             let addresses = fdai_xtask::external_addresses::check_external_addresses(&root)?;
             let translations = fdai_xtask::repo_contracts::check_translations(&root)?;
             let paths = fdai_xtask::repo_contracts::check_named_paths(&root)?;

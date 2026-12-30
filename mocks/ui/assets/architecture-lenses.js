@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Architecture lenses change presentation only; they never change the stored synthetic topology. */
 (function () {
   "use strict";

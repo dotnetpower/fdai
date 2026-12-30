@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // FDAI - UI Cells mock.
 //
 // A WebGL2 view of a hierarchical tree (WAF pillars / topology / severity)

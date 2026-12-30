@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks";
 import type { OperatorApiClient } from "../api";
 import { loadConfig } from "../config";

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "name" {
   description = "Document Intelligence account name."
   value       = azurerm_cognitive_account.document_intelligence.name

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SQL predicates that the Core and the Console share, so one incident or approval request never
 //! has two states on two screens.
 

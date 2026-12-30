@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Knowledge source and governed-ingestion workspaces. */
 .cs-knowledge-surface {
   --kw-attention-bg: color-mix(in srgb, var(--cs-terracotta) 6%, var(--cs-card));

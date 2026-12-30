@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`change_management`).
 //! Layer: L6/L7 | Domain: autonomous_synth/change_management
 //! Goal: FDAI 상용 수준 Change Management의 순수 Serde 데이터 계약 구조체와 검증·다이제스트 헬퍼.

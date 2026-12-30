@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The 15 Pantheon agents: who they are, which topics they own, and how they decide.
 //!
 //! This crate has no I/O. The core service stores and delivers the events, and calls the decision

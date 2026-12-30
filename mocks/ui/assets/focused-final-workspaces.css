@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Final focused pass: audit, rules, ontology, impact coverage, and RCA states. */
 .audit-workbench { grid-template-columns: 290px minmax(0, 1fr); }
 .audit-record { grid-template-columns: minmax(0, 1fr) auto; }

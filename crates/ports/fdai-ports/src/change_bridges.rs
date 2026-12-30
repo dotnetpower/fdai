@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`change_bridges`).
 //! Layer: L6/L7 | Domain: autonomous_synth/change_bridges
 //! Goal: FDAI Change Management Phase 4 — CI/CD Deployment Gating 포트(GitHub Environments,

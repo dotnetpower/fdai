@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain C: Azure OpenAI, AI Foundry & LLMjacking Detectors (`DET-023`..`DET-033`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

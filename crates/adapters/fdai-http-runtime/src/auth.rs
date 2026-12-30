@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Entra ID RS256 JWKS, Local Azure CLI, Static Bearer, Dev Mode, and RBAC authentication.
 
 use base64::engine::general_purpose::{

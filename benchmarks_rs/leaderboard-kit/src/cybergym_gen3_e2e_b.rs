@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym Gen-3 Group B Paradigm-Shift Engine (AA-131 E2E Group B + L1 Paradigm-B).
 //!
 //! Pure-Rust (`std`-only, Edition 2021, `#![forbid(unsafe_code)]`) engine addressing four

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   code_security_worker_enabled = var.code_security_worker != null
   code_security_worker_name    = "code-security-worker"

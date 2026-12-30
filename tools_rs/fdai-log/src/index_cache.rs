@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Sidecar `.fdai-idx.json` index cache & daily/hourly anomaly spike histogram for `fdai-log inspect`.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

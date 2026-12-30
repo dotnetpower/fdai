@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Figures of the live monitoring screen, split by subscription.
 //!
 //! Every activity count on the screen comes from [`live_events_sql`], so the heatmap, the one-day

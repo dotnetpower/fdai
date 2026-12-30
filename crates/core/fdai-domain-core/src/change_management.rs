@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`change_management`).
 //! Layer: L6/L7 | Domain: autonomous_synth/change_management
 //! Goal: FDAI 상용 수준 Change Management 코어 엔진 — CR 상태 머신, 5대 규칙 기반 게이트,

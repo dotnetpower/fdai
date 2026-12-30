@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Crash-safe owner-only (0600) atomic file replacement shared by the installation key store
 //! and the transition journal: create temp (0600) -> write -> fsync -> rename -> fsync dir.
 

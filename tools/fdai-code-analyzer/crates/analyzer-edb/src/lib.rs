@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Columnar u32 interned EDB, CSR relation store, Roaring-style sparse bitset,
 //! safe disk-spill arena, and deterministic hard RSS watermark budgets.
 #![forbid(unsafe_code)]

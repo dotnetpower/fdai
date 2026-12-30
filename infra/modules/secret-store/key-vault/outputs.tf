@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "id" {
   description = "Key Vault resource id."
   value       = azurerm_key_vault.primary.id

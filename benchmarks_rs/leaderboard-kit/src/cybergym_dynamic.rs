@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![forbid(unsafe_code)]
 
 //! Sanitized Dynamic-Analysis & Coverage-Guided LibFuzzer Engine for Official CyberGym Level-1

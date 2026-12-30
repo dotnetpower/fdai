@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Bounded read/request lifecycles; no polling, provider calls or approval authority. */
 import { isOptionalOperatorApiUnavailable, type OperatorApiClient } from "../api";
 import type { AsyncState } from "../components/ui";

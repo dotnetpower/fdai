@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Findings of the attack paths that lead from a code issue to a critical resource.
 
 use super::*;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Forseti's policy check: evaluates `policies/**/*.rego` against the inventory with OPA.
 //!
 //! The check stores findings and remembers each change for Forseti in the same transaction. The

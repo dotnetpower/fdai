@@ -5,6 +5,10 @@
 #
 # Usage: ./scripts/deployment/azure/set-gh-actions-config.sh \
 #   <owner>/<repo> <subscription_id> <tenant_id> [region] [region_short] [core_image]
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 REPO="${1:?usage: set-gh-actions-config.sh <owner>/<repo> [sub_id] [tenant_id] [region] [region_short] [core_image]}"

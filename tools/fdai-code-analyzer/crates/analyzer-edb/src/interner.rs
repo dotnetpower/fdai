@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Columnar `u32` string interner and deterministic Pure-Rust SHA-256 / FNV-1a64 digests.
 
 use std::collections::HashMap;

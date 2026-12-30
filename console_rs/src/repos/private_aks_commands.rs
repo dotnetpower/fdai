@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the commands of the observer installation, and guards those that change Azure.
 //!
 //! The Console runs this installation itself, with its own Azure sign-in. It does not go through

@@ -1,6 +1,10 @@
 # shellcheck shell=bash
 # Helpers of the two suites for changes made by hand: an installation as the last run left it, and checks of the output.
 # Source it after update-console-mocks.sh.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 SUB=11111111-2222-3333-4444-555555555555
 VNET="/subscriptions/$SUB/resourceGroups/rg-fdai-mock/providers/Microsoft.Network/virtualNetworks/vnet-spoke"
 HUB="/subscriptions/$SUB/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub"

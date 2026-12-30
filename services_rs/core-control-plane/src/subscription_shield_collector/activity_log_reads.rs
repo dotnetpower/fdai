@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Activity Log of one subscription for the detection rules of the shield.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

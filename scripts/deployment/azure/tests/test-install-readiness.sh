@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Offline tests for lib/install-readiness.sh: problems that must show before an installation starts.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

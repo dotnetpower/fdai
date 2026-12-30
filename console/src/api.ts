@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Operator API client. The console makes exactly three kinds of GET call
  * against the API defined in `services/core-control-plane/src/fdai/delivery/operator_api/main.py`.

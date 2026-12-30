@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer 3 (Out-of-Process Hard Cap, Distributed Lease Ledger & Owner SoD Governance)
 //! for FDAI's 3-Layer Zero-Disruption LLM Over-Invocation Defense.
 //!

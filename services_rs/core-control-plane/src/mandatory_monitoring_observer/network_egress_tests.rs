@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Invented records of several firewall makers. No real customer, network, or log is used.
 use fdai_http_runtime::serde_json::json;
 

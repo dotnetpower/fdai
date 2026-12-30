@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ==================== 11. URL = VIEW STATE SYNC (ALL 15 OPERATIONS PANELS) ==================== */
     let opsUrlRestoring = false;
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! HOT ToT Multi-Sweep Reverse Symbol-Alias Causal Bridge & 2-Tier Public Library API Root Classifier (`hot_causal_bridge.rs`).
 //!
 //! Bridges disconnected DFG edges in unseen libraries/frameworks via bounded symbol-alias/field/container

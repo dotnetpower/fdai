@@ -8,6 +8,10 @@
 #
 # Requires: az, terraform, python3, explicit AZURE_SUBSCRIPTION_ID/AZURE_TENANT_ID,
 # and a bootstrap.tfvars filled in (see bootstrap.tfvars.example).
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

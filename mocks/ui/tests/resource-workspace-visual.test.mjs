@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Resource mock presentation, state honesty and accessible bounded interaction checks. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";

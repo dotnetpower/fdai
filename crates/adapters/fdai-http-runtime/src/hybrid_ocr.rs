@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hybrid Pure-Rust PDF native parser + pixel-accurate boxed OCR fallback +
 //! optional Pure-Rust Candle Table Transformer visual table recovery + benchmark runner.
 

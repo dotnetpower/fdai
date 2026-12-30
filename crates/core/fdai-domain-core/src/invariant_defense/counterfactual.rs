@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pillar 5: Unsupervised Abductive Invariant Miner + 3-Way Counterfactual Self-Falsifier
 //! + Adversarial Confounder Falsifier.
 //!

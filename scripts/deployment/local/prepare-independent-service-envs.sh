@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Generate private local environments for the independent ingestion and Executor services.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

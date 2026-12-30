@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Daemon runtime support for Lifecycle Agent: exponential backoff with jitter, a heartbeat
 //! file touched after every successful cycle, and an optional tiny `GET /healthz` endpoint
 //! (200 while the last successful cycle is fresh, 503 once it goes stale).

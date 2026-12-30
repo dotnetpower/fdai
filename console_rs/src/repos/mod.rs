@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Typed, schema-grounded PostgreSQL repository modules for all Console v1 domains.
 
 pub mod advisor;

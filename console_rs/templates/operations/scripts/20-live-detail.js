@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- LIVE MONITORING: WHAT THE DETAIL PANEL OF AN ITEM EXPLAINS ---------------- */
     // <fdai-ops-live-detail-logic>
     /** Texts are `[Korean, English]`. Records of agents that `LIVE_AGENT_RECORDS` does not name. */

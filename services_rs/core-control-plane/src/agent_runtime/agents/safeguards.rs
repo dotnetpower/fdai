@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Collects what must be known before a change may start: when it has to stop, which resources it
 //! reaches, and whether an undo of the same kind was seen to work.
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   "수신 대상: 관측 수집기 (Heimdall) (로그인 계정)": "Recipient: Observation Collector (Heimdall) (signed-in account)",
   "수집 8s": "Ingested in 8s",
   "수집 대기": "Pending ingestion",

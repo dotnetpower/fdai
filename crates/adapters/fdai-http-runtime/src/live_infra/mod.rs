@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Real PostgreSQL (`PgWireClient`) query layer and Redpanda/Kafka (`KafkaWireClient`)
 //! background consumer -> Axum SSE broadcast relay with bounded queries and safe fallback.
 

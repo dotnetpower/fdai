@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Axum library root for FDAI Console v1 (`fdai-console-v1`).
 
 #![recursion_limit = "256"]

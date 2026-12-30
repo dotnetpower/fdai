@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Tenant-Owned Slack App (Manifest 1-Click + OAuth v2 incoming-webhook) & Masked Webhook Quick-Connect
     let latestSlackOauthState = null;
     function detectWebhookProviderClient(raw) {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { KnowledgeSourceCard } from "../components/domain-primitives";
 import { StatusBadge } from "../components/status-badge";
 import { PageHeader, UnavailableState } from "../components/ui";

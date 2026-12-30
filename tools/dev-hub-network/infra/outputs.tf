@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "subscription_id" {
   description = "Subscription that owns the hub."
   value       = data.azurerm_client_config.current.subscription_id

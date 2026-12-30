@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 10: Integrated 7-Stage Security Pipeline Orchestrator (`security_pipeline_orchestrator.rs`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

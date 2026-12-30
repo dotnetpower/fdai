@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { resolvePreview } from "../../../../hub/ui/src/design-previews/model";
 
 const route = resolvePreview("release", window.location.pathname);

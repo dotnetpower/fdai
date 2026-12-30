@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Fail-closed Azure 2x2 Bootstrap execution engine for Lifecycle Hub (`/setup`).
 //!
 //! Responsibilities:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust 0-CVE Deep Container Image Security Analyzer (`analyzer-image`).
 //!
 //! Surpasses Azure Container Registry (Defender for Containers) across 7 orthogonal pillars:

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   role_name = "FDAI VM Forensic Snapshot Reader ${substr(sha256(lower(var.target_scope_id)), 0, 8)}"
 }

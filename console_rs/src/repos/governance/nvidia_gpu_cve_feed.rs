@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Official NVIDIA GPU Display Driver CVE Feed (NVD API v2.0) & Azure NVIDIA GPU VM Crosswalk.
 //!
 //! Responsibilities:

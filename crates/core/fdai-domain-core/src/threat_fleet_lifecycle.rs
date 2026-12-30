@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-Subscription Fleet Threat Coverage, Independent Effect Verification,
 //! and Shadow-to-A3-E Promotion/Recall Lifecycle (Wave 6).
 //!

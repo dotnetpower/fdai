@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Outside-In login/VPN portal x Entra Conditional Access / spray correlation,
 //! sub-5-minute public-exposure-to-containment T0 shadow proposals, and the three
 //! governed Entra identity containment ActionType safeguard validators.

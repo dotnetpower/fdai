@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Subscription-wide Mandatory Activity Log Alerts: one rule per control and routing class.
 #
 # Azure allows 100 Activity Log Alert rules per subscription and the limit cannot be raised, so the

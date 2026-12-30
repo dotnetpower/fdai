@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Differential Oracle Pre-Screening & Per-Task Signature Cache (`W2-18`..`W2-24`).
 //!
 //! Avoids burning 2-6 minutes pulling multi-GB `-fix` Docker images or re-verifying known

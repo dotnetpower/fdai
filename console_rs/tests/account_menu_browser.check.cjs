@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the header account menu: shipped shell and CSS, fixture identity API.
 //
 // Run: node console_rs/tests/account_menu_browser.check.cjs

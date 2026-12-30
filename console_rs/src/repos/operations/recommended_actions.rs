@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Changes that the agents recommend and that nobody has to approve. Reads only.
 //!
 //! An edition without the approval queue asks nobody. Thor keeps the change as `recommended` until

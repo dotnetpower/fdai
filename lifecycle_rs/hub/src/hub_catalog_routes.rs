@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hardened catalog, Release Hub, offline bundle, local channel, and config/native routes for Lifecycle Hub.
 
 use crate::hub_catalog::{

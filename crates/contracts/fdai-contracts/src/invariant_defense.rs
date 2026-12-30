@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Shared Zero-I/O contracts for the unified Invariant Defense architecture
 //! spanning Cloud FDAI (`fdai-domain-core`) and On-Premises DFIR / Companion (`fdai-log-win`).
 //!

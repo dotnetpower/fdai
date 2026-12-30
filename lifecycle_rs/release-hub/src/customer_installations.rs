@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use crate::hub_routes::{check_same_origin_mutation, err_resp, json_resp, read_strict_json_body};
 use crate::hub_state::{
     is_hex_len, is_valid_semver, is_valid_sha256_digest, is_valid_uuid, sha256_hex, CatalogError,

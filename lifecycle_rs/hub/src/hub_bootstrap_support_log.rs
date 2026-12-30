@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Minimal, deterministic-pseudonymized install support log builder for Lifecycle Hub bootstrap.
 //!
 //! Produces a compact, memory-only diagnostic snapshot safe for customer environments with

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { KpiCard, KpiGrid, StatusPill } from "../components/ui";
 import { displayValue, processTone, type RenderedWidget } from "./processes.model";
 import { asRecord, asRows, boundedRatio, finiteNumber, percent } from "./process-view-widget-utils";

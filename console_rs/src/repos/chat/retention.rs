@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deletes old conversations, only while an operator has set a period. Without one nothing is deleted.
 
 use super::*;

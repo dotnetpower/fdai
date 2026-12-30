@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Runs as root inside a CI VM. TOKEN, REPO, RUNNER_NAME, and RUNNER_LABEL arrive as
 # environment variables from Azure Run Command.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 for _ in $(seq 1 120); do

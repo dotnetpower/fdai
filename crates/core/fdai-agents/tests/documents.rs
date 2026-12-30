@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The documents describe the registry for people. These tests fail when the two differ.
 #![allow(clippy::expect_used, clippy::panic)]
 

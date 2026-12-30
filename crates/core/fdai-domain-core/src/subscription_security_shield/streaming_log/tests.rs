@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Streaming log evaluator unit tests (SRP test module).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

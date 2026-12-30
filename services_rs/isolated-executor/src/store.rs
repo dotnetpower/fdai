@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keeps dry runs, executions, and target locks in PostgreSQL.
 //!
 //! An execution is reserved before the provider is called and every later step is one more audit

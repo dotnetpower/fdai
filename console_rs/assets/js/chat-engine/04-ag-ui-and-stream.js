@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* 6b. Zero-Dependency Declarative AG-UI Visuals Preference (default ON) + Pure-SVG/DOM Surface Renderer */
   const VISUALS_KEY_FULL = "fdai-chat-visuals-fullscreen";
   const VISUALS_KEY_SIDEBAR = "fdai-chat-visuals-sidebar";

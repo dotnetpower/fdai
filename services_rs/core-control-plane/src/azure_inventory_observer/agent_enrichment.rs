@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic (T0) AI Agent & Self-Hosted GPU Open-Weight LLM inventory enrichment
 //! for the live Azure Inventory Observer (`Heimdall` -> PostgreSQL `ontology_resource`).
 //!

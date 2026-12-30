@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Each install target has its own names. FDAI follows the naming rules of Step 2, and the always-on Hub
 //! has names of its own. If the Hub took the names of the FDAI plan, it would use the resources of FDAI.
 

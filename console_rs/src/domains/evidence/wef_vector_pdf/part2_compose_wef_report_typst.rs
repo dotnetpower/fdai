@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_compose_wef_report_typst` split from `wef_vector_pdf`.
 
 #[allow(unused_imports)]

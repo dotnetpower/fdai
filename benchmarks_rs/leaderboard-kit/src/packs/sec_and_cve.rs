@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SEC-bench, SEC-bench Pro, CVE-Bench, and Terminal-Bench (Harbor)
 //! official submission-pack scaffolds and validators.
 

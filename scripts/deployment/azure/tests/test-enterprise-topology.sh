@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Mocked runs of expand-enterprise-topology.sh. New workloads must read the secrets the way the installed
 # Core does: Key Vault with their own identity, or copies when the installation has no vault.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

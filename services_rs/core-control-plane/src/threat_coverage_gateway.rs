@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Constitutional Threat Coverage Gateway (Waves 0-5 Live Control-Plane Routes).
 //!
 //! Exposes read-only epistemic coverage matrices and deterministic Wave 0-5 evaluation

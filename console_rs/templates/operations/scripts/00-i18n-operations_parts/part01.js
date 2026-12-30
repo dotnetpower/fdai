@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Operations Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 20 operations panels, dynamic scripts, drawers, toasts, charts,
  * 2-step inline confirmations, and Rust API validation/event messages.

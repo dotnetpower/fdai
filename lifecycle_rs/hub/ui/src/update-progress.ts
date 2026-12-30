@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // What a running or finished Azure update means for a person: its stages, the time that is left,
 // the work it does now, what a failure left behind, and which addresses it could not reach.
 import type { AzureDirectUpdateJob, AzureUpdateStage } from "./api";

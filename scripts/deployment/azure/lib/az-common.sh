@@ -31,6 +31,9 @@
 #
 # This file must stay parseable by bash 3.2 up to (and including) the version guard.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
   echo "ERROR: bash >= 4 is required (found ${BASH_VERSION:-unknown}). On macOS install a modern bash (e.g. 'brew install bash') and re-run with it." >&2
   exit 2

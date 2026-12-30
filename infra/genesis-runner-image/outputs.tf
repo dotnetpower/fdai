@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "runner_image" {
   description = "Exact managed image and provenance binding for Foundation input; not apply or readiness authority."
   value = {

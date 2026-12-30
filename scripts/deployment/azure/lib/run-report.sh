@@ -5,6 +5,9 @@
 # Each line is FDAI_RUN_FACT_JSON={"group","name","state","detail"}. state is "ok", "attention" or "unknown".
 # This file only reads. A resource that cannot be read is "unknown", and it never stops the installation.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 fdai_run_fact() {
   echo "FDAI_RUN_FACT_JSON=$(jq -cn --arg g "$1" --arg n "$2" --arg s "$3" --arg d "$4" '{group:$g, name:$n, state:$s, detail:($d | gsub("[[:cntrl:]]+"; " ") | .[:600])}')"
 }

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Current shared presentation for the chat design studies (response patterns and chat home variants).
    The Command deck (deck.html) takes its presentation from the portable conversation layer instead. */
 body[data-chat-surface="current"] {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Token, cost, and latency accounting plus arithmetic invariant verification.
 
 use serde::{Deserialize, Serialize};

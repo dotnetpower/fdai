@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .ls-body{margin:0;background:var(--cs-bg);color:var(--cs-text);font-family:var(--cs-font);min-height:100vh}
 #ls{max-width:640px;margin:0 auto;padding:36px 24px 56px;font-size:15px;line-height:1.6}
 #ls *{box-sizing:border-box}

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { AuditItem } from "../types";
 import { agentOf } from "./agent-activity-semantics";
 import { t } from "./i18n/incidents";

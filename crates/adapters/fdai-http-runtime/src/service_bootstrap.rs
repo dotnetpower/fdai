@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Canonical service bootstrap runner and security-hardened `json_no_store` response helper.
 //!
 //! Single SSOT shared by FDAI Axum services (`operator-service`, `release-hub`, `agent`, `manager`,

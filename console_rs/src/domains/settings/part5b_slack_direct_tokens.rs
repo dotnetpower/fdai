@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5b_slack_direct_tokens`: Write-only direct Slack token
 //! ingestion (`xapp-`, `xoxb-`, Signing Secret) into `.fdai/local-channel-edge.env`
 //! with strict validation, Unix `0600` atomic rename, and zero secret echo.

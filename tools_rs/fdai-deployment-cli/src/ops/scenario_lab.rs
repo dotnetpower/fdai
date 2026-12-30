@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust SRE Scenario Lab retained-resource adoption, store-demo readback,
 //! and Terraform JSON diagnostic/plan-subset analyzer.
 //! Replaces `scripts/deployment/scenario-lab/{adopt_retained_resources,readback_store_demo,terraform_diagnostics}.py`.

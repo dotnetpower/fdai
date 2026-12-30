@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule extracted from `cybergym_official.rs` (`<= 1,200L` ceiling):
 //! PoC recipe decoders, workspace inspection helpers, and fuzz-harness format auto-detection.
 #![forbid(unsafe_code)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `security_scoring` split from `operations`.
 
 pub(crate) fn normalize_security_priority(severity: &str) -> &'static str {

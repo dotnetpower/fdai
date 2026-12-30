@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .code-security-scan-form {
   display: grid;
   grid-template-columns: minmax(220px, 2fr) minmax(160px, 1fr) auto;

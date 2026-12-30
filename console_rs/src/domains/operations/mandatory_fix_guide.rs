@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Where each mandatory-monitoring cause is fixed.
 //!
 //! One table keyed by engine advisory code. A cause points to exactly one place: a Console

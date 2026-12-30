@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Authoritative Enterprise EDR/XDR, DDoS/Protocol & OWASP LLM/MITRE ATLAS Rules (48 rules).
 //!
 //! Covers:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod chaos_resilience_bench;
 pub use fdai_leaderboard_kit::sregym_runner as driver;
 pub use fdai_contracts::sse_guard;

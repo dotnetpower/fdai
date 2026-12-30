@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The normal work that people registered in the Console.
 //!
 //! Mandatory monitoring judges events as they arrive, so Core keeps the registered entries here and

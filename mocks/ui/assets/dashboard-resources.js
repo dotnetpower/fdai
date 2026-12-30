@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Mock-only interaction controller. No network, model, approval, or resource mutation.
 (function () {
   "use strict";

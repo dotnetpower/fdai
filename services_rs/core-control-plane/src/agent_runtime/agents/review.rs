@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Odin's weekly review: what the agents did, how well it worked, and what waits for people.
 
 use super::*;

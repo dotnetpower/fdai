@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust repository automation, hook dispatch, release versioning,
 //! cross-path safeguard evidence validation, local-service input digesting,
 //! and local broker cleanup commands.

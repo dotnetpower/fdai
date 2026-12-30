@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads from the stored ontology links which resources a change can reach.
 //!
 //! The Console shows the result and Core uses it as a limit, so both read the same edges here.

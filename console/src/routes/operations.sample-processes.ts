@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ProcessJournalResponse, ProcessSummary } from "./processes.model";
 
 const AT = "2026-09-01T09:00:00Z";

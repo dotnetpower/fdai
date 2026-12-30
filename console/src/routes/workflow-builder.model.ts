@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder shared model: types + static option catalogs used by
  * the builder form, its helpers, and the intent-suggestion engine.

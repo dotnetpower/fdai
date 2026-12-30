@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Azure deployment plan/guard/decision-evidence CLI commands and
 //! authoritative local catalog/settings materializers (Wave 4 — 17 migrated scripts):
 //! - `azure-build-deployment-plan-metadata`

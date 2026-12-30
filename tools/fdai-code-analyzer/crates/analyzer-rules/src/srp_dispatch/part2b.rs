@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP triggers table (Part B).
 
 pub(super) static SRP_TRIGGERS_B: &[(&str, u64)] = &[

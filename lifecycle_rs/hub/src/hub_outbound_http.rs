@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Outbound Release Hub HTTP client for Lifecycle Hub.
 //!
 //! * W2-13: DNS rebinding protection — the connector uses [`PinnedPublicResolver`], which

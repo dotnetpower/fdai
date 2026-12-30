@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The customer installation registry of a Release Hub without PostgreSQL. It keeps the records of
 //! `customer_installations.sql` in one private document beside the catalog. Every change loads the
 //! document, checks it, and saves it only when no other Hub replica saved in between.

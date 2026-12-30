@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Synthetic mock suite for update-console-azure.sh: an update connects or creates the AI model that an
 # installation left out, says why when Azure refuses, and never changes a model that exists.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

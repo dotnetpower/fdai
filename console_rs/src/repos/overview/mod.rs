@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 1 (`overview`, 7 panels) PostgreSQL repository.
 //!
 //! Pure read-only SQL queries over canonical FDAI PostgreSQL tables with strict

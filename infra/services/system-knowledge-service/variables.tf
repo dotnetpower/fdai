@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "enabled" {
   description = "Explicit protected transition for the complete independent service."
   type        = bool

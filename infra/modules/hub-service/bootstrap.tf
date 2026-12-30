@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_user_assigned_identity" "bootstrap" {
   count               = var.enable_bootstrap_job && var.database != null ? 1 : 0
   name                = "id-${var.prefix}-${var.kind}-bootstrap"

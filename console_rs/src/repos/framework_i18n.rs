@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic Korean localization catalog for Azure governance frameworks
 //! (WAF 59, MCSB 86, CAF 15, WARA reliability rules) and security analysis components.
 //!

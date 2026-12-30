@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::hub_audit::{legacy_audit_hash, read_audit_archive_file, verify_audit_segment, AuditMacKey, AUDIT_HASH_V2};
 use crate::hub_state::{

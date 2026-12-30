@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Private AKS Outbound Connector Console v1 REST API (`/api/v1/operations/private-aks/*`).
 //!
 //! Integrated inline under the existing `Operations` domain (zero 9th rail menu).

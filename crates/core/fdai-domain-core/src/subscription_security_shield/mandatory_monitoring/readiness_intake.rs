@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Readiness inputs and advisories for how evidence and alerts reach FDAI: direct ARM Activity Log
 //! reads, the Azure Monitor alert intake path, and the optional allowlists of extended controls.
 #![forbid(unsafe_code)]

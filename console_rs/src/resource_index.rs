@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ultra-fast in-memory resource autocomplete index for FDAI Console v1.
 //!
 //! Eliminates per-keystroke multi-query PostgreSQL full scans by maintaining a

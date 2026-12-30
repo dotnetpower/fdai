@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* 5b-2. Azure support case-opening wait state (part of the chat-engine IIFE).
      Shown while the read-only draft request is in flight. Opening a case here only prepares a
      draft for review; nothing is sent to Microsoft.Support until a person approves it later. */

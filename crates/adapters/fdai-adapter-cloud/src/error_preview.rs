@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The part of a refusal by a model service that a person may read.
 
 use serde_json::Value;

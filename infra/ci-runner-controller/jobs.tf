@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Exclusively controller-dispatched: no GitHub scaler, webhook trigger or worker PAT.
 # AzureRM does not expose identitySettings/lifecycle=None for registry-only MI use.
 # Read back that restriction before activation when the platform supports it; never

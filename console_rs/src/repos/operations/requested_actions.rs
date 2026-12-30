@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a person can ask the agents to do for an incident or a finding.
 
 use super::*;

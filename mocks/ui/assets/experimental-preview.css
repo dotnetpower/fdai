@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* A graphics loading failure is an explicit unavailable state, not a blank success. */
 .experiment-loading { display: grid !important; align-content: center; justify-items: center; gap: 16px; }
 .experiment-loading[hidden] { display: none !important; }

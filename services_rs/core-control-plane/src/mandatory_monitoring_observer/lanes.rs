@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live read-only evaluation lanes (Fast 5m / Baseline 15m / Weekly 7d / Opt-in Kudu 1h).
 //!
 //! Each lane: collect bounded inputs through `MandatoryTelemetrySource` -> build a

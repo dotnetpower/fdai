@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check of the operating rules screen: shipped shell, CSS and scripts against a small
 // estate that answers from here. Every change is caught and never leaves this process.
 //

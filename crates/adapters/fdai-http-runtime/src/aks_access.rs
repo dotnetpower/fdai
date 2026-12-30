@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How a service of FDAI finds the interface of an AKS cluster and signs in there with Entra.
 //!
 //! Only clusters with Entra sign-in are entered. Their access file holds an address and a certificate, but

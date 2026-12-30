@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether a change would be possible, before anybody asks for it: `POST /internal/change/judge`.
 //!
 //! Core reads the locks and asks Azure Policy with its own reader identity. What the executor may do is

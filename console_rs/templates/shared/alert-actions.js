@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // What a person can do with several alerts at once. The alert screen and the dashboard share it.
     // The server takes at most this many alerts at once.
     const AQ_ACK_LIMIT = 200;

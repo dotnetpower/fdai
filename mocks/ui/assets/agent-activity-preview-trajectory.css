@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Trajectory view. One card surface, hairline structure, semantic color only on state. */
 #activityTrajectoryView { container-type: inline-size; margin-top: 16px; }
 .agent-activity-preview { --tj-good: var(--cs-sage-text, var(--cs-sage)); --tj-attention: var(--cs-terracotta-text, var(--cs-terracotta)); --tj-bad: var(--cs-dusty-red-text, var(--cs-dusty-red)); --tj-soft-line: color-mix(in srgb, var(--cs-hairline) 70%, transparent); }

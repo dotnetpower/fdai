@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Finds the newest published Lifecycle Hub image that FDAI signed. Reads only.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 FDAI_HUB_IMAGE_REGISTRY="${FDAI_HUB_IMAGE_REGISTRY:-crfdairh2610release.azurecr.io}"
 # The registry sends the layers of an image from this address.
 FDAI_HUB_IMAGE_DATA_HOST="${FDAI_HUB_IMAGE_DATA_HOST:-crfdairh2610release.koreacentral.data.azurecr.io}"

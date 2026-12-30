@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The page a person sees when an address cannot be opened: an unknown address, a menu that is not
 //! part of this edition, or a fault of the Console itself.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Architecture Review Board (ARB) readiness and architecture quality gates.
 //! Replaces `scripts/governance/check-arb-readiness.py` (and Wave 2 architecture checks).
 #![forbid(unsafe_code)]

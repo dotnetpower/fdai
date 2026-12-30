@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL integration tests for the Service Health report signal writer (issue 3003).
 //!
 //! Each test creates its own temporary database, creates the shipped `report_signal` table, writes

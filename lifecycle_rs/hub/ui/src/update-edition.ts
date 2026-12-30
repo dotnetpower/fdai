@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The edition of an installation in the words of a person. An edition decides which menus the Console shows.
 import type { AzureDirectUpdateJob, AzureUpdateEdition } from "./api";
 import { tr, type HubLocale } from "./locale";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part4_code_to_cloud_attack_paths_j` split from `code_security_enterprise`.
 
 #[allow(unused_imports)]

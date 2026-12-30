@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::hub_routes::build_lifecycle_hub_router_with_state;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
@@ -1948,8 +1951,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         "/setup/api/actions",
         vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
         Some(json!({ "action": "verify_handoff", "payload": {} }).to_string()),
-    )
-    .await;
+    ).await;
     assert_eq!(vh_code, StatusCode::CONFLICT);
     assert_eq!(vh_json["error"], "no_active_handoff_to_verify");
 
@@ -1969,8 +1971,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
             })
             .to_string(),
         ),
-    )
-    .await;
+    ).await;
     assert_eq!(bad_code, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(bad_json["error"], "invalid_console_entra_app_id");
 
@@ -1990,8 +1991,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
             })
             .to_string(),
         ),
-    )
-    .await;
+    ).await;
     assert_eq!(ok_code, StatusCode::OK);
     assert_eq!(ok_json["guided_profile"]["console_entra_app_id"], valid_app_id);
     assert_eq!(ok_json["review"]["target"]["console_entra_app_id"], valid_app_id);

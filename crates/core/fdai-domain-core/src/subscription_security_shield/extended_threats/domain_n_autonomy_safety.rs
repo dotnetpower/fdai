@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain N (`AP-30`, `DET-144`..`DET-148`): Autonomous Control-Plane & Telemetry Safety Guards.
 //! Pure-Rust, zero-I/O, zero-serde deterministic detectors securing FDAI's autonomous loop itself.
 #![forbid(unsafe_code)]

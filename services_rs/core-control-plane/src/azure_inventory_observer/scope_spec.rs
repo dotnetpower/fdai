@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified `AuthorizedScopeSpec` (Subscription + optional Resource Group allowlist) and
 //! KQL/ARM scope filtering helpers shared across all Azure runtime collectors.
 //!

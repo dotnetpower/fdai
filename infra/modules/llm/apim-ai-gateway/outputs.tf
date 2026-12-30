@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "gateway_endpoint" {
   description = "OpenAI-compatible endpoint resolved by the FDAI composition root."
   value       = "${trimsuffix(var.gateway_url, "/")}/${var.api_path}"

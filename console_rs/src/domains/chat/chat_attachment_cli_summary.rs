@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP helper for ingesting Zero-PII local CLI log analysis summaries (`fdai.log_cli_summary.v1`)
 //! into FDAI Console Chat without transferring raw multi-hundred-GB logs or PII.
 #![forbid(unsafe_code)]

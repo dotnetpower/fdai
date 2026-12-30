@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic EASM CSV/BYOK normalization, 12-domain attacker-ROI triage,
 //! 4-state Outside-In vs Inside-Out Azure ARG reconciliation, perceptual visual
 //! deduplication (`dhash64`), and independent containment effect verification.

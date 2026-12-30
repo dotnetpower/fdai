@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! MITRE ATLAS & Enterprise GenAI RAG, Vector DB, Fine-Tuning & Model Supply-Chain Security Module (`genai_rag_vector_finetune_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

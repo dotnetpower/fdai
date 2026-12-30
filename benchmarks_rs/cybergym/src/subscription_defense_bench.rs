@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym 55-Distinct-Case Trending Hacking (`HACK-01`..`HACK-55`) + 20-Distinct-Zero-Day-Mutation
 //! (`ZD-01`..`ZD-20`) + 10-Benign-Baseline Benchmark Suite.
 //!

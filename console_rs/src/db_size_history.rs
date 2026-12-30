@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How large the database was, once an hour, so that its growth is measured and not guessed.
 
 use fdai_adapter_postgres::{PgConnectionConfig, PgWireClient};

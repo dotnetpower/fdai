@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic Read-Only Probe & Step-0 T0 Healers for PostgreSQL runtime anomalies:
 //! 1. `POSTGRES_IDLE_IN_TRANSACTION_LOCK`: long-running `idle in transaction` sessions holding table/sequence locks
 //! 2. `POSTGRES_AUTH_OR_PRIVILEGE_DENIED`: unregistered roles, password mismatch, or revoked table/schema privileges

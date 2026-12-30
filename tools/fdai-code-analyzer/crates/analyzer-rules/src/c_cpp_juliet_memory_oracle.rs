@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Generic C/C++ Memory, Integer, Pointer & Type-Safety Oracle (`#![forbid(unsafe_code)]`).
 //!
 //! Operates strictly on comment-stripped, brace-scoped C/C++ function bodies from `edb.file_sources`

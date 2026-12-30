@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Candle FP32 visual table detection and structure recognition adapter.
 //!
 //! Uses only local pre-provisioned SafeTensors weights (`detection` and

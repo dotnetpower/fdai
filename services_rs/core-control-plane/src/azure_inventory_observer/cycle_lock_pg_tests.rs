@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL integration tests for the cross-process inventory cycle lock (issue 3002).
 //!
 //! Advisory locks are per database, so each test creates its own temporary database with the

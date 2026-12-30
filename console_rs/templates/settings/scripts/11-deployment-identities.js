@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: the Azure accounts that FDAI uses, compared with what they should have.
  * Missing permissions and those that are not needed open the setup window, where an Owner changes them
  * with their own Azure sign-in. */

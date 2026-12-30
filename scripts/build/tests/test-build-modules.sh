@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Regression tests for build-modules.sh. Uses --dry-run only, so nothing is compiled.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

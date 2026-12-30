@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Entra ID detections that need more than one poll: what is usual for an account, what happened to it
 //! before, and which steps belong to the same attack.
 //!

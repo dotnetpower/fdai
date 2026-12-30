@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Replaces names of the customer with aliases, before a diagnostic file leaves the installation.
 //!
 //! The same thing always gets the same alias, also in a later file of this installation, so a cause

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Structured document result and Azure Document Intelligence-compatible export contracts.
 
 use serde::{Deserialize, Serialize};

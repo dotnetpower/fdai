@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What an approved action changes on an Azure resource, and how anyone can see that it did.
 //!
 //! The isolated executor applies and undoes a [`Change`]. Heimdall looks for the same value in the

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Theme and contrast regressions for static-mock chart tooltips. */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

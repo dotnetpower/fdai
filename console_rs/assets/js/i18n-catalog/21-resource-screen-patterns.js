@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // English sentences with live values for the screens in 20-page-text-resource-screens.js.
 (function () {
   "use strict";

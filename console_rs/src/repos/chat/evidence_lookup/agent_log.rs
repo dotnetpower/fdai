@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What one FDAI agent recorded and received, from the event log of the agents.
 
 use super::operations::brief;

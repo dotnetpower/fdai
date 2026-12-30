@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Excel (`.xlsx`) workbook builder for FDAI Advisor (`GET /api/v1/advisor/export?format=xlsx`).
 //!
 //! Separated from `advisor.rs` to respect the 2,000-line SRP ceiling while sharing `fdai-xlsx-export`

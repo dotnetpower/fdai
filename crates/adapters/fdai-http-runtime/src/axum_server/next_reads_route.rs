@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! `POST /chat/next-reads`: which reads of the live Azure bring one question closer to its answer,
 //! proposed by the model after it saw the results so far. The route reads nothing itself. Core checks
 //! every proposed read again before it asks Azure.

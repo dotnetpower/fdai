@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Per-deployment 429 cooldown + 10-second sliding token-bucket pacer for `/api/v1/chat/benchmark`.
 //!
 //! Azure OpenAI enforces TPM limits over tight ~10-second sliding windows and reserves

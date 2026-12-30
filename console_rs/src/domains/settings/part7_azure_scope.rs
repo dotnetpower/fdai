@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure scope onboarding: which subscriptions, and optionally which resource groups inside
 //! each subscription, FDAI observes.
 //!

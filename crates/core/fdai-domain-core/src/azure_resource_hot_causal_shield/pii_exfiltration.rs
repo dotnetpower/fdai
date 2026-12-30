@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PII & Sensitive Data Exfiltration 56-Pattern Ontology Catalog and
 //! HOT × Temporal Causality Source -> Conduit -> Sink Reasoning Engine for Azure Subscriptions.
 //!

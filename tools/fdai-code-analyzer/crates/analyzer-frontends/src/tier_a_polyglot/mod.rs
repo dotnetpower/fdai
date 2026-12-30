@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tier A Zero-Build Pure-Rust Polyglot Extractor (8 Ecosystems: Rust, Python, TypeScript/JS,
 //! Java/Kotlin, C#, Go, C/C++, and IaC/CI Workflows).
 //!

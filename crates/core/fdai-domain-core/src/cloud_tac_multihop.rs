@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-Hop Transitive TAC 5-Category IAM Privilege-Escalation Resolver (`cloud_tac_multihop.rs`).
 //!
 //! Extends `cloud_formal_verifier` with transitive multi-hop identity chains across all 5 TAC

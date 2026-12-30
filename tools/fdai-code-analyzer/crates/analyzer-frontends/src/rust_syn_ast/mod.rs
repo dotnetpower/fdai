@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Real Rust AST Extractor powered by `syn` (`#![forbid(unsafe_code)]`).
 //!
 //! Parses full Rust syntax trees (`ItemFn`, `ImplItemFn`, `ExprCall`, `ExprMethodCall`,

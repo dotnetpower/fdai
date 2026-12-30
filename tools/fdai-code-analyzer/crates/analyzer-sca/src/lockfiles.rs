@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! 6-ecosystem sandbox-safe lockfile & manifest collector:
 //! - Cargo (`Cargo.lock`, `Cargo.toml`)
 //! - npm (`package-lock.json`, `pnpm-lock.yaml`)

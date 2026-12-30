@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Current-principal, scope and revision fences for Settings only; never a runtime authority. */
 import { isOptionalOperatorApiUnavailable, OperatorApiError, type OperatorApiClient } from "../api";
 import type { AuthContext } from "../auth";

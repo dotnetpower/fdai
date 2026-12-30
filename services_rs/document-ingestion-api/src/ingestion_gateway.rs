@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Document Ingestion HTTP Gateway (`document-ingestion-api`, :8011).
 //!
 //! Accepts bounded document payloads (<= 16 MiB), computes deterministic content

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5f_alert_mail`: shows an alert mail in Settings exactly as Core sends it, with
 //! the shared template and the newest alert of this installation. It sends nothing.
 

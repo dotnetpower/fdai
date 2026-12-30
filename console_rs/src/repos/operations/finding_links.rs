@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Links next to the resources that findings name.
 //!
 //! The links are read for those resources only. A fixed number of links from the whole graph

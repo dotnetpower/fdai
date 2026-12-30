@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Pure-Rust Console v1 Catalog Interactive WebGL2 / Canvas / Runtime Specimens
  * Strict invariants:
  * - On-demand event-driven rendering only (zero background frame loops or timers)

@@ -18,6 +18,9 @@
 # An empty ACR_NAME plans no container registry.
 # The Lifecycle Hub never takes over resources of FDAI, so a planned name that FDAI uses is a finding too.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Node sizes for AKS, in the order of preference. A subscription can lack a whole generation in a region.
 FDAI_AKS_VM_SIZES="Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2ds_v4 Standard_D2s_v4 Standard_D2ds_v7 Standard_D2s_v7 Standard_D2als_v7 Standard_B2ms"
 

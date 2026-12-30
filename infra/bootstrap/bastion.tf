@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_subnet" "bastion" {
   count                = var.enable_bastion ? 1 : 0
   name                 = "AzureBastionSubnet"

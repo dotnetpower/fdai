@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Health check of FDAI itself (`GET /api/v1/settings/health`): reads the facts, and
 //! `part14b_self_health_checks` judges them. A source that does not answer leaves its fact empty.
 

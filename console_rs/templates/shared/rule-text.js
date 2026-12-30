@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- RULE, REASON AND POSTURE NAMES SHARED BY THE OPERATIONS AND OVERVIEW SCREENS ---------------- */
     // <fdai-rule-text>
     /** `[ko, en]`. English is registered with the i18n engine below. */

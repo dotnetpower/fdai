@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Exact Operator-owned enabled preference; availability, preference and authority never merge. */
 import { alertQualityTimestamp, isAlertQualityRef } from "./alert-quality.model";
 import { panelContractError, panelRecord } from "./panel-decode";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Zero-I/O GPU-Free Runtime Provenance Graph Anomaly & Root-Cause Attribution Engine
 //! (`provenance_anomaly.rs`, grounded in Velox USENIX Sec'25, KAIROS IEEE S&P'24, R-CAID IEEE S&P'24).
 

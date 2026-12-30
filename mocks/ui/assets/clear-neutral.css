@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Mock-only palette. Production keeps the shared Calm Slate foundation unchanged. */
 [data-chat-theme="clear-neutral"] {
   --cs-bg: #f8f8f8;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Declarative `mode: taint` FDQL / Semgrep-Compatible YAML Compiler & WCOJ/IFDS/SMT v2 Executor
 //! (`fdql_taint_compiler.rs`, `#![forbid(unsafe_code)]`).
 //!

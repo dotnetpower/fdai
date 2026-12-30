@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Enterprise DevSecOps IaC, Terraform, Kubernetes, Docker Compose, Azure AKS/KeyVault & Helm Security Module (`enterprise_devsecops_iac_terraform_helm_security`).
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.
 #![forbid(unsafe_code)]

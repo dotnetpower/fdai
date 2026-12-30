@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Regression test for the automatic DEV release: a change of anything that is built into one of the
 # five release images has to start a release, or a merged fix never reaches an installation.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Bootstrap layer inputs. Real values live in a gitignored bootstrap.tfvars
 # (see bootstrap.tfvars.example). Never bake tenant/subscription values into
 # these defaults - the repo stays customer-agnostic.

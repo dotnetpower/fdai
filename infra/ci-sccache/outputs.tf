@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "storage_account_name" {
   value = azurerm_storage_account.sccache.name
 }

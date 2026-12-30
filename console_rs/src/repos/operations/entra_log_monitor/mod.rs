@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Entra ID Sign-In & Directory Audit continuous read-only log monitor (Zero-PII).
 //!
 //! Collects read-only telemetry from Microsoft Graph (`/v1.0/auditLogs/signIns` and

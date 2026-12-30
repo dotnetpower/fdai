@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Phase 3 & 4: Deterministic Coverage Pre-Filter (`INV-01..15` / `AP-01..15`), Adversarial
 //! 3-Party Pantheon Deliberation (`Heimdall/Norns` vs `Mimir` vs `Forseti`), and
 //! External-Only Benign Backtest + HOT 2-Phase Gate (`self_reward == 0.0`).

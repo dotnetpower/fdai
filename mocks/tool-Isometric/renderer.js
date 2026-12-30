@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { CATALOG, CATEGORIES, RESOURCE_FOOTPRINT, WORLD, categoryFor } from "./model.js?v=10";
 
 const REGION_PALETTE = {

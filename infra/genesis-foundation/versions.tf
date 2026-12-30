@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Local, control-plane-only foundation. The installer isolates the first state
 # in its private run directory. The state handoff archive activates the AzureRM
 # backend example only for migration by the attested VNet runner after verification.

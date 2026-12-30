@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Roaring-style 64K-chunk sparse compressed bitset for `u32` IDs (`#![forbid(unsafe_code)]`).
 //!
 //! Splits each `u32` value into `(high: u16, low: u16)`. Each 64K chunk automatically switches

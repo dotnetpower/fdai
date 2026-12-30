@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export interface UnauthorizedResponse {
   readonly status: 401;
   readonly message: string;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Autonomous Protection Cycle Proof-Carrying Governance & AIOpsDoom Self-Defense Bridge
 //! (`autonomous_proof_governance.rs`).
 //!

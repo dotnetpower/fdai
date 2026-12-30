@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ways from a network to the internet, whoever makes the firewall on them (`ex-04`, `al-30`).
 //!
 //! `ex-04` judges traffic that was let through. Whether it can do so is a property of each way out,

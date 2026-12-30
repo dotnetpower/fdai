@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Self-reported installations: every install or update from a Release Hub reports itself here, with
 //! or without a customer serial. Anyone can send a report, so a record is never proof of ownership.
 //!

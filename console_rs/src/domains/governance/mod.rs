@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 4: 거버넌스 (`governance`, 13 panels).
 //! Owned by the `governance` domain stream.
 //!

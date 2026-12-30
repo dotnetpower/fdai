@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
     /* Operations Domain-Specific Components (>= 12px, 0 colored left/top bars, dark-mode safe) */
     .ops-ico { width: 18px; height: 18px; flex: 0 0 auto; object-fit: contain; vertical-align: middle; }
     .ops-ico-sm { width: 15px; height: 15px; flex: 0 0 auto; object-fit: contain; vertical-align: middle; }

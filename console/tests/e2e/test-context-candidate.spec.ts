@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import en from "../../src/i18n/messages.en.json" with { type: "json" };

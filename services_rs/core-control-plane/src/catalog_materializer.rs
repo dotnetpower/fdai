@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Authoritative Repository Catalog Materializer for PostgreSQL `state_kv`.
 //!
 //! Reads canonical immutable declarations directly from `FDAI_REPO_ROOT` (`rule-catalog/`,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import {
   INSTANCE_KUBERNETES_CHILD_PRIORITY,
   INSTANCE_NODE_HEIGHT,

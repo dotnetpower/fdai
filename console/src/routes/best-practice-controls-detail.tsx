@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useRef, useState } from "preact/hooks";
 import { CopyButton, ErrorState, LoadingState, type PillKind, StatusPill, UnavailableState } from "../components/ui";
 import { CONTROL_STATUS_PILL } from "./best-practice-controls-body";

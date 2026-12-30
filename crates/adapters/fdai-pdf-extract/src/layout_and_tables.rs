@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Content-stream interpreter, O(N) glyph layout/column analyzer, geometric table detector,
 //! cell-type verifier, and false-positive equation-fraction rejector.
 

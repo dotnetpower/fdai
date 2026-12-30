@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Web application firewall rules that hold off an attack until the servers have their patch.
 //!
 //! The rules come only from `waf_rules.json`, a reviewed copy of what Microsoft published. Neither a

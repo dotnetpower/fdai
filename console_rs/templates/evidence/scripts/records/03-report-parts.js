@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- operational reports: the views and what opens in the detail drawer ---- */
     const RP_VIEWS = ["ops", "report", "mail", "login"];
     function rpShow(view, push) {

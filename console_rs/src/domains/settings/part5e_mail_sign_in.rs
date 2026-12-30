@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5e_mail_sign_in`: the sender account that signs in to the deployment's mail
 //! Logic App, as the simple alternative to the Microsoft Graph connection in `part5d_graph_mail`.
 //!

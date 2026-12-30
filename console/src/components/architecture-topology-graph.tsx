@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { t } from "../routes/i18n/architecture";
 import { ArchitectureTopologyControls } from "./architecture-topology-controls";

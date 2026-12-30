@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Secret-free sign-in to a resource in another Entra tenant.
 //!
 //! A managed identity cannot get a token for another tenant. It can prove itself to a multitenant

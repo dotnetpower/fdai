@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { AutonomyPayload, DashboardKpi } from "../types";
 import type { DashboardOverviewData } from "./dashboard.loading";
 import { sampleCostGovernance } from "./cost-governance.sample";

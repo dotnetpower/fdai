@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: what the people and access screen shows and what its detail drawer says.
  * 04b reads /api/v1/settings/iam and hands the answer over; the buttons drawn here are wired in 02a and 05. */
 (function () {

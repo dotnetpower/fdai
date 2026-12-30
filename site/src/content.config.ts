@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Astro 5+ content collections config for Starlight.
 // The `docs` collection is Starlight's convention. The roadmap and
 // user-guide Markdown trees are symlinked into src/content/docs by

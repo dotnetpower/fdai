@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_existing_row_fingerprint` split from `azure_inventory_observer`.
 
 #[allow(unused_imports)]

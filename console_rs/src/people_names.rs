@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Puts the names of people next to the account IDs in an answer.
 //!
 //! A record keeps only the account ID of the person who acted. The names come from the access

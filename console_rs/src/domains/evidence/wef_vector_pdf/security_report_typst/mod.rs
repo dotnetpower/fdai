@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! WEF-editorial Typst vector PDF composer for FDAI Security & Entra Log Forensics reports.
 //!
 //! Produces a self-contained [`ComposedPdfDocument`] (Typst source + inline vector SVG charts)

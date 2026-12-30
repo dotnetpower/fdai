@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! An attached image. The model writes down what it shows, and that text is the content of the file from
 //! then on. Only with the setting on, because text and names in an image can't be masked before.
 

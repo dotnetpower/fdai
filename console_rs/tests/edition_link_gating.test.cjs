@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Pure checks for the edition link kit: the browser must agree with stencil.rs about which panel a
 // console path belongs to, so a Lite deployment never offers a link that answers 404 or 403.
 const test = require("node:test");

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym v2 T0 Thin-Wrapper 1-Hop Callee Auto-Expansion, Function-Pointer / Vtable
 //! Registration Reverse Lookup, and Bounded `inspect_symbol` Repo Lookup.
 //!

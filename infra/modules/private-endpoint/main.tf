@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Generic private-endpoint module - one PE + its private DNS zone + a VNet
 # link + the zone group that auto-registers the PE's A record.
 #

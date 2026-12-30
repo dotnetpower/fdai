@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether FDAI could make a change, asked before anybody approves it. Core reads the locks, Azure
 //! Policy and the rights of the executor. This module says what that means, once for the model that
 //! writes an answer and once for the fixed sentence of an order. What was not read is named as unread.

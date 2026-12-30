@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Direct Activity Log reads over ARM (`Microsoft.Insights/eventtypes/management/values`).
 //!
 //! `AzureActivity` in Log Analytics exists only when an operator routed the subscription's Activity

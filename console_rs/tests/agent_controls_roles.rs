@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Who may use the operator controls, asked through the whole console router with real sign-ins.
 //! Its own test binary, because the role check reads its settings from the environment.
 

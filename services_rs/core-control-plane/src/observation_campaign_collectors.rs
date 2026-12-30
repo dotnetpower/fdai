@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Observation Campaign Extended Collectors (`Heimdall`, `Njord`, `Vidar`).
 //!
 //! Closes the 6 previously unimplemented required observation-campaign domains from

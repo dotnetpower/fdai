@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder ActionType picker - the explicit, searchable choice over the
  * full reviewed palette shown while the designer asks for an action. Search

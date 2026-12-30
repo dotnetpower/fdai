@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Submodule `security_csaf_catalog_p1` split from `repos::governance` for SRP compliance.
 
 #[allow(unused_imports)]

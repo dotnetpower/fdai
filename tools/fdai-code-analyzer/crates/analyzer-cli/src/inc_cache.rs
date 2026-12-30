@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Content-Addressed SHA-256 Incremental Disk EDB Cache (`inc_cache.rs`, `#![forbid(unsafe_code)]`).
 //!
 //! Tracks per-file `SHA-256(path + content)` fingerprints in a symlink-safe manifest so

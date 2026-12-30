@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tier-2 Parallel Multi-Service Azure Monitor Metrics + Non-Fatal DCGM GPU Probe +
 //! Live Open-World 20-UAMI ARG Pool Collector (SRP submodule of `subscription_shield_collector`).
 #![forbid(unsafe_code)]

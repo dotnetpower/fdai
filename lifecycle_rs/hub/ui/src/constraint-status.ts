@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Whether a blocked candidate Release is waiting out something that resolves on its own (a
 // closed maintenance window, an active suppression) or was rejected for a reason that won't
 // change until someone acts (a recall, a schema or version mismatch, a missing artifact, data

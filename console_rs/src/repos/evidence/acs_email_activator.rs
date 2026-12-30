@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Connects an existing Azure Communication Services (ACS) Email resource
 //! (`repos::evidence::acs_email_activator`).
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Every screen of the menu uses the shared parts, or screens_without_parts.json says why not.
 // A new screen without them fails here, and a finished one has to leave that list.
 const test = require("node:test");

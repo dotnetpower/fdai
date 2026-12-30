@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dynamic 7-type Instance Causal Ontology & Pearl Rung 2/3 CSP Solver.
 //!
 //! Instantiates `fdai_domain_core::causal_ontology::CausalGraph` directly from

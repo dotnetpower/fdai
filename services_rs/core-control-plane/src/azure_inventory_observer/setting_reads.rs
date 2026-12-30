@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads the settings the rules judge but Azure Resource Graph does not return with a resource:
 //! diagnostic settings, blob protection, PostgreSQL TLS, SQL encryption and auditing, the age of
 //! Key Vault secrets, disk backup, how privileged subscription roles are granted, what each assigned

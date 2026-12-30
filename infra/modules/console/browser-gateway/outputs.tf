@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "api_management_id" {
   description = "Resource id of the API Management service."
   value       = var.enabled ? azurerm_api_management.browser_gateway[0].id : ""

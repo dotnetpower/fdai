@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only probe authority allowlist, tri-state Azure guard synthesis,
 //! monotonic fail-closed override, and cross-authority probe adjudication.
 #![forbid(unsafe_code)]

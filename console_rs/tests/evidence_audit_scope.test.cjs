@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Audit log: the unfiltered log can be paged to its end, a refresh keeps the loaded pages, totals are
    never the number of loaded rows, and observation records do not read as executed. Pure blocks are
    executed from the template sources; nothing here touches a network or a DOM. */

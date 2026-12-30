@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Streaming readers for raw files, directories, GZIP, ZIP, and TAR/TAR.GZ archives.
 //!
 //! Designed for constant-RAM streaming across multi-hundred-GB log exports with zero unsafe code.

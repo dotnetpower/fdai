@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Shared by the screens about the criteria of automation: how judgments are made, which changes are
     // standard and what a change affects. Each screen registers itself with gcScreen() and draws from its
     // last answer. An answer that could not be read is never shown as an empty one.

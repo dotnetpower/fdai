@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The addresses outside Azure's private network that a running installation needs.
 //!
 //! The Console and Core test them and tell a person when a firewall blocks one. The Lifecycle Hub

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`service_param_taint_oracle`).
 //! Layer: L6/L7 | Domain: autonomous_synth/service_param_taint_oracle
 //! Goal: 실전 다중파일 앱(Go Service/Repository/Channel, PHP 독립 서비스 함수, Rust Repository/Handler)의 Tier-2 공개 서비스 경계 파라미터를 Zero-Overfitting 일반 원리로 판별하는 순수 Rust SRP 모듈 service_param_taint_oracle 스캐폴딩 합성

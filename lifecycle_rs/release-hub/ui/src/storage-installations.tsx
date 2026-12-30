@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useState } from "preact/hooks";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
 import { parseReports, ReportedInstallations, type ReportsReadback } from "./installation-reports";

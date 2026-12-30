@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- AUDIT RECORD DRAWER (shared detail drawer) ---------------- */
     var evDrawerOwner = "";
     var evDrawerClosedAt = 0;

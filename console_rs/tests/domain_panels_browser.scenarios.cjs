@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser scenarios for the shared drawer on the audit screen, the deliberation drawer and the incident modal.
 // They reuse the loopback harness of detail_panel_browser.check.cjs (shipped templates and assets,
 // every API answers 503) and drive headless Chromium in light/dark at 1440px and 390px.

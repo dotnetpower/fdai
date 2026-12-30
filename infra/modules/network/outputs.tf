@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "vnet_id" {
   description = "Resource id of the VNet."
   value       = azurerm_virtual_network.primary.id

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ── 10c. Interactive Workflow Builder Studio (Dynamic DAG · Step CRUD · 7-Safeguard Validator · Shadow Draft Persistence) ── */
     const WF_STEP_KIND_META = {
       trigger: { labelKo: "트리거 (Heimdall)", labelEn: "Trigger (Heimdall)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "신호 감지" },

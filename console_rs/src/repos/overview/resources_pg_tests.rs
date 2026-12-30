@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks on PostgreSQL that the resources answer names every group and calls no plain app an AI agent.
 
 use super::*;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console: Reusable WebGL2 Global Real-Time Threat Detection Map Engine
  * Shared by Component Catalog (/components, /components-v2) and Operations (/operations/threat-map).
  * Enforces: WebGL2 + 2D Canvas automatic fallback, Light/Dark palette sync, document.hidden pause,

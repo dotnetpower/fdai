@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL `UNNEST` Batch Persistence & Opt-In 20-UAMI ARG Delta Background Scheduler.
 //!
 //! Keeps `uami_pool_routes.rs` within SRP ceilings while providing:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Work that the Core repeats by itself, from the result that each job writes after a run.
 
 use super::*;

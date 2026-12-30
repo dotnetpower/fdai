@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Conditions that leave out the invented records of a removed local setup script.
 //!
 //! The script filled empty screens of a local database, so old databases still hold a waiting

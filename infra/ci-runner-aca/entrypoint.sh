@@ -4,6 +4,10 @@
 # PID 1 starts as root so the registration credential in its environment is unreadable by the
 # `runner` account that executes workflow code. The credential is exchanged for a one-time
 # registration token; neither value reaches the job process.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?owner/repository is required}"

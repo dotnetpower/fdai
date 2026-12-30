@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Prepare a lock-bound Terraform provider mirror for the public contributor path.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   set -euo pipefail
 fi

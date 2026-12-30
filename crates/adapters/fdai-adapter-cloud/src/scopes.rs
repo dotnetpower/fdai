@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The two ways to name what a token is for.
 
 /// The resource a scope names. Managed identities and the Azure CLI are asked for a resource and refuse the

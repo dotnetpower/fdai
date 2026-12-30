@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Strict candidate-only test-context data shared by chat and the review form. */
 export interface TestContextDraft {
   readonly target_ref: string;

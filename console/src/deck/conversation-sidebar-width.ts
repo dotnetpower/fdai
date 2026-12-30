@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const CONVERSATION_WIDTH_KEY = "fdai.deck.conversation-width.v1";
 
 export const CONVERSATION_WIDTH_MIN = 180;

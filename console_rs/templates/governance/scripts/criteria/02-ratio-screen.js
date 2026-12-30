@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- how judgments are made: fixed rules, similar past cases or AI ---- */
     const RT_TIERS = {
       T0: { key: "t0", tone: "live", name: ["정해진 규칙", "Fixed rules"], say: ["정해진 규칙만으로 판단합니다. AI 모델을 부르지 않으므로 같은 상황이면 결과가 항상 같습니다.", "Fixed rules decide on their own. No AI model is called, so the same situation always gives the same result."] },

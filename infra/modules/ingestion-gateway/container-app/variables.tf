@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "name" { type = string }
 variable "worker_name" { type = string }
 variable "migrate_job_name" { type = string }

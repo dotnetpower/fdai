@@ -4,6 +4,10 @@
 # Usage: build-image.sh REGISTRY_NAME [TAG]
 # Uses the signed-in Azure identity; no credential is read or printed. The build context is a
 # small temporary directory so only the manifest-owned files leave this checkout.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 registry="${1:?registry name is required}"

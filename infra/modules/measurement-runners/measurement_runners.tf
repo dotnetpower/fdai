@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Phase-4 continuous-measurement runners - Container Apps Jobs that wire the
 // library-only measurement modules into scheduled processes:
 //

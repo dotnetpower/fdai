@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic bilinear RGB preprocessing and ImageNet normalization.
 
 use crate::config::ResizePolicy;

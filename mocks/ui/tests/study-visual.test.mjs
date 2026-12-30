@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Verify both visual-study themes without calling a live backend or an external renderer. */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";

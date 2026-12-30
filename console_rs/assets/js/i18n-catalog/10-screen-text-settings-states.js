@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English text of the Settings states that a normal visit does not show: the Azure scope dialog,
  * Slack and Teams setup steps, results of saves and checks, and details of a chosen item. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {

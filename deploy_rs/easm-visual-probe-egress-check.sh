@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 # Stage 2 Zero-Credential Headless Chromium egress-deny and identity-isolation verifier.

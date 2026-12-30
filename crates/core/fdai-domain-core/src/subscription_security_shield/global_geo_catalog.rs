@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, zero-I/O, zero-external-dependency Global Multi-CSP & Country Geo Catalog.
 //!
 //! Designed for air-gapped and multi-cloud FDAI deployments so Threat Detection Map and

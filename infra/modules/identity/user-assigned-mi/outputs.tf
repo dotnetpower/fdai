@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "resource_id" {
   description = "Managed Identity resource id."
   value       = azurerm_user_assigned_identity.primary.id

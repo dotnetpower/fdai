@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![forbid(unsafe_code)]
 
 //! Zero-Leak 200GB Disk Budget Guard, Lazy Image Lifecycle, and JSONL Resume Manager

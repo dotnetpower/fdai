@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { MsrcCsafControlRow } from "./msrc-csaf-controls.model";
 import type { GuidanceNode, GuidancePresentation, GuidanceText } from "./wara-guidance.model";
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Noninteractive policy-aware entry point for Azure subscription onboarding.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 umask 077
 

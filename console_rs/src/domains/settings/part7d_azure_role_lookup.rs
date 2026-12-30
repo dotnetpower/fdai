@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Which Azure role the signed-in principal holds on each subscription, read-only.
 //!
 //! Azure lists assignments above, on, and below a subscription. Only the first two apply to the

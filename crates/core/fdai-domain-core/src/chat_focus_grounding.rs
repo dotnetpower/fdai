@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Chat Focus Context & Non-Resource Ledger Grounding Engine (`chat_focus_grounding`).
 //!
 //! Solves the cross-console "Ask AI Chat" grounding gap where clicking a non-resource card

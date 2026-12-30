@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Container Image Layer Forensics — Ghost Secrets, Config & Hardening Auditor (`forensics.rs`).
 //!
 //! Catches blind spots missed by Azure Container Registry / Defender for Containers:

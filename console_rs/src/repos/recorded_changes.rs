@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The changes of Azure resources that the Core records as `Change` nodes.
 //!
 //! The older `operational_state_transition` table has had no writer since the move to Rust, so a

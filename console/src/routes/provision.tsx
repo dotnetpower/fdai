@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Provisioning route (surface B) - a read-only view of an in-flight
  * re-provision, driven by the `GET /provision/stream` SSE endpoint.

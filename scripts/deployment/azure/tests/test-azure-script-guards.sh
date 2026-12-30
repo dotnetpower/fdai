@@ -2,6 +2,10 @@
 # Mocked regression suite for lib/az-common.sh, deploy-console-azure.sh hardening (PG password
 # never in argv, deployer OID GUID, region fail-closed, completion marker), verify-azure-context.sh
 # and infra-down.sh guards. Zero live Azure / Terraform calls.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

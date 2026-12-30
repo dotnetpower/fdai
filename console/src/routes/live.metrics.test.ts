@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, test } from "vitest";
 import { consumeLiveSse, type LiveStageEvent } from "../hooks/use-live-stream";
 import { sampleLiveObservations } from "./operations.sample-events";

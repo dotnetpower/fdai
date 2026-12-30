@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Static contract of the shared parts: few text sizes, few width steps, and one list of files on both sides.
 const test = require("node:test");
 const assert = require("node:assert/strict");

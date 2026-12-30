@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "alert_rule_ids" {
   description = "Map of mandatory Activity Log Alert keys to ARM resource IDs."
   value       = { for k, v in azapi_resource.mandatory : k => v.id }

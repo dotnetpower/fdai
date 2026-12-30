@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keyless Live Azure Subscription Security Collector (`Huginn`/`Heimdall` -> Subscription Shield).
 //!
 //! Queries Azure Resource Graph, Azure RBAC Role Assignments, and Azure Activity Log using

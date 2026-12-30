@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Offline tests for lib/drift-check.sh: what somebody changed by hand must show before a new run changes
 # anything, together with what the run does about it.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_extended_security_rules` for enterprise multi-subscription security
 //! posture coverage across Web Apps, Managed Disks/Snapshots, Databases, API Management,
 //! Container Apps, WAF policies, Messaging, Redis Cache, Backup Vaults, Multi-Cloud S3,

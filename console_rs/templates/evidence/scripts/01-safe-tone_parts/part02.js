@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function safeToggleFocusMode(triggerBtn) {
       var active = false;
       if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 3. INCIDENTS ---------------- */
     const INCIDENTS = [];
     let incFilter = "all";

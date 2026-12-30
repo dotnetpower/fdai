@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Labs Component Catalog Showcase - All 8 Domains (14 Unified Right Drawers, DOM API only) */
 (function () {
   "use strict";

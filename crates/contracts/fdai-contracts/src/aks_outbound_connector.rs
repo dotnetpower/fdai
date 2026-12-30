@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust contracts for the AKS Private Cluster Outbound Connector.
 //!
 //! Covers placement policies (forbidding default system-node residency),

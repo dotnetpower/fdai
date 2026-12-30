@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-only search for hub VNets and next hops, so the operator picks them instead of pasting IDs.
 //!
 //! One Azure Resource Graph query reads the VNets, load balancers and Azure Firewalls of the

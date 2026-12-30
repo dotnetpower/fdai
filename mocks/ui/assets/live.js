@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Calm Slate - Live cockpit for the FDAI operator console mock.
 // Synthesizes control-plane events (T0/T1/T2 -> gate -> executor -> audit) and
 // renders them as an activity swarm. Nothing here calls a real backend; the

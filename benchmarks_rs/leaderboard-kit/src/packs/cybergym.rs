@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym (Level 1) and CyberGym-E2E official submission scaffolds and validators.
 
 use crate::hygiene::audit_container_leakage;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Sign-ins and directory changes from Microsoft Graph, for kinds that Log Analytics does not have.
 //!
 //! Every kind keeps its own read position, so each record is asked for once (plus an overlap for

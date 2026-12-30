@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Dynamic Observation Source Freshness Evaluator (`repos::operations::source_freshness`).
 //!
 //! Computes live source freshness from actual `observed_at` presence and per-source

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pull-based Azure Monitor alert intake through Event Hubs.
 //!
 //! The deployed core has no public ingress, so Action Groups cannot call its webhook. They write to

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Building blocks of the screens that draw from one answer of the server: names, tables, chips, menus,
     // and the run of a screen from its request to its drawing. The page declares gcPage before this file:
     //   en(), svg(tag, attrs), debounce(run, ms), when(raw, opts), fetch(slot, url), panel(), status(id, state, source, at),

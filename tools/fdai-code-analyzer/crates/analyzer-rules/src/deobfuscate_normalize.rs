@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Project Aegis Core 8.0 — De-Obfuscation, Constant Folding & Trojan Source Anti-Evasion Engine.
 //!
 //! Neutralizes white-box pre-filter and lexical evasion techniques before Aho-Corasick and SRP rules run:

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { createHash } from "node:crypto";
 import type { FrameworkGuidance, GuidanceFramework } from "./framework-guidance.model";
 import { fixtureGuidance } from "./wara-guidance.fixture";

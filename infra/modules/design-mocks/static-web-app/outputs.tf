@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "static_web_app_id" {
   description = "Resource id of the design-mocks Static Web App."
   value       = azurerm_static_web_app.design_mocks.id

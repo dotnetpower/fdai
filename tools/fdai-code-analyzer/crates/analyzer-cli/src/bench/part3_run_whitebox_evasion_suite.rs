@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_run_whitebox_evasion_suite` split from `bench`.
 
 #[allow(unused_imports)]

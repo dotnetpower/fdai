@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { describe, expect, test } from "vitest";
 import { parseRuntimeNumericInput } from "./settings-runtime";
 import { decodeRuntimeSettings, initialRuntimeDraft } from "./settings-runtime.model";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One record for every question: who asked what, which records were read, how long it took and how it
 //! ended. It serves the audit of questions, the measured quality of chat and the model usage.
 

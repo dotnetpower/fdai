@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part1_is_valid_taint_effect` split from `aks_outbound_connector`.
 
 #[allow(unused_imports)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How useful the alerts of the last seven days were, counted from the stored alerts themselves.
 //!
 //! The figures say how often the same alert came again, how many alerts ended without a person, how

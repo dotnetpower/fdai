@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-I/O Higher-Order Thought (HOT) Metacognitive Monitor Kernel.
 //!
 //! Enforces FDAI Constitution Principles 1, 3, 4, 6, 7 & 8 at the second-order (H2) layer:

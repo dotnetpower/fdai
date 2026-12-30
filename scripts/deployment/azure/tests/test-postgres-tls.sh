@@ -3,6 +3,10 @@
 #
 # The live checks start the database the way Container Apps and AKS start it, in throwaway containers.
 # They need Docker; set FDAI_SKIP_PG_MIGRATION_TEST=1 to skip them.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

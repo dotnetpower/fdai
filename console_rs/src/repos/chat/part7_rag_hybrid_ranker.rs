@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part7_rag_hybrid_ranker` (`HOLE-R2`, `HOLE-R3`):
 //! Ranks and deduplicates hybrid keyword + 384D pgvector RAG rows while preserving
 //! multi-section uploaded document chunks (including distilled `:causal` summaries).

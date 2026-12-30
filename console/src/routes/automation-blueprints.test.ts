@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { getLocale, setLocale } from "../i18n";

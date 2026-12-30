@@ -12,6 +12,9 @@
 # - Zero hardcoded tenant/subscription IDs or secrets (customer-agnostic).
 # - Uses the operator's active `az login` session (keyless RBAC).
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 DRY_RUN=1

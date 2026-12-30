@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Native Pure-Rust Anti-Hallucination Guards, Subtractive Rubric Gate, Epistemic 7-Category
 //! Claim Classifier, Cross-Authority Adjudicator, and Source-Lineage Echo-Chamber Deduplicator.
 //!

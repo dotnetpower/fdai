@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Sticky 52px top workspace bar aligned 1:1 with Release Hub's chrome.
 // Houses the product title, live catalog/mode status pill, Entra ID operator
 // identity controls (optional attribution in local mode, mandatory in remote

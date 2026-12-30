@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust, zero-I/O mandatory monitoring engine.
 //!
 //! Deterministic-first (T0) evaluator for every mandatory FDAI monitoring control.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL persistence for observer outcomes: `state_kv` source status and idempotent
 //! `inventory_observation_journal` receipts. Never writes to the hash-chained `audit_log`.
 

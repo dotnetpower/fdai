@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { RuleDetailDto, RuleDto } from "./rule-catalog-types";
 import type { GuidanceNode, GuidancePresentation, GuidanceText } from "./wara-guidance.model";
 

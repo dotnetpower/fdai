@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stateful Object/Class Field Multi-Method Causal Bridge (`hot_causal_state_bridge.rs`, HOT ToT Sweep 3).
 //!
 //! Connects 2-method stateful object flows across unseen OOP frameworks and SDKs (Java/Spring,

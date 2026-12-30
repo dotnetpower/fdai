@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The Azure path behind an id of the inventory.
 
 use crate::digest::sha256_hex_raw;

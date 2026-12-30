@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // What the operating rules found, in words: [Korean, English]. The dashboard uses the same words.
     const UNIT = {
       sub: ["구독", "subscription"], kv: ["Key Vault", "key vault"], st: ["스토리지", "storage account"], log: ["로그 저장소", "log workspace"],

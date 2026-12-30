@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { lstat, readFile, stat } from "node:fs/promises";

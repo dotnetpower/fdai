@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One image that goes to the model with the question of a single call.
 
 use serde_json::{json, Value};

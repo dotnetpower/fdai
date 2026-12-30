@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Decides which Activity Log events the inventory journal keeps.
 //!
 //! Azure keeps the whole log for 90 days. The journal keeps what somebody asks about later: what was

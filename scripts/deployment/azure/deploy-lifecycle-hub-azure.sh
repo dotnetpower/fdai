@@ -36,6 +36,9 @@
 #     [--tag <key=value>] [--tags <k1=v1,k2=v2>] \
 #     [--yes] [--dry-run]
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 set +x
 umask 077

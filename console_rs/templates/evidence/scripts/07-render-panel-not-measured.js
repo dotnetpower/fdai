@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* R040: Clear inactive panel DOM cheaply and render ONLY the currently visible panel immediately for fast TTI */
       var activePid = activeEvidencePanelId();
       var lazyClearIds = {

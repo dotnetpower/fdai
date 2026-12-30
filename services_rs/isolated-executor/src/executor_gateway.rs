@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Isolated Execution Boundary (Thor, Constitution Principles 7 & 8).
 //!
 //! The executor is the only service that may change a customer resource. It checks the seven

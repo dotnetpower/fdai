@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Deterministic Network, CIDR, NSG, Private Endpoint & Resource Health Analyzer.
 //!
 //! Computes exact operational facts directly from observed Azure ARM JSON properties stored in

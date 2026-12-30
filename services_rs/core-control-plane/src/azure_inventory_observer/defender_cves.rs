@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CVEs that Defender for Cloud reports: the resource that owns them, and whether it still exists.
 
 use super::delta_changes::CloudPostureFindingRecord;

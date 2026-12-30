@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- SCHEDULED PYTHON TASKS (변경 영향 분석 > 자동화 적용 심사) ---------------- */
     // Python tasks that a schedule asks to run on a virtual machine: the list of schedules, storing a
     // task, and planning a stored one. It uses the requests and the form of 09b-action-controls.js.

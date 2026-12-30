@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 2 (`operations`, 18 panels) PostgreSQL repository.
 //! Bounded read-only queries against local/runtime PostgreSQL with honest `not-measured` envelopes.
 

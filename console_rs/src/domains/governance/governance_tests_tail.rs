@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Included by tests.rs to keep the parent source below the 2,000-line SRP ceiling.
 #[tokio::test]
 async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_lenses(

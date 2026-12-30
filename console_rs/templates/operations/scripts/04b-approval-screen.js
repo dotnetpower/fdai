@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 5. APPROVAL REQUESTS ----------------
        Requests that change something real come first and look different from practice questions.
        The list opens a drawer, and the decision is made there. */

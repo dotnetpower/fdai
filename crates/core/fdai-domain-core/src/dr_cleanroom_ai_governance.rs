@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave 4: Recovery Admin Separation, Vidar Clean-Room DR Drill Proof & AI ML-BOM / Red-Team Governance (T07, T13).
 
 #![forbid(unsafe_code)]

@@ -4,6 +4,10 @@
 # Owning-doc impact, English/Korean sync, Korean prose quality, and derived-source pins
 # stay enforced for the pushed range by .githooks/pre-push and by CI (scripts/verify.sh),
 # so a failing result here reports the gap without blocking the commit.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 if [ "$#" -eq 0 ]; then

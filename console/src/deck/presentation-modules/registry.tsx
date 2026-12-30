@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ComponentType } from "preact";
 import type { PresentationBlock } from "../backend-types";
 import { CalloutModule, calloutRequiresAttention } from "./callout";

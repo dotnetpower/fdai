@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Worst-Case Optimal Join (Leapfrog Triejoin, WCOJ) over sorted `u32` columnar relations.
 //!
 //! Avoids binary-join intermediate Cartesian blowup by intersecting sorted variable domains

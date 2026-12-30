@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Payload shapes returned by the Operator API. Mirrored from
  * `services/core-control-plane/src/fdai/delivery/operator_api/read_model.py`. Keep in sync by hand

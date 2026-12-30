@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The Azure resources of the installation as a picture: what the update replaces, and how far it is.
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AzureInstallationResources } from "../api";

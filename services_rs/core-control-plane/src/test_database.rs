@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A temporary PostgreSQL database with the full shipped schema, for integration tests.
 //!
 //! The first test applies every migration once to a template database. Each test then copies the

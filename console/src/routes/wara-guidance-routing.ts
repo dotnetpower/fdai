@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export interface RouteBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 export interface EdgeRoute {
   readonly path: string;

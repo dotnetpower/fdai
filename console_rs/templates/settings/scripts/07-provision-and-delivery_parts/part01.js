@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings Provision, Onboarding & Delivery History Module
  * 100% DOM API rendering, URL = View State SSOT.
  */

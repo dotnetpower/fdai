@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The learning loop: Muninn closes cases, Norns finds patterns, Mimir reviews rule changes.
 //!
 //! No agent changes a rule alone. Norns proposes, Mimir checks, a person activates, and Forseti

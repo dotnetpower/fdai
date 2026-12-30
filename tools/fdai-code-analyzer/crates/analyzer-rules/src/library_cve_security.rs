@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Generic Library-Boundary Real-World CVE Security Engine (`#![forbid(unsafe_code)]`).
 //!
 //! Detects high-impact vulnerabilities in public library APIs that do NOT have HTTP servlet/Express

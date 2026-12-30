@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Azure deployment, GitHub Environment, runner toolchain, and
 //! static artifact verification commands.
 //! Replaces:

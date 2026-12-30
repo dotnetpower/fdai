@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { IamApiClient } from "./api-iam-client";
 import type { OperatorApiTransport } from "./api-transport";

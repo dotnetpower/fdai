@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { cloneForm } from "./workflow-builder.chat.builders";
 import { emptyStep, suggestStepId } from "./workflow-builder.helpers";
 import type { ApprovalRole, DraftStepKind, FormState } from "./workflow-builder.model";

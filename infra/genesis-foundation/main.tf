@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   suffix                = "${var.workload}-${var.env}-${var.region_short}"
   application_suffix    = "${coalesce(var.application_workload, var.workload)}-${var.env}-${var.region_short}"

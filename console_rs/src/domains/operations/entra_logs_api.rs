@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Entra ID Sign-In & Directory Audit log monitoring HTTP API handlers.
 //!
 //! Exposes read-only analysis snapshots (`GET /api/v1/operations/entra-logs`) and

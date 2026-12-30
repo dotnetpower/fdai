@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure IAM Permission Groups contract (`config/azure-iam-permission-groups.json`).
 //! Pure serde data contracts and canonical digest helper (zero runtime I/O).
 #![deny(clippy::all)]

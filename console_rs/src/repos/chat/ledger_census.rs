@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Complete counts of the operating ledgers, plus an exact lookup of the targets a question names.
 //!
 //! The evidence lists next to this module are capped, so counting their rows gives the cap, not the

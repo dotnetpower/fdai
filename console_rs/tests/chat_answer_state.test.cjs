@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Chat start card counts, the resource focus card and the answer check label.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

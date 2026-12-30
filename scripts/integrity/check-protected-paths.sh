@@ -34,6 +34,9 @@
 #
 # Exit codes: 0 = clean or advisory-only (upstream); 1 = blocked (fork).
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || echo ".")"

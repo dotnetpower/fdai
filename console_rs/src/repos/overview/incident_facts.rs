@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a recorded incident violates and on which resource, read from the entry that opened it.
 //!
 //! The dashboard drawer states the rule, the resource, and the recorded reason. Every fact that

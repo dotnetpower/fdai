@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a stored finding or evaluation really says, for rules and CVEs the catalog cannot describe:
 //! findings of external scanners, undecided evaluations and modes the edition cannot apply.
 

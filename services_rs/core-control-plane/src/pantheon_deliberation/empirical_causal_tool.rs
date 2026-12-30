@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP Submodule `pantheon_deliberation::empirical_causal_tool`:
 //! Queries live `ontology_topology_bitemporal` (`weight`, `unless_inhibitors`) and
 //! `causal_edge_evidence` (`evidence_grade`, `granger_r2_gain`) so Pantheon Deliberation

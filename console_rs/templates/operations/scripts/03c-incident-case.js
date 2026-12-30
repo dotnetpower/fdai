@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Folded parts that the reader opened or closed. They stay that way while the screen refreshes.
     const incFolds = new Map();
     const INC_TL_FILTERS = { all: ["전체", "All"], observe: ["탐지", "Detection"], analyze: ["분석", "Analysis"], approval: ["사람이 한 일", "By people"], execute: ["조치", "Action"], verify: ["확인", "Check"] };

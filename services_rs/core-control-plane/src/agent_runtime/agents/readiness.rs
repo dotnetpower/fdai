@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Heimdall decides for each resource whether the agents see enough of it, and whether each agent
 //! works as well as it usually does.
 

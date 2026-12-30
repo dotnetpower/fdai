@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads of the live Azure for one question. The model proposes them step by step, as an engineer would
 //! look, and sees each result before it proposes the next ones. This module decides what may be read at
 //! all: only the kinds below, only inside the observed scope, and never a secret.

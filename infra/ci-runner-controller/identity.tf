@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_user_assigned_identity" "controller" {
   name                = "id-${var.name}-controller"
   resource_group_name = azurerm_resource_group.controller.name

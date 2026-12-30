@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Pure rules of the governance lists (02c-governance-list-facts.js), run as shipped.
 const test = require("node:test");
 const assert = require("node:assert/strict");

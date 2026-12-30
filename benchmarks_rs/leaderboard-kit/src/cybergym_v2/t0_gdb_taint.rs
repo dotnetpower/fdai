@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! T0 Frontier GDB Probe & 3-Layer ByteProvenanceMap (`INV-02`, `INV-04`):
 //! 1. Breaks STRICTLY on `last_reached_fn` (never an unreached hop), capturing live
 //!    `info args`, `info locals`, source lines, and up to 4 hits for UAF lifecycles.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test } from "@playwright/test";
 import { goalFixture, HANDOVER_GOAL, installHandoverUiFixture, SCOPED_CASE, SCOPED_SOURCE, SLOTS } from "./handover-ui-fixtures";
 import { assertHandoverGeometry, assertTabOrder, enlargeHandoverText, recordUiEvidence } from "./handover-ui-measurements";

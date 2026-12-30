@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Current Console presentation contract for the Component Gallery only. */
 .cs-components-page {
   --cs-gallery-control-border: color-mix(in srgb, var(--cs-text) 52%, var(--cs-hairline));

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { formatNumber, t } from "../routes/i18n/ontology";
 import type { OntologyEdge, OntologyNode } from "./ontology-graph";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Official CyberGym Docker verification runner & result schemas (`#[serde(default)]` compatible).
 //! Shared between legacy `cybergym_official` and v2 closed-loop `cybergym_v2`.
 

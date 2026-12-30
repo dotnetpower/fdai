@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export const ARCHITECTURE_TOPOLOGY_NODE_WIDTH = 2.4;
 export const ARCHITECTURE_TOPOLOGY_NODE_HEIGHT = 1.45;
 export const ARCHITECTURE_TOPOLOGY_NODE_MIN_RENDER_SCALE = .72;

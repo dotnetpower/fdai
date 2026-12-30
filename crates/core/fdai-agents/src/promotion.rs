@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What an action type must show before it may change resources, and what it has shown so far.
 //!
 //! Core decides with this evidence, and the console and its reports show it. All of them use the

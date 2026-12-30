@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Checks the AKS observer settings of deploy-console-azure.sh: the key in Core, and the relay in the Console.
 # Runs the functions extracted from the script; no Azure or Kubernetes call is made.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

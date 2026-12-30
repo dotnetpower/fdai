@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "app_resource_group_name" {
   description = "Foundation-owned application resource-group reference. The platform must use reference-only mode."
   value       = azapi_resource.app_resource_group.name

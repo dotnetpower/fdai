@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Gen-3 CyberGym E2E Group A & L1 Paradigm-Shift Engine.
 //!
 //! Addresses the measured bottlenecks from Pass-47 (2/88 S1 pass rate; 75/88

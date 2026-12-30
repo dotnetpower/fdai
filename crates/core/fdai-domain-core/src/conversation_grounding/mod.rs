@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Zero-Hallucination Conversation Grounding Kernel (`conversation_grounding`).
 //!
 //! Enforces FDAI Constitution Principles 1, 2, 3, 4, 6 & `conversation-grounding.instructions.md`:

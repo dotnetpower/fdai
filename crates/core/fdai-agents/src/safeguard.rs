@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The safeguards of one change, in a form that Core and the isolated executor both check.
 //!
 //! The action type catalog declares when a change must stop and how many resources it may affect.

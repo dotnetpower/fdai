@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Canonical deployment stage catalog, checkpoint parsing, and streaming execution for Bootstrap.
 
 use super::ExecCommandSpec;

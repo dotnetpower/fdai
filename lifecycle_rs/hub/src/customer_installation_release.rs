@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use crate::customer_enrollment::{approved_origin, canonical_report_time};
 use crate::hub_catalog::{extract_manifest_images, fetch_http_get_bounded, is_valid_sha256_digest};
 use crate::hub_state::{

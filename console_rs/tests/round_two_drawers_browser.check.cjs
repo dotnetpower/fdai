@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The drawer check of lite_drawers_browser.check.cjs for the screens the lite edition does not have.
 //
 // Run: node console_rs/tests/round_two_drawers_browser.check.cjs [the options of that check]

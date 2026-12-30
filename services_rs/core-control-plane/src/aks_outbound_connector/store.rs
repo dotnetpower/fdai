@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keeps observer enrollments and stream positions in `state_kv`.
 //!
 //! Every request loads the enrollment and the cluster's stream position in one transaction, runs

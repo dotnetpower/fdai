@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Strict profile allowlist and local model directory discovery (zero network downloads).
 
 use crate::errors::{Result, TableVisionError};

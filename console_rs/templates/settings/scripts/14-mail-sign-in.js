@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- MAIL THROUGH A SIGNED-IN SENDER ACCOUNT (Settings > integrations) ---------------- */
     // The simple way in the Microsoft 365 mail card: a person signs in to the sender account on
     // Microsoft's page, and Azure keeps that sign-in in the deployment's Logic App. The browser comes back

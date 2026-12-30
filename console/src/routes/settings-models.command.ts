@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { AuthContext } from "../auth";
 import { GovernedCommandError, putGovernedJson } from "../governed-command";
 import { decodeModelSettings, type ModelSettingsView } from "./settings-models.model";

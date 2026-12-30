@@ -3,6 +3,9 @@
 # A Managed Identity usually has no Microsoft Graph access, so the deployer prints one command block
 # that applies the same settings. The filters must not contain a single quote: the block quotes them.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # shellcheck disable=SC2034,SC2016
 ENTRA_APP_PATCH_JQ='
 ([$app.api.oauth2PermissionScopes[]? | select(.value == "access") | .id][0] // $sid) as $scope

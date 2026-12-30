@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* Synthetic Operations specimens shaped by the corresponding console/src/routes views.
  * No API calls or command authority. The shared renderer owns local selection and navigation.
  */

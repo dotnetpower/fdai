@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Complete counts per dimension: what an answer or a chart needs for "how many per X".
 //!
 //! The answer text and the chart both read these rows, so they cannot disagree. A failed read is

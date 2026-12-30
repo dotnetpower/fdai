@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! When an agent counts as seen, and when it counts as stopped.
 
 use super::*;

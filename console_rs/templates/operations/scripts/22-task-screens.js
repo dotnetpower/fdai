@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- 7. WORK THAT RUNS: ACTIONS, REGULAR JOBS, BACKGROUND WORK, AUTOMATIONS, GPUS ----------------
        Five lists with one way of drawing. Each screen says how to read its answer, its columns and its drawer.
        Records of the retired Python Core stay visible, but always as old records and never as running work. */

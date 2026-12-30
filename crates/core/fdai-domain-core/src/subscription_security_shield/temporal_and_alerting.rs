@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Temporal activity signals (AP-10/12/13/14), Choke Point ranking, and HIL alerting.
 
 use std::collections::BTreeMap;

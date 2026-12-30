@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* =======================================================================
        DETAIL DRAWERS: agent, one piece of work, one Azure check. All use the shared FdaiParts drawer.
        ======================================================================= */

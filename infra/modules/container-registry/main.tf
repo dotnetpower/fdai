@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_container_registry" "primary" {
   # checkov:skip=CKV_AZURE_237:Dedicated data endpoints are enabled whenever the production gate selects Premium.
   # checkov:skip=CKV_AZURE_163:The container supply-chain workflow scans every image before publication and deployment.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Enterprise Identity, IAM, Directory & Federated Auth Security Module (`identity_iam_federation_security`).
 //! Covers OIDC/JWKS, WebAuthn/Passkey, LDAP/Kerberos, SCIM, Entra ID/RBAC, Session Rotation, MFA & Secret Redaction.
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

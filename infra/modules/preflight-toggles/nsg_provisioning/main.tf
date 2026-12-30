@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # nsg_provisioning capability-mode toggle.
 #
 # Data-only module. Emits a normalized configuration map the consumer

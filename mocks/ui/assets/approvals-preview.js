@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Filters a frozen synthetic approval snapshot. Missing evidence stays explicitly unrecorded. */
 (function () {
   "use strict";

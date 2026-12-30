@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL Ontology Catalog & Release Sync SQL Builders and Atomic Executor.
 //!
 //! Synchronizes validated ontology declarations (`ontology_object_type`, `ontology_link_type`,

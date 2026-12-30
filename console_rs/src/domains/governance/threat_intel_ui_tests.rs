@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Independent SRP test module for Threat-Intelligence Candidate Rules Console Workbench
 //! integration (kept separate from the large `governance/tests.rs` per SRP discipline).
 #![forbid(unsafe_code)]

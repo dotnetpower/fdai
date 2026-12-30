@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Release Hub transactional state, Ed25519 signing, TUF metadata, OCI v2 registry, and Entra sessions.
 
 use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export function SettingsSectionHeader({ id, title, description, scope }: {
   readonly id: string;
   readonly title: string;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Submission hygiene, anti-leakage, anti-cheat, credential scanning, and SHA-256 manifests.
 
 

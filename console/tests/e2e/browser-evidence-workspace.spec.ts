@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 const observedAt = "2026-09-15T12:00:00Z";

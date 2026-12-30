@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "private_host" {
   description = "Private internal load balancer address used by the managed migration host."
   value       = local.private_host

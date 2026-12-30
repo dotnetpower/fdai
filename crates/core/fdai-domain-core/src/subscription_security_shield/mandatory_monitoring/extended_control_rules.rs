@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Extended-tier Activity Log evaluators: `fdai.mon.al-22`..`al-32` and `ex-12`.
 //!
 //! Two kinds of Activity Log rule live here:

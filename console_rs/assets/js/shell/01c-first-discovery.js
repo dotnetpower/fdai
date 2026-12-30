@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
   // First resource discovery of a new installation. Everything shown comes from Core through
   // GET /api/v1/settings/first-discovery; a value that Core has not measured is left out, never

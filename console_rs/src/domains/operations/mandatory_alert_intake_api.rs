@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure alert intake status BFF (`/api/v1/operations/mandatory-monitoring-alert-intake`).
 //!
 //! Read-only. Core owns the status (`/api/v1/mandatory-monitoring/alert-intake`); this handler

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Trivy AZU-0021 and AZU-0026 inspect retired azurerm_postgresql_server
 # configuration fields that AzureRM does not expose on Flexible Server.
 # Flexible Server enforces TLS in transit; production also requires private

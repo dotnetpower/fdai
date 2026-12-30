@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { functionById, sourceServices } from "../source-graph";
 
 /** Keyboard access to API source entries, including markers currently outside the camera view. */

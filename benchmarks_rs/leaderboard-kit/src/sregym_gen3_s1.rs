@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 #![forbid(unsafe_code)]
 //! Gen-3 Subsession 1 — Generalized SREGym Final-4 Diagnosis & Mitigation Engine.
 //!

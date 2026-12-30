@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The count that a question asks for, once as evidence for the answer and once as a chart.
 
 use super::question_axis::{

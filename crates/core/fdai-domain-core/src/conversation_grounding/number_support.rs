@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether the numbers of an answer come from the records that were read for it.
 //!
 //! A number counts as supported when it stands in the records, is one of them rounded or in another

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_contracts::aks_outbound_connector::*;
 use fdai_contracts::azure_iam_groups::*;
 use fdai_contracts::azure_resource_hot_causal::*;

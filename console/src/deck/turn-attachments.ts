@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export const MAX_TURN_ATTACHMENTS = 4;
 const MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const ATTACHMENT_ID = /^att-[A-Za-z0-9-]{1,124}$/;

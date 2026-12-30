@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Reusable Metric Alert Rule module (opt-in) - one instance per resource /
 // metric a fork wants alerted on. Wires the standard "push" detection path:
 //

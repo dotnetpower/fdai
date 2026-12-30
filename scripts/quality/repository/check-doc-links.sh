@@ -13,6 +13,9 @@
 #
 # Exit codes: 0 on clean, 1 on any broken link or section.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"

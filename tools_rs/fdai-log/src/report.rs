@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Local forensic reports (HTML, Markdown, CSV) and Zero-PII summary JSON (`fdai.log_cli_summary.v1`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

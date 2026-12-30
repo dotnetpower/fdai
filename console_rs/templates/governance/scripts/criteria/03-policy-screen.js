@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- change policies: what every change has to pass, and the examples of standard changes ---- */
     const PL_MODES = {
       shadow: { tone: "neutral", name: ["관찰만", "Watch only"], say: ["실행하지 않고 어떻게 바꿀지만 기록합니다.", "Nothing runs. Only what would change is recorded."] },

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure zero-I/O VM Out-of-Band (Direct) Deployment Detection & Danger Zone Forensic Gate.
 //!
 //! Enforces FDAI constitutional boundaries for VM code vulnerability verification:

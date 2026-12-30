@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the analysis of the Entra ID log screen over invented attacks and normal work.
 
 use super::*;

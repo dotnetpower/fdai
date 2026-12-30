@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- owners and shift handover: who is written down for each agent, and what to pass on ---- */
     const OW_STATES = {
       set: { name: ["정해짐", "Assigned"], tone: "live" },

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // System diagnostics: the tabs, the outside connections and the operation log of the services.
 (() => {
   const byId = (id) => document.getElementById(id);

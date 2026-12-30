@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 const assert = require("node:assert/strict");
 const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
 

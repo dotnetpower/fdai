@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ViewSnapshot } from "../deck/context";
 import { composeGlossary } from "../deck/glossary";
 import type { AutonomyPayload, MetricVsBaseline } from "../types";

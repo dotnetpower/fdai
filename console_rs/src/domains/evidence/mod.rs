@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 5: 감사·이력 (`evidence`, 6 panels).
 //! Owned by the `evidence` domain stream.
 //!

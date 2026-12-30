@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage 1: Shared Deterministic T0 Control Loop Contract for CyberGym and SREGym.
 //!
 //! Unifies observation-delta ranking, bounded execution budgets, external-oracle verification

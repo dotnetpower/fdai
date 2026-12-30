@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export type LlmUsageRangePreset = "24h" | "7d" | "30d" | "custom";
 
 export interface LlmUsageRange {

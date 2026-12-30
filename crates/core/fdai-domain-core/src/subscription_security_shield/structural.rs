@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Structural signature evaluation (AP-02..AP-11) for subscription security shield.
 
 use std::collections::BTreeMap;

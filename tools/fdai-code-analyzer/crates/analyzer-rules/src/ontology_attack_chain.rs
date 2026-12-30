@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ontology-Driven Multi-Vulnerability Compound Attack-Chain Synthesizer & Lateral Prevention Gap
 //! Abducer (`ontology_attack_chain.rs`, `Project Nous Core 7.0`).
 //!

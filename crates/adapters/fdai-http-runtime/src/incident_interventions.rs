@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What an operator asked for on an incident, stored in PostgreSQL before anyone gets an answer.
 //!
 //! The record goes to `state_kv` under `console_v1:operations:intervention:`. Two readers act on it:

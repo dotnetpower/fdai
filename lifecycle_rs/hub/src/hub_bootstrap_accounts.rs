@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure CLI account sync, sign-in, and permission-probe targeting for Bootstrap `/setup`.
 //!
 //! Centralizes the "which subscription / resource group do we probe" resolution so preflight,

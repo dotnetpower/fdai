@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Closure & Outer-Scope Lexical Capture Causal Bridge (`hot_causal_closure.rs`, HOT ToT Sweep 4).
 //!
 //! Bridges lexical captures where an inner arrow function, callback, or nested closure invokes a sink

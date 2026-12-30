@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Checks that every relative Markdown link points at a real file and a real section.
 //!
 //! `check_doc_links` verifies the file part of a link. `check_doc_anchors` verifies the `#section`

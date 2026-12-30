@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! O(N) Non-Turing-Complete Pure-Rust Evaluator for `DeclarativeThreatPatternAst`.
 //!
 //! Validates the closed-vocabulary AST before every evaluation, enforces `unless` inhibitor

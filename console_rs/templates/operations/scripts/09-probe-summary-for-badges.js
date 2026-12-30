@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     let summaryProbeSeq = 0;
     let summaryAbortCtrl = null;
     async function probeSummaryForBadges() {

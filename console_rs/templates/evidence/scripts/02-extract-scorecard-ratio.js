@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       function extractScorecardRatio(sc) {
         var hlTxt = String(sc.headline || "-");
         var dtTxt = String(sc.detail || "");

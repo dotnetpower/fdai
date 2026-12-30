@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   (function () {
     const invalidateExecutionConfirmations = () => {
       document.querySelectorAll("[data-ops-execution-confirm]").forEach((box) => { box.hidden = true; });

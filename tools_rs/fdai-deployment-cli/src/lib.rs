@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod aks_observer_provisioning;
 pub mod azure_provision;
 pub mod azure_verify_ops;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_adapter_cloud::{
     canonicalize_tools_for_cache, derive_prompt_cache_key, extract_cached_tokens_from_usage,
     llm_governor, to_canonical_sorted_json, verify_startup_standing_roles, AzureOpenAiConfig,

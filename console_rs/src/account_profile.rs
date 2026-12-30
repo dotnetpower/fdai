@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Optional profile photo and organization name for the header account menu.
 //!
 //! Both lookups are off by default, display only, and never take part in an authorization decision.

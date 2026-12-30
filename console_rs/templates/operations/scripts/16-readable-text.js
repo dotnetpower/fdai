@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- READABLE NAMES FOR RULES, REASONS, STATES AND ALERTS ---------------- */
     // <fdai-ops-readable-text>
     /** `[ko, en]`. English is registered with the i18n engine below. */

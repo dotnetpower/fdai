@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP Submodule for Extended M365 / Entra Directory Audit Rules (B1..B4, E3..E7) & SP Audit Lifecycle.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

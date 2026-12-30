@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The sums and words of the cost governance screen: an amount that is not known never reads as zero,
 // and a service that rose on several days counts once.
 "use strict";

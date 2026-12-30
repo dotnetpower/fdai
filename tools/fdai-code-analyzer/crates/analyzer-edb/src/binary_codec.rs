@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Compact Zero-Dependency Binary EDB v5 Codec (`.fdeb5`, Little-Endian + HMAC-SHA256 / SHA-256 Integrity).
 //!
 //! Replaces slow `serde_json` shard serialization in `--edb-cache` with a compact deterministic

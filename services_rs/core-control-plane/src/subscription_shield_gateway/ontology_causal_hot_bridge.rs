@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Ontology Distillation × Pearl Rung-3 Causal Inference × Higher-Order Thought (HOT)
 //! Metacognition Bridge for `subscription_shield_gateway`.
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain H: Network, DNS, Boundary Bypass & Exfiltration Channel Detectors (`DET-078`..`DET-088`).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

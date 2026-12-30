@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unit tests for the periodic Mandatory 35-Control Observer (ARG diff, weekly drift, Opt-in Kudu).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

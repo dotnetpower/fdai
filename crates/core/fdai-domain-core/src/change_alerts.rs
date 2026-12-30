@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How people are told about resources that changed without an approved change request.
 //!
 //! The choice is only about messages. Every such change is detected and recorded whatever is chosen.

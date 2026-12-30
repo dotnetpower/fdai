@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Operational alert mail through Microsoft 365, with the connection saved in Settings > Integrations:
 //! a sender account signed in to the deployment's Logic App, or Microsoft Graph.
 //!

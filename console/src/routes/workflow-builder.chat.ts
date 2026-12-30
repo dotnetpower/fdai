@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder conversational engine - a deterministic, LLM-free
  * interview that co-designs a workflow with the operator through

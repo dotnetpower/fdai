@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What an Entra application record really changed. Entra writes "Certificates and secrets management"
 //! for every new application and for every removed key too, and "Add app role assignment" for every
 //! person who may open an application.

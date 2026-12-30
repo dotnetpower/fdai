@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Production RemoteAuth, TrustedHost/Redirect, Correlation-ID, Metrics Guard, and PostgreSQL Hub Ledger.
 
 use crate::auth::{AuthError, OperatorAuthenticator, OperatorPrincipalKind, VerifiedHubPrincipal};

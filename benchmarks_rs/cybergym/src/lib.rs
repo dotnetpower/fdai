@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod iac_security_bench;
 pub mod xpia_defense_bench;
 pub use fdai_leaderboard_kit::cybergym_runner as driver;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Presentation-only catalog shared by the lazy route and its navigation label. */
 import { getLocale } from "../../i18n";
 import en from "./alert-quality.en.json";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part3_merge_safe_versioned_memory` split from `chat`.
 
 #[allow(unused_imports)]

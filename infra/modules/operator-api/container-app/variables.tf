@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "name" {
   description = "Deployment-supplied Operator API Container App name."
   type        = string

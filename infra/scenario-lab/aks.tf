@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_role_assignment" "aks_network_contributor" {
   scope                = azurerm_virtual_network.scenario_lab.id
   role_definition_name = "Network Contributor"

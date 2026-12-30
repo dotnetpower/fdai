@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Generate the private local environment consumed by the independent Operator Service.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 usage() {

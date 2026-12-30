@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- LIVE: rules and shared state of the live monitoring screen ---------------- */
     // <fdai-ops-live-logic>
     const LIVE_RETRY_SECONDS = [2, 5, 10, 20, 30];

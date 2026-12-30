@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /// Keeps every line that this crate prints to stderr in the operation log of the service.
 macro_rules! eprintln {
     ($($arg:tt)*) => { $crate::log_line!($($arg)*) };

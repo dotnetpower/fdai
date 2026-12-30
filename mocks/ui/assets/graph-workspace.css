@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Mock-only graph reading surfaces. Coordinates, relationships, and authority are unchanged. */
 body:is([data-console-page="architecture"], .cs-ge-ontology),
 body:has(.oi-workbench, .om-workbench, .kg-shell, .sm-workspace) {

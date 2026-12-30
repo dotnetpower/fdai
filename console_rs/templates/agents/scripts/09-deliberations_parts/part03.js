@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function ensureDelibSseStream() {
       if (typeof EventSource !== "function") return;
       if (delibState.streamEs && delibState.streamEs.readyState !== 2) return;

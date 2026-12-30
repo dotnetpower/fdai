@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_cognitive_account" "primary" {
   # checkov:skip=CKV2_AZURE_22:Platform-managed encryption protects replaceable model deployments without adding a second Key Vault lifecycle.
   name                          = var.name

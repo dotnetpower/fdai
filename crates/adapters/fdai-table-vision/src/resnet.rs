@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! ResNet-18 backbone (both native HuggingFace and timm-style weight naming) with FrozenBatchNorm.
 
 use candle_core::{Result, Tensor};

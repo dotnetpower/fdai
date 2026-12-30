@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* =====================================================================
        7. Connections for outside agents over MCP and A2A (`/labs/agent-gateway`)
        ===================================================================== */

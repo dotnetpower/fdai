@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AuditItem, AuditSummary } from "../types";
 import { DisclosurePanel } from "../components/disclosure-panel";

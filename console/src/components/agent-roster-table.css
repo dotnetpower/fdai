@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* AgentRosterTable: high-density 15-agent pantheon roster table (>= 12px, no accent rails). */
 .cs-agent-roster-table-wrap {
   width: 100%;

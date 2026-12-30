@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bounded-memory streaming evaluators for M365 Unified Audit Logs & Cross-Plane Kill-Chain Correlation.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

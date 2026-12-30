@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP Submodule `repos::chat::empirical_causal_enrichment`:
 //! Enriches 3-hop `ontology_link` graphs with live bitemporal `unless_inhibitors`,
 //! verified `causal_edge_evidence` (`granger_r2_gain`, `evidence_grade`), and

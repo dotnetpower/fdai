@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 "use strict";
 // English mode on the console screens: whole sentences, never half of one, and Korean restored as it was.
 const test = require("node:test");

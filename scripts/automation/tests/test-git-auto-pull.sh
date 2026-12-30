@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Regression tests for git-auto-pull.sh and branch-freshness.sh.
 # Uses throwaway repositories and a fake systemctl only.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Layer: L6 | Domain: auto_healed
 //! Deterministic (T0) Zero-Content AI Agent & Self-Hosted GPU Open-Weight LLM Endpoint
 //! Discovery Engine with Three-Axis Governance (Resilience, Change Safety, Cost Governance),

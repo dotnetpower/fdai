@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust GitHub issue review ledger and worker claim label utilities.
 //! Replaces `.github/skills/issue-processing/scripts/issue_review_ledger.py`
 //! and `.github/skills/issue-processing/scripts/issue_worker_label.py`.

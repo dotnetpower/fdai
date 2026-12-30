@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* ---------------- AI MODEL COST ---------------- */
       // <fdai-ov-llm-row>
       /** Identity of one usage row. One model has a row for each tier and each use, so its name alone names several. */

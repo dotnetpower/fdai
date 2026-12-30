@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bilingual (`Ko` / `En`) catalog of detection categories, plane metrics, scan overview fields,
 //! daily anomaly hints, and the executive Glossary & Guide worksheet for `fdai-log` workbooks.
 

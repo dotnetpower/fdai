@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 /* Lifecycle Hub shell layer: state color tokens, focus treatment, content widths, the sidebar
  * layout, and the shared empty and not-found states. Loaded after styles.css (see main.tsx)
  * so these rules settle the cascade for every operator screen. */

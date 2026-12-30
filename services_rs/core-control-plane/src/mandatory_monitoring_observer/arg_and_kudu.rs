@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Periodic ARG / Read-Only ARM App-Settings / Opt-in Read-Only Kudu SCM Probe Builders.
 //!
 //! Strictly read-only (`execution_authority = false`):

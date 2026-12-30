@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Distributed Systems, Event-Bus, Message Broker & Resilience Security Module (`distributed_messaging_security`).
 //! Covers Kafka, RabbitMQ, NATS, Redis, Webhook Redirect SSRF, Retry Storms, Circuit Breakers, Replay, Subgraph & Cache Poisoning.
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How Forseti turns a signal into a verdict, and how Odin settles two opposed goals.
 
 use crate::risk::{Decision, RiskMatch};

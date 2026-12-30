@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { isValidElement, toChildArray, type ComponentChildren, type VNode } from "preact";
 import { afterEach, describe, expect, test } from "vitest";
 import { setLocale } from "../i18n";

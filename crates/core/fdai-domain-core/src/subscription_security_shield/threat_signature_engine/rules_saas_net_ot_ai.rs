@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Authoritative SaaS / Multi-Cloud, Network / ICS-OT / K8s Runtime & AI Agentic Wave-2 Rules (35 rules).
 //!
 //! Covers:

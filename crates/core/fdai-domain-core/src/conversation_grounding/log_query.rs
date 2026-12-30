@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A query of Log Analytics or Application Insights that a model wrote for one question. The service itself
 //! can only read. This module keeps the query inside the one place it was sent to, away from outside
 //! addresses, and away from the tables about persons.

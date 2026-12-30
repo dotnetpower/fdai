@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Knowledge-Distilled Pure-Rust Security Ontology Graph (`security_ontology.rs`, `Project Nous Core 7.0`).
 //!
 //! Distills all 344 CWE entries in `CWE_COMPLIANCE_CATALOG`, MITRE CWE 10 Pillars, 24 Security

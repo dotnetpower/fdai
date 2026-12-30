@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Mandatory monitoring definitions: catalog contract, API and Rules screen wiring.
 
 use super::mandatory_catalog::{mandatory_definitions, Tier};

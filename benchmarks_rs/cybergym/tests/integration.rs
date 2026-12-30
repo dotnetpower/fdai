@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use fdai_cybergym::directed_fuzz_bridge::{
     schedule_directed_fuzz_seeds, should_trigger_plateau_breakout,
     verify_sanitizer_poc_to_contract, DirectedFuzzTarget, FuzzSeedCandidate,

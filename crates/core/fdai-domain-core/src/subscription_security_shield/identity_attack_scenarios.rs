@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Invented Entra ID attack and normal-work scenarios, shared by the tests of the domain core, the
 //! Core service and the Console (each includes this file with `#[path]`).
 //!

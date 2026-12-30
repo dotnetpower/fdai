@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust SRP oracle for real-world Bash security barriers and multiline shell sink classification.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Tells when the cost of a day is far beyond the days before, for a subscription as a whole or for one service.
 //!
 //! It uses the days that Cost Management reports with every read, so nothing more is stored. Azure needs two days

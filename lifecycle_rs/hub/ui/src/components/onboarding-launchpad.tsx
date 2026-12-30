@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // First page while no FDAI is known to this Hub: one way to start, and beside it what is ready
 // and what is not. Everything shown is advisory; provisioning stays in /setup and enrollment
 // approval stays on the Enrollments screen.

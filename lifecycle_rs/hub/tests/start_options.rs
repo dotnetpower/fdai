@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! `fdai-hub start` must stop on an option that it does not know. An ignored `--network-mode`
 //! typo would start setup in the public network mode.
 #![allow(clippy::expect_used)]

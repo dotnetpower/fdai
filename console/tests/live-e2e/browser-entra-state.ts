@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { Page } from "@playwright/test";
 
 export const BROWSER_ENTRA_SESSION_BOOTSTRAP_KEY = "fdai:e2e:browser-entra-session";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Read-Only Operator Projection Gateway for Subscription-Wide Security Shield (`operator-service`).
 //!
 //! Serves Console (`console-inbox`, Governance Choke Point cards) and ChatOps (`Bragi`)

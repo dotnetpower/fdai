@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pillar 4: Zero-Keyword Structural MDP Ziebart MaxEnt Inverse Reinforcement Learning
 //! + Change-Window Sensitivity Scheduler (Change-Window / Patch Tuesday Hardening).
 //!

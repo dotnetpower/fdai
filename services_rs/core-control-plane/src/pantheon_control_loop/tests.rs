@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
 use super::part2_forseti_evaluate_with_opa::read_rule_activation_overrides;
 use super::*;

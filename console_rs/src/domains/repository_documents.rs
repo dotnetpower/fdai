@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Connects a code repository for reading, reads it again, and ends the connection. Only an owner may.
 
 use axum::{

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Wave-25 Stage 2: Binary `.rodata` Magic / FourCC / Keyword Dictionary Miner & Multi-Format
 //! Coverage Parser (FAQ Q5 compliant: `--network=none`, `/dev/null:/tmp/poc:ro`, 8s SIGKILL).
 //!

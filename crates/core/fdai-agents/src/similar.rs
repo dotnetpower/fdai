@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Finds an action for a signal without a rule in the cases of similar signals.
 
 use std::collections::{BTreeMap, BTreeSet};

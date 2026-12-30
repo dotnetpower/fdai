@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: general, AI models, people and access, integrations.
  *
  * Keeps the last answers of these screens, draws their figures and lists with the shared parts

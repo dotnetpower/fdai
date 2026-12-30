@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! AI models that already exist in Azure: which ones this service sees, whether it can call them, and
 //! which one chat uses.
 

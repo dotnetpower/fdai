@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deterministic pre-deploy and post-deploy Azure network, Private Endpoint, DNS,
 //! and firewall whitelist manifest builder for Lifecycle Hub `/setup`.
 //!

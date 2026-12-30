@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified `fdaictl log` subcommand integrating `fdai-log`'s Pure-Rust streaming security log
 //! analyzer with `fdaictl`'s cryptographic entitlement / 30-day Trial gate and optional
 //! VS Code GitHub Copilot CLI Zero-PII advisory bridge.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console: the security check of the subscriptions.
  * Draws the same view inside the vulnerability screen, the approval screen and the change impact screen.
  * What was not measured says so and never shows as 0. The check reports only and changes no resource.

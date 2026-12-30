@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Squad Alpha (`sregym_squad_alpha`) — Generalized T0 Probes & Healers.
 //!
 //! Pure-Rust (`#![forbid(unsafe_code)]`) read-only diagnostics and deterministic Step-0 healers

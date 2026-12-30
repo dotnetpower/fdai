@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { McsbControl, McsbControlDetail } from "./mcsb-controls.model";
 import { FRAMEWORK_TITLES_BY_KEY, resolveMcsbControlAuthoredGuidance } from "./reference-images.catalog";
 import type { GuidanceNode, GuidancePresentation, GuidanceText } from "./wara-guidance.model";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::*;
 use crate::mandatory_monitoring_observer::collectors::map_activity_rows_to_arm_events;
 use crate::mandatory_monitoring_observer::telemetry_source::{KuduGetRequest, SourceFuture};

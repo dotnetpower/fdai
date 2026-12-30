@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Proof-Carrying Vulnerability Bridge & Phase-0 Evaluation/Governance Guards.
 //!
 //! 1. **PrimeVul (ICSE'25)** chronological, deduplicated paired-commit (`buggy` vs `fixed`) OOD gate

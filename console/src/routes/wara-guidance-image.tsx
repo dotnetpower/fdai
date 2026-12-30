@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useId, useRef, useState } from "preact/hooks";
 import { getLocale } from "../i18n";
 import { t } from "./i18n/governance";

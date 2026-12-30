@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useMemo, useState } from "preact/hooks";
 import { hubApi, type InstallationDetail } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";

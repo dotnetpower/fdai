@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Generic C/C++ Control-Flow, Error-Handling, Concurrency, Resource & API-Contract Oracle (`#![forbid(unsafe_code)]`).
 //!
 //! Operates strictly on brace-scoped C/C++ function bodies from `edb.file_sources` with

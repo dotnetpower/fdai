@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Finds a second chat model on the Azure OpenAI account that is already connected.
 //!
 //! An installation connects one deployment. Some decisions need the answer of two different models,

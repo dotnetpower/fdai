@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Connect an existing FDAI: the Hub finds it in Azure, so nothing has to be named or run. The agent,
 // which only a centrally managed installation needs, stays below as an option.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";

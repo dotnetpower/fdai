@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the saved scan schedule of each registered repository.
 //!
 //! A repository is due when its schedule had a start time after its last source scan. A Console that

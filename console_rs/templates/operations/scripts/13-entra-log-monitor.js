@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- ENTRA ID SIGN-INS AND DIRECTORY CHANGES ---------------- */
     (() => {
       /** name, what it means, what to do, and whether it is a recorded change rather than an attack sign. */

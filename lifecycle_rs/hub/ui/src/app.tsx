@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { HUB_AUTH_REQUIRED_EVENT, hubApi, type HubSetupStatus } from "./api";
 import { isRemoteMsalSession, requestEntraLogout, signOutEntraMsal } from "./auth";

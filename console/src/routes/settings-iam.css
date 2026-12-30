@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .settings-iam-route .settings-access-strip {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }

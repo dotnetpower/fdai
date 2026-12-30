@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder conversational UI - the chat surface that replaces the
  * form. It renders the deterministic interview (workflow-builder.chat.ts)

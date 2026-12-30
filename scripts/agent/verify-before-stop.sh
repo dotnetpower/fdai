@@ -16,6 +16,10 @@
 # Every exit code is 0 and settings.json ignores failures, so a broken hook never holds a turn. Turn
 # it off with FDAI_VERIFY_BEFORE_STOP=off. Records stay in the Git directory under fdai-verify/ and
 # hold paths, content hashes, and counts, never command text; log.tsv shows how often it fires.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -uo pipefail
 
 payload="$(cat)"

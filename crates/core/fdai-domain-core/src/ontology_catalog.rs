@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Native Pure-Rust FDAI Operating Ontology Metamodel, Catalog Validator, Release Builder,
 //! Mermaid Renderer, Bounded Causal Topology Verifier, and Function Registry.
 //!

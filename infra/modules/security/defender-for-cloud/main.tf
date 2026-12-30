@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Microsoft Defender for Cloud (CNAPP) subscription-wide threat protection plans & alert export.
 # Mandatory 5 core plans (Section 3 #11): AppServices, Arm, StorageAccounts, KeyVaults, AI.
 # AppServices and AI carry per-instance / usage-based pricing and are opt-in via explicit

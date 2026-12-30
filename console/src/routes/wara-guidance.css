@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
 .wara-drawer.rule-drawer { width: min(1280px, calc(100vw - 32px)); max-width: none; }
 .wara-drawer.is-expanded { width: calc(100vw - 32px); }
 .wara-drawer .rule-drawer-head { gap: 16px; flex-wrap: wrap; }

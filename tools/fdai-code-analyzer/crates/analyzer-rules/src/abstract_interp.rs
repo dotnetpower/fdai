@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Algebraic Abstract Interpretation Engine: Interval & Octagon Relational Lattice (`abstract_interp.rs`).
 //!
 //! Pure-Rust, zero-dependency, `#![forbid(unsafe_code)]` mathematical verification domain for:

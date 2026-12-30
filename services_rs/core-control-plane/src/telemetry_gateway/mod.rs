@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Single Credential-Holding Governed Telemetry Query Gateway (`core-control-plane`).
 //!
 //! Enforces Wave 1 invariants before any provider I/O:

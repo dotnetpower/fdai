@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! PostgreSQL integration tests for resources that Azure no longer has.
 #![allow(clippy::expect_used, clippy::panic)]
 

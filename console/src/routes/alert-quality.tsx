@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Operations alert quality: authorized scope selection and inert, single-axis proposals only. */
 import { useEffect, useState } from "preact/hooks";
 import type { AuthContext } from "../auth";

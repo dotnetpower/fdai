@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Keeps the Entra ID history of the running Core and completes the findings of each poll with it.
 //!
 //! The history lives in memory. After a start the first poll looks back over the last days, in Log

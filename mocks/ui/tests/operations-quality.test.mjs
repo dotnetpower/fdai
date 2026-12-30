@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Focused quality checks for the 14 Operations previews inside the real mock shell. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";

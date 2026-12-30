@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part2_dcrtransformanalysis` split from `telemetry_governance`.
 
 #[allow(unused_imports)]

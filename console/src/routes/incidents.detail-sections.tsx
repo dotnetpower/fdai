@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { AuditItem, IncidentOutcomeCohort, IncidentOutcomeMetrics, IncidentSummary } from "../types";
 import { StatusBadge, type BadgeTone } from "../components/status-badge";
 import { currentRoute, routeHref } from "../router";

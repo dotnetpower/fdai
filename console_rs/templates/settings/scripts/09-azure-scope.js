@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: Azure scope onboarding (subscriptions and resource groups).
  *
  * Saved model, one entry per subscription:

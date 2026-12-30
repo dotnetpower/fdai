@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Cloud, Kubernetes, Azure Terraform/Bicep, Docker & CI/CD Deep IaC Security Module (`cloud_iac_security`).
 //! Layer: L6/L7 | Domain: autonomous_synth/cloud_iac_security
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

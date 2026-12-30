@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 locals {
   # The Core app has at least one active replica in the approved pilot baseline.
   # The baseline cannot fire; treatment changes only this threshold.

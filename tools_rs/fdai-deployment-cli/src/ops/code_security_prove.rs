@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Code Security Proof-Lane Harnesses (Wave 6).
 //! Replaces `rule-catalog/code-security/prove/{fdai_prove,fdai_prove_managed,fdai_prove_native}.py`.
 //!

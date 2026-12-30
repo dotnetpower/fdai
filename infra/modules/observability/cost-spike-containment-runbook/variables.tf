@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "name_prefix" {
   description = "Naming prefix for the governed cost-spike containment Automation Account, Runbook, and alerts."
   type        = string

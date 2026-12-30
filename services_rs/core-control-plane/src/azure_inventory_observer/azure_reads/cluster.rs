@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The inside of one AKS cluster, read at this moment with the reader identity of Core.
 //!
 //! Only clusters with Entra sign-in are read. Their access file holds an address and a certificate, but no

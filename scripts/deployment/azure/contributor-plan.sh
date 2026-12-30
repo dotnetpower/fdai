@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Apply one reviewed public-development Terraform plan with durable attempt records.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   set -euo pipefail
 fi

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Console -> Core Control Plane (`UAMI_CORE`) read-only Azure scope listing proxy.
 //!
 //! When `FDAI_CORE_URL` or `FDAI_CORE_CONTROL_PLANE_URL` is configured (such as on Azure

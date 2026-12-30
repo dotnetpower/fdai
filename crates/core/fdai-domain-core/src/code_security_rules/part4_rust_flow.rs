@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reads Rust call sites across lines so SQL, shell and TLS findings rest on what the code does.
 //!
 //! A `format!` that builds SQL is reported when any inserted value is neither quoted, numeric nor

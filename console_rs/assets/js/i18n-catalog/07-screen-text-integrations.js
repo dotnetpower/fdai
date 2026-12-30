@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English text for the integrations screen (Teams, Slack, alert channels, EASM, document OCR).
  * One entry is one whole phrase. Sentences with numbers or names live in 08-screen-patterns.js. */
 Object.assign(window.__FDAI_I18N_CATALOG__, {

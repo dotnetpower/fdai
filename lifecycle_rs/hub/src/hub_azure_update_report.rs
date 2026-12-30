@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What an update leaves behind: every output line in one file, a report made from it, and the changes that
 //! a person made by hand since the last run.
 //!

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 variable "name" {
   description = "Event Hubs namespace name (CAF: evhns-<workload>[-env][-region])."
   type        = string

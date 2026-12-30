@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Looks into the live Azure for one question of an operator: `POST /internal/azure/read`.
 //!
 //! The model proposes the reads. Core checks each one again (`checked_read`), adds the observed scope and

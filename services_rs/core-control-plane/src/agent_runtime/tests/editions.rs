@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the agents do in an edition that has no approval screen, and when a resource is gone.
 
 use super::*;

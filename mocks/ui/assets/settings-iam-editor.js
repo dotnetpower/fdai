@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Create isolated, non-submitting IAM preview editors with native dialog focus behavior. */
 export function createIamEditor(root, options) {
   const request = root.querySelector("#iam-request-dialog");

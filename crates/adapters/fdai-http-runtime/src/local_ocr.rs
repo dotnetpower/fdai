@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust process-isolated local document OCR engine (Korean + English).
 //!
 //! Runs byte-signature validation, bounded PDF rasterization (`pdftoppm` or `gs -dSAFER`),

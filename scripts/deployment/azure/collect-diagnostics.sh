@@ -9,6 +9,10 @@
 #
 # It needs az (signed in) and jq, as in Azure Cloud Shell. The log lines need the right to read logs
 # of the containers (Contributor of the resource group); without it, the rest is still collected.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 RESOURCE_GROUP=""

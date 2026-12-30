@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure Monitor platform-metrics probe (`Heimdall`): reads bounded metric windows for inventory
 //! resources and reduces them to one read-only [`MetricsOutcome`] per cycle.
 

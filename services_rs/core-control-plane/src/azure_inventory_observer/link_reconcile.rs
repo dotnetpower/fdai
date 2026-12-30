@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Catalog pins and link reconciliation for observed Resource rows.
 //!
 //! Pins come from the synchronized catalog tables, never from rows written earlier, so the first

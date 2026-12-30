@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     function syncCustomEmailVisibility(opts = {}) {
       const custom = document.querySelector('input[name="slEmailMode"][value="custom"]')?.checked;
       document.querySelectorAll('input[name="slEmailMode"]').forEach((r) => {

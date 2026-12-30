@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Detects one actor who gains access, removes evidence, and reads credentials in a short time.
 //!
 //! Each of these acts is ordinary on its own, and a deployment often combines two of them. The

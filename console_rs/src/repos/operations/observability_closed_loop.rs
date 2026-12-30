@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Operations End-to-End Observability Closed-Loop Repository
 //! (`GET /api/v1/operations/observability-closed-loop`).
 //!

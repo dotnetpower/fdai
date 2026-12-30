@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP Submodule `azure_log_observer_telemetry`:
 //! - Direct `azure_telemetry_series` ingestion for observed metrics, log error rates, and activity changes
 //! - Expanded multi-resource, multi-SLO metric target catalog (VM, VMSS, AKS, PostgreSQL, Storage,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Drawing, clicks, saving, and the address of the page.
     const NOW = { todo: () => st.items, path: () => st.pane, res: () => [...(st.res?.values() || [])], rules: () => st.shown, watch: () => st.pane, adv: () => st.pane, ask: () => st.asks, std: () => st.ref?.rows, vuln: () => (vulnView() === "all" ? st.ref.rows : st.pane) };
     const listed = () => (st.open?.startsWith("res:") ? NOW.res() : NOW[st.tab === "todo" && st.view === "path" ? "path" : st.tab]()) || [];

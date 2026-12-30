@@ -8,6 +8,9 @@
 # The rows are in a file, because several role steps run at the same time in subshells.
 # Needs: lib/az-common.sh.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 if [[ -n "${_FDAI_ACCESS_RECORD_LOADED:-}" ]]; then
   return 0
 fi

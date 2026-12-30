@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Deception & Canary Honeytoken Tripwires (zero-false-positive zero-day intrusion detection).
 # Any read of these decoy artifacts signals confirmed unauthorized reconnaissance or compromise.
 

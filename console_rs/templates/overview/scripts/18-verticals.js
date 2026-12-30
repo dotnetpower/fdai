@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
       /* ---------------- RESULTS BY AREA ---------------- */
       const ovVertTx = (ko, en) => window.FdaiParts.tx(ko, en);
       const ovVertCount = (n, unit = "건") => (typeof n === "number" ? ovVertTx(`${fmtNum(n)}${unit}`, fmtNum(n)) : ovVertTx("미측정", "Not measured"));

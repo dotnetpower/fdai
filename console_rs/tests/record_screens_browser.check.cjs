@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check of the screens about owners and records: agent owners, tools, functions, past
 // conversations, collected web pages and reports. The API is a fixture. Nothing is really saved or sent:
 // every request that writes gets an invented answer.

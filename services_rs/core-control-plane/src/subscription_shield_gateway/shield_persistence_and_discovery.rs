@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live 90-Day First-Seen Novelty Learning, Mandatory Sensor Heartbeat Liveness Tracking,
 //! and Atomic JSON Checkpoint Persistence (`tmp -> sync_all -> rename`) for `ShieldLedger`.
 //!

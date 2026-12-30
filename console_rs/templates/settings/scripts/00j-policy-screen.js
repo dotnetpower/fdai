@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 - Settings: what the operations policy screen shows and what its detail drawer says.
  * 04 reads /api/v1/settings/runtime and hands the answer over; 02 checks and saves the values. */
 (function () {

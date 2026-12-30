@@ -2,6 +2,10 @@
 # Checks the database part of an update (lib/database-guard.sh) against a throwaway PostgreSQL: data that breaks a
 # new rule, tables that were changed by hand, large tables, too little space, removed data, an interrupted or
 # repeated run, and the backup. Set FDAI_SKIP_PG_MIGRATION_TEST=1 to skip it. Each case has its own database.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"

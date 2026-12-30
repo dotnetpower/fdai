@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Whether a resource accepts connections from any internet address, from its stored settings.
 
 use crate::db::{cell_str, DbHandle};

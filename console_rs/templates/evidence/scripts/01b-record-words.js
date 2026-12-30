@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // <record-words>
     /* ---------------- PLAIN WORDS FOR RECORDED WORK (audit log and execution trace) ----------------
        A record keeps codes written for machines. This block turns one record into what a reader sees:

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "effective_index_url" {
   description = "Resolved pip index URL - identical to `var.index_url` (kept as an output so a caller can log via the toggle name only)."
   value       = local.effective_index_url

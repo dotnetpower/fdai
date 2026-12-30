@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English sentences with live values for the pages in 13 to 16. One entry is one whole sentence.
  * A rule that finds no English for a part returns the text as it was, so a later rule can try. */
 (function () {

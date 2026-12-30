@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-I/O Azure Subscription Deployed Resource HOT (Higher-Order Thought) × Temporal Causality
 //! Autonomous Unknown-Vulnerability Prediction, Active Read-Only Verification & Coverage Engine.
 //!

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "service" {
   description = "System Knowledge Service deployment outputs."
   value       = try(module.system_knowledge_service[0].service, null)

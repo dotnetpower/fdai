@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pillars 3 & 7: Continuous Breaker<->Defender Digital Twin Self-Play,
 //! AND-Condition Privilege Hypergraph, Dinic Weighted Max-Flow / Global Minimum s-t Cut,
 //! Stackelberg Zero-FP Canary Placement, and Bounded Formal Counterexample Synthesizer.

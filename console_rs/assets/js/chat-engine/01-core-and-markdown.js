@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* FDAI Console v1 — Unified streaming chat engine, live reference track, run record and XSS-safe Markdown renderer.
    Shared by the dedicated /chat Command Deck and the global right chat sidebar across all panels.
    Invariants:

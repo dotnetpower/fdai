@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Section 3 #6 (fdai.mon.ex-06): Short-Term High-Cost Usage/Budget Alerting + Governed Containment Runbook.
 #
 # Safety contract (FDAI Constitution Principle 7):

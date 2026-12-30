@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Reconciler tests against a mock Lifecycle Hub: report outbox delivery/retry, crash-recovery
 //! snapshot reuse, orphaned transition rollback, and observed health derivation.
 

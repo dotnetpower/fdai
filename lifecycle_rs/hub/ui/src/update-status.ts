@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Plain-language mapping for the Updates page. Pure functions only: every backend code is turned
 // into a sentence here, and an unknown code is shown verbatim instead of being hidden.
 import type {

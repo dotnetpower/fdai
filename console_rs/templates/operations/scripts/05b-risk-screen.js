@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- PARTS SHARED BY THE FINDINGS SCREENS ---------------- */
     /** Reads a panel again from the server, also when it was read a moment ago. */
     function opsReadAgain(panelId) {

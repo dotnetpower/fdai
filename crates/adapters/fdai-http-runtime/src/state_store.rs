@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Bounded durable/in-memory runtime state store with monotonic audit/KPI projections, CAS
 //! settings/preferences, and live SSE broadcast hub.
 

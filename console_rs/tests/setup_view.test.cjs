@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Rules of the deployment, scope, environment and diagnostics screens (00d-setup-view.js), run as shipped:
 // what counts as confirmed, as a problem and as unknown, and what the detail panel says about it.
 const test = require("node:test");

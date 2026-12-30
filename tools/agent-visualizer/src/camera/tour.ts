@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export type Point3 = readonly [number, number, number];
 export type TourShot = "overview" | "broadcast" | "function" | "azure";
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     // Lists of records with a search, filters in the address and one drawer for each row.
     // Included after shared/screen-kit.js. Styles: shared/record-kit.css.
     const rcParam = (name) => window.FdaiUrlState?.getParam?.(name, "") || "";

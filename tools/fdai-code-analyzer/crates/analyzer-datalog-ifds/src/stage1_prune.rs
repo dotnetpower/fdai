@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Stage-1 Roaring-style SparseBitset Bidirectional Reachability Pruner.
 //!
 //! Computes `ForwardReach(sources) ∩ BackwardReach(sinks)` over the contiguous CSR dataflow

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   // Addresses outside that this installation cannot reach (GET /api/v1/settings/outbound-paths).
   // One notice in the bell stands for all of them. It appears when the server counts a path as blocked,
   // which takes minutes of failures in a row, and goes away by itself. See network-connectivity-matrix.md.

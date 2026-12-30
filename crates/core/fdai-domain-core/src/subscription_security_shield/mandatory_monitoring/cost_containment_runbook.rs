@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Section 3 #6 (`fdai.mon.ex-06`): Governed Short-Term High-Cost Containment Runbook & RiskGate Contract.
 //!
 //! Enforces FDAI Constitution Principle 7 (Safely Autonomous):

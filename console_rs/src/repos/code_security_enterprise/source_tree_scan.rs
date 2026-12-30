@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Walks a repository for the built-in source rules and records everything it left out.
 
 #[allow(unused_imports)]

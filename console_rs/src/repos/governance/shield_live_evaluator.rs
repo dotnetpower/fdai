@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Subscription guard outcomes judged from the ARM properties in the live inventory.
 //!
 //! Only signatures whose evidence the inventory really holds get an outcome. A property that was

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use crate::stencil_guard::OperatorStencilGuard;
 use fdai_http_runtime::axum::extract::State;
 use fdai_http_runtime::axum::http::{header, HeaderMap, HeaderValue};

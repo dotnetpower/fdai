@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Apply issue #36 display terminology at the documentation presentation boundary.
 // Canonical terms remain unchanged in code, inline code, raw HTML, URLs, and
 // other non-text syntax nodes.

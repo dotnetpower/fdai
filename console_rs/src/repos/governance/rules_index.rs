@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What the operating rules screen shows first: every rule that can be switched, what each one found,
 //! and the findings that Azure Policy and Defender for Cloud reported beside the rule catalog.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Workflow-builder browse model - pure presentation helpers for the published
  * catalog review: filtering, truthful summary facts, and readable triggers.

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Bounded operational-history lifecycle coordination. Stable resource IDs keep
 // the protected target from pulling unrelated monolithic compute-module inputs.
 resource "azurerm_container_app_job" "operational_history_lifecycle" {

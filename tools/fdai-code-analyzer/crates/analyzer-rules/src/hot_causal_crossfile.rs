@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Cross-File 3-Hop HOT × Pearl Causality Witness Synthesizer & Pearl Rung 3 Cut-Dominance Verifier (`hot_causal_crossfile.rs`).
 //!
 //! 1. `verify_chokepoint_cut_dominance`: proves Pearl `do(Sanitize(chokepoint))` severs 100% of dataflow paths `src -> dst`.

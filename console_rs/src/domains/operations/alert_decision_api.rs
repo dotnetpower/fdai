@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What a person decides about a sign: it is an incident, or it was planned work.
 //!
 //! The decision is one write on the alert. Core opens the incident of a promoted alert, so an alert

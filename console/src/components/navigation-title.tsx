@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { createContext, type ComponentChildren } from "preact";
 import { useContext } from "preact/hooks";
 import { PANEL_GROUPS, panelForId } from "../panels";

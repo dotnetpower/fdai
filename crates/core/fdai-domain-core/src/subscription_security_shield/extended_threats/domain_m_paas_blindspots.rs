@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain M (`AP-29`, `DET-133`..`DET-143`): Zero-FP PaaS, Storage, Event Grid & Key Blindspots.
 //! Pure-Rust, zero-I/O, zero-serde deterministic detectors verifiable directly from ARG & Activity Log.
 #![forbid(unsafe_code)]

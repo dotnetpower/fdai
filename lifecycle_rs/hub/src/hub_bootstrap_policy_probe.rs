@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Live, strictly read-only Azure Policy probes: assignment listing (with exemptions and
 //! definition-default effect resolution), cached definition fetches via cloud-relative
 //! `az rest` URLs, and zero-mutation ARM `deployment sub validate`.

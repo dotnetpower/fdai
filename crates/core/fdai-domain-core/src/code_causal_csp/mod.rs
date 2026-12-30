@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Product-core Dynamic Code-Vulnerability Causal Ontology & CSP Engine.
 //!
 //! Bridges deterministic execution evidence (`CodeCausalEvidenceBundleV1`) into a

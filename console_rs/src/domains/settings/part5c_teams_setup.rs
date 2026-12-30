@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part5c_teams_setup`: Simplified Microsoft Teams setup backend.
 //!
 //! A Teams Workflows webhook (`FDAI_TEAMS_OPS_ENDPOINT`, stored with a `0600` atomic write and

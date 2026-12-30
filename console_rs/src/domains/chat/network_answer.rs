@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Answers to network questions that the stored settings decide on their own, with the names that a
 //! reader needs to act on them.
 

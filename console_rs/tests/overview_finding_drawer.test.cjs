@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 "use strict";
 // Title, status and evaluation logic of the incident and chart point drawer, run as shipped.
 const test = require("node:test");

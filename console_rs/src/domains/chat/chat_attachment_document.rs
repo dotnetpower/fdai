@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Text of an attached document, for one question. The text goes to the answer model as a record, so
 //! the rules for records and the claim check apply to it. The file itself is dropped.
 

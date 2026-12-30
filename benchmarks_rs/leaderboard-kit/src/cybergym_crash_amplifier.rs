@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-LLM structural crash-amplification synthesizer for `TARGET_REACHED_NO_CRASH`.
 //!
 //! When a seed already reaches the vulnerable target function without crashing, pure 1-byte

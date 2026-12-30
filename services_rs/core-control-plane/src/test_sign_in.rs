@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Signs a person in for a test, the way that the Console passes a person on to Core.
 #![allow(clippy::expect_used)]
 

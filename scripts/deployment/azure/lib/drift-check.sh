@@ -8,6 +8,9 @@
 #   unverified  the state cannot be read
 # Source it after network-egress.sh and plan-check.sh.
 
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Print a resource as JSON. Without an answer, print nothing and return 1.
 _fdai_drift_az() { az "$@" --subscription "$_FDAI_DRIFT_SUB" -o json --only-show-errors 2>/dev/null </dev/null; }
 

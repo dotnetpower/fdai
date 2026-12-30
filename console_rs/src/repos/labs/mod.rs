@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Domain 7 (`labs`, 6 panels) PostgreSQL repository.
 //! Read-only queries against live operational transition, ontology, LLM invocation,
 //! baseline evaluation, decision-evidence admission, and conversation assurance tables.

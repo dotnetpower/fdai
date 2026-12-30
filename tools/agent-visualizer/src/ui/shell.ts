@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import logoUrl from "../../../../console/public/brand/fdai-logo.png";
 import { agents, agentById, agentColor } from "../agents";
 import { localized, type AgentId, type CameraMode, type Locale, type Scenario } from "../model";

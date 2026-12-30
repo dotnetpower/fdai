@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import type { ViewSnapshot } from "./context";
 
 /** Withdraw expired admission facts even from a conversation's pinned screen snapshot. */

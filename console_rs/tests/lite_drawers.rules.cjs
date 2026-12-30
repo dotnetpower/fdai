@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Rules that compare a detail panel with the row that was clicked to open it. Pure functions, so
 // `lite_drawers_rules.test.cjs` can check them without a browser.
 //

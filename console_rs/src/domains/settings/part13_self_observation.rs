@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How the installation itself is doing: the addresses outside that it cannot reach, and the
 //! operation log of its services.
 

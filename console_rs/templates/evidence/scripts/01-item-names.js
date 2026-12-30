@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---------------- READABLE NAMES FOR RECORDED ITEMS (side panels and drawers) ---------------- */
     function evTargetNameKo(raw) {
       var t = String(raw || "").trim();

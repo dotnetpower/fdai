@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Unified Operational Alert & Notification Dispatcher (`operational_alert_dispatcher`).
 //!
 //! Converges high-signal events from all FDAI observation, distillation, and analysis layers

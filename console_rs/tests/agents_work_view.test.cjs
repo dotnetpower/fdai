@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // What the agent screens say about recorded work: what still needs a person, and which record an
 // address opens.
 const test = require("node:test");

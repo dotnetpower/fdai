@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Synthesized Pure-Rust Module (`change_verification`).
 //! Layer: L6/L7 | Domain: autonomous_synth/change_verification
 //! Goal: FDAI Change Management Phase 3 — Heimdall Continuous Verification(CV),

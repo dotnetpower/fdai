@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! FDAI Azure Subscription Resource Higher-Order Thought (HOT) + Temporal Causality
 //! Unknown-Vulnerability Prediction, Active Read-Only Verification & Coverage Wire Contracts.
 //!

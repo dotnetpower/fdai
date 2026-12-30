@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Guards the changes that the Console makes in Azure itself.
 //!
 //! These changes do not go through Thor and the isolated executor, so the rules that they apply

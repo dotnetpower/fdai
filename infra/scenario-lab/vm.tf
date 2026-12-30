@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_network_interface" "stress_vm" {
   name                = "nic-${local.suffix}-stress"
   location            = data.azurerm_resource_group.scenario_lab.location

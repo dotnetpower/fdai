@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * deck-user - the signed-in operator's identity + Entra App Roles, made
  * available to the chat deck.

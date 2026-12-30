@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { displayValue, type RenderedWidget } from "./processes.model";
 import { asRecord, asRows, boundedRatio, finiteNumber, numericPoints, sparkline, type DataRow } from "./process-view-widget-utils";
 import { t } from "./i18n/workflow";

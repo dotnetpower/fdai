@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
     /* ---- agent tools: each action FDAI knows and each workflow made of actions ---- */
     const TL_KINDS = { action: ["실행 작업", "Actions", "Action"], workflow: ["자동화 워크플로", "Workflows", "Workflow"] };
     const tlKind = (row) => gcTx(TL_KINDS[row.kind][0], TL_KINDS[row.kind][2]);

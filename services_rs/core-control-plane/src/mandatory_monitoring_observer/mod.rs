@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Periodic Mandatory 35-Control Security Observer (`Heimdall` / `Huginn`, strictly read-only).
 //!
 //! Coordinates three deterministic read-only evaluation lanes + authenticated Azure Monitor webhook

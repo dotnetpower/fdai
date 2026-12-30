@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-I/O Pearl Rung 1-3 Causal Ontology & SCM Kernel.
 //! Enforces finite numeric invariants, DAG acyclicity, Rung-2 `do(X)` graph surgery,
 //! backdoor adjustment discovery, 3-valued `unless` inhibition with separated `uncertain_edges`,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useCallback, useEffect, useRef } from "preact/hooks";
 import type { VerificationProgress } from "./backend";
 import { clearScheduledTimeouts } from "./command-deck-session";

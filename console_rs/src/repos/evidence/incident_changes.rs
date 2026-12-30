@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! What changed on the resource of an incident in the hour before it began.
 //!
 //! Core records every change as a `Change` node. A change before an incident is a possible cause and

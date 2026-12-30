@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! An app inside an AKS cluster: a Kubernetes Deployment.
 //!
 //! The inventory holds the cluster and not the apps in it. An app is named by the id of its cluster and

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Contract for the eight top-level console templates: unified close label and tooltip on the
 // shared drawer, one separate `fdai-top-level-panels` CSS block (390px header wrap), and the
 // audit / deliberation / incident enhancer (SVG close icon through DOM APIs, focus trap, focus

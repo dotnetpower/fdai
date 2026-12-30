@@ -1,3 +1,5 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
 
           // Slim neutral background track across xLeft..xDiv
           ctx.fillStyle = pal.hairlineSoftStr;

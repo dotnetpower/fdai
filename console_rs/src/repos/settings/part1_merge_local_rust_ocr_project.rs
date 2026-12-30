@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! SRP submodule `part1_merge_local_rust_ocr_project` split from `settings`.
 
 #[allow(unused_imports)]

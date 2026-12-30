@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Passes on the image signatures of published releases. A network can allow this Hub and still block the
 //! registry that the signatures come from. The computer that asks checks each signature itself.
 

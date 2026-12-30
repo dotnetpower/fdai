@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Axum binary for FDAI Console v1 (`fdai-console-v1`).
 //! Default bind: 127.0.0.1:5290 (keeps existing console/ untouched on :5273).
 

@@ -2,6 +2,10 @@
 # Mocked regression suite for the Microsoft 365 mail app registration. Zero live Azure calls.
 # Runs the shared helpers and the deploy step extracted from deploy-console-azure.sh against a fake `az`
 # that keeps one tenant's app registrations in a JSON file.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

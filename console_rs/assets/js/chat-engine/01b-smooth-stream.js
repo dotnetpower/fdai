@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   /* 3. Smooth streaming (part of the chat-engine IIFE).
      The model endpoint checks its output in blocks, so text arrives as about 150 characters every
      0.4-1 s. Painting each block at once looks like stutter. The pacer spreads a block over the time

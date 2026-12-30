@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * Sequential polling helpers: one request in flight at a time, exponential backoff after
  * failures, and an optional pause while the document is hidden.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Installation Ed25519 key custody for Lifecycle Agent.
 //!
 //! Sources (first match wins): `FDAI_AGENT_KEY_PKCS8_B64` (e.g. a Kubernetes Secret env),

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useCallback, useEffect, useState } from "preact/hooks";
 import "./code-security.css";
 import { ReviewIssuesPanel } from "./code-security-issues";

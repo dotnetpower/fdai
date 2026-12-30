@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 pub mod change_bridges;
 pub use fdai_contracts::RuntimeScopeReceipt;
 pub use fdai_domain_core::GateVerdict;

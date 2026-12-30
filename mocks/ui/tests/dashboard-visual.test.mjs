@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Local dashboard layout and keyboard checks; not a complete WCAG certification. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";

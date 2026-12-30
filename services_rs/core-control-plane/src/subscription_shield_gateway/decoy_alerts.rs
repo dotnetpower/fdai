@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Records the use of a decoy as an operational alert. Nobody has a legitimate reason to use one,
 //! so this is the only single signal of the shield that may open an incident by itself.
 

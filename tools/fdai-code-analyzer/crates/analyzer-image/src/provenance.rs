@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Supply-Chain Provenance, Signature & SBOM Drift Cross-Verifier (`provenance.rs`).
 //!
 //! Catches supply-chain blind spots missed by standard registry scanners:

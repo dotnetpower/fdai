@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The PostgreSQL event log that agents exchange events through.
 //!
 //! An event and one delivery row for each receiving agent are written together. A worker locks a

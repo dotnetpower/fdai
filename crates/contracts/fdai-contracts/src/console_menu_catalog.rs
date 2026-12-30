@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Single source of truth for FDAI Console v1 menus, canonical paths, and Release Hub Stencil editions.
 //!
 //! Backed directly by `config/console-menu-catalog.json` via `include_str!` so `fdai-console-v1`,

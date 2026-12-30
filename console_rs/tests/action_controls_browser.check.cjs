@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Real-browser check for the emergency stop, the mode of an action, failed events, drafted rules and
 // scheduled Python tasks on /governance/promotion-gates. It assembles the shipped templates and drives headless Chromium
 // through Playwright. The API is a fixture; tests/agent_controls_roles.rs covers the Rust routes.

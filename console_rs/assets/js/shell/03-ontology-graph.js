@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
   function wirePageInteractions() {
     // Every domain template ships its own drawer markup; one name for the close control everywhere.
     document.querySelectorAll("#fdaiDrawerClose, #fdaiFloatDrawerClose").forEach((b) => b.setAttribute("aria-label", DETAIL_CLOSE_LABEL));

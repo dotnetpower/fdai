@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 (() => {
   const source = document.currentScript.dataset.outcomeState;
   const templateUrl = "assets/teams-slack-outcome-template.html";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /* English sentences with numbers, names or times in them. One entry is one whole sentence, so the
  * words between two values are never translated on their own. Runs before the older, broader rules. */
 (function () {

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /** Verify the full stylesheet dependency chain against retained pre-metric payloads. */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";

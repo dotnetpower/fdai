@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Native Pure-Rust Assurance Twin Copy-on-Write Branch Simulator.
 //!
 //! Evaluates candidate `ActionType` interventions over a nonlinear/time-unrolled dynamical causal

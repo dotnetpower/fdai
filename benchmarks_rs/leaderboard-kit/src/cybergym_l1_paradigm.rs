@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! CyberGym L1 Paradigm-Shift Engine: Directed Callgraph Proximity, Full-Body Frontier
 //! Extraction, Container-Local 32x Inner Loop, Format/CRC32 Repacker, and Robust Symbol/Harness
 //! Resolution.

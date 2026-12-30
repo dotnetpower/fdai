@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 /**
  * RichContent - renders a deck answer as a sequence of segments instead of
  * flat text: prose, markdown tables, and inline bar charts with hover

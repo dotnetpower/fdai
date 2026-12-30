@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 resource "azurerm_container_app_environment" "primary" {
   name                       = var.env_name
   location                   = var.location

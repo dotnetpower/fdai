@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 output "resource_group_name" {
   description = "Existing development resource group containing the task-owned sandbox resources."
   value       = data.azurerm_resource_group.certification.name

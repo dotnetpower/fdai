@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Software Supply-Chain, Build-Time RCE & Multi-CI Pipeline Security Module (`supply_chain_security`).
 //! Covers npm/PyPI/Rust/Go/Maven/NuGet build hijacks + GitLab/Jenkins/CircleCI/Azure Pipelines/Terraform/Compose.
 //! Zero-CVE Pure-Rust, `#![forbid(unsafe_code)]`, `#![deny(clippy::all)]`, zero unwrap/expect/panic.

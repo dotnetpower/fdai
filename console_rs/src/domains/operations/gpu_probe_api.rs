@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Operations GPU safe driver verification, Dry-Run preview, and Opt-In HITL probe HTTP handlers.
 
 use super::*;

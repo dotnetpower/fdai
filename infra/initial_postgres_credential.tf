@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 # Generated only during approved private-host apply and retained in private state.
 # No keepers or time-based inputs: another apply must not rotate this credential.
 resource "random_password" "initial_postgres_admin" {

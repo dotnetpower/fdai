@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Deduplicated, context-preserving Stage-3 test regression digest for CyberGym-E2E.
 //!
 //! Replaces naive `.filter(fail|error).take(12)` slicing (which gets starved by repeated

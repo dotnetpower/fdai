@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export const WORLD = { width: 18, height: 12, grid: 0.5 };
 export const RESOURCE_FOOTPRINT = { width: 1.08, depth: 0.8 };
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Alerts from Azure Resource Health, and their end when Azure reports the resource as available.
 //!
 //! An unavailable resource is not always an outage: people stop machines on purpose. Azure says

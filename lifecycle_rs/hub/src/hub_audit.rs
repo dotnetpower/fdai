@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Hash-chained, HMAC-sealed Lifecycle Hub audit trail with append-only archival.
 //!
 //! * Legacy records (`hash_version == 0`) keep being verified with their original

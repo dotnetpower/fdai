@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Strict parser for the YAML subset used by the repository catalogs.
 //!
 //! Every construct is either parsed exactly or rejected with its line number, so a catalog value is

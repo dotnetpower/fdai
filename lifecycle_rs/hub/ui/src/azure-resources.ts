@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // Turns the Azure resources of an installation into the parts of the diagram on the update page.
 import type { AzureDirectUpdateJob, AzureInstallationResources, AzureWorkloadSnapshot } from "./api";
 import { tr, type HubLocale } from "./locale";

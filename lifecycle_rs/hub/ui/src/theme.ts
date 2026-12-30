@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 export type HubTheme = "light" | "dark";
 
 export const HUB_THEME_STORAGE_KEY = "fdai-hub-theme";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure-Rust Zero-I/O Causal Reasoning & Legitimate-Backup Confounder Control
 //! for Azure VM Managed Disk, Disk Snapshot, VM Image, and Compute Gallery Code/Data Exfiltration
 //! (`DISK-SNAP-03`, `DS-RT-01, 05, 06, 08, 12, 14, 19, 21`, `PII-EXF-06`, `PII-EXF-57..60`).

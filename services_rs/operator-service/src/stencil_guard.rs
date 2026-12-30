@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Fail-closed Axum middleware enforcing `FDAI_STENCIL_*` edition/panel boundaries on Operator Service.
 
 use fdai_contracts::console_menu_catalog::{

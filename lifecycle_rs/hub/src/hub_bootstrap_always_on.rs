@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Always-on Lifecycle Hub (ACA) bootstrap options and Phase 2 Entra Operator Auth handoff.
 
 use super::*;

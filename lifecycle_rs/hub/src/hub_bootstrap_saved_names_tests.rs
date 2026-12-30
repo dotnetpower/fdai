@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 use super::super::{build_bootstrap_routes_with_defaults, new_bootstrap_session, BootstrapDefaults};
 use super::*;
 use fdai_http_runtime::axum::body::{to_bytes, Body};

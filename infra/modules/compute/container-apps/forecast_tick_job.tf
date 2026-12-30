@@ -1,3 +1,6 @@
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 // Mechanical forecast tick. The job publishes only a raw ingress event;
 // Heimdall remains the sole owner of forecast evaluation and outcome closure.
 

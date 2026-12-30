@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Multi-workspace Activity Log coverage + AzureActivity pre-filter completeness tests.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Native in-cluster Kubernetes API executor (no `kubectl` binary required).
 //!
 //! Authenticates with the projected ServiceAccount token (re-read per request so rotated tokens

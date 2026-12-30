@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Use of language models per account (`ex-10`), read from Azure platform metrics.
 //!
 //! Every Azure OpenAI and AI Services account reports tokens, requests, and refused calls without any

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Section 1 (`fdai.mon.al-01`..`al-21`) Activity Log evaluators & Section 3 #3 (`ex-03`)
 //! correlated List-Key + prior RBAC Role Assignment (1-hop & 2-hop) detector.
 #![forbid(unsafe_code)]

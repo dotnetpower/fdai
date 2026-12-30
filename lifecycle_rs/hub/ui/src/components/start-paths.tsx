@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 // The rarer ways to work with FDAI, below the main action of the first page: one short card each.
 import type { ComponentChildren } from "preact";
 import { tr, type HubLocale } from "../locale";

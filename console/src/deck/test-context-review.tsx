@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { SelectField, TextInput } from "../components/form-controls";
 import { t } from "../i18n";

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How far the detection rules of the shield have read each log, so that a pause, a failed read, or a
 //! record that arrives late leaves no hole.
 //!

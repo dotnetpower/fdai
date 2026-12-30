@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Zero-Dependency Pure-Rust Azure Support Request Draft & Secret Redaction Kernel (Phase 1: Read-Only Draft Only).
 //!
 //! Assembles grounded, secret-redacted `Microsoft.Support/supportTickets` (`2024-04-01`) draft

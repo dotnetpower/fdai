@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Azure Cognitive Services / AI Foundry Model Catalog, Quota Discovery,
 //! Dual-Identity Provisioning (Signed-In User vs FDAI Execution Identity),
 //! and Synthetic T1 Latency/TTFT Probe.

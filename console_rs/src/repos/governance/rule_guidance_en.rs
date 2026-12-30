@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! English rule guidance: what is wrong, the recommended setting, the benefit, and how to verify.
 //!
 //! The rule catalog keeps this guidance in Korean only and its files are pinned by digest, so the

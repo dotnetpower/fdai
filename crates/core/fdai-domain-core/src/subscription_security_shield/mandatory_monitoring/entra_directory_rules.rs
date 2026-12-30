@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Extended-tier Entra directory evaluators (`fdai.mon.ex-13`..`ex-15`) on `AuditLogs` events.
 //!
 //! Failed changes are ignored. An event whose result, role, or parties are missing is `Abstained`

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Launch fixed Genesis modules with the coordinator's installed interpreter or a real checkout.
+
+# Copyright (c) 2026 FDAI contributors
+# SPDX-License-Identifier: BUSL-1.1
+
 set -euo pipefail
 umask 077
 
