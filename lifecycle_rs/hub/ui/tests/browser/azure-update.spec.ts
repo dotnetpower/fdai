@@ -116,6 +116,20 @@ test("a stopped database shows how to start it instead of a backup that would fa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
+test("a stopped app is announced before the update and reported as started after it", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  const manual_changes = [
+    { code: "app_stopped", name: "fdai-ca-web-prd", subject: "", before: "", after: "", decision: "restore", command: "" },
+  ];
+  hub.job = updateJob({ manual_changes });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("The update starts it again")).toBeVisible();
+  hub.job = updateJob({ manual_changes, dry_run: false, stage_log: stageLog("verify", "done") });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("The update started it again")).toBeVisible();
+  await expect(page.getByText("The update starts it again")).toHaveCount(0);
+});
+
 test("a reload during the update shows the same progress", async ({ page }) => {
   const hub = await serveUpdateHub(page);
   hub.job = liveJob("images");

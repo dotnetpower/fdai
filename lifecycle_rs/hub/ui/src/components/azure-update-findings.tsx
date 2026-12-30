@@ -51,6 +51,12 @@ const DECISION_TEXT: Readonly<Record<string, { label: Text; result: Text; varian
   keep: { label: ["Keep", "유지"], result: ["Stays as it is", "바꾼 그대로 둡니다"], variant: "ok" },
   info: { label: ["Note", "참고"], result: ["", ""], variant: "mute" },
 };
+/** The same results once the update has ended well. */
+const DECISION_DONE: Readonly<Record<string, Text>> = {
+  restore: ["The update started it again", "업데이트가 다시 시작했습니다"],
+  replace: ["Has the value of the new version now", "새 버전의 값으로 바뀌었습니다"],
+  keep: ["Stayed as it was", "바꾼 그대로 두었습니다"],
+};
 const DECISION_ORDER = Object.keys(DECISION_TEXT);
 
 function pick(locale: Locale, text: Text): string {
@@ -156,17 +162,20 @@ export function failureCause(job: AzureDirectUpdateJob, locale: Locale): string 
 export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob; locale: Locale }) {
   const changes = sortedChanges(job.manual_changes ?? []);
   if (changes.length === 0) return null;
-  const title = tr(locale, "Changed by hand since the last update", "마지막 업데이트 뒤 직접 바꾼 항목");
+  const ended = !job.dry_run && job.phase === "ready";
+  const title = ended
+    ? tr(locale, "Changed by hand before this update", "이번 업데이트 전에 직접 바꾼 항목")
+    : tr(locale, "Changed by hand since the last update", "마지막 업데이트 뒤 직접 바꾼 항목");
   return (
     <section class="lc-manual-changes" aria-label={title}>
       <h4>{title}</h4>
       <ul>
         {changes.map((c) => {
           const decision = DECISION_TEXT[c.decision] ?? DECISION_TEXT.info!;
-          const result = pick(locale, decision.result);
+          const result = pick(locale, (ended && DECISION_DONE[c.decision]) || decision.result);
           return (
             <li key={`${c.code}|${c.name}|${c.subject}`}>
-              <Badge variant={decision.variant}>{pick(locale, decision.label)}</Badge>
+              <Badge variant={ended && c.decision !== "info" ? "ok" : decision.variant}>{pick(locale, decision.label)}</Badge>
               <div>
                 <p>
                   <strong class="mono">{c.name}</strong> {changeText(c, locale)}
