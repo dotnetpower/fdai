@@ -38,7 +38,7 @@ export function fixtureGuidance(control = fixtureControl()): WaraGuidance {
   return signFixtureGuidance({
     schema_version: "1.0.0", recommendation_id: control.id,
     source_revision: control.source_revision, source_digest: control.source_digest, lifecycle: control.lifecycle,
-    title: { en: control.title, ko: "복원력 권고 안내" },
+    title: { en: control.title, ko: "복원력 권장 사항 안내" },
     summary: { en: "Design a bounded recovery path.", ko: "범위가 제한된 복구 경로를 설계합니다." },
     benefits: { en: "Reduce the impact of a failure.", ko: "장애의 영향을 줄입니다." },
     rationale: { en: "Independent verification is still required.", ko: "독립적인 검증은 여전히 필요합니다." },

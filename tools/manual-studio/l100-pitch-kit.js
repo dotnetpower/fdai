@@ -3,7 +3,7 @@ const references = {
   ontology: ["architecture/operating-ontology-platform.md", "운영 온톨로지", "Operating ontology"],
   graph: ["architecture/continuous-operational-instance-graph.md", "현재 운영 그래프", "Current operating graph"],
   documents: ["rules-and-detection/document-ontology-distillation.md", "문서 변경 제안", "Document proposals"],
-  causality: ["rules-and-detection/causal-incident-graph.md", "원인 가설 검증", "Causal verification"],
+  causality: ["rules-and-detection/causal-incident-graph.md", "추정 원인 검증", "Causal verification"],
   llm: ["architecture/llm-strategy.md", "판단 수준", "Decision tiers"],
   agents: ["agents/agent-pantheon.md", "에이전트 책임", "Agent ownership"],
   execution: ["decisioning/execution-model.md", "실행 조건", "Execution conditions"],

@@ -30,6 +30,7 @@ use tokio::sync::RwLock;
 
 use super::flow_log_blobs::{ranges_of_service_tags, AddressRanges};
 use super::arg_and_kudu::{build_arm_appsettings_list_url, validate_kudu_readonly_probe_target};
+use crate::subscription_shield_collector::is_partial;
 use crate::azure_log_observer::{
     http_json_request, is_auth_token_error, AzureLogObserverState, CachedToken, ARM_BASE_URL,
     ARM_SCOPE, LOG_ANALYTICS_BASE_URL, LOG_ANALYTICS_SCOPE,
@@ -373,6 +374,11 @@ pub trait MandatoryTelemetrySource: Send + Sync {
         Box::pin(async { Err(String::from("storage_not_available")) })
     }
 
+    /// The public price list of Azure, for one filter.
+    fn list_prices<'a>(&'a self, _filter: &'a str) -> SourceFuture<'a, Value> {
+        Box::pin(async { Err(String::from("list_prices_not_available")) })
+    }
+
     /// The public address ranges of Microsoft services.
     fn microsoft_addresses<'a>(&'a self, _subscription: &'a str, _location: &'a str) -> SourceFuture<'a, AddressRanges> {
         Box::pin(async { Err(String::from("microsoft_addresses_not_available")) })
@@ -385,7 +391,16 @@ pub trait MandatoryTelemetrySource: Send + Sync {
 /// Validates an ARM-relative path used by `arm_get` (SSRF / traversal defense).
 pub fn validate_arm_relative_path(path_and_query: &str) -> Result<(), &'static str> {
     let p = path_and_query.trim();
-    if !p.to_ascii_lowercase().starts_with("/subscriptions/")
+    let lower = p.to_ascii_lowercase();
+    // What applies above a subscription: management groups, the log of the tenant, and shared roles.
+    const ABOVE: [&str; 5] = [
+        "/subscriptions/",
+        "/providers/microsoft.management/managementgroups",
+        "/providers/microsoft.insights/eventtypes/management/values?",
+        "/providers/microsoft.authorization/roledefinitions/",
+        "/providers/microsoft.authorization/roleassignments/",
+    ];
+    if !ABOVE.iter().any(|start| lower.starts_with(start))
         || p.contains("..")
         || p.contains('#')
         || p.contains("://")
@@ -531,11 +546,7 @@ impl LiveAzureTelemetrySource {
             let (status, retry_after, bytes) = la_post(&url, &token, &body).await.map_err(LaGroupError::Other)?;
             let parsed: Value = fdai_http_runtime::serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             if (200..300).contains(&status) {
-                // A partial result comes with 200 and an `error` next to the rows it could return.
-                if parsed.get("error").is_some_and(|e| !e.is_null()) || !parsed.get("tables").is_some_and(Value::is_array) {
-                    return Err(LaGroupError::Other(String::from("la_partial_result")));
-                }
-                return Ok(log_analytics_response_to_rows(&parsed, MAX_LA_ROWS_PER_QUERY));
+                return rows_of_answer(&parsed);
             }
             if status == 401 && !refreshed {
                 refreshed = true;
@@ -607,6 +618,15 @@ async fn get_bytes(url: &str, token: &str, extra: &[(&str, String)], max_bytes: 
     }
 }
 
+/// The rows of a successful answer. A partial result comes with 200 and an `error` next to the rows it
+/// could return. A table that the workspace lacks is named the same way, although nothing is missing.
+fn rows_of_answer(answer: &Value) -> Result<Vec<Value>, LaGroupError> {
+    if is_partial(answer.get("error").unwrap_or(&Value::Null)) || !answer.get("tables").is_some_and(Value::is_array) {
+        return Err(LaGroupError::Other(String::from("la_partial_result")));
+    }
+    Ok(log_analytics_response_to_rows(answer, MAX_LA_ROWS_PER_QUERY))
+}
+
 /// Bounded HTTPS POST to the fixed Log Analytics query host. Returns `(status, Retry-After, body)`;
 /// transport errors are sanitized (no URL, token, or body echo).
 async fn la_post(url: &str, token: &str, body: &str) -> Result<(u16, Option<String>, Bytes), String> {
@@ -665,6 +685,10 @@ impl MandatoryTelemetrySource for LiveAzureTelemetrySource {
             let url = format!("https://{account}.blob.core.windows.net{path_and_query}");
             get_bytes(&url, &token, &extra, limit).await.map(|body| body.to_vec())
         })
+    }
+
+    fn list_prices<'a>(&'a self, filter: &'a str) -> SourceFuture<'a, Value> {
+        crate::agent_runtime::list_prices(filter)
     }
 
     fn microsoft_addresses<'a>(&'a self, subscription: &'a str, location: &'a str) -> SourceFuture<'a, AddressRanges> {
@@ -885,5 +909,24 @@ impl MandatoryTelemetrySource for LiveAzureTelemetrySource {
             fdai_http_runtime::serde_json::from_slice::<Value>(&bytes)
                 .map_err(|e| format!("kudu_json_parse_error: {e}"))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workspace_without_a_table_was_read() {
+        let answer = |message: &str| {
+            json!({"tables": [{"name": "PrimaryResult", "columns": [{"name": "Kind", "type": "string"}], "rows": [["seen"]]}],
+                "error": {"code": "PartialError", "details": [{"code": "EngineError", "innererror": {"message": message}}]}})
+        };
+        // The answer of a real workspace that never received a record of a firewall.
+        let missing = answer("'where' operator: Failed to resolve table or column expression named 'CommonSecurityLog'");
+        assert_eq!(rows_of_answer(&missing).unwrap(), vec![json!({"Kind": "seen"})]);
+        let cut = answer("Query result set has exceeded the internal record count limit");
+        assert_eq!(rows_of_answer(&cut), Err(LaGroupError::Other(String::from("la_partial_result"))));
+        assert!(rows_of_answer(&json!({"tables": null})).is_err());
     }
 }

@@ -48,6 +48,11 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
         Change::PublicNetwork { .. } | Change::OpenPort { .. } | Change::Capacity { .. }
         | Change::Replicas { .. } | Change::WafRules { .. } => own("write"),
         Change::WafGateway { .. } => GATEWAY.iter().map(|operation| (*operation).to_string()).collect(),
+        Change::Revision { .. } => vec![
+            format!("{kind}/read"),
+            format!("{kind}/revisions/read"),
+            format!("{kind}/write"),
+        ],
         Change::Restart { .. } => vec![
             format!("{kind}/revisions/read"),
             format!("{kind}/revisions/replicas/read"),

@@ -341,6 +341,7 @@ Operator-requested runtime actions. Shipped Day 1:
 - `ops.upsert-network-rule` / `ops.delete-network-rule` - create, replace, or delete one bounded
   NSG rule through the development operations gateway. Deletion requires Owner-tier approval;
   recovery is a separately governed state-forward action.
+- `ops.rollback-container-app` - return one container app to an earlier revision that a person chose. See [An earlier revision of a container app](#322-an-earlier-revision-of-a-container-app).
 - `ops.deploy-waf-gateway` - put a closed application gateway with a web application firewall in front of web servers that have none. See [Firewall rules against a known vulnerability](#321-firewall-rules-against-a-known-vulnerability).
 - `ops.update-alert-routing` - replace one existing alert destination through an exact provider-neutral plan.
 - `ops.set-alert-notification-window` - schedule finite suppression on one existing inert rule.
@@ -353,7 +354,7 @@ The four [alert-noise actions](../operations/alert-noise-governance.md) use prov
 Resource provisioning is not an operator-request ActionType, with one exception: `ops.deploy-waf-gateway`. FDAI targets environments where infrastructure as code owns resource creation, so any other conversation asking to deploy a model or create a cloud resource is unsupported and submits nothing. The same conversation surface can query authorized inventory for resources that already exist.
 
 **Vertical mapping:** [Verticals](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals) claim tagged actions and reference them through `remediates:`.
-`ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout` belong to Resilience; `ops.scale-in` / `ops.scale-out` to Cost Governance; `ops.drain-connection` / `ops.rotate-cert` to Change Safety.
+`ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout` / `ops.rollback-container-app` belong to Resilience; `ops.scale-in` / `ops.scale-out` to Cost Governance; `ops.drain-connection` / `ops.rotate-cert` to Change Safety.
 `ops.flush-cache` / `ops.publish-change-summary` are cross-vertical operator actions. Azure VM/network gateway bindings do not change ownership.
 
 Ops normally use `execution_path: direct_api` for latency-sensitive work. A fork MAY force `pr_manual`
@@ -374,6 +375,20 @@ A web application firewall can hold off an attack until the update is installed.
 - **Safeguards:** Both actions start in shadow mode, need an approver other than the requester, and take the same dry run, lock, stop, verification and rollback path as every other change. The preview shows the list price of a new gateway.
 - **Unknown facts:** The inventory does not show whether IIS runs on a server or which updates it has. The chat says that and gives the command to check it.
 - **No approval screen:** The Lite edition shows the rule, its source and the manual steps, and offers no request.
+
+#### 3.2.2 An earlier revision of a container app
+
+After a bad deployment, `ops.rollback-container-app` brings one container app back to an earlier revision. The chat reads the revisions from Azure, because the inventory holds only the newest one, and a person chooses the revision before the request goes to the approver.
+
+| Revision mode of the app | What it changes | Undo |
+|--------------------------|-----------------|------|
+| Single | Starts a new revision with the settings of the chosen one. The current revision keeps serving until the new one is ready | Starts a new revision with the settings that served before |
+| Multiple | Moves all requests to the chosen revision, which has to be active. Labels stay | Restores the earlier division of the requests |
+
+- **Name of the copy:** The name of the new revision holds a short number of the revision that it came from, so the inventory shows the effect to an observer other than the executor.
+- **A revision that does not start:** A copy that failed, or that is not ready after 240 seconds, stops the change and starts the undo. The earlier settings then also replace the failed copy.
+- **Limits:** An app in the `Labels` mode, an inactive revision in the multiple mode, and a revision that Azure no longer keeps are refused. Secret values and data do not return with a revision.
+- **Safeguards:** The action starts in shadow mode, needs an approver other than the requester, and waits until somebody saw its undo work.
 
 ### 3.3 `governance.*`
 

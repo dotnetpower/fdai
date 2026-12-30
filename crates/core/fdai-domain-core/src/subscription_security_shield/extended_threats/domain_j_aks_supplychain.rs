@@ -49,7 +49,7 @@ fn detect_det_100_aks_local_admin(b: &ExtendedTelemetryBundle, out: &mut Vec<Ext
 fn check_det_101(b: &ExtendedTelemetryBundle, ev: &ExtendedRuntimeEvent, out: &mut Vec<ExtendedThreatFinding>) {
     let img = attr(&ev.attributes, "image_registry");
     if attr_bool(&ev.attributes, "binds_high_priv_workload_identity") && !is_in_list_ci(&b.approved_registries, img) {
-        out.push(make_finding("DET-101", DOM, AttackPathSeverity::Critical, &["T1528"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "Unapproved image Pod bound to high-privilege AKS Workload Identity SA", "비승인 이미지 Pod가 고권한 AKS Workload Identity ServiceAccount 어노테이션에 바인딩되었습니다.", vec![format!("registry={img}")]));
+        out.push(make_finding("DET-101", DOM, AttackPathSeverity::Critical, &["T1528"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "Unapproved image Pod bound to high-privilege AKS Workload Identity SA", "비승인 이미지 Pod가 고권한 AKS Workload Identity ServiceAccount 어노테이션에 연결되었습니다.", vec![format!("registry={img}")]));
     }
 }
 

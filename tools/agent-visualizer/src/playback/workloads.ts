@@ -46,7 +46,7 @@ export const independentWorkloads: readonly IndependentWork[] = [
   lane("Muninn", "get_context", 8.3, 0.8, 5.5, "Read state and case memory", "상태 및 사례 기억 조회"),
   lane("Norns", "occurrences", 16.7, 4.2, 7.3, "Read recurring patterns", "반복 패턴 조회"),
   lane("Njord", "cost_impact", 10.1, 5.9, 6.4, "Inspect cost context", "비용 맥락 확인"),
-  lane("Freyr", "sizing_advice", 12.7, 1.5, 5.8, "Read capacity advice", "용량 권고 조회"),
+  lane("Freyr", "sizing_advice", 12.7, 1.5, 5.8, "Read capacity advice", "용량 권장 사항 조회"),
   lane("Loki", "introspect", 17.9, 3.7, 7.1, "Inspect experiment evidence", "실험 근거 조회"),
 ];
 

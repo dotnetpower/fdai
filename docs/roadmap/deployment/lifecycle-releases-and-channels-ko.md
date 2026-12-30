@@ -28,7 +28,7 @@ translation_revised: 2026-12-28
 
 ## 설계 한눈에 보기
 
-**FDAI Release Hub**는 릴리스 발행, 서명, 채널 승격, 회수를 관리하는 공급업체
+**FDAI Release Hub**는 릴리스 발행, 서명, 다음 채널로 전환, 회수를 관리하는 공급업체
 애플리케이션입니다. **Release Catalog**는 앱 이름이 아니라 Release Hub가 제공하는 릴리스
 목록, 데이터 또는 피드를 뜻합니다. **FDAI Lifecycle Hub**는 설치본별 배포를 관리하는 별도
 애플리케이션이며 이름을 유지합니다.
@@ -55,7 +55,7 @@ ID, 그룹, 경로, 영문/한글 텍스트, 고유한 패널 및 런타임 축 
 경량 `lite-observe-alert` preset에는 **Fleet**과 **설정: 모델 라우팅**이 포함됩니다. Fleet은
 Pantheon 작업 영역의 `/agents` 탭을 유지하고, 일반 대화 화면과 모델 인벤토리는
 `/models/settings`를 함께 사용합니다. 따라서 패널 차단 규칙과 API 의존성이 일치합니다.
-Stencil은 구성 화면만 노출합니다. 설치본이 소유하는 모델 바인딩, 엔드포인트, Managed Identity,
+Stencil은 구성 화면만 노출합니다. 설치본이 소유하는 모델 연결, 엔드포인트, Managed Identity,
 용량은 Lifecycle 구성에서 계속 제공하며 Release Hub나 브라우저에 권한을 부여하지 않습니다.
 모든 기본 preset과 역할 템플릿에는 **사용자 · 권한**(`settings-iam`)과 `enterprise-identity-governance`
 추가 기능도 포함되며, 동작은 에디션마다 같습니다. 이 경계는
@@ -277,7 +277,7 @@ Release를 발행하거나 실행 권한을 부여하지 않습니다.
 
 소스 checkout에서 빌드한 이미지에는 공급업체 서명이 없으며 `unverified-source-build`로
 표시됩니다. 이런 설치도 Hub에 등록할 수 있습니다. Hub는 검증되지 않은 이미지를 실행하는 모든
-Entity를 드리프트 상태로 취급하며, 첫 Plan이 구독한 채널의 서명된 Release로 그 이미지를
+Entity를 차이가 있는 상태로 취급하며, 첫 Plan이 구독한 채널의 서명된 Release로 그 이미지를
 바꿉니다.
 
 ## 버전
@@ -294,14 +294,14 @@ Entity를 드리프트 상태로 취급하며, 첫 Plan이 구독한 채널의 �
 |------|--------------|-----------------|
 | `DEV` | 게시된 모든 빌드 | 공급업체 테스트 설치 |
 | `RELEASE_CANDIDATE` | release 후보와 release | Customer B 같은 얼리 어답터 |
-| `RELEASE` | 승격 파이프라인을 통과한 release | 프로덕션 설치 |
-| 사용자 지정 | 채널 기여자가 수동으로 추가하거나 파이프라인이 승격한 Release | 적격한 Release를 직접 선별하는 고객, 또는 시범 그룹 |
+| `RELEASE` | 단계 전환 파이프라인을 통과한 release | 프로덕션 설치 |
+| 사용자 지정 | 채널 기여자가 수동으로 추가하거나 파이프라인이 다음 단계로 전환한 Release | 적격한 Release를 직접 선별하는 고객, 또는 시범 그룹 |
 
-승격 파이프라인은 채널 순서와 단계별 기준을 정의합니다. 기준에는 보안 검토 완료 같은 필수
+단계 전환 파이프라인은 채널 순서와 단계별 기준을 정의합니다. 기준에는 보안 검토 완료 같은 필수
 라벨, 정상적인 카나리 설치에서의 안정화 시간, 제품 유지 관리 구간, 범위가 정해진 시간 제한이
-있습니다. [Apollo 채널 승격](https://www.palantir.com/docs/apollo/core/release-channels)처럼
+있습니다. [Apollo 다음 채널로 전환](https://www.palantir.com/docs/apollo/core/release-channels)처럼
 채널 기여자가 인시던트 수정을 배포하기 위해 Release를 수동으로 추가할 수도 있습니다.
-`evaluate_promotion_stage`와 `ReleaseStore.promote_stage`는 Release를 목표 채널로 승격하기 전에
+`evaluate_promotion_stage`와 `ReleaseStore.promote_stage`는 Release를 목표 채널로 전환하기 전에
 원본 채널 포함 여부, 필수 라벨, 카나리 정상 여부, 최소 안정화 시간, 단계 시간 제한 및 활성
 Release/기능 회수 여부를 검증합니다.
 
@@ -319,7 +319,7 @@ Release가 적격해지기 전에 하나씩 검토하려는 규제 고객은 자
 패키지가 허용하는 채널은 인증된 기존 `development`를 포함한 `DEV`로 유지됩니다.
 `beta`나 `stable`을 매핑해도 해당 채널이 허용되지는 않습니다. 알 수 없는 이름은 사용자 지정
 채널로 간주하지 않고 보류합니다. 호환성은 한 방향입니다. 이전 바이너리가 정식 이름으로 새로
-서명된 산출물을 수락한다고 보장하지 않습니다. 설치 검사, 신뢰 루트, 승격 또는 프로덕션 검증은
+서명된 산출물을 수락한다고 보장하지 않습니다. 설치 검사, 신뢰 루트, 단계 전환 또는 프로덕션 검증은
 추가하지 않습니다.
 
 ## 개발용 사용자 지정 채널 관리 설계 및 검토
@@ -334,7 +334,7 @@ Release Hub의 기존 운영자 기여 경로는 첫 번째 검토된 구성원 
 담당자가 기록된 이벤트는 한 트랜잭션에서 커밋됩니다. 초안, 회수, 중복, 오래된 리비전 및 잘못된
 입력은 둘 다 바꾸지 않습니다. 사용자 지정 구성원은 재시작 후에도 보존되며 내보내기 핀을
 바꿉니다. 고객은 해당 정확한 핀을 독립적으로 승인하고 가져온 뒤에야 자신의 카탈로그에 반영합니다.
-빈 채널 생성, 이름 변경/삭제, 고객의 Target Hub 자체 채널 관리 및 자동 승격은 이번 범위가 아닙니다.
+빈 채널 생성, 이름 변경/삭제, 고객의 Target Hub 자체 채널 관리 및 자동 전환은 이번 범위가 아닙니다.
 
 **검토 및 수정:** 임의 문자열은 기본 이름과 충돌하거나 공백을 숨길 수 있으므로 별도의 제한된
 이름 공간을 사용합니다. Release만 확인해서는 새로 입력한 대상을 확인할 수 없으므로 기본 요청은
@@ -366,8 +366,8 @@ Release Hub의 기존 운영자 기여 경로는 첫 번째 검토된 구성원 
 기록하며 공급업체의 원래 바이트와 해시를 다시 쓰지 않습니다.
 
 **검토 및 수정:** 채널 사전을 복사하면 지속적인 승인 근거를 잃고 원본 변경 후에도 오래된
-구성원이 남을 수 있습니다. 정확한 바인딩을 저장하고 새로운 보기를 만들 때마다 다시 검사합니다.
-채널은 설치 승인, 승격 또는 실행기 권한을 부여하지 않습니다. 이번 추가 전용 개발 범위는
+구성원이 남을 수 있습니다. 정확한 연결을 저장하고 새로운 보기를 만들 때마다 다시 검사합니다.
+채널은 설치 승인, 단계 전환 또는 실행기 권한을 부여하지 않습니다. 이번 추가 전용 개발 범위는
 채널 이름 변경/삭제나 이미 발급된 Plan의 자동 회수 교체를 구현하지 않으며, 해당 Plan에는
 기존 수명 주기 안전장치가 계속 적용됩니다.
 
@@ -397,13 +397,13 @@ Release Hub의 기존 운영자 기여 경로는 첫 번째 검토된 구성원 
   수동 억제 구간은 여전히 roll-off를 막으며, 이때 Hub는 알림을 보냅니다.
 - **기능 회수:** Release나 서명된 회수 공지는 `shadow` 모드로 돌아가야 하는 ActionType과
   Workflow를 지정할 수 있습니다. 권한을 낮추는 일은 항상 허용되므로 설치는 유지 관리 구간과
-  관계없이 즉시 강등합니다. 이후 Release가 회수를 해제할 때까지 같은 기능의 새 승격을 막으며, 이
-  우선순위는 운영자 재정의 승격에도 적용됩니다.
+  관계없이 즉시 강등합니다. 이후 Release가 회수를 해제할 때까지 같은 기능의 새 단계 전환을 막으며, 이
+  우선순위는 운영자 재정의 단계 전환에도 적용됩니다.
 - 오프라인 설치는 운영자가 회수를 담은 번들을 가져올 때 회수를 적용합니다.
 
 Release Hub는 Release 범위 회수와 기능 범위 회수·해제 이벤트를 모두 기록하고 서명된
 `RecallRecord` 항목으로 내보내며, Release 자체나 선언된 `capability_maximums` 중 하나가 해제
-Release 미만의 활성 회수 상태이면 수동 채널 승격(`contribute`)을 거부합니다. 관리 대상 Entity가
+Release 미만의 활성 회수 상태이면 수동 다음 채널로 전환(`contribute`)을 거부합니다. 관리 대상 Entity가
 직접 회수되었거나 선언된 기능 회수에 걸린 Release를 실행 중이면 Lifecycle Hub 플래너는 구독
 채널에서 스키마, 구간, 재정의 제약을 통과하는 회수되지 않은 최신 Release로 `recall-rolloff`
 Plan을 발급합니다. 이 Plan은 열려 있는 `upgrade` Plan을 대체하고 `plan:upgrade` 억제를
@@ -424,17 +424,17 @@ Plan을 발급합니다. 이 Plan은 열려 있는 `upgrade` Plan을 대체하�
 - 회수 공지는 제품별 순번을 가지므로 보류된 회수는 순번 공백으로 드러납니다.
 
 timestamp 기록이 만료되면 설치는 회수 roll-off Plan만 받아들이고 알림을 보냅니다. 또한 운영자
-재정의 승격은 회수를 안전망으로 삼으므로, 새 메타데이터가 도착할 때까지 이를 `shadow` 모드로
+재정의 단계 전환은 회수를 안전망으로 삼으므로, 새 메타데이터가 도착할 때까지 이를 `shadow` 모드로
 되돌립니다. 오프라인 Target Hub는 번들 주기에 맞춰 만료 간격을 정합니다.
 `evaluate_catalog_integrity`는 임계값 root 서명, 단조 증가 버전 및 회수 순번 연속성
 (`recall_sequence_gap`)을 검증하며, `StateStoreActionPromotionRegistry.set_catalog_timestamp_expired`는
-timestamp 메타데이터가 만료된 동안 운영자 재정의 승격을 `shadow` 모드로 되돌립니다.
+timestamp 메타데이터가 만료된 동안 운영자 재정의 단계 전환을 `shadow` 모드로 되돌립니다.
 
 **설치 측 최신성.** 설치의 Core가 공개 메타데이터를 직접 검증하므로 Agent, Hub, 이벤트 어느 것도
 결과에 대한 권한을 갖지 않습니다. `FDAI_CATALOG_FRESHNESS_METADATA_URL`로 선택하면 Core가 해당
 URL을 가져와 고정된 `FDAI_CATALOG_FRESHNESS_ROOT_KEY_IDS`(임계값은
 `FDAI_CATALOG_FRESHNESS_ROOT_THRESHOLD`, 기본값은 모든 키)로 root 체인을 검증하고,
-승격 상태를 새로 읽기 전에 `evaluate_catalog_integrity`를 적용합니다. 호출은
+단계 전환 상태를 새로 읽기 전에 `evaluate_catalog_integrity`를 적용합니다. 호출은
 `FDAI_CATALOG_FRESHNESS_REFRESH_SECONDS`(기본 300초, 최소 30초)마다 최대 한 번입니다.
 검증된 메타데이터가 없거나, 서명된 timestamp, snapshot, root가 로컬 시계 기준으로 만료되면
 만료 플래그를 설정합니다. 가져오기 실패, 고정되지 않은 root, 잘못된 서명, 더 낮은 버전은
@@ -485,7 +485,7 @@ SHA-256이므로 id가 다른 키를 가리킬 수 없습니다. root는 공개 
 | 만료된 timestamp | Hub는 여전히 역할을 검증합니다. 회수로만 이루어진 후보만 채택하고, 그 밖의 변경은 운영자 apply도 거부하며, `recall-rolloff`만 계획합니다. 수락한 카탈로그가 허용 계획 유형 집합을 가지며 플래너는 다른 모든 계획 유형을 `catalog_timestamp_expired`로 막습니다. Updates 화면이 이를 알려 줍니다. |
 | Root 교체 | 교체는 다른 root처럼 검증되지만 자동으로 채택되지 않으며, 사람이 Updates에서 적용하기 전에는 영속 root가 전진하지 않습니다. |
 | 저장소 | 선택 테이블 `catalog_integrity_state`(Lifecycle Hub, `bind-catalog`가 생성)와 `catalog_role_root`, `catalog_role_state`(Release Hub, `install-catalog-root`가 생성)는 어느 스키마 revision도 올리지 않으므로 이전 바이너리는 무시합니다. |
-| 호환성 | 역할을 설치한 Release Hub는 기존 내보내기 유효기간 연장을 멈추므로 소비자를 먼저 `tuf`로 옮겨야 합니다. 이미 묶은 데이터베이스는 바뀐 신뢰를 거부하므로(`bind-catalog`가 명시적 재바인딩을 요구) 기존 설치를 전환하려면 신뢰를 새로 묶어야 합니다. |
+| 호환성 | 역할을 설치한 Release Hub는 기존 내보내기 유효기간 연장을 멈추므로 소비자를 먼저 `tuf`로 옮겨야 합니다. 이미 묶은 데이터베이스는 바뀐 신뢰를 거부하므로(`bind-catalog`가 명시적 다시 연결을 요구) 기존 설치를 전환하려면 신뢰를 새로 묶어야 합니다. |
 
 **검토와 수정.** 온라인 키를 설정이 아닌 root에 명시하면 교체로 그 키를 폐기할 수 있으므로, root가 더는
 승인하지 않는 키를 가진 Release Hub는 승인되지 않은 키로 서명하는 대신 메타데이터 제공을 거부합니다.
@@ -584,14 +584,14 @@ Target Hub도 들어 있습니다.
 ## 현재 한계
 
 - 서명된 배포 번들과 오프라인 키트는 한 방향 채널 이전을 구현합니다. 로컬 Release Hub는 트랜잭션
-  단위 단계 승격(`POST /v1/releases/{release_id}/promote`), 활성 기능 회수 차단 확인, 확인 문구 자동
+  단위 단계 단계 전환(`POST /v1/releases/{release_id}/promote`), 활성 기능 회수 차단 확인, 확인 문구 자동
   입력과 비활성 메뉴 차단용 `fdai.stencil-feature-flags.v1` Feature Flag(`feature_flags_digest` 및
   `panel:*`/`job:*`/`addon:*` 회수 토큰 포함)를 갖춘 경량(`lite-observe-alert`) 또는 맞춤형
   Console 메뉴·루프·워크로드 Release v2 매니페스트를 생성하는 Stencil 및 커스텀 메뉴 빌더(`GET /v1/stencils`,
   `POST /v1/stencils/compose`, `#/stencils`), 동일 버전 Stencil 변형 식별자(`<base_version>@<stencil_id>`),
   설치 결속 서명형 Stencil 배포 권한 부여(`fdai.stencil-distribution-grant.v1`), 고객 범위 제한 RC/RELEASE
   카탈로그·내보내기·OCI 풀 엔드포인트(`/v1/customer/catalog/*`, `/v2/fdai/{component}/manifests/{reference}`),
-  영속형 공급업체 워크플로 작업 및 승격 실행 증적(`/v1/releases/{release_id}/workflow-jobs`,
+  영속형 공급업체 워크플로 작업 및 단계 전환 실행 증적(`/v1/releases/{release_id}/workflow-jobs`,
   `/v1/releases/{release_id}/promotion-receipts`)도 로컬로 구현되어 있으며, 프로덕션 카탈로그 신뢰와 라이브 카나리
   자격 검증은 미완료입니다.
 - 프로덕션 신뢰 루트 절차를 아직 수행하지 않았습니다. Hub 경로가 Release를 검증하려면 먼저

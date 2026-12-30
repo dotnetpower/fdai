@@ -82,7 +82,7 @@
         // A check without a stored problem, or one that found none, is not a problem.
         var clean = /^(?:compliant|resolved)|위반 (?:항목 )?없음|정책 준수|기준 충족/i.test(why);
         var held = /^abstain|보류|정보(?:가)? 부족/i.test(why);
-        if (!why || why === "T0 결정론 규칙 평가") found = null;
+        if (!why || why === "T0 정해진 규칙 평가") found = null;
         if (ruleName) out.title = ruleName + " 점검";
         out.summary = found && clean
           ? (target + "에서 위반을 찾지 못했습니다.")

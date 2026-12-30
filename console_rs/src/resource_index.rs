@@ -6,9 +6,10 @@
 //! (`rg:`, `type:`, `tag:`, `env:`, `sub:`).
 
 use crate::db::{cell_str, DbHandle};
+use crate::icon_catalog;
 use crate::repos::overview::{
     classify_resource_status, effective_resource_state_sql, extract_rg_from_arm_id,
-    resource_icon_for, sanitize_resource_tags,
+    resource_icon_of, sanitize_resource_tags,
 };
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -211,7 +212,7 @@ fn build_entry(
     let tags = sanitize_resource_tags(&tags_parsed);
     let (_status, status_label, tone) =
         classify_resource_status(&object_type, &resource_type, &prov_state);
-    let icon = resource_icon_for(&resource_type, &provider_type, &object_type);
+    let icon = resource_icon_of(&id, &resource_type, &provider_type, &object_type);
     let category = infer_category(&resource_type, &provider_type, &object_type);
 
     let name_low = name.to_ascii_lowercase();
@@ -219,7 +220,8 @@ fn build_entry(
     let rg_low = rg.to_ascii_lowercase();
     let sub_low = subscription_id.to_ascii_lowercase();
     let type_low = format!(
-        "{} {} {} {}",
+        "{} {} {} {} {}",
+        icon_catalog::product_of_ref(&id).map_or("", |p| p.name.as_str()).to_ascii_lowercase(),
         resource_type.to_ascii_lowercase(),
         provider_type.to_ascii_lowercase(),
         object_type.to_ascii_lowercase(),
@@ -258,6 +260,7 @@ fn build_entry(
 }
 
 async fn load_from_db(db: &DbHandle) -> Result<CachedIndex, String> {
+    icon_catalog::refresh_image_products(db).await;
     let eff_state = effective_resource_state_sql();
     let fetch_lim = MAX_INDEX_ENTRIES + 1;
     let sql = format!(

@@ -627,6 +627,10 @@ pub struct ModelCostRates {
     pub unpriced_model_warning: bool,
 }
 
+/// The highest price of the table below.
+pub const MOST_EXPENSIVE_RATES: ModelCostRates =
+    ModelCostRates { input_microusd_per_1k: 15_000, output_microusd_per_1k: 75_000, unpriced_model_warning: true };
+
 /// Single-source-of-truth pricing resolver synchronized with `rule-catalog/llm-pricing.yaml`
 /// and `model_routing_policy.rs`. Never blocks normal operations for newly provisioned models:
 /// unpriced models fall back to a conservative tier ceiling + explicit warning flag.
@@ -637,19 +641,34 @@ impl ModelPricingCatalog {
     #[must_use]
     pub fn resolve_rates(model: &str, tier_hint: Option<LlmTier>) -> ModelCostRates {
         let low = model.trim().to_ascii_lowercase();
-        let known: Option<(u64, u64)> = if low.contains("claude-opus") {
+        // A "pro" model costs many times the model whose name it carries.
+        let pro = low.find("gpt-").is_some_and(|at| contains_model_token(&low[at..], "pro"));
+        let known: Option<(u64, u64)> = if pro {
+            None
+        } else if low.contains("claude-opus") {
             Some((15_000, 75_000))
         } else if contains_model_token(&low, "o1")
             || contains_model_token(&low, "o3")
             || contains_model_token(&low, "o4")
         {
             Some((15_000, 60_000))
+        } else if low.contains("6.3-astra") {
+            Some((8_000, 40_000))
+        } else if low.contains("astra") {
+            Some((10_000, 50_000))
         } else if low.contains("gpt-4-turbo") {
             Some((10_000, 30_000))
+        } else if low.contains("6.1-sol") {
+            Some((2_000, 10_000))
+        } else if low.contains("terra") {
+            Some((1_000, 5_000))
         } else if low.contains("gpt-6-sol") {
             Some((5_000, 25_000))
         } else if low.contains("gpt-5.6-sol") {
             Some((4_000, 20_000))
+        } else if low.contains("-sol") {
+            // A later large model must not count as a small one: its cost would pass the hourly limit unseen.
+            Some((5_000, 25_000))
         } else if low.contains("mai-thinking") {
             Some((3_000, 15_000))
         } else if low.contains("gpt-4o-mini") {
@@ -678,7 +697,7 @@ impl ModelPricingCatalog {
             Some((800, 3_200))
         } else if low.contains("gpt-oss-120b") {
             Some((350, 1_400))
-        } else if low.contains("gpt-5.4") || low.contains("gpt-5") {
+        } else if low.contains("gpt-5") && !["gpt-5.5", "gpt-5.6", "gpt-5.7", "gpt-5.8", "gpt-5.9"].iter().any(|m| low.contains(m)) {
             Some((1_250, 10_000))
         } else if low.contains("mistral-large") {
             Some((2_000, 6_000))
@@ -718,6 +737,14 @@ impl ModelPricingCatalog {
         }
     }
 
+    /// The price that counts against the money limits. A model without a price counts as the most expensive
+    /// one, so that it cannot pass a limit unseen; the warning flag stays set.
+    #[must_use]
+    pub fn limit_rates(model: &str, tier_hint: Option<LlmTier>) -> ModelCostRates {
+        let rates = Self::resolve_rates(model, tier_hint);
+        if rates.unpriced_model_warning { MOST_EXPENSIVE_RATES } else { rates }
+    }
+
     #[must_use]
     pub fn estimate_cost_microusd(
         model: &str,
@@ -726,7 +753,7 @@ impl ModelPricingCatalog {
         completion_tokens: u64,
         reasoning_tokens: u64,
     ) -> (u64, bool) {
-        let rates = Self::resolve_rates(model, tier_hint);
+        let rates = Self::limit_rates(model, tier_hint);
         let billed_output = completion_tokens.max(reasoning_tokens);
         let in_cost = prompt_tokens.saturating_mul(rates.input_microusd_per_1k) / 1_000;
         let out_cost = billed_output.saturating_mul(rates.output_microusd_per_1k) / 1_000;
@@ -770,8 +797,8 @@ pub struct BudgetLimits {
 impl Default for BudgetLimits {
     fn default() -> Self {
         Self {
-            hourly_token_cap: 2_000_000,
-            daily_token_cap: 15_000_000,
+            hourly_token_cap: 10_000_000,
+            daily_token_cap: 75_000_000,
             hourly_cost_microusd_cap: 15_000_000,
             daily_cost_microusd_cap: 100_000_000,
             emergency_reserve_pct: 20,
@@ -1310,6 +1337,11 @@ mod tests {
             "gpt-5.4",
             "gpt-5.6-sol",
             "gpt-6-sol",
+            "gpt-6-astra",
+            "gpt-6.3-astra",
+            "gpt-6.1-sol",
+            "gpt-6.1-terra",
+            "gpt-7-sol",
             "mai-thinking-1",
             "phi-4-reasoning",
             "phi-4-mini-reasoning",
@@ -1317,6 +1349,14 @@ mod tests {
             let r = ModelPricingCatalog::resolve_rates(fam, None);
             assert!(!r.unpriced_model_warning, "missing pricing for {fam}");
             assert!(r.input_microusd_per_1k > 0);
+        }
+
+        // Large models reach the hourly limit in money long before the one in tokens.
+        let limits = BudgetLimits::default();
+        for (large, money_first) in [("claude-opus-4", true), ("gpt-6-astra", true), ("gpt-6-sol", true), ("gpt-6-luna", false)] {
+            let tokens = limits.hourly_token_cap;
+            let (cost, _) = ModelPricingCatalog::estimate_cost_microusd(large, None, tokens * 925 / 1_000, tokens * 75 / 1_000, 0);
+            assert_eq!(cost > limits.hourly_cost_microusd_cap, money_first, "{large}: {cost}");
         }
 
         let (cost, warn) = ModelPricingCatalog::estimate_cost_microusd(
@@ -1327,7 +1367,15 @@ mod tests {
             0,
         );
         assert!(warn);
-        assert_eq!(cost, 75_000);
+        assert_eq!(cost, 90_000);
+        // A name that hides its model, and a model that only looks like a cheaper one, count as the most expensive.
+        for hidden in ["chat-prod", "main", "gpt-5.4-pro", "gpt-5.5", "claude-sonnet-9"] {
+            let rates = ModelPricingCatalog::limit_rates(hidden, Some(LlmTier::T1Lightweight));
+            assert_eq!(rates, MOST_EXPENSIVE_RATES, "{hidden}");
+        }
+        for (named, input) in [("prod-gpt-4.1-mini", 400), ("gpt-5.4", 1_250), ("gpt-6-luna-2026-09-22", 250)] {
+            assert_eq!(ModelPricingCatalog::limit_rates(named, None).input_microusd_per_1k, input, "{named}");
+        }
 
         assert!(ModelPricingCatalog::validate_cost_safe_failover(
             "gpt-4.1-nano",

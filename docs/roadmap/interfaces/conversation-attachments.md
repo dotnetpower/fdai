@@ -64,6 +64,8 @@ needs the file. No agent can use the file.
 
 - **Table:** the answer is a summary without e-mail addresses, IP addresses, or raw cells. No model sees it,
   unless `FDAI_CHAT_TABLE_ROWS_TO_MODEL` is on. Then the rows go to the answer model like the lines of a log.
+  For a sum, an average, a rank, or a comparison, a model chooses only the calculation, and the program carries it
+  out over all rows, so the figures don't depend on the rows that the model sees. A date in a workbook is read as a date.
   Each e-mail and IP address is replaced by a number that stays the same in the whole file, and columns with
   secret names are left out. Names, phone numbers, and other content are not masked. Sign-in and audit logs
   stay a summary in any case.
@@ -85,7 +87,8 @@ stored records don't hold it.
 
 A question can reach another Console than the upload. The result therefore passes through the database for
 at most two minutes for a table and 30 minutes for the text of a document, and the reports for download for
-15 or 30 minutes. The row is encrypted with a key from
+15 or 30 minutes. While the setting for table rows is on, the masked cells
+of a table stay for 30 minutes too, and an address only as a hash. The row is encrypted with a key from
 the upload token. Only the person who uploaded has that token, and the database holds only its hash. The
 saved conversation holds the answer, but not the text of the document.
 

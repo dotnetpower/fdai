@@ -64,7 +64,10 @@ pub struct SlackRuntimeConfig {
     pub principal_map: BTreeMap<String, String>,
 }
 
-fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
+pub(crate) fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
+    if fdai_contracts::runtime_settings::is_channel_off(key) {
+        return None;
+    }
     let meta = std::fs::metadata(path).ok()?;
     if meta.len() > 65_536 {
         return None;
@@ -88,7 +91,7 @@ fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
     None
 }
 
-fn resolve_workspace_root() -> PathBuf {
+pub(crate) fn resolve_workspace_root() -> PathBuf {
     if let Ok(explicit) = std::env::var("FDAI_WORKSPACE_ROOT") {
         let p = PathBuf::from(explicit.trim());
         if p.is_dir() {
@@ -455,29 +458,12 @@ impl SlackBidirectionalState {
         let sub = subscription_id.to_string();
         let ledger = Arc::clone(&self.ledger);
         if tokio::runtime::Handle::try_current().is_ok() {
+            let console_base = self.config.console_public_url.clone();
             tokio::spawn(async move {
+                let words = crate::chat_alerts::alert_words().await;
                 for (dedup, rank, alert) in eligible {
-                    let sev = match alert.severity {
-                        AttackPathSeverity::Critical => "CRITICAL",
-                        AttackPathSeverity::High => "HIGH",
-                        AttackPathSeverity::Medium => "MEDIUM",
-                        AttackPathSeverity::Low => "LOW",
-                    };
-                    let summary = format!(
-                        "[FDAI {sev}] {sub} — {}\n{}\nRecommended action: {} | HIL approval required: {}",
-                        alert.title_en,
-                        alert.body_en,
-                        if alert.proposed_action_types.is_empty() {
-                            String::from("inspect_and_contain")
-                        } else {
-                            alert.proposed_action_types.join(", ")
-                        },
-                        alert.requires_hil_approval
-                    );
-                    let body = json!({
-                        "channel": channel,
-                        "text": summary,
-                    });
+                    let mut body = crate::chat_alerts::security_alert(&alert, &sub, &console_base, &words);
+                    body["channel"] = json!(channel);
                     if post_slack_alert_with_retry(&bot_tok, &body).await.is_err() {
                         if let Ok(mut g) = ledger.write() {
                             g.security_alerts_delivery_failures =
@@ -717,7 +703,22 @@ async fn post_slack_alert_with_retry(token: &str, payload: &Value) -> Result<(),
     }
 }
 
+/// Calls Slack. When it refuses the layout, the same message goes out as text, which is always complete.
 async fn post_slack_json(token: &str, method: &str, payload: &Value) -> Result<Value, String> {
+    let answer = post_slack_json_once(token, method, payload).await?;
+    match without_refused_blocks(payload, &answer) {
+        Some(text_only) => post_slack_json_once(token, method, &text_only).await,
+        None => Ok(answer),
+    }
+}
+
+fn without_refused_blocks(payload: &Value, answer: &Value) -> Option<Value> {
+    let layout = matches!(answer["error"].as_str()?, "invalid_blocks" | "invalid_blocks_format" | "msg_blocks_too_long" | "only_one_table_allowed");
+    let mut body = payload.clone();
+    (layout && body["text"].is_string() && body.as_object_mut()?.remove("blocks").is_some()).then_some(body)
+}
+
+async fn post_slack_json_once(token: &str, method: &str, payload: &Value) -> Result<Value, String> {
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_only()
@@ -787,19 +788,15 @@ async fn post_slack_oauth_v2_access(
 
 const UNMAPPED_CHAT_REPLY: &str = "FDAI에 연결되지 않은 Slack 계정이라 답변할 수 없습니다. 관리자에게 `FDAI_SLACK_PRINCIPAL_MAP_JSON` 등록을 요청하세요.";
 
-async fn query_fdai_console_chat(
+/// Asks the chat of the Console, which only reads. `None` when there is no answer.
+pub(crate) async fn ask_console_chat(
     chat_url: &str,
     question: &str,
     channel_id: &str,
     session_id: &str,
-) -> String {
-    let trimmed_q = question.trim();
-    if trimmed_q.is_empty() || trimmed_q.eq_ignore_ascii_case("help") || trimmed_q == "도움말" {
-        return String::from(
-            "FDAI 운영 어시스턴트(A3 채팅 · A1 승인)입니다.\n• `@봇이름 <질문>` 또는 DM으로 리소스·인시던트·비용·보안 상태를 질문하세요.\n• 봇이 응답한 스레드에서는 멘션 없이 이어서 질문할 수 있습니다.\n• 승인 요청 카드의 버튼은 매핑된 승인자(`FDAI_SLACK_PRINCIPAL_MAP_JSON`)만 처리할 수 있습니다.",
-        );
-    }
-
+    source: &str,
+    locale: &str,
+) -> Option<String> {
     let http = HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_or_http()
@@ -807,11 +804,11 @@ async fn query_fdai_console_chat(
         .build();
     let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(http);
     let body = json!({
-        "message": trimmed_q,
+        "message": question,
         "session_id": session_id,
-        "source": "slack_a3_chat",
+        "source": source,
         "channel_id": channel_id,
-        "locale": "ko"
+        "locale": locale
     });
     if let Ok(req) = Request::builder()
         .method(Method::POST)
@@ -830,7 +827,7 @@ async fn query_fdai_console_chat(
                             if let Some(txt) = val.pointer(ptr).and_then(Value::as_str) {
                                 let cleaned = txt.trim();
                                 if !cleaned.is_empty() {
-                                    return cleaned.chars().take(2800).collect();
+                                    return Some(cleaned.to_string());
                                 }
                             }
                         }
@@ -838,6 +835,27 @@ async fn query_fdai_console_chat(
                 }
             }
         }
+    }
+    None
+}
+
+async fn query_fdai_console_chat(
+    chat_url: &str,
+    question: &str,
+    channel_id: &str,
+    session_id: &str,
+) -> String {
+    let trimmed_q = question.trim();
+    if trimmed_q.is_empty() || trimmed_q.eq_ignore_ascii_case("help") || trimmed_q == "도움말" {
+        return String::from(
+            "FDAI 운영 어시스턴트(A3 채팅 · A1 승인)입니다.\n• `@봇이름 <질문>` 또는 DM으로 리소스·인시던트·비용·보안 상태를 질문하세요.\n• 봇이 응답한 스레드에서는 멘션 없이 이어서 질문할 수 있습니다.\n• 승인 요청 카드의 버튼은 매핑된 승인자(`FDAI_SLACK_PRINCIPAL_MAP_JSON`)만 처리할 수 있습니다.",
+        );
+    }
+
+    if let Some(answer) =
+        ask_console_chat(chat_url, trimmed_q, channel_id, session_id, "slack_a3_chat", "ko").await
+    {
+        return answer.chars().take(2800).collect();
     }
 
     format!(
@@ -1342,7 +1360,7 @@ async fn handle_slack_commands(
         .into_response()
 }
 
-async fn require_slack_admin_operator(
+pub(crate) async fn require_slack_admin_operator(
     headers: &HeaderMap,
     required_roles: &[OperatorRole],
 ) -> Result<(), Response> {
@@ -1653,7 +1671,7 @@ async fn handle_internal_alert_dispatch(
     };
     let now = now_unix_secs();
     let mut suppressed = 0usize;
-    let mut prioritized: Vec<(u8, String, String, String)> = Vec::new();
+    let mut prioritized: Vec<(u8, String, Value)> = Vec::new();
     let mut inbox_records: Vec<(
         String,
         fdai_contracts::subscription_security::SecurityAlertNotification,
@@ -1716,7 +1734,12 @@ async fn handle_internal_alert_dispatch(
         } else {
             resolved_records.push((scope.to_string(), dedup_raw.to_string()));
         }
-        prioritized.push((rank, dedup, sev_up, text));
+        // The Core draws the message, because it knows the language, the subscription and the links.
+        let mut message = json!({ "text": text });
+        if let Some(drawn) = item.get("slack").filter(|m| m["text"].is_string() && m["blocks"].is_array()) {
+            message = json!({ "text": drawn["text"], "blocks": drawn["blocks"] });
+        }
+        prioritized.push((rank, dedup, message));
     }
     if let Some(ref sink) = state.projection_sink {
         if !inbox_records.is_empty() {
@@ -1727,11 +1750,11 @@ async fn handle_internal_alert_dispatch(
         }
     }
     // Always prioritize Critical ahead of High before applying dispatch batch caps.
-    prioritized.sort_by_key(|(rank, _, _, _)| *rank);
+    prioritized.sort_by_key(|(rank, _, _)| *rank);
 
     let mut seen_in_batch = std::collections::BTreeSet::new();
-    let mut eligible: Vec<(String, u8, String)> = Vec::new();
-    for (rank, dedup, _sev_up, text) in prioritized {
+    let mut eligible: Vec<(String, u8, Value)> = Vec::new();
+    for (rank, dedup, message) in prioritized {
         if !seen_in_batch.insert(dedup.clone()) {
             suppressed += 1;
             continue;
@@ -1751,7 +1774,7 @@ async fn handle_internal_alert_dispatch(
             suppressed += 1;
             continue;
         }
-        eligible.push((dedup, rank, text));
+        eligible.push((dedup, rank, message));
     }
     if eligible.is_empty() {
         return fdai_http_runtime::json_no_store(
@@ -1809,8 +1832,8 @@ async fn handle_internal_alert_dispatch(
     let ledger = Arc::clone(&state.ledger);
     if tokio::runtime::Handle::try_current().is_ok() {
         tokio::spawn(async move {
-            for (dedup, rank, text) in eligible {
-                let body = json!({ "channel": channel, "text": text });
+            for (dedup, rank, mut body) in eligible {
+                body["channel"] = json!(channel);
                 if post_slack_alert_with_retry(&bot_tok, &body).await.is_err() {
                     if let Ok(mut g) = ledger.write() {
                         g.security_alerts_delivery_failures =

@@ -36,6 +36,7 @@ fn extract_routes(src: &str) -> Vec<(String, String)> {
 fn router_sources() -> Vec<(String, String)> {
     let mut all = extract_routes(include_str!("hub_routes.rs"));
     all.extend(extract_routes(include_str!("hub_bootstrap.rs")));
+    all.extend(extract_routes(include_str!("hub_vulnerability_data.rs")));
     all
 }
 
@@ -126,6 +127,7 @@ fn high_privilege_routes_require_approver_and_unknown_mutations_are_denied() {
         (Method::POST, "/v1/installations/i1/enrollment/reject"),
         (Method::POST, "/v1/azure-installations/update"),
         (Method::POST, "/v1/azure-installations/update/abort"),
+        (Method::POST, "/v1/azure-installations/vulnerability-data/apply"),
         (Method::PUT, "/v1/installations/i1/stencil-state"),
         (Method::POST, "/v1/installations/i1/stencil-reconcile"),
         (Method::POST, "/v1/installations/i1/plans/p1/confirmations/decision"),
@@ -146,6 +148,7 @@ fn high_privilege_routes_require_approver_and_unknown_mutations_are_denied() {
         (Method::POST, "/v1/catalog/updates/check"),
         (Method::POST, "/v1/azure-installations/update/dry-run"),
         (Method::GET, "/v1/azure-installations/resources"),
+        (Method::POST, "/v1/azure-installations/vulnerability-data/review"),
     ] {
         assert!(enforce_route_rbac(&m, p, &contributor, &policy).is_ok(), "{m} {p}");
     }

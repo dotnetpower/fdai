@@ -46,7 +46,7 @@ export function ProductContextGuide({ locale, remoteMode, compact = false }: Pro
             {tr(
               locale,
               "Publishes signed FDAI releases and promotes DEV → RC → RELEASE channels.",
-              "서명된 FDAI 릴리스를 발행하고 DEV → RC → RELEASE 채널 승격·리콜을 관리합니다.",
+              "서명된 FDAI 릴리스를 발행하고 DEV → RC → RELEASE 다음 채널로 전환·리콜을 관리합니다.",
             )}
           </p>
         </li>

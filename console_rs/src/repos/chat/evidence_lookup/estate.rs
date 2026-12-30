@@ -114,6 +114,60 @@ pub(super) async fn targets(db: &DbHandle, lookup: &EvidenceLookup) -> Vec<Targe
         .unwrap_or_default()
 }
 
+/// The named resources that were deleted or do not run. Without this a deleted application has "no errors".
+/// `None` when all of them run, when none is known, or when the records could not be read.
+pub(super) async fn gone_or_stopped(db: &DbHandle, lookups: &[EvidenceLookup]) -> Option<LookupResult> {
+    let mut names: Vec<String> = lookups.iter().flat_map(|l| &l.names).map(|n| n.to_ascii_lowercase()).collect();
+    names.sort();
+    names.dedup();
+    names.truncate(10);
+    if names.is_empty() {
+        return None;
+    }
+    let list = sql_list(&names);
+    let known = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT regexp_replace(lower(r.id), '^.*/', ''), lower({NAME_SQL}), lower({STATE_SQL}), {OBSERVED_SQL}, split_part(r.id, '/', 3) \
+         FROM ontology_resource r WHERE r.object_type = 'Resource' AND {} ORDER BY r.id LIMIT 40",
+        name_match_sql(&names)
+    );
+    let target = "regexp_replace(lower(COALESCE(c.properties->>'target_resource_id', '')), '^.*/', '')";
+    let deleted = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT DISTINCT ON (1) {target}, COALESCE(c.properties->>'effective_at', ''), COALESCE(c.properties->>'changed_by', '') \
+         FROM ontology_resource c WHERE c.object_type = 'Change' AND COALESCE(c.properties->>'change_type', '') <> '' \
+         AND c.properties->>'change_type' = 'delete' AND {target} IN ({list}) ORDER BY 1, 2 DESC"
+    );
+    let read = db.query_many_readonly(&[&known, &deleted]).await.ok()?;
+    let mut result = LookupResult::new(
+        &EvidenceLookup { source: String::from("resource"), ..EvidenceLookup::default() },
+        String::from("whether the named resources still exist and run"),
+    );
+    let stopped = |state: &str| STOPPED.split('|').any(|word| state.contains(word));
+    for r in read[0].rows.iter().filter(|r| stopped(&cell_str(r, 2))) {
+        result.lines.push(format!(
+            "- {} (resource group {}) does NOT run: its state is {}. It opens no connection, answers no request and writes no logs until it is started. When the question is whether it works or reaches something, or about its errors, say this first.",
+            cell_str(r, 1), cell_str(r, 4), cell_str(r, 2)
+        ));
+        result.identifier(&cell_str(r, 1));
+        result.observed_at = result.observed_at.max(cell_str(r, 3));
+    }
+    let exists = |name: &str| read[0].rows.iter().any(|r| cell_str(r, 0) == name || cell_str(r, 1) == name);
+    for r in read[1].rows.iter().filter(|r| !exists(&cell_str(r, 0))) {
+        let who = cell_str(r, 2);
+        result.lines.push(format!(
+            "- {} was DELETED at {}{} and is no longer in the inventory. Say this first. That there are no logs, errors or values after that time does not mean that it is healthy. Records from before describe a resource that is gone.",
+            cell_str(r, 0), format_iso_utc_to_kst(&cell_str(r, 1)), if who.is_empty() { String::new() } else { format!(" by {who}") }
+        ));
+        result.identifier(&cell_str(r, 0));
+        result.identifier(&who);
+        result.observed_at = result.observed_at.max(cell_str(r, 1));
+    }
+    result.listed = result.lines.len();
+    result.total = i64::try_from(result.listed).ok().filter(|n| *n > 0);
+    result.total.is_some().then_some(result)
+}
+
 /// Names of the inventory that are spelled like `name`, best first.
 async fn similar_names(db: &DbHandle, name: &str) -> Vec<String> {
     let literal = pg_quote_literal(&name.to_ascii_lowercase());
@@ -440,5 +494,31 @@ mod tests {
         assert!(mixed.lines[0].contains("network.public-ip 2. They are NOT in the total"), "{}", mixed.lines[0]);
         // Whether the creation failed is recorded for every type.
         assert_eq!((failed_addresses.total, has_note(&failed_addresses)), (Some(0), false));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_deleted_or_stopped_resource_is_told_before_its_records() {
+        let graph = TestGraph::create("chat_gone", &["vm-on compute.vm", "vm-off compute.vm", "vm-again compute.vm"], &[]).await;
+        graph
+            .run(
+                "UPDATE ontology_resource SET properties = properties || jsonb_build_object('properties', jsonb_build_object('state', \
+                   CASE id WHEN 'scope-1/vm-off' THEN 'Stopped' ELSE 'Running' END)); \
+                 INSERT INTO ontology_resource (id, object_type, properties) SELECT 'change:' || n, 'Change', jsonb_build_object( \
+                   'change_type', kind, 'target_resource_id', 'scope-1/' || target, 'changed_by', 'person-a', 'effective_at', at) \
+                   FROM (VALUES (1, 'delete', 'VM-gone', '2026-12-29T07:44:10.262Z'), (2, 'delete', 'vm-gone', '2026-12-01T00:00:00Z'), \
+                     (3, 'update', 'vm-changed', '2026-12-02T00:00:00Z'), (4, 'delete', 'vm-again', '2026-12-02T00:00:00Z')) v (n, kind, target, at)",
+            )
+            .await;
+        let of = |names: &[&str]| vec![EvidenceLookup { source: String::from("log"), names: names.iter().map(ToString::to_string).collect(), ..EvidenceLookup::default() }];
+        let told = gone_or_stopped(&graph.db, &of(&["vm-gone", "vm-off", "vm-on", "vm-again", "vm-changed"])).await;
+        let nothing = gone_or_stopped(&graph.db, &of(&["vm-on", "vm-again", "vm-unknown"])).await;
+        graph.remove().await;
+
+        let told = told.expect("two of them");
+        assert_eq!((told.total, told.lines.len()), (Some(2), 2), "{:#?}", told.lines);
+        assert!(told.lines[0].contains("vm-off") && told.lines[0].contains("does NOT run: its state is stopped"), "{}", told.lines[0]);
+        assert!(told.lines[1].contains("vm-gone was DELETED at 2026년 12월 29일 16:44:10 KST by person-a"), "{}", told.lines[1]);
+        assert!(nothing.is_none());
     }
 }

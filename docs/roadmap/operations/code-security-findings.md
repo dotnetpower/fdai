@@ -61,7 +61,7 @@ The words mean different things, and FDAI keeps them apart:
 | Exposure | Whether the code runs, and who can reach it | Not deployed, internal, internet, internet behind a firewall |
 | Priority | What to fix first | P0, P1, P2, P3 |
 
-- Severity comes from the rule or from the tool. When two tools disagree, the higher one counts. The rubric with severity
+- The severity of a known vulnerability follows its CVSS score. Otherwise it comes from the rule or from the tool. When two tools disagree, the higher one counts. The rubric with severity
   ranges in `severity-rubric.yaml` isn't used.
 - Confidence rises to `corroborated` when at least two tools report the same place.
 - `proven` comes from the test described in [Code Security Scanning](code-security-scanning.md#proof-lane-opt-in). Read its
@@ -77,7 +77,9 @@ use today, up to 12 for a high probability of attack, and 16 for code on the int
 | 32 | P2 | 30 days |
 | Less | P3 | 90 days |
 
-A hypothesis can't be P0. The days can be changed in the policy.
+A hypothesis can't be P0. The days can be changed in the policy. The
+operating rules screen uses the same days for the vulnerabilities of Azure resources, so one vulnerability never has
+two deadlines.
 
 ## Canonical issues and fix groups
 

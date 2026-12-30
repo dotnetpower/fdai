@@ -1462,6 +1462,8 @@ pub async fn fetch_architecture(
     )
     .await;
 
+    let exposure = super::public_exposure::load_exposure(db).await.ok();
+
     // Build real containers (VNet / Subnet / Resource Group) and assign container_id per node
     type ContainerEntry = (String, String, String, Option<String>, usize);
     let mut container_map: HashMap<String, ContainerEntry> = HashMap::new();
@@ -1595,6 +1597,8 @@ pub async fn fetch_architecture(
             "revision": n.revision,
             // Null when the read failed, so the panel says so instead of showing zero.
             "direct_links": direct_links.as_ref().map(|m| m.get(&n.id).cloned().unwrap_or_default()),
+            // Null when the collected settings do not tell, or the read failed.
+            "open_to_internet": exposure.as_ref().and_then(|m| m.get(&n.id)),
             "status": "observed"
         }));
     }

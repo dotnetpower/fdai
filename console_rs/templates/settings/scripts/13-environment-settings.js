@@ -35,6 +35,7 @@
     if (item.lock === "outbound_off_outside_deployment" && item.saved) {
       return badge("sre", t("저장됨 · 로컬에서는 꺼짐", "Saved · off on a local machine"));
     }
+    if (item.lock === "off_on_database_copy") return badge("sre", t("시험용 DB 사본에서는 꺼짐", "Off on a copy of the database"));
     if (item.source === "saved") return badge("live", isSecret(item) ? t("저장됨 (값은 표시하지 않음)", "Saved (value hidden)") : t("저장값 사용", "Uses the saved value"));
     if (item.source === "deployment") return badge("live", isSecret(item) ? t("배포값 있음 (값은 표시하지 않음)", "Set by deployment (value hidden)") : t("배포값 사용", "Uses the deployment value"));
     return badge("neutral", t("설정 안 됨", "Not set"));
@@ -55,8 +56,19 @@
     return ["1", "true", "on", "yes"].includes(String(value).toLowerCase()) ? t("켜짐", "On") : t("꺼짐", "Off");
   }
 
+  function optionText(value) {
+    const names = {
+      auto: t("자동", "Automatic"),
+      rich: t("표가 있는 서식", "With tables"),
+      basic: t("기본 서식", "Basic"),
+      anywhere: t("어디서나 열림", "Opens anywhere"),
+      private: t("사내망이나 VPN에서만 열림", "Company network or VPN only"),
+    };
+    return names[value] || value;
+  }
+
   function fallbackText(item) {
-    const show = (value) => (item.kind === "bool" ? onOff(value) : value);
+    const show = (value) => (item.kind === "bool" ? onOff(value) : item.kind === "enum" ? optionText(value) : value);
     if (item.deployment_value) return t(`배포값: ${show(item.deployment_value)}`, `Deployment: ${show(item.deployment_value)}`);
     if (item.default) return t(`기본값: ${show(item.default)}`, `Default: ${show(item.default)}`);
     return t("값 없음", "No value");
@@ -66,7 +78,7 @@
     let control;
     if (item.kind === "bool" || item.kind === "enum") {
       control = el("select", "cs-select");
-      const options = item.kind === "bool" ? [["1", t("켜짐", "On")], ["0", t("꺼짐", "Off")]] : (item.options || []).map((o) => [o, o]);
+      const options = item.kind === "bool" ? [["1", t("켜짐", "On")], ["0", t("꺼짐", "Off")]] : (item.options || []).map((o) => [o, optionText(o)]);
       for (const [value, text] of [["", fallbackText(item)], ...options]) {
         const option = el("option", "", text);
         option.value = value;

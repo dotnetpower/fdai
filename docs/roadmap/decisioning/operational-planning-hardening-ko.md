@@ -7,9 +7,9 @@ translation_revised: 2026-09-29
 # 운영 계획 하드닝 근거
 
 이 문서는 운영 계획의 구현 및 적대적 검토 근거를 기록합니다. 구현된 shadow 동작과 적용
-승격 전에 필요한 release 근거를 구분합니다.
+실제 적용 전환 전에 필요한 release 근거를 구분합니다.
 
-> **범위:** 검토 대상은 타입이 지정된 logic asset, 결정론적 선택, 전문가 근거, 샌드박스 및 twin
+> **범위:** 검토 대상은 타입이 지정된 logic asset, 항상 같은 선택, 전문가 근거, 샌드박스 및 twin
 > 시뮬레이션, 영속 프로세스 기록, 실행 인계, 계획 수립 Room, 런타임 가용성, 범위가 제한된
 > 입력입니다.
 >
@@ -26,7 +26,7 @@ focused 회귀 테스트와 별도 강화 커밋을 추가했습니다. 제안 �
 
 | 기능 | 근거 |
 |------------|------|
-| Logic 신원 및 권한 확인 | 정본 release가 타입이 지정된 함수를 고정하고 호출은 에이전트, 역할, 용도, 입력 스키마, 산출물 다이제스트, 결정론적 시드를 검사합니다. |
+| Logic 신원 및 권한 확인 | 정본 release가 타입이 지정된 함수를 고정하고 호출은 에이전트, 역할, 용도, 입력 스키마, 산출물 다이제스트, 규칙 기반 시드를 검사합니다. |
 | 결정 계획 수립 | Hard 제약이 Pareto pruning 및 기존 weighted 중재보다 먼저 적용됩니다. No-action 기준선과 rejected 사유는 변경할 수 없는 상태를 유지합니다. |
 | 에이전트 collaboration | 기존 전문가 토픽이 선택적 Forseti 조정기에 근거를 제공합니다. Direct 에이전트 호출, 새 에이전트 또는 shared 변경 가능한 작업 흐름 상태를 추가하지 않았습니다. |
 | 시뮬레이션 | 검토된 programmatic 파이프라인과 활성/challenger twin 모델이 타입이 지정된 증적을 생성합니다. 누락, malformed, stale 또는 divergent 근거는 계획을 보류합니다. |
@@ -41,7 +41,7 @@ focused 회귀 테스트와 별도 강화 커밋을 추가했습니다. 제안 �
 | 라운드 | 초점 | 결과 |
 |-------:|------|------|
 | 1 | 에이전트 권한 및 separation of duties | 권한 bypass가 없습니다. MutationPlan compilation은 proposal-only 산출물이므로 액션 실행이라는 주장을 기각했습니다. |
-| 2 | 결정론적 재생 | 후보, 효과, 증적 순서를 고정해 동등한 입력이 byte-identical 사례와 계획을 생성합니다. |
+| 2 | 항상 같은 결과의 재생 | 후보, 효과, 증적 순서를 고정해 동등한 입력이 byte-identical 사례와 계획을 생성합니다. |
 | 3 | Constitutional 제약 | 누락, stale, 충돌 또는 review-required 맥락이 ineligible이 되어 중재에 도달하지 못함을 확인했습니다. |
 | 4 | 동시 확산 및 후보 enumeration | 전문가 도메인 집합을 제한하고 hard 상한 초과 후보는 잘림하지 않고 실패하도록 확인했습니다. |
 | 5 | Compute 샌드박스 격리 | 검토된 출처 다이제스트, 생성된 클라이언트, 기능 토큰, 도구 허용 목록, 시간 초과, 바이트 상한, 자격 증명 없음, 일반 네트워크 없음을 확인했습니다. |
@@ -80,7 +80,7 @@ binding 및 production `ops.scale-out` executor binding이 필요합니다. Prov
 drill만으로는 FDAI end-to-end 실행 근거가 되지 않습니다.
 
 이 공백은 실행을 활성화할 수 없으므로 제공되는 shadow 기능에서는 Low입니다. 검증된 시나리오
-근거로 교체되기 전까지 향후 적용 승격을 차단합니다. 기능 상태, shadow 모드, 기존 risk 경로,
+근거로 교체되기 전까지 향후 실제 적용 전환을 차단합니다. 기능 상태, shadow 모드, 기존 risk 경로,
 고정된 observation 및 recurrence window, 정책 escape 0건 요구 사항은 계속 권한을 가집니다.
 
 ## 검증

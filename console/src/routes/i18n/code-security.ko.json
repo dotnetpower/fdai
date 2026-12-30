@@ -196,7 +196,7 @@
     "open": "보기",
     "close": "닫기",
     "copyBrief": "브리프 복사",
-    "viewInMsrcCsaf": "MSRC CSAF 권고문",
+    "viewInMsrcCsaf": "MSRC CSAF 공지",
     "viewInMcsb": "MCSB 보안 통제",
     "loading": "이슈를 불러오는 중",
     "empty": "이 검토에서 발견된 이슈가 없습니다.",
@@ -305,7 +305,7 @@
       "severity": "심각도",
       "confidence": "신뢰도",
       "weaknessClass": "취약점 유형",
-      "reference": "CWE 또는 권고",
+      "reference": "CWE 또는 권장 사항",
       "producers": "탐지 도구",
       "knownExploited": "실제 악용 확인"
     }

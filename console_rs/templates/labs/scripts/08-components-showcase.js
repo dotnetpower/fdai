@@ -109,7 +109,7 @@
           ],
         },
       ],
-      quickAction: { label: "영향 반경 시뮬레이션 열기", href: "/governance/blast-radius" },
+      quickAction: { label: "영향 범위 시뮬레이션 열기", href: "/governance/blast-radius" },
     },
     "incident": {
       eyebrow: "장애 상세",
@@ -125,7 +125,7 @@
       badgeTone: "tone-sec",
       badgeText: "진행 중 · 높음",
       metaText: "복원력 영역 · 자동 감시 유지",
-      chatPrompt: "복원력 높음 장애 #001의 현재 진행 단계와 원인 가설을 정리해줘.",
+      chatPrompt: "복원력 높음 장애 #001의 현재 진행 단계와 추정 원인을 정리해줘.",
       kpis: [
         { label: "심각도", value: "높음", dot: "var(--sig-sec)", alert: true, href: "/operations/incidents" },
         { label: "영향 리소스", value: "3개", dot: "var(--sig-sre)", targetId: "cdSecIncAff" },
@@ -133,7 +133,7 @@
       ],
       timeline: [
         { title: "이상 징후 감지 (Heimdall)", sub: "프라이빗 엔드포인트 연결 실패 감지", time: "21:18", tone: "sec" },
-        { title: "영향 반경 산출 (Mimir)", sub: "하위 DNS 영역 그룹 2개 연관 확인", time: "21:19", tone: "sre" },
+        { title: "영향 범위 산출 (Mimir)", sub: "하위 DNS 영역 그룹 2개 연관 확인", time: "21:19", tone: "sre" },
         { title: "복구 초안 승인 대기 (Var)", sub: "담당자 승인 전까지 상태 변경 보류", time: "21:20", tone: "human" },
       ],
       sections: [
@@ -177,7 +177,7 @@
       guards: [
         { label: "중단 조건 (Stop Condition)", status: "pass", meta: "오류율 > 1% 시 즉시 중단" },
         { label: "검증된 롤백 경로", status: "pass", meta: "이전 규칙 스냅샷 확보" },
-        { label: "영향 반경 상한", status: "pass", meta: "1개 서브넷 (상한 이하)" },
+        { label: "영향 범위 상한", status: "pass", meta: "1개 서브넷 (상한 이하)" },
         { label: "사전 시뮬레이션 (Dry-Run)", status: "pass", meta: "정상 통과" },
         { label: "논리 대상 잠금", status: "pass", meta: "잠금 획득 가능" },
         { label: "안정 멱등 키", status: "pass", meta: "중복 실행 차단" },
@@ -194,7 +194,7 @@
     "code-security": {
       eyebrow: "보안 · 기준선 상세",
       screenRef: "/operations/code-security",
-      dataSource: "노출 · 연계 위험 · 설정 기준선",
+      dataSource: "노출 · 연계 위험 · 기준 설정",
       primitives: ["3열 KPI", "영향 대상 목록", "코드 · 근거 프리뷰", "바로가기"],
       title: "스토리지 공개 액세스 차단 기준선",
       badgeTone: "tone-sre",
@@ -227,7 +227,7 @@
         lang: "json",
         code: "{\n  \"allowBlobPublicAccess\": true,\n  \"minimumTlsVersion\": \"TLS1_2\",\n  \"baseline\": \"storage.public-access.disabled\"\n}",
       },
-      quickAction: { label: "설정 기준선 화면 열기", href: "/operations/configuration-baselines" },
+      quickAction: { label: "기준 설정 화면 열기", href: "/operations/configuration-baselines" },
     },
     "policy-rule": {
       eyebrow: "운영 규칙 상세",
@@ -262,14 +262,14 @@
       quickAction: { label: "운영 규칙 카탈로그 열기", href: "/governance/rules" },
     },
     "ontology-blast": {
-      eyebrow: "온톨로지 · 영향 반경",
+      eyebrow: "온톨로지 · 영향 범위",
       screenRef: "/governance/blast-radius",
       dataSource: "온톨로지 그래프 · 1/2/3-Hop",
       pinnable: true,
       primitives: ["핀 고정 헤더", "3열 KPI (Hop)", "의존 관계 칩", "핵심 영향 목록", "바로가기"],
       title: "vnet-fdai-dev-wus3",
       badgeTone: "tone-sre",
-      badgeText: "영향 반경 중",
+      badgeText: "영향 범위 중",
       metaText: "가상 네트워크 · 하위 연결 14개",
       chatPrompt: "vnet-fdai-dev-wus3 변경 시 1-Hop과 2-Hop에서 영향을 받는 핵심 리소스를 요약해줘.",
       kpis: [
@@ -467,7 +467,7 @@
       },
     },
     "advisor-wide": {
-      eyebrow: "권고 분석 · 일괄 조치 (와이드)",
+      eyebrow: "권장 사항 분석 · 일괄 조치 (와이드)",
       screenRef: "/overview/cost-governance · /overview/operating-outcomes",
       dataSource: "Advisor 4-상태 거버넌스 · Norns 피드백 · Njord/Odin 중재",
       wide: true,
@@ -482,13 +482,13 @@
       badgeTone: "tone-live",
       badgeText: "추정 연 $77,280 절감",
       metaText: "WAF CO:05 / FinOps · 무중단 적용",
-      chatPrompt: "상시 가동 VM 대상 Reserved Instance(RI) 약정 구매 권고의 P1Y vs P3Y 비용 절감과 대상 VM 목록을 정리해줘.",
+      chatPrompt: "상시 가동 VM 대상 Reserved Instance(RI) 약정 구매 권장 사항의 P1Y vs P3Y 비용 절감과 대상 VM 목록을 정리해줘.",
       wideAdvisor: {
         boundaryLabel: "읽기 전용 경계 · 즉시 리소스 변경 없음",
         topActions: [
-          { label: "규칙 화면에서 보기", log: "권고 규칙(/governance/rules) 이동" },
-          { label: "Bragi에게 질문", log: "권고 맥락을 Bragi AI 채팅으로 전달" },
-          { label: "알림 규칙 만들기", log: "권고 기반 알림 규칙 초안 열기" },
+          { label: "규칙 화면에서 보기", log: "권장 사항 규칙(/governance/rules) 이동" },
+          { label: "Bragi에게 질문", log: "권장 사항 맥락을 Bragi AI 채팅으로 전달" },
+          { label: "알림 규칙 만들기", log: "권장 사항 기반 알림 규칙 초안 열기" },
         ],
         summaryTitle: "문제 요약 · 잠재 이점",
         docLabel: "공식 문서",
@@ -500,7 +500,7 @@
         odinBadge: "Odin",
         odinHeadline: "인프라 변경 없음 (결제 할인 모델 전환): 가용성/성능 영향 0",
         odinDetail: "무중단 순수 재무 최적화; 30일 이상 안정 가동 워크로드 기준 P1Y/P3Y 비교 후 재무 승인",
-        actionType: "권고 조치: 수정 PR 생성 (승인 필요)",
+        actionType: "권장 조치: 수정 PR 생성 (승인 필요)",
         tabs: [
           { id: "active", label: "활성", count: 46 },
           { id: "done", label: "완료·준수", count: 16 },
@@ -544,8 +544,8 @@
         code: "step: nsg-isolation-dry-run\naction_type: network.nsg.dry_run\nexecutor: thor\napproval_required: true\nrollback:\n  strategy: snapshot_restore\n  timeout_sec: 60",
       },
       quickActions: [
-        { label: "워크플로 빌더에서 열기", href: "/governance/workflow-builder", primary: true },
-        { label: "영향 반경 시뮬레이션", href: "/governance/blast-radius" },
+        { label: "자동화 편집기에서 열기", href: "/governance/workflow-builder", primary: true },
+        { label: "영향 범위 시뮬레이션", href: "/governance/blast-radius" },
       ],
     },
     "delib-tabs": {
@@ -586,7 +586,7 @@
           label: "산출물 초안",
           timeline: [
             { title: "야간 유휴 VM 예약 전환 제안 초안", sub: "Njord · 추정 연 $77,280 절감", time: "2시간 전", tone: "live" },
-            { title: "프라이빗 DNS 연결 지연 원인 가설", sub: "Mimir · 1-Hop 종속 6건 분석", time: "6시간 전", tone: "sre" },
+            { title: "프라이빗 DNS 연결 지연 추정 원인", sub: "Mimir · 1-Hop 종속 6건 분석", time: "6시간 전", tone: "sre" },
           ],
         },
         {
@@ -611,8 +611,8 @@
       badgeTone: "tone-sre",
       badgeText: "유력 가설 · 신뢰도 88%",
       metaText: "RCA-2026-041 · 근거 4건 · 반증 검증 통과",
-      chatPrompt: "RCA-2026-041 프라이빗 엔드포인트 DNS 해석 지연 원인 가설과 반증 점검 결과를 설명해줘.",
-      progress: { label: "1순위 원인 가설 신뢰도 (상관 ≠ 인과 검증)", pct: 88, detail: "근거 4건 일치 · 반증 0건" },
+      chatPrompt: "RCA-2026-041 프라이빗 엔드포인트 DNS 해석 지연 추정 원인과 반증 점검 결과를 설명해줘.",
+      progress: { label: "1순위 추정 원인 신뢰도 (상관 ≠ 인과 검증)", pct: 88, detail: "근거 4건 일치 · 반증 0건" },
       stats: [
         ["① 유력 원인", "zg-servicebus 프라이빗 DNS 영역 그룹 동기화 실패"],
         ["② 시간축 선후", "배포 2분 후 DNS 타임아웃 급증 (선행성 확인)"],

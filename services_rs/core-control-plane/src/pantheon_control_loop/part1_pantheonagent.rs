@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use fdai_domain_core::inbound_rules::without_shut_rules;
 
 
 pub const RULE_ACTIVATIONS_KV_KEY: &str = "operator-state:governance:rule-activations";
@@ -841,8 +842,9 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
     project_observed_settings(&rt, arm, &mut props, &mut observed);
 
     // Network NSG security rules
-    if let Some(rules) = arm.get("securityRules").and_then(Value::as_array) {
-        let all: Vec<Value> = rules.iter().map(project_nsg_rule).collect();
+    if let Some(rules) = arm.get("securityRules").filter(|rules| rules.is_array()) {
+        // An allow rule that earlier rules keep from opening anything must not look like an open port.
+        let all: Vec<Value> = without_shut_rules(rules).into_iter().map(project_nsg_rule).collect();
         let inbound: Vec<Value> = all
             .iter()
             .filter(|r| r["direction"].as_str().is_some_and(|d| d.eq_ignore_ascii_case("Inbound")))

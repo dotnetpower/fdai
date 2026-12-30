@@ -7,7 +7,7 @@ translation_revised: 2026-08-11
 # ADR-0001: Azure Day-Zero Platform 기준선
 
 이 기록은 첫 FDAI 배포가 사용하는 coherent Azure 서비스 기준선을 설정합니다.
-PostgreSQL, 이벤트 버스, 배포 항목 지점, 런타임, observability를 권고 또는 열림
+PostgreSQL, 이벤트 버스, 배포 항목 지점, 런타임, observability를 권장 사항 또는 열림
 choice로 설명하던 이전 lightweight 결정을 종료합니다.
 
 ## 상태
@@ -40,7 +40,7 @@ Azure day-zero 기준선은 다음과 같습니다.
 - **신원:** `WorkloadIdentity` 계약 뒤의 user-assigned managed 신원.
 - **Observability:** OpenTelemetry를 Log Analytics로 보내고 Application Insights를 workspace에
   연결합니다.
-- **배포:** `infra/`의 Terraform. 같은 signed 다이제스트를 환경 간 승격합니다.
+- **배포:** `infra/`의 Terraform. 같은 signed 다이제스트를 환경 간 실제 적용으로 전환합니다.
 - **Console:** 실행기 신원이 없는 읽기 전용 static SPA.
 
 이 선택은 initial Azure 구현을 정의합니다. 프로바이더 계약을 제거하거나

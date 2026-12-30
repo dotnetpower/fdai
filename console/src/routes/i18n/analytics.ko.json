@@ -46,7 +46,7 @@
   "viewAudit": "감사 근거 보기",
   "viewShadowAudit": "Shadow 감사 보기",
   "viewIncidents": "관련 인시던트 보기",
-  "viewPromotion": "승격 가드 보기",
+  "viewPromotion": "실제 적용 보호 장치 보기",
   "viewApprovals": "승인 대기 보기",
   "viewRules": "근거 규칙 보기",
   "viewLlmCost": "모델 비용 및 사용량 보기",
@@ -153,7 +153,7 @@
       "unknownTitle": "안전 통제 상태를 확인할 수 없습니다.",
       "unknownBody": "정책 위반: {escapes}. 실패 가드: {guards}. 승인 대기: {approvals}건. 누락되거나 합성된 근거로 정상 판정을 만들지 않습니다."
     },
-    "guardsTitle": "승격 가드",
+    "guardsTitle": "실제 적용 보호 장치",
     "guardsSubtitle": "각 안전 조건의 현재 측정값을 권위 있는 임계값과 비교합니다.",
     "guardsMeta": "가드를 열어 필터된 근거 보기",
     "guardsUnavailable": "이 근거 기간에 보고된 가드 측정값이 없습니다.",
@@ -242,8 +242,8 @@
         "link": "복원력 인시던트 열기"
       },
       "change-safety": {
-        "purpose": "변경 결과, 승격 가드 및 롤백 검증에서 확인한 전달 안전성입니다.",
-        "link": "변경 승격 근거 열기"
+        "purpose": "변경 결과, 실제 적용 보호 장치 및 롤백 검증에서 확인한 전달 안전성입니다.",
+        "link": "변경 실제 적용 근거 열기"
       },
       "cost-governance": {
         "purpose": "통제된 비용 조치와 표준 가격 귀속에서 확인한 실현 가치입니다.",
@@ -256,7 +256,7 @@
       "rollbackPaths": "검증된 롤백 경로",
       "rollbackSuccess": "롤백 성공률",
       "medianLeadTime": "중앙값 리드 타임",
-      "promotionGuards": "통과한 승격 가드",
+      "promotionGuards": "통과한 실제 적용 보호 장치",
       "observedCostEvents": "관측된 비용 이벤트",
       "budgetVariance": "예산 편차"
     },
@@ -285,9 +285,9 @@
   },
   "routing": {
     "title": "신뢰 라우팅",
-    "subtitle": "결정론, 재사용, 근거 기반 추론 티어에 작업이 분배된 결과입니다.",
+    "subtitle": "규칙 기반, 재사용, 근거 기반 추론 티어에 작업이 분배된 결과입니다.",
     "tier": {
-      "t0": "T0 결정론",
+      "t0": "T0 규칙 기반",
       "t1": "T1 유사도",
       "t2": "T2 추론"
     },

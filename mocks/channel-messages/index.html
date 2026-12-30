@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>채널 메시지 시안</title>
+<style>
+:root{--bg:#f4f6f9;--fg:#14202e;--sub:#5a6878;--line:#dbe1e8;--card:#fff;--on:#14202e;--onfg:#fff}
+body.dark{--bg:#0e141b;--fg:#e8edf3;--sub:#9aa8b7;--line:#283442;--card:#151d27;--on:#e8edf3;--onfg:#14202e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:2px solid #2f7de1;outline-offset:2px}
+header{max-width:1360px;margin:0 auto;padding:28px 24px 8px}
+h1{font-size:22px;margin:0 0 4px}
+header p{margin:0;color:var(--sub);font-size:14px}
+.bar{max-width:1360px;margin:0 auto;padding:16px 24px;display:flex;flex-wrap:wrap;gap:12px 20px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:3px;flex-wrap:wrap}
+.seg button{border:0;background:none;padding:7px 14px;border-radius:6px;color:var(--sub);min-height:36px}
+.seg button[aria-pressed=true]{background:var(--on);color:var(--onfg);font-weight:600}
+main{max-width:1360px;margin:0 auto;padding:0 24px 40px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:start}
+.col h2{font-size:16px;margin:0}
+.top{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin-bottom:8px;gap:8px}
+.top .seg button{padding:3px 10px;min-height:28px;font-size:13px}
+.app{border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:520px}
+@media(max-width:1080px){main{grid-template-columns:minmax(0,1fr);max-width:560px}.app{min-height:0}}
+.raw{white-space:pre-wrap}
+.none{color:var(--sub);padding:40px 20px;text-align:center}
+
+.lab{display:inline-flex;align-items:center;gap:8px;color:var(--sub);font-size:14px}.lab[hidden]{display:none}
+.hint{color:var(--s)!important;font-size:13px;margin:0 0 8px!important}
+.tb.q{background:none;border:1px solid var(--a);color:var(--a)}
+.tb:disabled,.sb:disabled,.kb:disabled{opacity:.5;cursor:default}
+.bub+.bub,.kb+.bub{margin-top:10px}.kb+.hint{margin-top:6px!important}
+.sl .sb{margin:0 6px 6px 0}
+
+/* Telegram */
+.tg{background:#cfdcc4;padding:14px 10px 18px;--b:#fff;--f:#111;--s:#707579;--l:#e4e7ea;--a:#2481cc;--z:#f3f6f8}
+.dark .tg{background:#0e1621;--b:#182533;--f:#f2f5f7;--s:#8d9ba8;--l:#2a3a4a;--a:#6ab3f3;--z:#1f2e3d}
+.bub{background:var(--b);color:var(--f);border-radius:14px 14px 14px 4px;padding:10px 12px 6px;max-width:400px}
+.bub h3{font-size:17px;line-height:1.4;margin:2px 0 6px}
+.bub p{margin:0 0 8px}
+.bub .k{color:var(--s);font-size:13px;font-weight:600}
+.bub table{border-collapse:separate;border-spacing:0;width:100%;border:1px solid var(--l);border-radius:8px;overflow:hidden;font-size:14px;margin:0 0 8px}
+.bub td,.bub th{padding:6px 9px;text-align:left;vertical-align:top;border-top:1px solid var(--l)}
+.bub tr:first-child>*{border-top:0}
+.bub th{color:var(--s);font-weight:500;white-space:nowrap}
+.bub thead th,.bub tr:nth-child(even)>*{background:var(--z)}
+.bub .n{text-align:right;font-variant-numeric:tabular-nums}
+.bub details{border-top:1px solid var(--l);padding:7px 0 2px;font-size:14px}
+.bub summary{cursor:pointer;font-weight:600;color:var(--f)}
+.bub details div{padding:6px 0 4px;color:var(--s)}
+.bub .t{display:block;text-align:right;font-size:12px;color:var(--s)}
+.bub code{font:13px/1.5 "JetBrains Mono",ui-monospace,monospace;color:var(--a);word-break:break-all}
+.tb{display:block;width:100%;border:0;background:var(--a);color:#fff;border-radius:9px;padding:9px;font-weight:600;margin:0 0 8px}
+.dark .tb{color:#0e1621}
+.kb{display:block;width:100%;max-width:400px;border:0;margin-top:4px;padding:10px;border-radius:9px;background:rgba(40,60,40,.42);color:#fff;font-weight:600}
+.dark .kb{background:#233445}
+.bq{border-left:3px solid var(--a);background:var(--z);border-radius:4px;padding:5px 9px;margin:0 0 6px;font-size:14px}
+.bq summary{color:var(--a)}.bub .bq{border-top:0;padding:5px 9px}
+.ask{margin:0 0 8px auto;width:max-content;max-width:85%;background:#e3fdd0;color:#111;border-radius:14px 14px 4px 14px;padding:8px 12px}
+.dark .ask{background:#2b5278;color:#fff}
+
+/* Slack */
+.sl{background:#fff;color:#1d1c1d;padding:16px;--s:#616061;--l:#dddddd;--a:#1264a3}
+.dark .sl{background:#1a1d21;color:#d1d2d3;--s:#ababad;--l:#3c3f44;--a:#1d9bd1}
+.msg{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px}
+.msg+.msg{margin-top:16px}
+.av{width:36px;height:36px;border-radius:8px;background:#0b1f3a;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+.av.me{background:#8a6d3b}
+.who b{font-weight:800}.who small{color:var(--s);margin-left:6px;font-size:12px}
+.sl h3{font-size:18px;line-height:1.35;margin:6px 0 4px}
+.sl p{margin:4px 0 10px}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:0 0 12px}
+.fields b{display:block}
+.sb{border:1px solid var(--l);background:none;border-radius:8px;padding:6px 14px;font-weight:700}
+.sb.p{background:#007a5a;border-color:#007a5a;color:#fff}
+.ctx{color:var(--s);font-size:12.5px;margin-top:10px}
+.sl table{border-collapse:collapse;width:100%;margin:6px 0 12px;font-size:14px}
+.sl th,.sl td{border:1px solid var(--l);padding:6px 10px;text-align:left}.sl .n{text-align:right}
+
+/* Teams */
+.tm{background:#f5f5f5;color:#242424;padding:16px;--b:#fff;--s:#616161;--l:#e0e0e0;--p:#5b5fc7;--bad:#c4314b;--warn:#a5480f;--good:#107c41;--z1:#fdf3f4;--z2:#fff7ed;--z3:#f1faf4}
+.dark .tm{background:#1f1f1f;color:#fff;--b:#2d2d2d;--s:#adadad;--l:#454545;--p:#7f85f5;--bad:#f1707b;--warn:#f7a35c;--good:#6ccb8f;--z1:#3b2529;--z2:#3b2f22;--z3:#203529}
+.ac{background:var(--b);border:1px solid var(--l);border-radius:6px;overflow:hidden;margin-top:6px}
+.hd{padding:11px 16px}.hd span{font-size:13px;font-weight:600}
+.hd h3{margin:2px 0 0;font-size:17px;line-height:1.4}
+.bad{background:var(--z1)}.bad span{color:var(--bad)}.warn{background:var(--z2)}.warn span{color:var(--warn)}.info{background:rgba(47,125,225,.1)}.info span{color:#2f7de1}.dark .info span{color:#7db4f5}.good{background:var(--z3)}.good span{color:var(--good)}
+.bd{padding:12px 16px 16px}.bd p{margin:0 0 12px}
+.bd dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 16px;margin:0 0 14px}
+.bd dt{font-weight:600}.bd dd{margin:0}
+.bt{border:1px solid var(--l);background:none;border-radius:4px;padding:6px 14px;font-weight:600;margin-right:8px}
+.bt.p{background:var(--p);border-color:var(--p);color:#fff}.dark .bt.p{color:#1f1f1f}
+.more{margin-top:12px;padding-top:10px;border-top:1px solid var(--l);color:var(--s);font-size:14px}
+.cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:16px;margin:0 0 8px!important}
+#note{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--on);color:var(--onfg);padding:10px 16px;border-radius:8px;font-size:14px}
+</style>
+</head>
+<body>
+<header><h1>채널 메시지 시안</h1><p>실제 알림 문구에 이름만 가상으로 바꾼 예시입니다. 메시지는 보내지 않습니다.</p></header>
+<div class="bar">
+  <div class="seg" id="which" role="group" aria-label="메시지 종류"></div>
+  <div class="seg" id="look" role="group" aria-label="모양"></div>
+  <div class="lab">콘솔 접속 <span class="seg" id="net" role="group" aria-label="콘솔 접속 범위"></span></div>
+  <div class="seg" id="theme" role="group" aria-label="화면 밝기"></div>
+</div>
+<main id="out"></main>
+<div id="note" role="status" hidden></div>
+<script>
+const URL_ = "https://console.example.com/operations/live?alert=7c1e04ab93d2f586";
+const M = {
+  del: {
+    tab: "대량 삭제", mark: "🔴", sev: "심각", area: "운영", tone: "bad",
+    title: "한 호출자가 10분 안에 서로 다른 리소스 94개를 삭제했습니다",
+    lead: "이어서 다른 리소스 그룹에서도 삭제했습니다: rg-shop-aks. 그 뒤 10분 동안 최대 100개를 삭제했습니다.",
+    todo: "ops.admin@example.com 계정의 담당자에게 직접 한 작업인지 확인하세요. 아니면 계정을 잠그고 남은 리소스를 점검하세요.", say: ["10분 안에 94개를 삭제해 기준 20개를 넘었습니다.", "삭제 범위: rg-shop-app, rg-shop-aks"],
+    facts: [["구독", "shop-production"], ["대상", "rg-shop-app"], ["실행 계정", "ops.admin@example.com"], ["발견 시각", "2026-12-30 02:35 KST"]],
+    more: [["삭제된 리소스", "oai-shop, crshopaks 외 92개"], ["판단 근거", "FDAI 필수 모니터링"], ["규칙 상태", "시험 중"], ["알림 번호", "7c1e04ab93d2f586"]],
+    now: {
+      tg: "FDAI 운영 알림\n[심각도: 심각] [shadow] One caller deleted 94 distinct resources within 10 minutes\n\n한 호출자가 10분 안에 서로 다른 리소스 94개를 삭제했습니다. 이어서 다른 리소스 그룹에서도 삭제했습니다: rg-shop-aks. 그 뒤 10분 동안 최대 100개를 삭제했습니다. [actor=ops.admin@example.com; caller=ops.admin@example.com; distinct_deletes_10m=94; mass_delete_threshold_10m=20; window_start_ms=1798566913927; sample_resources=/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-shop-aks/providers/microsoft.cognitiveservices/accounts/oai-shop,/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-shop-aks/providers/microsoft.containerregistry/registries/crshopaks (+92); also_deleted_in=rg-shop-aks; most_deletes_10m=100]\n\n대상 리소스: privatelink.openai.azure.com (privateDnsZones · rg-shop-app)\n판단 근거: FDAI 필수 모니터링\n발견 시각: 2026-12-30 02:35 KST\n알림 번호: 7c1e04ab93d2f586\n\n콘솔에서 확인하기: " + URL_,
+      sum: "한 호출자가 10분 안에 서로 다른 리소스 94개를 삭제했습니다. 이어서 다른 리소스 그룹에서도 삭제했습니다: rg-shop-aks. 그 뒤 10분 동안 최대 100개를 삭제했습니다. [actor=ops.admin@example.com; caller=ops.admin@example.com; distinct_deletes_10m=94; mass_delete_threshold_10m=20; window_start_ms=1798566913927; sample_resources=/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-shop-aks/providers/microsoft.cognitiveservices/accounts/oai-shop (+93); also_deleted_in=rg-shop-aks; most_deletes_10m=100]",
+      title: "[shadow] One caller deleted 94 distinct resources within 10 minutes", kind: "fdai.mon.ex-12", SEV: "CRITICAL",
+      res: "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-shop-app/providers/Microsoft.Network/privateDnsZones/privatelink.openai.azure.com", guard: "review_in_console", at: "2026-12-29T17:35:13Z" }
+  },
+  rule: {
+    tab: "설정 위반", mark: "🟠", sev: "높음", area: "운영", tone: "warn",
+    title: "Key Vault 접근 기록 없음", lead: "비밀값이 유출되어도 추적하기 어렵습니다.",
+    todo: "Key Vault의 진단 설정에서 접근 기록을 Log Analytics로 보내세요.", say: ["누가 비밀값을 읽었는지 남지 않습니다.", "유출이 의심될 때 시점을 확인할 수 없습니다."],
+    facts: [["구독", "shop-production"], ["대상", "kv-shop-prd"], ["리소스 그룹", "rg-shop-prd"], ["발견 시각", "2026-12-30 02:14 KST"]],
+    more: [["판단 근거", "FDAI 에이전트"], ["규칙", "secret-store.diagnostic-settings-required"], ["알림 번호", "b20f7a916ce4d358"]],
+    now: {
+      tg: "FDAI 운영 알림\n[심각도: 높음] secret-store.diagnostic-settings-required\n\nsecret-store.diagnostic-settings-required - kv-shop-prd (no_diagnostic_settings)\n\n대상 리소스: kv-shop-prd (자격 증명 모음 · rg-shop-prd)\n판단 근거: FDAI 에이전트\n규칙: secret-store.diagnostic-settings-required\n발견 시각: 2026-12-30 02:14 KST\n알림 번호: b20f7a916ce4d358\n\n콘솔에서 확인하기: https://console.example.com/operations/live?alert=b20f7a916ce4d358",
+      sum: "secret-store.diagnostic-settings-required - kv-shop-prd (no_diagnostic_settings)", title: "secret-store.diagnostic-settings-required", kind: "forseti_opa_violation", SEV: "HIGH",
+      res: "scope-0000000000000000/resource-group/rg-shop-prd/providers/microsoft.keyvault/vaults/kv-shop-prd", guard: "secret-store.diagnostic-settings-required", at: "2026-12-29T17:14:25Z" }
+  },
+  ok: {
+    tab: "해결됨", mark: "✅", sev: "해결됨", area: "보안", tone: "good",
+    title: "스토리지 공개 접근이 더 이상 발견되지 않습니다", lead: "한 시간 동안 다시 확인했습니다.",
+    todo: "할 일이 없습니다.", say: ["마지막 한 시간의 점검에서 같은 문제가 나오지 않았습니다."],
+    facts: [["대상", "stshopprd"], ["구독", "shop-production"]],
+    more: [["판단 근거", "FDAI 구독 보호"]],
+    now: { bridge: "[FDAI RESOLVED] (subscription_shield) scope-0000000000000000 — [FDAI RESOLVED] No longer found: Storage account allows public access\n`stshopprd` was checked for an hour without these findings: storage_public_access.\nRecommended action: verify_recovery_and_archive | HIL approval required: false" }
+  },
+  health: {
+    tab: "서비스 헬스", mark: "🔵", sev: "낮음", area: "운영", tone: "info",
+    title: "PostgreSQL 예정된 점검", lead: "Azure가 Azure Database for PostgreSQL 점검을 예고했습니다.",
+    todo: "점검 시간에 중요한 작업이 있는지 확인하세요.", say: ["shop-production: psql-shop-prd, psql-order-prd", "shop-staging: psql-shop-stg", "shop-analytics: psql-report"],
+    facts: [["구독", "shop-production 외 2개"], ["영향 리소스", "psql-shop-prd 외 3개"], ["발견 시각", "2026-12-29 09:03 KST"]],
+    more: [["판단 근거", "FDAI 정기 점검"], ["Azure 이벤트", "AB12-CD0"], ["알림 번호", "e41b07d95c28fa63"]],
+    now: {
+      tg: "FDAI 운영 알림\n[심각도: 낮음] Azure Service Health PlannedMaintenance: Notification for Scheduled Maintenance to Azure Database for PostgreSQL\n\nActive Azure Service Health PlannedMaintenance event AB12-CD0: Notification for Scheduled Maintenance to Azure Database for PostgreSQL\n\n대상 리소스: service-health:scope-0000000000000000:575de4430671\n판단 근거: FDAI 정기 점검\n발견 시각: 2026-12-29 09:03 KST\n알림 번호: e41b07d95c28fa63\n\n콘솔에서 확인하기: https://console.example.com/operations/live?alert=e41b07d95c28fa63",
+      sum: "Active Azure Service Health PlannedMaintenance event AB12-CD0: Notification for Scheduled Maintenance to Azure Database for PostgreSQL", title: "Azure Service Health PlannedMaintenance: Notification for Scheduled Maintenance to Azure Database for PostgreSQL", kind: "service_health_planned_maintenance", SEV: "LOW",
+      res: "service-health:scope-0000000000000000:575de4430671", guard: "review_in_console", at: "2026-12-29T00:03:28Z" }
+  },
+  chat: {
+    tab: "대화 답변", q: "지금 열린 알림을 심각도별로 보여줘",
+    title: "열린 알림 26건", lead: "심각한 알림 4건은 모두 리소스 삭제에서 나왔습니다.",
+    head: ["심각도", "건수", "가장 최근"], rows: [["🔴 심각", "4", "02:35"], ["🟠 높음", "19", "02:14"], ["🟡 중간", "3", "어제 21:08"]],
+    list: ["먼저 볼 것: rg-shop-app 대량 삭제", "높음 19건 중 11건은 AKS 설정입니다"]
+  }
+};
+const S = { net: "any", said: false, which: "del", look: "new", theme: "light", tg: "rich", open: false };
+const e = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const lines = a => a.map(([k, v]) => `${e(k)}: ${e(v)}`).join("<br>");
+const T = `<span class="t">02:35</span>`;
+const LABEL = "콘솔에서 확인하기";
+const VPN = "콘솔은 사내망이나 VPN에서 열립니다.", NOURL = "콘솔 주소가 등록되지 않아 바로가기가 없습니다.";
+/* The buttons of a message: where the Console opens decides what comes first. */
+const acts = (m, cls, label, inChat) => {
+  const more = m !== M.chat && inChat;
+  const ask = c => `<button class="${c}" data-say ${S.said ? "disabled" : ""}>여기서 자세히 보기</button>`;
+  if (S.net === "any") return `<button class="${cls[0]}" data-go>${label}</button>`;
+  if (S.net === "none") return (more ? ask(cls[0]) : "") + `<p class="hint">${NOURL}</p>`;
+  return (more ? ask(cls[0]) : "") + `<button class="${cls[1]}" data-go>${m === M.chat ? label + " (사내망)" : "콘솔 열기 (사내망)"}</button><p class="hint">${VPN}</p>`;
+};
+const detail = m => `<b>지금 할 일</b><br>${e(m.todo)}<br><br><b>내용</b><br>${m.say.map(x => "• " + e(x)).join("<br>")}`;
+const open_ = () => S.open ? "open" : "";
+
+function telegram(m) {
+  const chat = m === M.chat, ask = chat ? `<div class="ask">${m.q}</div>` : "";
+  if (S.look === "now") {
+    const text = chat ? `<b>${m.title}</b>\n${m.lead}\n\n${m.rows.map(r => "• " + r.join(" · ").replace(/[🔴🟠🟡] /u, "")).join("\n")}\n\n${m.list.map(x => "• " + x).join("\n")}\n<u>경보 보기</u>` : e(m.now.tg || m.now.bridge);
+    return ask + `<div class="bub"><div class="raw">${text}</div>${T}</div>`;
+  }
+  const said = S.said && !chat ? `<div class="bub"><p>${detail(m)}</p>${T}</div>` : "";
+  if (S.tg === "rich") {
+    const body = chat
+      ? `<h3>${m.title}</h3><p>${m.lead}</p><table><thead><tr>${m.head.map((h, i) => `<th class="${i === 1 ? "n" : ""}">${h}</th>`).join("")}</tr></thead>${m.rows.map(r => `<tr>${r.map((c, i) => `<td class="${i === 1 ? "n" : ""}">${c}</td>`).join("")}</tr>`).join("")}</table><p>${m.list.map(x => "• " + x).join("<br>")}</p>`
+      : `<div class="k">${m.mark} ${m.sev} · ${m.area}</div><h3>${e(m.title)}</h3><p>${e(m.lead)}</p><table>${m.facts.map(([k, v]) => `<tr><th>${k}</th><td>${e(v)}</td></tr>`).join("")}</table>`;
+    return ask + `<div class="bub">${body}${acts(m, ["tb", "tb q"], chat ? "경보 보기" : LABEL, true)}${chat ? "" : `<details ${open_()}><summary>추적 정보</summary><div>${lines(m.more)}</div></details>`}${T}</div>` + said;
+  }
+  const body = chat
+    ? `<p><b>${m.title}</b><br>${m.lead}</p><p>${m.rows.map(r => `${r[0]} <b>${r[1]}건</b> · ${r[2]}`).join("<br>")}</p><p>${m.list.map(x => "• " + x).join("<br>")}</p>`
+    : `<p><b>${m.mark} ${m.sev} · ${m.area}<br>${e(m.title)}</b></p><p>${e(m.lead)}</p><p>${m.facts.map(([k, v]) => `<b>${k}</b> ${e(v)}`).join("<br>")}</p><details class="bq" ${open_()}><summary>추적 정보</summary><div>${lines(m.more)}</div></details>`;
+  return ask + `<div class="bub">${body}${S.net === "any" ? "" : `<p class="hint">${S.net === "vpn" ? VPN : NOURL}</p>`}${T}</div>` + acts(m, ["kb", "kb"], chat ? "경보 보기" : LABEL, true).replace(/<p class="hint">.*?<\/p>/, "") + said;
+}
+const slackMsg = (inner, me) => `<div class="msg"><div class="av ${me ? "me" : ""}">${me ? "나" : "FDAI"}</div><div><div class="who"><b>${me ? "담당자" : "FDAI"}</b><small>오전 2:35</small></div>${inner}</div></div>`;
+function slack(m) {
+  if (m === M.chat) {
+    const now = `<div class="raw"><b>${m.title}</b>\n${m.lead}\n\n${m.nowTable}\n\n${m.list.map(x => "• " + x).join("\n")}</div><p><button class="sb" data-go>경보 보기 열기</button></p>`;
+    const neu = `<h3>${m.title}</h3><p>${m.lead}</p><table><tr>${m.head.map(h => `<th>${h}</th>`).join("")}</tr>${m.rows.map(r => `<tr>${r.map((c, i) => `<td class="${i === 1 ? "n" : ""}">${c}</td>`).join("")}</tr>`).join("")}</table><p>${m.list.map(x => "• " + x).join("<br>")}</p>${acts(m, ["sb p", "sb"], "경보 보기", true)}`;
+    return slackMsg(m.q, true) + slackMsg(S.look === "now" ? now : neu);
+  }
+  const n = m.now;
+  if (S.look === "now") return slackMsg(`<div class="raw">${e(n.bridge || `[FDAI ${n.SEV}] ${n.title} (${n.kind}) — ${n.sum} | target=${n.res} | detail=${URL_}`)}</div>`);
+  return slackMsg(`<h3>${m.mark} ${e(m.title)}</h3><p>${e(m.lead)}</p><div class="fields">${[["심각도", m.sev], ...m.facts].map(([k, v]) => `<div><b>${k}</b>${e(v)}</div>`).join("")}</div>${acts(m, ["sb p", "sb"], LABEL, true)}<div class="ctx">${m.more.map(([k, v]) => `${k}: ${e(v)}`).join(" · ")}</div>`) + (S.said ? slackMsg(`<p>${detail(m)}</p>`) : "");
+}
+function teams(m) {
+  if (m === M.chat) return `<div class="none">Teams는 지금 알림만 보냅니다.</div>`;
+  const n = m.now, who = `<div class="who"><b>FDAI</b><small>오전 2:35</small></div>`;
+  if (S.look === "now") {
+    const facts = n.bridge ? [["Source", "subscription_shield"], ["Scope", "scope-0000000000000000"], ["Severity", "RESOLVED"], ["Action", "verify_recovery_and_archive"], ["HIL Approval", "Not required"]]
+      : [["Alert ID", m.more.at(-1)[1]], ["Kind", n.kind], ["Target", n.res], ["Recommended Guard", n.guard], ["Observed At", n.at], ["Console Link", URL_]];
+    const title = n.bridge ? "[FDAI RESOLVED] [FDAI RESOLVED] No longer found: Storage account allows public access" : `[FDAI ${n.SEV}] ${n.title}`;
+    const p = `<p>${e(n.bridge ? "`stshopprd` was checked for an hour without these findings: storage_public_access." : n.sum)}</p>`;
+    const dl = `<dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${e(v)}</dd>`).join("")}</dl>`;
+    return who + `<div class="ac"><div class="bd"><p class="${n.bridge ? "" : "cut"}">${n.bridge ? `<b>${e(title)}</b>` : e(title)}</p>${n.bridge ? dl + p : p + dl + `<button class="bt" data-go>Open in FDAI Console</button>`}</div></div>`;
+  }
+  return who + `<div class="ac"><div class="hd ${m.tone}"><span>${m.sev} · ${m.area}</span><h3>${e(m.title)}</h3></div><div class="bd"><p>${e(m.lead)}</p><dl>${m.facts.map(([k, v]) => `<dt>${k}</dt><dd>${e(v)}</dd>`).join("")}</dl>${S.net === "any" ? `<button class="bt p" data-go>${LABEL}</button><button class="bt" data-more aria-expanded="${S.open}">추적 정보</button>` : `<button class="bt p" data-more aria-expanded="${S.open}">자세히 보기</button>${S.net === "vpn" ? `<button class="bt" data-go>콘솔 열기 (사내망)</button>` : ""}<p class="hint" style="margin-top:10px!important">${S.net === "vpn" ? VPN : NOURL}</p>`}${S.open ? `<div class="more">${S.net === "any" ? "" : detail(m) + "<br><br>"}${lines(m.more)}</div>` : ""}</div></div>`;
+}
+M.chat.nowTable = M.chat.rows.map(r => `• <b>${r[0].replace(/^\S+ /, "")}</b> · ${r[1]} · ${r[2]}`).join("\n");
+const seg = (key, opts) => opts.map(([v, t]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${S[key] === v}">${t}</button>`).join("");
+function draw() {
+  document.body.classList.toggle("dark", S.theme === "dark");
+  which.innerHTML = seg("which", Object.entries(M).map(([k, m]) => [k, m.tab]));
+  look.innerHTML = seg("look", [["new", "시안"], ["now", "지금 모습"]]);
+  net.innerHTML = seg("net", [["any", "어디서나"], ["vpn", "사내망만"], ["none", "주소 없음"]]);
+  net.parentElement.hidden = S.look === "now";
+  theme.innerHTML = seg("theme", [["light", "밝게"], ["dark", "어둡게"]]);
+  const m = M[S.which];
+  const tg = S.look === "new" ? `<div class="seg" role="group" aria-label="텔레그램 서식">${seg("tg", [["rich", "리치 메시지"], ["basic", "기본 서식"]])}</div>` : "";
+  out.innerHTML = [["Telegram", "tg", telegram(m), tg], ["Slack", "sl", slack(m), ""], ["Teams", "tm", teams(m), ""]]
+    .map(([n, c, h, x]) => `<section class="col"><div class="top"><h2>${n}</h2>${x}</div><div class="app ${c}">${h}</div></section>`).join("");
+}
+const $ = id => document.getElementById(id);
+const which = $("which"), look = $("look"), theme = $("theme"), net = $("net"), out = $("out"), note = $("note");
+let timer;
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("button"); if (!b) return;
+  if (b.dataset.k) {
+    const { k, v } = b.dataset; S[k] = v; if (k === "which" || k === "net") S.said = S.open = false; draw();
+    document.querySelector(`[data-k="${k}"][data-v="${v}"]`).focus({ preventScroll: true });
+  } else if ("more" in b.dataset) { S.open = !S.open; draw(); document.querySelector("[data-more]").focus({ preventScroll: true }); }
+  else if ("say" in b.dataset) { S.said = true; draw(); }
+  else if ("go" in b.dataset) { note.textContent = "실제 메시지에서는 콘솔의 해당 화면이 열립니다."; note.hidden = false; clearTimeout(timer); timer = setTimeout(() => note.hidden = true, 2200); }
+});
+draw();
+</script>
+</body>
+</html>

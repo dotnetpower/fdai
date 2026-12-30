@@ -138,23 +138,76 @@
       return /^(\/subscriptions\/|scope-[0-9a-f]+\/).*\/providers\/[^/]+\/[^/]+\/[^/]+/i.test(id) ? `/overview/resources?item=${encodeURIComponent(id)}` : "";
     }
 
+    /* Icons for the places a reader looks for first: the subscription, the resource group and the kind
+       of a resource. "" when nothing certain is known, so that no icon says something wrong. */
+    const placeIcon = (() => {
+      const SUB = "/azure-icons/subscriptions.svg";
+      const GROUP = "/azure-icons/resource-groups.svg";
+      const known = (type, name = "") => {
+        const src = typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type, name)) : "";
+        return src && !src.endsWith("/resource-graph.svg") ? src : "";
+      };
+      const named = (value) => known(value) || known(value.toLowerCase().replace(/\s+/g, "-"));
+      const LABELS = [
+        [/^((azure |대상 )?구독( 이름)?|(azure )?subscriptions?( name)?)$/i, () => SUB],
+        [/^((대상 )?리소스 그룹|resource groups?)$/i, () => GROUP],
+        [/^(리소스 (종류|유형)|resource (type|kind))$/i, named],
+        [/^((대상 )?리소스( 이름)?|(target )?resource( name)?)$/i, (value) => known("", value)],
+        [/^(가상 네트워크|서브넷|스토리지 계정|키 볼트|공용 ip( 주소)?|네트워크 보안 그룹|virtual network|subnet|storage account|key vault|public ip( address)?|network security group)$/i, (_value, label) => named(label)],
+      ];
+      return {
+        SUB,
+        GROUP,
+        // A number says how many there are and names none of them.
+        ofFact(label, value) {
+          const [k, v] = [clean(label), clean(value)];
+          if (!v || /^[\d.,]+\s*(개|건|곳)?$/.test(v) || /^(기록 없음|없음|no record|none)/i.test(v)) return "";
+          return LABELS.find(([test]) => test.test(k))?.[1](v, k) || "";
+        },
+        ofRef(ref) {
+          const id = String(ref ?? "").trim();
+          const product = productIcons.icon(productIcons.of(id));
+          if (product) return product;
+          const kind = [...id.matchAll(/\/providers\/([^/]+\/[^/]+)\/[^/]+(?:\/([^/]+)\/[^/]+)?/gi)].pop();
+          if (kind) return (kind[2] && known(`${kind[1]}/${kind[2]}`)) || known(kind[1]);
+          if (/\/resource-?groups?\/[^/]+$/i.test(id)) return GROUP;
+          return "";
+        },
+      };
+    })();
+
+    // The value of a line in a detail panel, with an icon when the line names a place.
+    function factValue(label, value) {
+      const box = el("strong", "ov-dr-stat-val");
+      const src = placeIcon.ofFact(label, value);
+      if (src) {
+        const img = el("img", "fp-fact-icon");
+        img.src = src;
+        img.alt = "";
+        box.append(img);
+      }
+      box.append(value);
+      return box;
+    }
+
     /* Where an item is. A record holds a subscription as its ID, or as the scope hash in front of a
        stored resource ID. The reader gets the name; the ID stays in the references. */
     const where = (() => {
-      const KEPT = "fdai-subscription-names";
+      const KEPT = "fdai-subscription-names", KEPT_PRODUCTS = "fdai-image-products";
       const names = new Map(); // ID or scope hash -> { id, name }
       let asked = null;
       let ready = false;
 
       const learn = (rows) => (Array.isArray(rows) ? rows : []).forEach((s) => [s?.id, s?.scope].forEach((key) => { if (key) names.set(String(key).toLowerCase(), s); }));
-      try { learn(JSON.parse(sessionStorage.getItem(KEPT) || "[]")); } catch (_e) { /* The names are read again below. */ }
+      try { learn(JSON.parse(sessionStorage.getItem(KEPT) || "[]")); productIcons.learn(JSON.parse(sessionStorage.getItem(KEPT_PRODUCTS) || "[]")); } catch (_e) { /* The names are read again below. */ }
 
       function load() {
         asked ||= fetchJson("/api/v1/overview/subscriptions").then((got) => {
           if (got?.measurement_status !== "measured") throw new Error("not measured");
           learn(got.subscriptions);
+          productIcons.learn(got.products);
           ready = true;
-          try { sessionStorage.setItem(KEPT, JSON.stringify(got.subscriptions)); } catch (_e) { /* Only costs one more read. */ }
+          try { sessionStorage.setItem(KEPT, JSON.stringify(got.subscriptions)); sessionStorage.setItem(KEPT_PRODUCTS, JSON.stringify(got.products || [])); } catch (_e) { /* Only costs one more read. */ }
         }).catch(() => { asked = null; });
         return asked;
       }
@@ -203,7 +256,7 @@
         const group = groupOf(ref);
         const rows = [[tx("구독", "Subscription"), subscription(ref)], [tx("리소스 그룹", "Resource group"), group.toLowerCase() === clean(name).toLowerCase() ? "" : group]].filter(([, v]) => v);
         return el("div", "ov-dr-stat-grid is-rows fp-place", ...rows.map(([k, v]) => {
-          const value = el("strong", "ov-dr-stat-val", v);
+          const value = factValue(k, v);
           value.setAttribute("data-fact-value", "");
           return el("div", "ov-dr-stat", el("span", "ov-dr-stat-label", k), value);
         }));
@@ -213,9 +266,9 @@
     window.fdaiSubscriptionName = where.nameOf;
     if (document.querySelector(".panel-view")) where.load();
 
-    /* Resource name with its icon: resource({ name, type, icon }) */
-    function resource({ name, type, icon }) {
-      const src = safeHref(icon) || (typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type || "", name || "")) : "");
+    /* Resource name with its icon: resource({ name, type, icon, ref }) */
+    function resource({ name, type, icon, ref }) {
+      const src = safeHref(icon) || (typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type || "", name || "", ref || "")) : "");
       const box = el("span", "fp-res");
       if (src) {
         const img = el("img");
@@ -450,7 +503,7 @@
         const plan = planDetailFacts(told, { title, isEn: isEn() });
         refs.push(...plan.tech);
         if (!plan.facts.length) return null;
-        const line = ([k, v]) => el("div", "ov-dr-stat", el("span", "ov-dr-stat-label", k), el("strong", "ov-dr-stat-val", v));
+        const line = ([k, v]) => el("div", "ov-dr-stat", el("span", "ov-dr-stat-label", k), factValue(k, v));
         const grid = el("div", "ov-dr-stat-grid is-rows", ...plan.facts.slice(0, FACTS_SHOWN).map(line));
         const rest = plan.facts.slice(FACTS_SHOWN);
         if (!rest.length) return grid;
@@ -466,14 +519,16 @@
         return grid;
       }
 
-      function item({ name, type, icon, sub, href, badge: mark, onOpen }) {
+      function item({ name, type, icon, sub, href, badge: mark, onOpen, ref }) {
         const safe = safeHref(href);
         const opens = typeof onOpen === "function";
         const copy = el("div", "ov-dr-item-copy", el("span", "ov-dr-item-title", clean(name) || tx("이름 없음", "Unnamed")));
         const line = clean(sub) || (type && typeof window.fdaiHumanizeAzureType === "function" ? clean(window.fdaiHumanizeAzureType(type)) : "");
-        if (line) copy.append(el("span", "ov-dr-item-sub", line));
+        const said = productIcons.withProduct(line, ref);
+        if (said) copy.append(el("span", "ov-dr-item-sub", said));
         const left = el("div", "ov-dr-item-left");
-        const src = safeHref(icon) || (type && typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type, name || "")) : "");
+        // The product on a machine says more than the picture of a machine that the screen passed.
+        const src = productIcons.icon(productIcons.ofImage(ref)) || safeHref(icon) || (type && typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type, name || "")) : "");
         if (src) {
           const img = el("img", "ov-dr-ico-sm");
           img.src = src;
@@ -568,16 +623,14 @@
         return box;
       }
 
-      const SUB_ICON = "/azure-icons/subscriptions.svg";
-
       // The subscription and the resource group are lines of their own for one target, and part of the
       // second line when there are several.
       function targetSection(targets, refs) {
         const alone = targets.length === 1;
-        const rows = targets.map((t) => {
+        const rows = targets.map((t) => (t.icon || t.type ? t : { ...t, icon: placeIcon.ofRef(t.ref) })).map((t) => {
           const sub = where.subscription(t.ref);
           if (!sub) return t;
-          if (where.isSubscription(t.ref)) return { ...t, name: where.wholeName(t.ref), icon: SUB_ICON, type: "", sub: tx("Azure 구독 전체", "The whole Azure subscription") };
+          if (where.isSubscription(t.ref)) return { ...t, name: where.wholeName(t.ref), icon: placeIcon.SUB, type: "", sub: tx("Azure 구독 전체", "The whole Azure subscription") };
           const group = where.groupOf(t.ref);
           // A screen may have put the group in the second line already.
           const rest = clean(t.sub).split(" · ").filter((part) => part && !(group && part.toLowerCase().includes(group.toLowerCase()))).join(" · ");
@@ -597,7 +650,7 @@
         const known = spread.filter((s) => s.ref).length;
         return section(tx("대상 구독", "Subscriptions"), { count: known > 1 ? tx(`${known}개`, String(known)) : "" }, items(spread.map((s) => ({
           name: s.ref ? where.subscription(s.ref) : tx("구독 기록 없음", "No subscription recorded"),
-          icon: s.ref ? SUB_ICON : "",
+          icon: s.ref ? placeIcon.SUB : "",
           badge: all.length > 1 ? { text: tx(`${s.count.toLocaleString()}건`, s.count.toLocaleString()), tone: "neutral" } : null,
         }))));
       }
@@ -605,10 +658,10 @@
       // The resource group of every resource, and the subscription when the list has several.
       function placedList(list) {
         const several = where.spread(list.map((i) => i?.ref)).length > 1;
-        return items(list.map((i) => {
+        return items(list.map((i) => (!i || i.icon || i.type ? i : { ...i, icon: placeIcon.ofRef(i.ref) })).map((i) => {
           if (!i || !where.keyOf(i.ref)) return i;
           // A stored ID says nothing to the reader. The subscription is then the item itself.
-          if (where.isSubscription(i.ref) && where.keyOf(clean(i.name))) return { ...i, name: where.wholeName(i.ref), icon: SUB_ICON };
+          if (where.isSubscription(i.ref) && where.keyOf(clean(i.name))) return { ...i, name: where.wholeName(i.ref), icon: placeIcon.SUB };
           const said = `${clean(i.name)} · ${clean(i.sub)}`.toLowerCase();
           const more = [where.groupOf(i.ref), several ? where.subscription(i.ref) : ""].filter((s) => s && !said.includes(s.toLowerCase()));
           return { ...i, sub: [clean(i.sub), ...more].filter(Boolean).join(" · ") };
@@ -808,7 +861,19 @@
         return node;
       }
 
-      return { open, isOpen, close: () => closeDrawer({ viaUi: true }), onLink, syncLink, bindRow };
+      const close = () => closeDrawer({ viaUi: true });
+      // Closes the drawer and then runs the rest. Closing can step back in the history, and that step
+      // would undo an address, a tab or a screen that is changed at once.
+      function closeThen(run) {
+        if (isOpen()) close();
+        if (!getSelectedItemFromUrl()) { run(); return; }
+        let done = false;
+        const go = () => { if (!done) { done = true; window.setTimeout(run, 10); } };
+        window.addEventListener("popstate", go, { once: true });
+        window.setTimeout(go, 300);
+      }
+
+      return { open, isOpen, close, closeThen, onLink, syncLink, bindRow };
     })();
 
     return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, where, state, loading, failure, fetchJson, drawer };

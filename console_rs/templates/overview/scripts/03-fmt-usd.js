@@ -83,7 +83,7 @@
         "control_loop.abstain": "판단 보류 · 추가 근거 대기",
         "control_loop.compliant": "운영 규칙 준수 확인",
         "analyzer.finding.detected": "자동 분석기 이상 징후 감지",
-        "rca.hypothesis": "장애 원인 가설 도출 (RCA)",
+        "rca.hypothesis": "장애 원인 추정 (RCA)",
         "risk_gate.unified": "통합 위험 관문 평가",
         "mimir.rule-source.observed": "규칙 원천 관측 동기화",
         "runtime.operational-state-recorded": "런타임 운영 상태 기록",

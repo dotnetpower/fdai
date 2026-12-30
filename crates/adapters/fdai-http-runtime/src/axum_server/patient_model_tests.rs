@@ -143,3 +143,10 @@ async fn a_silent_request_is_started_anew_once_and_a_writing_one_is_kept() {
         assert_eq!((answer, calls.into_inner()), (expected, expected));
     }
 }
+
+#[test]
+fn our_own_limit_is_not_asked_again() {
+    let failure = ModelFailure::read(String::from("llm_governor_blocked: sliding_1h_budget_cap_reached"));
+    assert_eq!((failure.code, failure.wait), ("model_budget_reached", None));
+    assert!(!failure.is_worth_another_try());
+}

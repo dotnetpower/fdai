@@ -45,7 +45,7 @@
 
   const CATALOG = {
     "즉시 스캔 실행": "Run Deterministic Scan",
-    "결정론적 읽기 전용 스캔 실행": "Run Read-Only Deterministic Scan",
+    "규칙 기반 읽기 전용 스캔 실행": "Run Read-Only Deterministic Scan",
     "보안 이슈 · 도달성 (기본)": "Security Issues · Reachability",
     "저장소 · 스캔 이력": "Repositories · Scan History",
     "공급망 (SBOM · 라이선스)": "Supply Chain (SBOM · Licenses)",
@@ -85,7 +85,7 @@
     "보안 · 취약점 하위 탭": "Security & vulnerabilities subtabs",
     "취약점 · 보안 하위 탭": "Vulnerability & security subtabs",
     "코드 보안": "Code Security",
-    "설정 기준선": "Configuration Baselines",
+    "기준 설정": "Baseline settings",
     "변경 관리": "Change Management",
     "변경 관리 하위 탭": "Change management subtabs",
     "변경 요청 관리": "Change Requests",
@@ -133,7 +133,7 @@
     "탐지 공백 원인 AI 질문 →": "Ask AI About Coverage Gap →",
     "실행 지연·실패 원인 AI 질문 →": "Ask AI About Delay/Failure →",
     "실행 실패·지연 원인 AI 질문 →": "Ask AI About Failure/Delay →",
-    "설정 기준선 드리프트 Diff를 클립보드에 복사했습니다.": "Copied configuration baseline drift diff to clipboard.",
+    "기준과 달라진 설정 Diff를 클립보드에 복사했습니다.": "Copied the settings that changed from the baseline to clipboard.",
     "실패·오류 상태인 백그라운드 작업이 없습니다.": "No failed or error background tasks.",
     "장애 요약 데이터": "Incident Summary Data",
     "근거 JSON 복사": "Copy Evidence JSON",
@@ -160,7 +160,7 @@
     "FDAI 운영 장애 대응 브리핑": "FDAI Operations Incident Briefing",
     "메모장에 스냅샷 추가": "Add Snapshot to Scratchpad",
     "인쇄 뷰": "Print View",
-    "규칙 기반 5대 안전 게이트(정책 사전 검증 · 설정 이탈 · 영향 범위 · 변경 동결 충돌 · 진행 장애 보류) 확인 결과와 7대 안전장치를 확인합니다.": "See the results of five rule-based safety gates (policy check, configuration drift, affected scope, change freeze conflict, hold for open incidents) and the seven safeguards.",
+    "규칙 기반 5대 안전 게이트(정책 사전 검증 · 설정 이탈 · 영향 범위 · 변경 동결 충돌 · 진행 장애 보류) 확인 결과와 7대 안전장치를 확인합니다.": "See the results of five rule-based safety gates (policy check, settings changed from the baseline, affected scope, change freeze conflict, hold for open incidents) and the seven safeguards.",
     "인쇄": "Print",
     "변경 안전 게이트 · 관련 화면": "Change safety gates and related screens",
     "승인 · 위험 정책": "Approval and risk policy",
@@ -172,7 +172,7 @@
     "연결 상태": "Connection",
     "예정된 변경 일정, 동결·차단 기간, 진행 중인 주요 장애(SEV-1/2)를 한 타임라인에서 교차 확인합니다.": "See planned changes, freeze and block periods, and major open incidents (SEV-1/2) on one timeline.",
     "클라우드 리소스 변경 이력과 승인된 변경 요청을 대조해 포털·CLI 직접 변경을 자동 식별합니다.": "Compares the resource change history with approved change requests to find changes made directly in the portal or CLI.",
-    "설정 기준선 · 이탈 점검": "Configuration baselines and drift",
+    "기준 설정 · 이탈 점검": "Baseline settings and changes from them",
     "진행 장애 · 변경 연관 확인": "Open incidents and related changes",
     "변경 관리 리포트": "Change Management Report",
     "교대 핸드오버 (.md)": "Shift Handover (.md)",
@@ -268,8 +268,8 @@
       "Workers 4/4 active · All background investigations run read-only without mutating resources.",
 
     // Change Requests & Change Calendar
-    "결정론적 5대 게이트(Policy What-If · Drift · 영향 범위 (Blast Radius) · Freeze/Conflict · Active Incident Hold) 통과 증거와 7대 안전장치를 확인합니다.":
-      "Verify deterministic 5-gate evidence (Policy What-If · Drift · Blast Radius · Freeze/Conflict · Active Incident Hold) and the 7 safeguards.",
+    "규칙 기반 5대 게이트(Policy What-If · 설정 변경 · 영향 범위 (Blast Radius) · Freeze/Conflict · Active Incident Hold) 통과 증거와 7대 안전장치를 확인합니다.":
+      "Verify deterministic 5-gate evidence (Policy What-If · 설정 변경 · 영향 범위 · Freeze/Conflict · Active Incident Hold) and the 7 safeguards.",
     "5대 게이트 사전 검증 (Dry-Run) 평가": "5-Gate Pre-Flight (Dry-Run) Evaluation",
     "최근 사전 검증 (Dry-Run) 5대 게이트 판정": "Latest Pre-Flight (Dry-Run) 5-Gate Verdict",
     "Dry-Run 사전 검증 결과": "Dry-Run Pre-Flight Result",
@@ -342,9 +342,9 @@
     "이미 처리 완료되어 변경 불가 운영 이력에 봉인된 항목입니다. 추가 변경이나 재요청은 신규 승인 절차로 진행합니다.":
       "This item is already finalized and sealed in the immutable audit log. Any further change requires a new approval request.",
     "운영 이력에서 봉인 기록 확인 →": "Inspect sealed record in Audit Log →",
-    "권고 및 명시적 결정 요청": "Recommendation & Explicit Decision",
+    "권장 사항 및 명시적 결정 요청": "Recommendation & Explicit Decision",
     "승인자 ≠ 실행자 · 침묵=거부": "Approver ≠ Executor · Silence = Deny",
-    "권고:": "Recommendation:",
+    "권장 사항:": "Recommendation:",
     "승인 또는 거절 사유 입력": "Enter approval or rejection rationale",
     "승인 또는 거절 사유를 5자 이상 입력하세요 (침묵 시 만료와 함께 자동 거부됩니다)":
       "Enter at least 5 characters for your rationale (auto-denied upon expiry if unanswered)",
@@ -388,7 +388,7 @@
     "대상 리소스": "Target resource",
     "대안 B · 제안 조치 적용": "Option B · Apply Proposed Action",
     "조건부 검토": "Conditional review",
-    "검토 권고": "Recommended",
+    "검토 권장 사항": "Recommended",
     "명시적 승인 시 사전 모의 검증 범위 내에서만 격리 실행기가 적용합니다.":
       "Upon explicit approval, the isolated executor applies only within the dry-run verified scope.",
     "제안 조치": "Proposed action",
@@ -521,7 +521,7 @@
     "추정 가설 · 미확정": "Hypothesis · Unconfirmed",
     "원인 분석 완료": "RCA completed",
     "확인 원인": "Confirmed cause",
-    "추정 원인": "Suspected cause",
+    "추정 원인": "Likely cause",
     "영향 경로": "Blast radius path",
     "판단 한계": "Evidence limitations",
     "독립 효과 검증": "Independent effect verification",
@@ -531,7 +531,7 @@
     "기준선 유지 및 후속 조치": "Baseline maintenance & follow-up",
     "다음 단계 및 필요한 지원": "Next steps & needed support",
     "사후 관리": "Post-incident",
-    "권고 · 지원": "Guidance · Support",
+    "권장 사항 · 지원": "Guidance · Support",
     "대응 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청을 진행합니다.":
       "Review the response timeline and submit an operator intervention or approval request if needed.",
     "권한 경계: 조회 전용 관측 화면이며, 클라우드 리소스 변경은 담당자 승인 후 격리 실행기에서만 수행됩니다.":
@@ -703,7 +703,7 @@
     "Key Vault 공용 네트워크 노출 금지 정책 위반": "Policy violation: Key Vault public network exposure prohibited",
     "Key Vault 만료 방화벽 예외 점검 및 회수 제안": "Inspect expired Key Vault firewall exceptions & propose revocation",
     "Key Vault 보안 기준선 이탈 복원 (규칙 rule.kv.no_expired_ip_exception).":
-      "Restore Key Vault security baseline drift (rule.kv.no_expired_ip_exception).",
+      "Restore the Key Vault security settings that changed from the baseline (rule.kv.no_expired_ip_exception).",
     "Kubernetes Secret 참조 또는 Azure Key Vault CSI 드라이버로 이관한 뒤 gitleaks 재스캔으로 0건을 확인하세요.":
       "Migrate to Kubernetes Secret reference or Azure Key Vault CSI driver, then verify 0 findings with a gitleaks rescan.",
     "Kubernetes 이벤트 스트림에서 memory limit(1,536MiB) 초과에 따른 컨테이너 강제 종료 4건과 CrashLoopBackOff 진입을 확인했습니다.":
@@ -712,7 +712,7 @@
     "Live 부분 관측": "Live partial observation",
     "Live 연결을 확인해야 실제 작업을 요청할 수 있습니다.": "Verify Live connection before requesting live actions.",
     "Log Analytics 워크스페이스 연결 (누락 리소스 1개)": "Log Analytics workspace link (1 missing resource)",
-    "Managed Identity 바인딩 완료": "Managed Identity bound",
+    "Managed Identity 연결 완료": "Managed Identity bound",
     "Monitoring Reader RBAC 역할 할당 (누락 역할 1건)": "Monitoring Reader RBAC assignment (1 missing role)",
     "Muninn · 3개 구독": "Muninn · 3 subscriptions",
     "Njord · 주간 FinOps": "Njord · Weekly FinOps",
@@ -742,7 +742,7 @@
     "SBOM 패키지 매니페스트 및 컨테이너 이미지 다이제스트에서 취약 버전 4.1.0 확인.":
       "Confirmed vulnerable version 4.1.0 in SBOM package manifest and container image digest.",
     "SHA-256 봉인": "SHA-256 sealed",
-    "SQL 쿼리 바인딩 누락 (SQL Injection)": "Missing SQL query binding (SQL Injection)",
+    "SQL 쿼리 연결 누락 (SQL Injection)": "Missing SQL query binding (SQL Injection)",
     "SSE 재연결 중단 (3회 실패 · 지금 새로고침으로 재시도)":
       "SSE reconnect paused (3 failures · click Refresh now to retry)",
     "Saga 감사 봉인": "Saga audit sealed",
@@ -768,7 +768,7 @@
       "WAF metric collector disconnected and 3 missing diagnostic settings: uncollected state is never substituted with 0.",
     "WAF 진단 로그 원천 관측": "Raw WAF diagnostic log observation",
     "[사용 불가]": "[Unavailable]",
-    "[추천]": "[Recommended]",
+    "[권장]": "[Recommended]",
     "aks-batch-pool 야간 점검": "aks-batch-pool nightly check",
     "aks-batch-pool 야간 노드 풀 축소": "aks-batch-pool nightly node pool scale-in",
     "batch-sa (구독 전체 Reader)": "batch-sa (subscription-wide Reader)",
@@ -810,7 +810,7 @@
     "v2.14.3 배포 직후 payment-worker 힙 누수(+48MiB/m): v2.14.2 롤백 초안 준비":
       "payment-worker heap leak (+48MiB/m) after v2.14.3: v2.14.2 rollback draft ready",
     "v2.14.3 배포 커밋 상관 관계 대조": "Correlated with v2.14.3 deployment commit",
-    "v2026.11.24 대비 이탈": "Drift vs v2026.11.24",
+    "v2026.11.24 대비 이탈": "Changes since v2026.11.24",
     "· Core/관측 수집기가 이벤트를 기록하면 실시간 카드가 자동으로 채워집니다.":
       "· Live cards populate automatically as Core and collectors record events.",
     "· 새 제어 루프·인벤토리 변동이 감지되면 카드가 즉시 갱신됩니다.":
@@ -822,7 +822,7 @@
     "■ 2. 원인 분석": "■ 2. Root Cause Analysis",
     "■ 3. 독립 효과 검증 및 후속 조치": "■ 3. Independent Verification & Follow-Up",
     "■ 3. 진행 조치": "■ 3. Active Actions",
-    "■ 4. 권고 및 결정 요청": "■ 4. Recommendation & Decision Request",
+    "■ 4. 권장 사항 및 결정 요청": "■ 4. Recommendation & Decision Request",
     "■ 4. 다음 단계 및 필요한 지원": "■ 4. Next Steps & Support Needed",
     "■ 핵심 결론": "■ Key Takeaway",
     "■ 핵심 결정 사항": "■ Key Decision",
@@ -884,7 +884,7 @@
     "구독: Live 구독 조회 중": "Subscription: Loading live subscriptions",
     "구독: 연결된 구독 없음 (미등록)": "Subscription: No connected subscriptions",
     "구문 표시기 미연결: 원본 코드만 표시합니다.": "Syntax highlighter unavailable: showing raw code.",
-    "권고 / CVE ID": "Advisory / CVE ID",
+    "보안 공지 / CVE ID": "Advisory / CVE ID",
     "권장 조치 · 검증 체크리스트": "Remediation · Verification Checklist",
     "권장 조치 · 연결 증적": "Remediation · Linked Evidence",
     "권장 조치 · 판단 한계 (상관 ≠ 확정)": "Remediation · Evidence Limits (Correlation ≠ Confirmed)",
@@ -896,7 +896,7 @@
     "근거 등급 코드": "Evidence grade code",
     "근거 타임라인을 확인하고 필요 시 승인 요청으로 진행합니다.":
       "Review the evidence timeline and escalate to an approval request if needed.",
-    "근본원인 가설 수립 및 영향 반경 확정": "Root-cause hypothesis & blast radius confirmed",
+    "추정 근본 원인 수립 및 영향 범위 확정": "Root-cause hypothesis & blast radius confirmed",
     "금지": "Blocked",
     "기록": "Record",
     "기록 대기": "Awaiting record",
@@ -911,7 +911,7 @@
     "기준선 대사 및 상태 복구 확인": "Baseline reconciliation & recovery check",
     "기준선 상태 요약": "Baseline status summary",
     "기준선 유지 관찰": "Monitoring baseline stability",
-    "기준선 이탈": "Baseline drift",
+    "기준선 이탈": "Changed from the baseline",
     "기준선 준수율": "Baseline compliance",
     "긴급 승인": "Urgent approval",
     "내보냄 ✓": "Exported ✓",
@@ -1016,7 +1016,7 @@
     "만료 회수됨": "Reclaimed on expiry",
     "만료된 방화벽 예외 일일 기준선 점검": "Daily baseline check for expired firewall exceptions",
     "만료된 임시 방화벽 IP 예외 2건 잔존 (기준선 이탈)":
-      "2 expired temporary firewall IP exceptions remaining (baseline drift)",
+      "2 expired temporary firewall IP exceptions remaining (changed from the baseline)",
     "메모리 압박": "Memory pressure",
     "메트릭 수집기": "Metrics collector",
     "멱등키": "Idempotency key",
@@ -1051,7 +1051,7 @@
     "미확인 항목 우선 표시": "Unverified items shown first",
     "민감 값 자동 마스킹됨": "Sensitive values auto-masked",
     "민감 자격 증명": "Sensitive credentials",
-    "바인딩됨": "Bound",
+    "연결됨": "Bound",
     "발열 스로틀링": "Thermal throttling",
     "발행됨": "Published",
     "방금": "Just now",
@@ -1082,7 +1082,7 @@
       "Registered firewall revocation (net.revoke-kv-temp-ip) approval request and started expiry countdown.",
     "보안 샌드박스 격리 (45초)": "Security sandbox isolation (45s)",
     "보안 설정 기준 위반": "Security configuration baseline violation",
-    "보안 이탈": "Security drift",
+    "보안 이탈": "Changed security setting",
     "보안·변경 안전": "Security · Change Safety",
     "복구 스크립트 보관": "Recovery script archived",
     "부분": "Partial",
@@ -1138,14 +1138,14 @@
       "No scheduled continuations match the selected state.",
     "선택한 조건에 해당하는 워크플로가 없습니다.": "No workflows match the selected criteria.",
     "선택한 필터 또는 최근 7일 PostgreSQL 실측 범위 내 기준선 이탈 항목이 없습니다. 조회 전용 경계가 유지됩니다.":
-      "No baseline drift items match the filter or last 7 days of live PostgreSQL data. Read-only boundary maintained.",
+      "No setting changed from the baseline matches the filter or last 7 days of live PostgreSQL data. Read-only boundary maintained.",
     "선택한 필터·구독 조건에 일치하는 실시간 항목이 없습니다.":
       "No live items match the selected filter and subscription.",
     "설정 기준 평가 (미측정)": "Baseline evaluation (not measured)",
     "설정 기준 평가 (커버리지 미측정)": "Baseline evaluation (coverage not measured)",
-    "설정 기준선 Diff 열기 →": "Open Baseline Diff →",
-    "설정 기준선 v2026.11.24 대비 Diff 확정": "Confirmed diff against baseline v2026.11.24",
-    "설정 기준선 v2026.11.24 스냅샷 대비 허용 IP 2건이 만료 TTL을 초과해 잔존함을 확인했습니다.":
+    "기준 설정 Diff 열기 →": "Open Baseline Diff →",
+    "기준 설정 v2026.11.24 대비 Diff 확정": "Confirmed diff against baseline v2026.11.24",
+    "기준 설정 v2026.11.24 스냅샷 대비 허용 IP 2건이 만료 TTL을 초과해 잔존함을 확인했습니다.":
       "Confirmed 2 allowed IPs remain past expiry TTL compared to baseline snapshot v2026.11.24.",
     "설정 변경 PR에서 정책·기준선 검증을 수행하고 운영 환경 영향이 없는지 dry-run으로 확인하세요.":
       "Run policy/baseline validation on the config PR and verify zero production impact via dry-run.",
@@ -1212,11 +1212,11 @@
     "스캔 커밋 SHA": "Scanned commit SHA",
     "스트림 대기": "Stream standby",
     "스트림 일시정지됨": "Stream paused",
-    "승격 게이트 확인 →": "Check Promotion Gates →",
-    "승격 등록 기반 · 조회 전용": "Promotion registry backed · Read-only",
-    "승격 등록된 A2 저위험 복구 정책에 일치해 격리 실행기(Thor)에 멱등키와 함께 실행을 위임했습니다.":
+    "실제 적용 조건 확인 →": "Check Promotion Gates →",
+    "실제 적용 전환 등록 기반 · 조회 전용": "Promotion registry backed · Read-only",
+    "실제 적용이 등록된 A2 저위험 복구 정책에 일치해 격리 실행기(Thor)에 멱등키와 함께 실행을 위임했습니다.":
       "Matched promoted A2 low-risk recovery policy; delegated execution to isolated executor (Thor) with idempotency key.",
-    "승격 완료": "Materialized",
+    "실제 적용 전환 완료": "Materialized",
     "승인 게이트": "Approval gate",
     "승인 경계 원칙": "Approval boundary rule",
     "승인 기록 중…": "Recording approval…",
@@ -1411,7 +1411,7 @@
     "기록된 인벤토리 동기화 진행 작업이 없습니다.": "No inventory sync progress runs recorded.",
     "수집된 심층 조사 작업이 없습니다. 우측 폼에서 조회 전용 조사 초안을 검토할 수 있습니다.":
       "No deep investigation tasks recorded. You can draft a read-only inquiry on the right.",
-    "운영 이탈": "Operational drift",
+    "운영 이탈": "Changed operational setting",
     "운영 장애 목록 반영 확인": "Verified in incident list",
     "운영 장애 프로젝션에 기록된 관측 단계입니다.": "Observation stage recorded in incident projection.",
     "운영 제어": "Operations control",
@@ -1484,7 +1484,7 @@
       "Rolling rollback to stable v2.14.2 (Dry-Run passed · est. recovery 45s).",
     "이전 안정 리비전(v2.14.2) 롤백 시 스키마 호환성 및 무중단 롤링 업데이트 가능 여부를 검증 완료했습니다.":
       "Verified schema compatibility and zero-downtime rolling rollback to v2.14.2.",
-    "인벤토리 동기화 및 설정 기준선 대사가 완료되어 정상 상태로 복구되었습니다.":
+    "인벤토리 동기화 및 기준 설정 대사가 완료되어 정상 상태로 복구되었습니다.":
       "Inventory sync and baseline reconciliation completed; restored to healthy state.",
     "인벤토리 수집기": "Inventory collector",
     "인벤토리 수집기(Huginn) → 관측 수집기(Heimdall) → 실측":
@@ -1521,7 +1521,7 @@
     "잔존 IP 예외": "Remaining IP exceptions",
     "노출 · 연계 경로": "Exposure · Chained Path",
     "노출 · 내부 권한": "Exposure · Internal Access",
-    "노출 · 기준선 이탈": "Exposure · Baseline Drift",
+    "노출 · 기준선 이탈": "Exposure · Changed from the baseline",
     "노출 · 의존성": "Exposure · Dependency",
     "장애 ID": "Incident ID",
     "장애 대응 미측정": "Incidents not measured",
@@ -1559,7 +1559,7 @@
       "Auto-reclaim timer conflicted with maintenance window extension flag, leaving exception rules behind.",
     "점검 필요": "Needs review",
     "점검용 임시 IP 예외 2건이 만료 시각을 45분 경과해 보안 기준선(v2026.11.24)에서 이탈했습니다.":
-      "2 temporary maintenance IP exceptions are 45m past expiry, drifting from baseline v2026.11.24.",
+      "2 temporary maintenance IP exceptions are 45m past expiry, changed from baseline v2026.11.24.",
     "접근 감사": "Access audit",
     "접근 권한 조회, 정책 평가": "RBAC read, policy evaluation",
     "정규 인시던트 ID": "Canonical incident ID",
@@ -1581,7 +1581,7 @@
       "Please enter a proposed value (threshold, receiver group, or suppression window).",
     "제안 프리셋": "Suggested presets",
     "제어 루프": "Control loop",
-    "제어 루프 및 15 에이전트 판테온 준비됨": "Control loop & 15-agent pantheon ready",
+    "제어 루프 및 FDAI 에이전트 15종 준비됨": "Control loop & 15-agent pantheon ready",
     "제외됨": "Excluded",
     "제한": "Restricted",
     "제한 1.5GiB 도달": "Reached 1.5GiB limit",
@@ -1624,7 +1624,7 @@
     "주문 결제 API · 3개 서비스": "Order payment API · 3 services",
     "준비 중": "Preparing",
     "준비 프로브 미측정": "Readiness probes not measured",
-    "준수 / 이탈": "Compliant / Drifted",
+    "준수 / 이탈": "Compliant / Changed",
     "중복 실행 방지": "Duplicate execution guard",
     "중지 요청 중": "Requesting stop",
     "중지 요청 중...": "Requesting stop...",
@@ -1680,7 +1680,7 @@
     "최근 7일 PostgreSQL 실측 범위 또는 현재 필터 조건에 일치하는 장애가 없습니다.":
       "No incidents match the last 7 days of live PostgreSQL data or current filters.",
     "최근 7일 실측 기준 또는 선택한 판정 조건에 해당하는 기준선 이탈 항목이 없습니다.":
-      "No baseline drift items match the last 7 days or selected verdict filter.",
+      "No setting changed from the baseline matches the last 7 days or selected verdict filter.",
     "최근 실측 승인 대기열 또는 선택한 필터 조건에 해당하는 승인 요청이 없습니다.":
       "No live approval requests match the current filter criteria.",
     "최근 커밋(a94f12c) 기준 치명·높음 취약점 0건, 비밀 유출 0건 확인.":
@@ -1854,14 +1854,14 @@
     "3. 확인 수준 및 경계": "3. Verification Level & Scope",
     "점검 범위 요약": "Coverage Summary",
     "탐지 출처": "Detection Source",
-    "설정 변경 감지": "Configuration Drift",
-    "보안 기준 이탈": "Security Baseline Drift",
-    "운영 기준 이탈": "Operational Baseline Drift",
+    "설정 변경 감지": "Settings changed from the baseline",
+    "보안 기준 이탈": "Security settings changed from the baseline",
+    "운영 기준 이탈": "Operational settings changed from the baseline",
     "기준선 요약": "Baseline Summary",
-    "기준 설정": "Baseline Spec",
+    "기준 설정": "Baseline settings",
     "현재 상태": "Current State",
     "비교 내용 복사": "Copy Comparison",
-    "설정 변경 감지 목록": "Configuration Drift List",
+    "설정 변경 감지 목록": "List of changed settings",
     "GPU 노드 현황 (VRAM · 사용률 · 온도 · 전력)": "GPU Nodes (VRAM · Util · Temp · Power)",
     "자동화 실행 보드": "Automation Execution Board",
     "저장된 워크플로 정의와 초안을 보여 줍니다. 아직 이 워크플로를 실행하는 기능은 없습니다.": "Shows the stored workflow definitions and drafts. Nothing runs these workflows yet.",

@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::code_issues::{CODE_ISSUES_SQL, CODE_ISSUE_ARTIFACTS_SQL};
 use crate::repos::sample_records::{
     real_anchor_sql, real_blueprint_sql, real_breaker_sql, real_onboarding_sql, real_process_sql,
     real_progress_sql,
@@ -202,68 +203,6 @@ pub(super) fn sort_code_issues_by_enterprise_risk(code_issues: &mut [Value]) {
 
 pub async fn fetch_security(db: &DbHandle) -> Value {
     fetch_security_with_root(db, std::path::Path::new(".")).await
-}
-
-/// Newest code scans that are kept as state entries. A long issue list is cut there.
-const CODE_ISSUES_SQL: &str = "SELECT key, value::text, \
-     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-     FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
-     AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 10";
-
-/// SARIF reports of the same scans, which hold the issues that the state entry leaves out.
-const CODE_ISSUE_ARTIFACTS_SQL: &str = "SELECT key, value::jsonb->>'sarif', \
-     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-     FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%:artifacts%' \
-     ORDER BY updated_at DESC LIMIT 10";
-
-/// Number of code issues that the code security screen lists.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CodeIssueCounts {
-    /// At least one scan result exists, so a total of 0 means "no issue found".
-    pub scanned: bool,
-    pub total: i64,
-    pub critical_high: i64,
-}
-
-impl CodeIssueCounts {
-    fn of(issues: &[Value], scanned: bool) -> Self {
-        let severe = |issue: &&Value| {
-            matches!(
-                issue.get("severity").and_then(Value::as_str),
-                Some("critical" | "high")
-            )
-        };
-        Self {
-            scanned,
-            total: issues.len() as i64,
-            critical_high: issues.iter().filter(severe).count() as i64,
-        }
-    }
-}
-
-/// Code issues as the code security screen lists them, and whether a scan result exists. `None` when
-/// the scans could not be read.
-pub(crate) async fn fetch_code_issues(db: &DbHandle) -> Option<(Vec<Value>, bool)> {
-    let (cs, art, runs) = tokio::join!(
-        db.query_single_readonly(CODE_ISSUES_SQL),
-        db.query_single_readonly(CODE_ISSUE_ARTIFACTS_SQL),
-        db.query_single_readonly(crate::repos::code_security_enterprise::SCAN_RUNS_SQL),
-    );
-    let (cs, runs) = (cs.ok()?.rows, runs.ok()?.rows);
-    let scanned = !cs.is_empty() || !runs.is_empty();
-    let mut issues = collect_state_code_issues(&cs, art.ok().map(|r| r.rows).as_deref());
-    crate::repos::code_security_enterprise::merge_latest_scan_run_issues(
-        &mut issues,
-        &runs,
-        &[],
-    );
-    Some((issues, scanned))
-}
-
-/// Counts of [`fetch_code_issues`], so that a summary on another screen shows the same number.
-pub(crate) async fn fetch_code_issue_counts(db: &DbHandle) -> Option<CodeIssueCounts> {
-    let (issues, scanned) = fetch_code_issues(db).await?;
-    Some(CodeIssueCounts::of(&issues, scanned))
 }
 
 /// Merges the state entries with their SARIF reports into one list without duplicate issue IDs.
@@ -730,7 +669,10 @@ pub(super) fn operational_alert_item(kv_key: &str, record: &Value, state: &str, 
         "disposition": str_field(record, &["disposition"]),
         "disposition_reason": str_field(record, &["disposition_reason"]),
         "earlier_decision": record.get("earlier_decision").filter(|d| d.is_object()).cloned().unwrap_or(Value::Null),
+        // The subscriptions and resources of an Azure Service Health event.
+        "affected": record.get("affected").filter(|a| a.is_object()).cloned().unwrap_or(Value::Null),
         "detected_at": str_field(record, &["detected_at"]),
+        "first_detected_at": str_field(record, &["first_detected_at"]),
         "updated_at": updated_at
     })
 }
@@ -1960,7 +1902,10 @@ mod operational_alert_tests {
         let bare = operational_alert_item("runtime:operational-alert:k9", &json!({}), "open", "");
         assert_eq!(bare["alert_id"], "k9");
         assert_eq!(bare["title"], "");
-        assert!(bare["earlier_decision"].is_null());
+        assert!(bare["earlier_decision"].is_null() && bare["affected"].is_null());
+        let health = json!({ "affected": { "subscriptions": ["scope-a", "scope-b"] } });
+        let health = operational_alert_item("runtime:operational-alert:k9", &health, "open", "");
+        assert_eq!(health["affected"]["subscriptions"][1], "scope-b");
         // An alert that opened again says who had checked it before.
         let again = json!({ "earlier_decision": { "by": "operator-1", "decision": "acknowledged" } });
         let again = operational_alert_item("runtime:operational-alert:k9", &again, "open", "");

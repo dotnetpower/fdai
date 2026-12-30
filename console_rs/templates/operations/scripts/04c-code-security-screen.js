@@ -316,7 +316,7 @@
       : iconForResourceType(it.weaknessClass || "vulnerable_dependency", it.filePath || it.path || ""));
 
     /** Findings that one change in one place can settle. */
-    const csGroupKey = (it) => (it.unmaintained ? `one|${it.id}` : [it.repo, it.filePath || it.path, it.weaknessClass, csSettled(it)].join("|"));
+    const csGroupKey = (it) => (it.unmaintained ? `one|${it.id}` : [it.repo, csImageName(it), it.filePath || it.path, it.weaknessClass, csSettled(it)].join("|"));
     function csGroups(rows) {
       const groups = new Map();
       rows.forEach((it) => {
@@ -351,7 +351,7 @@
         && (csRepo === "all" || it.repo === csRepo)
         && (csExp === "all" || csExposure(it) === csExp)
         && (!csFocus || CS_FOCUS[csFocus](it))
-        && (!q || `${it.id} ${it.humanTitle || ""} ${csTitle(it)} ${it.repo} ${it.filePath || ""} ${it.path} ${it.packageName || ""} ${(it.producers || []).map(csToolName).join(" ")} ${it.ruleId} ${(it.advisoryIds || []).join(" ")}`.toLowerCase().includes(q))
+        && (!q || `${it.id} ${it.humanTitle || ""} ${csTitle(it)} ${it.repo} ${csImageName(it)} ${it.filePath || ""} ${it.path} ${it.packageName || ""} ${(it.producers || []).map(csToolName).join(" ")} ${it.ruleId} ${(it.advisoryIds || []).join(" ")}`.toLowerCase().includes(q))
         && matchesOpsQuery("code-security", it));
     }
 
@@ -457,9 +457,27 @@
       return { section: { title: opsTx("문제 코드", "Code"), node: source.card }, load: source.load };
     }
 
+    /** What was decided when all images with the same package still shared one finding. */
+    function csEarlierDecision(it) {
+      const old = it.earlierDecision;
+      if (!old) return null;
+      const why = old.expired ? opsTx("기한이 지나 다시 열었습니다.", "It has expired, so the finding is open again.")
+        : old.continues ? opsTx("이 이미지에 대한 판정이라 그대로 적용됩니다.", "It was about this image, so it still applies.")
+        : old.about_this_image ? opsTx("승인을 받지 못한 요청이라 적용되지 않습니다. 필요하면 다시 요청하세요.", "The request was never approved, so it does not apply. Ask again if you still need it.")
+        : opsTx("이 이미지에 대한 판정인지 확실하지 않아 다시 열었습니다.", "It is not certain that it was about this image, so the finding is open again.");
+      const rows = [
+        [opsTx("판정", "Decision"), old.expired || old.decision === "accepted_risk" ? opsTx("위험 수용", "Risk accepted") : csEntTriageLabel(old.decision)],
+        [opsTx("이유", "Reason"), old.rationale],
+        [opsTx("판정한 사람", "Decided by"), [old.actor_oid, old.approver_oid].filter(Boolean).join(", ")],
+        [opsTx("판정 시각", "Decided at"), old.created_at ? formatEventClockWithDate(old.created_at) : ""],
+      ].filter(([, value]) => value);
+      return { title: opsTx("예전 판정", "Earlier decision"), text: why, facts: rows };
+    }
+
     function csIssueView(it) {
       const reach = it.reachability || {};
       const places = (Array.isArray(reach.matched_workloads) ? reach.matched_workloads : []).filter((w) => String(w || "").trim()).map((w) => window.fdaiCodeSecurityUI.parseWorkloadEntry(w));
+      const startOnly = new Set((it.runningOn || []).filter((r) => r.start_only).map((r) => `${r.name} (${r.type})`));
       const guards = (Array.isArray(reach.unless_guards) ? reach.unless_guards : []).filter((g) => g && !/not_deployed/.test(g));
       const reading = csReading(it);
       const kind = csKind(it);
@@ -507,9 +525,10 @@
             places.length ? {
               title: opsTx("배포된 곳", "Where it is deployed"),
               count: opsTx(`${places.length.toLocaleString()}개`, places.length.toLocaleString()),
-              list: places.map((w) => ({ name: w.name, sub: w.kindLabel, icon: iconForResourceType(w.rawKind || "", w.name || ""), href: window.fdaiIsPanelDisabled?.("ontology") ? "" : buildPanelItemUrl("ontology", w.name) })),
+              list: places.map((w) => ({ name: w.name, sub: [w.kindLabel, startOnly.has(w.raw) ? opsTx("시작할 때만 실행", "Runs only at the start") : ""].filter(Boolean).join(" · "), icon: iconForResourceType(w.rawKind || "", w.name || ""), href: window.fdaiIsPanelDisabled?.("ontology") ? "" : buildPanelItemUrl("ontology", w.name) })),
             } : null,
             guards.length ? { title: opsTx("위험을 낮추는 조건", "What lowers the risk"), text: guards.map(csEntGuardLabel).join(", ") } : null,
+            csEarlierDecision(it),
             { title: opsTx("판정 기록", "Record a decision"), node: csTriageNode(it) },
             it.fixGroupId ? {
               title: opsTx("수정 묶음", "Fix bundle"),
@@ -624,11 +643,12 @@
     /* ---- The list ---- */
     /** Leaves the panel and shows the list with one filter. */
     function csShowList({ sev = "all", focus = "", q = "" }) {
-      if (window.FdaiParts?.drawer.isOpen()) window.FdaiParts.drawer.close();
-      switchCsEntTab("issues");
-      csSetFilters({ sev, focus, q });
-      document.getElementById("csListCard")?.scrollIntoView({ block: "start", behavior: isOpsReducedMotion() ? "auto" : "smooth" });
-      window.fdaiAnnounce?.(document.getElementById("csResultSummary")?.textContent || "");
+      window.FdaiParts.drawer.closeThen(() => {
+        switchCsEntTab("issues");
+        csSetFilters({ sev, focus, q });
+        document.getElementById("csListCard")?.scrollIntoView({ block: "start", behavior: isOpsReducedMotion() ? "auto" : "smooth" });
+        window.fdaiAnnounce?.(document.getElementById("csResultSummary")?.textContent || "");
+      });
     }
 
     /** Sets every filter of the list at once; a filter that is left out goes back to "all". */

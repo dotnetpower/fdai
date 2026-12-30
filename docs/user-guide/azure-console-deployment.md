@@ -485,6 +485,32 @@ Azure App Service `sitecontainers` API:
    logs from the Console, also register `https://<your-hostname>/setup/logs` as a single-page
    application redirect URI. The deployment script registers both.
 
+## Permissions of the FDAI identities
+
+An installation finishes even when the installer may not give every permission. What is missing is
+listed in the Console under **Settings > Users & IAM > Deployment accounts**, and an Owner sees a
+notice. Each entry says what does not work, which role on which scope is missing, and who can give it.
+
+- **Give or take back.** An Owner of the Console signs in to Azure in a separate window, checks the
+  change, and confirms it. Azure decides with the permissions of that person: Owner, User Access
+  Administrator, or Role Based Access Control Administrator on the scope. The identity of the Console
+  has no right to change permissions.
+- **Limits.** The Console offers only the roles that the installer uses, never Owner, Contributor, or a
+  role that can give permissions. It takes back a permission only from an identity of the FDAI design,
+  after it compared account, role, and scope with Azure.
+- **Older installations.** An installation that left no list is compared with the design of FDAI. A
+  permission gets a button only when the inventory shows its exact scope. Otherwise the entry asks you
+  to run the update again. A role on Key Vault counts as missing only for a secret that an app reads
+  from there, so an installation without a Key Vault needs none.
+- **Update agent.** An older agent still holds Contributor on the FDAI resource group. The Console
+  offers the four narrow roles first and allows Contributor to be removed only when all four exist.
+- **Without the sign-in window.** Every entry has a command that you can send to another administrator.
+  The Console cannot change an Entra group, so membership of the reader group is always a command.
+- **Record.** The audit log keeps who changed which permission. Nothing changes in Azure when the start
+  of the change cannot be recorded.
+
+The tables on the screen come from the last inventory, so they follow a change after the next reading.
+
 ## Architecture and operational lessons learned
 
 ### Co-locate compute with PostgreSQL and use connection pooling

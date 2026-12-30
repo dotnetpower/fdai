@@ -58,7 +58,7 @@
     function delibShortModel(model) {
       const m = String(model || "").trim();
       if (!m || m === "t0-deterministic-grounded" || m === "deterministic-fallback") {
-        return delibT("결정론 규칙", "Deterministic T0");
+        return delibT("정해진 규칙", "Deterministic T0");
       }
       return m.replace(/-202\d-\d{2}-\d{2}\b/g, "");
     }
@@ -630,7 +630,7 @@
       if (metaEl) {
         const mPill = document.createElement("span");
         mPill.className = "cs-delib-model-pill";
-        mPill.textContent = session.model_used || delibT("결정론 규칙", "Deterministic");
+        mPill.textContent = session.model_used || delibT("정해진 규칙", "Deterministic");
         metaEl.appendChild(mPill);
 
         const tokSpan = document.createElement("span");
@@ -650,7 +650,7 @@
         const empty = document.createElement("div");
         empty.className = "delib-help-note";
         empty.textContent = delibT(
-          "이 토론은 LLM을 호출하지 않고 결정론 규칙(0 토큰)으로만 완료되었습니다.",
+          "이 토론은 LLM을 호출하지 않고 정해진 규칙(0 토큰)으로만 완료되었습니다.",
           "This deliberation completed via deterministic rules (0 LLM tokens)."
         );
         listEl.appendChild(empty);

@@ -18,7 +18,7 @@ Core A2 채널입니다.
 채널입니다. Settings > Integrations가 정식 선택 화면이며 헤더 컨트롤은 같은 기본 설정을
 공유하는 바로가기입니다.
 
-기존 Teams, Slack, 이메일, 웹훅, paging 및 SMS A2/A4 바인딩은 조직에서 관리하는
+기존 Teams, Slack, 이메일, 웹훅, paging 및 SMS A2/A4 연결은 조직에서 관리하는
 channel-as-audience 경로로 유지합니다. 개인 Settings 섹션에서는 읽기 전용 통합 근거입니다.
 Operator가 principal의 검증된 활성 endpoint를 변환하고 해당 전달 경로가 같은 선택을 사용할
 때만 이후 개인 채널을 선택할 수 있습니다.

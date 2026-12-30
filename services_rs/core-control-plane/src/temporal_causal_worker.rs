@@ -644,7 +644,7 @@ async fn settle_open_tickets_from_pg(client: &mut PgWireClient, now_ms: u64) -> 
                     },
                     subscription_id: domain.to_string(),
                     resource_id: scope.to_string(),
-                    title: format!("HOT Calibration Drift on domain '{domain}' (Brier={:.3})", post.hot_brier_error),
+                    title: format!("Predictions and measurements differ on domain '{domain}' (Brier={:.3})", post.hot_brier_error),
                     summary: format!(
                         "ticket={} rolling_brier_ema={:.3} misrep_veto={} zombie_veto={} zero_gain_streak={}",
                         tid, cal.rolling_brier_ema, post.hot_misrep_veto, post.hot_zombie_habit_veto, cal.zero_gain_streak

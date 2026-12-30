@@ -605,12 +605,12 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
     let is_en_ans =
         is_english_dominant_prompt(&req.raw_prompt);
     let answer_text = if no_model_answer {
-        let notice = no_model_answer_notice(is_en_ans, db_measured);
+        let notice = no_model_answer_notice(is_en_ans, db_measured, upstream.status);
         format!("{notice}\n\n{answer_text}")
     } else {
         answer_text
     };
-    let mut answer_text = redact_sensitive_text(&answer_text)
+    let mut answer_text = without_input_marks(&redact_sensitive_text(&answer_text), is_en_ans)
         .replace(
             "V-CLAIM",
             if is_en_ans {
@@ -645,7 +645,6 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
             .replace("cross_sub=false", "same-subscription target");
     } else {
         answer_text = answer_text
-            .replace("Measured Evidence", "실측 근거")
             .replace(
                 "Observed Running / Succeeded Key Workloads",
                 "관측된 정상 가동 주요 워크로드",
@@ -1605,4 +1604,24 @@ pub(super) fn resource_group_prompt_filters(prompt: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The model gets its records under a heading. The operator never sees that, so an answer that names it
+/// speaks of the records instead.
+fn without_input_marks(answer: &str, english: bool) -> String {
+    let records = if english { "the records" } else { "조회한 기록" };
+    ["the [FDAI Measured Evidence]", "the FDAI Measured Evidence", "the Measured Evidence", "[FDAI Measured Evidence]", "FDAI Measured Evidence", "[Measured Evidence]", "Measured Evidence", "[FDAI 실측 근거]", "FDAI 실측 근거"]
+        .iter()
+        .fold(answer.to_string(), |text, mark| text.replace(mark, records))
+}
+
+#[cfg(test)]
+mod input_mark_tests {
+    use super::without_input_marks;
+
+    #[test]
+    fn an_answer_never_names_the_heading_of_its_input() {
+        assert_eq!(without_input_marks("[FDAI 실측 근거] 블록이 없습니다.", false), "조회한 기록 블록이 없습니다.");
+        assert_eq!(without_input_marks("Based on the Measured Evidence, 3 VMs run.", true), "Based on the records, 3 VMs run.");
+    }
 }

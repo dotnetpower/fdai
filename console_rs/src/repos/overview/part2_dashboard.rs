@@ -1473,6 +1473,7 @@ pub async fn fetch_resources(
     filter: &ResourceFilter<'_>,
     sort: Option<(&str, bool)>,
 ) -> Value {
+    crate::icon_catalog::refresh_image_products(db).await;
     let lim = clamp_limit(filter.limit, 50, 200);
     let off = filter.offset.unwrap_or(0).min(100_000);
     let base_where_sql = build_resource_where_sql(filter);
@@ -1650,7 +1651,8 @@ pub async fn fetch_resources(
 
             let (status, status_label, tone) =
                 resource_status_display(&object_type, &rtype, &prov_state);
-            let icon = resource_icon_for(&rtype, &provider_type, &object_type);
+            let icon = resource_icon_of(&id, &rtype, &provider_type, &object_type);
+            let kind_ko = resource_kind_ko(&id, &rtype);
             let category = cell_str(row, 14);
             let is_ai_agent = category == "agent";
 
@@ -1740,7 +1742,7 @@ pub async fn fetch_resources(
                 "updated_at": updated_at,
                 "lineage": format!("{loc_display} · 갱신 {revision}회"),
                 "axes": {
-                    "resource": format!("{status_label} · {}", resource_type_label_ko(&rtype)),
+                    "resource": format!("{status_label} · {kind_ko}"),
                     "operation": match status {
                         "sre" => "저하 관측",
                         "sec" => "보안 점검 필요",
@@ -1754,7 +1756,7 @@ pub async fn fetch_resources(
                     "availability": if status == "stopped" { "중지됨" } else { "미측정" },
                     "observation": if updated_at.is_empty() { "미수집".to_string() } else { updated_at.clone() }
                 },
-                "note": format!("실시간 관측 중인 {}입니다 (갱신 {revision}회).", resource_type_label_ko(&rtype)),
+                "note": format!("실시간 관측 중인 {kind_ko}입니다 (갱신 {revision}회)."),
                 "actionHref": format!("/operations/incidents?q={}", encode_item_param(&name))
             })
         })

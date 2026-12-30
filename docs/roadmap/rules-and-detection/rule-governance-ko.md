@@ -12,7 +12,7 @@ Azure Policy가 운영자에게 정의, 할당, 예외를 관리하게 하는 �
 위의 사람 대상 컨트롤 표면입니다.
 
 [rule-catalog-collection-ko.md](rule-catalog-collection-ko.md) 의 수집·정규화 규칙과
-[phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md) 의 결정론적 평가 위에
+[phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md) 의 규칙 기반 평가 위에
 구축됩니다. Console은 권한이 없는 Operator API를 통해 형식화된 요청을 제출하며 관리
 리소스 실행 신원을 받지 않는다는 애플리케이션 구조 규칙
 ([app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md))을 따릅니다.
@@ -32,7 +32,7 @@ OPA 빌더 스테이지는 모든 Rule 리비전 식별자에 포함되지만, �
 > critical과 high 규칙도 포함합니다. 바꿀 때마다 사람, 시각, 바꾸기 전과 후의 상태를 기록합니다
 > ([`rule_switch.rs`](../../../crates/adapters/fdai-http-runtime/src/rule_switch.rs)). 사람은 구독 보안 규칙에 대한
 > 기간 제한 예외도 만들거나 철회합니다. 등록된 후보 규칙은 등록한 사람이 아닌 두 번째 사람이 shadow에서 enforce로
-> 승격합니다([`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs)). 규칙
+> 실제 적용으로 전환합니다([`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs)). 규칙
 > 집합, 할당, 재정의, 활성화 세대, 규칙 개정 업그레이드, 예약 만료 알림, 검증 기록은 Rust에 없습니다. 이 문서가 이를
 > 위해 `fdai.*` 모듈이나 완료로 표시된 결정을 말하는 부분은 Python 버전을 설명합니다.
 
@@ -41,7 +41,7 @@ OPA 빌더 스테이지는 모든 Rule 리비전 식별자에 포함되지만, �
 규칙 검색은 A0 읽기 프로젝션이며 정책, 승인 또는 실행 권한을 부여하지 않습니다. 프로덕션
 `CatalogSemanticIndex` 어댑터는 근거가 확인된 Rule 문서를 PostgreSQL과 `pgvector`에 저장하고,
 대소문자를 구분하지 않는 정확한 Rule id, `tsvector` 어휘 순위, 벡터 코사인 순위, 타입이 지정된
-이웃 유사도를 결정론적 reciprocal 순위 fusion(RRF)으로 결합합니다. 점수가 같으면 안정적인 Rule
+이웃 유사도를 규칙 기반 reciprocal 순위 fusion(RRF)으로 결합합니다. 점수가 같으면 안정적인 Rule
 id 순서로 결정합니다.
 
 어휘 변환 결과에는 검토된 활성 카탈로그와 재귀적으로 가져온 수집 말뭉치가 모두 포함됩니다.
@@ -70,7 +70,7 @@ Azure Policy는 *정의* 를 *할당* 과 *예외* 에서 분리. FDAI가 이를
 | exemption (waiver / mitigated) | **exemption** | 범위가 제한된 Azure 범위에서 규칙을 time-boxed, justified하게 억제; 배정/category 메타데이터는 향후 스키마 작업 |
 | 효과 (감사/거부/...) | **효과 / 모드** | 위반 시 무엇이 일어나는가 (Effects 참조) |
 
-규칙은 **할당** 이 그것을 **스코프** 에 **효과** 와 함께 바인딩하기까지 inert. 이것이 관리자
+규칙은 **할당** 이 그것을 **스코프** 에 **효과** 와 함께 연결하기까지 inert. 이것이 관리자
 컨트롤의 핵심: 저자는 한 번 규칙을 작성; 운영자는 *어디*, *얼마나 엄격하게*, *어떤 파라미터로*
 적용할지 결정.
 
@@ -87,8 +87,8 @@ Azure Policy는 *정의* 를 *할당* 과 *예외* 에서 분리. FDAI가 이를
 
 효과(위반 시 무엇을 할지)는 **적용 모드** (액션할지 여부)와 직교, Azure Policy의
 `enforcementMode` 미러링. 할당은 둘 다 운반: `effect` + `enforcement: enforce | do-not-enforce`.
-`do-not-enforce` 는 검사를 what-if로만 실행하며 `audit`/shadow의 메커니즘; 강제 적용로의 승격이
-승격 게이트 하에 이 플래그를 flip. **룰 집합** 은 규칙별 `default_effect` 를 선언 가능하고
+`do-not-enforce` 는 검사를 what-if로만 실행하며 `audit`/shadow의 메커니즘; 강제 적용로의 전환이
+실제 적용 조건 하에 이 플래그를 flip. **룰 집합** 은 규칙별 `default_effect` 를 선언 가능하고
 **할당** 은 규칙별로 오버라이드 가능(`effect_overrides`), 마치 initiative가 effects를 설정하고
 할당이 튠하는 것처럼; 할당의 top-level `effect` 는 오버라이드 없는 규칙의 기본값.
 
@@ -102,11 +102,11 @@ Azure Policy는 *정의* 를 *할당* 과 *예외* 에서 분리. FDAI가 이를
 | 어떤 활성 상태 | `disabled` | 표준 리뷰 (사유 기록) |
 
 - **새 할당은 `audit` (shadow) + `enforcement: do-not-enforce` 기본.** `deny`/`remediate`
-  으로의 승격은 (1) 최소 shadow dwell 시간과 표본 크기, (2) 임계 위 측정 shadow 정확도, (3)
+  으로의 전환은 (1) 최소 shadow dwell 시간과 표본 크기, (2) 임계 위 측정 shadow 정확도, (3)
   정책 위반 escape 0 을 게이트로 하는 명시적·별도 리뷰된 변경
   ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)).
-- 관찰 우선 프로필은 이 근거를 활성화 권한으로 사용할 수 없습니다. 자문 품질과 드리프트만 기록하며 명시적 `governed-execution` 추가 기능만 이 게이트에 진입할 수 있습니다.
-- 회귀는 할당을 `audit` 로 **자동 강등**; 강등은 승격 게이트를 절대 필요로 하지 않아 안전 저하는
+- 관찰 우선 프로필은 이 근거를 활성화 권한으로 사용할 수 없습니다. 자문 품질과 분포 변화만 기록하며 명시적 `governed-execution` 추가 기능만 이 게이트에 진입할 수 있습니다.
+- 회귀는 할당을 `audit` 로 **자동 강등**; 강등은 실제 적용 조건을 절대 필요로 하지 않아 안전 저하는
   항상 빠름.
 - 할당의 **부재** 는 규칙이 그 스코프에서 미강제 (거버넌스는 default-audit, default-deny 아님);
   이것은 런타임에 fail 열림이 아님 - 매칭되지 않거나 모호한 이벤트는 여전히
@@ -134,7 +134,7 @@ Azure Policy는 *정의* 를 *할당* 과 *예외* 에서 분리. FDAI가 이를
   스코프가 승리** ; 충돌하는 *effects* 는 **가장 엄격한 효과가 승리**
   (`deny` > `remediate` > `audit` > `disabled`), 진짜 동점은 HIL로 escalate -
   [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#중복제거-충돌-우선순위)
-  의 결정론 순서와 일관.
+  의 규칙 기반 순서와 일관.
 - **같은 룰+범위의 충돌 할당** 은 같은 strictest-effect-wins 규칙으로 해결; 지는 할당은
   감사 트레일에 기록되어 해결이 리뷰 가능하며, time-boxed exemption이 엄격한 결과를 완화하는
   유일한 승인 방법.
@@ -171,8 +171,8 @@ runtime 교체가 실패해도 권위 전이를 다시 실행하거나 되돌리
 
 구성원 상태는 실행 권한과 독립적입니다. 활성 세대에 Rule을 추가하면 관찰 모드에서 T0 평가
 대상이 됩니다. 이 작업은 배정 효과를 변경하거나 `do-not-enforce`를 `enforce`로 바꾸거나,
-승격 게이트를 충족하거나, 승인을 부여하거나, Operator API에 실행기 신원을 부여하지 않습니다.
-구성원 제거는 기능을 낮춥니다. 적용 모드 승격은 기존의 별도 승인과 승격 레지스트리를 계속
+실제 적용 조건을 충족하거나, 승인을 부여하거나, Operator API에 실행기 신원을 부여하지 않습니다.
+구성원 제거는 기능을 낮춥니다. 적용 모드 전환은 기존의 별도 승인과 실제 적용 등록부를 계속
 사용합니다.
 
 연결된 pull request 채널은 기존 검토 흐름을 유지합니다.
@@ -188,12 +188,12 @@ runtime 교체가 실패해도 권위 전이를 다시 실행하거나 되돌리
 
 직접 변경과 오프라인 변경은 pull request 채널과 같은 검증 정책을 사용합니다. 승인 근거는
 저장소에서 추론하지 않고 PostgreSQL에 저장합니다. 요청자와 승인자 신원은 검증된 principal에서
-가져오고 서로 달라야 하며 정확한 후보 다이제스트에 바인딩됩니다. 동시 변경은 예상 세대에 대한
+가져오고 서로 달라야 하며 정확한 후보 다이제스트에 연결됩니다. 동시 변경은 예상 세대에 대한
 compare-and-set을 사용합니다. 서버는 충돌을 반환하며 권한을 포함한 변경을 암묵적으로 rebase하거나
 재시도하지 않습니다.
 
 성공한 각 세대는 직전 세대를 rollback 대상으로 저장합니다. Rollback도 감사되고 승인에
-바인딩된 포인터 전이입니다. 실행 중인 결정은 사용한 세대를 고정하므로 이후 활성화가 결정 도중
+연결된 포인터 전이입니다. 실행 중인 결정은 사용한 세대를 고정하므로 이후 활성화가 결정 도중
 Rule 신원이나 의미를 변경할 수 없습니다.
 
 ## 커스텀 규칙과 우선순위
@@ -205,11 +205,11 @@ Rule 신원이나 의미를 변경할 수 없습니다.
   (`source_url`, 변경할 수 없는 참조/해시, license/redistribution, 수집 시간, 선택적 mapper).
 - 커스텀과 built-in 규칙이 겹칠 때의 **우선순위** 는
   [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#중복제거-충돌-우선순위)
-  의 결정론 순서 (심각도, 출처 priority, ties → HIL) 따름. 커스텀 소스는 명시적
+  의 규칙 기반 순서 (심각도, 출처 priority, ties → HIL) 따름. 커스텀 소스는 명시적
   `priority_rank` 을 부여받아 오버라이드가 의도적·감사 가능, 우발 아님. 커스텀은 built-in을
   자동으로 능가하지 **않음** : built-in `deny` 를 *약화* 시킬 커스텀 규칙은 CI에서 플래그되고
   명시적 리뷰 필요, 컨트롤이 조용히 완화되지 않도록.
-- 커스텀 규칙은 같은 shadow-before-enforce 라이프사이클 따름; 커스텀 `deny` 는 승격 게이트에서
+- 커스텀 규칙은 같은 shadow-before-enforce 라이프사이클 따름; 커스텀 `deny` 는 실제 적용 조건에서
   면제되지 않음.
 - **신뢰할 수 없는 authored 입력**: 커스텀 규칙의 `check-logic`, `remediation`, 파라미터 값은 로드
   시 스키마로 검증되고 sandboxed 정책 엔진(OPA) 을 **통해서만** 평가 - 절대 셸이나 프로바이더
@@ -233,12 +233,12 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
   강제됩니다: 거버넌스 카탈로그 로더는 `expires_at - created_at` 이 구성된 최대치를
   초과하는 exemption을 거부하며 카탈로그 로드를 fail closed 합니다.
 - 런타임 시작은 검토된 exemption JSON을 같은 불변 거버넌스 카탈로그에 로드하고,
-  구독과 범위를 검증하는 registry를 안전성 검토에 바인딩합니다. 잘못되거나 중복된
+  구독과 범위를 검증하는 registry를 안전성 검토에 연결합니다. 잘못되거나 중복된
   데이터, 알 수 없는 룰, 잘못된 ARM 리소스 id, 만료 및 revoked 상태는 실패 시 닫히거나
   매치되지 않습니다.
 - Auto-renew는 지원되지 않습니다.
   `fdai.rule_catalog.schema.exemption_lifecycle.plan_exemption_lifecycle` 은 **예약
-  만료 메커니즘** 과 **만료 전 알림** 을 위한 순수하고 결정론적인 판단 코어입니다: 모든
+  만료 메커니즘** 과 **만료 전 알림** 을 위한 순수하고 규칙 기반의 판단 코어입니다: 모든
   active exemption에 대해 이미 `expires_at` 을 지났는지(`expire`) 또는 구성된 알림
   리드 타임 안에 있는지(`alert_ahead_of_expiry`) 를 판단합니다.
   `fdai.delivery.exemption_lifecycle.ExemptionLifecycleCoordinator`는 이 판단을
@@ -325,7 +325,7 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
 
 ### 우선순위
 
-- 재정의는 자신이 커버하는 스코프에서 할당의 효과보다 승리. 규칙이 승격 승인에서
+- 재정의는 자신이 커버하는 스코프에서 할당의 효과보다 승리. 규칙이 실제 적용 승인에서
   `effect: deny` 를 갖지만 resource-group `R` 의 재정의가 `mode: disabled` 를 설정하면
   규칙은 `R` 에서 inert이고 다른 곳에서 강제 적용.
 - 재정의 스코프 밖에서는 [범위](#스코프범위) 의 표준 스코프 우선순위가 변경 없이 적용
@@ -347,7 +347,7 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
   원본입니다. 이를 위한 `object.override` 버스 토픽은 없으며
   (agent-pantheon.instructions.md), 신호 임계값 자체(개정/retirement 제안 전 필요한
   고유 스코프 수, 체류 시간, shadow-hit 비율) 는 아래 열림 결정으로 남아 있고, 이
-  증거를 위한 구체적 `DiscoverySignalSource` 바인딩은 다른 모든 discovery 신호
+  증거를 위한 구체적 `DiscoverySignalSource` 연결은 다른 모든 discovery 신호
   종류가 여전히 필요로 하는 것과 같은 composition-root seam입니다.
 - 콘솔은 운영자에게 "over-overridden 룰" 뷰를 표면화 가능; 읽기 전용 유지, 개정 번호/
   retirement 제안은 여전히 PR.
@@ -370,7 +370,7 @@ CI는 `--scope-only`로 거버넌스 소스 변경을 분류합니다. 출력은
 가져오거나 운영 승인을 발급하지 않습니다. 기존 App 기반 CLI는 해당 신뢰 경로를 선택한
 설치에서 사용하는 선택적 연동으로 유지합니다. 호출자는 설치의 활성 정책과 신뢰할 수 있는
 GitHub 검토, 커밋, 정확한 헤드의 Check Run 정보를 제공합니다. 성공 결과는 검토 전용이며
-활성화, 승격, 실행 권한이 아닙니다. 이 연동을 선택한 경우 App 설정이나 신뢰할 수 있는
+활성화, 실제 적용 전환, 실행 권한이 아닙니다. 이 연동을 선택한 경우 App 설정이나 신뢰할 수 있는
 근거가 없으면 설치별 검토는 계속 차단됩니다.
 
 ## 검증 증거
@@ -388,7 +388,7 @@ GitHub 검토, 커밋, 정확한 헤드의 Check Run 정보를 제공합니다. 
   놓친 것으로 셉니다. 분모가 0이면 0이 아니라 값이 없으며, 모든 비율은 Wilson 95% 구간과 독립 그룹
   수를 함께 담습니다.
 - **기록.** 보류된 소스가 없고 코호트가 보류 없이 측정됐을 때만 `ready_for_review`입니다. 그렇지
-  않으면 모든 차단 사유를 이름으로 남깁니다. 기록은 `authority: none`이며 승인, 승격, 실행을 하지
+  않으면 모든 차단 사유를 이름으로 남깁니다. 기록은 `authority: none`이며 승인, 실제 적용 전환, 실행을 하지
   않고 모드도 바꾸지 않습니다. 기록 digest, 소스 digest, 측정 digest가 구현 원장이 인용해야 하는
   증거 digest입니다.
 
@@ -401,10 +401,10 @@ GitHub 검토, 커밋, 정확한 헤드의 Check Run 정보를 제공합니다. 
 / Owner + Break-Glass) 에 매핑 ([user-rbac-and-identity-ko.md](../interfaces/user-rbac-and-identity-ko.md)).
 여러 논리 역할은 같은 Entra 그룹에 속할 수 있습니다. 자기 승인 차단은 그룹 분리가 아니라 PR
 검증된 작성 정보를 기준으로 적용합니다. 고위험 승인(`audit → deny / remediate`, 예외, 재정의,
-A1 채널 라우팅)은 `aw-approvers`의 **정족수 2**를 요구합니다.
+A1 채널 라우팅)은 `aw-approvers`의 **필요한 승인 수 2**를 요구합니다.
 단일 운영자 운영 프로필을 명시적으로 선택하면 지정된 운영자가 모든 변경 등급의 요건을
-유효 정족수 1로 충족할 수 있습니다. 필요한 기능과 Owner 수준 검사는 유지되며, 모든
-승인에는 피싱 방지 새 인증이 필요합니다. 감사에는 원래 정족수, 프로필, 지정된 운영자,
+실제 필요한 승인 수 1로 충족할 수 있습니다. 필요한 기능과 Owner 수준 검사는 유지되며, 모든
+승인에는 피싱 방지 새 인증이 필요합니다. 감사에는 원래 필요한 승인 수, 프로필, 지정된 운영자,
 자기 검토를 기록합니다. 이 프로필은 설치의 활성 정책이 선택하며, PR 내용으로 저장소에
 적용할 수 없습니다.
 
@@ -412,50 +412,50 @@ A1 채널 라우팅)은 `aw-approvers`의 **정족수 2**를 요구합니다.
 |---------|-----------|------|------|
 | Rule 저자 | `aw-contributors` | 규칙/룰셋 제안 (초안 PR) | 자신의 변경 승인 또는 할당 |
 | Approver | `aw-approvers` | 거버넌스 PR 리뷰/승인 | 승인하는 변경 저자 |
-| 배정 운영자 | `aw-contributors` | 규칙을 스코프에 바인딩, 파라미터/효과 설정 (PR 경유) | 단독으로 강제 적용 승격 승인 |
-| Enforce-promotion 승인자 | `aw-approvers` (quorum-2) | `audit`→`deny`/`remediate` 승격 승인 | 승격을 제안한 운영자 |
+| 배정 운영자 | `aw-contributors` | 규칙을 스코프에 연결, 파라미터/효과 설정 (PR 경유) | 단독으로 강제 적용 전환 승인 |
+| Enforce-promotion 승인자 | `aw-approvers` (quorum-2) | `audit`→`deny`/`remediate` 실제 적용 승인 | 실제 적용 전환을 제안한 운영자 |
 | Exemption 승인자 | `aw-approvers` (quorum-2) | Time-boxed exemption 승인 | 영구 exemption 부여, 자신의 요청 승인 |
 | 재정의 승인자 | `aw-approvers` (quorum-2) | Resource-group-스코프 재정의 승인 (permanent 가능) | resource-group-equivalent 밖 재정의 승인, 자신의 요청 승인 |
-| A1 라우팅 승인자 | `aw-approvers` (정족수 2) | 결정을 전달하는 기본 또는 대체 경로 변경 승인 | 자신이 제안, 공동 작성 또는 커밋한 경로 승인 |
-| 룰 retirement 승인자 | `aw-approvers` (quorum-2, Owner 수준) | 전역 enforce 집합에서 룰을 제외하는 변경 승인 | 정족수에 Owner 수준 검토자가 없는 retirement 또는 자신의 요청 승인 |
+| A1 라우팅 승인자 | `aw-approvers` (필요한 승인 수 2) | 결정을 전달하는 기본 또는 대체 경로 변경 승인 | 자신이 제안, 공동 작성 또는 커밋한 경로 승인 |
+| 룰 retirement 승인자 | `aw-approvers` (quorum-2, Owner 수준) | 전역 enforce 집합에서 룰을 제외하는 변경 승인 | 필요한 승인 수에 Owner 수준 검토자가 없는 retirement 또는 자신의 요청 승인 |
 
-해당 표의 결정론적 결정 코어는 `fdai.rule_catalog.schema.governance_review_authority` 입니다.
+해당 표의 규칙 기반 결정 코어는 `fdai.rule_catalog.schema.governance_review_authority` 입니다.
 공유 롤/역량 행렬을 읽고, 비어 있지 않은 운영자 객체 id를 기록하고, 정확한 pull request head
 리비전을 검토했으며, 그 리비전 이후 시각에 기록되었고, 변경 클래스가 요구하는 역량을 보유하며,
 고위험 클래스의 phishing-resistant 요건을 충족하는 승인만 계수합니다. 한 운영자의 반복 승인은
 한 번만 계수됩니다. 다중 운영자 프로필에서는 작성자, 공동 작성자, 커미터의 승인이 다른
-승인으로 정족수를 채웠더라도 변경을 차단합니다. 선택된 단일 운영자 프로필은 지정된 사람의
+승인으로 필요한 승인 수를 채웠더라도 변경을 차단합니다. 선택된 단일 운영자 프로필은 지정된 사람의
 자기 검토를 허용하지만, 실행기의 승인이나 지정되지 않은 사람의 대체 승인은 허용하지
 않습니다. 이 결정은 검토 전용이며 실행 권한을 부여하지 않습니다.
 
 이들 거버넌스 롤 중 어느 것도 **실행기의** 아이덴티티를 보유하지 않음; 규칙 작성/승인은
-액션 실행 능력을 절대 부여하지 않음. 강제 적용 승격, exemption, 재정의는 가장 높은 특권
+액션 실행 능력을 절대 부여하지 않음. 강제 적용 전환, exemption, 재정의는 가장 높은 특권
 거버넌스 행위이며 `aw-approvers` 와 `aw-owners` 에 대한 Conditional 접근을 통해 강제되는
-MFA / phishing-resistant, 액션-바인딩 승인 필요
+MFA / phishing-resistant, 액션-연결 승인 필요
 ([security-and-identity-ko.md](../architecture/security-and-identity-ko.md),
 [user-rbac-and-identity-ko.md#conditional-access](../interfaces/user-rbac-and-identity-ko.md#43-conditional-접근)).
 
 **Risk-classification 테이블** ([risk-classification-ko.md](../decisioning/risk-classification-ko.md)) 은
 각 매칭을 어떻게 라우팅(`auto` / `hil` / `deny`) 할지 결정하는 형제 거버넌스 아티팩트. 규칙과
-할당과 같은 PR 흐름으로 편집되며, 완화 변경에는 elevated 정족수와 Owner-티어 리뷰어 필요.
+할당과 같은 PR 흐름으로 편집되며, 완화 변경에는 elevated 필요한 승인 수와 Owner-티어 리뷰어 필요.
 
 ### 학습한 규칙은 누가 승인하는가
 
-Console과 Core는 저장소를 바꾸지 않고도 규칙 후보와 위협 인텔리전스 규칙을 승격할 수 있습니다. 승인자는 로그인한 Approver나
+Console과 Core는 저장소를 바꾸지 않고도 규칙 후보와 위협 인텔리전스 규칙을 실제 적용으로 전환할 수 있습니다. 승인자는 로그인한 Approver나
 Owner입니다. 요청에 다른 사람 이름을 적을 수 없고, 공용 제어 토큰만으로는 부족합니다.
 
-- **Console의 후보:** Console이 등록한 사람을 저장합니다. 그 사람은 승격할 수 없습니다. 이 규칙이 생기기 전의 후보에는 등록한
+- **Console의 후보:** Console이 등록한 사람을 저장합니다. 그 사람은 실제 적용으로 전환할 수 없습니다. 이 규칙이 생기기 전의 후보에는 등록한
   사람이 없으므로 다시 등록해야 합니다.
-- **Core의 후보와 위협 규칙:** Core가 만들거나 서비스에서 받으므로, 로그인한 Approver나 Owner라면 누구나 승격할 수 있습니다.
-  이전에 승격한 규칙은 아무도 이름을 확인하지 않았으므로 `approved_by_source: claimed_by_operator_token_holder`로 표시합니다.
+- **Core의 후보와 위협 규칙:** Core가 만들거나 서비스에서 받으므로, 로그인한 Approver나 Owner라면 누구나 실제 적용으로 전환할 수 있습니다.
+  이전에 실제 적용으로 전환한 규칙은 아무도 이름을 확인하지 않았으므로 `approved_by_source: claimed_by_operator_token_holder`로 표시합니다.
 - **구독 규칙의 예외:** Console이 요청한 사람을 승인자로 저장합니다.
 
 ### 알림 라우팅 범위
 
 A1 라우팅 승인자 행은 결정이 걸린 라우팅에만 적용됩니다. 분류기는 `config/notifications-matrix.yaml`
 변경이 A1 라우팅을 그대로 둔다는 것을 보여 주지 못하면 설치별 검토의 `override` 클래스로
-분류합니다. 다중 운영자 요건은 정족수 2와 신뢰할 수 있는 신원 근거입니다. 선택된 단일
-운영자 프로필은 적용할 정족수와 자기 검토 규칙만 바꿉니다. 분류기는 merge base 시점의
+분류합니다. 다중 운영자 요건은 필요한 승인 수 2와 신뢰할 수 있는 신원 근거입니다. 선택된 단일
+운영자 프로필은 적용할 필요한 승인 수와 자기 검토 규칙만 바꿉니다. 분류기는 merge base 시점의
 매트릭스와 풀 리퀘스트 헤드의 매트릭스를 비교하므로, 기준 브랜치에 나중에 들어온 커밋은 결과를 바꾸지
 않습니다. 다음 중 하나라도 해당하면 A1 라우팅입니다.
 
@@ -489,7 +489,7 @@ A1 메시지를 전달하지 않으며, 대신 `trust_mismatch` 감사 결과와
   어떤 활성 상태에서도 도달 가능, `enforce → audit` 강등은 항상 가능. Deprecation은 규칙을
   tombstone (조용한 삭제 절대 아님) 하여 히스토리 재구성 가능.
 - 규칙 로직 변경은 `version` bump; 할당의 파라미터/효과/범위 변경 자체가 감사된 버전 변경.
-  Rule 집합은 각 멤버 규칙의 `version` 을 **고정** 하여 규칙 변경이 승격된 세트를 조용히 바꿀 수
+  Rule 집합은 각 멤버 규칙의 `version` 을 **고정** 하여 규칙 변경이 실제 적용으로 전환된 세트를 조용히 바꿀 수
   없음.
 - **규칙 개정 업그레이드(1-9단계는 Python에서 구현됨):** 활성화 세대는 각 멤버의 정확한 버전과 다이제스트를
   고정하고, ledger는 카탈로그가 바뀌지 않은 상태의 멤버 변경만 받아들입니다. 따라서 활성화된 규칙의
@@ -521,7 +521,7 @@ A1 메시지를 전달하지 않으며, 대신 `trust_mismatch` 감사 결과와
   id, 버전, 멤버가 모두 그대로인 카탈로그 증가에서만 세대 ID를 유지합니다. 1-6단계는 권한을
   부여하지 않는 상태를 유지합니다. 7단계는 펜스된 버전 1 포인터에서 권한을 갖는 버전 2 포인터로
   전환하는 유일한 구현 경로입니다. 시작 경로는 그 결과를 읽을 수 있지만 직접 만들 수 없습니다.
-  8단계는 명시적으로 지정한 개정 하나와 enforce 바인딩을 승인된 권한 CAS 하나로 이동합니다.
+  8단계는 명시적으로 지정한 개정 하나와 enforce 연결을 승인된 권한 CAS 하나로 이동합니다.
   9단계는 rollback closure를 보존하고 모든 새 참조를 retirement와 직렬화하며, 같은 코호트와 권한
   CAS를 통해 rollback을 수행합니다.
   1. **이중 읽기 코덱.** 호환 릴리스는 모든 영속 객체와 이벤트(제안과 변경 유니온, 승인, 명령,
@@ -573,12 +573,12 @@ A1 메시지를 전달하지 않으며, 대신 `trust_mismatch` 감사 결과와
      개정을 고정합니다. 런타임에는 전체 개정 ID로 키가 지정된 준비 섀도 슬롯이 생겨, 이전 개정이 계속
      강제 적용되는 동안 새 개정은 섀도로 평가되며 모든 평가 증거는 실행한 개정 ID를 인용합니다.
      코호트의 모든 복제본이 새 개정을 적용했다고 보고하면 별도로 승인된 CAS가 결합을 옮깁니다. 개정과
-     승격을 한 번에 승인하려면 더 강한 승격 정족수와 개정별 증거가 필요합니다.
-     이 단계는 비활성 계약과 불변 Core 원장으로 구현됩니다. 모든 바인딩은 개정 하나를 고정하고,
-     이전 슬롯은 enforce를 유지하며 새 슬롯은 shadow입니다. 평가 증적은 개정, 바인딩, 슬롯
+     실제 적용 전환을 한 번에 승인하려면 더 강한 실제 적용 전환에 필요한 승인 수와 개정별 증거가 필요합니다.
+     이 단계는 비활성 계약과 불변 Core 원장으로 구현됩니다. 모든 연결은 개정 하나를 고정하고,
+     이전 슬롯은 enforce를 유지하며 새 슬롯은 shadow입니다. 평가 증적은 개정, 연결, 슬롯
      다이제스트를 인용합니다. 이동 후보에는 정확한 확인 집합, 필수 복제본 전체의 applied,
-     슬롯의 정확한 프로필과 개정에 대한 개정 증적, 주입된 권한 공급자가 검증한 별도 승격 승인이
-     필요합니다. Core는 보존 레코드에서 최종 승인 enforce 바인딩과 이동 후보를 파생합니다.
+     슬롯의 정확한 프로필과 개정에 대한 개정 증적, 주입된 권한 공급자가 검증한 별도 실제 적용 승인이
+     필요합니다. Core는 보존 레코드에서 최종 승인 enforce 연결과 이동 후보를 파생합니다.
      후보는 비활성이며 현재 적용 모드를 바꾸지 않습니다.
   7. **승인된 ID 업그레이드.** 기존 버전 1 세대를 버전 2로 옮기는 일은 별개의 사람이 승인하는 명시적
      명령입니다. 원본 세대 다이제스트, 모든 대상 멤버 ID, 대상 세대 다이제스트, 서명된 릴리스를 묶고,
@@ -595,15 +595,15 @@ A1 메시지를 전달하지 않으며, 대신 `trust_mismatch` 감사 결과와
   8. **개정 변경.** 변경은 `rule_id`, 이전과 이후 개정 ID, 이전과 이후 카탈로그 매니페스트와 프로필
      ID를 지정하며, 이 모두가 승인된 제안 다이제스트에 들어가고 코호트 프로토콜로 실행됩니다. 개정은
      무인으로 이어받지 않습니다.
-     이 단계는 단일 Rule 제안과 권한을 갖는 바인딩 포인터로 구현됩니다. 제안은 전체 원본/대상 ID
-     전환, 논리 바인딩 id, 서명된 대상 릴리스, 레지스트리 루트, 코호트, 슬롯, 승인된 이동 후보를
+     이 단계는 단일 Rule 제안과 권한을 갖는 연결 포인터로 구현됩니다. 제안은 전체 원본/대상 ID
+     전환, 논리 연결 id, 서명된 대상 릴리스, 레지스트리 루트, 코호트, 슬롯, 승인된 이동 후보를
      포함합니다. 멤버십 변경, 여러 개정의 동시 변경, 무관한 프로필 전환은 거부합니다. Core는
      정확한 원본 권한 포인터, 원본과 대상 프로필 스냅숏, 인증된 v2-write 확인, applied ID,
      매니페스트 예약, 활성 승인 프로필, 데이터베이스 시각의 서비스 lease를 다시 검사합니다.
-     트랜잭션 하나가 세대 포인터와 바인딩 포인터를 함께 CAS하므로 어느 한쪽만 권한을 가질 수
+     트랜잭션 하나가 세대 포인터와 연결 포인터를 함께 CAS하므로 어느 한쪽만 권한을 가질 수
      없습니다.
   9. **보존과 롤백.** 릴리스 또는 공유 레지스트리는 지원되는 롤백에 필요한 전체 범위를 보존합니다.
-     active, desired, prepared, applied 또는 롤백 가능한 세대, 강제 적용 고정, 승격 기록이 참조하는
+     active, desired, prepared, applied 또는 롤백 가능한 세대, 강제 적용 고정, 실제 적용 전환 기록이 참조하는
      개정은 폐기할 수 없으며, 폐기 자체도 승인되고 감사되는 작업입니다. 롤백은 같은 코호트 프로토콜을
      거치는 승인된 전환입니다.
      이 단계는 범위가 제한된 참조 스냅숏, 승인된 retirement tombstone, 보존된 rollback eligibility,
@@ -614,13 +614,13 @@ A1 메시지를 전달하지 않으며, 대신 `trust_mismatch` 감사 결과와
      경쟁을 막습니다. Retirement는 내용 주소 기반 레지스트리 closure를 정확히 검증하며 과거
      bytes를 삭제하지 않습니다. Rollback은 되돌릴 전환이 원자적으로 만든 만료되지 않은 eligibility
      레코드를 인용하고, 단조 증가한 새 프로필 버전을 사용하며, 서명된 대상 매니페스트와 완전히
-     applied된 v2-write 코호트로 이전 멤버와 바인딩을 되찾고, 정방향 개정 변경과 같은 현재
+     applied된 v2-write 코호트로 이전 멤버와 연결을 되찾고, 정방향 개정 변경과 같은 현재
      거버넌스 승인 및 pair CAS를 통과해야 합니다.
 
   요청 ID는 릴리스, 제안 다이제스트, 대상 세대에서 파생되므로 동시에 실행되는 복제본은 같은 기록을
   읽어 수렴합니다.
 - **테스트 가능성**: 모든 할당/exemption PR은 픽스처와 함께 나감 - 예상 매칭 세트(스코프가
-  어떤 합성 리소스 선택) 와 강제 적용 승격의 경우 승격 게이트가 스코어한 shadow-eval 표본 -
+  어떤 합성 리소스 선택) 와 강제 적용 전환의 경우 실제 적용 조건이 스코어한 shadow-eval 표본 -
   거버넌스 변경이 규칙 변경처럼 회귀 테스트되도록
   ([coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md)).
 
@@ -720,7 +720,7 @@ provenance:
 > `requested_by`는 `approver`와 달라야 합니다(동일한 no-self-approval 규칙).
 > 위 할당은 의도적으로 **완전히 shadow에 유지** - 룰 집합의
 > `object-storage.public-access.deny` 에 대한 `deny` 기본이 `audit` 로 오버라이드되고 별도
-> 승격 승인이 flip할 때까지 `enforcement` 는 `do-not-enforce`.
+> 실제 적용 승인이 flip할 때까지 `enforcement` 는 `do-not-enforce`.
 ## 열림 Decisions
 
 - [x] T0 런타임에서 이벤트의 정규화된 조직, 계정, 리소스 그룹, 리소스 계층을 사용해
@@ -737,7 +737,7 @@ provenance:
       상호 검증됩니다.
 - [x] "재정의 범위 is resource-group-equivalent or narrower" 를 스코프 URI 문법에 대해
       강제하는 정확한 검사: `Override.__post_init__` 이 `ScopeRef.level <
-      ScopeLevel.RESOURCE_GROUP`(organization/계정 주소) 을 결정론적으로 거부하며,
+      ScopeLevel.RESOURCE_GROUP`(organization/계정 주소) 을 정해진 규칙대로 거부하며,
       [`test_override.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/rule_catalog/schema/test_override.py)의 `test_organization_scope_is_rejected` /
       `test_account_scope_is_rejected` 로 증명됩니다. 로드 경계 자체가
       [`check-governance-transitions.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/governance/check-governance-transitions.py) 를 포함한 모든 호출에서 fail closed 이므로,

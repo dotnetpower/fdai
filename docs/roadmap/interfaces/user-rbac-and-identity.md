@@ -325,6 +325,34 @@ An Approver or Owner sets the steward of an agent. The assignment shows who is r
 and never replaces an approval, and no agent reads it when it asks for a decision. The rules are in
 [Agent Stewardship and Handover](agent-stewardship-and-handover.md).
 
+### 11.5 Finding a person or a group
+
+Every field that asks for a person uses one search: roles, agent owners, access requests, mail recipients, report
+recipients, and incident owners. Two characters of a name, an email, or a sign-in name are enough. The Console
+stores only the person that somebody chooses, by object ID for roles, owners, and requests. It keeps the search
+text and the other results out of the database and the log.
+
+| Source | Needs |
+|--------|-------|
+| People in the access records of this Console | Nothing |
+| Everybody in Microsoft Entra ID | Microsoft Graph application permission `User.ReadBasic.All` on the Console managed identity |
+| Groups in Microsoft Entra ID | `Group.ReadBasic.All` on the same identity |
+| The names behind Azure role assignments on the ontology screen, and of accounts in the operations and security report | The same two, and `Application.Read.All` for apps and managed identities |
+| Whether the creator of a report schedule was deleted | `User.ReadBasic.All` and `Application.Read.All`, because an ID can belong to either |
+| Whether that account is disabled | `User.Read.All` for people, `Application.Read.All` for apps |
+
+These permissions are read-only and need an administrator. FDAI never requests or grants them by itself. Without
+them, on a blocked network, or without an Azure sign-in, the list says why it is incomplete, and an email or an
+object ID can still be typed. A local Console searches with the `az login` session.
+
+- Microsoft Graph finds the start of a word and not the middle. In a directory of up to 999 people, the
+  Console also compares the middle and keeps that list in memory for two minutes.
+- The email of a guest is the address of the guest and not the `#EXT#` sign-in name.
+- The name in an access request comes from the directory and not from the request, so nobody can ask under a wrong name.
+- A role assignment holds only the object ID of a user, group, app, or managed identity. The Console asks Microsoft
+  Graph for the names, keeps them in memory for ten minutes, and never stores them. An ID that the directory does not
+  hold is shown as a principal that was not found. A name that could not be read is shown as unread with the reason.
+
 ## 12. Open Decisions
 
 - [ ] Whether the Console should assign app roles in Entra, or show the recorded role only as a request.

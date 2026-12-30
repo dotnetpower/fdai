@@ -7,15 +7,15 @@ translation_revised: 2026-11-30
 
 # 단계 2 - 지속적 규칙 업데이트, Quality 게이트, T1
 
-**목표**: 결정론 레이어를 신선하게 유지, LLM(T2) 출력을 신뢰할 만하고 안전하게, T1 경량 티어
+**목표**: 규칙 기반 레이어를 신선하게 유지, LLM(T2) 출력을 신뢰할 만하고 안전하게, T1 경량 티어
 추가, P0 베이스라인 대비 auto-resolution 비율 검증 - 그다음 특정 액션을 shadow에서 강제 적용으로
-승격. 이 단계는
+실제 적용 전환. 이 단계는
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) 의
 티어/게이트 규칙과 [llm-strategy-ko.md](../architecture/llm-strategy-ko.md) 의 모델-티어 설계 확장.
 커버리지 수치(T1 ~15-20%) 는 보장이 아니라 **검증할 목표**
 ([goals-and-metrics-ko.md](../architecture/goals-and-metrics-ko.md)).
 
-> **상태(2026-12-27):** 이 단계의 Python 모듈은 없어졌습니다. Rust에는 승격을 위한 근거 한도
+> **상태(2026-12-27):** 이 단계의 Python 모듈은 없어졌습니다. Rust에는 실제 적용 전환을 위한 근거 한도
 > ([`promotion.rs`](../../../crates/core/fdai-agents/src/promotion.rs)), 비슷한 신호를 반복해서 해결한 액션의 재사용
 > ([`similar.rs`](../../../crates/core/fdai-agents/src/similar.rs)), 조언만 할 수 있는 모델 숙의가 있습니다. 룰 업데이트
 > 파이프라인, 모델의 답을 액션으로 바꾸는 quality 게이트, 평가 기준 필터, T1의 임베딩 검색은 없습니다. 그 부분은
@@ -25,8 +25,8 @@ translation_revised: 2026-11-30
 
 - **지속적 규칙-업데이트 파이프라인**(living 룰), catalog-as-code PR로 딜리버리.
   각 스테이지는 후보 룰 집합을 judge-and-log 모드로 재생하고, 정책 위반 escape 0과 최소 커버리지를 요구하고, 모든
-  승격과 롤백을 감사 로그에 기록합니다.
-- T2를 방어하는 **LLM quality 게이트**: mixed-model 교차 검사, 결정론 검증기, grounding. 실행
+  실제 적용 전환과 롤백을 감사 로그에 기록합니다.
+- T2를 방어하는 **LLM quality 게이트**: mixed-model 교차 검사, 규칙 기반 검증기, grounding. 실행
   자격은 검증기가 부여, **절대 모델이 아님**.
   게이트는 `eligible | abstain | disagree | deny` 중 하나로 답합니다.
 - **평가 기준 hallucination 필터** (subtractive): 선택적
@@ -37,7 +37,7 @@ translation_revised: 2026-11-30
   [hallucination-rubric-gate-ko.md](../decisioning/hallucination-rubric-gate-ko.md)에 있습니다.
 - **T1 경량 티어**: 임베딩 유사도 + 안전 재검증된 학습된-액션 재사용.
   Rust의 T1은 임베딩 없이 신호와 그 사례 이력을 비교하며, 찾아낸 액션은 사람이 승인해야 합니다.
-- **Shadow → 강제 적용 승격**, 액션별, 정책 escape 0으로 측정된 메트릭에 게이팅.
+- **Shadow → 강제 적용 전환**, 액션별, 정책 escape 0으로 측정된 메트릭에 게이팅.
   액션 유형은 `promotion_gate`(min_shadow_days / min_samples / min_accuracy / max_policy_escapes)를 선언합니다. Core는
   사람이 결정한 shadow 사례만 측정해 이 한도와 비교하고, 소유자가 Console에서 모드를 정합니다. 안전 장치가 하나라도
   없으면 모드와 관계없이 사람이 필요합니다.
@@ -56,7 +56,7 @@ source watcher → collect/normalize → shadow eval → regression gate → pro
 auto-edit 절대 아님) 로 shadow 기본으로 나감.
 
 - **출처 watcher**: 피드 존재하면 구독, 아니면 설정된 주기로 폴(소스별); 상류 규칙/정책 소스,
-  리소스 프로바이더 스키마 버전, 보안 권고 감시. 규칙 `id` 로 중복제거, `source`/`version`
+  리소스 프로바이더 스키마 버전, 보안 공지 감시. 규칙 `id` 로 중복제거, `source`/`version`
   출처 이력 캡처, 소스별 주기와 엔드포인트를 설정에 유지.
 - **Collect/normalize**: 각 후보를 P1 정규화 스키마
   (`id, version, source, severity, category, resource-type, check-logic, remediation`) 로 매핑;
@@ -66,13 +66,13 @@ auto-edit 절대 아님) 로 shadow 기본으로 나감.
 - **Shadow eval**: 후보 규칙 세트를 고정 시나리오 세트와 최근 실제 이벤트에 대해 **judge-and-log**
   모드로 리플레이(실행 없음); 커버리지 델타, false-positive와 false-negative 비율, 정책 위반
   escape 측정.
-- **회귀 게이트**: 세트가 승격되기 전 P1 회귀 스위트가 **정책 위반 escape 0** 과 가드-메트릭
+- **회귀 게이트**: 세트가 실제 적용으로 전환되기 전 P1 회귀 스위트가 **정책 위반 escape 0** 과 가드-메트릭
   회귀 없이 통과해야 함 ([goals-and-metrics-ko.md](../architecture/goals-and-metrics-ko.md)); 실패한 회귀는
-  승격 블록.
-- **Promote | 롤백**: 승격은 명시적, 리뷰된 catalog-as-code 머지; **롤백 트리거** 는 실패한
-  회귀, shadow-eval escape, 또는 사후 승격 가드 위반이며, 마지막-good 버전된 세트로 되돌림.
+  실제 적용 전환 블록.
+- **Promote | 롤백**: 실제 적용 전환은 명시적, 리뷰된 catalog-as-code 머지; **롤백 트리거** 는 실패한
+  회귀, shadow-eval escape, 또는 사후 실제 적용 보호 장치 위반이며, 마지막-good 버전된 세트로 되돌림.
 - **수집기 인계**: Phase 1 수집 검토 패키지는 이 단계의 비활성 입력입니다. Mimir가 검토된
-  후보 전환을 소유합니다. 승격 컨트롤러는 shadow 승격 또는 롤백 근거만 기록하고, 별도로
+  후보 전환을 소유합니다. 실제 적용 전환 컨트롤러는 shadow 실제 적용 전환 또는 롤백 근거만 기록하고, 별도로
   권한이 부여된 catalog-as-code 병합이 활성 개정을 변경합니다. 스냅샷 저장, 검토 패키지 병합,
   컨트롤러 출력만으로는 규칙이 활성화되지 않습니다.
 - **새 리소스 타입**: 프로바이더 스키마 변경 감지, 커버되지 않은 리소스 타입 식별, **shadow-only
@@ -93,7 +93,7 @@ Azure source는 변경할 수 없는 commit에 고정된 `Azure/bicep-types-az` 
 
 범위가 제한된 각 실행은 다음 명시적 상태 중 하나로 종료합니다.
 
-| 상태 | 의미 | 승격 영향 |
+| 상태 | 의미 | 실제 적용 전환 영향 |
 |------|------|-----------|
 | `not_due` | 마지막 완전 검사가 policy cadence 안에 있습니다. | 이전 완전 snapshot을 유지합니다. |
 | `unchanged` | 완전한 source revision이 현재 digest를 생성합니다. | 검사를 기록하고 proposal을 만들지 않습니다. |
@@ -109,7 +109,7 @@ Azure source는 변경할 수 없는 commit에 고정된 `Azure/bicep-types-az` 
 없습니다. 활성 제안 포인터는 내용 기반 세대 산출물이 계속 존재할 때만 유효합니다.
 롤백은 포인터를 이동하기 전에 해당 산출물의 다이제스트를 다시 계산합니다.
 
-결정론적 diff는 정규화한 type identity와 stable/preview API-version 집합을 비교합니다. 제거는
+규칙 기반 diff는 정규화한 type identity와 stable/preview API-version 집합을 비교합니다. 제거는
 근거 ledger의 tombstone이며 ontology 또는 rule catalog에서 즉시 삭제되지 않습니다. 중요하고
 policy gate를 통과한 drift package만 기존 agent 및 architecture review 흐름에 들어갑니다.
 Mechanical watcher는 `ResourceType`, `LinkType`, 관계 mapping, rule 또는 policy를 수정하지 않으며
@@ -129,7 +129,7 @@ shadow `object.drift` topic에 `event_type: provider.schema_drift`로만 발행�
 `StateStore`의 영속 blob은 기존 UTF-8 레코드를 변경 없이 보존하고, UTF-8이 아닌 카탈로그
 산출물은 명시적으로 검증되는 `base64` 표식과 함께 인코딩합니다. 세대 식별자를 계산하기 전에
 매니페스트 항목을 정규 상대 POSIX 경로로 정렬하므로, 압축된 검토 및 스냅샷 산출물이 바이트
-단위로 복원되고 결정론적 세대가 호스트 경로 정렬 방식에 의존하지 않습니다.
+단위로 복원되고 규칙 기반 세대가 호스트 경로 정렬 방식에 의존하지 않습니다.
 
 Protected 배포는 전용 provider-only plan/apply 모드를 사용합니다. 이 모드는 첫 generation
 bootstrap용 reviewed catalog를 image에 포함하고 관련 없는 Terraform 주소를 차단하며, exact Job
@@ -147,8 +147,8 @@ T2 입력은 **신뢰할 수 없는** ([security-and-identity-ko.md](../architec
 
 - **Mixed-model 교차 검사**: **2개 이상 독립 모델** 실행(서로 다른 프로바이더/가중치, 한 base
   모델의 두 엔드포인트 아님 - correlated 에러가 검사 무력화). 합의는 정규화 구조화 액션에 대해;
-  N ≥ 3 인 경우 설정된 정족수 요구. 어떤 불일치도 **HIL로 escalate**, 절대 auto-resolve 아님.
-- **검증기**: 어떤 모델과도 독립적인 결정론 검사가 후보 액션을 policy-as-code와 what-if/예행 실행
+  N ≥ 3 인 경우 설정된 승인 수 요구. 어떤 불일치도 **HIL로 escalate**, 절대 auto-resolve 아님.
+- **검증기**: 어떤 모델과도 독립적인 규칙 기반 검사가 후보 액션을 policy-as-code와 what-if/예행 실행
   에 대해 재검증. 검증기 통과만이 액션을 execution-eligible로 만듦.
 - **필수 근거 집합**: 런타임 조립 경로는 `simulation_engine` 권한의 `what_if` 근거와
   `security_scanner` 권한의 `security` 근거를 모두 요구합니다. 각 버전 있는 레코드는 Core가
@@ -165,11 +165,11 @@ T2 입력은 **신뢰할 수 없는** ([security-and-identity-ko.md](../architec
 
 첫 설계에서는 선택적 what-if 및 보안 콜백으로 규칙 검증기를 확장하는 방안을 검토했습니다.
 이 형태는 연결되지 않은 콜백을 조용히 건너뛰거나 한 구성 요소가 여러 근거 계열을 자체 증명하게
-할 수 있습니다. 수정된 설계는 규칙 권한 확인을 분리하고 각 결정론적 근거 계열에 고정 권한
+할 수 있습니다. 수정된 설계는 규칙 권한 확인을 분리하고 각 규칙 기반 근거 계열에 고정 권한
 분류를 부여합니다. 운영 런타임은 실제 생산자 두 개가 모두 주입될 때까지 명시적인 사용 불가
 검증기를 연결합니다. 격리된 호환성 테스트는 QualityGate를 직접 구성할 수 있지만, 출시된
 런타임은 현재 독립 레코드 두 개 없이는 적격 T2 후보를 만들 수 없습니다. 합성 레코드는
-메커니즘만 테스트하며 라이브 승격을 충족하지 않습니다.
+메커니즘만 테스트하며 라이브 실제 적용 전환을 충족하지 않습니다.
 
 ### 비동기 검증 동안 후보 동일성 유지
 
@@ -202,9 +202,9 @@ T2 소비자는 반환된 스냅샷의 대상, 인자, 신뢰도를 고정된 �
   근거는 reuse 후보가 되지 않고 abstain합니다.
 - 목표: 프론티어 왕복 없이 ~15-20% 이벤트 흡수, **측정으로 검증**.
 
-## 승격 (shadow → 강제 적용)
+## 실제 적용 전환 (shadow → 강제 적용)
 
-- **액션별** 승격, 명시적·별도 리뷰 - 절대 능력의 첫 PR과 강제 적용 번들링 안 함.
+- **액션별** 실제 적용 전환, 명시적·별도 리뷰 - 절대 능력의 첫 PR과 강제 적용 번들링 안 함.
 - Auto-resolution 비율(메트릭 2) 과 **가드-메트릭 회귀 없음** 게이트, 같은 고정 시나리오 세트
   버전에서 측정되고 **표본 크기와 신뢰구간** 과 함께 보고
   ([goals-and-metrics-ko.md](../architecture/goals-and-metrics-ko.md)); shadow에서 **정책 위반 escape 0**
@@ -219,7 +219,7 @@ T2 소비자는 반환된 스냅샷의 대상, 인자, 신뢰도를 고정된 �
 - 액션별 shadow-mode 테스트가 변형 없이 판단·로그함 증명; 규칙 변경별 회귀 테스트
   ([coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md)).
 - Quality-gate 회귀가 ungrounded, fabricated-citation, disagreeing 출력이 실행 전에 블록됨
-  증명. 테스트는 결정론(seeded, 라이브 네트워크 없음).
+  증명. 테스트는 규칙 기반(seeded, 라이브 네트워크 없음).
 
 ## Exit 기준
 

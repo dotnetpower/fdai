@@ -140,7 +140,7 @@
       const isZeroDeterministic = !isUnmeasured && (
         txt.startsWith("0 tok")
         || txt.startsWith("0 토큰")
-        || txt.includes("결정론적 0 tok")
+        || txt.includes("규칙 기반 0 tok")
         || txt.includes("규칙 처리 (0 토큰)")
         || txt.includes("0 tok (")
         || txt.includes("0 토큰 (")

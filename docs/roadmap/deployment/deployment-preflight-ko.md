@@ -28,7 +28,7 @@ translation_revised: 2026-11-30
 - **컨트롤 플레인**: [실행기](../architecture/project-structure-ko.md)가 수정 PR을 생성하기 전에 분석기가 해당 변경 사항을 대상 범위에 실제로 적용할 수 있는지 확인합니다. 차단 요인이 발견되면 정책 위반으로 실패할 PR을 생성하는 대신 작업을 `hil`로 낮춥니다.
 - **사람이 수행하는 배포(구현됨)**: 비공개 실행기 워크플로는 계획 수립 전에 보고서를 생성하고, 증거 다이제스트를 exact-plan 메타데이터에 연결합니다. PR 댓글 및 GitHub Check를 통한 결과 전달은 후속 작업으로 남아 있습니다.
 
-두 경로 모두 **결정론적 처리 우선(deterministic-first)** 방식(T0 계열)을 따릅니다. 클라우드 호출이 없는 정적 분석으로 대부분의 발견 사항을 처리하고, 범위가 제한된 읽기 전용 실제 환경 프로브로 나머지 항목(외부 네트워크 연결 가능 여부, 할당량 등)을 확인합니다. 사전 검사 과정에서는 어떤 대상도 변경하지 않습니다.
+두 경로 모두 **규칙 기반 처리 우선(deterministic-first)** 방식(T0 계열)을 따릅니다. 클라우드 호출이 없는 정적 분석으로 대부분의 발견 사항을 처리하고, 범위가 제한된 읽기 전용 실제 환경 프로브로 나머지 항목(외부 네트워크 연결 가능 여부, 할당량 등)을 확인합니다. 사전 검사 과정에서는 어떤 대상도 변경하지 않습니다.
 
 ## 프로브 분류 체계
 
@@ -78,8 +78,8 @@ translation_revised: 2026-11-30
 모든 새 프로브는 **shadow 모드**로 출시됩니다: 차단 요인을 진실하게 보고하지만
 `blocks_deploy`는 `false`로 유지되어, 검증되지 않은 프로브가 오탐으로 사람의 배포를
 잘못 막을 수 없습니다. 프로브는 고정된 시나리오 세트에서 false-positive율이 측정된 후에만
-카테고리별로 `enforce`로 승격됩니다 - 자율 액션에
-[ActionType 계약](../architecture/llm-strategy-ko.md)가 적용하는 것과 동일한 승격 규율입니다.
+카테고리별로 `enforce`로 전환됩니다 - 자율 액션에
+[ActionType 계약](../architecture/llm-strategy-ko.md)가 적용하는 것과 동일한 실제 적용 전환 규율입니다.
 
 ### 게시 보류
 
@@ -111,7 +111,7 @@ shadow 모드에서도 PR을 보류합니다. 래퍼는 타임스탬프만으로
 
 GitHub Checks 어댑터는 **기존** PR의 정확한 최신 커밋에만 검사 결과를 붙일 수 있습니다.
 모드, 결정, 상한이 있는 발견 사항 수, 검사한 범주 수만 노출합니다. 원본 범위, 근거,
-발견 사항 문구, 호출자 메타데이터는 노출하지 않습니다. shadow 보고서는 권고용입니다.
+발견 사항 문구, 호출자 메타데이터는 노출하지 않습니다. shadow 보고서는 권장 사항용입니다.
 어댑터 부재나 검사 게시 실패는 프리플라이트 완료를 입증하지 못하며, 이미 열린 PR을
 되돌릴 수도 없습니다. GitHub는 프로세스 사이에서 원자적으로 "없을 때만 검사 생성"
 연산을 제공하지 않으므로, 분산 멱등성을 주장하려면 실제 조립에 단일 작성자 전달이나
@@ -142,7 +142,7 @@ GitHub Checks 어댑터는 **기존** PR의 정확한 최신 커밋에만 검사
 | 조각 | 위치 | 역할 |
 |-------|----------|------|
 | 프로브 경계 | [shared/providers/feasibility_probe.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/feasibility_probe.rs) | `FeasibilityProbe` 프로토콜 + 발견 사항 / 대상 데이터 클래스 |
-| 제네릭 프로브 | [shared/providers/local/feasibility.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/local/feasibility.rs) | 결정론적·구성 주도 상류 기본값 (네트워크 없음) |
+| 제네릭 프로브 | [shared/providers/local/feasibility.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/local/feasibility.rs) | 규칙 기반·구성 주도 상류 기본값 (네트워크 없음) |
 | 오케스트레이터 | [core/deploy_preflight/analyzer.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/deploy_preflight/analyzer.rs) | 프로브에 동시 확산, 리포트 조립 (실패 시 차단) |
 | 리포트 | [core/deploy_preflight/report.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/deploy_preflight/report.rs) | 조립된 산출물 + 판정 + `blocks_deploy` |
 | 게시 전 게이트 | [core/deploy_preflight/pre_publication_gate.py](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/deploy_preflight/pre_publication_gate.rs) | 제안 제출 전 재검증, 보류 후 사람 검토로 라우팅 |
@@ -151,7 +151,7 @@ GitHub Checks 어댑터는 **기존** PR의 정확한 최신 커밋에만 검사
 
 `core/`는 `FeasibilityProbe` 프로토콜만 봅니다; 프로브는
 [조립 루트](../../../services_rs/core-control-plane/src/) 에서 `Container.feasibility_probes`
-경계를 통해 주입됩니다. 상류 기본값은 프로브를 바인딩하지 않습니다(denylist는 고객 구성);
+경계를 통해 주입됩니다. 상류 기본값은 프로브를 연결하지 않습니다(denylist는 고객 구성);
 포크 또는 라이브 Azure 어댑터가 `core/`를 편집하지 않고 자체 구현을 등록합니다.
 
 ## 안전 자세
@@ -160,7 +160,7 @@ GitHub Checks 어댑터는 **기존** PR의 정확한 최신 커밋에만 검사
   보고하지 않습니다. 차단 발견 사항은 컨트롤 플레인 액션을 게이팅되지 않은 auto-action이
   아니라 `hil`로 격하시킵니다.
 - **읽기 전용** - 프로브는 대상을 변경하지 않습니다. 검사는 모든 배포에서 실행해도 안전합니다.
-- **멱등적** - 발견 사항은 결정론적으로 정렬되어(차단 먼저, 그 다음 id 순), 같은
+- **멱등적** - 발견 사항은 정해진 규칙대로 정렬되어(차단 먼저, 그 다음 id 순), 같은
   입력에 대한 재실행은 바이트-동일한 리포트를 생성합니다.
 - **근거 있음** - 출처 규칙을 인용하는 근거 없이는 발견 사항이 없습니다.
 - **발견 피드백** - 여러 환경에 걸친 반복 차단 요인(예: 모든 범위가 `docker.io` 차단)는

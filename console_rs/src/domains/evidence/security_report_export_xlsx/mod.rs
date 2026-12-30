@@ -99,6 +99,8 @@ struct ExtractedSecurityMetrics {
     precheck_signal_count: u64,
     /// False when the console could not read the risks, so the counts and the list lack some.
     risks_read: bool,
+    /// Checks and findings that the workbook could not include.
+    code_left_out: Option<String>,
     zero_pii_enforced: bool,
     audit_integrity_status: String,
     unobserved_sources: Vec<String>,
@@ -141,7 +143,10 @@ pub(crate) fn build_security_report_workbook_spec(
         build_remediation_checklist_sheet(&metrics, locale),
         sheets_and_tests::build_site_login_audit_sheet(payload, locale),
         build_glossary_guide_sheet(&metrics, locale),
-    ];
+    ]
+    .into_iter()
+    .chain(super::accepted_risks_sheet::accepted_risks_sheet(payload, locale))
+    .collect::<Vec<_>>();
 
     let kpi_cards = build_kpi_cards(&metrics, locale);
     let charts = build_charts(&metrics, locale);
@@ -472,6 +477,7 @@ fn extract_security_metrics(
         code_sec_crit_high,
         exposure_risk_count,
         precheck_signal_count,
+        code_left_out: crate::repos::evidence::left_out_note(payload, locale == WorkbookLocale::En, true),
         risks_read: payload.pointer("/security_summary/risks_read") != Some(&Value::Bool(false)),
         zero_pii_enforced,
         audit_integrity_status,
@@ -948,8 +954,8 @@ fn extract_risks(payload: &Value, locale: WorkbookLocale) -> Vec<RiskItemRow> {
                 3
             };
             let resource = item
-                .get("file_path")
-                .or_else(|| item.get("resource"))
+                .get("resource")
+                .or_else(|| item.get("file_path"))
                 .or_else(|| item.get("target"))
                 .and_then(Value::as_str)
                 .unwrap_or("-")

@@ -155,7 +155,7 @@ fn detect_det_020_graph_self_escalation(b: &ExtendedTelemetryBundle, out: &mut V
             && (attr(&ev.attributes, "granted_role").contains("RoleManagement.ReadWrite.Directory")
                 || attr_bool(&ev.attributes, "self_or_peer_sp_escalation"))
         {
-            out.push(make_finding("DET-020", DOM, AttackPathSeverity::Critical, &["T1098.003"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "Two-step Graph API self privilege escalation by Service Principal", "Service Principal이 Graph API 2단계 연쇄로 최고 디렉터리 권한으로 자가 승격했습니다.", vec![format!("role={}", attr(&ev.attributes, "granted_role"))]));
+            out.push(make_finding("DET-020", DOM, AttackPathSeverity::Critical, &["T1098.003"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "Two-step Graph API self privilege escalation by Service Principal", "Service Principal이 Graph API 2단계 연쇄로 최고 디렉터리 권한으로 스스로 권한을 높였습니다.", vec![format!("role={}", attr(&ev.attributes, "granted_role"))]));
         }
     }
 }

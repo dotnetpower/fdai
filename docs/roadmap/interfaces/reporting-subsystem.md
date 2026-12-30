@@ -7,7 +7,7 @@ A design for reports that are declared in YAML and drawn by one generic renderer
 YAML file, a new data source is one adapter, and a new visual shape needs a data builder and a
 reviewed renderer.
 
-> **Current state (checked 2026-12-27):** The declarative engine isn't built in the Rust version. No
+> **Current state (checked 2026-12-30):** The declarative engine isn't built in the Rust version. No
 > Rust code loads `rule-catalog/reports/*.yaml`, the four registries don't exist, and the Operator
 > service answers `404` for every `/reports` path. What runs is a fixed set of reports in the Console;
 > see [What the Console shows today](#what-the-console-shows-today). The
@@ -57,6 +57,31 @@ in YAML:
 | `console_rs/src/repos/evidence/part3_browser_evidence.rs` | Builds the reports `security-posture-live`, `executive-brief-live`, `audit-governance-live`, and `retention-policy-live` from PostgreSQL. |
 | `console_rs/src/domains/evidence/part2_evidence_reports_export_pdf.rs` and `part3_evidence_reports_export_xlsx.rs` | `GET /api/v1/evidence/reports/export.pdf` and `export.xlsx`. |
 | `console_rs/src/repos/evidence/report_schedules.rs` | Daily, weekly, or monthly report mail with the PDF or Excel file attached. A report without measured data isn't sent. |
+| `console_rs/src/operations_report.rs` and `console_rs/src/domains/evidence/operations_report_api.rs` | The operations and security report `operations-security-live`: a preview, and the same facts as Excel, PDF, and PowerPoint. |
+| `crates/adapters/fdai-report-studio` | Turns the investigation of Core into one set of facts and writes the three files from it. |
+
+**Operations and security report.** Core answers with the investigation; the Console never writes its
+own findings. The report follows these rules:
+
+- **Same numbers:** all three files come from one set of facts. The Console reads the finished files
+  again and releases none when a number or an ID differs.
+- **Empty stays visible:** a part without data is listed with the reason, never as zero.
+- **Entries:** a Contributor or higher sets the owner and the due date of an action, or reports it as
+  done. It counts as done only when a record in Azure proves it.
+- **Hidden names:** an edition for sharing replaces accounts, resources, subscriptions, and addresses
+  with numbers. No file is released while a hidden name is still readable in it.
+- **Nothing stored:** finished files stay in memory for 20 minutes, only for the person who made them.
+- **By mail:** a schedule can attach the three files. The scheduler has no signed-in person, so the
+  Console uses the random `FDAI_OPERATOR_CONTROL_TOKEN` that every installation already keeps in its
+  Key Vault and reads through managed identity. For a request without a person, Core accepts it only
+  for reading the cases, and only when the request also carries the header `x-fdai-purpose:
+  scheduled-report`. Forwarders of the Console attach the token but never this header. The records of a
+  case and every entry still need a person. When Core refuses, the mail is recorded as skipped with the
+  reason.
+- **Recipients outside:** the form suggests hidden names when a recipient uses another mail domain than
+  the signed-in person. It doesn't block the schedule.
+- **Creators who left:** the list marks a schedule when the directory confirms that the account of its
+  creator is deleted or disabled. The mails go on until a person pauses or deletes the schedule.
 
 The older browser app in `console/` still has a renderer for the 38 widget types in
 [`widget-capabilities.json`](../../../rule-catalog/reports/widget-capabilities.json), but no service

@@ -18,7 +18,7 @@ translation_revised: 2026-11-04
 
 1. **운영 준비:** FDAI가 이 서비스를 관찰하고, 결정하고, 되돌리고, 기록하고, 측정할 수 있는가?
 2. **목표와의 연결:** 작업이 어떤 목표를 지켰고, 측정한 결과가 그 목표를 움직였는가?
-3. **통제:** 작업이 정책, 승인, 되돌리기, 승격 규칙 안에 있었는가?
+3. **통제:** 작업이 정책, 승인, 되돌리기, 실제 적용 전환 규칙 안에 있었는가?
 
 ![한눈에 보는 설계. 주요 단계는 BusinessService and Workload, Operational Objective, DecisionCase and ExpectedEffect, ActionRun, ObservedOutcome, Measured outcome, Readiness evidence, Outcome Assurance projection, Guard and promotion evidence, Read-only console입니다.](../../diagrams/generated/fdai-roadmap-architecture-outcome-assurance-01.ko.svg)
 
@@ -108,6 +108,6 @@ Rust 버전에서는 모든 단계가 남아 있습니다. 이벤트의 95% 이�
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/architecture/outcome-assurance.md) |
 | KPI 권한과 기준선 규칙 | [goals-and-metrics-ko.md](goals-and-metrics-ko.md) |
 | 기존 목표와 결과 모델 | [operating-ontology-ko.md](operating-ontology-ko.md) |
-| 액션 안전성과 승격 계약 | [action-ontology-ko.md](../decisioning/action-ontology-ko.md) |
+| 액션 안전성과 실제 적용 전환 계약 | [action-ontology-ko.md](../decisioning/action-ontology-ko.md) |
 | Dev-to-ops 준비 상태 근거 | [operational-readiness-ko.md](../operations/operational-readiness-ko.md) |
 | 읽기 전용 콘솔 경계 | [operator-console-ko.md](../interfaces/operator-console-ko.md) |

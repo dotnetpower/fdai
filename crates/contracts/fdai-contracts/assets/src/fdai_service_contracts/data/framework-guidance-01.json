@@ -589,7 +589,7 @@
           {
             "detail": {
               "en": "Create a plan from the approved revision and inspect unexpected drift.",
-              "ko": "승인된 리비전으로 계획을 만들고 예상치 못한 드리프트를 확인합니다."
+              "ko": "승인된 리비전으로 계획을 만들고 예상치 못한 차이를 확인합니다."
             },
             "id": "evidence",
             "label": {
@@ -675,7 +675,7 @@
       "verification_steps": [
         {
           "en": "Create a plan from the approved revision and inspect unexpected drift.",
-          "ko": "승인된 리비전으로 계획을 만들고 예상치 못한 드리프트를 확인합니다."
+          "ko": "승인된 리비전으로 계획을 만들고 예상치 못한 차이를 확인합니다."
         },
         {
           "en": "Check every required item (all mode), its producer, scope, freshness, completeness and required approval roles against the pinned specification.",

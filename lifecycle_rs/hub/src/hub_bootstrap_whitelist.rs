@@ -590,7 +590,7 @@ fn resource_plan(input: &NetworkWhitelistInput<'_>, cloud: &CloudEndpoints) -> V
             "deploy-only",
             "deterministic",
             "Only needed during initial deploy or Phase 2 Entra binding.",
-            "초기 배포 및 2단계 Entra 바인딩 시점에만 필요합니다.",
+            "초기 배포 및 2단계 Entra 연결 시점에만 필요합니다.",
         ));
 
         rules.extend(crate::hub_bootstrap_egress::egress_rules(input, cloud, &release_hub_host));

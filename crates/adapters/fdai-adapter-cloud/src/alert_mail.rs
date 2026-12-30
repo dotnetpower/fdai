@@ -9,10 +9,13 @@
 use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
 use serde_json::Value;
 
+pub mod chat;
 mod digest;
 mod levels;
+mod service_health;
 pub use digest::{example_digest_alerts, render_digest_mail, DigestMail};
 pub use levels::{MailLevels, MailTiming, DIGEST_HOURS, RECENT_COUNTS_SQL, SEVERITIES};
+pub use service_health::{affected_rows, HealthFacts, ResourceAnswer};
 
 const MAX_SUBJECT_CHARS: usize = 180;
 const FONT: &str = "'Segoe UI','Malgun Gothic','Apple SD Gothic Neo',Helvetica,Arial,sans-serif";
@@ -423,6 +426,9 @@ fn frame(f: &Frame<'_>) -> String {
 
 /// The title to show and the check behind it.
 fn headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
+    if let Some(health) = service_health::read(alert) {
+        return (health.title, alert.source.trim());
+    }
     let full = match one_line(alert.title) {
         title if title.is_empty() => one_line(alert.kind),
         title => title,
@@ -446,7 +452,9 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
         || (!alert.resource_id.trim().is_empty()
             && summary.ends_with(&format!(" on {}", alert.resource_id.trim())));
     // Many findings only repeat "<rule> on <resource>". Say what the check decided instead.
+    let health = service_health::read(alert);
     let lead = match source {
+        _ if health.is_some() => health.as_ref().map_or("", |health| health.lead),
         _ if !repeats => summary,
         "azure_policy" => lang.pick(
             "Azure Policy가 이 리소스를 정책 미준수로 판정했습니다.",
@@ -458,7 +466,8 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
         ),
         _ => "",
     };
-    let target = resource(alert.resource_id);
+    // An Azure event is not a resource. Its rows name what it affects.
+    let target = resource(if health.is_some() { "" } else { alert.resource_id });
     let detail = [
         target.kind.map(|kind| type_label(kind, lang)),
         target.group,
@@ -467,7 +476,7 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
-    let rule = alert.rule.map(str::trim).unwrap_or_default();
+    let rule = alert.rule.map(str::trim).filter(|_| health.is_none()).unwrap_or_default();
     // Findings name the rule that judged the resource. Other alerts name a guard or an action to take.
     let judged_by_rule = matches!(
         source,
@@ -479,13 +488,13 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     } else {
         lang.pick("권장 조치", "Suggested action")
     };
-    let rows: Vec<(&str, String)> = [
+    let affected = health.map(|health| health.rows).unwrap_or_default();
+    let rows: Vec<(&str, String)> = affected.into_iter().chain([
         (lang.pick("판단 근거", "Reported by"), source_label(source, lang).to_string()),
         (rule_label, rule.to_string()),
         (lang.pick("발견 시각", "Found at"), time_text(alert.observed_at, lang)),
         (lang.pick("알림 번호", "Alert ID"), alert.alert_id.to_string()),
-    ]
-    .into_iter()
+    ])
     .filter(|(_, value)| !value.is_empty())
     .collect();
     let link = is_link(alert.console_url).then_some(alert.console_url);

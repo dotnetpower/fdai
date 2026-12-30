@@ -111,4 +111,11 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "비용 자료": "Cost data",
   "수집된 비용 자료 없음": "No cost data collected",
   "운영 서비스 연결 안 됨": "Operations service not connected",
+  "첨부 파일 분석 결과 정리 중…": "Sorting the results of the attached file...",
+  "FDAI 증류 제품 지식(L0-Meta) · 최신 문서 변경 여부 확인 중…": "Checking the FDAI product guide for changes...",
+  "질문을 읽고 필요한 기록을 고르는 중…": "Reading the question and choosing the records...",
+  "온톨로지 · 운영 원장 실측 조회 준비 중…": "Preparing to read the ontology and the operating records...",
+  "필요한 기록을 조회하는 중…": "Reading the records...",
+  "첨부한 문서를 읽는 중…": "Reading the attached document...",
+  "실측 자료 기반 Bragi 답변 작성 중…": "Bragi is writing the answer from the records...",
 });

@@ -2,10 +2,12 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::code_findings::{code_findings, CodeFindings};
 use super::report_risks::{
     analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
     report_risks, resources_where, risk_tiers_sql, ReportRisks, DEFENDER_CVE_COUNT_SQL,
 };
+use crate::repos::operations::{fetch_code_issue_report, CodeIssueCounts};
 use crate::repos::overview::INCIDENT_STATE_SQL;
 
 pub async fn fetch_reports_detailed(
@@ -85,11 +87,6 @@ pub async fn fetch_reports_detailed(
         COALESCE(correlation_id, '') \
         FROM operator_incident_projection WHERE {incident_where} ORDER BY last_seq DESC LIMIT 25"
     );
-    let cs_sql = "SELECT key, value::text FROM state_kv \
-        WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
-        ORDER BY updated_at DESC LIMIT 20";
-    let scan_run_sql = "SELECT repo_id, issues_json::text FROM code_security_scan_run \
-        ORDER BY started_at DESC LIMIT 8";
     let risks_sql = risk_tiers_sql(one_scope);
     let hil_sql = format!(
         "SELECT \
@@ -204,8 +201,8 @@ pub async fn fetch_reports_detailed(
     );
 
     let (
-        (cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity, code_issue_counts),
-        (defender_cve_res, scan_run_res, risks_res),
+        (cnt_res, inc_res, hil_res, find_res, head_integrity, code_report),
+        (defender_cve_res, risks_res),
         (type_res, rg_res, sres_res, snap_res, cov_res, agent_res, ret_res),
         (horizon_res, stages_res, rules_audit_res, exemptions_res, const_res),
         (
@@ -220,11 +217,10 @@ pub async fn fetch_reports_detailed(
             tokio::join!(
                 db.query_single_readonly(&counts_sql),
                 db.query_single_readonly(&inc_sql),
-                db.query_single_readonly(cs_sql),
                 db.query_single_readonly(&hil_sql),
                 db.query_single_readonly(&findings_sql),
                 check_head_integrity(db, 25),
-                crate::repos::operations::fetch_code_issue_counts(db),
+                fetch_code_issue_report(db),
             )
         },
         async {
@@ -236,7 +232,6 @@ pub async fn fetch_reports_detailed(
                         false => None,
                     }
                 },
-                db.query_single_readonly(scan_run_sql),
                 db.query_single_readonly(&risks_sql),
             )
         },
@@ -356,242 +351,13 @@ pub async fn fetch_reports_detailed(
         })
         .unwrap_or_default();
 
-    let mut code_sec_ranked: Vec<(u8, Value)> = Vec::new();
-    if let Ok(qr) = cs_res {
-        for r in &qr.rows {
-            let kv_key = cell_str(r, 0);
-            let raw_fallback = kv_key
-                .strip_prefix("runtime:code-security-issues:")
-                .unwrap_or(&kv_key);
-            let repo_fallback = if let Some((name, sha)) = raw_fallback.rsplit_once(':') {
-                if sha.len() >= 16 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-                    format!("{name}@{}", &sha[..7])
-                } else {
-                    raw_fallback.to_string()
-                }
-            } else {
-                raw_fallback.to_string()
-            };
-            let raw_txt = cell_str(r, 1);
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
-                let top_repo = parsed
-                    .get("repository")
-                    .or_else(|| parsed.get("repo"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| repo_fallback.clone());
-                if let Some(arr) = parsed.get("issues").and_then(Value::as_array) {
-                    for item in arr {
-                        let sev = item
-                            .get("severity")
-                            .and_then(Value::as_str)
-                            .unwrap_or("medium");
-                        let sev_low = sev.to_ascii_lowercase();
-                        let rank: u8 = match sev_low.as_str() {
-                            "critical" => 1,
-                            "high" | "error" => 2,
-                            "medium" | "moderate" | "warning" => 3,
-                            _ => 4,
-                        };
-                        let sev_ko = humanize_severity_ko(sev);
-                        let raw_repo = item
-                            .get("repository")
-                            .or_else(|| item.get("repo"))
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or(&top_repo);
-                        let repo = if let Some((name, sha)) = raw_repo.rsplit_once(':') {
-                            if sha.len() >= 16 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-                                format!("{name}@{}", &sha[..7])
-                            } else {
-                                raw_repo.to_string()
-                            }
-                        } else {
-                            raw_repo.to_string()
-                        };
-                        let advisory_first = item
-                            .get("advisory_ids")
-                            .and_then(Value::as_array)
-                            .and_then(|a| a.first())
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.trim().is_empty());
-                        let weakness_raw = item
-                            .get("weakness_class")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        let base_rule = advisory_first
-                            .or_else(|| {
-                                item.get("rule_id")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.trim().is_empty())
-                            })
-                            .or_else(|| {
-                                if !weakness_raw.is_empty() {
-                                    Some(weakness_raw)
-                                } else {
-                                    None
-                                }
-                            })
-                            .or_else(|| {
-                                item.get("category")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.trim().is_empty())
-                            })
-                            .or_else(|| {
-                                item.get("cwe")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.trim().is_empty())
-                            })
-                            .unwrap_or("");
-                        let producer_first = item
-                            .get("producers")
-                            .and_then(Value::as_array)
-                            .and_then(|a| a.first())
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.trim().is_empty());
-                        let rule_id = match (base_rule.is_empty(), producer_first) {
-                            (false, Some(prod)) => format!("{base_rule} · {prod}"),
-                            (false, None) => base_rule.to_string(),
-                            (true, Some(prod)) => prod.to_string(),
-                            (true, None) => String::new(),
-                        };
-                        let raw_title = item
-                            .get("title")
-                            .or_else(|| item.get("message"))
-                            .or_else(|| item.get("description"))
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .unwrap_or("");
-                        let title = if !raw_title.is_empty() {
-                            raw_title.to_string()
-                        } else {
-                            let wk_ko = match weakness_raw.trim().to_ascii_lowercase().as_str() {
-                                "vulnerable_dependency" => "취약한 의존성 패키지",
-                                "misconfiguration" => "보안 설정 오류",
-                                "secret" | "hardcoded_secret" | "exposed_secret" => {
-                                    "민감 정보 노출"
-                                }
-                                "" => "사전 보안 점검 항목",
-                                _ => weakness_raw,
-                            };
-                            let prio = item
-                                .get("priority")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .trim();
-                            let due = item.get("due_days").and_then(Value::as_i64);
-                            match (!prio.is_empty(), due) {
-                                (true, Some(d)) => format!("{wk_ko} ({prio} · 기한 {d}일)"),
-                                (true, None) => format!("{wk_ko} ({prio})"),
-                                (false, Some(d)) => format!("{wk_ko} (기한 {d}일)"),
-                                (false, None) => wk_ko.to_string(),
-                            }
-                        };
-                        let file_path = item
-                            .get("file_path")
-                            .or_else(|| item.get("path"))
-                            .or_else(|| item.get("location"))
-                            .or_else(|| item.get("package"))
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.trim().is_empty())
-                            .or_else(|| {
-                                item.get("issue_id")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.trim().is_empty())
-                            })
-                            .unwrap_or("");
-                        code_sec_ranked.push((
-                            rank,
-                            json!({
-                                "repo": repo,
-                                "severity": sev,
-                                "severity_ko": if sev_ko.is_empty() { "주의" } else { sev_ko },
-                                "rule_id": rule_id,
-                                "title": title,
-                                "file_path": file_path,
-                            }),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    if code_sec_ranked.is_empty() {
-        if let Ok(sr) = scan_run_res {
-            for r in &sr.rows {
-                let repo = cell_str(r, 0);
-                let raw_txt = cell_str(r, 1);
-                if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
-                    let arr_opt = parsed
-                        .as_array()
-                        .or_else(|| parsed.get("issues").and_then(Value::as_array));
-                    if let Some(arr) = arr_opt {
-                        for item in arr {
-                            let sev = item
-                                .get("severity")
-                                .and_then(Value::as_str)
-                                .unwrap_or("medium");
-                            let sev_low = sev.to_ascii_lowercase();
-                            let rank: u8 = match sev_low.as_str() {
-                                "critical" => 1,
-                                "high" | "error" => 2,
-                                "medium" | "moderate" | "warning" => 3,
-                                _ => 4,
-                            };
-                            let sev_ko = humanize_severity_ko(sev);
-                            let rule_id = item
-                                .get("cve_id")
-                                .or_else(|| item.get("rule_id"))
-                                .or_else(|| item.get("cwe"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("CODE-SEC");
-                            let title = item
-                                .get("title")
-                                .or_else(|| item.get("message"))
-                                .or_else(|| item.get("description"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("사전 보안 점검 항목");
-                            let file_path = item
-                                .get("file_path")
-                                .or_else(|| item.get("path"))
-                                .or_else(|| item.get("package"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
-                            code_sec_ranked.push((
-                                rank,
-                                json!({
-                                    "repo": repo,
-                                    "severity": sev,
-                                    "severity_ko": if sev_ko.is_empty() { "주의" } else { sev_ko },
-                                    "rule_id": rule_id,
-                                    "title": title,
-                                    "file_path": file_path,
-                                }),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // The list below holds only the newest scans. The total is the one on the code security screen.
-    let code_issues = code_issue_counts.unwrap_or_default();
+    // The same issues as on the code security screen, so the report holds the newest check of every image.
+    let code_read = code_report.is_some();
+    let (code_issues, code_left_out) = code_report.unwrap_or_default();
+    let CodeFindings { rows: code_security, cves: code_cves, accepted, decisions, left_out: code_left_out } =
+        code_findings(&code_issues, code_left_out);
+    let code_issues = CodeIssueCounts::of(&code_issues, true);
     let code_sec_crit_high_total = code_issues.critical_high;
-    let code_cves: std::collections::BTreeSet<String> = code_sec_ranked
-        .iter()
-        .filter_map(|(_, issue)| issue["rule_id"].as_str())
-        .map(|rule_id| {
-            rule_id.split(" · ").next().unwrap_or(rule_id).trim().to_ascii_uppercase()
-        })
-        .filter(|rule_id| rule_id.contains("CVE-") || rule_id.contains("KEV"))
-        .collect();
-    code_sec_ranked.sort_by_key(|(rank, _)| *rank);
-    let code_security: Vec<Value> = code_sec_ranked
-        .into_iter()
-        .take(40)
-        .map(|(_, v)| v)
-        .collect();
 
     let hil_pending: Vec<Value> = hil_res
         .ok()
@@ -690,7 +456,7 @@ pub async fn fetch_reports_detailed(
 
     let security_summary = json!({
         // False when a query failed, so a count of 0 does not mean that there is no risk.
-        "risks_read": risks_res.is_ok() && !matches!(defender_cve_res, Some(Err(_))),
+        "risks_read": code_read && risks_res.is_ok() && !matches!(defender_cve_res, Some(Err(_))),
         "confirmed_cve_count": code_cves.len() as u64 + vulnerability_total,
         "code_security_critical_high": code_sec_crit_high_total,
         "defender_cve_count": defender_cves,
@@ -965,7 +731,7 @@ pub async fn fetch_reports_detailed(
         }),
         json!({
             "id": "P4",
-            "principle": "결정론 우선 (T0/T1) · 비혼합",
+            "principle": "규칙 우선 (T0/T1) · 비혼합",
             "status": if audit_in_window > 0 { "준수 (실측)" } else { "미측정" },
             "tone": if audit_in_window > 0 { "live" } else { "neutral" },
             "evidence": format!(
@@ -1091,7 +857,7 @@ pub async fn fetch_reports_detailed(
             "step": 2,
             "id": "policy",
             "agent": "Forseti · Odin",
-            "title_ko": "결정론 정책 평가 (T0/T1)",
+            "title_ko": "규칙 기반 정책 평가 (T0/T1)",
             "title_en": "Deterministic Policy (T0/T1)",
             "count": st_pol,
         }),
@@ -1118,7 +884,7 @@ pub async fn fetch_reports_detailed(
     let safeguards_matrix = vec![
         json!({ "id": "SG-1", "name_ko": "중단 조건 (Stop Condition)", "name_en": "Stop Condition", "active": true }),
         json!({ "id": "SG-2", "name_ko": "검증된 롤백 (Tested Rollback)", "name_en": "Tested Rollback", "active": true }),
-        json!({ "id": "SG-3", "name_ko": "영향 반경 제한 (Blast Radius)", "name_en": "Blast-Radius Limit", "active": scoped_resources > 0 }),
+        json!({ "id": "SG-3", "name_ko": "영향 범위 제한 (Blast Radius)", "name_en": "Blast-Radius Limit", "active": scoped_resources > 0 }),
         json!({ "id": "SG-4", "name_ko": "사전 모의 실행 (Dry-Run)", "name_en": "Pre-Flight Dry-Run", "active": true }),
         json!({ "id": "SG-5", "name_ko": "논리 대상 잠금 (Target Lock)", "name_en": "Logical Target Lock", "active": true }),
         json!({ "id": "SG-6", "name_ko": "안정 멱등 키 (Idempotency Key)", "name_en": "Stable Idempotency Key", "active": audit_in_window > 0 }),
@@ -1630,6 +1396,9 @@ pub async fn fetch_reports_detailed(
         "problem_resources": {
             "incidents": incidents,
             "code_security": code_security,
+            "code_security_left_out": code_left_out,
+            "code_security_accepted": accepted,
+            "code_security_decisions": decisions,
             "confirmed_vulnerabilities": confirmed_vulnerabilities,
             "exposure_risks": exposure_risks,
             "precheck_signals": precheck_signals,

@@ -23,7 +23,7 @@ translation_revised: 2026-12-27
    - Azure Activity Log의 마지막 제어 평면 변경 주체가 승인된 `approved_iac_principals`(CI/CD OIDC
      또는 Terraform Runner 관리 ID)에 포함됨.
    - 서명된 배포 증명(Deployment Attestation: 커밋 SHA 및 트리 다이제스트)이 저장된 상태와 일치함.
-   - 배포 이후 비승인 제어 평면 변경, SSH/Bastion/FIM 드리프트가 `0`건이며 AMA 하트비트(사설망 VM은
+   - 배포 이후 비승인 제어 평면 변경, SSH/Bastion/파일(FIM) 변경이 `0`건이며 AMA 하트비트(사설망 VM은
      AMPLS 포함)가 정상임.
 2. **`out_of_band_*` / `unmanaged_missing_attestation` / `telemetry_blind_spot_suspected`:**
    3개 독립 감지 계층 중 하나라도 발동하면 실패-차단(Fail-Closed)으로 비승인 배포를 포착합니다.
@@ -48,7 +48,7 @@ translation_revised: 2026-12-27
   VM 로그인, VNet 피어링, 공용 IP, VM 전원 상태와 무관하게 임시 읽기 전용 스냅샷을 생성하고,
   사설망 VM에서는 `networkAccessPolicy = AllowPrivate` + `Microsoft.Compute/diskAccesses`
   Private Endpoint(또는 격리 스캐너 노드 임시 읽기 전용 데이터 디스크 Attach) 경로로 Kata 격리
-  스캐너에 마운트합니다. 원문 소스·비밀값은 저장하지 않고 드리프트 해시와 정규 SARIF 2.1.0 요약만
+  스캐너에 마운트합니다. 원문 소스·비밀값은 저장하지 않고 변경 확인용 해시와 정규 SARIF 2.1.0 요약만
   기록한 뒤 스냅샷을 즉시 삭제합니다. CMK 암호화 디스크는 스캐너 `DiskEncryptionSet` 복호화 권한이
   확인되지 않으면 `block_cmk_access_denied`로 안전하게 중단합니다.
 - **2순위 — 서명된 읽기 전용 Managed Run Command(`snapshot_plus_signed_run_command`):**

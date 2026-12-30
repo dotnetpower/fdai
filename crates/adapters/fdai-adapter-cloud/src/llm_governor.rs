@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use crate::billed_model::BilledModel;
 use fdai_domain_core::llm_guardrails::{
     BudgetLimits, BudgetReservationGuard, InProcessBudgetLedger, LlmEnforcementMode,
     LlmInvocationContext, LlmPriorityLane, LlmTier, LlmWorkloadProfile, ModelPricingCatalog,
@@ -158,8 +159,8 @@ impl GlobalLlmGovernor {
 
         let def_limits = BudgetLimits::default();
         let limits = BudgetLimits {
-            hourly_token_cap: u64_cfg("hourly_token_cap", def_limits.hourly_token_cap),
-            daily_token_cap: u64_cfg("daily_token_cap", def_limits.daily_token_cap),
+            hourly_token_cap: lowered_by("FDAI_LLM_HOURLY_TOKEN_LIMIT", u64_cfg("hourly_token_cap", def_limits.hourly_token_cap)),
+            daily_token_cap: lowered_by("FDAI_LLM_DAILY_TOKEN_LIMIT", u64_cfg("daily_token_cap", def_limits.daily_token_cap)),
             hourly_cost_microusd_cap: u64_cfg(
                 "hourly_cost_microusd_cap",
                 def_limits.hourly_cost_microusd_cap,
@@ -493,6 +494,7 @@ impl GlobalLlmGovernor {
         Ok(GovernorCallLease {
             governor: Arc::clone(self),
             model: model.to_string(),
+            billed: None,
             tier: ctx.tier,
             retry_key,
             est_prompt_tokens,
@@ -529,6 +531,7 @@ impl GlobalLlmGovernor {
 pub struct GovernorCallLease {
     governor: Arc<GlobalLlmGovernor>,
     model: String,
+    billed: Option<BilledModel>,
     tier: LlmTier,
     retry_key: String,
     est_prompt_tokens: u64,
@@ -544,6 +547,17 @@ impl GovernorCallLease {
     /// refund the call slot or bypass caller retry-storm failure accounting.
     pub fn mark_dispatched(&mut self) {
         self.dispatched = true;
+    }
+
+    /// The answer names the model that wrote it. The call counts at the price of that model.
+    pub fn answered_by(&mut self, model: Option<&str>) {
+        let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) else {
+            return;
+        };
+        if let Some(billed) = &mut self.billed {
+            billed.learn(model);
+        }
+        self.model = model.to_string();
     }
 
     pub fn finish_with_usage(
@@ -695,7 +709,7 @@ pub async fn admit_adapter_call(
     default_agent_id: &str,
     retry_scope_key: String,
     default_profile: LlmWorkloadProfile,
-    deployment: &str,
+    billed: &BilledModel,
     prompt_bytes: usize,
     max_output_tokens: u32,
 ) -> Result<GovernorCallLease, String> {
@@ -703,21 +717,19 @@ pub async fn admit_adapter_call(
         Some(scoped) => (scoped.agent_id, scoped.profile),
         None => (default_agent_id.to_string(), default_profile),
     };
-    let tier = LlmTier::from_model_or_profile(deployment);
+    // A call to a model is never a rule, whatever the name of the deployment says.
+    let tier = LlmTier::from_model_or_profile(billed.priced_as()).max(LlmTier::T1Lightweight);
     let seq = ADAPTER_CALL_SEQ.fetch_add(1, Ordering::Relaxed);
     let corr_id = format!("{agent_id}:req-{seq}");
     let mut ctx = LlmInvocationContext::for_workload(agent_id, corr_id, profile, tier);
     if !retry_scope_key.trim().is_empty() {
         ctx.idempotency_key = retry_scope_key;
     }
-    global_llm_governor()
-        .admit(
-            &ctx,
-            deployment,
-            estimate_prompt_tokens(prompt_bytes),
-            max_output_tokens,
-        )
-        .await
+    let mut lease = global_llm_governor()
+        .admit(&ctx, billed.priced_as(), estimate_prompt_tokens(prompt_bytes), max_output_tokens)
+        .await?;
+    lease.billed = Some(billed.clone());
+    Ok(lease)
 }
 
 /// Extracts only `/choices/0/delta/content` text from raw SSE lines so repetitive JSON envelopes
@@ -1017,7 +1029,7 @@ pub fn clamp_raw_openai_payload(payload: &mut serde_json::Value, tier: LlmTier) 
 
 pub fn parse_sse_chunks_and_settle(
     text: &str,
-    lease: GovernorCallLease,
+    mut lease: GovernorCallLease,
     record_cache_fn: fn(Option<u64>, Option<u64>),
     extract_cached_fn: fn(&serde_json::Value) -> Option<u64>,
 ) -> Vec<String> {
@@ -1034,6 +1046,7 @@ pub fn parse_sse_chunks_and_settle(
                 continue;
             }
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(d) {
+                lease.answered_by(v.get("model").and_then(serde_json::Value::as_str));
                 if v.get("usage").is_some() {
                     let pt = v.pointer("/usage/prompt_tokens").and_then(serde_json::Value::as_u64);
                     let comp = v.pointer("/usage/completion_tokens").and_then(serde_json::Value::as_u64);
@@ -1068,6 +1081,7 @@ pub fn parse_sse_chunks_and_settle(
     }
     if chunks.is_empty() {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+            lease.answered_by(v.get("model").and_then(serde_json::Value::as_str));
             if let Some(msg) = v
                 .pointer("/choices/0/message/content")
                 .and_then(serde_json::Value::as_str)
@@ -1162,6 +1176,15 @@ const fn mode_to_u8(m: LlmEnforcementMode) -> u8 {
     }
 }
 
+/// An administrator can lower a limit of the policy in the settings, and never raise it there.
+fn lowered_by(setting: &str, policy: u64) -> u64 {
+    lower_of(fdai_contracts::runtime_settings::var(setting).ok().as_deref(), policy)
+}
+
+fn lower_of(saved: Option<&str>, policy: u64) -> u64 {
+    saved.and_then(|text| text.trim().parse::<u64>().ok()).filter(|own| *own > 0).map_or(policy, |own| own.min(policy))
+}
+
 fn load_guardrail_policy_json() -> Option<serde_json::Value> {
     let env_path = std::env::var("FDAI_LLM_GUARDRAILS_POLICY_PATH")
         .ok()
@@ -1202,6 +1225,21 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    #[test]
+    fn a_setting_lowers_a_limit_and_never_raises_it() {
+        assert_eq!(lower_of(Some("3000000"), 10_000_000), 3_000_000);
+        for ignored in [Some("90000000"), Some("0"), Some("many"), None] {
+            assert_eq!(lower_of(ignored, 10_000_000), 10_000_000);
+        }
+        let policy = load_guardrail_policy_json().unwrap_or_default();
+        let limits = BudgetLimits::default();
+        for (name, setting, default) in [("hourly_token_cap", "FDAI_LLM_HOURLY_TOKEN_LIMIT", limits.hourly_token_cap), ("daily_token_cap", "FDAI_LLM_DAILY_TOKEN_LIMIT", limits.daily_token_cap)] {
+            assert_eq!(policy["layer2_runtime_governor"][name], default, "{name}");
+            let spec = fdai_contracts::runtime_settings::catalog().get(setting).expect("in the settings");
+            assert_eq!(spec.default.as_deref(), Some(default.to_string().as_str()));
+        }
+    }
+
     #[tokio::test]
     async fn global_governor_singleton_hotpath_latency_and_shadow_zero_impact() -> Result<(), String> {
         let g1 = global_llm_governor();
@@ -1235,6 +1273,28 @@ mod tests {
             "hotpath admission must stay sub-millisecond, got {per_call_us}us"
         );
         assert_eq!(gov.telemetry_snapshot().enforced_blocks_total, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_call_counts_at_the_price_of_the_model_that_answered() -> Result<(), String> {
+        // One million input tokens cost 15 dollars at the highest price and 25 cents with a small model.
+        let spent_after = |answered: Option<&'static str>| async move {
+            let limits = BudgetLimits::default();
+            let wait = Duration::from_millis(50);
+            let gov = Arc::new(GlobalLlmGovernor::new(LlmEnforcementMode::Enforce, limits, 6, 32, 6, wait, 120, 12));
+            let ctx = LlmInvocationContext::for_workload(
+                "Bragi", "price-01", LlmWorkloadProfile::InteractiveChat, LlmTier::T1Lightweight,
+            );
+            let mut lease = gov.admit(&ctx, "main-chat", 500, 512).await?;
+            lease.answered_by(answered);
+            lease.finish_with_usage(Some(1_000_000), Some(10), None, 40, true);
+            Ok::<_, String>(gov.ledger.daily_utilization_pct(now_epoch_secs()))
+        };
+        // The daily limit is 100 dollars.
+        assert_eq!(spent_after(None).await?, 15, "a hidden model counts at the highest price");
+        assert_eq!(spent_after(Some("claude-opus-4")).await?, 15);
+        assert!(spent_after(Some("gpt-6-luna-2026-09-22")).await? <= 1);
         Ok(())
     }
 

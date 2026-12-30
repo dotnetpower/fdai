@@ -11,8 +11,10 @@
   <style>
 /* @include: components/summary-primitives.css */
 /* @include: governance/style.css */
+/* @include: governance/ontology-screen.css */
 /* @include: governance/rules-screen.css */
 /* @include: governance/criteria-screens.css */
+/* @include: governance/system-map.css */
 /* @include: components/mandatory-monitoring.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
@@ -52,7 +54,7 @@
       <span class="breadcrumb-sep" aria-hidden="true">/</span>
       <span id="activePanelTitle">운영 규칙</span>
     </h2>
-    <p class="page-subtitle" id="activePanelSubtitle">운영 규칙 · 자동 및 AI 처리 비율 · 온톨로지 및 관리 범위 · 변경 영향 분석 · 자동화 적용 심사 · 자동화 편집기 · 지식 관리</p>
+    <p class="page-subtitle" id="activePanelSubtitle">운영 규칙 · 자동 및 AI 처리 비율 · 온톨로지 및 관리 범위 · 변경 영향 분석 · 자동화 적용 심사 · 지식 관리</p>
   </div>
   <div class="page-head-actions">
     <span class="cs-badge tone-neutral" id="govLiveStatusBadge" role="button" tabindex="0" aria-live="polite" aria-label="거버넌스 실측 상태 확인 및 현재 화면 수동 새로고침" data-ut-tip="거버넌스 Pure-Rust API 실측 상태 (클릭하면 현재 화면을 수동 새로고침합니다)"><span class="cs-dot"></span>연결 확인 중</span>
@@ -147,10 +149,19 @@
 /* @include: governance/scripts/04a-knowledge-screens.js */
 /* @include: governance/scripts/04b-repositories.js */
 /* @include: governance/scripts/04-clear-doc-preview.js */
-/* @include: governance/scripts/05b-ontology-inspector.js */
-/* @include: governance/scripts/06-load-live-ontology-explore.js */
-/* @include: governance/scripts/07-hydrate-live-ontology.js */
-/* @include: governance/scripts/08-select-lineage-graph-node.js */
+    (() => {
+/* @include: governance/scripts/ontology/00-concepts.js */
+/* @include: governance/scripts/ontology/00-former-names.js */
+/* @include: governance/scripts/ontology/01-base.js */
+/* @include: governance/scripts/ontology/01b-rights.js */
+/* @include: governance/scripts/ontology/02-relations.js */
+/* @include: governance/scripts/ontology/03-lineage-data.js */
+/* @include: governance/scripts/ontology/04-lineage-picture.js */
+/* @include: governance/scripts/ontology/05-lists.js */
+/* @include: governance/scripts/ontology/06-trace.js */
+/* @include: governance/scripts/ontology/07-panels.js */
+/* @include: governance/scripts/ontology/08-start.js */
+    })();
 /* @include: governance/scripts/08b-drawer-address.js */
 /* @include: governance/scripts/08c-scope-screen.js */
 /* @include: governance/scripts/09-hydrate-live-architecture.js */
@@ -166,18 +177,31 @@
 /* @include: governance/scripts/criteria/03-policy-screen.js */
 /* @include: governance/scripts/criteria/04-impact-screen.js */
     })();
+    (() => {
+/* @include: governance/scripts/system-map/01-group.js */
+/* @include: governance/scripts/system-map/02-layout.js */
+/* @include: governance/scripts/system-map/03-screen.js */
+    })();
 /* @include: governance/scripts/11-handle-live-pulse.js */
     (() => {
 /* @include: governance/scripts/rules/01-core.js */
+/* @include: governance/scripts/rules/01b-sheet.js */
 /* @include: shared/rule-problems.js */
+/* @include: shared/alert-text.js */
+/* @include: shared/alert-actions.js */
 /* @include: governance/scripts/rules/02-words.js */
 /* @include: governance/scripts/rules/03-names.js */
 /* @include: governance/scripts/rules/04-data.js */
 /* @include: governance/scripts/rules/05-todo.js */
 /* @include: governance/scripts/rules/06-catalog.js */
 /* @include: governance/scripts/rules/07-lists.js */
+/* @include: governance/scripts/rules/07b-vuln.js */
 /* @include: governance/scripts/rules/08-panel.js */
 /* @include: governance/scripts/rules/08b-setup.js */
+/* @include: governance/scripts/rules/08b2-settings.js */
+/* @include: governance/scripts/rules/08c-watch.js */
+/* @include: governance/scripts/rules/08d-alerts.js */
+/* @include: governance/scripts/rules/08e-defender.js */
 /* @include: governance/scripts/rules/09-actions.js */
     })();
   </script>

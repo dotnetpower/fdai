@@ -29,6 +29,7 @@
         "ops.scale-in": ["처리 용량 줄이기", "Scale in"],
         "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],
         "remediate.add-waf-rule": ["WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"],
+        "ops.rollback-container-app": ["이전 리비전으로 되돌리기", "Return to an earlier revision"],
         "ops.deploy-waf-gateway": ["WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"],
         "tool.run-chaos-experiment": ["장애 대응 연습", "Run a resilience drill"],
       };

@@ -5,8 +5,8 @@ translation_revised: 2026-11-30
 ---
 # 컨텍스트 선택 정책
 
-이 문서는 경계가 있는 working 맥락 선택을 둘러싼 정책 경계를 소유합니다. 기존 결정론적
-작성기를 활성 기본값으로 유지하면서, 검토된 후보를 명시적인 근거 기반 승격 전에 shadow
+이 문서는 경계가 있는 working 맥락 선택을 둘러싼 정책 경계를 소유합니다. 기존 규칙 기반
+작성기를 활성 기본값으로 유지하면서, 검토된 후보를 명시적인 근거 기반 실제 적용 전환 전에 shadow
 모드에서 측정할 수 있게 합니다.
 
 > **상태(2026-12-27):** 설계만 있습니다. Rust 버전에는 컨텍스트 선택 정책, 작업 컨텍스트 작성기, shadow
@@ -16,7 +16,7 @@ translation_revised: 2026-11-30
 > summarization, 수집, 토큰 추정, 프롬프트 렌더링, 모델 호출, 답변 세대는 이 경계
 > 밖에 유지됩니다.
 >
-> **기본값.** `deterministic-tiered-v1@1.0.0`은 불변이며 권위를 가집니다. 승격된 후보가
+> **기본값.** `deterministic-tiered-v1@1.0.0`은 불변이며 권위를 가집니다. 실제 적용으로 전환된 후보가
 > 없으면 선택 항목과 `ContextManifest`는 이전 `compose_working_context` 동작과 byte-for-byte로
 > 동일하게 유지됩니다.
 
@@ -37,7 +37,7 @@ translation_revised: 2026-11-30
 | `ContextSelectionOutput` | 정렬된 선택 id와 기존 매니페스트 |
 | `ContextSelectionPolicy` | 순수 `select(input) -> output` 프로토콜 |
 | `DeterministicTieredPolicy` | 기존 tiered 작성기 어댑터 |
-| `execute_context_selection_policy` | 필수 결정론적 재생 및 불변식 래퍼 |
+| `execute_context_selection_policy` | 필수 항상 같은 결과의 재생 및 불변식 래퍼 |
 
 호출자가 계속 모든 I/O를 소유합니다. `assemble_turn_context`는 기존 수집 및
 operator-memory 경계로 항목을 준비하고 하나의 입력을 고정하며, 권위 있는 선택을
@@ -55,11 +55,11 @@ operator-memory 경계로 항목을 준비하고 하나의 입력을 고정하�
 - 같은 고정된 입력의 두 번째 실행에서 달라진 출력;
 - 모든 정책 exception.
 
-불변식 오류는 현재 요청을 실패 시 차단합니다. 승격된 후보가 원인이면 정책 권한이 해당
+불변식 오류는 현재 요청을 실패 시 차단합니다. 실제 적용으로 전환된 후보가 원인이면 정책 권한이 해당
 정책의 kill 전환을 engage하고 이후 요청을 위해 명시된 롤백 대상을 복원합니다. 실패
 출력은 프롬프트 렌더링이나 모델에 절대 도달하지 않습니다.
 
-## 레지스트리 및 승격
+## 레지스트리 및 실제 적용 전환
 
 정책 신원은 불변 쌍 `(policy_id, version)`입니다. `CapabilityRuntime`은
 `context_selection_policy` 참조 연결을 가지므로 기존 기능 레지스트리가 installation
@@ -70,12 +70,12 @@ operator-memory 경계로 항목을 준비하고 하나의 입력을 고정하�
 
 1. **비활성화된 설치.** 정확한 기능 연결과 정책 참조가 이미 활성여야 합니다.
 2. **Shadow 활성화.** 후보는 측정 가능해지지만 활성 출력에는 영향을 줄 수 없습니다.
-3. **명시적 승격.** 승격은 정확한 후보 버전, 하나 이상의 샘플과 불변식 실패 0을
+3. **명시적 실제 적용 전환.** 실제 적용 전환은 정확한 후보 버전, 하나 이상의 샘플과 불변식 실패 0을
    가진 timezone-aware 근거 구간, 그리고 현재 활성 정책을 롤백 대상으로 지정합니다.
 4. **Demote 또는 kill.** 검토된 회귀는 demote할 수 있습니다. 불변식 위반은 정책별 kill
    전환을 자동 engage하고 롤백합니다. stale 개정 번호는 갱신 race에서 패배합니다.
 
-권한은 자동 승격하지 않습니다. 또한 도구, 역할, ActionType, 작업 흐름, 모델 권한 또는
+권한은 자동 전환하지 않습니다. 또한 도구, 역할, ActionType, 작업 흐름, 모델 권한 또는
 실행기 신원을 넓힐 수 없습니다.
 
 ## Shadow 평가 및 근거
@@ -135,7 +135,7 @@ Operator Service는 workflow route family에서 이 화면을 제공합니다. t
 - 후보 exception 또는 시간 초과는 근거일 뿐 활성 선택을 바꾸지 않습니다.
 - 레지스트리 갱신 race는 새 개정 번호를 요구하며 last-writer-wins를 지원하지 않습니다.
 - Killed 정책은 별도로 구현된 검토된 복구 경로 없이는 shadow에 다시 진입할 수 없습니다.
-- Built-in 결정론적 정책은 대체 경로 롤백 대상으로 유지됩니다. 이 정책이 불변식을
+- Built-in 규칙 기반 정책은 대체 경로 롤백 대상으로 유지됩니다. 이 정책이 불변식을
   위반하더라도 검증을 우회하지 않고 선택이 실패 시 차단합니다.
 
 ## 관련 문서
@@ -146,4 +146,4 @@ Operator Service는 workflow route family에서 이 화면을 제공합니다. t
 | Working-context 계층과 프롬프트 계층 | [진화하는 시스템 프롬프트](prompt-composition-ko.md) |
 | 대화 지속성 및 assembly | [오퍼레이터 콘솔](../interfaces/operator-console-ko.md) |
 | 모듈 및 DI 경계 | [프로젝트 구조](../architecture/project-structure-ko.md) |
-| Shadow 및 승격 안전 | [보안 및 ID](../architecture/security-and-identity-ko.md) |
+| Shadow 및 실제 적용 전환 안전 | [보안 및 ID](../architecture/security-and-identity-ko.md) |

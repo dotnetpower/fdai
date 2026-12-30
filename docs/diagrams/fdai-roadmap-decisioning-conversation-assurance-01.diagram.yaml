@@ -14,8 +14,8 @@ locales:
   ko:
     title: 설계 요약
     description: 설계 요약에 대한 FDAI 흐름입니다.
-    alt: 설계 요약. 주요 단계는 최종 turn, 결정론적 검사, 평가 원장, 독립 평가자 A, 독립 평가자 B, 결정론적 reducer, 독립 중재자, Norns 실패 군집화, 제한된 정책 후보, 블라인드 이중
-      언어 재실행, shadow 및 canary, 자동 승격입니다.
+    alt: 설계 요약. 주요 단계는 최종 turn, 규칙 기반 검사, 평가 원장, 독립 평가자 A, 독립 평가자 B, 규칙 기반 reducer, 독립 중재자, Norns 실패 군집화, 제한된 정책 후보, 블라인드 이중
+      언어 재실행, shadow 및 canary, 자동 전환입니다.
 canvas:
   width: 1600
   height: 1200
@@ -33,7 +33,7 @@ nodes:
     shape: card
     label:
       en: Deterministic checks
-      ko: 결정론적 검사
+      ko: 규칙 기반 검사
   - id: ledger
     kind: process
     shape: card
@@ -66,7 +66,7 @@ nodes:
     shape: card
     label:
       en: Deterministic reducer
-      ko: 결정론적 reducer
+      ko: 규칙 기반 reducer
   - id: tie
     kind: process
     shape: card
@@ -105,7 +105,7 @@ nodes:
     shape: card
     label:
       en: Automatic promotion
-      ko: 자동 승격
+      ko: 자동 전환
     description:
       en: "When: Guard pass"
       ko: "조건: 보호 지표 통과"

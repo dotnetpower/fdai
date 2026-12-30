@@ -44,8 +44,8 @@
         $("slMailLevelsTitle").textContent = tr("어떤 알림을 메일로 받을까요?", "Which alerts should arrive by mail?");
         $("slMailLevelsLegend").textContent = $("slMailLevelsTitle").textContent;
         $("slMailLevelsDesc").textContent = tr(
-          "심각도마다 고르세요. 콘솔에는 모든 알림이 보입니다. Teams와 Slack 같은 다른 채널은 이 설정과 관계없이 심각과 높음을 받습니다.",
-          "Choose for each severity. The Console always shows every alert. Other channels such as Teams and Slack get critical and high alerts whatever you choose here.",
+          "심각도마다 고르세요. 콘솔에는 모든 알림이 보입니다. Teams, Slack, Telegram 같은 다른 채널은 이 설정과 관계없이 심각과 높음을 받습니다.",
+          "Choose for each severity. The Console always shows every alert. Other channels such as Teams, Slack and Telegram get critical and high alerts whatever you choose here.",
         );
         if (!$("slMailLevelsState").dataset.slStatusKo) $("slMailLevelsState").textContent = tr("변경 시 자동 저장", "Saved automatically");
         $("slMailLevels").disabled = !savable;

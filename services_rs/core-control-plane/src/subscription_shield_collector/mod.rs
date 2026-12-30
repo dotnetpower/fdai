@@ -167,6 +167,7 @@ mod agentic_multi_surface;
 mod live_extended_bridge;
 mod activity_log_reads;
 mod read_windows;
+pub(crate) use read_windows::is_partial;
 #[cfg(test)]
 mod tests;
 

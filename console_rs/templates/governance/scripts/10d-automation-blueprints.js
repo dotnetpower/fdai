@@ -52,7 +52,7 @@
     // The proposals carry one English sentence. Known ones get a short name in both languages.
     function govBpTitle(intent, isEn) {
       const s = String(intent || "").trim();
-      if (/^Verify daily inventory configuration baseline alignment/i.test(s)) return isEn ? "Daily configuration baseline check" : "일일 설정 기준선 점검";
+      if (/^Verify daily inventory configuration baseline alignment/i.test(s)) return isEn ? "Daily configuration baseline check" : "일일 기준 설정 점검";
       if (/^Inspect AKS cluster pod lifecycle/i.test(s)) return isEn ? "AKS cluster readiness check" : "AKS 클러스터 준비 상태 점검";
       return s;
     }
@@ -80,10 +80,11 @@
     }
 
     function openGovBlueprintInEditor(bp) {
-      window.FdaiParts.drawer.close();
-      window.__wfStudioLoadBlueprintDraft?.(bp);
-      if (typeof window.fdaiNavigatePanel === "function") window.fdaiNavigatePanel("workflow-builder");
-      else document.querySelector('[data-panel-tab="workflow-builder"]')?.click();
+      window.FdaiParts.drawer.closeThen(() => {
+        window.__wfStudioLoadBlueprintDraft?.(bp);
+        if (typeof window.fdaiNavigatePanel === "function") window.fdaiNavigatePanel("workflow-builder");
+        else document.querySelector('[data-panel-tab="workflow-builder"]')?.click();
+      });
     }
 
     function openGovBlueprintDrawer(bp, trigger) {

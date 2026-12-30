@@ -390,7 +390,7 @@
       },
       {
         name: tShield("새 위협에 맞춰 만든 규칙", "Rules made for new threats"),
-        sub: drOn ? tShield(`규칙 ${count(rules.length)}개 · 72시간 안에 살펴볼 CVE ${count(cves.length)}개`, `${count(rules.length)} rules · ${count(cves.length)} CVEs to look at within 72 hours`) : waiting,
+        sub: drOn ? tShield(`규칙 ${count(rules.length)}개 · 먼저 살펴볼 CVE ${count(cves.length)}개`, `${count(rules.length)} rules · ${count(cves.length)} CVEs to look at first`) : waiting,
         mark: drOn ? { text: tShield("동작 중", "Running"), tone: "live" } : none,
         attr: "dynamic-rules",
         open: (t, self) => guardDrawer({
@@ -399,7 +399,7 @@
           summary: drOn ? tShield("새 규칙은 먼저 지켜보기만 하고, 담당자가 승인한 뒤에 사용합니다.", "A new rule only watches first. It is used after a person approves it.") : [waiting + ".", tShield("위협 정보를 받으면 새 규칙과 살펴볼 CVE가 여기에 나옵니다.", "New rules and CVEs appear here once threat information is received.")],
           sections: drOn ? [
             { title: tShield("규칙", "Rules"), count: count(rules.length), list: rules.map((r) => ({ name: tShield(r.title_ko || r.title_en || r.pattern_id, r.title_en || r.pattern_id), badge: { text: ruleState(r)[0], tone: ruleState(r)[1] } })), empty: tShield("새로 만든 규칙이 없습니다.", "No new rules.") },
-            { title: tShield("72시간 안에 살펴볼 CVE", "CVEs to look at within 72 hours"), count: count(cves.length), list: cves.map((c) => ({ name: c })), empty: tShield("없습니다.", "None.") },
+            { title: tShield("먼저 살펴볼 CVE", "CVEs to look at first"), count: count(cves.length), list: cves.map((c) => ({ name: c })), empty: tShield("없습니다.", "None.") },
           ] : [],
           next: drOn && !cves.length ? null : { text: drOn ? tShield("쓰고 있는 제품의 CVE인지 확인하세요.", "Check whether the CVEs affect the products you use.") : tShield("위협 정보 수집이 켜져 있는지 확인하세요.", "Check that threat information is collected.") },
           context: { entity_kind: "rule" },

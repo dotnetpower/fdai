@@ -10,7 +10,7 @@ pub const AGENT_DUTIES: [(&str, &str); 15] = [
     ("Thor", "the only agent that starts a change, and only an approved one"),
     ("Forseti", "judges findings and signals by rules and risk, and never executes"),
     ("Huginn", "receives changes, signals, readings and cost"),
-    ("Heimdall", "finds unusual behavior and drift, checks the effect of changes, watches the agents"),
+    ("Heimdall", "finds unusual behavior and changed settings, checks the effect of changes, watches the agents"),
     ("Vidar", "prepares and requests the undo of a change"),
     ("Var", "asks people for approval and enforces who may answer"),
     ("Bragi", "tells people what they need to know: alerts and this chat"),

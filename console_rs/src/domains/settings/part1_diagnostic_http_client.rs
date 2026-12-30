@@ -293,6 +293,7 @@ pub fn router() -> Router<AppState> {
             get(api_settings_runtime_get).patch(api_settings_runtime_patch),
         )
         .route("/api/v1/settings/iam", get(api_settings_iam))
+        .route(crate::directory_search::URL, get(crate::directory_search::api_search))
         .route(
             "/api/v1/settings/iam/azure-groups",
             get(api_settings_iam_azure_groups_get).patch(api_settings_iam_azure_groups_patch),
@@ -336,6 +337,8 @@ pub fn router() -> Router<AppState> {
         .merge(super::part15_log_setup::router())
         .merge(super::part14_self_health::router())
         .merge(super::part15_diagnostic_file::router())
+        .merge(super::part16_vulnerability_data::router())
+        .merge(super::part17_firewall_needs::router())
         .route(
             "/api/v1/settings/telemetry-governance",
             get(api_settings_telemetry_governance_get),
@@ -417,6 +420,18 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/settings/integrations/a1-channel/teams-parse-link",
             post(api_settings_a1_teams_parse_link_post),
+        )
+        .route(
+            "/api/v1/settings/integrations/a1-channel/telegram-config",
+            post(api_settings_a1_telegram_config_post),
+        )
+        .route(
+            "/api/v1/settings/integrations/a1-channel/telegram-chats",
+            post(api_settings_a1_telegram_chats_post),
+        )
+        .route(
+            "/api/v1/settings/integrations/a1-channel/telegram-send-test",
+            post(api_settings_a1_telegram_send_test_post),
         )
         .route("/setup/mail-approval", get(page_graph_mail_approval))
         .route(
@@ -1504,6 +1519,7 @@ pub(super) async fn api_settings_models(
                 }
             }
             merge_models_catalog_and_verifiers(&mut payload);
+            super::part14d_limit_prices::add_limit_prices(&mut payload).await;
             let source = match (db_enriched, file_enriched) {
                 (true, true) => "operator-service+postgres+local-models",
                 (true, false) => "operator-service+postgres",
@@ -1541,6 +1557,7 @@ pub(super) async fn api_settings_models(
                 }
             }
             merge_models_catalog_and_verifiers(&mut db_data);
+            super::part14d_limit_prices::add_limit_prices(&mut db_data).await;
             return settings_json_response(
                 StatusCode::OK,
                 json!({

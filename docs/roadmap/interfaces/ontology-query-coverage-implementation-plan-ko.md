@@ -167,4 +167,4 @@ translation_revised: 2026-11-09
 | Rule-specific 의미 세대 | [Rule 의미 검색](../rules-and-detection/rule-semantic-retrieval-ko.md) |
 | Causal 가설 근거 및 종결 | [인과 인시던트 그래프](../rules-and-detection/causal-incident-graph-ko.md) |
 | Console 및 서술기 권한 | [FDAI Console 대화](operator-console-ko.md) |
-| 질문 논리 형식과 결정론적 추론 컴파일 | [온톨로지 추론 컴파일러](ontology-reasoning-compiler-ko.md) |
+| 질문 논리 형식과 규칙 기반 추론 컴파일 | [온톨로지 추론 컴파일러](ontology-reasoning-compiler-ko.md) |

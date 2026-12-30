@@ -151,7 +151,7 @@ pub(super) fn lineage_source_label_ko(sid: &str) -> String {
             "bragi" => "Bragi (대화·브리핑 서술)".to_string(),
             "norns" => "Norns (이력 회고·규칙 제안)".to_string(),
             "loki" => "Loki (카오스·복원력 검증)".to_string(),
-            _ => format!("FDAI 판테온 ({name})"),
+            _ => format!("FDAI 에이전트 ({name})"),
         };
     }
     match low.as_str() {
@@ -257,13 +257,13 @@ pub(super) fn classify_lineage_resource_type_and_domain(
             "등록 조치 유형".to_string()
         }
     } else if low_obj == "frameworkcontrol" {
-        "프레임워크 통제 기준".to_string()
+        "보안·운영 표준 항목".to_string()
     } else if low_obj == "benchmarkvalidation" {
-        "벤치마크 검증 기준".to_string()
+        "진단 시험 기준".to_string()
     } else if low_obj == "resourcetype" {
         "온톨로지 리소스 유형 정의".to_string()
     } else if low_obj == "diagnosticmechanism" {
-        "진단 메커니즘 정의".to_string()
+        "진단 방법 정의".to_string()
     } else if low_raw.contains("actiongroup") || low_id.contains("/actiongroups/") {
         "알림 작업 그룹 (Action Group)".to_string()
     } else if low_raw.contains("alert") || low_id.contains("alerts/") {
@@ -368,10 +368,10 @@ pub(super) fn classify_lineage_resource_type_and_domain(
             | "운영 실행 조치 유형"
             | "자동 교정 조치 유형"
             | "등록 조치 유형"
-            | "프레임워크 통제 기준"
-            | "벤치마크 검증 기준"
+            | "보안·운영 표준 항목"
+            | "진단 시험 기준"
             | "온톨로지 리소스 유형 정의"
-            | "진단 메커니즘 정의"
+            | "진단 방법 정의"
             | "리소스 유형"
     ) {
         ("dom-catalog", "거버넌스 · 조치 · 정책 메타")

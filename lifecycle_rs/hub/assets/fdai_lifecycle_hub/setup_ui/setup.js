@@ -273,11 +273,11 @@
     },
     bind_failure_not_resumable: {
       en: "The Phase-2 Entra bind failed on its own job; the deployed Hub is unchanged. Fix the bind cause and run Bind Entra again instead of resuming the deploy plan.",
-      ko: "Phase-2 Entra 바인딩이 별도 작업에서 실패했으며 배포된 Hub는 변경되지 않았습니다. 배포 계획을 재개하지 말고 원인을 해결한 뒤 'Entra 바인딩'을 다시 실행하세요.",
+      ko: "Phase-2 Entra 연결이 별도 작업에서 실패했으며 배포된 Hub는 변경되지 않았습니다. 배포 계획을 재개하지 말고 원인을 해결한 뒤 'Entra 연결'을 다시 실행하세요.",
     },
     hub_entra_bind_failed: {
       en: "Phase-2 Entra bind failed. The deployed Hub is unchanged; fix the cause shown below and run Bind Entra again.",
-      ko: "Phase-2 Entra 바인딩에 실패했습니다. 배포된 Hub는 변경되지 않았으니 아래 원인을 해결한 뒤 'Entra 바인딩'을 다시 실행하세요.",
+      ko: "Phase-2 Entra 연결에 실패했습니다. 배포된 Hub는 변경되지 않았으니 아래 원인을 해결한 뒤 'Entra 연결'을 다시 실행하세요.",
     },
     no_orphan_process_running: {
       en: "No orphaned deploy process is running anymore. Refresh status, then Resume from the retained checkpoint.",
@@ -982,7 +982,7 @@
     if (!bind || typeof bind !== "object" || typeof bind.status !== "string") return null;
     const ko = lang === "ko";
     const labels = ko
-      ? { running: "Entra 바인딩 진행 중", succeeded: "Entra 바인딩 완료", failed: "Entra 바인딩 실패" }
+      ? { running: "Entra 연결 진행 중", succeeded: "Entra 연결 완료", failed: "Entra 연결 실패" }
       : { running: "Entra bind running", succeeded: "Entra bind succeeded", failed: "Entra bind failed" };
     const phase = bind.status === "succeeded" ? "ready" : bind.status === "failed" ? "failed" : "working";
     const parts = [bind.job_id, bind.resource_group, bind.dry_run ? (ko ? "드라이런" : "dry-run") : ""].filter(Boolean);
@@ -1417,6 +1417,8 @@
     enrollment: "Installation does not enroll this target in managed lifecycle or prove managed-lifecycle readiness.",
     offline: "Offline installation is not supported in this screen. The existing signed offline CLI workflow remains unchanged.",
     footer: "Local session. Explicit approvals. Verified outcomes.",
+    licenseNote: "FDAI is provided under the Business Source License 1.1. Production use requires a commercial license from the FDAI contributors.",
+    licenseLink: "License text",
     idle: "Not started", working: "Working", reviewPhase: "Approval required", ready: "Verified ready", unverified: "Readiness not verified", dryRunVerified: "Dry-run verified",
     dryRunHeading: "Dry run", 
     dryRunPolicyUnknown: "Azure did not let this account test the resource group against Azure Policy, so a policy can still stop the installation. If that happens, this page shows the reason and you can continue from the same stage.",
@@ -2140,7 +2142,7 @@
     
     openConsole: "FDAI Console 열기", copyConsoleUrl: "주소 복사", copiedConsoleUrl: "복사됨!",
     consoleUnavailable: "안전한 HTTPS Console 주소가 없습니다. 진행하기 전에 배포 상태를 점검하세요.",
-    targetSubscription: "대상 구독", bindExecTitle: "Phase-2 Entra 바인딩 (별도 작업)",
+    targetSubscription: "대상 구독", bindExecTitle: "Phase-2 Entra 연결 (별도 작업)",
     orphanRunningTitle: "이전 배포가 아직 실행 중입니다",
     orphanRunningHelp: "이 Lifecycle Hub가 재시작되기 전에 시작된 배포 스크립트가 아직 실행 중입니다. 완료되거나 중지할 때까지 이어서 설치할 수 없습니다.",
     orphanLockedHelp: "다른 Lifecycle Hub 프로세스가 이 배포 체크포인트를 아직 보유하고 있습니다. 여기서 재개하기 전에 해당 Hub를 사용하거나 종료하세요. 그때까지 이어서 설치할 수 없습니다.",
@@ -2161,8 +2163,10 @@
     scope: "설치 범위", enrollment: "설치만으로 이 대상이 관리형 수명 주기에 등록되거나 관리형 수명 주기의 준비 완료가 검증되지는 않습니다.",
     offline: "이 화면은 오프라인 설치를 지원하지 않습니다. 기존의 서명된 오프라인 CLI 설치 절차는 그대로 유지됩니다.",
     footer: "로컬 세션. 명시적 승인. 결과 검증.",
+    licenseNote: "FDAI는 Business Source License 1.1로 제공됩니다. 운영 환경에서 사용하려면 FDAI 기여자의 상용 라이선스가 필요합니다.",
+    licenseLink: "라이선스 전문",
     idle: "시작 전", working: "진행 중", reviewPhase: "승인 대기", ready: "준비 완료 검증됨", unverified: "준비 완료 미검증", dryRunVerified: "드라이런 완료",
-    dryRunHeading: "드라이런", 
+    dryRunHeading: "드라이런",
     dryRunPolicyUnknown: "이 계정의 권한으로는 리소스 그룹이 Azure Policy에 맞는지 시험하지 못했습니다. 정책 때문에 설치가 멈출 수 있으며, 그때는 이 화면에 이유가 나오고 같은 단계부터 이어서 진행할 수 있습니다.",
     wlDisclosureTitle: "네트워크 · Private Endpoint · 방화벽 화이트리스트 미리보기",
     dryRunEnableLiveHint: "이 Hub에서 실제 Azure 리소스를 배포하려면 아래 명령으로 서버를 다시 시작하세요:",

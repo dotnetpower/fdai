@@ -121,7 +121,7 @@ test("L100 pitch deck uses diagram-led operating explanations in both locales", 
   assert.match(koreanContent, /계획 검증/);
   assert.match(koreanContent, /벡터 유사도 후보 검색/);
   assert.match(koreanContent, /T0/);
-  assert.match(koreanContent, /결정론적으로 검증/);
+  assert.match(koreanContent, /정해진 규칙대로 검증/);
   assert.match(koreanContent, /문서·매뉴얼/);
   assert.match(koreanContent, /depends_on/);
   assert.match(koreanContent, /Azure Kubernetes Service/);

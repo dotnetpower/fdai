@@ -83,7 +83,7 @@ fn items_of(body: &Value) -> Option<Vec<NormalWork>> {
         .collect()
 }
 
-fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
+pub(super) fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     let body = json!({ "domain": "governance", "error": governance_error_payload(code, message) });
     json_no_store_status(status, body)
 }

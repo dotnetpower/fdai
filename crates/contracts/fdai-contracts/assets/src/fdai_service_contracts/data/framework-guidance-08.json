@@ -590,7 +590,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -823,7 +823,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -1052,7 +1052,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -1277,7 +1277,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -1502,7 +1502,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -1727,7 +1727,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -1952,7 +1952,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -2189,7 +2189,7 @@
             "id": "configuration",
             "label": {
               "en": "Least privilege and JIT elevation",
-              "ko": "최소 권한 및 JIT 권한 승격 설계"
+              "ko": "최소 권한 및 JIT 권한 상승 설계"
             },
             "role": "configuration"
           },
@@ -2433,12 +2433,12 @@
           {
             "detail": {
               "en": "A reviewed configuration baseline defines expected security settings.",
-              "ko": "검토된 구성 기준선은 예상 보안 설정을 정합니다."
+              "ko": "검토된 기준 설정은 예상 보안 설정을 정합니다."
             },
             "id": "mechanism",
             "label": {
               "en": "Configuration drift and CVE scanner",
-              "ko": "구성 드리프트 및 취약점 스캔 경계"
+              "ko": "설정 변경 및 취약점 점검 범위"
             },
             "role": "dependency"
           },
@@ -2477,7 +2477,7 @@
       ],
       "rationale": {
         "en": "A reviewed configuration baseline defines expected security settings. In FDAI, PV-1 is assessed through artifact:mcsb-pv-1-control-evidence. Process phases: none; generation contract: none. The original example explains the control, not a new official requirement.",
-        "ko": "검토된 구성 기준선은 예상 보안 설정을 정합니다. FDAI는 PV-1을 artifact:mcsb-pv-1-control-evidence 항목으로 평가합니다. 절차 단계는 none, 세대 일치 규약은 none입니다. 직접 작성한 예시는 통제의 설명이며 새로운 공식 요구사항이 아닙니다."
+        "ko": "검토된 기준 설정은 예상 보안 설정을 정합니다. FDAI는 PV-1을 artifact:mcsb-pv-1-control-evidence 항목으로 평가합니다. 절차 단계는 none, 세대 일치 규약은 none입니다. 직접 작성한 예시는 통제의 설명이며 새로운 공식 요구사항이 아닙니다."
       },
       "schema_version": "1.0.0",
       "source_digest": "sha256:e78edbc04e809658b1982e5b104f946cf61f34696c7f78731c38b46e75e9478f",
@@ -2494,7 +2494,7 @@
       ],
       "summary": {
         "en": "A reviewed configuration baseline defines expected security settings.",
-        "ko": "검토된 구성 기준선은 예상 보안 설정을 정합니다."
+        "ko": "검토된 기준 설정은 예상 보안 설정을 정합니다."
       },
       "title": {
         "en": "Define and establish secure configurations",
@@ -2658,12 +2658,12 @@
           {
             "detail": {
               "en": "Drift assessment compares effective settings with the approved configuration baseline.",
-              "ko": "드리프트 평가는 실제 설정을 승인한 구성 기준선과 비교합니다."
+              "ko": "달라진 설정 평가는 실제 설정을 승인한 기준 설정과 비교합니다."
             },
             "id": "mechanism",
             "label": {
               "en": "Configuration drift and CVE scanner",
-              "ko": "구성 드리프트 및 취약점 스캔 경계"
+              "ko": "설정 변경 및 취약점 점검 범위"
             },
             "role": "dependency"
           },
@@ -2702,7 +2702,7 @@
       ],
       "rationale": {
         "en": "Drift assessment compares effective settings with the approved configuration baseline. In FDAI, PV-2 is assessed through artifact:mcsb-pv-2-control-evidence. Process phases: none; generation contract: none. The original example explains the control, not a new official requirement.",
-        "ko": "드리프트 평가는 실제 설정을 승인한 구성 기준선과 비교합니다. FDAI는 PV-2을 artifact:mcsb-pv-2-control-evidence 항목으로 평가합니다. 절차 단계는 none, 세대 일치 규약은 none입니다. 직접 작성한 예시는 통제의 설명이며 새로운 공식 요구사항이 아닙니다."
+        "ko": "달라진 설정 평가는 실제 설정을 승인한 기준 설정과 비교합니다. FDAI는 PV-2을 artifact:mcsb-pv-2-control-evidence 항목으로 평가합니다. 절차 단계는 none, 세대 일치 규약은 none입니다. 직접 작성한 예시는 통제의 설명이며 새로운 공식 요구사항이 아닙니다."
       },
       "schema_version": "1.0.0",
       "source_digest": "sha256:4fe054c03d52e5dd34c0ec4beb6d50d10546341d870f49b2863fbc347169d295",
@@ -2719,7 +2719,7 @@
       ],
       "summary": {
         "en": "Drift assessment compares effective settings with the approved configuration baseline.",
-        "ko": "드리프트 평가는 실제 설정을 승인한 구성 기준선과 비교합니다."
+        "ko": "달라진 설정 평가는 실제 설정을 승인한 기준 설정과 비교합니다."
       },
       "title": {
         "en": "Audit and enforce secure configurations",
@@ -2888,7 +2888,7 @@
             "id": "mechanism",
             "label": {
               "en": "Configuration drift and CVE scanner",
-              "ko": "구성 드리프트 및 취약점 스캔 경계"
+              "ko": "설정 변경 및 취약점 점검 범위"
             },
             "role": "dependency"
           },
@@ -3113,7 +3113,7 @@
             "id": "mechanism",
             "label": {
               "en": "Configuration drift and CVE scanner",
-              "ko": "구성 드리프트 및 취약점 스캔 경계"
+              "ko": "설정 변경 및 취약점 점검 범위"
             },
             "role": "dependency"
           },
@@ -3338,7 +3338,7 @@
             "id": "mechanism",
             "label": {
               "en": "Configuration drift and CVE scanner",
-              "ko": "구성 드리프트 및 취약점 스캔 경계"
+              "ko": "설정 변경 및 취약점 점검 범위"
             },
             "role": "dependency"
           },
@@ -3563,7 +3563,7 @@
             "id": "mechanism",
             "label": {
               "en": "Configuration drift and CVE scanner",
-              "ko": "구성 드리프트 및 취약점 스캔 경계"
+              "ko": "설정 변경 및 취약점 점검 범위"
             },
             "role": "dependency"
           },

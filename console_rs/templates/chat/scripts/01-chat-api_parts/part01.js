@@ -92,7 +92,7 @@
       if (!raw || typeof raw !== "string") return fb;
       const trimmed = raw.trim();
       const safeAssetSrcSafePath =
-        (trimmed.startsWith("/agent-icons/") || trimmed.startsWith("/azure-icons/") || trimmed.startsWith("/assets/")) &&
+        (trimmed.startsWith("/agent-icons/") || trimmed.startsWith("/azure-icons/") || trimmed.startsWith("/vendor-icons/") || trimmed.startsWith("/assets/")) &&
         !trimmed.includes("..") &&
         !trimmed.includes("//") &&
         !/[\\\u0000-\u001f\u007f?#]/.test(trimmed);
@@ -765,7 +765,7 @@
       return s
         .replace(/\bV-CLAIM\b/gi, isEn ? "Evidence check" : "근거 대조")
         .replace(/\bv_claim_guard\b/gi, isEn ? "evidence check guard" : "근거 대조 가드")
-        .replace(/\bv_claim_retried_passed\b/gi, isEn ? "verified after re-check" : "재확인 보완 통과")
+        .replace(/\bv_claim_retried_passed\b/gi, isEn ? "corrected, then checked" : "고쳐 쓴 뒤 대조 통과")
         .replace(/\bv_claim_soft_annotated\b/gi, isEn ? "evidence checked with boundary note" : "근거 대조 · 경계 안내 보완")
         .replace(/\bv_claim_passed\b/gi, isEn ? "evidence verified" : "근거 대조 통과")
         .replace(/\bfail_closed_verified_evidence\b/gi, isEn ? "confirmed summary applied" : "확인된 자료 요약 적용")

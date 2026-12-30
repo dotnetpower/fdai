@@ -3,7 +3,7 @@
 // Run: node console_rs/tests/settings_setup_browser.check.cjs [name part]
 // Exit codes: 0 = pass, 1 = failure, 2 = needs infrastructure.
 const assert = require("node:assert/strict");
-const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
+const { fewAtOnce, loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
 const { invented } = require("./lite_drawers_browser.check.cjs");
 const { HEALTH, FILE } = require("./self_health.fixture.cjs");
 
@@ -162,6 +162,30 @@ const SCENARIOS = {
     assert.match(await drawerText(page), /보이지 않습니다/);
     await closeDrawer(page);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "a resource group list that arrives late does not take the focus from a subscription"(browser, origin) {
+    const page = await open(browser, origin, "/settings/scope", {
+      "/api/v1/settings/azure-scope": (b) => ({ ...b, scopes: [1, 2].map((n) => ({ subscriptionId: guid(n), mode: n === 1 ? "resourceGroups" : "all", resourceGroups: n === 1 ? ["rg-app"] : [] })) }),
+    });
+    let answer;
+    const late = new Promise((resolve) => { answer = resolve; });
+    await page.route("**/azure-scope/resource-groups*", async (route) => {
+      await late;
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ measurement_status: "measured", resourceGroups: [{ name: "rg-other" }] }) });
+    });
+    await page.click("#slAzScopeDetailsBtn");
+    const items = page.locator("#slAzScopeDetails > li");
+    await page.waitForFunction(() => /찾을 수 없음/.test(document.querySelector("#slAzScopeDetails > li:last-child")?.innerText || ""));
+    // The first row changes with the answer, the last one stays as it is.
+    await items.first().focus();
+    answer();
+    await page.locator("#slAzScopeDetails [data-az-missing]").waitFor();
+    assert.ok(await items.first().evaluate((e) => e === document.activeElement), "the changed row keeps the focus");
+    await page.keyboard.press("Enter");
+    assert.match(await drawerText(page), /rg-app/);
+    await closeDrawer(page);
     assert.deepEqual(page.errors, []);
   },
 
@@ -416,7 +440,7 @@ const SCENARIOS = {
   const browser = await pw.chromium.launch();
   let failed = 0;
   const only = process.argv[2] || "";
-  await Promise.all(Object.entries(SCENARIOS).filter(([name]) => name.includes(only)).map(async ([name, run]) => {
+  await fewAtOnce(Object.entries(SCENARIOS).filter(([name]) => name.includes(only)), async ([name, run]) => {
     try {
       await run(browser, origin);
       console.log(`ok - ${name}`);
@@ -424,7 +448,7 @@ const SCENARIOS = {
       failed += 1;
       console.log(`not ok - ${name}\n    ${String(error.message).split("\n").slice(0, 14).join("\n    ")}`);
     }
-  }));
+  });
   await browser.close();
   server.closeAllConnections();
   server.close();

@@ -282,7 +282,7 @@ test("reflows the RCA workspace at constrained desktop and mobile widths", async
 
   await page.evaluate(() => localStorage.setItem("fdai:console:locale", "ko"));
   await page.reload();
-  await expect(page.getByRole("heading", { name: "근본 원인 가설" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "추정 근본 원인" })).toBeVisible();
   await expect(page.getByRole("button", { name: "상관관계 변경" })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 

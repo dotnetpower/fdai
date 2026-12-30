@@ -71,20 +71,9 @@ pub fn attack_stage_of(operation: &str) -> Option<AttackStage> {
         Some(AttackStage::PrivilegeGain)
     } else if is(EVIDENCE) {
         Some(AttackStage::EvidenceRemoval)
-    } else if [
-        "/listkeys/action",
-        "/listkeys",
-        "/listaccountsas/action",
-        "/listservicesas/action",
-        "/listcredentials/action",
-        "/listpublishingcredentials/action",
-        "/listpublishingcredentials",
-        "/publishxml/action",
-        "/listclusteradmincredential/action",
-        "/begingetaccess/action",
-    ]
-    .iter()
-    .any(|suffix| op.ends_with(suffix))
+    } else if crate::subscription_security_shield::breach_investigation::operations::is_secret_read(&op)
+        || op.ends_with("/listkeys")
+        || op.ends_with("/begingetaccess/action")
     {
         Some(AttackStage::CredentialRead)
     } else {

@@ -85,7 +85,13 @@ impl MandatoryTelemetrySource for Azure {
         Box::pin(async move { Ok(rows) })
     }
     fn arm_get<'a>(&'a self, p: &'a str) -> SourceFuture<'a, Value> {
-        let answer = if *self.refused.lock().unwrap() { Err(String::from("http_403")) } else { Ok(self.metrics(p)) };
+        let answer = if *self.refused.lock().unwrap() {
+            Err(String::from("http_403"))
+        } else if p.contains("timespan=") {
+            Ok(self.metrics(p))
+        } else {
+            Ok(json!({"value": []}))
+        };
         Box::pin(async move { answer })
     }
     fn arm_list_appsettings<'a>(&'a self, _r: &'a str) -> SourceFuture<'a, Value> {

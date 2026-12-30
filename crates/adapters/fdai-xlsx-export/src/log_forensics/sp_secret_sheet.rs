@@ -452,7 +452,7 @@ pub(super) fn describe_extended_category(
             ),
         },
         "arm_elevate_access" => CategoryExplanation {
-            display_name: locale.pick("Root elevateAccess (DET-046)", "Global Admin Root 권한 승격(elevateAccess)"),
+            display_name: locale.pick("Root elevateAccess (DET-046)", "Global Admin Root 권한 상승(elevateAccess)"),
             description: locale.pick(
                 "Microsoft.Authorization/elevateAccess was invoked at tenant root scope.",
                 "테넌트 루트 범위에서 User Access Administrator 권한을 획득하는 elevateAccess 작업이 실행되었습니다.",

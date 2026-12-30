@@ -393,7 +393,9 @@ an extension can't be validated against a producer that never reaches `satisfied
   ships as new Rules, `network.nsg.no-internet-inbound-rdp` and `-ssh`. They read the separate
   `inbound_security_rules` property, the complete inbound set with every protocol, port range or
   list, source prefix or list, and priority, and treat an exposure as blocked only by a
-  higher-priority deny that covers the port for every source, source port, and destination. WAF SE:06 cites them as decisive
+  higher-priority deny that covers the port for every source, source port, and destination. Before
+  any policy runs, Core leaves out the inbound allow rules that earlier deny rules shut completely, so
+  the exact-match Rules raise no finding or approval request for a port that is closed. WAF SE:06 cites them as decisive
   requirements and MCSB NS-8 as supporting bindings. An existing installation keeps its activation generation, so there the requirement
   stays `unknown` with `rule_not_activated` until an approved activation change adds the Rule; a fresh installation without a profile activates the whole catalog at genesis.
   A subscription's `role_assignments` come from the complete `atScope()` listing, role

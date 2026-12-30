@@ -10,7 +10,7 @@ translation_revised: 2026-09-09
 `ChangeWindow`는 Forseti와 risk gate가 보호 대상 objective 및 constraint로 읽는 여섯 개
 operating-intent ObjectType입니다. 이 타입들은 `Resource` 인스턴스만 담아도 되는 일반
 `FDAI_OPERATING_MODEL_PATH` 스냅샷이 아니라 별도의 배포 소유 출처가 공급합니다. 이 문서는 그
-바인딩을 소유합니다. 고정된 신원, fail closed 승인, 승인을 계속 최신으로 유지하는 유계 재검증,
+연결을 소유합니다. 고정된 신원, fail closed 승인, 승인을 계속 최신으로 유지하는 유계 재검증,
 replica 사이의 투영을 직렬화하는 잠금이 여기에 속합니다.
 
 > **권한 경계:** 이 출처는 *intent의 형태*를 공급합니다. 투영은 유지보수·승인·실행 권한을 부여하지
@@ -37,14 +37,14 @@ provenance를 포함한 문서 전체를 덮으므로, provenance 필드를 고�
 콘텐츠 읽기 사이의 교체나 증가로 구성된 크기 제한을 우회할 수 없습니다.
 JSON 객체 키도 고유해야 합니다. 중복 키를 정규 해싱 전에 last-write-wins 방식으로 접을 수 없습니다.
 
-이 바인딩은 **기본으로 켜져 있습니다**. Core 이미지가 승인된 일반 출처를
+이 연결은 **기본으로 켜져 있습니다**. Core 이미지가 승인된 일반 출처를
 `/app/config/operating-intent/generic-source.json`에 함께 제공하고, 배포가 재정의하지 않는 한
 Terraform 호출부가 그 경로, 개정 번호, digest, 타입별 개수를 고정합니다. 고정값은 객체 수준 `default`
 블록이 아니라 각각의 `optional(...)` 속성에 둡니다. 호출자가 속성 하나라도 지정하면 Terraform이 객체
 수준 default를 무시하기 때문이며, 그 덕분에 `revalidate_seconds`만 조정해도 승인이 조용히 꺼지지 않고
-바인딩이 유지됩니다. 함께 제공되는 경로만 바꾸고 개정 번호와 digest를 바꾸지 않으면 즉시 거부합니다.
+연결이 유지됩니다. 함께 제공되는 경로만 바꾸고 개정 번호와 digest를 바꾸지 않으면 즉시 거부합니다.
 함께 제공되는 산출물의 자리표시자 참조와 의도적으로 유효하지 않은 change window 때문에, 이 출처를
-바인딩하면 intent의 형태만 공급되고 권한은 부여되지 않습니다.
+연결하면 intent의 형태만 공급되고 권한은 부여되지 않습니다.
 
 ## Fail closed 승인
 
@@ -53,7 +53,7 @@ closed합니다.
 
 | 결함 | 조건 |
 |------|------|
-| cross-release | `source_revision`, `provenance.resolved_ref` 또는 문서 전체 digest가 바인딩과 불일치합니다. |
+| cross-release | `source_revision`, `provenance.resolved_ref` 또는 문서 전체 digest가 연결과 불일치합니다. |
 | missing | 필수 타입의 인스턴스가 0개입니다. |
 | duplicate | 타입 개수가 `FDAI_OPERATING_INTENT_SOURCE_EXPECTED_COUNTS_JSON`(기본 타입별 1개)을 초과합니다. |
 | incomplete | 같은 고정 개수에 미달하므로, 승인된 objective가 조용히 사라지지 않습니다. |
@@ -94,16 +94,16 @@ code만 사용하며 신뢰할 수 없는 예외 텍스트, 경로, 객체 ID는
 권한 소비자는 투영된 객체를 그대로 신뢰하지 않고, 세 가지 울타리를 거쳐 판단 시각의 승인 기록을
 확인합니다.
 
-**바인딩.** 소비자는 자신의 구성이 고정한 정확한 개정 번호와 문서 전체 digest를 지니므로, 다른
-바인딩이 쓴 기록은 형식이 맞다는 이유로 수용되지 않고 거부됩니다. 출처를 구성하지 않은 소비자는
+**연결.** 소비자는 자신의 구성이 고정한 정확한 개정 번호와 문서 전체 digest를 지니므로, 다른
+연결이 쓴 기록은 형식이 맞다는 이유로 수용되지 않고 거부됩니다. 출처를 구성하지 않은 소비자는
 명시적으로 unconfigured입니다. 이 소비자는 기록을 아예 읽지 않으며, 이것이 기존 일반
 `FDAI_OPERATING_MODEL_PATH` 동작을 유지하는 유일한 방법입니다. 반대로 구성된 소비자에게는 기록
 *부재*가 거부입니다. 삭제, 손상, 첫 기록 이전 구간은 서로 구분할 수 없고 그중 어느 것도 아무것을
 증명하지 않기 때문입니다.
 
 **세대.** `FDAI_OPERATING_INTENT_SOURCE_GENERATION`(Terraform 필드
-`operating_intent_source.generation`, 고정된 바인딩이 바뀔 때마다 올립니다)은 그 밖에는 똑같이
-유효한 두 바인딩의 순서를 정합니다. 롤링 배포 중 물러나는 replica의 재검증 worker는 더 높은 세대의
+`operating_intent_source.generation`, 고정된 연결이 바뀔 때마다 올립니다)은 그 밖에는 똑같이
+유효한 두 연결의 순서를 정합니다. 롤링 배포 중 물러나는 replica의 재검증 worker는 더 높은 세대의
 기록을 덮어쓰지 않고, 소비자는 자기 세대가 아닌 기록을 거부합니다. 따라서 이전 replica는 자신을 대체한
 롤아웃을 승인할 수도 격리할 수도 없고, 새 롤아웃의 증명이 검증한 적 없는 그래프를 읽는 replica에게
 권한을 주지도 않습니다. 배포 전역 잠금은 쓰기를 직렬화할 뿐 어느 릴리스가 이겨야 하는지는 말하지
@@ -136,5 +136,5 @@ worker의 키와도 분리되어 있습니다. 시작 경로도 같은 잠금을
 |-------------|-----------|
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/architecture/operating-intent-source.md) |
 | 이 출처가 채우는 운영 온톨로지 | [운영 온톨로지](operating-ontology-ko.md) |
-| 동일한 env 바인딩의 로컬·배포 동등성 | [dev-and-deploy-parity](../deployment/dev-and-deploy-parity-ko.md) |
+| 동일한 env 연결의 로컬·배포 동등성 | [dev-and-deploy-parity](../deployment/dev-and-deploy-parity-ko.md) |
 | 모듈 위치 | [코드 지도](code-map-ko.md) |

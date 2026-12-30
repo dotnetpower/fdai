@@ -116,7 +116,7 @@
         modelRow.className = "delib-tok-meta-row";
         const mp = document.createElement("span");
         mp.className = "cs-delib-model-pill";
-        mp.textContent = s.model_used || delibT("결정론 규칙", "Deterministic T0");
+        mp.textContent = s.model_used || delibT("정해진 규칙", "Deterministic T0");
         modelRow.appendChild(mp);
         const durTag = document.createElement("span");
         durTag.className = "ag-tj-kind-tag";
@@ -717,7 +717,7 @@
           verifyItems.push({
             label: dg ? delibT("신뢰도 하향 보정", "Confidence Adjusted") : delibT("합의 수렴 검증", "Consensus Verification"),
             detail: dg
-              ? delibT(`근거 편차(${driftVal}%)로 신뢰도를 보수적으로 조정했습니다 (초기 ${s1Val}% · 수렴 ${convVal}%).`, `Confidence conservatively adjusted due to evidence drift (${driftVal}% · initial ${s1Val}% · convergence ${convVal}%).`)
+              ? delibT(`근거 편차(${driftVal}%)로 신뢰도를 보수적으로 조정했습니다 (초기 ${s1Val}% · 수렴 ${convVal}%).`, `Confidence conservatively adjusted due to changed evidence (${driftVal}% · initial ${s1Val}% · convergence ${convVal}%).`)
               : delibT(`합의 수렴도 ${convVal}% (초기 신뢰도 ${s1Val}% · 감산 검증 통과).`, `Consensus convergence ${convVal}% (initial ${s1Val}% · subtractive guard passed).`)
           });
         }
@@ -884,7 +884,7 @@
         modelChip.className = "cs-delib-model-pill";
         modelChip.textContent = totTok > 0
           ? delibShortModel(turnModel)
-          : delibT("결정론 규칙", "Deterministic T0");
+          : delibT("정해진 규칙", "Deterministic T0");
         if (turnModel && totTok > 0) modelChip.setAttribute("data-ut-title", turnModel);
         tokWrap.appendChild(modelChip);
 
@@ -1614,7 +1614,7 @@
       const summary = s ? delibPickBi(s.summary_ko, s.summary_en) : "";
       const prompt = s
         ? delibT(
-            `에이전트 토론 "${title}"의 Bragi 요약과 권고 사항을 바탕으로 우선 조치가 필요한 항목을 자세히 설명해 주세요.\n요약: ${summary}`,
+            `에이전트 토론 "${title}"의 Bragi 요약과 권장 사항을 바탕으로 우선 조치가 필요한 항목을 자세히 설명해 주세요.\n요약: ${summary}`,
             `Based on the agent deliberation "${title}", explain the top priority actions.\nSummary: ${summary}`
           )
         : "";

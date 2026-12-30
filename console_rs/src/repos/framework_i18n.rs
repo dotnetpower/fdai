@@ -304,7 +304,7 @@ pub fn framework_control_rationale_ko(
 
     // Concise Korean guidance for WARA and other English rationales while preserving raw English in `rationale`
     format!(
-        "{area_ko} 권고 「{title_ko}」 준수 여부를 점검하고 가용성·복원력 기준에 맞게 구성 상태를 검증하세요."
+        "{area_ko} 권장 사항 「{title_ko}」 준수 여부를 점검하고 가용성·복원력 기준에 맞게 구성 상태를 검증하세요."
     )
 }
 
@@ -312,7 +312,7 @@ pub fn framework_control_rationale_ko(
 pub fn humanize_wara_title_ko(title_en: &str) -> String {
     let raw = title_en.trim().trim_end_matches('.');
     if raw.is_empty() {
-        return "신뢰성 구성 권고".to_string();
+        return "신뢰성 구성 권장 사항".to_string();
     }
     if contains_hangul(raw) {
         return raw.to_string();
@@ -323,29 +323,29 @@ pub fn humanize_wara_title_ko(title_en: &str) -> String {
     if let Some(pos) = lower.find(" should be configured for ") {
         let subj = localize_wara_terms(&raw[..pos]);
         let tgt = localize_wara_terms(&raw[pos + " should be configured for ".len()..]);
-        return format!("{tgt}에 {subj} 구성 권고");
+        return format!("{tgt}에 {subj} 구성 권장 사항");
     }
     if let Some(pos) = lower.find(" should be enabled for ") {
         let subj = localize_wara_terms(&raw[..pos]);
         let tgt = localize_wara_terms(&raw[pos + " should be enabled for ".len()..]);
-        return format!("{tgt}에 {subj} 활성화 권고");
+        return format!("{tgt}에 {subj} 활성화 권장 사항");
     }
     if let Some(pos) = lower.find(" should be used for ") {
         let subj = localize_wara_terms(&raw[..pos]);
         let tgt = localize_wara_terms(&raw[pos + " should be used for ".len()..]);
-        return format!("{tgt}에 {subj} 사용 권고");
+        return format!("{tgt}에 {subj} 사용 권장 사항");
     }
     if lower.contains(" is not latest or is not lts") {
         let subj = localize_wara_terms(raw.split(" is not ").next().unwrap_or(raw));
-        return format!("{subj} 최신 또는 LTS 버전 유지 권고");
+        return format!("{subj} 최신 또는 LTS 버전 유지 권장 사항");
     }
 
     // Prefix imperative verb patterns (ordered longest-first)
     let verb_rules: &[(&str, &str)] = &[
         ("do not store ", "저장 금지: "),
         ("do not use ", "사용 금지: "),
-        ("do not ", "금지 권고: "),
-        ("avoid ", "지양 권고: "),
+        ("do not ", "하지 말 것: "),
+        ("avoid ", "지양 권장 사항: "),
         ("ensure to create ", "생성 확인: "),
         ("ensure to ", "필수 확인: "),
         ("ensure that ", "필수 보장: "),
@@ -403,7 +403,7 @@ pub fn humanize_wara_title_ko(title_en: &str) -> String {
     if contains_hangul(&translated) {
         translated
     } else {
-        format!("{translated} 신뢰성 권고")
+        format!("{translated} 신뢰성 권장 사항")
     }
 }
 

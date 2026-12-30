@@ -1,7 +1,7 @@
 ---
 title: T0 기반 프레임워크 규칙 근거
 translation_of: framework-rule-evidence.md
-translation_source_sha: 6dc6bf0f63b90e9ef6a97f64c3b16005f01f32dc
+translation_source_sha: 35cdac3f2ab10d7b1fef2c593f0f5898da594b0b
 translation_revised: 2026-10-09
 ---
 # T0 기반 프레임워크 규칙 근거
@@ -10,14 +10,14 @@ translation_revised: 2026-10-09
 규칙)는 이미 활성화된 각 규칙을 인벤토리 리소스에 대해 평가합니다. 이 설계는 그 결과를 범위에
 결합되고 재현 가능한 근거로 바꾸는 방법을 정의합니다. 먼저 Azure Well-Architected Framework(WAF)
 컨트롤에 적용하고, 이후 Microsoft Cloud Security Benchmark(MCSB), Cloud Adoption Framework(CAF),
-Well-Architected Reliability Assessment(WARA) 권고로 확장합니다.
+Well-Architected Reliability Assessment(WARA) 권장 사항으로 확장합니다.
 
 > **범위:** 이 설계는 `t0-rule-evaluator` 근거 생성자, 이 생성자가 사용하는 범위별 규칙 커버리지
 > 계약, 프레임워크별 도입 순서를 담당합니다. 평가 런타임은
 > [프레임워크 평가](framework-assessment-ko.md)와 [WARA 평가](wara-assessment-ko.md)에 그대로
 > 둡니다.
 >
-> **초기 모드:** 모든 결과는 관찰 전용 shadow 평가입니다. 근거는 규칙 활성화, 승인, 위험, 승격,
+> **초기 모드:** 모든 결과는 관찰 전용 shadow 평가입니다. 근거는 규칙 활성화, 승인, 위험, 실제 적용 전환,
 > 수정, 실행 권한을 바꿀 수 없습니다.
 
 > **상태(2026-12-27):** 설계만 있습니다. Rust에는 `t0-rule-evaluator` 근거 생성자, 범위별 커버리지 증적, Azure Policy
@@ -45,7 +45,7 @@ Well-Architected Reliability Assessment(WARA) 권고로 확장합니다.
 | 세대 결합 | baseline 세대는 Rule 활성화 세대가 아니라 인벤토리 관측을 식별합니다. | 다른 활성화 규칙 개정을 기준으로 결과를 읽을 수 있습니다. |
 | 영수증 출처 | `FrameworkEvidenceReceipt`에는 활성화, 규칙 개정, baseline 필드가 없습니다. | 평가가 다른 활성화나 카탈로그 개정의 근거를 거부할 수 없습니다. |
 | MCSB | v1 컨트롤 86개 중 13개가 규칙 25개를 인용하며 모두 `partial` 매핑입니다. v2-preview에는 매핑이 없습니다. | 부분 매핑으로는 컨트롤 충족을 결정할 수 없습니다. |
-| WARA | 자동화 가능한 권고 143개가 차단되어 있고, 검토된 쿼리 평가기는 3개입니다. | WARA에는 규칙 기반 평가 경로가 없습니다. |
+| WARA | 자동화 가능한 권장 사항 143개가 차단되어 있고, 검토된 쿼리 평가기는 3개입니다. | WARA에는 규칙 기반 평가 경로가 없습니다. |
 | 수집된 Azure Policy 규칙 | 규칙 3,628개가 `azure-policy://` 표현식 참조만 가집니다. | T0가 실행할 수 없으며 먼저 검토된 Rego가 필요합니다. |
 | 인벤토리 속성 | 2026-10-08 기준 로컬 개발 인벤토리의 object-storage, network.nsg, secret-store, postgresql-server, kubernetes-cluster 리소스는 Azure Resource Manager 원본 `properties`만 가졌습니다. 인용된 규칙이 평가하는 `diagnostic_settings`, `private_endpoints`, `security_rules` 같은 정규화 속성은 하나도 없었습니다. | 정책은 없는 속성을 거부할 수 없으므로 이 쌍들이 준수로 보였습니다. 이제 `property_unobserved`로 판단 보류되며, 인벤토리 수집이 정규화 속성을 제공하기 전까지 WAF 규칙 요구 사항은 `unknown`으로 남습니다. 2026-12-25부터 Core 인벤토리 관측기가 진단 설정, Blob 보호, PostgreSQL TLS, SQL 암호화와 감사, 비밀 사용 기간, 디스크 백업, 구독 역할 부여 방식을 읽으며, Azure가 답하지 않으면 판단을 보류합니다. |
 
@@ -54,7 +54,7 @@ Well-Architected Reliability Assessment(WARA) 권고로 확장합니다.
 **초기 설계.** Forseti의 baseline 기록을 읽어 영수증을 쓰는 프레임워크 작업을 추가합니다.
 
 **비판.** 독립 작업에는 책임 에이전트가 없습니다. 또한 다른 서비스의 변경 가능한 상태에서 규칙
-결과를 직접 읽으면 [에이전트 판테온](../agents/agent-pantheon-ko.md)이 권한 있는 협업에 요구하는
+결과를 직접 읽으면 [FDAI 에이전트](../agents/agent-pantheon-ko.md)가 권한 있는 협업에 요구하는
 이벤트 버스 경계를 우회합니다.
 
 **개정.** Forseti가 생성자를 소유합니다. `t0-rule-evaluator`는 새 에이전트가 아니라 Forseti
@@ -134,7 +134,7 @@ Forseti는 T0와 같은 디스패치로 기대 쌍을 도출합니다.
 2. 고정된 인벤토리 세대에서 워크로드 리소스 집합을 읽고 평가 프로필이 사용하는 범위 다이제스트를
    다시 계산합니다. 각 공급자 리소스 ID를 중립 인벤토리 리소스 참조와 형식에 매핑합니다.
    불일치하면 `scope_mismatch`로 기록을 중단합니다.
-3. 각 워크로드 리소스에 대해 중립 리소스 형식과 인벤토리 관측 신호로
+3. 각 워크로드 리소스에 대해 중립 리소스 형식과 인벤토리 수집 신호로
    `RuleIndex.rules_for_signal`을 호출해 기대 규칙을 선택합니다. 이때 T0와 같은 신호 형식 레지스트리
    세대와 활성화 멤버 아티팩트를 사용하고, 디스패처와 레지스트리 다이제스트를 기록합니다.
    `submission_criteria`는 카탈로그 수락 검사이며 기대 쌍을 필터링하지 않습니다.
@@ -216,7 +216,7 @@ Forseti는 규칙이 `evaluates`에 선언한 모든 속성을 리소스가 가�
 | WAF | 버전 2 baseline 완료 기록, 범위별 커버리지 계약, 평가 측 활성화 고정, 영수증 출처 필드 | 규칙 요구 사항이 있는 컨트롤 8개 |
 | MCSB | 명시적인 요구 사항 분해를 포함한 검토된 MCSB 평가 카탈로그, 프로필, 런타임. 현재 `partial` 매핑은 보조 근거로만 사용합니다. `azure-mcsb` 워크로드 카탈로그로 구현되었습니다. [MCSB 평가](#mcsb-평가)를 참조하세요. | 검토된 완전 규칙 결합이 있는 v1 컨트롤 |
 | CAF | 계층 세대와 인벤토리 세대를 모두 고정하는 클라우드 자산 프로필. 검토된 결정에 따라 CAF에는 직접 규칙 요구 사항을 두지 않습니다. [CAF 결정](#caf-결정)을 참조하세요. | 검토된 완전 규칙 결합이 있는 랜딩 존 기술 영역. 방법론 영역은 수동으로 유지합니다. |
-| WARA | 수락 규칙이 각각 다른 `arg_query` 또는 `t0_rule` 구분형 평가기 결합. 규칙 결합은 규칙 참조, 활성화 및 멤버 다이제스트, 범위 다이제스트, 여러 규칙의 결합 방식을 고정합니다. 별도의 `t0_rule` overlay로 구현되었습니다. [WARA 평가](wara-assessment-ko.md#규칙-기반-평가)를 참조하세요. | 아래 기능 매트릭스를 통과한 권고 |
+| WARA | 수락 규칙이 각각 다른 `arg_query` 또는 `t0_rule` 구분형 평가기 결합. 규칙 결합은 규칙 참조, 활성화 및 멤버 다이제스트, 범위 다이제스트, 여러 규칙의 결합 방식을 고정합니다. 별도의 `t0_rule` overlay로 구현되었습니다. [WARA 평가](wara-assessment-ko.md#규칙-기반-평가)를 참조하세요. | 아래 기능 매트릭스를 통과한 권장 사항 |
 
 ### MCSB 평가
 
@@ -252,9 +252,9 @@ CAF에는 직접 규칙 요구 사항을 두지 않습니다. CAF 영역은 클�
 프레임워크를 거쳐 맥락으로만 CAF에 전달됩니다. CAF는 규칙 영수증을 소비하지 않으므로 프로필에 계층
 및 인벤토리 세대 외에 규칙 활성화 고정이 필요하지 않습니다.
 
-WARA 권고는 기능 매트릭스가 정확한 리소스 형식, 하위 리소스 동작, 검사가 읽는 모든 필드의
+WARA 권장 사항은 기능 매트릭스가 정확한 리소스 형식, 하위 리소스 동작, 검사가 읽는 모든 필드의
 인벤토리 원본과 최신성, 매개 변수, 대상 집합 구성, 동일한 실패 의미를 증명할 때만 규칙 기반이
-됩니다. 조인이 없는 쿼리라는 조건은 첫 번째 필터일 뿐입니다. 검사 중 하나라도 통과하지 못한 권고는
+됩니다. 조인이 없는 쿼리라는 조건은 첫 번째 필터일 뿐입니다. 검사 중 하나라도 통과하지 못한 권장 사항은
 기존 쿼리 또는 수동 근거 경로를 유지합니다.
 
 ## Azure Policy 변환
@@ -376,7 +376,9 @@ WAF `rule` 요구 사항은 컨트롤 수준 교차워크 관계가 `partial`이
   `network.nsg.no-internet-inbound-rdp`와 `-ssh`로 배포합니다. 이 규칙은 별도의 `inbound_security_rules`
   속성을 읽습니다. 이 속성은 모든 프로토콜, 포트 범위나 목록, 원본 접두사나 목록, 우선순위를 담은 전체
   인바운드 집합이며, 모든 원본, 원본 포트, 대상에 대해 해당 포트를 막는 더 높은 우선순위의 거부 규칙이 있을 때만 노출이
-  차단된 것으로 봅니다. WAF SE:06은 이 규칙을 결정적 요구 사항으로, MCSB NS-8은 보조 결합으로
+  차단된 것으로 봅니다. 정책을
+  실행하기 전에 Core는 앞선 거부 규칙이 완전히 막는 인바운드 허용 규칙을 뺍니다. 그래서 값이 정확히 맞아야 하는 규칙도
+  닫혀 있는 포트에 대해 결과나 승인 요청을 만들지 않습니다. WAF SE:06은 이 규칙을 결정적 요구 사항으로, MCSB NS-8은 보조 결합으로
   인용합니다. 기존 설치는 활성화 세대를 유지하므로, 승인된 활성화 변경이 규칙을 추가하기 전까지 해당 요구 사항은
   `rule_not_activated`와 함께 `unknown`으로 남습니다. 프로필 없는 새 설치는 최초 활성화 시 카탈로그 전체를 활성화합니다. 구독의 `role_assignments`는 전체 `atScope()` 목록, 역할 정의, 그룹을 통해 연결된
   게스트를 포함한 Microsoft Graph 사용자 형식, Privileged Identity Management 일정 인스턴스에서 만듭니다.

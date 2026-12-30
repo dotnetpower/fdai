@@ -386,7 +386,7 @@
     let activeA1ProviderTab = "teams";
     let a1ProviderTabChosenByUser = false;
     function setA1ProviderTab(provider, lockUserSelection) {
-      const next = provider === "slack" ? "slack" : "teams";
+      const next = ["slack", "telegram"].includes(provider) ? provider : "teams";
       activeA1ProviderTab = next;
       if (lockUserSelection) a1ProviderTabChosenByUser = true;
       document.querySelectorAll("#slA1ProviderTabs [data-a1-provider]").forEach((btn) => {
@@ -398,6 +398,8 @@
       const slackPane = document.getElementById("slA1SlackPane");
       if (teamsPane) teamsPane.hidden = next !== "teams";
       if (slackPane) slackPane.hidden = next !== "slack";
+      const telegramPane = document.getElementById("slA1TelegramPane");
+      if (telegramPane) telegramPane.hidden = next !== "telegram";
     }
     document.querySelectorAll("#slA1ProviderTabs [data-a1-provider]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1056,17 +1058,6 @@
         const autoStep = isReady ? 3 : (stepDone[2] ? 3 : (tm.channel_id ? 2 : 1));
         setTeamsWizardStep(autoStep, false);
       }
-
-      const a1Badge = document.getElementById("slA1StateBadge");
-      if (a1Badge && activeProv === "teams") {
-        if (isReady) {
-          setBadgeElement(a1Badge, "live", tx("Teams 사용 중", "Teams in use"));
-        } else if (tm.channel_id) {
-          setBadgeElement(a1Badge, "sre", tx("Teams 설정 중", "Teams setup not finished"));
-        } else {
-          setBadgeElement(a1Badge, "neutral", tx("연결 안 함", "Not connected"));
-        }
-      }
     }
 
     document.querySelectorAll("#slTeamsWizardStepper [data-teams-step]").forEach((btn) => {
@@ -1198,9 +1189,7 @@
       renderA1TeamsState(a1);
       const sl = a1.slack || {};
       const activeProv = a1.active_provider === "slack" ? "slack" : "teams";
-      const preferredTab = opts && (opts.preferredTab === "teams" || opts.preferredTab === "slack")
-        ? opts.preferredTab
-        : null;
+      const preferredTab = ["teams", "slack", "telegram"].includes(opts?.preferredTab) ? opts.preferredTab : null;
       if (preferredTab) {
         setA1ProviderTab(preferredTab, true);
       } else if (a1ProviderTabChosenByUser) {
@@ -1231,30 +1220,7 @@
       syncSlackTwoModeUi(sl);
 
       const liveState = String(sl?.gateway_status?.live_connection_state || "");
-      const hasConfigGap = Boolean(sl.app_id_mismatch)
-        || (Array.isArray(sl.missing_required_scopes) && sl.missing_required_scopes.length > 0);
-      const a1Badge = document.getElementById("slA1StateBadge");
-      if (a1Badge && activeProv === "slack") {
-        if (hasConfigGap) {
-          setBadgeElement(a1Badge, "sre", tx("권한 확인 필요", "Check the permissions"));
-        } else if (sl.a1_approval_ready && sl.a3_chat_ready) {
-          if (liveState === "connected") {
-            setBadgeElement(a1Badge, "live", tx("Slack 사용 중", "Slack in use"));
-          } else if (liveState === "operator_offline") {
-            setBadgeElement(a1Badge, "sre", tx("운영 서비스 꺼짐", "Operator service off"));
-          } else if (liveState === "socket_disconnected") {
-            setBadgeElement(a1Badge, "sre", tx("연결 대기", "Waiting"));
-          } else {
-            setBadgeElement(a1Badge, "live", tx("Slack 사용 중", "Slack in use"));
-          }
-        } else if (sl.a1_approval_ready) {
-          setBadgeElement(a1Badge, "sre", tx("앱 토큰 필요", "App token needed"));
-        } else if (sl.bot_token_configured) {
-          setBadgeElement(a1Badge, "sre", tx("본인 확인 필요", "Identity check needed"));
-        } else {
-          setBadgeElement(a1Badge, "neutral", tx("연결 안 함", "Not connected"));
-        }
-      }
+      renderTelegramState(a1);
       if (sl.bot_token_configured && typeof loadSlackChannelsDropdown === "function") {
         loadSlackChannelsDropdown(sl.channel_id || "");
       }

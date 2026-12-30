@@ -270,7 +270,7 @@ export function buildArtOfPossibleDeck({ sourceLabel, statusLabel }) {
             <i aria-hidden="true"></i>
             <article class="judge"><small>판정 · Forseti</small><strong>근거에 따라 판단</strong><span>검증된 규칙과 정책을 먼저 적용합니다</span><b><i>기록</i>Verdict</b><em>실행은 맡지 않습니다</em></article>
             <i aria-hidden="true"></i>
-            <article class="approver"><small>승인 전달 · Var</small><strong>사람의 결정을 전달</strong><span>정족수와 유효 시간을 확인합니다</span><b><i>기록</i>Approval</b><em>스스로 승인할 수 없습니다</em></article>
+            <article class="approver"><small>승인 전달 · Var</small><strong>사람의 결정을 전달</strong><span>필요한 승인 수와 유효 시간을 확인합니다</span><b><i>기록</i>Approval</b><em>스스로 승인할 수 없습니다</em></article>
             <i aria-hidden="true"></i>
             <article class="executor"><small>실행 · Thor</small><strong>조건을 충족한 작업만 실행</strong><span>별도의 실행 신원을 사용합니다</span><b><i>기록</i>ActionRun</b><em>승인자와 실행 신원을 분리합니다</em></article>
           </div>
@@ -378,7 +378,7 @@ export function buildArtOfPossibleDeck({ sourceLabel, statusLabel }) {
           <div class="aop-status-band">
             <article class="now"><small>현재 구현</small><strong>관찰 모드에서 판단하고 기록합니다</strong><span>규칙에 따라 판단하고 근거를 보존하며, 신원과 배포 경로를 안전하게 분리합니다</span></article>
             <article class="wip"><small>진행 중</small><strong>실행 전 과정을 증적으로 연결합니다</strong><span>워크플로와 격리 실행기에 같은 안전장치가 작동한다는 증적을 마련하고 있습니다</span></article>
-            <article class="target"><small>목표</small><strong>사람이 미리 승인한 조건 안에서 단계적으로 배포합니다</strong><span>A3-E 실행 연결과 자동 환경 승격은 아직 사용할 수 없습니다</span></article>
+            <article class="target"><small>목표</small><strong>사람이 미리 승인한 조건 안에서 단계적으로 배포합니다</strong><span>A3-E 실행 연결과 자동 다음 환경으로 전환은 아직 사용할 수 없습니다</span></article>
           </div>
           <div class="aop-decision-cards">
             <article><small>01 선택</small><strong>반복되는 판단 하나</strong><span>반복해서 발생하고 경계가 분명한 판단을 고릅니다</span><em>확인 질문: 한 달에 30번 이상 같은 판단을 반복합니까?</em></article>

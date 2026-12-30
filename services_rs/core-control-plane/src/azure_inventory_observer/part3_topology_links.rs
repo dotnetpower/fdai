@@ -869,6 +869,10 @@ pub(super) async fn query_arg_pages(
                 "Collected {} rows before stopping ({reason_tag}, FDAI_ARG_MAX_PAGES={max_pages}); tombstones are suppressed for this lane to prevent data loss.",
                 all_rows.len()
             ),
+            korean: Some((
+                String::from("Azure 리소스 조회가 끝까지 되지 않았습니다"),
+                format!("구독 {}개에서 {}개를 읽고 멈췄습니다 ({reason_tag}). 빠진 리소스를 삭제로 처리하지 않습니다.", subscriptions.len(), all_rows.len()),
+            )),
             recommended_action: String::from("raise_fdai_arg_max_pages_and_verify_completeness"),
             requires_hil_approval: false,
         };

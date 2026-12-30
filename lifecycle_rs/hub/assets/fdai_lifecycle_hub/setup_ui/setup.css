@@ -675,6 +675,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 @media (forced-colors: active) {
 }
 .setup-wizard-root footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 24px; padding-block: 18px; color: var(--setup-muted); font-size: 13px; }
+.setup-wizard-root .license-note { margin: 16px 0 0; color: var(--setup-muted); font-size: 12px; line-height: 1.45; }
+.setup-wizard-root .license-note a { color: inherit; white-space: nowrap; }
 .setup-wizard-root .skip-link { position: fixed; top: -100px; left: 16px; z-index: 10; background: var(--setup-surface); padding: 12px; }
 .setup-wizard-root .skip-link:focus { top: 16px; }
 .setup-wizard-root .skeleton { display: grid; gap: 8px; margin-top: 12px; max-width: 480px; }

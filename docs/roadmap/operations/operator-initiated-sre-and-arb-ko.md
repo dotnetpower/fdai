@@ -14,7 +14,7 @@ Architecture Review Board(ARB)의 근거를 지금 무엇이 검사하는지, �
 > **범위:** Console은 요청을 저장하고, Core의 에이전트가 그 요청을 처리합니다. Console은 별도의 판단
 > 경로가 아닙니다. 인시던트 때문에 고객 리소스를 변경하는 것은 격리된 실행기뿐입니다.
 >
-> **안전 경계:** 사람의 요청은 액션 유형을 승격하지 않습니다. Owner가 해당 액션 유형에서 실제 변경을 켤
+> **안전 경계:** 사람의 요청은 액션 유형을 실제 적용으로 전환하지 않습니다. Owner가 해당 액션 유형에서 실제 변경을 켤
 > 때까지 실제 변경은 꺼져 있으며, 변경마다 다른 사람의 승인이 필요합니다.
 >
 > **만들지 않은 부분:** FDAI에는 워크플로 실행기가 없습니다. 따라서 ARB 리뷰를 프로세스로 시작하거나,
@@ -26,7 +26,7 @@ FDAI는 모든 작업 단위에 상관관계 ID를 부여합니다. 인시던트
 만듭니다. 검색, 모니터링, 예약 작업은 상관관계 ID만 가지며 인시던트 목록에 나타나지 않습니다. 다음 그림은
 목표 흐름을 보여 줍니다.
 
-![설계 요약. 주요 단계는 오퍼레이터 요청, 문제 대응인가?, Correlation ID 및 선택적 Process ID, Incident registry, Typed ActionProposal, Trust 및 risk gate, 판단, journal, audit, 승격된 executor adapter, 승인 후 재개, Stage stream입니다.](../../diagrams/generated/fdai-roadmap-operations-operator-initiated-sre-and-arb-01.ko.svg)
+![설계 요약. 주요 단계는 오퍼레이터 요청, 문제 대응인가?, Correlation ID 및 선택적 Process ID, Incident registry, Typed ActionProposal, Trust 및 risk gate, 판단, journal, audit, 실제 적용으로 전환된 executor adapter, 승인 후 재개, Stage stream입니다.](../../diagrams/generated/fdai-roadmap-operations-operator-initiated-sre-and-arb-01.ko.svg)
 
 | 그림의 단계 | 현재 상태 |
 |-------------|-----------|

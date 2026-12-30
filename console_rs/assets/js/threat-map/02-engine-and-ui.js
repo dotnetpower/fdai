@@ -190,7 +190,7 @@
     if (m) return { id: "pricing", level: m[1].trim() };
     m = v.match(/^Weekly App Service config drift \((.*)\)$/i);
     if (m) return { id: "appDrift", detail: m[1].replace(/`/g, "") };
-    m = v.match(/^Azure Service Health Active Outage:\s*(.+)$/i);
+    m = v.match(/^Azure Service Health (?:Active Outage|\w+):\s*(.+)$/i);
     if (m) return { id: "serviceHealth", notice: m[1] };
     m = v.match(/^Outbound internet egress anomaly \(dest=`?([^`,)]+)(?:`?, bytes=(\d+))?/i);
     if (m) return { id: "egress", dest: m[1], bytes: m[2] };
@@ -1927,8 +1927,8 @@
     });
     stageEl.addEventListener("pointerleave", function () { if (tooltipEl) tooltipEl.hidden = true; });
     stageEl.addEventListener("wheel", function (e) {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
+      if (!e.ctrlKey && !e.metaKey) { window.FdaiParts?.zoomFlash(stageEl); return; }
+      e.preventDefault(); window.FdaiParts?.zoomKnown();
       st.zoom = Math.max(0.8, Math.min(3.2, st.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
       syncFullUi();
     }, { passive: false });
@@ -1981,6 +1981,9 @@
 
     var zIn = rootEl.querySelector("[data-tm-zoom-in]");
     var zOut = rootEl.querySelector("[data-tm-zoom-out]");
+    // This file can start before the shared parts.
+    var addZoomNote = function () { if (zOut && window.FdaiParts) zOut.before(window.FdaiParts.zoomNote()); };
+    if (window.FdaiParts) addZoomNote(); else document.addEventListener("DOMContentLoaded", addZoomNote);
     var zReset = rootEl.querySelector("[data-tm-zoom-reset]");
     if (zIn) zIn.addEventListener("click", function () { st.zoom = Math.min(3.2, st.zoom * 1.2); syncFullUi(); });
     if (zOut) zOut.addEventListener("click", function () { st.zoom = Math.max(0.8, st.zoom / 1.2); syncFullUi(); });

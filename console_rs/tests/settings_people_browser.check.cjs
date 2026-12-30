@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
+const { fewAtOnce, loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
 const { invented } = require("./lite_drawers_browser.check.cjs");
 
 const guid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -16,11 +16,12 @@ const DRAWER = "#fdaiPartsDrawer";
 const template = (name) => fs.readFileSync(path.join(__dirname, "../templates", name), "utf8");
 
 // `answers` maps "/path" or "POST /path" to a body, a function of the invented body and the sent data,
-// or a failing status. A change without an answer is stopped.
+// a failing status, or [status, body]. A change without an answer is stopped.
 async function open(browser, origin, url, answers = {}, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: "ko-KR", serviceWorkers: "block", ...options });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  page.setDefaultNavigationTimeout(45000);
   page.errors = [];
   page.changes = [];
   page.on("pageerror", (e) => page.errors.push(e.message));
@@ -32,6 +33,7 @@ async function open(browser, origin, url, answers = {}, options = {}) {
     if (/\/stream|\/pulse$/.test(pathname)) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" });
     const own = answers[change ? `${request.method()} ${pathname}` : pathname];
     if (typeof own === "number") return route.fulfill({ status: own, contentType: "application/json", body: "{}" });
+    if (Array.isArray(own)) return route.fulfill({ status: own[0], contentType: "application/json", body: JSON.stringify(own[1]) });
     if (change) return own ? route.fulfill({ contentType: "application/json", body: JSON.stringify(own) }) : route.abort();
     const answer = await base(request.url());
     const body = own === undefined ? answer.body : JSON.stringify(typeof own === "function" ? own(JSON.parse(String(answer.body))) : own);
@@ -52,6 +54,13 @@ const confirm = async (page) => {
   await box.locator("button").first().click();
 };
 const IAM = "/api/v1/settings/iam";
+const DIRECTORY = `${IAM}/directory`;
+const found = (n, name, email, more = {}) => ({ id: guid(n), name, email, sign_in_name: `u${n}@example.com`, kind: "user", guest: false, source: "directory", recorded_as: "", ...more });
+/** Two people with the same name, one of them a guest, and a group. */
+const directory = () => ({
+  items: [found(21, "김민수", "minsu.kim@example.com"), found(22, "김민수", "minsu2@partner.example", { guest: true }), found(23, "운영팀", "ops@example.com", { kind: "group", sign_in_name: "" })],
+  more: false, people: "ok", groups: "ok",
+});
 /** The invented answer as an Owner sees it. */
 const asOwner = (more = {}) => (b) => {
   const d = b.data;
@@ -77,6 +86,7 @@ async function alone(browser, html, { lang = "ko", width = 1280, theme = "dark",
   await context.addInitScript(([l, t]) => { localStorage.setItem("fdai_v1_lang", l); localStorage.setItem("fdai_v1_theme", t); }, [lang, theme]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  page.setDefaultNavigationTimeout(45000);
   page.errors = [];
   page.changes = [];
   page.on("pageerror", (e) => page.errors.push(e.message));
@@ -189,6 +199,145 @@ const SCENARIOS = {
     assert.deepEqual(page.errors, []);
   },
 
+  async "a person is found by a part of the name, chosen by keyboard, and saved by the account ID"(browser, origin) {
+    const SAVE = `POST ${IAM}/users`;
+    const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner(), [DIRECTORY]: directory(), [SAVE]: { persisted: true } });
+    await page.locator("#slIamUserTbody [data-sl-item-id]").first().waitFor();
+    await page.click("#slIamToggleAssignUserBtn");
+    const field = page.locator("#slIamUserSubject");
+    const menu = page.locator("#slIamUserSubjectMenu");
+    await field.pressSequentially("김민", { delay: 20 });
+    await menu.locator(".cs-ac-item").nth(2).waitFor();
+    // People of the same name differ by the email, and a guest is named as one.
+    assert.deepEqual(await menu.locator(".cs-ac-sub").allInnerTexts(), ["minsu.kim@example.com", "minsu2@partner.example", "ops@example.com"]);
+    assert.deepEqual(await menu.locator(".cs-ac-type").allInnerTexts(), ["게스트", "그룹"]);
+    if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, "person-search.png") });
+    await field.press("ArrowDown");
+    await field.press("Enter");
+    assert.equal(await field.inputValue(), "minsu2@partner.example");
+    assert.equal(await page.inputValue("#slIamUserDisplayName"), "김민수");
+    assert.match(await page.locator("#slIamUserSubjectPerson").innerText(), /김민수 · minsu2@partner\.example · 게스트/);
+    // A name that is only typed is no account, and the name of the person before is gone.
+    await field.fill("김민");
+    assert.equal(await page.inputValue("#slIamUserDisplayName"), "");
+    await field.press("Escape");
+    await page.click("#slIamAssignUserBtn");
+    assert.match(await page.locator("#slIamAssignUserFeedback").innerText(), /목록에서 고르거나/);
+    assert.deepEqual(page.changes, []);
+    await field.fill("");
+    await field.pressSequentially("운영", { delay: 20 });
+    await menu.locator(".cs-ac-item").filter({ hasText: "그룹" }).click();
+    assert.equal(await page.inputValue("#slIamUserKind"), "group");
+    await page.click("#slIamAssignUserBtn");
+    assert.match(await page.locator(".sl-action-confirm").innerText(), /운영팀에게/);
+    await confirm(page);
+    await page.waitForFunction(() => document.getElementById("slIamAssignUserCard").hidden);
+    assert.deepEqual(page.changes.map((c) => [c.sent.subject_id, c.sent.display_name, c.sent.principal_kind]), [[guid(23), "운영팀", "group"]]);
+    assert.equal(await field.inputValue(), "");
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "a whole email that is typed means the account behind it"(browser, origin) {
+    const SEND = `POST ${IAM}/requests`;
+    const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner(), [DIRECTORY]: directory(), [SEND]: { persisted: true } });
+    await page.click('[data-iam-subtab="iam-requests"]');
+    await page.locator("#slIamInboxList .fp-state, #slIamInboxList [data-iam-req]").first().waitFor();
+    await page.click("#slIamToggleNewReqBtn");
+    await page.fill("#slIamReqTarget", "MINSU.KIM@example.com");
+    await page.locator("#slIamReqTargetPerson", { hasText: "김민수" }).waitFor();
+    await page.keyboard.press("Tab");
+    assert.ok(await page.locator("#slIamReqTargetMenu").isHidden());
+    await page.click("#slIamReqSubmitBtn");
+    await confirm(page);
+    await page.waitForFunction(() => document.getElementById("slIamNewReqCard").hidden);
+    assert.deepEqual(page.changes.map((c) => c.sent.target_subject_id), [guid(21)]);
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "without the directory the reason is plain, and an email still works"(browser, origin) {
+    const states = { denied: /찾을 권한이 없어[\s\S]*직접 입력해도 됩니다[\s\S]*User\.ReadBasic\.All, Group\.ReadBasic\.All/, signed_out: /로그인되어 있지 않아/, unreachable: /연결하지 못해/ };
+    for (const [state, words] of Object.entries(states)) {
+      const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner(), [DIRECTORY]: { items: [], more: false, people: state, groups: state } }, { viewport: { width: 390, height: 844 }, hasTouch: true });
+      await page.locator("#slIamUserTbody [data-sl-item-id]").first().waitFor();
+      await page.click("#slIamToggleAssignUserBtn");
+      await page.fill("#slIamUserSubject", "nobody@example.com");
+      const menu = page.locator("#slIamUserSubjectMenu");
+      await menu.locator(".cs-ac-note").waitFor();
+      assert.match(await menu.innerText(), words);
+      const box = await menu.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
+      if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, `person-search-${state}.png`) });
+      await page.locator("#slIamUserSubject").press("Enter");
+      await page.keyboard.press("Escape");
+      await page.locator("#slIamAssignUserBtn").click();
+      assert.match(await page.locator(".sl-action-confirm").innerText(), /nobody@example\.com/);
+      assert.ok(await noOverflow(page));
+      assert.deepEqual([page.errors, page.changes], [[], []]);
+      await page.context().close();
+    }
+    const failed = await open(browser, origin, "/settings/iam", { [IAM]: asOwner(), [DIRECTORY]: 500 });
+    await failed.locator("#slIamUserTbody [data-sl-item-id]").first().waitFor();
+    await failed.click("#slIamToggleAssignUserBtn");
+    await failed.fill("#slIamUserSubject", "kim");
+    await failed.locator("#slIamUserSubjectMenu", { hasText: "검색하지 못했습니다" }).waitFor();
+  },
+
+  async "the English screen searches too, and never translates a name"(browser, origin) {
+    const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner(), [DIRECTORY]: directory() });
+    await page.evaluate(() => localStorage.setItem("fdai-console-v1-lang", "en"));
+    await page.locator("#slIamUserTbody [data-sl-item-id]").first().waitFor();
+    await page.locator("#fdaiLangToggle, [data-lang-toggle], .topbar button:text-is('KO')").first().click();
+    await page.waitForFunction(() => document.documentElement.lang === "en");
+    await page.click("#slIamToggleAssignUserBtn");
+    const field = page.locator("#slIamUserSubject");
+    assert.equal(await field.getAttribute("placeholder"), "Search by name or email");
+    await field.pressSequentially("김민", { delay: 20 });
+    await page.locator("#slIamUserSubjectMenu .cs-ac-item").nth(2).waitFor();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await page.locator("#slIamUserSubjectMenu .cs-ac-name").allInnerTexts(), ["김민수", "김민수", "운영팀"]);
+    assert.deepEqual(await page.locator("#slIamUserSubjectMenu .cs-ac-type").allInnerTexts(), ["Guest", "Group"]);
+    assert.match(await page.locator("#slIamUserSubjectMenu").innerText(), /3 found/);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("#slIamUserSubjectPerson").innerText(), "김민수 · minsu.kim@example.com");
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "the same search fills mail recipients, report recipients and incident owners"(browser, origin) {
+    const page = await open(browser, origin, "/evidence/reports", { [DIRECTORY]: directory() });
+    await page.waitForFunction(() => window.fdaiPeoplePicker);
+    const put = (mode) => page.evaluate((m) => {
+      document.querySelector("#probe")?.closest(".cs-ac-wrap, #probe").remove();
+      document.querySelectorAll("#probeMenu").forEach((n) => n.remove());
+      const input = Object.assign(document.createElement("input"), { id: "probe", type: "text" });
+      input.dataset.personSearch = m;
+      Object.assign(input.style, { position: "fixed", top: "80px", left: "80px", width: "300px", zIndex: 9000 });
+      document.body.append(input);
+      window.fdaiPeoplePicker.mount(input);
+    }, mode);
+    const pick = async (text) => {
+      await page.locator("#probe").focus();
+      await page.keyboard.type(text);
+      await page.locator("#probeMenu .cs-ac-item").first().waitFor();
+      await page.keyboard.press("Enter");
+      return page.inputValue("#probe");
+    };
+    assert.equal(await page.getAttribute("#evRepSchedRecipients", "data-person-search"), "mails");
+    await put("mails");
+    assert.equal(await pick("first@example.com, 김민"), "first@example.com, minsu.kim@example.com");
+    await put("mail");
+    assert.equal(await pick("김민"), "minsu.kim@example.com");
+    await put("label");
+    assert.equal(await pick("김민"), "김민수 (minsu.kim@example.com)");
+    const answer = page.evaluate(() => window.fdaiPeoplePicker.ask({ title: "담당자", action: "정하기" }));
+    await page.locator("#fdaiPersonAskInput").pressSequentially("김민", { delay: 20 });
+    await page.locator("#fdaiPersonAskInputMenu .cs-ac-item").first().click();
+    if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, "person-ask.png") });
+    await page.locator(".fdai-person-ask button[type=submit]").click();
+    assert.equal(await answer, "김민수 (minsu.kim@example.com)");
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
   async "an access request is decided without a reason, and my own is not mine to decide"(browser, origin) {
     const SAVE = `POST ${IAM}/decisions`;
     let left = [1, 2, 3];
@@ -272,6 +421,144 @@ const SCENARIOS = {
       assert.equal(await page.locator("[data-int-tab-panel]:visible").count(), 1, tab);
     }
     assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "a Telegram chat is connected by pressing Start"(browser, origin) {
+    const API = "/api/v1/settings/integrations";
+    const SAVE = `POST ${API}/a1-channel/telegram-config`;
+    const token = `123456789:${"A".repeat(35)}`;
+    const telegram = { ready: false, bot_token_configured: true, bot_token_masked: "123456789:****", chat_id: null, chat_name: null, alerts_enabled: false };
+    const chosen = { ...telegram, ready: true, chat_id: "-1001", chat_name: "야간 당직 <b>", alerts_enabled: true, questions: "group" };
+    const mine = { ...telegram, ready: true, chat_id: "7", chat_name: "김운영", questions: "on" };
+    const answers = {
+      [SAVE]: { ok: true, a1_bidirectional: { active_provider: "slack", telegram } },
+      [`POST ${API}/a1-channel/telegram-chats`]: { ok: true, bot_user_name: "fdai_bot", chats: [{ id: "7", name: "김운영", kind: "private" }, { id: "-1001", name: "야간 당직 <b>", kind: "supergroup" }] },
+      [`POST ${API}/a1-channel/telegram-send-test`]: { ok: true },
+    };
+    const CHATS = `POST ${API}/a1-channel/telegram-chats`;
+    const TEST = `POST ${API}/a1-channel/telegram-send-test`;
+    const found = answers[CHATS];
+    answers[CHATS] = { ...found, chats: [] };
+    const page = await open(browser, origin, "/settings/integrations?tab=channels", answers);
+    const picture = async (name) => { if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, `telegram-${name}.png`) }); };
+    await page.waitForFunction(() => document.querySelector("#slIntStatusList .fp-row"));
+    for (const kind of ["teams", "slack", "telegram"]) {
+      const tile = page.locator(`[data-a1-provider="${kind}"]`);
+      assert.ok((await tile.locator("svg.sl-brand").boundingBox()).width >= 20, `${kind} has its mark`);
+      assert.ok((await tile.locator(".fp-badge").innerText()).trim(), `${kind} shows its state`);
+    }
+    await page.click('[data-a1-provider="telegram"]');
+    await picture("1");
+    await page.click("#slA1TelegramSaveTokenBtn");
+    assert.match(await page.innerText("#slA1TelegramTokenFeedback"), /봇 토큰을 입력/);
+    await page.fill("#slA1TelegramTokenInput", token);
+    await page.click("#slA1TelegramSaveTokenBtn");
+    // Pressing Start in Telegram is enough: the chat comes back with the code of the link.
+    await page.waitForSelector("#slA1TelegramOpenBot[href]");
+    const code = (await page.getAttribute("#slA1TelegramOpenBot", "href")).match(/^https:\/\/t\.me\/fdai_bot\?start=([0-9a-f]{32})$/)?.[1];
+    assert.ok(code);
+    assert.equal(await page.getAttribute("#slA1TelegramAddToGroup", "href"), `https://t.me/fdai_bot?startgroup=${code}`);
+    assert.equal(await page.inputValue("#slA1TelegramTokenInput"), "");
+    assert.match(await page.innerText("#slA1TelegramChatFeedback"), /자동으로 연결/);
+    await picture("2-waiting");
+    answers[CHATS] = [504, { ok: false, error_code: "telegram_timeout" }];
+    await page.waitForSelector('#slA1TelegramChatFeedback[data-tone="bad"]');
+    answers[SAVE] = { ok: true, a1_bidirectional: { active_provider: "slack", telegram: mine } };
+    answers[CHATS] = { ...found, chats: [{ ...found.chats[0], code }] };
+    await page.waitForSelector("#slA1TelegramConnectedSummary");
+    await page.waitForSelector('#slA1TelegramTestFeedback[data-tone="good"]');
+    assert.match(await page.innerText("#slA1TelegramSummaryHeadline"), /김운영 채팅에 연결됨/);
+    assert.match(await page.innerText("#slA1TelegramSummaryQuestions"), /FDAI가 답합니다/);
+    await picture("3");
+    // Another chat is chosen by hand, and the used code does not bring the old one back.
+    answers[CHATS] = { ...found, chats: [{ ...found.chats[0], code }, found.chats[1]] };
+    await page.click("#slA1TelegramSummaryChatBtn");
+    await page.waitForSelector(".sl-tg-chat");
+    await page.waitForTimeout(2500);
+    assert.equal(await page.locator(".sl-tg-chat").count(), 2);
+    assert.match(await page.locator(".sl-tg-chat", { hasText: "김운영" }).innerText(), /지금 연결됨/);
+    await picture("2");
+    answers[SAVE] = { ok: true, a1_bidirectional: { active_provider: "slack", telegram: chosen } };
+    answers[TEST] = [502, { ok: false, error_code: "telegram_chat_forbidden" }];
+    await page.locator(".sl-tg-chat", { hasText: "야간 당직 <b>" }).getByRole("button").click();
+    await page.waitForSelector('#slA1TelegramTestFeedback[data-tone="bad"]');
+    assert.match(await page.innerText("#slA1TelegramTestFeedback"), /글을 쓸 수 없습니다/);
+    assert.match(await page.innerText("#slA1TelegramSummaryHeadline"), /야간 당직 <b>/);
+    assert.match(await page.innerText("#slA1TelegramSummaryQuestions"), /그룹에서는 받지 않습니다/);
+    answers[TEST] = { ok: true };
+    await page.click("#slA1TelegramSummaryTestBtn");
+    await page.waitForSelector('#slA1TelegramTestFeedback[data-tone="good"]');
+    const saves = page.changes.filter((c) => c.to === SAVE).map((c) => c.sent);
+    assert.deepEqual(saves, [{ bot_token: token }, { chat_id: "7", chat_name: "김운영" }, { chat_id: "-1001", chat_name: "야간 당직 <b>" }]);
+    assert.deepEqual(page.changes.filter((c) => c.to === TEST).map((c) => c.sent.welcome), [true, true, false]);
+    await page.click('[data-int-tab="status"]');
+    await page.click('[data-sl-item-id="integration:telegram"]');
+    const text = await drawerText(page);
+    assert.match(text, /야간 당직 <b>/);
+    assert.ok(!text.includes(token));
+    await picture("4");
+    assert.ok(await noOverflow(page));
+    assert.deepEqual(page.errors, []);
+    const english = await open(browser, origin, "/settings/integrations?tab=channels&lang=en", { [API]: (b) => ({ ...b, a1_bidirectional: { ...b.a1_bidirectional, telegram } }) });
+    await english.waitForFunction(() => document.querySelector("#slIntStatusList .fp-row"));
+    await english.click('[data-a1-provider="telegram"]');
+    assert.doesNotMatch(await english.innerText("#slIntChannelsCard"), /[가-힣]/);
+    if (process.env.PICTURES) await english.screenshot({ path: path.join(process.env.PICTURES, "telegram-en.png") });
+  },
+
+  async "the settings link of a connection opens its settings"(browser, origin) {
+    for (const [id, tab, card] of [["integration:telegram", "channels", "#slA1TelegramPane"], ["integration:slack", "channels", "#slA1SlackPane"], ["integration:teams", "channels", "#slA1TeamsPane"], ["integration:email-advisory", "mail", "#slGraphMailCard"]]) {
+      const page = await open(browser, origin, "/settings/integrations");
+      await page.click(`[data-sl-item-id="${id}"]`);
+      await page.locator("#fdaiPartsDrawer .ov-dr-action").first().click();
+      await page.waitForSelector(card);
+      await page.waitForTimeout(500);
+      assert.ok(await page.locator(card).isVisible(), id);
+      assert.equal(new URL(page.url()).searchParams.get("tab"), tab, id);
+      assert.deepEqual(page.errors, [], id);
+      await page.close();
+    }
+  },
+
+  async "a connection shows its firewall addresses, a request text and a test"(browser, origin) {
+    const NEEDS = "/api/v1/settings/firewall-needs";
+    const pair = (ko, en) => ({ ko, en });
+    const none = pair("", "");
+    const feature = (id, name, more) => ({ id, name: pair(name, name), purpose: pair("알림을 보냅니다.", "Sends alerts."), hosts: [], ports: "TCP 443", own_address: none, alternative: none, inbound: none, testable: 0, ...more });
+    const catalog = { features: [
+      feature("slack", "Slack", { hosts: ["slack.com", "hooks.slack.com"], testable: 2, inbound: pair("들어오는 연결은 필요 없습니다.", "No inbound connection is needed.") }),
+      feature("mail-logic-app", "Logic App", { hosts: ["*.logic.azure.com"] }),
+      feature("mail-communication-services", "ACS", { hosts: ["*.communication.azure.com"] }),
+      feature("mail-smtp", "SMTP", { ports: "TCP 587", own_address: pair("메일 서버 주소", "The address of your mail server") }),
+    ] };
+    const checked = { feature: "slack", items: [{ host: "slack.com", port: 443, open: true, cause: null }, { host: "hooks.slack.com", port: 443, open: false, cause: "no_answer" }] };
+    for (const [query, lang] of [["", "ko"], ["?lang=en", "en"]]) {
+      const page = await open(browser, origin, `/settings/integrations${query}`, { [NEEDS]: catalog, [`POST ${NEEDS}/check`]: checked }, { permissions: ["clipboard-read", "clipboard-write"] });
+      await page.click('[data-sl-item-id="integration:slack"]');
+      const box = page.locator(`${DRAWER} .sl-fw`);
+      await box.locator(".fp-copy-text").waitFor();
+      assert.match(await box.innerText(), /hooks\.slack\.com {2}TCP 443/);
+      assert.deepEqual(page.changes, [], "nothing is tested before the click");
+      await box.locator("button").first().click();
+      await box.locator(".fp-row").nth(1).waitFor();
+      assert.deepEqual(page.changes, [{ to: `POST ${NEEDS}/check`, sent: { feature: "slack" } }]);
+      assert.match(await box.innerText(), lang === "ko" ? /열림[\s\S]*막힘/ : /Open[\s\S]*Blocked/);
+      await box.locator("button").last().click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      assert.match(copied, /- slack\.com {2}TCP 443\n- hooks\.slack\.com {2}TCP 443/);
+      if (lang === "en") assert.doesNotMatch(`${await box.innerText()}${copied}`, /[가-힣]/);
+      if (process.env.PICTURES) await page.locator(DRAWER).screenshot({ path: path.join(process.env.PICTURES, `firewall-${lang}.png`) });
+      await page.keyboard.press("Escape");
+      await page.click('[data-sl-item-id="integration:email-advisory"]');
+      await box.locator(".fp-copy-text").nth(2).waitFor();
+      assert.match(await box.innerText(), /TCP 587/);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    }
+    const page = await open(browser, origin, "/settings/integrations", { [NEEDS]: catalog, [`POST ${NEEDS}/check`]: 403 });
+    await page.click('[data-sl-item-id="integration:slack"]');
+    await page.locator(`${DRAWER} .sl-fw button`).first().click();
+    await page.waitForFunction(() => /권한이 없습니다/.test(document.querySelector(".sl-fw [role=status]")?.textContent));
   },
 
   async "a pinned detail leaves every screen readable at 1120 pixels"(browser, origin) {
@@ -458,6 +745,43 @@ const SCENARIOS = {
     assert.deepEqual(page.errors, []);
   },
 
+  async "one model for everything is shown as shared, and no model as missing"(browser, origin) {
+    const NAME = "fdai-t1-only";
+    const cap = { name: "t1.narrator", family: NAME, deployment_name: NAME, publisher: "OpenAI", tier: "T1", status: "resolved", invocation: "always" };
+    const candidate = { deployment: NAME, family: NAME, publisher: "OpenAI", priority_rank: 1, samples: 0, status: "unmeasured" };
+    let only = NAME;
+    const page = await open(browser, origin, "/settings/models", {
+      "/api/v1/settings/models": (b) => {
+        b.data.saved_preferences = null;
+        b.data.capabilities = only ? [cap] : [];
+        b.data.narrator = { effective: "rust-axum-runtime", candidates: only ? [{ deployment: only, status: "resolved" }] : [] };
+        Object.assign(b.data.t2_model_policy, { active_primary: null, active_secondary: null, quorum_ready: false, unused_choices: {}, shared_model: only });
+        return b;
+      },
+      "/api/v1/settings/models/t1-probe": (b) => ({ ...b, bound_deployment: only, candidate_count: only ? 1 : 0, transitions: [], routing: { ...b.routing, selected_deployment: only, candidates: only ? [candidate] : [] } }),
+    });
+    const status = page.locator("#slT2PairStatus");
+    const says = (text) => page.waitForFunction((want) => document.getElementById("slT2PairStatus")?.textContent.includes(want), text);
+    await says("심층 분석도 합니다");
+    assert.match(await status.innerText(), /다른 공급사 모델은 아직 없습니다/);
+    await page.locator("#slT1LatencyTbody", { hasText: NAME }).waitFor();
+    assert.doesNotMatch(await page.locator("#slT1LatencyTbody").innerText(), /빠른 모델이 없습니다/);
+    const chosen = (id) => page.locator(id).evaluate((s) => s.selectedOptions[0]?.textContent || "");
+    assert.match(await chosen("#slNarratorSelect"), /자동/);
+    assert.doesNotMatch(await page.locator("#slNarratorSelect").innerText(), /확인 필요/);
+    assert.match(await chosen("#slT2Primary"), /채팅 모델과 같음/);
+    assert.match(await page.locator("#slModelsFigures").innerText(), /검증할 모델이 없습니다/);
+    assert.match(await page.locator("#slModelsCatalogBody").innerText(), /채팅 답변, 심층 분석/);
+    if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, "models-one.png") });
+    // Without any model the screen still says what is missing.
+    only = null;
+    await page.reload();
+    await page.locator("#slT1LatencyTbody", { hasText: "빠른 모델이 없습니다" }).waitFor();
+    await page.locator("#slModelsFigures", { hasText: "분석 모델이 없습니다" }).waitFor();
+    assert.match(await page.locator("#slModelsCatalogBody").innerText(), /연결된 모델이 없습니다/);
+    assert.deepEqual(page.errors, []);
+  },
+
   async "one chat model is planned, created and explained when Azure refuses"(browser, origin) {
     const spec = { deployment_name: "fdai-t1-gpt-6-luna", publisher: "OpenAI", family: "gpt-6-luna", tier: "T1", version: "1", sku_name: "GlobalStandard", capacity_tpm: 50000 };
     const item = { ...spec, status: "failed", reason_code: "permission_denied", message: "403" };
@@ -518,7 +842,7 @@ const SCENARIOS = {
   const browser = await pw.chromium.launch();
   let failed = 0;
   const only = process.argv[2] || "";
-  await Promise.all(Object.entries(SCENARIOS).filter(([name]) => name.includes(only)).map(async ([name, run]) => {
+  await fewAtOnce(Object.entries(SCENARIOS).filter(([name]) => name.includes(only)), async ([name, run]) => {
     try {
       await run(browser, origin);
       console.log(`ok - ${name}`);
@@ -526,7 +850,7 @@ const SCENARIOS = {
       failed += 1;
       console.log(`not ok - ${name}\n    ${String(error.message).split("\n").slice(0, 14).join("\n    ")}`);
     }
-  }));
+  });
   await browser.close();
   server.closeAllConnections();
   server.close();

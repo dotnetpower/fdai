@@ -10,7 +10,7 @@ use serde_json::json;
 
 /// One row per account and kind of work.
 pub const NORMAL_WORK_KEY_PREFIX: &str = "operator-state:governance:normal-work:";
-/// One row per change. Nothing updates or deletes these rows.
+/// One row per change. Core copies each row to the audit log and adds only the number of that entry.
 pub const NORMAL_WORK_CHANGE_KEY_PREFIX: &str = "operator-state:governance:normal-work-change:";
 /// Exists after a person has gone through the list, also when nothing was registered.
 pub const NORMAL_WORK_REVIEW_KEY: &str = "operator-state:governance:normal-work-review";

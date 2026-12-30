@@ -91,7 +91,7 @@ pub(super) fn render_attachment_analysis_markdown(
             md.push_str(&format!("| MFA 피로 공격 의심 사용자 (`500121` 30분 내 ≥ 3회) | {} | 반복적 다단계 인증 거부 버스트 |\n", s.mfa_fatigue_users));
             md.push_str(&format!("| 실패 후 단시간 성공 돌파 (`Post-Denial Breakout`) | **{}** | 15분 내 자격증명 오류 ≥ 5회 직후 성공 (`INV-12` 직결) |\n", s.post_denial_breakout_users));
             md.push_str(&format!("| 계정 집중 브루트포스 대상 (`≥ 15`회 자격증명 실패) | {} | 단일 계정 집중 시도 |\n\n", s.user_bruteforce_actors));
-            md.push_str("**권장 후속 조치 (조회 전용 권고 · 실제 변경은 HIL 승인 필요):**\n");
+            md.push_str("**권장 후속 조치 (조회 전용 권장 사항 · 실제 변경은 HIL 승인 필요):**\n");
             md.push_str("1. **고위험 로그인 성공**, **Spray 성공 동반**, **Post-Denial Breakout** 계정에 대해 우선적으로 리프레시 토큰 폐기 및 MFA 재등록 여부를 확인하세요.\n");
             md.push_str("2. 사내 NAT로 분류되지 않은 Password Spray 출발지 IP는 Conditional Access Named Locations 차단 목록 반영을 검토하세요.\n");
             md.push_str("3. 위험 기반 조건부 액세스(High 위험 차단/MFA 강제) 및 숫자 일치(Number Matching) 정책이 전 사용자에 적용되었는지 점검하세요.\n");

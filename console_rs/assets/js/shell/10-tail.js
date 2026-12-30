@@ -169,8 +169,13 @@
       return "";
     };
 
-    window.fdaiResolveAzureIcon = function fdaiResolveAzureIcon(typeStr, nameStr) {
-      const fromType = resolveAzureIconFromTypeOnly(typeStr);
+    // typeStr is a type or a resource ID. Give the ID as refStr too when typeStr is only a type: it tells
+    // which product runs on a virtual machine.
+    window.fdaiResolveAzureIcon = function fdaiResolveAzureIcon(typeStr, nameStr, refStr) {
+      const product = productIcons.of(refStr) || productIcons.of(typeStr);
+      const known = productIcons.icon(product) || productIcons.azure(typeStr);
+      if (known) return known;
+      const fromType = resolveAzureIconFromTypeOnly(productIcons.typeIn(typeStr)) || resolveAzureIconFromTypeOnly(typeStr);
       if (fromType) return fromType;
       // Only when typeStr is empty/generic, use safe prefix/token heuristics on nameStr
       // (never bare substring checks like `.includes("aks")` which misclassify `rg-fdaiaks-*` or `psql-fdaiaks-*`).
@@ -260,6 +265,8 @@
     window.fdaiHumanizeAzureType = function fdaiHumanizeAzureType(rawType) {
       const s = String(rawType || "").trim().toLowerCase();
       if (!s) return "";
+      const product = productIcons.label(s);
+      if (product) return product;
       const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
       const pick = (ko, en) => (isEn ? en : ko);
       if (s.includes("managedcluster") || s.includes("kubernetes") || s === "aks") return pick("Kubernetes 클러스터", "Kubernetes Cluster");
@@ -407,6 +414,8 @@
         resolveMenuHost().appendChild(menu);
       }
       input.setAttribute("aria-controls", menuId);
+      // The names of people are never translated.
+      if (activeOpts.loadingText) menu.setAttribute("data-i18n-skip", "");
 
       let items = [];
       let activeIdx = -1;
@@ -511,24 +520,28 @@
       };
 
       const renderLoading = (query) => {
+        // Enter must not choose from the list of an earlier search.
+        items = [];
+        activeIdx = -1;
+        input.removeAttribute("aria-activedescendant");
         menu.replaceChildren();
         const head = document.createElement("div");
         head.className = "cs-ac-head";
         const hLeft = document.createElement("span");
-        hLeft.textContent = tAc(`실측 리소스 검색 중 ("${query}")...`, `Searching live resources ("${query}")...`);
+        hLeft.textContent = activeOpts?.loadingText?.() || tAc(`실측 리소스 검색 중 ("${query}")...`, `Searching live resources ("${query}")...`);
         const hRight = document.createElement("span");
-        hRight.textContent = tAc("조회 중", "Loading");
+        hRight.textContent = activeOpts?.loadingText ? "" : tAc("조회 중", "Loading");
         head.append(hLeft, hRight);
         const body = document.createElement("div");
         body.className = "cs-ac-empty cs-ac-loading";
-        body.textContent = tAc("실측 리소스 디렉터리를 조회하고 있습니다...", "Querying live resource directory...");
+        body.textContent = activeOpts?.loadingText ? "" : tAc("실측 리소스 디렉터리를 조회하고 있습니다...", "Querying live resource directory...");
         menu.append(head, body);
         menu.hidden = false;
         input.setAttribute("aria-expanded", "true");
         positionMenu();
       };
 
-      const renderMenu = (list, query, heading, emptyOverride) => {
+      const renderMenu = (list, query, heading, emptyOverride, note) => {
         items = Array.isArray(list) ? list : [];
         activeIdx = items.length ? 0 : -1;
         userNavigated = false;
@@ -539,7 +552,7 @@
         const hLeft = document.createElement("span");
         hLeft.textContent = heading || (query ? tAc(`검색 결과 ${items.length}건`, `${items.length} results`) : tAc(`추천 대상 ${items.length}건`, `${items.length} suggestions`));
         const hRight = document.createElement("span");
-        hRight.textContent = tAc("↑↓ 이동 · Enter 선택", "↑↓ Move · Enter Select");
+        hRight.textContent = items.length ? tAc("↑↓ 이동 · Enter 선택", "↑↓ Move · Enter Select") : "";
         head.append(hLeft, hRight);
         menu.appendChild(head);
 
@@ -630,12 +643,18 @@
             menu.appendChild(btn);
           });
         }
+        if (note) {
+          const more = document.createElement("div");
+          more.className = "cs-ac-note";
+          more.textContent = note;
+          menu.appendChild(more);
+        }
         menu.hidden = false;
         input.setAttribute("aria-expanded", "true");
         syncActiveOption();
         positionMenu();
         if (typeof window.fdaiAnnounce === "function" && query) {
-          window.fdaiAnnounce(tAc(`리소스 자동완성 ${items.length}건`, `${items.length} resource suggestions`));
+          window.fdaiAnnounce(activeOpts?.loadingText ? [hLeft.textContent, items.length ? "" : emptyOverride, note].filter(Boolean).join(". ") : tAc(`리소스 자동완성 ${items.length}건`, `${items.length} resource suggestions`));
         }
       };
 
@@ -646,6 +665,11 @@
         const seq = ++reqSeq;
         if (typeof activeOpts?.fetchSync === "function") {
           const syncRes = activeOpts.fetchSync(q);
+          if (syncRes?.hide) {
+            if (timer) { window.clearTimeout(timer); timer = 0; }
+            closeMenu();
+            return;
+          }
           if (syncRes) {
             if (timer) { window.clearTimeout(timer); timer = 0; }
             if (inputAbort) { try { inputAbort.abort(); } catch (_e) {} inputAbort = null; }
@@ -665,7 +689,7 @@
           }
           const ctrl = typeof AbortController === "function" ? new AbortController() : null;
           inputAbort = ctrl;
-          if (q && menu.hidden) renderLoading(q);
+          if (q && menu.hidden && !activeOpts?.loadingText) renderLoading(q);
           try {
             const res = await activeOpts.fetchItems(q, { signal: ctrl ? ctrl.signal : undefined });
             if (seq !== reqSeq || (ctrl && ctrl.signal.aborted)) return;
@@ -673,16 +697,19 @@
             const heading = res && !Array.isArray(res) ? res.heading : "";
             const emptyOverride = res && res.notMeasured
               ? tAc("리소스 원장이 미측정 상태입니다 (수집기 연결 확인 필요).", "Resource ledger not measured.")
-              : "";
-            renderMenu(list, q, heading, emptyOverride);
+              : res?.emptyText || "";
+            // The answer came after the person left the field.
+            if (activeOpts?.loadingText && document.activeElement !== input) { closeMenu(); return; }
+            renderMenu(list, q, heading, emptyOverride, res?.note || "");
           } catch (err) {
             if (err && (err.name === "AbortError" || (ctrl && ctrl.signal.aborted))) return;
             if (seq === reqSeq) renderMenu([], q, tAc("검색 조회 실패", "Search lookup failed"));
           }
         };
         if (timer) window.clearTimeout(timer);
+        if (activeOpts?.loadingText) renderLoading(q);
         if (immediate || !q) await exec();
-        else timer = window.setTimeout(exec, 35);
+        else timer = window.setTimeout(exec, activeOpts?.debounceMs || 35);
       };
 
       input.addEventListener("focus", () => {
@@ -1064,11 +1091,8 @@
       "#procSearchInput",
       "#bgSearchInput",
       "#bgResourceInput",
-      // Governance (ontoInstSearch, archResSearch, blastTargetSearch bind custom onSelect via fdaiMountResourceAutocomplete)
-      "#archTreeSearch",
+      // Governance (blastTargetSearch binds its own onSelect via fdaiMountResourceAutocomplete)
       "#blastAffSearch",
-      "#linResSearch",
-      "#fdaiOntologyKgSearch",
       "#govScopeSearch",
       "#scopeDraftRg",
       "#govKnowledgeSearch",

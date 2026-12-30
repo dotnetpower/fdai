@@ -6,7 +6,7 @@ title: 에이전트 스튜어드십과 인수인계
 ---
 # 에이전트 스튜어드십과 인수인계
 
-기존에 운영 업무를 하던 사람들을 FDAI의 15-에이전트 판테온에 매핑하는 방법을 정의한다.
+기존에 운영 업무를 하던 사람들을 FDAI 에이전트 15종에 매핑하는 방법을 정의한다.
 FDAI가 어떤 업무를 넘겨받을 때, 각 에이전트 뒤에 에스컬레이션, 리뷰, 지식 인수인계를
 책임지는 사람이 반드시 지정되도록 하기 위함이다.
 
@@ -55,7 +55,7 @@ RBAC은 "누가 FDAI를 조작할 수 있나"(읽기 담당 / 기여자 / Approv
 ## 1. 설계 원칙
 
 1. **오버레이일 뿐, 재지정이 아니다.** 스튜어드십은 사람을 에이전트에 매핑하되 오직 책임과
-   통보 목적이다. 판테온의 어떤 `ActionType` 역할 바인딩도 바꾸면 안 된다. fork-locked 5개
+   통보 목적이다. FDAI 에이전트의 어떤 `ActionType` 역할 연결도 바꾸면 안 된다. fork-locked 5개
    필드(`initiators`, `judge`, `executor`, `approver`, `auditor`)는
    [agent-pantheon.md](../agents/agent-pantheon.md)가 선언한 그대로 유지된다. 담당자라고 해서
    실행기 신원을 부여받지 않는다.
@@ -82,7 +82,7 @@ RBAC은 "누가 FDAI를 조작할 수 있나"(읽기 담당 / 기여자 / Approv
 | 용어 | 의미 |
 |------|------|
 | **agent-steward** | 어떤 에이전트의 도메인을 책임지는 사람(또는 팀). FDAI 이전에 이 업무를 하던 사람으로, 이제 에이전트를 감독하고 그 에스컬레이션을 받는다. |
-| **handover-map** | 15개 판테온 에이전트 전부를 담당자에 매핑한 전체. 온보딩 인수인계의 산출물이다. |
+| **handover-map** | FDAI 에이전트 15종 전부를 담당자에 매핑한 전체. 온보딩 인수인계의 산출물이다. |
 | **관리자** | FDAI 플랫폼 자체를 책임지는 사람. 최소 1명(hard), 권장 2명(warn). 미매핑 에이전트의 최종 에스컬레이션. |
 | **responsibility (RACI-lite)** | 각 담당자 항목은 `accountable` 또는 `informed`로 태깅된다. 모든 에이전트는 `accept_autonomous`가 아닌 한 최소 하나의 `accountable` 담당자를 가져야 한다. |
 | **임무** | Accountable 소유자 내부의 스키마 v2 순서입니다. `primary`, `backup`, `escalation`을 사용하며 informed 대상에는 임무가 없습니다. |
@@ -236,7 +236,7 @@ supervisor가 소유합니다. 주기적 shadow 틱은 recipient 단계 구조�
 notifications 매트릭스는 **channel-id**로 라우팅하지만 담당자는 **사람**이다. 브릿지는 순서대로
 해석한다:
 
-1. `agent-stewardship.yaml`의 명시적 `channels[<oid>]` 바인딩,
+1. `agent-stewardship.yaml`의 명시적 `channels[<oid>]` 연결,
 2. 없으면 `notifications-matrix.yaml`의 에이전트 카테고리 경로(그 사람은 도메인 채널로 도달됨).
 
 `kind: group` 담당자는 항상 매트릭스 카테고리 경로로 해석된다(그룹은 단일 개인 채널이 없다).
@@ -265,7 +265,7 @@ Hard 에러(`StewardshipValidationError` 발생, 레이어의 clean 부팅 차�
 - `1` 또는 `2`가 아닌 스키마 `version`,
 - 관리자 1명 미만,
 - 중복 real 관리자 OID 또는 중복 담당자 대상,
-- `agents:` 블록이 15개 판테온 이름 중 하나라도 누락하거나 알 수 없는 에이전트를 지정,
+- `agents:` 블록이 FDAI 에이전트 이름 15개 중 하나라도 누락하거나 알 수 없는 에이전트를 지정,
 - `accountable` 담당자도 없고 `accept_autonomous`도 없는 에이전트,
 - `reason` 없는 `accept_autonomous`,
 - 잘못된 대상(`kind`가 {user, 그룹}에 없거나 id가 UUID 형태가 아님),
@@ -313,7 +313,7 @@ CI 검사는 다음을 확인하도록 설계했습니다.
 `config/agent-stewardship.yaml`, `config/notifications-matrix.yaml`이 여기에 해당합니다. 이 파일을
 바꾸려면 다음 순서를 따릅니다.
 
-1. **초안 PR.** GitHub App이 변경을 작성합니다. CODEOWNERS, 자기 승인 금지, 정족수 규칙을 적용합니다.
+1. **초안 PR.** GitHub App이 변경을 작성합니다. CODEOWNERS, 자기 승인 금지, 필요한 승인 수 규칙을 적용합니다.
 2. **영향받는 사람에게 통보.** 영향받는 에이전트의 책임자와 참고 대상, 유지관리자에게 누가 무엇을
    바꾸려 하는지 알립니다.
 3. **감사.** 행위자, 대상 파일, 변경 전후 요약, 상관관계 id, 시각, 결정을 추가 전용 기록으로 남깁니다.

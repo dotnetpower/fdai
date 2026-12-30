@@ -8,125 +8,8 @@
         ? "미측정 · 실시간 데이터를 불러올 수 없습니다."
         : "실측 데이터를 불러오는 중...";
 
-      if (panelId === "ontology") {
-        liveOntologyItems = [];
-        liveOntologyTotalRes = null;
-        liveOntologyLinkCnt = null;
-        liveOntologyGraphData = null;
-        liveLineagePayload = null;
-        liveLineageTargetDetail = null;
-        liveLineageSelectedId = "__all__";
-        setNeutralStatPills("ontology", val, meta, body);
-        setBadgeEl(document.getElementById("govOntologyIntegrityBadge"), "neutral", isNotMeasured ? "미측정 · 온톨로지 연결 대기" : "온톨로지 실시간 동기화 중...", true);
-        const kgCanvas = document.getElementById("fdaiOntologyKgCanvas");
-        const kgLiveSvg = document.getElementById("fdaiOntologyKgLiveSvg");
-        if (kgCanvas) kgCanvas.hidden = true;
-        if (kgLiveSvg) {
-          kgLiveSvg.hidden = false;
-          clearEl(kgLiveSvg);
-          kgLiveSvg.appendChild(mkSvgEl("text", { x: "490", y: "240", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, msg));
-        }
-        const setT = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-        setT("ontoKgInspName", val);
-        setT("ontoKgInspKind", val);
-        setT("ontoKgInspComm", val);
-        setT("ontoKgInspDeg", val);
-        clearEl(document.getElementById("ontoKgInspRels"));
-        setT("ontoKgOverlayHint", msg);
-
-        const covSum = document.getElementById("ontoInstCoverageSummary");
-        if (covSum) covSum.textContent = msg;
-        setBadgeEl(document.getElementById("ontoInstCoverageBadge"), "neutral", val, true);
-        setT("ontoInstCoverageDetail", msg);
-        const head = document.getElementById("ontoInst3ZoneHead");
-        if (head) {
-          clearEl(head);
-          head.appendChild(mkEl("span", null, "들어오는 연결"));
-          head.appendChild(mkEl("span", { className: "is-center" }, "가운데 리소스"));
-          head.appendChild(mkEl("span", null, "나가는 연결"));
-        }
-        const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-        const instSvg = panel?.querySelector('[data-graph-view-pane="instance"] svg.graph-canvas-svg');
-        if (instSvg) {
-          clearEl(instSvg);
-          instSvg.appendChild(mkSvgEl("text", { x: "580", y: "235", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, msg));
-        }
-        const schemaSvg = panel?.querySelector('[data-graph-view-pane="schema"] svg.graph-canvas-svg');
-        if (schemaSvg) {
-          clearEl(schemaSvg);
-          schemaSvg.appendChild(mkSvgEl("text", { x: "380", y: "180", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, msg));
-        }
-        setT("ontoInstTimelineTitle", `시간별 상태 · 감사 타임라인 (${val})`);
-        const tlEvents = panel?.querySelector(".inst-tl-events");
-        if (tlEvents) {
-          clearEl(tlEvents);
-          tlEvents.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, msg));
-        }
-        const semPane = panel?.querySelector('[data-graph-view-pane="semantic"] .semantic-bands');
-        if (semPane) {
-          semPane.removeAttribute("data-states-loaded");
-          clearEl(semPane);
-          semPane.appendChild(mkEl("div", { className: "insp-card" }, msg));
-        }
-        const ontoGrid = panel?.querySelector("[data-onto-grid]");
-        if (ontoGrid) {
-          const instTree = ontoGrid.querySelector('[data-tree-mode="instance"]');
-          if (instTree) { clearEl(instTree); instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
-          const linTree = ontoGrid.querySelector('[data-tree-mode="lineage"]');
-          if (linTree) { clearEl(linTree); linTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
-          const ontoInspScope = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null) || ontoGrid;
-          ["[data-ginsp-name]", "[data-ginsp-type]", "[data-ginsp-status]", "[data-ginsp-lineage]"].forEach((s) => {
-            const el = ontoInspScope.querySelector(s) || ontoGrid.querySelector(s);
-            if (el) el.textContent = val;
-          });
-          const noteEl = ontoInspScope.querySelector("[data-ginsp-note]") || ontoGrid.querySelector("[data-ginsp-note]");
-          if (noteEl) noteEl.textContent = msg;
-        }
-        const footSpan = panel?.querySelector(".graph-canvas-foot span");
-        if (footSpan) footSpan.textContent = msg;
-
-        setT("linSourceModeMeta", msg);
-        setT("linInstanceCount", val);
-        setT("linShowAllFleetBtn", "전체 통합 계통");
-        setBadgeEl(document.getElementById("linActiveTargetBadge"), "neutral", val, true);
-        setT("linInspTitle", isNotMeasured ? "데이터 계통 미측정" : "데이터 계통 불러오는 중...");
-        setT("linInspSub", msg);
-        setBadgeEl(document.getElementById("linInspBadge"), "neutral", val, true);
-        clearEl(document.getElementById("linInstanceList"));
-        const linSvg = document.getElementById("linStageSvg");
-        if (linSvg) {
-          clearEl(linSvg);
-          linSvg.appendChild(mkSvgEl("text", { x: "600", y: "210", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, msg));
-        }
-        const linBody = document.getElementById("linInspBody");
-        if (linBody) { clearEl(linBody); linBody.appendChild(mkEl("p", { className: "insp-summary" }, msg)); }
-        return;
-      }
-
       if (panelId === "scope") {
         resetScope(isNotMeasured);
-        return;
-      }
-
-      if (panelId === "architecture") {
-        archCurrentNodes = [];
-        archCurrentEdges = [];
-        archNodesById = new Map();
-        selectedArchNodeId = null;
-        setNeutralStatPills("architecture", val, meta, body);
-        setBadgeEl(document.getElementById("archSummaryBadge"), "neutral", isNotMeasured ? "읽지 못함" : "구성도 불러오는 중", true);
-        const scopeSel = document.getElementById("archScopeSelect");
-        if (scopeSel) { clearEl(scopeSel); scopeSel.appendChild(mkEl("option", { value: "all" }, isNotMeasured ? "읽지 못함" : "전체 리소스 불러오는 중...")); }
-        const tree = document.getElementById("archTreeListHost") || document.getElementById("archGraphTree");
-        if (tree) { clearEl(tree); tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, msg)); }
-        const svg = document.getElementById("archDynamicSvg");
-        if (svg) {
-          clearEl(svg);
-          svg.setAttribute("viewBox", "0 0 1180 420");
-          svg.appendChild(mkSvgEl("text", { x: "590", y: "210", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, msg));
-        }
-        const footEl = document.getElementById("archFootSummary");
-        if (footEl) footEl.textContent = msg;
         return;
       }
 
@@ -178,7 +61,7 @@
     }
 
     function ensurePanelLiveNeutralized(panelId) {
-      if (!panelId || window.fdaiCriteria?.has(panelId) || neutralizedLivePanels.has(panelId) || panelStates.has(panelId)) return;
+      if (!panelId || panelId === "architecture" || panelId === "ontology" || window.fdaiCriteria?.has(panelId) || neutralizedLivePanels.has(panelId) || panelStates.has(panelId)) return;
       neutralizedLivePanels.add(panelId);
       applyLiveNeutralState(panelId, false);
     }
@@ -257,88 +140,10 @@
       const itemId = explicitItemId != null ? String(explicitItemId).trim() : selGetItem();
       if (!itemId) return;
       const pid = panelId || activeGovernancePanelId();
-      if (pid === "rules") return;
+      if (pid === "rules" || pid === "ontology") return; // these screens open the item of the address themselves
       const allowAutoOpen = canAutoOpenDeepLinkInspector(pid, itemId, options);
 
-      if (pid === "ontology") {
-        const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-        if (itemId.startsWith("kg:")) {
-          const nid = itemId.slice(3);
-          panel?.querySelector('[data-graph-view-btn="knowledge"]')?.click();
-          if (!liveOntologyGraphData) await probeLiveOntologyGraph();
-          if (liveOntologyGraphData) {
-            liveKgSelectedId = nid;
-            renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
-            const g = document.querySelector(`#fdaiOntologyKgLiveSvg [data-kg-live-node="${CSS.escape(nid)}"]`);
-            if (g) selFocusEl(g);
-            if (g && allowAutoOpen) {
-              markDeepLinkAutoOpened(pid, itemId);
-              govOpenAddressedDrawer("ontoKgDetailInspector");
-            }
-          }
-          return;
-        }
-        if (itemId.startsWith("lin:")) {
-          const rid = itemId.slice(4);
-          panel?.querySelector('[data-graph-view-btn="lineage"]')?.click();
-          await ensureOntologyTabHydrated("lineage");
-          const btn = document.querySelector(`#linInstanceList [data-lin-live-pick="${CSS.escape(rid)}"]`);
-          if (btn) {
-            btn.click();
-            selFocusEl(btn);
-          }
-          return;
-        }
-        if (itemId.startsWith("schema:")) {
-          const targetType = itemId.slice(7).trim();
-          if (targetType) liveSchemaCenterId = targetType;
-          panel?.querySelector('[data-graph-view-btn="schema"]')?.click();
-          await ensureOntologyTabHydrated("schema");
-          if (liveOntologyGraphData) renderLiveOntologySchemaSvg(liveOntologyGraphData);
-          return;
-        }
-        const curRootId = String(window.__ontoExploreLatest?.root?.id || "");
-        const instSvg = panel?.querySelector('[data-graph-view-pane="instance"] svg.graph-canvas-svg');
-        const alreadyRenderedTarget = curRootId && (curRootId === itemId || curRootId.endsWith(`/${itemId}`)) && instSvg && instSvg.childElementCount > 1;
-        if (!alreadyRenderedTarget) {
-          await loadLiveOntologyExplore(itemId);
-        }
-        const treeBtn = panel?.querySelector(`[data-tree-mode="instance"] [data-gnode-id="${CSS.escape(itemId)}"]`);
-        if (treeBtn) selFocusEl(treeBtn);
-        if (allowAutoOpen && window.__ontoExploreLatest?.root?.id) {
-          markDeepLinkAutoOpened(pid, itemId);
-          govOpenAddressedDrawer("ontoDetailInspector");
-        }
-        return;
-      }
-
-      if (pid === "scope") return; // 08c-scope-screen.js opens the linked item itself.
-
-      if (pid === "architecture") {
-        let matchedId = typeof resolveArchTargetNodeId === "function"
-          ? resolveArchTargetNodeId(itemId, archLastPayload)
-          : (archNodesById.has(itemId) ? itemId : "");
-        if (!matchedId && window.__archLastFetchedItem !== itemId) {
-          window.__archLastFetchedItem = itemId;
-          panelStates.delete("architecture");
-          await probeGovernanceApi("architecture", true);
-          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId()) return;
-          matchedId = typeof resolveArchTargetNodeId === "function"
-            ? resolveArchTargetNodeId(itemId, archLastPayload)
-            : (archNodesById.has(itemId) ? itemId : "");
-        }
-        if (matchedId && archNodesById.has(matchedId)) {
-          if (allowAutoOpen) markDeepLinkAutoOpened(pid, itemId);
-          selectArchNode(matchedId, {
-            updateUrl: false,
-            openInspector: allowAutoOpen,
-            scrollCanvas: true,
-            highlightFocus: true,
-            focusContainerId: archLastPayload?.focused_container_id || ""
-          });
-        }
-        return;
-      }
+      if (pid === "scope" || pid === "architecture") return; // These screens open the linked item themselves.
 
       if (pid === "workflow-builder") {
         if (localWorkflowDraftActive) return;
@@ -389,6 +194,8 @@
 
     async function probeGovernanceApi(panelId, forceRefresh, opts) {
       if (panelId === "rules") return; // governance/scripts/rules loads its own data
+      if (panelId === "ontology") return window.fdaiOntologyScreen?.refresh(forceRefresh); // governance/scripts/ontology
+      if (panelId === "architecture") return window.fdaiSystemMap.refresh(forceRefresh, opts); // governance/scripts/system-map
       if (window.fdaiCriteria?.has(panelId)) return window.fdaiCriteria.refresh(panelId, forceRefresh, opts); // governance/scripts/criteria
       const fromPulse = Boolean(opts && opts.fromPulse);
       const live = window.fdaiV1Live;
@@ -396,18 +203,6 @@
       govPanelProbeSeq.set(panelId, reqSeq);
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       let url = PANEL_API_MAP[panelId];
-      if (panelId === "architecture") {
-        const urlScope = window.FdaiUrlState ? window.FdaiUrlState.getParam("scope", "") : "";
-        const scopeParam = urlScope || (archCurrentScope && archCurrentScope !== "all" ? archCurrentScope : "all");
-        archCurrentScope = scopeParam || "all";
-        const itemParam = selGetItem() || (window.FdaiUrlState ? window.FdaiUrlState.getParam("node", "") : "");
-        window.__archLastFetchedItem = itemParam || "";
-        const qs = new URLSearchParams();
-        if (archCurrentScope !== "all") qs.set("scope", archCurrentScope);
-        if (itemParam) qs.set("item", itemParam);
-        const qStr = qs.toString();
-        url = qStr ? `/api/v1/governance/architecture?${qStr}` : "/api/v1/governance/architecture";
-      }
       if (panelId === "promotion-gates") govActionControls.load();
       if (!fromPulse) ensurePanelLiveNeutralized(panelId);
       if (!live || typeof live.fetchJson !== "function" || !url) {
@@ -425,12 +220,6 @@
       if (!forceRefresh && panelStates.has(panelId)) {
         updateLiveStatusBadge(panelId, panelStates.get(panelId), panelSources.get(panelId));
         checkGovSnapshotFreshness(panelId, null);
-        if (panelId === "ontology" && panelStates.get(panelId) === "measured") {
-          const activeOntoTab = panel?.getAttribute("data-active-graph-view") || "instance";
-          if (activeOntoTab !== "instance" && typeof ensureOntologyTabHydrated === "function") {
-            await ensureOntologyTabHydrated(activeOntoTab);
-          }
-        }
         if (panelId === activeGovernancePanelId()) {
           await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, !fromPulse, { fromPulse });
         }
@@ -460,18 +249,7 @@
           if (nextSig) panelPayloadSig.set(panelId, nextSig);
           setGovPanelInlineNotice(panelId, "clear");
           const payload = effectivePayload;
-          if (panelId === "ontology") {
-            hydrateLiveOntology(payload);
-            if (panel) panel.setAttribute("aria-busy", "false");
-            const activeOntoTab = panel?.getAttribute("data-active-graph-view") || "instance";
-            void Promise.all([
-              probeLiveOntologyStates(),
-              probeLiveLineageSummary(),
-              (activeOntoTab !== "instance" ? ensureOntologyTabHydrated(activeOntoTab) : Promise.resolve())
-            ]).catch(() => {});
-          }
-          else if (panelId === "scope") hydrateLiveScope(payload);
-          else if (panelId === "architecture") hydrateLiveArchitecture(payload);
+          if (panelId === "scope") hydrateLiveScope(payload);
           else if (panelId === "promotion-gates") govActionControls.hydrate(payload);
           else if (panelId === "workflow-builder") hydrateLiveWorkflows(payload);
           else if (panelId === "automation-blueprints") {
@@ -494,12 +272,11 @@
           }
           applyLiveNeutralState(panelId, true);
           const isHttpErr = !res || !res.ok;
-          const reasonMsg = (res?.data && (res.data.reason || res.data.error)) || (isHttpErr ? `HTTP ${res?.status || "연결 끊김"}` : "실측 원장 미연결");
           setGovPanelInlineNotice(
             panelId,
             isHttpErr ? "error" : "degraded",
-            isHttpErr ? "거버넌스 실측 API 응답을 불러오지 못했습니다" : "실측 원장(DB/API) 미연결 · 안전 대기 상태",
-            `원인: ${reasonMsg} · 데이터 부재 시 0이나 예제 값으로 대체하지 않습니다.`
+            "저장된 자료를 읽지 못했습니다. 문제가 없다는 뜻이 아닙니다",
+            govReadFailureText(res?.data?.reason || (res?.ok ? "" : res?.status === 401 || res?.status === 403 ? "authentication" : ""))
           );
         }
         updateLiveStatusBadge(panelId, state, src);

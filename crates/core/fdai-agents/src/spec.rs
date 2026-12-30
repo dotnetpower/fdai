@@ -197,7 +197,7 @@ pub const SPECS: &[AgentSpec] = &[
         spec(
             AgentName::Heimdall,
             Layer::Pipeline,
-            "Detects anomalies and drift, and independently verifies effects",
+            "Detects anomalies and changed settings, and independently verifies effects",
             &[
                 topic::ANOMALY,
                 topic::DRIFT,

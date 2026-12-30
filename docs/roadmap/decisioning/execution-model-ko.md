@@ -68,8 +68,8 @@ gated, 매 전달 에서 re-check.
 RiskGate 는 **6개 직교 상한 축** 와 권위적 risk-classification 표를
 하나의 결정으로 collapse. 각 축 와 표는 독립적으로 자율성 를 낮춤;
 최종 결정은 각 입력이 permit 하는 것의 **최소**. 여기서 어느 것도
-자율성 를 raise 하지 않음 - 업그레이드 는 승격 파이프라인
-([phase-2-quality-and-t1.md § 승격](../phases/phase-2-quality-and-t1-ko.md#승격-shadow--강제-적용))
+자율성 를 raise 하지 않음 - 업그레이드 는 실제 적용 전환 파이프라인
+([phase-2-quality-and-t1.md § 실제 적용 전환](../phases/phase-2-quality-and-t1-ko.md#실제-적용-전환-shadow--강제-적용))
 을 통해, 전달 시간 의 RiskGate 가 아님.
 
 ```
@@ -127,8 +127,8 @@ Trust 라우터 로부터.
 
 | Tier | 기본 자세 |
 |------|-----------------|
-| T0 (결정론적) | `enforce_auto` 허용 - T0 판정은 policy-as-code 통과 |
-| T1 (lightweight 유사도) | 업스트림 카탈로그 상한은 보수적이며 오버레이는 자율성을 낮출 수만 있습니다. 권한 상향은 별도 통제된 승격 경로를 사용하며 dispatch-time 재정의가 아닙니다. |
+| T0 (규칙 기반) | `enforce_auto` 허용 - T0 판정은 policy-as-code 통과 |
+| T1 (lightweight 유사도) | 업스트림 카탈로그 상한은 보수적이며 오버레이는 자율성을 낮출 수만 있습니다. 권한 상향은 별도 통제된 실제 적용 전환 경로를 사용하며 dispatch-time 재정의가 아닙니다. |
 | T2 (frontier reasoning) | 카탈로그 로더가 T2를 `shadow_only`로 hard-cap합니다. Hard 상한 변경은 검토된 업스트림 정책 변경이며 포크 오버레이가 아닙니다. |
 
 T2 제안기는 trust router가 반환한 후보 규칙 범위 안에서만 동작하므로, 일치하는 규칙이 없는
@@ -242,7 +242,7 @@ disengage 상태면 축 는 생략됨 (byte-identical 결과).
 취함 (six 축 와 선택적 `system_health`, `kill_switch` fail-safe 축
 전체 대상). 어느 입력 (risk-classification 표 포함) 의 `deny` 든 hard stop;
 실행기 는 절대 호출 안 됨. `enforce_hil` 에 동반되는 `quorum` 은 표
-정족수 과 axis-선언 정족수 의 최대값.
+필요한 승인 수 과 axis-선언 필요한 승인 수 의 최대값.
 
 ### 2.8 비용-증가 ops 액션
 
@@ -276,7 +276,7 @@ ActionType 은 그것을 참조만 함.
 > risk 표 과 기존
 > [`gate.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs) `RiskGate` 가
 > 모두 배선된 경우, 게이트 (런타임 액션 안전: exemption / precondition /
-> 승격) 와 권한 (정책 상한) 를
+> 실제 적용 전환) 와 권한 (정책 상한) 를
 > [`core/risk_gate/evaluator.py`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/evaluator.rs)
 > `combine()` 이 단일 `UnifiedRiskDecision` 으로 결합하고 (canonical-level
 > `min()`, 두 평가기 무변경), 루프가 그 위에서 **라우팅**한다: `deny` 나
@@ -317,7 +317,7 @@ class RiskDecision:
 - **RiskGate 는 pure, 동기 함수로 유지.** 모든 I/O (실제 운영 탐색,
   `graph_derived` 영향 의 인벤토리 그래프 walk) 는 `evaluate` **이전**에
   수행되어 `live_probe_result` / 사전-resolve 된 영향 로 전달됨. 이는
-  결정론성 (§7) 을 보존하고, `evaluate` 를
+  항상 같은 결과 (§7) 을 보존하고, `evaluate` 를
   [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md#safety)
   의 비동기 경계 목록 밖에 두며, 기존 동기
   [`RiskGate.evaluate`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/risk_gate/gate.rs) 와 일치.
@@ -346,12 +346,12 @@ shortcut" 없음.
 
 ### 3.2 `ActionPromotionRegistry` 와의 상호작용
 
-승격 은 RiskGate 와 직교:
+실제 적용 전환 은 RiskGate 와 직교:
 
 - `ActionPromotionRegistry.mode_of(action_type)` 는 ActionType 이
   enforce-eligible 인지 결정.
-- RiskGate 는 그것을 upper 한계 로 취하고 6 축 와 결합. 승격된
-  ActionType 이 여전히 축 에 의해 `hil` 로 게이트 MAY; 승격 상태
+- RiskGate 는 그것을 upper 한계 로 취하고 6 축 와 결합. 실제 적용으로 전환된
+  ActionType 이 여전히 축 에 의해 `hil` 로 게이트 MAY; 실제 적용 상태
   가 `auto` 를 강제하지 않음.
 
 ## 4. 실제 운영 영향 탐색
@@ -407,7 +407,7 @@ inspect 할 때까지 실행 중단해야 함을 의미, 무한정 수작업 승
 **재생 는 기록된 결과를 사용, 재질의 안 함.** 디버깅/사개분석을 위해
 감사 로그 를 재생 할 때 RiskGate 는 `live_probe_result` 를 기록된
 `resolved_ceiling` (§8) 에서 읽기; 탐색 를 다시 호출 MUST NOT. 이는 재생 를
-judge-only 이고 결정론적으로 유지
+judge-only 이고 정해진 규칙대로 유지
 ([architecture.instructions.md § 멱등성, 정렬, and 재생](../../../.github/instructions/architecture.instructions.md#idempotency-ordering-and-replay)).
 
 ### 4.3 탐색 어댑터 경계
@@ -463,13 +463,13 @@ Best for: 구성 변경, IaC patch, 카탈로그 업데이트, 거버넌스 변�
   [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md));
   재시도 된 호출 이 double-apply MUST NOT.
 - Shadow 관측은 영속 변경 원장을 채우지 않습니다. Process-local 캐시는
-  멱등성 키와 모드를 함께 사용하므로, 이후 검토된 승격은 같은 액션을 강제 적용
+  멱등성 키와 모드를 함께 사용하므로, 이후 검토된 실제 적용 전환은 같은 액션을 강제 적용
   모드로 실행할 수 있습니다. 이전 방식 shadow 원장 행은 이 shadow-to-enforce 전환에서만
   무시되며 강제 적용 변경 증적은 계속 권위 있는하여 페이로드 충돌을 거부합니다.
 - **업스트림 Azure 게이트웨이 연결** - 개발 operations 게이트웨이 URL과 Easy Auth 대상이
   모두 구성되면 headless 런타임은 enforce-capable `AzureGatewayDirectApiExecutor`를 연결합니다. Core는 `ops.start-vm`, `ops.deallocate-vm`, `ops.scale-out`, `ops.upsert-network-rule`, `ops.delete-network-rule`, `remediate.tag-add`를 지원하고 격리 실행기는 `ops.scale-out`을 제외합니다.
   모든 ActionType은 사람 승인이 필요한 T0 상한과 shadow-first를 유지하며 `config/action-type-runtime-support.json`이 표면별 지원을 기록합니다. `dispatch_not_attempted`는 무효과이고 `receipt_timeout`, `execution_unknown`, `awaiting_effect_evidence`는 실패나 성공이 아닌 대기 상태입니다. 현재 개정 증적은 축약 액션 이름이 아니라 버전을 포함한 정확한 `action_type_ref`에 결속됩니다.
-  PR, direct-API, 도구, 원격, 작업 흐름, HIL 경로는 원래 상관관계와 제공된 Action ID 및 시도 번호를 보존합니다. Trace는 각 액션 시도를 분리하고 효과가 발생했을 수 있는 HIL 결과는 종료 전에 독립 조정으로 보냅니다. 실행 전 무효과 종료도 프로바이더를 호출하지 않은 채 작업 흐름의 영속 `not_attempted` 결과를 기록합니다. `remediate.tag-add@1.1.0`에서 gateway는 허용된 dev 그룹의 논리 Resource ID 하나를 받아 잠그고 이전 태그 맵을 저장한 뒤 태그 하나를 병합합니다. Reader identity 확인이 일치하지 않으면 snapshot을 복원합니다. 별도 reader 호출은 실행기 receipt가 아닌 Action과 예상 효과를 받습니다. 기존 7일, 50개 표본, 정확도 99%, 정책 위반 0건 gate와 governance 승격 승인은 그대로 유지됩니다.
+  PR, direct-API, 도구, 원격, 작업 흐름, HIL 경로는 원래 상관관계와 제공된 Action ID 및 시도 번호를 보존합니다. Trace는 각 액션 시도를 분리하고 효과가 발생했을 수 있는 HIL 결과는 종료 전에 독립 조정으로 보냅니다. 실행 전 무효과 종료도 프로바이더를 호출하지 않은 채 작업 흐름의 영속 `not_attempted` 결과를 기록합니다. `remediate.tag-add@1.1.0`에서 gateway는 허용된 dev 그룹의 논리 Resource ID 하나를 받아 잠그고 이전 태그 맵을 저장한 뒤 태그 하나를 병합합니다. Reader identity 확인이 일치하지 않으면 snapshot을 복원합니다. 별도 reader 호출은 실행기 receipt가 아닌 Action과 예상 효과를 받습니다. 기존 7일, 50개 표본, 정확도 99%, 정책 위반 0건 gate와 governance 실제 적용 승인은 그대로 유지됩니다.
 - **Long-running 연산 잠금** - ARM `202`는 대상 Blob 임차 기간을 비공개 연산 기록에
   유지합니다. 실행기 상태 polling이 임차 기간을 renew하고 최종 상태를 ETag
   compare-and-swap으로 기록한 후 release합니다. 알 수 없는 상태 URL 조회 필드는 차단합니다.
@@ -510,7 +510,7 @@ final_path = strictest(requested_path, forced_path)
 seam은 제공하지만 좁히는 축 producer는 제공하지 않으며, 출시된 ActionType 중
 `pr_manual`을 선언한 것도 없습니다. 따라서 업스트림 기본 구성에서는 이 경로에
 도달할 수 없습니다. ActionType이 이 경로를 선언하거나, 포크가 프로덕션 전달을
-수동 병합으로 강제하는 것과 같은 좁히는 축을 바인딩할 때만 도달할 수 있습니다.
+수동 병합으로 강제하는 것과 같은 좁히는 축을 연결할 때만 도달할 수 있습니다.
 어떤 환경에 수동 병합이 필요한지는 제품 기본값이 아니라 배포 정책이므로 업스트림은
 기본 producer를 추가하지 않습니다. 경로 동등성 근거는 출시된 경로를 주장하는 대신
 합성 좁히는 축으로 `pr_manual`을 실행합니다.
@@ -612,9 +612,9 @@ operational-alert 도 발행 한다 - outbound-only, 정보성이며 승인 버�
   (네이티브 Python 레지스트리, MCP 클라이언트, HTTP callout) 를 연결. 기본값
   연결 은 `RecordingToolExecutor` (실제 함수 실행 없음). 구성된
   `FDAI_JIRA_BASE_URL`은 PostgreSQL 멱등성 원장 및 distributed 리소스
-  잠금과 함께 `JiraToolExecutor`를 연결합니다. ActionType 승격 게이트와
+  잠금과 함께 `JiraToolExecutor`를 연결합니다. ActionType 실제 적용 조건과
   `FDAI_JIRA_ENFORCE=1`이 모두 강제 적용을 허용하기 전까지 shadow를 유지합니다.
-  강제 적용 creation은 결정론적 `fdai-idem-<sha256>` 라벨을 추가합니다. 게시 전에
+  강제 적용 creation은 규칙 기반 `fdai-idem-<sha256>` 라벨을 추가합니다. 게시 전에
   영속 pending 점유를 atomically 기록하고 Jira enhanced
   `/rest/api/3/search/jql` 엔드포인트에서 해당 라벨을 검색합니다.
   Create-before-ledger 비정상 종료 이후 재시도는 기존 issue를 조정하고
@@ -686,7 +686,7 @@ Chat-특화 불변식 ([operator-console.md § 7.2](../interfaces/operator-conso
   동작 (§2.5): BreakGlass 는 승인 을 위한 조건을 충족한 역할 을 raise
   하지만 HIL 을 절대 우회 안 함.
 
-## 7. 결정론성 + 감사성
+## 7. 항상 같은 결과 + 감사성
 
 - 동일한 6-axis 입력이 주어지면 RiskGate 는 동일한 `RiskDecision`
   반환. 어떤 stochastic 구성요소 (moving 구간 를 조회 하는 탐색)
@@ -723,7 +723,7 @@ Chat-특화 불변식 ([operator-console.md § 7.2](../interfaces/operator-conso
 }
 ```
 
-`resolved_ceiling` 블록의 정확한 형태 (risk_table 축 와 정족수 포함) 은
+`resolved_ceiling` 블록의 정확한 형태 (risk_table 축 와 필요한 승인 수 포함) 은
 `ontology/resolved-ceiling` JSON 스키마로 validate 되는 고정된 versioned
 계약이며, §3 의 `RiskDecision` 마이그레이션과 함께 Week-1 스키마-확장 PR
 에서 landing. 서술기 와 감사 소비자 가 verbatim 으로 렌더링 하므로
@@ -793,7 +793,7 @@ Chat-특화 불변식 ([operator-console.md § 7.2](../interfaces/operator-conso
 - [operator-console.md](../interfaces/operator-console-ko.md) - RiskGate 는 콘솔의
   채팅 불변식 가 매 write-class 도구 호출 에 요구하는 검증기.
 - [phase-2-quality-and-t1.md](../phases/phase-2-quality-and-t1-ko.md) -
-  ActionType 을 shadow 에서 강제 적용 로 flip 하는 승격 파이프라인.
+  ActionType 을 shadow 에서 강제 적용 로 flip 하는 실제 적용 전환 파이프라인.
 - [risk-classification.md](risk-classification-ko.md) - 6-axis 상한 이
   `min()` 으로 결합하는 권위적 first-match auto / HIL / 거부 표 (축 A,
   §2.0); 매트릭스로 대체되지 않음.

@@ -16,6 +16,7 @@ pub mod permission;
 pub mod promotion;
 pub mod python_task;
 pub mod readiness;
+pub mod revision;
 pub mod risk;
 pub mod rule;
 pub mod safeguard;

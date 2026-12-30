@@ -21,6 +21,7 @@ struct ArmSource {
     activity: Mutex<BTreeMap<String, Result<Value, String>>>,
     la_activity: Mutex<Vec<Value>>,
     ai_resource: Mutex<Option<Value>>,
+    la_subscriptions: Mutex<Vec<Value>>,
 }
 
 impl MandatoryTelemetrySource for ArmSource {
@@ -30,6 +31,8 @@ impl MandatoryTelemetrySource for ArmSource {
     fn query_log_analytics<'a>(&'a self, _w: &'a str, kql: &'a str, _t: &'a str) -> SourceFuture<'a, Vec<Value>> {
         let rows = if super::super::source_windows::same_query(super::super::collectors::LA_AZURE_ACTIVITY_10M_KQL, kql) {
             self.la_activity.lock().unwrap().clone()
+        } else if kql == super::super::collectors::LA_AZURE_ACTIVITY_SUBSCRIPTIONS_KQL {
+            self.la_subscriptions.lock().unwrap().clone()
         } else {
             Vec::new()
         };
@@ -131,7 +134,7 @@ fn overlay_covers_only_complete_reads() {
     assert_eq!(state("a"), ActivityLogCoverageState::CoveredDirect);
     assert_eq!(state("b"), ActivityLogCoverageState::Unrouted);
     assert_eq!(state("c"), ActivityLogCoverageState::Covered, "the workspace still has this log");
-    assert_eq!(state("d"), ActivityLogCoverageState::Unreadable);
+    assert_eq!(state("d"), ActivityLogCoverageState::ScopedDirect);
     assert_eq!(overlay_direct_coverage(None, &BTreeMap::new(), 5), None);
 }
 
@@ -159,6 +162,29 @@ async fn quiet_subscription_is_compliant_only_after_a_complete_direct_read() {
     assert_eq!(direct.last_error.as_deref(), Some("http_403"));
     let lanes = st.lane_status.read().await;
     assert!(!format!("{:?}", lanes[LANE_FAST].source_errors).contains("example.com"));
+}
+
+#[tokio::test]
+async fn a_scope_of_resource_groups_is_judged_and_the_workspace_completes_it() {
+    let src = Arc::new(ArmSource::default());
+    let now = current_unix_ms();
+    let scoped = || async {
+        let st = observer(&src, &["sub-1"], true);
+        *st.saved_scopes.write().await = (now, vec![(String::from("sub-1"), Some(vec![String::from("rg-a")]))]);
+        st
+    };
+    let st = scoped().await;
+    let report = st.run_fast_lane_with(src.as_ref(), now).await.unwrap();
+    assert_eq!(report.control_statuses["fdai.mon.al-02"], MandatoryEvaluationStatus::Compliant);
+    assert_eq!(report.control_statuses["fdai.mon.al-01"], MandatoryEvaluationStatus::Abstained, "the rest of the subscription is unseen");
+    let status = st.current_direct_read().await.unwrap().status;
+    assert_eq!((status.subscriptions_ok, status.subscriptions_scoped, status.subscriptions_total), (0, 1, 1));
+
+    src.la_subscriptions.lock().unwrap().push(json!({ "SubscriptionId": "SUB-1" }));
+    let st = scoped().await;
+    let report = st.run_fast_lane_with(src.as_ref(), now).await.unwrap();
+    assert_eq!(report.control_statuses["fdai.mon.al-01"], MandatoryEvaluationStatus::Compliant);
+    assert!(st.current_direct_read().await.unwrap().status.all_ok());
 }
 
 #[tokio::test]

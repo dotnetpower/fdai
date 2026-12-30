@@ -128,7 +128,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD 2>/dev/null || true)"
-          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|console_rs/|crates/|services_rs/core-control-plane/|services_rs/operator-service/|migrations/|rule-catalog/|config/|policies/|lifecycle_rs/agent/|tools/fdai-code-analyzer/|tools/architecture-diagrams/assets/azure/|security/integrity/upstream-signing-key\.pub|deploy_rs/Dockerfile\.(distroless|hubs\.rust)|scripts/deployment/azure/publish-console-release\.sh|\.github/workflows/release-hub-publish\.yml)'; then
+          if grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|console_rs/|crates/|services_rs/core-control-plane/|services_rs/operator-service/|migrations/|rule-catalog/|config/|policies/|lifecycle_rs/agent/|tools/fdai-code-analyzer/|tools/architecture-diagrams/assets/azure/|security/integrity/upstream-signing-key\.pub|deploy_rs/Dockerfile\.(distroless|hubs\.rust)|scripts/deployment/azure/publish-console-release\.sh|\.github/workflows/release-hub-publish\.yml)' <<<"$changed"; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             echo "Console stack inputs changed; proceeding with DEV release build."
           else
@@ -537,6 +537,12 @@ jobs:
           echo "${COSIGN_SHA256}  ${RUNNER_TEMP}/bin/cosign" | sha256sum --check --strict
           chmod 0755 "${RUNNER_TEMP}/bin/cosign"
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      # Writes the version into the images without downloading their layers.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver: docker-container
 
       - name: Sign and publish Console release
         id: publish

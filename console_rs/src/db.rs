@@ -253,10 +253,11 @@ impl DbHandle {
     }
 
     /// Starts the operation log of the Console and its tests of the addresses outside. A Console that
-    /// may not write keeps both in memory.
-    pub fn start_self_observation(&self) {
-        let database = self.cfg.clone().filter(|_| self.settings_mutations_allowed());
+    /// may not write, or that is only a build under test, keeps both in memory.
+    pub fn start_self_observation(&self, address: std::net::SocketAddr) {
         let service = fdai_contracts::outbound_addresses::CONSOLE;
+        let stores = self.settings_mutations_allowed() && fdai_http_runtime::service_log::is_the_service(service, address);
+        let database = self.cfg.clone().filter(|_| stores);
         fdai_http_runtime::service_log::start(service, database.clone());
         fdai_http_runtime::outbound_paths::spawn(service, database.clone());
         if let Some(database) = database {

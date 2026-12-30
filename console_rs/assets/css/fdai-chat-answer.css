@@ -58,7 +58,9 @@
 .ed-src-claims:empty { display: none; }
 .ed-src-empty { padding: 0 16px 14px; }
 
-.ed-record > * { border: 0; border-radius: 0; background: none; box-shadow: none; }
+/* The summary of a new answer stands in a slot of its own, so the row inside it is named here. */
+.ed-record > *,
+.ed-record > .ed-insight-slot > .ed-session-insight { border: 0; border-radius: 0; background: none; box-shadow: none; }
 .ed-record > * + * { border-top: 1px solid var(--cs-hairline-soft); }
 .ed-record > .ed-refs { padding: 0; }
 .ed-record > .ed-refs[data-state="streaming"] { background: var(--sig-live-soft); }
@@ -73,7 +75,7 @@
 .ed-record .ed-rr-eyebrow { display: none; }
 .ed-record .ed-session-insight-head { grid-template-columns: auto auto minmax(0, 1fr) auto; }
 .ed-record .ed-session-insight-head > .ed-eyebrow { color: var(--cs-text); font-size: var(--fp-text-body); font-weight: 600; }
-.ed-record .ed-session-insight-title { color: var(--cs-text-soft); font-weight: 500; }
+.ed-record .ed-session-insight-title { color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 400; text-align: right; white-space: normal; }
 .ed-fam { border-radius: 6px; box-shadow: none; }
 .ed-fam:hover { transform: none; }
 .ed-rr-fact dd, .ed-rr-fact:nth-child(-n + 3) dd { font-size: var(--fp-text-row); letter-spacing: 0; }
@@ -115,6 +117,29 @@
 .chat-sidebar .chat-start { margin: 0; }
 .chat-sidebar .chat-pill-box { border: 1px solid var(--cs-edge); border-radius: 12px; background: var(--cs-card); box-shadow: var(--cs-card-lift); }
 .chat-sidebar .chat-pill-box:focus-within { border-color: var(--sig-live); }
+/* Shown once: the full screen button, whose two arrows move apart. */
+.chat-sidebar .chat-head-actions > #chatFullscreenToggle.is-hinting { background: var(--sig-live-soft); color: var(--sig-live-text); animation: edHintRing 1.4s ease-out 3; }
+.chat-sidebar #chatFullscreenToggle.is-hinting svg { animation: edHintGrow 1.4s ease-in-out 3; }
+@keyframes edHintRing {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--sig-live) 55%, transparent); }
+  70%, to { box-shadow: 0 0 0 9px transparent; }
+}
+@keyframes edHintGrow {
+  0%, 60%, to { transform: none; }
+  30% { transform: scale(1.28); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-sidebar #chatFullscreenToggle.is-hinting,
+  .chat-sidebar #chatFullscreenToggle.is-hinting svg { animation: none; }
+}
+:root[data-reduced-motion="true"] .chat-sidebar #chatFullscreenToggle.is-hinting,
+:root[data-reduced-motion="true"] .chat-sidebar #chatFullscreenToggle.is-hinting svg { animation: none; }
+/* The English names of the two lists are longer than the drawer, so the lists give way, not the send button. */
+.chat-sidebar :is(.chat-composer-inner, .chat-pill-box) { grid-template-columns: minmax(0, 1fr); }
+.chat-sidebar .chat-pill-bar { flex-wrap: wrap; row-gap: 4px; }
+.chat-sidebar .chat-pill-left { flex: 1 1 240px; min-width: 0; }
+.chat-sidebar .chat-pill-right { margin-left: auto; }
+.chat-sidebar .chat-ghost-select { min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; }
 .chat-sidebar .chat-pill-textarea { font-size: var(--fp-text-row); }
 .chat-sidebar .chat-ghost-select { border-color: transparent; font-family: inherit; font-size: var(--fp-text-meta); }
 .chat-sidebar .chat-turn-user .chat-bubble-user { border: 0; background: var(--sig-live-soft); font-size: var(--fp-text-row); }

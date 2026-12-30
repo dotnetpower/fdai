@@ -167,6 +167,10 @@
   overflow-wrap: normal;
 }
 
+.side-note .side-note-license {
+  color: inherit;
+}
+
 .side-note-meta {
   font-size: 12px;
   opacity: 0.85;

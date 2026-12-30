@@ -11,6 +11,10 @@
 //!   + best-effort PostgreSQL `state_kv` metadata mirror (`settings:live-cve-feed-meta:v1`).
 //! - Never fabricates data when offline; degrades honestly to cached or baseline-only state.
 
+use super::cve_feed_sources::{
+    describe_received, keep_failed_sources, last_received, FeedAttempt, FeedSourceData, KEV_SOURCE_FEED,
+    MSRC_SOURCE_FEED,
+};
 use super::*;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
@@ -46,6 +50,7 @@ const MAX_MSRC_DELTA_PAGES: usize = 8;
 const MSRC_PAGE_SIZE: usize = 500;
 const DEFAULT_POLL_INTERVAL_SECS: u64 = 6 * 3600;
 const MIN_POLL_INTERVAL_SECS: u64 = 300;
+const WORKER_TICK: Duration = Duration::from_secs(30);
 const DEFAULT_BASELINE_CUTOFF_ISO: &str = "2026-10-30T07:00:00Z";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -109,12 +114,20 @@ pub struct LiveCveFeedSnapshot {
     pub errors: Vec<String>,
     #[serde(default)]
     pub entries: Vec<LiveCveDeltaEntry>,
+    /// What this snapshot holds of each source, by its `source_feed`.
+    #[serde(default)]
+    pub sources: BTreeMap<String, FeedSourceData>,
+    /// How the last request to each source ended.
+    #[serde(default)]
+    pub attempts: BTreeMap<String, FeedAttempt>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct LiveCveFeedMeta {
     pub status: String,
     pub synced_at_unix: u64,
+    /// Seconds between two automatic updates; `None` when they are turned off.
+    pub auto_sync_secs: Option<u64>,
     pub msrc_cutoff_iso: String,
     pub msrc_latest_release_date: String,
     pub msrc_delta_count: usize,
@@ -137,24 +150,62 @@ pub struct EffectiveCveCatalog {
 }
 
 static LIVE_CVE_SNAPSHOT: OnceLock<RwLock<Option<LiveCveFeedSnapshot>>> = OnceLock::new();
-static EFFECTIVE_CATALOG_CACHE: OnceLock<RwLock<Option<(u64, Arc<EffectiveCveCatalog>)>>> =
+/// The number of the sync and the CVEs that threat feeds reported, from which a merged list was made.
+type CatalogVersion = (u64, BTreeMap<String, i64>);
+static EFFECTIVE_CATALOG_CACHE: OnceLock<RwLock<Option<(CatalogVersion, Arc<EffectiveCveCatalog>)>>> =
     OnceLock::new();
 static LIVE_SYNC_GENERATION: AtomicU64 = AtomicU64::new(1);
 static LIVE_SYNC_SINGLEFLIGHT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
-fn live_snapshot_lock() -> &'static RwLock<Option<LiveCveFeedSnapshot>> {
+/// When the public lists were last asked for, by the worker or by a person.
+static LAST_SYNC_ATTEMPT_UNIX: AtomicU64 = AtomicU64::new(0);
+
+/// When one kind of vulnerability data is renewed.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RenewalSchedule {
+    pub enabled: bool,
+    pub interval_secs: u64,
+    /// `None` while nothing is planned.
+    pub next_run_unix: Option<u64>,
+    pub running: bool,
+}
+
+/// The schedule of the public lists of Microsoft, CISA and NVIDIA, from the settings of this moment.
+pub fn public_feed_schedule() -> RenewalSchedule {
+    let setting = |name: &str| fdai_contracts::runtime_settings::var(name).ok();
+    let enabled = !setting("FDAI_LIVE_CVE_FEED_SYNC")
+        .is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"))
+        && !fdai_contracts::outbound_addresses::public_downloads_off();
+    let interval_secs = setting("FDAI_LIVE_CVE_FEED_POLL_SECS")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(DEFAULT_POLL_INTERVAL_SECS, |s| s.max(MIN_POLL_INTERVAL_SECS));
+    let last = LAST_SYNC_ATTEMPT_UNIX.load(Ordering::Relaxed);
+    RenewalSchedule {
+        enabled,
+        interval_secs,
+        next_run_unix: enabled.then(|| last.saturating_add(interval_secs)),
+        running: sync_singleflight_lock().try_lock().is_err(),
+    }
+}
+
+/// The lists that this process uses now.
+pub(super) fn held_snapshot() -> Option<LiveCveFeedSnapshot> {
+    live_snapshot_lock().read().ok().and_then(|held| held.clone())
+}
+
+pub(super) fn live_snapshot_lock() -> &'static RwLock<Option<LiveCveFeedSnapshot>> {
     LIVE_CVE_SNAPSHOT.get_or_init(|| RwLock::new(None))
 }
 
-fn effective_catalog_lock() -> &'static RwLock<Option<(u64, Arc<EffectiveCveCatalog>)>> {
+fn effective_catalog_lock() -> &'static RwLock<Option<(CatalogVersion, Arc<EffectiveCveCatalog>)>> {
     EFFECTIVE_CATALOG_CACHE.get_or_init(|| RwLock::new(None))
 }
 
-fn sync_singleflight_lock() -> &'static tokio::sync::Mutex<()> {
+pub(super) fn sync_singleflight_lock() -> &'static tokio::sync::Mutex<()> {
     LIVE_SYNC_SINGLEFLIGHT.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-fn bump_live_sync_generation() {
+pub(super) fn bump_live_sync_generation() {
     LIVE_SYNC_GENERATION.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut guard) = effective_catalog_lock().write() {
         *guard = None;
@@ -464,7 +515,7 @@ pub fn parse_msrc_sug_delta_page(
             remediation_summary,
             cisa_kev: false,
             kev_due_date: None,
-            source_feed: String::from("msrc_sug_live"),
+            source_feed: String::from(MSRC_SOURCE_FEED),
             cwes,
         });
     }
@@ -579,7 +630,7 @@ pub fn parse_cisa_kev_catalog(raw_json: &str) -> Result<(String, Vec<LiveCveDelt
             remediation_summary,
             cisa_kev: true,
             kev_due_date: due_date,
-            source_feed: String::from("cisa_kev"),
+            source_feed: String::from(KEV_SOURCE_FEED),
             cwes,
         });
     }
@@ -590,7 +641,7 @@ fn infer_canonical_resource_types(product_name: &str, title: &str) -> Vec<String
     infer_live_cve_canonical_resource_types(product_name, title)
 }
 
-fn baseline_max_release_date(baseline: &MsrcCsafCatalogCache) -> String {
+pub(super) fn baseline_max_release_date(baseline: &MsrcCsafCatalogCache) -> String {
     baseline
         .cves
         .iter()
@@ -648,7 +699,7 @@ pub fn merge_baseline_and_live_feeds(
             if item.release_date > latest_release {
                 latest_release = item.release_date.clone();
             }
-            let (priority_tier, kev_sla_tier, kev_sla_ko) = classify_cve_priority_and_sla(
+            let priority_tier = cve_priority_tier(
                 &item.severity,
                 &item.exploit_status,
                 item.publicly_disclosed,
@@ -673,15 +724,13 @@ pub fn merge_baseline_and_live_feeds(
                 if item.publicly_disclosed {
                     existing.publicly_disclosed = true;
                 }
-                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                let pt = cve_priority_tier(
                     &existing.severity,
                     &existing.exploit_status,
                     existing.publicly_disclosed,
                     existing.cvss_base_score,
                 );
                 existing.priority_tier = pt.to_string();
-                existing.kev_sla_tier = ks.to_string();
-                existing.kev_sla_ko = kk.to_string();
                 existing.search_blob = build_search_blob(existing, "msrc_sug_live", false);
                 entry_source_feeds.insert(item.cve_id.clone(), String::from("msrc_sug_live"));
             } else {
@@ -700,8 +749,6 @@ pub fn merge_baseline_and_live_feeds(
                     exploit_status: item.exploit_status.clone(),
                     publicly_disclosed: item.publicly_disclosed,
                     priority_tier: priority_tier.to_string(),
-                    kev_sla_tier: kev_sla_tier.to_string(),
-                    kev_sla_ko: kev_sla_ko.to_string(),
                     release_date: item.release_date.clone(),
                     source_url: item.source_url.clone(),
                     signature_verified: true,
@@ -748,7 +795,7 @@ pub fn merge_baseline_and_live_feeds(
                 }
                 nvidia_gpu_applied += 1;
             } else {
-                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                let pt = cve_priority_tier(
                     &item.severity,
                     &item.exploit_status,
                     item.publicly_disclosed,
@@ -765,8 +812,6 @@ pub fn merge_baseline_and_live_feeds(
                     exploit_status: item.exploit_status.clone(),
                     publicly_disclosed: item.publicly_disclosed,
                     priority_tier: pt.to_string(),
-                    kev_sla_tier: ks.to_string(),
-                    kev_sla_ko: kk.to_string(),
                     release_date: item.release_date.clone(),
                     source_url: item.source_url.clone(),
                     signature_verified: true,
@@ -810,15 +855,13 @@ pub fn merge_baseline_and_live_feeds(
             if let Some(&idx) = idx_by_cve.get(&item.cve_id) {
                 let existing = &mut cves[idx];
                 existing.exploit_status = String::from("exploited");
-                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                let pt = cve_priority_tier(
                     &existing.severity,
                     &existing.exploit_status,
                     existing.publicly_disclosed,
                     existing.cvss_base_score,
                 );
                 existing.priority_tier = pt.to_string();
-                existing.kev_sla_tier = ks.to_string();
-                existing.kev_sla_ko = kk.to_string();
                 if existing.remediation_summary.trim().is_empty()
                     && !item.remediation_summary.is_empty()
                 {
@@ -852,7 +895,7 @@ pub fn merge_baseline_and_live_feeds(
                 existing.search_blob = build_search_blob(existing, combined_feed, true);
                 entry_source_feeds.insert(item.cve_id.clone(), combined_feed.to_string());
             } else {
-                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                let pt = cve_priority_tier(
                     &item.severity,
                     "exploited",
                     true,
@@ -873,8 +916,6 @@ pub fn merge_baseline_and_live_feeds(
                     exploit_status: String::from("exploited"),
                     publicly_disclosed: true,
                     priority_tier: pt.to_string(),
-                    kev_sla_tier: ks.to_string(),
-                    kev_sla_ko: kk.to_string(),
                     release_date: item.release_date.clone(),
                     source_url: item.source_url.clone(),
                     signature_verified: true,
@@ -913,15 +954,13 @@ pub fn merge_baseline_and_live_feeds(
         if let Some(&idx) = idx_by_cve.get(&cid) {
             let existing = &mut cves[idx];
             existing.exploit_status = String::from("exploited");
-            let (pt, ks, kk) = classify_cve_priority_and_sla(
+            let pt = cve_priority_tier(
                 &existing.severity,
                 "exploited",
                 existing.publicly_disclosed,
                 existing.cvss_base_score,
             );
             existing.priority_tier = pt.to_string();
-            existing.kev_sla_tier = ks.to_string();
-            existing.kev_sla_ko = kk.to_string();
             let feed = entry_source_feeds
                 .get(&cid)
                 .cloned()
@@ -929,7 +968,7 @@ pub fn merge_baseline_and_live_feeds(
             existing.search_blob =
                 build_search_blob(existing, &feed, entry_cisa_kev.contains(&cid));
         } else {
-            let (pt, ks, kk) = classify_cve_priority_and_sla("high", "exploited", true, 0.0);
+            let pt = cve_priority_tier("high", "exploited", true, 0.0);
             let mut entry = MsrcCveEntry {
                 cve_id: cid.clone(),
                 tracking_id: String::from("THREAT-INTEL-HOT-CVE"),
@@ -941,8 +980,6 @@ pub fn merge_baseline_and_live_feeds(
                 exploit_status: String::from("exploited"),
                 publicly_disclosed: true,
                 priority_tier: pt.to_string(),
-                kev_sla_tier: ks.to_string(),
-                kev_sla_ko: kk.to_string(),
                 release_date: format_unix_rfc3339_utc(now_unix_secs()),
                 source_url: format!("https://nvd.nist.gov/vuln/detail/{cid}"),
                 signature_verified: false,
@@ -1049,6 +1086,7 @@ pub fn merge_baseline_and_live_feeds(
         live_meta: LiveCveFeedMeta {
             status,
             synced_at_unix,
+            auto_sync_secs: Some(public_feed_schedule()).filter(|plan| plan.enabled).map(|plan| plan.interval_secs),
             msrc_cutoff_iso,
             msrc_latest_release_date: latest_release,
             msrc_delta_count: snapshot.map(|s| s.msrc_delta_count).unwrap_or(0),
@@ -1080,7 +1118,7 @@ pub fn load_live_cve_cache_from_disk(workspace_root: &Path) -> Option<LiveCveFee
     serde_json::from_str::<LiveCveFeedSnapshot>(&raw).ok()
 }
 
-fn save_live_cve_cache_atomic(
+pub(super) fn save_live_cve_cache_atomic(
     workspace_root: &Path,
     snap: &LiveCveFeedSnapshot,
 ) -> Result<(), String> {
@@ -1124,18 +1162,18 @@ async fn fetch_hot_cves_from_db(db: &DbHandle) -> BTreeMap<String, i64> {
             }
         }
     }
+    let now_ms = i64::try_from(now_unix_secs()).unwrap_or(0) * 1_000;
+    out.retain(|_, expires_ms| *expires_ms > now_ms);
     out
 }
 
 pub async fn load_effective_cve_catalog_async(db: &DbHandle) -> Arc<EffectiveCveCatalog> {
-    let gen = LIVE_SYNC_GENERATION.load(Ordering::SeqCst);
     let hot_cves = fetch_hot_cves_from_db(db).await;
-    if hot_cves.is_empty() {
-        if let Ok(guard) = effective_catalog_lock().read() {
-            if let Some((cached_gen, ref arc)) = *guard {
-                if cached_gen == gen {
-                    return Arc::clone(arc);
-                }
+    let gen = (LIVE_SYNC_GENERATION.load(Ordering::SeqCst), hot_cves.clone());
+    if let Ok(guard) = effective_catalog_lock().read() {
+        if let Some((cached_gen, arc)) = guard.as_ref() {
+            if *cached_gen == gen {
+                return Arc::clone(arc);
             }
         }
     }
@@ -1147,10 +1185,8 @@ pub async fn load_effective_cve_catalog_async(db: &DbHandle) -> Arc<EffectiveCve
         snap_opt.as_ref(),
         &hot_cves,
     ));
-    if hot_cves.is_empty() {
-        if let Ok(mut guard) = effective_catalog_lock().write() {
-            *guard = Some((gen, Arc::clone(&effective)));
-        }
+    if let Ok(mut guard) = effective_catalog_lock().write() {
+        *guard = Some((gen, Arc::clone(&effective)));
     }
     effective
 }
@@ -1169,6 +1205,7 @@ pub async fn fetch_live_cve_feeds_from_endpoints_with_nvidia(
     let mut cisa_kev_catalog_version = String::new();
     let mut cisa_kev_count = 0usize;
     let mut nvidia_gpu_count = 0usize;
+    let mut failures: BTreeMap<&str, String> = BTreeMap::new();
 
     // 1. Fetch CISA KEV catalog (single bounded JSON response, all vendors).
     match fetch_allowlisted_feed_text(cisa_kev_url, allow_loopback_test).await {
@@ -1181,6 +1218,9 @@ pub async fn fetch_live_cve_feeds_from_endpoints_with_nvidia(
             Err(err) => errors.push(err),
         },
         Err(err) => errors.push(format!("cisa_kev:{err}")),
+    }
+    if let Some(err) = errors.last() {
+        failures.insert(KEV_SOURCE_FEED, err.clone());
     }
 
     // 2. Fetch MSRC SUG v2.0 delta since baseline cutoff (bounded pagination).
@@ -1227,6 +1267,10 @@ pub async fn fetch_live_cve_feeds_from_endpoints_with_nvidia(
         }
     }
 
+    if let Some(err) = errors.iter().find(|err| err.starts_with("msrc_page_")) {
+        failures.insert(MSRC_SOURCE_FEED, err.clone());
+    }
+
     // 3. Fetch official NVIDIA GPU Display Driver CVEs from NIST NVD API v2.0 (bounded).
     if let Some(nvd_url) = nvd_nvidia_base_url {
         let (nv_items, nv_errors) = fetch_nvd_nvidia_gpu_cves(nvd_url, allow_loopback_test).await;
@@ -1235,32 +1279,38 @@ pub async fn fetch_live_cve_feeds_from_endpoints_with_nvidia(
                 msrc_latest_release_date = item.release_date.clone();
             }
         }
+        if let Some(err) = nv_errors.first() {
+            failures.insert(NVIDIA_GPU_SOURCE_FEED, err.clone());
+        }
         nvidia_gpu_count = nv_items.len();
         entries.extend(nv_items);
         errors.extend(nv_errors);
     }
 
-    let status = if msrc_delta_count > 0 && cisa_kev_count > 0 && errors.is_empty() {
-        String::from("synced")
-    } else if msrc_delta_count > 0 || cisa_kev_count > 0 || nvidia_gpu_count > 0 {
-        String::from("partial")
-    } else {
-        String::from("failed")
-    };
-
-    LiveCveFeedSnapshot {
+    let now = now_unix_secs();
+    let requested = [MSRC_SOURCE_FEED, KEV_SOURCE_FEED]
+        .into_iter()
+        .chain(nvd_nvidia_base_url.map(|_| NVIDIA_GPU_SOURCE_FEED));
+    let attempts = requested
+        .map(|source| (source.to_string(), FeedAttempt { at_unix: now, error: failures.remove(source) }))
+        .collect();
+    let mut snapshot = LiveCveFeedSnapshot {
         schema_version: String::from("1.0.0"),
-        synced_at_unix: now_unix_secs(),
+        synced_at_unix: now,
         msrc_cutoff_iso: cutoff_iso.to_string(),
         msrc_latest_release_date,
         msrc_delta_count,
         cisa_kev_catalog_version,
         cisa_kev_count,
         nvidia_gpu_count,
-        status,
+        status: String::new(),
         errors,
         entries,
-    }
+        sources: BTreeMap::new(),
+        attempts,
+    };
+    describe_received(&mut snapshot);
+    snapshot
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1395,13 +1445,14 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
     trigger: &str,
 ) -> Value {
     let _guard = sync_singleflight_lock().lock().await;
+    LAST_SYNC_ATTEMPT_UNIX.store(now_unix_secs(), Ordering::Relaxed);
     let started_instant = std::time::Instant::now();
     let started_unix = now_unix_secs();
     let started_at = format_unix_rfc3339_utc(started_unix);
     let run_id = format!("cve-sync-{started_unix}");
     let baseline = load_msrc_csaf_catalog_async().await;
     let cutoff = baseline_max_release_date(baseline);
-    let snap = fetch_live_cve_feeds_from_endpoints_with_nvidia(
+    let mut snap = fetch_live_cve_feeds_from_endpoints_with_nvidia(
         MSRC_SUG_VULN_BASE_URL,
         CISA_KEV_FEED_URL,
         Some(NVD_CVE_API_BASE_URL),
@@ -1409,10 +1460,11 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
         false,
     )
     .await;
+    keep_failed_sources(&mut snap, held_snapshot().as_ref());
 
     let mut persisted_disk = false;
     let mut persisted_db = false;
-    if snap.status == "synced" || snap.status == "partial" {
+    if !snap.sources.is_empty() {
         if save_live_cve_cache_atomic(workspace_root, &snap).is_ok() {
             persisted_disk = true;
         }
@@ -1420,7 +1472,10 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
             *w = Some(snap.clone());
         }
         bump_live_sync_generation();
-
+    }
+    {
+        // A run without any answer is written too, because the settings screen has to show it.
+        let received = last_received(db, &snap).await;
         let meta_payload = json!({
             "schema_version": snap.schema_version,
             "status": snap.status,
@@ -1431,10 +1486,12 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
             "cisa_kev_catalog_version": snap.cisa_kev_catalog_version,
             "cisa_kev_count": snap.cisa_kev_count,
             "nvidia_gpu_count": snap.nvidia_gpu_count,
-            "errors": snap.errors
+            "errors": snap.errors,
+            "attempts": snap.attempts,
+            "last_received": received
         });
         if db.settings_mutations_allowed() {
-            let idem = format!("live-cve-sync-{}", snap.synced_at_unix);
+            let idem = format!("live-cve-sync-{started_unix}");
             persisted_db = db
                 .execute_audited_kv_mutation(
                     LIVE_CVE_FEED_META_KV_KEY,
@@ -1466,13 +1523,17 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
         source_revision: effective.catalog.source_revision.clone(),
         errors: snap.errors.clone(),
     };
-    let updated_history = append_live_cve_sync_run_to_disk(workspace_root, run_record.clone());
+    // A restarted container has lost the file, so the runs in the database count as well.
+    let mut updated_history = load_live_cve_sync_history(db, workspace_root).await;
+    append_live_cve_sync_run_to_disk(workspace_root, run_record.clone());
+    updated_history.insert(0, json!(run_record));
+    updated_history.truncate(MAX_CVE_SYNC_HISTORY_RUNS);
     if db.settings_mutations_allowed() {
         let hist_payload = json!({
             "schema_version": "1.0.0",
             "runs": updated_history
         });
-        let idem = format!("live-cve-history-{}", snap.synced_at_unix);
+        let idem = format!("live-cve-history-{started_unix}");
         let _ = db
             .execute_audited_kv_mutation(
                 LIVE_CVE_FEED_HISTORY_KV_KEY,
@@ -1499,11 +1560,16 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
     })
 }
 
-/// Hydrates cached live CVE delta from disk immediately and spawns a periodic background
-/// synchronizer unless `FDAI_LIVE_CVE_FEED_SYNC=0` / `false`.
+/// Loads the lists of the last run from disk and starts the worker that renews them. The worker reads its
+/// settings again before each run, so a change on the settings screen needs no restart.
 pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
-    let cached_age_secs = if let Some(mut snap) = load_live_cve_cache_from_disk(&workspace_root) {
-        let age = now_unix_secs().saturating_sub(snap.synced_at_unix);
+    if let Some(mut snap) = load_live_cve_cache_from_disk(&workspace_root) {
+        let asked = snap.attempts.values().map(|attempt| attempt.at_unix).max();
+        LAST_SYNC_ATTEMPT_UNIX.store(asked.unwrap_or(snap.synced_at_unix), Ordering::Relaxed);
+        if snap.sources.is_empty() {
+            describe_received(&mut snap); // A file of an earlier version has only the entries.
+            snap.status = String::from("synced");
+        }
         if snap.status == "synced" {
             snap.status = String::from("cached");
         }
@@ -1511,42 +1577,20 @@ pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
             *w = Some(snap);
         }
         bump_live_sync_generation();
-        Some(age)
-    } else {
-        None
-    };
-
-    let disabled = fdai_contracts::runtime_settings::var("FDAI_LIVE_CVE_FEED_SYNC")
-        .ok()
-        .is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"))
-        || fdai_contracts::runtime_settings::var("FDAI_AIRGAPPED_MODE")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        || fdai_contracts::runtime_settings::var("FDAI_DISABLE_PUBLIC_THREAT_FEEDS")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-    if disabled || tokio::runtime::Handle::try_current().is_err() {
+    }
+    if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
-
-    let poll_secs = fdai_contracts::runtime_settings::var("FDAI_LIVE_CVE_FEED_POLL_SECS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .map(|s| s.max(MIN_POLL_INTERVAL_SECS))
-        .unwrap_or(DEFAULT_POLL_INTERVAL_SECS);
-
     tokio::spawn(async move {
-        let needs_immediate = cached_age_secs.is_none_or(|age| age >= poll_secs);
-        if needs_immediate {
-            let _ =
-                trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, "startup_auto").await;
-        }
-        let mut ticker = tokio::time::interval(Duration::from_secs(poll_secs));
-        ticker.tick().await; // consume initial tick
+        let mut trigger = "startup_auto";
+        let mut ticker = tokio::time::interval(WORKER_TICK);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, "scheduled_poll")
-                .await;
+            if public_feed_schedule().next_run_unix.is_some_and(|at| at <= now_unix_secs()) {
+                let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, trigger).await;
+                trigger = "scheduled_poll";
+            }
         }
     });
 }
@@ -1591,8 +1635,6 @@ mod tests {
                 exploit_status: String::from("unproven"),
                 publicly_disclosed: false,
                 priority_tier: String::from("P2"),
-                kev_sla_tier: String::from("high_14d"),
-                kev_sla_ko: String::from("14일 이내 조치"),
                 release_date: String::from("2026-10-13T07:00:00Z"),
                 source_url: String::from(
                     "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-10001",
@@ -1673,6 +1715,8 @@ mod tests {
             nvidia_gpu_count: 0,
             status: String::from("synced"),
             errors: Vec::new(),
+            sources: BTreeMap::new(),
+            attempts: BTreeMap::new(),
             entries: all_entries,
         };
 

@@ -354,14 +354,15 @@
     }
 
     function openLinkedIncident(id) {
-      window.FdaiParts.drawer.close();
-      selectedIncId = id;
-      if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("incidents");
-      else location.hash = "tab=incidents";
-      window.setTimeout(() => {
-        reflectSelectedItemUrl(id);
-        applyDeepLinkSelection("incidents", id);
-      }, 40);
+      window.FdaiParts.drawer.closeThen(() => {
+        selectedIncId = id;
+        if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("incidents");
+        else location.hash = "tab=incidents";
+        window.setTimeout(() => {
+          reflectSelectedItemUrl(id);
+          applyDeepLinkSelection("incidents", id);
+        }, 40);
+      });
     }
 
     /** Drawer of one request: what it is, what a decision does, the decision, and what is on record. */

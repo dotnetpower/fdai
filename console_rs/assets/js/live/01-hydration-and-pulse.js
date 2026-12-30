@@ -59,7 +59,7 @@
     "trust-routing": { domain: "governance", endpoint: "/api/v1/governance/trust-routing", virtualized: false },
     "ontology": { domain: "governance", endpoint: "/api/v1/governance/ontology/instances", virtualized: true },
     "scope": { domain: "governance", endpoint: "/api/v1/governance/scope", virtualized: false },
-    "architecture": { domain: "governance", endpoint: "/api/v1/governance/architecture", virtualized: true },
+    "architecture": { domain: "governance", endpoint: "/api/v1/governance/architecture/map", virtualized: true },
     "blast-radius": { domain: "governance", endpoint: "/api/v1/governance/blast-radius", virtualized: true },
     "promotion-gates": { domain: "governance", endpoint: "/api/v1/governance/promotion-gates", virtualized: false },
     "workflow-builder": { domain: "governance", endpoint: "/api/v1/governance/workflows", virtualized: false },
@@ -1109,6 +1109,8 @@
     "network.network-security-group": "네트워크 보안 그룹 (NSG)",
     "network-security-group": "네트워크 보안 그룹 (NSG)",
     "network.application-gateway": "애플리케이션 게이트웨이",
+    "nosql-database": "Azure Cosmos DB",
+    "observability.dashboard-service": "Azure Managed Grafana",
     "network.firewall": "Azure 방화벽",
     "firewall": "Azure 방화벽",
     "network.virtual-network": "가상 네트워크 (VNet)",
@@ -1209,7 +1211,7 @@
     "inventory.observed": "리소스 인벤토리 목록 갱신",
     "inventory.upsert": "리소스 상태 정보 갱신",
     "security.finding": "보안 취약점·기준선 항목 발견",
-    "promotion.approved": "자동화 승격 승인",
+    "promotion.approved": "자동화 실제 적용 승인",
     "promotion.recalled": "자동화 즉시 회수",
     "conversation.delivered": "운영 알림 메시지 전송",
   };
@@ -1259,7 +1261,7 @@
     "shadow": "관찰 전용 (Shadow)",
     "enforce": "승인 후 적용 (Enforce)",
     "dry_run": "사전 검증 (Dry-run)",
-    "advisory": "권고 모드",
+    "advisory": "권장 모드",
     "in_progress": "대응 진행 중",
     "open": "확인 필요",
     "resolved": "해결 완료",
@@ -1342,6 +1344,8 @@
   function humanizeResourceType(raw) {
     const s = String(raw || "").trim();
     if (!s) return "관측 대상";
+    const product = window.fdaiProducts?.label(s);
+    if (product) return product;
     const inferredFromRef = extractResourceTypeFromScopeRef(s);
     if (inferredFromRef && RESOURCE_TYPE_KO[inferredFromRef]) {
       return RESOURCE_TYPE_KO[inferredFromRef];
@@ -1721,7 +1725,7 @@
       Authorization: "권한 부여",
       AuthorizationObject: "권한 부여 객체",
       AccessGrant: "접근 권한 부여",
-      ConfigurationBaseline: "설정 기준선",
+      ConfigurationBaseline: "기준 설정",
       ConfigurationDrift: "설정 이탈",
       AuditEntry: "감사 기록",
       Workflow: "자동화 워크플로",
@@ -1764,7 +1768,7 @@
     if (!s) return "자동화 작업";
     const key = s.toLowerCase().replace(/\.v\d[\w.-]*\.ya?ml$/i, "").replace(/\.ya?ml$/i, "");
     const map = {
-      "blast-radius-gated-service-restart": "영향 반경 제한 서비스 재시작",
+      "blast-radius-gated-service-restart": "영향 범위 제한 서비스 재시작",
       "change-risk-gated-scale-in": "변경 위험 심사 축소",
       "alert-routing-change": "알림 라우팅 변경",
       "alert-evaluation-change": "알림 평가 기준 변경",

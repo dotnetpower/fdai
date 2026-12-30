@@ -74,8 +74,21 @@ mod source_tree_scan;
 use source_tree_scan::{is_hidden, is_skipped_folder, scan_source_tree, SourceLaneOutput};
 mod analyzer_lane;
 mod image_results;
+mod earlier_decisions;
+mod decisions;
+pub(crate) use decisions::{add_decisions, is_settled};
 mod vulnerability_list;
-use vulnerability_list::{all_lists, ensure_vulnerability_list, fetch_missing_lists, UBUNTU_LIST};
+mod advisory_facts;
+mod fixed_versions;
+mod running_images;
+mod unchecked_images;
+mod list_renewal;
+mod packaged_index;
+pub use packaged_index::{index_folder, use_packaged_index, IndexChoice};
+use packaged_index::{package_of, swap_in};
+use list_renewal::note_download;
+pub use list_renewal::{package_list, package_list_schedule, spawn_package_list_worker, LIST_STATUS_KEY};
+use vulnerability_list::{all_lists, with_all_lists, ensure_vulnerability_list, fetch_missing_lists, UBUNTU_LIST};
 use analyzer_lane::{
     drop_settled_findings, leaves_code_unchecked, limit_code, run_fdai_code_analyzer_lane,
     AnalyzerReport, SCAN_INTERRUPTED,
@@ -94,11 +107,12 @@ mod tree_check;
 pub use tree_check::{check_code_tree, TreeCheck};
 mod scan_schedule;
 pub use scan_schedule::spawn_code_scan_schedule_worker;
-use scan_schedule::{is_schedule, next_scan_at};
+pub(crate) use scan_schedule::next_image_check_at;
+use scan_schedule::{is_schedule, next_scan_at, IMAGE_SCHEDULE_ACTOR};
 mod part3_run_container_image_scan;
 #[allow(unused_imports)]
-use part3_run_container_image_scan::{query_whole_sbom, resolve_real_issues_for_pack};
-pub(crate) use part3_run_container_image_scan::{merge_latest_scan_run_issues, SCAN_RUNS_SQL};
+use part3_run_container_image_scan::{query_whole_sbom, resolve_real_issues_for_pack, RUN_SOURCE_SQL, SOURCE_CODE};
+pub(crate) use part3_run_container_image_scan::{merge_latest_scan_run_issues, newest_run_issues, LEFT_OUT_SQL, SCAN_RUNS_SQL};
 pub use part3_run_container_image_scan::{
     approve_accepted_risk, RISK_APPROVED_SQL,
     cwe_coverage_catalog_json, enrich_and_build_enterprise_posture, generate_remediation_pack,

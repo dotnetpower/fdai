@@ -100,6 +100,7 @@
     "ops.scale-in": "용량 스케일 인",
     "ops.rollback-kubernetes-rollout": "Kubernetes 롤아웃 롤백",
     "ops.failover-primary": "주 인스턴스 장애 조치(Failover)",
+    "ops.rollback-container-app": "이전 리비전으로 되돌리기",
     "ops.deploy-waf-gateway": "WAF가 있는 Application Gateway 배포",
     "remediate.add-waf-rule": "WAF에 취약점 차단 규칙 추가",
     "ops.rotate-cert": "인증서 교체",

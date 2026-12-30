@@ -126,7 +126,7 @@ pub(super) async fn api_chat_stream(
             .and_then(|m| m.get("content").and_then(Value::as_str))
             .map(str::to_string);
         if let (None, Some((token, name))) = (&req.attachment_analysis_token, &req.kept_attachment) {
-            if is_about_file(&state_bg, &auth, &req.raw_prompt, &hist_ctx.messages, name).await {
+            if is_about_file(&state_bg, &auth, &req.raw_prompt, &hist_ctx.messages, token, name).await {
                 req.attachment_analysis_token = Some(token.clone());
             }
         }
@@ -437,7 +437,7 @@ pub(super) async fn api_chat_stream(
                         }
                         let mut ho_lines = vec![
                             String::from("[LIVE HANDOVER & STEWARDSHIP LEDGER (PostgreSQL measured · /agents/handover)]"),
-                            format!("- 전체 판테온 에이전트: {total_agents}개 | 담당자 배정: {assigned_cnt}개 | 미배정: {unassigned_cnt}개 | 단독 담당(백업 미배정): {single_cnt}개"),
+                            format!("- 전체 FDAI 에이전트: {total_agents}개 | 담당자 배정: {assigned_cnt}개 | 미배정: {unassigned_cnt}개 | 단독 담당(백업 미배정): {single_cnt}개"),
                         ];
                         ho_lines.extend(agent_rows);
                         ho_lines.push(String::from("- 콘솔 경로: /agents/handover (실측 PostgreSQL 원장이 존재하므로 절대 '미측정' 또는 '관측 자료 없음'이라 답하지 말고 위 정확한 배정/미배정 현황을 안내하세요.)"));

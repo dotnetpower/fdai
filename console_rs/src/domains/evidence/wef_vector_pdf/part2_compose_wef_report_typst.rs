@@ -808,7 +808,7 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
                 win_lbl, fmt_num(ontology_total), fmt_num(scoped_assets), fmt_num(link_cnt), fmt_num(audit_win), shadow_pct
             ),
             format!(
-                "모든 상태 변경은 결정론 정책 검증과 담당자 승인 경계 내부에서 통제됩니다. 상태 전이 관측 커버리지는 {} / {}건 완료 상태이며, 미연동 외부 클라우드 과금 원천은 0으로 대체하지 않고 미수집 항목으로 분리했습니다.",
+                "모든 상태 변경은 규칙 기반 정책 검증과 담당자 승인 경계 내부에서 통제됩니다. 상태 전이 관측 커버리지는 {} / {}건 완료 상태이며, 미연동 외부 클라우드 과금 원천은 0으로 대체하지 않고 미수집 항목으로 분리했습니다.",
                 fmt_num(cov_complete), fmt_num(cov_total)
             ),
         )
@@ -821,7 +821,7 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
         if is_en {
             "Deterministic-first execution and human-in-the-loop approval boundaries remain intact across rolling operational horizons."
         } else {
-            "결정론 우선 처리와 담당자 승인 경계가 단기·중기·장기 운영 구간 전반에서 일관되게 유지되고 있습니다."
+            "규칙 우선 처리와 담당자 승인 경계가 단기·중기·장기 운영 구간 전반에서 일관되게 유지되고 있습니다."
         },
         if is_en {
             format!("Shadow-only mode accounts for {shadow_pct} of {} measured operational events in {win_lbl}.", fmt_num(audit_win))
@@ -888,6 +888,10 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
                 by_type.len(), by_rg.len()
             ),
         )
+    };
+    let s2_left = match crate::repos::evidence::left_out_note(data, is_en, false) {
+        Some(note) => format!("{s2_left} {note}"),
+        None => s2_left,
     };
     let _ = writeln!(
         src,
@@ -1002,7 +1006,7 @@ gutter: 10pt,
             if is_en {
                 "Promotion Gates · Exemptions"
             } else {
-                "승격 게이트 · 기한부 예외"
+                "실제 적용 조건 · 기한부 예외"
             },
             typst_esc(&k4_val),
         )
@@ -1108,7 +1112,7 @@ gutter: 10pt,
             if is_en {
                 "Deterministic T0 OPA and T1 catalog rules govern every cloud observation and remediation gate."
             } else {
-                "결정론 T0 OPA 정책과 T1 운영 규칙 카탈로그가 모든 관측·조치 판단의 기준을 강제합니다."
+                "규칙 기반 T0 OPA 정책과 T1 운영 규칙 카탈로그가 모든 관측·조치 판단의 기준을 강제합니다."
             },
             if is_en {
                 format!("{} active rules enforced with {} mandatory Critical/High safety controls locked.", fmt_num(rules_active), fmt_num(rules_mandatory))
@@ -1122,7 +1126,7 @@ gutter: 10pt,
             if is_en {
                 "FDAI evaluates operational posture continuously against registered deterministic rules before escalating residual ambiguity. Critical and High safety-floor rules remain non-disableable."
             } else {
-                "FDAI는 등록된 결정론 운영 규칙으로 클라우드 상태를 상시 평가하며, Critical·High 및 Subscription Shield 필수 안전 규칙은 임의 비활성화가 차단됩니다."
+                "FDAI는 등록된 운영 규칙으로 클라우드 상태를 상시 평가하며, Critical·High 및 Subscription Shield 필수 안전 규칙은 임의 비활성화가 차단됩니다."
             },
             if is_en {
                 "The Top 5 table below highlights the exact policy rules driving current findings or human approval (HIL) reviews so operators can address root policy bottlenecks first."
@@ -1255,7 +1259,7 @@ gutter: 10pt,
                 )
             } else {
                 format!(
-                    "A4 파괴적 우회 0건 (차단 {}건) · 결정론 처리 비중: {}.",
+                    "A4 파괴적 우회 0건 (차단 {}건) · 규칙 기반 처리 비중: {}.",
                     fmt_num(a4_denied_cnt),
                     if tr_measured {
                         format!("{tr_det_pct:.1}%")

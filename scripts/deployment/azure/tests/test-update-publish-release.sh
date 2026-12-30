@@ -71,6 +71,12 @@ cat > "$MOCK_BIN/docker" <<'MOCK_DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
 echo "DOCKER: $*" >> "$MOCK_LOG"
+# A full build knows its version, so the images state it.
+case "$*" in
+  "buildx build "*FDAI_PRODUCT_VERSION=*|"build "*FDAI_PRODUCT_VERSION=*) sed -E 's/.*FDAI_PRODUCT_VERSION=([^ ]+).*/\1/' <<<"$*" > "$MOCK_LOG.version" ;;
+  "buildx imagetools inspect "*"{{json .Image}}"*)
+    printf '{"config":{"Env":["FDAI_PRODUCT_VERSION=%s"],"Labels":{"org.opencontainers.image.version":"%s"}}}\n' "$(cat "$MOCK_LOG.version")" "$(cat "$MOCK_LOG.version")" ;;
+esac
 MOCK_DOCKER
 chmod +x "$MOCK_BIN/docker"
 : > "$MOCK_LOG"
@@ -186,7 +192,37 @@ chmod +x "$MOCK_BIN/az_split"
 SPLIT_BIN="$TMPDIR_TEST/split_bin"
 mkdir -p "$SPLIT_BIN"
 ln -sf "$MOCK_BIN/az_split" "$SPLIT_BIN/az"
-for tool in docker trivy curl; do ln -sf "$MOCK_BIN/$tool" "$SPLIT_BIN/$tool"; done
+for tool in trivy curl; do ln -sf "$MOCK_BIN/$tool" "$SPLIT_BIN/$tool"; done
+# A registry that remembers the version of each image. CI images state 0.0.0-ci, and the image that gets
+# version V has the digest sha256(repository:V).
+export VERSIONS_DIR="$TMPDIR_TEST/image-versions"
+cat > "$MOCK_BIN/docker_versions" <<'MOCK_DOCKER_VERSIONS'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "DOCKER: $*" >> "$MOCK_LOG"
+mkdir -p "$VERSIONS_DIR"
+case "$*" in
+  "buildx build --push "*" -")
+    [[ "${MOCK_VERSION_BUILD_FAIL:-0}" == 0 ]] || exit 1
+    while [[ $# -gt 0 ]]; do case "$1" in --metadata-file) meta="$2" ;; -t) tag="$2" ;; esac; shift; done
+    input="$(cat)"
+    version="$(sed -n 's/^ENV FDAI_PRODUCT_VERSION=//p' <<<"$input")"
+    echo "VERSION-FROM: $(sed -n 's/^FROM //p' <<<"$input") $version" >> "$MOCK_LOG"
+    repo="${tag##*/}"; repo="${repo%%:*}"
+    digest="$(printf '%s:%s' "$repo" "$version" | sha256sum | cut -d' ' -f1)"
+    printf '%s' "${MOCK_WRITTEN_VERSION-$version}" > "$VERSIONS_DIR/$digest"
+    printf '{"containerimage.digest":"sha256:%s"}' "$digest" > "$meta" ;;
+  "buildx imagetools inspect "*"{{json .Image}}"*)
+    version="$(cat "$VERSIONS_DIR/${4##*@sha256:}" 2>/dev/null || echo 0.0.0-ci)"
+    printf '{"config":{"Env":["PATH=/bin","FDAI_PRODUCT_VERSION=%s"],"Labels":{"org.opencontainers.image.version":"%s"}}}\n' "$version" "$version" ;;
+  "buildx imagetools inspect "*"{{.Manifest.Digest}}"*) echo "${MOCK_TAG_DIGEST:-}" ;;
+  "run "*" --help") echo "fdai-agent ${MOCK_AGENT_VERBS-verify-image-signatures}" ;;
+  "run "*" verify-image-signatures "*) exit "${MOCK_CUSTOMER_CHECK:-0}" ;;
+esac
+MOCK_DOCKER_VERSIONS
+chmod +x "$MOCK_BIN/docker_versions"
+ln -sf "$MOCK_BIN/docker_versions" "$SPLIT_BIN/docker"
+versioned_digest() { printf 'sha256:%s' "$(printf '%s:%s' "$1" "$2" | sha256sum | cut -d' ' -f1)"; } # <repository> <version>
 
 hash_off="$(FDAI_RELEASE_LTO=off bash "$SCRIPTS_DIR/publish-console-release.sh" --print-agent-hash)"
 hash_thin="$(FDAI_RELEASE_LTO=thin bash "$SCRIPTS_DIR/publish-console-release.sh" --print-agent-hash)"
@@ -283,6 +319,41 @@ for repo_pair in "fdai-core-control-plane:${DG_CORE}" "fdai-operator-service:${D
   grep -q "^DOCKER: buildx imagetools create -t pubfdai\.azurecr\.io/${r}:1\.20\.0 pubfdai\.azurecr\.io/${r}@${d}$" "$MOCK_LOG" \
     || { echo "FAIL: missing canonical SemVer retag for ${r}:1.20.0" >&2; exit 1; }
 done
+
+# CI images state 0.0.0-ci. The publication writes the version into the same scanned images, and mirrors and
+# registers what it wrote. An image that still states another version stops the release.
+publish_version() { # <version> [argument...]
+  local version="$1"
+  shift
+  : > "$MOCK_LOG"
+  PATH="$SPLIT_BIN:$PATH" MOCK_PUBLISH_VERSION="$version" bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com --acr pubfdai --mirror-acr mirroracr \
+    --version "$version" --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --skip-build "$@" \
+    > "$TMPDIR_TEST/version.out" 2>&1
+}
+CI_DIGESTS=(--component-digest "core-control-plane=${DG_CORE}" --component-digest "operator-service=${DG_OP}"
+  --component-digest "console-v1=${DG_WEB}" --component-digest "pg-migrator=${DG_MIG}" --component-digest "lifecycle-agent=${DG_OLD}")
+publish_version 1.20.1 "${CI_DIGESTS[@]}" || { cat "$TMPDIR_TEST/version.out" >&2; echo "FAIL: publication with a version failed" >&2; exit 1; }
+for repo_pair in "fdai-core-control-plane:${DG_CORE}" "fdai-operator-service:${DG_OP}" "fdai-console-v1:${DG_WEB}"; do
+  r="${repo_pair%%:*}"
+  new_dg="$(versioned_digest "$r" 1.20.1)"
+  grep -qx "VERSION-FROM: pubfdai.azurecr.io/${r}@${repo_pair#*:} 1.20.1" "$MOCK_LOG" || { echo "FAIL: ${r} must get its version on top of the scanned image" >&2; exit 1; }
+  grep -q "^AZ: acr import .*/${r}@${new_dg}" "$MOCK_LOG" || { echo "FAIL: the mirror must get ${r} with its version" >&2; exit 1; }
+  ! grep -q "^AZ: acr import .*/${r}@${repo_pair#*:}" "$MOCK_LOG" || { echo "FAIL: the mirror got ${r} without a version" >&2; exit 1; }
+  grep -q "Uploaded OCI manifest fdai/.* (${new_dg})" "$TMPDIR_TEST/version.out" || { echo "FAIL: the release must name ${r} with its version" >&2; exit 1; }
+done
+for broken in "MOCK_WRITTEN_VERSION=0.0.0-ci" "MOCK_WRITTEN_VERSION=" "MOCK_VERSION_BUILD_FAIL=1"; do
+  if (export "${broken?}"; publish_version 1.20.2 "${CI_DIGESTS[@]}") || grep -q 'Uploaded OCI manifest' "$TMPDIR_TEST/version.out"; then
+    echo "FAIL: a release whose images do not state its version must not be published (${broken})" >&2; exit 1
+  fi
+  grep -q 'do not state its version' "$TMPDIR_TEST/version.out" || { echo "FAIL: the reason is missing (${broken})" >&2; exit 1; }
+done
+if publish_version 0.0.0 "${CI_DIGESTS[@]}" || publish_version 0.0.0-ci "${CI_DIGESTS[@]}"; then
+  echo "FAIL: 0.0.0 must not be published" >&2; exit 1
+fi
+MOCK_CATALOG_ALREADY_REGISTERED=1.3.0 publish_version 1.3.0 || { cat "$TMPDIR_TEST/version.out" >&2; echo "FAIL: a registered release must stay promotable" >&2; exit 1; }
+grep -q 'WARNING: the images of the registered release 1.3.0' "$TMPDIR_TEST/version.out" && ! grep -q '^DOCKER: buildx build' "$MOCK_LOG" \
+  || { echo "FAIL: a registered release must be reported and left unchanged" >&2; exit 1; }
 if PATH="$SPLIT_BIN:$PATH" MOCK_SRC_MISSING_DIGEST=1 MOCK_PUBLISH_VERSION="1.21.0" \
   bash "$SCRIPTS_DIR/publish-console-release.sh" \
     --release-hub-url https://hub.msfdai.com --acr pubfdai \
@@ -322,17 +393,9 @@ case "$1" in
 esac
 MOCK_COSIGN
 printf '#!/bin/sh\nexit 0\n' > "$SPLIT_BIN/sleep"
-rm "$SPLIT_BIN/docker"
-cat > "$SPLIT_BIN/docker" <<'MOCK_DOCKER_TAGS'
-#!/usr/bin/env bash
-echo "DOCKER: $*" >> "$MOCK_LOG"
-case "$*" in
-  "buildx imagetools inspect "*) echo "sha256:$(printf 'e%.0s' {1..64})" ;;
-  "run "*" --help") echo "fdai-agent ${MOCK_AGENT_VERBS-verify-image-signatures}" ;;
-  "run "*" verify-image-signatures "*) exit "${MOCK_CUSTOMER_CHECK:-0}" ;;
-esac
-MOCK_DOCKER_TAGS
-chmod +x "$SPLIT_BIN/cosign" "$SPLIT_BIN/sleep" "$SPLIT_BIN/docker"
+MOCK_TAG_DIGEST="sha256:$(printf 'e%.0s' {1..64})"
+export MOCK_TAG_DIGEST
+chmod +x "$SPLIT_BIN/cosign" "$SPLIT_BIN/sleep"
 export MOCK_SIGNED="$TMPDIR_TEST/signed-images"
 : > "$MOCK_SIGNED"
 publish_signed() { # <version>
@@ -377,7 +440,7 @@ grep -q -- '^COSIGN: verify --certificate-identity https://github.com/example/re
 last_sign="$(grep -n '] Signed ' "$TMPDIR_TEST/sign.out" | tail -1 | cut -d: -f1)"
 first_upload="$(grep -n -m1 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out" | cut -d: -f1)"
 [[ -n "$last_sign" && -n "$first_upload" && "$last_sign" -lt "$first_upload" ]] || { echo "FAIL: images must be signed before the release is registered" >&2; exit 1; }
-publish_signed 1.25.0 && ! grep -q '^COSIGN: sign ' "$MOCK_LOG" || { echo "FAIL: a signed image must not be signed again" >&2; exit 1; }
+publish_signed 1.24.0 && ! grep -q '^COSIGN: sign ' "$MOCK_LOG" || { echo "FAIL: a signed image must not be signed again" >&2; exit 1; }
 if PATH="$SPLIT_BIN:$PATH" env -u GITHUB_WORKFLOW_REF bash "$SCRIPTS_DIR/publish-console-release.sh" \
   --release-hub-url https://hub.msfdai.com --acr pubfdai --version 1.26.0 --skip-build --sign-images >/dev/null 2>&1; then
   echo "FAIL: --sign-images must refuse to run outside a GitHub workflow" >&2

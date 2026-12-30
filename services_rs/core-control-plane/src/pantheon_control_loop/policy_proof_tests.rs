@@ -66,11 +66,27 @@ fn nsg(rules: &[Value]) -> Value {
 fn any_source_port(port: &str) -> Proof {
     records(
         "network.nsg",
-        vec![nsg(&[json!({ "destinationPortRange": port })])],
+        vec![
+            nsg(&[json!({ "destinationPortRange": port })]),
+            // The deny rule comes later, or is for something else.
+            nsg(&[
+                json!({ "destinationPortRange": port }),
+                json!({ "destinationPortRange": "*", "protocol": "*", "access": "Deny" }),
+            ]),
+            nsg(&[
+                json!({ "destinationPortRange": "443", "access": "Deny" }),
+                json!({ "destinationPortRange": port }),
+            ]),
+        ],
         vec![
             nsg(&[]),
             nsg(&[json!({ "destinationPortRange": "443" })]),
             nsg(&[json!({ "destinationPortRange": port, "sourceAddressPrefix": "10.0.0.0/8" })]),
+            // An earlier rule keeps everybody out, so nothing is open and nobody is asked.
+            nsg(&[
+                json!({ "destinationPortRange": "*", "protocol": "*", "access": "Deny" }),
+                json!({ "destinationPortRange": port }),
+            ]),
         ],
     )
 }

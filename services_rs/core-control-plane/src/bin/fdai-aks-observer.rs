@@ -437,12 +437,29 @@ impl Delivery {
         let found = api
             .collect((!whole_cluster).then_some(cfg.allowed_namespaces.as_slice()))
             .await?;
-        let submission = build_submission(&self.cluster_ref, found.resources, observed_at)?;
-        send_snapshot(&cfg.gateway_origin, &self.cluster_ref, &self.principal, &submission).await?;
+        let mut submission = build_submission(&self.cluster_ref, found.resources, observed_at)?;
+        let images_sent = submission.resources.iter().any(|resource| !resource.images.is_empty() || !resource.init_images.is_empty());
+        let mut sent = send_snapshot(&cfg.gateway_origin, &self.cluster_ref, &self.principal, &submission).await;
+        // A Core from before image names existed drops them and then refuses the digest, and in a large
+        // cluster they can be what makes the snapshot too big. The objects matter more than the names.
+        let refused = |reason: &String| {
+            reason.starts_with("snapshot rejected (HTTP 4") || reason.starts_with("the snapshot of ")
+        };
+        let without_images = images_sent && sent.as_ref().is_err_and(refused);
+        if without_images {
+            submission.resources.iter_mut().for_each(|resource| {
+                resource.images.clear();
+                resource.init_images.clear();
+            });
+            submission = build_submission(&self.cluster_ref, submission.resources, observed_at)?;
+            sent = send_snapshot(&cfg.gateway_origin, &self.cluster_ref, &self.principal, &submission).await;
+        }
+        sent?;
         Ok(json!({
             "event": "observer_snapshot_delivered",
             "generation": submission.generation_sequence,
             "resources": submission.resources.len(),
+            "images_left_out": without_images,
             "not_permitted": found.not_permitted,
             "execution_authority": false
         }))

@@ -8,6 +8,9 @@ const TABLES: &str = "union withsource=InTable * | summarize Rows=count(), Newes
 const TABLES_OF_A_COMPONENT: &str = "union withsource=InTable requests, dependencies, exceptions, traces, availabilityResults, customEvents, customMetrics, pageViews, performanceCounters \
     | summarize Rows=count(), Newest=max(timestamp) by InTable | order by Rows desc";
 
+/// Columns such as Count_d are real, and a plain number is long.
+const SAME_TYPE: &str = ". Every result of case, iff and coalesce needs the same type, so put toreal() around each number";
+
 /// So many tables of a list come with their columns.
 const TABLES_WITH_COLUMNS: usize = 6;
 
@@ -27,6 +30,19 @@ fn rows_of(answer: &Value) -> Vec<Value> {
     };
     let rows = table["rows"].as_array().into_iter().flatten();
     rows.map(|row| Value::Object(names.iter().zip(row.as_array().into_iter().flatten()).map(|(name, cell)| ((*name).to_string(), safe(cell))).collect())).collect()
+}
+
+/// Whose rows these are. An application keeps its logs in a workspace with others, so the name of the
+/// workspace alone reads as if something else had been asked.
+fn whose(asked: &str, place: &str, query: &str) -> String {
+    if asked.is_empty() || asked.eq_ignore_ascii_case(place) {
+        return place.to_string();
+    }
+    if query.to_ascii_lowercase().contains(&asked.to_ascii_lowercase()) {
+        format!("logs of {asked}, which its workspace {place} keeps,")
+    } else {
+        format!("workspace {place}, which keeps the logs of {asked} and can keep those of others, so the rows are not only of {asked},")
+    }
 }
 
 fn is_type(id: &str, kind: &str) -> bool {
@@ -93,7 +109,8 @@ impl Reader<'_> {
                     Some(table) => self.columns_of(&place, table, &from, &to).await,
                     None => None,
                 };
-                return Err(columns.map_or(why.clone(), |columns| format!("{why}. {columns}")));
+                let types = if why.contains("return types are not compatible") { SAME_TYPE } else { "" };
+                return Err(columns.map_or_else(|| format!("{why}{types}"), |columns| format!("{why}{types}. {columns}")));
             }
             Err(why) => return Err(why),
         };
@@ -101,7 +118,8 @@ impl Reader<'_> {
         let cut = rows.len() >= TAKEN;
         rows.truncate(MAX_ROWS);
         let mut found = Found::of_rows(&rows, rows.len());
-        found.lines.insert(0, format!("{} from {from} to {to}, {}{} rows", last_part(&place), if cut { "more than " } else { "" }, rows.len()));
+        let asked = last_part(read["target"].as_str().unwrap_or(""));
+        found.lines.insert(0, format!("{} from {from} to {to}, {}{} rows", whose(asked, last_part(&place), &query), if cut { "more than " } else { "" }, rows.len()));
         if listing {
             let tables: Vec<&str> = rows.iter().filter_map(|row| row["InTable"].as_str()).filter(|name| first_table(name) == Some(*name)).take(TABLES_WITH_COLUMNS).collect();
             let columns = futures_util::future::join_all(tables.iter().map(|table| self.columns_of(&place, table, &from, &to))).await;
@@ -128,6 +146,13 @@ mod tests {
         for query in ["let x = 1; AppRequests", "union A, B", "(AppRequests | take 1)", ""] {
             assert_eq!(first_table(query), None, "{query}");
         }
+    }
+
+    #[test]
+    fn the_rows_of_an_application_are_said_to_be_its_own() {
+        assert_eq!(whose("LOG-a", "log-a", "T"), "log-a");
+        assert_eq!(whose("ca-web", "log-a", "T | where App == 'CA-web'"), "logs of ca-web, which its workspace log-a keeps,");
+        assert!(whose("ca-web", "log-a", "T | count").contains("not only of ca-web"));
     }
 
     #[test]

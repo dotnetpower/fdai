@@ -8,7 +8,7 @@ translation_revised: 2026-12-30
 
 # Lifecycle Hub 시작하기
 
-FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플릿 수명 주기 관리자입니다. 두 가지 용도로 사용할 수 있습니다. 생성 전 리소스 이름 검증을 거쳐 FDAI Console을 Azure에 배포하는 일회성 **Bootstrap 런처**로 쓰거나, 여러 설치본의 서명된 채널 업그레이드와 드리프트를 관리하는 **상시 Hub 서비스**로 운영할 수 있습니다.
+FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플릿 수명 주기 관리자입니다. 두 가지 용도로 사용할 수 있습니다. 생성 전 리소스 이름 검증을 거쳐 FDAI Console을 Azure에 배포하는 일회성 **Bootstrap 런처**로 쓰거나, 여러 설치본의 서명된 채널 업그레이드와 설정 차이를 관리하는 **상시 Hub 서비스**로 운영할 수 있습니다.
 
 > **초기 설치 완료 후:** FDAI Console이 Azure에 배포되고 준비 완료가 검증되면 자체적으로 24시간 상시 실행됩니다. 초기 설치만 목적이었다면 로컬 PC나 점프박스 VM의 `fdai-hub` 프로세스를 안전하게 종료해도 됩니다.
 
@@ -18,7 +18,7 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 |------|----------------------|--------------------------|-------------|
 | **1. 로컬 PC / WSL2** | 운영자 워크스테이션 (`127.0.0.1:8021`) | 로컬 브라우저 (`http://127.0.0.1:8021/setup`) + 대화형 `az login` | 운영자 PC에서 Azure API에 직접 접근할 수 있는 빠른 초기 설치 및 PoC |
 | **2. Azure Linux VM (Jumpbox / 프라이빗 VNet)** | 고객 VNet 내부 Linux VM (`127.0.0.1:8021`) | SSH 포트 포워딩 (`ssh -L 127.0.0.1:8021:127.0.0.1:8021`) 또는 Azure Bastion 터널 + `az login --use-device-code` (또는 VM Managed Identity) | 사내 PC 직접 접근이 제한된 보안 환경, Private VNet / Private Endpoint 접근, VM 공인 포트 개방 0건 |
-| **3. Azure 상시 서비스** | Azure Container Apps / AKS (`infra/lifecycle-hub`) 또는 전용 Linux VM (`systemd` + HTTPS 프록시) | 사내 HTTPS 도메인 기반 Entra ID 인증 (`operator_auth`) | 여러 설치본의 지속적인 채널 업그레이드, 롤백, 드리프트 거버넌스 |
+| **3. Azure 상시 서비스** | Azure Container Apps / AKS (`infra/lifecycle-hub`) 또는 전용 Linux VM (`systemd` + HTTPS 프록시) | 사내 HTTPS 도메인 기반 Entra ID 인증 (`operator_auth`) | 여러 설치본의 지속적인 채널 업그레이드, 롤백, 설정 차이 관리 |
 
 ## 사전 요구 사항
 
@@ -207,7 +207,7 @@ FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=
 
 ## 방법 2: Azure Linux VM (Jumpbox / 프라이빗 VNet)에서 시작하기
 
-Linux VM에서는 `fdai-hub`를 반드시 **루프백(`127.0.0.1:8021`)에만 바인딩**하세요. 공인 IP나 NSG 인바운드 규칙으로 `8021` 포트를 외부에 열지 마세요. `/setup` API는 기본적으로 루프백 Origin과 CSRF 보안 경계를 강제합니다.
+Linux VM에서는 `fdai-hub`를 반드시 **루프백(`127.0.0.1:8021`)에만 연결**하세요. 공인 IP나 NSG 인바운드 규칙으로 `8021` 포트를 외부에 열지 마세요. `/setup` API는 기본적으로 루프백 Origin과 CSRF 보안 경계를 강제합니다.
 
 ### 선택: 새 Azure Linux VM 생성 및 SSH 접속
 
@@ -325,7 +325,7 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang ko -
 이어서 터널을 엽니다:
 
 ```bash
-# 127.0.0.1을 명시해 WSL2/Linux의 IPv6([::1]) 단독 바인딩 방지
+# 127.0.0.1을 명시해 WSL2/Linux의 IPv6([::1]) 단독 연결 방지
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@$VM_HOST"
 ```
 
@@ -542,7 +542,7 @@ VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 �
 
 ## 방법 3: Azure 상시 서비스로 Lifecycle Hub 운영하기
 
-여러 FDAI 설치본의 서명된 채널 업그레이드, 롤백, 드리프트 감시를 지속적으로 운영해야 한다면 일회성 로컬 실행 대신 관리형 상시 서비스로 배포하세요:
+여러 FDAI 설치본의 서명된 채널 업그레이드, 롤백, 설정 차이 감시를 지속적으로 운영해야 한다면 일회성 로컬 실행 대신 관리형 상시 서비스로 배포하세요:
 
 - **설치 마법사(`/setup`) 원클릭 배포 (가장 간편, 권장):** 방법 1 또는 방법 2로 **`/setup`** 을 연 뒤 2단계에서 **상시 Lifecycle Hub (ACA)** 를 선택하고 상태 저장소(**Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 골라 바로 배포합니다. **Contributor + Entra 담당자 2단계 핸드오프**를 기본 지원합니다(순수 `Contributor`로 FDAI 관리 콘솔을 배포할 때는 **Azure 구독 `Owner` 또는 `User Access Administrator`**의 1회성 RBAC 핸드오프가 추가로 필요합니다):
   1. **1단계 (Azure Contributor, Entra 권한 불필요):** Entra 항목을 비워 두고 배포하면 안전 잠금(fail-closed) 대기 상태로 Container App이 먼저 배포되고 정확한 HTTPS 주소가 발급됩니다.
@@ -551,7 +551,7 @@ VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 �
      Azure는 삭제된 Hub의 Key Vault를 최대 90일 동안 보관합니다. 리소스 그룹, 리전, 볼트 이름이 같으면 새 Hub가 그 볼트를 복구해 씁니다. 리소스 그룹이나 리전이 다르면 드라이런에서 그 이름을 언제까지 쓸 수 없는지 알려 줍니다.
   2. **2단계 (Entra 운영자 인증 핸드오프):** 4단계 화면에서 자동 생성된 **SPA Redirect URI** 또는 **Entra 담당자 CLI** 명령을 복사해 Entra 담당자에게 전달한 뒤, 발급받은 Tenant ID와 App Client ID를 입력하고 **Entra 운영자 인증 연결**을 누르면 완료됩니다(또는 `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only` 실행).
 - **엔터프라이즈 Terraform IaC 배포:** 사내 표준상 검토된 Terraform 상태 파일, 커스텀 도메인, 또는 서명된 TUF 카탈로그 자동 채택 정책이 필요한 경우 [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md)를 사용합니다.
-- **고객사 전용 Linux VM (`systemd`):** `fdai-hub`를 `127.0.0.1:8021`로 바인딩한 `systemd` 서비스로 구동하고, 앞단에 사내 HTTPS 리버스 프록시(Nginx 또는 Caddy)와 원격 Entra ID 운영자 인증(`FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN` 또는 `FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN`, `FDAI_HUB_SPA_CLIENT_ID` 또는 `FDAI_API_AUDIENCE`, `FDAI_HUB_OPERATOR_SCOPE`, `FDAI_HUB_OPERATOR_IDS`)을 구성합니다.
+- **고객사 전용 Linux VM (`systemd`):** `fdai-hub`를 `127.0.0.1:8021`로 연결한 `systemd` 서비스로 구동하고, 앞단에 사내 HTTPS 리버스 프록시(Nginx 또는 Caddy)와 원격 Entra ID 운영자 인증(`FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN` 또는 `FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN`, `FDAI_HUB_SPA_CLIENT_ID` 또는 `FDAI_API_AUDIENCE`, `FDAI_HUB_OPERATOR_SCOPE`, `FDAI_HUB_OPERATOR_IDS`)을 구성합니다.
 
 ## 4단계 설치 마법사 (`/setup`) 진행 순서
 
@@ -1012,7 +1012,7 @@ dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합�
 | 종료 코드 `2`: `Release Hub Ed25519 public key is required` | 서명 키가 없습니다. `--hub-public-key`를 지정하거나 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 export하세요([Release Hub 서명 공개 키](#release-hub-서명-공개-키) 참고). |
 | `live_execute_not_enabled` (HTTP 403) | 웹 UI 실제 업데이트에는 `FDAI_BOOTSTRAP_EXECUTE=1`로 시작한 `fdai-hub`가 필요합니다. 다시 시작하거나 반환된 CLI 명령을 실행하세요. |
 | `catalog_trust_not_configured` (HTTP 409) | Hub에 카탈로그 신뢰/공개 키가 설정되지 않았습니다. Release Hub 연결 / 카탈로그 신뢰에서 설정하거나 CLI에서 `--hub-public-key`를 사용하세요. |
-| `Lifecycle Agent detected` (종료 코드 `3`) | Lifecycle Agent가 이 리소스 그룹을 조정(reconcile)하고 있어 수동 업데이트를 덮어쓸 수 있습니다. Lifecycle Hub로 릴리스를 승격하거나, 수동 업데이트가 의도된 경우 `--override-lifecycle-agent`를 지정하세요. |
+| `Lifecycle Agent detected` (종료 코드 `3`) | Lifecycle Agent가 이 리소스 그룹을 조정(reconcile)하고 있어 수동 업데이트를 덮어쓸 수 있습니다. Lifecycle Hub로 릴리스를 실제 적용으로 전환하거나, 수동 업데이트가 의도된 경우 `--override-lifecycle-agent`를 지정하세요. |
 | `update_guard_blocked` (종료 코드 `3`): 직접 바꾼 항목 때문에 업데이트가 실패할 상황 | 아무것도 바꾸지 않았습니다. 계획에 나온 고치는 명령을 실행한 뒤 사전 점검을 다시 시작하세요. [직접 바꾼 항목](#직접-바꾼-항목)을 참고하세요. |
 | `update_guard_blocked` (종료 코드 `3`): `The database was not changed` | 데이터베이스가 준비되지 않았습니다. 변경이나 백업에 쓸 공간 부족, 새 규칙에 맞지 않는 데이터, 동의가 필요한 삭제, 아직 실행 중인 변경이 원인입니다. 화면과 로그에 원인이 나옵니다. [업데이트할 때 데이터베이스 처리](#업데이트할-때-데이터베이스-처리)를 참고하세요. |
 | `transient_in_progress`, `update_already_running` 또는 "another operation in progress" | 다른 업데이트나 Azure 작업이 아직 실행 중입니다. 해당 작업이 끝날 때까지 기다린 뒤(패널의 실행 중 작업 또는 `az containerapp revision list`로 확인) 업데이트를 재개하거나 다시 시도하세요. |

@@ -172,15 +172,15 @@ CREATE INDEX idx_t2_cache_expiry_cleanup
 우선순위를 유지합니다.
 
 회전 작업은 활성 카탈로그와 등록된 롤백 카탈로그를 포함해 만료 행을 최대 1,000개 정리합니다.
-카탈로그 바인딩과 불변 전환 증적은 삭제하지 않습니다.
+카탈로그 연결과 불변 전환 증적은 삭제하지 않습니다.
 전체 제한 시간 15초 안에서 이전 파티션을 최대 32개 검토합니다.
 행 정리의 기준 시점은 데이터베이스의 현재 시각을 넘지 않으며 잠긴 행은 건너뜁니다.
 일반적인 DELETE 권한 대신 Core 전용 유지관리 함수를 사용합니다.
 정리 건수와 기준 시점을 회전 증적에 함께 기록하므로 같은 증적을 재생해도 정리를
 다시 실행하지 않습니다.
 
-첫 카탈로그의 권위 있는 바인딩이 `None`일 때만 CLI의 `--rollback`을 생략합니다.
-롤백 카탈로그가 있으면 바인딩을 임의로 만들거나 무시하지 않고 생략을 차단합니다.
+첫 카탈로그의 권위 있는 연결이 `None`일 때만 CLI의 `--rollback`을 생략합니다.
+롤백 카탈로그가 있으면 연결을 임의로 만들거나 무시하지 않고 생략을 차단합니다.
 
 마이그레이션은 중복 행을 최대 10,000개까지 원자적으로 정리합니다.
 누적량이 더 많으면 유지관리가 필요하다는 오류와 함께 실패합니다.
@@ -194,7 +194,7 @@ CREATE INDEX idx_t2_cache_expiry_cleanup
   [security-and-identity-ko.md § 데이터 Protection](security-and-identity-ko.md#데이터-보호) 과
   같은 아이덴티티와 프라이버시 규칙 하 `audit_log` 에 포인터로 존재.
 - `t2_cache` 는 `catalog_version` 으로 파티션되고 `expires_at` 은 TTL 읽기 가드입니다.
-  카탈로그 승격은 리더가 사용하는 버전을 변경하므로 이전 항목을 재사용하지 않습니다.
+  카탈로그 실제 적용 전환은 리더가 사용하는 버전을 변경하므로 이전 항목을 재사용하지 않습니다.
   `learned_action` 행은 보존되며 replay 및 감사 이력을 위해 카탈로그 버전과 함께 선택됩니다.
 - UUID 기본 키는 PostgreSQL이 생성합니다. `action_signature`은 `catalog_version` 내에서
   유일하며 `input_hash` 및 카탈로그 digest가 idempotent 쓰기와 replay에 사용하는 안정적인
@@ -214,4 +214,4 @@ CREATE INDEX idx_t2_cache_expiry_cleanup
 - 카탈로그 PR 머지 -> `catalog_version` bump -> 후보 전달 인덱스를 게시 전에 컴파일합니다.
   현재 및 N-1 인덱스는 replay에 사용할 수 있고 컴파일 실패 시 이전 현재 인덱스를 그대로 둡니다.
   새 L2 리더는 `catalog_version`으로 범위를 지정하고 L4 리더는 `expires_at > now()`도 요구하므로
-  승격 후 오래된 항목을 재사용하지 않습니다.
+  실제 적용 전환 후 오래된 항목을 재사용하지 않습니다.

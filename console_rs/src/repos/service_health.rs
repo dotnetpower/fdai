@@ -1,14 +1,16 @@
 //! Read-only view of the Azure Service Health events that Core tracks.
 //!
 //! The `state_kv` row of each scope is authoritative for status and completeness. The
-//! `ServiceHealthEvent` ontology row only adds display text and may be missing.
+//! `ServiceHealthEvent` ontology row only adds display text and may be missing. The alert of an event
+//! adds the resources that Azure named.
 
 use crate::db::DbHandle;
 use crate::repos::operations::{compute_dynamic_source_freshness, parse_utc_iso_epoch_secs};
+use fdai_adapter_cloud::alert_mail::{affected_rows, MailLang};
 use fdai_adapter_postgres::pg_quote_literal;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const STATE_KEY_PREFIX: &str = "observation-campaign:service-health:scope-";
 const SOURCE_KEY: &str = "observation-campaign:source:service-health";
@@ -55,6 +57,13 @@ pub struct ServiceHealthEvent {
     pub impact_start_time: Option<String>,
     pub last_update_time: Option<String>,
     pub observed_at: String,
+    /// Scopes of the subscriptions in which the event is active.
+    pub subscriptions: BTreeSet<String>,
+    /// Services, regions and resources as Core stored them with the alert. `null` when it has none.
+    pub affected: Value,
+    /// Title and text of that alert, for the chat.
+    #[serde(skip)]
+    alert_text: (String, String),
 }
 
 #[derive(Clone, Debug)]
@@ -73,8 +82,8 @@ pub fn service_health_type_label(event_type: &str) -> (&'static str, &'static st
     match event_type.trim().to_ascii_lowercase().as_str() {
         "serviceissue" => ("Service issue", "서비스 문제"),
         "plannedmaintenance" => ("Planned maintenance", "계획된 유지 관리"),
-        "healthadvisory" => ("Health advisory", "상태 권고"),
-        "securityadvisory" => ("Security advisory", "보안 권고"),
+        "healthadvisory" => ("Health advisory", "상태 공지"),
+        "securityadvisory" => ("Security advisory", "보안 공지"),
         "billing" => ("Billing", "청구"),
         _ => ("Unclassified", "미분류"),
     }
@@ -112,17 +121,22 @@ pub async fn fetch_service_health(db: &DbHandle) -> ServiceHealthSnapshot {
              WHERE e.value->>'status' = 'active') \
          ORDER BY updated_at DESC LIMIT {MAX_ONTOLOGY_ROWS}"
     );
+    let alert_sql = format!(
+        "SELECT key, value::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+           AND value->>'category' LIKE 'service\\_health\\_%' AND jsonb_typeof(value->'affected') = 'object' \
+           AND COALESCE(value->>'state', 'open') <> 'resolved' ORDER BY updated_at DESC LIMIT {MAX_ONTOLOGY_ROWS}"
+    );
     let Ok(results) = db
-        .query_many_readonly(&[&state_sql, &source_sql, &event_sql])
+        .query_many_readonly(&[&state_sql, &source_sql, &event_sql, &alert_sql])
         .await
     else {
         return ServiceHealthSnapshot::unread("service_health_query_failed");
     };
-    let [states, source, events] = results.as_slice() else {
+    let [states, source, events, alerts] = results.as_slice() else {
         return ServiceHealthSnapshot::unread("service_health_query_failed");
     };
     let now = i64::try_from(crate::repos::advisor::now_epoch_s()).unwrap_or(i64::MAX);
-    derive_service_health(&states.rows, &source.rows, &events.rows, now)
+    derive_service_health(&states.rows, &source.rows, &events.rows, &alerts.rows, now)
 }
 
 fn json_cell(row: &[Option<String>]) -> Option<Value> {
@@ -149,12 +163,13 @@ fn last_touched(state: &Value) -> Option<i64> {
         .max()
 }
 
-/// Rows are `(key, value)`, `(key, value)` and `(id, properties)` with JSON text values.
+/// Rows are `(key, value)`, `(key, value)`, `(id, properties)` and `(key, value)` with JSON text values.
 #[must_use]
 pub fn derive_service_health(
     state_rows: &[Vec<Option<String>>],
     source_rows: &[Vec<Option<String>>],
     ontology_rows: &[Vec<Option<String>>],
+    alert_rows: &[Vec<Option<String>>],
     now_epoch_s: i64,
 ) -> ServiceHealthSnapshot {
     if state_rows.is_empty() {
@@ -164,6 +179,12 @@ pub fn derive_service_health(
     for props in ontology_rows.iter().filter_map(|row| json_cell(row)) {
         if let Some(id) = text(&props, "event_id") {
             nodes.entry(id).or_insert(props);
+        }
+    }
+    let mut alerts: HashMap<String, Value> = HashMap::new();
+    for alert in alert_rows.iter().filter_map(|row| json_cell(row)) {
+        if let Some(id) = text(&alert["affected"], "event_id") {
+            alerts.entry(id).or_insert(alert);
         }
     }
 
@@ -177,7 +198,7 @@ pub fn derive_service_health(
     let mut incomplete = false;
     let mut oldest: Option<(i64, String)> = None;
     // One Azure event reaches every affected subscription; list it once.
-    let mut active: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut active: BTreeMap<String, (String, String, BTreeSet<String>)> = BTreeMap::new();
     for row in state_rows.iter().take(MAX_SCOPES) {
         let Some(state) = json_cell(row) else {
             unreadable = true;
@@ -208,10 +229,12 @@ pub fn derive_service_health(
             let seen = text(record, "last_seen_at").unwrap_or_default();
             let slot = active
                 .entry(id.clone())
-                .or_insert_with(|| (seen.clone(), event_type.clone()));
+                .or_insert_with(|| (seen.clone(), event_type.clone(), BTreeSet::new()));
             if seen > slot.0 {
-                *slot = (seen, event_type);
+                (slot.0, slot.1) = (seen, event_type);
             }
+            let key = row.first().and_then(Option::as_deref).unwrap_or_default();
+            slot.2.extend(key.rsplit(':').next().map(String::from));
         }
     }
 
@@ -247,8 +270,11 @@ pub fn derive_service_health(
 
     let mut events: Vec<ServiceHealthEvent> = active
         .into_iter()
-        .map(|(event_id, (observed_at, event_type))| {
+        .map(|(event_id, (observed_at, event_type, subscriptions))| {
             let node = nodes.get(&event_id).unwrap_or(&Value::Null);
+            let mut alert = alerts.remove(&event_id).unwrap_or(Value::Null);
+            let said = |key: &str| alert[key].as_str().unwrap_or_default().to_string();
+            let alert_text = (said("vector"), said("observation"));
             let (type_label_en, type_label_ko) = service_health_type_label(&event_type);
             ServiceHealthEvent {
                 title: text(node, "name").unwrap_or_default(),
@@ -261,6 +287,9 @@ pub fn derive_service_health(
                 type_label_en,
                 type_label_ko,
                 observed_at,
+                subscriptions,
+                affected: alert["affected"].take(),
+                alert_text,
             }
         })
         .collect();
@@ -401,6 +430,13 @@ impl ServiceHealthSnapshot {
                 pick("observed", "관측"),
                 inline_text(&event.observed_at)
             ));
+            let lang = if english { MailLang::En } else { MailLang::Ko };
+            let mut rows = affected_rows(&event.alert_text.0, &event.alert_text.1, lang);
+            if rows.is_empty() {
+                let count = event.subscriptions.len();
+                rows = vec![(pick("Affected subscriptions", "영향받는 구독"), if english { count.to_string() } else { format!("{count}개") })];
+            }
+            lines.extend(rows.iter().map(|(label, value)| format!("  - {label}: {}", inline_text(value))));
         }
         let hidden = self.active_count.saturating_sub(MAX_CHAT_EVENTS);
         if hidden > 0 {

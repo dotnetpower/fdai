@@ -204,7 +204,7 @@
                       badgeText: bp.stateLabel,
                       badgeTone: bp.tone,
                       techFacts: [["템플릿 ID", bp.id]],
-                      footerLinks: [{ label: "승격 게이트 확인 →", href: buildPanelItemUrl("promotion-gates", bp.id) }],
+                      footerLinks: [{ label: "실제 적용 조건 확인 →", href: buildPanelItemUrl("promotion-gates", bp.id) }],
                     }
                   );
                 },

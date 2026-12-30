@@ -695,7 +695,7 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         fp_check_en: "Check whether LDAP 1644 comes from an authorized IAM sync engine or monitoring tool.",
         fp_check_ko: "LDAP 1644의 경우 정상 IAM 동기화 서버인지 출발지 IP를 확인하세요.",
         remediation_en: "1) Enforce LDAP Signing & Channel Binding. 2) Inspect DNS Server `ServerLevelPluginDll` registry key and AD FS DKM permissions.",
-        remediation_ko: "1) LDAP 서명 및 채널 바인딩을 강제하세요. 2) DNS `ServerLevelPluginDll` 레지스트리와 AD FS DKM 권한을 즉시 점검하세요.",
+        remediation_ko: "1) LDAP 서명 및 채널 연결을 강제하세요. 2) DNS `ServerLevelPluginDll` 레지스트리와 AD FS DKM 권한을 즉시 점검하세요.",
     },
     RuleSpec {
         id: "HTTPERR-EXPLOIT-001",
@@ -757,7 +757,7 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         title_en: "Authoritative Threat Signature Match (OWASP / CISA KEV / MITRE / Sigma)",
         title_ko: "표준 위협 시그니처 탐지 (OWASP / CISA KEV / MITRE / Sigma)",
         what_en: "Matched a deterministic signature from FDAI's air-gapped 130+ rule threat engine (SQLi/RCE/JNDI/SSRF/CISA KEV/ADCS/EDR/RMM).",
-        what_ko: "FDAI 내장 오프라인 위협 시그니처 엔진(OWASP/CISA KEV/MITRE/Sigma 130+ 규칙)의 결정론적 공격 패턴이 로그 본문에서 탐지되었습니다.",
+        what_ko: "FDAI 내장 오프라인 위협 시그니처 엔진(OWASP/CISA KEV/MITRE/Sigma 130+ 규칙)의 규칙 기반 공격 패턴이 로그 본문에서 탐지되었습니다.",
         impact_en: "Indicates known exploit delivery, unauthorized RMM tool usage, or post-exploitation payload activity.",
         impact_ko: "알려진 취약점 익스플로잇 시도, 비인가 원격관리도구(RMM) 악용, 또는 침투 후 악성 페이로드 활동을 의미합니다.",
         fp_check_en: "Inspect the matched rule ID and raw payload excerpt in the Forensic Timeline sheet to confirm context.",

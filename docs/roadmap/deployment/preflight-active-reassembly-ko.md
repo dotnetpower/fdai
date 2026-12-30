@@ -49,7 +49,7 @@ capability-mode 토글을 가진 `policy_guardrail` 또는 `supply_chain_egress`
 
 ## 재조립 루프
 
-재조립은 단발 작업이 아니라 범위가 제한된 결정론적 루프입니다. 토글이 차단 요인을 제거하지
+재조립은 단발 작업이 아니라 범위가 제한된 규칙 기반 루프입니다. 토글이 차단 요인을 제거하지
 않고 다른 곳으로 옮길 수 있으므로, 다시 렌더링한 플랜을 재검사해야 합니다.
 
 ```text
@@ -67,7 +67,7 @@ terraform plan (JSON)
   있을 때만 진행합니다. 수동 해결이 필요한 차단 요인이 하나라도 있으면 전체 검사를 `hil`로
   라우팅합니다. 적용에 실패할 부분 수정은 실행하지 않습니다.
 - **검증기가 권한**: 재조립된 플랜은 토글이 적용되었다는 이유로 신뢰되는 것이
-  아니라 동일한 결정론적 preflight(OPA 재검증 + what-if)에 의해 다시 확인됩니다.
+  아니라 동일한 규칙 기반 preflight(OPA 재검증 + what-if)에 의해 다시 확인됩니다.
   이것은
   [quality-gate 규칙](../../../.github/instructions/architecture.instructions.md#llm-quality-gate-required-for-t2)을
   반영합니다: 실행 자격은 수정 생성기가 아니라 검증에 의해 부여됩니다.
@@ -108,7 +108,7 @@ terraform plan (JSON)
   완전히 되돌릴 수 있으므로 `irreversible: false`.
 - `default_mode: shadow` - 첫 출시는 판단하고 PR을 `shadow` 라벨의 초안으로 렌더하며,
   절대 자동 머지하지 않습니다.
-- `promotion_gate` - 카테고리별로 강제 적용에 승격하기 전에 고정된 시나리오 집합에서 측정합니다
+- `promotion_gate` - 카테고리별로 강제 적용에 실제 적용으로 전환하기 전에 고정된 시나리오 집합에서 측정합니다
   (토글 매핑의 false-positive 비율).
 - `preconditions` - `graph_fresh_within_seconds`(플랜과 환경 프로파일이 최신이어야 함)
   및 `no_conflicting_open_action_on_resource`.
@@ -123,7 +123,7 @@ terraform plan (JSON)
 지침 + `hil`로 격하됩니다:
 
 1. 해결 방법의 `kind`가 `TERRAFORM_TOGGLE`이고 `autofix: true`입니다.
-2. 토글이 데이터를 선언하기만 하는 **결정론적** 모듈이며 경로에 LLM이 없습니다.
+2. 토글이 데이터를 선언하기만 하는 **규칙 기반** 모듈이며 경로에 LLM이 없습니다.
 3. 재조립된 플랜이 preflight를 다시 통과합니다(검증기의 재검증).
 4. 재정의가 선언된 `blast_radius` 안에 머뭅니다.
 
@@ -143,7 +143,7 @@ terraform plan (JSON)
 제출은 오퍼레이터 요청이 아니라 컨트롤 플레인 신호인 `preflight_toggle_blocker`로 인그레스를
 통과합니다. Huginn은 명시적 오퍼레이터 요청에 대해서만 페이로드의 `action_type`을 존중하므로
 이 신호는 ActionType을 싣지 않습니다. Forseti가 자체 이벤트 타입 테이블에서
-`remediate.apply-preflight-toggle`을 바인딩하고 기본 `hil` 판정을 발행합니다. 따라서 차단
+`remediate.apply-preflight-toggle`을 연결하고 기본 `hil` 판정을 발행합니다. 따라서 차단
 요인은 별개의 사람 승인 없이 provider commit에 도달할 수 없고, 어떤 인그레스 생산자도
 ActionType을 위조할 수 없습니다. 같은 신뢰 게이트가 이 신호의 `params`도 버리므로, 조립된 실제 경로는 토글별 인수를 통제된 방식으로 실행기에 전달하는 과제를 여전히 남겨 둡니다.
 
@@ -194,7 +194,7 @@ Preflight 조립은 범위가 제한된 발견 사항 id, category, 근거 출�
   아직 연결되지 않은 현재 코어 기본 요소 자체는 감사 저장소를 호출하지 않습니다.
 
 재조립은 **shadow-first**로 출시됩니다: 토글 매핑의 false-positive 비율이 측정되고
-카테고리가 강제 적용으로 명시적으로 승격되기 전까지, PR은 판단·렌더되지만 머지되지 않는
+카테고리가 강제 적용으로 명시적으로 전환되기 전까지, PR은 판단·렌더되지만 머지되지 않는
 초안입니다.
 
 ## 서브시스템 레이아웃

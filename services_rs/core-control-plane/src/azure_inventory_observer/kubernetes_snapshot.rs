@@ -60,7 +60,7 @@ fn project(cluster_id: &str, location: &str, objects: &[InventorySnapshotResourc
                 .filter(|_| NAMESPACED.contains(&kind.as_str()))
                 .and_then(|name| namespaces.get(name).map(String::as_str))
                 .unwrap_or(cluster_id);
-            let envelope = json!({
+            let mut envelope = json!({
                 "id": id,
                 "name": object.name,
                 "type": format!("{TYPE_PREFIX}{kind}"),
@@ -78,6 +78,12 @@ fn project(cluster_id: &str, location: &str, objects: &[InventorySnapshotResourc
                     "uid": object.resource_uid,
                 }
             });
+            if !object.images.is_empty() {
+                envelope["properties"]["images"] = json!(object.images);
+            }
+            if !object.init_images.is_empty() {
+                envelope["properties"]["initImages"] = json!(object.init_images);
+            }
             json!({ "id": id, "parent": parent, "envelope": envelope })
         })
         .collect()

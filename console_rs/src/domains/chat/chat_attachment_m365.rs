@@ -174,7 +174,7 @@ pub(super) fn render_m365_audit_markdown(
         md.push_str(&format!("| Office 매크로·애드인 차단 (`HighestRiskVBABlocked`) | {} (**{}**) | XLM/VBA/HKCU 애드인 실행 차단 기록 |\n", s.macro_or_addin_blocked_events, s.highest_risk_vba_events));
         md.push_str(&format!("| Purview DLP 정책 매치 (민감 라벨 파일 열람) | **{}** ({}) | 민감 정보 유출 정책 위반 경보 |\n", s.dlp_rule_match_events, s.sensitivity_label_open_events));
         md.push_str(&format!("| Entra STS 자격증명 실패 (정상 MFA·동의 노이즈 억제) | {} ({}) | `InvalidUserNameOrPassword`/`IdsLocked`만 정밀 분리 |\n\n", s.login_failed_credential_events, s.login_failed_noise_suppressed));
-        md.push_str("**권장 후속 조치 (조회 전용 권고 · 실제 변경은 HIL 승인 필요):**\n");
+        md.push_str("**권장 후속 조치 (조회 전용 권장 사항 · 실제 변경은 HIL 승인 필요):**\n");
         md.push_str("1. 변경된 **Entra 앱 인증서/시크릿**, **OAuth 동의**, **앱 역할 부여** 건이 승인된 변경 작업인지 즉시 대조하세요.\n");
         md.push_str("2. **대량 메일 열람(`MailItemsAccessed`)** 및 **대량 파일 다운로드(`FileDownloaded`)** 집중 계정의 세션 토큰·IP 이력을 확인하세요.\n");
         md.push_str("3. **Purview DLP 매치**, **`HighestRiskVBABlocked`**, **영구 삭제(`HardDelete`)** 발생 계정은 Defender XDR 단말 경보와 교차 검증하세요.\n");

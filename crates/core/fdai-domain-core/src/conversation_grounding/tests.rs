@@ -494,6 +494,7 @@ fn technical_standards_soft_disclosure_alternative_absence_and_plain_fallback_av
         "`aks-fdai-dev-wus3`의 `step-1`, `tier-2`, `phase-1`, `err-500`, `rc-1`, `beta-2`, 7-day, 30-day, 24-hour, 3-hop 항목을 검토하세요.",
     );
     assert!(prose_ok.passed, "prose/duration tokens must not false-positive: {:?}", prose_ok.violations);
+    assert!(!is_concrete_instance_identifier("95th-percentile") && is_concrete_instance_identifier("7th-web-01"));
     assert!(!is_concrete_instance_identifier("7-day"));
     assert!(!is_concrete_instance_identifier("30-day"));
     assert!(!is_concrete_instance_identifier("24-hour"));
@@ -874,10 +875,32 @@ fn a_guid_copied_wrongly_becomes_the_one_that_was_meant() {
         allowed_identifiers: vec![format!("/subscriptions/{known}/x"), String::from("99999999-0000-0000-0000-000000000001"), String::from("99999999-0000-0000-0000-000000000002")],
         ..Default::default()
     };
-    let fixed = |text: &str| super::correct_miscopied_guids(&input, text);
+    let fixed = |text: &str| super::correct_miscopied_names(&input, text);
     assert_eq!(fixed("by `0a1b2c3d-0000-0000-0000-000000000009`."), format!("by `{known}`."));
     // Two candidates, none at all, and a right one: nothing changes.
     for same in ["99999999-0000-0000-0000-000000000003", "deadbeef-0000-0000-0000-000000000001", known] {
         assert_eq!(fixed(same), same);
+    }
+}
+
+#[test]
+fn a_name_that_lost_its_last_word_is_completed_and_every_other_one_stays() {
+    let input = VClaimInput {
+        epistemic_mode: String::from("observed_fact"),
+        allowed_identifiers: ["/x/vm-app-dev-hub-east-appliance", "vm-app-dev-web-one-blue", "vm-app-dev-web-one-green", "vm-app-dev-db-main-nic", "ca-app-dev-api-web", "ca-app-dev-api-web--rev0002"]
+            .map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let fixed = |text: &str| super::correct_miscopied_names(&input, text);
+    assert_eq!(
+        fixed("경로가 `vm-app-dev-hub-east`에서 끊겼습니다. See vm-app-dev-hub-east. And vm-app-dev-hub-east-appliance"),
+        "경로가 `vm-app-dev-hub-east-appliance`에서 끊겼습니다. See vm-app-dev-hub-east-appliance. And vm-app-dev-hub-east-appliance"
+    );
+    // Two names go on like this, a part of another resource, a name of its own, and an invented one.
+    for same in ["vm-app-dev-web-one", "vm-app-dev-db-main", "ca-app-dev-api-web", "vm-app-dev-hub-west", "vm-app", "a ... b / c."] {
+        assert_eq!(fixed(same), same);
+    }
+    for invented in ["vm-app-dev-web-one", "vm-app-dev-hub-west"] {
+        assert!(!super::verify_answer_claims_full(&input, &fixed(&format!("`{invented}` is stopped."))).passed, "{invented}");
     }
 }

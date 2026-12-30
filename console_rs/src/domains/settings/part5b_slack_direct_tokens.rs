@@ -455,6 +455,7 @@ pub(super) async fn enrich_a1_bidirectional_live(
     headers: &HeaderMap,
     workspace_root: Option<&Path>,
 ) {
+    super::part5g_telegram_setup::enrich_telegram_live(summary, state, headers).await;
     let Some(sl) = summary.get("slack").cloned() else {
         return;
     };

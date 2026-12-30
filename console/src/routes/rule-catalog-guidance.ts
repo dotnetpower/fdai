@@ -47,7 +47,7 @@ export const ACTIVE_RULE_GUIDANCE_SPECS: Readonly<Record<string, ActiveRuleGuida
     titleKo: "가상 머신(VM)에 environment 태그 지정 필수",
     summaryKo: "환경별 수명주기 및 운영 정책이 일관되게 적용되도록 모든 compute.vm 리소스에 environment 태그를 반드시 부여해야 합니다.",
     benefitEn: "Enables deterministic environment classification (prod/staging/dev) for change-safety, patching, and cost policies.",
-    benefitKo: "운영·스테이징·개발 환경을 결정론적으로 구분하여 변경 안전성, 패치 일정, 비용 거버넌스 정책을 정확히 적용합니다.",
+    benefitKo: "운영·스테이징·개발 환경을 정해진 규칙대로 구분하여 변경 안전성, 패치 일정, 비용 거버넌스 정책을 정확히 적용합니다.",
     beforeEn: "Virtual machine is missing the `environment` tag (`property.compute.vm.tags.required_tag`), leaving its lifecycle tier ambiguous.",
     beforeKo: "가상 머신에 `environment` 태그가 누락되어 해당 리소스의 운영 등급과 수명주기 정책 범위를 식별할 수 없습니다.",
     afterEn: "Apply the standardized `environment` tag via `remediate.tag-add` (`remediation/compute/vm_environment_tag.tftpl`).",
@@ -119,7 +119,7 @@ export const ACTIVE_RULE_GUIDANCE_SPECS: Readonly<Record<string, ActiveRuleGuida
     titleKo: "Kubernetes 클러스터 Azure RBAC 통합 권한 제어 활성화 필수",
     summaryKo: "로컬 관리자 정적 자격 증명 대신 Azure RBAC 통합 인증·인가를 사용하여 클러스터 접근 권한을 통제해야 합니다.",
     benefitEn: "Unifies cluster authorization with Entra ID conditional access, PIM elevation, and centralized audit logs.",
-    benefitKo: "클러스터 권한 제어를 Entra ID 조건부 액세스, PIM 권한 승격, 중앙 감사 로그와 단일 체계로 통합합니다.",
+    benefitKo: "클러스터 권한 제어를 Entra ID 조건부 액세스, PIM 권한 상승, 중앙 감사 로그와 단일 체계로 통합합니다.",
     beforeEn: "Cluster relies on local static kubeconfig admin credentials with `azure_rbac_enabled != true`.",
     beforeKo: "`azure_rbac_enabled`가 비활성화되어 공유 로컬 관리자 kubeconfig 자격 증명에 의존하고 있습니다.",
     afterEn: "Enable Azure RBAC for Kubernetes Authorization (`azure_rbac_enabled = true`) via `remediate.enable-rbac`.",
@@ -141,7 +141,7 @@ export const ACTIVE_RULE_GUIDANCE_SPECS: Readonly<Record<string, ActiveRuleGuida
   },
   "llm-endpoint.t2-proposer-unavailable": {
     titleKo: "T2 추론 제안자(Proposer) 모델 엔드포인트 전체 경로 장애 탐지",
-    summaryKo: "모든 T2 추론 모델 경로가 실패한 컨트롤 플레인 관측 신호를 감지하며, 자동 변경 없이 인간 개입(HIL) 복구 판단으로 안전하게 전환합니다.",
+    summaryKo: "모든 T2 추론 모델 경로가 실패한 컨트롤 플레인 수집 신호를 감지하며, 자동 변경 없이 인간 개입(HIL) 복구 판단으로 안전하게 전환합니다.",
     benefitEn: "Fails closed toward human review when frontier LLM proposer routes are exhausted or unreachable.",
     benefitKo: "T2 프론티어 모델 경로가 모두 실패했을 때 임의 동작 대신 인간 개입(HIL) 검토 및 경로 전환 절차로 안전하게 폴백합니다.",
     beforeEn: "All configured T2 proposer endpoints emit terminal failure events (`t2_proposer_unavailable`).",
@@ -153,9 +153,9 @@ export const ACTIVE_RULE_GUIDANCE_SPECS: Readonly<Record<string, ActiveRuleGuida
   },
   "managed-identity.role-assignment.no-privileged-subscription-scope": {
     titleKo: "관리 ID에 구독 범위 고권한 역할(Owner/Contributor 등) 부여 금지",
-    summaryKo: "단일 워크로드 침해가 구독 전체의 영향 반경으로 확산되지 않도록 관리 ID에 구독 범위의 Owner, Contributor, User Access Administrator 권한 부여를 차단합니다.",
+    summaryKo: "단일 워크로드 침해가 구독 전체의 영향 범위로 확산되지 않도록 관리 ID에 구독 범위의 Owner, Contributor, User Access Administrator 권한 부여를 차단합니다.",
     benefitEn: "Prevents a single compromised workload identity from taking over or deleting every resource in the subscription.",
-    benefitKo: "단일 워크로드 관리 ID가 침해되더라도 구독 전체 리소스의 탈취나 삭제(전체 영향 반경 확산)로 이어지는 것을 차단합니다.",
+    benefitKo: "단일 워크로드 관리 ID가 침해되더라도 구독 전체 리소스의 탈취나 삭제(전체 영향 범위 확산)로 이어지는 것을 차단합니다.",
     beforeEn: "A workload Managed Identity holds Owner, Contributor, or User Access Administrator at `/subscriptions/<id>` scope.",
     beforeKo: "워크로드 관리 ID에 구독 전체 범위(`/subscriptions/<id>`)의 Owner, Contributor 등 고권한 역할이 부여되어 있습니다.",
     afterEn: "Right-size the role assignment to the minimum required resource or resource-group scope via `remediate.right-size-role`.",
@@ -369,9 +369,9 @@ export const ACTIVE_RULE_GUIDANCE_SPECS: Readonly<Record<string, ActiveRuleGuida
   },
   "ops.change-summary": {
     titleKo: "리소스 그룹 변경 요약 보고서(Change Summary) 발행 규칙",
-    summaryKo: "리소스 그룹 범위 이벤트에 change-summary 요청 마커가 포함된 경우 감사 로그로부터 변경 요약 마크다운 보고서를 결정론적으로 생성합니다.",
+    summaryKo: "리소스 그룹 범위 이벤트에 change-summary 요청 마커가 포함된 경우 감사 로그로부터 변경 요약 마크다운 보고서를 정해진 규칙대로 생성합니다.",
     benefitEn: "Automates deterministic audit-backed change summary reports on operator or scheduled requests.",
-    benefitKo: "운영자 요청이나 예약 주기에 따라 감사 원장 기반의 변경 요약 보고서를 결정론적으로 생성·발행합니다.",
+    benefitKo: "운영자 요청이나 예약 주기에 따라 감사 원장 기반의 변경 요약 보고서를 정해진 규칙대로 생성·발행합니다.",
     beforeEn: "An operator or scheduled workflow emits a resource-group event with `request_kind == 'change-summary'`.",
     beforeKo: "운영자 또는 예약 작업이 `request_kind == 'change-summary'` 마커가 포함된 리소스 그룹 이벤트를 발행합니다.",
     afterEn: "Dispatch `ops.publish-change-summary` to compile and publish the audited Markdown change report.",
@@ -813,7 +813,7 @@ export function buildRuleGuidance(data: RuleDetailDto): GuidancePresentation {
     ? text(activeSpec.benefitEn, activeSpec.benefitKo)
     : text(
         `Detects ${data.category} drift on ${displayResourceType} deterministically and bounds remediation through ${data.remediates}.`,
-        `${displayResourceType} 리소스의 ${data.category} 기준 이탈을 결정론적으로 탐지하고 ${data.remediates} 조치를 통해 위험을 완화합니다.`,
+        `${displayResourceType} 리소스의 ${data.category} 기준 이탈을 정해진 규칙대로 탐지하고 ${data.remediates} 조치를 통해 위험을 완화합니다.`,
       );
 
   const before = activeSpec
@@ -890,7 +890,7 @@ export function buildRuleGuidance(data: RuleDetailDto): GuidancePresentation {
     },
     {
       id: "evidence",
-      label: text(`T0 check (${data.check_logic.kind})`, `T0 결정론적 검사 (${data.check_logic.kind})`),
+      label: text(`T0 check (${data.check_logic.kind})`, `T0 규칙 기반 검사 (${data.check_logic.kind})`),
       detail: nodeVerify,
       role: "evidence",
     },
@@ -923,7 +923,7 @@ export function buildRuleGuidance(data: RuleDetailDto): GuidancePresentation {
     applicability: [
       text(
         `Applies to canonical resource type ${displayResourceType} (${evaluatesList}) when evaluated by ${data.origin === "active" ? "the active T0 deterministic engine" : "collected reference catalog analysis"}.`,
-        `${data.origin === "active" ? "활성 T0 결정론적 엔진" : "수집된 참조 코퍼스 분석"}에서 정규 리소스 유형 ${displayResourceType}(${evaluatesList})을 평가할 때 적용됩니다.`,
+        `${data.origin === "active" ? "활성 T0 규칙 기반 엔진" : "수집된 참조 코퍼스 분석"}에서 정규 리소스 유형 ${displayResourceType}(${evaluatesList})을 평가할 때 적용됩니다.`,
       ),
       text(
         "Missing or unobserved resource properties abstain to unknown/HIL rather than assuming compliance.",
@@ -954,7 +954,7 @@ export function buildRuleGuidance(data: RuleDetailDto): GuidancePresentation {
       after,
       text(
         `Submit the change through ${data.remediates} with dry-run preview, blast-radius check, rollback plan, and required human approval.`,
-        `사전 시뮬레이션(Dry-run), 영향 반경 확인, 롤백 계획, 필수 인간 승인을 거쳐 ${data.remediates} 교정 변경을 적용합니다.`,
+        `사전 시뮬레이션(Dry-run), 영향 범위 확인, 롤백 계획, 필수 인간 승인을 거쳐 ${data.remediates} 교정 변경을 적용합니다.`,
       ),
     ],
     verification_steps: [
@@ -980,20 +980,20 @@ export function buildRuleGuidance(data: RuleDetailDto): GuidancePresentation {
       ),
       text(
         "Check citing WAF/MCSB framework controls if this rule supplies supporting or decisive rule evidence.",
-        "이 규칙을 인용하는 WAF/MCSB 프레임워크 통제 항목에서 규칙 커버리지 수치가 정상 갱신되었는지 확인합니다.",
+        "이 규칙을 인용하는 WAF/MCSB 표준 항목에서 규칙 커버리지 수치가 정상 갱신되었는지 확인합니다.",
       ),
     ],
     cautions: [
       text(
         "Rule catalog presence and T0 activation membership never bypass the risk gate, promotion gate, or human approval.",
-        "규칙 카탈로그 등록이나 T0 활성화 멤버십만으로 위험 게이트, 승격 게이트, 인간 승인 절차를 우회하여 자동 실행하지 않습니다.",
+        "규칙 카탈로그 등록이나 T0 활성화 멤버십만으로 위험 게이트, 실제 적용 조건, 인간 승인 절차를 우회하여 자동 실행하지 않습니다.",
       ),
       text(
         data.origin === "collected"
           ? "Collected corpus rules are reference definitions imported from upstream sources and must be reviewed and promoted before active T0 enforcement."
           : "Even for active catalog rules, state-changing remediations remain governed by the ActionType's shadow/enforce mode.",
         data.origin === "collected"
-          ? "수집된 코퍼스(Collected) 규칙은 업스트림에서 가져온 참조 정의이므로 T0에서 실행하려면 선별 검토 및 승격 절차를 거쳐야 합니다."
+          ? "수집된 코퍼스(Collected) 규칙은 업스트림에서 가져온 참조 정의이므로 T0에서 실행하려면 선별 검토 및 실제 적용 절차를 거쳐야 합니다."
           : "선별된 활성(Active) 규칙이라 하더라도 실제 리소스 변경 조치는 연결된 ActionType의 Shadow/Enforce 모드 및 안전 게이트 통제를 받습니다.",
       ),
     ],

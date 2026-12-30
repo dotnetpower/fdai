@@ -359,6 +359,7 @@
       ? opsTx(`${taskNumber(r.items_observed)}개를 확인했고, 그중 ${taskNumber(r.degraded_items)}개는 살펴봐야 합니다.`, `${taskNumber(r.items_observed)} checked, ${taskNumber(r.degraded_items)} of them need a look.`)
       : opsTx(`${taskNumber(r.items_observed)}개를 확인했고 문제가 없습니다.`, `${taskNumber(r.items_observed)} checked, and none has a problem.`));
     /** Name of a job, what it is for, what the last run found, and the screen that shows the result. */
+    const JOB_VULNERABILITY_DATA = ["environment", "/settings/environment?view=vulnerability-data"];
     const REGULAR_JOBS = {
       inventory: [["Azure 리소스 목록 갱신", "Update the Azure resource list"], ["Azure에서 새로 생기거나 바뀌거나 없어진 리소스를 찾습니다.", "Finds resources that were added, changed or deleted in Azure."],
         (r) => opsTx(`리소스 ${taskNumber(r.observed_resources_count)}개를 확인했습니다. 새로 생김 ${taskNumber(r.inserted_count)}, 바뀜 ${taskNumber(r.updated_count)}, 없어짐 ${taskNumber(r.deleted_count)}.`, `${taskNumber(r.observed_resources_count)} resources checked: ${taskNumber(r.inserted_count)} new, ${taskNumber(r.updated_count)} changed, ${taskNumber(r.deleted_count)} deleted.`), ["resources", "/overview/resources"]],
@@ -378,6 +379,8 @@
       "ai-agents": [["AI 에이전트 찾기", "Look for AI agents"], ["구독에서 실행되는 AI 에이전트를 찾습니다.", "Looks for AI agents that run in the subscriptions."], () => opsTx("확인을 마쳤습니다.", "The check is done."), null],
       "pg-direct-access": [["데이터베이스 직접 접속 감시", "Watch direct database access"], ["사람이 FDAI 데이터베이스에 직접 접속하는지 감시합니다.", "Watches whether a person connects to the FDAI database directly."], (r) => count1("보관 중인 접속 경고", "access alerts kept")(r.alerts_retained), null],
       "defender-cves": [["Defender 취약점 목록 읽기", "Read the Defender vulnerabilities"], ["Microsoft Defender가 찾은 취약점 번호를 읽습니다.", "Reads the vulnerabilities that Microsoft Defender found."], (r) => count1("Defender가 찾은 취약점", "vulnerabilities found by Defender")(r.count), ["vulnerability-risk", "/operations/vulnerability-risk"]],
+      "package-vulnerabilities": [["패키지와 이미지 취약점 목록 갱신", "Update the package and image vulnerability list"], ["코드와 컨테이너 이미지를 검사할 때 쓰는 취약점 목록을 새로 받습니다.", "Downloads the vulnerability list for scans of code and container images."], (r) => count1("알려진 취약점", "known vulnerabilities")(r.items_observed), JOB_VULNERABILITY_DATA],
+      "threat-feeds": [["위협 정보 읽기", "Read the threat feeds"], ["설정한 주소에서 실제 공격에 쓰이는 취약점을 찾습니다.", "Looks in the configured addresses for vulnerabilities used in real attacks."], (r) => count1("실제 공격에 쓰이는 취약점", "vulnerabilities used in attacks")(r.exploited_cves), JOB_VULNERABILITY_DATA],
       "entra-logs": [["로그인 기록 분석", "Analyse the sign-ins"], ["Microsoft Entra의 로그인과 권한 변경에서 이상한 점을 찾습니다.", "Looks for anything unusual in sign-ins and permission changes of Microsoft Entra."],
         (r) => opsTx(`로그인 ${taskNumber(r.signins)}건을 분석해 확인할 신호 ${taskNumber(r.signals)}건을 찾았습니다.`, `${taskNumber(r.signins)} sign-ins analysed, ${taskNumber(r.signals)} signals found.`), ["live", "/operations/live"]],
       "recovery-points": [["복구 지점 시각 확인", "Read the restore point times"], ["마지막 복구 지점이 언제 생겼는지 읽습니다.", "Reads when the last restore points were made."], () => opsTx("확인을 마쳤습니다.", "The check is done."), null],
@@ -520,6 +523,7 @@
     const cveLinks = () => [
       { label: opsTx("지금 동기화", "Synchronise now"), onClick: syncCveFeed },
       taskLink("rules", opsTx("CVE 목록 보기", "Open the CVE list"), "/governance/rules?framework=sec-cves&sec_rt=0"),
+      taskLink(JOB_VULNERABILITY_DATA[0], opsTx("받는 간격 바꾸기", "Change how often it runs"), JOB_VULNERABILITY_DATA[1]),
     ].filter(Boolean);
 
     function openRegularJob(row, trigger) {

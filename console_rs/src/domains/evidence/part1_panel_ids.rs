@@ -122,10 +122,15 @@ pub fn router() -> Router<AppState> {
             "/api/v1/evidence/reports/export.xlsx",
             get(api_evidence_reports_export_xlsx),
         )
+        .route("/api/v1/evidence/operations-report", get(api_operations_report))
+        .route("/api/v1/evidence/operations-report/files/{kind}", get(api_operations_report_file))
+        .route("/api/v1/evidence/operations-report/keep", post(api_operations_report_keep))
+        .route("/api/v1/evidence/operations-report/steps", post(api_operations_report_step))
         .route(
             "/api/v1/evidence/reports/schedules",
             get(api_evidence_report_schedules_list).post(api_evidence_report_schedules_create),
         )
+        .route("/api/v1/evidence/reports/schedules/creators", get(api_evidence_report_schedules_creators))
         .route(
             "/api/v1/evidence/reports/schedules/acs-activate",
             post(api_evidence_report_schedules_acs_activate),

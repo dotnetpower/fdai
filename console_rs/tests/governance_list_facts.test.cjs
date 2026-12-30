@@ -46,12 +46,6 @@ test("an approval step names the approvals and the time it waits", () => {
   assert.match(facts.govWfStepSummary({ kind: "action", action: "X" }, true), /no resource is changed now/);
 });
 
-test("lineage tabs keep the sidebar open and the item text on the first tab", () => {
-  const explore = fs.readFileSync(path.join(dir, "06-load-live-ontology-explore.js"), "utf8");
-  assert.match(explore, /applyingGovernanceUrlState = true;\s+try \{\s+window\.FdaiUrlState\.set\(\{ lin_tab/);
-  assert.match(explore, /nodeSelected && liveLineageActiveTab === "transform"/);
-});
-
 test("a Python task is held to the limits of Core before it is sent", () => {
   const all = (name, good, bad) => {
     good.forEach((v) => assert.equal(facts[name](v), true, `${name} ${v}`));

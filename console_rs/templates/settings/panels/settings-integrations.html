@@ -1,16 +1,29 @@
-<section class="panel-view" data-parts data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="Teams, Slack, 메일로 받는 알림과 연결 상태" hidden>
+<section class="panel-view" data-parts data-panel-id="settings-integrations" data-hub-root="settings-integrations" data-panel-title="외부 연동" data-panel-summary="Teams, Slack, Telegram, 메일로 받는 알림과 연결 상태" hidden>
 <div class="settings-body sl-body-wide sl-setup sl-people sl-int" data-sl-form-panel="settings-integrations" data-sl-form-label="외부 연동 설정" data-sl-autosave="true">
 <p class="sl-notice" id="slIntegrationsBadge" role="status" data-i18n-skip hidden></p>
 <div class="sl-tabs-row">
 <div class="cs-subtabs" role="tablist" aria-label="외부 연동 나누어 보기" id="slIntSubtabs">
 <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slIntPanel-status" data-int-tab="status"><span data-i18n-en="Connections">연결 상태</span></button>
-<button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIntPanel-channels" data-int-tab="channels"><span data-i18n-en="Teams and Slack">Teams · Slack</span></button>
+<button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIntPanel-channels" data-int-tab="channels"><span data-i18n-en="Messenger">메신저</span></button>
 <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIntPanel-mail" data-int-tab="mail"><span data-i18n-en="Mail">메일</span></button>
 <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIntPanel-intake" data-int-tab="intake"><span data-i18n-en="Azure alerts and documents">Azure 경보와 문서</span></button>
 <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIntPanel-delivery" data-int-tab="delivery"><span data-i18n-en="Sent alerts">전송 이력</span></button>
 </div>
 </div>
 
+<svg class="sl-icon-store" width="0" height="0" aria-hidden="true" focusable="false">
+<symbol id="slIcon-teams" viewBox="0 0 48 48"><path d="M31.993 19H43.1a1.9 1.9 0 0 1 1.9 1.9v10.117A6.983 6.983 0 0 1 38.017 38h-.033A6.983 6.983 0 0 1 31 31.017V19.993a.993.993 0 0 1 .993-.993z" fill="#5059c9"/><circle cx="39.5" cy="12.5" r="4.5" fill="#5059c9"/><circle cx="25.5" cy="10.5" r="6.5" fill="#7b83eb"/><path d="M34.167 19H15.833A1.88 1.88 0 0 0 14 20.923v11.539A11.279 11.279 0 0 0 25 44a11.279 11.279 0 0 0 11-11.538V20.923A1.88 1.88 0 0 0 34.167 19z" fill="#7b83eb"/><rect x="2" y="13" width="22" height="22" rx="1.833" fill="#4b53bc"/><path d="M17.824 19.978h-3.665v9.98h-2.335v-9.98H8.176v-1.936h9.648z" fill="#fff"/></symbol>
+<symbol id="slIcon-slack" viewBox="0 0 122.8 122.8"><path d="M25.8 77.6c0 7.1-5.8 12.9-12.9 12.9S0 84.7 0 77.6s5.8-12.9 12.9-12.9h12.9v12.9zm6.5 0c0-7.1 5.8-12.9 12.9-12.9s12.9 5.8 12.9 12.9v32.3c0 7.1-5.8 12.9-12.9 12.9s-12.9-5.8-12.9-12.9V77.6z" fill="#e01e5a"/><path d="M45.2 25.8c-7.1 0-12.9-5.8-12.9-12.9S38.1 0 45.2 0s12.9 5.8 12.9 12.9v12.9H45.2zm0 6.5c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9H12.9C5.8 58.1 0 52.3 0 45.2s5.8-12.9 12.9-12.9h32.3z" fill="#36c5f0"/><path d="M97 45.2c0-7.1 5.8-12.9 12.9-12.9s12.9 5.8 12.9 12.9-5.8 12.9-12.9 12.9H97V45.2zm-6.5 0c0 7.1-5.8 12.9-12.9 12.9s-12.9-5.8-12.9-12.9V12.9C64.7 5.8 70.5 0 77.6 0s12.9 5.8 12.9 12.9v32.3z" fill="#2eb67d"/><path d="M77.6 97c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9-12.9-5.8-12.9-12.9V97h12.9zm0-6.5c-7.1 0-12.9-5.8-12.9-12.9s5.8-12.9 12.9-12.9h32.3c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9H77.6z" fill="#ecb22e"/></symbol>
+<symbol id="slIcon-telegram" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#fff"/><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" fill="#26a5e4"/></symbol>
+<symbol id="slIcon-person" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.500 20a7.500 7.500 0 0 1 15 0"/></g></symbol>
+<symbol id="slIcon-people" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.500" r="3.500"/><path d="M2.500 19.500a6.500 6.500 0 0 1 13 0"/><path d="M15.500 5.300a3.500 3.500 0 0 1 0 6.400M18 14.200a6.500 6.500 0 0 1 3.500 5.300"/></g></symbol>
+<symbol id="slIcon-mail" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/></g></symbol>
+<symbol id="slIcon-intake" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></g></symbol>
+<symbol id="slIcon-webhook" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.300l-1 1"/><path d="M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/></g></symbol>
+<symbol id="slIcon-ocr" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M10 11h5M10 15h5"/></g></symbol>
+<symbol id="slIcon-easm" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></g></symbol>
+<symbol id="slIcon-mcp" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></g></symbol>
+</svg>
 <div id="slIntPanel-status" role="tabpanel" data-int-tab-panel="status" class="fp-stack">
 <section class="fp-card" id="slIntStatusCard">
 <div class="fp-card-head">
@@ -25,16 +38,14 @@
 <div id="slIntPanel-channels" role="tabpanel" data-int-tab-panel="channels" class="fp-stack" hidden>
 <section class="fp-card" id="slIntChannelsCard">
 <div class="fp-card-head">
-<h3 data-i18n-en="Teams or Slack">Teams 또는 Slack</h3>
-<span class="cs-status-inline tone-neutral" id="slA1StateBadge" data-i18n-skip><span class="cs-dot"></span>확인 중</span>
-<div class="sl-card-tools">
-<div class="seg-group" role="tablist" aria-label="연결할 서비스" id="slA1ProviderTabs">
-<button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-a1-provider="teams">Teams</button>
-<button type="button" role="tab" class="seg-btn" aria-selected="false" data-a1-provider="slack">Slack</button>
+<h3 data-i18n-en="Messenger">메신저</h3>
 </div>
+<p class="sl-card-note" data-i18n-en="Alerts go to every connected messenger. Approvals are given in the console.">알림은 연결한 메신저 모두에 갑니다. 승인은 콘솔에서 합니다.</p>
+<div class="sl-msgr-tabs" role="tablist" aria-label="연결할 메신저" id="slA1ProviderTabs">
+<button type="button" role="tab" class="sl-msgr-tab is-active" aria-selected="true" data-a1-provider="teams"><svg class="sl-brand" aria-hidden="true" focusable="false"><use href="#slIcon-teams"></use></svg><span class="sl-msgr-name"><strong>Teams</strong><small data-i18n-en="Alerts">알림</small></span><span class="sl-msgr-state" data-a1-state="teams" data-i18n-skip></span></button>
+<button type="button" role="tab" class="sl-msgr-tab" aria-selected="false" data-a1-provider="slack"><svg class="sl-brand" aria-hidden="true" focusable="false"><use href="#slIcon-slack"></use></svg><span class="sl-msgr-name"><strong>Slack</strong><small data-i18n-en="Questions and alerts">질문과 알림</small></span><span class="sl-msgr-state" data-a1-state="slack" data-i18n-skip></span></button>
+<button type="button" role="tab" class="sl-msgr-tab" aria-selected="false" data-a1-provider="telegram"><svg class="sl-brand" aria-hidden="true" focusable="false"><use href="#slIcon-telegram"></use></svg><span class="sl-msgr-name"><strong>Telegram</strong><small data-i18n-en="Questions and alerts">질문과 알림</small></span><span class="sl-msgr-state" data-a1-state="telegram" data-i18n-skip></span></button>
 </div>
-</div>
-<p class="sl-card-note" data-i18n-en="Slack answers questions and gets operations alerts. Teams only gets alerts. Approvals are given in the console.">Slack에서는 질문하고 운영 알림을 받습니다. Teams는 알림만 받습니다. 승인은 콘솔에서 합니다.</p>
 <div class="fp-card-body">
 <div id="slA1TeamsPane" class="sl-int-pane">
 <div class="insp-card sl-slack-connected-card" id="slA1TeamsConnectedSummary" role="region" aria-label="Teams 연결 요약" hidden>
@@ -58,7 +69,7 @@
 <div class="sl-int-step" id="slTeamsStep1Panel" data-teams-step-panel="1">
 <div class="insp-title" data-i18n-en="What it does">할 수 있는 일</div>
 <div class="wb-item-sub" data-i18n-en="Sends alerts and summaries to a Teams channel. It needs one webhook address and works on this computer and in Azure.">Teams 채널로 경보와 요약을 보냅니다. 웹훅 주소 하나만 있으면 되고, 이 컴퓨터와 Azure 어디에서나 쓸 수 있습니다.</div>
-<div class="wb-item-sub" data-i18n-en="You cannot ask questions or approve in Teams. Connect Slack to ask questions.">Teams에서는 질문하거나 승인할 수 없습니다. 질문하려면 Slack을 연결하세요.</div>
+<div class="wb-item-sub" data-i18n-en="You cannot ask questions or approve in the channel. To ask questions, turn on the chat inside Teams below.">채널에서는 질문하거나 승인할 수 없습니다. 질문하려면 아래에서 Teams 안의 채팅을 켜세요.</div>
 <div class="toolbar-inline">
 <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slTeamsStep1NextBtn" data-action-surface="none" data-i18n-en="Next">다음</button>
 <button type="button" class="cs-btn cs-btn-sm" id="slA1TeamsWizardCollapseBtn" data-action-surface="none" data-i18n-en="Back to the summary" hidden>요약 보기</button>
@@ -100,6 +111,98 @@
 </div>
 <div class="wb-item-sub" id="slA1TeamsTestFeedback" role="status" aria-live="polite" data-i18n-skip></div>
 </div>
+</div>
+<div class="sl-tg-steps" id="slTeamsChat" role="region" aria-label="Teams 안에서 채팅하기">
+<section class="sl-tg-step">
+<div class="insp-title" data-i18n-en="Chat inside Teams">Teams 안에서 채팅하기</div>
+<div class="wb-item-sub" data-i18n-en="The chat of this Console opens inside Teams, with its tables and charts. People sign in with the same Microsoft account as here. No app registration or consent is needed.">이 콘솔의 채팅이 표와 차트 그대로 Teams 안에서 열립니다. 여기와 같은 Microsoft 계정으로 로그인하며, 앱 등록이나 권한 동의는 필요 없습니다.</div>
+</section>
+<section class="sl-tg-step">
+<div class="sl-tg-head"><span class="sl-step-num" id="slTeamsChatMark" data-i18n-skip>1</span><strong data-i18n-en="Turn it on">켜기</strong><span class="sl-tg-value" id="slTeamsChatState" data-i18n-skip></span><button type="button" class="cs-btn cs-btn-sm" id="slTeamsChatSwitch" data-action-risk="write" data-i18n-skip></button></div>
+<div class="sl-tg-body"><div class="sl-tg-note" id="slTeamsChatNote" role="status" aria-live="polite" data-i18n-skip></div></div>
+</section>
+<section class="sl-tg-step" data-teams-chat-later>
+<div class="sl-tg-head"><span class="sl-step-num">2</span><strong data-i18n-en="Download the app file">앱 파일 받기</strong><a class="cs-btn cs-btn-sm cs-btn-accent" id="slTeamsChatFile" download="fdai-teams-app.zip" data-i18n-en="Download" hidden>받기</a></div>
+<div class="sl-tg-body"><div class="sl-tg-note" id="slTeamsChatFileNote" data-i18n-skip></div></div>
+</section>
+<section class="sl-tg-step" data-teams-chat-later>
+<div class="sl-tg-head"><span class="sl-step-num">3</span><strong data-i18n-en="Upload it to Teams">Teams에 올리기</strong><a class="cs-btn cs-btn-sm" href="https://admin.teams.microsoft.com/policies/manage-apps" target="_blank" rel="noopener noreferrer" data-i18n-en="Open the Teams admin center">Teams 관리 센터 열기</a></div>
+<div class="sl-tg-body">
+<ol class="sl-step-checklist">
+<li><span class="fdai-text-ko" data-i18n-skip>Teams 관리자가 <strong>Teams 앱 &gt; 앱 관리</strong>에서 <strong>새 앱 업로드</strong>를 누르고 받은 파일을 고릅니다.</span><span class="fdai-text-en">A Teams administrator opens <strong>Teams apps &gt; Manage apps</strong>, presses <strong>Upload new app</strong> and chooses the file.</span></li>
+<li><span class="fdai-text-ko" data-i18n-skip>모두의 왼쪽 메뉴에 두려면 <strong>설정 정책</strong>의 고정된 앱에 FDAI를 추가합니다. 적용에 몇 시간이 걸릴 수 있습니다.</span><span class="fdai-text-en">To put it in everyone's menu, add FDAI to the pinned apps in <strong>Setup policies</strong>. This can take a few hours.</span></li>
+<li><span class="fdai-text-ko" data-i18n-skip>Teams에서 FDAI를 열고 로그인합니다.</span><span class="fdai-text-en">Open FDAI in Teams and sign in.</span></li>
+</ol>
+</div>
+</section>
+<section class="sl-tg-step">
+<details class="cs-disclosure">
+<summary data-i18n-en="When the Console opens only in the company network or with a VPN">콘솔이 사내망이나 VPN에서만 열리는 경우</summary>
+<div class="disc-body">
+<ol class="sl-step-checklist">
+<li><span class="fdai-text-ko" data-i18n-skip>사내망이나 VPN에 연결한 상태에서 <strong>Teams 데스크톱 앱</strong>으로 먼저 열어 보세요.</span><span class="fdai-text-en">Connect to the company network or VPN and try the <strong>Teams desktop app</strong> first.</span></li>
+<li><span class="fdai-text-ko" data-i18n-skip>브라우저로 여는 Teams는 사내 주소를 막습니다. Edge 146 이상에서는 관리자가 아래 두 정책을 함께 배포해야 합니다.<br><code class="cell-mono">LocalNetworkAccessPermissionsPolicyDefaultEnabled</code> 사용<br><code class="cell-mono">LocalNetworkAccessAllowedForUrls</code> <code class="cell-mono">https://teams.microsoft.com</code>, <code class="cell-mono">https://teams.cloud.microsoft</code></span><span class="fdai-text-en">Teams in a browser blocks addresses of the company network. With Edge 146 or later, an administrator has to set both policies.<br><code class="cell-mono">LocalNetworkAccessPermissionsPolicyDefaultEnabled</code> enabled<br><code class="cell-mono">LocalNetworkAccessAllowedForUrls</code> <code class="cell-mono">https://teams.microsoft.com</code>, <code class="cell-mono">https://teams.cloud.microsoft</code></span></li>
+<li><span class="fdai-text-ko" data-i18n-skip>정책이 없으면 화면이 비어 있습니다. 그때는 탭 위의 <strong>브라우저에서 열기</strong>로 채팅을 새 창에서 여세요.</span><span class="fdai-text-en">Without the policies the tab stays empty. Use <strong>Open in browser</strong> above the tab to open the chat in a new window.</span></li>
+</ol>
+</div>
+</details>
+</section>
+</div>
+</div>
+<div id="slA1TelegramPane" class="sl-int-pane" hidden>
+<div class="insp-card sl-slack-connected-card" id="slA1TelegramConnectedSummary" role="region" aria-label="Telegram 연결 요약" hidden>
+<div class="insp-title" id="slA1TelegramSummaryHeadline" data-i18n-skip></div>
+<dl class="sl-tg-facts">
+<div><dt data-i18n-en="Questions">질문</dt><dd id="slA1TelegramSummaryQuestions" data-i18n-skip></dd></div>
+<div><dt data-i18n-en="Alerts">알림</dt><dd id="slA1TelegramSummaryAlerts" data-i18n-skip></dd></div>
+</dl>
+<div class="toolbar-inline sl-slack-banner-actions">
+<button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TelegramSummaryTestBtn" data-action-risk="write" data-i18n-en="Send a test message">테스트 메시지 보내기</button>
+<button type="button" class="cs-btn cs-btn-sm" id="slA1TelegramSummaryChatBtn" data-action-surface="none" data-i18n-en="Change the chat">채팅 바꾸기</button>
+<button type="button" class="cs-btn cs-btn-sm" id="slA1TelegramSummaryManageBtn" data-action-surface="none" data-i18n-en="Replace the bot">봇 바꾸기</button>
+</div>
+<div class="sl-tg-note" id="slA1TelegramTestFeedback" role="status" aria-live="polite" data-i18n-skip></div>
+</div>
+<div id="slA1TelegramWizardWrap" class="sl-tg-steps">
+<section class="sl-tg-step">
+<div class="sl-tg-head"><span class="sl-step-num" data-telegram-mark="1">1</span><strong data-i18n-en="Create a bot">봇 만들기</strong><span class="sl-tg-value" id="slA1TelegramStep1Value" data-i18n-skip></span><button type="button" class="cs-btn cs-btn-sm" data-telegram-open="1" data-action-surface="none" data-i18n-en="Change" hidden>바꾸기</button></div>
+<div class="sl-tg-body" data-telegram-step-panel="1">
+<ol class="sl-step-checklist">
+<li><span class="fdai-text-ko" data-i18n-skip>Telegram에서 <strong>@BotFather</strong>에게 <strong>/newbot</strong>을 보내고 이름을 정합니다.</span><span class="fdai-text-en">In Telegram, send <strong>/newbot</strong> to <strong>@BotFather</strong> and choose a name.</span></li>
+<li><span class="fdai-text-ko" data-i18n-skip>받은 토큰을 아래에 붙여넣습니다. FDAI만 쓰는 봇이어야 합니다.</span><span class="fdai-text-en">Paste the token you get below. Use the bot only for FDAI.</span></li>
+</ol>
+<div class="sl-tg-line">
+<input type="password" class="cs-input" id="slA1TelegramTokenInput" maxlength="96" autocomplete="off" spellcheck="false" placeholder="123456789:AA..." aria-label="Telegram 봇 토큰">
+<button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slA1TelegramSaveTokenBtn" data-action-risk="write" data-i18n-en="Save the token">토큰 저장</button>
+<a class="cs-btn cs-btn-sm" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer" data-action-surface="external" data-i18n-en="Open BotFather">BotFather 열기</a>
+</div>
+<div class="sl-tg-note" id="slA1TelegramTokenFeedback" role="status" aria-live="polite" data-i18n-skip></div>
+</div>
+</section>
+<section class="sl-tg-step">
+<div class="sl-tg-head"><span class="sl-step-num" data-telegram-mark="2">2</span><strong data-i18n-en="Connect a chat">채팅 연결</strong><span class="sl-tg-value" id="slA1TelegramStep2Value" data-i18n-skip></span><button type="button" class="cs-btn cs-btn-sm" data-telegram-open="2" data-action-surface="none" data-i18n-en="Change" hidden>바꾸기</button></div>
+<div class="sl-tg-body" data-telegram-step-panel="2" hidden>
+<div class="sl-tg-chats" id="slA1TelegramChatList" data-i18n-skip></div>
+<div class="sl-tg-ways">
+<a class="sl-tg-way" id="slA1TelegramOpenBot" target="_blank" rel="noopener noreferrer"><svg class="sl-brand" aria-hidden="true"><use href="#slIcon-person"></use></svg><span class="sl-msgr-name"><strong data-i18n-en="My chat">내 채팅</strong><small data-i18n-en="Ask questions and get alerts">질문하고 알림을 받습니다</small></span></a>
+<a class="sl-tg-way" id="slA1TelegramAddToGroup" target="_blank" rel="noopener noreferrer"><svg class="sl-brand" aria-hidden="true"><use href="#slIcon-people"></use></svg><span class="sl-msgr-name"><strong data-i18n-en="A group">그룹</strong><small data-i18n-en="Several people get alerts only">여럿이 알림만 받습니다</small></span></a>
+</div>
+<div class="sl-tg-wait">
+<span class="sl-tg-spin" id="slA1TelegramWaiting" aria-hidden="true" hidden></span>
+<span id="slA1TelegramChatFeedback" role="status" aria-live="polite" data-i18n-skip></span>
+<button type="button" class="cs-btn cs-btn-sm" id="slA1TelegramFindChatsBtn" data-action-surface="none" data-i18n-en="Find chats" hidden>채팅 찾기</button>
+</div>
+<details class="sl-tg-more">
+<summary data-i18n-en="Enter the chat ID yourself">채팅 ID 직접 입력</summary>
+<div class="sl-tg-line">
+<input type="text" class="cs-input" id="slA1TelegramChatIdInput" maxlength="33" autocomplete="off" spellcheck="false" placeholder="-1001234567890" aria-label="Telegram 채팅 ID">
+<button type="button" class="cs-btn cs-btn-sm" id="slA1TelegramSaveChatBtn" data-action-risk="write" data-i18n-en="Connect">연결</button>
+</div>
+<div class="sl-tg-note" data-i18n-en="Use this for a channel. First make the bot an administrator of the channel.">채널에 연결할 때 씁니다. 먼저 봇을 채널 관리자로 지정하세요.</div>
+</details>
+</div>
+</section>
+<div id="slA1TelegramBackRow" hidden><button type="button" class="cs-btn cs-btn-sm" id="slA1TelegramBackBtn" data-action-surface="none" data-i18n-en="Cancel">취소</button></div>
 </div>
 </div>
 <div id="slA1SlackPane" class="sl-int-pane" hidden>
@@ -363,7 +466,7 @@
 <div class="mm-stack" id="slMailSignInTestArea" hidden>
 <label id="slMailSignInRecipientLabel" for="slMailSignInRecipient"></label>
 <div class="mm-row">
-<input type="email" class="cs-input" id="slMailSignInRecipient" maxlength="254" autocomplete="off" aria-describedby="slMailSignInTestHint">
+<input type="text" inputmode="email" data-person-search="mail" class="cs-input" id="slMailSignInRecipient" maxlength="254" autocomplete="off" aria-describedby="slMailSignInTestHint">
 <button type="button" class="cs-btn cs-btn-sm" id="slMailSignInTest" data-action-risk="write"></button>
 </div>
 <p class="mm-muted" id="slMailSignInTestHint"></p>
@@ -386,7 +489,7 @@
 <div class="gm-inputs" id="slGraphMailInputs">
 <div class="mm-stack">
 <label id="slGraphMailSenderLabel" for="slGraphMailSender"></label>
-<input type="email" class="cs-input" id="slGraphMailSender" maxlength="254" autocomplete="off" spellcheck="false" placeholder="fdai@example.com">
+<input type="text" inputmode="email" data-person-search="mail" class="cs-input" id="slGraphMailSender" maxlength="254" autocomplete="off" spellcheck="false" placeholder="fdai@example.com">
 </div>
 <label class="gm-check"><input type="checkbox" id="slGraphMailOther" checked><span id="slGraphMailOtherLabel"></span></label>
 <details id="slGraphMailManual">
@@ -416,7 +519,7 @@
 <div class="mm-stack" id="slGraphMailTestArea" hidden>
 <label id="slGraphMailRecipientLabel" for="slGraphMailRecipient"></label>
 <div class="mm-row">
-<input type="email" class="cs-input" id="slGraphMailRecipient" maxlength="254" autocomplete="off" aria-describedby="slGraphMailTestHint">
+<input type="text" inputmode="email" data-person-search="mail" class="cs-input" id="slGraphMailRecipient" maxlength="254" autocomplete="off" aria-describedby="slGraphMailTestHint">
 <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailTest" data-action-risk="write"></button>
 </div>
 <p class="mm-muted" id="slGraphMailTestHint"></p>
@@ -434,7 +537,7 @@
 </div>
 </fieldset>
 <div id="slCustomEmailWrap" class="sl-field-stack" hidden>
-<input type="email" class="cs-input" id="slCustomEmailInput" maxlength="200" value="" placeholder="예: oncall@example.com" aria-label="직접 지정한 받는 주소" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="">
+<input type="text" inputmode="email" data-person-search="mail" class="cs-input" id="slCustomEmailInput" maxlength="200" value="" placeholder="예: oncall@example.com" aria-label="직접 지정한 받는 주소" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="">
 <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장됩니다.</div>
 </div>
 <div class="wb-item-sub" id="slEmailRecipientLine"></div>

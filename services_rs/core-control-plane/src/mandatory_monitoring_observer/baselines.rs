@@ -346,7 +346,14 @@ impl LearnedIdentityBaselines {
         }
         merge_into(&mut eff.known_kv_callers, &self.kv_callers);
         merge_into(&mut eff.known_aoai_ips, &self.aoai_ips);
-        merge_into(&mut eff.known_aoai_callers, &self.aoai_callers);
+        // Callers can start to be learned long after addresses; until then none of them is new.
+        let min_ms = i64::from(policy.baseline_min_days) * DAY_MS;
+        let is_seeded = |r: &str| policy.known_aoai_callers.keys().any(|k| norm(k) == r);
+        let callers: BTreeMap<_, _> = self.aoai_callers.iter()
+            .filter(|(r, e)| now_ms - e.first_seen_ms >= min_ms || is_seeded(r.as_str()))
+            .map(|(r, e)| (r.clone(), e.clone()))
+            .collect();
+        merge_into(&mut eff.known_aoai_callers, &callers);
         eff
     }
 

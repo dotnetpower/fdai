@@ -589,7 +589,7 @@ pub(super) fn not_measured_reason(outcome: &UpstreamOutcome) -> &'static str {
         "operator-service offline or unreachable"
     } else if outcome.status == 401 || outcome.status == 403 {
         "operator-service authentication or authorization required"
-    } else if outcome.status == 404 {
+    } else if outcome.status == 404 || outcome.status == 501 {
         "operator-service projection endpoint not configured"
     } else if outcome.status == 429 {
         "operator-service rate limited"

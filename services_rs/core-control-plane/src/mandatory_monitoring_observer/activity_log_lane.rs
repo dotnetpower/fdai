@@ -16,7 +16,9 @@ use crate::azure_inventory_observer::parse_saved_azure_scope_specs;
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 
 use super::activity_log_direct::{DirectActivityRead, DirectReadState, DirectReadTarget};
-use super::collectors::MAX_COVERAGE_SUBSCRIPTIONS;
+use super::collectors::{s, LA_AZURE_ACTIVITY_SUBSCRIPTIONS_KQL, MAX_COVERAGE_SUBSCRIPTIONS};
+use super::lanes::LaneRun;
+use super::telemetry_source::MandatoryTelemetrySource;
 use super::{arm_event_key, current_unix_ms, MandatoryMonitoringObserverState};
 
 const SCOPE_TTL_MS: i64 = 5 * 60 * 1_000;
@@ -31,7 +33,7 @@ pub(crate) type SavedScope = (String, Option<Vec<String>>);
 pub(crate) struct DirectReadRecord {
     pub status: ActivityLogDirectReadStatus,
     pub subscriptions: BTreeMap<String, DirectReadState>,
-    read_at_ms: i64,
+    pub(super) read_at_ms: i64,
 }
 
 /// `Err` means "unknown", which is not the same as an empty scope.
@@ -103,11 +105,20 @@ pub(crate) fn overlay_direct_coverage(
                     entry.detail.clear();
                 }
             }
+            (Some(entry), DirectReadState::Routed) => {
+                entry.state = ActivityLogCoverageState::Covered;
+                entry.detail.clear();
+            }
+            (Some(entry), DirectReadState::Scoped) if entry.state != ActivityLogCoverageState::Covered => {
+                entry.state = ActivityLogCoverageState::ScopedDirect;
+                entry.detail = String::from("resource_group_scope_only");
+            }
             (Some(_), _) => {}
             (None, state) => {
                 let (state, detail) = match state {
                     DirectReadState::Complete => (ActivityLogCoverageState::CoveredDirect, ""),
-                    DirectReadState::Scoped => (ActivityLogCoverageState::Unreadable, "resource_group_scope_only"),
+                    DirectReadState::Routed => (ActivityLogCoverageState::Covered, ""),
+                    DirectReadState::Scoped => (ActivityLogCoverageState::ScopedDirect, "resource_group_scope_only"),
                     DirectReadState::Truncated => (ActivityLogCoverageState::Unreadable, "page_limit_reached"),
                     DirectReadState::Failed(_) => (ActivityLogCoverageState::Unreadable, "direct_read_failed"),
                 };
@@ -165,15 +176,39 @@ impl MandatoryMonitoringObserverState {
         out
     }
 
+    /// Finds the subscriptions that were read for some resource groups only, while the workspace
+    /// receives their whole log.
+    pub(crate) async fn mark_routed(&self, src: &dyn MandatoryTelemetrySource, run: &mut LaneRun, read: &mut DirectActivityRead) {
+        if !read.subscriptions.values().any(|s| *s == DirectReadState::Scoped) {
+            return;
+        }
+        let workspaces = self.effective_workspace_ids().await;
+        if workspaces.is_empty() {
+            return;
+        }
+        let rows = self
+            .la_multi(run, src, &workspaces, "la_azure_activity_subscriptions", LA_AZURE_ACTIVITY_SUBSCRIPTIONS_KQL, "P1D")
+            .await
+            .unwrap_or_default();
+        for id in rows.iter().map(|r| s(r, "SubscriptionId").to_ascii_lowercase()) {
+            if let Some(state) = read.subscriptions.get_mut(&id).filter(|s| **s == DirectReadState::Scoped) {
+                *state = DirectReadState::Routed;
+            }
+        }
+    }
+
     pub(crate) async fn record_direct_read(&self, read: &DirectActivityRead, now_ms: i64) {
         remember_judged_subscriptions(&read.subscriptions, current_unix_ms());
+        let count = |wanted: DirectReadState| read.subscriptions.values().filter(|s| **s == wanted).count();
+        let ok = read.complete_count() + count(DirectReadState::Routed);
         let mut guard = self.activity_log_direct.write().await;
         let prev_success = guard.as_ref().and_then(|r| r.status.last_success_ms);
         *guard = Some(DirectReadRecord {
             status: ActivityLogDirectReadStatus {
                 subscriptions_total: read.subscriptions.len(),
-                subscriptions_ok: read.complete_count(),
-                last_success_ms: if read.all_complete() { Some(now_ms) } else { prev_success },
+                subscriptions_ok: ok,
+                subscriptions_scoped: count(DirectReadState::Scoped),
+                last_success_ms: if read.all_read() { Some(now_ms) } else { prev_success },
                 last_error: read.first_error(),
             },
             subscriptions: read.subscriptions.clone(),
@@ -257,7 +292,7 @@ static JUDGING_SINCE_MS: OnceLock<i64> = OnceLock::new();
 fn remember_judged_subscriptions(read: &BTreeMap<String, DirectReadState>, wall_ms: i64) {
     let mut judged = JUDGED_SUBSCRIPTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     for (sub, state) in read {
-        if matches!(state, DirectReadState::Complete | DirectReadState::Scoped) {
+        if matches!(state, DirectReadState::Complete | DirectReadState::Scoped | DirectReadState::Routed) {
             judged.insert(sub.trim().to_ascii_lowercase(), wall_ms);
         }
     }

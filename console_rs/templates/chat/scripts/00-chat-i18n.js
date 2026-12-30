@@ -839,7 +839,7 @@
             "섀도 모드": "Shadow mode",
             "실행 모드": "Enforce mode",
             "적용 모드": "Enforce mode",
-            "권고 모드": "Advisory mode",
+            "권장 모드": "Advisory mode",
             "조회 전용": "Read-only",
             "미측정": "Not measured",
           };

@@ -499,6 +499,9 @@ pub(super) fn status_label_ko(raw: &str) -> &'static str {
 }
 
 pub fn resource_type_label_ko(raw: &str) -> String {
+    if let Some(product) = crate::icon_catalog::product_of_type(raw) {
+        return crate::icon_catalog::product_label_ko(product);
+    }
     let trimmed = raw.trim();
     let stripped = trimmed.strip_prefix("resource:").unwrap_or(trimmed);
     let low_raw = stripped.to_ascii_lowercase();
@@ -575,6 +578,10 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "network.bastion-host" | "microsoft.network/bastionhosts" => "Bastion 호스트".to_string(),
         "network.route-table" | "microsoft.network/routetables" => "라우팅 테이블".to_string(),
         "network.firewall" | "microsoft.network/azurefirewalls" => "방화벽".to_string(),
+        "nosql-database" | "microsoft.documentdb/databaseaccounts" => "Azure Cosmos DB".to_string(),
+        "observability.dashboard-service" | "microsoft.dashboard/grafana" => {
+            "Azure Managed Grafana".to_string()
+        }
         "network.firewall-policy" | "microsoft.network/firewallpolicies" => {
             "방화벽 정책".to_string()
         }
@@ -652,6 +659,30 @@ pub fn resource_type_label_ko(raw: &str) -> String {
     }
 }
 
+/// `resource_icon_for` with the ID, which also knows the product that runs on a virtual machine.
+#[must_use]
+pub fn resource_icon_of(
+    id: &str,
+    resource_type: &str,
+    provider_type: &str,
+    object_type: &str,
+) -> &'static str {
+    crate::icon_catalog::product_of_ref(id).map_or_else(
+        || resource_icon_for(resource_type, provider_type, object_type),
+        |product| product.icon.as_str(),
+    )
+}
+
+/// The kind of a resource, with the product that runs on a virtual machine: "가상 머신 · Fortinet".
+#[must_use]
+pub fn resource_kind_ko(id: &str, resource_type: &str) -> String {
+    let kind = resource_type_label_ko(resource_type);
+    match crate::icon_catalog::product_of_ref(id) {
+        Some(product) if !kind.contains(&product.name) => format!("{kind} · {}", product.name),
+        _ => kind,
+    }
+}
+
 /// Maps canonical FDAI `resource_type`, Azure `provider_type`, and ontology `object_type`
 /// to an exact, verified `/azure-icons/*.svg` asset path without substring collisions.
 #[must_use]
@@ -663,6 +694,16 @@ pub fn resource_icon_for(
     let rt = resource_type.trim().to_ascii_lowercase();
     let pt = provider_type.trim().to_ascii_lowercase();
     let ot = object_type.trim().to_ascii_lowercase();
+
+    // 0. The shared catalog: types with their own icon, and products of other companies.
+    if let Some(icon) = crate::icon_catalog::azure_icon(&rt).or_else(|| crate::icon_catalog::azure_icon(&pt)) {
+        return icon;
+    }
+    if let Some(product) =
+        crate::icon_catalog::product_of_ref(&pt).or_else(|| crate::icon_catalog::product_of_type(&rt))
+    {
+        return &product.icon;
+    }
 
     // 1. Exact canonical `resource_type` matches (highest specificity, zero collision)
     match rt.as_str() {

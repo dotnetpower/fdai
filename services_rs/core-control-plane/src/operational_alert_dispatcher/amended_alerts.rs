@@ -12,8 +12,9 @@ pub(crate) async fn amend_security_alert(
 ) -> Result<(), &'static str> {
     let id = sha256_hex(&alert_dedup_key(first, Some(actor)))[..16].to_string();
     let sql = format!(
-        "UPDATE state_kv SET value = value || jsonb_build_object('observation', {}::text) WHERE key = {};",
+        "UPDATE state_kv SET value = value || jsonb_build_object('observation', {}::text, 'vector', {}::text) WHERE key = {};",
         pg_quote_literal(&whole.summary),
+        pg_quote_literal(&whole.title),
         pg_quote_literal(&format!("runtime:operational-alert:{id}")),
     );
     execute_alert_pg_sql(Some(client), &sql).await
@@ -54,6 +55,22 @@ pub(crate) async fn reopen_security_alert(
     Ok(true)
 }
 
+/// Lets the next dispatch of an open alert send a message at once, because the act became much worse.
+pub(crate) async fn forget_told_alert(
+    client: &mut PgWireClient,
+    event: &OperationalAlertEvent,
+    actor: &str,
+) -> Result<(), &'static str> {
+    let id = &sha256_hex(&alert_dedup_key(event, Some(actor)))[..16];
+    let sql = format!(
+        "UPDATE state_kv SET value = value || jsonb_build_object('news_key', floor(extract(epoch FROM NOW()))::bigint) WHERE key = {};",
+        pg_quote_literal(&format!("runtime:operational-alert:{id}")),
+    );
+    execute_alert_pg_sql(Some(client), &sql).await?;
+    forget_sent_alert(event, actor);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +97,9 @@ mod tests {
             assert_eq!(dispatch_security_alert(Some(&mut client), event("a"), "who").await, Ok(AlertDeltaDecision::EmitFirst));
             assert_eq!(reopen_security_alert(&mut client, &event("b"), "who").await, Ok(false), "nobody checked it");
             assert_eq!(dispatch_security_alert(Some(&mut client), event("b"), "who").await, Ok(AlertDeltaDecision::SuppressCooldown));
+            forget_told_alert(&mut client, &event("b"), "who").await.expect("forgotten");
+            assert_eq!(dispatch_security_alert(Some(&mut client), event("b"), "who").await, Ok(AlertDeltaDecision::EmitFirst), "much worse");
+            assert_eq!(dispatch_security_alert(Some(&mut client), event("b2"), "who").await, Ok(AlertDeltaDecision::SuppressCooldown));
             db.scalar("UPDATE state_kv SET value = value || '{\"state\": \"acknowledged\"}' WHERE key LIKE 'runtime:operational-alert:%' RETURNING 'x'").await;
             assert_eq!(reopen_security_alert(&mut client, &event("c"), "other").await, Ok(false), "another person's alert");
             assert_eq!(reopen_security_alert(&mut client, &event("c"), "who").await, Ok(true));

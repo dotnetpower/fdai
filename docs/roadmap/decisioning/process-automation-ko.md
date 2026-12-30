@@ -37,7 +37,7 @@ translation_revised: 2026-12-27
 | 개념 | 책임 | 백킹 |
 |------|------|------|
 | **ActionType** | 7개 안전조건(stop, 롤백, 영향 상한, 예행 실행, 잠금, 멱등성, 감사)을 가진 CSP-중립 변경 카테고리 | [`rule-catalog/action-types/`](../../../rule-catalog/action-types), [action-ontology.md](action-ontology-ko.md) |
-| **작업 흐름** | 비즈니스 프로세스의 *선언*: 각각 하나의 `ActionType` 을 참조하는 스텝의 순서 리스트 + 트리거 + 승격 게이트 + 기본 모드 | [`rule-catalog/workflows/`](../../../rule-catalog/workflows), 아래 스키마 |
+| **작업 흐름** | 비즈니스 프로세스의 *선언*: 각각 하나의 `ActionType` 을 참조하는 스텝의 순서 리스트 + 트리거 + 실제 적용 조건 + 기본 모드 | [`rule-catalog/workflows/`](../../../rule-catalog/workflows), 아래 스키마 |
 | **프로세스** | 실행 중 워크플로의 *런타임 인스턴스와 상태*: 현재 스텝, 대상 리소스, 진행한 발견 사항 | `Process` ObjectType (온톨로지) |
 | **런북** | *실행 메커니즘*: 스텝 리스트를 걷고, `on_failure` 를 존중하며, 집계 감사 행 를 기록 | [이전 커밋의 런북 코드](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/runbook) |
 
@@ -104,10 +104,10 @@ anti_scope: >-                          # 선택적; 워크플로가 의도적�
   [`Runbook`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/runbook/models.rs) 스텝처럼. 역방향 대체 경로 은
   러너가 이미 적용된 스텝을 재실행하게 만들므로 로드 시 거부된다.
 - `guard_rule_ref` 는 설정 시 로드된 룰 카탈로그의 Rule id 로 해석 MUST.
-  가드 는 스텝의 결정론적 "언제"다 - policy-as-code 술어이지, 모델 텍스트가
+  가드 는 스텝의 규칙 기반 "언제"다 - policy-as-code 술어이지, 모델 텍스트가
   아니다.
 - 업스트림 워크플로는 `default_mode: shadow` MUST. `enforce` 로 출시되는
-  워크플로는 업스트림 스키마 위반이다; 강제 적용 승격은 별도의 gated 거버넌스 PR.
+  워크플로는 업스트림 스키마 위반이다; 강제 적용 전환은 별도의 gated 거버넌스 PR.
 - `params` 는 설정 시 스텝의 scalar (문자열 / number / boolean) 인자 맵이다.
   문자열 값은 `${event.resource_ref}` / `${event.trigger_ts}` /
   `${event.event_type}` 토큰을 담을 MAY 하며 오케스트레이터가 런타임에 트리거
@@ -128,9 +128,9 @@ anti_scope: >-                          # 선택적; 워크플로가 의도적�
 - **`on_failure` 는 성공 경로에서도 실행된다.** 컴파일된 런북 러너는 선언된
   모든 스텝을 순서대로 걷는다; `on_failure` 대상은 성공 시에도 실행되는 일반
   스텝이며, 추가로 실패 시 대체 경로 으로도 실행된다. 조건부 분기가 구현되고 테스트되기
-  전까지 `on_failure`가 null이 아닌 워크플로우는 강제 적용 승격 대상이 아니며 shadow에
+  전까지 `on_failure`가 null이 아닌 워크플로우는 강제 적용 전환 대상이 아니며 shadow에
   남아야 합니다. 제공 워크플로우는 이를 null로 두고 `compensated_by`를 사용합니다. 멱등
-  대체 경로를 작성해도 승격 차단이 해제되지 않습니다.
+  대체 경로를 작성해도 실제 적용 차단이 해제되지 않습니다.
 
 > **해결됨.** 분기는 이제 실패 시에만 실행됩니다. 어떤 스텝의 `on_failure` 대상으로
 > 지정된 스텝은 성공 경로에서 `fallback_not_triggered` 사유로 건너뛰며, 자신을
@@ -164,7 +164,7 @@ Mine은 비공개 user 정의를 포함한다. **My automations**는 principal �
 모든 액션 단계는 계속 ActionType 카탈로그를 통해 해석된다. 연결은 자율성을
 높이거나 등록되지 않은 액션을 추가할 수 없다. 프로세스 시작 전 컴파일러는 작업 흐름
 버전, 정의 해시, 해석된 ActionType 버전, 카탈로그 다이제스트를 pin하므로 재생이
-현재 카탈로그에 의존하지 않는다. 비공개 정의의 공유 또는 승격은 in-place
+현재 카탈로그에 의존하지 않는다. 비공개 정의의 공유 또는 실제 적용 전환은 in-place
 가시성 토글이 아니라 검토된 거버넌스 흐름으로 유지한다.
 
 ## 3. 온톨로지 추가분
@@ -208,9 +208,9 @@ Mine은 비공개 user 정의를 포함한다. **My automations**는 principal �
 ## 4. 컨트롤 루프 통합
 
 집중 [워크플로 컨트롤 루프 통합](workflow-control-loop-integration-ko.md) 문서가 오케스트레이션,
-catalog-root, 어댑터 라우팅, 저널, 명령 및 샌드박스 실행 세부 정보를 소유합니다. [알림 과다 수신 관리](../operations/alert-noise-governance-ko.md)는 기본 shadow `1.1.0` 작업 흐름 세 개와, 검토된 공급자 어댑터가 연결될 때까지 보류되는 등록된 공급자 중립 direct-API 작업 네 개에 이 런타임을 재사용합니다. 보존된 연결은 재개 시에도 정확한 계획, 근거, 작업 흐름, 대상, 모드, 상관관계 및 Process를 고정합니다. 독립 Var 승인 정족수, 원본 작성자 통제, 승격, 안전장치 및 결과 수락은 여전히 필요합니다. 어댑터는 두 번째 상태 기계나 운영 완료 주장을 만들지 않습니다.
+catalog-root, 어댑터 라우팅, 저널, 명령 및 샌드박스 실행 세부 정보를 소유합니다. [알림 과다 수신 관리](../operations/alert-noise-governance-ko.md)는 기본 shadow `1.1.0` 작업 흐름 세 개와, 검토된 공급자 어댑터가 연결될 때까지 보류되는 등록된 공급자 중립 direct-API 작업 네 개에 이 런타임을 재사용합니다. 보존된 연결은 재개 시에도 정확한 계획, 근거, 작업 흐름, 대상, 모드, 상관관계 및 Process를 고정합니다. 독립 Var 필요한 승인 수, 원본 작성자 통제, 실제 적용 전환, 안전장치 및 결과 수락은 여전히 필요합니다. 어댑터는 두 번째 상태 기계나 운영 완료 주장을 만들지 않습니다.
 
-워크플로 액션 전달과 사람 대상 아웃바운드 알림 전달은 서로 다른 런타임 조립으로 유지합니다. 프로세스 스텝은 계속 타입이 지정된 액션 파이프라인으로 다시 들어가며, A2/A4 알림은 이름이 있는 바인딩과 채널별 영속 fan-out을 갖춘 공급자 중립 알림 라우터를 사용합니다. 런타임은 하나의 공유 조립 도우미로 이 라우터를 구성하므로 인시던트와 담당 체계 워크플로의 엔드포인트, 신뢰 등급, HIL 대체 경로 해석이 어긋나지 않습니다. 명시적인 Teams 또는 Slack shadow 바인딩은 공급자 페이로드 영속 기록에 같은 런타임 `StateStore`를 사용하며 공급자 전송을 수행하지 않습니다. 알림 바인딩은 워크플로 스텝을 선택하거나 진행하거나 승인하거나 실행할 수 없습니다.
+워크플로 액션 전달과 사람 대상 아웃바운드 알림 전달은 서로 다른 런타임 조립으로 유지합니다. 프로세스 스텝은 계속 타입이 지정된 액션 파이프라인으로 다시 들어가며, A2/A4 알림은 이름이 있는 연결과 채널별 영속 fan-out을 갖춘 공급자 중립 알림 라우터를 사용합니다. 런타임은 하나의 공유 조립 도우미로 이 라우터를 구성하므로 인시던트와 담당 체계 워크플로의 엔드포인트, 신뢰 등급, HIL 대체 경로 해석이 어긋나지 않습니다. 명시적인 Teams 또는 Slack shadow 연결은 공급자 페이로드 영속 기록에 같은 런타임 `StateStore`를 사용하며 공급자 전송을 수행하지 않습니다. 알림 연결은 워크플로 스텝을 선택하거나 진행하거나 승인하거나 실행할 수 없습니다.
 ## 5. saga 보상(saga 보상)
 
 중간에 실패하는 다단계 프로세스는 이미 적용된 스텝을 되돌릴 수 있어야 MUST. 각
@@ -240,12 +240,12 @@ Core는 전달과 동일한 논리 대상 잠금으로 자동화 보류 발행�
 독립적인 효과 검증과 구분합니다.
 
 실행기 선택 또는 대상 잠금 획득 전에 각 Workflow action 시도는 전체 Action digest, 선택한 실행 경로, 실행 fingerprint, 소스 revision을 결속한 변경 불가 pre-bundle commitment 하나를 기록합니다. 선택한 실행기는 이 commitment와 일치해야 하며 action, retry, compensation, 최종 Process 근거까지 최종 묶음 digest를 전달합니다.
-복구 승인 경계는 완전한 `WorkflowApprovalSnapshot` 정족수, 정확한 보류 개정, 승인 단계와 시도 번호, 대상 다이제스트, 보상 증적 다이제스트, 서로 다른 요청자, 승인자, 실행기 신원, 소스 개정을 하나의 최신 `DecisionEvidenceAdmission`에 별도로 결속합니다. 이 경계는 타입이 지정된 적격성만 반환하며 보류를 해제하거나 권한을 부여할 수 없습니다. 이슈 #630이 승인의 원자적 사용과 보류 해제를 담당합니다. 이제 보류 원장은 최신 영구 승인 정책과 승인 유효 구간을 같은 트랜잭션에서 확인하고, 승인을 사용하며, fence 세대를 증가시키고, 내용 주소 기반 무권한 해제 증적과 최종 감사를 저장하는 원자적 연산을 제공합니다. 이제 운영 보상 조정기는 이 보호된 연산만 사용하며, 기존의 검증된 복구 해제는 보류 원장에서 제거했습니다. 따라서 어떤 경로도 최신 승인 사용 없이 보류를 해제할 수 없습니다(#630). 운영 안전장치 수명주기 조정기는 Core의 PR, 직접 API, 도구 호출, 안전장치 결속 격리 실행 경로 모두에서 실행기 자신의 논리 대상 잠금 안, 공급자 호출 직전에 최종 디스패치 재검사를 수행합니다(#640). 기대 계보는 디스패치 시점의 보류 기록이 아니라 해당 Process 단계에 결속된 영구 디스패치 권한 부여에서 가져옵니다. 승인된 복구 단계는 자신이 작업할 수 있는 활성 보류 개정 하나를 명시한 보류 범위 권한 부여를 받고, 보호된 해제는 이를 이후 단계가 일치시켜야 할 해제 계보로 교체합니다. 따라서 권한 부여 이후 다시 발행되거나 해제되거나 다시 해제된 보류는 일치로 판정되지 않고 디스패치를 거부하며, 존재하지만 재구성할 수 없는 권한 부여는 권한 부여 없음으로 읽히지 않고 거부됩니다. RiskGate도 같은 증거를 읽습니다. 보류 예외는 정확한 대상, Process, 표준 `recover_<시도>` 단계, 여전히 활성인 보류 개정에 대한 보류 범위 디스패치 권한 부여가 영구 상태에 있을 때만 부여됩니다. 단계 이름은 권한이 아니므로 일반적인 `recover_` 또는 `compensate_` 문자열, 다른 Process의 계보, 대체된 보류 개정은 모두 거부되며, 읽을 수 없는 권한 부여는 보류 없음으로 읽히지 않고 실패 시 차단되어 거부됩니다.
+복구 승인 경계는 완전한 `WorkflowApprovalSnapshot` 필요한 승인 수, 정확한 보류 개정, 승인 단계와 시도 번호, 대상 다이제스트, 보상 증적 다이제스트, 서로 다른 요청자, 승인자, 실행기 신원, 소스 개정을 하나의 최신 `DecisionEvidenceAdmission`에 별도로 결속합니다. 이 경계는 타입이 지정된 적격성만 반환하며 보류를 해제하거나 권한을 부여할 수 없습니다. 이슈 #630이 승인의 원자적 사용과 보류 해제를 담당합니다. 이제 보류 원장은 최신 영구 승인 정책과 승인 유효 구간을 같은 트랜잭션에서 확인하고, 승인을 사용하며, fence 세대를 증가시키고, 내용 주소 기반 무권한 해제 증적과 최종 감사를 저장하는 원자적 연산을 제공합니다. 이제 운영 보상 조정기는 이 보호된 연산만 사용하며, 기존의 검증된 복구 해제는 보류 원장에서 제거했습니다. 따라서 어떤 경로도 최신 승인 사용 없이 보류를 해제할 수 없습니다(#630). 운영 안전장치 수명주기 조정기는 Core의 PR, 직접 API, 도구 호출, 안전장치 결속 격리 실행 경로 모두에서 실행기 자신의 논리 대상 잠금 안, 공급자 호출 직전에 최종 디스패치 재검사를 수행합니다(#640). 기대 계보는 디스패치 시점의 보류 기록이 아니라 해당 Process 단계에 결속된 영구 디스패치 권한 부여에서 가져옵니다. 승인된 복구 단계는 자신이 작업할 수 있는 활성 보류 개정 하나를 명시한 보류 범위 권한 부여를 받고, 보호된 해제는 이를 이후 단계가 일치시켜야 할 해제 계보로 교체합니다. 따라서 권한 부여 이후 다시 발행되거나 해제되거나 다시 해제된 보류는 일치로 판정되지 않고 디스패치를 거부하며, 존재하지만 재구성할 수 없는 권한 부여는 권한 부여 없음으로 읽히지 않고 거부됩니다. RiskGate도 같은 증거를 읽습니다. 보류 예외는 정확한 대상, Process, 표준 `recover_<시도>` 단계, 여전히 활성인 보류 개정에 대한 보류 범위 디스패치 권한 부여가 영구 상태에 있을 때만 부여됩니다. 단계 이름은 권한이 아니므로 일반적인 `recover_` 또는 `compensate_` 문자열, 다른 Process의 계보, 대체된 보류 개정은 모두 거부되며, 읽을 수 없는 권한 부여는 보류 없음으로 읽히지 않고 실패 시 차단되어 거부됩니다.
 
 운영 통합은 별도의 승인 후 디스패치 복구 시도를 담당하는 #652, 권위 있는 사후 효과 완료 주장을 담당하는 #656, 주장 fence가 적용된 보류 해제와 비정상 종료에 안전한 Process 및 Saga 최종 처리를 담당하는 #658로 나뉩니다. 변경할 수 없는 실패 보상 제안을 이후 성공한 복구로 다시 표시하지 않습니다.
 독립 관측 ingress는 외부 observer 신원이 composition이 제공한 신뢰 집합과 일치할 때만 Heimdall 소유 typed event를 허용합니다. 토픽 소유권만으로 외부 권위를 인증하지 않습니다.
 
-`WorkflowRecoveryCoordinator`는 이 구성 요소들의 운영 조합입니다. 실패한 보상 제안 다이제스트, 보류 개정, 복구 액션 타입, 복구 페이로드 다이제스트, 대상 다이제스트, 소스 개정, 시도 번호에서 하나의 구별되는 시도 신원을 도출하며, 페이로드가 실패한 제안을 재사용하는 시도는 거부합니다. 그 시도에 정확히 결속된 별도의 변경 불가 사람 승인을 요구하며, 현재 승인, 정족수, 거부 없음, 살아 있는 만료 시각, 자기 승인 금지, 실행기 분리, 현재 결정 근거 허용 판정을 모두 증명하는 완전한 복구 허용 판정 이전에는 공급자 디스패치가 일어나지 않습니다. 승인이 없으면 기존 승인 저널을 통해 승인을 요청하고 거부 상태로 남습니다. 요청은 결코 승인이 아닙니다. 그다음 대상 fence 아래에서 배타적인 compare-and-set 진행 중 청구를 하나 확보하고 보류 개정을 다시 읽습니다. 따라서 청구와 디스패치 사이에 다시 발행된 보류는 오래된 상태로 판정되고, 동시 복구에서도 공급자는 정확히 한 번만 호출되며 경쟁에서 밀린 호출자는 보류를 다시 발행하지 않고 미확정 상태로 남습니다. 실행기가 자신의 논리 대상 잠금 안에서 안전장치 번들을 확정하므로, Workflow는 운영 디스패치가 보존한 확정 번들을 결속합니다. 보존은 자신의 공급자 호출을 명시하고 수명주기에 결속된 증적을 반환한 실행에만 적용되므로 거부되었거나 중복이거나 결과를 알 수 없는 실행은 그 번들을 제공하지 못하며, 번들이 없으면 시도는 효과를 주장하지 못하고 보류가 그대로 유지됩니다. 공급자 결과를 알 수 없는 디스패치는 의심 상태로 남아 보류를 유지하며, 새 디스패치가 아니라 이후 공급자 조정으로만 해소됩니다. 실행기 및 공급자 신원과 분리된 독립적인 권위 관측이 내용 주소 기반 완료 주장을 생성하고, 새 세대는 이전 주장을 원자적으로 대체합니다. 승인이 보호하는 보류 해제는 정확한 최신 성공 주장만 사용하며, 그 증적은 해제 이전에 알 수 있는 신원으로 색인한 변경 불가 조회 레코드에 기록합니다. 최종 처리는 Process 이벤트와 Saga 감사를 위한 완료 아웃박스를 준비하고, 정확한 완료 다이제스트와 함께 개정 번호 compare-and-set으로 Process 전이를 커밋한 뒤 아웃박스를 배출합니다. 보류 해제, Process compare-and-set, Saga 전달 사이의 비정상 종료는 영구 조회 레코드와 커밋된 완료 다이제스트로 복구하며, 재디스패치나 재해제를 하지 않습니다. 복구는 영구 저장된 보류가 동일한 해제 증적, 해제된 개정, fencing 세대, Process, 소비된 허용 판정을 여전히 증명하는지 검증하고 그 해제가 주장을 소비한 시점을 기준으로 최종 처리하므로, 뒤늦은 복구도 종결되는 반면 일치하지 않거나 다시 발행되었거나 철회된 계보는 실패 시 차단됩니다. 운영 보상 재개 호출자는 자신의 보류 확인보다 먼저 이 복구를 실행합니다. 해제된 보류는 보류 기반 복구 분기에서 보이지 않기 때문입니다. 복구가 보류를 해제했지만 전이를 커밋하지 못한 Process는 임의의 지연 이후 다음 재개에서 수리되고 Saga 전달도 함께 배출되므로, Process가 자신이 해제된 근거인 복구 완료 밖에서 종결되지 않습니다. 관측자 또는 관측 수집 결속이 없으면 조용한 미검증 효과가 아니라 이름이 부여된 `observer_unavailable` 준비 상태 결과로 보고하므로, 마무리되지 않은 배포가 증거 부재처럼 보이지 않고 드러납니다.
+`WorkflowRecoveryCoordinator`는 이 구성 요소들의 운영 조합입니다. 실패한 보상 제안 다이제스트, 보류 개정, 복구 액션 타입, 복구 페이로드 다이제스트, 대상 다이제스트, 소스 개정, 시도 번호에서 하나의 구별되는 시도 신원을 도출하며, 페이로드가 실패한 제안을 재사용하는 시도는 거부합니다. 그 시도에 정확히 결속된 별도의 변경 불가 사람 승인을 요구하며, 현재 승인, 필요한 승인 수, 거부 없음, 살아 있는 만료 시각, 자기 승인 금지, 실행기 분리, 현재 결정 근거 허용 판정을 모두 증명하는 완전한 복구 허용 판정 이전에는 공급자 디스패치가 일어나지 않습니다. 승인이 없으면 기존 승인 저널을 통해 승인을 요청하고 거부 상태로 남습니다. 요청은 결코 승인이 아닙니다. 그다음 대상 fence 아래에서 배타적인 compare-and-set 진행 중 청구를 하나 확보하고 보류 개정을 다시 읽습니다. 따라서 청구와 디스패치 사이에 다시 발행된 보류는 오래된 상태로 판정되고, 동시 복구에서도 공급자는 정확히 한 번만 호출되며 경쟁에서 밀린 호출자는 보류를 다시 발행하지 않고 미확정 상태로 남습니다. 실행기가 자신의 논리 대상 잠금 안에서 안전장치 번들을 확정하므로, Workflow는 운영 디스패치가 보존한 확정 번들을 결속합니다. 보존은 자신의 공급자 호출을 명시하고 수명주기에 결속된 증적을 반환한 실행에만 적용되므로 거부되었거나 중복이거나 결과를 알 수 없는 실행은 그 번들을 제공하지 못하며, 번들이 없으면 시도는 효과를 주장하지 못하고 보류가 그대로 유지됩니다. 공급자 결과를 알 수 없는 디스패치는 의심 상태로 남아 보류를 유지하며, 새 디스패치가 아니라 이후 공급자 조정으로만 해소됩니다. 실행기 및 공급자 신원과 분리된 독립적인 권위 관측이 내용 주소 기반 완료 주장을 생성하고, 새 세대는 이전 주장을 원자적으로 대체합니다. 승인이 보호하는 보류 해제는 정확한 최신 성공 주장만 사용하며, 그 증적은 해제 이전에 알 수 있는 신원으로 색인한 변경 불가 조회 레코드에 기록합니다. 최종 처리는 Process 이벤트와 Saga 감사를 위한 완료 아웃박스를 준비하고, 정확한 완료 다이제스트와 함께 개정 번호 compare-and-set으로 Process 전이를 커밋한 뒤 아웃박스를 배출합니다. 보류 해제, Process compare-and-set, Saga 전달 사이의 비정상 종료는 영구 조회 레코드와 커밋된 완료 다이제스트로 복구하며, 재디스패치나 재해제를 하지 않습니다. 복구는 영구 저장된 보류가 동일한 해제 증적, 해제된 개정, fencing 세대, Process, 소비된 허용 판정을 여전히 증명하는지 검증하고 그 해제가 주장을 소비한 시점을 기준으로 최종 처리하므로, 뒤늦은 복구도 종결되는 반면 일치하지 않거나 다시 발행되었거나 철회된 계보는 실패 시 차단됩니다. 운영 보상 재개 호출자는 자신의 보류 확인보다 먼저 이 복구를 실행합니다. 해제된 보류는 보류 기반 복구 분기에서 보이지 않기 때문입니다. 복구가 보류를 해제했지만 전이를 커밋하지 못한 Process는 임의의 지연 이후 다음 재개에서 수리되고 Saga 전달도 함께 배출되므로, Process가 자신이 해제된 근거인 복구 완료 밖에서 종결되지 않습니다. 관측자 또는 관측 수집 결속이 없으면 조용한 미검증 효과가 아니라 이름이 부여된 `observer_unavailable` 준비 상태 결과로 보고하므로, 마무리되지 않은 배포가 증거 부재처럼 보이지 않고 드러납니다.
 
 [`recovery_attempt.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_attempt.py)는 시도 신원, 배타적 사전 디스패치 청구, 별도 승인과 안전조건 근거, 안정 멱등성, 내용 주소 검증을 제공합니다. [`recovery_effect_claim.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_effect_claim.py)는 권위 있는 외부 검증, 신원 분리, 단조 주장, 대체를 제공합니다. [`recovery_terminalization.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_terminalization.py)는 변경 불가 증적 조회, 독립 Process/Saga outbox 전달, 정확한 최종 보호, 복원 항목 검증을 제공합니다.
 [`recovery_effect_ingress.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/workflow/recovery_effect_ingress.py)는 Huginn이 정규화하고 Heimdall이 자신이 소유한 `object.recovery-effect-observation` 토픽으로 범위를 제한해 중계한 독립 사후 효과 관측만 받습니다. 수집 지점은 버전, 버스 인증 생산자, 신뢰된 외부 observer 신원, 시도와 대상, 공급자 증적, 효과와 봉투 digest, 신선도, 최종 watermark, containment를 검증합니다. 첫 권위 기록이 승리하고 동일 재전송은 중복이며 다른 후속 기록은 충돌입니다. 영속화 뒤에도 복구 경로가 신원 분리, 최종성, 허용 판정을 다시 검증합니다.
@@ -260,7 +260,7 @@ Core는 전달과 동일한 논리 대상 잠금으로 자동화 보류 발행�
 판독이며 나이가 설정된 양수 최대값 이내일 때만 열립니다. 판독이 없거나 불완전하거나 오래되었거나
 미래 시각이거나 함수가 다르거나 영수증이 없으면 닫힌 채로 유지합니다. 열린 게이트가 공유 근거 승인을
 여전히 요구하도록 `AdmittedWorkflowGuardEvaluator`로 감쌉니다. 판독은 실행 권한을 주지 않습니다.
-`RegistryOntologyGateReader`는 온톨로지 함수 registry로 reader를 구현하며([판단 함수](../architecture/operating-ontology-platform-ko.md#판단-함수)), coordinator는 설치 환경이 reader를 제공할 때만 이 평가기를 구성합니다. 카탈로그는 이를 사용하는 shadow 워크플로우 2개(`blast-radius-gated-service-restart`, `change-risk-gated-scale-in`)를 제공하며 reader가 없으면 닫힌 채로 유지됩니다. 기본 런타임은 `OntologyBlastRadiusEvidenceReader`, `OntologyChangeRiskEvidenceReader`를 온톨로지 인스턴스 그래프와 provider가 관측한 변경 피드에 바인딩하지만, `<게이트 구성>`에 구성된 게이트에 대해서만 바인딩합니다. Python 버전은 blast-radius와 change-risk 게이트를 구성했습니다. 비용 지연은 게이트가 없는 순위 신호입니다. 비용 임계값은 배포 통화로 정하는 비즈니스 결정이며 FinOps가 담당할 예정입니다. 각 reader는 잘렸거나 오래되었거나 합성이거나 충돌하거나 관측되지 않은 근거를 불완전으로 표시하고, 판단 함수는 그 경우 게이트를 닫습니다. 설계는 실행 권한을 넓히지 않으면서 `ObjectSetWorkflowInput`, `ForEachObjectSetRunner`, 영수증 바인딩 `${step.<id>.output.<field>}` 치환, `evaluate_ontology_decision_branch`, `OntologyConditionTriggerEvaluator`, `OntologyOwnershipApprovalResolver`, 그리고 Wave 5 타겟/스코프 락·승인권자 브리핑·기권 복구 계획을 결합하는 `OntologyAwareWorkflowRuntime`을 추가합니다.
+`RegistryOntologyGateReader`는 온톨로지 함수 registry로 reader를 구현하며([판단 함수](../architecture/operating-ontology-platform-ko.md#판단-함수)), coordinator는 설치 환경이 reader를 제공할 때만 이 평가기를 구성합니다. 카탈로그는 이를 사용하는 shadow 워크플로우 2개(`blast-radius-gated-service-restart`, `change-risk-gated-scale-in`)를 제공하며 reader가 없으면 닫힌 채로 유지됩니다. 기본 런타임은 `OntologyBlastRadiusEvidenceReader`, `OntologyChangeRiskEvidenceReader`를 온톨로지 인스턴스 그래프와 provider가 관측한 변경 피드에 연결하지만, `<게이트 구성>`에 구성된 게이트에 대해서만 연결합니다. Python 버전은 blast-radius와 change-risk 게이트를 구성했습니다. 비용 지연은 게이트가 없는 순위 신호입니다. 비용 임계값은 배포 통화로 정하는 비즈니스 결정이며 FinOps가 담당할 예정입니다. 각 reader는 잘렸거나 오래되었거나 합성이거나 충돌하거나 관측되지 않은 근거를 불완전으로 표시하고, 판단 함수는 그 경우 게이트를 닫습니다. 설계는 실행 권한을 넓히지 않으면서 `ObjectSetWorkflowInput`, `ForEachObjectSetRunner`, 영수증 연결 `${step.<id>.output.<field>}` 치환, `evaluate_ontology_decision_branch`, `OntologyConditionTriggerEvaluator`, `OntologyOwnershipApprovalResolver`, 그리고 Wave 5 타겟/스코프 락·승인권자 브리핑·기권 복구 계획을 결합하는 `OntologyAwareWorkflowRuntime`을 추가합니다.
 
 `ChangeWindowWorkflowGuardEvaluator`는 정확한 프로세스 대상과 evaluation 시간으로
 `gate_ref: change-window.active`를 해석합니다. 다른 참조는 기존 가드 평가기에 delegate하므로
@@ -280,13 +280,13 @@ architecture-review 운영 게이트는 그대로 유지됩니다. 가드 해석
 결과가 있을 때만 증적을 검증된 성공으로 처리합니다. 승인 결과가 없으면 `verify`는 false를
 반환하고 `resolve`는 프로세스를 진행시키는 대신 증적을 거부합니다.
 
-적용 모드의 승인 정족수도 의사 결정 핵심 근거입니다. 실행기는 승인 단계를 완료로 기록하기
-전에 영속 프로세스, 단계, 시도, 개정 번호, 요청자, 정족수, 자체 승인 규칙 및 결정 집합을
+적용 모드의 필요한 승인 수도 의사 결정 핵심 근거입니다. 실행기는 승인 단계를 완료로 기록하기
+전에 영속 프로세스, 단계, 시도, 개정 번호, 요청자, 필요한 승인 수, 자체 승인 규칙 및 결정 집합을
 하나의 승인 요청에 연결합니다. 승인 결과가 없거나 거부되거나 사용할 수 없으면 단계를
 명시적으로 실패 처리하며 프로세스를 진행할 수 없습니다.
 
 Shipped `planned-vm-start-change`
-작업 흐름은 활성 구간, Owner 정족수, `ops.start-vm`, 독립 결과 검증, 변경 요약,
+작업 흐름은 활성 구간, Owner 필요한 승인 수, `ops.start-vm`, 독립 결과 검증, 변경 요약,
 `ops.deallocate-vm` 보상의 재사용 가능한 전체 pattern을 보여 줍니다. Versioned 작업 흐름
 design이 이 ActionType들을 pin하며 런타임에서 arbitrary 변경을 선택하는 방식은 의도적으로
 지원하지 않습니다.
@@ -296,7 +296,7 @@ design이 이 ActionType들을 pin하며 런타임에서 arbitrary 변경을 선
 공개 작업 흐름 실행 경로는 declared 매개변수 substitution에만 맥락을 사용합니다.
 `requester.principal`은 항상 인증된 운영자로 교체하고 호출자가 제공한 `approval.*`,
 `action.*`, `compensation.*`, `decision.*`, `parallel.*`, `requester.*`, `wait.*` 키는
-거부합니다. 이 이름 공간은 서버가 소유한 프로세스 근거입니다. 공개 요청은 승인 정족수,
+거부합니다. 이 이름 공간은 서버가 소유한 프로세스 근거입니다. 공개 요청은 필요한 승인 수,
 액션 성공, 복구 또는 control-step 진행 상황을 만들 수 없습니다.
 
 새 `process.created` 이벤트는 해당 프로세스를 정확히 재개하는 데 필요한 최소 서버가 소유한
@@ -340,23 +340,23 @@ claim 보유자가 게시 후 기록 전에 중단되면 lease가 만료된 뒤�
 강제 적용 재시도에는 Owner와 현재 강제 적용 허용 목록이 필요합니다. 서버가 소유한 시도 한도의
 기본값은 3이며 호출자가 높일 수 없습니다.
 
-작업 흐름 승인 상태와 HIL 자리 신원은 프로세스, 단계, 시도에 연결됩니다. 시도 1은 기존 영속 기록을 위해 이전 방식 키를 유지하고 이후 시도는 서로 다른 키를 사용합니다. 한 명의 거절은 전체 정족수 시도를 최종으로 만들고 모든 형제 자리를
+작업 흐름 승인 상태와 HIL 자리 신원은 프로세스, 단계, 시도에 연결됩니다. 시도 1은 기존 영속 기록을 위해 이전 방식 키를 유지하고 이후 시도는 서로 다른 키를 사용합니다. 한 명의 거절은 전체 승인 시도를 최종으로 만들고 모든 형제 자리를
 닫으므로 late 승인이 거절과 경쟁할 수 없습니다. `approval_rejected` 또는 `approval_timed_out` 뒤 범위가 제한된 재시도는 새 시도용 fresh 자리만 만듭니다. 형제 보류 종결이 중단되어도 최종 작업 흐름 CAS가
 권위 있는하므로 큐는 stale 또는 만료된 자리를 숨기고 다음 프로바이더 읽기가 physical 보류 상태를 복구합니다. 취소와 시간 초과는 exact 시도를 닫고 거절, 취소, 시간 초과는 서로를 덮어쓰지 않습니다. 작업 흐름 프로바이더가 시간
 초과 terminalization을 소유하며 범용 HIL 만료 워커는 작업 흐름 자리를 건너뜁니다. Approval 결정은 영속 기한 전에만 수락됩니다. Late 결정이 먼저 개정 번호를 변경하면 실행기는 해당 시도를 다시 읽고 시간 초과 CAS를
-재시도하므로 기한 뒤 완성된 정족수가 프로세스를 진행시키지 못합니다. 기한 전에 완성된 정족수는 프로세스 조정이 나중에 재개되어도 유효합니다. 콜백과 대화 승인 표면은 no-self-approval을 위해 정규화된 principal을 비교합니다.
-Approval 점유 CAS 재시도는 fixed contention 한계 대신 변경할 수 없는 자리 정족수에 따라 확장됩니다.
+재시도하므로 기한 뒤 완성된 필요한 승인 수가 프로세스를 진행시키지 못합니다. 기한 전에 완성된 필요한 승인 수는 프로세스 조정이 나중에 재개되어도 유효합니다. 콜백과 대화 승인 표면은 no-self-approval을 위해 정규화된 principal을 비교합니다.
+Approval 점유 CAS 재시도는 fixed contention 한계 대신 변경할 수 없는 자리 필요한 승인 수에 따라 확장됩니다.
 
-정족수 슬롯 결정의 소유자는 작업 흐름 승인 레지스트리 **뿐** 입니다. `fdai.hil.decisions`에 게시된 영속 결정 레코드는 park의
+승인 자리 결정의 소유자는 작업 흐름 승인 레지스트리 **뿐** 입니다. `fdai.hil.decisions`에 게시된 영속 결정 레코드는 park의
 `decision_route`로 라우팅합니다. `workflow` park는 레지스트리를 통해 기록하고, `action` park만 HIL 코디네이터로 재개하며 이
-경로만이 실행기에 도달할 수 있습니다. 슬롯을 코디네이터로 보내면 정족수 집계, 중복 승인자 거부, 요청자 자기 승인 거부를
+경로만이 실행기에 도달할 수 있습니다. 슬롯을 코디네이터로 보내면 필요한 승인 수 집계, 중복 승인자 거부, 요청자 자기 승인 거부를
 우회하게 되므로, 이제 레지스트리 자체가 `no_self_approval`이 설정된 상태에서 정규화된 principal이 기록된
 `requester_principal`과 같은 결정을 거부합니다. 이 거부는 Operator 콜백, 재생된 결정 이벤트, 콘솔 도구에 동일하게 적용됩니다.
 소비자는 `approve` 또는 `reject` 값만 라우팅하고 다른 값은 라우팅 전에 dead-letter로 보내며, HIL 코디네이터도 park를 읽기 전에
 approve, reject, timeout 외의 결정을 거부합니다. 브로커 메시지는 전달 수단일 뿐 권한이 아닙니다. Operator는 대기 중인 park를
 잠그고 검증하는 같은 트랜잭션에서 영속 결정 영수증을 기록한 뒤에 게시합니다. 소비자는 라우트를 읽기 전에 이 영수증이 같은 승인,
 park 멱등 키, 영수증 참조, 결정, 승인자, 사유, 결정 시각, 개발 증명을 기록하고 있는지 확인합니다. 영수증이 없거나 내용이 다르면
-park, 정족수 슬롯, 실행기를 건드리지 않고 메시지를 dead-letter로 보냅니다. 저장소 오류는 거부가 아닙니다. 소비자는 읽기를 잠시
+park, 승인 자리, 실행기를 건드리지 않고 메시지를 dead-letter로 보냅니다. 저장소 오류는 거부가 아닙니다. 소비자는 읽기를 잠시
 재시도하고, 저장소를 계속 읽을 수 없으면 메시지를 확인 처리하지 않은 채 소비자를 실패시키므로 브로커가 재시작 후 메시지를 다시
 전달합니다. Owner 전용 개발 park는 승인을 허용할 때 같은 영수증을 다시 읽습니다.
 
@@ -375,7 +375,7 @@ seam만 보유하고 실행, 승인, 효과 검증 권한은 어느 것도 부�
 ## 6. 거버넌스
 
 - **Shadow-first.** 모든 워크플로는 `default_mode: shadow` 로 출시된다: 각 스텝을
-  변경 없이 judge-and-log 한다. 강제 적용 승격은 고정된 시나리오 세트에서
+  변경 없이 judge-and-log 한다. 강제 적용 전환은 고정된 시나리오 세트에서
   워크플로의 `promotion_gate` 를 측정하는 명시적, 별도 리뷰된 거버넌스 PR 이다.
 - **HIL 은 Var 통해, 감사 은 Saga 통해.** `ActionType` 이 HIL 로 라우팅되는
   스텝은 승인자 principal (Var) 을 거친다; 모든 최종 결과는 Saga 가 감사
@@ -393,7 +393,7 @@ HIL 로 라우팅되는 워크플로 스텝은 "누가 승인하고, 어떻게 �
 [`WorkflowApprovalPlanner`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/approval.rs) 를 통해
 워크플로를 기존 HIL 기계장치에 연결한다.
 
-`Workflow` 가 주어지면 플래너는 결정론적, 읽기 전용 `ApprovalPlan` 을 만든다 -
+`Workflow` 가 주어지면 플래너는 규칙 기반, 읽기 전용 `ApprovalPlan` 을 만든다 -
 스텝마다 하나의 `StepApproval`:
 
 - **게이트인가?** 스텝의 `ActionType` `ceiling_by_tier` 에 `enforce_hil` 티어가
@@ -402,8 +402,8 @@ HIL 로 라우팅되는 워크플로 스텝은 "누가 승인하고, 어떻게 �
   만들지 않는다.
 - **누가 승인하나요?** 필요한 사람 역할은 HIL 티어 전반의 최상위 `min_role`이며, RBAC
   [`GroupMapping`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/rbac/resolver.rs)을 통해 `aw-approvers` 또는 `aw-owners`로 해석합니다. 일반 승인 단계는 자기 승인 차단을 유지합니다.
-  명시적으로 선택한 full-authority 개발 프로필은 신뢰할 수 있는 최신 바인딩이 정확한 작업 흐름 버전, 단계, 원래 역할, 정족수, 자기 승인 차단 값과 일치할 때만 ActionType 및 명시적 승인 단계에 Owner, 유효 정족수 1, 동일 인물 승인을 적용할 수 있습니다.
-  감사에는 원래 요구 사항을 보존하며 바인딩이 없거나 일치하지 않으면 프로필 사용을 차단합니다. 타입이 지정된 레코드는 공개 계약 모델 facade를 사용하며 다이제스트 도우미는 권한을 부여하지 않습니다.
+  명시적으로 선택한 full-authority 개발 프로필은 신뢰할 수 있는 최신 연결이 정확한 작업 흐름 버전, 단계, 원래 역할, 필요한 승인 수, 자기 승인 차단 값과 일치할 때만 ActionType 및 명시적 승인 단계에 Owner, 실제 필요한 승인 수 1, 동일 인물 승인을 적용할 수 있습니다.
+  감사에는 원래 요구 사항을 보존하며 연결이 없거나 일치하지 않으면 프로필 사용을 차단합니다. 타입이 지정된 레코드는 공개 계약 모델 facade를 사용하며 다이제스트 도우미는 권한을 부여하지 않습니다.
 - **어떻게 도달하나?** A1 `hil_approval` 경로는
   [`HilChannel`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/ports/fdai-ports/src/migrated/providers/hil_channel.rs)
   경계를 통해 전송할 수 있습니다. Teams 봇 전송과 별도로 인증된 콜백은
@@ -419,7 +419,7 @@ HIL 로 라우팅되는 워크플로 스텝은 "누가 승인하고, 어떻게 �
 유지하며 누락된 채널을 delivered 승인 또는 successful 알림으로 처리하지 않습니다.
 
 플랜은 역할 및 채널 배정을 제공합니다. 적용 모드에서는 승인 프로바이더가
-공유 영속 StateStore에 정족수 인원별 HIL 자리를 보류합니다. 개정 번호 compare-and-set은
+공유 영속 StateStore에 필요한 승인 수 인원별 HIL 자리를 보류합니다. 개정 번호 compare-and-set은
 증적 변환 결과보다 먼저 정확한 프로세스, 단계, 필수 역할, 정규화된 principal,
 결정, 증적, 시간을 Var 감사 항목과 함께 기록합니다. 서명된 콜백과
 `approve_hil`은 필수 역할 및 no-self-approval을 다시 검사합니다. 대소문자를 구분하지
@@ -486,7 +486,7 @@ Publish, 연결, 활성화 및 실행 은 별도로 검토되는 경로로 유�
 ActionType을 따로 세며, 고정된 검증 결과가 아니라 검토된 카탈로그 상태나 정의 수명 주기를
 보고합니다. 텍스트, ActionType 범주, 단계 종류 필터는 표시만 좁힙니다. 계약 경로는 읽기
 쉬운 일정(카탈로그 일정은 UTC로 실행), 병렬 분기, 결정 결과, 실패 및 보상 경로를 보여
-줍니다. 작업 단계의 검사기는 승격 상태로 연결되고, 실행 이력은 각 Process를 저널로
+줍니다. 작업 단계의 검사기는 실제 적용 상태로 연결되고, 실행 이력은 각 Process를 저널로
 연결하며 시작 컨트롤은 제공하지 않습니다. 선택적인 사용자 정의 및 Python 작업 기능을
 사용할 수 없어도 기본 제공 카탈로그는 숨기지 않습니다. 단일 **"새 워크플로 설계"**
 진입점에서 대화형 디자이너를 엽니다. **"새 초안으로 복사"**는 선택한 워크플로의 shadow
@@ -497,7 +497,7 @@ ActionType을 따로 세며, 고정된 검증 결과가 아니라 검토된 카�
 ### 8.1 대화형 디자이너
 
 디자이너는 폼이 아니라 **오퍼레이터와 함께 워크플로를 공동 설계하는 채팅**입니다.
-결정론적 인터뷰 엔진은 평문 질문, 이해한 내용의 재진술, 옵션 칩을 제공하며 `ActionType`
+규칙 기반 인터뷰 엔진은 평문 질문, 이해한 내용의 재진술, 옵션 칩을 제공하며 `ActionType`
 팔레트 밖의 변경을 만들지 않습니다. 자유 텍스트의 의미는 서버가 소유하고 검증한 의미
 판단에서만 오며 텍스트 전용 브라우저 호출은 어휘 기반 대체 경로를 사용하지 않습니다
 ([`workflow-builder.chat.ts`](../../../console/src/routes/workflow-builder.chat.ts)).
@@ -526,7 +526,7 @@ echo 되는 클릭 가능한 **옵션 칩**입니다. 설계 속성은 다음과
 - 추론된 액션 및 트리거 는 명시적 `confirm_plan` 턴 없이는 진행되지 않습니다.
   범위가 제한된 제안 보다 많은 3개 초과 액션 이 일치하면 확인 에서 추가
   액션 이 생략되었음을 알립니다.
-- `confirm_safety` 는 실패 시 차단 행동, shadow 자세 및 승격 임계값 를
+- `confirm_safety` 는 실패 시 차단 행동, shadow 자세 및 실제 적용 기준값 를
   보여줍니다. Operator 는 작업 흐름 이름을 정하기 전에 `anti_scope` 경계 를 기록할
   수 있습니다.
 - 워크플로 이름은 목표에서 **자동 제안** (snake_case id) 되고 한 턴에
@@ -553,7 +553,7 @@ echo 되는 클릭 가능한 **옵션 칩**입니다. 설계 속성은 다음과
   수 없고 Operations 에 나타나지 않습니다.
 - 접을 수 있는 **편집 검증된 초안** 표면에서 액션 단계 을 편집할 수 있습니다.
   ActionType 교체, 삽입, 제거, 순서 변경, 단계 id, 가드 및 복구 참조, 기본 요소
-  매개변수, 트리거 메타데이터, anti-scope 및 승격 임계값 를 지원합니다. 편집하면
+  매개변수, 트리거 메타데이터, anti-scope 및 실제 적용 기준값 를 지원합니다. 편집하면
   이전 save 결과가 무효화되고 짧은 debounce 후 동일한 서버 structural 검증 을
   다시 실행합니다.
 - 크기가 제한된 `sessionStorage` 에서 탭 범위 초안 를 복구합니다. 방어적 decoder 는
@@ -582,7 +582,7 @@ echo 되는 클릭 가능한 **옵션 칩**입니다. 설계 속성은 다음과
 
 - **`GET /workflows/catalog`** - 빌트인 작업 흐름 카탈로그. 로드된 `Workflow`
   카탈로그의 읽기 전용 변환 결과 으로 각 워크플로의 전체 내용 (트리거, 단계,
-  승격 게이트, `step_count`, 정본 YAML) 을 실어, 오퍼레이터가 새로
+  실제 적용 조건, `step_count`, 정본 YAML) 을 실어, 오퍼레이터가 새로
   작성하기 전에 콘솔이 출시 프로세스를 목록화하고 확인할 수 있게 한다.
 - **`GET /workflows/action-types`** - `ActionType` 팔레트. 로드된 `ActionType`
   카탈로그의 변환 결과 (이름, category, `rollback_contract`, `irreversible`,
@@ -606,13 +606,13 @@ Console 은 privileged 읽기 전용 불변식을 유지합니다
 Palette 및 카탈로그 는 GET-only `OperatorApiClient` 를 통한 GET이고 검증 은 pure이며,
 save 는 principal 소유 비공개 authoring 기록 만 씁니다. Save 경로 는 실행기
 신원 를 받지 않으며 정의 을 publish, 연결, 활성화 또는 실행 할 수 없습니다.
-커밋된 초안 또는 바인딩은 Operator 저장소 리비전을 반환하고 해당 principal 의 Mine 또는
+커밋된 초안 또는 연결은 Operator 저장소 리비전을 반환하고 해당 principal 의 Mine 또는
 My automations 읽기 projection 에만 표시됩니다. 기본 제공 행은 검토된 워크플로 카탈로그에서
 시드되며 principal 에게는 읽기 전용으로 남습니다. 데이터베이스 트리거는 비공개 사용자 초안이 아닌
-Operator 역할의 정의 삽입과 다른 principal 의 비공개 정의를 참조하는 Operator 역할의 바인딩을
+Operator 역할의 정의 삽입과 다른 principal 의 비공개 정의를 참조하는 Operator 역할의 연결을
 거부합니다.
 유효한 초안 는 `rule-catalog/workflows/<name>.yaml` 에 제안할 YAML 도 제공합니다.
-새 카탈로그 항목 는 `shadow` 로 잠기며 강제 적용 승격은 [6절](#6-거버넌스) 의 별도
+새 카탈로그 항목 는 `shadow` 로 잠기며 강제 적용 전환은 [6절](#6-거버넌스) 의 별도
 거버넌스 PR 로 유지됩니다.
 
 ### 8.2 동적 런타임 뷰
@@ -647,7 +647,7 @@ Workflow -> Process snapshot + journal -> ontology projection
 **Processes** 경로는 principal 범위의 실행을 나열하고 활성, 완료 및 실패 수를 요약하며,
 선택한 Process 타임라인을 가장 오래된 이벤트부터 최신 이벤트 순으로 표시합니다. 권위 있는
 제어 변환 결과는 현재 Process 리비전, 추가 전용 이벤트 및 고정된 검토 Workflow 단계를
-결합합니다. 대기 기한, 영속 Var 승인 역할과 리비전, 집계된 증적과 남은 정족수, 결정 결과,
+결합합니다. 대기 기한, 영속 Var 승인 역할과 리비전, 집계된 증적과 남은 필요한 승인 수, 결정 결과,
 고정된 전체 분기 결합 방식의 병렬 분기 증적 및 게이트 근거 상태를 표시합니다.
 
 이 경로는 Operator API가 인증된 역할과 현재 리비전에 허용한 재개, 취소 또는 재시도 요청만
@@ -717,7 +717,7 @@ interaction 모델이나 executable 프런트엔드 코드는 build-time `EXTRA_
   polling 데몬은 앱 형태 와 모순된다
   ([app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md)).
 - **`enforce` 로 출시되는 워크플로.** 업스트림 워크플로는 shadow-first 다;
-  강제 적용 는 별도 gated 승격이다.
+  강제 적용 는 별도 gated 실제 적용 전환이다.
 - **보상 없는 실패 시 부분 상태.** `compensated_by` 없는 non-reversible 스텝은
   대상을 절반만 바꾼 채 두지 말고 실패를 HIL 로 라우팅 MUST.
 

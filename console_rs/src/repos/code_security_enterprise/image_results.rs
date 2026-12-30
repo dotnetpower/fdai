@@ -16,6 +16,25 @@ pub(super) fn keep_worst_once(sarif: &mut Value, limit: usize) -> usize {
     left_out
 }
 
+/// Makes the image a part of the identity of an issue. The scanner names an issue after its package,
+/// version and CVE, so all images with the same base would share one issue: the others would look safe,
+/// and a decision about one would count for all. Runs that were stored before this are read the same way.
+pub(crate) fn own_identity(issue: &mut Value) {
+    let Some(map) = issue.as_object_mut() else { return };
+    let text = |name: &str| map.get(name).and_then(Value::as_str).unwrap_or("").to_string();
+    let (image, id) = (text("image_target"), text("issue_id"));
+    if image.is_empty() || id.is_empty() || map.get("identity").is_some_and(|kind| kind == "image") {
+        return;
+    }
+    let fingerprint = deterministic_hex_digest(&[&id, &text("fingerprint"), &image]);
+    let kind = id.rsplit_once('-').map_or("CS-SCA", |(kind, _)| kind);
+    let own = format!("{kind}-{}", short_digest_id(&fingerprint));
+    map.insert(String::from("issue_id"), json!(own));
+    map.insert(String::from("earlier_issue_id"), json!(id));
+    map.insert(String::from("fingerprint"), json!(fingerprint));
+    map.insert(String::from("identity"), json!("image"));
+}
+
 /// A lower value is more urgent.
 fn urgency(result: &Value) -> (bool, u8, bool, i64) {
     let level = match result["level"].as_str() {
@@ -54,6 +73,44 @@ mod tests {
                 "packageName": package, "imageReachability": reach, "weaknessClass": "vulnerable_dependency",
             },
         })
+    }
+
+    #[test]
+    fn the_same_package_in_two_images_is_two_issues() {
+        let found = |image: &str| {
+            json!({
+                "issue_id": "CS-SCA-0123456789", "fingerprint": "sha256:0123456789", "repo": "container-image",
+                "file_path": "image/openssl", "start_line": 1, "weakness_class": "vulnerable_dependency",
+                "advisory_ids": ["CVE-2026-1"], "package_name": "openssl", "image_target": image,
+            })
+        };
+        let run = |image: &str, issue: Value| {
+            let mut row = vec![Some(String::new()); 17];
+            row[1] = Some(String::from("container-image"));
+            row[8] = Some(json!({ "image_target": image }).to_string());
+            row[13] = Some(json!([issue]).to_string());
+            row
+        };
+        // The second run was stored with its own identity already, the first one before that.
+        let mut second = found("registry://reg.example/b:1");
+        own_identity(&mut second);
+        let once = second.clone();
+        own_identity(&mut second);
+        assert_eq!(second, once, "a second reading changes nothing");
+        let runs = [
+            run("registry://reg.example/a:1", found("registry://reg.example/a:1")),
+            run("registry://reg.example/b:1", second),
+        ];
+        let mut issues = Vec::new();
+        merge_latest_scan_run_issues(&mut issues, &runs, &[]);
+        let images: Vec<_> = issues.iter().filter_map(|i| i["image_target"].as_str()).collect();
+        assert_eq!(images, ["registry://reg.example/a:1", "registry://reg.example/b:1"]);
+        assert_ne!(issues[0]["issue_id"], issues[1]["issue_id"]);
+        assert!(issues.iter().all(|i| i["issue_id"].as_str().is_some_and(|id| id.starts_with("CS-SCA-"))));
+
+        let mut code = json!({ "issue_id": "CS-SAST-1", "fingerprint": "f" });
+        own_identity(&mut code);
+        assert_eq!(code["issue_id"], "CS-SAST-1", "an issue in code keeps its identity");
     }
 
     #[test]

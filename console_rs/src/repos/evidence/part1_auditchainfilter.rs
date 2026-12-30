@@ -122,6 +122,10 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
 }
 
 pub(super) fn target_icon_for(target: &str, resource_type: &str) -> &'static str {
+    use crate::icon_catalog::icon_of_ref;
+    if let Some(icon) = icon_of_ref(target).or_else(|| icon_of_ref(resource_type)) {
+        return icon;
+    }
     let combined = format!(
         "{} {}",
         target.to_ascii_lowercase(),
@@ -261,6 +265,9 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
     match ak.as_str() {
         "hil.requested" => "담당자 승인 요청 생성",
         "hil.approved" => "담당자 승인 완료",
+        "governance.monitoring_setting_changed" => "관제 설정 변경",
+        "governance.azure_setting_changed" => "Azure 설정 변경",
+        "governance.normal_work_changed" => "정상 작업 등록 변경",
         "hil.own_restart_on" => "본인 요청 재시작 승인 허용",
         "hil.own_restart_off" => "본인 요청 재시작 승인 금지",
         "hil.rejected" => "담당자 승인 반려",
@@ -297,7 +304,7 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
         "incident.resolved" => "운영 이상 해결 완료",
         "incident.transition" => "인시던트 상태 변경",
         "inventory.observed" | "inventory.upsert" => "리소스 상태 정보 갱신",
-        "promotion.approved" => "자동화 승격 승인",
+        "promotion.approved" => "자동화 실제 적용 승인",
         "promotion.recalled" => "자동화 즉시 회수",
         "conversation.delivered" => "운영 알림 메시지 전송",
         _ => {
@@ -499,7 +506,7 @@ pub(super) fn humanize_reason_ko(raw: &str) -> String {
     } else if low == "no_rule_matches_resource_and_signal_type" {
         String::from("일치하는 자동화 규칙 없음")
     } else if low.starts_with("config_drift control violated") || low.contains(".rego") {
-        String::from("구성 기준선 이탈 정책 위반이 감지되었습니다.")
+        String::from("기준 설정을 벗어난 정책 위반이 감지되었습니다.")
     } else if low == "reclassified_as_finding" {
         String::from("서비스 영향이 아니라 규칙 위반이어서 발견 사항으로 바꿨습니다.")
     } else if low == "hil" {
@@ -696,15 +703,15 @@ pub(crate) fn classify_audit_entry(
             if !target_ko.is_empty() {
                 format!("{target_ko}에서 {subj} 위반 사유를 식별했습니다. {reason_ko}")
             } else {
-                format!("{subj} 관련 원인 가설을 도출했습니다. {reason_ko}")
+                format!("{subj} 관련 추정 원인을 도출했습니다. {reason_ko}")
             }
         } else {
-            format!("{target_phrase} {subj} 기반 근본 원인 가설을 도출해 운영 이력에 기록했습니다.")
+            format!("{target_phrase} {subj} 기반 추정 근본 원인을 도출해 운영 이력에 기록했습니다.")
         };
         return (
             "observe",
             "sre",
-            "원인 가설 도출",
+            "원인 추정",
             format!("{subj}: 원인 분석 가설 기록"),
             summary,
             "observe",
@@ -741,14 +748,14 @@ pub(crate) fn classify_audit_entry(
         let why = if !reason_ko.is_empty() {
             reason_ko
         } else {
-            String::from("T0 결정론 규칙 평가")
+            String::from("T0 정해진 규칙 평가")
         };
         return (
             "observe",
             "live",
             "T0 정책 평가",
             format!("{subj}: T0 OPA 정책 규칙 평가"),
-            format!("{target_phrase} T0 OPA 결정론 정책 규칙을 평가했습니다. ({why})"),
+            format!("{target_phrase} T0 OPA 규칙 기반 정책 규칙을 평가했습니다. ({why})"),
             "observe",
         );
     }
@@ -1282,48 +1289,6 @@ pub async fn fetch_audit_chain(
         },
     )
     .await
-}
-
-/// The parts of a stored record that say what happened, in the shape the operator service returns
-/// (`entry`). Filtered lists and older pages read the ledger directly and need them too.
-const ENTRY_DETAIL_KEYS: &[&str] = &[
-    "agent",
-    "approver",
-    "cause_topic",
-    "changes_in_hour",
-    "contract",
-    "decision",
-    "drill",
-    "gate_route",
-    "hypothesis",
-    "initiator",
-    "kind",
-    "measured_severity",
-    "outcome",
-    "own_request",
-    "predicted_outcome",
-    "previous_state",
-    "reason",
-    "requested_by",
-    "resource_name",
-    "resource_ref",
-    "resource_type",
-    "rollback",
-    "route",
-    "rule_title",
-    "score",
-    "severity",
-    "state",
-    "symptom",
-    "title",
-];
-
-pub(super) fn entry_detail_sql() -> String {
-    let pairs: Vec<String> = ENTRY_DETAIL_KEYS
-        .iter()
-        .map(|k| format!("'{k}', entry->>'{k}'"))
-        .collect();
-    format!("json_strip_nulls(json_build_object({}))::text", pairs.join(", "))
 }
 
 pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>) -> Value {

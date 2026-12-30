@@ -65,7 +65,7 @@ CSP-neutral wire 계약 는
 ### 3.1 인시던트 를 일급 객체 로
 
 **Rust에서 동작하는 것.** 인시던트는 Azure Service Health 문제, Azure가 사용 불가로 보고한 리소스, 심각도가 높은
-Defender 경보처럼 강한 근거가 있거나 사람이 경보를 승격할 때만 열립니다
+Defender 경보처럼 강한 근거가 있거나 사람이 경보를 실제 적용으로 전환할 때만 열립니다
 ([`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs)).
 검증된 변경 후 또는 Azure가 복구를 보고하면 끝납니다
 ([`incident_recovery.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_recovery.rs)).
@@ -78,7 +78,7 @@ Defender 경보처럼 강한 근거가 있거나 사람이 경보를 승격할 �
 
 - **스키마**: `shared/contracts/incident/schema.json` (JSON 스키마
   2020-12) + pydantic `Incident` 모델.
-  필드: `incident_id` (상관관계 키 로부터 결정론적), `state`,
+  필드: `incident_id` (상관관계 키 로부터 규칙 기반), `state`,
   `severity`, `opened_at`, `mitigated_at`, `resolved_at`, `closed_at`,
   `correlation_keys`, `member_event_ids`, `related_finding_ids`,
   `related_action_ids`, `assignee_oid` (Entra OID; no-self-approval
@@ -111,7 +111,7 @@ Defender 경보처럼 강한 근거가 있거나 사람이 경보를 승격할 �
 `IncidentRegistry` 위에서 생성과 전이를 처리하는 단일 경로를 제공합니다.
 
 - 기여자 역할의 운영자는 영어 또는 한국어 채팅으로 인시던트 생성을 요청할
-  수 있습니다. 결정론적 파서는 인시던트/열림 의도, 심각도, 대상을 요구하며
+  수 있습니다. 규칙 기반 파서는 인시던트/열림 의도, 심각도, 대상을 요구하며
   누락된 값은 추측하지 않고 다시 묻습니다. 완전한 요청은 생성 내용을 설명하는
   10분짜리 제안을 만들고, 같은 대화의 같은 운영자만 확인할 수 있습니다.
 - 허용 목록에 포함된 에이전트는 하나 이상의 구성원 이벤트와 비어 있지 않은 사유를
@@ -120,7 +120,7 @@ Defender 경보처럼 강한 근거가 있거나 사람이 경보를 승격할 �
   운영은 pantheon이 이벤트 consume을 시작하기 전에 Heimdall의 repeated-event
   후보 훅을 동일한 영속 작업 흐름에 전달합니다.
 - 열림 재전송과 같은 상태로의 전이는 멱등적하며 중복 알림을 보내지
-  않습니다. 모든 수명 주기 감사 행은 결정론적 인시던트 id를 top-level
+  않습니다. 모든 수명 주기 감사 행은 규칙 기반 인시던트 id를 top-level
   `correlation_id`로 전달하므로 콘솔 명단이 리소스 이름에서 연관 관계를
   추론하지 않고 투영할 수 있습니다. 새 구성원 이벤트는 `incident.members` 행을
   덧붙이기하므로 상관관계 확장이 재시작 후에도 유지됩니다.
@@ -159,7 +159,7 @@ KPI 및 briefing 표면에 사용할 수 있는 measured 사실입니다.
 **Storm 처리.** 하나의 근본 결함이 다수의 상관 인시던트 로 동시 확산 될 때,
 모든 교정 을 한꺼번에 발화하면 영향 범위 가 배가되고 공유
 의존성에서 race 가 나며 운영자를 파묻어 버린다. [`storm.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/incident/storm.py)
-(`StormCoordinator`) 는 인간 지휘관의 판단을 증류한 결정론적이고 I/O 없는
+(`StormCoordinator`) 는 인간 지휘관의 판단을 증류한 결과가 항상 같고 I/O 없는
 incident-command 플래너다:
 
 - **Storm 감지** 는 sliding 구간 안의 신호 을 세고, 임계값 이상의
@@ -314,14 +314,14 @@ SLO** - 사용자가 보는 인시던트 우선순위를 순위 하고 error-bud
   [`learning.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/postmortem/learning.py) (`PostmortemKnowledgeExtractor`) 가
   *resolved* 인시던트 와 그 감사 타임라인 을 inert `PostmortemLearning`
   후보 로 mining 한다 - 조직이 원래 엔지니어 머릿속에만 두는 "이
-  패턴이 발생했을 때 이 액션 이 해결했다" 는 지식이다. 결정론적이며
+  패턴이 발생했을 때 이 액션 이 해결했다" 는 지식이다. 결과가 항상 같으며
   **실패 시 차단**: 감사 이력 에 기록된 루트 원인 *와* 최소 하나의
   성공적으로 실행된(enforce-mode, success-outcome) 액션 이 있을 때만
   learning 을 발행 하고, 그렇지 않으면 **abstain** - lesson 을 절대
   fabricate 하지 않는다. learning 은 특정 리소스 id 로부터 일반화한다
   (correlation-key *접두사* 로 기준점 하므로 `resource:vm-a` 는
   `vm-a` 가 아니라 재사용 가능한 기준점 `resource` 를 기여), 발견
-  루프 이 반복 패턴을 dedup 할 수 있도록 결정론적 `signature` 를
+  루프 이 반복 패턴을 dedup 할 수 있도록 규칙 기반 `signature` 를
   carry 하며, 다른 룰 후보 와 동일한 `CandidateGuard` 를 통과하도록
   근거에 기반한 `provenance` 를 ship 한다. 출력은 액션 도 카탈로그 편집 도
   아닌 지식이다: 기억 / 발견 루프
@@ -356,16 +356,16 @@ security 자세, compliance, patch 관리 로 커져야 함을 의미한다. 오
   강제 적용 모드 로 직접 onboard 하려는 서술자. `register_all` 은 첫 실패에서
   abort 하므로 부분 배치 가 half-register 될 수 없다.
 - **구성상 shadow-first.** `default_mode` 는 `Mode.SHADOW` 로 기본값 되고
-  onboarding 시 shadow 로 유지되어야 한다 - 강제 적용 로의 승격 은 별도
+  onboarding 시 shadow 로 유지되어야 한다 - 강제 적용 로의 전환 은 별도
   검토된 변경 이므로, onboarding 이 절대 자율 액션 을 silently
-  활성화 할 수 없다. Enumeration (`all`, `enabled`)은 id-sorted 이고 결정론적이다.
+  활성화 할 수 없다. Enumeration (`all`, `enabled`)은 id-sorted 이고 규칙 기반이다.
 
 ## 4. 롤아웃 순서 및 안전성 모드
 
 위 모든 subsystem 은 **shadow 모드** 로 먼저 ship
 ([architecture.instructions.md § 자율 작업의 7개 안전조건](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
-강제 적용 로의 승격 은 모듈 의 `promotion_gate` 가 선언하는
-shadow accuracy 로 gated 된 별도 변경 (룰 / ActionType 승격
+강제 적용 로의 전환 은 모듈 의 `promotion_gate` 가 선언하는
+shadow accuracy 로 gated 된 별도 변경 (룰 / ActionType 실제 적용 전환
 계약을 mirror).
 
 롤아웃 순서는 strict 선행 조건 체인 을 pick:
@@ -417,7 +417,7 @@ SRE 에이전트가 맡으리라 기대되는 기본 의무를, 그것을 구현
 | DORA change-failure-rate / deploy-frequency | 만들지 않음 | 배포 관측을 수집하는 코드 없음 |
 
 배포 자격 증명과 엔드포인트는 저장소 공백이 아니라 외부 구성입니다.
-설정되지 않은 채널은 사용 불가를 보고하며 고정본을 대체하거나 자율성을 승격하지 않습니다. Direct 쓰기 CLI와
+설정되지 않은 채널은 사용 불가를 보고하며 고정본을 대체하거나 자율성을 실제 적용으로 전환하지 않습니다. Direct 쓰기 CLI와
 global auto-approval은 FDAI의 타입이 지정된 액션, 정책, risk, 승인, 롤백, 잠금, 멱등성, 감사 경로로 의도적으로
 대체합니다.
 

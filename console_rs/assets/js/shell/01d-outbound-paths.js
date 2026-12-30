@@ -177,7 +177,7 @@
 
     window.fdaiOutboundPaths = {
       state: () => ({ data: last, failure }),
-      refresh, openPath, badgeOf, address, when, words,
+      refresh, openPath, badgeOf, address, when, words, causeWords, copy,
       open: (id, trigger) => {
         if (id === "path:blocked") return blocked().length > 0 && openBlocked(trigger);
         const p = last && last.items.find((x) => `path:${x.id}` === id);

@@ -354,7 +354,7 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
                 String::from("udoc-semantic-hit"),
                 String::from("페일오버 가이드"),
                 String::from("복구"),
-                String::from("읽기 복제본 승격 절차"),
+                String::from("읽기 복제본을 주 서버로 전환하는 절차"),
                 String::from("2026-12-07T05:00:00Z"),
                 0.35,
             ),

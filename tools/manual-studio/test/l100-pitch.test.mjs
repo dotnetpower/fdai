@@ -35,7 +35,7 @@ test("L100 keeps models, authority, observation, and implementation state separa
   assert.equal([...korean[10].content.matchAll(/<li>/g)].length, 7);
   assert.equal([...english[10].content.matchAll(/<li>/g)].length, 7);
   assert.match(korean[11].content, /독립된 관측|별도 관측/);
-  assert.match(korean[11].content, /원인 가설이 입증되는 것은 아닙니다/);
+  assert.match(korean[11].content, /추정 원인이 입증되는 것은 아닙니다/);
   assert.match(english[11].content, /does not prove the causal hypothesis/);
   assert.match(korean[12].content, /실환경 동작 검증 결과가 아닙니다/);
   const runtime = await readFile(new URL("services/core-control-plane/src/fdai/runtime/ontology_index_runtime.py", repository), "utf8");

@@ -203,8 +203,8 @@ fn detect_det_114_multisub_policy_drift_surge(
                 bundle.now_ms,
                 None,
                 false,
-                format!("Policy baseline drift `{sig}` surged across {} subscriptions", subs.len()),
-                format!("동일한 비준수 정책 드리프트(`{sig}`)가 {}개 구독에 동시 확산되었습니다.", subs.len()),
+                format!("The same policy change `{sig}` spread across {} subscriptions", subs.len()),
+                format!("같은 정책 변경(`{sig}`)이 {}개 구독에 동시 확산되었습니다.", subs.len()),
                 vec![format!("affected_subscriptions={}", subs.len())],
             ));
         }

@@ -18,6 +18,15 @@
     "t2.reasoner.verifier": [["심층 분석 검증", "Checking the analysis"], ["다른 공급사 모델의 분석 결과를 다시 확인할 때 씁니다.", "Checks the analysis of another provider's model."]],
   };
   const useName = (cap) => (USES[cap] ? t(...USES[cap][0]) : String(cap || "-"));
+  /** The model that serves chat and deep analysis, because no other analysis model is connected. */
+  const sharedModel = () => data("models")?.t2_model_policy?.shared_model || "";
+  const usedFor = (cap) => {
+    const name = String(cap.name || cap.family || "model");
+    return sharedModel() && cap.deployment_name === sharedModel() && name === "t1.narrator" ? `${useName(name)}, ${useName("t2.reasoner.primary")}` : useName(name);
+  };
+  function sharedModelText() {
+    return sharedModel() ? t(`채팅 모델(${sharedModel()})로 심층 분석도 합니다. 결과를 검증할 다른 공급사 모델은 아직 없습니다.`, `The chat model (${sharedModel()}) also does the deep analysis. There is no model of another provider to check it yet.`) : "";
+  }
   const useText = (cap) => (USES[cap] ? t(...USES[cap][1]) : t("이 역할에 연결된 AI 모델입니다.", "The AI model bound to this role."));
   const kind = (tier) => (tier === "T1" ? t("빠른 모델", "Fast model") : tier === "T2" ? t("심층 모델", "Deep model") : t("종류 미지정", "No kind set"));
   const speed = () => ({ label: t("빠른 모델 속도", "Speed of the fast models"), href: "/settings/models#slT1ProbeGroup" });
@@ -56,7 +65,7 @@
     const policy = d.t2_model_policy || {};
     const a = policy.active_primary, b = policy.active_secondary;
     if (policy.quorum_ready) return { ok: true, value: t("준비됨", "Ready"), note: a && b ? `${a.family} · ${b.family}` : "" };
-    return { ok: false, value: t("안 됨", "Not ready"), note: !a ? t("분석 모델이 없습니다", "There is no analysis model") : !b ? t("검증할 모델이 없습니다", "There is no checking model") : t("두 모델의 공급사가 같습니다", "Both models are from one provider") };
+    return { ok: false, value: t("안 됨", "Not ready"), note: !a && !policy.shared_model ? t("분석 모델이 없습니다", "There is no analysis model") : !b ? t("검증할 모델이 없습니다", "There is no checking model") : t("두 모델의 공급사가 같습니다", "Both models are from one provider") };
   }
 
   function drawFigures() {
@@ -126,7 +135,7 @@
         el("td", "cell-muted", [cap.publisher, kind(cap.tier)].filter(Boolean).join(" · ")),
         el("td", "cell-num", [cap.sku, cap.capacity_tpm ? num(cap.capacity_tpm) : ""].filter(Boolean).join(" · ") || "-"),
         el("td", "cell-num", [calls, cost(u)].filter(Boolean).join(" · ")),
-        el("td", "", useName(key)),
+        el("td", "", usedFor(cap)),
         el("td", "", P.parts().badge(state.text, state.tone)),
         el("td", "", tools.childElementCount ? tools : "-"),
       );
@@ -169,14 +178,42 @@
     copy.setAttribute("data-copy-value", command);
   }
 
+  const highest = (p) => p.basis === "highest";
+  const usd = (n) => `$${Number(n).toLocaleString("en-US", { maximumFractionDigits: 3 })}`;
+
+  /** A model that nobody knows counts at the highest price, so the limit is reached sooner. The screen says so. */
+  function drawLimitPrices() {
+    const rows = data("models")?.limit_prices || [];
+    const card = byId("slLimitPricesCard");
+    if (!card) return;
+    card.hidden = !rows.length;
+    byId("slLimitPrices").replaceChildren(...rows.map((p) => {
+      const uses = [...new Set(p.roles.map(useName))].join(", ");
+      const why = p.basis === "azure" ? t(`Azure에서 확인한 모델: ${p.model}`, `Model read from Azure: ${p.model}`)
+        : p.basis === "name" ? t("배포 이름으로 모델을 판단했습니다.", "The model is taken from the deployment name.")
+          : p.model ? t(`${p.model}의 가격이 등록되지 않아 가장 비싼 모델 가격으로 계산합니다.`, `No price is registered for ${p.model}, so the price of the most expensive model counts.`)
+            : t("실제 모델을 확인하지 못해 가장 비싼 모델 가격으로 계산합니다.", "The real model could not be read, so the price of the most expensive model counts.");
+      const price = t(`100만 토큰: 입력 ${usd(p.input_usd_per_million)} · 출력 ${usd(p.output_usd_per_million)}`, `1 million tokens: input ${usd(p.input_usd_per_million)} · output ${usd(p.output_usd_per_million)}`);
+      const row = el("div", "settings-row", el("div", "", el("strong", "", p.deployment), el("div", "wb-item-sub", uses), el("div", "wb-item-sub", why), el("div", "wb-item-sub", price)));
+      if (highest(p)) row.append(P.parts().badge(t("가장 비싼 가격", "Highest price"), "sre"));
+      return row;
+    }));
+  }
+
+  function limitNotice() {
+    const names = (data("models")?.limit_prices || []).filter(highest).map((p) => p.deployment).join(", ");
+    return names ? t(`${names}: 모델이나 가격을 확인하지 못해 비용 한도를 가장 비싼 모델 가격으로 계산합니다. 채팅의 AI 답변이 더 일찍 멈출 수 있습니다.`, `${names}: the model or its price is unknown, so the cost limit counts the price of the most expensive model. AI answers in the chat can stop earlier.`) : "";
+  }
+
   function draw() {
     drawFigures();
+    drawLimitPrices();
     drawCatalog();
     // In Azure the console signs in with its own identity, so there is nothing to choose.
     const deployed = data("models")?.deployed === true;
     if (byId("slArmAuthField")) byId("slArmAuthField").hidden = deployed;
     const f = failed("models");
-    P.notice("slModelsStatusBadge", f ? t("모델 설정을 불러오지 못했습니다. 지금은 바꿀 수 없습니다.", "The model settings could not be loaded. They cannot be changed now.") : "");
+    P.notice("slModelsStatusBadge", f ? t("모델 설정을 불러오지 못했습니다. 지금은 바꿀 수 없습니다.", "The model settings could not be loaded. They cannot be changed now.") : limitNotice());
   }
 
   /* ---------- Detail drawer ---------- */
@@ -238,7 +275,7 @@
       meta: [useName(name), cap.publisher].filter(Boolean).join(" · "),
       summary: useText(name),
       facts: [
-        [t("쓰는 곳", "Used for"), useName(name)],
+        [t("쓰는 곳", "Used for"), usedFor(cap)],
         [t("쓰는 때", "Used when"), (ways[cap.invocation] || [""])[0], t("조건이 기록되지 않음", "no condition was recorded")],
         [t("호출 횟수", "Calls"), u ? t(`${num(u.calls)}회`, num(u.calls)) : "", noCall],
         [t("비용", "Cost"), cost(u), u ? NO_PRICE() : noCall],
@@ -271,7 +308,7 @@
       badge: pair ? { text: pair.value, tone: pair.ok ? "live" : "sre" } : { text: t("미측정", "Not measured"), tone: "neutral" },
       summary: !pair || pair.ok ? t("분석한 결과를 공급사가 다른 모델이 다시 확인합니다.", "A model of another provider checks each analysis.") : t(`심층 분석 결과를 검증할 수 없습니다. ${pair.note}.`, `Deep analyses cannot be checked. ${pair.note}.`),
       facts: [
-        [t("분석 모델", "Analysis model"), d?.t2_model_policy?.active_primary?.family, t("연결된 모델이 없음", "no model is connected")],
+        [t("분석 모델", "Analysis model"), d?.t2_model_policy?.active_primary?.family || (sharedModel() ? t(`${sharedModel()} (채팅 모델과 함께 사용)`, `${sharedModel()} (shared with chat)`) : ""), t("연결된 모델이 없음", "no model is connected")],
         [t("검증 모델", "Checking model"), d?.t2_model_policy?.active_secondary?.family, t("연결된 모델이 없음", "no model is connected")],
       ],
       next: !pair || pair.ok ? null : { steps: [t("분석 모델과 공급사가 다른 모델을 Azure에 만드세요.", "Create a model of another provider in Azure."), t("역할별 모델에서 그 모델을 검증 모델로 고르세요.", "Choose it as the checking model under 'Models by role'.")], links: [{ label: t("새 모델 만들기", "Create new models"), href: "/settings/models#slArmProvisionGroup" }] },
@@ -295,6 +332,6 @@
   }
 
   P.t1State = t1State;
-  Object.assign(P, { said, azureNote, unusedDeepModels, modelUse: useName });
+  Object.assign(P, { said, azureNote, unusedDeepModels, sharedModelText, modelUse: useName });
   P.screen("settings-models", { sources: ["models", "t1"], draw, describe });
 })();

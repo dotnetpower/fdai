@@ -118,15 +118,15 @@ fn xlsx_expansion_is_bounded_and_only_the_first_sheet_is_kept() {
     let shared = vec!["x".repeat(1024)];
     let cell = r#"<c t="s"><v>0</v></c>"#;
     let sheet = format!("<row>{}</row>", cell.repeat(200)).repeat(5);
-    let err = parse_worksheet_xml(&sheet, &shared, 512 * 1024).expect_err("over the ceiling");
+    let err = parse_worksheet_xml(&sheet, &shared, &[], 512 * 1024).expect_err("over the ceiling");
     assert!(err.contains("expanded cell ceiling"), "{err}");
     assert_eq!(
-        parse_worksheet_xml(&sheet, &shared, 4 * 1024 * 1024).map(|rows| rows.len()),
+        parse_worksheet_xml(&sheet, &shared, &[], 4 * 1024 * 1024).map(|rows| rows.len()),
         Ok(5)
     );
     // Empty padding cells cost memory too.
     let sparse = r#"<row><c r="IV1"><v>1</v></c></row>"#.repeat(100);
-    assert!(parse_worksheet_xml(&sparse, &[], 64 * 1024).is_err());
+    assert!(parse_worksheet_xml(&sparse, &[], &[], 64 * 1024).is_err());
 
     let zip = build_test_zip(&[
         ("xl/worksheets/sheet3.xml", b"three"),
@@ -592,4 +592,19 @@ fn oversized_cli_summary_is_refused() {
     .to_string();
     let err = analyze_ephemeral_attachment("summary.json", body.as_bytes(), 0).unwrap_err();
     assert!(err.contains("4 MiB"), "{err}");
+}
+
+#[test]
+fn a_date_in_a_workbook_is_a_date_and_not_a_number() {
+    let styles = cell_styles(concat!(
+        "<styleSheet><numFmts count=\"4\"><numFmt numFmtId=\"164\" formatCode=\"yyyy\\-mm\\-dd\\ hh:mm\"/><numFmt numFmtId=\"165\" formatCode=\"[h]:mm:ss\"/>",
+        "<numFmt numFmtId=\"166\" formatCode=\"[Red]#,##0&quot; days&quot;\"/><numFmt numFmtId=\"167\" formatCode=\"0.00E+00\"/></numFmts>",
+        "<cellStyleXfs><xf numFmtId=\"14\"/></cellStyleXfs><cellXfs><xf numFmtId=\"0\" fontId=\"1\"/><xf numFmtId=\"14\"><alignment/></xf><xf numFmtId=\"164\"/>",
+        "<xf numFmtId=\"165\"/><xf numFmtId=\"166\"/><xf numFmtId=\"167\"/></cellXfs></styleSheet>"
+    ));
+    let sheet = "<row r=\"1\"><c r=\"A1\" s=\"0\"><v>46385</v></c><c r=\"B1\" s=\"1\"><v>46385</v></c><c r=\"C1\" s=\"2\"><v>46385.4375</v></c><c r=\"D1\" s=\"3\"><v>1.0625</v></c>\
+        <c r=\"E1\" s=\"4\"><v>46385</v></c><c r=\"F1\" s=\"5\"><v>0.5</v></c><c r=\"G1\" s=\"1\" t=\"str\"><v>46385</v></c><c r=\"H1\"><v>46385</v></c></row>";
+    let rows = parse_worksheet_xml(sheet, &[], &styles, 64 * 1024).expect("rows");
+    assert_eq!(rows[0], ["46385", "2026-12-29", "2026-12-29 10:30:00", "25:30:00", "46385", "0.5", "46385", "46385"]);
+    assert!(parse_iso8601_utc_ms("2026-12-29 10:30:00").is_some() && parse_iso8601_utc_ms("2026-12-29 00:00:00").is_some());
 }

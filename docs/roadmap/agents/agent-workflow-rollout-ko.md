@@ -16,14 +16,14 @@ Owner가 ActionType을 하나씩 켭니다.
 | 영역 | 상태 | 근거 |
 |------|------|------|
 | shadow에서 동작하는 흐름 13개 | implemented | 흐름별 테스트는 [에이전트 워크플로우](agent-workflows-ko.md#구현-상태)에 있습니다 |
-| Owner의 ActionType 승격 | implemented | [`promotion.rs`](../../../crates/core/fdai-agents/src/promotion.rs), [`controls.rs`](../../../console_rs/src/domains/agents/controls.rs) |
+| Owner의 ActionType 실제 적용 전환 | implemented | [`promotion.rs`](../../../crates/core/fdai-agents/src/promotion.rs), [`controls.rs`](../../../console_rs/src/domains/agents/controls.rs) |
 | 측정된 shadow 기간, 표본, 정확도 | not-started | 모은 운영 환경이 없습니다 |
-| 그 근거로 하는 승격 | not-started | 실제 변경은 시험 설치에서만 실행했습니다 |
+| 그 근거로 하는 실제 적용 전환 | not-started | 실제 변경은 시험 설치에서만 실행했습니다 |
 
 ### 남은 작업
 
 - [ ] 운영 환경에서 shadow 기간, 표본, 정확도를 모읍니다.
-- [ ] 승격하기 전에 측정값마다 시작값을 기록합니다.
+- [ ] 실제 적용으로 전환하기 전에 측정값마다 시작값을 기록합니다.
 
 ## 작업 흐름 순서
 
@@ -39,8 +39,8 @@ Owner가 ActionType을 하나씩 켭니다.
 
 ## 작업 흐름별 exit 게이트
 
-첫 번째 조건을 만족할 때까지 Core가 승격을 거부합니다. 승격한 뒤에도 마지막 조건을 만족할 때까지 변경이 기다립니다. 나머지는
-Owner가 승격하기 전에 확인합니다.
+첫 번째 조건을 만족할 때까지 Core가 실제 적용 전환을 거부합니다. 실제 적용으로 전환한 뒤에도 마지막 조건을 만족할 때까지 변경이 기다립니다. 나머지는
+Owner가 실제 적용으로 전환하기 전에 확인합니다.
 
 - **근거.** 카탈로그에 적힌 shadow 기간, 표본 수, 정확도에 도달했습니다. 콘솔에서 값을 볼 수 있습니다.
 - **테스트.** 그 ActionType을 쓰는 모든 흐름에 이벤트 로그를 거치는 테스트가 있습니다.
@@ -48,11 +48,11 @@ Owner가 승격하기 전에 확인합니다.
 - **되돌리기.** 이 설치에서 지난 90일 안에 같은 종류의 변경을 되돌렸고, 나중에 수집한 인벤토리에 이전 값이
   보였습니다([Rollback 계약](agent-pantheon-ko.md#75-rollback-계약과-irreversibility)).
 
-승격해도 사람에게 묻는 단계는 없어지지 않습니다. 모든 실제 변경에는 승인이 필요합니다.
+실제 적용으로 전환해도 사람에게 묻는 단계는 없어지지 않습니다. 모든 실제 변경에는 승인이 필요합니다.
 
 ## 의존성 및 anti-scope
 
-- 새 릴리스가 스스로 승격하는 것은 없습니다.
+- 새 릴리스가 스스로 실제 적용으로 전환하는 것은 없습니다.
 - 테스트 결과는 shadow 기간으로 세지 않습니다.
 - Owner는 언제든지 ActionType을 shadow로 되돌릴 수 있습니다. 그러면 승인을 기다리던 실행이 끝납니다.
 
@@ -67,5 +67,5 @@ Owner가 승격하기 전에 확인합니다.
 | 알아볼 내용 | 문서 |
 |-------------|------|
 | 흐름과 참여하는 에이전트 | [에이전트 워크플로우](agent-workflows-ko.md) |
-| 만든 것과 남은 것 | [에이전트 판테온 구현 계획](agent-pantheon-implementation-ko.md) |
-| 승격의 측정값과 한도 | [목표 및 메트릭](../architecture/goals-and-metrics-ko.md) |
+| 만든 것과 남은 것 | [FDAI 에이전트 구현 계획](agent-pantheon-implementation-ko.md) |
+| 실제 적용 전환의 측정값과 한도 | [목표 및 메트릭](../architecture/goals-and-metrics-ko.md) |

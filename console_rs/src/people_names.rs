@@ -20,6 +20,7 @@ use crate::{db::DbHandle, AppState};
 /// Fields that can name the person behind a record. The name goes to `<field>_name`.
 const PERSON_FIELDS: &[&str] = &[
     "actor",
+    "actor_id",
     "actor_oid",
     "approved_by",
     "approver",
@@ -183,7 +184,7 @@ fn relabel(obj: &mut Map<String, Value>, name: &str) {
 }
 
 /// The newest name that a record of this console holds for each account.
-async fn recorded_names(db: &DbHandle, ids: &BTreeSet<String>) -> HashMap<String, String> {
+pub(crate) async fn recorded_names(db: &DbHandle, ids: &BTreeSet<String>) -> HashMap<String, String> {
     if !db.is_configured() {
         return HashMap::new();
     }

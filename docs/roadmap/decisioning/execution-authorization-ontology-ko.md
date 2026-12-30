@@ -15,13 +15,13 @@ translation_revised: 2026-10-02
 > 런타임 라이선싱은 현재 시각 기준 상한을 Thor에 추가할 수 있지만, 이 권한 부여 결정을
 > 대체하거나 높일 수 없습니다.
 >
-> **고객 경계:** 업스트림은 metamodel과 결정론적 해석기를 소유합니다. 다운스트림 배포판은
+> **고객 경계:** 업스트림은 metamodel과 규칙 기반 해석기를 소유합니다. 다운스트림 배포판은
 > 지원되는 카탈로그 및 프로바이더 경계를 통해 정책과 프로바이더 대응을 추가합니다. 배포 신원,
 > 범위, 관측은 업스트림 출처 컨트롤 외부에 둡니다.
 
 ## 설계 개요
 
-실행 권한 부여는 독립적으로 versioning되는 네 계층에서 확인됩니다. 모든 결정은 결정론적
+실행 권한 부여는 독립적으로 versioning되는 네 계층에서 확인됩니다. 모든 결정은 규칙 기반
 재생을 위해 네 계층의 입력을 고정합니다.
 
 ![설계 개요. 주요 단계는 ActionType, AuthorizationRequirement, AuthorizationCapability, ResourceType, AuthorizationPolicyAssignment, ExecutionProfile, ProviderPermissionSet, Deployment identity binding, Provider operations, Effective-access observation, AuthorizationDecision, Risk gate입니다.](../../diagrams/generated/fdai-roadmap-decisioning-execution-authorization-ontology-01.ko.svg)
@@ -43,7 +43,7 @@ translation_revised: 2026-10-02
 | `AuthorizationCapability` | `compute.restart`와 같은 안정적인 프로바이더 중립적인 기능입니다. |
 | `AuthorizationRequirement` | `ActionType`에 대한 조건부 기능 요구사항입니다. |
 | `ExecutionProfile` | 프로바이더 신원 식별자가 아닌 논리 실행기 프로파일입니다. |
-| `AuthorizationPolicyAssignment` | 기능, 프로파일, 범위에 바인딩된 고객 정책입니다. |
+| `AuthorizationPolicyAssignment` | 기능, 프로파일, 범위에 연결된 고객 정책입니다. |
 | `ProviderPermissionSet` | 기능을 프로바이더 연산과 토큰 대상으로 매핑합니다. |
 | `AuthorizationObservation` | 시간 제한이 있는 effective-access 근거입니다. |
 | `AccessGrantRequest` | 범위가 제한된 권한 변경 요청입니다. |
@@ -69,7 +69,7 @@ translation_revised: 2026-10-02
 ## 요구사항 확인
 
 `AuthorizationRequirement`는 고정된 요구사항과 기능 참조, 액션 및 resource-type
-선택자, 범위가 제한된 범위 표현식, 결정론적 조건, 대상 quantifier, 출처 이력,
+선택자, 범위가 제한된 범위 표현식, 규칙 기반 조건, 대상 quantifier, 출처 이력,
 의미 버전을 선언합니다.
 
 범위 표현식은 닫힌 프로바이더 중립적인 grammar를 사용합니다.
@@ -117,7 +117,7 @@ provenance:
 
 ## 범위가 지정된 정책 배정
 
-권한 확인 정의는 배정이 기능, 실행 프로파일, 범위에 바인딩할 때까지 inert
+권한 확인 정의는 배정이 기능, 실행 프로파일, 범위에 연결할 때까지 inert
 상태입니다. 범위 grammar는 기존 `scope://` hierarchy와 선택자를 재사용합니다.
 
 ```yaml
@@ -155,7 +155,7 @@ enforcement: do-not-enforce
 프로바이더 권한을 만들지 않습니다. 둘 다 적용되면 두 독립 게이트가 모두 통과해야 합니다.
 
 새 배정은 `enforcement: do-not-enforce`로 시작합니다. Shadow evaluation은 적용이 생성할
-결정을 기록합니다. `enforce` 승격은 기존 검토된 카탈로그 전이를 따르며 환경 또는
+결정을 기록합니다. `enforce` 실제 적용 전환은 기존 검토된 카탈로그 전이를 따르며 환경 또는
 포크 표시로 선택할 수 없습니다.
 
 권위 있는 intersection에는 `enforce` 배정만 참여합니다. 일치하는 `do-not-enforce`
@@ -171,7 +171,7 @@ widen할 수 없습니다.
 - 허용되는 권한 부여 모드는 교집합으로 계산합니다.
 - 최대 범위는 가장 좁은 선언을 사용합니다.
 - 최대 소요 시간은 가장 작은 양의 소요 시간을 사용합니다.
-- 정족수는 가장 큰 선언을 사용합니다.
+- 필요한 승인 수는 가장 큰 선언을 사용합니다.
 - 필수 승인자 역할과 근거 검사는 합집합으로 계산합니다.
 - `exemptible: false`는 `true`보다 우선합니다.
 - 빈 교집합 또는 동일한 specificity의 매개변수 불일치는 `POLICY_CONFLICT`를 생성합니다.
@@ -211,24 +211,24 @@ Azure 어댑터가 해당 값을 소유합니다.
   않고도 한계 워크로드 신원을 선택하는 데 사용하며, PR-native 메타데이터는 귀속만
   보존하고 별도로 승인된 Git 발행기 신원을 대체하지 않습니다.
 7. `GRANT_REQUIRED`인 경우 모든 누락된 요구사항 및 범위를 combined 결정 다이제스트, allowed
-  권한 부여 모드, 최대 소요 시간, 정족수 및 approver-role 하한과 비교하여 검증한 후 각 쌍별로
+  권한 부여 모드, 최대 소요 시간, 필요한 승인 수 및 approver-role 하한과 비교하여 검증한 후 각 쌍별로
   정본 순서의 제안 하나를 제출합니다.
 
 `bind_execution_authorization`은 두 카탈로그를 부하 및 교차 검증하고 평가기를 조립한 다음
-`execution_authorization_required=True`를 설정합니다. 빈 요구사항 카탈로그와 절반만 바인딩된 권한 부여
+`execution_authorization_required=True`를 설정합니다. 빈 요구사항 카탈로그와 절반만 연결된 권한 부여
 플래너/싱크 쌍은 조립 중에 실패합니다. 런타임 근거가 없거나 확인에 실패하면 held 상태를
 반환하며 전달로 넘어가지 않습니다.
 
 ## 결정 알고리즘
 
-해석기는 결정론적하며 I/O를 수행하지 않습니다. 호출자는 해석기 호출 전에 그래프, 정책,
+해석기는 규칙 기반하며 I/O를 수행하지 않습니다. 호출자는 해석기 호출 전에 그래프, 정책,
 신원, 대응, 탐색 근거를 수집합니다.
 
 1. 액션, 온톨로지, 정책 번들, 프로바이더 대응 및 인벤토리 개정 번호를 고정합니다.
 2. 적용 가능한 모든 요구사항을 고정된 id 순서로 확인합니다.
 3. 제공된 그래프 스냅샷에서 대상 범위를 계산하고 제한합니다.
 4. 일치하는 배정을 선택하고 제약 교집합을 계산합니다.
-5. 정확히 하나의 실행 프로파일과 프로바이더 권한 집합을 확인합니다.
+5. 정확히 하나의 실행 프로파일과 권한별 Azure 작업 목록을 확인합니다.
 6. 신원, 연산, 범위, 개정 번호 및 만료에 대해 관측을 검증합니다.
 7. 하나의 권한 확인 상태와 전체 contribution 추적을 생성합니다.
 8. 가장 낮은 권한을 선택하여 결과와 risk 게이트를 결합합니다.
@@ -250,7 +250,7 @@ Azure 어댑터가 해당 값을 소유합니다.
 
 각 `AccessGrantRequest`는 요구사항 하나와 정확한 범위뿐 아니라 논리 실행 프로파일,
 프로바이더 대응 버전, 권한 부여 모드, 만료, 원래 액션 id, combined 권한 확인 결정 다이제스트 및
-멱등성 키에 바인딩됩니다. 여러 누락된 쌍은 서로 다른 요청 id를 생성합니다. 일부 제안
+멱등성 키에 연결됩니다. 여러 누락된 쌍은 서로 다른 요청 id를 생성합니다. 일부 제안
 제출이 실패하면 제안별로 감사하고 원래 액션을 계속 보류합니다.
 
 `AccessGrantRequest@2.0.0`은 정규화된 ObjectType 키 `id`를 유지하고 기존 상태, 범위,
@@ -270,14 +270,14 @@ evaluation은 `status=active`, validity 간격 및 fresh effective-access 관측
 
 Operator API는 App 역할과 요청의 승인자 역할이 교차하는 인증된 브라우저 principal에게 민감정보가 제거된
 pending 변환 결과를 스트림할 수 있습니다. 변환 결과에는 요청, 상관관계, 기능, 범위,
-모드, 시각, 정족수, 상태 및 개정 번호가 포함됩니다. 요청자, 실행기 신원, 프로바이더
+모드, 시각, 필요한 승인 수, 상태 및 개정 번호가 포함됩니다. 요청자, 실행기 신원, 프로바이더
 대응, 결정 및 apply-plan 다이제스트는 제외됩니다. 스트림은 대기열을 요청 시각순으로 정렬하므로
 유입이 꾸준해도 가장 오래 기다린 승인이 밀려나지 않으며, 모든 보류 요청을 관측했음을 증명할 수
 없으면 부분 페이지를 보이는 대신 판단을 보류합니다. 적격 principal은 필수 사유를 입력하고 정확한
 변환 결과 개정 번호에 대한 승인 또는 거부를 기록할 수 있습니다. 적격성은 가시성을 결정하는 것과
 동일한 술어로 결정 경로에서 평가하므로, 요청자는 자신의 요청을 결정할 수 없고 해당 요청의 승인자
-역할이 없는 principal은 결정을 대기열에 넣을 수조차 없습니다. 각 결정은 요청, 개정 번호 및 검토자단위로 울타리를 치므로 재시도는 idempotent하면서도 서로 다른 두 번째 승인자는 정족수를
-채우는 데 계속 기여합니다. 응답은 권위 있는 요청에 기록된 정족수와 승인 수를 보고하고, 권한이
+역할이 없는 principal은 결정을 대기열에 넣을 수조차 없습니다. 각 결정은 요청, 개정 번호 및 검토자단위로 울타리를 치므로 재시도는 idempotent하면서도 서로 다른 두 번째 승인자는 필요한 승인 수를
+채우는 데 계속 기여합니다. 응답은 권위 있는 요청에 기록된 필요한 승인 수와 승인 수를 보고하고, 권한이
 적용되지 않았으며 새로운 탐색이 여전히 필요하다고 알립니다. 브라우저는 권한 부여를 적용, verify 또는
 철회할 수 없습니다.
 
@@ -335,7 +335,7 @@ bootstrap 경로가 없습니다. 컨트롤 루프는 두 필드를 모두 읽�
 |---------|------------|
 | 고객별 차이 | 하나의 액션이 세 가지 synthetic 정책 번들에서 다르게 확인됩니다. |
 | 거부 우선 | 일치하는 `prohibit` 배정이 하나라도 있으면 실행을 차단합니다. |
-| 교집합 | 범위, 소요 시간, 모드, 정족수, 역할 및 근거를 보수적으로 합성합니다. |
+| 교집합 | 범위, 소요 시간, 모드, 필요한 승인 수, 역할 및 근거를 보수적으로 합성합니다. |
 | 알 수 없음 안전성 | 누락된, stale, conflicting 또는 잘린 근거가 권한을 부여하지 않습니다. |
 | 신원 분리 | Approver, 실행기 및 grant-applying deployer가 서로 다릅니다. |
 | 재생 | 동일하게 고정된 입력이 동일한 결정과 다이제스트를 생성합니다. |

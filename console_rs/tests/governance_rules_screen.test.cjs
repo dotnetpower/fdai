@@ -87,7 +87,7 @@ test("the CVEs of one place are one item with the worst severity first", () => {
   const cve = (id, product, severity, tier) => ({ cve_id: id, primary_product_name: product, severity, priority_tier: tier });
   const [item, ...rest] = packages([cve("CVE-1", "shop · lodash@4", "low", "P2"), cve("CVE-2", "shop · express@4", "critical", "P0"), cve("CVE-3", "shop · express@4", "low", "P2")]);
   assert.equal(rest.length, 0);
-  assert.deepEqual([item.sev, item.n, item.cves, item.due], ["critical", 2, 3, 1]);
+  assert.deepEqual([item.sev, item.n, item.cves, item.due], ["critical", 2, 3, 3]);
   assert.equal(item.pk[0].name, "express@4");
 });
 

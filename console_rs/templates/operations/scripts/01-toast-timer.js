@@ -31,7 +31,7 @@
 
     function safeIcon(src, fallback) {
       const s = String(src || "");
-      if (s.startsWith("/azure-icons/") || s.startsWith("/agent-icons/")) return s;
+      if (s.startsWith("/azure-icons/") || s.startsWith("/agent-icons/") || s.startsWith("/vendor-icons/")) return s;
       return fallback || "/azure-icons/monitor.svg";
     }
 
@@ -226,7 +226,7 @@
         "hil.request.dispatch_unavailable": { badge: "승인 알림 대기", verb: "승인 알림 채널 전달 대기", tone: "sre" },
         "hil.timeout": { badge: "승인 만료", verb: "승인 응답 기한 초과로 자동 거절", tone: "sec" },
         "risk_gate.unified": { badge: "위험 게이트 심사", verb: "통합 위험도 게이트 평가", tone: "sre" },
-        "rca.hypothesis": { badge: "원인 분석 가설", verb: "이상 징후 원인 가설 도출", tone: "sre" },
+        "rca.hypothesis": { badge: "원인 분석 가설", verb: "이상 징후 원인 추정", tone: "sre" },
         "observation-campaign.source-transition": { badge: "관측 소스 전환", verb: "관측 수집 소스 상태 변경", tone: "live" },
         "semantic.graph_evidence_refresh": { badge: "연결 관계 갱신", verb: "리소스 연결 관계 최신화", tone: "live" },
         "observer.deployment.refreshed": { badge: "수집기 갱신", verb: "수집 에이전트 배포 상태 갱신", tone: "live" },
@@ -769,7 +769,7 @@
         if (tokenSet.has("cost") || tokenSet.has("finops") || tokenSet.has("billing")) return "비용 수집기 (FinOps)";
         if (tokenSet.has("security") || tokenSet.has("defender") || tokenSet.has("trivy") || tokenSet.has("codeql") || tokenSet.has("sast")) return "보안 스캔 수집기";
         if (tokenSet.has("activity") || tokenSet.has("audit") || tokenSet.has("log") || tokenSet.has("logs")) return "활동·감사 로그 수집기";
-        if (tokenSet.has("notification") || tokenSet.has("teams") || tokenSet.has("slack") || tokenSet.has("email") || tokenSet.has("webhook")) return "알림 전송 어댑터";
+        if (tokenSet.has("notification") || tokenSet.has("teams") || tokenSet.has("slack") || tokenSet.has("telegram") || tokenSet.has("email") || tokenSet.has("webhook")) return "알림 전송 어댑터";
         return "외부 관측 수집기 (Delivery)";
       }
 
@@ -842,7 +842,7 @@
     }
 
     const OPS_WORKFLOW_SLUG_KO = {
-      "blast-radius-gated-service-restart": "영향 반경 제한 서비스 재시작",
+      "blast-radius-gated-service-restart": "영향 범위 제한 서비스 재시작",
       "change-risk-gated-scale-in": "변경 위험 심사 축소",
       "alert-routing-change": "알림 라우팅 경로 변경",
       "architecture-review": "아키텍처 변경 안전 검토",
@@ -859,7 +859,7 @@
       "sre4sre-self-debug": "운영 제어 평면 자가 진단",
       "alert-notification-window-change": "알림 발송 시간 창 변경",
       "cost-rightsizing-review": "비용 적정화 검토",
-      "configuration-baseline-reconcile": "설정 기준선 이탈 정합화",
+      "configuration-baseline-reconcile": "기준과 달라진 설정 정합화",
       "incident-escalation-triage": "장애 에스컬레이션 분류",
       "inventory-reconciliation": "인벤토리 정합성 대사",
       "key-rotation-approval": "비밀 키 회전 승인 절차",
@@ -934,8 +934,8 @@
       const s = String(raw || "").trim();
       if (!s) return "";
       const exact = {
-        "Configuration baseline drift reconciled after inventory sync": "리소스 동기화 후 설정 기준선 이탈 자동 복구 완료",
-        "Configuration drift verified and reconciled in shadow mode.": "관찰 모드에서 설정 기준선 이탈을 확인하고 정상화했습니다.",
+        "Configuration baseline drift reconciled after inventory sync": "리소스 동기화 후 기준과 달라진 설정 자동 복구 완료",
+        "Configuration drift verified and reconciled in shadow mode.": "관찰 모드에서 기준과 달라진 설정을 확인하고 정상화했습니다.",
         "One actor gained privilege, removed logs, and read credentials": "권한 획득 뒤 로그 삭제와 키 조회",
         "Azure Resource Health: unplanned outage": "Azure 쪽 문제로 리소스 중단",
         "change safety": "변경 안전",
@@ -954,10 +954,10 @@
         return "임계치를 초과한 컨테이너 반복 재시작 루프가 관측되었습니다.";
       }
       if (/^Configuration baseline drift reconciled/i.test(s)) {
-        return "인벤토리 동기화 이후 설정 기준선 이탈이 정상 기준으로 정합화되었습니다.";
+        return "인벤토리 동기화 이후 기준과 달라진 설정이 정상 기준으로 정합화되었습니다.";
       }
       if (/^Verify daily inventory configuration baseline alignment/i.test(s)) {
-        return "일일 인벤토리 설정 기준선 일치 여부를 점검하고 이탈 항목을 보고합니다.";
+        return "일일 인벤토리 기준 설정 일치 여부를 점검하고 이탈 항목을 보고합니다.";
       }
       if (/^Inspect AKS cluster pod lifecycle/i.test(s)) {
         return "AKS 클러스터 파드 수명주기 이상 징후와 재시작 패턴을 점검합니다.";

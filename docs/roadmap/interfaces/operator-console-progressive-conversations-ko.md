@@ -69,7 +69,7 @@ Rust Console에는 채팅 화면과 옆에 열리는 채팅 창이 있고, 창�
 지금은 근거 계획이 원본을 따로 읽고, 아무것도 찾지 못했거나 실패한 원본을 알립니다
 (`console_rs/src/domains/chat/planned_evidence.rs`).
 
-## 결정론적 교차 채널 표현 설계
+## 규칙 기반 교차 채널 표현 설계
 
 차트는 모델이 아니라 고정된 코드가 고릅니다. Console은 시간에 따른 측정값은 선으로, 변경은 시간 순서 그림으로
 그리며 답 하나에 최대 네 개입니다(`console_rs/src/domains/chat/planned_surfaces.rs`). 사람이 차트를 끌 수

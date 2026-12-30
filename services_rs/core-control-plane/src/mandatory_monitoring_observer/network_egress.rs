@@ -574,7 +574,7 @@ impl MandatoryMonitoringObserverState {
         services: Option<&[Value]>,
         now_ms: i64,
     ) -> Vec<AzureEgressSample> {
-        let policy = &self.config.policy;
+        let policy = &self.policy();
         let Some(public) = run.call("arg_own_addresses", src.query_resource_graph(subs, ARG_PUBLIC_IPS_KQL)).await else {
             return Vec::new();
         };

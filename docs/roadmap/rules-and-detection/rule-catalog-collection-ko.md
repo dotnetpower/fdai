@@ -1,13 +1,13 @@
 ---
 title: 규칙 카탈로그 수집(Rule Catalog Collection)
 translation_of: rule-catalog-collection.md
-translation_source_sha: 11cca61cbefb2df7d60f75c1c362c8ec9a02bc86
-translation_revised: 2026-11-30
+translation_source_sha: 4a25f3f3f82ff10d442957bfd4d7e3522ef3565d
+translation_revised: 2026-12-30
 ---
 
 # 규칙 카탈로그 수집(Rule 카탈로그 수집)
 
-FDAI가 체크리스트, 모범 사례, 정책, 베이스라인을 어떻게 **수집** 하고 T0 결정론 엔진을
+FDAI가 체크리스트, 모범 사례, 정책, 베이스라인을 어떻게 **수집** 하고 T0 규칙 기반 엔진을
 위해 기계 판독 가능 YAML로 **정규화** 하는가. 이 문서가 답하는 것: *규칙은 어디서 오는가,
 어떻게 fetch되는가, 어떤 YAML 형상을 취하는가?*
 
@@ -23,8 +23,9 @@ FDAI가 체크리스트, 모범 사례, 정책, 베이스라인을 어떻게 **�
 
 > **상태(2026-12-27):** 수집한 규칙과 YAML 파일은 저장소에 있지만 수집기, 가져오기 도구, watcher, shadow 평가는 Python에
 > 있었고 Rust에는 없습니다. 새 콘텐츠는 파일을 검토된 변경으로 추가합니다. Rust는 검토된 규칙을 불러오고
-> ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)), Microsoft 보안 업데이트 데이터는 Console이 직접
-> 새로 고칩니다([`live_cve_feed.rs`](../../../console_rs/src/repos/governance/live_cve_feed.rs)).
+> ([`catalog_materializer.rs`](../../../services_rs/core-control-plane/src/catalog_materializer.rs)), Microsoft, CISA, NVIDIA의 공개 목록은 Console이 직접
+> 새로 고칩니다([`live_cve_feed.rs`](../../../console_rs/src/repos/governance/live_cve_feed.rs)). 한 제공처가 응답하지 않으면 그 제공처의 이전 항목을 원래 날짜와 함께
+> 유지합니다. 설정의 실행 환경에 있는 취약점 자료에서 모든 목록과 받은 때를 볼 수 있습니다.
 
 ## 무엇을 수집하는가
 
@@ -33,22 +34,22 @@ FDAI가 체크리스트, 모범 사례, 정책, 베이스라인을 어떻게 **�
 | 종류 | 예시 | 사용처 |
 |------|------|--------|
 | **Rule / 검사** | 하나의 테스트 가능한 컨트롤(예: "저장소는 공개 접근을 거부해야 함") | T0 정책 평가 |
-| **Best practice** | 근거 있는 권고, 종종 다중-check(예: WAF pillar 가이드) | T0 체크리스트 + grounding 인용 |
-| **구성 기준선** | 리소스 타입의 하드닝된 참조 세트(예: 클러스터 하드닝 베이스라인) | T0 표류 / what-if |
+| **Best practice** | 근거 있는 권장 사항, 종종 다중-check(예: WAF pillar 가이드) | T0 체크리스트 + grounding 인용 |
+| **기준 설정** | 리소스 타입의 하드닝된 참조 세트(예: 클러스터 하드닝 베이스라인) | T0 표류 / what-if |
 | **측정 기준선** | 고정 시나리오 세트의 참조 에이전트에 대한 기록된 KPI 값 | goals-and-metrics 비교 |
 
 프레임워크 정의는 이 네 가지 증거 아티팩트와 별도로 저장됩니다. 평가 판정을 만들지 않으면서
 고정된 CAF 및 WAF 계층, 출처 ID, 매핑 상태, 정확한 완전성 범위를 보존합니다. Azure WAF는
-코드화된 체크리스트 권고 59개 모두를 `BestPractice` 레코드에 매핑합니다. CAF는 배포가 적용
+코드화된 체크리스트 권장 사항 59개 모두를 `BestPractice` 레코드에 매핑합니다. CAF는 배포가 적용
 가능성과 형식화된 증거를 제공할 때까지 도입 방법론 7개와 landing zone 설계 영역 8개를
 참조 전용 컨트롤로 기록합니다.
 
 WARA는 별도의 비공개 질문 카탈로그가 아니라 Azure Proactive Resiliency Library(APRL)를
 사용합니다. FDAI는 리소스 종류, 자문 영향도, 제품 그룹 검증 여부, 자동화 가용성, 태그,
-출처 다이제스트, 선택적 Azure Resource Graph 쿼리 다이제스트를 포함한 고정 APRL 권고
+출처 다이제스트, 선택적 Azure Resource Graph 쿼리 다이제스트를 포함한 고정 APRL 권장 사항
 메타데이터 전체를 가져옵니다. 자동 점검 본문 143개, 실행되지 않는 수동 참고 본문 229개,
-null 참조 21개를 프레임워크 메타데이터와 구분하여 모두 기록합니다. APRL 권고는
-일반 Rule, 증거, 의미, 회귀, shadow, 승격 게이트를 통과하기 전까지 실행 가능한 Rule이 아닙니다.
+null 참조 21개를 프레임워크 메타데이터와 구분하여 모두 기록합니다. APRL 권장 사항은
+일반 Rule, 증거, 의미, 회귀, shadow, 실제 적용 조건을 통과하기 전까지 실행 가능한 Rule이 아닙니다.
 
 파생 [WARA 평가 교차워크](wara-assessment-ko.md)는 이 고정 카탈로그를 다시 작성하지 않고
 사용합니다. 활성 및 비활성 수명 주기 레코드를 구분해서 집계하고 외부 쿼리 본문을 프레임워크
@@ -60,7 +61,7 @@ null 참조 21개를 프레임워크 메타데이터와 구분하여 모두 기�
 검토된 CAF 클라우드 자산 명세 15개를 추가하지만 어떤 프레임워크도 규정 준수 표준으로 바꾸지
 않습니다.
 
-처음 셋은 결정론 엔진에 공급. 넷째는
+처음 셋은 규칙 기반 엔진에 공급. 넷째는
 [phase-0-instrumentation-ko.md](../phases/phase-0-instrumentation-ko.md) 의 **성능 베이스라인** -
 다른 개념이며 이 문서는 둘 다 "베이스라인" 이라는 이유로만 공유; 저장소와 스키마에서 분리 유지.
 
@@ -76,7 +77,7 @@ null 참조 21개를 프레임워크 메타데이터와 구분하여 모두 기�
 | IaC 스캐너 | Checkov, tfsec, KICS, Trivy | 내장 룰 묶음 (YAML/JSON/Go) | git clone, 패키지 레지스트리 |
 | Kubernetes | kube-bench, Gatekeeper 제약 templates | YAML | git clone |
 | 코드 품질 | SonarQube rulesets, Roslyn analyzers, ESLint | XML/JSON | 패키지 레지스트리, API |
-| FinOps / 비용 | Advisor 비용 권고, 비용-이상 휴리스틱, FOCUS-정렬 tagging/예산 컨트롤 | JSON / authored | REST API, authored |
+| FinOps / 비용 | Advisor 비용 권장 사항, 비용-이상 휴리스틱, FOCUS-정렬 tagging/예산 컨트롤 | JSON / authored | REST API, authored |
 | DR / 복원력 | resiliency-review checklist, 백업/replication 컨트롤, chaos-experiment 템플릿 | JSON / YAML / docs | REST API, git clone, docs repo |
 | Detection / signals | 이상 베이스라인과 임계, 예보 대상, 상관관계 키(observability-and-detection의 감지기에 공급) | authored / JSON | authored |
 | AWS / GCP (TBD) | AWS Well-Architected / 구성 managed 룰, GCP Recommender / Policy Controller | JSON | REST API, git - **연기**, 비-Azure 대상은 TBD ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must) 참조) |
@@ -146,7 +147,7 @@ MCSB v1과 v2는 독립 버전으로 유지되며, v1 매핑을 v2 커버리지�
   교정 due-date 운반 - 그래서 그 매니페스트는 가장 짧은 watcher 주기를 설정하고 단계 2
   watcher의 동기 케이스. 단계 1 on-demand fetch는 잠재적으로 stale로 취급, 현재성에 대해 권위
   아님.
-- **심각도 파생은 결정론적** , ad hoc 아님: 취약성 규칙의 경우 `severity` 는 고정된 **CVSS base
+- **심각도 파생은 규칙 기반** , ad hoc 아님: 취약성 규칙의 경우 `severity` 는 고정된 **CVSS base
   점수** 의 순수 함수 (`>= 9.0` → `critical`, `>= 7.0` → `high`, `>= 4.0` → `medium`, else
   `low`), **KEV 존재는 `critical` 로 escalate**. 사용된 CVSS 버전(v3.1 또는 v4.0) 은 규칙에
   기록됨(예: `parameters.cvss_version`) - 스코어가 재현 가능. 비-취약성 규칙은 이 매핑이 아니라
@@ -357,7 +358,7 @@ YAML 키는 **snake_case** ;
   에 있음.
   `applies_to`는 resource-type 목록이며 이전 방식 정본 `resource_type`을 반드시 포함함;
   라벨/tag 필터는 `scope_predicates`로 분리함. 더 좁은 신호/속성 메타데이터가 없는 출처는
-  정규화 중 명시적 `"*"` 기준선을 받음. 출처가 구체 값을 제공하면 curator는 승격
+  정규화 중 명시적 `"*"` 기준선을 받음. 출처가 구체 값을 제공하면 curator는 실제 적용 전환
   전에 기준선을 구체 값으로 교체하는 것이 바람직함.
 - **`remediates` vs `remediation` - 두 필드, 하나의 개념:** `remediates` 는 이 규칙이 제안하는
   *변경 카테고리* 를 선언하는 **ActionType id** (M:1); `remediation` 은 구체적 *how*인
@@ -370,7 +371,7 @@ YAML 키는 **snake_case** ;
 
   ```yaml
   # 예시 프래그먼트
-  remediates: remediate.disable-public-access          # 기본, 결정론적
+  remediates: remediate.disable-public-access          # 기본, 규칙 기반
   alternatives:
     - remediate.add-firewall-rule                       # 태그로 "keep-public" 이면 T2 선호
     - remediate.add-private-endpoint
@@ -438,7 +439,7 @@ provenance:
 > [`rule-catalog/catalog/`](../../../rule-catalog/catalog) 는 모든 항목에서 기본
 > `remediates` 를 exercise (P1 W-2).
 
-### Best Practice (다중-check 권고)
+### Best Practice (다중-check 권장 사항)
 
 ```yaml
 schema_version: "1.0.0"
@@ -477,7 +478,7 @@ provenance:
 알 수 없음, stale 또는 실패한 근거는 암묵적인 통과가 되지 않습니다. `not_applicable`은 근거
 부재가 아니라 명시적으로 평가된 결과입니다.
 
-### 구성 기준선 (하드닝된 참조 세트)
+### 기준 설정 (하드닝된 참조 세트)
 
 ```yaml
 id: kubernetes-cluster.hardening.baseline
@@ -499,7 +500,7 @@ provenance:
   mapped_by: catalog-team
 ```
 
-배포된 검토 완료 예시는 [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml)이며, `rule-catalog/catalog/`에 이미 존재하는 룰 id 4개로 구성되어 있습니다. `controls`는 인라인 check 로직이 아니라 룰 id를 나열하므로, 이 아티팩트는 저장 레이아웃에서 설명하는 런타임 리소스-속성 drift 스냅샷(`FrozenConfigurationBaseline`)이 **아닙니다**. 이 카탈로그 아티팩트에 맞는 결정론적 T0 소비자는 [`evaluate_configuration_baseline_control_set`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)이며, `controls`의 모든 항목을 로드된 룰 카탈로그와 대조해 해석합니다. [`validate-catalog-full.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/validate-catalog-full.py)의 `baseline_deep` 단계는 배포된 모든 기준선에 대해 이를 실행합니다.
+배포된 검토 완료 예시는 [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml)이며, `rule-catalog/catalog/`에 이미 존재하는 룰 id 4개로 구성되어 있습니다. `controls`는 인라인 check 로직이 아니라 룰 id를 나열하므로, 이 아티팩트는 저장 레이아웃에서 설명하는 런타임 리소스-속성 drift 스냅샷(`FrozenConfigurationBaseline`)이 **아닙니다**. 이 카탈로그 아티팩트에 맞는 규칙 기반 T0 소비자는 [`evaluate_configuration_baseline_control_set`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)이며, `controls`의 모든 항목을 로드된 룰 카탈로그와 대조해 해석합니다. [`validate-catalog-full.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/validate-catalog-full.py)의 `baseline_deep` 단계는 배포된 모든 기준선에 대해 이를 실행합니다.
 
 ### 측정 기준선 (성능 참조 - 별도 저장)
 
@@ -586,7 +587,7 @@ Python 버전에서 검증된 watcher 실행은 [`FDAI_RULE_CATALOG_SNAPSHOT_CON
 - **신뢰할 수 없는 입력**: 수집된 소스 텍스트는 데이터, 절대 지시 아님; 길이-bounded, 시크릿/고객-데이터
   스캔, T2 quality 게이트 통해서만 LLM에 도달
   ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)).
-- 중복제거, 충돌, 우선순위는 결정론적이며
+- 중복제거, 충돌, 우선순위는 결과가 항상 같으며
   [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#중복제거-충돌-우선순위)
   에 정의; 지속적 collect → shadow-eval → 회귀 → promote/롤백 게이트는
   [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md).
@@ -619,7 +620,7 @@ Python 버전에서 검증된 watcher 실행은 [`FDAI_RULE_CATALOG_SNAPSHOT_CON
       tombstone 형식은 지원하지 않습니다.
 - [x] HTTP 소스는 `expected_sha256`이 필요하고, Git 소스는 변경할 수 없는 commit을
       고정하며, 로컬 소스는 검토된 저장소 내용이 필요합니다. 이러한 무결성 기준점이 없는
-      소스는 reference-only로 유지되고 자동 승격에 들어갈 수 없습니다.
+      소스는 reference-only로 유지되고 자동 전환에 들어갈 수 없습니다.
 - [x] 루프 생성 후보는 기본적으로 shadow 14일, 표본 100개, 검토 정확도 0.98, 정책 위반
       탈출 0건을 사용하며 `ShadowDwellThresholds`가 적용합니다.
 - [x] 발견 스케줄러는 안정적인 1시간 구간에서 실행되고 후보를 최대 500개로 제한하며 주기

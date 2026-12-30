@@ -14,7 +14,7 @@
           <button type="button" class="seg-btn" data-cat-lin-lod="2" aria-pressed="false">② 리소스 유형</button>
           <button type="button" class="seg-btn" data-cat-lin-lod="3" aria-pressed="false">③ 개별 리소스</button>
         </div>
-        <span class="cat-runtime-src">governance/panels/ontology.html · 07-hydrate-live-ontology.js</span>
+        <span class="cat-runtime-src">governance/panels/ontology.html · ontology/04-lineage-picture.js</span>
       </div>
     </div>
     <div class="cat-webgl-stage" id="catLinStage" role="region" aria-label="WebGL2 온톨로지 데이터 계통 인터랙티브 캔버스">
@@ -78,7 +78,7 @@
     </div>
     <div class="cat-webgl-readout" id="catKgReadout" role="status" aria-live="polite">
       <span>선택 개념: <strong id="catKgSelectedName">Resource (ObjectType)</strong> · <span id="catKgSelectedMeta">클라우드 인프라 클러스터 · 직접 관계 5건</span></span>
-      <span class="cat-runtime-src">governance/panels/ontology.html · 06-load-live-ontology-explore.js</span>
+      <span class="cat-runtime-src">governance/panels/ontology.html · ontology/02-relations.js</span>
     </div>
   </article>
 
@@ -136,12 +136,12 @@
     <article class="cat-webgl-card">
       <div class="cat-webgl-head">
         <div class="cat-webgl-title-col">
-          <h4 class="cat-webgl-title">4. 시스템 구성도 · 변경 영향 반경 (Blast Radius Hop Ring)</h4>
+          <h4 class="cat-webgl-title">4. 시스템 구성도 · 변경 영향 범위 (Blast Radius Hop Ring)</h4>
           <p class="cat-webgl-sub">실제 <code class="inline-code">/governance/blast-radius</code> 및 <code class="inline-code">/governance/architecture</code>의 동심원 1-Hop/2-Hop 파급 시뮬레이터입니다.</p>
         </div>
         <span class="cat-runtime-src">governance/panels/blast-radius.html</span>
       </div>
-      <svg class="cat-blast-svg" id="catBlastSvg" viewBox="0 0 520 240" role="img" aria-label="변경 영향 반경 동심원 그래프">
+      <svg class="cat-blast-svg" id="catBlastSvg" viewBox="0 0 520 240" role="img" aria-label="변경 영향 범위 동심원 그래프">
         <circle cx="260" cy="120" r="102" fill="none" stroke="var(--cs-hairline-strong)" stroke-dasharray="4 4"/>
         <circle cx="260" cy="120" r="58" fill="none" stroke="var(--sig-sre)" stroke-opacity="0.55" stroke-dasharray="3 3"/>
         <line x1="260" y1="120" x2="210" y2="82" stroke="var(--sig-sre)" stroke-width="1.6"/>

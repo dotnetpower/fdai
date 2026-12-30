@@ -697,7 +697,7 @@ function OverviewBody({
           {
             key: "t0_share",
             label: t("overview.tier.label"),
-            aliases: ["T0 share", "deterministic share", "T0 비율", "결정론 비율"],
+            aliases: ["T0 share", "deterministic share", "T0 비율", "규칙 처리 비율"],
             value: t0Share,
             group: "overview",
           },

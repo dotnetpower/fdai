@@ -3540,7 +3540,7 @@
       ],
       "benefits": {
         "en": "Security drift can be assessed against an agreed reference.",
-        "ko": "합의된 기준에 따라 보안 드리프트를 평가할 수 있습니다."
+        "ko": "합의된 기준에 따라 보안 설정이 기준과 다른지 평가할 수 있습니다."
       },
       "cautions": [
         {
@@ -3682,7 +3682,7 @@
           {
             "detail": {
               "en": "Security drift can be assessed against an agreed reference.",
-              "ko": "합의된 기준에 따라 보안 드리프트를 평가할 수 있습니다."
+              "ko": "합의된 기준에 따라 보안 설정이 기준과 다른지 평가할 수 있습니다."
             },
             "id": "outcome",
             "label": {

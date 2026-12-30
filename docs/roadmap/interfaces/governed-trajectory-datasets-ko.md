@@ -14,7 +14,7 @@ translation_revised: 2026-11-30
 > 남아 있습니다. 데이터셋을 만들거나 내보내거나 확인하거나 지우는 코드가 없고, 목록을 보여주는 경로도
 > 없으며, `fdaictl`에는 `trajectory` 명령이 없습니다. 아래 내용은 모두 설계입니다.
 
-> 데이터셋 내보내기는 근거를 다루는 작업입니다. 모델을 학습시키거나 기능을 승격하지 않습니다.
+> 데이터셋 내보내기는 근거를 다루는 작업입니다. 모델을 학습시키거나 기능을 실제 적용으로 전환하지 않습니다.
 
 제거된 Python 구현은 [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/governed-trajectory-datasets-ko.md)에서 볼 수 있습니다.
 
@@ -22,7 +22,7 @@ translation_revised: 2026-11-30
 
 내보내기 경로는 원본 프로바이더를 호출하기 전에 principal, 용도, 접근 범위를 승인합니다. 이후
 변경할 수 없는 출처 스냅샷을 정본 순서로 조인하고, 모든 변환 결과 기록을 스캔하고,
-결정론적 JSONL을 스트리밍한 다음 데이터 파일과 매니페스트가 모두 완료된 경우에만 게시합니다.
+규칙 기반 JSONL을 스트리밍한 다음 데이터 파일과 매니페스트가 모두 완료된 경우에만 게시합니다.
 
 ![한눈에 보는 설계. 주요 단계는 Purpose + access scope, Authorize, Immutable source snapshots, Canonical join + projection, Secret, identifier, injection scan, JSONL + checksums + manifest, Quarantine metadata, Offline validate + replay check, Human review, Norns aggregate intake입니다.](../../diagrams/generated/fdai-roadmap-interfaces-governed-trajectory-datasets-01.ko.svg)
 
@@ -81,7 +81,7 @@ raw cloud 페이로드, 첨부를 차단합니다. JSON이 아닌 값과 oversiz
 권한 확인이 먼저입니다. 사람, 범위, 목적을 함께 확인하고, 허용되지 않은 조합이면 어떤 출처도 읽지 않습니다.
 시간, 분야, 작업 유형, 계층, 결과, 근거 프로필 필터는 서버에서 적용합니다.
 
-## 결정론적 내보내기
+## 규칙 기반 내보내기
 
 키를 정렬한 JSON 기록을 한 줄에 하나씩 체크섬과 함께 쓰고, 데이터셋 id, 스키마 버전, 목적, 범위 다이제스트,
 건수, 체크섬을 담은 별도 목록 파일을 씁니다. 둘 다 완성된 뒤에만 최종 이름을 붙입니다. 오류, 취소, 빈
@@ -103,7 +103,7 @@ raw cloud 페이로드, 첨부를 차단합니다. JSON이 아닌 값과 oversiz
 - 현재 민감정보 제거 및 excerpt 정책과 호환되지 않는 페이로드
 
 `replay_check`는 judge-only입니다. 대응과 순서만 검증하며 도구, 액션, training 작업,
-승격, 실행기를 호출하지 않습니다.
+실제 적용 전환, 실행기를 호출하지 않습니다.
 
 ## 보존과 legal 보류
 
@@ -141,5 +141,5 @@ Norns는 검토된 요약만 받습니다. 검토 영수증, 목록 체크섬, �
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/interfaces/governed-trajectory-datasets.md) |
 | 모듈 및 DI 경계 | [프로젝트 구조](../architecture/project-structure-ko.md) |
 | 읽기 전용 운영자 표면 | [오퍼레이터 콘솔](operator-console-ko.md) |
-| Norns 역할과 권한 | [에이전트 판테온](../agents/agent-pantheon-ko.md) |
+| Norns 역할과 권한 | [FDAI 에이전트](../agents/agent-pantheon-ko.md) |
 | 감사 및 신원 control | [보안 및 ID](../architecture/security-and-identity-ko.md) |

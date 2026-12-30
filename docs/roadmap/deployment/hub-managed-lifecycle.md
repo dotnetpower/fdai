@@ -1547,6 +1547,7 @@ configuration tables belong to [Lifecycle Configuration](lifecycle-configuration
 | To learn about | Read |
 |----------------|------|
 | Decision record | [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance.md) |
+| Vulnerability lists without internet access | [Vulnerability Data Package](vulnerability-data-package.md) |
 | Self-upgrade failures and recovery | [Failure analysis](hub-managed-lifecycle-self-upgrade.md) |
 | Entitlement and Trial continuity | [Entitlement decision](hub-managed-lifecycle-entitlement.md) |
 | Configuration layers, packages, and secrets | [Lifecycle Configuration](lifecycle-configuration.md) |

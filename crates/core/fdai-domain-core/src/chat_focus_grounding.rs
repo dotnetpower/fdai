@@ -496,6 +496,7 @@ pub fn is_non_resource_concept_label(label: &str) -> bool {
                 | "maintenance window"
                 | "deployment safety"
                 | "드라이런"
+                | "미리 실행"
                 | "dry-run"
         )
 }

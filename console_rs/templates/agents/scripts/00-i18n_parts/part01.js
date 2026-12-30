@@ -27,14 +27,14 @@
 
     // Panel 1: Agents (constellation, roster, table, cards, live pulse)
     "15개 에이전트 목록 표": "15-agent roster table",
-    "15개 판테온 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.":
+    "15개 FDAI 에이전트 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.":
       "Checking 15-agent Pantheon live status · Click a node to inspect role and recent work.",
-    "15개 판테온 실시간 활동 요약": "15-agent Pantheon live activity summary",
+    "15개 FDAI 에이전트 실시간 활동 요약": "15-agent Pantheon live activity summary",
     "실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 연한 테두리: 미관측 또는 상태 미확인":
       "Solid: reporting line · Flowing: live active path · Muted border: unobserved or unconfirmed",
     "노드 클릭 시 상세 드로어 열기": "Click a node to open the detail drawer",
     "실시간 동기화 확인 중": "Checking live sync",
-    "실시간 판테온 동기화": "Live Pantheon sync",
+    "실시간 FDAI 에이전트 동기화": "Live Pantheon sync",
     "클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑":
       "Click to connect/pause live stream · Hover for last 3 briefings",
     "클릭 시 연결 전환": "Click to toggle stream",
@@ -48,9 +48,9 @@
     "스트림 중단 · 클릭하여 재연결": "Stream disconnected · Click to reconnect",
     "연결 대기 · 클릭 재연결": "Waiting to connect · Click to reconnect",
     "SSE 재연결 중단 · 클릭하여 복구": "SSE reconnect stopped · Click to recover",
-    "실시간 판테온 동기화 대기 (미측정)":
+    "실시간 FDAI 에이전트 동기화 대기 (미측정)":
       "Live Pantheon sync pending (not measured)",
-    "실시간 판테온 활동 수신 대기 중입니다.": "Waiting for live Pantheon activity.",
+    "실시간 FDAI 에이전트 활동 수신 대기 중입니다.": "Waiting for live Pantheon activity.",
     "에이전트 실시간 스트림을 일시정지했습니다.": "Paused the agent live stream.",
     "에이전트 실시간 스트림에 다시 연결합니다.": "Reconnecting to the agent live stream.",
     "운영 DB 연결이 일시적으로 응답하지 않습니다. 15개 에이전트 정적 역할 정의는 계속 탐색할 수 있습니다.":
@@ -175,13 +175,13 @@
     "누락 도구": "Missing tools",
     "누락/조건 키": "Missing/condition keys",
     "게시자 · 버전": "Publisher · Version",
-    "권한 승격": "Promotion",
+    "권한 상승": "Promotion",
     "허용 에이전트": "Allowed agents",
     "참여 에이전트": "Participating agents",
     "담당 에이전트 없음": "No agent",
     "기능 ID": "Capability ID",
     "기능 원본 ID": "Raw capability ID",
-    "승격 계약 상태": "Promotion contract status",
+    "실제 적용 전환 계약 상태": "Promotion contract status",
     "입력 형식 명세": "Input schema",
     "스킬 스키마": "Skill schema",
     "지원 기능 스키마": "Capability schema",
@@ -191,7 +191,7 @@
     "운영 이력(Audit)에서 열기": "Open in Audit Ledger",
     "분산 추적(Trace)에서 열기": "Open in Distributed Traces",
     "승인 요청 대기열에서 보기": "View in Approval Queue",
-    "자동화 승격 심사 보기": "View Promotion Reviews",
+    "자동화 실제 적용 심사 보기": "View Promotion Reviews",
     "워크플로 편집기에서 보기": "View in Workflow Editor",
     "담당자 · 인수인계에서 관리": "Manage in Handover",
     "작업 단계 고유 링크": "Step deep link",
@@ -312,21 +312,21 @@
     "전용 테스트 범위 외 실행 금지": "Prohibited outside dedicated test scope",
     "운영 구독 직접 주입 차단": "Blocks production fault injection",
     "상태 미확인 시 0으로 표시하지 않음": "Never displays 0 when unconfirmed",
-    "미사용 (결정론 조정)": "Unused (deterministic arbitration)",
-    "미사용 (결정론 수집)": "Unused (deterministic collection)",
-    "미사용 (결정론 감지)": "Unused (deterministic detection)",
+    "미사용 (규칙 기반 조정)": "Unused (deterministic arbitration)",
+    "미사용 (규칙 기반 수집)": "Unused (deterministic collection)",
+    "미사용 (규칙 기반 감지)": "Unused (deterministic detection)",
     "Hot-Path 검증 추론(T2 잔여 모호성 한정)": "Hot-Path verifier reasoning (T2 residual ambiguity only)",
-    "미사용 (결정론 승인 게이트)": "Unused (deterministic approval gate)",
-    "미사용 (결정론 실행)": "Unused (deterministic execution)",
-    "미사용 (결정론 검증)": "Unused (deterministic verification)",
+    "미사용 (규칙 기반 승인 게이트)": "Unused (deterministic approval gate)",
+    "미사용 (규칙 기반 실행)": "Unused (deterministic execution)",
+    "미사용 (규칙 기반 검증)": "Unused (deterministic verification)",
     "Hot-Path 서술 렌더링": "Hot-Path narrative rendering",
-    "미사용 (결정론 해시 체인)": "Unused (deterministic hash chain)",
-    "미사용 (결정론 카탈로그)": "Unused (deterministic catalog)",
+    "미사용 (규칙 기반 해시 체인)": "Unused (deterministic hash chain)",
+    "미사용 (규칙 기반 카탈로그)": "Unused (deterministic catalog)",
     "미사용 (인덱스 저장소)": "Unused (index store)",
     "Off-Path 회고 분석": "Off-Path retrospective analysis",
-    "미사용 (결정론 FinOps)": "Unused (deterministic FinOps)",
+    "미사용 (규칙 기반 FinOps)": "Unused (deterministic FinOps)",
     "미사용 (통계 예측 모델)": "Unused (statistical forecast model)",
-    "미사용 (결정론 시나리오)": "Unused (deterministic scenario)",
+    "미사용 (규칙 기반 시나리오)": "Unused (deterministic scenario)",
 
     // Panel 3: Handover
     "담당자 현황 확인 중": "Checking stewardship status",
@@ -455,8 +455,8 @@
 
     // Autonomous Pantheon Deliberations (View 4)
     "에이전트 토론": "Agent Deliberations",
-    "자율 판테온 에이전트 토론": "Autonomous Pantheon Deliberations",
-    "자율 판테온 에이전트 토론 및 멘션 이력": "Autonomous Pantheon Deliberations & @Mention Thread",
+    "자율 FDAI 에이전트 토론": "Autonomous Pantheon Deliberations",
+    "자율 FDAI 에이전트 토론 및 멘션 이력": "Autonomous Pantheon Deliberations & @Mention Thread",
     "기존 감시·운영 경로를 방해하지 않는 오프패스 읽기 전용 토론입니다. 오전·주간·월간·상황(알림 미응답) 주기로 15개 에이전트가 근거 기반으로 협업하며, 필요 시 Odin 중재 하에 다른 에이전트를 @멘션해 사실 정보를 조회합니다.":
       "Off-path read-only deliberations that never disrupt active watch or ops paths. The 15 agents collaborate on Morning, Weekly, Monthly, and Situational (unanswered alert) cadences, using Odin-mediated @mentions for grounded fact queries.",
     "토큰 예산 확인 중": "Checking Token Budget",
@@ -551,8 +551,8 @@
     "읽기 전용 · 자동 실행 0건": "Read-Only · 0 Auto-Executions",
     "발굴된 핵심 리스크": "Key Risks Identified",
     "연결된 핵심 근거 · 리스크": "Linked Evidence & Risks",
-    "실행 가능한 권고 (승인 필요)": "Actionable Recommendations (Approval Required)",
-    "산출물 초안 · 권고 (승인 필요)": "Draft Artifacts & Recommendations (Approval Required)",
+    "실행 가능한 권장 사항 (승인 필요)": "Actionable Recommendations (Approval Required)",
+    "산출물 초안 · 권장 사항 (승인 필요)": "Draft Artifacts & Recommendations (Approval Required)",
     "참여 에이전트 대화 이력 및 @멘션 체인": "Participant Thread & @Mention Chain",
     "오프패스 읽기 전용 그룹 토론 · 오전·주간·월간·상황 주기 · Odin 중재 @멘션":
       "Off-path read-only group chat · Morning/Weekly/Monthly/Situational · Odin-mediated @mentions",
@@ -591,8 +591,8 @@
     "현재 토론 주제를 상위 모델(Frontier/혼합 교차 검증)로 심화 재토론합니다":
       "Re-run this topic with Frontier & Mixed-Model cross-verification",
     "토론 실효성 · 누적 성과 (ROI)": "Deliberation Effectiveness & ROI",
-    "4. 상위 모델 자동 승격 · 혼합 모델 교차 검증": "4. Model Escalation & Mixed-Model Cross-Critique",
-    "자동 승격 활성화": "Enable Auto-Escalation",
+    "4. 상위 모델 자동 전환 · 혼합 모델 교차 검증": "4. Model Escalation & Mixed-Model Cross-Critique",
+    "자동 전환 활성화": "Enable Auto-Escalation",
     "비평 턴 이종 모델 교차 검증 (Mixed-Model Critic)": "Mixed-Model Critic on peer review turns",
     "이견 발생 시 Round 4 Odin 상위 모델 중재": "Round 4 Odin escalated arbitration on conflict",
     "상위 모델 최대 예산 비중 (%)": "Max Escalated Budget Share (%)",
@@ -614,7 +614,7 @@
     "지금 1회 실행": "Run Once Now",
     "토론 설정 드로어 닫기": "Close deliberation drawer",
     "선택 메모 (운영 초점 · 비밀값 입력 금지)": "Optional Focus Note (No Secrets)",
-    "판테온 에이전트들이 토론을 진행하고 있습니다...": "Pantheon agents are deliberating...",
+    "FDAI 에이전트들이 토론을 진행하고 있습니다...": "Pantheon agents are deliberating...",
     "라운드 빠른 이동": "Jump to round",
     "참여 에이전트 발언 강조 필터": "Filter & highlight speaker turns",
     "4대 주기 실측 토큰 측정표": "4-Cadence Empirical Token Benchmark Table",
@@ -729,7 +729,7 @@
 
     // Panel 5: Skills
     "도구 카탈로그 확인 중": "Checking tool catalog",
-    "Live · 도구 카탈로그 확인 중... · 권한 승격: 해당 없음":
+    "Live · 도구 카탈로그 확인 중... · 권한 상승: 해당 없음":
       "Live · Checking tool catalog... · Promotion: N/A",
     "수집된 도구(스킬) 카탈로그 데이터가 없습니다 (미측정).":
       "No skill catalog data collected (not measured).",
@@ -762,7 +762,7 @@
     "목록 등록됨": "Declared in catalog",
     "선언됨": "Declared",
     "기본 연결": "Default binding",
-    "이벤트 버스 바인딩됨": "Event-bus bound",
+    "이벤트 버스 연결됨": "Event-bus bound",
     "관측 연결됨": "Observation connected",
     "관측 연결됨 (99.2%)": "Observation connected (99.2%)",
     "미연결 (커넥터 설정 대기)": "Disconnected (awaiting connector setup)",
@@ -776,9 +776,9 @@
     "해당 없음 (진단 전용)": "N/A (diagnostics only)",
     "Enforce 적용됨 (읽기 전용 관측)": "Enforce active (read-only observation)",
     "Enforce 적용됨 (읽기 전용)": "Enforce active (read-only)",
-    "Shadow → 심사 대기 (Enforce 미승격)": "Shadow → Pending review (not promoted to Enforce)",
+    "Shadow → 심사 대기 (Enforce 전)": "Shadow → Pending review (not promoted to Enforce)",
     "Shadow 모의 검증 중": "Shadow simulation active",
-    "Shadow 자문 전용 (삭제 미승격)": "Shadow advisory only (deletion not promoted)",
+    "Shadow 자문 전용 (삭제는 실제 적용 전)": "Shadow advisory only (deletion not promoted)",
     "지원 기능": "Capability",
     "등록된 지원 기능이 없습니다.": "No registered capabilities.",
     "등록된 지원 기능입니다.": "Registered capability.",
@@ -806,7 +806,7 @@
     "기록 완료": "Recorded",
     "관찰 기록": "Shadow recorded",
     "관찰 전용 모드 (실제 변경 미실행)": "Shadow mode (no actual mutation)",
-    "권고 전용": "Advisory only",
+    "권장만 표시": "Advisory only",
     "실행 유보": "Abstained",
     "자동 허용": "Auto-allowed",
     "정책 차단": "Policy denied",
@@ -816,7 +816,7 @@
     "미해결 탐지": "Open finding",
     "규칙 유사도 평가": "Rule similarity evaluation",
     "신뢰 경로 판정": "Trust-path routing",
-    "결정론 규칙": "Deterministic rule",
+    "정해진 규칙": "Deterministic rule",
     "검증 추론": "Verifier reasoning",
     "보안·거버넌스 정책에 의해 차단됨": "Blocked by security/governance policy",
     "고위험 또는 변경 수반 작업으로 담당자 승인 필요":
@@ -832,7 +832,7 @@
     // Action & actor dictionaries (H.action / H.actor / STEP_SHORT_KO)
     "제어 루프 규칙·위험 평가": "Control-loop rule & risk evaluation",
     "증거 보수 판단 (실행 유보)": "Conservative evidence judgment (abstain)",
-    "결정론 규칙 일치 확인": "Deterministic rule match",
+    "정해진 규칙 일치 확인": "Deterministic rule match",
     "잔여 모호성 검증 추론": "Residual ambiguity verifier reasoning",
     "통합 위험 게이트 판정": "Unified risk-gate evaluation",
     "인수인계 준비 상태 관측": "Handover readiness observed",
@@ -845,7 +845,7 @@
     "온톨로지 대화 근거 갱신": "Ontology dialogue evidence refreshed",
     "배포 환경 관측 갱신": "Deployment observation refreshed",
     "원인 분석 가설 수립": "RCA hypothesis formed",
-    "원인 가설 수립": "RCA hypothesis",
+    "원인 추정": "RCA hypothesis",
     "승인 알림 전달 대기": "Approval notification pending",
     "승인 알림 대기": "Approval alert pending",
     "원천 이벤트 정규화": "Raw event normalized",
@@ -957,10 +957,10 @@
     "조정 결정": "Arbitration Decision",
     "운영 이벤트": "Operational Event",
     "변경 기록": "Change Record",
-    "구성 편차": "Configuration Drift",
+    "구성 편차": "Settings changed from the baseline",
     "예측 결과 검증": "Forecast Outcome",
     "근거 검색 검증": "Retrieval Validation",
-    "증거 충돌 기록": "Evidence Conflict",
+    "서로 맞지 않는 근거": "Evidence that does not agree",
     "복구 효과 관측": "Recovery Effect Observation",
     "보안 이벤트": "Security Event",
     "조정 요청": "Arbitration Request",
@@ -1121,7 +1121,7 @@
     "미연결 디스크·미할당 공용 IP 등 입증된 유휴 리소스를 안전하게 삭제합니다.":
       "Safely deletes verified idle resources such as unattached disks and unused public IPs.",
     "장애 대응 후속 과제 등록": "Create Incident Follow-up Issue",
-    "원인 분석 권고안을 추적 가능한 장애 대응 후속 이슈로 등록합니다.":
+    "원인 분석 권장안을 추적 가능한 장애 대응 후속 이슈로 등록합니다.":
       "Logs RCA recommendations as trackable follow-up issues.",
     "보안 개선 후속 이슈 등록": "Create Security Follow-up Issue",
     "미달된 보안 지표에 대한 추적 이슈와 보완 과제를 등록합니다.":
@@ -1147,16 +1147,16 @@
     "경보 설정 원복 제안": "Propose Alert Config Rollback",
     "이전 승인 계획에서 바뀐 경보 설정만 조건부로 되돌리도록 제안합니다.":
       "Conditionally proposes reverting only alert settings changed in a prior approved plan.",
-    "작업 모드 운영자 승격": "Promote Action Mode",
-    "책임자가 서명한 승인으로 작업 실행 모드를 단계적으로 승격합니다.":
+    "작업 모드 운영자 실제 적용 전환": "Promote Action Mode",
+    "책임자가 서명한 승인으로 작업 실행 모드를 단계적으로 전환합니다.":
       "Stepwise promotion of action execution mode via signed owner approval.",
-    "작업 유형 운영 승격": "Promote Action Type",
-    "검증된 승격 증적을 바탕으로 작업 유형의 실행 모드를 전환합니다.":
+    "작업 유형 운영 전환": "Promote Action Type",
+    "검증된 실제 적용 증적을 바탕으로 작업 유형의 실행 모드를 전환합니다.":
       "Transitions action-type execution mode based on verified promotion evidence.",
-    "검증 조회 바인딩 승격": "Promote Verified Read Binding",
-    "독립 검증을 통과한 타입별 조회 연결을 운영에 승격합니다.":
+    "검증 조회 연결 실제 적용 전환": "Promote Verified Read Binding",
+    "독립 검증을 통과한 타입별 조회 연결을 운영에 적용합니다.":
       "Promotes typed read bindings that passed independent verification.",
-    "영향 예측 모델 승격": "Promote Impact Forecast Model",
+    "영향 예측 모델 실제 적용 전환": "Promote Impact Forecast Model",
     "소유자 승인을 거친 그래프 영향 모델을 운영에 반영합니다.":
       "Promotes an owner-approved graph impact model to operations.",
     "운영자 역할 권한 부여": "Grant Operator Role",
@@ -1260,10 +1260,10 @@
     "대상 리소스의 읽기 전용 심층 조사를 수행하고 타임라인을 저장합니다.":
       "Runs read-only deep investigation on a target resource and saves its timeline.",
     "교차 리소스 원인 분석": "Cross-Resource RCA",
-    "요청 즉시 연관 리소스를 조사해 원인 분석과 우선순위 권고안을 도출합니다.":
+    "요청 즉시 연관 리소스를 조사해 원인 분석과 우선순위 권장안을 도출합니다.":
       "Investigates related resources on demand to derive RCA and prioritized recommendations.",
     "원인 분석 종합 보고서 작성": "Generate Comprehensive RCA Report",
-    "타임라인·상관 분석·우선순위 권고안을 제한 시간 내에 보고서로 정리합니다.":
+    "타임라인·상관 분석·우선순위 권장안을 제한 시간 내에 보고서로 정리합니다.":
       "Compiles timeline, correlation, and prioritized recommendations within a time budget.",
     "장애 대응 계획 작성": "Author Incident Response Plan",
     "우선순위·영향 범위·롤백 조건을 포함한 운영 계획을 작성합니다.":
@@ -1277,16 +1277,16 @@
     "부하 포화 예측 신호에 따라 선제적 용량 확장을 제안합니다.":
       "Proposes proactive capacity expansion from saturation forecast signals.",
     "위험도 기반 담당자 승인 강제": "Enforce Risk-Based Human Approval",
-    "결정론 정책·위험도·권한·승인 게이트를 통과해야만 변경을 허용합니다.":
+    "규칙 기반 정책·위험도·권한·승인 게이트를 통과해야만 변경을 허용합니다.":
       "Permits mutations only after passing deterministic policy, risk, RBAC, and approval gates.",
     "검토 · 자율 실행 모드 판정": "Determine Autonomy Execution Mode",
-    "승격 상태·정책·위험도·증거·권한에 따라 자율 수준을 결정합니다.":
+    "실제 적용 상태·정책·위험도·증거·권한에 따라 자율 수준을 결정합니다.":
       "Determines autonomy level from promotion status, policy, risk, evidence, and authority.",
     "거버넌스 Azure 변경 적용": "Apply Governed Azure Mutation",
     "사전 검증·잠금·롤백·승인이 포함된 등록 작업으로만 Azure를 변경합니다.":
       "Mutates Azure only via registered actions with dry-run, lock, rollback, and approval.",
     "거버넌스 쿠버네티스 작업": "Governed Kubernetes Operations",
-    "등록된 kubectl 진단과 승격된 안전 조치만 제한적으로 수행합니다.":
+    "등록된 kubectl 진단과 실제 적용으로 전환된 안전 조치만 제한적으로 수행합니다.":
       "Runs only registered kubectl diagnostics and promoted safe actions.",
     "실시간 헬스 점검과 위험 평가를 거쳐 안전하게 축소합니다.":
       "Safely scales down after live health checks and risk assessment.",
@@ -1417,7 +1417,7 @@
       "Normalized 92.4% nodepool CPU spike metric and published to event bus",
     "EWMA + 14일 주기 모델 기준 +5분 내 노드풀 98% 포화 예측 자문":
       "Forecasted 98% nodepool saturation within +5m (EWMA + 14d cycle)",
-    "영향 반경 1개 초과로 자동 실행 차단, 담당자 승인 판정 발행":
+    "영향 범위 1개 초과로 자동 실행 차단, 담당자 승인 판정 발행":
       "Blocked auto-execution (blast radius > 1); issued human approval verdict",
     "상관 작업 중간 상태 해시 사슬 원장 기록 완료":
       "Recorded intermediate correlation state in hash-chained audit ledger",
@@ -1450,9 +1450,9 @@
     "스냅샷 갱신": "Snapshot refreshed",
     "자문 관측 중": "Advisory observed",
     "담당자 에스컬레이션": "Escalated to steward",
-    "용량 자동화 승격 권고": "Capacity automation promotion advisory",
+    "용량 확장 권장": "Capacity increase recommended",
     "복구 대기": "Awaiting recovery",
-    "응답 사후 검토": "Post-response review",
+    "답변 품질 검토": "Answer quality review",
     "정책 활성화 요청": "Policy activation request",
     "규칙 준수 확인": "Rule compliant",
     "+5분 포화 예측": "+5m saturation forecast",
@@ -1463,7 +1463,7 @@
     "Saga · 중간 봉인": "Saga · Mid-seal",
     "Saga · #86639 봉인": "Saga · #86639 sealed",
     "Saga · 기록": "Saga · Recorded",
-    "Forseti · 회수 권고": "Forseti · Revocation advised",
+    "Forseti · 회수 권장 사항": "Forseti · Revocation advised",
     "Forseti · 자문 채택": "Forseti · Advisory adopted",
     "Heimdall · 회복 감지": "Heimdall · Recovery detected",
     "Vidar · 독립 검증": "Vidar · Independent check",
@@ -1475,7 +1475,7 @@
     "사용자 검토 대기": "Awaiting user review",
 
     // Additional UI labels, drawers, tooltips, toasts
-    "권고 · 수행 조치": "Recommended / Executed Actions",
+    "권장 사항 · 수행 조치": "Recommended / Executed Actions",
     "담당자 · 단독 담당 위험 점검": "Stewards · Single-Point Risk Check",
     "담당자: 미측정 · 클릭하여 계약 확인": "Steward: Not measured · Click to inspect contract",
     "대상 미지정": "Unspecified target",
@@ -1534,7 +1534,7 @@
     "A3 고위험": "A3 High",
     "A4 차단": "A4 Denied",
     "승급 상태": "Promotion State",
-    "승격 게이트 →": "Promotion Gates →",
+    "실제 적용 조건 →": "Promotion Gates →",
     "전문 펼치기": "Expand full message",
     "접기": "Collapse",
     "전체 펼치기": "Expand All",
@@ -1586,7 +1586,7 @@
     "관련 도구": "Related tools",
     "기본 내장": "Built in",
     "더 확인할 곳": "More to check",
-    "자동화 승격 심사": "Automation promotion review",
+    "자동화 실제 적용 심사": "Automation promotion review",
     "접근 권한 확인": "Check access",
     "기능 적용 질문": "Ask how to use this",
     "추적 정보": "Tracking details",

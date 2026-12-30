@@ -1,5 +1,5 @@
 //! End-to-End Autonomous Threat-Intelligence Cycle Orchestrator, `POST /threat-intel/run-cycle`
-//! HTTP Route, and Opt-In Periodic Scheduler (`FDAI_THREAT_INTEL_POLL_SECS`).
+//! HTTP Route. `threat_feed_schedule` runs the cycle on the interval of the settings.
 //!
 //! Wires the entire closed loop with zero dead ends:
 //! `JoinSet Parallel Fetch -> CISA KEV / RSS / Atom Parse -> XPIA Quarantine -> Fast-Path Hot-CVE (INV-12)`
@@ -7,8 +7,6 @@
 //! `-> External Benign Backtest + HOT 2-Phase -> DynamicThreatRuleRegistry::register_shadow_rule`.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
-
-use std::time::Duration;
 
 use fdai_contracts::subscription_security::{
     ActivitySignalKind, SecurityActivitySignal, SecurityNode, SecurityNodeKind,
@@ -55,6 +53,7 @@ pub struct ThreatIntelCycleSummary {
     pub feeds_requested: usize,
     pub feeds_succeeded: usize,
     pub feeds_failed: usize,
+    pub failed_hosts: Vec<String>,
     pub quarantined_items: usize,
     pub fast_path_hot_cves_registered: usize,
     pub corroborated_clusters: usize,
@@ -125,7 +124,9 @@ pub async fn run_threat_intel_cycle(
     let mut join_set = tokio::task::JoinSet::new();
     for spec in feeds.iter().take(16).cloned() {
         join_set.spawn(async move {
-            let (raw, host, tier) = fetch_threat_feed_safe(&spec.url, allow_loopback_test).await?;
+            // Only the host: an address can carry a key in its path.
+            let asked = fdai_contracts::outbound_addresses::host_and_port(&spec.url).map_or_else(String::new, |(host, _)| host);
+            let (raw, host, tier) = fetch_threat_feed_safe(&spec.url, allow_loopback_test).await.map_err(|_| asked)?;
             let eff_domain = spec.domain_override.unwrap_or(host);
             let eff_tier = spec.tier_override.unwrap_or(tier);
             Ok::<Vec<QuarantinedThreatItem>, String>(parse_any_threat_feed(
@@ -144,9 +145,11 @@ pub async fn run_threat_intel_cycle(
                 summary.feeds_succeeded += 1;
                 all_items.append(&mut items);
             }
-            _ => {
+            Ok(Err(host)) => {
                 summary.feeds_failed += 1;
+                summary.failed_hosts.push(host);
             }
+            Err(_) => summary.feeds_failed += 1,
         }
     }
     summary.quarantined_items = all_items.len();
@@ -270,6 +273,10 @@ pub async fn run_threat_intel_cycle(
                 body: format!(
                     "INV-12 72h heightened sensitivity window activated for {cve_id} (expires_ms={exp_ms}). Review exposed workloads across all tracked subscriptions."
                 ),
+                korean: Some((
+                    format!("실제 공격에 쓰이는 취약점이 등록됐습니다: {cve_id}"),
+                    String::from("이 취약점에 영향받는 리소스가 있는지 확인하세요."),
+                )),
                 recommended_action: String::from("inspect_affected_workloads_and_apply_mitigation"),
                 requires_hil_approval: true,
             })
@@ -290,44 +297,6 @@ pub(super) async fn handle_run_threat_intel_cycle(
     let allow_loopback = cfg!(test) && req.allow_loopback_test;
     let summary = run_threat_intel_cycle(&state, &req.feeds, allow_loopback).await;
     json_no_store(StatusCode::OK, json!(summary))
-}
-
-/// Opt-in periodic scheduler: active ONLY when `FDAI_THREAT_INTEL_POLL_SECS` (`>= 300`) and
-/// `FDAI_THREAT_INTEL_FEED_URLS` are explicitly configured; default off so tests and air-gapped
-/// environments never initiate unsolicited external network traffic.
-pub fn spawn_threat_intel_scheduler_if_enabled(state: SubscriptionShieldGatewayState) {
-    let poll_secs = fdai_contracts::runtime_settings::var("FDAI_THREAT_INTEL_POLL_SECS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|&s| s >= 300);
-    let urls: Vec<ThreatFeedEndpointSpec> = fdai_contracts::runtime_settings::var("FDAI_THREAT_INTEL_FEED_URLS")
-        .ok()
-        .map(|raw| {
-            raw.split(',')
-                .map(str::trim)
-                .filter(|u| u.starts_with("https://"))
-                .take(12)
-                .map(|u| ThreatFeedEndpointSpec {
-                    url: String::from(u),
-                    domain_override: None,
-                    tier_override: None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let Some(interval_secs) = poll_secs else {
-        return;
-    };
-    if urls.is_empty() || tokio::runtime::Handle::try_current().is_err() {
-        return;
-    }
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
-        loop {
-            ticker.tick().await;
-            let _ = run_threat_intel_cycle(&state, &urls, false).await;
-        }
-    });
 }
 
 #[cfg(test)]

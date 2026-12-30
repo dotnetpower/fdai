@@ -70,7 +70,7 @@
 
   function safeAzureIconPath(rawIcon, kind) {
     const s = String(rawIcon || "").trim();
-    if (s.startsWith("/azure-icons/") && s.endsWith(".svg") && !s.includes("..")) {
+    if (/^\/(azure|vendor)-icons\//.test(s) && s.endsWith(".svg") && !s.includes("..")) {
       return s;
     }
     const map = {
@@ -133,6 +133,8 @@
       "section",
       {
         className: "ed-agui-card",
+        // The console words this card, also when it stands inside an answer.
+        "data-i18n-notes": "",
         "data-agui-surface": String(surface.surface_id || ""),
         "data-agui-kind": String(surface.kind || ""),
         "aria-label": title,
@@ -387,19 +389,15 @@
           )
         );
 
-        // Canvas stage with Ctrl+Scroll zoom, drag pan, and translucent canvas-covering guidance overlay
+        // Canvas stage with Ctrl+Scroll zoom, drag pan, and the shared zoom hint
         const svgWrap = el("div", { className: "ed-agui-svg-wrap ed-agui-canvas-scroll" }, svg);
-        const zoomOverlay = el(
-          "div",
-          { className: "ed-agui-zoom-overlay", "aria-hidden": "true" },
-          el("span", { className: "ed-agui-zoom-overlay-pill" }, t("Ctrl + 스크롤로 확대/축소 · 드래그로 이동", "Hold Ctrl + Scroll to zoom · Drag to pan"))
-        );
+        const zoomKey = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "") ? "⌘" : "Ctrl";
         const cornerHint = el(
           "div",
           { className: "ed-agui-canvas-hint", "aria-hidden": "true" },
-          t("Ctrl + 스크롤 확대/축소 · 드래그 이동", "Ctrl + Scroll zoom · Drag pan")
+          t(`${zoomKey} + 스크롤로 확대/축소`, `${zoomKey} + scroll to zoom`)
         );
-        const canvasStage = el("div", { className: "ed-agui-canvas-stage" }, [svgWrap, zoomOverlay, cornerHint]);
+        const canvasStage = el("div", { className: "ed-agui-canvas-stage" }, [svgWrap, cornerHint]);
 
         const zoomInBtn = el("button", { type: "button", className: "ed-agui-tool-btn", "aria-label": t("확대", "Zoom in") }, "+");
         const zoomOutBtn = el("button", { type: "button", className: "ed-agui-tool-btn", "aria-label": t("축소", "Zoom out") }, "−");
@@ -442,22 +440,17 @@
           }
         };
 
-        let overlayTimer = null;
-        const flashZoomOverlay = () => {
-          zoomOverlay.classList.add("is-visible");
-          if (overlayTimer) window.clearTimeout(overlayTimer);
-          overlayTimer = window.setTimeout(() => zoomOverlay.classList.remove("is-visible"), 1800);
-        };
         svgWrap.addEventListener(
           "wheel",
           (ev) => {
             if (ev.ctrlKey || ev.metaKey) {
               ev.preventDefault();
               ev.stopPropagation();
+              window.FdaiParts?.zoomKnown();
               zoom += ev.deltaY < 0 ? 0.18 : -0.18;
               applyZoom(ev);
             } else {
-              flashZoomOverlay();
+              window.FdaiParts?.zoomFlash(canvasStage);
             }
           },
           { passive: false }
@@ -653,7 +646,7 @@
       const branches = Array.isArray(payload.branches) ? payload.branches : [];
       if (payload.abstained_unknown) {
         bodyWrap.appendChild(
-          el("p", { className: "ed-insight-note" }, t("3-valued 불확실 억제자(Unknown) 감지: 자동 추천을 안전 기권했습니다.", "3-valued Unknown inhibitor detected: automatic recommendation abstained safely."))
+          el("p", { className: "ed-insight-note" }, t("3-valued 불확실 억제자(Unknown) 감지: 자동 권장을 안전 기권했습니다.", "3-valued Unknown inhibitor detected: automatic recommendation abstained safely."))
         );
       }
       const rowH = 38;
@@ -985,7 +978,7 @@
     if (Array.isArray(attachments) && attachments.length) {
       kids.push(el("div", { className: "chat-turn-meta ed-attach" }, `첨부: ${attachments.join(", ")}`));
     }
-    kids.push(el("div", { className: "chat-bubble-user" }, text));
+    kids.push(el("div", { className: "chat-bubble-user", "data-i18n-skip": "" }, text));
     const editBtn = el("button", { type: "button", className: "chat-ghost-action ed-edit-question" }, tUi("고쳐서 다시 묻기", "Edit and ask again"));
     editBtn.addEventListener("click", () => {
       const input = ["cdInput", "chatInput"].map((id) => document.getElementById(id)).find((node) => node && node.offsetParent);

@@ -1,4 +1,5 @@
 pub mod alert_mail;
+pub mod billed_model;
 pub mod cross_tenant_auth;
 pub mod deployed_models;
 mod error_preview;
@@ -421,11 +422,14 @@ impl KeylessAzureAdapter {
         if api_key.is_some_and(|k| !k.trim().is_empty()) {
             return Err("api_key prohibited: Azure AD Keyless Managed Identity only");
         }
+        let mut http = hyper_util::client::legacy::connect::HttpConnector::new();
+        http.enforce_http(false);
+        http.set_connect_timeout(Some(Duration::from_secs(10))); // A blocked network drops the request without a word.
         let https = HttpsConnectorBuilder::new()
             .with_webpki_roots()
             .https_or_http()
             .enable_http1()
-            .build();
+            .wrap_connector(http);
         let http_client = Client::builder(TokioExecutor::new()).build(https);
         Ok(Self {
             token_cache: Arc::new(RwLock::new(BTreeMap::new())),
@@ -702,7 +706,7 @@ impl KeylessAzureAdapter {
             "fdai-cloud-stream-adapter",
             corr_id,
             fdai_domain_core::llm_guardrails::LlmWorkloadProfile::InteractiveChat,
-            &cfg.deployment,
+            &self.billed_model(cfg).await,
             system_prompt.len().saturating_add(user_prompt.len()),
             2_048,
         )
@@ -988,13 +992,8 @@ impl KeylessAzureAdapter {
         let total_tokens = acc
             .total_tokens
             .or_else(|| acc.prompt_tokens.zip(acc.completion_tokens).map(|(p, c)| p.saturating_add(c)));
-        gov_lease.finish_with_usage(
-            acc.prompt_tokens,
-            acc.completion_tokens,
-            acc.reasoning_tokens,
-            acc.text.len(),
-            true,
-        );
+        gov_lease.answered_by(acc.model.as_deref());
+        gov_lease.finish_with_usage(acc.prompt_tokens, acc.completion_tokens, acc.reasoning_tokens, acc.text.len(), true);
         Ok(ChatCompletionResult {
             text: acc.text,
             model: acc.model.unwrap_or_else(|| cfg.deployment.clone()),
@@ -1028,7 +1027,7 @@ impl KeylessAzureAdapter {
             .unwrap_or_else(|| derive_prompt_cache_key("chat", &cfg.deployment, user_prompt));
         let mut gov_lease = llm_governor::admit_adapter_call(
             "fdai-cloud-adapter", corr_id, fdai_domain_core::llm_guardrails::LlmWorkloadProfile::InteractiveChat,
-            &cfg.deployment, system_prompt.len().saturating_add(user_prompt.len()), max_tokens_override.unwrap_or(2_048),
+            &self.billed_model(cfg).await, system_prompt.len().saturating_add(user_prompt.len()), max_tokens_override.unwrap_or(2_048),
         ).await?;
         let bearer = match self.acquire_bearer_token("https://cognitiveservices.azure.com", cfg.token_endpoint_override.as_deref()).await {
             Ok(b) => b,
@@ -1313,6 +1312,7 @@ impl KeylessAzureAdapter {
             .and_then(serde_json::Value::as_u64);
         let total_tokens = v.pointer("/usage/total_tokens").and_then(serde_json::Value::as_u64)
             .or_else(|| prompt_tokens.zip(completion_tokens).map(|(p, c)| p.saturating_add(c)));
+        gov_lease.answered_by(v.get("model").and_then(serde_json::Value::as_str));
         gov_lease.finish_with_usage(prompt_tokens, completion_tokens, reasoning_tokens, content.len(), true);
         Ok(ChatCompletionResult {
             text: content,
@@ -1345,7 +1345,7 @@ impl KeylessAzureAdapter {
         let raw_payload_str = payload.to_string();
         let mut raw_lease = llm_governor::admit_adapter_call(
             "fdai-raw-passthrough", derive_prompt_cache_key("raw", &cfg.deployment, &raw_payload_str),
-            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab, &cfg.deployment, raw_payload_str.len(), clamped_cap,
+            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::BenchmarkLab, &self.billed_model(cfg).await, raw_payload_str.len(), clamped_cap,
         ).await?;
         let bearer = match self.acquire_bearer_token("https://cognitiveservices.azure.com", cfg.token_endpoint_override.as_deref()).await {
             Ok(b) => b,
@@ -1498,6 +1498,7 @@ impl KeylessAzureAdapter {
         let pt = parsed.pointer("/usage/prompt_tokens").and_then(serde_json::Value::as_u64);
         let ct = extract_cached_tokens_from_usage(&parsed);
         record_cloud_prompt_cache_usage(pt, ct);
+        raw_lease.answered_by(parsed.get("model").and_then(serde_json::Value::as_str));
         raw_lease.finish_with_usage(pt, parsed.pointer("/usage/completion_tokens").and_then(serde_json::Value::as_u64), parsed.pointer("/usage/completion_tokens_details/reasoning_tokens").and_then(serde_json::Value::as_u64), text.len(), true);
         Ok(parsed)
     }
@@ -1516,7 +1517,7 @@ impl KeylessAzureAdapter {
         let stream_cap: u32 = if fdai_domain_core::llm_guardrails::LlmTier::from_model_or_profile(&dep_lc) == fdai_domain_core::llm_guardrails::LlmTier::T2Reasoning { 4_096 } else { 2_048 };
         let mut stream_lease = llm_governor::admit_adapter_call(
             "fdai-stream-adapter", derive_prompt_cache_key("stream", &cfg.deployment, user_prompt),
-            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::InteractiveChat, &cfg.deployment,
+            fdai_domain_core::llm_guardrails::LlmWorkloadProfile::InteractiveChat, &self.billed_model(cfg).await,
             system_prompt.len().saturating_add(user_prompt.len()), stream_cap,
         ).await?;
         let bearer = match self.acquire_bearer_token("https://cognitiveservices.azure.com", cfg.token_endpoint_override.as_deref()).await {
@@ -1877,7 +1878,9 @@ async fn fetch_az_cli_token(resource: &str) -> Result<CachedToken, String> {
         .ok_or_else(|| String::from("missing accessToken"))?
         .to_string();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    Ok(CachedToken { access_token: token, expires_at_epoch: now + 1800 })
+    // Azure CLI gives a stored token again until shortly before its end.
+    let expires_at_epoch = json.get("expires_on").and_then(serde_json::Value::as_u64).unwrap_or(now + 1800);
+    Ok(CachedToken { access_token: token, expires_at_epoch })
 }
 
 impl KeylessCloudPort for KeylessAzureAdapter {

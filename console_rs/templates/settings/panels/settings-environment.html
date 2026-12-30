@@ -1,5 +1,10 @@
           <section class="panel-view" data-panel-id="settings-environment" data-parts data-hub-root="settings-general" data-panel-title="실행 환경 · 수집기" data-panel-summary="수집기가 자료를 모으고 있는지, 설치 정보와 서비스 환경변수" hidden>
               <div class="settings-body sl-body-wide sl-setup">
+                <div class="cs-subtabs" role="tablist" aria-label="실행 환경 나누어 보기" id="slEnvSubtabs">
+                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slEnvPanel-runtime" data-env-view="runtime"><span data-i18n-en="Runtime environment">실행 환경</span></button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" tabindex="-1" aria-controls="slVulnData" data-env-view="vulnerability-data"><span data-i18n-en="Vulnerability data">취약점 자료</span></button>
+                </div>
+                <div id="slEnvPanel-runtime" role="tabpanel" data-env-panel="runtime" class="fp-stack">
                 <div id="slEnvFigures" data-i18n-skip role="status" aria-live="polite"></div>
                 <div class="fp-split sl-env-stack">
                   <section class="fp-card" aria-labelledby="slCollectorSectionTitle">
@@ -34,6 +39,7 @@
                     <div class="fp-card-head"><h3 id="slEnvInstallTitle">설치 정보</h3></div>
                     <dl class="fp-card-body sl-facts" id="slEnvLifecycleBody" data-i18n-skip></dl>
                     <p class="fp-card-body sl-soft" id="slEnvTzLegend">표시 기준 시각: KST (한국 표준시)</p>
+                    <p class="fp-card-body sl-soft" id="slEnvSoftwareLicense" data-i18n-skip><span class="fdai-text-ko">FDAI는 Business Source License 1.1로 제공됩니다. 운영 환경에서 사용하려면 FDAI 기여자의 상용 라이선스가 필요합니다.</span><span class="fdai-text-en">FDAI is provided under the Business Source License 1.1. Production use requires a commercial license from the FDAI contributors.</span> <a href="https://github.com/dotnetpower/fdai/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><span class="fdai-text-ko">라이선스 전문</span><span class="fdai-text-en">License text</span></a></p>
                   </section>
                 </div>
                 <section class="settings-group" aria-labelledby="slEnvVarTitle" data-i18n-skip>
@@ -51,5 +57,7 @@
                   <div id="slEnvVarNotes"></div>
                   <div id="slEnvVarList" class="sl-envvar-list"></div>
                 </section>
+                </div>
+                <div id="slVulnData" role="tabpanel" data-env-panel="vulnerability-data" class="fp-stack" data-i18n-skip hidden></div>
               </div>
           </section>

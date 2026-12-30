@@ -73,10 +73,16 @@ pub fn unavailable_read_reason(norm_path: &str) -> Option<&'static str> {
     }
 }
 
+/// 501 when nothing here implements the read, so nobody takes it for a fault of the service.
+#[must_use]
+pub fn unavailable_read_status(reason: &str) -> u16 {
+    if reason == "not_implemented" { 501 } else { 503 }
+}
+
 #[must_use]
 pub fn unavailable_read_body(norm_path: &str, reason: &str) -> Value {
     json!({
-        "error": { "status": 503, "message": "This read has no measured source." },
+        "error": { "status": unavailable_read_status(reason), "message": "This read has no measured source." },
         "detail": "This read has no measured source.",
         "endpoint": norm_path,
         "measurement_state": "not-measured",
@@ -541,10 +547,12 @@ mod tests {
             assert_eq!(reason, "not_implemented", "{path}");
             let body = unavailable_read_body(path, reason);
             assert_eq!(body["measurement_state"], "not-measured");
+            assert_eq!(body["error"]["status"], 501, "{path}");
             for invented in ["items", "tasks", "total", "count", "unread_count", "available"] {
                 assert!(body.get(invented).is_none(), "{path} still returns {invented}");
             }
         }
         assert!(unavailable_read_reason("/no-such-read").is_none());
+        assert_eq!(unavailable_read_status(unavailable_read_reason("/findings").unwrap_or_default()), 503);
     }
 }

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Every address outside the private network that FDAI can call, for one firewall request.
 //!
 //! A firewall change can take days, so a person asks for everything at once before the installation.

@@ -53,7 +53,8 @@ fdai_mc_text() {
 # A template of a Container App revision or of a Kubernetes Deployment as one comparable document.
 _fdai_mc_doc() {
   jq -c '
-    def env: map({key: .name, value: (if (.secretRef // "") != "" then "secret:" + .secretRef elif .valueFrom != null then "ref:" + (.valueFrom | tojson) else (.value // "") end)}) | from_entries;
+    # The Hub sets the vulnerability data package itself, also between two updates.
+    def env: map(select(.name != "FDAI_VULNERABILITY_DATA_IMAGE")) | map({key: .name, value: (if (.secretRef // "") != "" then "secret:" + .secretRef elif .valueFrom != null then "ref:" + (.valueFrom | tojson) else (.value // "") end)}) | from_entries;
     # Azure adds its defaults to the app but not to the older revision, so empty and derived fields do not count.
     def bare: walk(if type == "object" then with_entries(select(.value != null and .value != "" and .value != [] and (.key | IN("imageType", "ephemeralStorage") | not))) else . end);
     # Kubernetes has a request and a limit, Container Apps one amount.

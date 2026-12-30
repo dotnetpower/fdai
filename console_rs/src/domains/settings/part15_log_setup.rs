@@ -12,6 +12,19 @@ use axum::{extract::Path as UrlPath, response::Html};
 use std::collections::HashMap;
 use fdai_contracts::runtime_settings::{self, is_deployed_venue};
 use fdai_http_runtime::model_provisioning::AzureAuthMode;
+use fdai_http_runtime::monitoring_settings::azure_setting_change_sql;
+
+#[path = "part15b_budget_setup.rs"]
+mod budget;
+#[path = "part15c_defender_setup.rs"]
+mod defender;
+#[path = "part15d_policy_setup.rs"]
+mod policy;
+#[path = "part15e_access_setup.rs"]
+mod access;
+
+/// Core keeps the Defender plans of the monitored subscriptions in this row.
+const DEFENDER_PLANS_KEY: &str = "runtime:defender-plans";
 
 const ARM: &str = "https://management.azure.com";
 const ENTRA_PATH: &str = "/providers/microsoft.aadiam/diagnosticSettings";
@@ -54,53 +67,90 @@ const RESOURCE_GROUPS: [(&str, &[&str], &str); 3] = [
     ("microsoft.cognitiveservices/accounts", &["Audit", "RequestResponse"], "free"),
 ];
 
+/// Every operation that the mandatory controls judge is in this one category.
+const ACTIVITY_GROUPS: [(&str, &[&str], &str); 1] = [("subscription", &["Administrative"], "free")];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Item {
+    Activity,
     Entra,
     Resources,
     Flow,
+    Budget,
+    Defender,
+    Policy,
+    Access,
 }
 
 impl Item {
     fn parse(raw: &str) -> Option<Self> {
         match raw {
+            "activity" => Some(Self::Activity),
             "entra" => Some(Self::Entra),
             "resources" => Some(Self::Resources),
             "flow" => Some(Self::Flow),
+            "budget" => Some(Self::Budget),
+            "defender" => Some(Self::Defender),
+            "policy" => Some(Self::Policy),
+            "access" => Some(Self::Access),
             _ => None,
         }
     }
 
     const fn as_str(self) -> &'static str {
         match self {
+            Self::Activity => "activity",
             Self::Entra => "entra",
             Self::Resources => "resources",
             Self::Flow => "flow",
+            Self::Budget => "budget",
+            Self::Defender => "defender",
+            Self::Policy => "policy",
+            Self::Access => "access",
         }
     }
 
     /// Every setting that FDAI makes starts with this, and it changes no other.
     const fn setting_name(self) -> &'static str {
         match self {
+            Self::Activity => "fdai-activity-log",
             Self::Entra => "fdai-entra-logs",
             Self::Resources => "fdai-security-logs",
             Self::Flow => "fdai-flow",
+            Self::Budget => budget::NAME,
+            Self::Defender => defender::NAME,
+            Self::Policy => policy::NAME,
+            Self::Access => access::NAME,
         }
     }
 
     const fn api_version(self) -> &'static str {
         match self {
             Self::Entra => ENTRA_API,
-            Self::Resources => RESOURCE_API,
+            Self::Activity | Self::Resources => RESOURCE_API,
             Self::Flow => NETWORK_API,
+            Self::Budget => budget::API,
+            Self::Defender => defender::API,
+            Self::Policy => policy::API,
+            Self::Access => access::API,
         }
     }
 
     fn groups(self) -> &'static [(&'static str, &'static [&'static str], &'static str)] {
         match self {
+            Self::Activity => &ACTIVITY_GROUPS,
             Self::Entra => &ENTRA_GROUPS,
             Self::Resources => &RESOURCE_GROUPS,
-            Self::Flow => &[],
+            Self::Flow | Self::Budget | Self::Defender | Self::Policy | Self::Access => &[],
+        }
+    }
+
+    /// A budget, a paid plan, a policy and a permission are company decisions, so an Owner makes them. Azure decides
+    /// about the log settings.
+    const fn who_may_change(self) -> MutationAuthPolicy {
+        match self {
+            Self::Budget | Self::Defender | Self::Policy | Self::Access => crate::domains::governance::normal_work_routes::RECORDED_OWNER,
+            _ => MutationAuthPolicy::recorded_person(),
         }
     }
 
@@ -122,15 +172,112 @@ struct AzureResource {
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/setup/logs", get(page))
+        .route("/api/v1/settings/defender-plans", get(defender_plans))
+        .route("/api/v1/settings/access-gaps", get(access_gaps))
         .route("/api/v1/settings/logs/{item}", get(plan))
         .route("/api/v1/settings/logs/{item}/azure", post(azure))
         .route("/api/v1/settings/logs/{item}/record", post(record))
 }
 
+async fn defender_report(state: &AppState) -> Result<Option<Value>, String> {
+    let sql = format!("SELECT value::text FROM state_kv WHERE key = '{DEFENDER_PLANS_KEY}'");
+    let found = state.db.query_single_readonly(&sql).await?;
+    Ok(found.rows.first().and_then(|row| serde_json::from_str(&crate::db::cell_str(row, 0)).ok()))
+}
+
+/// The last step of every plan that somebody turned on or off here, one row for each subscription and plan.
+async fn defender_records(state: &AppState) -> Result<Vec<Value>, String> {
+    let sql = format!("SELECT value::text FROM state_kv WHERE starts_with(key, '{}') ORDER BY key LIMIT 5000", defender::RECORD_PREFIX);
+    let found = state.db.query_readonly(&sql).await?;
+    Ok(found.rows.iter().filter_map(|row| serde_json::from_str(&crate::db::cell_str(row, 0)).ok()).collect())
+}
+
+/// Which Defender for Cloud plans are on and what they cost, with the names of the subscriptions. Read only.
+async fn defender_plans(State(state): State<AppState>) -> Response {
+    let (report, names) = tokio::join!(defender_report(&state), crate::repos::overview::fetch_subscription_names(&state.db));
+    let Ok(report) = report else {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "defender_plans_not_read");
+    };
+    let names: serde_json::Map<String, Value> = names["subscriptions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| Some((s["id"].as_str()?.to_ascii_lowercase(), json!(s["name"].as_str()?))))
+        .collect();
+    settings_json_response(StatusCode::OK, json!({ "report": report, "names": names }))
+}
+
+/// The last record of this item, `null` when there is none.
+async fn last_record(state: &AppState, item: Item) -> Result<Value, String> {
+    let key = item.record_key().replace('\'', "''");
+    let found = state.db.query_single_readonly(&format!("SELECT value::text FROM state_kv WHERE key = '{key}'")).await?;
+    Ok(found.rows.first().and_then(|row| serde_json::from_str(&crate::db::cell_str(row, 0)).ok()).unwrap_or_default())
+}
+
+/// Permissions of the managed identities of FDAI that are missing or not needed. Without an inventory only
+/// the list of the installer is known.
+async fn access_plan(state: &AppState) -> Result<access::Access, String> {
+    Ok(compared_access(state).await?.0)
+}
+
+/// The same plan with the comparison and the names of the subscriptions it was made from.
+async fn compared_access(state: &AppState) -> Result<(access::Access, Value, Value), String> {
+    use super::part8_deployment_identities as identities;
+    let (snapshot, last) = tokio::join!(identities::fetch_live_rbac_snapshot(state), last_record(state, Item::Access));
+    let design = if snapshot.db_measured {
+        let manifest = fdai_contracts::azure_identity_manifest::load_embedded_azure_identity_manifest()?;
+        identities::build_deployment_identities_payload_filtered(&manifest, &snapshot, "live", None, None, None, None)
+    } else {
+        Value::Null
+    };
+    let steps = last?["steps"].as_object().cloned().unwrap_or_default();
+    let names = crate::repos::overview::fetch_subscription_names(&state.db).await;
+    Ok((access::plan(&access::pending_setting(), &snapshot, &design, &steps).named(&names), design, names))
+}
+
+/// The identities of FDAI for the chat, from the same comparison as the screen. `None` when it was not read.
+pub(crate) async fn own_identities_for_chat(state: &AppState) -> Option<Value> {
+    let (plan, design, names) = compared_access(state).await.ok()?;
+    let accounts: Vec<Value> = design["identities"].as_array().into_iter().flatten().filter_map(|e| access::account_for_chat(e, &names)).collect();
+    Some(json!({
+        "measured": !design.is_null(), "observed_at": design["evidence_freshness"]["last_synced_at_utc"],
+        "missing": plan.grants, "by_hand": plan.by_hand, "removable": plan.revokes, "accounts": accounts
+    }))
+}
+
+/// What the screens show about missing permissions. Read only.
+async fn access_gaps(State(state): State<AppState>, Query(asked): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    let may_change = state.db.settings_mutations_allowed() && recorded_person(&headers, Item::Access).await.is_ok();
+    // The notice is for Owners. For everybody else the comparison is not worth its time.
+    if !may_change && asked.contains_key("for") {
+        return settings_json_response(StatusCode::OK, json!({ "may_change": false }));
+    }
+    let Ok(plan) = access_plan(&state).await else {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "access_not_read");
+    };
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "missing": plan.grants, "by_hand": plan.by_hand, "removable": plan.revokes,
+            "can_sign_in": !sign_in_app().is_null() || uses_cli_sign_in(),
+            "may_change": may_change
+        }),
+    )
+}
+
 async fn page() -> Response {
     let html = include_str!("../../../templates/setup/logs.html")
         .replace("/*FDAI_SETUP_STYLE*/", include_str!("../../../templates/setup/logs.css"))
-        .replace("/*FDAI_SETUP_SCRIPT*/", include_str!("../../../templates/setup/logs.js"));
+        .replace(
+            "/*FDAI_SETUP_SCRIPT*/",
+            concat!(
+                include_str!("../../../templates/setup/budget.js"),
+                include_str!("../../../templates/setup/defender.js"),
+                include_str!("../../../templates/setup/policy.js"),
+                include_str!("../../../templates/setup/access.js"),
+                include_str!("../../../templates/setup/logs.js")
+            ),
+        );
     // The sign-in answer is in the address of this page, so the page is not stored.
     ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
@@ -200,7 +347,7 @@ fn azure_resource(row: &[Option<String>]) -> Option<AzureResource> {
 async fn resources(state: &AppState, item: Item) -> Result<Vec<AzureResource>, String> {
     let mut kinds = String::from("operationalinsights/workspaces");
     match item {
-        Item::Entra => {}
+        Item::Activity | Item::Entra | Item::Budget | Item::Defender | Item::Policy | Item::Access => {}
         Item::Resources => kinds.push_str("|web/sites|keyvault/vaults|cognitiveservices/accounts"),
         Item::Flow => kinds.push_str("|network/virtualnetworks"),
     }
@@ -220,6 +367,17 @@ fn setting_path(item: Item, resource: Option<&AzureResource>) -> String {
         (Item::Resources, Some(resource)) => format!("{}{RESOURCE_SUFFIX}", resource.id),
         _ => String::from(ENTRA_PATH),
     }
+}
+
+/// The monitored subscriptions, each with the address of its settings.
+fn subscription_targets(names: &Value, suffix: &str) -> Vec<Value> {
+    let known = names["subscriptions"].as_array().into_iter().flatten();
+    known
+        .filter_map(|s| Some((s["id"].as_str().filter(|id| crate::account_profile::is_uuid(id))?, s["name"].as_str())))
+        .map(|(id, name)| {
+            json!({ "path": format!("/subscriptions/{id}{suffix}"), "name": name.unwrap_or(id), "kind": ACTIVITY_GROUPS[0].0 })
+        })
+        .collect()
 }
 
 /// How much a resource did last week, to tell the expected volume before anything is turned on.
@@ -337,6 +495,22 @@ async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
     }
     let machines = if item == Item::Flow { machines(state).await? } else { HashMap::new() };
     let targets: Vec<Value> = match item {
+        Item::Activity | Item::Budget | Item::Defender | Item::Policy => {
+            let names = crate::repos::overview::fetch_subscription_names(&state.db).await;
+            if names["measurement_status"] != "measured" {
+                return Err(String::from("the monitored subscriptions were not read"));
+            }
+            match item {
+                Item::Budget => budget::with_cost_paths(subscription_targets(&names, budget::SUFFIX)),
+                Item::Policy => subscription_targets(&names, policy::SUFFIX),
+                Item::Defender => {
+                    let (report, records) = tokio::try_join!(defender_report(state), defender_records(state))?;
+                    defender::with_costs(subscription_targets(&names, defender::SUFFIX), report.as_ref(), &records)
+                }
+                _ => subscription_targets(&names, RESOURCE_SUFFIX),
+            }
+        }
+        Item::Access => access_plan(state).await?.targets(),
         Item::Entra => vec![json!({ "path": setting_path(item, None), "name": "Microsoft Entra ID", "kind": "entra" })],
         Item::Resources => found
             .iter()
@@ -354,25 +528,24 @@ async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
             .collect(),
     };
     let total = targets.len();
-    Ok(Plan { workspaces, targets: targets.into_iter().take(MAX_TARGETS).collect(), total })
+    // Permissions have an own limit, because the page picks from them by key.
+    let most = if item == Item::Access { usize::MAX } else { MAX_TARGETS };
+    Ok(Plan { workspaces, targets: targets.into_iter().take(most).collect(), total })
 }
 
-async fn recorded_person(headers: &HeaderMap) -> Result<MutationActor, (StatusCode, &'static str)> {
+async fn recorded_person(headers: &HeaderMap, item: Item) -> Result<MutationActor, (StatusCode, &'static str)> {
     // Azure decides who may change its log settings. Here the person only has to be known.
-    verify_mutation_actor(headers, true, MutationAuthPolicy::recorded_person()).await
+    verify_mutation_actor(headers, true, item.who_may_change()).await
 }
 
 async fn plan(State(state): State<AppState>, UrlPath(item): UrlPath<String>, headers: HeaderMap) -> Response {
     let Some(item) = Item::parse(&item) else {
         return refusal(StatusCode::NOT_FOUND, "unknown_log_setup");
     };
-    let key = item.record_key().replace('\'', "''");
-    let record_sql = format!("SELECT value::text FROM state_kv WHERE key = '{key}'");
-    let (plan, last) = tokio::join!(plan_of(&state, item), state.db.query_single_readonly(&record_sql));
+    let (plan, last) = tokio::join!(plan_of(&state, item), last_record(&state, item));
     let (Ok(plan), Ok(last)) = (plan, last) else {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_read");
     };
-    let last = last.rows.first().map(|row| crate::db::cell_str(row, 0)).and_then(|t| serde_json::from_str::<Value>(&t).ok());
     let groups: Vec<Value> = item
         .groups()
         .iter()
@@ -386,27 +559,31 @@ async fn plan(State(state): State<AppState>, UrlPath(item): UrlPath<String>, hea
             "api_version": item.api_version(),
             "storage_api_version": STORAGE_API,
             "groups": groups,
+            "cost_question": if item == Item::Budget { budget::cost_question() } else { Value::Null },
+            "bodies": if item == Item::Defender { defender::bodies() } else { Value::Null },
+            "checks": if item == Item::Policy { policy::checks() } else { Value::Null },
+            "list_query": if item == Item::Policy { format!("api-version={}&{}", policy::API, policy::LIST_QUERY) } else { String::new() },
             "workspace_configured": !workspace_ids().is_empty(),
             "workspaces": plan.workspaces,
             "targets": plan.targets,
             "target_total": plan.total,
             "sign_in": sign_in_app(),
             "cli_sign_in": uses_cli_sign_in(),
-            "may_change": state.db.settings_mutations_allowed() && recorded_person(&headers).await.is_ok(),
+            "may_change": state.db.settings_mutations_allowed() && recorded_person(&headers, item).await.is_ok(),
             "last": last
         }),
     )
 }
 
 /// The person who asks, when the request comes from this Console and may be recorded.
-async fn person_for_change(state: &AppState, headers: &HeaderMap) -> Result<MutationActor, Response> {
+async fn person_for_change(state: &AppState, headers: &HeaderMap, item: Item) -> Result<MutationActor, Response> {
     if validate_same_origin_mutation(headers).is_err() {
         return Err(refusal(StatusCode::FORBIDDEN, "cross_origin_forbidden"));
     }
     if !state.db.settings_mutations_allowed() {
         return Err(refusal(StatusCode::SERVICE_UNAVAILABLE, "writes_disabled"));
     }
-    recorded_person(headers).await.map_err(|(status, code)| refusal(status, code))
+    recorded_person(headers, item).await.map_err(|(status, code)| refusal(status, code))
 }
 
 #[derive(Deserialize)]
@@ -420,6 +597,56 @@ struct RecordRequest {
     changed: usize,
     #[serde(default)]
     failed: usize,
+    /// What changed in each subscription, for a budget, a plan and a policy.
+    #[serde(default)]
+    details: Vec<Detail>,
+}
+
+/// One subscription in the record of a change. E-mail addresses stay in Azure.
+#[derive(Deserialize, serde::Serialize)]
+struct Detail {
+    name: String,
+    #[serde(default)]
+    amount_before: Option<f64>,
+    #[serde(default)]
+    amount: Option<f64>,
+    #[serde(default)]
+    unit: String,
+    /// ID of the subscription, for a Defender plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<String>,
+    /// The policies that were assigned or removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<String>,
+    /// Key of the permission in the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access: Option<String>,
+}
+
+impl Detail {
+    fn is_valid(&self) -> bool {
+        self.name.len() <= 200
+            && self.unit.len() <= 8
+            && self.scope.as_deref().is_none_or(crate::account_profile::is_uuid)
+            && self.plan.as_deref().is_none_or(defender::is_plan)
+            && self.checks.len() <= 20
+            && self.checks.iter().all(|c| policy::is_check(c))
+            && self.access.as_deref().is_none_or(|k| k.len() == 16 && k.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+}
+
+/// The key of the row that holds the last step. Each Defender plan of each subscription has its own,
+/// because only a plan that FDAI turned on may be turned off again.
+fn row_key(item: Item, details: &[Detail]) -> Option<String> {
+    if item != Item::Defender {
+        return Some(item.record_key());
+    }
+    match details {
+        [Detail { scope: Some(scope), plan: Some(plan), .. }] => Some(format!("{}{}:{plan}", defender::RECORD_PREFIX, scope.to_ascii_lowercase())),
+        _ => None,
+    }
 }
 
 const PHASES: [&str; 5] = ["started", "applied", "failed", "undo_started", "undone"];
@@ -430,26 +657,74 @@ async fn record(
     headers: HeaderMap,
     Json(request): Json<RecordRequest>,
 ) -> Response {
-    let person = match person_for_change(&state, &headers).await {
+    let Some(item) = Item::parse(&item) else {
+        return refusal(StatusCode::NOT_FOUND, "unknown_log_setup");
+    };
+    let person = match person_for_change(&state, &headers, item).await {
         Ok(person) => person,
         Err(response) => return response,
     };
-    let Some(item) = Item::parse(&item).filter(|_| {
-        PHASES.contains(&request.phase.as_str()) && request.workspace.len() <= 400 && request.account.len() <= 200
-    }) else {
+    if !PHASES.contains(&request.phase.as_str())
+        || request.workspace.len() > 400
+        || request.account.len() > 200
+        || request.details.len() > MAX_TARGETS * 3
+        || !request.details.iter().all(Detail::is_valid)
+    {
+        return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
+    }
+    let Some(key) = row_key(item, &request.details) else {
         return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
     };
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let value = json!({
+    let mut value = json!({
         "phase": request.phase, "workspace": request.workspace, "setting_name": item.setting_name(),
-        "azure_account": request.account, "changed": request.changed, "failed": request.failed,
+        "azure_account": request.account, "changed": request.changed, "failed": request.failed, "details": request.details,
         "at_ms": now_ms as u64, "actor_id": person.id, "actor_name": person.name
     });
+    if let ([Detail { scope: Some(scope), plan: Some(plan), .. }], Item::Defender) = (request.details.as_slice(), item) {
+        let Ok(records) = defender_records(&state).await else {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_recorded");
+        };
+        let before = records.iter().find(|r| r["plan"] == plan.as_str() && r["scope"] == scope.to_ascii_lowercase());
+        value["scope"] = json!(scope.to_ascii_lowercase());
+        value["plan"] = json!(plan);
+        value["made"] = json!(defender::made_after(&request.phase, before));
+        // Azure tells since when a plan is on. A plan that somebody turned on again later is not ours.
+        value["turned_on_ms"] = if request.phase == "started" { value["at_ms"].clone() } else { before.map_or(Value::Null, |b| b["turned_on_ms"].clone()) };
+    }
+    let mut kept = Value::Null;
+    if item == Item::Access {
+        let (Ok(plan), Ok(before)) = tokio::join!(plan_of(&state, item), last_record(&state, item)) else {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_recorded");
+        };
+        let keys: Vec<&str> = request.details.iter().filter_map(|d| d.access.as_deref()).collect();
+        // The record says what the plan holds, not what the page claims.
+        let Some(rows) = access::described(&plan.targets, &before, &keys) else {
+            return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
+        };
+        let change = if request.phase.starts_with("und") { "revoke" } else { "grant" };
+        if keys.len() != request.details.len() || (request.phase != "failed" && rows.iter().any(|r| r["change"] != change)) {
+            return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
+        }
+        kept = json!({
+            "asked": if request.phase.ends_with("started") { json!(rows) } else { before["asked"].clone() },
+            "steps": access::steps_after(&before, &request.phase, &rows, now_ms as u64)
+        });
+        value["details"] = json!(rows);
+    }
     let kind = format!("settings.logs.{}.{}", item.as_str(), request.phase);
+    // Core copies this row to the audit log. Before a change it has to be there.
+    let change = azure_setting_change_sql(item.as_str(), &value);
+    for (name, part) in kept.as_object().into_iter().flatten() {
+        value[name] = part.clone();
+    }
+    if state.db.save_counted(&change).await != Ok(1) {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_recorded");
+    }
     // fdai-ignore: fdai-ql/rust-csrf-missing-or-weak reason=requests of another origin were refused above, and the person must send a verified token
     match state
         .db
-        .execute_audited_kv_mutation(&item.record_key(), &value.to_string(), &person.id, &kind, &now_ms.to_string())
+        .execute_audited_kv_mutation(&key, &value.to_string(), &person.id, &kind, &now_ms.to_string())
         .await
     {
         Ok(_) => settings_json_response(StatusCode::OK, json!({ "persisted": true })),
@@ -463,6 +738,8 @@ struct AzureRequest {
     path: String,
     #[serde(default)]
     body: Value,
+    #[serde(default)]
+    query: String,
 }
 
 /// The Azure address of a request that belongs to this plan, and `None` for every other request.
@@ -473,6 +750,23 @@ fn allowed_url(item: Item, plan: &Plan, request: &AzureRequest) -> Option<String
     }
     if item == Item::Flow {
         return allowed_flow_url(plan, request);
+    }
+    if item == Item::Budget {
+        return budget::allowed(&plan.targets, &request.method, &request.path, &request.body)
+            .then(|| format!("{ARM}{}?api-version={}", request.path, budget::API));
+    }
+    if item == Item::Defender {
+        return defender::allowed(&plan.targets, &request.method, &request.path, &request.body)
+            .then(|| format!("{ARM}{}?api-version={}", request.path, defender::API));
+    }
+    if item == Item::Policy {
+        let list = request.path.ends_with(policy::SUFFIX).then(|| format!("&{}", policy::LIST_QUERY)).unwrap_or_default();
+        return policy::allowed(&plan.targets, &request.method, &request.path, &request.body)
+            .then(|| format!("{ARM}{}?api-version={}{list}", request.path, policy::API));
+    }
+    if item == Item::Access {
+        return access::allowed(&plan.targets, &request.method, &request.path, &request.query, &request.body)
+            .map(|query| format!("{ARM}{}?{query}", request.path));
     }
     let base = plan
         .targets
@@ -558,12 +852,12 @@ async fn azure(
     if !uses_cli_sign_in() {
         return refusal(StatusCode::NOT_FOUND, "cli_sign_in_not_used");
     }
-    if let Err(response) = person_for_change(&state, &headers).await {
-        return response;
-    }
     let Some(item) = Item::parse(&item) else {
         return refusal(StatusCode::NOT_FOUND, "unknown_log_setup");
     };
+    if let Err(response) = person_for_change(&state, &headers, item).await {
+        return response;
+    }
     let Ok(plan) = plan_of(&state, item).await else {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_read");
     };
@@ -626,6 +920,7 @@ mod tests {
             method: method.into(),
             path: path.into(),
             body: json!({ "properties": { "workspaceId": workspace } }),
+            query: String::new(),
         };
         allowed_url(Item::Entra, &plan(), &request).is_some()
     }
@@ -650,6 +945,24 @@ mod tests {
     }
 
     #[test]
+    fn the_activity_log_is_set_only_for_monitored_subscriptions() {
+        let id = "00000000-0000-0000-0000-000000000001";
+        let names = json!({ "subscriptions": [{ "id": id, "name": "Example" }, { "id": null, "name": "Unknown" }, { "id": "x/../y", "name": null }] });
+        let targets = subscription_targets(&names, RESOURCE_SUFFIX);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0]["name"], "Example");
+        let plan = Plan { workspaces: vec![json!({ "id": WORKSPACE })], targets, total: 1 };
+        let base = format!("/subscriptions/{id}{RESOURCE_SUFFIX}");
+        let allowed = |method: &str, path: &str| {
+            let body = json!({ "properties": { "workspaceId": WORKSPACE } });
+            allowed_url(Item::Activity, &plan, &AzureRequest { method: method.into(), path: path.into(), body, query: String::new() }).is_some()
+        };
+        assert!(allowed("GET", &base) && allowed("PUT", &format!("{base}/fdai-activity-log")));
+        assert!(!allowed("DELETE", &format!("{base}/theirs")));
+        assert!(!allowed("GET", &base.replace("0001/", "0002/")));
+    }
+
+    #[test]
     fn the_usage_of_planned_resources_can_be_read_and_no_other() {
         let machine = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm";
         assert_eq!(machine_id(machine), Some(machine));
@@ -660,7 +973,7 @@ mod tests {
         let daily = usage[0]["daily_bytes"].as_f64().unwrap() * 7.0 * 10.0;
         assert!((daily / (10.0 * 2.0 * 1440.0 * 130.0) - 1.0).abs() < 0.001, "{daily}");
         let plan = Plan { workspaces: Vec::new(), targets: vec![json!({ "path": "/net", "usage": usage })], total: 1 };
-        let url = |method: &str, path: &str| allowed_url(Item::Flow, &plan, &AzureRequest { method: method.into(), path: path.into(), body: Value::Null });
+        let url = |method: &str, path: &str| allowed_url(Item::Flow, &plan, &AzureRequest { method: method.into(), path: path.into(), body: Value::Null, query: String::new() });
         let path = format!("{machine}{METRICS_SUFFIX}");
         let asked = url("GET", &path).unwrap();
         assert!(asked.starts_with(&format!("{ARM}{path}?api-version=")) && asked.contains("Outbound%20Flows"), "{asked}");
@@ -702,7 +1015,7 @@ mod tests {
         };
         let watcher = format!("{sub}/resourceGroups/NetworkWatcherRG/providers/Microsoft.Network/networkWatchers/w");
         let allowed = |method: &str, path: &str, body: Value| {
-            allowed_url(Item::Flow, &plan, &AzureRequest { method: method.into(), path: path.into(), body }).is_some()
+            allowed_url(Item::Flow, &plan, &AzureRequest { method: method.into(), path: path.into(), body, query: String::new() }).is_some()
         };
         let body = |target: &str, storage: &str, workspace: &str| {
             json!({ "properties": { "targetResourceId": target, "storageId": storage,

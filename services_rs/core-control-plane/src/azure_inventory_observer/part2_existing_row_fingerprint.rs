@@ -386,6 +386,25 @@ impl AzureInventoryObserverState {
         .map_err(|err| format!("{STATE_STORE_ERROR_PREFIX}{err}"))
     }
 
+    /// One query of a cycle. A long cycle can outlive its token, and only the queries at its start
+    /// repeat the whole cycle.
+    pub(super) async fn query_with_renewal(
+        &self,
+        arm_base: &str,
+        token: &str,
+        subscriptions: &[String],
+        kql: &str,
+    ) -> Result<ArgQueryPageResult, String> {
+        let refused = match query_arg_paginated(arm_base, token, subscriptions, kql).await {
+            Err(error) if error.contains("ARM HTTP 401") => error,
+            other => return other,
+        };
+        match self.acquire_cached_arm_token(true).await {
+            Ok(renewed) => query_arg_paginated(arm_base, &renewed, subscriptions, kql).await,
+            Err(_) => Err(refused),
+        }
+    }
+
     pub(super) async fn execute_arg_deep_cycle(
         &self,
         token: &str,
@@ -457,12 +476,7 @@ impl AzureInventoryObserverState {
             push_unique(&mut notes.failures, failure);
         };
         self.discovery.relation_step(RelationStep::Access);
-        let role_assignments = match query_arg_paginated(
-            &arm_base,
-            token,
-            &subscriptions,
-            &authz_kql,
-        )
+        let role_assignments = match self.query_with_renewal(&arm_base, token, &subscriptions, &authz_kql)
         .await
         {
             Ok(res) => res,
@@ -477,27 +491,12 @@ impl AzureInventoryObserverState {
         };
 
         self.discovery.relation_step(RelationStep::Changes);
-        let recent_changes = match query_arg_paginated(
-            &arm_base,
-            token,
-            &subscriptions,
-            RESOURCE_CHANGES_DELTA_KQL,
-        )
-        .await
-        {
-            Ok(res) => Some(res),
-            Err(err) => {
-                note_query_failure("recent_changes", &err);
-                None
-            }
-        };
+        let (recent_changes, change_errors) = self.read_changes(&arm_base, token, &subscriptions).await;
+        for err in &change_errors {
+            note_query_failure("recent_changes", err);
+        }
         self.discovery.relation_step(RelationStep::Security);
-        let defender_assessments = match query_arg_paginated(
-            &arm_base,
-            token,
-            &subscriptions,
-            crate::subscription_shield_collector::DEFENDER_ASSESSMENTS_KQL,
-        )
+        let defender_assessments = match self.query_with_renewal(&arm_base, token, &subscriptions, crate::subscription_shield_collector::DEFENDER_ASSESSMENTS_KQL)
         .await
         {
             Ok(res) => Some(res),
@@ -506,12 +505,7 @@ impl AzureInventoryObserverState {
                 None
             }
         };
-        let policy_noncompliant = match query_arg_paginated(
-            &arm_base,
-            token,
-            &subscriptions,
-            crate::subscription_shield_collector::POLICY_NONCOMPLIANT_KQL,
-        )
+        let policy_noncompliant = match self.query_with_renewal(&arm_base, token, &subscriptions, crate::subscription_shield_collector::POLICY_NONCOMPLIANT_KQL)
         .await
         {
             Ok(res) => Some(res),
@@ -617,14 +611,18 @@ impl AzureInventoryObserverState {
                 if let Err(err) = store_cluster_snapshots(&pg_cfg).await {
                     eprintln!("[azure-inventory-observer] cluster snapshots not stored: {err}");
                 }
-                if let Some(delta) = recent_changes {
-                    let arg_changed = super::delta_changes::persist_arg_delta_changes(
-                        &pg_cfg,
-                        &delta.rows,
-                        report.cycle_seq,
-                        &now_iso,
-                    )
-                    .await;
+                let judged_scopes = read_scopes.difference(&report.frozen_scopes).cloned().collect();
+                let changed = recent_changes.iter().flat_map(|read| &read.page.rows);
+                if let Err(err) = super::exposure_alerts::tell_new_exposures(
+                    &pg_cfg, &all_rows, changed, &judged_scopes, resources.complete, &now_iso,
+                )
+                .await
+                {
+                    eprintln!("[azure-inventory-observer] what is open to the internet not judged: {err}");
+                }
+                for read in &recent_changes {
+                    let arg_changed =
+                        super::change_window::store_changes(&pg_cfg, read, report.cycle_seq, &now_iso).await;
                     for rid in arg_changed {
                         if report.changed_resource_ids.len() < 1_024
                             && !report.changed_resource_ids.contains(&rid)
@@ -777,6 +775,13 @@ pub(super) async fn persist_observed_rows(
     if lane == SyncLane::ArgDeep {
         projected_by_id.retain(|id, _| existing.contains_key(id) || !memory.is_deleted(id));
     }
+
+    link_reconcile::start_at_parent(&mut links_set, |id| {
+        projected_by_id
+            .get(id)
+            .map(|r| r.neutral_type.clone())
+            .or_else(|| existing.get(id).map(|row| row.neutral_type.clone()))
+    });
 
     let mut to_insert: Vec<&ProjectedResource> = Vec::new();
     let mut to_update: Vec<&ProjectedResource> = Vec::new();
@@ -946,6 +951,10 @@ pub(super) async fn persist_observed_rows(
                 "Preserved existing ontology_resource/finding/link rows because observed inventory dropped sharply ({}). Check Managed Identity RBAC or PIM activation status.",
                 guard_decision.summary_lines.join("; ")
             ),
+            korean: Some((
+                format!("리소스 {tombstone_frozen_count}개가 갑자기 보이지 않아 삭제 처리를 멈췄습니다"),
+                String::from("실제 삭제가 아니라 조회 권한이 사라졌을 수 있어 기존 기록을 남겨 두었습니다."),
+            )),
             recommended_action: String::from("verify_managed_identity_rbac_or_pim_activation"),
             requires_hil_approval: false,
         };

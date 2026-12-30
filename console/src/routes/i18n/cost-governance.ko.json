@@ -54,7 +54,7 @@
     "runWindow": "원본 구간",
     "runDuration": "시작 및 완료 시각",
     "runCounts": "범위가 제한된 건수",
-    "runCountValues": "관찰 {observations}건, 추세 지점 {trend}개, 예산 {budgets}건, 권고 {recommendations}건, 사용률 레코드 {utilization}건",
+    "runCountValues": "관찰 {observations}건, 추세 지점 {trend}개, 예산 {budgets}건, 권장 사항 {recommendations}건, 사용률 레코드 {utilization}건",
     "runIdentity": "실행 식별자",
     "runLimitations": "제한 사항: {limitations}",
     "runFailure": "실패 이유: {reason}",
@@ -117,7 +117,7 @@
       "analytics_stale": "최신 분석 스냅샷이 오래되었습니다.",
       "disclosure_insufficient": "적용 중인 공개 정책이 이 보기를 허용하지 않습니다.",
       "resource_candidates_missing": "완전한 리소스 후보가 제공되지 않았습니다.",
-      "candidate_evidence_incomplete": "후보 식별자, 권고, 사용률 또는 구성 근거가 불완전합니다.",
+      "candidate_evidence_incomplete": "후보 식별자, 권장 사항, 사용률 또는 구성 근거가 불완전합니다.",
       "decision_cases_missing": "에이전트가 소유한 결정 사례가 제공되지 않았습니다.",
       "decision_case_incomplete": "결정 사례 계보가 불완전합니다.",
       "settlements_missing": "독립적으로 소유한 정산 결과가 제공되지 않았습니다.",
@@ -207,8 +207,8 @@
     "recommendationMapTitle": "절감 기회 및 사용률",
     "recommendationMapDescription": "원 높이는 프로바이더의 월간 예상 절감액을 나타냅니다. 가로 위치는 각 후보와 호환되는 측정 사용률을 사용합니다.",
     "recommendationMapBanner": "사용률을 알 수 없는 항목은 후보로만 유지",
-    "candidateRecommendations": "Advisor 후보 권고",
-    "candidateCount": "프로바이더 권고 {count}건, 결정 사례 아님",
+    "candidateRecommendations": "Advisor 후보 권장 사항",
+    "candidateCount": "프로바이더 권장 사항 {count}건, 결정 사례 아님",
     "hourlyP95": "시간별 CPU 평균 P95",
     "utilizationAxis": "측정 사용률 0%에서 100%",
     "mapUnavailableTitle": "비교 가능한 비용 지도를 사용할 수 없습니다",
@@ -262,7 +262,7 @@
     "candidateEvidence": "완전한 후보 근거",
     "candidateEvidenceTitle": "후보 근거",
     "selectedCandidate": "선택한 프로바이더 후보",
-    "providerRecommendation": "프로바이더 권고",
+    "providerRecommendation": "프로바이더 권장 사항",
     "savingsUnavailable": "절감 예상액을 사용할 수 없음",
     "projectedMonthlySavings": "월 예상 절감액: {amount}",
     "utilizationEvidence": "시간별 CPU 평균 P95: {value}",
@@ -302,7 +302,7 @@
       },
       "resource_candidate": {
         "title": "리소스 후보",
-        "description": "각 행에는 가명 처리된 식별자, 프로바이더 권고, 호환되는 사용률 근거 및 현재와 제안 구성이 있습니다."
+        "description": "각 행에는 가명 처리된 식별자, 프로바이더 권장 사항, 호환되는 사용률 근거 및 현재와 제안 구성이 있습니다."
       }
     }
   },
@@ -331,7 +331,7 @@
     "capacityProtection": "용량 보호 사례",
     "candidateOnly": "Advisor 후보 {count}건, FDAI 결정은 아직 없음",
     "candidates": "프로바이더 후보",
-    "advisorCandidates": "Azure Advisor 권고",
+    "advisorCandidates": "Azure Advisor 권장 사항",
     "notDecisionCase": "프로바이더 후보 전용 - FDAI 결정, 승인 또는 실행 권한 없음",
     "mixEyebrow": "기회 구성",
     "mixTitle": "유형별 예상 효과",
@@ -448,7 +448,7 @@
   "settings": {
     "title": "비용 거버넌스",
     "activationLabel": "비용 거버넌스 활성화",
-    "activationHint": "작업 영역과 수집 작업을 사용할 수 있게 합니다. 작업 승격 및 실행 권한은 변경되지 않습니다.",
+    "activationHint": "작업 영역과 수집 작업을 사용할 수 있게 합니다. 작업 실제 적용 전환 및 실행 권한은 변경되지 않습니다.",
     "version": "패키지 버전 {version}",
     "notInstalled": "이 배포에는 패키지가 설치되어 있지 않습니다.",
     "ownerRequired": "패키지 활성화를 변경하려면 소유자 역할이 필요합니다.",

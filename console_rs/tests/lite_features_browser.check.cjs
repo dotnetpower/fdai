@@ -20,6 +20,8 @@ const LITE_FILE = path.join(__dirname, "lite_features.json");
 const TEMPLATES = path.join(__dirname, "../templates");
 const PARALLEL = 9;
 const MAX_SWITCHES = 40;
+// A tab whose items open panels of their own, besides the tab that is open at the start.
+const ITEM_VIEWS = { "/evidence/reports": ["?view=report"] };
 const EXPLAINED = /^(moved|renamed|removed): \S/;
 
 function sources(dir) {
@@ -97,9 +99,10 @@ async function featuresOf(browser, screen, origin, answer, isStatic, patience = 
   page.on("dialog", (dialog) => (dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(() => {}));
   const found = new Set();
   const collect = async (inPanel) => (await page.evaluate(readFeatures, inPanel)).forEach((f) => found.add(f));
+  let view = "";
   const load = async () => {
     // A click can still be reloading the screen, which stops the first attempt.
-    const go = () => page.goto(origin + screen, { waitUntil: "load" });
+    const go = () => page.goto(origin + screen + view, { waitUntil: "load" });
     await go().catch(() => page.waitForTimeout(700).then(go));
     await page.waitForLoadState("networkidle", { timeout: 2000 * patience }).catch(() => {});
     await page.waitForTimeout(900 * patience);
@@ -139,18 +142,20 @@ async function featuresOf(browser, screen, origin, answer, isStatic, patience = 
     }
     await page.keyboard.press("Escape");
   }
-  await load();
-  const { items } = await page.evaluate(findItems, 1);
-  for (const item of items) {
-    if (!(await page.evaluate(markItem, item))) {
-      await page.evaluate(findItems, 1);
-      if (!(await page.evaluate(markItem, item))) continue;
-    }
-    if (!(await page.locator("[data-drawer-check]").first().click({ timeout: 1500 * patience }).then(() => true, () => false))) continue;
-    await page.waitForTimeout(700 * patience);
-    if (new URL(page.url()).pathname === screen && (await page.evaluate(readPanels, item)).length) await collect(true);
+  for (view of ["", ...(ITEM_VIEWS[screen] || [])]) {
     await load();
-    await page.evaluate(findItems, 1);
+    const { items } = await page.evaluate(findItems, 1);
+    for (const item of items) {
+      if (!(await page.evaluate(markItem, item))) {
+        await page.evaluate(findItems, 1);
+        if (!(await page.evaluate(markItem, item))) continue;
+      }
+      if (!(await page.locator("[data-drawer-check]").first().click({ timeout: 1500 * patience }).then(() => true, () => false))) continue;
+      await page.waitForTimeout(700 * patience);
+      if (new URL(page.url()).pathname === screen && (await page.evaluate(readPanels, item)).length) await collect(true);
+      await load();
+      await page.evaluate(findItems, 1);
+    }
   }
   await context.close();
   return [...found].filter(isStatic).sort();

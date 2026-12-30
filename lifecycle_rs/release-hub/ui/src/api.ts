@@ -59,10 +59,10 @@ export function catalogRecovery(failure: unknown, locale: "en" | "ko" = "en"): s
     if (failure.status === 409) {
       const code = /^Promotion stage blocked \((promotion_[a-z_]+)\)\.$/.exec(failure.message)?.[1];
       const cause: Record<string, string> = {
-        promotion_labels_missing: t("Required promotion labels are missing.", "승격에 필요한 라벨이 없습니다."),
+        promotion_labels_missing: t("Required promotion labels are missing.", "단계 전환에 필요한 라벨이 없습니다."),
         promotion_canary_unhealthy: t("Healthy canary observations are insufficient.", "정상 카나리 관측이 부족합니다."),
         promotion_soak_incomplete: t("The required observation window is incomplete.", "필요한 관찰 시간이 아직 지나지 않았습니다."),
-        promotion_stage_timed_out: t("The promotion stage timed out.", "승격 단계의 제한 시간이 지났습니다."),
+        promotion_stage_timed_out: t("The promotion stage timed out.", "단계 전환 단계의 제한 시간이 지났습니다."),
       };
       return code && cause[code]
         ? `${cause[code]} ${t("Refresh and review the release activity before another action.", "다른 작업 전에 새로고침하고 릴리스 활동을 검토하세요.")}`

@@ -330,6 +330,12 @@ pub(super) async fn take_attachment_analysis(db: &crate::db::DbHandle, token: &s
     take_ephemeral_analysis(token).or(shared)
 }
 
+/// The columns of an attached table that can still be read. It uses nothing up.
+pub(super) async fn columns_of_table(db: &crate::db::DbHandle, token: &str) -> Vec<String> {
+    let kept: Option<ChatAttachmentAnalysis> = crate::repos::chat::read_sealed(db, SHARED_ANALYSIS, token).await;
+    kept.and_then(|analysis| analysis.document).map(|document| document.table.columns).unwrap_or_default()
+}
+
 fn read_le_u16(buf: &[u8], off: usize) -> Option<u16> {
     let slice = buf.get(off..off.checked_add(2)?)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
@@ -668,11 +674,85 @@ pub(super) fn excel_serial_to_iso8601_utc(serial: f64) -> Option<String> {
     ))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ShownAs {
+    Number,
+    Date,
+    Clock,
+}
+
+/// How each cell style of a workbook shows a number. Excel keeps 2026-12-29 as 46385, and only the style
+/// says that this is a date.
+fn cell_styles(styles_xml: &str) -> Vec<ShownAs> {
+    let tags = |part: &str, name: &str| -> Vec<String> {
+        let open = format!("<{name} ");
+        part.split(open.as_str()).skip(1).filter_map(|rest| Some(format!(" {}", &rest[..rest.find('>')?]))).collect()
+    };
+    let form_of = |code: &str| {
+        // Quoted text, `[Red]` and escaped letters are no part of the form. `[h]` is.
+        let (mut plain, mut quoted, mut chars) = (String::new(), false, code.chars());
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => quoted = !quoted,
+                '\\' | '_' | '*' => {
+                    chars.next();
+                }
+                _ if quoted => {}
+                '[' => {
+                    let inside: String = chars.by_ref().take_while(|c| *c != ']').collect();
+                    if inside.chars().all(|c| "hmsHMS".contains(c)) {
+                        plain.push_str(&inside);
+                    }
+                }
+                _ => plain.push(c.to_ascii_lowercase()),
+            }
+        }
+        let plain = plain.replace("general", "");
+        if plain.contains(['y', 'd']) {
+            ShownAs::Date
+        } else if plain.contains(['h', 's']) && !plain.contains(['#', 'e']) {
+            ShownAs::Clock
+        } else {
+            ShownAs::Number
+        }
+    };
+    let own: BTreeMap<String, ShownAs> = tags(styles_xml, "numFmt")
+        .iter()
+        .filter_map(|tag| Some((xml_attr(tag, " numFmtId")?.to_string(), form_of(&decode_xml_entities(xml_attr(tag, " formatCode")?)))))
+        .collect();
+    let used = styles_xml.split_once("<cellXfs").and_then(|(_, rest)| rest.split_once("</cellXfs>")).map_or("", |(part, _)| part);
+    tags(used, "xf")
+        .iter()
+        .map(|tag| {
+            let id = xml_attr(tag, " numFmtId").unwrap_or("0");
+            own.get(id).copied().unwrap_or(match id.parse::<u32>().unwrap_or(0) {
+                14..=17 | 22 | 27..=31 | 34..=36 | 50..=58 => ShownAs::Date,
+                18..=21 | 32 | 33 | 45..=47 => ShownAs::Clock,
+                _ => ShownAs::Number,
+            })
+        })
+        .collect()
+}
+
+/// The date or the duration that Excel shows for a number, as a CSV of the same table would have it.
+fn as_shown(value: String, form: ShownAs) -> String {
+    let Some(number) = value.trim().parse::<f64>().ok().filter(|n| form != ShownAs::Number && n.is_finite() && *n >= 0.0) else { return value };
+    if form == ShownAs::Clock && number < 25_569.0 {
+        let seconds = (number * 86_400.0).round() as i64;
+        return format!("{:02}:{:02}:{:02}", seconds / 3_600, seconds % 3_600 / 60, seconds % 60);
+    }
+    excel_serial_to_iso8601_utc(number).map_or(value, |iso| {
+        let text = iso.trim_end_matches('Z').replace('T', " ");
+        text.strip_suffix(" 00:00:00").map(String::from).unwrap_or(text)
+    })
+}
+
 /// One shared string can be referenced by millions of cells, so the parsed size is bounded separately
 /// from the size of the archive.
 fn parse_worksheet_xml(
     sheet_xml: &str,
     shared_strings: &[String],
+    styles: &[ShownAs],
     max_cell_bytes: usize,
 ) -> Result<Vec<Vec<String>>, String> {
     let mut cell_bytes = 0_usize;
@@ -758,9 +838,12 @@ fn parse_worksheet_xml(
                     Some("0") => String::from("False"),
                     _ => String::new(),
                 },
-                _ => extract_tag_inner(cell_body, "v")
-                    .map(decode_xml_entities)
-                    .unwrap_or_default(),
+                kind => {
+                    let value = extract_tag_inner(cell_body, "v").map(decode_xml_entities).unwrap_or_default();
+                    let style = xml_attr(open_tag, " s").and_then(|n| styles.get(n.parse::<usize>().ok()?));
+                    // `str` is the text of a formula.
+                    if kind == "str" { value } else { as_shown(value, style.copied().unwrap_or(ShownAs::Number)) }
+                }
             };
 
             if col_idx < MAX_XLSX_COLS {
@@ -789,7 +872,7 @@ fn parse_worksheet_xml(
 }
 
 pub(super) fn extract_xlsx_first_sheet_rows(bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
-    let entries = extract_zip_entries_bounded(bytes, &["xl/sharedstrings.xml"])?;
+    let entries = extract_zip_entries_bounded(bytes, &["xl/sharedstrings.xml", "xl/styles.xml"])?;
     let shared_strings = entries
         .get("xl/sharedstrings.xml")
         .map(|b| parse_shared_strings_xml(&String::from_utf8_lossy(b)))
@@ -806,7 +889,8 @@ pub(super) fn extract_xlsx_first_sheet_rows(bytes: &[u8]) -> Result<Vec<Vec<Stri
             String::from("XLSX workbook contains no worksheet XML (`xl/worksheets/sheet*.xml`)")
         })?;
     let sheet_xml = String::from_utf8_lossy(sheet_bytes);
-    parse_worksheet_xml(&sheet_xml, &shared_strings, MAX_XLSX_CELL_BYTES)
+    let styles = entries.get("xl/styles.xml").map(|b| cell_styles(&String::from_utf8_lossy(b))).unwrap_or_default();
+    parse_worksheet_xml(&sheet_xml, &shared_strings, &styles, MAX_XLSX_CELL_BYTES)
 }
 
 fn is_entra_signin_headers(headers: &[String]) -> bool {
@@ -898,6 +982,8 @@ fn rows_to_entra_records(
     for row in data_rows.iter().take(MAX_CSV_ROWS_PARSED) {
         let raw_dt = cell_str(row, idx_dt);
         let ts = parse_iso8601_utc_ms(raw_dt)
+            // Midnight is written as the date alone.
+            .or_else(|| parse_iso8601_utc_ms(&format!("{raw_dt} 00:00:00")))
             .or_else(|| {
                 raw_dt
                     .parse::<f64>()

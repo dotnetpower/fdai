@@ -39,7 +39,8 @@ is reported as missing. The steps are in
 
 The text appears while the model writes it. After that, the Operator service checks names, numbers, and
 claims against the evidence, without a second model
-(`crates/core/fdai-domain-core/src/conversation_grounding/`):
+(`crates/core/fdai-domain-core/src/conversation_grounding/`). A name that lost its last word is completed first
+when exactly one known name goes on like it, so that it causes no rewrite:
 
 1. The answer passes.
 2. An answer that is an inference or a forecast gets a sentence that says so.

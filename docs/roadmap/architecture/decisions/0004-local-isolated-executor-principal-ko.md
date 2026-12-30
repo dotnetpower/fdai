@@ -32,7 +32,7 @@ executor 신원을 가집니다.
 ## 결정
 
 다음 조건을 **모두** 만족할 때에 한해 FDAI는 **전용 로컬 executor 주체** 하나를 로컬 격리 Executor
-프로세스에 바인딩할 수 있습니다.
+프로세스에 연결할 수 있습니다.
 
 1. 선택된 승인 프로파일이 정확하고 현재 유효하며 만료되는 범위를 가진 `full-authority-development`입니다.
    `single-operator-production`을 포함한 프로덕션 프로파일은 로컬 executor 주체를 사용하지 않습니다.
@@ -49,8 +49,8 @@ executor 신원을 가집니다.
 ### 바뀌지 않는 경계
 
 - Core, Operator API, Console은 공개 주체 식별자만 가집니다. 이 주체의 토큰은 격리 Executor만 얻습니다.
-- executor는 기존 경로를 모두 마친 뒤에만 동작합니다. 스키마 검증된 버스 요청, 준비된 개발 바인딩, 정확한
-  Owner 확인, 7가지 안전장치, 서버가 발급한 dry-run digest입니다. 이 주체는 승인, 승격, 모드 변경 권한을
+- executor는 기존 경로를 모두 마친 뒤에만 동작합니다. 스키마 검증된 버스 요청, 준비된 개발 연결, 정확한
+  Owner 확인, 7가지 안전장치, 서버가 발급한 dry-run digest입니다. 이 주체는 승인, 실제 적용 전환, 모드 변경 권한을
   주지 않습니다.
 - 독립 효과 관측은 별도의 읽기 신원을 사용합니다. executor는 자신의 효과를 관측할 수 없습니다.
 - `FDAI_EXECUTION_VENUE=local`의 의미는 그대로입니다. [ADR-0002](0002-independent-runtime-axes-ko.md)의 증거

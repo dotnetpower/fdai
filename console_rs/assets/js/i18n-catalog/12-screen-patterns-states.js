@@ -132,7 +132,7 @@
     [/^(\S+) 일괄 선택$/, (_, id) => `Select ${id}`],
     [re("예외 #일"), (_, n) => `Exception, ${count(n, "day")}`],
     [/^(종결 결론 · 사후 검토|핵심 결론 · 현재 상황) · (\S+) (\S+)(?: · (.+))?$/, (_, w, code, sev, t) => `${w.startsWith("종결") ? "Closed, review" : "Summary, current state"} · ${code} ${tr(sev)}${t ? ` · ${tr(t)}` : ""}`],
-    [/^영향 반경: (.+) · 롤백: (.+)$/, (_, a, b) => `Blast radius: ${tr(a)} · Rollback: ${tr(b)}`],
+    [/^영향 범위: (.+) · 롤백: (.+)$/, (_, a, b) => `Blast radius: ${tr(a)} · Rollback: ${tr(b)}`],
     [/^관측 출처: (.+) · 현재 상태: (.+) · 누적 관측 이력 ([\d,]+)건 확인\.$/, (_, src, st, n) => `Source: ${src}, state now: ${tr(st)}, ${count(n, "observation record")} checked.`],
     [/^(\S+) (원인 재분석|실시간 상태 다시 확인)을 완료했습니다\.$/, (_, id, w) => `${id}: ${w === "원인 재분석" ? "analyzed the cause again" : "checked the live state again"}.`],
     [/^(\S+) 최신 관측 상태를 확인했습니다\.$/, (_, id) => `${id}: checked the latest state.`],
@@ -176,7 +176,7 @@
     [re("백업 작업 실패 #건"), (_, n) => count(n, "backup job failed", "backup jobs failed")],
     [re("인터넷에 위험 포트를 연 NSG #개"), (_, n) => `${count(n, "NSG")} with risky ports open to the internet`],
     [/^실시간 (.+) 이벤트: (.+)$/, (_, kind, what) => `Live ${tr(kind)} event: ${tr(what)}`],
-    [re("이탈 #건 · 일치 #건 · 보류 #건"), (_, a, b, c) => `${a} drifted, ${b} match, ${c} on hold`],
+    [re("이탈 #건 · 일치 #건 · 보류 #건"), (_, a, b, c) => `${a} changed, ${b} match, ${c} on hold`],
 
     // Alert quality and detection
     [/^알림 품질 실측 · 전달 (.+)건 \/ 에피소드 (.+)건$/, (_, a, b) => `Measured alert quality: ${a} sent for ${count(b, "episode")}`],
@@ -335,8 +335,8 @@
     [/^Slack OAuth 연결 실패 \((.+)\)\. 다시 \[2\. Slack으로 연결\]을 시도하세요\.$/, (_, why) => `Slack OAuth failed (${why}). Try [2. Connect with Slack] again.`],
     [/^OAuth 메타데이터 검증 실패 \((\d+)\): (.+)$/, (_, st, why) => `The OAuth details are not valid (${st}): ${tr(why)}`],
     [/^OAuth 설정 오류: (.+)$/, (_, why) => `OAuth settings error: ${tr(why)}`],
-    [/^채널 등록 완료 \((.+)\) · 런타임 적용 시 (\S+) 환경변수에 URL을 바인딩하세요\.$/, (_, url, v) => `Channel added (${url}). To use it at run time, put the URL in ${v}.`],
-    [/^마스킹 검증 완료 \((.+)\) · 읽기 전용 보호 모드이며 런타임에는 (\S+)로 바인딩합니다\.$/, (_, url, v) => `The URL is valid (${url}). Read-only mode, nothing saved. At run time it comes from ${v}.`],
+    [/^채널 등록 완료 \((.+)\) · 런타임 적용 시 (\S+) 환경변수에 URL을 연결하세요\.$/, (_, url, v) => `Channel added (${url}). To use it at run time, put the URL in ${v}.`],
+    [/^마스킹 검증 완료 \((.+)\) · 읽기 전용 보호 모드이며 런타임에는 (\S+)로 연결합니다\.$/, (_, url, v) => `The URL is valid (${url}). Read-only mode, nothing saved. At run time it comes from ${v}.`],
     [/^(\S+) 설정 1줄을 복사했습니다 \(\.fdai\/local-runtime\.env 또는 배포 시크릿에 붙여넣으세요\)\.$/, (_, v) => `Copied the line for ${v} (paste it in .fdai/local-runtime.env or the deployment secret).`],
     [/^([\d,]+) \/ ([\d,]+)건 표시$/, (_, a, b) => `Showing ${a} of ${b}`],
     [re("전체 #건 표시"), (_, n) => `Showing all ${n}`],

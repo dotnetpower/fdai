@@ -60,6 +60,62 @@
         });
       }
 
+      /* PowerPoint and hidden names exist for the operations report only. */
+      function isOperationsReport() {
+        return Boolean(reportSel) && reportSel.value === "operations-security-live";
+      }
+      function wantsPptx() {
+        return isOperationsReport() && Boolean((document.getElementById("evRepSchedAttPptx") || {}).checked);
+      }
+      function syncReportFields() {
+        ["evRepSchedPptxWrap", "evRepSchedHideWrap"].forEach(function (id) {
+          var wrap = document.getElementById(id);
+          if (wrap) wrap.hidden = !isOperationsReport();
+        });
+        updateAutoNamePreview();
+        syncOutsideHint();
+      }
+
+      /* A report with names that leaves the company is worth a second look. It is a hint and stops nothing. */
+      var ownDomain = null;
+      function domainOf(address) {
+        var parts = String(address || "").trim().toLowerCase().split("@");
+        return parts.length === 2 && parts[0] && parts[1].indexOf(".") > 0 ? parts[1] : "";
+      }
+      function askOwnDomain() {
+        if (ownDomain === null) {
+          ownDomain = fetch("/api/v1/auth/self", { credentials: "same-origin", headers: { Accept: "application/json" } })
+            .then(function (resp) { return resp.ok ? resp.json() : null; })
+            .then(function (self) { return domainOf(self && self.principal && self.principal.username); })
+            .catch(function () { ownDomain = null; return ""; });
+        }
+        return ownDomain;
+      }
+      function outsideDomains(raw, own) {
+        var seen = {};
+        String(raw || "").split(/[,;\n]+/).map(domainOf).forEach(function (d) {
+          if (own && d && d !== own && !d.endsWith("." + own)) seen[d] = true;
+        });
+        return Object.keys(seen);
+      }
+      function syncOutsideHint() {
+        var hint = document.getElementById("evRepSchedOutsideHint");
+        var hide = document.getElementById("evRepSchedHideNames");
+        var field = document.getElementById("evRepSchedRecipients");
+        if (!hint || !hide || !field) return;
+        var raw = field.value;
+        if (!isOperationsReport() || hide.checked || raw.indexOf("@") < 0) { hint.hidden = true; return; }
+        askOwnDomain().then(function (own) {
+          if (field.value !== raw || hide.checked || !isOperationsReport()) return;
+          var others = outsideDomains(raw, own);
+          hint.hidden = !others.length;
+          if (others.length) hint.textContent = tr(
+            "내 메일과 도메인이 다른 수신자가 있습니다(" + others.join(", ") + "). 회사 밖으로 보낸다면 위의 '이름 가림'을 켜는 것이 좋습니다. 켜지 않아도 등록할 수 있습니다.",
+            "Some recipients use another mail domain than you (" + others.join(", ") + "). If the report leaves your company, consider turning on 'Names hidden' above. You can register the schedule without it."
+          );
+        });
+      }
+
       function computeAutoScheduleName() {
         var repId = (reportSel && reportSel.value) || "security-posture-live";
         var winVal = (document.getElementById("evRepSchedWindow") || {}).value || "7d";
@@ -75,6 +131,7 @@
         var hasPdf = Boolean((document.getElementById("evRepSchedAttPdf") || {}).checked);
         var isEn = String(langVal).toLowerCase() === "en";
         var titleMapKo = {
+          "operations-security-live": "운영·보안 보고서",
           "security-posture-live": "보안 · Entra 로그인·감사 종합 분석 보고서",
           "audit-governance-live": "운영 이력 · 위변조 점검 보고서",
           "retention-policy-live": "운영 데이터 보관 정책 보고서",
@@ -82,6 +139,7 @@
           "executive-brief-live": "FDAI 자율 운영 현황 보고서"
         };
         var titleMapEn = {
+          "operations-security-live": "Operations and Security Report",
           "security-posture-live": "Security & Entra Log Forensics Report",
           "audit-governance-live": "Operations History & Integrity Report",
           "retention-policy-live": "Operational Data Retention Policy Report",
@@ -98,7 +156,7 @@
             : (isEn ? "Weekly " + wdEn[wdVal] + " " + hh + ":" + mm : "매주 " + wdKo[wdVal] + " " + hh + ":" + mm);
         var winKoMap = { "24h": "24시간", "7d": "7일", "30d": "30일", "90d": "90일" };
         var winLabel = isEn ? winVal : (winKoMap[winVal] || winVal);
-        var attLabel = hasXlsx && hasPdf ? "Excel+PDF" : hasXlsx ? "Excel" : hasPdf ? "PDF" : "Report";
+        var attLabel = [hasXlsx && "Excel", hasPdf && "PDF", wantsPptx() && "PPT"].filter(Boolean).join("+") || "Report";
         return "[" + cadTag + "] " + title + " (" + winLabel + " · " + attLabel + ")";
       }
 
@@ -116,6 +174,8 @@
 
       function reportLabel(id) {
         switch (id) {
+          case "operations-security-live":
+            return tr("운영·보안 보고서", "Operations and Security Report");
           case "security-posture-live":
             return tr("보안 · Entra 로그인·감사 종합 분석 보고서", "Security & Entra Log Forensics Report");
           case "audit-governance-live":
@@ -288,6 +348,25 @@
           });
       }
 
+      /* Creators whose account is certainly gone or off. The mails go on until a person stops them. */
+      var closedCreators = {};
+      function creatorNote(item) {
+        var state = closedCreators[String(item.created_by || "").toLowerCase()];
+        if (state === "deleted") return tr("만든 계정이 삭제됨", "Creator's account deleted");
+        if (state === "disabled") return tr("만든 계정이 꺼짐", "Creator's account disabled");
+        return "";
+      }
+      function loadCreators() {
+        fetch("/api/v1/evidence/reports/schedules/creators", { credentials: "same-origin", headers: { Accept: "application/json" } })
+          .then(function (resp) { return resp.ok ? resp.json() : null; })
+          .then(function (data) {
+            closedCreators = (data && data.closed) || {};
+            if (lastItems && Object.keys(closedCreators).length) renderSchedules(lastItems.items || []);
+          })
+          // Without an answer nothing is claimed about anybody.
+          .catch(function () {});
+      }
+
       function renderSchedules(items) {
         if (!listBody) return;
         listBody.textContent = "";
@@ -314,7 +393,7 @@
             attWrap.appendChild(
               mkEl("span", {
                 className: "cs-badge tone-neutral",
-                text: fmt === "xlsx" ? "Excel (.xlsx)" : "PDF (" + (item.pdf_variant === "executive" ? tr("요약", "Exec") : tr("상세", "Detail")) + ")"
+                text: fmt === "xlsx" ? "Excel (.xlsx)" : fmt === "pptx" ? "PowerPoint (.pptx)" : "PDF (" + (item.pdf_variant === "executive" ? tr("요약", "Exec") : tr("상세", "Detail")) + ")"
               })
             );
           });
@@ -369,6 +448,9 @@
             ? null
             : mkEl("div", { className: "ops-muted", style: "font-size:12px;margin-top:2px", text: tr("일시정지됨", "Paused") });
 
+          var creator = creatorNote(item);
+          var stateParts = [stateBadge, pauseNote, creator ? mkEl("div", { style: "margin-top:4px" }, [mkEl("span", { className: "cs-badge tone-human", text: creator })]) : null];
+
           var row = mkEl("tr", null, [
               mkEl("td", null, [
                 mkEl("strong", { text: item.name || "-" }),
@@ -380,11 +462,11 @@
                 mkEl("div", { className: "ops-muted", style: "font-size:12px", text: tr("다음: ", "Next: ") + window.fdaiReportUi.when(item.next_run_at_utc) })
               ]),
               mkEl("td", { text: recText || "-" }),
-              mkEl("td", null, pauseNote ? [stateBadge, pauseNote] : [stateBadge]),
+              mkEl("td", null, stateParts),
               mkEl("td", null, [actions])
             ]);
           listBody.appendChild(window.FdaiParts.drawer.bindRow(row, function (node) {
-            window.fdaiReportUi.openSchedule(item, { state: statusMeta, report: reportLabel, cadence: cadenceLabel, runs: lastRuns }, node);
+            window.fdaiReportUi.openSchedule(item, { state: statusMeta, report: reportLabel, cadence: cadenceLabel, creator: creatorNote, runs: lastRuns }, node);
           }));
         });
       }
@@ -443,6 +525,7 @@
             lastItems = data;
             renderSchedules(data.items || []);
             renderRuns(lastRuns);
+            loadCreators();
           })
           .catch(function (err) {
             window.__fdaiReportDiag?.("evidence-schedules", err);
@@ -545,13 +628,22 @@
         "evRepSchedDom",
         "evRepSchedTime",
         "evRepSchedAttXlsx",
-        "evRepSchedAttPdf"
+        "evRepSchedAttPdf",
+        "evRepSchedAttPptx"
       ].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) {
           el.addEventListener("change", updateAutoNamePreview);
           el.addEventListener("input", updateAutoNamePreview);
         }
+      });
+      if (reportSel) reportSel.addEventListener("change", syncReportFields);
+      syncReportFields();
+      ["evRepSchedRecipients", "evRepSchedHideNames"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", syncOutsideHint);
+        el.addEventListener("change", syncOutsideHint);
       });
       /* The report language starts as the language of the page; the user may still choose the other one. */
       function followPageLanguage() {
@@ -609,6 +701,7 @@
           var attachments = [];
           if (attachXlsx) attachments.push("xlsx");
           if (attachPdf) attachments.push("pdf");
+          if (wantsPptx()) attachments.push("pptx");
 
           if (!attachments.length) {
             setFeedback("error", tr("Excel(.xlsx) 또는 PDF(.pdf) 첨부 형식을 1개 이상 선택하세요.", "Select at least one attachment format (Excel or PDF)."));
@@ -638,6 +731,7 @@
               scope: window.fdaiReportUi.state().scope || "all",
               lang: langVal,
               pdf_variant: pdfVarVal,
+              hide_names: isOperationsReport() && Boolean((document.getElementById("evRepSchedHideNames") || {}).checked),
               attachments: attachments,
               recipients: recipients,
               cadence: cadVal,
@@ -675,6 +769,7 @@
         renderTransport(lastItems.mail_transport || {});
         renderSchedules(lastItems.items || []);
         renderRuns(lastRuns);
+        syncOutsideHint();
       });
       // The shared parts load after this script, and a fast answer must not come before them.
       if (window.FdaiParts) loadSchedules();

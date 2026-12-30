@@ -46,7 +46,7 @@ optimistic 개정 번호 을 검사하면서 스냅샷 갱신과 타입이 지�
 한 트랜잭션 에서 처리합니다. In-memory 저장소 는 테스트와 로컬 개발에 같은
 계약 를 구현합니다. 명시적 강제 적용 실행은 `WorkflowActionDispatcher`를 사용합니다.
 각 액션 단계는 멱등적 `operator_request`를 타입이 지정된 유입으로 다시 게시하므로
-ActionType 승격, risk, HIL, Thor 실행을 계속 통과합니다. 명시적인 긍정 `attempt`는
+ActionType 실제 적용 전환, risk, HIL, Thor 실행을 계속 통과합니다. 명시적인 긍정 `attempt`는
 `1`이 기본값이며 제안 멱등성 키와 모든 단계 전이 id를 범위하므로 서로 다른
 시도가 deduplicate되지 않습니다. 디스패처가 없거나
 프로세스는 `action.dispatched`를 기록한 뒤 주입된 `WorkflowOutcomeVerifier`가 권위 있는 효과
@@ -66,7 +66,7 @@ Process 단계 시도에 대해 두 번째 디스패치 레코드를 만들 수 
 프로세스, 사유, 개정 번호 또는 감사 항목을 바꾸지 않습니다. Headless control loop는 일반
 전달 전에 hold를 확인하고 `deny`를 반환합니다. 일치하는 Process와 보상 단계의 복구만 진행할
 수 있고, 이 경로도 검증된 복구 증적이 hold를 해제할 때까지 사람 승인으로 제한됩니다.
-Approval 요청은 attempt-scoped입니다. 거부는 완전한 정족수 시도를 닫고 거부 또는 시간 초과
+Approval 요청은 attempt-scoped입니다. 거부는 완전한 승인 시도를 닫고 거부 또는 시간 초과
 뒤 재시도는 fresh Var 자리를 만들며 시도 1 durable-key 호환성을 유지합니다.
 
 이벤트 진입점은
@@ -87,14 +87,14 @@ non-mutating 관측을 활성 상태로 유지한다.
 
 ### 4.2 가드 평가 (경계)
 
-스텝의 `guard_rule_ref` 는 스텝의 결정론적 "언제"다 - policy-as-code 술어이지,
+스텝의 `guard_rule_ref` 는 스텝의 규칙 기반 "언제"다 - policy-as-code 술어이지,
 모델 텍스트가 아니다. 오케스트레이터는
 [`WorkflowGuardEvaluator`](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 경계 을
-노출한다 (비동기, 결정론적, side-effect 없음). 업스트림 기본값은 평가기 를 **주입
+노출한다 (비동기, 규칙 기반, side-effect 없음). 업스트림 기본값은 평가기 를 **주입
 하지 않는다**: 가드 는 룰 카탈로그에 대해 load-validate 되지만 런타임엔
 `guard_evaluated: false` 로 기록되어 업스트림 은 동작상 중립을 유지한다. 포크 (또는
-향후 강제 적용 경로)가 이 경계 을 통해 구체 OPA-backed 평가기 를 바인딩한다.
-평가기 가 바인딩되고 스텝의 가드 가 false 를 반환하면, shadow 실행은
+향후 강제 적용 경로)가 이 경계 을 통해 구체 OPA-backed 평가기 를 연결한다.
+평가기 가 연결되고 스텝의 가드 가 false 를 반환하면, shadow 실행은
 `guard_passed: false` 를 기록하고 그 스텝을 judged no-op 로 취급한다 (사유
 `guard_blocked_shadow_noop`) - 실행은 계속되고 아무것도 mutate 하지 않는다. 모든
 `workflow.step` 감사 행 는 `guard_rule_ref` / `guard_evaluated` /
@@ -110,7 +110,7 @@ non-mutating 관측을 활성 상태로 유지한다.
 협조적으로 유지된다.
 
 런타임은 `ArchitectureReviewProductionGateEvaluator` 폴백 위에
-`ChangeWindowWorkflowGuardEvaluator` 를 바인딩한다: `gate_ref: change-window.active` 는
+`ChangeWindowWorkflowGuardEvaluator` 를 연결한다: `gate_ref: change-window.active` 는
 정확한 프로세스 대상에 대해 온톨로지의 검토된 `ChangeWindow` 기록으로 해석되고, 다른 모든
 게이트 참조는 architecture-review 평가기로 위임된다.
 
@@ -121,7 +121,7 @@ non-mutating 관측을 활성 상태로 유지한다.
 수명 주기, wait/승인/결정 상태, 병렬 가지 결과, 보상, 시간 초과,
 최종 결과를 다룹니다. Approval 단계 은 서로 다른 승인 principal 수를 세고,
 Workflow contract 가 비활성화된 `no_self_approval` 을 거부하므로 요청자 를 항상
-제외하며, 정족수 을 충족할 때까지 waiting 상태를 유지합니다.
+제외하며, 필요한 승인 수 을 충족할 때까지 waiting 상태를 유지합니다.
 Applied 단계가 없는 wait 및 승인 시간 초과는 프로세스를
 `timed_out`으로 끝내지만 applied 단계 이후에는 forward 전달을 중단하고 보상에
 진입합니다. 병렬 가지는 동시에 실행되고 상위 스냅샷 개정 번호를 두고 경쟁하지 않는
@@ -129,7 +129,7 @@ Applied 단계가 없는 wait 및 승인 시간 초과는 프로세스를
 reverse-dependency 보상을 시작합니다.
 Approval 시간 초과는 개정 번호 CAS에서 이긴 뒤에만 프로세스를 종료합니다. 기한 만료는 late
 동시 승인보다 우선합니다. 실행기는 같은 시도를 다시 읽고 최신 개정 번호로 시간 초과
-CAS를 재시도합니다. 만료 전에 완성된 정족수는 delayed 재개에서도 유효합니다. 최종 승인
+CAS를 재시도합니다. 만료 전에 완성된 필요한 승인 수는 delayed 재개에서도 유효합니다. 최종 승인
 상태는 단조롭게 유지되며 프로바이더 reread는 권위 있는 상태 커밋 뒤 중단된 HIL 자리 종결을
 복구합니다.
 
@@ -205,7 +205,7 @@ Authoring 경로는 여섯 연산 을 분리합니다.
   저장합니다. 같은 `task_id@version` 을 다른 내용 로 다시 쓰는 것은 차단됩니다.
 4. `POST /python-tasks/test` 는 활성 인벤토리 에서 대상 을 해석 하고 shadow
   계획 을 반환합니다. Operator API 는 실행기 신원 가 없고 파일 copy 또는 코드
-  실행이 불가능한 `PlanningVmTaskRunner` 를 바인딩합니다.
+  실행이 불가능한 `PlanningVmTaskRunner` 를 연결합니다.
 5. `POST /python-tasks/request-run` 은 산출물 참조, 대상 Resource 참조,
   사유 만 `ActionProposal` 로 publish 합니다. 일반 컨트롤 루프 는 제안 을
   정본 Event 로 normalize 하고 referenced ActionType 에 따라 트리거 및 인자 를
@@ -213,11 +213,11 @@ Authoring 경로는 여섯 연산 을 분리합니다.
   risk 게이트 를 적용합니다. Owner HIL 상한 과 `ToolCallShadowExecutor` 가 실제 운영 작업 를
   제어합니다.
 6. `POST /python-tasks/schedule` 은 staged 산출물, 인벤토리 대상, 카탈로그
-  작업 흐름, strict cron 표현식 을 persistent 스케줄러 에 바인딩합니다. Future
+  작업 흐름, strict cron 표현식 을 persistent 스케줄러 에 연결합니다. Future
   타입이 지정된 이벤트 를 기록할 뿐 VM 에 접속하지 않습니다.
 
 Headless 코어 는 `FDAI_VM_TASK_ENABLED=1` 일 때 `VmPythonToolExecutor` 를
-바인딩합니다. Shadow 전달 는 `dry_run=true` 로 실행기 를 호출합니다. 강제 적용
+연결합니다. Shadow 전달 는 `dry_run=true` 로 실행기 를 호출합니다. 강제 적용
 전달 는 `FDAI_VM_TASK_ENFORCE=1` 도 필요합니다. Azure 어댑터 는 활성
 인벤토리 에서 프로바이더 ARM 참조 를 해석 하고, 실행기 Managed Identity 로
 Managed Run Command 리소스 를 생성하며, base64-encoded 파일 을 단계 합니다.
@@ -237,7 +237,7 @@ VM cloud-init 프로파일 을 생성합니다. 별도
 VM 읽기 및 Managed Run Command 읽기/쓰기/삭제 만 부여합니다. 어느 모듈 도 VM 을
 생성하거나 시작하지 않습니다. 다운스트림 조립 은 Python, driver, CUDA,
 approved 모듈 이 이미 포함된 승인 GPU VM 이미지 에 호스트 프로파일 을 전달하고 VM 생성
-후 RBAC 을 바인딩합니다.
+후 RBAC 을 연결합니다.
 호스트 모듈 의 `inventory_tags` 출력 은 `fdai:vm-task-ready=true` 및 declared
 `fdai:capabilities` 목록 를 설정합니다. 대상 해석기 는 명시적 명시적 선택 이 없는
 활성 인벤토리 VM 을 차단하고 VM SKU (`NC`, `ND`, `NV` 계열) 로 GPU 기능 를
@@ -261,7 +261,7 @@ Scheduled 작업은 `interval`, `one-shot`, `cron`, `event-exit` 네 종류 중 
 One-shot 작업은 `start_at` 이후 한 번 실행됩니다. Cron 작업은 검증된 IANA 표준 시간대에서 strict
 5-field 표현식을 평가하며 UTC occurrence id를 유지합니다. Event-exit 작업은
 `SchedulerService.observe_event()`가 구성된 정규화된 이벤트 타입을 받을 때까지 간격으로
-반복하고 영속 저장소가 exit 시간을 기록하고 작업을 비활성화합니다. Kind-qualified 결정론적
+반복하고 영속 저장소가 exit 시간을 기록하고 작업을 비활성화합니다. Kind-qualified 규칙 기반
 occurrence id가 재시도, 재시작, cross-kind 중복 게시를 방지합니다.
 
 모든 작업은 영속 `ScheduledRunIsolationProfile`도 가집니다. 기본값 프로파일은 주변 도구를

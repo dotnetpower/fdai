@@ -235,7 +235,7 @@
         rich.appendChild(sSummary);
         const sNext = drSection("지금 할 일");
         const steps = createEl("ul", "ov-dr-steps");
-        steps.append(createEl("li", "", text.next), createEl("li", "", "알림 화면에서 인시던트로 승격하거나 정상 작업으로 확인"));
+        steps.append(createEl("li", "", text.next), createEl("li", "", "알림 화면에서 인시던트로 전환하거나 정상 작업으로 확인"));
         sNext.appendChild(steps);
         rich.appendChild(sNext);
         rich.ovKeepFooterJump = true;
@@ -554,7 +554,7 @@
           "침해가 확인된 것은 아니므로 인시던트로 등록하지 않았습니다.": "No compromise is confirmed, so it is not an incident.",
           "서비스 영향이 확인된 것은 아니므로 장애로 등록하지 않았습니다.": "No service impact is confirmed, so it is not an incident.",
           "서비스 영향이나 침해가 확인된 것은 아니므로 장애로 등록하지 않았습니다.": "No service impact or compromise is confirmed, so it is not an incident.",
-          "알림 화면에서 인시던트로 승격하거나 정상 작업으로 확인": "On the alert page, promote it to an incident or mark it as planned work",
+          "알림 화면에서 인시던트로 전환하거나 정상 작업으로 확인": "On the alert page, promote it to an incident or mark it as planned work",
           "조치 승인을 요청하는 이유": "Reason for the approval request",
           "조치 승인을 요청하는 이유 (5자 이상)": "Reason for the approval request (at least 5 characters)",
           "조치 승인 요청": "Request approval to fix",

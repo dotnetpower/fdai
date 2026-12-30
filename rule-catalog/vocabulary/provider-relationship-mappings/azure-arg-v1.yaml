@@ -71,6 +71,58 @@ mappings:
     freshness: *freshness
     completeness: *completeness
 
+  - mapping_id: azure.vm-shutdown-schedule-attached-to-vm
+    provider: azure
+    source_identity: azure-resource-graph
+    source_provider_types: [Microsoft.DevTestLab/schedules]
+    source_property_path: properties.targetResourceId
+    target_provider_types: [Microsoft.Compute/virtualMachines]
+    link_type: attached_to
+    endpoint_orientation: owner_to_referenced
+    source_schema: *arg_schema
+    evidence_method: deterministic-cross-check
+    freshness: *freshness
+    completeness: *completeness
+
+  - mapping_id: azure.container-registry-contains-replication
+    provider: azure
+    source_identity: azure-resource-graph
+    source_provider_types: [Microsoft.ContainerRegistry/registries/replications]
+    source_property_path: id.providerParent
+    target_provider_types: [Microsoft.ContainerRegistry/registries]
+    link_type: contains
+    endpoint_orientation: referenced_to_owner
+    source_schema: *arg_schema
+    evidence_method: deterministic-cross-check
+    freshness: *freshness
+    completeness: *completeness
+
+  - mapping_id: azure.container-registry-contains-task
+    provider: azure
+    source_identity: azure-resource-graph
+    source_provider_types: [Microsoft.ContainerRegistry/registries/tasks]
+    source_property_path: id.providerParent
+    target_provider_types: [Microsoft.ContainerRegistry/registries]
+    link_type: contains
+    endpoint_orientation: referenced_to_owner
+    source_schema: *arg_schema
+    evidence_method: deterministic-cross-check
+    freshness: *freshness
+    completeness: *completeness
+
+  - mapping_id: azure.cdn-profile-contains-endpoint
+    provider: azure
+    source_identity: azure-resource-graph
+    source_provider_types: [Microsoft.Cdn/profiles/afdEndpoints]
+    source_property_path: id.providerParent
+    target_provider_types: [Microsoft.Cdn/profiles]
+    link_type: contains
+    endpoint_orientation: referenced_to_owner
+    source_schema: *arg_schema
+    evidence_method: deterministic-cross-check
+    freshness: *freshness
+    completeness: *completeness
+
   - mapping_id: azure.cdn-profile-contains-origin-group
     provider: azure
     source_identity: azure-resource-graph
@@ -788,6 +840,26 @@ mappings:
     target_provider_types:
       - Microsoft.ApiManagement/service
       - Microsoft.App/containerApps
+      - Microsoft.Web/sites
+      - Microsoft.Web/staticSites
+    reference_format: resolved_name
+    link_type: routes_to
+    cardinality: many_to_many
+    endpoint_orientation: owner_to_referenced
+    source_schema: *arg_schema
+    evidence_method: deterministic-cross-check
+    freshness: *freshness
+    completeness: *completeness
+
+  - mapping_id: azure.front-door-routes-to-configured-origin
+    provider: azure
+    source_identity: azure-resource-graph-complete-generation
+    source_provider_types: [Microsoft.Cdn/profiles]
+    source_property_path: properties.fdaiObservedSettings.origin_hosts[]
+    target_provider_types:
+      - Microsoft.ApiManagement/service
+      - Microsoft.App/containerApps
+      - Microsoft.Storage/storageAccounts
       - Microsoft.Web/sites
       - Microsoft.Web/staticSites
     reference_format: resolved_name

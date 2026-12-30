@@ -1515,3 +1515,10 @@
       .sl-prov-stage-row { flex-wrap: wrap; }
       .sl-prov-stage-copy { min-width: 0; overflow-wrap: anywhere; }
     }
+
+/* Addresses that a connection needs in the firewall (00i-firewall-needs.js). */
+.sl-fw, .sl-fw-feature { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.sl-fw > *, .sl-fw-feature > :not(button) { width: 100%; margin: 0; }
+.sl-fw > button { width: auto; }
+.sl-fw-feature + .sl-fw-feature { margin-top: 12px; }
+.sl-fw-feature > [role="status"]:empty { display: none; }

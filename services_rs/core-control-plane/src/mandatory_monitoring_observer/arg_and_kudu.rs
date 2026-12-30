@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::database_firewalls;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     periodic_and_extended_rules::InfraDriftKind, AppServiceConfigDriftSample, InfraDriftDelta,
     KuduArtifactProbeSnapshot,
@@ -57,15 +58,11 @@ Resources \
 | project vnetId = id, subscriptionId, subnetName = tostring(subnet.name), \
     serviceName = tostring(delegation.properties.serviceName)";
 
-/// ARG query for NSG internet-open rules and SQL/PostgreSQL/MySQL firewall rules (Table 2 #2 ④).
-pub const ARG_NSG_AND_SQL_FW_KQL: &str = "\
+/// ARG query for NSG internet-open rules (Table 2 #2 ④). The firewall rules of databases are not in
+/// Azure Resource Graph; see [`super::database_firewalls`].
+pub const ARG_NSG_KQL: &str = "\
 Resources \
-| where type in~ ( \
-    'microsoft.network/networksecuritygroups', \
-    'microsoft.sql/servers/firewallrules', \
-    'microsoft.dbforpostgresql/flexibleservers/firewallrules', \
-    'microsoft.dbformysql/flexibleservers/firewallrules' \
-  ) \
+| where type =~ 'microsoft.network/networksecuritygroups' \
 | project id, type, subscriptionId, properties";
 
 /// ARG query for Public IP Addresses (Table 2 #2 ⑤).
@@ -83,6 +80,7 @@ Resources \
     'microsoft.keyvault/vaults', \
     'microsoft.cognitiveservices/accounts', \
     'microsoft.documentdb/databaseaccounts', \
+    'microsoft.cache/redisenterprise', \
     'microsoft.sql/servers', \
     'microsoft.dbforpostgresql/flexibleservers', \
     'microsoft.dbformysql/flexibleservers', \
@@ -96,7 +94,7 @@ Resources \
 
 /// Raised whenever the PaaS query finds more than before. Results of two generations are not compared,
 /// otherwise every resource the old query overlooked would be reported as opened just now.
-pub const PAAS_QUERY_GENERATION: u32 = 1;
+pub const PAAS_QUERY_GENERATION: u32 = 2;
 
 /// Compact, deterministic ARG security snapshot used for generation-to-generation diffing
 /// and long-stopped App Service tracking (`pq-01a` / `al-05` enrichment).
@@ -115,6 +113,10 @@ pub struct ArgSecuritySnapshot {
     pub paas_public_access_resources: BTreeMap<String, String>,   // resource_id -> resource_type
     /// Generation of the query behind `paas_public_access_resources`; see [`PAAS_QUERY_GENERATION`].
     pub paas_query: u32,
+    /// Which databases `sql_open_firewall_rules` covers; see [`super::database_firewalls::GENERATION`].
+    pub firewall_query: u32,
+    /// Database servers, in lower case, whose firewall was never read so far.
+    pub unread_firewalls: BTreeSet<String>,
 }
 
 /// Caller identity resolved from recent Activity Log events for a target ARM resource ID.
@@ -229,7 +231,7 @@ pub fn diff_arg_snapshots_to_infra_deltas(
         }
     }
     for (rule_id, (start_ip, end_ip)) in &curr.sql_open_firewall_rules {
-        if !prev.sql_open_firewall_rules.contains_key(rule_id) {
+        if database_firewalls::was_known(prev, rule_id) && !prev.sql_open_firewall_rules.contains_key(rule_id) {
             let (caller, caller_ip) = lookup_caller(rule_id);
             deltas.push(InfraDriftDelta {
                 resource_id: rule_id.clone(),

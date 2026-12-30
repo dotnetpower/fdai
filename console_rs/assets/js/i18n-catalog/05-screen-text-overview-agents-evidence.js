@@ -10,8 +10,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
     "Sample data is shown. Evidence links open the real operations history and do not prove the sample values.",
   "현재 시연용 표본 데이터를 표시 중입니다. 운영 이력 링크는 실제 운영 기록을 기준으로 열리며 시연 값을 입증하지 않습니다.":
     "Demo sample data is shown. History links open the real operations record and do not prove the demo values.",
-  "PostgreSQL 운영 DB와 직접 연동되었습니다. 미수집 항목은 0이나 예제 값으로 대체하지 않습니다.":
-    "Connected directly to the PostgreSQL operations database. Items not collected are never replaced with 0 or sample values.",
+  "모으지 못한 값은 0이나 예제 값으로 바꾸지 않고 '미측정'으로 표시합니다.":
+    "Values that could not be collected are shown as 'Not measured', never as 0 or a sample.",
   "규칙 기반(T0)으로 반복 이벤트를 우선 처리하고, 잔여 모호성만 확인을 거쳐 AI(T1/T2)로 분석합니다.":
     "Rules (T0) handle repeated events first. Only what stays unclear is checked and then analyzed with AI (T1/T2).",
   "AI 어시스턴트": "AI assistant",
@@ -105,8 +105,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "자율성 모드": "Autonomy mode",
   "AI 호출 티어": "AI call tier",
   "수집기 연동 · 미측정 해소 설정": "Collector setup for items not measured",
-  "관찰 → 실행 승격 심사 게이트": "Review gate for moving from observe to enforce",
-  "반복 승인 규칙의 자동화 승격 심사": "Review rules with repeated approvals for automation",
+  "관찰 → 실행 단계 전환 심사 게이트": "Review gate for moving from observe to enforce",
+  "반복 승인 규칙의 자동화 실제 적용 심사": "Review rules with repeated approvals for automation",
   "운영 규칙 권한 조정": "Adjust rule permissions",
   "100건당 사람 개입": "Human steps per 100 items",
   "SRE 안정성": "SRE reliability",
@@ -164,12 +164,12 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
     "Attach an auto-shutdown schedule (compute.vm-shutdown-schedule) to non-production VMs, or right-size the SKU in the parent provisioner.",
   "Freyr 용량 예측 확인: 피크 트래픽 스파이크 없는 비운영/유휴 VM 대상: SLO 영향 낮음":
     "Freyr capacity forecast: for non-production or idle VMs without peak traffic spikes, the SLO impact is low",
-  "Njord 절감 + Freyr 용량 여유 검증 통과; dev/lab 환경 우선 적용 권고":
+  "Njord 절감 + Freyr 용량 여유 검증 통과; dev/lab 환경 우선 적용 권장":
     "Passed the Njord savings and Freyr headroom checks. Apply to dev and lab environments first.",
   "네트워크 지연 대폭 감소 및 처리량(최대 30Gbps+) 향상(추가 비용 없음)":
     "Much lower network latency and higher throughput (up to 30 Gbps or more) at no extra cost",
   "Accelerated Networking 활성화에 따른 추가 Azure 비용 없음": "Accelerated Networking adds no Azure cost",
-  "무비용 성능 향상: 다음 유지보수 창(ChangeWindow)에 일괄 반영 권고":
+  "무비용 성능 향상: 다음 유지보수 창(ChangeWindow)에 일괄 반영 권장 사항":
     "Better performance at no cost. Apply it to all in the next change window.",
   "수집률 99.9%": "Collected 99.9%",
 
@@ -208,7 +208,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "안전 관찰 비중": "Observe-only share",
   "AI에게 기간별 운영 성과 질문하기": "Ask AI about outcomes over time",
   "조치 권한 부여 범위: 도입 전 기준 대비 현재 변화": "Within the granted action scope: change against the baseline before adoption",
-  "자동화 적용 심사 (승격 검토)": "Automation review (promotion)",
+  "자동화 적용 심사 (실제 적용 검토)": "Automation review (promotion)",
   "2. 100건당 담당자 확인 요청 (낮을수록 좋음)": "2. Owner reviews per 100 items (lower is better)",
   "3. 평균 복구 시간": "3. Mean time to recover",
   "원가 귀속 설정": "Cost attribution settings",
@@ -228,7 +228,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "발견 사항으로 재분류": "Reclassified as a finding",
   "인시던트 상태 변경": "Incident state changed",
   "서비스 영향이 아니라 규칙 위반이어서 발견 사항으로 바꿨습니다.": "Changed to a finding, because it is a rule violation without service impact.",
-  "인시던트로 승격함": "Promoted to incident",
+  "인시던트로 전환함": "Promoted to incident",
   "정상 작업으로 확인함": "Marked as planned work",
   "알림 억제율": "Alerts suppressed",
   "긴급 호출 (온콜)": "Urgent pages (on call)",
@@ -354,7 +354,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "역할 상세": "Role details",
   "권한 · 역할 질문": "Ask about permissions and role",
   "이상 징후": "Anomalies",
-  "구성 편차": "Configuration drift",
+  "구성 편차": "Settings changed from the baseline",
   "사전 예측": "Early forecast",
   "담당자 승인 중재": "Coordinates human approval",
   "AI 미사용 (규칙 기반 감지)": "No AI (rule-based detection)",
@@ -401,7 +401,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "에이전트들이 토론을 진행하고 있습니다...": "Agents are debating...",
   "Bragi 요약 및 참고 자료": "Bragi summary and references",
   "합의 수렴 · 근거 검증 요약": "Agreement and evidence check",
-  "산출물 초안 · 권고 (읽기 전용)": "Draft output and recommendation (read-only)",
+  "산출물 초안 · 권장 사항 (읽기 전용)": "Draft output and recommendation (read-only)",
   "초안 전체 보기": "View the full draft",
   "산출물 초안": "Draft output",
   "수동 실행 토론 유형": "Debate type for a manual run",
@@ -429,7 +429,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "일간 토큰 한도": "Daily token limit",
   "월간 토큰 한도": "Monthly token limit",
   "상황 대응 비상 예비율": "Reserve for live situations",
-  "상위 모델 자동 승격 활성화": "Turn on automatic move to a stronger model",
+  "상위 모델 자동 전환 활성화": "Turn on automatic move to a stronger model",
   "비평 턴 이종 모델 교차 검증 활성화": "Turn on cross-checks with a different model in critique turns",
   "이견 발생 시 Odin 상위 모델 중재 활성화": "Turn on Odin arbitration with a stronger model when agents disagree",
   "상위 모델 최대 예산 비중": "Highest budget share for the stronger model",

@@ -86,7 +86,7 @@ pub async fn run_deterministic_scan(
 
     let scan_dir = if local_path.is_empty() {
         return Err(String::from(
-            "repository_local_path_not_configured: 로컬 경로가 등록된 저장소만 결정론적 스캔을 실행할 수 있습니다.",
+            "repository_local_path_not_configured: 로컬 경로가 등록된 저장소만 규칙 기반 스캔을 실행할 수 있습니다.",
         ));
     } else {
         let safe_path = sanitize_local_repo_path(&local_path)?;
@@ -111,7 +111,7 @@ pub async fn run_deterministic_scan(
     let prepared_digest = deterministic_hex_digest(&[repo_id, &commit_sha, git_ref, &local_path]);
 
     // 2. Fetch previous run fingerprints for commit-to-commit diff.
-    let prev_fps = fetch_latest_run_fingerprints(db, repo_id).await;
+    let prev_fps = fetch_latest_run_fingerprints(db, repo_id, SOURCE_CODE).await;
     let (_, policy_val) = fetch_policy(db).await;
     let forbidden_licenses: Vec<String> = policy_val
         .get("forbidden_licenses")
@@ -341,9 +341,10 @@ pub async fn run_deterministic_scan(
             .get("code_reachability")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let (adj_priority, adj_score, adj_rationale, adj_due_days) =
+        let (score_tier, adj_score, adj_rationale, _) =
             apply_code_reachability_priority(&prio, code_reach);
         if let Value::Object(ref mut map) = item {
+            let (adj_priority, adj_due_days) = super::advisory_facts::deadline(map, score_tier);
             map.insert("priority".to_string(), json!(adj_priority));
             map.insert("sla_due_days".to_string(), json!(adj_due_days));
             map.insert("risk_score_100".to_string(), json!(adj_score));
@@ -680,11 +681,14 @@ pub(super) async fn resolve_git_commit_sha(scan_dir: &Path, git_ref: &str) -> St
     String::from("working-tree-uncommitted")
 }
 
-pub(super) async fn fetch_latest_run_fingerprints(db: &DbHandle, repo_id: &str) -> Vec<String> {
+/// What the last run of the same source found. A run of another image, or of a report instead of the
+/// code, would make every finding look new. `source` is the text that [`RUN_SOURCE_SQL`] gives.
+pub(super) async fn fetch_latest_run_fingerprints(db: &DbHandle, repo_id: &str, source: &str) -> Vec<String> {
     let sql = format!(
         "SELECT issues_json::text FROM code_security_scan_run \
-         WHERE repo_id = {} ORDER BY started_at DESC LIMIT 1",
-        pg_quote_literal(repo_id)
+         WHERE repo_id = {} AND {RUN_SOURCE_SQL} = {} ORDER BY started_at DESC LIMIT 1",
+        pg_quote_literal(repo_id),
+        pg_quote_literal(source)
     );
     let Ok(res) = db.query_single_readonly(&sql).await else {
         return Vec::new();
@@ -692,12 +696,13 @@ pub(super) async fn fetch_latest_run_fingerprints(db: &DbHandle, repo_id: &str) 
     let Some(r) = res.rows.first() else {
         return Vec::new();
     };
-    let arr = parse_json_cell(r, 0);
-    arr.as_array()
+    let mut arr = parse_json_cell(r, 0);
+    arr.as_array_mut()
         .map(|items| {
             items
-                .iter()
+                .iter_mut()
                 .filter_map(|it| {
+                    super::image_results::own_identity(it);
                     it.get("fingerprint")
                         .and_then(Value::as_str)
                         .map(ToOwned::to_owned)
@@ -1029,7 +1034,7 @@ pub async fn import_sarif_report(db: &DbHandle, req: &ImportSarifRequest) -> Res
     let parsed = parse_sarif_2_1_0(&req.sarif_json, repo_id, commit_sha, 250)?;
     let workloads = fetch_live_ontology_workloads(db).await;
     let reach_repo = evaluate_code_to_cloud_reachability(repo_id, None, &workloads);
-    let prev_fps = fetch_latest_run_fingerprints(db, repo_id).await;
+    let prev_fps = fetch_latest_run_fingerprints(db, repo_id, &format!("sarif:{}", parsed.tool_name.to_ascii_lowercase())).await;
 
     let merged = merge_and_corroborate_findings(parsed.findings);
     let mut curr_fps: Vec<String> = Vec::new();
@@ -1042,11 +1047,13 @@ pub async fn import_sarif_report(db: &DbHandle, req: &ImportSarifRequest) -> Res
         }
         curr_fps.push(rf.fingerprint.clone());
         let prio =
-            compute_enterprise_priority(&rf.severity, &rf.confidence, false, None, &reach_repo);
+            compute_enterprise_priority(&rf.severity, &rf.confidence, rf.known_exploited, None, &reach_repo);
+        let (score_tier, _, _, _) = apply_code_reachability_priority(&prio, "");
         let mut item = rf.to_json("live-scan");
         if let Value::Object(ref mut map) = item {
-            map.insert("priority".to_string(), json!(prio.priority));
-            map.insert("sla_due_days".to_string(), json!(prio.sla_due_days));
+            let (tier, due_days) = super::advisory_facts::deadline(map, score_tier);
+            map.insert("priority".to_string(), json!(tier));
+            map.insert("sla_due_days".to_string(), json!(due_days));
             map.insert("risk_score_100".to_string(), json!(prio.risk_score_100));
             map.insert("priority_rationale".to_string(), json!(prio.rationale));
             map.insert(

@@ -773,8 +773,10 @@ pub(super) async fn api_settings_iam_user_assign(
         .or(fallback_actor)
         .map(str::trim)
         .unwrap_or("");
+    // My email and my account ID are both me.
+    let person = crate::access_gate::signed_in_person(&state, &headers).await;
     if !effective_actor.is_empty()
-        && effective_actor.eq_ignore_ascii_case(subject_id)
+        && (effective_actor.eq_ignore_ascii_case(subject_id) || person.is(subject_id))
         && role == "Owner"
     {
         return settings_json_response(
@@ -799,7 +801,7 @@ pub(super) async fn api_settings_iam_user_assign(
         "scope": scope,
         "justification": justification,
         "assigned_by": assigned_by,
-        "assigned_by_name": crate::access_gate::signed_in_person(&state, &headers).await.name_for(assigned_by),
+        "assigned_by_name": person.name_for(assigned_by),
         "authority": "console_iam_assignment",
         "execution_authority": false,
         "direct_infra_mutation_blocked": true
@@ -947,15 +949,23 @@ pub(super) async fn api_settings_iam_request_create(
     };
     // My own email becomes my account ID, so that I can't decide on the request as somebody else.
     let person = crate::access_gate::signed_in_person(&state, &headers).await;
-    let account = |typed: &str| {
-        if person.is(typed) {
-            (person.subject_id.clone(), person.username.clone(), person.display_name.clone())
-        } else {
-            (typed.to_string(), String::new(), String::new())
-        }
+    // The names of other people come from the directory and never from the request.
+    let mine = (person.subject_id.clone(), person.username.clone(), person.display_name.clone());
+    let requester_is_me = person.is(requester);
+    let target_is_me = person.is(target);
+    let same = requester.eq_ignore_ascii_case(target);
+    let (requester, requester_username, requester_name) = if requester_is_me {
+        mine.clone()
+    } else {
+        crate::directory_search::named_account(&state, requester).await
     };
-    let (requester, requester_username, requester_name) = account(requester);
-    let (target, target_username, target_name) = account(target);
+    let (target, target_username, target_name) = if target_is_me {
+        mine
+    } else if same {
+        (requester.clone(), requester_username.clone(), requester_name.clone())
+    } else {
+        crate::directory_search::named_account(&state, target).await
+    };
 
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1229,9 +1239,8 @@ pub(super) async fn api_settings_integrations_get(
     headers: HeaderMap,
 ) -> Response {
     let auth = extract_auth(&headers);
-    let (rt_up, inbox_up, iam_up) = tokio::join!(
+    let (rt_up, iam_up) = tokio::join!(
         state.upstream.get_json("/runtime/settings", auth),
-        state.upstream.get_json("/notifications/inbox", auth),
         state.upstream.get_json("/iam/self", auth),
     );
     let signed_in = signed_in_account(&iam_up);
@@ -1249,8 +1258,7 @@ pub(super) async fn api_settings_integrations_get(
 
     if rt_up.reachable && rt_up.status == 200 {
         let mut data = json!({
-            "runtime_settings": rt_up.payload.unwrap_or(Value::Null),
-            "notifications_inbox": if inbox_up.reachable && inbox_up.status == 200 { inbox_up.payload.unwrap_or(Value::Null) } else { Value::Null }
+            "runtime_settings": rt_up.payload.unwrap_or(Value::Null)
         });
         let mut slack_oauth = build_slack_oauth_summary(&headers, None);
         let mut a1_bidirectional =

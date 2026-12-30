@@ -998,22 +998,8 @@ fn build_runtime_env_models_projection() -> Option<Value> {
         .next()
         .unwrap_or(&endpoint)
         .to_string();
-    let lower_dep = deployment.to_ascii_lowercase();
-    let tier = if lower_dep.contains("t1")
-        || lower_dep.contains("narrator")
-        || lower_dep.contains("mini")
-        || lower_dep.contains("nano")
-        || lower_dep.contains("luna")
-    {
-        "T1"
-    } else {
-        "T2"
-    };
-    let cap_name = if tier == "T1" {
-        "t1.narrator"
-    } else {
-        "t2.reasoner.primary"
-    };
+    // This is the model that answers in the chat, whatever its name is.
+    let (tier, cap_name) = ("T1", "t1.narrator");
     let capability = json!({
         "name": cap_name,
         "family": deployment,
@@ -1023,7 +1009,7 @@ fn build_runtime_env_models_projection() -> Option<Value> {
         "sku": "GlobalStandard",
         "capacity_tpm": 0,
         "selection_mode": "runtime-env-keyless",
-        "invocation": if tier == "T1" { "always" } else { "on_residual_ambiguity" },
+        "invocation": "always",
         "status": "resolved",
         "endpoint_host": host
     });

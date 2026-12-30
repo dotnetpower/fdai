@@ -450,7 +450,9 @@ fn parse_cvss_score(val: &Value) -> Option<f64> {
     }
 }
 
-fn severity_of_score(score: f64) -> Option<&'static str> {
+/// The severity word that CVSS gives a score.
+#[must_use]
+pub fn severity_of_score(score: f64) -> Option<&'static str> {
     match score {
         s if s >= 9.0 => Some("critical"),
         s if s >= 7.0 => Some("high"),
@@ -461,6 +463,11 @@ fn severity_of_score(score: f64) -> Option<&'static str> {
 }
 
 fn severity_from_osv(doc: &Value, cvss: Option<f64>) -> String {
+    // The word follows the score, so that "medium" never stands next to 7.8. A database has its own word
+    // from another rating, and that one counts only without a score.
+    if let Some(word) = cvss.and_then(severity_of_score) {
+        return String::from(word);
+    }
     if let Some(s) = doc
         .pointer("/database_specific/severity")
         .and_then(Value::as_str)
@@ -472,9 +479,6 @@ fn severity_from_osv(doc: &Value, cvss: Option<f64>) -> String {
             "LOW" => return String::from("low"),
             _ => {}
         }
-    }
-    if let Some(word) = cvss.and_then(severity_of_score) {
-        return String::from(word);
     }
     // Ubuntu gives its own word next to the scores, and some problems have only that word.
     let word = doc.get("severity").and_then(Value::as_array).into_iter().flatten().find_map(|entry| {
@@ -529,9 +533,14 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
         .get("severity")
         .and_then(Value::as_array)
         .and_then(|arr| {
-            arr.iter()
-                .filter_map(|s| s.get("score").and_then(parse_cvss_score))
-                .max_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal))
+            let highest = |version_4: bool| {
+                arr.iter()
+                    .filter(|s| (s.get("type").and_then(Value::as_str) == Some("CVSS_V4")) == version_4)
+                    .filter_map(|s| s.get("score").and_then(parse_cvss_score))
+                    .max_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal))
+            };
+            // The score of version 4 is only an estimate here, because its table is not included.
+            highest(false).or_else(|| highest(true))
         });
     let severity = severity_from_osv(&doc, cvss_score);
 

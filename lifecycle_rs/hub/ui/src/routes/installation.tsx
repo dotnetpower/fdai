@@ -452,7 +452,7 @@ export function InstallationPage({ installationId }: { installationId: string })
                   tr(
                     locale,
                     "Application bound. No Plan was computed or applied.",
-                    "애플리케이션을 바인딩했습니다. 계획 계산이나 적용은 수행하지 않았습니다.",
+                    "애플리케이션을 연결했습니다. 계획 계산이나 적용은 수행하지 않았습니다.",
                   ),
                 );
                 detail.reload();

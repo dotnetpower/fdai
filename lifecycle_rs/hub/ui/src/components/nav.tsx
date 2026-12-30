@@ -171,6 +171,21 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
             {builtShort && !buildLabel.includes(builtShort) ? ` · ${builtShort}` : ""}
           </p>
         )}
+        <p>
+          <a
+            class="side-note-license"
+            href="https://github.com/dotnetpower/fdai/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            title={tr(
+              locale,
+              "Production use requires a commercial license from the FDAI contributors.",
+              "운영 환경에서 사용하려면 FDAI 기여자의 상용 라이선스가 필요합니다.",
+            )}
+          >
+            {tr(locale, "License: Business Source License 1.1", "라이선스: Business Source License 1.1")}
+          </a>
+        </p>
       </div>
     </aside>
   );

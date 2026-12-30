@@ -12,7 +12,7 @@ translation_revised: 2026-11-30
 재사용합니다.
 
 > **권한 경계:** 영향 analysis는 자율성을 유지하거나 낮출 수만 있습니다. 액션을 promote하거나
-> 실험을 승인하거나 권위 있는 승격 레지스트리를 대신할 수 없습니다.
+> 실험을 승인하거나 권위 있는 실제 적용 등록부를 대신할 수 없습니다.
 >
 > **Chaos 경계:** Loki는 실험을 제안하고 모든 chaos 적용 실행에는 사람 승인이
 > 필요합니다. Thor는 sole privileged 실행기, Var는 독립적인 승인자로 유지되며 Vidar는
@@ -128,7 +128,7 @@ Stale, conflicted 또는 잘린 그래프에서는 묶음이 불완전한하므�
 
 | Feature | 출처 | 안전성 사용 |
 |---------|--------|-------------|
-| 환경 및 서비스 criticality | Operating 온톨로지 | Approval과 정족수 요구사항을 높입니다. |
+| 환경 및 서비스 criticality | Operating 온톨로지 | Approval과 승인 수 요구사항을 높입니다. |
 | Direct/indirect 리소스 개수 | Graph 탐색 | Hard affected-set 상한을 적용합니다. |
 | 의존성 동시 확산 및 critical-path position | 타입이 지정된 링크 | Cascade 가능성을 찾습니다. |
 | Error-budget 및 목표 headroom | ServiceObjective 관측 | 허용 성능 저하와 소요 시간을 제한합니다. |
@@ -177,7 +177,7 @@ Pre-authorization은 같은 대상 집합, ActionType 버전, 시간 box, 영향
 | 게이트 | 필수 근거 |
 |------|-------------------|
 | 카탈로그 | 시나리오 스키마 valid, 출처 출처 이력 present, injector/탐색 등록된입니다. |
-| 승격 | 시나리오와 모든 변경 ActionType이 권위 있는 레지스트리에서 promoted 상태입니다. |
+| 실제 적용 전환 | 시나리오와 모든 변경 ActionType이 권위 있는 레지스트리에서 promoted 상태입니다. |
 | Causal 용도 | Named 가설, 방식, 예상 신호, refutation 조회가 있습니다. |
 | 대상 | 명시적 인벤토리 대상, supported 환경, 소유자, maintenance 구간이 있습니다. |
 | Graph | Fresh, 완전한, 범위가 제한된 영향 탐색이며 해결되지 않은 critical 링크가 없습니다. |
@@ -186,7 +186,7 @@ Pre-authorization은 같은 대상 집합, ActionType 버전, 시간 box, 영향
 | 텔레메트리 | 기준선 샘플이 있고 continuous 가드 지연 시간이 stop 예산보다 짧습니다. |
 | 동시성 | Conflicting 액션, 인시던트 응답, 실험, protected 변경이 없습니다. |
 | 안전성 | 예행 실행 증적, 잠금, 멱등성, kill 전환, stop 조건, 감사가 준비됐습니다. |
-| Approval | Var가 distinct-principal 승인을 기록합니다. 운영 또는 stateful 범위는 정족수 2입니다. |
+| Approval | Var가 distinct-principal 승인을 기록합니다. 운영 또는 stateful 범위는 필요한 승인 수 2입니다. |
 
 업스트림 자세는 모든 chaos 실험을 human-approved로 유지합니다. 배포는 실행
 mechanics를 shadow에서 강제 적용으로 promote할 수 있지만 Loki를 자기 승인으로 promote할 수는
@@ -235,11 +235,11 @@ Injector를 중지했다고 복구가 완료된 것은 아닙니다. Heimdall은
 6. Recurrence 구간이 같은 causal 지문 없이 종료됐습니다.
 
 최종 결과는 `recovered`, `partially_recovered`, `not_recovered`, `unscorable` 중 하나입니다.
-완전한 텔레메트리가 있는 `recovered`만 긍정 승격 근거로 사용할 수 있습니다.
+완전한 텔레메트리가 있는 `recovered`만 긍정 실제 적용 근거로 사용할 수 있습니다.
 
-## 승격 및 automatic demotion
+## 실제 적용 전환 및 automatic demotion
 
-승격 근거는 mechanics, detection, containment, 복구를 분리합니다.
+실제 적용 근거는 mechanics, detection, containment, 복구를 분리합니다.
 
 | Measure | Acceptance criterion 예시 |
 |---------|---------------------------|
@@ -285,9 +285,9 @@ Python 명령, 실행 어댑터, 시나리오 랩 프로바이더
 - **탐지 지연:** 장애 중에는 예상 신호를 폴링하지 않습니다. 탐색이 교란된 영역에 트래픽을 더하기
   때문입니다. 지연은 주입 시작과 탐지기 자체의 첫 관측 시각의 차이입니다. 그 시각이 없으면 알 수
   없음입니다.
-- **선택:** 시나리오 선택은 권한을 주지 않습니다. 승격되지 않은 시나리오나 알 수 없는 대상은 거부합니다.
+- **선택:** 시나리오 선택은 권한을 주지 않습니다. 실제 적용으로 전환되지 않은 시나리오나 알 수 없는 대상은 거부합니다.
 - **대상:** 각 실행은 주입이 바꾸는 리소스 하나만 정확히 대상으로 삼습니다. 남는 대상은 거부합니다.
-- **권한:** 승격, 승인, 상한, 잠금, 멱등성, 감사 준비 상태는 각자의 권위 있는 출처에서 옵니다. 요청에
+- **권한:** 실제 적용 전환, 승인, 상한, 잠금, 멱등성, 감사 준비 상태는 각자의 권위 있는 출처에서 옵니다. 요청에
   있는 승인 참조는 확인해야 할 주장일 뿐입니다.
 - **동시성과 재시작:** 쓰기 담당 하나만 주입할 수 있습니다. 보유자가 아무것도 남기지 않았음이 확인될
   때까지 대상은 점유 상태입니다. 프로바이더가 변경을 받아들였을 수 있는 실패한 주입 호출은 주입한 것으로
@@ -305,10 +305,10 @@ Python 명령, 실행 어댑터, 시나리오 랩 프로바이더
 3. Reverse-topological 보상과 준비 상태 만료가 있는 복구 작업 흐름을 compile합니다.
 4. Continuous 영향 가드와 타입이 지정된 stop 이벤트를 추가합니다.
 5. Pre-authorized Vidar 복구 컨트롤을 Thor의 등록된 복구 액션에 연결합니다.
-6. 독립적인 복구 검증과 승격/demotion 근거를 추가합니다.
+6. 독립적인 복구 검증과 실제 적용 전환/demotion 근거를 추가합니다.
 7. S1-S14 disposable-substrate 캠페인을 shadow, approved 강제 적용, forced-stop 모드로 실행합니다.
 
-Rust에는 어떤 구획도 없습니다. 구획 7에는 승격된 시나리오와 ActionType 버전도 필요하며, 환경 플래그로
+Rust에는 어떤 구획도 없습니다. 구획 7에는 실제 적용으로 전환된 시나리오와 ActionType 버전도 필요하며, 환경 플래그로
 대신할 수 없습니다. [통제된 실행 경로](#통제된-실행-경로)에 모든 실행이 지키는 규칙이 있습니다.
 
 ## 관련 문서

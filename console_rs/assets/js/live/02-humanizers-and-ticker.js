@@ -412,11 +412,11 @@
      - Clickable links both inline and inside the hover popover
      ========================================================================= */
   const GLOBAL_TICKER_STATIC_CATALOG = [
-    { id: "s01", priority: "highlight", badge: "실측 연동", tone: "live", text: "PostgreSQL 운영 DB와 직접 연동되었습니다. 미수집 항목은 0이나 예제 값으로 대체하지 않습니다." },
+    { id: "s01", priority: "highlight", badge: "화면 안내", tone: "auto", text: "모으지 못한 값은 0이나 예제 값으로 바꾸지 않고 '미측정'으로 표시합니다." },
     { id: "s02", priority: "info", badge: "운영 원칙", tone: "live", text: "규칙 기반(T0)으로 반복 이벤트를 우선 처리하고, 잔여 모호성만 확인을 거쳐 AI(T1/T2)로 분석합니다.", href: "/governance/trust-routing", linkText: "신뢰 라우팅" },
     { id: "s03", priority: "info", badge: "안전 경계", tone: "sec", text: "모든 상태 변경은 담당자의 명시적 승인이나 사전 위임 없이는 실행되지 않으며, 미응답 항목은 자동 승인되지 않습니다.", href: "/operations/hil-queue", linkText: "승인 대기열" },
     { id: "s04", priority: "info", badge: "7대 안전장치", tone: "live", text: "모든 변경 조치에는 중단 조건·검증 롤백·영향 제한·사전 시뮬레이션·잠금·멱등키·2단계 감사가 적용됩니다.", href: "/overview/control-assurance", linkText: "안전 통제" },
-    { id: "s05", priority: "info", badge: "관찰 우선", tone: "auto", text: "신규 자동화 기능은 관찰(Shadow) 모드로 시작하며, 승격 게이트 증거 또는 승인된 전환으로만 실행 단계에 진입합니다.", href: "/governance/promotion-gates", linkText: "승격 심사" },
+    { id: "s05", priority: "info", badge: "관찰 우선", tone: "auto", text: "신규 자동화 기능은 관찰(Shadow) 모드로 시작하며, 실제 적용 조건 증거 또는 승인된 전환으로만 실행 단계에 진입합니다.", href: "/governance/promotion-gates", linkText: "실제 적용 심사" },
     { id: "s06", priority: "info", badge: "역할 분리", tone: "human", text: "담당자 승인(Var)과 변경 실행(Thor)의 주체는 항상 분리 기록되어 단일 권한 오남용을 차단합니다.", href: "/agents/pantheon", linkText: "에이전트 구성" },
     { id: "s07", priority: "info", badge: "결과 검증", tone: "live", text: "API 호출 성공이나 요청 접수는 완료로 간주하지 않으며, 독립 관측으로 실제 효과를 검증합니다.", href: "/evidence/audit", linkText: "운영 이력" },
     { id: "s08", priority: "info", badge: "온톨로지", tone: "auto", text: "모든 리소스·관계·근거·조치는 표준 운영 온톨로지에 근거하며, 온톨로지는 의미를 검증하되 권한을 부여하지 않습니다.", href: "/governance/ontology", linkText: "온톨로지" },
@@ -428,11 +428,11 @@
     { id: "s14", priority: "info", badge: "단축키 팁", tone: "auto", text: "어느 화면에서나 Ctrl+K(⌘K)로 전체 메뉴를 빠르게 검색하고 Ctrl+J로 AI 운영 채팅을 열 수 있습니다." },
     { id: "s15", priority: "info", badge: "링크 공유", tone: "auto", text: "카드·행·산점도 항목을 선택하면 주소창에 고유 ?item= URL이 반영되어 팀원에게 동일 상태를 바로 공유할 수 있습니다." },
     { id: "s17", priority: "info", badge: "스코프 필터", tone: "auto", text: "구독·리소스 그룹 필터를 변경하면 대시보드 지표·관측 항목·시계열이 선택한 범위에 맞춰 즉시 재집계됩니다." },
-    { id: "s18", priority: "info", badge: "영향 반경", tone: "sre", text: "변경 전 Blast Radius(영향 반경) 시뮬레이션으로 다운스트림 의존성과 동시 장애 위험을 사전에 확인하세요.", href: "/governance/blast-radius", linkText: "영향 반경" },
+    { id: "s18", priority: "info", badge: "영향 범위", tone: "sre", text: "변경 전 Blast Radius(영향 범위) 시뮬레이션으로 다운스트림 의존성과 동시 장애 위험을 사전에 확인하세요.", href: "/governance/blast-radius", linkText: "영향 범위" },
     { id: "s19", priority: "info", badge: "비용 거버넌스", tone: "auto", text: "미수집 과금·절감 지표는 0원으로 표시하지 않고 미측정으로 유지하며, 확인된 비용 항목만 집계합니다.", href: "/overview/cost-governance", linkText: "비용 거버넌스" },
     { id: "s20", priority: "info", badge: "AI 토큰 절감", tone: "live", text: "규칙 기반(T0) 비중이 높을수록 AI 추론 비용과 응답 지연이 동시에 감소합니다. 모델별 호출 분포를 점검하세요.", href: "/overview/llm-cost", linkText: "AI 모델 비용" },
     { id: "s21", priority: "info", badge: "관측 신선도", tone: "auto", text: "Heimdall 관측 수집기는 리소스 상태의 유효 시각·수집 시각·기록 시각을 분리해 신선도 저하를 즉시 알립니다.", href: "/overview/resources", linkText: "리소스 현황" },
-    { id: "s22", priority: "info", badge: "보안 기준선", tone: "sec", text: "구성 드리프트와 보안 기준선 이탈 항목은 구성 기준선 화면에서 정책별 준수 상태와 근거를 함께 확인할 수 있습니다.", href: "/operations/configuration-baselines", linkText: "구성 기준선" },
+    { id: "s22", priority: "info", badge: "보안 기준선", tone: "sec", text: "기준과 달라진 설정과 보안 기준선 이탈 항목은 기준 설정 화면에서 정책별 준수 상태와 근거를 함께 확인할 수 있습니다.", href: "/operations/configuration-baselines", linkText: "기준 설정" },
     { id: "s23", priority: "info", badge: "취약점 위험", tone: "sec", text: "코드·컨테이너 취약점은 실제 노출 경로와 운영 중요도를 함께 평가해 우선순위를 산정합니다.", href: "/operations/vulnerability-risk", linkText: "취약점 위험" },
     { id: "s24", priority: "info", badge: "경보 품질", tone: "sre", text: "중복·노이즈 알림을 억제해 운영자에게 정말 확인이 필요한 신호만 전달합니다. 억제율은 경보 품질에서 확인하세요.", href: "/operations/alert-quality", linkText: "경보 품질" },
     { id: "s25", priority: "info", badge: "탐지 준비도", tone: "auto", text: "장애 시나리오별 탐지 규칙 커버리지와 미연결 텔레메트리 공백은 탐지 준비도 매트릭스에서 점검할 수 있습니다.", href: "/operations/detection-readiness", linkText: "탐지 준비도" },
@@ -440,7 +440,7 @@
     { id: "s27", priority: "info", badge: "이벤트 버스", tone: "auto", text: "권한이 수반되는 에이전트 협업은 직접 함수 호출 없이 스키마 검증된 이벤트 버스 pub/sub으로만 전달됩니다.", href: "/agents/agent-activity", linkText: "에이전트 활동" },
     { id: "s28", priority: "info", badge: "운영 성과", tone: "live", text: "자동 처리율·평균 인지 시간·안전 준수 추이는 운영 성과 화면에서 기간별로 비교할 수 있습니다.", href: "/overview/operating-outcomes", linkText: "운영 성과" },
     { id: "s29", priority: "info", badge: "영역별 현황", tone: "auto", text: "복원력(SRE)·변경 안전·비용 거버넌스·보안 4개 영역의 통합 상태는 영역별 현황에서 한눈에 확인할 수 있습니다.", href: "/overview/verticals", linkText: "영역별 현황" },
-    { id: "s30", priority: "info", badge: "어드바이저", tone: "live", text: "Well-Architected 5대 축(안정성·보안·비용·운영·성능) 기반 개선 권고사항을 어드바이저 허브에서 검토하세요.", href: "/governance/rules?framework=adv-waf", linkText: "어드바이저" },
+    { id: "s30", priority: "info", badge: "어드바이저", tone: "live", text: "Well-Architected 5대 축(안정성·보안·비용·운영·성능) 기반 개선 권장 사항을 어드바이저 허브에서 검토하세요.", href: "/governance/rules?framework=adv-waf", linkText: "어드바이저" },
     { id: "s31", priority: "info", badge: "규칙 카탈로그", tone: "auto", text: "모든 정책 규칙은 조건·위험 등급·롤백 경로와 함께 버전 관리되며 규칙 카탈로그에서 즉시 조회할 수 있습니다.", href: "/governance/rules", linkText: "규칙 카탈로그" },
     { id: "s32", priority: "info", badge: "아키텍처 맵", tone: "auto", text: "서비스 간 의존 관계와 네트워크·데이터 계층 토폴로지는 아키텍처 맵에서 확대·탐색할 수 있습니다.", href: "/governance/architecture", linkText: "아키텍처 맵" },
     { id: "s33", priority: "info", badge: "스코프 경계", tone: "sec", text: "허용된 구독·리소스 그룹 경계 밖의 리소스는 읽기·변경 대상에서 자동 차단됩니다.", href: "/governance/scope", linkText: "스코프 설정" },
@@ -898,9 +898,9 @@
           priority: "warn",
           badge: "승인 만료",
           tone: "sre",
-          text: `응답 시간 만료된 승인 요청이 누적 ${sig.hil_expired}건 있습니다. 반복 규칙은 자동화 승격 심사를 검토하세요.`,
+          text: `응답 시간 만료된 승인 요청이 누적 ${sig.hil_expired}건 있습니다. 반복 규칙은 자동화 실제 적용 심사를 검토하세요.`,
           href: "/governance/promotion-gates",
-          linkText: "승격 심사",
+          linkText: "실제 적용 심사",
         });
       }
       if (typeof sig.open_incidents === "number" && sig.open_incidents > 0) {
@@ -972,7 +972,7 @@
           priority: "highlight",
           badge: "AI 비용 절감",
           tone: "live",
-          text: `결정론 T0 규칙 ${t0}건(${t0Pct}%)을 토큰 0으로 처리했고, T1 경량 ${t1}건 · T2 심층 ${t2}건만 선별 호출했습니다.`,
+          text: `T0 규칙 ${t0}건(${t0Pct}%)을 토큰 0으로 처리했고, T1 경량 ${t1}건 · T2 심층 ${t2}건만 선별 호출했습니다.`,
           href: "/overview/llm-cost",
           linkText: "AI 모델 비용",
         });

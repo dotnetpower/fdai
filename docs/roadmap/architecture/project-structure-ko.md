@@ -1,8 +1,8 @@
 ---
 title: 프로젝트 구조
 translation_of: project-structure.md
-translation_source_sha: 348fb34f60131571aad076379c39e1f6d2d038ec
-translation_revised: 2026-12-27
+translation_source_sha: 8f70fd1b676ed291be0cc66767da1abd9546423f
+translation_revised: 2026-12-30
 ---
 # 프로젝트 구조
 
@@ -38,7 +38,8 @@ FDAI는 하나의 웹 애플리케이션이 아니라, 얇은 콘솔과 채팅 �
 
 의존성은 안쪽을 향합니다. 크레이트는 이 저장소의 크레이트 중 마지막 열에 있는 것만 사용할 수 있습니다.
 문서 어댑터인 `fdai-pdf-extract`와 `fdai-table-vision`은 아무것도 사용하지 않고, `fdai-xlsx-export`는
-`fdai-contracts`만 사용합니다.
+`fdai-contracts`만 사용합니다. 보고서를 만드는 `fdai-report-studio`는 `fdai-domain-core`와
+`fdai-pdf-extract`, `fdai-xlsx-export`를 사용합니다.
 
 | 크레이트 | 의존할 수 있는 대상 |
 |----------|---------------------|
@@ -148,7 +149,7 @@ FDAI는 하나의 웹 애플리케이션이 아니라, 얇은 콘솔과 채팅 �
 | 접수와 중복 제거 | Huginn. 인벤토리 및 로그 관측기와 외부 신호를 받습니다. |
 | 탐지와 효과 확인 | Heimdall. |
 | 판단과 위험 | Forseti. [`risk-classification.yaml`](../../../rule-catalog/risk-classification.yaml)의 위험 표를 사용합니다. |
-| 사람 승인과 정족수 | Var. |
+| 사람 승인과 필요한 승인 수 | Var. |
 | 변경 시작 | Thor. `isolated-executor`를 통해 시작합니다. |
 | 롤백 | Vidar. |
 | 감사 체인 | Saga. |
@@ -157,7 +158,7 @@ FDAI는 하나의 웹 애플리케이션이 아니라, 얇은 콘솔과 채팅 �
 
 - **복제본이 작업을 나눕니다.** 데이터베이스가 전달 건을 잠그므로 어느 복제본이든 가져갈 수 있습니다. 처리기는
   상태와 이벤트를 하나의 트랜잭션으로 커밋합니다.
-- **shadow 모드가 먼저입니다.** 액션 유형은 운영자가 enforce 모드로 승격할 때까지 판단하고 기록만 하는
+- **shadow 모드가 먼저입니다.** 액션 유형은 운영자가 enforce 모드로 전환할 때까지 판단하고 기록만 하는
   shadow 모드에 머뭅니다.
 - **실행기가 마지막으로 확인합니다.** 실행기는 담당 에이전트가 게시한 승인, 효과, 롤백 지시만 받아들입니다.
   승인자와 실행자는 달라야 하고, 승인 하나는 변경 하나에만 적용됩니다.
@@ -205,5 +206,5 @@ FDAI는 하나의 웹 애플리케이션이 아니라, 얇은 콘솔과 채팅 �
 | 책임별 모듈 | [코드 맵](code-map-ko.md) |
 | 주입 경계와 구현 | [프로젝트 구조 의존성 주입](project-structure-dependency-injection-ko.md) |
 | 런타임과 도구 선택 | [기술 스택](tech-stack-ko.md) |
-| 에이전트 역할과 경계 | [에이전트 판테온](../agents/agent-pantheon-ko.md) |
+| 에이전트 역할과 경계 | [FDAI 에이전트](../agents/agent-pantheon-ko.md) |
 | 제공 상태와 남은 작업 | [구현 원장](../../roadmap-implementation/architecture/project-structure.md) |

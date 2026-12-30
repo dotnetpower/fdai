@@ -1,11 +1,21 @@
-<section class="panel-view" data-panel-id="reports" data-hub-root="reports" data-panel-title="운영 보고서" data-panel-summary="보고서 보기와 내려받기, 정기 메일, 웹 사이트 로그인 화면 점검" data-parts hidden>
+<section class="panel-view" data-panel-id="reports" data-hub-root="reports" data-panel-title="운영 보고서" data-panel-summary="운영·보안 보고서, 현황 보고서, 정기 메일, 웹 사이트 로그인 화면 점검" data-parts hidden>
   <div class="fp-chips" id="evRepViews" role="tablist" aria-label="운영 보고서 보기 선택">
-    <button type="button" class="fp-chip" role="tab" data-rep-view="report" aria-selected="true" aria-controls="evReportsWb">보고서</button>
+    <button type="button" class="fp-chip" role="tab" data-rep-view="ops" aria-selected="true" aria-controls="evOpsReport">운영·보안 보고서</button>
+    <button type="button" class="fp-chip" role="tab" data-rep-view="report" aria-selected="false" aria-controls="evReportsWb">현황 보고서</button>
     <button type="button" class="fp-chip" role="tab" data-rep-view="mail" aria-selected="false" aria-controls="evRepScheduleSection">정기 메일</button>
     <button type="button" class="fp-chip" role="tab" data-rep-view="login" aria-selected="false" aria-controls="evRepSiteLoginSection">로그인 화면 점검</button>
   </div>
 
-  <section class="rp-layout" id="evReportsWb" data-rep-section="report" aria-label="운영 보고서 목록 및 실시간 미리보기">
+  <section class="fp-stack" id="evOpsReport" data-rep-section="ops" aria-label="운영·보안 보고서">
+    <div class="fp-card rp-make">
+      <div class="rp-options" id="evOprOptions"></div>
+      <div class="rp-head" id="evOprHead"></div>
+      <div class="rp-status" id="evOprNote" role="status" aria-live="polite" hidden></div>
+    </div>
+    <div class="fp-stack" id="evOprBody" aria-live="off"></div>
+  </section>
+
+  <section class="rp-layout" id="evReportsWb" data-rep-section="report" aria-label="운영 보고서 목록 및 실시간 미리보기" hidden>
     <div class="fp-card rp-list">
       <div class="rp-list-head">
         <h2 class="rp-title" id="evRepLibTitle">보고서 목록</h2>
@@ -181,7 +191,8 @@
               <label class="ev-sched-field">
                 <span>대상 보고서</span>
                 <select class="cs-select" id="evRepSchedReportId">
-                  <option value="security-posture-live">보안 · Entra 로그인·감사 종합 분석 보고서</option>
+                  <option value="operations-security-live">운영·보안 보고서</option>
+                  <option value="security-posture-live" selected>보안 · Entra 로그인·감사 종합 분석 보고서</option>
                   <option value="executive-brief-live">FDAI 자율 운영 현황 보고서</option>
                   <option value="audit-governance-live">운영 이력 · 위변조 점검 보고서</option>
                   <option value="retention-policy-live">운영 데이터 보관 정책 보고서</option>
@@ -261,14 +272,23 @@
                     <input type="checkbox" id="evRepSchedAttPdf" checked>
                     <span>벡터 PDF (.pdf)</span>
                   </label>
+                  <label class="ev-sched-check-item" id="evRepSchedPptxWrap" hidden>
+                    <input type="checkbox" id="evRepSchedAttPptx" checked>
+                    <span>PowerPoint (.pptx)</span>
+                  </label>
+                  <label class="ev-sched-check-item" id="evRepSchedHideWrap" hidden>
+                    <input type="checkbox" id="evRepSchedHideNames">
+                    <span>이름 가림</span>
+                  </label>
                 </div>
               </div>
             </div>
 
             <label class="ev-sched-field">
               <span>수신자 이메일 (쉼표 또는 줄바꿈 구분, 최대 20명)</span>
-              <input type="text" class="cs-input" id="evRepSchedRecipients" placeholder="secops@example.com, cloud-lead@example.com" required>
+              <input type="text" class="cs-input" id="evRepSchedRecipients" data-person-search="mails" placeholder="secops@example.com, cloud-lead@example.com" required>
             </label>
+            <p class="rp-note" id="evRepSchedOutsideHint" role="status" hidden></p>
 
             <div class="ev-sched-footer">
               <div class="ev-sched-meta-col">

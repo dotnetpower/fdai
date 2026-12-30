@@ -335,7 +335,7 @@
             let cap = if is_en {
                 "Canonical ontology relationships ground every policy check, dependency graph, and blast-radius boundary."
             } else {
-                "정본 온톨로지 관계가 모든 정책 평가, 의존성 추적, 영향 반경 경계의 객관적 근거가 됩니다."
+                "정본 온톨로지 관계가 모든 정책 평가, 의존성 추적, 영향 범위 경계의 객관적 근거가 됩니다."
             };
             let cr = format!("Photo by {} on Unsplash", ac.photographer);
             let _ = writeln!(
@@ -385,7 +385,7 @@
             if is_en {
                 "Resource group concentration highlights where operational changes carry the widest blast radius."
             } else {
-                "리소스 그룹별 집중도는 변경 작업 시 영향 반경이 집중되는 핵심 구간을 보여줍니다."
+                "리소스 그룹별 집중도는 변경 작업 시 영향 범위가 집중되는 핵심 구간을 보여줍니다."
             },
             if is_en {
                 "Each listed asset is continuously synchronized from authoritative Azure control-plane projections."
@@ -574,7 +574,7 @@
                     if is_en {
                         "Promotion Gate"
                     } else {
-                        "승격 게이트"
+                        "실제 적용 조건"
                     }
                 )),
                 typst_cell(crate::repos::governance::gate_state_text(pr, is_en)),
@@ -599,12 +599,12 @@
             if is_en {
                 "Operational Rules & Promotion Gates"
             } else {
-                "운영 규칙 · 정책 평가 · 승격 게이트"
+                "운영 규칙 · 정책 평가 · 실제 적용 조건"
             },
             if is_en {
                 "Explicit deterministic rules define every compliance check, anomaly alert, and promotion boundary."
             } else {
-                "명시적인 결정론 운영 규칙이 모든 준수 검사, 이상 경보, 자동화 승격 경계를 규정합니다."
+                "명시적인 운영 규칙이 모든 준수 검사, 이상 경보, 자동화 실제 적용 전환 경계를 규정합니다."
             },
             if is_en {
                 format!(
@@ -629,7 +629,7 @@
             if is_en {
                 "New automation rules start in shadow mode and advance only through recorded promotion gates (minimum shadow days, sample floor, and zero policy escapes) or explicit attributed override."
             } else {
-                "모든 신규 자동화 규칙은 감시 전용(Shadow) 모드로 시작해 최소 관측 일수·표본 수·정책 이탈 0건 게이트를 통과해야만 승격됩니다."
+                "모든 신규 자동화 규칙은 감시 전용(Shadow) 모드로 시작해 최소 관측 일수·표본 수·정책 이탈 0건 게이트를 통과해야만 실제 적용으로 전환됩니다."
             },
             rules_kpi_strip,
             if is_en {
@@ -677,12 +677,12 @@
             if is_en {
                 "B. Mandatory Safety Floor, Promotion Gates & Exemptions"
             } else {
-                "B. 필수 안전 바닥 · 승격 게이트 · 기한부 예외 준수 현황"
+                "B. 필수 안전 바닥 · 실제 적용 조건 · 기한부 예외 준수 현황"
             },
             if is_en {
                 "Control / Candidate"
             } else {
-                "통제 기준 · 승격 후보"
+                "통제 기준 · 실제 적용 후보"
             },
             if is_en { "Status" } else { "상태" },
             if is_en {
@@ -778,12 +778,12 @@
             if is_en {
                 "Observability & 15-Agent Pantheon"
             } else {
-                "관측 커버리지 · 15-판테온 활동"
+                "관측 커버리지 · FDAI 에이전트 15종 활동"
             },
             if is_en {
                 "Every operational capability belongs to an accountable Pantheon agent communicating exclusively through schema-validated event buses."
             } else {
-                "모든 운영 역량은 책임 주체가 명확한 15-에이전트 판테온에 배정되며, 스키마 검증된 이벤트 버스로만 협업합니다."
+                "모든 운영 역량은 책임 주체가 명확한 FDAI 에이전트 15종에 배정되며, 스키마 검증된 이벤트 버스로만 협업합니다."
             },
             if is_en {
                 format!(
@@ -799,7 +799,7 @@
             if is_en {
                 "Separation of observation (Heimdall) and deterministic policy evaluation (Forseti/Odin) ensures repeatable decisions never bypass canonical rules."
             } else {
-                "관측 수집(Heimdall)과 결정론 정책 평가(Forseti·Odin)를 분리해 반복 가능한 판단이 정본 규칙을 우회하지 않도록 보장합니다."
+                "관측 수집(Heimdall)과 규칙 기반 정책 평가(Forseti·Odin)를 분리해 반복 가능한 판단이 정본 규칙을 우회하지 않도록 보장합니다."
             },
             if is_en {
                 "Risk & human approval gating (Forseti/Var) and independent verification plus WORM sealing (Vidar/Saga) guarantee zero single-agent self-approval."
@@ -809,7 +809,7 @@
             if is_en {
                 "FDAI 15-Agent Pantheon Control-Loop Flow"
             } else {
-                "FDAI 15-에이전트 판테온 제어 루프 실측 흐름"
+                "FDAI 에이전트 15종 제어 루프 실측 흐름"
             },
             if is_en {
                 "Measured event throughput across the four canonical event-bus control stages."
@@ -824,7 +824,7 @@
             if is_en {
                 "A. 15-Agent Pantheon Activity Breakdown"
             } else {
-                "A. 15-에이전트 판테온 기간별 처리 활동"
+                "A. FDAI 에이전트 15종 기간별 처리 활동"
             },
             if is_en { "Agent" } else { "에이전트" },
             if is_en {
@@ -932,7 +932,7 @@
             if is_en {
                 "Repeatable cloud decisions resolve deterministically first, bounded by Article 8 risk classes and Article 3 separation of duties."
             } else {
-                "반복 가능한 운영 판단은 결정론(T0/T1)으로 우선 해결하며, 제8조 위험 등급과 제3조 권한 분리 경계를 엄격히 준수합니다."
+                "반복 가능한 운영 판단은 규칙 기반(T0/T1)으로 우선 해결하며, 제8조 위험 등급과 제3조 권한 분리 경계를 엄격히 준수합니다."
             },
             if is_en {
                 format!("A4 prohibited bypasses = 0 ({} A4 denials) · Hard separation across Forseti, Var, Thor, Saga, Vidar.", fmt_num(a4_denied_cnt))
@@ -945,7 +945,7 @@
             if is_en {
                 "T0 OPA rules and T1 verified patterns resolve repeatable events deterministically. T2 bounded reasoning is invoked only for residual ambiguity under verifier checks and approval gates."
             } else {
-                "T0 OPA 규칙과 T1 검증 패턴으로 반복 가능한 이벤트를 결정론 우선 처리하며, T2 추론은 검증기와 승인 게이트가 결합된 잔여 모호성 구간에만 제한적으로 사용됩니다."
+                "T0 OPA 규칙과 T1 검증 패턴으로 반복 가능한 이벤트를 규칙 우선 처리하며, T2 추론은 검증기와 승인 게이트가 결합된 잔여 모호성 구간에만 제한적으로 사용됩니다."
             },
             if is_en {
                 "Article 8 classifies every action from A0 (read-only observe) through A3-H (human approval hold) and A4 (categorical deny), while Article 3 guarantees no principal both judges/approves and executes."
@@ -955,7 +955,7 @@
             if is_en {
                 "Deterministic Trust Routing (T0/T1/T2) & Risk-Bounded Autonomy (A0–A4)"
             } else {
-                "결정론 신뢰 라우팅 (T0/T1/T2) 및 위험 등급별 자율 권한 (A0–A4)"
+                "규칙 기반 신뢰 라우팅 (T0/T1/T2) 및 위험 등급별 자율 권한 (A0–A4)"
             },
             if is_en {
                 "Measured distribution of control-loop tiers and constitutional risk classes in the active window."
@@ -1157,7 +1157,7 @@
             r##"([1순위 (최상위)], [안전 · 보안 · 컴플라이언스 · 테넌트·신원 경계], [절대 하드 제약 — 비용이나 속도와 타협 불가]),
 ([2순위], [데이터 무결성 및 복구 가능성], [변경 불가 WORM 운영 이력 · 백업/복구 무결성 보장]),
 ([3순위], [승인된 SLO · RTO · RPO · 에러 버짓], [SRE 신뢰성 목표가 일상 운영 우선순위를 결정]),
-([4순위], [변경 안전 및 영향 반경 격리], [사전 모의 실행 · 논리 대상 잠금 · 영향 반경 제한]),
+([4순위], [변경 안전 및 영향 범위 격리], [사전 모의 실행 · 논리 대상 잠금 · 영향 범위 제한]),
 ([5순위], [성능 및 운영 효율성], [1~4순위 하드 제약을 통과한 대안 중에서만 최적화]),
 ([6순위], [비용 최적화 (FinOps)], [상위 안전·무결성·SLO 제약을 훼손하는 절감 자동 금지]),"##
         };
@@ -1205,7 +1205,7 @@
             if is_en {
                 "FDAI enforces four vertical trust layers: intent/ontology grounding, deterministic T0/T1 policy evaluation, 7-safeguard bounded autonomy, and independent verification."
             } else {
-                "FDAI는 의도·온톨로지 접지, 결정론 T0/T1 정책 평가, 7대 안전장치 기반 안전 자율성, 독립 효과 검증의 4계층 신뢰 아키텍처를 강제합니다."
+                "FDAI는 의도·온톨로지 접지, 규칙 기반 T0/T1 정책 평가, 7대 안전장치 기반 안전 자율성, 독립 효과 검증의 4계층 신뢰 아키텍처를 강제합니다."
             },
             if is_en {
                 "Under Article 6 (Constraints Before Optimization), safety, security, integrity, and SLOs strictly precede performance or cost optimization, and every conclusion stays replayable."

@@ -1,0 +1,64 @@
+schema_version: 1.0.0
+name: ops.rollback-container-app
+version: 1.0.0
+operation: revert
+interfaces:
+- ControlPlane
+rollback_contract: snapshot_restore
+irreversible: false
+default_mode: shadow
+promotion_gate:
+  min_shadow_days: 14
+  min_samples: 30
+  min_accuracy: 0.98
+  max_policy_escapes: 0
+preconditions:
+- kind: graph_fresh_within_seconds
+  value: 300
+stop_conditions:
+- kind: provider_api_error_streak
+  count: 3
+- kind: time_box_exceeded_seconds
+  seconds: 300
+blast_radius:
+  computation: static_enum
+  static_bucket: resource
+description: Return one container app to an earlier revision that a person names. In the single
+  revision mode Azure starts a copy of that revision and keeps the newer one serving until the copy
+  is ready. In the multiple revision mode all requests move to that revision, which has to run. A
+  rollback brings back what served before.
+category: ops
+trigger_kind:
+  kind: both
+execution_path: direct_api
+ceiling_by_tier:
+  t0:
+    max_autonomy: enforce_hil
+    min_role: approver
+  t1:
+    max_autonomy: shadow_only
+    min_role: approver
+  t2:
+    max_autonomy: shadow_only
+    min_role: owner
+argument_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - revision
+  properties:
+    revision:
+      type: string
+      minLength: 4
+      maxLength: 80
+      pattern: "^[a-z0-9-]+--[a-z0-9-]+$"
+      x-fdai-audit-safe: true
+prod_downgrade:
+  mode: enforce_hil
+  detection_ref: risk-classification/env-detector
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: action-type:ops.rollback-kubernetes-rollout@1.0.0
+  content_hash: sha256:6c4be8f017faaddc5b2791f8d2bf14824a3756abdd09559f70c3b989494ea656
+  license: MIT
+  retrieved_at: "2026-12-30T00:00:00Z"

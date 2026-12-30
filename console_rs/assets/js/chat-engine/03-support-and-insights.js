@@ -226,7 +226,7 @@
       input.value = String(f.value || "");
       input.required = f.required === true;
       inputs[f.key] = { input, type: f.type, list: f.list === true, options: f.type === "select" && Array.isArray(f.options) ? f.options : [] };
-      const wide = f.type === "textarea" || f.type === "emails" || f.key === "target_resource_ref" || f.key === "_target" || f.key === "topic";
+      const wide = f.type === "textarea" || f.type === "emails" || f.key === "target_resource_ref" || f.key === "parameters.revision" || f.key === "_target" || f.key === "topic";
       return el("div", { className: wide ? "ed-order-row is-wide" : "ed-order-row" }, [
         el("label", { for: id }, pick(f.label_ko, f.label_en)),
         input,
@@ -462,7 +462,7 @@
       payload.followups.forEach((q) => {
         const txt = String(q || "").trim();
         if (!txt) return;
-        const followTextEl = el("span", { className: "ed-follow-text" });
+        const followTextEl = el("span", { className: "ed-follow-text", "data-i18n-skip": "" });
         if (typeof window.fdaiRenderInlineCodeText === "function") {
           window.fdaiRenderInlineCodeText(followTextEl, txt);
         } else {
@@ -1768,25 +1768,39 @@
   }
 
   /* 5c. Session Insight & Inline Autonomous Tool Cards (Calm Slate, DOM API only, 0 accent rails). */
-  function humanizeHeadlineTokens(raw, isEn) {
-    const s = String(raw || "");
-    if (!s) return "";
-    return s
-      .replace(/검증\s+v_claim_retried_passed/g, isEn ? "Verified after re-check" : "재확인 보완 통과")
-      .replace(/검증\s+v_claim_passed/g, isEn ? "Evidence verified" : "근거 대조 통과")
-      .replace(/검증\s+fail_closed_verified_evidence/g, isEn ? "Verified summary applied" : "확인된 자료 요약 적용")
-      .replace(/검증\s+denied_read_only/g, isEn ? "Read-only blocked" : "조회 전용 차단")
-      .replace(/검증\s+verified/g, isEn ? "Verified" : "근거 대조 통과")
-      .replace(/\bv_claim_retried_passed\b/g, isEn ? "verified after re-check" : "재확인 보완 통과")
-      .replace(/\bv_claim_passed\b/g, isEn ? "evidence verified" : "근거 대조 통과")
-      .replace(/\bfail_closed_verified_evidence\b/g, isEn ? "verified summary" : "확인된 자료 요약");
+  /* What the answer rests on and how it was checked. Made from the recorded states, so that answers
+     stored with older wording read the same. */
+  function insightHeadline(insight, t, measured) {
+    const mode = insight.epistemic_mode;
+    // Without a record there is nothing that the answer was checked against.
+    if (mode === "no_records" || mode === "ungrounded_general" || (measured === false && mode === "observed_fact" && insight.verification_status === "unverified"))
+      return t("확인된 기록 없음", "No confirmed records");
+    const basis = {
+      observed_fact: t("기록으로 확인", "From the records"),
+      verified_absence: t("해당 기록 없음을 확인", "No such record found"),
+      ontology_inference: t("기록으로 추론", "Inferred from the records"),
+      ontology_forecast: t("추세로 예측", "Forecast from the trend"),
+      unmeasured_boundary: t("수집하지 않는 범위", "Not collected"),
+    }[mode];
+    const checked = {
+      v_claim_passed: t("대조 통과", "checked"),
+      verified: t("대조 통과", "checked"),
+      v_claim_retried_passed: t("고쳐 쓴 뒤 대조 통과", "corrected, then checked"),
+      fail_closed_verified_evidence: t("확인된 기록만 표시", "confirmed records only"),
+      denied_read_only: t("변경은 실행하지 않음", "no change was made"),
+      l0_meta_grounded: t("제품 안내 기준", "from the product guide"),
+      l0_meta_grounded_ops_unavailable: t("제품 안내 기준, 기록 연결 안 됨", "from the product guide, records not connected"),
+      order_prepared: t("양식만 준비함", "form prepared only"),
+      records_shown: t("AI 답변 없이 기록만 표시", "records without an AI answer"),
+    }[insight.verification_status] || t("대조하지 않음", "not checked");
+    return [basis, checked].filter(Boolean).join(" · ");
   }
 
-  function buildSessionInsightCard(insight) {
+  function buildSessionInsightCard(insight, measured) {
     if (!insight || typeof insight !== "object") return null;
     const isEn = uiLocale() === "en";
     const t = (ko, en) => (isEn ? en : ko);
-    const headline = humanizeHeadlineTokens(publicText(insight.headline), isEn) || t("답변 요약", "Answer summary");
+    const headline = insightHeadline(insight, t, measured);
     const findings = Array.isArray(insight.key_findings) ? insight.key_findings.map(publicText).filter(Boolean) : [];
     const tools = Array.isArray(insight.tools_executed) ? insight.tools_executed : [];
     const mem = insight.memory_status && typeof insight.memory_status === "object" ? insight.memory_status : null;

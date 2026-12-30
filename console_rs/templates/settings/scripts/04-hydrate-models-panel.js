@@ -19,7 +19,7 @@
           const items = [{ value: "auto", label: tx("자동 (가장 빠른 모델)", "Automatic (fastest model)") }];
           cands.forEach((c) => {
             if (c && c.deployment) {
-              const stLabel = ["available", "registered"].includes(c.status) ? "" : ` (${tx("확인 필요", "to check")})`;
+              const stLabel = ["available", "registered", "resolved"].includes(c.status) ? "" : ` (${tx("확인 필요", "to check")})`;
               items.push({ value: String(c.deployment), label: `${c.deployment}${stLabel}` });
             }
           });
@@ -29,7 +29,8 @@
           if (savedNarrator && !items.some((item) => item.value === savedNarrator)) {
             items.push({ value: savedNarrator, label: `${savedNarrator} (${tx("배포를 확인하지 못함", "deployment not confirmed")})` });
           }
-          replaceSelectOptions(narSel, items, eff);
+          // The operator names a placeholder when it has no model of its own.
+          replaceSelectOptions(narSel, items, items.some((item) => item.value === eff) ? eff : "auto");
         } else if (savedNarrator) {
           replaceSelectOptions(narSel, [
             { value: savedNarrator, label: `${savedNarrator} (${tx("배포를 확인하지 못함", "deployment not confirmed")})` }
@@ -77,7 +78,7 @@
         const primaryOpts = buildT2Opts(
           policy.primary_candidates,
           policy.active_primary,
-          tx("없음", "None"),
+          policy.shared_model ? tx("채팅 모델과 같음", "Same as chat") : tx("없음", "None"),
           !activePrimary,
           savedModelPrefs?.t2_primary
         );
@@ -184,7 +185,7 @@
             whProbeBox.hidden = false;
             whProbeBox.open = false;
           }
-          const { webhookName, webhookSource } = P.integrations;
+          const { webhookName, webhookSource, named } = P.integrations;
           whList.replaceChildren(...webhooks.map((wh, idx) => {
             const whId = String(wh.id || `webhook-${idx + 1}`);
             const code = P.el("div", "sl-url-code", String(wh.url_masked || "-"));
@@ -204,7 +205,7 @@
             }
             buttons.forEach((btn) => { btn.type = "button"; });
             const row = P.el("div", "settings-row sl-selectable",
-              P.el("div", "", P.el("strong", "", webhookName(wh)), P.el("div", "wb-item-sub", webhookSource(wh)), code),
+              P.el("div", "", P.el("strong", "", named(wh.provider || "webhook", webhookName(wh))), P.el("div", "wb-item-sub", webhookSource(wh)), code),
               P.el("div", "toolbar-inline", ...buttons));
             row.setAttribute("data-sl-item-id", `integration:webhook:${whId}`);
             row.tabIndex = 0;

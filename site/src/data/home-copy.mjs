@@ -122,7 +122,7 @@ export const homeCopy = {
       { id: "audit", title: "2단계 감사", text: "실행 전 의도와 실행 후 최종 결과를 각각 기록합니다." },
     ],
     safetyLinks: [
-      { text: "관찰 모드와 승격", path: "concepts/shadow-then-enforce/" },
+      { text: "관찰 모드와 실제 적용 전환", path: "concepts/shadow-then-enforce/" },
       { text: "15개 에이전트의 역할", path: "concepts/agents-and-self-healing/" },
       { text: "타입 기반 작업 이해하기", path: "concepts/ontology-driven-automation/" },
     ],

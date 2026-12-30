@@ -374,7 +374,7 @@ pub(crate) async fn overview(
             "snapshot_id": snap.snapshot_id,
             "observed_at": snap.observed_at,
             "cache_age_seconds": snap.cache_age_seconds,
-            "freshness_contract": "Huginn 실시간 인벤토리 스냅샷 + T0 결정론적 즉시 평가 (Azure 기본 48~72시간 배치 지연 제거)",
+            "freshness_contract": "Huginn 실시간 인벤토리 스냅샷 + T0 규칙 기반 즉시 평가 (Azure 기본 48~72시간 배치 지연 제거)",
             "overall_score_pct": snap.overall_score_pct,
             "summary": {
                 "total_inventory_resources": snap.total_inventory_resources,

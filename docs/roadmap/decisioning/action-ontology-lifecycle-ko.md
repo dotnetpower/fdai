@@ -39,7 +39,7 @@ translation_revised: 2026-09-29
 - **자기수정 거버넌스 는 범위가 제한된** (#24). `governance.*` ActionType
   (promote, retire, override-ceiling) 은 안전성 묶음 자체를 바꾸므로
   가장 strict 한 기본값 를 carry: `pr_native` 실행 (검토된 차이),
-  `default_mode: shadow`, 서로 다른 승인자 (자기 승인 없음 - 승격
+  `default_mode: shadow`, 서로 다른 승인자 (자기 승인 없음 - 실제 적용 전환
   PR 을 작성자 한 행위자 는 절대 그 승인자 아님). `governance.override-ceiling`
   은 downgrade-only 이고 time-boxed. 묶음 는 이 경로로 *narrow* 될 수
   있어도 검토된, quorum-approved PR 없이 *widen* 될 수 없음.
@@ -66,7 +66,7 @@ ActionType 은 act 할 수 없다.
   `default_mode: shadow` 로 ship 된다
   (`test_every_shipped_action_type_defaults_to_shadow` 로 검증). 실제 운영
   디스패처 가 없는 declare 된 ActionType 은 judge-and-log 만; 절대
-  mutate 하지 않음. 강제 적용 로의 승격 은 별도 gated 거버넌스 PR.
+  mutate 하지 않음. 강제 적용 로의 전환 은 별도 gated 거버넌스 PR.
 - **`rule_violation` (교정) 이 실제 운영 경로.** T0Engine ->
   ActionBuilder -> RiskGate -> 실행기 루프 (§4.1) 이 오늘 교정
   ActionType 을 전달 한다. 이것이 기본 자율성 표면 이며 완전히
@@ -96,7 +96,7 @@ ActionType 은 act 할 수 없다.
 - **에이전트 는 온톨로지 를 읽기 하지, 그 위에서 free-form 사유 하지 않음**
   (#10, #11). 자율성 결정 은 procedural: RiskGate 가 ActionType
   필드 (`ceiling_by_tier`, `blast_radius`, `irreversible`, `operation`,
-  `interfaces`) 를 결정론적 하게 읽기. ObjectType / LinkType
+  `interfaces`) 를 규칙 기반 하게 읽기. ObjectType / LinkType
   선언 은 검증되고 codegen 및 `graph_derived` 영향 에 쓰이는
   인벤토리 그래프 를 구동하지만, pantheon 이 사유 하는 free-form
   knowledge 그래프 는 아님. 이는 design 상 의도 - determinism-first 가

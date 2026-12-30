@@ -164,7 +164,7 @@ pub(crate) fn build_credential_theft_sheet(
             ad.cred_funnel_dc_takeover,
             loc.pick(
                 "DCSync (4662), Domain Admins escalation, ACL/GPO/SYSVOL/AdminSDHolder tampering, ADCS ESC1~8, Direct DC RDP/WinRM, Service Account interactive logon, DNS Plugin DLL.",
-                "DCSync 전체 해시 복제, 특권 그룹 승격, ACL/GPO/SYSVOL 변조, ADCS 인증서 사칭, DC 직접 RDP/WinRM, 서비스 계정 대화형 로그인.",
+                "DCSync 전체 해시 복제, 특권 그룹 실제 적용 전환, ACL/GPO/SYSVOL 변조, ADCS 인증서 사칭, DC 직접 RDP/WinRM, 서비스 계정 대화형 로그인.",
             ),
         ),
     ];

@@ -929,7 +929,7 @@ pub async fn configure_and_submit_private_aks_hil(
         }
         if !plan.pending_binding_fields.is_empty() {
             preflight_notes.push(format!(
-                "사전 바인딩 확인 항목 {}개({})",
+                "사전 연결 확인 항목 {}개({})",
                 plan.pending_binding_fields.len(),
                 plan.pending_binding_fields.join(", ")
             ));

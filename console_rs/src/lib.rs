@@ -14,6 +14,7 @@ pub mod code_security_context;
 pub mod code_security_snapshot;
 pub mod code_security_source;
 pub mod db;
+mod directory_search;
 mod db_size_history;
 mod shared_reads;
 pub mod domain_inline_assets;
@@ -21,11 +22,13 @@ pub mod domains;
 mod error_page;
 pub mod governance_security_policy;
 pub mod i18n;
+pub mod icon_catalog;
 mod licensing_notice;
 pub mod lineage_graph_layout;
 pub mod mutation_auth;
 pub mod pdf_engine;
 mod people_names;
+mod operations_report;
 pub mod perf_http;
 pub mod repos;
 pub mod request_guard;
@@ -33,6 +36,7 @@ pub mod resource_index;
 pub mod serve;
 pub mod shell;
 pub mod stencil;
+mod teams_tab;
 pub mod template_loader;
 pub mod upstream;
 
@@ -352,16 +356,23 @@ async fn apply_security_headers(
     req: axum::http::Request<axum::body::Body>,
     next: Next,
 ) -> Response {
+    let in_teams = teams_tab::opens_in_teams(req.uri().path());
     let mut resp = next.run(req).await;
+    // This header cannot name a site. The page policy of the same answer names the Teams addresses.
+    let named = in_teams && resp.headers().contains_key(header::CONTENT_SECURITY_POLICY);
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static("SAMEORIGIN"),
-    );
+    if named {
+        headers.remove(header::X_FRAME_OPTIONS);
+    } else {
+        headers.insert(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("SAMEORIGIN"),
+        );
+    }
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("strict-origin-when-cross-origin"),
@@ -747,6 +758,7 @@ pub fn build_router(state: AppState) -> Router {
     let auth_state = state.clone();
 
     let canonical_routes = Router::new()
+        .merge(teams_tab::router())
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/api/v1/meta", get(api_meta))

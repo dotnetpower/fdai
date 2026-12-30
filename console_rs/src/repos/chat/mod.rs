@@ -25,7 +25,8 @@ use tokio::sync::RwLock;
 
 mod empirical_causal_enrichment;
 mod evidence_lookup;
-pub use evidence_lookup::{waf, agent_named, evidence_plan_catalog, operating_notes, today_and_yesterday, log_line_period, run_evidence_lookups, LookupResult, LookupSeries, AGENT_DUTIES};
+pub(crate) use evidence_lookup::short_target;
+pub use evidence_lookup::{waf, agent_named, evidence_plan_catalog, operating_notes, today_and_yesterday, log_line_period, run_evidence_lookups, LookupResult, LookupSeries, UnnamedAct, UnnamedActs, AGENT_DUTIES, HIDDEN_PERSON};
 mod ledger_breakdowns;
 use ledger_breakdowns::query_ledger_breakdowns;
 pub use ledger_breakdowns::{

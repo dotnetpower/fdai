@@ -154,6 +154,32 @@ fn select_links_to_write(
         .collect()
 }
 
+/// Let a part start its `contains` link at the resource that its id names, instead of the group.
+///
+/// `type_of` gives the type of a resource that is observed or stored. A part whose parent is not
+/// known keeps the group, because a link needs both ends. The other lane may see the parent later:
+/// a full generation then removes the link from the group.
+pub(super) fn start_at_parent(
+    links: &mut BTreeMap<LinkKey, ProjectedLink>,
+    type_of: impl Fn(&str) -> Option<String>,
+) {
+    let moved: Vec<(LinkKey, String, String)> = links
+        .iter()
+        .filter(|(_, link)| link.link_type == "contains" && link.from_type == "resource-group")
+        .filter_map(|(key, link)| {
+            let parent = super::deletions::parent_of_nested(&link.to_id)?;
+            Some((key.clone(), parent.to_owned(), type_of(parent)?))
+        })
+        .collect();
+    for (key, parent, parent_type) in moved {
+        if let Some(mut link) = links.remove(&key) {
+            link.from_id = parent;
+            link.from_type = parent_type;
+            links.insert((link.from_id.clone(), link.link_type.clone(), link.to_id.clone()), link);
+        }
+    }
+}
+
 /// Insert one link, or correct the pin of the stored one. Returns whether a row was written.
 ///
 /// `mapping_id` names the relationship mapping that the link came from.
@@ -314,6 +340,35 @@ mod tests {
                 to_type: String::from("compute.vm"),
             },
         )
+    }
+
+    #[test]
+    fn a_part_starts_at_its_parent_only_when_the_parent_is_known() {
+        let group = "azure:s/rg";
+        let zone = "azure:s/rg/providers/net/zones/z";
+        let part = format!("{zone}/links/l");
+        let grant = format!("{zone}/providers/authorization/roleassignments/r");
+        let all = || -> BTreeMap<LinkKey, ProjectedLink> {
+            BTreeMap::from([link(group, "contains", zone), link(group, "contains", &part), link(group, "contains", &grant)])
+        };
+        let from = |links: &BTreeMap<LinkKey, ProjectedLink>, to: &str| {
+            let (key, value) = links.iter().find(|(key, _)| key.2 == to).expect("link");
+            assert_eq!(key.0, value.from_id);
+            (value.from_id.clone(), value.from_type.clone())
+        };
+        let known = |id: &str| (id == zone).then(|| String::from("dns-zone"));
+
+        let mut links = all();
+        start_at_parent(&mut links, known);
+        assert_eq!(links.len(), 3);
+        assert_eq!(from(&links, &part), (zone.to_string(), String::from("dns-zone")));
+        for direct in [zone, grant.as_str()] {
+            assert_eq!(from(&links, direct).0, group);
+        }
+
+        let mut links = all();
+        start_at_parent(&mut links, |_| None);
+        assert_eq!(from(&links, &part).0, group);
     }
 
     fn pins() -> CatalogPins {

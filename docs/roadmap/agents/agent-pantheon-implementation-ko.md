@@ -1,14 +1,14 @@
 ---
-title: 에이전트 판테온 구현 계획
+title: FDAI 에이전트 구현 계획
 translation_of: agent-pantheon-implementation.md
 translation_source_sha: b9e6b8e1f0e2ddb198bf8e1d715558dbb38afcb8
 translation_revised: 2026-12-26
 ---
 
-# 에이전트 판테온 구현 계획
+# FDAI 에이전트 구현 계획
 
 이 문서는 15개 에이전트에서 무엇을 만들었는지, 무엇으로 확인했는지, 무엇이 남았는지 적습니다. 에이전트의 책임은
-[에이전트 판테온](agent-pantheon-ko.md)에, 에이전트 사이의 흐름은 [에이전트 워크플로우](agent-workflows-ko.md)에 있습니다.
+[FDAI 에이전트](agent-pantheon-ko.md)에, 에이전트 사이의 흐름은 [에이전트 워크플로우](agent-workflows-ko.md)에 있습니다.
 
 > **범위:** 이 계획은 특정 고객에 종속되지 않으며 Azure만 대상으로 합니다. 포크는 한도와 채널을 정합니다. 에이전트 이름이나
 > 역할을 바꾸거나 shadow를 건너뛰지 않습니다.
@@ -33,7 +33,7 @@ translation_revised: 2026-12-26
 | 콘솔 제어: 긴급 정지, 실제 변경, 예산, 학습된 규칙, 초안, Python 작업 | implemented | [`controls.rs`](../../../console_rs/src/domains/agents/controls.rs)와 브라우저 검사 |
 | Azure의 실제 변경 | partial | [격리 실행기](../../../services_rs/isolated-executor/src/executor_gateway.rs)가 ActionType 16개를 수행합니다. Azure에서 실행한 작업은 [에이전트 워크플로우](agent-workflows-ko.md#구현-상태)에 있습니다 |
 | 배포된 설치 | partial | 2026-12-25와 2026-12-26에 Container Apps와 AKS의 임시 설치에서 에이전트를 실행했습니다. 2026-12-26에 만든 부분은 아직 배포하지 않았습니다 |
-| 운영 근거로 하는 승격 | not-started | shadow 기간과 표본을 모은 환경이 없습니다 |
+| 운영 근거로 하는 실제 적용 전환 | not-started | shadow 기간과 표본을 모은 환경이 없습니다 |
 
 ### 구현 이력
 
@@ -61,11 +61,11 @@ Rust 에이전트의 근거가 아닙니다.
   - Key Vault와 SQL 서버의 공용 액세스를 바꾸려면 기본보다 많은 역할이 필요합니다.
 - [ ] 서비스마다 자체 데이터베이스 계정을 줍니다. 지금은 한 설치의 모든 서비스가 관리자 계정 하나를 씁니다. 그래서 실행기는 승인에
   Core의 봉인을 요구하며, Core가 읽기 전의 사람 결정은 보호하지 못합니다.
-- [ ] 운영 환경에서 shadow 기간, 표본, 정확도를 모은 뒤 ActionType 하나를 승격합니다.
+- [ ] 운영 환경에서 shadow 기간, 표본, 정확도를 모은 뒤 ActionType 하나를 실제 적용으로 전환합니다.
 - [ ] 에이전트별 기준선을 측정한 뒤 목표를 정합니다.
 
 다음은 일부러 범위에서 뺐습니다. GitHub PR에서 오는 신호, 인계용 GitHub 이슈, Mimir가 스스로 내려받는 규칙, Odin의 가중치,
-개인의 선호입니다. 이유는 [에이전트 워크플로우](agent-workflows-ko.md)와 [에이전트 판테온](agent-pantheon-ko.md)의 3.1, 6.4, 6.5절에
+개인의 선호입니다. 이유는 [에이전트 워크플로우](agent-workflows-ko.md)와 [FDAI 에이전트](agent-pantheon-ko.md)의 3.1, 6.4, 6.5절에
 있습니다. 새 규칙 출처에는 검토가 필요하므로 Mimir는 릴리스에 들어 있는 카탈로그를 읽습니다.
 
 ## 설계 개요
@@ -131,7 +131,7 @@ Rust 에이전트의 근거가 아닙니다.
 - 에이전트의 새 동작은 shadow로 시작하고 `agent_runtime/tests.rs`에 테스트가 있어야 합니다.
 - 에이전트를 바꿀 때의 규칙은
   [agent-pantheon.instructions.md](../../../.github/instructions/agent-pantheon.instructions.md)에 있습니다. 테스트가 그 표와
-  [에이전트 판테온](agent-pantheon-ko.md)을 코드와 비교합니다.
+  [FDAI 에이전트](agent-pantheon-ko.md)를 코드와 비교합니다.
 - Owner는 긴급 정지로 모든 변경을 멈추거나, ActionType 하나를 shadow로 되돌릴 수 있습니다. 그러면 승인을 기다리던 실행은 아무것도
   바꾸지 못합니다.
 
@@ -139,7 +139,7 @@ Rust 에이전트의 근거가 아닙니다.
 
 | 알아볼 내용 | 문서 |
 |-------------|------|
-| 에이전트의 책임, 토픽, 한도 | [에이전트 판테온](agent-pantheon-ko.md) |
+| 에이전트의 책임, 토픽, 한도 | [FDAI 에이전트](agent-pantheon-ko.md) |
 | 흐름과 테스트 | [에이전트 워크플로우](agent-workflows-ko.md) |
 | 실제 변경 전의 게이트 | [에이전트 작업 흐름 Shadow 롤아웃](agent-workflow-rollout-ko.md) |
 | 에이전트 사이의 토론 | [대화형 숙의](conversational-deliberation-ko.md) |

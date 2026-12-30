@@ -3,7 +3,7 @@
 use crate::db::{cell_str, DbHandle};
 use crate::repos::overview::stored_resource_id;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The type under which the inventory stores a container apps environment.
 pub(crate) const APP_ENVIRONMENT: &str = "compute.container-app-environment";
@@ -18,24 +18,30 @@ const JUDGED_TYPES: &[&str] = &[
 /// The stored IDs of the resources that accept connections from any internet address, or whose
 /// settings turn public network access on.
 pub(crate) async fn load_public_resources(db: &DbHandle) -> Result<BTreeSet<String>, String> {
+    let exposure = load_exposure(db).await?;
+    Ok(exposure.into_iter().filter(|(_, open)| *open).map(|(id, _)| id).collect())
+}
+
+/// Whether each resource is open, by stored ID. One whose settings do not tell is left out.
+pub(crate) async fn load_exposure(db: &DbHandle) -> Result<BTreeMap<String, bool>, String> {
     let sql = format!(
         "SELECT id, lower(properties->>'type'), (properties #> '{{properties,properties}}')::text \
          FROM ontology_resource \
          WHERE object_type = 'Resource' AND (lower(properties->>'type') IN ('{}') \
-           OR lower(COALESCE(properties #>> '{{properties,properties,publicNetworkAccess}}', \
-                             properties #>> '{{properties,properties,network,publicNetworkAccess}}')) = 'enabled')",
+           OR COALESCE(properties #>> '{{properties,properties,publicNetworkAccess}}', \
+                       properties #>> '{{properties,properties,network,publicNetworkAccess}}') IS NOT NULL)",
         JUDGED_TYPES.join("', '")
     );
     let rows = db.query_single_readonly(&sql).await?.rows;
-    Ok(public_resources(rows.iter().map(|row| {
+    Ok(exposure(rows.iter().map(|row| {
         let arm = serde_json::from_str(&cell_str(row, 2)).unwrap_or(Value::Null);
         (cell_str(row, 0), cell_str(row, 1), arm)
     })))
 }
 
-fn public_resources(resources: impl Iterator<Item = (String, String, Value)>) -> BTreeSet<String> {
+fn exposure(resources: impl Iterator<Item = (String, String, Value)>) -> BTreeMap<String, bool> {
     let mut hidden_in: BTreeSet<String> = BTreeSet::new();
-    let mut public: Vec<(String, Option<String>)> = Vec::new();
+    let mut judged: Vec<(String, bool, Option<String>)> = Vec::new();
     for (id, kind, arm) in resources {
         if is_private_environment(&kind, &arm) {
             hidden_in.insert(id);
@@ -44,15 +50,17 @@ fn public_resources(resources: impl Iterator<Item = (String, String, Value)>) ->
         let turned_on = ["/publicNetworkAccess", "/network/publicNetworkAccess"].iter().any(|path| {
             arm.pointer(path).and_then(Value::as_str).is_some_and(|v| v.eq_ignore_ascii_case("Enabled"))
         });
-        if kind != APP_ENVIRONMENT && open_to_internet(&kind, &arm).unwrap_or(turned_on) {
+        if kind == APP_ENVIRONMENT {
+            continue;
+        }
+        if let Some(open) = open_to_internet(&kind, &arm).or(turned_on.then_some(true)) {
             let environment = arm["managedEnvironmentId"].as_str().or(arm["environmentId"].as_str());
-            public.push((id, environment.and_then(stored_resource_id)));
+            judged.push((id, open, environment.and_then(stored_resource_id)));
         }
     }
-    public
+    judged
         .into_iter()
-        .filter(|(_, environment)| environment.as_ref().is_none_or(|e| !hidden_in.contains(e)))
-        .map(|(id, _)| id)
+        .map(|(id, open, environment)| (id, open && environment.is_none_or(|e| !hidden_in.contains(&e))))
         .collect()
 }
 
@@ -169,8 +177,10 @@ mod tests {
             ("db1".to_string(), "postgresql-server".to_string(), json!({ "network": { "publicNetworkAccess": "Enabled" } })),
             ("db2".to_string(), "postgresql-server".to_string(), json!({ "network": { "publicNetworkAccess": "Disabled" } })),
         ];
-        let public = public_resources(rows.into_iter());
-        assert_eq!(public.into_iter().collect::<Vec<_>>(), ["app2", "db1"]);
+        let unknown = ("db3".to_string(), "postgresql-server".to_string(), json!({ "version": "16" }));
+        let known = exposure(rows.into_iter().chain([unknown]));
+        let expected = [("app1", false), ("app2", true), ("db1", true), ("db2", false)];
+        assert_eq!(known, expected.map(|(id, open)| (id.to_string(), open)).into());
     }
 
     #[test]

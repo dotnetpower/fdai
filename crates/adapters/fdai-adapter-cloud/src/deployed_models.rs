@@ -23,6 +23,13 @@ impl KeylessAzureAdapter {
         &self,
         first: &AzureOpenAiConfig,
     ) -> Result<Option<AzureOpenAiConfig>, String> {
+        let list = self.deployment_list(first).await?;
+        Ok(pick(&list, &first.deployment)
+            .map(|deployment| AzureOpenAiConfig { deployment, ..first.clone() }))
+    }
+
+    /// The deployments of the account that `first` names, as Azure lists them.
+    pub(crate) async fn deployment_list(&self, first: &AzureOpenAiConfig) -> Result<Value, String> {
         let endpoint = first.endpoint.trim_end_matches('/');
         if !fdai_contracts::loopback::is_https_or_loopback_http_url(endpoint) {
             return Err(String::from("Azure OpenAI endpoint must use HTTPS"));
@@ -50,11 +57,9 @@ impl KeylessAzureAdapter {
                 .map_err(|err| err.to_string())?;
             serde_json::from_slice::<Value>(&body.to_bytes()).map_err(|err| err.to_string())
         };
-        let list = tokio::time::timeout(Duration::from_secs(10), read)
+        tokio::time::timeout(Duration::from_secs(10), read)
             .await
-            .map_err(|_| String::from("the model list did not answer in 10 s"))??;
-        Ok(pick(&list, &first.deployment)
-            .map(|deployment| AzureOpenAiConfig { deployment, ..first.clone() }))
+            .map_err(|_| String::from("the model list did not answer in 10 s"))?
     }
 }
 

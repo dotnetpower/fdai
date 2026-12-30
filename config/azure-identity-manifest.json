@@ -209,9 +209,9 @@
       "match_tags": ["teams-workflow-binding"],
       "category": "console_api",
       "identity_kind": "user_assigned_mi",
-      "display_name_ko": "Teams 워크플로우 바인딩",
+      "display_name_ko": "Teams 워크플로우 연결",
       "display_name_en": "Teams Workflow Binding",
-      "summary_ko": "Teams 승인 카드 및 워크플로우 연동 바인딩 전용 관리 ID입니다.",
+      "summary_ko": "Teams 승인 카드 및 워크플로우 연동 연결 전용 관리 ID입니다.",
       "summary_en": "Dedicated identity for Teams approval card and workflow integration bindings.",
       "terraform_module": "infra/main.tf",
       "enable_flag": "enable_operator_api",
@@ -220,7 +220,7 @@
       "assigned_agents": [],
       "expected_roles": [],
       "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
-      "separation_rationale_ko": "채널 바인딩 신원에 별도 Azure 리소스 관리 권한을 부여하지 않습니다.",
+      "separation_rationale_ko": "채널 연결 신원에 별도 Azure 리소스 관리 권한을 부여하지 않습니다.",
       "separation_rationale_en": "Channel binding identity carries no Azure resource management roles."
     },
     {
@@ -794,7 +794,7 @@
           "role_name": "User Access Administrator",
           "scope_kind": "app_resource_group",
           "optional_flag": null,
-          "purpose_ko": "FDAI 앱 RG 내부 MI 역할 바인딩",
+          "purpose_ko": "FDAI 앱 RG 내부 MI 역할 연결",
           "purpose_en": "Bind MI roles strictly inside the FDAI app resource group",
           "abac_constrained": false
         },
@@ -1032,6 +1032,454 @@
       "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
       "separation_rationale_ko": "Hub 앱 역할과 네임스페이스 한정 Kubernetes RBAC만 보유하며 고객 Azure 리소스 변경 권한을 분리합니다.",
       "separation_rationale_en": "Restricted to Hub app role and namespace-scoped Kubernetes RBAC with zero customer Azure ARM mutation roles."
+    },
+    {
+      "id": "installed-console",
+      "name_pattern": "id-fdai-console-<region>, <prefix>-id-console-<env>",
+      "match_suffix": "-id-console",
+      "additional_match_suffixes": ["-id-console-", "id-fdai-console-"],
+      "match_tags": [],
+      "category": "console_api",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "콘솔 (Hub 설치)",
+      "display_name_en": "Console (installed by the Hub)",
+      "summary_ko": "콘솔 웹이 쓰는 관리 ID입니다. 자기 이미지와 비밀값을 읽고 로그를 조회합니다. 관제하는 리소스는 바꾸지 못합니다.",
+      "summary_en": "Identity of the Console. It reads its own image and secrets and queries logs. It cannot change monitored resources.",
+      "terraform_module": "scripts/deployment/azure/deploy-console-azure.sh",
+      "enable_flag": "always",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": ["Bragi"],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "콘솔 이미지 받기",
+          "purpose_en": "Pull the Console image",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "데이터베이스 연결과 로그인에 쓰는 비밀값 읽기",
+          "purpose_en": "Read the secrets for the database and the sign-in",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Log Analytics Reader",
+          "scope_kind": "watched_scope",
+          "optional_flag": null,
+          "purpose_ko": "콘솔 화면과 대화에서 로그 조회",
+          "purpose_en": "Query logs for the screens and the chat",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets Officer",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": "settings_secret",
+          "purpose_ko": "콘솔에서 입력한 채널과 연동 비밀값 저장 (비밀값 하나)",
+          "purpose_en": "Save the channel and integration secrets entered in the Console (one secret)",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services OpenAI User",
+          "scope_kind": "azure_openai",
+          "optional_flag": "openai_account",
+          "purpose_ko": "대화와 요약에 AI 모델 사용",
+          "purpose_en": "Use the AI models for chat and summaries",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services OpenAI Contributor",
+          "scope_kind": "azure_openai",
+          "optional_flag": "openai_models",
+          "purpose_ko": "없는 AI 모델 만들기",
+          "purpose_en": "Create AI models that are missing",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Logic App Contributor",
+          "scope_kind": "mail_connection",
+          "optional_flag": "logic_app_mail",
+          "purpose_ko": "알림 메일에 쓰는 메일 연결 하나 관리",
+          "purpose_en": "Manage the one mail connection for alerts",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Storage File Data SMB MI Admin",
+          "scope_kind": "storage_account",
+          "optional_flag": "console_storage",
+          "purpose_ko": "콘솔 데이터 파일 공유 연결",
+          "purpose_en": "Mount the file share of the Console",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "콘솔은 Azure 권한을 바꾸지 못합니다. 권한 변경은 승인한 사람의 로그인으로만 합니다.",
+      "separation_rationale_en": "The Console cannot change permissions in Azure. That only happens with the sign-in of the person who approves it."
+    },
+    {
+      "id": "installed-operator",
+      "name_pattern": "id-fdai-operator-api-<region>, <prefix>-id-operator-<env>",
+      "match_suffix": "-id-operator",
+      "additional_match_suffixes": ["-id-operator-", "id-fdai-operator-api-"],
+      "match_tags": [],
+      "category": "console_api",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "운영 서비스 (Hub 설치)",
+      "display_name_en": "Operator service (installed by the Hub)",
+      "summary_ko": "대화와 알림 채널을 처리하는 서비스의 관리 ID입니다. 구독의 리소스는 읽지도 바꾸지도 못합니다.",
+      "summary_en": "Identity of the service behind chat and channels. It can neither read nor change resources of the subscription.",
+      "terraform_module": "scripts/deployment/azure/deploy-console-azure.sh",
+      "enable_flag": "always",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": ["Bragi", "Odin"],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "운영 서비스 이미지 받기",
+          "purpose_en": "Pull the image of the operator service",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "데이터베이스 연결과 서비스 사이 인증에 쓰는 비밀값 읽기",
+          "purpose_en": "Read the secrets for the database and between the services",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets Officer",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": "settings_secret",
+          "purpose_ko": "채널 연결 비밀값 갱신 (비밀값 하나)",
+          "purpose_en": "Update the channel secrets (one secret)",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services OpenAI User",
+          "scope_kind": "azure_openai",
+          "optional_flag": "openai_account",
+          "purpose_ko": "대화 답변에 AI 모델 사용",
+          "purpose_en": "Use the AI models for answers",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "외부 채널과 만나는 서비스라서 구독 권한을 주지 않습니다.",
+      "separation_rationale_en": "It meets outside channels, so it gets no permission on the subscription."
+    },
+    {
+      "id": "installed-core",
+      "name_pattern": "id-fdai-core-observer-<region>, <prefix>-id-core-<env>",
+      "match_suffix": "-id-core",
+      "additional_match_suffixes": ["-id-core-", "id-fdai-core-observer-"],
+      "match_tags": [],
+      "category": "observation_log_read",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "판단 서비스 (Hub 설치)",
+      "display_name_en": "Core service (installed by the Hub)",
+      "summary_ko": "관제 범위의 리소스, 로그, 비용, 보안 상태를 읽어 판단하는 서비스의 관리 ID입니다. 읽기 권한만 있습니다.",
+      "summary_en": "Identity of the service that reads resources, logs, cost and security state in the monitoring scope. It can only read.",
+      "terraform_module": "scripts/deployment/azure/deploy-console-azure.sh",
+      "enable_flag": "always",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": ["Huginn", "Heimdall"],
+      "expected_roles": [
+        {
+          "role_name": "Reader",
+          "scope_kind": "watched_scope",
+          "optional_flag": null,
+          "purpose_ko": "리소스 목록과 설정 읽기",
+          "purpose_en": "Read resources and their settings",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Monitoring Reader",
+          "scope_kind": "watched_scope",
+          "optional_flag": null,
+          "purpose_ko": "메트릭과 경고 읽기",
+          "purpose_en": "Read metrics and alerts",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Log Analytics Reader",
+          "scope_kind": "watched_scope",
+          "optional_flag": null,
+          "purpose_ko": "로그 조회",
+          "purpose_en": "Query logs",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cost Management Reader",
+          "scope_kind": "watched_scope",
+          "optional_flag": null,
+          "purpose_ko": "비용 읽기",
+          "purpose_en": "Read cost",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Security Reader",
+          "scope_kind": "watched_scope",
+          "optional_flag": null,
+          "purpose_ko": "Defender for Cloud 결과 읽기",
+          "purpose_en": "Read the results of Defender for Cloud",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "판단 서비스 이미지 받기",
+          "purpose_en": "Pull the image of the Core service",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "데이터베이스 연결과 연동 비밀값 읽기",
+          "purpose_en": "Read the secrets for the database and integrations",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Cognitive Services OpenAI User",
+          "scope_kind": "azure_openai",
+          "optional_flag": "openai_account",
+          "purpose_ko": "판단에 AI 모델 사용",
+          "purpose_en": "Use the AI models for analysis",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "관찰하는 계정과 바꾸는 계정을 나눕니다. 이 계정이 노출되어도 리소스를 바꿀 수 없습니다.",
+      "separation_rationale_en": "Watching and changing use different accounts. This one cannot change a resource even if it is exposed."
+    },
+    {
+      "id": "installed-agent",
+      "name_pattern": "id-fdai-lifecycle-agent-<region>, <prefix>-id-agent-<env>",
+      "match_suffix": "-id-agent",
+      "additional_match_suffixes": ["-id-agent-", "id-fdai-agent-", "id-fdai-lifecycle-agent-"],
+      "match_tags": [],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "업데이트 에이전트 (Hub 설치)",
+      "display_name_en": "Update agent (installed by the Hub)",
+      "summary_ko": "Hub의 요청으로 FDAI 자신의 앱을 새 버전으로 바꾸는 관리 ID입니다. FDAI가 설치된 리소스 그룹 안에서만 바꿀 수 있습니다.",
+      "summary_en": "Identity that moves the FDAI apps to a new version on request of the Hub. It can only change things in the resource group of FDAI.",
+      "terraform_module": "scripts/deployment/azure/deploy-console-azure.sh",
+      "enable_flag": "lifecycle_agent",
+      "default_enabled": true,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "에이전트 이미지 받기",
+          "purpose_en": "Pull the image of the agent",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Container Apps Contributor",
+          "scope_kind": "app_resource_group",
+          "optional_flag": "agent_narrow_roles",
+          "purpose_ko": "FDAI 앱을 새 버전으로 바꾸기",
+          "purpose_en": "Move the FDAI apps to a new version",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Container Apps Jobs Contributor",
+          "scope_kind": "app_resource_group",
+          "optional_flag": "agent_narrow_roles",
+          "purpose_ko": "데이터베이스 변경 작업 실행",
+          "purpose_en": "Run the database change job",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Managed Identity Operator",
+          "scope_kind": "core_identity",
+          "optional_flag": "agent_narrow_roles",
+          "purpose_ko": "데이터베이스 변경 작업에 판단 서비스의 관리 ID 연결",
+          "purpose_en": "Give the database change job the identity of the Core service",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Container Registry Data Importer and Data Reader",
+          "scope_kind": "container_registry",
+          "optional_flag": "agent_narrow_roles",
+          "purpose_ko": "새 이미지를 레지스트리로 복사",
+          "purpose_en": "Copy new images to the registry",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Storage File Data SMB MI Admin",
+          "scope_kind": "storage_account",
+          "optional_flag": "agent_storage",
+          "purpose_ko": "에이전트 상태 파일 공유 연결",
+          "purpose_en": "Mount the file share of the agent",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "User Access Administrator"],
+      "separation_rationale_ko": "업데이트에 필요한 권한만 FDAI 리소스 그룹에 두어 고객 리소스와 나눕니다.",
+      "separation_rationale_en": "Only what an update needs, only in the resource group of FDAI, apart from your resources."
+    },
+    {
+      "id": "installed-hub",
+      "name_pattern": "id-fdai-hub-<region>, id-fdai-lifecycle-hub-<region>",
+      "match_suffix": "-id-hub",
+      "additional_match_suffixes": ["-id-hub-", "id-fdai-hub-", "id-fdai-lifecycle-hub-"],
+      "match_tags": [],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "설치 관리 Hub",
+      "display_name_en": "Lifecycle Hub",
+      "summary_ko": "설치와 업데이트 화면을 여는 Hub의 관리 ID입니다. 설치 자체는 설치하는 사람의 로그인으로 합니다.",
+      "summary_en": "Identity of the Hub that shows the installation and update screens. The installation itself runs with the sign-in of the person.",
+      "terraform_module": "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
+      "enable_flag": "lifecycle_hub",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "Hub 이미지 받기",
+          "purpose_en": "Pull the image of the Hub",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Storage File Data SMB MI Admin",
+          "scope_kind": "storage_account",
+          "optional_flag": "hub_storage",
+          "purpose_ko": "Hub 상태 파일 공유 연결",
+          "purpose_en": "Mount the file share of the Hub",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "Hub가 노출되어도 구독의 리소스를 바꿀 수 없게 합니다.",
+      "separation_rationale_en": "An exposed Hub cannot change resources of the subscription."
+    },
+    {
+      "id": "release-hub",
+      "name_pattern": "id-fdairh<name>-release",
+      "match_suffix": "id-fdairh*-release",
+      "additional_match_suffixes": [],
+      "match_tags": [],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "FDAI 배포 저장소 (Release Hub)",
+      "display_name_en": "Release Hub",
+      "summary_ko": "FDAI 버전을 내려받는 저장소의 관리 ID입니다. FDAI를 만드는 쪽에서만 씁니다.",
+      "summary_en": "Identity of the store that FDAI versions are downloaded from. Only the makers of FDAI use it.",
+      "terraform_module": "infra/release-hub/main.tf",
+      "enable_flag": "release_hub",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "AcrPull",
+          "scope_kind": "container_registry",
+          "optional_flag": null,
+          "purpose_ko": "Release Hub 이미지 받기",
+          "purpose_en": "Pull the image of the Release Hub",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Key Vault Secrets User",
+          "scope_kind": "key_vault_secret",
+          "optional_flag": null,
+          "purpose_ko": "서명 키와 데이터베이스 비밀값 읽기",
+          "purpose_en": "Read the signing keys and the database secret",
+          "abac_constrained": false
+        },
+        {
+          "role_name": "Storage Blob Data Contributor",
+          "scope_kind": "storage_container",
+          "optional_flag": null,
+          "purpose_ko": "버전 파일 저장 (컨테이너 하나)",
+          "purpose_en": "Store the version files (one container)",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "버전을 내보내는 계정을 고객 설치와 완전히 나눕니다.",
+      "separation_rationale_en": "The account that publishes versions is fully apart from installations."
+    },
+    {
+      "id": "ci-build-cache",
+      "name_pattern": "id-fdai-ci-sccache-<region>",
+      "match_suffix": "id-fdai-ci-sccache-",
+      "additional_match_suffixes": [],
+      "match_tags": [],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "빌드 캐시 (FDAI 개발용)",
+      "display_name_en": "Build cache (FDAI development)",
+      "summary_ko": "FDAI를 빌드할 때 쓰는 캐시 저장소의 관리 ID입니다. 설치한 환경에는 없습니다.",
+      "summary_en": "Identity for the cache of FDAI builds. An installation does not have it.",
+      "terraform_module": "infra/ci-sccache/main.tf",
+      "enable_flag": "ci_runner",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "Storage Blob Data Contributor",
+          "scope_kind": "storage_container",
+          "optional_flag": null,
+          "purpose_ko": "빌드 캐시 읽고 쓰기 (컨테이너 하나)",
+          "purpose_en": "Read and write the build cache (one container)",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "빌드 서버가 캐시 말고 다른 것에 닿지 않게 합니다.",
+      "separation_rationale_en": "The build machines reach nothing but the cache."
+    },
+    {
+      "id": "ci-runner-scaler",
+      "name_pattern": "id-fdai-ci-docker-<region>-scaler",
+      "match_suffix": "-scaler",
+      "additional_match_suffixes": [],
+      "match_tags": [],
+      "category": "platform_internal",
+      "identity_kind": "user_assigned_mi",
+      "display_name_ko": "빌드 서버 켜고 끄기 (FDAI 개발용)",
+      "display_name_en": "Build machine switch (FDAI development)",
+      "summary_ko": "필요할 때만 빌드 서버를 켜고 끄는 관리 ID입니다. 설치한 환경에는 없습니다.",
+      "summary_en": "Identity that starts and stops the build machines on demand. An installation does not have it.",
+      "terraform_module": "infra/ci-runner-scaler/main.tf",
+      "enable_flag": "ci_runner",
+      "default_enabled": false,
+      "allows_target_write": false,
+      "assigned_agents": [],
+      "expected_roles": [
+        {
+          "role_name": "FDAI CI runner power operator",
+          "scope_kind": "app_resource_group",
+          "optional_flag": null,
+          "purpose_ko": "빌드 서버 켜고 끄기",
+          "purpose_en": "Start and stop the build machines",
+          "abac_constrained": false
+        }
+      ],
+      "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
+      "separation_rationale_ko": "전원만 다룰 수 있는 사용자 지정 역할을 씁니다.",
+      "separation_rationale_en": "It uses a custom role that can only switch power."
     }
   ]
 }

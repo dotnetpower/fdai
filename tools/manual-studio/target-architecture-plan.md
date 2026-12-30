@@ -57,7 +57,7 @@ flowchart LR
 | 21 | Azure 세부 구현은 Core에서 어떻게 격리됩니까? | Ports and adapters architecture | eight provider-neutral contracts and Azure adapters | Current |
 | 22 | Azure day-zero 배치는 어떤 네트워크 경계를 가집니까? | Azure deployment topology | region, VNet, subnets, Container Apps, Event Hubs, PostgreSQL | Target and validated parts |
 | 23 | Azure 안팎의 요청과 데이터는 어떤 경로로 이동합니까? | Numbered network/data-flow diagram | browser, Entra, private ingress, event, data, model, Git, ChatOps | Status-separated |
-| 24 | 코드 배포와 기능 승격은 왜 다른 경로입니까? | Release and promotion architecture | signed image, exact plan, service rollout, separate shadow promotion | Status-separated |
+| 24 | 코드 배포와 기능 실제 적용 전환은 왜 다른 경로입니까? | Release and promotion architecture | signed image, exact plan, service rollout, separate shadow promotion | Status-separated |
 | 25 | 어떤 기준선을 승인하고 무엇을 차단합니까? | Architecture decision map | accepted boundary, eight production blockers, three decisions | Decision |
 
 ## Diagram rules
@@ -88,7 +88,7 @@ flowchart LR
 - 5개 서비스 분해와 실행 신원 분리는 보존된 검증 근거로 표시합니다.
 - Workflow 및 Isolated Executor의 일곱 안전장치와 독립 효과 마감의 종단 동등성은 진행
   중으로 표시합니다.
-- 자동 환경 승격, traffic-split canary, SLO rollback, Console blue/green은 목표 상태입니다.
+- 자동 다음 환경으로 전환, traffic-split canary, SLO rollback, Console blue/green은 목표 상태입니다.
 - 설계 검토는 conditional이고 프로덕션 승인은 blocked입니다.
 
 ## Evidence map

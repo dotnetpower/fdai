@@ -1,6 +1,6 @@
 //! Mandatory monitoring definitions: catalog contract, API and Rules screen wiring.
 
-use super::mandatory_catalog::{criteria_ko, mandatory_definitions, Tier};
+use super::mandatory_catalog::{mandatory_definitions, Tier};
 use super::part1_ruleslistcacheentry::TEMPLATE;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
@@ -38,19 +38,20 @@ fn every_definition_is_complete_in_both_languages() -> Result<(), String> {
             ("title_ko", &d.title_ko),
             ("criteria_en", &d.criteria_en),
             ("criteria_ko", &d.criteria_ko),
+            ("risk_en", &d.risk_en),
+            ("risk_ko", &d.risk_ko),
             ("priority", &d.priority),
             ("rollout_mode", &d.rollout_mode),
         ] {
             assert!(!value.trim().is_empty(), "{} has no {name}", d.id);
         }
+        for text in [&d.title_en, &d.criteria_en, &d.risk_en] {
+            assert!(text.is_ascii(), "{} is not English: {text}", d.id);
+        }
+        // The Rules screen groups the controls by exactly these subjects.
         assert!(
-            d.criteria_en.is_ascii(),
-            "{} criteria_en is not English",
-            d.id
-        );
-        assert!(
-            !criteria_ko(&d.id).is_empty(),
-            "{} has no plain Korean criteria",
+            ["account", "secret", "net", "ai", "app", "guard"].contains(&d.group.as_str()),
+            "{} has an unknown subject",
             d.id
         );
         assert!(!d.data_sources.is_empty(), "{} has no data source", d.id);

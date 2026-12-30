@@ -49,7 +49,7 @@
     "neighborhoodHint": "인접 카드를 선택하여 1단계 그래프를 이동하세요. 카드에 마우스를 올리거나 포커스하면 속성을 확인할 수 있습니다.",
     "invalid": "ObjectType {name}은(는) 등록되어 있지 않습니다. 디렉터리에서 유형을 선택하세요.",
     "diagramLabel": "온톨로지 클래스 다이어그램",
-    "showMermaid": "결정론적 Mermaid 원본 표시"
+    "showMermaid": "규칙 기반 Mermaid 원본 표시"
   },
   "instances": {
     "title": "온톨로지 인스턴스",
@@ -395,7 +395,7 @@
     "type": "유형",
     "required": "필수",
     "access": "최소 역할",
-    "purpose": "목적 바인딩",
+    "purpose": "목적 연결",
     "description": "설명",
     "keyMarker": "키",
     "roleOnly": "역할 내 제한 없음",
@@ -421,7 +421,7 @@
     "openImpactScope": "영향 범위 열기",
     "runtimeImpactUnavailable": "이 ObjectType에 연결된 Resource 인스턴스 원본이 없어 런타임 영향을 사용할 수 없습니다.",
     "dependentsTitle": "종속 항목 및 릴리스",
-    "dependentsTruncated": "종속 항목 목록이 결정론적 결과 상한에 도달했습니다.",
+    "dependentsTruncated": "종속 항목 목록이 규칙 기반 결과 상한에 도달했습니다.",
     "noDependents": "이 ObjectType에 대해 기록된 카탈로그 토폴로지 종속 항목이 없습니다.",
     "dependent": "종속 항목",
     "dependentKind": "종류",
@@ -503,7 +503,7 @@
     "liveProbe": "라이브 프로브",
     "preconditions": "사전 조건",
     "stopConditions": "중지 조건",
-    "promotionGate": "승격 게이트",
+    "promotionGate": "실제 적용 조건",
     "productionDowngrade": "프로덕션 하향 조정",
     "tierCeilings": "티어 상한"
   },
@@ -562,7 +562,7 @@
   "map": {
     "title": "카탈로그 토폴로지",
     "description": "카탈로그에 정의된 모든 ObjectType, InterfaceType, FunctionType, ResourceType, Rule, ActionType, Workflow, Agent, SignalType 및 Property를 하나의 참조 그래프에 표시합니다. 노드 크기는 연결 수, 색상은 온톨로지 종류를 나타내며 연결이 밀집된 항목은 토폴로지 커뮤니티를 형성합니다.",
-    "sourceTitle": "결정론적 커뮤니티 force 레이아웃",
+    "sourceTitle": "규칙 기반 커뮤니티 force 레이아웃",
     "summaryLabel": "온톨로지 지식 그래프 요약",
     "nodes": "카탈로그 노드",
     "relationships": "관계",
@@ -614,7 +614,7 @@
     "inspectorDefault": "가중치가 적용된 관계가 {count}개 토폴로지 커뮤니티를 구성하며 연결이 많은 허브는 중앙에 배치됩니다.",
     "topHub": "최상위 허브",
     "layout": "레이아웃",
-    "layoutValue": "가중 모듈성과 결정론적 force",
+    "layoutValue": "가중 모듈성과 규칙 기반 force",
     "interaction": "조작",
     "interactionValue": "드래그, 확대 및 축소, 검색, 전체 화면",
     "knowledgeNode": "지식 노드",
@@ -750,7 +750,7 @@
     "selectedTargetDescription": "이 정확한 논리 대상이 제한된 탐색의 기준입니다. 시뮬레이션은 어떤 리소스도 변경하지 않습니다.",
     "selectedNodeDescription": "저장된 {link} 관계를 통해 {depth}단계에서 도달했습니다. 이 리소스는 관찰 대상으로만 유지됩니다.",
     "selectedUnverifiedDescription": "{depth}단계에서 도달했지만 저장된 {link} 관계가 검증되지 않았습니다. 시뮬레이션은 누락된 근거를 추론하지 않습니다.",
-    "selectedConfigurationDescription": "저장된 {link} 관계를 통해 {depth}단계에서 도달했습니다. 현재 검토된 공급자 구성과 결정론적 교차 확인이 이 에지를 확인합니다.",
+    "selectedConfigurationDescription": "저장된 {link} 관계를 통해 {depth}단계에서 도달했습니다. 현재 검토된 공급자 구성과 규칙 기반 교차 확인이 이 에지를 확인합니다.",
     "selectedIndependentDescription": "저장된 {link} 관계를 통해 {depth}단계에서 도달했습니다. 현재 독립 관측 증적이 이 에지를 확인합니다.",
     "selectedStaleDescription": "저장된 {link} 관계를 통해 {depth}단계에서 도달했지만 보존된 근거가 최신성 상한을 벗어났습니다.",
     "selectedSourceIncompleteDescription": "저장된 {link} 관계를 통해 {depth}단계에서 도달했습니다. 구성 출처 이력은 보존했지만 권위 있는 관계 원본 세대가 불완전합니다.",
@@ -779,11 +779,11 @@
     "sourceIncompleteWithGaps": "원본 불완전 - {gaps}",
     "notApplicable": "해당 없음",
     "evidenceReason": {
-      "provider_relationship_evidence_unavailable": "하나의 완전한 인벤토리 세대에서 정확한 양쪽 끝점의 관계 근거를 수집하고 승격하세요.",
-      "relationship_source_incomplete": "구성 에지를 검증된 상태로 처리하기 전에 권위 있는 관계 원본 세대를 완전하게 수집하고 승격하세요.",
-      "relationship_source_coverage_unavailable": "이 구성 근거를 검증된 상태로 처리하기 전에 관계 범위 산정을 포함하여 권위 있는 관계 원본을 다시 수집하고 승격하세요.",
+      "provider_relationship_evidence_unavailable": "하나의 완전한 인벤토리 세대에서 정확한 양쪽 끝점의 관계 근거를 수집하고 실제 적용으로 전환하세요.",
+      "relationship_source_incomplete": "구성 에지를 검증된 상태로 처리하기 전에 권위 있는 관계 원본 세대를 완전하게 수집하고 실제 적용으로 전환하세요.",
+      "relationship_source_coverage_unavailable": "이 구성 근거를 검증된 상태로 처리하기 전에 관계 범위 산정을 포함하여 권위 있는 관계 원본을 다시 수집하고 실제 적용으로 전환하세요.",
       "relationship_evidence_future_cutoff": "원본과 인벤토리 시계를 조정한 뒤 새로운 완전한 세대를 수집하세요.",
-      "relationship_evidence_stale": "권위 있는 인벤토리를 새로 수집하고 관계 근거를 승격하세요."
+      "relationship_evidence_stale": "권위 있는 인벤토리를 새로 수집하고 관계 근거를 실제 적용으로 전환하세요."
     },
     "coverage": "범위",
     "mutationAuthority": "변경 권한",

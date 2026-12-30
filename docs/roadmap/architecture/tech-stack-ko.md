@@ -33,7 +33,7 @@ translation_revised: 2026-12-24
 - **OSS-우선**: 벤더 락 등가물보다 오픈·permissive 라이선스 컴포넌트(OPA, Checkov/tfsec/KICS/Trivy,
   kube-bench, OpenCost, Chaos Mesh)를 선호.
 - **이벤트-기반, scale-to-zero**: 항시 폴링 데몬 없음.
-- **참신성보다 정합성**: 결정론적 엔진과 감사 저장소는 새 기술 채택보다 예측 가능한
+- **참신성보다 정합성**: 규칙 기반 엔진과 감사 저장소는 새 기술 채택보다 예측 가능한
   동작, 테스트 가능성, 관측성을 최적화합니다.
 - **하나의 인터페이스 뒤에 두 구현**: 모든 독점적 선택마다 향후 비-Azure 어댑터가 추가적일 수
   있도록 문서화된 중립 대체를 유지합니다. 오늘 Azure만이 구현 대상이며 다른 CSP는 TBD입니다
@@ -54,14 +54,14 @@ translation_revised: 2026-12-24
 | 상태 / 감사 / KPI | **PostgreSQL** (기본) 또는 **Cosmos DB** | 추가 전용 감사 로그, 패턴 라이브러리, KPI 저장; 런타임 온톨로지 인스턴스 상태도 호스팅 ([llm-strategy-ko.md § 온톨로지 Storage 배치](llm-strategy-ko.md#온톨로지-저장-레이아웃)) | [데이터 저장소 선택](#데이터-저장소-선택-기준) 참조 |
 | Vector 검색 (T1) | pgvector (PostgreSQL과 co-located) | 임베딩을 감사/상태 옆에 유지; 하나의 datastore로 운영 | 큰 스케일에서는 전용 vector DB (Qdrant/Milvus) - [Vector Search 근거 설명](#vector-검색-근거) 참조 |
 | 시크릿 저장소 | Azure 에서는 **Container Apps native 시크릿 + Key Vault 참조**; 앱은 주입된 `SecretProvider` 를 통해 env 변수만 읽음 - [csp-neutrality-ko.md](csp-neutrality-ko.md#3-시크릿-계약---환경변수--k8s-시크릿) 참조 | 앱이 시크릿 SDK 를 가져오기 하지 않음; 비-Azure 대상에서는 **외부 Secrets Operator (ESO)** 가 AWS Secrets Manager / GCP 시크릿 Manager / HashiCorp Vault 를 동일 env 계약으로 이어줌 | ESO + Secrets Manager / GCP 시크릿 Manager / Vault; dev/로컬 에서만 SOPS + age |
-| Feature flags / shadow 토글 | OSS 플래그 서비스 (OpenFeature + flagd) | 재배포 없이 액션별 shadow-vs-enforce 승격 게이팅 | 상태 저장소의 config-driven 플래그 |
-| DB migrations | `migrations/0000_execution_order.json`으로 순서를 추적하고 `fdai-xtask check-migrations`로 검증하는 `migrations/` 하위 순수 SQL 파일 | 스키마 변경이 결정론적이고 검토 가능하며 인터프리터 런타임 의존성이 없음 | Flyway / Prisma Migrate (외부 마이그레이션 실행기가 필요한 경우) |
-| 운영자 콘솔 | **Pure-Rust `console_rs/` (`fdai-console-v1`)** - Axum SSR + 내장 템플릿 + 모듈화 바닐라 JS/CSS + Typst PDF | Node 런타임 없이 로컬/배포 콘솔 운영, 라이브 PostgreSQL 조회 투영, SSE 채팅 스트리밍, 결정론적 PDF 보고서 제공 | `console/` 하위 기존 Vite/React SPA (선택적 UI 편집 표면) |
+| Feature flags / shadow 토글 | OSS 플래그 서비스 (OpenFeature + flagd) | 재배포 없이 액션별 shadow-vs-enforce 전환 게이팅 | 상태 저장소의 config-driven 플래그 |
+| DB migrations | `migrations/0000_execution_order.json`으로 순서를 추적하고 `fdai-xtask check-migrations`로 검증하는 `migrations/` 하위 순수 SQL 파일 | 스키마 변경이 결과가 항상 같고 검토 가능하며 인터프리터 런타임 의존성이 없음 | Flyway / Prisma Migrate (외부 마이그레이션 실행기가 필요한 경우) |
+| 운영자 콘솔 | **Pure-Rust `console_rs/` (`fdai-console-v1`)** - Axum SSR + 내장 템플릿 + 모듈화 바닐라 JS/CSS + Typst PDF | Node 런타임 없이 로컬/배포 콘솔 운영, 라이브 PostgreSQL 조회 투영, SSE 채팅 스트리밍, 규칙 기반 PDF 보고서 제공 | `console/` 하위 기존 Vite/React SPA (선택적 UI 편집 표면) |
 | CI/CD | GitHub Actions 또는 Azure Pipelines | lint, tests, 커버리지 게이트, 시크릿 검사 (gitleaks), 의존성/SBOM 감사 실행 | GitLab CI |
 | PR 게이트 | **GitHub App** (Checks API) 또는 Azure DevOps 서비스 hooks | 감사/롤백/승인이 이미 git에 존재 | 호스트에 관계없이 교정은 PR로 전달 |
 | HIL 채널 | **Bot Framework / Teams** Adaptive Cards | 운영자가 있는 곳에서 도달 | Slack 어댑터; notifier 인터페이스 뒤의 이메일/웹훅 대체 경로 - [channels-and-notifications-ko.md](../interfaces/channels-and-notifications-ko.md) 참조 |
 | LLM 접근 (T2) | 2개 이상 별개 모델을 감싸는 provider-agnostic 게이트웨이/라우터 | [llm-strategy-ko.md](llm-strategy-ko.md)의 mixed-model 교차 검사; 모델은 capability-preferences 레지스트리에서 해석되며 주간 proposal-only 조정기는 활성화 권한 없이 검토용 draft 교체를 엽니다. 만료 보류와 관리되는 실행 근거는 아직 불완전합니다 - [llm-strategy-ko.md](llm-strategy-ko.md#모델-프로비저닝과-라이프사이클) | LiteLLM/OpenRouter 스타일 라우터 |
-| Observability | OpenTelemetry (traces/metrics/logs) → 수집기 → 백엔드 (**Log Analytics** + 여기에 바인딩된 App Insights - 별도 APM 리소스 없음) | measurement-first는 일급 원격측정 필요; 보존은 기본 30일, UI에서 설정 가능 ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트)) | Prometheus + Grafana + Tempo/Loki (OSS); 벤더 APM |
+| Observability | OpenTelemetry (traces/metrics/logs) → 수집기 → 백엔드 (**Log Analytics** + 여기에 연결된 App Insights - 별도 APM 리소스 없음) | measurement-first는 일급 원격측정 필요; 보존은 기본 30일, UI에서 설정 가능 ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트)) | Prometheus + Grafana + Tempo/Loki (OSS); 벤더 APM |
 | LLM 트레이스 뷰어 (개발 전용) | 없음. Python 버전의 Phoenix 내보내기는 Python과 함께 제거됨 | 모델 호출의 토큰 사용량과 지연 시간은 계량 기록에 있음 | Langfuse; OTLP 호환 트레이스 백엔드 |
 
 ## 데이터 저장소 선택 기준
@@ -126,11 +126,11 @@ translation_revised: 2026-12-24
   일치하도록 함(SQLite는 pgvector가 없어 통합 경로에서 회피).
 - **이벤트 버스 충실도**: 로컬 실행은 **Docker 에서 Kafka 호환 브로커** (`redpanda` 단일
   노드 또는 `apache/kafka` 컨테이너) 를 사용하여 순서, 컨슈머 그룹, DLQ 시맨틱이 프로덕션과
-  동일한 이벤트 인터페이스 뒤에서 일치. 클라우드 통합 테스트가 승격 전에 Event Hubs Kafka
+  동일한 이벤트 인터페이스 뒤에서 일치. 클라우드 통합 테스트가 실제 적용 전환 전에 Event Hubs Kafka
   엔드포인트 에 대해 재검증.
-- 결정론적 엔진과 risk 게이트는 완전 오프라인(클라우드 호출 없음)으로 실행되어 빠른 단위
+- 규칙 기반 엔진과 risk 게이트는 완전 오프라인(클라우드 호출 없음)으로 실행되어 빠른 단위
   테스트.
-- **LLM 모드는 환경과 독립**: `llm.mode` 기본값 `local-fake`가 결정론적 in-memory
+- **LLM 모드는 환경과 독립**: `llm.mode` 기본값 `local-fake`가 규칙 기반 in-memory
   가짜 모델을 Azure 자격 증명이나 토큰 비용 없이 연결합니다. 로컬 또는
   deployed 런타임은 `llm.mode == "azure"`를 명시적으로 선택할 수 있으며 `runtime.env`는
   근거/모델 프로파일을 선택하지 않습니다. Azure 어댑터는 `crates/adapters/fdai-adapter-cloud/`와

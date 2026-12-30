@@ -1,0 +1,452 @@
+{
+  "fdai.mon.al-01": {
+    "group": "secret",
+    "title_ko": "앱 게시 프로필 다운로드",
+    "title_en": "App publish profile downloaded",
+    "criteria_ko": "등록한 배포 계정이 아닌 계정이 App Service의 게시 프로필을 내려받을 때",
+    "criteria_en": "An account other than your registered deployment accounts downloads the publish profile of an App Service app",
+    "risk_ko": "게시 프로필에는 앱에 코드를 올릴 수 있는 비밀번호가 들어 있습니다.",
+    "risk_en": "The publish profile holds a password that lets anyone upload code to the app."
+  },
+  "fdai.mon.al-02": {
+    "group": "secret",
+    "title_ko": "앱 배포 암호 조회",
+    "title_en": "App deployment password read",
+    "criteria_ko": "등록하지 않은 계정이 App Service의 게시 자격 증명을 조회할 때",
+    "criteria_en": "An account that is not registered reads the publishing credentials of an App Service app",
+    "risk_ko": "이 암호를 알면 배포 절차를 거치지 않고 앱 코드를 바꿀 수 있습니다.",
+    "risk_en": "Whoever knows this password can change the app code without going through your deployment process."
+  },
+  "fdai.mon.al-03": {
+    "group": "secret",
+    "title_ko": "앱 설정값 조회",
+    "title_en": "App settings read",
+    "criteria_ko": "등록하지 않은 계정이 앱 설정을 조회하거나, 같은 조회가 짧은 시간에 반복될 때",
+    "criteria_en": "An account that is not registered reads app settings, or the same read repeats in a short time",
+    "risk_ko": "앱 설정에는 데이터베이스 연결 정보나 키가 들어 있는 경우가 많습니다.",
+    "risk_en": "App settings often hold database connections and keys."
+  },
+  "fdai.mon.al-04": {
+    "group": "secret",
+    "title_ko": "Function 호스트 키 조회",
+    "title_en": "Function host key read",
+    "criteria_ko": "등록하지 않은 계정이나 처음 보는 IP에서 호스트 키를 조회하거나, 10분 안에 조회가 반복될 때",
+    "criteria_en": "An account that is not registered or a new IP address reads a host key, or the read repeats within 10 minutes",
+    "risk_ko": "호스트 키가 있으면 로그인하지 않고도 함수를 실행할 수 있습니다.",
+    "risk_en": "With the host key, functions can be run without signing in."
+  },
+  "fdai.mon.al-05": {
+    "group": "app",
+    "title_ko": "멈춰 둔 앱 시작",
+    "title_en": "Stopped app started",
+    "criteria_ko": "멈춰 둔 앱이 시작되거나, 0시에서 6시 사이에 앱이 시작될 때",
+    "criteria_en": "A stopped app is started, or any app is started between 00:00 and 06:00",
+    "risk_ko": "쓰지 않는 앱은 업데이트가 늦어 침입 통로로 쓰이기 쉽습니다.",
+    "risk_en": "Unused apps are often out of date, which makes them an easy way in."
+  },
+  "fdai.mon.al-06": {
+    "group": "account",
+    "title_ko": "역할 부여",
+    "title_en": "Role assigned",
+    "criteria_ko": "소유자나 기여자 역할이 부여되거나, 등록하지 않은 계정이 역할을 부여할 때. 등록한 계정도 업무 시간이 아니면 알립니다.",
+    "criteria_en": "Owner or Contributor is granted, or an account that is not registered assigns a role. Registered accounts are also reported outside business hours",
+    "risk_ko": "침입자는 접근을 계속 유지하려고 자기 계정에 높은 권한을 추가합니다.",
+    "risk_en": "Intruders add high privileges to their own account to keep their access."
+  },
+  "fdai.mon.al-07": {
+    "group": "app",
+    "title_ko": "VM 원격 명령과 확장 설치",
+    "title_en": "Remote command or extension on a VM",
+    "criteria_ko": "VM, VM 확장 집합, Azure Arc 서버에서 원격 명령이 실행되거나 확장이 설치될 때마다. AKS와 Defender가 스스로 설치한 확장은 제외합니다.",
+    "criteria_en": "A remote command runs or an extension is installed on a VM, a VM scale set or an Azure Arc server. Extensions that AKS and Defender install themselves are left out",
+    "risk_ko": "VM에 로그인하지 않고도 관리자 권한으로 프로그램을 실행할 수 있는 방법입니다.",
+    "risk_en": "It runs programs with administrator rights without signing in to the VM."
+  },
+  "fdai.mon.al-08": {
+    "group": "ai",
+    "title_ko": "승인하지 않은 곳에 AI 서비스 생성",
+    "title_en": "AI service created in an unapproved place",
+    "criteria_ko": "승인하지 않은 구독이나 지역에 Azure OpenAI 같은 AI 서비스가 만들어지거나 바뀔 때",
+    "criteria_en": "An AI service such as Azure OpenAI is created or changed in a subscription or region that is not approved",
+    "risk_ko": "관리하지 않는 곳에서 비용이 생기고, 데이터가 허용하지 않은 지역으로 나갈 수 있습니다.",
+    "risk_en": "It can cost money where nobody looks and move data to a region that is not allowed."
+  },
+  "fdai.mon.al-09": {
+    "group": "app",
+    "title_ko": "새 앱이나 배포 슬롯 생성",
+    "title_en": "New app or deployment slot",
+    "criteria_ko": "App Service 앱이나 배포 슬롯이 새로 만들어질 때. 이름이 restore-로 시작하는 슬롯도 포함합니다.",
+    "criteria_en": "An App Service app or a deployment slot is created, including slots named restore-*",
+    "risk_ko": "눈에 띄지 않는 슬롯에 악성 코드를 올려 두는 공격이 있습니다.",
+    "risk_en": "Attackers can hide malicious code in a slot that nobody notices."
+  },
+  "fdai.mon.al-10": {
+    "group": "net",
+    "title_ko": "인터넷에 공개하는 변경",
+    "title_en": "Change that opens access to the internet",
+    "criteria_ko": "인터넷 접근을 허용하는 규칙이 생기거나, 공용 IP가 새로 만들어질 때",
+    "criteria_en": "A rule allows access from the internet, or a new public IP address is created",
+    "risk_ko": "외부에서 바로 접속할 수 있게 되면 자동 공격이 곧바로 시작됩니다.",
+    "risk_en": "Automated attacks start soon after something can be reached from outside."
+  },
+  "fdai.mon.al-11": {
+    "group": "app",
+    "title_ko": "VM에 원격 명령 등록",
+    "title_en": "Remote command saved on a VM",
+    "criteria_ko": "VM, VM 확장 집합, Azure Arc 서버에 Run Command 리소스가 만들어질 때마다",
+    "criteria_en": "A Run Command resource is created on a VM, a VM scale set or an Azure Arc server",
+    "risk_ko": "VM에 저장되는 원격 명령이라, 관리자 권한으로 프로그램을 실행하는 데 쓰일 수 있습니다.",
+    "risk_en": "It stores a remote command on the VM, which can run programs with administrator rights."
+  },
+  "fdai.mon.al-12": {
+    "group": "account",
+    "title_ko": "모든 구독의 관리 권한 획득",
+    "title_en": "Access to all subscriptions taken",
+    "criteria_ko": "전역 관리자가 모든 구독을 관리하는 권한으로 스스로 올릴 때마다",
+    "criteria_en": "A Global Administrator elevates their own access to manage all subscriptions",
+    "risk_ko": "한 계정이 모든 구독의 권한을 바꿀 수 있게 됩니다. 평소에는 거의 쓰지 않는 기능입니다.",
+    "risk_en": "One account can then change permissions in every subscription. This is rarely needed in normal work."
+  },
+  "fdai.mon.al-13": {
+    "group": "account",
+    "title_ko": "사용자 지정 역할 변경",
+    "title_en": "Custom role changed",
+    "criteria_ko": "사용자 지정 역할이 만들어지거나 바뀔 때마다",
+    "criteria_en": "A custom role is created or changed",
+    "risk_ko": "역할 내용이 바뀌면 그 역할을 가진 모든 계정의 권한이 한꺼번에 달라집니다.",
+    "risk_en": "Changing a role changes the permissions of every account that holds it."
+  },
+  "fdai.mon.al-14": {
+    "group": "guard",
+    "title_ko": "로그와 경보 설정 변경",
+    "title_en": "Logging or alert settings changed",
+    "criteria_ko": "진단 설정, 경보 규칙, 알림 처리 규칙, 알림 그룹이 삭제되거나 바뀔 때. 등록한 배포 계정이 켜 둔 채로 바꾸는 것은 제외합니다.",
+    "criteria_en": "A diagnostic setting, alert rule, alert processing rule or action group is deleted or changed. Changes by registered deployment accounts that keep it on are left out",
+    "risk_ko": "침입자는 들키지 않으려고 로그와 경보부터 끕니다.",
+    "risk_en": "Intruders turn off logs and alerts first so that nobody notices them."
+  },
+  "fdai.mon.al-15": {
+    "group": "guard",
+    "title_ko": "Azure 정책 해제",
+    "title_en": "Azure Policy weakened",
+    "criteria_ko": "정책 할당이 삭제되거나 적용이 꺼질 때, 예외가 추가될 때, 등록한 배포 계정이 아닌 계정이 할당을 바꿀 때",
+    "criteria_en": "A policy assignment is deleted or no longer enforced, an exemption is added, or an account other than your registered deployment accounts changes an assignment",
+    "risk_ko": "정책이 꺼지면 막아 두었던 위험한 설정을 다시 만들 수 있습니다.",
+    "risk_en": "Without the policy, risky settings that were blocked can be made again."
+  },
+  "fdai.mon.al-16": {
+    "group": "guard",
+    "title_ko": "리소스 잠금 삭제",
+    "title_en": "Resource lock deleted",
+    "criteria_ko": "리소스 잠금이 삭제될 때마다",
+    "criteria_en": "A resource lock is deleted",
+    "risk_ko": "잠금이 없으면 중요한 리소스가 실수나 공격으로 삭제될 수 있습니다.",
+    "risk_en": "Without the lock, important resources can be deleted by mistake or by an attacker."
+  },
+  "fdai.mon.al-17": {
+    "group": "guard",
+    "title_ko": "Defender 보호 해제",
+    "title_en": "Defender protection turned off",
+    "criteria_ko": "Defender for Cloud 플랜이 무료(Free)로 바뀔 때",
+    "criteria_en": "A Defender for Cloud plan is switched to Free",
+    "risk_ko": "해당 서비스의 공격 탐지가 멈춥니다.",
+    "risk_en": "Attack detection stops for that service."
+  },
+  "fdai.mon.al-18": {
+    "group": "app",
+    "title_ko": "앱 배포용 암호 로그인 허용",
+    "title_en": "Password sign-in for app deployment allowed",
+    "criteria_ko": "App Service의 SCM이나 FTP 기본 인증이 켜질 때",
+    "criteria_en": "Basic authentication for SCM or FTP is turned on for an App Service app",
+    "risk_ko": "암호만 알면 다단계 인증 없이 앱 코드를 바꿀 수 있습니다.",
+    "risk_en": "Anyone with the password can change the app code without multifactor authentication."
+  },
+  "fdai.mon.al-19": {
+    "group": "secret",
+    "title_ko": "Azure OpenAI 키 조회와 재발급",
+    "title_en": "Azure OpenAI key read or regenerated",
+    "criteria_ko": "등록하지 않은 계정이나 처음 보는 IP에서 키를 조회하거나 다시 발급할 때, 또는 같은 요청이 반복될 때",
+    "criteria_en": "An account that is not registered or a new IP address reads or regenerates a key, or the request repeats",
+    "risk_ko": "키가 유출되면 다른 사람이 쓴 사용량까지 요금으로 청구됩니다.",
+    "risk_en": "If the key leaks, you pay for what others use."
+  },
+  "fdai.mon.al-20": {
+    "group": "ai",
+    "title_ko": "승인하지 않은 AI 모델 배포",
+    "title_en": "Unapproved AI model deployed",
+    "criteria_ko": "승인하지 않은 모델이나 용량으로 Azure OpenAI 모델이 배포될 때",
+    "criteria_en": "An Azure OpenAI model is deployed with a model or capacity that is not approved",
+    "risk_ko": "검토하지 않은 모델이 업무에 쓰이거나 비용이 크게 늘 수 있습니다.",
+    "risk_en": "Models that nobody reviewed may be used, or costs may rise sharply."
+  },
+  "fdai.mon.al-21": {
+    "group": "secret",
+    "title_ko": "스토리지 키 조회와 재발급",
+    "title_en": "Storage key read or regenerated",
+    "criteria_ko": "등록하지 않은 계정이 스토리지 계정의 키나 접근 토큰(SAS)을 받아 갈 때",
+    "criteria_en": "An account that is not registered gets the keys or an access token (SAS) of a storage account",
+    "risk_ko": "키 하나로 스토리지 계정의 모든 데이터를 읽고 지울 수 있습니다.",
+    "risk_en": "One key is enough to read and delete all data in the storage account."
+  },
+  "fdai.mon.pq-01": {
+    "group": "app",
+    "title_ko": "멈춘 앱과 심야 시간의 활동",
+    "title_en": "Activity on stopped apps and at night",
+    "criteria_ko": "멈춰 둔 앱에 요청이 들어오거나, 0시에서 6시 사이의 트래픽, CPU, 연결 수가 최근 2주 같은 시간대 평균의 3배를 넘을 때",
+    "criteria_en": "A stopped app receives requests, or traffic, CPU or connections between 00:00 and 06:00 reach 3 times the two-week average of the same hours",
+    "risk_ko": "아무도 보지 않는 시간의 급증은 앱이 공격이나 채굴에 쓰인다는 신호일 수 있습니다.",
+    "risk_en": "A surge while nobody watches can mean that the app is used for attacks or mining."
+  },
+  "fdai.mon.pq-02": {
+    "group": "net",
+    "title_ko": "외부 노출 설정 점검",
+    "title_en": "Check for settings exposed to the internet",
+    "criteria_ko": "정기 점검에서 새 공용 IP, 인터넷에 열린 방화벽 규칙, 승인하지 않은 배포 슬롯이나 서브넷 위임, 새로 켜진 기본 인증이 발견될 때",
+    "criteria_en": "The regular check finds a new public IP address, a firewall rule open to the internet, an unapproved deployment slot or subnet delegation, or basic authentication that was turned on",
+    "risk_ko": "변경 순간의 알림을 놓쳐도, 외부에 열린 상태가 남아 있으면 찾아냅니다.",
+    "risk_en": "Even if the alert at the time of the change was missed, this finds what is still open to the outside."
+  },
+  "fdai.mon.pq-03": {
+    "group": "app",
+    "title_ko": "배포 절차를 거치지 않은 앱 변경",
+    "title_en": "App changed outside the deployment process",
+    "criteria_ko": "등록한 배포 계정이 아닌 곳에서 앱 코드가 바뀔 때. 매주 한 번, 파일을 직접 바꿀 수 있게 열린 앱도 찾습니다.",
+    "criteria_en": "App code is changed by something other than your registered deployment accounts. Once a week it also finds apps whose files can be changed directly",
+    "risk_ko": "검토하지 않은 코드가 운영 중인 앱에서 실행될 수 있습니다.",
+    "risk_en": "Code that nobody reviewed may run in a live app."
+  },
+  "fdai.mon.ex-01": {
+    "group": "account",
+    "title_ko": "수상한 로그인",
+    "title_en": "Suspicious sign-in",
+    "criteria_ko": "짧은 시간에 여러 지역이나 IP에서 로그인하거나, 여러 번 실패한 뒤 성공하거나, 이동할 수 없는 거리에서 로그인할 때",
+    "criteria_en": "Sign-ins come from many regions or IP addresses in a short time, succeed after several failures, or come from places too far apart to travel between",
+    "risk_ko": "계정 암호가 유출됐을 때 가장 먼저 보이는 신호입니다.",
+    "risk_en": "This is often the first sign that a password has leaked."
+  },
+  "fdai.mon.ex-02": {
+    "group": "account",
+    "title_ko": "다단계 인증 없는 로그인",
+    "title_en": "Sign-in without multifactor authentication",
+    "criteria_ko": "다단계 인증(MFA)을 요구하는데도 거치지 않고 로그인에 성공했을 때",
+    "criteria_en": "A sign-in succeeds without multifactor authentication (MFA) although it is required",
+    "risk_ko": "암호 하나만 유출돼도 계정을 빼앗길 수 있습니다.",
+    "risk_en": "One leaked password is then enough to take over the account."
+  },
+  "fdai.mon.ex-03": {
+    "group": "secret",
+    "title_ko": "수상한 키 조회",
+    "title_en": "Suspicious key read",
+    "criteria_ko": "등록하지 않은 계정이나 처음 보는 IP에서 키를 조회하거나, 10분 안에 반복하거나, 역할을 받은 직후에 조회할 때",
+    "criteria_en": "An account that is not registered or a new IP address reads keys, the reads repeat within 10 minutes, or they follow a role assignment",
+    "risk_ko": "권한을 얻자마자 키를 모으는 것은 침입자의 전형적인 행동입니다.",
+    "risk_en": "Collecting keys right after gaining access is typical of an intruder."
+  },
+  "fdai.mon.ex-04": {
+    "group": "net",
+    "title_ko": "허용하지 않은 인터넷 통신",
+    "title_en": "Internet traffic that is not allowed",
+    "criteria_ko": "허용하지 않은 주소와 통신하거나, 많은 데이터를 한꺼번에 내보내거나, 방화벽이 위협을 찾았을 때",
+    "criteria_en": "Something talks to an address that is not allowed, sends a lot of data at once, or a firewall finds a threat",
+    "risk_ko": "데이터 유출이나 악성 서버와의 통신일 수 있습니다.",
+    "risk_en": "It can be a data leak or traffic with a malicious server."
+  },
+  "fdai.mon.ex-05": {
+    "group": "guard",
+    "title_ko": "긴급 알림 전달 경로",
+    "title_en": "Delivery of urgent alerts",
+    "criteria_ko": "중요도가 높은 알림을 Teams와 문자로 보낼 Azure 알림 그룹이 준비돼 있는지 확인합니다.",
+    "criteria_en": "Checks that an Azure action group is ready to send high-priority alerts to Teams and by text message",
+    "risk_ko": "받는 사람이 없으면 심각한 알림도 늦게 발견됩니다.",
+    "risk_en": "If nobody receives them, even serious alerts are found late."
+  },
+  "fdai.mon.ex-06": {
+    "group": "ai",
+    "title_ko": "짧은 시간의 비용 급증",
+    "title_en": "Cost surge in a short time",
+    "criteria_ko": "사용량이나 예산이 정한 기준을 넘을 때. 승인을 거쳐 비용 차단 작업을 실행할 수 있습니다.",
+    "criteria_en": "Usage or a budget goes over its limit. A task that stops the cost can be run after approval",
+    "risk_ko": "침입자가 만든 비싼 리소스나 설정 실수로 요금이 빠르게 늘 수 있습니다.",
+    "risk_en": "Expensive resources made by an intruder or by mistake can raise the bill quickly."
+  },
+  "fdai.mon.ex-07": {
+    "group": "account",
+    "title_ko": "앱 계정의 암호, 소유자, 권한 동의 변경",
+    "title_en": "App credential, owner or consent changed",
+    "criteria_ko": "Entra 앱에 암호나 인증서, 소유자가 추가되거나 권한 동의가 이루어질 때",
+    "criteria_en": "A secret, certificate or owner is added to an Entra app, or consent is granted",
+    "risk_ko": "앱에 암호를 추가하면 사용자 로그인 없이 그 앱의 권한을 계속 쓸 수 있습니다.",
+    "risk_en": "With an added secret, the permissions of the app can be used without any user signing in."
+  },
+  "fdai.mon.ex-08": {
+    "group": "account",
+    "title_ko": "낯선 IP에서 앱 계정 로그인",
+    "title_en": "App sign-in from an unfamiliar IP address",
+    "criteria_ko": "앱 계정(서비스 주체)이 평소 쓰지 않던 IP에서 로그인할 때",
+    "criteria_en": "An app account (service principal) signs in from an IP address it does not normally use",
+    "risk_ko": "자동화 계정은 접속 위치가 거의 바뀌지 않으므로, 새 위치는 암호 유출 신호일 수 있습니다.",
+    "risk_en": "Automation accounts rarely change location, so a new one can mean that the secret has leaked."
+  },
+  "fdai.mon.ex-09": {
+    "group": "secret",
+    "title_ko": "Key Vault 비밀 조회 이상",
+    "title_en": "Unusual Key Vault secret access",
+    "criteria_ko": "처음 보는 계정이 비밀을 조회하거나, 한꺼번에 많이 조회할 때",
+    "criteria_en": "A new account reads secrets, or many are read at once",
+    "risk_ko": "Key Vault에는 다른 시스템으로 들어가는 암호와 키가 모여 있습니다.",
+    "risk_en": "Key Vault holds the passwords and keys that open other systems."
+  },
+  "fdai.mon.ex-10": {
+    "group": "ai",
+    "title_ko": "Azure OpenAI 사용량 이상",
+    "title_en": "Unusual Azure OpenAI use",
+    "criteria_ko": "토큰이나 요청 수가 갑자기 늘거나, 인증 오류나 한도 초과가 급증하거나, 처음 보는 IP에서 쓸 때",
+    "criteria_en": "Tokens or requests rise suddenly, sign-in or limit errors (401, 429) surge, or a new IP address is used",
+    "risk_ko": "유출된 키를 다른 사람이 쓰고 있다는 신호일 수 있습니다.",
+    "risk_en": "It can mean that somebody else is using a leaked key."
+  },
+  "fdai.mon.ex-11": {
+    "group": "guard",
+    "title_ko": "필수 Defender 보호 점검",
+    "title_en": "Check for required Defender plans",
+    "criteria_ko": "App Service, Resource Manager, Storage, Key Vault, AI 서비스의 Defender 플랜이 꺼져 있을 때. App Service와 AI는 비용 때문에 켤지 정하기 전까지 판단하지 않습니다.",
+    "criteria_en": "A Defender plan for App Service, Resource Manager, Storage, Key Vault or AI services is off. App Service and AI are not judged until you decide on their cost",
+    "risk_ko": "꺼져 있는 서비스는 공격을 받아도 Defender가 알려 주지 않습니다.",
+    "risk_en": "Defender does not report attacks on services whose plan is off."
+  },
+  "fdai.mon.al-22": {
+    "group": "net",
+    "title_ko": "디스크 복사 링크 발급",
+    "title_en": "Disk download link issued",
+    "criteria_ko": "등록하지 않은 계정이 디스크, 스냅샷, 복원 지점을 내려받을 수 있는 링크를 만들 때",
+    "criteria_en": "An account that is not registered creates a link to download a disk, snapshot or restore point",
+    "risk_ko": "링크만 있으면 서버의 데이터를 통째로 외부에서 내려받을 수 있습니다.",
+    "risk_en": "The link is enough to download all data of a server from outside."
+  },
+  "fdai.mon.al-23": {
+    "group": "secret",
+    "title_ko": "AKS 관리자 접속과 컨테이너 원격 명령",
+    "title_en": "AKS admin access or remote container command",
+    "criteria_ko": "등록한 배포 계정이 아닌 계정이 AKS 관리자 자격 증명을 받거나 컨테이너에서 원격 명령을 실행할 때",
+    "criteria_en": "An account other than your registered deployment accounts gets the AKS admin credential or runs a remote command in a container",
+    "risk_ko": "관리자 자격 증명은 개인 계정 확인을 거치지 않아 누가 썼는지 알기 어렵습니다.",
+    "risk_en": "The admin credential skips personal sign-in, so it is hard to tell who used it."
+  },
+  "fdai.mon.al-24": {
+    "group": "guard",
+    "title_ko": "백업 삭제와 보호 해제",
+    "title_en": "Backup deleted or its protection removed",
+    "criteria_ko": "백업이 삭제되거나, 삭제한 백업을 되살리는 기능(일시 삭제)이 꺼질 때",
+    "criteria_en": "A backup is deleted, or soft delete, which can bring back deleted backups, is turned off",
+    "risk_ko": "랜섬웨어는 복구를 막으려고 백업부터 지웁니다.",
+    "risk_en": "Ransomware deletes backups first so that nothing can be restored."
+  },
+  "fdai.mon.al-25": {
+    "group": "secret",
+    "title_ko": "Key Vault 삭제와 접근 권한 변경",
+    "title_en": "Key Vault deleted or its access changed",
+    "criteria_ko": "Key Vault가 삭제되거나 영구 삭제될 때, 또는 등록한 배포 계정이 아닌 계정이 접근 정책을 바꿀 때",
+    "criteria_en": "A Key Vault is deleted or purged, or an account other than your registered deployment accounts changes an access policy",
+    "risk_ko": "영구 삭제한 비밀은 되살릴 수 없고, 접근 정책이 바뀌면 비밀이 유출될 수 있습니다.",
+    "risk_en": "Purged secrets cannot be restored, and a changed access policy can expose secrets."
+  },
+  "fdai.mon.al-26": {
+    "group": "account",
+    "title_ko": "관리 ID에 외부 로그인 연결",
+    "title_en": "External sign-in added to a managed identity",
+    "criteria_ko": "등록한 배포 계정이 아닌 계정이 관리 ID에 외부 연동 자격 증명을 추가할 때",
+    "criteria_en": "An account other than your registered deployment accounts adds a federated credential to a managed identity",
+    "risk_ko": "연결된 외부 시스템이 암호 없이 이 관리 ID의 권한을 쓸 수 있게 됩니다.",
+    "risk_en": "The connected outside system can then use the permissions of this identity without a password."
+  },
+  "fdai.mon.al-27": {
+    "group": "account",
+    "title_ko": "다른 회사에 구독 관리 권한 위임",
+    "title_en": "Subscription access given to another organization",
+    "criteria_ko": "외부 테넌트에 구독이나 리소스 그룹의 관리 권한을 위임할 때마다",
+    "criteria_en": "Management access to a subscription or resource group is delegated to another tenant",
+    "risk_ko": "다른 조직의 계정이 내 리소스를 관리할 수 있게 됩니다.",
+    "risk_en": "Accounts of another organization can then manage your resources."
+  },
+  "fdai.mon.al-28": {
+    "group": "app",
+    "title_ko": "자동화 스크립트 변경",
+    "title_en": "Automation script changed",
+    "criteria_ko": "등록한 배포 계정이 아닌 계정이 Automation 런북, 웹훅, 배포 스크립트를 만들거나 바꿀 때",
+    "criteria_en": "An account other than your registered deployment accounts creates or changes an Automation runbook, webhook or deployment script",
+    "risk_ko": "자동화 스크립트는 높은 권한으로 반복 실행되는 경우가 많습니다.",
+    "risk_en": "Automation scripts often run again and again with high privileges."
+  },
+  "fdai.mon.al-29": {
+    "group": "secret",
+    "title_ko": "데이터베이스, 메시지, 이미지 저장소 키 조회",
+    "title_en": "Key read for a database, messaging or image registry",
+    "criteria_ko": "등록하지 않은 계정이 Cosmos DB, Redis, Service Bus, Event Hubs, Container Registry 등의 키를 조회할 때",
+    "criteria_en": "An account that is not registered reads the keys of services such as Cosmos DB, Redis, Service Bus, Event Hubs or Container Registry",
+    "risk_ko": "키가 있으면 로그인 기록을 남기지 않고 데이터에 접근할 수 있습니다.",
+    "risk_en": "With the key, data can be reached without leaving a sign-in record."
+  },
+  "fdai.mon.al-30": {
+    "group": "net",
+    "title_ko": "방화벽 삭제와 보호 약화",
+    "title_en": "Firewall deleted or weakened",
+    "criteria_ko": "방화벽(다른 회사 제품 포함)이나 WAF가 삭제되거나, 차단하지 않고 기록만 하도록 바뀌거나, 위협 인텔리전스가 꺼지거나, 서브넷이 방화벽을 지나지 않게 될 때",
+    "criteria_en": "A firewall, also of another vendor, or a WAF is deleted or set to record without blocking, threat intelligence is turned off, or a subnet no longer passes its firewall",
+    "risk_ko": "막고 있던 공격과 외부 통신이 그대로 통과합니다.",
+    "risk_en": "Attacks and outgoing traffic that were blocked can then pass."
+  },
+  "fdai.mon.al-31": {
+    "group": "ai",
+    "title_ko": "승인하지 않은 GPU와 고비용 VM",
+    "title_en": "Unapproved GPU or high-cost VM",
+    "criteria_ko": "등록하지 않은 계정이 GPU 같은 비싼 크기의 VM을 만들려고 할 때",
+    "criteria_en": "An account that is not registered requests an expensive VM size such as a GPU VM",
+    "risk_ko": "침입자는 훔친 계정으로 채굴용 VM을 만들어 큰 요금을 남깁니다.",
+    "risk_en": "Intruders use stolen accounts to create mining VMs, which leaves a large bill."
+  },
+  "fdai.mon.al-32": {
+    "group": "guard",
+    "title_ko": "로그 저장소 삭제와 보관 기간 단축",
+    "title_en": "Log store deleted or kept for less time",
+    "criteria_ko": "로그 저장소나 수집 규칙이 삭제되거나, 저장된 로그가 지워지거나, 보관 기간이 기준(기본 30일)보다 짧아질 때",
+    "criteria_en": "A log store or collection rule is deleted, stored logs are purged, or logs are kept for less than the standard (30 days by default)",
+    "risk_ko": "로그가 없으면 사고가 나도 원인과 범위를 확인할 수 없습니다.",
+    "risk_en": "Without logs, the cause and extent of an incident cannot be found."
+  },
+  "fdai.mon.ex-12": {
+    "group": "guard",
+    "title_ko": "짧은 시간에 많은 리소스 삭제",
+    "title_en": "Many resources deleted in a short time",
+    "criteria_ko": "한 계정이 10분 안에 서로 다른 리소스를 많이 삭제할 때(기본 20개)",
+    "criteria_en": "One account deletes many different resources within 10 minutes (20 by default)",
+    "risk_ko": "빼앗긴 계정이나 잘못 만든 스크립트가 서비스를 한꺼번에 지우고 있을 수 있습니다.",
+    "risk_en": "A stolen account or a faulty script may be deleting your services."
+  },
+  "fdai.mon.ex-13": {
+    "group": "account",
+    "title_ko": "Entra 관리자 역할 부여",
+    "title_en": "Entra administrator role granted",
+    "criteria_ko": "Entra에서 관리자 역할이 부여될 때. PIM으로 잠시 활성화한 기록은 제외합니다.",
+    "criteria_en": "An administrator role is granted in Entra. Activations through PIM are left out",
+    "risk_ko": "관리자는 다른 사용자의 암호와 보안 설정을 바꿀 수 있습니다.",
+    "risk_en": "Administrators can change the passwords and security settings of other users."
+  },
+  "fdai.mon.ex-14": {
+    "group": "account",
+    "title_ko": "관리자가 다른 사용자의 인증 수단 변경",
+    "title_en": "Sign-in method of another user changed by an administrator",
+    "criteria_ko": "관리자가 다른 사용자의 MFA 수단을 등록하거나 바꿀 때, 또는 임시 액세스 패스를 만들 때",
+    "criteria_en": "An administrator adds or changes the MFA method of another user, or creates a Temporary Access Pass",
+    "risk_ko": "인증 수단을 바꾸면 그 사용자로 로그인할 수 있습니다.",
+    "risk_en": "Whoever changes the sign-in method can sign in as that user."
+  },
+  "fdai.mon.ex-15": {
+    "group": "account",
+    "title_ko": "외부 조직과의 신뢰 설정 변경",
+    "title_en": "Trust with other organizations changed",
+    "criteria_ko": "도메인 인증, 페더레이션, 다른 테넌트의 접근이나 동기화 설정이 바뀔 때",
+    "criteria_en": "Domain authentication, federation, or the access or synchronization settings of another tenant are changed",
+    "risk_ko": "외부 인증 서버를 신뢰하게 만들면 아무 사용자로나 로그인할 수 있습니다.",
+    "risk_en": "By making Entra trust an outside sign-in server, an attacker can sign in as any user."
+  }
+}

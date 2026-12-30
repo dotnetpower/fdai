@@ -142,7 +142,7 @@
         ["이 공용 IP가 필요한지 확인하고, 아니면 연결을 해제하고 삭제하세요.", "Check that this public IP is needed. If not, detach and delete it."],
       ],
       "pq-03": [
-        ["App Service 설정 이탈", "App Service setting drift"],
+        ["App Service 설정 이탈", "Changed App Service setting"],
         ["앱 설정 WEBSITE_RUN_FROM_PACKAGE와 SCM 기본 인증 값을 기준과 비교하세요.", "Compare the WEBSITE_RUN_FROM_PACKAGE setting and SCM basic authentication with the standard."],
       ],
       activity_log_coverage_gap: [
@@ -187,7 +187,7 @@
       "al-26": ["관리 ID에 외부 연동 자격 증명 추가", "Federated credential added to a managed identity"],
       "al-27": ["외부 테넌트에 구독 관리 위임", "Subscription management delegated to another tenant (Lighthouse)"],
       "al-28": ["Automation 런북·웹훅·배포 스크립트 변경", "Automation runbook, webhook, or deployment script change"],
-      "al-29": ["데이터·메시징·레지스트리 키 조회", "Data store, messaging, or registry key lookup"],
+      "al-29": ["데이터·메시징·레지스트리·VPN·IoT 키 조회", "Data store, messaging, registry, VPN, or IoT key lookup"],
       "al-30": ["WAF·방화벽 정책 약화·삭제", "WAF or firewall policy weakened or deleted"],
       "al-31": ["미승인 GPU·고비용 VM 생성", "Unapproved GPU or high-cost compute"],
       "al-32": ["로그 저장소 삭제 또는 보존 기간 축소", "Log store deleted or its retention shortened"],
@@ -197,9 +197,13 @@
     };
     const OPS_ALERT_NEXT_TEXT = {
       resource_health_unavailable: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 직접 중지한 리소스이면 이 알림을 확인 처리하세요.", "Check the cause under Resource health in the Azure portal. If you stopped the resource, acknowledge this alert."],
+      resource_health_degraded: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 이 리소스를 쓰는 업무가 느려졌는지 살펴보세요.", "Check the cause under Resource health in the Azure portal, and whether the work that uses the resource got slower."],
+      backup_job_failure: ["Azure Portal의 백업 작업에서 실패 원인을 확인하고, 고친 뒤 작업을 다시 실행하세요.", "Check why it failed under Backup jobs in the Azure portal, fix that, and run the job again."],
+      backup_vault_failed: ["Azure Portal에서 이 저장소의 상태와 최근 변경을 확인하세요. 이 저장소를 쓰는 백업도 함께 확인하세요.", "Check the state and the last change of this vault in the Azure portal, and the backups that use it."],
+      nsg_risky_port: ["Azure Portal에서 이 규칙의 원본을 꼭 필요한 주소로 제한하고, 쓰지 않는 규칙이면 삭제하세요.", "In the Azure portal, limit the source of this rule to the addresses that need it. Delete the rule if nobody uses it."],
       resource_state_degraded: ["의도한 중지인지 확인하고, 아니면 리소스를 다시 시작하세요.", "Check that the stop was intended. If not, start the resource again."],
       metric_stress_critical: ["같은 시간대의 지표 추이를 확인하고, 계속 높으면 용량이나 호출량을 점검하세요.", "Check the metric trend for the same period. If it stays high, review capacity and call volume."],
-      service_health_outage: ["Azure 서비스 상태에서 영향 지역과 복구 안내를 확인하세요.", "Check the affected region and the recovery notice in Azure Service Health."],
+      service_health_outage: ["영향받는 구독과 리소스를 확인하세요. 복구 안내는 Azure 서비스 상태에 있습니다.", "Check the affected subscriptions and resources. Azure Service Health shows the progress of the recovery."],
       cloud_security_posture_drift: ["의도한 설정인지 먼저 확인하고, 아니면 권장 설정에 맞게 바꾸세요.", "First check that the setting is intended. If not, change it to the recommended setting."],
       forseti_opa_violation: ["의도한 설정인지 먼저 확인하고, 아니면 기준에 맞게 바꾸세요.", "First check that the setting is intended. If not, change it to meet the rule."],
     };
@@ -218,7 +222,7 @@
       defender_security_signal: [
         ["Defender 보안 신호 (보통 이하)", "Defender security signal (Medium or below)"],
         ["Defender for Cloud가 의심스러운 활동을 알렸지만 침해는 확인되지 않았습니다.", "Defender for Cloud reported suspicious activity, but no compromise is confirmed."],
-        ["예정된 작업이었는지 확인하고, 아니면 인시던트로 승격하세요.", "Check whether the activity was planned. If not, promote it to an incident."],
+        ["예정된 작업이었는지 확인하고, 아니면 인시던트로 전환하세요.", "Check whether the activity was planned. If not, promote it to an incident."],
       ],
       honeytoken_touched: [
         ["미끼 자격 증명 사용", "Decoy credential used"],
@@ -298,6 +302,101 @@
       return [text, text];
     }
 
+    /** `[name, what happened, next step]` of each kind of Azure Service Health event. */
+    const OPS_HEALTH_TEXT = {
+      serviceissue: {
+        name: ["Azure 서비스 장애", "Azure service outage"],
+        tell: ["Azure가 서비스 장애를 알렸습니다. 아직 끝나지 않았으며 복구는 Azure가 진행합니다.", "Azure reports a service outage. It is not over, and Azure works on the recovery."],
+        next: ["영향받는 구독에서 이 서비스를 쓰는 업무가 정상인지 확인하고, 급하면 다른 지역으로 옮기세요. 복구 안내는 Azure 서비스 상태에 있습니다.", "Check that the work that uses this service in the affected subscriptions is fine, and move it to another region if it is urgent. Azure Service Health shows the progress of the recovery."],
+      },
+      plannedmaintenance: {
+        name: ["Azure 예정 점검", "Azure planned maintenance"],
+        tell: ["Azure가 예정된 점검을 알렸습니다. 점검 중에는 연결이 잠시 끊길 수 있습니다.", "Azure announced maintenance. Connections can drop for a moment while it runs."],
+        next: ["점검 시간에 연결이 잠시 끊겨도 되는지 확인하고, 안 되면 Azure에서 점검 시간을 바꾸세요.", "Check that a short break is acceptable at that time. If not, change the maintenance time in Azure."],
+      },
+      healthadvisory: {
+        name: ["Azure 서비스 공지", "Azure service advisory"],
+        tell: ["Azure가 바뀌는 기능이나 지원 종료를 알렸습니다. 지금 장애가 난 것은 아닙니다.", "Azure announced a change or the end of support. Nothing is broken now."],
+        next: ["Azure 서비스 상태에서 기한과 바꿀 내용을 확인하고 변경을 계획하세요.", "Check the deadline and what to change in Azure Service Health, and plan the change."],
+      },
+      securityadvisory: {
+        name: ["Azure 보안 공지", "Azure security advisory"],
+        tell: ["Azure가 이 구독과 관련된 보안 공지를 알렸습니다.", "Azure sent a security advisory for these subscriptions."],
+        next: ["Azure 서비스 상태에서 권장 사항 내용을 읽고 필요한 조치를 하세요.", "Read the advisory in Azure Service Health and do what it asks."],
+      },
+      billing: {
+        name: ["Azure 청구 안내", "Azure billing notice"],
+        tell: ["Azure가 청구와 관련된 안내를 보냈습니다.", "Azure sent a notice about billing."],
+        next: ["Azure 서비스 상태에서 안내 내용을 확인하세요.", "Read the notice in Azure Service Health."],
+      },
+      other: {
+        name: ["Azure 서비스 알림", "Azure service notice"],
+        tell: ["Azure가 이 구독에 관한 알림을 보냈습니다.", "Azure sent a notice for these subscriptions."],
+        next: ["Azure 서비스 상태에서 안내 내용을 확인하세요.", "Read the notice in Azure Service Health."],
+      },
+    };
+
+    Object.assign(OPS_ALERT_NEXT_TEXT, {
+      service_health_planned_maintenance: OPS_HEALTH_TEXT.plannedmaintenance.next,
+      service_health_advisory: OPS_HEALTH_TEXT.healthadvisory.next,
+      service_health_security_advisory: OPS_HEALTH_TEXT.securityadvisory.next,
+    });
+
+    function opsHealthNotice(title) {
+      const m = String(title || "").match(/^Azure Service Health (Active Outage|\w+):\s*(?:Active - )?(.+)$/i);
+      if (!m) return null;
+      // Every kind of notice was once recorded as an outage. A request for a change is none.
+      const old = /outage/i.test(m[1]);
+      return { type: !old ? m[1].toLowerCase() : /^Action required:/i.test(m[2]) ? "healthadvisory" : "serviceissue", notice: m[2] };
+    }
+
+    /** The lines that FDAI wrote below the first one of the alert text, each `[ko, en]`. */
+    function opsHealthSaid(observation) {
+      const line = (label) => {
+        const m = String(observation || "").match(new RegExp(`^${label}: (.+)$`, "m"));
+        return m ? [m[1].replace(/ and (\d+) more$/, " 외 $1개"), m[1]] : null;
+      };
+      return { subscriptions: line("Subscriptions"), services: line("Services"), regions: line("Regions") };
+    }
+
+    /** What an Azure Service Health alert affects, for a detail drawer: `{ targets, sections }`. */
+    function opsHealthAffected(alert, when) {
+      const it = alert?.affected;
+      if (!it || !Array.isArray(it.subscriptions)) return null;
+      const tx = window.FdaiParts.tx;
+      const count = (n) => tx(`${n}개`, String(n));
+      const place = (ref) => ({ name: tx(...(opsAlertTarget(ref) || [ref, ref])), ref });
+      const many = it.subscriptions.length > 5;
+      const time = (item) => {
+        if (item.done) return tx("Azure 작업이 끝남", "Azure is done with it");
+        if (!item.start || !/^plannedmaintenance$/i.test(it.event_type || "")) return "";
+        const ahead = Date.parse(item.start) > Date.now();
+        const span = item.end ? `${when(item.start)} ~ ${when(item.end)}` : when(item.start);
+        return ahead ? tx(`예정: ${span}`, `Planned: ${span}`) : tx(`점검 시간: ${span}`, `Maintenance: ${span}`);
+      };
+      const items = (it.resources || []).map((item) => ({ ...place(item.ref), sub: time(item) }));
+      const hidden = Math.max(0, Number(it.resource_count || 0) - items.length);
+      const outside = Number(it.outside_count) || 0;
+      const missing = {
+        none: tx("Azure가 영향받는 리소스를 알려 주지 않았습니다. 위의 서비스와 지역을 쓰는 리소스가 있는지 직접 확인하세요.", "Azure did not say which resources are affected. Check whether your resources use the services and regions above."),
+        restricted: tx("Azure가 영향받는 리소스를 보여 주지 않았습니다. 보안 공지의 리소스 목록은 별도 권한이 있어야 볼 수 있습니다.", "Azure did not show the affected resources. The list of a security advisory needs an extra Azure role."),
+        unread: tx("영향받는 리소스 목록을 읽지 못했습니다. 다음 점검에서 다시 읽습니다.", "The list of affected resources could not be read. The next check tries again."),
+      }[it.resource_state];
+      const note = [
+        items.length || outside ? "" : missing,
+        hidden ? tx(`이 밖에 ${hidden}개가 더 있습니다.`, `There are ${hidden} more.`) : "",
+        outside ? tx(`FDAI가 보지 않도록 정한 리소스 그룹에도 ${outside}개가 있습니다.`, `Another ${outside} are in resource groups that FDAI does not watch.`) : "",
+      ].filter(Boolean).join(" ");
+      return {
+        targets: many ? [] : it.subscriptions.map(place),
+        sections: [
+          many ? { title: tx("영향받는 구독", "Affected subscriptions"), count: count(it.subscriptions.length), list: it.subscriptions.map(place) } : null,
+          { title: tx("영향받는 리소스", "Affected resources"), count: items.length ? count(Number(it.resource_count)) : "", text: note, list: items },
+          it.ended_subscriptions?.length ? { title: tx("더 이상 영향이 없는 구독", "Subscriptions that are fine again"), count: count(it.ended_subscriptions.length), list: it.ended_subscriptions.map(place) } : null,
+        ].filter(Boolean),
+      };
+    }
+
     /**
      * Reads one stored alert: title, summary, facts and next step, each text `[ko, en]`.
      * Only the recorded values are used; the raw sentences go to the collapsed reference list.
@@ -330,8 +429,18 @@
         .map((id) => (id === "pq-02" ? ["네트워크 노출 설정 변경", "Network exposure setting changed"] : OPS_MONITOR_NAME_TEXT[id] || OPS_MONITOR_CHECK_TEXT[id]?.[0]))
         .filter(Boolean);
       if (also.length) add(["같은 작업에서 함께 확인됨", "Also found in the same operation"], [also.map((n) => n[0]).join(", "), also.map((n) => n[1]).join(", ")]);
+      add(["운영 환경으로 표시된 리소스 그룹", "Resource groups marked as production"], String(fields.production_groups || "").split(",").filter(Boolean).join(", "));
       add(["이어서 삭제한 리소스 그룹", "Went on deleting in"], String(fields.also_deleted_in || "").split(",").filter(Boolean).join(", "));
       if (Number(fields.most_deletes_10m) > 0) add(["10분 동안 가장 많이 삭제한 수", "Most deletions in 10 minutes"], [`${fields.most_deletes_10m}개`, fields.most_deletes_10m]);
+      if (Number(fields.total_deletes) > 0) add(["이어진 삭제를 모두 합한 수", "Deletions in all"], [`${fields.total_deletes}개`, fields.total_deletes]);
+      const helpers = String(fields.also_deleted_by || "").split(",").filter(Boolean).length;
+      if (helpers) {
+        add(["함께 삭제한 서비스 계정", "Service accounts that deleted along"],
+          [`${helpers}개. 이 사람의 삭제에 딸린 부분을 Azure 서비스가 지웠습니다.`, `${helpers}. Azure services removed the parts that belong to this deletion.`]);
+      }
+      add(["이어서 시도한 리소스", "Went on trying on"], String(fields.also_attempted_on || "").split(",").filter(Boolean).join(", "));
+      if (Number(fields.most_calls_10m) > 0) add(["10분 동안 가장 많이 호출한 수", "Most calls in 10 minutes"], [`${fields.most_calls_10m}회`, fields.most_calls_10m]);
+      if (Number(fields.total_calls) > 0) add(["이어진 호출을 모두 합한 수", "Calls in all"], [`${fields.total_calls}회`, fields.total_calls]);
       const done = (head, summary, next) => ({ title: head, summary, next, facts, target, operation, caller: fields.caller || "", recordedTitle: title });
 
       const known = operation ? OPS_ALERT_OPERATION_TEXT.find(([re]) => re.test(operation)) : null;
@@ -437,6 +546,52 @@
           OPS_ALERT_NEXT_TEXT[kind]
         );
       }
+      if (kind === "resource_health_degraded") {
+        return done(
+          ["리소스 성능 저하", "Resource degraded"],
+          [`Azure가 ${at[0]} 리소스의 성능이 떨어졌다고 보고했습니다. 멈춘 것은 아닙니다.`, `Azure reported that ${at[1]} runs with reduced performance. It has not stopped.`],
+          OPS_ALERT_NEXT_TEXT[kind]
+        );
+      }
+      const backup = title.match(/^Azure Backup job failed: (.+)$/i);
+      if (backup) {
+        const job = observation.match(/^Last failed job of .+?(?: \(([^()]+)\))?: (.+), started (\S+)\.$/) || [];
+        const restore = /restore/i.test(job[2] || "");
+        const unnamed = backup[1] === "an item without a name";
+        const item = unnamed ? ["이름 없는 항목", "an item without a name"] : [backup[1], backup[1]];
+        if (job[1]) add(["항목 위치", "Where the item is"], [job[1], job[1]]);
+        return done(
+          restore ? [`복원 실패: ${item[0]}`, `Restore failed: ${item[1]}`] : [`백업 실패: ${item[0]}`, `Backup failed: ${item[1]}`],
+          restore
+            ? [`${item[0]} 항목의 마지막 복원 작업이 실패했습니다.`, `The last restore of ${item[1]} failed.`]
+            : [`${item[0]} 항목의 마지막 백업 작업이 실패했습니다. 다음 작업이 성공하면 이 알림은 저절로 끝납니다.`, `The last backup job of ${item[1]} failed. This alert ends by itself when the next one succeeds.`],
+          OPS_ALERT_NEXT_TEXT.backup_job_failure
+        );
+      }
+      if (kind === "backup_vault_failed") {
+        return done(
+          ["백업 저장소 오류", "Backup vault problem"],
+          [`Azure가 ${at[0]} 백업 저장소를 오류 상태로 보고했습니다.`, `Azure reported the backup vault ${at[1]} as failed.`],
+          OPS_ALERT_NEXT_TEXT[kind]
+        );
+      }
+      const open = title.match(/^Risky port open to the internet: rule (.+)$/i);
+      if (open) {
+        const seen = observation.match(/\(priority (\d+)\) lets any internet address reach (every port|port [\d, ]+) over (TCP|UDP|any protocol)\.$/) || [];
+        const services = { 22: "SSH", 1433: "SQL Server", 3389: "RDP", 5432: "PostgreSQL", 6379: "Redis" };
+        const ports = (seen[2] || "").match(/\d+/g)?.map((port) => (services[port] ? `${port} (${services[port]})` : port)).join(", ");
+        const reach = ports ? [`${ports} 포트`, `port ${ports}`] : seen[2] ? ["모든 포트", "every port"] : ["위험 포트", "a risky port"];
+        const rule = open[1] === "without a name" ? ["이름 없는 규칙", "a rule without a name"] : [`${open[1]} 규칙`, `the rule ${open[1]}`];
+        add(["보안 규칙", "Security rule"], open[1] === "without a name" ? ["이름 없음", "No name"] : [open[1], open[1]]);
+        if (seen[2]) add(["열린 포트", "Open ports"], ports ? [ports, ports] : ["모든 포트", "Every port"]);
+        if (seen[3]) add(["프로토콜", "Protocol"], /any/.test(seen[3]) ? ["모두", "Any"] : [seen[3], seen[3]]);
+        if (seen[1]) add(["우선순위", "Priority"], [seen[1], seen[1]]);
+        return done(
+          [`위험 포트 인터넷 개방: ${open[1] === "without a name" ? rule[0] : open[1]}`, `Risky port open to the internet: ${open[1] === "without a name" ? rule[1] : open[1]}`],
+          [`${at[0]}의 ${rule[0]}이 인터넷의 모든 주소에 ${reach[0]}를 열어 두었습니다. 규칙을 고치면 이 알림은 저절로 끝납니다.`, `On ${at[1]}, ${rule[1]} opens ${reach[1]} to every internet address. This alert ends by itself when the rule is fixed.`],
+          OPS_ALERT_NEXT_TEXT.nsg_risky_port
+        );
+      }
       const state = title.match(/^Resource .+ entered '(.+)' state$/i);
       if (state) {
         const stopped = /^(?:stopped|deallocated)$/i.test(state[1]);
@@ -448,24 +603,17 @@
           OPS_ALERT_NEXT_TEXT.resource_state_degraded
         );
       }
-      const outage = title.match(/^Azure Service Health Active Outage:\s*(?:Active - )?(.+)$/i);
-      if (outage) {
-        const notice = outage[1].match(/^Action required:\s*(.+)$/i);
-        if (notice) {
-          return {
-            ...done(
-              [`Azure 조치 요청: ${notice[1]}`, `Azure action required: ${notice[1]}`],
-              [`Azure가 조치가 필요한 변경을 알렸습니다: ${notice[1]}.`, `Azure announced a change that needs action: ${notice[1]}.`],
-              ["Azure 서비스 상태에서 대상 리소스와 기한을 확인하고 변경을 계획하세요.", "Check the affected resources and the deadline in Azure Service Health, and plan the change."]
-            ),
-            category: "Azure 변경 예고",
-          };
-        }
-        return done(
-          [`Azure 서비스 장애: ${outage[1]}`, `Azure service outage: ${outage[1]}`],
-          [`Azure가 서비스 장애를 알렸습니다: ${outage[1]}.`, `Azure reported a service outage: ${outage[1]}.`],
-          OPS_ALERT_NEXT_TEXT.service_health_outage
-        );
+      const health = opsHealthNotice(title);
+      if (health) {
+        const words = OPS_HEALTH_TEXT[health.type] || OPS_HEALTH_TEXT.other;
+        const said = opsHealthSaid(observation);
+        const subs = said.subscriptions;
+        if (said.services) add(["영향받는 서비스", "Affected services"], said.services);
+        if (said.regions) add(["영향받는 지역", "Affected regions"], said.regions);
+        const asked = health.type === "healthadvisory" ? health.notice.match(/^Action required:\s*(.+)$/i) : null;
+        const name = asked ? ["Azure 조치 요청", "Azure action required"] : words.name;
+        const read = done(name.map((text) => `${text}: ${asked ? asked[1] : health.notice}`), words.tell, words.next);
+        return { ...read, target: subs || target, ...(asked ? { category: "Azure 변경 예고" } : {}) };
       }
       const agent = kind === "agent_agent_health" ? title.match(/^Agent (.+) is (\w+)$/i) : null;
       if (agent) {

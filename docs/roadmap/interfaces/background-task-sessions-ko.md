@@ -160,10 +160,10 @@ Sample 모드는 읽기 전용으로 유지합니다. Operator 대화 경계는 
 snapshot을 넘기지 않습니다. 따라서 재생은 snapshot을 backlog에 묶어 두지 않으면서도 선행
 progress가 보이기 전에 클라이언트가 종료되지 않게 합니다. 목표 싱크는
 `background-task.completed` 및 `background-task.delivery-enqueued` 감사 이벤트를 영속 상태
-표시를 통해 기록하며, 표시와 감사 항목은 원자적으로 커밋됩니다. 시도 및 액션별 결정론적
+표시를 통해 기록하며, 표시와 감사 항목은 원자적으로 커밋됩니다. 시도 및 액션별 규칙 기반
 표시가 싱크 재시도 중에도 해당 감사 이벤트를 한 번만 작성하게 합니다.
 
-대화 턴은 결정론적 턴 및 멱등성 ID, `[Background task result: ...]` 라벨,
+대화 턴은 규칙 기반 턴 및 멱등성 ID, `[Background task result: ...]` 라벨,
 상관관계 메타데이터, `trusted=false`를 유지합니다. Outbound 제출은 고정된 시도 출처를 재사용하므로
 영속 회신 원장도 재생을 deduplicate합니다. 프로바이더 전달은 별도의 점유/임차 기간/ack 관심사로
 남으며 외부 chat 프로바이더의 exactly-once 전달을 보장하지 않습니다.

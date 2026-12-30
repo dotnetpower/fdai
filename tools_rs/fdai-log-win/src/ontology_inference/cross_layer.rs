@@ -959,7 +959,7 @@ pub(crate) fn build_priority_remediations(
                 ep.recommended_first_step_en.clone(),
                 String::from("Cross-check +/-15 min Windows Security/Sysmon/PowerShell telemetry around the event"),
             ],
-            verification_check_ko: String::from("정상 업무 행위 여부 확인 후, 비인가 행위 확인 시 즉시 P0 격리 절차로 승격"),
+            verification_check_ko: String::from("정상 업무 행위 여부 확인 후, 비인가 행위 확인 시 즉시 P0 격리 절차로 전환"),
             verification_check_en: String::from("Confirm authorization; escalate immediately to P0 containment if unauthorized"),
         });
         order += 1;

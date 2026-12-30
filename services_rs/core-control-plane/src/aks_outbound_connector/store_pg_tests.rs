@@ -181,6 +181,8 @@ async fn the_newest_snapshot_of_a_cluster_becomes_its_resources() {
             namespace: String::from(namespace),
             name: String::from(name),
             resource_version: String::from(version),
+            images: if kind == "CronJob" { vec![String::from("reg.example/web:1")] } else { Vec::new() },
+            init_images: if kind == "CronJob" { vec![String::from("reg.example/setup:1")] } else { Vec::new() },
         };
         let cluster = |id: &str| {
             format!(
@@ -221,6 +223,9 @@ async fn the_newest_snapshot_of_a_cluster_becomes_its_resources() {
         let pod = "SELECT properties->>'type', properties->'properties'->>'namespace', properties->>'location' \
              FROM ontology_resource WHERE id = 's/aks/kubernetes/pod/uid-web'";
         assert_eq!(db.query(pod).await, [["kubernetes.pod", "shop", "r"]]);
+        let images = "SELECT properties->'properties'->>'images', properties->'properties'->>'initImages' FROM ontology_resource \
+             WHERE properties->'properties' ? 'images'";
+        assert_eq!(db.query(images).await, [["[\"reg.example/web:1\"]", "[\"reg.example/setup:1\"]"]]);
 
         // A status report of a pod moves its version and changes nothing here.
         assert_eq!(db.query(changed).await, [["4"]]);

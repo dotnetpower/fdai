@@ -117,8 +117,16 @@ Only what the stored records can't answer is read live, such as the text of log 
 quota, backups, or the end date of a certificate. Then the evidence plan sets `live`, and the Console looks into Azure
 step by step (`console_rs/src/domains/chat/azure_investigation.rs`). It also does so when the record that carries the
 answer couldn't be read, names a resource that isn't in the ontology, or was never measured. Before every other answer from
-stored records, a fast model checks whether they hold the asked fact at all, such as cost by resource group when only
-cost by service is recorded. If they don't, the look starts. In the first step the model sees the stored records. When they answer the question after all, it reads nothing.
+stored records, a fast model checks whether they hold the asked fact at all. If they don't, the look starts. Costs are stored per service
+and day, so a question about costs by resource group or resource starts it without that check. In the first step the model sees the stored records. When they answer the question after all, it reads nothing.
+
+A question from a detail panel for the present state, the evidence, and what to do needs no look. The records of the
+resource, its changes, and its measurements answer it, and the answer names the question that starts a look into the
+logs and the cause. While a look runs, the Console shows two or three sentences from the stored records as the event
+`first_words`. They pass the same check as an answer, the answer replaces them, and they are never saved.
+
+When a named resource was deleted or is stopped, that comes before every other record, because such an application has no
+new error lines and would look healthy.
 
 1. `POST /chat/next-reads` on the Operator service asks the model for the next reads. The model sees the question,
    the records, and the results so far. It writes no answer in this step.
@@ -147,7 +155,8 @@ the Console says that it didn't find the target.
 | `health`, `access`, `expiry`, `unused`, `networks`, `group` | Fixed looks where one free query gave wrong or partial answers |
 
 `metrics` can read every observed resource of one type and rank them all. `cost` can compare this month with the same
-days of last month. `activity` can give one line for each caller, and it names a stopped machine that networks need.
+days of last month, or the last days with as many days before them. Cost Management refuses frequent questions, so a
+subscription is asked one question at a time and an answer is reused for 20 minutes. `activity` can give one line for each caller, and it names a stopped machine that networks need.
 
 `networks` also follows the default route of each network to the machine behind it, and says so when that machine is
 switched off. `group` gives what decides whether something new can be put into a resource group: its location, locks,
@@ -208,8 +217,8 @@ answers that don't come through the live stream, such as those for Teams.
 - At most 32 answers run at the same time in one Console process.
 - Each model call is stored in `llm_invocation` with its time, model, tier, and token counts. Usage is
   shown in the Console.
-- One Operator process may use 2 million tokens in an hour and 15 million in a day
-  (`config/llm-guardrails-policy.json`). Above that no model answers, and the Console shows its records.
+- One Operator process may use 10 million tokens in an hour and 75 million in a day
+  (`config/llm-guardrails-policy.json`). The settings can lower both. Above that no model answers, and the Console shows its records.
 - Costs that come from a price table are estimates. They can differ from the invoice.
 
 ### 4.5 Routed turn deadline

@@ -324,7 +324,7 @@ impl DynamicThreatRuleRegistry {
                     hit.matched_mitre.join(", ")
                 ),
                 body_ko: format!(
-                    "{} | Pearl Rung-3 차단권고: `{}` | MITRE: {}",
+                    "{} | Pearl Rung-3 차단 권장: `{}` | MITRE: {}",
                     hit.summary_ko,
                     entry.deliberation.pearl_rung3_action,
                     hit.matched_mitre.join(", ")

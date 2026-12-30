@@ -186,17 +186,44 @@ pub(super) fn chat_model_connected(health: &Value) -> bool {
         && !is_runtime_placeholder_model(text("mode"))
 }
 
-pub(super) const NO_MODEL_ANSWER_REASON: &str = "no_model_answer";
+/// FDAI's own limit for the use of models is reached.
+pub(super) const MODEL_LIMIT: u16 = 524;
 
-/// Plain statement that no model answered. `has_records` tells whether ledger records follow it.
-pub(super) fn no_model_answer_notice(english: bool, has_records: bool) -> &'static str {
-    match (english, has_records) {
-        (true, true) => "> **[No AI model answer]** No AI model answered this question. The text below only lists records read from the operational ledger, without model analysis.",
-        (true, false) => "> **[No AI model answer]** No AI model answered this question.",
-        (false, true) => "> **[AI 모델 답변 없음]** 이 질문에 답한 AI 모델이 없습니다. 아래는 모델 분석 없이 운영 원장에서 읽은 기록만 정리한 내용입니다.",
-        (false, false) => "> **[AI 모델 답변 없음]** 이 질문에 답한 AI 모델이 없습니다.",
+/// How a call of the model ended, from the error that the operator reported.
+pub(super) fn status_of_failed_call(error: &Value) -> u16 {
+    match error.pointer("/error/code").and_then(Value::as_str) {
+        Some("model_unreachable") => MODEL_UNREACHABLE,
+        Some("model_budget_reached") => MODEL_LIMIT,
+        _ => error.pointer("/error/status").and_then(Value::as_u64).and_then(|s| u16::try_from(s).ok()).unwrap_or(502),
     }
 }
+
+pub(super) const NO_MODEL_ANSWER_REASON: &str = "no_model_answer";
+
+/// Plain statement that no model answered and, when it is known, why. `has_records` tells whether ledger
+/// records follow it, and `status` how the call ended.
+pub(super) fn no_model_answer_notice(english: bool, has_records: bool, status: u16) -> String {
+    let title = if english { "No AI model answer" } else { "AI 모델 답변 없음" };
+    let reason = match (english, status) {
+        (true, MODEL_UNREACHABLE) => MODEL_UNREACHABLE_EN,
+        (false, MODEL_UNREACHABLE) => MODEL_UNREACHABLE_KO,
+        (true, MODEL_LIMIT) => "The limit that FDAI sets for the use of AI models is reached. Answers come again when earlier use is an hour or a day old.",
+        (false, MODEL_LIMIT) => "FDAI에 정해 둔 AI 모델 사용량 한도에 도달했습니다. 앞서 쓴 양이 한도 기간(1시간 또는 하루)을 지나면 다시 답합니다.",
+        (true, _) => "No AI model answered this question.",
+        (false, _) => "이 질문에 답한 AI 모델이 없습니다.",
+    };
+    let records = match (english, has_records) {
+        (true, true) => " The text below only lists records read from the operational ledger, without model analysis.",
+        (false, true) => " 아래는 모델 분석 없이 운영 원장에서 읽은 내용만 정리했습니다.",
+        _ => "",
+    };
+    format!("> **[{title}]** {reason}{records}")
+}
+
+pub(super) const MODEL_UNREACHABLE_EN: &str =
+    "FDAI cannot connect to the AI model: the network between them is blocked. [System diagnostics](/settings/diagnostics) shows the blocked address.";
+pub(super) const MODEL_UNREACHABLE_KO: &str =
+    "FDAI에서 AI 모델까지 네트워크가 연결되지 않습니다. 막힌 주소는 [시스템 상태 진단](/settings/diagnostics)에서 볼 수 있습니다.";
 
 /// Saved turns may still hold the runtime's fixed sentence as a measured answer. Show them as
 /// unanswered; the stored record itself is not changed.
@@ -218,7 +245,7 @@ pub(super) fn mark_turns_without_model_answer(session: &mut Value) {
             .is_some_and(is_english_dominant_prompt);
         turn.insert(
             String::from("assistant_answer"),
-            json!(no_model_answer_notice(english, false)),
+            json!(no_model_answer_notice(english, false, 200)),
         );
         turn.insert(String::from("measurement_status"), json!("not-measured"));
         turn.insert(String::from("source"), json!("console-v1-rust"));

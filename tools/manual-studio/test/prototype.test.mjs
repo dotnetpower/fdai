@@ -325,7 +325,7 @@ test("Art of the Possible deck contrasts today with the target operating day", a
   assert.match(content, /가장 낮은 상한 하나가 전체 권한을 정합니다/);
   assert.match(content, /ExpectedEffect/);
   assert.match(content, /ObservedOutcome/);
-  assert.match(content, /A3-E 실행 연결과 자동 환경 승격은 아직 사용할 수 없습니다/);
+  assert.match(content, /A3-E 실행 연결과 자동 다음 환경으로 전환은 아직 사용할 수 없습니다/);
   for (const example of ["예시 시나리오", "예시 토폴로지", "표시된 비율은 설명을 위한 예시입니다"]) {
     assert.ok(content.includes(example), example);
   }

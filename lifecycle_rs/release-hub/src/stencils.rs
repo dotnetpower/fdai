@@ -93,7 +93,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "incidents", path: "/operations/incidents", group: "operations", label: "Incident response", label_ko: "장애 대응", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.1", "F08.1"] },
     PanelSpec { id: "code-security", path: "/operations/code-security", group: "operations", label: "Code security", label_ko: "코드 보안", locked: false, workloads: &[], loops: &["code-security"], addons: &[], features: &["F14.1"] },
     PanelSpec { id: "vulnerability-risk", path: "/operations/vulnerability-risk", group: "operations", label: "Vulnerability & exposure risk", label_ko: "취약점 · 노출 위험", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F14.1"] },
-    PanelSpec { id: "configuration-baselines", path: "/operations/configuration-baselines", group: "operations", label: "Configuration baselines", label_ko: "설정 기준선", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F02.3"] },
+    PanelSpec { id: "configuration-baselines", path: "/operations/configuration-baselines", group: "operations", label: "Configuration baselines", label_ko: "기준 설정", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F02.3"] },
     PanelSpec { id: "hil-queue", path: "/operations/hil-queue", group: "operations", label: "Approval requests (HIL)", label_ko: "승인 요청", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &["enterprise-identity-governance", "governed-execution"], features: &["F06.1", "F07.1"] },
     PanelSpec { id: "alert-quality", path: "/operations/alert-quality", group: "operations", label: "Alert & detection quality", label_ko: "알림 · 탐지 품질", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.2", "F08.1"] },
     PanelSpec { id: "detection-readiness", path: "/operations/detection-readiness", group: "operations", label: "Detection coverage", label_ko: "탐지 커버리지", locked: false, workloads: &[], loops: &["anomaly-analyzer", "inventory-reconciliation"], addons: &[], features: &["F03.1", "F04.1"] },
@@ -119,8 +119,8 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "blast-radius", path: "/governance/blast-radius", group: "governance", label: "Change impact analysis", label_ko: "변경 영향 분석", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F06.1"] },
     PanelSpec { id: "promotion-gates", path: "/governance/promotion-gates", group: "governance", label: "Automation promotion gates", label_ko: "자동화 적용 심사", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F06.2"] },
     PanelSpec { id: "change-policies", path: "/governance/change-policies", group: "governance", label: "Change policies & catalog", label_ko: "변경 정책 · 표준 카탈로그", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F06.1", "F06.2"] },
-    PanelSpec { id: "workflow-builder", path: "/governance/workflow-builder", group: "governance", label: "Automation builder", label_ko: "자동화 편집기", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.2"] },
-    PanelSpec { id: "automation-blueprints", path: "/governance/automation-blueprints", group: "governance", label: "Automation blueprints", label_ko: "자동화 템플릿", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.2"] },
+    PanelSpec { id: "workflow-builder", path: "/governance/workflow-builder", group: "labs", label: "Automation editor", label_ko: "자동화 편집기", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.2"] },
+    PanelSpec { id: "automation-blueprints", path: "/governance/automation-blueprints", group: "labs", label: "Automation blueprints", label_ko: "자동화 템플릿", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.2"] },
     PanelSpec { id: "knowledge", path: "/governance/knowledge", group: "governance", label: "Knowledge management", label_ko: "지식 관리", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
     PanelSpec { id: "repositories", path: "/governance/repositories", group: "governance", label: "Code repositories", label_ko: "코드 저장소", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
     PanelSpec { id: "documents", path: "/governance/documents", group: "governance", label: "Operating documents", label_ko: "운영 문서", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
@@ -417,10 +417,10 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
     let mut presets = vec![
         build_preset(&PresetSpec {
             id: "lite-observe-alert",
-            title: "Lite: Agent-Driven Observe, Drift & Alert",
+            title: "Lite: Agent-Driven Observe, Check Settings & Alert",
             title_ko: "경량 에디션: 에이전트 주도 변경·장애 감지 및 알림",
             desc: "Minimal Azure resource footprint running Core 15-agent pantheon and Operator API only, with RCA, exposure risk, and AI model cost in view.",
-            desc_ko: "최소한의 Azure 리소스로 Core 15-에이전트 판테온과 Operator API만 실행하며, 원인 분석·노출 위험·AI 모델 비용까지 확인하는 경량 버전입니다.",
+            desc_ko: "최소한의 Azure 리소스로 Core FDAI 에이전트 15종과 Operator API만 실행하며, 원인 분석·노출 위험·AI 모델 비용까지 확인하는 경량 버전입니다.",
             topo: "lite-observe-alert",
             workloads: LOCKED_WORKLOADS,
             jobs: LOCKED_JOBS,
@@ -506,7 +506,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
         "workloads": ALL_WORKLOADS,
         "locked_workloads": LOCKED_WORKLOADS,
         "workloads_catalog": [
-            {"id": "core-control-plane", "label": "Core Control Plane (15-Agent Pantheon)", "label_ko": "코어 컨트롤 플레인 (15-에이전트 판테온)", "summary": "In-process event bus running all 15 Pantheon agents and Saga audit.", "summary_ko": "15개 판테온 에이전트, T0/T1/T2 신뢰 라우팅, 해시 체인 감사를 구동합니다.", "agents": ["Huginn", "Heimdall", "Tyr", "Mimir", "Odin", "Forseti", "Bragi", "Saga"], "locked": true},
+            {"id": "core-control-plane", "label": "Core Control Plane (15-Agent Pantheon)", "label_ko": "코어 컨트롤 플레인 (FDAI 에이전트 15종)", "summary": "In-process event bus running all 15 Pantheon agents and Saga audit.", "summary_ko": "FDAI 에이전트 15종, T0/T1/T2 신뢰 라우팅, 해시 체인 감사를 구동합니다.", "agents": ["Huginn", "Heimdall", "Tyr", "Mimir", "Odin", "Forseti", "Bragi", "Saga"], "locked": true},
             {"id": "operator-service", "label": "Operator API & Console Read Service", "label_ko": "운영자 API 및 Console 프로젝션 서비스", "summary": "Non-privileged API serving Console projections, alerts, and bounded requests.", "summary_ko": "Console 화면 조회, 인시던트/알림 피드 및 권한 검증 요청을 처리합니다.", "agents": ["Bragi", "Var", "Saga"], "locked": true},
             {"id": "isolated-executor", "label": "Isolated Action Executor", "label_ko": "격리된 조치 실행기 (Isolated Executor)", "summary": "Holds scoped Azure mutation identity to execute approved remediation plans.", "summary_ko": "인간 승인(HIL)을 거친 리소스 변경 및 복구 조치를 수행합니다.", "agents": ["Thor", "Vidar", "Idunn"], "locked": false},
             {"id": "document-ingestion-api", "label": "Document Ingestion Gateway API", "label_ko": "문서 지식 수집 게이트웨이 API", "summary": "Receives uploaded runbooks and architecture documents for knowledge indexing.", "summary_ko": "업로드된 런북 및 아키텍처 문서를 수신하는 수집 게이트웨이입니다.", "agents": ["Huginn", "Heimdall", "Muninn"], "locked": false},
@@ -523,13 +523,13 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
         "loops": ALL_LOOPS,
         "locked_loops": LOCKED_LOOPS,
         "loops_catalog": [
-            {"id": "inventory-reconciliation", "label": "Resource Change & Drift Detection", "label_ko": "리소스 변경 및 구성 드리프트 감지", "summary": "Observes Azure Resource Graph snapshots and detects configuration drift.", "summary_ko": "리소스 스냅샷을 수집해 변경·이탈을 감지합니다.", "agents": ["Huginn", "Tyr", "Heimdall"], "locked": true},
-            {"id": "anomaly-analyzer", "label": "Failure & Anomaly Detection", "label_ko": "장애 및 이상 징후 감지", "summary": "Evaluates metrics, health, and deterministic T0 rules to open incidents.", "summary_ko": "결정론적(T0) 규칙으로 장애 인시던트를 생성합니다.", "agents": ["Heimdall", "Mimir", "Odin", "Forseti"], "locked": true},
+            {"id": "inventory-reconciliation", "label": "Resource Change & Changed Setting Detection", "label_ko": "리소스 변경과 달라진 설정 감지", "summary": "Observes Azure Resource Graph snapshots and detects changed settings.", "summary_ko": "리소스 스냅샷을 수집해 변경·이탈을 감지합니다.", "agents": ["Huginn", "Tyr", "Heimdall"], "locked": true},
+            {"id": "anomaly-analyzer", "label": "Failure & Anomaly Detection", "label_ko": "장애 및 이상 징후 감지", "summary": "Evaluates metrics, health, and deterministic T0 rules to open incidents.", "summary_ko": "규칙 기반(T0) 규칙으로 장애 인시던트를 생성합니다.", "agents": ["Heimdall", "Mimir", "Odin", "Forseti"], "locked": true},
             {"id": "notification-dispatch", "label": "Alert & Briefing Notification Dispatch", "label_ko": "알림 및 브리핑 발송", "summary": "Composes localized incident briefings and dispatches alerts.", "summary_ko": "한국어/영어 장애 브리핑을 작성해 알림을 발송합니다.", "agents": ["Bragi", "Var"], "locked": true},
             {"id": "saga-audit", "label": "Hash-Chained Audit Ledger", "label_ko": "해시 체인 불변 감사 원장", "summary": "Records every observation, detection, and notification in a tamper-evident chain.", "summary_ko": "모든 감지 결과와 알림 증적을 해시 체인 원장에 기록합니다.", "agents": ["Saga"], "locked": true},
             {"id": "remediation-execution", "label": "Governed Remediation & Rollback Loop", "label_ko": "승인 기반 자동 조치 및 롤백 루프", "summary": "Routes high-risk actions through HIL approval, dry-run, and verification.", "summary_ko": "위험 게이트, 인간 승인(HIL), 사전 검증, 실행 및 효과 검증을 수행합니다.", "agents": ["Forseti", "Var", "Thor", "Vidar", "Idunn"], "locked": false},
             {"id": "document-ingestion", "label": "Document Knowledge Ingestion Loop", "label_ko": "문서 및 외부 지식베이스 수집 루프", "summary": "Ingests, scans, and indexes operational documents and Git knowledge sources.", "summary_ko": "운영 문서와 Git 지식 소스를 수집·검증·인덱싱합니다.", "agents": ["Huginn", "Muninn", "Norns"], "locked": false},
-            {"id": "cost-governance", "label": "Cloud Cost Governance & FinOps Loop", "label_ko": "클라우드 비용 거버넌스 및 이상 감지", "summary": "Collects billing telemetry, detects spend anomalies, and evaluates SKU sizing.", "summary_ko": "클라우드 비용 급증을 감지하고 SKU 최적화 권고안을 도출합니다.", "agents": ["Mimir", "Odin", "Norns"], "locked": false},
+            {"id": "cost-governance", "label": "Cloud Cost Governance & FinOps Loop", "label_ko": "클라우드 비용 거버넌스 및 이상 감지", "summary": "Collects billing telemetry, detects spend anomalies, and evaluates SKU sizing.", "summary_ko": "클라우드 비용 급증을 감지하고 SKU 최적화 권장안을 도출합니다.", "agents": ["Mimir", "Odin", "Norns"], "locked": false},
             {"id": "code-security", "label": "Repository Code Security Scanning Loop", "label_ko": "저장소 코드 보안 취약점 스캔 루프", "summary": "Scans connected repositories and surfaces SARIF/dataflow findings.", "summary_ko": "연결된 소스 저장소의 보안 취약점을 정적 분석합니다.", "agents": ["Heimdall", "Forseti", "Saga"], "locked": false},
             {"id": "assurance-twin", "label": "Digital Assurance Twin Loop", "label_ko": "보증 디지털 트윈 시뮬레이션 루프", "summary": "Evaluates change impact and resilience posture against twin state projections.", "summary_ko": "디지털 트윈 투영으로 변경 영향도와 복원력을 사전 검증합니다.", "agents": ["Loki", "Tyr", "Vidar"], "locked": false},
         ],
@@ -822,7 +822,7 @@ pub fn stencil_decisions_payload() -> Value {
         },
         "feature_mappings": {
             "F01": {"title": "Core Identity & Scope", "panels": ["dashboard", "scope", "settings-general", "settings-iam", "settings-scope"]},
-            "F02": {"title": "Ontology & Drift", "panels": ["live", "architecture", "ontology", "configuration-baselines"]},
+            "F02": {"title": "Ontology & Changed Settings", "panels": ["live", "architecture", "ontology", "configuration-baselines"]},
             "F04": {"title": "Anomaly Detection & RCA", "panels": ["incidents", "rules", "trace", "rca"]},
             "F06": {"title": "Governed Autonomy & HIL", "panels": ["hil-queue", "blast-radius", "promotion-gates"]},
             "F09": {"title": "Cost Governance", "panels": ["llm-cost", "cost-governance"]},
@@ -884,6 +884,9 @@ mod tests {
         }
         ids
     }
+
+    /// Screens that the lab menu lists while their page and address stay in governance.
+    const LISTED_IN_LABS: &[&str] = &["workflow-builder", "automation-blueprints"];
 
     fn expected_console_v1_canonical_path(group: &str, panel_id: &str) -> String {
         if panel_id == "command-deck-chat" {
@@ -964,7 +967,8 @@ mod tests {
         for (group, rel_path) in domain_files {
             let src = read_domain_src(rel_path);
             for pid in extract_rust_panels_const(&src) {
-                expected_pairs.push((group, pid));
+                let listed = if LISTED_IN_LABS.contains(&pid.as_str()) { "labs" } else { group };
+                expected_pairs.push((listed, pid));
             }
         }
         let actual_pairs: Vec<(&str, String)> = PANELS
@@ -1022,7 +1026,8 @@ mod tests {
             .unwrap_or("");
         let mut seen_paths = BTreeSet::new();
         for panel in PANELS {
-            let expected_path = expected_console_v1_canonical_path(panel.group, panel.id);
+            let page = if LISTED_IN_LABS.contains(&panel.id) { "governance" } else { panel.group };
+            let expected_path = expected_console_v1_canonical_path(page, panel.id);
             assert_eq!(
                 panel.path, expected_path,
                 "panel '{}' path must match Console v1 canonical_panel_path",

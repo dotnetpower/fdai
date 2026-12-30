@@ -896,7 +896,7 @@ pub(super) async fn api_governance_frameworks_summary(
     let loaded = governance_frameworks_cache()
         .get_or_try_load(cache_key, false, || async move {
             let specs: &[(&str, &str, &str, &str, &str, &str, bool)] = &[
-                ("msrc", "fw-msrc", "auto", "MSRC 긴급 권고", "MSRC Critical Advisories", "msrc", false),
+                ("msrc", "fw-msrc", "auto", "MSRC 긴급 공지", "MSRC Critical Advisories", "msrc", false),
                 ("mcsb", "fw-mcsb", "auto", "MCSB 보안", "MCSB Security", "mcsb", false),
                 ("wara", "fw-wara", "auto", "WARA 신뢰성", "WARA Reliability", "wara", false),
                 ("caf", "fw-caf", "auto", "CAF 도입", "CAF Adoption", "caf", false),
@@ -1037,7 +1037,7 @@ fn governance_security_list_cache(
     })
 }
 
-fn invalidate_governance_frameworks_and_security_cache() {
+pub(crate) fn invalidate_governance_frameworks_and_security_cache() {
     gov_repo::invalidate_security_runtime_cache();
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         if let Some(cache) = GOVERNANCE_FRAMEWORKS_CACHE.get() {
@@ -1427,6 +1427,31 @@ pub(super) async fn api_governance_security_unknown_vulns(
             "domain": "governance",
             "endpoint": "/api/v1/governance/security/unknown-vulns",
             "measurement_state": mstate,
+            "data": data
+        }),
+    )
+}
+
+/// Where the vulnerabilities are and the change that removes them. Read only. `fresh=1` reads the
+/// findings again instead of the copy of the last 30 seconds, after a new check.
+pub(super) async fn api_governance_security_places(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(raw_query): RawQuery,
+) -> Response {
+    if let Err(msg) = validate_auth_header_strict(&headers) {
+        return json_no_store_status(StatusCode::BAD_REQUEST, json!({"error": msg}));
+    }
+    if parse_query_params(raw_query.as_deref()).get("fresh").map(String::as_str) == Some("1") {
+        gov_repo::invalidate_security_runtime_cache();
+    }
+    let data = gov_repo::fetch_vulnerability_places(&state.db).await;
+    json_no_store_status(
+        StatusCode::OK,
+        json!({
+            "domain": "governance",
+            "endpoint": "/api/v1/governance/security/places",
+            "measurement_state": data["measurement_status"].clone(),
             "data": data
         }),
     )

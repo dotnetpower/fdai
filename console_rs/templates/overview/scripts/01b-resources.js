@@ -120,7 +120,8 @@
         const known = OV_RES_TYPES[raw.toLowerCase()];
         if (known) return ovResTx(...known);
         const ko = ovHumanize.resourceType(raw).replace(/\s*\([^)]*\)$/, "");
-        return ovResTx(ko, window.fdaiV1I18n?.translate?.(ko) || ko);
+        const kind = ovResTx(ko, window.fdaiV1I18n?.translate?.(ko) || ko);
+        return window.fdaiProducts?.withProduct(kind, r?.id) ?? kind;
       }
 
       /** Text of the chosen reading of the state. "" when this reading was not collected. */

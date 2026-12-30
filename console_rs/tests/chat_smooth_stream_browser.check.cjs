@@ -38,7 +38,7 @@ const ANSWER = [
 ].join("\n");
 const NOTICE = "> **[추론 안내]** 이 답변에는 관측 사실에서 도출한 추론이 포함되어 있습니다.";
 const CLOSING = "> 안내: 위 설명에는 관측한 자료를 바탕으로 한 추론이 포함되어 있습니다.";
-const DRAFT = "**처음 작성한 초안**입니다. 근거와 맞지 않는 값이 있어 다시 씁니다. ".repeat(6);
+const DRAFT = ANSWER.replace("| 40 |", "| 44 |").replace("소유자를 정한 뒤 한 번에", "바로");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -104,6 +104,9 @@ window.runTurn = (message, act) => {
         gap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
         top: scroller.scrollTop,
         dim: getComputedStyle(prose).opacity,
+        draft: prose.classList.contains("is-draft"),
+        note: document.querySelector("[data-draft-note]")?.textContent || "",
+        swapped: Array.from(prose.querySelectorAll(".ed-block-in"), (n) => n.textContent),
         fresh: prose.querySelectorAll(".ed-fresh").length,
         first: prose.firstElementChild,
         foot: !document.querySelector("[data-sse-foot]").hidden,
@@ -131,7 +134,8 @@ window.runTurn = (message, act) => {
       return {
         ok: result.ok, aborted: Boolean(result.aborted), errors: window.__errors,
         text: clean(prose), expected: clean(stored),
-        leftovers: prose.querySelectorAll(".ed-fresh, .ed-caret").length + (prose.classList.contains("is-rewriting") ? 1 : 0),
+        leftovers: prose.querySelectorAll(".ed-fresh, .ed-caret").length,
+        draft: prose.classList.contains("is-draft") || Boolean(document.querySelector("[data-draft-note]")),
         keptFirst: frames.length > 0 && Array.from(prose.children).includes(frames[Math.floor(frames.length / 2)].first),
         endGap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
         frames: frames.map(({ first, ...f }) => f),
@@ -229,6 +233,8 @@ async function run() {
     );
     await context.close();
     check(`${scenario}: no script error`, result.errors.length === 0, result.errors.join("; "));
+    // A stopped answer was never checked, so it stays a draft.
+    if (scenario !== "stopped") check(`${scenario}: a checked answer is no draft`, !result.draft, "still marked as a draft");
     check(`${scenario}: nothing of the animation is left`, result.leftovers === 0, `${result.leftovers} nodes`);
     return result;
   };
@@ -275,7 +281,14 @@ async function run() {
     check("notice: the notice is added", notice.text === notice.expected, "text differs");
     check("notice: the text already read is not rebuilt", notice.keptFirst, "first block was replaced");
 
-    check("rewrite: the draft is dimmed until the rewrite starts", rewrite.frames.some((f) => Number(f.dim) < 0.6), "never dimmed");
+    const checkedAt = rewrite.frames.findIndex((f) => f.len > 0 && !f.draft);
+    const drafts = rewrite.frames.slice(0, checkedAt);
+    check("rewrite: the draft looks like a draft until it is checked", drafts.length > 0 && drafts.every((f) => f.draft && f.note), "a draft looked final");
+    check("rewrite: the text never starts again", rewrite.frames.every((f, i) => !i || f.len >= rewrite.frames[i - 1].len - 20), "the text became shorter");
+    const swapped = (rewrite.frames.find((f) => f.swapped.length) || { swapped: [] }).swapped;
+    check("rewrite: only the changed parts are swapped", swapped.length === 2 && swapped[0].includes("40") && swapped[1].includes("소유자"), JSON.stringify(swapped));
+    check("rewrite: the unchanged start is not rebuilt", rewrite.keptFirst, "first block was replaced");
+    check("steady: the checked answer has its full colour", Number(steady.frames.at(-1).dim) === 1, `opacity ${steady.frames.at(-1).dim}`);
     check("rewrite: only the rewrite remains", rewrite.text === rewrite.expected, "text differs");
 
     const at = reader.frames.findIndex((f) => f.mark);

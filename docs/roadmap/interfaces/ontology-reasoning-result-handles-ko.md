@@ -136,7 +136,7 @@ WHERE effective_at < :last_effective_at
 | 알아볼 내용 | 문서 |
 |-------------|------|
 | 전달 상태와 남은 작업 | [구현 원장](../../roadmap-implementation/interfaces/ontology-reasoning-result-handles.md) |
-| 바인딩 핵심과 전달 라운드 | [온톨로지 추론 컴파일러](ontology-reasoning-compiler-ko.md) |
+| 연결 핵심과 전달 라운드 | [온톨로지 추론 컴파일러](ontology-reasoning-compiler-ko.md) |
 | 컴파일러 커버리지와 현재 경로 작업 | [커버리지 확장](ontology-reasoning-coverage-expansion-ko.md) |
-| 프로덕션 shadow, 검증된 답변, 승격 | [승격 프로그램](ontology-reasoning-promotion-program-ko.md) |
+| 프로덕션 shadow, 검증된 답변, 실제 적용 전환 | [실제 적용 전환 프로그램](ontology-reasoning-promotion-program-ko.md) |
 | 커버리지 레인과 동등성 기준 | [온톨로지 추론 커버리지](ontology-reasoning-coverage-ko.md) |

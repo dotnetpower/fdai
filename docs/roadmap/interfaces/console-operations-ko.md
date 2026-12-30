@@ -31,7 +31,7 @@ Console은 에이전트와 수집기가 저장한 기록을 읽습니다. 사람
 | Console 화면 | 기록과 양식을 보여줍니다. | 없음 |
 | 읽기 함수(`console_rs/src/repos/operations/`) | 패널 하나를 위해 PostgreSQL을 읽습니다. | 읽기 전용 |
 | 요청 경로(`console_rs/src/domains/operations/`) | 사람과 양식을 확인하고 감사 기록과 함께 요청을 한 번 저장합니다. | 요청을 받을 뿐 실행하지 않음 |
-| 에이전트 | 판단하고, 승인을 기다리고, 실행하고, 확인하고, 기록합니다. | [에이전트 판테온](../agents/agent-pantheon-ko.md)에서 설명 |
+| 에이전트 | 판단하고, 승인을 기다리고, 실행하고, 확인하고, 기록합니다. | [FDAI 에이전트](../agents/agent-pantheon-ko.md)에서 설명 |
 
 데이터베이스에 쓸 수 없는 Console은 요청을 Operator 서비스로 보냅니다.
 
@@ -149,6 +149,6 @@ Slack 같은 채널은 Console로 안내하기만 합니다. [채널 및 알림]
 | 사람 역할과 연산 기능 | [사용자 RBAC와 Entra 아이덴티티](user-rbac-and-identity-ko.md) |
 | Exact 온톨로지 release와 객체 집합 | [운영 온톨로지 플랫폼](../architecture/operating-ontology-platform-ko.md) |
 | ActionType 안전성과 실행 상한 | [액션 온톨로지](../decisioning/action-ontology-ko.md)와 [실행 모델](../decisioning/execution-model-ko.md) |
-| 고정 pantheon 소유권 | [에이전트 판테온](../agents/agent-pantheon-ko.md) |
+| 고정 pantheon 소유권 | [FDAI 에이전트](../agents/agent-pantheon-ko.md) |
 | Operational-readiness 인계 | [운영 준비 상태](../operations/operational-readiness-ko.md) |
 | 사람 배정 제공 | [사람-에이전트 배정 구현 계획](human-agent-assignment-implementation-plan-ko.md) |

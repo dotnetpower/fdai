@@ -476,7 +476,7 @@
             blocks.map((block) => {
               const btn = el(
                 "button",
-                { type: "button", className: "ed-src-claim" },
+                { type: "button", className: "ed-src-claim", "data-i18n-skip": "" },
                 String(block.textContent || "").replace(/\s+/g, " ").trim()
               );
               btn.addEventListener("click", () => {

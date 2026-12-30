@@ -72,7 +72,7 @@ pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     let started = std::time::Instant::now();
     let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
         Some("minimal"),
-        with_patience(&config.deployment, PLAN_PATIENCE, None, |_| {
+        with_patience(&config, PLAN_PATIENCE, None, |_| {
             adapter.complete_chat_with_history_usage_capped_and_cache_key(
                 &config,
                 &system,

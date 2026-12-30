@@ -275,7 +275,7 @@ pub fn populate_summary_sheet(
             cursor_row,
             theme
                 .locale
-                .pick("EXECUTIVE FINDINGS & RECOMMENDED ACTIONS", "핵심 분석 인사이트 및 권고 조치"),
+                .pick("EXECUTIVE FINDINGS & RECOMMENDED ACTIONS", "핵심 분석 인사이트 및 권장 조치"),
             theme
                 .locale
                 .pick("Prioritized from detail evidence", "상세 증적 기반 우선순위 요약"),
@@ -321,7 +321,7 @@ pub fn populate_summary_sheet(
             11,
             cursor_row,
             13,
-            theme.locale.pick("Recommended Action", "권고 조치"),
+            theme.locale.pick("Recommended Action", "권장 조치"),
             &hdr_l,
         )?;
         worksheet.write_string_with_format(
@@ -516,7 +516,7 @@ pub fn populate_summary_sheet(
         spec.meta.organization,
         theme.locale.pick(
             "Generated deterministically by FDAI Pure-Rust XLSX Engine (not-measured values are never substituted with 0)",
-            "FDAI Pure-Rust XLSX 엔진으로 결정론적 생성 (미측정 지표는 0으로 대체하지 않음)"
+            "FDAI Pure-Rust XLSX 엔진으로 규칙 기반 생성 (미측정 지표는 0으로 대체하지 않음)"
         ),
         content_sha256
     );

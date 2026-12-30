@@ -34,6 +34,7 @@ COPY crates/contracts/fdai-contracts/Cargo.toml crates/contracts/fdai-contracts/
 COPY crates/contracts/fdai-diagnostics/Cargo.toml crates/contracts/fdai-diagnostics/Cargo.toml
 COPY crates/core/fdai-agents/Cargo.toml crates/core/fdai-agents/Cargo.toml
 COPY crates/core/fdai-domain-core/Cargo.toml crates/core/fdai-domain-core/Cargo.toml
+COPY crates/core/fdai-vulnerability-package/Cargo.toml crates/core/fdai-vulnerability-package/Cargo.toml
 COPY crates/ports/fdai-ports/Cargo.toml crates/ports/fdai-ports/Cargo.toml
 COPY crates/adapters/fdai-adapter-postgres/Cargo.toml crates/adapters/fdai-adapter-postgres/Cargo.toml
 COPY crates/adapters/fdai-adapter-kafka/Cargo.toml crates/adapters/fdai-adapter-kafka/Cargo.toml
@@ -41,6 +42,7 @@ COPY crates/adapters/fdai-adapter-cloud/Cargo.toml crates/adapters/fdai-adapter-
 COPY crates/adapters/fdai-pdf-extract/Cargo.toml crates/adapters/fdai-pdf-extract/Cargo.toml
 COPY crates/adapters/fdai-table-vision/Cargo.toml crates/adapters/fdai-table-vision/Cargo.toml
 COPY crates/adapters/fdai-xlsx-export/Cargo.toml crates/adapters/fdai-xlsx-export/Cargo.toml
+COPY crates/adapters/fdai-report-studio/Cargo.toml crates/adapters/fdai-report-studio/Cargo.toml
 COPY crates/adapters/fdai-http-runtime/Cargo.toml crates/adapters/fdai-http-runtime/Cargo.toml
 COPY benchmarks_rs/cybergym/Cargo.toml benchmarks_rs/cybergym/Cargo.toml
 COPY benchmarks_rs/leaderboard-kit/Cargo.toml benchmarks_rs/leaderboard-kit/Cargo.toml
@@ -141,11 +143,13 @@ ENV FDAI_STENCIL_ID=${FDAI_STENCIL_ID} \
     FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=${FDAI_STENCIL_ENFORCE_INACTIVE_MENUS}
 # Copy only compile-time inputs for the 7 service/console binaries. Non-built workspace
 # dirs (lifecycle_rs, extensions_rs, benchmarks_rs, tools_rs) remain stubbed from `deps`,
-# and runtime-only assets (policies, docs/roadmap, full migrations, architecture-diagrams)
+# and runtime-only assets (policies, docs/roadmap, full migrations)
 # are copied directly into the runtime stages so editing them never busts Cargo compilation.
 COPY crates ./crates
 COPY services_rs ./services_rs
 COPY console_rs ./console_rs
+# The Console carries its icons in the program.
+COPY tools/architecture-diagrams/assets/azure ./tools/architecture-diagrams/assets/azure
 COPY rule-catalog ./rule-catalog
 COPY config ./config
 COPY migrations/0002_temporal_causal_ontology.sql \
@@ -349,18 +353,29 @@ ENV FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_OPERATOR_SERVICE_PORT=8
 EXPOSE 8010
 ENTRYPOINT ["/app/fdai-operator-service", "--host", "0.0.0.0", "--port", "8010"]
 
-FROM ${DEBIAN_BASE_IMAGE} AS opa-fetcher
+# OPA is built from its published source because no OPA release carries the fixed OpenTelemetry modules yet
+# (CVE-2026-162186, CVE-2026-162188, CVE-2026-162195). The Go checksum database verifies every module.
+# Return to the pinned release binary when an OPA release contains OPA_OTEL_VERSION or newer.
+FROM golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS opa-builder
+ENV GOTOOLCHAIN=local
 ARG OPA_VERSION=1.23.3
-ARG OPA_SHA256=eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static" -o /usr/local/bin/opa \
-    && echo "${OPA_SHA256}  /usr/local/bin/opa" | sha256sum -c - \
-    && chmod 0755 /usr/local/bin/opa
+ARG OPA_OTEL_VERSION=1.48.0
+RUN set -eu; \
+    go mod download "github.com/open-policy-agent/opa@v${OPA_VERSION}"; \
+    cp -r "$(go env GOMODCACHE)/github.com/open-policy-agent/opa@v${OPA_VERSION}" /src; \
+    chmod -R u+w /src; \
+    cd /src; \
+    for module in otlpmetric/otlpmetricgrpc otlpmetric/otlpmetrichttp otlptrace otlptrace/otlptracegrpc otlptrace/otlptracehttp; do \
+      go mod edit -require="go.opentelemetry.io/otel/exporters/otlp/${module}@v${OPA_OTEL_VERSION}"; \
+    done; \
+    CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath \
+      -ldflags "-s -w -X github.com/open-policy-agent/opa/v1/version.Vcs=v${OPA_VERSION}" -o /usr/local/bin/opa .; \
+    go version -m /usr/local/bin/opa | awk -v want="v${OPA_OTEL_VERSION}" \
+      '$2 ~ "^go.opentelemetry.io/otel/exporters/otlp/" { seen++; if ($3 != want) bad++ } END { exit !(seen == 5 && !bad) }'; \
+    /usr/local/bin/opa version | grep -Fx "Version: ${OPA_VERSION}"
 
 FROM runtime-base AS core
-COPY --from=opa-fetcher /usr/local/bin/opa /usr/local/bin/opa
+COPY --from=opa-builder /usr/local/bin/opa /usr/local/bin/opa
 COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
 # AKS observers run from this image with their own command, so a release needs no separate image for them.
 COPY --from=builder /out/fdai-aks-observer /usr/local/bin/fdai-aks-observer

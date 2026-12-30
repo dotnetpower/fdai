@@ -240,6 +240,14 @@ Commit Korean prose as readable UTF-8, never as encoded escapes. Identifiers, pa
 punctuation, and machine-record keys stay ASCII/English as defined by
 [language.instructions.md](instructions/language.instructions.md). GitHub issues stay English.
 
+## License
+
+FDAI is licensed under the Business Source License 1.1 ([LICENSE](../LICENSE)), except
+`tools_rs/fdai-log-win`, which has its own Apache-2.0 license. Any production use requires a separate
+commercial license from the FDAI contributors. If someone wants to use FDAI, or work derived from it,
+in production, please tell them about these terms. Work by the FDAI contributors in this repository
+needs no reminder.
+
 ## Routed Guides
 
 - [architecture.instructions.md](instructions/architecture.instructions.md) - trust routing,

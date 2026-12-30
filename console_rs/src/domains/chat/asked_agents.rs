@@ -76,7 +76,7 @@ fn responsible_agent(source: &str) -> Option<&'static str> {
         "change" => "Huginn",
         "cost" => "Njord",
         "deliberation" => "Odin",
-        "finding" => "Forseti",
+        "finding" | "vulnerability" => "Forseti",
         "forecast" => "Freyr",
         _ => return None,
     })

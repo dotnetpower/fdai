@@ -185,7 +185,7 @@ pub(crate) fn build_choke_points_sheet(
             col(loc.pick("Critical Hits", "치명적 건수"), ColumnKind::Integer, 12.0, 16.0, false, ColumnTotal::None),
             col(loc.pick("Total Hits", "총 연계 건수"), ColumnKind::Integer, 12.0, 16.0, false, ColumnTotal::None),
             col(loc.pick("Kill-Chain Stages", "연계 킬체인 단계"), ColumnKind::Integer, 14.0, 18.0, false, ColumnTotal::None),
-            col(loc.pick("Immediate Action", "즉시 조치 권고"), ColumnKind::Text, 44.0, 64.0, true, ColumnTotal::None),
+            col(loc.pick("Immediate Action", "즉시 조치 권장 사항"), ColumnKind::Text, 44.0, 64.0, true, ColumnTotal::None),
         ],
         rows,
         freeze_header: true,

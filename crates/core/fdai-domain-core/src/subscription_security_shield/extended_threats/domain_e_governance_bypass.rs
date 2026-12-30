@@ -57,7 +57,7 @@ fn detect_det_045_mg_relocation(b: &ExtendedTelemetryBundle, out: &mut Vec<Exten
 fn check_det_046(now_ms: i64, ev: &ExtendedRuntimeEvent, out: &mut Vec<ExtendedThreatFinding>) {
     let elapsed = now_ms - ev.timestamp_ms;
     if elapsed > TWO_HOURS_MS && !attr_bool(&ev.attributes, "revoked") {
-        out.push(make_finding("DET-046", DOM, AttackPathSeverity::Critical, &["T1098.003"], &ev.actor, "/", &ev.subscription_id, ev.timestamp_ms, None, false, "Global Admin Root elevateAccess lingered beyond 2 hours", "Global Admin Root(/) elevateAccess 승격 권한이 2시간 초과 해제되지 않고 잔존합니다.", vec![format!("elapsed_min={}", elapsed / 60_000)]));
+        out.push(make_finding("DET-046", DOM, AttackPathSeverity::Critical, &["T1098.003"], &ev.actor, "/", &ev.subscription_id, ev.timestamp_ms, None, false, "Global Admin Root elevateAccess lingered beyond 2 hours", "Global Admin Root(/) elevateAccess 실제 적용 전환 권한이 2시간 초과 해제되지 않고 잔존합니다.", vec![format!("elapsed_min={}", elapsed / 60_000)]));
     }
 }
 

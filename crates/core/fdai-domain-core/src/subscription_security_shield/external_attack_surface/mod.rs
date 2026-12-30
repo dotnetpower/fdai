@@ -25,6 +25,7 @@ pub use containment_and_correlation::{
     build_heimdall_external_reprobe_receipt, correlate_external_portals_with_entra,
     evaluate_entra_shadow_soak_promotion_gate, propose_sub5m_exposure_containment,
     validate_entra_containment_safeguards, verify_heimdall_reprobe_receipt_integrity,
+    HIGH_RISK_DELTA_PORTS,
     ArmPublicExposureDelta, EntraConditionalAccessPosture, EntraContainmentActionKind,
     EntraContainmentSafeguardBundle, ExternalPortalEntraCorrelation,
     HeimdallExternalReprobeReceipt, ShadowContainmentProposal, ShadowDryRunSoakSample,

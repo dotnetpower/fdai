@@ -7,11 +7,11 @@ translation_revised: 2026-09-12
 
 운영 가설 루프는 FDAI가 운영 개입 전에 예상한 내용, 이후 독립적으로 발생한 결과, 그리고 그
 비교에서 학습할 수 있는 통제된 logic을 기록합니다. 이 문서는 두 번째 계획, 인과, simulation 또는
-승격 시스템을 추가하지 않고 통합된 graph evidence, reconciliation, lineage 및 model-promotion
+실제 적용 전환 시스템을 추가하지 않고 통합된 graph evidence, reconciliation, lineage 및 model-promotion
 runtime을 기록합니다.
 
 > **권한 경계:** Ontology 선언, simulation, logic asset, model 및 가설 근거는 권한을 유지하거나
-> 낮출 수 있습니다. 액션을 승인, 실행 또는 승격할 수 없습니다.
+> 낮출 수 있습니다. 액션을 승인, 실행 또는 실제 적용으로 전환할 수 없습니다.
 >
 > **Object 경계:** 첫 구현은 `DecisionCase`, `ActionOption`, `ExpectedEffect`, `Process`,
 > `CausalHypothesis`, `ActionRun` 및 `ObservedOutcome`을 재사용합니다. 동결된 competency test가
@@ -72,7 +72,7 @@ refutation query 또는 명시적 unavailable 결과도 포함됩니다. 누락�
 외부 이벤트는 episode를 intervened 또는 censored로 표시하며, 예측 결과를 조용히 승계하지 않습니다.
 관측 envelope는 이러한 censoring 참조를 담고, censored episode는 마감 분류와 모든 효과 비교보다
 먼저 unscorable로 처리합니다. 그래서 늦은 평가가 개입된 근거를 시간 초과 복구 요청으로 바꿀 수
-없습니다. 결정론적 순서는 독립 관측 유효성, censoring, 의미 효과 커버리지, incomplete, synthetic,
+없습니다. 항상 같은 순서는 독립 관측 유효성, censoring, 의미 효과 커버리지, incomplete, synthetic,
 conflicting, stale입니다.
 
 종결된 모든 에피소드는 관찰자 신원 기록 하나를 보존합니다. 이 기록은 인증된 관찰자, 실행자, 근거
@@ -109,9 +109,9 @@ Provider receipt와 독립 outcome은 분리합니다.
 A3-E shadow 복귀 계획기는 정확한 reconciliation 결과를 별도로 소비합니다. `matched` 이외의
 모든 결과와 마감 시점에도 누락된 관측을 proposal-only `return_to_shadow` 요구사항으로
 변환합니다. promotion registry에 쓰거나 복구를 시작하지 않으므로, 이 계약은 두 번째
-reconciliation 또는 승격 시스템이 되지 않으면서 이후 권한을 낮출 수 있습니다.
+reconciliation 또는 실제 적용 전환 시스템이 되지 않으면서 이후 권한을 낮출 수 있습니다.
 
-## Logic 및 승격 분리
+## Logic 및 실제 적용 전환 분리
 
 Active logic은 현재 `DecisionCase`를 만들거나 채점하는 데 사용된 정확한 검토 완료 release입니다.
 Challenger logic은 동일한 동결 input을 대상으로 shadow에서만 실행되며 실행 가능한 branch의 순위를
@@ -130,7 +130,7 @@ active release를 다시 쓰지 않습니다.
 
 | Agent | 이 루프에서의 책임 |
 |-------|--------------------|
-| Forseti | 변경할 수 없는 decision과 사후 액션 causal claim을 소유합니다. 실행하거나 승격하지 않습니다. |
+| Forseti | 변경할 수 없는 decision과 사후 액션 causal claim을 소유합니다. 실행하거나 실제 적용으로 전환하지 않습니다. |
 | Heimdall | 독립 observation, completeness, support 및 refutation 근거를 제공합니다. |
 | Thor | 이미 eligible한 선택된 ActionType만 실행하고 execution receipt를 만듭니다. |
 | Saga | Case, receipt, observation, causal revision 및 review reference를 append합니다. |
@@ -185,7 +185,7 @@ exact receipt, artifact, active pointer, ontology release, property semantics, i
 통합 lane은 고정 Pantheon 역할을 보존합니다.
 
 - **Heimdall:** 독립적으로 인증된 observation evidence와 completeness를 제공합니다.
-- **Forseti:** Effect judgment와 causal closure를 소유하며 실행하거나 승격하지 않습니다.
+- **Forseti:** Effect judgment와 causal closure를 소유하며 실행하거나 실제 적용으로 전환하지 않습니다.
 - **Saga:** Reconciliation attempt, terminal outcome, pointer transition 및 failure를 기록합니다.
 - **Norns:** Inert challenger artifact를 저장하며 활성화할 수 없습니다.
 - **Mimir:** 검토된 promotion receipt를 seal하며 registry mutation을 직접 호출하지 않습니다.
@@ -203,7 +203,7 @@ index를 통해 pre-dispatch kinetic artifact 저장소에서 정확한 `Action`
 `AzureOperationalSnapshot`을 사용하고 정확한 대상 및 plan 이후 snapshot을 요구하며 불변 plan이
 이미 선언한 expected-property 이름만 투영합니다. 모든 속성은 snapshot의 finite metric으로
 존재해야 합니다. 배포가 제공하는 issuer는 독립 observer, executor, source, verifier credential
-계보를 `AuthenticatedObservationContext`에 바인딩해야 하며 collector는 자체 주장을 verified로
+계보를 `AuthenticatedObservationContext`에 연결해야 하며 collector는 자체 주장을 verified로
 표시할 수 없습니다.
 배포된 Core 서비스는 Managed Identity 기반 Key Vault 참조를 통해서만 무작위 Ed25519 seed를
 받습니다. 런타임 구성은 공개 키 계보를 파생하고 쓰기 및 재생 시 정확한 서명 관측을 검증합니다.

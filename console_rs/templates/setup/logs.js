@@ -14,10 +14,12 @@
   sessionStorage.removeItem(KEEP);
   const asked = new URLSearchParams(location.search);
   const wantedItem = kept.item || asked.get("item");
-  const item = ["resources", "flow"].includes(wantedItem) ? wantedItem : "entra";
+  const item = ["activity", "resources", "flow", "budget", "defender", "policy", "access"].includes(wantedItem) ? wantedItem : "entra";
   const undoing = kept.undo ?? asked.get("do") === "undo";
   const language = kept.language || asked.get("lang") || "";
-  const homeAddress = `/setup/logs?item=${item}${undoing ? "&do=undo" : ""}${language ? `&lang=${encodeURIComponent(language)}` : ""}`;
+  // Which plan of which subscription, for a Defender plan. For a permission the plan is its key.
+  const only = { scope: kept.scope ?? asked.get("scope") ?? "", plan: kept.plan ?? asked.get("plan") ?? "" };
+  const homeAddress = `/setup/logs?item=${item}${only.plan ? `&scope=${encodeURIComponent(only.scope)}&plan=${encodeURIComponent(only.plan)}` : ""}${undoing ? "&do=undo" : ""}${language ? `&lang=${encodeURIComponent(language)}` : ""}`;
   if (cameBack) history.replaceState(null, "", homeAddress);
 
   const saved = name => { try { return localStorage.getItem(name); } catch { return null; } };
@@ -26,11 +28,16 @@
   document.documentElement.lang = english ? "en" : "ko";
   if (saved("fdai-mockup-theme") === "dark") document.documentElement.dataset.theme = "dark";
 
-  const TITLE = item === "entra"
+  // Budgets, plans and policies bring their own texts and steps. A kit only uses what is ready when it is asked.
+  const KITS = { budget: window.fdaiBudgetSetup, defender: window.fdaiDefenderSetup, policy: window.fdaiPolicySetup, access: window.fdaiAccessSetup };
+  const kit = KITS[item]?.({ T, esc, same: (a, b) => same(a, b), azure: (...a) => azure(...a), refused: r => refused(r), plan: () => plan, asked: only }) || null;
+  const TITLE = kit ? kit.title : item === "entra"
     ? T("로그인 · 관리자 기록 받기", "Receive sign-in and admin logs")
+    : item === "activity" ? T("구독 활동 로그 받기", "Receive the activity log of subscriptions")
     : item === "flow" ? T("네트워크 흐름 기록 받기", "Receive network flow logs")
       : T("앱 · Key Vault · AI 서비스 기록 받기", "Receive app, Key Vault and AI service logs");
-  document.title = `${TITLE} · FDAI`;
+  const HEADING = !undoing ? TITLE : kit?.undoTitle || T(`${TITLE} 되돌리기`, `Undo: ${TITLE}`);
+  document.title = `${HEADING} · FDAI`;
   const GROUP = {
     audit: [T("관리자 기록", "Admin activity"), T("관리자 역할 부여, MFA 수단 등록, 앱 자격 증명 변경. 무료 버전에서도 받습니다.", "Admin role grants, MFA method changes, app credential changes. Works with the free edition.")],
     sign_in: [T("로그인 기록", "Sign-ins"), T("사람, 앱, 관리 ID의 로그인. Entra ID P1 이상이 필요합니다.", "Sign-ins of people, apps and managed identities. Needs Entra ID P1 or higher.")],
@@ -38,12 +45,13 @@
   };
   const KIND = {
     entra: T("테넌트 전체", "Whole tenant"),
+    subscription: T("구독", "Subscription"),
     "microsoft.web/sites": T("앱", "App"),
     "microsoft.keyvault/vaults": "Key Vault",
     "microsoft.cognitiveservices/accounts": T("AI 서비스", "AI service"),
     "microsoft.network/virtualnetworks": T("가상 네트워크", "Virtual network"),
   };
-  const ROLE = item === "entra"
+  const ROLE = kit ? kit.role : item === "entra"
     ? T("Entra 보안 관리자, 그리고 작업 영역의 Log Analytics 기여자", "Security Administrator in Entra, and Log Analytics Contributor on the workspace")
     : item === "flow" ? T("네트워크가 있는 구독의 기여자, 그리고 작업 영역이 있는 리소스 그룹의 기여자", "Contributor on the subscription of the networks and on the resource group of the workspace")
     : T("구독의 모니터링 기여자, 그리고 작업 영역의 Log Analytics 기여자", "Monitoring Contributor on the subscription, and Log Analytics Contributor on the workspace");
@@ -53,7 +61,9 @@
   let account = "";
   let states = [];
   let workspace = 0;
-  // Flow logs cost money for each network, so the person picks the networks.
+  // Flow logs cost money for each network, and a subscription can send its log elsewhere already, so
+  // the person picks.
+  const picks = ["activity", "flow", "budget", "policy", "access"].includes(item);
   const picked = new Set();
   let dropStorage = false;
   const left = new Set(kept.left || []);
@@ -66,13 +76,18 @@
     access_denied: T("Microsoft 로그인에서 권한을 허용하지 않았습니다. 바뀐 것은 없습니다.", "The permission was not granted in the Microsoft sign-in. Nothing was changed."),
     needs_consent: T("회사 정책이 이 로그인 앱의 Azure 접근을 막고 있습니다. Entra 관리자의 동의를 받거나 아래 명령을 쓰세요.", "A company policy blocks Azure access for this sign-in app. Ask an Entra administrator for consent, or use the command below."),
     no_role: T(`이 계정에는 필요한 역할이 없습니다. 바뀐 것은 없습니다. 필요한 역할: ${ROLE}`, `This account does not have the needed role. Nothing was changed. Needed: ${ROLE}`),
+    too_many: T("이 구독에는 진단 설정이 이미 최대 개수만큼 있습니다. 쓰지 않는 설정을 Azure 포털에서 지운 뒤 다시 시도하세요.", "This subscription already has the largest number of diagnostic settings. Delete one that is not used in the Azure portal and try again."),
     no_watcher: T("이 지역에는 Network Watcher가 없습니다. Azure 포털의 Network Watcher에서 이 지역을 켠 뒤 다시 여세요.", "This region has no Network Watcher. Turn the region on under Network Watcher in the Azure portal, then open this page again."),
     flow_in_use: T("다른 흐름 기록이 이미 있어 그대로 둡니다. 한 네트워크에는 흐름 기록을 하나만 둘 수 있습니다.", "Another flow log exists, so it is kept. A network can have only one."),
     storage_not_ours: T("저장 계정이 다른 용도로 쓰이고 있어 지우지 않았습니다.", "The storage account is used by something else, so it was not deleted."),
+    access_needed: T("좁은 권한 4개를 먼저 준 뒤에 회수할 수 있습니다. 먼저 회수하면 업데이트가 멈춥니다.", "It can be taken back after the four narrow permissions are given. Without them updates stop."),
+    access_only_one: T("같은 권한을 좁은 범위에 먼저 준 뒤에 회수할 수 있습니다.", "It can be taken back after the same permission is given on the narrower scope."),
+    access_changed: T("Azure의 권한이 화면에서 본 것과 달라 그대로 두었습니다. 화면을 새로 고친 뒤 다시 여세요.", "The permission in Azure is not the one on the screen, so it was kept. Reload the screen and try again."),
+    policy_partly: T("일부만 할당되었고 되돌리지 못했습니다. 이 창에서 되돌리기를 하거나 상태를 다시 확인하세요.", "Only a part was assigned, and it could not be taken back. Undo it here or check the state again."),
     not_confirmed: T("Azure에서 결과를 확인하지 못했습니다. 잠시 뒤 상태를 다시 확인하세요.", "The result could not be confirmed in Azure. Check the state again in a moment."),
     no_licence: T("이 테넌트의 라이선스로는 고른 기록 중 일부를 받을 수 없습니다. 관리자 기록만 골라 다시 시도하세요.", "The licence of this tenant does not cover all selected logs. Select only admin activity and try again."),
   })[code] || (status === 401 || code === "operator_role_required"
-    ? T("콘솔에 로그인한 기여자 이상만 할 수 있습니다.", "Only a signed-in Contributor or higher can do this.")
+    ? kit ? T("콘솔에 로그인한 소유자만 할 수 있습니다.", "Only a signed-in Owner can do this.") : T("콘솔에 로그인한 기여자 이상만 할 수 있습니다.", "Only a signed-in Contributor or higher can do this.")
     : T(`처리하지 못했습니다. (${code})`, `This did not work. (${code})`));
 
   class Stop extends Error {
@@ -89,7 +104,7 @@
 
   // The answer of Azure as { status, body }.
   async function azure(method, path, body, query) {
-    if (plan.cli_sign_in) return own("/azure", { method, path, body: body || null });
+    if (plan.cli_sign_in) return own("/azure", { method, path, body: body || null, query: query || "" });
     const version = `api-version=${path.includes("/Microsoft.Storage/") ? plan.storage_api_version : plan.api_version}`;
     const response = await fetch(`${ARM}${path}?${query || version}`, {
       method, body: body ? JSON.stringify(body) : undefined,
@@ -106,7 +121,7 @@
     const verifier = secureToken();
     const state = secureToken();
     const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-    sessionStorage.setItem(KEEP, JSON.stringify({ item, undo: undoing, language, verifier, state, left: [...left], workspace }));
+    sessionStorage.setItem(KEEP, JSON.stringify({ item, undo: undoing, language, verifier, state, left: [...left], workspace, ...only }));
     location.assign(`${LOGIN}${plan.sign_in.tenant_id}/oauth2/v2.0/authorize?${new URLSearchParams({
       client_id: plan.sign_in.client_id, response_type: "code", response_mode: "fragment",
       redirect_uri: returnAddress(), scope: `${ARM}/user_impersonation openid profile`,
@@ -148,13 +163,18 @@
   // What is on already, what is missing, and which name is free. Settings of others are only read.
   async function inspect(target) {
     if (item === "flow") return inspectFlow(target);
+    if (kit) return kit.inspect(target, undoing);
     const list = await azure("GET", target.path);
     if (list.status === 401 || list.status === 403) return { target, problem: "no_role" };
     if (list.status !== 200) return { target, problem: `azure_${list.status}` };
     const all = list.body?.value || [];
     const here = all.filter(s => same(s.properties?.workspaceId, place().id));
     const ours = here.find(s => s.name.toLowerCase().startsWith(plan.setting_name));
-    const others = here.filter(s => s !== ours).flatMap(enabled);
+    // FDAI reads the activity log in every workspace of the plan.
+    const read = item === "activity" ? all.filter(s => plan.workspaces.some(w => same(w.id, s.properties?.workspaceId))) : here;
+    const others = read.filter(s => s !== ours).flatMap(enabled);
+    // Other workspaces that receive the same log. Sending it here too is a choice, not a default.
+    const central = item === "activity" ? all.filter(s => s.properties?.workspaceId && !read.includes(s) && enabled(s).some(c => wanted(target).some(w => same(w, c)))).map(s => s.properties.workspaceId) : [];
     const mine = ours ? enabled(ours) : [];
     let need = wanted(target).filter(c => !others.some(o => same(o, c)));
     if (item === "resources" && need.length) {
@@ -164,7 +184,7 @@
     }
     const name = ours?.name
       || (all.some(s => same(s.name, plan.setting_name)) ? `${plan.setting_name}-${place().customer_id.slice(0, 8)}` : plan.setting_name);
-    return { target, name, ours: !!ours, mine, other: others.length > 0, missing: need.filter(c => !mine.some(m => same(m, c))) };
+    return { target, name, ours: !!ours, mine, other: others.length > 0, central, missing: need.filter(c => !mine.some(m => same(m, c))) };
   }
 
   // Expected volume of a day in bytes, from what the resources did last week. null when it is not known.
@@ -182,7 +202,8 @@
   // What the chosen logs cost in a month at list prices, before anything is turned on.
   const PRICE = item === "flow" ? 0.5 + 2.3 : 3;
   function expected(chosen) {
-    if (undoing || !chosen.length) return "";
+    if (undoing || !chosen.length || kit) return "";
+    if (item === "activity") return note(T("예상 요금: 0달러. Azure는 활동 로그를 Log Analytics로 받는 요금을 받지 않습니다.", "Expected cost: $0. Azure does not charge for receiving the activity log in Log Analytics."));
     if (item === "entra") return note(T("요금은 로그인 수에 따라 달라집니다. 하루 로그인이 1만 건이면 한 달에 약 1GB, 3달러 정도입니다.", "The cost depends on the number of sign-ins. With 10,000 sign-ins a day it is about 1 GB and $3 a month."));
     const known = chosen.map(s => volumes.get(s.target.path)).filter(v => v !== null && v !== undefined);
     const unknown = chosen.length - known.length;
@@ -210,6 +231,7 @@
     const code = result.body?.error?.code || result.body?.code || "";
     const text = result.body?.error?.message || result.body?.message || "";
     if (/licen[cs]e|premium/i.test(`${code} ${text}`)) return "no_licence";
+    if (/diagnostic settings?\b.*\b(limit|maximum|exceed)|(limit|maximum|exceed).*\bdiagnostic setting/i.test(text)) return "too_many";
     return result.status === 401 || result.status === 403 ? "no_role" : code || `azure_${result.status}`;
   };
 
@@ -322,6 +344,7 @@
 
   async function turnOn(state) {
     if (item === "flow") return turnOnFlow(state);
+    if (kit) return kit.turnOn(state);
     const path = `${state.target.path}/${state.name}`;
     const put = await azure("PUT", path, settingBody(state));
     if (put.status >= 300) return refused(put);
@@ -332,35 +355,40 @@
 
   async function turnOff(state) {
     if (item === "flow") return turnOffFlow(state);
+    if (kit) return kit.turnOff(state);
     const gone = await azure("DELETE", `${state.target.path}/${state.name}`);
     return gone.status < 300 || gone.status === 404 ? "" : refused(gone);
   }
 
   const channel = window.BroadcastChannel ? new BroadcastChannel(KEEP) : null;
   const tell = phase => channel?.postMessage({ item, phase });
-  const record = (phase, changed, failed) =>
-    own("/record", { phase, workspace: place().id, account, changed, failed });
+  const record = (phase, changed, failed, details = []) =>
+    own("/record", { phase, workspace: place()?.id || "", account, changed, failed, details });
 
   function command() {
     const cats = plan.groups.filter(g => !left.has(g.name)).flatMap(g => g.categories);
     const body = { properties: { workspaceId: place().id, logs: cats.map(category => ({ category, enabled: true })) } };
-    const url = `"${ARM}${plan.targets[0].path}/${plan.setting_name}?api-version=${plan.api_version}"`;
+    // A subscription without the role is in the command too, for the person who has it.
+    const able_ = [...work(), ...states.filter(s => s.problem === "no_role")], chosen = item !== "activity" ? plan.targets.slice(0, 1) : able_.length ? able_.map(s => s.target) : plan.targets;
+    const each_ = make => chosen.map(t => make(`"${ARM}${t.path}/${plan.setting_name}?api-version=${plan.api_version}"`)).join("\n");
     return {
-      on: `az rest --method put --url ${url} --headers "Content-Type=application/json" --body '${JSON.stringify(body)}'`,
-      off: `az rest --method delete --url ${url}`,
+      on: each_(url => `az rest --method put --url ${url} --headers "Content-Type=application/json" --body '${JSON.stringify(body)}'`),
+      off: each_(url => `az rest --method delete --url ${url}`),
     };
   }
 
   const button = (act, text, main) => `<button type="button" data-act="${act}"${main ? ' class="main"' : ""}>${esc(text)}</button>`;
   const note = (text, tone = "") => `<div class="ls-note ${tone}" role="status">${esc(text)}</div>`;
+  const commandText = () => (kit?.commands ? kit.commands(undoing) : undoing ? command().off : command().on);
   const commandPart = () => {
-    if (item !== "entra" || !plan?.workspaces.length) return "";
-    const text = undoing ? command().off : command().on;
+    if (!kit?.commands && (!["entra", "activity"].includes(item) || !plan?.workspaces.length)) return "";
+    const text = commandText();
+    if (!text) return "";
     return `<details><summary>${T("콘솔 대신 명령으로 하기", "Use a command instead of the Console")}</summary><pre>${esc(text)}</pre>
       <button type="button" class="ls-copy" data-act="copy">${T("복사", "Copy")}</button></details>`;
   };
   // fdai-ignore: fdai.js.inner-html reason=every caller escapes its values with esc
-  const show = html => { box.innerHTML = `<h1>${esc(undoing ? T(`${TITLE} 되돌리기`, `Undo: ${TITLE}`) : TITLE)}</h1>${html}`; };
+  const show = html => { box.innerHTML = `<h1>${esc(HEADING)}</h1>${html}`; };
 
   function flowFacts() {
     return `<h2>${T("알아 둘 것", "Good to know")}</h2><dl class="ls-facts">
@@ -373,11 +401,13 @@
 
   function facts() {
     if (item === "flow") return flowFacts();
-    const cost = T(`Log Analytics 저장 요금. ${item === "entra" ? "기록 1건이 약 2~4 KB라서 로그인이 많을수록 늘어납니다." : "요청이 많은 앱과 AI 서비스일수록 늘어납니다."}`,
+    if (kit) return kit.facts(ROLE);
+    const cost = item === "activity" ? T("없습니다. Azure는 활동 로그를 Log Analytics로 받는 요금을 받지 않습니다. 작업 영역의 보존 기간을 90일보다 길게 정했다면 보관 요금은 나올 수 있습니다.", "None. Azure does not charge for receiving the activity log in Log Analytics. If the workspace keeps logs longer than 90 days, keeping them can cost money.") : T(`Log Analytics 저장 요금. ${item === "entra" ? "기록 1건이 약 2~4 KB라서 로그인이 많을수록 늘어납니다." : "요청이 많은 앱과 AI 서비스일수록 늘어납니다."}`,
       `Log Analytics storage. ${item === "entra" ? "One record is about 2 to 4 KB, so it grows with the number of sign-ins." : "It grows with the requests of the apps and AI services."}`);
     return `<h2>${T("알아 둘 것", "Good to know")}</h2><dl class="ls-facts">
       <dt>${T("필요한 역할", "Needed role")}</dt><dd>${esc(ROLE)}</dd>
       <dt>${T("받는 곳", "Sent to")}</dt><dd>${esc(place().name)}</dd>
+      ${item === "activity" ? `<dt>${T("보내는 기록", "What is sent")}</dt><dd>${T("탐지에 필요한 관리 작업(Administrative) 한 종류만 보냅니다. 원본은 Azure에 남고 FDAI에 쌓이지 않습니다.", "Only the one kind that detection needs, Administrative. The originals stay in Azure and do not pile up in FDAI.")}</dd>` : ""}
       <dt>${T("비용", "Cost")}</dt><dd>${esc(cost)}</dd>
       <dt>${T("되돌리기", "Undo")}</dt><dd>${T("FDAI가 만든 설정만 지웁니다. 이미 쌓인 기록은 보존 기간까지 남습니다.", "Only the setting that FDAI made is deleted. Stored logs stay until their retention ends.")}</dd></dl>`;
   }
@@ -395,17 +425,20 @@
       `<option value="${i}"${i === workspace ? " selected" : ""}>${esc(w.name)}</option>`).join("")}</select>`;
   }
 
-  function first(problem) {
-    const what = item === "flow"
+  function first(problem, tone = "bad") {
+    const what = kit ? kit.first(undoing)
+      : item === "flow"
       ? undoing
         ? T("FDAI가 만든 흐름 기록을 지웁니다. 지우면 허용하지 않은 인터넷 통신을 이 기록으로 찾을 수 없습니다.", "This deletes the flow logs that FDAI made. Traffic to the internet that is not allowed can then no longer be found with them.")
         : T("고른 네트워크에서 인터넷으로 나가는 통신을 기록해, 허용하지 않은 주소와의 통신을 찾습니다. 요금이 나오므로 필요한 네트워크만 고르세요.", "This records the traffic of the networks you pick, to find traffic to addresses that are not allowed. It costs money, so pick only the networks that need it.")
       : undoing
       ? T("FDAI가 만든 진단 설정을 지웁니다. 다른 설정은 그대로 둡니다. 지우면 이 기록이 필요한 탐지가 멈춥니다.", "This deletes the diagnostic settings that FDAI made and keeps all others. Detections that need these logs will stop.")
+      : item === "activity"
+        ? T("구독에서 누가 무엇을 바꿨는지 적는 활동 로그를 FDAI가 읽는 작업 영역으로 보냅니다. 구독 전체에 준 역할과 정책 변경까지 보게 됩니다. 이미 있는 설정은 바꾸지 않습니다.", "This sends the activity log, which records who changed what in a subscription, to the workspace that FDAI reads. Role grants and policy changes on the whole subscription are then seen too. Existing settings are not changed.")
       : item === "entra"
         ? T("Microsoft Entra의 기록을 FDAI가 읽는 작업 영역으로 보냅니다. 이미 있는 설정은 바꾸지 않습니다.", "This sends the logs of Microsoft Entra to the workspace that FDAI reads. Existing settings are not changed.")
         : T("기록이 꺼진 리소스에 진단 설정을 하나씩 만듭니다. 리소스를 다시 시작하지 않고, 이미 있는 설정은 바꾸지 않습니다.", "This adds one diagnostic setting to each resource without logs. Nothing restarts, and existing settings are not changed.");
-    show(`<p>${esc(what)}</p>${problem ? note(problem, "bad") : ""}${undoing ? "" : choices()}${places()}${facts()}
+    show(`<p>${kit ? what : esc(what)}</p>${problem ? note(problem, tone) : ""}${undoing ? "" : choices()}${places()}${facts()}
       <div class="ls-acts">${plan.cli_sign_in
         ? button("check", T("지금 상태 확인", "Check the current state"), true)
         : button("sign", T("Microsoft로 로그인", "Sign in to Microsoft"), true)}</div>
@@ -416,26 +449,46 @@
 
   const stateText = s => {
     if (s.problem) return ["bad", { no_watcher: T("Network Watcher 없음", "No Network Watcher"), flow_in_use: T("다른 흐름 기록 있음", "Another flow log exists") }[s.problem] || say(s.problem).split(". ")[0].slice(0, 60)];
-    if (undoing) return s.ours ? ["", T("지울 설정", "Will be deleted")] : ["ok", T("지울 것 없음", "Nothing to delete")];
+    if (undoing) return s.ours ? ["", kit?.undoState || T("지울 설정", "Will be deleted")] : ["ok", T("지울 것 없음", "Nothing to delete")];
+    if (s.missing.length && s.central?.length) return ["", T("다른 곳으로 보내는 중", "Sent elsewhere already")];
     if (s.missing.length) return ["", s.ours ? T(`${s.missing.length}종 추가`, `${s.missing.length} logs added`) : T("새로 만듦", "New")];
     return s.mine.length || s.other ? ["ok", T("이미 켜져 있음", "Already on")] : ["", T("받을 기록 없음", "No such logs")];
   };
   const lines = () => `<div class="ls-card">${states.map(s => {
     const [tone, text] = stateText(s);
-    const detail = item === "flow" ? s.target.region : s.problem ? "" : undoing ? s.name : s.missing.join(", ");
-    if (item === "flow" && able(s)) return `<label class="ls-line"><input type="checkbox" data-pick="${esc(s.target.path)}"${picked.has(s.target.path) ? " checked" : ""}><span>${esc(s.target.name)}<small>${esc(detail)}</small></span><em>${esc(text)}</em></label>`;
-    return `<div class="ls-line"><span>${esc(s.target.name)}<small>${esc([KIND[s.target.kind], detail].filter(Boolean).join(" · "))}</small></span><em class="${tone}">${esc(text)}</em></div>`;
+    const detail = kit?.undoLine && undoing && !s.problem ? kit.undoLine(s) : item === "flow" ? s.target.region : s.problem ? "" : undoing ? s.name : s.missing.length && s.central?.length ? T(`받는 곳: ${s.central.map(id => id.split("/").pop()).join(", ")}`, `Sent to: ${s.central.map(id => id.split("/").pop()).join(", ")}`) : s.missing.join(", ");
+    if (picks && able(s)) return `<label class="ls-line"><input type="checkbox" data-pick="${esc(s.target.path)}"${picked.has(s.target.path) ? " checked" : ""}><span>${esc(s.target.role || s.target.name)}<small>${esc(detail)}</small></span><em>${esc(text)}</em></label>`;
+    return `<div class="ls-line"><span>${esc(kit?.lineName ? kit.lineName(s) : s.target.name)}<small>${esc([kit?.lineName ? "" : KIND[s.target.kind], detail].filter(Boolean).join(" · "))}</small></span><em class="${tone}">${esc(text)}</em></div>`;
   }).join("")}</div>`;
   const able = s => !s.problem && (undoing ? s.ours : s.missing.length);
-  const work = () => states.filter(s => able(s) && (item !== "flow" || picked.has(s.target.path)));
+  const work = () => states.filter(s => able(s) && (!picks || picked.has(s.target.path)));
 
   async function check() {
     show(`<p>${T("지금 설정을 읽고 있습니다.", "Reading the current settings.")}</p>`);
     seen.clear();
-    states = await each(plan.targets, inspect);
-    if (!undoing) await each(states.filter(able), async s => volumes.set(s.target.path, await volumeOf(s.target)), 3);
-    if (item === "flow" && undoing) states.filter(able).forEach(s => picked.add(s.target.path));
+    states = await each(kit?.targets?.(undoing) || plan.targets, inspect);
+    if (!undoing && !kit) await each(states.filter(able), async s => volumes.set(s.target.path, await volumeOf(s.target)), 3);
+    if (kit?.pick) states.filter(able).filter(s => kit.pick(s, undoing)).forEach(s => picked.add(s.target.path));
+    else if (picks && (undoing || item === "activity" || kit?.pickAll)) states.filter(able).filter(s => undoing || !s.central?.length).forEach(s => picked.add(s.target.path));
+    if (kit && !undoing) return kit.form ? fill() : review();
     preview();
+  }
+
+  // Amounts first, then the exact changes. Only the second screen has the button that makes them.
+  function fill(problem) {
+    const blocked = states.filter(s => s.problem);
+    if (blocked.length === states.length) return first(say(blocked[0].problem));
+    show(`<p>${T("아직 아무것도 바뀌지 않았습니다.", "Nothing has changed yet.")}</p>${account ? `<p>${T("로그인한 계정", "Signed in as")}: ${esc(account)}</p>` : ""}${problem ? note(problem, "bad") : ""}
+      ${kit.form(states, picked, account)}${blocked.length ? note(T(`구독 ${blocked.length}개는 확인하지 못했습니다. `, `${blocked.length} subscription(s) could not be checked. `) + say(blocked[0].problem), "bad") : ""}
+      <div class="ls-acts">${button("review", T("바뀔 내용 보기", "Review the changes"), true)}${button("close", T("취소", "Cancel"))}</div>${facts()}`);
+  }
+  function review() {
+    if (states.length === 1 && states[0].problem) return first(say(states[0].problem));
+    const problem = kit.wrong(work());
+    if (problem) return kit.form ? fill(problem) : first(problem, work().length ? "bad" : "ok");
+    show(`<p>${T("아래 내용이 맞는지 확인하세요. 아직 아무것도 바뀌지 않았습니다.", "Check these changes. Nothing has changed yet.")}</p>${account ? `<p>${T("로그인한 계정", "Signed in as")}: ${esc(account)}</p>` : ""}
+      <h2>${T("바뀌는 내용", "What changes")}</h2>${kit.review(work())}
+      <div class="ls-acts">${button("go", T("확인하고 적용", "Confirm and apply"), true)}${kit.form ? button("fill", T("고치기", "Edit")) : ""}${button("close", T("취소", "Cancel"))}</div>${kit.form ? "" : facts()}`);
   }
 
   function preview() {
@@ -443,7 +496,11 @@
     const chosen = work();
     const blocked = states.filter(s => s.problem);
     if (blocked.length === states.length && states.length) return first(say(blocked[0].problem));
-    const lead = item === "flow" && todo.length
+    const lead = undoing && kit?.undoLead ? (todo.length ? kit.undoLead : kit.undoNothing)
+      : item === "activity" && todo.length
+      ? undoing ? T(`구독 ${chosen.length}개의 설정을 지웁니다.`, `The settings of ${chosen.length} subscription(s) will be deleted.`)
+        : T(`구독 ${chosen.length}개를 연결합니다. 아직 아무것도 바뀌지 않았습니다.`, `${chosen.length} subscription(s) will be connected. Nothing has changed yet.`)
+      : item === "flow" && todo.length
       ? undoing ? T(`흐름 기록 ${chosen.length}개를 지웁니다.`, `${chosen.length} flow log(s) will be deleted.`)
         : T(`켤 네트워크를 고르세요. ${chosen.length}개를 골랐습니다. 아직 아무것도 바뀌지 않았습니다.`, `Pick the networks. ${chosen.length} picked. Nothing has changed yet.`)
       : !todo.length
@@ -454,15 +511,27 @@
     const cut = plan.target_total > plan.targets.length
       ? note(T(`리소스 ${plan.target_total}개 중 ${plan.targets.length}개를 먼저 보여 줍니다. 끝난 뒤 다시 열면 이어서 합니다.`, `Showing ${plan.targets.length} of ${plan.target_total} resources.`)) : "";
     show(`<p>${esc(lead)}</p>${account ? `<p>${T("로그인한 계정", "Signed in as")}: ${esc(account)}</p>` : ""}${cut}
-      <h2>${T("바뀌는 내용", "What changes")}</h2>${lines()}${expected(chosen)}${item === "flow" && undoing && todo.length ? `<div class="ls-card" style="margin-top:12px"><label class="ls-line"><input type="checkbox" data-storage${dropStorage ? " checked" : ""}><span>${T("저장 계정과 그 안의 원본 기록도 지우기", "Also delete the storage accounts and the raw records in them")}<small>${T("되살릴 수 없습니다. 남는 흐름 기록이 쓰는 저장 계정은 지우지 않습니다.", "This cannot be undone. An account that another flow log uses is kept.")}</small></span></label></div>` : ""}${undoing || !todo.length ? "" : facts()}
-      <div class="ls-acts">${chosen.length ? button("go", undoing ? T("설정 지우기", "Delete the settings") : T("켜기", "Turn on"), true) : ""}
-      ${button("close", todo.length ? T("취소", "Cancel") : T("닫기", "Close"))}</div>`);
+      <h2>${T("바뀌는 내용", "What changes")}</h2>${item === "activity" && todo.length > 1 ? `<label class="ls-line ls-all"><input type="checkbox" data-all${chosen.length === todo.length ? " checked" : ""}><span>${T(`모두 고르기 (${todo.length}개)`, `Pick all (${todo.length})`)}</span></label>` : ""}${lines()}${undoing ? "" : centralPart()}${item === "activity" && blocked.length ? note(T(`구독 ${blocked.length}개는 확인하지 못했습니다. `, `${blocked.length} subscription(s) could not be checked. `) + say(blocked[0].problem), "bad") : ""}${expected(chosen)}${item === "flow" && undoing && todo.length ? `<div class="ls-card" style="margin-top:12px"><label class="ls-line"><input type="checkbox" data-storage${dropStorage ? " checked" : ""}><span>${T("저장 계정과 그 안의 원본 기록도 지우기", "Also delete the storage accounts and the raw records in them")}<small>${T("되살릴 수 없습니다. 남는 흐름 기록이 쓰는 저장 계정은 지우지 않습니다.", "This cannot be undone. An account that another flow log uses is kept.")}</small></span></label></div>` : ""}${undoing || !todo.length ? "" : facts()}
+      <div class="ls-acts">${chosen.length ? button("go", undoing ? kit?.undoButton || T("설정 지우기", "Delete the settings") : T("켜기", "Turn on"), true) : ""}
+      ${button("close", todo.length ? T("취소", "Cancel") : T("닫기", "Close"))}</div>${item === "activity" && (blocked.length || todo.length) ? commandPart() : ""}`);
+  }
+
+  // A log that goes to a central workspace needs no second copy when FDAI may read it there.
+  function centralPart() {
+    const found = [...new Set(states.filter(s => s.missing?.length).flatMap(s => s.central || []).map(id => id.toLowerCase()))];
+    if (!found.length) return "";
+    const group = place().id.split("/")[4];
+    const lines = found.map(id => `az role assignment create --assignee-principal-type ServicePrincipal --role "Log Analytics Reader" --scope "${id}" --assignee-object-id "$(az identity list -g "${group}" --query "[?contains(name, 'core')].principalId | [0]" -o tsv)"`);
+    return `${note(T("이미 다른 작업 영역으로 보내는 구독은 고르지 않았습니다. 그 작업 영역을 FDAI가 읽게 하면 한 번 더 보내지 않아도 됩니다. 그 작업 영역을 바꿀 수 없다면 골라서 여기로도 보내세요.", "Subscriptions that send the log to another workspace are not picked. If FDAI may read that workspace, no second copy is needed. If you cannot change that workspace, pick them to send the log here too."))}
+      <details><summary>${T("FDAI가 그 작업 영역을 읽게 하기", "Let FDAI read that workspace")}</summary>
+      <p>${T("필요한 역할: 그 작업 영역의 소유자 또는 사용자 액세스 관리자. 명령을 실행한 뒤 그 작업 영역이 있는 구독을 관제 범위에 넣거나, 판단 서비스의 FDAI_MANDATORY_WORKSPACE_IDS 값에 작업 영역 ID를 더하세요.", "Needed role: Owner or User Access Administrator on that workspace. After the command, add the subscription of that workspace to the monitoring scope, or add the workspace ID to FDAI_MANDATORY_WORKSPACE_IDS of the Core service.")}</p>
+      <pre>${esc(lines.join("\n"))}</pre><button type="button" class="ls-copy" data-act="copyNext">${T("복사", "Copy")}</button></details>`;
   }
 
   async function go() {
-    const todo = work();
+    const todo = kit && !undoing ? work().filter(kit.changes) : work();
     show(`<p>${T("먼저 누가 바꾸는지 기록합니다.", "Recording who makes the change.")}</p>`);
-    await record(undoing ? "undo_started" : "started", 0, 0);
+    await record(undoing ? "undo_started" : "started", 0, 0, kit?.details(todo, undoing));
     let done = 0;
     const problems = await each(todo, async state => {
       const problem = await (undoing ? turnOff(state) : turnOn(state)).catch(e => e.code || "failed");
@@ -472,11 +541,11 @@
     }, item === "flow" ? 1 : 4);
     const failed = problems.filter(Boolean);
     const changed = todo.length - failed.length;
-    const stays = item === "flow" && undoing && states.filter(able).length > changed;
+    const stays = picks && item !== "access" && undoing && states.filter(able).length > changed;
     const phase = !changed ? "failed" : undoing && !stays ? "undone" : "applied";
     const kept = item === "flow" && undoing && dropStorage && changed
       ? await deleteStorage([...new Set(todo.filter((s, i) => !problems[i]).map(s => s.target.region))]).catch(e => [e.code || "failed"]) : [];
-    const noted = await record(phase, changed, failed.length).then(() => true, () => false);
+    const noted = await record(phase, changed, failed.length, kit?.details(todo.filter((_, i) => !problems[i]), undoing)).then(() => true, () => false);
     tell(phase);
     const unsaved = noted ? "" : note(T("Azure 설정은 바뀌었지만 결과를 FDAI에 기록하지 못했습니다. 시작 기록은 남아 있습니다.", "Azure was changed, but FDAI could not record the result. The start is recorded."), "bad");
     if (!changed) {
@@ -485,35 +554,61 @@
     }
     const some = failed.length ? note(T(`${failed.length}개는 바꾸지 못했습니다. `, `${failed.length} could not be changed. `) + say(failed[0]), "bad") : "";
     const left = kept.length ? note(T(`저장 계정 ${kept.length}개는 지우지 못했습니다. `, `${kept.length} storage account(s) were not deleted. `) + say(kept[0]), "bad") : "";
-    show(`${note(undoing
+    const fine = todo.filter((_, i) => !problems[i]);
+    show(`${note(kit?.done ? (undoing ? kit.undone(changed) : kit.done(changed)) : undoing
       ? T(`설정 ${changed}개를 지웠습니다.`, `${changed} setting(s) deleted.`)
       : T(`설정 ${changed}개를 켜고 Azure에서 다시 읽어 확인했습니다.`, `${changed} setting(s) turned on and read back from Azure.`), "ok")}${some}${left}${unsaved}
-      <p>${undoing ? T("새 기록은 더 들어오지 않습니다.", "No new logs will arrive.")
+      <p>${kit ? kit.after(undoing, fine)
+        : undoing ? T("새 기록은 더 들어오지 않습니다.", "No new logs will arrive.")
         : item === "flow" ? T("첫 기록은 한두 시간 뒤에 들어옵니다. 허용할 인터넷 주소를 등록하지 않았다면 필수 관제 화면에서 등록하세요. 등록하지 않으면 나가는 통신을 모두 알립니다.", "The first records arrive in one to two hours. If no allowed internet addresses are listed yet, list them on the monitoring screen. Without them all outgoing traffic is reported.")
+        : item === "activity" ? T("첫 기록은 보통 몇십 분 안에 들어옵니다. 들어오면 구독 전체의 작업을 판단하기 시작하고, 필수 관제의 상태가 저절로 바뀝니다.", "The first records usually arrive within the hour. FDAI then judges the operations of the whole subscription, and the monitoring status changes by itself.")
         : T("첫 기록은 보통 몇십 분 안에 들어오고, Entra 기록은 최대 3일까지 걸릴 수 있습니다. 들어오면 필수 관제의 상태가 저절로 바뀝니다.", "The first logs usually arrive within the hour. Entra logs can take up to three days. The monitoring status then changes by itself.")}</p>
       <div class="ls-acts">${button("close", T("닫기", "Close"), true)}</div>`);
   }
 
   const ACT = {
-    sign: signIn, check, go,
+    sign: signIn, check, go, review, fill: () => fill(),
     back: () => first(),
     close: () => { window.close(); if (!window.closed) location.assign("/governance/rules?tab=watch"); },
     copy: async (el) => {
-      await navigator.clipboard.writeText(undoing ? command().off : command().on);
+      await navigator.clipboard.writeText(commandText());
+      el.textContent = T("복사했습니다", "Copied");
+    },
+    copyNext: async (el) => {
+      await navigator.clipboard.writeText(el.previousElementSibling.textContent);
       el.textContent = T("복사했습니다", "Copied");
     },
   };
   box.addEventListener("click", async event => {
     const el = event.target.closest("[data-act]");
     if (!el || el.disabled) return;
-    if (el.dataset.act !== "copy") el.disabled = true;
+    if (!el.dataset.act.startsWith("copy")) el.disabled = true;
     try { await ACT[el.dataset.act](el); } catch (error) { plan ? first(error.message) : show(note(error.message, "bad")); }
   });
+  box.addEventListener("input", event => {
+    const { amount } = event.target.dataset;
+    if (item !== "budget" || !(amount || "people" in event.target.dataset)) return;
+    kit.set(amount ? { amount, value: event.target.value } : { people: true, value: event.target.value });
+    if (amount && !picked.has(amount)) {
+      picked.add(amount);
+      box.querySelector(`[data-pick="${CSS.escape(amount)}"]`).checked = true;
+    }
+  });
   box.addEventListener("change", event => {
+    if ("amount" in event.target.dataset || "people" in event.target.dataset) return;
+    if (event.target.dataset.policy) { kit.set({ policy: event.target.dataset.policy, checked: event.target.checked }); return; }
     const { group, pick } = event.target.dataset;
     if ("storage" in event.target.dataset) { dropStorage = event.target.checked; return; }
+    if ("all" in event.target.dataset) {
+      states.filter(able).forEach(s => (event.target.checked ? picked.add(s.target.path) : picked.delete(s.target.path)));
+      preview();
+      box.querySelector("[data-all]")?.focus();
+      return;
+    }
     if (pick) {
       event.target.checked ? picked.add(pick) : picked.delete(pick);
+      // A redraw would take the click on the next button away from somebody who just typed an amount.
+      if (kit && !undoing) return;
       preview();
       box.querySelector(`[data-pick="${CSS.escape(pick)}"]`)?.focus();
       return;
@@ -529,20 +624,21 @@
     show(`<p>${T("설정을 읽고 있습니다.", "Reading the setup.")}</p>`);
     try {
       plan = await own("");
-      if (!plan.workspaces.length) {
+      if (!plan.workspaces.length && !kit) {
         show(note(plan.workspace_configured
           ? T("FDAI가 읽는 작업 영역을 리소스 목록에서 찾지 못했습니다. 관제 범위에 그 구독이 있는지 확인하세요.", "The workspace that FDAI reads is not in the resource list. Check that its subscription is monitored.")
           : T("기록을 받을 Log Analytics 작업 영역이 아직 정해지지 않았습니다. 환경 설정에서 먼저 정하세요.", "No Log Analytics workspace is set yet. Set it in the environment settings first."), "bad"));
         return;
       }
+      if (kit?.targets && !kit.targets(undoing).length) { show(note(kit.none)); return; }
       if (!plan.targets.length) { show(note(T("해당하는 리소스가 없습니다.", "There is no such resource."))); return; }
-      workspace = Math.min(Number(kept.workspace) || 0, plan.workspaces.length - 1);
+      workspace = Math.max(0, Math.min(Number(kept.workspace) || 0, plan.workspaces.length - 1));
       if (!plan.may_change) {
-        show(note(T("콘솔에 로그인한 기여자 이상만 켤 수 있습니다.", "Only a signed-in Contributor or higher can turn this on."), "bad") + commandPart());
+        show(note(kit ? kit.ownerOnly : T("콘솔에 로그인한 기여자 이상만 켤 수 있습니다.", "Only a signed-in Contributor or higher can turn this on."), "bad") + commandPart());
         return;
       }
       if (!plan.sign_in && !plan.cli_sign_in) {
-        show(note(T("이 콘솔에는 Microsoft 로그인 앱이 없습니다. 아래 명령을 쓰세요.", "This Console has no Microsoft sign-in app. Use the command below.")) + commandPart());
+        show(note(kit ? kit.noApp : T("이 콘솔에는 Microsoft 로그인 앱이 없습니다. 아래 명령을 쓰세요.", "This Console has no Microsoft sign-in app. Use the command below.")) + commandPart());
         return;
       }
       if (!cameBack) return first();

@@ -60,7 +60,12 @@ pub fn router() -> Router<AppState> {
 /// Returns `true` when Console v1 must enforce Entra / Easy Auth RBAC on pages and data APIs.
 /// Local developer mode (`FDAI_OPERATOR_API_DEV_MODE=1` or no Entra/Easy Auth configured) stays open.
 pub fn is_console_access_gate_enforced(state: &AppState) -> bool {
-    if state.trust_easy_auth {
+    is_gate_enforced(state.trust_easy_auth)
+}
+
+/// The same for work without a request, which holds no [`AppState`].
+pub(crate) fn is_gate_enforced(trust_easy_auth: bool) -> bool {
+    if trust_easy_auth {
         return true;
     }
     let dev_mode = std::env::var("FDAI_OPERATOR_API_DEV_MODE")
@@ -85,6 +90,7 @@ fn is_always_public_path(path: &str) -> bool {
             | "/readyz"
             | "/access-required"
             | "/setup/mail-approval"
+            | "/teams"
             | "/api/v1/auth/self"
             | "/api/v1/auth/access-requests/self"
             | "/api/v4/auth/self"

@@ -235,7 +235,7 @@ test("release Edition: six operating areas stay interactive and sample-only", as
   await navigation.getByRole("button", { name: /릴리스$/ }).click();
   await expect(page.getByRole("heading", { name: "릴리스", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "운영 절차 미리보기" })).toHaveCount(0);
-  await page.getByRole("button", { name: "승격 근거 검토" }).click();
+  await page.getByRole("button", { name: "단계 전환 근거 검토" }).click();
   await expect(page.getByRole("region", { name: "운영 절차 미리보기" })).toContainText("카나리");
   const compare = page.getByRole("region", { name: "버전 비교" });
   const baseVersion = compare.getByRole("combobox", { name: "기준 버전" });

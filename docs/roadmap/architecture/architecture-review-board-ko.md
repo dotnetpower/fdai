@@ -24,7 +24,7 @@ FDAI는 권한이 없는 Console과 GitOps/ChatOps 전달 경로를 사용하는
 승인, 실행, 검증, 복구, 감사, 학습을 담당합니다. 운영 온톨로지는 사실과 안전성을 뒷받침하는
 기반으로서 에이전트의 해석을 제한하지만, 권한을 부여하거나 직접 행동하지 않습니다.
 
-반복 가능한 이벤트는 T0 결정론적 규칙과 T1 검증된 재사용으로 해결하고, 남은 모호성만
+반복 가능한 이벤트는 T0 정해진 규칙과 T1 검증된 재사용으로 해결하고, 남은 모호성만
 T2 근거 기반 추론으로 보냅니다. 모든 변경은 risk-gate를 통과하고 중지, 롤백, 영향, 감사,
 독립적인 효과 검증 계약을 갖추며 shadow mode에서 시작합니다.
 
@@ -39,7 +39,7 @@ FDAI는 이를 **[Outcome-Driven Token Economics](llm-strategy-ko.md#비용-컨�
 
 | 문서 | 담당 범위 |
 |------|-----------|
-| [온톨로지 기반 에이전트 루프](architecture-review/ontology-agent-loop-ko.md) | 권위 있는 온톨로지 상태, 15개 에이전트 책임, 근거 분기, 결정론적 결합, 자율 검토 수준 |
+| [온톨로지 기반 에이전트 루프](architecture-review/ontology-agent-loop-ko.md) | 권위 있는 온톨로지 상태, 15개 에이전트 책임, 근거 분기, 규칙 기반 결합, 자율 검토 수준 |
 | [근거 및 권한](architecture-review/evidence-and-authority-ko.md) | 근거 레인, 담당자 연결, 위험, 예외, 승인 무결성, 결정 증적, 운영 종료 |
 | [전달 계획](architecture-review/delivery-plan-ko.md) | 의존성 순서에 따른 5개 작업 패키지, 첫 수직 경로, 검증 매트릭스 |
 | [구현 원장](../../roadmap-implementation/architecture/architecture-review-board.md) | 이 진입점의 현재 구현 범위, 추가 전용 이력, 남은 작업 |
@@ -62,7 +62,7 @@ FDAI는 이를 **[Outcome-Driven Token Economics](llm-strategy-ko.md#비용-컨�
 fdaictl check-arb-readiness
 ```
 
-프로덕션 승격 파이프라인은 검증에 실패하면 차단합니다.
+프로덕션 전환 파이프라인은 검증에 실패하면 차단합니다.
 
 ```bash
 fdaictl check-arb-readiness --require-production-ready
@@ -76,7 +76,7 @@ fdaictl check-arb-readiness --require-production-ready
 - Kafka 엔드포인트를 통한 Event Hubs, Container Apps, pgvector를 포함한 PostgreSQL Flexible
   Server, Key Vault 참조, Managed Identity, Log Analytics, Application Insights.
 - T0/T1/T2 컨트롤 루프, quality gate, 통합 risk-gate, 실행기, 감사, GitOps, HIL.
-- Shadow-before-enforce 제어를 적용하는 개발, 스테이징, 프로덕션 산출물 승격.
+- Shadow-before-enforce 제어를 적용하는 개발, 스테이징, 프로덕션 산출물 실제 적용 전환.
 - Day-zero 운영, 롤백, 관측성, 비용, 셀 기반 확장으로 전환하기 위한 측정 경로.
 
 ### 이번 결정에서 제외되는 범위
@@ -109,7 +109,7 @@ fdaictl check-arb-readiness --require-production-ready
 ## 검토 및 근거 모델
 
 [온톨로지 에이전트 루프](architecture-review/ontology-agent-loop-ko.md)는 모든 전이를 고정된
-판테온의 책임 에이전트에게 할당하고 `Change`, 컨텍스트, 근거, `DecisionCase`, 승인, 결과
+책임을 맡은 FDAI 에이전트에게 할당하고 `Change`, 컨텍스트, 근거, `DecisionCase`, 승인, 결과
 레코드에서 검토 상태를 파생합니다. [근거 및 권한 계약](architecture-review/evidence-and-authority-ko.md)은
 운영 근거 프로필, 담당자 슬롯, 위험 및 예외 레코드, 변경할 수 없는 결정 증적, 실패 동작,
 운영 종료 절차를 정의합니다.

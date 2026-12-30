@@ -50,6 +50,9 @@ fn groups<'a>(alerts: &'a [AlertMail<'a>]) -> Vec<Group<'a>> {
 
 /// "stapp01 · Storage account · rg-app", or the first names when there are many.
 fn places(group: &Group<'_>, lang: MailLang) -> String {
+    if let Some(health) = group.alerts.first().and_then(|alert| super::service_health::read(alert)) {
+        return health.subscriptions;
+    }
     let mut names: Vec<&str> = Vec::new();
     for alert in &group.alerts {
         let name = resource(alert.resource_id).name;

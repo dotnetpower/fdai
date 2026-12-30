@@ -20,7 +20,7 @@ translation_revised: 2026-12-27
 
 ## 설계 개요
 
-![설계 개요. 주요 단계는 정확한 principal 매니페스트, 결정론적 질문 집합, 변경 우선 선택, 후보 생성기, 결정론적 독립 검증, 인증된 의미 턴, 대화 보증, 인식론적 증명, 추가 전용 캠페인 원장입니다.](../../diagrams/generated/fdai-roadmap-interfaces-continuous-question-space-01.ko.svg)
+![설계 개요. 주요 단계는 정확한 principal 매니페스트, 규칙 기반 질문 집합, 변경 우선 선택, 후보 생성기, 규칙 기반 독립 검증, 인증된 의미 턴, 대화 보증, 인식론적 증명, 추가 전용 캠페인 원장입니다.](../../diagrams/generated/fdai-roadmap-interfaces-continuous-question-space-01.ko.svg)
 
 그림은 목표로 하는 질문 프로그램을 보여 줍니다. 현재 질문에 답하는 경로는 더 짧습니다.
 

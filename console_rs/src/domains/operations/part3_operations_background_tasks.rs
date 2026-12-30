@@ -3,28 +3,9 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) async fn api_operations_background_tasks(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let auth = auth_header_str(&headers);
-    let db_fut = async {
-        if state.db.is_configured() {
-            Some(ops_repo::fetch_background_tasks(&state.db).await)
-        } else {
-            None
-        }
-    };
-    let (up, db_fallback) =
-        tokio::join!(state.upstream.get_json("/background-tasks", auth), db_fut);
-    single_upstream_response(
-        &state,
-        "background-tasks",
-        "/background-tasks",
-        up,
-        db_fallback,
-        json!({ "read_only": true }),
-    )
+pub(super) async fn api_operations_background_tasks(State(state): State<AppState>) -> Response {
+    let read = ops_repo::fetch_background_tasks(&state.db);
+    database_response(&state, "background-tasks", read, json!({ "read_only": true })).await
 }
 
 pub(super) async fn api_operations_scheduled_continuations(State(state): State<AppState>) -> Response {
@@ -52,10 +33,9 @@ pub(super) async fn api_operations_onboarding(
             None
         }
     };
-    let (data_sources, iam_self, inbox, db_fallback) = tokio::join!(
+    let (data_sources, iam_self, db_fallback) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state.upstream.get_json("/iam/self", auth),
-        state.upstream.get_json("/notifications/inbox", auth),
         db_fut,
     );
     aggregate_upstream_response(
@@ -65,7 +45,6 @@ pub(super) async fn api_operations_onboarding(
         vec![
             ("data_sources", "/system/data-sources", data_sources),
             ("iam_self", "/iam/self", iam_self),
-            ("notifications_inbox", "/notifications/inbox", inbox),
         ],
         db_fallback,
         json!({

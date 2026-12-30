@@ -21,7 +21,7 @@
 
     // A stored resource state in words, or "" when the source did not report one.
     function govStateKo(raw) {
-      const s = String(raw || "").trim();
+      const s = String(raw || "").trim().replace(/^PowerState\//i, "");
       const low = s.toLowerCase();
       if (!low || low === "unknown" || s === "관측됨") return "";
       return {
@@ -39,48 +39,6 @@
       if (s < 3600) return `${Math.round(s / 60)}분 전`;
       if (s < 172800) return `${Math.round(s / 3600)}시간 전`;
       return `${Math.round(s / 86400)}일 전`;
-    }
-
-    // What one resource of the ontology is doing, how it is connected and what to look at first.
-    function govOntoSummaryKo(info) {
-      const out = [];
-      if (Number(info.violated) > 0) out.push(`위반한 규칙이 ${Number(info.violated)}건 있습니다. 규칙 탭에서 먼저 확인하세요.`);
-      if (info.state) out.push(`마지막으로 확인한 상태는 '${info.state}'입니다.`);
-      if (info.incoming != null && info.outgoing != null) {
-        const total = Number(info.incoming) + Number(info.outgoing);
-        out.push(total > 0
-          ? `들어오는 연결 ${Number(info.incoming)}건, 나가는 연결 ${Number(info.outgoing)}건이 있습니다.`
-          : "다른 리소스와 연결된 관계가 확인되지 않았습니다.");
-      } else if (info.relation) {
-        out.push(`${info.center || "중심 리소스"} 기준 관계: ${info.relation}.`);
-      }
-      if (info.stale && info.ago) out.push(`${info.ago}에 읽은 값이라 지금 상태와 다를 수 있습니다.`);
-      return out.join(" ");
-    }
-
-    // What one concept of the ontology schema allows.
-    function govConceptSummaryKo(info) {
-      const total = Number(info.incoming || 0) + Number(info.outgoing || 0);
-      return total > 0
-        ? `'${info.name}' 개념의 정의입니다. 다른 개념에서 들어오는 관계 ${Number(info.incoming || 0)}가지, 다른 개념으로 나가는 관계 ${Number(info.outgoing || 0)}가지를 허용합니다.`
-        : `'${info.name}' 개념의 정의입니다. 다른 개념과 허용된 관계가 아직 없습니다.`;
-    }
-
-    // What one allowed relation of the schema means, and whether real resources use it.
-    function govTripleSummaryKo(info) {
-      const real = info.count == null ? ""
-        : Number(info.count) > 0 ? ` 실제로 확인된 연결은 ${Number(info.count).toLocaleString("ko-KR")}건입니다.` : " 실제로 확인된 연결은 아직 없습니다.";
-      return `'${info.source}' 항목은 '${info.target}' 항목과 '${info.relation}' 관계로 연결할 수 있습니다.${real}`;
-    }
-
-    // Where the data of one lineage item comes from and where it goes.
-    function govLineageSummaryKo(info) {
-      const num = (v) => Number(v || 0).toLocaleString("ko-KR");
-      const head = info.group ? `'${info.name}' 묶음에 항목 ${num(info.children)}개가 들어 있습니다.` : `'${info.name}' 리소스의 데이터 흐름입니다.`;
-      const from = Number(info.from) > 0 ? `${num(info.from)}곳에서 데이터가 들어오고` : "데이터가 들어온 곳은 확인되지 않았고";
-      const to = Number(info.to) > 0 ? `${num(info.to)}곳으로 이어집니다.` : "이어지는 곳도 확인되지 않았습니다.";
-      const to2 = Number(info.from) > 0 && !(Number(info.to) > 0) ? "이어지는 곳은 확인되지 않았습니다." : to;
-      return `${head} ${from} ${to2}`;
     }
 
     // What one action type does now. An action that Core did not report has no known state.

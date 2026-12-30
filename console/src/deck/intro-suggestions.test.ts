@@ -36,7 +36,7 @@ describe("introSuggestions", () => {
   it("localizes starter questions for Korean operators", () => {
     expect(introSuggestions(snap([{ key: "eps", value: 4 }]), "ko")).toEqual([
       "현재 실행 중이 아닌 리소스를 보여줘.",
-      "권한이 있는 구독의 현재 서비스 상태 권고를 보여줘.",
+      "권한이 있는 구독의 현재 서비스 상태 공지를 보여줘.",
     ]);
   });
 });

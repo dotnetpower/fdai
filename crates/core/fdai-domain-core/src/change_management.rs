@@ -1,6 +1,6 @@
 //! Synthesized Pure-Rust Module (`change_management`).
 //! Layer: L6/L7 | Domain: autonomous_synth/change_management
-//! Goal: FDAI 상용 수준 Change Management 코어 엔진 — CR 상태 머신, 5대 결정론적 게이트,
+//! Goal: FDAI 상용 수준 Change Management 코어 엔진 — CR 상태 머신, 5대 규칙 기반 게이트,
 //! Freeze/Blackout/Maintenance 창 판정, 온톨로지 1~3홉 충돌 탐지, Active Incident Hold,
 //! Standard Change 자동 승인 적격성 및 Change Success Score 산출.
 #![deny(clippy::all)]

@@ -1693,7 +1693,7 @@
         },
         {
           "code": "DEVOPS-32-4",
-          "title_ko": "구성 드리프트를 적극적으로 추적하고 해결합니다.",
+          "title_ko": "기준과 달라진 설정을 적극적으로 추적하고 해결합니다.",
           "title_en": "We actively track and address configuration drift"
         },
         {
@@ -2468,7 +2468,7 @@
       "control_id": "DEVOPS:47",
       "code": "DEVOPS-47",
       "title": "Explain the objectives your team has set regarding the tracking and monitoring of configuration drift.",
-      "title_ko": "구성 드리프트에 대한 추적 및 모니터링과 관련하여 팀에서 설정한 목표를 설명합니다.",
+      "title_ko": "기준과 달라진 설정에 대한 추적 및 모니터링과 관련하여 팀에서 설정한 목표를 설명합니다.",
       "area": "Configuration Management",
       "area_ko": "구성 관리",
       "question_type": "multiSelect",
@@ -2491,17 +2491,17 @@
         },
         {
           "code": "DEVOPS-47-2",
-          "title_ko": "잠재적인 보안 문제를 모니터링하고 예기치 않은 구성 드리프트가 발생할 경우 경고를 발생시킬 수 있도록 합니다.",
+          "title_ko": "잠재적인 보안 문제를 모니터링하고 설정이 예기치 않게 기준과 달라질 경우 경고를 발생시킬 수 있도록 합니다.",
           "title_en": "We monitor for potential security issues and ensure that we can raise alerts if unexpected configuration drift occurs."
         },
         {
           "code": "DEVOPS-47-3",
-          "title_ko": "시스템 간 및 시스템 내 성능 지표를 사용하여 워크로드의 전체 또는 일부가 비정상 상태가 되거나 드리프트되는 때를 관찰할 수 있습니다.",
+          "title_ko": "시스템 간 및 시스템 내 성능 지표를 사용하여 워크로드의 전체 또는 일부가 비정상 상태가 되거나 기준에서 벗어나는 때를 관찰할 수 있습니다.",
           "title_en": "Inter and intra-system performance indicators allow us to observe when all or part of our workload becomes unhealthy or drifts."
         },
         {
           "code": "DEVOPS-47-4",
-          "title_ko": "드리프트가 발생하면 문제를 빠르게 감지하고 사용자 환경에 미치는 영향을 최소화하기 위한 프로세스가 마련되어 있습니다.",
+          "title_ko": "설정이 기준과 달라지면 문제를 빠르게 감지하고 사용자 환경에 미치는 영향을 최소화하기 위한 프로세스가 마련되어 있습니다.",
           "title_en": "When a drift occurs we detect the issue quickly and have processes in place to minimize the impact on the user experience."
         },
         {
@@ -2516,7 +2516,7 @@
       "control_id": "DEVOPS:48",
       "code": "DEVOPS-48",
       "title": "What methods does your team utilize for tracking configurations and managing any instances of configuration drift.​",
-      "title_ko": "팀은 구성을 추적하고 구성 드리프트 인스턴스를 관리하기 위해 어떤 방법을 사용하나요?",
+      "title_ko": "팀은 구성을 추적하고 기준과 달라진 설정을 관리하기 위해 어떤 방법을 사용하나요?",
       "area": "Configuration Management",
       "area_ko": "구성 관리",
       "question_type": "singleSelect",
@@ -3447,7 +3447,7 @@
         },
         {
           "code": "DEVOPS-65-3",
-          "title_ko": "약간의 저항에 직면해 있으며 향후 시도에서는 개선할 것을 권고합니다.",
+          "title_ko": "약간의 저항에 직면해 있으며 향후 시도에서는 개선할 것을 권장합니다.",
           "title_en": "We face some resistance and are advised to improve in future attempts."
         },
         {

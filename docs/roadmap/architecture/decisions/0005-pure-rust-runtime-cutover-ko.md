@@ -23,7 +23,7 @@ translation_revised: 2026-12-24
 ## 맥락
 
 초기 FDAI 프로토타입은 Python 3.12+와 FastAPI, Uvicorn, Pydantic, Alembic, uv, pytest,
-Ruff, mypy를 사용해 3계층 트러스트 라우터, 15개 에이전트 판테온, 운영 온톨로지, 다중
+Ruff, mypy를 사용해 3계층 트러스트 라우터, FDAI 에이전트 15종, 운영 온톨로지, 다중
 서비스 컨트롤 플레인을 검증했습니다. 플랫폼이 프로덕션 하드닝과 Distroless 배포 단계로
 진입하면서 세 가지 구조적 과제가 드러났습니다.
 
@@ -83,8 +83,8 @@ Cargo 워크스페이스**(`Cargo.toml` + `Cargo.lock`)로 운영합니다.
 
 ### 변하지 않는 경계
 
-- [FDAI 헌법](../fdai-constitution-ko.md)의 9대 원칙, 고정된 15개 에이전트 판테온, 3계층
-  트러스트 라우터(`T0` / `T1` / `T2`), 7대 실행 안전장치, 관찰 모드 우선 승격,
+- [FDAI 헌법](../fdai-constitution-ko.md)의 9대 원칙, 고정된 FDAI 에이전트 15종, 3계층
+  트러스트 라우터(`T0` / `T1` / `T2`), 7대 실행 안전장치, 관찰 모드 우선 실제 적용 전환,
   [ADR-0002](0002-independent-runtime-axes-ko.md)의 독립 런타임 축은 그대로 유지됩니다.
 - 단일 작성자 서비스 소유권, 클라우드 공급자 중립 어댑터(Azure 구현 대상, OPA/Rego
   코드형 정책, Terraform IaC, Event Hubs Kafka 와이어 프로토콜, PostgreSQL + pgvector),
@@ -95,7 +95,7 @@ Cargo 워크스페이스**(`Cargo.toml` + `Cargo.lock`)로 운영합니다.
 | 선택지 | 결과 |
 |--------|------|
 | 모든 백엔드 서비스에 Python 3.12+ 유지 | 대체되었습니다. 컨테이너 크기 증가, 런타임 타입 불일치, 15개 이상 배포판의 중복 패키징 부담이 큽니다. |
-| PyO3 바인딩 기반 Rust 코어 + Python 서비스 하이브리드 | 선택되지 않았습니다. FFI 경계 복잡도, 인터프리터 수명 주기 위험, 이중 도구 체인이 생기며 `deny.toml`에서 `pyo3`를 금지합니다. |
+| PyO3 연결 기반 Rust 코어 + Python 서비스 하이브리드 | 선택되지 않았습니다. FFI 경계 복잡도, 인터프리터 수명 주기 위험, 이중 도구 체인이 생기며 `deny.toml`에서 `pyo3`를 금지합니다. |
 | `event-ingest`만 Go로 점진 재작성 | 선택되지 않았습니다. 서비스 간 언어가 분열되면 공유 도메인 계약과 온톨로지 타입을 일관되게 유지하기 어렵습니다. |
 
 ## 영향

@@ -1,8 +1,8 @@
 ---
 title: Hub 관리형 수명 주기
 translation_of: hub-managed-lifecycle.md
-translation_source_sha: 1d265e9884fa1d9059af0548845c0695367b7d42
-translation_revised: 2026-12-26
+translation_source_sha: 20ed7e0ae9695228ea79c914a675a508c44b9775
+translation_revised: 2026-12-30
 ---
 # Hub 관리형 수명 주기
 
@@ -25,7 +25,7 @@ hub-and-spoke 모델을 따라 각 설치를 구독한 release channel과 고객
 
 ## 설계 한눈에 보기
 
-**FDAI Lifecycle Hub**는 설치본별 배포를 관리합니다. 릴리스 발행, 서명, 채널 승격, 회수를
+**FDAI Lifecycle Hub**는 설치본별 배포를 관리합니다. 릴리스 발행, 서명, 다음 채널로 전환, 회수를
 관리하도록 계획된 공급업체 앱인 **FDAI Release Hub**와는 별개입니다. Release Hub는
 Lifecycle Hub가 사용하는 릴리스 목록, 데이터 또는 피드인 **Release Catalog**를 제공합니다.
 카탈로그는 앱 이름이 아니라 기술적인 데이터 용어로 유지합니다. 초기 Release Hub는 CLI/API
@@ -34,11 +34,11 @@ Lifecycle Hub가 사용하는 릴리스 목록, 데이터 또는 피드인 **Rel
 
 | 관심사 | 결정 |
 |--------|------|
-| 제품과 설치 | 서명된 Release 하나가 모든 고객에게 쓰입니다. 설치마다 다른 것은 구성, 정책, 자기 환경에 대한 바인딩뿐입니다. |
+| 제품과 설치 | 서명된 Release 하나가 모든 고객에게 쓰입니다. 설치마다 다른 것은 구성, 정책, 자기 환경에 대한 연결뿐입니다. |
 | Hub 배치 | 연결된 고객마다 중앙 Hub cell을 두거나, 고객 경계 안에 온라인으로 동기화하거나 서명된 번들을 오프라인으로 가져오는 Target Hub를 둡니다. |
 | 원하는 상태 | 단일 목표 상태는 없습니다. Hub는 채널 구독, 버전 범위, 구성 개정, 제약 조건에서 목표를 도출합니다. |
 | 계획 계산 | Hub가 Lifecycle Plan을 계산합니다. 설치 에이전트는 최대 효과 경계를 로컬에서 도출하며, Plan은 그 경계를 좁힐 수만 있습니다. |
-| 설치 에이전트 | 워크로드용 수명 주기 에이전트는 클러스터 안에, 정확한 Terraform 계획용 인프라 에이전트는 실행 호스트에 둡니다. 둘 다 판테온 에이전트가 아닙니다. |
+| 설치 에이전트 | 워크로드용 수명 주기 에이전트는 클러스터 안에, 정확한 Terraform 계획용 인프라 에이전트는 실행 호스트에 둡니다. 둘 다 FDAI 에이전트가 아닙니다. |
 | 최초 설치 경계 | 로컬 Bootstrap은 서명 이미지를 사용해 AKS 또는 ACA에 FDAI Console을 배포할 수 있지만 설치본을 등록하거나 관리형 수명 주기 권한을 부여하지 않습니다. 클러스터 내부 Lifecycle Agent 경로로 이어질 수 있는 런타임은 AKS뿐입니다. |
 | 업그레이드 | 유지 관리 구간 안에서 자동으로 적용합니다. 구성 변경에는 승인된 변경 요청이, Azure 리소스 삭제나 교체에는 확인이 필요합니다. |
 | 데이터 경계 | Hub는 고객 워크로드의 자격 증명이나 운영 데이터를 보관하지 않습니다. Hub 자체의 제한된 서비스 ID와 서명 키는 고객 리소스를 변경할 권한을 주지 않습니다. 경계를 넘는 것은 수명 주기 메타데이터뿐입니다. |
@@ -56,7 +56,7 @@ Lifecycle Hub가 사용하는 릴리스 목록, 데이터 또는 피드인 **Rel
 리디렉션을 따라가지 않습니다. HTTP는 명시적인 루프백 호스트에서만 허용하며, 그 외에는
 HTTPS가 필요하며, 조회 실패를 다른 데이터로 대체하지 않습니다. 등록된 매니페스트는 빌드,
 이미지 가용성이나 배포 완료를 검증하지 않습니다. 연결 가능 여부는 키, 내보내기 데이터의
-고정 해시, 카탈로그 가져오기, Plan이나 승격을 승인하지 않으며, 저장한 주소로 Managed Identity의 연결 대상을 바꿀 수도 없습니다.
+고정 해시, 카탈로그 가져오기, Plan이나 단계 전환을 승인하지 않으며, 저장한 주소로 Managed Identity의 연결 대상을 바꿀 수도 없습니다.
 카탈로그 신뢰가 없으면 Updates와 Available releases 화면은 신뢰된 갱신기 결과 대신 등록 목록 조회 결과와 구성 안내를 표시합니다.
 [로컬 연결 참조](../../../lifecycle/hub/README.md#release-hub-connection)에서 설정과 복구 절차를 확인하세요.
 
@@ -164,28 +164,28 @@ Release에 스키마 기능이 없으면 기존 구성으로 대체하지 않고
 [구성 설계](lifecycle-configuration-ko.md#승인된-구성-키-설계와-검토)가 구현 전 검토,
 역할 분리, 기한과 명시적 버전 체인을 정의합니다.
 
-`HubStore.recompute_configuration`은 기존 설치 잠금 안에서 현재 승인된 공개 바인딩을
+`HubStore.recompute_configuration`은 기존 설치 잠금 안에서 현재 승인된 공개 연결을
 확인하고 해당 키만 실제 플래너와 검증기에 전달합니다. 기존 원격 카탈로그 재계산 API는
 서버가 명시적으로 제공한 `target_routes(..., configuration_candidates=...)` 조합 경계를
-통해 후보와 바인딩 버전을 소비할 수 있습니다. HTTP 본문에서 가져오지는 않습니다.
+통해 후보와 연결 버전을 소비할 수 있습니다. HTTP 본문에서 가져오지는 않습니다.
 이 호환 경계에서는 Entity 매핑, 봉인 키 분류와 수락된 이력을 독립적인 조합 입력으로
 유지합니다. 구성된 기본 경로는 `HubStore.recompute_persisted`를 사용합니다. 후보 주입 없이
 영구 저장된 활성 개정, 독립 승인된 Entity 매핑, 분류와 원본 수락 이력을 확인합니다.
 서버 시작은 패키지를 자동으로 가져오거나 활성화하지 않습니다.
 
-구성 Plan은 같은 트랜잭션에서 정확한 승인 바인딩 버전과 요청 다이제스트를 영구 저장합니다.
-만료, 교체나 회수 후에는 현재 Plan 조회를 보류합니다. 이전 공개 바인딩은 그대로
+구성 Plan은 같은 트랜잭션에서 정확한 승인 연결 버전과 요청 다이제스트를 영구 저장합니다.
+만료, 교체나 회수 후에는 현재 Plan 조회를 보류합니다. 이전 공개 연결은 그대로
 보존합니다. 원자적 가져오기 경로는 각 이전 패키지를 당시 수락한 정확한 키 버전과 증적으로
-검증하며 교체 키를 쓰지 않습니다. 바인딩이 없거나 검증할 수 없어도 이 새 구성 기능만
+검증하며 교체 키를 쓰지 않습니다. 연결이 없거나 검증할 수 없어도 이 새 구성 기능만
 보류하며 기존 등록과 계획은 호환성을 유지합니다. 명시적 Lifecycle Hub 스키마 개정 6은
 개정 1과 2의 추가 전용 구성 갱신, 개정 4의 고객 로컬 채널과 개정 5의 빈 워크로드 상태를
 보존합니다. 이전 실행 파일이 새 네이티브 소유권 근거를 해석하는 것도 차단합니다.
-등록, 공개 키 바인딩과 기존 원시 구성은 그대로 유지하며 Release Hub는 개정 1을 유지합니다.
+등록, 공개 키 연결과 기존 원시 구성은 그대로 유지하며 Release Hub는 개정 1을 유지합니다.
 
 실제 인증된 소스 API는 설치가 증명한 Entity 범위 요청과 승인, 전체 서명 컨테이너 가져오기,
 변경 요청 승인, 정확한 증적 활성화를 분리합니다. 수락한 체인 끝, 가져오기 기록과 감사는
 pin 카탈로그/설치 소유자의 같은 트랜잭션에 기록합니다. 가져오기, 승인과 활성화는 서로 다르며
-실행이나 승격 권한을 부여하지 않습니다.
+실행이나 단계 전환 권한을 부여하지 않습니다.
 [구성 설계](lifecycle-configuration-ko.md#원자적-가져오기와-구성-소비-설계와-검토)가 요청
 형식, 제한, 이력 신뢰와 구현 전 검토를 정의합니다.
 
@@ -267,7 +267,7 @@ UI는 이미 준비한 합성 설치본의 Plan을 계산합니다. 기존 검�
 
 ## 읽기 전용 입력 조회
 
-**Available releases**는 `GET /v1/catalog/releases`로 이미 수락한 카탈로그의 고정값, 서명, 만료를 외부 가져오기 없이 다시 검증합니다(`503` 사용 불가, 고정값 승인 및 가져오기 전에는 `catalog_not_imported_approve_pin_and_import` 반환). **Updates** 화면은 직접 조회, 정책 결정, **Review and apply**를 보여 줍니다([자동 카탈로그 채택](lifecycle-releases-and-channels-ko.md#자동-카탈로그-채택)). **Configuration packages**는 `GET /v1/configurations`로 값과 봉인된 식별자를 제외한 다이제스트, 개수, 시각, 설치본 참조만 표시하고 독립된 패키지 서명 출처 미기록을 명시합니다. **Confirmations**(`/confirmations`, `GET /v1/confirmations`, `POST /v1/installations/{installation_id}/plans/{plan_id}/confirmations/decision`)는 정확한 Plan 다이제스트(`sha256:<hex>`)에 바인딩된 Azure 리소스 교체, 삭제, 제거 요약을 표시하며 Plan이 변경되거나 대체되면 무효화합니다(`409 plan_digest_mismatch`). **Bundle import**(`/bundle-import`, `GET/POST /v1/bundle-imports`)는 오프라인 Target Hub 업그레이드 번들(`verify_and_import_upgrade_bundle`)의 벤더 체크섬 서명, 파일 SHA-256 체크섬, 이전 번들 계보, 연속 리콜 시퀀스, 고객 구성 서명을 검증하고 메타데이터 만료 시 리콜 롤오프 Plan만 허용하며 운영자 재정의 승격을 `shadow` 모드로 되돌린다는 경계를 안내합니다. **Commands**(`/commands`, `GET /v1/commands`, `POST /v1/installations/{installation_id}/commands`)는 만료 기한이 필수인 `suppression-window`, `authority-lowering`, `break-glass` 명령(`validate_lifecycle_command`)을 발행하며, 권한 상향 요청(`command_raises_authority`)을 거부하고 만료된 긴급(Break-glass) 재정의는 승인된 Git 구성 개정본으로 복원합니다. Agent 신원은 이 운영자 화면을 읽을 수 없으며, 세부 절차는 [운영자 가이드](../../runbooks/hub-lifecycle-operator-guide-ko.md)를 확인하세요.
+**Available releases**는 `GET /v1/catalog/releases`로 이미 수락한 카탈로그의 고정값, 서명, 만료를 외부 가져오기 없이 다시 검증합니다(`503` 사용 불가, 고정값 승인 및 가져오기 전에는 `catalog_not_imported_approve_pin_and_import` 반환). **Updates** 화면은 직접 조회, 정책 결정, **Review and apply**를 보여 줍니다([자동 카탈로그 채택](lifecycle-releases-and-channels-ko.md#자동-카탈로그-채택)). **Configuration packages**는 `GET /v1/configurations`로 값과 봉인된 식별자를 제외한 다이제스트, 개수, 시각, 설치본 참조만 표시하고 독립된 패키지 서명 출처 미기록을 명시합니다. **Confirmations**(`/confirmations`, `GET /v1/confirmations`, `POST /v1/installations/{installation_id}/plans/{plan_id}/confirmations/decision`)는 정확한 Plan 다이제스트(`sha256:<hex>`)에 연결된 Azure 리소스 교체, 삭제, 제거 요약을 표시하며 Plan이 변경되거나 대체되면 무효화합니다(`409 plan_digest_mismatch`). **Bundle import**(`/bundle-import`, `GET/POST /v1/bundle-imports`)는 오프라인 Target Hub 업그레이드 번들(`verify_and_import_upgrade_bundle`)의 벤더 체크섬 서명, 파일 SHA-256 체크섬, 이전 번들 계보, 연속 리콜 시퀀스, 고객 구성 서명을 검증하고 메타데이터 만료 시 리콜 롤오프 Plan만 허용하며 운영자 재정의 실제 적용 전환을 `shadow` 모드로 되돌린다는 경계를 안내합니다. **Commands**(`/commands`, `GET /v1/commands`, `POST /v1/installations/{installation_id}/commands`)는 만료 기한이 필수인 `suppression-window`, `authority-lowering`, `break-glass` 명령(`validate_lifecycle_command`)을 발행하며, 권한 상향 요청(`command_raises_authority`)을 거부하고 만료된 긴급(Break-glass) 재정의는 승인된 Git 구성 개정본으로 복원합니다. Agent 신원은 이 운영자 화면을 읽을 수 없으며, 세부 절차는 [운영자 가이드](../../runbooks/hub-lifecycle-operator-guide-ko.md)를 확인하세요.
 
 ## 명시적으로 선택하는 설치 Agent 통신
 
@@ -627,7 +627,7 @@ Agent에 고정된 키 ID를 그대로 반환하는지 확인하세요.
 
 | 개념 | 정의 | 소유자 | 변경 방법 | 위치 |
 |------|------|--------|-----------|------|
-| 제품 | 모든 고객에게 동일한 서명된 Release로 제공되는 FDAI 자체 | 공급업체 | Release 파이프라인, 채널 승격, 회수 | Release 카탈로그 |
+| 제품 | 모든 고객에게 동일한 서명된 Release로 제공되는 FDAI 자체 | 공급업체 | Release 파이프라인, 다음 채널로 전환, 회수 | Release 카탈로그 |
 | 설치 | 고객 경계 하나 안에 있는 FDAI 배포 하나로, Apollo의 Environment에 해당합니다. 고객은 여러 설치를 가질 수 있습니다. | 고객 | 등록, 채널 구독, Entity 설정 | Hub의 `installation` 및 `entity` 테이블 |
 | 구성 | 설치 하나에 대해 원하는 값인 Environment Config와 Entity 재정의 블록입니다. 권한은 절대 담지 않습니다. | 고객 | 고객 Git의 검토된 병합을 서명된 패키지로 전달 | 고객 Git, 이어서 Hub 구성 테이블 |
 | 런타임 상태 | 설치가 실제로 실행하고 관측하는 것: 보고 상태, 증적, 정책과 권한 상태, 운영 데이터 | 설치 | 에이전트와 관리되는 권한 경로만 | 설치 저장소. Hub는 수명 주기 메타데이터만 봅니다. |
@@ -635,14 +635,14 @@ Agent에 고정된 키 ID를 그대로 반환하는지 확인하세요.
 ## 설계와 비판 검토
 
 **초기 설계:** 중앙 컨트롤 플레인이 고객마다 원하는 상태 하나를 저장하고, 5계층 재정의 스택이
-구성을 결정하며, 새로운 배포, 구성, 드리프트, 정책 에이전트가 롤아웃을 실행합니다.
+구성을 결정하며, 새로운 배포, 구성, 차이 확인, 정책 에이전트가 롤아웃을 실행합니다.
 
 **비판 검토:**
 
 - Apollo는 환경별 목표 상태를 하나만 두지 않습니다. 제품은 release channel과 제약 조건을
   따르며 목표는 그로부터 도출됩니다
   ([Apollo overview](https://www.palantir.com/docs/apollo/core/overview)).
-- 판테온은 고정되어 있습니다. 자신이 실행되는 런타임을 업그레이드하는 에이전트는 순환 의존성도
+- FDAI 에이전트는 고정되어 있습니다. 자신이 실행되는 런타임을 업그레이드하는 에이전트는 순환 의존성도
   만듭니다.
 - 정확한 계획을 만드는 중앙 엔진에는 모든 고객의 Azure 자격 증명이 필요하며, 규제 고객은 이를
   금지합니다.
@@ -650,7 +650,7 @@ Agent에 고정된 키 ID를 그대로 반환하는지 확인하세요.
 - 오프라인 사이트는 중앙 서비스를 폴링할 수 없습니다.
 
 **수정된 계약:** Hub는 조율만 합니다. 실제로 무엇이 바뀔 수 있는지는 서명된 산출물과 설치 쪽
-에이전트가 결정합니다. 권한은 정책과 승격 레지스트리에 남고, 오프라인 사이트는 자체 Target Hub를
+에이전트가 결정합니다. 권한은 정책과 단계 전환 레지스트리에 남고, 오프라인 사이트는 자체 Target Hub를
 운영합니다.
 
 ## Apollo 개념과 FDAI 용어
@@ -675,7 +675,7 @@ Agent에 고정된 키 ID를 그대로 반환하는지 확인하세요.
 
 | 구성 요소 | 실행 위치 | 신원 | 보관하는 것 | 보관하지 않는 것 |
 |-----------|-----------|------|-------------|------------------|
-| FDAI Release Hub | 공급업체 | 오프라인으로 보관하는 공급업체 release 키 | Release Catalog: 서명된 Release, 채널 구성원, 회수, 승격 파이프라인 | 고객 데이터 |
+| FDAI Release Hub | 공급업체 | 오프라인으로 보관하는 공급업체 release 키 | Release Catalog: 서명된 Release, 채널 구성원, 회수, 실제 적용 전환 파이프라인 | 고객 데이터 |
 | Lifecycle Hub | 중앙 Hub cell 또는 Target Hub | Hub 서비스 신원. 승인자는 고객의 Entra ID로 로그인합니다. | 설치 설정, 가져온 구성 패키지, 보고 상태, Plan, 제약 조건 결과, 감사 | Azure 자격 증명, 비밀 값, 평문 봉인 값, 운영 데이터 |
 | 수명 주기 에이전트 | 설치의 AKS 클러스터, 전용 네임스페이스 | FDAI 네임스페이스에서만 Kubernetes 권한을 가진 워크로드 신원 | 생성한 워크로드 매니페스트와 워크로드 증적 | Azure 쓰기 신원, 실행기 신원 |
 | 인프라 에이전트 | 기존 실행 호스트 | 기존 배포 관리 ID | 정확한 Terraform 계획, Foundation 상태, 인프라 증적 | 실행기 신원, 운영 데이터 |
@@ -740,7 +740,7 @@ Entity이고, 보고 상태만 있는 Entity는 비관리 Entity입니다. 보�
 
 ### Lifecycle Plan
 
-Plan 유형은 설치, 업그레이드, 구성 변경, 회수 roll-off(회수된 Release에서 벗어나기), 드리프트
+Plan 유형은 설치, 업그레이드, 구성 변경, 회수 roll-off(회수된 Release에서 벗어나기), 차이
 조정, 제거입니다. 제거에는 항상 운영자 확인이 필요합니다. 각 Plan은 대상 설치, Hub 키 epoch,
 계산의 근거가 된 보고 상태 다이제스트, 설치별로 증가하는 순번, 펜싱 세대, 목표 Release, 구성
 개정, Entity 집합, 제약 조건 결과, 범위를 좁히는 효과 경계, 만료 시각을 명시합니다. 에이전트는
@@ -793,7 +793,7 @@ Release가 허용하는 경우 완료된 단계를 역순으로 보상하고, �
 | 제품 의존성과 스키마 범위 | Release 메타데이터 | 호환되지 않는 업그레이드와 롤백 |
 | 산출물 가용성 | 설치 레지스트리 | 이미지가 경계 안에 없는 Plan |
 | 재정의 적용 범위 | 고객 | 일치하는 재정의 블록이 없는 Release |
-| 데이터 상주 | Environment Config | 허용 범위 밖에서 데이터를 처리하는 Release나 모델 바인딩 |
+| 데이터 상주 | Environment Config | 허용 범위 밖에서 데이터를 처리하는 Release나 모델 연결 |
 | 회수 | 공급업체 | 회수된 Release의 제안. 회수는 roll-off도 시작합니다. |
 | 파괴적 변경 | 헌법 | 확인 전까지 기존 Azure 리소스의 삭제나 교체 |
 
@@ -804,23 +804,23 @@ Release가 허용하는 경우 완료된 단계를 역순으로 보상하고, �
 > `NoEligibleRelease`를 반환합니다. 물리적 단계 펜싱, 로컬 승인 증적 및 실제 설치 검증은 별도로
 > 유지됩니다.
 
-### 실패, 드리프트, 조정
+### 실패, 차이, 조정
 
 - 실패한 Plan은 해당 Entity에 자동 억제 구간을 둡니다. 실패가 설정된 임계값을 넘으면 Apollo처럼
   설치 전체를 억제합니다. 스키마 범위가 허용하면 이전 Release로 롤백하는 Plan이 실행되고,
   그렇지 않으면 설치를 운영자 판단까지 보류합니다.
-- 수명 주기 드리프트는 보고 상태와 원하는 입력의 차이입니다. Deployment를 수동으로 바꾸거나
-  Terraform refresh에서 드리프트가 발견된 경우가 해당합니다. Hub는 다음 일치하는 구간에 조정
+- 수명 주기 차이는 보고 상태와 원하는 입력의 차이입니다. Deployment를 수동으로 바꾸거나
+  Terraform refresh에서 차이가 발견된 경우가 해당합니다. Hub는 다음 일치하는 구간에 조정
   Plan을 발행합니다.
 - Hub는 보고 상태, Entity 설정, 구성 개정, 채널 구성원, 회수가 바뀔 때와 Plan이 정해진 임계
   시간보다 오래 차단될 때 Plan을 다시 계산합니다.
 
-> **구현된 Deployment 드리프트 조정 경계:** 대기 중인 Plan이 없을 때 수명 주기 에이전트는 범위 내
+> **구현된 Deployment 차이 조정 경계:** 대기 중인 Plan이 없을 때 수명 주기 에이전트는 범위 내
 > 실제 Deployment를 기록된 정상 렌더링과 비교하고, 스테이징된 `available_artifact_digests`를 보존한
-> 채 드리프트가 발생한 Entity를 관측된 이미지 다이제스트와 함께 `degraded` 상태로 보고합니다.
+> 채 차이가 발생한 Entity를 관측된 이미지 다이제스트와 함께 `degraded` 상태로 보고합니다.
 > `plan_next`는 관리 대상 Entity가 비정상 상태이거나 실행 중인 Release 매니페스트 밖의 산출물
 > 다이제스트를 보고하면 유지 관리 구간 밖에서는 `Waiting` 상태로 대기하고, 다음 일치하는 구간에서
-> 현재 Release에 대한 서명된 `drift-reconciliation` Plan을 발급합니다. Terraform refresh 드리프트와
+> 현재 Release에 대한 서명된 `drift-reconciliation` Plan을 발급합니다. Terraform refresh 차이와
 > 실제 AKS 검증은 별도로 유지됩니다.
 
 ### 명령과 재정의
@@ -856,7 +856,7 @@ Apollo에는 런타임 재정의 계층이 없습니다. 가장 가까운 개념
   객체만 별도로 다루며 상위 네임스페이스는 소유하지 않습니다. 태그 권한이 있는 누구나
   붙일 수 있으므로 `fdai:managed=true` 태그는 탐색 단서일 뿐입니다.
 - 운영 루프는 소유가 증명된 FDAI 리소스를 대상으로 하는 작업을 제안하지 않으며, 위험 게이트는
-  그런 대상을 차단합니다. Heimdall은 여전히 그 리소스의 드리프트를 참고 증거로 보고할 수 있습니다.
+  그런 대상을 차단합니다. Heimdall은 여전히 그 리소스의 기준과 달라진 설정을 참고 증거로 보고할 수 있습니다.
 - 수명 주기 에이전트는 권한이 있는 이벤트를 게시하지 않습니다. Saga는 수명 주기 증적을 증거
   참조로만 인용할 수 있습니다.
 - `ProvenFoundationOwnershipRegistry`는 검증된 서명 Foundation 생성 증적과 일치하는 Terraform 상태
@@ -868,10 +868,10 @@ Apollo에는 런타임 재정의 계층이 없습니다. 가장 가까운 개념
 
 | 요구사항 | 설계가 충족하는 방법 | 확인 방법 |
 |----------|----------------------|-----------|
-| 데이터를 국내에 유지 | Target Hub와 설치를 Korea Central에 두고, Hub는 메타데이터만 저장합니다 | Azure Policy 허용 위치와 보고된 바인딩 범위 |
+| 데이터를 국내에 유지 | Target Hub와 설치를 Korea Central에 두고, Hub는 메타데이터만 저장합니다 | Azure Policy 허용 위치와 보고된 연결 범위 |
 | 해외 엔드포인트 금지 | 허용 목록에 있는 카탈로그 동기화 또는 오프라인 번들 | 이그레스 방화벽 로그와 [네트워크 매트릭스](network-connectivity-matrix-ko.md) |
-| 승인된 모델 엔드포인트만 사용 | Environment Config의 모델 바인딩 허용 목록과 상주 제약 조건 | 시작 시 바인딩 검증 |
-| PTU 필수 | 용량 유형이 `ptu`인 모델 바인딩 | Settings의 모델 인벤토리 |
+| 승인된 모델 엔드포인트만 사용 | Environment Config의 모델 연결 허용 목록과 상주 제약 조건 | 시작 시 연결 검증 |
+| PTU 필수 | 용량 유형이 `ptu`인 모델 연결 | Settings의 모델 인벤토리 |
 | 격리된 네트워크 | 프라이빗 엔드포인트를 쓰고, 에이전트는 경계 안의 Target Hub를 폴링합니다 | 네트워크 매트릭스 시나리오 |
 | 데이터에 대한 중앙 접근 금지 | Target Hub를 경계 안에 둡니다. 중앙 cell도 운영 데이터는 보관하지 않고 봉인된 식별자만 보관합니다. | Hub 데이터 모델 검토와 감사 |
 
@@ -943,7 +943,7 @@ cell이 다른 고객의 cell에 영향을 줄 수 없습니다.
 현재는 Terraform 애플리케이션 단계가 워크로드를 만듭니다. Hub 경로는
 [워크로드 렌더링 마이그레이션](#워크로드-렌더링-마이그레이션)에 정의한 대로 네임스페이스 범위의
 워크로드 객체 생성을 수명 주기 에이전트로 옮깁니다. Azure 리소스, 클러스터 범위 객체, 권한을
-부여하는 역할 바인딩은 Terraform에 남습니다.
+부여하는 역할 연결은 Terraform에 남습니다.
 
 ## 애플리케이션 워크로드의 네이티브 최초 생성
 
@@ -1025,7 +1025,7 @@ cell이 다른 고객의 cell에 영향을 줄 수 없습니다.
    상태 이외의 `managedFields`가 없는 기존 객체는 이 정확한 개발 승인에서만 허용합니다. 단일
    `Terraform` 또는 `HashiCorp` provider manager도 허용하며, 다른 manager는 충돌로 처리합니다.
    상태만 바뀌어 리소스 버전이 달라지면 UID와 상태 이외의 소스 다이제스트가 정확히 같을 때만
-   최신 버전을 다시 바인딩합니다.
+   최신 버전을 다시 연결합니다.
    기존 Deployment는 인수와 이후의 모든 정확한 UID 업데이트에서 불변 selector를 유지하고 그 일치 label을 목표 Pod 템플릿에 복사합니다.
    UID나 필드 관리자가 충돌하면 변경 전에 중지합니다. 중단되면 정확한 anchor 소유 표시가
    있는 객체만 복구하고 UID 조건 롤백으로 보존한 매니페스트를 복원하며, 인수하지 않은
@@ -1154,7 +1154,7 @@ DB 테이블이나 최소 읽기 버전 변경은 추가하지 않습니다.
 
 Kubernetes 신원에는 승인된 Deployment와 내부 Service에 대한 네임스페이스 범위의
 `get`, `create`, `patch`, `delete`가 필요합니다. 서버 사전 실행도 해당 쓰기 권한을
-사용합니다. 초기 생성은 권한이나 역할 바인딩을 추가하지 않습니다. 갱신은 필드 관리자
+사용합니다. 초기 생성은 권한이나 역할 연결을 추가하지 않습니다. 갱신은 필드 관리자
 소유권을 강제로 가져오거나 새 갱신 권한을 요구하지 않고 UID와 리소스 버전을 검사하는
 JSON Patch를 사용합니다. 생성 응답을
 잃으면 검토가 필요합니다. 재시작 후 증명 생성을 마칠 수 있는 경우는 API가 부여한 원래
@@ -1193,7 +1193,7 @@ Lifecycle Plan이나 워크로드 효과가 아닙니다. 현재 유효한
    전환이 중단되면 실패를 반환하기 전에 이전 바이트를 복원합니다. 완료된 요청을 정확히
    재시도하면 다시 쓰지 않고 기존 증적을 반환합니다.
 5. 로컬 커밋이 끝나면 Agent는 서명된 승인, 로컬 완료 증적, 전체 네이티브 승인과 새 보고
-   상태를 Agent에 바인딩된 `Agent.Access` 워크로드 신원으로
+   상태를 Agent에 연결된 `Agent.Access` 워크로드 신원으로
    `POST /v1/installations/{installation_id}/native-transition-completion`에 보냅니다.
    Hub는 설치 행 하나를 잠근 상태에서 전환 및 증적 다이제스트, 이전 및 새 범위, 실행 신원,
    기존 객체의 권위 있는 UID, 전체 객체 범위, 정확한 이전 관리 Entity 집합, 새 빈 Entity
@@ -1239,7 +1239,7 @@ Plan은 기존 혼합 범위 파이프라인으로 7개를 인수하고 9개를 
 하나(`infra/runtimes/aks/workloads`)를 적용합니다. 이 루트는 세 종류의 객체를 만듭니다.
 
 - 각 워크로드와 예약 작업의 네임스페이스 범위 Kubernetes 객체
-- 클러스터 범위 Kubernetes 객체와 FDAI 신원에 접근 범위를 부여하는 역할 바인딩
+- 클러스터 범위 Kubernetes 객체와 FDAI 신원에 접근 범위를 부여하는 역할 연결
 - Azure 리소스: 페더레이션 ID 자격 증명, API Management 브라우저 게이트웨이와 네트워크 보안 규칙
 
 ### 설계와 비판 검토
@@ -1266,20 +1266,20 @@ Plan은 기존 혼합 범위 파이프라인으로 7개를 인수하고 9개를 
 | 객체 | 범위 | 소유자 |
 |------|------|--------|
 | Deployment, HorizontalPodAutoscaler, PodDisruptionBudget, NetworkPolicy, 내부 Service, CronJob | FDAI 네임스페이스 | 수명 주기 에이전트 |
-| ServiceAccount, 환경 ConfigMap, SecretProviderClass와 부트스트랩 Secret, 마이그레이션 신원 바인딩 | FDAI 네임스페이스 | 인프라 선행 조건 루트. 워크로드 소유권을 넘긴 뒤에도 Terraform이 이 객체를 계속 소유하고, 시작 후에는 CSI가 Secret 데이터를 동기화합니다 |
-| Operator API와 Document Ingestion API의 외부 LoadBalancer Service | FDAI 네임스페이스 | 인프라 에이전트. API Management가 이 주소에 바인딩되기 때문입니다 |
+| ServiceAccount, 환경 ConfigMap, SecretProviderClass와 부트스트랩 Secret, 마이그레이션 신원 연결 | FDAI 네임스페이스 | 인프라 선행 조건 루트. 워크로드 소유권을 넘긴 뒤에도 Terraform이 이 객체를 계속 소유하고, 시작 후에는 CSI가 Secret 데이터를 동기화합니다 |
+| Operator API와 Document Ingestion API의 외부 LoadBalancer Service | FDAI 네임스페이스 | 인프라 에이전트. API Management가 이 주소에 연결되기 때문입니다 |
 | 실행기의 외부 스케일용 Role과 RoleBinding | FDAI 밖의 지정된 대상 네임스페이스 | 인프라 에이전트. 권한을 부여하기 때문입니다 |
 | 네임스페이스, 인벤토리 조회용 ClusterRole과 ClusterRoleBinding | 클러스터 | 인프라 에이전트 |
 | 페더레이션 ID 자격 증명, API와 작업을 포함한 API Management 브라우저 게이트웨이, 네트워크 보안 규칙 | Azure | 인프라 에이전트 |
 
-수명 주기 에이전트는 역할 바인딩을 만들거나 바꾸지 않습니다. 따라서 워크로드 적용으로 어떤
+수명 주기 에이전트는 역할 연결을 만들거나 바꾸지 않습니다. 따라서 워크로드 적용으로 어떤
 신원의 접근 범위도 넓어지지 않습니다.
 
 수명 주기 에이전트가 같은 필드를 두고 다른 쓰기 주체와 다투지 않도록 두 가지 규칙을 둡니다.
 
 - **FDAI 네임스페이스 안에서는 실행기 효과를 쓰지 않습니다.** 기존 경로에서는 격리된 실행기가
   FDAI 네임스페이스의 Deployment를 패치하고 스케일하며 파드를 삭제할 수 있습니다. Hub 경로에서는
-  인프라 에이전트가 이 역할을 바인딩하지 않습니다. 수명 주기 에이전트가 그 변경을 되돌리게 되고,
+  인프라 에이전트가 이 역할을 연결하지 않습니다. 수명 주기 에이전트가 그 변경을 되돌리게 되고,
   [운영 루프와의 분리](#운영-루프와의-분리)에 따라 운영 루프는 FDAI 소유 리소스를 대상으로 삼으면
   안 되기 때문입니다. 그 결과 Hub 경로에서는 파드 재시작이나 Deployment 스케일 같은 Kubernetes
   ActionType을 FDAI 자신의 워크로드에 쓸 수 없습니다. 다른 네임스페이스의 실행기 스케일 대상은
@@ -1297,23 +1297,23 @@ Plan은 기존 혼합 범위 파이프라인으로 7개를 인수하고 9개를 
 |------|------|------|---------------|
 | Release의 워크로드 템플릿 | 구성 요소별 이미지, 명령, 포트, 프로브, 보안 컨텍스트, 사이드카, 기본 크기, 값 출처가 지정된 환경 키 | 공급업체 Release 키 | 다이제스트 |
 | Entity 재정의 값 | 템플릿 한도 안의 레플리카, CPU, 메모리 | 고객 구성 키 | 값 |
-| 설치 바인딩 | 신원의 클라이언트 ID와 리소스 ID, 컨테이너 레지스트리 로그인 서버, Kafka와 PostgreSQL 엔드포인트, Event Hubs 토픽 이름, Key Vault 이름, 비밀 이름, 설치와 사용권 바인딩, 로컬에서 복호화한 봉인 식별자 | 설치 키 | 다이제스트만 |
+| 설치 연결 | 신원의 클라이언트 ID와 리소스 ID, 컨테이너 레지스트리 로그인 서버, Kafka와 PostgreSQL 엔드포인트, Event Hubs 토픽 이름, Key Vault 이름, 비밀 이름, 설치와 사용권 연결, 로컬에서 복호화한 봉인 식별자 | 설치 키 | 다이제스트만 |
 
-설치 바인딩은 인프라 에이전트가 자기 단계를 마친 뒤 설치 안에서 작성합니다. 자기 Terraform
+설치 연결은 인프라 에이전트가 자기 단계를 마친 뒤 설치 안에서 작성합니다. 자기 Terraform
 루트의 출력값과, [수명 주기 구성](lifecycle-configuration-ko.md#값-분류)에 정의된 대로 구성
 패키지에서 복호화한 봉인 식별자를 합칩니다. 템플릿의 각 환경 항목은 값 출처를 리터럴, 구성 키,
-바인딩 키 중 하나로
+연결 키 중 하나로
 선언합니다. 렌더러는 알 수 없는 키와 다른 값 출처를 거부합니다. 그래서 템플릿은 엔드포인트를
-담을 수 없고, Plan에는 바인딩 값이 필요하지 않습니다.
+담을 수 없고, Plan에는 연결 값이 필요하지 않습니다.
 
 ### 업그레이드 Plan의 단계
 
-1. **인프라:** 인프라 에이전트가 Azure 리소스, 클러스터 범위 객체, 역할 바인딩, 외부 Service에
+1. **인프라:** 인프라 에이전트가 Azure 리소스, 클러스터 범위 객체, 역할 연결, 외부 Service에
    대해 추가와 제자리 변경만 적용하고, 목표 Release의 모든 워크로드와 작업에 대한 페더레이션 ID
-   자격 증명을 만듭니다. 그런 다음 설치 바인딩과 그 증적을 기록합니다. 공용 인프라 루트는
+   자격 증명을 만듭니다. 그런 다음 설치 연결과 그 증적을 기록합니다. 공용 인프라 루트는
    `enable_document_ingestion_workloads`로 선행 조건과 문서 인제스트 Container Apps를 분리합니다.
    기본값은 계속 `true`입니다. Hub 관리형 설치는 검토한 정확한 계획에서만 `false`로 설정해 신원,
-   스토리지, 비공개 엔드포인트, 역할 바인딩을 수렴시키면서 두 번째 워크로드 렌더러를 만들지 않습니다.
+   스토리지, 비공개 엔드포인트, 역할 연결을 수렴시키면서 두 번째 워크로드 렌더러를 만들지 않습니다.
    기존 설치는 별도 remote state key를 사용하는 `infra/hub-stewardship-prerequisites` 전용 루트를
    사용합니다. 이 루트는 기존 ACR, Key Vault, Event Hubs, Log Analytics, VNet, AKS 리소스를
    조회하고 전용 Operator API 신원과 명령 신원을 포함한 워크로드 신원 6개 및 페더레이션 자격
@@ -1368,7 +1368,7 @@ Release에 새로 추가된 워크로드는 1단계에서 페더레이션 ID 자
   허용되는 유일한 삭제입니다.
 
 1. **관찰 비교:** 에이전트는 객체를 렌더링해 쓰기 없이 실행 중인 객체와 비교합니다. 서버 기본값과
-   바인딩 순서에서만 오는 차이는 정규화합니다. 설정한 횟수만큼 연속으로 차이가 0이면 통과합니다.
+   연결 순서에서만 오는 차이는 정규화합니다. 설정한 횟수만큼 연속으로 차이가 0이면 통과합니다.
 2. **Terraform에서 해제:** 인프라 에이전트가 Release에 들어 있는 Hub용 워크로드 루트 변형의
    정확한 계획을 적용합니다. `removed` 블록은 해당 리소스 블록이 설정에 없어야 하므로, 이 변형은
    에이전트 소유 리소스 블록을 각각 `destroy = false`인 `removed` 블록으로 바꿉니다. 이 블록은
@@ -1428,7 +1428,7 @@ import, 마지막 변경 없는 계획에 같은 backend를 사용합니다. 각
 단일 렌더러가 생기기 전까지는 Terraform 루트와 수명 주기 에이전트가 하나의 워크로드 템플릿
 계약을 구현합니다. 집중 테스트가 같은 입력 조합을 두 렌더러에 넣고 Terraform 계획 값과 에이전트
 출력을 비교합니다. 입력 조합은 제품 프로필, 추가 기능, identity bridge, 실행기 스케일 대상을
-포함합니다. 비교에는 Kubernetes 서버 기본값을 제거하고 비밀 공급자 바인딩을 정규화하는 배포 CLI의
+포함합니다. 비교에는 Kubernetes 서버 기본값을 제거하고 비밀 공급자 연결을 정규화하는 배포 CLI의
 기존 규칙을 재사용합니다. 보호된 CronJob 템플릿 다이제스트와, 인프라 에이전트가 만든 외부
 Service의 셀렉터가 에이전트가 렌더링한 파드 레이블과 일치하는지도 확인합니다. 차이가 하나라도
 있으면 테스트가 실패합니다.
@@ -1484,10 +1484,10 @@ Hub 관리형 수명 주기 담당자가 2026-10-07에 다음과 같이 결정�
 | 항목 | Customer A | Customer B | Customer C |
 |------|------------|------------|------------|
 | Hub | Korea Central의 온라인 또는 오프라인 Target Hub | East US의 중앙 Hub cell | 중앙 Hub cell 또는 Target Hub |
-| 채널 | `RELEASE` 또는 수동으로 승격하는 사용자 지정 채널 | `RELEASE_CANDIDATE` | 범위가 `>=1.4.0 <1.5.0`인 `RELEASE` |
+| 채널 | `RELEASE` 또는 수동으로 전환하는 사용자 지정 채널 | `RELEASE_CANDIDATE` | 범위가 `>=1.4.0 <1.5.0`인 `RELEASE` |
 | 구간 | 주간 다운타임 구간과 야간 무중단 구간 | 매일 구간 | 합의한 대로 |
 | 모델 | 승인된 엔드포인트의 Regional Provisioned PTU | Standard 종량제 | API Management를 통해 Azure에서 도달할 수 있는 자체 호스팅 모델 |
-| 거버넌스 | 정책이 모든 상태 변경을 승인까지 보류 | 운영자가 승격한 작업과 상시 권한을 쓰는 단독 운영자 프로덕션 프로필 | 실행별 승인 |
+| 거버넌스 | 정책이 모든 상태 변경을 승인까지 보류 | 운영자가 다음 단계로 전환한 작업과 상시 권한을 쓰는 단독 운영자 프로덕션 프로필 | 실행별 승인 |
 
 이 설치들의 구성은 [수명 주기 구성](lifecycle-configuration-ko.md#예시)에서 볼 수 있습니다.
 Customer C의 온프레미스 런타임과 로컬 모델에는 별도 승인과 ADR이 필요합니다.
@@ -1536,6 +1536,7 @@ Release 테이블은 [Lifecycle Release와 채널](lifecycle-releases-and-channe
 | 알아볼 내용 | 참고 문서 |
 |-------------|-----------|
 | 결정 기록 | [ADR-0003](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance-ko.md) |
+| 인터넷 접속 없이 취약점 목록 받기 | [취약점 자료 패키지](vulnerability-data-package-ko.md) |
 | 자체 업그레이드 실패와 복구 | [실패 분석](hub-managed-lifecycle-self-upgrade-ko.md) |
 | 사용권과 Trial 연속성 | [사용권 결정](hub-managed-lifecycle-entitlement-ko.md) |
 | 구성 계층, 패키지, 비밀 | [수명 주기 구성](lifecycle-configuration-ko.md) |

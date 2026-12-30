@@ -23,6 +23,9 @@ const PRIVATE = (word) => /@/.test(word)
   || (/-/.test(word) && (/\d/.test(word) || /(?:korea|japan|asia|europe|us)(?:central|south|north|east|west)|(?:central|south|north|east|west)(?:us|europe)/i.test(word)))
   || /\.(?:io|com|net|app|local)$/i.test(word);
 const WORD = /[\p{L}\p{N}]+(?:[-_.@+][\p{L}\p{N}]+)*/gu;
+const UNIT = "(?:건|개|종|회|명|대|곳|행|초|분|일|배)[가-힣]{0,2}";
+const COUNT = new RegExp(`(?<![\\p{L}\\p{N}._-])(\\d{1,3}(?:,\\d{3})+)(${UNIT})?(?![\\p{L}\\p{N}_-])`, "gu");
+const COUNTED = new RegExp(`^(\\d+)(${UNIT})$`, "u");
 const ISO = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g;
 const DAY = /\b20\d{2}-\d{2}-\d{2}\b/g;
 const KST = /(20\d{2})\. ?(\d{1,2})\. ?(\d{1,2})\. (\d{2}):(\d{2}):(\d{2})( KST)?/g;
@@ -70,10 +73,13 @@ function invent(known, recordedAt) {
         return keep(`00000000-0000-0000-0000-${String(names.get(key)).padStart(12, "0")}`.replace(/-/g, gap));
       })
       .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, () => keep("192.0.2.10"))
-      .replace(/(?<![\p{L}\p{N}._-])\d{1,3}(?:,\d{3})+(?![\p{L}\p{N}_-])/gu, (m) => keep(Number(number(m.replace(/,/g, ""))).toLocaleString("en-US")))
+      .replace(COUNT, (_, digits, unit = "") => keep(Number(number(digits.replace(/,/g, ""))).toLocaleString("en-US") + unit))
       .replace(WORD, (m) => {
         if (/^\d+$/.test(m)) return m.length < 3 ? m : number(m);
         if (/^\d+\.\d+$/.test(m)) return m;
+        // A count with its Korean unit ("335건을") is a number, not a name: as a name it would no longer be translated.
+        const counted = m.match(COUNTED);
+        if (counted) return `${counted[1].length < 3 ? counted[1] : number(counted[1])}${counted[2]}`;
         return known.has(m.toLowerCase()) && !PRIVATE(m) ? m : name(m);
       })
       .replace(/\u0001(.)\u0001/gu, (_, c) => kept[c.charCodeAt(0) - 0xe000]);

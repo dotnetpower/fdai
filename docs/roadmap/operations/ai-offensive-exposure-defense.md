@@ -95,6 +95,15 @@ of this kill chain:
 - **Near-real-time exposure delta monitoring (`services_rs/core-control-plane/src/azure_inventory_observer/delta_changes.rs`):**
   Streams Azure `resourcechanges` deltas across 50+ subscriptions to alert operators immediately
   when public access, NSG rules, or network boundaries change.
+- **Proven public exposure (`services_rs/core-control-plane/src/azure_inventory_observer/public_exposure.rs`):**
+  A change record names a new resource without its settings, so FDAI never concludes exposure from
+  it. Every full read of the resources judges the current rules, and an alert follows only when a
+  resource became open since the previous read. This covers a resource that was created open, a rule
+  that was added later, and a public address that was attached to an open network. The alert names the
+  rule and only the ports of that rule. What cannot be judged raises no alert and is judged again with
+  the next read. The first read of a subscription only notes what is already open. Services whose
+  firewall rules Azure Resource Graph does not return, such as SQL servers and Azure Cache for Redis,
+  are not called exposed here; changes of those services are still reported.
 - **Live exploit intelligence (`console_rs/src/repos/governance/live_cve_feed.rs`):**
   Synchronizes `CISA KEV` and `MSRC SUG v2.0` feeds with strict HTTPS allowlist and SSRF guards.
 
@@ -116,7 +125,7 @@ all aligned with FDAI's deterministic-first architecture and seven execution saf
 - **Gap:** Real-time `resourcechanges` deltas raise alerts, but newly opened high-risk ports (`22`,
   `3389`, `1433`, `5432`, `6379`, `9200`) and unintended public-access toggles still rely on manual
   triage before containment.
-- **Upgrade:** Route high-confidence risky public-exposure deltas directly into T0 containment
+- **Upgrade:** Route proven public exposure directly into T0 containment
   proposals using existing governed actions (`remediate.disable-public-access`,
   `remediate.restrict-network-access`, `ops.upsert-network-rule`), starting in shadow mode (observation
   mode) and supporting explicit standing authorization or fast human approval (human-in-the-loop,

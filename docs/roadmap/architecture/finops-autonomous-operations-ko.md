@@ -23,7 +23,7 @@ translation_revised: 2026-10-18
 >
 > **현재 상태:** 정확한 FinOps 의미 프로파일, 고정된 15개 책임 trace, 범위가 제한된 복구
 > 조정기, 독립 다중 효과 정산, replay, 보존 및 통제된 학습 입력은 로컬 근거와 함께 구현되어
-> 있습니다. 표준 Core 시작 과정은 활성화된 보존 패키지를 Njord의 결정론적 권고 포트에 연결하고,
+> 있습니다. 표준 Core 시작 과정은 활성화된 보존 패키지를 Njord의 규칙 기반 권장 사항 포트에 연결하고,
 > 재시작 후 범위가 제한된 보존 기준선을 복원하며, 정규 broker 경로로 완전한 서비스-일자 관찰을
 > 수신합니다. 수정된 소스는 Core와 패키지 Job 2개가 하나의 정확한 이미지 다이제스트를 사용하는
 > revision 21에서 활성화되어 있습니다. 활성화로 시작된 collector는 `complete`를 반환하고 영구
@@ -43,7 +43,7 @@ translation_revised: 2026-10-18
 
 적격 FinOps 에피소드는 범위가 제한된 비용 또는 리소스 근거로 시작하고 에이전트가 소유한 최종
 결과가 있어야 종료됩니다. 에이전트는 활성 온톨로지 release를 통해 대상을 확인하고, 결정
-컨텍스트를 구체화하고, 안전한 대안을 비교하고, 결정론적 정책을 적용하고, Thor를 통해서만
+컨텍스트를 구체화하고, 안전한 대안을 비교하고, 규칙 기반 정책을 적용하고, Thor를 통해서만
 실행하고, 효과를 독립적으로 관측한 뒤, 통제된 학습에 결과를 제공합니다.
 
 ![설계 개요. 주요 단계는 Observed cost and resource evidence, Release-bound ontology context, Domain advice and safe options, Forseti judgment, Odin arbitration when objectives conflict, Thor execution or typed no-op, Var approval only when required, Heimdall independent observation, Vidar recovery when needed, Saga terminal audit, Muninn, Norns, and Mimir learning loop입니다.](../../diagrams/generated/fdai-roadmap-architecture-finops-autonomous-operations-01.ko.svg)
@@ -55,7 +55,7 @@ translation_revised: 2026-10-18
 - **온톨로지가 필수인 결정:** 후보가 작업 적격 상태가 되려면 exact 대상, 적용되는 목표, 관계
   범위, 근거 기준 시점 및 활성 온톨로지 release가 있어야 합니다. 프로바이더 payload와 자유
   형식 텍스트는 정규화될 때까지 후보 근거로 남습니다.
-- **결정론 우선 처리:** 반복 가능한 탐지, 대안 필터링, 정책, 가드레일 및 정산은 T0 규칙과
+- **규칙 우선 처리:** 반복 가능한 탐지, 대안 필터링, 정책, 가드레일 및 정산은 T0 규칙과
   타입이 지정된 함수를 사용합니다. T1은 검증된 이전 사례를 재사용합니다. T2는 남은 모호성에만
   사용하며 기존 품질 게이트를 계속 통과해야 합니다.
 - **에스컬레이션 전 자율 처리:** 에이전트는 Var가 사람 승인을 요청하기 전에 범위가 제한된 근거
@@ -99,7 +99,7 @@ translation_revised: 2026-10-18
 
 ## 온톨로지 역량 게이트
 
-결정론적 fixture가 다음 질문에 답하기 전에는 vertical을 활성화할 준비가 되지 않은 상태입니다.
+규칙 기반 fixture가 다음 질문에 답하기 전에는 vertical을 활성화할 준비가 되지 않은 상태입니다.
 
 | 게이트 | 질문과 필요한 결과 |
 |--------|--------------------|

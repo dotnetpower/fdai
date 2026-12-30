@@ -41,7 +41,7 @@ async fn threat_intel_candidate_rule_validates_closed_ast_and_preserves_45_rule_
         backtest_precision_bps: 9600,
         backtest_false_positive_bps: 20,
         eligible_for_shadow_promotion: true,
-        reason_ko: String::from("판테온 3자 토론 및 실구독 정상 백테스트 통과"),
+        reason_ko: String::from("FDAI 에이전트 3자 토론 및 실구독 정상 백테스트 통과"),
         provenance_urls: vec![
             String::from("https://www.cisa.gov/kev"),
             String::from("http://169.254.169.254/dropped-non-https"),

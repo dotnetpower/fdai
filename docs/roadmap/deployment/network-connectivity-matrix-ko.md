@@ -1,8 +1,8 @@
 ---
 title: 네트워크 연결 매트릭스
 translation_of: network-connectivity-matrix.md
-translation_source_sha: f98e77853f8fbc44ca26b3aba03d877e064d8503
-translation_revised: 2026-12-29
+translation_source_sha: 2f2282a261fa99413f5168b8ed1b780fac8d51c5
+translation_revised: 2026-12-30
 ---
 # 네트워크 연결 매트릭스
 
@@ -40,8 +40,8 @@ Azure RBAC 또는 서비스 데이터 플레인 권한을 부여하지 않습니
 
 | 프로파일 | 모델 경로 | 공개 internet egress | 지원 결과 |
 |----------|-------------|------------------------|-----------|
-| **완전 air 공백** | 자체 호스팅 어댑터가 제공될 때까지 없음 | 없음 | 결정론적 코어만 사용 가능, 실제 운영 Azure 근거와 cloud 액션 없음 |
-| **비공개 Azure** | 비활성화 또는 비공개 Azure OpenAI | 승인된 Azure 컨트롤/신원 경로를 제외하고 없음 | 전체 결정론적 런타임, 모델 경로가 있을 때만 adaptive 기능 사용 가능 |
+| **완전 air 공백** | 자체 호스팅 어댑터가 제공될 때까지 없음 | 없음 | 규칙 기반 코어만 사용 가능, 실제 운영 Azure 근거와 cloud 액션 없음 |
+| **비공개 Azure** | 비활성화 또는 비공개 Azure OpenAI | 승인된 Azure 컨트롤/신원 경로를 제외하고 없음 | 전체 규칙 기반 런타임, 모델 경로가 있을 때만 adaptive 기능 사용 가능 |
 | **비공개 Azure + direct PTU** | FDAI -> 비공개 Azure OpenAI | 승인된 Azure 컨트롤/신원 경로 | 프로비저닝된 모델 용량을 사용하는 전체 런타임 |
 | **비공개 Azure + APIM** | FDAI -> 비공개 APIM -> 비공개 PTU, 선택적 Standard spillover | APIM platform 경로와 승인된 Azure 컨트롤/신원 경로 | 두 홉과 APIM 근거 헤더가 모두 동작할 때 전체 런타임 |
 | **공개 Azure** | 공개 Azure OpenAI 또는 공개 APIM | allow-list된 HTTPS egress | 비공개 엔드포인트 없이 전체 런타임, 서비스 firewall은 호출자를 계속 제한 |
@@ -68,13 +68,13 @@ Apps 환경입니다. 출처 포트는 일시적인입니다. Rule은 대상, �
 | Deploy 실행기 및 FDAI 웹 검색 클라이언트 | `<account>.services.ai.azure.com`, 비공개 모드에서는 `privatelink.services.ai.azure.com` | TCP 443 | deployment-owned Foundry 프롬프트 에이전트를 조정하고 호출하며 실제 도구 준비 상태 탐색 실행 | 에이전트 조정 또는 시작 준비 상태 실패, 웹 검색이 사용 불가 보고 |
 | FDAI 모델 클라이언트 | 배포가 공급한 APIM 게이트웨이 FQDN | TCP 443 | APIM을 통한 PTU 또는 Standard inference | 게이트웨이 경로 기능 사용 불가 |
 | FDAI 저장소 클라이언트 | `<account>.blob.core.windows.net` | TCP 443 | 사례 이력, 문서 블롭 및 배포 상태 | 관련 산출물, 재생 또는 배포 연산 실패 |
-| FDAI 문서 클라이언트 | `<account>.dfs.core.windows.net` | TCP 443 | ADLS Gen2 이름 변경 및 hierarchical 이름 공간 연산 | 문서 인제스트가 격리 구역 내용을 통제된 저장소로 승격하지 못함 |
+| FDAI 문서 클라이언트 | `<account>.dfs.core.windows.net` | TCP 443 | ADLS Gen2 이름 변경 및 hierarchical 이름 공간 연산 | 문서 인제스트가 격리 구역 내용을 통제된 저장소로 전환하지 못함 |
 | Container Apps 시크릿 해석기와 deploy 호스트 | `<vault>.vault.azure.net` | TCP 443 | Container Apps Key Vault 참조 및 Terraform 시크릿 쓰기 | 새 개정 번호가 시크릿을 확인하지 못하고 deploy 시크릿 생성 실패 |
 | Container Apps 이미지 pull | `<registry>.azurecr.io` 및 `<registry>.<region>.data.azurecr.io` | TCP 443 | 이미지 매니페스트 및 계층 download | 기존 개정 번호는 유지될 수 있지만 새 개정 번호는 image-pull 오류로 실패 |
 | 인벤토리 및 액션 어댑터 | `management.azure.com` 또는 승인된 Resource Manager 비공개 링크 | TCP 443 | Resource Graph, ARM 읽기, what-if 및 통제된 액션 | 인벤토리가 stale 상태가 되고 cloud 액션 차단 |
 | 텔레메트리 내보내기 도구 | Azure Monitor 인제스트 호스트 또는 AMPLS(Azure Monitor Private Link 범위) | TCP 443 | 로그, 메트릭, 추적 및 Application Insights | 컨트롤 결정은 계속되지만 텔레메트리와 operational 근거 사용 불가 |
 | Operator 브라우저 | 콘솔 FQDN, Operator API FQDN 및 `login.microsoftonline.com` | TCP 443 | SPA 전달, 읽기 전용 근거 및 interactive Entra sign-in | 콘솔 또는 sign-in 사용 불가, headless 코어는 계속 동작 |
-| 선택적 전달 어댑터 | 구성된 Teams, Slack, GitHub, 이메일, pager 또는 웹훅 FQDN | TCP 443 | 승인, 알림 및 교정 pull 요청 | 채널 큐 또는 장애 조치, 승인 요구사항은 우회하지 않음 |
+| 선택적 전달 어댑터 | 구성된 Teams, Slack, Telegram(`api.telegram.org`), GitHub, 이메일, pager 또는 웹훅 FQDN | TCP 443 | 승인, 알림 및 교정 pull 요청 | 채널 큐 또는 장애 조치, 승인 요구사항은 우회하지 않음 |
 
 HTTP 유입을 사용하는 내부 Container Apps 환경에서는 승인된 클라이언트에서
 환경의 TCP 443 및 platform 내부 HTTPS 간선 포트 31443도 허용하세요. TCP
@@ -210,7 +210,7 @@ AKS를 포함한 모든 리소스 프로바이더를 지원하지는 않습니�
 | Entra 443 | 토큰 시간 초과, `401` 또는 자격 증명 사용 불가 | 영향을 받는 모든 RBAC 기반 어댑터가 실패 시 차단 |
 | Event Hubs 9093 | Kafka 연결 시간 초과 | 통제된 ingest 또는 게시 없음, 코어는 healthy 이벤트 처리를 주장할 수 없음 |
 | PostgreSQL 5432 | 연결 시간 초과 | 영속 상태, 감사, 예약 및 변환 결과 사용 불가, 자율 작업 중지 |
-| Azure OpenAI 또는 APIM 443 | 모델 시간 초과 또는 사용 불가 연결 | 결정론적 경로 계속, T1/T2, 서술기 및 managed 웹 검색은 사용 불가 또는 사람 검토 필요 |
+| Azure OpenAI 또는 APIM 443 | 모델 시간 초과 또는 사용 불가 연결 | 규칙 기반 경로 계속, T1/T2, 서술기 및 managed 웹 검색은 사용 불가 또는 사람 검토 필요 |
 | APIM 근거 헤더 | 잘못된 게이트웨이 근거를 포함한 HTTP 성공 | T2 결과를 거부하고 감사, direct-endpoint 대체 경로 없음 |
 | ACR login 또는 데이터 443 | 매니페스트 또는 계층 pull 시간 초과 | 새 Container Apps 개정 번호 실패, 이미 실행 중인 개정 번호는 계속될 수 있음 |
 | Key Vault 443 | Container Apps 시크릿 해석 또는 Terraform 403/시간 초과 | 개정 번호 활성화 또는 배포 실패, 시크릿 값 대체 경로 없음 |

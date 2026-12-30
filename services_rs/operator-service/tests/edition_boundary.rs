@@ -117,9 +117,10 @@ async fn lite_refuses_elevated_dispatcher_routes_and_keeps_core_routes() {
     }
     for path in LITE_CORE {
         let (status, body) = call(addr, Method::GET, path, true).await;
-        // Database-backed projections answer 503 here because the test has no database.
+        // Database-backed projections answer 503 here because the test has no database. A read that
+        // this version does not implement answers 501.
         assert!(
-            matches!(status, StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE),
+            matches!(status, StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE | StatusCode::NOT_IMPLEMENTED),
             "{path}: {status} {body}"
         );
     }

@@ -39,14 +39,26 @@
         : ko;
     }
 
-    // What an image scan did not check. Without it, a low number looks like a safe image.
-    function csEntImageScanGaps(cov) {
+    // "No vulnerability" is only true when there was a recent list to compare with.
+    function csListDoubt() {
+      const list = CS_ENTERPRISE_STATE?.osv_db_freshness || {};
+      if (!list.available) return opsTx("취약점 목록이 없어 알려진 취약점이 있는지 확인하지 못했습니다.", "There is no vulnerability list, so it was not checked for known vulnerabilities.");
+      return list.stale ? opsTx("오래된 취약점 목록으로는 찾은 것이 없습니다. 목록을 새로 받은 뒤 다시 검사하세요.", "Nothing was found with an old vulnerability list. Download the list and scan again.") : "";
+    }
+
+    // What an image scan did not check. Without it, a low number looks like a safe image. A download that a
+    // scan started long ago is no promise any more: the list is here now, or it will not come by itself.
+    const csKinds = (names) => names.map((name) => name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())).join(", ");
+    function csEntImageScanGaps(cov, scannedAt) {
       if (!(Number(cov.osv_db?.total_advisories || 0) > 0)) {
         return csEntT(" 취약점 목록이 없어 알려진 취약점은 확인하지 못했습니다.", " There is no vulnerability list, so known vulnerabilities were not checked.");
       }
       const limits = Array.isArray(cov.analyzer_coverage_limits) ? cov.analyzer_coverage_limits : [];
       const codes = limits.map((limit) => String(limit?.descriptor?.id || ""));
-      const coming = Array.isArray(cov.vulnerability_lists_on_the_way) ? cov.vulnerability_lists_on_the_way : [];
+      const here = (CS_ENTERPRISE_STATE?.osv_db_freshness?.ecosystems || []).map((name) => String(name).toLowerCase());
+      const arrived = (name) => here.includes(String(name).toLowerCase());
+      const recent = !scannedAt || Date.now() - Date.parse(scannedAt) < 15 * 60000;
+      const coming = (recent && Array.isArray(cov.vulnerability_lists_on_the_way) ? cov.vulnerability_lists_on_the_way : []).filter((name) => !arrived(name));
       const missingPrefix = "image.osv_ecosystem_missing.";
       const missing = codes
         .filter((code) => code.startsWith(missingPrefix))
@@ -60,8 +72,12 @@
           `The ${names} packages were not checked yet. Their vulnerability list is being downloaded, so scan again in about five minutes.`
         ));
       }
-      if (missing.length) {
-        const names = missing.join(", ");
+      const ready = missing.filter(arrived);
+      if (ready.length) {
+        gaps.push(csEntT(`${csKinds(ready)} 목록을 그 뒤에 받았습니다. 다시 검사하면 확인됩니다.`, `The list for ${csKinds(ready)} arrived after this scan. A new scan covers it.`));
+      }
+      if (missing.length > ready.length) {
+        const names = csKinds(missing.filter((name) => !arrived(name)));
         gaps.push(csEntT(
           `취약점 목록이 없어 확인하지 못한 패키지 종류: ${names}.`,
           `Kinds of packages not checked, because there is no vulnerability list: ${names}.`
@@ -253,9 +269,15 @@
 
     const csCanScan = (repo) => Boolean(repo.local_path || repo.remote_url);
     const csRunsOf = (id) => (CS_ENTERPRISE_STATE?.scan_runs || []).filter((run) => run.repo_id === id);
+    // Images of a repository whose newest scan could not check everything.
+    const csUncheckedImages = (id) => (CS_ENTERPRISE_STATE?.unchecked_images || []).filter((image) => image.repo === id);
+    const csImageOf = (run) => String(run.coverage_receipt?.image_target || "").replace(/^registry:\/\//, "");
+    // What is open about an image, and the button that closes it, are in one place: the map of the rules screen.
+    const csGapLink = () => ({ label: opsTx("확인하지 못한 이미지 보기", "Show the images"), href: "/governance/rules?tab=vuln&item=vx:gap" });
     const csLastScan = (repo) => [repo.last_scanned_at, csRunsOf(repo.repo_id)[0]?.started_at].filter(Boolean).sort().pop() || "";
 
     function openCsRepo(repo, trigger) {
+      const unsure = csUncheckedImages(repo.repo_id).length;
       const last = csLastScan(repo);
       const found = CS_ISSUES.filter((it) => it.repo === repo.repo_id && !csSettled(it));
       const runs = csRunsOf(repo.repo_id);
@@ -267,6 +289,7 @@
           last
             ? opsTx(`마지막 스캔에서 찾아 아직 남은 이슈가 ${found.length.toLocaleString()}건입니다.`, `${found.length.toLocaleString()} findings from the last scan are still open.`)
             : opsTx("아직 스캔하지 않은 저장소입니다.", "This repository was not scanned yet."),
+          unsure ? opsTx(`이미지 ${unsure}개는 다 검사하지 못했습니다. 이슈가 없어도 안전하다는 뜻이 아닙니다.`, `${unsure} ${unsure === 1 ? "image was" : "images were"} not fully checked. No finding does not mean that they are safe.`) : "",
           can ? "" : opsTx("코드가 있는 경로가 등록되어 있지 않아 여기서 다시 스캔할 수 없습니다.", "No path to the code is registered, so it cannot be scanned again from here."),
         ].filter(Boolean),
         facts: [
@@ -278,10 +301,11 @@
         ],
         sections: [
           can ? { title: opsTx("다시 스캔", "Scan again"), node: opsToolRow(csSmall(opsTx("지금 스캔", "Scan now"), "none", (btn) => executeDeterministicLiveScan(repo.repo_id, repo.default_branch || "HEAD", btn), true)) } : null,
-          { title: opsTx("이 저장소의 스캔 기록", "Scans of this repository"), count: csCount(runs.length), list: runs.map((run) => ({ name: run.started_at ? formatEventClockWithDate(run.started_at) : run.run_id, sub: csRunDiff(run), onOpen: () => openCsRun(run, true) })), empty: opsTx("스캔 기록이 없습니다.", "No scans on record.") },
+          { title: opsTx("이 저장소의 스캔 기록", "Scans of this repository"), count: csCount(runs.length), list: runs.map((run) => ({ name: run.started_at ? formatEventClockWithDate(run.started_at) : run.run_id, sub: [csImageOf(run), csRunDiff(run)].filter(Boolean).join(" · "), onOpen: () => openCsRun(run, true) })), empty: opsTx("스캔 기록이 없습니다.", "No scans on record.") },
         ].filter(Boolean),
         next: found.length
-          ? { text: opsTx("남은 이슈를 급한 것부터 확인하세요.", "Look at the open findings, the urgent ones first."), links: [{ label: opsTx("이 저장소의 이슈 보기", "Show its findings"), onClick: () => { csShowList({}); csSetFilters({ repo: repo.repo_id }); } }] }
+          ? { text: opsTx("남은 이슈를 급한 것부터 확인하세요.", "Look at the open findings, the urgent ones first."), links: [{ label: opsTx("이 저장소의 이슈 보기", "Show its findings"), onClick: () => { csShowList({}); csSetFilters({ repo: repo.repo_id }); } }, unsure ? csGapLink() : null].filter(Boolean) }
+          : unsure ? { text: opsTx("다 검사하지 못한 이미지를 확인하세요.", "Look at the images that were not fully checked."), links: [csGapLink()] }
           : last ? null : { text: can ? opsTx("지금 스캔해서 고칠 곳이 있는지 확인하세요.", "Scan it now to see what needs a fix.") : opsTx("저장소 경로를 등록하세요.", "Register the path of the repository.") },
         refs: [[opsTx("저장소 ID", "Repository ID"), repo.repo_id], [opsTx("마지막으로 스캔한 커밋", "Last scanned commit"), repo.last_commit_sha]],
         ask: opsTx(`${repo.display_name || repo.repo_id} 저장소의 코드 보안 상태를 요약해 줘.`, `Summarize the code security of the repository ${repo.display_name || repo.repo_id}.`),
@@ -316,7 +340,10 @@
       const gap = (key) => Number(src?.[key]?.count ?? 0);
       const unread = gap("too_large_files") + gap("unreadable_paths");
       const image = /^sha256:/.test(run.commit_sha || "");
-      const imageGaps = image && !run.coverage_complete ? csEntImageScanGaps(cov).trim() : "";
+      const imageGaps = image && !run.coverage_complete ? csEntImageScanGaps(cov, run.started_at).trim() : "";
+      const scanned = csImageOf(run);
+      const stillOpen = scanned && csUncheckedImages(run.repo_id).some((it) => it.image === scanned && Date.parse(it.observed_at) === Date.parse(run.started_at));
+      const later = scanned && csRunsOf(run.repo_id).some((it) => csImageOf(it) === scanned && Date.parse(it.started_at) > Date.parse(run.started_at));
       const left = [
         miss.length ? opsTx(`설치되지 않은 도구: ${miss.map(csToolName).join(", ")}`, `Tools that are not installed: ${miss.map(csToolName).join(", ")}`) : "",
         failed.length ? opsTx(`실패한 도구: ${failed.map(csToolName).join(", ")}`, `Tools that failed: ${failed.map(csToolName).join(", ")}`) : "",
@@ -337,13 +364,15 @@
         cov.settled_by_analyzer?.count ? { name: opsTx(`자세히 분석해 문제없음을 확인한 것 ${cov.settled_by_analyzer.count.toLocaleString()}건`, `${cov.settled_by_analyzer.count.toLocaleString()} cleared by the deep analysis`), sub: "" } : null,
       ].filter(Boolean);
       window.FdaiParts.drawer.open({
-        title: opsTx(`${run.repo_id || "-"} 스캔 결과`, `Scan of ${run.repo_id || "-"}`),
+        title: opsTx(`${scanned || run.repo_id || "-"} 스캔 결과`, `Scan of ${scanned || run.repo_id || "-"}`),
         badge: { text: run.coverage_complete ? opsTx("모두 검사", "Complete") : opsTx("일부만 검사", "Partial"), tone: run.coverage_complete ? "live" : "sre" },
         summary: [
           opsTx(`이슈 ${run.issues_count ?? 0}건을 찾았습니다. 이전 스캔보다 새로 생긴 것이 ${diff.new_count ?? 0}건, 없어진 것이 ${diff.fixed_count ?? 0}건입니다.`, `Found ${run.issues_count ?? 0} findings: ${diff.new_count ?? 0} new and ${diff.fixed_count ?? 0} gone since the scan before.`),
           run.coverage_complete ? "" : opsTx("검사하지 못한 부분이 있어 놓친 이슈가 있을 수 있습니다.", "Some parts were not checked, so findings may be missing."),
+          later ? opsTx("이 이미지는 그 뒤에 다시 스캔했습니다.", "This image was scanned again later.") : "",
         ].filter(Boolean),
         facts: [
+          scanned ? [opsTx("등록된 이름", "Registered as"), run.repo_id] : null,
           [opsTx("시작한 때", "Started"), run.started_at ? formatEventClockWithDate(run.started_at) : ""],
           [opsTx("걸린 시간", "Time taken"), csRunTook(run.duration_ms)],
           [opsTx("시작한 사람", "Started by"), csWho(run)],
@@ -356,7 +385,7 @@
           skipped.length ? { title: opsTx("검사에서 뺀 것", "Left out of the check"), node: csBullets(skipped) } : null,
           namedAt.length ? { title: opsTx("이슈에서 뺀 라이브러리 코드", "Library code left out of the findings"), count: String(named), list: namedAt.map((at) => ({ name: at.split("/").pop(), sub: at })) } : null,
         ].filter(Boolean),
-        next: run.coverage_complete ? null : { text: opsTx("검사하지 못한 부분을 확인한 뒤 다시 스캔하세요.", "Look at the parts that were not checked, then scan again.") },
+        next: run.coverage_complete || later ? null : stillOpen ? { text: opsTx("이 이미지에서 확인하지 못한 부분을 처리하세요.", "Close what was left open for this image."), links: [csGapLink()] } : { text: opsTx("검사하지 못한 부분을 확인한 뒤 다시 스캔하세요.", "Look at the parts that were not checked, then scan again.") },
         refs: [[opsTx("스캔 ID", "Scan ID"), run.run_id], [image ? opsTx("이미지 지문", "Image digest") : opsTx("스캔한 커밋", "Scanned commit"), run.commit_sha], [opsTx("취약점 목록 상태 (OSV)", "Vulnerability list (OSV)"), cov.osv_db?.status]],
         ask: opsTx(`${run.repo_id} 저장소의 이 스캔 결과를 쉽게 설명해 줘.`, `Explain this scan of ${run.repo_id} in plain words.`),
       }, trigger);
@@ -380,7 +409,7 @@
         return bind(domEl("tr", { attrs: { "data-cs-repo-id": repo.repo_id || "" } },
           csMainCell(csImageOnly(repo) ? "/azure-icons/container-registry.svg" : iconForResourceType("repository", repo.repo_id || ""), repo.display_name || repo.repo_id,
             [{ local: opsTx("로컬 Git", "Local Git"), github: "GitHub", gitlab: "GitLab", azure_devops: "Azure DevOps" }[repo.scm_provider] || repo.scm_provider, repo.default_branch || "main", String(repo.last_commit_sha || "").slice(0, 8)].filter(Boolean).join(" · ")),
-          domEl("td", csCell("이슈", "Findings", { text: n.length ? `${csCount(n.length)}${n.some(csIsHigh) ? ` (${csSevLine(n.filter(csIsHigh))})` : ""}` : last ? opsTx("없음", "None") : "" })),
+          domEl("td", csCell("이슈", "Findings", { text: n.length ? `${csCount(n.length)}${n.some(csIsHigh) ? ` (${csSevLine(n.filter(csIsHigh))})` : ""}${csUncheckedImages(repo.repo_id).length ? opsTx(" · 일부 확인 못 함", " · not fully checked") : ""}` : !last ? "" : csUncheckedImages(repo.repo_id).length ? opsTx("일부 확인 못 함", "Not fully checked") : opsTx("없음", "None") })),
           domEl("td", csCell("노출 등급", "Exposure", { text: csTierName(repo.exposure_tier) })),
           domEl("td", { ...csCell("최근 스캔", "Last scan"), className: "ops-cell-time", text: last ? shortWhen(last) : opsTx("스캔 전", "Not scanned") }),
           domEl("td", csCell("스캔", "Scan"), scan)
@@ -390,8 +419,8 @@
       const size = 8;
       csRunPage = Math.min(Math.max(1, csRunPage), Math.max(1, Math.ceil(runs.length / size)));
       csFillTable("Run", runs.slice((csRunPage - 1) * size, csRunPage * size).map((run) => bind(domEl("tr", { attrs: { "data-cs-run-id": String(run.run_id || "") } },
-        csMainCell(/^sha256:/.test(run.commit_sha || "") ? "/azure-icons/container-registry.svg" : iconForResourceType("repository", run.repo_id || ""), run.repo_id || "-",
-          [csWho(run), String(run.commit_sha || "").replace(/^sha256:/, "").slice(0, 8)].filter(Boolean).join(" · ")),
+        csMainCell(/^sha256:/.test(run.commit_sha || "") ? "/azure-icons/container-registry.svg" : iconForResourceType("repository", run.repo_id || ""), csImageOf(run).split("/").slice(-3).join("/") || run.repo_id || "-",
+          [csImageOf(run) ? run.repo_id : "", csWho(run), String(run.commit_sha || "").replace(/^sha256:/, "").slice(0, 8)].filter(Boolean).join(" · ")),
         domEl("td", csCell("검사 범위", "Coverage"), mkStatusInline(run.coverage_complete ? "live" : "sre", run.coverage_complete ? opsTx("모두 검사", "Complete") : opsTx("일부만 검사", "Partial"), false)),
         domEl("td", csCell("찾은 이슈", "Findings", { text: csRunDiff(run) })),
         domEl("td", csCell("패키지", "Packages", { text: opsTx(`${Number(run.sbom_count || 0).toLocaleString()}개`, Number(run.sbom_count || 0).toLocaleString()) })),
@@ -576,7 +605,7 @@
     const CS_PKG_STATUS = {
       affected: ["취약한 패키지", "Vulnerable packages"], forbidden: ["금지 라이선스", "Forbidden licenses"], multi: ["여러 버전이 섞인 패키지", "Packages with several versions"],
     };
-    const csPkgState = (p) => ({ affected: opsTx("취약점 있음", "Vulnerable"), fixed: opsTx("고쳐짐", "Fixed"), not_affected: opsTx("문제 없음", "No problem") }[p.vexStatus] || opsTx("확인 중", "Being checked"));
+    const csPkgState = (p) => ({ affected: opsTx("취약점 있음", "Vulnerable"), fixed: opsTx("고쳐짐", "Fixed"), not_affected: opsTx("문제 없음", "No problem") }[p.vexStatus] || (p.vulnerabilityIds?.length ? opsTx("확인 중", "Being checked") : opsTx("확인 못 함", "Not checked")));
     const csPkgTone = (p) => ({ affected: "sre", fixed: "live" }[p.vexStatus] || "neutral");
     const csPkgLicense = (p) => (p.licenseUnknown ? opsTx("확인 못 함", "Unknown") : p.licenseSpdx);
 
@@ -603,8 +632,9 @@
         badge: { text: csPkgState(p), tone: csPkgTone(p) },
         summary: [
           bad ? opsTx(`알려진 취약점 ${p.vulnerabilityIds.length.toLocaleString()}건이 있는 패키지입니다.`, `This package has ${p.vulnerabilityIds.length.toLocaleString()} known vulnerabilities.`)
+            : p.vexStatus === "under_investigation" && !p.vulnerabilityIds.length ? opsTx("취약점 목록이 없어 알려진 취약점이 있는지 확인하지 못했습니다.", "There was no vulnerability list for it, so it was not checked for known vulnerabilities.")
             : p.vexStatus === "under_investigation" ? opsTx("취약점이 이 패키지에 영향을 주는지 아직 확인하지 못했습니다.", "Whether the vulnerabilities affect this package is not known yet.")
-              : opsTx("알려진 취약점이 없습니다.", "It has no known vulnerability."),
+              : csListDoubt() || opsTx("알려진 취약점이 없습니다.", "It has no known vulnerability."),
           p.licenseForbidden ? opsTx("쓰지 않기로 한 라이선스입니다.", "Its license is on the forbidden list.") : "",
         ].filter(Boolean),
         facts: [

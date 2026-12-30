@@ -8,7 +8,7 @@ translation_revised: 2026-12-26
 
 루브릭 게이트는 T2 quality 게이트 위에 얹는 **빼기 전용(subtractive) 환각 필터** 다.
 독립 판정자 모델이 T2 후보의 추론을 고정 기준으로 채점하고, 게이트는 그 최소 점수를
-`min()` 으로 확신도에 반영한다 - 자격을 낮출 수만 있고 절대 올리지 못한다. 결정론
+`min()` 으로 확신도에 반영한다 - 자격을 낮출 수만 있고 절대 올리지 못한다. 규칙 기반
 검증기가 유일한 실행 권위로 남는다. 이 문서는 설계와 DI 경계를 규정하며,
 [llm-strategy-ko.md](../architecture/llm-strategy-ko.md) 와
 [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md) 의 T2 게이트 규칙을
@@ -19,7 +19,7 @@ translation_revised: 2026-12-26
 
 ## 왜 루브릭 leg인가
 
-기존 quality 게이트는 이미 네 개 leg로 대부분의 환각을 막는다: 결정론 검증기(권위),
+기존 quality 게이트는 이미 네 개 leg로 대부분의 환각을 막는다: 규칙 기반 검증기(권위),
 RAG grounding(인용 유효성), mixed-model 교차 검사(구조적 합의), 제안자/비평자/Judge
 토론. 두 가지 빈틈이 남아 있었다:
 
@@ -46,7 +46,7 @@ RAG grounding(인용 유효성), mixed-model 교차 검사(구조적 합의), �
   교차 검증 불일치를 해소하지 않기 때문이다: `cross_check_below_quorum` 은 `reasons` 에서
   절대 제거되지 않으므로 토론이 `PROCEED` 해도 결과는 `ABSTAIN` 이나 `ELIGIBLE` 에
   이르지 못하고 `DISAGREE` 로 남는다. 토론은 감사 추적을 풍부하게 할 뿐 mixed-model
-  정족수를 되사올 수 없다.
+  필요한 승인 수를 되사올 수 없다.
 
 프로퍼티 테스트가 루브릭 규칙을 직접 단언한다: 최대 루브릭 점수도 저-confidence 후보를
 구제하지 못한다. `test_debate_proceed_keeps_disagreement_for_human_review` 는 토론 규칙을
@@ -68,7 +68,7 @@ RAG grounding(인용 유효성), mixed-model 교차 검사(구조적 합의), �
 ## 루브릭 기준
 
 네 개 기준, 닫힌 enum(`RubricCriterion`) - 확신도 계산과 카탈로그 프롬프트가 동일한
-차원을 기술하도록. 일부는 결정론으로 검사하는 게 최선이라 검증기 / grounding leg에
+차원을 기술하도록. 일부는 정해진 규칙으로 검사하는 게 최선이라 검증기 / grounding leg에
 남고, 루브릭 판정자는 진짜 의미 차원만 채점한다.
 
 | 기준 | 잡는 것 | 레이어 |
@@ -78,7 +78,7 @@ RAG grounding(인용 유효성), mixed-model 교차 검사(구조적 합의), �
 | `completeness` | 영향 범위 / 롤백 / stop-condition 누락 | LLM 판정자 |
 | `reasoning_coherence` | 자기모순 또는 논리 비약 | LLM 판정자 + self-consistency |
 
-결정론 차원(스키마 적합성, 인용 존재, blast-radius 수치 상한)은 LLM 루브릭이 아니라
+규칙 기반 차원(스키마 적합성, 인용 존재, blast-radius 수치 상한)은 LLM 루브릭이 아니라
 검증기와 grounding leg가 처리한다. 그래서 LLM 판정자는 진짜 모델이 필요한 것에만
 쓰인다.
 
@@ -145,12 +145,12 @@ T2 candidate (+ reasoning_trace)
 토큰 비용을 배가하므로 **cascade** 로 - 더 저렴한 신호가 약할 때만 - 실행되고, 매 T2
 호출마다 돌지 않는다. 단독으로 자격을 부여하지 않는다.
 
-프로덕션 T2 경로는 `T2Tier` 의 선택적 `SelfConsistencyCascade` 바인딩으로 이 cascade를
+프로덕션 T2 경로는 `T2Tier` 의 선택적 `SelfConsistencyCascade` 연결로 이 cascade를
 소비한다. 비용과 엄격도 정책은 구성 키 세 개가 소유한다:
 
 | 키 | 기본값 | 의미 |
 |-----|--------|------|
-| `llm.self_consistency_samples` | `0` | 발동된 호출당 샘플 수. `0` 은 cascade를 바인딩하지 않아 T2 동작이 그대로 유지된다. |
+| `llm.self_consistency_samples` | `0` | 발동된 호출당 샘플 수. `0` 은 cascade를 연결하지 않아 T2 동작이 그대로 유지된다. |
 | `llm.self_consistency_sample_threshold` | `0.7` | 후보의 집계 확신도가 이 값 미만일 때만 샘플링한다. |
 | `llm.self_consistency_stability_threshold` | `0.7` | 측정된 안정성이 이 값 미만이면 티어 결과를 escalate에 멈춴 둔다. |
 
@@ -168,9 +168,9 @@ T2 candidate (+ reasoning_trace)
 카탈로그 시드가 `default_mode: shadow` 라, 배선된 평가기는 judge-and-log만 한다:
 `rubric_scores`, `rubric_verdict`, `rubric_min_score` 가 매 `QualityDecision` 에
 측정용으로 기록되지만 결과와 확신도는 건드리지 않는다. 포크는 라벨된 시나리오
-세트에서 승격 게이트를 충족한 뒤에만 강제 적용으로 승격한다.
+세트에서 실제 적용 조건을 충족한 뒤에만 강제 적용으로 전환한다.
 
-### 승격 지표
+### 실제 적용 전환 지표
 
 고정 시나리오 세트에서 기준선(루브릭 off) 대 처리로 측정, 한쪽만 재지 않는다:
 
@@ -178,7 +178,7 @@ T2 candidate (+ reasoning_trace)
 - **false-positive 비율** - 루브릭이 잘못 HIL로 보낸 정상 후보.
 - T2 호출당 **추가 지연 / 토큰 비용**.
 
-승격은 catch 비율이 목표 이상, policy-violation escape 0, false-positive 비율이 허용
+실제 적용 전환은 catch 비율이 목표 이상, policy-violation escape 0, false-positive 비율이 허용
 상한 이하일 것을 요구한다. 회귀 시 shadow로 강등한다.
 
 ## DI 경계
@@ -190,7 +190,7 @@ Python 버전에는 아래 경계가 있었습니다. Rust에는 하나도 없�
 | `RubricEvaluator` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/rubric.py) | 포크가 실제 판정자 모델로 구현하는 프로토콜 |
 | `evaluate_rubric_output` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/rubric.py) | `RubricDecision` 로의 순수 축약 |
 | `SelfConsistencySampler` | [`self_consistency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/self_consistency.py) | 제안자를 N회 샘플해 안정성 측정 |
-| `SelfConsistencyCascade` | [`self_consistency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/self_consistency.py) | `T2Tier` 에 바인딩되는 composition 소유 cascade 트리거 |
+| `SelfConsistencyCascade` | [`self_consistency.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/core/quality_gate/self_consistency.py) | `T2Tier` 에 연결되는 composition 소유 cascade 트리거 |
 | `AzureOpenAIRubricEvaluator` | [`rubric.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/src/fdai/delivery/azure/llm/rubric.py) | httpx 판정자 클라이언트, 구성 주입 임계 |
 
 ## 안전 불변식
@@ -202,7 +202,7 @@ Python 버전에는 아래 경계가 있었습니다. Rust에는 하나도 없�
 - **모델 self-report 금지.** 점수는 명시 기준에 대한 판정자의 평가이고, 판정자는
   제안자와 다른 모델.
 - **실패 시 차단.** 평가기 오류는 HIL로 abstain.
-- **Shadow-first.** 승격 게이트 충족까지 judge-and-log.
+- **Shadow-first.** 실제 적용 조건 충족까지 judge-and-log.
 
 ## 한계 (하지 못하는 것)
 
@@ -210,7 +210,7 @@ Python 버전에는 아래 경계가 있었습니다. Rust에는 하나도 없�
 원천 제거가 아니다. 판정자는 미묘하게 잘못된 정당화를 놓칠 수 있고, 더 나쁘게는 높은 점수를
 환각할 수 있다. 설계는 이를 완화한다 - mixed-model 독립성(판정자 != 제안자), 근거에 기반한
 인용, 실패 시 차단 기본값, shadow-before-enforce 계측 - 그러나 모든 환각을 잡는다고
-주장하지 않는다. 유일한 **강한** 보장은 결정론 검증기다: policy-as-code와 what-if가
+주장하지 않는다. 유일한 **강한** 보장은 규칙 기반 검증기다: policy-as-code와 what-if가
 승인하지 않으면 아무것도 실행되지 않는다. 루브릭은 확신도를 낮추고 더 많은 케이스를
 HIL로 보낼 수 있지만, ungrounded 액션을 안전하게 만들 수는 없다. 남은 약점(일부는 이제
 완화됨):
@@ -230,30 +230,30 @@ HIL로 보낼 수 있지만, ungrounded 액션을 안전하게 만들 수는 없
   임계값으로 비교된다. 이는 의도된 단순화다: `min()` 은 낮추기만 하므로 축 불일치가
   자격을 올릴 수 없다 - 다만 임계값을 튜닝하는 포크는 둘 다 이 값에 들어감을 알아야
   한다.
-- **승격은 ActionType별 영수증으로만 이루어진다.** `QualityGateConfig.rubric_shadow` 는 배포
+- **실제 적용 전환은 ActionType별 영수증으로만 이루어진다.** `QualityGateConfig.rubric_shadow` 는 배포
   상한이다. 상한이 shadow를 강제하는 동안에는 어떤 것도 루브릭 구간을 올리지 못한다. 상한 아래에서는
-  바인딩된 `RubricPromotionRegistry` 가 ActionType별로 구간 모드를 정한다. 해당 ActionType이 이미
+  연결된 `RubricPromotionRegistry` 가 ActionType별로 구간 모드를 정한다. 해당 ActionType이 이미
   강제 적용 중이고, 같은 리비전, 시나리오 집합, ActionType 신원에 결속된 현재의 독립 검증 루브릭
   영수증이 있을 때만 강제 적용한다. 영수증이 없거나 만료, 거부, 불일치, 회귀했거나 resolver 오류가
   나면 구간을 shadow로 유지하거나 되돌리고, 감사 기록에 resolver 사유를 남긴다. 프로덕션 런타임은
-  배포가 영수증 원본과 검증기 쌍을 제공할 때만 레지스트리를 바인딩하고 상한을 낮춘다. 이 쌍이 없으면
+  배포가 영수증 원본과 검증기 쌍을 제공할 때만 레지스트리를 연결하고 상한을 낮춘다. 이 쌍이 없으면
   구간은 shadow로 남는다. resolver 없이 `QualityGate` 를 만드는 포크는 구성된 모드를 유지한다.
 - **실모델 계약은 스키마가 아니라 프롬프트로 강제된다.** 테스트는 httpx mock을 쓰고,
   `response_format=json_object` 는 유효 JSON을 보장하지 유효 루브릭 스키마를 보장하지
   않는다. 어댑터의 엄격 파서 + `RubricScore` 검증이 잘못된 실모델 응답을 잡아 실패 시 차단
-  하지만, 형태는 카탈로그 프롬프트에 의존하므로 프롬프트/enum 드리프트는 shipped
+  하지만, 형태는 카탈로그 프롬프트에 의존하므로 프롬프트/enum 불일치는 shipped
   catalog-seed 테스트만이 방어한다.
 
 ## 통합 상태
 
 업스트림 제어 루프는 이제 T1, shadow-only T2 제안자, mixed-model
-`QualityGate`, 결정론적 룰 검증기, 카탈로그 grounding 을 조립합니다. 조건을 충족한 T2
+`QualityGate`, 정해진 규칙 검증기, 카탈로그 grounding 을 조립합니다. 조건을 충족한 T2
 후보 는 감사 되지만 실행 가능한 `Action` 으로 변환되지 않습니다. 해당 다운스트림
-브리지 는 계속 게이트 된 작업입니다. 포크가 `LlmBindings.rubric_evaluator` 를 바인딩하면
+브리지 는 계속 게이트 된 작업입니다. 포크가 `LlmBindings.rubric_evaluator` 를 연결하면
 루브릭 leg 가 실행됩니다. 이를 활성화하려면 포크에서 다음을 권장합니다.
 
-1. `QualityGate` 를 조립하고 바인딩된 `RubricEvaluator` 를 전달한다(`t2.rubric.judge`
-   기능에서 해석해 `LlmBindings.rubric_evaluator` 에 바인딩). 판정자의 시스템
+1. `QualityGate` 를 조립하고 연결된 `RubricEvaluator` 를 전달한다(`t2.rubric.judge`
+   기능에서 해석해 `LlmBindings.rubric_evaluator` 에 연결). 판정자의 시스템
    프롬프트는 `t2-rubric` 카탈로그 시드에서 오며, 이는 `rubric` 역할 레이어로 배포된다 -
    작성기의 BASE/묶음 조립 경로가 다루지 않는 레이어다(`get_base` 는 `PromptLayer.BASE`
    만 필터). 그래서 포크가 비평자/Judge 배선이 `t2-critic` / `t2-judge` 를 로드하듯 id/계층으로
@@ -271,9 +271,9 @@ HIL로 보낼 수 있지만, ungrounded 액션을 안전하게 만들 수는 없
   L0 감사는 시크릿/고객값을 기록하지 않습니다). 업스트림 제어 루프는 모든 T2 quality
   결정 에 이 헬퍼를 호출합니다.
 
-루브릭 평가기 가 바인딩되지 않으면 런타임 동작을 바꾸지 않습니다. 바인딩되면 shadow
+루브릭 평가기 가 연결되지 않으면 런타임 동작을 바꾸지 않습니다. 연결되면 shadow
 측정값을 기록하지만 실행 권한 를 높이지 않습니다. 이 방식은 통합을 shadow-first로
-유지하면서 이후 승격 결정에 필요한 근거 를 생성합니다.
+유지하면서 이후 실제 적용 결정에 필요한 근거 를 생성합니다.
 
 ## Next 단계
 

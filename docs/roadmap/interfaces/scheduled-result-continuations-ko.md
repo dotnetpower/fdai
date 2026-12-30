@@ -39,7 +39,7 @@ Direct 대상만 앵커를 생성할 수 있습니다.
 ### 제한된 구성 검토
 
 Configuration-baseline review campaign은 기준선 버전, 다이제스트, 범위 하나를 고정하고 서로 다른 실행
-id 세 개를 멱등적하게 수락합니다. 결정론적 결정이 `passed` 또는 `failed`이고 정확한 DOCX를
+id 세 개를 멱등적하게 수락합니다. 규칙 기반 결정이 `passed` 또는 `failed`이고 정확한 DOCX를
 인용하며 변경, 승인, 완화, 지원하지 않는 점유 개수가 모두 0일 때만 검증된 실행으로
 계산합니다. 차단된, 부분, uncited, mismatched, unsafe 실행이 있으면 세 번째 시도 후 campaign을
 pause합니다.

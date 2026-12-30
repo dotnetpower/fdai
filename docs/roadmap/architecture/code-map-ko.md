@@ -46,7 +46,7 @@ translation_revised: 2026-12-25
 
 | 영역 | 소스 | 소유 설계 |
 |------|------|-----------|
-| 컨트롤 루프, 판테온 런타임 및 숙의 | [pantheon_control_loop/](../../../services_rs/core-control-plane/src/pantheon_control_loop/), [pantheon_deliberation/](../../../services_rs/core-control-plane/src/pantheon_deliberation/), [fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | [실행 모델](../decisioning/execution-model-ko.md) 및 [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
+| 컨트롤 루프, FDAI 에이전트 런타임 및 숙의 | [pantheon_control_loop/](../../../services_rs/core-control-plane/src/pantheon_control_loop/), [pantheon_deliberation/](../../../services_rs/core-control-plane/src/pantheon_deliberation/), [fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | [실행 모델](../decisioning/execution-model-ko.md) 및 [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
 | 대화 근거화, 환각 방지 및 커맨드 덱 | [conversation_grounding/](../../../crates/core/fdai-domain-core/src/conversation_grounding/), [anti_hallucination.rs](../../../crates/core/fdai-domain-core/src/anti_hallucination.rs), [constitutional_command_deck.rs](../../../crates/core/fdai-domain-core/src/constitutional_command_deck.rs) | [계층형 대화 계획](../interfaces/hierarchical-conversation-planning-ko.md) |
 | 인과 온톨로지, 보증 트윈 및 카탈로그 동기화 | [causal_ontology.rs](../../../crates/core/fdai-domain-core/src/causal_ontology.rs), [assurance_twin_core.rs](../../../crates/core/fdai-domain-core/src/assurance_twin_core.rs), [ontology_catalog_sync.rs](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs), [catalog_sync.rs](../../../services_rs/core-control-plane/src/catalog_sync.rs) | [운영 온톨로지 플랫폼](operating-ontology-platform-ko.md) |
 | 변경 관리 및 검증 | [change_management.rs](../../../crates/core/fdai-domain-core/src/change_management.rs), [change_verification.rs](../../../crates/core/fdai-domain-core/src/change_verification.rs) | [상용 변경 관리 연동](../change-management/commercial-change-management-integration-ko.md) |
@@ -110,6 +110,6 @@ translation_revised: 2026-12-25
 | 물리 서비스와 패키지 소유권 | [다중 서비스 저장소 레이아웃](multi-service-repository-layout-ko.md) |
 | 모듈 경계와 의존성 주입 | [프로젝트 구조](project-structure-ko.md) |
 | 서비스 작업 패키지와 로컬 우선 순서 | [서비스 분해 실행 계획](service-decomposition-execution-plan-ko.md) |
-| 서비스 승격, 데이터 소유권, 롤백 | [서비스 승격과 데이터 소유권](service-graduation-and-ownership-ko.md) |
+| 서비스 전환, 데이터 소유권, 롤백 | [서비스 전환과 데이터 소유권](service-graduation-and-ownership-ko.md) |
 | 컨트롤 루프 권한 | [아키텍처 instructions](../../../.github/instructions/architecture.instructions.md) |
 | 에이전트 역할과 권한 | [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |

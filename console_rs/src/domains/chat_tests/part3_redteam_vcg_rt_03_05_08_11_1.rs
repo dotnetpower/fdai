@@ -1121,9 +1121,12 @@ pub(super) fn service_health_questions_trigger_the_event_section() {
     for prompt in [
         "Any Service Health events right now?",
         "Is there a security advisory for us?",
-        "이번 주 보안 권고 있어?",
+        "이번 주 보안 공지 있어?",
         "Azure 서비스 상태 알려줘",
         "지금 Azure 장애 있어?",
+        "Azure 서비스 장애와 영향받는 구독 알려줘",
+        "Azure 예정 점검은 언제야?",
+        "What does the Azure action required notice affect?",
     ] {
         assert!(wants_service_health_tool(prompt), "{prompt}");
         assert!(
@@ -1137,13 +1140,14 @@ pub(super) fn service_health_questions_trigger_the_event_section() {
     }
     // A question about one of the user's own services is not about Azure Service Health.
     assert!(!wants_service_health_tool("PostgreSQL 서비스 상태 알려줘"));
+    assert!(!wants_service_health_tool("결제 서비스 장애 원인 알려줘"));
 }
 
 #[tokio::test]
 pub(super) async fn an_unreadable_store_adds_an_unknown_service_health_section() {
     let db = crate::db::DbHandle::from_dsn_opt(Some("postgresql://reader@127.0.0.1:1/none"), false);
     // Not a Resource Health trigger, so no Azure CLI call is made.
-    let prompt = "이번 주 보안 권고 있어?";
+    let prompt = "이번 주 보안 공지 있어?";
     assert!(!wants_live_arg_health_tool(prompt));
     let tools = run_autonomous_readonly_investigation_tools(&db, prompt, "").await;
     let section = tools.service_health_summary.expect("section");

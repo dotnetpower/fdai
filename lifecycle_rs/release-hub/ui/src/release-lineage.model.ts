@@ -351,13 +351,13 @@ export function buildReleaseLineageGraph(
     const isActivelyMutating = Boolean(options?.activeReleaseId && options.activeReleaseId === rel.id);
     const badgeInfo =
       status === "complete"
-        ? { en: `Complete · ${stageLabel}`, ko: `운영 승격 완료 · ${stageLabel}` }
+        ? { en: `Complete · ${stageLabel}`, ko: `운영 단계 전환 완료 · ${stageLabel}` }
         : status === "running"
           ? isActivelyMutating
             ? { en: `Updating · ${stageLabel}`, ko: `처리 중 · ${stageLabel}` }
             : {
                 en: rel.state === "draft" ? "Draft · Unsigned" : `Staged · ${stageLabel}`,
-                ko: rel.state === "draft" ? "초안 · 미서명" : `${stageLabel} 발행됨 (승격 대기)`,
+                ko: rel.state === "draft" ? "초안 · 미서명" : `${stageLabel} 발행됨 (단계 전환 대기)`,
               }
           : status === "recalled"
             ? rel.state === "recalled"
@@ -527,7 +527,7 @@ export function buildReleaseStagePipeline(
       blocked: capBlocked && inDev && !inRc,
       actionableHint:
         !recalled && !capBlocked && transition?.targetChannel === "RELEASE_CANDIDATE"
-          ? { en: "Click to promote to RC", ko: "클릭하여 RC 승격" }
+          ? { en: "Click to promote to RC", ko: "클릭하여 RC 단계 전환" }
           : null,
     },
     {
@@ -541,7 +541,7 @@ export function buildReleaseStagePipeline(
       blocked: capBlocked && inRc && !inProd,
       actionableHint:
         !recalled && !capBlocked && transition?.targetChannel === "RELEASE"
-          ? { en: "Click to promote to RELEASE", ko: "클릭하여 운영 RELEASE 승격" }
+          ? { en: "Click to promote to RELEASE", ko: "클릭하여 운영 RELEASE 단계 전환" }
           : null,
     },
   ];

@@ -24,6 +24,7 @@ pub mod higher_order_monitor;
 pub mod k8s_workload_analyzer;
 pub mod korean_text;
 pub mod llm_guardrails;
+pub mod inbound_rules;
 pub mod network_posture_analyzer;
 pub mod typo_normalizer;
 pub mod unknown_vuln_discovery;

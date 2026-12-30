@@ -55,17 +55,6 @@ pub(super) fn sort_by_severity_and_violations(rules: &mut [Value]) {
     });
 }
 
-/// Remediation deadline that belongs to a priority tier, so a row never shows P1 next to 14 days.
-pub(super) fn deadline_for_priority(tier: &str) -> Option<(&'static str, &'static str)> {
-    match tier {
-        "P0" => Some(("immediate_24h", "24시간 긴급 조치")),
-        "P1" => Some(("urgent_72h", "72시간 우선 조치")),
-        "P2" => Some(("high_14d", "14일 이내 조치")),
-        "P3" => Some(("standard_30d", "30일 표준 조치")),
-        _ => None,
-    }
-}
-
 /// A CVSS score of zero in a feed means the score is missing.
 pub(super) fn known_cvss(score: f64) -> Value {
     if score > 0.0 {
@@ -275,19 +264,37 @@ pub(super) async fn load_defender_cve_findings(db: &DbHandle) -> Option<Map<Stri
 }
 
 /// Splits the CVEs that Defender for Cloud reports: those of an open finding are found here, and the
-/// count of the others is returned. Defender keeps reporting a deleted resource for a while. Without
+/// others are returned in order. Defender keeps reporting a deleted resource for a while. Without
 /// the findings nobody knows, so every CVE stays.
 pub(super) fn split_reported_cves(
     reported: Vec<String>,
     findings: Option<&Map<String, Value>>,
     found: &mut HashSet<String>,
-) -> usize {
+) -> Vec<String> {
     found.extend(findings.into_iter().flat_map(|known| known.keys().cloned()));
     let (known, unknown): (HashSet<String>, HashSet<String>) = reported
         .into_iter()
         .partition(|cve| findings.is_none_or(|known| known.contains_key(cve)));
     found.extend(known);
-    unknown.difference(found).count()
+    unknown.difference(found).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+/// What Defender for Cloud named with each CVE that belongs to no resource of the inventory. An older
+/// Core kept only the number of the CVE, so its resources are unknown then.
+pub(super) fn describe_unconfirmed(cves: &[String], kept: &Value) -> Vec<Value> {
+    let kept = kept.as_array().map_or(&[][..], Vec::as_slice);
+    cves.iter()
+        .map(|cve| match kept.iter().find(|entry| entry["cve"].as_str() == Some(cve)) {
+            Some(entry) => json!({
+                "cve": cve, "severity": entry["severity"], "resources": entry["resources"],
+                "resource_count": entry["resource_count"], "reason": "resource_not_in_inventory",
+            }),
+            None => json!({
+                "cve": cve, "severity": Value::Null, "resources": [], "resource_count": Value::Null,
+                "reason": "resource_not_recorded",
+            }),
+        })
+        .collect()
 }
 
 /// Adds the resources on which Defender for Cloud found the CVE to its evidence.
@@ -486,7 +493,6 @@ mod tests {
         assert_eq!(unknown.severity, "undetermined");
         assert!(!unknown.title_ko.contains("CVE-2026-1"));
         assert_eq!(known_cvss(0.0), Value::Null);
-        assert_eq!(deadline_for_priority("P1").map(|d| d.0), Some("urgent_72h"));
     }
 
     #[test]
@@ -496,11 +502,11 @@ mod tests {
         let mut found = HashSet::from([String::from("CVE-2026-3")]);
         let reported = ids(&["CVE-2026-1", "CVE-2026-2", "CVE-2026-3"]);
         // CVE-2026-3 was found by a code scan, so only CVE-2026-2 is left out.
-        assert_eq!(split_reported_cves(reported.clone(), Some(&findings), &mut found), 1);
+        assert_eq!(split_reported_cves(reported.clone(), Some(&findings), &mut found).len(), 1);
         assert!(found.contains("CVE-2026-1") && !found.contains("CVE-2026-2"));
         // A failed read must not hide a vulnerability.
         let mut found = HashSet::new();
-        assert_eq!(split_reported_cves(reported, None, &mut found), 0);
+        assert_eq!(split_reported_cves(reported, None, &mut found).len(), 0);
         assert_eq!(found.len(), 3);
     }
 }

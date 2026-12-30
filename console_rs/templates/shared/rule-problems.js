@@ -4,7 +4,7 @@
       wl: ["워크로드", "workload"], db: ["데이터 서비스", "data service"], srv: ["서버", "server"], mi: ["관리 ID", "managed identity", "managed identities"],
       vnet: ["가상 네트워크", "virtual network"], disk: ["디스크", "disk"], vm: ["VM", "VM"], res: ["리소스", "resource"], app: ["컨테이너 앱", "container app"],
       subnet: ["서브넷", "subnet"], reg: ["레지스트리", "registry", "registries"], ai: ["AI 서비스", "AI service"], la: ["Logic App", "logic app"],
-      rg: ["리소스 그룹", "resource group"], pkg: ["패키지", "package"],
+      rg: ["리소스 그룹", "resource group"], pkg: ["패키지", "package"], cve: ["취약점", "vulnerability", "vulnerabilities"],
     };
     // [theme, unit, problem, why it matters, what to do, caution]
     const PROBLEM = {
@@ -29,6 +29,10 @@
       "compute.vm.managed-identity.assigned": ["door", "vm", ["VM 관리 ID 없음", "VM has no managed identity"], ["앱이 비밀키를 직접 보관할 수 있습니다", "Apps may keep secret keys themselves"], ["VM에 관리 ID를 연결하고 앱의 비밀키를 대체하세요.", "Attach a managed identity and use it instead of secret keys."]],
       "object-storage.versioning-enabled": ["data", "st", ["스토리지 버전 관리 꺼짐", "Storage keeps no older versions"], ["덮어쓴 파일을 되돌릴 수 없습니다", "An overwritten file cannot be restored"], ["Blob 버전 관리를 켜세요.", "Turn on blob versioning."], ["이전 버전의 저장 비용이 발생합니다.", "Older versions cost storage."]],
       "postgresql-server.diagnostic-settings-required": ["log", "srv", ["PostgreSQL 로그 수집 안 됨", "PostgreSQL logs are not collected"], ["장애 원인을 찾기 어렵습니다", "The cause of a failure is hard to find"], ["진단 설정에서 로그를 Log Analytics로 보내세요.", "Send the logs to Log Analytics in the diagnostic settings."], ["로그 저장 비용이 발생합니다.", "Storing logs costs money."]],
+      "network.nsg.no-inbound-any-rdp": ["door", "res", ["모든 주소에서 RDP 접속 가능", "RDP is open to every address"], ["누구나 원격 접속을 시도할 수 있습니다", "Anyone can try to sign in remotely"], ["RDP를 허용할 주소만 남기거나 Azure Bastion으로 접속하세요.", "Allow RDP only from known addresses, or use Azure Bastion."], ["지금 접속하는 주소를 먼저 확인하세요.", "Check first which addresses are in use."]],
+      "network.nsg.no-internet-inbound-rdp": ["door", "res", ["인터넷에서 RDP 접속 가능", "RDP is open to the internet"], ["누구나 원격 접속을 시도할 수 있습니다", "Anyone can try to sign in remotely"], ["RDP를 허용할 주소만 남기거나 Azure Bastion으로 접속하세요.", "Allow RDP only from known addresses, or use Azure Bastion."], ["지금 접속하는 주소를 먼저 확인하세요.", "Check first which addresses are in use."]],
+      "network.nsg.no-inbound-any-ssh": ["door", "res", ["모든 주소에서 SSH 접속 가능", "SSH is open to every address"], ["누구나 원격 접속을 시도할 수 있습니다", "Anyone can try to sign in remotely"], ["SSH를 허용할 주소만 남기거나 Azure Bastion으로 접속하세요.", "Allow SSH only from known addresses, or use Azure Bastion."], ["지금 접속하는 주소를 먼저 확인하세요.", "Check first which addresses are in use."]],
+      "network.nsg.no-internet-inbound-ssh": ["door", "res", ["인터넷에서 SSH 접속 가능", "SSH is open to the internet"], ["누구나 원격 접속을 시도할 수 있습니다", "Anyone can try to sign in remotely"], ["SSH를 허용할 주소만 남기거나 Azure Bastion으로 접속하세요.", "Allow SSH only from known addresses, or use Azure Bastion."], ["지금 접속하는 주소를 먼저 확인하세요.", "Check first which addresses are in use."]],
       tags: ["ops", "rg", ["필수 태그 없음", "Required tags are missing"], ["비용 센터, 환경, 소유자를 구분할 수 없습니다", "Cost center, environment, and owner are unknown"], ["리소스 그룹부터 비용 센터, 환경, 소유자 태그를 추가하세요.", "Add cost center, environment, and owner tags, starting with the resource groups."]],
     };
     // Azure Policy and Defender name one problem in several ways. [pattern on the name, item to join, ...as in PROBLEM]
@@ -53,7 +57,9 @@
       [/postgresqlflexibleserver_(ssl|tls)/i, "az:pg-tls", "data", "srv", ["PostgreSQL 암호화 연결 설정 미흡", "PostgreSQL encryption settings are weak"], ["연결이 암호화되지 않을 수 있습니다", "Connections may not be encrypted"], ["TLS 연결을 필수로 설정하세요.", "Require TLS connections."], ["TLS를 지원하지 않는 앱이 있는지 확인하세요.", "Check whether an app does not support TLS."]],
       [/backup should be enabled/i, "az:vm-backup", "ops", "vm", ["VM 백업 없음", "VM has no backup"], ["장애가 나면 되돌릴 수 없습니다", "There is nothing to restore after a failure"], ["Azure Backup을 켜세요.", "Turn on Azure Backup."], ["백업 저장 비용이 추가됩니다.", "Backups cost storage."]],
       [/registry container images/i, "az:acr-cve", "pkg", "reg", ["레지스트리 이미지에 취약점 있음", "Images in the registry have vulnerabilities"], ["최신 기본 이미지로 다시 빌드하세요", "Rebuild them on a current base image"], ["취약점이 있는 이미지를 다시 빌드하세요.", "Rebuild the images that have vulnerabilities."], ["수정 버전이 아직 없을 수 있습니다.", "A fixed version may not exist yet."]],
-      [/system updates|vulnerability assessment|vulnerability findings|secret findings/i, "az:vm-vuln", "pkg", "vm", ["VM 취약점 점검과 업데이트 필요", "VM needs updates or a vulnerability check"], ["설치하지 않은 업데이트나 점검 결과가 있습니다", "Updates or findings are waiting"], ["업데이트를 설치하고 점검 결과를 확인하세요.", "Install the updates and read the findings."], ["업데이트 뒤 다시 시작해야 할 수 있습니다.", "The VM may need a restart."]],
+      [/management ports|network ports should be restricted|internet-facing virtual machines/i, "az:vm-ports", "door", "vm", ["VM 네트워크 접근 제한 부족", "VM network access is too open"], ["필요 없는 주소에서도 VM 포트에 접근할 수 있습니다", "VM ports can be reached from addresses that do not need them"], ["네트워크 보안 그룹에서 필요한 주소와 포트만 허용하세요.", "Allow only the needed addresses and ports in the network security group."], ["관리자가 접속하는 주소를 먼저 허용하세요.", "Allow the addresses of the administrators first."]],
+      [/^update [\w.+-]+$/i, "az:os-pkg", "pkg", "res", ["업데이트할 시스템 패키지 있음", "System packages need an update"], ["설치된 버전에 알려진 취약점이 있습니다", "The installed versions have known vulnerabilities"], ["수정된 버전으로 업데이트하세요.", "Update them to the fixed versions."], ["업데이트 뒤 다시 시작해야 할 수 있습니다.", "A restart may be needed afterwards."]],
+      [/system updates|assesspatchmode|vulnerability assessment|vulnerability findings|secret findings/i, "az:vm-vuln", "pkg", "vm", ["VM 취약점 점검과 업데이트 필요", "VM needs updates or a vulnerability check"], ["설치하지 않은 업데이트나 점검 결과가 있습니다", "Updates or findings are waiting"], ["업데이트를 설치하고 점검 결과를 확인하세요.", "Install the updates and read the findings."], ["업데이트 뒤 다시 시작해야 할 수 있습니다.", "The VM may need a restart."]],
       [/guest (configuration|attestation)|trusted boot|security baseline/i, "az:vm-guest", "ops", "vm", ["VM 보안 점검 도구 없음", "VM has no security check inside"], ["VM 내부 설정을 확인하지 못합니다", "Settings inside the VM cannot be checked"], ["게스트 구성과 증명 확장을 설치하세요.", "Install the guest configuration and attestation extensions."], ["지원하는 운영체제인지 확인하세요.", "Check whether the operating system is supported."]],
       [/email notification|contact email/i, "az:contact", "ops", "sub", ["보안 알림 받을 연락처 없음", "Nobody receives the security alerts"], ["심각한 경고를 놓칠 수 있습니다", "A serious alert can go unread"], ["구독에 보안 연락처와 메일 알림을 설정하세요.", "Set a security contact and email alerts for the subscription."]],
       [/defender|cspm/i, "az:defender", "ops", "sub", ["Microsoft Defender 보호 꺼짐", "Microsoft Defender protection is off"], ["위협을 자동으로 찾지 못합니다", "Threats are not found automatically"], ["필요한 서비스의 Defender 보호를 켜세요.", "Turn on Defender for the services that need it."], ["서비스마다 비용이 추가됩니다.", "Each service costs extra."]],
@@ -72,7 +78,7 @@
       const run = check?.operational_state || "", found = check?.evaluation_status;
       if (!check) return "";
       // A control that watches events is compliant again soon, while its alert still waits for a person.
-      if (found === "violated" || check.open_critical_alerts > 0) return "hit";
+      if (found === "violated" || check.open_critical_alerts > 0 || check.open_high_alerts > 0) return "hit";
       if (run === "needs_policy_configuration") return "set";
       if (/silence|disabled/.test(run)) return "off";
       return /^active/.test(run) && found === "compliant" ? "ok" : "none";

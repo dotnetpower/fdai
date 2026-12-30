@@ -37,7 +37,7 @@
       },
       "settings-integrations": {
         title: "외부 연동",
-        summary: "Teams, Slack, 메일로 받는 알림과 연결 상태"
+        summary: "Teams, Slack, Telegram, 메일로 받는 알림과 연결 상태"
       },
       "settings-diagnostics": {
         title: "시스템 상태 진단",
@@ -224,16 +224,16 @@
     function isActionPreValidationBlocked(button) {
       if (!button) return false;
       if (button.id === "slIamAssignUserBtn") {
-        const sub = (document.getElementById("slIamUserSubject")?.value || "").trim();
+        const sub = window.fdaiPeoplePicker.read(document.getElementById("slIamUserSubject")).ok;
         const scopeSel = document.getElementById("slIamUserScope")?.value || "subscription";
         const scopeCustom = (document.getElementById("slIamUserScopeCustom")?.value || "").trim();
         return !sub || (scopeSel === "__custom__" && !scopeCustom);
       }
       if (button.id === "slIamAssignStewardBtn") {
-        return !(document.getElementById("slIamStewardId")?.value || "").trim();
+        return !window.fdaiPeoplePicker.read(document.getElementById("slIamStewardId")).ok;
       }
       if (button.id === "slIamReqSubmitBtn") {
-        const req = iamRequester();
+        const req = iamRequester() && iamRequestPeopleOk();
         const scopeSel = document.getElementById("slIamReqScope")?.value || "subscription";
         const scopeCustom = (document.getElementById("slIamReqScopeCustom")?.value || "").trim();
         return !req || (scopeSel === "__custom__" && !scopeCustom);
@@ -291,7 +291,6 @@
         "slModelsStatusBadge",
         "slIamAzureGroupBadge",
         "slIamPendingCount",
-        "slA1StateBadge",
       ].includes(badgeEl.id);
       badgeEl.className = `${useInline ? "cs-status-inline" : "cs-badge"} tone-${safeTone}`;
       const dot = document.createElement("span");
@@ -605,7 +604,7 @@
       },
       capabilityDesc(raw) {
         const s = String(raw || "").trim();
-        return SL_CAP_LABELS[s]?.[1] || "승인된 AI 모델 카탈로그에 바인딩된 운영 기능입니다.";
+        return SL_CAP_LABELS[s]?.[1] || "승인된 AI 모델 카탈로그에 연결된 운영 기능입니다.";
       },
       actor(raw) {
         const s = String(raw || "").trim();
@@ -1439,8 +1438,15 @@
     let currentIamActorEmail = "";
     /** Who asks for access: the account that was typed, or the person who is signed in. */
     function iamRequester() {
-      const typed = (document.getElementById("slIamReqRequester")?.value || "").trim();
+      const typed = window.fdaiPeoplePicker.read(document.getElementById("slIamReqRequester")).id;
       return typed || (currentIamActorId === "console-v1-operator" ? "" : currentIamActorId);
+    }
+    /** An empty field means myself. A typed one must be a chosen person, an email or an ID. */
+    function iamRequestPeopleOk() {
+      return ["slIamReqRequester", "slIamReqTarget"].every((id) => {
+        const input = document.getElementById(id);
+        return !input?.value.trim() || window.fdaiPeoplePicker.read(input).ok;
+      });
     }
     function syncReadonlyPills(allowed) {
       if (typeof allowed === "boolean") dbWritesAllowed = allowed;

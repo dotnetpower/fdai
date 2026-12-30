@@ -28,6 +28,31 @@ Faster push paths remain opt-in through Terraform and composition seams.
 | Mandatory security controls | Three lanes, the fastest every 5 minutes, and an optional Event Hub | [Mandatory security monitoring](mandatory-security-monitoring.md) |
 | Push from Event Grid, Action Groups, pipelines, and OTLP metrics | On arrival, when a deployment connects a sender | [`realtime_event_ingress.rs`](../../../services_rs/core-control-plane/src/realtime_event_ingress.rs) |
 
+Core keeps, for each subscription, the time up to which the change history was read and stored. The next
+read starts 20 minutes before it, so a longer interval, a failed read, or a stop of Core leaves no gap.
+Azure keeps this history for 14 days, and a longer stop loses what is older. A change raises an alert
+only the first time it is read. A new installation starts with the last 20 minutes. The Activity
+Log is read the same way, with an overlap of 30 minutes, and Azure keeps it for 90 days. The mandatory
+controls read it on their own, from where they stopped.
+
+When the Activity Log was not read for more than 20 minutes, more than three alerts that are then due do
+not all get a message. The newest critical one of each kind and person does, up to ten. One message,
+"events while FDAI was stopped", sums up the rest, and Live monitoring in the Console has each of them.
+An outage that is already over is only in that message. After a very long stop the
+reading takes several cycles, and each of them sends one such message about its part.
+
+The first read after an update from a version without this state covers minutes that the older version
+read as well. An alert about the same event is not sent again when every delivery receipt of it says that
+the channel accepted it. An alert that only the alert records of the older version name comes again and says
+that it may be a repeat, because those records don't show whether a message arrived. More than three of
+them share one message.
+
+An alert informs, and it never waits for an approval. The requests that wait for a person are on the
+Approvals screen, and an agent or an operator makes each of them. Core keeps one record for each alert
+under `operator-state:realtime-alert:`, for 30 days and up to 5,000 records. Older versions kept every
+alert in the one record `operator-state:inbox:realtime-alerts`, which Core still reads but no longer
+changes.
+
 Core accepts pushes at these addresses. Every caller needs an Entra ID token: a Contributor, Approver, or
 Owner, or for the two Azure addresses the identity in `FDAI_EVENTGRID_AAD_APP_ID` or
 `FDAI_EVENTGRID_AAD_OBJECT_ID`.

@@ -7,7 +7,7 @@ translation_revised: 2026-12-28
 # 배포 리소스 규약
 
 이 문서는 FDAI가 프로비저닝하는 인프라의 리소스 명명 및 태깅 규약을 정의합니다.
-Terraform 플랜을 결정론적으로 유지하고, 리소스 소유권을 질의 가능하게 만들며, 배포별 값을
+Terraform 플랜을 정해진 규칙대로 유지하고, 리소스 소유권을 질의 가능하게 만들며, 배포별 값을
 업스트림 분포 외부에 두는 데 사용하세요.
 
 > 이 계약은 프로비저닝된 인프라에 적용됩니다. 런타임 코드는 설정을 통해 리소스 식별자를
@@ -78,7 +78,7 @@ readback으로 검증합니다. 하나의 공유 요청 workflow는 허용 목�
 변경하거나 애플리케이션 데이터, 자격 증명, 연결 문자열 또는 Key Vault 내용을 읽지 않습니다.
 로컬 적용 전에 기준선, 조정안, 복구 및 정리 계획의 범위를 각각 독립적으로 검증하고 운영자가
 각 로컬 배포 계획을 확인합니다. 이 확인과 Terraform 기록은 Var 승인, FDAI 런타임 권한, 효과
-근거 또는 승격 근거가 아닙니다. 공용 또는 프로덕션 경보 변경은 기존 런타임 승인 정족수를
+근거 또는 실제 적용 근거가 아닙니다. 공용 또는 프로덕션 경보 변경은 기존 런타임 필요한 승인 수를
 유지합니다.
 
 A3-E 근거 대상은 별도의 개발 환경 전용 Terraform root입니다. 기존 보호 보유 리소스 그룹을
@@ -92,7 +92,7 @@ A3-E 근거 대상은 별도의 개발 환경 전용 Terraform root입니다. �
 ## 리소스 명명 규약(Resource Naming Convention)
 
 이 리포지토리가 프로비저닝하는 모든 Azure 리소스는 **Microsoft Cloud 도입 Framework
-(CAF)** 축약 규약을 따릅니다. 이름은 결정론적이고 배포에 종속되지 않으며 grep할 수 있습니다.
+(CAF)** 축약 규약을 따릅니다. 이름은 결과가 항상 같고 배포에 종속되지 않으며 grep할 수 있습니다.
 이름 변경은 Terraform 차이로 처리하고 손으로 편집하지 않습니다.
 
 패턴:
@@ -234,7 +234,7 @@ State가 정본 key에 도달한 뒤 legacy 토픽을 프로비저닝하거나 �
 ### 이 규칙이 방지하는 항목
 
 - **무작위 접미사**: Storage 또는 새 공개 기여자 배포처럼 전역 고유 이름이 필요한 경우
-  짧고 결정론적인 해시는 허용됩니다. 플랜마다 바뀌는 접미사는 리뷰를 차단합니다.
+  짧고 항상 같은 해시는 허용됩니다. 플랜마다 바뀌는 접미사는 리뷰를 차단합니다.
 - **식별자 안의 고객 이름 또는 환경 값**: 이 값은 리소스 이름이 아니라 `*.tfvars`와
   태그 맵에 둡니다.
 - **Python의 인라인 명명 로직**: 앱은 환경 변수에서 식별자를 읽고, `infra/`가 플랜 시점에
@@ -285,18 +285,18 @@ binding에 정확한 provider endpoint가 있는지 검증합니다.
 
 Operator App 이미지와 일회성 schema migration 이미지는 서로 독립적으로 digest pinning됩니다.
 Migration 이미지는 데이터베이스의 현재 Alembic revision 집합을 포함해야 합니다. Migration 이미지가
-설정되지 않았을 때 App 이미지로 fallback하는 동작은 하위 호환성용이며 승격 우회로가 아닙니다.
+설정되지 않았을 때 App 이미지로 fallback하는 동작은 하위 호환성용이며 실제 적용 전환 우회로가 아닙니다.
 
 Operator module은 `caj-<workload>-catalog`를 별도의 수동 Container Apps Job으로 선언합니다.
 이 Job은 검토된 Rule 및 Ontology 카탈로그를 소유하는 digest-pinned Core image를 사용합니다.
-배포 workflow는 명시적으로 선택한 Core 소스 revision을 격리된 Executor와 독립적으로 바인딩한 뒤
+배포 workflow는 명시적으로 선택한 Core 소스 revision을 격리된 Executor와 독립적으로 연결한 뒤
 `caj-<workload>-migrate`가 성공한 경우에만 catalog Job을 시작합니다. 두 Job은 Operator Managed
 Identity 및 PostgreSQL secret reference를 사용하지만 catalog 구체화는 참조 변환 결과만 만들며
 런타임에서 발견된 문제, 준비 상태 또는 실행 권한을 만들지 않습니다.
 
 Core 상태 소유권이 `services_rs/core-control-plane/<environment>.tfstate`로 이동한 후 이전 방식
 platform 루트는 공유 Container Apps 환경과 예약된 Job을 유지하지만 Core Container App 리소스는
-더 이상 선언하지 않습니다. 상태 및 작업 검사를 위해 결정론적인 Core 이름은 계속 제공하며,
+더 이상 선언하지 않습니다. 상태 및 작업 검사를 위해 항상 같은 Core 이름은 계속 제공하며,
 monitoring은 이 이름으로 실제 ARM id를 구성합니다. 과거 source 주소는 상태 이행 manifest와 이전
 방식 플랜 guard에만 남습니다. 이 주소에서 생성, 업데이트, 교체 또는 삭제를 제안하는 platform
 플랜은 차단됩니다.
@@ -306,7 +306,7 @@ monitoring은 이 이름으로 실제 ARM id를 구성합니다. 과거 source �
 `fdai-isolated-executor-service`에 bind합니다. 빈 값이나 Core co-located 값은 플랜 승인 전에
 모듈 precondition에서 실패합니다. 5개 런타임의 상태 이동이 모두 끝나면 이전 방식 Container App
 리소스는 전부 비활성화되고 Operator 및 ingestion migration Job은 이전 방식 상태 소유로 유지됩니다.
-배포 검증은 결정론적 이름으로 Azure에서 독립 App의 실제 FQDN을 읽으며, 해당 리소스를 platform
+배포 검증은 규칙 기반 이름으로 Azure에서 독립 App의 실제 FQDN을 읽으며, 해당 리소스를 platform
 상태에 다시 도입하지 않습니다.
 
 ## 리소스 태깅 규약(Resource Tagging Convention)

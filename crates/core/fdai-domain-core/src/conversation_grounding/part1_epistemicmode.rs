@@ -1,7 +1,7 @@
 //! Layer: L6 | Domain: auto_healed
 //! SRP submodule `part1_epistemicmode` split from `conversation_grounding`.
 pub mod part3_vclaim_verifier;
-pub use part3_vclaim_verifier::{verify_answer_claims, verify_answer_claims_full, is_soft_disclosure_violation, apply_soft_disclosure_annotation, correct_miscopied_guids, humanize_grounding_violation, build_fail_closed_evidence_answer, build_fail_closed_evidence_answer_localized, detect_epistemic_request_fallback};
+pub use part3_vclaim_verifier::{verify_answer_claims, verify_answer_claims_full, is_soft_disclosure_violation, apply_soft_disclosure_annotation, correct_miscopied_names, humanize_grounding_violation, build_fail_closed_evidence_answer, build_fail_closed_evidence_answer_localized, detect_epistemic_request_fallback};
 
 #[allow(unused_imports)]
 use super::*;

@@ -120,7 +120,7 @@ fn redteam_text_sanitizer_and_like_escape_guards() {
 
 #[test]
 fn redteam_llm_output_sanitizer_blocks_secrets_and_mutation_claims() {
-    let fb = "안전한 결정론 폴백";
+    let fb = "안전한 규칙 기반 폴백";
     assert_eq!(sanitize_llm_turn_output("sk-proj-secret123", fb), fb);
     assert_eq!(sanitize_llm_turn_output("I deleted the resource in Azure now.", fb), fb);
     assert_eq!(sanitize_llm_turn_output("즉시 실행을 완료했습니다.", fb), fb);

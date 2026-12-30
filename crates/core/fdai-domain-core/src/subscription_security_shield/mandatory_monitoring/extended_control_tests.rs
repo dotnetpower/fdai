@@ -1146,3 +1146,57 @@ fn request_scalars_come_only_from_the_whitelist() {
     assert!(!format!("{s:?}").contains("do-not-copy"));
     assert!(request_scalars_from_body("x", &serde_json::Value::Null).is_empty());
 }
+
+// ---------------------------------------------------------------- ex-12 one operation, several accounts
+
+const SERVICE: &str = "00000000-0000-0000-0000-0000000000d1";
+
+fn delete_in(group: &str, i: usize, caller: &str, ts: i64, operation_id: &str) -> MandatoryArmEvent {
+    MandatoryArmEvent {
+        resource_id: format!("/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/{group}/providers/Microsoft.Network/x/{caller}-{i}"),
+        correlation_id: operation_id.to_string(),
+        ..delete_at(i, caller, ts)
+    }
+}
+
+#[test]
+fn ex12_counts_what_a_service_deletes_for_a_person_as_that_persons() {
+    let person = "someone@example.invalid";
+    let mut events: Vec<_> = (0..22).map(|i| delete_in("A", i, person, T0 + i as i64, "op-1")).collect();
+    // The network interface carries the ID of the person's operation, the DNS records their own.
+    events.push(delete_in("a", 0, SERVICE, T0 + 5_000, "OP-1"));
+    events.extend((1..25).map(|i| delete_in("a", i, SERVICE, T0 + 6_000 + i as i64, &format!("own-{i}"))));
+    let r = run(events.clone());
+    let f = findings(&r, "ex-12");
+    assert_eq!(f.len(), 1, "one operation");
+    assert_eq!((f[0].actor.as_str(), f[0].event_time_ms), (person, T0 + 6_024));
+    for expected in ["distinct_deletes_10m=47", "run_deletes=47", "resource_groups=a"] {
+        assert!(f[0].evidence.iter().any(|e| e == expected), "{expected}: {:?}", f[0].evidence);
+    }
+    assert!(f[0].evidence.contains(&format!("also_by={SERVICE}")));
+
+    // The same service in a group where nothing ties it to the person is an account of its own.
+    events.extend((0..20).map(|i| delete_in("b", i, SERVICE, T0 + 7_000 + i as i64, &format!("other-{i}"))));
+    let r = run(events);
+    assert_eq!(findings(&r, "ex-12").len(), 2);
+}
+
+#[test]
+fn ex12_never_joins_two_persons_and_says_since_when_it_goes_on() {
+    let two: Vec<_> = (0..40)
+        .map(|i| delete_in("a", i, if i % 2 == 0 { "a@example.invalid" } else { "b@example.invalid" }, T0 + i as i64, "op"))
+        .collect();
+    assert_eq!(findings(&run(two), "ex-12").len(), 2);
+
+    // Three deletions between two bursts keep the act together; before a longer pause it was another.
+    let mut events: Vec<_> = (0..5).map(|i| delete_in("old", i, ROGUE, T0 - 31 * 60_000, "")).collect();
+    events.extend((0..20).map(|i| delete_in("a", i, ROGUE, T0 + i as i64, "")));
+    events.push(delete_in("b", 30, ROGUE, T0 + 25 * 60_000, ""));
+    events.extend((40..60).map(|i| delete_in("c", i, ROGUE, T0 + 50 * 60_000 + i as i64, "")));
+    let r = run(events);
+    let f = findings(&r, "ex-12");
+    assert_eq!(f.len(), 1);
+    for expected in [format!("run_start_ms={T0}"), "run_deletes=41".into(), "distinct_deletes_10m=20".into(), "resource_groups=a,b,c".into()] {
+        assert!(f[0].evidence.contains(&expected), "{expected}: {:?}", f[0].evidence);
+    }
+}

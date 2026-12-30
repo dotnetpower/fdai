@@ -110,7 +110,7 @@ pub use external_attack_surface::{
     extract_public_ipv4_from_text, hamming_distance_64,
     is_blocked_internal_or_special_ip, is_easm_inventory_headers, is_valid_host_label,
     normalize_byok_easm_json, normalize_ip_reputation_and_eoc_json, parse_easm_inventory_csv,
-    propose_sub5m_exposure_containment, reconcile_observation_state,
+    propose_sub5m_exposure_containment, reconcile_observation_state, HIGH_RISK_DELTA_PORTS,
     scan_public_js_bundle_for_secrets, validate_authorization_scope,
     validate_entra_containment_safeguards, validate_sandbox_probe_url,
     verify_external_containment_effect, ArmPublicExposureDelta, AzureInsideOutInventory,
@@ -128,6 +128,7 @@ pub use threat_signature_engine::{
     threat_catalog_summary_json, threat_filter_words, total_threat_rule_count, AuthoritativeFramework, DefenseTier,
     ThreatCategory, ThreatRuleMatch, ThreatRuleSpec, ThreatSeverity, ThreatSurface,
 };
+pub mod breach_investigation;
 pub mod mandatory_monitoring;
 pub use mandatory_monitoring::{
     collect_policy_advisories, evaluate_cost_containment_gate, evaluate_mandatory_monitoring,

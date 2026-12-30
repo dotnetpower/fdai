@@ -30,7 +30,7 @@
     }
 
     function friendlyChannel(code) {
-      return CHANNEL_LABEL_KO[code] || String(code || "자동 추천");
+      return CHANNEL_LABEL_KO[code] || String(code || "자동 권장");
     }
 
     const SUPPORTING_KIND_KO = {
@@ -171,7 +171,7 @@
           const options = Array.isArray(rec.options) ? rec.options : [];
           if (rec.detected_exposure) {
             const expRow = el("div", "insp-kv");
-            expRow.appendChild(el("span", "", "추천 연결 경로"));
+            expRow.appendChild(el("span", "", "권장 연결 경로"));
             expRow.appendChild(el("strong", "", friendlyExposure(rec.detected_exposure)));
             item.appendChild(expRow);
           }
@@ -186,7 +186,7 @@
           options.forEach((opt) => {
             const o = document.createElement("option");
             o.value = opt.option_id;
-            const prefix = opt.recommended ? "[추천] " : opt.eligible ? "" : "[사용 불가] ";
+            const prefix = opt.recommended ? "[권장] " : opt.eligible ? "" : "[사용 불가] ";
             const supCount = Array.isArray(opt.supporting_resources) ? opt.supporting_resources.length : 0;
             o.textContent = `${prefix}${friendlyChannel(opt.channel)} (추가 리소스 ${supCount}개)`;
             o.disabled = !opt.eligible;

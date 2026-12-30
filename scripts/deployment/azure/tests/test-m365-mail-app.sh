@@ -137,7 +137,7 @@ WEB_SRC="$SD/../../../console_rs"
 for file in templates/settings/scripts/13-graph-mail.js src/access_gate.rs src/domains/settings/part1_diagnostic_http_client.rs; do
   grep -Fq '"/setup/mail-approval"' "$WEB_SRC/$file" || fail "$file uses another return address"
 done
-grep -Fq '_AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH" "${FDAI_CONSOLE_ICON_PATHS[@]}")' "$SCRIPT" || fail "a new installation must let the approval return"
+grep -Fq '_AUTH_OPEN_PATHS=(/healthz /readyz "$FDAI_MAIL_APPROVAL_PATH" "${FDAI_CONSOLE_OPEN_PATHS[@]}")' "$SCRIPT" || fail "a new installation must let the approval return"
 grep -Fq '! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$_AUTH_CUR"' "$SCRIPT" || fail "the skip check must compare the sign-in exception"
 
 echo "[test] 9. the sign-in exception adds one path, keeps every other setting, and is undone when Azure changes more"
@@ -152,10 +152,10 @@ allow A=1 && [[ "$(puts)" == "0" ]] || fail "a rerun must not write"
 echo "$BEFORE" > "$T/auth.json"
 if allow MOCK_AUTH=lossy; then fail "a changed setting must be reported"; fi
 has "the previous ones were restored" "reason"; same '.properties == $b.properties' "not restored"
-icons() { bash -c 'source "$1/lib/az-common.sh"; fdai_easy_auth_allow_path https://arm.example/current "${FDAI_CONSOLE_ICON_PATHS[@]}"' _ "$SD" > "$T/out" 2>&1; }
+icons() { bash -c 'source "$1/lib/az-common.sh"; fdai_easy_auth_allow_path https://arm.example/current "${FDAI_CONSOLE_OPEN_PATHS[@]}"' _ "$SD" > "$T/out" 2>&1; }
 jq '.properties.globalValidation.excludedPaths += ["/favicon.ico"]' <<<"$BEFORE" > "$T/auth.json"; : > "$T/az.log"
 icons || fail "the icon exceptions were not added"
-same '.properties == ($b.properties | .globalValidation.excludedPaths += ["/favicon.ico", "/apple-touch-icon.png", "/brand/fdai-favicon.svg"])' "each icon must be added once"
+same '.properties == ($b.properties | .globalValidation.excludedPaths += ["/favicon.ico", "/apple-touch-icon.png", "/brand/fdai-favicon.svg", "/teams"])' "each icon must be added once"
 [[ "$(puts)" == "1" ]] || fail "all icons belong in one write"
 for icon in favicon.ico apple-touch-icon.png fdai-favicon.svg; do [[ -s "$WEB_SRC/assets/brand/$icon" ]] || fail "the Console has no $icon"; done
 echo "$BEFORE" > "$T/auth.json"

@@ -12,10 +12,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The log is read again for its last 30 minutes. An operation that shows no result shortly before it
+/// Every read overlaps the one before it by 30 minutes. An operation that shows no result shortly before it
 /// leaves that window is recorded as still running, so that a long or stuck one is not missing.
 pub(super) const RUNNING_IS_RECORDED_AFTER_S: i64 = 20 * 60;
-/// Longer than the window that is read, so an event is handled once.
+/// Longer than two reads overlap, so an event is handled once.
 const REMEMBERED_FOR: Duration = Duration::from_secs(45 * 60);
 const MAX_REMEMBERED: usize = 200_000;
 
@@ -103,7 +103,7 @@ pub(super) fn record_key(
     same("done", &[&correlation, &operation, &resource, &status, &caller])
 }
 
-/// Every read returns the events of the last 30 minutes again. This remembers the ones that were
+/// Every read returns the events of the overlap again. This remembers the ones that were
 /// stored, so a cycle works only on new ones. After a restart they are stored again without effect.
 fn stored_events() -> &'static Mutex<HashMap<String, Instant>> {
     static STORED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();

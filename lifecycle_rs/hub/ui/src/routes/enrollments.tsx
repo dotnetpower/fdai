@@ -165,7 +165,7 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
         ? tr(
             locale,
             `${cause.message}. Refresh before retrying. Check the installation binding and request freshness.`,
-            `${cause.message}. 새로 고침한 뒤 다시 시도하세요. 설치 바인딩과 요청 유효 시간을 확인하세요.`,
+            `${cause.message}. 새로 고침한 뒤 다시 시도하세요. 설치 연결과 요청 유효 시간을 확인하세요.`,
           )
         : tr(
             locale,
@@ -188,7 +188,7 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
       <p class="note">{tr(
         locale,
         "Remote development only. The installation must already be bound to its Agent identity. Upload a request signed within five minutes, never a private key. Submission does not approve enrollment, manage Entities, or apply a Plan.",
-        "원격 개발 프로필 전용입니다. 설치 환경이 먼저 에이전트 신원에 바인딩되어 있어야 합니다. 개인 키가 아닌 5분 이내에 서명된 요청 파일만 업로드하세요. 제출만으로 등록 승인, 엔티티 관리 또는 계획 적용이 이루어지지는 않습니다.",
+        "원격 개발 프로필 전용입니다. 설치 환경이 먼저 에이전트 신원에 연결되어 있어야 합니다. 개인 키가 아닌 5분 이내에 서명된 요청 파일만 업로드하세요. 제출만으로 등록 승인, 엔티티 관리 또는 계획 적용이 이루어지지는 않습니다.",
       )}</p>
       <p class="note">
         {locale === "ko" ? (
@@ -208,7 +208,7 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
       </p>
       {bindable === undefined && (
         <p class="note" role="status">
-          {tr(locale, "Loading bound installations...", "바인딩된 설치 환경을 불러오는 중...")}
+          {tr(locale, "Loading bound installations...", "연결된 설치 환경을 불러오는 중...")}
         </p>
       )}
       {bindable && <>
@@ -236,7 +236,7 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
         {selected === "" && <p class="note">{tr(
           locale,
           "Every bound installation already has a pending request or is enrolled.",
-          "모든 바인딩된 설치 환경에 이미 대기 중인 요청이 있거나 등록이 완료되었습니다.",
+          "모든 연결된 설치 환경에 이미 대기 중인 요청이 있거나 등록이 완료되었습니다.",
         )}</p>}
       </>}
       {bindable === null && <label>{tr(locale, "Installation ID", "설치 ID")}

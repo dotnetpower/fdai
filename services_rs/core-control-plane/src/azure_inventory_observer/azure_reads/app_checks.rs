@@ -4,7 +4,7 @@ use super::*;
 
 /// Checks of one resource that one read runs, and how many at a time. One takes two to four seconds.
 const MAX_CHECKS: usize = 45;
-const CHECKS_AT_ONCE: usize = 12;
+const CHECKS_AT_ONCE: usize = 30;
 const DEADLINE_OF_A_CHECK: Duration = Duration::from_secs(9);
 /// Characters of one finding in the overview of all checks.
 const SHORT: usize = 320;

@@ -42,7 +42,7 @@
     "근거가 확인된 사건의 비율": "Share of cases with confirmed evidence",
     "상관·인과 분리 실측 집계": "Measured share of cases with confirmed evidence",
     "원인 분석 소요 계측 현황": "Measurement of analysis time",
-    "최근 원인 가설": "Recent cause hypotheses",
+    "최근 추정 원인": "Recent cause hypotheses",
     "같은 시각에 일어났어도 관련이 없는 이벤트는 따로 분리해 원인으로 보지 않습니다.": "Events that happened at the same time but are not related are kept apart and are not treated as a cause.",
     "분석에 걸린 시간의 평균": "Average time an analysis took",
     "배포 이력, 지표가 급변한 시점, 리소스 의존 관계를 함께 살펴 원인을 찾습니다.": "Looks for the cause in deployment history, sudden metric changes, and resource dependencies together.",
@@ -309,7 +309,7 @@
     "Detection → Policy → Approval → Executed → 검증 워터폴": "Detect → Policy → Approve → Execute → Verify waterfall",
     "대상 리소스의 상태 전이 수집 파이프라인 및 의존성 스냅샷 최신화 확인":
       "Verify state-transition ingestion pipeline and latest dependency snapshot for target resource",
-    "OPA Rego 결정론 규칙 평가로 검증됨 (감시 전용)": "Verified by OPA Rego deterministic rule evaluation (Shadow-only)",
+    "OPA Rego 정해진 규칙 평가로 검증됨 (감시 전용)": "Verified by OPA Rego deterministic rule evaluation (Shadow-only)",
     "정책 위반 규칙 매칭 대상 (감시 전용 · 자동 변경 없음)": "Matched policy-violation rule target (Shadow-only · No auto-change)",
     "연관 실행 흐름 보기": "View Correlated Execution Flow",
     "감사 봉인 · 감시 전용": "Ledger Sealed · Shadow",
@@ -361,7 +361,7 @@
     "온톨로지 대조 모수": "Ontology Snapshot Scope",
     "미측정 (인과 경로 미확정)": "Not Measured (Causal path unconfirmed)",
     "스냅샷 미연동": "Snapshot not linked",
-    "직접 인과 경로 미확정으로 영향 반경 추측 보류 (미측정)": "Blast radius held without guessing (causal path unconfirmed)",
+    "직접 인과 경로 미확정으로 영향 범위 추측 보류 (미측정)": "Blast radius held without guessing (causal path unconfirmed)",
     "전파 경로 (미확인)": "Propagation (Unconfirmed)",
     "직접 상태 전이 없음": "No Direct State Transition",
     "연관 전이 0건 · 추측 금지": "0 correlated transitions · No guessing",
@@ -369,7 +369,7 @@
     "정책 위반 평가": "Policy Violation Eval",
     "정책 위반 가설": "Policy Violation Hypothesis",
     "정책 가설 기록": "Policy Hypothesis Recorded",
-    "결정론 규칙 평가": "Deterministic Rule Eval",
+    "정해진 규칙 평가": "Deterministic Rule Eval",
     "OPA Rego 기준 대조": "OPA Rego Standard Check",
     "규칙 일치": "Rule Matched",
     "해결됨 (원인 미확정)": "Resolved (Cause Unconfirmed)",
@@ -385,7 +385,7 @@
     "핵심 결론: 관측 이력과 직접 근거가 확인되었습니다.": "Key Conclusion: Observation history and direct evidence confirmed.",
     "근거 부족 보류 상태에서는 자동 조치나 롤백을 제안하지 않습니다. 아래 추가 관측 항목을 먼저 확인하세요.":
       "No autonomous action or rollback is proposed while held for insufficient evidence. Review the additional checks below first.",
-    "정책 위반 원인 가설이 불변 원장에 기록되었습니다. 교정 조치는 담당자 승인 요청을 통해 실행됩니다.":
+    "정책 위반 추정 원인이 불변 원장에 기록되었습니다. 교정 조치는 담당자 승인 요청을 통해 실행됩니다.":
       "Policy violation hypothesis sealed in the immutable ledger. Remediation requires steward approval.",
     "규칙 기반 위반 원인은 확인되었으며, 관련 없는 동시 상태 전이는 원인에서 분리했습니다.":
       "Rule-based violation cause confirmed; unrelated concurrent state transitions are isolated as excluded.",
@@ -489,7 +489,7 @@
     "상세 운영 보고서": "Detailed Operational Report",
     "FDAI EXECUTIVE SUMMARY  ·  운영 현황 요약 보고서": "FDAI EXECUTIVE SUMMARY · Operational Status Brief",
     "FDAI DETAILED OPERATIONAL REPORT  ·  상세 운영 · 거버넌스 보고서": "FDAI DETAILED OPERATIONAL REPORT · Operations & Governance",
-    "문제 리소스 상세 · 모니터링 자산 · 판테온 활동 · FDAI 원칙 증명":
+    "문제 리소스 상세 · 모니터링 자산 · FDAI 에이전트 활동 · FDAI 원칙 증명":
       "Problem Resources · Monitored Assets · Pantheon Activity · FDAI Principles",
     "장애·코드 보안·승인 대기·이상 탐지 전체, Azure 자산 분포, 관측 커버리지 및 보관 정책":
       "All incidents, code security, pending approvals, anomalies, Azure assets, coverage & retention policies",
@@ -515,11 +515,11 @@
     "1) 리소스 유형별 자산 분포 (상위 15개)": "1) Asset Distribution by Resource Type (Top 15)",
     "2) 리소스 그룹별 분포 (상위 12개)": "2) Distribution by Resource Group (Top 12)",
     "3) 최근 관측 모니터링 리소스 목록 (상위 24개)": "3) Recently Observed Monitored Resources (Top 24)",
-    "관측 커버리지 · 15-에이전트 판테온 활동": "Observability Coverage & 15-Agent Pantheon Activity",
-    "상태 전이 수집 완전성과 FDAI 15-에이전트 판테온의 기간 내 운영 이력 처리 분포를 기록합니다.":
+    "관측 커버리지 · FDAI 에이전트 15종 활동": "Observability Coverage & 15-Agent Pantheon Activity",
+    "상태 전이 수집 완전성과 FDAI 에이전트 15종의 기간 내 운영 이력 처리 분포를 기록합니다.":
       "Records state-transition collection completeness and 15-Agent Pantheon audit ledger activity.",
     "1) 상태 전이 관측 커버리지 (유형별)": "1) State Transition Coverage by Type",
-    "2) 15-에이전트 판테온 기간별 처리 활동": "2) 15-Agent Pantheon Activity in Window",
+    "2) FDAI 에이전트 15종 기간별 처리 활동": "2) 15-Agent Pantheon Activity in Window",
     "FDAI 운영 사상 · 7대 안전장치 · 데이터 보관 정책 증명": "FDAI Principles · 7 Safeguards & Data Retention Proof",
     "헌법 핵심 원칙 기반 실측 검증": "Verified Against Constitutional Principles",
     "FDAI 헌법 핵심 원칙별 실측 근거와 플랫폼 전체에 적용된 변경 불가 데이터 보관 정책을 증명합니다.":
@@ -527,7 +527,6 @@
     "1) FDAI 헌법 핵심 원칙별 실측 준수 현황": "1) FDAI Constitutional Principles Live Compliance",
     "2) 데이터 보관 정책 (operational_retention_policy)": "2) Data Retention Policies (operational_retention_policy)",
     "의도·온톨로지 기반 관측": "Intent & Ontology-Grounded Observation",
-    "결정론 우선 (T0/T1) · 비혼합": "Deterministic-First (T0/T1) · Non-Mixed",
     "안전 자율성 · 7대 안전장치 · 승인/실행 분리": "Safe Autonomy · 7 Safeguards · Approver/Executor Split",
     "독립 효과 검증 · 변경 불가 감사 체인": "Independent Verification · Immutable Audit Chain",
     "미측정 0 대체 금지 · 읽기 전용 경계": "Never Substitute 0 · Read-Only Boundary",
@@ -606,6 +605,9 @@
     "보고서 고유 링크 복사": "Copy Report Permalink",
     "핵심 분석 요약": "Key Analysis Summary",
     "정기 메일": "Scheduled mail",
+    "운영·보안 보고서": "Operations and security report",
+    "현황 보고서": "Status reports",
+    "이름 가림": "Hide names",
     "로그인 화면 점검": "Login page checks",
     "운영 보고서 보기 선택": "Choose a report view",
     "최근 발송 기록": "Recent sends",
@@ -635,7 +637,7 @@
     "단위: 건": "Count",
     "단위: 개": "Count",
     "운영 보고서를 표시할 수 없습니다": "The report cannot be shown",
-    "보고서 보기와 내려받기, 정기 메일, 웹 사이트 로그인 화면 점검": "View and download reports, scheduled mail, and checks of login pages",
+    "운영·보안 보고서, 현황 보고서, 정기 메일, 웹 사이트 로그인 화면 점검": "Operations and security report, status reports, scheduled mail, and checks of login pages",
     "지난 질문과 답변, FDAI가 다른 채널로 보낸 알림 찾기": "Find past questions, answers and messages that FDAI sent to other channels",
     "FDAI가 연 외부 웹 페이지의 주소와 발견한 내용": "External web pages that FDAI opened, and what it found there",
     "실제 수집 데이터 기준": "Based on live collected data",
@@ -707,9 +709,9 @@
     "인스턴스 확장": "Scale Instance",
     "유사 과거 사례 없음": "No similar historical cases",
     "일치하는 자동화 규칙 없음": "No matching automation rules",
-    "구성 기준선 이탈 정책 위반이 감지되었습니다.": "Configuration baseline drift policy violation detected.",
-    "구성 기준선 이탈(Config Drift) 정책 위반이 감지되었습니다.":
-      "Configuration baseline drift (Config Drift) policy violation detected.",
+    "기준 설정을 벗어난 정책 위반이 감지되었습니다.": "Found a setting that breaks the baseline policy.",
+    "기준 설정을 벗어난 정책 위반이 감지되었습니다.":
+      "Found a setting that breaks the baseline policy.",
     "정책 차단": "Policy Blocked",
     "판단 보류": "Judgment Held",
     "운영 정책 이벤트": "Operational Policy Event",
@@ -760,7 +762,7 @@
     "승인 경계 적용": "Approval Boundary Applied",
     "진행됨": "Progressed",
     "승인 단계": "Approval Stage",
-    "구성 기준선 편차(Drift) 감지 및 정합성 확인": "Configuration Drift Detected & Consistency Check",
+    "기준과 달라진 설정 감지 및 정합성 확인": "Settings changed from the baseline & Consistency Check",
     "데이터베이스 커넥션 풀 포화 감지": "Database Connection Pool Saturation Detected",
     "CPU 사용률 임계치 초과 감지": "CPU Utilization Threshold Exceeded",
     "메모리 사용률 급증 및 압박 감지": "Memory Utilization Surge & Pressure Detected",
@@ -917,7 +919,7 @@
     "기록 정상 여부": "Integrity Status",
     "실측 원장과 온톨로지 투영에서 도출된 핵심 운영 사실 3가지를 요약합니다.":
       "Summarizes 3 key operational facts derived from the live ledger and ontology projections.",
-    "결정론적 실측 사실 기반 · 종합 점수 합성 없음":
+    "규칙 기반 실측 사실 기반 · 종합 점수 합성 없음":
       "Based on deterministic live facts · No synthetic composite score",
     "실측 비율 지표만 막대 표기 · 미측정 항목 0 대체 금지":
       "Bars shown only for measured ratios · Unmeasured items never substituted with 0",
@@ -927,7 +929,7 @@
       "Unit: records · Execution mode distribution in the immutable ledger for the selected window",
     "진행 중 장애 및 고위험 승인 대기 항목을 우선순위 순으로 정렬했습니다.":
       "Active incidents and high-risk pending approvals sorted by priority.",
-    "심각도 우선 정렬 · 승인 대기와 검토 권고 분리":
+    "심각도 우선 정렬 · 승인 대기와 검토 권장 사항 분리":
       "Sorted by severity · Pending approvals separated from review advisories",
     "핵심 사유 및 영향": "Key Reason & Impact",
     "담당 · 시점": "Owner · Timing",
@@ -1466,7 +1468,7 @@
     "목표 기준": "Target SLO",
     "계통 단절": "Lineage Breaks",
     "출처 신선도": "Source Freshness",
-    "결정론적 처리": "Deterministic Handling",
+    "규칙 기반 처리": "Deterministic Handling",
     "완료된 분석": "Completed Analyses",
     "근거 확정": "Evidence Confirmed",
     "평균 분석 시간": "Avg. Analysis Time",
@@ -1686,13 +1688,13 @@
     "완전성": "Completeness",
     "식별된 문제 리소스 및 위험 항목 상세": "Identified Problem Resources & Risk Details",
     "모니터링 대상 Azure 자산 및 관측 범위": "Monitored Azure Assets & Observation Scope",
-    "관측 커버리지 · 15-에이전트 판테온 활동": "Observability Coverage · 15-Agent Pantheon Activity",
+    "관측 커버리지 · FDAI 에이전트 15종 활동": "Observability Coverage · 15-Agent Pantheon Activity",
     "FDAI 운영 사상 · 7대 안전장치 · 데이터 보관 정책 증명": "FDAI Principles · 7 Safeguards · Retention Policies",
     "헌법 핵심 원칙 기반 실측 검증": "Measured verification against core constitutional principles",
     "FDAI 헌법 핵심 원칙별 실측 근거와 플랫폼 전체에 적용된 변경 불가 데이터 보관 정책을 증명합니다.": "Evidence of adherence to FDAI core principles and immutable retention policies across the platform.",
     "온톨로지 인벤토리 스냅샷 기준 리소스 유형별 비중, 리소스 그룹 분포 및 최근 관측 자산 목록입니다.": "Resource type distribution, resource group breakdown, and recently observed assets from the ontology inventory snapshot.",
     "진행 중 장애, 보안 취약점, 담당자 승인 대기, 이상 탐지 항목의 개별 리소스 상세 목록입니다.": "Itemized problem resources across active incidents, code security findings, pending steward approvals, and analyzer findings.",
-    "운영 상태 전이 관측 완전성과 최근 기간 15-에이전트 판테온별 처리 활동 분포입니다.": "Operational state transition completeness and 15-agent Pantheon activity breakdown for the selected window.",
+    "운영 상태 전이 관측 완전성과 최근 기간 FDAI 에이전트 15종별 처리 활동 분포입니다.": "Operational state transition completeness and 15-agent Pantheon activity breakdown for the selected window.",
     "1) 진행 중 · 최근 운영 장애": "1) Active & Recent Operational Incidents",
     "2) 코드 보안 · 취약점 식별 리소스": "2) Code Security & Vulnerable Resources",
     "3) 담당자 승인 대기 목록": "3) Pending Steward Approvals",
@@ -1701,7 +1703,7 @@
     "2) 리소스 그룹별 분포 (상위 12개)": "2) Asset Distribution by Resource Group (Top 12)",
     "3) 최근 관측 모니터링 리소스 목록 (상위 24개)": "3) Recently Observed Monitored Resources (Top 24)",
     "1) 상태 전이 관측 커버리지 (유형별)": "1) State Transition Coverage by Type",
-    "2) 15-에이전트 판테온 기간별 처리 활동": "2) 15-Agent Pantheon Activity in Window",
+    "2) FDAI 에이전트 15종 기간별 처리 활동": "2) 15-Agent Pantheon Activity in Window",
     "1) FDAI 헌법 핵심 원칙별 실측 준수 현황": "1) FDAI Core Principle Measured Compliance",
     "2) 데이터 보관 정책 (operational_retention_policy)": "2) Data Retention Policies (operational_retention_policy)",
     "식별된 운영 장애 없음 (실측 확인)": "No operational incidents identified (measured)",
@@ -1717,7 +1719,7 @@
     "등록된 데이터 보관 정책 없음 (실측 확인)": "No data retention policies registered (measured)",
     "자산 상세 미수집": "Asset details not measured",
     "의도·온톨로지 기반 관측": "Intent & Ontology-Grounded Observation",
-    "결정론 우선 (T0/T1) · 비혼합": "Deterministic-First (T0/T1) · Non-Mixed",
+    "규칙 우선 (T0/T1) · 비혼합": "Deterministic-First (T0/T1) · Non-Mixed",
     "안전 자율성 · 7대 안전장치 · 승인/실행 분리": "Safe Autonomy · 7 Safeguards · Approver/Executor Split",
     "독립 효과 검증 · 변경 불가 감사 체인": "Independent Effect Verification · Immutable Audit Chain",
     "미측정 0 대체 금지 · 읽기 전용 경계": "Zero-Substitution & Read-Only Boundary",

@@ -38,7 +38,7 @@ the stored graph and never ask Azure for it.
 | Resource changes in Resource Graph | What was created, changed, or deleted, with its time |
 | Activity Log, Log Analytics, and metrics | Events and measurements (`azure_log_observer.rs`, `telemetry_series_collector.rs`) |
 | An observer in an AKS cluster | Kubernetes objects of clusters that Core can't reach |
-| Extra reads through Azure Resource Manager | Settings that Resource Graph leaves out, such as diagnostic settings and the age of secrets |
+| Extra reads through Azure Resource Manager | Settings that Resource Graph leaves out, such as diagnostic settings, the age of secrets, and the origins of Front Door |
 
 A relation is stored only when a property of a resource names the other resource and the reviewed mapping in the
 catalog knows this property (`mapped_links.rs`). A missing link therefore doesn't prove that two resources aren't

@@ -49,7 +49,7 @@ translation_revised: 2026-11-30
 대시보드는 소스가 연결된 패널과 사용할 수 있는 라이브 값을 구분합니다. Phase 0에서는
 자체 텔레메트리 리듀서가 생성할 수 있는 모든 패널에 리듀서와 최신성 정책을 지정합니다.
 Phase 1 또는 Phase 2 결과가 필요한 메트릭은 명시적인 사용 불가 사유, 책임 소유자, 필요한
-단계와 함께 계속 표시합니다. 사용할 수 없는 패널은 베이스라인, 처리 결과, 가드, 승격,
+단계와 함께 계속 표시합니다. 사용할 수 없는 패널은 베이스라인, 처리 결과, 가드, 실제 적용 전환,
 성공 주장의 근거가 될 수 없습니다.
 
 첫 설계에서는 이후 단계의 모든 생산자를 Phase 0로 옮기는 방안을 검토했습니다. 이 방안은
@@ -57,7 +57,7 @@ Phase 1 또는 Phase 2 결과가 필요한 메트릭은 명시적인 사용 불�
 됩니다. 수정된 설계는 생산자를 원래 소유 단계에 유지하고 Phase 0 대시보드 종료 조건을 소스
 연결과 실패 시 안전하게 닫히는 렌더링으로 좁힙니다. 누락되거나 오래되었거나 충돌하거나 생산자가
 일치하지 않거나 미래 시점이거나 합성인 관측은 `0` 또는 성공이 아니라 사용 불가로 표시합니다.
-다른 Phase 0 종료 조건이 통과하면 Phase 1을 시작할 수 있지만, 이후 적용과 승격은 필요한
+다른 Phase 0 종료 조건이 통과하면 Phase 1을 시작할 수 있지만, 이후 적용과 실제 적용 전환은 필요한
 라이브 메트릭을 사용할 수 있을 때까지 계속 차단됩니다.
 
 ## 작업 Items
@@ -103,7 +103,7 @@ Phase 1 또는 Phase 2 결과가 필요한 메트릭은 명시적인 사용 불�
 **L** 1-2주); 실제 경과 시간은 병렬성에 따라 다름.
 
 모든 태스크는 **shadow-first** 로 랜딩
-([architecture.instructions.md § Shadow → 강제 적용 승격](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards));
+([architecture.instructions.md § Shadow → 강제 적용 전환](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards));
 P0에는 enforce-mode 능력이 범위에 없음.
 
 ### W1.2 생성 계약 결정
@@ -133,7 +133,7 @@ Console이 지원 언어 계약에서 제외됩니다.
 | **W1.3** | 구성 스키마 + fail-fast 로더 | W1.1 | 구성 스키마 + 로더; env + 파일 프로바이더 | 잘못되거나 누락된 필수 필드가 구조화된 에러로 시작 중단 | S |
 | **W1.4** | OpenTelemetry 배선 | W1.1 | traces, metrics, logs; `correlation_id` 있는 JSON-구조화 로그; `infra/` 의 수집기 구성 | 합성 이벤트가 하나의 상관관계 id로 종단 추적 (ingest → 계층 → 게이트 → 감사) | M |
 | **W1.5** | PostgreSQL DDL - 인스턴스 + 감사 | W1.2 | `ontology_object_type`, `ontology_link_type`, `ontology_resource`, `ontology_finding`, `ontology_link`, `audit_log`(hash-chain) 마이그레이션 | `flyway`/`alembic` 마이그레이션이 빈 DB에서 클린 실행; DDL이 [llm-strategy-ko.md § 온톨로지 Storage 배치](../architecture/llm-strategy-ko.md#온톨로지-저장-레이아웃) 와 매칭 | M |
-| **W1.6** | PostgreSQL DDL - 계층 캐시 | W1.5 | `learned_action`, `ontology_embedding`(pgvector), TTL, 카탈로그 상태, 레지스트리 및 로테이션 증적을 포함한 명시적 `t2_cache` 파티션 마이그레이션 | pgvector와 HNSW가 계속 활성화되고 로컬 PostgreSQL에서 승격, 만료, 롤백, 중복, 실패, 동시성 및 범위가 제한된 인덱스 적중/누락 검사가 통과 | S |
+| **W1.6** | PostgreSQL DDL - 계층 캐시 | W1.5 | `learned_action`, `ontology_embedding`(pgvector), TTL, 카탈로그 상태, 레지스트리 및 로테이션 증적을 포함한 명시적 `t2_cache` 파티션 마이그레이션 | pgvector와 HNSW가 계속 활성화되고 로컬 PostgreSQL에서 실제 적용 전환, 만료, 롤백, 중복, 실패, 동시성 및 범위가 제한된 인덱스 적중/누락 검사가 통과 | S |
 | **W1.7** | CI 기준선 파이프라인 | W1.1 | `.github/workflows/`: format, lint, ASCII 식별자/경로 및 punctuation 검사, translation/카탈로그 동등성, 시크릿 검사, 커버리지 게이트, 의존성 감사 | 실패한 검사가 머지 블록; 한국어와 영어 natural-language 텍스트는 모두 허용 | M |
 | **W1.8** | Golden-fixture 메트릭 테스트 | W1.4, W1.5 | 기록된 합성-이벤트 추적 + 픽스처가 모든 대시보드 메트릭이 원격측정에서 재현되는지 단언 | CI에서 green; 추적 속성 제거가 특정 메트릭 단언 실패 | M |
 | **W1.9** | KPI 대시보드 | W1.4, W1.5, W1.8 | 성공 1-4, 가드 메트릭, 선행 지표 패널 - 각각 원격측정-소스 주석 | 어떤 패널도 수동으로 채워지지 않음; 소스 이름 변경이 패널 빌드 검사 실패 | M |
@@ -151,7 +151,7 @@ Console이 지원 언어 계약에서 제외됩니다.
 
 | 작업 | 제목 | Deps | 산출물 | 수용 | 크기 |
 |------|------|------|--------|------|------|
-| **W3.1** | Pinned 참조 에이전트 | W1.2, W2.3 | pinned 구현 버전을 가진 결정론적 no-tiering 래퍼 | 같은 시나리오 버전에서 두 실행이 동일 출력(결정론) | M |
+| **W3.1** | Pinned 참조 에이전트 | W1.2, W2.3 | pinned 구현 버전을 가진 규칙 기반 no-tiering 래퍼 | 같은 시나리오 버전에서 두 실행이 동일 출력(규칙 기반) | M |
 | **W3.2** | 베이스라인 러너 CLI | W3.1, W1.5 | 성공 메트릭 + 가드 메트릭 + 표본 크기 + 신뢰구간 기록 | CLI가 누락 메트릭에 대해 non-zero exit 코드 | S |
 | **W3.3** | 베이스라인 리포트 아티팩트 | W3.2 | `docs/baselines/v2026.07.md` - 방법론, 원시 카운트, 환경, CI, 표본 크기 | 리포트가 커밋되고 시나리오 세트 버전으로 다시 링크 | S |
 | **W3.4** | 재현성 CI | W3.3 | CI 작업이 `v2026.07` 에서 pinned 에이전트를 재실행하고 보고된 CI 내 수치 단언 | 재실행이 CI 밴드 밖으로 표류하면 작업 실패 | M |
@@ -165,7 +165,7 @@ Console이 지원 언어 계약에서 제외됩니다.
 | **W4.3** | Azure Policy deny-by-default | W4.2 | 단계 1 변경 허용 목록 밖의 실행기 MI 액션을 거부하는 정책 할당 | non-allowlisted 액션 시도하는 프로브가 ARM 레이어에서 거부됨 | M |
 | **W4.4** | 최소권한 프로브 | W4.2, W4.3 | 허용 액션 성공, 거부 액션 실패 단언; CI에 기록된 실행 | 프로브 업데이트 없이 새 권한 추가하면 CI 실패 | S |
 | **W4.5** | App 등록 (dev) | W4.1 | dev 테넌트의 `fdai-console-spa`, `fdai-api`, `fdai-approval-bot` + [user-rbac-and-identity-ko.md § 4.4](../interfaces/user-rbac-and-identity-ko.md#44-app-roles-토큰-표면) 에 따라 선언된 App Roles | `Contributor` 에 할당된 dev 사용자가 `roles: ["Contributor"]` 토큰 받음 | M |
-| **W4.6** | Entra 보안 그룹 + App 역할 바인딩 | W4.5 | 5 그룹 (`aw-readers/contributors/approvers/owners/break-glass`), 각각 Enterprise Applications에서 매칭 App 역할에 바인딩 | 미할당 dev 사용자는 protected 경로에서 거부되고 role-optional self-service 변환 결과만 사용 가능 ([user-rbac-and-identity-ko.md § 10.3](../interfaces/user-rbac-and-identity-ko.md#103-첫-사인인-미할당-사용자)) | S |
+| **W4.6** | Entra 보안 그룹 + App 역할 연결 | W4.5 | 5 그룹 (`aw-readers/contributors/approvers/owners/break-glass`), 각각 Enterprise Applications에서 매칭 App 역할에 연결 | 미할당 dev 사용자는 protected 경로에서 거부되고 role-optional self-service 변환 결과만 사용 가능 ([user-rbac-and-identity-ko.md § 10.3](../interfaces/user-rbac-and-identity-ko.md#103-첫-사인인-미할당-사용자)) | S |
 | **W4.7** | Conditional 접근 정책 | W4.6 | `aw-approvers`/`aw-owners` 에 phishing-resistant MFA; `aw-owners` 에 compliant 장치; `aw-break-glass` 에 named-location | FIDO2 없이 사인인하는 테스트 승인자가 블록됨 | S |
 | **W4.8** | 재인증 스케줄 | W4.6 | 문서화된 주기(`docs/runbooks/` 의 수동 분기 체크리스트, 또는 P2 라이선스된 경우 Entra 접근 검토) | 소유자 할당; 다음 리뷰 날짜가 감사 로그에 캡처됨 | S |
 
@@ -254,7 +254,7 @@ Redpanda Compose 네트워크 `redpanda:29092`입니다.
       저장.
 - [ ] **재현 가능한 베이스라인** 존재: 고정 시나리오 세트 버전에서 pinned 참조 에이전트가
       재실행 시 보고된 신뢰구간 내 같은 수치 산출, 표본 크기와 버전 기록.
-- [ ] **베이스라인이 성공 메트릭 1-4와 모든 가드 메트릭 커버** - 이후 shadow → 강제 적용 승격이
+- [ ] **베이스라인이 성공 메트릭 1-4와 모든 가드 메트릭 커버** - 이후 shadow → 강제 적용 전환이
       성공과 가드 참조 모두 가짐.
 - [ ] **KPI 대시보드 계약이 라이브** - 메트릭 1-4, 가드 메트릭, 선행 지표를 표시합니다.
       Phase 0 리듀서는 소스에 연결되고 이후 단계 메트릭은 책임 소유자와 명시적인 사용 불가
@@ -287,7 +287,7 @@ Redpanda Compose 네트워크 `redpanda:29092`입니다.
 - **시나리오 freeze 이후**: 항목 3(베이스라인 측정) 실행, 고정된 버전 세트에 대해 측정.
 - **게이트**: Phase 0 소스 연결, 베이스라인, 신원, 정책, 로컬 개발 종료 조건이 통과하면
   Phase 1을 시작할 수 있습니다. 이후 단계의 대시보드 패널은 명시적으로 사용 불가 상태를
-  유지할 수 있지만, 이 상태에서는 해당 메트릭 주장과 그 메트릭이 필요한 승격이 차단됩니다.
+  유지할 수 있지만, 이 상태에서는 해당 메트릭 주장과 그 메트릭이 필요한 실제 적용 전환이 차단됩니다.
 
 ## 의존성
 

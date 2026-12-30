@@ -51,5 +51,5 @@ FDAI는 자동으로 판단한 비율이 아니라 결과 지표와 보호 지�
 | 표준 계산식과 측정 기간 | [목표와 메트릭](../../roadmap/architecture/goals-and-metrics-ko.md) |
 | 이름이 붙은 시나리오 묶음과 근거 수준 | [시나리오 검증 인벤토리](scenario-validation-inventory-ko.md) |
 | SLO 소진이 워크로드 영향을 측정하는 방법 | [SLO와 오류 예산](slos-and-error-budgets-ko.md) |
-| 관찰 근거가 승격을 좌우하는 방법 | [관찰 후 적용](../concepts/shadow-then-enforce-ko.md) |
+| 관찰 근거가 실제 적용 전환을 좌우하는 방법 | [관찰 후 적용](../concepts/shadow-then-enforce-ko.md) |
 | 감사 근거를 재구성하는 방법 | [감사 로그 읽기](../guides/read-audit-log-ko.md) |

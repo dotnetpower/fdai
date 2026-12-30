@@ -28,7 +28,10 @@ pub mod gpu_driver_telemetry_sync;
 pub(crate) mod cost_collection;
 pub(crate) mod cost_spike;
 pub mod observation_campaign_collectors;
+mod observation_campaign_network;
+mod observation_campaign_recovery;
 mod observation_campaign_resource_health;
+mod standing_alerts;
 pub mod observation_campaign_service_health;
 pub mod service_health_report_signals;
 pub mod observed_subscriptions;
@@ -47,6 +50,8 @@ pub mod realtime_event_ingress;
 pub mod pantheon_deliberation;
 pub mod pg_direct_access_guard;
 pub mod realtime_admin_alert_bridge;
+mod monitoring_settings;
+mod setting_changes;
 mod normal_work;
 mod rule_switches;
 pub mod scheduled_jobs;
@@ -136,7 +141,7 @@ pub fn build_service_axum_routes_with_deliberation(
             connector_state,
         ))
         .merge({
-            subscription_shield_gateway::threat_intel_cycle::spawn_threat_intel_scheduler_if_enabled(
+            subscription_shield_gateway::threat_feed_schedule::spawn_threat_feed_schedule(
                 shield_state.clone(),
             );
             subscription_shield_gateway::spawn_arg_uami_pool_scheduler_if_enabled(

@@ -65,6 +65,21 @@ async fn identity_names(db: &DbHandle) -> Vec<(String, String)> {
     .unwrap_or_default()
 }
 
+/// Leaves out acts that stand twice in the journal, because two versions of the collector wrote them.
+/// `rows` is the FROM and WHERE of the acts, which are `j`.
+async fn only_once(db: &DbHandle, rows: &str) -> String {
+    let sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=the caller quoted every value
+        "SELECT unnest((array_agg(j.watermark ORDER BY j.watermark))[2:]) {rows} \
+         GROUP BY j.subject_ref, lower(j.operation), j.operation_status, j.effective_at HAVING count(*) > 1"
+    );
+    let twice: Vec<String> = match db.query_single_readonly(&sql).await {
+        Ok(read) => read.rows.iter().filter_map(|row| cell_i64(row, 0)).map(|n| n.to_string()).collect(),
+        Err(_) => Vec::new(),
+    };
+    if twice.is_empty() { String::new() } else { format!(" AND j.watermark <> ALL ('{{{}}}'::bigint[])", twice.join(",")) }
+}
+
 pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     // An agent has no identity in Azure, so its name is no caller that could be searched.
     let agent = agent_named(&lookup.actor);
@@ -109,6 +124,7 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         period_sql(lookup, "j.effective_at"),
         actor("j.properties->>'caller'"),
     );
+    let activity = format!("{activity}{}", only_once(db, &activity).await);
     let recorded = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "FROM ontology_resource c WHERE c.object_type = 'Change' AND COALESCE(c.properties->>'change_type', '') <> '' \
@@ -120,14 +136,20 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     let iso = "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'";
     let span = if lookup.since.is_empty() { lookup.last_minutes } else { 2 * 1440 };
     let (slot, slot_text) = if (1..=1440).contains(&span) { ("hour", "MM-DD HH24:00") } else { ("day", "MM-DD") };
+    let done = "j.operation_status = 'Succeeded'";
     let sqls = [
         // The same act on the same target is one line, so a retry loop does not hide the other acts.
-        format!("SELECT to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}), j.operation, j.operation_status, \
+        // Each kind has its share of the lines: many deletions would else hide who created something.
+        format!("SELECT * FROM (SELECT to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}), j.operation, j.operation_status, \
                  COALESCE(j.properties->>'caller', ''), j.subject_ref, sum(count(*)) OVER ()::bigint, count(*), \
-                 to_char(min(j.effective_at) AT TIME ZONE 'UTC', {iso}), count(*) OVER () {activity} \
-                 GROUP BY 2, 3, 4, 5 ORDER BY 1 DESC LIMIT 40"),
+                 to_char(min(j.effective_at) AT TIME ZONE 'UTC', {iso}), count(*) OVER (), \
+                 to_json((array_agg(j.properties->>'event_timestamp' ORDER BY j.effective_at DESC))[1:10])::text, \
+                 row_number() OVER (PARTITION BY CASE WHEN lower(j.operation) ~ '/delete$' THEN 1 WHEN lower(j.operation) ~ '/write$' THEN 2 ELSE 3 END ORDER BY max(j.effective_at) DESC) AS place {activity} \
+                 GROUP BY 2, 3, 4, 5) a ORDER BY place, 1 DESC LIMIT 40"),
         format!("SELECT COALESCE(NULLIF(j.properties->>'caller', ''), '(not recorded)'), count(*), \
-                 count(DISTINCT j.subject_ref), to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}) \
+                 count(DISTINCT j.subject_ref), to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}), \
+                 count(*) FILTER (WHERE {done} AND lower(j.operation) ~ '/write$'), count(*) FILTER (WHERE {done} AND lower(j.operation) ~ '/delete$'), \
+                 count(*) FILTER (WHERE {done} AND lower(j.operation) !~ '/(write|delete)$'), count(*) FILTER (WHERE NOT ({done})) \
                  {activity} GROUP BY 1 ORDER BY 2 DESC"),
         format!("SELECT c.properties->>'effective_at', c.properties->>'change_type', \
                  COALESCE(c.properties->>'changed_by', ''), c.properties->>'target_resource_id', \
@@ -154,6 +176,9 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         format!("SELECT CASE WHEN lower(j.operation) ~ '/delete$' THEN 'deletions' WHEN lower(j.operation) ~ '/write$' THEN 'creations or updates' \
                  ELSE 'other actions, such as a start or a restart' END, j.operation_status, count(*), count(DISTINCT j.subject_ref) \
                  {activity} GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2"),
+        // The operations of one deletion are more than the groups that are gone.
+        format!("SELECT lower(j.subject_ref), to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}), count(*) OVER () {activity} \
+                 AND {done} AND lower(j.operation) = 'microsoft.resources/subscriptions/resourcegroups/delete' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 100"),
     ];
     let refs: Vec<&str> = sqls.iter().map(String::as_str).collect();
     let Ok(read) = db.query_many_readonly(&refs).await else {
@@ -165,7 +190,10 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             .find(|(id, _)| id.eq_ignore_ascii_case(caller))
             .map_or_else(|| if uuid_like(caller) { format!("identity {caller} (its name is not in the inventory)") } else { caller.to_string() }, |(id, name)| format!("{name} (identity {id})"))
     };
-    let (acts, callers, changes, kinds) = (&read[0].rows, &read[1].rows, &read[2].rows, &read[3].rows);
+    let (callers, changes, kinds) = (&read[1].rows, &read[2].rows, &read[3].rows);
+    let mut acts = read[0].rows.clone();
+    acts.sort_by_key(|r| std::cmp::Reverse(cell_str(r, 0)));
+    let acts = &acts;
     let (act_total, change_total) = (rows_total(acts, 5), rows_total(changes, 5));
     result.total = Some(act_total + change_total);
     result.listed = changes.len()
@@ -216,9 +244,9 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         ));
     }
     result.lines.push(format!(
-        "Operations in the Azure activity log: {act_total}, which are {} different acts (same act, target, result and caller). Newest first{}",
+        "Operations in the Azure activity log: {act_total}, which are {} different acts (same act, target, result and caller){}",
         rows_total(acts, 8),
-        if rows_total(acts, 8) > 40 { ", first 40" } else { "" }
+        if rows_total(acts, 8) > 40 { ". Below stand 40 of them, the newest deletions, the newest creations or updates and the newest other actions" } else { ". Newest first" }
     ));
     // "How many were deleted" was counted from the listed acts, which are only the newest ones.
     let operations = &read[7].rows;
@@ -239,30 +267,59 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     for r in operations {
         result.identifier(&cell_str(r, 0));
     }
+    let groups = &read[9].rows;
+    if !groups.is_empty() {
+        let all = rows_total(groups, 2);
+        let names: Vec<String> = groups.iter().map(|r| cell_str(r, 0).rsplit('/').next().unwrap_or("").to_string()).collect();
+        result.lines.push(format!(
+            "  Deleted resource groups: {all} different groups{}, newest first: {}. This is the number of deleted resource groups. The counts above are operations on all kinds of resources.",
+            if all > 100 { ", the first 100" } else { " (complete)" }, names.join(", ")
+        ));
+        names.iter().for_each(|name| result.identifier(name));
+    }
+    if lookup.actor.contains('@') && act_total == 0 {
+        result.lines.push(format!(
+            "  The activity log is stored without the emails of people, so it cannot show which acts {} did. This is not zero: say so. A question about one resource can name who changed it.",
+            lookup.actor
+        ));
+    }
+    let of_caller = |r: &[Option<String>]| {
+        let n = |i: usize| cell_i64(r, i).unwrap_or(0);
+        format!("{} {} operations on {} resources ({} created or updated, {} deleted, {} other actions, {} without success), last {}", who(&cell_str(r, 0)),
+            n(1), n(2), n(4), n(5), n(6), n(7), format_iso_utc_to_kst(&cell_str(r, 3)))
+    };
+    if let Some(r) = callers.iter().find(|r| cell_str(r, 0) == HIDDEN_PERSON) {
+        (result.unnamed.summary, result.unnamed.total) = (of_caller(r), cell_i64(r, 1).unwrap_or(0));
+    }
     if !callers.is_empty() {
         result.lines.push(format!(
-            "  By caller ({}): {}",
-            if callers.len() > 15 { format!("the first 15, {} more are not listed", callers.len() - 15) } else { String::from("complete") },
-            callers
-                .iter()
-                .take(15)
-                .map(|r| format!("{} {} operations on {} resources, last {}", who(&cell_str(r, 0)),
-                    cell_i64(r, 1).unwrap_or(0), cell_i64(r, 2).unwrap_or(0), format_iso_utc_to_kst(&cell_str(r, 3))))
-                .collect::<Vec<_>>()
-                .join("; ")
+            "  By caller ({}):",
+            if callers.len() > 15 { format!("the first 15, {} more are not listed", callers.len() - 15) } else { String::from("complete") }
         ));
+        result.lines.extend(callers.iter().take(15).map(|r| format!("    * {}", of_caller(r))));
     }
     for r in acts {
         let caller = cell_str(r, 3);
+        let is_hidden = caller == HIDDEN_PERSON;
         let caller = if caller.is_empty() { String::from("caller not recorded") } else { who(&caller) };
-        result.lines.push(format!(
+        let line = format!(
             "  - {} | {} | {} | by {caller} | {}{}",
             format_iso_utc_to_kst(&cell_str(r, 0)), cell_str(r, 1), cell_str(r, 2), short_target(&cell_str(r, 4)),
             match cell_i64(r, 6).unwrap_or(1) {
                 1 => String::new(),
                 n => format!(" | {n} times since {}", format_iso_utc_to_kst(&cell_str(r, 7))),
             }
-        ));
+        );
+        if is_hidden {
+            result.unnamed.listed.push(UnnamedAct {
+                line: line.clone(),
+                target: cell_str(r, 4),
+                operation: cell_str(r, 1),
+                at: serde_json::from_str::<Vec<Option<String>>>(&cell_str(r, 9)).unwrap_or_default().into_iter().flatten().collect(),
+                times: cell_i64(r, 6).unwrap_or(1),
+            });
+        }
+        result.lines.push(line);
     }
     result.lines.push(format!(
         "Changed settings found by Azure Resource Graph: {change_total}{}",
@@ -506,12 +563,16 @@ pub(super) async fn logs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult
     let found = estate::targets(db, lookup).await;
     let failed = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
-        "SELECT lower(j.operation), count(*), to_char(max(j.effective_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-         max(j.subject_ref), sum(count(*)) OVER ()::bigint FROM inventory_observation_journal j \
-         WHERE j.source_identity = 'fdai.delivery.azure_log_observer' AND j.operation_status = 'Failed'{}{} \
-         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 40",
+        "FROM inventory_observation_journal j \
+         WHERE j.source_identity = 'fdai.delivery.azure_log_observer' AND j.operation_status = 'Failed'{}{}",
         target_condition("j.subject_ref", &found, lookup),
         period_sql(lookup, "j.effective_at"),
+    );
+    let failed = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT lower(j.operation), count(*), to_char(max(j.effective_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         max(j.subject_ref), sum(count(*)) OVER ()::bigint {failed}{} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 40",
+        only_once(db, &failed).await
     );
     let rates = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals

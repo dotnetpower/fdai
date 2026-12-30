@@ -86,14 +86,6 @@
     });
     renderScopeJson();
 
-    /* ── 3. Architecture Real-DB Network Path BFS & Dynamic Scope Controls ── */
-    let selectedArchNodeId = null;
-    let archNodesById = new Map();
-    let archCurrentNodes = [];
-    let archCurrentEdges = [];
-    let archCurrentScope = "all";
-    let archActiveEdgeFilters = new Set(["traffic", "pe", "peering", "security"]);
-
     function truncateAsciiEllipsis(raw, maxLen) {
       let s = String(raw || "");
       if (isGovEnglishLocale() && s && window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
@@ -112,265 +104,6 @@
       }
       return s;
     }
-
-    function updateArchPath(syncUrl) {
-      const srcId = document.getElementById("archPathSrc")?.value || "";
-      const dstId = document.getElementById("archPathDst")?.value || "";
-      const badge = document.getElementById("archPathBadge");
-      const box = document.getElementById("archPathSteps");
-      if (syncUrl && window.FdaiUrlState && activeGovernancePanelId() === "architecture") {
-        window.FdaiUrlState.set({ view: "netpath", src: srcId || null, dst: dstId || null });
-      }
-      const setPathBadge = (tone, txt) => {
-        if (!badge) return;
-        clearEl(badge);
-        badge.className = "cs-status-inline";
-        badge.appendChild(mkStatusInline(tone, txt));
-      };
-      const mkLineageStep = (titleTxt, subTxt, rtype) => {
-        const d = mkEl("div", { className: "lineage-step" });
-        const head = mkEl("strong", { className: "gov-res-cell" });
-        if (rtype) {
-          head.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(rtype)), width: "16", height: "16", alt: "" }));
-        }
-        head.appendChild(document.createTextNode(titleTxt));
-        d.appendChild(head);
-        d.appendChild(mkEl("span", { className: "cell-muted" }, subTxt));
-        return d;
-      };
-      if (!srcId || !dstId || !archNodesById.has(srcId) || !archNodesById.has(dstId)) {
-        setPathBadge("neutral", "실측 리소스 선택 대기");
-        if (box) {
-          clearEl(box);
-          box.appendChild(mkLineageStep("출발 및 도착 리소스를 선택하세요", "현재 스코프의 온톨로지 연결 관계 위에서 최단 경로를 계산합니다."));
-        }
-        return;
-      }
-      if (srcId === dstId) {
-        const n = archNodesById.get(srcId);
-        setPathBadge("live", "같은 리소스 (0단계)");
-        if (box) {
-          clearEl(box);
-          box.appendChild(mkLineageStep(`${n.display_name || n.name} · ${hResourceType(n.resource_type)}`, n.resource_group || n.location || "관측됨"));
-        }
-        return;
-      }
-      // Build undirected adjacency over real ontology_link edges[]
-      const adj = new Map();
-      archCurrentEdges.forEach((e) => {
-        if (!adj.has(e.source)) adj.set(e.source, []);
-        if (!adj.has(e.target)) adj.set(e.target, []);
-        adj.get(e.source).push({ to: e.target, link_type: e.link_type, dir: "out" });
-        adj.get(e.target).push({ to: e.source, link_type: e.link_type, dir: "in" });
-      });
-      const visited = new Set([srcId]);
-      const parent = new Map();
-      const queue = [srcId];
-      let found = false;
-      while (queue.length && !found) {
-        const cur = queue.shift();
-        const nbrs = adj.get(cur) || [];
-        for (const edge of nbrs) {
-          if (visited.has(edge.to)) continue;
-          visited.add(edge.to);
-          parent.set(edge.to, { prev: cur, link_type: edge.link_type, dir: edge.dir });
-          if (edge.to === dstId) {
-            found = true;
-            break;
-          }
-          queue.push(edge.to);
-        }
-      }
-      const srcNode = archNodesById.get(srcId);
-      const dstNode = archNodesById.get(dstId);
-      if (!found) {
-        setPathBadge("neutral", "관측된 직접/경유 링크 없음");
-        if (box) {
-          clearEl(box);
-          box.appendChild(mkLineageStep(`출발: ${srcNode.display_name || srcNode.name} · ${hResourceType(srcNode.resource_type)}`, srcNode.resource_group || srcNode.location || "-"));
-          box.appendChild(mkEl("div", { className: "lineage-arrow" }, "✕ 현재 스코프의 온톨로지 연결 관계에서 경로가 관측되지 않았습니다"));
-          box.appendChild(mkLineageStep(`도착: ${dstNode.display_name || dstNode.name} · ${hResourceType(dstNode.resource_type)}`, dstNode.resource_group || dstNode.location || "-"));
-        }
-        return;
-      }
-      const chain = [];
-      let cur = dstId;
-      while (cur !== srcId) {
-        const step = parent.get(cur);
-        chain.unshift({ nodeId: cur, via: step.link_type, dir: step.dir });
-        cur = step.prev;
-      }
-      chain.unshift({ nodeId: srcId, via: null, dir: null });
-      const hops = chain.length - 1;
-      setPathBadge("live", `실측 연결 경로 확인 (${hops}단계)`);
-      if (box) {
-        clearEl(box);
-        chain.forEach((step, idx) => {
-          const n = archNodesById.get(step.nodeId) || { name: step.nodeId, resource_type: "Resource", resource_group: "", location: "" };
-          if (step.via) {
-            const arrow = step.dir === "out" ? "↓" : "↑";
-            box.appendChild(mkEl("div", { className: "lineage-arrow" }, `${arrow} 연결 관계: ${hLinkType(step.via)}`));
-          }
-          box.appendChild(mkLineageStep(
-            `${idx + 1}. ${n.display_name || n.name} · ${hResourceType(n.resource_type)}`,
-            `${n.resource_group || n.subscription || "-"} · ${n.location || "global"} · Rev #${String(n.revision ?? 1)}`,
-            n.resource_type
-          ));
-        });
-      }
-    }
-    document.getElementById("archPathSrc")?.addEventListener("change", () => updateArchPath(true));
-    document.getElementById("archPathDst")?.addEventListener("change", () => updateArchPath(true));
-
-    document.getElementById("archScopeSelect")?.addEventListener("change", async (e) => {
-      const nextScope = e.target.value || "all";
-      archCurrentScope = nextScope;
-      selectedArchNodeId = null;
-      window.__archLastDeepLinkedKey = "";
-      window.__archLastFetchedItem = "";
-      if (window.FdaiUrlState && activeGovernancePanelId() === "architecture") {
-        window.FdaiUrlState.set({ scope: nextScope === "all" ? null : nextScope, node: null, item: null }, { push: true });
-      }
-      panelStates.delete("architecture");
-      await probeGovernanceApi("architecture", true);
-    });
-
-    /* ── 4b. Explicit Ontology & Architecture Graph-View Button Handlers ─── */
-    document.querySelectorAll('.panel-view[data-panel-id="ontology"] [data-graph-view-btn]').forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const v = btn.getAttribute("data-graph-view-btn") || "instance";
-        const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-        if (!panel) return;
-        if (typeof window.fdaiCloseFloatingDrawer === "function") {
-          window.fdaiCloseFloatingDrawer(true);
-        }
-        panel.setAttribute("data-active-graph-view", v);
-        panel.querySelectorAll("[data-graph-view-btn]").forEach((b) => {
-          const on = b === btn;
-          b.classList.toggle("is-active", on);
-          b.setAttribute("aria-selected", String(on));
-        });
-        const ontoGrid = panel.querySelector("[data-onto-grid]");
-        if (ontoGrid) {
-          ontoGrid.hidden = (v === "knowledge" || v === "lineage");
-          const hideTree = (v === "schema" || v === "semantic");
-          ontoGrid.setAttribute("data-onto-hide-tree", hideTree ? "true" : "false");
-          const instTreeAside = ontoGrid.querySelector("aside.graph-tree");
-          if (instTreeAside) instTreeAside.hidden = hideTree;
-        }
-        panel.querySelectorAll("[data-graph-view-pane]").forEach((p) => {
-          p.hidden = p.getAttribute("data-graph-view-pane") !== v;
-        });
-        if (window.FdaiUrlState && activeGovernancePanelId() === "ontology") {
-          const tabAlias = v === "instance" ? "instances" : (v === "knowledge" ? "graph" : v);
-          const curItem = String(window.FdaiUrlState.get().item || "");
-          const urlPatch = { tab: tabAlias };
-          if ((v !== "lineage" && curItem.startsWith("lin:")) || (v !== "knowledge" && curItem.startsWith("kg:"))) {
-            urlPatch.item = null;
-          }
-          window.FdaiUrlState.set(urlPatch, { push: true });
-        }
-        const foot = panel.querySelector(".graph-canvas-foot span");
-        if (foot) {
-          const labelMap = {
-            instance: "인스턴스 관계 그래프 활성 · 실시간 관측 리소스 기준",
-            knowledge: "온톨로지 지식 그래프 활성 · 대상 유형 / 관계 유형 탐색",
-            lineage: "Foundry+ 5단계 포렌식 데이터 계통 활성 · 원천 → 스냅샷 → 운영 이력",
-            schema: "1단계 스키마 뷰 활성 · 대상 유형 ↔ 관계 유형 관계 정의",
-            semantic: "시맨틱 맵 활성 · 4계층 운영 개념 및 허용 관계 분포"
-          };
-          foot.textContent = labelMap[v] || labelMap.instance;
-        }
-        if (v === "semantic" && ontoGrid) {
-          const inspScope = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null) || ontoGrid;
-          const nEl = inspScope.querySelector("[data-ginsp-name]");
-          const tEl = inspScope.querySelector("[data-ginsp-type]");
-          const sEl = inspScope.querySelector("[data-ginsp-status]");
-          if (nEl) nEl.textContent = "시맨틱 온톨로지 4계층 맵";
-          if (tEl) tEl.textContent = "시맨틱 도메인 맵 (운영 원장 실측)";
-          if (sEl) sEl.textContent = "의미 검증 전용 · 권한 부여 없음";
-        }
-        if (typeof ensureOntologyTabHydrated === "function") {
-          ensureOntologyTabHydrated(v);
-        }
-        if (typeof syncOntoRailToggle === "function") {
-          syncOntoRailToggle(v);
-        }
-      });
-    });
-
-    function syncOntoRailToggle(viewKey) {
-      const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-      const btn = document.getElementById("ontoRailToggleBtn");
-      if (!panel || !btn) return;
-      const v = viewKey || panel.getAttribute("data-active-graph-view") || "instance";
-      const hasRail = v === "instance" || v === "lineage";
-      btn.hidden = !hasRail;
-      if (!hasRail) return;
-      const host = v === "lineage"
-        ? panel.querySelector(".lin-workbench")
-        : panel.querySelector("[data-onto-grid]");
-      const collapsed = host?.getAttribute("data-rail-collapsed") === "true";
-      btn.setAttribute("aria-expanded", String(!collapsed));
-      btn.textContent = collapsed ? "리소스 목록" : "리소스 목록 접기";
-    }
-    document.getElementById("ontoRailToggleBtn")?.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-      if (!panel) return;
-      const v = panel.getAttribute("data-active-graph-view") || "instance";
-      const host = v === "lineage"
-        ? panel.querySelector(".lin-workbench")
-        : panel.querySelector("[data-onto-grid]");
-      if (!host) return;
-      const nextCollapsed = host.getAttribute("data-rail-collapsed") !== "true";
-      host.setAttribute("data-rail-collapsed", nextCollapsed ? "true" : "false");
-      syncOntoRailToggle(v);
-      if (v === "lineage" && typeof scheduleLineageRender === "function") {
-        window.requestAnimationFrame(() => scheduleLineageRender());
-      }
-    });
-    syncOntoRailToggle("instance");
-    // Clicking any empty canvas area in Ontology Studio immediately dismisses the floating right sidebar (unless explicitly pin-docked).
-    document.querySelector('.panel-view[data-panel-id="ontology"]')?.addEventListener("click", (ev) => {
-      if (!(ev.target instanceof Element)) return;
-      const inCanvas = ev.target.closest(".onto-inst-canvas-frame, #fdaiOntologyKgViewport, [data-graph-view-pane='schema']");
-      if (!inCanvas) return;
-      if (ev.target.closest("g.graph-node, .svg-edge-group, button, a, input, select, textarea, details, summary, .cs-canvas-hud, .cs-canvas-popover, .onto-inst-overlay-top, #ontoSchemaControlBar, .cs-zoom-badge")) return;
-      if (typeof window.fdaiCloseFloatingDrawer === "function" && !document.body.classList.contains("has-docked-inspector")) {
-        window.fdaiCloseFloatingDrawer(true);
-      }
-    });
-
-    function switchArchViewMode(v, syncUrl) {
-      const panel = document.querySelector('.panel-view[data-panel-id="architecture"]');
-      if (!panel) return;
-      const paneKey = v === "netpath" ? "netpath" : "topo";
-      panel.setAttribute("data-active-arch-view", paneKey);
-      panel.querySelectorAll("[data-graph-view-btn]").forEach((b) => {
-        const on = b.getAttribute("data-graph-view-btn") === paneKey;
-        b.classList.toggle("is-active", on);
-        b.setAttribute("aria-selected", String(on));
-      });
-      panel.querySelectorAll("[data-graph-view-pane]").forEach((p) => {
-        p.hidden = p.getAttribute("data-graph-view-pane") !== paneKey;
-      });
-      if (syncUrl && window.FdaiUrlState && activeGovernancePanelId() === "architecture") {
-        window.FdaiUrlState.set({ view: paneKey === "netpath" ? "netpath" : "topology" }, { push: true });
-      }
-      if (paneKey === "netpath") {
-        updateArchPath(false);
-      } else if (selectedArchNodeId && archNodesById.has(selectedArchNodeId)) {
-        selectArchNode(selectedArchNodeId, { updateUrl: false });
-      }
-    }
-
-    document.querySelectorAll('.panel-view[data-panel-id="architecture"] [data-graph-view-btn]').forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const v = btn.getAttribute("data-graph-view-btn") || "topo";
-        switchArchViewMode(v, true);
-      });
-    });
 
     let LIVE_WF_TEMPLATES = {};
     let localWorkflowDraftActive = false;
@@ -432,7 +165,7 @@
           tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, `실DB 워크플로 단계 (${stepsList.length}단계)`));
           const stages = [
             { label: `1. 트리거 (${n1})`, type: "Trigger Node", status: `mode=${wfMode}`, lineage: "Heimdall 관측 입력", note: `실DB 정의 ${wfName}의 진입 조건입니다.`, dot: "var(--sig-live)" },
-            { label: `2. Forseti 가드 (${n2})`, type: "Policy Guard Node", status: "정책·영향 반경 검증", lineage: "Rego 정책 + 영향 반경 검증", note: tpl.antiScope || "고위험 변경은 자동 실행을 차단하고 담당자 승인 관문으로 분기합니다.", dot: "var(--sig-sre)" },
+            { label: `2. Forseti 가드 (${n2})`, type: "Policy Guard Node", status: "정책·영향 범위 검증", lineage: "Rego 정책 + 영향 범위 검증", note: tpl.antiScope || "고위험 변경은 자동 실행을 차단하고 담당자 승인 관문으로 분기합니다.", dot: "var(--sig-sre)" },
             { label: `3. Var 승인 관문`, type: "담당자 승인 관문", status: "명시적 승인 필수", lineage: "승인자 ≠ 실행자 분리", note: "운영자의 명시적 승인 없이는 4단계 실행으로 진행하지 않습니다.", dot: "var(--sig-human)" },
             { label: `4. 실행 (${n4})`, type: "Action Node", status: wfMode, lineage: stepsList.join(" → ") || "Shadow 잠금", note: "자동화 적용 심사 통과 전까지 Shadow 모드로 잠금 유지됩니다.", dot: "var(--sig-auto)" },
             { label: "5. Vidar · Saga 검증", type: "Verification + Audit", status: "독립 관측 · 감사 봉인", lineage: "실행 후 독립 지표 확인", note: "API 성공 응답이 아닌 독립 관측으로 효과를 검증하고 운영 이력에 기록합니다.", dot: "var(--sig-live)" }
@@ -458,7 +191,7 @@
         setF("[data-ginsp-type]", `자동화 워크플로 · ${hMode(tpl.origin || "upstream")}`);
         setF("[data-ginsp-status]", `${hMode(wfMode)} · ${stepsList.length}단계`);
         setF("[data-ginsp-lineage]", stepsList.map((s) => hAction(s)).join(" → ") || "관찰 전용 (Shadow)");
-        setF("[data-ginsp-note]", tpl.antiScope || "모든 신규 및 미승격 워크플로는 관찰 전용(Shadow) 모드로 잠금 유지되며 담당자 승인 없이는 실행되지 않습니다.");
+        setF("[data-ginsp-note]", tpl.antiScope || "모든 신규 및 실제 적용 전 워크플로는 관찰 전용(Shadow) 모드로 잠금 유지되며 담당자 승인 없이는 실행되지 않습니다.");
         const wfNoteCard = panel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
         renderInspectorTechDetails(wfNoteCard, [
           ["워크플로 파일", wfName],
@@ -502,7 +235,7 @@
         setF("[data-ginsp-type]", type);
         setF("[data-ginsp-status]", status);
         setF("[data-ginsp-lineage]", lineage);
-        setF("[data-ginsp-note]", `${note} (안전장치: 중지 조건 · 롤백 · 영향 반경 · 드라이런 · 잠금 · 멱등키 · 2단계 감사 적용)`);
+        setF("[data-ginsp-note]", `${note} (안전장치: 중지 조건 · 롤백 · 영향 범위 · 드라이런 · 잠금 · 멱등키 · 2단계 감사 적용)`);
         const noteCard = wfPanel.querySelector("[data-ginsp-note]")?.closest(".insp-card");
         const yamlTxt = getGovernanceCodeSource(document.getElementById("wfYamlPreview"));
         renderInspectorTechDetails(noteCard, [

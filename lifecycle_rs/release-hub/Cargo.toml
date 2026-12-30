@@ -13,6 +13,7 @@ workspace = true
 fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
+fdai-vulnerability-package = { path = "../../crates/core/fdai-vulnerability-package" }
 fdai-ports = { path = "../../crates/ports/fdai-ports" }
 fdai-http-runtime = { path = "../../crates/adapters/fdai-http-runtime" }
 serde = { workspace = true }

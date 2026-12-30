@@ -70,7 +70,7 @@ protocol, and destination port.
 | Inventory and action adapters | `management.azure.com` or an approved Resource Manager private link | TCP 443 | Resource Graph, ARM reads, what-if, and governed actions | inventory becomes stale and cloud actions are blocked |
 | Telemetry exporters | Azure Monitor ingestion hosts or Azure Monitor Private Link Scope (AMPLS) | TCP 443 | logs, metrics, traces, and Application Insights | control decisions continue, but telemetry and operational evidence become unavailable |
 | Operator browser | console FQDN, Operator API FQDN, and `login.microsoftonline.com` | TCP 443 | SPA delivery, read-only evidence, and interactive Entra sign-in | console or sign-in is unavailable; the headless core continues |
-| Optional delivery adapters | configured Teams, Slack, GitHub, email, pager, or webhook FQDN | TCP 443 | approvals, notifications, and remediation pull requests | the channel queues or fails over; approval requirements are never bypassed |
+| Optional delivery adapters | configured Teams, Slack, Telegram (`api.telegram.org`), GitHub, email, pager, or webhook FQDN | TCP 443 | approvals, notifications, and remediation pull requests | the channel queues or fails over; approval requirements are never bypassed |
 
 For an internal Container Apps environment with HTTP ingress, also allow approved clients to the
 environment on TCP 443 and the platform's internal HTTPS edge port 31443. Allow the Azure Load

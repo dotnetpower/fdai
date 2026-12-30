@@ -49,6 +49,7 @@
       data: '<path d="M6 11V8a6 6 0 0 1 12 0v3M5 11h14v9H5zM12 15v2"/>',
       log: '<path d="M6 3h9l4 4v14H6zM9 11h7M9 15h7"/>',
       pkg: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
+      cost: '<path d="M4 6h16v12H4zM4 10h16M8 15h4"/>',
       ops: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>',
       ask: '<path d="M4 5h16v11H9l-5 4zM12 13v.01M10.5 8.6a1.6 1.6 0 1 1 1.5 2.2"/>',
       go: '<path d="m9 6 6 6-6 6"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>',
@@ -61,10 +62,9 @@
     /** The Azure icon of a resource, or null when the console has none for this kind. */
     const azIcon = (type, id = "", name = "") => {
       const t = String(type || "");
-      const kind = (String(id).split("/providers/").pop().match(/^microsoft\.[^/]+\/[^/]+/i) || [""])[0];
-      if (/log-analytics|log-workspace|operationalinsights/i.test(t + kind)) return "/azure-icons/monitor.svg";
+      const kind = (String(id).split("/providers/").pop().match(/^[a-z][a-z0-9]*\.[^/]+\/[^/]+/i) || [""])[0];
       for (const key of [kind, t]) {
-        const url = key && window.fdaiResolveAzureIcon?.(key, name);
+        const url = key && window.fdaiResolveAzureIcon?.(key, name, id);
         if (url && url !== GENERIC) return url;
       }
       return null;
@@ -84,7 +84,7 @@
     const noFilter = () => ({ use: "all", s: "all", p: "", m: "", src: "", sev: "", d: "", q: "", dead: false, page: 1 });
     const st = {
       tab: "todo", open: null, f: {}, err: {}, all: {},
-      theme: "all", sev: null, q: "", view: "issue", low: false,
+      theme: "all", sev: null, q: "", view: "issue", filters: false,
       rf: noFilter(), ref: null, rq: "", vv: "", wait: false,
     };
     let root = null;
@@ -93,8 +93,8 @@
     class ApiError extends Error {
       constructor(status, code, message) { super(message || code || String(status)); this.status = status; this.code = code; }
     }
-    async function call(path, method = "GET", body) {
-      const headers = { Accept: "application/json" };
+    async function call(path, method = "GET", body, more) {
+      const headers = { Accept: "application/json", ...more };
       if (body !== undefined) headers["Content-Type"] = "application/json";
       let response;
       try {
@@ -123,6 +123,7 @@
       if (/writes_disabled|read_only/.test(e.code)) return T("이 콘솔은 저장이 꺼져 있습니다.", "Saving is turned off in this console.");
       if (e.status === 403) return T("이 계정에는 바꿀 권한이 없습니다.", "This account may not make this change.");
       if (e.code === "work_not_seen") return T("목록이 바뀌었습니다. 화면을 새로 고친 뒤 다시 고르세요.", "The list has changed. Refresh and pick again.");
+      if (e.code === "setting_not_accepted") return T("이 값은 쓸 수 없습니다. 형식이 다르거나 범위가 너무 넓습니다.", "This value cannot be used. Its format is wrong or it covers too much.");
       if (e.code === "rule_takes_no_exemption") return T("이 규칙은 예외를 등록할 수 없습니다. 규칙을 끄세요.", "This rule takes no exemption. Turn the rule off instead.");
       if (e.code === "rule_has_no_evaluator") return T("검사 방법이 없는 규칙이라 켤 수 없습니다.", "This rule has no check, so it cannot be turned on.");
       return T("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Not saved. Try again shortly.");

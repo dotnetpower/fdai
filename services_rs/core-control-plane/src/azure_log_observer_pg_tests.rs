@@ -291,8 +291,9 @@ async fn only_completed_changes_become_a_series() {
             duration_ms: 1,
             events,
             error: None,
+            windows: Default::default(),
         };
-        persist_activity_outcome(&mut client, &outcome, &format_utc_rfc3339_now()).await.expect("stored");
+        persist_activity_outcome(&mut client, &outcome, &Default::default(), Duration::ZERO, &format_utc_rfc3339_now()).await.expect("stored");
         let concepts = "SELECT string_agg(metric_or_change_concept, ' ' ORDER BY metric_or_change_concept) FROM azure_telemetry_series";
         assert_eq!(
             db.scalar(concepts).await,
@@ -340,11 +341,13 @@ async fn many_events_hide_no_threat_and_lose_no_change() {
             duration_ms: 1,
             events,
             error: None,
+            windows: Default::default(),
         };
+        let threats_now = activity_alerts::plan(&outcome).threats;
         let count = |table: &str| format!("SELECT count(*)::text FROM {table}");
         let threats = "SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:threat-event:observer:%'";
         for stored in [limit + 1, limit + 51, limit + 51] {
-            persist_activity_outcome(&mut client, &outcome, &format_utc_rfc3339_now()).await.expect("stored");
+            persist_activity_outcome(&mut client, &outcome, &threats_now, Duration::ZERO, &format_utc_rfc3339_now()).await.expect("stored");
             assert_eq!(db.scalar(threats).await, "1");
             assert_eq!(db.scalar(&count("inventory_observation_journal")).await, stored.to_string());
             assert_eq!(db.scalar(&count("azure_telemetry_series")).await, stored.to_string());

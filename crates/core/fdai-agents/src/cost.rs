@@ -122,7 +122,8 @@ pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<
         | Change::Copies { .. }
         | Change::Task { .. } => return Some(0.0),
         // A container app is billed by its use, so its price for one more replica is not known here.
-        Change::Replicas { .. } => return None,
+        // An earlier revision can ask for another size.
+        Change::Replicas { .. } | Change::Revision { .. } => return None,
         // Kept versions and deleted data need storage, and the amount depends on the data.
         Change::Setting { pointer, .. } => {
             let keeps_data = ["Versioning", "etention"].iter().any(|word| pointer.contains(word));

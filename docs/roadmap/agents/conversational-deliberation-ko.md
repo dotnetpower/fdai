@@ -1,10 +1,10 @@
 ---
-title: 판테온 대화형 숙의
+title: FDAI 에이전트 대화형 숙의
 translation_of: conversational-deliberation.md
 translation_source_sha: a54074260958f7f57a8d3ed18382abfac0e9b22b
 translation_revised: 2026-12-26
 ---
-# 판테온 대화형 숙의
+# FDAI 에이전트 대화형 숙의
 
 에이전트는 모델의 도움을 받아 주제를 토론할 수 있습니다. 이 문서는 토론이 언제 시작하고, 어떻게 진행되고, 비용이 얼마나 들고,
 무엇을 절대 하지 않는지 설명합니다. 토론은 읽기만 하며, 스스로 판정, 승인, 리소스를 바꾸지 않습니다.
@@ -132,7 +132,7 @@ Rust 런타임은 이 상태를 계산하거나 사용하지 않습니다. 데�
 | 알아볼 내용 | 문서 |
 |-------------|------|
 | 이전 구현 기록 | [구현 원장](../../roadmap-implementation/agents/conversational-deliberation.md) |
-| 에이전트의 책임과 토픽 | [에이전트 판테온](agent-pantheon-ko.md) |
+| 에이전트의 책임과 토픽 | [FDAI 에이전트](agent-pantheon-ko.md) |
 | 에이전트 사이의 흐름 | [에이전트 워크플로우](agent-workflows-ko.md) |
 | 프롬프트를 구성하는 방법 | [Evolving System 프롬프트](../decisioning/prompt-composition-ko.md) |
 | 모델 계층과 혼합 모델 | [LLM Strategy](../architecture/llm-strategy-ko.md) |

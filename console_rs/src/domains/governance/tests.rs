@@ -56,7 +56,7 @@ fn governance_panel_manifest_has_exact_13_panels() {
             "missing required governance panel id: {required}"
         );
     }
-    assert_eq!(api_endpoints().len(), 16);
+    assert_eq!(api_endpoints().len(), 17);
 }
 
 #[test]
@@ -188,7 +188,7 @@ async fn governance_page_renders_all_13_panels_and_svg_canvas_assets() -> Result
         let marker = format!("data-panel-id=\"{panel}\"");
         assert!(html.contains(&marker), "missing panel marker: {marker}");
     }
-    assert!(html.contains("id=\"fdaiOntologyKgCanvas\""));
+    assert!(html.contains("id=\"oxSheet\""));
     assert!(html.contains("/azure-icons/kubernetes-services.svg"));
     assert!(html.contains("window.__FDAI_V1_BOOTSTRAP__"));
     assert!(!html.contains("mockup-governance.html"));
@@ -199,7 +199,8 @@ async fn governance_page_renders_all_13_panels_and_svg_canvas_assets() -> Result
 async fn governance_all_13_api_endpoints_return_200_not_measured_when_offline() -> Result<(), String>
 {
     let app = build_router(offline_state());
-    for endpoint in api_endpoints() {
+    // The places of the vulnerabilities come from the database alone. Their test is with the CVEs.
+    for endpoint in api_endpoints().iter().filter(|e| !e.ends_with("/places")) {
         let req = Request::builder()
             .uri(*endpoint)
             .body(Body::empty())
@@ -284,18 +285,6 @@ async fn governance_endpoints_proxy_measured_upstream_payloads() -> Result<(), S
             get(|| async { Json(json!({ "ready": 1, "blocked": 1, "recall": 1 })) }),
         )
         .route(
-            "/views/workflow-apps",
-            get(|| async { Json(json!({ "items": [{"name": "draft-pg-pool-advisory"}] })) }),
-        )
-        .route(
-            "/ingestion/cloud-knowledge",
-            get(|| async { Json(json!({ "available": true, "sources": [] })) }),
-        )
-        .route(
-            "/knowledge/github/sources",
-            get(|| async { Json(json!({ "count": 14, "items": [] })) }),
-        )
-        .route(
             "/documents",
             get(|| async { Json(json!({ "total": 52, "items": [] })) }),
         )
@@ -321,7 +310,7 @@ async fn governance_endpoints_proxy_measured_upstream_payloads() -> Result<(), S
     let state = AppState::from_repo_root(repo_root(), format!("http://{addr}"));
     let app = build_router(state);
 
-    for endpoint in api_endpoints() {
+    for endpoint in api_endpoints().iter().filter(|e| !e.ends_with("/places")) {
         let req = Request::builder()
             .uri(*endpoint)
             .body(Body::empty())
@@ -331,6 +320,15 @@ async fn governance_endpoints_proxy_measured_upstream_payloads() -> Result<(), S
         let body = read_body_string(resp).await?;
         let parsed: Value =
             serde_json::from_str(&body).map_err(|e| format!("invalid JSON for {endpoint}: {e}"))?;
+        // Only the database feeds these screens. Without it they say so and never show an empty list.
+        if endpoint.starts_with("/api/v1/governance/workflows")
+            || endpoint.starts_with("/api/v1/governance/knowledge")
+        {
+            assert_eq!(parsed["measurement_state"], "not-measured", "{endpoint}");
+            assert_eq!(parsed["reason"], "database_not_configured", "{endpoint}");
+            assert!(parsed["data"].is_null(), "{endpoint}");
+            continue;
+        }
         assert_eq!(
             parsed.get("measurement_state").and_then(Value::as_str),
             Some("measured"),
@@ -399,15 +397,7 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
             "/ontology/instances/states",
             get(|| async { Json(json!({ "total_count": 12, "resources": [] })) }),
         )
-        .route("/scope", get(|| async { StatusCode::UNAUTHORIZED }))
-        .route(
-            "/ingestion/cloud-knowledge",
-            get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
-        )
-        .route(
-            "/knowledge/github/sources",
-            get(|| async { Json(json!({ "count": 14, "items": [] })) }),
-        );
+        .route("/scope", get(|| async { StatusCode::UNAUTHORIZED }));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -488,20 +478,7 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
         Some(401)
     );
 
-    // 3d. Knowledge returns partial (github ok, cloud-knowledge 503).
-    let req_know = Request::builder()
-        .uri("/api/v1/governance/knowledge")
-        .body(Body::empty())
-        .map_err(|e| format!("req error: {e}"))?;
-    let Ok(resp_know) = app.clone().oneshot(req_know).await;
-    let know: Value = serde_json::from_str(&read_body_string(resp_know).await?)
-        .map_err(|e| format!("json error: {e}"))?;
-    assert_eq!(
-        know.get("measurement_state").and_then(Value::as_str),
-        Some("partial")
-    );
-
-    // 3e. Unregistered path returns 404.
+    // 3d. Unregistered path returns 404.
     let req_404 = Request::builder()
         .uri("/api/v1/governance/does-not-exist")
         .body(Body::empty())
@@ -731,10 +708,10 @@ async fn governance_ontology_instances_states_and_display_name_normalization() -
         "ReviewCase",
         &json!({ "status": "open" }),
     );
-    assert_eq!(rc, "검토 케이스 · cf98713f (open)");
+    assert_eq!(rc, "검토 건 · cf98713f (open)");
     assert_eq!(
         gov_repo::ontology_type_label_ko("BenchmarkValidation"),
-        "벤치마크 검증"
+        "진단 시험 결과"
     );
     assert_eq!(
         gov_repo::ontology_type_label_ko("Resource"),
@@ -932,7 +909,6 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     assert!(html.contains("window.fdaiV1Humanize"));
     assert!(html.contains("window.fdaiV1Selection"));
     assert!(html.contains("window.fdaiV1Shimmer"));
-    assert!(html.contains("data-resource-id"));
     assert!(html.contains("node-hit-area"));
     // Round 2 UI/UX & XSS-hardening invariants
     assert!(
@@ -973,20 +949,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     );
     // Wave 1 (R001-R010) anti-overlap, tooltip, typography & alignment invariants
     assert!(
-        html.contains("data-onto-hide-tree"),
-        "ontology schema/semantic tabs must collapse left tree track cleanly"
-    );
-    assert!(
-        html.contains("details.lin-acc-group:not([open]) > .lin-acc-body"),
-        "closed lineage accordions must hide body cleanly"
-    );
-    assert!(
-        html.contains("placedEdgeBoxes"),
-        "architecture SVG must guard edge labels against overlaps"
-    );
-    assert!(
-        html.contains("resolveLabelY"),
-        "ontology 3-zone SVG must separate edge labels vertically"
+        html.contains("function agLayout(") && html.contains("P.canvas("),
+        "the system map must lay out one service on the shared canvas"
     );
     assert!(
         html.contains("VNet 피어링"),
@@ -1031,7 +995,7 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "closed filter popovers must hide menu cleanly to prevent overlap"
     );
     assert!(
-        html.contains("권한 실행 역량"),
+        html.contains("권한 종류"),
         "AuthorizationCapability must be humanized to Korean"
     );
     assert!(
@@ -1068,18 +1032,6 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "table rows must use delegated event listeners"
     );
     assert!(
-        html.contains("async function ensureOntologyTabHydrated"),
-        "inactive ontology tabs must hydrate lazily"
-    );
-    assert!(
-        html.contains("lastOnto3ZoneSig"),
-        "ontology 3-zone SVG must cache render signature"
-    );
-    assert!(
-        html.contains("lastOntoKgSig"),
-        "ontology KG SVG must cache render signature"
-    );
-    assert!(
         html.contains("document.hidden"),
         "SSE pulse & WebGL render must pause in background tabs"
     );
@@ -1099,10 +1051,6 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     assert!(
         html.contains(r#""data-act-form": true"#),
         "a change of what FDAI may do must ask for a reason and a confirmation"
-    );
-    assert!(
-        html.contains("ontoExploreSeq"),
-        "ontology explore must guard against async race conditions"
     );
     assert!(
         html.contains("govPanelProbeSeq"),
@@ -1139,18 +1087,6 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "0-event ratio bars must be drawn empty"
     );
     assert!(
-        html.contains("kg-arr-live"),
-        "knowledge graph highlighted edges must render directional arrowheads"
-    );
-    assert!(
-        html.contains("onto-empty-zone"),
-        "0-link ontology zones must render calm rounded placeholder cards"
-    );
-    assert!(
-        html.contains("preserveAspectRatio"),
-        "key SVG canvases must preserve crisp aspect ratio"
-    );
-    assert!(
         html.contains("data-wf-stage"),
         "workflow DAG nodes must synchronize 3-way with left tree & inspector"
     );
@@ -1175,10 +1111,6 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     assert!(
         html.contains(":root[data-theme=\"dark\"]"),
         "governance template must style dark theme tokens explicitly"
-    );
-    assert!(
-        html.contains("function getGovCanvasThemePalette"),
-        "canvas cards must read live CSS tokens for light/dark sync"
     );
     assert!(
         html.contains("function govPrefersReducedMotion"),
@@ -1222,6 +1154,10 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "ontology meaning-only authority boundary notice must stay intact"
     );
     assert!(
+        html.contains("window.fdaiOntologyScreen =") && html.contains("id=\"oxSheet\""),
+        "the ontology screen must draw on the shared canvas and answer to the page"
+    );
+    assert!(
         !html.contains("절대 잠금 규칙"),
         "no rule is locked: every switch is open to a person who may change rules"
     );
@@ -1232,14 +1168,6 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     assert!(
         html.contains("govPulseReceivedAt"),
         "SSE pulse receipt timestamp must track staleness cleanly"
-    );
-    assert!(
-        html.contains("getLineageStableCardSet"),
-        "lineage cards must use pan-invariant world-space stable layout across L1/L2/L3"
-    );
-    assert!(
-        html.contains("linCardDims"),
-        "lineage L1/L2/L3 nodes must share unified ontology card geometry"
     );
     assert!(
         html.contains("function isGovEnglishLocale"),

@@ -47,7 +47,7 @@
       !s ||
       s.includes("..") ||
       /[\u0000-\u001f\u007f]/.test(s) ||
-      (!s.startsWith("/agent-icons/") && !s.startsWith("/azure-icons/")) ||
+      (!s.startsWith("/agent-icons/") && !s.startsWith("/azure-icons/") && !s.startsWith("/vendor-icons/")) ||
       (!s.endsWith(".svg") && !s.endsWith(".png"))
     ) {
       return fb;
@@ -619,7 +619,7 @@
     "/operations/incidents": ["인시던트", "Incidents"],
     "/operations/code-security": ["코드 보안", "Code Security"],
     "/operations/vulnerability-risk": ["취약점 · 노출 위험", "Vulnerability & Risk"],
-    "/operations/configuration-baselines": ["구성 기준선", "Config Baselines"],
+    "/operations/configuration-baselines": ["기준 설정", "Config Baselines"],
     "/operations/hil-queue": ["승인 대기열", "Approval Queue"],
     "/operations/alert-quality": ["경보 품질", "Alert Quality"],
     "/operations/detection-readiness": ["탐지 준비도", "Detection Readiness"],
@@ -642,10 +642,10 @@
     "/governance/scope": ["관측 범위 · 동기화", "Scope & Sync"],
     "/governance/architecture": ["아키텍처 토폴로지", "Architecture"],
     "/governance/blast-radius": ["영향 범위", "Blast Radius"],
-    "/governance/promotion-gates": ["승격 게이트", "Promotion Gates"],
+    "/governance/promotion-gates": ["실제 적용 조건", "Promotion Gates"],
     "/governance/change-policies": ["변경 정책", "Change Policies"],
-    "/governance/workflow-builder": ["워크플로 빌더", "Workflow Builder"],
-    "/governance/automation-blueprints": ["자동화 블루프린트", "Automation Blueprints"],
+    "/governance/workflow-builder": ["자동화 편집기", "Automation editor"],
+    "/governance/automation-blueprints": ["자동화 템플릿", "Automation Blueprints"],
     "/governance/knowledge": ["지식 베이스", "Knowledge Base"],
     "/governance/documents": ["거버넌스 문서", "Documents"],
     "/evidence/audit": ["운영 이력", "Audit Trail"],
@@ -722,7 +722,7 @@
       routeInfo.ko,
       routeInfo.en,
       routeInfo.ko === "거버넌스 온톨로지" ? "온톨로지" : "",
-      routeInfo.ko === "승격 게이트" ? "거버넌스 승격 게이트" : "",
+      routeInfo.ko === "실제 적용 조건" ? "거버넌스 실제 적용 조건" : "",
       routeInfo.ko === "관측 범위 · 동기화" ? "거버넌스 스코프" : "",
       routeInfo.ko === "연동 설정" ? "설정" : "",
     ].filter(Boolean);
@@ -1131,6 +1131,12 @@
     (host || targetParent).appendChild(caretNode);
   }
 
+  /* The parts of a block that can change on their own: list items, table rows, or the whole block. */
+  function textUnits(node) {
+    const parts = node.querySelectorAll(":scope > li, tr");
+    return parts.length ? Array.from(parts) : [node];
+  }
+
   /* Paints Markdown and keeps every block that did not change: the unchanged start while text streams
      in, and also the unchanged end when the checked answer adds or corrects a block. Returns the index
      of the first block it built. */
@@ -1150,9 +1156,10 @@
     let tail = 0;
     while (tail < limit - head && prev[prev.length - 1 - tail].key === blocks[blocks.length - 1 - tail].key) tail += 1;
 
+    const known = o.revealClass ? new Set(prev.slice(head, prev.length - tail).flatMap((b) => textUnits(b.node)).map((n) => n.textContent)) : null;
     const built = blocks.slice(head, blocks.length - tail).map((block) => {
       const node = block.build(o.onCitationClick);
-      if (o.revealClass) node.classList.add(o.revealClass);
+      if (known) textUnits(node).filter((n) => !known.has(n.textContent)).forEach((n) => n.classList.add(o.revealClass));
       return { key: block.key, node };
     });
     if (prev.length) {
@@ -1439,7 +1446,7 @@
       "panel_live-operations": "실시간 관제",
       panel_alerts: "알림",
       panel_trace: "처리 추적",
-      "panel_blast-radius": "영향 반경",
+      "panel_blast-radius": "영향 범위",
     },
   };
 
@@ -1571,7 +1578,7 @@
     followTitle: "Continue with",
     vfVerified: "Verified",
     vfPassed: "Verified",
-    vfRetriedPassed: "Reviewed & verified",
+    vfRetriedPassed: "Corrected and verified",
     vfSafeSummary: "Showing confirmed data only",
     vfL0Offline: "Built-in docs · live offline",
     vfSoftNoteBadge: "Verified · note added",
@@ -1627,7 +1634,7 @@
     followTitle: "이어서 묻기",
     vfVerified: "근거 확인됨",
     vfPassed: "근거 확인됨",
-    vfRetriedPassed: "자동 보완 완료",
+    vfRetriedPassed: "고친 뒤 확인됨",
     vfSafeSummary: "확인된 데이터만 표시",
     vfL0Offline: "내장 문서 기준 · 실시간 연결 없음",
     vfSoftNoteBadge: "근거 확인됨 · 안내 보완",

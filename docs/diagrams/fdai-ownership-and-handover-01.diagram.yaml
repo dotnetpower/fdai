@@ -213,7 +213,7 @@ nodes:
     width: 340
     label: { en: Loader validation, ko: 로더 검증 }
     content:
-      - { en: "Complete map, maintainers, duties, and deployment bindings", ko: "전체 맵, 유지관리자, 역할 및 배포 바인딩" }
+      - { en: "Complete map, maintainers, duties, and deployment bindings", ko: "전체 맵, 유지관리자, 역할 및 배포 연결" }
   - id: active-map
     parent: activate
     kind: store

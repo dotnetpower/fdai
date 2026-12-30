@@ -129,6 +129,15 @@
 
   // What to say about one alert delivery. Each cause needs its own evidence in the recorded error.
   const DELIVERY_CAUSES = [
+    [/telegram_token_rejected/,
+      ["Telegram이 봇 토큰을 받아들이지 않아 전달되지 않았습니다.", "Telegram does not accept the bot token, so the alert was not delivered."],
+      ["Telegram 설정에서 봇 토큰을 다시 저장하세요.", "Save the bot token again in the Telegram settings."]],
+    [/telegram_chat_(?:not_found|forbidden|moved)/,
+      ["봇이 정해 둔 채팅에 글을 쓸 수 없어 전달되지 않았습니다.", "The bot cannot write in the chosen chat, so the alert was not delivered."],
+      ["그룹이나 채널에 봇이 있는지 확인하고, Telegram 설정에서 채팅을 다시 고르세요.", "Check that the bot is in the group or channel, then choose the chat again in the Telegram settings."]],
+    [/telegram_unreachable/,
+      ["api.telegram.org에 연결하지 못해 전달되지 않았습니다.", "api.telegram.org could not be reached, so the alert was not delivered."],
+      ["방화벽에서 api.telegram.org를 허용했는지 확인하세요.", "Check that the firewall allows api.telegram.org."]],
     [/WorkflowTriggerIsNotEnabled|trigger is not enabled|state 'Suspended'/i,
       ["알림을 받는 Teams 워크플로가 꺼져 있어 전달되지 않았습니다.", "The Teams workflow that receives alerts is turned off, so the alert was not delivered."],
       ["Power Automate에서 알림용 워크플로를 다시 켜세요.", "Turn the alert workflow back on in Power Automate."]],

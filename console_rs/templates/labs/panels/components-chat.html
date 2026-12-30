@@ -29,7 +29,7 @@
               <div class="fp-card-body">
               <p class="comp-note">채팅 · 우측 사이드바 · 거버넌스 Rego · IaC Fix PR · Diff · 구조화 마크다운 전 도메인 단일 하이라이터(Soft Alabaster / Deep Obsidian 표면, 순수 DOM API)입니다.</p>
               <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(320px, 100%), 1fr) );gap:12px;margin-top:10px;align-items:start;">
-                <pre class="cs-code-enhance" data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
+                <pre class="cs-code-enhance" data-i18n-notes data-code-lang="bicep" data-code-title="IaC Fix PR 미리보기 (Bicep)">// 실제 리소스 미변경 · 승인 후 Thor 파이프라인 실행
 resource nic 'Microsoft.Network/networkInterfaces@2023-09-01' = {
   name: 'nic-prod-vm-01'
   properties: {
@@ -61,7 +61,7 @@ deny contains msg if {
 +  access: 'Deny'
 +  sourceAddressPrefix: 'Internet'
 +  priority: 120</pre>
-                <pre class="cs-code-enhance" data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
+                <pre class="cs-code-enhance" data-i18n-notes data-code-lang="bash" data-code-title="검증 CLI (읽기 전용)"># 사전 검증 조회 명령
 az network nic show --name nic-prod-vm-01 \
   --resource-group rg-example-dev --query enableAcceleratedNetworking</pre>
                 <pre class="cs-code-enhance" data-code-rich="1">### 보안 격리 사전 점검 (vm-prod-01)

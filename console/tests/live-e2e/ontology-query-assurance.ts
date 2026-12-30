@@ -776,7 +776,7 @@ const KOREAN_TEMPLATES: Readonly<Record<AssuranceOperation, readonly string[]>> 
     "검증에 필요한 증거가 부족한 조회 가능한 관계는 무엇인가요?",
   ],
   declaration_detail: [
-    "정확한 Resource 선언과 결정론적 종속 항목을 보여 주세요.",
+    "정확한 Resource 선언과 규칙 기반 종속 항목을 보여 주세요.",
   ],
   release_evidence_health: [
     "보존된 온톨로지 릴리스를 비교하고 Resource 증거 상태를 보고해 주세요.",

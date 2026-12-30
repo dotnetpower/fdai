@@ -1,0 +1,109 @@
+// Copyright (c) 2026 FDAI contributors
+// SPDX-License-Identifier: BUSL-1.1
+
+// The part of the setup window that gives or takes back a permission of a managed identity of FDAI, with
+// the Azure sign-in of the person. The Console writes the exact assignments, and this page sends them as
+// they are. FDAI itself has no right to change permissions.
+window.fdaiAccessSetup = ({ T, esc, same, azure, refused, plan, asked }) => {
+  const one = asked.plan;
+  const words = pair => T(pair?.ko || "", pair?.en || "");
+  const rows = undoing => plan().targets.filter(t => t.change === (undoing ? "revoke" : "grant"));
+  let taking = false;
+  const targets = () => { const all = rows(taking); return one ? all.filter(t => t.key === one) : all; };
+  const roleOf = a => String(a?.properties?.roleDefinitionId || "").split("/").pop();
+  const pause = () => new Promise(done => setTimeout(done, plan().poll_ms || 2000));
+
+  // Azure is asked again, because the list of FDAI can be an hour old.
+  async function inspect(target, undoing) {
+    if (undoing) {
+      if (target.blocked) return { target, problem: target.reason === "wide" ? "access_only_one" : "access_needed" };
+      const [part] = target.parts, read = await azure("GET", part.path);
+      if (read.status === 404) return { target, ours: false, mine: [], missing: [] };
+      if (read.status !== 200) return { target, problem: refused(read) };
+      const now = read.body?.properties || {};
+      const ours = same(now.principalId, part.principal) && same(roleOf(read.body), target.role_id) && same(now.scope, target.scope);
+      return ours ? { target, ours, mine: [], missing: [] } : { target, problem: "access_changed" };
+    }
+    const missing = [];
+    for (const part of target.parts) {
+      const read = await azure("GET", part.list_path, null, part.list_query);
+      if (read.status !== 200) return { target, problem: refused(read) };
+      if (!(read.body?.value || []).some(a => same(roleOf(a), target.role_id))) missing.push(part);
+    }
+    return { target, ours: false, mine: missing.length ? [] : ["role"], missing };
+  }
+
+  async function turnOn(state) {
+    for (const part of state.missing) {
+      const put = await azure("PUT", part.path, part.body);
+      const exists = put.status === 409 && put.body?.error?.code === "RoleAssignmentExists";
+      if (put.status >= 300 && !exists) return refused(put);
+    }
+    // A new permission can take a few seconds to show up.
+    for (let i = 0; i < 10; i += 1) {
+      const now = await inspect(state.target, false);
+      if (!now.problem && !now.missing.length) return "";
+      await pause();
+    }
+    return "not_confirmed";
+  }
+
+  async function turnOff(state) {
+    const [part] = state.target.parts, gone = await azure("DELETE", part.path);
+    if (gone.status >= 300 && gone.status !== 404) return refused(gone);
+    for (let i = 0; i < 10; i += 1) {
+      if ((await azure("GET", part.path)).status === 404) return "";
+      await pause();
+    }
+    return "not_confirmed";
+  }
+
+  const line = (label, value) => `<dt>${label}</dt><dd>${value}</dd>`;
+  const detail = t => `${words(t.place)} · ${t.name}${t.parts.length > 1 ? T(` 등 ${t.parts.length}개`, ` and ${t.parts.length - 1} more`) : ""}`;
+  function form(states, picked) {
+    return `<h2>${T("줄 권한", "Permissions to give")}</h2><div class="ls-card">${states.map(s => {
+      const t = s.target;
+      if (s.problem) return `<div class="ls-line"><span>${esc(t.role)}<small>${esc(detail(t))}</small></span><em class="bad">${T("확인하지 못함", "Not readable")}</em></div>`;
+      const has = !s.missing.length;
+      return `<label class="ls-line"><input type="checkbox" data-pick="${esc(t.path)}"${picked.has(t.path) ? " checked" : ""}${has ? " disabled" : ""}><span>${esc(t.role)}<small>${esc(detail(t))}</small><small>${esc(words(t.effect))}</small></span>${has ? `<em class="ok">${T("이미 있음", "Already there")}</em>` : ""}</label>`;
+    }).join("")}</div>`;
+  }
+  const changes = s => s.missing.length > 0;
+  const wrong = chosen => (chosen.some(changes) ? "" : one ? T("Azure에 이미 있는 권한입니다. 바꿀 것이 없습니다. 화면에는 다음 수집 뒤에 반영됩니다.", "Azure has this permission already. There is nothing to change. The screen follows after the next reading.") : T("줄 권한을 고르세요.", "Pick a permission."));
+  const review = chosen => `<div class="ls-card">${chosen.filter(changes).map(({ target: t }) => `<div class="ls-line"><span>${esc(t.role)}<small>${esc(detail(t))}</small></span><em>${T("없음 → 있음", "Missing → Given")}</em></div>`).join("")}</div>
+    <dl class="ls-facts" style="margin-top:16px">
+    ${line(T("지금 안 되는 일", "What does not work now"), esc([...new Set(chosen.map(s => words(s.target.effect)))].join(" ")))}
+    ${line(T("그대로 두는 것", "Not touched"), T("다른 계정과 다른 권한.", "Other accounts and other permissions."))}</dl>`;
+
+  return {
+    title: T("FDAI에 Azure 권한 주기", "Give FDAI a permission in Azure"),
+    undoTitle: T("FDAI의 Azure 권한 회수", "Take back a permission of FDAI"),
+    role: T("권한을 바꾸는 범위의 소유자, 사용자 액세스 관리자 또는 역할 기반 액세스 제어 관리자", "Owner, User Access Administrator or Role Based Access Control Administrator on the scope of the permission"),
+    none: T("줄 권한이나 회수할 권한이 없습니다. 이미 처리되었을 수 있습니다.", "There is no permission to give or take back. It may be done already."),
+    ownerOnly: T("콘솔 소유자만 권한을 주거나 회수할 수 있습니다.", "Only a Console Owner can give or take back a permission."),
+    noApp: T("이 콘솔에는 Microsoft 로그인 앱이 없습니다. 아래 명령을 쓰세요.", "This Console has no Microsoft sign-in app. Use the command below."),
+    first: undoing => (undoing ? T("고른 권한만 회수합니다. 회수하기 전에 무엇이 달라지는지 먼저 보여 줍니다.", "This takes back only the permission you pick. You see what changes first.")
+      : T("FDAI의 관리 ID에 부족한 권한을 필요한 범위에만 줍니다. 콘솔은 권한을 바꿀 수 없으므로 지금 로그인하는 본인의 Azure 권한으로 처리합니다.", "This gives a managed identity of FDAI the missing permission, only where it is needed. The Console cannot change permissions, so your own Azure permission is used.")),
+    facts: role => `<h2>${T("알아 둘 것", "Good to know")}</h2><dl class="ls-facts">
+      ${line(T("필요한 역할", "Needed role"), esc(role))}
+      ${line(T("기록", "Record"), T("누가 언제 어떤 권한을 바꿨는지 감사 기록에 남습니다.", "The audit log keeps who changed which permission and when."))}
+      ${line(T("걸리는 시간", "How long it takes"), T("Azure가 새 권한을 적용하는 데 보통 몇 분, 길면 10분쯤 걸립니다.", "Azure usually needs some minutes to apply a change, at most about 10."))}
+      ${line(T("되돌리기", "Undo"), T("준 권한은 배포 계정 화면에서 회수할 수 있고, 회수한 권한은 다시 줄 수 있습니다.", "A permission that was given can be taken back on the screen of the deployment accounts, and the other way round."))}</dl>`,
+    undoLead: T("고른 권한을 회수합니다. 아직 아무것도 바뀌지 않았습니다.", "The picked permission will be taken back. Nothing has changed yet."),
+    undoNothing: T("이미 회수된 권한입니다. 바꿀 것이 없습니다.", "This permission is gone already. There is nothing to change."),
+    undoState: T("회수할 권한", "Will be taken back"),
+    undoButton: T("권한 회수", "Take back"),
+    undone: n => T(`권한 ${n}개를 회수하고 Azure에서 다시 읽어 확인했습니다.`, `${n} permission(s) taken back, as read back from Azure.`),
+    done: n => T(`권한 ${n}개를 주고 Azure에서 다시 읽어 확인했습니다.`, `${n} permission(s) given, as read back from Azure.`),
+    after: () => T("Azure가 적용하는 데 몇 분 걸릴 수 있습니다. 배포 계정 화면의 표는 다음 수집 뒤에 바뀝니다.", "Azure can need some minutes to apply it. The table of the deployment accounts changes after the next reading."),
+    undoLine: s => `${detail(s.target)}. ${words(s.target.effect)}`,
+    lineName: s => `${s.target.role} · ${detail(s.target)}`,
+    // Everything that the installer wanted is picked. What a person took back or can lose is a choice.
+    pick: (state, undoing) => !!one || (!undoing && state.target.reason !== "taken"),
+    commands: undoing => { taking = undoing; return targets().filter(t => !t.blocked).map(t => t.command).join("\n"); },
+    targets: undoing => { taking = undoing; return targets(); },
+    form: one ? null : form,
+    inspect, wrong, review, changes, turnOn, turnOff,
+    details: list => list.map(s => ({ name: s.target.name.slice(0, 200), access: s.target.key })),
+  };
+};

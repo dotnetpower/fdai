@@ -313,12 +313,12 @@ pub fn human_object_type_ko(raw: &str) -> &'static str {
         "ResourceType" => "리소스 유형",
         "ResourceClass" => "리소스 분류",
         "PolicyArtifact" => "정책 규칙",
-        "FrameworkControl" => "보안 통제 항목",
-        "ControlObjective" => "통제 목표",
+        "FrameworkControl" => "보안·운영 표준 항목",
+        "ControlObjective" => "지켜야 할 목표",
         "ActionType" => "조치 유형",
         "Rule" => "운영 규칙",
-        "DiagnosticMechanism" => "진단 절차",
-        "BenchmarkValidation" => "벤치마크 검증",
+        "DiagnosticMechanism" => "진단 방법",
+        "BenchmarkValidation" => "진단 시험 결과",
         "Incident" => "인시던트",
         "Subscription" => "구독",
         "ResourceGroup" | "resource-group" => "리소스 그룹",
@@ -489,7 +489,7 @@ pub fn display_name_for_entity(id: &str, object_type: &str, raw_name: &str) -> S
     }
     if let Some(rest) = id_trim.strip_prefix("benchmark-validation:") {
         let short_hex: String = rest.chars().take(10).collect();
-        return format!("벤치마크 검증 ({short_hex})");
+        return format!("진단 시험 ({short_hex})");
     }
     if let Some(rest) = id_trim.strip_prefix("class.") {
         return rest.to_string();
@@ -533,6 +533,9 @@ pub(super) fn hash_prefix(hash: &str) -> String {
 }
 
 pub(super) fn icon_for_resource(id_or_type: &str) -> &'static str {
+    if let Some(icon) = crate::icon_catalog::icon_of_ref(id_or_type) {
+        return icon;
+    }
     let lower = id_or_type.to_ascii_lowercase();
     if lower.contains("postgres") || lower.contains("pg-") || lower.contains("sql") {
         "/azure-icons/postgresql.svg"

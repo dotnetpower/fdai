@@ -13,6 +13,7 @@ mod history;
 mod notes;
 mod operations;
 mod properties;
+mod vulnerabilities;
 pub mod waf;
 
 pub use agent_log::{agent_named, AGENT_DUTIES};
@@ -36,6 +37,30 @@ pub struct LookupSeries {
     pub points: Vec<(String, f64)>,
 }
 
+/// The activity log is stored without emails. This stands where the email of a person was.
+pub const HIDDEN_PERSON: &str = "[REDACTED:EMAIL]";
+
+/// One listed act of a person whose email is not stored.
+#[derive(Clone, Debug, Default)]
+pub struct UnnamedAct {
+    /// Its line in the record.
+    pub line: String,
+    pub target: String,
+    pub operation: String,
+    /// The exact times of the newest ones, which find the act in the activity log of Azure.
+    pub at: Vec<String>,
+    pub times: i64,
+}
+
+/// The acts of people whose names the store does not hold.
+#[derive(Clone, Debug, Default)]
+pub struct UnnamedActs {
+    pub listed: Vec<UnnamedAct>,
+    /// What the record says about all of them together, and how many acts that are.
+    pub summary: String,
+    pub total: i64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LookupResult {
     pub source: String,
@@ -56,7 +81,7 @@ pub struct LookupResult {
     /// When events were counted (ISO, UTC). Empty for a state, which is as old as its collection.
     pub counted_at: String,
     pub series: Vec<LookupSeries>,
-    /// The resources are known, but none of them holds the settings that were asked for.
+    /// The records exist, but none of them holds the settings, or the split of a cost, that was asked for.
     pub settings_unheld: bool,
     /// The records themselves name a confirmed cause.
     pub cause_recorded: bool,
@@ -71,6 +96,7 @@ pub struct LookupResult {
     pub resource_ids: Vec<String>,
     /// The FDAI agent that wrote these records, when they are the records of one agent.
     pub agent: &'static str,
+    pub unnamed: UnnamedActs,
 }
 
 impl LookupResult {
@@ -78,14 +104,14 @@ impl LookupResult {
         Self { source: lookup.source.clone(), what: what.into(), ..Self::default() }
     }
 
-    pub(super) fn identifier(&mut self, raw: &str) {
+    pub(crate) fn identifier(&mut self, raw: &str) {
         let raw = raw.trim();
         if raw.len() >= 2 && !self.identifiers.iter().any(|x| x == raw) {
             self.identifiers.push(raw.to_string());
         }
     }
 
-    pub(super) fn failed(mut self) -> Self {
+    pub(crate) fn failed(mut self) -> Self {
         self.total = None;
         self.lines = vec![String::from(
             "The read failed. This is not zero: say that this record could not be read now.",
@@ -258,7 +284,7 @@ pub(super) fn rows_total(rows: &[Vec<Option<String>>], col: usize) -> i64 {
 }
 
 /// `scope-x/resource-group/rg/providers/…/name` as `name (rg)`.
-pub(super) fn short_target(id: &str) -> String {
+pub(crate) fn short_target(id: &str) -> String {
     let leaf = id.rsplit('/').next().unwrap_or(id);
     // `…/virtualmachines/vm-a/extensions/agent` is a part of `vm-a`, not a resource of its own.
     let path: Vec<&str> = id.split('/').collect();
@@ -385,8 +411,8 @@ pub(super) fn target_filter_text(lookup: &EvidenceLookup) -> Vec<String> {
 /// The filters of the plan that a source does not apply. An ignored filter that nobody mentions turns the
 /// count of everything, or of the few listed lines, into the answer to a narrower question.
 fn unread_filters(lookup: &EvidenceLookup) -> Vec<String> {
-    const OF_TARGETS: [&str; 11] =
-        ["resource", "change", "metric", "forecast", "log", "health", "incident", "approval", "alert", "audit", "finding"];
+    const OF_TARGETS: [&str; 12] =
+        ["resource", "change", "metric", "forecast", "log", "health", "incident", "approval", "alert", "audit", "finding", "vulnerability"];
     const OF_ACTORS: [&str; 5] = ["agent", "alert", "audit", "change", "deliberation"];
     // `open` and `closed` are told apart, or every state has its own complete count.
     const OF_STATES: [&str; 7] = ["resource", "alert", "incident", "finding", "approval", "agent", "deliberation"];
@@ -399,10 +425,12 @@ fn unread_filters(lookup: &EvidenceLookup) -> Vec<String> {
     if !lookup.actor.is_empty() && !OF_ACTORS.contains(&source) {
         out.push(lookup.actor.clone());
     }
-    if !lookup.states.is_empty() && !OF_STATES.contains(&source) {
+    // Only open vulnerabilities are kept.
+    let open_ones = source == vulnerabilities::SOURCE && lookup.states.iter().all(|s| s == "open");
+    if !lookup.states.is_empty() && !OF_STATES.contains(&source) && !open_ones {
         out.push(format!("state {}", lookup.states.join(", ")));
     }
-    if matches!(source, "resource" | "agent") && lookup.actor.is_empty() && !matches!(period(lookup), (None, None)) {
+    if matches!(source, "resource" | "agent" | vulnerabilities::SOURCE) && lookup.actor.is_empty() && !matches!(period(lookup), (None, None)) {
         out.push(format!("{}: they are the ones that exist now", period_text(lookup)));
     }
     out
@@ -513,14 +541,13 @@ fn civil_date(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, doy - (153 * mp + 2) / 5 + 1)
 }
 
-/// Run every lookup of the plan at the same time. `product`, `me`, `note` and `mitigation` are answered
+/// Run every lookup of the plan at the same time. `product`, `me`, `note`, `setting` and `mitigation` are answered
 /// by the caller, which knows the product guide and the signed-in person and prepares the orders.
 pub async fn run_evidence_lookups(db: &DbHandle, lookups: &[EvidenceLookup]) -> Vec<LookupResult> {
-    futures_util::future::join_all(lookups.iter().map(|lookup| run_one(db, lookup)))
-        .await
-        .into_iter()
-        .flatten()
-        .collect()
+    let records = futures_util::future::join_all(lookups.iter().map(|lookup| run_one(db, lookup)));
+    let (named, records) = tokio::join!(estate::gone_or_stopped(db, lookups), records);
+    // Whether the named resource still exists and runs changes how every other record is read.
+    named.into_iter().chain(records.into_iter().flatten()).collect()
 }
 
 /// Sources that hold events. Their newest record can be hours old although they were counted just now.
@@ -545,6 +572,7 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
             None => operations::agents(db, lookup).await,
         },
         "finding" => governance::findings(db, lookup).await,
+        vulnerabilities::SOURCE => vulnerabilities::vulnerabilities(db, lookup).await,
         "cost" => governance::costs(db, lookup).await,
         "document" => governance::documents(db, lookup).await,
         _ => return None,
@@ -672,6 +700,66 @@ mod tests {
         }
         drop(db);
         graph.remove().await;
+    }
+
+    /// Two versions of the collector wrote the same act, which happened once.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn an_act_that_stands_twice_counts_once() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_acts_once", &[], &[]).await;
+        graph.run(RECORD_TABLES).await;
+        graph
+            .run(
+                "INSERT INTO inventory_observation_journal (watermark, source_identity, subject_kind, operation, operation_status, subject_ref, effective_at, properties) \
+                 SELECT row_number() OVER (), 'fdai.delivery.azure_log_observer', 'object', op, status, 'scope-1/resource-group/rg/providers/microsoft.app/containerapps/web', \
+                   now() - make_interval(hours => h), jsonb_build_object('caller', '[REDACTED:EMAIL]', 'event_timestamp', 'at-' || h) \
+                 FROM (VALUES ('Microsoft.App/containerApps/stop/action', 'Succeeded', 1), ('microsoft.app/containerapps/stop/action', 'Succeeded', 1), \
+                   ('Microsoft.App/containerApps/stop/action', 'Succeeded', 2), ('Microsoft.App/containerApps/start/action', 'Failed', 3), \
+                   ('Microsoft.App/containerApps/start/action', 'Failed', 3)) v(op, status, h)",
+            )
+            .await;
+        let db = graph.db.clone();
+        let ask = |source: &str| EvidenceLookup { source: source.to_string(), names: vec![String::from("web")], last_minutes: 24 * 60, ..EvidenceLookup::default() };
+        let read = run_evidence_lookups(&db, &[ask("change"), ask("log")]).await;
+        drop(db);
+        graph.remove().await;
+        let of = |source: &str| read.iter().find(|r| r.source == source).unwrap_or_else(|| panic!("no {source}"));
+        assert_eq!((of("change").total, of("log").total), (Some(3), Some(1)), "{read:#?}");
+        let unnamed = &of("change").unnamed;
+        assert_eq!((unnamed.total, unnamed.listed.len()), (3, 2), "{unnamed:#?}");
+        let stop = unnamed.listed.iter().find(|a| a.operation.contains("stop")).unwrap_or_else(|| panic!("no stop"));
+        assert_eq!((stop.times, stop.at.clone()), (2, vec![String::from("at-1"), String::from("at-2")]));
+        assert!(of("change").lines.contains(&stop.line));
+    }
+
+    /// Many deletions hid who created something, and their number was given as deleted resource groups.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn deletions_hide_no_creation_and_deleted_groups_are_counted_by_name() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_acts_kinds", &[], &[]).await;
+        graph.run(RECORD_TABLES).await;
+        graph
+            .run(
+                "INSERT INTO inventory_observation_journal (watermark, source_identity, subject_kind, operation, operation_status, subject_ref, effective_at, properties) \
+                 SELECT row_number() OVER (), 'fdai.delivery.azure_log_observer', 'object', op, status, 'scope-1/resource-group/' || target, \
+                   now() - make_interval(mins => m), jsonb_build_object('caller', caller, 'event_timestamp', 'at-' || m) FROM ( \
+                   SELECT 'Microsoft.Network/publicIPAddresses/delete' AS op, 'Succeeded' AS status, 'rg/providers/x/y/ip-' || n AS target, n AS m, '[REDACTED:EMAIL]' AS caller FROM generate_series(1, 60) n \
+                   UNION ALL SELECT 'Microsoft.Authorization/roleAssignments/write', 'Succeeded', 'rg/providers/x/y/role-' || n, 100 + n, '[REDACTED:EMAIL]' FROM generate_series(1, 3) n \
+                   UNION ALL SELECT 'Microsoft.Resources/subscriptions/resourcegroups/delete', 'Succeeded', target, 200 + m, 'app-1' FROM (VALUES ('RG-a', 1), ('rg-a', 2), ('rg-b', 3)) v(target, m) \
+                   UNION ALL SELECT 'Microsoft.Resources/subscriptions/resourcegroups/delete', 'Failed', 'rg-c', 300, 'app-1') v",
+            )
+            .await;
+        let db = graph.db.clone();
+        let read = run_evidence_lookups(&db, &[EvidenceLookup { source: String::from("change"), last_minutes: 24 * 60, ..EvidenceLookup::default() }]).await;
+        drop(db);
+        graph.remove().await;
+        let (text, listed) = (read[0].lines.join("\n"), &read[0].unnamed.listed);
+        assert!(text.contains("Deleted resource groups: 2 different groups (complete), newest first: rg-a, rg-b."), "{text}");
+        assert!(text.contains("63 operations on 63 resources (3 created or updated, 60 deleted, 0 other actions, 0 without success)"), "{text}");
+        assert!(text.contains("app-1 4 operations on 4 resources (0 created or updated, 3 deleted, 0 other actions, 1 without success)"), "{text}");
+        assert_eq!(listed.iter().filter(|act| act.operation.contains("roleAssignments")).count(), 3, "{text}");
+        let times: Vec<&str> = read[0].lines.iter().filter(|l| l.starts_with("  - ")).map(|l| &l[4..27]).collect();
+        assert!(times.len() == 40 && times.windows(2).all(|w| w[0] >= w[1]), "{times:?}");
     }
 
     /// A count of one kind of resource has to cover every record, not only the listed ones, whatever the

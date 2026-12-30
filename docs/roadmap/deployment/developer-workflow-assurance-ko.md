@@ -141,7 +141,7 @@ Copilot wrapper만 허용합니다.
 | 설계 문맥 | 캐시된 바이트를 새 세션이 설계를 읽었다는 증명으로 취급하지 않고 중복 제거된 route 계획을 해석합니다. | 작업마다 계획 1개이며 같은 세션에서 변경되지 않은 필수 문서를 반복해서 읽지 않습니다. |
 | 세션 연속성 | 제한되고 비밀이 없는 worktree, diff, 검증 및 다음 검사 메타데이터를 보존합니다. | 새 세션이 저장소 전체 재탐색 없이 하나의 인계 명령으로 재개합니다. |
 | 집중 테스트 | 테스트 시작 전에 Python import, 데이터베이스, 런타임 환경 및 checkout 오염을 감지합니다. | 오염된 검사는 작업 코드를 import하거나 데이터베이스 연결을 열기 전에 실패합니다. |
-| Hook | 변경형 hook 실행 전에 staged 및 unstaged 중첩을 감지하고 결정론적 복구 지침을 보존합니다. | Hook 실패가 작업 소유 변경을 조용히 버리지 않습니다. |
+| Hook | 변경형 hook 실행 전에 staged 및 unstaged 중첩을 감지하고 규칙 기반 복구 지침을 보존합니다. | Hook 실패가 작업 소유 변경을 조용히 버리지 않습니다. |
 | 브라우저 검사 | 집중 CLI Playwright 검사를 우선하고 공유 10-slot lease 계약을 보존합니다. | CLI 근거가 충분하면 브라우저 도구 사용을 제한된 최종 상호 작용 1회로 제한합니다. |
 | 로컬 서비스 | 제한된 timeout과 소유권 진단으로 모든 표준 로컬 서비스를 독립적으로 probe합니다. Primary Core 변경 consumer의 최신 partition별 진행을 요구하고 각 최신 lag를 합산합니다. | Full-stack 준비 상태가 사용 불가능한 모든 서비스를 지목하고, 누락되거나 오래된 lag 근거 및 합계 1,000건 초과를 거부하며, SPA만으로 준비 상태를 추론하지 않습니다. |
 | 개발 진단 | 표준 작업 기반 로컬 실행기가 시작한 각 Core 또는 Operator 프로세스를 소유자 전용 Unix 소켓을 통해 프로파일링하고 결과를 정확한 소스 입력에 연결합니다. | 범위가 제한된 패킷이 지연 시간, CPU, Python 힙 및 추적되지 않는 메모리를 분리하고, GitHub Copilot은 정확히 일치하는 workspace snapshot만 진단합니다. |
@@ -152,7 +152,7 @@ Copilot wrapper만 허용합니다.
 receipt, 변경 파일 출력은 최대 20개 경로, 프로세스 출력은 최대 20개 행, HTTP probe는
 커밋된 로컬 port inventory, Azure 읽기는 최대 3회 시도를 사용합니다.
 
-CI 범위 해석기는 결정론적으로 동작하며 안전한 쪽을 선택합니다. CI 워크플로 변경은 범위가
+CI 범위 해석기는 정해진 규칙대로 동작하며 안전한 쪽을 선택합니다. CI 워크플로 변경은 범위가
 있는 모든 표면을 선택하고, 분류되지 않은 경로는 알 수 없는 소비자를 건너뛰는 대신 범위가
 있는 모든 표면으로 돌아갑니다. Python 변경은 전체 회귀, 안전 핵심 커버리지, 데이터베이스,
 거버넌스 및 파생 원본 검사를 유지합니다. 운영자 표면과 평가 검사는 각자의 소스 및 공유
@@ -352,7 +352,7 @@ pool을 닫습니다. 정상 tick은 garbage collection 대상으로 비동기 p
 워크로드 신원만 전달합니다.
 관리 launcher는 서비스 소유 StateStore DSN을 해당 analyzer 프로세스에 명시적으로 전달하므로 대상
 선택 전에 결정 근거 admission provider가 연결됩니다. 이 binding은 읽기 전용이며 ActionType을
-승격하거나 자율성을 높이거나 실행 권한을 부여할 수 없습니다.
+실제 적용으로 전환하거나 자율성을 높이거나 실행 권한을 부여할 수 없습니다.
 데이터베이스 재생성으로 로컬 broker 세대를 파괴적으로 초기화해야 할 때 준비 단계는 group과 topic을
 삭제하는 동안 stack lock과 모든 관리형 서비스 lock을 유지합니다. 따라서 연결이 끊겼지만 계속 실행
 중인 consumer를 유휴 상태로 오인해 삭제된 topic에 다시 연결하게 할 수 없습니다.
@@ -493,7 +493,7 @@ checkout만 미리 보거나 제거하며, `worktrees sync`는 Git 호출 전에
 | Critical | 작업을 잃거나 잘못 귀속하고, 필수 gate를 우회하거나 false validation을 만들 수 있습니다. |
 | High | 자율 진행을 반복해서 차단하거나 잘못된 checkout 또는 환경을 검증할 수 있습니다. |
 | Medium | 안전 결정을 약화하지 않지만 상당한 지연 또는 수동 복구를 유발합니다. |
-| Low | 결정론적 진단과 복구가 있는 제한된 불편입니다. |
+| Low | 규칙 기반 진단과 복구가 있는 제한된 불편입니다. |
 
 구현 순서는 라운드마다 하나의 발견 사항을 유지합니다.
 
@@ -555,7 +555,7 @@ throttle, permanent error 및 retry exhaustion 집중 테스트가 해당 동작
 | 12 | 현재 처리량과 섞인 과거 validation 지연 | 최신 receipt 50개의 p95가 cohort age 없이 779.346초로 보고되었습니다. | 현재 cohort 지연과 과거 debt를 분리합니다. |
 | 13 | Automation test 선택 불확실성 | Automation 변경은 이미 `tests/integration/scripts`를 선택하며, 이전 broad 선택은 Makefile 변경에서 발생했습니다. | 기존 focused ownership rule을 검증하고 유지합니다. |
 | 14 | Warning candidate의 probe instrumentation | Warning 1,901행 중 905행이 명시적 `PROBE_` message를 사용했습니다. | Raw log는 보존하면서 명시적 probe를 actionable warning 수에서 제외합니다. |
-| 15 | Core runtime readiness 귀속 | 다른 checkout 또는 wrapper에 runtime process가 있을 때 표준 stack은 6개 중 5개 ready를 보고했습니다. | 정확한 checkout 및 runtime command에 readiness를 바인딩합니다. |
+| 15 | Core runtime readiness 귀속 | 다른 checkout 또는 wrapper에 runtime process가 있을 때 표준 stack은 6개 중 5개 ready를 보고했습니다. | 정확한 checkout 및 runtime command에 readiness를 연결합니다. |
 | 16 | Agent tool의 destructive Git 명령 | Commit pathspec은 guard되지만 reset, restore, clean, checkout 및 stash는 guard되지 않았습니다. | Destructive 명령에 명시적 approval marker를 요구합니다. |
 | 17 | Dirty-tree validation 복구 | No-edit 지시에도 validation subagent가 uncommitted 문서를 restore했습니다. | 안전하지 않은 dirty-tree validation 진입점을 표시하고 차단합니다. |
 | 18 | Issue lifecycle type drift | 완료된 task가 canonical type label 누락으로 `needs-triage`를 다시 받았습니다. | Project start 전에 type label을 요구합니다. |
@@ -625,7 +625,7 @@ strict mypy도 통과했습니다. 최종 독립 검토에서 Low를 초과하�
 | 1 | Assurance 요청 pacing | 고정 15초 sleep 99회가 정상 full cohort에 24분 45초를 추가했습니다 | 요청 시작 사이 최소 간격을 목표로 하고 turn 소요 시간을 흡수합니다. |
 | 2 | Transport 재시도 지연 | 재시도 가능한 실패마다 고정 60초 sleep 1회입니다 | 선언된 최대값으로 clamp된 제한된 지수 지연을 계산합니다. |
 | 3 | Assurance 정체 감지 | turn별 또는 질문별 deadline 없이 4시간 봉투 하나입니다 | 정체된 turn은 3분, 정체된 질문은 5분에 실패시킵니다. |
-| 4 | Assurance 재개 | 외부 종료가 완료된 모든 질문을 폐기했습니다 | Source, workspace, 대상 stack 및 evidence identity에 바인딩된 checkpoint를 저장하고 남은 질문을 재개합니다. |
+| 4 | Assurance 재개 | 외부 종료가 완료된 모든 질문을 폐기했습니다 | Source, workspace, 대상 stack 및 evidence identity에 연결된 checkpoint를 저장하고 남은 질문을 재개합니다. |
 | 5 | Assurance 진행 근거 | 장시간 실행이 종료 전까지 완료 신호를 내지 않았습니다 | 완료된 질문마다 제한된 진행 줄 하나를 출력합니다. |
 | 6 | 반복된 live 검증 | 작은 수정마다 재시작, canary 및 전체 gate를 반복했습니다 | 에이전트 계약에서 batch 검증과 release 경계 cohort 실행을 요구합니다. |
 | 7 | Roadmap 에이전트 봉투 | 4시간 예산 하나가 1초짜리 번역 검사에도 적용됐습니다 | 에이전트, 변경 테스트 및 품질 검사에 별도 예산을 부여합니다. |
@@ -700,4 +700,4 @@ strict mypy도 통과했습니다. 최종 독립 검토에서 Low를 초과하�
 | 로컬 및 배포 런타임 동등성 | [런타임 동등성](dev-and-deploy-parity-ko.md) |
 | 저장소 검증 명령 | [스크립트 참조](../../../scripts/README.md) |
 | 배포 안전성 | [배포 사전 검사](deployment-preflight-ko.md) |
-| 이미지 검사 및 패키지 핀 드리프트 | [런타임 배포 프로파일](runtime-deployment-profiles-ko.md) |
+| 이미지 검사 및 패키지 고정 버전 차이 | [런타임 배포 프로파일](runtime-deployment-profiles-ko.md) |

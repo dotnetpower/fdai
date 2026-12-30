@@ -201,7 +201,7 @@
       "rule_id": "sub-shield.ap-18",
       "mitre": "T1098.003",
       "title_en": "Two-step Graph API self privilege escalation",
-      "title_ko": "Graph API 2단계 자가 권한 승격",
+      "title_ko": "Graph API 2단계 자가 권한 상승",
       "check_logic_ref": "crates/core/fdai-domain-core/src/subscription_security_shield/extended_threats/domain_b_app_workload.rs"
     },
     {

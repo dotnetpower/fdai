@@ -311,3 +311,29 @@ async fn a_new_process_keeps_the_stored_settings_until_azure_answers() {
     assert_eq!(observed(&second[0])["blob_soft_delete_enabled"], json!(false));
     assert_eq!(observed(&second[1]), &Value::Null);
 }
+
+#[tokio::test]
+async fn front_door_origins_are_kept_only_when_every_group_was_read() {
+    let read_hosts = |broken: bool| async move {
+        let (base, _) = azure(move |path, _| {
+            let origin = |host: &str, state: &str| json!({ "properties": { "hostName": host, "enabledState": state } });
+            Some(match path {
+                p if p.ends_with("/afd1/originGroups") => json!({ "value": [{ "name": "g1" }, { "name": "g2" }] }),
+                p if p.ends_with("/g1/origins") => json!({ "value": [origin("App1.example.io", "Enabled"), origin("old.example.io", "Disabled")] }),
+                p if p.ends_with("/g2/origins") && !broken => json!({ "value": [origin("app2.example.io", "Enabled")] }),
+                _ => return None,
+            })
+        })
+        .await;
+        let mut door = row(&format!("{GROUP}/Microsoft.Cdn/profiles/afd1"), "microsoft.cdn/profiles");
+        door["sku"] = json!({ "name": "Premium_AzureFrontDoor" });
+        let mut classic = row(&format!("{GROUP}/Microsoft.Cdn/profiles/cdn1"), "microsoft.cdn/profiles");
+        classic["sku"] = json!({ "name": "Standard_Microsoft" });
+        let mut rows = vec![door, classic];
+        read(&SettingReadCache::default(), &base, &mut rows).await;
+        assert_eq!(observed(&rows[1]), &Value::Null);
+        observed(&rows[0]).clone()
+    };
+    assert_eq!(read_hosts(false).await, json!({ "origin_hosts": ["app1.example.io", "app2.example.io"] }));
+    assert_eq!(read_hosts(true).await, Value::Null);
+}

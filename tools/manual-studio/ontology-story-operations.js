@@ -52,7 +52,7 @@ export function operationSlides() {
       title: "정확한 의미가 실행 권한을 만들지는 않습니다",
       lead: "의미 검증 이후에도 정책·위험·필요한 사람 승인과 실행 안전장치가 별도로 적용됩니다.",
       body: `<div class="oe-split oe-narrow-left"><blockquote class="oe-statement"><small>넘을 수 없는 경계</small><strong>의미<br><em>≠</em><br>권한</strong></blockquote>
-        <div class="oe-stack">${entry("정책과 위험", "이 행동이 지금 적격한가?", "허용 행동·영향 범위·복구 가능성을 검토합니다.")}${entry("사람 승인", "필요한 승인이 유효한가?", "역할·정족수·만료를 검증하며 실행 주체와 분리합니다.")}${entry("실행", "일곱 안전장치를 충족하는가?", "중지 조건·검증된 복구·영향 범위·성공한 dry-run·대상 잠금·멱등 키·2단계 감사")}</div></div>`,
+        <div class="oe-stack">${entry("정책과 위험", "이 행동이 지금 적격한가?", "허용 행동·영향 범위·복구 가능성을 검토합니다.")}${entry("사람 승인", "필요한 승인이 유효한가?", "역할·필요한 승인 수·만료를 검증하며 실행 주체와 분리합니다.")}${entry("실행", "일곱 안전장치를 충족하는가?", "중지 조건·검증된 복구·영향 범위·성공한 dry-run·대상 잠금·멱등 키·2단계 감사")}</div></div>`,
       takeaway: "Thor 에이전트만 적격 작업을 실행합니다. 명령 수락은 성공이 아니며 Heimdall 에이전트의 독립 효과 관측이 필요합니다.",
       evidence: [s.constitution, s.platform, s.action],
     }),
@@ -110,16 +110,16 @@ export function operationSlides() {
       title: "학습은 제안을 만들고, 검토가 채택을 결정합니다",
       lead: "문서와 운영 결과를 읽었다고 활성 온톨로지나 실행 권한이 바로 바뀌지는 않습니다.",
       body: `<div class="oe-learning-paths"><div><small>문서에서 의미 추출</small>${flow([["입력", "문서", "객체·관계·속성 후보"], ["제안", "의미 변경안", "OntologyChangeProposal"], ["별도 검토", "OntologyRelease", "출처·충돌·호환성 확인"]])}</div><div><small>봉인된 운영 사례에서 학습</small>${flow([["입력", "운영 사례군", "성공·실패·보류·복구"], ["제안", "비활성 규칙", "RuleCandidate"], ["별도 검토", "Rule catalog", "재생·관찰 모드 근거 확인"]])}</div></div>`,
-      takeaway: "Norns 에이전트의 학습 제안과 Mimir 에이전트의 규칙 검토도 실행 승격과 다릅니다. 학습 결과는 실행 권한을 자동으로 높이지 않습니다.",
+      takeaway: "Norns 에이전트의 학습 제안과 Mimir 에이전트의 규칙 검토도 실행 단계 전환과 다릅니다. 학습 결과는 실행 권한을 자동으로 높이지 않습니다.",
       evidence: [s.distillation, s.learning, s.constitution],
     }),
     slide({
       state: "GAP", chapter: "38 / IMPLEMENTATION AND EVIDENCE", layout: "status-roadmap",
       title: "구현과 운영 입증은 서로 다른 단계입니다",
-      lead: "현재 설계 기록을 읽을 때도 코드 존재, 검증 범위, 운영 증적을 따로 확인해야 합니다.",
+      lead: "현재 설계 기록을 읽을 때도 코드 존재, 검증 범위, 운영 근거를 따로 확인해야 합니다.",
       body: table(["근거 수준", "현재 범위와 남은 확인", "뜻하지 않는 것"], [
         ["구현된 기반", "정확한 릴리스·타입 계약·bounded query", "모든 대상과 경로의 운영 입증"],
-        ["진행 중인 검증", "공급자 바인딩·이력·효과 조정의 종단 근거", "일부 테스트 통과가 전체 완료"],
+        ["진행 중인 검증", "공급자 연결·이력·효과 조정의 종단 근거", "일부 테스트 통과가 전체 완료"],
         ["별도 설계·전달 범위", "행동 지식 resolver·저장소·현재 운영 영수증", "설계 문서만으로 기능 사용 가능"],
       ]) + `<div class="oe-inline-note"><strong>배포 판단에는 정확한 리비전의 운영 근거가 필요합니다.</strong><p>성공뿐 아니라 보류·실패·복구 시나리오까지 확인합니다.</p></div>`,
       takeaway: "부분 구현이나 제한된 검증을 전체 플랫폼의 프로덕션 완료로 표현하지 않습니다. 최신 상태는 각 소유 문서와 증적으로 확인합니다.",

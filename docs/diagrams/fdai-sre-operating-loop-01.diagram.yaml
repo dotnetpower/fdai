@@ -119,7 +119,7 @@ nodes:
       - en: Postmortem and rule candidates
         ko: 포스트모템 및 룰 후보
       - en: Promotion stays evidence-gated
-        ko: 승격은 근거 검토를 따릅니다
+        ko: 실제 적용 전환은 근거 검토를 따릅니다
   - id: audit
     parent: evidence-record
     kind: store

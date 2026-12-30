@@ -12,7 +12,7 @@
     "ko": {
       "title": "설계 요약",
       "description": "설계 요약에 대한 FDAI 흐름입니다.",
-      "alt": "설계 요약. 주요 단계는 오퍼레이터 요청, 문제 대응인가?, Correlation ID 및 선택적 Process ID, Incident registry, Typed ActionProposal, Trust 및 risk gate, 판단, journal, audit, 승격된 executor adapter, 승인 후 재개, Stage stream입니다."
+      "alt": "설계 요약. 주요 단계는 오퍼레이터 요청, 문제 대응인가?, Correlation ID 및 선택적 Process ID, Incident registry, Typed ActionProposal, Trust 및 risk gate, 판단, journal, audit, 실제 적용으로 전환된 executor adapter, 승인 후 재개, Stage stream입니다."
     }
   },
   "assets": {
@@ -121,7 +121,7 @@
       "shape": "card",
       "label": {
         "en": "Promoted executor adapter",
-        "ko": "승격된 executor adapter"
+        "ko": "실제 적용으로 전환된 executor adapter"
       },
       "description": {
         "en": "When: auto",

@@ -64,7 +64,7 @@ test("Round 16 regression: diagram source translates group and descriptive node 
   }
   assert.ok(source.includes("ko: 계층 3 - 채널 (얇은 어댑터)"));
   assert.ok(source.includes("ko: 계층 2 - 대화 조정기"));
-  assert.ok(source.includes("ko: 계층 1 - 기존 결정론적 코어 (변경 없음)"));
+  assert.ok(source.includes("ko: 계층 1 - 기존 규칙 기반 코어 (변경 없음)"));
   assert.ok(source.includes("ko: 의도 분류\\n(read | simulate | approve | breakglass)"));
   assert.ok(source.includes("ko: RBAC gate\\n(도구별 역할 하한)"));
   assert.ok(source.includes("ko: 검증기 re-check\\n(자동 실행 없음)"));

@@ -32,7 +32,7 @@ for (const framework of ["azure-waf", "azure-mcsb", "azure-caf"] as const) {
         await expect(drawer.getByText(/Execution authority: none|실행 권한은 없습니다/)).toBeVisible();
         await expect(drawer.locator('input, [role="switch"]')).toHaveCount(0);
         const remediation = drawer.locator(".stack-section").filter({ has: page.getByRole("heading", { name: locale === "ko" ? "교정 조치 참고 정보" : "Remediation references", exact: true }) });
-        await expect(remediation.getByText(/safety, approval and promotion|안전, 승인 및 승격/)).toBeAttached();
+        await expect(remediation.getByText(/safety, approval and promotion|안전, 승인 및 실제 적용 전환/)).toBeAttached();
         if (framework === "azure-caf") await expect(remediation.getByRole("link")).toHaveCount(0);
         else {
           await expect(remediation.getByRole("link", { name: "storage.https-only", exact: true })).toHaveAttribute("href", /rule=storage.https-only/);

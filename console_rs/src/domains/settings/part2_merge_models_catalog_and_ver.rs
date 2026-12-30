@@ -194,7 +194,14 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
             add_t2("secondary_candidates", pub_name, fam, "not-deployed");
         }
         say_what_deep_analysis_uses(pol_obj, &custom_deps, &chosen);
+        say_shared_model(pol_obj, bound_t1_deployment());
     }
+}
+
+/// Without an analysis model of its own, the Core analyzes with the model that answers in the chat.
+pub(super) fn say_shared_model(policy: &mut Map<String, Value>, chat_model: Option<String>) {
+    let own = policy.get("active_primary").is_some_and(|m| !m.is_null());
+    policy.insert("shared_model".to_string(), json!(chat_model.filter(|_| !own)));
 }
 
 /// Puts the models that the Core really uses into `active_*`, and names each choice that it does not use.

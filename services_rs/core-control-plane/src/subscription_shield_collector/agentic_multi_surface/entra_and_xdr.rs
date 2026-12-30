@@ -156,7 +156,7 @@ pub fn parse_wave1_entra_posture_payload(
                     kind: ActivitySignalKind::PolicyAssignmentDeleted,
                     anomaly_score_x100: if state == "disabled" { 610 } else { 490 },
                     detail: format!(
-                        "Conditional Access posture drift on `{name}` (state={state}, exclude_users={excluded_users}, exclude_groups={excluded_groups})"
+                        "Changed Conditional Access setting on `{name}` (state={state}, exclude_users={excluded_users}, exclude_groups={excluded_groups})"
                     ),
                 });
             }
@@ -183,7 +183,7 @@ pub fn parse_wave1_entra_posture_payload(
                         kind: ActivitySignalKind::PolicyAssignmentDeleted,
                         anomaly_score_x100: 540,
                         detail: format!(
-                            "Authentication methods posture drift (`{id_low}` state=`{state_low}`)"
+                            "Changed authentication method setting (`{id_low}` state=`{state_low}`)"
                         ),
                     });
                 }

@@ -1686,6 +1686,8 @@ mod tests {
                 namespace: String::from("payments"),
                 name: String::from("checkout-0"),
                 resource_version: String::from("12345"),
+                images: Vec::new(),
+                init_images: Vec::new(),
             },
         ];
         let snap_digest = fdai_contracts::aks_outbound_connector::sha256_hex(

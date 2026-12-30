@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: cb40ed0f6dd70e1d99dade5219421c8e325b2828
-translation_revised: 2026-12-29
+translation_source_sha: 3c87535f94296cba0af6e57d8989136cd762ee86
+translation_revised: 2026-12-30
 ---
 
 # Operator Console - Narrator, DI Seams, and 세션 모델
@@ -25,7 +25,7 @@ translation_revised: 2026-12-29
   값은 데이터베이스에, 비밀은 Key Vault나 비공개 로컬 파일에 있습니다.
 - Operator 서비스의 `PUT /runtime/settings`는 오래된 개정 번호를 `409`로 거부합니다.
 
-저장된 설정으로 작업을 승격하거나 무엇을 승인하거나 안전 확인을 약하게 만들 수 없습니다.
+저장된 설정으로 작업을 실제 적용으로 전환하거나 무엇을 승인하거나 안전 확인을 약하게 만들 수 없습니다.
 
 ## 4. Narrator - LLM 계층 모델
 
@@ -111,9 +111,16 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
 예입니다. 이때 조회 계획이 `live`를 켜고 Console이 Azure를 단계별로 조회합니다
 (`console_rs/src/domains/chat/azure_investigation.rs`). 답의 근거가 될 기록을 읽지 못했거나, 물어본 리소스가 온톨로지에
 없거나, 측정된 적이 없을 때도 조회합니다. 그 밖에 저장된 기록으로 답하기 전에는
-빠른 모델이 물어본 사실이 기록에 있는지 먼저 확인합니다. 예를 들어 리소스 그룹별 비용을 물었는데 서비스별 비용만 있으면
-조회를 시작합니다. 첫 단계에서 모델은 저장된 기록을 봅니다. 그 기록으로 답할 수 있으면 아무것도
+빠른 모델이 물어본 사실이 기록에 있는지 먼저 확인하고, 없으면 조회를 시작합니다. 비용은 서비스와 날짜별로만 저장하므로
+리소스 그룹이나 리소스별 비용을 물으면 이 확인 없이 바로 조회합니다. 첫 단계에서 모델은 저장된 기록을 봅니다. 그 기록으로 답할 수 있으면 아무것도
 조회하지 않습니다.
+
+상세 패널에서 현재 상태, 근거, 할 일을 물으면 Azure를 조회하지 않습니다. 리소스, 변경, 측정 기록으로 답하고, 로그와 원인까지
+조사하게 하는 질문을 답변 끝에 알려 줍니다. Azure를 조회하는 동안에는 저장된 기록으로 아는 내용을 두세 문장으로 먼저 보여
+줍니다(`first_words` 이벤트). 이 글도 답변과 같은 확인을 거치고, 답변이 나오면 사라지며 저장하지 않습니다.
+
+이름을 물어본 리소스가 삭제되었거나 중지된 상태이면 그 사실을 다른 기록보다 먼저 알려 줍니다. 그런 앱은 새 오류 로그가
+없어서 정상처럼 보일 수 있기 때문입니다.
 
 1. Operator 서비스의 `POST /chat/next-reads`가 다음에 읽을 것을 모델에 묻습니다. 모델은 질문, 기록, 지금까지의 결과를
    봅니다. 이 단계에서는 답을 쓰지 않습니다.
@@ -139,8 +146,9 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
 | `cluster` | AKS 클러스터 하나의 지금 내부 상태. 정상이 아닌 것, 한 종류의 오브젝트, 또는 파드 하나의 마지막 로그 |
 | `health`, `access`, `expiry`, `unused`, `networks`, `group` | 자유 쿼리로는 답이 틀리거나 일부만 나온 곳을 위한 고정 조회 |
 
-`metrics`는 관찰 중인 한 유형의 리소스를 모두 읽어 순위를 매길 수 있습니다. `cost`는 이번 달을 지난달 같은 기간과 비교할
-수 있습니다. `activity`는 작업자마다 한 줄로 묶을 수 있고, 꺼진 장비 중 네트워크가 의존하는 것을 알려 줍니다.
+`metrics`는 관찰 중인 한 유형의 리소스를 모두 읽어 순위를 매길 수 있습니다. `cost`는 이번 달을 지난달 같은 기간과, 또는
+최근 며칠을 그 직전 같은 일수와 비교할 수 있습니다. Cost Management는 잦은 조회를 거절하므로 구독마다 한 번에 하나씩 묻고
+받은 답을 20분 동안 다시 씁니다. `activity`는 작업자마다 한 줄로 묶을 수 있고, 꺼진 장비 중 네트워크가 의존하는 것을 알려 줍니다.
 
 `networks`는 각 네트워크의 기본 경로를 그 뒤의 장비까지 따라가고, 장비가 꺼져 있으면 그렇다고 알려 줍니다. `group`은
 리소스 그룹에 새 리소스를 만들 수 있는지를 정하는 것, 즉 위치, 잠금, 정책, 리소스를 줍니다.
@@ -196,8 +204,8 @@ Service RBAC Reader 역할이 필요하고, `enable_inventory_aks_reader`가 이
   설정했을 때만 막습니다(`console_rs/src/domains/chat/chat_principal_quota.rs`).
 - Console 프로세스 하나에서 동시에 처리하는 답은 최대 32개입니다.
 - 모델 호출마다 시간, 모델, 계층, 토큰 수를 `llm_invocation`에 저장하고 Console에서 사용량을 보여줍니다.
-- Operator 프로세스 하나는 한 시간에 200만 토큰, 하루에 1,500만 토큰까지 쓸 수 있습니다
-  (`config/llm-guardrails-policy.json`). 이를 넘으면 모델이 답하지 않고 Console이 기록을 보여줍니다.
+- Operator 프로세스 하나는 한 시간에 1,000만 토큰, 하루에 7,500만 토큰까지 쓸 수 있습니다
+  (`config/llm-guardrails-policy.json`). 두 한도는 설정에서 낮출 수 있습니다. 이를 넘으면 모델이 답하지 않고 Console이 기록을 보여줍니다.
 - 가격표로 계산한 비용은 추정이며 청구서와 다를 수 있습니다.
 
 ### 4.5 Routed 턴 기한

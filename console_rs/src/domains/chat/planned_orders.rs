@@ -45,7 +45,7 @@ fn short_name(id: &str) -> &str {
 }
 
 /// `name (resource group)`, because several resources can share a name.
-fn name_with_group(id: &str) -> String {
+pub(super) fn name_with_group(id: &str) -> String {
     if let Some(app) = app_name(id) {
         return app;
     }
@@ -108,6 +108,7 @@ const ACTION_NAMES: &[(&str, &str, &str)] = &[
     ("ops.scale-in", "처리 용량 줄이기", "Scale in"),
     ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
     ("remediate.add-waf-rule", "WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"),
+    ("ops.rollback-container-app", "이전 리비전으로 되돌리기", "Return to an earlier revision"),
     ("ops.deploy-waf-gateway", "WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"),
 ];
 
@@ -164,6 +165,9 @@ fn change_order(
             statement_ko: format!("아무것도 만들지 않았습니다. FDAI는 아직 이 리소스를 만들 수 없습니다. 만들 때 걸리는 조건은 다음과 같이 확인했습니다.\n\n{}", check(false)),
             statement_en: format!("Nothing was created. FDAI cannot create this resource yet. This is what was checked for creating it.\n\n{}", check(true)),
         };
+    }
+    if super::revision_orders::is_meant(plan) {
+        return super::revision_orders::order(req, plan, judged);
     }
     let apps = apps_found(judged);
     if apps.is_empty() && lacks_its_app(&req.raw_prompt, plan) {
@@ -361,7 +365,7 @@ fn schedule_order(req: &ParsedStreamRequest, plan: &EvidencePlan) -> PlannedOrde
     let cadence = if plan.order.cadence.is_empty() { "daily" } else { &plan.order.cadence };
     // The first record that the order is about says which report is meant. The operator can change it.
     let report = match plan.lookups.first().map(|l| l.source.as_str()) {
-        Some("finding") => "security-posture-live",
+        Some("finding" | "vulnerability") => "security-posture-live",
         Some("audit") => "audit-governance-live",
         Some("resource") if plan.lookups.len() == 1 => "ontology-scope-inventory-live",
         _ => "executive-brief-live",

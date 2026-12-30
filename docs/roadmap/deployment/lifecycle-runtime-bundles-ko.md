@@ -42,7 +42,7 @@ Release v2는 `product`, `release_version`, `source_commit`, `platform_tag`와 �
 변경 가능한 태그만으로는 허용하지 않습니다. 생략하면 기존 구성 요소 매니페스트를 유지합니다.
 [연결된 이미지 초기 설치](hub-image-deployment-ko.md)는 레지스트리 위치를 추정하거나
 대체 이미지를 빌드하지 않으며, 일곱 구성 요소 전체의 서명된 참조를 요구합니다.
-Lifecycle Agent는 독립적으로 승인한 로컬 저장소 바인딩을 계속 사용합니다.
+Lifecycle Agent는 독립적으로 승인한 로컬 저장소 연결을 계속 사용합니다.
 새 필드는 레지스트리 접근 권한을 부여하거나 로컬 정책 범위를 넓히지 않습니다.
 v1의 `workloads`와 달리 v2는 sidecar, 초기화
 컨테이너나 주기 작업을 HTTP 서비스로 표현하지 않습니다. 알 수 없는 필드, 잘못된 이름·digest,

@@ -63,13 +63,19 @@ fn baseline_policy() -> MandatoryMonitoringPolicy {
 
 fn controls_fired_by(operation: &str) -> BTreeSet<String> {
     let mut out = Vec::new();
-    evaluate_mandatory_activity_log_rules(&[suspicious(operation)], &baseline_policy(), &mut out);
-    evaluate_extended_activity_log_rules(&[suspicious(operation)], &baseline_policy(), &mut out);
+    // Some acts matter for a new resource, others only for one that exists.
+    for is_new_resource in [true, false] {
+        let events = [MandatoryArmEvent { is_new_resource, ..suspicious(operation) }];
+        evaluate_mandatory_activity_log_rules(&events, &baseline_policy(), &mut out);
+        evaluate_extended_activity_log_rules(&events, &baseline_policy(), &mut out);
+    }
     out.into_iter().map(|f| f.control_id).collect()
 }
 
 /// Representative operations for the generic suffix filters (any provider).
-const SUFFIX_SAMPLES: [&str; 6] = [
+const SUFFIX_SAMPLES: [&str; 8] = [
+    "microsoft.web/sites/functions/listsecrets/action",
+    "microsoft.eventhub/namespaces/authorizationrules/regeneratekeys/action",
     "microsoft.dbforpostgresql/flexibleservers/firewallrules/write",
     "microsoft.eventhub/namespaces/authorizationrules/listkeys/action",
     "microsoft.documentdb/databaseaccounts/regeneratekey/action",
@@ -79,7 +85,13 @@ const SUFFIX_SAMPLES: [&str; 6] = [
 ];
 
 /// pq-02 caller-attribution-only operations (no Activity Log rule fires on them by design).
-const ATTRIBUTION_ONLY: [&str; 9] = [
+const ATTRIBUTION_ONLY: [&str; 14] = [
+    // They end an exposure; the breach investigation follows them.
+    "microsoft.network/connections/sharedkey/write",
+    "microsoft.network/vpngateways/vpnconnections/vpnlinkconnections/sharedkeys/default/write",
+    "microsoft.containerservice/managedclusters/rotateclustercertificates/action",
+    "microsoft.web/sites/newpassword/action",
+    "microsoft.web/sites/slots/newpassword/action",
     // Judged by the rules for ways to the internet, not by the Activity Log rules.
     "microsoft.network/networkvirtualappliances/delete",
     "paloaltonetworks.cloudngfw/firewalls/delete",

@@ -163,7 +163,8 @@
         "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action",
         "Microsoft.Compute/virtualMachineScaleSets/extensions/write",
         "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/extensions/write",
-        "Microsoft.HybridCompute/machines/extensions/write"
+        "Microsoft.HybridCompute/machines/extensions/write",
+        "Microsoft.SerialConsole/serialPorts/connect/action"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시",
@@ -876,7 +877,9 @@
       "azure_operations": [
         "Microsoft.Compute/disks/beginGetAccess/action",
         "Microsoft.Compute/snapshots/beginGetAccess/action",
-        "Microsoft.Compute/restorePointCollections/restorePoints/retrieveSasUris/action"
+        "Microsoft.Compute/restorePointCollections/restorePoints/retrieveSasUris/action",
+        "Microsoft.Compute/restorePointCollections/restorePoints/diskRestorePoints/beginGetAccess/action",
+        "Microsoft.Compute/virtualMachineScaleSets/disks/beginGetAccess/action"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자(allowed_disk_export_callers) 외 발급",
@@ -902,7 +905,8 @@
         "Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action",
         "Microsoft.ContainerService/managedClusters/accessProfiles/listCredential/action",
         "Microsoft.ContainerService/managedClusters/runCommand/action",
-        "Microsoft.ContainerInstance/containerGroups/containers/exec/action"
+        "Microsoft.ContainerInstance/containerGroups/containers/exec/action",
+        "Microsoft.App/containerApps/exec/action"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "배포 파이프라인 외 호출자",
@@ -1048,15 +1052,21 @@
       "section": "activity_log",
       "number": 29,
       "tier": "extended",
-      "title_en": "Data store, messaging, or registry key lookup",
-      "title_ko": "데이터·메시징·레지스트리 키 조회",
+      "title_en": "Data store, messaging, registry, VPN, or IoT key lookup",
+      "title_ko": "데이터·메시징·레지스트리·VPN·IoT 키 조회",
       "azure_operations": [
         "Microsoft.DocumentDB/databaseAccounts/listKeys/action",
         "Microsoft.DocumentDB/databaseAccounts/regenerateKey/action",
         "Microsoft.Cache/redis/listKeys/action",
         "Microsoft.ServiceBus/namespaces/authorizationRules/listKeys/action",
         "Microsoft.EventHub/namespaces/authorizationRules/listKeys/action",
-        "Microsoft.ContainerRegistry/registries/listCredentials/action"
+        "Microsoft.ContainerRegistry/registries/listCredentials/action",
+        "Microsoft.Network/connections/sharedKey/action",
+        "Microsoft.Network/vpnGateways/vpnConnections/vpnLinkConnections/sharedKeys/default/listSharedKey/action",
+        "Microsoft.Devices/iotHubs/listkeys/action",
+        "Microsoft.Devices/iotHubs/iotHubKeys/listkeys/action",
+        "Microsoft.Devices/provisioningServices/listkeys/action",
+        "Microsoft.Devices/provisioningServices/keys/listkeys/action"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자·배포 파이프라인 외",

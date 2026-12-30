@@ -202,6 +202,10 @@ pub(crate) trait Prices: Send + Sync {
 
 struct RetailPrices;
 
+pub(crate) fn list_prices(filter: &str) -> PriceAnswer<'_> {
+    RetailPrices.ask(filter)
+}
+
 impl Prices for RetailPrices {
     fn ask<'a>(&'a self, filter: &'a str) -> PriceAnswer<'a> {
         Box::pin(async move {

@@ -151,7 +151,7 @@ export function buildTargetArchitectureExecution() {
       chapter: 4,
       state: "CONTRACT",
       diagramKind: "resilience",
-      title: "의존성 장애는 다른 역할을 승격하지 않습니다",
+      title: "의존성 장애는 다른 역할을 실제 적용으로 전환하지 않습니다",
       lead: "감사, 복구, 판정, 사람 승인, 독립 관측, 실행의 상태를 각각 검사하고 complete contract가 남지 않으면 변경을 보류하거나 차단합니다.",
       evidence: ["architectureGuide", "constitution", "pantheon", "security"],
       takeaway: "안전한 degradation은 hidden fallback이 아닙니다. 읽기, deny, queue, shadow 중 어떤 경로가 남는지 이름을 붙이고 effect는 추측하지 않습니다.",

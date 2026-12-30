@@ -36,6 +36,7 @@ use part1_ruleslistcacheentry::{
     is_repo_measured, is_safe_rule_id, json_no_store_response,
     json_no_store_status, measured_envelope, merge_gov_db_object, mutation_idempotency_key,
     normalize_ontology_explore_payload, normalize_ontology_graph_payload, not_measured_response,
+    not_stored_response,
     page_governance, parse_query_params, percent_decode_component, postgres_measured_envelope,
     proxy_governance_get_or_db, query_usize,
     reason_for_outcome, require_governance_approver, require_governance_mutation_auth, rules_cache_key, rules_list_cache,
@@ -63,13 +64,19 @@ use part2_governance_rule_detail::{
     api_governance_rules_findings_summary,
     api_governance_workflows, api_governance_workflows_draft_delete,
     api_governance_workflows_draft_save, api_governance_workflows_validate,
-    handle_governance_knowledge, merge_local_workflow_drafts_into_response,
+    handle_governance_knowledge,
     ontology_explore_payload_has_data, ontology_graph_payload_has_nodes,
     ontology_instances_payload_has_data, ontology_lineage_payload_has_data,
     ontology_states_payload_has_data, sync_exemption_to_core_gateway, validate_workflows_query,
 };
+mod monitoring_settings_routes;
+use monitoring_settings_routes::{api_governance_monitoring_settings, api_governance_monitoring_settings_save};
 pub(crate) mod normal_work_routes;
 use normal_work_routes::{api_governance_normal_work, api_governance_normal_work_save};
+mod concept_icons;
+mod lineage_routes;
+mod system_map_routes;
+use system_map_routes::{api_governance_system_map, api_governance_system_map_groups_save};
 mod rule_switch_routes;
 use rule_switch_routes::{
     api_governance_reference_rules, api_governance_rule_activation_toggle,
@@ -87,13 +94,15 @@ use part3_governance_documents::{
     api_governance_frameworks, api_governance_frameworks_summary, api_governance_interviews_queue,
     api_governance_ontology_lineage_graph, api_governance_rule_request_verify,
     api_governance_scope, api_governance_security_cves, api_governance_security_cves_sync,
-    api_governance_security_posture, api_governance_security_subscription_shield,
+    api_governance_security_places, api_governance_security_posture, api_governance_security_subscription_shield,
     api_governance_security_unknown_vulns, api_governance_trust_routing, check_doc_mutation_guards,
     interview_queue_cache, invalidate_interview_queue_cache, invalidate_subscription_shield_live_cache, INTERVIEW_QUEUE_CACHE,
     INTERVIEW_QUEUE_CACHE_TTL_SECS, SHIELD_LIVE_CACHE_TTL_SECS, SUBSCRIPTION_SHIELD_LIVE_CACHE,
 };
 
-pub(crate) use part3_governance_documents::load_live_subscription_shield_cached;
+pub(crate) use part3_governance_documents::{
+    invalidate_governance_frameworks_and_security_cache as forget_vulnerability_lists, load_live_subscription_shield_cached,
+};
 
 #[cfg(test)]
 mod mandatory_catalog_tests;

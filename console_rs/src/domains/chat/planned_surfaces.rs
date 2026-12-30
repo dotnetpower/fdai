@@ -49,6 +49,18 @@ fn metric_lines(result: &LookupResult, now_kst: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A severity as the screens call it.
+fn severity_name(label: &str, english: bool) -> Option<&'static str> {
+    let (ko, en) = match label {
+        "critical" => ("긴급", "Critical"),
+        "high" => ("높음", "High"),
+        "medium" => ("보통", "Medium"),
+        "low" => ("낮음", "Low"),
+        _ => return None,
+    };
+    Some(if english { en } else { ko })
+}
+
 fn counts(result: &LookupResult, english: bool, now_kst: &str) -> Option<Value> {
     let total = result.total?;
     if result.groups.len() < 2 || total < 4 {
@@ -59,7 +71,7 @@ fn counts(result: &LookupResult, english: bool, now_kst: &str) -> Option<Value> 
         .iter()
         .map(|(label, n)| MetricBarItem {
             id: label.clone(),
-            label: label.clone(),
+            label: severity_name(label, english).map_or_else(|| label.clone(), String::from),
             value: Some(*n as f64),
             measured: true,
             unit: if english { String::new() } else { String::from("건") },
@@ -135,8 +147,11 @@ pub(super) fn planned_insight(planned: &PlannedEvidence, v_status: &str, epistem
         "denied_read_only" => "변경 요청이라 실행하지 않음",
         _ => "기록과 대조하지 않음",
     };
+    // An answer without one record must not say that the records confirm it. A prepared form needs none.
+    let is_empty = v_status != "order_prepared" && planned.results.iter().all(|r| r.total.unwrap_or(0) == 0);
+    let epistemic = if is_empty && epistemic == "observed_fact" { "no_records" } else { epistemic };
     json!({
-        "headline": format!("기록 {}종 조회 · {checked}", planned.results.len()),
+        "headline": if is_empty { String::from("확인된 기록 없음") } else { format!("기록 {}종 조회 · {checked}", planned.results.len()) },
         "epistemic_mode": epistemic,
         "verification_status": v_status,
         "tools_executed": [],
@@ -171,7 +186,21 @@ mod tests {
             gaps: Vec::new(),
             failed_reads: Vec::new(),
             points: Vec::new(),
+            sound_points: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_answer_without_a_record_does_not_say_that_the_records_confirm_it() {
+        let with = |total: Option<i64>, status: &str| {
+            let insight = planned_insight(&planned(LookupResult { source: String::from("log"), total, ..LookupResult::default() }), status, "observed_fact", &[]);
+            (insight["headline"].as_str().unwrap_or("").to_string(), insight["epistemic_mode"].as_str().unwrap_or("").to_string())
+        };
+        for total in [Some(0), None] {
+            assert_eq!(with(total, "unverified"), (String::from("확인된 기록 없음"), String::from("no_records")));
+        }
+        assert_eq!(with(Some(2), "v_claim_passed").1, "observed_fact");
+        assert_eq!(with(Some(0), "order_prepared").1, "observed_fact");
     }
 
     #[test]

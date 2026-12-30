@@ -4,8 +4,9 @@
     const box = (l, icon) => `<div class="rx-list">${l.map((o) => row(o, icon)).join("") || nothing()}</div>`;
 
     // ---- to answer ----
+    const endDate = (i) => new Date(`${i.retirement_date}T00:00:00`).toLocaleDateString(locale(), { month: "long", day: "numeric" });
     const endsText = (i) => {
-      const n = i.retirement_days_left, date = new Date(`${i.retirement_date}T00:00:00`).toLocaleDateString(locale(), { month: "long", day: "numeric" });
+      const n = i.retirement_days_left, date = endDate(i);
       if (n < 0) return T(`${date} 종료, ${-n}일 지남`, `Ended on ${date}, ${many(-n, "day")} ago`);
       return n ? T(`${date} 종료, ${n}일 남음`, `Ends on ${date}, ${many(n, "day")} left`) : T(`${date} 종료, 오늘`, `Ends today, ${date}`);
     };
@@ -17,40 +18,25 @@
       const lens = a.domain_kind === "unknown-vuln" && LENS[a.control_id];
       return { id: o.id, title: lens ? tx(lens) : said(a.title_ko, a.title_en) || a.control_id, why: "", state: tx(STANDARD[a.framework]) || a.framework, sev: o.wait ? "low" : "medium" };
     };
+    /** A question with a date. The date stands first, and stronger when it is close or over. */
+    const dateRow = (o) => {
+      const i = o.use, n = i.retirement_days_left, r = askRow(o), then = tx(RETIRE[i.id]?.[1])?.replace(/\.$/, "");
+      const left = n < 0 ? T(`${-n}일 지남`, `${many(-n, "day")} ago`) : n ? T(`${n}일 남음`, `${many(n, "day")} left`) : T("오늘", "Today");
+      return `<button type="button" class="td-item is-date${n < 0 ? " is-over" : n <= 30 ? " is-near" : ""}" data-open="${esc(o.id)}" aria-expanded="${st.open === o.id}"><span class="td-date"><b>${left}</b><small>${n < 0 ? T(`${endDate(i)} 종료됨`, `Ended on ${endDate(i)}`) : T(`${endDate(i)} 종료`, `Ends on ${endDate(i)}`)}</small></span><span class="rx-ic">${r.icon ? pic(r.icon) : ic("ask")}</span><span><b class="td-t">${esc(r.title)}</b><span class="td-do">${esc(T(`${targets(i, i.active_count)}를 확인하고 사용 여부를 답하세요`, `Check ${targets(i, i.active_count)} and say if it is used`))}</span>${then ? `<span class="td-at">${esc(T(`쓰고 있다면 ${then}`, `If it is used: ${then}`))}</span>` : ""}</span><span class="td-go">${T("답하기", "Answer")}</span></button>`;
+    };
+    /** Questions of the standards, each standard with its own. */
+    const byStandard = (l) => `<div class="td-groups">${groupBy(l, (o) => o.ask.framework).map(([k, own]) => `<section><h4>${esc(tx(STANDARD[k]) || k)}<small>${num(own.length)}</small></h4><div>${own.map((o) => `<button type="button" class="td-item is-line" data-open="${esc(o.id)}" aria-expanded="${st.open === o.id}"><span><b class="td-t">${esc(askRow(o).title)}</b></span></button>`).join("")}</div></section>`).join("")}</div>`;
     function askTab() {
       const title = T("답변할 항목", "To answer");
       if (st.err.ask) return hero(title) + failed();
       if (!st.asks) return waiting(title);
-      const you = st.asks.filter((a) => !a.wait), wait = st.asks.filter((a) => a.wait), shown = st.wait ? wait : wait.slice(0, 4);
-      return hero(you.length ? title : T("답변할 항목 없음", "Nothing to answer"), T("자동으로 확인할 수 없는 항목입니다. 발견된 문제가 아닙니다.", "Things that cannot be checked automatically. They are not detected problems.")) + wholeEstate() + "<br>"
-        + split(`<div class="rx-list">${you.map((o) => row(askRow(o), "ask")).join("") || `<div class="rx-empty">${T("답할 항목이 없습니다.", "There is nothing to answer.")}</div>`}</div>
-        ${wait.length ? `<h3 class="rx-h">${T("자동 확인 대기", "Waiting for an automatic check")}</h3><div class="rx-list">${shown.map((o) => row(askRow(o), "ops")).join("")}${wait.length > shown.length ? `<button type="button" class="rx-more" data-wait>${T("모두 보기", "Show all")}</button>` : ""}</div>` : ""}
-        <p class="rx-foot">${wait.length ? T("자료가 연결되면 자동으로 확인합니다.", "These are checked automatically once their data is connected.") : ""}${st.askTotal > st.asks.length ? T(` 전체 ${num(st.askTotal)}개 중 ${num(st.asks.length)}개를 표시합니다. 답하면 다음 항목이 나옵니다.`, ` Showing ${num(st.asks.length)} of ${num(st.askTotal)}. Answer some to see the next ones.`) : ""}</p>`);
-    }
-
-    // ---- mandatory monitoring ----
-    const watchState = (id) => watchStateOf(st.live?.controls.find((x) => x.control_id === id));
-    const watchTitle = (c) => said(c.title_ko, c.title_en) || c.id;
-    function watchTab() {
-      const title = T("필수 관제", "Mandatory monitoring");
-      if (st.err.watch) return hero(title) + failed();
-      if (!st.w) return waiting(title);
-      const f = st.f, q = (f.q || "").trim().toLowerCase(), names = Object.fromEntries(WATCH), order = Object.fromEntries(WATCH.map(([k], i) => [k, i]));
-      const all = st.w.map((c) => {
-        const k = watchState(c.id);
-        return { id: c.id, pane: "watch", raw: c, k, title: watchTitle(c), why: said(c.criteria_ko, c.criteria_en), state: st.liveDone || k ? tx(names[k]) : T("확인 중", "Checking"), tone: k };
-      }).sort((a, b) => order[a.k] - order[b.k] || (a.raw.priority === "medium") - (b.raw.priority === "medium"));
-      const n = (k) => all.filter((o) => o.k === k).length;
-      const open = (st.live?.console_summary.causes || []).filter((c) => c.policy_key), setups = setupRows(open);
-      const causes = open.filter((c) => !SETUPS.some((s) => s.owns(c))).map((c) => ({ id: `cause:${c.code}`, pane: "cause", raw: c, title: said(c.title_ko, c.title_en) || c.code, state: T(`관제 ${c.controls.length}개에 영향`, `Affects ${many(c.controls.length, "check")}`) }));
-      const list = all.filter((o) => (!f.s || o.k === f.s) && (!f.area || o.raw.section === f.area) && (!f.pri || o.raw.priority === f.pri) && (!f.tier || o.raw.tier === f.tier) && (!q || [o.title, o.why, o.id, ...o.raw.azure_operations, ...o.raw.mitre_techniques].join(" ").toLowerCase().includes(q)));
-      const first = setups.todo.concat(causes, setups.extra), lineOf = (o) => (o.setup ? setupRow(o) : row(o, "ops"));
-      st.pane = first.concat(setups.done, all);
-      const running = n("ok") + n("hit"), state = st.live ? T(`${running}가지가 작동하고 있습니다.`, `${running} of them ${running === 1 ? "is" : "are"} running.`) : st.liveDone ? T("관제 서비스에 연결되지 않아 지금 작동하는지 알 수 없습니다.", "The monitoring service did not answer, so it is unknown whether they run now.") : T("작동 상태를 확인하고 있습니다.", "Checking whether they run.");
-      const states = [["", T("전체", "All")], ...WATCH.filter(([k]) => k && n(k)).map(([k, t]) => [k, tx(t)])];
-      return hero(title, `${T(`위험한 작업과 침입 징후 ${all.length}가지를 항상 지켜봅니다.`, `Always watches ${all.length} risky actions and signs of intrusion.`)} ${state}`, `<a class="rx-btn" href="/operations/detection-readiness">${T("탐지 준비 상태", "Detection readiness")}</a>`) + wholeEstate()
-        + split(`${first.length ? `<h3 class="rx-h">${T("먼저 설정할 것", "Set these up first")}</h3><div class="rx-list">${(f.more ? first : first.slice(0, 4)).map(lineOf).join("")}${first.length > 4 && !f.more ? `<button type="button" class="rx-more is-in" data-fset="more=1">${T(`${first.length - 4}개 더 보기`, `Show ${first.length - 4} more`)}</button>` : ""}</div>` : ""}${setups.done.length ? `<h3 class="rx-h">${T("설정한 것", "Set up")}</h3><div class="rx-list">${setups.done.map(lineOf).join("")}</div>` : ""}<h3 class="rx-h">${T("관제 목록", "What is watched")}</h3>
-        <div class="rx-tools rx-reft">${st.live ? `<span class="rx-seg" role="group" aria-label="${T("작동 상태", "State")}">${states.map(([k, t]) => `<button type="button" data-fset="s=${k}" aria-pressed="${(f.s || "") === k}">${t}</button>`).join("")}</span>` : ""}${pickFilter("area", T("감시 영역", "Area"), Object.entries(AREA).map(([k, t]) => [k, tx(t)]))}${pickFilter("tier", T("구분", "Group"), [["core", T("기본", "Core")], ["extended", T("확장", "Extended")]])}${pickFilter("pri", T("중요도", "Priority"), [["high", T("높음", "High")], ["medium", T("보통", "Medium")]])}${nameSearch(T("필수 관제 검색", "Search mandatory monitoring"), f.q)}</div>${box(list, "log")}`);
+      const you = st.asks.filter((a) => !a.wait), wait = st.asks.filter((a) => a.wait), dated = you.filter((o) => o.use), plain = you.filter((o) => !o.use), all = st.wait || wait.some((o) => o.id === st.open);
+      return hero(you.length ? T(`답변할 항목 <b>${num(you.length)}</b>개`, `<b>${num(you.length)}</b> ${you.length === 1 ? "item" : "items"} to answer`) : T("답변할 항목 없음", "Nothing to answer"), T("자동으로 확인할 수 없는 항목입니다. 발견된 문제가 아닙니다.", "Things that cannot be checked automatically. They are not detected problems.")) + wholeEstate()
+        + split(`<div class="td-secs">
+        ${dated.length ? `<section class="td-sec">${head("", T("기한이 있는 항목", "With a date"), dated.length)}<div class="td-dates">${dated.map(dateRow).join("")}</div></section>` : ""}
+        ${plain.length ? `<section class="td-sec">${head("", T("상태 확인", "Current state"), plain.length, T("지금 상태를 고르면 됩니다.", "Just choose the current state."))}${byStandard(plain)}</section>` : ""}
+        ${wait.length ? `<section class="td-sec is-quiet">${head("", T("자동 확인 대기", "Waiting for an automatic check"), wait.length, T("자료가 연결되면 자동으로 확인합니다. 직접 답해도 됩니다.", "Checked automatically once the data is connected. You can also answer now."))}${all ? byStandard(wait) : ""}<button type="button" class="sh-more" data-wait aria-expanded="${all}">${all ? T("접기", "Show less") : T("목록 보기", "Show the list")}</button></section>` : ""}</div>
+        ${st.askTotal > st.asks.length ? `<p class="rx-foot">${T(`전체 ${num(st.askTotal)}개 중 ${num(st.asks.length)}개를 표시합니다. 답하면 다음 항목이 나옵니다.`, `Showing ${num(st.asks.length)} of ${num(st.askTotal)}. Answer some to see the next ones.`)}</p>` : ""}`);
     }
 
     // ---- standards, public CVEs, exemptions ----
@@ -83,8 +69,11 @@
         const pick = ["severity", "exploit", "priority"].map((k) => (R[k] ? `&${k}=${encodeURIComponent(R[k])}` : "")).join("");
         const d = await read(`${GOV}security/cves?limit=${PAGE}&offset=${(R.page - 1) * PAGE}&q=${encodeURIComponent(st.rq.trim())}${R.all ? "" : "&runtime_only=1"}${pick}`);
         if (run !== refRun) return;
+        Object.assign(DEADLINE, d.deadline_days);
         R.rows = d.cves.map((c) => ({ id: c.cve_id, kind: "cve", raw: c, found: c.runtime_detected }));
-        R.sync = d.live_feed_sync?.synced_at_unix * 1000;
+        R.sync = d.live_feed_sync?.synced_at_unix * 1000 || 0; R.every_s = d.live_feed_sync?.auto_sync_secs;
+        // An old list does not know the newest vulnerabilities, so nothing found is no proof then.
+        R.doubt = !R.sync ? "none" : Date.now() - R.sync > 14 * 86400000 ? "old" : ["failed", "partial"].includes(d.live_feed_sync.status) ? "failed" : "";
         R.total = d.summary.filtered_total;
       },
       async exempt(R) {
@@ -106,7 +95,7 @@
     const refWords = (o) => {
       if (o.kind === "cve") {
         const c = o.raw;
-        return { title: cveTitle(c), why: `${c.cve_id}${c.cisa_kev ? T(", 실제 악용 확인", ", used in real attacks") : ""}`, state: `${sevName(c.severity)}${c.cvss_base_score ? ` ${c.cvss_base_score}` : ""}${o.found ? T(`, ${dueText(dueDays(c))} 안에 조치`, `, fix within ${dueText(dueDays(c))}`) : ""}` };
+        return { title: cveTitle(c), why: `${c.cve_id}${c.cisa_kev ? T(", 실제 악용 확인", ", used in real attacks") : ""}`, state: `${rated(c, sevName(c.severity))}${c.cvss_base_score ? ` ${c.cvss_base_score}` : ""}${o.found ? T(`, ${dueText(dueDays(c))} 안에 조치`, `, fix within ${dueText(dueDays(c))}`) : ""}` };
       }
       if (o.pane === "exempt") return { title: nameOf(o.raw.rule_id), why: [lastPart(o.raw.target_node_id), o.raw.rationale || o.raw.reason_ko || o.raw.reason].filter(Boolean).join(", "), state: o.state === "on" ? T("적용 중", "In effect") : T("끝남", "Ended") };
       return { title: controlTitle(o.raw), why: "", state: tx(RESULT[o.state]) };
@@ -131,30 +120,39 @@
       } catch (e) { if (run === refRun) R.err = e; }
       if (st.ref === R && run === refRun) draw();
     }
-    const vulnSwitch = () => `<div class="rx-tools is-views">${segment(T("취약점 보기", "Vulnerability view"), "data-vv", [["", T("공개 취약점", "Public list")], ["lens", T("사전 점검", "Early check")], ["policy", T("처리 기준", "Handling rules")]], st.vv)}<span class="rx-links"><a href="/operations/code-security">${T("코드 보안", "Code security")}</a><a href="/operations/vulnerability-risk">${T("노출 위험", "Exposure risk")}</a></span></div>`;
+    /** Why "nothing found" is no proof with this list. */
+    const listDoubt = (R) => ({ none: T("공개 목록을 아직 받지 못해 설치 버전에 들어 있는 목록과만 비교했습니다.", "The public lists were not received yet, so only the list of the installed version was used."), old: T("목록을 받은 지 14일이 넘어 최근에 알려진 취약점은 빠져 있습니다.", "The lists are more than 14 days old, so recent vulnerabilities are missing."), failed: T("마지막에 목록 일부를 받지 못했습니다.", "Some lists were not received last time.") })[R.doubt] || "";
+    /** How old the CVE list is, how it renews itself, and what makes it unreliable. */
+    const syncText = (R) => {
+      if (!R.rows) return "";
+      const every = R.every_s, time = every >= 3600 ? T(`${num(Math.round(every / 3600))}시간`, many(Math.round(every / 3600), "hour")) : T(`${num(Math.round(every / 60))}분`, many(Math.round(every / 60), "minute"));
+      return [R.sync ? T(`CVE 목록 갱신 ${ago(R.sync)}`, `CVE list updated ${ago(R.sync)}`) : T("CVE 목록을 아직 갱신하지 않음", "CVE list not updated yet"),
+        every ? T(`${time}마다 자동 갱신`, `updates itself every ${time}`) : every === null ? T("자동 갱신 꺼짐", "automatic updates are off") : "", T("Microsoft, CISA, NVIDIA 공개 목록", "public lists of Microsoft, CISA, and NVIDIA")].filter(Boolean).join(" · ") + (R.doubt ? `<br><b>${listDoubt(R)}</b>` : "");
+    };
     function referenceView() {
       const R = st.ref, cve = R.key === "cves", exempt = R.key === "exempt", names = Object.fromEntries((st.std || []).map((f) => [f.key, standardName(f)]));
       const title = cve ? T("취약점", "Vulnerabilities") : exempt ? T("예외", "Exemptions") : tx(STANDARD[R.key]) || names[R.key] || R.key;
-      const text = cve ? (R.sync ? `${T("Microsoft, CISA, NVIDIA 공개 목록과 비교합니다. 목록 갱신", "Compared with the public lists of Microsoft, CISA, and NVIDIA. List updated")}: ${ago(R.sync)}` : "") : exempt ? T("조치하지 않기로 승인한 항목입니다. 기한이 지나면 다시 표시합니다.", "Approved to stay as they are. They come back when the time is over.") : "";
+      const text = cve ? syncText(R) : exempt ? T("조치하지 않기로 승인한 항목입니다. 기한이 지나면 다시 표시합니다.", "Approved to stay as they are. They come back when the time is over.") : "";
       const pick = (k, label, options) => (options.length > 1 ? chooser("data-rpick", k, label, options, R[k]) : "");
       const has = new Set(R.every?.map((o) => o.state)), areas = exempt ? [] : [...new Set((R.every || []).map((o) => areaOf(o.raw)).filter(Boolean))].sort((a, b) => a.localeCompare(b, locale()));
       const states = exempt ? [["", T("적용 중", "In effect")], ["over", T("끝남", "Ended")]] : [["", T("전체", "All")], ...["bad", "ask", "wait", "ok", "out"].filter((k) => has.has(k)).map((k) => [k, tx(RESULT[k])])];
-      const filters = cve ? `<button type="button" class="rx-chip" data-all="0" aria-pressed="${!R.all}">${T("내 환경에서 탐지됨", "Found here")}</button><button type="button" class="rx-chip" data-all="1" aria-pressed="${!!R.all}">${T("전체", "All")}</button>${pick("severity", T("심각도", "Severity"), SEV.map(([k, t]) => [k, tx(t)]))}${pick("exploit", T("악용 여부", "Attacks"), [["exploited", T("실제 악용 확인", "Used in real attacks")], ["publicly_disclosed", T("수정 전에 공개됨", "Public before the fix")]])}${pick("priority", T("조치 기한", "Deadline"), [["P0", dueText(1)], ["P1", dueText(3)], ["P2", dueText(14)], ["P3", T("30일 이상", "30 days or more")]])}`
-        : segment(T("상태", "State"), "data-state", states, R.state || "") + pick("area", T("분야", "Area"), areas.map((a) => [a, a]));
+      const left = cve ? `<span class="rx-scope">${T("공개된 취약점 전체입니다. 내 환경에서 탐지된 것은 조치할 항목에 있습니다.", "Every public vulnerability. What was found here is under To fix.")}</span>` : segment(T("상태", "State"), "data-state", states, R.state || "");
+      const filters = cve ? `${pick("severity", T("심각도", "Severity"), SEV.map(([k, t]) => [k, tx(t)]))}${pick("exploit", T("악용 여부", "Attacks"), [["exploited", T("실제 악용 확인", "Used in real attacks")], ["publicly_disclosed", T("수정 전에 공개됨", "Public before the fix")]])}${pick("priority", T("조치 기한", "Deadline"), dueChoices())}`
+        : pick("area", T("분야", "Area"), areas.map((a) => [a, a]));
       const line = (o) => { const w = refWords(o); return `<button type="button" class="rx-row is-ref" data-open="${esc(o.id)}" aria-expanded="${st.open === o.id}"><span><span class="rx-t">${esc(w.title)}</span>${w.why ? `<span class="rx-s">${esc(w.why)}</span>` : ""}</span><span class="rx-n">${esc(w.state)}</span>${ic("go")}</button>`; };
-      const empty = exempt ? `<div class="rx-empty">${R.state ? T("끝난 예외가 없습니다.", "No exemption has ended.") : T("적용 중인 예외가 없습니다.", "No exemption is in effect.")}</div>` : cve && !R.all && !st.rq ? `<div class="rx-empty">${T("내 환경에서 탐지된 취약점이 없습니다.", "No vulnerability was found in your environment.")}</div>` : nothing();
+      const empty = exempt ? `<div class="rx-empty">${R.state ? T("끝난 예외가 없습니다.", "No exemption has ended.") : T("적용 중인 예외가 없습니다.", "No exemption is in effect.")}</div>` : nothing();
       const back = st.tab === "vuln" ? "" : `<button type="button" class="rx-back" data-back>${ic("go")}${R.from ? T("조치할 항목", "To fix") : T("표준 기준", "Standards")}</button>`;
-      const sync = cve ? `<span class="rx-sync"><em class="rx-said" aria-live="polite">${esc(st.said || "")}</em><button type="button" class="rx-btn" data-job="sync">${T("지금 동기화", "Sync now")}</button></span>` : "";
-      return `${back}${hero(esc(title), text, sync)}${wholeEstate()}${st.tab === "vuln" ? vulnSwitch() : ""}<div class="rx-tools rx-reft">${filters}${exempt ? "" : search(cve ? T("CVE, 제품 검색", "Search CVE, product") : T("이름 검색", "Search name"), `${title} ${T("검색", "search")}`, st.rq)}</div>
+      const sync = cve ? syncButton() : "";
+      return `${back}${hero(esc(title), text, sync)}${wholeEstate()}${st.tab === "vuln" ? vulnViews() : ""}${bar(left, exempt ? "" : search(cve ? T("CVE, 제품 검색", "Search CVE, product") : T("이름 검색", "Search name"), `${title} ${T("검색", "search")}`, st.rq), filters ? filterMenu(filters, cve ? [R.severity, R.exploit, R.priority] : [R.area]) : "")}
         ${R.err ? failed() : !R.rows ? skel : split(`<div class="rx-list">${R.rows.map(line).join("") || empty}</div>${pager(R.total, R.page)}`)}`;
     }
 
     // ---- vulnerabilities ----
     const signals = (n, none) => (n === null || n === undefined ? none : T(`검토할 신호 ${num(n)}개`, `${many(n, "signal")} to review`));
     function vulnTab() {
-      if (!st.vv) return referenceView();
+      if (!st.vv) return st.ref?.all ? referenceView() : placesView();
       const lens = st.vv === "lens", title = lens ? T("사전 점검", "Early check") : T("처리 기준", "Handling rules");
-      const head = hero(title, lens ? T("내 코드에서 아직 CVE로 등록되지 않은 약점을 찾습니다. 발견된 문제의 수가 아닙니다.", "Looks in your code for weaknesses that have no CVE yet. The list does not count problems.") : T("취약점의 심각도와 조치 기한을 정하는 기준입니다.", "How the severity and the deadline of a vulnerability are set.")) + vulnSwitch();
+      const head = hero(title, lens ? T("내 코드에서 아직 CVE로 등록되지 않은 약점을 찾습니다. 발견된 문제의 수가 아닙니다.", "Looks in your code for weaknesses that have no CVE yet. The list does not count problems.") : T("취약점의 심각도와 조치 기한을 정하는 기준입니다.", "How the severity and the deadline of a vulnerability are set.")) + vulnViews();
       if (st.err.vuln) return head + failed();
       if (!st.lens) return head + skel;
       if (lens) {
@@ -179,24 +177,29 @@
       n: (a, b) => b.active_count - a.active_count, up: (a, b) => b.potential_score_increase_pct - a.potential_score_increase_pct, low: (a, b) => a.completion_pct - b.completion_pct,
       usd: (a, b) => (b.total_yearly_savings_usd || 0) - (a.total_yearly_savings_usd || 0), "": (a, b) => rank[a.impact] - rank[b.impact] || b.potential_score_increase_pct - a.potential_score_increase_pct,
     };
+    // A suggestion is no problem, so even a large effect has no warning color.
+    const ADV_TONE = { high: "mid", medium: "low", low: "faint" };
     function adviceTab() {
       const title = T("Azure 권장 조치", "Azure recommendations");
       if (st.err.adv) return hero(title) + failed();
       if (!st.adv) return waiting(title);
       const f = st.f, q = (f.q || "").trim().toLowerCase(), ov = st.ov, bucket = f.done || "active";
-      const events = (ov.service_health_events || []).map((e) => ({ id: `ev:${e.event_id}`, pane: "event", raw: e, title: e.title.replace(/^Active - /, ""), why: `${tx(EVENT[e.event_type]) || said(e.type_label_ko, e.event_type)}, ${T(`${dayOf(e.impact_start_time)}${Date.parse(e.impact_start_time) > Date.now() ? " 예정" : "부터"}`, `${Date.parse(e.impact_start_time) > Date.now() ? "planned for" : "since"} ${dayOf(e.impact_start_time)}`)}`, state: "" }));
+      const events = (ov.service_health_events || []).map((e) => ({ id: `ev:${e.event_id}`, pane: "event", raw: e, title: e.title.replace(/^Active - /, ""), why: `${tx(EVENT[e.event_type]) || said(e.type_label_ko, e.event_type)}, ${T(`${dayOf(e.impact_start_time)}${Date.parse(e.impact_start_time) > Date.now() ? " 예정" : "부터"}`, `${Date.parse(e.impact_start_time) > Date.now() ? "planned for" : "since"} ${dayOf(e.impact_start_time)}`)}`, state: e.subscriptions?.length ? T(`구독 ${e.subscriptions.length}개`, many(e.subscriptions.length, "subscription")) : "" }));
       const all = st.adv.map((i) => ({ id: i.id, pane: "adv", adv: i, title: advTitle(i), why: advWhy(i), icon: advIcon(i), state: targets(i, i[`${bucket}_count`]) }));
-      const list = all.filter((o) => o.adv[`${bucket}_count`] > 0 && (!f.save || o.adv.pillar === "cost" || o.adv.total_yearly_savings_usd) && (!f.p || o.adv.pillar === f.p) && (!f.i || o.adv.impact === f.i) && (!f.end || o.adv.retirement_date) && (!q || [o.title, o.why, o.state, o.id].join(" ").toLowerCase().includes(q)))
-        .sort((a, b) => (ADV_SORT[f.sort || ""] || ADV_SORT[""])(a.adv, b.adv));
+      const list = all.filter((o) => o.adv[`${bucket}_count`] > 0 && (!f.save || o.adv.pillar === "cost" || o.adv.total_yearly_savings_usd) && (!f.p || o.adv.pillar === f.p) && (!f.end || o.adv.retirement_date)).sort((a, b) => (ADV_SORT[f.sort || ""] || ADV_SORT[""])(a.adv, b.adv));
+      const item = (o) => ({ ...o, tone: ADV_TONE[o.adv.impact] || "low", state: o.state, n: num(o.adv[`${bucket}_count`]), dim: Boolean((f.i && o.adv.impact !== f.i) || (q && ![o.title, o.why, o.state, o.id].join(" ").toLowerCase().includes(q))) });
       st.pane = events.concat(all);
       const chip = (set, on, label) => `<button type="button" class="rx-chip" data-fset="${set}" aria-pressed="${!!on}">${label}</button>`;
-      const pillars = [...ov.pillars].sort((a, b) => a.score_pct - b.score_pct).map((p) => `<button type="button" data-fset="p=${p.pillar}" aria-pressed="${f.p === p.pillar}"><span>${tx(PILLAR[p.pillar]) || esc(said(p.label_ko, p.label_en))}</span><b>${T(`${Math.round(p.score_pct)}점`, Math.round(p.score_pct))}</b><i><u style="width:${Number(p.score_pct)}%"></u></i><small>${T(`제안 ${p.active_recommendations}개`, many(p.active_recommendations, "suggestion"))}</small></button>`).join("");
+      const pillars = [...ov.pillars].sort((a, b) => a.score_pct - b.score_pct), pillarName = (p) => tx(PILLAR[p.pillar]) || said(p.label_ko, p.label_en) || p.pillar;
+      const groups = pillars.map((p) => ({ key: p.pillar, name: pillarName(p), note: T(`${Math.round(p.score_pct)}점`, `Score ${Math.round(p.score_pct)}`), list: list.filter((o) => o.adv.pillar === p.pillar).map(item) }));
+      const effects = legend(T("효과로 보기", "By effect"), [["high", T("효과 큼", "Large effect")], ["medium", T("효과 보통", "Medium effect")], ["low", T("효과 작음", "Small effect")]].map(([k, name]) => [k, ADV_TONE[k], name, list.filter((o) => o.adv.impact === k).length]), (k) => `data-fset="i=${k}"`, f.i);
+      const states = segment(T("처리 상태", "State"), "data-fset", Object.entries(BUCKET).map(([k, t]) => [`done=${k === "active" ? "" : k}`, tx(t)]), `done=${f.done || ""}`);
+      const menu_ = filterMenu(`${pickFilter("p", T("분야", "Area"), pillars.map((p) => [p.pillar, pillarName(p)]))}${pickFilter("sort", T("효과가 큰 순", "Largest effect first"), [["n", T("대상이 많은 순", "Most resources first")], ["up", T("점수가 많이 오르는 순", "Highest score gain first")], ["low", T("충족률이 낮은 순", "Lowest completion first")], ["usd", T("절감액이 큰 순", "Largest savings first")]])}${chip("save=1", f.save, T("비용 절감", "Saves money"))}${chip("end=1", f.end, T("지원 종료 예정", "Support ends"))}`, [f.p, f.sort, f.save, f.end]);
       const export_ = ["xlsx", "csv", "json"].map((k) => [`href="${ADV}export?format=${k}${k === "xlsx" ? `&lang=${T("ko", "en")}` : ""}" download`, { xlsx: "Excel", csv: "CSV", json: "JSON" }[k] + T(" 받기", "")]);
       const evals = (st.evals || []).map((e) => `<li><b>${esc(e.workload ? `${e.name}, ${e.workload}` : e.name || e.assessment_name || e.id)}</b><span>${esc(EVALUATION[e.framework] ? tx(EVALUATION[e.framework]) : e.framework || "")}</span></li>`).join("");
       return hero(title, T(`꼭 고쳐야 하는 문제가 아니라 더 좋게 만드는 제안입니다. 전체 점수는 ${Math.round(ov.overall_score_pct)}점입니다.`, `Ways to improve, not problems that must be fixed. The overall score is ${Math.round(ov.overall_score_pct)} of 100.`), menu(export_)) + wholeEstate()
-        + `<div class="rx-pill" role="group" aria-label="${T("분야별 점수", "Score by area")}">${pillars}</div>`
         + split(`${events.length ? `<h3 class="rx-h">${T("Azure 공지", "Azure notices")}</h3>${box(events, "log")}` : ""}<h3 class="rx-h">${T("제안 목록", "Suggestions")}</h3>
-        <div class="rx-tools rx-reft"><span class="rx-seg" role="group" aria-label="${T("처리 상태", "State")}">${Object.entries(BUCKET).map(([k, t]) => [k === "active" ? "" : k, tx(t)]).map(([k, t]) => `<button type="button" data-fset="done=${k}" aria-pressed="${(f.done || "") === k}">${t}</button>`).join("")}</span>${pickFilter("i", T("효과", "Effect"), [["high", T("큼", "Large")], ["medium", T("보통", "Medium")], ["low", T("작음", "Small")]])}${pickFilter("sort", T("효과가 큰 순", "Largest effect first"), [["n", T("대상이 많은 순", "Most resources first")], ["up", T("점수가 많이 오르는 순", "Highest score gain first")], ["low", T("충족률이 낮은 순", "Lowest completion first")], ["usd", T("절감액이 큰 순", "Largest savings first")]])}${chip("save=1", f.save, T("비용 절감", "Saves money"))}${chip("end=1", f.end, T("지원 종료 예정", "Support ends"))}${nameSearch(T("권장 조치 검색", "Search the recommendations"), f.q)}</div>${box(list, "book")}
+        ${bar(effects, states, nameSearch(T("권장 조치 검색", "Search the recommendations"), f.q), menu_)}${sheet(groups)}
         <h3 class="rx-h">${T("워크로드 평가", "Workload assessments")}</h3>${evals ? `<ul class="rx-res is-box">${evals}</ul>` : `<div class="rx-list"><div class="rx-empty">${T("아직 평가한 워크로드가 없습니다.", "No workload has been assessed yet.")}</div></div>`}
         ${st.form === "eval" ? evalForm() : `<div class="rx-ask"><button type="button" class="rx-btn" data-form="eval">${T("평가 시작", "Start an assessment")}</button></div>`}`);
     }

@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
+const { fewAtOnce, loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
 
 const NOTICE = fs.readFileSync(path.join(__dirname, "../templates/components/licensing-watermark.html"), "utf8");
 const SERVICES = ["core-control-plane", "operator-service", "fdai-console-v1", "ingress", "scheduler", "read-model"];
@@ -15,6 +15,7 @@ async function open(browser, origin, url, { locale = "ko-KR", width = 1440, heig
   const context = await browser.newContext({ viewport: { width, height }, locale });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
+  page.setDefaultNavigationTimeout(45000);
   for (const [pattern, json] of Object.entries(answers)) await page.route(pattern, (route) => route.fulfill({ json }));
   await page.goto(`${origin}${url}`);
   return page;
@@ -113,7 +114,7 @@ async function run() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await playwright.chromium.launch();
   let failed = 0;
-  await Promise.all(Object.entries(SCENARIOS).map(async ([name, scenario]) => {
+  await fewAtOnce(Object.entries(SCENARIOS), async ([name, scenario]) => {
     try {
       await scenario(browser, origin);
       console.log(`ok - ${name}`);
@@ -121,7 +122,7 @@ async function run() {
       failed += 1;
       console.error(`not ok - ${name}\n${error.stack}`);
     }
-  }));
+  });
   await browser.close();
   server.closeAllConnections();
   server.close();

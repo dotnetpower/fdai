@@ -430,7 +430,7 @@ export function EditionUpgradePanel({
                     placeholder={tr(
                       locale,
                       "e.g. Upgrading Lite pilot to Full Enterprise",
-                      "예: Lite 파일럿을 Full Enterprise로 승격",
+                      "예: Lite 파일럿을 Full Enterprise로 전환",
                     )}
                     onInput={(e) => setReason((e.target as HTMLInputElement).value)}
                   />

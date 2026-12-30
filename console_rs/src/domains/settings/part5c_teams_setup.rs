@@ -197,7 +197,7 @@ fn upsert_local_runtime_env_var(
     })
 }
 
-fn lookup_teams_env_var(workspace_root: Option<&Path>, key: &str) -> Option<String> {
+pub(super) fn lookup_teams_env_var(workspace_root: Option<&Path>, key: &str) -> Option<String> {
     if let Ok(v) = fdai_contracts::runtime_settings::var(key) {
         let t = v.trim();
         if !t.is_empty() {

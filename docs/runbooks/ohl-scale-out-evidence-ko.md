@@ -75,8 +75,8 @@ scale하지 않습니다.
 저장소는 변경할 수 없는 kinetic receipt writer를 dispatch 전에 연결하고 배포 소유 Ed25519 효과
 관측 어댑터를 제공합니다. 보호된 플랫폼 계획은 Key Vault에 무작위 seed를 만들며 Core 서비스는
 Managed Identity 기반 secret 참조만 받습니다. 정확한 플랫폼 및 Core revision을 적용하고 시작
-근거가 완전한 관측 바인딩을 확인할 때까지 contract를 `prepared`로 유지하세요. 항상
-`unavailable`을 반환하는 지연 관측기는 프로덕션 바인딩이 아니며 이 gate를 충족할 수 없습니다.
+근거가 완전한 관측 연결을 확인할 때까지 contract를 `prepared`로 유지하세요. 항상
+`unavailable`을 반환하는 지연 관측기는 프로덕션 연결이 아니며 이 gate를 충족할 수 없습니다.
 
 ## 필요한 runner 구성
 
@@ -205,7 +205,7 @@ approval, isolated Executor dispatch, logical target lock, gateway plan 및 term
 허용하지만 provider mutation은 허용하지 않습니다. 다음 단계로 진행하기 전에 일치하는 approval,
 dry-run, stop-condition, target-lock, idempotency, audit, automation-hold, graph-prediction 및
 graph-outcome reference를 기록합니다. Reference가 없거나 충돌하면 campaign을 중단합니다. 이
-drill을 실행하려고 ActionType을 승격하지 마세요.
+drill을 실행하려고 ActionType을 실제 적용으로 전환하지 마세요.
 
 ## 부분 실행 및 강제 복구
 
@@ -314,7 +314,7 @@ identity digest가 포함됩니다.
 `provenance_digest`를 참조합니다.
 
 Receipt와 sample 값은 위에서 설명한 protected-runner source에서 가져와야 합니다. 검증기는
-결정론적 일관성과 무결성을 검사합니다. 수동으로 작성하거나 synthetic인 JSON을 live evidence로
+규칙 기반 일관성과 무결성을 검사합니다. 수동으로 작성하거나 synthetic인 JSON을 live evidence로
 바꾸지 않습니다.
 
 각 typed receipt를 `.fdai/evidence/ohl-scale-out/receipts/` 아래에 JSON object 하나로 저장합니다.
@@ -355,7 +355,7 @@ sample은 검증기가 적용하는 exact field를 포함하며, `executor_ident
 
 14일 recurrence window를 완료한 다음 bundle을 조립합니다. Builder는 누락되거나 예상 밖이거나
 중복된 receipt kind를 차단하고 manifest에서 완료 조건 12개와 receipt digest의 binding을
-생성합니다. 제공된 receipt 및 sample 값은 그대로 유지하며 live evidence로 검증하거나 승격하지
+생성합니다. 제공된 receipt 및 sample 값은 그대로 유지하며 live evidence로 검증하거나 실제 적용으로 전환하지
 않습니다. 기존 evidence bundle을 덮어쓰지 않도록 output path는 한 번만 생성합니다.
 
 > **지금은 실행할 수 없습니다.** 이 단계는 Rust로 옮기면서 없앤 Python 도구 [`build-ohl-scale-out-evidence-bundle.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/build-ohl-scale-out-evidence-bundle.py)를 사용했습니다.

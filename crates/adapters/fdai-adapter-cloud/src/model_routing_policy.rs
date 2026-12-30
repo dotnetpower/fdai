@@ -909,6 +909,12 @@ pub async fn untimed<F: std::future::Future>(call: F) -> F::Output {
     UNTIMED.scope((), call).await
 }
 
+/// Chooses a model for such a call. A model that was slow keeps its place, because a weaker one asks for the
+/// wrong records and takes longer in the end. A model that fails or is busy is still left out.
+pub fn untimed_choice<T>(choose: impl FnOnce() -> T) -> T {
+    UNTIMED.sync_scope((), choose)
+}
+
 /// Records an observed live inference outcome with optional Time-To-First-Token (`ttft_ms`).
 pub fn record_passive_outcome_with_ttft(
     deployment: &str,
@@ -1035,6 +1041,9 @@ pub fn is_deployment_passive_unhealthy_for_profile(
     }
     if state.consecutive_failures >= thresholds.max_consecutive_failures {
         return true;
+    }
+    if UNTIMED.try_with(|_| ()).is_ok() {
+        return false;
     }
     if let Some(ttft_med) = median_passive_ttft_ms(state) {
         if ttft_med > thresholds.max_ttft_p50_ms.saturating_mul(2) {
@@ -1245,6 +1254,11 @@ mod tests {
             ModelTaskProfile::T1Standard,
             now + 5,
         ));
+        // A task that may take its time keeps the slow model, but not one that fails.
+        let left_out = |dep: &str| is_deployment_passive_unhealthy_for_profile(dep, ModelTaskProfile::T1Standard, now + 5);
+        assert!(!untimed_choice(|| left_out(dep_slow)));
+        record_passive_outcome("test-passive-busy-v1", 429, None, now);
+        assert!(untimed_choice(|| left_out("test-passive-busy-v1")));
         // After hysteresis cooldown expires, deployment becomes eligible for re-evaluation
         assert!(!is_deployment_passive_unhealthy_for_profile(
             dep_slow,

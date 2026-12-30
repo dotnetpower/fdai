@@ -623,7 +623,7 @@
       // A request with a finished dry run changes the resource for sure.
       const kind = kindId === "asked" && r.checks === "ready" ? { ...OPS_APPROVAL_KINDS.asked, say: OPS_APPROVAL_KINDS.real.say } : OPS_APPROVAL_KINDS[kindId];
       const checking = cur.pending ? opsChecksNote(r, Date.now()) : null;
-      const named = OPS_OTHER_ACTION_NAMES[String(r.action_type || "").toLowerCase()];
+      const named = OPS_OTHER_ACTION_NAMES[String(r.action_type || "").toLowerCase()] || OPS_ACTION_NAMES[String(r.action_type || "").toLowerCase()];
       const action = named ? opsTx(...named) : opsTx(cur.action, opsEnOf(cur.action));
       const cluster = blast.cluster ? String(blast.cluster) : "";
       const place = kindId === "rule"
@@ -717,7 +717,7 @@
           ...(kindId === "manual" ? [] : opsApprovalNotes(ctx).map((n) => opsTx(...n))),
         ].filter(Boolean),
         facts: [
-          [opsTx("바뀌는 내용", "Change"), cur.effect || (kindId === "rule" ? opsTx("FDAI의 판단 기준", "How FDAI decides") : ""), opsTx("요청에 자세한 변경 값이 없습니다", "The request does not hold the exact values")],
+          [opsTx("바뀌는 내용", "Change"), cur.effect || (kindId === "rule" ? opsTx("FDAI의 판단 기준", "How FDAI decides") : checking ? opsTx("확인이 끝나면 여기에 나옵니다", "Shown here when the check is done") : ""), opsTx("요청에 자세한 변경 값이 없습니다", "The request does not hold the exact values")],
           [opsTx("심각도", "Severity"), sev, opsTx("요청에 심각도가 없습니다", "The request holds no severity")],
           [cur.pending ? opsTx("결정 기한", "Decide by") : cur.expired ? opsTx("만료 시각", "Expired at") : opsTx("원래 기한", "Original deadline"), cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "", opsTx("요청에 기한이 없습니다", "The request holds no deadline")],
           [opsTx("필요한 승인", "Approvals needed"), quorum ? opsTx(`${quorum}명`, `${quorum} ${quorum === 1 ? "person" : "people"}`) + (freezes.length ? opsTx(quorum > 1 ? " (소유자 1명 포함)" : " (소유자)", quorum > 1 ? " (one of them an owner)" : " (an owner)") : "") : "", opsTx("요청에 인원이 없습니다", "The request does not say how many")],

@@ -178,7 +178,8 @@ pub struct ShadowContainmentProposal {
     pub rationale_en: String,
 }
 
-const HIGH_RISK_DELTA_PORTS: &[u16] = &[22, 23, 445, 1433, 3306, 3389, 5432, 6379, 9200, 27017];
+/// Ports of remote access and databases.
+pub const HIGH_RISK_DELTA_PORTS: &[u16] = &[22, 23, 445, 1433, 3306, 3389, 5432, 6379, 9200, 27017];
 
 fn is_public_exposure_resource(neutral_resource_id: &str) -> bool {
     let low = neutral_resource_id.to_ascii_lowercase();
@@ -200,7 +201,7 @@ fn is_public_exposure_resource(neutral_resource_id: &str) -> bool {
     .any(|needle| low.contains(needle))
 }
 
-/// Evaluates ARM `resourcechanges` public-port / public-access deltas and generates shadow-mode T0
+/// Takes resources whose settings prove that the internet can reach them and generates shadow-mode T0
 /// containment proposals equipped with all seven FDAI safeguards and post-action external
 /// verification requirements.
 #[must_use]

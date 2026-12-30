@@ -40,7 +40,7 @@ pub use source_freshness::compute_dynamic_source_freshness;
 mod action_runs;
 pub use action_runs::fetch_processes;
 pub(crate) mod regular_jobs;
-mod background_tasks;
+pub(crate) mod background_tasks;
 pub use background_tasks::fetch_background_tasks;
 pub(crate) use background_tasks::parse_utc_iso_epoch_secs;
 mod baselines;
@@ -71,6 +71,7 @@ mod deleted_resource_alerts;
 pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_resource_alerts};
 mod urgent_alerts;
 pub use urgent_alerts::fetch_urgent_alerts;
+pub(crate) use urgent_alerts::alert_controls;
 mod recommended_actions;
 pub use recommended_actions::fetch_recommended_actions;
 mod observability_closed_loop;
@@ -81,7 +82,9 @@ pub(crate) use observability_closed_loop::{
     incidents_by_alert, read_open_alert, record_alert_disposition,
 };
 #[allow(unused_imports)]
-pub(crate) use part2_derive_package_from_code_con::{detect_pg_query_tool_name, fetch_code_issue_counts, fetch_code_issues};
+pub(crate) use part2_derive_package_from_code_con::detect_pg_query_tool_name;
+mod code_issues;
+pub(crate) use code_issues::{fetch_code_issue_counts, fetch_code_issue_report, fetch_code_issues, CodeIssueCounts, LeftOutCodeIssues};
 #[allow(unused_imports)]
 use part2_derive_package_from_code_con::{
     derive_package_from_code_context, sanitize_code_context, sort_code_issues_by_enterprise_risk,

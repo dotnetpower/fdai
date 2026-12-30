@@ -12,7 +12,7 @@
     "ko": {
       "title": "한눈에 보는 설계",
       "description": "한눈에 보는 설계에 대한 FDAI 흐름입니다.",
-      "alt": "한눈에 보는 설계. 주요 단계는 승인된 문서, Claim inventory, Typed extraction, 결정론적 검증, Ontology change proposal, 책임 있는 검토, Immutable ontology revision, Authority reconciliation, Shadow measurement입니다."
+      "alt": "한눈에 보는 설계. 주요 단계는 승인된 문서, Claim inventory, Typed extraction, 규칙 기반 검증, Ontology change proposal, 책임 있는 검토, Immutable ontology revision, Authority reconciliation, Shadow measurement입니다."
     }
   },
   "assets": {
@@ -69,11 +69,11 @@
       "shape": "card",
       "label": {
         "en": "Deterministic verification",
-        "ko": "결정론적 검증"
+        "ko": "규칙 기반 검증"
       },
       "description": {
         "en": "Deterministic verification",
-        "ko": "결정론적 검증"
+        "ko": "규칙 기반 검증"
       }
     },
     {

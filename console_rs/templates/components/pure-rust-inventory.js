@@ -9,7 +9,7 @@ var INV_CAT = {
   k: ["chat_deck", "채팅 UI · Command Deck"],
   a: ["advisor_posture", "어드바이저 · 실드 · 거버넌스"],
   o: ["operations_ops", "운영 · 변경 · 감사"],
-  g: ["agents_icons", "판테온 · 에이전트 · 브랜드"],
+  g: ["agents_icons", "FDAI 에이전트 · 브랜드"],
   e: ["settings_labs", "설정 · 실험실 · i18n"]
 };
 var PURE_RUST_INV_RAW = [
@@ -126,9 +126,8 @@ var PURE_RUST_INV_RAW = [
   ["02-rules.js", "a", 1355, "Panel(rules)", 1, "/governance/rules", "templates", "console_rs/templates/governance/scripts/02-rules.js"],
   ["03-render-framework-matrix.js", "a", 1272, "Panel(ontology)", 1, "/governance/ontology", "templates", "console_rs/templates/governance/scripts/03-render-framework-matrix.js"],
   ["04-clear-doc-preview.js", "a", 1278, "Panel(documents)", 1, "/governance/documents", "templates", "console_rs/templates/governance/scripts/04-clear-doc-preview.js"],
-  ["06-load-live-ontology-explore.js", "w", 1399, "Panel(ontology)", 1, "/governance/ontology", "webgl", "console_rs/templates/governance/scripts/06-load-live-ontology-explore.js"],
-  ["07-hydrate-live-ontology.js", "w", 1369, "Panel(ontology)", 1, "/governance/ontology", "webgl", "console_rs/templates/governance/scripts/07-hydrate-live-ontology.js"],
-  ["08-select-lineage-graph-node.js", "w", 1258, "Panel(ontology)", 1, "/governance/ontology", "webgl", "console_rs/templates/governance/scripts/08-select-lineage-graph-node.js"],
+  ["ontology/02-relations.js", "a", 224, "Panel(ontology)", 1, "/governance/ontology", "webgl", "console_rs/templates/governance/scripts/ontology/02-relations.js"],
+  ["ontology/04-lineage-picture.js", "a", 200, "Panel(ontology)", 1, "/governance/ontology", "webgl", "console_rs/templates/governance/scripts/ontology/04-lineage-picture.js"],
   ["09-hydrate-live-architecture.js", "c", 1105, "Panel(blast-radius)", 1, "/governance/blast-radius", "templates", "console_rs/templates/governance/scripts/09-hydrate-live-architecture.js"],
   ["10-apply-live-neutral-state.js", "a", 1160, "Panel(trust-routing)", 1, "/governance/trust-routing", "templates", "console_rs/templates/governance/scripts/10-apply-live-neutral-state.js"],
   ["11-handle-live-pulse.js", "a", 612, "Panel(${pid})", 1, "/governance/${pid}", "templates", "console_rs/templates/governance/scripts/11-handle-live-pulse.js"],

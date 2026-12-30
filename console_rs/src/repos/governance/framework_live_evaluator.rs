@@ -17,6 +17,7 @@ use super::catalog_documents::{
 use super::cve_scope_precision::contains_word_token;
 use super::framework_property_check::{select_property_check, PropertyCheck};
 use super::rules_evaluation::SubscriptionShieldLiveRuleOutcome;
+use fdai_domain_core::inbound_rules::{inbound_rules, Rule};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -613,76 +614,15 @@ fn merge_evals(evals: Vec<Option<LiveControlEvaluation>>, agent: &'static str, r
     })
 }
 
-fn port_spec_includes_risky(spec: &str) -> bool {
-    const RISKY_PORTS: &[u16] = &[22, 3389, 5432, 1433, 3306, 6379];
-    let trimmed = spec.trim();
-    if trimmed == "*" {
-        return true;
-    }
-    if let Some((start_s, end_s)) = trimmed.split_once('-') {
-        if let (Ok(lo), Ok(hi)) = (start_s.trim().parse::<u16>(), end_s.trim().parse::<u16>()) {
-            let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-            return RISKY_PORTS.iter().any(|&rp| rp >= a && rp <= b);
-        }
-        return false;
-    }
-    if let Ok(port) = trimmed.parse::<u16>() {
-        return RISKY_PORTS.contains(&port);
-    }
-    false
-}
-
-fn is_nsg_safe_from_open_mgmt(top: &Value, inner: &Value) -> Option<bool> {
-    let rules = inner
-        .get("securityRules")
-        .and_then(Value::as_array)
-        .or_else(|| top.get("inbound_security_rules").and_then(Value::as_array))
-        .or_else(|| top.get("security_rules").and_then(Value::as_array))?;
-    let is_open_src = |src: &str| {
-        matches!(
-            src.trim(),
-            "*" | "Internet" | "internet" | "0.0.0.0/0" | "Any" | "any" | "::/0"
-        )
+/// Whether a network security group keeps the internet away from management and database ports.
+/// `None` without its rules.
+fn is_nsg_safe_from_open_mgmt(inner: &Value) -> Option<bool> {
+    const RISKY_PORTS: [u16; 6] = [22, 3389, 5432, 1433, 3306, 6379];
+    let inbound = inbound_rules(inner.get("securityRules").filter(|rules| rules.is_array())?);
+    let is_open = |rule: &Rule<'_>| {
+        rule.is_from_anywhere() && RISKY_PORTS.iter().any(|port| rule.opens(&inbound, "tcp", *port))
     };
-    for rule in rules {
-        let props = rule.get("properties").unwrap_or(rule);
-        let access = props.get("access").and_then(Value::as_str).unwrap_or("");
-        let dir = props.get("direction").and_then(Value::as_str).unwrap_or("Inbound");
-        if !access.eq_ignore_ascii_case("allow") || !dir.eq_ignore_ascii_case("inbound") {
-            continue;
-        }
-        let src = props
-            .get("sourceAddressPrefix")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let srcs_any = props
-            .get("sourceAddressPrefixes")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .any(is_open_src)
-            })
-            .unwrap_or(false);
-        if !is_open_src(src) && !srcs_any {
-            continue;
-        }
-        let dst_port = props
-            .get("destinationPortRange")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let dst_ports = props
-            .get("destinationPortRanges")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-            .unwrap_or_default();
-        if port_spec_includes_risky(dst_port)
-            || dst_ports.iter().any(|p| port_spec_includes_risky(p))
-        {
-            return Some(false);
-        }
-    }
-    Some(true)
+    Some(!inbound.iter().any(is_open))
 }
 
 fn eval_storage_https_and_tls(onto_index: &GovernanceOntologyIndex) -> Option<LiveControlEvaluation> {
@@ -1083,7 +1023,7 @@ fn eval_nsg_perimeter(onto_index: &GovernanceOntologyIndex) -> Option<LiveContro
         &["network.nsg"],
         "fdai.pantheon.forseti",
         "NSG 인바운드 관리 포트(SSH/RDP/DB/*) 외부 개방 여부 실측 평가",
-        |_, top, inner| is_nsg_safe_from_open_mgmt(top, inner),
+        |_, _, inner| is_nsg_safe_from_open_mgmt(inner),
     )
 }
 
@@ -1795,14 +1735,19 @@ mod tests {
                 { "properties": { "access": "Allow", "direction": "Inbound", "sourceAddressPrefix": "*", "destinationPortRanges": ["8220", "13389"] } }
             ]
         });
-        assert_eq!(is_nsg_safe_from_open_mgmt(&json!({}), &nsg_safe), Some(true));
+        assert_eq!(is_nsg_safe_from_open_mgmt(&nsg_safe), Some(true));
 
         let nsg_range_vuln = json!({
             "securityRules": [
                 { "properties": { "access": "Allow", "direction": "Inbound", "sourceAddressPrefixes": ["10.0.0.0/8", "0.0.0.0/0"], "destinationPortRange": "20-25" } }
             ]
         });
-        assert_eq!(is_nsg_safe_from_open_mgmt(&json!({}), &nsg_range_vuln), Some(false));
+        assert_eq!(is_nsg_safe_from_open_mgmt(&nsg_range_vuln), Some(false));
+        let mut shut = nsg_range_vuln.clone();
+        shut["securityRules"][0]["properties"]["priority"] = json!(300);
+        shut["securityRules"].as_array_mut().unwrap().push(json!({ "properties": { "access": "Deny", "direction": "Inbound",
+            "priority": 200, "protocol": "*", "sourceAddressPrefix": "*", "destinationAddressPrefix": "*", "destinationPortRange": "*" } }));
+        assert_eq!(is_nsg_safe_from_open_mgmt(&shut), Some(true), "an earlier rule keeps everybody out");
 
         // 2) NFS FileStorage account with httpsOnly=false + TLS1_2 must abstain (not false-positive fail).
         let nfs_idx = make_index(vec![

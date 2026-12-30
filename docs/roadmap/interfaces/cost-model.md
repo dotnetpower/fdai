@@ -85,12 +85,19 @@ Limits come from [`llm-guardrails-policy.json`](../../../config/llm-guardrails-p
 
 | Limit | Value |
 |-------|-------|
-| One hour, whole installation | 2,000,000 tokens or $15 |
-| One day, whole installation | 15,000,000 tokens or $100 |
+| One hour, each service process | 10,000,000 tokens or $15 |
+| One day, each service process | 75,000,000 tokens or $100 |
 | Reserve for emergencies | 20% |
 | Background work stops | At 70% of the budget |
 | T2 requests move to a smaller model | At 80% of the budget |
 | One Console chat turn | 12 calls, 48,000 tokens, or $0.50 |
+
+The limit that is reached first counts. With a small model that is the number of tokens, with a large one the
+amount of money. An administrator can lower both token limits in the settings under AI, but not raise them there.
+
+Each call counts at the price of the model that answered. FDAI reads that model from the Azure AI account and
+from each answer, not from the name of the deployment. When neither Azure nor the name tells the model, or the
+model has no price, the price of the most expensive model counts, and **Settings > AI models** says so.
 
 When a limit is reached, FDAI makes no model call. The event keeps its deterministic result or waits for a
 person. See [LLM Strategy](../architecture/llm-strategy.md#cost-controls) for how the limits work together.

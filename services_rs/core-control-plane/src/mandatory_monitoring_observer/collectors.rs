@@ -14,12 +14,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::{parse_risk_event_tokens_str, EntraSignInRecord};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring as engine;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    is_internet_open_sql_fw, ActivityLogCoverageState, ActivityLogSubscriptionCoverage,
+    ActivityLogCoverageState, ActivityLogSubscriptionCoverage,
     AoaiUsageWindowSample, AppDeploymentEvent, DefenderPlanPosture,
     EgressFlowSample, EntraCaPolicyAuditEvent, EntraDirectoryAuditEvent, EntraRiskEventSample, EntraSpAuditEvent,
     KeyVaultAccessSample, MandatoryArmEvent, SpSignInSample, TelemetryTableHealth,
 };
 use fdai_http_runtime::serde_json::{json, Value};
+
+use fdai_domain_core::inbound_rules::without_shut_rules;
 
 use super::arg_and_kudu::{ArgSecuritySnapshot, ResourceCallerAttribution};
 
@@ -27,7 +29,7 @@ pub const DEFAULT_KUDU_LANE_SECS: u64 = 3_600;
 pub const DEFAULT_MAX_METRIC_APPS: usize = 512;
 pub const DEFAULT_MAX_WEEKLY_APPS: usize = 1_024;
 pub const DEFAULT_MAX_KUDU_APPS: usize = 32;
-pub const DEFAULT_MAX_SQL_FW_FALLBACK_SERVERS: usize = 256;
+pub const DEFAULT_MAX_DATABASE_FIREWALLS: usize = 512;
 pub const DEFAULT_MAX_AOAI_METRIC_RESOURCES: usize = 128;
 pub const DEFAULT_SOURCE_CALL_TIMEOUT_SECS: u64 = 45;
 /// Maximum Log Analytics workspaces read in place (same cap as `azure_log_observer` discovery).
@@ -56,7 +58,7 @@ pub struct MandatoryCollectionConfig {
     pub max_metric_apps: usize,
     pub max_weekly_apps: usize,
     pub max_kudu_apps: usize,
-    pub max_sql_fw_fallback_servers: usize,
+    pub max_database_firewalls: usize,
     pub max_aoai_metric_resources: usize,
     pub source_call_timeout_secs: u64,
     /// Read each subscription's Activity Log from ARM (`FDAI_MANDATORY_ACTIVITY_LOG_DIRECT`, default on).
@@ -73,7 +75,7 @@ impl Default for MandatoryCollectionConfig {
             max_metric_apps: DEFAULT_MAX_METRIC_APPS,
             max_weekly_apps: DEFAULT_MAX_WEEKLY_APPS,
             max_kudu_apps: DEFAULT_MAX_KUDU_APPS,
-            max_sql_fw_fallback_servers: DEFAULT_MAX_SQL_FW_FALLBACK_SERVERS,
+            max_database_firewalls: DEFAULT_MAX_DATABASE_FIREWALLS,
             max_aoai_metric_resources: DEFAULT_MAX_AOAI_METRIC_RESOURCES,
             source_call_timeout_secs: DEFAULT_SOURCE_CALL_TIMEOUT_SECS,
             activity_log_direct: true,
@@ -169,12 +171,6 @@ impl MandatoryCollectionConfig {
 // KQL (bounded windows, `take` caps; `isfuzzy` where optional tables may be absent)
 // ---------------------------------------------------------------------------------------------
 
-/// ARG: SQL servers (for the bounded ARM `firewallRules` fallback when ARG does not index rules).
-pub const ARG_SQL_SERVERS_KQL: &str = "\
-Resources \
-| where type =~ 'microsoft.sql/servers' \
-| project id, subscriptionId";
-
 /// ARG: App Service / slot host names + OS kind (Kudu SCM host resolution).
 pub const ARG_WEB_SITES_HOSTS_KQL: &str = "\
 Resources \
@@ -188,7 +184,9 @@ Resources \
 pub const ARG_DEFENDER_PRICINGS_KQL: &str = "\
 securityresources \
 | where type =~ 'microsoft.security/pricings' \
-| project subscriptionId, name, tier = tostring(properties.pricingTier)";
+| project subscriptionId, name, tier = tostring(properties.pricingTier), subPlan = tostring(properties.subPlan), \
+    trial = tostring(properties.freeTrialRemainingTime), \
+    scans = extract('\"isEnabled\":\"([A-Za-z]+)\",\"name\":\"OnUploadMalwareScanning\"', 1, tostring(properties.extensions))";
 
 /// ARG: accounts that serve language models (`ex-10`). Their platform metrics need no log setting.
 pub const ARG_AI_ACCOUNTS_KQL: &str = "\
@@ -218,6 +216,26 @@ AzureActivity \
 | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ \
 | where ActivityStatusValue !in~ ('Start', 'Started', 'Accept', 'Accepted') \
 | where OperationNameValue in~ (\
+'microsoft.serialconsole/serialports/connect/action', \
+'microsoft.authorization/policydefinitions/write', \
+'microsoft.authorization/policydefinitions/versions/write', \
+'microsoft.authorization/policysetdefinitions/write', \
+'microsoft.quota/quotas/write', \
+'microsoft.compute/virtualmachinescalesets/disks/begingetaccess/action', \
+'microsoft.compute/restorepointcollections/restorepoints/diskrestorepoints/begingetaccess/action', \
+'microsoft.app/containerapps/exec/action', \
+'microsoft.network/connections/sharedkey/action', \
+'microsoft.network/vpngateways/vpnconnections/vpnlinkconnections/sharedkeys/default/listsharedkey/action', \
+'microsoft.devices/iothubs/listkeys/action', \
+'microsoft.devices/iothubs/iothubkeys/listkeys/action', \
+'microsoft.devices/provisioningservices/listkeys/action', \
+'microsoft.devices/provisioningservices/keys/listkeys/action', \
+'microsoft.subscription/cancel/action', \
+'microsoft.network/connections/sharedkey/write', \
+'microsoft.network/vpngateways/vpnconnections/vpnlinkconnections/sharedkeys/default/write', \
+'microsoft.containerservice/managedclusters/rotateclustercertificates/action', \
+'microsoft.web/sites/newpassword/action', \
+'microsoft.web/sites/slots/newpassword/action', \
 'microsoft.web/sites/publishxml/action', 'microsoft.web/sites/slots/publishxml/action', \
 'microsoft.web/sites/listpublishingcredentials', 'microsoft.web/sites/slots/listpublishingcredentials', \
 'microsoft.web/sites/listpublishingcredentials/action', 'microsoft.web/sites/slots/listpublishingcredentials/action', \
@@ -316,15 +334,30 @@ AzureActivity \
     or OperationNameValue endswith '/listaccountsas/action' \
     or OperationNameValue endswith '/listservicesas/action' \
     or OperationNameValue endswith '/listpublishingcredentials/action' \
+    or OperationNameValue endswith '/regeneratekeys/action' \
+    or OperationNameValue endswith '/regeneratecredential/action' \
+    or OperationNameValue endswith '/regeneratesharedkey/action' \
+    or OperationNameValue endswith '/listsecrets/action' \
+    or OperationNameValue endswith '/listconnectionstrings/action' \
+    or OperationNameValue endswith '/listcredential/action' \
+    or OperationNameValue endswith '/listcredentials/action' \
+    or OperationNameValue endswith '/listadminkeys/action' \
+    or OperationNameValue endswith '/listsas/action' \
+    or OperationNameValue endswith '/sharedkeys/action' \
+    or OperationNameValue endswith '/listclusterusercredential/action' \
+    or OperationNameValue endswith '/begingetaccess/action' \
+    or OperationNameValue endswith '/endgetaccess/action' \
     or OperationNameValue endswith '/delete' \
 | extend OperationKey = tolower(OperationNameValue), ResourceKey = tolower(_ResourceId) \
 | join kind=leftouter (Opened) on CorrelationId, OperationKey, ResourceKey \
 | extend OwnBody = tostring(Properties_d.requestbody) \
 | extend Req = parse_json(iff(isnotempty(OwnBody), OwnBody, OpenedBody)) \
-| project TimeGenerated, EventDataId, TenantId, SubscriptionId, Caller, CallerIpAddress, OperationNameValue, \
+| project TimeGenerated, EventDataId, TenantId, SubscriptionId, Caller, CallerIpAddress, OperationNameValue, CorrelationId, \
     ResourceId = tostring(_ResourceId), ActivityStatusValue, \
     CallerOid = tostring(Claims_d['http://schemas.microsoft.com/identity/claims/objectidentifier']), \
-    StatusCode = tostring(Properties_d.statusCode), \
+    InstallerAppId = iff(tostring(Claims_d.idtyp) =~ 'app', tostring(Claims_d.appid), ''), \
+    InstallerResource = iff(tostring(Claims_d.idtyp) =~ 'app', tostring(Claims_d.xms_mirid), ''), \
+    StatusCode = coalesce(tostring(Properties_d.statusCode), ActivitySubstatusValue), \
     Location = tostring(Req.location), \
     RoleDefinitionId = tostring(Req.properties.roleDefinitionId), \
     PrincipalId = tostring(Req.properties.principalId), \
@@ -341,8 +374,8 @@ AzureActivity \
     NsgAccess = tostring(Req.properties.access), \
     NsgDirection = tostring(Req.properties.direction), \
     NsgSecurityRules = tostring(Req.properties.securityRules), \
-    SqlFwStartIp = tostring(Req.properties.startIpAddress), \
-    SqlFwEndIp = tostring(Req.properties.endIpAddress), \
+    SqlFwStartIp = coalesce(tostring(Req.properties.startIpAddress), tostring(Req.properties.startIP)), \
+    SqlFwEndIp = coalesce(tostring(Req.properties.endIpAddress), tostring(Req.properties.endIP)), \
     IsEnabledAfter = tostring(Req.properties.enabled), \
     DiagnosticLogs = tostring(Req.properties.logs), \
     HasRequestBody = iff(array_length(bag_keys(Req)) > 0, 'true', ''), \
@@ -358,14 +391,18 @@ AzureActivity \
     RetentionInDays = tostring(Req.properties.retentionInDays), \
     AllowBlobPublicAccess = tostring(Req.properties.allowBlobPublicAccess), \
     AcrAdminEnabled = tostring(Req.properties.adminUserEnabled), \
-    EnforcementMode = tostring(Req.properties.enforcementMode) \
+    EnforcementMode = tostring(Req.properties.enforcementMode), \
+    PolicyEffect = tostring(Req.properties.parameters.effect.value), \
+    KeyName = coalesce(tostring(Req.keyName), tostring(Req.keyType), tostring(Req.KeyType)), \
+    AccessSeconds = tostring(Req.durationInSeconds), \
+    LocalAuthOff = tostring(Req.properties.disableLocalAuth) \
 | order by TimeGenerated asc \
 | take 5000";
 
 /// Request-body projection shared with the direct ARM reader: `(column, JSON pointer)` for every
 /// body value [`LA_AZURE_ACTIVITY_10M_KQL`] projects (a unit test keeps the two equal). A column may
 /// repeat when resource providers use different paths; real bodies carry only one of them.
-pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 36] = [
+pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 44] = [
     ("Location", "/location"),
     ("RoleDefinitionId", "/properties/roleDefinitionId"),
     ("PrincipalId", "/properties/principalId"),
@@ -385,6 +422,8 @@ pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 36] = [
     ("NsgSecurityRules", "/properties/securityRules"),
     ("SqlFwStartIp", "/properties/startIpAddress"),
     ("SqlFwEndIp", "/properties/endIpAddress"),
+    ("SqlFwStartIp", "/properties/startIP"),
+    ("SqlFwEndIp", "/properties/endIP"),
     ("IsEnabledAfter", "/properties/enabled"),
     ("DiagnosticLogs", "/properties/logs"),
     ("SoftDeleteState", "/properties/softDeleteFeatureState"),
@@ -402,10 +441,16 @@ pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 36] = [
     ("AllowBlobPublicAccess", "/properties/allowBlobPublicAccess"),
     ("AcrAdminEnabled", "/properties/adminUserEnabled"),
     ("EnforcementMode", "/properties/enforcementMode"),
+    ("PolicyEffect", "/properties/parameters/effect/value"),
+    ("KeyName", "/keyName"),
+    ("KeyName", "/keyType"),
+    ("KeyName", "/KeyType"),
+    ("AccessSeconds", "/durationInSeconds"),
+    ("LocalAuthOff", "/properties/disableLocalAuth"),
 ];
 
 /// Projected column -> `MandatoryArmEvent.request_scalars` key.
-const REQUEST_SCALAR_COLUMNS: [(&str, &str); 11] = [
+const REQUEST_SCALAR_COLUMNS: [(&str, &str); 15] = [
     ("SoftDeleteState", engine::REQ_SOFT_DELETE_STATE),
     ("FederatedIssuer", engine::REQ_FEDERATED_ISSUER),
     ("FederatedSubject", engine::REQ_FEDERATED_SUBJECT),
@@ -417,6 +462,10 @@ const REQUEST_SCALAR_COLUMNS: [(&str, &str); 11] = [
     ("AllowBlobPublicAccess", engine::REQ_ALLOW_BLOB_PUBLIC_ACCESS),
     ("AcrAdminEnabled", engine::REQ_ACR_ADMIN_ENABLED),
     ("EnforcementMode", engine::REQ_ENFORCEMENT_MODE),
+    ("PolicyEffect", engine::REQ_POLICY_EFFECT),
+    ("KeyName", engine::REQ_KEY_NAME),
+    ("AccessSeconds", engine::REQ_ACCESS_SECONDS),
+    ("LocalAuthOff", engine::REQ_LOCAL_AUTH_OFF),
 ];
 
 /// Whitelisted request scalars of one projected row; an empty column stays absent so the engine
@@ -433,6 +482,10 @@ fn request_scalars_from_row(r: &Value, operation: &str) -> BTreeMap<String, Stri
     let digest = s(r, super::resource_settings::DIGEST_COLUMN);
     if !digest.is_empty() {
         out.insert(String::from(engine::REQ_SETTINGS_DIGEST), digest);
+    }
+    if engine::is_vm_extension_write(operation) {
+        use super::extension_installs::{put_installer, APP_ID_COLUMN, RESOURCE_COLUMN};
+        put_installer(&mut out, s(r, APP_ID_COLUMN).trim(), s(r, RESOURCE_COLUMN).trim());
     }
     // Scale sets carry the VM size in `sku.name`; elsewhere `sku.name` means something different.
     if operation
@@ -453,6 +506,14 @@ AzureActivity \
 | where TimeGenerated > ago(1h) \
 | summarize Rows = count() by TenantId \
 | take 100";
+
+/// LA: the subscriptions whose Activity Log arrives. A diagnostic setting always sends the log of a
+/// whole subscription, so one record proves the route.
+pub const LA_AZURE_ACTIVITY_SUBSCRIPTIONS_KQL: &str = "\
+AzureActivity \
+| where TimeGenerated > ago(1d) \
+| distinct SubscriptionId = tolower(SubscriptionId) \
+| take 1000";
 
 /// LA: App Service SCM/FTP publishing audit (pq-03 ① deployments).
 pub const LA_APP_SERVICE_AUDIT_10M_KQL: &str = "\
@@ -477,8 +538,9 @@ let SignIns = union isfuzzy=true \
      ConditionalAccessStatus:string, RiskState:string, RiskLevelDuringSignIn:string, RiskDetail:string, \
      Location:string, UserAgent:string, ClientAppUsed:string, AppDisplayName:string, \
      AuthenticationRequirement:string, AuthenticationProtocol:string, AppId:string, ResourceDisplayName:string, RiskEventTypes_V2:string, \
-     LocationDetails:dynamic, DeviceDetail:dynamic, Ing:datetime)[]), \
-  (SigninLogs | where TimeGenerated > __FROM__ | extend Ing = ingestion_time()) \
+     LocationDetails:dynamic, DeviceDetail:dynamic, AutonomousSystemNumber:string, Ing:datetime)[]), \
+  (SigninLogs | where TimeGenerated > __FROM__ | extend Ing = ingestion_time(), \
+     AutonomousSystemNumber = tostring(column_ifexists('AutonomousSystemNumber', ''))) \
 | extend Place = strcat(Location, '/', tostring(LocationDetails.state)), \
     Latitude = todouble(LocationDetails.geoCoordinates.latitude), \
     Longitude = todouble(LocationDetails.geoCoordinates.longitude), \
@@ -495,7 +557,7 @@ union isfuzzy=true \
      | project TimeGenerated, Id, UserPrincipalName, UserId, IPAddress, ResultType, ConditionalAccessStatus, \
          RiskState, RiskLevelDuringSignIn, RiskDetail, Location, UserAgent, ClientAppUsed, \
          AppDisplayName, AuthenticationRequirement, AuthenticationProtocol, AppId, ResourceDisplayName, RiskEventTypes_V2, \
-         Latitude, Longitude, DeviceId, EarlierSignIn = false), \
+         Latitude, Longitude, DeviceId, AutonomousSystemNumber, EarlierSignIn = false), \
   (Earlier | where UserPrincipalName in ((Travelled | project UserPrincipalName)) \
      | project TimeGenerated, Id, UserPrincipalName, UserId, IPAddress, ResultType, Location, \
          Latitude, Longitude, DeviceId, EarlierSignIn = true), \
@@ -535,7 +597,7 @@ union isfuzzy=true (datatable(TimeGenerated:datetime, ServicePrincipalId:string,
 | take 5000";
 
 pub const LA_AUDIT_15M_KQL: &str = "\
-union isfuzzy=true (datatable(TimeGenerated:datetime, OperationName:string, Result:string, ResultReason:string, InitiatedBy:dynamic, TargetResources:dynamic)[]), \
+union isfuzzy=true (datatable(TimeGenerated:datetime, OperationName:string, Result:string, ResultReason:string, InitiatedBy:dynamic, TargetResources:dynamic, AdditionalDetails:dynamic)[]), \
   (AuditLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__) \
 | where OperationName has_any ('conditional access', 'service principal', 'application', 'consent', 'owner') \
     or OperationName contains 'member to role' or OperationName contains 'registered security info' \
@@ -548,6 +610,8 @@ union isfuzzy=true (datatable(TimeGenerated:datetime, OperationName:string, Resu
     ActorIp = tostring(InitiatedBy.user.ipAddress), \
     TargetId = tostring(TargetResources[0].id), \
     TargetName = tostring(TargetResources[0].displayName), \
+    ActorId = coalesce(tostring(InitiatedBy.user.id), tostring(InitiatedBy.app.servicePrincipalId)), \
+    TargetAppId = extract('\"key\":\"AppId\",\"value\":\"([^\"]+)\"', 1, tostring(AdditionalDetails)), \
     ResultReason, Targets = iff(IsDirectoryChange, tostring(TargetResources), '') \
 | take 5000";
 
@@ -560,7 +624,8 @@ pub const LA_KEYVAULT_15M_KQL: &str = "\
 union isfuzzy=true (datatable(TimeGenerated:datetime, _ResourceId:string, SubscriptionId:string, OperationName:string, Upn:string, AppId:string, CallerOid:string, CallerIp:string, Ing:datetime)[]), \
   (AzureDiagnostics \
      | where TimeGenerated > __BINS__ and ResourceProvider == 'MICROSOFT.KEYVAULT' \
-     | extend Ing = ingestion_time(), Upn = tostring(column_ifexists('identity_claim_upn_s', '')), \
+     | extend Ing = ingestion_time(), Upn = coalesce(tostring(column_ifexists('identity_claim_upn_s', '')), \
+             tostring(column_ifexists('identity_claim_http_schemas_xmlsoap_org_ws_2005_05_identity_claims_upn_s', ''))), \
          AppId = tostring(column_ifexists('identity_claim_appid_g', '')), \
          CallerOid = coalesce(tostring(column_ifexists('identity_claim_oid_g', '')), \
              tostring(column_ifexists('identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g', ''))), \
@@ -570,9 +635,9 @@ union isfuzzy=true (datatable(TimeGenerated:datetime, _ResourceId:string, Subscr
      | where TimeGenerated > __BINS__ \
      | extend Ing = ingestion_time(), Claim = parse_json(tostring(Identity)).claim \
      | project TimeGenerated, _ResourceId, SubscriptionId = tostring(split(_ResourceId, '/')[2]), OperationName, \
-         Upn = tostring(Claim['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn']), \
+         Upn = coalesce(tostring(Claim.upn), tostring(Claim['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn'])), \
          AppId = tostring(Claim.appid), \
-         CallerOid = tostring(Claim['http://schemas.microsoft.com/identity/claims/objectidentifier']), \
+         CallerOid = coalesce(tostring(Claim.oid), tostring(Claim['http://schemas.microsoft.com/identity/claims/objectidentifier'])), \
          CallerIp = CallerIpAddress, Ing) \
 | where OperationName in~ ('SecretGet', 'SecretList', 'SecretBackup', 'KeyGet', 'KeyList', 'KeyBackup', \
     'KeySign', 'KeyDecrypt', 'KeyUnwrap', 'CertificateGet', 'CertificateList') \
@@ -593,8 +658,8 @@ let Calls = union isfuzzy=true \
   (AzureDiagnostics \
      | where TimeGenerated > __BINS__ and ResourceProvider == 'MICROSOFT.COGNITIVESERVICES' \
          and Category == 'RequestResponse' \
-     | extend Ing = ingestion_time(), Caller = coalesce(tostring(column_ifexists('identity_claim_oid_g', '')), \
-         tostring(column_ifexists('identity_claim_appid_g', ''))) \
+     | extend Ing = ingestion_time(), Caller = coalesce(tostring(parse_json(tostring(column_ifexists('properties_s', ''))).objectId), \
+         tostring(column_ifexists('identity_claim_oid_g', '')), tostring(column_ifexists('identity_claim_appid_g', ''))) \
      | project TimeGenerated, _ResourceId, SubscriptionId, CallerIPAddress, Caller, \
          ResultSignature = tostring(ResultSignature), Ing) \
 | summarize Requests = count(), E401 = countif(ResultSignature == '401'), \
@@ -675,8 +740,8 @@ pub fn la_source_affected_controls(source: &str) -> &'static [&'static str] {
         "la_azure_activity_10m" => engine::AZURE_ACTIVITY_DEPENDENT_CONTROLS,
         "la_app_service_audit_10m" | "arm_appsettings_list" | "arm_basic_auth_policy" => &["fdai.mon.pq-03"],
         "la_appsvc_http_15m" | "metrics_app_service" => &["fdai.mon.pq-01"],
-        "arg_sites" | "arg_basic_auth" | "arg_subnets" | "arg_nsg_sql_fw" | "arg_public_ips" | "arg_paas_public"
-        | "arg_sql_servers" | "arm_sql_firewall_rules" => &["fdai.mon.pq-02"],
+        "arg_sites" | "arg_basic_auth" | "arg_subnets" | "arg_nsg" | "arg_public_ips" | "arg_paas_public"
+        | "arg_database_servers" | "arm_database_firewalls" => &["fdai.mon.pq-02"],
         "arg_defender_pricings" => &["fdai.mon.ex-11"],
         "la_signin_15m" | "graph_interactive" | "graph_interactive_v1" => &["fdai.mon.ex-01", "fdai.mon.ex-02"],
         "la_risk_events_15m" | "graph_automatic" => &["fdai.mon.ex-01"],
@@ -945,11 +1010,11 @@ pub struct ArgFastLaneRows {
     pub sites: Vec<Value>,
     pub basic_auth: Vec<Value>,
     pub subnets: Vec<Value>,
-    pub nsg_and_fw: Vec<Value>,
+    pub nsg: Vec<Value>,
     pub public_ips: Vec<Value>,
     pub paas_public: Vec<Value>,
-    /// ARM `firewallRules` list fallback rows (`{id, subscriptionId, properties}`).
-    pub sql_fw_fallback: Vec<Value>,
+    /// What the firewalls of the databases let in.
+    pub firewalls: super::database_firewalls::FirewallRead,
 }
 
 /// Builds one `ArgSecuritySnapshot` per configured subscription (subscriptions without rows get an
@@ -968,6 +1033,7 @@ pub fn build_arg_security_snapshots(
                 s.clone(),
                 ArgSecuritySnapshot {
                     paas_query: super::arg_and_kudu::PAAS_QUERY_GENERATION,
+            firewall_query: super::database_firewalls::GENERATION,
                     subscription_id: s,
                     ..ArgSecuritySnapshot::default()
                 },
@@ -984,6 +1050,7 @@ pub fn build_arg_security_snapshots(
         }
         out.entry(sub.clone()).or_insert_with(|| ArgSecuritySnapshot {
             paas_query: super::arg_and_kudu::PAAS_QUERY_GENERATION,
+            firewall_query: super::database_firewalls::GENERATION,
             subscription_id: sub.clone(),
             ..ArgSecuritySnapshot::default()
         });
@@ -1043,8 +1110,7 @@ pub fn build_arg_security_snapshots(
         })));
     }
 
-    let fw_rows = rows.nsg_and_fw.iter().chain(rows.sql_fw_fallback.iter());
-    for r in fw_rows {
+    for r in &rows.nsg {
         let id = s(r, "id");
         if id.is_empty() {
             continue;
@@ -1054,12 +1120,8 @@ pub fn build_arg_security_snapshots(
         let props = r.get("properties").cloned().unwrap_or(Value::Null);
         if ty == "microsoft.network/networksecuritygroups" {
             let mut found = Vec::new();
-            for rule in props
-                .get("securityRules")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
+            // An allow rule behind a deny rule is told once it opens something.
+            for rule in props.get("securityRules").map(without_shut_rules).unwrap_or_default() {
                 let rp = rule.get("properties").unwrap_or(rule);
                 let allow = s(rp, "access").eq_ignore_ascii_case("allow");
                 let inbound = s(rp, "direction").eq_ignore_ascii_case("inbound");
@@ -1092,14 +1154,6 @@ pub fn build_arg_security_snapshots(
                     snap.nsg_internet_allow_rules.insert(k, v);
                 }
             })));
-        } else if ty.ends_with("/firewallrules") {
-            let start = s(&props, "startIpAddress");
-            let end = s(&props, "endIpAddress");
-            if is_internet_open_sql_fw(&start, &end) {
-                pending.push((sub, Box::new(move |snap| {
-                    snap.sql_open_firewall_rules.insert(id, (start, end));
-                })));
-            }
         }
     }
 
@@ -1130,42 +1184,19 @@ pub fn build_arg_security_snapshots(
             apply(snap);
         }
     }
+    rows.firewalls.add_to(&mut out);
     out
-}
-
-/// Whether ARG returned zero `microsoft.sql/servers/firewallrules` rows (→ bounded ARM fallback).
-#[must_use]
-pub fn arg_missing_sql_firewall_rules(nsg_and_fw_rows: &[Value]) -> bool {
-    !nsg_and_fw_rows
-        .iter()
-        .any(|r| s(r, "type").eq_ignore_ascii_case("microsoft.sql/servers/firewallrules"))
-}
-
-/// Maps an ARM `GET {server}/firewallRules` list response into ARG-shaped rows.
-#[must_use]
-pub fn arm_firewall_rules_to_rows(server_id: &str, resp: &Value) -> Vec<Value> {
-    let sub = subscription_from_resource_id(server_id);
-    resp.get("value")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|rule| {
-            let id = s(rule, "id");
-            (!id.is_empty()).then(|| {
-                fdai_http_runtime::serde_json::json!({
-                    "id": id,
-                    "type": "microsoft.sql/servers/firewallrules",
-                    "subscriptionId": sub,
-                    "properties": rule.get("properties").cloned().unwrap_or(Value::Null),
-                })
-            })
-        })
-        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
 // Log Analytics rows -> engine samples
 // ---------------------------------------------------------------------------------------------
+
+/// Azure's ID of the operation that a deletion belongs to. Nothing else needs it, so nothing else keeps it.
+pub(crate) fn deletion_id(operation: &str, correlation_id: &str) -> String {
+    let is_deletion = operation.trim().to_ascii_lowercase().ends_with("/delete");
+    if is_deletion { correlation_id.trim().to_string() } else { String::new() }
+}
 
 /// `AzureActivity` rows -> `MandatoryArmEvent` (whitelisted scalar fields only).
 #[must_use]
@@ -1186,7 +1217,11 @@ pub fn map_activity_rows_to_arm_events(rows: &[Value], now_ms: i64) -> Vec<Manda
             &s(r, "NsgSourcePrefixes"),
         )
         .unwrap_or_default();
-        let request_scalars = request_scalars_from_row(r, &operation);
+        let mut request_scalars = request_scalars_from_row(r, &operation);
+        let status = s(r, "ActivityStatusValue");
+        if engine::is_failed_activity(&status) && !s(r, "StatusCode").is_empty() {
+            request_scalars.insert(String::from(engine::REQ_ERROR_CODE), s(r, "StatusCode"));
+        }
         let json_column = |column: &str| {
             fdai_http_runtime::serde_json::from_str::<Value>(&s(r, column)).unwrap_or(Value::Null)
         };
@@ -1199,6 +1234,7 @@ pub fn map_activity_rows_to_arm_events(rows: &[Value], now_ms: i64) -> Vec<Manda
         let is_enabled_after = opt_bool(r, "IsEnabledAfter")
             .or_else(|| engine::diagnostic_logs_enabled(&json_column("DiagnosticLogs")));
         out.push(MandatoryArmEvent {
+            correlation_id: deletion_id(&operation, &s(r, "CorrelationId")),
             request_scalars,
             timestamp_ms: ts(r, "TimeGenerated", now_ms),
             subscription_id: sub,
@@ -1207,7 +1243,7 @@ pub fn map_activity_rows_to_arm_events(rows: &[Value], now_ms: i64) -> Vec<Manda
             caller_ip: s(r, "CallerIpAddress"),
             operation,
             resource_id,
-            status: s(r, "ActivityStatusValue"),
+            status,
             location: s(r, "Location"),
             role_definition: role_def
                 .rsplit('/')

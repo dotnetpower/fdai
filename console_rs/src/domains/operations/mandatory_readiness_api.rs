@@ -12,7 +12,7 @@ use super::mandatory_fix_guide::{describe, CAUSE_ABSTAINED, CAUSE_NO_EVIDENCE};
 use super::*;
 use crate::upstream::{UpstreamClient, UpstreamOutcome};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    evaluate_mandatory_monitoring_readiness, mandatory_control_ids, mandatory_control_tier, MandatoryControlTier,
+    evaluate_mandatory_monitoring_readiness, mandatory_control_tier, MandatoryControlTier,
     MandatoryMonitoringPolicy, MandatoryMonitoringRuntimeContext, MANDATORY_CONTROL_COUNT,
 };
 
@@ -196,7 +196,7 @@ fn tier_of(control: &Value) -> &'static str {
 }
 
 fn cause_entry(code: &str, advisory: &Value, controls: &[String]) -> Value {
-    let mut entry = describe(code, advisory, controls.first().map(String::as_str));
+    let mut entry = describe(code, advisory);
     if let Some(map) = entry.as_object_mut() {
         map.insert("code".into(), json!(code));
         map.insert("controls".into(), json!(controls));
@@ -314,34 +314,29 @@ fn live_response(mut report: Value) -> Value {
     report
 }
 
-/// The other controls that an alert names, such as `[…; also_controls=pq-02,al-08]`.
-fn also_controls(observation: &str) -> Vec<&'static str> {
-    let named = observation.rsplit_once("also_controls=").map_or("", |(_, rest)| rest);
-    let named: Vec<&str> = named.split([';', ']']).next().unwrap_or("").split(',').map(str::trim).collect();
-    mandatory_control_ids()
-        .into_iter()
-        .filter(|id| named.iter().any(|name| id.strip_prefix("fdai.mon.") == Some(name)))
-        .collect()
-}
-
-/// Adds the critical alerts of each control that nobody has checked. The judgment of a control that
-/// watches events is compliant again after its window, while its alert still waits for a person.
-/// Nothing is added when the alerts could not be read.
+/// Adds the critical and the high alerts of each control that nobody has checked. The judgment of a
+/// control that watches events is compliant again after its window, while its alert still waits for a
+/// person. Nothing is added when the alerts could not be read.
 pub(super) fn add_open_alerts(body: &mut Value, urgent: &Value) {
     if urgent["measurement_status"] != "measured" {
         return;
     }
-    let mut open: std::collections::HashMap<&str, u64> = Default::default();
-    for alert in array_of(urgent, "alerts") {
-        *open.entry(str_of(alert, "category")).or_default() += 1;
-        // One act that breaks several controls is one alert, and it counts for each of them.
-        for control in also_controls(str_of(alert, "observation")) {
+    for (list, field) in [("alerts", "open_critical_alerts"), ("watch_alerts", "open_high_alerts")] {
+        let mut open: std::collections::HashMap<String, u64> = Default::default();
+        for control in array_of(urgent, list).iter().flat_map(ops_repo::alert_controls) {
             *open.entry(control).or_default() += 1;
         }
+        for control in body.get_mut("controls").and_then(Value::as_array_mut).into_iter().flatten() {
+            let count = open.get(str_of(control, "control_id")).copied().unwrap_or(0);
+            control[field] = json!(count);
+        }
     }
+    // Part of both counts: the resource is gone, and nobody has checked what was done to it.
+    let lists = ["alerts", "watch_alerts"].into_iter().flat_map(|list| array_of(urgent, list));
+    let gone: Vec<String> = lists.filter(|alert| alert["target_deleted"] == true).flat_map(ops_repo::alert_controls).collect();
     for control in body.get_mut("controls").and_then(Value::as_array_mut).into_iter().flatten() {
-        let count = open.get(str_of(control, "control_id")).copied().unwrap_or(0);
-        control["open_critical_alerts"] = json!(count);
+        let count = gone.iter().filter(|id| *id == str_of(control, "control_id")).count();
+        control["open_deleted_target_alerts"] = json!(count);
     }
 }
 

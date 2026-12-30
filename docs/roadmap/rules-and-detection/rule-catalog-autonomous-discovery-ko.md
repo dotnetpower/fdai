@@ -13,7 +13,7 @@ translation_revised: 2026-10-19
 ## 설계 개요
 
 수집은 "상류 소스 읽기" 뿐이 아님. 카탈로그는 **운영 신호** 에서도 성장하고 self-correct,
-그래서 결정론 레이어가 사람이 모든 규칙을 손으로 만들지 않고 환경에 발맞춤. 이것은
+그래서 규칙 기반 레이어가 사람이 모든 규칙을 손으로 만들지 않고 환경에 발맞춤. 이것은
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) 의
 "Living 룰" 원칙.
 
@@ -48,20 +48,20 @@ sources + operational signals ─► observe ─► hypothesize ─► verify �
   3. **Mixed-model 교차 검사** - 두 번째 모델(다른 패밀리/벤더) 이 같은 후보를 재도출하거나 재
      승인; 불일치는 HIL로 escalate, 절대 auto-resolve 아님
      ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md));
-  4. 결정론 검증기 - Rego 파싱, 중복 `id` 없음, 더 엄격한 컨트롤을 조용히 약화시킬 기존 규칙과
+  4. 규칙 기반 검증기 - Rego 파싱, 중복 `id` 없음, 더 엄격한 컨트롤을 조용히 약화시킬 기존 규칙과
      충돌 없음;
   5. 회귀 스위트 - 기존 픽스처가 여전히 통과;
   6. Shadow-mode dwell - 후보가 설정된 최소 기간과 표본 크기 동안 실제 트래픽에 judge-and-log-only
      실행, 임계 위 정확도와 정책 위반 escape 0.
 - **integrate** - 게이트 통과한 후보는 [rule-governance-ko.md](rule-governance-ko.md) 의 할당/
-  효과 라이프사이클에 따라 승격(new-rule/개정 번호는 먼저 감사 효과로 랜딩; retirement는
+  효과 라이프사이클에 따라 실제 적용 전환(new-rule/개정 번호는 먼저 감사 효과로 랜딩; retirement는
   tombstone으로 랜딩). 카탈로그는 오직 머지된 catalog-as-code PR로만 변형, 절대 루프에 의해
   직접 아님.
 
 ## 후보 요건 (MUST)
 
 - 모든 후보는 **근거에 기반한 출처 이력** 인용해야 함 - 상류 문서 URL + resolved 개정 번호/해시,
-  또는 특정 인시던트/HIL/재정의 이벤트 id, 또는 특정 취약성/권고 id. "모델이 그것을 생각했음"
+  또는 특정 인시던트/HIL/재정의 이벤트 id, 또는 특정 취약성/권장 사항 id. "모델이 그것을 생각했음"
   은 출처 이력이 아님.
 - 모든 후보는 CSP-중립 `resource_type` 어휘 대상, 절대 벤더 경로 아님.
 - Reference-only 소스 텍스트는 후보에 붙여넣기되어선 안 됨;
@@ -80,7 +80,7 @@ sources + operational signals ─► observe ─► hypothesize ─► verify �
 ## 안전과 신뢰
 
 - 루프는 **후보 생성기** , 실행기 아님. 라이브 카탈로그를 변형할 수 없고, 할당을 강제 적용으로
-  flip할 수 없으며, [rule-governance-ko.md](rule-governance-ko.md) 의 승격 승인을 우회할 수
+  flip할 수 없으며, [rule-governance-ko.md](rule-governance-ko.md) 의 실제 적용 승인을 우회할 수
   없음.
 - 이 루프의 어떤 LLM 스테이지도 T2 호출이며
   [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) 의
@@ -111,7 +111,7 @@ Norns는 원본과 제안 예산을 기다린 뒤 실제 게시 직전, 후보 �
 ## 후보 가드 (업스트림 구현)
 
 `fdai.agents._framework.candidate_guard.CandidateGuard` 는 Mimir 가 모든 `RuleCandidate` 를 pending
-목록에 넣기 전에 실행하는 결정론적 게이트다 - 위의 후보 Requirements 강제 지점이자
+목록에 넣기 전에 실행하는 규칙 기반 게이트다 - 위의 후보 Requirements 강제 지점이자
 발견 루프의 poisoning 방어다. 아무것도 promote 하지 않으며(그건 quality 게이트 소관),
 **수용** 대 **격리 구역** 을 결정하고 이유를 기록해, 거부된 후보를 조용히 버리지 않고
 감사 용으로 보존한다. 검사는 순수하다(I/O 없음, 모델 호출 없음):
@@ -127,7 +127,7 @@ Norns는 원본과 제안 예산을 기다린 뒤 실제 게시 직전, 후보 �
 
 ## Shadow dwell 근거(상류 구현)
 
-`fdai.core.operational_learning.shadow_dwell` 은 품질 게이트 6단계의 결정론적 부분이다.
+`fdai.core.operational_learning.shadow_dwell` 은 품질 게이트 6단계의 규칙 기반 부분이다.
 후보 대상별로 judge-and-log-only 관측을 보존하고, 이를 스스로 검증하는
 `ShadowDwellEvidence` 레코드(관측 구간, 표본 수, 검토 및 동의 건수, 정책 위반 탈출 건수)로
 집계한 뒤, 그 레코드가 설정된 `ShadowDwellThresholds` 를 충족하는지 판정한다. 아무것도
@@ -146,7 +146,7 @@ Norns 는 shadow 감사 결과를 버리는 대신 dwell 관측으로 보존하�
 rollback 비율 학습기에 섞이지 않도록 유지하고, 산출된 근거를 자신이 게시하는 후보에
 첨부한다. Mimir 는 그 이벤트 근거에서 판정을 다시 유도한다. `Mimir.promotion_ready_candidates()`
 는 dwell 을 입증하지 못한 후보를 제외하고, `Mimir.promote()` 는 대기 중인 발견 루프 후보가
-임계 미달인 규칙의 승격을 거부한다. 적격은 여전히 승격이 아니다. 카탈로그는 머지된
+임계 미달인 규칙의 실제 적용 전환을 거부한다. 적격은 여전히 실제 적용 전환이 아니다. 카탈로그는 머지된
 catalog-as-code PR 로만 바뀐다.
 
 ## 범위가 제한된 주기 런타임(상류 구현)
@@ -162,7 +162,7 @@ catalog-as-code PR 로만 바뀐다.
   제한된 구간을 반환합니다.
 - **가설 수립:** 구성된 하나의 경로 외부 T2 모델이 비활성 후보를 제안합니다.
 - **검증:** ID와 계열이 다른 모델을 하나 이상 사용해 각 정규 후보를 다시 승인합니다. 다이제스트
-  불일치, 모델 간 불일치, 불완전한 소스 구간, 시간 초과 또는 결정론적 검증기 실패는 보존된
+  불일치, 모델 간 불일치, 불완전한 소스 구간, 시간 초과 또는 규칙 기반 검증기 실패는 보존된
   사람 검토 보류나 거부 결과를 만듭니다.
 - **통합:** 주입된 통합기는 검토가 필요한 비활성 아티팩트만 게시할 수 있습니다. 주기 레코드와
   모든 메트릭은 `grants_authority: false` 를 기록합니다. 카탈로그 변경에는 기존과 같이

@@ -3,7 +3,7 @@ use crate::domains::operations::mandatory_alert_intake_api::{
     fetch_core_alert_intake, intake_payload, TF_EVENT_HUB, TF_EVENT_HUB_VERIFIED, TF_WEBHOOK,
 };
 use crate::domains::operations::mandatory_fix_guide::{
-    cause_guide, definition_href, describe, Fix, ALERT_INTAKE_HREF, CAUSE_GUIDES, SCOPE_HREF,
+    cause_guide, describe, Fix, ALERT_INTAKE_HREF, CAUSE_GUIDES, SCOPE_HREF,
 };
 use crate::domains::operations::mandatory_readiness_api::{
     add_open_alerts, console_summary, fetch_core_readiness, offline_response, CoreServiceTokens,
@@ -155,11 +155,14 @@ async fn offline_answer_is_labelled_and_carries_no_live_numbers() -> Result<(), 
 }
 
 #[test]
-fn a_control_carries_its_unchecked_critical_alerts_only_when_they_were_read() {
+fn a_control_carries_its_unchecked_alerts_only_when_they_were_read() {
     let controls = json!({ "controls": [{ "control_id": "fdai.mon.al-14" }, { "control_id": "fdai.mon.al-01" }] });
     let alerts = json!([{ "category": "fdai.mon.al-14" }, { "category": "fdai.mon.al-14", "observation": "x [actor=a; also_controls=al-01,zz]" }, { "category": "other" }]);
     let mut body = controls.clone();
-    add_open_alerts(&mut body, &json!({ "measurement_status": "measured", "alerts": alerts }));
+    let high = json!([{ "category": "fdai.mon.al-01", "target_deleted": true }]);
+    add_open_alerts(&mut body, &json!({ "measurement_status": "measured", "alerts": alerts, "watch_alerts": high }));
+    assert_eq!((&body["controls"][0]["open_high_alerts"], &body["controls"][1]["open_high_alerts"]), (&json!(0), &json!(1)));
+    assert_eq!((&body["controls"][0]["open_deleted_target_alerts"], &body["controls"][1]["open_deleted_target_alerts"]), (&json!(0), &json!(1)));
     assert_eq!(body["controls"][0]["open_critical_alerts"], 2);
     assert_eq!(body["controls"][1]["open_critical_alerts"], 1, "named by the alert of another control");
     let mut unread = controls.clone();
@@ -272,12 +275,15 @@ fn fixes_follow_the_agreed_destinations() {
         ("telemetry_silence_azureactivity", Fix::Scope),
         ("webhook_auth_not_configured", Fix::AlertIntake),
         ("alert_intake_event_hub_disconnected", Fix::AlertIntake),
-        ("empty_allowed_key_callers", Fix::Definition),
+        ("empty_allowed_key_callers", Fix::Setup("work")),
+        ("empty_allowed_egress_allowlist", Fix::Setup("egress")),
+        ("kudu_artifact_probe_disabled_by_policy", Fix::Environment),
+        ("empty_kv_caller_baseline", Fix::Learned),
     ] {
         assert_eq!(cause_guide(code).map(|g| g.fix), Some(fix), "{code}");
     }
     for code in [
-        "observer_disabled_by_policy",
+        "policy_file_load_failed",
         "prereq_entra_p2_identity_protection",
         "telemetry_silence_auditlogs",
     ] {
@@ -292,7 +298,6 @@ fn fixes_follow_the_agreed_destinations() {
     let unknown = describe(
         "brand_new_code",
         &json!({"remediation_en": "Do X", "remediation_ko": "X 하기"}),
-        None,
     );
     assert_eq!(unknown["fix"]["kind"], "instruction");
     assert_eq!(unknown["fix"]["copy_ko"], "X 하기");
@@ -300,13 +305,15 @@ fn fixes_follow_the_agreed_destinations() {
         .as_str()
         .unwrap_or_default()
         .is_empty());
-    let entra = describe("telemetry_silence_auditlogs", &json!({}), None);
+    let entra = describe("telemetry_silence_auditlogs", &json!({}));
     assert_eq!(entra["fix"]["href"], "https://entra.microsoft.com/");
-    assert_eq!(
-        definition_href("fdai.mon.al-24"),
-        "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24"
-    );
-    assert!(!definition_href("x&y=\"><b>").contains(['"', '<', '>']));
+    // Each link names a setting that the rules screen has.
+    let setups = include_str!("../../../../templates/governance/scripts/rules/08b-setup.js");
+    for guide in CAUSE_GUIDES {
+        if let Fix::Setup(id) = guide.fix {
+            assert!(setups.contains(&format!("{{ id: \"{id}\"")), "{}", guide.code);
+        }
+    }
 }
 
 #[test]
@@ -406,7 +413,7 @@ fn summary_counts_working_controls_and_ranks_causes_by_impact() {
         causes[0]["title_en"],
         "No logs arrived in the last 24 hours: AuditLogs"
     );
-    assert_eq!(causes[1]["fix"]["href"], definition_href("fdai.mon.al-03"));
+    assert_eq!(causes[1]["fix"]["href"], "/governance/rules?tab=watch&item=setup:work");
     // A prerequisite that stops nothing is a note, not a cause.
     assert_eq!(summary["notes"].as_array().map(Vec::len), Some(1));
 }

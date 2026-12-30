@@ -167,8 +167,13 @@ async fn an_authorized_resource_group_scope_is_kept_and_is_not_full_coverage() {
     let src = ArmScript::new(vec![("eventtypes", Ok(json!({ "value": [event("a/b/write", "Succeeded", json!({}))] })))]);
     let out = read(&src, Some(vec![String::from("rg-a"), String::from("rg-b")])).await;
     assert_eq!(out.subscriptions.get(SUB), Some(&DirectReadState::Scoped));
-    assert_eq!(out.rows.len(), 1);
-    assert!(src.paths()[0].contains("resourceGroupName%20eq%20%27rg-a%27%20or%20"));
+    assert_eq!(out.rows.len(), 2);
+    // Azure refuses parentheses, and without them it ignores every group but the first.
+    let paths = src.paths();
+    assert_eq!(paths.len(), 2);
+    for (path, group) in paths.iter().zip(["rg-a", "rg-b"]) {
+        assert!(path.ends_with(&format!("%20and%20resourceGroupName%20eq%20%27{group}%27")), "{path}");
+    }
 
     let injected = ArmScript::new(vec![]);
     let out = read(&injected, Some(vec![String::from("rg' or 1 eq 1")])).await;
@@ -435,4 +440,10 @@ fn a_request_is_never_borrowed_from_another_operation() {
         end(4, ("c-1", "o-2")),
     ];
     assert_eq!(build(two), vec![OWNER, READER]);
+}
+
+#[test]
+fn a_deletion_keeps_the_id_of_the_operation_it_belongs_to() {
+    let rows = rows_of(&[minute("Microsoft.Network/networkInterfaces/delete", "Succeeded", "", 1, ("c-1", "o1"))], Some(5));
+    assert_eq!(map_activity_rows_to_arm_events(&rows.rows, T0)[0].correlation_id, "c-1");
 }

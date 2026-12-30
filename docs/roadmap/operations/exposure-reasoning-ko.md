@@ -16,8 +16,8 @@ translation_revised: 2026-12-25
 > 병합되지 않았고, 제품은 현재 Rust입니다. 아래의 모든 구성 요소는 계획이며 다음 단계는 P0입니다.
 > [구현 원장](../../roadmap-implementation/operations/exposure-reasoning.md)을 참고하세요.
 
-> **범위:** 이 설계는 shadow 전용입니다. 실행, 승인, 규칙 승격 권한을 부여하지 않으며 어떤 것도
-> 자동으로 승격하거나 배포하지 않습니다.
+> **범위:** 이 설계는 shadow 전용입니다. 실행, 승인, 규칙 실제 적용 전환 권한을 부여하지 않으며 어떤 것도
+> 자동으로 실제 적용으로 전환하거나 배포하지 않습니다.
 > [AI 자동화 공격형 노출 방어](ai-offensive-exposure-defense-ko.md)는 공격 속도와 로그인 공격의
 > 경제성을 모델링해 탐지와 차단에 대응시키는 문서이고, 이 문서는 증거로 확인한 하나의 구성 경로가
 > 검토된 보안 불변식을 위반하는지를 묻습니다.
@@ -35,10 +35,10 @@ Secured ObjectSet from the ontology instance store
   -> inert report signals and review candidates
 ```
 
-- **T0(결정론적 규칙):** 생성한 Rego가 아니라 범위가 제한된 타입 지정 predicate interpreter를
+- **T0(정해진 규칙):** 생성한 Rego가 아니라 범위가 제한된 타입 지정 predicate interpreter를
   사용합니다. 따라서 후보 표현식은 실행할 수 없고 독립적으로 테스트할 수 있습니다.
 - **T1(구조 유사도):** 검토된 메커니즘을 제안합니다.
-- **T2(근거가 있는 모델 추론):** 비활성 predicate를 제안합니다. 결정론적 verifier만 후보를 이후
+- **T2(근거가 있는 모델 추론):** 비활성 predicate를 제안합니다. 규칙 기반 verifier만 후보를 이후
   검토 대상으로 받아들일 수 있습니다.
 
 이 설계는 모델링한 불변식의 위반을 탐지하며, 알려지지 않은 모든 취약점을 탐지하지 않습니다.
@@ -115,7 +115,7 @@ Corpus는 다음 경계도 포함해야 합니다.
 P0-P5 다음의 질문은 "행위자가 증거로 확인한 capability를 조합해 승인된 constraint를 위반하는
 effect를 만들 수 있는가?"입니다. 탐색 공간은 리소스, 정책, ID, 시간에 걸쳐 열려 있습니다. 유한한
 scenario catalog는 이를 모두 열거하거나 알려지지 않은 약점이 없음을 증명할 수 없습니다. 따라서
-이 설계는 이름 있는 case의 일치에만 의존하지 않고 검토된 의미를 조합하며, 결정론적 검증은 그대로
+이 설계는 이름 있는 case의 일치에만 의존하지 않고 검토된 의미를 조합하며, 규칙 기반 검증은 그대로
 유지합니다.
 
 ### Semantic kernel
@@ -142,7 +142,7 @@ policy, time이 호환되는 전이만 연결합니다. Source별 평가기는 �
 inheritance, token 의미를 유지하며, 한 서비스의 authorization 규칙이 다른 서비스의 규칙을 대신할
 수 없습니다. 가능한 capability는 그것이 사용됐다는 증거가 아닙니다.
 
-예를 들어 개발 입력의 제어, 해당 artifact의 production workload 승격, 그 workload의 보호 데이터
+예를 들어 개발 입력의 제어, 해당 artifact의 production workload 실제 적용 전환, 그 workload의 보호 데이터
 접근은 일치하는 scenario id 없이도 의도하지 않은 경로로 조합될 수 있습니다. 각 전이에는 행위자
 제어, 승인 경계, 실제 identity 사용, 유효 permission의 증거가 여전히 필요합니다. 공유 identity나
 topology만으로는 경로를 입증하지 못합니다.
@@ -234,7 +234,7 @@ proof search, benchmark 점수, 모델 합의는 완전성, zero-day 발견, liv
   boolean과 호환되지 않는 lane authority는 거부합니다. Provider가 보고한 UI 설정은 관측 사실이며,
   승인된 desired policy가 아닙니다.
 
-### 런타임 바인딩
+### 런타임 연결
 
 진단은 ontology instance store가 발급한 object set을 읽는, 읽기 전용의 source 파생 function으로
 계획합니다. Planning model은 호출하지 않습니다. Heimdall과 Bragi는 관측과 표시를 위해 호출할 수
@@ -326,9 +326,9 @@ T2는 기본적으로 비활성이며 T0가 해결하지 못한 경우에만 실
 검토한 prompt가 필요합니다. 호출은 순차적이고 deadline이 있으며 자동으로 재시도하지 않습니다. Node
 kind와 plane, Boolean 사실, hash한 node identity, 불투명 인용만 보내고 resource id와 hostname은
 보내지 않습니다. 크기를 넘거나 잘린 답, tool 시도, 지원하지 않는 인용, snapshot drift, 모델 불일치는
-거부하며, 결정론적 interpreter가 동결한 증거에 대해 predicate를 확인합니다.
+거부하며, 규칙 기반 interpreter가 동결한 증거에 대해 predicate를 확인합니다.
 
-허용된 결과는 비활성 후보이며, 승격된 규칙이나 확인된 결함이 아닙니다. 검토와 권위 있는 승격
+허용된 결과는 비활성 후보이며, 실제 적용으로 전환된 규칙이나 확인된 결함이 아닙니다. 검토와 권위 있는 실제 적용 전환
 registry는 별도로 남습니다.
 
 ## 통합과 담당 체계

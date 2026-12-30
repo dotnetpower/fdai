@@ -7,6 +7,11 @@
   const t = (ko, en) => parts().tx(ko, en);
   const words = (v) => (v && typeof v === "object" ? (v.at !== undefined ? when(v.at) : t(v.ko, v.en)) : v ?? "");
   const when = (secs) => window.fdaiOutboundPaths?.when(secs, true) || "";
+  const seen = (times) => {
+    if (!times) return "";
+    const [first, last] = times.map(when);
+    return first === last ? ` · ${first}` : ` · ${first} ~ ${last}`;
+  };
   const src = { status: "idle", data: null, error: null, run: 0 };
   const file = { hours: 24, run: 0 };
 
@@ -122,7 +127,7 @@
       sections: [c.items?.length ? {
         title: words(c.items_title),
         count: String(c.items.length),
-        list: c.items.map((i) => ({ name: words(i.name), sub: words(i.sub), badge: i.state ? mark(i.state) : null })),
+        list: c.items.map((i) => ({ name: words(i.name), sub: words(i.sub) + seen(i.seen), badge: i.badge ? { text: words(i.badge.text), tone: i.badge.tone } : null })),
       } : null].filter(Boolean),
       next: {
         text: calm ? t("할 일은 없습니다.", "Nothing needs to be done.") : "",

@@ -73,13 +73,22 @@ pub(super) fn wants_service_health_tool(prompt: &str) -> bool {
         "azure 장애",
         "애저 장애",
         "azure outage",
+        // The names of these alerts in the Console, so a question about one of them finds it.
+        "azure 서비스 장애",
+        "애저 서비스 장애",
+        "azure service outage",
+        "azure 서비스 공지",
+        "azure service advisory",
+        "azure 예정 점검",
+        "azure 조치 요청",
+        "azure action required",
         "service issue",
         "planned maintenance",
         "계획된 유지",
         "health advisory",
         "security advisory",
         "security advisories",
-        "보안 권고",
+        "보안 공지",
     ]
     .iter()
     .any(|k| lc.contains(k))
@@ -223,7 +232,7 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
         }
         out.tool_cards.push(json!({
             "tool": "network_deep_posture_analyzer",
-            "title": "네트워크 · CIDR · NSG · PE 결정론적 심층 분석",
+            "title": "네트워크 · CIDR · NSG · PE 규칙 기반 심층 분석",
             "status": "done",
             "duration_ms": net_ms,
             "summary": format!(
@@ -337,7 +346,7 @@ pub(super) fn build_session_insight(
             .count();
         let bad_pods = k8s.pods.iter().filter(|p| !p.healthy).count();
         findings.push(format!(
-            "AKS/Kubernetes 실측: 클러스터 {}개 (Running {} · Stopped {}) · Pod {}개 (이상 {}개) · Warning 이벤트 {}건",
+            "AKS: 클러스터 {}개 (실행 중 {} · 중지 {}) · Pod {}개 (이상 {}개) · Warning 이벤트 {}건",
             k8s.clusters.len(),
             run_c,
             stop_c,
@@ -348,7 +357,7 @@ pub(super) fn build_session_insight(
     }
     if let Some(net) = tools.network_report.as_ref() {
         findings.push(format!(
-            "네트워크 심층 분석: VNet {}건(CIDR 겹침 {}쌍) · NSG SSH/RDP 인터넷 개방 {}건 · PE 실패 {}/연결끊김 {}/타구독 {}",
+            "네트워크: VNet {}건(CIDR 겹침 {}쌍) · NSG SSH/RDP 인터넷 개방 {}건 · PE 실패 {}/연결끊김 {}/타구독 {}",
             net.vnets_total,
             net.cidr_overlaps.len(),
             net.ssh_rdp_internet_open_count,
@@ -359,7 +368,7 @@ pub(super) fn build_session_insight(
     }
     if let Some(db_ev) = ev {
         findings.push(format!(
-            "온톨로지 스냅샷 실측: 전체 {}건({}개 유형) · 실패 {}건 · 중지/할당해제 {}건 · 최근 24h 변경 {}건",
+            "수집한 리소스: 전체 {}건({}개 유형) · 실패 {}건 · 중지/할당해제 {}건 · 최근 24h 변경 {}건",
             db_ev.resources_total,
             db_ev.resource_type_counts.len(),
             db_ev.failed_resources_total,
@@ -367,35 +376,32 @@ pub(super) fn build_session_insight(
             db_ev.resources_updated_24h
         ));
     }
+    // Nothing was read, so nothing can be confirmed by the records.
+    let is_empty = findings.is_empty() && tools.tool_cards.is_empty();
+    let epistemic_mode = if epistemic_mode == "ungrounded_general" || (epistemic_mode == "observed_fact" && is_empty) { "no_records" } else { epistemic_mode };
     let epistemic_ko = match epistemic_mode {
-        "verified_absence" => "실측 부재 확인 (0건)",
-        "ontology_inference" => "온톨로지 기반 추론",
-        "ontology_forecast" => "온톨로지 · 추세 기반 예측",
-        _ => "실측 관측 사실",
+        "no_records" => "확인된 기록 없음",
+        "verified_absence" => "해당 기록 없음을 확인",
+        "ontology_inference" => "기록으로 추론",
+        "ontology_forecast" => "추세로 예측",
+        _ => "기록으로 확인",
     };
     let verify_ko = match v_status {
-        "v_claim_passed" | "verified" => "근거 대조 통과",
-        "v_claim_retried_passed" => "재확인 보완 통과",
-        "fail_closed_verified_evidence" => "확인된 자료 요약 적용",
-        "denied_read_only" => "조회 전용 차단",
-        "l0_meta_grounded" => "내장 지식 근거 확인",
-        "l0_meta_grounded_ops_unavailable" => "내장 지식 안내 (원장 미연결)",
-        _ => "실측 확인",
-    };
-    let tool_summary_ko = if !tools.tool_cards.is_empty() {
-        format!("보조 분석 도구 {}건", tools.tool_cards.len())
-    } else if ev.is_some() {
-        String::from("온톨로지 원장 직접 조회")
-    } else {
-        String::from("도구 실행 없음")
+        "v_claim_passed" | "verified" => "대조 통과",
+        "v_claim_retried_passed" => "고쳐 쓴 뒤 대조 통과",
+        "fail_closed_verified_evidence" => "확인된 기록만 표시",
+        "denied_read_only" => "변경은 실행하지 않음",
+        "l0_meta_grounded" => "제품 안내 기준",
+        "l0_meta_grounded_ops_unavailable" => "제품 안내 기준, 기록 연결 안 됨",
+        _ => "대조하지 않음",
     };
     json!({
-        "headline": format!("{epistemic_ko} · {verify_ko} · {tool_summary_ko}"),
+        "headline": if epistemic_mode == "no_records" { String::from(epistemic_ko) } else { format!("{epistemic_ko} · {verify_ko}") },
         "epistemic_mode": epistemic_mode,
         "verification_status": v_status,
         "tools_executed": tools.tool_cards,
         "key_findings": findings,
-        "coverage_note": "로컬 PostgreSQL 온톨로지 원장 + 결정론적 Pure-Rust 분석기 기준 (미수집 지표는 0 대체 금지, 조회 전용 경계 유지)",
+        "coverage_note": "FDAI가 수집해 둔 기록을 기준으로 했습니다. 수집하지 않은 값은 0으로 바꾸지 않습니다.",
         "memory_status": {
             "version": tools.memory_version,
             "read_before_write": true,
@@ -595,7 +601,7 @@ pub(super) fn try_build_t0_deterministic_fast_path(
             let blk = k8s.to_evidence_block(&req.prompt);
             if !blk.is_empty() {
                 let md = format!(
-                    "### T0 결정론 즉답: AKS · Kubernetes 워크로드 실측 (LLM 호출 0회)\n\n```text\n{blk}\n```"
+                    "### T0 규칙 기반 즉답: AKS · Kubernetes 워크로드 실측 (LLM 호출 0회)\n\n```text\n{blk}\n```"
                 );
                 return Some((md, "observed_fact"));
             }
@@ -626,7 +632,7 @@ pub(super) fn try_build_t0_deterministic_fast_path(
                 )
             } else {
                 format!(
-                    "### T0 결정론 즉답: 온톨로지 실시간 스냅샷 (LLM 호출 0회)\n\n\
+                    "### T0 규칙 기반 즉답: 온톨로지 실시간 스냅샷 (LLM 호출 0회)\n\n\
                      | 지표 | 실측값 |\n\
                      | --- | ---: |\n\
                      | 전체 온톨로지 리소스 | {}건 ({}개 유형) |\n\

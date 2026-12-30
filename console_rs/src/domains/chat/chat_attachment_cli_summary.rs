@@ -489,9 +489,9 @@ pub(super) fn render_cli_log_summary_markdown(
             s.extended_148_findings_count,
             s.bitemporal_edges_count,
             if is_critical {
-                "**긴급(Critical) 다중 플레인 침해·킬체인 징후 탐지 — 즉시 격리·조치 권고**"
+                "**긴급(Critical) 다중 플레인 침해·킬체인 징후 탐지 — 즉시 격리·조치 권장 사항**"
             } else if analysis.entra_signals_emitted > 0 {
-                "**의심 보안 활동 탐지 — 우선 트리아지 권고**"
+                "**의심 보안 활동 탐지 — 우선 트리아지 권장 사항**"
             } else {
                 "**선택 구간에서 고신뢰 공격 패턴 미탐지**"
             }
@@ -554,7 +554,7 @@ pub(super) fn render_cli_log_summary_markdown(
         md.push_str(if english {
             "**Immediate Containment Checklist (Read-Only Advisory · HIL approval required for mutations):**\n"
         } else {
-            "**즉시 대응 체크리스트 (조회 전용 권고 · 실제 변경은 HIL 승인 필요):**\n"
+            "**즉시 대응 체크리스트 (조회 전용 권장 사항 · 실제 변경은 HIL 승인 필요):**\n"
         });
         for item in &s.remediation_checklist {
             md.push_str(&format!("- [ ] {item}\n"));

@@ -28,7 +28,7 @@ const TITLES_KO: Record<Action, string> = {
   register: "새 릴리스 등록 (Register release)",
   publish: "DEV 채널 서명 및 발행 (Publish to DEV)",
   contribute: "수동 채널 추가 (Add to channel)",
-  promote: "다음 단계로 채널 승격 (Promote stage)",
+  promote: "다음 채널로 전환 (Promote stage)",
   recall: "릴리스 긴급 회수 (Recall release)",
   renew: "카탈로그 유효기간 갱신 (Renew catalog freshness)",
 };
@@ -43,7 +43,7 @@ const DEFAULT_REASONS: Record<Action, { en: string; ko: string }> = {
   },
   promote: {
     en: "Operator-requested stage promotion; independent canary evidence is not provided by this Hub",
-    ko: "운영자가 요청한 단계 승격. 독립적인 카나리 관찰 근거는 이 허브에서 제공하지 않음",
+    ko: "운영자가 요청한 단계 단계 전환. 독립적인 카나리 관찰 근거는 이 허브에서 제공하지 않음",
   },
   contribute: {
     en: "Curated manual channel eligibility addition",
@@ -61,7 +61,7 @@ const DEFAULT_REASONS: Record<Action, { en: string; ko: string }> = {
 const ACTION_LABELS_KO: Record<string, string> = {
   register: "릴리스 초안 등록 (register)",
   publish: "DEV 서명 및 발행 (publish)",
-  contribute: "채널 승격/추가 (contribute)",
+  contribute: "다음 채널로 전환/추가 (contribute)",
   recall: "릴리스 회수 (recall)",
   recall_capability: "특정 기능 긴급 리콜 (recall_capability)",
   lift_capability: "기능 리콜 해제 (lift_capability)",
@@ -366,7 +366,7 @@ function Confirm({ pending, catalog, locale, registration, setRegistration, clos
       )}
       {action === "publish" && <p>{t("Sign the exact manifest with the development key and add it to DEV. This does not establish production trust.", "매니페스트를 개발용 서명 키로 전자서명하고 DEV 채널에 발행합니다.")}</p>}
       {action === "promote" && transition && <>
-        <p>{t(`Run the server-side promotion pipeline from ${transition.sourceChannel} to ${transition.targetChannel}. Source membership, active recalls, labels, soak time, and timeouts are verified atomically.`, `서버 측 승격 파이프라인을 통해 ${transition.sourceChannel}에서 ${transition.targetChannel} 채널로 승격합니다. 원본 소속, 기능 리콜 여부, Stencil 레이블, 안정화 시간을 원자적으로 검증합니다.`)}</p>
+        <p>{t(`Run the server-side promotion pipeline from ${transition.sourceChannel} to ${transition.targetChannel}. Source membership, active recalls, labels, soak time, and timeouts are verified atomically.`, `서버 측 단계 전환 파이프라인을 통해 ${transition.sourceChannel}에서 ${transition.targetChannel} 채널로 전환합니다. 원본 소속, 기능 리콜 여부, Stencil 레이블, 안정화 시간을 원자적으로 검증합니다.`)}</p>
         <label>{t("Verified gate labels (comma-separated)", "검증된 게이트 레이블 (쉼표 구분)")}<input value={labelsInput} onInput={(e) => setLabelsInput(e.currentTarget.value)} /></label>
         <label>{t("Observed stage soak (seconds)", "관찰된 단계 안정화 시간 (초)")}<input type="number" min="0" step="1" value={soakSeconds} onInput={(e) => setSoakSeconds(e.currentTarget.value)} /></label>
       </>}
@@ -439,13 +439,13 @@ const CHANNEL_GUARDRAILS: Record<string, { tier: string; tier_ko: string; policy
     tier: "Canary / Staging ring",
     tier_ko: "2단계: 카나리·스테이징 링",
     policy: "Requires DEV membership, zero active capability recalls, and verified Stencil labels",
-    policy_ko: "DEV 소속 · 활성 기능 리콜 0건 · Stencil 검증 레이블 충족 시 승격",
+    policy_ko: "DEV 소속 · 활성 기능 리콜 0건 · Stencil 검증 레이블 충족 시 단계 전환",
   },
   RELEASE: {
     tier: "Production ring",
     tier_ko: "3단계: 운영(Production) 링",
     policy: "Requires RELEASE_CANDIDATE soak, healthy canary quorum, and full recall clearance",
-    policy_ko: "RC 안정화 통과 · 카나리 정상 확인 · 모든 리콜 무결성 검증 완료 후 승격",
+    policy_ko: "RC 안정화 통과 · 카나리 정상 확인 · 모든 리콜 무결성 검증 완료 후 단계 전환",
   },
 };
 
@@ -480,7 +480,7 @@ export function Channels({ catalog, locale = "en" }: { catalog: Catalog; locale?
           return <p key={id}><a href={editionReleasePath(id)}>Release {id}</a> {states.get(id) === "recalled" ? t(" / Recalled", " / 회수됨") : ""} {st ? <span class="stencil-chip">{st.stencil_id} · {st.enabled_workloads.length}w/{st.enabled_panel_ids.length}m</span> : <span class="stencil-chip">{t("Stencil metadata not provided", "Stencil 정보 없음")}</span>}</p>;
         })}
         {hasMissingStencil && <p><small>{t("Stencil information does not determine channel membership.", "Stencil 정보 유무와 채널 소속은 별개입니다.")}</small></p>}
-        {!members.length && <p>{t("No releases added.", "아직 이 채널에 승격·추가된 릴리스가 없습니다.")}</p>}
+        {!members.length && <p>{t("No releases added.", "아직 이 채널에 단계 전환·추가된 릴리스가 없습니다.")}</p>}
       </section>;
     })}</div><p>{t("Channel membership is eligibility, not permission to deploy. Installation constraints remain authoritative.", "채널 소속은 배포 자격(Eligibility)을 의미하며, 실제 클러스터 적용 시점과 제약 조건은 각 설치본(Installation) 정책이 결정합니다.")}</p>
   </>;
@@ -611,7 +611,7 @@ function CapabilityRecallControl({
           : capAction === "recall"
           ? t(
               `Capability '${capTarget}' recalled. Releases declaring '${capTarget}' are now blocked from promotion.`,
-              `기능 '${capTarget}'에 긴급 리콜이 발령되었습니다. 이 기능을 포함한 릴리스만 승격이 정밀 차단되며 경량 에디션은 정상 통과합니다.`,
+              `기능 '${capTarget}'에 긴급 리콜이 발령되었습니다. 이 기능을 포함한 릴리스만 단계 전환이 정밀 차단되며 경량 에디션은 정상 통과합니다.`,
             )
           : t(
               `Capability '${capTarget}' recall lifted by Release ${liftingReleaseId}.`,
@@ -634,7 +634,7 @@ function CapabilityRecallControl({
       <p>
         {t(
           "Recall a specific workload or agent loop (for example isolated-executor, remediation-execution, or document-ingestion) without recalling unaffected lightweight Releases such as lite-observe-alert.",
-          "전체 릴리스를 폐기하지 않고 문제가 생긴 특정 기능·컨테이너만 정밀 차단합니다. 해당 기능을 쓰지 않는 경량 에디션(lite-observe-alert)은 중단 없이 정상 승격됩니다.",
+          "전체 릴리스를 폐기하지 않고 문제가 생긴 특정 기능·컨테이너만 정밀 차단합니다. 해당 기능을 쓰지 않는 경량 에디션(lite-observe-alert)은 중단 없이 정상 다음 단계로 전환됩니다.",
         )}
       </p>
       <div class="preset-metrics" style="margin-bottom: 12px;">
@@ -685,7 +685,7 @@ function CapabilityRecallControl({
               value={capAction}
               onChange={(e) => setCapAction(e.currentTarget.value as "recall" | "lift")}
             >
-              <option value="recall">{t("Recall capability (Block promotion of dependent Releases)", "기능 리콜 발령 (이 기능을 포함한 릴리스의 승격 차단)")}</option>
+              <option value="recall">{t("Recall capability (Block promotion of dependent Releases)", "기능 리콜 발령 (이 기능을 포함한 릴리스의 단계 전환 차단)")}</option>
               <option value="lift">{t("Lift capability recall (Requires published lifting Release)", "기능 리콜 해제 (수정된 발행 릴리스 지정)")}</option>
             </select>
           </label>
@@ -847,7 +847,7 @@ function EntraSignInDialog({
         <p>
           {t(
             "Bind your Microsoft Entra ID identity so every Release registration, DEV publication, stage promotion, and capability recall is attributed to your account.",
-            "Microsoft Entra ID 계정으로 로그인하면 릴리스 등록, DEV 전자서명 발행, 단계 승격, 긴급 기능 리콜 등 모든 감사 이력(Activity)에 귀하의 Entra ID 신원이 기록됩니다.",
+            "Microsoft Entra ID 계정으로 로그인하면 릴리스 등록, DEV 전자서명 발행, 단계 단계 전환, 긴급 기능 리콜 등 모든 감사 이력(Activity)에 귀하의 Entra ID 신원이 기록됩니다.",
           )}
         </p>
       </header>
@@ -1178,19 +1178,19 @@ export function App() {
       setNotice(observed
         ?
         locale === "ko"
-          ? `원클릭 승격 완료: 릴리스 ${rel.id} 버전이 ${transition.sourceChannel} -> ${transition.targetChannel} 단계로 즉시 승격되었습니다.`
+          ? `원클릭 단계 전환 완료: 릴리스 ${rel.id} 버전이 ${transition.sourceChannel} -> ${transition.targetChannel} 단계로 즉시 다음 단계로 전환되었습니다.`
           : `1-Click promotion complete: Release ${rel.id} promoted from ${transition.sourceChannel} to ${transition.targetChannel}.`
         : t("Promotion outcome unconfirmed by catalog readback. Review activity and refresh before another action.",
-          "카탈로그 재조회에서 승격 결과를 확인하지 못했습니다. 다른 작업 전에 활동 이력을 검토하고 새로고침하세요."));
+          "카탈로그 재조회에서 단계 전환 결과를 확인하지 못했습니다. 다른 작업 전에 활동 이력을 검토하고 새로고침하세요."));
       heading.current?.focus();
     } catch (failure) {
       setUncertain(attemptedWrite);
       setActionError(catalogRecovery(failure, locale));
       setNotice(attemptedWrite
         ? t("Promotion outcome unconfirmed. Read the catalog and activity before another action.",
-          "승격 결과를 확인하지 못했습니다. 다른 작업 전에 카탈로그와 활동 이력을 조회하세요.")
+          "단계 전환 결과를 확인하지 못했습니다. 다른 작업 전에 카탈로그와 활동 이력을 조회하세요.")
         : t("No promotion was attempted because the current release could not be verified.",
-          "현재 릴리스를 확인하지 못해 승격을 시도하지 않았습니다."));
+          "현재 릴리스를 확인하지 못해 단계 전환을 시도하지 않았습니다."));
     } finally {
       setQuickCreating(false);
     }
@@ -1408,7 +1408,7 @@ export function App() {
         : t("Use Refresh catalog to retry.", "새로고침을 눌러 다시 시도하세요.")}</p>}
       {readOnly && !error && <p class="note">{t(
         "This account is view-only. Creating, publishing, promoting, and recalling releases are left to operators.",
-        "조회 전용 계정입니다. 릴리스 생성, 발행, 승격, 회수는 운영자만 할 수 있습니다.",
+        "조회 전용 계정입니다. 릴리스 생성, 발행, 단계 전환, 회수는 운영자만 할 수 있습니다.",
       )}</p>}
       {actionError && <p class="error" role="alert">Action not completed or verified: {actionError} Refresh the catalog and review activity before another action.</p>}
       {notice && <p role={uncertain ? "alert" : "status"} class={error || uncertain ? "warning" : "success"}>{notice}</p>}
@@ -1574,7 +1574,7 @@ export function App() {
                         <span>→</span>
                         <span class={`stage-pill ${inProd ? "done" : ""}`}>RELEASE</span>
                       </div>
-                      <span class="row-next" aria-hidden="true">{readOnly ? t("View details ->", "상세 보기 ->") : t("View details & promote ->", "상세 보기 및 승격 ->")}</span>
+                      <span class="row-next" aria-hidden="true">{readOnly ? t("View details ->", "상세 보기 ->") : t("View details & promote ->", "상세 보기 및 단계 전환 ->")}</span>
                     </a>;
                   })}</div>
                 </details>
@@ -1583,7 +1583,7 @@ export function App() {
           </>           : route === "/deployment-requests" || route === "/customer-installations" ? null
           : route === "/stencils" ? builder
           : route === "/channels" ? <Channels catalog={catalog} locale={locale} />
-          : route === "/activity" ? <><h1>{t("Activity", "변경 및 감사 이력 (Activity)")}</h1><p>{t("Transactional publication changes, newest first. Development attribution is not a production audit guarantee.", "릴리스 등록, 서명 발행, 단계 승격, 기능 리콜 등 모든 카탈로그 트랜잭션 이력을 최신순으로 표시합니다.")}</p><Activity catalog={catalog} locale={locale} /></>
+          : route === "/activity" ? <><h1>{t("Activity", "변경 및 감사 이력 (Activity)")}</h1><p>{t("Transactional publication changes, newest first. Development attribution is not a production audit guarantee.", "릴리스 등록, 서명 발행, 단계 단계 전환, 기능 리콜 등 모든 카탈로그 트랜잭션 이력을 최신순으로 표시합니다.")}</p><Activity catalog={catalog} locale={locale} /></>
           : route === "/trust" ? <>
             <h1>{t("Catalog trust", "서명 신뢰 및 긴급 기능 리콜 (Catalog Trust)")}</h1><p>{t("Verify exact export bytes and every published manifest before Lifecycle planning.", "카탈로그 Export 서명 핀 검증, 유효기간 갱신, 그리고 특정 결함 기능만 정밀 차단하는 Apollo Surgical Recall을 관리합니다.")}</p>
             <section><h2>{t("Development verification boundary", "카탈로그 전자서명 및 Export 핀 정보")}</h2><p>{t("Published Release signatures are verified against the active development key on every read. Drafts are unsigned. Channels and recalls are development metadata, not signed production catalog roles.", "발행된 릴리스는 읽을 때마다 현재 개발용 키로 서명을 검증합니다. 초안에는 서명이 없습니다. 채널과 리콜은 개발용 메타데이터이며 프로덕션용 서명 카탈로그 역할이 아닙니다.")}</p>

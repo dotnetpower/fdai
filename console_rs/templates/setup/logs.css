@@ -33,3 +33,7 @@ html[data-theme=dark] .ls-acts .main{color:#06231f}
 .ls-body select{font:inherit;width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--cs-hairline-strong);background:var(--cs-card);color:var(--cs-text)}
 .ls-copy{padding:6px 12px;font-size:13px}
 .ls-facts a{color:var(--cs-accent)}
+.ls-line .ls-amount{flex:none;width:132px;text-align:right}
+.ls-line .ls-amount input,.ls-text{font:inherit;width:100%;height:auto;margin:0;padding:8px 10px;border-radius:8px;border:1px solid var(--cs-hairline-strong);background:var(--cs-card);color:var(--cs-text)}
+.ls-line .ls-amount input{text-align:right}
+@media (max-width:480px){.ls-line .ls-amount{width:104px}}

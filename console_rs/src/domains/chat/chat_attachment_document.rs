@@ -8,7 +8,8 @@ use crate::repos::chat::LookupResult;
 use super::{extract_attachment_token_from_json, sanitize_attachment_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use fdai_domain_core::conversation_grounding::table_math::Table;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_PDF_PAGES: usize = 300;
 /// A record line stays whole or is left out, so a page is passed on in pieces of this size.
@@ -31,6 +32,12 @@ pub(super) struct AttachedDocument {
     /// Places in `parts` that matter for nearly every question, such as the first line of each error.
     #[serde(default)]
     pub(super) notable: BTreeSet<usize>,
+    /// The masked rows of a table for calculations.
+    #[serde(default)]
+    pub(super) table: Table,
+    /// The masked name of each address in the table, by the hash of the address.
+    #[serde(default)]
+    pub(super) masked: BTreeMap<String, String>,
 }
 
 /// `None` when the file is no document of a kind that is read here.

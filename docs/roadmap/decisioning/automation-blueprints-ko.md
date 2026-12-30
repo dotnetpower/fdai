@@ -14,7 +14,7 @@ translation_revised: 2026-10-19
 
 ## Design at a glance
 
-결정론적 aggregator는 completed-turn 근거를 정규화된 의도, principal, 리소스 범위,
+규칙 기반 aggregator는 completed-turn 근거를 정규화된 의도, principal, 리소스 범위,
 예약 등급으로 그룹합니다. Recurrence 임계값을 충족하고 권한 필드가 동일하며 모든
 결과가 성공하고 같은 키의 스케줄러 이력에 해결되지 않은 실패가 없어야 합니다.
 
@@ -94,7 +94,7 @@ zero 변경 도구를 가진 비활성화된, shadow-only 후보를 제출합니
 
 `AutomationBlueprintTextDrafter`는 2000-character 예산에서 `name`과 `prompt`만 반환합니다. 타입이 지정된
 출력은 컨트롤 character와 빈/oversized 텍스트를 거부합니다. 범위, 도구, 예약, 격리,
-전달, 자율성, risk는 결정론적 필드로 유지됩니다.
+전달, 자율성, risk는 규칙 기반 필드로 유지됩니다.
 
 ## 내구성, 만료, and 보존
 

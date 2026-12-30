@@ -198,7 +198,7 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
         "무결성 경고" => Some("Integrity Alert"),
         "강제 적용" => Some("Enforced"),
         "의도·온톨로지 기반 관측" => Some("Intent & Ontology-Grounded Observation"),
-        "결정론 우선 (T0/T1) · 비혼합" => Some("Deterministic-First (T0/T1) · Non-Mixed"),
+        "규칙 우선 (T0/T1) · 비혼합" => Some("Deterministic-First (T0/T1) · Non-Mixed"),
         "안전 자율성 · 7대 안전장치 · 승인/실행 분리" => {
             Some("Safe Autonomy · 7 Safeguards · Approver/Executor Split")
         }
@@ -377,14 +377,14 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
             ],
             "pantheon_control_stages": [
                 { "step": 1, "id": "observe", "agent": "Heimdall", "title_ko": "관측 · 온톨로지 수집", "title_en": "Observation & Ontology", "count": 462 },
-                { "step": 2, "id": "policy", "agent": "Forseti · Odin", "title_ko": "결정론 정책 평가 (T0/T1)", "title_en": "Deterministic Policy (T0/T1)", "count": 378 },
+                { "step": 2, "id": "policy", "agent": "Forseti · Odin", "title_ko": "규칙 기반 정책 평가 (T0/T1)", "title_en": "Deterministic Policy (T0/T1)", "count": 378 },
                 { "step": 3, "id": "risk_hil", "agent": "Forseti · Var", "title_ko": "위험 게이트 · 담당자 승인", "title_en": "Risk Gate & Human Approval", "count": 182, "pending_hil": 1 },
                 { "step": 4, "id": "verify_seal", "agent": "Vidar · Saga", "title_ko": "독립 검증 · 변경 불가 기록", "title_en": "Verification & WORM Audit", "count": 62, "sealed_total": 1084 }
             ],
             "safeguards_matrix": [
                 { "id": "SG-1", "name_ko": "중단 조건 (Stop Condition)", "name_en": "Stop Condition", "active": true },
                 { "id": "SG-2", "name_ko": "검증된 롤백 (Tested Rollback)", "name_en": "Tested Rollback", "active": true },
-                { "id": "SG-3", "name_ko": "영향 반경 제한 (Blast Radius)", "name_en": "Blast-Radius Limit", "active": true },
+                { "id": "SG-3", "name_ko": "영향 범위 제한 (Blast Radius)", "name_en": "Blast-Radius Limit", "active": true },
                 { "id": "SG-4", "name_ko": "사전 모의 실행 (Dry-Run)", "name_en": "Pre-Flight Dry-Run", "active": true },
                 { "id": "SG-5", "name_ko": "논리 대상 잠금 (Target Lock)", "name_en": "Logical Target Lock", "active": true },
                 { "id": "SG-6", "name_ko": "안정 멱등 키 (Idempotency Key)", "name_en": "Stable Idempotency Key", "active": true },
@@ -456,7 +456,7 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
             ],
             "fdai_principles": [
                 { "id": "P1-P2", "principle": "의도·온톨로지 기반 관측", "status": "준수 (Sample)", "tone": "live", "evidence": "148 assets · 312 ontology links · 42/42 coverage (100%)" },
-                { "id": "P4", "principle": "결정론 우선 (T0/T1) · 비혼합", "status": "준수 (Sample)", "tone": "live", "evidence": "99.1% deterministic rule handling · 4 active agent tiers" },
+                { "id": "P4", "principle": "규칙 우선 (T0/T1) · 비혼합", "status": "준수 (Sample)", "tone": "live", "evidence": "99.1% deterministic rule handling · 4 active agent tiers" },
                 { "id": "P7", "principle": "안전 자율성 · 7대 안전장치 · 승인/실행 분리", "status": "승인 경계 활성", "tone": "human", "evidence": "1 pending HIL (#8841 · no mutation before approval) · 100% split" },
                 { "id": "P6-P8", "principle": "독립 효과 검증 · 변경 불가 감사 체인", "status": "검증 완료", "tone": "live", "evidence": "42/42 independent effect verifications · 0 ledger gaps" },
                 { "id": "P9", "principle": "미측정 0 대체 금지 · 읽기 전용 경계", "status": "강제 적용", "tone": "live", "evidence": "External billing separated as uncollected · read_only=true" }
@@ -940,7 +940,7 @@ pub fn svg_pantheon_control_flow(data: &Value, lang: PdfLang) -> String {
         (
             2,
             "Forseti · Odin",
-            "결정론 정책 평가 (T0/T1)",
+            "규칙 기반 정책 평가 (T0/T1)",
             "Deterministic Policy (T0/T1)",
             0i64,
         ),
@@ -1087,7 +1087,7 @@ pub fn svg_isometric_architecture(data: &Value, lang: PdfLang) -> String {
         ),
         (
             "L2",
-            "결정론 T0/T1 정책 계층",
+            "규칙 기반 T0/T1 정책 계층",
             "Deterministic T0/T1 Control Layer",
             principles
                 .get(1)
@@ -1197,7 +1197,7 @@ pub fn svg_safeguards_framework(data: &Value, lang: PdfLang) -> String {
     let fallback = [
         ("SG-1", "중단 조건", "Stop Condition", true),
         ("SG-2", "검증된 롤백", "Tested Rollback", true),
-        ("SG-3", "영향 반경 제한", "Blast-Radius Limit", true),
+        ("SG-3", "영향 범위 제한", "Blast-Radius Limit", true),
         ("SG-4", "사전 모의 실행", "Pre-Flight Dry-Run", true),
         ("SG-5", "논리 대상 잠금", "Logical Target Lock", true),
         ("SG-6", "안정 멱등 키", "Idempotency Key", true),
@@ -1505,7 +1505,7 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
             if is_en {
                 "Promoted Workflow"
             } else {
-                "승격 워크플로"
+                "실제 적용 전환 워크플로"
             },
             rc.and_then(|v| v.get("a2"))
                 .and_then(Value::as_i64)
@@ -1565,7 +1565,7 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
     let l_title = if is_en {
         "A. Deterministic-First Trust Routing (T0 / T1 / T2)"
     } else {
-        "A. 결정론 우선 신뢰 라우팅 (T0 / T1 / T2)"
+        "A. 규칙 우선 신뢰 라우팅 (T0 / T1 / T2)"
     };
     let _ = write!(
         svg,
@@ -1588,7 +1588,7 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
         let det_lbl = if is_en {
             format!("Deterministic Share (T0+T1): {det_pct:.1}%")
         } else {
-            format!("결정론 처리 비중 (T0+T1): {det_pct:.1}%")
+            format!("규칙 기반 처리 비중 (T0+T1): {det_pct:.1}%")
         };
         let _ = write!(
             svg,
@@ -1601,7 +1601,7 @@ pub fn svg_trust_and_risk_classes(data: &Value, lang: PdfLang) -> String {
                 if is_en {
                     "Deterministic OPA Rules"
                 } else {
-                    "T0 결정론 OPA 규칙"
+                    "T0 규칙 기반 OPA 규칙"
                 },
                 t0,
                 "#1B3B6F",

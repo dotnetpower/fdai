@@ -21,8 +21,9 @@ GROUPS_IN_ORDER=(default foundation core services console hubs extensions securi
 group_members() {
   case "$1" in
     default) echo "core console" ;;
-    foundation) echo "fdai-contracts fdai-diagnostics fdai-domain-core fdai-ports fdai-adapter-postgres" \
+    foundation) echo "fdai-contracts fdai-diagnostics fdai-domain-core fdai-vulnerability-package fdai-ports fdai-adapter-postgres" \
       "fdai-adapter-kafka fdai-adapter-cloud fdai-pdf-extract fdai-table-vision fdai-xlsx-export" \
+      "fdai-report-studio" \
       "fdai-http-runtime" ;;
     core) echo "foundation fdai-core-control-plane fdai-operator-service" ;;
     services) echo "fdai-core-control-plane fdai-operator-service fdai-document-ingestion-api" \

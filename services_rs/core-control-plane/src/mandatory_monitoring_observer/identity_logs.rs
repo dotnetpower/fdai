@@ -94,11 +94,24 @@ const RISK: GraphQuery = GraphQuery {
     filter: "",
 };
 
+/// Whether an account is switched on, and since when its sign-ins count. One account, no other field.
+pub(super) const USER_STATE: &str = "?$select=accountEnabled,signInSessionsValidFromDateTime";
+pub(super) const APP_STATE: &str = "?$select=accountEnabled";
+
+fn is_account_state(path: &str) -> bool {
+    [("/v1.0/users/", USER_STATE), ("/v1.0/servicePrincipals/", APP_STATE)].iter().any(|(start, end)| {
+        path.strip_prefix(start).and_then(|rest| rest.strip_suffix(end)).is_some_and(|id| {
+            !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'@'))
+        })
+    })
+}
+
 /// Graph addresses this reader may use. Anything else is refused before a token is attached.
 pub fn validate_graph_path(path_and_query: &str) -> Result<(), &'static str> {
     let allowed = [&INTERACTIVE, &INTERACTIVE_V1, &DIRECTORY, &RISK]
         .iter()
         .any(|q| path_and_query.strip_prefix(q.path).is_some_and(|rest| rest.starts_with('?')));
+    let allowed = allowed || is_account_state(path_and_query);
     let odd = path_and_query.contains("..") || path_and_query.contains('#');
     if !allowed || odd || path_and_query.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("graph_path_not_allowed");
@@ -177,6 +190,8 @@ fn directory_row(record: &Value) -> Value {
         "ActorIp": text(record, "/initiatedBy/user/ipAddress"),
         "TargetId": text(record, "/targetResources/0/id"),
         "TargetName": text(record, "/targetResources/0/displayName"),
+        "ActorId": first_text(record, &["/initiatedBy/user/id", "/initiatedBy/app/servicePrincipalId"]),
+        "TargetAppId": record["additionalDetails"].as_array().into_iter().flatten().find(|d| d["key"] == "AppId").map(|d| text(d, "/value")).unwrap_or_default(),
         "Targets": record.get("targetResources").map(Value::to_string).unwrap_or_default(),
     })
 }

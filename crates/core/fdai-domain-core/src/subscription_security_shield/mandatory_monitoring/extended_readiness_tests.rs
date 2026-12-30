@@ -60,6 +60,7 @@ fn direct(ok: usize, total: usize) -> Option<ActivityLogDirectReadStatus> {
     Some(ActivityLogDirectReadStatus {
         subscriptions_total: total,
         subscriptions_ok: ok,
+        subscriptions_scoped: 0,
         last_success_ms: (ok > 0).then_some(T0),
         last_error: (ok < total).then(|| String::from("http 403")),
     })
@@ -221,6 +222,31 @@ fn full_direct_read_replaces_azure_activity_silence() {
         ControlOperationalState::DegradedTelemetrySilence
     );
     assert_eq!(r.blocker_count, 1);
+}
+
+#[test]
+fn a_read_of_chosen_resource_groups_works_with_a_condition() {
+    let mut ctx = deployed_ctx();
+    ctx.observed_tables = vec![silent("AzureActivity")];
+    ctx.activity_log_direct = Some(ActivityLogDirectReadStatus {
+        subscriptions_scoped: 1,
+        last_error: None,
+        ..direct(0, 1).unwrap()
+    });
+    ctx.activity_log_coverage = Some(ActivityLogCoverageReport {
+        evaluated_at_ms: T0,
+        subscriptions: vec![ActivityLogSubscriptionCoverage {
+            subscription_id: String::from("sub-1"),
+            state: ActivityLogCoverageState::ScopedDirect,
+            ..ActivityLogSubscriptionCoverage::default()
+        }],
+    });
+    let r = eval(&ctx);
+    assert_eq!(severity(&r, "activity_log_direct_read_scoped"), Some(Warning));
+    for code in ["telemetry_silence_azureactivity", "activity_log_direct_read_failed", ACTIVITY_LOG_COVERAGE_GAP_ADVISORY] {
+        assert_eq!(severity(&r, code), None, "{code}");
+    }
+    assert_eq!(state(&r, "al-22"), ControlOperationalState::ActiveWithCaveats);
 }
 
 #[test]

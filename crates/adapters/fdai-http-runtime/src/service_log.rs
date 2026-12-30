@@ -5,11 +5,12 @@
 //! mail addresses and full identifiers are removed before a line is kept.
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::extract::Request;
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -250,7 +251,8 @@ pub async fn log_requests(request: Request, next: Next) -> Response {
     let took = started.elapsed();
     let status = response.status();
     let reads = matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let level = if status.is_server_error() {
+    // 501 is the answer for what this version does not have. Nothing is broken then.
+    let level = if status.is_server_error() && status != StatusCode::NOT_IMPLEMENTED {
         Level::Error
     } else if took >= SLOW_REQUEST {
         Level::Warning
@@ -267,6 +269,21 @@ pub async fn log_requests(request: Request, next: Next) -> Response {
 #[must_use]
 pub fn recent() -> (Vec<Line>, bool) {
     with_buffer(|buffer| (buffer.recent.iter().cloned().collect(), buffer.stored))
+}
+
+/// The ports of the services on a computer of a developer.
+const LOCAL_PORTS: [(&str, u16); 3] = [
+    (fdai_contracts::outbound_addresses::CONSOLE, 5290),
+    (fdai_contracts::outbound_addresses::CORE, 8014),
+    ("operator-service", 8010),
+];
+
+/// Whether this process is the service of this installation. On one computer a build under test runs
+/// on another port and shares the database, and its errors must not count as those of the service.
+#[must_use]
+pub fn is_the_service(service: &str, address: SocketAddr) -> bool {
+    !address.ip().is_loopback()
+        || LOCAL_PORTS.iter().find(|(name, _)| *name == service).is_none_or(|(_, port)| *port == address.port())
 }
 
 static TARGET: OnceLock<(String, Option<PgConnectionConfig>)> = OnceLock::new();
@@ -374,6 +391,16 @@ fn now_ms() -> u64 {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_under_test_is_not_the_service() {
+        let at = |address: &str| address.parse::<SocketAddr>().expect("an address");
+        assert!(is_the_service("console-web", at("127.0.0.1:5290")));
+        assert!(!is_the_service("console-web", at("127.0.0.1:5392")));
+        assert!(!is_the_service("core-control-plane", at("127.0.0.1:5290")));
+        assert!(is_the_service("console-web", at("0.0.0.0:8080")), "a container");
+        assert!(is_the_service("another-service", at("127.0.0.1:9000")));
+    }
 
     #[test]
     fn a_line_is_split_into_its_area_and_its_message() {

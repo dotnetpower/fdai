@@ -64,6 +64,18 @@ fn main() {
             .map(|n| format!("External address list PASS ({n} addresses checked)")),
         "check-public-ids" => fdai_xtask::public_ids::check_public_ids(&root)
             .map(|n| format!("Public ids PASS ({n} files verified)")),
+        "check-plain-terms" => fdai_xtask::plain_terms::check_plain_terms(&root)
+            .map(|n| format!("Plain words PASS ({n} files verified)")),
+        "plain-terms" => fdai_xtask::plain_terms::write_plain_terms(&root)
+            .map(|n| format!("Wrote plain words into {n} files")),
+        "add-license-headers" => fdai_xtask::license_headers::add_license_headers(&root, &args[1..])
+            .map(|n| format!("Added the license header to {n} files")),
+        "check-license-headers" => if args.iter().any(|a| a == "--new") {
+                fdai_xtask::license_headers::check_new_files(&root)
+            } else {
+                fdai_xtask::license_headers::check_license_headers(&root)
+            }
+            .map(|n| format!("License headers PASS ({n} files checked)")),
         "check-translations" => fdai_xtask::repo_contracts::check_translations(&root)
             .map(|n| format!("Translations PASS ({n} documents compared)")),
         "refresh-translation-sha" => {
@@ -74,8 +86,10 @@ fn main() {
             .map(|n| format!("Code owners, design routes, and instructions PASS ({n} paths and files verified)")),
         "pre-commit" => {
             fdai_xtask::ops::check_staged_zero_python(&root).and_then(|staged| {
+                fdai_xtask::license_headers::check_new_files(&root)?;
                 let (verified, migs, hygiene) = run_parallel_rust_gates(&root)?;
                 fdai_xtask::public_ids::check_public_ids(&root)?;
+                fdai_xtask::plain_terms::check_plain_terms(&root)?;
                 Ok(format!(
                     "Pre-commit Rust gate PASS (staged={staged}, verified={verified}, migrations={migs}, hygiene={hygiene})"
                 ))
@@ -85,6 +99,7 @@ fn main() {
             let links = fdai_xtask::doc_anchors::check_doc_links(&root)?;
             let anchors = fdai_xtask::doc_anchors::check_doc_anchors(&root)?;
             fdai_xtask::public_ids::check_public_ids(&root)?;
+            fdai_xtask::plain_terms::check_plain_terms(&root)?;
             let addresses = fdai_xtask::external_addresses::check_external_addresses(&root)?;
             let translations = fdai_xtask::repo_contracts::check_translations(&root)?;
             let paths = fdai_xtask::repo_contracts::check_named_paths(&root)?;
@@ -176,7 +191,7 @@ fn main() {
         "issue-review-ledger" => fdai_xtask::issue_ops::run_issue_review_ledger_cli(&args[1..]),
         "issue-worker-label" => fdai_xtask::issue_ops::run_issue_worker_label_cli(&args[1..]),
         other => Err(format!(
-            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, check-doc-links, check-doc-anchors, check-translations, refresh-translation-sha, check-named-paths, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes, next-version, pre-tool-dispatch, validate-cross-path-safeguard-evidence, local-service-digest, cleanup-local-broker, issue-review-ledger, issue-worker-label)"
+            "unknown fdai-xtask subcommand: {other} (supported: verify, check-migrations, check-hygiene, check-plain-terms, plain-terms, check-doc-links, check-doc-anchors, check-license-headers, add-license-headers, check-translations, refresh-translation-sha, check-named-paths, integrity-manifest, pre-commit, pre-push, affected-crates, save-mtimes, restore-mtimes, next-version, pre-tool-dispatch, validate-cross-path-safeguard-evidence, local-service-digest, cleanup-local-broker, issue-review-ledger, issue-worker-label)"
         )),
     };
 

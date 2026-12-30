@@ -847,3 +847,12 @@ fn a_certificates_and_secrets_record_counts_only_with_a_new_key() {
     assert!(found("[]", one) >= 3);
     assert!(found("", "") >= 3);
 }
+
+/// `AzureDiagnostics` keeps a status as a decimal number, and `toint('200.0')` is null: every
+/// condition on it would be false without an error.
+#[test]
+fn a_status_is_never_read_as_text_without_its_decimal_places() {
+    for kql in [L7_WAF_AND_APP_HTTP_DETECTION_KQL, DATAPLANE_PII_HARVEST_KQL, ddos_detector::L7_HTTP_FLOOD_AGGREGATE_KQL] {
+        assert!(kql.contains("toint(todouble(") && !kql.contains("toint(tostring(") && !kql.contains("toint(case("));
+    }
+}

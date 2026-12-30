@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 const CACHED_FOR: Duration = Duration::from_secs(30);
-const CORE_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const CORE_TIMEOUT: Duration = Duration::from_secs(8);
 /// Areas of the operation log that call the AI model.
 const AI_AREAS: &str = "(area LIKE 'chat%' OR area LIKE 'fdai-console%' OR area LIKE 'llm%' OR area LIKE 'pantheon%') \
      AND (message ILIKE '%openai%' OR message ILIKE '%model%' OR message ILIKE '%llm%')";
@@ -90,8 +90,15 @@ fn status_line(code: &HealthCode) -> String {
     format!("FDAI_STATUS_CODE={}", code.text())
 }
 
-pub(super) fn product_version() -> String {
-    std::env::var("FDAI_PRODUCT_VERSION").map(|v| v.trim().trim_start_matches('v').to_string()).unwrap_or_default()
+/// The installed version, written into the image when the release is published. Empty when the image states none.
+pub fn product_version() -> String {
+    stated_version(&std::env::var("FDAI_PRODUCT_VERSION").unwrap_or_default())
+}
+
+/// `0.0.0` stands for a build outside a release. It is no version, so it is shown as not recorded.
+pub(super) fn stated_version(raw: &str) -> String {
+    let version = raw.trim().trim_start_matches('v');
+    if version.split(['-', '+']).next() == Some("0.0.0") { String::new() } else { version.to_string() }
 }
 
 async fn gather(state: &AppState, headers: &HeaderMap) -> Facts {
@@ -181,7 +188,7 @@ async fn database(db: &DbHandle) -> Option<Database> {
     })
 }
 
-async fn scopes(db: &DbHandle) -> Option<(Vec<Scope>, u64)> {
+pub(super) async fn scopes(db: &DbHandle) -> Option<(Vec<Scope>, u64)> {
     let read_sql = "SELECT s.key, (s.value::bigint / 1000)::text, COALESCE(k.value->>'interval_secs', '60') FROM state_kv k, \
          jsonb_each_text(k.value->'scopes_read') s WHERE k.key = 'inventory-observer:latest-status'";
     let (read, saved, names) = tokio::join!(
@@ -318,9 +325,14 @@ async fn migrations(db: &DbHandle) -> Option<Migrations> {
     let raw = tokio::fs::read(std::path::Path::new(&root).join("migrations/0000_execution_order.json")).await.ok()?;
     let order: Value = serde_json::from_slice(&raw).ok()?;
     let expected: Vec<&str> = order["files"].as_array()?.iter().filter_map(Value::as_str).collect();
+    let has_record = rows(db, "SELECT (to_regclass('public.fdai_schema_migrations') IS NOT NULL)::text").await?;
+    if has_record.first().is_some_and(|row| cell_str(row, 0) == "false") {
+        return Some(Migrations { no_record: true, ..Migrations::default() });
+    }
     let applied: std::collections::HashSet<String> =
         rows(db, "SELECT name FROM public.fdai_schema_migrations").await?.iter().map(|row| cell_str(row, 0)).collect();
     Some(Migrations {
+        no_record: false,
         expected: u64::try_from(expected.len()).unwrap_or(u64::MAX),
         missing: expected.iter().filter(|name| !applied.contains(**name)).map(|name| (*name).to_string()).collect(),
     })
@@ -338,8 +350,17 @@ async fn work(db: &DbHandle) -> Option<Work> {
 
 /// Kinds of errors of the last day, and how often each service started in the last hour.
 async fn errors(db: &DbHandle) -> Option<(Vec<ErrorKind>, HashMap<String, u64>)> {
-    let errors_sql = "SELECT service, area, message, sum(times)::text FROM service_log \
-         WHERE level = 'error' AND logged_at > NOW() - INTERVAL '24 hours' GROUP BY 1, 2, 3 ORDER BY sum(times) DESC LIMIT 500";
+    // The duration of a request differs in every line, so it does not make it another kind.
+    let errors_sql = "WITH moves AS MATERIALIZED (SELECT service, message, logged_at AS at FROM service_log \
+             WHERE area = 'service' AND (message LIKE 'started%' OR message LIKE 'stopped%') AND logged_at > NOW() - INTERVAL '25 hours'), \
+         lines AS (SELECT service, area, regexp_replace(message, ' ms=[0-9]+$', '') AS message, times, logged_at, \
+             EXISTS (SELECT 1 FROM moves WHERE at BETWEEN logged_at - INTERVAL '3 minutes' AND logged_at + INTERVAL '3 minutes') AS moving \
+             FROM service_log WHERE level = 'error' AND logged_at > NOW() - INTERVAL '24 hours') \
+         SELECT service, area, message, sum(times)::text, COALESCE(sum(times) FILTER (WHERE moving), 0)::text, \
+             EXTRACT(EPOCH FROM min(logged_at))::bigint::text, EXTRACT(EPOCH FROM max(logged_at))::bigint::text, \
+             count(DISTINCT date_trunc('hour', logged_at))::text, \
+             COALESCE((SELECT EXTRACT(EPOCH FROM max(at))::bigint FROM moves WHERE moves.service = lines.service AND moves.message LIKE 'started%'), 0)::text \
+         FROM lines GROUP BY 1, 2, 3 ORDER BY sum(times) DESC LIMIT 500";
     let starts_sql = "SELECT service, count(*)::text FROM service_log \
          WHERE area = 'service' AND message LIKE 'started%' AND logged_at > NOW() - INTERVAL '1 hour' GROUP BY 1";
     let (errors, starts) = tokio::join!(rows(db, errors_sql), rows(db, starts_sql));
@@ -348,11 +369,27 @@ async fn errors(db: &DbHandle) -> Option<(Vec<ErrorKind>, HashMap<String, u64>)>
     for row in &errors? {
         let (area, message, times) = (cell_str(row, 1), cell_str(row, 2), number(row, 3));
         let id = cell_str(row, 0);
-        let service = SERVICES.iter().find(|s| s.0 == id).map_or(id.as_str(), |s| s.1).to_string();
+        let service = SERVICES.iter().find(|s| s.0 == id).map_or_else(|| text(&id, &id), |s| text(s.1, s.2));
         let title = line_words(&area, &message).map_or_else(|| text(&message, &message), |w| text(w.ko, w.en));
         match kinds.iter_mut().find(|k| k.service == service && k.title == title) {
-            Some(kind) => kind.times += times,
-            None => kinds.push(ErrorKind { service, title, times, crash: message.starts_with("panicked at") }),
+            Some(kind) => {
+                kind.times += times;
+                kind.around_restart += number(row, 4);
+                kind.first = kind.first.min(number(row, 5));
+                kind.last = kind.last.max(number(row, 6));
+                kind.hours = kind.hours.max(number(row, 7));
+            }
+            None => kinds.push(ErrorKind {
+                service,
+                title,
+                times,
+                crash: message.starts_with("panicked at"),
+                around_restart: number(row, 4),
+                first: number(row, 5),
+                last: number(row, 6),
+                hours: number(row, 7),
+                started: number(row, 8),
+            }),
         }
     }
     Some((kinds, starts))

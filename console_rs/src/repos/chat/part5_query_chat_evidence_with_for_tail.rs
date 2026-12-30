@@ -404,7 +404,7 @@
             row_count: observed_rules.len(),
             duration_ms: step2_ms,
             summary: format!(
-                "활성 규칙 {rules_total}개 · 정책 {policies_total}개 · 실측 위반 {} · 프레임워크 통제 {framework_controls_total}개 실측",
+                "활성 규칙 {rules_total}개 · 정책 {policies_total}개 · 실측 위반 {} · 보안·운영 표준 항목 {framework_controls_total}개 실측",
                 if unmeasured.iter().any(|(_, en)| *en == "rule violations") {
                     String::from("미측정")
                 } else {

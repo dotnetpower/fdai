@@ -16,27 +16,24 @@
   /* ---------- Links of the drawer ---------- */
 
   // The other tabs live on this same page, so a link only switches the tab.
-  const goTo = (tab, label, cardId) => ({
+  const goTo = (tab, label, cardId, then) => ({
     label,
-    onClick: () => {
-      page().drawer.close();
+    onClick: () => page().drawer.closeThen(() => {
       window.fdaiSettingsDelivery.setTab(tab, { push: true });
       const card = cardId ? byId(cardId) : null;
       if (card?.tagName === "DETAILS") card.open = true;
       card?.scrollIntoView({ block: "start" });
-    },
+      then?.();
+    }),
   });
-  const channelTab = (provider, label) => {
-    const link = goTo("channels", label, "slIntChannelsCard");
-    return { label, onClick: () => { link.onClick(); document.querySelector(`[data-a1-provider="${provider}"]`)?.click(); } };
-  };
+  const channelTab = (provider, label) => goTo("channels", label, "slIntChannelsCard", () => document.querySelector(`[data-a1-provider="${provider}"]`)?.click());
   const history = () => goTo("delivery", t("전송 이력", "Sent alerts"));
   const health = () => ({ label: t("시스템 상태", "System health"), href: "/settings/diagnostics" });
   const environment = () => ({ label: t("실행 환경", "Environment"), href: "/settings/environment" });
 
   /* ---------- Sent alerts ---------- */
 
-  const channelName = (kind) => ({ teams: "Teams", slack: "Slack", email: t("메일", "Mail"), webhook: t("웹훅", "Webhook"), web: t("콘솔", "Console") }[low(kind)] || String(kind || ""));
+  const channelName = (kind) => ({ teams: "Teams", slack: "Slack", telegram: "Telegram", email: t("메일", "Mail"), webhook: t("웹훅", "Webhook"), web: t("콘솔", "Console") }[low(kind)] || String(kind || ""));
   const isSent = (r) => ["delivered", "sent"].includes(low(r.state));
   const isFailed = (r) => !isSent(r) && (["failed", "dlq"].includes(low(r.state)) || Boolean(r.last_error_code));
   const say = (pair) => (Array.isArray(pair) ? t(pair[0], pair[1]) : "");
@@ -92,14 +89,14 @@
     const main = a1.active_provider === "teams";
     const base = {
       id: "integration:teams", title: "Teams", main,
-      summary: t("Teams 채널로 운영 알림을 보냅니다. Teams에서는 질문하거나 승인할 수 없습니다.", "Sends operations alerts to a Teams channel. You cannot ask questions or approve in Teams."),
+      summary: t("Teams 채널로 운영 알림을 보냅니다. Teams 안에서 채팅하기를 켜면 질문도 할 수 있습니다.", "Sends operations alerts to a Teams channel. Turn on the chat inside Teams to ask questions there."),
       facts: [[t("채널", "Channel"), hash(c.channel_name), t("채널 링크를 저장하지 않음", "no channel link is saved")], [t("쓰임", "Use"), main ? t("기본 채널", "Main channel") : t("추가 채널", "Extra channel")], ...sendingFacts(s)],
       links: [channelTab("teams", t("Teams 설정", "Teams settings")), history()],
       refs: [[t("웹훅 주소", "Webhook address"), c.webhook_url_masked], [t("채널 ID", "Channel ID"), c.channel_id], [t("팀 ID", "Team ID"), c.team_id]],
     };
     if (!c.ready && !c.webhook_configured) {
       const started = Boolean(c.channel_id);
-      return { ...base, badge: started ? { text: t("설정 중", "Not finished"), tone: "sre" } : NOT_USED(), sub: started ? t("웹훅 주소가 아직 없습니다", "The webhook address is missing") : t("채널에서 웹훅 주소를 만들어 붙여넣으면 연결됩니다", "Create a webhook address in a channel and paste it"), step: started ? t("Teams 설정에서 웹훅 주소를 저장하세요.", "Save the webhook address in the Teams settings.") : "" };
+      return { ...base, badge: started ? { text: t("설정 중", "Not finished"), tone: "sre" } : NOT_USED(), sub: started ? t("웹훅 주소가 아직 없습니다", "The webhook address is missing") : t("채널에서 웹훅 주소를 만들어 붙여넣으면 연결됩니다", "Create a webhook address in a channel and paste it"), step: started ? t("Teams 설정에서 웹훅 주소를 저장하세요.", "Save the webhook address in the Teams settings.") : t("Teams로 알림을 받으려면 Teams 설정에서 연결하세요.", "To get alerts in Teams, connect it in the Teams settings.") };
     }
     if (blocked(s)) return { ...base, badge: sendingState(s), sub: say(s.cause.summary), summary: say(s.cause.summary), step: say(s.cause.next) };
     return { ...base, badge: s && s.items.length ? sendingState(s) : { text: t("설정됨", "Set up"), tone: "live" }, sub: hash(c.channel_name) || t("웹훅 주소로 보냅니다", "Sends to a webhook address") };
@@ -120,7 +117,7 @@
       refs: [[t("채널 ID", "Channel ID"), c.channel_id], [t("앱 ID", "App ID"), c.app_id], [t("봇", "Bot"), c.bot_user_name]],
     };
     const settings = t("Slack 설정에서", "In the Slack settings,");
-    if (!c.bot_token_configured && !c.app_token_configured) return { ...base, badge: NOT_USED(), sub: t("Slack 앱을 만들고 토큰 두 개를 넣으면 연결됩니다", "Create a Slack app and enter its two tokens"), facts: [] };
+    if (!c.bot_token_configured && !c.app_token_configured) return { ...base, badge: NOT_USED(), sub: t("Slack 앱을 만들고 토큰 두 개를 넣으면 연결됩니다", "Create a Slack app and enter its two tokens"), facts: [], step: t("Slack에서 묻고 알림을 받으려면 Slack 설정에서 연결하세요.", "To ask and get alerts in Slack, connect it in the Slack settings.") };
     if (c.app_id_mismatch) return { ...base, badge: { text: t("확인 필요", "Check needed"), tone: "sre" }, sub: t("저장된 두 토큰이 서로 다른 Slack 앱의 것입니다", "The two saved tokens belong to different Slack apps"), step: t(`${settings} 한 앱의 토큰 두 개를 다시 저장하세요.`, `${settings} save the two tokens of one app again.`) };
     if (lacks.length) return { ...base, badge: { text: t("권한 부족", "Permission missing"), tone: "sre" }, sub: t(`Slack 앱에 권한 ${count(lacks.length)}가 빠져 있습니다`, `The Slack app lacks ${count(lacks.length)} permissions`), step: t(`Slack 앱에 권한을 더하고 다시 설치하세요: ${lacks.join(", ")}`, `Add these permissions to the Slack app and install it again: ${lacks.join(", ")}`) };
     if (!c.app_token_configured || !c.bot_token_configured) return { ...base, badge: { text: t("설정 중", "Not finished"), tone: "sre" }, sub: t("토큰 두 개 중 하나가 없습니다", "One of the two tokens is missing"), step: t(`${settings} 빠진 토큰을 저장하세요.`, `${settings} save the missing token.`) };
@@ -128,6 +125,31 @@
     if (live === "socket_disconnected") return { ...base, badge: { text: t("연결 대기", "Waiting"), tone: "sre" }, sub: t("Slack과 다시 연결하는 중입니다", "Connecting to Slack again"), step: t("몇 분이 지나도 그대로면 Slack에서 Socket Mode가 켜져 있는지 확인하세요.", "If this lasts for minutes, check in Slack that Socket Mode is on.") };
     if (blocked(s)) return { ...base, badge: sendingState(s), sub: say(s.cause.summary), summary: say(s.cause.summary), step: say(s.cause.next) };
     return { ...base, badge: { text: live === "connected" ? t("연결됨", "Connected") : t("설정됨", "Set up"), tone: "live" }, sub: hash(c.channel_name) || (c.inbound_mode === "console_handoff" ? t("보내기만 합니다", "Only sends") : c.channel_id) };
+  }
+
+  function telegram() {
+    const c = integrations().a1_bidirectional?.telegram || {};
+    const s = sending("telegram");
+    const base = {
+      id: "integration:telegram", title: "Telegram",
+      summary: t("Telegram에서 질문하고 알림을 받습니다. 승인은 콘솔에서 합니다.", "Ask questions and get alerts in Telegram. Approvals are given in the console."),
+      facts: [[t("채팅", "Chat"), c.chat_name || c.chat_id, t("연결한 채팅 없음", "no chat is connected")], ...sendingFacts(s)],
+      links: [channelTab("telegram", t("Telegram 설정", "Telegram settings")), history()],
+      refs: [[t("봇 토큰", "Bot token"), c.bot_token_masked], [t("채팅 ID", "Chat ID"), c.chat_id]],
+    };
+    if (!c.bot_token_configured) return { ...base, badge: NOT_USED(), sub: t("봇을 만들고 토큰을 넣으면 연결됩니다", "Create a bot and enter its token"), facts: [], step: t("Telegram에서 묻고 알림을 받으려면 Telegram 설정에서 연결하세요.", "To ask and get alerts in Telegram, connect it in the Telegram settings.") };
+    if (!c.ready) return { ...base, badge: { text: t("설정 중", "Not finished"), tone: "sre" }, sub: t("채팅을 아직 연결하지 않았습니다", "No chat is connected yet"), step: t("Telegram 설정에서 채팅을 연결하세요.", "Connect a chat in the Telegram settings.") };
+    if (blocked(s)) return { ...base, badge: sendingState(s), sub: say(s.cause.summary), summary: say(s.cause.summary), step: say(s.cause.next) };
+    const chat = c.chat_name || t(`채팅 ${c.chat_id}`, `Chat ${c.chat_id}`);
+    if (c.questions === "operator_offline") return { ...base, badge: { text: t("응답 안 함", "Not answering"), tone: "sre" }, sub: t("FDAI 운영 서비스가 꺼져 있어 Telegram에서 답하지 않습니다", "The FDAI operator service is off, so there are no answers in Telegram"), step: t("운영 서비스(operator-service)를 켜세요.", "Start the operator service (operator-service)."), links: [health(), ...base.links] };
+    if (c.questions === "stopped") return { ...base, badge: { text: t("응답 안 함", "Not answering"), tone: "sre" }, sub: t("봇이 받은 질문을 읽지 못하고 있습니다", "The questions to the bot cannot be read"), step: t("Telegram 설정에서 이유를 확인하세요.", "See the reason in the Telegram settings.") };
+    if (!c.alerts_enabled) {
+      const where = t("알림은 Azure에 설치한 FDAI만 보냅니다.", "Only an FDAI installed in Azure sends alerts.");
+      return c.questions === "group"
+        ? { ...base, badge: { text: t("테스트만", "Test only"), tone: "neutral" }, sub: chat, summary: t(`이 컴퓨터에서는 테스트 메시지만 보냅니다. ${where}`, `On this computer only test messages are sent. ${where}`) }
+        : { ...base, badge: { text: t("연결됨", "Connected"), tone: "live" }, sub: chat, summary: t(`Telegram에서 질문하면 답합니다. ${where}`, `Questions in Telegram are answered. ${where}`) };
+    }
+    return { ...base, badge: s && s.items.length ? sendingState(s) : { text: t("연결됨", "Connected"), tone: "live" }, sub: chat };
   }
 
   const WEBHOOK_SOURCE = { env: ["환경 변수", "Environment variable"], local_fdai_env: ["이 컴퓨터의 설정 파일", "Settings file on this computer"], slack_oauth: ["Slack 로그인", "Slack sign-in"], console_masked_registry: ["이 화면에서 등록", "Registered on this screen"] };
@@ -141,7 +163,7 @@
       id: "integration:webhooks", title: t("추가 알림 웹훅", "Extra alert webhooks"),
       badge: all.length ? { text: t(`${count(all.length)} 등록`, `${count(all.length)} registered`), tone: "neutral" } : { text: t("없음", "None"), tone: "neutral" },
       sub: all.length ? all.slice(0, 2).map((w) => `${webhookName(w)} (${webhookSource(w)})`).join(", ") : t("다른 채널에도 알림을 보내야 할 때만 추가합니다", "Add one only when another channel should get the alerts"),
-      summary: t("Teams, Slack 말고 다른 채널이나 시스템에도 알림을 보내는 주소입니다. 등록되어 있다고 해서 전달되고 있다는 뜻은 아닙니다. 전달 결과는 전송 이력에서 봅니다.", "Addresses that send alerts to another channel or system. Being registered does not mean that alerts arrive: see the sent alerts for that."),
+      summary: t("Teams, Slack, Telegram 말고 다른 채널이나 시스템에도 알림을 보내는 주소입니다. 등록되어 있다고 해서 전달되고 있다는 뜻은 아닙니다. 전달 결과는 전송 이력에서 봅니다.", "Addresses that send alerts to another channel or system. Being registered does not mean that alerts arrive: see the sent alerts for that."),
       sections: all.length ? [{ title: t("등록한 웹훅", "Registered webhooks"), count: count(all.length), list: all.map((w) => ({ name: webhookName(w), sub: `${webhookSource(w)} · ${w.url_masked || "-"}` })) }] : [],
       links: [goTo("channels", t("웹훅 설정", "Webhook settings"), "slAuxNotificationsGroup"), history()],
     };
@@ -234,7 +256,7 @@
     };
   }
 
-  const ORDER = [teams, slack, mail, intake, webhooks, ocr, easm, tools];
+  const ORDER = [teams, slack, telegram, mail, intake, webhooks, ocr, easm, tools];
   const weight = (r) => (r.badge?.tone === "sec" ? 0 : r.badge?.tone === "sre" ? 1 : 2);
   const connections = () => ORDER.map((read) => read()).sort((a, b) => weight(a) - weight(b));
 
@@ -242,8 +264,22 @@
 
   const setText = (id, value) => { const node = byId(id); if (node) node.textContent = value; };
   const badge = (b) => page().badge(b.text, b.tone);
+  // Drawings of the panel template: the marks of the messengers and one plain picture for every other connection.
+  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp" };
+  function icon(kind) {
+    const name = ICONS[low(kind)];
+    if (!name) return null;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "sl-brand");
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", `#slIcon-${name}`);
+    svg.append(use);
+    return svg;
+  }
+  const named = (kind, title) => { const mark = icon(kind); return mark ? el("span", "sl-named", mark, title) : title; };
   function rowsInto(box, rows) {
-    const node = page().list(rows.map((r) => ({ badge: r.badge ? badge(r.badge) : null, title: r.title, sub: r.sub, end: r.end, onOpen: (trigger) => openItem(r.id, trigger) })), { page: 20 });
+    const node = page().list(rows.map((r) => ({ badge: r.badge ? badge(r.badge) : null, title: named(String(r.id).split(":").pop(), r.title), sub: r.sub, end: r.end, onOpen: (trigger) => openItem(r.id, trigger) })), { page: 20 });
     node.querySelectorAll(".fp-row").forEach((row, i) => row.setAttribute("data-sl-item-id", rows[i].id));
     box.replaceChildren(node);
   }
@@ -256,7 +292,12 @@
     const rows = connections().map((r) => (r.loading ? { ...r, badge: { text: t("확인하는 중", "Checking"), tone: "neutral" }, sub: "" } : { ...r, end: r.main ? t("기본 채널", "Main channel") : "" }));
     const bad = rows.filter((r) => weight(r) < 2).length;
     setText("slIntStatusCount", bad ? t(`${count(bad)} 확인 필요`, `${count(bad)} to check`) : "");
-    // The Teams card on the next tab shows the same state.
+    // The messenger tab shows the same states.
+    for (const kind of ["teams", "slack", "telegram"]) {
+      const mark = document.querySelector(`[data-a1-state="${kind}"]`);
+      const row = rows.find((r) => r.id === `integration:${kind}`);
+      if (mark && row?.badge) mark.replaceChildren(badge(row.badge));
+    }
     const teamsRow = rows.find((r) => r.id === "integration:teams");
     const teamsBadge = byId("slA1TeamsSummaryBadge");
     if (teamsBadge && teamsRow?.badge) {
@@ -307,7 +348,7 @@
   function describeConnection(id) {
     const r = connections().find((c) => c.id === id);
     if (!r || r.loading) return null;
-    return { title: r.title, badge: r.badge, meta: t("외부 연동", "Integrations"), summary: r.summary, facts: r.facts || [], sections: r.sections || [], next: next(r.step, [...(r.extra || []), ...r.links]), refs: r.refs || [] };
+    return { title: r.title, badge: r.badge, meta: t("외부 연동", "Integrations"), summary: r.summary, facts: r.facts || [], sections: [...(r.sections || []), window.fdaiFirewallNeeds?.(id)].filter(Boolean), next: next(r.step, [...(r.extra || []), ...r.links]), refs: r.refs || [] };
   }
 
   function describeWebhook(id) {
@@ -326,7 +367,7 @@
   function describeChannel(kind) {
     const s = channels().find((c) => c.kind === kind);
     if (!s) return null;
-    const settings = kind === "teams" || kind === "slack" ? channelTab(kind, t(`${channelName(kind)} 설정`, `${channelName(kind)} settings`)) : kind === "email" ? goTo("mail", t("메일 설정", "Mail settings"), "slGraphMailCard") : goTo("channels", t("웹훅 설정", "Webhook settings"), "slAuxNotificationsGroup");
+    const settings = ["teams", "slack", "telegram"].includes(kind) ? channelTab(kind, t(`${channelName(kind)} 설정`, `${channelName(kind)} settings`)) : kind === "email" ? goTo("mail", t("메일 설정", "Mail settings"), "slGraphMailCard") : goTo("channels", t("웹훅 설정", "Webhook settings"), "slAuxNotificationsGroup");
     const good = s.items.find(isSent);
     return {
       title: t(`${channelName(kind)} 전송`, `Alerts to ${channelName(kind)}`), badge: sendingState(s), meta: t("전송 이력", "Sent alerts"),
@@ -369,6 +410,6 @@
     if (view) page().drawer.open({ id, ...view }, trigger);
   }
 
-  P.integrations = { channelName, alertName, tookMs, isSent, isFailed, webhookName, webhookSource, el };
+  P.integrations = { channelName, alertName, tookMs, isSent, isFailed, webhookName, webhookSource, named, el };
   P.screen("settings-integrations", { sources: ["integrations", "delivery", "intake", "mail-sign-in", "graph-mail"], draw, describe });
 })();

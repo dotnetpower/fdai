@@ -114,6 +114,9 @@ pub fn mask_sender_address(sender: &str) -> String {
 }
 
 fn parse_env_file_value(path: &Path, key: &str) -> Option<String> {
+    if fdai_contracts::runtime_settings::is_channel_off(key) {
+        return None;
+    }
     let content = std::fs::read_to_string(path).ok()?;
     for raw_line in content.lines() {
         let trimmed = raw_line.trim();

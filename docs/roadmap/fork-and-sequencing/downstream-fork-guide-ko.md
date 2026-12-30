@@ -20,7 +20,7 @@ customization 프로파일을 패키지하며 배포, 테넌트, 환경, 운영 
 업스트림 저장소는 의도적으로 범용하고 customer-agnostic 합니다
 ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 포크에는 범용으로 유지할 수 없는 다운스트림 어댑터 구현, 카탈로그 또는 표현
-오버레이가 들어갑니다. 배포 값, 테넌트 신원, 시크릿, 환경, 승격 상태는
+오버레이가 들어갑니다. 배포 값, 테넌트 신원, 시크릿, 환경, 실제 적용 상태는
 배포 구성 또는 시크릿 저장소에 남습니다. 아래 규칙은 포크가 충돌 없이
 업스트림과 sync하고 업스트림 이력에 customer 값이 들어가지 않게 합니다.
 
@@ -56,13 +56,13 @@ CI 러너 선택은 운영자가 별도로 결정합니다. 포크 표시만으�
 
 **반복 용어.** "Shadow-before-enforce" = 모든 새 ActionType은
 `default_mode: shadow` (판단하고 로그만, 실행 없음)로 배포되고, 선언된
-`promotion_gate`가 측정으로 green 확인된 뒤에만 `enforce`로 승격되는
+`promotion_gate`가 측정으로 green 확인된 뒤에만 `enforce`로 전환되는
 불변식 -
 [coding-conventions.instructions.md § 안전성](../../../.github/instructions/coding-conventions.instructions.md#safety)에
 정의됨 (`.github/**`는 English-only).
 
 포크가 추가한 모든 ActionType과 상태 변경 작업 흐름 단계는 헌법의 7개 안전조건을 모두
-상속합니다. 프로바이더 연결, 카탈로그 항목, 환경 또는 포크 표시는 권한을 승격하거나
+상속합니다. 프로바이더 연결, 카탈로그 항목, 환경 또는 포크 표시는 권한을 실제 적용으로 전환하거나
 안전조건을 면제하거나 새 조합을 바로 강제 적용 모드로 바꾸지 않습니다.
 
 ## 1. 포크 모델 한눈에
@@ -71,7 +71,7 @@ CI 러너 선택은 운영자가 별도로 결정합니다. 포크 표시만으�
 - **포크** = 선택적인 다운스트림 분포. 지원되는 경계로 적용하는 자체 크레이트와
   기능, 카탈로그, 정책, 표현 오버레이를 포함합니다.
 - **배포** = 업스트림 또는 포크의 running 인스턴스입니다. 테넌트 신원, 시크릿 참조,
-  리소스 범위, 환경, 승격 상태를 출처 컨트롤 밖에서 제공합니다.
+  리소스 범위, 환경, 실제 적용 상태를 출처 컨트롤 밖에서 제공합니다.
 - **기여 방향**: 업스트림은 포크에서 절대 pull하지 않음. 포크가
   개선을 위해 업스트림 `main`에서 pull. 포크가 모든 고객에게 유용한
   변경을 만들면, 그 변경은 **고객 값이 제거**되고 독립적인 업스트림
@@ -103,7 +103,7 @@ repository-integrity 검사만 활성화하며 런타임 코드는 이 값을 �
 재사용할 수 없습니다. Trial 검사,
 [만료 워터마크](capability-licensing-ko.md#trial-만료-워터마크), 그 키는 프레임워크 표면에
 속하므로 포크는 이를 수정하거나 숨기거나 바꾸면 안 됩니다. 업그레이드할 때 설치에 연결된
-기록을 보존해야 합니다. 다른 설치에 바인딩된 기록을 제공하는 포크는 어떤 권한도 받지 못하며,
+기록을 보존해야 합니다. 다른 설치에 연결된 기록을 제공하는 포크는 어떤 권한도 받지 못하며,
 런타임 적용은
 포크가 제공하는 검사가 아니라 공용 라이선스 사용권 판정기를 통해 이뤄집니다. 소스 설치는 새 Container
 Apps 또는 AKS 배포를 Trial이나 사용권에 연결합니다. [소스 배포](../deployment/source-deployment-ko.md)를
@@ -359,7 +359,7 @@ git push origin main
 
 | 날짜 | 변경 | 포크에 대한 영향 |
 |------|------|-----------------|
-| 2026-09-01 | Framework와 FrameworkControl이 `interface-implementations/Identifiable.yaml`에 Identifiable로 등록 | 온톨로지 카탈로그를 상속하는 포크가 두 개의 권고 전용 객체 유형을 얻습니다. 포크 커스터마이즈 seam은 변경되지 않았습니다. |
+| 2026-09-01 | Framework와 FrameworkControl이 `interface-implementations/Identifiable.yaml`에 Identifiable로 등록 | 온톨로지 카탈로그를 상속하는 포크가 두 개의 권장만 표시 객체 유형을 얻습니다. 포크 커스터마이즈 seam은 변경되지 않았습니다. |
 
 ## 관련 문서
 

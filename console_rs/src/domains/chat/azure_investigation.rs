@@ -3,7 +3,7 @@
 //! identity. The results become records of the answer, next to what was read from the database.
 
 use super::application_log_lines::ask_core;
-use super::planned_evidence::{asked_in_english, post_to_operator, records_step, PlannedEvidence};
+use super::planned_evidence::{asked_in_english, clean_line, iso_dates, planned_payload, post_to_operator, records_step, show_words, sound_lines, PlannedEvidence, PriorTurns};
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::conversation_grounding::azure_reads::MAX_STEPS;
@@ -21,6 +21,8 @@ const OLD_RESULT_CHARS: usize = 600;
 const PROPOSAL_DEADLINE: Duration = Duration::from_secs(40);
 /// The verdict over all results takes longer than the choice of a read.
 const JUDGE_DEADLINE: Duration = Duration::from_secs(60);
+/// Points that are shown while the answer is written.
+const POINTS_SHOWN: usize = 3;
 
 /// How an answer is written that rests on a look into Azure. It widens the rules for records.
 pub(super) const RULES: &str = "\
@@ -79,13 +81,14 @@ fn is_unread(record: &LookupResult) -> bool {
 }
 
 /// Whether a stored record leaves its lookup without an answer: it could not be read, the named resource
-/// is not in the ontology, or the value or setting was never collected. The age of a record is no reason: the
+/// is not in the ontology, or the value, setting or split of a cost was never collected. The age of a record is no reason: the
 /// answer says when it was observed.
 pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> bool {
     let never_seen = record.total == Some(0)
         && match record.source.as_str() {
             "resource" => !lookup.names.is_empty(),
             "metric" => record.observed_at.is_empty(),
+            "cost" => true,
             _ => false,
         };
     record.source == lookup.source && (is_unread(record) || never_seen || record.settings_unheld)
@@ -95,6 +98,18 @@ pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> boo
 fn drop_unread(results: &mut Vec<LookupResult>) {
     if results.iter().any(|r| r.source == SOURCE) {
         results.retain(|r| !is_unread(r));
+    }
+}
+
+/// The model puts a query right that Azure did not understand, so that is no fault of the service.
+fn log_failed_read(kind: &str, why: &str) {
+    let why = why.chars().take(200).collect::<String>().replace(['\n', '\r'], " ");
+    if kind == "query" && why.starts_with("http 400") || kind == "graph" && why.starts_with("the query is not valid") {
+        let line = format!("a query of the AI was not valid: {why}");
+        std::eprintln!("chat evidence: {line}");
+        fdai_http_runtime::service_log::record(fdai_http_runtime::service_log::Level::Warning, "chat evidence", &line);
+    } else {
+        eprintln!("chat evidence: a live read of kind {kind} failed: {why}");
     }
 }
 
@@ -132,6 +147,33 @@ fn korean_times(line: &str) -> String {
         }
     }
     out + rest
+}
+
+/// The same for a line of the model, which now and then writes a Korean time as if it were UTC. `seen` holds
+/// what it read: a clock time that stands there as Korean time already is one.
+fn korean_times_of_model(line: &str, seen: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(line.len()), line);
+    while let Some(end) = rest.find('Z') {
+        let (head, tail) = (&rest[..end], &rest[end + 1..]);
+        let plain = end.checked_sub(19).and_then(|from| head.get(from..)).map(|stamp| stamp.replacen('T', " ", 1) + " KST");
+        match plain {
+            Some(plain) if seen.contains(&plain) && !seen.contains(&korean_times(&format!("{}Z", &head[end - 19..]))) => {
+                out.push_str(&head[..end - 19]);
+                out.push_str(&plain);
+            }
+            _ => {
+                out.push_str(head);
+                out.push('Z');
+            }
+        }
+        rest = tail;
+    }
+    korean_times(&(out + rest))
+}
+
+/// All that was read so far, with every time as `2026-12-28 10:02:03 KST`.
+fn seen_text(planned: &PlannedEvidence) -> String {
+    iso_dates(&planned.results.iter().flat_map(|r| r.lines.iter().map(String::as_str).chain([r.what.as_str()])).collect::<Vec<_>>().join("\n"))
 }
 
 /// One read as a record of the answer.
@@ -174,6 +216,10 @@ fn result_text(step: usize, read: &Value, found: &Value) -> String {
     }
     let body = if found["ok"] == true {
         let note = text(found, "note");
+        if lines.is_empty() && matches!(text(read, "kind"), "graph" | "group") {
+            // Costs and logs outlive a resource. Without this the model looks for it again and again.
+            lines.push("Nothing matched, which is a complete answer. A resource with this name that costs, logs or the activity log still show was deleted since. Do not look for it again with other filters.");
+        }
         format!("total {}\n{}{}", found["total"], lines.join("\n"), if note.is_empty() { String::new() } else { format!("\nnote: {note}") })
     } else {
         format!("FAILED: {}", text(found, "error"))
@@ -214,12 +260,12 @@ pub(super) fn add_usage(sum: &mut Option<Value>, more: &Value) {
 async fn investigate(
     state: &AppState,
     auth: &SafeAuthHeaders,
-    question: &str,
+    req: &ParsedStreamRequest,
     history: &str,
     planned: &mut PlannedEvidence,
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
-    english: bool,
 ) -> bool {
+    let (question, english) = (req.raw_prompt.as_str(), asked_in_english(req));
     let started = Instant::now();
     let opened = ask_core(state, auth, "/internal/azure/read", &json!({"reads": []})).await;
     let Some(scope) = opened.map(|answer| answer["scope"].clone()).filter(|scope| scope.as_array().is_some_and(|s| !s.is_empty())) else {
@@ -232,6 +278,7 @@ async fn investigate(
     let mut refusals: Vec<String> = Vec::new();
     let mut never_corrected = false;
     let mut asked: Vec<Value> = Vec::new();
+    let mut again: Vec<Value> = Vec::new();
     let mut failed: Vec<(Value, String)> = Vec::new();
     let mut read_at = String::new();
     let mut fact = false;
@@ -250,6 +297,9 @@ async fn investigate(
             break;
         };
         add_usage(&mut planned.usage, &next["usage"]);
+        if let Some(tx) = progress.filter(|_| !read_at.is_empty()) {
+            show_words(&sound_words(req, planned, &[text(&next, "settled").to_string()]), true, tx).await;
+        }
         // Only the next step needs them, to put the read right. The answer is about Azure, not about this.
         refusals.clear();
         for refused in next["refused"].as_array().into_iter().flatten() {
@@ -271,7 +321,7 @@ async fn investigate(
             if never_corrected {
                 continue;
             }
-            planned.points = points_of(&next);
+            planned.points = points_of(&next, planned);
             fact = next["fact"] == true && !planned.points.is_empty();
             planned.gaps.extend(next["gaps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
             break;
@@ -286,6 +336,8 @@ async fn investigate(
             planned.gaps.push(String::from("a step of the look into Azure gave no answer"));
             break;
         };
+        let times: Vec<String> = answer["results"].as_array().into_iter().flatten().map(|r| format!("{} {} ms", text(r, "kind"), r["ms"])).collect();
+        eprintln!("chat evidence: step {step} of a look into Azure at {} s: {}", started.elapsed().as_secs(), times.join(", "));
         for (read, found) in reads.iter().zip(answer["results"].as_array().into_iter().flatten()) {
             results.push(result_text(step, read, found));
             let plain = without_title(read);
@@ -295,10 +347,11 @@ async fn investigate(
                 planned.results.push(record_of(found, &read_at));
             } else {
                 let why = text(found, "error");
-                eprintln!("chat evidence: a live read of kind {} failed: {}", text(read, "kind"), why.chars().take(200).collect::<String>().replace(['\n', '\r'], " "));
-                if why.contains("in time") {
-                    // A busy service often answers the second time.
+                log_failed_read(text(read, "kind"), why);
+                if why.contains("in time") && !again.contains(&plain) {
+                    // A busy service often answers the second time. A third try would only cost the time of the answer.
                     asked.retain(|before| *before != plain);
+                    again.push(plain.clone());
                 }
                 failed.push((plain, format!("{}: {why}", text(found, "title"))));
             }
@@ -325,8 +378,13 @@ async fn investigate(
         });
         if let Some(last) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, JUDGE_DEADLINE).await {
             add_usage(&mut planned.usage, &last["usage"]);
-            let points = points_of(&last);
+            let points = points_of(&last, planned);
             if !points.is_empty() {
+                // The answer takes most of a minute to write. The verdict and its first reasons are known now.
+                planned.sound_points = sound_words(req, planned, &points);
+                if let Some(tx) = progress {
+                    show_words(&planned.sound_points[..planned.sound_points.len().min(POINTS_SHOWN)], true, tx).await;
+                }
                 planned.points = points;
             }
         }
@@ -338,8 +396,22 @@ async fn investigate(
     fact
 }
 
-fn points_of(next: &Value) -> Vec<String> {
-    next["points"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
+/// Lines of the model over what Azure has shown so far, as a person may read them. Only those that pass
+/// the check of an answer are left.
+fn sound_words(req: &ParsedStreamRequest, planned: &PlannedEvidence, lines: &[String]) -> Vec<String> {
+    let seen = seen_text(planned);
+    let hidden = if asked_in_english(req) { "(a person, name hidden)" } else { "(이름을 숨긴 사람)" };
+    let lines: Vec<String> = lines.iter().map(|line| clean_line(&korean_times_of_model(line, &seen)).replace("[REDACTED:EMAIL]", hidden)).filter(|line| !line.is_empty()).collect();
+    if lines.is_empty() {
+        return lines;
+    }
+    let facts = planned_payload(req, planned, &PriorTurns { identifiers: &[], history: &[] }, "").2;
+    sound_lines(&facts, &lines)
+}
+
+fn points_of(next: &Value, planned: &PlannedEvidence) -> Vec<String> {
+    let seen = seen_text(planned);
+    next["points"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|point| korean_times_of_model(point, &seen)).collect()
 }
 
 fn without_title(read: &Value) -> Value {
@@ -371,7 +443,7 @@ pub(super) async fn look(
     planned: &mut PlannedEvidence,
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) {
-    let fact = investigate(state, auth, &req.raw_prompt, history, planned, progress, asked_in_english(req)).await;
+    let fact = investigate(state, auth, req, history, planned, progress).await;
     drop_unread(&mut planned.results);
     if fact && !planned.has_azure() {
         // The stored records hold it, so this is a short answer like any other one from them.
@@ -413,6 +485,13 @@ mod tests {
     }
 
     #[test]
+    fn a_korean_time_that_the_model_calls_utc_is_not_moved_again() {
+        let seen = "stopped | observed 2026-12-30 04:37:27 KST; failed 2026-12-30 01:05:40 KST";
+        assert_eq!(korean_times_of_model("꺼짐 2026-12-30T04:37:27Z, 실패 2026-12-29T16:05:40Z", seen), "꺼짐 2026-12-30 04:37:27 KST, 실패 2026-12-30 01:05:40 KST");
+        assert_eq!(korean_times_of_model("ZooKeeper Z", seen), "ZooKeeper Z");
+    }
+
+    #[test]
     fn a_read_tells_what_it_leaves_out_and_an_empty_one_is_measured() {
         let record = record_of(&json!({"title": "VM", "ok": true, "total": 9, "lines": ["name: a"], "note": "only 1 of 9 rows are shown"}), "2026-12-28T01:00:00Z");
         assert_eq!((record.total, record.listed, record.lines.len()), (Some(9), 1, 2));
@@ -433,6 +512,8 @@ mod tests {
         assert!(!leaves_open(&lookup("resource", ""), &seen("resource", Some(0), "2026-12-01T00:00:00Z")));
         assert!(leaves_open(&lookup("resource", ""), &LookupResult { settings_unheld: true, ..seen("resource", Some(3), "") }));
         assert!(!leaves_open(&lookup("audit", ""), &seen("audit", None, "")));
+        // No stored day of costs is no cost of zero.
+        assert!(leaves_open(&lookup("cost", ""), &seen("cost", Some(0), "")) && !leaves_open(&lookup("cost", ""), &seen("cost", Some(4), "")));
         // Nothing was collected, or the read failed.
         assert!(leaves_open(&lookup("resource", "vm-a"), &seen("resource", Some(0), "")));
         assert!(leaves_open(&lookup("metric", "vm-a"), &seen("metric", Some(0), "")) && leaves_open(&lookup("log", ""), &seen("log", None, "")));
@@ -455,6 +536,14 @@ mod tests {
     fn the_places_that_were_read_are_named() {
         let places = places_of(&json!([{"name": "prod", "subscription": "0000-1"}]), "2026-12-28T17:00:00Z", false);
         assert_eq!((places.total, places.lines), (Some(1), vec![String::from("subscription prod | id 0000-1")]));
+    }
+
+    #[test]
+    fn an_empty_search_for_a_resource_tells_the_model_not_to_repeat_it() {
+        let found = json!({"ok": true, "lines": [], "total": 0, "title": "settings"});
+        let said = |kind: &str| result_text(2, &json!({"kind": kind, "title": "settings"}), &found).contains("was deleted since");
+        assert!(said("graph") && said("group"));
+        assert!(!said("query") && !said("activity"));
     }
 
     #[test]

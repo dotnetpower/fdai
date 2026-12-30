@@ -404,6 +404,10 @@ impl SubscriptionShieldGatewayState {
                         "Subscription `{sub_id}` mandatory sensor `{}` ({}) has been silent for {}ms with no fresh snapshots.",
                         silent.sensor_id, silent.sensor_kind, silent.silent_duration_ms
                     ),
+                    korean: Some((
+                        format!("구독의 관제 신호가 끊겼습니다: {}", silent.sensor_id),
+                        format!("필수 신호 {}({})가 {}분 동안 들어오지 않았습니다.", silent.sensor_id, silent.sensor_kind, silent.silent_duration_ms / 60_000),
+                    )),
                     recommended_action: String::from("verify_uami_rbac_and_diagnostic_settings"),
                     requires_hil_approval: true,
                 });

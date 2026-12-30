@@ -64,7 +64,7 @@ Operator는 승인된 interactive 신원 흐름으로 `FDAI_OPERATOR_BEARER_TOKE
 - 기본 fencing 연산과 독립적인 fence 탐색;
 - 원격 Terraform 상태와 VNet-connected `[self-hosted, fdai-deploy]` 실행기;
 - 복구 지역에서 사용 가능한 exact digest-pinned 이미지;
-- 데이터베이스 복원 출처와 결정론적 무결성/smoke 검증기;
+- 데이터베이스 복원 출처와 규칙 기반 무결성/smoke 검증기;
 - 이벤트 복구 출처와 범위가 제한된 재생 구간;
 - action-bound 승인 검증기와 추가 전용 `StateStore` CAS 연결;
 - 신원, RBAC, 비공개 엔드포인트, 비공개 DNS, canary 및 트래픽 검증 탐색;

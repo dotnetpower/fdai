@@ -221,7 +221,7 @@ pub fn verify_provenance_and_sbom_drift(
                 ghost_deleted: false,
                 masked_preview: format!("unlisted_count={} ({sample})", unlisted.len()),
                 title: format!(
-                    "[SBOM 드리프트] 첨부 SBOM에 누락된 실제 이미지 패키지 {}건 탐지 ({sample})",
+                    "[SBOM 불일치] 첨부 SBOM에 누락된 실제 이미지 패키지 {}건 탐지 ({sample})",
                     unlisted.len()
                 ),
                 remediation: String::from(

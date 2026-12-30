@@ -218,7 +218,7 @@ docker compose -f infra/local/docker-compose.yml ps
 | Redpanda | `redpandadata/redpanda:v26.2.2` (digest 고정) | Kafka `19092`, 관리 `9644` | `fdai-redpandadata` |
 | ClamAV | `clamav/clamav:stable` | `3310` | `fdai-clamavdata` |
 
-게시된 모든 컨테이너 포트는 `127.0.0.1`에 바인딩됩니다. 호스트 Kafka 클라이언트는
+게시된 모든 컨테이너 포트는 `127.0.0.1`에 연결됩니다. 호스트 Kafka 클라이언트는
 `127.0.0.1:19092`를 사용하고, `fdai-local` Docker 네트워크의 컨테이너는 `redpanda:29092`를
 사용합니다.
 

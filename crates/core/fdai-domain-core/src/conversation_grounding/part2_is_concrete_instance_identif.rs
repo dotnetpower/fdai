@@ -24,6 +24,11 @@ pub(super) fn is_concrete_instance_identifier(tok: &str) -> bool {
     // Ignore ordinary English numeric-hyphenated durations/counts/ordinals like `7-day`, `30-day`,
     // `24-hour`, `2-week`, `1-month`, `3-hop`, `2-step`, `3-tier`, `0-shot`, `24-hr`.
     if let Some((num_part, unit_part)) = low.split_once('-') {
+        // `95th-percentile` and `1st-level`.
+        let place = ["st", "nd", "rd", "th"].iter().find_map(|end| num_part.strip_suffix(end));
+        if place.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) && unit_part.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return false;
+        }
         if !num_part.is_empty()
             && num_part.bytes().all(|b| b.is_ascii_digit())
             && matches!(

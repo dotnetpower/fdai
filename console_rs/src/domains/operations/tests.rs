@@ -300,10 +300,6 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
             get(|| async { Json(json!({ "items": [{ "id": "HIL-8841" }] })) }),
         )
         .route(
-            "/hil/report-line-contact-requests",
-            get(|| async { Json(json!({ "items": [], "total": 0 })) }),
-        )
-        .route(
             "/hil/HIL-8841/operator-decision",
             post(|| async { Json(json!({ "approval_id": "HIL-8841", "recorded": true })) }),
         )
@@ -346,6 +342,15 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
         json_det.get("measurement_state").and_then(Value::as_str),
         Some("measured")
     );
+
+    // The approval queue is complete with the queue alone, not "partly connected" forever.
+    let app_queue = build_router(state_for_url(base_url.clone()));
+    let req_queue = Request::builder()
+        .uri("/api/v1/operations/hil-queue")
+        .body(Body::empty())
+        .map_err(|e| e.to_string())?;
+    let json_queue = read_json(send_oneshot(app_queue, req_queue).await).await?;
+    assert_eq!(json_queue["measurement_state"], "measured");
 
     let app_hil = build_router(state_for_url(base_url));
     let req_hil = Request::builder()
@@ -1915,7 +1920,7 @@ fn security_and_vuln_risk_accuracy_and_plain_korean_invariants() {
         "입증됨 (proven)",
         "검증됨 (verified)",
         "교차확인 (corroborated)",
-        "결정론적 검증 (verified)",
+        "규칙 기반 검증 (verified)",
         "모의 수정 팩 (Shadow)",
         "외부 Export 차단 (Fail-Closed)",
         "영향 경로(Hops)",
