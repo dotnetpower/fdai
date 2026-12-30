@@ -2,8 +2,8 @@
 title: SRE 기초(SRE foundations)
 description: FDAI가 자동화하는 핵심 SRE 기능과 각 기능이 컨트롤 루프, 에이전트, 세 가지 운영 영역에 어떻게 연결되는지 알아봅니다.
 translation_of: sre-foundations.md
-translation_source_sha: 6759b6a55369ebb589b593a5f5d0b9b0d3cfce8c
-translation_revised: 2026-10-22
+translation_source_sha: ce12a2be97173ef9e32bebc24c99647fc03b480a
+translation_revised: 2026-12-31
 sidebar:
   order: 1
 ---
@@ -47,7 +47,7 @@ FDAI는 폴링 대시보드가 아니라 이벤트 기반입니다. 리소스 �
 ## 인시던트 탐지와 대응
 
 연계된 모든 이벤트는 **trust-router**가 점수를 매기고 판단할 수 있는 가장 낮은
-티어를 선택합니다([risk-tiers-ko.md](risk-tiers-ko.md)). 정해진 규칙대로 처리할 수 있는
+티어를 선택합니다([리스크 티어](risk-tiers-ko.md)). 정해진 규칙대로 처리할 수 있는
 사례는 모델 호출 없이 T0에서 판정하고 모호한 사례는 에스컬레이션합니다. 이상이나 예측은
 안전성 검토가 관리하는 *탐지 결과*를 만들 뿐 스스로 작업을 자동 실행하지 않습니다.
 
@@ -113,7 +113,7 @@ FDAI는 과잉 및 과소 프로비저닝을 탐지하고 사이즈 최적화를
 
 규칙 우선 설계의 핵심은 토일 제거입니다. 반복 가능한 다수를 규칙이 결정하므로,
 운영자는 매주 같은 설정 차이·비용 회귀·정책 위반을 손으로 승인하는 일을 멈춥니다.
-사람은 새로운 사례와 고위험 사례에 계속 참여합니다([deterministic-first-ko.md](deterministic-first-ko.md)).
+사람은 새로운 사례와 고위험 사례에 계속 참여합니다([규칙 우선](deterministic-first-ko.md)).
 
 ## 포스트모템과 학습
 
@@ -148,8 +148,8 @@ FDAI는 과잉 및 과소 프로비저닝을 탐지하고 사이즈 최적화를
 | 운영자를 위한 전체 SRE 지도 | [사이트 신뢰성 엔지니어링](../sre/README-ko.md) |
 | 인시던트가 열림에서 종료까지 이동하는 방법 | [인시던트 관리](../sre/incident-management-ko.md) |
 | FDAI가 근거 있는 추정 원인을 만드는 방법 | [근본 원인 분석](../sre/root-cause-analysis-ko.md) |
-| 반복 가능한 다수가 왜 LLM에 닿지 않는가 | [deterministic-first-ko.md](deterministic-first-ko.md) |
-| 결정이 자동 실행과 사람 승인으로 갈리는 기준 | [risk-tiers-ko.md](risk-tiers-ko.md) |
-| 모든 작업이 어떻게 안전 계약을 물려받는가 | [ontology-driven-automation-ko.md](ontology-driven-automation-ko.md) |
-| 어떤 에이전트가 각 기능을 돌리고 어떻게 자가 치유하는가 | [agents-and-self-healing-ko.md](agents-and-self-healing-ko.md) |
-| 세 버티컬 전체 | [../get-started-ko.md](../get-started-ko.md) |
+| 반복 가능한 다수가 왜 LLM에 닿지 않는가 | [규칙 우선](deterministic-first-ko.md) |
+| 결정이 자동 실행과 사람 승인으로 갈리는 기준 | [리스크 티어](risk-tiers-ko.md) |
+| 모든 작업이 어떻게 안전 계약을 물려받는가 | [에이전트 기반 자동화](ontology-driven-automation-ko.md) |
+| 어떤 에이전트가 각 기능을 돌리고 어떻게 자가 치유하는가 | [에이전트와 자가 치유](agents-and-self-healing-ko.md) |
+| 세 버티컬 전체 | [FDAI 시작하기](../get-started-ko.md) |

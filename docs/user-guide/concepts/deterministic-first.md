@@ -158,8 +158,8 @@ specific versioned policy violation rather than a model-generated judgment.
 
 | To learn about | Read |
 |----------------|------|
-| How T0, T1, and T2 decisions become auto or human approval | [risk-tiers.md](risk-tiers.md) |
-| How new actions observe first and enforce later | [shadow-then-enforce.md](shadow-then-enforce.md) |
-| The full control-loop design | [../../../.github/instructions/architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) |
-| The catalog schema and sources | [../../roadmap/rules-and-detection/rule-catalog-collection.md](../../roadmap/rules-and-detection/rule-catalog-collection.md) |
-| Measurement definitions and evidence requirements | [../../roadmap/architecture/goals-and-metrics.md](../../roadmap/architecture/goals-and-metrics.md) |
+| How T0, T1, and T2 decisions become auto or human approval | [Risk tiers](risk-tiers.md) |
+| How new actions observe first and enforce later | [Observe, then enable changes](shadow-then-enforce.md) |
+| The full control-loop design | [Architecture Instructions](../../../.github/instructions/architecture.instructions.md) |
+| The catalog schema and sources | [Rule Catalog Collection](../../roadmap/rules-and-detection/rule-catalog-collection.md) |
+| Measurement definitions and evidence requirements | [Goals and Metrics](../../roadmap/architecture/goals-and-metrics.md) |

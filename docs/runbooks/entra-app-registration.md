@@ -11,7 +11,7 @@ principals, and role assignments that make sign-in and Teams on-behalf-of (OBO)
 authorization work. This runbook covers both the **local sign-in test**
 ([console/README.md § Local sign-in test](../../console/README.md)) and the
 **deploy-time** setup referenced by
-[deploy-and-onboard.md](../roadmap/deployment/deploy-and-onboard.md) and
+[Deploy and Onboard](../roadmap/deployment/deploy-and-onboard.md) and
 [user-rbac-and-identity.md § 10](../roadmap/interfaces/user-rbac-and-identity.md#10-sign-in-flow-reference).
 
 > Customer-agnostic: every id below is a shell variable or a `<placeholder>`.
@@ -27,7 +27,7 @@ authorization work. This runbook covers both the **local sign-in test**
 | `fdai-approval-bot` | Teams approval client. | Delegated permission to `fdai-api`'s `access` scope for OBO tokens; no client secret is created by this runbook. |
 
 None holds the executor identity - that is a separate user-assigned Managed
-Identity ([security-and-identity.md](../roadmap/architecture/security-and-identity.md)).
+Identity ([Security and Identity](../roadmap/architecture/security-and-identity.md)).
 
 ## Prerequisites
 
@@ -281,7 +281,7 @@ tracked files.
 | `$SPA_APPID` | - | `VITE_MSAL_CLIENT_ID` |
 | `$APPROVAL_BOT_APPID` | `FDAI_TEAMS_APPLICATION_ID` | - |
 
-Operator API verifier env: [deploy-and-onboard.md](../roadmap/deployment/deploy-and-onboard.md)
+Operator API verifier env: [Deploy and Onboard](../roadmap/deployment/deploy-and-onboard.md)
 (`FDAI_ENTRA_TENANT_ID`, `FDAI_API_AUDIENCE`, optional `FDAI_ENTRA_ISSUER` /
 `FDAI_ENTRA_JWKS_URI`). SPA env: [console/README.md § Fork configuration](../../console/README.md).
 

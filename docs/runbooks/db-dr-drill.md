@@ -220,5 +220,5 @@ tag `purpose=dr-drill` catch stray restored servers.
 ## Related docs
 
 - [phase-3-integrated-loop.md § Deep DB-DR (stateful - dedicated design)](../roadmap/phases/phase-3-integrated-loop.md)
-- [security-and-identity.md](../roadmap/architecture/security-and-identity.md)
+- [Security and Identity](../roadmap/architecture/security-and-identity.md)
 - [DbDrVerifier module docstring](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals/resilience/db_dr_verifier.rs)

@@ -45,7 +45,7 @@ Before an important decision, check the evidence below the answer.
 
 - **Answered from records**: the answer was made from real records.
 - **Sources**: the records used for the answer. Open them for details.
-- **Evidence check**: tells you if the answer passed the comparison with the records.
+- **Verified**: the answer passed the comparison with the records.
 
 If the records do not contain something, the chat says that it does not know.
 

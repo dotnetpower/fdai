@@ -2,8 +2,8 @@
 title: 먼저 관찰하고, 검증 후 변경 적용
 description: 모든 새 자율 작업이 관찰 모드로 시작해 검증 근거를 쌓고 자동 실행 자격을 얻는 과정을 알아봅니다.
 translation_of: shadow-then-enforce.md
-translation_source_sha: 299423e91c0b75fb653173cec59b720a2fbae254
-translation_revised: 2026-10-22
+translation_source_sha: 64250d9798a2953708d9343bad8727ea12bd3fd1
+translation_revised: 2026-12-31
 sidebar:
   order: 6
 ---
@@ -115,9 +115,9 @@ pull 요청 기반 롤백 경로로 복원.
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| 관찰 후 변경 적용을 처리하는 티어 | [deterministic-first-ko.md](deterministic-first-ko.md) |
-| 생성된 작업의 자동 실행과 사람 승인 의미 | [risk-tiers-ko.md](risk-tiers-ko.md) |
-| 모든 작업에 필요한 안전 불변식 | [../../../.github/instructions/coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md) |
-| 기능을 적용 모드로 전환하는 단계 종료 기준 | [../../roadmap/README-ko.md](../../roadmap/README-ko.md) |
-| 규칙 효과, 할당, 범위 제한 재정의 | [../../roadmap/rules-and-detection/rule-governance-ko.md](../../roadmap/rules-and-detection/rule-governance-ko.md) |
-| 기준선과 적용 모드 전환 보호 지표 | [../../roadmap/architecture/goals-and-metrics-ko.md](../../roadmap/architecture/goals-and-metrics-ko.md) |
+| 관찰 후 변경 적용을 처리하는 티어 | [규칙 우선](deterministic-first-ko.md) |
+| 생성된 작업의 자동 실행과 사람 승인 의미 | [리스크 티어](risk-tiers-ko.md) |
+| 모든 작업에 필요한 안전 불변식 | [코딩 규칙(영문)](../../../.github/instructions/coding-conventions.instructions.md) |
+| 기능을 적용 모드로 전환하는 단계 종료 기준 | [FDAI 로드맵](../../roadmap/README-ko.md) |
+| 규칙 효과, 할당, 범위 제한 재정의 | [규칙 거버넌스](../../roadmap/rules-and-detection/rule-governance-ko.md) |
+| 기준선과 적용 모드 전환 보호 지표 | [목표와 메트릭](../../roadmap/architecture/goals-and-metrics-ko.md) |

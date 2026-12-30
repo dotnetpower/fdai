@@ -2,8 +2,8 @@
 title: "8. AI 채팅(AI chat)"
 description: 운영 상태를 말로 물어보고 답의 근거를 확인합니다.
 translation_of: ai-chat.md
-translation_source_sha: 64883b788d035dd0a07860f07d2bf0d986e47412
-translation_revised: 2026-12-29
+translation_source_sha: bb225b4a6d7335ef22acf00707e16d89e531e8e5
+translation_revised: 2026-12-31
 ---
 
 # 8. AI 채팅(AI chat)

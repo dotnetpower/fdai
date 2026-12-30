@@ -130,9 +130,9 @@ Three consequences for anyone using the system:
 
 | To learn about | Read |
 |----------------|------|
-| The tiers this observe-then-enforce flow runs on | [deterministic-first.md](deterministic-first.md) |
-| What auto and human approval mean for the resulting actions | [risk-tiers.md](risk-tiers.md) |
-| Safety invariants required for every action | [../../../.github/instructions/coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md) |
-| The phase exit gates that promote capabilities | [../../roadmap/README.md](../../roadmap/README.md) |
-| Rule effects, assignments, and scoped overrides | [../../roadmap/rules-and-detection/rule-governance.md](../../roadmap/rules-and-detection/rule-governance.md) |
-| Baselines and promotion guard metrics | [../../roadmap/architecture/goals-and-metrics.md](../../roadmap/architecture/goals-and-metrics.md) |
+| The tiers this observe-then-enforce flow runs on | [Deterministic first](deterministic-first.md) |
+| What auto and human approval mean for the resulting actions | [Risk tiers](risk-tiers.md) |
+| Safety invariants required for every action | [Coding Conventions](../../../.github/instructions/coding-conventions.instructions.md) |
+| The phase exit gates that promote capabilities | [FDAI Roadmap](../../roadmap/README.md) |
+| Rule effects, assignments, and scoped overrides | [Rule Governance](../../roadmap/rules-and-detection/rule-governance.md) |
+| Baselines and promotion guard metrics | [Goals and Metrics](../../roadmap/architecture/goals-and-metrics.md) |

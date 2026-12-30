@@ -76,7 +76,7 @@ brings decisions to you:
   this fail over?", and get an answer backed by evidence. You never need the
   executor's privileged identity to do it.
 
-Full walkthrough: [../guides/approve-change.md](../guides/approve-change.md).
+Full walkthrough: [Approve a change](../guides/approve-change.md).
 
 ## How a failure self-heals
 
@@ -142,8 +142,8 @@ autonomy when these signals degrade and shows operators why.
 
 | To learn about | Read |
 |----------------|------|
-| How every action inherits its safety contract | [ontology-driven-automation.md](ontology-driven-automation.md) |
-| How decisions become auto vs human approval | [risk-tiers.md](risk-tiers.md) |
-| Approving or rejecting a queued change | [../guides/approve-change.md](../guides/approve-change.md) |
-| Tracing a decision through the audit log | [../guides/read-audit-log.md](../guides/read-audit-log.md) |
-| The full pantheon design | [../../roadmap/agents/agent-pantheon.md](../../roadmap/agents/agent-pantheon.md) |
+| How every action inherits its safety contract | [Agent-driven automation](ontology-driven-automation.md) |
+| How decisions become auto vs human approval | [Risk tiers](risk-tiers.md) |
+| Approving or rejecting a queued change | [Approve a change](../guides/approve-change.md) |
+| Tracing a decision through the audit log | [Read the audit log](../guides/read-audit-log.md) |
+| The full pantheon design | [Agent Pantheon](../../roadmap/agents/agent-pantheon.md) |

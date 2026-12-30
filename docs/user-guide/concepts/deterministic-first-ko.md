@@ -2,8 +2,8 @@
 title: 규칙 우선(Deterministic first)
 description: FDAI가 반복되는 대부분의 이벤트는 규칙으로 처리하고 모호한 일부 사례에만 LLM 추론을 사용하는 이유를 알아봅니다.
 translation_of: deterministic-first.md
-translation_source_sha: 0357da4c8e3d69b4e3c94e2e68893232b779d698
-translation_revised: 2026-10-22
+translation_source_sha: c017ad37d158b88310b3189c30d7dc89af8e2706
+translation_revised: 2026-12-31
 sidebar:
   order: 2
 ---
@@ -149,8 +149,8 @@ ID와 버전이 포함된 점검 결과를 기록합니다. `deny = false`이면
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| T0, T1, T2 판단이 자동 실행과 사람 승인으로 갈리는 기준 | [risk-tiers-ko.md](risk-tiers-ko.md) |
-| 새 작업이 먼저 관찰하고 나중에 적용되는 방식 | [shadow-then-enforce-ko.md](shadow-then-enforce-ko.md) |
-| 전체 컨트롤 루프 설계 | [../../../.github/instructions/architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) |
-| 카탈로그 스키마와 소스 | [../../roadmap/rules-and-detection/rule-catalog-collection-ko.md](../../roadmap/rules-and-detection/rule-catalog-collection-ko.md) |
-| 측정 정의와 증거 요구 사항 | [../../roadmap/architecture/goals-and-metrics-ko.md](../../roadmap/architecture/goals-and-metrics-ko.md) |
+| T0, T1, T2 판단이 자동 실행과 사람 승인으로 갈리는 기준 | [리스크 티어](risk-tiers-ko.md) |
+| 새 작업이 먼저 관찰하고 나중에 적용되는 방식 | [먼저 관찰하고, 검증 후 변경 적용](shadow-then-enforce-ko.md) |
+| 전체 컨트롤 루프 설계 | [아키텍처 지침(영문)](../../../.github/instructions/architecture.instructions.md) |
+| 카탈로그 스키마와 소스 | [규칙 카탈로그 수집](../../roadmap/rules-and-detection/rule-catalog-collection-ko.md) |
+| 측정 정의와 증거 요구 사항 | [목표와 메트릭](../../roadmap/architecture/goals-and-metrics-ko.md) |

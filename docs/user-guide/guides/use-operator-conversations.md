@@ -84,6 +84,7 @@ are live.
 
 | To learn about | Read |
 |----------------|------|
+| Asking questions on the chat screen, with pictures | [8. AI chat](../lite-console/ai-chat.md) |
 | What happens when your role can't run a command | [Approvals and channels](../concepts/approvals-and-channels.md) |
 | How a drafted change is judged | [Trust tiers](../concepts/risk-tiers.md) |
 | Why a plain-language query holds instead of guessing | [Agent-driven automation](../concepts/ontology-driven-automation.md) |

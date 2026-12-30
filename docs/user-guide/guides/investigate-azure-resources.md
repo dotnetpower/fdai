@@ -104,6 +104,7 @@ than the API has.
 
 | To learn about | Read |
 |----------------|------|
+| Finding a resource on the Console screen, with pictures | [6. Resources, outcomes, and AI cost](../lite-console/resources-and-outcomes.md) |
 | How investigations fit into incident work | [Triage and investigation](../sre/triage-and-investigation.md) |
 | How evidence becomes a cited cause | [Root-cause analysis](../sre/root-cause-analysis.md) |
 | How a detected issue reaches you in the first place | [Observability, detection, and forecasting](../sre/observability-detection-and-forecasting.md) |

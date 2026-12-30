@@ -12,6 +12,7 @@ const distRoot = resolve(siteRoot, "dist");
 const manifestPath = resolve(siteRoot, "src", "data", "publication-routes.json");
 const basePath = `/${(process.env.BASE_PATH ?? "/fdai").replace(/^\/+|\/+$/gu, "")}`;
 const origin = "https://fdai.invalid";
+const editPrefix = "https://github.com/dotnetpower/fdai/edit/main/";
 const standaloneRoutes = new Set(["/neural-view/"]);
 
 async function filesUnder(directory) {
@@ -141,6 +142,13 @@ async function main() {
   for (const [route, page] of pages) {
     for (const reference of page.references) {
       if (/^(?:data:|mailto:|tel:|javascript:)/iu.test(reference.value)) continue;
+      if (reference.value.startsWith(editPrefix)) {
+        const source = reference.value.slice(editPrefix.length);
+        if (!(await stat(resolve(siteRoot, "..", source)).catch(() => null))) {
+          errors.push(`${route}: edit link names a missing file ${source}`);
+        }
+        continue;
+      }
       const target = new URL(reference.value, pageUrl(route));
       if (target.origin !== origin) continue;
       if (target.pathname !== basePath && !target.pathname.startsWith(`${basePath}/`)) {

@@ -2,8 +2,8 @@
 title: 규칙에 override 적용
 description: 규칙 카탈로그 자체를 편집하지 않고 특정 범위에서 승인된 규칙을 좁히거나, 자율성 수준을 낮추거나, 비활성화하는 방법을 알아봅니다.
 translation_of: override-a-rule.md
-translation_source_sha: 8101bb7a89fa6bc26061419d9416e09097257855
-translation_revised: 2026-10-22
+translation_source_sha: 16731fec0eab7940964a17b8ba9695164608566f
+translation_revised: 2026-12-31
 ---
 
 # 규칙에 재정의 적용
@@ -103,7 +103,8 @@ PR이 병합된 뒤 대상 범위에서 새 평가 결과 하나를 확인하세
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| 심각도와 자동 실행, 사람 승인, 거부가 실행 시점에 뜻하는 것 | [../concepts/risk-tiers-ko.md](../concepts/risk-tiers-ko.md) |
-| 오버라이드가 실제로 적용되는지 확인하는 방법 | [read-audit-log-ko.md](read-audit-log-ko.md) |
-| 소유자가 승인하고 기간이 정해진 예외 워크플로 | [../../runbooks/exemption-workflow-ko.md](../../runbooks/exemption-workflow-ko.md) |
-| 전체 Human 재정의 설계 | [../../../.github/instructions/architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) |
+| 콘솔 화면에서 규칙을 켜고 끄는 순서(사진 포함) | [4. 운영 규칙과 보안 점검(Operating rules and security checks)](../lite-console/operating-rules-ko.md) |
+| 심각도와 자동 실행, 사람 승인, 거부가 실행 시점에 뜻하는 것 | [리스크 티어](../concepts/risk-tiers-ko.md) |
+| 오버라이드가 실제로 적용되는지 확인하는 방법 | [감사 로그 읽기](read-audit-log-ko.md) |
+| 소유자가 승인하고 기간이 정해진 예외 워크플로 | [예외 워크플로](../../runbooks/exemption-workflow-ko.md) |
+| 전체 Human 재정의 설계 | [아키텍처 지침(영문)](../../../.github/instructions/architecture.instructions.md) |

@@ -2,8 +2,8 @@
 title: FDAI 제안서 덱 키트
 description: FDAI 아키텍처, 안전성, 가치, 도입 방안을 설명할 때 사용하는 의사결정 중심 제안서 원본입니다.
 translation_of: README.md
-translation_source_sha: 23edba20b4105a3b47e0a87fdfb04763cd840419
-translation_revised: 2026-10-22
+translation_source_sha: d2bf7edda309a26dbae7b115a5f810bbf4a95680
+translation_revised: 2026-12-31
 ---
 
 # FDAI 제안서 덱 키트
@@ -34,9 +34,9 @@ translation_revised: 2026-10-22
 
 | 파일 | 장표 | 제안서가 답할 의사결정 |
 |------|------|------------------------|
-| [l100-act1-why-ko.md](l100-act1-why-ko.md) | 1-8 | 왜 바꿔야 하는지, 왜 FDAI인지, 아키텍처를 신뢰할 수 있는지 설명합니다. |
-| [l100-act2-how-ko.md](l100-act2-how-ko.md) | 9-18 | 에이전트 조직, 협업 모델, 사람 통제가 안전한지 설명합니다. |
-| [l100-act3-adopt-ko.md](l100-act3-adopt-ko.md) | 19-26 | 무엇을 자동화하고 어떻게 가치를 측정하며 도입할지 설명합니다. |
+| [FDAI 제안서 1막: 왜 바꿔야 하고 왜 FDAI인가](l100-act1-why-ko.md) | 1-8 | 왜 바꿔야 하는지, 왜 FDAI인지, 아키텍처를 신뢰할 수 있는지 설명합니다. |
+| [FDAI 제안서 2막: 에이전트, 협업, 통제](l100-act2-how-ko.md) | 9-18 | 에이전트 조직, 협업 모델, 사람 통제가 안전한지 설명합니다. |
+| [FDAI 제안서 3막: 범위, 효과, 데모, 도입](l100-act3-adopt-ko.md) | 19-26 | 무엇을 자동화하고 어떻게 가치를 측정하며 도입할지 설명합니다. |
 
 영어 원본은 [l100-act1-why.md](l100-act1-why.md), [l100-act2-how.md](l100-act2-how.md), [l100-act3-adopt.md](l100-act3-adopt.md)에 같은 구조로 제공됩니다.
 
@@ -46,7 +46,7 @@ translation_revised: 2026-10-22
 
 | 파일 | 사용 시점 |
 |------|-----------|
-| [ref-ontology-context-vs-rag-ko.md](ref-ontology-context-vs-rag-ko.md) | 온톨로지 컨텍스트와 RAG를 비교하거나, 에이전트가 그래프 데이터를 참조하는 방식을 설명하거나, OWL/RDF 및 그래프 저장소 선택을 논의할 때 사용합니다. |
+| [덱 참고 자료: 온톨로지 컨텍스트, RAG, OWL/RDF](ref-ontology-context-vs-rag-ko.md) | 온톨로지 컨텍스트와 RAG를 비교하거나, 에이전트가 그래프 데이터를 참조하는 방식을 설명하거나, OWL/RDF 및 그래프 저장소 선택을 논의할 때 사용합니다. |
 
 ## 장표 브리프 사용 방법
 

@@ -1,8 +1,8 @@
 ---
 title: Entra 앱 등록
 translation_of: entra-app-registration.md
-translation_source_sha: 8f9f9e3a9318b0760c42f1b9bace7ce6606e1e84
-translation_revised: 2026-10-22
+translation_source_sha: 54ea8b8489df7cbc89c14dc6f241895dcb5c38fd
+translation_revised: 2026-12-31
 ---
 
 # Entra 앱 등록
@@ -31,7 +31,7 @@ FDAI에 필요한 세 개의 Entra ID 앱 등록을 만드는 방법을 알아�
 
 어느 앱 등록도 실행기 신원을 갖지 않습니다. 실행기에는 별도의 사용자 할당
 Managed Identity를 사용합니다
-([security-and-identity-ko.md](../roadmap/architecture/security-and-identity-ko.md)).
+([보안과 아이덴티티](../roadmap/architecture/security-and-identity-ko.md)).
 
 ## 사전 요구
 

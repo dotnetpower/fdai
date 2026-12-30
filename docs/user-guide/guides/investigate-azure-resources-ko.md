@@ -2,8 +2,8 @@
 title: Azure 리소스 조사하기(Investigate an Azure resource)
 description: Azure 리소스에 대해 범위가 제한된 읽기 전용 질문을 FDAI에 던지는 방법과, 돌아온 근거를 읽는 방법을 설명합니다.
 translation_of: investigate-azure-resources.md
-translation_source_sha: 12a7beef2b01efa839b99ced65b2e831df0d6eb0
-translation_revised: 2026-10-22
+translation_source_sha: ea1e37ea15205a427bf24e0f4324f5e1c7528bf3
+translation_revised: 2026-12-31
 ---
 
 <span id="azure-리소스-조사하기investigate-an-azure-리소스"></span>
@@ -100,6 +100,7 @@ POST /read-investigations
 
 | 학습 대상 | 문서 |
 |-----------|------|
+| 콘솔 화면에서 리소스를 찾는 순서(사진 포함) | [6. 리소스, 성과, AI 비용(Resources, outcomes, and AI cost)](../lite-console/resources-and-outcomes-ko.md) |
 | 조사가 인시던트 작업에 들어맞는 방식 | [분류와 조사](../sre/triage-and-investigation-ko.md) |
 | 근거가 인용된 원인이 되는 과정 | [근본 원인 분석](../sre/root-cause-analysis-ko.md) |
 | 발견된 문제가 처음 전달되는 방식 | [관측성, 감지, 예측](../sre/observability-detection-and-forecasting-ko.md) |

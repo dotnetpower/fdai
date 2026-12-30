@@ -2,8 +2,8 @@
 title: FDAI 기능 준비 상태 평가
 description: 제품 기능 52개가 지금 하는 일, 실행을 확인한 곳, 남은 일을 정리합니다.
 translation_of: functional-readiness.md
-translation_source_sha: 3e04063c82594e23dfcb819645a008c3604f91e4
-translation_revised: 2026-12-27
+translation_source_sha: ccd32b23677bb95fb1ebc4c3e3611607c2ffd85f
+translation_revised: 2026-12-31
 ---
 
 # FDAI 기능 준비 상태 평가

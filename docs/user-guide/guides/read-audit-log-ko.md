@@ -2,8 +2,8 @@
 title: 감사 로그 읽기
 description: 추가 전용 감사 로그가 자율 결정마다 기록하는 내용과 증상에서 근본 이벤트까지 역추적하는 방법을 알아봅니다.
 translation_of: read-audit-log.md
-translation_source_sha: 189140375bbc7f939795f66a319289bcd3079201
-translation_revised: 2026-10-22
+translation_source_sha: a43e6049152dcc8deb93e0f04bfff0a945232ca5
+translation_revised: 2026-12-31
 ---
 
 # 감사 로그 읽기
@@ -83,7 +83,8 @@ translation_revised: 2026-10-22
 
 | 학습 대상 | 문서 |
 |-----------|------|
-| 승인 항목을 만드는 운영자 작업 | [approve-change-ko.md](approve-change-ko.md) |
-| `would-have-been` 결정이 담기는 이유 | [../concepts/shadow-then-enforce-ko.md](../concepts/shadow-then-enforce-ko.md) |
-| 잘못된 결과가 반복 기록되는 룰의 범위 좁히기 | [override-a-rule-ko.md](override-a-rule-ko.md) |
-| 감사 로그의 스토리지와 보존 설계 | [../../roadmap/rules-and-detection/observability-and-detection-ko.md](../../roadmap/rules-and-detection/observability-and-detection-ko.md) |
+| 콘솔 화면에서 감사 로그를 보는 순서(사진 포함) | [9. 감사 로그(Audit log)](../lite-console/audit-log-ko.md) |
+| 승인 항목을 만드는 운영자 작업 | [변경 승인](approve-change-ko.md) |
+| `would-have-been` 결정이 담기는 이유 | [먼저 관찰하고, 검증 후 변경 적용](../concepts/shadow-then-enforce-ko.md) |
+| 잘못된 결과가 반복 기록되는 룰의 범위 좁히기 | [규칙에 재정의 적용](override-a-rule-ko.md) |
+| 감사 로그의 스토리지와 보존 설계 | [관측성 및 탐지](../../roadmap/rules-and-detection/observability-and-detection-ko.md) |

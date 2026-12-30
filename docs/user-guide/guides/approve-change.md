@@ -94,7 +94,7 @@ underlying rule or safety contract.
 
 | To learn about | Read |
 |----------------|------|
-| How the classification in front of you was produced | [../concepts/risk-tiers.md](../concepts/risk-tiers.md) |
-| How to trace what happened after your decision | [read-audit-log.md](read-audit-log.md) |
-| What to do when a rule keeps producing bad approval cards | [override-a-rule.md](override-a-rule.md) |
-| The channels that carry approval requests | [../../roadmap/interfaces/channels-and-notifications.md](../../roadmap/interfaces/channels-and-notifications.md) |
+| How the classification in front of you was produced | [Risk tiers](../concepts/risk-tiers.md) |
+| How to trace what happened after your decision | [Read the audit log](read-audit-log.md) |
+| What to do when a rule keeps producing bad approval cards | [Override a rule](override-a-rule.md) |
+| The channels that carry approval requests | [Channels and Notifications](../../roadmap/interfaces/channels-and-notifications.md) |

@@ -31,11 +31,11 @@ The proposal follows one fixed agenda. Keep these section names and this order i
 
 | File | Slides | Proposal decision |
 |------|--------|-------------------|
-| [l100-act1-why.md](l100-act1-why.md) | 1-8 | Why change, why FDAI, and whether the architecture is credible. |
-| [l100-act2-how.md](l100-act2-how.md) | 9-18 | Whether the agent organization, collaboration model, and human controls are safe. |
-| [l100-act3-adopt.md](l100-act3-adopt.md) | 19-26 | What to automate, how to measure value, what to demo, and how to adopt. |
+| [FDAI Proposal Act 1: Why Change and Why FDAI](l100-act1-why.md) | 1-8 | Why change, why FDAI, and whether the architecture is credible. |
+| [FDAI Proposal Act 2: Agents, Collaboration, and Control](l100-act2-how.md) | 9-18 | Whether the agent organization, collaboration model, and human controls are safe. |
+| [FDAI Proposal Act 3: Scope, Outcomes, Demo, and Adoption](l100-act3-adopt.md) | 19-26 | What to automate, how to measure value, what to demo, and how to adopt. |
 
-The Korean translations carry the same structure in [l100-act1-why-ko.md](l100-act1-why-ko.md), [l100-act2-how-ko.md](l100-act2-how-ko.md), and [l100-act3-adopt-ko.md](l100-act3-adopt-ko.md).
+The Korean translations carry the same structure in [Act 1](l100-act1-why-ko.md), [Act 2](l100-act2-how-ko.md), and [Act 3](l100-act3-adopt-ko.md).
 
 ## Reference files
 
@@ -43,7 +43,7 @@ Use these references to verify technical claims and prepare optional architectur
 
 | File | Use when |
 |------|----------|
-| [ref-ontology-context-vs-rag.md](ref-ontology-context-vs-rag.md) | Comparing ontology context with RAG, explaining how agents reference graph data, or discussing the OWL/RDF and graph-storage choice. |
+| [Deck Reference: Ontology Context, RAG, and OWL/RDF](ref-ontology-context-vs-rag.md) | Comparing ontology context with RAG, explaining how agents reference graph data, or discussing the OWL/RDF and graph-storage choice. |
 
 ## How to use the slide briefs
 
