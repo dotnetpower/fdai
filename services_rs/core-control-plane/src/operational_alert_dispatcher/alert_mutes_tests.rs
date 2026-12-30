@@ -192,3 +192,16 @@ async fn a_mute_taken_back_at_once_sends_nothing() {
     })
     .await;
 }
+
+#[test]
+fn a_message_names_the_person_and_never_an_account_id() {
+    let id = "00000000-0000-0000-0000-0000000000a1";
+    for (stored, said) in [
+        (json!({ "muted_by": id, "muted_by_name": "Bob Kim" }), "Bob Kim"),
+        (json!({ "muted_by": id, "muted_by_name": "" }), "이름 확인 안 된 계정"),
+        (json!({ "muted_by": id }), "이름 확인 안 된 계정"),
+        (json!({ "muted_by": "local-azure-cli:bob@example.com" }), "bob@example.com"),
+    ] {
+        assert_eq!(who_muted(&stored, MailLang::Ko), said);
+    }
+}

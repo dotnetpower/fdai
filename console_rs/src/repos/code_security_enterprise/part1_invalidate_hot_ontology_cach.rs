@@ -6,8 +6,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const MAX_SBOM_COMPONENTS: usize = 5_000;
-pub(super) const MAX_SCAN_ISSUES: usize = 350;
+pub(super) const MAX_SBOM_COMPONENTS: usize = 20_000;
+pub(crate) const MAX_SCAN_ISSUES: usize = 350;
 pub(super) const MAX_SARIF_IMPORT_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_ANALYZER_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const MAX_CONCURRENT_CODE_SCANS: usize = 2;

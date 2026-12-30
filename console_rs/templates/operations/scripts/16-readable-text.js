@@ -29,6 +29,7 @@
       metric_stress_critical: ["지표 임계 초과", "Metric over threshold"],
       log_volume_growth: ["로그 양 급증", "Log volume growth"],
       log_error_burst: ["로그 오류 급증", "Log error burst"],
+      fdai_installation_roles: ["FDAI 설치가 부여한 권한", "Roles given by the FDAI installation"],
       activity_threat_hit: ["의심 활동 로그", "Suspicious activity"],
       k8s_workload_anomaly: ["AKS 워크로드 이상", "AKS workload anomaly"],
       hot_calibration_drift: ["판정 보정 이탈", "Calibration change"],
@@ -244,7 +245,8 @@
         [/^(\d+) configuration changes within one hour$/, (m) => `한 시간 안에 설정이 ${m[1]}번 바뀌었습니다.`],
         [/^(\d+) security events within one hour for (.+)$/, (m) => `${m[2]}에서 한 시간 안에 보안 이벤트가 ${m[1]}건 생겼습니다.`],
       ];
-      const hit = known.map(([form, ko]) => [reason.match(form), ko]).find(([m]) => m);
+      const log = opsLogReading(reason);
+      const hit = log ? [reason, () => log[0]] : known.map(([form, ko]) => [reason.match(form), ko]).find(([m]) => m);
       const parts = [];
       const summary = String((context && context.summary) || "");
       const change = summary.match(/ Changes (.+?) from (.+?) to (.+?)\.(?= |$)/) || summary.match(/ The dry run shows: (.+?) from (.+?) to (.+?)\.(?= |$)/);
@@ -258,7 +260,7 @@
         parts.push(["비용 변화는 알 수 없음", "the change of the cost is not known"]);
       }
       return {
-        reason: reason ? [hit ? hit[1](hit[0]) : reason, reason] : null,
+        reason: reason ? [hit ? hit[1](hit[0]) : reason, log ? log[1] : reason] : null,
         effect: parts.length ? [parts.map((p) => p[0]).join(" · "), parts.map((p) => p[1]).join(" · ")] : null,
       };
     }

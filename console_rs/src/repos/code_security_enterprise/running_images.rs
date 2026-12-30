@@ -31,13 +31,13 @@ const UNREAD_CLUSTERS_SQL: &str = "SELECT COALESCE(NULLIF(c.properties->>'name',
      ORDER BY 1 LIMIT 100";
 
 pub(super) struct Runner {
-    id: String,
-    name: String,
-    resource_type: String,
-    namespace: String,
-    images: Vec<ImageRef>,
+    pub id: String,
+    pub name: String,
+    pub resource_type: String,
+    pub namespace: String,
+    pub images: Vec<ImageRef>,
     /// Run only when the resource starts.
-    starters: Vec<ImageRef>,
+    pub starters: Vec<ImageRef>,
 }
 
 /// What the inventory knows about running images.
@@ -83,7 +83,14 @@ impl ImageRef {
         })
     }
 
-    fn is_same(&self, other: &Self) -> bool {
+    /// `registry://host/repository:tag@digest`. A digest alone is enough, and the tag stays for the reader.
+    pub(super) fn target(&self) -> String {
+        let tag = if self.tag.is_empty() { String::new() } else { format!(":{}", self.tag) };
+        let digest = if self.digest.is_empty() { String::new() } else { format!("@{}", self.digest) };
+        format!("registry://{}{tag}{digest}", self.repository)
+    }
+
+    pub(super) fn is_same(&self, other: &Self) -> bool {
         self.repository == other.repository
             && if self.digest.is_empty() || other.digest.is_empty() {
                 !self.tag.is_empty() && self.tag == other.tag
@@ -123,8 +130,22 @@ pub(super) async fn load(db: &DbHandle) -> RunningImages {
 }
 
 impl RunningImages {
+    /// Every image that runs, as a scan names it.
+    pub(super) fn targets(&self) -> BTreeSet<String> {
+        self.runners.iter().flat_map(|runner| runner.images.iter().chain(&runner.starters)).map(ImageRef::target).collect()
+    }
+
     /// The resources that run `image`, as the screen shows them.
     pub(super) fn of(&self, image: &str, public: &HashSet<&str>) -> Vec<Value> {
+        // The programs of a machine or web app run in that machine or web app.
+        if let Some(id) = image.strip_prefix("resource://") {
+            let id = id.trim_end_matches(super::defender_software::MARK);
+            let kind = if id.contains("/microsoft.web/") { "compute.web-app" } else { "compute.vm" };
+            return vec![json!({
+                "id": id, "name": id.rsplit('/').next(), "type": kind, "namespace": "",
+                "internet": public.iter().any(|open| open.eq_ignore_ascii_case(id)), "start_only": false,
+            })];
+        }
         let Some(wanted) = ImageRef::parse(image) else {
             return Vec::new();
         };

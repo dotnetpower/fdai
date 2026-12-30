@@ -48,7 +48,7 @@
     let written = null;
     const active = () => (window.fdaiResolvePanelFromLocation?.() || "rules") === "rules";
     const subview = () => (st.tab === "todo" ? (st.view === "issue" ? "" : st.view) : st.tab === "rules" ? (st.log ? "log" : "") : st.tab === "vuln" ? vulnView() : st.ref?.key || "");
-    const placeOf = (id) => ({ tab: st.tab === "todo" && !subview() && !id ? null : st.tab, view: subview() || null, item: id || null });
+    const placeOf = (id) => ({ tab: st.tab === "todo" && !subview() && !id ? null : st.tab, view: subview() || null, item: id || null, find: (st.tab === "vuln" && st.vv === "services" && st.rq.trim()) || null });
     function writePlace() {
       if (!st.settled || !active()) return;
       const patch = { ...placeOf(st.open), ...Object.fromEntries(LEGACY.map((k) => [k, null])) };
@@ -62,7 +62,7 @@
       const sp = new URLSearchParams(location.search), get = (k) => (sp.get(k) || "").trim(), known = TABS.some(([k]) => k === get("tab"));
       let item = get("item") || get("rule");
       const standard = get("framework").toLowerCase().replace(/^fw-/, "").replace(/_/g, "-"), words = get("search") || get("q");
-      Object.assign(st, { tab: "todo", view: "issue", vv: "", ref: null, log: null, open: null, form: "", f: {}, rq: "", q: "", keep: null, said: "", theme: "all", sev: null, rf: noFilter() });
+      Object.assign(st, { tab: "todo", view: "issue", vv: "", ref: null, log: null, open: null, form: "", f: {}, rq: "", svFind: null, q: "", keep: null, said: "", theme: "all", sev: null, rf: noFilter() });
       const go = (tab, open = item) => { st.tab = tab; st.open = open || null; };
       if (known) {
         const view = get("view");
@@ -70,7 +70,8 @@
         // An address from before the setting could be changed here.
         if (st.tab === "watch" && item.startsWith("cause:")) { const s = SETUPS.find((x) => x.owns({ code: item.slice(6) })); if (s) st.open = `setup:${s.id}`; }
         if (st.tab === "todo" && ["res", "path"].includes(view)) st.view = view;
-        if (st.tab === "vuln" && ["lens", "policy"].includes(view)) st.vv = view;
+        if (st.tab === "vuln" && ["services", "lens", "policy"].includes(view)) st.vv = view;
+        if (st.vv === "services") st.rq = get("find");
         if (st.tab === "vuln" && view === "all") openRef("cves", { all: true });
         if (st.tab === "rules" && view === "log") st.log = {};
         if (st.tab === "std" && view) openRef(view, view === "exempt" ? { from: "todo" } : {});
@@ -92,6 +93,7 @@
       else NEED[st.tab]?.();
       if (st.tab === "todo" && st.view === "path") NEED.path();
       if (st.ref) loadRef();
+      if (st.tab === "vuln" && st.vv === "services" && st.rq) findServices();
       if (st.log) loadChanges();
       draw();
     }
@@ -234,7 +236,7 @@
       busy(button, true);
       try { await work(); } catch (e) { say(e instanceof ApiError ? (e.status === 422 || e.status === 400) && e.message && e.code !== "setting_not_accepted" ? `${whyNot(e)} (${e.message})` : whyNot(e) : whyNot({ status: -1, code: "" }), button); if (!(e instanceof ApiError)) window.__fdaiReportDiag?.("governance", e); } finally { busy(button, false); }
     }
-    const reload = () => { forget("index", "reference", "path", "ask", "adv", "advice", "std", "vuln", "watch", "live", "alerts", "setup"); ruleDetails.clear(); delete st.err.vx; st.vx = null; if (st.ref) st.ref.every = null; NEED[st.tab](); if (st.view === "path") NEED.path(); if (st.ref) loadRef(); if (st.log) loadChanges(); };
+    const reload = () => { forget("index", "reference", "path", "ask", "adv", "advice", "std", "vuln", "services", "watch", "live", "alerts", "setup"); ruleDetails.clear(); delete st.err.vx; st.vx = null; if (st.ref) st.ref.every = null; NEED[st.tab](); if (st.view === "path") NEED.path(); if (st.ref) loadRef(); if (st.log) loadChanges(); };
     const JOB = {
       "work-none": (b) => attempt(b, async () => { await saveWork([], true); toast(T("확인한 것으로 기록했습니다.", "Recorded as reviewed.")); }),
       "work-undo": (b) => attempt(b, async () => { await saveWork([{ kind: b.dataset.kind, principal: b.dataset.principal }], false); toast(T("되돌렸습니다. 다시 알립니다.", "Undone. It is reported again.")); }),
@@ -295,8 +297,11 @@
       rule: showRule,
       goset(id) { Object.assign(st, { open: id, form: "" }); Object.assign(st.f, { s: "", pri: "", tier: "", q: "" }); draw(); root.querySelector(`[data-open="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }); root.querySelector(".rx-panel")?.focus({ preventScroll: true }); },
       cve(id) { Object.assign(st, { tab: "vuln", view: "issue", vv: "", log: null, open: id, form: "" }); openRef("cves", { all: true }); st.rq = id; show(); },
+      /** Which services have this vulnerability or package. */
+      using(text) { Object.assign(st, { tab: "vuln", view: "issue", vv: "services", ref: null, log: null, open: null, form: "", f: {}, rq: text }); needServices(); findServices(); },
+      onMap(name) { Object.assign(st, { vv: "", open: null, f: {}, svFind: null }); openRef("cves"); st.rq = name; show(); },
       csv: exportCsv,
-      vv(v) { Object.assign(st, { vv: ["lens", "policy"].includes(v) ? v : "", open: null, f: {}, said: "" }); if (st.vv) { st.ref = null; NEED.vuln(); } else { openRef("cves", { all: v === "all" }); loadRef(); } draw(`[data-vv="${v}"]`); },
+      vv(v) { Object.assign(st, { vv: ["services", "lens", "policy"].includes(v) ? v : "", open: null, f: {}, said: "", rq: "", svFind: null }); if (st.vv) { st.ref = null; if (st.vv === "services") needServices(); else NEED.vuln(); } else { openRef("cves", { all: v === "all" }); loadRef(); } draw(`[data-vv="${v}"]`); },
       rescan,
       regap: rescanGaps,
       cmd: (text) => copyText(text, T("명령", "Command")),
@@ -352,12 +357,13 @@
       let run = draw;
       if (st.log) st.log.q = text;
       else if (st.tab === "vuln" && vulnView() === "") st.rq = text;
+      else if (st.tab === "vuln" && st.vv === "services") { st.rq = text; run = findServices; }
       else if (st.ref) { st.rq = text; st.ref.page = 1; run = loadRef; }
       else if (st.tab === "rules") Object.assign(st.rf, { q: text, page: 1 });
       else if (st.tab === "todo") st.q = text;
       else st.f.q = text;
       st.open = null;
-      typing = setTimeout(() => run(), st.ref ? 250 : 120);
+      typing = setTimeout(() => run(), st.ref || run === findServices ? 250 : 120);
       return undefined;
     }
     function submit(e) {
@@ -381,6 +387,7 @@
       measuredAt = Date.now();
       detected().then(() => redraw("todo", "rules"), () => {});
       if (st.vx) loadPlaces();
+      if (st.sv) read(`${GOV}security/services`).then((d) => { st.sv = d; redraw("vuln"); }, () => {});
       if (st.tab === "watch") readWatchAlerts().then(() => redraw("watch"), () => {});
     }
     // The ontology screen shows the same rule names, and the chat gets the open item by its name.

@@ -9,14 +9,15 @@
 //! kind of them, so the screen never offers to check them together with the ordinary ones.
 
 use super::alert_accounts::Accounts;
+use super::alert_mutes::{now, LOOK_BACK_SECS};
 use super::part2_derive_package_from_code_con::operational_alert_item;
 use super::*;
 use crate::directory_search::Asked;
 use fdai_domain_core::{
-    alert_mute::{account_of, can_be_muted, group_path, is_ordinary, neutral_path, recorded_account},
+    alert_mute::{account_of, can_be_muted, group_path, is_ordinary, neutral_path, recorded_account, PRODUCTION_GROUPS_SQL},
     anti_hallucination::parse_rfc3339_epoch_secs,
 };
-use std::{collections::HashMap, future::Future};
+use std::{collections::{HashMap, HashSet}, future::Future};
 
 const LISTED: usize = 5_000;
 /// A longer pause of the same account starts the next piece of work.
@@ -100,7 +101,10 @@ where
          ORDER BY updated_at DESC, key LIMIT {}",
         LISTED + 1
     );
-    let read = db.query_single_readonly(&sql).await.map_err(|_| "postgres_unreachable")?;
+    let (read, production) = tokio::join!(db.query_single_readonly(&sql), db.query_single_readonly(PRODUCTION_GROUPS_SQL));
+    let read = read.map_err(|_| "postgres_unreachable")?;
+    // Without the tags the offer stays, and the server still refuses to mute production.
+    let production: HashSet<String> = production.map_or_else(|_| HashSet::new(), |found| found.rows.iter().map(|row| cell_str(row, 0)).collect());
     let mut alerts: Vec<Value> = read
         .rows
         .iter()
@@ -129,14 +133,20 @@ where
             told
         })
         .collect();
+    let since = now() - LOOK_BACK_SECS;
     for (alert, (account, category, at)) in alerts.iter_mut().zip(&facts) {
         let recorded = recorded_account(alert["observation"].as_str().unwrap_or("")).to_ascii_lowercase();
         alert["look_first"] = json!(!is_ordinary(category));
-        // An account that only the text of a request names is not certain enough to mute.
-        alert["can_mute"] = json!(can_be_muted(category) && recorded == *account);
         alert["at"] = json!(at);
         let path = neutral_path(alert["resource"].as_str().unwrap_or(""));
-        alert["place"] = json!(group_path(&path).unwrap_or(&path));
+        let place = group_path(&path).unwrap_or(&path).to_string();
+        // The same rules as in the mute itself, so that nothing is offered which it then refuses. An
+        // account that only the text of a request names is not certain enough to mute.
+        let could = can_be_muted(category) && recorded == *account && !place.is_empty() && *at >= since;
+        let is_production = production.contains(&place);
+        alert["can_mute"] = json!(could && !is_production);
+        alert["mute_blocked"] = if could && is_production { json!("production") } else { Value::Null };
+        alert["place"] = json!(place);
     }
     let keys = read.rows.iter().take(LISTED).map(|row| cell_str(row, 0)).collect();
     Ok(OpenWorks { alerts, keys, works, names: accounts.unread(), more: read.rows.len() > LISTED })
@@ -183,15 +193,22 @@ mod tests {
              INSERT INTO ontology_resource VALUES ('i', 'Resource', '{{\"type\": \"managed-identity\", \"name\": \"id-build\", \
                \"properties\": {{\"properties\": {{\"principalId\": \"{id}\"}}}}}}');"
         );
-        for (key, state, kind, actor, at) in [
-            ("a", "open", "fdai.mon.al-14", "Ann@example.com", "2026-01-01T00:00:00Z"),
-            ("b", "", "fdai.mon.al-25", "ann@example.com", "2026-01-01T01:00:00Z"),
-            ("c", "open", "agent_verdict", id, "2026-01-01T01:00:00Z"),
-            ("done", "acknowledged", "x", id, "2026-01-01T01:00:00Z"),
+        sql.push_str(
+            "INSERT INTO ontology_resource VALUES ('scope-0000000000000001/resource-group/rg-shop', 'Resource', \
+               '{\"type\": \"resource-group\", \"properties\": {\"tags\": {\"env\": \"prod\"}}}');",
+        );
+        for (key, state, kind, actor, group, age) in [
+            ("a", "open", "fdai.mon.al-14", "Ann@example.com", "rg-a", "2 hours"),
+            ("b", "", "fdai.mon.al-25", "ann@example.com", "rg-a", "1 hour"),
+            ("c", "open", "agent_verdict", id, "rg-a", "1 hour"),
+            ("done", "acknowledged", "x", id, "rg-a", "1 hour"),
+            ("shop", "open", "fdai.mon.al-25", "bob@example.com", "RG-shop", "1 hour"),
+            ("old", "open", "fdai.mon.al-25", "cho@example.com", "rg-a", "8 days"),
         ] {
             sql.push_str(&format!(
-                "INSERT INTO state_kv VALUES ('runtime:operational-alert:{key}', '{{\"state\": \"{state}\", \"category\": \"{kind}\", \
-                 \"observation\": \"o [actor={actor}; x=1]\", \"first_detected_at\": \"{at}\"}}');"
+                "INSERT INTO state_kv VALUES ('runtime:operational-alert:{key}', jsonb_build_object('state', '{state}', 'category', '{kind}', \
+                 'resource', 'scope-0000000000000001/resource-group/{group}/providers/a/b/c', 'observation', 'o [actor={actor}; x=1]', \
+                 'first_detected_at', to_char((now() - interval '{age}') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')));"
             ));
         }
         graph.run(&sql).await;
@@ -203,9 +220,11 @@ mod tests {
             .flatten()
             .map(|w| (w["by"].as_str().unwrap_or(""), w["account"].as_str().unwrap_or(""), w["alerts"].as_array().map_or(0, Vec::len)))
             .collect();
-        assert_eq!(read, [("person", "ann", 2), ("service", "id-build", 1)], "{answer}");
+        assert_eq!(read, [("person", "ann", 2), ("service", "id-build", 1), ("person", "bob", 1), ("person", "cho", 1)], "{answer}");
         let first = answer["alerts"].as_array().into_iter().flatten().filter(|a| a["look_first"] == true).count();
-        let mutable = answer["alerts"].as_array().into_iter().flatten().filter(|a| a["can_mute"] == true).count();
-        assert_eq!((first, mutable), (1, 1));
+        let of = |field: &str, value: Value| -> Vec<&str> {
+            answer["alerts"].as_array().into_iter().flatten().filter(|a| a[field] == value).filter_map(|a| a["alert_id"].as_str()).collect()
+        };
+        assert_eq!((first, of("can_mute", json!(true)).len(), of("mute_blocked", json!("production")).len()), (1, 1, 1));
     }
 }

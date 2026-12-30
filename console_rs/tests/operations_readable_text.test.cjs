@@ -35,6 +35,8 @@ test("an approval request shows what the agent saw and what the change does", ()
   assert.equal(notes.reason[0], "CPU 사용률 값이 95.0입니다. 평소에는 40.0입니다.");
   assert.equal(notes.reason[1], "percentage_cpu is 95.0, usually 40.0");
   assert.deepEqual(plain(notes.effect), ["인스턴스 수: 2 → 3 · 정가 기준 월 약 86 USD 증가", "instance count: 2 → 3 · about 86 USD more each month at list price"]);
+  assert.deepEqual(plain(ops.opsAgentNotes({ reason: "log_error_rate_syslog is 0.0015, usually 0.0" }).reason),
+    ["syslog 로그의 오류 비율 0.15%, 평소 0%", "Error rate in the log syslog 0.15%, usually 0%"]);
   assert.deepEqual(plain(ops.opsAgentNotes({ reason: "other" })), { reason: ["other", "other"], effect: null });
   assert.deepEqual(plain(ops.opsAgentNotes(null)), { reason: null, effect: null });
 });

@@ -382,7 +382,7 @@ and every Azure alert rule stay as they are.
 | Rule | Behavior |
 |------|----------|
 | Who | The acts of one recorded account, or one kind of finding that has no account. The same act by another account is told. |
-| Where | Resource groups that this account used in the last seven days, or names that start with a test prefix that covers at least three of them. A group tagged as production is always told. |
+| Where | Resource groups that this account used in the last seven days, or names that start with a test prefix that covers at least three of them. A group tagged as production is always told, and its work shows that reason instead of the button. |
 | How long | Three hours, until 09:00, or seven days at most. Critical alerts stay muted for at most 24 hours in total; a longer mute leaves them out. |
 | Never muted | Kinds that report an act of an intruder or an outage of now, kinds that nobody has classified yet, questions to a person, and changes that lower the protection or the monitoring. |
 | Uncertain | When a mute, the account, or the production tags cannot be read, the message is sent. |
@@ -416,6 +416,24 @@ The screen shows one suggestion at a time and only after 14 days of records, exc
 suggestion opens the filled-in form with its preview, and nothing changes before a person saves it. "Do not
 suggest" hides it for 30 days as a `runtime:alert-suggestion:<id>` record that holds only the end time; the audit
 record holds who did it.
+
+### Roles that the installation gave
+
+An installation gives about thirty roles to the accounts of FDAI, and each role assignment is a critical alert.
+Core turns them into one low alert, `fdai_installation_roles`, without a message. A role assignment joins it only
+when the Activity Log proves all of this:
+
+| Check | What must hold |
+|-------|----------------|
+| Who asked | The account that ran the installation, by its object ID, from two hours before to one hour after the first database step. |
+| Who got it | One of the accounts of FDAI, with a role from a fixed list for that account. No role in the list can give roles. |
+| Where | The resource group of FDAI or a resource in it. Roles that only read may also be given on a watched subscription or resource group. |
+| What Azure recorded | One request without a condition, one success within a minute, and nothing else for this assignment ID. |
+
+The installer names the accounts in the `FDAI_INSTALLATION_ACCOUNTS` setting of the Core container. Without the
+setting, or when a record is missing, unreadable, or different, the critical alert stays. A confirmed assignment
+never covers a later one. The operations history keeps every assignment, and the control `al-06` still reports a
+privileged role. The rule is in `services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`.
 
 ## 9. Delivery sequence and exit evidence
 

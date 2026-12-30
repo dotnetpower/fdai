@@ -33,6 +33,8 @@ const PERSON_FIELDS: &[&str] = &[
     "changed_by",
     "created_by",
     "decided_by",
+    "ended_by",
+    "muted_by",
     "raw_actor",
     "requested_by",
     "revoked_by",
@@ -55,6 +57,7 @@ const ANSWERS: &[&str] = &[
     "/api/v1/governance/promotion-gates",
     "/api/v1/governance/rules/changes",
     "/api/v1/labs/assurance-twin",
+    "/api/v1/operations/alert-mutes",
     "/api/v1/operations/alert-quality",
     "/api/v1/operations/alerts/urgent",
     "/api/v1/operations/hil-queue",
@@ -132,6 +135,16 @@ pub(crate) async fn add_people_names(
             Response::from_parts(parts, Body::from(body))
         }
         None => Response::from_parts(parts, Body::from(bytes)),
+    }
+}
+
+/// The name behind one account ID, or nothing when no record and no sign-in tells it.
+pub(crate) async fn person_name(state: &AppState, headers: &HeaderMap, raw: &str) -> String {
+    let Some(id) = account_of(raw) else { return String::new() };
+    let viewer = crate::access_gate::signed_in_person(state, headers).await;
+    match viewer.name_for(&id) {
+        "" => recorded_names(&state.db, &BTreeSet::from([id.clone()])).await.remove(&id).unwrap_or_default(),
+        own => own.to_string(),
     }
 }
 

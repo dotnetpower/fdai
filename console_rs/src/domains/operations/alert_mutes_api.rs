@@ -6,6 +6,7 @@
 use super::part1_panel_ids::validated_bearer_actor;
 use super::*;
 use crate::directory_search::{names_of, Asked};
+use crate::people_names::person_name;
 use crate::repos::operations::MuteRequest;
 
 fn answer((code, payload): (u16, Value)) -> Response {
@@ -50,7 +51,8 @@ pub(super) async fn start(State(state): State<AppState>, headers: HeaderMap, Jso
         Ok(actor) => actor,
         Err((status, error)) => return refused(status, error),
     };
-    answer(ops_repo::start_alert_mute(&state.db, &request, &actor, |ids| names(&state, ids)).await)
+    let name = person_name(&state, &headers, &actor).await;
+    answer(ops_repo::start_alert_mute(&state.db, &request, (&actor, &name), |ids| names(&state, ids)).await)
 }
 
 pub(super) async fn end(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -62,7 +64,8 @@ pub(super) async fn end(State(state): State<AppState>, headers: HeaderMap, Json(
         Ok(actor) => actor,
         Err((status, error)) => return refused(status, error),
     };
-    answer(ops_repo::end_alert_mute(&state.db, id, &actor).await)
+    let name = person_name(&state, &headers, &actor).await;
+    answer(ops_repo::end_alert_mute(&state.db, id, (&actor, &name)).await)
 }
 
 pub(super) async fn effect(State(state): State<AppState>) -> Response {

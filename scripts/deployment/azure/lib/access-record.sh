@@ -78,6 +78,19 @@ fdai_access_console_current() {
   jq -e --arg want "${want#*=}" '([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_PENDING_ACCESS_B64") | .value][0] // "") == $want' >/dev/null
 }
 
+# The object IDs of the account that installs and of the accounts of FDAI, for the Core container. Core uses them
+# to tell the roles of this installation from any other role. Without every part Core reports each role by itself.
+# fdai_installation_accounts <installer> <part>=<object id>...: prints the setting, or nothing.
+fdai_installation_accounts() {
+  local guid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' out="installer=${1,,}" pair
+  [[ "$1" =~ $guid ]] || return 0
+  shift
+  for pair in "$@"; do
+    if [[ "${pair#*=}" =~ $guid ]]; then out+=",${pair,,}"; fi
+  done
+  printf 'FDAI_INSTALLATION_ACCOUNTS=%s\n' "$out"
+}
+
 # The roles that the lifecycle agent needs on Container Apps, as "<role name>|<scope>" lines. It changes the apps
 # and the migration job of its own resource group, gives that job the identity of Core, and copies images
 # into the registry. Tested against every request that the agent sends.

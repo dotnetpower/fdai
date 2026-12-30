@@ -65,6 +65,7 @@
       return Object.assign(a, {
         first: al.look_first === true,
         canMute: al.can_mute === true,
+        muteBlocked: String(al.mute_blocked || ""),
         place: String(al.place || ""),
         when: Number(al.at) * 1000 || a.atMs,
         group: (ref.match(/\/resource-?groups?\/([^/]+)/i) || [])[1]?.toLowerCase() || "",

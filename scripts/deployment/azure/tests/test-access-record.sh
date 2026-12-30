@@ -57,3 +57,9 @@ out="$( (grant_or_record operator p-op "AI User" /ai id-op ai-chat || echo "rc=$
 [[ "$out" == *"rc=1"* && "$out" == *"az role assignment create"* ]] || fail "$out"
 [[ "$(fdai_access_json | jq -r '.[0].w')" == ai-chat ]] || fail "not recorded"
 echo "PASS a missing right is recorded and does not stop the run"
+
+me=00000000-0000-0000-0000-0000000000A1; con=00000000-0000-0000-0000-0000000000c1
+[[ "$(fdai_installation_accounts "$me" "console=$con" "agent=" "kubelet=x")" == "FDAI_INSTALLATION_ACCOUNTS=installer=${me,,},console=$con" ]] || fail "accounts of the installation"
+[[ -z "$(fdai_installation_accounts "" "console=$con")" ]] || fail "without the installer there is no setting"
+[[ "$(grep -c '"${_INSTALL_ACCOUNTS_ENV\[@\]}"' "$SD/deploy-console-azure.sh")" == 2 ]] || fail "Core on both runtimes gets the setting"
+echo "PASS Core learns who installed FDAI and which accounts belong to it"

@@ -140,7 +140,20 @@ mkdb legacy
 pg legacy psql -q -v ON_ERROR_STOP=1 -f /w/older.sql >/dev/null 2>&1 || fail "legacy full-bundle replay of the older bundle failed"
 out="$(run legacy /w/full.sql)" || fail "legacy adoption failed: ${out}"
 grep -q 'probing which files are already applied' <<<"$out" || fail "legacy database was not adopted: ${out}"
-grep -q "applied=1 already_recorded=$((expected - 1)) " <<<"$out" || fail "legacy adoption re-ran files that were already applied: ${out}"
+# A file that builds an index without blocking writers cannot be probed inside a transaction. It ends
+# the adoption, so it and the files after it run once more and must leave the same schema behind.
+rerun_from() {
+  local adopted online
+  adopted="$(sed -nE 's/.*Adopted files 1\.\.([0-9]+) of .*/\1/p' <<<"$1")"
+  [[ -n "$adopted" ]] || return 1
+  online="$(awk -v at="$((adopted + 1))" '/^-- [A-Za-z0-9_.\/-]+\.sql$/ { n++ }
+    n == at && toupper($0) ~ /CONCURRENTLY|ADD VALUE|VACUUM/ { found = 1 } END { print found + 0 }' "$WORK/full.sql")"
+  # Only such a file may end the adoption before the last file that the database holds.
+  [[ "$online" == 1 || "$adopted" -ge "$2" ]] || return 1
+  echo "$((expected - adopted))"
+}
+rerun="$(rerun_from "$out" "$((expected - 1))")" || fail "legacy adoption stopped too early: ${out}"
+grep -q "applied=${rerun} already_recorded=$((expected - rerun)) " <<<"$out" || fail "legacy adoption re-ran files that were already applied: ${out}"
 newest="$(grep -E '^-- [A-Za-z0-9_./-]+\.sql$' "$WORK/full.sql" | tail -1 | cut -c4-)"
 [[ "$(pg legacy psql -tAc "SELECT mode FROM fdai_schema_migrations WHERE name = '${newest}'")" == "applied" ]] \
   || fail "the file missing from the legacy database was not applied"
@@ -152,15 +165,12 @@ echo "PASS legacy adoption (schema & grants identical to brand-new fresh install
 mkdb legacyfull
 pg legacyfull psql -q -v ON_ERROR_STOP=1 -f /w/full.sql >/dev/null 2>&1 || fail "legacy full-bundle replay of the full bundle failed"
 out="$(run legacyfull /w/full.sql)" || fail "up-to-date legacy adoption failed: ${out}"
-# A file that builds an index without blocking writers cannot be probed inside a transaction, so
-# such a file at the end of the bundle runs once more. It must leave the same schema behind.
-rerun="$(awk '/^-- [A-Za-z0-9_.\/-]+\.sql$/ { n++; nontx[n] = 0 } n && toupper($0) ~ /CONCURRENTLY|ADD VALUE|VACUUM/ { nontx[n] = 1 }
-  END { while (n > 0 && nontx[n]) { n--; c++ } print c + 0 }' "$WORK/full.sql")"
+rerun="$(rerun_from "$out" "$expected")" || fail "up-to-date adoption stopped too early: ${out}"
 grep -q "applied=${rerun} already_recorded=$((expected - rerun)) " <<<"$out" || fail "an up-to-date legacy database re-ran applied files (allowed ${rerun}): ${out}"
 diff <(schema fresh) <(schema legacyfull) >"$WORK/legacyfull.diff" || fail "schema after up-to-date adoption differs from a fresh install: $(head -20 "$WORK/legacyfull.diff")"
 out="$(run legacyfull /w/full.sql)" || fail "second run after up-to-date adoption failed: ${out}"
 grep -q "applied=0 already_recorded=${expected} " <<<"$out" || fail "second run after adoption re-ran files: ${out}"
-echo "PASS up-to-date legacy adoption re-runs only ${rerun} trailing online index file(s)"
+echo "PASS up-to-date legacy adoption re-runs only the ${rerun} file(s) from the last online index on"
 
 # Idempotent files that do have an effect must never be adopted as already applied. A two-file
 # bundle keeps each case short; the second file recreates an identical trigger (no effect).

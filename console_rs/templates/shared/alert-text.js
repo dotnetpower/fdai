@@ -486,6 +486,16 @@
           next
         );
       }
+      if (kind === "fdai_installation_roles") {
+        const n = Number(fields.roles_given) || 0;
+        const given = String(fields.roles || "").split(",").map((one) => one.split(":")).filter(([name, times]) => name && Number(times) > 0);
+        given.forEach(([name, times]) => add([name, name], [`${Number(times)}개`, `${Number(times)}`]));
+        return done(
+          [`FDAI 설치가 부여한 권한 ${n}개`, `${n} roles given by the FDAI installation`],
+          ["FDAI를 설치한 계정이 FDAI의 앱에 필요한 권한을 준 기록입니다. 하나씩 활동 로그의 요청 내용과 비교해 확인했습니다.", "The account that installed FDAI gave the FDAI apps the roles they need. Each one was checked against its request in the activity log."],
+          ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."]
+        );
+      }
       const checkId = kind.startsWith("fdai.mon.") ? kind.slice(9) : "";
       const checkName = /^pq-02$/.test(checkId) && !/public ip/i.test(title)
         ? (/publicNetworkAccess/i.test(title) ? ["공용 네트워크 접근 켜짐", "Public network access turned on"] : ["네트워크 노출 설정 변경", "Network exposure setting changed"])

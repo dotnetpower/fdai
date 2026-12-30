@@ -288,8 +288,36 @@ struct Owner {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Status {
     phase: Option<String>,
+    /// Of a DaemonSet: how many nodes it fits.
+    desired_number_scheduled: Option<u64>,
+    #[serde(default, deserialize_with = "or_empty")]
+    container_statuses: Vec<Started>,
+    #[serde(default, deserialize_with = "or_empty")]
+    init_container_statuses: Vec<Started>,
+    #[serde(default, deserialize_with = "or_empty")]
+    ephemeral_container_statuses: Vec<Started>,
+}
+
+/// Which image a container really got. A tag can point to another image by now.
+#[derive(Deserialize)]
+struct Started {
+    #[serde(default)]
+    name: String,
+    #[serde(default, rename = "imageID")]
+    image_id: String,
+}
+
+impl Status {
+    /// Container name and digest. An ID without a repository is the digest of another document.
+    fn digests(&self) -> HashMap<&str, &str> {
+        let all = self.container_statuses.iter().chain(&self.init_container_statuses).chain(&self.ephemeral_container_statuses);
+        all.filter_map(|c| Some((c.name.as_str(), c.image_id.split_once('@')?.1)))
+            .filter(|(_, digest)| digest.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())))
+            .collect()
+    }
 }
 
 /// The containers of a Pod, directly or below the template of a workload.
@@ -315,11 +343,22 @@ struct Template {
 #[serde(rename_all = "camelCase")]
 struct Container {
     #[serde(default)]
+    name: String,
+    #[serde(default)]
     image: String,
     restart_policy: Option<String>,
 }
 
 impl Spec {
+    /// Adds the digest of what runs to the name that somebody wrote.
+    fn add_digests(&mut self, digests: &HashMap<&str, &str>) {
+        for container in self.containers.iter_mut().chain(&mut self.init_containers).chain(&mut self.ephemeral_containers) {
+            if let Some(digest) = digests.get(container.name.as_str()).filter(|_| !container.image.is_empty() && !container.image.contains('@')) {
+                container.image = format!("{}@{digest}", container.image);
+            }
+        }
+    }
+
     /// The images that run, and those that run only at the start.
     fn images(&self) -> (Vec<String>, Vec<String>) {
         if let Some(inner) = self.template.as_ref().and_then(|template| template.spec.as_ref()) {
@@ -334,7 +373,7 @@ impl Spec {
 }
 
 /// Sorted names, each once. A name that is none is left out: one unusual workload must not stop the
-/// whole snapshot.
+/// whole snapshot. A name without its digest adds nothing where the same name has one.
 fn images_of<'a>(
     running: impl Iterator<Item = &'a str>,
     at_start: impl Iterator<Item = &'a str>,
@@ -342,7 +381,8 @@ fn images_of<'a>(
     let running: BTreeSet<&str> = running.map(str::trim).filter(|image| is_image_name(image)).collect();
     let at_start: BTreeSet<&str> =
         at_start.map(str::trim).filter(|image| is_image_name(image) && !running.contains(image)).collect();
-    let keep = |images: BTreeSet<&str>| images.into_iter().take(MAX_WORKLOAD_IMAGES).map(String::from).collect();
+    let exact: BTreeSet<&str> = running.iter().chain(&at_start).filter_map(|image| image.split_once('@')).map(|(name, _)| name).collect();
+    let keep = |images: BTreeSet<&str>| images.into_iter().filter(|image| !exact.contains(image)).take(MAX_WORKLOAD_IMAGES).map(String::from).collect();
     (keep(running), keep(at_start))
 }
 
@@ -351,9 +391,15 @@ fn parse_page(kind: &Listed, body: &[u8]) -> Result<(Vec<Object>, Option<String>
     let page: Page = serde_json::from_slice(body).map_err(|_| unreadable())?;
     let mut objects = Vec::with_capacity(page.items.len());
     for Item { metadata, spec, status } in page.items {
-        // A finished Pod runs nothing any more.
-        let ended = status.and_then(|status| status.phase).is_some_and(|phase| phase == "Succeeded" || phase == "Failed");
-        let (images, init_images) = spec.filter(|_| !ended).map(|spec| spec.images()).unwrap_or_default();
+        // A finished Pod runs nothing any more, and a DaemonSet that fits no node runs nothing at all.
+        let ended = status.as_ref().is_some_and(|status| {
+            matches!(status.phase.as_deref(), Some("Succeeded" | "Failed")) || status.desired_number_scheduled == Some(0)
+        });
+        let images_of_spec = |mut spec: Spec| {
+            spec.add_digests(&status.as_ref().map(Status::digests).unwrap_or_default());
+            spec.images()
+        };
+        let (images, init_images) = spec.filter(|_| !ended).map(images_of_spec).unwrap_or_default();
         let resource = InventorySnapshotResource {
             resource_uid: metadata.uid,
             api_version: String::from(kind.api_version),
@@ -490,6 +536,30 @@ mod tests {
         let kind = NAMESPACED.iter().find(|kind| kind.plural == plural).unwrap();
         let body = serde_json::json!({ "kind": "List", "metadata": { "resourceVersion": "1" }, "items": items });
         parse_page(kind, body.to_string().as_bytes()).unwrap().0
+    }
+
+    #[test]
+    fn a_pod_names_the_image_that_it_really_runs() {
+        use serde_json::json;
+        let digest = |n: u8| format!("sha256:{}", n.to_string().repeat(64));
+        let meta = |uid: &str, owner: Option<&str>| json!({ "uid": uid, "name": uid, "namespace": "shop", "resourceVersion": "1",
+            "ownerReferences": owner.map(|uid| json!([{ "uid": uid, "controller": true }])) });
+        let mut objects = read("pods", json!([{ "metadata": meta("web-1", Some("web")),
+            "status": { "phase": "Running",
+                "containerStatuses": [{ "name": "a", "imageID": format!("docker-pullable://reg/web@{}", digest(1)) },
+                    { "name": "b", "imageID": digest(2) }, { "name": "c", "imageID": "reg/x@sha256:short" }],
+                "initContainerStatuses": [{ "name": "i", "imageID": format!("reg/setup@{}", digest(3)) }] },
+            "spec": { "containers": [{ "name": "a", "image": "reg/web:2" }, { "name": "b", "image": "reg/b:1" }, { "name": "c", "image": "reg/c:1" }],
+                "initContainers": [{ "name": "i", "image": "reg/setup:1" }] } }]));
+        objects.extend(read("daemonsets", json!([{ "metadata": meta("web", None),
+            "spec": { "template": { "spec": { "containers": [{ "name": "a", "image": "reg/web:2" }] } } } },
+            { "metadata": meta("windows", None), "status": { "desiredNumberScheduled": 0 },
+            "spec": { "template": { "spec": { "containers": [{ "name": "a", "image": "reg/windows:1" }] } } } }])));
+        let resources = give_images_to_workloads(objects);
+        let web = resources.iter().find(|r| r.name == "web").unwrap();
+        assert_eq!(web.images, [String::from("reg/b:1"), String::from("reg/c:1"), format!("reg/web:2@{}", digest(1))]);
+        assert_eq!(web.init_images, [format!("reg/setup:1@{}", digest(3))]);
+        assert!(resources.iter().find(|r| r.name == "windows").unwrap().images.is_empty(), "no node runs it");
     }
 
     #[test]

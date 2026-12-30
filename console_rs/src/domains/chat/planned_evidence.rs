@@ -169,6 +169,10 @@ fn plan_of_names(question: &str) -> Option<PlannedEvidence> {
         .into_iter()
         .take(6)
         .partition(|id| id.to_ascii_lowercase().starts_with("inc-"));
+    let (vulnerabilities, names): (Vec<String>, Vec<String>) = names.into_iter().partition(|id| {
+        let id = id.to_ascii_lowercase();
+        id.starts_with("cve-") || id.starts_with("ghsa-")
+    });
     let lookup = |source: &str, names: &[String]| EvidenceLookup {
         source: source.to_string(),
         names: names.to_vec(),
@@ -177,6 +181,9 @@ fn plan_of_names(question: &str) -> Option<PlannedEvidence> {
     let mut lookups = Vec::new();
     if !incidents.is_empty() {
         lookups.push(lookup("incident", &incidents));
+    }
+    if !vulnerabilities.is_empty() {
+        lookups.push(lookup("vulnerability", &vulnerabilities));
     }
     if !names.is_empty() {
         lookups.extend(["resource", "health", "change"].map(|source| lookup(source, &names)));
@@ -1507,6 +1514,7 @@ mod tests {
         let sources = |q: &str| plan_of_names(q).map(|p| p.plan.lookups.iter().map(|l| format!("{}:{}", l.source, l.names.join(","))).collect::<Vec<_>>());
         assert_eq!(sources("INC-1001의 원인은 뭐야?"), Some(vec![String::from("incident:INC-1001")]));
         assert_eq!(sources("vm-app-01 켜져 있어?").unwrap()[0], "resource:vm-app-01");
+        assert_eq!(sources("CVE-2025-55315에 영향을 받는 서비스가 뭐야?"), Some(vec![String::from("vulnerability:CVE-2025-55315")]));
         assert_eq!(sources("지금 위험한 게 뭐야?"), None);
     }
 

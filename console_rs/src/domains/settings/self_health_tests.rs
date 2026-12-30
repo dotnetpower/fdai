@@ -83,6 +83,16 @@ fn services_tell_silent_restarting_and_slow_apart() {
 }
 
 #[test]
+fn the_largest_data_is_named_in_words() {
+    let mut facts = healthy();
+    facts.database.as_mut().expect("set above").tables = vec![("azure_telemetry_series".into(), GB), ("new_table".into(), GB)];
+    let checks = report(&facts)["checks"].clone();
+    let database = checks.as_array().expect("a list").iter().find(|c| c["id"] == "database").expect("always checked").clone();
+    assert_eq!(database["items"][0]["name"]["ko"], "Azure 지표");
+    assert_eq!(database["items"][1]["name"]["en"], "Other data (new_table)");
+}
+
+#[test]
 fn the_database_tells_what_is_wrong() {
     let with = |change: fn(&mut Database)| {
         let mut facts = healthy();

@@ -780,7 +780,7 @@
         badgeTone: "tone-live",
         badgeText: `수집률 ${cov.toFixed(1)}%`,
         metaText: `Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개`,
-        chatPrompt: `수집률 ${cov.toFixed(1)}% · Azure 리소스 ${fmtNum(azTot)}개 · 정상 ${fmtNum(healthyCnt)}개 · 실패 ${fmtNum(failedCnt)}건 · 중지 ${fmtNum(stoppedCnt)}건의 우선 점검 대상을 요약해줘.`,
+        chatPrompt: window.FdaiParts.tx(`수집률 ${cov.toFixed(1)}% · Azure 리소스 ${fmtNum(azTot)}개 · 정상 ${fmtNum(healthyCnt)}개 · 실패 ${fmtNum(failedCnt)}건 · 중지 ${fmtNum(stoppedCnt)}건의 우선 점검 대상을 요약해줘.`, `Collected ${cov.toFixed(1)}%, Azure resources ${fmtNum(azTot)}, healthy ${fmtNum(healthyCnt)}, failed ${fmtNum(failedCnt)}, stopped ${fmtNum(stoppedCnt)}. What should I check first?`),
         kpis: [
           { label: "정상 가동", value: fmtNum(healthyCnt), dot: "var(--sig-live)", href: "/overview/resources" },
           { label: "실패", value: fmtNum(failedCnt), dot: "var(--sig-sec)", alert: failedCnt > 0, zero: failedCnt === 0, targetId: "cdSecFailed" },
@@ -854,7 +854,7 @@
         badgeTone: "tone-sre",
         badgeText: `기준선 위반 ${fmtNum(baseViol)}건`,
         metaText: `진행 장애 ${fmtNum(activeIncCnt)}건 · 코드 보안 ${fmtNum(codeSec)}건`,
-        chatPrompt: `진행 장애 ${fmtNum(activeIncCnt)}건, 기준선 규칙 위반 ${fmtNum(baseViol)}건, 코드 보안 ${fmtNum(codeSec)}건의 우선 조치 항목을 정리해줘.`,
+        chatPrompt: window.FdaiParts.tx(`진행 장애 ${fmtNum(activeIncCnt)}건, 기준선 규칙 위반 ${fmtNum(baseViol)}건, 코드 보안 ${fmtNum(codeSec)}건의 우선 조치 항목을 정리해줘.`, `Open incidents ${fmtNum(activeIncCnt)}, baseline violations ${fmtNum(baseViol)}, code security findings ${fmtNum(codeSec)}. What should I fix first?`),
         kpis: [
           { label: "진행 장애", value: `${fmtNum(activeIncCnt)}건`, dot: "var(--sig-sec)", alert: activeIncCnt > 0, zero: activeIncCnt === 0, href: "/operations/incidents" },
           { label: "규칙 위반", value: `${fmtNum(baseViol)}건`, dot: "var(--sig-sre)", zero: baseViol === 0, href: "/governance/rules" },
@@ -887,7 +887,7 @@
         badgeTone: "tone-human",
         badgeText: `승인 대기 ${fmtNum(hilPending)}건`,
         metaText: `누적 요청 ${fmtNum(hilReq)}건 · 자동 준수 ${fmtNum(autoN)}건`,
-        chatPrompt: `현재 승인 대기 ${fmtNum(hilPending)}건 중 우선 확인해야 할 항목을 정리해줘.`,
+        chatPrompt: window.FdaiParts.tx(`현재 승인 대기 ${fmtNum(hilPending)}건 중 우선 확인해야 할 항목을 정리해줘.`, `Which of the ${fmtNum(hilPending)} approval requests that are waiting should I look at first?`),
         kpis: [
           { label: "승인 대기", value: `${fmtNum(hilPending)}건`, dot: "var(--sig-human)", zero: hilPending === 0, href: "/operations/hil-queue" },
           { label: "누적 요청", value: `${fmtNum(hilReq)}건`, dot: "var(--cs-text-soft)", zero: hilReq === 0, href: "/operations/hil-queue" },
@@ -914,7 +914,7 @@
       badgeTone: "tone-live",
       badgeText: `정책 위반 ${fmtNum(posture.policy_escape_count || 0)}건`,
       metaText: `관찰 ${shPct.toFixed(0)}% · 실행 ${enPct.toFixed(0)}% · 활성 규칙 ${fmtNum(activeRules)}개`,
-      chatPrompt: `관찰 ${shPct.toFixed(0)}%, 실행 ${enPct.toFixed(0)}%, 활성 규칙 ${fmtNum(activeRules)}개 기준의 안전 통제 현황을 요약해줘.`,
+      chatPrompt: window.FdaiParts.tx(`관찰 ${shPct.toFixed(0)}%, 실행 ${enPct.toFixed(0)}%, 활성 규칙 ${fmtNum(activeRules)}개 기준의 안전 통제 현황을 요약해줘.`, `Summarize the safety controls: ${shPct.toFixed(0)}% observe, ${enPct.toFixed(0)}% act, ${fmtNum(activeRules)} active rules.`),
       kpis: [
         { label: "관찰 모드", value: `${shPct.toFixed(0)}%`, dot: "var(--sig-live)", href: "/governance/promotion-gates" },
         { label: "실행 모드", value: `${enPct.toFixed(0)}%`, dot: "var(--sig-sre)", zero: enPct === 0, href: "/governance/promotion-gates" },

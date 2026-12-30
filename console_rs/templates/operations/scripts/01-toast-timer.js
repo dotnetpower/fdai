@@ -1175,6 +1175,8 @@
       const s = String(raw || "").trim();
       if (!s) return "운영 지표";
       const clean = s.replace(/^metric:/i, "");
+      const log = opsLogSignal(clean);
+      if (log) return log[0];
       const low = clean.toLowerCase();
       if (low.includes("container.restart") || low.includes("container_restart")) return "컨테이너 재시작 횟수";
       if (low.includes("cpu")) return "CPU 사용률";

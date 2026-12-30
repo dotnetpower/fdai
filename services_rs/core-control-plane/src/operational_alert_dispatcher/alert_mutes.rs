@@ -150,7 +150,7 @@ async fn start(client: &mut PgWireClient, mute: &AlertMute, stored: &Value, now:
         return Ok(());
     }
     let (whose, until) = (whose(mute, stored, lang), clock(mute.until, lang));
-    let (kinds, by) = (mute.kinds.len(), stored["muted_by"].as_str().unwrap_or_default().trim_start_matches("local-azure-cli:"));
+    let (kinds, by) = (mute.kinds.len(), who_muted(stored, lang));
     let place = place_text(mute, lang);
     let (title, text) = match lang {
         MailLang::Ko => ("알림 메시지를 잠시 껐습니다", format!("{whose} 알림 {kinds}종류를 {until}까지 보내지 않습니다. 범위: {place}. 끈 사람: {by}.")),
@@ -256,6 +256,17 @@ fn named(alert: &Value) -> String {
         _ if name.is_empty() => alert["vector"].as_str().unwrap_or_default().to_string(),
         _ => name.to_string(),
     }
+}
+
+/// The name of the person. A bare account ID tells the reader nothing, so it is said to be unknown.
+fn who_muted(stored: &Value, lang: MailLang) -> &str {
+    let text = |field: &str| stored[field].as_str().map(str::trim).filter(|text| !text.is_empty());
+    let account = text("muted_by").map(|by| by.trim_start_matches("local-azure-cli:"));
+    let is_id = |by: &&str| by.len() == 36 && by.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    text("muted_by_name").or(account.filter(|by| !is_id(by))).unwrap_or(match lang {
+        MailLang::Ko => "이름 확인 안 된 계정",
+        MailLang::En => "an account without a known name",
+    })
 }
 
 fn whose(mute: &AlertMute, stored: &Value, lang: MailLang) -> String {

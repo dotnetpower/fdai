@@ -10,6 +10,8 @@ workspace = true
 [dependencies]
 analyzer-edb = { path = "../analyzer-edb" }
 analyzer-sca = { path = "../analyzer-sca" }
+flate2.workspace = true
 miniz_oxide.workspace = true
+ruzstd.workspace = true
 serde.workspace = true
 serde_json.workspace = true

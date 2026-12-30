@@ -204,7 +204,7 @@ pub(super) struct Left {
 }
 
 impl Left {
-    fn add(&mut self, ev: &ActivityLogEventItem) {
+    pub(super) fn add(&mut self, ev: &ActivityLogEventItem) {
         if let Some(at) = parse_iso8601_utc_ms(&ev.timestamp) {
             let oldest = self.waiting_since.entry(ev.scope_ref.clone()).or_insert(at);
             *oldest = at.min(*oldest);

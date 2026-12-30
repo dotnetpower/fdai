@@ -53,7 +53,10 @@
     }
 
     function aqMuteControl(w) {
-      if (!w.items.some((a) => a.canMute)) return [];
+      if (!w.items.some((a) => a.canMute)) {
+        return w.items.some((a) => a.muteBlocked === "production")
+          ? [domEl("small", { className: "aqm-no", attrs: { "data-aq-mute-blocked": w.id }, text: opsTx("운영 그룹의 알림은 끌 수 없음", "Alerts of production cannot be muted") })] : [];
+      }
       const muted = aqMuteOf(w);
       const badge = muted ? [aqWorkButton(muted === "all" ? opsTx("꺼 둠", "Muted") : opsTx("일부 꺼 둠", "Partly muted"), "quiet", { "data-aq-muted": w.id }, aqShowMuted)] : [];
       if (muted === "all") return badge;
@@ -287,6 +290,12 @@
       await readAlertMutes();
     }
 
+    /** The name of a person. An ID that nobody can read is not shown as if it were a name. */
+    function aqMutePerson(m, field) {
+      const who = String(m[`${field}_name`] || m[field] || "").replace(/^local-azure-cli:/, "").split("@")[0];
+      return !who || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(who) ? opsTx("이름 확인 안 된 계정", "Account without a known name") : who;
+    }
+
     /** One mute with who, where, until when, and what was recorded in the meantime. */
     function aqMuteCard(m) {
       const isOn = aqMuteIsOn(m);
@@ -296,7 +305,6 @@
       const kinds = aqList(m.kinds);
       const isLate = isOn && !m.told_at && Date.now() - Number(m.from) * 1000 > AQ_MUTE_LATE_MS;
       const ended = Math.min(Number(m.ended_at || m.until), Number(m.until));
-      const by = (who) => String(who || "").split("@")[0].replace(/^local-azure-cli:/, "");
       return domEl("div", { className: "aqm-off", attrs: { "data-aq-mute-id": m.id } },
         domEl("div", null,
           domEl("strong", { text: m.by === "system" ? aqKindName(kinds[0]) : opsTx(`${m.account_label} 계정의 작업`, `Work of ${m.account_label}`) }),
@@ -305,8 +313,8 @@
           line(opsTx("어디서", "Where"), m.name_start ? aqPlace(AQ_PLACE.group, opsTx(`이름이 ${m.name_start}로 시작하는 곳`, `Names that start with ${m.name_start}`))
             : places.length === 1 ? places[0] : aqFold(null, "", opsTx(`${places.length.toLocaleString()}곳`, `${places.length.toLocaleString()} places`), places.map((p) => domEl("li", null, p)))),
           isOn ? line(opsTx("언제까지", "Until"), when(m.until)) : line(opsTx("꺼 둔 때", "Muted"), `${when(m.from)} ~ ${when(ended)}`),
-          line(opsTx("끈 사람", "Muted by"), by(m.muted_by)),
-          !isOn && m.ended_by ? line(opsTx("다시 켠 사람", "Ended by"), by(m.ended_by)) : null,
+          line(opsTx("끈 사람", "Muted by"), aqMutePerson(m, "muted_by")),
+          !isOn && m.ended_by ? line(opsTx("다시 켠 사람", "Ended by"), aqMutePerson(m, "ended_by")) : null,
           line(opsTx("기록된 알림", "Recorded"), aqItems(Number(m.recorded) || 0)),
           !isOn && Number(m.left) ? line(opsTx("끝날 때 남은 문제", "Left at the end"), aqItems(Number(m.left))) : null),
           kinds.length > 1 || m.by !== "system" ? aqFold(null, "", opsTx(`끈 알림 ${kinds.length}종류`, `${kinds.length} ${kinds.length === 1 ? "kind" : "kinds"} muted`), kinds.map((k) => domEl("li", { text: aqKindName(k) }))) : null),

@@ -187,7 +187,7 @@
       let given = null; // what the screen knows about the item (FdaiParts.drawer `context`)
       try { given = JSON.parse((askBtn instanceof HTMLElement && askBtn.dataset.askContext) || "null"); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
       const structuredReason = [meta, factPairs.join(" · ")].filter(Boolean).join(" | ").slice(0, 260);
-      const prompt = customPrompt || `'${t}' 항목의 현재 상태, 실측 근거, 권장 조치를 분석해 줘.`;
+      const prompt = customPrompt || tUi(`'${t}' 항목의 현재 상태, 실측 근거, 권장 조치를 분석해 줘.`, `Explain the current state of '${t}', the evidence for it, and what to do.`);
       const focusContext = {
         source_domain: activeDomain || "",
         source_panel: currentPanelId || "",
@@ -206,7 +206,7 @@
       if (ev.defaultPrevented) return;
       const isHeaderAsk = (b.textContent || "").includes("이 화면 질문하기") || (b.textContent || "").includes("Ask about this view");
       if (!isHeaderAsk) return;
-      const screenPrompt = `'${currentPanelTitle || activeDomainLabel}' 화면의 현재 운영 상태와 우선 확인 항목을 요약해 줘.`;
+      const screenPrompt = tUi(`'${currentPanelTitle || activeDomainLabel}' 화면의 현재 운영 상태와 우선 확인 항목을 요약해 줘.`, `Summarize the current state on the '${currentPanelTitle || activeDomainLabel}' screen and what to check first.`);
       const screenFc = {
         source_domain: activeDomain || "",
         source_panel: currentPanelId || "",

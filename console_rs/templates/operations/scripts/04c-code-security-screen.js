@@ -257,7 +257,16 @@
     }[it.reachability?.exposure_label] || "unknown");
     const csDeployed = (it) => ["exposed", "waf", "internal"].includes(csExposure(it));
     const csIsHigh = (it) => it.sev === "critical" || it.sev === "high";
-    const csImageName = (it) => String(it.imageTarget || "").replace(/^[a-z]+:\/\//, "");
+    /** A machine or a web app whose installed programs were read. It is no image, although it is checked like one. */
+    const csMachine = (it) => {
+      const id = /^resource:\/\/([^#]+)/.exec(it.imageTarget || "")?.[1];
+      if (!id) return null;
+      const vm = /\/virtualmachines\//i.test(id), app = /\/sites\//i.test(id);
+      return { name: id.split("/").pop(), group: /\/resource-group\/([^/]+)/i.exec(id)?.[1] || "", vm,
+        type: vm ? opsTx("가상 머신", "Virtual machine") : app ? opsTx("웹앱", "Web app") : opsTx("실행 중인 서비스", "Running service"),
+        icon: vm ? "/azure-icons/virtual-machine.svg" : app ? "/azure-icons/app-services.svg" : "" };
+    };
+    const csImageName = (it) => csMachine(it)?.name || String(it.imageTarget || "").replace(/^[a-z]+:\/\//, "");
     /** Something attackers use, a serious problem in code that runs, or a secret in own code. */
     const csFirst = (it) => !csSettled(it) && (Boolean(it.knownExploited)
       || (csDeployed(it) && csIsHigh(it) && !it.unmaintained)
@@ -286,8 +295,8 @@
       const file = normalizeCodeSecDisplayPath(it.filePath);
       return file ? `${file}${it.startLine ? `:${it.startLine}` : ""}` : normalizeCodeSecDisplayPath(it.path || "");
     };
-    const csRepoName = (it) => (csIsImage(it) ? opsTx("컨테이너 이미지", "Container image") : it.repo);
-    const csAdvisory = (it) => it.advisoryIds?.[0] || (/^(?:CVE|GHSA|RUSTSEC)-/i.test(String(it.ruleId || "").trim()) ? String(it.ruleId).trim() : "");
+    const csRepoName = (it) => csMachine(it)?.type || (csIsImage(it) ? opsTx("컨테이너 이미지", "Container image") : it.repo);
+    const csAdvisory = (it) => it.advisoryIds?.[0] || (/^(?:CVE|GHSA|RUSTSEC|GO|PYSEC|MAL|OSV)-/i.test(String(it.ruleId || "").trim()) ? String(it.ruleId).trim() : "");
 
     function csTitle(it) {
       const pkg = it.packageName ? `${it.packageName}${it.installedVersion ? ` ${it.installedVersion}` : ""}` : "";
@@ -306,6 +315,7 @@
       if (it.fixedVersion) return opsTx(`${it.fixedVersion} 이상으로 올리기`, `Upgrade to ${it.fixedVersion} or later`);
       if (kind === "dependency") {
         if (it.unmaintained) return opsTx("대신 쓸 패키지 찾기", "Find a replacement");
+        if (csMachine(it)) return csMachine(it).vm ? opsTx("운영체제 업데이트 확인", "Check for an update of the system") : opsTx("고친 버전으로 다시 배포", "Deploy a fixed version");
         return csIsImage(it) ? opsTx("베이스 이미지 새로 받기", "Take a newer base image") : opsTx("공지에서 고친 버전 확인", "Check the advisory");
       }
       if (kind === "secret") return csInLibrary(it) ? opsTx("예시 값인지 확인", "Check whether it is a sample") : opsTx("키 폐기 후 새로 발급", "Revoke and issue again");
@@ -313,13 +323,13 @@
       return it.weaknessClass === "supply_chain_integrity" ? opsTx("서명된 이미지 쓰기", "Use a signed image") : opsTx("코드 검토 후 고치기", "Review and fix the code");
     }
 
-    const csIcon = (it) => (csIsImage(it) || /dockerfile/i.test(it.lang || "") ? "/azure-icons/container-registry.svg"
+    const csIcon = (it) => (csMachine(it)?.icon ? csMachine(it).icon : csIsImage(it) || /dockerfile/i.test(it.lang || "") ? "/azure-icons/container-registry.svg"
       : csKind(it) === "secret" ? "/azure-icons/key-vault.svg"
       : /kubernetes/i.test(it.lang || "") ? "/azure-icons/kubernetes-services.svg"
       : iconForResourceType(it.weaknessClass || "vulnerable_dependency", it.filePath || it.path || ""));
 
     /** Findings that one change in one place can settle. */
-    const csGroupKey = (it) => (it.unmaintained ? `one|${it.id}` : [it.repo, csImageName(it), it.filePath || it.path, it.weaknessClass, csSettled(it)].join("|"));
+    const csGroupKey = (it) => (it.unmaintained ? `one|${it.id}` : [it.repo, it.imageTarget, it.filePath || it.path, it.weaknessClass, csSettled(it)].join("|"));
     function csGroups(rows) {
       const groups = new Map();
       rows.forEach((it) => {
@@ -385,6 +395,13 @@
         cvss: it.cvssScore, exploited: Boolean(it.knownExploited), unmaintained: it.unmaintained, weakness: [weak, opsEnOf(weak)], here: true,
       });
       if (!csIsImage(it) || csKind(it) !== "dependency") return base;
+      const machine = csMachine(it);
+      if (machine) {
+        const upgrade = it.fixedVersion ? [`${it.packageName} 버전을 ${it.fixedVersion} 이상으로 올리세요.`, `Move ${it.packageName} to ${it.fixedVersion} or later.`] : ["고친 버전이 나왔는지 공지에서 확인하세요.", "Check the advisory for a fixed version."];
+        return { summary: base.summary, steps: [upgrade, machine.vm
+          ? ["프로그램 안에 함께 들어 있는 패키지라면 그 프로그램을 새 버전으로 다시 배포하세요.", "If the package is part of a program, deploy a new version of that program."]
+          : ["웹앱을 새 버전으로 다시 배포하세요.", "Deploy the web app again with the new version."]] };
+      }
       return {
         summary: base.summary,
         steps: [
@@ -407,6 +424,7 @@
     }
 
     function csUseText(it) {
+      if (csMachine(it)) return it.codeReachability === "reachable" ? opsTx("실행 중인 프로그램이 사용", "Used by a running program") : opsTx("쓰이는지 확인하지 못함", "Not known if it is used");
       if (csIsImage(it) && csKind(it) === "dependency") {
         if (it.codeReachability === "reachable") return opsTx("이미지를 실행할 때 사용", "Used when the image runs");
         return it.codeReachability ? opsTx("설치만 되어 있고 실행할 때 쓰는 곳은 찾지 못함", "Installed, but no use was found when the image runs") : "";
@@ -433,6 +451,9 @@
 
     /** Card with the code, the suggested change and the checks, or null when there is no file to show. */
     function csSourceSection(it) {
+      if (csMachine(it)) {
+        return { section: { title: opsTx("문제 코드", "Code"), text: opsTx("서비스에 설치된 파일이라 보여 줄 소스 코드가 없습니다.", "It is a file installed in the service, so there is no source code to show.") } };
+      }
       if (csIsImage(it)) {
         return { section: { title: opsTx("문제 코드", "Code"), text: opsTx("컨테이너 이미지 안에 설치된 파일이라 보여 줄 소스 코드가 없습니다.", "It is a file inside a container image, so there is no source code to show.") } };
       }
@@ -505,7 +526,7 @@
             kind === "secret" && csInLibrary(it) ? opsTx("공개 라이브러리에 들어 있는 파일이라 문서용 예시 값일 가능성이 큽니다. 실제 키인지 먼저 확인하세요.", "The file belongs to a public library, so this is probably a sample value. Check first whether it is a real key.") : "",
             image ? "" : csDeploySentence(it, places),
           ].filter(Boolean),
-          targets: [{ name: csPlace(it), icon: csIcon(it), type: csRepoName(it), sub: image ? it.packageName : it.lang }],
+          targets: [{ name: csPlace(it), icon: csIcon(it), type: csRepoName(it), sub: csMachine(it) ? csMachine(it).group : image ? it.packageName : it.lang }],
           facts: [
             [opsTx("심각도", "Severity"), `${opsTx(...CS_SEV_TEXT[it.sev])}${typeof it.cvssScore === "number" ? ` · CVSS ${it.cvssScore.toFixed(1)}` : ""}`],
             kind === "dependency" ? [opsTx("지금 버전", "Current version"), it.installedVersion, opsTx("스캔 결과에 버전이 없습니다", "The scan result has no version")] : null,
@@ -617,7 +638,7 @@
           opsTx(`같은 곳에서 찾은 이슈 ${n.toLocaleString()}건입니다. 한 번 고치면 여러 건이 함께 없어질 수 있습니다.`, `${n.toLocaleString()} findings are at the same place. One change may settle several of them.`),
           csKind(it) === "secret" && csInLibrary(it) ? opsTx("공개 라이브러리에 들어 있는 파일이라 예시 값일 가능성이 큽니다.", "The files belong to a public library, so these are probably sample values.") : "",
         ].filter(Boolean),
-        targets: [{ name: csIsImage(it) ? csPlace(it) : normalizeCodeSecDisplayPath(it.filePath || it.path), icon: csIcon(it), type: csRepoName(it), sub: csIsImage(it) ? it.packageName : it.lang }],
+        targets: [{ name: csIsImage(it) ? csPlace(it) : normalizeCodeSecDisplayPath(it.filePath || it.path), icon: csIcon(it), type: csRepoName(it), sub: csMachine(it) ? csMachine(it).group : csIsImage(it) ? it.packageName : it.lang }],
         facts: [
           [opsTx("심각도별", "By severity"), csSevLine(all, 5)],
           csKind(it) === "dependency" ? [opsTx("고친 버전", "Fixed version"), fixes.slice(0, 3).join(", "), opsTx("취약점 목록에 고친 버전이 아직 없습니다", "The vulnerability list has no fixed version yet")] : null,

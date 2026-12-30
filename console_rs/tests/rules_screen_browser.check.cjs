@@ -58,6 +58,7 @@ function answer(world, path, q) {
       return { cves: page(list), live_feed_sync: { synced_at_unix: Math.round(Date.now() / 1000) - 7200, auto_sync_secs: 21600 }, summary: { filtered_total: list.length, msrc_total_cves: 14427 } };
     }
     case `${GOV}security/places`: return world.places;
+    case `${GOV}security/services`: return world.services || null;
     case `${GOV}frameworks/summary`: return { frameworks: [{ key: "mcsb", title_ko: "MCSB", title_en: "MCSB", total: 4, auto_violated: 1, auto_compliant: 1, operator_interviewed: 1, interview_satisfied: 0, interview_not_applicable: 0, interview_required: 1, awaiting_evidence: 0, not_in_scope: 0 }] };
     case `${GOV}frameworks`: return { controls: page(CONTROLS), counts: { mcsb: 4 }, total: 4, filtered_total: 4 };
     case `${GOV}mandatory-controls`: return { controls: [MITRE] };
@@ -175,6 +176,25 @@ const SCENARIOS = {
     await has(second, "자료를 불러오지 못했습니다.");
     await tab(second, "rules").click();
     await has(second, "핵심 자산 삭제 방지");
+  },
+  async "the running services say what was not checked, and a failed answer is asked for once"(browser, origin) {
+    const failed = await open(browser, origin, { query: "?tab=vuln" });
+    await has(failed, "실행 중인 서비스의 확인 상태를 읽지 못함");
+    await failed.waitForTimeout(500);
+    const asked = () => failed.world.asked.filter((u) => u.includes("security/services")).length;
+    assert.equal(asked(), 1, "drawing the screen does not ask again");
+    const at = (name, more) => ({ id: `scope-1/resource-group/rg-1/providers/microsoft.compute/virtualmachines/${name}`, name, type: "compute.vm", cluster: null, namespace: "", group: "rg-1", subscription: "Sub one", of_platform: false, off: false, approval: null, packages: 0, vulnerabilities: 0, reasons: [], parts: [], state: "checked", ...more });
+    failed.world.services = { unread_clusters: [], lists: { status: "fresh", stale: false, age_days: 0 }, services: [at("vm-dark", { state: "unchecked", reasons: ["needs_approval"], approval: "k1" }), at("vm-old", { packages: 9, vulnerabilities: 448 }), at("vm-calm", { packages: 9 })] };
+    Object.assign(failed.world.places.places[1], { whole: 448 });
+    await failed.goto(`${origin}/governance/rules?tab=vuln`);
+    await has(failed, "확인 못 한 서비스 1개");
+    assert.match((await failed.locator("#rx .vx-place header").allInnerTexts())[1], /개만 표시, 전체 보기[\s\S]*448/, "a list that was cut says so");
+    await failed.locator('#rx [data-vv="services"]').first().click();
+    await has(failed, "vm-dark");
+    const shown = await text(failed);
+    assert.match(shown, /vm-old[\s\S]*448/);
+    assert.doesNotMatch(shown, /vm-dark[^\n]*\n?[^\n]*취약점 없음/, "what was not checked never looks safe");
+    assert.deepEqual(failed.errors, []);
   },
   async "one click switches a mandatory rule, and the log names the person"(browser, origin) {
     const page = await open(browser, origin, { query: "?tab=rules&item=sub-shield.ap-02" });

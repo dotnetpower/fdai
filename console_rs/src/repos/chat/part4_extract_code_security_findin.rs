@@ -457,7 +457,7 @@ pub(super) async fn extract_code_security_findings_stage(
                     // All images share one repository, so the image is what tells them apart.
                     let image = get_s(&["image_target"]);
                     let candidate = ChatCodeSecurityRow {
-                        repo: if image.is_empty() { repo_name.clone() } else { image.trim_start_matches("registry://").to_string() },
+                        repo: if image.is_empty() { repo_name.clone() } else { crate::repos::code_security_enterprise::target_name(&image) },
                         issue_id,
                         rule_id,
                         severity: get_s(&["severity"]),

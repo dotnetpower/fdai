@@ -20,7 +20,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
-const { clean, comparePanel, samePanels, writtenLines } = require("./lite_drawers.rules.cjs");
+const { clean, comparePanel, samePanels, writtenLines, azureNames } = require("./lite_drawers.rules.cjs");
 const { FILE, FIXED_NOW } = require("./lite_drawers.record.cjs");
 const { findItems, markItem, readPanels } = require("./lite_drawers.browser.cjs");
 
@@ -109,6 +109,7 @@ async function settled(page, read, { changedFrom, quiet = 400, limit = 4000 } = 
 async function checkScreen(browser, screen, { origin, answer, opts }) {
   const opened = [];
   const written = new Set();
+  const names = new Set();
   const started = Date.now();
   const result = { screen, clicked: 0, kinds: 0, findings: [], opened };
   const context = await (await browser()).newContext({ viewport: { width: opts.width, height: 900 }, locale: opts.lang === "en" ? "en-US" : "ko-KR", serviceWorkers: "block" });
@@ -129,7 +130,11 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
     const reply = await answer(request.url());
     if (reply.status >= 400 && reply.known !== false) reportOnce("failed-request", `${reply.status} ${url.pathname}`);
     if (/json/.test(reply.contentType)) {
-      try { writtenLines(url.pathname, JSON.parse(String(reply.body))).forEach((line) => written.add(line)); } catch { /* not an answer to read */ }
+      try {
+        const body = JSON.parse(String(reply.body));
+        writtenLines(url.pathname, body).forEach((line) => written.add(line));
+        azureNames(body).forEach((name) => names.add(name));
+      } catch { /* not an answer to read */ }
     }
     return route.fulfill({ status: reply.status, contentType: reply.contentType, body: reply.body }).catch(() => {});
   });
@@ -151,7 +156,15 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
       list = await page.evaluate(findItems, opts.perKind);
     }
     if (WITHOUT_ITEMS.has(screen)) list = { items: [], siblings: {} };
-    if (!list.items.length && !WITHOUT_ITEMS.has(screen)) report("no-items", "the screen shows nothing to click");
+    if (!list.items.length && !WITHOUT_ITEMS.has(screen)) {
+      // A running console may have nothing to list yet. Then the screen must say so.
+      const saysSo = !opts.fixedTime && await page.evaluate(() => {
+        const main = document.querySelector("main") || document.body;
+        const seen = (what, says) => [...main.querySelectorAll(what)].some((e) => e.checkVisibility() && says.test(e.innerText.trim()));
+        return seen("[class*=empty]", /.{8}/) || seen("h2,h3,h4", /없습니다\.?$|^No /);
+      });
+      if (!saysSo) report("no-items", "the screen shows nothing to click");
+    }
     result.kinds = Object.keys(list.siblings).length;
     // A small laptop window: parts that may shrink lose their content there first.
     if (opts.width > 1280) {
@@ -232,7 +245,7 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
         continue;
       }
       const siblings = list.siblings[item.kind] || [];
-      const found = comparePanel({ row: item.row, siblings, panel: panel.text, readable: panel.readable, facts: panel.facts, lang: opts.lang, written: [...written, ...panel.written] });
+      const found = comparePanel({ row: item.row, siblings, panel: panel.text, readable: panel.readable, facts: panel.facts, lang: opts.lang, written: [...written, ...panel.written], names });
       found.forEach(({ rule, detail }) => report(rule, detail, item));
       opened.push({ ...item, key: panel.key, panel: panel.text });
       if ((found.length || opts.allPictures) && opts.out) await page.screenshot({ path: path.join(opts.out, `${screen.slice(1).replace(/\//g, "_")}-${result.clicked}.png`) });
@@ -305,8 +318,8 @@ async function run(opts) {
   // The invented answers always give the same findings, so the ones that wait for the redesign of
   // their screen are listed. A listed one that is gone must leave the list, so it cannot come back.
   // The list is written for the Korean screens, so an English run may find fewer of them.
-  const complete = opts.lang === "ko" && opts.perKind === 3;
-  const known = opts.fixedTime ? JSON.parse(fs.readFileSync(opts.known, "utf8")) : {};
+  const complete = opts.fixedTime && opts.lang === "ko" && opts.perKind === 3;
+  const known = JSON.parse(fs.readFileSync(opts.known, "utf8"));
   const keyOf = (f) => [f.screen, f.rule, f.kind].filter(Boolean).join(" | ");
   // A click or a screen that was too slow on a busy computer gets one more try, with no other screen open.
   for (const [index, { screen, findings }] of results.entries()) {

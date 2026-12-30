@@ -7,7 +7,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { moments, figures, named, wrongLanguage, writtenLines, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
+const { moments, figures, named, wrongLanguage, writtenLines, azureNames, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
 const { invent, FILE } = require("./lite_drawers.record.cjs");
 const { SECOND_ROUND, invented } = require("./lite_drawers_browser.check.cjs");
 
@@ -54,10 +54,26 @@ test("codes an operator cannot read are found, names of files and packages are n
   for (const fine of ["requirements.txt", "src/app_main/index.js", "필수 비용부서(cost_center) 태그", "example.com"]) assert.deepEqual(read(fine), [], fine);
 });
 
+test("names in Azure may look like codes, and other codes next to them are still found", () => {
+  const names = azureNames({ items: [{ id: "/subscriptions/s/resourceGroups/AzureBackupRG_region_1/providers/Microsoft.Compute/disks/disk_one" }, { resource_group: "team_rg" }], reason: "missing_tag" });
+  const read = (readable) => comparePanel({ row: "", panel: `${LONG} ${readable}`, readable, names }).filter((f) => f.rule === "raw-code").map((f) => f.detail);
+  assert.deepEqual(read("azurebackuprg_region_1 disk_one team_rg, 필수 태그 cost_center 없음, Required tag cost_center is missing, the cost_center tag"), []);
+  assert.deepEqual(read("team_rg missing_tag"), ["internal code: missing_tag"]);
+});
+
+test("a row of one short word is named by that word, not by a part of another one", () => {
+  const other = (panel) => comparePanel({ row: "rpm\n6", panel }).some((f) => f.rule === "other-subject");
+  assert.equal(other(`${LONG} rpm 4.18.2`), false);
+  assert.equal(other(`${LONG} librpmio 4.18.2`), true);
+});
+
 test("sentences in the other language are found, product names are not", () => {
   assert.ok(wrongLanguage("Azure no longer reports the outage that opened this incident.", "ko"));
   assert.equal(wrongLanguage("Microsoft Defender for Cloud 권장 조치", "ko"), "");
   assert.ok(wrongLanguage("Status 정상", "en"));
+  const notice = writtenLines("/api/v1/advisor/overview", { service_health_events: [{ title: "Action required: move to the new version of this by May" }] });
+  assert.equal(wrongLanguage("Action required: move to the new version of this by May", "ko", notice), "");
+  assert.ok(wrongLanguage("The new version of this is needed for the old one", "ko", notice));
 });
 
 test("what a person wrote stays in its language, and every other Korean text on an English screen is found", () => {

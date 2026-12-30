@@ -970,7 +970,7 @@
         const reason = opsReasonText(raw.reason);
         return {
           title: opsTx(t.humanTitle, `${raw.resource_name} · ${opsEnOf(rule)}`),
-          facts: [reason ? [cve ? "찾은 방법" : "위반 내용", reason] : null, ["대상 리소스", raw.resource_type ? opsTx(`${raw.resource_name} · ${hRes(raw.resource_type)}`, `${raw.resource_name} · ${opsEnOf(hRes(raw.resource_type))}`) : raw.resource_name],
+          facts: [reason ? [cve ? opsTx("찾은 방법", "Found by") : "위반 내용", reason] : null, ["대상 리소스", raw.resource_type ? opsTx(`${raw.resource_name} · ${hRes(raw.resource_type)}`, `${raw.resource_name} · ${opsEnOf(hRes(raw.resource_type))}`) : raw.resource_name],
             raw.severity ? ["심각도", hSev(raw.severity)] : null, time],
           summary: cve
             ? opsTx(`${raw.resource_name} 리소스에서 ${cve} 취약점이 발견되었습니다.`, `The vulnerability ${cve} was found on the resource ${raw.resource_name}.`)

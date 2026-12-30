@@ -196,7 +196,9 @@ pub fn verify_provenance_and_sbom_drift(
     // If an attached/embedded SBOM exists, check for unlisted/hidden packages in actual image layers.
     if !declared.is_empty() {
         let mut unlisted: Vec<String> = Vec::new();
-        for pkg in &inv.packages {
+        // Tools that write package lists leave these out or name them in another way.
+        let named_alike = |tier: &str| !matches!(tier, "app_dotnet_shared_runtime" | "app_dotnet_library" | "app_java_jar_name");
+        for pkg in inv.packages.iter().filter(|p| named_alike(&p.source_tier)) {
             let low_name = pkg.dep.name.to_ascii_lowercase();
             let norm = pkg.dep.normalized_name.to_ascii_lowercase();
             if !declared.contains(&low_name) && !declared.contains(&norm) {

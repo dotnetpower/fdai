@@ -8,7 +8,7 @@
 //! own then, and one message sums up the rest.
 
 use super::activity_window::{Gap, Why};
-use super::{sha256_hex, ActivityLogEventItem, ActivityLogOutcome};
+use super::{install_roles, sha256_hex, ActivityLogEventItem, ActivityLogOutcome};
 use crate::azure_log_observer_telemetry::{build_admin_alerts_from_activity_candidates, ActivityAlertCandidate};
 use crate::realtime_admin_alert_bridge::{
     dispatch_beside_webhooks, dispatch_realtime_admin_alerts, AdminAlertSignal, MAX_ADMIN_ALERTS_PER_CALL,
@@ -44,6 +44,8 @@ pub(super) struct Alerts {
     pub(super) raised: Vec<Raised>,
     /// New threats by the ID of their event.
     pub(super) threats: HashMap<String, Threat>,
+    /// Roles that the installation of FDAI gave, by the ID of their event. One low alert tells about them.
+    pub(super) installed: HashMap<String, String>,
     /// Late alerts with a message of their own.
     pub(super) told_apart: usize,
     messages: Vec<AdminAlertSignal>,
@@ -118,13 +120,26 @@ pub(super) fn plan(read: &ActivityLogOutcome, mutes: &ActiveMutes) -> Alerts {
             continue;
         }
         let window = read.windows.by_scope.get(&event.scope_ref);
+        let at_ms = crate::subscription_shield_collector::parse_iso8601_utc_ms(&event.timestamp)
+            .or(window.map(|window| window.read_to))
+            .unwrap_or_default();
+        if let Some(key) = install_roles::key_of(event) {
+            // Also when the start of the request is no longer in this read.
+            if window.is_some_and(|window| window.alerted.contains_key(&key)) {
+                continue;
+            }
+            // A read that did not have the start yet may have raised the usual alert.
+            let is_told = window.is_some_and(|window| window.alerted.contains_key(&key_of(event)));
+            if install_roles::is_installed(event) && !is_told {
+                alerts.raised.push(Raised { scope: event.scope_ref.clone(), key: key.clone(), at_ms });
+                alerts.installed.insert(event.event_id.clone(), key);
+                continue;
+            }
+        }
         let key = key_of(event);
         if window.is_some_and(|window| window.alerted.contains_key(&key)) || !seen.insert(key.clone()) {
             continue;
         }
-        let at_ms = crate::subscription_shield_collector::parse_iso8601_utc_ms(&event.timestamp)
-            .or(window.map(|window| window.read_to))
-            .unwrap_or_default();
         alerts.raised.push(Raised { scope: event.scope_ref.clone(), key: key.clone(), at_ms });
         let gap = window.and_then(|window| window.gap);
         if is_threat {

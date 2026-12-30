@@ -100,7 +100,7 @@
       }
       const q = String(filters.q || "").trim().toLowerCase();
       return !q || [row.id, row.canonicalId, row.correlationId, row.rawTitle, row.title, row.humanTitle,
-        row.summary, row.affectedText, row.resource, row.rawResource, row.rawResourceRef, row.repo, row.filePath, row.path,
+        row.summary, row.affectedText, row.resource, row.rawResource, row.rawResourceRef, row.repo, row.imageTarget, row.filePath, row.path,
         row.rule, row.ruleId, row.ruleLabelKo, row.reason, row.rec, row.rawRuleRef, row.rawRuleId, row.rawKey, row.rawTarget, row.action, row.sub,
         row.owner, row.linkedHil, row.status,
         row.rawAdv, row.tool, row.packageName, row.tierLabel, row.confLabel, row.severity,
@@ -1202,46 +1202,46 @@
       if (pid === "incidents" && selectedIncId) {
         const it = INCIDENTS.find((x) => x.id === selectedIncId);
         if (it) return {
-          prompt: explicitPrompt || `[장애 대응 · ${it.id}] ${it.title} (${it.sevCode} · ${it.status})의 원인 근거와 권장 대응 절차를 설명해 줘.`,
+          prompt: explicitPrompt || opsTx(`[장애 대응 · ${it.id}] ${it.title} (${it.sevCode} · ${it.status})의 원인 근거와 권장 대응 절차를 설명해 줘.`, `Explain the cause of incident ${it.id} (${it.title}), the evidence for it, and how to respond.`),
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.title },
         };
       }
       if (pid === "hil-queue" && selectedHilId) {
         const it = HIL_ITEMS.find((x) => x.id === selectedHilId);
         if (it) return {
-          prompt: explicitPrompt || `[승인 요청 · ${it.id.slice(0, 12)}] ${it.humanTitle || it.title} (${it.action})의 안전장치 검증 상태와 승인 시 영향을 요약해 줘.`,
+          prompt: explicitPrompt || opsTx(`[승인 요청 · ${it.id.slice(0, 12)}] ${it.humanTitle || it.title} (${it.action})의 안전장치 검증 상태와 승인 시 영향을 요약해 줘.`, `Summarize the safety checks of approval request ${it.id.slice(0, 12)} (${it.humanTitle || it.title}) and what happens when I approve it.`),
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.title },
         };
       }
       if (pid === "code-security" && selectedCsId) {
         const it = CS_ISSUES.find((x) => x.id === selectedCsId);
         if (it) return {
-          prompt: explicitPrompt || `[코드 보안 · ${it.id}] ${it.humanTitle || it.title} (${it.sevLabel} · ${it.prio}, ${it.filePath || it.path})의 실제 영향과 패치 방법을 알려줘.`,
+          prompt: explicitPrompt || opsTx(`[코드 보안 · ${it.id}] ${it.humanTitle || it.title} (${it.sevLabel} · ${it.prio}, ${it.filePath || it.path})의 실제 영향과 패치 방법을 알려줘.`, `What is the real impact of code security finding ${it.id} (${it.humanTitle || it.title}, ${it.filePath || it.path}) and how do I fix it?`),
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.title },
         };
       }
       if (pid === "vulnerability-risk" && selectedVrId) {
         const it = VR_ITEMS.find((x) => x.id === selectedVrId);
         if (it) return {
-          prompt: explicitPrompt || `[취약점·노출 위험 · ${it.id}] ${it.humanTitle || it.title} (${it.tierLabel})의 영향 경로와 완화 조치를 분석해 줘.`,
+          prompt: explicitPrompt || opsTx(`[취약점·노출 위험 · ${it.id}] ${it.humanTitle || it.title} (${it.tierLabel})의 영향 경로와 완화 조치를 분석해 줘.`, `Explain which paths the vulnerability ${it.id} (${it.humanTitle || it.title}) affects and how to reduce the risk.`),
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.title },
         };
       }
       if (pid === "configuration-baselines" && selectedBlId) {
         const it = BASELINES.find((x) => x.id === selectedBlId) || groupBaselinesByRule(BASELINES).find((x) => x.id === selectedBlId);
         if (it) return {
-          prompt: explicitPrompt || `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`,
+          prompt: explicitPrompt || opsTx(`[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`, `Explain why ${it.id} (${it.humanTitle || it.id}) left its baseline and how to restore it.`),
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.id },
         };
       }
       if (pid === "live") {
         return {
-          prompt: explicitPrompt || `[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`,
+          prompt: explicitPrompt || opsTx(`[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`, `Summarize what is unusual on the ${panelTitle} screen and what to do first.`),
           focusContext: { ...baseCtx, entity_kind: "observer_source" },
         };
       }
       return {
-        prompt: explicitPrompt || `[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`,
+        prompt: explicitPrompt || opsTx(`[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`, `Summarize what is unusual on the ${panelTitle} screen and what to do first.`),
         focusContext: baseCtx,
       };
     }

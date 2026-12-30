@@ -25,6 +25,8 @@ mod defender;
 mod policy;
 #[path = "part15e_access_setup.rs"]
 mod access;
+#[path = "part15f_software_check.rs"]
+mod software;
 
 /// Core keeps the Defender plans of the monitored subscriptions in this row.
 const DEFENDER_PLANS_KEY: &str = "runtime:defender-plans";
@@ -83,6 +85,7 @@ enum Item {
     Defender,
     Policy,
     Access,
+    Software,
 }
 
 impl Item {
@@ -96,6 +99,7 @@ impl Item {
             "defender" => Some(Self::Defender),
             "policy" => Some(Self::Policy),
             "access" => Some(Self::Access),
+            "software" => Some(Self::Software),
             _ => None,
         }
     }
@@ -110,6 +114,7 @@ impl Item {
             Self::Defender => "defender",
             Self::Policy => "policy",
             Self::Access => "access",
+            Self::Software => "software",
         }
     }
 
@@ -124,6 +129,7 @@ impl Item {
             Self::Defender => defender::NAME,
             Self::Policy => policy::NAME,
             Self::Access => access::NAME,
+            Self::Software => software::NAME,
         }
     }
 
@@ -136,6 +142,7 @@ impl Item {
             Self::Defender => defender::API,
             Self::Policy => policy::API,
             Self::Access => access::API,
+            Self::Software => software::VM_API,
         }
     }
 
@@ -144,15 +151,15 @@ impl Item {
             Self::Activity => &ACTIVITY_GROUPS,
             Self::Entra => &ENTRA_GROUPS,
             Self::Resources => &RESOURCE_GROUPS,
-            Self::Flow | Self::Budget | Self::Defender | Self::Policy | Self::Access => &[],
+            Self::Flow | Self::Budget | Self::Defender | Self::Policy | Self::Access | Self::Software => &[],
         }
     }
 
-    /// A budget, a paid plan, a policy and a permission are company decisions, so an Owner makes them. Azure decides
-    /// about the log settings.
+    /// A budget, a paid plan, a policy, a permission and a look into a machine are company decisions, so an Owner
+    /// makes them. Azure decides about the log settings.
     const fn who_may_change(self) -> MutationAuthPolicy {
         match self {
-            Self::Budget | Self::Defender | Self::Policy | Self::Access => crate::domains::governance::normal_work_routes::RECORDED_OWNER,
+            Self::Budget | Self::Defender | Self::Policy | Self::Access | Self::Software => crate::domains::governance::normal_work_routes::RECORDED_OWNER,
             _ => MutationAuthPolicy::recorded_person(),
         }
     }
@@ -180,6 +187,10 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/v1/settings/logs/{item}", get(plan))
         .route("/api/v1/settings/logs/{item}/azure", post(azure))
         .route("/api/v1/settings/logs/{item}/record", post(record))
+        .route(
+            "/api/v1/settings/logs/software/result",
+            post(software::take_result).layer(axum::extract::DefaultBodyLimit::max(software::MAX_LISTING_BYTES)),
+        )
 }
 
 async fn defender_report(state: &AppState) -> Result<Option<Value>, String> {
@@ -227,12 +238,15 @@ async fn access_plan(state: &AppState) -> Result<access::Access, String> {
 async fn compared_access(state: &AppState) -> Result<(access::Access, Value, Value), String> {
     use super::part8_deployment_identities as identities;
     let (snapshot, last) = tokio::join!(identities::fetch_live_rbac_snapshot(state), last_record(state, Item::Access));
-    let design = if snapshot.db_measured {
+    let mut design = if snapshot.db_measured {
         let manifest = fdai_contracts::azure_identity_manifest::load_embedded_azure_identity_manifest()?;
         identities::build_deployment_identities_payload_filtered(&manifest, &snapshot, "live", None, None, None, None)
     } else {
         Value::Null
     };
+    if !design.is_null() {
+        design["image_registries"] = json!(crate::repos::code_security_enterprise::running_services::registries_without_permission(&state.db).await);
+    }
     let steps = last?["steps"].as_object().cloned().unwrap_or_default();
     let names = crate::repos::overview::fetch_subscription_names(&state.db).await;
     Ok((access::plan(&access::pending_setting(), &snapshot, &design, &steps).named(&names), design, names))
@@ -278,6 +292,7 @@ async fn page() -> Response {
                 include_str!("../../../templates/setup/defender.js"),
                 include_str!("../../../templates/setup/policy.js"),
                 include_str!("../../../templates/setup/access.js"),
+                include_str!("../../../templates/setup/software.js"),
                 include_str!("../../../templates/setup/logs.js")
             ),
         );
@@ -350,7 +365,7 @@ fn azure_resource(row: &[Option<String>]) -> Option<AzureResource> {
 async fn resources(state: &AppState, item: Item) -> Result<Vec<AzureResource>, String> {
     let mut kinds = String::from("operationalinsights/workspaces");
     match item {
-        Item::Activity | Item::Entra | Item::Budget | Item::Defender | Item::Policy | Item::Access => {}
+        Item::Activity | Item::Entra | Item::Budget | Item::Defender | Item::Policy | Item::Access | Item::Software => {}
         Item::Resources => kinds.push_str("|web/sites|keyvault/vaults|cognitiveservices/accounts"),
         Item::Flow => kinds.push_str("|network/virtualnetworks"),
     }
@@ -514,6 +529,7 @@ async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
             }
         }
         Item::Access => access_plan(state).await?.targets(),
+        Item::Software => software::targets(state).await?,
         Item::Entra => vec![json!({ "path": setting_path(item, None), "name": "Microsoft Entra ID", "kind": "entra" })],
         Item::Resources => found
             .iter()
@@ -531,8 +547,8 @@ async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
             .collect(),
     };
     let total = targets.len();
-    // Permissions have an own limit, because the page picks from them by key.
-    let most = if item == Item::Access { usize::MAX } else { MAX_TARGETS };
+    // Permissions and machines have an own limit, because the page picks from them by key.
+    let most = if matches!(item, Item::Access | Item::Software) { usize::MAX } else { MAX_TARGETS };
     Ok(Plan { workspaces, targets: targets.into_iter().take(most).collect(), total })
 }
 
@@ -563,7 +579,7 @@ async fn plan(State(state): State<AppState>, UrlPath(item): UrlPath<String>, hea
             "storage_api_version": STORAGE_API,
             "groups": groups,
             "cost_question": if item == Item::Budget { budget::cost_question() } else { Value::Null },
-            "bodies": if item == Item::Defender { defender::bodies() } else { Value::Null },
+            "bodies": match item { Item::Defender => defender::bodies(), Item::Software => software::bodies(), _ => Value::Null },
             "checks": if item == Item::Policy { policy::checks() } else { Value::Null },
             "list_query": if item == Item::Policy { format!("api-version={}&{}", policy::API, policy::LIST_QUERY) } else { String::new() },
             "workspace_configured": !workspace_ids().is_empty(),
@@ -715,6 +731,18 @@ async fn record(
         });
         value["details"] = json!(rows);
     }
+    if item == Item::Software {
+        let (Ok(plan), Ok(before)) = tokio::join!(plan_of(&state, item), last_record(&state, item)) else {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_recorded");
+        };
+        let keys: Vec<&str> = request.details.iter().filter_map(|d| d.access.as_deref()).collect();
+        let rows = software::described(&plan.targets, &keys).filter(|_| keys.len() == request.details.len() && !request.phase.starts_with("und"));
+        let Some(rows) = rows else {
+            return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
+        };
+        kept = json!({ "approved": software::approved_after(&before, &request.phase, &keys, now_ms as u64) });
+        value["details"] = json!(rows);
+    }
     let kind = format!("settings.logs.{}.{}", item.as_str(), request.phase);
     // Core copies this row to the audit log. Before a change it has to be there.
     let change = azure_setting_change_sql(item.as_str(), &value);
@@ -766,6 +794,9 @@ fn allowed_url(item: Item, plan: &Plan, request: &AzureRequest) -> Option<String
         let list = request.path.ends_with(policy::SUFFIX).then(|| format!("&{}", policy::LIST_QUERY)).unwrap_or_default();
         return policy::allowed(&plan.targets, &request.method, &request.path, &request.body)
             .then(|| format!("{ARM}{}?api-version={}{list}", request.path, policy::API));
+    }
+    if item == Item::Software {
+        return software::allowed(&plan.targets, &request.method, &request.path, &request.query, &request.body).map(|address| format!("{ARM}{address}"));
     }
     if item == Item::Access {
         return access::allowed(&plan.targets, &request.method, &request.path, &request.query, &request.body)
@@ -869,12 +900,12 @@ async fn azure(
     };
     match send_with_cli_sign_in(&url, &request).await {
         // The page needs the answer of Azure as it is, with its status.
-        Ok((status, body)) => settings_json_response(StatusCode::OK, json!({ "status": status, "body": body })),
+        Ok((status, body, progress)) => settings_json_response(StatusCode::OK, json!({ "status": status, "body": body, "progress": progress })),
         Err(code) => refusal(StatusCode::BAD_GATEWAY, code),
     }
 }
 
-async fn send_with_cli_sign_in(url: &str, request: &AzureRequest) -> Result<(u16, Value), &'static str> {
+async fn send_with_cli_sign_in(url: &str, request: &AzureRequest) -> Result<(u16, Value, Option<String>), &'static str> {
     let adapter = fdai_adapter_cloud::KeylessAzureAdapter::try_new(None).map_err(|_| "azure_cli_not_signed_in")?;
     let (token, _) = adapter
         .acquire_bearer_token_for_mode(ARM, AzureAuthMode::SignedInUser, None, None)
@@ -894,12 +925,14 @@ async fn send_with_cli_sign_in(url: &str, request: &AzureRequest) -> Result<(u16
     let answer = async {
         let response = client.request(call).await.map_err(|_| "azure_not_reached")?;
         let status = response.status().as_u16();
+        // Where Azure tells how far a long request is. It has to belong to the plan as well.
+        let progress = ["azure-asyncoperation", "location"].iter().find_map(|name| response.headers().get(*name)?.to_str().ok()).map(str::to_owned);
         let bytes = http_body_util::Limited::new(response.into_body(), MAX_ANSWER_BYTES)
             .collect()
             .await
             .map_err(|_| "azure_not_reached")?
             .to_bytes();
-        Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+        Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null), progress))
     };
     timeout(Duration::from_secs(40), answer).await.map_err(|_| "azure_not_reached")?
 }

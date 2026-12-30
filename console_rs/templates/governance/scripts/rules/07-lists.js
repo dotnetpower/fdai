@@ -154,6 +154,7 @@
     const signals = (n, none) => (n === null || n === undefined ? none : T(`검토할 신호 ${num(n)}개`, `${many(n, "signal")} to review`));
     function vulnTab() {
       if (!st.vv) return st.ref?.all ? referenceView() : placesView();
+      if (st.vv === "services") return servicesView();
       const lens = st.vv === "lens", title = lens ? T("사전 점검", "Early check") : T("처리 기준", "Handling rules");
       const head = hero(title, lens ? T("내 코드에서 아직 CVE로 등록되지 않은 약점을 찾습니다. 발견된 문제의 수가 아닙니다.", "Looks in your code for weaknesses that have no CVE yet. The list does not count problems.") : T("취약점의 심각도와 조치 기한을 정하는 기준입니다.", "How the severity and the deadline of a vulnerability are set.")) + vulnViews();
       if (st.err.vuln) return head + failed();

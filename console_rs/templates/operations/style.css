@@ -1917,6 +1917,7 @@
     .aqw-list > li.is-open { background: var(--cs-hover-tint); }
     .aqm-form { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(250px, 1fr); gap: 0 28px; padding: 4px 14px 14px; }
     .aqm-wide { grid-column: 1 / -1; }
+    .aqm-no { align-self: center; color: var(--cs-text-soft); font-size: var(--fp-text-meta); word-break: keep-all; }
     .aqm-field { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: start; gap: 12px; padding: 11px 0; border-top: 1px solid var(--cs-hairline-soft); }
     .aqm-field > b { padding-top: 6px; color: var(--cs-text-soft); font-size: var(--fp-text-body); font-weight: 600; }
     .aqm-field p { margin: 6px 0; font-size: var(--fp-text-body); line-height: 1.5; overflow-wrap: anywhere; }

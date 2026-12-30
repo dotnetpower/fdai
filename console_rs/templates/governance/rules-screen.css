@@ -337,3 +337,8 @@ html[lang=en] :is(.sh-event h5,.sh-gone h5){padding-right:156px}
 
 /* On a phone the panel is the whole screen: a strip of the page under it only confuses. */
 @media(max-width:680px){#rx .rx-panel{bottom:0}}
+/* running services */
+.sv-todo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:-4px 0 10px}.sv-todo p{margin:0;font-size:14px;color:var(--cs-text-soft)}.sv-todo .rx-btn{flex:none}
+#rx .sv-find .rx-search{width:300px}@media(max-width:720px){#rx .sv-find .rx-search{width:auto}}
+.rx-h small{font-size:inherit;font-weight:500;color:var(--cs-text-muted);font-variant-numeric:tabular-nums}
+.sv-fold{margin-top:24px}.sv-fold summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--cs-text-soft);padding:6px 0}

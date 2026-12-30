@@ -880,6 +880,81 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
 
 #[cfg(feature = "image-scan")]
 pub(crate) fn run_scan_image(args: &[String]) -> ExitCode {
+    run_image_report(args, false)
+}
+
+/// Compares a list that `scan-image --contents-out` wrote with the vulnerability lists of today.
+#[cfg(feature = "image-scan")]
+pub(crate) fn run_match_contents(args: &[String]) -> ExitCode {
+    run_image_report(args, true)
+}
+
+/// Prints what an image holds, without comparing it with any list.
+#[cfg(feature = "image-scan")]
+pub(crate) fn run_list_image(args: &[String]) -> ExitCode {
+    let (platforms, target) = match args {
+        [flag, platforms, target] if flag == "--platforms" => (platforms.split(',').map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect(), target),
+        [target] if !target.starts_with('-') => (Vec::new(), target),
+        _ => {
+            print_usage();
+            return ExitCode::from(2);
+        }
+    };
+    print_answer(crate::isolation::read_image(target, &platforms).and_then(|contents| serde_json::to_string(&contents).map_err(|e| e.to_string())))
+}
+
+/// Prints what a machine holds, from the packed list on the input.
+#[cfg(feature = "image-scan")]
+pub(crate) fn run_read_listing() -> ExitCode {
+    print_answer(crate::isolation::read_listing().and_then(|contents| serde_json::to_string(&contents).map_err(|e| e.to_string())))
+}
+
+/// Prints which image a name means now. Nothing is downloaded but the description of the image.
+#[cfg(feature = "image-scan")]
+pub(crate) fn run_image_digest(args: &[String]) -> ExitCode {
+    let [target] = args else {
+        print_usage();
+        return ExitCode::from(2);
+    };
+    print_answer(analyzer_image::loader::registry_digest(target))
+}
+
+#[cfg(feature = "image-scan")]
+fn print_answer(answer: Result<String, String>) -> ExitCode {
+    match answer {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            eprintln!("error: container image scan failed: {reason}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(feature = "image-scan")]
+const MAX_CONTENTS_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A list of packages from a file, or from the input for `-`.
+#[cfg(feature = "image-scan")]
+fn read_kept_contents(place: &str) -> Result<analyzer_image::contents::ImageContents, String> {
+    let bytes = if place == "-" {
+        let mut bytes = Vec::new();
+        let mut input = std::io::Read::take(std::io::stdin().lock(), MAX_CONTENTS_BYTES);
+        std::io::Read::read_to_end(&mut input, &mut bytes).map_err(|e| e.to_string())?;
+        bytes
+    } else {
+        read_bounded_non_symlink(std::path::Path::new(place), MAX_CONTENTS_BYTES).map_err(|e| e.to_string())?
+    };
+    let contents: analyzer_image::contents::ImageContents = serde_json::from_slice(&bytes).map_err(|e| format!("invalid list: {e}"))?;
+    contents.validated()
+}
+
+#[cfg(feature = "image-scan")]
+fn run_image_report(args: &[String], from_contents: bool) -> ExitCode {
+    let mut contents_out: Option<PathBuf> = None;
+    let mut platforms: Vec<String> = Vec::new();
     let mut format = String::from("sarif");
     let mut osv_db_path: Option<PathBuf> = None;
     let mut sbom_out_path: Option<PathBuf> = None;
@@ -934,6 +1009,14 @@ pub(crate) fn run_scan_image(args: &[String]) -> ExitCode {
                     fail_on = Some(args[i + 1].clone());
                     i += 2;
                 }
+                "--contents-out" if i + 1 < args.len() => {
+                    contents_out = Some(PathBuf::from(&args[i + 1]));
+                    i += 2;
+                }
+                "--platforms" if i + 1 < args.len() => {
+                    platforms = args[i + 1].split(',').map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+                    i += 2;
+                }
                 _ => {
                     eprintln!("error: unknown scan-image flag: {tok}");
                     return ExitCode::from(2);
@@ -973,18 +1056,22 @@ pub(crate) fn run_scan_image(args: &[String]) -> ExitCode {
         .and_then(|p| read_bounded_non_symlink(p, MAX_AUX_FILE_BYTES).ok())
         .and_then(|b| serde_json::from_slice(&b).ok());
 
-    let report = match analyze_container_image(
-        &target,
-        resolved_db.as_deref(),
-        &forbidden,
-        acr_json.as_ref(),
-    ) {
-        Ok(r) => r,
+    let contents = if from_contents { read_kept_contents(&target) } else { crate::isolation::read_image(&target, &platforms) };
+    let contents = match contents {
+        Ok(contents) => contents,
         Err(err) => {
             eprintln!("error: container image scan failed: {err}");
             return ExitCode::from(1);
         }
     };
+    if let Some(ref place) = contents_out {
+        let kept = serde_json::to_vec(&contents).map_err(|e| e.to_string());
+        if let Err(err) = kept.and_then(|bytes| write_non_symlink(place, &bytes).map_err(|e| e.to_string())) {
+            eprintln!("error: the package list could not be written: {err}");
+            return ExitCode::from(1);
+        }
+    }
+    let report = analyzer_image::match_contents(contents, resolved_db.as_deref(), &forbidden, acr_json.as_ref());
 
     if let Some(ref sbom_p) = sbom_out_path {
         let sbom_doc = if sbom_format.eq_ignore_ascii_case("spdx") {
@@ -1027,6 +1114,11 @@ pub(crate) fn run_scan_image(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+#[cfg(not(feature = "image-scan"))]
+pub(crate) fn run_match_contents(args: &[String]) -> ExitCode {
+    run_scan_image(args)
 }
 
 #[cfg(not(feature = "image-scan"))]
@@ -1182,7 +1274,8 @@ pub(crate) fn run_compare_images(args: &[String]) -> ExitCode {
             let bytes = read_bounded_non_symlink(&p, 64 * 1024 * 1024)?;
             serde_json::from_slice::<ImageScanReport>(&bytes).map_err(|e| e.to_string())
         } else {
-            analyze_container_image(spec, resolved_db.as_deref(), &[], None)
+            crate::isolation::read_image(spec, &[])
+                .map(|contents| analyzer_image::match_contents(contents, resolved_db.as_deref(), &[], None))
         }
     };
     let base_rep = match load_one(&positional[0]) {

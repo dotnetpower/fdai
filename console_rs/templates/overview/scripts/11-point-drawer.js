@@ -57,11 +57,12 @@
 
       function ovPointReason(pt) {
         const raw = String(pt.reason || "");
-        const metric = (name) => OV_METRIC_KO[name.toLowerCase()] || name;
+        const metric = (name) => OV_METRIC_KO[name.toLowerCase()] || opsLogSignal(name)?.[0] || name;
         let m;
         if (pt.action_kind === "sse.live_pulse") return "";
         if (/^anomaly on /.test(raw)) return "로그 오류가 평소보다 급증함";
         if ((m = raw.match(/^(\d+) configuration changes within one hour/))) return `1시간 동안 설정이 ${m[1]}번 바뀜`;
+        if (opsLogReading(raw)) return opsLogReading(raw)[0];
         if ((m = raw.match(/^(\S+) is ([\d.]+), usually ([\d.]+)/))) return `${metric(m[1])} ${m[2]} (평소 ${m[3]})`;
         if ((m = raw.match(/^(\S+) reaches ([\d.]+)% in (\d+) hours?/))) return `약 ${m[3]}시간 뒤 ${metric(m[1])} ${m[2]}% 도달 예상`;
         if ((m = raw.match(/^Resilience score (\d+) of 100/))) return `복원력 점수 100점 중 ${m[1]}점`;
