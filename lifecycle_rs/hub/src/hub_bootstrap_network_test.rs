@@ -479,6 +479,14 @@ pub(super) fn handle_prepare_network(
             crate::hub_bootstrap_policy_inspector::append_policy_argv_overrides(&mut spec.argv, overrides);
         }
     }
+    if plan.install_target != "lifecycle-hub" && crate::hub_bootstrap_cloud::cached_cloud_endpoints().arm_host() == "management.azure.com" {
+        let chosen = payload.get("firewall_features").and_then(Value::as_array);
+        let chosen: Vec<&str> = chosen.into_iter().flatten().map(|id| id.as_str().unwrap_or("")).collect();
+        match crate::hub_bootstrap_firewall_plan::test_hosts(&chosen) {
+            Ok(hosts) => spec.argv.extend([String::from("--also-test-hosts"), hosts.join(",")]),
+            Err(code) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, code),
+        }
+    }
     spec.argv.push(String::from("--prepare-network"));
 
     let job_id = format!("job-{}", generate_hex_random(6));

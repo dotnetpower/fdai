@@ -120,7 +120,7 @@
     push("Microsoft Entra ID", "entra-id", entra);
     const [arm, ...monitor] = hosts("runtime-arm-monitor");
     push("Azure Resource Manager", "resource-groups", arm ? [arm, t("관측 · 비용 · 보안 조회", "Inventory, cost, security")] : []);
-    push("Azure Monitor", "monitor", [monitor[0], hosts("runtime-app-insights-ingestion")[0] || monitor[1]]);
+    push("Azure Monitor", "monitor", [monitor[0], monitor[1]]);
     push(t("Microsoft 이미지 (MCR)", "Microsoft images (MCR)"), "container-registry", hosts("aca-platform-mcr"));
     push(t("AKS 노드 이미지 · 업데이트", "AKS node images, updates"), "container-registry", hosts("aks-node-os-images"));
     push(t("AKS 관리 플레인", "AKS control plane"), "kubernetes-services", hosts("aks-node-control-plane-tunnel").slice(0, 1));

@@ -24,7 +24,7 @@
 #     [--ephemeral-db] \
 #     [--vnet-name <name> --vnet-cidr <cidr, /16-/25; default: first free /24 from the reviewed pool>] \
 #     [--network-mode public|private-backends|full-private] \
-#     [--egress-mode udr|nat] [--hub-vnet-id <vnet-id>] [--egress-next-hop-ip <ip>] [--prepare-network] \
+#     [--egress-mode udr|nat] [--hub-vnet-id <vnet-id>] [--egress-next-hop-ip <ip>] [--prepare-network [--also-test-hosts <host,host>]] \
 #     [--hub-peering-name <name on the hub VNet>] [--fdai-peering-name <name on the FDAI VNet>] \
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--ai-model auto|existing --ai-account-name <n> --pe-ai-name <n>] \
@@ -1363,6 +1363,7 @@ while [[ $# -gt 0 ]]; do
     --hub-peering-name) NET_HUB_PEERING_NAME="$2"; shift 2 ;;
     --fdai-peering-name) NET_FDAI_PEERING_NAME="$2"; shift 2 ;;
     --prepare-network) PREPARE_NETWORK=1; shift ;;
+    --also-test-hosts) fdai_net_set_feature_hosts "${2:-}" || { echo "ERROR: --also-test-hosts needs host names with commas between them." >&2; exit 1; }; shift 2 ;;
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
     --reader-group) READER_GROUP="${2,,}"; shift 2 ;;
@@ -3348,6 +3349,7 @@ if [[ -n "$EGRESS_MODE" ]]; then
   fi
   if [[ "$PREPARE_NETWORK" == "1" ]]; then
     echo "FDAI_NETWORK_VNET_CIDR=${VNET_CIDR}"
+    [[ -z "$NET_HUB_VNET_ID" ]] || FDAI_PROBE_WAY_IN=1
     fdai_net_probe "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$RUNTIME" "${RELEASE_HUB_URL:-}" || exit $?
     echo "[deploy-console-azure] NETWORK READY (${RESOLVED_VNET_NAME}); no workload was created. Rerun without --prepare-network to deploy."
     exit 0

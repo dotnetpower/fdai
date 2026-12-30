@@ -17,6 +17,7 @@ pub mod vuln_proof_contract;
 pub mod digest;
 pub mod xlsx_workbook;
 pub mod loopback;
+pub mod firewall_needs;
 pub mod outbound_addresses;
 pub mod runtime_settings;
 pub mod sse_guard;

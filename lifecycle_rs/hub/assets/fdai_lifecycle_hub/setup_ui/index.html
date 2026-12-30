@@ -8,6 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
   <link rel="stylesheet" href="/setup/setup.css">
   <script src="/setup/network-diagram.js" defer></script>
+  <script src="/setup/install-document.js" defer></script>
   <script src="/setup/setup.js" defer></script>
 </head>
 <body class="setup-wizard-root" data-setup-standalone="true">
@@ -887,6 +888,24 @@
                   <div><dt data-i18n="sumSubscription">Subscription</dt><dd id="launch-subscription">-</dd></div>
                 </dl>
               </div>
+              <div id="document-card" class="launch-card launch-deploy" role="region" aria-labelledby="document-heading" hidden>
+                <div class="launch-deploy-top">
+                  <div>
+                    <div class="launch-row-title"><h3 id="document-heading" data-i18n="documentHeading">Network document</h3><span class="launch-tag" data-kind="recommended" data-i18n="documentTag">Recommended before the installation</span></div>
+                    <p data-i18n="documentHelp">Give it to the network team first. It holds the architecture diagram, every address to open for the installation, the operation and the updates, the DNS settings and the permissions, so one firewall request is enough. You can also install without it.</p>
+                  </div>
+                  <div class="launch-buttons">
+                    <button id="document-copy-request" type="button" class="secondary" data-i18n="documentCopy">Copy the firewall request</button>
+                    <button id="document-download" type="button" data-i18n="documentDownload">Download the document</button>
+                  </div>
+                </div>
+                <p id="document-range" class="launch-note" hidden data-i18n="documentRange">The IP range of the VNet is not set yet, so it is missing in the request. Enter it in step 2 first.</p>
+                <details id="document-features" class="launch-more" hidden>
+                  <summary><span data-i18n="documentFeatures">Choose what you will connect</span>&nbsp;<span id="document-features-count" class="launch-ref-note"></span></summary>
+                  <p data-i18n="documentFeaturesHelp">Only the addresses of the chosen features go into the request. Choose what you plan to use later too, because each further opening takes its own request.</p>
+                  <div id="document-feature-list" class="feature-groups"></div>
+                </details>
+              </div>
               <div id="checks-card" class="launch-card" role="region" aria-labelledby="checks-heading">
                 <div class="launch-card-head">
                   <h3 id="checks-heading" data-i18n="checksHeading">Before you deploy</h3>
@@ -1084,7 +1103,6 @@
                   <section id="review-whitelist-card" class="wl-host wl-host--review" hidden aria-label="Network & firewall whitelist"></section>
                 </details>
                 <div class="launch-buttons">
-                  <button id="network-copy-handoff" type="button" class="secondary" data-i18n="copyForNetworkTeam">Copy for the network team</button>
                   <button id="network-download-xlsx" type="button" class="secondary" data-i18n="downloadExcel">Download Excel</button>
                 </div>
               </div>

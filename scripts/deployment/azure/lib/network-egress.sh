@@ -696,7 +696,8 @@ fdai_net_ensure_egress() {
       ;;
     nat)
       if ! az network nat gateway show -g "$rg" -n "$nat" >/dev/null 2>&1; then
-        if ! err="$(az network public-ip create -g "$rg" -n "$pip" -l "$region" --sku Standard --allocation-method Static ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none --only-show-errors 2>&1)"; then
+        # Unlike the other network commands, this one takes tags only as key=value. JSON becomes one broken tag.
+        if ! err="$(az network public-ip create -g "$rg" -n "$pip" -l "$region" --sku Standard --allocation-method Static ${AZ_COMP_TAG_CLI_ARGS[@]+"${AZ_COMP_TAG_CLI_ARGS[@]}"} -o none --only-show-errors 2>&1)"; then
           printf '%s\n' "$err" >&2
           [[ "$err" == *AllowBringYourOwnPublicIpAddress* ]] && fdai_net_public_ip_handoff
           return 1
@@ -807,9 +808,11 @@ fdai_net_link_zone_to_hub() {
 
 # Fail when the deployment owns an unexpected public IP. Arguments: the resource group of the installation,
 # then the group that Azure manages for it. Somebody can keep an address of their own in the first group. It has
-# no tag of FDAI, so it is only reported.
+# no tag of FDAI, so it is only reported. The address of the NAT gateway is known by its name, because
+# earlier installations gave it a broken tag. An installer with rights on its own group only may not read the
+# group that Azure manages. That is no fault of the installation, so it is reported as not checked.
 fdai_net_assert_public_ips() {
-  local rg ids="" out count allowed=0 id managed own="$1"
+  local rg ids="" out count allowed=0 id managed note own="$1" checked=()
   [[ "$EGRESS_MODE" == "nat" ]] && allowed=1
   for rg in "$@"; do
     if [[ -z "$rg" ]]; then
@@ -817,12 +820,21 @@ fdai_net_assert_public_ips() {
       return 1
     fi
     if ! out="$(az network public-ip list -g "$rg" --query '[].[id, tags."fdai:managed"]' -o tsv --only-show-errors 2>&1)"; then
+      if [[ "$rg" != "$own" && "$out" == *AuthorizationFailed* ]]; then
+        note="Not checked: this account may not read the resource group that Azure manages. The workloads are set to internal addresses only. An administrator can confirm it: az network public-ip list -g ${rg} -o table"
+        fdai_net_log "WARN: Public IPs in ${rg}: ${note}"
+        ! declare -F fdai_run_fact >/dev/null || fdai_run_fact "Public IP addresses" "$rg" attention "$note"
+        continue
+      fi
       echo "ERROR: public IPs in '${rg}' cannot be listed, so the no-public-IP result is unverified: ${out%%$'\n'*}" >&2
       return 1
     fi
+    checked+=("$rg")
     while IFS=$'\t' read -r id managed; do
       [[ -n "$id" ]] || continue
-      if [[ "$rg" == "$own" && "$managed" != "true" ]]; then
+      if [[ "$rg" == "$own" && "$EGRESS_MODE" == "nat" && "${id##*/}" == pip-ng-* ]]; then
+        allowed=0
+      elif [[ "$rg" == "$own" && "$managed" != "true" ]]; then
         fdai_net_changed "Public IP ${id##*/}" "It is in the resource group, but the installation did not create it. It stays, and FDAI does not use it."
       else
         ids+="${id}"$'\n'
@@ -835,7 +847,7 @@ fdai_net_assert_public_ips() {
     printf '%s' "$ids" >&2
     return 1
   fi
-  fdai_net_log "Public IP check passed: ${count} found, ${allowed} allowed (egress=${EGRESS_MODE:-none}) in: $*"
+  fdai_net_log "Public IP check passed: ${count} found, ${allowed} allowed (egress=${EGRESS_MODE:-none}) in: ${checked[*]}"
 }
 
 # Outbound channels a spoke needs, one "required|host" per line. The Hub whitelist manifest lists
@@ -853,6 +865,16 @@ fdai_net_channels() {
   if [[ "$runtime" == "aks" ]]; then
     printf '1|%s\n' packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com
   fi
+  # Addresses of the features that the operator chose. Closed ones stop only that feature.
+  local -a feature_hosts=()
+  read -ra feature_hosts <<<"${FDAI_NET_FEATURE_HOSTS:-}" || true
+  for host in ${feature_hosts[@]+"${feature_hosts[@]}"}; do echo "0|${host}"; done
+}
+
+# Reads the value of --also-test-hosts: host names with commas between them.
+fdai_net_set_feature_hosts() {
+  [[ "$1" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(,[a-z0-9]([a-z0-9.-]*[a-z0-9])?)*$ ]] || return 1
+  FDAI_NET_FEATURE_HOSTS="${1//,/ }"
 }
 
 # Script that runs inside the spoke. It prints one "FDAI_PROBE_SELF|addresses|dns_servers" line, then
@@ -861,13 +883,17 @@ fdai_net_channels() {
 # the first. curl also reports tcp_secs = 0 when TCP connects and TLS stalls, so a failed address gets
 # its own TCP test with plain HTTP: "tcp" is the time in ms, "timeout", "failed", or empty when it was
 # not tested.
+# The image trusts only the certificate authorities that Microsoft services use. Slack or Telegram use others, so
+# an unknown authority is no fault by itself: a public one counts as reached, and any other one is the
+# certificate of a device that inspects the traffic.
 # Seconds that a required address may stay unreachable. A new peering and route can need more than a
 # minute before they carry traffic, so an early timeout is not proof of a blocked channel.
 FDAI_PROBE_RETRY_SECS="${FDAI_PROBE_RETRY_SECS:-180}"
 fdai_net_probe_script() {
   local req host
   cat <<'PROBE'
-c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}" "https://$1/" 2>/dev/null; }
+PUBLIC_CA='O=("?)(DigiCert|GoDaddy|Starfield|Let.s Encrypt|Google Trust Services|Sectigo|COMODO|Amazon|GlobalSign|Microsoft Corporation|SSL Corp|Entrust|IdenTrust|Certum|Asseco|Actalis|Buypass|Cloudflare|ZeroSSL|HARICA|Hellenic|SwissSign|QuoVadis|Certainly)'
+c() { curl $2 -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}" "https://$1/" 2>/dev/null; }
 t() {
   s="$(curl -s -o /dev/null --connect-timeout 8 -m 9 -w "%{time_connect}" "http://$1:443/" 2>/dev/null)"; k=$?; s="${s/[.,]/}"
   while [ "${s#0}" != "$s" ]; do s="${s#0}"; done
@@ -876,7 +902,11 @@ t() {
 p() {
   l="$3"; [ "$1" = 1 ] || l=$((l / 3))
   end=$((SECONDS + l)); n=0; tcp=""; addr=""
-  while :; do n=$((n + 1)); o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done
+  while :; do n=$((n + 1)); o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$r" = 60 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done
+  if [ "$r" = 60 ]; then
+    i="$(curl -skv -o /dev/null --connect-timeout 8 -m 15 "https://$2/" 2>&1 | grep -m 1 -i "issuer: ")"; i="${i#*ssuer: }"
+    if [[ "$i" =~ $PUBLIC_CA ]]; then o="$(c "$2" -k)"; r=$?; else o="$o. Certificate from ${i:-an unknown issuer}"; fi
+  fi
   case "$r" in 7|28) tcp="$(t "$2")"; addr="$(timeout 5 getent ahostsv4 "$2" 2>/dev/null | head -n 1)"; addr="${addr%% *}" ;; esac
   e="${o#*|*|*|*|*|}"
   echo "FDAI_PROBE|$1|$2|$r|${o%"|$e"}|$n|$tcp|$addr|${e//$'\n'/ }"
@@ -891,6 +921,8 @@ PROBE
     printf 'p %q %q %q &\n' "$req" "$host" "$FDAI_PROBE_RETRY_SECS"
   done
   echo 'wait; echo FDAI_PROBE_DONE'
+  # The container answers only while it runs, and the way in is tested after the logs arrived.
+  [[ -z "${FDAI_PROBE_WAY_IN:-}" ]] || echo 'sleep 90'
 }
 
 # Name the step where a probe stopped: ok, dns-name, dns-timeout, tcp, tls-silent, http-silent, tls or other.
@@ -1024,7 +1056,7 @@ FDAI_PROBE_SUBNET="${FDAI_PROBE_SUBNET:-snet-fdai-probe}"
 # Test every channel from inside the spoke with a temporary container that has no public IP.
 #   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL [MORE HOSTS...]
 fdai_net_probe() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="$FDAI_PROBE_SUBNET" name script out="" read_now logs_error="" rc=0 prefix="${4##*/}" err shown="" line deadline
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="$FDAI_PROBE_SUBNET" name script out="" read_now logs_error="" rc=0 prefix="${4##*/}" err shown="" line deadline way_in=""
   if (( prefix > 24 )); then
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
     return 1
@@ -1050,6 +1082,11 @@ fdai_net_probe() {
         out="$read_now" logs_error=""
       else
         logs_error="$(<"$err")"
+      fi
+      if [[ -n "${FDAI_PROBE_WAY_IN:-}" && -z "$way_in" && "$out" == *FDAI_PROBE_SELF\|* ]]; then
+        way_in="${out#*FDAI_PROBE_SELF|}" way_in="${way_in%%[|,]*}"
+        fdai_net_way_in "$way_in"
+        way_in=done
       fi
       [[ "$out" == *FDAI_PROBE_DONE* ]] && break
       # Show each channel as soon as it answers. The last line can be incomplete, so it waits for the
@@ -1080,6 +1117,22 @@ fdai_net_probe() {
   az container delete -g "$rg" -n "$name" --yes -o none 2>/dev/null || true
   [[ "${FDAI_PROBE_KEEP_SUBNET:-0}" == "1" ]] || fdai_net_probe_delete_subnet "$rg" "$vnet"
   return "$rc"
+}
+
+# Users open an internal Console from the company network, and only that network can show whether it reaches
+# the FDAI VNet. This computer asks the test container on the port of the Console. Nothing listens there,
+# so "refused" is the answer of the container and proves the way there and back. Silence proves nothing
+# about other computers, so this is never a failure.
+#   fdai_net_way_in ADDRESS
+fdai_net_way_in() {
+  local ip="$1" rc=0
+  [[ "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 0
+  curl -s -o /dev/null --noproxy '*' --connect-timeout 5 -m 8 "http://${ip}:443/" 2>/dev/null || rc=$?
+  case "$rc" in
+    28) echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check console-path warn "This computer gets no answer from the FDAI network (${ip}, TCP 443). The Console will not open from here until the firewall and the routes allow TCP 443 from the user computers to the range of the FDAI VNet.")" ;;
+    0|7|52|56) echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check console-path pass "This computer reaches the FDAI network (${ip}, TCP 443), so the Console can open from here after the installation.")" ;;
+    *) echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check console-path unverified "The way from this computer to the FDAI network could not be tested (curl exit ${rc}).")" ;;
+  esac
 }
 
 fdai_net_probe_delete_subnet() {
