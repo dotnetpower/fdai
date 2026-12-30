@@ -2,8 +2,8 @@
 title: "5. 알림과 탐지 상태(Alerts and detection)"
 description: 쌓인 알림을 정리하고 아직 탐지하지 못하는 위협이 무엇인지 확인합니다.
 translation_of: alerts-and-detection.md
-translation_source_sha: becb2d58c67d1d0ed756ca0a3cd3e25e243252ef
-translation_revised: 2026-12-29
+translation_source_sha: a10776ef874faf2a7ab9fa6a7a7674e5a91b4228
+translation_revised: 2026-12-30
 ---
 
 # 5. 알림과 탐지 상태(Alerts and detection)
@@ -28,7 +28,7 @@ translation_revised: 2026-12-29
 | 분석기 신호 | 설정 점검에서 나온 신호입니다. |
 
 **종류별 건수** 탭에서는 어떤 알림이 가장 많이 울리는지 볼 수 있습니다. 가장 많은 종류부터 원인을 고치면
-전체 수가 빨리 줄어듭니다.
+전체 수가 빨리 줄어듭니다. 이미 지운 리소스의 알림은 **삭제된 리소스의 알림**으로 따로 모아 볼 수 있습니다.
 
 ## 탐지하지 못하는 위협 확인하기
 
@@ -40,7 +40,7 @@ translation_revised: 2026-12-29
 
 1. **탐지 안 됨**인 위협을 누릅니다.
 2. 어떤 로그가 필요한지 읽습니다.
-3. Azure에서 그 로그를 수집하도록 연결합니다.
+3. 그 로그를 수집하도록 연결합니다. 많은 로그는 [필수 관제](operating-rules-ko.md#필수-관제-확인하기)의 **감시에 필요한 설정**에서 켤 수 있습니다.
 4. 기록이 들어오면 상태가 저절로 바뀝니다. 따로 누를 버튼은 없습니다.
 
 ![위협 하나의 상세 창](images/detection-detail.ko.webp)

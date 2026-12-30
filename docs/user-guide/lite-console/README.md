@@ -11,10 +11,12 @@ start with chapter 1. If you already use the Console, open the chapter you need 
 ## What the Lite edition does
 
 The Lite edition watches your Azure environment and tells you about problems. It also shows the cause and
-how to fix it, but it does not change Azure resources. The owner makes the change in the Azure portal or
-with the deployment method your team already uses.
+how to fix it, but it never changes Azure by itself. The owner fixes the problem in the Azure portal or with
+the deployment method your team already uses.
 
-You can look around freely, because nothing you open here changes a resource.
+You can turn on the settings that monitoring needs from the Console. Examples are receiving logs, budget
+alerts, Defender plans, and creating an AI model. The Console shows what will change first, and applies it only
+after a person with the right role confirms. Looking around changes nothing.
 
 ## Contents
 

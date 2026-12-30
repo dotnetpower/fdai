@@ -2,7 +2,7 @@
 title: "10. 설정(Settings)"
 description: 관제 범위, 사용자, 알림, AI 모델을 정하고 시스템 상태를 진단합니다.
 translation_of: settings.md
-translation_source_sha: 435abce282dd6663fc3dcac31cb74b27ac57aafa
+translation_source_sha: 361a50a39daa9b8688aeac57325c66fd5d512ab6
 translation_revised: 2026-12-30
 ---
 
@@ -164,7 +164,8 @@ bash scripts/deployment/azure/collect-diagnostics.sh --resource-group <resource-
 
 이 두 화면은 주로 설치 담당자가 봅니다.
 
-- **실행 환경 · 수집기**: 수집기가 잘 돌고 있는지와 설치된 버전을 보여 줍니다.
+- **실행 환경 · 수집기**: 수집기가 잘 돌고 있는지와 설치된 버전을 보여 줍니다. **취약점 자료** 탭에서는 공개 취약점
+  목록과 패키지 목록을 받는 간격을 정하고, **지금 받기**로 바로 받습니다.
 - **배포 · 초기 설정**: 설치 단계가 어디까지 끝났는지 보여 줍니다. 보기만 하는 화면입니다.
 
 ![실행 환경과 수집기](images/settings-collectors.ko.webp)
