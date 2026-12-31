@@ -156,6 +156,12 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
         `The volume of the database has no room for a backup${missingBackup > 0 ? `, ${sizeText(missingBackup, locale)} more is needed` : ""}. Enlarge it and run the dry run again, or go on without a backup.`,
         `데이터베이스 볼륨에 백업할 공간이 부족합니다${missingBackup > 0 ? `. ${sizeText(missingBackup, locale)}가 더 필요합니다` : ""}. 볼륨을 늘린 뒤 드라이런을 다시 실행하거나 백업 없이 계속할 수 있습니다.`,
       );
+    case "stopped":
+      return tr(
+        locale,
+        "The database job was stopped before it finished. Start the update again, and it goes on with the changes that are left.",
+        "데이터베이스 작업이 끝나기 전에 중지됐습니다. 업데이트를 다시 시작하면 남은 변경부터 이어서 진행합니다.",
+      );
     case "busy":
       return tr(
         locale,

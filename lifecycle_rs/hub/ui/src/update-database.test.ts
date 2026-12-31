@@ -39,7 +39,7 @@ describe("database part of an update", () => {
   });
 
   it("gives every reason of the script its own words in both languages", () => {
-    const reasons = ["data_conflict", "structure_conflict", "disk", "read_only", "needs_consent", "no_backup", "busy", "running", "permission", "unreachable"];
+    const reasons = ["data_conflict", "structure_conflict", "disk", "read_only", "needs_consent", "no_backup", "busy", "stopped", "running", "permission", "unreachable"];
     for (const locale of ["en", "ko"] as const) {
       const texts = reasons.map((reason) => databaseCause({ database: db({ result: "blocked", reason }) }, locale));
       expect(new Set([...texts, databaseCause({ database: db({ result: "failed" }) }, locale)]).size).toBe(reasons.length + 1);

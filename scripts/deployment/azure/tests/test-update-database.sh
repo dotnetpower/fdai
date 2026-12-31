@@ -156,6 +156,11 @@ not_called "containerapp update"
 fresh
 MOCK_JOB_STATUS=Failed MOCK_DB_LOG="something else went wrong" oai_run 1 --yes
 has "something else went wrong"
+fresh
+MOCK_JOB_STATUS=Stopped oai_run 1 --yes
+has "the database job was stopped before it finished"
+has '"reason":"stopped"'
+not_called "containerapp update"
 
 echo "[test] 8. AKS: the same check, result and decision"
 for d in core-control-plane operator-service console-v1; do printf '%s' "custacr123.azurecr.io/fdai-${d}:1.2.0" > "$STATE_DIR/k8s_fdai-${d}"; done

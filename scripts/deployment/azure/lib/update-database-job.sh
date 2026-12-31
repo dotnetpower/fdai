@@ -448,7 +448,11 @@ run_aca_migration_job() {
     echo "ERROR: Aborting before workload rollout." >&2
     exit 1
   fi
-  fdai_db_aca_log "$job_name" "$exec_name" 18 pg-migrator "$(database_job_mark "$mode")"
+  # A job that somebody stopped never prints its result, so only its last lines are worth a short wait.
+  fdai_db_aca_log "$job_name" "$exec_name" "$([[ "$status" == Stopped ]] && echo 4 || echo 18)" pg-migrator "$(database_job_mark "$mode")"
+  if [[ "$status" == Stopped && "$mode" == update && "$DB_LOG" != *FDAI_DATABASE_JSON=* ]]; then
+    DB_LOG+=$'\nFDAI_DATABASE_JSON={"mode":"update","result":"failed","reason":"stopped"}'
+  fi
   finish_database_job "$mode" 0 az containerapp job delete -g "$RG" -n "$job_name" --yes
   if [[ -n "$DB_LOG" ]]; then
     echo "[update-console-azure] Last lines of the database job:" >&2
