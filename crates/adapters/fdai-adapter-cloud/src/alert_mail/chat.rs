@@ -108,7 +108,7 @@ impl Level {
         match self {
             Self::Critical => lang.pick("심각", "Critical"),
             Self::High => lang.pick("높음", "High"),
-            Self::Medium => lang.pick("중간", "Medium"),
+            Self::Medium => lang.pick("보통", "Medium"),
             Self::Low => lang.pick("낮음", "Low"),
             Self::Resolved => lang.pick("해결됨", "Resolved"),
         }

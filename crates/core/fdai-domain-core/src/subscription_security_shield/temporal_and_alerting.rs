@@ -562,7 +562,7 @@ pub(super) fn compute_choke_points(
                     "Hardening `{name}` via `{action_type}` severs {total} attack path(s) ({critical} Critical)."
                 ),
                 rationale_ko: format!(
-                    "`{name}`에 `{action_type}` 조치를 적용하면 총 {total}개(치명 {critical}개)의 공격 경로가 동시에 차단됩니다."
+                    "`{name}`에 `{action_type}` 조치를 적용하면 총 {total}개(긴급 {critical}개)의 공격 경로가 동시에 차단됩니다."
                 ),
             }
         })

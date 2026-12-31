@@ -23,7 +23,7 @@
       function timeText(ms) {
         const n = Number(ms);
         if (!Number.isFinite(n) || n <= 0) return tr("없음", "None yet");
-        return new Date(n).toLocaleString(mm.isEn() ? "en-US" : "ko-KR");
+        return window.fdaiTime.short(n);
       }
       function countText(n) {
         return typeof n === "number" ? n.toLocaleString(mm.isEn() ? "en-US" : "ko-KR") : tr("알 수 없음", "Unknown");

@@ -119,7 +119,7 @@
       const c = o.raw, alerts = alertsOf(c.id), needs = checkOf(c.id) || {}, direct = st.alerts?.direct;
       const state = [
         o.n ? "" : o.k === "bad" ? T("마지막 점검에서 기준과 다른 상태가 발견됐습니다.", "The last check found something that differs from the standard.")
-          : st.err.alerts ? T("알림을 읽지 못했습니다.", "The alerts could not be read.") : !st.alerts ? T("알림을 확인하고 있습니다.", "Checking the alerts.") : o.run === "ok" ? T("탐지하고 있으며 확인할 알림이 없습니다.", "It is detecting, and no alert waits.") : "",
+          : st.err.alerts ? T("알림을 불러오지 못했습니다.", "The alerts could not be read.") : !st.alerts ? T("알림을 확인하고 있습니다.", "Checking the alerts.") : o.run === "ok" ? T("탐지하고 있으며 확인할 알림이 없습니다.", "It is detecting, and no alert waits.") : "",
         unseen(o.run),
       ].filter(Boolean).join(" ");
       const steps = [...new Set(alertGroups(alerts).map((g) => g.next).filter(Boolean))].slice(0, 3);

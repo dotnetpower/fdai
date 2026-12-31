@@ -38,7 +38,7 @@
         telegram_unreachable: ["Telegram에 연결하지 못했습니다. 다시 해도 같으면 방화벽에서 api.telegram.org를 허용했는지 확인하세요.", "Telegram could not be reached. If this stays, check that the firewall allows api.telegram.org."],
         telegram_timeout: ["Telegram이 제시간에 답하지 않았습니다. 다시 해도 같으면 방화벽에서 api.telegram.org를 허용했는지 확인하세요.", "Telegram did not answer in time. If this stays, check that the firewall allows api.telegram.org."],
         http_409: ["이 봇을 다른 프로그램이 쓰고 있어 채팅을 찾지 못합니다. FDAI만 쓰는 봇을 새로 만들거나 채팅 ID를 직접 입력하세요.", "Another program uses this bot, so its chats cannot be listed. Create a bot only for FDAI, or enter the chat ID yourself."],
-        http_429: ["요청이 많아 Telegram이 거절했습니다. 잠시 뒤 다시 하세요.", "Telegram refused because of too many requests. Try again in a moment."],
+        http_429: ["요청이 많아 Telegram이 거절했습니다. 잠시 후 다시 시도해 주세요.", "Telegram refused because of too many requests. Try again in a moment."],
       }[String(res.data?.error_code || res.data?.error || "")];
       return known ? tx(...known) : res.data?.message || tx("연결 상태를 확인한 뒤 다시 하세요.", "Check the connection and try again.");
     }

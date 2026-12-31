@@ -19,11 +19,7 @@ function shell(existing) {
     body: { appendChild: (node) => nodes.push(node) },
   };
   const window = { setTimeout: () => 1, clearTimeout() {}, fdaiV1I18n: { t: (text) => (text === "저장했습니다." ? "Saved." : text) } };
-  const source = read("js/shell/08-bootstrap-and-utils.js");
-  const start = source.indexOf('let lastToastMsg = "";');
-  const end = source.indexOf("// C100-013", start);
-  assert.ok(start > 0 && end > start);
-  vm.runInNewContext(source.slice(start, end), { window, document });
+  vm.runInNewContext(read("js/shell/04i-toast.js"), { window, document });
   return { window, nodes };
 }
 
@@ -34,7 +30,7 @@ test("a message is placed on the screen and translated", () => {
   assert.equal(nodes[0].className, "fdai-toast");
   assert.equal(nodes[0].hidden, false);
   assert.equal(nodes[0].textContent, "Saved.");
-  assert.match(read("css/fdai-console-shared.css"), /\.fdai-toast \{\s*position: fixed;/);
+  assert.match(read("css/fdai-console-standard.css"), /\.fdai-toast \{\s*position: fixed;/);
 });
 
 test("a message shows again after an earlier one was hidden", () => {

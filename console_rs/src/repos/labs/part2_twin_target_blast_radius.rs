@@ -615,7 +615,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
                 "rubric": [
                     tier_ko.to_string(),
                     mode_ko.to_string(),
-                    format!("입력 {} / 출력 {}", format_int_commas(p_tok), format_int_commas(c_tok)),
+                    format!("합계 {} (입력 {} / 출력 {})", format_int_commas(total_call_tok), format_int_commas(p_tok), format_int_commas(c_tok)),
                     String::from("아직 없음")
                 ],
                 "tech_details": [

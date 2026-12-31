@@ -100,7 +100,7 @@
     function fnDraw(st) {
       const parts = window.FdaiParts;
       const host = fnScreen.host();
-      const wait = gcWaiting(fnScreen, st, gcTx("지원 기능 목록을 읽지 못했습니다", "The supported functions could not be read"));
+      const wait = gcWaiting(fnScreen, st, gcTx("지원 기능 목록을 불러오지 못했습니다", "The supported functions could not be read"));
       if (wait) { host.replaceChildren(wait); return; }
       const all = fnRows();
       const tally = (key) => (value) => fnShown(key).filter((r) => r[key] === value).length;
@@ -108,7 +108,7 @@
       const areas = () => parts.chips({ label: gcTx("영역", "Area"), active: fn.area, onChange: (v) => fnChoose({ area: v }), items: [{ key: "all", label: gcTx("전체 영역", "All areas"), count: fnShown("area").length }, ...Object.entries(FN_AREAS).map(([key, def]) => ({ key, label: gcT(def.name), count: tally("area")(key) }))] });
       const list = rcListCard({
         title: gcTx("등록된 지원 기능", "Supported functions"),
-        end: gcMore([{ id: "capExportBtn", label: gcTx("지원 기능 목록 파일 다운로드", "Download the list of functions"), surface: "download", run: () => exportJsonlSafe("fdai-capabilities.jsonl", fnShown().map((r) => ({ ...r.raw, name: r.name, summary: r.text }))) }]),
+        end: gcMore([{ id: "capExportBtn", label: gcTx("지원 기능 목록 파일 내려받기", "Download the list of functions"), surface: "download", run: () => exportJsonlSafe("fdai-capabilities.jsonl", fnShown().map((r) => ({ ...r.raw, name: r.name, summary: r.text }))) }]),
         tools: [
           gcSearch({ id: "capSearchInput", label: gcTx("지원 기능 검색", "Search the functions"), placeholder: gcTx("기능 이름, 설명, ID 검색", "Search name, text or ID"), value: fn.q, onInput: (q) => { fn.q = q; fn.page = 1; window.FdaiUrlState?.set({ q: q.trim() || null }); list.refresh(); } }),
           pick("capEffectSelect", "effect", gcTx("변경 영향 필터", "Filter by effect"), gcTx("변경 여부 전체", "Any effect"), FN_EFFECTS),

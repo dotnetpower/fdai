@@ -424,7 +424,7 @@
         if (area.dataset.mark === mark) return;
         area.dataset.mark = mark;
         const denied = sub.status === "denied";
-        area.innerHTML = `<div class="fdisc-deny"><b>${esc(denied ? tUi("이 구독을 읽을 권한이 없습니다", "FDAI may not read this subscription") : tUi("이 구독을 읽지 못했습니다", "This subscription could not be read"))}</b>
+        area.innerHTML = `<div class="fdisc-deny"><b>${esc(denied ? tUi("이 구독을 읽을 권한이 없습니다", "FDAI may not read this subscription") : tUi("이 구독을 불러오지 못했습니다", "This subscription could not be read"))}</b>
           <p>${esc(tUi("구독 ID", "Subscription ID"))} ${esc(sub.id)}${denied || !sub.reason ? "" : `<br>${esc(reasonWords(sub.reason))}`}</p>
           ${denied ? `<p>${esc(tUi("FDAI 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어서 탐색합니다. 다른 구독은 계속 진행합니다.", "Give FDAI's managed identity the Reader role and the discovery continues by itself. The other subscriptions go on."))}</p><code>${esc(commandFor(sub))}</code><button type="button" class="cs-btn" data-fdisc-copy>${esc(tUi("명령 복사", "Copy command"))}</button>`
             : `<p>${esc(tUi("자동으로 다시 시도합니다.", "It is tried again automatically."))}</p>`}</div>`;

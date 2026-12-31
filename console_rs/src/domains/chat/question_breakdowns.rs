@@ -191,7 +191,7 @@ fn severity_filter(prompt: &str) -> Option<&'static str> {
     }
     let words: Vec<&str> = low.split(|c: char| !c.is_ascii_alphanumeric()).collect();
     [
-        ("critical", "치명"),
+        ("critical", "긴급"),
         ("high", "심각도 높"),
         ("medium", "심각도 보통"),
         ("low", "심각도 낮"),

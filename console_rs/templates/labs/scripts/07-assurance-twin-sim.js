@@ -455,7 +455,7 @@
       } catch (err) {
         if ((err && err.name === "AbortError") || seq !== simReqSeq) return;
         window.__fdaiReportDiag?.("labs", err);
-        setTwinSimValidation("서버에 연결하지 못했습니다. 잠시 후 다시 시도하세요.", false);
+        setTwinSimValidation("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.", false);
         labPushActivity("assurance-twin-sim-error", `${target} · ${scenarioKind}`, "assurance-twin");
         labNotify("변경 계산 연결 오류", `${target} · ${scenarioKind} · 응답 없음`, "sre", "/labs/assurance-twin");
         toast("서버에 연결하지 못했습니다.");
@@ -550,7 +550,7 @@
     document.getElementById("slSimAskChatBtn")?.addEventListener("click", () => {
       if (!lastSimReport) return;
       if (typeof window.fdaiOpenChatWithPrompt !== "function") {
-        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
+        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도해 주세요.");
         return;
       }
       const targetName = lastSimReport.target?.label || lastSimReport.target?.id || "대상 리소스";

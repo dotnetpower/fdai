@@ -935,7 +935,7 @@
   /** A stored UTC instant as the time in Korea; any other text stays as it is. */
   function readableInstant(text) {
     if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/.test(text) || Number.isNaN(Date.parse(text))) return text;
-    return `${new Date(text).toLocaleString(uiLocale() === "en" ? "en-US" : "ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23" })} KST`;
+    return window.fdaiTime.exact(text);
   }
 
   function readableRecordScope(text, isEn) {

@@ -449,7 +449,7 @@
         if (typeof hydratePanelById === "function") {
           hydratePanelById(targetPid, { force: true }).catch(() => {});
         }
-        toast(`${panelTitle} 탭 활성 · 실측 데이터 최신화 (${nowTime()})`);
+        toast("새 내용으로 바꿨습니다.");
       }
     });
 

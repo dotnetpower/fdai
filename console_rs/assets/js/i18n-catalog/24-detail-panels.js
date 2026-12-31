@@ -114,6 +114,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   // Messages and facts of single screens
   "저장됨 ✓": "Saved ✓",
   "교대 핸드오버 (.md) 다운로드 완료": "Downloaded the shift handover (.md)",
+  "교대 핸드오버 (.md) 내려받기 완료": "Downloaded the shift handover (.md)",
   "교대 핸드오버 내보내기": "Export the shift handover",
   "다시 연결 중": "Connecting again",
   "추적 참조 · 추가 이동": "References and more places to go",
@@ -326,6 +327,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "감사 레코드 SHA-256 지문 복사 완료": "Copied the SHA-256 hash of the audit record",
   "해시 체인 직전 기록(audit:99769) 이동": "Went to the previous record of the hash chain (audit:99769)",
   "감사 기록 검토 항목 체크리스트 추가": "Added the audit record to the checklist",
+  "감사 기록 검토 항목 체크리스트에 추가": "Added the audit record to the checklist",
   "Command Deck 우측 사이드바": "Right sidebar of the Command Deck",
   "3열 구독 KPI": "Subscription figures in three columns",
   "세션 복사 · PDF": "Session copy · PDF",
@@ -540,6 +542,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
     log("관계/태그 칩 클릭", "Clicked a relationship or tag"),
     log("바로가기 클릭", "Clicked a shortcut"),
     log("더보기 클릭", "Clicked to see more"),
+    log("더 보기 클릭", "Clicked to see more"),
     log("섹션 링크 클릭", "Clicked a section link"),
     log("섹션 스크롤", "Went to the section"),
     log("KPI 이동 클릭", "Clicked a figure"),

@@ -1,0 +1,134 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
+/* <fdai-standard>
+   The one look of what every screen has: page header, page tabs, buttons, fields, badges, tables.
+   It is the last sheet of the shared bundle, and `:is(.x, #fs#fs)` gives each rule the weight of an id. A style sheet of
+   a screen can therefore place these controls but not restyle them. Do not write rules against it: change it here.
+   Sizes: control 32 px (28 px inside a table row, 44 px on a phone), text and corners from look_scale.cjs.
+   Written down in .github/skills/console-ui-ux/SKILL.md, "One Look". Checked by console_rs/tests/screen_standard*. */
+
+/* 1. Page header: title left; status, subscription, refresh, question right */
+.content-wrap > :is(.page-head, #fs#fs) { min-height: 48px; padding: 7px 20px; gap: 8px 12px; border-bottom: 1px solid var(--cs-hairline-soft); background: var(--cs-card); align-items: center; }
+.page-head :is(.page-breadcrumb, #fs#fs) { font-size: var(--fp-text-title); line-height: 1.25; }
+.page-head :is(.page-head-actions, #fs#fs) { gap: 8px; align-items: center; justify-content: flex-end; }
+.page-head-actions :is(.cs-badge, #fs#fs) { min-height: 0; height: auto; padding: 3px 9px; border: 1px solid transparent; border-radius: var(--cs-radius-badge); background: var(--cs-shade); color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 600; line-height: 1.45; cursor: default; }
+.page-head-actions :is(.cs-badge.tone-live, #fs#fs) { background: var(--sig-live-soft); color: var(--sig-live-text); }
+.page-head-actions :is(.cs-badge.tone-sre, #fs#fs) { background: var(--sig-sre-soft); color: var(--sig-sre-text); }
+.page-head-actions :is(.cs-badge.tone-sec, #fs#fs) { background: var(--sig-sec-soft); color: var(--sig-sec-text); }
+.page-head-actions > :is(select[data-sub-filter], #fs#fs) { flex: 0 1 240px; width: 240px; max-width: 240px; min-width: 0; }
+
+/* The header refreshes the screen. A read of its own that a screen offers is pressed by the header and not shown twice. */
+body:has([data-page-refresh]) :is([data-panel-refresh], #fs#fs) { display: none; }
+[data-page-refresh] > .cs-act-ico { display: none; }
+
+/* 2. Page tabs: the parts of one screen, underlined. Chips filter a list, and a segment switches the drawing. */
+:is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs):not([hidden]) { display: flex; flex-wrap: wrap; gap: 0 20px; width: auto; max-width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--cs-hairline-soft); border-radius: 0; background: none; }
+:is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) > button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 0 0 -1px; padding: 4px 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; box-shadow: none; color: var(--cs-text-soft); font-family: inherit; font-size: var(--fp-text-row); font-weight: 500; line-height: 1.4; white-space: nowrap; cursor: pointer; }
+:is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) > button:hover { color: var(--cs-text); background: none; }
+:is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) > button:is([aria-selected="true"], [aria-pressed="true"], .is-active) { border-bottom-color: var(--sig-live); background: none; box-shadow: none; color: var(--cs-text); font-weight: 700; }
+:is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) > button:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
+:is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) > button > span[class*="count"] { padding: 0; border: 0; background: none; color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* Beside other controls the line belongs to the whole row. */
+.fp-toolbar:has(> :is(.fp-tabs, .ops-tabs, .cs-subtabs)) { border-bottom: 1px solid var(--cs-hairline-soft); }
+.fp-toolbar > :is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) { border-bottom: 0; }
+
+/* 3. View switch (list or drawing, 2D or 3D) and small choices */
+.content-wrap :is(.seg-group, #fs#fs) { padding: 2px; gap: 2px; border: 0; border-radius: var(--cs-radius-sm); background: var(--cs-shade); }
+.content-wrap .seg-group > :is(.seg-btn, #fs#fs) { min-height: 28px; padding: 3px 11px; border: 0; border-radius: 4px; font-size: var(--fp-text-body); font-weight: 500; }
+.content-wrap .seg-group > :is(.seg-btn.is-active, .seg-btn[aria-selected="true"], .seg-btn[aria-pressed="true"], #fs#fs) { background: var(--cs-card); color: var(--cs-text); font-weight: 600; box-shadow: var(--cs-card-lift); }
+
+/* Chips that filter a list */
+.content-wrap :is(.fp-chip, .wb-chip, .ag-status-chip, .sl-filter-chip, #fs#fs) { height: auto; min-height: 32px; padding: 4px 10px; border: 1px solid transparent; border-radius: var(--cs-radius-sm); background: transparent; box-shadow: none; color: var(--cs-text-soft); font-size: var(--fp-text-body); font-weight: 400; cursor: pointer; }
+.content-wrap :is(.fp-chip, .wb-chip, .ag-status-chip, .sl-filter-chip, #fs#fs):hover { background: var(--cs-hover-tint); color: var(--cs-text); }
+.content-wrap :is(.fp-chip, .wb-chip, .ag-status-chip, .sl-filter-chip, #fs#fs):is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], .is-active) { background: var(--sig-live-soft); color: var(--sig-live-text); font-weight: 600; }
+
+/* 4. Buttons and fields */
+.content-wrap :is(.cs-btn, #fs#fs) { height: auto; min-height: 32px; border-radius: var(--cs-radius-sm); font-size: var(--fp-text-body); font-weight: 600; line-height: 1.4; box-shadow: none; }
+.content-wrap :is(.cs-btn-accent, #fs#fs) { border-color: transparent; background: var(--sig-live-soft); color: var(--sig-live-text); }
+.content-wrap :is(.cs-btn-accent, #fs#fs):hover { background: color-mix(in srgb, var(--sig-live) 20%, var(--cs-card)); }
+.content-wrap :is(td .cs-btn-sm, #fs#fs) { min-height: 28px; padding: 2px 8px; font-size: var(--fp-text-meta); }
+.content-wrap :is(select:not([multiple], [size]), input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), #fs#fs) { height: 32px; min-height: 32px; border-radius: var(--cs-radius-sm); font-size: var(--fp-text-body); font-weight: 400; line-height: 1.4; }
+.content-wrap :is(textarea.cs-input, #fs#fs) { border-radius: var(--cs-radius-sm); font-size: var(--fp-text-body); line-height: 1.55; }
+.content-wrap :is(.search-wrap, .rx-search, .sl-setup-search, .sl-fc-search, .ag-cat-search, #fs#fs) { flex: 0 1 280px; width: 280px; min-width: 0; max-width: 100%; }
+.content-wrap .search-wrap > :is(input, #fs#fs) { width: 100%; min-width: 0; }
+
+/* 5. Badge: a soft tint, no border and no dot, also inside a table */
+:is(.content-wrap, .drawer-panel, .cs-float-drawer) :is(.cs-badge, #fs#fs) { min-height: 0; height: auto; padding: 2px 8px; border: 0; border-radius: var(--cs-radius-badge); background: var(--cs-shade); color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 600; line-height: 1.45; }
+:is(.content-wrap, .drawer-panel, .cs-float-drawer) :is(.cs-badge.tone-live, #fs#fs) { background: var(--sig-live-soft); color: var(--sig-live-text); }
+:is(.content-wrap, .drawer-panel, .cs-float-drawer) :is(.cs-badge.tone-sre, #fs#fs) { background: var(--sig-sre-soft); color: var(--sig-sre-text); }
+:is(.content-wrap, .drawer-panel, .cs-float-drawer) :is(.cs-badge.tone-sec, #fs#fs) { background: var(--sig-sec-soft); color: var(--sig-sec-text); }
+:is(.content-wrap, .drawer-panel, .cs-float-drawer) :is(.cs-badge.tone-human, #fs#fs) { background: var(--sig-human-soft); color: var(--sig-human-text); }
+:is(.content-wrap, .drawer-panel, .cs-float-drawer) .cs-badge > :is(.cs-dot, #fs#fs) { display: none; }
+
+:is(#ovBottomTickerBadge, #fdaiGlobalTickerBadge, #fs#fs) { min-height: 0; height: auto; padding: 2px 8px; border: 0; border-radius: var(--cs-radius-badge); font-size: var(--fp-text-meta); line-height: 1.45; }
+
+/* What a screen leaves open: the browser would draw headings and buttons in sizes of its own */
+:where(.content-wrap) :where(h3, h4, h5, h6) { font-size: var(--fp-text-row); }
+:where(.content-wrap) :where(button, input, select, textarea) { font-family: inherit; font-size: var(--fp-text-body); }
+
+/* 6. Table: quiet header without a tint */
+.panel-view .cs-table :is(thead th, #fs#fs) { background: var(--cs-card); color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 600; letter-spacing: 0; border-bottom: 1px solid var(--cs-hairline); }
+.panel-view .cs-table :is(tbody td, #fs#fs) { font-size: var(--fp-text-body); line-height: 1.5; }
+.panel-view .cs-table tbody :is(tr:hover, #fs#fs) > td { background: var(--cs-hover-tint); }
+
+/* 7. Waiting: <span data-wait> stands where a value will come, <span data-wait="rows"> where a list will come.
+   The words inside are for a screen reader. Writing the value removes the element. During the first read of a
+   screen, 01-nav-and-chrome.js gives [data-waits] to every other text that says "불러오는 중". */
+:is([data-wait], [data-waits], #fs#fs) { display: inline-block; width: 5em; max-width: 100%; height: 0.8em; border-radius: 4px; overflow: hidden; vertical-align: baseline; background: linear-gradient(90deg, var(--cs-shade) 25%, var(--cs-hairline-soft) 50%, var(--cs-shade) 75%) 0 0 / 200% 100%; color: transparent; font-size: inherit; user-select: none; animation: fs-wait 1.4s linear 8; }
+[data-wait="rows"], [data-waits="rows"]:is(*, #fs#fs) { display: block; width: min(100%, 720px); height: 92px; margin: 6px 0; border-radius: 0; -webkit-mask: repeating-linear-gradient(#000 0 12px, transparent 12px 40px); mask: repeating-linear-gradient(#000 0 12px, transparent 12px 40px); }
+@keyframes fs-wait { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { :is([data-wait], [data-waits], #fs#fs) { animation: none; } }
+
+/* A screen that could not be read says so in one line above its content: fdaiPageProblem() in 04f-page-refresh.js */
+.panel-view > :is(.fs-problem, #fs#fs) { display: flex; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 8px 14px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius); background: var(--cs-card); font-size: var(--fp-text-body); }
+.panel-view > .fs-problem > p { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--cs-text); line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.fs-problem > :is(.cs-badge, .cs-btn) { flex: 0 0 auto; }
+@media (max-width: 760px) { .fs-problem { flex-wrap: wrap; } .fs-problem > p { flex-basis: 100%; order: 1; } .fs-problem > .cs-btn { order: 2; } }
+
+/* While a screen could not be read, "미측정" is a remark and not a number */
+.panel-view:has(> .fs-problem) :is(.fp-figure-value, .kpi-val, #fs#fs) { color: var(--cs-text-soft); font-size: var(--fp-text-title); font-weight: 500; letter-spacing: 0; }
+/* The state of a whole screen stands on a card, like the content it replaces */
+.panel-view > .fp-stack > :is(.fp-state, .fp-loading) { padding: 16px var(--fp-pad-x); border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius); background: var(--cs-card); }
+
+/* 8. Phone: everything to press is 44 px high */
+@media (max-width: 760px) {
+  .content-wrap :is(.cs-btn, #fs#fs) { min-height: 44px; }
+  .content-wrap :is(td .cs-btn-sm, #fs#fs) { min-height: 36px; }
+  .content-wrap :is(select:not([multiple], [size]), input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), #fs#fs) { height: 44px; min-height: 44px; }
+  .content-wrap :is(.fp-chip, #fs#fs) { min-height: 44px; }
+  .content-wrap .seg-group > :is(.seg-btn, #fs#fs) { min-height: 40px; }
+  .content-wrap :is(.search-wrap, #fs#fs) { flex: 1 1 100%; width: 100%; }
+  :is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs):not([hidden]) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  :is(.fp-tabs, .ops-tabs, .cs-subtabs, #fs#fs) > button { flex: 0 0 auto; min-height: 44px; }
+  .page-head-actions > :is(select[data-sub-filter], #fs#fs) { flex: 1 1 140px; width: auto; max-width: 100%; }
+  .page-head-actions > :is(.cs-btn, #fs#fs) { flex: 1 1 auto; justify-content: center; }
+}
+/* Labs keeps its measurements here for the scripts. The badge in the header tells the reader. */
+#slLiveBoundaryBar { display: none; }
+/* </fdai-standard> */
+
+/* The message after an action (window.fdaiToast): one place, one look. It leaves the notice of a finished job readable. */
+.fdai-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 54px;
+  z-index: 160;
+  max-width: min(420px, calc(100vw - 40px));
+  padding: 10px 16px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius);
+  background: var(--cs-card);
+  color: var(--cs-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  box-shadow: var(--cs-shadow-lg);
+}
+body:has(.cs-job-toast:not([hidden])) .fdai-toast { bottom: 140px; }
+@media print { .fdai-toast { display: none; } }
+
+/* The strip at the top already says that the settings could not be read, so the note of the panel does not repeat it. */
+.panel-view:has(> .fs-problem) :is(#slIamBadge, #slIntegrationsBadge, #slModelsStatusBadge) { display: none; }

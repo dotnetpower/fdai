@@ -99,7 +99,7 @@
         title: opsTx("뒤에서 기다리는 질문", "Questions waiting behind the list"),
         badge: n ? { text: opsTx(`${n.total.toLocaleString()}건`, n.total.toLocaleString()), tone: n.real ? "sre" : "neutral" } : null,
         summary: [
-          !n ? opsTx("기다리는 질문의 수를 읽지 못했습니다. 없다는 뜻이 아닙니다.", "The number of waiting questions could not be read. This does not mean that there are none.")
+          !n ? opsTx("기다리는 질문의 수를 불러오지 못했습니다. 없다는 뜻이 아닙니다.", "The number of waiting questions could not be read. This does not mean that there are none.")
             : n.total ? opsTx(`아직 이 목록에 없는 질문이 ${n.total.toLocaleString()}건 있습니다.`, `${n.total.toLocaleString()} questions are not in this list yet.`)
             : opsTx("기다리는 질문이 없습니다. 이 목록이 전부입니다.", "No question waits. This list has them all."),
           opsTx("FDAI는 한 번에 정해진 수만 묻습니다. 목록에서 결정하거나 기한이 지나 자리가 나면 다음 질문이 올라옵니다.", "FDAI asks only a limited number at a time. The next question appears when one here is decided or its time is over."),
@@ -136,7 +136,7 @@
         },
         {
           label: opsTx("뒤에서 기다리는 질문", "Waiting behind the list"), value: read && n ? n.total : null, unit: one, alert: Boolean(n?.real),
-          note: !read ? "" : !n ? opsTx("수를 읽지 못했습니다", "Could not be counted") : n.real ? opsTx(`실제 변경 ${n.real.toLocaleString()}건 포함`, `${n.real.toLocaleString()} real changes among them`) : n.total ? opsTx("모두 연습 질문입니다", "All are practice questions") : opsTx("이 목록이 전부입니다", "The list has them all"),
+          note: !read ? "" : !n ? opsTx("수를 불러오지 못했습니다", "Could not be counted") : n.real ? opsTx(`실제 변경 ${n.real.toLocaleString()}건 포함`, `${n.real.toLocaleString()} real changes among them`) : n.total ? opsTx("모두 연습 질문입니다", "All are practice questions") : opsTx("이 목록이 전부입니다", "The list has them all"),
           onOpen: (node) => openHilWaiting(node),
         },
         {
@@ -200,7 +200,7 @@
       if (hilUnread()) {
         return blank(!hilUnreadReason
           ? parts.loading(6, opsTx("승인 요청을 읽는 중", "Reading the approval requests"))
-          : opsUnreadState("hil-queue", opsTx("승인 요청을 읽지 못했습니다", "The approval requests could not be read")));
+          : opsUnreadState("hil-queue", opsTx("승인 요청을 불러오지 못했습니다", "The approval requests could not be read")));
       }
       const rows = filteredHil();
       if (!rows.length) {

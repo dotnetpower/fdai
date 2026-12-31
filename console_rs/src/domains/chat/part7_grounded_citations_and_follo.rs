@@ -769,7 +769,7 @@ pub(super) fn build_grounded_citations_and_followups(
             ],
             "code_security" => vec![
                 format!("{top_res_short} 연결 워크로드의 온톨로지 계통 확인하기"),
-                "코드 보안 스캔의 다른 치명(P0)·높음(P1) 항목 요약하기".to_string(),
+                "코드 보안 스캔의 다른 긴급(P0)·높음(P1) 항목 요약하기".to_string(),
             ],
             "live_monitor" => vec![
                 "진행 중인 인시던트와 우선 대응 리스크 상세 보기".to_string(),

@@ -104,7 +104,7 @@
     function incExceptionLine(it) {
       const ex = it.exemption;
       if (!ex || (ex.until && ex.until * 1000 <= Date.now())) return "";
-      const end = ex.until ? aqClock(ex.until * 1000).day : "";
+      const end = ex.until ? window.fdaiTime.day(ex.until * 1000) : "";
       return end ? opsTx(`예외 ${end}까지`, `Exception until ${end}`) : opsTx(`예외 ${ex.ttl_days || 30}일`, `Exception for ${ex.ttl_days || 30} days`);
     }
 
@@ -127,9 +127,9 @@
     /** What to say after an exception was recorded. `alerts` is the answer of the server. */
     function incExceptionSaid(alerts) {
       if (!alerts?.muted) return opsTx(`예외를 기록했습니다. ${incExceptionWhy(alerts?.why)}`, `The exception is recorded. ${incExceptionWhy(alerts?.why)}`);
-      const end = aqClock(alerts.until * 1000);
+      const end = window.fdaiTime.short(alerts.until * 1000);
       const rest = alerts.told ? opsTx(` 꼭 알려야 하는 ${alerts.told}건은 계속 보냅니다.`, ` ${alerts.told} that must be told are still sent.`) : "";
-      return opsTx(`${end.day} ${end.time}까지 이 문제의 알림을 보내지 않습니다.${rest}`, `Alerts about this problem are not sent until ${end.day} ${end.time}.${rest}`);
+      return opsTx(`${end}까지 이 문제의 알림을 보내지 않습니다.${rest}`, `Alerts about this problem are not sent until ${end}.${rest}`);
     }
 
     /** Text pair of what was asked for, the target and the state, for the second line of a row. */
@@ -264,7 +264,7 @@
           parts.state("unavailable", { title: opsTx("목록을 불러오지 못했습니다", "The list could not be loaded") }),
           parts.state("error", {
             title: opsTx("장애 기록을 불러오지 못했습니다", "The incidents could not be loaded"),
-            text: opsTx("장애가 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean that there are none. Check the connection and try again."),
+            text: opsTx("장애가 없다는 뜻이 아닙니다. 잠시 후 다시 시도해 주세요.", "This does not mean that there are none. Check the connection and try again."),
             onRetry: () => { opsPanelFetchedAt.delete("incidents"); return probeActivePanelApi("incidents", { force: true }); },
           })
         );

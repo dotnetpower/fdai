@@ -37,10 +37,7 @@
     function govAgoKo(seconds) {
       const s = Number(seconds);
       if (seconds == null || !Number.isFinite(s) || s < 0) return "";
-      if (s < 60) return "방금";
-      if (s < 3600) return `${Math.round(s / 60)}분 전`;
-      if (s < 172800) return `${Math.round(s / 3600)}시간 전`;
-      return `${Math.round(s / 86400)}일 전`;
+      return window.fdaiTime.ago(Date.now() - s * 1000);
     }
 
     // What one action type does now. An action that Core did not report has no known state.
@@ -156,5 +153,5 @@
     function govLastRequest(value) {
       const time = new Date(value || NaN);
       if (Number.isNaN(time.getTime()) || !/:00(?:\.0+)?(?:Z|[+-]\d\d(?::?\d\d)?)$/.test(value)) return "";
-      return `${time.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      return window.fdaiTime.short(time);
     }

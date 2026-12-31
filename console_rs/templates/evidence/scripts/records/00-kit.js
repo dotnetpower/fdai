@@ -15,7 +15,10 @@
         return unread ? { ...res, ok: false, status: 0 } : res;
       },
       panel: () => activeEvidencePanelId(),
-      status(id, state) { livePanelStatus[id] = state; },
+      status(id, state) {
+        livePanelStatus[id] = state;
+        if (id === activeEvidencePanelId()) window.fdaiPageState("evLiveBridgeBadge", state === "measured" ? "live" : state === "not-measured" ? "off" : "checking");
+      },
       copy: (data, label, btn) => copyText(JSON.stringify(data, null, 2), gcTx(`${label} 복사함`, `${label} copied`), btn),
       todo: (title, meta, btn) => safeAddChecklistItem(title, meta?.detail || "", meta, btn),
       icon: () => "",

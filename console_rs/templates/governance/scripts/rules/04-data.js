@@ -196,7 +196,10 @@
     const forget = (...keys) => keys.forEach((k) => { delete once[k]; delete st.err[k]; });
     const redraw = (...tabs) => { if (tabs.includes(st.tab)) draw(); };
     /** Runs a load once and draws the tabs that wait for it. */
-    const load = (key, work, ...tabs) => (once[key] ||= work().then(() => { delete st.err[key]; }, (e) => { st.err[key] = e; delete once[key]; }).then(() => redraw(...tabs)));
+    const load = (key, work, ...tabs) => (once[key] ||= work().then(() => { delete st.err[key]; }, (e) => { st.err[key] = e; delete once[key]; }).then(() => {
+      if (key === "index") window.fdaiPageState("govLiveStatusBadge", st.err.index ? "off" : "live");
+      redraw(...tabs);
+    }));
     const exemptions = async () => { st.exempt = (await read(`${GOV}exemptions`)).exemptions.filter((e) => e.rule_id); };
     /** Every CVE that was found here. The server gives at most 300 of them at once. */
     async function foundCves() {

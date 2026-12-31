@@ -191,7 +191,9 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "로그를 받음": "Sends logs to this",
   "읽지 못함": "Could not be read",
   "연결된 리소스를 읽지 못했습니다. 화면을 새로고침해 주세요.": "The linked resources could not be read. Refresh the page.",
+  "연결된 리소스를 불러오지 못했습니다. 화면을 새로고침해 주세요.": "The linked resources could not be read. Refresh the page.",
   "연결된 리소스를 읽지 못했습니다.": "The linked resources could not be read.",
+  "연결된 리소스를 불러오지 못했습니다.": "The linked resources could not be read.",
   "연결된 리소스가 없습니다.": "No linked resource.",
   "일치하는 리소스가 없습니다": "No resource matches",
   "일치하는 리소스가 없습니다.": "No resource matches.",
@@ -221,6 +223,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "아직 읽은 리소스가 없습니다.": "No resource has been read yet.",
   "표시할 연결이 없습니다": "No link to show",
   "구독을 읽지 못했습니다": "Subscriptions could not be read",
+  "구독을 불러오지 못했습니다": "Subscriptions could not be read",
   // Workflow editor
   "등록된 자동화 없음": "No automation registered",
   "등록된 자동화가 없습니다. 왼쪽에서 단계를 추가해 새로 만드세요.": "No automation is registered. Add steps on the left to make one.",

@@ -36,7 +36,7 @@
       const states = legend(T("심각도로 보기", "By severity"), SEV.map(([k, name]) => [k, SEV_TONE[k], tx(name), themed.filter((o) => o.sev === k).length]), (k) => `data-sev="${k}"`, st.sev);
       const themes = chooser("data-theme-pick", "theme", T("분야", "Subject"), THEMES.filter(([k]) => k !== "all").map(([k, t]) => [k, tx(t)]), st.theme === "all" ? "" : st.theme);
       const list = !all.length ? `<div class="rx-list"><div class="rx-empty">${T("지금 고칠 문제가 없습니다.", "There is no problem to fix right now.")}</div></div>` : st.view === "res" ? `<div class="rx-list td-near">${resourceView(themed.filter(hits), q) || nothing()}</div>` : themed.some(hits) ? bySeverity(themed.filter(hits)) : `<div class="rx-list">${nothing()}</div>`;
-      return hero(all.length ? T(`조치할 항목 <b>${num(all.length)}</b>개`, `<b>${num(all.length)}</b> ${all.length === 1 ? "item" : "items"} to fix`) : T("조치할 항목 없음", "Nothing to fix"), st.ix.at ? T(`마지막 확인 ${ago(st.ix.at)}`, `Last check ${ago(st.ix.at)}`) : "", `<button type="button" class="rx-btn" data-job="refresh">${T("새로 고침", "Refresh")}</button>`)
+      return hero(all.length ? T(`조치할 항목 <b>${num(all.length)}</b>개`, `<b>${num(all.length)}</b> ${all.length === 1 ? "item" : "items"} to fix`) : T("조치할 항목 없음", "Nothing to fix"), st.ix.at ? T(`마지막 확인 ${ago(st.ix.at)}`, `Last check ${ago(st.ix.at)}`) : "")
         + bar(states, viewSwitch(), search(T("이름, 리소스, CVE 검색", "Search name, resource, CVE"), T("조치할 항목 검색", "Search the items"), st.q), themes)
         + split(`${list}${subscription() === "all" ? "" : `<p class="rx-foot">${T("취약한 패키지는 모든 구독의 결과입니다.", "Vulnerable packages cover every subscription.")}</p>`}${todoFoot()}`);
     }

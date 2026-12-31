@@ -101,7 +101,7 @@ test("the section of a drawer joins the same right on several parts and one line
 test("a failed read is told and never looks like no right", async () => {
   const { rights } = load({ fail: true });
   const [section] = await rights.sections(VAULT);
-  assert.match(section.text, /읽지 못했습니다/);
+  assert.match(section.text, /불러오지 못했습니다/);
   assert.equal(rights.isReady(), false);
 });
 

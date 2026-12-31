@@ -477,7 +477,7 @@
               ? "채팅에 질문 초안을 엽니다. 내용을 확인한 뒤 직접 전송하세요."
               : label.includes("복사")
                 ? "표시된 텍스트나 고유 링크만 클립보드에 복사합니다. 설정을 적용하지 않습니다."
-                : (label.includes("내보내기") || label.includes("다운로드"))
+                : (label.includes("내보내기") || label.includes("내려받기"))
                   ? "현재 표시 조건에 해당하는 데이터를 파일로 내려받습니다. 운영 리소스는 변경하지 않습니다."
                   : "화면의 표시 상태만 변경합니다. 운영 리소스를 실행하거나 승인하지 않으며 실행 권한도 변경하지 않습니다.";
         button.setAttribute("data-ut-body", body);
@@ -706,13 +706,13 @@
       if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
         try {
           window.fdaiRunbookChecklist.add({ domain: "agents", title: t, detail: d });
-          if (triggerBtn) flashButtonFeedback(triggerBtn, "체크리스트 추가 ✓", 1800);
+          if (triggerBtn) flashButtonFeedback(triggerBtn, "체크리스트에 추가 ✓", 1800);
           showLocalToast(`운영 체크리스트에 추가했습니다: ${t}`);
           pushAgentsActivity("agents.checklist.add", t);
           return true;
         } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
-      if (triggerBtn) flashButtonFeedback(triggerBtn, "체크리스트 추가 ✓", 1800);
+      if (triggerBtn) flashButtonFeedback(triggerBtn, "체크리스트에 추가 ✓", 1800);
       showLocalToast(`체크리스트 항목을 기록했습니다: ${t}`);
       pushAgentsActivity("agents.checklist.add", t);
       return true;
@@ -749,13 +749,8 @@
     function humanizeErrorReason(reason) {
       const r = String(reason || "").trim().toLowerCase();
       if (!r || r === "not-measured") return "아직 수집된 실측 데이터가 없습니다.";
-      if (r.includes("postgres") || r.includes("unreachable") || r.includes("network") || r.includes("offline")) {
-        return "운영 DB 연결이 일시적으로 응답하지 않습니다. 15개 에이전트 정적 역할 정의는 계속 탐색할 수 있습니다.";
-      }
-      if (r.includes("timeout")) return "응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.";
       if (r.includes("stewardship")) return "담당자 매핑 원장이 아직 집계되지 않았습니다.";
-      if (r.startsWith("http_")) return `백엔드 API 응답 오류(${r.replace("http_", "HTTP ")})로 실측을 불러오지 못했습니다.`;
-      return "실측 원장 연결을 확인하지 못했습니다 (예제 데이터 미표시).";
+      return window.fdaiTrouble({ status: Number(r.replace("http_", "")) || 0, timedOut: r.includes("timeout") });
     }
 
     function setPanelBusy(panelId, busy) {

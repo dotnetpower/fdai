@@ -35,7 +35,7 @@
                   </div>
                   <div class="toolbar-inline" style="flex-wrap:wrap">
                     <span class="cs-badge tone-neutral" id="provStageStatus"><span class="cs-dot"></span>미측정</span>
-                    <div class="seg-group" role="tablist" aria-label="배포 근거 탭" id="provEvidenceTabs">
+                    <div class="fp-tabs" role="tablist" aria-label="배포 근거 탭" id="provEvidenceTabs">
                       <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-prov-tab="stages">단계 진행</button>
                       <button type="button" role="tab" class="seg-btn" aria-selected="false" data-prov-tab="readiness">준비 상태</button>
                       <button type="button" role="tab" class="seg-btn" aria-selected="false" data-prov-tab="resources">생성 리소스</button>
@@ -63,7 +63,7 @@
 
                 <aside class="surface-card" id="provSummaryPane" aria-label="배포 요약 및 최근 완료 노드">
                   <div class="card-head"><h3 class="card-title">배포 요약 · 최근 완료 노드</h3></div>
-                  <div class="insp-kv"><span>대상 구독</span><strong class="ops-mono">조회 중...</strong></div>
+                  <div class="insp-kv"><span>대상 구독</span><strong class="ops-mono"><span data-wait>불러오는 중</span></strong></div>
                   <div class="insp-kv"><span>체크포인트</span><strong class="ops-mono">미측정</strong></div>
                   <div class="insp-kv"><span>시도 횟수</span><strong>미측정</strong></div>
                   <div class="insp-kv"><span>콘솔 URL 가드</span><span class="cs-badge tone-neutral"><span class="cs-dot"></span>미측정</span></div>

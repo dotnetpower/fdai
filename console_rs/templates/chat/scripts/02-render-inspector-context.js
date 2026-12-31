@@ -416,17 +416,7 @@
       listEl.replaceChildren(frag);
     }
 
-    function showMicroToast(message) {
-      if (!microToastEl || !message) return;
-      clearTimeout(state.microToastTimer);
-      const msgText = String(message);
-      microToastEl.textContent = msgText;
-      microToastEl.hidden = false;
-      window.fdaiAnnounce?.(msgText);
-      state.microToastTimer = setTimeout(() => {
-        if (microToastEl) microToastEl.hidden = true;
-      }, 2200);
-    }
+    function showMicroToast(message) { window.fdaiToast?.(message); }
 
     function saveChatPrefs() {
       try {

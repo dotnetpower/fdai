@@ -378,7 +378,7 @@
 
     function hydrateLivePanel(d) {
       if (!d || typeof d !== "object") {
-        clearPanelForLive("live", "실시간 관측 데이터 없음 (미측정)");
+        clearPanelForLive("live", opsTx("아직 모은 데이터가 없습니다.", "Nothing has been collected yet."));
         return;
       }
       syncLiveScopeSelects(d.effective_scope);
@@ -423,11 +423,7 @@
     /** The incident that a link names although the list leaves it out, and the last list. */
     const opsLinkedIncident = { asked: "", item: null, list: null };
 
-    /** "12/29 00:52", in Korean time like the detail panel, whatever the time zone of the browser. */
-    function shortIncidentTime(iso) {
-      const at = Date.parse(iso || "");
-      return Number.isNaN(at) ? "" : new Date(at + 9 * 3600e3).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
-    }
+    const shortIncidentTime = (iso) => window.fdaiTime.short(iso);
 
     /** One record of an incident in plain words, as [Korean, English] pairs. `again` marks a later record. */
     function opsIncidentEvent(h, it, again) {
@@ -472,7 +468,7 @@
         const isResolved = st === "resolved" || st === "closed";
         const sev = String(it.severity || "medium").toLowerCase();
         const sevMeta = sev === "critical"
-          ? { label: "치명", code: "SEV-1", tone: "sec" }
+          ? { label: "긴급", code: "SEV-1", tone: "sec" }
           : sev === "high"
             ? { label: "높음", code: "SEV-2", tone: "sre" }
             : sev === "low"

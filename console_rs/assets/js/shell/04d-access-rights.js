@@ -87,8 +87,8 @@
       const list = [].concat(rights || []);
       const unread = list.filter((r) => r.state === "unread");
       if (!unread.length) return list.length === 1 && list[0].state === "missing" ? tx("디렉터리에 이 ID가 없습니다. 지워졌거나 다른 조직의 주체입니다.", "The directory does not hold this ID. It was deleted or belongs to another organization.") : "";
-      if (kept?.names === "signed_out") return tx("콘솔이 Azure에 로그인되어 있지 않아 이름을 읽지 못했습니다. 로그인한 뒤 새로 고치세요.", "The Console is not signed in to Azure, so names could not be read. Sign in and refresh.");
-      if (kept?.names === "unreachable") return tx("Microsoft Graph에 연결하지 못해 이름을 읽지 못했습니다. 잠시 후 다시 시도하세요.", "Microsoft Graph could not be reached, so names could not be read. Try again in a moment.");
+      if (kept?.names === "signed_out") return tx("콘솔이 Azure에 로그인되어 있지 않아 이름을 불러오지 못했습니다. 로그인한 뒤 새로 고치세요.", "The Console is not signed in to Azure, so names could not be read. Sign in and refresh.");
+      if (kept?.names === "unreachable") return tx("Microsoft Graph에 연결하지 못해 이름을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "Microsoft Graph could not be reached, so names could not be read. Try again in a moment.");
       const need = [...new Set(unread.map(needOf))].join(", ");
       return tx(`이름을 읽을 권한이 없습니다. 관리자가 콘솔의 관리 ID에 Microsoft Graph 읽기 권한 ${need}을 허용하면 이름이 나옵니다.`, `The permission to read names is missing. They appear when an administrator grants the Console's managed identity the Microsoft Graph read permission ${need}.`);
     }
@@ -123,7 +123,7 @@
     const is = (ref) => PART.test(String(ref ?? "")) || /^(authorization\.role-assignment|microsoft\.authorization\/roleassignments)$/i.test(String(ref ?? ""));
 
     /* ── Drawer ── */
-    const FAILED = () => tx("접근 권한을 읽지 못했습니다. 새로 고친 뒤 다시 열어 주세요.", "The access rights could not be read. Refresh and open this again.");
+    const FAILED = () => tx("접근 권한을 불러오지 못했습니다. 새로 고친 뒤 다시 열어 주세요.", "The access rights could not be read. Refresh and open this again.");
     const line = (r, name, sub) => ({ name, sub, icon: iconOf(r), badge: badgeOf(r), onOpen: (node) => open(r, node) });
     const HERE = { group: ["이 리소스 그룹", "this resource group"], sub: ["이 구독", "this subscription"], item: ["이 리소스", "this resource"] };
 

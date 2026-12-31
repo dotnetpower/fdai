@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { sharedTime } = require("./shared_time.cjs");
 
 class TestNode {
   constructor(tagName = "", nodeType = 1, data = "") {
@@ -91,7 +92,7 @@ const document = {
   createTextNode: text => new TestNode("", 3, text),
   createDocumentFragment: () => new TestNode("", 11),
 };
-const window = {};
+const window = { fdaiTime: sharedTime() };
 const context = vm.createContext({ window, document, Element: TestNode });
 const assetsRoot = path.join(__dirname, "../assets");
 const shellManifest = fs.readFileSync(path.join(assetsRoot, "js/fdai-console-shell.js"), "utf8");

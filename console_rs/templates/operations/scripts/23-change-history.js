@@ -285,7 +285,7 @@
     let histDrawn = "";
     const histSay = (pair) => opsTx(pair[0], pair[1]);
     const histDate = (ms, more = {}) => new Intl.DateTimeFormat(opsTx("ko-KR", "en-US"), { timeZone: chgZone(), month: "short", day: "numeric", ...more }).format(new Date(ms));
-    const histClock = (ms) => histDate(ms, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const histClock = (ms) => window.fdaiTime.short(ms);
     const histHour = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: chgZone(), hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
     const histName = (sub) => sub.name || window.fdaiSubscriptionName?.(sub.id || sub.scope) || opsTx("이름을 읽지 못한 구독", "Subscription without a name");
     const histSubs = () => histData?.data?.subscriptions || [];
@@ -353,7 +353,7 @@
       const e = histEstimate([sub], days || HIST_DAYS);
       const missing = Number(sub.missing_ms?.[days || HIST_DAYS]) || 0;
       let text = missing ? opsTx(`빈 기간 ${histSpanText(missing)[0]}`, `${histSpanText(missing)[1]} without records`) : opsTx("빈 기간 없음", "No time is missing");
-      if (p?.state === "running" && p.reading) text = opsTx(`${histDate(Date.parse(p.reading))} 기록을 읽는 중`, `Reading ${histDate(Date.parse(p.reading))}`) + (p.reason ? ` · ${histSay(histReason(p.reason))}${opsTx(", 잠시 뒤 다시 시도합니다", ", trying again soon")}` : "");
+      if (p?.state === "running" && p.reading) text = opsTx(`${histDate(Date.parse(p.reading))} 기록을 읽는 중`, `Reading ${histDate(Date.parse(p.reading))}`) + (p.reason ? ` · ${histSay(histReason(p.reason))}${opsTx(", 잠시 후 다시 시도합니다", ", trying again soon")}` : "");
       else if (sub.check?.state && sub.check.state !== "ok") text += ` · ${histSay(histReason(sub.check.reason))}`;
       else if (p?.state === "failed") text += ` · ${histSay(histReason(p.reason))}`;
       else if (missing && sub.check && !p) text += ` · ${histSay(histTimeText(e.seconds))}`;
@@ -405,7 +405,7 @@
           HIST_PERIODS.forEach(([value, name]) => {
             const e = histEstimate(subs, value);
             const btn = domEl("button", { className: "hist-period", type: "button", attrs: { role: "radio", "aria-checked": String(value === days), tabindex: value === days ? "0" : "-1", "data-hist-days": String(value) } },
-              domEl("strong", { text: histSay(name) + (value === suggested ? opsTx(" · 추천", " · suggested") : "") }),
+              domEl("strong", { text: histSay(name) + (value === suggested ? opsTx(" · 권장", " · suggested") : "") }),
               domEl("span", { text: e.missingMs ? e.unknown === e.subs ? opsTx("걸리는 시간 확인 중", "Checking how long it takes") : `${histSay(histTimeText(e.seconds))} · ${histSay(histSizeText(e.mb))}` : opsTx("채울 것이 없습니다", "Nothing to fill") }));
             if (!e.missingMs) btn.disabled = true;
             btn.addEventListener("click", () => { histDaysChosen = value; histDraw(true); document.querySelector(`[data-hist-days="${value}"]`)?.focus(); });

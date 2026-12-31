@@ -32,6 +32,7 @@
       if (part < all && p > 99.9) return gcTx("99.9% 이상", "over 99.9%");
       return `${Number(p.toFixed(1))}%`;
     };
+    const gcShort = (raw) => window.fdaiTime.short(raw); // lists; gcWhen has seconds, for drawers
     const gcWhen = (raw, opts) => (raw ? gcPage.when(raw, opts || {}) : "");
     const gcOff = (panelId) => Boolean(window.fdaiIsPanelDisabled?.(panelId));
     /** Links of a drawer or a card, without the screens that this edition does not have. */
@@ -115,7 +116,7 @@
       title: gcTx("남기기", "Keep"),
       node: gcEl("div", { className: "fp-toolbar" },
         gcButton(gcTx("요약 데이터 복사", "Copy summary data"), (btn) => gcPage.copy(data, label, btn), gcCopyAttr),
-        gcButton(gcTx("체크리스트 추가", "Add to checklist"), (btn) => gcPage.todo(todo, meta, btn))),
+        gcButton(gcTx("체크리스트에 추가", "Add to checklist"), (btn) => gcPage.todo(todo, meta, btn))),
     });
 
     const gcAfterClose = (run) => window.FdaiParts.drawer.closeThen(run);
@@ -183,7 +184,7 @@
       if ([401, 403].includes(st.error.status)) return window.FdaiParts.failure(st.error, () => gcRefresh(screen.id, true));
       return window.FdaiParts.state("unavailable", {
         title,
-        text: gcTx("없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean that there are none. Check the connection and try again."),
+        text: window.fdaiTrouble(st.error),
         onRetry: () => gcRefresh(screen.id, true),
       });
     }

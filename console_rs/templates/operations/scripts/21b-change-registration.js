@@ -12,8 +12,8 @@
       ticket_length: ["외부 티켓 번호가 너무 깁니다.", "The outside ticket number is too long."],
       secret_in_text: ["비밀번호나 키처럼 보이는 값이 있습니다. 지우고 다시 등록하세요.", "The text seems to hold a password or a key. Remove it and try again."],
       target_unknown: ["대상을 목록에서 골라 주세요. FDAI가 아는 리소스만 등록할 수 있습니다.", "Pick the target from the list. Only resources that FDAI knows can be used."],
-      inventory_not_read: ["리소스 목록을 읽지 못해 대상을 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.", "The resource list could not be read, so the target was not checked. Try again in a moment."],
-      calendar_not_read: ["변경 캘린더를 읽지 못해 진행하지 않았습니다. 잠시 뒤 다시 시도하세요.", "The change calendar could not be read, so nothing was done. Try again in a moment."],
+      inventory_not_read: ["리소스 목록을 읽지 못해 대상을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The resource list could not be read, so the target was not checked. Try again in a moment."],
+      calendar_not_read: ["변경 캘린더를 읽지 못해 진행하지 않았습니다. 잠시 후 다시 시도해 주세요.", "The change calendar could not be read, so nothing was done. Try again in a moment."],
       end_before_start: ["끝나는 시각이 시작 시각보다 늦어야 합니다.", "The end must be after the start."],
       period_is_over: ["이미 지난 시간입니다. 앞으로의 시간으로 정하세요.", "This time is already over. Choose a time ahead."],
       period_too_long: ["기간이 너무 깁니다. 변경은 30일, 일정은 1년까지 정할 수 있습니다.", "The period is too long. A change may take 30 days, a calendar entry a year."],
@@ -75,7 +75,7 @@
       if (CHG_REFUSALS[code]) return opsTx(...CHG_REFUSALS[code]);
       if (status === 401) return opsTx("로그인한 사람을 확인하지 못했습니다. 다시 로그인하세요.", "Your sign-in could not be confirmed. Sign in again.");
       if (status === 403) return opsTx("이 작업을 할 권한이 없습니다. 승인자나 소유자만 할 수 있습니다.", "You are not allowed to do this. Only an approver or an owner can.");
-      return opsTx("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "It was not saved. Try again in a moment.");
+      return opsTx("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "It was not saved. Try again in a moment.");
     }
     /** Sends one step. Returns the answer, or throws an error that a person can read. */
     async function chgSend(path, body) {
@@ -193,7 +193,7 @@
             chgField(opsTx("위험도", "Risk"), chgSelect(form, "risk", ["A1", "A2", "A3"].map((k) => [k, opsTx(...CHG_RISK_TEXT[k])])), opsTx("A4 등급은 항상 거부되므로 등록할 수 없습니다.", "A4 is always denied, so it cannot be registered."))),
           standard ? chgField(opsTx("미리 정한 절차", "Prepared procedure"),
             chgSelect(form, "template", [["", opsTx("절차를 고르세요", "Choose a procedure")], ...(chgProcedures || []).map((t) => [t.template_id, CHG_PROCEDURES[t.template_id] ? opsTx(...CHG_PROCEDURES[t.template_id]) : t.title || t.template_id])], redraw),
-            chgProcedures === false ? opsTx("절차 목록을 읽지 못했습니다. 잠시 뒤 다시 여세요.", "The procedures could not be read. Open the form again in a moment.")
+            chgProcedures === false ? opsTx("절차 목록을 불러오지 못했습니다. 잠시 후 다시 여세요.", "The procedures could not be read. Open the form again in a moment.")
               : procedure ? opsTx(`위험도 ${procedure.max_risk_tier}까지 할 수 있고, 되돌리는 방법도 절차에 있습니다.`, `Up to risk ${procedure.max_risk_tier}. The procedure also says how to undo it.`) : "") : null,
           chgPeriodFields(form, recheck),
           standard ? null : chgField(opsTx("문제가 생기면 되돌리는 방법", "How to undo it"), chgInput(form, "back", { rows: "2", maxlength: "500", placeholder: opsTx("예: 이전 크기로 다시 바꾸고 접속을 확인", "Example: set the old size again and check the connection"), required: "required" }, "textarea")),

@@ -32,8 +32,6 @@
         lastDrawerTriggerEl = triggerEl;
         const resetSummaryEl = document.getElementById("fdaiDrawerBody");
         if (resetSummaryEl) resetSummaryEl.hidden = false;
-        const headNote = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
-        if (headNote) headNote.textContent = "상세 내용";
         const isDash = Boolean(triggerEl.closest('.panel-view[data-panel-id="dashboard"]'));
         const panelEl = triggerEl.closest(".panel-view[data-panel-id]");
         const panelId = panelEl ? panelEl.getAttribute("data-panel-id") : "";
@@ -486,7 +484,9 @@
             return;
           }
           if (matchedObs.deep_link_panel === "incidents") {
-            if (headNote && matchedObs.incident_number) headNote.textContent = `상세 내용 · ${matchedObs.incident_number}`;
+            const headMeta = document.getElementById("fdaiDrawerMeta");
+            const number = String(matchedObs.incident_number || "");
+            if (headMeta && number && !headMeta.textContent.includes(number)) headMeta.appendChild(createEl("span", "", number));
             syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovFindingLeadKo(matchedObs));
             await mountFindingDrawer(rich, matchedObs, { reqId, signal, moreHref: ovBuildItemUrl("incidents", itemId) });
             return;
@@ -660,12 +660,7 @@
         openOverviewChat(buildOverviewChatContextPrompt(chatBtn));
       });
 
-      document.getElementById("ovLiveRefreshBtn")?.addEventListener("click", async (ev) => {
-        const btn = ev.currentTarget;
-        await hydrateActivePanel(undefined, { force: true });
-        flashBtnFeedback(btn, "갱신 완료 ✓", 1500);
-        if (window.fdaiShowToast) window.fdaiShowToast("현재 패널의 실시간 운영 기록을 새로고침했습니다.");
-      });
+      window.fdaiPageRefresh = () => hydrateActivePanel(undefined, { force: true });
       document.querySelectorAll("[data-panel-tab], [data-hub-trigger], [data-jump-panel]").forEach((btn) => {
         btn.addEventListener("click", () => {
           window.requestAnimationFrame(() => {
@@ -740,14 +735,6 @@
           window.requestAnimationFrame(() => ovScatterGl.renderAll(false));
         });
       });
-      /* R074 / R075 / R076: Inline retry */
-      document.getElementById("ovLiveRetryBtn")?.addEventListener("click", async (ev) => {
-        const btn = ev.currentTarget;
-        hideOvErrorCallout();
-        await hydrateActivePanel(undefined, { force: true });
-        flashBtnFeedback(btn, "재시도 완료 ✓", 1400);
-      });
-
       /* W8-040 & W8-042: Delegated rehydrate & one-click row copy chip handlers (DOM API textContent only) */
       document.addEventListener("click", (ev) => {
         if (!(ev.target instanceof Element)) return;
@@ -1036,10 +1023,6 @@
           ev.preventDefault();
           card.click();
         });
-      });
-      /* W2-030: Inline retry button in live banner */
-      document.getElementById("ovLiveInlineRetryBtn")?.addEventListener("click", () => {
-        hydrateActivePanel(undefined, { force: true });
       });
       /* W4-025 + W7-021: Sync overview periodic refresh with fdai:refresh-interval-change & pagehide cleanup */
       let ovCustomRefreshTimer = null;

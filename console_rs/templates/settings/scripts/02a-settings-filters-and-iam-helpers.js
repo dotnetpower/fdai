@@ -11,23 +11,6 @@
     }
     document.getElementById("slCollectorSearch")?.addEventListener("input", debounce(() => filterCollectors(), 220));
     document.getElementById("slCollectorFilter")?.addEventListener("change", () => filterCollectors());
-    let envRefreshSeq = 0;
-    const envRefreshBtn = document.getElementById("slEnvRefreshBtn");
-    envRefreshBtn?.addEventListener("click", () => runWithSubmitLock(envRefreshBtn, async () => {
-      const seq = ++envRefreshSeq;
-      const origLabel = envRefreshBtn.textContent || "상태 다시 확인 ↻";
-      envRefreshBtn.textContent = "확인 중...";
-      try {
-        const res = await hydrateEnvironmentPanel();
-        if (seq !== envRefreshSeq) return;
-        const measured = res && (res.measurement_status === "measured" || res.measurement_state === "measured");
-        if (measured) shimmerActivePanel("settings-environment", true);
-        toast(measured ? window.FdaiParts.tx(`수집기 상태를 다시 확인했습니다 · ${nowTime()}`, `Collectors checked again · ${nowTime()}`) : window.FdaiParts.tx("수집기 상태를 불러오지 못했습니다.", "The collectors could not be loaded."));
-      } finally {
-        envRefreshBtn.textContent = origLabel;
-      }
-    }));
-
     const validateT2Btn = document.getElementById("slValidateT2Btn");
     validateT2Btn?.addEventListener("click", () => runWithSubmitLock(validateT2Btn, async () => {
       const primaryEl = document.getElementById("slT2Primary");
@@ -368,7 +351,7 @@
       } else if (found.failed === 400) {
         say(tx("Teams 주소가 아니어서 확인하지 않았습니다.", "Not checked, because this is not a Teams address."), "bad");
       } else if (found.failed !== undefined) {
-        const text = [401, 403].includes(found.failed) ? tx("이 확인을 실행할 권한이 없습니다.", "You may not run this check.") : tx("확인하지 못했습니다. 잠시 뒤 다시 하세요.", "The check did not run. Try again in a moment.");
+        const text = [401, 403].includes(found.failed) ? tx("이 확인을 실행할 권한이 없습니다.", "You may not run this check.") : tx("확인하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The check did not run. Try again in a moment.");
         say(text, "bad");
         toast(text);
       } else {

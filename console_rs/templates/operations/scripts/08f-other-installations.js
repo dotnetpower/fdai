@@ -15,7 +15,7 @@
       return got;
     }
 
-    const aqOtherDay = (s) => { const at = aqClock(Number(s) * 1000); return `${at.day} ${at.time}`; };
+    const aqOtherDay = (s) => window.fdaiTime.short(Number(s) * 1000);
 
     async function aqOtherChange(id, isConfirm, button) {
       button.disabled = true;

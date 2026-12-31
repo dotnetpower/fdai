@@ -41,7 +41,7 @@
         a.click();
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        if (window.fdaiShowToast) window.fdaiShowToast(`${filename} (${list.length}건) 내보내기 완료`);
+        if (window.fdaiShowToast) window.fdaiShowToast(`${filename} 파일로 ${list.length}건을 내보냈습니다.`);
       }
 
       /* W5-024: Operating Outcomes print view + activity log */
@@ -73,7 +73,7 @@
           a.click();
           a.remove();
           window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-          if (window.fdaiShowToast) window.fdaiShowToast("교대 핸드오버 (.md) 다운로드 완료");
+          if (window.fdaiShowToast) window.fdaiShowToast("교대 핸드오버 (.md)를 내려받았습니다");
         }
         if (typeof window.fdaiPushActivity === "function") {
           window.fdaiPushActivity("교대 핸드오버 내보내기", resolveActivePanelId(), location.pathname + location.search);
@@ -91,7 +91,7 @@
             const items = JSON.parse(window.localStorage.getItem(key) || "[]");
             items.unshift({ title, href: targetHref, addedAt: new Date().toISOString() });
             window.localStorage.setItem(key, JSON.stringify(items.slice(0, 50)));
-            if (window.fdaiShowToast) window.fdaiShowToast(`체크리스트 등록 완료: ${title}`);
+            if (window.fdaiShowToast) window.fdaiShowToast(`체크리스트에 추가했습니다: ${title}`);
           } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
         }
         if (typeof window.fdaiPushActivity === "function") {

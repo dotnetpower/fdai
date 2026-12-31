@@ -732,8 +732,7 @@
     function hydrateEvidencePanel(panelId, corrId, opts) {
       opts = opts || {};
       if (gcScreens.has(panelId)) {
-        gcRefresh(panelId, Boolean(opts.fromPulse || opts.force), { fromPulse: Boolean(opts.fromPulse) });
-        return;
+        return gcRefresh(panelId, Boolean(opts.fromPulse || opts.force), { fromPulse: Boolean(opts.fromPulse) });
       }
       var badge = document.getElementById("evLiveBridgeBadge");
       if (!badge) return;
@@ -755,18 +754,18 @@
       var myPanelGen = (panelReqGen[targetPanel] || 0) + 1;
       panelReqGen[targetPanel] = myPanelGen;
       if (!opts.fromPulse) setPanelBusy(targetPanel, true);
-      liveFetchJson(endpoint, targetPanel).then(function (res) {
+      return liveFetchJson(endpoint, targetPanel).then(function (res) {
         if (panelReqGen[targetPanel] !== myPanelGen) return;
         setPanelBusy(targetPanel, false);
         if (res && res.aborted) return;
         if (!res || !res.ok || !res.data) {
           if (opts.fromPulse) return;
           liveBridgeState.measurement_state = "not-measured";
-          setBadge(badge, "neutral", "실측 대기 · 미측정");
+          window.fdaiPageState(badge, "off");
           badge.setAttribute("data-ut-val", "미측정");
-          badge.setAttribute("data-ut-body", "백엔드 응답을 확인할 수 없어 미측정 상태로 유지합니다.");
+          badge.setAttribute("data-ut-body", window.fdaiTrouble(res));
           syncStreamingIndicators(false);
-          renderPanelNotMeasured(targetPanel, "백엔드 API 응답 없음");
+          renderPanelNotMeasured(targetPanel, window.fdaiTrouble(res));
           return;
         }
         var d = res.data;
@@ -782,6 +781,7 @@
           renderLiveBridgeBadge();
         }
         if (d.measurement_state === "measured") {
+          window.fdaiPageProblem(targetPanel, "");
           renderLiveBridgeBadge();
           if (liveBridgeState.integrity === "not-measured" && targetPanel !== "audit" && !window.__evIntegrityProbeStarted) {
             window.__evIntegrityProbeStarted = true;
@@ -814,11 +814,11 @@
           else if (targetPanel === "rca") { hydrateRcaFromLive(d, !!opts.fromPulse); }
           else if (targetPanel === "reports") { lastReportChartsSig = ""; hydrateReportsFromLive(d, !!opts.fromPulse); }
         } else if (!opts.fromPulse) {
-          setBadge(badge, "neutral", "실측 대기 · 미측정");
+          window.fdaiPageState(badge, "off");
           badge.setAttribute("data-ut-val", "미측정");
-          badge.setAttribute("data-ut-body", (d.reason || "운영자 서비스 오프라인 또는 미인증") + ": 미측정 항목을 0으로 대체하지 않습니다.");
+          badge.setAttribute("data-ut-body", window.fdaiTrouble(res));
           syncStreamingIndicators(false);
-          renderPanelNotMeasured(targetPanel, d.reason || "실측 원천 미연결 (not-measured)");
+          renderPanelNotMeasured(targetPanel, window.fdaiTrouble(res));
         }
       });
     }
@@ -1024,24 +1024,11 @@
       if (window.fdaiV1Live && typeof window.fdaiV1Live.onPulse === "function") {
         window.fdaiV1Live.onPulse(handleLivePulse);
       }
-      var syncBadge = document.getElementById("evLiveBridgeBadge");
-      if (syncBadge && !syncBadge.dataset.syncBound) {
-        syncBadge.dataset.syncBound = "1";
-        function triggerManualSync() {
-          var active = activeEvidencePanelId();
-          lastHydrateKey = "";
-          hydrateEvidencePanel(active, active === "trace" ? (traceState.id || undefined) : undefined);
-          shimmerPulse(syncBadge, 1100);
-          showToast("현재 화면의 실시간 원장 데이터를 다시 조회했습니다.");
-        }
-        syncBadge.addEventListener("click", triggerManualSync);
-        syncBadge.addEventListener("keydown", function (ev) {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            triggerManualSync();
-          }
-        });
-      }
+      window.fdaiPageRefresh = function () {
+        var active = activeEvidencePanelId();
+        lastHydrateKey = "";
+        return hydrateEvidencePanel(active, active === "trace" ? (traceState.id || undefined) : undefined, { force: true });
+      };
     }
 
     function activeEvidencePanelId() {

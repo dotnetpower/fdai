@@ -204,14 +204,14 @@
     function tlDraw(st) {
       const parts = window.FdaiParts;
       const host = tlScreen.host();
-      const wait = gcWaiting(tlScreen, st, gcTx("도구 목록을 읽지 못했습니다", "The tools could not be read"));
+      const wait = gcWaiting(tlScreen, st, gcTx("도구 목록을 불러오지 못했습니다", "The tools could not be read"));
       if (wait) { host.replaceChildren(wait); return; }
       const all = tlRows();
       const tally = (key) => (value) => tlShown(key).filter((r) => (key === "status" ? r.state : r[key]) === value).length;
       const pick = (id, key, label, any, defs) => gcSelect({ id, label, value: tl[key], options: rcOptions(any, defs, tally(key)), onChange: (v) => tlChoose({ [key]: v }) });
       const list = rcListCard({
         title: gcTx("설치된 에이전트 도구", "Installed agent tools"),
-        end: gcMore([{ id: "skillExportBtn", label: gcTx("도구 목록 파일 다운로드", "Download the list of tools"), surface: "download", run: () => exportJsonlSafe("fdai-agent-tools.jsonl", tlShown().map((r) => ({ id: r.id, name: r.title, kind: r.kind, description: r.text, state: r.state, effect: gcT(TL_EFFECTS[r.effect].name), version: r.version, settings: r.raw }))) }]),
+        end: gcMore([{ id: "skillExportBtn", label: gcTx("도구 목록 파일 내려받기", "Download the list of tools"), surface: "download", run: () => exportJsonlSafe("fdai-agent-tools.jsonl", tlShown().map((r) => ({ id: r.id, name: r.title, kind: r.kind, description: r.text, state: r.state, effect: gcT(TL_EFFECTS[r.effect].name), version: r.version, settings: r.raw }))) }]),
         tools: [
           gcSearch({ id: "skillSearchInput", label: gcTx("에이전트 도구 검색", "Search the tools"), placeholder: gcTx("도구 이름, 설명, ID 검색", "Search name, text or ID"), value: tl.q, onInput: (q) => { tl.q = q; tl.page = 1; window.FdaiUrlState?.set({ q: q.trim() || null }); list.refresh(); } }),
           pick("skillCatSelect", "field", gcTx("카테고리 필터", "Filter by area"), gcTx("분야 전체", "All areas"), TL_FIELDS),

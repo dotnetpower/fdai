@@ -379,7 +379,7 @@ test("action planner rejects unsafe or empty input", () => {
 
 test("dashboard drawer is laid out as head, key facts, next actions and one collapsed evidence block", () => {
   // Block order in the template: head -> summary -> facts host -> foot.
-  const order = ["drawer-head adv-drawer-head", 'id="fdaiDrawerBody"', 'id="fdaiDrawerFacts"', 'class="drawer-foot"']
+  const order = ['class="drawer-head"', 'id="fdaiDrawerBody"', 'id="fdaiDrawerFacts"', 'class="drawer-foot"']
     .map((needle) => OV_HTML.indexOf(needle));
   assert.ok(order.every((idx) => idx >= 0));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
@@ -705,7 +705,7 @@ test("sidebar and next-action touch targets, focus ring and type roles", () => {
   assert.match(mobile, /\.nav-explorer \.icon-btn \{ min-width: 44px; min-height: 44px; \}/);
   assert.match(mobile, /\.drawer-next-list \.cs-btn \{ min-height: 44px;/);
   assert.match(zone, /\.rail-btn:focus-visible,\s*\.explorer-link:focus-visible,\s*\.explorer-more-btn:focus-visible,\s*\.nav-explorer \.icon-btn:focus-visible \{\s*outline: 2px solid var\(--sig-live-text, currentColor\);\s*outline-offset: 2px;/);
-  assert.match(zone, /\.drawer-title,\s*\.cs-float-drawer-title \{ font-size: 15px;/);
+  assert.match(zone, /\.drawer-title,\s*\.cs-float-drawer-title \{ font-size: 16px;/);
   assert.match(zone, /\.drawer-body,\s*\.cs-float-drawer-body \{ padding: 16px 20px; gap: 16px; font-size: 13px;/);
   assert.ok(!/border-(left|top):\s*[2-9]px/.test(zone), "no coloured rails");
   const sizes = Array.from(zone.matchAll(/font-size:\s*([0-9.]+)px/g), (m) => Number(m[1]));

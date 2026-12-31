@@ -68,8 +68,7 @@
         $("slGraphMailOther").checked = current?.mode !== "same_tenant";
       }
       function timeText(iso) {
-        const d = new Date(iso);
-        return Number.isNaN(d.getTime()) ? "-" : d.toLocaleString(mm.isEn() ? "en-US" : "ko-KR");
+        return window.fdaiTime.short(iso) || "-";
       }
 
       function codeText(raw) {
@@ -95,15 +94,15 @@
           tenant_wide_mail_send: tr("로그인한 앱이 테넌트의 모든 사서함으로 보낼 수 있습니다. Entra ID의 Mail.Send 권한을 제거하고 사서함 권한 단계의 명령으로 발신 사서함 하나로 제한하세요.", "The signed-in app can send as every mailbox in the tenant. Remove the Mail.Send permission in Entra ID and limit it to the sender mailbox with the command in the mailbox permission step."),
           confirm_with_test_mail: tr("사서함 권한은 로그인만으로 알 수 없습니다. 시험 메일로 확인하세요.", "Signing in does not show the mailbox permission. Confirm it with a test mail."),
           settings_read_only: tr("이 콘솔은 읽기 전용이라 저장할 수 없습니다.", "This console is read-only, so nothing was saved."),
-          settings_unreadable: tr("설정 저장소를 읽지 못했습니다. 잠시 후 다시 시도하세요.", "Could not read the settings store. Try again shortly."),
-          settings_persistence_failed: tr("데이터베이스에 저장하지 못했습니다. 잠시 후 다시 시도하세요.", "Could not save to the database. Try again shortly."),
+          settings_unreadable: tr("설정 저장소를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "Could not read the settings store. Try again shortly."),
+          settings_persistence_failed: tr("데이터베이스에 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Could not save to the database. Try again shortly."),
           invalid_recipient: tr("받는 주소 형식이 올바르지 않습니다.", "The recipient address is not valid."),
           core_not_configured: tr("Core 주소가 설정되지 않아 알림 메일을 점검하지 못했습니다.", "The Core address is not set, so alert mail was not checked."),
           core_unreachable: tr("Core에 연결하지 못해 알림 메일을 점검하지 못했습니다.", "Could not reach Core, so alert mail was not checked."),
           core_refused: tr("Core가 콘솔의 점검 요청을 거부해 알림 메일은 확인하지 못했습니다. Core를 콘솔과 같은 버전으로 업데이트하세요.", "Core refused the console's check, so alert mail is not confirmed. Update Core to the same version as the console."),
           core_unsupported: tr("Core가 이전 버전이라 Microsoft 365로 알림 메일을 보낼 수 없습니다. Core를 업데이트하세요.", "This Core version cannot send alert mail through Microsoft 365. Update Core."),
-          core_invalid_response: tr("Core의 점검 결과를 읽지 못했습니다. 잠시 후 다시 시도하세요.", "Could not read the check result from Core. Try again shortly."),
-          check_busy: tr("다른 점검이 진행 중입니다. 잠시 후 다시 시도하세요.", "Another check is running. Try again shortly."),
+          core_invalid_response: tr("Core의 점검 결과를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "Could not read the check result from Core. Try again shortly."),
+          check_busy: tr("다른 점검이 진행 중입니다. 잠시 후 다시 시도해 주세요.", "Another check is running. Try again shortly."),
           mail_connection_changed: tr("다른 곳에서 발송 방법이 바뀌었습니다. 화면을 새로 고친 뒤 다시 시도하세요.", "The way to send was changed elsewhere. Refresh the page and try again."),
           mail_logic_app_not_prepared: tr("메일용 Azure Logic App이 이 배포에 없습니다. FDAI를 다시 업데이트하세요.", "This deployment has no Azure Logic App for mail. Update FDAI again."),
           sign_in_needed: tr("발신 계정의 로그인이 없거나 만료되었습니다. 다시 로그인하세요.", "The sender account is not signed in, or its sign-in expired. Sign in again."),
@@ -162,7 +161,7 @@
       function statusView() {
         if (!current) return [];
         if (unreadable()) {
-          return [mm.notice(tr("메일 연결 설정을 읽지 못했습니다", "Could not read the mail connection"), codeText(current.request_failed ? "request_failed" : "settings_unreadable"), hydrate)];
+          return [mm.notice(tr("메일 연결 설정을 불러오지 못했습니다", "Could not read the mail connection"), codeText(current.request_failed ? "request_failed" : "settings_unreadable"), hydrate)];
         }
         const out = [];
         if (current.settings_error) out.push(el("p", { text: codeText(current.settings_error) }));

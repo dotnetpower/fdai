@@ -349,7 +349,7 @@
           const frag = document.createDocumentFragment();
           if (groupedTrajs.length === 0) {
             frag.appendChild(createEmptyStateEl({
-              title: waiting ? LOADING : !measured ? "운영 이력 미측정" : "일치하는 작업 흐름 없음",
+              title: waiting ? LOADING : !measured ? "기록을 불러오지 못했습니다" : "일치하는 작업 흐름 없음",
               desc: waiting ? "" : !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "필터를 변경하거나 초기화해 보세요.",
               actionLabel: measured ? "필터 초기화" : "",
               onAction: measured ? () => document.getElementById("actFilterResetBtn")?.click() : null,
@@ -374,7 +374,7 @@
               const startedClock = meta.started ? String(meta.started).split(" ").pop() : "";
               const latestTs = (tr.steps && tr.steps[0] && (tr.steps[0].timestamp || tr.steps[0].ts || tr.steps[0].timeIso)) || tr.updatedAt || tr.createdAt || "";
               const timeAttrs = latestTs
-                ? { "data-live-reltime": String(latestTs), "data-fdai-reltime": String(latestTs), datetime: String(latestTs), title: String(latestTs) }
+                ? { "data-live-reltime": String(latestTs), "data-fdai-reltime": String(latestTs), datetime: String(latestTs), title: window.fdaiTime.exact(latestTs) }
                 : {};
               const btn = createEl("button", {
                 type: "button",
@@ -728,8 +728,8 @@
               const axFrag = document.createDocumentFragment();
               const firstSt = activeTraj.steps[0];
               const lastSt = activeTraj.steps[activeTraj.steps.length - 1];
-              const startClk = firstSt ? (firstSt.time || "-") : "-";
-              const endClk = lastSt ? (lastSt.time || "-") : "-";
+              const startClk = firstSt ? (firstSt.timeShort || firstSt.time || "-") : "-";
+              const endClk = lastSt ? (lastSt.timeShort || lastSt.time || "-") : "-";
               [
                 T(`시작 ${startClk}`, `Started ${startClk}`),
                 T(`끝 ${endClk}`, `Ended ${endClk}`)
@@ -914,8 +914,8 @@
                       (() => {
                         const iso = s.timestamp || s.ts || s.timeIso || (s.payload && (s.payload.created_at || s.payload.timestamp)) || "";
                         return createEl("time", {
-                          attrs: iso ? { "data-fdai-reltime": String(iso), datetime: String(iso), title: String(iso) } : {},
-                          text: s.time || "-"
+                          attrs: iso ? { "data-fdai-reltime": String(iso), datetime: String(iso), title: window.fdaiTime.exact(iso) } : {},
+                          text: window.fdaiTime.short(iso) || s.timeShort || s.time || "-"
                         });
                       })()
                     )
@@ -1033,7 +1033,7 @@
           if (traceDirectLinkEmpty) traceDirectLinkEmpty.hidden = true;
           if (titleEl) {
             titleEl.textContent = waiting ? LOADING : !measured
-              ? `${targetLabel}운영 이력 미측정`
+              ? `${targetLabel}기록을 불러오지 못했습니다`
               : `${targetLabel}수집된 활동 이력 없음 (대기)`;
           }
           if (subEl) subEl.textContent = waiting ? "" : !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "조건에 일치하는 작업 흐름이 없습니다.";
@@ -1047,7 +1047,7 @@
           if (lanesEl) {
             lanesEl.replaceChildren(createEmptyStateEl({
               title: waiting ? LOADING : !measured
-                ? "운영 이력 실측을 불러오지 못했습니다 (미측정)"
+                ? T("작업 기록을 불러오지 못했습니다", "Could not load the work records")
                 : `${targetLabel}선택 조건에 일치하는 작업 이력이 없습니다.`,
               desc: waiting ? "" : !measured
                 ? humanizeErrorReason(panelLastError["agent-activity"])
@@ -1116,7 +1116,7 @@
               createEl("td", {
                 attrs: { colspan: "6" },
                 style: "text-align:center;color:var(--cs-text-soft);padding:20px",
-                text: !measured ? "수집된 이벤트 로그 데이터가 없습니다 (미측정)." : "일치하는 실시간 이벤트 로그가 없습니다."
+                text: !measured ? T("아직 모은 기록이 없습니다.", "Nothing has been collected yet.") : T("조건에 맞는 기록이 없습니다.", "No record matches.")
               })
             ));
           } else {
@@ -1133,8 +1133,8 @@
                 createEl("td", { className: "cell-mono" }, (() => {
                   const rowIso = row.timestamp || row.ts || row.timeIso || (row.payload && (row.payload.created_at || row.payload.timestamp)) || "";
                   return createEl("time", {
-                    attrs: rowIso ? { "data-fdai-reltime": String(rowIso), datetime: String(rowIso), title: String(rowIso) } : {},
-                    text: row.time || "-"
+                    attrs: rowIso ? { "data-fdai-reltime": String(rowIso), datetime: String(rowIso), title: window.fdaiTime.exact(rowIso) } : {},
+                    text: window.fdaiTime.short(rowIso) || row.timeShort || row.time || "-"
                   });
                 })()),
                 createEl("td", null,

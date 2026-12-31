@@ -231,7 +231,7 @@
       default:
         return reason
           ? t("요청을 완료하지 못했습니다", "The request did not complete") + " (" + reason + ")"
-          : t("요청을 완료하지 못했습니다. 잠시 후 다시 시도하세요.", "The request did not complete. Retry shortly.");
+          : t("요청을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The request did not complete. Retry shortly.");
     }
   }
 
@@ -430,7 +430,7 @@
         status === "not-measured"
           ? t("상태 저장소가 구성되지 않아 저장된 범위를 측정하지 못했습니다. 미측정은 0을 뜻하지 않습니다.", "The state store is not configured, so the saved scope is not measured. Not measured does not mean zero.")
           : status === "unavailable"
-            ? t("상태 저장소에 연결하지 못했습니다. 연결이 복구되면 다시 확인하세요.", "The state store is unreachable. Check again after recovery.")
+            ? t("상태 저장소에 연결하지 못했습니다. 연결이 복구되면 다시 확인하세요.", "Could not connect to the saved state. Check again when the connection is back.")
             : status === "invalid-record"
               ? t("저장된 범위 기록이 현재 형식과 맞지 않습니다. 범위를 다시 설정해 저장하세요.", "The saved scope record does not match the current format. Set the scope again.")
               : "";

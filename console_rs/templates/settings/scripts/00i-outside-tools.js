@@ -36,17 +36,17 @@
       token_needed: [t("서버가 토큰을 요구합니다", "The server asks for a token"), t("토큰을 넣고 다시 확인하세요.", "Enter a token and check again.")],
       token_rejected: [t("서버가 토큰을 받아들이지 않습니다", "The server does not accept the token"), t("토큰이 만료되지 않았는지 확인하고 새 토큰을 넣으세요.", "Check that the token has not expired, and enter a new one.")],
       not_allowed: [t("토큰에 이 서버를 쓸 권한이 없습니다", "The token may not use this server"), t("토큰의 권한과 조직의 사용 정책을 확인하세요.", "Check the permissions of the token and the policy of your organization.")],
-      too_many_requests: [t("서버가 요청이 많다고 거절했습니다", "The server refused because of too many requests"), t("잠시 뒤 다시 확인하세요.", "Check again in a moment.")],
+      too_many_requests: [t("서버가 요청이 많다고 거절했습니다", "The server refused because of too many requests"), t("잠시 후 다시 확인하세요.", "Check again in a moment.")],
       redirected: [t("서버가 다른 주소로 보냅니다", "The server sends us to another address"), t("토큰이 다른 곳으로 가지 않도록 따라가지 않았습니다. 최종 주소를 넣으세요.", "It was not followed, so that the token goes nowhere else. Enter the final address.")],
       private_address: [t("이 이름은 내부 네트워크 주소로 연결됩니다", "This name leads to an address inside a private network"), t("외부에 공개된 도구 서버만 연결할 수 있습니다.", "Only a tool server on the public internet can be connected.")],
       not_a_tool_server: [t("이 주소는 MCP 도구 서버가 아닙니다", "There is no MCP tool server at this address"), t("주소의 끝부분까지 맞는지 확인하세요.", "Check the address, including its last part.")],
       version_unsupported: [t("서버가 FDAI가 모르는 MCP 버전만 씁니다", "The server only speaks an MCP version that FDAI does not know"), t("서버를 만든 곳에 지원하는 버전을 물어보세요.", "Ask the maker of the server which versions it supports.")],
       no_tools: [t("서버에 연결했지만 도구가 없습니다", "The server answers but has no tools"), t("도구가 있는 서버의 주소를 넣으세요.", "Enter the address of a server that has tools.")],
       server_refused: [t("서버가 도구 목록 요청을 거절했습니다", "The server refused to list its tools"), t("토큰의 권한을 확인하세요.", "Check the permissions of the token.")],
-      server_failed: [t("서버에 오류가 있습니다", "The server has a problem"), t("잠시 뒤 다시 확인하세요.", "Check again in a moment.")],
+      server_failed: [t("서버에 오류가 있습니다", "The server has a problem"), t("잠시 후 다시 확인하세요.", "Check again in a moment.")],
       answer_too_large: [t("서버의 답이 너무 큽니다", "The answer of the server is too large"), t("도구가 더 적은 주소를 쓰세요.", "Use an address with fewer tools.")],
-      timeout: [t("서버가 제시간에 답하지 않았습니다", "The server did not answer in time"), t("잠시 뒤 다시 확인하세요.", "Check again in a moment.")],
-    }[code] || [t("도구 목록을 읽지 못했습니다", "The list of tools could not be read"), t("잠시 뒤 다시 확인하세요.", "Check again in a moment.")];
+      timeout: [t("서버가 제시간에 답하지 않았습니다", "The server did not answer in time"), t("잠시 후 다시 확인하세요.", "Check again in a moment.")],
+    }[code] || [t("도구 목록을 불러오지 못했습니다", "The list of tools could not be read"), t("잠시 후 다시 확인하세요.", "Check again in a moment.")];
   }
 
   // Why a request was refused, and the field that it belongs to.
@@ -63,7 +63,7 @@
       tool_changed: ["", t("그 사이 도구의 설명이 바뀌었습니다. 다시 읽었으니 확인하고 고르세요.", "The tool has changed in the meantime. It was read again, so look at it and pick it.")],
       connection_unknown: ["", t("이미 삭제된 연결입니다.", "This connection was already removed.")],
       settings_writes_disabled: ["", t("이 콘솔에서는 설정을 바꿀 수 없습니다.", "Settings cannot be changed in this Console.")],
-    }[code] || ["", /owner|role|auth|sign|person|credential/.test(code) ? t("로그인한 Owner만 바꿀 수 있습니다.", "Only a signed-in Owner can change this.") : t("저장하지 못했습니다. 잠시 뒤 다시 하세요.", "Not saved. Try again in a moment.")];
+    }[code] || ["", /owner|role|auth|sign|person|credential/.test(code) ? t("로그인한 Owner만 바꿀 수 있습니다.", "Only a signed-in Owner can change this.") : t("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Not saved. Try again in a moment.")];
   }
 
   const badge = (b) => page().badge(b.text, b.tone);

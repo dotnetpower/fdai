@@ -1415,11 +1415,11 @@ pub(super) fn build_glossary_guide_sheet(
 
     if let Some(med) = m.medium_signals {
         rows.push(vec![
-            CellValue::text(locale.pick("Medium Anomaly Signals", "중간 심각도 이상 신호")),
+            CellValue::text(locale.pick("Medium Anomaly Signals", "보통 심각도 이상 신호")),
             CellValue::text(locale.pick("Window Summary", "구간 참고 지표")),
             CellValue::text(match locale {
                 WorkbookLocale::Ko => {
-                    format!("조회 구간 내 중간(Medium) 이상 신호 {med}건이 별도 집계되었습니다.")
+                    format!("조회 구간 내 보통(Medium) 이상 신호 {med}건이 별도 집계되었습니다.")
                 }
                 WorkbookLocale::En => {
                     format!("{med} medium-severity anomaly signal(s) were recorded in this window.")

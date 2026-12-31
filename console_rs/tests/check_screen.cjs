@@ -11,7 +11,7 @@
 //   --out DIR    where the pictures go (default: a new folder in the temporary directory)
 //
 // It runs: shared parts and text contracts, no function lost, detail panels (Korean, English and
-// phone width), and both themes in both languages and widths with a picture of each.
+// phone width), the one look (sizes, header, dates), and both themes in both languages and widths with a picture of each.
 // Exit codes: 0 = everything passed, 1 = something failed, 2 = a check could not run, which is no pass.
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -39,6 +39,8 @@ function plan(argv) {
     add("detail panels, phone width", `${round}_drawers_browser.check.cjs`, "--width", "390");
     if (data) add("detail panels, real data", `${round}_drawers_browser.check.cjs`, "--data", data, "--per-kind", "10");
   }
+  const standard = [...lite, ...second].filter((n) => n !== "chat" && !n.startsWith("components-"));
+  if (standard.length) steps.push([`the one look: ${standard.join(", ")}`, [path.join(TESTS, "screen_standard_browser.check.cjs"), "--screen", standard.join(","), ...(data ? ["--data", data] : [])]]);
   steps.push([`themes, languages and widths: ${names.join(", ")}`, [path.join(TESTS, "screen_look.cjs"), "--screen", names.join(","), "--out", out]]);
   return { names, unknown, data, out, steps };
 }

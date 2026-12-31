@@ -63,12 +63,10 @@
               <p class="page-subtitle" id="activePanelSubtitle">화면 표시, 언어와 시간대, AI 답변 방식</p>
             </div>
             <div class="page-head-actions">
-              <span class="sl-header-live-chip" id="slHeaderLiveChip" hidden data-ut-title="실측 연결 상태" data-ut-body="미측정 항목은 0으로 대체하지 않습니다." data-ut-tone="neutral">
-                <span class="cs-dot" aria-hidden="true"></span>
-                <span class="cell-num" id="slLivePulseSummary">실시간</span>
-              </span>
-              <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
-              <button type="button" class="cs-btn cs-btn-sm sl-close-btn" id="slCloseSettingsBtn" data-action-surface="none" aria-label="설정 닫기 (Esc)" data-ut-title="설정 닫기 (Esc)" data-ut-body="설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다." data-ut-tone="neutral">
+              <span class="cs-badge tone-neutral" id="slHeaderLiveChip" role="status"><span class="cs-dot"></span>연결 확인 중</span>
+              <button type="button" class="cs-btn" id="slPageRefreshBtn" data-page-refresh data-action-surface="none">새로고침</button>
+              <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
+              <button type="button" class="cs-btn sl-close-btn" id="slCloseSettingsBtn" data-action-surface="none" aria-label="설정 닫기 (Esc)" data-ut-title="설정 닫기 (Esc)" data-ut-body="설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다." data-ut-tone="neutral">
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
                 <span>닫기</span>
                 <kbd class="sl-kbd" aria-hidden="true">ESC</kbd>
@@ -76,12 +74,6 @@
             </div>
           </header>
 
-
-          <div class="sample-boundary-bar" id="slLiveBoundaryBar" role="status" aria-live="polite" hidden>
-            <span class="cs-badge tone-neutral" id="slLiveBoundaryBadge" data-ut-title="미측정 ≠ 0 원칙" data-ut-body="실측 연결 상태를 표시하며 측정되지 않은 값을 0으로 대체하지 않습니다." data-ut-tone="neutral"><span class="cs-dot"></span>Live · 미측정</span>
-            <span id="slLiveBoundaryText">상위 운영 API 미연결 상태입니다. 저장·검증 요청은 로컬 안전 규칙 검증만 수행하며 원격 반영 여부는 별도 표기됩니다.</span>
-            <button type="button" class="cs-btn cs-btn-sm" id="slBoundaryRetryBtn" data-action-surface="none" hidden>다시 연결 시도</button>
-          </div>
 
           <div class="sl-unsaved-prompt" id="slUnsavedPrompt" role="alert" hidden>
             <span id="slUnsavedPromptMsg">저장되지 않은 설정 변경 사항이 있습니다. 변경을 취소하고 이동할까요?</span>

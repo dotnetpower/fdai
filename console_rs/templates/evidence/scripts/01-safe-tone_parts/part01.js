@@ -924,17 +924,7 @@
     function formatRelTimeKo(raw) {
       if (raw == null || raw === "") return "미측정";
       var d = parseIsoDateSafe(raw);
-      if (!d) return "미측정";
-      var diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
-      if (!Number.isFinite(diffSec)) return "미측정";
-      if (diffSec < 0) return "방금 전";
-      if (diffSec < 60) return "방금 전";
-      var min = Math.floor(diffSec / 60);
-      if (min < 60) return min + "분 전";
-      var hr = Math.floor(min / 60);
-      if (hr < 24) return hr + "시간 전";
-      var day = Math.floor(hr / 24);
-      return day + "일 전";
+      return d ? window.fdaiTime.ago(d) : "미측정";
     }
     function hzTimestamp(raw) {
       if (raw == null || raw === "") return "미측정";
@@ -1473,7 +1463,6 @@
       });
     }, { passive: true });
 
-    var toastTimer = null;
     function announceEvidenceLive(msg) {
       var txt = evTr(msg || "");
       if (txt && typeof window.fdaiAnnounce === "function") {
@@ -1486,18 +1475,7 @@
         setTimeout(function () { sr.textContent = txt; }, 20);
       }
     }
-    function showToast(msg) {
-      var el = document.getElementById("evToast");
-      if (el) {
-        el.textContent = evTr(msg);
-        el.classList.add("is-visible");
-        if (toastTimer) clearTimeout(toastTimer);
-        toastTimer = setTimeout(function () {
-          el.classList.remove("is-visible");
-        }, 2200);
-      }
-      announceEvidenceLive(msg);
-    }
+    function showToast(msg) { window.fdaiToast?.(msg); }
 
     function sanitizeCsvVal(val) {
       var s = String(val == null ? "" : val).replace(/\r?\n/g, " ");

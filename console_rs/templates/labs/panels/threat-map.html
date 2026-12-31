@@ -10,23 +10,23 @@
                 </div>
                 <div class="toolbar-inline">
                   <button type="button" class="cs-btn cs-btn-sm" data-tm-pause aria-pressed="false" hidden data-no-float-open="true" data-action-surface="none">일시정지</button>
-                  <button type="button" class="cs-btn cs-btn-sm" data-tm-refresh data-no-float-open="true" data-action-surface="none">새로고침</button>
+                  <button type="button" class="cs-btn cs-btn-sm" data-tm-refresh data-panel-refresh data-no-float-open="true" data-action-surface="none">새로고침</button>
                   <button type="button" class="cs-btn cs-btn-sm" data-tm-export data-no-float-open="true" data-action-surface="download">스냅샷 저장</button>
                 </div>
               </div>
 
               <div class="fp-figures" aria-label="보안 탐지 요약">
-                <button type="button" class="fp-figure" data-tm-kpi-btn="total" data-no-float-open="true" disabled><span class="fp-figure-label">확인이 필요한 탐지</span><strong class="fp-figure-value" data-tm-kpi-total>불러오는 중</strong><span class="fp-figure-note" data-tm-kpi-rate></span></button>
-                <button type="button" class="fp-figure" data-tm-kpi-btn="highrisk" data-no-float-open="true" disabled><span class="fp-figure-label">치명·높음 탐지</span><strong class="fp-figure-value" data-tm-kpi-highrisk>불러오는 중</strong><span class="fp-figure-note" data-tm-kpi-hr-foot></span></button>
-                <button type="button" class="fp-figure" data-tm-kpi-btn="approval" data-no-float-open="true" disabled><span class="fp-figure-label">승인 대기</span><strong class="fp-figure-value" data-tm-kpi-approval>불러오는 중</strong><span class="fp-figure-note">승인 대기함에 있는 모든 요청</span></button>
-                <button type="button" class="fp-figure" data-tm-kpi-btn="blocked" data-no-float-open="true" disabled><span class="fp-figure-label">규칙만으로 끝난 판단</span><strong class="fp-figure-value" data-tm-kpi-blocked>불러오는 중</strong><span class="fp-figure-note" data-tm-kpi-t0-foot></span></button>
+                <button type="button" class="fp-figure" data-tm-kpi-btn="total" data-no-float-open="true" disabled><span class="fp-figure-label">확인이 필요한 탐지</span><strong class="fp-figure-value" data-tm-kpi-total><span data-wait>불러오는 중</span></strong><span class="fp-figure-note" data-tm-kpi-rate></span></button>
+                <button type="button" class="fp-figure" data-tm-kpi-btn="highrisk" data-no-float-open="true" disabled><span class="fp-figure-label">긴급·높음 탐지</span><strong class="fp-figure-value" data-tm-kpi-highrisk><span data-wait>불러오는 중</span></strong><span class="fp-figure-note" data-tm-kpi-hr-foot></span></button>
+                <button type="button" class="fp-figure" data-tm-kpi-btn="approval" data-no-float-open="true" disabled><span class="fp-figure-label">승인 대기</span><strong class="fp-figure-value" data-tm-kpi-approval><span data-wait>불러오는 중</span></strong><span class="fp-figure-note">승인 대기함에 있는 모든 요청</span></button>
+                <button type="button" class="fp-figure" data-tm-kpi-btn="blocked" data-no-float-open="true" disabled><span class="fp-figure-label">규칙만으로 끝난 판단</span><strong class="fp-figure-value" data-tm-kpi-blocked><span data-wait>불러오는 중</span></strong><span class="fp-figure-note" data-tm-kpi-t0-foot></span></button>
               </div>
 
               <div class="tm-cov-bar" data-tm-coverage-strip aria-label="탐지에 쓰는 로그">
                 <div class="tm-cov-head">
                   <span class="tm-cov-title">탐지에 쓰는 로그</span>
                   <div class="toolbar-inline">
-                    <span class="tm-cov-meta" data-tm-cov-summary>불러오는 중</span>
+                    <span class="tm-cov-meta" data-tm-cov-summary><span data-wait>불러오는 중</span></span>
                     <button type="button" class="cs-btn cs-btn-sm" data-tm-rules-btn data-no-float-open="true" data-action-surface="none">탐지 규칙 보기</button>
                   </div>
                 </div>

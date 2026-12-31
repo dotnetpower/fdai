@@ -129,6 +129,7 @@
     [/^최근 갱신: (\d{4})\. (\d+)\. (\d+)\. (\S+) KST · 주기 (\S+) · Zero-PII$/, (_, y, mo, d, t, every) => `Updated ${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")} ${t} KST, every ${every}, Zero-PII`],
     [re("로그인 # · 감사 #"), (_, a, b) => `${count(a, "sign-in")}, ${count(b, "audit")}`],
     [re("치명 # · 높음 #"), (_, a, b) => `${a} critical, ${b} high`],
+    [re("긴급 # · 높음 #"), (_, a, b) => `${a} critical, ${b} high`],
     [re("역할 # · 시크릿 # · CA 정책 #"), (_, a, b, c) => `${count(a, "role")}, ${count(b, "secret")}, ${count(c, "CA policy", "CA policies")}`],
     [/^(\d)\/(\d) 원천 활성$/, (_, a, b) => `${a} of ${b} sources active`],
     [re("# \\(위험 # · 감사 #\\)"), (_, n, a, b) => `${n} (${a} risky, ${b} audit)`],

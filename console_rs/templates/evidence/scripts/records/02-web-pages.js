@@ -73,7 +73,7 @@
           { title: gcTx("수집한 원문", "The page itself"), text: gcTx("원문과 스크립트는 안전을 위해 콘솔에 보여 주지 않습니다. 주소와 지문만 남깁니다.", "For safety the Console never shows the page or its scripts, only the address and the fingerprints.") },
           { title: gcTx("남기기", "Keep"), node: gcEl("div", { className: "fp-toolbar" },
             gcButton(gcTx("지문 복사", "Copy the fingerprint"), (btn) => copyText(String(a.content_digest || a.screenshot_hash || ""), gcTx("지문을 복사했습니다.", "The fingerprint is copied."), btn), { id: "evBeCopyHash", ...gcCopyAttr }),
-            gcButton(gcTx("체크리스트 추가", "Add to checklist"), (btn) => gcPage.todo(gcTx(`웹 수집 확인: ${row.host}`, `Check the collected page: ${row.host}`), { panel: "browser-evidence", artifact_id: row.id, detail: row.failed || gcT(WB_FOUND[row.found]) }, btn), { id: "evBeAddChecklist" })) },
+            gcButton(gcTx("체크리스트에 추가", "Add to checklist"), (btn) => gcPage.todo(gcTx(`웹 수집 확인: ${row.host}`, `Check the collected page: ${row.host}`), { panel: "browser-evidence", artifact_id: row.id, detail: row.failed || gcT(WB_FOUND[row.found]) }, btn), { id: "evBeAddChecklist" })) },
         ],
         next: {
           text: row.hits ? gcTx("이 주소를 계속 참고해도 되는지 확인하세요.", "Check whether this address should still be used.") : gcTx("할 일은 없습니다.", "Nothing needs to be done."),
@@ -87,13 +87,13 @@
     function wbDraw(st) {
       const parts = window.FdaiParts;
       const host = wbScreen.host();
-      const wait = gcWaiting(wbScreen, st, gcTx("웹 수집 기록을 읽지 못했습니다", "The collected pages could not be read"));
+      const wait = gcWaiting(wbScreen, st, gcTx("웹 수집 기록을 불러오지 못했습니다", "The collected pages could not be read"));
       if (wait) { host.replaceChildren(wait); return; }
       const all = wbRows();
       const tally = (key) => (value) => wbShown(key).filter((r) => r[key] === value).length;
       const list = rcListCard({
         title: gcTx("수집한 웹 페이지", "Collected web pages"),
-        end: gcMore([{ id: "evBeExportJsonl", label: gcTx("목록 JSONL 다운로드", "Download the list as JSONL"), surface: "download", run: (btn) => { const rows = wbShown(); safeExportJsonl(rows.map((r) => ({ artifact_id: r.id, source: r.from, final: r.to, policy: r.raw.policy_id, captured_at: r.raw.captured_at, expires_at: r.raw.expires_at, legal_hold: Boolean(r.raw.legal_hold), hidden_instructions: r.hits, redactions: r.raw.redaction_count, content_digest: r.raw.content_digest, failure_reason: r.failed || null })), "browser-evidence-artifacts.jsonl", gcTx(`${rows.length}건을 내려받았습니다.`, `${rows.length} records downloaded.`), btn); } }]),
+        end: gcMore([{ id: "evBeExportJsonl", label: gcTx("목록 JSONL 내려받기", "Download the list as JSONL"), surface: "download", run: (btn) => { const rows = wbShown(); safeExportJsonl(rows.map((r) => ({ artifact_id: r.id, source: r.from, final: r.to, policy: r.raw.policy_id, captured_at: r.raw.captured_at, expires_at: r.raw.expires_at, legal_hold: Boolean(r.raw.legal_hold), hidden_instructions: r.hits, redactions: r.raw.redaction_count, content_digest: r.raw.content_digest, failure_reason: r.failed || null })), "browser-evidence-artifacts.jsonl", gcTx(`${rows.length}건을 내려받았습니다.`, `${rows.length} records downloaded.`), btn); } }]),
         tools: [
           gcSearch({ id: "evBeSearch", label: gcTx("웹 수집 기록 검색", "Search the collected pages"), placeholder: gcTx("주소, 정책, ID 검색", "Search address, policy or ID"), value: wb.q, onInput: (q) => { wb.q = q; wb.page = 1; window.FdaiUrlState?.set({ q: q.trim() || null, search: null }); list.refresh(); } }),
           gcSelect({ id: "evBeRetention", label: gcTx("보관 상태 필터", "Filter by retention"), value: wb.keep, options: rcOptions(gcTx("보관 상태 전체", "Any retention"), WB_KEEP, tally("keep")), onChange: (keep) => wbChoose({ keep }) }),
@@ -115,7 +115,7 @@
                 gcNameCell(r.host, r.path),
                 r.failed ? parts.badge(gcTx("수집 실패", "Not collected"), "sre") : r.hits ? parts.badge(gcTx(`${gcNum(r.hits)}건 발견`, `${gcNum(r.hits)} found`), "human") : gcT(WB_FOUND.clear),
                 r.keep === "retained" ? gcT(WB_KEEP.retained.name) : parts.badge(gcT(WB_KEEP[r.keep].name), WB_KEEP[r.keep].tone),
-                gcEl("time", null, gcWhen(r.raw.captured_at)),
+                gcEl("time", null, gcShort(r.raw.captured_at)),
               ],
             })),
           });

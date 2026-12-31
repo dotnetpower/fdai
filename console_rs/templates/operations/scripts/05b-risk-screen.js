@@ -78,7 +78,7 @@
         title: opsTx("남기기", "Keep"),
         node: opsToolRow(
           quiet(opsTx("요약 데이터 복사", "Copy summary data"), "copy", (btn) => opsCopyJson(data, label, btn)),
-          quiet(opsTx("체크리스트 추가", "Add to checklist"), "none", (btn) => opsAddChecklist(todo, meta, btn))
+          quiet(opsTx("체크리스트에 추가", "Add to checklist"), "none", (btn) => opsAddChecklist(todo, meta, btn))
         ),
       };
     }
@@ -87,7 +87,7 @@
     function opsUnreadState(panelId, title) {
       return window.FdaiParts.state("unavailable", {
         title,
-        text: opsTx("문제가 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean that nothing is wrong. Check the connection and try again."),
+        text: opsTx("문제가 없다는 뜻이 아닙니다. 잠시 후 다시 시도해 주세요.", "This does not mean that nothing is wrong. Check the connection and try again."),
         onRetry: () => opsReadAgain(panelId),
       });
     }
@@ -463,7 +463,7 @@
         state.replaceChildren(node);
         if (sum) sum.textContent = text;
       };
-      if (vrUnreadReason) return blank(opsUnreadState("vulnerability-risk", opsTx("위험 목록을 읽지 못했습니다", "The list could not be read")), "");
+      if (vrUnreadReason) return blank(opsUnreadState("vulnerability-risk", opsTx("위험 목록을 불러오지 못했습니다", "The list could not be read")), "");
       if (!vrIsRead()) return blank(window.FdaiParts.loading(10, opsTx("위험 목록을 읽는 중", "Reading the list")), "");
       const rows = vrSorted(vrMatching());
       if (!rows.length) {

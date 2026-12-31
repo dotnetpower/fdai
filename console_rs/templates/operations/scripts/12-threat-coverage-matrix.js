@@ -257,8 +257,8 @@
         if (rows.length) return state.replaceChildren();
         const parts = window.FdaiParts;
         if (tcError) return state.replaceChildren(parts.state("unavailable", {
-          title: tr("위협별 탐지 상태를 읽지 못했습니다", "The threat coverage could not be read"),
-          text: tr("위협이 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean there is no threat. Check the connection and try again."),
+          title: tr("위협별 탐지 상태를 불러오지 못했습니다", "The threat coverage could not be read"),
+          text: tr("위협이 없다는 뜻이 아닙니다. 잠시 후 다시 시도해 주세요.", "This does not mean there is no threat. Check the connection and try again."),
           onRetry: hydrateThreatCoverageMatrix,
         }));
         if (!tcCache) return state.replaceChildren(parts.loading(12, tr("위협별 탐지 상태를 읽는 중", "Reading the threat coverage")));

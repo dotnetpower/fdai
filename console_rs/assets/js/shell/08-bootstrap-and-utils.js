@@ -219,32 +219,6 @@
       }
     }
 
-    // C100-015: Accessible global toast helper with duplicate debounce
-    let lastToastMsg = "";
-    let lastToastAt = 0;
-    window.fdaiToast = function fdaiAccessibleToast(msg) {
-      const said = String(msg || "").trim();
-      const text = typeof window.fdaiV1I18n?.t === "function" ? window.fdaiV1I18n.t(said) : said;
-      if (!text) return;
-      const now = Date.now();
-      if (text === lastToastMsg && (now - lastToastAt) < 800) return;
-      lastToastMsg = text;
-      lastToastAt = now;
-      let el = document.getElementById("fdaiToast");
-      if (!el) {
-        el = document.createElement("div");
-        el.id = "fdaiToast";
-        document.body.appendChild(el);
-      }
-      el.className = "fdai-toast";
-      el.setAttribute("role", "status");
-      el.setAttribute("aria-live", "polite");
-      el.textContent = text;
-      el.hidden = false;
-      window.clearTimeout(window.__fdaiToastTimer);
-      window.__fdaiToastTimer = window.setTimeout(() => { el.hidden = true; }, 3200);
-    };
-
     // C100-013: FdaiUrlState.copyCanonicalLink() helper
     if (window.FdaiUrlState && typeof window.FdaiUrlState.copyCanonicalLink !== "function") {
       window.FdaiUrlState.copyCanonicalLink = async function copyCanonicalLink(extraPatch) {
@@ -629,16 +603,7 @@
 
     // W2-008: Relative time updater engine (30s tick + KST tooltip)
     function formatRelTimeKo(iso) {
-      const ts = Date.parse(String(iso || ""));
-      if (!Number.isFinite(ts)) return "";
-      const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-      if (diffSec < 45) return tUi("방금 전", "just now");
-      const min = Math.floor(diffSec / 60);
-      if (min < 60) return tUi(`${min}분 전`, `${min}m ago`);
-      const hr = Math.floor(min / 60);
-      if (hr < 24) return tUi(`${hr}시간 전`, `${hr}h ago`);
-      const d = Math.floor(hr / 24);
-      return tUi(`${d}일 전`, `${d}d ago`);
+      return window.fdaiTime.ago(iso);
     }
     function refreshRelativeTimes() {
       document.querySelectorAll("[data-live-reltime]").forEach((el) => {
@@ -944,7 +909,7 @@
     window.fdaiSavedViews = {
       list() { return readSavedViews(); },
       save(name, customUrl) {
-        const cleanName = String(name || "").trim() || `${panelFromLocation() || "view"} (${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })})`;
+        const cleanName = String(name || "").trim() || `${panelFromLocation() || "view"} (${window.fdaiTime.clock(Date.now())})`;
         const url = String(customUrl || (location.pathname + location.search));
         const item = {
           id: "sv-" + Date.now().toString(36),
@@ -1012,7 +977,7 @@
         btn.type = "button";
         btn.className = "cs-btn cs-btn-sm";
         btn.setAttribute("aria-expanded", "false");
-        btn.textContent = tUi("컬럼 표시", "Columns");
+        btn.textContent = tUi("열 고르기", "Columns");
         const pop = document.createElement("div");
         pop.className = "fdai-col-picker-pop";
         pop.hidden = true;

@@ -168,7 +168,7 @@
             if (r.status === 401) throw tSite("로그인한 사람을 확인할 수 없습니다. 다시 로그인하세요.", "Your sign-in could not be confirmed. Sign in again.");
             if (r.status === 403) throw tSite("승인 권한이 있어야 합니다. 소유자에게 요청하세요.", "This needs approval rights. Ask an owner of the Console.");
             if (data && data.error === "site_login_scan_already_running") throw tSite("이미 점검하고 있습니다. 끝나면 결과가 나옵니다.", "A check is already running. Its result shows when it is done.");
-            throw tSite("잠시 후 다시 시도하세요.", "Try again shortly.");
+            throw tSite("잠시 후 다시 시도해 주세요.", "Try again shortly.");
           }
           return data;
         });
@@ -181,7 +181,7 @@
         ), false);
       })
       .catch(function (err) {
-        setStatusBar(bar, tSite("점검하지 못했습니다. " + (typeof err === "string" ? err : tSite("잠시 후 다시 시도하세요.", "Try again shortly.")), "The check failed. " + (typeof err === "string" ? err : "Try again shortly.")), true);
+        setStatusBar(bar, tSite("점검하지 못했습니다. " + (typeof err === "string" ? err : tSite("잠시 후 다시 시도해 주세요.", "Try again shortly.")), "The check failed. " + (typeof err === "string" ? err : "Try again shortly.")), true);
       })
       .finally(function () {
         if (btn) {

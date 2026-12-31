@@ -1431,7 +1431,7 @@
       const sizeKb = Math.max(1, Math.round((Number(f.size) || 0) / 1024));
       if (attachmentNameEl) attachmentNameEl.textContent = safeName + " (" + sizeKb.toLocaleString(chatNumberLocale()) + " KB)";
       if (attachmentChipEl) attachmentChipEl.hidden = false;
-      showMicroToast(chatT("파일 첨부됨 (메모리 전용 분석): ", "Attached (in-memory analysis only): ") + safeName);
+      showMicroToast(chatT("파일을 첨부했습니다 (저장하지 않고 분석): ", "Attached (in-memory analysis only): ") + safeName);
       inputEl?.focus();
     }
     attachBtnEl?.addEventListener("click", () => fileInputEl?.click());
@@ -1512,7 +1512,6 @@
       state.streamSeq += 1;
       state.sessionLoadSeq += 1;
       clearTimeout(searchTimer);
-      clearTimeout(state.microToastTimer);
       // W7-076 & W7-083: Clear every tracked setInterval and active streaming timers/readers on pagehide
       if (state.activeIntervals && typeof state.activeIntervals.forEach === "function") {
         Array.from(state.activeIntervals).forEach((id) => untrackChatInterval(id));

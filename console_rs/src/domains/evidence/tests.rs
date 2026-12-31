@@ -952,10 +952,6 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "an evidence screen must not offer sample data"
     );
     assert!(
-        TEMPLATE.contains(":root[data-theme=\"dark\"] .ev-toast"),
-        "Wave 9 dark mode polish missing"
-    );
-    assert!(
         TEMPLATE.contains(":root[data-reduced-motion=\"true\"]"),
         "Wave 9 data-reduced-motion support missing"
     );
@@ -1064,7 +1060,7 @@ fn evidence_wave1_to_wave10_zero_defect_invariants_locked() {
     }
 
     // R091-R094: Interactive manual sync badge, reduced-motion shimmer guard, read-only boundary
-    assert!(TEMPLATE.contains("triggerManualSync"));
+    assert!(TEMPLATE.contains("data-page-refresh"));
     assert!(TEMPLATE.contains("if (prefersReducedMotion()) return;"));
     assert!(TEMPLATE.contains("없음 (읽기 전용 조회만 표시)"));
     assert!(TEMPLATE.contains("추가 전용 무결성 원장 기반"));

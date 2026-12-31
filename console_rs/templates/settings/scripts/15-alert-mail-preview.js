@@ -18,7 +18,7 @@
       const LEVELS = {
         critical: () => [tr("심각", "Critical"), tr("서비스 중단이나 보안 사고처럼 바로 봐야 하는 문제", "Outages and security problems that cannot wait")],
         high: () => [tr("높음", "High"), tr("오늘 안에 확인할 문제", "Problems to look at today")],
-        medium: () => [tr("중간", "Medium"), tr("계획을 세워 고칠 문제", "Problems to plan a fix for")],
+        medium: () => [tr("보통", "Medium"), tr("계획을 세워 고칠 문제", "Problems to plan a fix for")],
         low: () => [tr("낮음", "Low"), tr("참고할 내용", "Good to know")],
       };
       const timingOf = (level) => document.querySelector(`input[name="slMailLevel-${level}"]:checked`)?.value;

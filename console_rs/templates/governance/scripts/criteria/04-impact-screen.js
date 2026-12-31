@@ -461,7 +461,7 @@
       const typing = search.contains(document.activeElement);
       const head = gcEl("div", { className: "fp-toolbar gc-impact-pick" }, search);
       const back = () => { if (typing) search.querySelector("input").focus(); };
-      const wait = gcWaiting(imScreen, st, gcTx("변경 영향을 읽지 못했습니다", "The change impact could not be read"));
+      const wait = gcWaiting(imScreen, st, gcTx("변경 영향을 불러오지 못했습니다", "The change impact could not be read"));
       if (wait) { host.replaceChildren(head, wait); back(); return; }
       const data = st.data;
       if (!data.target_id) {
@@ -479,7 +479,7 @@
           { id: "blastCopyJsonBtn", label: gcTx("분석 결과 복사", "Copy the result"), surface: "copy", run: (btn) => govCopyJsonSafe(imSummary(data), gcTx("변경 영향 분석", "Change impact"), btn) },
           { id: "blastExportCsvBtn", label: gcTx("목록 CSV", "List as CSV"), surface: "download", run: async (btn) => { await imLoadWhole(); govExportRowsCsv(imCsv(), "governance-blast-radius.csv", btn); } },
           { id: "blastExportJsonlBtn", label: gcTx("목록 JSONL", "List as JSONL"), surface: "download", run: async (btn) => { await imLoadWhole(); govExportJsonlSafe(imRows().map((r) => ({ target_id: data.target_id, id: r.id, name: imName(r), hop: r.hop, link_type: r.link_type, resource_type: r.resource_type, parent_id: r.parent_id })), `governance-blast-radius-hop${im.hop}.jsonl`, btn); } },
-          { id: "blastChecklistBtn", label: gcTx("체크리스트 추가", "Add to checklist"), run: (btn) => govAddChecklistItem(gcTx(`변경 전 영향 확인: ${data.target} (리소스 ${gcNum(total)}개)`, `Check the impact before changing ${data.target} (${gcNum(total)} resources)`), { target: data.target_id, risk_class: data.risk_class, total_affected: total }, btn) },
+          { id: "blastChecklistBtn", label: gcTx("체크리스트에 추가", "Add to checklist"), run: (btn) => govAddChecklistItem(gcTx(`변경 전 영향 확인: ${data.target} (리소스 ${gcNum(total)}개)`, `Check the impact before changing ${data.target} (${gcNum(total)} resources)`), { target: data.target_id, risk_class: data.risk_class, total_affected: total }, btn) },
         ]));
       const target = gcEl("section", { className: "fp-card gc-impact-target", "aria-label": gcTx("변경 대상", "Resource to change") },
         gcEl("div", { className: "fp-card-body" }, gcEl("ul", { className: "fp-list" }, gcEl("li", null, parts.row({

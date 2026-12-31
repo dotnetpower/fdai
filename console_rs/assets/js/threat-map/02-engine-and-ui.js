@@ -20,19 +20,11 @@
 
   /* Clock in the console timezone. The date is added when the event is not from today. */
   function tmTime(raw) {
-    var d = raw instanceof Date ? raw : new Date(String(raw || ""));
-    if (isNaN(d.getTime())) return String(raw || "");
-    var zone = tmZoneName();
-    var dayOf = function (x) {
-      return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(x);
-    };
-    var clock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(d);
-    var day = dayOf(d);
-    return day === dayOf(new Date()) ? clock : day.slice(5) + " " + clock.slice(0, 5);
+    return window.fdaiTime?.recent(raw) || String(raw || "");
   }
 
   function tmTimeWithZone(raw) {
-    return tmTime(raw) + (tmZoneName() === "UTC" ? " UTC" : " KST");
+    return tmTime(raw);
   }
 
   var TM_TYPE_TEXT = {
@@ -94,7 +86,7 @@
   }
 
   function tmSeverity(sev) {
-    var t = { critical: ["치명", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(sev || "").toLowerCase()];
+    var t = { critical: ["긴급", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(sev || "").toLowerCase()];
     return t ? tUi(t[0], t[1]) : "";
   }
 
@@ -917,7 +909,7 @@
             : [
                 [tUi("확인이 필요한 탐지", "Needs a check"), countOf(open)],
                 [tUi("해결된 탐지", "Resolved"), countOf(resolved)],
-                [tUi("치명 · 높음", "Critical and high"), countOf(st.highRiskCount)],
+                [tUi("긴급 · 높음", "Critical and high"), countOf(st.highRiskCount)],
                 [tUi("밖에서 들어온 공격", "Attacks from outside"), countOf(st.liveTrajectoryCount)],
                 [tUi("가장 많은 리전", "Regions with the most"), regionsOf(events, "findingCount")]
               ],
@@ -928,7 +920,7 @@
           Object.assign({
             id: "kpi:total",
             badges: [modeBadge],
-            next: sim ? simNext : open > 0 ? tUi("치명 등급 탐지부터 확인하세요.", "Start with the critical detections.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
+            next: sim ? simNext : open > 0 ? tUi("긴급 등급 탐지부터 확인하세요.", "Start with the critical detections.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
             itemsTitle: sim ? tUi("최근 탐지", "Recent detections") : tmListTitle("최근 탐지", "Recent detections", Math.min(8, events.length), st.totalAttacks),
             items: events.slice(0, 8).map(detectionRow)
           }, linkExposure())
@@ -988,28 +980,28 @@
         var severeOpen = severe.filter(function (ev) { return ev.state !== "resolved"; });
         var openCount = Math.max(0, st.highRiskCount - st.highRiskResolvedCount);
         openDetailInspector(
-          tUi("치명·높음 탐지", "Critical and high detections"),
+          tUi("긴급·높음 탐지", "Critical and high detections"),
           now,
           sim
             ? [[tUi("격리를 검토할 예시", "Examples for isolation review"), countOf(st.tierCounts.T1)]]
             : [
-                [tUi("치명", "Critical"), countOf(st.criticalCount)],
+                [tUi("긴급", "Critical"), countOf(st.criticalCount)],
                 [tUi("높음", "High"), countOf(st.highRiskCount - st.criticalCount)],
                 [tUi("가장 많은 리전", "Regions with the most"), regionsOf(severe, "highRiskCount")]
               ],
           sim
             ? tUi("시뮬레이션에서 격리를 검토할 예시 " + countOf(st.tierCounts.T1) + "입니다.", "The simulation has " + countOf(st.tierCounts.T1) + " examples for isolation review.") + simNote
-            : tUi("치명 · 높음 등급 탐지가 " + countOf(st.highRiskCount) + " 있습니다. 이 중 " + countOf(openCount) + "이 아직 열려 있습니다.", "There are " + countOf(st.highRiskCount) + " critical or high detections, and " + countOf(openCount) + " are still open."),
+            : tUi("긴급 · 높음 등급 탐지가 " + countOf(st.highRiskCount) + " 있습니다. 이 중 " + countOf(openCount) + "이 아직 열려 있습니다.", "There are " + countOf(st.highRiskCount) + " critical or high detections, and " + countOf(openCount) + " are still open."),
           null,
           Object.assign({
             id: "kpi:highrisk",
             badges: [modeBadge],
             next: sim ? simNext : severeOpen.length
-              ? tUi("치명 등급부터 원인과 영향을 확인하세요. 격리는 담당자가 승인해야 실행합니다.", "Start with the critical ones and check the cause and the impact. Isolation runs only after a person approves it.")
+              ? tUi("긴급 등급부터 원인과 영향을 확인하세요. 격리는 담당자가 승인해야 실행합니다.", "Start with the critical ones and check the cause and the impact. Isolation runs only after a person approves it.")
               : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
-            itemsTitle: sim ? tUi("치명·높음 탐지 목록", "Critical and high list") : tmListTitle("치명·높음 탐지 목록", "Critical and high list", Math.min(8, severeOpen.length), openCount),
+            itemsTitle: sim ? tUi("긴급·높음 탐지 목록", "Critical and high list") : tmListTitle("긴급·높음 탐지 목록", "Critical and high list", Math.min(8, severeOpen.length), openCount),
             items: (sim ? severe : severeOpen.slice().sort(function (a, b) { return (b.severity === "critical") - (a.severity === "critical"); })).slice(0, 8).map(detectionRow),
-            emptyText: tUi("치명·높음 탐지가 없습니다.", "No critical or high detections.")
+            emptyText: tUi("긴급·높음 탐지가 없습니다.", "No critical or high detections.")
           }, linkExposure())
         );
       } else if (kind === "approval") {
@@ -1028,7 +1020,7 @@
           sim
             ? tUi("시뮬레이션에서 담당자 승인을 기다리는 예시 " + countOf(waitCount) + "입니다.", "The simulation has " + countOf(waitCount) + " examples waiting for approval.") + simNote
             : waitCount === null
-              ? tUi("승인 대기 건수를 읽지 못했습니다.", "The number of waiting approvals could not be read.")
+              ? tUi("승인 대기 건수를 불러오지 못했습니다.", "The number of waiting approvals could not be read.")
               : waitCount > 0
               ? tUi("승인이나 거절을 기다리는 요청이 " + countOf(waitCount) + " 있습니다. 승인하기 전에는 실행하지 않습니다.", countOf(waitCount) + (waitCount === 1 ? " request is" : " requests are") + " waiting for a decision. Nothing runs before the approval.")
               : tUi("지금 승인을 기다리는 요청은 없습니다.", "No request is waiting for approval now."),
@@ -1129,7 +1121,7 @@
         [
           [tUi("살펴보는 리소스", "Resources watched"), counted ? h.resourceCount.toLocaleString("en-US") + tUi("개", "") : h.resources.length + tUi("개 (예시)", " (example)")],
           [tUi("보안 탐지", "Detections"), countOf(found)],
-          [tUi("치명 · 높음", "Critical and high"), st.simulationOn ? "" : countOf(severeCount)],
+          [tUi("긴급 · 높음", "Critical and high"), st.simulationOn ? "" : countOf(severeCount)],
           [tUi("구독", "Subscriptions"), subs.length ? subs.length + tUi("개", "") : ""]
         ],
         st.simulationOn
@@ -1179,7 +1171,7 @@
       }
       if (!st.liveMeasured) {
         overlay.hidden = false;
-        setText("[data-tm-overlay-title]", st.answered ? tUi("보안 탐지를 읽지 못했습니다", "Security detections could not be read") : tUi("불러오는 중", "Loading"));
+        setText("[data-tm-overlay-title]", st.answered ? tUi("보안 탐지를 불러오지 못했습니다", "Security detections could not be read") : tUi("불러오는 중", "Loading"));
         setText("[data-tm-overlay-desc]", st.liveStatusNote || tUi(
           st.answered ? "새로고침을 눌러 다시 시도하세요. 탐지가 0건이라는 뜻이 아닙니다." : "보안 탐지를 읽고 있습니다.",
           st.answered ? "Press Refresh to try again. It does not mean that there are no detections." : "Reading the security detections."
@@ -1330,7 +1322,7 @@
           if (!visible.length) {
             feedBody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--cs-text-soft);padding:18px 10px">' +
               escHtml(isLiveUnmeasured
-                ? (st.answered ? tUi("보안 탐지를 읽지 못했습니다.", "Security detections could not be read.") : tUi("불러오는 중입니다.", "Loading."))
+                ? (st.answered ? tUi("보안 탐지를 불러오지 못했습니다.", "Security detections could not be read.") : tUi("불러오는 중입니다.", "Loading."))
                 : tUi("고른 유형의 최근 탐지가 없습니다.", "No recent detections of the chosen types.")) +
               "</td></tr>";
           } else {
@@ -1401,7 +1393,7 @@
           st.lastAuditSig = auditSig;
           if (!st.auditHistory.length) {
             auditBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--cs-text-soft);padding:14px">' +
-              escHtml(isLiveUnmeasured ? tUi("보안 탐지를 읽지 못했습니다.", "Security detections could not be read.") : tUi("최근 탐지가 없습니다.", "No recent detections.")) + "</td></tr>";
+              escHtml(isLiveUnmeasured ? tUi("보안 탐지를 불러오지 못했습니다.", "Security detections could not be read.") : tUi("최근 탐지가 없습니다.", "No recent detections.")) + "</td></tr>";
           } else {
             auditBody.innerHTML = st.auditHistory.map(function (ev) {
               var srcLabel = ev.srcIp ? (ev.originCode ? (ev.srcIp + " (" + ev.originCode + ")") : ev.srcIp) : tUi("기록 없음", "No record");
@@ -2101,7 +2093,7 @@
             openDetailInspector(
               tUi("위협 탐지 규칙", "Threat detection rules"),
               "",
-              [[tUi("치명", "Critical"), bySev.critical], [tUi("높음", "High"), bySev.high], [tUi("보통", "Medium"), bySev.medium]]
+              [[tUi("긴급", "Critical"), bySev.critical], [tUi("높음", "High"), bySev.high], [tUi("보통", "Medium"), bySev.medium]]
                 .filter(function (kv) { return typeof kv[1] === "number"; })
                 .map(function (kv) { return [kv[0], kv[1].toLocaleString("en-US") + tUi("종", "")]; })
                 .concat(Object.keys(byFramework).map(function (k) { return [k, byFramework[k] + tUi("종", "")]; })),

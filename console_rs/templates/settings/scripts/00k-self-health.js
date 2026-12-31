@@ -11,7 +11,7 @@
   const words = (v) => (v && typeof v === "object" ? (v.day !== undefined ? dayOf(v.day) : v.at !== undefined ? when(v.at) : t(v.ko, v.en)) : v ?? "");
   const when = (secs) => window.fdaiOutboundPaths?.when(secs, true) || "";
   // People record a day, so no time of the day is shown.
-  const dayOf = (secs) => new Intl.DateTimeFormat(t("ko-KR", "en-US"), { dateStyle: "medium" }).format(new Date(secs * 1000));
+  const dayOf = (secs) => window.fdaiTime.day(secs * 1000);
   const seen = (times) => {
     if (!times) return "";
     const [first, last] = times.map(when);
@@ -190,7 +190,7 @@
       const res = await fetch("/api/v1/settings/restore-records", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }).catch(() => null);
       if (!res?.ok) {
         const known = REFUSED[(await res?.json().catch(() => null))?.error];
-        out.textContent = known ? t(...known) : t("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Not saved. Try again in a moment.");
+        out.textContent = known ? t(...known) : t("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Not saved. Try again in a moment.");
         return;
       }
       window.fdaiShowToast?.(t("기록했습니다", "Recorded"));

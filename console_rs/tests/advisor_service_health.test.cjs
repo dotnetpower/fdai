@@ -5,12 +5,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { sharedTime } = require("./shared_time.cjs");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "assets/js/fdai-advisor-inline.js"), "utf8");
 const escapeBlock = src.slice(src.indexOf("const esc ="), src.indexOf("// <adv-display-labels>"));
 const timeBlock = src.slice(src.indexOf("function advLocalTime"), src.indexOf("function retirementLabel"));
 const block = src.slice(src.indexOf("// <adv-service-health>"), src.indexOf("// </adv-service-health>"));
-const render = new Function(`${escapeBlock}; ${timeBlock}; ${block}; return serviceHealthSection;`)();
+const render = new Function("window", `${escapeBlock}; ${timeBlock}; ${block}; return serviceHealthSection;`)({ fdaiTime: sharedTime() });
 
 const event = {
   event_id: "SEC-1",

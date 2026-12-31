@@ -26,8 +26,7 @@
     /** Date and time without the year, for lists. */
     function evShortTime(iso) {
       var d = parseIsoDateSafe(iso);
-      if (!d) return "";
-      return new Intl.DateTimeFormat(evTx("ko-KR", "en-US"), { timeZone: getActiveEvidenceTz() === "UTC" ? "UTC" : "Asia/Seoul", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+      return d ? window.fdaiTime.short(d) : "";
     }
 
     function evWordsOrKind(kind, kindKo, entry, target, ruleId) {
@@ -227,7 +226,7 @@
       var status = livePanelStatus.trace;
       var total = Number(traceAnswer && (traceAnswer.data || {}).correlation_total) || traceCases.length;
       ["evTraceStatCount", "evTraceStatDuration", "evTraceStatComplete"].forEach(function (id, i) {
-        if (status === "not-measured") setTraceFigure(id, evTx("확인 안 됨", "Unknown"), evTx("서버에 연결할 수 없음", "The server cannot be reached"));
+        if (status === "not-measured") setTraceFigure(id, evTx("미측정", "Not measured"), "");
         else if (status === "measured") setTraceFigure(id, i ? "-" : evTx(fmtNum(total) + "건", fmtNum(total)), i ? evTx("고른 작업이 없음", "No work is chosen") : "");
         else setTraceFigure(id, "-", evTx("불러오는 중", "Loading"));
       });
@@ -238,11 +237,21 @@
       host.replaceChildren(!parts ? mk("p", { text: title }) : kind === "loading" ? parts.loading(6) : parts.state(kind, { title: title, text: text, onRetry: onRetry }));
     }
 
+    /** The skeleton stands in the place of the value; its note stays empty. */
+    function evWaitFigure(value, note) {
+      if (!value || note !== evTx("불러오는 중", "Loading")) return;
+      var wait = document.createElement("span");
+      wait.setAttribute("data-wait", "");
+      wait.textContent = note;
+      value.replaceChildren(wait);
+      if (value.nextElementSibling) value.nextElementSibling.textContent = "";
+    }
     function setTraceFigure(id, value, note) {
       var el = document.getElementById(id);
       el.textContent = value;
       el.classList.toggle("is-word", !/\d/.test(value));
       document.getElementById(id + "Note").textContent = note;
+      evWaitFigure(el, note);
     }
 
     function traceLongest(tr) {

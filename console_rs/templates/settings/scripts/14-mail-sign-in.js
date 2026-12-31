@@ -65,7 +65,7 @@
       function statusView() {
         if (!current) return [];
         if (current.request_failed || current.settings_readable === false) {
-          return [mm.notice(tr("메일 연결 설정을 읽지 못했습니다", "Could not read the mail connection"), graph.codeText(current.request_failed ? "request_failed" : "settings_unreadable"), hydrate)];
+          return [mm.notice(tr("메일 연결 설정을 불러오지 못했습니다", "Could not read the mail connection"), graph.codeText(current.request_failed ? "request_failed" : "settings_unreadable"), hydrate)];
         }
         const out = [];
         if (!current.prepared) {

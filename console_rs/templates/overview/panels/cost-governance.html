@@ -1,6 +1,6 @@
 <section class="panel-view" data-parts data-panel-id="cost-governance" data-hub-root="operating-outcomes" data-panel-title="비용 거버넌스" data-panel-summary="이번 달 Azure 비용과 월말 예상, 평소보다 늘어난 서비스, 절약 후보" hidden>
   <div class="fp-toolbar">
-    <div class="seg-group" role="tablist" aria-label="비용 화면 선택" id="ovCostTabs">
+    <div class="fp-tabs" role="tablist" aria-label="비용 화면 선택" id="ovCostTabs">
       <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-cost-surface="overview">개요</button>
       <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cost-surface="efficiency">절약 후보</button>
       <button type="button" role="tab" class="seg-btn" aria-selected="false" data-cost-surface="cases">절감 조치</button>
@@ -9,7 +9,7 @@
     <button type="button" class="ov-active-filter-chip" id="ovCostScopeChip" hidden></button>
     <span class="fp-count" id="ovCostPeriod"></span>
     <div class="cs-action-menu is-end">
-      <button type="button" class="cs-btn" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">더보기</button>
+      <button type="button" class="cs-btn" data-ov-menu-btn data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">더 보기</button>
       <div class="cs-action-menu-pop" role="menu" hidden>
         <button type="button" class="cs-action-menu-item" role="menuitem" id="ovCostChecklistBtn" aria-label="비용 급증 항목 체크리스트 등록">체크리스트 등록</button>
         <button type="button" class="cs-action-menu-item" role="menuitem" id="ovCostSpendCsvBtn" data-action-surface="download" aria-label="비용 내역 CSV 내보내기">비용 내역 CSV 내보내기</button>
@@ -52,7 +52,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr><td colspan="6" class="cell-muted">불러오는 중...</td></tr>
+              <tr><td colspan="6" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
             </tbody>
           </table>
         </div>
@@ -66,7 +66,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr><td colspan="3" class="cell-muted">불러오는 중...</td></tr>
+              <tr><td colspan="3" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
             </tbody>
           </table>
         </div>
@@ -125,7 +125,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="6" class="cell-muted">불러오는 중...</td></tr>
+            <tr><td colspan="6" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
           </tbody>
         </table>
       </div>

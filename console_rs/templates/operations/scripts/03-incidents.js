@@ -1490,7 +1490,7 @@ fi`,
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
-        flashBtnFeedback(ev.currentTarget, "다운로드 ✓", 1600);
+        flashBtnFeedback(ev.currentTarget, "내려받기 ✓", 1600);
         opsPushActivity("shift_handover_download", "incidents");
       } catch (_e) {
         window.__fdaiReportDiag?.("operations", _e);

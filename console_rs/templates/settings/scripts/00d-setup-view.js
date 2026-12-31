@@ -28,14 +28,7 @@
   // Follows the display time zone that the reader chose; the year shows only when it is another year.
   function when(raw) {
     const at = timeOf(raw);
-    if (at == null) return "";
-    const zone = typeof document !== "undefined" ? document.documentElement.getAttribute("data-display-tz") || undefined : undefined;
-    const read = (timeZone) => Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at)).map((p) => [p.type, p.value]));
-    let p;
-    try { p = read(zone); } catch (_e) { p = read(undefined); }
-    const month = "JanFebMarAprMayJunJulAugSepOctNovDec".indexOf(p.month) / 3 + 1;
-    const other = Number(p.year) !== new Date().getFullYear();
-    return t(`${other ? `${p.year}년 ` : ""}${month}월 ${p.day}일 ${p.hour}:${p.minute}`, `${p.month} ${p.day}${other ? `, ${p.year}` : ""} ${p.hour}:${p.minute}`);
+    return at == null ? "" : window.fdaiTime.short(at);
   }
 
   const ms = (v) => (isNum(v) ? `${v < 10 ? Number(v.toFixed(1)) : Math.round(v).toLocaleString("en-US")} ms` : "");
@@ -82,7 +75,7 @@
     cost_management_reader_missing: [["구독의 비용 읽기 권한을 확인하지 못했습니다.", "The cost read permission on the subscription was not confirmed."], ["구독에 비용 읽기 권한이 있는지 확인하세요.", "Check the cost read permission on the subscription."]],
     audit_link_broken: [["앞 기록과 이어지지 않는 운영 이력이 있습니다.", "Some audit records do not link to the record before them."], ["운영 이력 화면에서 끊어진 기록을 확인하세요.", "Find the broken record on the audit screen."]],
     audit_log_empty: [["운영 이력이 아직 없습니다.", "There are no audit records yet."], ["운영 이력이 쌓이면 다음 점검에서 확인합니다.", "The next check will look again once records exist."]],
-    audit_log_unreadable: [["운영 이력 표를 읽지 못했습니다.", "The audit table could not be read."], ["데이터베이스 연결과 읽기 권한을 확인하세요.", "Check the database connection and the read permission."]],
+    audit_log_unreadable: [["운영 이력 표를 불러오지 못했습니다.", "The audit table could not be read."], ["데이터베이스 연결과 읽기 권한을 확인하세요.", "Check the database connection and the read permission."]],
     not_configured: [["아직 설정하지 않았습니다.", "Not set up yet."], ["이 수집기를 쓰려면 연결 정보를 설정하세요.", "Set the connection details to use this collector."]],
   };
 
@@ -172,7 +165,7 @@
       [t("에디션", "Edition"), t(...facts().editionText(inst.edition))],
       [t("설치 버전", "Installed version"), inst.revision || "", t("로컬 실행이라 배포 버전이 없습니다", "A local run has no deployed version")],
       [t("라이선스", "License"), lic.text, t("라이선스 확인 기록이 없습니다", "No license check was recorded")],
-      [t("데이터 보존 정책", "Retention policies"), pol, t("정책 표를 읽지 못했습니다", "The policy table was not read")],
+      [t("데이터 보존 정책", "Retention policies"), pol, t("정책 표를 불러오지 못했습니다", "The policy table was not read")],
       [t("환경 설정 변경 횟수", "Environment settings revision"), num(d.environment_profile && d.environment_profile.revision), t("기록이 없습니다", "No record")],
       [t("연결 도구(MCP) 목록 버전", "Tool (MCP) list revision"), num(d.mcp_catalog && d.mcp_catalog.revision), t("기록이 없습니다", "No record")],
     ];
@@ -390,7 +383,7 @@
 
     const scopeState = !scopeKnown ? "unknown" : entries.length ? "ok" : "check";
     row(4, t("관제할 구독 등록", "Monitored subscriptions"), scopeState, [t("등록됨", "Registered"), t("등록 필요", "Not registered")],
-      scopeState === "ok" ? t(`${num(entries.length)}개 범위를 관제합니다.`, `${num(entries.length)} scopes are monitored.`) : scopeState === "check" ? t("관제할 구독이 없습니다.", "No subscription is monitored.") : t("범위를 읽지 못했습니다.", "The scope could not be read."), {
+      scopeState === "ok" ? t(`${num(entries.length)}개 범위를 관제합니다.`, `${num(entries.length)} scopes are monitored.`) : scopeState === "check" ? t("관제할 구독이 없습니다.", "No subscription is monitored.") : t("범위를 불러오지 못했습니다.", "The scope could not be read."), {
         summary: scopeState === "ok" ? t("FDAI가 지켜보는 구독과 리소스 그룹입니다.", "The subscriptions and resource groups that FDAI watches.") : t("관제할 구독을 등록해야 리소스와 경고를 볼 수 있습니다.", "Register a subscription to see resources and alerts."),
         sections: entries.length ? [{ title: t("관제 범위", "Monitored scope"), count: t(`${entries.length}개`, String(entries.length)), list: entries.map((e) => ({ name: e.resource_group || t("구독 전체", "Whole subscription"), type: e.resource_group ? "resource-group" : "subscription", icon: e.resource_group ? "/azure-icons/resource-groups.svg" : "/azure-icons/subscriptions.svg", sub: e.subscription || e.address })) }] : [],
         next: scopeState === "ok" ? null : { steps: [t("이 화면의 Azure 범위에서 범위 설정을 누르고 구독을 고르세요.", "On this screen, choose Set scope in the Azure scope card and pick a subscription.")] },

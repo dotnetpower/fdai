@@ -139,7 +139,7 @@ async function main() {
     async "impact: unread, empty and partly unread"() {
       let down = true;
       const s = await open("/governance/blast-radius", (url) => (url.pathname.endsWith("/blast-radius") ? (down ? [503, { error: "x" }] : impactAnswer()(url)) : null));
-      check("impact: an unread answer is not an empty one", /읽지 못했습니다[\s\S]*없다는 뜻이 아닙니다/.test(await s.text(`${s.panel} [data-gc-host]`)));
+      check("impact: an unread answer is not an empty one", /불러오지 못했습니다/.test(await s.text(`${s.panel} [data-gc-host]`)));
       down = false;
       await s.page.getByRole("button", { name: "다시 시도" }).first().click();
       check("impact: the retry reads it", await s.until(() => document.querySelector("#blastListCount")?.textContent.includes("661")));
@@ -208,7 +208,7 @@ async function main() {
       check("shares: its address opens it again", (await again.drawer()).length > 80);
       await again.done("shares: link");
       const down = await open("/governance/trust-routing", (url) => (url.pathname.endsWith("/trust-routing") ? [503, {}] : null));
-      check("shares: unread is not zero", (await down.text(`${down.panel} [data-gc-host]`)).includes("읽지 못했습니다") && (await down.page.locator(`${down.panel} .fp-figure`).count()) === 0);
+      check("shares: unread is not zero", (await down.text(`${down.panel} [data-gc-host]`)).includes("불러오지 못했습니다") && (await down.page.locator(`${down.panel} .fp-figure`).count()) === 0);
       await down.done("shares: unread");
       const zero = await open("/governance/trust-routing", (url) => (url.pathname.endsWith("/trust-routing") ? [200, envelope({ total_events: 0, tiers: {}, routes: {}, domain_breakdown: [], recent_events: [] })] : null));
       check("shares: a period without judgments says so", (await zero.text(`${zero.panel} [data-gc-host]`)).includes("이 기간에 판단"));

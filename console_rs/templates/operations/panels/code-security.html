@@ -41,7 +41,7 @@
                     <div class="fp-chips" role="group" aria-label="심각도별 현황">
                       <button type="button" class="fp-chip" id="csFocusChip" aria-pressed="true" hidden></button>
                       <button type="button" class="fp-chip" aria-pressed="true" data-cs-sev="all">전체</button>
-                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="critical">치명</button>
+                      <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="critical">긴급</button>
                       <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="high">높음</button>
                       <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="medium">보통</button>
                       <button type="button" class="fp-chip" aria-pressed="false" data-cs-sev="clear">낮음</button>
@@ -193,7 +193,7 @@
                   <form class="cs-form" id="csPolicyForm" novalidate>
                     <label class="cs-field is-wide"><span>심각한 이슈가 새로 들어온 PR을</span><select aria-label="심각한 이슈가 새로 들어온 PR을" class="cs-select" id="csPolicyMode"><option value="shadow">막지 않고 의견만 남기기</option><option value="enforce">머지를 막기</option></select></label>
                     <div class="cs-form-actions"><button type="submit" class="cs-btn cs-btn-accent" id="csPolicySaveBtn" data-action-surface="none" data-action-risk="write">규칙 저장</button></div>
-                    <p class="ops-note">심각한 이슈는 치명 등급, 실제 공격에 쓰이는 취약점, 비밀 값, 금지 라이선스를 말합니다.</p>
+                    <p class="ops-note">심각한 이슈는 긴급 등급, 실제 공격에 쓰이는 취약점, 비밀 값, 금지 라이선스를 말합니다.</p>
                   </form>
                   <div id="csPolicyFacts"></div>
                 </div>

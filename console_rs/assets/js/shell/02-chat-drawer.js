@@ -662,24 +662,7 @@
     if (chatOpen && !chatFullscreen) hintChatFullscreen();
   }
 
-  function showToast(msg) {
-    let el = document.getElementById("fdaiToast");
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "fdaiToast";
-      el.className = "fdai-toast";
-      el.setAttribute("role", "status");
-      el.setAttribute("aria-live", "polite");
-      document.body.appendChild(el);
-    }
-    el.textContent =
-      window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
-        ? window.fdaiV1I18n.t(msg)
-        : msg;
-    el.hidden = false;
-    window.clearTimeout(window.__fdaiToastTimer);
-    window.__fdaiToastTimer = window.setTimeout(() => { el.hidden = true; }, 2600);
-  }
+  function showToast(msg) { window.fdaiToast?.(msg); }
 
   function openCommandPalette() {
     let bd = document.getElementById("fdaiCmdBackdrop");

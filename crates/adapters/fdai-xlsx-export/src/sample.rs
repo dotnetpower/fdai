@@ -24,7 +24,7 @@ pub fn build_executive_sample_spec(locale: WorkbookLocale) -> WorkbookSpec {
     let health_rows = sample_subscription_health_rows(locale);
     let audit_rows = sample_audit_evidence_rows(locale);
 
-    let critical_token = p("Critical", "치명");
+    let critical_token = p("Critical", "긴급");
     let total_incidents = incidents_rows.len() as f64;
     let critical_count = incidents_rows
         .iter()
@@ -75,7 +75,7 @@ pub fn build_executive_sample_spec(locale: WorkbookLocale) -> WorkbookSpec {
             sheet_name: Some(String::from("Summary")),
             executive_narrative: p(
                 "Across 54 connected Azure subscriptions over the last 30 days, deterministic pre-outage signals prevented 19 potential service disruptions while 3 critical exposure and stability items still require operator action. Verified right-sizing and idle reservation adjustments identify $184,600/yr in annualized savings; 2 legacy subscriptions without FOCUS cost export remain explicitly marked as Not Measured rather than substituted with $0.",
-                "최근 30일간 연결된 54개 Azure 구독을 실시간 감지한 결과, 사전 장애 예방 신호로 19건의 잠재 장애를 선제 차단했으며 현재 즉시 조치가 필요한 치명 항목은 3건입니다. 실측 기반 FinOps 분석으로 연간 $184,600 규모의 비용 절감 기회를 확인했고, FOCUS 비용 내보내기가 미연결된 2개 레거시 구독은 $0으로 가정하지 않고 미측정 상태로 분리 표기했습니다.",
+                "최근 30일간 연결된 54개 Azure 구독을 실시간 감지한 결과, 사전 장애 예방 신호로 19건의 잠재 장애를 선제 차단했으며 현재 즉시 조치가 필요한 긴급 항목은 3건입니다. 실측 기반 FinOps 분석으로 연간 $184,600 규모의 비용 절감 기회를 확인했고, FOCUS 비용 내보내기가 미연결된 2개 레거시 구독은 $0으로 가정하지 않고 미측정 상태로 분리 표기했습니다.",
             ),
             kpi_cards: vec![
                 KpiCardSpec {
@@ -101,7 +101,7 @@ pub fn build_executive_sample_spec(locale: WorkbookLocale) -> WorkbookSpec {
                     target_sheet_id: Some(String::from("incidents_risks")),
                 },
                 KpiCardSpec {
-                    label: p("CRITICAL PRIORITY ITEMS", "치명 우선순위 조치 항목"),
+                    label: p("CRITICAL PRIORITY ITEMS", "긴급 우선순위 조치 항목"),
                     value: KpiValueSource::SheetCountIf {
                         sheet_id: String::from("incidents_risks"),
                         column: 2,
@@ -435,7 +435,7 @@ fn sample_incidents_rows(locale: WorkbookLocale) -> Vec<Vec<CellValue>> {
         vec![
             CellValue::text("SIG-2401"),
             CellValue::text("prod-payments-01"),
-            p("Critical", "치명"),
+            p("Critical", "긴급"),
             p("Exposure & Chain Risk", "노출 · 연계 위험"),
             p("Key Vault public access enabled with over-privileged Managed Identity", "Key Vault 공용 접근 허용 + 과권한 관리 ID 연계"),
             CellValue::text("kv-pay-prod-krc"),
@@ -445,7 +445,7 @@ fn sample_incidents_rows(locale: WorkbookLocale) -> Vec<Vec<CellValue>> {
         vec![
             CellValue::text("SIG-2402"),
             CellValue::text("prod-commerce-01"),
-            p("Critical", "치명"),
+            p("Critical", "긴급"),
             p("Resilience / SLO", "안정성 · SLO"),
             p("AKS worker node ephemeral OS disk usage reached 88.6% (eviction forecast 4h)", "AKS 워커 노드 OS 디스크 사용률 88.6% (4시간 내 축출 예측)"),
             CellValue::text("aks-comm-prod-krc"),
@@ -455,7 +455,7 @@ fn sample_incidents_rows(locale: WorkbookLocale) -> Vec<Vec<CellValue>> {
         vec![
             CellValue::text("SIG-2403"),
             CellValue::text("prod-identity-core"),
-            p("Critical", "치명"),
+            p("Critical", "긴급"),
             p("Exposure & Chain Risk", "노출 · 연계 위험"),
             p("Conditional Access exclusion added to break-glass service principal", "비상 서비스 주체에 조건부 액세스 예외 규칙 추가 감지"),
             CellValue::text("sp-breakglass-ops"),

@@ -23,11 +23,7 @@
     // The clock of the reader, the same way as on the settings screens.
     function when(seconds, long) {
       if (!seconds) return "";
-      const zone = document.documentElement.getAttribute("data-display-tz") || undefined;
-      const en = document.documentElement.lang.toLowerCase().startsWith("en");
-      const shape = { month: en ? "short" : "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", ...(long ? { second: "2-digit" } : {}) };
-      const write = (timeZone) => new Intl.DateTimeFormat(en ? "en-US" : "ko-KR", { ...shape, timeZone }).format(new Date(seconds * 1000));
-      try { return write(zone); } catch (_e) { return write(undefined); }
+      return window.fdaiTime[long ? "exact" : "short"](seconds * 1000);
     }
 
     // What the test saw, and what the owner of the firewall has to change.

@@ -56,8 +56,8 @@
               <p class="page-subtitle" id="activePanelSubtitle">운영에 쓰지 않는 실험 화면 7개를 모은 곳입니다.</p>
             </div>
             <div class="page-head-actions">
-              <span class="cs-badge tone-neutral" id="slLiveStatusBadge" data-ut-title="실험실 실시간 측정 상태" data-ut-body="기록 저장소와 연결되어 있는지 보여 줍니다." data-ut-tone="neutral"><span class="cs-dot"></span>연결 확인 중</span>
-              <button type="button" class="cs-btn cs-btn-sm" id="slLabsRefreshBtn" data-action-surface="none" data-ut-title="실험실 데이터 다시 불러오기" data-ut-body="현재 열린 실험 화면의 최신 관측 기록을 다시 불러옵니다." data-ut-tone="auto">새로고침 ↻</button>
+              <span class="cs-badge tone-neutral" id="slLiveStatusBadge" role="status" data-ut-title="기록 저장소 연결"><span class="cs-dot"></span>연결 확인 중</span>
+              <button type="button" class="cs-btn" id="slLabsRefreshBtn" data-page-refresh data-action-surface="none">새로고침</button>
               <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
             </div>
           </header>
@@ -72,16 +72,6 @@
               <span class="cell-muted sl-live-pulse-meta sl-num-cell" id="slLivePulseMeta">운영 변경 없음</span>
               <button type="button" class="cs-btn cs-btn-sm" id="slLiveProbeRetryBtn" data-action-surface="none" hidden>다시 시도</button>
               <button type="button" class="cs-btn cs-btn-sm" id="slLiveSyncNowBtn" data-action-surface="none" hidden>지금 동기화</button>
-            </div>
-          </div>
-
-          <div class="sl-error-banner" id="slApiErrorBanner" role="alert" hidden>
-            <div class="sl-error-copy">
-              <strong id="slApiErrorTitle">기록을 불러오지 못했습니다</strong>
-              <span id="slApiErrorDesc">기록 저장소 연결을 확인한 뒤 다시 시도하세요.</span>
-            </div>
-            <div class="toolbar-inline">
-              <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slApiRetryBtn" data-action-surface="none">다시 시도</button>
             </div>
           </div>
 
@@ -153,16 +143,14 @@
   </div>
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
-      <div class="drawer-head adv-drawer-head">
-        <div class="adv-drawer-head-top">
-          <div id="fdaiDrawerMeta" class="drawer-meta adv-drawer-badges"></div>
-          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
-          </button>
-        </div>
-        <div class="adv-drawer-title-block">
+      <div class="drawer-head">
+        <div>
           <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
+          <p id="fdaiDrawerMeta" class="drawer-meta"></p>
         </div>
+        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+        </button>
       </div>
       <div class="drawer-body">
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>

@@ -266,6 +266,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "보안 정책 및 런타임 CVE API 응답을 불러오지 못했습니다.": "The security policy and runtime CVE API did not answer.",
   "운영 환경 무영향 · 읽기 전용 격리 공간입니다. 실제 기록만 조회합니다.": "A read-only, isolated area without effect on production. It reads real records only.",
   "로컬 관측 저장소 연결을 확인한 뒤 다시 시도하세요.": "Check the connection to the local observation store and try again.",
+  "로컬 관측 저장소 잠시 후 다시 시도해 주세요.": "Check the connection to the local observation store and try again.",
   "선택한 관측 항목": "Selected observation",
   "이 화면은 실제 관측 기록만 읽기 전용으로 보여 줍니다. 장애 주입은 제공하지 않습니다.": "This screen shows real observation records, read-only. It does not inject faults.",
   "커머스 서비스 흐름과 상태 변경을 관측합니다.": "Observes the commerce service flow and its state changes.",

@@ -358,7 +358,7 @@
         domEl("td", { className: "ops-cell-main" }, domEl("strong", { text: n > 1 ? `${group.name} · ${aqItems(n)}` : a.title }), domEl("small", { text: where })),
         domEl("td", label("심각도", "Severity"), window.FdaiParts.badge(sev.text, sev.tone)),
         domEl("td", { ...label("종류", "Kind"), text: a.kindName }),
-        domEl("td", { ...label("최근 발생", "Latest"), className: "ops-cell-time", text: newest.atMs ? formatEventClockWithDate(newest.at) : opsTx("기록 없음", "Not recorded") }),
+        domEl("td", { ...label("최근 발생", "Latest"), className: "ops-cell-time", text: newest.atMs ? window.fdaiTime.short(newest.atMs) : opsTx("기록 없음", "Not recorded") }),
         domEl("td", label("할 일", "Action"), a.state !== "open"
           ? opsTx(...(AQ_STATE_TEXT[a.state] || AQ_STATE_TEXT.open))
           : n > 1 || a.al.finding ? domEl("span", { className: "ops-note", text: opsTx("열어서 확인", "Open to check") }) : aqAckButton(a.id)));
@@ -420,7 +420,7 @@
         if (got.rows) paintAlertTable(got.rows);
         return;
       }
-      if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림을 읽지 못했습니다", "The alerts could not be read")));
+      if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림을 불러오지 못했습니다", "The alerts could not be read")));
       if (!ready) return blank(window.FdaiParts.loading(10, opsTx("알림을 읽는 중", "Reading the alerts")));
       if (byWork) {
         blank("");
@@ -478,7 +478,7 @@
     const aqPct = (n, pct) => (!Number.isFinite(pct) ? undefined : Number(n) > 0 && pct === 0 ? opsTx("0.1% 미만", "Under 0.1%") : `${pct}%`);
     const aqShare = (n, pct) => `${aqItems(Number(n) || 0)}${Number.isFinite(pct) ? ` (${aqPct(n, pct)})` : ""}`;
 
-    const aqNotMeasuredText = () => opsTx("잦은 알림이 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean that no alert repeats. Check the connection and try again.");
+    const aqNotMeasuredText = () => opsTx("잦은 알림이 없다는 뜻이 아닙니다. 잠시 후 다시 시도해 주세요.", "This does not mean that no alert repeats. Check the connection and try again.");
 
     function aqShow(id, prepare) {
       prepare();
@@ -700,7 +700,7 @@
         const t = m?.total;
         note.className = m ? "fp-figures" : "ops-note";
         note.replaceChildren(...(!m ? [
-          domEl("strong", { text: opsTx("알림 품질 측정 결과를 읽지 못했습니다. ", "The alert quality measurement could not be read. ") }),
+          domEl("strong", { text: opsTx("알림 품질 측정 결과를 불러오지 못했습니다. ", "The alert quality measurement could not be read. ") }),
           aqNotMeasuredText(),
         ] : window.FdaiParts.figures([
           { label: opsTx("반복된 알림", "Repeated alerts"), value: aqPct(t.repeated, t.repeated_pct), note: opsTx(`최근 ${m.days}일 ${Number(t.raised).toLocaleString()}건 중 ${Number(t.repeated).toLocaleString()}건`, `${Number(t.repeated).toLocaleString()} of ${Number(t.raised).toLocaleString()} in ${m.days} days`) },
@@ -717,12 +717,12 @@
         state.replaceChildren(node);
         if (sum) sum.textContent = "";
       };
-      if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림 품질을 읽지 못했습니다", "Alert quality could not be read")));
+      if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림 품질을 불러오지 못했습니다", "Alert quality could not be read")));
       if (!ready) return blank(window.FdaiParts.loading(3, opsTx("알림 품질을 읽는 중", "Reading alert quality")));
       const rows = aqViewMode === "core" ? core : aqViewMode === "signals" ? signals : matched;
       if (!rows.length) {
         const m0 = aqMeasurement();
-        if (aqViewMode === "core" && !m0) return blank(window.FdaiParts.state("unavailable", { title: opsTx("알림 품질 측정 결과를 읽지 못했습니다", "The alert quality measurement could not be read"), text: aqNotMeasuredText(), onRetry: () => opsReadAgain("alert-quality") }));
+        if (aqViewMode === "core" && !m0) return blank(window.FdaiParts.state("unavailable", { title: opsTx("알림 품질 측정 결과를 불러오지 못했습니다", "The alert quality measurement could not be read"), text: aqNotMeasuredText(), onRetry: () => opsReadAgain("alert-quality") }));
         if (aqViewMode === "core" && aqScopeChosen()) return blank(window.FdaiParts.state("empty", { title: opsTx("알림 품질은 전체 범위로만 측정합니다", "Alert quality is measured for every scope together"), text: opsTx("'모든 평가 범위'를 고르면 결과가 나옵니다.", "Choose \"Every scope\" to see the result.") }));
         return blank(window.FdaiParts.state("empty", { title: aqViewMode === "core" && !opsAlertQualityRows.some((r) => r.kind === "core") ? opsTx("반복된 알림이 없습니다", "No alert repeats") : opsTx("조건에 맞는 항목이 없습니다", "Nothing matches") }));
       }

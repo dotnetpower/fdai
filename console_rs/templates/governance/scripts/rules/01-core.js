@@ -35,7 +35,7 @@
     /** "3개" in Korean, "3 rules" or "1 rule" in English. */
     const many = (n, one, plural) => `${num(n)} ${Number(n) === 1 ? one : plural || `${one}s`}`;
     const locale = () => T("ko-KR", "en-US");
-    const when = (t) => new Date(t).toLocaleString(locale(), { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+    const when = (t) => window.fdaiTime.short(t);
     const dayOf = (t) => new Date(t).toLocaleDateString(locale(), { year: "numeric", month: "long", day: "numeric" });
     const today = () => new Date().toLocaleDateString("sv-SE");
     const ago = (ms) => {
@@ -129,7 +129,7 @@
       if (e.code === "setting_not_accepted") return T("이 값은 쓸 수 없습니다. 형식이 다르거나 범위가 너무 넓습니다.", "This value cannot be used. Its format is wrong or it covers too much.");
       if (e.code === "rule_takes_no_exemption") return T("이 규칙은 예외를 등록할 수 없습니다. 규칙을 끄세요.", "This rule takes no exemption. Turn the rule off instead.");
       if (e.code === "rule_has_no_evaluator") return T("검사 방법이 없는 규칙이라 켤 수 없습니다.", "This rule has no check, so it cannot be turned on.");
-      return T("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Not saved. Try again shortly.");
+      return T("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Not saved. Try again shortly.");
     };
     const toast = (text) => (window.fdaiShowToast || window.fdaiToast)?.(text);
     const failed = () => `<div class="rx-list"><div class="rx-empty">${T("자료를 불러오지 못했습니다.", "The data could not be loaded.")} <button type="button" class="rx-btn" data-job="reload">${T("다시 시도", "Try again")}</button></div></div>`;

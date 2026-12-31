@@ -115,7 +115,7 @@ fn tone(severity: &str, lang: MailLang) -> Tone {
     let (label, badge, solid) = match severity.trim().to_ascii_lowercase().as_str() {
         "critical" => (lang.pick("심각", "Critical"), lang.pick("심각도: 심각", "Critical severity"), "#b42318"),
         "high" => (lang.pick("높음", "High"), lang.pick("심각도: 높음", "High severity"), "#b54708"),
-        "medium" => (lang.pick("중간", "Medium"), lang.pick("심각도: 중간", "Medium severity"), "#175cd3"),
+        "medium" => (lang.pick("보통", "Medium"), lang.pick("심각도: 보통", "Medium severity"), "#175cd3"),
         _ => (lang.pick("낮음", "Low"), lang.pick("심각도: 낮음", "Low severity"), "#475467"),
     };
     Tone { label, badge, solid }

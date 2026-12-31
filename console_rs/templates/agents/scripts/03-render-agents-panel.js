@@ -108,7 +108,7 @@
 
         if (list.length === 0) {
           frag.appendChild(createEl("p", {
-            style: "padding:12px;font-size:12.5px;color:var(--cs-text-soft)",
+            style: "padding:12px;font-size:13px;color:var(--cs-text-soft)",
             text: "조건에 일치하는 에이전트가 없습니다."
           }));
         } else if (agState.sort === "activity") {

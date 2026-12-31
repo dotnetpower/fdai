@@ -17,7 +17,7 @@
       border: 1px solid var(--cs-hairline-soft);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
-      font-size: 12.5px;
+      font-size: 13px;
     }
     .ev-hash-row code {
       font-family: var(--cs-font-mono);
@@ -100,7 +100,7 @@
       padding: 8px 14px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       background: var(--cs-bg);
-      font-size: 12.5px;
+      font-size: 13px;
       color: var(--cs-text);
     }
     [aria-busy="true"].ev-busy-surface {
@@ -288,24 +288,18 @@
       min-width: 0;
       max-width: 100%;
     }
-    :root[data-theme="dark"] .ev-toast {
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-    }
     :root[data-theme="dark"] .ev-conv-mark {
       background: color-mix(in srgb, var(--sig-sre) 38%, transparent);
     }
     /* R089: Honor both OS prefers-reduced-motion and Console data-reduced-motion="true" */
     @media (prefers-reduced-motion: reduce) {
-      .ev-toast,
     .ev-wf-row,
     .ev-audit-ratio-seg,
     .ev-busy-surface {
         transition: none !important;
         animation: none !important;
       }
-      .ev-toast { transform: none !important; }
     }
-    :root[data-reduced-motion="true"] .ev-toast,
     :root[data-reduced-motion="true"] .ev-wf-row,
     :root[data-reduced-motion="true"] .ev-audit-ratio-seg,
     :root[data-reduced-motion="true"] .ev-busy-surface {
@@ -495,30 +489,8 @@
       background: color-mix(in srgb, var(--sig-sre) 26%, transparent);
       color: var(--cs-text);
       padding: 0 3px;
-      border-radius: 3px;
+      border-radius: 4px;
       font-weight: 600;
-    }
-    .ev-toast {
-      position: fixed;
-      right: 22px;
-      bottom: 22px;
-      z-index: 160;
-      padding: 10px 15px;
-      border-radius: var(--cs-radius);
-      border: 1px solid var(--cs-hairline);
-      background: var(--cs-card);
-      color: var(--cs-text);
-      box-shadow: var(--cs-shadow-lg, 0 12px 28px rgba(17, 24, 39, 0.18));
-      font-size: 13px;
-      font-weight: 600;
-      opacity: 0;
-      pointer-events: none;
-      transform: translateY(6px);
-      transition: opacity 160ms ease, transform 160ms ease;
-    }
-    .ev-toast.is-visible {
-      opacity: 1;
-      transform: translateY(0);
     }
     #evReportsWb > * {
       min-width: 0;
@@ -586,7 +558,7 @@
       border: 1px solid var(--cs-hairline-soft);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
-      font-size: 15px;
+      font-size: 14px;
       line-height: 1.7;
       color: var(--cs-text);
     }
@@ -613,7 +585,7 @@
       height: 100%;
     }
     .ev-chart-title {
-      font-size: 15px;
+      font-size: 16px;
       font-weight: 700;
       color: var(--cs-text);
       display: flex;
@@ -623,7 +595,7 @@
       flex-wrap: wrap;
     }
     .ev-chart-sub {
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 500;
       color: var(--cs-text-soft);
     }

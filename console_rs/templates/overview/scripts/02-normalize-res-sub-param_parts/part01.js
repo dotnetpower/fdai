@@ -597,7 +597,7 @@
         }
         if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
           navigator.clipboard.writeText(text).then(() => {
-            if (window.fdaiShowToast) window.fdaiShowToast(`${label} 복사 완료`);
+            if (window.fdaiShowToast) window.fdaiShowToast(`복사했습니다: ${label}`);
           }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
         }
       }

@@ -109,8 +109,7 @@
           const badge = document.getElementById("govLiveStatusBadge");
           if (badge) {
             shimmerStream(badge, false);
-            setBadgeEl(badge, "sre", `실시간 동기화 지연 (${gapSec}초) · 클릭해 새로고침`, true);
-            badge.setAttribute("data-ut-tip", `마지막 SSE 펄스 수신 후 ${gapSec}초가 경과했습니다. 클릭하면 현재 거버넌스 화면을 수동 새로고침합니다.`);
+            window.fdaiPageState?.(badge, "late", `마지막으로 새 소식을 받은 지 ${gapSec}초가 지났습니다.`);
           }
         }
       }, 30000));
@@ -317,13 +316,7 @@
       });
       govThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
-    document.getElementById("govLiveStatusBadge")?.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        const pid = activeGovernancePanelId();
-        if (pid) probeGovernanceApi(pid, true);
-      }
-    });
+    window.fdaiPageRefresh = () => (activeGovernancePanelId() === "rules" ? window.fdaiRulesRefresh?.() : probeGovernanceApi(activeGovernancePanelId(), true));
 
     async function prehydrateRemainingLivePanels() {
       if (bgPrehydrateStarted) return;
@@ -352,12 +345,6 @@
           retryPanelBtn.textContent = panelStates.get(targetPid) === "measured" ? "조회 응답 확인" : "연결·측정 미확인";
           window.setTimeout(() => { retryPanelBtn.textContent = orig; }, 1600);
         });
-        return;
-      }
-      const liveBadgeClick = e.target.closest("#govLiveStatusBadge");
-      if (liveBadgeClick) {
-        const pid = activeGovernancePanelId();
-        if (pid) probeGovernanceApi(pid, true);
         return;
       }
       if (e.target.closest("[data-panel-tab], [data-hub-trigger]")) {

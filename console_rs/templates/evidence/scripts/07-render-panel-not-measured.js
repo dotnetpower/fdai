@@ -21,7 +21,8 @@
 
     function renderPanelNotMeasured(panelId, reason) {
       setPanelBusy(panelId, false);
-      var rTxt = reason || "백엔드 또는 DB 응답을 확인할 수 없습니다.";
+      var rTxt = reason || window.fdaiTrouble();
+      window.fdaiPageProblem(panelId, rTxt);
       livePanelStatus[panelId] = "not-measured";
       livePanelReason[panelId] = rTxt;
 
@@ -30,7 +31,7 @@
         auditState.selectedSeq = null;
         setAuditDrawerOpen(false);
         ["evAuditKpiAll", "evAuditKpiApproval", "evAuditKpiAction", "evAuditKpiIntegrity"].forEach(function (id) {
-          applyAuditKpiCard(id, evTx("확인 안 됨", "Unknown"), evTx("서버에 연결할 수 없음", "The server cannot be reached"));
+          applyAuditKpiCard(id, evTx("미측정", "Not measured"), "");
           document.getElementById(id).classList.remove("is-alert");
           document.querySelector("#" + id + " .aud-kpi-val").classList.add("is-word");
         });
@@ -485,10 +486,10 @@
         }
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
           if (moreBtn) moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
-          var errReason = (res && res.data && res.data.reason) || "운영 이력 API 응답 없음";
+          var errReason = window.fdaiTrouble(res);
           if (opts.append || AUDIT_RECORDS.length > 0) {
             setAuditPartialRetryBanner(
-              "일부 운영 이력 조회에 실패했습니다 (" + errReason + "). 기존 표시 목록은 유지됩니다.",
+              evTx("기록을 더 불러오지 못했습니다. ", "Could not load more records. ") + window.fdaiTrouble(res),
               function () { setAuditPartialRetryBanner("", null); fetchLiveAudit(opts); }
             );
           } else if (!opts.fromPulse) {

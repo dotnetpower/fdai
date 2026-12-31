@@ -10,37 +10,15 @@
         return clean.replace(/[._-]+/g, " ");
       }
 
-      function showOvErrorCallout(title, badgeText, badgeTone, desc, statusMeta) {
-        const box = document.getElementById("ovLiveErrorCallout");
-        if (!box) return;
-        const t = document.getElementById("ovLiveErrorTitle");
-        const b = document.getElementById("ovLiveErrorBadge");
-        const d = document.getElementById("ovLiveErrorDesc");
-        const m = document.getElementById("ovLiveErrorStatusMeta");
-        const inlineRetry = document.getElementById("ovLiveInlineRetryBtn");
-        if (t && title) t.textContent = title;
-        if (b && badgeText) setBadgeWithDot(b, `cs-badge ${badgeTone ? "tone-" + badgeTone : ""}`.trim(), badgeText);
-        if (d && desc) d.textContent = desc;
-        if (m) {
-          if (statusMeta) {
-            m.textContent = statusMeta;
-            m.hidden = false;
-          } else {
-            m.textContent = "";
-            m.hidden = true;
-          }
-        }
-        if (inlineRetry) inlineRetry.hidden = false;
-        box.hidden = false;
+      function showOvErrorCallout(title, badgeText, badgeTone, desc) {
+        window.fdaiPageProblem(resolveActivePanelId(), desc || title, {
+          label: badgeText,
+          tone: badgeTone || "neutral",
+        });
       }
 
       function hideOvErrorCallout() {
-        const box = document.getElementById("ovLiveErrorCallout");
-        if (box) box.hidden = true;
-        const m = document.getElementById("ovLiveErrorStatusMeta");
-        if (m) { m.textContent = ""; m.hidden = true; }
-        const inlineRetry = document.getElementById("ovLiveInlineRetryBtn");
-        if (inlineRetry) inlineRetry.hidden = true;
+        window.fdaiPageProblem(resolveActivePanelId(), "");
       }
 
       function applyLivePanelData(panelId, envelope, opts) {
@@ -77,12 +55,12 @@
           return true;
         } catch (_renderErr) {
           /* R080: Graceful Degradation - never crash UI on unexpected partial schema */
-          applyLivePanelEmptyState(panelId, "실측 응답 형식을 해석하는 중 일시 오류가 발생했습니다");
+          applyLivePanelEmptyState(panelId, window.FdaiParts.tx("받은 내용을 화면에 표시하지 못했습니다.", "The answer could not be shown."));
           showOvErrorCallout(
-            "일부 실측 데이터를 안전하게 표시할 수 없습니다",
-            "부분 복구 대기",
-            "sre",
-            "응답 구조 이상으로 화면을 안전하게 미측정 상태로 격리했습니다. [다시 시도]를 눌러 재조회하세요."
+            "",
+            window.FdaiParts.tx("불러오지 못함", "Not loaded"),
+            "sec",
+            window.FdaiParts.tx("받은 내용 일부를 화면에 표시하지 못했습니다. 다시 시도해 주세요.", "Part of the answer could not be shown. Please try again.")
           );
           return false;
         } finally {
@@ -206,16 +184,11 @@
             else c.setAttribute("aria-busy", String(Boolean(busy)));
           });
         };
-        const refreshBtn = document.getElementById("ovLiveRefreshBtn");
         if (!silent) {
           setPanelBusy(true);
           if (panelId === "dashboard") {
             const wKo = ovPeriodLabelKo(activeDashWindow || "15m").replace(/^최근\s*/, "");
             setScatterGlLoading(true, `${wKo} 실시간 관측 데이터를 불러오는 중...`);
-          }
-          if (refreshBtn) {
-            refreshBtn.disabled = true;
-            refreshBtn.textContent = "갱신 중…";
           }
           if (banner) {
             banner.setAttribute("data-hydration-state", "loading");
@@ -235,10 +208,6 @@
         if (!silent) {
           setPanelBusy(false);
           if (panelId === "dashboard") setScatterGlLoading(false);
-          if (refreshBtn) {
-            refreshBtn.disabled = false;
-            refreshBtn.textContent = "새로고침";
-          }
         }
 
         if (!res.ok || !res.data) {
@@ -246,25 +215,11 @@
           lastHydratedUrl = "";
           lastHydratedAt = 0;
           const isTimeout = Boolean(res && (res.timedOut || res.status === 408));
-          const isServerErr = Boolean(res && res.status >= 500);
-          const errHeadline = isTimeout
-            ? "실시간 운영 기록 조회 시간이 초과되었습니다 (12초)"
-            : isServerErr
-              ? `운영 서비스 응답 일시 오류 (${res.status})`
-              : "운영 데이터 저장소 연결을 확인할 수 없습니다";
-          const errDesc = isTimeout
-            ? "응답 지연으로 요청을 안전하게 중단했습니다. 예제나 0으로 대체하지 않고 미측정 상태로 유지합니다."
-            : "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]를 누르세요.";
-          applyLivePanelEmptyState(panelId, `${errHeadline} (미측정)`);
-          setBadgeWithDot(badge, "cs-badge tone-sre", isTimeout ? "응답 없음" : "연결 오류");
-          const statusCodeTxt = res && res.status ? `HTTP ${res.status}` : (isTimeout ? "TIMEOUT(12s)" : "NETWORK_ERR");
-          showOvErrorCallout(
-            errHeadline,
-            isTimeout ? "시간 초과" : (isServerErr ? `HTTP ${res.status}` : "연결 끊김"),
-            "sre",
-            errDesc,
-            `응답 상태: ${statusCodeTxt} · 대상 패널: ${panelId} · 시각: ${new Date().toLocaleTimeString()}`
-          );
+          const errHeadline = window.FdaiParts.tx("불러오지 못했습니다", "Could not load this");
+          const errDesc = window.fdaiTrouble(res);
+          applyLivePanelEmptyState(panelId, errDesc);
+          window.fdaiPageState(badge, "off");
+          showOvErrorCallout(errHeadline, window.FdaiParts.tx("불러오지 못함", "Not loaded"), "sec", errDesc, "");
           setBottomTickerMessage(errDesc, isTimeout ? "응답 지연" : "미측정", "cs-badge tone-sre");
           if (banner) {
             banner.setAttribute("data-hydration-state", "error");
@@ -355,32 +310,30 @@
             window.location.replace("/access-required");
             return;
           }
-          const st = env.upstream_status ? `HTTP ${env.upstream_status}` : "401";
-          applyLivePanelEmptyState(panelId, `로그인 필요 (${st}) · 실측 데이터 보호됨`);
+          applyLivePanelEmptyState(panelId, window.fdaiTrouble({ status: 401 }));
           setBadgeWithDot(badge, "cs-badge tone-human", "로그인 필요");
           showOvErrorCallout(
-            `Microsoft Entra ID 다시 로그인이 필요합니다 (${st})`,
+            "",
             "로그인 필요",
             "human",
-            "인증이 복구될 때까지 운영 지표를 미측정 상태로 보호합니다."
+            window.fdaiTrouble({ status: 401 })
           );
           setBottomTickerMessage(
-            `다시 로그인이 필요합니다(${st}). 인증 확인 전까지 운영 수치를 표시하지 않습니다.`,
+            window.fdaiTrouble({ status: 401 }),
             "로그인 필요",
             "cs-badge tone-human"
           );
         } else {
-          const reason = env.reason ? ` (${env.reason})` : "";
-          applyLivePanelEmptyState(panelId, `실측 수집기 오프라인 또는 미구성${reason}`);
-          setBadgeWithDot(badge, "cs-badge", "미측정");
+          applyLivePanelEmptyState(panelId, window.FdaiParts.tx("아직 모은 자료가 없습니다.", "Nothing has been collected yet."));
+          window.fdaiPageState(badge, "off");
           showOvErrorCallout(
-            "연결된 실측 수집기가 없거나 오프라인 상태입니다",
-            "미측정",
             "",
-            `실측 데이터가 수집되지 않아 0이나 예제 값으로 대체하지 않았습니다${reason}. 수집기 연동을 설정하세요.`
+            window.FdaiParts.tx("아직 데이터 없음", "No data yet"),
+            "neutral",
+            window.FdaiParts.tx("아직 모은 자료가 없습니다. 연동 화면에서 수집 상태를 확인해 주세요.", "Nothing has been collected yet. Check the collection on the integrations screen.")
           );
           setBottomTickerMessage(
-            `실측 수집기가 오프라인 또는 미구성 상태입니다${reason}. 예제 데이터나 0으로 대체하지 않고 미측정 상태로 표시합니다.`,
+            window.FdaiParts.tx("아직 모은 자료가 없습니다.", "Nothing has been collected yet."),
             "미측정",
             "cs-badge"
           );
@@ -711,7 +664,7 @@
         } else if (isStale) {
           /* R079: Honest freshness warning when sync is stale >= 90s */
           const mins = Math.max(1, Math.floor(ageSec / 60));
-          nextText = `마지막 동기화 ${ovHumanize.localClock(refTs)} (KST) · ${mins}분 경과: 새로고침 권장`;
+          nextText = `${mins}분 동안 새 내용을 받지 못했습니다. 새로고침을 눌러 주세요.`;
           if (!ovStaleWarnActive) {
             ovStaleWarnActive = true;
             setBadgeWithDot(stateBadge, "cs-badge tone-sre", "갱신 지연");

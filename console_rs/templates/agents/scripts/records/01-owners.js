@@ -144,7 +144,7 @@
         }, { id: "hoIncompleteOnlyBtn", "aria-pressed": String(ow.openOnly) });
         box.replaceChildren(...[
           gcEl("div", { className: "rc-progress", role: "img", "aria-label": gcTx(`${checks.length}개 중 ${done}개 확인`, `${done} of ${checks.length} checked`) }, gcEl("span", { style: `width:${(done / checks.length) * 100}%` })),
-          gcEl("p", { className: "gc-note" }, gcTx(`${checks.length}개 중 ${done}개 확인`, `${done} of ${checks.length} checked`), saved ? gcTx(` · 마지막 확인 ${gcWhen(saved)}`, ` · last checked ${gcWhen(saved)}`) : ""),
+          gcEl("p", { className: "gc-note" }, gcTx(`${checks.length}개 중 ${done}개 확인`, `${done} of ${checks.length} checked`), saved ? gcTx(` · 마지막 확인 ${gcShort(saved)}`, ` · last checked ${gcShort(saved)}`) : ""),
           gcEl("ul", { className: "rc-checks" }, shown.map((c) => {
             const input = gcEl("input", { type: "checkbox", "data-ow-check": c.id, on: { change: (ev) => setCheck(c.id, ev.target.checked) } });
             input.checked = c.done;
@@ -175,7 +175,7 @@
       if (status === 403) return gcTx("승인 권한이 있어야 담당자를 바꿀 수 있습니다. 소유자에게 요청하세요.", "Only a person with approval rights can change an owner. Ask an owner of the Console.");
       if (code === "duplicate_primary_and_backup") return gcTx("주 담당자와 백업은 서로 달라야 합니다.", "The owner and the backup have to be different people.");
       if (code === "invalid_primary_steward") return gcTx("주 담당자 이름을 두 글자 이상 입력하세요.", "Enter an owner name of at least two characters.");
-      return gcTx("저장하지 못했습니다. 잠시 후 다시 시도하세요.", "It could not be saved. Try again shortly.");
+      return gcTx("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "It could not be saved. Try again shortly.");
     }
     async function owSave(names, person, onStep) {
       for (let i = 0; i < names.length; i += 1) {
@@ -355,7 +355,7 @@
     function owDraw(st) {
       const parts = window.FdaiParts;
       const host = owScreen.host();
-      const wait = gcWaiting(owScreen, st, gcTx("담당자 기록을 읽지 못했습니다", "The owners could not be read"));
+      const wait = gcWaiting(owScreen, st, gcTx("담당자 기록을 불러오지 못했습니다", "The owners could not be read"));
       if (wait) { host.replaceChildren(wait); return; }
       owReadPeople();
       if (!liveSummaryCache && !ow.askedWork) { ow.askedWork = true; probePanelEndpoint("agents"); }
@@ -389,8 +389,8 @@
       const list = rcListCard({
         title: gcTx("에이전트별 담당자", "Owner of each agent"),
         end: gcMore([
-          { id: "hoShiftPkgBtn", label: gcTx("교대 인수인계 문서 다운로드", "Download the handover document"), surface: "download", run: owDocument },
-          { id: "hoExportCsvBtn", label: gcTx("담당자 목록 CSV 다운로드", "Download the owners as CSV"), surface: "download", run: () => exportCsvSafe("fdai-agents-handover.csv", [gcTx("에이전트", "Agent"), gcTx("역할", "Role"), gcTx("주 담당자", "Owner"), gcTx("백업 담당자", "Backup"), gcTx("배정 상태", "State"), gcTx("답이 없을 때", "Without an answer")], owShown().map((r) => [r.name, agentRoleText(r.agent), r.primary, r.backup, gcT(OW_STATES[r.state].name), owContact(r.contact)])) },
+          { id: "hoShiftPkgBtn", label: gcTx("교대 인수인계 문서 내려받기", "Download the handover document"), surface: "download", run: owDocument },
+          { id: "hoExportCsvBtn", label: gcTx("담당자 목록 CSV 내려받기", "Download the owners as CSV"), surface: "download", run: () => exportCsvSafe("fdai-agents-handover.csv", [gcTx("에이전트", "Agent"), gcTx("역할", "Role"), gcTx("주 담당자", "Owner"), gcTx("백업 담당자", "Backup"), gcTx("배정 상태", "State"), gcTx("답이 없을 때", "Without an answer")], owShown().map((r) => [r.name, agentRoleText(r.agent), r.primary, r.backup, gcT(OW_STATES[r.state].name), owContact(r.contact)])) },
           { id: "hoCopyEscBtn", label: gcTx("비상 연락 요약 복사", "Copy the contact summary"), surface: "copy", run: (btn) => copyText(owContactLines(owShown()), gcTx("비상 연락 요약", "Contact summary"), btn) },
           { id: "hoBulkChecklistBtn", label: gcTx("미배정 담당자 항목을 체크리스트에 추가", "Add the open owners to the checklist"), run: () => owTodo() },
         ]),

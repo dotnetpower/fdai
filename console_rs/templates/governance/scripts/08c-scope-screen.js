@@ -204,7 +204,7 @@
         const tr = document.createElement("tr");
         const td = document.createElement("td");
         td.colSpan = 6;
-        td.append(!total ? parts.state("unavailable", { text: scopeTx("리소스 그룹을 읽지 못했습니다.", "The resource groups could not be read."), onRetry: () => probeGovernanceApi("scope", true) })
+        td.append(!total ? parts.state("unavailable", { text: scopeTx("리소스 그룹을 불러오지 못했습니다.", "The resource groups could not be read."), onRetry: () => probeGovernanceApi("scope", true) })
           : total.length ? parts.state("empty", { title: scopeTx("조건에 맞는 리소스 그룹이 없습니다", "No resource group matches") })
             : parts.state("empty", { title: scopeTx("읽은 리소스 그룹이 없습니다", "No resource group was read yet"), text: scopeTx("구독을 등록하면 다음 수집 때 나타납니다.", "Register a subscription. Its groups appear after the next collection.") }));
         if (total?.length) td.append(parts.button({ label: scopeTx("필터 초기화", "Clear the filters"), onClick: clearScopeFilters }));
@@ -226,7 +226,7 @@
         cell("", scopeCount(g.resource_count));
         cell("", parts.badge(scopeReadText(g), g.monitored === true ? "live" : "neutral"));
         cell("", parts.badge(scopeChangeText(g), g.changeable === true ? "human" : "neutral"));
-        cell("cell-muted", g.last_observed_at ? hTimestamp(g.last_observed_at) : scopeTx("기록 없음", "No record"));
+        cell("cell-muted", g.last_observed_at ? window.fdaiTime.short(g.last_observed_at) : scopeTx("기록 없음", "No record"));
         return parts.drawer.bindRow(tr, () => openScopeGroup(g, tr));
       }));
       if (pager && typeof window.fdaiRenderTablePager === "function") {
@@ -356,11 +356,11 @@
         wireScopeScreen();
         drawScopeFigures(!notMeasured);
         document.getElementById("scopeMissingCard").hidden = true;
-        if (notMeasured) document.getElementById("scopeDraftSub").replaceChildren(mkEl("option", { value: "" }, scopeTx("구독을 읽지 못했습니다", "Subscriptions could not be read")));
+        if (notMeasured) document.getElementById("scopeDraftSub").replaceChildren(mkEl("option", { value: "" }, scopeTx("구독을 불러오지 못했습니다", "Subscriptions could not be read")));
         document.getElementById("scopeFilterLiveStatus").textContent = "";
         const td = document.createElement("td");
         td.colSpan = 6;
-        td.append(notMeasured ? window.FdaiParts.state("unavailable", { text: scopeTx("관리 대상 범위를 읽지 못했습니다.", "The managed scope could not be read."), onRetry: () => probeGovernanceApi("scope", true) }) : window.FdaiParts.loading(6));
+        td.append(notMeasured ? window.FdaiParts.state("unavailable", { text: scopeTx("관리 대상 범위를 불러오지 못했습니다.", "The managed scope could not be read."), onRetry: () => probeGovernanceApi("scope", true) }) : window.FdaiParts.loading(6));
         const tr = document.createElement("tr");
         tr.append(td);
         document.querySelector("#tbl-scope tbody").replaceChildren(tr);

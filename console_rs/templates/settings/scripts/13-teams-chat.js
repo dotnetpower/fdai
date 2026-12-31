@@ -54,7 +54,7 @@
         : !state.writable ? t("소유자(Owner)만 바꿀 수 있습니다.", "Only an Owner can change this.") : "");
     } catch (_error) {
       state = { problem: true };
-      say(t("상태를 읽지 못했습니다. 화면을 새로 고치세요.", "The state could not be read. Reload the page."), "bad");
+      say(t("상태를 불러오지 못했습니다. 화면을 새로 고치세요.", "The state could not be read. Reload the page."), "bad");
     }
     render();
   }
@@ -75,7 +75,7 @@
     busy = false;
     if (!answer?.ok) {
       say([401, 403].includes(answer?.status) ? t("소유자(Owner) 권한으로 로그인해야 바꿀 수 있습니다.", "Sign in with the Owner role to change this.")
-        : t("저장하지 못했습니다. 잠시 뒤 다시 하세요.", "Not saved. Try again in a moment."), "bad");
+        : t("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Not saved. Try again in a moment."), "bad");
       return render();
     }
     await load();

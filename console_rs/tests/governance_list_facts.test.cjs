@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { sharedTime } = require("./shared_time.cjs");
 
 const dir = path.join(__dirname, "../templates/governance/scripts");
 const names = [
@@ -14,7 +15,8 @@ const names = [
   "govIsPythonId", "govIsPythonVersion", "govIsPythonFile", "govIsScheduleName", "govIsMachineId", "govIsCron", "govLastRequest",
 ];
 const facts = vm.runInNewContext(
-  `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`
+  `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`,
+  { window: { fdaiTime: sharedTime() } },
 );
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
@@ -68,7 +70,7 @@ test("a Python task is held to the limits of Core before it is sent", () => {
 });
 
 test("only a due minute counts as a run that was asked for", () => {
-  assert.equal(facts.govLastRequest("2026-01-02T02:30:00+00:00"), "2026-01-02 02:30 UTC");
-  assert.equal(facts.govLastRequest("2026-01-02T11:30:00+09:00"), "2026-01-02 02:30 UTC");
+  assert.equal(facts.govLastRequest("2026-01-02T02:30:00+00:00"), "2026년 1월 2일 11:30");
+  assert.equal(facts.govLastRequest("2026-01-02T11:30:00+09:00"), "2026년 1월 2일 11:30");
   ["2026-01-02T02:30:12.345+00:00", "2026-01-02T02:30:00.25+00:00", null, "", "soon"].forEach((v) => assert.equal(facts.govLastRequest(v), ""));
 });

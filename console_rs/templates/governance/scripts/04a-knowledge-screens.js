@@ -201,7 +201,7 @@
         row: (d) => documentRow(d, () => [
           knowCell("종류", "Kind", knowKind(d.collection)),
           knowCell("연결된 대상", "Applies to", docTargetName(d) || d.onto.slice(0, 2).join(", ") || knowTx("없음", "None")),
-          knowCell("고친 시각", "Changed", d.updatedMs ? new Date(d.updatedMs).toLocaleDateString(docIsEn() ? "en-US" : "ko-KR") : knowTx("기본 제공", "Built in")),
+          knowCell("고친 시각", "Changed", d.updatedMs ? window.fdaiTime.day(d.updatedMs) : knowTx("기본 제공", "Built in")),
         ]),
       });
     }
@@ -286,7 +286,7 @@
         summary,
         facts: user ? [
           [knowTx("버전", "Version"), d.version],
-          [knowTx("마지막으로 고친 시각", "Last changed"), d.updatedMs ? new Date(d.updatedMs).toLocaleString(docIsEn() ? "en-US" : "ko-KR") : ""],
+          [knowTx("마지막으로 고친 시각", "Last changed"), d.updatedMs ? window.fdaiTime.exact(d.updatedMs) : ""],
           [knowTx("고친 사람", "Changed by"), d.updatedBy],
           [knowTx("원본 파일", "Original file"), d.originalFilename],
           [knowTx("찾은 관계", "Relationships found"), knowUnit(d.distillation?.causal_edge_count)],

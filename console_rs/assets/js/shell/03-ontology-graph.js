@@ -358,7 +358,7 @@
             const r = parseInt(el.getAttribute("data-hop-ring") || "1", 10);
             el.style.opacity = r <= hop ? "1" : "0.22";
           });
-          showToast(`${hop}-Hop 영향 범위 시뮬레이션 표시 중`);
+          showToast(`${hop}단계까지의 영향 범위를 표시합니다.`);
         });
       });
       const selectNode = (el) => {
@@ -497,7 +497,7 @@
         const done = Array.from(all).filter((x) => x.checked).length;
         const prog = root.querySelector("[data-handover-progress]");
         if (prog) prog.textContent = `${done} / ${all.length} 완료`;
-        showToast(`인수인계 체크리스트 업데이트 (${done}/${all.length} 완료)`);
+        showToast(`인수인계 체크리스트를 저장했습니다. (${done}/${all.length} 완료)`);
       });
     });
     document.querySelectorAll(".hm-cell[data-hm-info]").forEach((cell) => {

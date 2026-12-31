@@ -417,10 +417,10 @@
           ));
         } else {
           const errCode = (resp && (resp.error || (resp.data && resp.data.error))) || `HTTP ${res.status}`;
-          showLocalToast(delibT(`피드백 저장 실패: ${errCode}`, `Failed to save feedback: ${errCode}`));
+          showLocalToast(delibT(`피드백을 저장하지 못했습니다: ${errCode}`, `Failed to save feedback: ${errCode}`));
         }
       } catch (_) {
-        showLocalToast(delibT("피드백 저장 실패: 네트워크 연결을 확인하세요", "Failed to save feedback: network error"));
+        showLocalToast(delibT("피드백을 저장하지 못했습니다. 네트워크 연결을 확인하세요.", "Failed to save feedback: network error"));
       } finally {
         if (triggerBtn) triggerBtn.disabled = false;
       }

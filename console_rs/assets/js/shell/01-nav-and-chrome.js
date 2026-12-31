@@ -18,12 +18,33 @@
     let reading = 0;
     let screen = "";
     let quiet = 0;
-    const endFirstRead = () => root.removeAttribute("data-first-read");
+    // Words that say "wait" are drawn as a skeleton (fdai-console-standard.css), so that every screen waits in one way.
+    const WAITS = /^(?:[^.0-9]{0,24} )?(?:불러오는 중|조회 중|(?:상태|연결|데이터) 확인 중|확인 중)(?:입니다)?(?:\.{1,3}|…)?$|^(?:Loading|Checking)\b.{0,40}$/;
+    const waitWords = new MutationObserver(() => markWaits());
+    function markWaits() {
+      document.querySelectorAll(".panel-view [data-waits]").forEach((e) => { if (e.children.length || !WAITS.test(e.textContent.trim())) e.removeAttribute("data-waits"); });
+      const texts = document.createTreeWalker(document.querySelector(".panel-view:not([hidden])") || root, NodeFilter.SHOW_TEXT);
+      for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+        const e = n.parentElement;
+        if (n.data.length < 60 && WAITS.test(n.data.trim()) && !e.children.length && !e.matches("button") && !e.closest("svg, option, .cs-badge, .cs-status-inline, [data-wait], [data-waits]")) e.setAttribute("data-waits", e.closest("td, li, .live-note, .cs-empty-state") ? "rows" : "");
+      }
+    }
+    const endFirstRead = () => {
+      root.removeAttribute("data-first-read");
+      waitWords.disconnect();
+      document.querySelectorAll("[data-waits]").forEach((e) => e.removeAttribute("data-waits"));
+    };
+    /* What nothing has written after all this time is unknown, and must not look as if it still came. */
+    const endWaits = () => document.querySelectorAll("[data-wait]").forEach((e) => e.replaceWith(e.dataset.wait === "rows"
+      ? tUi("불러오지 못했습니다. 새로고침을 눌러 주세요.", "Could not load this. Please press Refresh.")
+      : tUi("미측정", "Not measured")));
     function followFirstRead(answer) {
       if (screen !== location.pathname) {
         screen = location.pathname;
         root.setAttribute("data-first-read", "");
-        setTimeout(((at) => () => { if (screen === at) endFirstRead(); })(screen), FIRST_READ_MS);
+        waitWords.observe(root, { childList: true, characterData: true, subtree: true });
+        markWaits();
+        setTimeout(((at) => () => { if (screen === at) { endFirstRead(); endWaits(); } })(screen), FIRST_READ_MS);
       }
       reading += 1;
       clearTimeout(quiet);

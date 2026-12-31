@@ -413,7 +413,7 @@ fn record(data: &Value, services: &[Value], lookup: &EvidenceLookup) -> LookupRe
         .filter(|(_, n)| *n > 0)
         .collect();
     // The vulnerability screen calls the worst ones urgent.
-    result.totals.extend(severity_totals(("", ""), &result.groups).map(|(ko, en)| (ko.replace("치명적", "긴급"), en)));
+    result.totals.extend(severity_totals(("", ""), &result.groups));
     result
 }
 

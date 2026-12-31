@@ -146,7 +146,7 @@
       ? P.parts().state("empty", { title: t("조건에 맞는 메모가 없습니다", "No note matches") })
       : P.parts().state("empty", { title: t("저장한 메모가 없습니다", "No notes yet"), text: t("정기 작업 시간이나 주의할 점처럼, 다음 담당자가 알아야 할 내용을 남겨 두세요. AI 채팅도 답할 때 함께 봅니다.", "Write down what the next person should know, such as regular jobs or things to watch out for. The AI chat uses the notes in its answers.") });
     empty.id = "slMemoryEmpty";
-    empty.append(filtered() && all.length ? button(t("필터 지우기", "Clear filters"), "", ["data-sl-memory-reset", ""]) : button(t("첫 메모 남기기", "Write the first note"), "cs-btn-accent", ["data-sl-memory-new", ""]));
+    empty.append(filtered() && all.length ? button(t("필터 초기화", "Clear filters"), "", ["data-sl-memory-reset", ""]) : button(t("첫 메모 남기기", "Write the first note"), "cs-btn-accent", ["data-sl-memory-new", ""]));
     box.replaceChildren(empty);
   }
 
@@ -208,7 +208,7 @@
     const modal = byId("slMemModalRetCount");
     if (modal) modal.textContent = answer() ? t(`${num(rows.length)}개`, num(rows.length)) : t("미측정", "Not measured");
     if (!rows.length) {
-      const cell = el("td", "cell-muted", answer() ? t("정한 보관 규칙이 없습니다.", "No rule is set.") : t("보관 규칙을 읽지 못했습니다.", "The rules could not be read."));
+      const cell = el("td", "cell-muted", answer() ? t("정한 보관 규칙이 없습니다.", "No rule is set.") : t("보관 규칙을 불러오지 못했습니다.", "The rules could not be read."));
       cell.colSpan = 4;
       return body.replaceChildren(el("tr", "", cell));
     }
@@ -228,7 +228,7 @@
     byId("slMemoryCompactionSummary").textContent = answer() ? notes(rows.length) : "";
     box.replaceChildren(rows.length
       ? P.parts().list(rows.map((c) => ({ badge: P.parts().badge(word(MERGE, c.state) || t("기록됨", "Recorded"), "neutral"), title: target(c), sub: kindName(c.scope), end: P.when(c.created_at) })))
-      : P.parts().state("empty", { title: answer() ? t("합친 메모가 없습니다", "No notes were merged") : t("기록을 읽지 못했습니다", "The records could not be read") }));
+      : P.parts().state("empty", { title: answer() ? t("합친 메모가 없습니다", "No notes were merged") : t("기록을 불러오지 못했습니다", "The records could not be read") }));
   }
 
   function drawFigures() {

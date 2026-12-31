@@ -304,7 +304,7 @@ mod tests {
             alert("high", policy, "a"),
         ];
         let mail = render_digest_mail(&digest(MailLang::Ko, &alerts));
-        assert_eq!(mail.subject, "[FDAI 모음] 새 알림 6건 - 높음 5, 중간 1");
+        assert_eq!(mail.subject, "[FDAI 모음] 새 알림 6건 - 높음 5, 보통 1");
         assert_eq!(mail.text.matches("Secure transfer should be enabled").count(), 1);
         assert!(mail.text.contains("리소스 4개: a, b, c 외 1개"));
         assert!(mail.text.find("Secure transfer") < mail.text.find("Slow query"));
@@ -318,7 +318,7 @@ mod tests {
     fn what_stays_has_a_list_of_its_own_and_can_be_the_whole_mail() {
         let (fresh, stays) = ([alert("medium", "Slow query", "db-1")], [alert("high", "Open port", "nsg-1"), alert("high", "Open port", "nsg-2")]);
         let both = render_digest_mail(&DigestMail { standing: &stays, ..digest(MailLang::Ko, &fresh) });
-        assert_eq!(both.subject, "[FDAI 모음] 새 알림 1건 - 중간 1");
+        assert_eq!(both.subject, "[FDAI 모음] 새 알림 1건 - 보통 1");
         assert!(both.text.find("Slow query") < both.text.find("아직 남아 있는 문제 2건"));
         assert!(both.text.contains("리소스 2개: nsg-1, nsg-2") && both.html.contains("처음 발견"));
         let only = render_digest_mail(&DigestMail { standing: &stays, ..digest(MailLang::Ko, &[]) });

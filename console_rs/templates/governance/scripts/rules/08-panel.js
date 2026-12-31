@@ -43,7 +43,7 @@
     const noticeScope = (e) => {
       const it = e.affected || {}, subs = (e.subscriptions || []).map((id) => ({ id, name: T("이름을 읽지 못한 구독", "Subscription without a recorded name") }));
       const hits = (it.resources || []).map((r) => { const p = r.ref.split("/"); return { id: r.ref, name: p[p.length - 1], group: p[2] || "", type: p.length > 5 ? `${p[4]}/${p[5]}` : "" }; });
-      const none = { none: T("Azure가 영향받는 리소스를 알려 주지 않았습니다.", "Azure did not say which resources are affected."), restricted: T("Azure가 리소스를 보여 주지 않았습니다. 별도 권한이 있어야 볼 수 있습니다.", "Azure did not show the resources. An extra Azure role is needed to see them.") }[it.resource_state] || T("리소스 목록을 읽지 못했습니다.", "The list of resources could not be read.");
+      const none = { none: T("Azure가 영향받는 리소스를 알려 주지 않았습니다.", "Azure did not say which resources are affected."), restricted: T("Azure가 리소스를 보여 주지 않았습니다. 별도 권한이 있어야 볼 수 있습니다.", "Azure did not show the resources. An extra Azure role is needed to see them.") }[it.resource_state] || T("리소스 목록을 불러오지 못했습니다.", "The list of resources could not be read.");
       const away = Number(it.outside_count) || 0;
       return placeList(T(`영향받는 구독 ${subs.length}개`, `Affected subscriptions: ${subs.length}`), subs, subs.length)
         + part(T("영향받는 서비스", "Affected services"), (it.services || []).map(esc).join(", ")) + part(T("영향받는 지역", "Affected regions"), (it.regions || []).map(esc).join(", ") + (it.region_count > (it.regions || []).length ? T(` 외 ${it.region_count - it.regions.length}곳`, ` and ${it.region_count - it.regions.length} more`) : ""))

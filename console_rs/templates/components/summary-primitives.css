@@ -58,7 +58,7 @@
 }
 
 .cs-kpi-label {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--cs-text-soft);
   white-space: nowrap;
@@ -81,7 +81,7 @@
 }
 
 .cs-kpi-val {
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.2;
   color: var(--cs-text);
@@ -311,7 +311,7 @@
 }
 
 .cs-subrail-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--cs-text);
   margin: 0;
@@ -334,7 +334,7 @@
   color: var(--cs-text-soft);
   cursor: pointer;
   list-style: none;
-  border-radius: 5px;
+  border-radius: 6px;
   user-select: none;
 }
 
@@ -377,7 +377,7 @@
   background: transparent;
   color: var(--cs-text);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;

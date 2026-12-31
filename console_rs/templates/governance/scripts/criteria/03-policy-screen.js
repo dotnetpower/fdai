@@ -112,7 +112,7 @@
     function plDraw(st) {
       const host = plScreen.host();
       const parts = window.FdaiParts;
-      const wait = gcWaiting(plScreen, st, gcTx("변경 정책을 읽지 못했습니다", "The change policies could not be read"));
+      const wait = gcWaiting(plScreen, st, gcTx("변경 정책을 불러오지 못했습니다", "The change policies could not be read"));
       if (wait) { host.replaceChildren(wait); return; }
       const data = st.data;
       const all = data.standard_templates;
@@ -123,7 +123,7 @@
         { id: "govChgCopyMdBtn", label: gcTx("요약 복사", "Copy summary"), surface: "copy", run: (btn) => govCopyMarkdownSafe(plSummaryLines(data).join("\n"), gcTx("변경 정책 요약", "Summary of the change policies"), btn) },
         { id: "govChgExportJsonlBtn", label: gcTx("목록 내려받기", "Download the list"), surface: "download", run: (btn) => govExportJsonlSafe(rows, "governance-change-policies.jsonl", btn) },
         { id: "govChgCopySummaryBtn", label: gcTx("요약 데이터 복사", "Copy summary data"), surface: "copy", run: (btn) => govCopyJsonSafe({ mode_filter: pl.mode, safeguards_required: data.seven_safeguards, standard_templates: rows }, gcTx("변경 정책 요약", "Summary of the change policies"), btn) },
-        { id: "govChgChecklistBtn", label: gcTx("체크리스트 추가", "Add to checklist"), run: (btn) => govAddChecklistItem(gcTx(`표준 변경 ${rows.length}건의 안전장치 확인`, `Check the safeguards of ${rows.length} standard changes`), { mode: pl.mode, visible_templates: rows.length }, btn) },
+        { id: "govChgChecklistBtn", label: gcTx("체크리스트에 추가", "Add to checklist"), run: (btn) => govAddChecklistItem(gcTx(`표준 변경 ${rows.length}건의 안전장치 확인`, `Check the safeguards of ${rows.length} standard changes`), { mode: pl.mode, visible_templates: rows.length }, btn) },
         { id: "govChgPrintBtn", label: gcTx("인쇄", "Print"), run: () => govPrintView(gcTx("변경 정책 · 표준 카탈로그", "Change policies and standard changes")) },
       ]);
       const none = parts.state("empty", { title: all.length ? gcTx("조건에 맞는 표준 변경이 없습니다", "No standard change matches") : gcTx("표준 변경이 없습니다", "There is no standard change") });

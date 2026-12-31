@@ -117,7 +117,7 @@ async function run(harness) {
           facts: Math.max(0, ...Array.from(panel.querySelectorAll("#fdaiDrawerBody dl, #fdaiDrawerBody .ov-dr-stat-grid")).filter(visible).map((el) => el.querySelectorAll("dt, .ov-dr-stat").length)),
           accent: Array.from(panel.querySelectorAll(".drawer-foot .fdai-btn-accent, .drawer-foot .cs-btn-primary, .drawer-foot .cs-btn-accent")).filter(visible).length,
           footButtons: Array.from(panel.querySelectorAll(".drawer-foot button, .drawer-foot a")).filter(visible).map((el) => el.id),
-          boundaryNotes: Array.from(panel.querySelectorAll(".ov-drawer-boundary-note")).filter(visible).length,
+          head: Array.from(panel.querySelectorAll(".drawer-head :is(.drawer-title, .drawer-meta)")).map((el) => el.id),
           jumpVisible: visible(jump),
           jumpMerged: jump ? jump.getAttribute("data-drawer-merged") : null,
           item: new URL(location.href).searchParams.get("item"),
@@ -133,7 +133,7 @@ async function run(harness) {
       check("a sidebar stays short: at most four steps, two summary lines, six facts in one group and three links in the body",
         blocks.steps <= 4 && blocks.summaryLines <= 2 && blocks.facts <= 6 && blocks.bodyLinks <= 3, blocks);
       check("footer has one primary action, then ask-chat and close", blocks.accent === 1 && blocks.footButtons.join(",") === "fdaiDrawerJump,fdaiDrawerAskChat,fdaiDrawerDismiss", blocks.footButtons);
-      check("read-only boundary note is shown once", blocks.boundaryNotes === 1, blocks.boundaryNotes);
+      check("the state stands under the title", blocks.head.join(",") === "fdaiDrawerTitle,fdaiDrawerMeta", blocks.head);
       check("one closed disclosure holds the references", blocks.detailsCount === 1 && blocks.detailsOpen[0] === false && blocks.hasRefs && !blocks.refsVisible, blocks);
       check("desktop is a modal overlay dialog", g.mode === "overlay" && g.ariaModal === "true" && g.role === "dialog", g);
       check("desktop has no horizontal overflow", g.docOverflowX <= 0 && g.bodyOverflowX <= 0, g);

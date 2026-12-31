@@ -42,7 +42,7 @@
         <div class="ag-live-chip-wrap" id="agLiveChipWrap">
           <button type="button" class="ag-live-chip" id="agLivePulseBanner" role="status" aria-live="polite" aria-pressed="false" data-ut-title="클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑">
             <span class="ag-pulse-dot is-live" id="agLivePulseDot" aria-hidden="true"></span>
-            <span class="ag-live-chip-text" id="agLivePulseText">실시간 동기화 확인 중</span>
+            <span class="ag-live-chip-text" id="agLivePulseText">실시간 동기화</span>
             <span class="ag-live-chip-meta" id="agLivePulseMeta"></span>
           </button>
           <div class="ag-live-popover" id="agLivePopover" role="region" aria-label="최근 에이전트 실시간 알림 3건">
@@ -59,7 +59,7 @@
       <div class="ag-filter-row is-end">
         <span id="agTableColPickerSlot" class="ag-col-picker-slot"></span>
         <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" data-action-surface="chat" aria-label="에이전트 현황 요약 채팅으로 열기">현황 요약 질문</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" data-action-surface="download" aria-label="에이전트 현황 목록 다운로드">현황 다운로드</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" data-action-surface="download" aria-label="에이전트 현황 목록 내려받기">현황 내려받기</button>
       </div>
     </div>
 
@@ -71,8 +71,8 @@
         <span class="ag-obs-seq" id="agObsSeq">#-</span>
       </div>
       <div class="ag-obs-lanes">
-        <span class="ag-obs-lane" id="agObsArmLane"><span class="ag-obs-lane-k">빠른 확인</span><span class="ag-obs-lane-v" id="agObsArmMeta">확인 중</span></span>
-        <span class="ag-obs-lane" id="agObsArgLane"><span class="ag-obs-lane-k">전체 확인</span><span class="ag-obs-lane-v" id="agObsArgMeta">확인 중</span></span>
+        <span class="ag-obs-lane" id="agObsArmLane"><span class="ag-obs-lane-k">빠른 확인</span><span class="ag-obs-lane-v" id="agObsArmMeta"><span data-wait>불러오는 중</span></span></span>
+        <span class="ag-obs-lane" id="agObsArgLane"><span class="ag-obs-lane-k">전체 확인</span><span class="ag-obs-lane-v" id="agObsArgMeta"><span data-wait>불러오는 중</span></span></span>
       </div>
       <div class="ag-obs-right">
         <div class="ag-obs-spark" id="agObsSpark" aria-label="최근 자산 확인 추이"></div>
@@ -247,7 +247,7 @@
             </tr>
           </thead>
           <tbody id="agTableBody">
-            <tr><td colspan="6" style="text-align:center;color:var(--cs-text-soft);padding:14px">에이전트 목록을 불러오는 중입니다.</td></tr>
+            <tr><td colspan="6" style="text-align:center;color:var(--cs-text-soft);padding:14px"><span data-wait="rows">불러오는 중</span></td></tr>
           </tbody>
         </table>
       </div>

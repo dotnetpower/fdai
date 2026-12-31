@@ -581,7 +581,7 @@
     const f = $("agFind"); f.placeholder = T("이름, IP, 주소 범위 검색", "Search names, IPs, ranges"); f.setAttribute("aria-label", f.placeholder);
     const e = btn(`cs-btn cs-btn-sm${S.edit ? " is-active" : ""}`, () => { S.edit = !S.edit; S.item = ""; S.picked.clear(); note = ""; draw(true); }, T("묶음 고치기", "Correct groups")); e.setAttribute("aria-pressed", String(S.edit));
     const p = btn("cs-btn cs-btn-sm", () => { S.path = !S.path; S.edit = false; put(true); draw(); }, S.path ? T("구성도로 돌아가기", "Back to the map") : T("연결 경로 찾기", "Find a path"));
-    const m = el("details", "gov-filter-popover", el("summary", "", T("더보기", "More")));
+    const m = el("details", "gov-filter-popover", el("summary", "", T("더 보기", "More")));
     const copy = (b, t) => navigator.clipboard?.writeText(t).then(() => { const o = b.textContent; b.textContent = T("복사했습니다", "Copied"); setTimeout(() => { b.textContent = o; }, 1400); });
     const rows = () => (s ? s.ids : services().flatMap((x) => x.ids)).map((i) => `- ${name(i)} (${kindOf(i)}): ${svcName(R.services.get(R.of.get(i)))}, ${rgName(i)}`).join("\n");
     const b1 = btn("cs-btn cs-btn-sm", () => copy(b1, rows()), T("리소스 목록 복사", "Copy the resource list"));

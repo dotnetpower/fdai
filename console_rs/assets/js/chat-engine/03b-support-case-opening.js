@@ -72,7 +72,7 @@
     };
     const failureCopy = {
       timeout: t(`${limitSeconds}초 안에 응답이 오지 않아 요청을 중단했습니다.`, `No response arrived within ${limitSeconds} seconds, so the request was stopped.`),
-      busy: t("다른 초안 요청이 처리 중입니다. 잠시 후 다시 시도하세요.", "Another draft request is in progress. Try again shortly."),
+      busy: t("다른 초안 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.", "Another draft request is in progress. Try again shortly."),
       rejected: t("서버가 이 요청을 받아들이지 않았습니다. 권한이나 대화 길이를 확인하세요.", "The server did not accept this request. Check your permission or the conversation length."),
       unavailable: t("초안 서비스를 지금 사용할 수 없습니다.", "The draft service is unavailable right now."),
       invalid: t("응답에 초안이 없어 검토 화면을 열 수 없습니다.", "The response had no draft, so the review screen cannot open."),

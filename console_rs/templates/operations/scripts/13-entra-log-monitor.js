@@ -57,11 +57,11 @@
         revoked_secret: ["만료 · 폐기된 암호 사용", "Expired or revoked secret in use"],
       };
       const REASON = {
-        graph_token_unavailable: ["Microsoft Graph에 로그인하지 못해 기록을 읽지 못했습니다.", "The records could not be read because the Microsoft Graph sign-in failed."],
-        graph_permission_denied: ["Microsoft Graph 읽기 권한이 없어 기록을 읽지 못했습니다.", "The records could not be read because the Microsoft Graph read permission is missing."],
+        graph_token_unavailable: ["Microsoft Graph에 로그인하지 못해 기록을 불러오지 못했습니다.", "The records could not be read because the Microsoft Graph sign-in failed."],
+        graph_permission_denied: ["Microsoft Graph 읽기 권한이 없어 기록을 불러오지 못했습니다.", "The records could not be read because the Microsoft Graph read permission is missing."],
         no_live_snapshot_yet: ["아직 한 번도 수집하지 않았습니다. '지금 수집 · 재분석'을 누르세요.", "Nothing has been collected yet. Select Collect and analyze now."],
         signin_protocol_unavailable: ["로그인 기록 일부만 읽었습니다. 비밀번호를 앱에 직접 보내는 로그인(ROPC)이나 비대화형 로그인은 놓칠 수 있습니다. Entra 로그인 로그를 Log Analytics로 보내면 모두 확인합니다.", "Only part of the sign-in log was read. Sign-ins that hand the password to an app (ROPC) or that are non-interactive can be missed. Send the Entra sign-in logs to Log Analytics to check all of them."],
-        graph_query_failed: ["일부 기록을 읽지 못했습니다. 아래 숫자는 읽은 기록만 센 것입니다.", "Some records could not be read. The numbers below count only the records that were read."],
+        graph_query_failed: ["일부 기록을 불러오지 못했습니다. 아래 숫자는 읽은 기록만 센 것입니다.", "Some records could not be read. The numbers below count only the records that were read."],
       };
       const PAGE = 10;
       const state = { plane: "all", severity: "all", window: "7d", page: 1, grouped: true, snapshot: null, failed: null, run: 0 };
@@ -401,7 +401,7 @@
         const perms = unread(data) ? list(data.setup_guidance?.required_permissions) : [];
         box.className = "ops-notice";
         box.replaceChildren(
-          domEl("strong", { text: known ? opsPair(known) : partial ? opsPair(REASON.graph_query_failed) : tr("기록을 읽지 못했습니다.", "The records could not be read.") }),
+          domEl("strong", { text: known ? opsPair(known) : partial ? opsPair(REASON.graph_query_failed) : tr("기록을 불러오지 못했습니다.", "The records could not be read.") }),
           ...(unread(data) ? [domEl("p", { text: tr(`FDAI 실행 ID나 로그인한 계정에 Microsoft Graph 읽기 권한 ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All", "Policy.Read.All"]).join(", ")}을 주면 기록을 읽습니다.`, `Give the FDAI identity or the signed-in account the Microsoft Graph read permissions ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All", "Policy.Read.All"]).join(", ")}.`) })] : [])
         );
       }

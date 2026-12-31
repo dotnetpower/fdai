@@ -572,7 +572,7 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
         "actHeatmapFilterChip",
         "visibleLimit",
         "cs-stepper",
-        "cs-subtabs",
+        "fp-tabs",
     ] {
         assert!(
             html.contains(needle),

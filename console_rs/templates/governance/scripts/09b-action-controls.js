@@ -108,10 +108,10 @@
           case "invalid_request":
             return tr("입력한 내용을 확인하세요.", "Check what you entered.");
           case "agent_runtime_unavailable":
-            return tr("Core의 에이전트가 실행 중이 아닙니다. 잠시 후 다시 시도하세요.", "The agents in Core are not running. Try again shortly.");
+            return tr("Core의 에이전트가 실행 중이 아닙니다. 잠시 후 다시 시도해 주세요.", "The agents in Core are not running. Try again shortly.");
           default:
             if (/^core_/.test(code)) return mm.unavailableText(code);
-            return tr(`콘솔 서버에 요청하지 못했습니다. (${code})`, `The request to the console server failed. (${code})`);
+            return window.fdaiTrouble();
         }
       }
 
@@ -414,7 +414,7 @@
               el("span", { text: hResourceType(draft.resource_type) }), " · ",
               el("span", { text: tr(`심각도 ${hSeverity(draft.severity)}`, `Severity: ${draft.severity}`) }), " · ",
               el("span", { text: tr(`사례 ${num(draft.evidence)}건`, `Cases: ${num(draft.evidence)}`) }), " · ",
-              el("span", { text: hTimestamp(draft.created_at) }))),
+              el("span", { text: window.fdaiTime.short(draft.created_at) }))),
           el("div", { cls: "mm-stack act-pick" }, el("label", { for: select.id, text: tr("적용할 조치", "Action to apply") }), select),
           compared, actions);
       }
@@ -471,7 +471,7 @@
           el("div", { cls: "mm-stack" },
             el("strong", { cls: "mm-mono", text: rule.rule_id }),
             el("span", { text: effect }),
-            el("span", { cls: "mm-muted", text: tr(`켠 시각: ${hTimestamp(rule.active_since)}`, `In use since ${hTimestamp(rule.active_since)}`) })),
+            el("span", { cls: "mm-muted", text: tr(`켠 시각: ${window.fdaiTime.short(rule.active_since)}`, `In use since ${window.fdaiTime.short(rule.active_since)}`) })),
           actions);
       }
       function renderLearned() {
@@ -717,7 +717,7 @@
         const waiting = gates === undefined && !controls && !problem;
         const empty = () => (waiting ? kit.loading(5)
           : rows.length ? kit.state("empty", { title: tr("조건에 맞는 조치가 없습니다", "No action matches") })
-            : problem || gates === null ? kit.state("unavailable", { title: tr("조치 목록을 읽지 못했습니다", "The actions could not be read"), text: problem ? problemText(problem) : "", onRetry: () => { loadAll(true); probeGovernanceApi(PANEL, true); } })
+            : problem || gates === null ? kit.state("unavailable", { title: tr("조치 목록을 불러오지 못했습니다", "The actions could not be read"), text: problem ? problemText(problem) : "", onRetry: () => { loadAll(true); probeGovernanceApi(PANEL, true); } })
               : kit.state("empty", { title: tr("등록된 조치가 없습니다", "No action is registered") }));
         list.replaceChildren(...(slice.length ? slice.map(rowNode) : [empty()]));
         if (focused) list.querySelector(`[data-promo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
@@ -846,7 +846,7 @@
         const what = nameOf(entry.action_kind);
         const target = entry.target && entry.target !== entry.action_kind
           ? (entry.action_kind.startsWith("governance.python_") ? pythonTaskName(entry.target) : nameOf(entry.target)) : "";
-        return { what, target, time: hTimestamp(entry.created_at) || entry.time || "" };
+        return { what, target, time: window.fdaiTime.short(entry.created_at) || entry.time || "" };
       }
       const historyId = (entry) => `change-${entry.created_at}-${entry.action_kind}`;
       function historyItem(entry) {
@@ -884,7 +884,7 @@
           return { title: target || what, sub: [target && what, who(entry), entry.detail].filter(Boolean).join(" · "), end: time, onOpen: (node) => openChange(entry, node) };
         });
         host.replaceChildren(gates === undefined ? kit.loading(3)
-          : gates === null ? kit.state("unavailable", { title: tr("바뀐 기록을 읽지 못했습니다", "The changes could not be read"), onRetry: () => probeGovernanceApi(PANEL, true) })
+          : gates === null ? kit.state("unavailable", { title: tr("바뀐 기록을 불러오지 못했습니다", "The changes could not be read"), onRetry: () => probeGovernanceApi(PANEL, true) })
             : kit.list(rows, { page: 8, empty: tr("아직 바뀐 기록이 없습니다", "Nothing has been changed yet") }));
       }
       function renderLinks() {

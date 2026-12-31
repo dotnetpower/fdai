@@ -17,7 +17,7 @@
 }
 .mm-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
 .mm-tiers dt { color: var(--cs-text-soft); }
-.mm-tiers dd strong { font-size: 1.6em; font-variant-numeric: tabular-nums; }
+.mm-tiers dd strong { font-size: var(--fp-text-figure-narrow); font-variant-numeric: tabular-nums; }
 .mm-list > li { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--cs-hairline); min-width: 0; }
 .mm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .mm-fix-link { justify-self: start; }

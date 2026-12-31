@@ -927,7 +927,7 @@
           priority: "warn",
           badge: "보안 경고",
           tone: "sec",
-          text: `코드 보안 스캔에서 취약점 이슈 ${sig.code_security_findings.toLocaleString()}건이 검출되었습니다. 치명·높음 항목을 우선 분류하세요.`,
+          text: `코드 보안 스캔에서 취약점 이슈 ${sig.code_security_findings.toLocaleString()}건이 검출되었습니다. 긴급·높음 항목을 우선 분류하세요.`,
           href: "/operations/code-security",
           linkText: "보안 취약점",
         });
@@ -1208,7 +1208,7 @@
     download: {
       pos: "leading",
       haspopup: null,
-      metaKo: "파일 다운로드 · 운영 리소스 미변경",
+      metaKo: "파일 내려받기 · 운영 리소스 미변경",
       metaEn: "Downloads a file · no resource changes",
       bodyKo: "현재 데이터를 로컬 파일로 내려받습니다. 운영 리소스는 변경하지 않습니다.",
       bodyEn: "Saves the current data as a local file without modifying resources.",
@@ -1355,7 +1355,7 @@
     // 3. Dropdown / Menu toggle
     if (
       el.getAttribute("aria-haspopup") === "menu" ||
-      /^(더보기|컬럼|세부 필터|표시 열|More|Columns)(\s*[▾▼])?$/i.test(txt)
+      /^(더 보기|열|세부 필터|표시 열|More|Columns)(\s*[▾▼])?$/i.test(txt)
     ) {
       return "menu";
     }
@@ -1364,7 +1364,7 @@
     if (tag === "a" && el.hasAttribute("download")) return "download";
     if (
       !/(가져오기|불러오기|Import|Upload|업로드)/i.test(txt) &&
-      /(내보내기|다운로드|CSV|JSONL|PDF|\.md\b|CycloneDX|Export\b|Download\b)/i.test(txt)
+      /(내보내기|내려받기|CSV|JSONL|PDF|\.md\b|CycloneDX|Export\b|Download\b)/i.test(txt)
     ) {
       return "download";
     }

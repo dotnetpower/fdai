@@ -90,7 +90,7 @@
       height: 100%;
     }
     .ov-ring-val {
-      font-size: 22px;
+      font-size: 24px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
       color: var(--cs-text);
@@ -130,10 +130,10 @@
       border: 1px solid var(--cs-hairline-strong, var(--cs-hairline));
       background: var(--cs-surface, var(--cs-card));
       color: var(--cs-text);
-      border-radius: var(--cs-radius-sm, 3px);
+      border-radius: var(--cs-radius-sm, 4px);
       height: 32px;
       padding: 0 11px;
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 600;
       white-space: nowrap;
       box-shadow: var(--cs-ctl-shadow);
@@ -387,7 +387,7 @@
       gap: 8px;
       background: color-mix(in srgb, var(--cs-card) 82%, transparent);
       backdrop-filter: blur(2px);
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 500;
       color: var(--cs-text);
     }
@@ -472,7 +472,7 @@
     .panel-view[data-panel-id="dashboard"] .ov-rel-age:not(:empty) {
       display: block;
       color: var(--cs-text-soft);
-      font-size: 11.5px;
+      font-size: 12px;
     }
     [data-theme="dark"] .ov-kind-rg { color: #38bdf8; }
     [data-theme="dark"] .ov-kind-compute { color: #34d399; }
@@ -488,9 +488,6 @@
     .panel-view[aria-busy="true"] {
       opacity: 0.92;
       transition: opacity 140ms ease;
-    }
-    #ovLiveErrorCallout {
-      margin: 0 0 12px;
     }
     .panel-view[data-panel-id="operating-outcomes"] .kpi-grid {
       display: grid;
@@ -820,7 +817,7 @@
       border-radius: var(--cs-radius-sm);
       background: var(--cs-shade);
       color: var(--cs-text);
-      font-size: 12.5px;
+      font-size: 13px;
     }
     .ov-live-bar {
       display: flex;
@@ -833,7 +830,7 @@
       border-radius: var(--cs-radius-sm);
       background: var(--cs-card);
       color: var(--cs-text-soft);
-      font-size: 12.5px;
+      font-size: 13px;
     }
     .ov-live-bar[hidden] {
       display: none;
@@ -1045,7 +1042,6 @@
       .hub-tabs,
       .subtab-bar,
       #ovLiveHydrationBanner,
-      #ovLiveErrorCallout,
       #ovBottomTickerBar,
       .ov-res-filters,
       .cs-action-menu,
@@ -1527,7 +1523,7 @@
     .ov-dash-top .kpi-card:hover { border-color: var(--cs-hairline-strong); background: var(--cs-hover-tint); }
     .ov-dash-top .kpi-card > .cs-act-ico { display: none; }
     .ov-dash-top .kpi-val { font-size: 30px; line-height: 1.15; }
-    .ov-dash-top .kpi-val small { font-size: 15px; font-weight: 500; color: var(--cs-text-soft); }
+    .ov-dash-top .kpi-val small { font-size: 14px; font-weight: 500; color: var(--cs-text-soft); }
     .ov-dash-top .kpi-foot { padding: 0; border: 0; }
     .ov-dash-top .kpi-card.is-alert .kpi-foot { color: var(--sig-sre-text); }
 
@@ -1692,7 +1688,7 @@
       .ov-gl-zoom-btn { min-width: 44px; }
       .ov-strip-head { gap: 8px; padding-left: 10px; white-space: nowrap; }
       .ov-wa > .ov-dash-card-head { flex-wrap: nowrap; }
-      .ov-wa > .ov-dash-card-head > :first-child { font-size: 15px; white-space: nowrap; }
+      .ov-wa > .ov-dash-card-head > :first-child { font-size: 14px; white-space: nowrap; }
     }
     @media (max-width: 720px) {
       body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) #ovGlobalSubFilter { flex: 1 1 100%; width: 100%; }
@@ -1801,7 +1797,7 @@
     .ov-res-crumbs > button:hover { background: var(--cs-hover-tint); }
     .ov-res-crumbs > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ov-res-crumbs img { width: 18px; height: 18px; }
-    #ovResStatStrip.is-key > .fp-chip:not([data-res-quick="all"])::before { content: ""; width: 9px; height: 9px; margin-right: 6px; border-radius: 3px; background: var(--ov-res-dot, var(--cs-text-soft)); display: inline-block; }
+    #ovResStatStrip.is-key > .fp-chip:not([data-res-quick="all"])::before { content: ""; width: 9px; height: 9px; margin-right: 6px; border-radius: 4px; background: var(--ov-res-dot, var(--cs-text-soft)); display: inline-block; }
     .ov-res-map { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; height: clamp(440px, calc(100vh - 385px), 900px); }
     .ov-res-map[hidden] { display: none; }
     .ov-res-map:has(> .ov-res-side[hidden]) { grid-template-columns: minmax(0, 1fr); height: auto; }

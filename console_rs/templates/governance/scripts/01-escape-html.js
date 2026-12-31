@@ -958,44 +958,23 @@
     function govReadFailureText(reason) {
       const code = String(reason || "");
       if (code === "database_not_configured") return "콘솔이 데이터베이스에 연결되어 있지 않습니다. 설정의 시스템 상태 진단에서 연결을 확인하세요.";
-      if (code === "database_read_failed") return "데이터베이스에서 읽지 못했습니다. 잠시 뒤 다시 시도하고, 계속되면 설정의 시스템 상태 진단을 확인하세요.";
-      if (code.includes("unreachable")) return "운영 서비스에 연결하지 못했습니다. 잠시 뒤 다시 시도하고, 계속되면 설정의 시스템 상태 진단을 확인하세요.";
-      if (code.includes("authentication")) return "로그인이 끝났거나 이 화면을 볼 권한이 없습니다. 다시 로그인한 뒤 확인하세요.";
+      if (code === "database_read_failed") return "데이터베이스가 답하지 않았습니다. 잠시 후 다시 시도해 주세요.";
+      if (code.includes("unreachable")) return window.fdaiTrouble();
+      if (code.includes("authentication")) return window.fdaiTrouble({ status: 401 });
       if (code.includes("not enabled")) return "이 버전에서는 아직 지원하지 않습니다.";
-      return "잠시 뒤 다시 시도하고, 계속되면 설정의 시스템 상태 진단을 확인하세요.";
+      return "";
     }
 
     function setGovPanelInlineNotice(panelId, kind, title, detail, opts) {
-      const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
-      if (!panel) return;
-      const existing = panel.querySelector(":scope > .gov-inline-notice");
-      if (kind === "clear" || !kind) {
-        if (existing) existing.remove();
-        return;
-      }
-      const notice = existing || mkEl("div", { className: "gov-inline-notice", role: kind === "error" || kind === "degraded" ? "alert" : "status" });
-      notice.setAttribute("data-notice-kind", kind);
-      clearEl(notice);
-      const copy = mkEl("div", { className: "gov-inline-notice-copy" });
-      const tone = kind === "stale" ? "sre" : (kind === "degraded" || kind === "notfound" ? "neutral" : "sec");
-      const statusWrap = mkEl("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" });
-      statusWrap.appendChild(mkStatusInline(tone, kind === "stale" ? "스냅샷 갱신 권장" : (kind === "degraded" ? "읽지 못함" : (kind === "notfound" ? "대상 없음" : "API 조회 오류"))));
-      statusWrap.appendChild(mkEl("strong", null, title));
-      copy.appendChild(statusWrap);
-      if (detail) copy.appendChild(mkEl("span", null, detail));
-      notice.appendChild(copy);
-
-      const actions = mkEl("div", { className: "toolbar-inline", style: "margin:0" });
-      const retryBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent" }, opts?.retryLabel || "다시 시도");
-      retryBtn.addEventListener("click", () => {
-        if (typeof opts?.onRetry === "function") opts.onRetry();
-        else probeGovernanceApi(panelId, true);
+      if (kind === "clear" || !kind) return window.fdaiPageProblem(panelId, "");
+      const strip = window.fdaiPageProblem(panelId, [title, detail].filter(Boolean).join(". ").replace(/\.\.+/g, "."), {
+        tone: kind === "stale" ? "sre" : kind === "notfound" ? "neutral" : "sec",
+        label: { stale: window.FdaiParts.tx("갱신 지연", "Updates are late"), notfound: window.FdaiParts.tx("대상 없음", "Not found") }[kind],
+        action: opts?.retryLabel,
+        retry: () => (typeof opts?.onRetry === "function" ? opts.onRetry() : probeGovernanceApi(panelId, true)),
       });
-      actions.appendChild(retryBtn);
-      notice.appendChild(actions);
-      if (!existing) {
-        panel.insertBefore(notice, panel.firstChild);
-      }
+      strip?.setAttribute("data-notice-kind", kind);
+      return strip;
     }
 
     function checkGovSnapshotFreshness(panelId, payload) {
@@ -1009,13 +988,13 @@
         setGovPanelInlineNotice(
           panelId,
           "stale",
-          `스냅샷 신선도 주의 (마지막 동기화 약 ${mins}분 전)`,
-          "최신 원장 변경 사항이 아직 반영되지 않았을 수 있습니다. 수동 새로고침으로 최신 스냅샷을 불러오세요.",
-          { retryLabel: "지금 새로고침" }
+          window.FdaiParts.tx(`약 ${mins}분 전 내용입니다`, `This is about ${mins} minutes old`),
+          window.FdaiParts.tx("그 뒤에 바뀐 내용은 아직 없을 수 있습니다.", "Later changes may be missing."),
+          { retryLabel: window.FdaiParts.tx("새로고침", "Refresh") }
         );
       } else {
         const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
-        const curNotice = panel?.querySelector(":scope > .gov-inline-notice");
+        const curNotice = panel?.querySelector(":scope > .fs-problem");
         if (curNotice && curNotice.getAttribute("data-notice-kind") === "stale") {
           curNotice.remove();
         }
@@ -1313,12 +1292,12 @@
         });
       };
       const det = mkEl("details", { className: "gov-filter-popover" });
-      det.appendChild(mkEl("summary", { "aria-label": "테이블 표시 컬럼 선택" }, "컬럼 ▾"));
-      const menu = mkEl("div", { className: "gov-filter-popover-menu onto-kg-filters", role: "group", "aria-label": "표시 컬럼 선택" });
+      det.appendChild(mkEl("summary", { "aria-label": "테이블 열 고르기" }, "열 고르기 ▾"));
+      const menu = mkEl("div", { className: "gov-filter-popover-menu onto-kg-filters", role: "group", "aria-label": "열 고르기" });
       headers.forEach((th, idx) => {
         const colName = (th.textContent || `열 ${idx + 1}`).trim();
         const lbl = mkEl("label");
-        const cb = mkEl("input", { type: "checkbox", "aria-label": `${colName} 컬럼 표시` });
+        const cb = mkEl("input", { type: "checkbox", "aria-label": `${colName} 열 표시` });
         cb.checked = !hiddenCols.has(idx);
         if (idx === 0) cb.disabled = true;
         cb.addEventListener("change", () => {
@@ -1595,7 +1574,7 @@
         if (triggerBtn instanceof Element) {
           const orig = triggerBtn.dataset.origLabel || triggerBtn.textContent || "";
           triggerBtn.dataset.origLabel = orig;
-          triggerBtn.textContent = "체크리스트 추가됨 ✓";
+          triggerBtn.textContent = "체크리스트에 추가됨 ✓";
           window.setTimeout(() => { triggerBtn.textContent = triggerBtn.dataset.origLabel || orig; }, 1800);
         }
         if (typeof window.fdaiToast === "function") {
@@ -1641,7 +1620,7 @@
         }
         const bar = mkEl("div", { className: "adv-inline-confirm", id: `gov-confirm-${++governanceConfirmationSerial}`, role: "group", "aria-label": title });
         bar.appendChild(mkEl("strong", { className: "adv-inline-confirm-head" }, title));
-        bar.appendChild(mkEl("p", { style: "margin:0;font-size:12.5px;line-height:1.5" }, impact));
+        bar.appendChild(mkEl("p", { style: "margin:0;font-size:13px;line-height:1.5" }, impact));
         const actions = mkEl("div", { className: "adv-inline-confirm-actions" });
         const confirm = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent" }, "영향 확인 후 계속");
         const cancel = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, "취소");

@@ -100,7 +100,7 @@ test("when every regular job stopped, the screen names the server", () => {
   const note = (minutes) => { const d = { regular_jobs: ["logs", "metrics"].map((id) => ({ id, interval_seconds: 60, status: "healthy", last_run: ago(minutes) })) }; return screen.note(d, screen.read(d)); };
   assert.match(note(500), /모두 멈춰 있습니다/);
   assert.equal(note(1), "");
-  assert.match(screen.note({}, []), /읽지 못했습니다/);
+  assert.match(screen.note({}, []), /불러오지 못했습니다/);
 });
 
 test("a resource list of the earlier version is not the current one", () => {

@@ -1096,7 +1096,7 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     );
     // Wave 8 (R071-R080) empty states, unmeasured honesty, aria-busy loading, error/stale recovery
     assert!(
-        html.contains("gov-inline-notice"),
+        html.contains("window.fdaiPageProblem("),
         "API errors/degraded/stale states must render calm inline recovery banner"
     );
     assert!(

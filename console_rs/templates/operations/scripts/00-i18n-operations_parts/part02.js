@@ -504,6 +504,7 @@
     // Hub badges & counters
     [/^진행 중 ([0-9,]+)건$/, (_, n) => `${n} active`],
     [/^치명·높음 ([0-9,]+)건$/, (_, n) => `${n} critical/high`],
+    [/^긴급·높음 ([0-9,]+)건$/, (_, n) => `${n} critical/high`],
     [/^대기 중 ([0-9,]+)건$/, (_, n) => `${n} pending`],
     [/^승인 대기 ([0-9,]+)건$/, (_, n) => `${n} pending approval`],
     [/^실제 적용 전환 완료 \(([0-9,]+)\)$/, (_, n) => `Materialized (${n})`],
@@ -696,6 +697,7 @@
     [/^핵심 결론 · (?:현재|Now) 상황 · (SEV-\d+)\s*(.+)$/, (_, sev, lv) => `Key takeaway · Current status · ${sev} ${tr(lv)}`],
     [/^종결 결론 · 사후 검토 · (SEV-\d+)\s*(.+)$/, (_, sev, lv) => `Closure summary · Post-incident review · ${sev} ${tr(lv)}`],
     [/^(SEV-\d+)\s+(치명|긴급|높음|보통|낮음)$/, (_, sev, lv) => `${sev} ${tr(lv)}`],
+    [/^(SEV-\d+)\s+(긴급|긴급|높음|보통|낮음)$/, (_, sev, lv) => `${sev} ${tr(lv)}`],
     [/^([✓○●!×])\s+(.+)$/, (_, sym, rest) => `${sym} ${tr(rest)}`],
     [/^현재 구간: (.+)$/, (_, r) => `Current bucket: ${r}`],
     [/^현재 구간 (.+?) · 주요 대상: (.+)$/, (_, t, p) => `Current bucket ${t} · Peak: ${tr(p)}`],
@@ -983,6 +985,7 @@
     ],
     [/^(P[0-9])\s*\(([^)]+)\)$/, (_, p, lv) => `${p} (${tr(lv)})`],
     [/^(치명|긴급|높음|보통|낮음)\((SEV-\d+)\)$/, (_, lv, sev) => `${tr(lv)} (${sev})`],
+    [/^(긴급|긴급|높음|보통|낮음)\((SEV-\d+)\)$/, (_, lv, sev) => `${tr(lv)} (${sev})`],
     [
       /^(.+?)\s+대상으로 자동화 프로세스가 '([^']+)' 상태에 있습니다\.?$/,
       (_, tgt, st) => `Automation process for ${tr(tgt)} is in '${tr(st)}' state.`,

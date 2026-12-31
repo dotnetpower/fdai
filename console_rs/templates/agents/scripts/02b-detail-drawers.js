@@ -498,7 +498,7 @@
           text: stopped
             ? T("멈춘 에이전트입니다. 작업 이력에서 마지막 기록을 확인하고 FDAI 실행 상태를 점검하세요.", "This agent stopped. Look at its last record and check that FDAI is running.")
             : a.status === "unobserved"
-              ? T("아직 기록을 읽지 못했습니다. 잠시 뒤 새로 고침을 눌러 다시 확인하세요.", "Its records are not read yet. Refresh in a moment.")
+              ? T("아직 기록을 불러오지 못했습니다. 잠시 후 새로고침을 눌러 다시 확인하세요.", "Its records are not read yet. Refresh in a moment.")
               : T("할 일은 없습니다.", "Nothing to do."),
           links
         },

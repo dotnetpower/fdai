@@ -17,7 +17,7 @@
       repository_not_found: ["저장소를 찾지 못했습니다. 이름을 확인하세요. 비공개 저장소라면 읽기 토큰이 필요합니다.", "The repository was not found. Check its name. A private repository needs a read token."],
       repository_no_access: ["저장소를 읽을 권한이 없습니다. 읽기 토큰의 권한과 만료일을 확인하세요.", "FDAI may not read this repository. Check the rights and the end date of the read token."],
       repository_moved: ["저장소가 다른 주소로 옮겨졌습니다. 새 이름으로 다시 연결하세요.", "The repository has moved. Connect it again with its new name."],
-      repository_limit_reached: ["서비스의 조회 한도에 닿았습니다. 잠시 뒤 다시 읽습니다. 읽기 토큰을 쓰면 한도가 늘어납니다.", "The service's request limit was reached. FDAI tries again later. A read token raises the limit."],
+      repository_limit_reached: ["서비스의 조회 한도에 닿았습니다. 잠시 후 다시 읽습니다. 읽기 토큰을 쓰면 한도가 늘어납니다.", "The service's request limit was reached. FDAI tries again later. A read token raises the limit."],
       repository_unreachable: ["저장소 서비스에 연결하지 못했습니다. 콘솔에서 나가는 네트워크가 막혀 있는지 확인하세요.", "The repository service did not answer. Check that the console's outbound network is open."],
       repository_branch_unknown: ["브랜치를 찾지 못했습니다.", "The branch was not found."],
       repository_empty: ["저장소가 비어 있습니다.", "The repository is empty."],
@@ -34,7 +34,7 @@
       operator_authentication_required: ["로그인이 만료되었습니다. 다시 로그인하세요.", "Your sign-in has ended. Sign in again."],
       console_may_not_write: ["이 콘솔은 읽기 전용이라 저장할 수 없습니다.", "This console is read only, so nothing was saved."],
     };
-    const repoProblem = (code) => knowTx(...(REPO_PROBLEMS[code] || ["저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Not saved. Try again in a moment."]));
+    const repoProblem = (code) => knowTx(...(REPO_PROBLEMS[code] || ["저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Not saved. Try again in a moment."]));
 
     /** The repositories of one service, or null while they are not known. */
     function repositoryService(serviceId) {
@@ -59,7 +59,7 @@
       failed: ["sec", "읽지 못함", "Could not be read"], error: ["sec", "읽지 못함", "Could not be read"], stale: ["sre", "오래됨", "Out of date"], pending: ["neutral", "읽는 중", "Being read"], claimed: ["neutral", "읽는 중", "Being read"],
     };
     const repoState = (r) => { const s = REPO_STATES[r.state] || ["live", "연결됨", "Connected"]; return { tone: s[0], text: knowTx(s[1], s[2]), bad: s[0] === "sec" }; };
-    const repoTime = (ms) => (ms ? new Date(ms).toLocaleString(docIsEn() ? "en-US" : "ko-KR") : "");
+    const repoTime = (ms) => (ms ? window.fdaiTime.exact(ms) : "");
 
     /** Sends a change. Answers the saved data, or throws the words to show. */
     async function repositoryRequest(path, method, body) {
@@ -101,7 +101,7 @@
       return parts.drawer.open({
         id: r.id, title: r.name, badge: st, meta: s.name,
         summary: r.failure ? repoProblem(r.failure) : st.bad
-          ? knowTx(`${s.name}에서 이 저장소를 읽지 못했습니다. 새 문서와 변경이 반영되지 않습니다.`, `${s.name} did not let FDAI read this repository. New documents and changes are missing.`)
+          ? knowTx(`${s.name}에서 이 저장소를 불러오지 못했습니다. 새 문서와 변경이 반영되지 않습니다.`, `${s.name} did not let FDAI read this repository. New documents and changes are missing.`)
           : knowTx(`${s.name}에서 읽기 전용으로 연결한 저장소입니다. 문서를 근거로만 쓰고 바꾸지 않습니다.`, `A repository connected from ${s.name}, read only. Its documents are used as evidence and never changed.`),
         facts: [
           [knowTx("브랜치", "Branch"), r.branch],

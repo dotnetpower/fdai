@@ -22,6 +22,7 @@
 운영에 쓰지 않는 실험 화면입니다. | This screen is an experiment. It is not used to run your services.
 운영에 쓰지 않는 실험 화면 모음입니다. | These screens are experiments. They are not used to run your services.
 점검 항목에 추가 | Add to checklist
+체크리스트에 추가 | Add to checklist
 열 고르기 | Choose columns
 기록 | Records
 내용 | Details
@@ -540,6 +541,7 @@ AI가 답한 기록과 사용량을 모아 봅니다. 답의 품질은 아직 �
 수집한 탐지만 표시합니다. | Only collected detections are shown.
 확인이 필요한 탐지 | Detections that need a check
 치명·높음 탐지 | Critical and high detections
+긴급·높음 탐지 | Critical and high detections
 승인 대기함에 있는 모든 요청 | All requests in the approval queue
 규칙만으로 끝난 판단 | Settled by rules alone
 탐지 규칙 보기 | View detection rules
@@ -903,6 +905,7 @@ http:// 또는 https://로 시작하는 주소를 넣으세요. | Enter an addre
 § 복사 완료 | $1 copied
 현재 보기(§)를 저장했습니다. | The current view ($1) was saved.
 컬럼 § | Column $1
+열 § | Column $1
 고른 범위: §. 실험 화면은 범위를 나누지 않고 전체 기록을 보여 줍니다. | Chosen scope: $1. The lab screens do not split by scope and show all records.
 마지막 동기화 후 §초 경과 · 우측 버튼으로 즉시 갱신 | Updated $1 seconds ago · Use the button on the right to update now
 § 컨텍스트 요약: § | $1 summary: $2

@@ -192,7 +192,7 @@
         stopped: ["중지된 상태입니다. 이 리소스를 쓰는 서비스는 응답하지 않습니다.", "It is stopped. Services that use it do not answer."],
         delayed: ["Azure에서 상태를 한동안 읽지 못했습니다. 지금 상태는 마지막으로 읽은 것과 다를 수 있습니다.", "The state could not be read from Azure for a while. It may have changed since the last read."],
         stateless: ["이 유형은 Azure가 상태를 알려 주지 않아, 있는지만 확인합니다.", "Azure gives no state for this type. FDAI only checks that it exists."],
-        uncollected: ["실행 상태를 읽지 못했습니다. 정상으로 판단하지 않습니다.", "Its running state was not read. FDAI does not call it normal."],
+        uncollected: ["실행 상태를 불러오지 못했습니다. 정상으로 판단하지 않습니다.", "Its running state was not read. FDAI does not call it normal."],
         moving: ["Azure가 이 리소스를 바꾸고 있거나, 하던 작업이 취소되었습니다.", "Azure is changing this resource, or its last operation was canceled."],
         other: ["Azure가 알린 상태를 정상인지 판단하지 못했습니다.", "FDAI cannot tell whether the state Azure reported is normal."],
       };

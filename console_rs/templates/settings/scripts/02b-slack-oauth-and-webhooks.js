@@ -141,7 +141,7 @@
     document.getElementById("slSlackManifestCopyBtn")?.addEventListener("click", async () => {
       const yaml = latestSlackOauthState?.manifest_yaml || "";
       if (!yaml) {
-        toast(tx("앱 설정 파일을 불러오는 중입니다. 잠시 뒤 다시 누르세요.", "The app settings file is loading. Try again in a moment."));
+        toast(tx("앱 설정 파일을 불러오는 중입니다. 잠시 후 다시 누르세요.", "The app settings file is loading. Try again in a moment."));
         return;
       }
       try {
@@ -871,7 +871,7 @@
         copyLabel = tx("환경 변수 복사", "Copy the environment variables");
         steps = [
           tx("1. Slack에서 Socket Mode가 켜져 있고 앱 토큰에 connections:write 권한이 있는지 확인하세요.", "1. In Slack, check that Socket Mode is on and that the app token has connections:write."),
-          tx("2. 잠시 뒤 '연결 확인'을 다시 누르세요.", "2. Press 'Check the connection' again in a moment.")
+          tx("2. 잠시 후 '연결 확인'을 다시 누르세요.", "2. Press 'Check the connection' again in a moment.")
         ];
       } else {
         title = liveState === "connected"
@@ -1165,7 +1165,7 @@
       }[code];
       if (known) return tx(...known);
       if (res.status === 401 || res.status === 403) return tx("저장하지 못했습니다. Owner 역할로 로그인해야 합니다.", "Not saved. Sign in with the Owner role.");
-      return tx(`저장하지 못했습니다. 잠시 뒤 다시 하세요 (${res.status || "연결 오류"}).`, `Not saved. Try again in a moment (${res.status || "connection error"}).`);
+      return tx(`저장하지 못했습니다. 잠시 후 다시 시도해 주세요 (${res.status || "연결 오류"}).`, `Not saved. Try again in a moment (${res.status || "connection error"}).`);
     }
 
     const runTeamsTestSend = async () => {
@@ -1308,7 +1308,7 @@
     document.getElementById("slA1SlackManifestCopyBtn")?.addEventListener("click", async () => {
       const yaml = latestA1Bidirectional?.slack?.manifest_yaml || "";
       if (!yaml) {
-        toast(tx("앱 설정 파일을 불러오는 중입니다. 잠시 뒤 다시 누르세요.", "The app settings file is loading. Try again in a moment."));
+        toast(tx("앱 설정 파일을 불러오는 중입니다. 잠시 후 다시 누르세요.", "The app settings file is loading. Try again in a moment."));
         return;
       }
       try {

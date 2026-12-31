@@ -53,12 +53,10 @@
     <p class="page-subtitle" id="activePanelSubtitle">누가·언제·어떤 리소스에 무엇을 수행하고 검증했는지 추적 · 실행 추적 · 원인 분석(RCA) · 대화 이력 · 운영 보고서</p>
   </div>
   <div class="page-head-actions">
-    <span class="cs-badge tone-neutral" id="evLiveBridgeBadge" role="button" tabindex="0" style="cursor:pointer" aria-label="실시간 동기화 상태 확인 및 수동 재조회" data-ut-title="감사 · 이력 실시간 동기화 상태" data-ut-body="실시간 운영 운영 이력과의 연결 및 무결성 상태를 표시합니다. 클릭하면 현재 패널을 즉시 재조회합니다." data-ut-tone="auto"><span class="cs-dot"></span>연동 확인 중</span>
-    <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter>
-      <option value="all">구독: 전체 연결 범위 (불러오는 중...)</option>
-    </select>
-    
-    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-ut-title="AI 채팅으로 현재 화면 질문" data-ut-body="현재 선택된 감사·추적·보고서 컨텍스트를 채팅 입력창에 자동으로 채웁니다. (읽기 전용 · 상태 변경 없음)" data-ut-tone="auto">이 화면 질문하기</button>
+    <span class="cs-badge tone-neutral" id="evLiveBridgeBadge" role="status" aria-live="polite" data-ut-title="기록 저장소 연결"><span class="cs-dot"></span>연결 확인 중</span>
+    <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter><option value="all">구독: 전체</option></select>
+    <button type="button" class="cs-btn" id="evRefreshBtn" data-page-refresh data-action-surface="none">새로고침</button>
+    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
   </div>
 </header>
 <nav class="hub-tabs" role="tablist" aria-label="감사 · 이력 메뉴 허브">
@@ -106,7 +104,6 @@
       </div>
     </aside>
   </div>
-  <div id="evToast" class="ev-toast" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="evSrLive" class="ev-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <script defer src="/assets/fdai-console-shell.js"></script>
   <script>

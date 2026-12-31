@@ -197,7 +197,7 @@
       box.setAttribute("role", "alertdialog");
       box.setAttribute("aria-live", "polite");
       clearEl(box);
-      box.appendChild(mkEl("strong", { style: "font-size:12.5px" }, title));
+      box.appendChild(mkEl("strong", { style: "font-size:13px" }, title));
       box.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, desc));
       const row = mkEl("div", { className: "toolbar-inline", style: "gap:6px;margin-top:4px" });
       const okBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", "data-action-surface": "none", "data-action-risk": "write" }, confirmLabel);
@@ -352,10 +352,10 @@
           top.appendChild(revBtn);
         }
         card.appendChild(top);
-        card.appendChild(mkEl("div", { style: "font-size:12.5px" }, String(v.commit_message || "-")));
+        card.appendChild(mkEl("div", { style: "font-size:13px" }, String(v.commit_message || "-")));
         const metaParts = [
           v.author || docT("운영자", "Operator"),
-          v.created_at ? new Date(v.created_at).toLocaleString(docIsEn() ? "en-US" : "ko-KR") : "",
+          v.created_at ? window.fdaiTime.exact(v.created_at) : "",
           v.source_filename ? docT(`파일 ${v.source_filename}`, `file ${v.source_filename}`) : ""
         ].filter(Boolean);
         card.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, metaParts.join(" · ")));

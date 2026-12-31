@@ -18,7 +18,7 @@
     "50건씩": "50 per page",
     "100건씩": "100 per page",
     "체크리스트에 추가": "Add to checklist",
-    "열 선택": "Columns",
+    "열 고르기": "Columns",
     "반복 기록 묶기": "Group repeats",
     "내용": "What happened",
     "대상": "Target",

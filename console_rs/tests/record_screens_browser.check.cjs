@@ -132,7 +132,7 @@ async function main() {
       check("conversations: a chat shows its question and answer", await s.until(() => [...document.querySelectorAll("[role=dialog]")].some((d) => d.innerText.includes("연결 수를 확인하세요"))), await s.drawer());
       await s.done("conversations");
       const down = await open("/evidence/conversation-search", (url) => (/chat\/sessions|evidence\/conversations/.test(url.pathname) ? [503, {}] : null));
-      check("conversations: unread is not empty", (await down.text(`${down.panel} [data-gc-host]`)).includes("읽지 못했습니다"));
+      check("conversations: unread is not empty", (await down.text(`${down.panel} [data-gc-host]`)).includes("불러오지 못했습니다"));
       await down.done("conversations: unread");
     },
     async "what people did"() {

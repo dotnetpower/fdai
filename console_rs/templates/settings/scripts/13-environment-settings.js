@@ -116,7 +116,7 @@
       return t("소유자(Owner) 권한으로 로그인해야 저장할 수 있습니다.", "Sign in with the Owner role to save.");
     }
     const data = res.data || {};
-    return t(data.message_ko, data.message_en) || t("저장하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.", "Not saved. Check the connection and try again.");
+    return t(data.message_ko, data.message_en) || t("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "Not saved. Check the connection and try again.");
   }
 
   async function send(body) {

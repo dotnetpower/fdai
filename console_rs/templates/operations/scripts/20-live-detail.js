@@ -337,11 +337,7 @@
     }
 
     function liveStamp(iso) {
-      const ms = Date.parse(iso || "");
-      if (!ms) return "";
-      const p = liveParts(ms);
-      const today = liveParts(Date.now());
-      return p.day === today.day ? p.clock : `${p.day} ${p.clock}`;
+      return window.fdaiTime.recent(iso);
     }
 
     function liveChangesBlock(about) {

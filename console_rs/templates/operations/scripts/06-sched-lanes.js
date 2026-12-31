@@ -88,7 +88,7 @@
       const sumEl = document.getElementById("contFilterSummary");
       if (sumEl) sumEl.setAttribute("data-filter-seq", String(contFilterSeq));
       const cnt = CONTINUATIONS.filter((c) => contState === "all" || c.state === contState).length;
-      showToast(`후속 점검 필터 적용: ${b.textContent || contState} (${cnt}건)`);
+      showToast(`${b.textContent || contState} ${cnt}건을 표시합니다.`);
     }));
     /* deferred via registerPanelRenderer("scheduled-continuations") (Wave 4 R040) */
 
@@ -416,7 +416,7 @@
 
     const OPS_LOADING_REASON = "실측 데이터 조회 중...";
     function clearPanelForLive(panelId, reasonMsg) {
-      const msg = reasonMsg || "수집된 데이터 없음 (미측정)";
+      const msg = reasonMsg || opsTx("아직 모은 데이터가 없습니다.", "Nothing has been collected yet.");
       switch (panelId) {
         case "live": {
           updateGuestLogReview(null, null);
@@ -646,6 +646,6 @@
         "detection-readiness", "conversation-delivery", "workflow-apps",
         "automation-blueprints", "processes", "scheduler-runs", "background-tasks",
         "scheduled-continuations", "provision", "onboarding",
-      ].forEach((pid) => clearPanelForLive(pid, reasonMsg || "수집된 데이터 없음 (미측정)"));
+      ].forEach((pid) => clearPanelForLive(pid, reasonMsg || opsTx("아직 모은 데이터가 없습니다.", "Nothing has been collected yet.")));
     }
 

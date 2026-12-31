@@ -170,7 +170,7 @@
           return {
             items: [],
             heading: tx("검색하지 못했습니다", "The search did not work"),
-            emptyText: err?.status === 401 ? tx("로그인이 끝났습니다. 다시 로그인하세요.", "Your sign-in has ended. Sign in again.") : tx("잠시 뒤 다시 시도하거나 이메일을 직접 입력하세요.", "Try again in a moment, or type the email."),
+            emptyText: err?.status === 401 ? tx("로그인이 끝났습니다. 다시 로그인하세요.", "Your sign-in has ended. Sign in again.") : tx("잠시 후 다시 시도하거나 이메일을 직접 입력하세요.", "Try again in a moment, or type the email."),
           };
         }
       },

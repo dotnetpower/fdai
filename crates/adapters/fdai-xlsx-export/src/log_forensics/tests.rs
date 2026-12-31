@@ -238,7 +238,7 @@ fn korean_workbook_localizes_remediation_and_classifies_critical_categories() ->
     for row in &cat_sheet.rows {
         if let CellValue::Text(name) = &row[0] {
             if name == "entra_app_secret_persistence" || name == "post_denial_breakout" {
-                assert_eq!(row[3], CellValue::text("치명"));
+                assert_eq!(row[3], CellValue::text("긴급"));
             } else if name == "mfa_fatigue" {
                 assert_eq!(row[3], CellValue::text("주의"));
             }
@@ -256,7 +256,7 @@ fn korean_workbook_localizes_remediation_and_classifies_critical_categories() ->
         .iter()
         .find(|s| s.id == "forensic_timeline")
         .ok_or("missing forensic_timeline sheet")?;
-    assert_eq!(tl_sheet.rows[0][2], CellValue::text("치명"));
+    assert_eq!(tl_sheet.rows[0][2], CellValue::text("긴급"));
     assert!(matches!(&tl_sheet.rows[0][12], CellValue::Text(s) if s.contains("시크릿")));
     Ok(())
 }

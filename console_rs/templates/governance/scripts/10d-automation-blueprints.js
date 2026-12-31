@@ -149,7 +149,7 @@
         const builtInCount = document.getElementById("govBpBuiltInCount");
         if (govBpSourceState !== "measured") {
           const waiting = govBpSourceState === "loading";
-          const put = (host) => host.replaceChildren(waiting ? parts.loading(4) : parts.state("unavailable", { text: govBpTx("자동화 템플릿을 읽지 못했습니다.", "The automation templates could not be read."), onRetry: () => probeGovernanceApi("automation-blueprints", true) }));
+          const put = (host) => host.replaceChildren(waiting ? parts.loading(4) : parts.state("unavailable", { text: govBpTx("자동화 템플릿을 불러오지 못했습니다.", "The automation templates could not be read."), onRetry: () => probeGovernanceApi("automation-blueprints", true) }));
           put(grid);
           put(builtIn);
           meta.textContent = "";

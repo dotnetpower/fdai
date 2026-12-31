@@ -231,6 +231,7 @@
     [/^실측\s*주요\s*관측\s*항목\s*및\s*감사\s*드릴다운\s*\(([0-9,]+)\)$/, (_, n) => `Key Live Observations & Audit Drill-Down (${n})`],
     [/^상위\s*(\d+)\s*\/\s*(\d+)건\s*표시$/, (_, a, b) => `Showing top ${a} / ${b}`],
     [/^더보기\s*\(\+(\d+)건\)$/, (_, n) => `Show more (+${n})`],
+    [/^더 보기\s*\(\+(\d+)건\)$/, (_, n) => `Show more (+${n})`],
     [/^\+(\d+)건\s*더\s*보기\s*\(남은\s*([0-9,]+)건\)$/, (_, a, b) => `Load +${a} more (${b} remaining)`],
     [/^(복원력|변경\s*안전|비용\s*거버넌스|보안)\s+(긴급|높음|보통|낮음)\s+장애\s*#(\d+)$/, (_, pil, sev, id) => `${translateKoToEn(pil)} ${translateKoToEn(sev)} Incident #${id}`],
     [/^최근\s*감지\s*·\s*(.+)$/, (_, rest) => `Latest detection · ${translateKoToEn(rest)}`],

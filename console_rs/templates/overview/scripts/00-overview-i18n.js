@@ -724,6 +724,7 @@
     "CSV 내보내기와 운영 이력·운영 규칙 화면 이동 메뉴를 엽니다.":
       "Opens menu for CSV export and navigation to Audit Log and Detection Rules.",
     "규칙 성과 CSV 다운로드": "Download Rule Outcomes CSV",
+    "규칙 성과 CSV 내려받기": "Download Rule Outcomes CSV",
     "현재 기간·필터 기준 규칙 성과 표를 CSV 파일로 내려받습니다.":
       "Downloads the rule outcomes table for the current period and filters as CSV.",
     "운영 성과 · 1순위 문제 발견": "Operating Outcomes · Primary Issue Detection",
@@ -907,6 +908,7 @@
     "반복 운영 이벤트는 토큰 비용이 들지 않는 규칙 엔진으로 먼저 처리하고, 판단이 애매한 경우에만 AI 모델을 선별 호출해 비용을 줄입니다.":
       "Repeatable operational events are resolved first by the zero-token deterministic rule engine; AI models are invoked selectively only for residual ambiguity.",
     "AI 모델 비용 CSV 다운로드 (조회 전용)": "Download AI Model Cost CSV (Read-only)",
+    "AI 모델 비용 CSV 내려받기 (조회 전용)": "Download AI Model Cost CSV (Read-only)",
     "현재 기간의 T0/T1/T2 모델별 호출·토큰·비용 내역을 CSV 파일로 내려받습니다.":
       "Downloads T0/T1/T2 per-model invocations, tokens, and estimated costs for the current period as CSV.",
     "AI 모델 비용 · T0 규칙 · 토큰 0": "AI Model Cost · T0 Rules · 0 Tokens",
@@ -1064,6 +1066,7 @@
     "통제 요약 메모장 스냅샷 추가": "Append Control Summary to Scratchpad",
     "교대 핸드오버 (.md)": "Shift Handover (.md)",
     "교대 핸드오버 마크다운 다운로드": "Download Shift Handover Markdown",
+    "교대 핸드오버 마크다운 내려받기": "Download Shift Handover Markdown",
     "핸드오버 스냅샷": "Handover Snapshot",
     "운영 성과 핸드오버 스냅샷 저장": "Save Operating Outcomes Handover Snapshot",
     "차트 이벤트 상세 드로어 프록시": "Chart Event Detail Drawer Proxy",
@@ -1072,6 +1075,7 @@
     "체크리스트 추가": "Add to Checklist",
     "체크리스트 등록": "Register to Checklist",
     "이상 리소스 체크리스트 추가": "Add Anomalous Resource to Checklist",
+    "이상 리소스 체크리스트에 추가": "Add Anomalous Resource to Checklist",
     "목표 미달 지표 체크리스트 등록": "Add Under-Target Metric to Checklist",
     "미충족 통제 항목 체크리스트 등록": "Add Unmet Control Guard to Checklist",
     "영역 리스크 체크리스트 등록": "Add Vertical Risk to Checklist",
@@ -1480,6 +1484,8 @@
       "Inspect RCA and response history for active incidents",
     "코드 보안 취약점 치명 · 높음 항목 우선 분류":
       "Prioritize critical and high code security vulnerabilities",
+    "코드 보안 취약점 긴급 · 높음 항목 우선 분류":
+      "Prioritize critical and high code security vulnerabilities",
     "보안 스캐너": "Security Scanner",
     "저장소": "Repository",
     "현재 상세 코드 보안 이슈 목록이 없습니다.": "No detailed code security issues available.",
@@ -1505,6 +1511,8 @@
     "보안 거버넌스 경계": "Security Governance Boundary",
     "무단 변경 차단 유지": "Unauthorized mutations blocked",
     "코드 보안 화면에서 치명 · 높음 취약점 전체 보기":
+      "View all critical & high vulnerabilities in Code Security",
+    "코드 보안 화면에서 긴급 · 높음 취약점 전체 보기":
       "View all critical & high vulnerabilities in Code Security",
     "운영 규칙 카탈로그에서 보안 정책 확인": "Inspect security policies in Detection Rules Catalog",
     "표시할 상세 보안 스캔 항목이 없습니다.": "No detailed security scan items to display.",
@@ -1912,6 +1920,7 @@
     [/^상위\s+([\d,]+)(개|건)$/, (_m, n) => `Top ${n}`],
     [/^더\s*보기\s*\(\+([\d,]+)(개|건)\)$/, (_m, n) => `Show more (+${n})`],
     [/^더보기\s*\(\+([\d,]+)(개|건)\)$/, (_m, n) => `Show more (+${n})`],
+    [/^더 보기\s*\(\+([\d,]+)(개|건)\)$/, (_m, n) => `Show more (+${n})`],
     [/^총\s+([\d,]+)건$/, (_m, n) => `Total ${n}`],
     [/^주의·이상\s+([\d,]+)건$/, (_m, n) => `${n} attention / anomalies`],
     [/^주의·미측정\s+([\d,]+)건$/, (_m, n) => `${n} attention / not measured`],
@@ -2109,6 +2118,7 @@
     [/^([\d,]+)건 중 ([\d,]+)건$/, (_m, all, shown) => `${shown} of ${all}`],
     [/^(진행 장애 .+) · (최근 평가 규칙 위반 .+) · 열린 발견 사항 (높음 .+)$/, (_m, open, checked, levels) => `${tr(open)} · ${tr(checked)} · Open findings: ${tr(levels)}`],
     [/^치명\s+([\d,]+)$/, (_m, n) => `Critical ${n}`],
+    [/^긴급\s+([\d,]+)$/, (_m, n) => `Critical ${n}`],
     [/^높음\s+([\d,]+)$/, (_m, n) => `High ${n}`],
     [/^보통\s+([\d,]+)$/, (_m, n) => `Medium ${n}`],
     [/^낮음\s+([\d,]+)$/, (_m, n) => `Low ${n}`],
