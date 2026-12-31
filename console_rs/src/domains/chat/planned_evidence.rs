@@ -314,9 +314,9 @@ async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: 
 
 /// Whether a later question of a conversation still needs the file that came with an earlier one. Without
 /// a reply only a question that names a file does.
-pub(super) async fn is_about_file(state: &AppState, auth: &SafeAuthHeaders, question: &str, history: &[Value], token: &str, file: &str) -> bool {
+pub(super) async fn is_about_file(state: &AppState, auth: &SafeAuthHeaders, viewer: &PrivateDataViewer, question: &str, history: &[Value], token: &str, file: &str) -> bool {
     // A short question about a table names a column, not the file.
-    let columns = columns_of_table(&state.db, token).await;
+    let columns = columns_of_table(&state.db, viewer, token).await;
     let known = if columns.is_empty() { file.to_string() } else { format!("{file}, a table with these columns: {}", columns.join(", ")) };
     let ask = json!({ "about_file": known, "question": question, "history": recent_turns(history) });
     match post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await {

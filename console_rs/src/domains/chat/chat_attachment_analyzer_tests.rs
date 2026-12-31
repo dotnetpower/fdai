@@ -329,7 +329,7 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
         "raw UPN must NOT leak into SSE body"
     );
     assert!(
-        take_ephemeral_analysis(&token).is_none(),
+        take_ephemeral_analysis(&sealed_for(&Default::default(), &token)).is_none(),
         "token must be single-use and evicted"
     );
     Ok(())
@@ -610,4 +610,18 @@ fn a_date_in_a_workbook_is_a_date_and_not_a_number() {
     let rows = parse_worksheet_xml(sheet, &[], &styles, 64 * 1024).expect("rows");
     assert_eq!(rows[0], ["46385", "2026-12-29", "2026-12-29 10:30:00", "25:30:00", "46385", "0.5", "46385", "46385"]);
     assert!(parse_iso8601_utc_ms("2026-12-29 10:30:00").is_some() && parse_iso8601_utc_ms("2026-12-29 00:00:00").is_some());
+}
+
+#[tokio::test]
+async fn an_uploaded_result_is_read_only_by_the_person_who_uploaded_it() {
+    use crate::access_gate::PrivateDataViewer;
+    let analysis = analyze_attachment("costs.csv", b"team,cost\nweb,10\n", 0, false).expect("a table");
+    let (now_s, token) = allocate_ephemeral_token().expect("system randomness");
+    let [mine, other] = ["person-a", "person-b"].map(|who| PrivateDataViewer::signed_in(who, true));
+    store_ephemeral_analysis_with_token(now_s, &sealed_for(&mine, &token), analysis);
+
+    let db = crate::db::DbHandle::from_dsn_opt(None, false);
+    assert!(take_attachment_analysis(&db, &other, &token).await.is_none(), "another person has the token");
+    assert!(take_attachment_analysis(&db, &PrivateDataViewer::default(), &token).await.is_none());
+    assert!(take_attachment_analysis(&db, &mine, &token).await.is_some());
 }

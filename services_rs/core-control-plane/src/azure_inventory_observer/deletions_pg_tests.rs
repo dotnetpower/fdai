@@ -110,13 +110,13 @@ async fn campaign(db: &TempDb) -> String {
     cell(db, &sql).await
 }
 
-/// Moves everything that the observer remembers this far into the past.
+/// Moves everything that the observer remembers this far into the past. The scans went on meanwhile.
 async fn let_time_pass(db: &TempDb, minutes: u32) {
     let sql = format!(
         "UPDATE ontology_resource SET updated_at = updated_at - INTERVAL '{minutes} minutes'; \
          UPDATE state_kv SET value = (SELECT jsonb_object_agg(part.key, \
-             (SELECT coalesce(jsonb_object_agg(e.key, e.value::text::bigint - {minutes} * 60000), '{{}}') \
-              FROM jsonb_each(part.value) e)) FROM jsonb_each(value) part) \
+             CASE WHEN jsonb_typeof(part.value) <> 'object' THEN part.value ELSE (SELECT coalesce(jsonb_object_agg(e.key, e.value::text::bigint - {minutes} * 60000), '{{}}') \
+              FROM jsonb_each(CASE WHEN jsonb_typeof(part.value) = 'object' THEN part.value ELSE '{{}}' END) e) END) FROM jsonb_each(value) part) \
          WHERE key = '{}'",
         super::MEMORY_KEY
     );
@@ -143,11 +143,47 @@ async fn a_deleted_resource_stays_deleted_while_resource_graph_is_late() {
             assert_eq!(accounts(&db).await, "a b", "Resource Graph brought it back");
         }
 
+        let finding = async || {
+            let row = json!({ "properties": { "status": { "code": "Unhealthy" }, "displayName": "Use a private endpoint",
+                "resourceDetails": { "Id": format!("{GROUP}/providers/Microsoft.Storage/storageAccounts/c") } } });
+            super::super::delta_changes::persist_cloud_security_posture_findings(
+                &db.config, &[row], true, &[], true, &Default::default(), "2026-12-29T00:00:00Z",
+            )
+            .await;
+            cell(&db, "SELECT count(*) FROM ontology_finding WHERE state = 'open'").await
+        };
+        let resources = "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'";
+        let total = cell(&db, resources).await;
+
+        // Resource Graph can stay late for days. ARM confirms the deletion again and again.
+        for _ in 0..8 {
+            let_time_pass(&db, 11).await;
+            observer.run_fast_sync_once().await?;
+            observer.run_sync_once().await?;
+            assert_eq!(accounts(&db).await, "a b", "Resource Graph brought it back later");
+            // Defender also keeps its finding about the deleted resource.
+            assert_eq!(finding().await, "0", "an alert about a deleted resource");
+        }
+        // The Core was off for a night, and Resource Graph answers first.
+        let_time_pass(&db, 600).await;
+        let stop = format!(
+            "UPDATE state_kv SET value = jsonb_set(value, '{{last_run}}', to_jsonb((value->>'last_run')::bigint - 36000000)) WHERE key = '{}'",
+            super::MEMORY_KEY
+        );
+        query(&db.config, &stop).await;
+        observer.run_sync_once().await?;
+        assert_eq!((accounts(&db).await.as_str(), finding().await.as_str()), ("a b", "0"), "after a night without the Core");
+        observer.run_fast_sync_once().await?;
+        observer.run_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b");
+        assert_eq!(cell(&db, resources).await, total, "no part of it counts");
+
         // The same name is used again.
         azure.set(&["a", "b", "c"], &["a", "b", "c"]);
         observer.run_fast_sync_once().await?;
         observer.run_sync_once().await?;
         assert_eq!(accounts(&db).await, "a b c");
+        assert_eq!(finding().await, "1", "the new resource has its own alert");
         let links = "SELECT count(*) FROM ontology_link WHERE link_type = 'contains' AND to_id LIKE '%/c'";
         assert_eq!(cell(&db, links).await, "1");
 

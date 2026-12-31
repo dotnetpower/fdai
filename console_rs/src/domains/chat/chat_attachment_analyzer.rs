@@ -8,7 +8,8 @@
 //!   frame and are dropped immediately after analysis.
 //! - Only the result is kept: two minutes and for one question, or 30 minutes for the text of a document,
 //!   so that more questions about it can follow. Between consoles it travels through the database,
-//!   encrypted with the token that only the uploader got (`repos::chat::share_sealed`).
+//!   encrypted with the token that only the uploader got (`repos::chat::share_sealed`). The token works
+//!   only for the person who uploaded the file ([`sealed_for`]).
 //! - Zero raw PII in stored/returned summaries: never stores UPNs, emails, IP addresses, tenant IDs,
 //!   or raw cell values in the one-time analysis cache.
 //! - Zero external XLSX crate bloat: Pure-Rust ZIP Central-Directory + OOXML XML reader using
@@ -308,6 +309,11 @@ pub(super) async fn emit_ephemeral_attachment_sse(
     })
 }
 
+/// Under which token a result is kept. Someone else who learns the token of a person gets nothing with it.
+pub(super) fn sealed_for(viewer: &crate::access_gate::PrivateDataViewer, token: &str) -> String {
+    crate::domains::evidence::wef_vector_pdf::sha256_hex(format!("{}\n{}", token.trim(), viewer.owner_id()).as_bytes())
+}
+
 pub(super) fn take_ephemeral_analysis(token: &str) -> Option<ChatAttachmentAnalysis> {
     let trimmed = token.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
@@ -324,7 +330,8 @@ pub(super) fn take_ephemeral_analysis(token: &str) -> Option<ChatAttachmentAnaly
 
 /// The result of an upload. A document can be read again until its time is over, everything else is used
 /// once. The file may have gone to another console than the question.
-pub(super) async fn take_attachment_analysis(db: &crate::db::DbHandle, token: &str) -> Option<ChatAttachmentAnalysis> {
+pub(super) async fn take_attachment_analysis(db: &crate::db::DbHandle, viewer: &crate::access_gate::PrivateDataViewer, token: &str) -> Option<ChatAttachmentAnalysis> {
+    let token = &sealed_for(viewer, token);
     let kept: Option<ChatAttachmentAnalysis> = crate::repos::chat::read_sealed(db, SHARED_ANALYSIS, token).await;
     if kept.as_ref().is_some_and(|analysis| analysis.document.is_some()) {
         return kept;
@@ -334,7 +341,8 @@ pub(super) async fn take_attachment_analysis(db: &crate::db::DbHandle, token: &s
 }
 
 /// The columns of an attached table that can still be read. It uses nothing up.
-pub(super) async fn columns_of_table(db: &crate::db::DbHandle, token: &str) -> Vec<String> {
+pub(super) async fn columns_of_table(db: &crate::db::DbHandle, viewer: &crate::access_gate::PrivateDataViewer, token: &str) -> Vec<String> {
+    let token = &sealed_for(viewer, token);
     let kept: Option<ChatAttachmentAnalysis> = crate::repos::chat::read_sealed(db, SHARED_ANALYSIS, token).await;
     kept.and_then(|analysis| analysis.document).map(|document| document.table.columns).unwrap_or_default()
 }
@@ -1787,6 +1795,7 @@ pub(super) async fn api_chat_analyze_attachment(
                     }),
                 );
             };
+            let sealed = sealed_for(&crate::access_gate::private_data_viewer(&state, &headers).await, &token);
             let is_cli_summary =
                 analysis.detected_kind == AttachmentDetectedKind::FdaiCliLogSummary;
             let is_easm_csv = analysis.detected_kind == AttachmentDetectedKind::EasmInventoryCsv;
@@ -1794,14 +1803,14 @@ pub(super) async fn api_chat_analyze_attachment(
                 if let Some(ref mut cs) = analysis.cli_summary {
                     cs.export_token = Some(token.clone());
                 }
-                share_cli_summary_export(&state, &token, &analysis.filename, &body).await;
-                store_ephemeral_cli_summary_export(&token, &analysis.filename, body.to_vec());
+                share_cli_summary_export(&state, &sealed, &analysis.filename, &body).await;
+                store_ephemeral_cli_summary_export(&sealed, &analysis.filename, body.to_vec());
                 Some(format!("/api/v1/chat/attachments/{token}/export.xlsx"))
             } else if is_easm_csv {
                 if let Some(ref mut es) = analysis.easm_summary {
                     es.export_token = Some(token.clone());
-                    share_easm_export(&state, &token, &analysis.filename, &es.report).await;
-                    store_ephemeral_easm_export(&token, &analysis.filename, es.report.clone());
+                    share_easm_export(&state, &sealed, &analysis.filename, &es.report).await;
+                    store_ephemeral_easm_export(&sealed, &analysis.filename, es.report.clone());
                 }
                 Some(format!("/api/v1/chat/attachments/{token}/easm.xlsx"))
             } else {
@@ -1834,8 +1843,8 @@ pub(super) async fn api_chat_analyze_attachment(
                 "easm_export_urls": easm_export_urls,
             });
             // One copy only: a second one here could be used again after another console used the first.
-            if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &token, &analysis, analysis.ttl_secs()).await {
-                store_ephemeral_analysis_with_token(now_s, &token, analysis);
+            if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &sealed, &analysis, analysis.ttl_secs()).await {
+                store_ephemeral_analysis_with_token(now_s, &sealed, analysis);
             }
             let mut resp_obj = meta;
             if let Some(map) = resp_obj.as_object_mut() {

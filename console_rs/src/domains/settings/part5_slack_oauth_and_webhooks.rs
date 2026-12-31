@@ -9,18 +9,18 @@
 //! - Strictly `scope=incoming-webhook` (A2/A4 one-way notifications only; NEVER A1 approval).
 //! - `secrets_exposed: false`: `client_secret`, OAuth `code`, and raw webhook URLs are NEVER
 //!   persisted in PostgreSQL KV or echoed in API responses.
-//! - CSRF `state` tokens are single-use, bounded in memory, and expire after 10 minutes.
+//! - The CSRF `state` is signed for the person who began the sign-in and expires after 10 minutes. It is
+//!   not stored, so any Console can take the person back. Slack accepts each `code` only once.
 //! - OAuth `redirect_uri` requires HTTPS without userinfo, wildcards, or fragments.
 
 #[allow(unused_imports)]
+use super::slack_sign_in_state::{oauth_state_key, read_oauth_state, unix_seconds, write_oauth_state, PendingOauthState};
 use super::*;
 
+use crate::access_gate::private_data_viewer;
 use axum::response::Redirect;
-use std::collections::HashMap;
-use std::io::Read;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use fdai_http_runtime::base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use fdai_http_runtime::ring::rand::{SecureRandom, SystemRandom};
 
 pub(super) const SLACK_OAUTH_KV_KEY: &str = "settings:integrations:slack-oauth:v1";
 pub(super) const A1_BIDIRECTIONAL_KV_KEY: &str = "settings:integrations:a1-bidirectional:v1";
@@ -29,73 +29,7 @@ pub(super) const SLACK_OAUTH_CALLBACK_PATH: &str =
     "/api/v1/settings/integrations/slack/oauth/callback";
 pub(super) const SLACK_OAUTH_SCOPE: &str = "incoming-webhook";
 const SLACK_OAUTH_STATE_TTL: Duration = Duration::from_secs(600);
-const MAX_PENDING_OAUTH_STATES: usize = 128;
 const MAX_REGISTERED_WEBHOOKS: usize = 16;
-
-#[derive(Clone, Debug)]
-struct PendingOauthState {
-    created_at: Instant,
-    redirect_uri: String,
-    client_id: String,
-}
-
-static SLACK_OAUTH_STATES: OnceLock<Mutex<HashMap<String, PendingOauthState>>> = OnceLock::new();
-static OAUTH_FALLBACK_SEQ: AtomicU64 = AtomicU64::new(1);
-
-fn oauth_state_store() -> &'static Mutex<HashMap<String, PendingOauthState>> {
-    SLACK_OAUTH_STATES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn generate_oauth_state_token() -> String {
-    let mut bytes = [0u8; 24];
-    let urandom_ok = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .is_ok();
-    if !urandom_ok {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0u128, |d| d.as_nanos());
-        let seq = OAUTH_FALLBACK_SEQ.fetch_add(1, Ordering::Relaxed);
-        let pid = u64::from(std::process::id());
-        let seed_a = (nanos as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seq.rotate_left(17);
-        let seed_b = ((nanos >> 64) as u64).wrapping_add(pid.wrapping_mul(0xBF58_476D_1CE4_E5B9))
-            ^ seq.rotate_right(11);
-        let seed_c = seed_a.rotate_left(29) ^ seed_b.wrapping_mul(0x94D0_49BB_1331_11EB);
-        bytes[..8].copy_from_slice(&seed_a.to_le_bytes());
-        bytes[8..16].copy_from_slice(&seed_b.to_le_bytes());
-        bytes[16..24].copy_from_slice(&seed_c.to_le_bytes());
-    }
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    hex
-}
-
-fn insert_oauth_state(token: String, entry: PendingOauthState) {
-    if let Ok(mut guard) = oauth_state_store().lock() {
-        let now = Instant::now();
-        guard.retain(|_, v| now.duration_since(v.created_at) < SLACK_OAUTH_STATE_TTL);
-        if guard.len() >= MAX_PENDING_OAUTH_STATES {
-            if let Some(oldest_key) = guard
-                .iter()
-                .min_by_key(|(_, v)| v.created_at)
-                .map(|(k, _)| k.clone())
-            {
-                guard.remove(&oldest_key);
-            }
-        }
-        guard.insert(token, entry);
-    }
-}
-
-fn take_oauth_state(token: &str) -> Option<PendingOauthState> {
-    let mut guard = oauth_state_store().lock().ok()?;
-    let now = Instant::now();
-    guard.retain(|_, v| now.duration_since(v.created_at) < SLACK_OAUTH_STATE_TTL);
-    guard.remove(token)
-}
 
 pub(super) fn percent_encode_rfc3986(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + input.len() / 3);
@@ -912,7 +846,7 @@ pub(super) async fn api_settings_slack_oauth_start(
             }),
         );
     };
-    if !secret_ready {
+    let Some(key) = oauth_state_key().filter(|_| secret_ready) else {
         return settings_json_response(
             StatusCode::CONFLICT,
             json!({
@@ -920,17 +854,25 @@ pub(super) async fn api_settings_slack_oauth_start(
                 "message": "Set FDAI_SLACK_OAUTH_CLIENT_SECRET in your runtime secret store or .fdai/local-runtime.env before starting OAuth token exchange."
             }),
         );
-    }
+    };
 
-    let state_token = generate_oauth_state_token();
-    insert_oauth_state(
-        state_token.clone(),
-        PendingOauthState {
-            created_at: Instant::now(),
-            redirect_uri: redir.clone(),
-            client_id: cid.clone(),
-        },
-    );
+    let mut nonce = [0_u8; 16];
+    if SystemRandom::new().fill(&mut nonce).is_err() {
+        return settings_json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "slack_oauth_state_failed",
+                "message": "This computer gave no random number for the sign-in. Try again."
+            }),
+        );
+    }
+    let pending = PendingOauthState {
+        expires_at: unix_seconds() + SLACK_OAUTH_STATE_TTL.as_secs(),
+        nonce: URL_SAFE_NO_PAD.encode(nonce),
+        client_id: cid.clone(),
+        redirect_uri: redir.clone(),
+    };
+    let state_token = write_oauth_state(&key, private_data_viewer(&state, &headers).await.owner_id(), &pending);
 
     let authorize_url = format!(
         "https://slack.com/oauth/v2/authorize?client_id={}&scope={}&redirect_uri={}&state={}",
@@ -980,7 +922,9 @@ pub(super) async fn api_settings_slack_oauth_callback(
     }
 
     let state_param = query.state.as_deref().map(str::trim).unwrap_or("");
-    let Some(pending) = take_oauth_state(state_param) else {
+    let viewer = private_data_viewer(&state, &headers).await;
+    let begun = oauth_state_key().and_then(|key| read_oauth_state(&key, viewer.owner_id(), state_param, unix_seconds()));
+    let Some(pending) = begun else {
         return Redirect::to(
             "/settings/integrations?slack_oauth=error&reason=invalid_or_expired_state",
         )

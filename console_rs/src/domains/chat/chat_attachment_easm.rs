@@ -20,7 +20,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fdai_contracts::external_attack_surface::{
     AuthorizationScopePolicy, EasmRoiAssessment, EasmTriageReport, EasmTriageSummary,
@@ -39,6 +39,8 @@ use crate::pdf_engine::{compile_typst_to_pdf, VirtualAsset};
 
 use super::chat_attachment_analyzer::{AttachmentDetectedKind, ChatAttachmentAnalysis};
 use super::secure_json_response;
+use super::chat_attachment_analyzer::sealed_for;
+use crate::access_gate::private_data_viewer;
 use crate::repos::chat::{read_sealed, share_sealed};
 use crate::AppState;
 
@@ -151,7 +153,8 @@ pub(super) async fn share_easm_export(state: &AppState, token: &str, filename: &
     share_sealed(&state.db, SHARED_REPORT, token, &(filename, report), EASM_EXPORT_TTL_SECS).await;
 }
 
-async fn easm_export_of(state: &AppState, token: &str) -> Option<(String, EasmTriageReport, Vec<EasmVisualCaptureAttachment>)> {
+async fn easm_export_of(state: &AppState, headers: &HeaderMap, token: &str) -> Option<(String, EasmTriageReport, Vec<EasmVisualCaptureAttachment>)> {
+    let token = &sealed_for(&private_data_viewer(state, headers).await, token);
     if let Some(own) = get_ephemeral_easm_export_with_captures(token) {
         return Some(own);
     }
@@ -404,10 +407,11 @@ fn sanitize_download_stem(filename: &str) -> String {
 
 pub(super) async fn api_chat_attachment_export_easm_html(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<EasmExportQuery>,
 ) -> Response {
-    let Some((filename, report, _)) = easm_export_of(&state, &token).await else {
+    let Some((filename, report, _)) = easm_export_of(&state, &headers, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({
@@ -446,10 +450,11 @@ pub(super) async fn api_chat_attachment_export_easm_html(
 
 pub(super) async fn api_chat_attachment_export_easm_pdf(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<EasmExportQuery>,
 ) -> Response {
-    let Some((filename, report, visual_captures)) = easm_export_of(&state, &token).await else {
+    let Some((filename, report, visual_captures)) = easm_export_of(&state, &headers, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({
@@ -515,10 +520,11 @@ pub(super) async fn api_chat_attachment_export_easm_pdf(
 
 pub(super) async fn api_chat_attachment_export_easm_xlsx(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<EasmExportQuery>,
 ) -> Response {
-    let Some((filename, report, _)) = easm_export_of(&state, &token).await else {
+    let Some((filename, report, _)) = easm_export_of(&state, &headers, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({

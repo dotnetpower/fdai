@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! What one chat request leaves for the next one, which another console can receive. Everything here
+//! What one request of the chat or of a report leaves for the next one, which another console can receive. Everything here
 //! expires. Without a writable database each console keeps only its own copy in memory.
 
 use super::*;
@@ -99,19 +99,19 @@ async fn get(db: &DbHandle, row: &str) -> Option<Value> {
     content_of(db.query_single_readonly(&sql).await)
 }
 
-/// Keeps the result of an uploaded file, readable only with `token`. Says whether the database has it now.
+/// Keeps a result, such as the one of an uploaded file, readable only with `token`. Says whether the database has it now.
 pub async fn share_sealed<T: Serialize>(db: &DbHandle, kind: &str, token: &str, content: &T, ttl_secs: u64) -> bool {
     if !db.is_configured() || !db.mutations_allowed() {
         return false;
     }
     let row = row_key(kind, token);
     let Some(sealed) = seal(&row, token, content) else {
-        eprintln!("[fdai-console] the {kind} result of an upload is too large to share between consoles");
+        eprintln!("[fdai-console] the {kind} result is too large to share between consoles");
         return false;
     };
     let stored = put(db, &row, &json!(sealed), ttl_secs).await;
     if let Err(reason) = &stored {
-        eprintln!("[fdai-console] the {kind} result of an upload was not shared: {reason}");
+        eprintln!("[fdai-console] the {kind} result was not shared: {reason}");
     }
     stored.is_ok()
 }
