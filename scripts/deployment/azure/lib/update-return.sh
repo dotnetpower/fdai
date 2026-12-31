@@ -183,7 +183,7 @@ return_check() {
     # The counts from before the update tell the same without a restored server.
     before="$(jq -c '.records // "" | if type == "string" and . != "" then fromjson else {} end' "$snap" 2>/dev/null || echo '{}')"
     RETURN_RESULT="$(jq -c --argjson was "$before" --arg at "$(jq -r .pitr_restore_point "$snap")" '
-      . + {at: $at, managed: true, lost: ([(.rows // {}) | to_entries[] | select($was[.key] != null and .value > $was[.key]) | {key, value: (.value - $was[.key])}] | from_entries)}' <<<"$RETURN_RESULT")"
+      (. + {at: $at, managed: true, lost: ([(.rows // {}) | to_entries[] | select($was[.key] != null and .value > $was[.key]) | {key, value: (.value - $was[.key])}] | from_entries)})' <<<"$RETURN_RESULT")"
   fi
   echo "FDAI_RETURN_JSON=${RETURN_RESULT}"
   echo "[update-console-azure] The stored data can go back to $(jq -r '.at // "the time before the update"' <<<"$RETURN_RESULT"). $(jq -r '(.lost // {}) | to_entries | if length == 0 then "No record was added since then." else "\(map(.value) | add) records in \(length) tables were added since then and would be missing: \(sort_by(-.value) | .[0:8] | map("\(.key) \(.value)") | join(", "))" end' <<<"$RETURN_RESULT")"
