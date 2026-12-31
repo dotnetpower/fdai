@@ -20,6 +20,8 @@ const NAMES_OF_OTHER_THINGS: [&str; 3] = ["vulnerability", "finding", "cost"];
 pub(super) struct ChosenPlace {
     pub(super) subscription: Option<PlanSubscription>,
     pub(super) group: String,
+    /// Nobody chose it. It is the subscription of the item from which the question was asked.
+    pub(super) of_item: bool,
 }
 
 /// What the scope came to for one question.
@@ -37,7 +39,7 @@ pub(super) struct AppliedScope {
 pub(super) fn chosen_place(selected: &str, catalog: &EvidencePlanCatalog) -> Option<ChosenPlace> {
     let selected = selected.trim();
     if let Some(group) = selected.strip_prefix("rg:").map(str::trim).filter(|g| !g.is_empty()) {
-        return Some(ChosenPlace { subscription: None, group: group.to_string() });
+        return Some(ChosenPlace { group: group.to_string(), ..ChosenPlace::default() });
     }
     let parts: Vec<&str> = selected.trim_matches('/').split('/').collect();
     let (key, rest) = if parts[0].eq_ignore_ascii_case("subscriptions") { (*parts.get(1)?, &parts[2..]) } else { (parts[0], &parts[1..]) };
@@ -51,12 +53,44 @@ pub(super) fn chosen_place(selected: &str, catalog: &EvidencePlanCatalog) -> Opt
     let is_id = key.starts_with("scope-") || crate::account_profile::is_uuid(key);
     // A subscription that left the inventory still narrows, or the answer would be about all the others.
     let subscription = known.or_else(|| is_id.then(|| PlanSubscription { name: String::from("that FDAI does not observe"), scope: key.to_lowercase(), id: String::new() }))?;
-    Some(ChosenPlace { subscription: Some(subscription), group: group.to_string() })
+    Some(ChosenPlace { subscription: Some(subscription), group: group.to_string(), of_item: false })
+}
+
+/// The subscription of the item from which the question was asked: from its path, or from the name that its
+/// panel shows. An item of several subscriptions has no single one.
+fn item_place(paths: &[&str], shown: &[String], catalog: &EvidencePlanCatalog) -> Option<ChosenPlace> {
+    let of = |subscription: PlanSubscription| Some(ChosenPlace { subscription: Some(subscription), group: String::new(), of_item: true });
+    for path in paths {
+        let path = path.trim().trim_start_matches('/');
+        let key = path.get(..14).filter(|start| start.eq_ignore_ascii_case("subscriptions/")).map_or(path, |_| &path[14..]).split('/').next().unwrap_or("");
+        if let Some(found) = catalog.subscriptions.iter().find(|s| !key.is_empty() && (s.scope.eq_ignore_ascii_case(key) || s.id.eq_ignore_ascii_case(key))) {
+            return of(found.clone());
+        }
+    }
+    // A plain word can be a name here, when it stands alone as one value.
+    let is_value = |name: &str| shown.iter().flat_map(|line| line.split(" · ")).any(|part| part.rsplit(": ").next().unwrap_or(part).trim().eq_ignore_ascii_case(name));
+    let mut found = written_in(&shown.join("\n"), &catalog.subscriptions);
+    found.extend(catalog.subscriptions.iter().filter(|s| !s.name.is_empty() && !found.contains(s) && is_value(&s.name)).cloned().collect::<Vec<_>>());
+    if found.len() == 1 { of(found.remove(0)) } else { None }
 }
 
 impl ChosenPlace {
     fn label(&self) -> String {
         label_of(self.subscription.as_slice(), if self.group.is_empty() { &[] } else { std::slice::from_ref(&self.group) })
+    }
+
+    /// Where the scope comes from, as the beginning of a sentence.
+    fn origin(&self) -> String {
+        if self.of_item {
+            format!("The question comes from an open item in {}", self.label())
+        } else {
+            format!("The operator chose {} for this conversation", self.label())
+        }
+    }
+
+    /// What the scope is called when an answer leaves it.
+    fn noun(&self) -> &'static str {
+        if self.of_item { "the subscription of the open item" } else { "the chosen scope" }
     }
 
     fn put_on(&self, lookup: &mut EvidenceLookup) {
@@ -147,8 +181,8 @@ fn place_lookups(plan: &mut EvidencePlan, chosen: Option<&ChosenPlace>, named: &
         rules: chosen.map_or_else(
             || format!("[SCOPE] The question names a place itself. The records below hold only {label}, unless a line says otherwise. Name it in the first sentence of the answer.\n"),
             |chosen| format!(
-                "[SCOPE] The operator chose {} for this conversation, but this question names {label} itself, which goes first. The records below hold {label}. Say in the first sentence that the answer is about {label} and not about the chosen scope.\n",
-                chosen.label()
+                "[SCOPE] {}, but this question names {label} itself, which goes first. The records below hold {label}. Say in the first sentence that the answer is about {label} and not about {}.\n",
+                chosen.origin(), chosen.noun()
             ),
         ),
         live: EvidenceLookup { subscriptions: asked.clone(), ..EvidenceLookup::default() },
@@ -198,13 +232,15 @@ fn place_lookups(plan: &mut EvidencePlan, chosen: Option<&ChosenPlace>, named: &
     unlimited.sort();
     unlimited.dedup();
     let label = chosen.label();
-    let mut rules = format!("[SCOPE] The operator chose {label} for this conversation. ");
+    let mut rules = format!("[SCOPE] {}. ", chosen.origin());
     if !own_groups.is_empty() {
-        rules.push_str(&format!("This question names resource group {} itself, which goes first. Say in the first sentence that the answer is about it and not about the chosen scope.\n", own_groups.join(", ")));
+        rules.push_str(&format!("This question names resource group {} itself, which goes first. Say in the first sentence that the answer is about it and not about {}.\n", own_groups.join(", "), chosen.noun()));
         return AppliedScope { rules, label: label_of(&[], &own_groups), live: EvidenceLookup { resource_groups: own_groups, ..EvidenceLookup::default() } };
     }
     if elsewhere.is_empty() && unlimited.is_empty() {
-        rules.push_str("The records below hold only this scope, unless a line says otherwise. Name this scope in the first sentence of the answer, so that nobody takes a number for the whole environment. Records without a subscription, such as addresses, accounts and sign-ins, are not in these numbers.\n");
+        rules.push_str(if chosen.of_item {
+            "The records below hold only this subscription, unless a line says otherwise. Name the subscription once in the answer, so that nobody takes it for the whole environment.\n"
+        } else { "The records below hold only this scope, unless a line says otherwise. Name this scope in the first sentence of the answer, so that nobody takes a number for the whole environment. Records without a subscription, such as addresses, accounts and sign-ins, are not in these numbers.\n" });
         let mut live = EvidenceLookup::default();
         chosen.put_on(&mut live);
         return AppliedScope { rules, label, live };
@@ -221,7 +257,10 @@ fn place_lookups(plan: &mut EvidencePlan, chosen: Option<&ChosenPlace>, named: &
 
 /// Narrows the lookups of a plan to the place of the question, or to the chosen one.
 pub(super) async fn apply(state: &AppState, req: &ParsedStreamRequest, plan: &mut EvidencePlan, catalog: &EvidencePlanCatalog) -> AppliedScope {
-    let chosen = chosen_place(&req.selected_node, catalog);
+    let chosen = chosen_place(&req.selected_node, catalog).or_else(|| {
+        let of_focus = req.focus_context.as_ref().map_or("", |focus| focus.entity_id.as_str());
+        item_place(&[&req.selected_node, of_focus], req.screen_text.item_lines(), catalog)
+    });
     let names: Vec<String> = plan.lookups.iter().flat_map(|l| &l.names).cloned().collect();
     let groups: Vec<String> = plan.lookups.iter().flat_map(|l| &l.resource_groups).cloned().collect();
     let named = if chosen.is_some() && !(names.is_empty() && groups.is_empty()) { places_of_names(&state.db, &names, &groups).await } else { Vec::new() };
@@ -330,6 +369,31 @@ mod tests {
         }
         // Its records are gone, which is no reason to answer with those of the others.
         assert_eq!(read("scope-9").expect("gone").subscription.expect("kept").scope, "scope-9");
+    }
+
+    #[test]
+    fn an_open_item_gives_its_subscription_unless_it_has_several() {
+        let catalog = catalog();
+        let of = |paths: &[&str], shown: &[&str]| item_place(paths, &shown.iter().map(ToString::to_string).collect::<Vec<_>>(), &catalog).map(|p| p.label());
+        assert_eq!(of(&["scope-1/resource-group/rg-a/providers/microsoft.compute/virtualmachines/vm-1"], &["shop-12"]).as_deref(), Some("subscription shop-1"));
+        assert_eq!(of(&["", "/subscriptions/00000002-0000-0000-0000-000000000000/resourceGroups/rg"], &[]).as_deref(), Some("subscription shop-12"));
+        assert_eq!(of(&["ALT-1"], &["VM 중지", "구독: shop-12 · 그룹: rg-a"]).as_deref(), Some("subscription shop-12"));
+        assert_eq!(of(&["ALT-1"], &["구독", "Test"]).as_deref(), Some("subscription Test"));
+        assert_eq!(of(&["ALT-1"], &["Test 결과를 확인하세요"]), None, "a word in a sentence is no name");
+        assert_eq!(of(&["ALT-1"], &["shop-1", "shop-12"]), None);
+        assert_eq!(of(&["active-scope", ""], &[]), None);
+        let place = item_place(&["scope-1/x"], &[], &catalog);
+        let mut plan = ask(vec![of_alert()]);
+        let applied = place_lookups(&mut plan, place.as_ref(), &[], "다른 알림도 있어?", &catalog);
+        assert_eq!(plan.lookups[0].subscriptions, [sub("shop-1", 1)]);
+        assert!(applied.rules.contains("open item in subscription shop-1") && applied.rules.contains("Name the subscription once"), "{}", applied.rules);
+        assert!(!applied.rules.contains("The operator chose"), "{}", applied.rules);
+        let applied = place_lookups(&mut ask(vec![of_alert()]), place.as_ref(), &[], "shop-12의 알림은?", &catalog);
+        assert!(applied.rules.contains("not about the subscription of the open item"), "{}", applied.rules);
+    }
+
+    fn of_alert() -> EvidenceLookup {
+        of("alert")
     }
 
     #[test]

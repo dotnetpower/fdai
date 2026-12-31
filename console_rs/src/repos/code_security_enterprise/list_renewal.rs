@@ -9,7 +9,7 @@
 use super::one_worker::{lists_in_results, shared, works_here};
 use super::vulnerability_list::lists_with;
 use super::*;
-use crate::repos::governance::RenewalSchedule;
+use crate::repos::governance::{BlockedSince, RenewalSchedule};
 use std::sync::RwLock;
 
 /// The last download, for the settings screen and the regular jobs.
@@ -20,6 +20,7 @@ const SHORTEST_INTERVAL_S: u64 = 3_600;
 
 /// The last download of this process. The database is written later, because a scan has no part in that.
 static LAST: RwLock<Option<Value>> = RwLock::new(None);
+static BLOCKED: BlockedSince = BlockedSince::new();
 
 /// Remembers how a download ended. `failed` names the lists that kept their earlier content.
 pub(super) fn note_download(started_s: i64, result: &Result<Value, String>) {
@@ -35,6 +36,7 @@ pub(super) fn note_download(started_s: i64, result: &Result<Value, String>) {
         "items_observed": freshness["total_advisories"],
         "received_unix": freshness["built_at_unix_s"],
     });
+    BLOCKED.note(list_problem(&note) == "addresses_unreachable", u64::try_from(now_epoch_s()).unwrap_or(0));
     if let Ok(mut last) = LAST.write() {
         *last = Some(note);
     }
@@ -53,7 +55,7 @@ pub fn package_list_schedule() -> RenewalSchedule {
     RenewalSchedule {
         enabled,
         interval_secs,
-        next_run_unix: next_run(enabled && list_in_use(&freshness), interval_secs, &freshness, tried),
+        next_run_unix: next_run(enabled, interval_secs, &freshness, tried, BLOCKED.retry_after_s(u64::try_from(tried).unwrap_or(0))),
         running: osv_refresh_semaphore().available_permits() == 0,
     }
 }
@@ -63,7 +65,13 @@ fn list_in_use(freshness: &Value) -> bool {
 }
 
 /// The interval counts from the last download that was tried, so a blocked address is not asked each minute.
-fn next_run(planned: bool, interval_secs: u64, freshness: &Value, tried: i64) -> Option<u64> {
+/// After a blocked download `soon` counts instead, also before the first list is here. With the lists of an update
+/// package nothing is missing, so the interval stays.
+fn next_run(enabled: bool, interval_secs: u64, freshness: &Value, tried: i64, soon: Option<u64>) -> Option<u64> {
+    if let Some(wait) = soon.filter(|_| enabled && freshness["package"].is_null()) {
+        return Some(u64::try_from(tried).unwrap_or(0).saturating_add(wait.min(interval_secs)));
+    }
+    let planned = enabled && list_in_use(freshness);
     let last = freshness["built_at_unix_s"].as_i64().unwrap_or(0).max(tried);
     planned.then(|| u64::try_from(last).unwrap_or(0).saturating_add(interval_secs))
 }
@@ -155,7 +163,8 @@ pub fn spawn_package_list_worker(repo_root: PathBuf, db: DbHandle) {
             let (asked, before) = tokio::join!(saved(&db, REFRESH_REQUEST_KEY), last_download(&db));
             let asked_at = asked["at_unix"].as_i64().unwrap_or(0);
             let asked = asked_at != answered && is_asked(&asked, &before, now_epoch_s());
-            let due = package_list_schedule().next_run_unix.is_some_and(|at| i64::try_from(at).is_ok_and(|at| at <= now_epoch_s()));
+            let plan = package_list_schedule();
+            let due = !plan.running && plan.next_run_unix.is_some_and(|at| i64::try_from(at).is_ok_and(|at| at <= now_epoch_s()));
             if (due || asked) && resolve_fdai_code_analyzer_binary(&repo_root).is_some() {
                 answered = asked_at;
                 if let Err(reason) = renew_lists(&db, &repo_root).await {
@@ -192,9 +201,16 @@ mod tests {
     #[test]
     fn a_list_is_renewed_only_after_it_was_used_and_a_failure_waits() {
         let list = json!({"total_advisories": 10, "built_at_unix_s": 1_000});
-        assert_eq!(next_run(true, 3_600, &list, 0), Some(4_600));
-        assert_eq!(next_run(true, 3_600, &list, 4_600), Some(8_200), "the failed try counts");
-        assert_eq!(next_run(false, 3_600, &list, 0), None);
+        assert_eq!(next_run(true, 3_600, &list, 0, None), Some(4_600));
+        assert_eq!(next_run(true, 3_600, &list, 4_600, None), Some(8_200), "the failed try counts");
+        assert_eq!(next_run(false, 3_600, &list, 0, None), None);
+        let none = json!({"total_advisories": 0});
+        assert_eq!(next_run(true, 86_400, &none, 0, None), None, "nobody needed a list yet");
+        assert_eq!(next_run(true, 86_400, &none, 5_000, Some(900)), Some(5_900), "the firewall may be open by then");
+        assert_eq!(next_run(true, 86_400, &list, 5_000, Some(900)), Some(5_900), "only the list of another address arrived");
+        assert_eq!(next_run(false, 86_400, &none, 5_000, Some(900)), None, "switched off");
+        let packaged = json!({"total_advisories": 10, "built_at_unix_s": 1_000, "package": "2026-12-30"});
+        assert_eq!(next_run(true, 86_400, &packaged, 5_000, Some(900)), Some(91_400));
         assert!(!list_in_use(&json!({"available": false, "total_advisories": 0})));
     }
 

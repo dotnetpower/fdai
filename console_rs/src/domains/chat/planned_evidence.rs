@@ -461,12 +461,13 @@ pub(super) async fn plan_and_read(
                 })
                 .await
                 .unwrap_or_default();
+                // The version is a record of its own, so there is always something to answer from.
                 planned.results.push(LookupResult {
                     source: String::from("product"),
-                    what: String::from("FDAI product guide"),
-                    total: Some(i64::try_from(hits.len()).unwrap_or(0)),
-                    listed: hits.len(),
-                    lines: vec![String::from(SCREENS), if hits.is_empty() {
+                    what: String::from("FDAI version and product guide"),
+                    total: Some(i64::try_from(hits.len() + 1).unwrap_or(1)),
+                    listed: hits.len() + 1,
+                    lines: vec![installed_version(&crate::domains::settings::product_version()), String::from(SCREENS), if hits.is_empty() {
                         String::from("The product guide has no section about this. Say so.")
                     } else {
                         build_closed_evidence_pack(&hits)
@@ -708,6 +709,20 @@ Console screens for work that chat cannot do. When the question is how or where 
 - [사용자 · 권한](/settings/iam) (Users & permissions): an administrator gives a person the Reader, Contributor, Approver or Owner role. The emergency role (Break-Glass) can never be given from the Console or from chat. It belongs to separate accounts that the organization keeps for emergencies.\n\
 - [운영 규칙](/governance/rules) (Operating rules), [운영 보고서](/evidence/reports) (Operational reports), [장애 대응](/operations/incidents) (Incident response), [관리 대상 범위](/governance/scope) (Managed scope).\n\
 - [외부 연동](/settings/integrations) (External integrations: Teams, Slack, mail), [AI 모델](/settings/models) (AI models).";
+
+/// What this Console knows about its own version. It never asks the Release Hub, so it knows no other version.
+fn installed_version(version: &str) -> String {
+    let installed = if version.is_empty() {
+        String::from("This installation of FDAI has no version number, because its programs were built outside a release.")
+    } else {
+        format!("Installed version of FDAI: {version}. It is recorded in the running program.")
+    };
+    format!(
+        "{installed} When the question is about the version, a channel or an update, say this first, and then what the Console does not know: \
+         it does not record from which channel (DEV, RELEASE_CANDIDATE, RELEASE) this version came, and it never asks the Release Hub, so it cannot say whether a newer version exists. \
+         The update page of the Lifecycle Hub, which is no screen of this Console and has no link here, shows the versions to choose from. Never guess a channel or a newest version."
+    )
+}
 
 /// The menu of this console, so that a step names a screen that exists here.
 fn screens_of(stencil: &crate::stencil::StencilPolicy, english: bool) -> String {
@@ -1435,6 +1450,14 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_is_told_and_a_channel_or_newer_version_is_never_made_up() {
+        let released = installed_version("0.7.26");
+        assert!(released.contains("Installed version of FDAI: 0.7.26.") && released.contains("cannot say whether a newer version exists"), "{released}");
+        let built = installed_version("");
+        assert!(built.contains("has no version number") && !built.contains("Installed version of FDAI: "), "{built}");
+    }
 
     const NO_TURNS: PriorTurns<'static> = PriorTurns { identifiers: &[], history: &[] };
 

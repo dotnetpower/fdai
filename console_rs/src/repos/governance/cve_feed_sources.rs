@@ -122,7 +122,7 @@ pub(super) async fn last_received(db: &DbHandle, snapshot: &LiveCveFeedSnapshot)
 }
 
 /// Why a source did not answer, in the few kinds that a person can act on.
-fn error_kind(error: &str) -> &'static str {
+pub(super) fn error_kind(error: &str) -> &'static str {
     let is = |part: &str| error.contains(part);
     if is("feed_request_timeout") || is("feed_transport_error") || is("feed_body_timeout") {
         "unreachable"

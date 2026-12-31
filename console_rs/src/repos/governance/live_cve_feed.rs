@@ -15,7 +15,7 @@
 //! - Never fabricates data when offline; degrades honestly to cached or baseline-only state.
 
 use super::cve_feed_sources::{
-    describe_received, keep_failed_sources, last_received, FeedAttempt, FeedSourceData, KEV_SOURCE_FEED,
+    describe_received, error_kind, keep_failed_sources, last_received, FeedAttempt, FeedSourceData, KEV_SOURCE_FEED,
     MSRC_SOURCE_FEED,
 };
 use super::*;
@@ -162,6 +162,35 @@ static LIVE_SYNC_SINGLEFLIGHT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new(
 
 /// When the public lists were last asked for, by the worker or by a person.
 static LAST_SYNC_ATTEMPT_UNIX: AtomicU64 = AtomicU64::new(0);
+static BLOCKED: BlockedSince = BlockedSince::new();
+
+/// Since when no address answers. A firewall is often opened after the installation, so the lists come back
+/// by themselves soon after that, and not only with the next planned download.
+pub struct BlockedSince(AtomicU64);
+
+impl BlockedSince {
+    const SOON_S: u64 = 900;
+    const LATER_S: u64 = 3_600;
+
+    pub const fn new() -> Self {
+        Self(AtomicU64::new(0))
+    }
+
+    pub fn note(&self, blocked: bool, now_s: u64) {
+        if blocked {
+            // Only the first failure counts, so a time that is there already stays.
+            let _kept = self.0.compare_exchange(0, now_s, Ordering::Relaxed, Ordering::Relaxed);
+        } else {
+            self.0.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// The time until the next try: 15 minutes on the first day, then an hour. `None` while addresses answer.
+    pub fn retry_after_s(&self, tried_s: u64) -> Option<u64> {
+        let since = self.0.load(Ordering::Relaxed);
+        (since > 0).then(|| if tried_s.saturating_sub(since) < 86_400 { Self::SOON_S } else { Self::LATER_S })
+    }
+}
 
 /// When one kind of vulnerability data is renewed.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -186,7 +215,7 @@ pub fn public_feed_schedule() -> RenewalSchedule {
     RenewalSchedule {
         enabled,
         interval_secs,
-        next_run_unix: enabled.then(|| last.saturating_add(interval_secs)),
+        next_run_unix: enabled.then(|| last.saturating_add(BLOCKED.retry_after_s(last).map_or(interval_secs, |wait| wait.min(interval_secs)))),
         running: sync_singleflight_lock().try_lock().is_err(),
     }
 }
@@ -1465,6 +1494,8 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
         false,
     )
     .await;
+    let silent = |attempt: &FeedAttempt| attempt.error.as_deref().is_some_and(|error| error_kind(error) == "unreachable");
+    BLOCKED.note(!snap.attempts.is_empty() && snap.attempts.values().all(silent), now_unix_secs());
     keep_failed_sources(&mut snap, held_snapshot().as_ref());
 
     let mut persisted_disk = false;
@@ -1570,7 +1601,7 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
 const FOLLOWS: &str = "follows_another_console";
 
 fn follows_now(due: bool, has_lists: bool, last_run: u64, own_try: u64) -> bool {
-    if has_lists { last_run > own_try } else { due }
+    last_run > own_try || (due && !has_lists)
 }
 
 async fn last_run_of_any_console(db: &DbHandle) -> u64 {
@@ -1640,6 +1671,19 @@ mod tests {
         assert!(follows_now(false, true, 200, 100));
         assert!(!follows_now(true, true, 200, 210), "its schedule is not the one that counts");
         assert!(follows_now(true, false, 0, 0), "a new Console has no lists yet");
+        assert!(follows_now(false, false, 200, 100), "the other one just got through");
+    }
+
+    #[test]
+    fn blocked_addresses_are_tried_soon_and_after_a_day_every_hour() {
+        let blocked = BlockedSince::new();
+        assert_eq!(blocked.retry_after_s(1_000), None);
+        blocked.note(true, 1_000);
+        blocked.note(true, 1_900);
+        assert_eq!(blocked.retry_after_s(1_900), Some(900));
+        assert_eq!(blocked.retry_after_s(1_000 + 86_400), Some(3_600), "counted from the first failure");
+        blocked.note(false, 90_000);
+        assert_eq!(blocked.retry_after_s(90_000), None);
     }
 
     #[test]

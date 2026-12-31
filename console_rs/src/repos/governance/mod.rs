@@ -229,7 +229,7 @@ mod packaged_lists;
 pub use packaged_lists::use_packaged_lists;
 mod live_cve_feed;
 pub use live_cve_feed::{
-    public_feed_schedule, RenewalSchedule,
+    public_feed_schedule, BlockedSince, RenewalSchedule,
     load_effective_cve_catalog_async, load_live_cve_sync_history, spawn_live_cve_feed_sync_worker,
     trigger_live_cve_feed_sync, EffectiveCveCatalog, LiveCveFeedMeta, LiveCveSyncRunRecord,
 };
