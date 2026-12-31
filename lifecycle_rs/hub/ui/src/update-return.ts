@@ -132,3 +132,15 @@ export function stateAfterReturnFailure(job: AzureDirectUpdateJob, locale: HubLo
 export function timeText(value: string | null | undefined, locale: HubLocale): string {
   return value ? formatTimestamp(value, undefined, locale) : "";
 }
+
+/** The first Console version that reads past changes from Azure again. */
+const CHANGE_HISTORY_SINCE = [0, 7, 23] as const;
+
+/** Where the Console fills the changes that were made in Azure during the time that was set aside, or null. */
+export function changeHistoryUrl(consoleUrl: string | null, version: string | undefined): string | null {
+  const parts = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version ?? "")?.slice(1).map(Number);
+  if (!consoleUrl || !parts) return null;
+  const at = CHANGE_HISTORY_SINCE.findIndex((want, index) => parts[index] !== want);
+  if (at >= 0 && parts[at]! < CHANGE_HISTORY_SINCE[at]!) return null;
+  return `${consoleUrl.replace(/\/+$/, "")}/operations/change-history`;
+}

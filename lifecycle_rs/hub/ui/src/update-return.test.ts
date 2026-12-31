@@ -4,12 +4,20 @@
 import { describe, expect, it } from "vitest";
 import type { AzureDirectUpdateJob, AzureReturnPoint } from "./api";
 import { stagesOf } from "./update-progress";
-import { recordGroups, recordsKeptText, returnCause, returnPointFor, returnTitle, stateAfterReturnFailure } from "./update-return";
+import { changeHistoryUrl, recordGroups, recordsKeptText, returnCause, returnPointFor, returnTitle, stateAfterReturnFailure } from "./update-return";
 
 const job = (over: Partial<AzureDirectUpdateJob>) => ({ phase: "ready", dry_run: false, message: "", stage_log: [], ...over }) as unknown as AzureDirectUpdateJob;
 const back = (mode: "apps" | "data" | "undo", over: Partial<AzureDirectUpdateJob> = {}) => job({ go_back: { snapshot: "s", mode }, ...over });
 
 describe("the way back from an update", () => {
+  it("links to the change history only when the running Console has it", () => {
+    const url = "https://console.example.com/";
+    expect(["0.7.22", "0.7.23", "v0.8.0", "1.0.0", "", undefined].map((version) => changeHistoryUrl(url, version) !== null))
+      .toEqual([false, true, true, true, false, false]);
+    expect(changeHistoryUrl(url, "0.7.23")).toBe("https://console.example.com/operations/change-history");
+    expect(changeHistoryUrl(null, "0.7.23")).toBeNull();
+  });
+
   it("belongs to one installation, in any spelling of its names", () => {
     const points = [{ resource_group: "rg-a", subscription_id: "S1" }, { resource_group: "rg-b", subscription_id: "S1" }] as AzureReturnPoint[];
     expect(returnPointFor(points, "RG-B", "s1")).toBe(points[1]);

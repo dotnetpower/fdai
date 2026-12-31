@@ -8,6 +8,7 @@ import type { AzureDirectUpdateJob, AzureReturnPoint, AzureUpdateGoBack } from "
 import { tr, type HubLocale } from "../locale";
 import { durationText, elapsedSeconds, versionKo } from "../update-progress";
 import {
+  changeHistoryUrl,
   countText,
   recordGroups,
   returnCause,
@@ -160,6 +161,7 @@ export function ReturnRun({ job, point, now, busy, consoleUrl, locale, onStart, 
   const counted = ok && job.dry_run;
   const goBack = job.go_back!;
   const took = durationText(elapsedSeconds(job, now), locale);
+  const history = ok && !counted && goBack.mode === "data" ? changeHistoryUrl(consoleUrl, point?.from_version) : null;
   return (
     <>
       <section class={`lu-card lu-result ${!ok ? "is-fail" : counted ? "is-warn" : "is-ok"}`} aria-label={tr(locale, "Result", "결과")}>
@@ -199,6 +201,12 @@ export function ReturnRun({ job, point, now, busy, consoleUrl, locale, onStart, 
           </>
         )}
         {ok && !counted && <p class="soft">{tr(locale, `Took ${took}`, `${took} 걸렸습니다`)}</p>}
+        {history && (
+          <p class="soft">
+            {tr(locale, "Changes made in Azure since then can be read again: ", "그동안 Azure에서 바뀐 내용은 다시 읽어 올 수 있습니다: ")}
+            <a href={history} target="_blank" rel="noreferrer">{tr(locale, "Change history", "변경 기록")}</a>
+          </p>
+        )}
         <div class="lu-actions">
           {counted && (
             <button type="button" class="btn danger" disabled={busy} onClick={() => onStart(goBack, false)}>
