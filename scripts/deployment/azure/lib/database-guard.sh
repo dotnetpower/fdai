@@ -5,7 +5,8 @@
 # as POSIX sh inside the migrator image. The environment decides what it does:
 #   FDAI_DB_GUARD=         no check; an installation into an empty database needs none
 #   FDAI_DB_GUARD=check    check only: every statement of the check is rolled back, then the job ends
-#   FDAI_DB_GUARD=update   check, back up a self-hosted database, then apply the files
+#   FDAI_DB_GUARD=update   check, make the return point of a self-hosted database, then apply the files
+#   FDAI_DB_GUARD=return*  go back to the return point (database-return-point.sh)
 #   FDAI_DB_ACCEPT=1       a person agreed that the update removes stored data or breaks the earlier version
 #   FDAI_DB_NO_BACKUP=1    a person agreed to change a self-hosted database although no backup can be made. It does
 #                          not count for an update that removes stored data
@@ -21,6 +22,9 @@
 #
 # The result is one line for the Lifecycle Hub: FDAI_DATABASE_JSON={...}. It names tables, rules and files, but
 # never a stored value. Exit code 6: blocked, nothing was changed.
+#
+# shellcheck source=database-return-point.sh
+source "${BASH_SOURCE[0]%/*}/database-return-point.sh"
 
 # Copyright (c) 2026 FDAI contributors
 # SPDX-License-Identifier: BUSL-1.1
@@ -30,10 +34,14 @@
 FDAI_DB_JOB_SECS="${FDAI_MIGRATION_TIMEOUT_SECS:-14400}"
 
 fdai_database_guard_script() {
+  fdai_database_guard_checks_script
+  fdai_database_return_point_script
+}
+fdai_database_guard_checks_script() {
   cat <<'FDAI_DATABASE_GUARD_EOF'
 GUARD="${FDAI_DB_GUARD:-}"
 DUMP_DIR=/var/lib/postgresql/data
-R_TRIAL=none R_TESTED=0 R_DEL="" R_FREE="${FDAI_DB_FREE_MB:-}" R_BACKUP="" R_BACKUP_MB="" NEED=0 R_NEWER=0 R_LEGACY=0 R_PENDING=0 EFF=""
+R_TRIAL=none R_TESTED=0 R_DEL="" R_FREE="${FDAI_DB_FREE_MB:-}" R_BACKUP="" R_BACKUP_MB="" R_BACKUP_AT="" R_BACKUP_FILE_MB="" NEED=0 R_NEWER=0 R_LEGACY=0 R_PENDING=0 EFF=""
 RESERVE="${FDAI_DB_RESERVE_MB:-512}"
 APPLIED=0
 # Which existing tables a file changes, and how: "<file> <kind> <1 when writers are not blocked> <table>".
@@ -118,7 +126,7 @@ facts() {
     -v trial_max="${FDAI_DB_TRIAL_MAX_MB:-256}" -v mode="$GUARD" -v result="${2:-}" -v reason="${3:-}" -v state="${4:-}" -v tab="${5:-}" \
     -v rule="${6:-}" -v file="${7:-}" -v pending="$R_PENDING" -v tested="$R_TESTED" -v applied="$APPLIED" -v newer="$R_NEWER" \
     -v legacy="$R_LEGACY" -v free="$R_FREE" -v reserve="$RESERVE" -v backup="$R_BACKUP" \
-    -v backup_mb="$R_BACKUP_MB" -f -
+    -v backup_mb="$R_BACKUP_MB" -v backup_at="$R_BACKUP_AT" -v backup_file_mb="$R_BACKUP_FILE_MB" -v records="${R_RECORDS:-}" -f -
 }
 # report <result> <reason> <sqlstate> <table> <rule> <file>
 report() {
@@ -130,7 +138,8 @@ report() {
     'newer', :'newer'::int, 'legacy', :'legacy' = '1',
     'db_mb', pg_database_size(current_database()) / 1048576, 'need_mb', (SELECT need FROM f),
     'free_mb', nullif(:'free', '')::bigint, 'reserve_mb', :'reserve'::bigint, 'backup', nullif(:'backup', ''),
-    'backup_mb', nullif(:'backup_mb', '')::bigint,
+    'backup_mb', nullif(:'backup_mb', '')::bigint, 'backup_at', nullif(:'backup_at', ''), 'backup_file_mb', nullif(:'backup_file_mb', '')::bigint,
+    'records', nullif(:'records', '')::jsonb,
     'tables', (SELECT jsonb_agg(jsonb_build_object('name', tab, 'mb', bytes / 1048576, 'rows', nrows, 'pauses', pauses, 'kinds', kinds) ORDER BY bytes DESC, tab)
       FROM (SELECT * FROM t WHERE heavy_from IS NOT NULL ORDER BY bytes DESC, tab LIMIT 12) x),
     'removes', (SELECT jsonb_agg(jsonb_build_object('table', tab, 'how', how, 'rows', nrows) ORDER BY tab) FROM (SELECT * FROM gone ORDER BY tab LIMIT 12) x),
@@ -207,8 +216,9 @@ backup_database() {
   case "$db$user" in *[!A-Za-z0-9_-]*) R_BACKUP=failed; return 0 ;; esac
   echo "[fdai-pg-migrator] Backing up the database to $DUMP_DIR/fdai-pre-update.dump..."
   d="$DUMP_DIR/fdai-pre-update"
-  if q -c "COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; pg_dump -w -U $user -d $db -Fc -f $d.part && { [ ! -f $d.dump ] || mv -f $d.dump $d.previous.dump; } && mv -f $d.part $d.dump';" > "$W/log" 2>&1; then
+  if q -c "COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; pg_dump -w -U $user -d $db -Fc -f $d.part && pg_restore -f /dev/null $d.part && { [ ! -f $d.dump ] || mv -f $d.dump $d.previous.dump; } && mv -f $d.part $d.dump';" > "$W/log" 2>&1; then
     R_BACKUP=done
+    return_file && { R_BACKUP_AT="$RP_AT"; R_BACKUP_FILE_MB="$RP_MB"; } || true
   else
     R_BACKUP=failed; tail -n 5 "$W/log" >&2
   fi
@@ -216,12 +226,19 @@ backup_database() {
 # protect_data <removed tables>: no change of a self-hosted database without a backup, unless a person agreed.
 protect_data() {
   self_hosted || return 0
-  [ -n "$R_FREE" ] || R_FREE="$(disk_free)"
+  [ "$GUARD" != update ] || drop_returned
+  R_FREE="$(disk_free)"
   if [ "$GUARD" = update ]; then backup_database; else backup_room || true; fi
   case "$R_BACKUP" in ''|done) return 0 ;; esac
   [ "$1" = 0 ] && [ "${FDAI_DB_NO_BACKUP:-}" = 1 ] || blocked no_backup
 }
+# What an earlier return to an earlier version kept. The new return point takes its place.
+drop_returned() {
+  live="$(q -tAc 'SELECT current_database();')"
+  drop_db "${live}_return"; drop_db "${live}_replaced"
+}
 guard_database() {
+  case "$GUARD" in return*) return_to_point; exit 0 ;; esac
   [ "$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name <> 'fdai_schema_migrations';")" != 0 ] || { GUARD=""; [ "$FDAI_DB_GUARD" != check ] || exit 0; return 0; }
   : > "$W/recorded"
   if [ "$(q -tAc "SELECT to_regclass('public.fdai_schema_migrations') IS NOT NULL;")" = t ]; then
@@ -233,7 +250,11 @@ guard_database() {
   [ "$(q -tAc "SELECT current_setting('transaction_read_only') = 'on' OR pg_is_in_recovery();")" = f ] || blocked read_only
   if [ "$R_LEGACY" = 1 ]; then protect_data 0; return 0; fi
   R_PENDING="$(wc -l < "$W/pending" | tr -d ' ')"
-  [ "$R_PENDING" != 0 ] || return 0
+  if [ "$R_PENDING" = 0 ]; then
+    # Nothing changes in the structure, so a missing return point does not hold up the new apps. They write too, though.
+    [ "$GUARD" != update ] || ! self_hosted || { drop_returned; R_FREE="$(disk_free)"; backup_database; }
+    return 0
+  fi
   while read -r n name; do awk -v file="$n" -f "$W/effects.awk" "$W/$n.sql"; done < "$W/pending" | sort -u > "$W/effects"
   EFF="$(tr ' ' ':' < "$W/effects" | tr '\n' ',')"
   trial_run "$(facts 'SELECT large_from FROM f;')"

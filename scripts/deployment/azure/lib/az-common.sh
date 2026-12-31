@@ -1312,6 +1312,7 @@ while ! grep -q '^fdai_lock true$' "$W/lock.out"; do
 done
 if [ -n "$GUARD" ]; then
   guard_database
+  if [ "$GUARD" = update ]; then row_counts "$(q -tAc 'SELECT current_database();')" > "$W/records.before" 2>/dev/null || : > "$W/records.before"; fi
   if [ -n "$GUARD" ]; then report ok; fi
   if [ "$GUARD" = check ]; then exit 0; fi
 fi
@@ -1465,6 +1466,10 @@ END
 \$fdai_grants\$;"
 TABLE_COUNT="$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
 echo "[fdai-pg-migrator] applied=${APPLIED} already_recorded=${SKIPPED} public_tables=${TABLE_COUNT} ledger_total=${RECORDED_COUNT}"
+# The page shows that the records are still there. A count that takes too long is left out.
+if [ -s "$W/records.before" ] && row_counts "$(q -tAc 'SELECT current_database();')" > "$W/records.after" 2>/dev/null; then
+  R_RECORDS="$(printf '{"before":%s,"after":%s}' "$(rows_json < "$W/records.before")" "$(rows_json < "$W/records.after")")"
+fi
 report updated
 echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
 FDAI_LEDGER_MIGRATOR_EOF
