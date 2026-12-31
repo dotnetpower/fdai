@@ -188,6 +188,32 @@ const SCENARIOS = {
     assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 
+  async "the list says what a saved role does, and nobody changes the own role"(browser, origin) {
+    let me;
+    const people = [["a", "Reader", {}], ["b", "Approver", { effective: false }], ["c", "Reader", { effective: false, principal_kind: "group" }], ["d", "Reader", { effective: false, scope: "rg-example" }]];
+    const answer = (b) => asOwner(() => {
+      me = b.data.self.principal;
+      return { managed_users: [{ subject_id: me.subject_id, display_name: "나", role: "Reader", scope: "subscription", principal_kind: "user", effective: false },
+        ...people.map(([id, role, more]) => ({ subject_id: `person-${id}`, display_name: `사용자 ${id}`, role, scope: "subscription", principal_kind: "user", effective: true, ...more }))] };
+    })(b);
+    for (const [locale, notes, own] of [
+      ["ko-KR", ["최대 이 역할까지 사용", "역할을 다시 저장하면 적용됩니다", "그룹의 역할은 Entra에서 정합니다", "리소스 그룹마다 다른 역할은 줄 수 없습니다"], /조회자로 기록했지만 적용되지 않음[^]*다른 소유자만 변경/],
+      ["en-US", ["At most this role", "Save the role again to apply it", "The role of a group is set in Entra", "A role cannot differ by resource group"], /Recorded as Reader, not in effect[^]*Only another Owner/],
+    ]) {
+      const page = await open(browser, origin, `/settings/iam${locale === "en-US" ? "?lang=en" : ""}`, { [IAM]: answer }, { locale });
+      const row = (id) => page.locator(`#slIamUserTbody tr[data-sl-item-id="user:${id}"]`);
+      await row("person-a").waitFor();
+      for (const [i, note] of notes.entries()) assert.ok((await row(`person-${"abcd"[i]}`).innerText()).includes(note), `${locale}: ${await row(`person-${"abcd"[i]}`).innerText()}`);
+      assert.match(await row(me.subject_id).innerText(), own);
+      assert.equal(await row(me.subject_id).locator("button[data-iam-quick-assign-user], button[data-iam-revoke-user]").count(), 0);
+      await row("person-a").locator("td").first().click();
+      assert.ok((await drawerText(page)).includes(notes[0]));
+      if (process.env.PICTURES) await page.waitForTimeout(400).then(() => page.screenshot({ path: path.join(process.env.PICTURES, `saved-roles-${locale}.png`) }));
+      assert.deepEqual([page.errors, page.changes], [[], []]);
+      await page.close();
+    }
+  },
+
   async "a role is given to a person, and the reason is optional"(browser, origin) {
     const SAVE = `POST ${IAM}/users`;
     const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner(), [SAVE]: { persisted: true } });
@@ -414,6 +440,35 @@ const SCENARIOS = {
     await page.waitForFunction(() => document.getElementById("slIamRevokeUserCard").hidden);
     assert.deepEqual(page.changes.map((c) => [c.to, c.sent.subject_id, c.sent.reason]), [[SAVE, guid(2), ""]]);
     assert.deepEqual(page.errors, []);
+  },
+
+  async "after a removal the screen says which channels still need a step"(browser, origin) {
+    const managed_users = [{ subject_id: guid(2), display_name: "박운영", role: "Reader", scope: "subscription", principal_kind: "user" }];
+    const left_over = [
+      { channel: "slack", questions: "blocked", sees: "alerts" },
+      { channel: "telegram", questions: "unknown", sees: "alerts" },
+      { channel: "alert_mail", questions: "none", sees: "mail" },
+      { channel: "report_mail", questions: "none", sees: "unknown" },
+    ];
+    for (const lang of ["ko", "en"]) {
+      const page = await open(browser, origin, `/settings/iam${lang === "en" ? "?lang=en" : ""}`, { [IAM]: asOwner({ managed_users }), [`POST ${IAM}/users/revoke`]: { persisted: true, left_over } }, { locale: lang === "en" ? "en-US" : "ko-KR" });
+      const card = page.locator("#slIamLeftOverCard");
+      await page.locator(`[data-iam-revoke-user="${guid(2)}"]`).click();
+      assert.ok(await card.isHidden());
+      await page.click("#slIamConfirmRevokeUserBtn");
+      await card.waitFor();
+      const said = await card.innerText();
+      const expected = lang === "ko"
+        ? [/박운영: 채널 접근은 따로 빼야 합니다/, /FDAI에 묻는 것은 막았습니다/, /연결한 사람을 확인할 수 없는 채팅/, /주소를 빼세요/, /이메일을 몰라/]
+        : [/channels need a separate step/, /Questions to FDAI are blocked/, /not known who connected/, /Take it out\./, /email of this person is not known/];
+      for (const words of expected) assert.match(said, words);
+      if (lang === "en") assert.doesNotMatch(said.replace("박운영", ""), /[가-힣]/);
+      assert.equal(await card.locator("li").count(), 4);
+      if (process.env.PICTURES) await page.screenshot({ path: `${process.env.PICTURES}/left-over-${lang}.png` });
+      await page.click("#slIamLeftOverClose");
+      assert.ok(await card.isHidden());
+      assert.deepEqual(page.errors, []);
+    }
   },
 
   async "a link opens the right tab and item, and the tab stays"(browser, origin) {

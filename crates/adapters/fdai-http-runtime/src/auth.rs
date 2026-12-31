@@ -1093,6 +1093,11 @@ fn build_verified_identity_from_claims(
             .filter(|s| !s.is_empty() && s.len() <= 320 && !s.contains('\0'))
             .map(String::from)
     });
+    let names: Vec<&str> = ["oid", "email", "preferred_username", "upn"]
+        .iter()
+        .filter_map(|key| claims.get(*key).and_then(Value::as_str))
+        .collect();
+    let roles = crate::access_limits::effective(roles, &names);
 
     Ok(VerifiedOperatorIdentity {
         principal: OperatorPrincipal {

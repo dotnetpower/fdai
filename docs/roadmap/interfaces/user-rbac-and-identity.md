@@ -300,17 +300,38 @@ Every built-in edition and every role template includes the menu for users and p
 **Settings** > **Users and permissions** shows three things: your verified account, the identities of the
 deployment with their Azure roles, and the roles that Owners recorded.
 
-> **A recorded role grants nothing.** When an Owner assigns or revokes a role here, FDAI stores the wish and an
-> audit entry. No code gives the role to the person, and no code reads the record when it checks a request.
-> Access changes only when an administrator changes the app role in Entra and the person signs in again.
+> **A saved role only limits.** A person has the lower of the role in Entra and the role that an Owner saved here.
+> After an Owner removes the role, the person has no access at all, even with a role in Entra. A saved role never
+> gives more than Entra, because anybody who could write to the database would otherwise become an Owner.
+
+- [`access_limits.rs`](../../../crates/adapters/fdai-http-runtime/src/access_limits.rs) applies the saved roles where
+  a sign-in becomes a person, so the Console, the Operator, and Core use the same rule. A change applies at once in
+  the Console that saved it, and within 15 seconds elsewhere. No new sign-in is needed.
+- The newest decision about a person counts, whether it was saved by object ID or by email.
+- An approved access request ends a limit below the approved role.
+- Nobody changes or removes the own role. The Owner who makes a change therefore stays an Owner.
+- When a service starts and can't read the saved roles, everybody can only read until it can. When the database
+  fails later, the last known roles stay in force.
+- Records of a version before this rule change nothing. The screen says so, and saving the role again applies it.
+- A role of a group or of one resource group is only a record. Entra sets the role of a group.
+- Slack and Telegram follow the same records
+  ([`chat_access.rs`](../../../services_rs/operator-service/src/chat_access.rs)). A removed person gets no answer
+  there, and only a Contributor or higher acknowledges an alert in Slack. The Operator knows a Slack person from
+  `FDAI_SLACK_PRINCIPAL_MAP_JSON` and a Telegram chat from the person who connected it, by object ID or email. A
+  Telegram chat that was connected before this rule has no known person, so it keeps its answers.
+- FDAI can't take a person out of a channel or off a mailing list. After a removal the screen lists the places
+  where the person can still see something, and says when it can't tell.
+- Not covered: a local Console that uses the `az login` session, requests with the shared control token, and a
+  live stream that is already open.
 
 ### 11.2 Governed request flow
 
 - A Contributor or higher can request a role for another person, with a reason.
 - An Owner approves or rejects. Nobody can decide on their own request.
-- Break-Glass can't be requested or assigned. An Owner can't give the Owner role to their own account, and the
-  last recorded Owner can't be revoked.
-- After an approval, an administrator assigns the app role in Entra. FDAI has no permission to do it.
+- Break-Glass can't be requested or assigned. An Owner can't change their own role, and the last
+  recorded Owner can't be revoked.
+- After an approval, an administrator assigns the app role in Entra if the person has none. FDAI has no permission
+  to do it.
 
 ### 11.3 First sign-in without a role
 
@@ -355,7 +376,7 @@ object ID can still be typed. A local Console searches with the `az login` sessi
 
 ## 12. Open Decisions
 
-- [ ] Whether the Console should assign app roles in Entra, or show the recorded role only as a request.
+- [ ] Whether the Console should assign app roles in Entra, so that an Owner can also raise a role here.
 - [ ] Whether an exemption needs a second person in the Console, as section 5.1 asks in the repository.
 - [ ] Whether one Owner may still approve an own plan for an observer or a model deployment.
 - [ ] How the emergency account acts in FDAI, and how its access ends.

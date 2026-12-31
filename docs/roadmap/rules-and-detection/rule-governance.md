@@ -197,6 +197,21 @@ another audited, approval-bound pointer transition. A running decision pins the 
 used, so a later activation cannot change the Rule identity or semantics midway through that
 decision.
 
+### Checking a rule again
+
+The regular check judges the stored inventory, and settings that Azure Resource Graph does not return, such as
+blob protection or auditing, are read once an hour. A person who fixed a problem can therefore ask to check its
+rules again. Core reads the settings of the affected resources and the whole inventory from Azure at once, judges
+the rules, and stores the answer with the request
+([`rule_recheck.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/rule_recheck.rs)). The rules
+screen waits for the answer and shows how many places still have the problem.
+
+- When Azure can't be read or the rules can't be checked, the answer says so and names no result.
+- When Azure gives no new value for a setting, the earlier value counts, and the answer says for how many places.
+- While a request waits, asking again starts no second read. After 10 minutes without an answer a person can ask
+  again.
+- The request changes nothing in Azure.
+
 ## Custom Rules and Precedence
 
 Administrators can add **custom rules** alongside collected (built-in) rules, just as Azure Policy

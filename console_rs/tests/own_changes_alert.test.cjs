@@ -93,3 +93,15 @@ test("acts that an earlier version did not report are one alert with the gravest
   assert.match(acts.list[0].sub, /a@example\.com/);
   assert.deepEqual(missed(other("no")), []);
 });
+
+test("an alert about a threat reads the same with and without the account", () => {
+  const { read } = load("ko");
+  const op = "Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write";
+  const seen = (more) => read({ category: "activity_threat_hit", resource: `${GROUP}/providers/microsoft.network/virtualnetworks/vnet-a/virtualnetworkpeerings/to-b`, title: "Activity Threat MITRE-CLOUD-NET-009: Virtual Network Peering or Transit Route Created or Changed", observation: `${op} on ${GROUP} (T1090.002 - External Proxy)${more}` });
+  const [old, now] = [seen(""), seen(` [actor=ann@example.com; op=${op}]`)];
+  assert.deepEqual([now.title, now.operation, old.operation], [old.title, op, op]);
+  const labels = (alert) => alert.facts.map(([label]) => label[0]);
+  assert.ok(labels(old).includes("보안 분류"));
+  assert.deepEqual(labels(now).filter((label) => label !== "실행한 주체"), labels(old));
+  assert.ok(labels(now).includes("실행한 주체"));
+});

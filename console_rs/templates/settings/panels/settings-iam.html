@@ -66,7 +66,7 @@
 <button type="button" class="sl-iam-chip" data-iam-user-chip="조직 역할 변경에 따라 기존 권한을 검토하고 적정 콘솔 역할로 갱신합니다." data-reason-en="The job changed, so the Console role is updated to match it." data-i18n-en="Role change">역할 변경</button>
 </div>
 <div class="sl-form-foot">
-<span class="sl-soft" id="slIamAssignUserFeedback" role="status" aria-live="polite" data-i18n-en="This records the role that the person should have. It takes effect after an administrator changes the role in Entra and the person signs in again.">이 사람에게 필요한 역할을 기록합니다. 관리자가 Entra에서 역할을 바꾸고 본인이 다시 로그인하면 적용됩니다.</span>
+<span class="sl-soft" id="slIamAssignUserFeedback" role="status" aria-live="polite" data-i18n-en="The person can use at most this role, from now on. More than the role in Entra is never given here: an administrator gives it in Entra.">저장하면 이 사람은 최대 이 역할까지만 쓸 수 있습니다. Entra에 있는 역할보다 높은 권한은 여기서 줄 수 없고, 관리자가 Entra에서 줘야 합니다.</span>
 <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slIamAssignUserBtn" data-action-risk="write" data-i18n-en="Save">저장</button>
 </div>
 </div>
@@ -94,10 +94,17 @@
 <button type="button" class="sl-iam-chip" data-iam-revoke-user-chip="퇴사 또는 조직 이동으로 인해 운영 접근 권한을 즉시 회수합니다." data-reason-en="The person left or moved, so access is removed at once." data-i18n-en="Left or moved">퇴사 · 부서 이동</button>
 </div>
 <div class="sl-form-foot">
-<span class="sl-soft" id="slIamRevokeUserFeedback" role="status" aria-live="polite" data-i18n-en="Your own Owner role and the last Owner cannot be removed. The change is kept in the audit history.">내 소유자 역할과 마지막 소유자는 회수할 수 없습니다. 회수한 기록은 운영 이력에 남습니다.</span>
+<span class="sl-soft" id="slIamRevokeUserFeedback" role="status" aria-live="polite" data-i18n-en="The person can no longer use the Console, even with a role in Entra. You cannot remove your own role or the last Owner. The change is kept in the audit history.">회수하면 Entra에 역할이 남아 있어도 이 사람은 콘솔을 쓸 수 없습니다. 내 역할과 마지막 소유자는 회수할 수 없습니다. 회수한 기록은 운영 이력에 남습니다.</span>
 <button type="button" class="cs-btn cs-btn-sm sl-iam-row-revoke" id="slIamConfirmRevokeUserBtn" data-action-risk="write" data-i18n-en="Remove the role">역할 회수</button>
 </div>
 </div>
+</section>
+<section class="fp-card" id="slIamLeftOverCard" role="status" data-i18n-skip hidden>
+<div class="fp-card-head">
+<h3 id="slIamLeftOverTitle"></h3>
+<div class="sl-card-tools"><button type="button" class="cs-btn cs-btn-sm" id="slIamLeftOverClose" data-action-surface="none"></button></div>
+</div>
+<div class="fp-card-body sl-fold-body"><ul class="sl-iam-left-over" id="slIamLeftOverList"></ul></div>
 </section>
 <section class="fp-card" id="slIamUsersDirectoryGroup">
 <div class="fp-card-head">

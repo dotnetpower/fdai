@@ -97,6 +97,7 @@ pub(super) async fn check_chain(tx: &mut AgentTx<'_>) -> Result<(), String> {
                 }
                 check_newest(tx, &done).await?;
             }
+            check_oldest(tx).await?;
             json!({"seq": 0, "hash": ""})
         }
     };
@@ -176,6 +177,46 @@ async fn check_newest(tx: &mut AgentTx<'_>, done: &Value) -> Result<(), String> 
     });
     tx.publish(NewEvent::new(topic::ISSUE, id.clone(), id, issue)).await.map(|_| ())
 }
+
+/// The walk starts at the first entry that is there, so it cannot see that the entries before it were
+/// removed. What the last check found at the start must still be there: the oldest entry, the first entry
+/// of the walk, and the number of older entries, which the walk does not compare with their hashes.
+///
+/// The first check only remembers the start, because older history may have ended on purpose.
+async fn check_oldest(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let before = tx.state("chain-start").await?;
+    let start = tx
+        .sql(
+            "WITH walk AS (SELECT seq, entry_hash FROM audit_log WHERE entry->>'audit_writer' = 'Saga' ORDER BY seq LIMIT 1), \
+               oldest AS (SELECT seq, entry_hash FROM audit_log ORDER BY seq LIMIT 1) \
+             SELECT oldest.seq, oldest.entry_hash, walk.seq, walk.entry_hash, \
+               (SELECT count(*) FROM audit_log WHERE audit_log.seq < walk.seq) \
+             FROM oldest, walk",
+        )
+        .await?;
+    let now = start.first().map(|row| {
+        json!({"oldest": [cell(row, 0), cell(row, 1)], "walk": [cell(row, 2), cell(row, 3)], "older": cell(row, 4)})
+    });
+    if before == now {
+        return Ok(());
+    }
+    if let Some(before) = &before {
+        // Nothing left at all, or an entry that is now the first one and was not before.
+        let seq = now.as_ref().map_or("0", |now| now["walk"][0].as_str().unwrap_or("0")).to_string();
+        let id = format!("audit-chain:oldest-removed:{}:{seq}", text(before, "older"));
+        let issue = json!({
+            "issue_id": id, "title": OLDEST_REMOVED, "severity": "critical", "cause_topic": "audit_chain",
+            "detail": "the_oldest_entries_of_the_last_check_are_missing",
+        });
+        tx.publish(NewEvent::new(topic::ISSUE, id.clone(), id, issue)).await?;
+    }
+    match now {
+        Some(now) => tx.set_state("chain-start", &now).await,
+        None => tx.delete_state("chain-start").await,
+    }
+}
+
+const OLDEST_REMOVED: &str = "The oldest audit entries were removed after they were written";
 
 /// The title of the issue about an entry, which is also how its alert is found again.
 fn changed_title(seq: i64) -> String {

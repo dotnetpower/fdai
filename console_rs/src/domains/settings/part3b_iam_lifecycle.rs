@@ -704,6 +704,18 @@ pub(super) async fn api_settings_iam_user_revoke(
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 
+    // The email and the account ID are both me.
+    let person = crate::access_gate::signed_in_person(&state, &headers).await;
+    if person.is(subject_id) {
+        return settings_json_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "own_role_change_blocked",
+                "message": "You cannot remove your own access. Ask another Owner."
+            }),
+        );
+    }
+
     if state.db.settings_mutations_allowed() {
         let key_seg = sanitize_kv_segment(subject_id);
         let kv_key = format!("settings:iam:user:{key_seg}");
@@ -741,11 +753,12 @@ pub(super) async fn api_settings_iam_user_revoke(
             }
         };
 
-        let person = crate::access_gate::signed_in_person(&state, &headers).await;
         let revoked_by_name = person.name_for(revoked_by);
+        let names = super::part3e_channel_access::names_of(&state, subject_id, existing_val).await;
         let mut tombstone = existing_val.cloned().unwrap_or_else(|| json!({}));
         if let Some(obj) = tombstone.as_object_mut() {
             obj.insert("subject_id".to_string(), json!(subject_id));
+            obj.insert("names".to_string(), json!(names));
             obj.insert("previous_role".to_string(), json!(previous_role));
             obj.insert("revoked".to_string(), json!(true));
             obj.insert("revoked_by".to_string(), json!(revoked_by));
@@ -753,6 +766,9 @@ pub(super) async fn api_settings_iam_user_revoke(
             obj.insert("revoked_at_ms".to_string(), json!(now_ms));
             obj.insert("revoke_reason".to_string(), json!(reason));
             obj.insert("authority".to_string(), json!("console_iam_revocation"));
+            // Without a role in the Console the person has none, whatever the sign-in carries.
+            let person = obj.get("principal_kind").and_then(Value::as_str) != Some("group");
+            obj.insert("effective".to_string(), json!(person));
             obj.insert("execution_authority".to_string(), json!(false));
         }
 
@@ -769,6 +785,12 @@ pub(super) async fn api_settings_iam_user_revoke(
             .await
         {
             Ok(receipt) => {
+                state.db.reload_saved_roles().await;
+                let left_over = if tombstone["effective"] == true {
+                    super::part3e_channel_access::after_removal(&state, &names).await
+                } else {
+                    Vec::new()
+                };
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
@@ -779,6 +801,7 @@ pub(super) async fn api_settings_iam_user_revoke(
                         "validated": true,
                         "persisted": true,
                         "revoked": true,
+                        "left_over": left_over,
                         "subject_id": subject_id,
                         "previous_role": previous_role,
                         "record": tombstone,

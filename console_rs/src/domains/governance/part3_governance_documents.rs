@@ -966,54 +966,6 @@ pub(super) async fn api_governance_frameworks_summary(
     postgres_measured_envelope("/api/v1/governance/frameworks/summary", payload, contract)
 }
 
-pub(super) async fn api_governance_rule_request_verify(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    AxumPath(rule_id): AxumPath<String>,
-) -> Response {
-    let ep = "/api/v1/governance/rules/{rule_id}/request-verify";
-    let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    let trimmed = rule_id.trim();
-    if !is_safe_rule_id(trimmed) {
-        return json_no_store_status(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "domain": "governance",
-                "endpoint": ep,
-                "persisted": false,
-                "error": governance_error_payload("invalid_rule_id", "Invalid rule ID format.")
-            }),
-        );
-    }
-    let idem = mutation_idempotency_key(&headers, &format!("gov-rule-verify-{trimmed}"));
-    match gov_repo::request_rule_agent_verification(&state.db, trimmed, &actor, &idem).await {
-        Ok(val) => json_no_store_status(
-            StatusCode::OK,
-            json!({
-                "source": "postgres-direct",
-                "domain": "governance",
-                "endpoint": ep,
-                "measurement_state": "measured",
-                "execution_authority": false,
-                "persisted": true,
-                "data": val
-            }),
-        ),
-        Err((code, err_val)) => json_no_store_status(
-            StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            json!({
-                "domain": "governance",
-                "endpoint": ep,
-                "persisted": false,
-                "error": err_val
-            }),
-        ),
-    }
-}
-
 pub(super) const GOVERNANCE_FRAMEWORKS_CACHE_TTL_SECS: u64 = 30;
 static GOVERNANCE_FRAMEWORKS_CACHE: OnceLock<
     std::sync::Arc<crate::perf_http::SingleflightTtlCache<String, Value>>,

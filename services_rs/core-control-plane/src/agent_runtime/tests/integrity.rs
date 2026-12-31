@@ -15,7 +15,7 @@ impl Lab {
         self.db.scalar(&format!(
             "INSERT INTO audit_log (event_id, correlation_id, actor, action_kind, mode, entry, previous_hash, entry_hash) \
              VALUES (gen_random_uuid(), 'session-{tokens}', 'fdai.pantheon.saga', '{kind}', 'shadow', '{entry}', \
-               (SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1), '{}') RETURNING seq",
+               COALESCE((SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1), repeat('0', 64)), '{}') RETURNING seq",
             hash.trim_start_matches("sha256:")
         )).await
     }
@@ -65,5 +65,38 @@ agent_tests! {
             lab.settle().await;
         }
         assert_eq!(lab.db.query(removed).await, [[format!("audit-chain:removed:{last}")]]);
+    }
+
+    oldest_entries_that_are_removed_are_reported_once(lab) {
+        let again = "UPDATE agent_state SET value = value || '{\"at_s\": 0}' WHERE key = 'chain-checked'";
+        let removed = "SELECT count(*) FROM agent_event \
+            WHERE topic = 'object.issue' AND payload->>'title' = 'The oldest audit entries were removed after they were written'";
+        // Entries of older versions come before the first one that the walk compares.
+        for tokens in 0..3 {
+            lab.older_entry(tokens, &json!({"cadence": "morning", "total_tokens": tokens})).await;
+        }
+        for (index, id) in ["vm-1", "vm-2", "vm-3"].into_iter().enumerate() {
+            lab.finding(id, "medium").await;
+            for _ in 0..2 {
+                lab.settle().await;
+                lab.db.query(again).await;
+            }
+            assert_eq!(lab.db.scalar(removed).await, "0", "round {index}: new entries at the end change nothing");
+        }
+        let first = "(SELECT min(seq) FROM audit_log WHERE entry->>'audit_writer' = 'Saga')";
+        let removals = [
+            // One in the middle of the older entries, then the oldest one, then the start of the walk.
+            format!("DELETE FROM audit_log WHERE seq = (SELECT seq FROM audit_log WHERE seq < {first} ORDER BY seq OFFSET 1 LIMIT 1)"),
+            String::from("DELETE FROM audit_log WHERE seq = (SELECT min(seq) FROM audit_log)"),
+            format!("DELETE FROM audit_log WHERE seq <= {first}"),
+        ];
+        for (index, removal) in removals.iter().enumerate() {
+            lab.db.query(removal).await;
+            for _ in 0..3 {
+                lab.db.query(again).await;
+                lab.settle().await;
+            }
+            assert_eq!(lab.db.scalar(removed).await, (index + 1).to_string(), "{removal}");
+        }
     }
 }

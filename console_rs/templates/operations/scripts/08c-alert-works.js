@@ -113,10 +113,13 @@
     function aqByKind(items) {
       const kinds = new Map();
       items.forEach((a) => {
-        const kind = kinds.get(a.kind) || { name: a.kindName, severity: a.severity, items: [] };
+        // This kind stands for many threats, such as a new role and a new network connection.
+        const isThreat = a.kind === "activity_threat_hit" && !a.al.fdai_installed;
+        const key = isThreat ? `${a.kind}|${a.title}` : a.kind;
+        const kind = kinds.get(key) || { name: isThreat ? a.title : a.kindName, severity: a.severity, items: [] };
         kind.items.push(a);
         if (aqSevRank(a.severity) < aqSevRank(kind.severity)) kind.severity = a.severity;
-        kinds.set(a.kind, kind);
+        kinds.set(key, kind);
       });
       return Array.from(kinds.values()).sort((x, y) => y.items.length - x.items.length);
     }
@@ -253,7 +256,7 @@
           domEl("small", { className: "aqw-where" },
             subs.length ? aqPlace(AQ_PLACE.sub, subs.length > 1 ? opsTx(`구독 ${subs.length}개`, `${subs.length} subscriptions`) : subs[0]) : null,
             groups.length ? aqPlace(AQ_PLACE.group, groups.length > 1 ? opsTx(`리소스 그룹 ${groups.length}곳`, `${groups.length} resource groups`) : groups[0]) : null)),
-        domEl("ul", { className: "aqw-top" }, ...(w.by === "system" ? [] : top.map(([name, count]) => domEl("li", null, domEl("span", { text: name }), domEl("span", { text: count.toLocaleString() }))))),
+        domEl("ul", { className: "aqw-top" }, ...(w.by === "system" && kinds.length < 2 ? [] : top.map(([name, count]) => domEl("li", null, domEl("span", { text: name }), domEl("span", { text: count.toLocaleString() }))))),
         domEl("div", { className: "aqw-split" },
           domEl("div", { className: "aqw-bar", attrs: { "aria-hidden": "true" } }, domEl("i", { className: "is-first", style: `width:${(first / n) * 100}%` }), domEl("i", { style: `width:${(rest.length / n) * 100}%` })),
           domEl("small", null, domEl("span", { text: first ? opsTx(`먼저 볼 것 ${first.toLocaleString()}`, `Look first ${first.toLocaleString()}`) : "" }), domEl("span", { text: rest.length ? opsTx(`일반 ${rest.length.toLocaleString()}`, `Ordinary ${rest.length.toLocaleString()}`) : "" }))),

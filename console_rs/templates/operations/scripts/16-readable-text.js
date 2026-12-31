@@ -42,6 +42,7 @@
       forseti_opa_violation: ["정책 위반", "Policy violation"],
       cost_anomaly_spike: ["비용 급증", "Cost spike"],
       backup_job_failure: ["백업 작업 실패", "Backup job failure"],
+      capacity_running_out: ["할당량·주소·연결 포트 부족", "Quota, addresses or ports run out"],
       credential_expiring: ["인증서·비밀·키 만료", "Certificate, secret or key ends"],
       backup_vault_failed: ["백업 저장소 오류", "Backup vault problem"],
       resource_health_degraded: ["리소스 성능 저하", "Resource degraded"],
@@ -235,6 +236,7 @@
     function opsEndedBecause(reason) {
       const known = {
         the_resource_was_deleted: ["Azure가 이 리소스의 삭제를 보고했습니다.", "Azure reported that this resource was deleted."],
+        the_role_has_no_admin_rights: ["Azure 기록에서 확인한 역할은 관리자 권한이 아닙니다.", "The Azure records show that the role gives no administrator rights."],
         the_measurement_is_normal_again: ["수집기가 측정한 값이 정상으로 돌아왔습니다.", "What the collector measures is normal again."],
         the_cost_is_usual_again: ["이 서비스의 하루 비용이 평소 수준으로 돌아왔습니다.", "The daily cost of this service is usual again."],
       }[reason];

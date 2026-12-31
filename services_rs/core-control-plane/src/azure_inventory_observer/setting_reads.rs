@@ -14,6 +14,7 @@
 
 use super::*;
 use futures_util::StreamExt as _;
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 /// Where the read settings live inside a stored resource's ARM `properties`. The keys below it are
@@ -173,6 +174,45 @@ impl SettingReadCache {
                 let answered = entry.answer.as_ref().is_some_and(|(at, _)| *at == tried_at);
                 tried_at.elapsed() >= if answered { REFRESH_AFTER } else { RETRY_AFTER }
             })
+        })
+    }
+
+    /// The entries that hold a setting of `resources`. The rights of a role count for every role
+    /// assignment, because they are stored by role and not by assignment.
+    fn of<'a>(
+        entries: &'a mut HashMap<ReadKey, CachedRead>,
+        resources: &'a HashSet<String>,
+    ) -> impl Iterator<Item = (&'a ReadKey, &'a mut CachedRead)> {
+        let roles = resources.iter().any(|id| id.contains("roleassignments"));
+        entries.iter_mut().filter(move |(key, _)| match key.1 {
+            SettingRead::RolePermissions => roles,
+            _ => resources.contains(&to_neutral_id(&key.0)),
+        })
+    }
+
+    /// Makes the settings of `resources`, by neutral id, due. The known answers stay until then.
+    pub(super) fn expire(&self, resources: &HashSet<String>) {
+        self.with(|entries| Self::of(entries, resources).for_each(|(_, entry)| entry.tried_at = None));
+    }
+
+    /// Settings of `resources` that no cycle has asked Azure for since they became due.
+    pub(super) fn not_tried(&self, resources: &HashSet<String>) -> usize {
+        self.with(|entries| Self::of(entries, resources).filter(|(_, entry)| entry.tried_at.is_none()).count())
+    }
+
+    /// How many of `resources` have a setting without an answer from after `since`.
+    pub(super) fn older_than(&self, resources: &HashSet<String>, since: Instant) -> usize {
+        self.with(|entries| {
+            // A disk of a node pool never has an answer, so only an old one counts for a disk.
+            let older = |key: &ReadKey, entry: &CachedRead| match &entry.answer {
+                Some((at, _)) => *at < since,
+                None => key.1 != SettingRead::DiskBackup,
+            };
+            let ids: HashSet<&str> = Self::of(entries, resources)
+                .filter(|(key, entry)| older(key, entry))
+                .map(|(key, _)| key.0.as_str())
+                .collect();
+            ids.len()
         })
     }
 

@@ -8,6 +8,7 @@
 //! this person. A group only gets the alerts, since anybody can join it. Answers read data and never change or
 //! approve anything. Chats that are not connected yet are kept in memory for the choice on the settings screen.
 
+use crate::chat_access::telegram_may_ask;
 use crate::chat_alerts::{is_alert_id, stored_detail};
 use crate::slack_bidirectional_gateway::{
     ask_console_chat, parse_env_file_value, require_slack_admin_operator, resolve_workspace_root,
@@ -100,6 +101,10 @@ const NO_ANSWER: (&str, &str) = (
     "There is no answer right now. Ask again in a moment.",
 );
 
+const ACCESS_REMOVED: (&str, &str) = (
+    "이 채팅을 연결한 사람의 FDAI 접근이 회수되어 답할 수 없습니다. 필요하면 FDAI 소유자에게 요청하세요.",
+    "The person who connected this chat no longer has access to FDAI, so there is no answer. If you need it, ask an FDAI Owner.",
+);
 const GONE: (&str, &str) = ("이 알림은 더 이상 보관되어 있지 않습니다.", "This alert is no longer stored.");
 const NOT_READ: (&str, &str) = (
     "지금은 내용을 불러오지 못했습니다. 잠시 뒤에 다시 누르세요.",
@@ -238,6 +243,17 @@ impl TelegramGateway {
 
     async fn answer(&self, token: &str, chat: &str, question: &str, korean: bool) {
         let Ok(_turn) = self.answering.acquire().await else { return };
+        let refused = match telegram_may_ask(chat).await {
+            Some(true) => None,
+            Some(false) => Some(ACCESS_REMOVED),
+            None => Some(NO_ANSWER),
+        };
+        if let Some(text) = refused {
+            if let Err(why) = call(token, "sendMessage", &telegram::message(chat, pick(text, korean))).await {
+                eprintln!("[telegram] stage=reply code={}", why.code);
+            }
+            return;
+        }
         let typing = async {
             let action = json!({ "chat_id": chat, "action": "typing" });
             loop {
@@ -325,10 +341,14 @@ pub fn spawn(gateway: TelegramGateway) {
 
 /// Answers a press: the button stops waiting, and the details follow as a reply to the alert.
 async fn show_details(token: &str, press: &str, chat: &str, alert: &str, below: Option<i64>, korean: bool) {
-    let detail = stored_detail(alert).await;
+    let detail = match telegram_may_ask(chat).await {
+        Some(true) => stored_detail(alert).await.map_err(|gone| if gone { GONE } else { NOT_READ }),
+        Some(false) => Err(ACCESS_REMOVED),
+        None => Err(NOT_READ),
+    };
     let mut seen = json!({ "callback_query_id": press });
-    if let Err(gone) = &detail {
-        seen["text"] = json!(pick(if *gone { GONE } else { NOT_READ }, korean));
+    if let Err(why) = &detail {
+        seen["text"] = json!(pick(*why, korean));
         seen["show_alert"] = json!(true);
     }
     // Telegram forgets a press after a while. The details are still worth sending.

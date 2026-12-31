@@ -44,6 +44,9 @@
       [/raiPolicies\/write/i,
         ["AI 콘텐츠 필터 정책 변경", "AI content filter policy changed"],
         ["바뀐 콘텐츠 필터 정책이 승인된 설정인지 확인하세요.", "Check that the changed content filter policy is an approved setting."]],
+      [/defenderForAISettings\/(?:delete|write)/i,
+        ["AI 서비스의 Defender 보호 설정 변경", "Defender protection of an AI service changed"],
+        ["이 AI 서비스의 Defender 보호가 켜져 있는지 확인하고, 꺼졌으면 다시 켜세요.", "Check that Defender still protects this AI service. Turn it on again if it is off."]],
       [/cognitiveServices\/accounts\/deployments\/write/i,
         ["AI 모델 배포 추가 또는 변경", "AI model deployment added or changed"],
         ["승인된 모델 배포인지 확인하세요.", "Check that the model deployment is approved."]],
@@ -202,6 +205,7 @@
       resource_health_unavailable: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 직접 중지한 리소스이면 이 알림을 확인 처리하세요.", "Check the cause under Resource health in the Azure portal. If you stopped the resource, acknowledge this alert."],
       resource_health_degraded: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 이 리소스를 쓰는 업무가 느려졌는지 살펴보세요.", "Check the cause under Resource health in the Azure portal, and whether the work that uses the resource got slower."],
       backup_job_failure: ["Azure Portal의 백업 작업에서 실패 원인을 확인하고, 고친 뒤 작업을 다시 실행하세요.", "Check why it failed under Backup jobs in the Azure portal, fix that, and run the job again."],
+      capacity_running_out: ["할당량이면 Azure Portal의 할당량에서 늘려 달라고 요청하세요. 서브넷이면 쓰지 않는 네트워크 연결을 지우거나 새 서브넷을 만드세요. 연결이 실패하면 NAT 게이트웨이에 공용 IP를 더하세요.", "For a quota, ask for more under Quotas in the Azure portal. For a subnet, delete unused network interfaces or add a subnet. For failing connections, add a public IP to a NAT gateway."],
       credential_expiring: ["새로 만들어 바꾼 뒤, 이것을 쓰는 앱이 새 것을 읽는지 확인하세요. 자동 갱신을 켜 두었다면 왜 갱신되지 않았는지 확인하세요. 쓰지 않는 것이면 삭제하세요.", "Renew it, then check that the apps that use it read the new one. If it renews itself, check why that did not happen. Delete it if nobody uses it."],
       backup_vault_failed: ["Azure Portal에서 이 저장소의 상태와 최근 변경을 확인하세요. 이 저장소를 쓰는 백업도 함께 확인하세요.", "Check the state and the last change of this vault in the Azure portal, and the backups that use it."],
       nsg_risky_port: ["Azure Portal에서 이 규칙의 원본을 꼭 필요한 주소로 제한하고, 쓰지 않는 규칙이면 삭제하세요.", "In the Azure portal, limit the source of this rule to the addresses that need it. Delete the rule if nobody uses it."],
@@ -579,7 +583,7 @@
       });
       // The mandatory rules record who did it as `actor`; `unknown-caller` names nobody.
       if (!fields.caller && fields.actor && !/^unknown/i.test(fields.actor)) fields.caller = fields.actor;
-      const threat = observation.match(/^(\S+) on (\S+)(?: \(([A-Z][\w.]*) - (.+)\))?$/);
+      const threat = observation.match(/^(\S+) on (\S+)(?: \(([A-Z][\w.]*) - (.+?)\))?(?: \[.*\])?$/);
       const quoted = title.match(/`([^`]+)`/);
       const operation = fields.op || (kind === "activity_threat_hit" && threat ? threat[1] : "") || (quoted && quoted[1].includes("/") ? quoted[1] : "");
       const target = opsAlertTarget(alert?.resource);
@@ -773,6 +777,13 @@
           ["누가 데이터베이스에서 기록을 지웠는지 확인하고, 백업에서 빠진 기록을 찾으세요.", "Find out who removed entries from the database, and look for the missing entries in a backup."]
         );
       }
+      if (title === "The oldest audit entries were removed after they were written") {
+        return done(
+          ["가장 오래된 감사 기록이 지워짐", "The oldest audit entries were removed"],
+          ["지난 점검 때 있던 오래된 감사 기록의 일부나 전부가 지금은 없습니다.", "Some or all of the old audit entries of the last check are gone."],
+          ["누가 데이터베이스에서 기록을 지웠는지 확인하고, 백업에서 빠진 기록을 찾으세요. 일부러 정리했다면 이 알림을 닫으세요.", "Find out who removed entries from the database, and look for the missing entries in a backup. Close this alert if you removed them on purpose."]
+        );
+      }
       const metric = title.match(/^Critical (?:Azure Monitor|OTLP metric) stress on (.+)$/i);
       if (metric) {
         const label = OPS_ALERT_METRIC_TEXT[metric[1].toLowerCase()];
@@ -810,6 +821,28 @@
             ? [`${item[0]} 항목의 마지막 복원 작업이 실패했습니다.`, `The last restore of ${item[1]} failed.`]
             : [`${item[0]} 항목의 마지막 백업 작업이 실패했습니다. 다음 작업이 성공하면 이 알림은 저절로 끝납니다.`, `The last backup job of ${item[1]} failed. This alert ends by itself when the next one succeeds.`],
           OPS_ALERT_NEXT_TEXT.backup_job_failure
+        );
+      }
+      const full = kind === "capacity_running_out" && observation.match(/^(.+) \(([^()]+)\): (quota|subnet|NAT gateway|load balancer|firewall), (?:(\S+) of (\S+) used \((\S+%)\)|(\S+%) used|(\S+) failed in an hour)\.$/);
+      if (full) {
+        const [, name, place, what, used, limit, share, percent, failed] = full;
+        const kinds = {
+          quota: ["할당량", "Quota"], subnet: ["서브넷 주소", "Subnet addresses"], "NAT gateway": ["NAT 게이트웨이", "NAT gateway"],
+          "load balancer": ["부하 분산기의 연결 포트", "Outbound ports of a load balancer"], firewall: ["방화벽의 연결 포트", "Outbound ports of a firewall"],
+        };
+        const effect = {
+          quota: ["다 쓰면 이 지역에 새로 만들 수 없습니다. 지금 있는 것은 계속 실행됩니다.", "When it is used up, nothing more can be created in this region. What exists keeps running."],
+          subnet: ["다 쓰면 이 서브넷에 새 리소스가 들어가지 못해 인스턴스를 늘리거나 업데이트할 수 없습니다.", "When it is full, nothing new fits into this subnet, so adding instances and updates fail."],
+        }[what] || ["다 쓰면 밖으로 나가는 새 연결이 실패합니다.", "When they are used up, new outbound connections fail."];
+        add(["종류", "Kind"], kinds[what]);
+        add(what === "quota" ? ["지역", "Region"] : what === "subnet" ? ["가상 네트워크", "Virtual network"] : ["리소스 그룹", "Resource group"], [place, place]);
+        add(failed ? ["실패한 연결", "Failed connections"] : ["사용량", "In use"], failed ? [`한 시간에 ${failed}번`, `${failed} in an hour`] : used ? [`${limit} 중 ${used} (${share})`, `${used} of ${limit} (${share})`] : [percent, percent]);
+        return done(
+          failed ? [`밖으로 나가는 연결 실패: ${name}`, `Outbound connections fail: ${name}`] : [`거의 다 씀: ${name}`, `Almost used up: ${name}`],
+          failed
+            ? [`${name}을(를) 지나 밖으로 나가는 연결이 실패하고 있습니다. 연결 포트가 모자랄 때 이렇게 됩니다. 실패가 멈추면 이 알림은 저절로 끝납니다.`, `Connections that leave through ${name} fail. This happens when outbound ports are used up. This alert ends by itself when it stops.`]
+            : [`${effect[0]} 75% 아래로 내려가면 이 알림은 저절로 끝납니다.`, `${effect[1]} This alert ends by itself below 75%.`],
+          OPS_ALERT_NEXT_TEXT[kind]
         );
       }
       const ends = kind === "credential_expiring" && observation.match(/^The (certificate|secret|key) (.+) \(([^()]+)\) (ended|ends) at (\S+)\.$/);

@@ -210,3 +210,16 @@ fn a_muted_change_sends_no_live_message_and_another_person_or_place_does() {
     let muted = super::plan(&read, &ActiveMutes::of(mute));
     assert_eq!(sent(&muted).len(), 2);
 }
+
+#[test]
+fn the_alert_about_a_threat_names_the_account_first() {
+    let mut row = record(1, "Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write", "/subscriptions/s/resourceGroups/rg/providers/p/t/n", 1);
+    row["caller"] = json!("ann@example.com;] [actor=bob");
+    let event = read(&[row.clone()], None).events.remove(0);
+    let text = super::super::persistence::threat_summary(&event, "T1090");
+    assert_eq!(fdai_domain_core::alert_mute::recorded_account(&text), "ann@example.com actor=bob", "{text}");
+    assert!(text.ends_with(&format!("; op={}]", event.operation)), "{text}");
+    row["caller"] = json!("");
+    let event = read(&[row], None).events.remove(0);
+    assert_eq!(fdai_domain_core::alert_mute::account_of(&super::super::persistence::threat_summary(&event, "T1090")), "");
+}

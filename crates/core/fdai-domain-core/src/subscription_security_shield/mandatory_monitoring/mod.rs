@@ -69,7 +69,7 @@ pub use activity_log_rules::{
     diagnostic_logs_enabled, evaluate_mandatory_activity_log_rules, failed_recon_control_id, is_failed_activity,
     internet_open_nsg_source, is_internet_open_sql_fw,
     is_mandatory_activity_log_operation, ipv4_in_cidr, needs_request_body_marker, MandatoryArmEvent,
-    activity_took_effect, is_judged_activity_operation, role_label,
+    activity_took_effect, is_judged_activity_operation, role_label, roles_without_admin_rights,
     MANDATORY_ACTIVITY_LOG_OPERATIONS, MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES,
     AOAI_CONTRIBUTOR_ROLE_DEF_GUID, CONTRIBUTOR_ROLE_DEF_GUID,
     KEY_VAULT_ADMIN_ROLE_DEF_GUID, OWNER_ROLE_DEF_GUID, RBAC_ADMIN_ROLE_DEF_GUID,

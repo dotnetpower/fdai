@@ -659,6 +659,14 @@ pub fn resolve_route_target(raw_path: &str) -> Option<RouteStencilTarget> {
 }
 
 fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
+    // Every screen shows who holds which right (`window.FdaiRights`), so this list belongs to no panel.
+    if rest.trim_matches('/') == "governance/ontology/relations/rights" {
+        return None;
+    }
+    // The vulnerability tab of the rules screen checks an image or a repository again with these two.
+    if matches!(rest.trim_matches('/'), "operations/code-security/scans" | "operations/code-security/scan-image") {
+        return Some(RouteStencilTarget::SharedApi { panel_ids: &["code-security", "rules"] });
+    }
     let mut parts = rest.split('/').filter(|s| !s.is_empty());
     let domain = parts.next()?;
     let seg = parts.next().unwrap_or("");

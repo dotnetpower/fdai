@@ -16,6 +16,7 @@
 //! Zero secrets are ever returned in API responses (`secrets_exposed: false`).
 #![deny(clippy::all)]
 
+use crate::chat_access::{check, Denied};
 use fdai_http_runtime::axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, State},
@@ -343,8 +344,9 @@ impl SlackBidirectionalState {
 
     /// Chat answers contain operational data, so only a Slack user in
     /// `FDAI_SLACK_PRINCIPAL_MAP_JSON` may ask, as for approvals.
-    pub(crate) fn may_ask(&self, slack_user_id: &str) -> bool {
-        self.config.principal_map.contains_key(slack_user_id.trim())
+    /// Somebody whose access was removed in the Console may not.
+    pub(crate) fn may_ask(&self, slack_user_id: &str) -> Result<(), Denied> {
+        check(self.config.principal_map.get(slack_user_id.trim()), OperatorRole::Reader).map(|_| ())
     }
 
     fn record_chat_turn(&self, record: Value) {
@@ -789,8 +791,6 @@ async fn post_slack_oauth_v2_access(
         .map_err(|_| String::from("slack oauth invalid json"))
 }
 
-const UNMAPPED_CHAT_REPLY: &str = "FDAI에 연결되지 않은 Slack 계정이라 답변할 수 없습니다. 관리자에게 `FDAI_SLACK_PRINCIPAL_MAP_JSON` 등록을 요청하세요.";
-
 /// Asks the chat of the Console, which only reads. `None` when there is no answer.
 pub(crate) async fn ask_console_chat(
     chat_url: &str,
@@ -947,18 +947,18 @@ pub(crate) async fn process_slack_event_payload(
     if channel_id.is_empty() || question.is_empty() {
         return json!({ "ok": true, "ignored_empty": true });
     }
-    if !state.may_ask(user_id) {
+    if let Err(denied) = state.may_ask(user_id) {
         state.record_chat_turn(json!({
             "event_id": event_id,
             "event_kind": ev_kind,
             "channel_id": channel_id,
             "slack_user_id": user_id,
-            "decision": "denied_unmapped_principal",
+            "decision": denied.decision(),
             "recorded_at_unix": now_unix_secs(),
             "boundary": "a3_chat_command"
         }));
         if let Some(bot_tok) = state.config.bot_token.clone() {
-            let mut msg = json!({ "channel": channel_id, "text": UNMAPPED_CHAT_REPLY });
+            let mut msg = json!({ "channel": channel_id, "text": denied.reply() });
             if !thread_ts.is_empty() {
                 msg["thread_ts"] = json!(thread_ts);
             }
@@ -966,7 +966,7 @@ pub(crate) async fn process_slack_event_payload(
                 let _ = post_slack_json(&bot_tok, "chat.postMessage", &msg).await;
             });
         }
-        return json!({ "ok": true, "denied": "unmapped_slack_principal" });
+        return json!({ "ok": true, "denied": denied.error() });
     }
     if ev_kind == "app_mention" && !thread_ts.is_empty() {
         state.mark_thread_active(channel_id, thread_ts);
@@ -1140,42 +1140,47 @@ pub(crate) async fn process_slack_interaction_payload(
     }
 
     // Fail-closed A1 invariant: Slack user MUST be explicitly mapped in FDAI_SLACK_PRINCIPAL_MAP_JSON.
-    let Some(mapped_principal) = state.config.principal_map.get(slack_user_id).cloned() else {
-        let denied = json!({
-            "approval_id": approval_id,
-            "slack_user_id": slack_user_id,
-            "decision": "denied_unmapped_principal",
-            "boundary": "a1_hil_approval",
-            "recorded_at_unix": now_unix_secs()
-        });
-        state.record_a1_decision(denied.clone());
-        if let (Some(bot_tok), false) = (state.config.bot_token.clone(), channel_id.is_empty()) {
-            let ch = channel_id.to_string();
-            let tts = thread_ts.to_string();
-            let aid = approval_id.to_string();
-            tokio::spawn(async move {
-                let mut msg = json!({
-                    "channel": ch,
-                    "text": format!("[FDAI A1 승인 차단] 승인 ID `{aid}`: 응답한 Slack 사용자가 승인자 신원 매핑(`FDAI_SLACK_PRINCIPAL_MAP_JSON`)에 등록되어 있지 않아 승인 대기 상태를 유지합니다.")
-                });
-                if !tts.is_empty() {
-                    if let Some(obj) = msg.as_object_mut() {
-                        obj.insert(String::from("thread_ts"), json!(tts));
-                    }
-                }
-                let _ = post_slack_json(&bot_tok, "chat.postMessage", &msg).await;
-            });
-        }
-        return (
-            StatusCode::FORBIDDEN,
-            json!({
-                "ok": false,
-                "error": "unmapped_slack_principal",
-                "decision": "denied_unmapped_principal",
+    // An alert is acknowledged from Contributor on, as in the Console. No press here records an approval.
+    let needed = if is_alert_lifecycle { OperatorRole::Contributor } else { OperatorRole::Reader };
+    let mapped = check(state.config.principal_map.get(slack_user_id), needed).cloned();
+    let mapped_principal = match mapped {
+        Ok(principal) => principal,
+        Err(denied) => {
+            state.record_a1_decision(json!({
                 "approval_id": approval_id,
-                "secrets_exposed": false
-            }),
-        );
+                "slack_user_id": slack_user_id,
+                "decision": denied.decision(),
+                "boundary": "a1_hil_approval",
+                "recorded_at_unix": now_unix_secs()
+            }));
+            if let (Some(bot_tok), false) = (state.config.bot_token.clone(), channel_id.is_empty()) {
+                let ch = channel_id.to_string();
+                let tts = thread_ts.to_string();
+                let text = match denied {
+                    Denied::Unmapped => format!("[FDAI A1 승인 차단] 승인 ID `{approval_id}`: 응답한 Slack 사용자가 승인자 신원 매핑(`FDAI_SLACK_PRINCIPAL_MAP_JSON`)에 등록되어 있지 않아 승인 대기 상태를 유지합니다."),
+                    Denied::Role => format!("[FDAI] {}", denied.reply()),
+                };
+                tokio::spawn(async move {
+                    let mut msg = json!({ "channel": ch, "text": text });
+                    if !tts.is_empty() {
+                        if let Some(obj) = msg.as_object_mut() {
+                            obj.insert(String::from("thread_ts"), json!(tts));
+                        }
+                    }
+                    let _ = post_slack_json(&bot_tok, "chat.postMessage", &msg).await;
+                });
+            }
+            return (
+                StatusCode::FORBIDDEN,
+                json!({
+                    "ok": false,
+                    "error": denied.error(),
+                    "decision": denied.decision(),
+                    "approval_id": approval_id,
+                    "secrets_exposed": false
+                }),
+            );
+        }
     };
 
     if is_alert_lifecycle {
@@ -1338,10 +1343,10 @@ async fn handle_slack_commands(
         .map(String::as_str)
         .unwrap_or("")
         .trim();
-    if !state.may_ask(form.get("user_id").map(String::as_str).unwrap_or("")) {
+    if let Err(denied) = state.may_ask(form.get("user_id").map(String::as_str).unwrap_or("")) {
         return (
             StatusCode::OK,
-            Json(json!({ "response_type": "ephemeral", "text": UNMAPPED_CHAT_REPLY })),
+            Json(json!({ "response_type": "ephemeral", "text": denied.reply() })),
         )
             .into_response();
     }

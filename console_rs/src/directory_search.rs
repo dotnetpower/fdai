@@ -692,6 +692,17 @@ pub(crate) async fn named_account(state: &AppState, id: &str) -> (String, String
     found.map_or(nobody, |f| (id.to_string(), f.email().to_string(), f.name.clone()))
 }
 
+/// The object ID, the email and the sign-in name of the same person, when the directory or a record tells them.
+pub(crate) async fn other_names(state: &AppState, id: &str) -> Vec<String> {
+    let asked = is_uuid(id) || crate::people_names::is_account(id);
+    let directory = match Graph::connect(state.trust_easy_auth).await {
+        Ok(graph) if asked => graph.by_id(&encode(id), false).await.ok().flatten(),
+        _ => None,
+    };
+    let recorded = recorded_people(&state.db).await.into_iter().filter(|f| f.is(id));
+    directory.into_iter().chain(recorded).filter(|f| !f.group).flat_map(|f| [f.id, f.mail, f.upn]).filter(|n| !n.is_empty()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

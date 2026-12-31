@@ -27,12 +27,12 @@ there, but nobody saw the whole function work on a deployment, or a required par
 |---|---|---|---|---|
 | F10.1 | Partial -> Partial | The Console reads a document, also a scan, and stores its text and versions. | A document from upload to deletion on a deployment. | K01 |
 | F10.2 | Partial -> Partial | Search finds stored text and shows its source and version. | Search compares words, not meaning. No measured quality. | K02 |
-| F10.3 | Partial -> Partial | People turn rules on and off, register candidates, and activate them after a second person checks. | An exemption needs one person only. A request to verify a rule has no reader. | R01 |
+| F10.3 | Partial -> Partial | People turn rules on and off, register candidates, activate them after a second person checks, and have a rule checked again after a fix. | An exemption needs one person only. | R01 |
 | F10.4 | Partial -> Partial | A document becomes a draft of causes and rules, which stays inactive until a person acts. | A check of the draft against facts, and the withdrawal of a source. | K03 |
 | F11.1 | Partial -> Partial | Muninn stores each closed case, and Norns learns from approvals and refusals. | Cases of a real environment. Feedback on chat answers is stored, but nothing learns from it. | L01 |
 | F11.2 | Partial -> Partial | Mimir judges earlier cases again with a drafted rule. An operator can try a question with the what-if control. | A fixed set of cases that every release repeats. | L02 |
 | F11.3 | Partial -> Partial | Core counts the evidence of each action type. An Owner turns real changes on or off. | No environment has collected the evidence: 100 cases, no error, 30 days. | L03, A02 |
-| F12.1 | Partial -> Partial | Entra sign-in, four roles, and an approval by another person. | A role that the Console records has no effect. AKS has no browser sign-in. | A01 |
+| F12.1 | Partial -> Partial | Entra sign-in, four roles, and an approval by another person. | A role saved in the Console limits a person but can't raise one. AKS has no browser sign-in. | A01 |
 | F12.2 | Partial -> Partial | The risk table, the emergency stop, and the read-only policy decide before every change. | A measured test of the emergency stop on a deployment. | A02 |
 | F12.3 | Partial -> Partial | Decisions and changes form a chain of hashes. Retention and legal hold exist for cases. | All services use one database account. The check follows links and doesn't hash contents again. | D01 |
 | F12.4 | Partial -> Partial | Core checks itself, watches each agent, and tries failed events again. | `/readyz` answers without a database. No alert when the synthetic check fails. | H01, H02 |
@@ -41,7 +41,7 @@ there, but nobody saw the whole function work on a deployment, or a required par
 | F13.3 | Partial -> Partial | Odin sums up each week what the agents did and how well it worked. | A baseline to compare with, and results from a real environment. | V03 |
 | F14.1 | Partial -> Partial | A wizard and a script install FDAI on Container Apps or AKS, also in a private network. | AKS without a sign-in of its own, and an installation by somebody who doesn't develop FDAI. | I01, A01 |
 | F14.2 | Ready -> Partial | A release updates an installation and returns to the earlier image when it fails. | No package for an installation without internet can be built or installed. | I02 |
-| F14.3 | Partial -> Partial | The Console shows each setting with its source, and an Owner changes it. | A change of edition on a deployment. A stored role has no effect. | I03, A01 |
+| F14.3 | Partial -> Partial | The Console shows each setting with its source, and an Owner changes it. | A change of edition on a deployment. | I03 |
 | F14.4 | Partial -> Partial | Other tools read FDAI over MCP and A2A, with pinned descriptions of the tools. | The four add-on packages are empty shells. Nothing installs an extension. | E01 |
 | F15.1 | Partial -> Partial | The Console scans registered repositories on a schedule and imports results of other scanners. | A deployed Console that scans. | S01 |
 | F15.2 | Ready -> Partial | Findings show known exploits, the affected package, and the state that a person set. | Coverage figures are constants. The use of a package at run time isn't known. | V01, S01 |
@@ -64,7 +64,7 @@ there, but nobody saw the whole function work on a deployment, or a required par
 
 ### Authority and service health
 
-- [ ] **A01, roles and sign-in that take effect:** Make a recorded role change the access of the person, or show it as a request only. Give AKS a browser sign-in. Exit: a revoked person loses access, and a person signs in on a deployed AKS Console.
+- [ ] **A01, roles and sign-in that take effect:** A saved role now limits the person, and a removed one ends the access. Check it on a deployment, and give AKS a browser sign-in. Exit: a revoked person loses access on a deployment, and a person signs in on a deployed AKS Console.
 - [ ] **A02, safeguards in Azure:** Run the present safeguards, the undo, and the emergency stop on test resources in Azure. Exit: a dated table of changes, undo results, and the time until the stop took effect.
 - [ ] **D01, protection of the audit data:** Give each service its own database account, and hash the contents of old entries again. Exit: a service can't change an audit entry, and a changed entry is found.
 - [ ] **H01, health routes and alerts:** Fail the health route without a database, and alert when the synthetic check fails or stops. Exit: a stopped database and a stopped job each cause an alert.

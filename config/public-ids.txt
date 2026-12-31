@@ -6,45 +6,70 @@
 # Azure roles
 7f951dda-4ed3-4680-a7ca-43fe172d538d AcrPull
 8311e382-0749-4cb8-b61a-304f252e45ec AcrPush
+4f8fab4f-1852-4a58-a46a-8eaf358af14a Avere Contributor
+b78c5d69-af96-48a3-bf8d-a8b4d589de94 Azure AI Administrator
 f526a384-b230-433a-b45c-95f59c4a2dec Azure Event Hubs Data Owner
 a638d3c7-ab3a-418d-83e6-5f17a39d4fde Azure Event Hubs Data Receiver
 2b629674-e913-4c01-ae53-ef4638d8f975 Azure Event Hubs Data Sender
+92b92042-07d9-4307-87f7-36a593fc5850 Azure File Sync Administrator
 0ab0b1a8-8aac-4efd-b8c2-3ee1fb270be8 Azure Kubernetes Service Cluster Admin Role
 4abbcc35-e782-43d8-92c5-2d3f1bd2253f Azure Kubernetes Service Cluster User Role
+ed7f3fbd-7b88-4dd4-9017-9adb7ce333f8 Azure Kubernetes Service Contributor Role
 3498e952-d568-435e-9b2c-8d77e338d7f7 Azure Kubernetes Service RBAC Admin
 b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b Azure Kubernetes Service RBAC Cluster Admin
 7f6c6a51-bcf8-42ba-9220-52d62157d7db Azure Kubernetes Service RBAC Reader
+1cfa4eac-9a23-481c-a793-bfb6958e836c Azure Local Migrate Execute Expert
+fd8ea4d5-6509-4db0-bada-356ab233b4fb Azure Local Migrate Owner
+7859c0b0-0bb9-4994-bd12-cd529af7d646 Azure Migrate Decide and Plan Expert
+1cfa4eac-9a23-481c-a793-bfb6958e836b Azure Migrate Execute Expert
+fd8ea4d5-6509-4db0-bada-356ab233b4fa Azure Migrate Owner
+ef318e2a-8334-4a05-9e4a-295a196c6a6e Azure Red Hat OpenShift Federated Credential
+c914561b-1575-4601-af9c-a1356bf59818 Azure Resilience Management Drills Administrator
+5a2ec2f1-2375-4950-9906-59ec1d979249 Azure Resilience Management Drills Assets Administrator
+e4c7f620-39b8-4688-bba2-70dd82ef367b Azure Resilience Management Drills Target Resource Administrator
+a2b7cc47-30ec-462f-a2f4-9ac6e1c266af Azure Resilience Management Goals Administrator
+bda0d508-adf1-4af0-9c28-88919fc3ae06 Azure Stack HCI Administrator
 25fbc0a9-bd7c-42a3-aa1a-3b75d497ee68 Cognitive Services Contributor
 a001fd3d-188f-4b5d-821b-7da978bf7442 Cognitive Services OpenAI Contributor
 5e0bd9bd-7b93-4f28-af87-19fc36ad61bd Cognitive Services OpenAI User
+14f26b53-9d80-4924-8141-f664426a48f6 Cognitive Services Security Integration Admin
 a97b65f3-24c7-4388-baec-2e87135dc908 Cognitive Services User
 09976791-48a7-449e-bb21-39d1a415f350 Communication and Email Service Owner
-b24988ac-6180-42a0-ab88-20f7382dd24c Contributor
-434105ed-43f6-45c7-a02f-909b2ba83430 Cost Management Contributor
 358470bc-b998-42bd-ab17-a7e34c199c0f Container Apps Contributor
 4e3d2b60-56ae-4dc6-a233-09c8e5a82e68 Container Apps Jobs Contributor
 577a9874-89fd-4f24-9dbd-b5034d0ad23a Container Registry Data Importer and Data Reader
-87a39d53-fc1b-424a-814c-f7e04687dc9e Logic App Contributor
-f1a07417-d97a-45cb-824c-7a7467783830 Managed Identity Operator
+b24988ac-6180-42a0-ab88-20f7382dd24c Contributor
+434105ed-43f6-45c7-a02f-909b2ba83430 Cost Management Contributor
 72fafb9e-0641-4937-9268-a91bfd8191a3 Cost Management Reader
 b50d9833-a0cb-478e-945f-707fcc997c13 Disk Restore Operator
 1e241071-0855-49ea-94dc-649edcd759de EventGrid Contributor
 53ca6127-db72-4b80-b1b0-d745d6d5456d Foundry User
 00482a5a-887f-4fb3-b363-3b7fe8e74483 Key Vault Administrator
+a4417e6f-fecd-4de8-b567-7b0420556985 Key Vault Certificates Officer
+f25e0fa2-a7c8-4377-a976-54943a77a395 Key Vault Contributor
+14b46e9e-c2b7-41b4-b07b-48a6ebf60603 Key Vault Crypto Officer
+8b54135c-b56d-4d72-a534-26097cfdc8d8 Key Vault Data Access Administrator
 21090545-7ca7-4776-b22c-e363652d74d2 Key Vault Reader
 b86a8fe4-44ce-4948-aee5-eccb2c155cd7 Key Vault Secrets Officer
 4633458b-17de-408a-b874-0445c86b69e6 Key Vault Secrets User
 92aaf0da-9dab-42b6-94a3-d43ce8d16293 Log Analytics Contributor
 73c42c96-874c-492b-b04d-ab87d138a893 Log Analytics Reader
+87a39d53-fc1b-424a-814c-f7e04687dc9e Logic App Contributor
+18500a29-7fe2-46b2-a342-b16a415e101d Managed HSM contributor
+e40ec5ca-96e0-45a2-b4ff-59039f2c2b59 Managed Identity Contributor
+7e559ce2-48d7-4b27-9128-fa1b247f1308 Managed Identity Federated Identity Credential Contributor
+f1a07417-d97a-45cb-824c-7a7467783830 Managed Identity Operator
 749f88d5-cbae-40b8-bcfc-e573ddc772fa Monitoring Contributor
 43d0d8ad-25c7-4714-9337-8ba259a9fe05 Monitoring Reader
 4d97b98b-1d4f-4787-a291-c67834d212e7 Network Contributor
+44f0a1a8-6fea-4b35-980a-8ff50c487c97 Operator Nexus Key Vault Writer Service Role (Preview)
 8e3af657-a8ff-443c-a75c-2fe8c4bcb635 Owner
 acdd72a7-3385-48ef-bd42-f606fba81ae7 Reader
 36243c78-bf99-498c-9df9-86d9f8d28608 Resource Policy Contributor
 f58310d9-a9f6-439a-9e8d-f62e7b41a168 Role Based Access Control Administrator
 fb1c8493-542b-48eb-b624-b4c8fea62acd Security Admin
 39bc4728-0917-49c7-9d2c-d95423bc2eb4 Security Reader
+17d1049b-9a84-46fb-8f53-869881c3d3ab Storage Account Contributor
 81a9662b-bebf-436f-a333-f67b29880f12 Storage Account Key Operator Service Role
 ba92f5b4-2d11-453d-a403-e96b0029c9fe Storage Blob Data Contributor
 b7e6dc6d-f1e8-4753-8033-0f276bb0955b Storage Blob Data Owner

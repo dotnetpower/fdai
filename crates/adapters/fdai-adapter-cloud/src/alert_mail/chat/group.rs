@@ -87,11 +87,12 @@ pub(super) fn read(kind: &str, title: &str, summary: &str, lang: MailLang) -> Op
     }
     let columns = match kind {
         "backup_job_failure" => vec![lang.pick("백업 항목", "Item"), lang.pick("작업", "Job"), lang.pick("시작 시각", "Started")],
+        "capacity_running_out" => vec![lang.pick("이름", "Name"), lang.pick("종류", "Kind"), lang.pick("사용량", "In use")],
         "credential_expiring" => vec![lang.pick("이름", "Name"), lang.pick("종류", "Kind"), lang.pick("끝나는 시각", "Ends")],
         "nsg_risky_port" => vec![lang.pick("보안 그룹", "Security group"), lang.pick("규칙", "Rule"), lang.pick("열린 포트", "Open ports")],
         _ => vec![lang.pick("리소스", "Resource")],
     };
-    let place_label = if matches!(kind, "backup_job_failure" | "credential_expiring") { lang.pick("위치", "Place") } else { lang.pick("리소스 그룹", "Resource group") };
+    let place_label = if matches!(kind, "backup_job_failure" | "capacity_running_out" | "credential_expiring") { lang.pick("위치", "Place") } else { lang.pick("리소스 그룹", "Resource group") };
     // A column without any value only takes space on a phone.
     let used: Vec<usize> = (0..columns.len()).filter(|at| cells.iter().any(|row| row.get(*at).is_some_and(|cell| !cell.is_empty()))).collect();
     let rows: Vec<Vec<String>> = cells.iter().map(|row| used.iter().map(|at| row.get(*at).map(|cell| if cell.contains('\n') { cell.clone() } else { short(cell, MAX_CELL) }).unwrap_or_default()).collect()).collect();
@@ -134,6 +135,12 @@ fn words(title: &str, lang: MailLang) -> (String, String) {
             "끝나면 이것을 쓰는 서비스의 접속이나 로그인이 막힐 수 있습니다.",
             "When one ends, connections and sign-ins that use it can fail.",
         ),
+        "Quotas, addresses and outbound ports that run out" => (
+            "거의 다 쓴 할당량·주소·연결 포트",
+            "Quotas, addresses and outbound ports that run out",
+            "다 쓰면 새 리소스가 만들어지지 않거나 밖으로 나가는 연결이 실패합니다.",
+            "When one is used up, new resources or outbound connections fail.",
+        ),
         "Risky ports open to the internet" => (
             "인터넷에 열린 위험 포트",
             "Risky ports open to the internet",
@@ -152,6 +159,11 @@ fn cells(kind: &str, line: &str, lang: MailLang) -> (String, Vec<String>) {
             let (item, job) = head.rsplit_once(": ")?;
             let (name, place) = name_and_place(item);
             Some((place.to_string(), vec![item_name(name, lang), self::job(job, lang), time_text(at, lang)]))
+        }),
+        "capacity_running_out" => line.rsplit_once(": ").and_then(|(item, rest)| {
+            let (what, measure) = rest.split_once(", ")?;
+            let (name, place) = name_and_place(item);
+            Some((place.to_string(), vec![name.to_string(), capacity(what, lang).to_string(), in_use(measure, lang)?]))
         }),
         "credential_expiring" => line.rsplit_once(": ").and_then(|(item, rest)| {
             let (what, end) = rest.split_once(", ")?;
@@ -195,6 +207,32 @@ fn job(raw: &str, lang: MailLang) -> String {
         "restore" => lang.pick("복원", "Restore").to_string(),
         _ => raw.to_string(),
     }
+}
+
+fn capacity(raw: &str, lang: MailLang) -> &'static str {
+    match raw {
+        "subnet" => lang.pick("서브넷 주소", "Subnet addresses"),
+        "NAT gateway" => lang.pick("NAT 게이트웨이", "NAT gateway"),
+        "load balancer" => lang.pick("부하 분산기의 연결 포트", "Outbound ports of a load balancer"),
+        "firewall" => lang.pick("방화벽의 연결 포트", "Outbound ports of a firewall"),
+        _ => lang.pick("할당량", "Quota"),
+    }
+}
+
+/// `90 of 100 used (90%)`, `92% used` or `120 failed in an hour`
+fn in_use(raw: &str, lang: MailLang) -> Option<String> {
+    if lang == MailLang::En {
+        return Some(raw.to_string());
+    }
+    if let Some(count) = raw.strip_suffix(" failed in an hour") {
+        return Some(format!("한 시간에 {count}번 연결 실패"));
+    }
+    if let Some(percent) = raw.strip_suffix(" used") {
+        return Some(format!("{percent} 사용"));
+    }
+    let (used, rest) = raw.split_once(" of ")?;
+    let (limit, percent) = rest.split_once(" used ")?;
+    Some(format!("{limit} 중 {used} 사용 {percent}"))
 }
 
 fn credential(raw: &str, lang: MailLang) -> &'static str {
@@ -251,6 +289,24 @@ pub(super) fn single(kind: &str, title: &str, text: &str, lang: MailLang) -> Opt
                 format!("{name}{place}: the {} job that started at {at} failed.", job.to_lowercase()),
             )
         }
+        "capacity_running_out" => {
+            let (place, row) = cells(kind, text.strip_suffix('.')?, lang);
+            let [name, what, measure] = row.as_slice() else { return None };
+            if text.ends_with(" failed in an hour.") {
+                return of(
+                    "밖으로 나가는 연결이 실패하고 있습니다",
+                    "Outbound connections fail",
+                    format!("{name} ({place}): {measure}. 연결 포트가 모자랄 때 이렇게 됩니다."),
+                    format!("{name} ({place}): {measure}. This happens when outbound ports are used up."),
+                );
+            }
+            of(
+                &format!("{what}을 거의 다 썼습니다").replace("소을", "소를").replace("트을", "트를"),
+                &format!("Almost used up: {}", what.to_lowercase()),
+                format!("{name} ({place}): {measure}."),
+                format!("{name} ({place}): {measure}."),
+            )
+        }
         "credential_expiring" => {
             let rest = text.strip_prefix("The ")?.strip_suffix('.')?;
             let (what, rest) = rest.split_once(' ')?;
@@ -304,6 +360,10 @@ pub(super) fn todo(kind: &str) -> Option<(&'static str, &'static str)> {
         "backup_vault_failed" => (
             "Azure Portal에서 이 저장소의 상태와 최근 변경, 이 저장소를 쓰는 백업을 확인하세요.",
             "Check the state and the last change of this vault in the Azure portal, and the backups that use it.",
+        ),
+        "capacity_running_out" => (
+            "할당량이면 Azure Portal의 할당량에서 늘려 달라고 요청하세요. 서브넷이면 쓰지 않는 네트워크 연결을 지우거나 새 서브넷을 만드세요. 연결이 실패하면 NAT 게이트웨이에 공용 IP를 더하세요.",
+            "For a quota, ask for more under Quotas in the Azure portal. For a subnet, delete unused network interfaces or add a subnet. For failing connections, add a public IP to a NAT gateway.",
         ),
         "credential_expiring" => (
             "새로 만들어 바꾼 뒤, 이것을 쓰는 앱이 새 것을 읽는지 확인하세요. 자동 갱신을 켜 두었다면 왜 갱신되지 않았는지 확인하세요. 쓰지 않는 것이면 삭제하세요.",

@@ -133,7 +133,7 @@ async fn slack_chat_answers_only_mapped_users() {
     let resp = handle_slack_commands(State(state), headers, Bytes::from(body)).await;
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let reply: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(reply["text"], UNMAPPED_CHAT_REPLY);
+    assert_eq!(reply["text"], Denied::Unmapped.reply());
 }
 
 #[tokio::test]

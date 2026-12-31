@@ -14,10 +14,27 @@ conversation handoff, user delivery boundaries, and operator visibility.
 > progress store. They share the planner and read provider but do not reuse this detached attempt
 > state machine.
 
-> **Current state (checked 2026-12-27):** Not built in the Rust version. No Rust code creates,
-> claims, runs, cancels, or completes a background task, and no Azure read-investigation executor
-> exists. The rest of this page is a design. It uses the present tense, but it doesn't describe
-> running code. [Implementation status](#implementation-status) lists what is left.
+> **Current state (checked 2026-12-31):** A simple version runs in the Console. A Contributor starts an
+> investigation on the **Background work** screen, the Console answers it with the chat in the background,
+> and the answer stays in the list. The durable version on this page isn't built: a restart of the Console
+> ends a running investigation, and the Operator has no routes for it. The rest of this page is a design. It
+> uses the present tense, but it doesn't describe running code except where
+> [What runs today](#what-runs-today) says so.
+
+## What runs today
+
+- `POST /api/v1/operations/background-tasks` takes a resource and a question and answers `202`. It needs the
+  Contributor role. It refuses a request to change something, and a fourth active investigation of one person.
+- The Console carries out two investigations at a time. Each one asks the chat with the rights of the person
+  who started it, within the chat's own limits. It waits at most 5 minutes for a place and runs at most
+  10 minutes.
+- The record is one entry in `state_kv` with the state, the reason, and the answer. Start, end, and
+  cancellation each leave a change record without the text of the question.
+- `POST /api/v1/operations/background-tasks/{id}/cancel` is open to the person who asked and to an Owner.
+  Only the person who asked sees the investigation in the list. An Owner also sees investigations that name
+  nobody.
+- An investigation of a Console that stopped shows as failed after 16 minutes. Nothing starts it again.
+- The question and the answer are also a chat conversation, so the person can ask more there.
 
 ## Design at a glance
 
@@ -210,9 +227,10 @@ database.
 | Area | State | Present files | Notes |
 |------|-------|---------------|-------|
 | Database tables | in-progress | `migrations/alembic/0042_20260720_0040_background_task.sql`; `migrations/alembic/0053_20260722_0051_background_task_completion.sql`; `migrations/services/0142_branches__operator-service__versions__20260829_operator_background_task_projection_transport.sql` | The migrations create the task, progress, completion, and projection tables. No Rust code writes any of them. |
-| Store, coordinator, executor, completion delivery | not-started | none | Not built in the Rust version. |
+| Investigations that the Console runs | implemented | `console_rs/src/domains/chat/investigations.rs`; `console_rs/src/repos/operations/investigations.rs` | See [What runs today](#what-runs-today). Checked with PostgreSQL and in a browser without an AI model, not on a deployed installation. |
+| Durable store, coordinator, executor, completion delivery | not-started | none | Not built in the Rust version. |
 | Operator API routes | not-started | `crates/adapters/fdai-http-runtime/src/console_routes.rs` | `GET /background-tasks` answers `503` with the reason `not_implemented`. No create, cancel, or progress route records anything. |
-| Console page | in-progress | `console_rs/src/repos/operations/background_tasks.rs`; `console_rs/templates/operations/panels/background-tasks.html` | The page reads `operator_background_task_projection` and the inventory collection progress. The projection stays empty until something writes it, so the page shows inventory runs. Its form only opens a chat draft; it registers no task. |
+| Console page | in-progress | `console_rs/src/repos/operations/background_tasks.rs`; `console_rs/templates/operations/panels/background-tasks.html` | The page starts, follows, and cancels investigations, and shows agent discussions and older inventory runs. It doesn't read `operator_background_task_projection`, because nothing writes it. |
 | Topics and settings | in-progress | `infra/services/operator-service/modules/operator-service/main.tf` | Terraform still sets the read-investigation topic names on the services. No Rust service reads them. |
 
 ### Implementation history
@@ -226,7 +244,8 @@ The dated history, including the removed Python implementation, is in the
   [Azure Read Investigations](azure-read-investigations.md), which aren't built either.
 - [ ] Build the store, coordinator, reconciliation, quotas, cancellation, and retention purge.
 - [ ] Build the Operator routes and the projection transport, with owner-scoped reads.
-- [ ] Deliver a completed result into the conversation, and connect the Console form to it.
+- [x] Run an investigation from the Console form and keep its answer in the list and as a conversation.
+- [ ] Delete old investigations after a set time.
 - [ ] Prove restart, process loss, retry, and retention behavior on a deployed installation.
 
 ## Related docs

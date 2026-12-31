@@ -1381,9 +1381,14 @@ pub(super) async fn api_settings_integrations_webhook_delete(
 }
 
 fn count_principal_map_entries(raw_json: &str) -> usize {
+    principal_map_entries(raw_json).len()
+}
+
+/// Slack user IDs and the FDAI people behind them.
+pub(super) fn principal_map_entries(raw_json: &str) -> Map<String, Value> {
     let trimmed = raw_json.trim();
     if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
-        return map.len();
+        return map;
     }
     // Support shell-escaped env values (`printf %q` style: `\{\"U...\":\"...\"\}`)
     let unescaped = trimmed
@@ -1393,8 +1398,8 @@ fn count_principal_map_entries(raw_json: &str) -> usize {
         .replace("\\:", ":")
         .replace("\\,", ",");
     match serde_json::from_str::<Value>(unescaped.trim()) {
-        Ok(Value::Object(map)) => map.len(),
-        _ => 0,
+        Ok(Value::Object(map)) => map,
+        _ => Map::new(),
     }
 }
 

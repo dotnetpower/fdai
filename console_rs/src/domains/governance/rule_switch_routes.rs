@@ -38,6 +38,60 @@ pub(super) async fn api_governance_reference_rules(
     answer("/api/v1/governance/rules/reference", gov_repo::fetch_reference_rules(&state.db).await)
 }
 
+const RECHECK: &str = "/api/v1/governance/rules/{rule_id}/request-verify";
+
+/// Asks Core to read the resources of a rule from Azure again and to judge the rule afterwards.
+pub(super) async fn api_governance_rule_request_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(rule_id): AxumPath<String>,
+) -> Response {
+    let actor = match check_doc_mutation_guards(&headers, RECHECK, state.db.is_configured()).await {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let rule_id = rule_id.trim();
+    if !is_safe_rule_id(rule_id) {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_rule_id", "Invalid rule ID format.");
+    }
+    let key = mutation_idempotency_key(&headers, &format!("gov-rule-verify-{rule_id}"));
+    recheck_answer(gov_repo::request_rule_recheck(&state.db, rule_id, &actor, &key).await)
+}
+
+/// The newest request to check a rule again, with its answer once Core has one.
+pub(super) async fn api_governance_rule_recheck(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(rule_id): AxumPath<String>,
+) -> Response {
+    if let Err(message) = validate_auth_header_strict(&headers) {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_authorization_header", message);
+    }
+    let rule_id = rule_id.trim();
+    if !is_safe_rule_id(rule_id) {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_rule_id", "Invalid rule ID format.");
+    }
+    let found = gov_repo::fetch_rule_recheck(&state.db, rule_id).await;
+    // The person who waits reads the rules again next and must see what Core just found.
+    if found.as_ref().is_ok_and(|found| found["recheck"]["answered_at"].is_string()) {
+        gov_repo::forget_rule_results().await;
+        invalidate_subscription_shield_live_cache().await;
+    }
+    recheck_answer(found)
+}
+
+fn recheck_answer(result: Result<Value, (u16, Value)>) -> Response {
+    match result {
+        Ok(data) => json_no_store_response(json!({
+            "domain": "governance", "endpoint": RECHECK, "persisted": data["persisted"] == true, "data": data
+        })),
+        Err((status, error)) => json_no_store_status(
+            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            json!({ "domain": "governance", "endpoint": RECHECK, "persisted": false, "error": error }),
+        ),
+    }
+}
+
 fn answer(endpoint: &str, data: Value) -> Response {
     json_no_store_response(json!({
         "domain": "governance", "endpoint": endpoint,

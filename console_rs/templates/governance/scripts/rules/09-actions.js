@@ -237,6 +237,28 @@
       try { await work(); } catch (e) { say(e instanceof ApiError ? (e.status === 422 || e.status === 400) && e.message && e.code !== "setting_not_accepted" ? `${whyNot(e)} (${e.message})` : whyNot(e) : whyNot({ status: -1, code: "" }), button); if (!(e instanceof ApiError)) window.__fdaiReportDiag?.("governance", e); } finally { busy(button, false); }
     }
     const reload = () => { forget("index", "reference", "path", "ask", "adv", "advice", "std", "vuln", "services", "watch", "live", "alerts", "setup"); ruleDetails.clear(); delete st.err.vx; st.vx = null; if (st.ref) st.ref.every = null; NEED[st.tab](); if (st.view === "path") NEED.path(); if (st.ref) loadRef(); if (st.log) loadChanges(); };
+    /** Waits for the answers of a check that a person asked for, then shows the new result. */
+    const followed = new Set();
+    async function followRecheck(o) {
+      if (followed.has(o.id)) return;
+      followed.add(o.id);
+      const title = headline(o);
+      try {
+        while (recheckWaits(o) && root.isConnected) {
+          await new Promise((done) => setTimeout(done, 3000));
+          const waiting = rechecksOf(o).filter((r) => r.state === "waiting");
+          await Promise.all(waiting.map(async ({ id }) => {
+            const d = await read(`${GOV}rules/${encodeURIComponent(id)}/request-verify`).catch(() => null);
+            if (d?.recheck && st.ix) st.ix.rechecks[id] = d.recheck;
+          }));
+        }
+        if (!root.isConnected) return;
+        forget("index");
+        await needIndex();
+        toast(`${title}: ${recheckSays(o)}`);
+        again();
+      } finally { followed.delete(o.id); }
+    }
     const JOB = {
       "work-none": (b) => attempt(b, async () => { await saveWork([], true); toast(T("확인한 것으로 기록했습니다.", "Recorded as reviewed.")); }),
       "work-undo": (b) => attempt(b, async () => { await saveWork([{ kind: b.dataset.kind, principal: b.dataset.principal }], false); toast(T("되돌렸습니다. 다시 알립니다.", "Undone. It is reported again.")); }),
@@ -261,8 +283,12 @@
       "pick-none": () => { picked().forEach((b) => { b.checked = false; }); countPicked(); },
       verify: (b) => attempt(b, async () => {
         const o = chosen();
-        for (const id of o.rules) { const d = await call(`${GOV}rules/${encodeURIComponent(id)}/request-verify`, "POST"); if (d.persisted !== true && d.data?.persisted !== true) throw new ApiError(503, "not_saved"); }
-        say(T("다시 확인을 요청했습니다. 결과는 다음 점검 뒤에 바뀝니다.", "The check was requested. The result changes after the next run."), b);
+        for (const id of o.rules) {
+          const d = await call(`${GOV}rules/${encodeURIComponent(id)}/request-verify`, "POST");
+          if (d.persisted !== true) throw new ApiError(503, "not_saved");
+          st.ix.rechecks[id] = d.data.recheck;
+        }
+        again();
       }),
       revoke: (b) => attempt(b, async () => {
         await call(`${GOV}exemptions/${encodeURIComponent(chosen().raw.exemption_id)}`, "DELETE");

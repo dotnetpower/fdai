@@ -15,11 +15,18 @@ use fdai_http_runtime::tokio::time::{timeout, Duration};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-async fn rows(sql: &str) -> Option<Vec<Vec<Option<String>>>> {
-    let dsn = ["FDAI_STATE_STORE_DSN", "FDAI_DATABASE_URL"]
+fn database() -> Option<String> {
+    ["FDAI_STATE_STORE_DSN", "FDAI_DATABASE_URL"]
         .iter()
-        .find_map(|name| std::env::var(name).ok().map(|dsn| dsn.trim().to_string()).filter(|dsn| !dsn.is_empty()))?;
-    let config = PgConnectionConfig::from_dsn(&dsn).ok()?;
+        .find_map(|name| std::env::var(name).ok().map(|dsn| dsn.trim().to_string()).filter(|dsn| !dsn.is_empty()))
+}
+
+pub(crate) fn has_database() -> bool {
+    database().is_some()
+}
+
+pub(crate) async fn rows(sql: &str) -> Option<Vec<Vec<Option<String>>>> {
+    let config = PgConnectionConfig::from_dsn(&database()?).ok()?;
     match timeout(READ_TIMEOUT, PgWireClient::query_once(&config, sql)).await {
         Ok(Ok(found)) => Some(found.rows),
         _ => None,

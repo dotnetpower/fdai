@@ -34,6 +34,9 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
             own("인시던트가 정한 복구 시간보다 오래 이어지고 있습니다", title)
         }
         "agent_verdict" => own("에이전트가 스스로 판단하지 못한 이상 신호가 있습니다", "The agents could not judge an unusual signal on their own"),
+        "agent_issue" if title == "The oldest audit entries were removed after they were written" => {
+            own("가장 오래된 감사 기록이 지워졌습니다", title)
+        }
         "agent_issue" if title.starts_with("Audit entry ") && title.contains(" was removed ") => named(
             "지워진 감사 기록",
             "An audit record that was removed",

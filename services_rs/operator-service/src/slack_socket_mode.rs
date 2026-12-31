@@ -6,7 +6,7 @@
 use super::{
     post_slack_json, process_slack_event_payload, process_slack_interaction_payload,
     query_fdai_console_chat, SlackBidirectionalState, SlackRuntimeConfig, MAX_SLACK_BODY_BYTES,
-    SLACK_API_TIMEOUT, UNMAPPED_CHAT_REPLY,
+    SLACK_API_TIMEOUT,
 };
 use fdai_http_runtime::axum::{body::Bytes, http::StatusCode};
 use fdai_http_runtime::base64::{engine::general_purpose::STANDARD as B64_STD, Engine as _};
@@ -230,11 +230,11 @@ async fn run_socket_mode_session(
                                 let console_is_local = state.config.console_url_is_local;
                                 let ch_owned = ch.to_string();
                                 let q_owned = txt.to_string();
-                                if !may_ask {
+                                if let Err(denied) = may_ask {
                                     tokio::spawn(async move {
                                         let msg = json!({
                                             "channel": ch_owned,
-                                            "text": UNMAPPED_CHAT_REPLY
+                                            "text": denied.reply()
                                         });
                                         let _ = post_slack_json(&bot_tok, "chat.postMessage", &msg)
                                             .await;

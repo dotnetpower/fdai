@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Background tasks (`operations/background-tasks`) PostgreSQL repository.
-//! Separates read-only operator investigations (`operator_background_task_projection`)
+//! Separates read-only operator investigations (`investigations`)
 //! from inventory sync progress ledgers (`inventory_progress_event`) so callers never
 //! fabricate broken `/evidence/audit?item=inventory.<hex>` deep links.
 
@@ -30,32 +30,6 @@ pub(super) struct NearbyAuditCandidate {
     pub actor: String,
     pub action_kind: String,
     pub created_at: String,
-}
-
-pub(super) fn extract_linked_audit_seq(evidence_refs: &Value) -> Option<i64> {
-    let items = evidence_refs.as_array()?;
-    for item in items {
-        let raw = item
-            .as_str()
-            .or_else(|| item.get("ref").and_then(Value::as_str))
-            .or_else(|| item.get("id").and_then(Value::as_str))
-            .or_else(|| item.get("item").and_then(Value::as_str))
-            .unwrap_or("")
-            .trim();
-        let lower = raw.to_ascii_lowercase();
-        let tail = lower
-            .strip_prefix("audit:")
-            .or_else(|| lower.strip_prefix("audit-"))
-            .or_else(|| lower.strip_prefix("seq:"));
-        if let Some(num_str) = tail {
-            if let Ok(seq) = num_str.trim().parse::<i64>() {
-                if seq > 0 {
-                    return Some(seq);
-                }
-            }
-        }
-    }
-    None
 }
 
 /// Parses an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ` or with fractional seconds)
@@ -214,12 +188,7 @@ pub(super) fn select_nearby_inventory_audit(
     }
 }
 
-pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
-    let proj_sql = "SELECT task_id, task_kind, status, COALESCE(request_summary, ''), \
-                    COALESCE(accountable_agent, ''), COALESCE(result_summary, ''), \
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                    COALESCE(evidence_refs::text, '[]') \
-                    FROM operator_background_task_projection ORDER BY updated_at DESC LIMIT 50";
+pub(crate) async fn fetch_background_tasks(db: &DbHandle, viewer: &crate::access_gate::PrivateDataViewer) -> Value {
     let prog_sql = concat!("SELECT run_id, MAX(sequence)::bigint AS max_seq, \
                     (ARRAY_AGG(stage ORDER BY event_id DESC))[1] AS latest_stage, \
                     (ARRAY_AGG(state ORDER BY event_id DESC))[1] AS latest_state, \
@@ -254,15 +223,15 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
                             COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
                             duration_ms, moderator_agent \
                             FROM agent_deliberation_session ORDER BY created_at DESC LIMIT 60";
-    let (proj_res, prog_res, events_res, snap_res, audit_res, deliberation_res) = tokio::join!(
-        db.query_single_readonly(proj_sql),
+    let (tasks_res, prog_res, events_res, snap_res, audit_res, deliberation_res) = tokio::join!(
+        super::investigations::listed(db, viewer),
         db.query_single_readonly(prog_sql),
         db.query_single_readonly(events_sql),
         db.query_single_readonly(snap_sql),
         db.query_single_readonly(nearby_audit_sql),
         db.query_single_readonly(deliberation_sql),
     );
-    let (Ok(proj), Ok(prog)) = (proj_res, prog_res) else {
+    let (Ok(operator_tasks), Ok(prog)) = (tasks_res, prog_res) else {
         return db.not_measured(
             "operations",
             "/api/v1/operations/background-tasks",
@@ -323,32 +292,6 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-
-    let operator_tasks: Vec<Value> = proj
-        .rows
-        .iter()
-        .map(|r| {
-            let refs_val = parse_json_cell(r, 7);
-            let linked_audit_seq = extract_linked_audit_seq(&refs_val);
-            let evidence_refs = if refs_val.is_array() {
-                refs_val
-            } else {
-                json!([])
-            };
-            json!({
-                "task_source": "operator_task",
-                "task_id": cell_str(r, 0),
-                "task_kind": cell_str(r, 1),
-                "status": cell_str(r, 2),
-                "request_summary": cell_str(r, 3),
-                "accountable_agent": cell_str(r, 4),
-                "result_summary": cell_str(r, 5),
-                "updated_at": cell_str(r, 6),
-                "evidence_refs": evidence_refs,
-                "linked_audit_seq": linked_audit_seq
-            })
-        })
-        .collect();
 
     let inventory_progress_runs: Vec<Value> = prog
         .rows
@@ -422,27 +365,6 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn extract_linked_audit_seq_parses_verified_audit_refs_only() {
-        assert_eq!(
-            extract_linked_audit_seq(&json!(["rca:case-1", "audit:86641"])),
-            Some(86641)
-        );
-        assert_eq!(
-            extract_linked_audit_seq(&json!([{ "ref": "seq:9012" }])),
-            Some(9012)
-        );
-        assert_eq!(
-            extract_linked_audit_seq(&json!([
-                "inventory.0fe7392f569f4529b011853eee8f7bee",
-                "audit:0",
-                "audit:-5"
-            ])),
-            None
-        );
-        assert_eq!(extract_linked_audit_seq(&json!([])), None);
-    }
 
     #[test]
     fn parse_utc_iso_epoch_secs_computes_exact_deltas() {

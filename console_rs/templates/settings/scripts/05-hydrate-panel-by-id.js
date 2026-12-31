@@ -752,6 +752,56 @@
       reasonEl.dispatchEvent(new Event("input", { bubbles: true }));
       reasonEl.focus();
     });
+    // FDAI cannot take a person out of a chat or off a mailing list, so an Owner sees what is left to do.
+    const leftOverPlaces = () => ({
+      slack: ["Slack", "/settings/integrations?tab=channels"],
+      teams: ["Teams", ""],
+      telegram: ["Telegram", "/settings/integrations?tab=channels"],
+      telegram_group: [tx("Telegram 그룹", "Telegram group"), ""],
+      alert_mail: [tx("알림 메일", "Alert mail"), "/settings/integrations?tab=mail"],
+      report_mail: [tx("정기 보고서 메일", "Scheduled report mail"), "/evidence/reports"],
+    });
+    const leftOverText = ({ channel, questions, sees }) => {
+      if (channel === "telegram") {
+        return questions === "blocked"
+          ? tx("이 사람이 연결한 채팅입니다. 질문은 막았지만 알림은 계속 갑니다. 다른 채팅을 연결하세요.", "This person connected the chat. Questions are blocked, but alerts still go there. Connect another chat.")
+          : tx("연결한 사람을 확인할 수 없는 채팅입니다. 이 사람의 채팅이면 질문도 계속 할 수 있으니 다른 채팅을 연결하세요.", "It is not known who connected the chat. If it belongs to this person, questions still work there, so connect another chat.");
+      }
+      if (sees === "mail") return tx("받는 사람에 이 사람의 주소가 있습니다. 주소를 빼세요.", "The address of this person is a recipient. Take it out.");
+      if (sees === "unknown") return tx("이 사람의 이메일을 몰라 확인하지 못했습니다. 받는 사람에 있으면 빼세요.", "The email of this person is not known. Take it out if it is a recipient.");
+      const leave = tx("채널에 들어 있으면 알림을 계속 볼 수 있습니다. 채널에서 따로 빼야 합니다.", "Members of the channel still see the alerts. Take the person out of the channel.");
+      if (questions === "blocked") return `${tx("FDAI에 묻는 것은 막았습니다.", "Questions to FDAI are blocked.")} ${leave}`;
+      if (questions === "unknown") return `${tx("Slack 계정이 이 사람인지 확인할 수 없어 질문을 막지 못했을 수 있습니다. 사용자 연결에서 이 사람을 지우세요.", "It is not known which Slack account belongs to this person, so questions may still work. Remove the person from the user mapping.")} ${leave}`;
+      return leave;
+    };
+    function showLeftOver(who, places) {
+      const card = document.getElementById("slIamLeftOverCard");
+      const all = leftOverPlaces();
+      const known = (Array.isArray(places) ? places : []).filter((p) => all[p.channel]);
+      if (!card) return;
+      card.hidden = !known.length;
+      document.getElementById("slIamLeftOverTitle").textContent = tx(`${who}: 채널 접근은 따로 빼야 합니다`, `${who}: channels need a separate step`);
+      document.getElementById("slIamLeftOverClose").textContent = tx("닫기", "Close");
+      document.getElementById("slIamLeftOverList").replaceChildren(...known.map((place) => {
+        const [name, url] = all[place.channel];
+        const row = document.createElement("li");
+        const label = document.createElement("strong");
+        label.textContent = name;
+        const text = document.createElement("span");
+        text.textContent = leftOverText(place);
+        row.append(label, text);
+        if (url) {
+          const link = document.createElement("a");
+          link.href = url;
+          link.className = "cs-btn cs-btn-sm";
+          link.textContent = tx("설정 열기", "Open the settings");
+          row.append(link);
+        }
+        return row;
+      }));
+      if (known.length) card.scrollIntoView?.({ block: "nearest" });
+    }
+    document.getElementById("slIamLeftOverClose")?.addEventListener("click", () => showLeftOver("", []));
     function setIamRevokeUserOpen(open) {
       const card = document.getElementById("slIamRevokeUserCard");
       if (card) card.hidden = !open;
@@ -795,13 +845,16 @@
         if (fb) {
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
-            ? tx(`${who}의 역할을 회수했습니다.`, `Removed the role of ${who}.`)
+            ? tx(`${who}의 역할을 회수했습니다. 이제 콘솔을 쓸 수 없습니다.`, `Removed the role of ${who}. The person can no longer use the Console.`)
             : tx("입력은 올바르지만 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but this Console is read-only and nothing was saved.");
         }
         if (reasonEl) reasonEl.value = "";
         setIamRevokeUserOpen(false);
         toast(res.data?.persisted ? tx(`${who}의 역할을 회수했습니다.`, `Removed the role of ${who}.`) : tx("읽기 전용이라 역할을 회수하지 않았습니다.", "This Console is read-only, so the role was not removed."));
-        if (res.data?.persisted) await hydrateIamPanel();
+        if (res.data?.persisted) {
+          showLeftOver(who, res.data.left_over);
+          await hydrateIamPanel();
+        }
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -819,7 +872,7 @@
         const fb = document.getElementById("slIamRevokeUserFeedback");
         if (subEl) { subEl.value = disp; subEl.dataset.subject = subId; }
         if (badgeEl) badgeEl.textContent = `${disp} · ${tx(slHumanize.role(role), role)}`;
-        if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = tx("내 소유자 역할과 마지막 소유자는 회수할 수 없습니다. 회수한 기록은 운영 이력에 남습니다.", "Your own Owner role and the last Owner cannot be removed. The change is kept in the audit history."); }
+        if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = tx("회수하면 Entra에 역할이 남아 있어도 이 사람은 콘솔을 쓸 수 없습니다. 내 역할과 마지막 소유자는 회수할 수 없습니다. 회수한 기록은 운영 이력에 남습니다.", "The person can no longer use the Console, even with a role in Entra. You cannot remove your own role or the last Owner. The change is kept in the audit history."); }
         setIamRevokeUserOpen(true);
         document.getElementById("slIamRevokeUserReason")?.focus();
         return;
@@ -846,6 +899,12 @@
       document.getElementById("slIamUserReason")?.focus();
     }));
 
+    const savedRoleText = (who, role, record) => {
+      const name = slHumanize.role(role);
+      return record?.effective
+        ? tx(`${who} 님은 이제 최대 ${name} 역할까지 쓸 수 있습니다. Entra의 역할이 더 낮으면 그 역할이 그대로 적용됩니다.`, `${who} can now use at most the ${role} role. A lower role in Entra still applies.`)
+        : tx(`${who}의 역할을 ${name}(으)로 기록했습니다. 그룹이나 리소스 그룹의 역할은 Entra에서 바꿔야 적용됩니다.`, `Recorded the ${role} role for ${who}. A role of a group or for one resource group applies after it is changed in Entra.`);
+    };
     const iamAssignUserBtn = document.getElementById("slIamAssignUserBtn");
     iamAssignUserBtn?.addEventListener("click", () => runWithSubmitLock(iamAssignUserBtn, async () => {
       const subEl = document.getElementById("slIamUserSubject");
@@ -897,7 +956,7 @@
         if (fb) {
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
-            ? tx(`${displayName}의 역할을 ${slHumanize.role(role)}(으)로 기록했습니다. Entra에서 역할을 바꿔야 적용됩니다.`, `Recorded the ${role} role for ${displayName}. It takes effect after the role is changed in Entra.`)
+            ? savedRoleText(displayName, role, res.data?.user)
             : tx("입력은 올바르지만 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but this Console is read-only and nothing was saved.");
         }
         if (res.data?.persisted) {
@@ -908,7 +967,7 @@
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }
-        toast(res.data?.persisted ? tx(`${displayName}의 역할을 기록했습니다. Entra에서 역할을 바꿔야 적용됩니다.`, `Recorded the role of ${displayName}. It takes effect after the role is changed in Entra.`) : tx("읽기 전용이라 저장하지 않았습니다.", "This Console is read-only, so nothing was saved."));
+        toast(res.data?.persisted ? savedRoleText(displayName, role, res.data?.user) : tx("읽기 전용이라 저장하지 않았습니다.", "This Console is read-only, so nothing was saved."));
       } finally {
         iamAssignUserBtn.textContent = origLabel;
       }

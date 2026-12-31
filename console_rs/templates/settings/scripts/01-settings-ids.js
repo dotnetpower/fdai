@@ -177,7 +177,7 @@
         const subjectText = row?.querySelector(".sl-iam-req-subject")?.textContent?.trim() || iamReqId;
         const roleText = row?.querySelector(".sl-iam-role-pill")?.textContent?.trim() || "";
         text.textContent = iamDecide === "approve"
-          ? tx(`${subjectText}의 ${roleText} 권한 요청을 승인합니다. 실제 역할은 Entra ID에 반영된 뒤 바뀝니다.`, `Approve the ${roleText} role for ${subjectText}. The role changes once Entra ID applies it.`)
+          ? tx(`${subjectText}의 ${roleText} 권한 요청을 승인합니다. 콘솔에서 막아 둔 역할이 있으면 풀립니다. Entra에 역할이 없으면 관리자가 거기서도 줘야 합니다.`, `Approve the ${roleText} role for ${subjectText}. A limit set in the Console ends. Without the role in Entra, an administrator also has to give it there.`)
           : tx(`${subjectText}의 ${roleText} 권한 요청을 반려합니다. 운영 이력에 남습니다.`, `Decline the ${roleText} role for ${subjectText}. This is recorded in the audit history.`);
       } else if (button.id === "slIamAssignUserBtn") {
         const who = document.getElementById("slIamUserDisplayName")?.value.trim() || document.getElementById("slIamUserSubject")?.value.trim();

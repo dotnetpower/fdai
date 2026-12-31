@@ -267,6 +267,20 @@ impl DbHandle {
         }
     }
 
+    /// Applies the roles that Owners saved to everybody who signs in, and keeps them fresh.
+    pub async fn load_and_watch_saved_roles(&self) {
+        if let Some(cfg) = self.cfg.clone() {
+            fdai_http_runtime::access_limits::load_and_watch(cfg).await;
+        }
+    }
+
+    /// Makes a role that was just saved apply in this process now. The other services follow by themselves.
+    pub(crate) async fn reload_saved_roles(&self) {
+        if let Some(cfg) = self.cfg.as_ref() {
+            let _ = fdai_http_runtime::access_limits::refresh(cfg).await;
+        }
+    }
+
     /// Starts the operation log of the Console and its tests of the addresses outside. A Console that
     /// may not write, or that is only a build under test, keeps both in memory.
     pub fn start_self_observation(&self, address: std::net::SocketAddr) {

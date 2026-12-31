@@ -415,10 +415,10 @@
       ${recs || `<p class="ov-dash-note">${data.measured ? "지금 권장하는 조치가 없습니다." : "아직 측정하지 못했습니다"}</p>`}
       <div class="ov-wa-foot">
         <a class="cs-btn cs-btn-sm" href="${rulesHref()}">${active ? `권장 사항 ${esc(active)}건 모두 보기` : "권장 사항 모두 보기"}</a>
-        <details class="ov-wa-export">
+        ${window.fdaiIsHrefDisabled?.("/api/v1/advisor/export") ? "" : `<details class="ov-wa-export">
           <summary class="cs-btn cs-btn-sm">내보내기</summary>
           <div><a href="/api/v1/advisor/export?format=xlsx">Excel</a><a href="/api/v1/advisor/export?format=csv">CSV</a></div>
-        </details>
+        </details>`}
       </div>
     `;
     bindOpenTriggers(box);

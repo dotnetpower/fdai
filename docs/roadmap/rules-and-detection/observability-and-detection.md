@@ -128,6 +128,11 @@ An alert ends when its subject is over, not when somebody has read it:
   deletion of the resource, the collector that measured the signal ended its own alert about the resource, or the cost of the
   service is usual again. The alert keeps this reason. Without such a proof it stays open. While it is open, the same problem
   is not told again.
+- **An alert that a resource is open to the internet** (`al-10`, `al-11`, `al-18`, `pq-02`): a day after the alert at the
+  earliest, when Azure reported the deletion of the resource after the alert and the inventory no longer holds it. When only a
+  rule of the resource was removed, the alert stays for a person. So does an alert that also tells about another act.
+- **An alert of an activity signature about a new role:** when the inventory shows that the role is a known one without
+  administrator rights. An unknown or custom role stays for a person, and so does a role that `al-06` reports.
 
 An alert that a person promoted to an incident stays, because the incident ends on its own evidence. Alerts about a single moment,
 such as an operation in the Azure Activity Log, have no later state and stay open until a person handles them.

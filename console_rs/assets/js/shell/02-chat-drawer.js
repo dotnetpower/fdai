@@ -1376,6 +1376,11 @@
     return chatEngineLoadPromise;
   }
 
+  /** Draws a stored answer the way the chat does. The node keeps its plain text when the chat cannot load. */
+  window.fdaiRenderAnswer = async (node, answer) => {
+    if (await ensureChatEngineLoaded()) window.fdaiChatEngine.renderMarkdownToNode(node, answer, { streaming: false });
+  };
+
   function toggleChatSidebar(forceState) {
     if (!isStencilPanelEnabled("command-deck-chat")) {
       chatOpen = false;

@@ -190,6 +190,49 @@ fn al06_names_the_role_that_was_given() {
     assert_eq!(role_label("/x/roleDefinitions/custom-1"), "custom-1");
 }
 
+/// Whoever may change secrets, or give rights to others, is reported by the ID and by the name of the role.
+#[test]
+fn al06_reports_every_role_that_may_change_secrets_or_rights() {
+    for (id, name) in [
+        ("b86a8fe4-44ce-4948-aee5-eccb2c155cd7", "Key Vault Secrets Officer"),
+        ("a4417e6f-fecd-4de8-b567-7b0420556985", "Key Vault Certificates Officer"),
+        ("14b46e9e-c2b7-41b4-b07b-48a6ebf60603", "Key Vault Crypto Officer"),
+        ("f25e0fa2-a7c8-4377-a976-54943a77a395", "Key Vault Contributor"),
+        ("8b54135c-b56d-4d72-a534-26097cfdc8d8", "Key Vault Data Access Administrator"),
+        ("17d1049b-9a84-46fb-8f53-869881c3d3ab", "Storage Account Contributor"),
+        ("b7e6dc6d-f1e8-4753-8033-0f276bb0955b", "Storage Blob Data Owner"),
+        ("e40ec5ca-96e0-45a2-b4ff-59039f2c2b59", "Managed Identity Contributor"),
+        ("b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b", "Azure Kubernetes Service RBAC Cluster Admin"),
+    ] {
+        let full = format!("/subscriptions/s/providers/Microsoft.Authorization/roleDefinitions/{}", id.to_uppercase());
+        for role in [full.as_str(), id, name] {
+            let out = run_al(&[rbac("someone@example.invalid", role, MON_11_KST)], &policy());
+            let hits = of(&out, "fdai.mon.al-06");
+            assert_eq!(hits.len(), 1, "{role}");
+            assert_eq!(hits[0].priority, MandatoryPriority::High, "{role}");
+        }
+        assert_eq!(role_label(&full), name);
+    }
+}
+
+#[test]
+fn a_role_without_admin_rights_is_known_and_not_reported() {
+    let mut own = policy();
+    let ordinary = roles_without_admin_rights(&own);
+    assert!(ordinary.contains(&READER_ROLE_DEF_GUID));
+    for role in &ordinary {
+        let out = run_al(&[rbac("someone@example.invalid", role, MON_20_KST)], &own);
+        assert!(of(&out, "fdai.mon.al-06").is_empty(), "{}", role_label(role));
+    }
+    for name in ["Owner", "Contributor", "Cognitive Services OpenAI Contributor", "Key Vault Secrets Officer"] {
+        assert!(!ordinary.iter().any(|role| role_label(role) == name), "{name}");
+    }
+    own.extra_privileged_role_definitions = vec![String::from("acrpull")];
+    assert_eq!(roles_without_admin_rights(&own).len(), ordinary.len() - 1);
+    own.al06_alert_non_privileged_unallowlisted = true;
+    assert!(roles_without_admin_rights(&own).is_empty());
+}
+
 #[test]
 fn al06_non_privileged_default_negative_and_opt_in_medium() {
     let e = rbac("someone@example.invalid", READER_ROLE_DEF_GUID, MON_20_KST);

@@ -279,3 +279,10 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
   .sl-int .sl-mcp-add { grid-template-columns: minmax(0, 1fr); }
   .sl-int #slMcpList .sl-card-tools { width: auto; margin-left: auto; }
 }
+
+/* What is left to do after a role was removed */
+.sl-iam-left-over { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: var(--fp-text-body); }
+.sl-iam-left-over > li { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; }
+@container (max-width: 680px) {
+  .sl-iam-left-over > li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+}

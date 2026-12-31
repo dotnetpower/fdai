@@ -400,7 +400,7 @@ pub(super) async fn persist_activity_outcome(
                         subscription_id: ev.scope_ref.clone(),
                         resource_id: ev.resource_id.clone(),
                         title: format!("Activity Threat {}: {}", top_hit.rule.id, top_hit.rule.title),
-                        summary: format!("{} on {} ({})", ev.operation, ev.resource_id, top_hit.rule.mitre),
+                        summary: threat_summary(ev, top_hit.rule.mitre),
                         recommended_guard: Some(String::from("azure_diagnostic_settings_and_telemetry_watchdog")),
                         evidence_digest: clean_eid,
                         observed_at: obs_ts.to_string(),
@@ -561,4 +561,12 @@ pub(super) async fn insert_journal_row(
         .await
         .map(|stored| !stored.rows.is_empty())
         .map_err(|e| format!("journal insert failed: {e}"))
+}
+
+/// The act, who did it, and the threat. The account at the start of the details puts the alert to the other
+/// alerts of the same work.
+pub(super) fn threat_summary(ev: &ActivityLogEventItem, mitre: &str) -> String {
+    let caller: String = ev.caller.trim().chars().filter(|c| !matches!(c, '[' | ']' | ';')).collect();
+    let actor = if caller.is_empty() { String::new() } else { format!("actor={caller}; ") };
+    format!("{operation} on {} ({mitre}) [{actor}op={operation}]", ev.resource_id, operation = ev.operation)
 }
