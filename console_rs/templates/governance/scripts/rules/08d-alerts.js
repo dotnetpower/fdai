@@ -13,7 +13,7 @@
       const n = g.apps.size, id = `${[...g.apps][0]?.slice(0, 8)}…`;
       if (/auditor$/.test(g.actor)) return T("FDAI 정기 점검", "Regular check by FDAI");
       if (!n) return g.actor ? accountName(g.actor) : T("실행한 계정 기록 없음", "No account recorded");
-      return n > 1 ? T(`앱 또는 관리 ID ${n}개`, `${n} apps or managed identities`) : T(`앱 또는 관리 ID (${id})`, `App or managed identity (${id})`);
+      return n > 1 ? T(`앱 또는 관리 ID ${n}개`, `${n} apps or managed identities`) : window.FdaiRights?.nameOf([...g.apps][0]) || T(`앱 또는 관리 ID (${id})`, `App or managed identity (${id})`);
     };
     /**
      * The same act by one person is one group. Every cluster has identities of its own, so the same act by

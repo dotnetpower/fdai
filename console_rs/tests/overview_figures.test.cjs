@@ -98,7 +98,7 @@ test("a linked resource is matched exactly and searched by its last segment", ()
   assert.equal(find(items, id.toUpperCase()).id, id);
   assert.equal(find(items, "vm-9"), null);
   assert.equal(find(null, id), null);
-  assert.equal(url(id), "/api/v1/overview/resources?limit=50&search=vm-1");
+  assert.equal(url(id), "/api/v1/overview/resources?limit=50&parts=1&search=vm-1");
   const plain = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-1";
   assert.equal(find(items, plain).id, id);
   assert.equal(find([...items, { id: id.replace("scope-a", "scope-b"), name: "vm-1b" }], plain), null);

@@ -1191,9 +1191,9 @@ async fn deliver_operations_report(
     triggered_by: &str,
     is_en: bool,
 ) -> Result<(ReportScheduleRunReceipt, EmailDeliveryOutcome), String> {
-    use crate::operations_report::{build, investigation, people, subscription_names, Choice, Period};
+    use crate::operations_report::{build, investigation, people, role_names, subscription_names, Choice, Period};
     use fdai_report_studio::model::{Audience, Locale};
-    let (names, scopes) = subscription_names(db).await;
+    let ((mut names, scopes), roles) = tokio::join!(subscription_names(db), role_names(db));
     let mut subscriptions = std::collections::BTreeSet::new();
     if schedule.scope != "all" {
         let Some(id) = scopes.get(&schedule.scope).or_else(|| names.get_key_value(&schedule.scope).map(|(id, _)| id)) else {
@@ -1202,6 +1202,7 @@ async fn deliver_operations_report(
         };
         subscriptions.insert(id.clone());
     }
+    names.extend(roles);
     let choice = Choice {
         locale: if is_en { Locale::En } else { Locale::Ko },
         audience: if schedule.pdf_variant == "executive" { Audience::Executive } else { Audience::Security },

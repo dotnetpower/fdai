@@ -20,19 +20,27 @@ where
            COALESCE({P}#>>'{{fdaiObservedSettings,role_name}}', ''), COALESCE({P}->>'roleDefinitionId', ''), \
            COALESCE({P}->>'scope', ''), COALESCE({P}->>'createdOn', ''), \
            COALESCE({P}#>>'{{fdaiObservedSettings,role_actions}}', '[]'), \
-           COALESCE({P}#>>'{{fdaiObservedSettings,role_not_actions}}', '[]') \
+           COALESCE({P}#>>'{{fdaiObservedSettings,role_not_actions}}', '[]'), \
+           COALESCE({P}#>>'{{fdaiObservedSettings,role_data_actions}}', '[]') \
          FROM ontology_resource \
          WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment' ORDER BY id"
     );
     // A managed identity is a resource itself, so its name is known without the directory.
     let identities = format!(
-        "SELECT COALESCE({P}->>'principalId', ''), COALESCE(properties->>'name', '') FROM ontology_resource \
+        "SELECT COALESCE({P}->>'principalId', ''), COALESCE(properties->>'name', ''), id FROM ontology_resource \
          WHERE object_type = 'Resource' AND properties->>'type' = 'managed-identity'"
     );
     let (assignments, identities) =
         tokio::try_join!(db.query_single_readonly(&assignments), db.query_single_readonly(&identities))?;
-    let rows: Vec<[String; 9]> =
+    let rows: Vec<[String; 10]> =
         assignments.rows.iter().map(|r| std::array::from_fn(|i| cell_str(r, i))).collect();
+    // The resource that has the rights of a principal, so that a screen can lead from one to the other.
+    let holders: HashMap<String, String> = identities
+        .rows
+        .iter()
+        .map(|r| (cell_str(r, 0).to_ascii_lowercase(), cell_str(r, 2)))
+        .filter(|(principal, _)| !principal.is_empty())
+        .collect();
     let known: Names = identities
         .rows
         .iter()
@@ -44,13 +52,54 @@ where
     ids.sort_unstable();
     ids.dedup();
     let asked = if ids.is_empty() { Asked::default() } else { names_of(ids).await };
-    Ok(describe(&rows, &known, &asked))
+    let mut answer = describe(&rows, &known, &asked);
+    for item in answer["items"].as_array_mut().into_iter().flatten() {
+        let principal = item["principal_id"].as_str().unwrap_or_default().to_ascii_lowercase();
+        if let Some(holder) = holders.get(&principal) {
+            item["holder"] = json!(holder);
+        }
+    }
+    Ok(answer)
 }
 
-fn describe(rows: &[[String; 9]], known: &Names, asked: &Asked) -> Value {
+/// [`fetch_rights`] with the names that the Console may read by itself.
+pub(crate) async fn fetch_rights_with_names(db: &DbHandle) -> Result<Value, String> {
+    fetch_rights(db, |ids| async move {
+        crate::directory_search::names_of(crate::trust_easy_auth_from_env(), &ids).await
+    })
+    .await
+}
+
+/// Whether `id` is the assignment itself or the principal that has it.
+pub(crate) fn is_of(right: &Value, id: &str) -> bool {
+    let text = |key: &str| right[key].as_str().unwrap_or_default();
+    text("principal_id").eq_ignore_ascii_case(id)
+        || text("id").rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(id))
+}
+
+/// One right in words for an answer: who, which role, and where. The ID stays a detail at the end.
+pub(crate) fn phrase(right: &Value) -> String {
+    let text = |key: &str| right[key].as_str().unwrap_or_default();
+    let who = match (text("state"), text("who")) {
+        ("named", who) => who.to_string(),
+        ("missing", _) => String::from("a principal that the directory no longer holds"),
+        _ => String::from("a principal whose name could not be read"),
+    };
+    let power = match right["power"].as_u64() {
+        Some(2) => ", may give rights to others",
+        Some(1) => ", may change every resource there",
+        _ => "",
+    };
+    format!(
+        "{who} ({}) has the role {} on {}{power} [principal ID {}]",
+        text("kind"), text("role"), if text("scope").is_empty() { "a scope that was not read" } else { text("scope") }, text("principal_id")
+    )
+}
+
+fn describe(rows: &[[String; 10]], known: &Names, asked: &Asked) -> Value {
     let items: Vec<Value> = rows
         .iter()
-        .map(|[id, principal, recorded, role, role_id, scope, since, may, may_not]| {
+        .map(|[id, principal, recorded, role, role_id, scope, since, may, may_not, data]| {
             let key = principal.to_ascii_lowercase();
             let found = asked.names.get(&key);
             let named = found.filter(|n| !n.name.is_empty()).or_else(|| known.get(&key));
@@ -68,6 +117,8 @@ fn describe(rows: &[[String; 9]], known: &Names, asked: &Asked) -> Value {
                 "sign_in": named.map(|n| n.sign_in.as_str()).unwrap_or_default(),
                 "kind": kind.unwrap_or(recorded),
                 "since": since, "power": power(may, may_not),
+                // What the role opens besides the settings, such as the values of secrets.
+                "data": serde_json::from_str::<Vec<String>>(data).unwrap_or_default(),
             })
         })
         .collect();
@@ -105,10 +156,10 @@ fn power(may: &str, may_not: &str) -> u8 {
 mod tests {
     use super::*;
 
-    fn row(principal: &str, role: &str, may: &str, may_not: &str) -> [String; 9] {
+    fn row(principal: &str, role: &str, may: &str, may_not: &str) -> [String; 10] {
         [
             &format!("scope-demo/{principal}/{role}"), principal, "ServicePrincipal", role, "/roleDefinitions/r1",
-            "/subscriptions/s1", "2026-01-01T00:00:00Z", may, may_not,
+            "/subscriptions/s1", "2026-01-01T00:00:00Z", may, may_not, "[]",
         ]
         .map(String::from)
     }
@@ -139,6 +190,15 @@ mod tests {
         assert_eq!(refused["names"], "denied");
         assert_eq!(refused["items"][3]["state"], "unread");
         assert_eq!(refused["items"][1]["who"], "id-shop");
+    }
+
+    #[test]
+    fn a_right_in_words_starts_with_the_name_and_keeps_the_id_for_the_end() {
+        let right = serde_json::json!({ "state": "named", "who": "id-shop", "kind": "ManagedIdentity", "role": "Reader", "scope": "/subscriptions/s1", "power": 0, "principal_id": "p2" });
+        assert_eq!(phrase(&right), "id-shop (ManagedIdentity) has the role Reader on /subscriptions/s1 [principal ID p2]");
+        let unread = serde_json::json!({ "state": "unread", "who": "", "kind": "User", "role": "Owner", "scope": "", "power": 2, "principal_id": "p1" });
+        let text = phrase(&unread);
+        assert!(text.starts_with("a principal whose name could not be read (User) has the role Owner on a scope that was not read, may give rights"), "{text}");
     }
 
     #[test]

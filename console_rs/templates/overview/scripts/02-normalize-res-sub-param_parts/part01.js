@@ -73,11 +73,12 @@
           type: resState.type && resState.type !== "all" ? resState.type : null,
           env: resState.env && resState.env !== "all" ? resState.env : null,
           q: resState.query && resState.query.trim() ? resState.query.trim() : null,
+          parts: resState.parts ? "1" : null,
           view: resState.view && resState.view !== "list" && !ovResOnMap() ? resState.view : null,
         };
         // A different filter means a different result set, so an old page number no longer applies.
         // Without this the stale page is written back and the shorter result looks empty.
-        const filterChanged = ["status", "sub", "rg", "type", "env", "q"].some((k) => (sp.get(k) || null) !== patch[k]);
+        const filterChanged = ["status", "sub", "rg", "type", "env", "q", "parts"].some((k) => (sp.get(k) || null) !== patch[k]);
         if (filterChanged) liveResState.offset = 0;
         const curPage = Math.floor(liveResState.offset / Math.max(1, liveResState.limit)) + 1;
         patch.page = curPage > 1 ? String(curPage) : null;
@@ -107,6 +108,7 @@
         const hasEnv = sp.has("env");
         const hasQ = sp.has("q") || sp.has("search");
         const hasView = sp.has("view");
+        const withParts = sp.get("parts") === "1";
         const hasUrlFilter = hasStatus || hasSub || hasRg || hasType || hasEnv || hasQ;
 
         let changed = false;
@@ -176,6 +178,11 @@
           }
         } else if (resetMissing && resState.query !== "") {
           resState.query = "";
+          changed = true;
+        }
+
+        if ((withParts || resetMissing) && resState.parts !== withParts) {
+          resState.parts = withParts;
           changed = true;
         }
 

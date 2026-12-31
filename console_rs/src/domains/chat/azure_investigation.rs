@@ -83,7 +83,7 @@ pub(super) fn is_from_azure(source: &str) -> bool {
 }
 
 fn is_unread(record: &LookupResult) -> bool {
-    record.total.is_none() && !record.before_records && is_from_azure(&record.source)
+    record.total.is_none() && !record.before_records && (is_from_azure(&record.source) || record.source == "access")
 }
 
 /// Whether a stored record leaves its lookup without an answer: it could not be read, the named resource
@@ -92,7 +92,7 @@ fn is_unread(record: &LookupResult) -> bool {
 pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> bool {
     let never_seen = record.total == Some(0)
         && match record.source.as_str() {
-            "resource" => !lookup.names.is_empty(),
+            "resource" | "access" => !lookup.names.is_empty(),
             "metric" => record.observed_at.is_empty(),
             "cost" => true,
             _ => false,

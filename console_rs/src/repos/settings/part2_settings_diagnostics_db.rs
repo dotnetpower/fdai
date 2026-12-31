@@ -249,11 +249,11 @@ pub async fn fetch_settings_memory(
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM memory_compaction_candidate \
                     ORDER BY created_at DESC LIMIT 20";
-    let onto_scopes_sql = "SELECT id, object_type, revision, \
+    let onto_scopes_sql = concat!("SELECT id, object_type, revision, \
                            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                           FROM ontology_resource WHERE object_type = 'Resource' \
-                           ORDER BY updated_at DESC, id ASC LIMIT 8";
-    let onto_cnt_sql = "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'";
+                           FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " \
+                           ORDER BY updated_at DESC, id ASC LIMIT 8");
+    let onto_cnt_sql = concat!("SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!());
 
     let scopes_sql = "SELECT DISTINCT substring(id FROM '(?i)/(?:resource-group|resourcegroups)/([^/]+)') AS rg \
                       FROM ontology_resource \

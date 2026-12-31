@@ -7,6 +7,7 @@
 //! value from the plan reaches it only as a quoted literal. A result always says how many records
 //! match in total and how many of them it lists, so an answer never presents a part as the whole.
 
+mod access;
 mod agent_log;
 mod alerts;
 mod estate;
@@ -414,8 +415,8 @@ pub(super) fn target_filter_text(lookup: &EvidenceLookup) -> Vec<String> {
 /// The filters of the plan that a source does not apply. An ignored filter that nobody mentions turns the
 /// count of everything, or of the few listed lines, into the answer to a narrower question.
 fn unread_filters(lookup: &EvidenceLookup) -> Vec<String> {
-    const OF_TARGETS: [&str; 12] =
-        ["resource", "change", "metric", "forecast", "log", "health", "incident", "approval", "alert", "audit", "finding", "vulnerability"];
+    const OF_TARGETS: [&str; 13] =
+        ["access", "resource", "change", "metric", "forecast", "log", "health", "incident", "approval", "alert", "audit", "finding", "vulnerability"];
     const OF_ACTORS: [&str; 5] = ["agent", "alert", "audit", "change", "deliberation"];
     // `open` and `closed` are told apart, or every state has its own complete count.
     const OF_STATES: [&str; 7] = ["resource", "alert", "incident", "finding", "approval", "agent", "deliberation"];
@@ -559,6 +560,7 @@ const OF_EVENTS: [&str; 9] = ["alert", "change", "log", "incident", "approval", 
 async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult> {
     let mut result = match lookup.source.as_str() {
         "resource" => estate::resources(db, lookup).await,
+        access::SOURCE => access::access(db, lookup).await,
         "relation" => graph::relations(db, lookup).await,
         "change" => history::changes(db, lookup).await,
         "metric" => history::metrics(db, lookup, false).await,

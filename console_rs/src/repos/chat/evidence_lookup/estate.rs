@@ -5,6 +5,8 @@
 
 use super::properties::{asked_settings, setting_lines};
 use super::*;
+use std::collections::HashMap;
+use crate::repos::{governance::access_rights, resource_kinds};
 
 /// Resources shown with every setting. More matches are listed one line each.
 const DETAILED: usize = 3;
@@ -42,7 +44,7 @@ const RUNNING: &str = "running|ready|started|online";
 const STOPPED: &str = "stopped|deallocated|paused|offline";
 
 /// The resource that a name is, not a child whose path contains it.
-fn name_match_sql(names: &[String]) -> String {
+pub(super) fn name_match_sql(names: &[String]) -> String {
     let list = sql_list(names);
     format!(
         "(lower(r.properties->>'name') IN ({list}) OR lower(r.id) IN ({list}) \
@@ -51,7 +53,7 @@ fn name_match_sql(names: &[String]) -> String {
 }
 
 /// The type, group and state conditions of the lookup, starting with ` AND`, or empty.
-fn filter_sql(lookup: &EvidenceLookup) -> String {
+pub(super) fn filter_sql(lookup: &EvidenceLookup) -> String {
     let mut out = String::new();
     if !lookup.types.is_empty() {
         out.push_str(&format!(" AND lower(r.properties->>'type') IN ({})", sql_list(&lookup.types)));
@@ -177,8 +179,9 @@ async fn similar_names(db: &DbHandle, name: &str) -> Vec<String> {
     let sql = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=the name is a quoted literal
         "SELECT n, max(similarity(n, {literal})) FROM (SELECT lower(r.properties->>'name') AS n \
-         FROM ontology_resource r WHERE r.object_type = 'Resource') s \
-         WHERE similarity(n, {literal}) > 0.45 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5"
+         FROM ontology_resource r WHERE {}) s \
+         WHERE similarity(n, {literal}) > 0.45 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5",
+        resource_kinds::of("r", resource_kinds::WITH_PARTS_SQL)
     );
     db.query_single_readonly(&sql)
         .await
@@ -186,7 +189,48 @@ async fn similar_names(db: &DbHandle, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Every access right as one phrase, by the ID of its row.
+async fn rights_by_id(db: &DbHandle) -> HashMap<String, String> {
+    let read = access_rights::fetch_rights_with_names(db).await.unwrap_or_default();
+    let items = read["items"].as_array().cloned().unwrap_or_default();
+    items.iter().map(|r| (r["id"].as_str().unwrap_or_default().to_string(), access_rights::phrase(r))).collect()
+}
+
+/// The access rights behind an ID: of one role assignment, or of the principal that has them. `None`
+/// when no name of the lookup is such an ID.
+async fn rights_of_id(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult> {
+    let ids: Vec<&str> = lookup.names.iter().map(|n| n.rsplit('/').next().unwrap_or(n)).filter(|n| crate::account_profile::is_uuid(n)).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let read = access_rights::fetch_rights_with_names(db).await.ok()?;
+    let found: Vec<&Value> = read["items"].as_array()?.iter().filter(|r| ids.iter().any(|id| access_rights::is_of(r, id))).collect();
+    let mut result = LookupResult::new(lookup, format!("access rights behind the ID {}", ids.join(", ")));
+    if found.is_empty() {
+        return None;
+    }
+    result.lines.push(String::from(
+        "This ID is no resource. It belongs to access rights (role assignments). Answer who has which role where, with the name first and the ID only as a detail.",
+    ));
+    for (i, r) in found.iter().enumerate().take(LISTED_ROWS) {
+        result.lines.push(format!("{}. {}", i + 1, access_rights::phrase(r)));
+        for key in ["who", "role", "principal_id"] {
+            result.identifier(r[key].as_str().unwrap_or_default());
+        }
+        result.resource_ids.push(r["id"].as_str().unwrap_or_default().to_string());
+    }
+    for id in ids {
+        result.identifier(id);
+    }
+    result.total = i64::try_from(found.len()).ok();
+    result.listed = result.resource_ids.len();
+    Some(result)
+}
+
 pub(super) async fn resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    if let Some(rights) = rights_of_id(db, lookup).await {
+        return rights;
+    }
     let asks_run_state = lookup.states.iter().any(|s| matches!(s.as_str(), "running" | "stopped"));
     if asks_run_state && lookup.names.is_empty() && !lookup.types.is_empty() {
         let Some((without, others_have_it)) = types_without_run_state(db, lookup).await else {
@@ -247,6 +291,15 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             })
         )
     };
+    // Without a name or a type, the number is the one of the screens: no access right, and no part of
+    // another resource unless it has a problem. An asked type is counted whole.
+    let everything = lookup.names.is_empty() && lookup.types.is_empty();
+    let whole = condition.clone();
+    let condition = if everything {
+        format!("{condition} AND {}", resource_kinds::of("r", resource_kinds::COUNTED_SQL))
+    } else {
+        condition
+    };
     let after = lookup.after;
     let rows_sql = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
@@ -267,9 +320,18 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
          ELSE '(no resource group)' END, count(*) FROM ontology_resource r \
          WHERE r.object_type = 'Resource' AND {condition} GROUP BY 1 ORDER BY 2 DESC, 1"
     );
-    let Ok(read) = db.query_many_readonly(&[&rows_sql, &groups_sql, &by_group_sql]).await else {
+    let left_out_sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT count(*) FILTER (WHERE {right}), count(*) FILTER (WHERE NOT {right}) FROM ontology_resource r \
+         WHERE {everything} AND r.object_type = 'Resource' AND {whole} AND NOT {counted}",
+        right = resource_kinds::of("r", resource_kinds::RIGHT_SQL),
+        counted = resource_kinds::of("r", resource_kinds::COUNTED_SQL)
+    );
+    let Ok(read) = db.query_many_readonly(&[&rows_sql, &groups_sql, &by_group_sql, &left_out_sql]).await else {
         return result.failed();
     };
+    let left_out = |i: usize| read.get(3).and_then(|r| r.rows.first()).and_then(|r| cell_i64(r, i)).unwrap_or(0);
+    let (rights, parts) = (left_out(0), left_out(1));
     let rows = read.first().map(|r| r.rows.clone()).unwrap_or_default();
     // The groups are never cut or skipped, so their sum is the total also past the end of the list.
     let total: i64 = read.get(1).map_or(0, |r| r.rows.iter().filter_map(|g| cell_i64(g, 2)).sum());
@@ -318,6 +380,11 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     if same_name {
         result.lines.push(format!(
             "SEVERAL RESOURCES SHARE THIS NAME ({total}). Say so first, show each with its resource group, and ask which one is meant if the answer differs between them. Never pick one silently."
+        ));
+    }
+    if rights + parts > 0 {
+        result.lines.push(format!(
+            "Not in the total, as on the screens: {parts} parts of other resources (such as subnets and private DNS links) and {rights} access rights (role assignments). They are no resources of their own. Say this only when the question is about them or about why two numbers differ."
         ));
     }
     if total > 3 {
@@ -397,11 +464,18 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             }
         }
     }
+    // An access right has only an ID as its name, so it is listed as who may do what where.
+    let who = if rows.iter().any(|r| resource_kinds::is_right_type(&cell_str(r, 2))) {
+        rights_by_id(db).await
+    } else {
+        HashMap::new()
+    };
     for (i, r) in rows.iter().enumerate() {
         let (id, name, kind, place, group, state, at) = (
             cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), cell_str(r, 3),
             cell_str(r, 4), cell_str(r, 5), cell_str(r, 6),
         );
+        let name = who.get(&id).cloned().unwrap_or(name);
         let state = if state.is_empty() { String::from("not recorded") } else { state.replace("PowerState/", "") };
         let observed = if rows.len() <= 12 {
             format!(" | observed {}", format_iso_utc_to_kst(&at))

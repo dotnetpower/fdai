@@ -9,7 +9,7 @@
           const dir = e.source === d.root.id ? "out" : e.target === d.root.id ? "in" : "";
           const node = dir && byId.get(dir === "out" ? e.target : e.source);
           const key = `${dir}|${e.link_type}|${node?.id}`;
-          if (!node || seen.has(key)) return;
+          if (!node || isRight(node) || seen.has(key)) return; // the rights have a section of their own
           seen.add(key);
           (isRes(node) ? links : notes).push({ kind: e.link_type, dir, node });
         });
@@ -19,9 +19,9 @@
       const kvOf = (d) => (d.key_properties || []).map((k) => [T(k.key_ko, k.key_en || k.key_ko), k.value]);
 
       function openResource(n, trigger) {
-        const right = isRight(n) && rightOf(n.id), wait = isRight(n) && !right && !ox.rights ? loadRights() : null;
-        if (wait) return wait.then(() => openResource(n, trigger), () => { ox.rights = { at: 0, names: "unreachable", by: new Map() }; openResource(n, trigger); });
-        const build = ([d, bad3, reads]) => {
+        if (isRight(n)) return openRight(n.id, trigger);
+        const identity = n.resource_type === "managed-identity";
+        const build = ([d, bad3, reads, rights]) => {
           const { links, notes } = split(d), gov = d.governance_context || {}, rec = d.recorded_state || {}, r = { ...d.root, ...(d.nodes.find((x) => x.id === d.root.id) || {}) };
           const state = govStateKo(rec.operational?.value || r.operational_state);
           const seen = ago(rec.freshness_seconds);
@@ -30,10 +30,9 @@
           const changes = notes.filter((l) => l.node.object_type === "Change").length;
           return {
             badge: bad ? { text: broken(bad), tone: "sre" } : undefined,
-            summary: [right ? T(`${whoOf(right)}에게 ${scopeOf(right)} 범위의 ${right.role} 역할이 있습니다.`, `${whoOf(right)} has the role ${right.role} on ${scopeOf(right)}.`) : "", right ? namesNote(right) : T(`리소스 ${N(linked)}개와 연결되어 있습니다.`, `Linked to ${N(linked)} ${linked === 1 ? "resource" : "resources"}.`), bad ? T(`위반한 규칙이 ${N(bad)}건 있습니다.`, `${broken(bad)}.`) : gov.evaluated ? T("위반한 규칙은 없습니다.", "No rule is violated.") : T("아직 규칙으로 점검하지 않았습니다.", "No rule has checked it yet."), rec.stale && seen ? T(`상태는 ${seen}에 읽은 값이라 지금과 다를 수 있습니다.`, `The state was read ${seen} and may have changed.`) : ""].filter(Boolean).join(" "),
+            summary: [T(`리소스 ${N(linked)}개와 연결되어 있습니다.`, `Linked to ${N(linked)} ${linked === 1 ? "resource" : "resources"}.`), bad ? T(`위반한 규칙이 ${N(bad)}건 있습니다.`, `${broken(bad)}.`) : gov.evaluated ? T("위반한 규칙은 없습니다.", "No rule is violated.") : T("아직 규칙으로 점검하지 않았습니다.", "No rule has checked it yet."), rec.stale && seen ? T(`상태는 ${seen}에 읽은 값이라 지금과 다를 수 있습니다.`, `The state was read ${seen} and may have changed.`) : ""].filter(Boolean).join(" "),
             facts: [
-              ...(right ? rightFacts(right) : []),
-              ...(right ? [] : [[T("실행 상태", "State"), state || null, T("Azure가 알려 주지 않는 유형입니다", "Azure does not report it for this type")]]),
+              [T("실행 상태", "State"), state || null, T("Azure가 알려 주지 않는 유형입니다", "Azure does not report it for this type")],
               [T("배포 상태", "Provisioning"), govStateKo(rec.provisioning?.value) || null, T("읽은 값이 없습니다", "No value was read")],
               [T("마지막 확인", "Last read"), rec.observed_at ? hTimestamp(rec.observed_at) : null, T("읽은 시각이 없습니다", "No time was recorded")],
               [T("위치", "Region"), r.location || null, T("위치가 없는 유형입니다", "This type has no region")],
@@ -42,14 +41,14 @@
               ...kvOf(d),
               [T("수집한 곳", "Read by"), hActor(rec.source_identity) || null, ""],
             ].filter((f) => f[1] || f[2]),
-            next: { text: bad ? T("위반한 규칙부터 확인하세요.", "Check the violated rules first.") : right ? (right.state === "missing" ? T("쓰는 곳이 없으면 Azure에서 이 할당을 지우세요.", "Remove this assignment in Azure if nothing uses it.") : right.power ? T("이 권한이 아직 필요한지 확인하세요.", "Check whether this right is still needed.") : T("지금 할 일은 없습니다.", "Nothing to do now.")) : T("바꾸기 전에 영향받는 리소스를 확인하세요.", "Before a change, check what it affects."), links: [
+            next: { text: bad ? T("위반한 규칙부터 확인하세요.", "Check the violated rules first.") : T("바꾸기 전에 영향받는 리소스를 확인하세요.", "Before a change, check what it affects."), links: [
               ...(n.id !== ox.item || ox.tab !== "resource" ? [{ label: T("이 리소스를 중심으로 보기", "Put it in the middle"), onClick: () => leaveDrawer(() => { ox.tab = "resource"; setRoot(n.id); }) }] : []),
               { label: T("변경 영향 보기", "Change impact"), href: `/governance/blast-radius?item=${enc(n.id)}` },
               { label: T("시스템 구성도에서 보기", "Show in the system map"), href: `/governance/architecture?item=${enc(n.id)}` } ] },
             sections: [
-              ...(right ? rightsOfSame(right, trigger) : []),
               ...(gov.evaluated ? [{ title: T("규칙 점검", "Rule results"), facts: [[T("위반", "Violated"), cnt(bad)], [T("준수", "Met"), cnt(gov.compliant_count)], [T("판단 보류", "Undecided"), cnt(gov.abstained_count)]], list: [] }] : []),
               ...(bad3.items.length ? [{ title: T("위반이 나온 과정", "How the violations came about"), count: cnt(bad3.total), list: bad3.items.map((i) => ({ name: itemName(i), sub: `${grade(i.severity)} · ${actName(i.action)}`, onOpen: () => leaveDrawer(() => openFlow({ follow: i.id })) })) }] : []),
+              ...rights,
               ...(notes.length ? [{ title: T("변경 기록과 알림", "Changes and notices"), count: cnt(notes.length), list: notes.map((l) => l.node).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))).map((x) => ({ name: nameOf(x), sub: hTimestamp(x.updated_at), onOpen: (t) => openRecord(x, t instanceof Element ? t : trigger) })) }] : []),
               ...(d.applicable_actions?.length ? [{ title: T("할 수 있는 조치", "Possible actions"), text: T("여기서 실행되지는 않습니다. 안전장치 확인과 담당자 승인이 필요합니다.", "Nothing runs from here. Safeguards and an approval are needed."), list: d.applicable_actions.map((a) => ({ name: hAction(a.action_type) || a.title_ko, sub: T(`위험 ${govRiskKo(a.risk_class)}`, `Risk: ${govRiskKo(a.risk_class)}`) })) }] : []),
               ...(reads.items.length ? [{ title: T("읽은 기록", "Reads"), count: latestOf(reads), list: reads.items.map((x) => ({ name: hTimestamp(x.read_at), sub: readerName(x.source), onOpen: (t) => openRead(x, again(t, trigger)) })) }] : []),
@@ -57,11 +56,20 @@
             ],
           };
         };
-        const base = { id: n.id, title: nameOf(n), meta: typeOf(n), targets: [{ name: nameOf(n), type: n.resource_type, icon: safeAssetPath(iconOf(n)), sub: typeOf(n), ref: n.id }], refs: [[T("리소스 ID", "Resource ID"), n.id], ...(right ? [[T("할당 ID", "Assignment ID"), n.id.split("/").pop()], [T("주체 ID", "Principal ID"), right.principal_id], [T("범위", "Scope"), right.scope]] : [])], context: { entity_kind: "azure_resource" } };
+        const base = { id: n.id, title: nameOf(n), meta: typeOf(n), targets: [{ name: nameOf(n), type: n.resource_type, icon: safeAssetPath(iconOf(n)), sub: typeOf(n), ref: n.id }], refs: [[T("리소스 ID", "Resource ID"), n.id]], context: { entity_kind: "azure_resource" } };
         openPanel({ ...base, summary: T("연결과 상태를 불러오고 있습니다.", "Loading its links and state."), load: () => Promise.all([
           get(`${API}/instances/explore?depth=1&limit=200&activity_limit=1&root=${enc(n.id)}`),
           askItems({ resource_id: n.id, limit: 100 }), ask("lineage/reads", { resource_id: n.id, limit: 30 }),
-        ]).then(build), pending: [T("내용", "Content")] }, trigger);
+          R().sections(n.id, { identity }),
+        ]).then(build), pending: [T("내용", "Content"), ...R().pending(identity)] }, trigger);
+      }
+
+      // The details of a right, with the violations of rules about it.
+      function openRight(id, trigger) {
+        return R().openById(id, trigger, {
+          pending: [T("위반한 규칙", "Violated rules")],
+          load: () => askItems({ resource_id: id, limit: 100 }).then((bad) => ({ sections: bad.items.length ? [{ title: T("위반한 규칙", "Violated rules"), count: cnt(bad.total), list: bad.items.map((i) => ({ name: itemName(i), sub: `${grade(i.severity)} · ${actName(i.action)}`, onOpen: () => leaveDrawer(() => openFlow({ follow: i.id })) })) }] : [] })),
+        });
       }
 
       const csv = (links) => `\ufeff${[["direction", "relation", "name", "type", "id"], ...links.map((l) => [l.dir, l.kind, nameOf(l.node), l.node.resource_type, l.node.id])].map((r) => r.map((v) => `"${String(v ?? "").replace(/^([=+@-])/, "'$1").replace(/"/g, '""')}"`).join(",")).join("\r\n")}`;

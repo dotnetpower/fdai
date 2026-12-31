@@ -564,7 +564,7 @@
       put($("problem"), problem ? problemWords(problem) : "");
       askPaths();
       const left = missing ? tUi(` 읽지 못한 구독 ${missing}개는 빠져 있습니다.`, ` ${missing} subscription${missing === 1 ? " that" : "s that"} could not be read ${missing === 1 ? "is" : "are"} left out.`) : "";
-      put($("note"), done ? tUi(`리소스 ${count(found)}개와 관계 ${count(board.relations.found)}개를 찾았습니다. 대시보드는 리소스 그룹과 역할 할당도 함께 세어 더 많습니다.${left}`, `Found ${things(found, "", "resource", "resources")} and ${things(board.relations.found, "", "relation", "relations")}. The dashboard also counts resource groups and role assignments, so its total is higher.${left}`)
+      put($("note"), done ? tUi(`리소스 ${count(found)}개와 관계 ${count(board.relations.found)}개를 찾았습니다. 대시보드는 리소스 그룹도 함께 세어 더 많습니다.${left}`, `Found ${things(found, "", "resource", "resources")} and ${things(board.relations.found, "", "relation", "relations")}. The dashboard also counts resource groups, so its total is higher.${left}`)
         : (subs.length ? tUi("오른쪽 사각형 하나가 리소스 하나입니다. ", "Each square is one resource. ") : "") + tUi("창을 닫아도 탐색은 계속됩니다.", "The discovery goes on when you close this window."));
       const news = `${board.stage}${problem ? $("problem").textContent : ""}`;
       if (announced !== news) {

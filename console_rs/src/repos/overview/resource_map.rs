@@ -16,23 +16,22 @@ use std::collections::HashMap;
 /// More than this and the map says that it does not show everything.
 const MOST_RESOURCES: usize = 200_000;
 
-fn scope_where_sql(subscription: &str) -> String {
+fn scope_where_sql(filter: &ResourceFilter<'_>) -> String {
     let scope = build_resource_where_sql(&ResourceFilter {
-        subscription,
+        subscription: filter.subscription,
         resource_group: None,
         resource_type: "all",
         status: "all",
         env: None,
         tag: None,
         search: None,
-        lens: "resource",
-        limit: None,
-        offset: None,
+        ..filter.clone()
     });
+    let kind = filter.kind_sql();
     if scope.is_empty() {
-        String::from("WHERE object_type = 'Resource'")
+        format!("WHERE {kind}")
     } else {
-        format!("{scope} AND object_type = 'Resource'")
+        format!("{scope} AND {kind}")
     }
 }
 
@@ -143,7 +142,7 @@ fn version_of(count: i64, changed: i64, revisions: i64) -> String {
 /// the filters.
 pub async fn fetch_resource_map(db: &DbHandle, filter: &ResourceFilter<'_>, known: Option<&str>) -> Value {
     crate::icon_catalog::refresh_image_products(db).await;
-    let scope_where = scope_where_sql(filter.subscription);
+    let scope_where = scope_where_sql(filter);
     let matches = match_sql(filter);
     let summary = summary_sql(&scope_where, &matches);
     let list = list_sql(&scope_where);

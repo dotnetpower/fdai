@@ -602,6 +602,7 @@ fn overview_repo_resource_filter_sql_guards_injection_and_escapes_wildcards() {
         tag: None,
         search: None,
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: Some(0),
     };
@@ -622,6 +623,7 @@ fn overview_repo_resource_filter_sql_guards_injection_and_escapes_wildcards() {
         tag: None,
         search: Some("100%_test' OR '1'='1"),
         lens: "availability",
+        with_parts: false,
         limit: Some(999),
         offset: Some(10),
     };
@@ -649,6 +651,7 @@ fn multi_subscription_filter_bridges_uuid_and_neutralized_scope_hash() {
         tag: None,
         search: None,
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: Some(0),
     };
@@ -674,6 +677,7 @@ fn overview_repo_ai_agent_resource_type_filter_labels_and_aliases() {
         tag: None,
         search: Some("에이전트"),
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: Some(0),
     };
@@ -718,6 +722,7 @@ fn overview_repo_effective_resource_state_stateless_and_failed_stopped_filters()
         tag: None,
         search: None,
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: Some(0),
     };
@@ -795,6 +800,7 @@ fn overview_repo_resource_filter_supports_vm_tags_rg_env_and_structured_tokens()
         tag: Some("workload=sregym"),
         search: Some("type:vm rg:rg-bench tag:benchmark=cybergym sregym-vm-01"),
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: Some(0),
     };
@@ -815,6 +821,7 @@ fn overview_repo_resource_filter_supports_vm_tags_rg_env_and_structured_tokens()
         tag: None,
         search: Some("fe80::1"),
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: Some(0),
     };
@@ -835,6 +842,7 @@ fn overview_repo_resource_filter_supports_vm_tags_rg_env_and_structured_tokens()
         tag: Some("="),
         search: Some("sregym 가상머신 t1 t2 t3 t4 t5 t6 t7 t8 t9"),
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: Some(0),
     };

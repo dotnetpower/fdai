@@ -16,8 +16,21 @@ pub struct ResourceFilter<'a> {
     pub tag: Option<&'a str>,
     pub search: Option<&'a str>,
     pub lens: &'a str,
+    /// Also the parts that stay folded, such as private DNS links. See `repos::resource_kinds`.
+    pub with_parts: bool,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
+}
+
+impl ResourceFilter<'_> {
+    /// What the list and the map hold before any filter.
+    pub(super) const fn kind_sql(&self) -> &'static str {
+        if self.with_parts {
+            resource_kinds::WITH_PARTS_SQL
+        } else {
+            resource_kinds::COUNTED_SQL
+        }
+    }
 }
 
 /// `ORDER BY` for the resource list, so a column sort covers every page and not just the one shown.
@@ -36,10 +49,7 @@ pub fn resource_order_sql(sort: Option<&str>, descending: bool) -> String {
         "changed" => String::from("updated_at"),
         _ => {
             // A problem must be on the first page, also among thousands of healthy resources.
-            return format!(
-                "({eff_state} IN {PROBLEM_STATES_SQL}) DESC, \
-                 (LOWER(COALESCE(properties->>'type', '')) LIKE '%role-assignment%') ASC, updated_at DESC, id ASC"
-            )
+            return format!("({eff_state} IN {PROBLEM_STATES_SQL}) DESC, updated_at DESC, id ASC")
         }
     };
     format!("{column} {}, id ASC", if descending { "DESC" } else { "ASC" })
@@ -1614,13 +1624,12 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
              max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
              FROM audit_log"
         ),
-        db.query_single_readonly(
-            "SELECT count(*), \
-             count(*) FILTER (WHERE object_type = 'Resource'), \
+        db.query_single_readonly(concat!(
+            "SELECT count(*), count(*) FILTER (WHERE ", resource_kinds::counted_resource_sql!(), "), \
              count(*) FILTER (WHERE object_type = 'Rule'), \
              COALESCE(max(revision), 0) \
              FROM ontology_resource"
-        ),
+        )),
         db.query_single_readonly(INCIDENT_COUNTS_SQL),
         db.query_single_readonly(
             "SELECT violated, compliant, abstained FROM ( \
@@ -1638,13 +1647,13 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                HAVING count(*) > 0 \
              ) sub ORDER BY prio ASC, ts DESC LIMIT 1"
         ),
-        db.query_single_readonly(
+        db.query_single_readonly(concat!(
             "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
              count(*), \
              COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
-             FROM ontology_resource WHERE object_type = 'Resource' \
+             FROM ontology_resource WHERE ", resource_kinds::counted_resource_sql!(), " \
              GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
-        ),
+        )),
     );
 
     let (Ok(a), Ok(r), Ok(i)) = (audit, resources, incidents) else {

@@ -1051,12 +1051,17 @@ fn compose_db_grounded_reply(
             }
         }
     } else if topic == "inventory_types" {
+        use crate::repos::resource_kinds::{is_part_type, is_right_type};
+        let sum = |of: fn(&str) -> bool| ev.resource_type_counts.iter().filter(|(t, _)| of(t)).map(|(_, n)| *n).sum::<i64>();
+        let (parts, rights) = (sum(is_part_type), sum(is_right_type));
+        let own_types: Vec<&(String, i64)> =
+            ev.resource_type_counts.iter().filter(|(t, _)| !is_part_type(t) && !is_right_type(t)).collect();
         if is_en {
             let mut rows = vec![
                 "| Resource Type | Count |".to_string(),
                 "| --- | ---: |".to_string(),
             ];
-            for (rtype, cnt) in &ev.resource_type_counts {
+            for (rtype, cnt) in &own_types {
                 rows.push(format!("| `{rtype}` | {cnt} |"));
             }
             let loc_summary = ev
@@ -1086,9 +1091,10 @@ fn compose_db_grounded_reply(
                  - **Region distribution**: {loc_summary}\n\
                  - **Health summary**: **{} failed/degraded** · **{} stopped/deallocated**\n\n\
                  {}\n\n\
+                 - Counted apart: **{parts} parts of other resources** (such as subnets) and **{rights} role assignments**\n\
                  - Explore full resource lineage in `/governance/ontology` [1].",
                 ev.azure_resources_total,
-                ev.resource_type_counts.len(),
+                own_types.len(),
                 ev.resource_groups_total,
                 ev.failed_resources_total,
                 ev.stopped_or_deallocated_total,
@@ -1099,7 +1105,7 @@ fn compose_db_grounded_reply(
                 "| 리소스 유형 | 개수 |".to_string(),
                 "| --- | --- |".to_string(),
             ];
-            for (rtype, cnt) in &ev.resource_type_counts {
+            for (rtype, cnt) in &own_types {
                 rows.push(format!("| `{rtype}` | {cnt}건 |"));
             }
             let loc_summary = ev
@@ -1116,9 +1122,10 @@ fn compose_db_grounded_reply(
                  - **리전 분포**: {loc_summary}\n\
                  - **상태 요약**: 실패/저하 **{}건** · 중지/할당해제 **{}건**\n\n\
                  {}\n\n\
+                 - 따로 세는 것: 서브넷처럼 **다른 리소스에 딸린 항목 {parts}개**, **역할 할당 {rights}건**\n\
                  - 전체 리소스 탐색은 거버넌스 온톨로지(`/governance/ontology`)에서 확인할 수 있습니다 [1].",
                 ev.azure_resources_total,
-                ev.resource_type_counts.len(),
+                own_types.len(),
                 ev.resource_groups_total,
                 ev.failed_resources_total,
                 ev.stopped_or_deallocated_total,

@@ -58,7 +58,12 @@ fn person(headers: &HeaderMap) -> String {
 }
 
 async fn make(state: &AppState, headers: &HeaderMap, choice: &Choice) -> Result<Arc<Report>, Failure> {
-    let (found, (names, _)) = tokio::join!(report::investigation(&state.operator_url, report::Reader::Person(extract_auth(headers))), report::subscription_names(&state.db));
+    let (found, (mut names, _), roles) = tokio::join!(
+        report::investigation(&state.operator_url, report::Reader::Person(extract_auth(headers))),
+        report::subscription_names(&state.db),
+        report::role_names(&state.db),
+    );
+    names.extend(roles);
     let found = found?;
     let people = report::people(state.trust_easy_auth, &found, choice).await;
     let made = Arc::new(report::build(&found, choice, names, people, now_epoch_s())?);

@@ -5,6 +5,7 @@
 
 use super::lineage_flow::{area_name, snapshot};
 use super::*;
+use crate::repos::resource_kinds::{COUNTED_SQL, PART_SQL};
 
 /// More resources than this are left out, and the answer says so.
 const MAX_RESOURCES: usize = 40_000;
@@ -18,7 +19,7 @@ pub(crate) async fn fetch_relations(db: &DbHandle) -> Result<Value, String> {
     let resources = format!(
         "SELECT id, COALESCE(NULLIF(properties->>'type', ''), properties->>'resource_type', ''), \
            COALESCE(NULLIF(properties->>'name', ''), regexp_replace(id, '^.*/', '')), \
-           COALESCE(properties->>'location', '') \
+           COALESCE(properties->>'location', ''), {PART_SQL} AND NOT {COUNTED_SQL}, {COUNTED_SQL} \
          FROM ontology_resource WHERE object_type = 'Resource' ORDER BY id LIMIT {}",
         MAX_RESOURCES + 1
     );
@@ -51,9 +52,14 @@ pub(crate) async fn fetch_relations(db: &DbHandle) -> Result<Value, String> {
             if !location.is_empty() {
                 node["location"] = json!(location);
             }
+            // A part without a problem stays folded under what it belongs to.
+            if is_true(&cell_str(r, 4)) {
+                node["part"] = json!(true);
+            }
             node
         })
         .collect();
+    let counted = rows.iter().filter(|r| is_true(&cell_str(r, 5))).count();
     for row in &notes.rows {
         let Some(node) = place.get(&cell_str(row, 0)).and_then(|at| nodes.get_mut(*at)) else { continue };
         for (key, column) in [("changes", 1), ("notices", 2)] {
@@ -76,8 +82,12 @@ pub(crate) async fn fetch_relations(db: &DbHandle) -> Result<Value, String> {
         })
         .collect();
     Ok(json!({
-        "measurement_status": "measured", "nodes": nodes, "links": links, "rules": rules, "truncated": truncated
+        "measurement_status": "measured", "nodes": nodes, "counted": counted, "links": links, "rules": rules, "truncated": truncated
     }))
+}
+
+fn is_true(cell: &str) -> bool {
+    matches!(cell, "t" | "true")
 }
 
 /// The changes and Azure notices that point at one resource, the newest first.

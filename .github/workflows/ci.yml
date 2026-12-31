@@ -722,16 +722,16 @@ jobs:
 
   console-web:
     needs: ci-admission
-    name: Console web script tests & browser checks (${{ matrix.part }}/4)
+    name: Console web script tests & browser checks (${{ matrix.part }}/5)
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 15
-    # The browser checks take about 20 minutes one after another, longer than any other job.
+    # The browser checks take about 24 minutes one after another, longer than any other job.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -807,8 +807,9 @@ jobs:
         run: |
           set -euo pipefail
           # Typical seconds of the long checks. A check that is not named here counts as 15 seconds.
+          # The feature checks read a screen again when a busy runner drew it late, which often doubles their time.
           declare -A seconds=(
-            [canvas_reach]=225 [lite_features]=145 [round_two_drawers]=110 [round_two_features]=105
+            [canvas_reach]=225 [lite_features]=300 [round_two_drawers]=110 [round_two_features]=150
             [zoom_hint]=80 [lite_drawers]=75 [map_names]=60 [azure_scope]=40 [settings_people]=35
             [record_screens]=35 [chat_side_panes]=25
           )

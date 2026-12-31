@@ -51,7 +51,7 @@ pub(super) fn is_blast_radius_meta_node(
             .iter()
             .chain(IMPACT_BOTH_WAYS)
             .any(|k| lt.eq_ignore_ascii_case(k));
-    is_non_res_ot || !carries_impact
+    is_non_res_ot || crate::repos::resource_kinds::is_right_type(rt) || !carries_impact
 }
 
 /// Resources that are named for each step unless the whole list is asked for.
@@ -73,6 +73,8 @@ pub async fn fetch_blast_radius_list(
     let per_step = if whole { WHOLE_LIST } else { SHORT_LIST };
     let max_hop = hop.unwrap_or(3).clamp(1, 3);
     let impact_edges = impact_edges_sql(IMPACT_TO_HOLDER);
+    // A role assignment does not fail, so it is no start of an outage.
+    let resource = crate::repos::resource_kinds::of("r", crate::repos::resource_kinds::WITH_PARTS_SQL);
 
     let target_sql = match clean_opt(target) {
         Some(t) => {
@@ -91,6 +93,7 @@ pub async fn fetch_blast_radius_list(
                  LIMIT 1"
             )
         }
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=only constant conditions of this program are inserted, and no request value reaches it
         None => format!(
             "WITH {impact_edges} \
              SELECT r.id, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), \
@@ -99,13 +102,14 @@ pub async fn fetch_blast_radius_list(
              COALESCE(r.object_type, 'Resource') \
              FROM ontology_resource r \
              JOIN directed_edges e ON e.src_id = r.id AND e.dst_id <> r.id \
-             WHERE r.object_type = 'Resource' \
+             WHERE {resource} \
              GROUP BY r.id, r.properties, r.object_type \
              ORDER BY count(DISTINCT e.dst_id) DESC, r.id \
              LIMIT 1"
         ),
     };
 
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=only constant conditions of this program are inserted, and no request value reaches it
     let cand_sql = format!(
         "WITH {impact_edges} \
          SELECT r.id, COALESCE(r.properties->>'name', r.id), \
@@ -114,7 +118,7 @@ pub async fn fetch_blast_radius_list(
          COALESCE(r.object_type, 'Resource') \
          FROM ontology_resource r \
          JOIN directed_edges e ON e.src_id = r.id AND e.dst_id <> r.id \
-         WHERE r.object_type = 'Resource' \
+         WHERE {resource} \
          GROUP BY r.id, r.properties, r.object_type \
          ORDER BY deg DESC, r.id LIMIT 12"
     );

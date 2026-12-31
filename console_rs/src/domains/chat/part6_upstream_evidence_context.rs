@@ -234,6 +234,16 @@ pub(super) fn build_upstream_evidence_context(
         ev.deliveries_total,
         ev.llm_invocations_total
     ));
+    {
+        use crate::repos::resource_kinds::{is_part_type, is_right_type};
+        let sum = |of: fn(&str) -> bool| ev.resource_type_counts.iter().filter(|(t, _)| of(t)).map(|(_, n)| *n).sum::<i64>();
+        let (parts, rights) = (sum(is_part_type), sum(is_right_type));
+        if parts + rights > 0 {
+            lines.push(format!(
+                "Counted apart from azure_arm_resources, as on every screen: {parts} parts of other resources (such as subnets and private DNS links; one with a problem is in the total) and {rights} access rights (role assignments). They are no resources of their own."
+            ));
+        }
+    }
     lines.extend(ledger_census_lines(ev, &fmt_kst));
     lines.extend(named_target_evidence_lines(ev, &fmt_kst));
     if ev.azure_resources_total > 0 && azure_isolated_nodes == 0 && isolated_nodes > 0 {

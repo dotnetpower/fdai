@@ -38,6 +38,7 @@
               p.set("env", resState.env);
             }
             p.set("lens", resState.lens || "resource");
+            if (resState.parts) p.set("parts", "1");
             p.set("limit", String(liveResState.limit));
             p.set("offset", String(liveResState.offset));
             if (liveResState.sort) {

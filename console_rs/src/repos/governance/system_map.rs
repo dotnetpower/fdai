@@ -7,6 +7,7 @@
 //! The browser groups and draws. This module only reads what the inventory stored. It returns no
 //! setting of a resource except its addresses, a few tags, and whether it is open to the internet.
 
+use crate::repos::resource_kinds::RIGHT_SQL;
 use super::*;
 use fdai_http_runtime::rule_switch::SwitchedBy;
 
@@ -44,7 +45,7 @@ fn resources_sql() -> String {
                      THEN COALESCE({addresses}, '[]'::jsonb)::text ELSE '[]' END \
          FROM ontology_resource \
          WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
-           AND COALESCE(properties->>'type', '') NOT LIKE 'authorization.%' \
+           AND NOT {RIGHT_SQL} \
          ORDER BY id LIMIT {}",
         MAX_RESOURCES + 1
     )

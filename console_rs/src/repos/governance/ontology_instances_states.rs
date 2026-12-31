@@ -10,16 +10,26 @@ use super::*;
 pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
     // One pass over the links and the objects gives every count. With a million change records each
     // extra pass takes seconds.
-    let by_type_sql = "WITH linked AS ( \
+    // Access rights and parts of a resource are named apart, so "Resource" is the number of every screen.
+    let kind = |alias: &str| {
+        use crate::repos::resource_kinds::{of, COUNTED_SQL, RIGHT_SQL};
+        format!(
+            "CASE WHEN {alias}.object_type <> 'Resource' OR {} THEN {alias}.object_type WHEN {} THEN 'AccessRight' ELSE 'ResourcePart' END",
+            of(alias, COUNTED_SQL), of(alias, RIGHT_SQL)
+        )
+    };
+    let (whole, joined) = (kind("o"), kind("r"));
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=only constant conditions of this program are inserted, and no request value reaches it
+    let by_type_sql = format!("WITH linked AS ( \
                            SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                            UNION \
                            SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                        ) \
                        SELECT whole.object_type, whole.n, COALESCE(joined.n, 0) \
-                       FROM (SELECT object_type, count(*) AS n FROM ontology_resource GROUP BY 1) whole \
-                       LEFT JOIN (SELECT r.object_type, count(*) AS n FROM linked l \
+                       FROM (SELECT {whole} AS object_type, count(*) AS n FROM ontology_resource o GROUP BY 1) whole \
+                       LEFT JOIN (SELECT {joined} AS object_type, count(*) AS n FROM linked l \
                          JOIN ontology_resource r ON r.id = l.nid GROUP BY 1) joined USING (object_type) \
-                       ORDER BY 2 DESC, 1 LIMIT 5000";
+                       ORDER BY 2 DESC, 1 LIMIT 5000");
     // The database refuses a link without its two ends and a second link of the same kind between
     // them, so the links are walked only when one of these rules is missing.
     let totals_sql = "SELECT \
@@ -38,7 +48,7 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
                   GROUP BY from_id, to_id, link_type HAVING count(*) > 1) dup) END";
 
     let (types_res, totals_res) =
-        tokio::join!(db.query_single_readonly(by_type_sql), db.query_single_readonly(totals_sql));
+        tokio::join!(db.query_single_readonly(&by_type_sql), db.query_single_readonly(totals_sql));
     let (Ok(types), Ok(tot_q)) = (types_res, totals_res) else {
         return db.not_measured(
             "governance",

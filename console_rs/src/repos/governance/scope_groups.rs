@@ -9,15 +9,15 @@ use std::collections::{BTreeMap, BTreeSet};
 const GROUP_LIMIT: usize = 5000;
 
 /// One row for each subscription, resource group and resource type.
-pub(super) const SCOPE_GROUPS_SQL: &str = "SELECT split_part(id, '/', 1), split_part(id, '/', 3), \
+pub(super) const SCOPE_GROUPS_SQL: &str = concat!("SELECT split_part(id, '/', 1), split_part(id, '/', 3), \
         lower(COALESCE(NULLIF(properties->>'type', ''), object_type, '')), count(*), \
         COALESCE(string_agg(DISTINCT lower(COALESCE( \
           properties->'properties'->'tags'->>'environment', properties->'properties'->'tags'->>'env', \
           properties->'tags'->>'environment', properties->'tags'->>'env')), ','), ''), \
         COALESCE(to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
      FROM ontology_resource \
-     WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
-     GROUP BY 1, 2, 3";
+     WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND split_part(id, '/', 2) = 'resource-group' \
+     GROUP BY 1, 2, 3");
 
 /// Whether an axis covers a resource group. The entry of the group wins over the entry of its
 /// subscription, and an exclusion wins over an inclusion of the same level. `None`: no entry.

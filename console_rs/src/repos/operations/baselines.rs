@@ -82,11 +82,11 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
                         COALESCE(details->>'reason', '') \
                         FROM ontology_finding WHERE state = 'open' \
                         ORDER BY detected_at DESC LIMIT 2000";
-    let snap_sql = "SELECT COALESCE((SELECT id FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 'ontology-live'), \
+    let snap_sql = concat!("SELECT COALESCE((SELECT id FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 'ontology-live'), \
                     'active', 'ontology_resource', \
-                    COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
+                    COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), 0), COALESCE((SELECT resource_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
                     COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
-                    COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), ''))";
+                    COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), ''))");
     let (Ok(latest), Ok(outcomes), drift_res, ont_find_res, snap_res) = tokio::join!(
         db.query_single_readonly(latest_sql),
         db.query_single_readonly(outcomes_sql),

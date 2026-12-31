@@ -44,16 +44,16 @@ pub(crate) fn short_scope_label_ko(raw: &str) -> String {
 }
 
 pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
-    let sub_sql = "SELECT split_part(id, '/', 1) AS scope_id, count(*), \
+    let sub_sql = concat!("SELECT split_part(id, '/', 1) AS scope_id, count(*), \
         COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), ''), \
         COALESCE(NULLIF(MAX(COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''))), ''), '') \
         FROM ontology_resource \
-        WHERE object_type = 'Resource' AND id LIKE 'scope-%' \
-        GROUP BY 1 ORDER BY 2 DESC LIMIT 8";
-    let rg_sql = "SELECT split_part(id, '/', 3) AS rg, count(*) \
+        WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND id LIKE 'scope-%' \
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 8");
+    let rg_sql = concat!("SELECT split_part(id, '/', 3) AS rg, count(*) \
         FROM ontology_resource \
-        WHERE object_type = 'Resource' AND id LIKE 'scope-%/resource-group/%' \
-        GROUP BY 1 ORDER BY 2 DESC LIMIT 6";
+        WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND id LIKE 'scope-%/resource-group/%' \
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 6");
     let (sub_res, rg_res) = tokio::join!(
         db.query_single_readonly(sub_sql),
         db.query_single_readonly(rg_sql),

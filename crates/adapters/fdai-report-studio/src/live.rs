@@ -115,6 +115,13 @@ fn short(resource: &str) -> &str {
     resource[..cut].rsplit('/').find(|p| !p.is_empty()).unwrap_or(if resource.is_empty() { "" } else { "/" })
 }
 
+/// Whether a reference is a management group, or a right that is given on one.
+fn is_management_group(resource: &str) -> bool {
+    let lower = resource.to_ascii_lowercase();
+    let cut = lower.find("/providers/microsoft.authorization/roleassignments/").unwrap_or(lower.len());
+    lower[..cut].rsplit('/').nth(1) == Some("managementgroups")
+}
+
 fn group_of(resource: &str) -> Option<&str> {
     resource.split('/').skip_while(|p| !p.eq_ignore_ascii_case("resourcegroups")).nth(1).filter(|p| !p.is_empty())
 }
@@ -214,6 +221,9 @@ pub fn nameless(r: &InvestigationReport) -> BTreeMap<String, ActorKind> {
 impl Maker<'_> {
     /// The name of a resource, with its resource group when others have the same name.
     fn resource(&self, id: &str) -> String {
+        if is_management_group(id) {
+            return self.scope(id);
+        }
         format!("{}{}", short(id), self.place(id))
     }
 
@@ -224,7 +234,13 @@ impl Maker<'_> {
             return self.t("top management group", "최상위 관리 그룹");
         }
         let names = self.r.subscriptions.iter().chain(&self.o.names);
-        names.filter(|(id, name)| !name.is_empty() && id.eq_ignore_ascii_case(last)).map(|(_, name)| name.clone()).next().unwrap_or_else(|| last.to_string())
+        names.filter(|(id, name)| !name.is_empty() && id.eq_ignore_ascii_case(last)).map(|(_, name)| name.clone()).next().unwrap_or_else(|| {
+            // A management group without a name of its own has an ID that says nothing.
+            if is_management_group(path) && core::facts::is_guid(last) {
+                return format!("{} {}…", self.t("management group", "관리 그룹"), &last[..8]);
+            }
+            last.to_string()
+        })
     }
 
     fn place(&self, id: &str) -> String {
@@ -299,7 +315,11 @@ impl Maker<'_> {
                 "resources" => if ko { format!("리소스 {v}개") } else { format!("resources: {v}") },
                 "days" => if ko { format!("{v}일") } else { format!("days: {v}") },
                 "pairs" => if ko { format!("{v}쌍") } else { format!("pairs: {v}") },
-                "role" => if ko { format!("역할 {v}") } else { format!("role {v}") },
+                "role" => {
+                    // An older record holds the ID of the role only.
+                    let name = self.o.names.iter().find(|(id, _)| id.eq_ignore_ascii_case(v)).map_or(v, |(_, name)| name);
+                    if ko { format!("역할 {name}") } else { format!("role {name}") }
+                }
                 "principal" => if ko { format!("받은 계정 {}", self.who(v)) } else { format!("given to {}", self.who(v)) },
                 "suspect" | "by" | "granted_by" => if ko { format!("관련 계정 {}", self.who(v)) } else { format!("related account {}", self.who(v)) },
                 "same_address_as_reader" if v == "true" => self.t("same network as the reader of the key", "키를 조회한 네트워크와 같음"),
@@ -572,7 +592,12 @@ impl Maker<'_> {
 
     fn title(&self, c: &Case) -> String {
         let title = c.title.as_ref().map_or_else(|| serde_json::to_value(c.topic).ok().and_then(|v| v.as_str().map(|x| self.say(x))).unwrap_or_default(), |x| self.pick(x));
-        title + &self.place(&c.resource_id)
+        self.named(c, title) + &self.place(&c.resource_id)
+    }
+
+    /// Core writes the ID of a management group into its sentences. The reader gets the name.
+    fn named(&self, c: &Case, text: String) -> String {
+        if is_management_group(&c.resource_id) { text.replace(short(&c.resource_id), &self.scope(&c.resource_id)) } else { text }
     }
 
     fn source_row(&self, id: String, s: &core::SourceCoverage, chosen: &BTreeSet<String>) -> Source {
@@ -849,7 +874,7 @@ pub fn bundle(r: &InvestigationReport, o: &Options) -> ReportBundle {
         b.findings.push(Finding {
             id: id.clone(), priority: priority(c.priority), verdict: verdict(c.verdict),
             state: if is_settled(c) { FindingState::Resolved } else { FindingState::Open },
-            title: m.title(c), plain: c.summary.as_ref().map(|x| m.pick(x)).unwrap_or_default(), tenant: "T-01".into(),
+            title: m.title(c), plain: m.named(c, c.summary.as_ref().map(|x| m.pick(x)).unwrap_or_default()), tenant: "T-01".into(),
             first_seen: secs(c.first_ms), last_seen: secs(c.last_ms), statements: m.statements(c), actions,
         });
     }

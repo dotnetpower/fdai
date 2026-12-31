@@ -16,6 +16,7 @@ fn filter<'a>(resource_group: Option<&'a str>, status: &'a str) -> ResourceFilte
         tag: None,
         search: None,
         lens: "resource",
+        with_parts: false,
         limit: Some(50),
         offset: None,
     }
@@ -42,19 +43,27 @@ async fn the_map_names_every_group_and_an_undecided_profile_is_no_ai_agent() {
                      CASE WHEN g = 70 AND n = 1 THEN 'Failed' ELSE 'Succeeded' END))) \
                FROM generate_series(1, 70) g, generate_series(1, 2) n; \
              INSERT INTO ontology_resource (id, object_type, properties) VALUES \
-               ('scope-1/providers/role-1', 'Resource', '{\"type\": \"authorization.role-assignment\", \"properties\": {\"a\": 1}}')",
+               ('scope-1/providers/role-1', 'Resource', '{\"type\": \"authorization.role-assignment\", \"properties\": {\"a\": 1}}'), \
+               ('scope-1/domain', 'Resource', '{\"type\": \"network.registered-domain\", \"properties\": {\"a\": 1}}'), \
+               ('scope-1/resource-group/rg-1/providers/x/net/subnets/app', 'Resource', '{\"type\": \"network.subnet\", \"name\": \"app\"}'), \
+               ('scope-1/resource-group/rg-2/providers/x/net/subnets/broken', 'Resource', '{\"type\": \"network.subnet\", \"name\": \"broken\", \
+                 \"properties\": {\"properties\": {\"provisioningState\": \"Failed\"}}}')",
         )
         .await;
     let all = fetch_resources(&graph.db, &filter(None, "all"), None).await;
     let without_group = fetch_resources(&graph.db, &filter(Some("none."), "all"), None).await;
     let problems = fetch_resources(&graph.db, &filter(None, "problem"), None).await;
+    let unfolded = fetch_resources(&graph.db, &ResourceFilter { with_parts: true, ..filter(None, "all") }, None).await;
+    let map = fetch_resource_map(&graph.db, &filter(None, "all"), None).await;
+    let unfolded_map = fetch_resource_map(&graph.db, &ResourceFilter { with_parts: true, ..filter(None, "all") }, None).await;
     graph.remove().await;
 
     let facets = &all["data"]["facets"];
     let bands = facets["bands"].as_array().unwrap_or_else(|| panic!("{all}"));
     assert_eq!(all["data"]["items"][0]["status"], "sre", "a problem is on the first page");
     assert_eq!(bands.len(), 71, "70 groups and the resources without one");
-    assert_eq!(bands[0], json!({"name": "rg-70", "count": 2, "problems": 1, "scopes": ["scope-1"]}), "problems first");
+    assert_eq!(bands[0], json!({"name": "rg-2", "count": 3, "problems": 1, "scopes": ["scope-1"]}), "a part counts when it is broken");
+    assert_eq!(bands[1], json!({"name": "rg-70", "count": 2, "problems": 1, "scopes": ["scope-1"]}), "problems first");
     assert_eq!(bands[70], json!({"name": "", "count": 1, "problems": 0, "scopes": ["scope-1"]}));
     assert_eq!(facets["resource_groups"].as_array().map(Vec::len), Some(70));
     assert_eq!(facets["by_category"]["agent"], 1, "{facets}");
@@ -63,7 +72,14 @@ async fn the_map_names_every_group_and_an_undecided_profile_is_no_ai_agent() {
 
     assert_eq!(without_group["data"]["filtered_count"], 1, "{without_group}");
     let items = problems["data"]["items"].as_array().unwrap_or_else(|| panic!("{problems}"));
-    assert_eq!(items.len(), 1, "{problems}");
+    assert_eq!(items.len(), 2, "{problems}");
+
+    // An access right is no resource, and the parts of others wait until someone asks for them.
+    let sizes = |answer: &Value| (answer["data"]["total_count"].as_u64(), answer["data"]["filtered_count"].as_u64(), answer["data"]["status_counts"]["all"].as_u64());
+    assert_eq!(sizes(&all), (Some(142), Some(142), Some(142)), "{all}");
+    assert_eq!(sizes(&unfolded), (Some(143), Some(143), Some(143)), "{unfolded}");
+    assert_eq!((&facets["parts"], &unfolded["data"]["facets"]["parts"]), (&json!(1), &json!(1)));
+    assert_eq!((map["data"]["total"].as_u64(), unfolded_map["data"]["total"].as_u64()), (Some(142), Some(143)));
     assert_eq!(items[0]["status"], "sre");
 }
 

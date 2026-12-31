@@ -1787,6 +1787,8 @@
     .ov-res-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .ov-res-pages > .cs-btn { min-width: 36px; }
     .ov-res-pages > [aria-current] { border-color: var(--sig-live); background: var(--sig-live-soft); font-weight: 700; }
+    .ov-res-parts[aria-pressed="true"] { border-color: var(--sig-live); background: var(--sig-live-soft); }
+    #ovResourceWorkbench .ov-res-side-head + .fp-list { margin-bottom: 4px; }
     .ov-res-more { display: grid; gap: 8px; padding: 12px; border-radius: 8px; background: var(--cs-bg); }
     .ov-res-more[hidden] { display: none; }
     #ovResourceWorkbench tr.is-picked > td { background: var(--sig-live-soft); }

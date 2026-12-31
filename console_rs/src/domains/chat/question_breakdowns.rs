@@ -227,7 +227,18 @@ fn resource_breakdown(
     let cells = ev.census.breakdowns.resource_cells.as_deref()?;
     let hints = infer_prompt_resource_type_hints(prompt);
     let state = infer_prompt_state_filter(prompt);
-    let of_type = cells_of_types(cells, &hints);
+    // Without a type in the question, only what every screen counts as a resource. An asked type
+    // always gets its own number, also when it is a part of another resource or an access right.
+    let counted = |c: &&ChatResourceCell| {
+        use crate::repos::resource_kinds::{is_part_type, is_right_type};
+        !is_right_type(&c.resource_type)
+            && (!is_part_type(&c.resource_type) || state_matches_filter(&c.state, "failed"))
+    };
+    let of_type: Vec<&ChatResourceCell> = if hints.is_empty() {
+        cells.iter().filter(counted).collect()
+    } else {
+        cells_of_types(cells, &hints)
+    };
     let selected: Vec<&ChatResourceCell> = of_type
         .iter()
         .copied()

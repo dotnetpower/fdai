@@ -17,7 +17,7 @@
         scope: "open", as: "flow", picks: [], stage: null, follow: "", one: null, flow: null, around: null,
         side: null, shut: false, what: "", tree: new Set(),
         net: null, graph: null, states: null, look: "",
-        rights: null, rightsRead: null, // who has which role, by the ID of the assignment
+        rights: null, lines: null, here: null, // who has which role, and the lines made of it
         was: "", trail: [], // the present view and the views before it, as their addresses
       };
       let cv = null; // the shared canvas
@@ -59,11 +59,11 @@
       const linkName = (k) => tr(hLinkType(k));
       const broken = (n) => T(`위반한 규칙 ${N(n)}건`, `${N(n)} violated ${Number(n) === 1 ? "rule" : "rules"}`);
 
-      const nameOf = (n) => (rightOf(n.id) && `${whoOf(rightOf(n.id))} · ${rightOf(n.id).role}`) || (n.resource_type === "subscription" && P().where.nameOf(n.id)) || n.display_name || n.name || shortRefName(n.id);
+      const nameOf = (n) => (rightOf(n.id) && R().titleOf(rightOf(n.id))) || (isRight(n) && T("접근 권한", "Access right")) || (n.resource_type === "subscription" && P().where.nameOf(n.id)) || n.display_name || n.name || shortRefName(n.id);
       const PART = { "compute.vm-run-command": ["VM 실행 명령", "VM run command"], "compute.vm-extension": ["VM 확장", "VM extension"], "compute.vm-shutdown-schedule": ["VM 자동 종료 일정", "VM shutdown schedule"] };
       const kindOf = (n) => PART[n.resource_type] ? T(...PART[n.resource_type]) : tr(n.resource_type_ko || hResourceType(n.resource_type || n.object_type));
       const typeOf = (n) => window.fdaiProducts?.withProduct(kindOf(n), n.id) ?? kindOf(n);
-      const iconOf = (n) => iconForResourceType(rightOf(n.id)?.kind === "ManagedIdentity" ? "managed-identity" : n.resource_type || n.object_type, n.id);
+      const iconOf = (n) => (rightOf(n.id) ? R().iconOf(rightOf(n.id)) : iconForResourceType(n.resource_type || n.object_type, n.id));
       const isRes = (n) => (n.object_type || "Resource") === "Resource";
       const subscriptionNow = () => { const sub = document.querySelector("select[data-sub-filter]")?.value || "all"; return sub === "all" ? "" : sub; };
       const inSub = (n) => { const sub = subscriptionNow(); return !sub || P().where.idOf(n.id) === sub || P().where.keyOf(n.id) === sub; };

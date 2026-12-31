@@ -1057,7 +1057,7 @@ pub async fn fetch_architecture(
         }
     }
     let raw_scope = explicit_scope.or(auto_rg_scope.as_deref()).unwrap_or("all");
-    let mut clauses: Vec<String> = vec!["object_type = 'Resource'".to_string()];
+    let mut clauses: Vec<String> = vec![crate::repos::resource_kinds::WITH_PARTS_SQL.to_string()];
     let mut active_scope_id = "all".to_string();
     if !raw_scope.eq_ignore_ascii_case("all") {
         if let Some(rg_name) = raw_scope.strip_prefix("rg:") {
@@ -1089,27 +1089,29 @@ pub async fn fetch_architecture(
     }
     let where_sql = format!("WHERE {}", clauses.join(" AND "));
 
+    // The drawing shows subnets and node pools, the counts leave parts out as on every screen.
+    let counted = crate::repos::resource_kinds::COUNTED_SQL;
     let type_sql = format!(
         "SELECT COALESCE(properties->>'type', object_type) AS rtype, count(*) \
-         FROM ontology_resource {where_sql} \
+         FROM ontology_resource {where_sql} AND {counted} \
          GROUP BY 1 ORDER BY 2 DESC LIMIT 30"
     );
     let loc_sql = format!(
         "SELECT COALESCE(NULLIF(properties->>'location', ''), 'global') AS loc, count(*) \
-         FROM ontology_resource {where_sql} \
+         FROM ontology_resource {where_sql} AND {counted} \
          GROUP BY 1 ORDER BY 2 DESC LIMIT 15"
     );
-    let all_rg_sql = "SELECT split_part(id, '/', 3) AS rg, count(*) \
+    let all_rg_sql = concat!("SELECT split_part(id, '/', 3) AS rg, count(*) \
                       FROM ontology_resource \
-                      WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
-                      GROUP BY 1 ORDER BY 2 DESC LIMIT 2000";
-    let all_total_sql = "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'";
+                      WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND split_part(id, '/', 2) = 'resource-group' \
+                      GROUP BY 1 ORDER BY 2 DESC LIMIT 2000");
+    let all_total_sql = concat!("SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!());
     let link_sql =
         "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 15";
     let snap_sql = inventory_now::CURRENT_INVENTORY_SQL;
     let summary_sql = format!(
         "SELECT \
-            count(*), \
+            count(*) FILTER (WHERE {counted}), \
             count(*) FILTER (WHERE COALESCE(properties->>'type','') = 'network.vnet'), \
             count(*) FILTER (WHERE COALESCE(properties->>'type','') = 'network.subnet'), \
             count(*) FILTER (WHERE COALESCE(properties->>'type','') = 'network.private-endpoint'), \
@@ -1122,7 +1124,7 @@ pub async fn fetch_architecture(
         count(*) FILTER (WHERE link_type = 'routes_to') \
         FROM ontology_link";
 
-    // Core infrastructure priority ordering (exclude noisy role-assignment rows when infra exists)
+    // Core infrastructure first.
     let nodes_sql = format!(
         "SELECT id, COALESCE(properties->>'type', object_type) AS rtype, \
          COALESCE(NULLIF(properties->>'location', ''), 'global'), \
@@ -1135,7 +1137,6 @@ pub async fn fetch_architecture(
               WHEN COALESCE(properties->>'type','') IN ('kubernetes-cluster','kubernetes-node-pool','compute.container-app','compute.container-app-environment','compute.container-app-job','compute.vm-scale-set','compute.vm') THEN 1 \
               WHEN COALESCE(properties->>'type','') IN ('postgresql-server','cosmos-db','cache','object-storage','event-hub','service-bus','container-registry','llm-endpoint','llm-model-deployment') THEN 2 \
               WHEN COALESCE(properties->>'type','') IN ('secret-store','network.nsg','network.private-dns-zone','managed-identity','log-workspace','application-insights') THEN 3 \
-              WHEN COALESCE(properties->>'type','') = 'authorization.role-assignment' THEN 9 \
               ELSE 5 \
             END, \
             split_part(id, '/', 3) ASC, id ASC \

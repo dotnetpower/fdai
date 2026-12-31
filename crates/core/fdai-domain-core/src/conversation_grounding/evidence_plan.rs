@@ -11,11 +11,12 @@ use super::extract_json_object_slice;
 use serde_json::{json, Value};
 
 /// Each source of records, with what it holds. The text is the only description the model gets.
-pub const LOOKUP_SOURCES: [(&str, &str); 26] = [
+pub const LOOKUP_SOURCES: [(&str, &str); 27] = [
     ("screen", "What the operator has open in the console now: the texts, numbers and rows of that screen or panel. Use it for a question about the screen, about something shown on it, or about what a shown word or state means. Add the sources that hold the records behind it. Never without <screen>."),
     ("status", "The state of everything right now: the number of resources, the open alerts and incidents, how much of the required monitoring works, and whether Azure and the addresses outside are connected. Use it for a general question that names nothing, such as what the state is, whether all is well or what needs attention. It reads all of these by itself."),
     ("alert", "Alerts that monitoring raised: how many of which kind, how severe, on what, since when, who caused them, what is still open and what was closed. Needs `kinds` when the question or <screen> names a kind of alert. An alert is no incident."),
     ("resource", "Azure resources in the current inventory: existence, count, names, state, location, resource group and every collected setting (NSG rules, VNet peerings, subnets, SKU, tags). Use it for a named resource and for a list or count of a type."),
+    ("access", "Who may do what in Azure: which people, groups, applications and managed identities have which role on a resource, a resource group or a subscription, directly or inherited, who can read the secrets or data of it, and which roles one person or application holds where. Use it for every question about who has access, rights, permissions or a role on a resource. In names: the resource, or the person or application. For a kind of resource without a name fill types. It is enough by itself, so add no resource, and live is false. Not for FDAI: its own identities are own_identity, and whether FDAI can make a change is permission."),
     ("relation", "Dependencies of named resources: what they use, what uses them, and so what a failure affects. For the connection or network path between two things, put both names in names, or one name and the type of the other in types. For a failure question give only the names."),
     ("change", "Who changed, started, stopped, created or deleted what in Azure, and when (activity log and resource changes)."),
     ("metric", "Measured values over time: CPU, memory, requests, errors, latency, connections. Needs `metrics`."),

@@ -103,6 +103,8 @@ pub(super) struct ResourcesQuery {
     pub(super) offset: Option<usize>,
     pub(super) sort: Option<String>,
     pub(super) dir: Option<String>,
+    /// `1` shows the parts of other resources too, such as private DNS links.
+    pub(super) parts: Option<String>,
     /// The version of the map that the browser holds.
     pub(super) known: Option<String>,
 }
@@ -1180,6 +1182,7 @@ pub(super) async fn api_overview_resources(
                 tag: tag_filter.as_deref(),
                 search: search.as_deref(),
                 lens,
+                with_parts: clean.with_parts,
                 limit: Some(limit),
                 offset,
             };
@@ -1253,6 +1256,7 @@ pub(super) async fn api_overview_resources(
         || env_filter.is_some()
         || tag_filter.is_some()
         || search.is_some()
+        || clean.with_parts
         || sort.is_some();
 
     let mut payload = json!({
@@ -1265,6 +1269,7 @@ pub(super) async fn api_overview_resources(
             "tag": &tag_filter,
             "search": &search,
             "lens": lens,
+            "parts": clean.with_parts,
             "limit": limit,
         },
         "total_count": total_count,
@@ -1289,6 +1294,7 @@ pub(super) async fn api_overview_resources(
             tag: tag_filter.as_deref(),
             search: search.as_deref(),
             lens,
+            with_parts: clean.with_parts,
             limit: Some(limit),
             offset,
         };

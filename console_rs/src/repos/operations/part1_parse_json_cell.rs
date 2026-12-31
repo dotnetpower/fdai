@@ -52,10 +52,10 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     let snap_sql = "SELECT id, status, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
                     COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                     FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1";
-    let live_onto_sql = "SELECT \
-                         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+    let live_onto_sql = concat!("SELECT \
+                         (SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), \
                          (SELECT count(*) FROM ontology_link), \
-                         COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '')";
+                         COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '')");
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let (
         Ok(inc),
@@ -255,11 +255,11 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                      COALESCE(entry->>'reason', entry->>'t1_reason', entry->>'rca_cause', entry->>'event_type', '') \
                      FROM audit_log ORDER BY seq DESC LIMIT 10";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let onto_sql = "SELECT \
+    let onto_sql = concat!("SELECT \
                     (SELECT count(*) FROM ontology_resource), \
-                    (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+                    (SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), \
                     (SELECT count(*) FROM ontology_link), \
-                    COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '')";
+                    COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '')");
 
     let (
         Ok(rt),
@@ -560,10 +560,10 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
         crate::repos::overview::hil_park_pending_predicate_sql!(),
         " ORDER BY kv.updated_at DESC LIMIT 30"
     );
-    let snap_sql = "SELECT \
-                    COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+    let snap_sql = concat!("SELECT \
+                    COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
                     COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
-                    'active'";
+                    'active'");
     let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), action_kind, COALESCE(actor, ''), \
                      COALESCE(mode, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \

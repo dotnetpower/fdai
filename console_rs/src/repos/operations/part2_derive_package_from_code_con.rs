@@ -1709,9 +1709,9 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
     let lic_sql = "SELECT notice, \
                    to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
-    let snap_sql = "SELECT * FROM ( \
+    let snap_sql = concat!("SELECT * FROM ( \
                     SELECT 'ontology-live'::text AS id, 'active'::text AS status, 'ontology_resource'::text AS source, \
-                           (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource') AS resource_count, \
+                           (SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), ") AS resource_count, \
                            (SELECT count(*) FROM ontology_link) AS link_count, \
                            COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '') AS ts \
                     WHERE (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource') > 0 \
@@ -1719,7 +1719,7 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
                     SELECT id, status, source, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
                            COALESCE(to_char(promoted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                     FROM (SELECT id, status, source, resource_count, link_count, promoted_at FROM inventory_snapshot ORDER BY started_at DESC LIMIT 5) hist \
-                    ) combined LIMIT 5";
+                    ) combined LIMIT 5");
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let prog_sql = concat!("SELECT run_id, MAX(sequence)::bigint, \
                     (ARRAY_AGG(stage ORDER BY event_id DESC))[1], \

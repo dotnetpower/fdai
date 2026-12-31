@@ -3,6 +3,7 @@
 
 //! Findings of the detailed report: what is listed, and the complete counts next to the lists.
 
+use crate::repos::resource_kinds::COUNTED_SQL;
 use super::*;
 use crate::repos::overview::{
     hil_park_pending_predicate_sql, incident_scope_sql, resource_ref_scope_sql,
@@ -22,16 +23,17 @@ fn and_in_scope(expr: &str, scope: Option<&str>) -> String {
     scope.map(|scope| format!(" AND {}", resource_ref_scope_sql(expr, scope))).unwrap_or_default()
 }
 
-/// `WHERE` body of the inventory resources in scope.
+/// `WHERE` body of the inventory resources in scope, counted as on every screen: access rights are no
+/// resources. What the reports check about rights reads the findings and never this condition.
 pub(super) fn resources_where(scope: Option<&str>) -> String {
     let Some(scope) = scope else {
-        return String::from("object_type = 'Resource'");
+        return String::from(COUNTED_SQL);
     };
     let q_exact = pg_quote_literal(scope);
     let in_scope = resource_ref_scope_sql("id", scope);
     // fdai-ignore: fdai.rust.sql-format-string reason=only quoted literals are inserted
     format!(
-        "object_type = 'Resource' AND ({in_scope} \
+        "{COUNTED_SQL} AND ({in_scope} \
          OR COALESCE(properties->>'subscription_id', '') = {q_exact} \
          OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact})"
     )

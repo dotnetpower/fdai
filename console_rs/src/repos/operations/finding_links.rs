@@ -11,7 +11,7 @@ use crate::repos::overview::stored_resource_id;
 use fdai_http_runtime::pg_adapter::pg_quote_literal;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Links shown for each finding.
+/// Links shown for each finding. An access right is no neighbour, see [`crate::repos::resource_kinds`].
 const LINKS_PER_FINDING: usize = 4;
 
 /// The resource that a reference names, and the links next to it.
@@ -63,6 +63,7 @@ fn finding_links_sql(refs: &BTreeSet<String>) -> String {
                                        'contains'], link_type) AS rank \
            FROM ontology_link \
            WHERE (from_id = t.id OR to_id = t.id) \
+             AND from_id NOT ILIKE '%/roleassignments/%' AND to_id NOT ILIKE '%/roleassignments/%' \
              AND link_type IN ('routes_to', 'peered_with', 'depends_on', 'attached_to', 'contains') \
            ORDER BY rank, from_id, to_id LIMIT {LINKS_PER_FINDING}) l ON true \
          ORDER BY t.ref, l.rank, l.from_id, l.to_id"
@@ -124,6 +125,8 @@ mod pg_tests {
                 "vnets/v1 contains subnets/default",
                 "zz depends_on accounts/st1",
                 "vnets/v1 authorization_targets accounts/st1",
+                // A right on the account is no neighbour of it.
+                "accounts/st1/providers/microsoft.authorization/roleassignments/1 attached_to accounts/st1",
             ],
         )
         .await;
