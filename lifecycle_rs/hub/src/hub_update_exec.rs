@@ -30,6 +30,10 @@ pub const EMBEDDED_MANUAL_CHANGES_LIB: &str =
 pub const EMBEDDED_PRIVATE_ENDPOINT_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/private-endpoint.sh");
 
+/// Records the rights and other acts of the installation; sourced as `lib/access-record.sh`.
+const EMBEDDED_ACCESS_RECORD_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/access-record.sh");
+
 /// Finds or creates the AI model of an installation; sourced as `lib/ai-model.sh`.
 pub const EMBEDDED_AI_MODEL_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/ai-model.sh");
@@ -122,6 +126,7 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("key-vault.sh", EMBEDDED_KEY_VAULT_LIB),
             ("manual-changes.sh", EMBEDDED_MANUAL_CHANGES_LIB),
             ("private-endpoint.sh", EMBEDDED_PRIVATE_ENDPOINT_LIB),
+            ("access-record.sh", EMBEDDED_ACCESS_RECORD_LIB),
             ("ai-model.sh", EMBEDDED_AI_MODEL_LIB),
             ("database-guard.sh", EMBEDDED_DATABASE_GUARD_LIB),
             ("database-update.sh", EMBEDDED_DATABASE_UPDATE_LIB),

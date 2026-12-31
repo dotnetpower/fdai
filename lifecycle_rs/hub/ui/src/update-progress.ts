@@ -46,7 +46,7 @@ const RETURN_STAGES: Readonly<Record<AzureUpdateGoBack["mode"], readonly StageIn
   ],
   undo: [{ id: "database", en: "Bring the later data back", ko: "나중 데이터 가져오기", usual: 90 }],
 };
-const RETURN_CHECK_STAGES: readonly StageInfo[] = [{ id: "database", en: "Count the records", ko: "기록 세기", usual: 60 }];
+const RETURN_CHECK_STAGES: readonly StageInfo[] = [{ id: "database", en: "Count the records", ko: "기록 세기", usual: 260 }];
 
 /** Stage names that a Hub used before the script announced its stages. */
 const LEGACY_STAGE: Readonly<Record<string, string>> = {
