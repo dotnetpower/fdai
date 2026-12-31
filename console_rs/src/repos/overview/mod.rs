@@ -13,8 +13,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod resource_state;
-pub use resource_state::{effective_resource_state_sql, is_stopped_state};
-pub(crate) use resource_state::{resource_state_sql, STOPPED_STATES_SQL};
+pub(crate) mod state_reads;
+pub(crate) use part2_dashboard::resource_status_display;
+pub use resource_state::{effective_resource_state_sql, is_moving_state, is_stopped_state};
+pub(crate) use resource_state::{resource_state_sql, MOVING_STATES_SQL, STOPPED_STATES_SQL};
 pub(crate) use resource_state::{effective_state_sql, problem_states_sql, PROBLEM_STATES_SQL};
 use super::resource_kinds;
 mod part1_resourcefilter;

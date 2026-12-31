@@ -139,16 +139,21 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 .sl-int .sl-wait-row { height: 44px; margin-top: 12px; }
 
 /* The steps in Teams, drawn */
-.sl-int .sl-shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; counter-reset: shot; }
+.sl-int .sl-shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; counter-reset: shot; }
+.sl-int .sl-shots p::before { content: counter(shot) ". "; font-weight: 700; }
 .sl-int .sl-shots > li { display: grid; grid-template-rows: auto 1fr; gap: 10px; min-width: 0; counter-increment: shot; }
 .sl-int .sl-shots p { margin: 0; font-size: 13px; line-height: 1.55; }
-.sl-int .sl-shot { display: grid; align-content: center; gap: 6px; height: 132px; padding: 12px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-md); background: var(--cs-hover-tint); font-size: 12px; overflow: hidden; }
+.sl-int .sl-shot { display: grid; align-content: center; gap: 6px; min-height: 206px; padding: 12px 14px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-md); background: var(--cs-hover-tint); font-size: 12px; overflow: hidden; }
 .sl-int .sl-shot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sl-int .sl-shot-row.is-end { justify-content: flex-end; }
 .sl-int .sl-shot-menu { justify-self: end; display: grid; min-width: 116px; padding: 4px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card); color: var(--cs-text-soft); }
 .sl-int .sl-shot-menu > * { padding: 3px 8px; }
 .sl-int .sl-shot-tile, .sl-int .sl-shot-field { padding: 6px 10px; border: 1px solid var(--cs-hairline); border-radius: 6px; background: var(--cs-card); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sl-int .sl-shot-tile.is-off { opacity: .5; }
+.sl-int .sl-shot-find { margin-bottom: 4px; border-color: var(--cs-hairline-strong); }
+.sl-int .sl-shot-text { color: var(--cs-text-soft); line-height: 1.5; }
+.sl-int .sl-shot mark { padding: 1px 4px; border: 1px solid var(--sig-live); border-radius: 4px; background: color-mix(in srgb, var(--sig-live) 12%, var(--cs-card)); color: var(--cs-text); font-weight: 600; }
+.sl-int .sl-shot-pair { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px; }
 .sl-int .sl-shot .sl-shot-hit { padding: 3px 8px; border: 1px solid var(--sig-live); border-radius: 6px; background: color-mix(in srgb, var(--sig-live) 12%, var(--cs-card)); color: var(--cs-text); font-weight: 600; }
 .sl-int .sl-tips { display: grid; gap: 4px; margin: 0; padding-left: 18px; color: var(--cs-text-soft); font-size: 13px; line-height: 1.55; }
 .sl-int button.sl-step-open { width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }

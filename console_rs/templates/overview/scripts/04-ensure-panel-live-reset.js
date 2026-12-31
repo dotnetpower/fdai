@@ -25,7 +25,7 @@
         const subQ = resState.sub && resState.sub !== "all" ? `&subscription=${encodeURIComponent(resState.sub)}` : "";
         switch (panelId) {
           case "dashboard":
-            return `/api/v1/overview/dashboard?subscription=${encodeURIComponent(resState.sub)}&window=${encodeURIComponent(activeDashWindow)}`;
+            return `/api/v1/overview/dashboard?subscription=${encodeURIComponent(resState.sub)}&window=${encodeURIComponent(activeDashWindow)}${window.FdaiFresh?.version() ? `&version=${encodeURIComponent(window.FdaiFresh.version().slice(0, 200))}` : ""}`;
           case "resources": {
             const p = new URLSearchParams();
             p.set("subscription", resState.sub || "all");

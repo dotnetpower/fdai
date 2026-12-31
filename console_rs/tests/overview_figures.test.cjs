@@ -167,7 +167,7 @@ test("a resource without a state has its own status and a link opens its panel",
   const panel = source("templates/overview/panels/resources.html");
   assert.match(panel, /data-res-quick="stateless"/);
   assert.match(source(`${SCRIPTS}/06-apply-live-dashboard.js`), /\["all", "live", "stateless", "sre"/);
-  assert.match(source(`${SCRIPTS}/01-escape-html.js`), /\["live", "stateless", "sre", "sec", "delayed", "stopped"\]\.includes\(low\)/);
+  assert.match(source(`${SCRIPTS}/01-escape-html.js`), /\["live", "stateless", "sre", "sec", "delayed", "stopped", "moving"\]\.includes\(low\)/);
   assert.match(source(`${SCRIPTS}/06-apply-live-dashboard.js`), /drawer\.onLink\("resources"/);
 });
 
@@ -181,10 +181,23 @@ test("the state of a resource is read from its own record and never guessed as h
   assert.equal(key("live", "실행 중"), "live");
   assert.equal(key("live", "Updating"), "moving");
   assert.equal(key("live", "Suspended"), "other");
+  assert.equal(key("moving", "PowerState/starting"), "moving");
+  assert.equal(key("delayed", "실행 중"), "delayed", "a state that was not read lately is not called normal");
   assert.equal(key("stopped", "정상 완료"), "stopped");
   for (const status of ["", "uncollected", "unknown"]) assert.equal(key(status, "미수집"), "uncollected");
   assert.equal(ovResState(null).key, "uncollected");
   assert.deepEqual(["sre", "sec", "live", "stopped", "uncollected", "stateless"].filter((s) => ovResState({ status: s }).problem), ["sre", "sec"]);
+});
+
+test("a late resource names the state that was read last", () => {
+  const { ovResLastRead } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResLastRead"]);
+  const read = (provisioning) => ovResLastRead({ status: "delayed", axes: { provisioning } });
+  assert.deepEqual([...read("중지됨")], ["중지됨", "Stopped"]);
+  assert.deepEqual([...read("deallocating")], ["중지하는 중", "Stopping"]);
+  assert.deepEqual([...read("starting")], ["시작 중", "Starting"]);
+  assert.deepEqual([...read("실행 중")], ["실행 중", "Running"]);
+  assert.deepEqual([...read("마지막 작업 실패")], ["마지막 작업 실패", "Last operation failed"]);
+  assert.equal(read("미수집"), null);
 });
 
 test("the Azure portal link is built only when the record names the subscription", () => {

@@ -167,14 +167,14 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                               subject_type AS resource_type, COALESCE(provider_ref, '') AS provider_ref, \
                               recorded_at AS observed_at \
                        FROM inventory_observation_journal \
-                       WHERE subject_ref <> 'rule-evaluator/t1-cycle' AND subject_type <> 'microsoft.resources/deployments' \
+                       WHERE subject_ref <> 'rule-evaluator/t1-cycle' AND subject_type <> 'microsoft.resources/deployments' AND source_revision IS DISTINCT FROM 'filled' \
                        ORDER BY recorded_at DESC LIMIT 60) \
                       UNION ALL \
                       (SELECT * FROM (SELECT DISTINCT ON (subject_ref) subject_ref AS resource_id, mutation_kind AS change_kind, \
                               subject_type AS resource_type, COALESCE(provider_ref, '') AS provider_ref, \
                               recorded_at AS observed_at \
                        FROM inventory_observation_journal \
-                       WHERE subject_type = 'microsoft.resources/deployments' \
+                       WHERE subject_type = 'microsoft.resources/deployments' AND source_revision IS DISTINCT FROM 'filled' \
                          AND recorded_at >= NOW() - INTERVAL '1 hour' \
                        ORDER BY subject_ref, recorded_at DESC) deployments \
                        ORDER BY observed_at DESC LIMIT 2) \
@@ -516,13 +516,13 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                       (SELECT subject_ref AS resource_id, mutation_kind AS change_kind, \
                               subject_type AS resource_type, recorded_at AS observed_at \
                        FROM inventory_observation_journal \
-                       WHERE subject_ref <> 'rule-evaluator/t1-cycle' AND subject_type <> 'microsoft.resources/deployments' \
+                       WHERE subject_ref <> 'rule-evaluator/t1-cycle' AND subject_type <> 'microsoft.resources/deployments' AND source_revision IS DISTINCT FROM 'filled' \
                        ORDER BY recorded_at DESC LIMIT 30) \
                       UNION ALL \
                       (SELECT * FROM (SELECT DISTINCT ON (subject_ref) subject_ref AS resource_id, mutation_kind AS change_kind, \
                               subject_type AS resource_type, recorded_at AS observed_at \
                        FROM inventory_observation_journal \
-                       WHERE subject_type = 'microsoft.resources/deployments' \
+                       WHERE subject_type = 'microsoft.resources/deployments' AND source_revision IS DISTINCT FROM 'filled' \
                          AND recorded_at >= NOW() - INTERVAL '1 hour' \
                        ORDER BY subject_ref, recorded_at DESC) deployments \
                        ORDER BY observed_at DESC LIMIT 2) \
@@ -967,10 +967,11 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
                           AND NOT EXISTS (SELECT 1 FROM ontology_resource \
                                           WHERE object_type = 'Resource' AND id ILIKE '%/providers/%') \
                         ORDER BY r.last_seen DESC LIMIT 30";
-    let (obs_res, onto_res, snap_res) = tokio::join!(
+    let (obs_res, onto_res, snap_res, state_reads) = tokio::join!(
         db.query_single_readonly(obs_sql),
         db.query_single_readonly(onto_gpu_sql),
         db.query_single_readonly(snap_gpu_sql),
+        crate::repos::overview::state_reads::StateReads::load(db),
     );
     let Ok(res) = obs_res else {
         return db.not_measured(
@@ -1175,6 +1176,8 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
                 "driver_version": Value::Null,
                 "cuda_version": Value::Null,
                 "power_state": power_state,
+                "state_checked_at": state_reads.checked_at(&res_id),
+                "state_late": state_reads.is_late(&res_id),
                 "location": location,
                 "resource_group": resource_group,
                 "source": "azure_inventory",

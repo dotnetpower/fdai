@@ -84,7 +84,7 @@ pub(super) fn key_of(event: &ActivityLogEventItem) -> String {
     sha256_hex(format!("{}\n{id}", event.scope_ref).as_bytes())[..24].to_string()
 }
 
-fn signal_of(event: &ActivityLogEventItem) -> Option<AdminAlertSignal> {
+pub(super) fn signal_of(event: &ActivityLogEventItem) -> Option<AdminAlertSignal> {
     build_admin_alerts_from_activity_candidates(&[ActivityAlertCandidate {
         event_id: &event.event_id,
         operation: &event.operation,

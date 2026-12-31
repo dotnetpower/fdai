@@ -66,6 +66,10 @@ pub struct ChatNamedResource {
     pub location: String,
     pub resource_group: String,
     pub state: String,
+    /// When the state was last read from Azure. Empty when no read is recorded.
+    pub state_checked_at: String,
+    /// The subscription was not read lately, so the state can have changed since.
+    pub state_is_late: bool,
 }
 
 /// What the ledgers hold about one identifier that the question names. A failed read is `None`,
@@ -97,6 +101,10 @@ pub struct ChatLedgerCensus {
     /// The opaque scope of each subscription that has a display name, with that name.
     pub subscription_names: Vec<(String, String)>,
     pub named_targets: Vec<ChatNamedTarget>,
+    /// The oldest last read of the resource states over all subscriptions. Empty when none is recorded.
+    pub states_checked_at: String,
+    /// Subscriptions whose states were not read lately, by name, with the time of the last read.
+    pub late_subscriptions: Vec<(String, String)>,
     pub breakdowns: ChatLedgerBreakdowns,
 }
 
@@ -285,6 +293,7 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
                 location: cell_str(row, 2),
                 resource_group: cell_str(row, 3),
                 state: cell_str(row, 4),
+                ..Default::default()
             })
         }),
         findings: findings.ok().map(|r| {
@@ -341,7 +350,7 @@ async fn named_target(db: &DbHandle, token: String) -> ChatNamedTarget {
 
 pub(super) async fn query_ledger_census(db: &DbHandle, prompt: &str) -> ChatLedgerCensus {
     let incident_sql = incident_groups_sql();
-    let (incidents, approvals, cost_samples, by_subscription, breakdowns, named_targets) = tokio::join!(
+    let (incidents, approvals, cost_samples, by_subscription, breakdowns, mut named_targets, reads) = tokio::join!(
         db.query_single_readonly(&incident_sql),
         db.query_single_readonly(APPROVAL_GROUPS_SQL),
         db.query_single_readonly(
@@ -354,7 +363,12 @@ pub(super) async fn query_ledger_census(db: &DbHandle, prompt: &str) -> ChatLedg
                 .into_iter()
                 .map(|token| named_target(db, token))
         ),
+        crate::repos::overview::state_reads::StateReads::load(db),
     );
+    for resource in named_targets.iter_mut().filter_map(|target| target.resource.as_mut()) {
+        resource.state_checked_at = reads.checked_at(&resource.id).unwrap_or_default().to_string();
+        resource.state_is_late = reads.is_late(&resource.id);
+    }
     let subscriptions = by_subscription.map(|r| r.rows).unwrap_or_default();
     ChatLedgerCensus {
         incident_groups: incidents.ok().map(|res| {
@@ -393,6 +407,15 @@ pub(super) async fn query_ledger_census(db: &DbHandle, prompt: &str) -> ChatLedg
             .map(|row| (cell_str(row, 0), cell_i64(row, 1).unwrap_or(0)))
             .collect(),
         named_targets,
+        states_checked_at: reads.oldest_read().unwrap_or_default().to_string(),
+        late_subscriptions: reads
+            .late()
+            .into_iter()
+            .map(|(scope, at)| {
+                let name = subscriptions.iter().find(|row| cell_str(row, 2) == scope).map(|row| cell_str(row, 0));
+                (name.filter(|name| !name.is_empty()).unwrap_or(scope), at)
+            })
+            .collect(),
         breakdowns,
     }
 }

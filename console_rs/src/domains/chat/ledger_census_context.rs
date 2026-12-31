@@ -86,6 +86,7 @@ pub(super) fn ledger_census_lines(ev: &ChatDbEvidence, fmt_kst: &dyn Fn(&str) ->
             joined(&by_subscription[..shown])
         ));
     }
+    lines.extend(state_check_lines(ev, fmt_kst));
     // The samples are what an answer could mistake for the bill.
     if let Some(samples) = ev.census.cost_samples.filter(|n| *n > 0 && ev.focus_cost_export_count == 0) {
         lines.push(format!(
@@ -94,6 +95,31 @@ pub(super) fn ledger_census_lines(ev: &ChatDbEvidence, fmt_kst: &dyn Fn(&str) ->
         ));
     }
     lines
+}
+
+/// How current the resource states are. A state from a subscription that is not read is not the present.
+fn state_check_lines(ev: &ChatDbEvidence, fmt_kst: &dyn Fn(&str) -> String) -> Vec<String> {
+    let census = &ev.census;
+    if census.states_checked_at.is_empty() {
+        return Vec::new();
+    }
+    if census.late_subscriptions.is_empty() {
+        return vec![format!(
+            "- Resource states: every subscription was read from Azure at {} or later, so the states are current",
+            fmt_kst(&census.states_checked_at)
+        )];
+    }
+    let shown: Vec<String> = census
+        .late_subscriptions
+        .iter()
+        .take(LISTED_SUBSCRIPTIONS)
+        .map(|(name, at)| format!("{name} (last read {})", fmt_kst(at)))
+        .collect();
+    vec![format!(
+        "- Resource states: collection is late for {} subscription(s): {}. Their states can have changed since. Never call such a resource normal or running now; say when its state was last checked.",
+        census.late_subscriptions.len(),
+        shown.join(", ")
+    )]
 }
 
 fn named_target_lines(target: &ChatNamedTarget, fmt_kst: &dyn Fn(&str) -> String) -> Vec<String> {
@@ -110,11 +136,19 @@ fn named_target_lines(target: &ChatNamedTarget, fmt_kst: &dyn Fn(&str) -> String
     )];
     if let Some(r) = &target.resource {
         lines.push(format!(
-            "  - resource: type={}, group={}, location={}, state={}",
+            "  - resource: type={}, group={}, location={}, state={}{}",
             r.resource_type,
             r.resource_group,
             r.location,
-            if r.state.is_empty() { "unmeasured" } else { &r.state }
+            if r.state.is_empty() { "unmeasured" } else { &r.state },
+            match (r.state_checked_at.is_empty(), r.state_is_late) {
+                (true, _) => String::new(),
+                (_, false) => format!(", state_checked={}", fmt_kst(&r.state_checked_at)),
+                (_, true) => format!(
+                    ", state_checked={} (collection is late: the state can have changed since, so do not call it current)",
+                    fmt_kst(&r.state_checked_at)
+                ),
+            }
         ));
         lines.extend(named_target_relation_lines(target));
     }
@@ -511,6 +545,28 @@ mod tests {
         let failed = ChatDbEvidence { unmeasured: vec![("인시던트", "incidents")], ..Default::default() };
         let text = ledger_census_lines(&failed, &kst).join("\n");
         assert!(text.contains("Incidents: unmeasured") && !text.contains("open=0"), "{text}");
+    }
+
+    #[test]
+    fn a_state_that_was_not_read_lately_is_not_called_current() {
+        let mut ev = evidence();
+        assert!(!ledger_census_lines(&ev, &kst).join("\n").contains("Resource states"), "nothing is recorded");
+        ev.census.states_checked_at = "2026-01-02T03:04:05Z".into();
+        let text = ledger_census_lines(&ev, &kst).join("\n");
+        assert!(text.contains("read from Azure at <2026-01-02T03:04:05Z> or later"), "{text}");
+        ev.census.late_subscriptions = vec![("sub-a".into(), "2026-01-02T03:04:05Z".into())];
+        let text = ledger_census_lines(&ev, &kst).join("\n");
+        assert!(text.contains("late for 1 subscription(s): sub-a (last read <2026-01-02T03:04:05Z>)"), "{text}");
+        assert!(!text.contains("the states are current"), "{text}");
+
+        ev.census.named_targets[0].resource = Some(crate::repos::chat::ChatNamedResource {
+            state: "running".into(),
+            state_checked_at: "2026-01-02T03:04:05Z".into(),
+            state_is_late: true,
+            ..Default::default()
+        });
+        let text = named_target_evidence_lines(&ev, &kst).join("\n");
+        assert!(text.contains("state=running, state_checked=<2026-01-02T03:04:05Z> (collection is late"), "{text}");
     }
 
     #[test]

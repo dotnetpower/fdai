@@ -6,7 +6,7 @@
 use super::properties::{asked_settings, setting_lines};
 use super::*;
 use std::collections::HashMap;
-use crate::repos::{governance::access_rights, resource_kinds};
+use crate::repos::{governance::access_rights, overview::state_reads::StateReads, resource_kinds};
 
 /// Resources shown with every setting. More matches are listed one line each.
 const DETAILED: usize = 3;
@@ -42,6 +42,15 @@ pub(super) const OBSERVED_SQL: &str = "to_char(r.updated_at AT TIME ZONE 'UTC', 
 
 const RUNNING: &str = "running|ready|started|online";
 const STOPPED: &str = "stopped|deallocated|paused|offline";
+
+/// Said for a state that was not read from Azure lately. It would sound like the present otherwise.
+fn late_note(reads: &StateReads, id: &str) -> &'static str {
+    if reads.is_late(id) {
+        " (collection is LATE for this subscription: the state can have changed since. Say so, and never say that it runs or is stopped now)"
+    } else {
+        ""
+    }
+}
 
 /// The resource that a name is, not a child whose path contains it.
 pub(super) fn name_match_sql(names: &[String]) -> String {
@@ -132,7 +141,7 @@ pub(super) async fn gone_or_stopped(db: &DbHandle, lookups: &[EvidenceLookup]) -
     let list = sql_list(&names);
     let known = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
-        "SELECT regexp_replace(lower(r.id), '^.*/', ''), lower({NAME_SQL}), lower({STATE_SQL}), {OBSERVED_SQL}, split_part(r.id, '/', 3) \
+        "SELECT regexp_replace(lower(r.id), '^.*/', ''), lower({NAME_SQL}), lower({STATE_SQL}), {OBSERVED_SQL}, split_part(r.id, '/', 3), r.id \
          FROM ontology_resource r WHERE r.object_type = 'Resource' AND {} ORDER BY r.id LIMIT 40",
         name_match_sql(&names)
     );
@@ -143,7 +152,9 @@ pub(super) async fn gone_or_stopped(db: &DbHandle, lookups: &[EvidenceLookup]) -
          FROM ontology_resource c WHERE c.object_type = 'Change' AND COALESCE(c.properties->>'change_type', '') <> '' \
          AND c.properties->>'change_type' = 'delete' AND {target} IN ({list}) ORDER BY 1, 2 DESC"
     );
-    let read = db.query_many_readonly(&[&known, &deleted]).await.ok()?;
+    let statements = [known.as_str(), deleted.as_str()];
+    let (read, reads) = tokio::join!(db.query_many_readonly(&statements), StateReads::load(db));
+    let read = read.ok()?;
     let mut result = LookupResult::new(
         &EvidenceLookup { source: String::from("resource"), ..EvidenceLookup::default() },
         String::from("whether the named resources still exist and run"),
@@ -151,11 +162,12 @@ pub(super) async fn gone_or_stopped(db: &DbHandle, lookups: &[EvidenceLookup]) -
     let stopped = |state: &str| STOPPED.split('|').any(|word| state.contains(word));
     for r in read[0].rows.iter().filter(|r| stopped(&cell_str(r, 2))) {
         result.lines.push(format!(
-            "- {} (resource group {}) does NOT run: its state is {}. It opens no connection, answers no request and writes no logs until it is started. When the question is whether it works or reaches something, or about its errors, say this first.",
-            cell_str(r, 1), cell_str(r, 4), cell_str(r, 2)
+            "- {} (resource group {}) does NOT run: its state is {}{}. It opens no connection, answers no request and writes no logs until it is started. When the question is whether it works or reaches something, or about its errors, say this first.",
+            cell_str(r, 1), cell_str(r, 4), cell_str(r, 2), late_note(&reads, &cell_str(r, 5))
         ));
         result.identifier(&cell_str(r, 1));
-        result.observed_at = result.observed_at.max(cell_str(r, 3));
+        let checked = reads.checked_at(&cell_str(r, 5)).map_or_else(|| cell_str(r, 3), String::from);
+        result.observed_at = result.observed_at.max(checked);
     }
     let exists = |name: &str| read[0].rows.iter().any(|r| cell_str(r, 0) == name || cell_str(r, 1) == name);
     for r in read[1].rows.iter().filter(|r| !exists(&cell_str(r, 0))) {
@@ -470,6 +482,9 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     } else {
         HashMap::new()
     };
+    // A row is written only when the resource changes, so its own time is no time of a check.
+    let reads = StateReads::load(db).await;
+    let mut oldest_check = String::new();
     for (i, r) in rows.iter().enumerate() {
         let (id, name, kind, place, group, state, at) = (
             cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), cell_str(r, 3),
@@ -477,15 +492,23 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         );
         let name = who.get(&id).cloned().unwrap_or(name);
         let state = if state.is_empty() { String::from("not recorded") } else { state.replace("PowerState/", "") };
-        let observed = if rows.len() <= 12 {
-            format!(" | observed {}", format_iso_utc_to_kst(&at))
-        } else {
-            String::new()
+        let checked = reads.checked_at(&id).unwrap_or_default();
+        if !checked.is_empty() && (oldest_check.is_empty() || checked < oldest_check.as_str()) {
+            oldest_check = checked.to_string();
+        }
+        let observed = match (rows.len() <= 12, checked.is_empty()) {
+            (false, _) => String::new(),
+            (true, true) => format!(" | observed {}", format_iso_utc_to_kst(&at)),
+            (true, false) => format!(
+                " | state last checked {} | last change seen {}",
+                format_iso_utc_to_kst(checked), format_iso_utc_to_kst(&at)
+            ),
         };
         result.lines.push(format!(
-            "{}. {name} | {kind} | resource group {} | {place} | state {state}{}{observed}",
+            "{}. {name} | {kind} | resource group {} | {place} | state {state}{}{}{observed}",
             after + 1 + i64::try_from(i).unwrap_or(0),
             if group.is_empty() { "-" } else { &group },
+            late_note(&reads, &id),
             match held.get(&id) {
                 None => String::new(),
                 Some(values) if values.is_empty() => String::from(" | settings not recorded"),
@@ -499,6 +522,9 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             result.observed_at = at;
         }
         result.resource_ids.push(id);
+    }
+    if !oldest_check.is_empty() {
+        result.observed_at = oldest_check;
     }
     if !lookup.names.is_empty() && rows.len() <= DETAILED {
         let sql = format!(
@@ -597,5 +623,33 @@ mod tests {
         assert!(told.lines[0].contains("vm-off") && told.lines[0].contains("does NOT run: its state is stopped"), "{}", told.lines[0]);
         assert!(told.lines[1].contains("vm-gone was DELETED at 2026년 12월 29일 16:44:10 KST by person-a"), "{}", told.lines[1]);
         assert!(nothing.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_last_check_is_told_and_a_late_state_is_not_the_present() {
+        let graph = TestGraph::create("chat_checked", &["vm-off compute.vm"], &[]).await;
+        let set = |minutes: u32| format!(
+            "UPDATE ontology_resource SET updated_at = '2026-12-01T00:00:00Z', properties = properties || '{{\"properties\": {{\"state\": \"Stopped\"}}}}'; \
+             CREATE TABLE IF NOT EXISTS state_kv (key text PRIMARY KEY, value jsonb); DELETE FROM state_kv; \
+             INSERT INTO state_kv SELECT 'inventory-observer:state-read', jsonb_build_object('scopes_read', \
+               jsonb_build_object('scope-1', (extract(epoch FROM now() - interval '{minutes} minutes') * 1000)::bigint))"
+        );
+        let lookup = EvidenceLookup { source: String::from("resource"), names: vec![String::from("vm-off")], ..EvidenceLookup::default() };
+        let mut seen = Vec::new();
+        for minutes in [0, 10] {
+            graph.run(&set(minutes)).await;
+            let gone = gone_or_stopped(&graph.db, std::slice::from_ref(&lookup)).await.expect("it is stopped");
+            seen.push((resources(&graph.db, &lookup).await, gone));
+        }
+        graph.remove().await;
+
+        for (listed, gone) in &seen {
+            assert!(listed.observed_at > String::from("2026-12-02") && gone.observed_at > String::from("2026-12-02"), "the change is older than the check");
+            assert!(listed.lines.iter().any(|l| l.contains("state last checked") && l.contains("last change seen 2026년 12월 1일")), "{:#?}", listed.lines);
+        }
+        let late = |r: &LookupResult| r.lines.iter().any(|l| l.contains("collection is LATE"));
+        assert!(!late(&seen[0].0) && !late(&seen[0].1), "{:#?}", seen[0].0.lines);
+        assert!(late(&seen[1].0) && late(&seen[1].1), "{:#?}", seen[1].0.lines);
     }
 }

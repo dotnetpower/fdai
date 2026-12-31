@@ -19,6 +19,7 @@
       needs_attention: ["사전 조치 필요", "tone-sre"],
       failed: ["실행 실패", "tone-sec"],
       cancelled: ["작업 중지됨", "tone-neutral"],
+      interrupted: ["결과 확인 필요", "tone-sre"],
     };
 
     const STEP_ICON = {
@@ -29,6 +30,7 @@
       needs_attention: "!",
       failed: "✕",
       cancelled: "■",
+      interrupted: "!",
     };
 
     let latestJobs = [];
@@ -199,6 +201,8 @@
             msg.appendChild(document.createTextNode(` · 새로고침·화면 이동해도 유지됩니다 · 경과 ${elapsed}`));
             reass.appendChild(msg);
             card.appendChild(reass);
+          } else if (job.status === "interrupted") {
+            card.appendChild(mkEl("p", "ops-muted", tUi("작업하던 콘솔이 멈춰 결과를 알 수 없습니다. Azure에서 클러스터 상태를 확인한 뒤 다시 실행하세요.", "The Console that did this stopped, so the result is unknown. Check the cluster in Azure before you run it again.")));
           } else if (job.verification_summary) {
             card.appendChild(mkEl("p", "ops-muted", `${job.verification_summary}${elapsed ? ` (총 ${elapsed})` : ""}`));
           }
@@ -1115,6 +1119,7 @@
     "/overview/llm-cost": ["AI 모델 비용", "LLM Cost"],
     "/operations/live": ["실시간 모니터링", "Live Monitor"],
     "/operations/gpu": ["GPU 현황", "GPU Status"],
+    "/operations/change-history": ["변경 기록", "Change history"],
     "/operations/incidents": ["인시던트", "Incidents"],
     "/operations/code-security": ["코드 보안", "Code Security"],
     "/operations/vulnerability-risk": ["취약점 · 노출 위험", "Vulnerability & Risk"],

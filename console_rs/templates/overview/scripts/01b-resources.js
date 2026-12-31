@@ -23,6 +23,7 @@
       };
       /* A deployment that is still moving is neither healthy nor broken, so it gets its own words. */
       const OV_RES_MOVING = {
+        starting: ["시작 중", "Starting"], restarting: ["다시 시작하는 중", "Restarting"], resuming: ["다시 켜는 중", "Resuming"], scaling: ["크기 조정 중", "Scaling"], inprogress: ["변경 중", "Changing"], dropping: ["삭제 중", "Deleting"],
         creating: ["생성 중", "Creating"], updating: ["변경 중", "Updating"], deleting: ["삭제 중", "Deleting"], scheduledfordelete: ["삭제 예정", "Scheduled for deletion"],
         accepted: ["배포 요청됨", "Deployment requested"], provisioning: ["배포 중", "Deploying"], migrating: ["이전 중", "Moving"], canceled: ["작업 취소됨", "Operation canceled"],
       };
@@ -47,11 +48,25 @@
         const deploy = String((r && r.axes && r.axes.provisioning) || "").trim();
         const as = (key, text) => ({ key, text: text || OV_RES_STATES[key].text, tone: OV_RES_STATES[key].tone, problem: ["sre", "failed", "sec"].includes(key) });
         if (status === "sre") return as(deploy === "마지막 작업 실패" ? "failed" : "sre");
-        if (["sec", "stopped", "stateless", "delayed"].includes(status)) return as(status);
+        if (["sec", "stateless", "delayed"].includes(status)) return as(status);
+        const word = deploy.toLowerCase().replace(/[^a-z]/g, "");
+        if (status === "stopped") return as("stopped", word === "stopping" || word === "deallocating" ? ["중지하는 중", "Stopping"] : undefined);
+        const moving = OV_RES_MOVING[word];
+        if (status === "moving" || (status === "live" && moving)) return as("moving", moving);
         if (status !== "live") return as("uncollected");
-        const moving = OV_RES_MOVING[deploy.toLowerCase()];
-        if (moving) return as("moving", moving);
         return as(OV_RES_DEPLOY_DONE.includes(deploy) ? "live" : "other");
+      }
+
+      /** The state that was read last, for a resource whose reading is late: [ko, en]. */
+      function ovResLastRead(r) {
+        const deploy = String((r && r.axes && r.axes.provisioning) || "").trim();
+        if (deploy === "실행 중") return ["실행 중", "Running"];
+        if (deploy === "정상 완료") return ["배포 완료", "Deployed"];
+        if (["", "상태 미제공 유형", "미수집"].includes(deploy)) return null;
+        const word = deploy.toLowerCase().replace(/[^a-z]/g, "");
+        const status = deploy === "중지됨" || word === "stopping" || word === "deallocating" ? "stopped" : deploy === "마지막 작업 실패" ? "sre" : "live";
+        const st = ovResState({ ...r, status });
+        return st.key === "other" ? [deploy, deploy] : st.text;
       }
 
       /** Address of the resource in the Azure portal, or "" when the record does not name its subscription. */
@@ -169,14 +184,15 @@
 
       const OV_RES_SAY = {
         live: ["마지막으로 읽은 배포 상태는 정상입니다.", "The last deployment state read is normal."],
+        running: ["지금 실행 중입니다.", "It is running now."],
         sre: ["Azure가 이 리소스의 상태가 나빠졌다고 알렸습니다.", "Azure reported that this resource is degraded."],
         failed: ["Azure가 이 리소스에 마지막으로 한 작업이 실패했습니다. 생성, 변경, 삭제 중 무엇이었는지는 기록되지 않았습니다.", "The last operation of Azure on this resource failed. It was not recorded whether this was a creation, a change or a deletion."],
         sec: ["보안 점검이 필요한 상태로 기록되었습니다.", "It is recorded as needing a security check."],
         stopped: ["중지된 상태입니다. 이 리소스를 쓰는 서비스는 응답하지 않습니다.", "It is stopped. Services that use it do not answer."],
-        delayed: ["상태 수집이 늦어지고 있습니다.", "The state is late."],
+        delayed: ["Azure에서 상태를 한동안 읽지 못했습니다. 지금 상태는 마지막으로 읽은 것과 다를 수 있습니다.", "The state could not be read from Azure for a while. It may have changed since the last read."],
         stateless: ["이 유형은 Azure가 상태를 알려 주지 않아, 있는지만 확인합니다.", "Azure gives no state for this type. FDAI only checks that it exists."],
-        uncollected: ["아직 상태를 읽지 못했습니다. 정상으로 판단하지 않습니다.", "The state was not read yet. FDAI does not call it normal."],
-        moving: ["마지막 작업이 아직 진행 중이거나 취소되었습니다.", "The last operation is still running or was canceled."],
+        uncollected: ["실행 상태를 읽지 못했습니다. 정상으로 판단하지 않습니다.", "Its running state was not read. FDAI does not call it normal."],
+        moving: ["Azure가 이 리소스를 바꾸고 있거나, 하던 작업이 취소되었습니다.", "Azure is changing this resource, or its last operation was canceled."],
         other: ["Azure가 알린 상태를 정상인지 판단하지 못했습니다.", "FDAI cannot tell whether the state Azure reported is normal."],
       };
       const OV_RES_TODO = {
@@ -184,9 +200,9 @@
         failed: ["Azure Portal의 활동 로그에서 어떤 작업이 왜 실패했는지 확인하세요.", "Check in the activity log of the Azure portal which operation failed and why."],
         sec: ["Azure Portal에서 보안 설정을 확인하고, 관련 장애가 있는지 보세요.", "Check its security settings in the Azure portal and look for related incidents."],
         stopped: ["의도한 중지인지 확인하세요. 아니라면 Azure Portal에서 다시 시작하세요.", "Check that it was stopped on purpose. If not, start it in the Azure portal."],
-        delayed: ["수집 설정을 확인하세요.", "Check the collection settings."],
+        delayed: ["수집 설정에서 이 구독을 읽지 못하는 이유를 확인하세요.", "Check in the collection settings why this subscription cannot be read."],
         uncollected: ["수집기가 이 구독을 읽을 권한이 있는지 확인하세요.", "Check that the collector may read this subscription."],
-        moving: ["잠시 뒤 새로고침해서 작업이 끝났는지 확인하세요.", "Refresh in a while to see whether the operation has finished."],
+        moving: ["작업이 끝나면 이 화면의 상태가 저절로 바뀝니다.", "The state on this screen changes by itself when the operation ends."],
         other: ["Azure Portal에서 상태를 확인하세요.", "Check the state in the Azure portal."],
       };
 
@@ -220,8 +236,10 @@
         return { title: ovResTx("AI 에이전트 점검", "AI agent check"), facts };
       }
 
-      function ovResOpen(r, trigger) {
+      /** What the detail panel says about a record. The same fields are drawn again when the record changed. */
+      function ovResView(r) {
         const st = ovResState(r);
+        const lastRead = ovResLastRead(r);
         const id = String(r.id || "");
         const name = String(r.name || id);
         const [type, group] = [ovResTypeText(r), ovResGroup(r)];
@@ -242,15 +260,17 @@
         ];
         const next = (text) => ({ text, links });
         const agent = ovResAgentSection(r, refs);
-        const opened = window.FdaiParts.drawer.open({
+        const checked = r.checked_at || "";
+        return {
           id,
           title: name,
           badge: { text: ovResStateText(r), tone: st.tone },
-          summary: [ovResTx(...OV_RES_SAY[st.key])],
+          summary: [ovResTx(...OV_RES_SAY[st.key === "live" && r.axes?.provisioning === "실행 중" ? "running" : st.key])],
           targets: [{ name, icon: r.icon, sub: [type, isGroup ? "" : group].filter(Boolean).join(" · ") }],
           facts: [
             [ovResTx("유형", "Type"), type],
-            [ovResTx("배포 상태", "Deployment"), ovResLensText(r, "provisioning")],
+            [ovResTx("상태", "State"), st.key === "delayed" ? (lastRead ? ovResTx(`${lastRead[0]} (마지막으로 읽은 값)`, `${lastRead[1]} (last read)`) : null) : ovResLensText(r, "provisioning"), ovResTx("이 유형은 상태를 알려 주지 않거나 아직 읽지 못했습니다", "this type reports no state, or it was not read yet")],
+            [OV_RES_CHECKED(), checked ? ovHumanize.timestamp(checked) : null, ovResTx("확인한 시각이 기록되지 않았습니다", "the time was not recorded")],
             [ovResTx("리소스 그룹", "Resource group"), isGroup ? null : group, ovResTx("리소스 그룹에 속하지 않습니다", "it belongs to no group")],
             [ovResTx("구독", "Subscription"), ovResSub(r), ovResTx("구독이 기록되지 않았습니다", "the subscription was not recorded")],
             [ovResTx("위치", "Location"), ovResPlace(r)],
@@ -258,24 +278,58 @@
             [ovResTx("태그", "Tags"), ovResTags(r).join(" · ") || null, ovResTx("태그가 없습니다", "it has no tags")],
             [ovResTx("가용성", "Availability"), ovResLensText(r, "availability") || null, ovResTx("아직 수집하지 않는 값입니다", "FDAI does not collect it yet")],
             [ovResTx("서비스 응답", "Service response"), null, ovResTx("아직 수집하지 않는 값입니다", "FDAI does not collect it yet")],
-          ].filter(([, v], i) => !(isGroup && i === 2 && !v)),
+          ].filter(([, v], i) => !(isGroup && i === 3 && !v)),
+          checked: { label: OV_RES_CHECKED(), at: checked },
           sections: agent ? [agent] : [],
           next: OV_RES_TODO[st.key] ? next(ovResTx(...OV_RES_TODO[st.key])) : next(ovResTx("할 일은 없습니다.", "Nothing needs to be done.")),
           refs,
           context: { entity_kind: "azure_resource", resource_id: id, resource_type: r.resource_type || "", status: r.status || "" },
+        };
+      }
+      const OV_RES_CHECKED = () => ovResTx("마지막 상태 확인", "State last read");
+
+      /** The record as it is stored now. null when it is gone. */
+      async function ovResReadOne(id) {
+        const got = await window.FdaiParts.fetchJson(ovLinkedResourceSearchUrl(id));
+        return ovFindLinkedResource((got.data || got).items, id);
+      }
+
+      function ovResOpen(r, trigger) {
+        const view = ovResView(r);
+        const { id } = view;
+        const isIdentity = /^managed-identity$/i.test(r.resource_type || "");
+        let [record, loaded] = [r, null];
+        // What was read later stays below the state, also when the state changes.
+        const withLoaded = (now) => (loaded ? {
+          ...now,
+          sections: now.sections.concat(loaded.sections),
+          next: loaded.broken && !OV_RES_TODO[ovResState(record).key] ? { ...now.next, text: ovResTx("아래 규칙을 열어 어떤 설정을 고쳐야 하는지 확인하세요.", "Open the rules below to see which settings to correct.") } : now.next,
+        } : now);
+        const opened = window.FdaiParts.drawer.open({
+          ...view,
           pending: [...window.FdaiRights.pending(isIdentity), ovResTx("지키지 않는 규칙", "Rules it breaks")],
           load: async () => {
             const [rights, rules] = await Promise.all([window.FdaiRights.sections(id, { identity: isIdentity }), ovResReadRules()]);
             const broken = ovResBrokenRules(rules, id);
-            return {
+            loaded = {
+              broken: broken.length,
               sections: [...rights, {
                 title: ovResTx("지키지 않는 규칙", "Rules it breaks"),
                 count: broken.length ? ovResCount(broken.length) : "",
                 list: broken.map((o) => ({ name: ovOutRuleName(o), sub: ovOutTx(ovOutDomain(o).ko, ovOutDomain(o).en), href: ovBuildItemUrl("operating-outcomes", o.id) })),
                 empty: ovResTx("최근 30일 점검에서 어긴 규칙이 없습니다.", "It broke no rule in the checks of the last 30 days."),
               }],
-              next: broken.length && !OV_RES_TODO[st.key] ? next(ovResTx("아래 규칙을 열어 어떤 설정을 고쳐야 하는지 확인하세요.", "Open the rules below to see which settings to correct.")) : undefined,
             };
+            return { sections: loaded.sections, next: withLoaded(ovResView(record)).next };
+          },
+          again: async () => {
+            const now = await ovResReadOne(id);
+            if (!now) return { badge: { text: ovResTx("찾을 수 없음", "Not found"), tone: "neutral" }, summary: [ovResTx("이 리소스는 지금 목록에 없습니다. 지워졌거나 관측 범위에서 빠졌습니다.", "This resource is no longer in the list. It was deleted or left the observed scope.")], next: null };
+            const same = JSON.stringify({ ...now, checked_at: "" }) === JSON.stringify({ ...record, checked_at: "" });
+            if (same && now.status !== "delayed") return null;
+            record = now;
+            const { id: _id, title: _title, refs: _refs, ...rest } = withLoaded(ovResView(now));
+            return rest;
           },
         }, trigger);
         resMap.picking += 1; // a slower answer must not replace this resource
@@ -717,8 +771,11 @@
         const rows = [
           ovKvRow(ovResTx("상태를 읽은 비율", "States read"), typeof liveResState.coveragePct === "number" ? fmtPct(liveResState.coveragePct) : none),
           ovKvRow(ovResTx("상태를 읽지 못한 리소스", "States not read"), typeof missing === "number" ? ovResCount(missing) : none),
+          ovKvRow(ovResTx("상태 수집 지연", "States that are late"), typeof counts.delayed === "number" ? ovResCount(counts.delayed) : none),
+          ovKvRow(OV_RES_CHECKED(), liveResState.lastCheckedAt ? ovHumanize.timestamp(liveResState.lastCheckedAt) : none),
           ovKvRow(ovResTx("마지막 변경 감지", "Last change seen"), liveResState.lastObservedAt ? ovHumanize.timestamp(liveResState.lastObservedAt) : none),
         ];
+        if (liveResState.lastCheckedAt) rows[3].lastElementChild.dataset.stateChecked = liveResState.lastCheckedAt;
         const has = cov && typeof cov === "object";
         const n = (k) => Number((has && cov[k]) || 0);
         rows.push(ovKvRow(ovResTx("컨테이너 앱 중 AI 에이전트", "AI agents among container apps"), has ? ovResTx(`확정 ${n("agents_confirmed")} · 높음 ${n("agents_high")} · 의심 ${n("agents_suspected")}`, `Confirmed ${n("agents_confirmed")} · High ${n("agents_high")} · Suspected ${n("agents_suspected")}`) : none));
@@ -758,6 +815,7 @@
             onOpen: failed && !security ? only("sre") : security && !failed ? only("sec") : undefined,
           },
           { label: ovResTx("중지됨", "Stopped"), value: c.stopped, unit, note: c.stopped ? ovResTx("의도한 중지인지 확인하세요", "Check that it was on purpose") : "", onOpen: c.stopped ? only("stopped") : undefined },
+          ...(c.delayed ? [{ label: ovResTx("수집 지연", "Late"), value: c.delayed, unit, alert: true, note: ovResTx("지금 상태와 다를 수 있습니다", "The state may have changed"), onOpen: only("delayed") }] : []),
           { label: ovResTx("상태 미수집", "State not collected"), value: c.uncollected, unit, note: ovResTx("정상으로 세지 않습니다", "Not counted as normal"), onOpen: c.uncollected ? only("uncollected") : undefined },
           { label: ovResTx("전체", "All"), value: c.all, unit, note: liveResState.lastObservedAt ? ovResTx(`마지막 변경 ${ovHumanize.timestamp(liveResState.lastObservedAt)}`, `Last change ${ovHumanize.timestamp(liveResState.lastObservedAt)}`) : "", onOpen: only("all") },
         ]));

@@ -23,7 +23,7 @@ const MAX_INCLUDE_DEPTH: usize = 8;
 
 const LOCKED_CORE_PANELS: [&str; 3] = ["audit", "dashboard", "settings-general"];
 
-const ALL_PANELS: [&str; 72] = [
+const ALL_PANELS: [&str; 73] = [
     // Overview (7)
     "dashboard",
     "resources",
@@ -32,9 +32,10 @@ const ALL_PANELS: [&str; 72] = [
     "verticals",
     "cost-governance",
     "llm-cost",
-    // Operations (15)
+    // Operations (16)
     "live",
     "gpu",
+    "change-history",
     "incidents",
     "code-security",
     "vulnerability-risk",

@@ -697,6 +697,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
             let panel = match seg {
                 "live" => Some("live"),
                 "gpu" => Some("gpu"),
+                "change-history" => Some("change-history"),
                 "incidents" => Some("incidents"),
                 "code-security" => Some("code-security"),
                 "vulnerability-risk" => Some("vulnerability-risk"),
@@ -894,7 +895,7 @@ mod tests {
     fn unscoped_enables_every_panel() {
         let p = StencilPolicy::unscoped();
         assert!(!p.active);
-        assert_eq!(p.enabled_panels.len(), 72);
+        assert_eq!(p.enabled_panels.len(), 73);
         assert!(p.disabled_panels.is_empty());
         assert!(p.is_panel_enabled("labs"));
         assert!(p.is_panel_enabled("agent-gateway"));
@@ -957,7 +958,7 @@ mod tests {
             },
         )?;
         assert!(narrowed.active);
-        assert_eq!(narrowed.enabled_panels.len(), 26);
+        assert_eq!(narrowed.enabled_panels.len(), 27);
         assert!(!narrowed.is_panel_enabled("cost-governance"));
         Ok(())
     }

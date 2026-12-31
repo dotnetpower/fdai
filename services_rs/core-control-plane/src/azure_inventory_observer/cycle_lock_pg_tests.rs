@@ -66,7 +66,7 @@ impl TempDb {
     }
 
     async fn hold_lock(&self) -> CycleLock {
-        CycleLock::try_acquire(&self.dsn)
+        CycleLock::try_acquire(&self.dsn, super::CYCLE_LOCK)
             .await
             .expect("lock query")
             .expect("lock is free")

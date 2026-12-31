@@ -151,13 +151,14 @@
             <div class="fdisc-live"><h3 data-fdisc="feedTitle"></h3><ul data-fdisc="feed"></ul></div>
           </div>
         </div>
-        <div class="fdisc-foot"><span data-fdisc="note"></span><a class="cs-btn" data-fdisc="setup" href="/governance/rules?tab=watch" hidden>${label("탐지에 필요한 설정 하기", "Set up what detection needs")}</a><button type="button" class="cs-btn" data-fdisc="go"></button></div>
+        <div class="fdisc-foot"><span data-fdisc="note"></span><a class="cs-btn" data-fdisc="past" href="/operations/change-history" hidden>${label("지난 변경 기록 채우기", "Fill in past changes")}</a><a class="cs-btn" data-fdisc="setup" href="/governance/rules?tab=watch" hidden>${label("탐지에 필요한 설정 하기", "Set up what detection needs")}</a><button type="button" class="cs-btn" data-fdisc="go"></button></div>
         <div class="fdisc-tip" data-fdisc="tip" hidden></div><div class="fdisc-say" data-fdisc="say" aria-live="polite" aria-atomic="true"></div>`;
       rows.clear();
       feedKey = "";
       if (detail) detail.drawn = "";
       $("small").addEventListener("click", leave);
       $("setup").addEventListener("click", leave);
+      $("past").addEventListener("click", leave);
       $("go").addEventListener("click", () => {
         const done = isDone();
         leave();
@@ -559,6 +560,7 @@
       put($("go"), done ? tUi("대시보드 열기", "Open the dashboard") : tUi("대시보드 먼저 보기", "See the dashboard first"));
       $("go").classList.toggle("is-main", done);
       $("setup").hidden = !done;
+      $("past").hidden = !done;
       const problem = done ? "" : board.problem;
       $("problem").hidden = !problem;
       put($("problem"), problem ? problemWords(problem) : "");

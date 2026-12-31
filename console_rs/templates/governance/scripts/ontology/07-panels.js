@@ -29,12 +29,13 @@
           const hits = bad3.items.filter((i) => i.origin !== "incident"), bad = bad3.total > bad3.items.length ? bad3.total : hits.length, linked = new Set(links.map((l) => l.node.id)).size;
           const changes = notes.filter((l) => l.node.object_type === "Change").length;
           return {
-            badge: bad ? { text: broken(bad), tone: "sre" } : undefined,
+            checked: { label: T("마지막 확인", "Last read"), at: rec.observed_at || "" },
+            badge: bad ? { text: broken(bad), tone: "sre" } : rec.stale ? { text: T("수집 지연", "Collection delayed"), tone: "neutral" } : undefined,
             summary: [T(`리소스 ${N(linked)}개와 연결되어 있습니다.`, `Linked to ${N(linked)} ${linked === 1 ? "resource" : "resources"}.`), bad ? T(`위반한 규칙이 ${N(bad)}건 있습니다.`, `${broken(bad)}.`) : gov.evaluated ? T("위반한 규칙은 없습니다.", "No rule is violated.") : T("아직 규칙으로 점검하지 않았습니다.", "No rule has checked it yet."), rec.stale && seen ? T(`상태는 ${seen}에 읽은 값이라 지금과 다를 수 있습니다.`, `The state was read ${seen} and may have changed.`) : ""].filter(Boolean).join(" "),
             facts: [
-              [T("실행 상태", "State"), state || null, T("Azure가 알려 주지 않는 유형입니다", "Azure does not report it for this type")],
+              [T("실행 상태", "State"), state && rec.stale ? T(`${state} (마지막으로 읽은 값)`, `${state} (last read)`) : state || null, T("Azure가 알려 주지 않는 유형입니다", "Azure does not report it for this type")],
               [T("배포 상태", "Provisioning"), govStateKo(rec.provisioning?.value) || null, T("읽은 값이 없습니다", "No value was read")],
-              [T("마지막 확인", "Last read"), rec.observed_at ? hTimestamp(rec.observed_at) : null, T("읽은 시각이 없습니다", "No time was recorded")],
+              [T("마지막 확인", "Last read"), rec.observed_at ? window.fdaiV1Humanize.timestamp(rec.observed_at) : null, T("읽은 시각이 없습니다", "No time was recorded")],
               [T("위치", "Region"), r.location || null, T("위치가 없는 유형입니다", "This type has no region")],
               [T("연결된 리소스", "Linked resources"), T(`들어옴 ${links.filter((l) => l.dir === "in").length} · 나감 ${links.filter((l) => l.dir === "out").length}`, `${links.filter((l) => l.dir === "in").length} in, ${links.filter((l) => l.dir === "out").length} out`)],
               [T("변경 기록", "Changes"), cnt(changes)],
@@ -57,11 +58,14 @@
           };
         };
         const base = { id: n.id, title: nameOf(n), meta: typeOf(n), targets: [{ name: nameOf(n), type: n.resource_type, icon: safeAssetPath(iconOf(n)), sub: typeOf(n), ref: n.id }], refs: [[T("리소스 ID", "Resource ID"), n.id]], context: { entity_kind: "azure_resource" } };
-        openPanel({ ...base, summary: T("연결과 상태를 불러오고 있습니다.", "Loading its links and state."), load: () => Promise.all([
+        const read = () => Promise.all([
           get(`${API}/instances/explore?depth=1&limit=200&activity_limit=1&root=${enc(n.id)}`),
           askItems({ resource_id: n.id, limit: 100 }), ask("lineage/reads", { resource_id: n.id, limit: 30 }),
           R().sections(n.id, { identity }),
-        ]).then(build), pending: [T("내용", "Content"), ...R().pending(identity)] }, trigger);
+        ]);
+        const mark = ([d, bad]) => JSON.stringify([{ ...d.recorded_state, observed_at: "", freshness_seconds: 0 }, d.nodes, d.edges || d.links, bad.total]);
+        let shown = "";
+        openPanel({ ...base, checked: { label: T("마지막 확인", "Last read"), at: "" }, summary: T("연결과 상태를 불러오고 있습니다.", "Loading its links and state."), load: () => read().then((got) => { shown = mark(got); return build(got); }), again: () => read().then((got) => { if (mark(got) === shown) return null; shown = mark(got); return build(got); }), pending: [T("내용", "Content"), ...R().pending(identity)] }, trigger);
       }
 
       // The details of a right, with the violations of rules about it.

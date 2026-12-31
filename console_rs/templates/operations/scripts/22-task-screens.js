@@ -934,7 +934,7 @@
       "memory pressure": ["메모리 부족", "Memory is short"], "vram pressure": ["메모리 부족", "Memory is short"], "thermal throttling": ["온도가 높아 느려짐", "Slowed down by heat"], "power throttling": ["전력 제한으로 느려짐", "Slowed down by the power limit"], "high utilization": ["사용률이 높음", "Utilization is high"],
     };
     const GPU_STATES = {
-      ok: ["live", ["정상", "Normal"]], alert: ["sre", ["확인 필요", "Needs a look"]], off: ["neutral", ["꺼짐", "Off"]], old: ["neutral", TASK_OLD_TEXT], unread: ["neutral", ["수집 안 됨", "Not collected"]],
+      ok: ["live", ["정상", "Normal"]], alert: ["sre", ["확인 필요", "Needs a look"]], off: ["neutral", ["꺼짐", "Off"]], old: ["neutral", TASK_OLD_TEXT], unread: ["neutral", ["수집 안 됨", "Not collected"]], late: ["neutral", ["수집 지연", "Collection delayed"]],
     };
 
     function readGpu(n, assess, cves) {
@@ -952,7 +952,7 @@
         vram !== null && vram >= GPU_VRAM_LIMIT ? opsTx(`메모리를 ${Math.round(vram)}% 쓰고 있음`, `${Math.round(vram)}% of the memory is in use`) : "",
         use !== null && use >= GPU_USE_LIMIT ? opsTx(`사용률 ${Math.round(use)}%`, `Utilization ${Math.round(use)}%`) : "",
       ].filter(Boolean);
-      const key = off ? "off" : old ? "old" : !measured ? "unread" : problems.length ? "alert" : "ok";
+      const key = off && n.state_late ? "late" : off ? "off" : old ? "old" : !measured ? "unread" : problems.length ? "alert" : "ok";
       const ref = String(n.resource_ref || "");
       const local = /host\/local|localhost/i.test(ref);
       const model = String(n.model || "").replace(` (${n.vm_size})`, "").trim() || opsTx("모델 기록 없음", "Model not recorded");
@@ -1021,6 +1021,7 @@
         ok: [opsTx("문제 없이 측정되고 있습니다.", "It is measured, and nothing is wrong.")],
         alert: row.problems.map((p) => `${p}.`),
         off: [opsTx("가상 머신이 꺼져 있어 지금은 GPU를 쓰지 않습니다.", "The virtual machine is off, so the GPU is not in use.")],
+        late: [opsTx("가상 머신은 꺼진 상태로 기록되어 있지만, 한동안 Azure에서 상태를 읽지 못했습니다. 지금은 다를 수 있습니다.", "The virtual machine is recorded as off, but its state could not be read from Azure for a while. It may have changed.")],
         old: [opsTx(`마지막 측정이 ${taskAgo(row.ms)}입니다. 지금 상태는 알 수 없습니다.`, `The last measurement was ${taskAgo(row.ms)}. The current state is unknown.`)],
         unread: [opsTx("GPU 지표 수집기가 연결되지 않아 지금 상태를 알 수 없습니다.", "The GPU metric collector is not connected, so the current state is unknown.")],
       }[row.key];
@@ -1028,6 +1029,7 @@
         alert: [opsTx("이 GPU를 쓰는 작업과 최근 추세를 확인하세요.", "Check the work that uses this GPU and its recent trend.")],
         off: [opsTx("더 쓰지 않으면 삭제를 검토하세요. 꺼져 있어도 디스크 요금은 나갑니다.", "If it is no longer needed, consider deleting it. Its disks are billed even while it is off.")],
         old: [opsTx("이 장비가 켜져 있고 지표 수집기가 실행 중인지 확인하세요.", "Check that this machine is on and that its metric collector is running.")],
+        late: [opsTx("수집 설정에서 이 구독을 읽지 못하는 이유를 확인하세요.", "Check in the collection settings why this subscription cannot be read.")],
         unread: [opsTx("지표 수집기(dcgm-exporter)를 연결하세요.", "Connect the metric collector (dcgm-exporter).")],
       }[row.key] || [];
       const total = Number(cves.total_cves || 0);
@@ -1043,6 +1045,7 @@
           n.vm_size ? [opsTx("VM 크기", "VM size"), `${n.vm_size}${n.os_type ? ` (${n.os_type})` : ""}`] : null,
           row.place ? [opsTx("위치", "Location"), row.place] : null,
           [opsTx("마지막 측정", "Last measured"), taskWhen(row.ms)],
+          n.state_checked_at ? [opsTx("마지막 상태 확인", "State last read"), taskWhen(taskMs(n.state_checked_at))] : null,
           row.vram !== null ? [opsTx("메모리", "Memory"), `${Math.round(row.vram)}%${n.memory_total_mib ? ` (${(n.memory_used_mib / 1024).toFixed(1)} / ${(n.memory_total_mib / 1024).toFixed(1)} GiB)` : ""}`] : null,
           row.use !== null ? [opsTx("사용률", "Utilization"), `${Math.round(row.use)}%`] : null,
           row.temp !== null ? [opsTx("온도", "Temperature"), `${Math.round(row.temp)}°C`] : null,
@@ -1079,7 +1082,7 @@
       read: (d) => {
         const cves = d.nvidia_driver_cve_summary || null;
         const assess = new Map((cves?.node_assessments || []).map((a) => [String(a.gpu_id), a]));
-        const order = ["alert", "ok", "unread", "off", "old"];
+        const order = ["alert", "ok", "late", "unread", "off", "old"];
         return (d.nodes || []).map((n) => readGpu(n, assess.get(String(n.gpu_id || n.key || "")) || null, cves)).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
       },
       source: (rows) => rows.filter((row) => matchesSub(row.sub)),

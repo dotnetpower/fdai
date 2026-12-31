@@ -486,6 +486,44 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
     alerts
 }
 
+const LATE_AFTER_MS: i64 = 60 * 60 * 1_000;
+/// So few late alerts are easier to read one by one.
+const FEW_LATE: usize = 3;
+
+/// One message about what changed while nobody read the changes.
+fn calm_late_alerts(
+    late: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal>,
+) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+    if late.len() <= FEW_LATE {
+        return late;
+    }
+    let count = late.len();
+    let critical = late.iter().filter(|one| one.severity == "critical").count();
+    let (mut ko, mut en) = (Vec::new(), Vec::new());
+    let mut first: Vec<_> = late.iter().collect();
+    first.sort_by_key(|one| one.severity != "critical");
+    for one in first.iter().take(5) {
+        ko.push(one.korean.as_ref().map_or(one.title.as_str(), |(title, _)| title.as_str()));
+        en.push(one.title.as_str());
+    }
+    let keys: Vec<&str> = late.iter().map(|one| one.dedup_key.as_str()).collect();
+    let scopes: BTreeSet<&str> = late.iter().map(|one| one.scope.as_str()).collect();
+    vec![crate::realtime_admin_alert_bridge::AdminAlertSignal {
+        dedup_key: format!("arm-delta-late:{}", &sha256_hex(keys.join("\n").as_bytes())[..16]),
+        source: String::from("azure_inventory_observer"),
+        severity: String::from(if critical > 0 { "critical" } else { "high" }),
+        scope: if scopes.len() == 1 { late[0].scope.clone() } else { String::new() },
+        title: format!("{count} important resource changes while FDAI did not read"),
+        body: format!("{critical} of them are critical | {} | The change history in the Console has each of them", en.join(" | ")),
+        korean: Some((
+            format!("FDAI가 읽지 못한 동안 바뀐 중요한 리소스 {count}건"),
+            format!("그중 위험이 큰 변경 {critical}건 | {} | 하나하나의 내용은 콘솔의 변경 기록에 있습니다", ko.join(" | ")),
+        )),
+        recommended_action: String::from("review_what_changed_while_stopped"),
+        requires_hil_approval: false,
+    }]
+}
+
 /// Ends the findings and alerts about unapproved changes where nobody manages changes here. An earlier
 /// version reported every change of such an installation.
 pub(super) async fn end_unauthorized_changes_without_change_management(pg_cfg: &PgConnectionConfig) {
@@ -563,7 +601,11 @@ pub(super) async fn persist_arg_delta_changes(
         }
     };
     let is_new = |ch: &ParsedArmDeltaChange| unknown.contains(&deterministic_arg_change_node_id(ch));
-    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed, is_new, &mutes);
+    // Azure shows a change after a few minutes. What is older was read after a stop, and then many are due at once.
+    let late_before = parse_iso8601_utc_ms(now_iso).unwrap_or_default() - LATE_AFTER_MS;
+    let is_late = |ch: &ParsedArmDeltaChange| parse_iso8601_utc_ms(&ch.change_time_iso).is_some_and(|at| at < late_before);
+    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed, |ch| is_new(ch) && !is_late(ch), &mutes);
+    delta_alerts.extend(calm_late_alerts(build_admin_alerts_from_arg_deltas(&parsed, |ch| is_new(ch) && is_late(ch), &mutes)));
     if overflow_count > 0 {
         delta_alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
             dedup_key: String::from("arm-delta:overflow"),
@@ -1822,5 +1864,28 @@ use super::*;
             assert_eq!(stored, [["p1", "medium", "false"], ["p2", "high", "-"], ["p3", "high", "-"]]);
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod late_tests {
+    use super::*;
+
+    #[test]
+    fn many_late_changes_are_one_message_and_few_stay_apart() {
+        let row = |i: usize| {
+            json!({ "changeType": "Update", "changeTime": format!("2026-12-26T0{i}:00:00Z"), "changes": { "properties.securityRules": { "newValue": "x" } },
+                "targetResourceId": format!("/subscriptions/s-0000000000/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/n{i}") })
+        };
+        let late = |count: usize| {
+            let rows: Vec<Value> = (0..count).map(row).collect();
+            let parsed = parse_arg_delta_change_rows(&rows, "2026-12-27T00:00:00Z");
+            calm_late_alerts(build_admin_alerts_from_arg_deltas(&parsed, |_| true, &ActiveMutes::default()))
+        };
+        assert_eq!(late(3).len(), 3);
+        let one = late(9);
+        assert_eq!(one.len(), 1);
+        assert!(one[0].title.starts_with("9 important"), "{}", one[0].title);
+        assert!(one[0].korean.as_ref().is_some_and(|(title, body)| title.contains("9건") && body.contains("n0")));
     }
 }

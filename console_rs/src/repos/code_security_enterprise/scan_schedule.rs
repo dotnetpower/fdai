@@ -86,6 +86,9 @@ pub(super) async fn run_due_scans(
     }
     let mut saved = 0;
     for repo_id in due {
+        if !super::one_worker::works_here() {
+            break;
+        }
         last_try.insert(repo_id.clone(), now_s);
         let request = TriggerScanRequest {
             repo_id: repo_id.clone(),
@@ -126,6 +129,10 @@ pub fn spawn_code_scan_schedule_worker(repo_root: PathBuf, db: DbHandle) {
         interval.tick().await;
         loop {
             interval.tick().await;
+            // The Console that keeps the vulnerability lists scans, so that a repository is scanned once.
+            if !super::one_worker::works_here() {
+                continue;
+            }
             run_due_scans(&db, &repo_root, &mut last_try, now_epoch_s()).await;
         }
     });

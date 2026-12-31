@@ -170,7 +170,7 @@
       ["Teams의 워크플로 앱에서 내 워크플로를 열고, 이 워크플로의 ··· 메뉴에서 켜기를 누르세요.", "Open the Workflows app in Teams, find this workflow and choose Turn on in its ... menu."]],
     [/\b(?:http[ _])?40[13]\b|unauthori[sz]ed|forbidden|AuthorizationFailed/i,
       ["Teams가 이 주소로 보내는 것을 거부했습니다.", "Teams refused a message to this address."],
-      ["주소 끝이 잘렸거나 로그인이 필요한 템플릿으로 만든 주소입니다. '채널에 웹후크 경고 보내기'로 주소를 새로 만들어 모두 붙여넣으세요.", "The end of the address is missing, or its template needs a sign-in. Create a new address with 'Send webhook alerts to a channel' and paste all of it."]],
+      ["주소 끝이 잘렸거나 로그인이 필요한 템플릿으로 만든 주소입니다. 설명이 '누구나'로 시작하는 '채널에 웹후크 알림 보내기'로 주소를 새로 만들어 모두 붙여넣으세요.", "The end of the address is missing, or its template needs a sign-in. Create a new address with 'Send webhook alerts to a channel', whose description says anyone, and paste all of it."]],
     [/\b(?:http[ _])?(?:404|410)\b|not ?found/i,
       ["이 주소의 Teams 워크플로를 찾을 수 없습니다.", "The Teams workflow of this address was not found."],
       ["워크플로가 삭제됐거나 만든 사람이 조직을 떠났을 수 있습니다. 주소를 새로 만들어 저장하세요.", "The workflow may be deleted, or its owner may have left. Create a new address and save it."]],

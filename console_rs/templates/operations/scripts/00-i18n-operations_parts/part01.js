@@ -1900,7 +1900,7 @@
     "모든 기록": "All logs",
     "모든 심각도": "All severities",
     "로그인 기록": "Sign-in log",
-    "변경 기록": "Change log",
+    "변경 기록": "Change history",
     "같은 종류를 한 줄로 모아 보기": "Show the same kind as one line",
     "Key Vault 리소스 로그 사용": "Resource logs in Key Vault",
     "Key Vault 비밀 만료일 설정": "Expiration date on Key Vault secrets",

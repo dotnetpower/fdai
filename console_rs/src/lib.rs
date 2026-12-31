@@ -19,7 +19,9 @@ pub mod code_security_source;
 pub mod db;
 mod directory_search;
 mod db_size_history;
+mod running_jobs;
 mod shared_reads;
+pub mod shared_work;
 pub mod domain_inline_assets;
 pub mod domains;
 mod error_page;
@@ -133,6 +135,8 @@ async fn record_live_pulse_history(payload: &serde_json::Value) {
         "audit_total": payload.get("audit_total").cloned().unwrap_or(serde_json::Value::Null),
         "delta_audit": payload.get("delta_audit").and_then(serde_json::Value::as_i64).unwrap_or(0),
         "delta_watermark": payload.get("delta_watermark").and_then(serde_json::Value::as_i64).unwrap_or(0),
+        "inventory_version": payload.get("inventory_version").cloned().unwrap_or(serde_json::Value::Null),
+        "states_checked_epoch_ms": payload.get("states_checked_epoch_ms").cloned().unwrap_or(serde_json::Value::Null),
         "journal_watermark": payload.get("journal_watermark").cloned().unwrap_or(serde_json::Value::Null),
         "ontology_resources_total": payload.get("ontology_resources_total").cloned().unwrap_or(serde_json::Value::Null),
         "azure_resources_total": payload.get("azure_resources_total").cloned().unwrap_or(serde_json::Value::Null),
@@ -1545,7 +1549,7 @@ async fn sample_live_pulse(
         });
     }
     let t0 = Instant::now();
-    let (audit_agg, audit_last, res_agg, lin_last, inc_agg, hil_agg) = tokio::join!(
+    let (audit_agg, audit_last, res_agg, lin_last, inc_agg, hil_agg, state_reads) = tokio::join!(
         db.query_single_readonly(
             "SELECT count(*), COALESCE(max(seq), 0), \
              count(*) FILTER (WHERE action_kind = 'hil.requested'), \
@@ -1559,17 +1563,19 @@ async fn sample_live_pulse(
              FROM audit_log ORDER BY seq DESC LIMIT 1"
         ),
         db.query_single_readonly(
-            concat!("SELECT count(*), count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), ") FROM ontology_resource")
+            concat!("SELECT count(*), count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), COALESCE(sum(revision), 0) FROM ontology_resource")
         ),
         db.query_single_readonly(
             "SELECT watermark, subject_ref, mutation_kind, source_identity, \
              COALESCE(subject_type, ''), \
              EXTRACT(EPOCH FROM observed_at)::double precision, \
              to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM inventory_observation_journal ORDER BY watermark DESC LIMIT 20"
+             FROM inventory_observation_journal WHERE source_revision IS DISTINCT FROM 'filled' \
+             ORDER BY watermark DESC LIMIT 20"
         ),
         db.query_single_readonly(crate::repos::overview::INCIDENT_COUNTS_SQL),
         db.query_single_readonly(crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL),
+        crate::repos::overview::state_reads::StateReads::load(db),
     );
     let db_latency_ms = t0.elapsed().as_millis() as u64;
     let Ok(aa) = audit_agg else {
@@ -1599,6 +1605,12 @@ async fn sample_live_pulse(
         .ok()
         .and_then(|r| r.rows.into_iter().next())
         .unwrap_or_default();
+    let inventory_version = format!(
+        "{}.{}.{}",
+        cell_i64(&rr, 0).unwrap_or(0),
+        cell_i64(&rr, 2).unwrap_or(0),
+        state_reads.late_scopes()
+    );
     let lin_rows = lin_last.ok().map(|r| r.rows).unwrap_or_default();
     let recent_journal_events: Vec<serde_json::Value> = lin_rows
         .iter()
@@ -1660,6 +1672,10 @@ async fn sample_live_pulse(
         },
         "ontology_resources_total": cell_i64(&rr, 0).unwrap_or(0),
         "azure_resources_total": cell_i64(&rr, 1).unwrap_or(0),
+        // Changes with every stored change of a resource and when a subscription becomes late. The
+        // watermark can stay behind it: it is taken when a transaction begins.
+        "inventory_version": inventory_version,
+        "states_checked_epoch_ms": state_reads.oldest_read_epoch_ms(),
         "journal_watermark": journal_watermark,
         "delta_watermark": delta_watermark,
         "latest_lineage": {
@@ -1785,6 +1801,8 @@ fn compact_live_pulse_frame(payload: &serde_json::Value, tick: u64) -> serde_jso
         "tick": tick,
         "observed_epoch_ms": payload.get("observed_epoch_ms").cloned().unwrap_or(serde_json::Value::Null),
         "audit_latest_seq": payload.get("audit_latest_seq").cloned().unwrap_or(serde_json::Value::Null),
+        "inventory_version": payload.get("inventory_version").cloned().unwrap_or(serde_json::Value::Null),
+        "states_checked_epoch_ms": payload.get("states_checked_epoch_ms").cloned().unwrap_or(serde_json::Value::Null),
         "journal_watermark": payload.get("journal_watermark").cloned().unwrap_or(serde_json::Value::Null),
         "delta_audit": 0,
         "delta_watermark": 0,

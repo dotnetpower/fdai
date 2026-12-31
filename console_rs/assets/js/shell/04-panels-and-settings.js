@@ -5,7 +5,7 @@
   function initFloatingInspectors() {
     const GROUP_A = new Set([
       "rules", "ontology", "architecture", "workflow-builder", "documents", "promotion-gates",
-      "resources", "gpu", "code-security", "vulnerability-risk", "configuration-baselines", "detection-readiness", "processes", "scheduler-runs",
+      "resources", "gpu", "change-history", "code-security", "vulnerability-risk", "configuration-baselines", "detection-readiness", "processes", "scheduler-runs",
       "agents", "pantheon", "agent-activity", "skills", "capabilities", "conversation-assurance", "rca"
     ]);
     const GROUP_B = new Set(["hil-queue", "incidents"]);

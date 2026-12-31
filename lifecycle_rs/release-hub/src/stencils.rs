@@ -90,8 +90,9 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "verticals", path: "/overview/verticals", group: "overview", label: "Vertical outcomes", label_ko: "영역별 성과", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.2"] },
     PanelSpec { id: "cost-governance", path: "/overview/cost-governance", group: "overview", label: "Cost governance", label_ko: "비용 거버넌스", locked: false, workloads: &[], loops: &["cost-governance"], addons: &[], features: &["F09.1", "F09.2"] },
     PanelSpec { id: "llm-cost", path: "/overview/llm-cost", group: "overview", label: "AI model cost", label_ko: "AI 모델 비용", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F09.1"] },
-    // 2. Operations (운영 — 15 panels: 7 primary hubs + 8 internal subtabs)
+    // 2. Operations (운영 — 16 panels: 7 primary hubs + 9 internal subtabs)
     PanelSpec { id: "live", path: "/operations/live", group: "operations", label: "Live monitoring", label_ko: "실시간 모니터링", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F03.1"] },
+    PanelSpec { id: "change-history", path: "/operations/change-history", group: "operations", label: "Change history", label_ko: "변경 기록", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1"] },
     PanelSpec { id: "gpu", path: "/operations/gpu", group: "operations", label: "GPU status", label_ko: "GPU 현황", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.3"] },
     PanelSpec { id: "incidents", path: "/operations/incidents", group: "operations", label: "Incident response", label_ko: "장애 대응", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.1", "F08.1"] },
     PanelSpec { id: "code-security", path: "/operations/code-security", group: "operations", label: "Code security", label_ko: "코드 보안", locked: false, workloads: &[], loops: &["code-security"], addons: &[], features: &["F14.1"] },
@@ -1063,7 +1064,7 @@ mod tests {
         let st = ReleaseHubState::open_ephemeral();
         let catalog = stencil_catalog_payload(&st);
         let panels = catalog["panels"].as_array().expect("panels array");
-        assert_eq!(panels.len(), 72);
+        assert_eq!(panels.len(), 73);
         let presets = catalog["presets"].as_array().expect("presets array");
         let counts: Vec<(&str, usize)> = presets
             .iter()
@@ -1085,10 +1086,10 @@ mod tests {
         assert_eq!(
             counts,
             vec![
-                ("lite-observe-alert", 26),
-                ("standard-sre", 51),
-                ("full-enterprise", 66),
-                ("role-sre-agent", 29),
+                ("lite-observe-alert", 27),
+                ("standard-sre", 52),
+                ("full-enterprise", 67),
+                ("role-sre-agent", 30),
                 ("role-change-management", 24),
                 ("role-security-watch", 23),
                 ("role-finops-cost", 18),

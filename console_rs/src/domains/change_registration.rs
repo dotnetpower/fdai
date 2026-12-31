@@ -42,7 +42,7 @@ struct AlertChoice {
     mode: String,
 }
 
-fn answer(result: Result<serde_json::Value, Refusal>) -> Response {
+pub(super) fn answer(result: Result<serde_json::Value, Refusal>) -> Response {
     match result {
         Ok(saved) => fdai_http_runtime::json_no_store(StatusCode::OK, json!({ "saved": true, "data": saved })),
         Err((status, code)) => {
@@ -52,7 +52,7 @@ fn answer(result: Result<serde_json::Value, Refusal>) -> Response {
     }
 }
 
-async fn person(state: &AppState, headers: &HeaderMap, decides: bool) -> Result<MutationActor, Refusal> {
+pub(super) async fn person(state: &AppState, headers: &HeaderMap, decides: bool) -> Result<MutationActor, Refusal> {
     crate::domains::governance::validate_same_origin_mutation(headers).map_err(|_| (403, "other_site"))?;
     let policy = if decides { MutationAuthPolicy::deciding_approver() } else { MutationAuthPolicy::recorded_person() };
     let actor = verify_mutation_actor(headers, state.db.is_configured(), policy)
@@ -61,7 +61,7 @@ async fn person(state: &AppState, headers: &HeaderMap, decides: bool) -> Result<
     if state.db.is_configured() { Ok(actor) } else { Err((503, "console_may_not_write")) }
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }

@@ -59,6 +59,12 @@ test("names in Azure may look like codes, and other codes next to them are still
   const read = (readable) => comparePanel({ row: "", panel: `${LONG} ${readable}`, readable, names }).filter((f) => f.rule === "raw-code").map((f) => f.detail);
   assert.deepEqual(read("azurebackuprg_region_1 disk_one team_rg, 필수 태그 cost_center 없음, Required tag cost_center is missing, the cost_center tag"), []);
   assert.deepEqual(read("team_rg missing_tag"), ["internal code: missing_tag"]);
+
+  // Azure and policies put an ID into the names of the resources that they make.
+  const made = "events00aa-00000000-0000-4000-8000-000000000001";
+  const withId = (readable) => comparePanel({ row: "", panel: `${LONG} ${readable}`, readable, names: azureNames({ instances: [{ resource_name: made }] }) }).filter((f) => f.rule === "raw-code").length;
+  assert.equal(withId(`리소스 ${made}`), 0);
+  assert.equal(withId("정책 00000000-0000-4000-8000-000000000001"), 1, "the ID alone is still a code");
 });
 
 test("a row of one short word is named by that word, not by a part of another one", () => {

@@ -1291,6 +1291,13 @@
     window.addEventListener("fdai:live-pulse", (ev) => {
       if (ev && ev.detail) handleLivePulse(ev.detail);
     });
+    // The GPU screen says whether each machine runs.
+    document.addEventListener("DOMContentLoaded", () => window.FdaiFresh?.on(async () => {
+      if (activePanelId() !== "gpu") return true;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return false;
+      await probeActivePanelApi("gpu", { fromPulse: true });
+      return true;
+    }));
     window.addEventListener("load", () => {
       if (window.fdaiV1Live && typeof window.fdaiV1Live.onPulse === "function") {
         window.fdaiV1Live.onPulse(handleLivePulse);

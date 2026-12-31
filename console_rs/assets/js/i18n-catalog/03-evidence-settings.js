@@ -1174,6 +1174,8 @@
   "작업 이력 검색": "Search activity history",
   "작업 중지": "Stop job",
   "작업 중지됨": "Job stopped",
+  "결과 확인 필요": "Check the result",
+  "AKS 연결": "AKS connection",
   "작업 흐름": "Trajectory",
   "작업 흐름 맵 (Trajectory Map)": "Trajectory Map",
   "작업 흐름 목록": "Trajectory list",

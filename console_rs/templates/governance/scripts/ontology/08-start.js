@@ -172,9 +172,16 @@
         refresh(force) { if (!cv || !active()) return; if (force) { kept.clear(); if (ox.net) ox.net.at = 0; show(); } else report(panelStates.get("ontology") || "loading"); },
         // New data came in: the relations are read again without a jump of the picture.
         async pulse() {
-          if (!cv || ox.tab !== "resource" || !ox.net || ox.net.at > Date.now() - STALE || ox.pulsing) return;
+          if (!cv || ox.tab !== "resource" || !ox.net) return true;
+          if (ox.pulsing || isGovInteractionBlockedForPulse()) return false; // asked again with the next pulse
           ox.pulsing = true;
-          try { const net = indexGraph(await get(`${API}/relations`)); if (ox.tab !== "resource" || isGovInteractionBlockedForPulse() || !net.byId.has(ox.item) && ox.item !== "*") return; ox.net = net; report("measured"); drawRelations(resourceSource, { fit: false, hold: ox.item }); tools(); } catch { /* the next pulse tries again */ } finally { ox.pulsing = false; }
+          try {
+            const net = indexGraph(await get(`${API}/relations?version=${enc(window.FdaiFresh.version().slice(0, 200))}`));
+            if (isGovInteractionBlockedForPulse()) return false;
+            if (ox.tab !== "resource" || !net.byId.has(ox.item) && ox.item !== "*") return true;
+            ox.net = net; report("measured"); drawRelations(resourceSource, { fit: false, hold: ox.item }); tools();
+            return true;
+          } catch { return false; } finally { ox.pulsing = false; }
         },
         title: () => (ox.tab === "resource" ? ox.net?.byId.has(ox.item) && nameOf(ox.net.byId.get(ox.item)) : ox.tab === "concept" ? cname(ox.concept) : ox.one && ruleName(ox.one.rule)) || "",
       };

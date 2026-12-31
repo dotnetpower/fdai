@@ -711,6 +711,7 @@ impl AzureInventoryObserverState {
         if !self.config.enabled || self.config.database_url.is_none() {
             return;
         }
+        self.spawn_state_watch();
         let state = self.clone();
         let fast_interval = Duration::from_secs(self.config.fast_interval_secs);
         let deep_interval = Duration::from_secs(self.config.interval_secs);
@@ -1587,6 +1588,19 @@ fn project_part(
     (part, link)
 }
 
+/// Digest that shows whether what Azure returned for a resource changed.
+pub(super) fn raw_props_digest(stored_props: &Value, zones: Option<&Value>, principal: Option<&str>) -> String {
+    // Hash the zones and the principal too, so a stored row without them is refreshed.
+    match (zones, principal) {
+        (None, None) => serde_json::to_vec(stored_props),
+        (Some(zones), None) => serde_json::to_vec(&(stored_props, zones)),
+        _ => serde_json::to_vec(&(stored_props, zones, principal)),
+    }
+    .ok()
+    .map(|bytes| sha256_hex(&bytes))
+    .unwrap_or_default()
+}
+
 /// Project one raw Azure Resource Graph row (`ResourceContainers`, `Resources`, or `AuthorizationResources`)
 /// into one or more CSP-neutral `ProjectedResource` records (including nested VNet subnets).
 #[must_use]
@@ -1713,15 +1727,7 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         inner.entry(vk).or_insert(vv);
     }
 
-    // Hash the zones and the principal too, so a stored row without them is refreshed.
-    let raw_props_sha256 = match (&zones, principal) {
-        (None, None) => serde_json::to_vec(&stored_props),
-        (Some(zones), None) => serde_json::to_vec(&(&stored_props, zones)),
-        _ => serde_json::to_vec(&(&stored_props, &zones, principal)),
-    }
-    .ok()
-    .map(|b| sha256_hex(&b))
-    .unwrap_or_default();
+    let raw_props_sha256 = raw_props_digest(&stored_props, zones.as_ref(), principal);
     if !raw_props_sha256.is_empty() {
         inner.insert(
             String::from("_raw_props_sha256"),
@@ -1981,4 +1987,7 @@ pub(super) struct ExistingRowMeta {
     pub(super) has_properties: bool,
     /// Whether Azure is deleting it.
     pub(super) being_deleted: bool,
+    pub(super) state: String,
+    /// The stored revision when the row was read. `None` when the row must not be compared by it.
+    pub(super) revision: Option<i64>,
 }

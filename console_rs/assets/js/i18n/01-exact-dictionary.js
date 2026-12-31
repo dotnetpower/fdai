@@ -750,6 +750,7 @@
     ["운영", "Operations"],
     ["실시간 모니터링", "Live Monitoring"],
     ["GPU 현황", "GPU Fleet"],
+    ["변경 기록", "Change history"],
     ["장애 대응", "Incident Response"],
     ["코드 보안", "Code Security"],
     ["취약점 · 노출 위험", "Vulnerabilities & Exposure Risk"],

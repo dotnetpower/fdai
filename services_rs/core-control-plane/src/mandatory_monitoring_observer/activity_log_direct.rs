@@ -192,12 +192,36 @@ pub(crate) type ReadPage<'s> = dyn Fn(String) -> SourceFuture<'s, Value> + Send 
 pub(crate) async fn read_events(
     get: &ReadPage<'_>,
     target: &DirectReadTarget,
-    (since_ms, now_ms): (i64, i64),
+    window: (i64, i64),
     per_call: Duration,
     deadline: Instant,
     keep: &mut (dyn FnMut(&Value) + Send),
 ) -> (DirectReadState, Option<i64>) {
     // The newest part has no upper end, so that a clock difference hides nothing.
+    read_parts(get, target, window, true, per_call, deadline, keep).await
+}
+
+/// Like [`read_events`] for a time that is over: nothing after its end is read.
+pub(crate) async fn read_past_events(
+    get: &ReadPage<'_>,
+    target: &DirectReadTarget,
+    window: (i64, i64),
+    per_call: Duration,
+    deadline: Instant,
+    keep: &mut (dyn FnMut(&Value) + Send),
+) -> (DirectReadState, Option<i64>) {
+    read_parts(get, target, window, false, per_call, deadline, keep).await
+}
+
+async fn read_parts(
+    get: &ReadPage<'_>,
+    target: &DirectReadTarget,
+    (since_ms, now_ms): (i64, i64),
+    has_open_end: bool,
+    per_call: Duration,
+    deadline: Instant,
+    keep: &mut (dyn FnMut(&Value) + Send),
+) -> (DirectReadState, Option<i64>) {
     let mut parts: Vec<(i64, i64)> = Vec::new();
     let mut from = since_ms;
     while from < now_ms {
@@ -209,7 +233,7 @@ pub(crate) async fn read_events(
     let mut read_through = None;
     let mut state = DirectReadState::Complete;
     while let Some((from, to)) = parts.pop() {
-        let window = (from, (to < now_ms).then_some(to));
+        let window = (from, (!has_open_end || to < now_ms).then_some(to));
         match read_pages(get, target, window, per_call, deadline, keep).await {
             DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
                 let middle = from + (to - from) / 2;

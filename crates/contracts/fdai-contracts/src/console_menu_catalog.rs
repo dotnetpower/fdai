@@ -765,10 +765,10 @@ mod tests {
     fn catalog_integrity_and_all_seven_edition_panel_counts() -> Result<(), String> {
         validate_catalog_integrity().map_err(|errs| errs.join("; "))?;
         let expected: [(&str, usize); 7] = [
-            (EDITION_LITE_ID, 26),
-            (EDITION_STANDARD_ID, 51),
-            (EDITION_ENTERPRISE_ID, 66),
-            (ROLE_SRE_AGENT_ID, 29),
+            (EDITION_LITE_ID, 27),
+            (EDITION_STANDARD_ID, 52),
+            (EDITION_ENTERPRISE_ID, 67),
+            (ROLE_SRE_AGENT_ID, 30),
             (ROLE_CHANGE_MANAGEMENT_ID, 24),
             (ROLE_SECURITY_WATCH_ID, 23),
             (ROLE_FINOPS_COST_ID, 18),

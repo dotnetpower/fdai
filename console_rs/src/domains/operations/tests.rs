@@ -43,8 +43,8 @@ async fn read_json(resp: Response) -> Result<Value, String> {
 }
 
 #[test]
-fn operations_registers_all_15_panels() {
-    assert_eq!(panel_ids().len(), 15);
+fn operations_registers_all_16_panels() {
+    assert_eq!(panel_ids().len(), 16);
     let mut unique = std::collections::BTreeSet::new();
     for panel in panel_ids() {
         assert!(unique.insert(*panel), "duplicate panel id: {panel}");
@@ -52,7 +52,7 @@ fn operations_registers_all_15_panels() {
 }
 
 #[tokio::test]
-async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<(), String> {
+async fn operations_page_renders_all_16_panels_without_legacy_links() -> Result<(), String> {
     let app = build_router(offline_state());
     let req = Request::builder()
         .uri("/operations")

@@ -1,7 +1,7 @@
 ---
 title: 실행 중인 소프트웨어의 취약점
 translation_of: running-software-vulnerabilities.md
-translation_source_sha: d6929034aeca061d6a285a622f29947c6a164e28
+translation_source_sha: 033c90cb007e2520e299d887ecbc2a1a600e745d
 translation_revised: 2026-12-31
 ---
 
@@ -33,6 +33,10 @@ Container Apps와 AKS에서는 Console이 동시에 여러 개 실행될 수 있
 - **내용으로 판단합니다.** 내려받은 시각이 달라도 내용이 같으면 같은 목록으로 보고 다시 비교하지 않습니다.
 - **기다리는 것은 0건이 아닙니다.** 목록이 없는 동안에는 "비교 대기"로 표시합니다. 목록 주소가 막혀 있으면 화면이 그 주소를 알려 주고
   설정으로 연결합니다.
+
+저장소를 정해진 때에 검사하는 일도 같은 Console이 합니다. 다른 정기 작업은 담당 표시(`shared_work`)를 따로 둡니다. 보고서 메일,
+저장소 문서, 대화 보관 기간, 로그인 기록, 외부 노출, AI 모델 속도 측정이 여기에 듭니다. 나머지 Console은 저장된 결과를 보여 줍니다.
+Microsoft, CISA, NVD의 공개 목록은 메모리에 두므로, 정기 갱신이 끝나면 Console마다 바로 다시 불러옵니다.
 
 ## 읽는 곳
 

@@ -910,11 +910,11 @@ pub(super) async fn fetch_supplementary_activities_in(
                        (EXTRACT(HOUR FROM effective_at AT TIME ZONE 'UTC')::int / 2), \
                        to_char(date_trunc('hour', effective_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                        FROM inventory_observation_journal \
-                       WHERE effective_at >= now() - interval '7 days'{journal_window} \
+                       WHERE effective_at >= now() - interval '7 days' AND source_revision IS DISTINCT FROM 'filled'{journal_window} \
                        ORDER BY effective_at DESC, watermark DESC \
                        LIMIT {}", SUPP_JOURNAL_ROWS.max(min_rows));
     let journal_cnt_sql = "SELECT count(*) FROM inventory_observation_journal \
-                           WHERE effective_at >= now() - interval '7 days'";
+                           WHERE effective_at >= now() - interval '7 days' AND source_revision IS DISTINCT FROM 'filled'";
     let ontology_sql = format!("SELECT id, \
                         COALESCE(object_type, 'Resource'), \
                         COALESCE(revision, 0), \

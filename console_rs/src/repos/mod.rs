@@ -5,6 +5,7 @@
 
 pub mod advisor;
 pub mod agents;
+pub mod change_history;
 pub mod change_registration;
 pub mod changes;
 pub mod chat;

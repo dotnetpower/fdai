@@ -479,6 +479,7 @@
             needs_attention: ["사전 조치 필요", "cs-badge tone-sre"],
             failed: ["실행 실패", "cs-badge tone-sec"],
             cancelled: ["작업 중지됨", "cs-badge tone-neutral"],
+            interrupted: ["결과 확인 필요", "cs-badge tone-sre"],
             bundle_ready_cluster_stopped: ["실행 준비됨 (클러스터 중지)", "cs-badge tone-neutral"],
             bundle_ready_to_apply: ["실행 준비됨", "cs-badge tone-live"],
           };
@@ -490,6 +491,7 @@
             needs_attention: "!",
             failed: "✕",
             cancelled: "■",
+            interrupted: "!",
           };
           const STEP_TONE = {
             completed: "cs-badge tone-live",
@@ -499,6 +501,7 @@
             needs_attention: "cs-badge tone-sre",
             failed: "cs-badge tone-sec",
             cancelled: "cs-badge tone-neutral",
+            interrupted: "cs-badge tone-sre",
           };
 
           let pollTimer = null;
@@ -569,7 +572,8 @@
               }
             }
 
-            resultSummary.textContent = execObj.verification_summary
+            resultSummary.textContent = (st === "interrupted" && window.FdaiParts.tx("작업하던 콘솔이 멈춰 결과를 알 수 없습니다. Azure에서 클러스터 상태를 확인한 뒤 다시 실행하세요.", "The Console that did this stopped, so the result is unknown. Check the cluster in Azure before you run it again."))
+              || execObj.verification_summary
               || (Array.isArray(execObj.preflight_notes) ? execObj.preflight_notes.join(" · ") : "")
               || `승인 번호: ${execObj.approval_id || "-"}`;
 

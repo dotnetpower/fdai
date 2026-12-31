@@ -400,6 +400,9 @@
          part: which part of the item this is, when several parts share its id and title,
          context: { entity_kind, event_type, actor, … } (what the chat is told about the item besides its name and facts),
          load: async (signal) => more of the fields above, pending: ["section title"],
+         again: async () => the fields that changed, or null. Called when the stored state of a resource changed. Lists
+                            replace the shown ones, and the reading position stays.
+         checked: { label, at }   the fact that says when the state was read. Its time follows the reads.
        }, trigger)
        A part without content is left out. While load runs its place shows a skeleton; when it fails the
        reader sees that and can try again. A late answer for another item is dropped.
@@ -412,6 +415,7 @@
       let deepLink = null;
       let docked = false;
       let dismissed = "";
+      let refresh = null;
 
       const backdrop = () => document.getElementById("fdaiDrawerBackdrop");
       const isOpen = () => Boolean(backdrop() && !backdrop().hidden);
@@ -420,6 +424,7 @@
         run += 1;
         if (abort) abort.abort();
         abort = null;
+        refresh = null;
       }
 
       const partsRoot = () => document.getElementById("fdaiPartsDrawer");
@@ -691,6 +696,8 @@
         if (next) blocks.push(next);
         const facts = factGrid(view.facts || [], view.title, refs);
         if (facts) blocks.push(section(tx("내용", "Details"), {}, facts));
+        const read = view.checked?.at && [...(facts?.querySelectorAll(".ov-dr-stat") || [])].find((row) => row.firstChild.textContent === view.checked.label);
+        if (read) read.lastChild.dataset.stateChecked = view.checked.at;
         (view.sections || []).forEach((s) => {
           if (!s) return;
           const kids = [text(s.text), s.facts ? factGrid(s.facts, view.title, refs) : null, (s.list || []).length ? placedList(s.list) : null, s.node || null].filter(Boolean);
@@ -817,6 +824,29 @@
             show(opts, "failed", fetchMore, err);
           }
         };
+        if (typeof opts.again === "function") {
+          refresh = async () => {
+            if (last[1] === "loading") return false;
+            const seen = last[0];
+            const more = await opts.again();
+            if (!current() || !more) return true;
+            if (last[0] !== seen) return false; // something else was drawn in the meantime
+            const top = body?.scrollTop;
+            const spots = () => [...root.querySelectorAll("a, button, summary")];
+            const at = spots().indexOf(document.activeElement);
+            const all = !root.querySelector(".ov-dr-stat-grid > .fp-more");
+            const view = { ...last[0] };
+            Object.entries(more).forEach(([k, v]) => { if (v !== undefined) view[k] = v; });
+            drawHead(view);
+            const ask = document.getElementById("fdaiDrawerAskChat");
+            if (ask && more.context) ask.dataset.askContext = JSON.stringify(more.context);
+            show(view, ...last.slice(1));
+            if (all) root.querySelector(".ov-dr-stat-grid > .fp-more")?.click();
+            if (at >= 0) spots()[at]?.focus({ preventScroll: true });
+            if (body) body.scrollTop = top;
+            return true;
+          };
+        }
         if (typeof opts.load === "function") fetchMore();
         else {
           show(opts, "");
@@ -878,7 +908,10 @@
         window.setTimeout(go, 300);
       }
 
-      return { open, isOpen, close, closeThen, onLink, syncLink, bindRow };
+      /** Reads the open item again. True when there is nothing left to do. */
+      const freshen = async () => (isOpen() && refresh ? refresh() : true);
+
+      return { open, isOpen, close, closeThen, onLink, syncLink, bindRow, freshen };
     })();
 
     return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, where, state, loading, failure, fetchJson, drawer };

@@ -1071,11 +1071,11 @@ pub fn classify_resource_status(
         "noncompliant" | "violated" | "exposed" | "quarantined" | "alert"
     ) {
         ("sec", "보안 이상", "tone-sec")
-    } else if matches!(
-        ps,
-        "succeeded" | "running" | "active" | "enabled" | "ready"
-    ) {
-        ("live", "정상 관측", "tone-live")
+    } else if is_moving_state(ps) {
+        ("moving", "변경 중", "tone-neutral")
+    } else if ps == "succeeded" && rt == "compute.vm" {
+        // Only the deployment was read, and that says nothing about whether the machine runs.
+        ("neutral", "상태 미수집", "tone-neutral")
     } else if object_type.eq_ignore_ascii_case("Resource") && ps.is_empty() {
         if is_stateless_arm_resource_type(&rt) {
             ("live", "정상 관측", "tone-live")
@@ -1130,7 +1130,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
     let status = filter.status.trim();
     if !status.is_empty() && !status.eq_ignore_ascii_case("all") {
         let eff_state = effective_resource_state_sql();
-        let stateless_ok = stateless_arm_collected_sql();
+        let status_is = |key: &str| format!("({} = '{key}')", state_reads::status_key_sql());
         let sec_cond = format!(
             "({eff_state} IN ('noncompliant', 'violated', 'exposed', 'quarantined', 'alert'))"
         );
@@ -1139,21 +1139,13 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
                 "{eff_state} IN ('failed', 'degraded', 'unhealthy')"
             )),
             "problem" => clauses.push(format!("{eff_state} IN {PROBLEM_STATES_SQL}")),
-            "stopped" | "disabled" | "deallocated" => clauses.push(format!(
-                "{eff_state} IN {STOPPED_STATES_SQL}"
-            )),
             "sec" => clauses.push(sec_cond),
-            "neutral" | "uncollected" | "unobserved" | "delayed" => clauses.push(format!(
-                "(object_type = 'Resource' \
-                 AND {eff_state} = '' \
-                 AND NOT {stateless_ok})"
-            )),
-            "stateless" => clauses.push(format!("({eff_state} = '' AND {stateless_ok})")),
-            "live" | "healthy" | "succeeded" => clauses.push(format!(
-                "({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') \
-                 OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert') \
-                     AND {eff_state} NOT IN {STOPPED_STATES_SQL}))"
-            )),
+            "stopped" | "disabled" | "deallocated" => clauses.push(status_is("stopped")),
+            "neutral" | "uncollected" | "unobserved" => clauses.push(status_is("neutral")),
+            "delayed" => clauses.push(status_is("delayed")),
+            "moving" => clauses.push(status_is("moving")),
+            "stateless" => clauses.push(status_is("stateless")),
+            "live" | "healthy" | "succeeded" => clauses.push(status_is("live")),
             _ => {}
         }
     }

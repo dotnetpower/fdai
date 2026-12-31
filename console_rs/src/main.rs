@@ -152,6 +152,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db_configured = state.db.is_configured();
     let settings_writes_allowed = state.db.settings_mutations_allowed();
     fdai_console_v1::domains::settings::spawn_status_code_log(state.clone());
+    fdai_console_v1::shared_work::spawn(state.db.clone());
     if db_configured {
         fdai_console_v1::spawn_live_pulse_recorder(state.db.clone());
         fdai_console_v1::resource_index::spawn_warmup(state.db.clone());
@@ -168,7 +169,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         state.db.clone(),
     );
     fdai_console_v1::repos::vulnerability_package::spawn_package_reader(state.workspace_root.clone(), state.db.clone());
-    fdai_console_v1::repos::operations::easm_live_poller::spawn_easm_live_poller_worker();
+    fdai_console_v1::repos::operations::easm_live_poller::spawn_easm_live_poller_worker(state.db.clone());
     fdai_console_v1::repos::operations::entra_log_monitor::spawn_entra_log_monitor_worker(
         state.db.clone(),
     );

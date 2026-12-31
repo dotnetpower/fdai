@@ -100,7 +100,7 @@ async fn load_existing(
     existing: &mut HashMap<String, ExistingRowMeta>,
 ) -> Result<(), String> {
     let sql = format!(
-        "SELECT id, properties::text, (updated_at > NOW() - INTERVAL '5 minutes') AS is_recent \
+        "SELECT id, properties::text, (updated_at > NOW() - INTERVAL '5 minutes') AS is_recent, revision::text \
          FROM ontology_resource WHERE object_type = 'Resource' AND ({filter}) \
            AND NOT starts_with(coalesce(properties->>'type', ''), '{}')",
         super::kubernetes_snapshot::TYPE_PREFIX
@@ -115,6 +115,8 @@ async fn load_existing(
             updated_recently: recent.is_some_and(|s| matches!(s, "t" | "true" | "TRUE" | "1")),
             has_properties: properties_were_read(&envelope),
             being_deleted: is_being_deleted(&envelope),
+            state: String::from(envelope["properties"]["state"].as_str().unwrap_or("")),
+            revision: row.get(3).and_then(|v| v.as_deref()).and_then(|v| v.trim().parse().ok()),
         };
         existing.insert(id.clone(), meta);
     }
@@ -782,6 +784,7 @@ pub(super) async fn persist_observed_rows(
     }
     load_existing(&mut client, &unscoped, &mut existing).await?;
     let known_scopes = scopes_read_before(&mut client, lane).await;
+    let newer_states = super::state_watch::recently_changed(&mut client, seed.started_ms).await;
 
     let now_ms = current_unix_ms();
     let stored_memory = DeletionMemory::load(&mut client, now_ms).await?;
@@ -816,6 +819,12 @@ pub(super) async fn persist_observed_rows(
                     && prev.being_deleted
                     && !is_being_deleted(&rec.envelope_json)
                 {
+                    continue;
+                }
+                // The lane that reads only states saw a change after this lane asked Azure, or just before,
+                // when Resource Graph can still return the state before it. The next cycle compares again.
+                let state = rec.envelope_json["properties"]["state"].as_str().unwrap_or("");
+                if prev.state != state && newer_states.contains(&rec.neutral_id) {
                     continue;
                 }
                 if prev.fingerprint != rec.compare_fingerprint {
@@ -1101,6 +1110,11 @@ pub(super) async fn persist_observed_rows(
                 let props_str = serde_json::to_string(&rec.envelope_json)
                     .map_err(|e| format!("json encode failed: {e}"))?;
                 let props_lit = pg_quote_literal(&props_str);
+                // Another writer changed the row since it was compared: the next cycle compares again.
+                let unchanged = existing
+                    .get(&rec.neutral_id)
+                    .and_then(|row| row.revision)
+                    .map_or_else(String::new, |revision| format!(" AND ontology_resource.revision = {revision}"));
                 let upsert_sql = format!(
                     "INSERT INTO ontology_resource (id, object_type, properties, revision, type_version, catalog_digest) \
                      VALUES ({id_lit}, 'Resource', {props_lit}::jsonb, 1, {tv_sql}, {cd_sql}) \
@@ -1110,7 +1124,7 @@ pub(super) async fn persist_observed_rows(
                        catalog_digest = COALESCE(EXCLUDED.catalog_digest, ontology_resource.catalog_digest), \
                        updated_at = NOW(), \
                        revision = ontology_resource.revision + 1 \
-                     WHERE ontology_resource.properties IS DISTINCT FROM EXCLUDED.properties"
+                     WHERE ontology_resource.properties IS DISTINCT FROM EXCLUDED.properties{unchanged}"
                 );
                 // A row that already says the same is no new observation.
                 if client.simple_query(&upsert_sql).await?.command_tag != "INSERT 0 0" {
@@ -1120,54 +1134,14 @@ pub(super) async fn persist_observed_rows(
                         &now_iso,
                         &run_rev,
                     ));
-                }
-                if matches!(
-                    rec.neutral_type.as_str(),
-                    "compute.vm" | "compute.vm-scale-set" | "postgresql-server" | "kubernetes-cluster"
-                    | "app-service" | "database.sql" | "network.application-gateway"
-                ) {
-                    let st_low = rec
-                        .envelope_json
-                        .pointer("/properties/state")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .to_ascii_lowercase();
-                    let st_low = st_low.strip_prefix("powerstate/").unwrap_or(&st_low);
-                    let is_told = st_low == "stopped"
-                        && crate::observation_campaign_resource_health::is_told_by_resource_health(&mut client, &rec.neutral_id).await;
-                    if is_told {
-                        // Resource Health already says that it stopped, and why.
-                    } else if matches!(st_low, "failed" | "degraded" | "unhealthy" | "stopped" | "error") {
-                        let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                            Some(&mut client),
-                            crate::operational_alert_dispatcher::OperationalAlertEvent {
-                                source: String::from("azure_inventory_observer"),
-                                alert_kind: String::from("resource_state_degraded"),
-                                severity: if st_low == "failed" || st_low == "unhealthy" {
-                                    crate::operational_alert_dispatcher::AlertSeverity::High
-                                } else {
-                                    crate::operational_alert_dispatcher::AlertSeverity::Medium
-                                },
-                                subscription_id: rec.scope_prefix.clone(),
-                                resource_id: rec.neutral_id.clone(),
-                                title: format!("Resource {} entered '{}' state", rec.neutral_type, st_low),
-                                summary: format!("30s inventory sync observed {} in state '{}'", rec.neutral_id, st_low),
-                                recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
-                                evidence_digest: format!("inv-state:{}:{}", &sha256_hex(rec.neutral_id.as_bytes())[..12], st_low),
-                                observed_at: now_iso.clone(),
-                            },
-                        )
-                        .await;
-                    } else if matches!(st_low, "running" | "succeeded" | "available" | "online") {
-                        let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
-                            Some(&mut client),
-                            "azure_inventory_observer",
-                            "resource_state_degraded",
-                            &rec.neutral_id,
-                        )
-                        .await;
-                    }
+                    super::state_watch::tell_resource_state(
+                        &mut client,
+                        &rec.neutral_id,
+                        &rec.neutral_type,
+                        &rec.scope_prefix,
+                        rec.envelope_json.pointer("/properties/state").and_then(Value::as_str).unwrap_or(""),
+                    )
+                    .await;
                 }
             }
 

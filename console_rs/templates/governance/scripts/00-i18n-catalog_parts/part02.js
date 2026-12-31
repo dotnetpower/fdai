@@ -306,6 +306,8 @@
     "리소스 데이터 계통": "Resource data lineage",
     "배포 완료": "Deployed",
     "중지됨 (할당 해제)": "Stopped (deallocated)",
+    "중지하는 중": "Stopping",
+    "시작 중": "Starting",
     "비정상": "Unhealthy",
     "사용 불가": "Unavailable",
     "변경 중": "Updating",

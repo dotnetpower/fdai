@@ -925,8 +925,9 @@
         }
         applyLivePulseToDashboard(payload);
 
-        const changed = Number(payload.delta_audit || 0) > 0 || Number(payload.delta_watermark || 0) > 0;
         const activePanel = resolveActivePanelId();
+        // A changed resource is drawn at once by ovFollowResources. This is about the other records.
+        const changed = Number(payload.delta_audit || 0) > 0 || (Number(payload.delta_watermark || 0) > 0 && !["dashboard", "resources"].includes(activePanel));
 
         // Never trigger full panel re-fetch/re-render while chat, inspector, drawer, modal, or input focus is active.
         if (isOverviewOverlayOrInputActive()) {
@@ -946,9 +947,7 @@
               return;
             }
           }
-          if (activePanel === "resources" && (resState.query || liveResState.offset > 0)) {
-            return;
-          }
+          if (activePanel === "resources") return;
           lastAutoRefreshAt = now;
           hydrateActivePanel(undefined, { force: true, silent: true, fromPulse: true });
         }
@@ -957,6 +956,23 @@
       window.addEventListener("fdai:live-pulse", (ev) => {
         if (ev && ev.detail) handleLivePulse(ev.detail);
       });
+
+      /** A state changed: draws the open screen again, also behind a detail panel or the chat, during a search
+          and on a later page. It waits only while someone is typing or choosing on this screen. */
+      async function ovFollowResources() {
+        const panel = resolveActivePanelId();
+        if (!["dashboard", "resources"].includes(panel)) return true;
+        if (dashPulsePaused || inFlightHydrateUrl) return false;
+        const at = document.activeElement;
+        const editing = at && at.closest?.(".panel-view") && (at.tagName === "SELECT" || (at.tagName === "INPUT" && !(at.id === "ovResSearch" && at.value.trim() === String(resState.query || "").trim())));
+        if (editing) return false;
+        const chart = panel === "dashboard" && typeof ovScatterGl !== "undefined" && ovScatterGl?.getStats?.();
+        dashKeepChart = Boolean(chart && (chart.userPinnedArchive || chart.zoom > 1.02));
+        const before = lastHydratedAt;
+        try { await hydrateActivePanel(panel, { force: true, silent: true, fromPulse: true }); } finally { dashKeepChart = false; }
+        return lastHydratedAt > before;
+      }
+      document.addEventListener("DOMContentLoaded", () => window.FdaiFresh?.on(ovFollowResources));
       window.addEventListener("fdai:sse-status", (ev) => {
         const st = String(ev?.detail?.status || ev?.detail?.state || "").toLowerCase();
         if (st === "reconnecting" || st === "error" || st === "closed" || st === "disconnected") {

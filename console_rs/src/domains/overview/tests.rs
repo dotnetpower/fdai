@@ -753,7 +753,8 @@ fn overview_repo_effective_resource_state_stateless_and_failed_stopped_filters()
         })
     };
     assert!(by_status("stateless").contains("authorization.role-assignment"));
-    assert!(!by_status("live").contains("authorization.role-assignment"));
+    assert!(by_status("stateless").contains("= 'stateless'"));
+    assert!(by_status("live").contains("= 'live'"));
 
     assert_eq!(
         overview_repo::classify_resource_status("Resource", "postgresql-server", "Stopped"),

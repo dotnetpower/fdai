@@ -1331,13 +1331,22 @@ fn escape_html_basic(s: &str) -> String {
 /// Evaluates all enabled schedules and executes any due items (`next_run_epoch_s <= now_s`).
 pub async fn run_due_schedules_once(db: &DbHandle, operator_url: &str, trust_easy_auth: bool) -> usize {
     let now_s = now_epoch_s();
+    // Another Console may have sent a report since this one last read the schedules, so its memory is no
+    // basis for a delivery.
+    if db.settings_mutations_allowed() && read_kv_json(db, REPORT_SCHEDULES_KV_KEY).await.is_none() {
+        return 0;
+    }
     let (mut schedules, _) = load_schedules(db).await;
     let mut executed = 0_usize;
-    let mut changed = false;
 
-    for sched in &mut schedules {
+    for at in 0..schedules.len() {
+        let sched = &mut schedules[at];
         if !sched.enabled || sched.next_run_epoch_s > now_s {
             continue;
+        }
+        // Another Console may have taken over during a slow delivery. Nobody gets a report twice.
+        if !crate::shared_work::is_mine() {
+            break;
         }
         if let Ok((receipt, _)) =
             execute_schedule_delivery(db, &ReportSource { operator_url, by: crate::operations_report::Reader::Schedule, trust_easy_auth }, sched, "scheduler", "system:report-scheduler").await
@@ -1360,20 +1369,12 @@ pub async fn run_due_schedules_once(db: &DbHandle, operator_url: &str, trust_eas
             sched.next_run_at_utc = format_utc_rfc3339(next_epoch);
             sched.updated_at_utc = format_utc_rfc3339(now_s);
             executed += 1;
-            changed = true;
+            // Saved after each delivery, so that a Console that takes over does not send this one again.
+            let idem = format!("sched-tick-{now_s}-{}", schedules[at].id);
+            if let Err(reason) = save_schedules(db, &schedules, "system:report-scheduler", "evidence.report_schedule.tick", &idem).await {
+                eprintln!("report schedule: the next time was not saved: {reason}");
+            }
         }
-    }
-
-    if changed {
-        let idem = format!("sched-tick-{now_s}");
-        let _ = save_schedules(
-            db,
-            &schedules,
-            "system:report-scheduler",
-            "evidence.report_schedule.tick",
-            &idem,
-        )
-        .await;
     }
     executed
 }

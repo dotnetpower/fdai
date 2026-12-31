@@ -137,6 +137,7 @@ test("an old GPU measurement is neither normal nor counted", () => {
   assert.equal(read1({ vram_pct: 91 }).key, "alert");
   assert.equal(read1({ collector_status: "stale", vram_pct: 91 }).key, "old");
   assert.equal(read1({ power_state: "VM deallocated" }).key, "off");
+  assert.equal(read1({ power_state: "VM deallocated", state_late: true }).key, "late");
   assert.equal(read1({ collector_status: "not-connected", vram_pct: null, utilization_pct: null }).key, "unread");
   const [measured, memory, look] = KO.figures("gpu", { nodes: [{ ...node, collector_status: "stale", vram_pct: 91 }] });
   assert.deepEqual([measured.value, memory.value, look.value], [0, null, null]);

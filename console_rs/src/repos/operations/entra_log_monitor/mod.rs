@@ -1668,6 +1668,14 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
     snapshot
 }
 
+/// How soon every Console shows a new result.
+const LOOK_EVERY: Duration = Duration::from_secs(20);
+
+fn is_newer(found: &Value, held: Option<&Value>) -> bool {
+    let at = |snapshot: &Value| snapshot["collected_at_utc"].as_str().and_then(parse_iso8601_utc_ms);
+    at(found) > held.and_then(at)
+}
+
 /// Spawns the periodic background Entra ID read-only log monitor worker.
 /// Skips live network polling if `FDAI_ENTRA_LOG_POLL_DISABLED=1` or running under `cfg(test)`.
 pub fn spawn_entra_log_monitor_worker(db: DbHandle) {
@@ -1676,10 +1684,18 @@ pub fn spawn_entra_log_monitor_worker(db: DbHandle) {
     }
     let interval_secs = configured_poll_interval_secs();
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+        let mut collected_at: Option<tokio::time::Instant> = None;
         loop {
-            ticker.tick().await;
-            let _ = collect_and_persist_entra_snapshot(&db, "7d").await;
+            tokio::time::sleep(LOOK_EVERY).await;
+            if !crate::shared_work::is_mine() {
+                // Another Console reads the logs. This one shows the same result.
+                if let Some(newer) = load_persisted_snapshot_from_db(&db).await.filter(|found| is_newer(found, read_cached_snapshot().as_ref())) {
+                    cache_snapshot(&newer);
+                }
+            } else if collected_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(interval_secs)) {
+                collected_at = Some(tokio::time::Instant::now());
+                let _ = collect_and_persist_entra_snapshot(&db, "7d").await;
+            }
         }
     });
 }

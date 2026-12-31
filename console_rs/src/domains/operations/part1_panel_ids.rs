@@ -9,8 +9,9 @@ use super::*;
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_OPERATIONS;
 
-pub(super) const PANELS: [&str; 15] = [
+pub(super) const PANELS: [&str; 16] = [
     "live",
+    "change-history",
     "gpu",
     "incidents",
     "code-security",
@@ -53,6 +54,11 @@ pub(super) const API_ENDPOINTS: &[&str] = &[
     "/api/v1/operations/gpu/driver-probe/dry-run",
     "/api/v1/operations/gpu/driver-probe/execute",
     "/api/v1/operations/gpu/driver-observations/ingest",
+    "/api/v1/operations/change-history",
+    "/api/v1/operations/change-history/changes",
+    "/api/v1/operations/change-history/start",
+    "/api/v1/operations/change-history/stop",
+    "/api/v1/operations/change-history/check",
     "/api/v1/operations/security",
     "/api/v1/operations/threat-map",
     "/api/v1/operations/baselines",

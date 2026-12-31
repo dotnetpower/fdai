@@ -68,7 +68,7 @@ async fn the_map_names_every_group_and_an_undecided_profile_is_no_ai_agent() {
     assert_eq!(facets["resource_groups"].as_array().map(Vec::len), Some(70));
     assert_eq!(facets["by_category"]["agent"], 1, "{facets}");
     assert_eq!(facets["by_category"]["aks"], 139, "{facets}");
-    assert!(all["data"]["status_counts"]["delayed"].is_null(), "a delay is not recorded");
+    assert!(all["data"]["status_counts"]["delayed"].is_null(), "nobody recorded when a state was read");
 
     assert_eq!(without_group["data"]["filtered_count"], 1, "{without_group}");
     let items = problems["data"]["items"].as_array().unwrap_or_else(|| panic!("{problems}"));
@@ -81,6 +81,62 @@ async fn the_map_names_every_group_and_an_undecided_profile_is_no_ai_agent() {
     assert_eq!((&facets["parts"], &unfolded["data"]["facets"]["parts"]), (&json!(1), &json!(1)));
     assert_eq!((map["data"]["total"].as_u64(), unfolded_map["data"]["total"].as_u64()), (Some(142), Some(143)));
     assert_eq!(items[0]["status"], "sre");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_state_that_was_not_read_lately_is_late_on_every_screen_and_a_changing_one_is_not_normal() {
+    let _products = PRODUCTS.lock().await;
+    let graph = TestGraph::create("resource_states", &[], &[]).await;
+    graph
+        .run(
+            "CREATE TABLE state_kv (key text, value jsonb, updated_at timestamptz); \
+             CREATE TABLE operational_state_transition_coverage (state_type text, complete boolean, \
+               recorded_at timestamptz); \
+             INSERT INTO ontology_resource (id, object_type, properties) \
+               SELECT format('%s/vm/%s', scope, name), 'Resource', jsonb_build_object('type', 'compute.vm', 'name', name, \
+                 'properties', jsonb_build_object('properties', jsonb_strip_nulls(jsonb_build_object( \
+                   'provisioningState', deployed, 'extended', CASE WHEN power IS NOT NULL THEN jsonb_build_object('instanceView', \
+                   jsonb_build_object('powerState', jsonb_build_object('code', 'PowerState/' || power))) END)))) \
+               FROM unnest(ARRAY['scope-1', 'scope-2']) scope, (VALUES ('on', 'Succeeded', 'running'), \
+                 ('off', 'Succeeded', 'deallocated'), ('starting', 'Succeeded', 'starting'), \
+                 ('unknown', 'Succeeded', NULL), ('broken', 'Failed', NULL)) v(name, deployed, power); \
+             INSERT INTO state_kv (key, value) SELECT 'inventory-observer:state-read', jsonb_build_object('scopes_read', \
+               jsonb_build_object('scope-1', (extract(epoch FROM now()) * 1000)::bigint, \
+                 'scope-2', (extract(epoch FROM now()) * 1000)::bigint - 600000)); \
+             INSERT INTO state_kv (key, value) SELECT 'inventory-observer:latest-status', jsonb_build_object('scopes_read_in_depth', \
+               jsonb_build_object('scope-1', (extract(epoch FROM now()) * 1000)::bigint - 900000, \
+                 'scope-2', (extract(epoch FROM now()) * 1000)::bigint - 400000))",
+        )
+        .await;
+    let all = fetch_resources(&graph.db, &filter(None, "all"), None).await;
+    let mut by_filter = Vec::new();
+    for status in ["live", "stopped", "moving", "delayed", "uncollected", "sre"] {
+        let found = fetch_resources(&graph.db, &filter(None, status), None).await;
+        by_filter.push((status, found["data"]["filtered_count"].as_u64()));
+    }
+    let map = fetch_resource_map(&graph.db, &filter(None, "all"), None).await;
+    let reads = state_reads::StateReads::load(&graph.db).await;
+    graph.remove().await;
+
+    let expected = [("live", 1), ("stopped", 1), ("moving", 1), ("delayed", 3), ("uncollected", 2), ("sre", 2)];
+    assert_eq!(by_filter, expected.map(|(status, n)| (status, Some(n))), "{all}");
+    let counts = &all["data"]["status_counts"];
+    for (status, n) in expected {
+        assert_eq!(counts[status], n, "{status} in {counts}");
+    }
+    let of = |id: &str| all["data"]["items"].as_array().and_then(|items| items.iter().find(|item| item["id"] == id)).cloned().unwrap_or_default();
+    let status = |id: &str| of(id)["status"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(status("scope-1/vm/on"), "live");
+    assert_eq!(status("scope-1/vm/starting"), "moving");
+    assert_eq!(status("scope-1/vm/unknown"), "neutral", "a finished deployment is not a running machine");
+    assert_eq!(status("scope-2/vm/on"), "delayed");
+    assert_eq!(status("scope-2/vm/off"), "delayed");
+    assert_eq!(status("scope-2/vm/broken"), "sre", "a problem stays visible");
+    assert_eq!(of("scope-2/vm/on")["checked_at"], all["data"]["last_checked_at"], "the newer of the two reads counts");
+    assert!(of("scope-1/vm/on")["checked_at"].as_str() > of("scope-2/vm/on")["checked_at"].as_str());
+    assert_eq!(reads.late_scopes(), "scope-2");
+    assert!(map["data"]["version"].as_str().is_some_and(|version| version.ends_with("scope-2")), "{map}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -121,7 +177,8 @@ async fn the_map_holds_every_resource_once_and_marks_the_matching_ones() {
     let graph = TestGraph::create("resource_map", &[], &[]).await;
     graph
         .run(
-            "INSERT INTO ontology_resource (id, object_type, properties) \
+            "CREATE TABLE state_kv (key text, value jsonb, updated_at timestamptz); \
+             INSERT INTO ontology_resource (id, object_type, properties) \
                SELECT format('scope-%s/resource-group/RG-%s/providers/x/app-%s', g % 2, g, n), 'Resource', \
                  jsonb_build_object('type', 'compute.vm', 'name', CASE WHEN n = 1 THEN format('app-%s', n) ELSE 'Shop' END, \
                    'properties', jsonb_build_object('properties', jsonb_build_object('provisioningState', \

@@ -45,10 +45,8 @@
       const nowMs = Date.now();
       const lastPanelRefresh = Number(govLastPanelPulseRefreshMs.get(pid) || 0);
 
-      if (pid === "ontology") {
-        if (deltaWm > 0) window.fdaiOntologyScreen?.pulse();
-        return;
-      }
+      // These follow the resources through FdaiFresh, which never drops a change.
+      if (pid === "ontology" || pid === "architecture") return;
 
       if (GOV_STATIC_PULSE_PANELS.has(pid)) {
         // Static/catalog panels ignore delta_audit and enforce a strict >=60s cooldown on real inventory watermark changes
@@ -253,6 +251,14 @@
       window.addEventListener("fdai:live-pulse", (ev) => {
         if (ev && ev.detail) handleLivePulse(ev.detail);
       });
+      document.addEventListener("DOMContentLoaded", () => window.FdaiFresh?.on(async () => {
+        const pid = activeGovernancePanelId();
+        if (pid !== "ontology" && pid !== "architecture") return true;
+        if (isGovInteractionBlockedForPulse()) return false;
+        if (pid === "ontology") return window.fdaiOntologyScreen?.pulse();
+        await window.fdaiSystemMap.refresh(true, { fromPulse: true });
+        return true;
+      }, { every: 30000 }));
       let govTrustRefreshTimer = 0;
       window.addEventListener("fdai:refresh-interval-change", (ev) => {
         if (govTrustRefreshTimer) {

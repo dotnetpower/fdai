@@ -293,6 +293,7 @@
 
   const PANEL_NAV_PARENT_MAP = new Map([
     ["gpu", "live"],
+    ["change-history", "live"],
     ["code-security", "vulnerability-risk"],
     ["configuration-baselines", "vulnerability-risk"],
     ["processes", "workflow-apps"],
@@ -311,6 +312,7 @@
   // Subtab-only panels stay discoverable: the explorer lists them as child links of their hub
   // and the command palette can search them. Labels mirror the hub tab's data-panel-title.
   const NAV_CHILD_PANELS = [
+    { id: "change-history", parent: "live", label: "변경 기록" },
     { id: "gpu", parent: "live", label: "GPU 현황" },
     { id: "code-security", parent: "vulnerability-risk", label: "코드 보안" },
     { id: "configuration-baselines", parent: "vulnerability-risk", label: "기준 설정" },
@@ -395,6 +397,7 @@
     // Subtab-only panels (not duplicated in left explorer) keep canonical domain paths
     [
       "gpu",
+      "change-history",
       "code-security",
       "vulnerability-risk",
       "configuration-baselines",

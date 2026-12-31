@@ -92,7 +92,9 @@
           const stoppedCnt = Number(d.stopped_resources || 0);
           const unobsCnt = Number(d.unobserved_resources || 0);
           const statelessCnt = Number(d.stateless_resources || 0);
-          const knownRest = failedCnt + stoppedCnt + unobsCnt + statelessCnt;
+          const lateCnt = Number(d.delayed_resources || 0);
+          const movingCnt = Number(d.moving_resources || 0);
+          const knownRest = failedCnt + stoppedCnt + unobsCnt + statelessCnt + lateCnt + movingCnt;
           const healthyCnt = typeof d.succeeded_resources === "number"
             ? Math.max(0, d.succeeded_resources - statelessCnt)
             : Math.max(0, azTot - knownRest);
@@ -134,6 +136,8 @@
               { label: "상태 미제공", value: fmtNum(statelessCnt), dotColor: "var(--cs-hairline)" },
               { label: "실패", value: fmtNum(failedCnt), dotColor: "var(--sig-sec)", tone: failedCnt > 0 ? "alert" : "", targetId: failedCnt > 0 ? "ovDrSecFailed" : "" },
               { label: "중지", value: fmtNum(stoppedCnt), dotColor: "var(--cs-text-soft)", targetId: stoppedCnt > 0 ? "ovDrSecStopped" : "" },
+              ...(movingCnt ? [{ label: "변경 중", value: fmtNum(movingCnt), dotColor: "var(--sig-human)", href: "/overview/resources?status=moving" }] : []),
+              ...(lateCnt ? [{ label: "수집 지연", value: fmtNum(lateCnt), dotColor: "var(--sig-sre)", href: "/overview/resources?status=delayed" }] : []),
               ...(otherCnt + unobsCnt > 0 ? [{ label: "기타 · 미수집", value: fmtNum(otherCnt + unobsCnt), dotColor: "var(--sig-human)" }] : []),
             ],
             [
@@ -141,7 +145,8 @@
               { pct: (statelessCnt / azDenBar) * 100, color: "var(--cs-hairline)" },
               { pct: (failedCnt / azDenBar) * 100, color: "var(--sig-sec)" },
               { pct: (stoppedCnt / azDenBar) * 100, color: "var(--cs-text-soft)" },
-              { pct: ((otherCnt + unobsCnt) / azDenBar) * 100, color: "var(--sig-human)" },
+              { pct: ((otherCnt + unobsCnt + movingCnt) / azDenBar) * 100, color: "var(--sig-human)" },
+              { pct: (lateCnt / azDenBar) * 100, color: "var(--sig-sre)" },
             ]
           ));
 

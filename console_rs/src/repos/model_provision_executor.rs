@@ -37,6 +37,7 @@ use tokio::sync::{RwLock, Semaphore};
 
 use super::direct_change::{allowed, StartedChange};
 use crate::db::{cell_str, DbHandle};
+use crate::running_jobs::{ask_to_stop, saved_jobs, RunningJob, Which};
 use fdai_adapter_postgres::pg_quote_literal;
 
 pub const EXECUTOR_IDENTITY: &str = "fdai-model-provision-executor";
@@ -207,9 +208,8 @@ impl ModelProvisionJobRegistry {
             .lock()
             .map_err(|_| String::from("lock poisoned"))?;
         if let Some(existing) = guard.get(account_key) {
-            return Err(format!(
-                "해당 AI 계정에서 이미 모델 배포 작업({existing})이 실행 중입니다."
-            ));
+            eprintln!("models: {existing} already works on this account");
+            return Err(String::from(ALREADY_RUNNING));
         }
         guard.insert(account_key.to_string(), job_id.to_string());
         Ok(())
@@ -227,13 +227,38 @@ impl ModelProvisionJobRegistry {
         }
     }
 
-    pub fn register_cancel_flag(&self, job_id: &str) -> Arc<AtomicBool> {
-        let flag = Arc::new(AtomicBool::new(false));
+    fn keep_cancel_flag(&self, job_id: &str, flag: &Arc<AtomicBool>) {
         if let Ok(mut guard) = self.cancel_flags.lock() {
-            guard.insert(job_id.to_string(), Arc::clone(&flag));
+            guard.insert(job_id.to_string(), Arc::clone(flag));
         }
-        flag
     }
+}
+
+/// Two jobs never work on one account at the same time, also not from two Consoles.
+pub const ALREADY_RUNNING: &str = "another job creates models in this account";
+const JOB_KEYS: &str = "settings:models:provision:job:";
+
+/// The latest jobs of all Consoles. The one that works here is shown from memory.
+pub async fn list_jobs(db: &DbHandle, registry: &ModelProvisionJobRegistry) -> Vec<ModelProvisionJobRecord> {
+    let mut jobs = registry.list_all();
+    for saved in saved_jobs(db, JOB_KEYS, 20).await.unwrap_or_default() {
+        let Ok(mut job) = serde_json::from_value::<ModelProvisionJobRecord>(saved.job) else { continue };
+        if job.status == "interrupted" {
+            job.summary = String::from("작업하던 콘솔이 멈춰 결과를 알 수 없습니다. Azure에서 확인하세요.");
+        }
+        if jobs.iter().all(|here| here.job_id != job.job_id) {
+            jobs.push(job);
+        }
+    }
+    jobs.sort_by(|a, b| b.started_at_epoch_secs.cmp(&a.started_at_epoch_secs));
+    jobs.truncate(20);
+    jobs
+}
+
+/// Asks the Console that works on this job to stop.
+pub async fn cancel_job(db: &DbHandle, registry: &ModelProvisionJobRegistry, job_id: &str) -> bool {
+    let here = registry.cancel(job_id);
+    here || ask_to_stop(db, Which::Job(job_id)).await.unwrap_or(false)
 }
 
 fn default_max_total_p50_ms() -> u64 {
@@ -951,14 +976,30 @@ pub async fn run_t1_probe_cycle_once(
         }
     }
 
+    use_measured_models(workspace_root, &snap);
+    Ok(snap)
+}
+
+/// Chat reads its model from a file of this container, so each Console writes the choice into its own.
+fn use_measured_models(workspace_root: &Path, snap: &T1RoutingSnapshot) {
     let should_sync_manifest = snap.selection_reason == "latency"
         || snap.selection_reason.starts_with("policy:")
         || !snap.profile_selections.is_empty();
     if is_narrator_auto_mode() && should_sync_manifest {
-        sync_auto_selected_narrator_to_manifest(workspace_root, &snap);
+        sync_auto_selected_narrator_to_manifest(workspace_root, snap);
     }
+}
 
-    Ok(snap)
+/// Takes over the choice of the Console that measures the models.
+async fn follow_measured_models(workspace_root: &Path, db: &DbHandle) {
+    let shared = read_state_kv_json(db, T1_ROUTING_STATE_KEY).await.and_then(|found| serde_json::from_value::<T1RoutingSnapshot>(found).ok());
+    let Some(shared) = shared else { return };
+    let mut held = routing_cache().write().await;
+    if held.as_ref().is_none_or(|held| shared.updated_at_epoch_secs > held.updated_at_epoch_secs) {
+        *held = Some(shared.clone());
+        drop(held);
+        use_measured_models(workspace_root, &shared);
+    }
 }
 
 /// Spawns the opt-in background T1 latency/TTFT probe loop (default OFF until enabled in settings or env).
@@ -969,6 +1010,11 @@ pub fn spawn_t1_latency_probe_worker(workspace_root: PathBuf, db: DbHandle) {
             tokio::time::sleep(Duration::from_secs(15)).await;
             let cfg = load_t1_probe_config(&db).await;
             if !cfg.enabled {
+                continue;
+            }
+            // Each measurement asks every model, so one Console does it for all.
+            if !crate::shared_work::is_mine() {
+                follow_measured_models(&workspace_root, &db).await;
                 continue;
             }
             let now = now_epoch_secs();
@@ -1014,9 +1060,21 @@ pub async fn start_governed_provision_job(
     }
     let refused = |why: String| format!("No model deployment was started: {why}.");
     allowed(&db).await.map_err(refused)?;
-    let job_id = format!("model-prov-{}", now_epoch_secs());
-    let account_key = format!("{}/{}", account.resource_group, account.name).to_ascii_lowercase();
+    let account_key = format!("{subscription_id}/{}/{}", account.resource_group, account.name).to_ascii_lowercase();
+    // Two accounts can start in the same second.
+    let short = &fdai_contracts::digest::sha256_hex_raw(account_key.as_bytes())[..6];
+    let job_id = format!("model-prov-{}-{short}", now_epoch_secs());
     registry.try_acquire_account(&account_key, &job_id)?;
+    let running = match RunningJob::start(&db, &format!("models:{account_key}"), &job_id).await {
+        Ok(Some(running)) => running,
+        other => {
+            registry.release_account(&account_key);
+            return Err(match other {
+                Err(e) => refused(format!("it could not be checked whether another job runs ({e})")),
+                Ok(_) => String::from(ALREADY_RUNNING),
+            });
+        }
+    };
 
     let initial_items: Vec<ModelProvisionItemResult> = specs
         .iter()
@@ -1062,7 +1120,7 @@ pub async fn start_governed_provision_job(
     };
 
     // Nothing starts before it is stored what will be created and who approved it.
-    let job_key = format!("settings:models:provision:job:{job_id}");
+    let job_key = format!("{JOB_KEYS}{job_id}");
     if let Err(e) =
         upsert_kv_audited(&db, &job_key, &json!(record), "settings.models.provision_job").await
     {
@@ -1070,7 +1128,8 @@ pub async fn start_governed_provision_job(
         return Err(refused(format!("the approval could not be stored ({e})")));
     }
     registry.upsert_job(record.clone());
-    let cancel_flag = registry.register_cancel_flag(&job_id);
+    let cancel_flag = running.stop_flag();
+    registry.keep_cancel_flag(&job_id, &cancel_flag);
 
     let reg_bg = registry.clone();
     let rec_bg = record.clone();
@@ -1097,6 +1156,7 @@ pub async fn start_governed_provision_job(
                 );
             }
             reg_bg.upsert_job(current.clone());
+            running.show(json!(current));
 
             let adapter = match adapter_res {
                 Ok(a) => a,
@@ -1248,6 +1308,7 @@ pub async fn start_governed_provision_job(
                 }
             }
             reg_bg.upsert_job(current.clone());
+            running.show(json!(current));
         }
 
         if !succeeded_list.is_empty() {
@@ -1291,7 +1352,7 @@ pub async fn start_governed_provision_job(
             if let Ok(v) = serde_json::to_value(&current) {
                 let _ = upsert_kv_audited(
                     &db,
-                    &format!("settings:models:provision:job:{}", current.job_id),
+                    &format!("{JOB_KEYS}{}", current.job_id),
                     &v,
                     "settings.models.provision_job_done",
                 )
@@ -1299,6 +1360,7 @@ pub async fn start_governed_provision_job(
             }
         }
         reg_bg.release_account(&account_key);
+        drop(running);
 
         // If any T1 deployment succeeded, run an immediate probe cycle to refresh latency rankings
         if succeeded_list.iter().any(|i| i.tier == "T1") {
@@ -1511,7 +1573,7 @@ mod tests {
         // This handle may only read. The second try shows that the account is free again.
         for _ in 0..2 {
             let refused = ask(&registry, graph.db.clone()).await.unwrap_err();
-            assert!(refused.contains("the approval could not be stored"), "{refused}");
+            assert!(refused.contains("it could not be checked whether another job runs"), "{refused}");
         }
         assert!(registry.list_all().is_empty());
         graph.remove().await;

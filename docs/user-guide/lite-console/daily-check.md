@@ -44,6 +44,16 @@ only the latest 2,000 are drawn as points, and the bars below count the rest.
 If a bar is suddenly high, look at the **Resource Changes** tab for the same time first. A deployment is
 often the reason.
 
+## Look back at past changes
+
+**Operations > Change history** shows which days FDAI recorded changes for and which days have no record, for
+example from before the installation. In **Fill the missing time**, choose the last week, month, or 3 months to
+read that time from the Azure Activity Log. Azure keeps it for 90 days.
+
+- Filled records open no alert and no incident. Changes worth a look are listed for review on the same screen.
+- Filling 3 months of a busy subscription can take an hour or longer. You can leave the screen, and stop at any time.
+- Select a change to see who made it, when, and whether it succeeded.
+
 ## Common problems
 
 | Situation | What to check |

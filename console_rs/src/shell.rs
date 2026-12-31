@@ -26,6 +26,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "cost-governance" | "llm-cost" => format!("/overview/{panel_id}"),
         "live"
         | "gpu"
+        | "change-history"
         | "incidents"
         | "code-security"
         | "vulnerability-risk"
