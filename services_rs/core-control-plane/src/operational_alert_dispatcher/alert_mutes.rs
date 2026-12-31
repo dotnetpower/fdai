@@ -6,6 +6,7 @@
 //! The alert is stored before anything here runs, so a mute never hides a finding from the Console. When
 //! the mutes cannot be read, or the record cannot be marked, the message is sent.
 
+use super::alert_exceptions;
 use super::finding_delivery::enqueue_notice;
 use super::{current_unix_secs, graph_mail::recent_mail_settings, AlertSeverity, OperationalAlertEvent};
 use fdai_adapter_cloud::alert_mail::MailLang;
@@ -62,10 +63,10 @@ impl ActiveMutes {
         Self { now: mute.from, mutes: vec![mute], production: BTreeSet::new() }
     }
 
-    fn covering(&self, kind: &str, is_critical: bool, account: &str, resource: &str) -> Option<&AlertMute> {
+    fn covering(&self, kind: &str, severity: &str, account: &str, resource: &str, title: &str) -> Option<&AlertMute> {
         let path = neutral_path(resource);
         let is_production = group_path(&path).is_some_and(|group| self.production.contains(group));
-        let act = Act { kind, is_critical, account, path: &path, is_production };
+        let act = Act { kind, severity, title, account, path: &path, is_production };
         self.mutes.iter().find(|mute| mute.covers(&act, self.now))
     }
 
@@ -74,23 +75,23 @@ impl ActiveMutes {
         !account.trim().is_empty()
             && kinds_of_change(operation_or_type)
                 .iter()
-                .any(|kind| self.covering(kind, severity.eq_ignore_ascii_case("critical"), account.trim(), resource).is_some())
+                .any(|kind| self.covering(kind, severity, account.trim(), resource, "").is_some())
     }
 
     /// Whether the deletion of this resource may be missing from a message about many deletions.
     pub(crate) fn covers_mass_deletion(&self, account: &str, resource: &str) -> bool {
         !account.trim().is_empty()
             && !is_always_told(resource)
-            && self.covering("fdai.mon.ex-12", true, account.trim(), resource).is_some()
+            && self.covering("fdai.mon.ex-12", "critical", account.trim(), resource, "").is_some()
     }
 }
 
-async fn texts(client: &mut PgWireClient, sql: &str) -> Result<Vec<String>, &'static str> {
+pub(super) async fn texts(client: &mut PgWireClient, sql: &str) -> Result<Vec<String>, &'static str> {
     let answer = client.simple_query(sql).await.map_err(|_| "alert_mutes_query_failed")?;
     Ok(answer.rows.into_iter().filter_map(|row| row.into_iter().next().flatten()).collect())
 }
 
-async fn documents(client: &mut PgWireClient, sql: &str) -> Result<Vec<Value>, &'static str> {
+pub(super) async fn documents(client: &mut PgWireClient, sql: &str) -> Result<Vec<Value>, &'static str> {
     Ok(texts(client, sql).await?.iter().filter_map(|raw| serde_json::from_str(raw).ok()).collect())
 }
 
@@ -100,8 +101,8 @@ pub(super) async fn keeps_quiet(client: &mut PgWireClient, alert_id: &str, event
         return false;
     }
     let active = ActiveMutes::load(client).await;
-    let is_critical = event.severity == AlertSeverity::Critical;
-    let Some(mute) = active.covering(&event.alert_kind, is_critical, recorded_account(&event.summary), &event.resource_id) else {
+    let account = recorded_account(&event.summary);
+    let Some(mute) = active.covering(&event.alert_kind, event.severity.as_str(), account, &event.resource_id, &event.title) else {
         return false;
     };
     let sql = format!(
@@ -119,10 +120,15 @@ pub(super) async fn tick(client: &mut PgWireClient) -> Result<(), &'static str> 
 
 async fn tick_at(client: &mut PgWireClient, now: i64, lang: MailLang) -> Result<(), &'static str> {
     let open = format!("SELECT value::text {} ORDER BY key", mutes_where("value->>'closed_at' IS NULL"));
+    let (mut starting, mut ending) = (Vec::new(), Vec::new());
     for stored in documents(client, &open).await? {
         let Some(mute) = AlertMute::read(&stored) else { continue };
         let is_over = mute.is_ended || now >= mute.until;
         if !is_over && !stored["told_at"].is_null() {
+            continue;
+        }
+        if mute.is_exception() {
+            if is_over { &mut ending } else { &mut starting }.push((mute, stored));
             continue;
         }
         texts(client, "BEGIN").await?;
@@ -131,12 +137,22 @@ async fn tick_at(client: &mut PgWireClient, now: i64, lang: MailLang) -> Result<
         texts(client, end).await?;
         done?;
     }
+    if !starting.is_empty() || !ending.is_empty() {
+        texts(client, "BEGIN").await?;
+        let mut done = alert_exceptions::start(client, &starting, now, lang).await;
+        if done.is_ok() {
+            done = alert_exceptions::close(client, &ending, now, lang).await;
+        }
+        texts(client, if done.is_ok() { "COMMIT" } else { "ROLLBACK" }).await?;
+        done?;
+    }
     let old = format!("DELETE {}", mutes_where(&format!("(value->>'closed_at')::bigint < {}", now - KEEP_ENDED_SECS)));
     texts(client, &old).await.map(|_| ())
 }
 
 /// Notes `change` once, also when two Cores run. `false` when it was noted before.
-async fn note(client: &mut PgWireClient, mute: &AlertMute, once: &str, change: &Value) -> Result<bool, &'static str> {
+pub(super) async fn note(client: &mut PgWireClient, mute: &AlertMute, once: &str, change: &Value) -> Result<bool, &'static str> {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=the field is a constant name of this program, and the values are quoted literals
     let sql = format!(
         "UPDATE state_kv SET value = value || {}::jsonb, updated_at = now() WHERE key = {} AND value->>'{once}' IS NULL RETURNING '1'",
         pg_quote_literal(&change.to_string()),
@@ -172,7 +188,7 @@ fn left_sql(mute: &AlertMute) -> String {
 }
 
 /// Neutral IDs of the resources in `paths` that were deleted and did not come back.
-async fn deleted(client: &mut PgWireClient, paths: &[String]) -> Result<BTreeSet<String>, &'static str> {
+pub(super) async fn deleted(client: &mut PgWireClient, paths: &[String]) -> Result<BTreeSet<String>, &'static str> {
     if paths.is_empty() {
         return Ok(BTreeSet::new());
     }
@@ -188,15 +204,16 @@ async fn deleted(client: &mut PgWireClient, paths: &[String]) -> Result<BTreeSet
     Ok(texts(client, &sql).await?.into_iter().collect())
 }
 
+/// The resource of this alert. What a resource holds, such as a rule, goes with the resource.
+pub(super) fn host(alert: &Value) -> String {
+    neutral_path(alert["resource"].as_str().unwrap_or_default()).splitn(8, '/').take(7).collect::<Vec<_>>().join("/")
+}
+
 async fn close(client: &mut PgWireClient, mute: &AlertMute, stored: &Value, now: i64, lang: MailLang) -> Result<(), &'static str> {
     let id = pg_quote_literal(&mute.id);
     let count = format!("SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND value->>'mute_id' = {id}");
     let recorded: i64 = texts(client, &count).await?.first().and_then(|count| count.parse().ok()).unwrap_or(0);
     let mut left = documents(client, &left_sql(mute)).await?;
-    // What a resource holds, such as a rule, goes with the resource.
-    let host = |alert: &Value| -> String {
-        neutral_path(alert["resource"].as_str().unwrap_or_default()).splitn(8, '/').take(7).collect::<Vec<_>>().join("/")
-    };
     let hosts: Vec<String> = left.iter().map(host).filter(|path| !path.is_empty()).collect();
     let gone = deleted(client, &hosts).await?;
     left.retain(|alert| !gone.contains(&host(alert)));
@@ -248,7 +265,7 @@ async fn close(client: &mut PgWireClient, mute: &AlertMute, stored: &Value, now:
 }
 
 /// `vm-example (rg-example)`
-fn named(alert: &Value) -> String {
+pub(super) fn named(alert: &Value) -> String {
     let path = neutral_path(alert["resource"].as_str().unwrap_or_default());
     let name = path.rsplit('/').next().unwrap_or_default();
     match group_name(&path) {
@@ -259,7 +276,7 @@ fn named(alert: &Value) -> String {
 }
 
 /// The name of the person. A bare account ID tells the reader nothing, so it is said to be unknown.
-fn who_muted(stored: &Value, lang: MailLang) -> &str {
+pub(super) fn who_muted(stored: &Value, lang: MailLang) -> &str {
     let text = |field: &str| stored[field].as_str().map(str::trim).filter(|text| !text.is_empty());
     let account = text("muted_by").map(|by| by.trim_start_matches("local-azure-cli:"));
     let is_id = |by: &&str| by.len() == 36 && by.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
@@ -293,11 +310,11 @@ fn place_text(mute: &AlertMute, lang: MailLang) -> String {
 }
 
 /// The time as the mails of FDAI write it.
-fn clock(at: i64, lang: MailLang) -> String {
+pub(super) fn clock(at: i64, lang: MailLang) -> String {
     fdai_adapter_cloud::alert_mail::epoch_text(at, lang)
 }
 
-async fn tell(
+pub(super) async fn tell(
     client: &mut PgWireClient,
     mute: &AlertMute,
     kind: &str,

@@ -193,6 +193,12 @@ with a link to the request. When a quarter of its time is left and nobody has de
 question in shadow mode sends nothing, and silence still changes nothing. The code is in
 [`approval_notices.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/approval_notices.rs).
 
+**Unanswered critical alerts.** When nobody has answered a critical alert for an hour, the channels get a reminder.
+One message names everything that waits, at least six hours lie between two reminders, and each alert is named at most
+twice: after one hour, and eight hours later. Acknowledging, deciding, muting, or the end of the alert is an answer.
+Alerts from before the update that brought this are left out. The code is in
+[`unanswered_alerts.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/unanswered_alerts.rs).
+
 **Not built.** Approval load plans, quiet hours, grouping, and a check at startup that each route has a channel.
 
 ## 7. Channel-specific notes

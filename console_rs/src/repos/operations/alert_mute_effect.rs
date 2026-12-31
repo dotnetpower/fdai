@@ -60,7 +60,8 @@ impl Seen {
     fn is_in(&self, mute: &AlertMute, production: &BTreeSet<String>) -> bool {
         let act = Act {
             kind: &self.kind,
-            is_critical: self.severity == "critical",
+            severity: &self.severity,
+            title: "",
             account: &self.account,
             path: &self.path,
             is_production: production.contains(self.place()),
@@ -119,7 +120,7 @@ async fn read(db: &DbHandle) -> Result<Records, Refusal> {
         db.query_single_readonly(PRODUCTION_GROUPS_SQL),
         db.query_single_readonly(&reopened),
         db.query_single_readonly(&hidden),
-        stored(db, "true", 200),
+        stored(db, "NOT value ? 'exception'", 200),
     );
     // Every part has to be read: a missing incident would look like a mute that missed nothing.
     let unread = |_| (503, "postgres_unreachable");

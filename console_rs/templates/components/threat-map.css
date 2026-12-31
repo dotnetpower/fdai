@@ -374,12 +374,13 @@
 
 .tm-feed-wrap .cs-table th:nth-child(1),
 .tm-feed-wrap .cs-table td:nth-child(1) {
-  width: 68px;
+  width: 96px;
+  white-space: nowrap;
 }
 
 .tm-feed-wrap .cs-table th:nth-child(3),
 .tm-feed-wrap .cs-table td:nth-child(3) {
-  width: 108px;
+  width: 72px;
   text-align: right;
 }
 

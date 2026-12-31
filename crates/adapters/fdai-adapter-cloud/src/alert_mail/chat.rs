@@ -148,6 +148,12 @@ pub struct SignalText<'a> {
 }
 
 impl ChatAlert {
+    /// The one line that says what happened.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
     #[must_use]
     pub fn of_alert(alert: &AlertMail<'_>, subscription: Option<&str>, reach: Reach) -> Self {
         let lang = alert.lang;

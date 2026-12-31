@@ -39,6 +39,7 @@ test("an answer that was not checked is not called measured", () => {
   const label = vm.runInNewContext(`(() => { const tx = (k) => k; const uiLocale = () => "ko"; ${code}; return humanizeVerifyStatus; })()`);
   assert.equal(label("unverified"), "대조하지 않음");
   assert.equal(label("v_claim_passed"), "vfPassed");
+  assert.equal(label("partial_records"), "일부 기록만 봄");
   assert.equal(label("not-measured"), "notMeasured");
 });
 

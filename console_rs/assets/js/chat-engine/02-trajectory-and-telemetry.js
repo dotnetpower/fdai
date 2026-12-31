@@ -505,6 +505,7 @@
       if (rawStatus === "order_prepared") return uiLocale() === "en" ? "Form to confirm" : "양식 확인 필요";
       if (rawStatus === "records_shown") return uiLocale() === "en" ? "Records shown as read" : "조회한 기록 그대로";
       if (rawStatus === "t0_ledger_text") return uiLocale() === "en" ? "Standard answer from records" : "기록으로 만든 정형 답변";
+      if (rawStatus === "partial_records") return uiLocale() === "en" ? "Only a part was read" : "일부 기록만 봄";
       if (rawStatus === "unverified") return uiLocale() === "en" ? "Not checked" : "대조하지 않음";
       return rawStatus ? tx("vfMeasured") : tx("notRecorded");
     };
@@ -543,6 +544,11 @@
       }
       if (rawReason === "no_model_answer") {
         return uiLocale() === "en" ? "No AI model answered this question" : "이 질문에 답한 AI 모델이 없습니다";
+      }
+      if (rawStatus === "partial_records") {
+        return uiLocale() === "en"
+          ? "The question could not be analysed, so only a part of the records was read"
+          : "질문을 분석하지 못해 일부 기록만 읽었습니다";
       }
       if (rawStatus === "unverified") {
         return uiLocale() === "en"
@@ -684,7 +690,8 @@
       const panel = evidenceWrap.querySelector("[data-verify-panel]");
       const inner = panel ? panel.firstElementChild : null;
       if (!panel || !inner) return;
-      const facts = [[tx("evState"), measurement === "measured" ? tx("evMeasured") : tx("notMeasured")]];
+      const isPartial = status === "partial_records";
+      const facts = isPartial ? [] : [[tx("evState"), measurement === "measured" ? tx("evMeasured") : tx("notMeasured")]];
       const nodes = [];
       if (v) {
         facts.unshift([tx("vfStatus"), humanizeVerifyStatus(status)]);
@@ -726,7 +733,7 @@
       if (!v) {
         nodes.push(el("p", { className: "ed-src-empty" }, measurement === "measured" ? tx("vfMeasuredSummary") : tx("vfNoRecord")));
       }
-      nodes.push(el("p", { className: "ed-verify-hint" }, tx("flowVerifyHint")));
+      if (!isPartial) nodes.push(el("p", { className: "ed-verify-hint" }, tx("flowVerifyHint")));
       inner.replaceChildren(...nodes);
       panel.inert = !verifyOpen;
       panel.classList.toggle("is-open", verifyOpen);

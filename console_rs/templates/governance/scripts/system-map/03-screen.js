@@ -572,7 +572,7 @@
   function head() {
     const c = $("agCrumb"), s = R.services.get(S.service);
     if (S.path) c.replaceChildren(btn("up", () => { S.path = false; put(true); draw(); }, s ? svcName(s) : T("서비스 지도", "Service map")), "›", " ", T("두 리소스의 연결 경로", "Path between two resources"));
-    else if (!s) c.replaceChildren(T("서비스 지도", "Service map"), el("small", "", T(`서비스 ${services("service").length}개 · 리소스 ${services().reduce((n, x) => n + x.ids.length, 0)}개${D.as_of ? ` · ${hTimestamp(D.as_of)} 기준` : ""}`, `${services("service").length} services · ${services().reduce((n, x) => n + x.ids.length, 0)} resources${D.as_of ? ` · as of ${hTimestamp(D.as_of)}` : ""}`)));
+    else if (!s) c.replaceChildren(T("서비스 지도", "Service map"), el("small", "", T(`서비스 ${services("service").length}개 · 리소스 ${services().reduce((n, x) => n + x.ids.length, 0)}개(딸린 항목 포함)${D.as_of ? ` · ${hTimestamp(D.as_of)} 기준` : ""}`, `${services("service").length} services · ${services().reduce((n, x) => n + x.ids.length, 0)} resources with their parts${D.as_of ? ` · as of ${hTimestamp(D.as_of)}` : ""}`)));
     else {
       const i = el("input", "ag-name"); i.value = svcName(s); i.maxLength = 60; i.readOnly = !D.may_change; i.size = Math.max(8, svcName(s).length); i.setAttribute("aria-label", T("서비스 이름", "Service name")); if (D.may_change) i.title = T("눌러서 이름 바꾸기", "Click to rename");
       i.onkeydown = (e) => { if (e.key === "Enter") i.blur(); if (e.key === "Escape") { i.value = svcName(s); i.blur(); } }; i.onblur = () => { const v = i.value.trim(); if (v && v !== svcName(s)) rename(s.id, v); else i.value = svcName(s); };

@@ -154,7 +154,11 @@ pub(super) async fn api_operations_incident_intervention(
             corr_id,
             action,
             up.payload.unwrap_or(Value::Null),
-            json!({ "upstream_status": up.status }),
+            // This console cannot store what keeps the alerts back, so they still come.
+            json!({
+                "upstream_status": up.status,
+                "alerts": (action == "exempt_ttl").then(|| json!({ "muted": 0, "why": "db_writes_disabled" }))
+            }),
         );
     }
 
@@ -204,6 +208,7 @@ pub(super) async fn api_operations_incident_intervention(
                 action,
                 receipt,
                 json!({
+                    "alerts": except_alerts(&state, &headers, &intervention).await,
                     "endpoint": upstream_path,
                     "webhook_configured": ops_webhook_configured()
                 }),
@@ -259,6 +264,16 @@ pub(super) async fn api_operations_incident_intervention(
             "data": up.payload
         }),
     )
+}
+
+/// Keeps back the alerts of an incident after its exception is stored. `null` for every other action.
+async fn except_alerts(state: &AppState, headers: &HeaderMap, stored: &Intervention) -> Value {
+    if stored.action != "exempt_ttl" {
+        return Value::Null;
+    }
+    let name = crate::people_names::person_name(state, headers, &stored.actor).await;
+    let by = (stored.actor.as_str(), name.as_str());
+    ops_repo::mute_excepted_incident(&state.db, &stored.correlation_id, stored.ttl_days.unwrap_or(30), &stored.idempotency_key, by).await
 }
 
 /// Stores an intervention in the database, and names the status and reason of a refusal.

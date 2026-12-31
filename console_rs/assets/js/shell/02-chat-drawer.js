@@ -662,7 +662,6 @@
     if (chatOpen && !chatFullscreen) hintChatFullscreen();
   }
 
-  let toastTimer = null;
   function showToast(msg) {
     let el = document.getElementById("fdaiToast");
     if (!el) {
@@ -678,8 +677,8 @@
         ? window.fdaiV1I18n.t(msg)
         : msg;
     el.hidden = false;
-    if (toastTimer) window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => { el.hidden = true; }, 2600);
+    window.clearTimeout(window.__fdaiToastTimer);
+    window.__fdaiToastTimer = window.setTimeout(() => { el.hidden = true; }, 2600);
   }
 
   function openCommandPalette() {

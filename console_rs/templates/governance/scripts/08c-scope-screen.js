@@ -77,6 +77,12 @@
     }
 
     /** What stands behind one of the four figures. */
+    // The total is the one of all screens. A subscription is a resource too, and belongs to no group.
+    const scopeOutside = () => Number(govScopeState.payload?.resources_outside_groups) || 0;
+    function scopeTotal(groups) {
+      const out = scopeOutside(), all = (groups.reduce((n, g) => n + g.resource_count, 0) + out).toLocaleString();
+      return out ? scopeTx(`리소스 ${all}개 (그룹 밖 ${out}개 포함)`, `${all} resources (${out} outside the groups)`) : scopeTx(`리소스 ${all}개`, `${all} resources`);
+    }
     function openScopeFigure(key, trigger) {
       const groups = scopeGroups() || [];
       const subs = scopeAllowed("monitoring");
@@ -97,7 +103,7 @@
         },
         groups: {
           title: scopeTx("읽는 리소스 그룹", "Resource groups being read"),
-          summary: scopeTx(`리소스 그룹 ${groups.length}개에서 리소스 ${groups.reduce((n, g) => n + g.resource_count, 0).toLocaleString()}개를 읽었습니다. 읽기 권한만으로는 리소스를 바꿀 수 없습니다.`, `${groups.length} resource groups with ${groups.reduce((n, g) => n + g.resource_count, 0).toLocaleString()} resources were read. Reading does not allow changes.`),
+          summary: scopeTx(`리소스 그룹 ${groups.length}개에서 리소스 ${groups.reduce((n, g) => n + g.resource_count, 0).toLocaleString()}개를 읽었습니다. ${scopeOutside() ? `구독처럼 그룹에 속하지 않는 항목도 ${scopeOutside()}개 있습니다. ` : ""}읽기 권한만으로는 리소스를 바꿀 수 없습니다.`, `${groups.length} resource groups with ${groups.reduce((n, g) => n + g.resource_count, 0).toLocaleString()} resources were read. ${scopeOutside() ? `Outside the groups: ${scopeOutside()}, such as the subscriptions. ` : ""}Reading does not allow changes.`),
           sections: [{ title: scopeTx("리소스가 많은 그룹", "Groups with the most resources"), list: groups.slice(0, 10).map(groupRow) }],
           links: [{ label: scopeTx("리소스 관계 보기", "Show how resources connect"), href: "/governance/ontology" }],
         },
@@ -125,7 +131,7 @@
       const none = scopeTx("미측정", "Not measured");
       const values = {
         subs: [scopeCount(new Set(scopeAllowed("monitoring").map((e) => e.subscription || e.address)).size), ""],
-        groups: groups ? [scopeCount(groups.length), scopeTx(`리소스 ${groups.reduce((n, g) => n + g.resource_count, 0).toLocaleString()}개`, `${groups.reduce((n, g) => n + g.resource_count, 0).toLocaleString()} resources`)] : [none, ""],
+        groups: groups ? [scopeCount(groups.length), scopeTotal(groups)] : [none, ""],
         change: [scopeCount(acts), acts ? scopeTx("승인 후 실행", "After approval") : scopeTx("모두 읽기만 함", "Everything is read only")],
         outside: [none, scopeTx("실행 전에 막음", "Blocked before it runs")],
       };

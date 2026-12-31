@@ -1126,7 +1126,7 @@
         var rc = RCA_CASES[rcaState.caseId];
         if (rc) {
           return {
-            prompt: evTx("원인 분석 " + rc.id + " (" + rc.title + ")을 쉽게 설명해 줘. 지금 판단은 '" + rc.badge.text + "'이야. 원인을 확인하려면 무엇을 더 봐야 하는지 순서대로 알려 줘.", "Explain root cause analysis " + rc.id + " (" + rc.title + ") in simple words. The present judgement is '" + rc.badge.text + "'. Say step by step what else to check to find the cause."),
+            prompt: rc.byRule ? rcaRuleQuestion(rc) : evTx("원인 분석 " + rc.id + " (" + rc.title + ")을 쉽게 설명해 줘. 지금 판단은 '" + rc.badge.text + "'이야. 원인을 확인하려면 무엇을 더 봐야 하는지 순서대로 알려 줘.", "Explain root cause analysis " + rc.id + " (" + rc.title + ") in simple words. The present judgement is '" + rc.badge.text + "'. Say step by step what else to check to find the cause."),
             focusContext: { source_domain: "evidence", source_panel: "rca", entity_kind: "rca_case", entity_id: "rca:" + rc.id, display_title: rc.title, raw_reason: rc.why || rc.what }
           };
         }

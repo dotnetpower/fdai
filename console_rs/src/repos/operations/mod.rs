@@ -80,6 +80,8 @@ pub(crate) use inbox::{inbox_of, mark_read, read_inbox, read_reading, Inbox, Mar
 mod alert_mute_effect;
 pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestion};
 mod alert_mutes;
+mod incident_exceptions;
+pub(crate) use incident_exceptions::mute_excepted_incident;
 mod other_installations;
 pub(crate) use other_installations::{confirm_other_installation, end_other_installation, fetch_other_installations};
 pub(crate) use alert_mutes::{end_alert_mute, fetch_alert_mutes, is_mute_id, preview_alert_mute, start_alert_mute, MuteRequest};

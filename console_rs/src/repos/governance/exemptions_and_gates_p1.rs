@@ -717,11 +717,12 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
     let obs_sql = "SELECT split_part(id, '/', 1) AS scope_prefix, count(*) \
                    FROM ontology_resource WHERE object_type = 'Resource' AND id LIKE 'scope-%' \
                    GROUP BY 1 ORDER BY 2 DESC LIMIT 20";
-    let (kv_res, settings_scope_res, obs_res, rg_res) = tokio::join!(
+    let (kv_res, settings_scope_res, obs_res, rg_res, outside_res) = tokio::join!(
         db.query_single_readonly(kv_sql),
         db.query_single_readonly(settings_scope_sql),
         db.query_single_readonly(obs_sql),
         db.query_single_readonly(scope_groups::SCOPE_GROUPS_SQL),
+        db.query_single_readonly(scope_groups::OUTSIDE_GROUPS_SQL),
     );
     let Ok(kv_q) = kv_res else {
         return db.not_measured(
@@ -862,6 +863,7 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
         "executor_boundary": scope_val.get("executor_boundary").cloned().unwrap_or_else(|| json!({})),
         "observed_scopes": observed_scopes,
         "observed_resource_groups": groups,
+        "resources_outside_groups": outside_res.ok().and_then(|r| cell_i64(r.rows.first()?, 0)),
         "unobserved_entries": unobserved
     })
 }

@@ -412,6 +412,8 @@ fn record(data: &Value, services: &[Value], lookup: &EvidenceLookup) -> LookupRe
         .map(|s| ((*s).to_string(), i64::try_from(all.iter().filter(|cve| text(&data["cves"][**cve], "severity") == *s).count()).unwrap_or(0)))
         .filter(|(_, n)| *n > 0)
         .collect();
+    // The vulnerability screen calls the worst ones urgent.
+    result.totals.extend(severity_totals(("", ""), &result.groups).map(|(ko, en)| (ko.replace("치명적", "긴급"), en)));
     result
 }
 

@@ -100,10 +100,42 @@
       if (window.matchMedia("(max-width: 900px)").matches) document.getElementById("incCenterPane")?.scrollIntoView({ block: "start", behavior: "smooth" });
     }
 
+    /** "예외 1월 30일까지" while an exception is in effect, and whether the alerts still come. */
+    function incExceptionLine(it) {
+      const ex = it.exemption;
+      if (!ex || (ex.until && ex.until * 1000 <= Date.now())) return "";
+      const end = ex.until ? aqClock(ex.until * 1000).day : "";
+      return end ? opsTx(`예외 ${end}까지`, `Exception until ${end}`) : opsTx(`예외 ${ex.ttl_days || 30}일`, `Exception for ${ex.ttl_days || 30} days`);
+    }
+
+    /** What an exception does with the alerts, in one sentence. */
+    function incExceptionAlerts(ex) {
+      if (ex.alerts === "muted") return opsTx("이 문제의 알림을 보내지 않습니다. 더 심각해지거나 다른 문제가 생기면 알립니다.", "Alerts about this problem are not sent. A worse or another problem is still told.");
+      if (ex.alerts === "unknown") return opsTx("알림이 꺼졌는지 확인하지 못했습니다.", "It could not be checked whether its alerts are muted.");
+      return opsTx("기록만 남아 있고 알림은 계속 보냅니다.", "It is only a record. Alerts are still sent.");
+    }
+
+    /** Why the alerts still come after an exception was recorded. */
+    const INC_EXCEPTION_WHY = {
+      no_alert: ["이 장애에서 보낸 알림이 없어 끌 것이 없습니다.", "This incident has sent no alert, so there is nothing to mute."],
+      production: ["운영 태그가 있는 리소스라 알림은 계속 보냅니다.", "The resource is tagged as production, so its alerts are still sent."],
+      must_be_told: ["긴급하거나 꼭 알려야 하는 종류라 알림은 계속 보냅니다.", "It is critical or of a kind that must be told, so its alerts are still sent."],
+      too_many_mutes: ["꺼 둔 예외가 500개라 알림은 계속 보냅니다. 끝난 예외를 먼저 정리하세요.", "500 exceptions are on already, so its alerts are still sent. End some of them first."],
+    };
+    const incExceptionWhy = (why) => opsTx(...(INC_EXCEPTION_WHY[why] || ["알림을 끄지 못해 계속 보냅니다. 콘솔의 쓰기 설정과 데이터베이스 연결을 확인하세요.", "Its alerts could not be muted and are still sent. Check whether this Console may write to the database."]));
+
+    /** What to say after an exception was recorded. `alerts` is the answer of the server. */
+    function incExceptionSaid(alerts) {
+      if (!alerts?.muted) return opsTx(`예외를 기록했습니다. ${incExceptionWhy(alerts?.why)}`, `The exception is recorded. ${incExceptionWhy(alerts?.why)}`);
+      const end = aqClock(alerts.until * 1000);
+      const rest = alerts.told ? opsTx(` 꼭 알려야 하는 ${alerts.told}건은 계속 보냅니다.`, ` ${alerts.told} that must be told are still sent.`) : "";
+      return opsTx(`${end.day} ${end.time}까지 이 문제의 알림을 보내지 않습니다.${rest}`, `Alerts about this problem are not sent until ${end.day} ${end.time}.${rest}`);
+    }
+
     /** Text pair of what was asked for, the target and the state, for the second line of a row. */
     function incSubLine(it) {
       const target = opsIncidentTarget(it);
-      return [target.name, incOpen(it) ? it.status : "", it.owner, it.exemption ? opsTx(`예외 ${it.exemption.ttl_days || 30}일`, `Exception for ${it.exemption.ttl_days || 30} days`) : "", it.linkedHil && !isLiteOpsMode() ? it.linkedHil : ""].filter(Boolean).join(" · ");
+      return [target.name, incOpen(it) ? it.status : "", it.owner, incExceptionLine(it), it.linkedHil && !isLiteOpsMode() ? it.linkedHil : ""].filter(Boolean).join(" · ");
     }
     const incBadge = (it) => (incOpen(it) ? { text: incSevText(it), tone: { critical: "critical", high: "sre" }[it.sevKey] || "neutral" } : { text: it.status, tone: it.isReclassified ? "neutral" : "live" });
 

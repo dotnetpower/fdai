@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: f9c7c36dbbb92205fdf60d9821e4a2449b196001
+translation_source_sha: 6d37bce71ba01bc30a410ff790a520515869f47d
 translation_revised: 2026-12-31
 ---
 
@@ -186,6 +186,13 @@ Owner는 Console의 설정 > 연동에서 Slack, Teams, Telegram 연결을 정�
 보냅니다. 남은 시간이 4분의 1이 되도록 아무도 결정하지 않으면 한 번 더 보냅니다. 섀도 모드의 연습 질문은 보내지
 않으며, 답이 없으면 여전히 아무것도 바꾸지 않습니다. 코드는
 [`approval_notices.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/approval_notices.rs)에
+있습니다.
+
+**답이 없는 심각 알림.** 심각 알림에 한 시간 동안 아무도 답하지 않으면 채널로 다시 알립니다. 기다리는 알림을 모두
+메시지 하나에 담고, 다시 알리는 간격은 적어도 6시간입니다. 같은 알림은 한 시간 뒤와 그로부터 8시간 뒤, 두 번까지만
+다시 알립니다. 확인 표시, 처리 결정, 알림 끄기, 알림의 종료를 답으로 봅니다. 이 기능이 들어온 업데이트 전의
+알림은 다시 알리지 않습니다. 코드는
+[`unanswered_alerts.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/unanswered_alerts.rs)에
 있습니다.
 
 **구현되지 않은 것.** 승인 부하 계획, 방해 금지 시간, 묶어 보내기, 경로마다 채널이 있는지 시작할 때 확인하는

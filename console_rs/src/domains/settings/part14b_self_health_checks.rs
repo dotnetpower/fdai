@@ -491,6 +491,7 @@ const JOB_NAMES: &[(&str, &str, &str)] = &[
     ("entra-logs", "로그인 기록", "Sign-in logs"),
     ("recovery-points", "복구 지점", "Restore points"),
     ("readiness", "시작 점검", "Startup check"),
+    ("cve-feed-sync", "취약점(CVE) 목록 동기화", "Vulnerability list synchronisation"),
     ("catalog", "규칙 목록", "Rule catalog"),
 ];
 

@@ -50,7 +50,7 @@
   const CHAT_CHECK = {
     "기록과 대조 통과": "checked against the records", "다시 써서 대조 통과": "rewritten and checked against the records",
     "답변이 기록과 달라 기록만 표시": "only the records are shown, because the answer differed", "양식만 준비함": "only the form is ready",
-    "AI 답변 없이 기록만 표시": "only the records are shown", "변경 요청이라 실행하지 않음": "a change request, so nothing ran", "기록과 대조하지 않음": "not checked against the records",
+    "AI 답변 없이 기록만 표시": "only the records are shown", "일부 기록만 봄": "only a part of the records was read", "변경 요청이라 실행하지 않음": "a change request, so nothing ran", "기록과 대조하지 않음": "not checked against the records",
   };
 
   const RULES = [

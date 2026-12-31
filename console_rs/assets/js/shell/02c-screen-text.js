@@ -11,6 +11,8 @@
     const SCREEN_LIMIT = 2500;
     const PANELS = "#fdaiDrawerPanel, #fdaiFloatDrawer, [data-float-inspector='panel'], dialog, [role='dialog']";
     const SKIPPED = new Set(["SCRIPT", "STYLE", "TEMPLATE", "SVG", "CANVAS", "NAV", "INPUT", "SELECT", "TEXTAREA", "NOSCRIPT"]);
+    // The buttons of the panel frame say nothing about the item. Buttons inside the content may be rows.
+    const FRAME = "#fdaiDrawerAskChat, #fdaiDrawerDismiss, #fdaiDrawerClose, .cs-pin-btn";
     const INLINE = new Set(["A", "ABBR", "B", "CODE", "EM", "I", "KBD", "LABEL", "MARK", "S", "SMALL", "SPAN", "STRONG", "SUB", "SUP", "TIME", "BUTTON"]);
     const oneLine = (value) => String(value || "").replace(/\s+/g, " ").trim();
     let pressed = null;
@@ -31,7 +33,7 @@
       const walk = (node) => {
         if (size > limit) return;
         if (node.nodeType === 3) { line += node.nodeValue; return; }
-        if (node.nodeType !== 1 || SKIPPED.has(node.tagName.toUpperCase()) || node.id === "fdaiChatSidebar") return;
+        if (node.nodeType !== 1 || SKIPPED.has(node.tagName.toUpperCase()) || node.id === "fdaiChatSidebar" || node.matches(FRAME)) return;
         // The content of a closed <details> still counts: it is one click away and has no display:none.
         if (node.hidden || node.getAttribute("aria-hidden") === "true") return;
         const style = window.getComputedStyle(node);

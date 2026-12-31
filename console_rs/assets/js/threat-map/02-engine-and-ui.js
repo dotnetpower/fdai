@@ -183,8 +183,12 @@
     var v = String(vector || "").replace(/^\[shadow\]\s*/i, "").replace(/^Activity Threat [A-Z0-9-]+:\s*/i, "").trim();
     var m = v.match(/^Critical Azure Monitor stress on (.+)$/i);
     if (m) return { id: "metric", metric: m[1] };
-    m = v.match(/^Azure Policy NonCompliant:\s*(.+)$/i);
+    m = v.match(/^Azure Policy NonCompliant:\s*(.+)$/i) || v.match(/^azure-policy\.(.+)$/i);
     if (m) return { id: "policy", policy: m[1] };
+    m = v.match(/^defender\.assessment\.(.+)$/i);
+    if (m) return { id: "posture", words: m[1].replace(/-/g, " ") };
+    m = v.match(/^defender\.cve\.(CVE-[\d-]+)$/i);
+    if (m) return { id: "cve", cve: m[1].toUpperCase() };
     m = v.match(/^Required Defender for Cloud Standard plans missing:\s*(.+)$/i);
     if (m) return { id: "plans", plans: m[1].split(/\s*,\s*/) };
     m = v.match(/^One caller deleted (\d+) distinct resources within (\d+) minutes/i);
@@ -205,6 +209,8 @@
     if (/^Azure ResourceHealth Unavailable/i.test(v)) return { id: "resourceHealth" };
     if (/^Unauthorized Shadow AI Endpoint/i.test(v)) return { id: "shadowAi" };
     if (/^AI Service Protection Settings/i.test(v)) return { id: "aiGuard" };
+    m = v.match(/^Unapproved AOAI model or capacity deployed \(model=`*([^`,)]*)/i);
+    if (m) return { id: "aiModel", model: m[1] };
     if (/^Disk or snapshot export link issued/i.test(v)) return { id: "diskLink" };
     if (/^Key Vault or managed HSM deleted or purged/i.test(v)) return { id: "vaultDelete" };
     if (/^Storage account key\/SAS operation/i.test(v)) return { id: "sasCaller" };
@@ -234,7 +240,18 @@
     var k = tmKind(vector);
     switch (k.id) {
       case "metric": return tUi("지표 위험 신호 · ", "Metric alert · ") + tmMetricName(k.metric);
-      case "policy": return tUi("Azure Policy 미준수", "Azure Policy not met");
+      case "policy": {
+        var policyName = tmRuleText("policy", k.policy);
+        return policyName ? tmCatalogText(policyName.replace(/\s*준수$/, "") + " 미준수") : tUi("Azure Policy 미준수", "Azure Policy not met");
+      }
+      case "posture": {
+        var said = tmRuleText("posture", k.words);
+        var named = said ? tmCatalogText(said) : tUi("Defender 권장 사항 미충족", "");
+        /* The id is the recorded sentence, cut after 56 characters. */
+        return named && !(tmIsEn() && /[가-힣]/.test(named)) ? named
+          : k.words.charAt(0).toUpperCase() + k.words.slice(1) + (k.words.length >= 54 ? "…" : "");
+      }
+      case "cve": return tUi(k.cve + " 취약점", k.cve + " vulnerability");
       case "plans": return tUi("필수 Defender 플랜 꺼짐", "Required Defender plans are off");
       case "massDelete": return tUi("짧은 시간에 리소스 대량 삭제", "Many resources deleted in a short time");
       case "keyList": return tUi("키 목록 반복 조회", "Repeated key listing");
@@ -249,6 +266,7 @@
       case "serviceHealth": return tUi("Azure 서비스 공지", "Azure service notice");
       case "resourceHealth": return tUi("리소스 사용 불가 보고", "Resource reported unavailable");
       case "shadowAi": return tUi("승인되지 않은 AI 모델 배포 의심", "Possible unapproved AI model deployment");
+      case "aiModel": return tUi("승인되지 않은 AI 모델 배포", "Unapproved AI model deployment") + (k.model ? " · " + k.model : "");
       case "aiGuard": return tUi("AI 서비스의 보호 설정 변경", "AI service protection settings changed");
       case "sasCaller": return tUi("허용 목록 밖 계정의 스토리지 키 사용", "Storage key used by an account not on the allow list");
       case "role": return tUi("역할 할당 추가 (권한 상승 의심)", "Role assignment added (possible escalation)");
@@ -296,6 +314,11 @@
           next: tUi("취약점 · 노출 위험 화면에서 정책 내용과 대상 리소스를 확인하세요.", "Check the policy and the affected resources in Vulnerabilities & Exposure Risk.")
         };
       }
+      case "cve":
+        return {
+          summary: tUi(q + "에서 알려진 취약점 " + k.cve + "이(가) 확인됐습니다.", "The known vulnerability " + k.cve + " was found on " + q + "."),
+          next: tUi("취약점 · 노출 위험 화면에서 고쳐진 버전과 대상 리소스를 확인하세요.", "Check the fixed version and the affected resources in Vulnerabilities & Exposure Risk.")
+        };
       case "plans":
         return {
           summary: tUi("필수 Defender for Cloud 플랜 " + k.plans.length + "개가 꺼져 있습니다.", k.plans.length + " required Defender for Cloud plans are off."),
@@ -409,6 +432,7 @@
           summary: tUi("저장소 " + q + "의 코드 보안 검사에서 나온 항목입니다. 파일과 수정 방법은 코드 보안 화면에 있습니다.", "This came from the code security scan of repository " + q + ". The file and the fix are in Code Security."),
           next: tUi("코드 보안 화면에서 해당 파일과 수정 방법을 확인하세요.", "Check the file and the fix in Code Security.")
         };
+      case "posture":
       case "rule": {
         var reason = tmCatalogText(tmRuleText("reason", (seen.match(/\(([a-z0-9_:. -]+)\)\s*$/i) || [])[1]));
         return {
@@ -1119,10 +1143,14 @@
           badges: [found > 0 ? { tone: "sec", label: tUi("탐지 있음", "Detections found") } : { tone: "live", label: tUi("탐지 없음", "No detections") }],
           next: st.simulationOn
             ? tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.")
+            : openCount > 0 && !events.length ? tUi("취약점 · 노출 위험 화면에서 확인하세요.", "Check them on the Vulnerabilities and Exposure screen.")
             : openCount > 0 ? tUi("아래 탐지부터 확인하세요.", "Start with the detections below.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
-          itemsTitle: tmListTitle("이 리전의 탐지", "Detections in this region", Math.min(8, (open.length ? open : events).length), open.length ? openCount : found),
+          itemsTitle: !events.length ? tUi("이 리전의 탐지", "Detections in this region") : tmListTitle("이 리전의 탐지", "Detections in this region", Math.min(8, (open.length ? open : events).length), open.length ? openCount : found),
           items: (open.length ? open : events).slice(0, 8).map(detectionRow),
-          emptyText: tUi("이 리전에서 나온 탐지가 없습니다.", "No detections in this region."),
+          /* The map lists only the most severe detections of all regions, so a region can have some and list none. */
+          emptyText: found > 0
+            ? tUi("더 심각한 다른 리전의 탐지가 먼저 표시돼 이 목록에는 없습니다.", "More severe detections of other regions come first, so none are listed here.")
+            : tUi("이 리전에서 나온 탐지가 없습니다.", "No detections in this region."),
           techRows: [[tUi("리전 코드", "Region code"), h.code]].concat(subs.map(function (s) { return [tUi("구독", "Subscription"), s]; }))
         }, linkExposure())
       );
@@ -1437,15 +1465,22 @@
       };
     }
 
-    function hydrateLiveData() {
+    /* Several parts of the page ask for the same list when the screen opens. One answer serves them all. */
+    var lastAsk = { qs: null, at: 0 };
+
+    function hydrateLiveData(force) {
       if (st.specimen || st.simulationOn) return;
       var qs = (st.subFilter && st.subFilter !== "all")
         ? ("?subscription=" + encodeURIComponent(st.subFilter))
         : "";
+      var askedAt = Date.now();
+      if (force !== true && lastAsk.qs === qs && askedAt - lastAsk.at < 3000) return;
+      lastAsk = { qs: qs, at: askedAt };
       fetch("/api/v1/operations/threat-map" + qs, { headers: { Accept: "application/json" } })
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
         .then(function (resp) {
+          if (!resp) lastAsk.at = 0;
           if (st.simulationOn) return;
           var body = (resp && resp.data && typeof resp.data === "object") ? resp.data : resp;
           st.answered = true;
@@ -2092,7 +2127,7 @@
     var refreshBtn = rootEl.querySelector("[data-tm-refresh]");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", function () {
-        if (!st.simulationOn) hydrateLiveData();
+        if (!st.simulationOn) hydrateLiveData(true);
         else syncFullUi();
       });
     }
@@ -2123,9 +2158,9 @@
     }
 
     window.addEventListener("fdai:live-pulse", function () {
-      if (st.specimen || st.simulationOn || st.paused) return;
+      if (st.specimen || st.simulationOn || st.paused || document.hidden) return;
       var nowMs = Date.now();
-      if (nowMs - st.lastPulseRefreshMs < 5000) return;
+      if (nowMs - st.lastPulseRefreshMs < 15000) return;
       st.lastPulseRefreshMs = nowMs;
       hydrateLiveData();
     });
