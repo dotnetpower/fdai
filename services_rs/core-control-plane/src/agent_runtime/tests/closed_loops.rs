@@ -364,7 +364,8 @@ agent_tests! {
         lab.db.query(check).await;
         lab.settle().await;
         let shown = lab.runtime.controls().await.expect("controls")["objectives"].clone();
-        assert_eq!((shown.as_array().map(Vec::len), &shown[0]["state"]), (Some(1), &json!("not_measured")));
+        let row = shown.as_array().and_then(|rows| rows.iter().find(|row| row["measure"].is_null())).expect("row");
+        assert_eq!(row["state"], "not_measured", "{shown}");
         lab.runtime.set_objective(&objective(0.0)).await.expect("removed");
         lab.settle().await;
         assert_eq!(lab.runtime.controls().await.expect("controls")["objectives"], json!([]));
@@ -401,6 +402,9 @@ agent_tests! {
         assert_eq!(shown().await, (some("too_old"), some("too_old")), "no recovery point is too old as well");
         let late = "payload->>'symptom' = 'recovery_point_too_old' AND payload->>'severity' = 'medium'";
         assert_eq!(lab.count(topic::ANOMALY, late).await, 2);
+        let told = lab.db.query("SELECT 1 FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+            AND value->>'vector' = 'The newest backup is older than the objective'").await.len();
+        assert_eq!(told, 2, "the owner asked to be told, also when it is no emergency");
         let audited = "payload->>'state' = 'objective_set' AND payload->>'measure' = 'recovery_point'";
         assert_eq!(lab.count(topic::POLICY, audited).await, 3);
 
@@ -414,6 +418,128 @@ agent_tests! {
         assert_eq!(lab.count(topic::ANOMALY, late).await, 2);
         lab.db.query(&list(1)).await;
         assert_eq!(shown().await.0, some("kept"));
+    }
+
+    objectives_are_checked_more_often_while_a_change_is_watched(lab) {
+        let ago = |seconds: u32| format!("UPDATE agent_state SET value = \
+            jsonb_build_object('at_s', extract(epoch FROM now())::bigint - {seconds}) WHERE key = 'slo-check'");
+        let checked_now = "SELECT ((value->>'at_s')::bigint > extract(epoch FROM now()) - 60)::text \
+            FROM agent_state WHERE key = 'slo-check'";
+        lab.settle().await;
+        lab.db.query(&ago(300)).await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar(checked_now).await, "false", "no change is watched");
+        lab.db.query("INSERT INTO agent_state (agent, key, value) SELECT 'Heimdall', 'effect:run-1', \
+            jsonb_build_object('run_id', 'run-1', 'action_type', 'ops.scale-in', 'resource_ref', 's/web-1', \
+              'executed_s', extract(epoch FROM now())::bigint, 'deadline_s', extract(epoch FROM now())::bigint + 900)").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar(checked_now).await, "true");
+    }
+
+    an_incident_that_lasts_longer_than_the_owner_accepts_is_reported_until_it_ends(lab) {
+        // The step that ended an incident is stored as a later step of its history.
+        // The number is one that no audit entry has, because an entry sets the opening time of its incident.
+        let incident = |id: &str, resource: &str, state: &str, hours: u32, took: u32| format!(
+            "DELETE FROM operator_incident_projection WHERE correlation_id = '{id}'; \
+             INSERT INTO operator_incident_projection (correlation_id, valid_from_seq, last_seq, \
+               projected_state, projected_vertical, projected_severity, search_document, \
+               group_history_count, has_incident_activity, has_canonical_incident, \
+               canonical_incident_id, canonical_opened_at, history) \
+             SELECT '{id}', 900001, 900001, '{state}', 'sre', 'high', '', 1, true, true, 'id-{id}', \
+               to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+               jsonb_build_array(jsonb_build_object('action_kind', 'incident.opened', 'created_at', at, \
+                 'entry', jsonb_build_object('resource_ref', '{resource}'))) \
+               || CASE WHEN '{state}' = 'open' THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object( \
+                 'action_kind', 'incident.transition', 'created_at', at + interval '{took} hours', \
+                 'entry', jsonb_build_object('to_state', '{state}'))) END \
+             FROM (SELECT now() - interval '{hours} hours' AS at) one");
+        let check = "UPDATE agent_state SET value = '{\"at_s\": 0}' WHERE key = 'slo-check'";
+        let objective = |resource: &str, hours: f64| json!({"resource_ref": resource, "target": hours,
+            "measure": "recovery_time", "actor": "owner-1", "reason": "test"});
+        let shown = async |resource: &str| {
+            lab.db.query(check).await;
+            lab.settle().await;
+            lab.runtime.controls().await.expect("controls")["objectives"].as_array()
+                .and_then(|rows| rows.iter().find(|row| row["resource_ref"] == resource)).cloned().unwrap_or_default()
+        };
+        let told = async |state: &str| lab.db.query(&format!(
+            "SELECT 1 FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND value->>'state' = '{state}' \
+               AND value->>'vector' = 'An incident lasts longer than its objective'")).await.len();
+        lab.db.query(&incident("i-1", "s/vm-1", "open", 5, 0)).await;
+        lab.db.query(&incident("i-2", "s/vm-2", "resolved", 50, 3)).await;
+        lab.db.query(&incident("i-3", "s/vm-3", "closed", 50, 3)).await;
+        let before = shown("s/vm-1").await;
+        assert_eq!((&before["measure"], &before["state"]), (&json!("recovery_time"), &json!("not_measured")), "{before}");
+        assert!(before["open_hours"].as_f64().is_some_and(|hours| (4.9..5.1).contains(&hours)), "{before}");
+        assert!(lab.runtime.set_objective(&objective("s/vm-1", 0.1)).await.is_err());
+        assert!(lab.runtime.set_objective(&objective("s/vm-9", 4.0)).await.is_err(), "never seen");
+        for resource in ["s/vm-1", "s/vm-2", "s/vm-3"] {
+            lab.runtime.set_objective(&objective(resource, 8.0)).await.expect("stored");
+        }
+        assert_eq!(shown("s/vm-1").await["state"], "kept");
+        for resource in ["s/vm-1", "s/vm-2", "s/vm-3"] {
+            lab.runtime.set_objective(&objective(resource, 2.0)).await.expect("stored");
+        }
+        assert_eq!(shown("s/vm-1").await["state"], "too_long");
+        let ended = shown("s/vm-2").await;
+        assert_eq!((&ended["state"], &ended["recovered"]), (&json!("kept"), &json!(1)), "it is over: {ended}");
+        assert!(ended["longest_hours"].as_f64().is_some_and(|hours| (2.9..3.1).contains(&hours)), "{ended}");
+        assert_eq!(shown("s/vm-3").await["recovered"], 0, "closed without a recovery");
+        assert_eq!(lab.count(topic::ANOMALY, "payload->>'symptom' = 'recovery_takes_too_long'").await, 1);
+        assert_eq!((told("open").await, told("resolved").await), (1, 0));
+        lab.db.query(&incident("i-1", "s/vm-1", "resolved", 5, 5)).await;
+        assert_eq!(shown("s/vm-1").await["state"], "kept");
+        lab.settle().await;
+        assert_eq!((told("open").await, told("resolved").await), (0, 1), "the alert ends with the incident");
+    }
+
+    a_service_that_stays_too_slow_is_reported_once_a_day(lab) {
+        // One value a minute. The last `slow` minutes take two seconds, and web-9 has almost no visitor.
+        let times = |slow: u32| format!(
+            "DELETE FROM azure_telemetry_series; \
+             INSERT INTO azure_telemetry_series (subscription_id, resource_id, resource_type, \
+               metric_or_change_concept, valid_at, value) \
+             SELECT 'sub-1', resource, 'compute.web-app', 'averageresponsetime', now() - n * interval '1 minute', \
+               CASE WHEN resource = 'web-9' AND n > 3 THEN 0 WHEN n <= {slow} THEN 2000 ELSE 200 END \
+             FROM generate_series(1, 1200) n, unnest(ARRAY['web-1', 'web-9']) resource");
+        let check = "UPDATE agent_state SET value = '{\"at_s\": 0}' WHERE key = 'slo-check'";
+        let objective = |resource: &str, ms: f64| json!({"resource_ref": resource, "target": ms,
+            "measure": "response_time", "actor": "owner-1", "reason": "test"});
+        let shown = async |slow: u32| {
+            lab.db.query(&times(slow)).await;
+            lab.db.query(check).await;
+            lab.settle().await;
+            let all = lab.runtime.controls().await.expect("controls")["objectives"].clone();
+            let row = |resource: &str| all.as_array()
+                .and_then(|rows| rows.iter().find(|row| row["resource_ref"] == resource)).cloned().unwrap_or_default();
+            (row("web-1"), row("web-9"))
+        };
+        let before = shown(5).await.0;
+        assert_eq!((&before["measure"], &before["state"]), (&json!("response_time"), &json!("not_measured")), "{before}");
+        assert!(before["average_ms"].as_f64().is_some_and(|ms| (200.0..220.0).contains(&ms)), "{before}");
+        assert!(lab.runtime.set_objective(&objective("web-1", 5.0)).await.is_err());
+        lab.runtime.set_objective(&objective("web-1", 1000.0)).await.expect("stored");
+        lab.runtime.set_objective(&objective("web-9", 1000.0)).await.expect("stored");
+        let (one, quiet) = shown(5).await;
+        assert_eq!((&one["state"], &quiet["state"]), (&json!("kept"), &json!("not_measured")), "{one} {quiet}");
+        let any = "payload->>'symptom' LIKE 'averageresponsetime_slo%'";
+        assert_eq!(lab.count(topic::ANOMALY, any).await, 0, "five slow minutes are no problem");
+        let late = shown(55).await.0;
+        assert_eq!(late["state"], "burns_fast", "{late}");
+        shown(56).await;
+        assert_eq!(lab.count(topic::ANOMALY, any).await, 1);
+        assert_eq!(lab.count(topic::ANOMALY, "payload->>'severity' = 'high' AND payload->>'resource_ref' = 'web-1'").await, 1);
+        // People get one alert. It ends when the service is fast again.
+        let told = async |state: &str| lab.db.query(&format!(
+            "SELECT 1 FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND value->>'resource' = 'web-1' \
+               AND value->>'vector' = 'A service answers slower than its objective' AND value->>'state' = '{state}'"
+        )).await.len();
+        assert_eq!((told("open").await, told("resolved").await), (1, 0));
+        shown(0).await;
+        lab.settle().await;
+        assert_eq!((told("open").await, told("resolved").await), (0, 1));
+        lab.runtime.set_objective(&objective("web-1", 0.0)).await.expect("removed");
+        assert!(shown(56).await.0["target"].is_null());
     }
 
     a_person_reads_that_a_fixed_problem_came_back(lab) {

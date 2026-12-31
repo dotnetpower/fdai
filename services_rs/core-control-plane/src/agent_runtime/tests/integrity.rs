@@ -44,4 +44,26 @@ agent_tests! {
             WHERE key IN ('runtime:operational-alert:false', 'runtime:operational-alert:true') ORDER BY key").await;
         assert_eq!(states, [["resolved"], ["open"]]);
     }
+
+    newest_entries_that_are_removed_are_reported_once(lab) {
+        let again = "UPDATE agent_state SET value = value || '{\"at_s\": 0}' WHERE key = 'chain-checked'";
+        let removed = "SELECT payload->>'issue_id' FROM agent_event \
+            WHERE topic = 'object.issue' AND payload->>'title' LIKE '% was removed after it was written'";
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        // The walk of the first round ended before Saga wrote the entries of that round.
+        for _ in 0..2 {
+            lab.db.query(again).await;
+            lab.settle().await;
+        }
+        assert!(lab.db.query(removed).await.is_empty(), "nothing is missing");
+        let last = lab.db.scalar("SELECT value->>'last_seq' FROM agent_state WHERE key = 'chain-checked'").await;
+        assert_ne!(last, "0");
+        lab.db.query(&format!("DELETE FROM audit_log WHERE seq >= {last}")).await;
+        for _ in 0..2 {
+            lab.db.query(again).await;
+            lab.settle().await;
+        }
+        assert_eq!(lab.db.query(removed).await, [[format!("audit-chain:removed:{last}")]]);
+    }
 }

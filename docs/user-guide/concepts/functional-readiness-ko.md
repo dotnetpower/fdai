@@ -2,7 +2,7 @@
 title: FDAI 기능 준비 상태 평가
 description: 제품 기능 52개가 지금 하는 일, 실행을 확인한 곳, 남은 일을 정리합니다.
 translation_of: functional-readiness.md
-translation_source_sha: ccd32b23677bb95fb1ebc4c3e3611607c2ffd85f
+translation_source_sha: 134a0d8f8d6f7c8480322137f454c3446e2fbfed
 translation_revised: 2026-12-31
 ---
 
@@ -41,7 +41,7 @@ translation_revised: 2026-12-31
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
 | <span id="f01-1">F01.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 자신의 신원으로 읽을 수 있는 구독을 발견하고, Console이 구독별 진행 상황을 보여 줍니다. [`discovery_progress.rs`](../../../services_rs/core-control-plane/src/azure_inventory_observer/discovery_progress.rs) | Azure와 로컬, 2026-12-27 | 권한이 없는 구독과 50개가 넘는 구독. |
-| <span id="f01-2">F01.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Owner가 서비스 목표, 예산, 백업 나이를 정합니다. 변경은 영향 한도를 읽습니다. [`objectives.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs) | 배포에서 확인하지 않음 | 유지보수 시간을 저장하지만 Thor가 변경 전에 읽지 않습니다. |
+| <span id="f01-2">F01.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Owner가 서비스 목표, 응답 시간, 예산, 백업 나이, 복구 시간을 정합니다. 변경은 영향 한도를 읽습니다. [`objectives.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs) | 배포에서 확인하지 않음 | 달력의 점검 기간은 메모일 뿐이며, 알림을 멈추거나 변경을 허용하지 않습니다. |
 | <span id="f01-3">F01.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Approver나 Owner가 에이전트마다 스튜어드를 정합니다. 할당은 권한을 주지 않습니다. [`part1_pantheonagentmeta.rs`](../../../console_rs/src/domains/agents/part1_pantheonagentmeta.rs) | 배포에서 확인하지 않음 | 할당을 읽는 에이전트가 없으므로, 스튜어드가 없어도 알리지 않습니다. |
 
 ## F02. 리소스 및 관계
@@ -57,7 +57,7 @@ translation_revised: 2026-12-31
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
 | <span id="f03-1">F03.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 수집기가 메트릭, 로그, 리소스 상태, Kubernetes를 읽습니다. 빈 곳은 측정하지 않음으로 표시합니다. [`telemetry_series_collector.rs`](../../../services_rs/core-control-plane/src/telemetry_series_collector.rs) | Azure의 AKS 관찰기, 2026-12-27 | 한 설치에서 다른 수집기와 측정된 범위. |
-| <span id="f03-2">F03.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Heimdall이 오류와 가용성을 Owner의 목표와 비교하고, 예산이 빠르게 줄면 알립니다. [`objectives.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs) | 테스트에서만 | 목표가 있는 실제 서비스와 지연에 대한 목표. |
+| <span id="f03-2">F03.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Heimdall이 오류, 가용성, 응답 시간을 Owner의 목표와 비교하고, 예산이 빠르게 줄면 알립니다. [`objectives.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs) | 테스트에서만 | 목표가 있는 실제 서비스와 지연에 대한 목표. |
 | <span id="f03-3">F03.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Freyr가 늘어나는 부하를 보고 새 크기를 제안하며, Thor가 인스턴스 수를 바꿀 수 있습니다. [`domain.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/domain.rs) | Azure, 확장 집합과 플랜의 인스턴스 수, 2026년 12월 | 실제 부하의 예측과 리전 할당량. |
 | <span id="f03-4">F03.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 발견, 텔레메트리, 규칙, 액션이 없는 리소스를 알려 줍니다. 반복되는 경보는 묶습니다. [`readiness.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/readiness.rs) | 테스트에서만 | 측정한 거짓 경보 비율. FDAI는 약 8,635개 카탈로그 규칙 중 114개를 평가합니다. |
 
@@ -67,7 +67,7 @@ translation_revised: 2026-12-31
 |---|---|---|---|---|
 | <span id="f04-1">F04.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 강한 근거나 사람이 인시던트를 엽니다. 모든 단계를 감사 항목과 함께 저장합니다. [`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs) | 로컬 | 실제 Azure 중단. 개발 예외를 읽는 것이 없습니다. |
 | <span id="f04-2">F04.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 에이전트와 사람이 측정된 원인과 이전 조치를 봅니다. Console이 원인 체인을 보여 줍니다. [`background.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/background.rs) | 테스트에서만 | 지목한 원인이 얼마나 자주 맞는지. |
-| <span id="f04-3">F04.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 서비스 인시던트는 확인된 변경 뒤에만 끝납니다. 오퍼레이터가 인시던트에서 변경을 요청할 수 있습니다. [`incident_recovery.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_recovery.rs) | 테스트에서만 | Azure에서 요청부터 관찰한 효과까지 이어진 인시던트. 에스컬레이션은 누구에게도 알리지 않습니다. |
+| <span id="f04-3">F04.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 서비스 인시던트는 확인된 변경 뒤에만 끝납니다. 오퍼레이터가 인시던트에서 변경을 요청할 수 있습니다. [`incident_recovery.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_recovery.rs) | 테스트에서만 | Azure에서 요청부터 관찰한 효과까지 이어진 인시던트. 공유한 인시던트가 실제 채널에 도착한 기록. |
 
 ## F05. 복원력 및 복구
 
@@ -81,7 +81,7 @@ translation_revised: 2026-12-31
 
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
-| <span id="f06-1">F06.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Console이 변경 요청, 달력, 규칙을 저장하고 계획된 변경을 판단합니다. [`changes.rs`](../../../console_rs/src/domains/changes.rs) | 배포에서 확인하지 않음 | 이 판단이 Thor의 변경을 막지 않습니다. |
+| <span id="f06-1">F06.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Console이 변경 요청, 달력, 규칙을 저장하고 계획된 변경을 판단합니다. [`changes.rs`](../../../console_rs/src/domains/changes.rs) | 배포에서 확인하지 않음 | 동결 기간에는 Thor가 Owner의 승인을 기다립니다. 그 밖의 판단 결과는 Thor의 변경을 막지 않습니다. |
 | <span id="f06-2">F06.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 규칙 114개를 평가하고 Forseti가 위험 표로 발견 항목마다 판단합니다. [`forseti.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/forseti.rs) | Azure | 나머지 카탈로그 규칙은 참고 자료입니다. Terraform 상태와 비교하지 않습니다. |
 | <span id="f06-3">F06.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 명령 하나가 아키텍처 리뷰의 근거를 검사합니다. [`arb_and_arch.rs`](../../../tools_rs/fdai-deployment-cli/src/ops/arb_and_arch.rs) | 로컬, 2026-12-27 | 실행하는 CI 작업이 없고, 리뷰를 단계별로 진행하는 프로세스도 없습니다. |
 
@@ -109,7 +109,7 @@ translation_revised: 2026-12-31
 |---|---|---|---|---|
 | <span id="f09-1">F09.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 채팅이 저장한 데이터로 답하고, 출처를 밝히고, 변경 양식을 준비합니다. [`turn_record.rs`](../../../console_rs/src/domains/chat/turn_record.rs) | 로컬, 2026-12-27 | 배포한 Console과 채팅 보존 기간. |
 | <span id="f09-2">F09.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 에이전트가 발견 항목을 백그라운드에서 논의하고, 사람이 참여할 수 있습니다. [`background_tasks.rs`](../../../console_rs/src/repos/operations/background_tasks.rs) | 테스트에서만 | 백그라운드 작업 목록이 읽는 테이블을 채우는 코드가 없습니다. |
-| <span id="f09-3">F09.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 경보가 Console, webhook, Slack, Teams, 메일로 갑니다. 반복은 묶습니다. [`operational_alert_dispatcher.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher.rs) | 배포에서 보낸 테스트 메일, 2026년 12월 | 배포에서 받는 사람에게 도착한 경보. 당직 일정이 없습니다. |
+| <span id="f09-3">F09.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 경보가 Console, webhook, Slack, Teams, 메일로 갑니다. 반복은 묶습니다. 승인을 기다리는 실제 변경을 알리고, 요청이 끝나기 전에 한 번 더 알립니다. [`operational_alert_dispatcher.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher.rs) | 배포에서 보낸 테스트 메일, 2026년 12월 | 배포에서 받는 사람에게 도착한 경보. 당직 일정이 없습니다. |
 | <span id="f09-4">F09.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 스튜어드가 에이전트를 인계하고, 채팅은 그 사람에게 남습니다. [`part1_pantheonagentmeta.rs`](../../../console_rs/src/domains/agents/part1_pantheonagentmeta.rs) | 배포에서 확인하지 않음 | 다음 사람을 위한 열린 작업 요약. |
 
 ## F10. 지식 및 규칙
@@ -135,7 +135,7 @@ translation_revised: 2026-12-31
 |---|---|---|---|---|
 | <span id="f12-1">F12.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Entra 로그인, 역할 네 개, 다른 사람의 승인. [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) | Azure, 2026-12-25의 승인 왕복 | Console이 기록한 역할은 효과가 없습니다. AKS에는 브라우저 로그인이 없습니다. |
 | <span id="f12-2">F12.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 위험 표, 비상 정지, 읽기 전용 정책이 모든 변경 전에 결정합니다. [`risk.rs`](../../../crates/core/fdai-agents/src/risk.rs) | 테스트에서만 | 배포에서 측정한 비상 정지 테스트. |
-| <span id="f12-3">F12.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 결정과 변경이 해시 체인을 이룹니다. 사례에는 보존 기간과 법적 보존이 있습니다. [`saga.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/saga.rs) | Azure | 모든 서비스가 데이터베이스 계정 하나를 씁니다. 검사는 연결만 따라가고 내용을 다시 해시하지 않습니다. |
+| <span id="f12-3">F12.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 결정과 변경이 해시 체인을 이룹니다. Saga가 매시간 다시 계산해, 바뀌거나 지워진 기록을 알립니다. 사례에는 보존 기간과 법적 보존이 있습니다. [`saga.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/saga.rs) | Azure | 모든 서비스가 데이터베이스 계정 하나를 씁니다. 가장 오래된 기록이 지워진 것은 알리지 않습니다. |
 | <span id="f12-4">F12.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 자신과 에이전트를 확인하고, 실패한 이벤트를 다시 시도합니다. [`startup_readiness.rs`](../../../services_rs/core-control-plane/src/startup_readiness.rs) | Azure | 데이터베이스가 없어도 `/readyz`가 응답합니다. 합성 점검이 실패해도 경보가 없습니다. |
 
 ## F13. 근거 조회 및 보고서

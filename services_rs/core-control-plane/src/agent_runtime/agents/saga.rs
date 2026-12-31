@@ -91,9 +91,11 @@ pub(super) async fn check_chain(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let cursor = match tx.state("chain-check").await? {
         Some(cursor) => cursor,
         None => {
-            let last = tx.state("chain-checked").await?.and_then(|done| done["at_s"].as_i64());
-            if last.is_some_and(|at| at + 3600 > tx.now_s) {
-                return Ok(());
+            if let Some(done) = tx.state("chain-checked").await? {
+                if done["at_s"].as_i64().is_some_and(|at| at + 3600 > tx.now_s) {
+                    return Ok(());
+                }
+                check_newest(tx, &done).await?;
             }
             json!({"seq": 0, "hash": ""})
         }
@@ -144,8 +146,35 @@ pub(super) async fn check_chain(tx: &mut AgentTx<'_>) -> Result<(), String> {
         return tx.set_state("chain-check", &json!({"seq": seq, "hash": hash})).await;
     }
     tx.delete_state("chain-check").await?;
-    let done = json!({"at_s": tx.now_s, "last_seq": seq});
+    let done = json!({"at_s": tx.now_s, "last_seq": seq, "last_hash": hash});
     tx.set_state("chain-checked", &done).await
+}
+
+/// The links between entries cannot show that the newest entries were removed, because the next entry
+/// then follows an older one. The entry that ended the previous walk must still be there.
+async fn check_newest(tx: &mut AgentTx<'_>, done: &Value) -> Result<(), String> {
+    let (Some(seq), hash) = (done["last_seq"].as_i64(), text(done, "last_hash")) else { return Ok(()) };
+    // A walk of an earlier version stored no hash.
+    if hash.is_empty() {
+        return Ok(());
+    }
+    let found = tx
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the number is an integer and the hash is quoted
+        .sql(&format!(
+            "SELECT 1 FROM audit_log WHERE seq = {seq} AND entry_hash = {}",
+            pg_quote_literal(hash)
+        ))
+        .await?;
+    if !found.is_empty() {
+        return Ok(());
+    }
+    let id = format!("audit-chain:removed:{seq}");
+    let issue = json!({
+        "issue_id": id, "title": format!("Audit entry {seq} was removed after it was written"),
+        "severity": "critical", "cause_topic": "audit_chain",
+        "detail": "the_newest_entry_of_the_last_check_is_missing",
+    });
+    tx.publish(NewEvent::new(topic::ISSUE, id.clone(), id, issue)).await.map(|_| ())
 }
 
 /// The title of the issue about an entry, which is also how its alert is found again.

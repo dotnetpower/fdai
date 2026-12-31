@@ -1,8 +1,8 @@
 ---
 title: T0 기반 프레임워크 규칙 근거
 translation_of: framework-rule-evidence.md
-translation_source_sha: 35cdac3f2ab10d7b1fef2c593f0f5898da594b0b
-translation_revised: 2026-10-09
+translation_source_sha: aec10f259ed57584fa5a24258889f462d4239f0f
+translation_revised: 2026-12-31
 ---
 # T0 기반 프레임워크 규칙 근거
 
@@ -233,7 +233,8 @@ Forseti는 규칙이 `evaluates`에 선언한 모든 속성을 리소스가 가�
   `decisive`입니다. 결정적 결합은 17개입니다.
 - 나머지 결합 8개는 `supporting_only`입니다. 컨트롤을 결정하지 않고 맥락만 더합니다. 예를 들어
   NS-8은 안전하지 않은 프로토콜을 대상으로 하므로 인터넷에 노출된 RDP는 보조 근거입니다. NS-5의
-  DDoS 계획 규칙도 내부 전용 가상 네트워크까지 거부하므로 보조 근거입니다. 런타임은 결정적 요구
+  DDoS 계획 규칙도 자체 보호가 없는 공용 주소를 가진 가상 네트워크만 판정하고 나머지 네트워크는
+  판정하지 않으므로 보조 근거입니다. 런타임은 결정적 요구
   사항만 결합하므로 보조 요구 사항은 컨트롤을 실패시키거나 막을 수 없습니다.
 - 규칙 요구 사항은 WAF와 같은 생산자, 인벤토리 세대, 1일 최신성, 활성화 고정을 사용합니다. 평가
   작업은 범위별 규칙 커버리지를 한 번만 읽어 WAF와 MCSB 영수증을 모두 만들므로 두 프레임워크가 같은

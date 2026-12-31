@@ -97,6 +97,15 @@ async fn a_proposal_is_counted_once_and_a_rule_without_a_case_has_no_share() {
     graph
         .run(&format!("INSERT INTO audit_log (entry, action_kind, mode) VALUES {}", waiting.join(", ")))
         .await;
+    // The actor of one of two recent changes is known. An old change does not count.
+    graph
+        .run(
+            "INSERT INTO ontology_resource (id, object_type, properties) \
+             SELECT 'change-' || n, 'Change', jsonb_build_object('change_kind', 'arm.update', 'actor_ref', actor, \
+               'occurred_at', to_char((now() - ago) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+             FROM (VALUES (1, 'sample-user', interval '1 day'), (2, 'Unspecified', '2 days'), (3, 'unknown', '60 days')) v(n, actor, ago)",
+        )
+        .await;
     let before = fetch_control_assurance(&graph.db, "all").await;
     // One of two changes ran with an approval and had its effect confirmed.
     let ran = [
@@ -139,6 +148,8 @@ async fn a_proposal_is_counted_once_and_a_rule_without_a_case_has_no_share() {
     assert_eq!(path["states"], json!([{"state": "awaiting_approval", "count": 2}]), "{path}");
     assert_eq!(before["data"]["undo"]["prepared"], 1, "{before}");
     assert_eq!(guard(&before, "rollback_rehearsal_guard")["value_pct"], 50.0);
+    assert_eq!(guard(&before, "unattributed_effect_guard")["value_pct"], 50.0, "{before}");
+    assert!(guard(&one, "unattributed_effect_guard")["value_pct"].is_null(), "nothing changed there: {one}");
     for code in ["policy_escape_zero_guard", "effect_verification_guard", "blast_radius_limit_guard"] {
         let empty = guard(&before, code);
         assert!(empty["value_pct"].is_null(), "{empty}");

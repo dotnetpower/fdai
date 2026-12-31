@@ -32,6 +32,22 @@ pub enum Readiness {
 }
 
 impl Dimensions {
+    /// The names of the parts that are not there.
+    #[must_use]
+    pub fn missing(self) -> Vec<&'static str> {
+        [
+            (self.discovery, "discovery"),
+            (self.collector_configuration, "collector_configuration"),
+            (self.telemetry, "telemetry"),
+            (self.detector_binding, "detector_binding"),
+            (self.pipeline_coverage, "pipeline_coverage"),
+            (self.action_governance, "action_governance"),
+        ]
+        .into_iter()
+        .filter_map(|(there, name)| (!there).then_some(name))
+        .collect()
+    }
+
     #[must_use]
     pub const fn readiness(self) -> Readiness {
         if !(self.discovery

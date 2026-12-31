@@ -15,6 +15,8 @@ pub(crate) mod huginn;
 pub(super) mod learning;
 pub(crate) mod objectives;
 pub(crate) mod recovery_points;
+pub(crate) mod recovery_times;
+pub(crate) mod response_times;
 mod people;
 mod readiness;
 mod review;

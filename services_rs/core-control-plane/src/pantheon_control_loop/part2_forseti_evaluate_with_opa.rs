@@ -216,6 +216,7 @@ pub(super) async fn forseti_evaluate_with_opa(
 
     let mut candidates: Vec<ProjectedRegoInput> = Vec::new();
     let mut role_subjects: Vec<(usize, RoleSubject)> = Vec::new();
+    let mut networks: Vec<(usize, Value)> = Vec::new();
     for row in &res_rows.rows {
         let id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
         let raw_props = row.get(1).and_then(|v| v.as_deref()).unwrap_or("{}");
@@ -239,7 +240,16 @@ pub(super) async fn forseti_evaluate_with_opa(
             if let Some(subject) = RoleSubject::from_envelope(&envelope) {
                 role_subjects.push((candidates.len(), subject));
             }
+            if proj.resource_type == "network.vnet" {
+                networks.push((candidates.len(), envelope));
+            }
             candidates.push(proj);
+        }
+    }
+    if !networks.is_empty() {
+        let addresses = PublicAddressEvidence::load(&mut client).await?;
+        for (index, envelope) in &networks {
+            addresses.apply(envelope, &mut candidates[*index]);
         }
     }
     if !role_subjects.is_empty() {
@@ -263,6 +273,7 @@ pub(super) async fn forseti_evaluate_with_opa(
     let mut compliant_checks = 0usize;
     let mut abstained_checks = 0usize;
     let mut finding_changes: Vec<Value> = Vec::new();
+    let mut does_not_apply: BTreeSet<(String, String)> = BTreeSet::new();
 
     for (proj, eval_val) in candidates.iter().zip(opa_results.iter()) {
         let Some(rules) = rules_by_type.get(&proj.resource_type) else {
@@ -270,6 +281,10 @@ pub(super) async fn forseti_evaluate_with_opa(
         };
         for rule in rules {
             if !rule.enabled {
+                continue;
+            }
+            if proj.not_applicable.contains(rule.rule_id.as_str()) {
+                does_not_apply.insert((rule.rule_id.clone(), proj.resource_ref.clone()));
                 continue;
             }
             if let Some(req_prop) = required_observed_prop_for_rule(&rule.rule_id) {
@@ -448,7 +463,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         let compliant = !current_pairs.contains(pair) && evaluated_compliant_pairs.contains(pair);
         // Nobody checks a rule that is turned off or removed, so its finding would stay forever.
         let unchecked = !enabled_rules.contains(&pair.0);
-        let not_judged = !rules_apply(&pair.1);
+        let not_judged = !rules_apply(&pair.1) || does_not_apply.contains(pair);
         if compliant || unchecked || not_judged {
             let reason = if compliant {
                 "the_policy_check_now_passes"

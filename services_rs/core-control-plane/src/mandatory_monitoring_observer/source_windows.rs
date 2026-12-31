@@ -133,6 +133,12 @@ impl SourcePositions {
         self.by_source.get(source)?.get(&norm(key)).copied()
     }
 
+    /// `subscription, workspace, or resource -> read completely up to` of one source.
+    #[must_use]
+    pub fn read_through_all(&self, source: &str) -> BTreeMap<String, i64> {
+        self.by_source.get(source).cloned().unwrap_or_default()
+    }
+
     #[must_use]
     pub fn start(&self, source: &str, key: &str, now_ms: i64, overlap_ms: i64) -> ReadStart {
         let earliest = now_ms.saturating_sub(MAX_CATCH_UP_MS);

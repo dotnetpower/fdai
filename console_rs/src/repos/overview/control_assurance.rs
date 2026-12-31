@@ -133,6 +133,16 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
            count(*) FILTER (WHERE object_type = 'BenchmarkValidation' AND properties->>'passed' = 'true') \
          FROM ontology_resource \
          WHERE object_type IN ('Rule', 'PolicyArtifact', 'ActionType', 'FrameworkControl', 'BenchmarkValidation')";
+    // Azure names the person or app of a change, or the activity log names it afterwards.
+    // `Unspecified` is Azure's word for not knowing.
+    let actors_sql = format!(
+        "SELECT count(*), count(*) FILTER (WHERE COALESCE(properties->>'probable_actor_ref', '') <> '' \
+           OR lower(COALESCE(properties->>'actor_ref', '')) NOT IN ('', 'unknown', 'unspecified')) \
+         FROM ontology_resource WHERE object_type = 'Change' AND properties->>'change_kind' LIKE 'arm.%' \
+           AND left(properties->>'occurred_at', 19) \
+             >= to_char((now() - interval '30 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'){}",
+        and_in_scope_sql("COALESCE(properties->>'target_ref', '')", scope)
+    );
     let settled_sql = "SELECT count(*), count(*) FILTER (WHERE terminal) FROM cost_governance_settlement";
     // The stored totals cover every subscription, so one subscription is counted from its results.
     let baseline_sql = if scope == "all" {
@@ -158,7 +168,7 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
         and_in_scope_sql(HIL_TARGET_SQL, scope)
     );
 
-    let (audit, runs, states, undo, undo_missing, actions, catalog, settled, baseline, waiting) = tokio::join!(
+    let (audit, runs, states, undo, undo_missing, actions, catalog, settled, baseline, waiting, actors) = tokio::join!(
         db.query_single_readonly(&audit_sql),
         db.query_single_readonly(&runs_sql),
         db.query_single_readonly(&states_sql),
@@ -169,6 +179,7 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
         db.query_single_readonly(settled_sql),
         db.query_single_readonly(&baseline_sql),
         db.query_single_readonly(&waiting_sql),
+        db.query_single_readonly(&actors_sql),
     );
     let (Ok(audit), Ok(catalog)) = (audit, catalog) else {
         return db.not_measured(
@@ -200,6 +211,7 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
     let settled = first(settled);
     let baseline = first(baseline);
     let waiting = first(waiting);
+    let actors = first(actors);
     let share = |kept: Option<i64>, judged: Option<i64>| kept.zip(judged);
 
     let total_events = at(&audit, 0).unwrap_or(0);
@@ -257,6 +269,19 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
         ),
     };
 
+    let (changes, named) = (at(&actors, 0), at(&actors, 1));
+    let (named_ko, named_en) = match (named, changes) {
+        (Some(named), Some(all)) if all > 0 => (
+            format!("최근 30일 동안 Azure에서 바뀐 설정 {all}건 중 {named}건의 변경한 사람이나 앱 확인"),
+            format!("The person or app is known for {named} of {all} changes in Azure in the last 30 days"),
+        ),
+        (Some(_), Some(_)) => (
+            String::from("최근 30일 동안 Azure에서 바뀐 설정이 없어 판단할 대상이 없습니다"),
+            String::from("Nothing changed in Azure in the last 30 days, so there is nothing to judge"),
+        ),
+        _ => (String::from("변경 기록을 읽지 못했습니다"), String::from("The change records could not be read")),
+    };
+
     let guards = [
         Guard {
             code: "policy_escape_zero_guard",
@@ -306,11 +331,11 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
             code: "unattributed_effect_guard",
             title: "변경한 사람 확인",
             title_en: "Who made each change",
-            share: None,
+            share: share(named, changes),
             passes_from: 98.0,
             below: "warn",
-            detail_ko: String::from("변경한 사람을 수집하지 않아 아직 판단할 수 없습니다"),
-            detail: String::from("Nothing collects who made a change, so this cannot be judged yet"),
+            detail_ko: named_ko,
+            detail: named_en,
             threshold: "기준: 98% 이상",
         },
         Guard {

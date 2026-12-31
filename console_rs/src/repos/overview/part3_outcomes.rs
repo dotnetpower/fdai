@@ -293,6 +293,23 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &s
     );
     let t0_sql = t0_events_sql(&q_iv);
 
+    // An incident that was closed without a recovery, such as one that turned out to be a finding, has
+    // no recovery time.
+    let recovery_sql = format!(
+        "SELECT extract(epoch FROM avg(recovered - opened))::bigint, count(*) FROM ( \
+           SELECT DISTINCT ON (correlation_id) opened, recovered \
+           FROM (SELECT correlation_id, last_seq, history->0->'entry'->>'resource_ref' AS resource, \
+               CASE WHEN canonical_opened_at ~ '^\\d{{4}}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d' \
+                 THEN left(canonical_opened_at, 19)::timestamp END AS opened, \
+               (SELECT max((step->>'created_at')::timestamptz AT TIME ZONE 'UTC') \
+                FROM jsonb_array_elements(history) step WHERE step->'entry'->>'to_state' = 'resolved') AS recovered \
+             FROM operator_incident_projection \
+             WHERE valid_to_seq IS NULL AND projected_state IN ('resolved', 'closed')) known \
+           WHERE recovered >= opened AND recovered >= (now() AT TIME ZONE 'UTC') - CAST({q_iv} AS interval){} \
+           ORDER BY correlation_id, last_seq DESC) one",
+        and_in_scope_sql("COALESCE(resource, '')", scope)
+    );
+
     let cl_rules_sql = format!(
         "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
          SELECT COALESCE(value->>'resource_type', 'unknown'), \
@@ -312,9 +329,12 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &s
          COALESCE(properties->>'category', '') \
          FROM ontology_resource WHERE object_type = 'Rule' ORDER BY id ASC LIMIT 200";
 
+    // Nothing writes `resource.operational_state` any more: the availability of a machine covers
+    // its stops. Its old rows would show a recording that seems to have stopped for good.
     let cov_sql = "SELECT state_type, count(*), count(*) FILTER (WHERE complete = true), \
          max(to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
-         FROM operational_state_transition_coverage GROUP BY state_type ORDER BY count(*) DESC LIMIT 40";
+         FROM operational_state_transition_coverage \
+             WHERE state_type <> 'resource.operational_state' GROUP BY state_type ORDER BY count(*) DESC LIMIT 40";
 
     let code_sec_sql = format!(
         "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
@@ -344,6 +364,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &s
         cost_rule_res,
         acting_res,
         t0_res,
+        recovery_res,
     ) = tokio::join!(
         db.query_single_readonly(&audit_win_sql),
         db.query_single_readonly(&trend_sql),
@@ -355,6 +376,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &s
         db.query_single_readonly(&cost_rule_sql),
         db.query_single_readonly(&acting_rules_sql),
         db.query_single_readonly(&t0_sql),
+        db.query_single_readonly(&recovery_sql),
     );
     let acting_rules: std::collections::HashSet<String> = acting_res
         .map(|res| {
@@ -367,6 +389,10 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &s
     let t0_events = t0_res
         .ok()
         .and_then(|res| res.rows.first().and_then(|row| cell_i64(row, 0)));
+
+    let recovery = recovery_res.ok().and_then(|res| res.rows.into_iter().next()).unwrap_or_default();
+    let recovered_incidents = cell_i64(&recovery, 1);
+    let mttr_seconds = cell_i64(&recovery, 0);
 
     let (Ok(a), Ok(cov)) = (audit_res, cov_res) else {
         return db.not_measured(
@@ -717,7 +743,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &s
         "metric_states": {
             "auto-resolution": if auto_resolution_rate.is_some() { "measured" } else { "not-measured" },
             "human-touchpoints": if human_touchpoints_per_100.is_some() { "measured" } else { "not-measured" },
-            "mttr": "not-measured",
+            "mttr": if mttr_seconds.is_some() { "measured" } else { "not-measured" },
             "change-lead-time": "not-measured",
             "cost-per-event": "not-measured"
         },
@@ -735,7 +761,8 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &s
             "auto_resolution_rate": auto_resolution_rate,
             "human_touchpoints_per_100": human_touchpoints_per_100,
             "suppression_rate": suppression_rate,
-            "mttr_seconds": Value::Null,
+            "mttr_seconds": mttr_seconds,
+            "recovered_incidents": recovered_incidents,
             "change_lead_time_seconds": Value::Null,
             "cost_per_resolved_event": Value::Null
         },

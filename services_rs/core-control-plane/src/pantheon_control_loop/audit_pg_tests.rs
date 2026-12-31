@@ -187,3 +187,50 @@ async fn an_open_finding_tells_the_reason_of_the_latest_pass() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_ddos_rule_closes_for_a_network_without_a_public_address() {
+    let Some(opa) = resolve_opa_binary() else { return };
+    let policies = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policies");
+    with_test_database(|db| async move {
+        let rule = "network.vnet.ddos-plan.required";
+        let rules = json!({ "rules": [{
+            "id": rule, "resource_type": "network.vnet", "severity": "medium", "origin": "active",
+            "check_logic": { "kind": "rego", "reference": "policies/network/vnet_ddos_plan_required.rego" }
+        }] });
+        db.query(&format!(
+            "INSERT INTO state_kv (key, value) VALUES ('operator-projection:workflow:rule.list', '{rules}')"
+        ))
+        .await;
+        let card = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/web/ipConfigurations/a";
+        let subnets = |cards: Value| json!({ "subnets": [{ "properties": { "ipConfigurations": cards } }] });
+        for (kind, folder, name, arm) in [
+            ("network.vnet", "virtualnetworks", "open", subnets(json!([{ "id": card.to_uppercase() }]))),
+            ("network.vnet", "virtualnetworks", "inner", subnets(json!([]))),
+            ("network.public-ip", "publicipaddresses", "pip", json!({ "ipConfiguration": { "id": card } })),
+        ] {
+            let id = format!("x/resource-group/rg/providers/microsoft.network/{folder}/{name}");
+            let properties = json!({ "name": name, "type": kind, "properties": { "subscriptionId": "s", "properties": arm } });
+            db.query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{id}', 'Resource', '{properties}')"
+            ))
+            .await;
+            if kind == "network.vnet" {
+                // An earlier version asked every network for a plan.
+                db.query(&format!(
+                    "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) VALUES \
+                       ('{rule}', '{id}', 'medium', 'open', '{{\"evaluator\":\"fdai.pantheon.forseti.t0_opa\"}}', NOW())"
+                ))
+                .await;
+            }
+        }
+        let report = forseti_evaluate_with_opa(&db.dsn, Some(&opa), &policies, None, "2026-12-26T00:00:00Z").await.expect("pass");
+        assert_eq!((report.open_findings, report.newly_opened, report.newly_resolved), (1, 0, 1));
+        assert_eq!((report.compliant_checks, report.abstained_checks), (0, 0));
+        let states = "SELECT regexp_replace(resource_ref, '.*/', ''), state, coalesce(details->>'resolved_reason', '') \
+             FROM ontology_finding ORDER BY 1";
+        assert_eq!(db.query(states).await, [["inner", "resolved", RULE_DOES_NOT_APPLY], ["open", "open", ""]]);
+    })
+    .await;
+}

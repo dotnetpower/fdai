@@ -3,9 +3,10 @@
 
 //! What an operator asked for on an incident, stored in PostgreSQL before anyone gets an answer.
 //!
-//! The record goes to `state_kv` under `console_v1:operations:intervention:`. Two readers act on it:
-//! the incident screens (timeline, owner, and the state from [`crate::incident_state_sql`]), and for
-//! a requested action the agents, which adopt a decided `hil_park:` request from the incident page.
+//! The record goes to `state_kv` under `console_v1:operations:intervention:`. Three readers act on it:
+//! the incident screens (timeline, owner, and the state from [`crate::incident_state_sql`]), for a
+//! requested action the agents, which adopt a decided `hil_park:` request from the incident page, and
+//! for an incident that somebody shares the alert channels.
 //! A kind of intervention without a reader is stored and reported as `no_consumer`, never as done.
 
 use crate::format_utc_rfc3339;
@@ -16,7 +17,8 @@ use std::time::Duration;
 
 /// Origin of the approval requests that the agents adopt after a decision.
 pub const LAUNCHPAD_ORIGIN: &str = "incident-action-launchpad";
-const KEY_PREFIX: &str = "console_v1:operations:intervention:request:";
+/// The key of a stored request is this and a hexadecimal digest.
+pub const KEY_PREFIX: &str = "console_v1:operations:intervention:request:";
 const APPROVAL_LIFETIME_S: u64 = 86_400;
 const MAX_TEXT_CHARS: usize = 2_000;
 const STORE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -97,11 +99,13 @@ fn known_action(raw: &str) -> Option<&'static str> {
 }
 
 /// `(dispatch_status, where it takes effect)` of a stored intervention.
-fn effect_of(action: &str) -> (&'static str, &'static str) {
+fn effect_of(action: &str, channel: Option<&str>) -> (&'static str, &'static str) {
     match action {
         "close" | "triage_status" => ("applied", "incident_state"),
         "assign_owner" => ("applied", "incident_owner"),
         "hil_request" => ("awaiting_approval", "approval_queue"),
+        // The Core sends it to the configured alert channels and writes the result to the request.
+        "escalate" if channel == Some("ops-channel") => ("queued", "alert_channels"),
         // No agent and no rule reads a development exception.
         "dev_exception" | "revoke_dev_exception" => ("no_consumer", "none"),
         _ => ("recorded", "incident_timeline"),
@@ -248,7 +252,7 @@ impl Intervention {
         let digest = sha256_prefixed_hex(content.to_string().as_bytes());
 
         let now_s = now_unix_ms / 1000;
-        let (dispatch_status, effect) = effect_of(action);
+        let (dispatch_status, effect) = effect_of(action, self.channel.as_deref());
         let receipt = json!({
             "request_id": format!("intervention-{}", &hash[..32]),
             "correlation_id": self.correlation_id,
@@ -490,6 +494,11 @@ mod tests {
         assert_eq!(receipt("close"), (json!("applied"), json!(true)));
         assert_eq!(receipt("operator_guidance"), (json!("recorded"), json!(true)));
         assert_eq!(receipt("create_development_exception"), (json!("no_consumer"), json!(false)));
+        let share = |channel: &str| {
+            let request = Intervention { action: "escalate".into(), channel: Some(channel.into()), ..close() };
+            request.plan(1_000).expect("plan").receipt["dispatch_status"].clone()
+        };
+        assert_eq!((share("ops-channel"), share("slack")), (json!("queued"), json!("recorded")));
         for action in ["incident.approve", "incident.enforce", "incident.intervene", ""] {
             let refused = Intervention { action: action.to_string(), ..close() }.plan(1_000).err();
             assert_eq!(refused, Some(InterventionError::Unsupported), "{action}");

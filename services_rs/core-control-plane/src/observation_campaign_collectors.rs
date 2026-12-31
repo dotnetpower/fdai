@@ -327,6 +327,11 @@ impl ObservationCampaignCollectorsState {
                     &now_iso,
                 )
                 .await;
+                // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=every value of the statements behind this call is a quoted literal
+                let recorded = crate::observation_campaign_availability::record_changes(&mut client, &rh_observed).await;
+                if let Err(reason) = recorded {
+                    eprintln!("[observation-campaign] source=resource-health changes not recorded: {reason}");
+                }
                 tell_chat_apps(&mut client, "resource-health", health, "check_the_resource_and_what_depends_on_it").await;
                 let backups =
                 // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=every value of the statements behind this call is a quoted literal

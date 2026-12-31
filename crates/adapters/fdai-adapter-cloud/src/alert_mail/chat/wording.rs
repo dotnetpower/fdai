@@ -16,12 +16,29 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
     }
     match kind {
         // These are written in the language of the alert settings.
-        k if k.starts_with("alert_mute_") => Some((title.to_string(), text.to_string())),
+        k if k.starts_with("alert_mute_") || matches!(k, "incident_shared" | "approval_waits" | "approval_ends_soon") => Some((title.to_string(), text.to_string())),
         "agent_agent_health" => {
             let name = title.strip_prefix("Agent ")?.strip_suffix(" is stopped")?;
             named("에이전트가 멈췄습니다", "An agent stopped", name.to_string())
         }
+        "agent_verdict" if title == "The newest backup is older than the objective" => {
+            own("가장 최근 백업이 정한 목표보다 오래되었습니다", title)
+        }
+        "agent_verdict" if title == "A service answers slower than its objective" => {
+            own("서비스 응답이 정한 목표보다 느립니다", title)
+        }
+        "agent_verdict" if title == "A service has more errors than its objective allows" => {
+            own("서비스 오류가 정한 목표보다 많습니다", title)
+        }
+        "agent_verdict" if title == "An incident lasts longer than its objective" => {
+            own("인시던트가 정한 복구 시간보다 오래 이어지고 있습니다", title)
+        }
         "agent_verdict" => own("에이전트가 스스로 판단하지 못한 이상 신호가 있습니다", "The agents could not judge an unusual signal on their own"),
+        "agent_issue" if title.starts_with("Audit entry ") && title.contains(" was removed ") => named(
+            "지워진 감사 기록",
+            "An audit record that was removed",
+            title["Audit entry ".len()..].split(' ').next().unwrap_or_default().to_string(),
+        ),
         "agent_issue" if title.starts_with("Audit entry ") => named(
             "저장된 뒤에 바뀐 감사 기록",
             "An audit record that was changed after it was written",
@@ -67,6 +84,19 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
             title,
             lang.pick("우리 조직이 설치하는 것인지 아직 확인되지 않았습니다.", "Nobody confirmed yet that your organization installs it.").to_string(),
         ),
+        "fdai_missed_alerts" => {
+            let count: u32 = title.split(' ').next()?.parse().ok()?;
+            Some(match lang {
+                MailLang::Ko => (
+                    format!("이전 버전의 FDAI가 알리지 못한 작업 {count}건"),
+                    "업데이트 뒤 최근 7일의 활동 로그를 한 번 다시 확인했습니다. 이미 알린 작업은 뺐습니다.".to_string(),
+                ),
+                MailLang::En => (
+                    format!("{count} acts that an earlier version of FDAI did not report"),
+                    "The activity log of the last seven days was checked once more after the update. Acts that were reported before are left out.".to_string(),
+                ),
+            })
+        }
         "service_health_outage" => named("Azure 서비스 장애", "Azure service issue", after(": ")?),
         "service_health_planned_maintenance" => named("Azure 예정된 점검", "Azure planned maintenance", after(": ")?),
         "service_health_advisory" => named("Azure 서비스 공지", "Azure health advisory", after(": ")?),
@@ -111,9 +141,18 @@ pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang
             "직접 되돌렸거나 업데이트가 실패해서 되돌아갔다면 할 일이 없습니다. 모르는 일이면 FDAI를 설치한 계정의 사용을 막고 다시 업데이트하세요.",
             "Nothing to do if you did this yourself, or if an update failed and went back. If not, block the account that installed FDAI and update again.",
         ),
+        "fdai_missed_alerts" => (
+            "콘솔에서 이 알림을 열어 계획된 작업인지 확인하세요. 모르는 작업이면 실행한 계정을 점검하세요.",
+            "Open this alert in the Console and check whether the acts were planned. If you do not know one, check its account.",
+        ),
         "alert_mute_started" => ("모르는 일이면 콘솔의 꺼 둔 알림에서 다시 켜세요.", "If you do not know about this, turn the alerts on again in the Console."),
         "alert_mute_ended" => ("콘솔의 알림 화면에서 기록된 알림을 확인하세요.", "Check the recorded alerts in the Console."),
         "alert_mute_left" => ("콘솔에서 하나씩 열어 확인하고 고치세요.", "Open each of them in the Console and fix it."),
+        "approval_waits" | "approval_ends_soon" => (
+            "콘솔의 승인 화면에서 바뀔 내용을 확인하고 승인하거나 거절하세요.",
+            "Check on the approvals page of the Console what would change, and approve or refuse it.",
+        ),
+        "incident_shared" => ("콘솔에서 이 인시던트의 원인과 다음 단계를 확인하세요.", "Check the cause and the next steps of this incident in the Console."),
         "defender_cve_confirmed" => ("고쳐진 버전으로 업데이트하세요.", "Update to a fixed version."),
         _ if matches!(source, "azure_policy" | "defender_for_cloud") => {
             ("리소스 설정을 고치거나, 필요한 설정이면 예외로 등록하세요.", "Fix the setting, or register an exception when it is needed.")

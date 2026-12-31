@@ -32,6 +32,7 @@ async fn only_a_transition_shortly_before_the_incident_is_ruled_out() {
         ("minutes-before", "2026-12-28T15:40:00Z", "{}"),
         ("after", "2026-12-28T16:10:00Z", "{}"),
         ("linked", "2026-12-28T15:50:00Z", "{corr-1}"),
+        ("own", "2026-12-28T15:51:00Z", "{}"),
         ("linked-old", "2026-12-20T00:00:00Z", "{corr-1}"),
     ]
     .iter()
@@ -46,7 +47,7 @@ async fn only_a_transition_shortly_before_the_incident_is_ruled_out() {
                '{{\"change_type\": \"create\", \"effective_at\": \"2026-12-29T01:00:00Z\"}}'); \
              INSERT INTO operator_incident_projection VALUES \
                ('corr-1', NULL, 1, 'open', 'resilience', 'high', '', 1, true, 'id-1', 'INC-1', \
-                '2026-12-28T15:52:17.553200+00:00', '[{{\"entry\": {{\"title\": \"Outage\"}}}}]'), \
+                '2026-12-28T15:52:17.553200+00:00', '[{{\"entry\": {{\"title\": \"Outage\", \"resource_ref\": \"scope-1/disks/own\"}}}}]'), \
                ('corr-2', NULL, 2, 'open', 'resilience', 'high', '', 1, true, 'id-2', 'INC-2', \
                 'no time', '[{{\"entry\": {{\"title\": \"Outage\"}}}}]')",
             transitions.join(", ")
@@ -73,6 +74,8 @@ async fn only_a_transition_shortly_before_the_incident_is_ruled_out() {
     assert_eq!(first["changes_before"], json!([]));
     assert_eq!(ids(&first["matched_transitions"]), ["linked", "linked-old"]);
     assert_eq!(ids(&first["excluded_transitions"]), ["minutes-before"]);
+    let own = first["timeline_events"].as_array().expect("list").iter().filter(|e| e["title"] == "own (ready → stopped)").count();
+    assert_eq!(own, 1, "the state of the resource itself is no unrelated event: {first}");
     let refuted = |c: &Value| c["competing_hypotheses"].as_array().expect("list").iter().filter(|h| h["verdict"] == "refuted").count();
     assert_eq!((refuted(first), refuted(case("INC-2"))), (1, 0));
     assert_eq!(ids(&case("INC-2")["excluded_transitions"]), Vec::<String>::new());

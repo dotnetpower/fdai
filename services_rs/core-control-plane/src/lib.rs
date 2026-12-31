@@ -34,6 +34,7 @@ pub(crate) mod cost_spike;
 pub mod observation_campaign_collectors;
 mod observation_campaign_network;
 mod observation_campaign_recovery;
+mod observation_campaign_availability;
 mod observation_campaign_resource_health;
 mod standing_alerts;
 pub mod observation_campaign_service_health;

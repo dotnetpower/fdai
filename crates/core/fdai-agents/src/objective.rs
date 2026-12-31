@@ -10,7 +10,16 @@ const FAST_BURN: f64 = 14.4;
 /// Uses 5 percent of the budget of the whole window within six hours.
 const SLOW_BURN: f64 = 6.0;
 /// One error among a few requests is no rate.
-const MIN_REQUESTS: f64 = 100.0;
+pub const MIN_REQUESTS: f64 = 100.0;
+
+/// An owner sets the slowest acceptable response time. This share of the measurements must reach it, so
+/// a short peak is no broken objective.
+pub const FAST_ENOUGH_PERCENT: f64 = 95.0;
+/// A few minutes with traffic say nothing about the response time of a service.
+pub const MIN_READINGS: f64 = 10.0;
+/// The response time that callers of a service notice, in milliseconds. The first one that a resource
+/// has counts.
+pub const RESPONSE_TIMES: &[&str] = &["averageresponsetime", "totallatency"];
 
 /// What tells good from bad: a metric of bad requests with its metric of all requests, or a metric
 /// that Azure already reports as a percentage. The first one that a resource has counts.
@@ -75,11 +84,11 @@ pub struct Judgment {
     pub six_hour_burn: Option<f64>,
 }
 
-/// Compares what was measured with an objective, which is a percentage of good requests below 100.
-pub fn judge(target: f64, requests: bool, window: Counts, six_hours: Counts, hour: Counts) -> Judgment {
+/// Compares what was measured with an objective, which is a percentage of good requests below 100. A
+/// period with less than `enough` measurements says nothing.
+pub fn judge(target: f64, enough: f64, window: Counts, six_hours: Counts, hour: Counts) -> Judgment {
     let allowed = 1.0 - target / 100.0;
     let burn = |counts: Counts| {
-        let enough = if requests { MIN_REQUESTS } else { 1.0 };
         (counts.total >= enough && allowed > 0.0).then(|| counts.bad / counts.total / allowed)
     };
     let (hour_burn, six_hour_burn) = (burn(hour), burn(six_hours));
@@ -106,15 +115,15 @@ mod tests {
     const QUIET: Counts = Counts { total: 1_000.0, bad: 0.0 };
 
     fn state(window: Counts, six_hours: Counts, hour: Counts) -> BudgetState {
-        judge(99.9, true, window, six_hours, hour).state
+        judge(99.9, MIN_REQUESTS, window, six_hours, hour).state
     }
 
     #[test]
     fn a_budget_is_kept_until_the_allowed_errors_are_used() {
-        let half = judge(99.9, true, Counts::of_requests(500.0, 1_000_000.0), QUIET, QUIET);
+        let half = judge(99.9, MIN_REQUESTS, Counts::of_requests(500.0, 1_000_000.0), QUIET, QUIET);
         assert_eq!(half.state, BudgetState::Kept);
         assert!((half.left_percent.unwrap() - 50.0).abs() < 1e-6);
-        let over = judge(99.9, true, Counts::of_requests(1_500.0, 1_000_000.0), QUIET, QUIET);
+        let over = judge(99.9, MIN_REQUESTS, Counts::of_requests(1_500.0, 1_000_000.0), QUIET, QUIET);
         assert_eq!(over.state, BudgetState::UsedUp);
         assert!((over.left_percent.unwrap() + 50.0).abs() < 1e-6);
     }
@@ -141,6 +150,14 @@ mod tests {
         let counts = Counts::of_percentages(1_150.0, 12.0);
         assert!((counts.bad - 0.5).abs() < 1e-9);
         assert!((counts.good_percent().unwrap() - 1_150.0 / 12.0).abs() < 1e-9);
-        assert_eq!(judge(99.9, false, counts, counts, counts).state, BudgetState::BurnsFast);
+        assert_eq!(judge(99.9, 1.0, counts, counts, counts).state, BudgetState::BurnsFast);
+    }
+    #[test]
+    fn a_short_peak_of_the_response_time_is_no_broken_objective() {
+        let slow = |bad: f64, all: f64| Counts::of_requests(bad, all);
+        let judged = |hour: Counts| judge(FAST_ENOUGH_PERCENT, MIN_READINGS, slow(60.0, 3_000.0), slow(10.0, 360.0), hour).state;
+        assert_eq!(judged(slow(10.0, 60.0)), BudgetState::Kept, "ten slow minutes");
+        assert_eq!(judged(slow(50.0, 60.0)), BudgetState::BurnsFast, "slow for most of the hour");
+        assert_eq!(judged(slow(3.0, 3.0)), BudgetState::Kept, "three requests in a quiet hour");
     }
 }

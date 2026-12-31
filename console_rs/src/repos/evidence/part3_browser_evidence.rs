@@ -183,13 +183,17 @@ pub async fn fetch_rca(
         })
         .collect();
 
-    let excluded_for = |corr: &str| -> Vec<Value> {
+    // A change of the resource that has the problem belongs to the picture. It is no unrelated event.
+    let is_about = |t: &Value, target: &str| {
+        !target.is_empty() && t.get("subject_ref").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case(target))
+    };
+    let excluded_for = |corr: &str, target: &str| -> Vec<Value> {
         let names = |t: &Value, key: &str| {
             t.get(key).and_then(Value::as_str).is_some_and(|c| csv_contains_exact_token(c, corr))
         };
         transitions
             .iter()
-            .filter(|t| names(t, "incidents_after") && !names(t, "correlation_refs"))
+            .filter(|t| names(t, "incidents_after") && !names(t, "correlation_refs") && !is_about(t, target))
             .take(5)
             .cloned()
             .collect()
@@ -335,7 +339,7 @@ pub async fn fetch_rca(
         let target_hint = format!("{raw_title} {summary}");
         let t_icon = target_icon_for(&target_ref, "");
 
-        let excluded_transitions = excluded_for(&corr);
+        let excluded_transitions = excluded_for(&corr, &target_ref);
 
         let causal_gates = vec![
             json!({
@@ -402,6 +406,22 @@ pub async fn fetch_rca(
                 "source": mt.get("source_identity").and_then(Value::as_str).unwrap_or("operational_state_transition"),
                 "timestamp": mt.get("effective_at").and_then(Value::as_str).unwrap_or(""),
                 "is_causal": true
+            }));
+        }
+        let own = transitions.iter().filter(|t| {
+            is_about(t, &target_ref)
+                && !matched_transitions.contains(t)
+                && t.get("incidents_after").and_then(Value::as_str).is_some_and(|c| csv_contains_exact_token(c, &corr))
+        });
+        for change in own.take(4) {
+            let word = |key: &str| change.get(key).and_then(Value::as_str).unwrap_or("-");
+            timeline_events.push(json!({
+                "offset": "같은 리소스의 상태 변화",
+                "kind": "transition",
+                "title": format!("{} ({} → {})", word("subject_short"), word("from_state"), word("to_state")),
+                "source": word("source_identity"),
+                "timestamp": word("effective_at"),
+                "is_causal": false
             }));
         }
         timeline_events.extend(candidates.iter().map(|change| change.timeline_event()));
@@ -612,7 +632,7 @@ pub async fn fetch_rca(
                 .cloned()
                 .collect();
             let has_hyp_trans = !hyp_matched_trans.is_empty();
-            let hyp_excluded = excluded_for(&h_corr);
+            let hyp_excluded = excluded_for(&h_corr, &h_target);
             let hyp_excluded_count = hyp_excluded.len();
             let direct_affected_val = if h_target.is_empty() {
                 Value::Null

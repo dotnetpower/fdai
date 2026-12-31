@@ -474,6 +474,9 @@ pub fn build_console_alert_deep_link(
     ev: &OperationalAlertEvent,
 ) -> String {
     let kind = ev.alert_kind.trim().to_ascii_lowercase();
+    if let Some(path) = incident_shares::link_path(ev).or_else(|| approval_notices::link_path(ev)) {
+        return base_url.and_then(sanitize_console_base_url).unwrap_or_default() + &path;
+    }
     let route = if kind.contains("nsg")
         || kind.contains("security")
         || kind.contains("database_direct_access")
@@ -489,10 +492,8 @@ pub fn build_console_alert_deep_link(
         "/governance/rules"
     } else if kind.starts_with("alert_mute_") {
         // The notice is no alert. The list of mutes shows what it is about.
-        return match base_url.and_then(sanitize_console_base_url) {
-            Some(base) => format!("{base}/operations/alert-quality?list=muted"),
-            None => String::from("/operations/alert-quality?list=muted"),
-        };
+        let base = base_url.and_then(sanitize_console_base_url).unwrap_or_default();
+        return base + "/operations/alert-quality?list=muted";
     } else {
         "/operations/live"
     };
@@ -1127,6 +1128,8 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
 mod alert_digest;
 pub(crate) mod alert_mutes;
 mod amended_alerts;
+mod approval_notices;
+mod incident_shares;
 pub(crate) use amended_alerts::{amend_security_alert, forget_told_alert, reopen_security_alert};
 pub(crate) mod change_alerts;
 mod shared_message;
@@ -1443,7 +1446,9 @@ fn instant_mail(
 ) -> Result<Option<AlertTarget>, &'static str> {
     let severity = event.severity.as_str();
     // That somebody muted alerts must reach everybody who gets any alert by mail.
-    let is_notice = event.source == alert_mutes::SOURCE && !settings.levels.are_all_off();
+    // So must an incident that an operator shares.
+    let is_notice = matches!(event.source.as_str(), alert_mutes::SOURCE | incident_shares::SOURCE | approval_notices::SOURCE)
+        && !settings.levels.are_all_off();
     if settings.levels.timing(severity) != MailTiming::Now && !is_notice {
         return Ok(None);
     }

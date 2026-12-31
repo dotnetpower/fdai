@@ -108,10 +108,10 @@
     "verify": "Confirm from `property.network.nsg.inbound_security_rules` that TCP/22 traffic from the internet is denied."
   },
   "network.vnet.ddos-plan.required": {
-    "current_state": "The virtual network (`network.vnet`) has no `ddos_protection_plan_id`, so it is exposed to large DDoS attacks.",
-    "recommended_config": "Use `remediate.restrict-network-access` to link an Azure DDoS protection plan to the virtual network.",
+    "current_state": "The virtual network has a public IP address but no DDoS protection plan, so a large DDoS attack can stop its services.",
+    "recommended_config": "Attach an Azure DDoS protection plan to the virtual network, or turn on IP protection for its public addresses. Both have a monthly price, so FDAI does not turn them on by itself.",
     "benefit": "Internet-facing virtual networks get adaptive traffic scrubbing and DDoS mitigation metrics.",
-    "verify": "Confirm that `property.network.vnet.ddos_protection_plan_id` is set correctly in the latest VNet inventory record."
+    "verify": "Check that the virtual network shows a DDoS protection plan in Azure. FDAI closes the finding with the next check."
   },
   "object-storage.cost-center-tag.required": {
     "current_state": "The storage account has no `cost_center` tag, so the department that pays for it cannot be identified.",

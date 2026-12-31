@@ -20,7 +20,7 @@ use crate::azure_log_observer::install_roles::{confirm, count, Done, InstallReco
 use crate::azure_log_observer::install_steps::{APP_SECRETS, WAIT_MS};
 use crate::azure_log_observer::other_installation::{self, Told};
 use crate::mandatory_monitoring_observer::collectors::format_iso_utc;
-use fdai_http_runtime::pg_adapter::PgWireClient;
+use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 
 const MOST_ACTS: usize = 200;
 
@@ -42,6 +42,19 @@ fn own_act<'a>(f: &MandatoryControlFinding, done: &'a [Done]) -> Option<&'a Done
     }
     let (operations, target) = (operations_of(control(f)), target(f));
     done.iter().find(|act| operations.contains(&act.operation.as_str()) && act.path == target && act.times.contains(&f.event_time_ms))
+}
+
+/// Places of the findings that the records prove to be the installation or an update of FDAI. Nothing is
+/// kept or told, for a look at the past.
+pub(super) async fn own_acts(
+    config: Option<&PgConnectionConfig>,
+    records: &[InstallRecord],
+    findings: &[MandatoryControlFinding],
+    now_ms: i64,
+) -> BTreeSet<usize> {
+    let Some(config) = config else { return BTreeSet::new() };
+    let (done, _) = confirm(config, records, now_ms).await;
+    findings.iter().enumerate().filter(|(_, f)| own_act(f, &done).is_some()).map(|(at, _)| at).collect()
 }
 
 /// Belongs to this one finding, so it never covers another act.

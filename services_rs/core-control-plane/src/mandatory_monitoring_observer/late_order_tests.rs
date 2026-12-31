@@ -289,3 +289,142 @@ async fn overlapping_windows_of_a_table_count_a_record_once() {
     assert!(src.calls().iter().filter(|c| *c == "la").count() > 1, "the newest part and the past are read apart");
     assert_eq!(rows.len(), 2);
 }
+
+/// An installation where an earlier version read `events` up to `until`, but told only some of them.
+async fn updated(db: &crate::test_database::TestDatabase, told: &[(i64, Value)], until: i64) -> MandatoryMonitoringObserverState {
+    let old = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+    assert!(old.hydrate_from_persistence().await);
+    let log = Log::new(told.to_vec());
+    let first = told.iter().map(|(at, _)| *at).min().unwrap_or(until);
+    log.cycle(&old, first - 30 * MINUTE, usize::MAX).await;
+    log.cycle(&old, until, usize::MAX).await;
+    old.dispatch_log.lock().await.unsaved = true;
+    assert!(old.alerts_are_safe().await);
+    // The version before knew no recheck, and the monitoring is a month old.
+    db.query("DELETE FROM mandatory_monitoring_state_blobs WHERE blob_key = 'missed_alerts'").await;
+    let mut learned = old.learned.read().await.clone();
+    learned.learning_started_ms = until - 30 * 24 * HOUR;
+    let blob = fdai_http_runtime::serde_json::to_value(&learned).expect("blob");
+    assert!(old.save_blob("learned_identities", &blob, until).await);
+    let new = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+    assert!(new.hydrate_from_persistence().await);
+    new
+}
+
+const SUMMARIES: &str = "SELECT coalesce(string_agg(value->>'observation', ' '), '') FROM state_kv WHERE value->>'category' = 'fdai_missed_alerts'";
+const ALERTS: &str = "SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'";
+
+async fn recheck_all(state: &MandatoryMonitoringObserverState, log: &Log, least: usize) -> usize {
+    for turn in 0..200 {
+        match state.recheck_once(log, least).await {
+            missed_alerts::Turn::Done => return turn,
+            missed_alerts::Turn::Went => {}
+            missed_alerts::Turn::Waits => panic!("nothing should be in the way"),
+        }
+    }
+    panic!("the recheck never ended");
+}
+
+/// Thirty deletions in the crowded hours. The earlier version told ten of them and lost twenty.
+fn deletions(until: i64) -> (Vec<(i64, Value)>, Vec<(i64, Value)>) {
+    let start = until - 40 * HOUR;
+    let all: Vec<_> = (0..30_i64).map(|n| act(start + n * 7 * MINUTE, WIPE, &format!("logs-{n}-"))).collect();
+    let told = all.iter().step_by(3).cloned().collect();
+    (all, told)
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn lost_alerts_are_told_once_in_one_alert_and_told_ones_never_again() {
+    with_test_database(|db| async move {
+        let until = current_unix_ms() - 30 * MINUTE;
+        let (mut all, told) = deletions(until);
+        // The same act far from the crowded hours was judged in its own time and is left alone.
+        all.push(act(until - 5 * HOUR, WIPE, "calm-"));
+        let mut state = updated(&db, &told, until).await;
+        let before = db.scalar(ALERTS).await;
+        let log = Log::new(all.clone());
+        *log.now.lock().unwrap() = current_unix_ms();
+        assert_eq!(state.recheck_once(&log, 20).await, missed_alerts::Turn::Waits, "the present comes first");
+        log.cycle(&state, current_unix_ms(), usize::MAX).await;
+        *log.left.lock().unwrap() = usize::MAX;
+
+        // A stop after every turn loses nothing.
+        for turn in 1..60 {
+            if state.recheck_once(&log, 20).await == missed_alerts::Turn::Done {
+                break;
+            }
+            state = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+            let loaded = state.hydrate_from_persistence().await;
+            assert!(loaded, "{:?}", state.last_persistence_error.read().await);
+            log.cycle(&state, current_unix_ms() + turn * MINUTE, usize::MAX).await;
+        }
+        assert_eq!(state.recheck_blob().await["open"], json!({}));
+        let summary = db.scalar(SUMMARIES).await;
+        assert!(summary.contains("missed=20; "), "{summary}");
+        for n in 0..30 {
+            assert_eq!(summary.contains(&format!("logs-{n}-")), n % 3 != 0, "act {n}");
+        }
+        assert!(!summary.contains("calm-"));
+        let after = (db.scalar(ALERTS).await, summary);
+        assert_eq!(after.0.parse::<u32>().expect("count"), before.parse::<u32>().expect("count") + 1);
+
+        // Never again, also when somebody removes the note that it was done.
+        db.query("UPDATE mandatory_monitoring_state_blobs SET blob_json = blob_json WHERE blob_key = 'missed_alerts'").await;
+        assert_eq!(recheck_all(&state, &log, 20).await, 0);
+        db.query("DELETE FROM mandatory_monitoring_state_blobs WHERE blob_key = 'missed_alerts'").await;
+        let state = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+        assert!(state.hydrate_from_persistence().await);
+        log.cycle(&state, current_unix_ms() + 2 * HOUR, usize::MAX).await;
+        recheck_all(&state, &log, 20).await;
+        assert_eq!((db.scalar(ALERTS).await, db.scalar(SUMMARIES).await), after);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_calm_subscription_and_a_new_installation_hear_nothing() {
+    with_test_database(|db| async move {
+        let until = current_unix_ms() - 30 * MINUTE;
+        let (all, told) = deletions(until);
+        let new = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+        assert!(new.hydrate_from_persistence().await);
+        assert_eq!(new.recheck_blob().await["open"], json!({}), "nothing was ever read here");
+        db.query("DELETE FROM mandatory_monitoring_state_blobs WHERE blob_key = 'missed_alerts'").await;
+
+        let state = updated(&db, &told, until).await;
+        let log = Log::new(all);
+        log.cycle(&state, current_unix_ms(), usize::MAX).await;
+        assert!(recheck_all(&state, &log, 31).await > 5, "it did look");
+        assert_eq!(db.scalar(SUMMARIES).await, "");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_failed_read_is_tried_again_and_nothing_before_the_monitoring_is_told() {
+    with_test_database(|db| async move {
+        let until = current_unix_ms() - 30 * MINUTE;
+        let (all, told) = deletions(until);
+        let state = updated(&db, &told, until).await;
+        // Monitoring began in the middle of the deletions.
+        let began = all[15].0;
+        let mut blob = state.recheck_blob().await;
+        blob["open"]["sub-1"]["from_ms"] = json!(began);
+        assert!(state.save_blob("missed_alerts", &blob, until).await);
+        let state = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+        assert!(state.hydrate_from_persistence().await);
+        let log = Log::new(all);
+        log.cycle(&state, current_unix_ms(), usize::MAX).await;
+        *log.left.lock().unwrap() = 0;
+        assert_eq!(state.recheck_once(&log, 20).await, missed_alerts::Turn::Waits);
+        assert_eq!(state.recheck_blob().await["open"]["sub-1"]["failures"], json!(1));
+        *log.left.lock().unwrap() = usize::MAX;
+        recheck_all(&state, &log, 20).await;
+        let summary = db.scalar(SUMMARIES).await;
+        assert!(summary.contains("missed=10; ") && !summary.contains("logs-14-") && summary.contains("logs-16-"), "{summary}");
+    })
+    .await;
+}

@@ -6,7 +6,7 @@
 #   service-managed encryption is not enough for regulated data.
 # custom:
 #   rule_id: object-storage.encryption-at-rest.required
-#   severity: high
+#   severity: low
 #   category: security
 package fdai.object_storage.encryption_at_rest_required
 

@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: d930a7ec6be96b6b328d5f8f50c4cd81d8a09f7a
+translation_source_sha: f9c7c36dbbb92205fdf60d9821e4a2449b196001
 translation_revised: 2026-12-31
 ---
 
@@ -182,8 +182,14 @@ Owner는 Console의 설정 > 연동에서 Slack, Teams, Telegram 연결을 정�
   보이는지 묻습니다. 실패한 테스트는 막힌 서버, 잘못된 주소, 꺼진 워크플로 같은 원인과 함께 기록합니다.
 - **나중에 생긴 실패.** 구성한 채널의 알림이 실패하면 그 채널의 설정에 원인과 할 일을 표시합니다.
 
-**구현되지 않은 것.** 승인 부하 계획, 방해 금지 시간, 묶어 보내기, 다시 알리기, 경로마다 채널이 있는지 시작할 때
-확인하는 기능입니다.
+**승인 요청.** 실제 변경이 사람의 승인을 기다리기 시작하면, 설정된 알림 채널로 요청 링크가 든 메시지를 한 번
+보냅니다. 남은 시간이 4분의 1이 되도록 아무도 결정하지 않으면 한 번 더 보냅니다. 섀도 모드의 연습 질문은 보내지
+않으며, 답이 없으면 여전히 아무것도 바꾸지 않습니다. 코드는
+[`approval_notices.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/approval_notices.rs)에
+있습니다.
+
+**구현되지 않은 것.** 승인 부하 계획, 방해 금지 시간, 묶어 보내기, 경로마다 채널이 있는지 시작할 때 확인하는
+기능입니다.
 
 ## 7. 채널 특이 노트
 

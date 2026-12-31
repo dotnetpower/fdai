@@ -58,6 +58,8 @@ test("an altered audit entry and the AI account checks have readable titles in b
   const read = (alert) => plain(ov.opsReadAlert(alert));
   const altered = read({ title: "Audit entry 143816 was changed after it was written", category: "agent_issue" });
   assert.deepEqual(altered.title, ["감사 기록 143816번의 무결성 확인 실패", "Audit entry 143816 failed its integrity check"]);
+  const removed = read({ title: "Audit entry 143816 was removed after it was written", category: "agent_issue" });
+  assert.deepEqual(removed.title, ["감사 기록 143816번이 지워짐", "Audit entry 143816 was removed"]);
   assert.match(read({ title: "raw", category: "fdai.mon.al-08" }).title[0], /^승인되지 않은 구독·리전/);
   assert.match(read({ title: "raw", category: "fdai.mon.al-20" }).title[0], /^승인되지 않은 AI 모델/);
 });

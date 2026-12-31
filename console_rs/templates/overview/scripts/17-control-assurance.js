@@ -66,7 +66,7 @@
         unattributed_effect_guard: {
           what: ["Azure에서 바뀐 설정을 누가 바꿨는지 알 수 있는지 봅니다.", "Checks that it is known who changed a setting in Azure."],
           rule: ["98% 이상", "98% or more"], link: "resources",
-          todo: ["아직 변경한 사람을 수집하지 않습니다. 필요하면 Azure 활동 로그에서 확인하세요.", "Who made a change is not collected yet. Look it up in the Azure activity log when you need it."],
+          todo: ["누가 바꿨는지 모르는 변경은 변경 이력에서 시각을 확인한 뒤 Azure 활동 로그에서 찾으세요.", "For a change without a name, take its time from the change history and look it up in the Azure activity log."],
         },
         external_settlement_guard: {
           what: ["절감 조치가 실제 청구 금액을 줄였는지 대조합니다.", "Compares the saving of a change with the real bill."],

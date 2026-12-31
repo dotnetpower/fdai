@@ -148,7 +148,6 @@
         "inventory-provider": "리소스 목록 수집기",
         "pg-direct-access": "운영 데이터 저장소",
         "pg_direct_access": "운영 데이터 저장소",
-        "airgapped-threat-signature-engine": "오프라인 위협 시그니처 엔진",
         "azure static web app default environment": "Azure Static Web App 기본 환경",
         "azure-static-web-app-default-environment": "Azure Static Web App 기본 환경",
       };

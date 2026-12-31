@@ -433,6 +433,15 @@
         );
       }
 
+      /** The average time from the start of an incident to its recovery, and how many incidents it covers. */
+      function ovOutRecovery(auto) {
+        const minutes = Math.max(1, Math.round(auto.mttr_seconds / 60));
+        const hours = Math.floor(minutes / 60);
+        const took = hours ? ovOutTx(`${fmtNum(hours)}시간 ${minutes % 60}분`, `${fmtNum(hours)} h ${minutes % 60} min`) : ovOutTx(`${minutes}분`, `${minutes} min`);
+        const many = Number(auto.recovered_incidents) || 0;
+        return ovOutTx(`${took} (인시던트 ${fmtNum(many)}건)`, `${took} (${fmtNum(many)} ${many === 1 ? "incident" : "incidents"})`);
+      }
+
       /** Results of the rules that may act. The Lite edition does not show this part. */
       function ovOutDrawEffect(data) {
         const auto = data.autonomy || {};
@@ -445,7 +454,7 @@
           ovKvRow(ovOutTx(`사람 없이 끝난 판정 (${fmtNum(judged)}건 중)`, `Settled without a person (of ${fmtNum(judged)})`), typeof auto.auto_resolution_rate === "number" ? ovPctText(auto.auto_resolution_rate) : none),
           ovKvRow(ovOutTx("이벤트 100건당 승인 요청", "Approval requests per 100 events"), ovOutPer100(data) || none),
           ovKvRow(ovOutTx("정책 위반 기록", "Policy violations recorded"), typeof data.policy_violations === "number" ? ovOutCount(data.policy_violations, "건", "") : none),
-          ovKvRow(ovOutTx("평균 복구 시간", "Average recovery time"), typeof auto.mttr_seconds === "number" ? ovOutCount(Math.round(auto.mttr_seconds / 60), "분", "min") : none),
+          ovKvRow(ovOutTx("평균 복구 시간", "Average recovery time"), typeof auto.mttr_seconds === "number" ? ovOutRecovery(auto) : typeof auto.recovered_incidents === "number" ? ovOutTx("해결된 인시던트 없음", "No resolved incident") : none),
           ovKvRow(ovOutTx("해결한 이벤트 1건의 비용", "Cost of one settled event"), typeof auto.cost_per_resolved_event === "number" ? ovLlmMoney(auto.cost_per_resolved_event, ovLlmIsEn()) : none),
           ovKvRow(ovOutTx("도입 전 비교 기준", "Baseline before FDAI"), none),
           settle,

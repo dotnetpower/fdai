@@ -468,6 +468,37 @@
       ].filter(Boolean);
     }
 
+    /** What an alert about acts that an earlier version of FDAI did not report recorded, or null for any other alert. */
+    function opsMissedAlerts(alert) {
+      if (String(alert?.category || "").toLowerCase() !== "fdai_missed_alerts") return null;
+      const [, n, from, to, checks, items] = String(alert.observation || "").match(/\[missed=(\d+); from_ms=(\d+); to_ms=(\d+); checks=([^;\]]*); items=([^\]]*)\]$/) || [];
+      if (!n) return null;
+      const name = (id) => OPS_MONITOR_NAME_TEXT[id] || OPS_MONITOR_CHECK_TEXT[id]?.[0] || [id, id];
+      return {
+        count: Number(n), fromMs: Number(from), toMs: Number(to),
+        checks: checks.split(",").map((one) => one.split(":")).filter(([id, times]) => id && Number(times) > 0).map(([id, times]) => ({ name: name(id), n: Number(times) })),
+        items: items.split(",").map((one) => one.split("|")).filter((one) => one.length === 4 && one[3]).map(([id, at, actor, path]) => ({ name: name(id), atMs: Number(at), actor, path })),
+      };
+    }
+
+    /** The kinds of acts and the gravest of them behind such an alert, for a detail drawer. */
+    function opsMissedAlertSections(alert) {
+      const seen = opsMissedAlerts(alert);
+      if (!seen) return [];
+      const tx = window.FdaiParts.tx;
+      const rest = seen.count - seen.items.length;
+      const who = (id) => (id ? tx(...[opsPrincipal(id)].flat().concat(id).slice(0, 2)) : tx("실행한 계정 기록 없음", "No account recorded"));
+      return [
+        { title: tx("종류별 건수", "By kind"), count: tx(`${seen.count}건`, String(seen.count)), facts: seen.checks.map((one) => [tx(...one.name), tx(`${one.n}건`, String(one.n))]) },
+        seen.items.length ? {
+          title: rest > 0 ? tx("먼저 확인할 작업", "Check these first") : tx("작업", "Acts"),
+          count: tx(`${seen.items.length}건`, String(seen.items.length)),
+          text: rest > 0 ? tx(`나머지 ${rest}건은 변경 기록과 Azure 활동 로그에서 같은 기간으로 찾을 수 있습니다.`, `The other ${rest} are in the change history and in the Azure activity log of the same time.`) : "",
+          list: seen.items.map((one) => ({ name: one.path.split("/").pop(), ref: one.path, sub: [tx(...one.name), who(one.actor), formatEventClockWithDate(new Date(one.atMs).toISOString())].join(" · ") })),
+        } : null,
+      ].filter(Boolean);
+    }
+
     /**
      * `[ko, en]` for who did something. An app or a managed identity is recorded with its ID only; its name is
      * known when it holds a right on a resource (window.FdaiRights). The names are read once and then used.
@@ -486,6 +517,49 @@
       const rights = window.FdaiRights;
       if (!rights || rights.isReady() || !/(?:actor|caller|principal|changed_by)=[0-9a-f]{8}-[0-9a-f-]{27}/i.test(alert?.observation || "")) return null;
       return Promise.race([rights.load().catch(() => null), new Promise((done) => setTimeout(done, 1200))]);
+    }
+
+    /** An alert about an objective that an owner set: its name, what was measured, and what to do. */
+    function opsMissedObjective(title, observation, at) {
+      const n = (pattern) => String(observation || "").match(pattern);
+      if (title === "The newest backup is older than the objective") {
+        const age = n(/is (\d+) hours old.*loss of ([\d.]+) hours/);
+        const none = n(/no recovery point.*loss of ([\d.]+) hours/);
+        return [
+          ["백업이 목표보다 오래됨", "Backup older than the objective"],
+          age ? [`${at[0]}의 가장 최근 백업이 ${age[1]}시간 전 것입니다. 정한 목표는 최대 ${age[2]}시간입니다.`, `The newest backup of ${at[1]} is ${age[1]} hours old. The objective is at most ${age[2]} hours.`]
+            : none ? [`${at[0]}에 복구 지점이 없습니다. 정한 목표는 최대 ${none[1]}시간입니다.`, `${at[1]} has no recovery point. The objective is at most ${none[1]} hours.`] : null,
+          ["Azure Backup에서 마지막 백업 작업이 실패했는지 확인하세요. 새 백업이 생기면 이 알림은 저절로 끝납니다.", "Check in Azure Backup whether the last backup job failed. This alert ends by itself with a new backup."],
+        ];
+      }
+      if (title === "An incident lasts longer than its objective") {
+        const long = n(/has lasted ([\d.]+) hours.*accepts ([\d.]+) hours/);
+        return [
+          ["복구가 목표보다 늦어짐", "Recovery takes longer than the objective"],
+          long ? [`${at[0]}의 인시던트가 알릴 때 ${long[1]}시간째 이어지고 있었습니다. 정한 목표는 ${long[2]}시간 안의 복구입니다.`, `An incident of ${at[1]} had lasted ${long[1]} hours when you were told. The objective is a recovery within ${long[2]} hours.`] : null,
+          ["인시던트 화면에서 원인과 담당자를 확인하세요. 복구되면 이 알림은 저절로 끝납니다.", "Check the cause and the person in charge on the incidents screen. This alert ends by itself with the recovery."],
+        ];
+      }
+      const periods = { hour: ["1시간", "hour"], "six hours": ["6시간", "six hours"], "28 days": ["28일", "28 days"] };
+      if (title === "A service answers slower than its objective") {
+        const slow = n(/slower than ([\d.]+) ms in (\d+)% of the measurements of the last (hour|six hours|28 days)/);
+        return [
+          ["응답이 목표보다 느림", "Slower than the objective"],
+          slow ? [`${at[0]}의 응답이 최근 ${periods[slow[3]][0]} 동안 측정값의 ${slow[2]}%에서 ${slow[1]} ms보다 느렸습니다. 5%까지만 허용됩니다.`, `${at[1]} was slower than ${slow[1]} ms in ${slow[2]}% of the measurements of the last ${periods[slow[3]][1]}. At most 5% is allowed.`] : null,
+          ["느려진 시각의 변경과 CPU, 메모리, 데이터베이스 응답을 확인하세요. 다시 빨라지면 이 알림은 저절로 끝납니다.", "Check the changes at that time, and the CPU, memory and database response. This alert ends by itself when the service is fast again."],
+        ];
+      }
+      if (title === "A service has more errors than its objective allows") {
+        const fast = n(/last (hour|six hours) used the error budget (\d+) times faster than the objective of ([\d.]+)%/);
+        const used = n(/objective of ([\d.]+)% is used up/);
+        return [
+          ["오류가 목표보다 많음", "More errors than the objective allows"],
+          fast ? [`${at[0]}에서 최근 ${periods[fast[1]][0]} 동안 오류가 정상 응답 목표 ${fast[3]}%의 허용량보다 ${fast[2]}배 빠르게 쌓였습니다.`, `In the last ${periods[fast[1]][1]}, errors on ${at[1]} came ${fast[2]} times faster than the objective of ${fast[3]}% good responses allows.`]
+            : used ? [`${at[0]}에서 정상 응답 목표 ${used[1]}%로 28일 동안 허용한 오류를 다 썼습니다.`, `${at[1]} used up the errors that the objective of ${used[1]}% good responses allows in 28 days.`] : null,
+          ["오류가 늘어난 시각의 배포와 로그를 확인하세요. 목표 안으로 돌아오면 이 알림은 저절로 끝납니다.", "Check the deployments and logs of that time. This alert ends by itself when the service is within the objective again."],
+        ];
+      }
+      return null;
     }
 
     /**
@@ -611,6 +685,16 @@
             [`${where[0]} 우리 조직이 한 설치인지는 아직 확인되지 않았습니다.`, `${where[1]} Nobody confirmed yet that your organization installs it.`],
             ["우리가 한 설치면 소유자가 알림 화면의 '설치 확인'에서 확인하세요. 모르는 설치면 실행한 계정의 사용을 막고 리소스 그룹을 점검하세요.", "If your organization installs it, an Owner confirms it under 'Confirm the installation' on the alert screen. If you do not know it, block the account and check the resource group."]);
       }
+      const missed = opsMissedAlerts(alert);
+      if (missed) {
+        const day = (ms) => formatEventClockWithDate(new Date(ms).toISOString());
+        add(["작업이 있었던 기간", "Time of the acts"], `${day(missed.fromMs)} ~ ${day(missed.toMs)}`);
+        return done(
+          [`이전 버전이 알리지 못한 작업 ${missed.count}건`, `${missed.count} acts that an earlier version did not report`],
+          ["활동 로그가 몰린 시간에 이전 버전의 FDAI가 알림 일부를 보내지 못했습니다. 업데이트 뒤 최근 7일을 한 번 다시 확인해, 알리지 않은 작업만 하나로 묶었습니다.", "An earlier version of FDAI lost some alerts while the activity log was crowded. After the update, the last seven days were checked once more. This alert holds only what was not reported."],
+          ["계획된 작업인지 확인하세요. 모르는 작업이면 실행한 계정과 대상 리소스를 점검하세요.", "Check whether these acts were planned. If you do not know one, check its account and its resource."]
+        );
+      }
       if (OPS_OWN_CHANGES[kind]) {
         const n = opsOwnChanges(alert).length;
         const own = OPS_OWN_CHANGES[kind];
@@ -678,6 +762,14 @@
             ? ["바로 앞의 감사 기록이 없거나 저장된 뒤 바뀌었습니다.", "The audit entry before it is missing or was changed after it was stored."]
             : ["기록의 내용이 저장할 때 남긴 확인값과 다릅니다.", "The content of the entry does not match the check value stored with it."],
           ["누가 데이터베이스를 직접 바꿨는지 확인하고, 해당 기록을 백업과 비교하세요.", "Find out who changed the database directly, and compare the entry with a backup."]
+        );
+      }
+      const removed = title.match(/^Audit entry (\d+) was removed after it was written$/i);
+      if (removed) {
+        return done(
+          [`감사 기록 ${removed[1]}번이 지워짐`, `Audit entry ${removed[1]} was removed`],
+          ["지난 점검 때 가장 최근이던 감사 기록이 지금은 없습니다. 그 뒤의 기록도 함께 지워졌을 수 있습니다.", "The entry that was the newest one at the last check is gone. Later entries may be gone too."],
+          ["누가 데이터베이스에서 기록을 지웠는지 확인하고, 백업에서 빠진 기록을 찾으세요.", "Find out who removed entries from the database, and look for the missing entries in a backup."]
         );
       }
       const metric = title.match(/^Critical (?:Azure Monitor|OTLP metric) stress on (.+)$/i);
@@ -777,6 +869,8 @@
           ["에이전트 화면에서 지금 동작 중인지 확인하고, 계속 중지 상태이면 FDAI Core를 다시 시작하세요.", "Check on the agent screen whether it runs now. If it is still stopped, restart FDAI Core."]
         );
       }
+      const objective = kind === "agent_verdict" ? opsMissedObjective(title, observation, at) : null;
+      if (objective) return done(...objective);
       const evidence = OPS_ALERT_EVIDENCE_TEXT[kind];
       if (evidence) {
         if (/^defender_/.test(kind)) add(["Defender 경고 이름", "Defender alert name"], title);

@@ -536,23 +536,71 @@
       };
       const share = (value) => `${new Intl.NumberFormat(mm.isEn() ? "en-US" : "ko-KR", { maximumFractionDigits: 3 }).format(Math.floor(value * 1000 + 1e-6) / 1000)}%`;
       const hoursText = (value) => tr(`${num(value)}시간`, `${num(value)} hours`);
+      const msText = (value) => (value >= 1000 ? tr(`${num(Math.round(value / 10) / 100)}초`, `${num(Math.round(value / 10) / 100)} s`) : `${num(Math.round(value))} ms`);
+      const SLOW_STATES = {
+        kept: ["live", "목표 안", "Within the objective"],
+        burns_slowly: ["human", "느린 시간이 길어지는 중", "Slow for a while"],
+        burns_fast: ["sec", "대부분의 응답이 느림", "Most responses are slow"],
+        used_up: ["sec", "목표보다 느림", "Slower than the objective"],
+      };
+      /** What differs between the objectives: the texts, the limits and the measured facts. */
+      function responseTime(service) {
+        const { target, average_ms: average, good_percent: good } = service;
+        const known = typeof average === "number";
+        return {
+          states: SLOW_STATES, measured: known, max: "60000", measure: "response_time",
+          line: tr("5% 넘게 이 시간보다 느린 상태가 이어지면 하루에 한 번 알립니다. 요청을 막거나 자원을 바꾸지는 않습니다.", "You are told once a day while clearly more than 5% of the measurements are slower than this. No request is blocked and no resource changes."),
+          field: {
+            label: tr("허용할 가장 느린 응답 시간 (밀리초)", "Slowest acceptable response time (milliseconds)"), hint: tr("예: 1000은 1초입니다. 0을 입력하면 목표를 없앱니다.", "For example 1000 is one second. Enter 0 to remove the objective."),
+            check: (value) => (value !== "" && (Number(value) === 0 || (Number(value) >= 10 && Number(value) <= 60000)) ? "" : tr("10에서 60000 사이의 숫자나 0을 입력하세요.", "Enter a number from 10 to 60000, or 0.")),
+          },
+          facts: [
+            known ? tr(`최근 하루 평균 응답 시간 ${msText(average)}`, `Average response time of the last day ${msText(average)}`) : tr("최근 하루 동안 응답 시간 측정값이 없습니다.", "There are no response times of the last day."),
+            target ? tr(`목표 ${msText(target)} 이내`, `Objective within ${msText(target)}`) : "",
+            target && typeof good === "number" ? tr(`목표 안에 든 비율 ${share(good)}`, `${share(good)} within the objective`) : "",
+          ].filter(Boolean),
+        };
+      }
+      const LASTING_STATES = {
+        kept: ["live", "목표 안", "Within the objective"],
+        too_long: ["sec", "복구가 늦어지는 중", "Recovery takes too long"],
+      };
+      const spanText = (hours) => (hours < 1 ? tr(`${num(Math.max(1, Math.round(hours * 60)))}분`, `${num(Math.max(1, Math.round(hours * 60)))} minutes`) : hoursText(Math.round(hours * 10) / 10));
+      function recoveryTime(service) {
+        const { target, open_hours: open, longest_hours: longest, recovered } = service;
+        return {
+          states: LASTING_STATES, measured: true, max: "720", measure: "recovery_time",
+          line: tr("인시던트가 이 시간보다 오래 이어지면 한 번 알립니다. 복구를 대신 시작하지는 않습니다.", "You are told once when an incident lasts longer than this. No recovery is started."),
+          field: {
+            label: tr("복구까지 허용할 최대 시간", "Hours until the recovery"), hint: tr("예: 4. 30분은 0.5입니다. 0을 입력하면 목표를 없앱니다.", "For example 4, or 0.5 for 30 minutes. Enter 0 to remove the objective."),
+            check: (value) => (value !== "" && (Number(value) === 0 || (Number(value) >= 0.25 && Number(value) <= 720)) ? "" : tr("0.25에서 720 사이의 숫자나 0을 입력하세요.", "Enter a number from 0.25 to 720, or 0.")),
+          },
+          facts: [
+            typeof open === "number" ? tr(`인시던트가 ${spanText(open)}째 진행 중`, `An incident has lasted ${spanText(open)}`) : tr("진행 중인 인시던트 없음", "No open incident"),
+            recovered > 0 && typeof longest === "number" ? tr(`최근 30일 복구 ${num(recovered)}건, 가장 오래 걸린 시간 ${spanText(longest)}`, `${num(recovered)} recovered in 30 days, the longest took ${spanText(longest)}`) : "",
+            target ? tr(`목표 ${spanText(target)} 안에 복구`, `Objective: recovery within ${spanText(target)}`) : "",
+          ].filter(Boolean),
+        };
+      }
       function objectiveRow(service, index) {
         const recovery = service.measure === "recovery_point";
+        const speed = service.measure === "response_time" ? responseTime(service) : service.measure === "recovery_time" ? recoveryTime(service) : null;
         const actions = el("div");
         const { resource_ref: resource, target, good_percent: good, left_percent: left, measured_hours: hours } = service;
-        const measured = recovery ? typeof service.age_hours === "number" || service.no_point === true : typeof good === "number";
-        const state = !target ? ["neutral", tr("목표 없음", "No objective")] : !measured || !Object.hasOwn(OBJECTIVE_STATES, service.state)
-          ? ["neutral", tr("측정값 없음", "Not measured")] : [OBJECTIVE_STATES[service.state][0], tr(OBJECTIVE_STATES[service.state][1], OBJECTIVE_STATES[service.state][2])];
+        const measured = speed ? speed.measured : recovery ? typeof service.age_hours === "number" || service.no_point === true : typeof good === "number";
+        const states = speed ? speed.states : OBJECTIVE_STATES;
+        const state = !target ? ["neutral", tr("목표 없음", "No objective")] : !measured || !Object.hasOwn(states, service.state)
+          ? ["neutral", tr("측정값 없음", "Not measured")] : [states[service.state][0], tr(states[service.state][1], states[service.state][2])];
         const button = `actObjectiveBtn${index}`;
-        const goal = el("input", { type: "number", cls: "cs-input", min: "0", max: recovery ? "720" : "99.999", step: "any", inputmode: "decimal", value: target || "" });
+        const goal = el("input", { type: "number", cls: "cs-input", min: "0", max: speed ? speed.max : recovery ? "720" : "99.999", step: "any", inputmode: "decimal", value: target || "" });
         put(actions, el("button", {
           type: "button", id: button, cls: "cs-btn", "data-action-surface": "none",
           text: target ? tr("목표 바꾸기", "Change objective") : tr("목표 정하기", "Set objective"),
           on: { click: () => ask(actions, {
-            path: "/objective", body: () => ({ resource_ref: resource, target: Number(goal.value), ...(recovery ? { measure: "recovery_point" } : {}) }), message: $("actObjectiveMessage"), back: button,
+            path: "/objective", body: () => ({ resource_ref: resource, target: Number(goal.value), ...(recovery || speed ? { measure: service.measure } : {}) }), message: $("actObjectiveMessage"), back: button,
             confirm: tr("목표 저장", "Save objective"),
-            lines: [recovery ? tr("가장 최근 백업이 이 시간보다 오래되면 한 번 알립니다. 백업을 새로 만들지는 않습니다.", "You are told once when the newest backup is older than this. No backup is made.") : tr("허용한 오류를 너무 빨리 쓰면 하루에 한 번, 다 쓰면 한 번 알립니다. 요청을 막거나 자원을 바꾸지는 않습니다.", "You are told once a day while the allowed errors are used too fast, and once when they are used up. No request is blocked and no resource changes.")],
-            fields: [recovery ? {
+            lines: [speed ? speed.line : recovery ? tr("가장 최근 백업이 이 시간보다 오래되면 한 번 알립니다. 백업을 새로 만들지는 않습니다.", "You are told once when the newest backup is older than this. No backup is made.") : tr("허용한 오류를 너무 빨리 쓰면 하루에 한 번, 다 쓰면 한 번 알립니다. 요청을 막거나 자원을 바꾸지는 않습니다.", "You are told once a day while the allowed errors are used too fast, and once when they are used up. No request is blocked and no resource changes.")],
+            fields: [speed ? { ...speed.field, node: goal } : recovery ? {
               label: tr("잃어도 되는 데이터의 최대 시간", "Hours of data that may be lost"), hint: tr("예: 24. 0을 입력하면 목표를 없앱니다.", "For example 24. Enter 0 to remove the objective."), node: goal,
               check: (value) => (value !== "" && (Number(value) === 0 || (Number(value) >= 1 && Number(value) <= 720)) ? "" : tr("1에서 720 사이의 숫자나 0을 입력하세요.", "Enter a number from 1 to 720, or 0.")),
             } : {
@@ -563,7 +611,7 @@
           }) },
         }));
         const backup = service.no_point ? tr("복구 지점 없음", "No recovery point") : tr(`가장 최근 백업: ${hoursText(Math.floor(service.age_hours))} 전`, `Newest backup: ${hoursText(Math.floor(service.age_hours))} ago`);
-        const facts = recovery ? [
+        const facts = speed ? speed.facts : recovery ? [
           measured ? backup : tr("최근 백업 정보가 없어 판단할 수 없습니다.", "There is no recent backup information, so nothing can be said."),
           target ? tr(`최대 ${hoursText(target)} 손실 허용`, `Accepts the loss of ${hoursText(target)}`) : "",
         ].filter(Boolean) : [
@@ -847,7 +895,7 @@
         $("actLearnedTitle").textContent = tr("학습으로 바뀐 규칙", "Rules changed by learning");
         $("actLearnedDesc").textContent = tr("지난 결정과 결과에서 배워 사람이 켠 규칙입니다. 맞지 않으면 끌 수 있습니다.", "FDAI learned these from earlier decisions and results, and a person turned them on. You can turn off a rule that does not fit.");
         $("actObjectivesTitle").textContent = tr("서비스 목표", "Service objectives");
-        $("actObjectivesDesc").textContent = tr("정상 응답 비율의 목표를 정하면, 허용한 오류를 너무 빨리 쓰거나 다 썼을 때 알려 드립니다. 최근 28일을 기준으로 계산합니다. 백업하는 자원에는 잃어도 되는 데이터의 최대 시간을 정할 수 있습니다.", "Set the share of good responses that a service must reach. You are told when it uses the allowed errors too fast, or used them up. The last 28 days count. For a resource with a backup, set how many hours of data may be lost.");
+        $("actObjectivesDesc").textContent = tr("정상 응답 비율의 목표를 정하면, 허용한 오류를 너무 빨리 쓰거나 다 썼을 때 알려 드립니다. 최근 28일을 기준으로 계산합니다. 백업하는 자원에는 잃어도 되는 데이터의 최대 시간을 정할 수 있고, 웹 서비스에는 허용할 가장 느린 응답 시간도 정할 수 있습니다. 인시던트가 있던 자원에는 복구까지 허용할 시간을 정할 수 있습니다.", "Set the share of good responses that a service must reach. You are told when it uses the allowed errors too fast, or used them up. The last 28 days count. For a resource with a backup, set how many hours of data may be lost. For a web service, you can also set the slowest acceptable response time. For a resource with an incident, set how long a recovery may take.");
         $("actBudgetsTitle").textContent = tr("월 예산", "Monthly budgets");
         $("actBudgetsDesc").textContent = tr("예산을 정하면 이번 달 비용이 넘었거나 넘을 것 같을 때 알려 드립니다. 비용을 막거나 자원을 끄지는 않습니다.", "With a budget, you are told when the cost of this month is over it or will exceed it. Nothing is blocked or turned off.");
         $("govPromoTitle").textContent = tr("자동화 조치", "Automatic actions");

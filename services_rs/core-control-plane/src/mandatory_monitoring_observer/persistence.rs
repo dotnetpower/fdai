@@ -128,6 +128,8 @@ pub const DISPATCH_LOG_BLOB_KEY: &str = "dispatch_log";
 pub const SOURCE_POSITIONS_BLOB_KEY: &str = "source_positions";
 /// Blob key of Activity Log events that were already judged.
 pub const SEEN_EVENTS_BLOB_KEY: &str = "seen_events";
+/// Blob key of the one search for alerts that an earlier version lost.
+pub const MISSED_ALERTS_BLOB_KEY: &str = "missed_alerts";
 /// Blob key of the settings that writes left behind.
 pub const KNOWN_SETTINGS_BLOB_KEY: &str = "known_settings";
 /// Blob key of the time since when an app has been stopped.

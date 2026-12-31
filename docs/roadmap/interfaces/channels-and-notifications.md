@@ -188,8 +188,12 @@ channels get the alert; there is no first choice and no fallback.
   a workflow that is off.
 - **Later failures.** When alerts of a configured channel fail, its settings show the cause and what to do.
 
-**Not built.** Approval load plans, quiet hours, grouping, reminders, and a check at startup that each route
-has a channel.
+**Approval requests.** When a real change starts to wait for a person, the configured alert channels get one message
+with a link to the request. When a quarter of its time is left and nobody has decided, they get one more. A practice
+question in shadow mode sends nothing, and silence still changes nothing. The code is in
+[`approval_notices.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/approval_notices.rs).
+
+**Not built.** Approval load plans, quiet hours, grouping, and a check at startup that each route has a channel.
 
 ## 7. Channel-specific notes
 
