@@ -3,9 +3,10 @@
 
 //! What the inventory must remember to delete resources correctly.
 //!
-//! Resource Graph answers minutes late. A resource that the ARM listing already showed as deleted
-//! would come back from it, be deleted again, and come back again. So deletions found by the ARM
-//! listing are remembered until Resource Graph has caught up. The memory also keeps since when the
+//! Resource Graph answers late, usually by minutes and sometimes by days. A resource that the ARM listing
+//! already showed as deleted would come back from it, raise its alerts, be deleted again, and come back
+//! again. So deletions found by the ARM listing are remembered until Resource Graph has caught up, for as
+//! long as the ARM listing keeps leaving the resource out. The memory also keeps since when the
 //! mass deletion guard holds a scope, because a held deletion is released once the identity can
 //! still read the whole scope and the resources stayed away for long enough.
 #![deny(clippy::all)]
@@ -17,8 +18,12 @@ use fdai_http_runtime::serde_json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const MEMORY_KEY: &str = "inventory-observer:deletion-memory";
-/// How long Resource Graph may still return a resource that ARM no longer lists.
+/// How long a deletion counts after the ARM listing confirmed it. It ends by itself, so that a resource
+/// that exists again is not hidden for longer when the ARM listing fails.
 const GRAPH_LAG_MS: i64 = 30 * 60 * 1_000;
+/// How often the times in the memory are renewed. Doing it in every cycle would only write more.
+const RENEW_MS: i64 = 10 * 60 * 1_000;
+const RUN_STEP_MS: i64 = 5 * 60 * 1_000;
 /// How long a suspicious drop must last before a verified identity may confirm it.
 const HOLD_MS: i64 = 10 * 60 * 1_000;
 
@@ -27,25 +32,42 @@ const HOLD_MS: i64 = 10 * 60 * 1_000;
 pub(super) struct DeletionMemory {
     /// Resources that the ARM listing showed as deleted, with the time of the deletion.
     deleted: BTreeMap<String, i64>,
+    /// Those of them that Resource Graph still returned, with the last time.
+    returned: BTreeMap<String, i64>,
+    /// When a scan last used this memory, to within `RUN_STEP_MS`.
+    last_run: i64,
     /// `lane|scope` with the time since when the guard holds its deletions.
     holds: BTreeMap<String, i64>,
 }
 
 impl DeletionMemory {
-    pub(super) async fn load(client: &mut PgWireClient, now_ms: i64) -> Result<Self, String> {
+    pub(super) async fn load(client: &mut PgWireClient) -> Result<Self, String> {
         let result = client
             .simple_query(&format!(
                 "SELECT value::text FROM state_kv WHERE key = {}",
                 pg_quote_literal(MEMORY_KEY)
             ))
             .await?;
-        let mut memory: Self = result
+        let memory = result
             .rows
             .first()
             .and_then(|row| serde_json::from_str(row.first()?.as_deref()?).ok())
             .unwrap_or_default();
-        memory.deleted.retain(|_, at| now_ms - *at < GRAPH_LAG_MS);
         Ok(memory)
+    }
+
+    /// The time without any scan does not count: after a night without the Core, Resource Graph can still
+    /// return what was deleted in the evening. The first scan of either kind has to know that.
+    pub(super) fn skip_stop(&mut self, now_ms: i64) {
+        let stop = now_ms - self.last_run;
+        if self.last_run > 0 && stop >= RENEW_MS {
+            for at in self.deleted.values_mut().chain(self.returned.values_mut()) {
+                *at = (*at + stop).min(now_ms);
+            }
+        }
+        if stop >= RUN_STEP_MS {
+            self.last_run = now_ms;
+        }
     }
 
     pub(super) async fn save(&self, client: &mut PgWireClient) -> Result<(), String> {
@@ -62,19 +84,51 @@ impl DeletionMemory {
     }
 
     /// Whether ARM showed this resource, or one that it is a part of, as deleted.
-    pub(super) fn is_deleted(&self, id: &str) -> bool {
-        !self.deleted.is_empty() && lineage(id).any(|part| self.deleted.contains_key(part))
+    pub(super) fn is_deleted(&self, id: &str, now_ms: i64) -> bool {
+        self.deletion_of(id, now_ms).is_some()
     }
 
-    /// Record what the ARM listing deleted and what it shows again.
+    fn deletion_of<'a>(&self, id: &'a str, now_ms: i64) -> Option<&'a str> {
+        if self.deleted.is_empty() {
+            return None;
+        }
+        lineage(id).find(|part| self.deleted.get(*part).is_some_and(|at| now_ms - at < GRAPH_LAG_MS))
+    }
+
+    /// Record which deleted resources Resource Graph still returns.
+    pub(super) fn note_graph_rows<'a>(&mut self, ids: impl IntoIterator<Item = &'a String>, now_ms: i64) {
+        for id in ids {
+            let Some(part) = self.deletion_of(id, now_ms) else { continue };
+            if self.returned.get(part).is_none_or(|at| now_ms - at >= RENEW_MS) {
+                self.returned.insert(part.to_string(), now_ms);
+            }
+        }
+    }
+
+    /// Record what the ARM listing deleted and what it shows again. `read` tells whether the listing
+    /// covered the scope of a resource.
     pub(super) fn note_arm_listing<'a>(
         &mut self,
         deleted: impl IntoIterator<Item = &'a String>,
         listed: impl Fn(&str) -> bool,
+        read: impl Fn(&str) -> bool,
         now_ms: i64,
     ) {
-        self.deleted.retain(|id, _| !listed(id));
+        let returned = &self.returned;
+        self.deleted.retain(|id, at| {
+            if listed(id) {
+                return false;
+            }
+            // Resource Graph returned it lately, so it can return it again.
+            let is_stale = returned.get(id).is_some_and(|seen| *seen + 2 * RENEW_MS > *at);
+            if read(id) && is_stale && now_ms - *at >= RENEW_MS {
+                *at = now_ms;
+            }
+            now_ms - *at < GRAPH_LAG_MS
+        });
         self.deleted.extend(deleted.into_iter().map(|id| (id.clone(), now_ms)));
+        let deleted = &self.deleted;
+        self.returned.retain(|id, _| deleted.contains_key(id));
     }
 
     /// Update the holds of one lane. Returns the scopes held long enough to be released.
@@ -161,13 +215,53 @@ mod tests {
     fn a_deleted_resource_hides_its_parts_until_arm_lists_it_again() {
         let mut memory = DeletionMemory::default();
         let vm = String::from("s/resource-group/rg/providers/c/virtualmachines/vm");
-        memory.note_arm_listing([&vm], |_| false, 0);
-        assert!(memory.is_deleted(&vm));
-        assert!(memory.is_deleted(&format!("{vm}/extensions/e")));
-        assert!(!memory.is_deleted(&format!("{vm}2")));
-        assert!(!memory.is_deleted("s/resource-group/rg"));
-        memory.note_arm_listing([], |id| id == vm, 1);
-        assert!(!memory.is_deleted(&vm));
+        memory.note_arm_listing([&vm], |_| false, |_| true, 0);
+        assert!(memory.is_deleted(&vm, 0));
+        assert!(memory.is_deleted(&format!("{vm}/extensions/e"), 0));
+        assert!(!memory.is_deleted(&format!("{vm}2"), 0));
+        assert!(!memory.is_deleted("s/resource-group/rg", 0));
+        memory.note_arm_listing([], |id| id == vm, |_| true, 1);
+        assert!(!memory.is_deleted(&vm, 1));
+    }
+
+    #[test]
+    fn a_deletion_counts_while_resource_graph_returns_the_resource_and_arm_does_not() {
+        let id = String::from("s/resource-group/rg/providers/d/flexibleservers/db");
+        let deleted = || {
+            let mut memory = DeletionMemory { last_run: 1, ..Default::default() };
+            memory.note_arm_listing([&id], |_| false, |_| true, 0);
+            memory
+        };
+        // Both are read every minute. Resource Graph returns the resource until `last`.
+        let run = |memory: &mut DeletionMemory, minutes: std::ops::Range<i64>, last: i64, is_read: bool| {
+            let mut hidden_until = minutes.start;
+            for minute in minutes {
+                memory.skip_stop(minute * MINUTE);
+                if minute <= last {
+                    memory.note_graph_rows([&id], minute * MINUTE);
+                }
+                memory.note_arm_listing([], |_| false, |_| is_read, minute * MINUTE);
+                if memory.is_deleted(&id, minute * MINUTE) {
+                    hidden_until = minute;
+                }
+            }
+            hidden_until
+        };
+        assert_eq!(run(&mut deleted(), 1..3000, 3000, true), 2999, "two days");
+        let mut ended = deleted();
+        assert!((130..200).contains(&run(&mut ended, 1..400, 120, true)));
+        assert!(ended.deleted.is_empty() && ended.returned.is_empty(), "nothing is kept for longer than needed");
+        assert_eq!(run(&mut deleted(), 1..400, 0, true), 29, "it never came back");
+        assert_eq!(run(&mut deleted(), 1..400, 400, false), 29, "a scope that ARM does not show hides nothing for longer");
+        // The Core was off for a night, also right after the deletion. Resource Graph can answer first.
+        for off in 2..75 {
+            let mut memory = deleted();
+            run(&mut memory, 1..off, off, true);
+            let on = off + 600;
+            memory.skip_stop(on * MINUTE);
+            assert!(memory.is_deleted(&id, on * MINUTE), "{off}");
+            assert_eq!(run(&mut memory, on..on + 300, on + 300, true), on + 299, "{off}");
+        }
     }
 
     #[test]

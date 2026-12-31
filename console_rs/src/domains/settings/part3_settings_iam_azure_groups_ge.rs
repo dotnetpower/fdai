@@ -1430,7 +1430,7 @@ pub(super) async fn api_settings_integrations_get(
     settings_json_response(StatusCode::OK, env)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct IntegrationsPatchRequest {
     pub(super) email_mode: Option<String>,
     pub(super) custom_email: Option<String>,

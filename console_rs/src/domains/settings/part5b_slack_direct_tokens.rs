@@ -809,6 +809,7 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
             return settings_auth_error_response("settings-integrations", status, code);
         }
     };
+    super::part5f_alert_mail::remember_console_address(&state, &headers, &actor).await;
 
     let raw_app = req
         .app_token
@@ -1470,6 +1471,7 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
             return settings_auth_error_response("settings-integrations", status, code);
         }
     };
+    super::part5f_alert_mail::remember_console_address(&state, &headers, &actor).await;
     let saved_kv = if state.db.is_configured() {
         repos::settings::fetch_kv_exact(&state.db, A1_BIDIRECTIONAL_KV_KEY)
             .await

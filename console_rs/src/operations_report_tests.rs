@@ -111,3 +111,27 @@ async fn the_mail_says_what_the_files_say_and_carries_the_chosen_ones() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn another_console_makes_the_same_report_for_the_person_who_saw_it() {
+    let graph = crate::repos::test_graph::TestGraph::create("report_sources", &[], &[]).await;
+    graph
+        .run("CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())")
+        .await;
+    let (one, two) = (graph.writable(), graph.writable());
+    let from = Sources { found: world::investigation(NOW * 1000, 5), names: BTreeMap::new(), people: Some(BTreeMap::new()), made_at: NOW };
+    let shown = build(&from.found, &choice(false), BTreeMap::new(), Some(BTreeMap::new()), NOW).expect("a report");
+    share(&one, "shared-a", &shown, &from).await;
+
+    let stored = two.query_single_readonly("SELECT string_agg(key || value::text, '') FROM state_kv").await.expect("rows");
+    let stored = stored.rows[0][0].clone().expect("one row");
+    for name in ["contoso", "stexampleorders", "shared-a", shown.key.as_str()] {
+        assert!(!stored.contains(name), "{name}");
+    }
+    assert!(shared(&two, "shared-b", &shown.key, &choice(false)).await.is_none(), "another sign-in");
+    assert!(shared(&two, "shared-a", &shown.key, &choice(true)).await.is_none(), "another edition");
+    assert!(shared(&two, "shared-a", "unknown", &choice(false)).await.is_none());
+    let again = shared(&two, "shared-a", &shown.key, &choice(false)).await.expect("the preview");
+    assert_eq!((&again.key, again.id()), (&shown.key, shown.id()));
+}

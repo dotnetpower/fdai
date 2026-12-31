@@ -104,6 +104,7 @@ use part4_settings_diagnostics::{
     MemoryDeleteRequest, MemoryExtendRequest, MemoryQuery,
 };
 mod part5_slack_oauth_and_webhooks;
+mod slack_sign_in_state;
 mod part6_vm_forensic_danger_zone;
 mod part7_ocr_benchmark;
 #[allow(unused_imports)]

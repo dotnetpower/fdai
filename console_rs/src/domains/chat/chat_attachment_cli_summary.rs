@@ -27,6 +27,8 @@ use crate::AppState;
 
 use super::chat_attachment_analyzer::{AttachmentDetectedKind, ChatAttachmentAnalysis};
 use super::{enforce_chat_principal_quota, secure_json_response};
+use super::chat_attachment_analyzer::sealed_for;
+use crate::access_gate::private_data_viewer;
 use crate::repos::chat::{read_sealed, share_sealed};
 
 pub(super) const CLI_SUMMARY_SCHEMA_V1: &str = "fdai.log_cli_summary.v1";
@@ -106,7 +108,8 @@ pub(super) async fn share_cli_summary_export(state: &AppState, token: &str, file
     share_sealed(&state.db, SHARED_SUMMARY, token, &content, CLI_SUMMARY_XLSX_CACHE_TTL_SECS).await;
 }
 
-async fn cli_summary_export_of(state: &AppState, token: &str) -> Option<(String, Vec<u8>)> {
+async fn cli_summary_export_of(state: &AppState, headers: &HeaderMap, token: &str) -> Option<(String, Vec<u8>)> {
+    let token = &sealed_for(&private_data_viewer(state, headers).await, token);
     if let Some(own) = get_ephemeral_cli_summary_export(token) {
         return Some(own);
     }
@@ -667,10 +670,11 @@ fn build_xlsx_binary_response(
 
 pub(super) async fn api_chat_attachment_export_xlsx(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<CliSummaryXlsxQuery>,
 ) -> Response {
-    let Some((filename, raw_json)) = cli_summary_export_of(&state, &token).await else {
+    let Some((filename, raw_json)) = cli_summary_export_of(&state, &headers, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({

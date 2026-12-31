@@ -66,8 +66,11 @@ async fn make(state: &AppState, headers: &HeaderMap, choice: &Choice) -> Result<
     names.extend(roles);
     let found = found?;
     let people = report::people(state.trust_easy_auth, &found, choice).await;
-    let made = Arc::new(report::build(&found, choice, names, people, now_epoch_s())?);
-    report::remember(&person(headers), &made);
+    let from = report::Sources { found, names, people, made_at: now_epoch_s() };
+    let made = Arc::new(report::build(&from.found, choice, from.names.clone(), from.people.clone(), from.made_at)?);
+    let who = person(headers);
+    report::remember(&who, &made);
+    report::share(&state.db, &who, &made, &from).await;
     Ok(made)
 }
 
@@ -112,7 +115,15 @@ pub(super) async fn api_operations_report_file(State(state): State<AppState>, he
         Ok(c) => c,
         Err(code) => return bad_request_response(code, "This choice is not known"),
     };
-    let made = match find_query(&pairs, "key").and_then(|k| report::recall(&person(&headers), k)) {
+    let who = person(&headers);
+    let kept = match find_query(&pairs, "key") {
+        Some(key) => match report::recall(&who, key) {
+            Some(r) => Some(r),
+            None => report::shared(&state.db, &who, key, &choice).await,
+        },
+        None => None,
+    };
+    let made = match kept {
         Some(r) => r,
         // The preview is no longer kept. The file then comes from the facts of now and says so by its own ID.
         None => match make(&state, &headers, &choice).await {

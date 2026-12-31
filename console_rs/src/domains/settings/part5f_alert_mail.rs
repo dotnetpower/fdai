@@ -36,7 +36,7 @@ struct Found {
 }
 
 /// The address Core puts in front of a link, or nothing when its mails cannot carry one.
-fn link_base(preferences: &Value) -> Option<String> {
+pub(super) fn link_base(preferences: &Value) -> Option<String> {
     ["FDAI_CONSOLE_PUBLIC_URL", "FDAI_CONSOLE_ORIGIN"]
         .into_iter()
         .filter_map(|name| fdai_contracts::runtime_settings::var(name).ok())
@@ -232,9 +232,51 @@ pub(super) fn merged_integrations(
     })
 }
 
+/// The saved settings with the address of this Console, or nothing when an address is already known.
+fn with_console_address(saved: &Value, origin: Option<String>) -> Option<Value> {
+    let known = saved["console_origin"].as_str().is_some_and(|address| !address.is_empty());
+    let origin = origin.filter(|_| !known)?;
+    Some(merged_integrations(saved, &IntegrationsPatchRequest::default(), None, json!(origin)))
+}
+
+/// Keeps the address of this Console when a chat channel is connected or tested. Core takes it for the links in
+/// alerts, and an installation without mail had no other place where it was saved. A failure keeps the channel.
+pub(super) async fn remember_console_address(state: &AppState, headers: &HeaderMap, actor: &str) {
+    const KEY: &str = "settings:integrations:v1";
+    if !state.db.settings_mutations_allowed() {
+        return;
+    }
+    // Settings that cannot be read must not be replaced.
+    let Ok(saved) = fetch_kv_exact(&state.db, KEY).await else { return };
+    let saved = saved.map(|(value, _)| value).unwrap_or_default();
+    let Some(next) = with_console_address(&saved, console_origin(headers)) else { return };
+    let idem = extract_idempotency_key(headers, "settings-console-address");
+    let stored = state
+        .db
+        .execute_audited_kv_mutation(KEY, &next.to_string(), actor, "settings.integrations.console_address", &format!("{idem}:console-address"))
+        .await;
+    if let Err(error) = stored {
+        eprintln!("console: the address of this Console was not saved, so alerts may have no link: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connected_channel_saves_the_address_for_the_links_in_alerts() {
+        let own = || Some(String::from("https://console.example.com"));
+        let first = with_console_address(&Value::Null, own()).expect("saved");
+        assert_eq!(link_base(&first).as_deref(), Some("https://console.example.com"));
+        assert_eq!(first["email_mode"], "login");
+
+        let kept = with_console_address(&json!({ "email_mode": "custom", "custom_email": "ops@example.com", "email_lang": "en" }), own()).expect("saved");
+        assert_eq!((&kept["custom_email"], &kept["email_lang"]), (&json!("ops@example.com"), &json!("en")));
+
+        assert_eq!(with_console_address(&first, Some(String::from("https://other.example.com"))), None);
+        assert_eq!(with_console_address(&Value::Null, None), None);
+    }
 
     fn asked(lang: Option<&str>, kind: Option<&str>) -> PreviewQuery {
         PreviewQuery { lang: lang.map(String::from), kind: kind.map(String::from) }

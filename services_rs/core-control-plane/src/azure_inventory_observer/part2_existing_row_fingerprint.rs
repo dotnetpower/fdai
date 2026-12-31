@@ -787,10 +787,12 @@ pub(super) async fn persist_observed_rows(
     let newer_states = super::state_watch::recently_changed(&mut client, seed.started_ms).await;
 
     let now_ms = current_unix_ms();
-    let stored_memory = DeletionMemory::load(&mut client, now_ms).await?;
+    let stored_memory = DeletionMemory::load(&mut client).await?;
     let mut memory = stored_memory.clone();
+    memory.skip_stop(now_ms);
     if lane == SyncLane::ArgDeep {
-        projected_by_id.retain(|id, _| existing.contains_key(id) || !memory.is_deleted(id));
+        memory.note_graph_rows(projected_by_id.keys(), now_ms);
+        projected_by_id.retain(|id, _| existing.contains_key(id) || !memory.is_deleted(id, now_ms));
     }
 
     link_reconcile::start_at_parent(&mut links_set, |id| {
@@ -1333,7 +1335,7 @@ pub(super) async fn persist_observed_rows(
     }
 
     if lane == SyncLane::ArmFast {
-        memory.note_arm_listing(&deleted_ids, |id| projected_by_id.contains_key(id), now_ms);
+        memory.note_arm_listing(&deleted_ids, |id| projected_by_id.contains_key(id), in_observed_scope, now_ms);
     }
     if memory != stored_memory {
         memory.save(&mut client).await?;

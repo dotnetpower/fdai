@@ -343,6 +343,7 @@ pub(super) async fn api_settings_a1_teams_config_post(
             }),
         );
     }
+    super::part5f_alert_mail::remember_console_address(&state, &headers, &actor).await;
 
     let raw_webhook = req
         .webhook_url
@@ -569,6 +570,7 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
             return settings_auth_error_response("settings-integrations", status, code);
         }
     };
+    super::part5f_alert_mail::remember_console_address(&state, &headers, &actor).await;
     let Some(webhook_url) =
         lookup_teams_env_var(Some(state.workspace_root.as_path()), "FDAI_TEAMS_OPS_ENDPOINT")
             .filter(|u| is_safe_webhook_url(u))

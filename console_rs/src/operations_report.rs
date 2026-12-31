@@ -407,6 +407,36 @@ pub fn remember(who: &str, r: &Arc<Report>) {
     v.push((Instant::now(), who.to_string(), Arc::clone(r)));
 }
 
+/// What a preview was made from, for a download that another Console answers. Core keeps reading, so the
+/// facts of a moment later give another report.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Sources {
+    pub found: InvestigationReport,
+    pub names: BTreeMap<String, String>,
+    pub people: Option<BTreeMap<String, String>>,
+    pub made_at: i64,
+}
+
+const SHARED: &str = "operations-report";
+
+/// Only the person who saw the preview has both parts.
+fn seal_of(who: &str, key: &str) -> String {
+    crate::domains::evidence::wef_vector_pdf::sha256_hex(format!("{key}\n{who}").as_bytes())
+}
+
+/// Lays the sources of a preview down for the other Consoles: encrypted, and only as long as a preview is kept.
+pub async fn share(db: &DbHandle, who: &str, r: &Report, s: &Sources) {
+    crate::repos::chat::share_sealed(db, SHARED, &seal_of(who, &r.key), s, KEEP.as_secs()).await;
+}
+
+/// The report of a preview that another Console showed to this person.
+pub async fn shared(db: &DbHandle, who: &str, key: &str, c: &Choice) -> Option<Arc<Report>> {
+    let s: Sources = crate::repos::chat::read_sealed(db, SHARED, &seal_of(who, key)).await?;
+    let r = Arc::new(build(&s.found, c, s.names, s.people, s.made_at).ok().filter(|r| r.key == key)?);
+    remember(who, &r);
+    Some(r)
+}
+
 #[must_use]
 pub fn recall(who: &str, key: &str) -> Option<Arc<Report>> {
     kept().iter().find(|(at, w, r)| at.elapsed() < KEEP && w == who && r.key == key).map(|(_, _, r)| Arc::clone(r))

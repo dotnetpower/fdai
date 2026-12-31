@@ -134,6 +134,7 @@ pub(super) async fn api_settings_a1_telegram_config_post(
     if !state.db.settings_mutations_allowed() {
         return refused(StatusCode::FORBIDDEN, "settings_writes_disabled", "Settings cannot be changed in this Console.");
     }
+    super::part5f_alert_mail::remember_console_address(&state, &headers, &actor).await;
     let given = |value: &Option<String>| value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(ToString::to_string);
     let (token, chat) = (given(&req.bot_token), given(&req.chat_id));
     if token.is_none() && chat.is_none() {
@@ -312,8 +313,8 @@ pub(super) fn example_chat_alert(saved: Option<&Value>) -> fdai_adapter_cloud::a
     let setting = |name: &str| fdai_contracts::runtime_settings::var(name).unwrap_or_default();
     let text = |key: &str| saved.and_then(|v| v[key].as_str()).unwrap_or_default();
     let lang = MailLang::parse(text("email_lang"));
-    let origin = Some(text("console_origin").to_string()).filter(|o| !o.is_empty()).unwrap_or_else(|| setting("FDAI_CONSOLE_PUBLIC_URL"));
-    let console_url = if origin.is_empty() { origin } else { format!("{}/settings/integrations", origin.trim_end_matches('/')) };
+    // The same address that Core puts in front of the links of real alerts.
+    let console_url = super::part5f_alert_mail::link_base(saved.unwrap_or(&Value::Null)).map(|base| format!("{base}/settings/integrations")).unwrap_or_default();
     let (title, body) = if lang == MailLang::Ko {
         ("테스트 알림입니다", "실제 문제가 아닙니다. 앞으로 오는 알림이 이런 모양으로 표시됩니다.")
     } else {

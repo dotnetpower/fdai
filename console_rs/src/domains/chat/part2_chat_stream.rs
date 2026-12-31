@@ -129,12 +129,12 @@ pub(super) async fn api_chat_stream(
             .and_then(|m| m.get("content").and_then(Value::as_str))
             .map(str::to_string);
         if let (None, Some((token, name))) = (&req.attachment_analysis_token, &req.kept_attachment) {
-            if is_about_file(&state_bg, &auth, &req.raw_prompt, &hist_ctx.messages, token, name).await {
+            if is_about_file(&state_bg, &auth, &req.viewer, &req.raw_prompt, &hist_ctx.messages, token, name).await {
                 req.attachment_analysis_token = Some(token.clone());
             }
         }
         let attachment_analysis = match req.attachment_analysis_token.as_deref() {
-            Some(token) => take_attachment_analysis(&state_bg.db, token).await,
+            Some(token) => take_attachment_analysis(&state_bg.db, &req.viewer, token).await,
             None => None,
         };
         let document = attachment_analysis.as_ref().and_then(|a| Some((a, a.document.as_ref()?)));
