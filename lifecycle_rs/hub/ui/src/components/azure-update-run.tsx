@@ -17,6 +17,7 @@ import {
   elapsedSeconds,
   stageRows,
   stateAfterFailure,
+  slowRolloutText,
   timeLeftText,
   versionKo,
 } from "../update-progress";
@@ -104,6 +105,7 @@ export function UpdateProgress({ job, now, locale, children }: {
   const stage = currentStage(rows);
   const number = rows.findIndex((row) => row.id === stage.id) + 1;
   const activity = activityText(job, locale);
+  const slow = slowRolloutText(rows, locale);
   return (
     <section class="lu-card lu-progress" aria-label={tr(locale, "Progress", "진행 상황")}>
       <div class="lu-progress-head">
@@ -123,6 +125,7 @@ export function UpdateProgress({ job, now, locale, children }: {
         {tr(locale, `Step ${number} of ${rows.length}: ${stage.en}`, `${rows.length}단계 중 ${number}단계: ${stage.ko}`)}
       </p>
       {activity && <p class="lu-activity">{activity}</p>}
+      {slow && <p class="lu-activity" role="status">{slow}</p>}
       <div class="lu-board">
         <StageList job={job} now={now} locale={locale} />
         <LiveLog job={job} locale={locale} />

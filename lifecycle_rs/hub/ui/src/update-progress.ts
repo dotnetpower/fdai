@@ -127,11 +127,27 @@ export function durationText(seconds: number, locale: HubLocale): string {
   return tr(locale, `${minutes} min ${rest} s`, `${minutes}분 ${rest}초`);
 }
 
+function rolloutIsSlow(rows: readonly StageRow[]): boolean {
+  const now = rows.find((row) => row.state === "now");
+  return now?.id === "rollout" && (now.seconds ?? 0) > now.usual * 2;
+}
+
+/** Azure keeps trying for more than 20 minutes when it can't get an image. The earlier app serves all that time. */
+export function slowRolloutText(rows: readonly StageRow[], locale: HubLocale): string | null {
+  if (!rolloutIsSlow(rows)) return null;
+  return tr(
+    locale,
+    "The running app keeps working while Azure prepares the new one. If a firewall blocks the download, Azure can take about 20 minutes to give up. The Hub then puts the apps back to the earlier version by itself.",
+    "Azure가 새 앱을 준비하는 동안 지금 앱은 계속 작동합니다. 방화벽이 다운로드를 막고 있으면 Azure가 포기하기까지 20분쯤 걸릴 수 있습니다. 그러면 Hub가 앱을 이전 버전으로 자동으로 되돌립니다.",
+  );
+}
+
 export function timeLeftText(rows: readonly StageRow[], locale: HubLocale): string {
   const now = rows.find((row) => row.state === "now");
   if (now?.id === "database" && (now.seconds ?? 0) > now.usual) {
     return tr(locale, "Takes longer with a lot of data", "데이터가 많아 더 걸립니다");
   }
+  if (rolloutIsSlow(rows)) return tr(locale, "Takes longer than usual", "평소보다 오래 걸립니다");
   const left = secondsLeft(rows);
   if (left <= 5) return tr(locale, "Almost done", "거의 끝났습니다");
   if (left < 60) return tr(locale, "Less than 1 min left", "1분 안에 끝납니다");
