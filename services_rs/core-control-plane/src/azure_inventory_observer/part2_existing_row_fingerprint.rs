@@ -970,19 +970,14 @@ pub(super) async fn persist_observed_rows(
             source: String::from("azure_inventory_observer"),
             severity: String::from("high"),
             scope: String::from("multi-subscription"),
-            title: format!(
-                "Mass-tombstone guard froze {tombstone_frozen_count} deletions across {} scope(s)",
-                guard_decision.frozen_scopes.len()
-            ),
-            body: format!(
-                "Preserved existing ontology_resource/finding/link rows because observed inventory dropped sharply ({}). Check Managed Identity RBAC or PIM activation status.",
-                guard_decision.summary_lines.join("; ")
-            ),
+            title: format!("{tombstone_frozen_count} resources disappeared suddenly, so none is marked as deleted"),
+            body: String::from("They may not be deleted. FDAI may have lost its right to read them, so the records stay."),
             korean: Some((
                 format!("리소스 {tombstone_frozen_count}개가 갑자기 보이지 않아 삭제 처리를 멈췄습니다"),
                 String::from("실제 삭제가 아니라 조회 권한이 사라졌을 수 있어 기존 기록을 남겨 두었습니다."),
             )),
             recommended_action: String::from("verify_managed_identity_rbac_or_pim_activation"),
+            target: String::new(),
             requires_hil_approval: false,
         };
         seed.ensure_cycle_lock().await?;

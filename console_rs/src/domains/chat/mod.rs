@@ -199,6 +199,7 @@ mod question_axis;
 mod question_breakdowns;
 pub(crate) mod question_labels;
 mod monitoring_setting_record;
+mod on_call_record;
 mod own_identity_record;
 mod chat_scope;
 mod screen_text;

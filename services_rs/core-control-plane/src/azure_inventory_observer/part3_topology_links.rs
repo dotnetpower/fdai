@@ -845,15 +845,12 @@ pub(super) async fn query_arg_pages(
     }
 
     if !all_complete {
-        let reason_tag = if saw_result_truncated {
-            "resultTruncated=true without $skipToken"
-        } else if constraints
-            .iter()
-            .any(|c| c.kind == FailureKind::MalformedResponse)
-        {
-            "malformed response"
+        let (why_ko, why_en) = if saw_result_truncated {
+            ("Azure가 결과를 잘라서 보냈습니다", "Azure cut the result off")
+        } else if constraints.iter().any(|c| c.kind == FailureKind::MalformedResponse) {
+            ("Azure의 응답을 읽을 수 없었습니다", "the answer of Azure was not readable")
         } else {
-            "max_pages cap reached"
+            ("한 번에 읽는 양을 넘었습니다", "there is more than one read takes")
         };
         let alert = crate::realtime_admin_alert_bridge::AdminAlertSignal {
             dedup_key: format!(
@@ -864,19 +861,14 @@ pub(super) async fn query_arg_pages(
             source: String::from("azure_inventory_observer"),
             severity: String::from("high"),
             scope: String::from("multi-subscription"),
-            title: format!(
-                "ARG inventory query incomplete ({reason_tag}) across {} subscriptions",
-                subscriptions.len()
-            ),
-            body: format!(
-                "Collected {} rows before stopping ({reason_tag}, FDAI_ARG_MAX_PAGES={max_pages}); tombstones are suppressed for this lane to prevent data loss.",
-                all_rows.len()
-            ),
+            title: String::from("The Azure resources were not read completely"),
+            body: format!("{} resources of {} subscriptions were read, and then it stopped: {why_en}. Missing resources are not treated as deleted.", all_rows.len(), subscriptions.len()),
             korean: Some((
                 String::from("Azure 리소스 조회가 끝까지 되지 않았습니다"),
-                format!("구독 {}개에서 {}개를 읽고 멈췄습니다 ({reason_tag}). 빠진 리소스를 삭제로 처리하지 않습니다.", subscriptions.len(), all_rows.len()),
+                format!("구독 {}개에서 {}개를 읽고 멈췄습니다. {why_ko}. 빠진 리소스를 삭제로 처리하지 않습니다.", subscriptions.len(), all_rows.len()),
             )),
             recommended_action: String::from("raise_fdai_arg_max_pages_and_verify_completeness"),
+            target: String::new(),
             requires_hil_approval: false,
         };
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&[alert]);

@@ -247,7 +247,7 @@ async fn close(client: &mut PgWireClient, mute: &AlertMute, stored: &Value, now:
         );
         texts(client, &again).await?;
     }
-    let names: Vec<String> = left.iter().take(NAMED).map(named).collect();
+    let names: Vec<String> = left.iter().take(NAMED).map(|alert| named(alert, lang)).collect();
     let (n, names) = (left.len(), names.join(", "));
     let more = n.saturating_sub(NAMED);
     let (title, text) = match lang {
@@ -265,12 +265,17 @@ async fn close(client: &mut PgWireClient, mute: &AlertMute, stored: &Value, now:
 }
 
 /// `vm-example (rg-example)`
-pub(super) fn named(alert: &Value) -> String {
+pub(super) fn named(alert: &Value, lang: MailLang) -> String {
     let path = neutral_path(alert["resource"].as_str().unwrap_or_default());
     let name = path.rsplit('/').next().unwrap_or_default();
     match group_name(&path) {
         Some(group) if group != name => format!("{name} ({group})"),
         _ if name.is_empty() => alert["vector"].as_str().unwrap_or_default().to_string(),
+        // The path of a whole subscription holds only the code of that subscription.
+        _ if name == path && path.starts_with("scope-") => String::from(match lang {
+            MailLang::Ko => "구독 전체",
+            MailLang::En => "whole subscription",
+        }),
         _ => name.to_string(),
     }
 }

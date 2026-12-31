@@ -7,10 +7,14 @@
 
 use super::*;
 use crate::repos::chat::civil_date;
-use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
+use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlan};
+
+/// The space keeps out words such as "function call".
+const ON_CALL: [&str; 6] = ["당번", "당직", "온콜", " on call", " on-call", " oncall"];
 
 /// The words of each kind of record. The first kinds are the narrow ones.
-const TOPICS: [(&str, &[&str]); 8] = [
+const TOPICS: [(&str, &[&str]); 9] = [
+    ("on_call", &ON_CALL),
     ("job", &["정기 작업", "정기작업", "regular job", "scheduled job"]),
     ("vulnerability", &["취약점", "취약 ", "취약한 패키지", "vulnerab", "cve"]),
     ("finding", &["규칙 위반", "정책 위반", "위반 건", "권장 사항", "rule violation", "violations", "recommendation"]),
@@ -140,9 +144,17 @@ fn count_of_resources(question: &str) -> Option<EvidenceLookup> {
     is_plain.then(|| EvidenceLookup { source: String::from("resource"), types, states, ..EvidenceLookup::default() })
 }
 
+/// Reads the on-call schedule for a question that names it, also when the plan looked only at accounts or settings.
+pub(super) fn add_on_call(plan: &mut EvidencePlan, question: &str) {
+    let is_question = matches!(plan.intent.as_str(), "answer" | "chat");
+    if is_question && has(&format!(" {}", question.to_lowercase()), &ON_CALL) && plan.lookups.iter().all(|lookup| lookup.source != "on_call") {
+        plan.lookups.insert(0, EvidenceLookup { source: String::from("on_call"), ..EvidenceLookup::default() });
+    }
+}
+
 /// The lookups for a question that names a kind of record in plain words, or `None`.
 pub(super) fn plan_of_topic(question: &str, today: i64) -> Option<PlannedEvidence> {
-    let question = question.to_lowercase();
+    let question = format!(" {}", question.to_lowercase());
     if has(&question, &OTHER_MEANING) {
         return None;
     }
@@ -152,7 +164,7 @@ pub(super) fn plan_of_topic(question: &str, today: i64) -> Option<PlannedEvidenc
         .iter()
         .filter(|(_, words)| has(&question, words))
         .map(|(source, _)| {
-            let timed = !matches!(*source, "job" | "vulnerability");
+            let timed = !matches!(*source, "job" | "vulnerability" | "on_call");
             let states = match *source {
                 "alert" | "incident" if open != closed => vec![String::from(if open { "open" } else { "closed" })],
                 _ => Vec::new(),
@@ -170,7 +182,8 @@ pub(super) fn plan_of_topic(question: &str, today: i64) -> Option<PlannedEvidenc
         .take(3)
         .collect();
     // The regular jobs also collect alerts and vulnerabilities, so the job is what the question is about.
-    if lookups.first().is_some_and(|l| l.source == "job") {
+    // The person on call takes care of alerts and approvals, so the question is about the person.
+    if lookups.first().is_some_and(|l| matches!(l.source.as_str(), "job" | "on_call")) {
         lookups.truncate(1);
     }
     if lookups.is_empty() {
@@ -197,12 +210,31 @@ mod tests {
     }
 
     #[test]
+    fn a_question_about_the_person_on_call_always_reads_the_schedule() {
+        let sources = |intent: &str, question: &str| {
+            let mut plan = PlannedEvidence::unread().plan;
+            plan.intent = String::from(intent);
+            plan.lookups = vec![EvidenceLookup { source: String::from("me"), ..EvidenceLookup::default() }];
+            add_on_call(&mut plan, question);
+            add_on_call(&mut plan, question);
+            plan.lookups.into_iter().map(|lookup| lookup.source).collect::<Vec<_>>()
+        };
+        assert_eq!(sources("answer", "지금 당번이 누구인가요?"), ["on_call", "me"]);
+        assert_eq!(sources("answer", "Who am I?"), ["me"]);
+        assert_eq!(sources("change_resource", "당번 서버를 꺼 줘"), ["me"]);
+    }
+
+    #[test]
     fn a_plain_question_reads_the_complete_records_of_its_topic() {
         assert_eq!(read("지금 긴급 취약점이 몇 건이야?"), ["vulnerability::::0"]);
         assert_eq!(read("How many critical vulnerabilities are there?"), ["vulnerability::::0"]);
         assert_eq!(read("열린 알림이 몇 건이야?"), ["alert:open:::0"]);
         assert_eq!(read("닫힌 사건은 몇 건이야?"), ["incident:closed:::0"]);
         assert_eq!(read("승인 대기가 몇 건이야?"), ["approval::::0"]);
+        assert_eq!(read("지금 당번이 누구인가요?"), ["on_call::::0"]);
+        assert_eq!(read("Who is on call for alerts this week?"), ["on_call::::0"]);
+        assert_eq!(read("On call now?"), ["on_call::::0"]);
+        assert!(read("Which function calls the approval step?").iter().all(|lookup| !lookup.starts_with("on_call")));
         assert_eq!(read("정기 작업 중 취약점 수집이 실패했어?"), ["job::::0"]);
         assert_eq!(read("리소스가 모두 몇 개야?"), ["resource::::0"]);
         assert_eq!(read("How many resources are there in total?"), ["resource::::0"]);

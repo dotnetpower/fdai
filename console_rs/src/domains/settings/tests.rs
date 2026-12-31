@@ -775,6 +775,19 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
+    let bad_hour = HttpRequest::builder()
+        .method("PATCH")
+        .uri("/api/v1/settings/integrations")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "daily_summary_hour": "24" }).to_string(),
+        ));
+    assert!(bad_hour.is_ok());
+    if let Ok(req) = bad_hour {
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
     let good_int = HttpRequest::builder()
         .method("PATCH")
         .uri("/api/v1/settings/integrations")

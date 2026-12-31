@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 use super::{build_finding, default_action_for_signature, AttackPathFinding, FindingSpec, IDENTITY_INCIDENT_NODE_PREFIX};
+use crate::alert_words::{marked, words_of_account, words_of_account_attack, AlertWords};
 use fdai_contracts::canonical_digest_fnv1a64;
 use fdai_contracts::subscription_security::{
     ActivitySignalKind, AttackPathSeverity, SecurityActivitySignal, SecurityAlertNotification, SecurityRelation,
@@ -19,6 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Start of the key of every alert made here.
 pub const ACCOUNT_ALERT_KEY_PREFIX: &str = "acct:";
 const RULE_PREFIX: &str = "entra:rule:";
+const INCIDENT_EN: &str = "ACCOUNT ATTACK IN PROGRESS: ";
+const INCIDENT_KO: &str = "[계정 침해 진행 중] ";
+/// Before the number of other accounts in the summary.
+const MORE_START: &str = " (+";
 /// Below it a finding is only recorded: a normal act of a help desk or a developer.
 pub(super) const ALERT_SCORE: u32 = 500;
 pub(super) const CRITICAL_SCORE: u32 = 650;
@@ -74,8 +79,8 @@ pub(super) fn findings(snapshot: &SubscriptionSecuritySnapshot, out: &mut Vec<At
                 out.push(finding(
                     snapshot, s, AttackPathSeverity::Critical, s.target_node_id.clone(),
                     match steps { 0..=3 => 96, 4..=7 => 97, 8..=15 => 98, _ => 99 },
-                    format!("ACCOUNT ATTACK IN PROGRESS: {}.", s.detail),
-                    format!("[계정 침해 진행 중] {}", super::identity_story_ko(&s.detail)),
+                    format!("{INCIDENT_EN}{}.", s.detail),
+                    format!("{INCIDENT_KO}{}", super::identity_story_ko(&s.detail)),
                 ));
             }
             continue;
@@ -92,7 +97,7 @@ pub(super) fn findings(snapshot: &SubscriptionSecuritySnapshot, out: &mut Vec<At
         let critical = s.anomaly_score_x100 >= CRITICAL_SCORE && s.kind != ActivitySignalKind::DeniedProbeAttempt;
         let n = reached.get(&rule).map_or(1, BTreeSet::len);
         let (more_en, more_ko) = if who.is_empty() && n > 1 {
-            (format!(" ({} more in the same wave)", n - 1), format!(" (같은 흐름에서 {}건 더 있음)", n - 1))
+            (format!("{MORE_START}{} more in the same wave)", n - 1), format!(" (같은 흐름에서 {}건 더 있음)", n - 1))
         } else {
             (String::new(), String::new())
         };
@@ -159,12 +164,18 @@ pub(super) fn notification(
     if !suppressed_by_cooldown {
         told.insert(group);
     }
-    let (what_en, what_ko) = if incident {
-        ("Account Attack In Progress", "계정 침해 진행 중")
+    let told_words = if incident {
+        let story = |text: &str, start: &str| String::from(text.strip_prefix(start).unwrap_or(text).trim_end_matches('.'));
+        words_of_account_attack(&f.entry_node_id, (&story(&f.summary_ko, INCIDENT_KO), &story(&f.summary_en, INCIDENT_EN)))
     } else {
-        ("Account Risk Detected", "계정 위험 탐지")
+        let rule = f.target_crown_jewel_id.trim_start_matches(RULE_PREFIX).trim_start_matches("tenant:");
+        let more = f.summary_en.split_once(MORE_START).and_then(|(_, tail)| tail.split(' ').next()?.parse().ok()).unwrap_or(0);
+        words_of_account(rule, &f.entry_node_id, &f.summary_en, more)
     };
-    let title = |what: &str| format!("[FDAI {}][{}] {what}: {}", f.severity.label(), f.signature_id, f.entry_node_id);
+    let AlertWords { title_ko, title_en, body_ko, body_en } = marked(
+        &format!("[FDAI {}][{}]", f.severity.label(), f.signature_id),
+        told_words.unwrap_or(AlertWords { title_ko: String::from("계정의 위험한 활동"), title_en: String::from("Risky activity of an account"), body_ko: f.summary_ko.clone(), body_en: f.summary_en.clone() }),
+    );
     SecurityAlertNotification {
         alert_id: format!("sec-alert-{}-{:016x}", &dedup_key[ACCOUNT_ALERT_KEY_PREFIX.len()..], f.evidence_digest_fnv1a),
         route_name: String::from(super::ROUTE_ATTACK_PATH_ALERT),
@@ -177,10 +188,10 @@ pub(super) fn notification(
         should_deliver_now: !suppressed_by_cooldown,
         requires_hil_approval: true,
         autonomy_mode: String::from(super::SHADOW_AUTONOMY_MODE),
-        title_en: title(what_en),
-        title_ko: title(what_ko),
-        body_en: format!("{} | Recommended action after approval (nothing was changed): `{}` | MITRE: {}", f.summary_en, f.recommended_action_type, f.mitre_techniques.join(", ")),
-        body_ko: format!("{} | 승인 후 권장 조치(자동 변경 없음): `{}` | MITRE: {}", f.summary_ko, f.recommended_action_type, f.mitre_techniques.join(", ")),
+        title_en,
+        title_ko,
+        body_en,
+        body_ko,
         attack_path_ids: vec![f.finding_id.clone()],
         top_choke_points: vec![f.choke_point_node_id.clone()],
         proposed_action_types: vec![f.recommended_action_type.clone()],

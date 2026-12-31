@@ -112,7 +112,7 @@ fn normal_work_raises_no_alert() {
 fn the_last_part_of_a_whole_attack_raises_one_critical_alert_that_tells_the_story() {
     for la in [false, true] {
         let (_, alerts) = run(&scenarios::whole_attack(), la);
-        let critical: Vec<_> = alerts.iter().filter(|(s, t)| *s == AttackPathSeverity::Critical && t.contains("ACCOUNT ATTACK IN PROGRESS")).collect();
+        let critical: Vec<_> = alerts.iter().filter(|(s, t)| *s == AttackPathSeverity::Critical && t.contains("Attack on an account in progress")).collect();
         assert!(!critical.is_empty(), "{alerts:?}");
         println!("whole attack, log analytics {la}: {} alerts\n{}", alerts.len(), alerts.iter().map(|(s, t)| format!("{s:?} {}", t.chars().take(260).collect::<String>())).collect::<Vec<_>>().join("\n"));
     }

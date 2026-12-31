@@ -293,6 +293,12 @@ test("an alert summary keeps recorded values out of its sentences and does not r
   assert.equal(texts([read.title, read.summary, read.next, read.facts]).includes(SUB), false);
 });
 
+test("a threat with an operation that has no plain name does not show the rule's English name", () => {
+  const read = detail.opsReadAlert({ category: "activity_threat_hit", title: "[shadow] Correlated enumeration (T1552)", observation: "Microsoft.Unknown/things/odd/action on /r/a (T1552 - Unsecured Credentials)", resource: "/r/a" });
+  assert.equal(read.title[0], "공격에 쓰이는 방법과 비슷한 작업");
+  assert.doesNotMatch(texts([read.title, read.summary, read.next]), /Correlated|T1552|Microsoft\./);
+});
+
 test("an alert names what other controls found in the same operation", () => {
   const read = detail.opsReadAlert({ category: "fdai.mon.al-08", title: "New account", observation: "x [actor=a; also_controls=pq-02,zz]", resource: "/r/a" });
   assert.match(texts(read.facts), /같은 작업에서 함께 확인됨.*네트워크 노출 설정 변경/);

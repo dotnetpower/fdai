@@ -153,6 +153,7 @@ fn alert(exposure: &NewExposure, now_iso: &str) -> Option<AdminAlertSignal> {
         body: english.into_iter().flatten().collect::<Vec<_>>().join(" | "),
         korean: Some((format!("공개로 노출됨: {name}"), korean.into_iter().flatten().collect::<Vec<_>>().join(" | "))),
         recommended_action: proposal.action_type,
+        target: String::new(),
         requires_hil_approval: true,
     })
 }

@@ -44,21 +44,21 @@ fn row<'a>(rows: &'a [(&'static str, String)], label: &str) -> Option<&'a str> {
 #[test]
 fn an_alert_says_what_happened_and_keeps_codes_for_the_record() {
     let alert = ChatAlert::of_alert(&deletion(), Some("shop-production"), Reach::Anywhere);
-    assert_eq!(alert.title, "한 호출자가 10분 안에 서로 다른 리소스 94개를 삭제했습니다");
-    assert_eq!(alert.lead, "이어서 다른 리소스 그룹에서도 삭제했습니다: rg-b.");
+    assert_eq!(alert.title, "짧은 시간에 많은 리소스 삭제");
+    assert_eq!(alert.lead, "한 호출자가 10분 안에 서로 다른 리소스 94개를 삭제했습니다. 이어서 다른 리소스 그룹에서도 삭제했습니다: rg-b.");
     assert_eq!(row(&alert.facts, "구독"), Some("shop-production"));
     assert_eq!(row(&alert.facts, "대상"), Some("rg-a"));
     assert_eq!(row(&alert.facts, "실행 계정"), Some("ops@example.com"));
     assert_eq!(row(&alert.facts, "발견 시각"), Some("2026-12-30 02:35 KST"));
     assert_eq!(row(&alert.trace, "삭제된 리소스"), Some("one, two 외 92개"));
     assert_eq!(row(&alert.trace, "규칙 상태"), Some("시험 중"));
-    assert!(alert.todo.contains("ops@example.com"));
+    assert!(alert.todo.contains("해당 계정의 접근을 먼저 막으세요"), "{}", alert.todo);
 
     let alert = ChatAlert::of_alert(&rule(), None, Reach::Anywhere);
     assert_eq!((alert.title.as_str(), alert.lead.as_str()), ("Key Vault 접근 기록 없음", "비밀값이 유출되어도 추적하기 어렵습니다."));
     assert_eq!((row(&alert.facts, "구독"), row(&alert.facts, "대상"), row(&alert.facts, "리소스 그룹")), (None, Some("kv-a"), Some("rg-a")));
     let english = ChatAlert::of_alert(&AlertMail { lang: MailLang::En, ..deletion() }, None, Reach::Anywhere);
-    assert_eq!(english.title, "One caller deleted 94 distinct resources within 10 minutes");
+    assert_eq!(english.title, "Many resources deleted in a short time");
     assert!(!english.plain().chars().any(is_hangul), "{}", english.plain());
 }
 
@@ -75,8 +75,9 @@ fn measured_values_leave_the_title_but_not_the_details() {
         None,
         Reach::Private,
     );
-    assert_eq!(alert.title, "인터넷 방향 통신 이상 탐지");
-    assert_eq!(alert.points, ["인터넷 방향 통신 이상 탐지 (목적지=a.example.com, 전송량=0B)."]);
+    assert_eq!(alert.title, "인터넷으로 나가는 통신 이상");
+    assert_eq!(alert.points, ["FDAI의 필수 점검에서 확인했습니다."]);
+    assert_eq!(row(&alert.trace, "측정값"), Some("인터넷 방향 통신 이상 탐지 (목적지=a.example.com, 전송량=0B)."));
     assert_eq!((row(&alert.facts, "대상"), row(&alert.facts, "실행 계정")), (Some("10.0.0.4"), None));
     assert_eq!(without_values("a (b (c, d): `e`) f (g) h"), "a f (g) h");
     assert_eq!(without_values("open ( bracket"), "open ( bracket");
@@ -180,6 +181,8 @@ fn a_live_signal_loses_its_marks_and_names_the_next_step() {
     assert!(alert.title.starts_with("구독 공격 경로 탐지"), "{}", alert.title);
     assert_eq!(alert.points.len(), 2);
     assert_eq!(row(&alert.trace, "규칙"), Some("AP-01"));
+    let own = ChatAlert::of_signal(&SignalText { body: "꺼져 있습니다. | 대상: kv-a · Key Vault | 할 일: 켜세요.", ..signal }, None, Reach::Anywhere);
+    assert_eq!((own.todo.as_str(), own.points.len()), ("켜세요.", 2));
     let done = ChatAlert::of_signal(&SignalText { severity: "resolved", ..signal }, None, Reach::Anywhere);
     assert!(done.heading().starts_with("✅ 해결됨") && done.todo == "할 일이 없습니다.");
 }
@@ -436,4 +439,41 @@ fn acts_that_were_not_reported_are_one_calm_message() {
     assert_eq!(row(&alert.facts, "실행 계정"), None);
     let alert = ChatAlert::of_alert(&mail(MailLang::En), None, Reach::Anywhere);
     assert_eq!(alert.title, "31 acts that an earlier version of FDAI did not report");
+}
+
+#[test]
+fn checks_and_acts_are_named_the_same_in_chat_mail_and_digest() {
+    let listed = AlertMail {
+        kind: "fdai.mon.ex-03",
+        severity: "critical",
+        title: "[shadow] Correlated high-risk key enumeration (prior_rbac=true, two_hop=true, new_ip=false, count_10m=2)",
+        summary: "상관 List key 조회 이상 탐지 (직전역할할당=true, 2-hop=true). [actor=ops@example.com; op=Microsoft.Storage/storageAccounts/listKeys/action]",
+        rule: Some("rotate_keys_and_review_access"),
+        ..deletion()
+    };
+    let act = AlertMail {
+        kind: "activity_threat_hit",
+        source: "azure_log_observer",
+        title: "Activity Threat MITRE-CLOUD-NET-009: Virtual Network Peering or Transit Route Created or Changed",
+        summary: "Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write on scope-0123/resource-group/rg-a/providers/microsoft.network/virtualnetworks/vnet-a",
+        resource_id: "scope-0123/resource-group/rg-a/providers/microsoft.network/virtualnetworks/vnet-a",
+        rule: None,
+        ..deletion()
+    };
+    for (alert, ko, en) in [
+        (listed, "스토리지 계정 키 또는 SAS 조회", "Storage account key or SAS listed"),
+        (act, "가상 네트워크 피어링 추가 또는 변경", "Virtual network peering added or changed"),
+    ] {
+        for (lang, title) in [(MailLang::Ko, ko), (MailLang::En, en)] {
+            let alert = AlertMail { lang, ..alert };
+            let chat = ChatAlert::of_alert(&alert, None, Reach::Anywhere);
+            assert_eq!(chat.title, title);
+            let mail = crate::alert_mail::render_alert_mail(&alert);
+            assert!(mail.subject.contains(title), "{}", mail.subject);
+            assert!(mail.text.contains(&chat.lead) && mail.text.contains(&chat.todo), "{}", mail.text);
+            for code in ["[shadow]", "=true", "MITRE", "rotate_keys"] {
+                assert!(!mail.text.contains(code) && !chat.lead.contains(code), "{code}: {}", mail.text);
+            }
+        }
+    }
 }

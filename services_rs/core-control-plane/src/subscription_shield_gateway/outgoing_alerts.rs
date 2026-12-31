@@ -9,17 +9,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_contracts::subscription_security::{AttackPathSeverity, SecurityActivitySignal, SecurityAlertNotification};
+use fdai_domain_core::alert_words::{is_azure_address, others_on_resource, words_of_end};
 use fdai_domain_core::subscription_security_shield::{ACCOUNT_ALERT_KEY_PREFIX, ROUTE_POSTURE_DIGEST_DAILY};
 
 use crate::realtime_admin_alert_bridge::AdminAlertSignal;
 
-/// A finding that stays is told again after a day.
-const TELL_AGAIN_AFTER_MS: i64 = 24 * 3_600_000;
 /// Longer than any read window, so that a finding missing from one round is not taken for ended.
 const ENDED_AFTER_MS: i64 = 3_600_000;
 const MAX_TOLD_PER_SUBSCRIPTION: usize = 4_096;
 const MAX_ACTORS: usize = 32;
-const MAX_CODES_IN_BODY: usize = 12;
+/// A decoy that was touched is no false alarm, so it comes first.
+const DECOY: &str = "[AP-13]";
+/// Earlier versions named the loudest act of the moment as the target of these checks of a setting.
+const MOVED: [&str; 3] = ["[INV-01]", "[INV-04]", "[INV-05]"];
+const OLD_INVARIANT: &str = "] Zero-Day Invariant Violated";
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToldAlert {
@@ -63,20 +66,40 @@ pub(super) fn is_setting_signal(signal: &SecurityActivitySignal) -> bool {
 
 /// The resource itself for its child records, such as a run command of a virtual machine.
 fn resource_of(id: &str) -> String {
-    let id = id.trim().trim_end_matches('/').to_ascii_lowercase();
-    if !id.starts_with("/subscriptions/") {
-        return id;
+    address_of(id).to_ascii_lowercase()
+}
+
+/// The same with its own letters, for a screen.
+fn address_of(id: &str) -> String {
+    let id = id.trim().trim_end_matches('/');
+    if !is_azure_address(id) {
+        return String::from(id);
     }
     let parts: Vec<&str> = id.split('/').collect();
-    match parts.iter().position(|part| *part == "providers") {
+    match parts.iter().position(|part| part.eq_ignore_ascii_case("providers")) {
         Some(at) if parts.len() > at + 4 => parts[..at + 4].join("/"),
-        _ => id,
+        _ => String::from(id),
     }
 }
 
-/// The rule code of a title such as `[FDAI HIGH][INV-03] …`.
-fn code_of(title: &str) -> &str {
-    title.split('[').nth(2).and_then(|rest| rest.split(']').next()).unwrap_or(title)
+/// What an earlier version told about the same setting under another target counts as told, so an update
+/// neither repeats it nor calls it ended.
+fn take_over(told: &mut BTreeMap<String, ToldAlert>, alert: &SecurityAlertNotification, target: &str, actors: Option<&BTreeSet<String>>, now_ms: i64) {
+    let Some(code) = MOVED.into_iter().find(|code| alert.title_en.contains(code)) else { return };
+    let is_old = |entry: &ToldAlert| entry.title.contains(code) && entry.title.contains(OLD_INVARIANT);
+    let old: Vec<String> = told.iter().filter(|(_, entry)| is_old(entry)).map(|(key, _)| key.clone()).collect();
+    let Some(newest) = old.iter().filter_map(|key| told.remove(key)).max_by_key(|entry| entry.told_at_ms) else { return };
+    told.entry(alert.dedup_key.clone()).or_insert_with(|| ToldAlert {
+        target: String::from(target),
+        title: alert.title_en.clone(),
+        title_ko: alert.title_ko.clone(),
+        told_at_ms: newest.told_at_ms,
+        last_seen_ms: now_ms,
+        // The earlier version rated these higher. What becomes graver than today is told again.
+        severity: newest.severity.max(alert.severity),
+        is_setting: actors.is_none(),
+        actors: actors.into_iter().flatten().take(MAX_ACTORS).cloned().collect(),
+    });
 }
 
 /// The messages to send for this round, first the ones about new findings, then about corrected settings.
@@ -133,15 +156,18 @@ pub(super) fn messages(
 
     for (target, mut alerts) in groups {
         alerts.sort_by(|a, b| {
-            let rank = |alert: &SecurityAlertNotification| (alert.severity, !alert.title_en.contains("Canary"), alert.dedup_key.clone());
+            let rank = |alert: &SecurityAlertNotification| (alert.severity, !alert.title_en.contains(DECOY), alert.dedup_key.clone());
             rank(a).cmp(&rank(b))
         });
         let actors = events.get(&target);
+        for alert in &alerts {
+            take_over(told, alert, &target, actors, now_ms);
+        }
         let is_due = |alert: &SecurityAlertNotification| match told.get(&alert.dedup_key) {
             None => alert.should_deliver_now,
             Some(before) => {
-                now_ms.saturating_sub(before.told_at_ms) >= TELL_AGAIN_AFTER_MS
-                    || alert.severity < before.severity
+                // What only stays is listed in the daily summary.
+                alert.severity < before.severity
                     || (before.actors.len() < MAX_ACTORS
                         && actors.is_some_and(|now| now.iter().any(|actor| !before.actors.contains(actor))))
             }
@@ -207,18 +233,16 @@ fn corrected(told: &mut BTreeMap<String, ToldAlert>, subscription_id: &str, now_
         .into_iter()
         .map(|(target, entries)| {
             let (key, first) = &entries[0];
-            let codes: Vec<&str> = entries.iter().take(MAX_CODES_IN_BODY).map(|(_, entry)| code_of(&entry.title)).collect();
+            let words = words_of_end(&first.title, &first.title_ko, &target);
             AdminAlertSignal {
                 dedup_key: format!("{subscription_id}:{key}:resolved"),
                 source: String::from("subscription_shield"),
                 severity: String::from("resolved"),
                 scope: String::from(subscription_id),
-                title: format!("[FDAI RESOLVED] No longer found: {}", first.title),
-                body: format!("`{target}` was checked for an hour without these findings: {}.", codes.join(", ")),
-                korean: Some(first.title_ko.as_str()).filter(|title| !title.is_empty()).map(|title| {
-                    let plain = title.rsplit("] ").next().unwrap_or(title);
-                    (format!("더 이상 발견되지 않습니다: {plain}"), format!("{target}을(를) 한 시간 동안 다시 확인했습니다."))
-                }),
+                title: format!("[FDAI RESOLVED] {}", words.title_en),
+                body: words.body_en,
+                korean: Some((words.title_ko, words.body_ko)).filter(|(title, _)| !title.is_empty()),
+                target: if is_azure_address(&target) { target } else { String::new() },
                 recommended_action: String::from("verify_recovery_and_archive"),
                 requires_hil_approval: false,
             }
@@ -232,20 +256,16 @@ fn message(
     dedup_key: String,
     others: &[&SecurityAlertNotification],
 ) -> AdminAlertSignal {
-    let (mut body, mut more_ko) = (alert.body_en.clone(), String::new());
-    if !others.is_empty() {
-        let codes: BTreeSet<&str> = others.iter().map(|other| code_of(&other.title_en)).collect();
-        let shown: Vec<&str> = codes.iter().take(MAX_CODES_IN_BODY).copied().collect();
-        more_ko = format!(" | 같은 리소스의 다른 문제 {}건: {}", others.len(), shown.join(", "));
-        body.push_str(&format!(" | {} more finding(s) on the same resource: {}", others.len(), shown.join(", ")));
-    }
+    let titles: Vec<&str> = others.iter().map(|other| other.title_en.as_str()).collect();
+    let (more_ko, more_en) = others_on_resource(&alert.title_en, &titles);
     AdminAlertSignal {
         dedup_key,
         source: String::from("subscription_shield"),
         severity: String::from(severity_name(alert.severity)),
         scope: String::from(subscription_id),
         title: alert.title_en.clone(),
-        body,
+        body: format!("{}{more_en}", alert.body_en),
+        target: alert.top_choke_points.first().filter(|point| is_azure_address(point)).map(|point| address_of(point)).unwrap_or_default(),
         korean: Some((alert.title_ko.clone(), format!("{}{more_ko}", alert.body_ko))),
         recommended_action: if alert.proposed_action_types.is_empty() {
             String::from("inspect_and_contain")
@@ -278,7 +298,7 @@ mod tests {
             should_deliver_now: true,
             requires_hil_approval: true,
             autonomy_mode: String::new(),
-            title_en: format!("[FDAI {}][{code}] Found", severity.label()),
+            title_en: format!("[FDAI {}][{code}] Found by {code}", severity.label()),
             title_ko: String::new(),
             body_en: String::from("body"),
             body_ko: String::new(),
@@ -314,7 +334,41 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].severity, "critical");
         assert!(sent[0].body.contains("3 more finding(s) on the same resource"), "{}", sent[0].body);
-        assert!(sent[0].body.contains("INV-03"));
+        assert!(sent[0].body.contains("Weak sign-in settings") && !sent[0].body.contains("INV-"), "{}", sent[0].body);
+        assert_eq!(sent[0].target.to_lowercase(), VM.to_lowercase());
+    }
+
+    #[test]
+    fn a_setting_that_an_earlier_version_told_under_another_target_is_not_told_again() {
+        let mut told = BTreeMap::new();
+        for (n, at) in [("vm-a", 5), ("vm-b", 60)] {
+            // As an earlier version recorded it: under the loudest target of that round.
+            let target = VM.replace("vm1", n);
+            told.insert(format!("INV-04:{n}"), ToldAlert {
+                target,
+                title: format!("[FDAI CRITICAL][INV-04] Zero-Day Invariant Violated — Target: {n}"),
+                title_ko: String::new(),
+                told_at_ms: at * MINUTE,
+                last_seen_ms: 60 * MINUTE,
+                severity: AttackPathSeverity::Critical,
+                is_setting: true,
+                actors: Vec::new(),
+            });
+        }
+        let today = |severity| [alert("INV-04", "subscription", severity)];
+        // An hour later the old targets would have been called ended.
+        for minute in [62, 125, 190] {
+            assert!(messages(&mut told, SUB, &today(AttackPathSeverity::High), &[], minute * MINUTE).is_empty(), "{minute}");
+        }
+        assert_eq!(told.len(), 1);
+        assert_eq!(messages(&mut told, SUB, &today(AttackPathSeverity::Critical), &[], 192 * MINUTE).len(), 1, "graver than what was told");
+        assert!(messages(&mut told, SUB, &today(AttackPathSeverity::Critical), &[], 193 * MINUTE).is_empty());
+        // Another check of an earlier version stays apart.
+        let mut other = alert("INV-07", VM, AttackPathSeverity::High);
+        other.title_en = String::from("[FDAI HIGH][INV-07] Zero-Day Invariant Violated — Target: vm1");
+        let later = 194 * MINUTE;
+        assert_eq!(messages(&mut told, SUB, &[other], &[], later).len(), 1);
+        assert_eq!(messages(&mut told, SUB, &[alert("INV-01", "subscription", AttackPathSeverity::High)], &[], later).len(), 1);
     }
 
     #[test]
@@ -347,20 +401,20 @@ mod tests {
     }
 
     #[test]
-    fn a_setting_is_told_daily_and_its_correction_once() {
+    fn a_setting_is_told_once_while_it_stays_and_so_is_its_correction() {
         let mut told = BTreeMap::new();
         let open = [alert("INV-02", VM, AttackPathSeverity::Critical), alert("INV-04", VM, AttackPathSeverity::High)];
         let mut sent = 0;
-        for minute in (0..24 * 60 + 4).step_by(2) {
+        for minute in (0..3 * 24 * 60 + 4).step_by(2) {
             sent += messages(&mut told, SUB, &open, &[], minute * MINUTE).len();
         }
-        assert_eq!(sent, 2);
-        let end = 24 * 60 + 2;
+        assert_eq!(sent, 1);
+        let end = 3 * 24 * 60 + 2;
         assert!(messages(&mut told, SUB, &[], &[], (end + 30) * MINUTE).is_empty(), "one round without it is not enough");
         let ended = messages(&mut told, SUB, &[], &[], (end + 60) * MINUTE);
         assert_eq!(ended.len(), 1);
         assert_eq!(ended[0].severity, "resolved");
-        assert!(ended[0].body.contains("INV-02, INV-04"));
+        assert_eq!((ended[0].title.as_str(), ended[0].target.is_empty()), ("[FDAI RESOLVED] No longer found: Found by INV-02", false));
         assert!(messages(&mut told, SUB, &[], &[], (end + 62) * MINUTE).is_empty());
     }
 

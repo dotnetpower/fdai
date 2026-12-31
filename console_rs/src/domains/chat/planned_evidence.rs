@@ -380,6 +380,7 @@ pub(super) async fn plan_and_read(
     if !of_outside && !outside_read && req.asked_agents.is_empty() && !req.screen_text.is_item() && (reads_nothing(&planned.plan) || status_overview::is_general(&req.raw_prompt)) {
         status_overview::ask_for_status(&mut planned.plan);
     }
+    topic_plan::add_on_call(&mut planned.plan, &req.raw_prompt);
     status_overview::add_parts(&mut planned.plan);
     read_asked_agents(&mut planned.plan, &req.asked_agents);
     if req.screen_text.is_item() {
@@ -479,6 +480,7 @@ pub(super) async fn plan_and_read(
             }
             "me" => planned.results.push(viewer_record(principal)),
             monitoring_setting_record::SOURCE => planned.results.push(monitoring_setting_record::record(state, auth, lookup, asked_in_english(req)).await),
+            on_call_record::SOURCE => planned.results.push(on_call_record::record(state, asked_in_english(req)).await),
             own_identity_record::SOURCE => planned.results.push(own_identity_record::record(state, asked_in_english(req)).await),
             // The first thing to read, also when no model writes about it.
             status_overview::SOURCE => planned.results.insert(0, status_overview::record(state, auth, lookup, asked_in_english(req)).await),
@@ -1146,6 +1148,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "attachment" => "첨부 문서",
         "note" => "저장된 운영 메모",
         "setting" => "관제 설정",
+        "on_call" => "당번표",
         "own_identity" => "FDAI 관리 ID",
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
@@ -1182,6 +1185,7 @@ pub(super) fn source_label_en(source: &str) -> &'static str {
         "document" => "Uploaded documents",
         "attachment" => "Attached document",
         "setting" => "Monitoring settings",
+        "on_call" => "On-call schedule",
         "own_identity" => "Identities of FDAI",
         "product" => "FDAI guide",
         "me" => "Signed-in person",
@@ -1216,7 +1220,7 @@ fn counted_label(result: &LookupResult, english: bool) -> String {
         (None, false) if result.before_records => format!("{label} 시작 전"),
         (None, true) if result.name_not_found => format!("{label}: name not found"),
         (None, false) if result.name_not_found => format!("{label} 이름 찾지 못함"),
-        _ if result.source == status_overview::SOURCE => label,
+        _ if [status_overview::SOURCE, on_call_record::SOURCE].contains(&result.source.as_str()) => label,
         // The records of a cost are services, so their number is no amount.
         (Some(total), true) if result.source == "cost" => format!("{label}: {total} services"),
         (Some(total), false) if result.source == "cost" => format!("{label}: 서비스 {total}개"),
@@ -1243,6 +1247,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "note" => ("settings-memory", "/settings/memory"),
         "setting" => ("rules", "/governance/rules?tab=watch"),
         "own_identity" => ("settings-iam", "/settings/iam?tab=identities"),
+        "on_call" => ("alert-quality", "/operations/alert-quality?list=oncall"),
         "document" | "product" => ("documents", "/governance/documents"),
         "log" => ("live", "/operations/live"),
         "alert" => ("alert-quality", "/operations/alert-quality"),
@@ -1441,6 +1446,7 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
         let label = if live && !r.what.is_empty() { r.what.clone() } else { result_label(r, english) };
         let counted = match (r.source.as_str(), r.total) {
             (status_overview::SOURCE, _) => label,
+            (on_call_record::SOURCE, Some(_)) => label,
             ("cost", Some(_)) => counted_label(r, english),
             _ => format!("{label}: {total}"),
         };

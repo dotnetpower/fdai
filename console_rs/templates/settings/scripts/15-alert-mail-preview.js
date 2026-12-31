@@ -77,6 +77,32 @@
         );
       }
 
+      /** The hour is saved in UTC and shown in the time of this computer. */
+      function renderSummaryHour() {
+        const select = $("slDailySummaryHour");
+        const picked = select.value;
+        const now = new Date();
+        const local = (hour) => {
+          const at = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), hour));
+          return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+        };
+        const options = [...select.options];
+        options.forEach((option) => {
+          option.textContent = option.value === "off" ? tr("보내지 않음", "Off") : local(Number(option.value));
+        });
+        const order = (option) => (option.value === "off" ? "" : option.textContent);
+        select.append(...options.sort((a, b) => order(a).localeCompare(order(b))));
+        select.value = picked;
+        select.disabled = !savable;
+        $("slDailySummaryTitle").textContent = tr("남은 문제 하루 요약", "Daily summary of what remains");
+        $("slDailySummaryLabel").textContent = tr("보내는 시각", "Send at");
+        $("slDailySummaryDesc").textContent = tr(
+          "이미 알렸지만 아직 해결되지 않은 문제를 하루 한 번 모아 Teams, Slack, Telegram과 메일로 보냅니다. 남은 문제가 없으면 보내지 않습니다. 시각은 이 컴퓨터의 시간대로 표시합니다.",
+          "Once a day, Teams, Slack, Telegram and mail get the problems that were told before and are not solved. Nothing is sent when none is left. The time is shown in the time zone of this computer.",
+        );
+        if (!$("slDailySummaryState").dataset.slStatusKo) $("slDailySummaryState").textContent = tr("변경 시 자동 저장", "Saved automatically");
+      }
+
       /** The frame runs no script; same-origin only lets this page read how tall the mail is. */
       function fitFrame() {
         const page = $("slEmailPreviewFrame").contentDocument?.documentElement;
@@ -87,12 +113,13 @@
         if (failed) return tr("미리보기를 불러오지 못했습니다. 화면을 새로고침하세요.", "The preview could not be loaded. Refresh the page.");
         if (!mail) return tr("불러오는 중입니다.", "Loading.");
         if (mail.source === "newest_alert") return tr("가장 최근 알림을 실제로 보내는 모양 그대로 보여줍니다.", "This is the newest alert, exactly as it is sent.");
-        if (mail.source === "recent_alerts") return tr("최근 알림을 한 통으로 모은 모양입니다. 이미 알린 문제는 하루 동안 다시 넣지 않습니다.", "These are the recent alerts in one mail. A problem that was already named is left out for a day.");
+        if (mail.source === "recent_alerts") return tr("최근 알림을 한 통으로 모은 모양입니다. 이미 알린 문제는 다시 넣지 않고, 남아 있으면 하루 요약에 넣습니다.", "These are the recent alerts in one mail. A problem that was already named is left out. The daily summary lists it while it stays.");
         return tr("보여줄 알림이 없어 예시로 보여줍니다. 모양은 실제 메일과 같습니다.", "There is no alert to show, so this is an example. Real mails look the same.");
       }
 
       function render() {
         renderLevels();
+        renderSummaryHour();
         document.querySelectorAll("[data-mail-kind]").forEach((btn) => {
           const on = btn.dataset.mailKind === kind;
           btn.textContent = btn.dataset.mailKind === "digest" ? tr("모음 메일", "Digest") : tr("바로 보내는 메일", "Single alert");

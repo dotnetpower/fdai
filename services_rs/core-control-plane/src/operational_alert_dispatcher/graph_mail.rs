@@ -14,7 +14,7 @@ use super::{
 use crate::effect_observation_gateway::require_internal_control_operator;
 use super::chat_channels::post_with_fallbacks;
 use fdai_adapter_cloud::alert_mail::chat::{SubscriptionNames, SUBSCRIPTIONS_SQL};
-use fdai_adapter_cloud::alert_mail::{MailLang, MailLevels, RenderedMail};
+use fdai_adapter_cloud::alert_mail::{DailySummary, MailLang, MailLevels, RenderedMail};
 use fdai_adapter_cloud::graph_mail::{
     check_connection, effective_setting, is_mail_address, sign_in, GraphBody, GraphMail,
     GraphMailConfig, GraphMailError, GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY,
@@ -57,6 +57,7 @@ pub(super) struct MailSettings {
     pub(super) console_origin: Option<String>,
     pub(super) lang: MailLang,
     pub(super) levels: MailLevels,
+    pub(super) daily_summary: DailySummary,
     pub(super) subscriptions: SubscriptionNames,
     /// The maintenance periods and the work of people that are in progress, as the database lists them.
     planned_work: Vec<Vec<Option<String>>>,
@@ -114,6 +115,7 @@ async fn read_mail_settings() -> Option<MailSettings> {
             settings.console_origin = saved["console_origin"].as_str().map(String::from);
             settings.lang = MailLang::parse(saved["email_lang"].as_str().unwrap_or_default());
             settings.levels = MailLevels::from_settings(&saved);
+            settings.daily_summary = DailySummary::from_settings(&saved);
         }
     }
     Some(settings)

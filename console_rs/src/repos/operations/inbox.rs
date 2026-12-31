@@ -15,7 +15,7 @@ use super::*;
 use crate::{directory_search::Asked, domains::chat::question_labels::alert_category_names};
 use fdai_adapter_postgres::pg_quote_literal;
 use fdai_contracts::digest::sha256_hex_raw;
-use fdai_domain_core::{alert_mute::group_name, anti_hallucination::parse_rfc3339_epoch_secs};
+use fdai_domain_core::{alert_mute::group_name, alert_words::{split_body, words_of_stored}, anti_hallucination::parse_rfc3339_epoch_secs};
 use std::{collections::{BTreeMap, HashMap}, future::Future};
 
 const LISTED: usize = 100;
@@ -185,6 +185,30 @@ fn title_and_code(raw: &str) -> (String, Option<&str>) {
     (title.replace('`', ""), code)
 }
 
+/// One message as the panel shows it. The records of an earlier version get the words of today.
+fn message_item(record: &Value, told: i64, last: i64) -> Value {
+    let text = |key: &str| record[key].as_str().unwrap_or("").to_string();
+    let rewritten = words_of_stored(&text("title"), &text("body"));
+    let mut target = text("target");
+    let (title, body) = if let Some((words, address)) = rewritten {
+        target = if target.is_empty() { address } else { target };
+        ([words.title_ko, words.title_en], [words.body_ko, words.body_en])
+    } else {
+        let both = |field: &str| {
+            let en = title_and_code(&text(field)).0;
+            let ko = title_and_code(&text(&format!("{field}_ko"))).0;
+            [if ko.is_empty() { en.clone() } else { ko }, en]
+        };
+        (both("title"), both("body"))
+    };
+    let [(body_ko, next_ko), (body_en, next_en)] = body.map(|body| split_body(&body, !target.is_empty()));
+    json!({
+        "title": { "ko": title[0], "en": title[1] }, "body": { "ko": body_ko, "en": body_en },
+        "next": next_ko.zip(next_en).map(|(ko, en)| json!({ "ko": ko, "en": en })),
+        "target": target, "name": target.rsplit('/').next(), "severity": record["severity"], "scope": record["scope"], "at": told, "last": last,
+    })
+}
+
 /// The messages of the live checks by the check that sent them. One whose end was reported is left out.
 fn message_rows(records: &[Value]) -> Vec<Row> {
     let text = |value: &Value, key: &str| value[key].as_str().unwrap_or("").to_string();
@@ -218,19 +242,11 @@ fn message_rows(records: &[Value]) -> Vec<Row> {
         .into_iter()
         .map(|(key, mut group)| {
             group.sort_by_key(|(told, _, record)| (rank(&text(record, "severity")), std::cmp::Reverse(*told)));
-            let words = |record: &Value, field: &str| {
-                let en = title_and_code(&text(record, field)).0;
-                let ko = title_and_code(&text(record, &format!("{field}_ko"))).0;
-                json!({ "ko": if ko.is_empty() { &en } else { &ko }, "en": en })
-            };
             let critical = group.iter().filter(|(_, _, record)| rank(&text(record, "severity")) == 0).count();
             let items: Vec<Value> = group
                 .iter()
                 .take(LISTED_ITEMS)
-                .map(|(told, last, record)| json!({
-                    "title": words(record, "title"), "body": words(record, "body"), "severity": record["severity"],
-                    "scope": record["scope"], "at": told, "last": last,
-                }))
+                .map(|(told, last, record)| message_item(record, *told, *last))
                 .collect();
             Row {
                 key: key_of("message", &key),

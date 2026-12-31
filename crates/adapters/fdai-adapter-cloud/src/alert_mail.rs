@@ -17,7 +17,7 @@ mod digest;
 mod levels;
 mod service_health;
 pub use digest::{example_digest_alerts, render_digest_mail, DigestMail};
-pub use levels::{MailLevels, MailTiming, DIGEST_HOURS, RECENT_COUNTS_SQL, SEVERITIES};
+pub use levels::{DailySummary, MailLevels, MailTiming, DIGEST_HOURS, RECENT_COUNTS_SQL, SEVERITIES};
 pub use service_health::{affected_rows, HealthFacts, ResourceAnswer};
 
 const MAX_SUBJECT_CHARS: usize = 180;
@@ -143,7 +143,7 @@ fn source_label(source: &str, lang: MailLang) -> &str {
         "threat_intel_hot_cve" | "threat_intel_hot_cve_api" => {
             lang.pick("취약점 위협 정보", "Vulnerability threat intelligence")
         }
-        "alert_mutes" | "alert_reminder" => lang.pick("FDAI 알림 설정", "FDAI alert settings"),
+        "alert_mutes" | "alert_reminder" | "daily_summary" => lang.pick("FDAI 알림 설정", "FDAI alert settings"),
         "pantheon_forseti_opa" | "agents" => lang.pick("FDAI 에이전트", "FDAI agents"),
         "pg_direct_access_guard" => lang.pick("데이터베이스 접근 점검", "Database access check"),
         other => other,
@@ -434,6 +434,16 @@ fn frame(f: &Frame<'_>) -> String {
 
 /// The title to show and the check behind it.
 fn headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
+    let (title, source) = recorded_headline(alert);
+    if service_health::read(alert).is_some() {
+        return (title, source);
+    }
+    let title = chat::plain(alert, None).map_or_else(|| title.trim_start_matches("[shadow]").trim().to_string(), |words| words.title);
+    (title, source)
+}
+
+/// The same with the title of the record.
+fn recorded_headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
     if let Some(health) = service_health::read(alert) {
         return (health.title, alert.source.trim());
     }
@@ -443,6 +453,11 @@ fn headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
     };
     // Azure Policy titles start with their verdict, which the first sentence says in plain words.
     match full.strip_prefix("Azure Policy NonCompliant: ") {
+        // A policy that Azure gave no name for has only its number here.
+        Some(policy) if crate::cross_tenant_auth::is_guid(policy) => (
+            alert.lang.pick("Azure Policy 위반(정책 이름 확인 안 됨)", "Azure Policy violation (policy name unknown)").to_string(),
+            "azure_policy",
+        ),
         Some(policy) => (policy.to_string(), "azure_policy"),
         None => (full, alert.source.trim()),
     }
@@ -473,8 +488,10 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
             && summary.ends_with(&format!(" on {}", alert.resource_id.trim())));
     // Many findings only repeat "<rule> on <resource>". Say what the check decided instead.
     let health = service_health::read(alert);
+    let words = if health.is_some() { None } else { chat::plain(alert, None) };
     let lead = match source {
         _ if health.is_some() => health.as_ref().map_or("", |health| health.lead),
+        _ if words.as_ref().is_some_and(|words| !words.lead.is_empty()) => words.as_ref().map_or("", |words| words.lead.as_str()),
         _ if !repeats => summary,
         "azure_policy" => lang.pick(
             "Azure Policy가 이 리소스를 정책 미준수로 판정했습니다.",
@@ -511,7 +528,9 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     let affected = health.map(|health| health.rows).unwrap_or_default();
     let rows: Vec<(&str, String)> = affected.into_iter().chain([
         (lang.pick("판단 근거", "Reported by"), source_label(source, lang).to_string()),
-        (rule_label, rule.to_string()),
+        (lang.pick("할 일", "To do"), words.as_ref().map(|words| words.todo.clone()).unwrap_or_default()),
+        // The code of an action says nothing beside the words.
+        (rule_label, if judged_by_rule || words.is_none() { rule.to_string() } else { String::new() }),
         (lang.pick("진행 중인 작업", "Work in progress"), planned_work(alert)),
         (lang.pick("발견 시각", "Found at"), time_text(alert.observed_at, lang)),
         (lang.pick("알림 번호", "Alert ID"), alert.alert_id.to_string()),

@@ -7,7 +7,7 @@
 //! Where the Console opens decides what a message offers. Behind a private network a phone cannot open
 //! it, so the details come with the message or, in a connected Telegram chat, at the press of a button.
 
-use super::{area, headline, one_line, planned_work, source_label, time_text, AlertMail, MailLang};
+use super::{area, recorded_headline, one_line, planned_work, source_label, time_text, AlertMail, MailLang};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -147,6 +147,62 @@ pub struct SignalText<'a> {
     pub console_url: &'a str,
 }
 
+/// What happened and what to do, without the codes and values of the record. Mail and chat say the same.
+pub(super) struct Plain {
+    pub title: String,
+    pub lead: String,
+    pub todo: String,
+    points: Vec<String>,
+}
+
+fn without_marks(title: &str) -> &str {
+    let title = title.trim_start_matches("[shadow]").trim();
+    title.strip_prefix("Forseti T0 OPA Violation: ").unwrap_or(title)
+}
+
+fn repeats(alert: &AlertMail<'_>, title: &str, text: &str) -> bool {
+    text.is_empty() || text == alert.title.trim() || text.starts_with(title) || text.ends_with(&format!(" on {}", alert.resource_id.trim()))
+}
+
+fn speaks(text: &str, lang: MailLang) -> bool {
+    text.chars().any(is_hangul) == (lang == MailLang::Ko)
+}
+
+/// `None` when nothing plainer than the record is known.
+pub(super) fn plain(alert: &AlertMail<'_>, actor: Option<&str>) -> Option<Plain> {
+    let lang = alert.lang;
+    let (full_title, source) = recorded_headline(alert);
+    let title = without_marks(&full_title);
+    let (text, notes) = split_notes(alert.summary);
+    if let Some(words) = rule_words(title, lang).or_else(|| rule_words(alert.rule.map(str::trim).unwrap_or_default(), lang)) {
+        let mut points = vec![sentence(&words[1])];
+        if !words[3].is_empty() {
+            points.push(format!("{}: {}", lang.pick("주의", "Caution"), words[3]));
+        }
+        let [title, why, todo, _] = words;
+        return Some(Plain { title, lead: sentence(&why), todo, points });
+    }
+    let of = |title: String, lead: String, todo: String| {
+        let points = if lead.is_empty() { Vec::new() } else { vec![lead.clone()] };
+        Some(Plain { title: without_values(&title), lead, todo, points })
+    };
+    let todo = || wording::todo(alert.kind, source, actor, lang);
+    if let Some((title, lead)) = wording::known(alert.kind, title, &text, lang) {
+        return of(title, lead, todo());
+    }
+    let note = |key: &str| notes.iter().find(|(k, v)| *k == key && !v.is_empty()).map(|(_, v)| *v);
+    if let Some((title, lead, todo)) = wording::check(alert.kind, title, &text, note("op").or_else(|| note("operation")), lang) {
+        return of(title, lead, todo);
+    }
+    if lang == MailLang::Ko && speaks(&text, lang) && !repeats(alert, title, &text) {
+        let mut parts = sentences(&text);
+        let points = parts.iter().map(|part| part.replace('`', "")).collect();
+        let title = parts.remove(0);
+        return Some(Plain { title: without_values(title.trim_end_matches('.')), lead: without_values(&parts.join(" ")), todo: todo(), points });
+    }
+    None
+}
+
 impl ChatAlert {
     /// The one line that says what happened.
     #[must_use]
@@ -157,41 +213,20 @@ impl ChatAlert {
     #[must_use]
     pub fn of_alert(alert: &AlertMail<'_>, subscription: Option<&str>, reach: Reach) -> Self {
         let lang = alert.lang;
-        let (full_title, source) = headline(alert);
+        let (full_title, source) = recorded_headline(alert);
         let trial = full_title.starts_with("[shadow]");
-        let title = full_title.trim_start_matches("[shadow]").trim();
-        let title = title.strip_prefix("Forseti T0 OPA Violation: ").unwrap_or(title);
+        let title = without_marks(&full_title);
         let (text, notes) = split_notes(alert.summary);
         let note = |key: &str| notes.iter().find(|(k, v)| *k == key && !v.is_empty()).map(|(_, v)| *v);
         let place = place(alert.resource_id);
         let rule = alert.rule.map(str::trim).unwrap_or_default();
-        let words = rule_words(title, lang).or_else(|| rule_words(rule, lang));
         let actor = note("actor").or_else(|| note("caller")).filter(|a| is_account(a));
 
-        let repeats = text.is_empty() || text == alert.title.trim() || text.starts_with(title) || text.ends_with(&format!(" on {}", alert.resource_id.trim()));
-        let speaks_lang = text.chars().any(is_hangul) == (lang == MailLang::Ko);
-        let (title, lead, todo, points) = if let Some(words) = words {
-            let mut points = vec![sentence(&words[1])];
-            if !words[3].is_empty() {
-                points.push(format!("{}: {}", lang.pick("주의", "Caution"), words[3]));
-            }
-            (words[0].clone(), sentence(&words[1]), words[2].clone(), points)
-        } else {
-            let (title, lead, points) = if let Some((title, lead)) = wording::known(alert.kind, title, &text, lang) {
-                let points = if lead.is_empty() { Vec::new() } else { vec![lead.clone()] };
-                (title, lead, points)
-            } else if lang == MailLang::Ko && speaks_lang && !repeats {
-                let mut parts = sentences(&text);
-                let points = parts.iter().map(|part| part.replace('`', "")).collect();
-                let title = parts.remove(0);
-                (title.trim_end_matches('.').to_string(), without_values(&parts.join(" ")), points)
-            } else {
-                let lead = if repeats || !speaks_lang { verdict(source, lang).to_string() } else { without_values(&text) };
-                let points = if lead.is_empty() { Vec::new() } else { vec![lead.clone()] };
-                (title.to_string(), lead, points)
-            };
-            (without_values(&title), lead, wording::todo(alert.kind, source, actor, lang), points)
-        };
+        let Plain { title, lead, todo, points } = plain(alert, actor).unwrap_or_else(|| {
+            let lead = if repeats(alert, title, &text) || !speaks(&text, lang) { verdict(source, lang).to_string() } else { without_values(&text) };
+            let points = if lead.is_empty() { Vec::new() } else { vec![lead.clone()] };
+            Plain { title: without_values(title), lead, todo: wording::todo(alert.kind, source, actor, lang), points }
+        });
 
         let bulk = notes.iter().any(|(k, _)| *k == "distinct_deletes_10m");
         let target = if bulk { place.group.or(place.name) } else { place.name.or(place.group) };
@@ -217,6 +252,10 @@ impl ChatAlert {
             // The items stand in the table. The number of the first alert says nothing about the others.
             (title, lead, points, items) = (group.title, group.lead, Vec::new(), Some(group.items));
             facts.retain(|(label, _)| ![lang.pick("대상", "Resource"), lang.pick("리소스 그룹", "Resource group")].contains(label));
+            if alert.kind == "problems_still_open" {
+                // Every problem has its own time.
+                facts.clear();
+            }
             // The time stays last.
             facts.splice(facts.len().saturating_sub(1)..facts.len().saturating_sub(1), group.place);
         }
@@ -226,6 +265,8 @@ impl ChatAlert {
                 if bulk { lang.pick("삭제된 리소스", "Deleted resources") } else { lang.pick("관련 리소스", "Related resources") },
                 note("sample_resources").map(|raw| names_of(raw, lang)),
             ),
+            // The words of a check leave its measured values out.
+            (lang.pick("측정값", "Measured values"), (alert.kind.starts_with("fdai.mon.") && text.contains('=') && speaks(&text, lang)).then(|| text.replace('`', ""))),
             (lang.pick("작업", "Operation"), note("op").or_else(|| note("operation")).map(str::to_string)),
             (lang.pick("판단 근거", "Reported by"), Some(source_label(source, lang).to_string())),
             (lang.pick("규칙", "Rule"), judged.then(|| rule.to_string())),
@@ -293,7 +334,9 @@ impl ChatAlert {
             }
             title = rest.trim_start();
         }
-        let parts: Vec<&str> = signal.body.split(" | ").map(str::trim).filter(|part| !part.is_empty()).collect();
+        // A check that knows what to do says so in its body.
+        let (body, next) = fdai_domain_core::alert_words::split_body(signal.body, false);
+        let parts: Vec<&str> = body.split(" | ").map(str::trim).filter(|part| !part.is_empty()).collect();
         let lead = parts.first().copied().unwrap_or_default().replace('`', "");
         let points = parts
             .iter()
@@ -318,7 +361,7 @@ impl ChatAlert {
             lead: short(&lead, MAX_TEXT),
             facts: rows([(lang.pick("구독", "Subscription"), subscription.map(str::to_string))]),
             items: None,
-            todo: todo.to_string(),
+            todo: next.unwrap_or_else(|| todo.to_string()),
             points,
             trace: rows([
                 (lang.pick("판단 근거", "Reported by"), Some(source_label(signal.source, lang).to_string())),

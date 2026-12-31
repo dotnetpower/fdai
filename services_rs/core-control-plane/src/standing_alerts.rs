@@ -290,6 +290,7 @@ pub(crate) fn chat_signals(
                 body,
                 korean: None,
                 recommended_action: next_step.to_string(),
+                target: String::new(),
                 requires_hil_approval: false,
             }
         })

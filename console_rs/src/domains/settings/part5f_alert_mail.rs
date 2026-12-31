@@ -9,7 +9,7 @@ use super::*;
 use crate::repos::settings::fetch_kv_exact;
 use fdai_adapter_cloud::alert_mail::{
     example_alert, example_digest_alerts, render_alert_mail, render_digest_mail, AlertMail,
-    DigestMail, MailLang, MailLevels, RenderedMail, RECENT_COUNTS_SQL,
+    DailySummary, DigestMail, MailLang, MailLevels, RenderedMail, RECENT_COUNTS_SQL,
 };
 
 /// As many as Core reads for one digest.
@@ -80,6 +80,7 @@ fn digest_mail(
     render_digest_mail(&DigestMail {
         lang,
         alerts: &alerts,
+        standing: &[],
         more: records.len() >= MAX_DIGEST_ALERTS,
         since: now.saturating_sub(i64::try_from(levels.digest_hours).unwrap_or(24).saturating_mul(3600)),
         until: now,
@@ -217,6 +218,7 @@ pub(super) fn merged_integrations(
     {
         levels.extend(changed.clone());
     }
+    let summary = req.daily_summary_hour.as_deref().and_then(DailySummary::parse);
     let hours = req.email_digest_hours.unwrap_or(MailLevels::from_settings(saved).digest_hours);
     json!({
         "email_mode": email_mode,
@@ -224,6 +226,7 @@ pub(super) fn merged_integrations(
         "email_lang": req.email_lang.clone().unwrap_or_else(|| kept("email_lang", "ko")),
         "email_levels": levels,
         "email_digest_hours": hours,
+        DailySummary::KEY: summary.unwrap_or_else(|| DailySummary::from_settings(saved)).code(),
         // Core has no other way to know which address opens this Console.
         "console_origin": if console_origin.is_null() { saved["console_origin"].clone() } else { console_origin },
         "ocr_provider": ocr_provider.map_or_else(|| kept("ocr_provider", "local_rust"), String::from),
@@ -319,13 +322,13 @@ mod tests {
         let saved = json!({
             "email_mode": "custom", "custom_email": "ops@example.com", "email_lang": "en",
             "email_levels": { "critical": "now", "high": "now", "medium": "digest", "low": "off" },
-            "email_digest_hours": 4, "ocr_provider": "azure_doc_intel",
+            "email_digest_hours": 4, "daily_summary_hour": "off", "ocr_provider": "azure_doc_intel",
         });
         let Ok(one) = patch(json!({ "email_levels": { "high": "off" } })) else { panic!("valid") };
         let next = merged_integrations(&saved, &one, None, json!("https://console.example.com"));
         let mut expected = saved.clone();
         expected["email_levels"]["high"] = json!("off");
-        for key in ["email_mode", "custom_email", "email_lang", "email_levels", "email_digest_hours", "ocr_provider"] {
+        for key in ["email_mode", "custom_email", "email_lang", "email_levels", "email_digest_hours", "daily_summary_hour", "ocr_provider"] {
             assert_eq!(next[key], expected[key], "{key}");
         }
         assert_eq!(next["console_origin"], "https://console.example.com");
@@ -334,6 +337,9 @@ mod tests {
         let next = merged_integrations(&saved, &login, None, Value::Null);
         assert_eq!((&next["email_mode"], &next["custom_email"]), (&json!("login"), &Value::Null));
         let first = merged_integrations(&Value::Null, &login, Some("local_rust"), Value::Null);
+        assert_eq!(first["daily_summary_hour"], "0");
+        let Ok(later) = patch(json!({ "daily_summary_hour": "7" })) else { panic!("valid") };
+        assert_eq!(merged_integrations(&saved, &later, None, Value::Null)["daily_summary_hour"], "7");
         assert_eq!((&first["email_lang"], &first["email_digest_hours"]), (&json!("ko"), &json!(1)));
     }
 }

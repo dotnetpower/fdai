@@ -89,6 +89,9 @@ fn alert_record(sig: &AdminAlertSignal, has_alert: bool, recorded_at_s: u64) -> 
         "approval_status": "informational",
         "recorded_at_s": recorded_at_s,
     });
+    if !sig.target.is_empty() {
+        record["target"] = json!(sig.target);
+    }
     if let Some((title, body)) = &sig.korean {
         record["title_ko"] = json!(title);
         record["body_ko"] = json!(body);
@@ -326,6 +329,7 @@ mod tests {
             body: String::from("Unexpected deletion"),
             korean: None,
             recommended_action: String::from("verify_deletion_change_ticket_and_restore_if_unplanned"),
+            target: String::new(),
             requires_hil_approval,
         }
     }

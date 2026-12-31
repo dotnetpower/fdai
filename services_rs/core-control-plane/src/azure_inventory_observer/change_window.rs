@@ -253,7 +253,7 @@ mod tests {
         let quick = parse_arg_delta_change_rows(&rows(0), "2026-12-26T10:05:00Z");
         let alerts = build_admin_alerts_from_arg_deltas(&quick, |ch| ch.neutral_resource_id.ends_with("d4"), &ActiveMutes::default());
         assert_eq!(alerts.len(), 1);
-        assert!(alerts[0].title.contains("burst"));
+        assert!(alerts[0].title.contains("in a short time"));
         assert!(build_admin_alerts_from_arg_deltas(&quick, |_| false, &ActiveMutes::default()).is_empty());
         let slow = parse_arg_delta_change_rows(&rows(1), "2026-12-26T10:05:00Z");
         let alerts = build_admin_alerts_from_arg_deltas(&slow, |_| true, &ActiveMutes::default());

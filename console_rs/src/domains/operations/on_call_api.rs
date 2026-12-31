@@ -1,7 +1,8 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Shows and saves who takes care of alerts: `/api/v1/operations/on-call`.
+//! Shows and saves who takes care of alerts: `/api/v1/operations/on-call`. Beside it stands what waits for that
+//! person, the problems of the daily summary: `/api/v1/operations/remaining-problems`.
 
 use super::*;
 use crate::mutation_auth::{verify_mutation_actor, MutationAuthPolicy};
@@ -19,7 +20,13 @@ fn answer((code, payload): (u16, Value)) -> Response {
 }
 
 pub(super) fn router() -> axum::Router<AppState> {
-    axum::Router::new().route("/api/v1/operations/on-call", axum::routing::get(show).post(save))
+    axum::Router::new()
+        .route("/api/v1/operations/on-call", axum::routing::get(show).post(save))
+        .route("/api/v1/operations/remaining-problems", axum::routing::get(remaining))
+}
+
+async fn remaining(State(state): State<AppState>) -> Response {
+    answer((200, ops_repo::fetch_remaining_problems(&state.db).await))
 }
 
 async fn show(State(state): State<AppState>, headers: HeaderMap) -> Response {

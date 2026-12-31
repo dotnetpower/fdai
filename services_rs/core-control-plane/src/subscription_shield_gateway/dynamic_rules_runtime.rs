@@ -294,6 +294,15 @@ impl DynamicThreatRuleRegistry {
                 true,
                 false,
             );
+            let words = fdai_domain_core::alert_words::marked(
+                &format!("[FDAI {}][DYNAMIC:{}]", hit.severity.label(), hit.pattern_id),
+                fdai_domain_core::alert_words::words_of_rule(
+                    (&entry.ast.title_ko, &entry.ast.title_en),
+                    (&hit.summary_ko, &hit.summary_en),
+                    &hit.matched_target_id,
+                    &hit.matched_actor_id,
+                ),
+            );
             alerts.push(SecurityAlertNotification {
                 alert_id: format!("dyn-alert-{digest:016x}"),
                 route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
@@ -306,32 +315,10 @@ impl DynamicThreatRuleRegistry {
                 should_deliver_now: gate.should_deliver_now,
                 requires_hil_approval: true,
                 autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
-                title_en: format!(
-                    "[FDAI {}][DYNAMIC:{}] {} — Target: {}",
-                    hit.severity.label(),
-                    hit.pattern_id,
-                    entry.ast.title_en,
-                    hit.matched_target_id
-                ),
-                title_ko: format!(
-                    "[FDAI {}][동적탐지:{}] {} — 대상: {}",
-                    hit.severity.label(),
-                    hit.pattern_id,
-                    entry.ast.title_ko,
-                    hit.matched_target_id
-                ),
-                body_en: format!(
-                    "{} | Pearl Rung-3: `{}` | MITRE: {}",
-                    hit.summary_en,
-                    entry.deliberation.pearl_rung3_action,
-                    hit.matched_mitre.join(", ")
-                ),
-                body_ko: format!(
-                    "{} | Pearl Rung-3 차단 권장: `{}` | MITRE: {}",
-                    hit.summary_ko,
-                    entry.deliberation.pearl_rung3_action,
-                    hit.matched_mitre.join(", ")
-                ),
+                title_en: words.title_en,
+                title_ko: words.title_ko,
+                body_en: words.body_en,
+                body_ko: words.body_ko,
                 attack_path_ids: vec![hit.pattern_id],
                 top_choke_points: vec![hit.matched_target_id],
                 proposed_action_types: vec![hit.recommended_action_type],

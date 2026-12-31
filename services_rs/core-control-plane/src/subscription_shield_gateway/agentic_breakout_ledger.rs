@@ -16,6 +16,7 @@ use fdai_contracts::subscription_security::{
     SecurityAlertNotification, SecurityNode, SecurityNodeKind, SubscriptionSecuritySnapshot,
 };
 use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
+use fdai_domain_core::alert_words::AlertWords;
 use fdai_domain_core::provenance_anomaly::{
     evaluate_provenance_window, ProvenanceEdgeKind, ProvenanceEvent,
 };
@@ -24,6 +25,7 @@ use fdai_domain_core::subscription_security_shield::{
     SHADOW_AUTONOMY_MODE, TRUST_TIER_A2_OPERATIONAL_ALERT,
 };
 
+use super::invariant_alert_bridge::told;
 use super::{evaluate_and_record, SubscriptionShieldGatewayState};
 
 pub(super) const BREAKOUT_WINDOW_24H_MS: i64 = 86_400_000;
@@ -313,6 +315,7 @@ pub(super) fn evaluate_snapshot_auto_cadence_alerts(
             true,
             false,
         );
+        let AlertWords { title_ko, title_en, body_ko, body_en } = told("[FDAI CRITICAL][INV-14][AUTO-CADENCE]", "machine_rhythm", target, actor, 0);
         alerts.push(SecurityAlertNotification {
             alert_id: format!("cadence-alert-{digest:016x}"),
             route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
@@ -325,20 +328,10 @@ pub(super) fn evaluate_snapshot_auto_cadence_alerts(
             should_deliver_now: gate.should_deliver_now,
             requires_hil_approval: true,
             autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
-            title_en: format!(
-                "[FDAI CRITICAL][INV-14][AUTO-CADENCE] Mechanical Automated Enumeration Detected — Actor: {actor}"
-            ),
-            title_ko: format!(
-                "[FDAI CRITICAL][INV-14][자동 리듬] 비인간 기계적 반복 열거·수확 패턴 탐지 — 주체: {actor}"
-            ),
-            body_en: format!(
-                "Actor `{actor}` exhibited mechanical low-jitter cadence across {} events (mean_iat={mean_ms:.1}ms, jitter={jitter_ms:.1}ms) targeting `{target}`.",
-                items.len()
-            ),
-            body_ko: format!(
-                "주체 `{actor}`가 `{target}` 대상으로 {}건의 비인간 저지터 기계적 반복 요청(평균 간격 {mean_ms:.1}ms, 지터 {jitter_ms:.1}ms)을 발생시켰습니다.",
-                items.len()
-            ),
+            title_en,
+            title_ko,
+            body_en,
+            body_ko,
             attack_path_ids: vec![format!("INV-14-CADENCE-{actor}")],
             top_choke_points: vec![String::from(target)],
             proposed_action_types: vec![String::from("tool.file-security-followup")],
@@ -414,6 +407,7 @@ pub(super) fn evaluate_provenance_runtime_alerts(
         true,
         false,
     );
+    let AlertWords { title_ko, title_en, body_ko, body_en } = told("[FDAI CRITICAL][INV-14][PROVENANCE]", "strange_chain", "", &report.root_cause_subject, 0);
     vec![SecurityAlertNotification {
         alert_id: format!("prov-alert-{digest:016x}"),
         route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
@@ -426,22 +420,10 @@ pub(super) fn evaluate_provenance_runtime_alerts(
         should_deliver_now: gate.should_deliver_now,
         requires_hil_approval: true,
         autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
-        title_en: format!(
-            "[FDAI CRITICAL][INV-14][PROVENANCE] Signature-Free Polymorphic Execution Drift — Subject: {}",
-            report.root_cause_subject
-        ),
-        title_ko: format!(
-            "[FDAI CRITICAL][INV-14][프로비넌스] 시그니처 비의존 자기변형 실행 이탈 — 주체: {}",
-            report.root_cause_subject
-        ),
-        body_en: format!(
-            "Runtime provenance anomaly score={:.2} on `{}` (edges={:?}). Quarantine workload and block outbound egress via HIL.",
-            report.structural_anomaly_score, report.root_cause_subject, report.summary_attack_edges
-        ),
-        body_ko: format!(
-            "런타임 프로비넌스 그래프 이상(점수={:.2}, 주체=`{}`, 엣지={:?})이 탐지되었습니다. Shadow 모드 HIL 승인으로 워크로드 격리를 검토하세요.",
-            report.structural_anomaly_score, report.root_cause_subject, report.summary_attack_edges
-        ),
+        title_en,
+        title_ko,
+        body_en,
+        body_ko,
         attack_path_ids: vec![format!("INV-14-PROV-{}", report.root_cause_subject)],
         top_choke_points: vec![report.root_cause_subject],
         proposed_action_types: vec![String::from("tool.file-security-followup")],

@@ -455,6 +455,7 @@ fn signal(seen: &Seen, event: &OperationalAlertEvent, part: &str) -> AdminAlertS
             format!("설치한 계정: {} | 리소스 그룹: {group} | 우리가 한 설치면 소유자가 콘솔에서 확인하세요. 모르는 설치면 계정 사용을 막으세요", seen.caller),
         )),
         recommended_action: String::from("confirm_other_installation"),
+        target: String::new(),
         requires_hil_approval: false,
     }
 }

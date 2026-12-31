@@ -658,30 +658,21 @@ struct EvaluateRequest {
 fn pg_alert_to_realtime_signal(
     alert: &PgDirectAccessAlert,
 ) -> crate::realtime_admin_alert_bridge::AdminAlertSignal {
-    let tool = alert
-        .detected_tool
-        .as_deref()
-        .unwrap_or("direct_client");
+    let by = alert.detected_tool.as_deref();
+    let (by_ko, by_en) = (by.map(|tool| format!(" | 프로그램: {tool}")).unwrap_or_default(), by.map(|tool| format!(" | Program: {tool}")).unwrap_or_default());
     crate::realtime_admin_alert_bridge::AdminAlertSignal {
         dedup_key: alert.dedupe_key.clone(),
         source: String::from("pg_direct_access_guard"),
         severity: alert.severity.clone(),
         scope: alert.server_id.clone(),
-        title: format!(
-            "Unauthorized direct PostgreSQL access detected ({tool})"
-        ),
-        body: format!(
-            "principal={} client_ip={} db={} signals=[{}]",
-            alert.principal,
-            alert.client_ip,
-            alert.database,
-            alert.matched_signals.join(",")
-        ),
+        title: String::from("Direct access to a database without approval"),
+        body: format!("Someone reached the database without going through the application. | Account: {} | IP address: {} | Database: {}{by_en} | To do: Check that this was approved. If not, block the account.", alert.principal, alert.client_ip, alert.database),
         korean: Some((
-            format!("허가되지 않은 데이터베이스 직접 접속: {tool}"),
-            format!("접속 계정: {} | IP 주소: {} | 데이터베이스: {}", alert.principal, alert.client_ip, alert.database),
+            String::from("허가되지 않은 데이터베이스 직접 접속"),
+            format!("애플리케이션을 거치지 않고 데이터베이스에 직접 접속했습니다. | 계정: {} | IP 주소: {} | 데이터베이스: {}{by_ko} | 할 일: 승인된 접속인지 확인하고, 아니면 계정 사용을 막으세요.", alert.principal, alert.client_ip, alert.database),
         )),
         recommended_action: alert.approval_proposal.action_type.clone(),
+        target: String::new(),
         requires_hil_approval: alert.approval_proposal.requires_human_approval,
     }
 }

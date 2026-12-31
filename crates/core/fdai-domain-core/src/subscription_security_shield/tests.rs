@@ -208,16 +208,17 @@ fn a_missing_protection_is_named_without_a_claim_about_the_other() {
         let found = evaluate_subscription_defense(&snap).attack_paths;
         let gap = found.into_iter().find(|f| f.signature_id == "AP-02");
         if let Some(gap) = &gap {
-            assert_eq!(gap.severity == AttackPathSeverity::Critical, !purge, "a missing lock alone is advice");
+            let expected = if purge { AttackPathSeverity::Medium } else { AttackPathSeverity::High };
+            assert_eq!(gap.severity, expected, "a missing lock alone is advice, and no setting alone is an emergency");
         }
         gap.map(|f| (f.summary_en, f.summary_ko)).unwrap_or_default()
     };
     let (en, ko) = summaries(false, true);
     assert!(en.contains("purge protection is off") && !en.contains("lock"), "{en}");
-    assert!(ko.contains("Purge Protection 꺼짐") && !ko.contains("잠금"), "{ko}");
+    assert!(ko.contains("영구 삭제 방지 꺼짐") && !ko.contains("잠금"), "{ko}");
     let (en, ko) = summaries(true, false);
     assert!(en.contains("no CanNotDelete lock") && !en.contains("purge protection"), "{en}");
-    assert!(ko.contains("CanNotDelete 잠금 없음") && !ko.contains("꺼짐"), "{ko}");
+    assert!(ko.contains("삭제 잠금 없음") && !ko.contains("꺼짐"), "{ko}");
     assert_eq!(summaries(true, true), Default::default());
 }
 

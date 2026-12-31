@@ -357,9 +357,19 @@ Alert email from Core follows these rules:
   at once, in a digest, or not at all. Until someone chooses, critical alerts leave at once, high alerts
   leave in an hourly digest, and medium and low alerts stay in the Console. The choice covers email only.
 - **Digest**: one mail every hour, 4 hours, or day with the open alerts found since the last one. The same
-  problem on many resources is one entry. An alert is named again after a day if it is still found, or
-  sooner when its severity changes. Without new alerts Core sends nothing. Several Core replicas send one
-  digest, and a digest that never left is tried again.
+  problem on many resources is one entry. An alert is new again when its severity rises
+  or when it comes back. Without anything to say Core sends nothing. Several Core replicas send one digest,
+  and a digest that never left is tried again.
+- **Problems that stay**: a problem is told when it begins, when it becomes worse, and when it comes back.
+  While it only stays, no channel gets another message. Once a day the digest lists the problems that were
+  told before and are still there, each with the time it was found first. This list also comes when every
+  alert leaves at once. Teams, Slack, Telegram, and webhooks get one message with the number of critical and
+  high problems, up to five kinds of them, and a link to the Console. Core stores what it counted in
+  `runtime:standing-summary:v1`. The link opens exactly these problems on Operations > Alert quality > Still
+  open, with their state of now, and the findings of the subscription checks among them. An Azure Policy
+  without a known name and a managed identity without a known name are said to be unknown, never shown as an ID.
+- **Hour of the daily summary**: one setting on Settings > Integrations holds for mail and chat, 09:00 KST
+  by default, or off. When nothing is left, nothing is sent.
 - **Same way as the Console**: Core uses the way that is in use on the mail card.
 - **Identity for Graph**: Core signs in with its own managed identity. When it differs from the Console's, add a
   second federated identity credential to the app. In the same-tenant setup, also grant the Exchange

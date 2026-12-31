@@ -264,23 +264,21 @@ pub async fn run_threat_intel_cycle(
     state.persist_checkpoint_if_configured();
     let _ = super::dynamic_rules_routes::sync_threat_intel_to_operator_if_configured(state).await;
     if !hot_cves.is_empty() {
+        use fdai_domain_core::alert_words::words_of_used_vulnerability;
         let cve_alerts: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> = hot_cves
             .iter()
             .take(8)
-            .map(|(cve_id, exp_ms)| crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            .map(|(cve_id, _)| (cve_id, words_of_used_vulnerability(cve_id)))
+            .map(|(cve_id, words)| crate::realtime_admin_alert_bridge::AdminAlertSignal {
                 dedup_key: format!("hot-cve:{cve_id}"),
                 source: String::from("threat_intel_hot_cve"),
                 severity: String::from("critical"),
                 scope: String::from("global-subscriptions"),
-                title: format!("Fast-Path KEV/MSRC Hot-CVE registered: {cve_id}"),
-                body: format!(
-                    "INV-12 72h heightened sensitivity window activated for {cve_id} (expires_ms={exp_ms}). Review exposed workloads across all tracked subscriptions."
-                ),
-                korean: Some((
-                    format!("실제 공격에 쓰이는 취약점이 등록됐습니다: {cve_id}"),
-                    String::from("이 취약점에 영향받는 리소스가 있는지 확인하세요."),
-                )),
+                title: words.title_en,
+                body: words.body_en,
+                korean: Some((words.title_ko, words.body_ko)),
                 recommended_action: String::from("inspect_affected_workloads_and_apply_mitigation"),
+                target: String::new(),
                 requires_hil_approval: true,
             })
             .collect();

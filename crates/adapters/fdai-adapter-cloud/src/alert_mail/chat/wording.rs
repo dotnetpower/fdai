@@ -3,7 +3,7 @@
 
 //! Plain titles for the alerts whose records only hold a short English line.
 
-use super::{group, one_line, MailLang};
+use super::{group, without_values, MailLang};
 
 /// The title and the first sentence, or `None` when the record already says it well.
 pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Option<(String, String)> {
@@ -16,7 +16,7 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
     }
     match kind {
         // These are written in the language of the alert settings.
-        k if k.starts_with("alert_mute_") || matches!(k, "incident_shared" | "approval_waits" | "approval_ends_soon" | "alerts_unanswered") => Some((title.to_string(), text.to_string())),
+        k if k.starts_with("alert_mute_") || matches!(k, "incident_shared" | "approval_waits" | "approval_ends_soon" | "alerts_unanswered" | "problems_still_open") => Some((title.to_string(), text.to_string())),
         "agent_agent_health" => {
             let name = title.strip_prefix("Agent ")?.strip_suffix(" is stopped")?;
             named("에이전트가 멈췄습니다", "An agent stopped", name.to_string())
@@ -47,11 +47,6 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
             "An audit record that was changed after it was written",
             title["Audit entry ".len()..].split(' ').next().unwrap_or_default().to_string(),
         ),
-        "activity_threat_hit" => {
-            let done = text.split(" on ").next().unwrap_or_default();
-            let done = if done.contains('/') { format!("{}: {}", lang.pick("실행된 작업", "Operation"), one_line(done)) } else { String::new() };
-            Some((format!("{}: {}", lang.pick("공격에 쓰이는 방법과 비슷한 작업", "Work that resembles an attack"), after(": ")?), done))
-        }
         "metric_stress_critical" => {
             let value = text.split_whitespace().find(|word| word.contains('=') && !word.starts_with('(')).and_then(|word| word.split_once('='));
             let lead = value.map(|(name, value)| format!("{}: {name} {value}", lang.pick("측정값", "Measured"))).unwrap_or_default();
@@ -114,6 +109,26 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
     }
 }
 
+/// Title, first sentence and next step of a required check or of an act that a threat rule knows. The Console
+/// says the same.
+pub(super) fn check(kind: &str, title: &str, text: &str, operation: Option<&str>, lang: MailLang) -> Option<(String, String, String)> {
+    let is_act = kind == "activity_threat_hit";
+    let done = text.split(" on ").next().filter(|done| is_act && done.contains('/')).map(str::trim);
+    let words = fdai_domain_core::alert_words::words_of_check(kind, title, operation.or(done).unwrap_or_default())?;
+    let own = |(ko, en): (String, String)| if lang == MailLang::Ko { ko } else { en };
+    // Sentences of the check say more than the title, unless they only repeat that it found something.
+    let said = without_values(text);
+    let is_sentence = said.contains("니다") && !said.contains("탐지") && !said.contains(['=', '/']);
+    let lead = if lang == MailLang::Ko && is_sentence {
+        said
+    } else if is_act || kind.starts_with("fdai.mon.al-") {
+        lang.pick("Azure 활동 로그에 기록된 작업입니다.", "The Azure activity log has this action.").to_string()
+    } else {
+        lang.pick("FDAI의 필수 점검에서 확인했습니다.", "A required check of FDAI found this.").to_string()
+    };
+    Some((own(words.title), lead, own(words.next)))
+}
+
 /// What a person does first when no rule names a fix.
 pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang) -> String {
     if kind == "fdai_other_installation" {
@@ -156,6 +171,7 @@ pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang
             "Check on the approvals page of the Console what would change, and approve or refuse it.",
         ),
         "alerts_unanswered" => ("콘솔에서 열어 확인했다고 표시하거나, 인시던트로 올리거나, 알림을 끄세요.", "Open it in the Console and acknowledge it, turn it into an incident, or mute it."),
+        "problems_still_open" => ("콘솔에서 하나씩 열어 고치거나, 알고 있는 문제면 알림을 끄세요.", "Open each of them in the Console and fix it, or mute the ones that you accept."),
         "incident_shared" => ("콘솔에서 이 인시던트의 원인과 다음 단계를 확인하세요.", "Check the cause and the next steps of this incident in the Console."),
         "defender_cve_confirmed" => ("고쳐진 버전으로 업데이트하세요.", "Update to a fixed version."),
         _ if matches!(source, "azure_policy" | "defender_for_cloud") => {

@@ -1184,9 +1184,7 @@ mod multi_surface_fusion_tests {
                 .notifications
                 .iter()
                 .any(|n| n.should_deliver_now
-                    && (n.title_en.to_ascii_lowercase().contains("canary")
-                        || n.body_en.to_ascii_lowercase().contains("canary")
-                        || n.body_en.to_ascii_lowercase().contains("honeytoken"))),
+                    && n.title_en.contains("[AP-13]")),
             "Canary deception touch must fire alongside preserved inventory"
         );
 

@@ -16,6 +16,8 @@ pub struct DigestMail<'a> {
     pub lang: MailLang,
     /// Newest first.
     pub alerts: &'a [AlertMail<'a>],
+    /// Told before and still there, each with the time it was found first.
+    pub standing: &'a [AlertMail<'a>],
     /// More alerts exist than `alerts` holds.
     pub more: bool,
     pub since: i64,
@@ -36,7 +38,7 @@ fn rank(severity: &str) -> usize {
     known.unwrap_or(SEVERITIES.len())
 }
 
-fn groups<'a>(alerts: &'a [AlertMail<'a>]) -> Vec<Group<'a>> {
+fn groups_of<'a>(alerts: &'a [AlertMail<'a>]) -> Vec<Group<'a>> {
     let mut groups: Vec<Group<'a>> = Vec::new();
     for alert in alerts {
         let (title, _) = headline(alert);
@@ -84,14 +86,54 @@ fn places(group: &Group<'_>, lang: MailLang) -> String {
     }
 }
 
+/// The problems of one list, for the mail and as text.
+fn entries(groups: &[Group<'_>], lang: MailLang, found: &str) -> (String, String) {
+    let (mut entries, mut text) = (String::new(), String::new());
+    for (at, group) in groups.iter().take(MAX_GROUPS).enumerate() {
+        let tone = tone(group.severity, lang);
+        let place = one_line(&places(group, lang));
+        let newest = group.alerts.first().map_or("", |alert| alert.observed_at);
+        let when = format!("{found} {}", time_text(newest, lang));
+        let line = if at == 0 { "" } else { "border-top:1px solid #e7ebf1;" };
+        let place_html = if place.is_empty() {
+            String::new()
+        } else {
+            format!("<div style=\"padding-top:3px;font-size:13px;line-height:20px;color:#344054\">{}</div>", escape(&place))
+        };
+        entries.push_str(&format!(
+            "<tr><td width=\"52\" valign=\"top\" style=\"padding:14px 12px 14px 0;{line}font-family:{FONT};font-size:12px;line-height:22px;font-weight:700;color:{};white-space:nowrap\">{}</td>\
+             <td valign=\"top\" style=\"padding:14px 0;{line}font-family:{FONT};word-break:keep-all;overflow-wrap:anywhere\">\
+             <div style=\"font-size:15px;line-height:22px;font-weight:700;color:#0b1f3a\">{}</div>{place_html}\
+             <div style=\"padding-top:3px;font-size:12px;line-height:18px;color:#5b6b80\">{}</div></td></tr>",
+            tone.solid, tone.label, escape(&group.title), escape(&when)
+        ));
+        text.push_str(&format!("\n[{}] {}\n", tone.label, group.title));
+        if !place.is_empty() {
+            text.push_str(&format!("{place}\n"));
+        }
+        text.push_str(&format!("{when}\n"));
+    }
+    if entries.is_empty() {
+        return (entries, text);
+    }
+    (cell("padding-top:12px", &format!("{TABLE}>{entries}</table>")), text)
+}
+
 /// Renders the alerts of one period. The same input always gives the same mail.
 #[must_use]
 pub fn render_digest_mail(digest: &DigestMail<'_>) -> RenderedMail {
     let lang = digest.lang;
-    let groups = groups(digest.alerts);
+    let groups = groups_of(digest.alerts);
     let total = digest.alerts.len();
     let many = if digest.more { "+" } else { "" };
+    let stay = digest.standing.len();
+    let still = match lang {
+        MailLang::Ko => format!("아직 남아 있는 문제 {stay}건"),
+        MailLang::En if stay == 1 => String::from("1 problem is still there"),
+        MailLang::En => format!("{stay} problems are still there"),
+    };
     let title = match lang {
+        _ if total == 0 => still.clone(),
         MailLang::Ko if digest.more => format!("새 알림이 {total}건 넘게 있습니다"),
         MailLang::Ko => format!("새 알림 {total}건이 있습니다"),
         MailLang::En if total == 1 => String::from("1 new alert"),
@@ -99,14 +141,17 @@ pub fn render_digest_mail(digest: &DigestMail<'_>) -> RenderedMail {
     };
     let (since, until) = (epoch_text(digest.since, lang), epoch_text(digest.until, lang));
     let lead = match lang {
+        MailLang::Ko if total == 0 => String::from("이미 알린 문제 가운데 아직 해결되지 않은 것입니다. 하루에 한 번 이렇게 모아서 알립니다."),
+        MailLang::En if total == 0 => String::from("You were told about these problems before, and they are not solved yet. This list comes once a day."),
         MailLang::Ko => format!("{since}부터 {until}까지 발견한 알림을 한 통으로 모았습니다."),
         MailLang::En => format!("Alerts found from {since} to {until}, in one mail."),
     };
+    let counted = if total == 0 { digest.standing } else { digest.alerts };
     let counts: Vec<(super::Tone, usize)> = SEVERITIES
         .iter()
         .enumerate()
         .map(|(at, severity)| {
-            let count = digest.alerts.iter().filter(|a| rank(a.severity) == at).count();
+            let count = counted.iter().filter(|a| rank(a.severity) == at).count();
             (tone(severity, lang), count)
         })
         .filter(|(_, count)| *count > 0)
@@ -129,32 +174,9 @@ pub fn render_digest_mail(digest: &DigestMail<'_>) -> RenderedMail {
         &format!("{TABLE} bgcolor=\"#f5f8fc\" style=\"background-color:#f5f8fc\"><tr>{boxes}{filler}</tr></table>"),
     );
     let mut text = format!("{title}\n\n{lead}\n");
-    let mut entries = String::new();
-    for (at, group) in groups.iter().take(MAX_GROUPS).enumerate() {
-        let tone = tone(group.severity, lang);
-        let place = one_line(&places(group, lang));
-        let newest = group.alerts.first().map_or("", |alert| alert.observed_at);
-        let when = format!("{} {}", lang.pick("마지막 발견", "Last found"), time_text(newest, lang));
-        let line = if at == 0 { "" } else { "border-top:1px solid #e7ebf1;" };
-        let place_html = if place.is_empty() {
-            String::new()
-        } else {
-            format!("<div style=\"padding-top:3px;font-size:13px;line-height:20px;color:#344054\">{}</div>", escape(&place))
-        };
-        entries.push_str(&format!(
-            "<tr><td width=\"52\" valign=\"top\" style=\"padding:14px 12px 14px 0;{line}font-family:{FONT};font-size:12px;line-height:22px;font-weight:700;color:{};white-space:nowrap\">{}</td>\
-             <td valign=\"top\" style=\"padding:14px 0;{line}font-family:{FONT};word-break:keep-all;overflow-wrap:anywhere\">\
-             <div style=\"font-size:15px;line-height:22px;font-weight:700;color:#0b1f3a\">{}</div>{place_html}\
-             <div style=\"padding-top:3px;font-size:12px;line-height:18px;color:#5b6b80\">{}</div></td></tr>",
-            tone.solid, tone.label, escape(&group.title), escape(&when)
-        ));
-        text.push_str(&format!("\n[{}] {}\n", tone.label, group.title));
-        if !place.is_empty() {
-            text.push_str(&format!("{place}\n"));
-        }
-        text.push_str(&format!("{when}\n"));
-    }
-    extra.push_str(&cell("padding-top:12px", &format!("{TABLE}>{entries}</table>")));
+    let (html, plain) = entries(&groups, lang, lang.pick("마지막 발견", "Last found"));
+    extra.push_str(&html);
+    text.push_str(&plain);
     let hidden = groups.len().saturating_sub(MAX_GROUPS);
     if hidden > 0 || digest.more {
         let rest = match (lang, hidden) {
@@ -165,6 +187,26 @@ pub fn render_digest_mail(digest: &DigestMail<'_>) -> RenderedMail {
         };
         extra.push_str(&cell("padding-top:8px;font-size:13px;line-height:20px;color:#344054", &escape(&rest)));
         text.push_str(&format!("\n{rest}\n"));
+    }
+
+    if stay > 0 {
+        let known = groups_of(digest.standing);
+        if total > 0 {
+            extra.push_str(&cell("padding-top:26px;font-size:16px;line-height:24px;font-weight:700;color:#0b1f3a", &escape(&still)));
+            text.push_str(&format!("\n{still}\n"));
+        }
+        let (html, plain) = entries(&known, lang, lang.pick("처음 발견", "First found"));
+        extra.push_str(&html);
+        text.push_str(&plain);
+        let hidden = known.len().saturating_sub(MAX_GROUPS);
+        if hidden > 0 {
+            let rest = match lang {
+                MailLang::Ko => format!("다른 문제 {hidden}가지는 콘솔에서 볼 수 있습니다."),
+                MailLang::En => format!("The Console shows {hidden} more problems."),
+            };
+            extra.push_str(&cell("padding-top:8px;font-size:13px;line-height:20px;color:#344054", &escape(&rest)));
+            text.push_str(&format!("\n{rest}\n"));
+        }
     }
 
     let link = is_link(digest.console_url).then_some(digest.console_url);
@@ -199,6 +241,7 @@ pub fn render_digest_mail(digest: &DigestMail<'_>) -> RenderedMail {
     text.push_str(&format!("\n{}\n", notes.join("\n")));
     let parts: Vec<String> = counts.iter().map(|(tone, count)| format!("{} {count}", tone.label)).collect();
     let subject = match lang {
+        MailLang::Ko if total == 0 => format!("[FDAI 모음] {still} - {}", parts.join(", ")),
         MailLang::Ko => format!("[FDAI 모음] 새 알림 {total}{many}건 - {}", parts.join(", ")),
         MailLang::En => format!("[FDAI digest] {title} - {}", parts.join(", ")),
     };
@@ -241,6 +284,7 @@ mod tests {
         DigestMail {
             lang,
             alerts,
+            standing: &[],
             more: false,
             since: 1_782_000_000,
             until: 1_782_003_600,
@@ -268,6 +312,20 @@ mod tests {
         let en = render_digest_mail(&digest(MailLang::En, &alerts));
         assert_eq!(en.subject, "[FDAI digest] 6 new alerts - High 5, Medium 1");
         assert!(!en.html.chars().any(|c| ('가'..='힣').contains(&c)));
+    }
+
+    #[test]
+    fn what_stays_has_a_list_of_its_own_and_can_be_the_whole_mail() {
+        let (fresh, stays) = ([alert("medium", "Slow query", "db-1")], [alert("high", "Open port", "nsg-1"), alert("high", "Open port", "nsg-2")]);
+        let both = render_digest_mail(&DigestMail { standing: &stays, ..digest(MailLang::Ko, &fresh) });
+        assert_eq!(both.subject, "[FDAI 모음] 새 알림 1건 - 중간 1");
+        assert!(both.text.find("Slow query") < both.text.find("아직 남아 있는 문제 2건"));
+        assert!(both.text.contains("리소스 2개: nsg-1, nsg-2") && both.html.contains("처음 발견"));
+        let only = render_digest_mail(&DigestMail { standing: &stays, ..digest(MailLang::Ko, &[]) });
+        assert_eq!(only.subject, "[FDAI 모음] 아직 남아 있는 문제 2건 - 높음 2");
+        assert!(!only.text.contains("새 알림"), "{}", only.text);
+        let en = render_digest_mail(&DigestMail { standing: &stays, ..digest(MailLang::En, &[]) });
+        assert_eq!(en.subject, "[FDAI digest] 2 problems are still there - High 2");
     }
 
     #[test]

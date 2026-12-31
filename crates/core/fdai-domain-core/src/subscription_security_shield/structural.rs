@@ -11,6 +11,7 @@ use fdai_contracts::subscription_security::{
 };
 
 use super::temporal_and_alerting::evaluate_temporal_signals;
+use crate::unknown_vuln_discovery::{deletion_gap_severity, is_under_attack};
 use super::{
     build_finding, default_action_for_signature, is_local_auth_sensitive_kind, FindingSpec,
 };
@@ -27,29 +28,34 @@ pub(super) fn evaluate_structural_and_temporal_signatures(
         let mut gaps_ko: Vec<&str> = Vec::new();
         if node.is_crown_jewel && !node.resource_lock_can_not_delete {
             gaps_en.push("no CanNotDelete lock");
-            gaps_ko.push("CanNotDelete 잠금 없음");
+            gaps_ko.push("삭제 잠금 없음");
         }
         if node.kind == SecurityNodeKind::KeyVault && !node.purge_protection_enabled {
             gaps_en.push("Key Vault purge protection is off");
-            gaps_ko.push("Key Vault Purge Protection 꺼짐");
+            gaps_ko.push("Key Vault 영구 삭제 방지 꺼짐");
         }
         // Only the gaps are named: a protection that was not collected counts as on, so the text
         // must not claim that it is.
         if !gaps_en.is_empty() {
             // Hardly anyone locks a disk or a cluster. A missing lock is advice, not an emergency.
             let only_unlocked = gaps_en == ["no CanNotDelete lock"];
+            let severity = deletion_gap_severity(snapshot, node, only_unlocked);
             out.push(build_finding(
                 snapshot,
                 FindingSpec {
                     signature_id: "AP-02",
-                    severity: if only_unlocked { AttackPathSeverity::Medium } else { AttackPathSeverity::Critical },
+                    severity,
                     confidence_bps: 9800,
                     is_active_attack_chain: false,
                     is_canary_tripwire: false,
                     hop_node_ids: vec![node.node_id.clone()],
                     hop_relations: vec![SecurityRelation::CanDeleteOrPurge],
                     mitre_techniques: &["T1485", "T1490"],
-                    blast_radius_score: if only_unlocked { 60 } else { 95 },
+                    blast_radius_score: match severity {
+                        AttackPathSeverity::Critical => 95,
+                        AttackPathSeverity::High => 85,
+                        _ => 60,
+                    },
                     choke_point_node_id: node.node_id.clone(),
                     recommended_action_type: default_action_for_signature(
                         "AP-02",
@@ -77,7 +83,8 @@ pub(super) fn evaluate_structural_and_temporal_signatures(
                 snapshot,
                 FindingSpec {
                     signature_id: "AP-04",
-                    severity: AttackPathSeverity::Critical,
+                    // A plan that was never bought is a gap. Someone who removes the guardrails is an attack.
+                    severity: if is_under_attack(snapshot, node) { AttackPathSeverity::Critical } else { AttackPathSeverity::High },
                     confidence_bps: 9500,
                     is_active_attack_chain: false,
                     is_canary_tripwire: false,

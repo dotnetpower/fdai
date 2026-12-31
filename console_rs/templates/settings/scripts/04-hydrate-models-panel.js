@@ -267,6 +267,7 @@
         setControlInitial(document.getElementById("slEmailLang"), prefs?.email_lang || "ko");
         // A value that was never saved keeps the default that Core uses, which the page starts with.
         if (prefs?.email_digest_hours) setControlInitial(document.getElementById("slMailDigestHours"), prefs.email_digest_hours);
+        if (prefs?.daily_summary_hour) setControlInitial(document.getElementById("slDailySummaryHour"), prefs.daily_summary_hour);
         Object.entries(prefs?.email_levels || {}).forEach(([level, timing]) => {
           document.querySelectorAll(`input[name="slMailLevel-${CSS.escape(level)}"]`).forEach((r) => {
             r.checked = r.value === timing;
