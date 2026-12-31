@@ -208,6 +208,61 @@ fn the_words_of_the_rules_are_those_of_the_console() {
     assert!(seen > 15, "{seen}");
 }
 
+/// Azure writes its titles in English. The messages use the Korean ones of the screens.
+#[test]
+fn the_titles_of_policies_and_recommendations_are_those_of_the_console() {
+    let screen = include_str!("../../../../../../console_rs/templates/shared/rule-text.js");
+    let table = |start: &'static str| {
+        let lines = screen.lines().skip_while(move |line| !line.contains(start)).skip(1);
+        lines.take_while(|line| !line.trim_start().starts_with(['}', ']'])).map(|line| (line.trim_start(), line.split('"').skip(1).step_by(2).collect::<Vec<_>>()))
+    };
+    let known = super::titles::tables();
+    let rules = table("const OPS_RULE_TEXT").filter(|(_, row)| row.len() == 3).map(|(_, row)| (row[0].to_string(), [row[1].to_string(), row[2].to_string()]));
+    assert_eq!(known.rules, rules.collect(), "copy the rules of rule-text.js to title_words.json");
+    let policies = table("const AZURE_POLICY_DEF_KO").filter(|(_, row)| row.len() == 2).map(|(_, row)| (row[0].to_string(), row[1].to_string()));
+    assert_eq!(known.policies, policies.collect(), "copy the policies of rule-text.js to title_words.json");
+    let mut titles: Vec<(String, String)> = Vec::new();
+    for (line, row) in table("const DEFENDER_TITLE_KO") {
+        // A pattern that excludes something is for the cut IDs of the screens.
+        let Some(pattern) = line.strip_prefix("[/^").filter(|_| !line.contains("(?!")) else { continue };
+        let pattern = pattern.strip_prefix(r"(?:\[Preview\]:\s*)?").unwrap_or(pattern).replace(r"\.", ".");
+        let start = pattern.split(['(', '[', '\\', '$', '/']).next().unwrap_or_default().to_lowercase();
+        let title = (start, row.last().unwrap_or(&"").to_string());
+        assert!(title.0.len() > 24, "{title:?}");
+        if !titles.contains(&title) {
+            titles.push(title);
+        }
+    }
+    assert_eq!(known.titles, titles, "copy the titles of rule-text.js to title_words.json");
+}
+
+#[test]
+fn chat_mail_and_digest_name_a_recommendation_in_korean() {
+    let title_of = |title: &str, lang: MailLang| {
+        let alert = AlertMail { kind: "cloud_security_posture_drift", severity: "high", title, summary: "x on y", source: "defender_for_cloud", resource_id: "y", lang, ..AlertMail::default() };
+        let chat = ChatAlert::of_alert(&alert, None, Reach::Unknown).title().to_string();
+        assert_eq!(super::super::headline(&alert).0, chat, "mail and chat");
+        assert!(super::super::render_alert_mail(&alert).html.contains(&super::super::escape(&chat)));
+        chat
+    };
+    for (title, ko) in [
+        ("Key Vault secrets should have an expiration date", "Key Vault 비밀 만료일 미설정"),
+        ("Azure Policy NonCompliant: Key Vault secrets should have an expiration date", "Key Vault 비밀 만료일 미설정"),
+        ("Azure Policy NonCompliant: 98728c90-32c7-4049-8429-847dc0f4fe37", "Key Vault 비밀 만료일 설정 미준수"),
+        ("Azure Policy NonCompliant: [Preview]: Guest Attestation extension should be installed on supported machines", "VM 게스트 증명 확장 미설치"),
+        ("Microsoft Defender for Azure SQL Database servers should be enabled", "Azure SQL Database servers용 Microsoft Defender 보호 플랜 비활성화"),
+        ("object-storage.min-tls-version", "스토리지 최소 TLS 버전 기준 미준수"),
+        ("Widgets should rotate their keys", "Widgets should rotate their keys"),
+    ] {
+        assert_eq!(title_of(title, MailLang::Ko), ko);
+    }
+    assert_eq!(title_of("Azure Policy NonCompliant: Key Vault secrets should have an expiration date", MailLang::En), "Key Vault secrets should have an expiration date");
+    let change = AlertMail { kind: "agent_issue", severity: "high", title: "An approved change failed", source: "agents", ..AlertMail::default() };
+    let told = ChatAlert::of_alert(&change, None, Reach::Unknown);
+    assert_eq!((told.title(), told.todo.contains("감사")), ("승인한 변경이 실패함", false), "nobody changed a record");
+    assert_eq!(title_of("object-storage.min-tls-version", MailLang::En), "Storage minimum TLS version not met");
+}
+
 #[test]
 fn a_service_health_alert_names_everything_that_it_affects() {
     let facts = super::super::HealthFacts {

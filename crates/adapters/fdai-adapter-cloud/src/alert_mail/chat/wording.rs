@@ -18,8 +18,12 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
         // These are written in the language of the alert settings.
         k if k.starts_with("alert_mute_") || matches!(k, "incident_shared" | "approval_waits" | "approval_ends_soon" | "alerts_unanswered" | "problems_still_open") => Some((title.to_string(), text.to_string())),
         "agent_agent_health" => {
-            let name = title.strip_prefix("Agent ")?.strip_suffix(" is stopped")?;
-            named("에이전트가 멈췄습니다", "An agent stopped", name.to_string())
+            let (name, state) = title.strip_prefix("Agent ")?.split_once(" is ")?;
+            match state {
+                "stopped" => named("에이전트가 멈췄습니다", "An agent stopped", name.to_string()),
+                "slower_than_usual" => named("에이전트가 평소보다 느립니다", "An agent is slower than usual", name.to_string()),
+                _ => named("에이전트의 상태가 정상이 아닙니다", "An agent has a problem", name.to_string()),
+            }
         }
         "agent_verdict" if title == "The newest backup is older than the objective" => {
             own("가장 최근 백업이 정한 목표보다 오래되었습니다", title)
@@ -155,6 +159,7 @@ pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang
         k if k.starts_with("service_health_") => ("안내된 시간과 영향받는 리소스를 확인하세요.", "Check the announced time and the affected resources."),
         "agent_agent_health" => ("FDAI의 시스템 상태에서 이 에이전트를 확인하세요.", "Check this agent in the system state of FDAI."),
         "agent_issue" => ("FDAI의 감사 기록을 확인하고 누가 바꿨는지 찾으세요.", "Check the audit records of FDAI and find who changed one."),
+        "agent_change" => ("콘솔에서 이 변경의 기록과 대상 리소스의 상태를 확인하세요.", "Check the record of this change and the state of its resource in the Console."),
         "fdai_installation_downgrade" => (
             "직접 되돌렸거나 업데이트가 실패해서 되돌아갔다면 할 일이 없습니다. 모르는 일이면 FDAI를 설치한 계정의 사용을 막고 다시 업데이트하세요.",
             "Nothing to do if you did this yourself, or if an update failed and went back. If not, block the account that installed FDAI and update again.",

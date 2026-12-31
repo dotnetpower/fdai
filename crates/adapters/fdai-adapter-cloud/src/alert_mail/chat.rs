@@ -17,11 +17,14 @@ mod slack;
 mod subscriptions;
 mod teams;
 mod telegram;
+mod titles;
 mod wording;
 pub use slack::slack_message;
 pub use subscriptions::{SubscriptionNames, SUBSCRIPTIONS_SQL};
 pub use teams::teams_card;
 pub use telegram::{telegram_detail, telegram_message, TelegramStyle, DETAIL_PREFIX, FALLBACKS};
+pub use titles::policy_title;
+pub(super) use titles::known as known_title;
 
 pub const REACH_SETTING: &str = "FDAI_ALERT_CONSOLE_REACH";
 pub const TELEGRAM_STYLE_SETTING: &str = "FDAI_TELEGRAM_FORMAT";
@@ -194,7 +197,7 @@ pub(super) fn plain(alert: &AlertMail<'_>, actor: Option<&str>) -> Option<Plain>
     if let Some((title, lead, todo)) = wording::check(alert.kind, title, &text, note("op").or_else(|| note("operation")), lang) {
         return of(title, lead, todo);
     }
-    if lang == MailLang::Ko && speaks(&text, lang) && !repeats(alert, title, &text) {
+    if titles::known(title, lang).is_none() && lang == MailLang::Ko && speaks(&text, lang) && !repeats(alert, title, &text) {
         let mut parts = sentences(&text);
         let points = parts.iter().map(|part| part.replace('`', "")).collect();
         let title = parts.remove(0);
@@ -225,7 +228,10 @@ impl ChatAlert {
         let Plain { title, lead, todo, points } = plain(alert, actor).unwrap_or_else(|| {
             let lead = if repeats(alert, title, &text) || !speaks(&text, lang) { verdict(source, lang).to_string() } else { without_values(&text) };
             let points = if lead.is_empty() { Vec::new() } else { vec![lead.clone()] };
-            Plain { title: without_values(title), lead, todo: wording::todo(alert.kind, source, actor, lang), points }
+            let title = titles::known(title, lang).unwrap_or_else(|| without_values(title));
+            // The issues with words of their own are about changed audit records. The others are about a change of a resource.
+            let kind = if alert.kind == "agent_issue" { "agent_change" } else { alert.kind };
+            Plain { title, lead, todo: wording::todo(kind, source, actor, lang), points }
         });
 
         let bulk = notes.iter().any(|(k, _)| *k == "distinct_deletes_10m");

@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 7c0cc570cf78c0a3c9c2d99d77880798cf3c9aff
+translation_source_sha: f4b385e52200fe4fa3a81c2658dd869beb0f6fd5
 translation_revised: 2026-12-31
 ---
 
@@ -360,6 +360,8 @@ Core의 알림 이메일은 다음 규칙을 따릅니다.
   Core는 센 문제를 `runtime:standing-summary:v1`에 저장합니다. 링크는 운영 > 알림 품질 > 남은 문제에서 바로 이
   문제들만 지금 상태와 함께 보여 주며, 구독 점검 결과도 여기에 포함됩니다. Azure Policy나 관리 ID의 이름을
   모르면 ID 대신 이름을 모른다고 표시합니다.
+- **Azure의 제목**: Azure의 정책과 보안 조치 항목은 영어 제목만 있습니다. 한국어 메시지는 `title_words.json`에 있는
+  Console의 제목을 사용하며, Console에 한국어 제목이 없으면 영어 제목을 그대로 둡니다.
 - **하루 요약 시각**: Settings > Integrations의 설정 하나가 메일과 채팅에 함께 적용됩니다. 기본값은 09:00
   KST이며 끌 수 있습니다. 남은 문제가 없으면 보내지 않습니다.
 - **Console과 같은 방법**: Core는 메일 카드에서 사용 중인 방법을 그대로 사용합니다.
