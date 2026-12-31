@@ -368,6 +368,8 @@ Alert email from Core follows these rules:
   `runtime:standing-summary:v1`. The link opens exactly these problems on Operations > Alert quality > Still
   open, with their state of now, and the findings of the subscription checks among them. An Azure Policy
   without a known name and a managed identity without a known name are said to be unknown, never shown as an ID.
+- **Titles of Azure**: Azure names its policies and recommendations in English. Korean messages use the titles of
+  the Console, from `title_words.json`, and keep the English title when the Console has none.
 - **Hour of the daily summary**: one setting on Settings > Integrations holds for mail and chat, 09:00 KST
   by default, or off. When nothing is left, nothing is sent.
 - **Same way as the Console**: Core uses the way that is in use on the mail card.

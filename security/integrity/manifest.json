@@ -1052,7 +1052,7 @@
     "console_rs/templates/shared/record-kit.css": "63aace267fe98abb06dab9d3452d64f3a243bac8caba0d84460175f116067a3b",
     "console_rs/templates/shared/record-kit.js": "6a5d7f7ca44d0bd6cfb62088373ff8fb93be951df36f1ec5cd952466cfd4ea8c",
     "console_rs/templates/shared/rule-problems.js": "779f7c2f708f67f3416da2262a36bb93f09bc5b813f3634b8d5ef38bd7f24bd2",
-    "console_rs/templates/shared/rule-text.js": "8b5451edd4e32d7e9685de54bc243954301af46e3c7ec0088d4cd420cecf9446",
+    "console_rs/templates/shared/rule-text.js": "aa24a7899867264091b0316d856f74ee5888930f457481a1e377c6c486bfc38f",
     "console_rs/templates/shared/screen-kit.css": "c02cb9370da97f6ffc7646c0b9e79eae5682731babffc1f10d3dcf13b1f22b83",
     "console_rs/templates/shared/screen-kit.js": "780ba663cfe21d8cf7313d1b8913e183df1ec6ea0e64beab6a7317aec70edb6e",
     "console_rs/templates/shared/signal-text.js": "383d6519d1a1a57e53a3b1e5ebf2795e939346674e6ac1d7f610a63631e0d075",
@@ -1867,7 +1867,7 @@
     "services_rs/core-control-plane/src/operational_alert_dispatcher/incident_shares.rs": "572b855686b01f26622983bed66a94443018dc64cc10850bd2fc9de1cb8b2ef4",
     "services_rs/core-control-plane/src/operational_alert_dispatcher/incident_shares_tests.rs": "c62cdc66200214201cdfc1617e4e381303ca2dd563282340449e47561d869bb2",
     "services_rs/core-control-plane/src/operational_alert_dispatcher/shared_message.rs": "f512e57b40950a6a57f3a0d3117fbae93212f0733b1bb8eedfde112b6af586e9",
-    "services_rs/core-control-plane/src/operational_alert_dispatcher/standing_alerts.rs": "baa911c8ed005cb93eae792483cf36a6d84973bbffe4705b53e65b338be6228f",
+    "services_rs/core-control-plane/src/operational_alert_dispatcher/standing_alerts.rs": "6744b4ebef7f4a396c53ebaf49b21bd448a24f02f6218b83398e591acc9929d7",
     "services_rs/core-control-plane/src/operational_alert_dispatcher/stored_alert.rs": "1c5fc6c8aadb5473c80c786cdddfe307855e5ce702887257111c2a043017e9d5",
     "services_rs/core-control-plane/src/operational_alert_dispatcher/unanswered_alerts.rs": "3f5a93170229fcfddadac20220d68d57fc4c22c998d65555c6bcfe521ea9515e",
     "services_rs/core-control-plane/src/operational_alert_dispatcher/unanswered_alerts_tests.rs": "fa66109b159e72996e0df2c87c201b9bd2f56f2e13757504ee9c93399b720b6f",
@@ -2003,7 +2003,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "6ad11ca3f7b5e5b13b88f0156158bbf806f28b918803406a3e4c6051f6dbb38d",
     "tools_rs/fdai-xtask/tests/integration.rs": "726c85eb8a29b64af0040ab0cb08a133a213c3af963d895d566018762cf9714b"
   },
-  "generated_at": "2026-12-31T17:21:11Z",
+  "generated_at": "2026-12-31T17:58:27Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

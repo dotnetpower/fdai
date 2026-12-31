@@ -438,7 +438,10 @@ fn headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
     if service_health::read(alert).is_some() {
         return (title, source);
     }
-    let title = chat::plain(alert, None).map_or_else(|| title.trim_start_matches("[shadow]").trim().to_string(), |words| words.title);
+    let title = chat::plain(alert, None).map_or_else(|| {
+        let title = title.trim_start_matches("[shadow]").trim();
+        chat::known_title(title, alert.lang).unwrap_or_else(|| title.to_string())
+    }, |words| words.title);
     (title, source)
 }
 
@@ -455,7 +458,8 @@ fn recorded_headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
     match full.strip_prefix("Azure Policy NonCompliant: ") {
         // A policy that Azure gave no name for has only its number here.
         Some(policy) if crate::cross_tenant_auth::is_guid(policy) => (
-            alert.lang.pick("Azure Policy 위반(정책 이름 확인 안 됨)", "Azure Policy violation (policy name unknown)").to_string(),
+            chat::policy_title(policy, alert.lang)
+                .unwrap_or_else(|| alert.lang.pick("Azure Policy 위반(정책 이름 확인 안 됨)", "Azure Policy violation (policy name unknown)").to_string()),
             "azure_policy",
         ),
         Some(policy) => (policy.to_string(), "azure_policy"),

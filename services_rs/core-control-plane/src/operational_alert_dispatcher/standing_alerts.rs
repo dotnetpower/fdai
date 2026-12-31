@@ -9,7 +9,7 @@ use super::alert_mutes::{deleted, host, named};
 use super::finding_delivery::enqueue_notice;
 use super::incident_shares::rows;
 use super::{alert_digest, current_unix_secs, graph_mail::recent_mail_settings, AlertSeverity, OperationalAlertEvent};
-use fdai_adapter_cloud::alert_mail::chat::{ChatAlert, Reach};
+use fdai_adapter_cloud::alert_mail::chat::{policy_title, ChatAlert, Reach};
 use fdai_adapter_cloud::alert_mail::{epoch_text, AlertMail, DailySummary, MailLang};
 use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
 use fdai_domain_core::alert_mute::{group_name, neutral_path, LASTING_KINDS};
@@ -270,15 +270,16 @@ pub(super) async fn load(client: &mut PgWireClient, severities: &[&str], since: 
     let gone = deleted(client, &hosts).await?;
     out.retain(|alert| !gone.contains(&host(alert)));
     out.truncate(limit);
-    name_policies(client, &mut out).await?;
+    name_policies(client, &mut out, lang).await?;
     Ok(out)
 }
 
-/// Gives the alerts about an Azure Policy its name when they were stored with its number only.
-async fn name_policies(client: &mut PgWireClient, alerts: &mut [Value]) -> Result<(), &'static str> {
+/// Gives the alerts about an Azure Policy its name when they were stored with its number only and the messages
+/// have no title of their own for it.
+async fn name_policies(client: &mut PgWireClient, alerts: &mut [Value], lang: MailLang) -> Result<(), &'static str> {
     let number = |alert: &Value| {
         let policy = alert["vector"].as_str()?.strip_prefix(POLICY)?.to_ascii_lowercase();
-        (policy.len() == 36 && policy.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then_some(policy)
+        (policy.len() == 36 && policy.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') && policy_title(&policy, lang).is_none()).then_some(policy)
     };
     let mut rules: Vec<String> = alerts.iter().filter_map(number).map(|policy| pg_quote_literal(&format!("azure-policy.{policy}"))).collect();
     rules.sort();
@@ -462,7 +463,7 @@ mod tests {
             // An alert that was stored with the number of its policy gets the name that a finding knows.
             let policy = "11111111-2222-3333-4444-555555555555";
             let mut alerts = [json!({ "vector": format!("{POLICY}{policy}") }), json!({ "vector": "T" })];
-            name_policies(&mut client, &mut alerts).await.expect("read");
+            name_policies(&mut client, &mut alerts, MailLang::Ko).await.expect("read");
             assert_eq!(alerts[0]["vector"], format!("{POLICY}{policy}"));
             let finding = format!(
                 "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('r1', 'Resource', '{{}}'), ('r2', 'Resource', '{{}}'); \
@@ -471,7 +472,7 @@ mod tests {
                    '{POLICY}' || CASE id WHEN 'r1' THEN '{policy}' ELSE 'Example policy' END) FROM ontology_resource WHERE id IN ('r1', 'r2')"
             );
             client.simple_query(&finding).await.expect("findings");
-            name_policies(&mut client, &mut alerts).await.expect("read");
+            name_policies(&mut client, &mut alerts, MailLang::Ko).await.expect("read");
             assert_eq!([&alerts[0]["vector"], &alerts[1]["vector"]], ["Azure Policy NonCompliant: Example policy", "T"]);
 
             // A check that does not end its alerts notes what it finds again.
