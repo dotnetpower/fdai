@@ -5,7 +5,7 @@
 //! incident or audit record, but it has resources, alerts, monitoring and a connection to tell about.
 
 use super::*;
-use crate::repos::chat::{short_target, LookupResult};
+use crate::repos::chat::{is_in_place, short_target, LookupResult};
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlan};
 
 pub(super) const SOURCE: &str = "status";
@@ -74,8 +74,8 @@ pub(super) fn plan_without_model(question: &str) -> Option<PlannedEvidence> {
 
 /// The general state needs the numbers of the resources, not a list with the first of them.
 pub(super) fn only_counts(plan: &EvidencePlan, results: &mut [LookupResult]) {
-    let whole = EvidenceLookup { source: String::from("resource"), ..EvidenceLookup::default() };
-    if !plan.lookups.iter().any(|l| l.source == SOURCE) || !plan.lookups.contains(&whole) {
+    let is_whole = |l: &EvidenceLookup| *l == EvidenceLookup { source: String::from("resource"), ..l.place() };
+    if !plan.lookups.iter().any(|l| l.source == SOURCE) || !plan.lookups.iter().any(is_whole) {
         return;
     }
     for r in results.iter_mut().filter(|r| r.source == "resource") {
@@ -151,12 +151,15 @@ fn look_first(urgent: &Value, now: i64) -> Vec<String> {
 }
 
 /// The connection to Azure, the required monitoring and the addresses outside.
-pub(super) async fn record(state: &AppState, auth: &SafeAuthHeaders, english: bool) -> LookupResult {
-    let (lines, urgent) = tokio::join!(
+pub(super) async fn record(state: &AppState, auth: &SafeAuthHeaders, lookup: &EvidenceLookup, english: bool) -> LookupResult {
+    let (lines, mut urgent) = tokio::join!(
         crate::domains::settings::state_for_chat(state, auth.authorization.as_deref(), english),
         crate::repos::operations::fetch_urgent_alerts(&state.db)
     );
     let now = fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs(&now_utc_iso()).unwrap_or(0);
+    if let Some(alerts) = urgent["alerts"].as_array_mut().filter(|_| lookup.has_place()) {
+        alerts.retain(|alert| is_in_place(lookup, alert["resource"].as_str().unwrap_or("")));
+    }
     let first = look_first(&urgent, now);
     LookupResult {
         source: String::from(SOURCE),

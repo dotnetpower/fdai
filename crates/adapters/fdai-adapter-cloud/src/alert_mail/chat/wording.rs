@@ -54,6 +54,14 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
             "A resource is in a failed state",
             lang.pick("Azure에서 확인한 이 리소스의 상태가 정상이 아닙니다.", "Azure does not show a healthy state for this resource.").to_string(),
         ),
+        "fdai_installation_downgrade" => {
+            let (from, to) = text.strip_prefix("FDAI went back from version ")?.split_once(". ")?.0.split_once(" to ")?;
+            let lead = match lang {
+                MailLang::Ko => format!("이전 버전: {from}, 지금 버전: {to}"),
+                MailLang::En => format!("It went from version {from} to {to}."),
+            };
+            with("FDAI를 예전 버전으로 되돌렸습니다", title, lead)
+        }
         "service_health_outage" => named("Azure 서비스 장애", "Azure service issue", after(": ")?),
         "service_health_planned_maintenance" => named("Azure 예정된 점검", "Azure planned maintenance", after(": ")?),
         "service_health_advisory" => named("Azure 서비스 공지", "Azure health advisory", after(": ")?),
@@ -86,6 +94,10 @@ pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang
         k if k.starts_with("service_health_") => ("안내된 시간과 영향받는 리소스를 확인하세요.", "Check the announced time and the affected resources."),
         "agent_agent_health" => ("FDAI의 시스템 상태에서 이 에이전트를 확인하세요.", "Check this agent in the system state of FDAI."),
         "agent_issue" => ("FDAI의 감사 기록을 확인하고 누가 바꿨는지 찾으세요.", "Check the audit records of FDAI and find who changed one."),
+        "fdai_installation_downgrade" => (
+            "직접 되돌렸거나 업데이트가 실패해서 되돌아갔다면 할 일이 없습니다. 모르는 일이면 FDAI를 설치한 계정의 사용을 막고 다시 업데이트하세요.",
+            "Nothing to do if you did this yourself, or if an update failed and went back. If not, block the account that installed FDAI and update again.",
+        ),
         "alert_mute_started" => ("모르는 일이면 콘솔의 꺼 둔 알림에서 다시 켜세요.", "If you do not know about this, turn the alerts on again in the Console."),
         "alert_mute_ended" => ("콘솔의 알림 화면에서 기록된 알림을 확인하세요.", "Check the recorded alerts in the Console."),
         "alert_mute_left" => ("콘솔에서 하나씩 열어 확인하고 고치세요.", "Open each of them in the Console and fix it."),

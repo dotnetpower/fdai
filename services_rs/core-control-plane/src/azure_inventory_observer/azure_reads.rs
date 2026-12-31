@@ -35,6 +35,29 @@ pub(super) struct Asked {
     reads: Vec<Value>,
     /// Acts of the stored activity log whose person is asked for.
     who: Vec<actors::Act>,
+    /// The only subscriptions and resource groups that these reads may use, when the operator chose them.
+    subscriptions: Vec<String>,
+    groups: Vec<String>,
+}
+
+/// The observed scope, cut to what the operator chose. A choice never adds a place.
+fn within_choice(scope: Vec<ReadScope>, subscriptions: &[String], groups: &[String]) -> Vec<ReadScope> {
+    let holds = |list: &[String], one: &str| list.iter().any(|own| own.eq_ignore_ascii_case(one));
+    scope
+        .into_iter()
+        .filter(|place| subscriptions.is_empty() || holds(subscriptions, &place.subscription))
+        .filter_map(|mut place| {
+            if !groups.is_empty() {
+                // An empty list of the scope stands for every group.
+                let kept: Vec<String> = groups.iter().filter(|group| place.groups.is_empty() || holds(&place.groups, group)).cloned().collect();
+                if kept.is_empty() {
+                    return None;
+                }
+                place.groups = kept;
+            }
+            Some(place)
+        })
+        .collect()
 }
 
 /// The lines of one read, and what they leave out.
@@ -1581,6 +1604,10 @@ async fn read_all(state: &AzureInventoryObserverState, asked: &Asked) -> Result<
     if scope.is_empty() {
         return Err((StatusCode::CONFLICT, "nothing_is_observed"));
     }
+    let scope = within_choice(scope, &asked.subscriptions, &asked.groups);
+    if scope.is_empty() {
+        return Err((StatusCode::CONFLICT, "the_chosen_place_is_not_observed"));
+    }
     let reader = Reader { base, token: &token, scope: &scope };
     let results = futures_util::future::join_all(asked.reads.iter().map(|read| async {
         match checked_read(read, &scope) {
@@ -1625,6 +1652,18 @@ fn the_one(name: &str, mut ids: Vec<String>) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_choice_only_takes_places_away() {
+        let place = |id: &str, groups: &[&str]| ReadScope { subscription: id.into(), name: id.into(), groups: groups.iter().map(ToString::to_string).collect() };
+        let all = || vec![place("A", &[]), place("b", &["rg-1", "rg-2"])];
+        let texts = |items: &[&str]| items.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(within_choice(all(), &[], &[]), all());
+        assert_eq!(within_choice(all(), &texts(&["a"]), &[]), [place("A", &[])]);
+        assert_eq!(within_choice(all(), &[], &texts(&["RG-1", "rg-9"])), [place("A", &["RG-1", "rg-9"]), place("b", &["RG-1"])]);
+        assert!(within_choice(all(), &texts(&["b"]), &texts(&["rg-9"])).is_empty());
+        assert!(within_choice(all(), &texts(&["c"]), &[]).is_empty());
+    }
 
     #[test]
     fn the_steps_of_one_operation_count_once_with_its_result() {

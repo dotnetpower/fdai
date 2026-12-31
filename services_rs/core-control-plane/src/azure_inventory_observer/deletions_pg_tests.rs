@@ -521,7 +521,7 @@ async fn a_change_is_unapproved_only_where_changes_are_approved() {
         let now = "2026-12-26T10:30:00Z";
         let clock: i64 = cell(&db, "SELECT floor(extract(epoch FROM now()))::bigint").await.parse()?;
         tell(&db, clock).await;
-        persist_arg_delta_changes(&db.config, &[change("rg-test", 1)], 1, now).await;
+        persist_arg_delta_changes(&db.config, &[change("rg-test", 1)], 1, now, &Default::default()).await;
         assert_eq!(cell(&db, judged).await, "0", "no change request exists, so nobody approves changes");
 
         // The scope names a group whose name is the start of another one, and only an hour.
@@ -533,7 +533,7 @@ async fn a_change_is_unapproved_only_where_changes_are_approved() {
         );
         query(&db.config, &request).await;
         let rows = [change("rg-test", 2), change("rg-test-2", 3), change("rg-test", 20)];
-        persist_arg_delta_changes(&db.config, &rows, 2, now).await;
+        persist_arg_delta_changes(&db.config, &rows, 2, now, &Default::default()).await;
         let groups = "SELECT string_agg(split_part(resource_id, '/', 3) || '/' || regexp_replace(resource_id, '.*/', ''), ' ' \
              ORDER BY resource_id) FROM unauthorized_change_finding";
         assert_eq!(cell(&db, groups).await, "rg-test-2/d3 rg-test/d20");

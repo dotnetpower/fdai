@@ -106,8 +106,8 @@ pub(super) async fn save(client: &mut PgWireClient, key: &str, spans: &mut Spans
 }
 
 /// Adds what one cycle of the running service read.
-pub(super) async fn add_read(client: &mut PgWireClient, covered: &BTreeMap<String, Span>, now_ms: i64) -> Result<(), String> {
-    if covered.is_empty() {
+pub(super) async fn add_read(client: &mut PgWireClient, covered: &BTreeMap<String, Vec<Span>>, now_ms: i64) -> Result<(), String> {
+    if covered.values().all(Vec::is_empty) {
         return Ok(());
     }
     let mut spans = match load(client, READ_KEY).await? {
@@ -119,8 +119,15 @@ pub(super) async fn add_read(client: &mut PgWireClient, covered: &BTreeMap<Strin
             older
         }
     };
-    for (scope, span) in covered {
-        append(spans.entry(scope.clone()).or_default(), *span);
+    for (scope, covered) in covered {
+        let of = spans.entry(scope.clone()).or_default();
+        for span in covered {
+            // The older time of a stop follows after its newest part.
+            match of.last() {
+                Some(last) if span.0 < last.0 => gaps(of, (span.0, span.1)).into_iter().for_each(|(from, to)| insert(of, Span(from, to, span.2))),
+                _ => append(of, *span),
+            }
+        }
     }
     save(client, READ_KEY, &mut spans, now_ms).await
 }

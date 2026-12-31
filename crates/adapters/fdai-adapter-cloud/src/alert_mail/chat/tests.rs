@@ -338,3 +338,21 @@ fn a_live_signal_of_a_check_gets_the_same_words() {
     let list = SignalText { source: "observation_campaign:resource_health_outage", title: "Azure Resource Health: unplanned outages (2)", body: &summary, ..signal };
     assert!(ChatAlert::of_signal(&list, None, Reach::Anywhere).items.is_some());
 }
+
+#[test]
+fn a_return_to_an_older_version_is_understood_at_once() {
+    let mail = |lang| AlertMail {
+        lang,
+        kind: "fdai_installation_downgrade",
+        source: "azure_inventory_observer",
+        title: "FDAI was returned to an older version",
+        summary: "FDAI went back from version 0.7.24 to 0.7.18. The account that installed FDAI made these changes. [items=update:microsoft.app/containerapps/ca-core]",
+        resource_id: "/subscriptions/s/resourcegroups/rg-a",
+        ..deletion()
+    };
+    let alert = ChatAlert::of_alert(&mail(MailLang::Ko), None, Reach::Anywhere);
+    assert_eq!((alert.title.as_str(), alert.lead.as_str()), ("FDAI를 예전 버전으로 되돌렸습니다", "이전 버전: 0.7.24, 지금 버전: 0.7.18"));
+    assert!(alert.todo.starts_with("직접 되돌렸거나 업데이트가 실패해서 되돌아갔다면 할 일이 없습니다."), "{}", alert.todo);
+    let alert = ChatAlert::of_alert(&mail(MailLang::En), None, Reach::Anywhere);
+    assert_eq!((alert.title.as_str(), alert.lead.as_str()), ("FDAI was returned to an older version", "It went from version 0.7.24 to 0.7.18."));
+}

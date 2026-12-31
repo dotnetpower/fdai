@@ -273,13 +273,15 @@ async fn investigate(
 ) -> bool {
     let (question, english) = (req.raw_prompt.as_str(), asked_in_english(req));
     let started = Instant::now();
-    let opened = ask_core(state, auth, "/internal/azure/read", &json!({"reads": []})).await;
+    let place = chat_scope::live_place(&planned.scope.live);
+    let of_place = |reads: Vec<Value>| json!({"reads": reads, "subscriptions": place["subscriptions"], "groups": place["groups"]});
+    let opened = ask_core(state, auth, "/internal/azure/read", &of_place(Vec::new())).await;
     let Some(scope) = opened.map(|answer| answer["scope"].clone()).filter(|scope| scope.as_array().is_some_and(|s| !s.is_empty())) else {
         planned.gaps.push(String::from("Azure could not be read live just now, so only the stored records below were used"));
         return false;
     };
     // What the database already said saves reads.
-    let records = planned.results.iter().map(|r| r.evidence(RECORD_CHARS)).collect::<Vec<_>>().join("\n");
+    let records = std::iter::once(clean_line(&planned.scope.rules)).chain(planned.results.iter().map(|r| r.evidence(RECORD_CHARS))).collect::<Vec<_>>().join("\n");
     let mut results: Vec<String> = Vec::new();
     let mut refusals: Vec<String> = Vec::new();
     let mut never_corrected = false;
@@ -338,7 +340,7 @@ async fn investigate(
             let label = if english { format!("Azure, step {step}: {titles}") } else { format!("Azure 확인 {step}단계: {titles}") };
             let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
         }
-        let Some(answer) = ask_core(state, auth, "/internal/azure/read", &json!({ "reads": reads })).await else {
+        let Some(answer) = ask_core(state, auth, "/internal/azure/read", &of_place(reads.clone())).await else {
             planned.gaps.push(String::from("a step of the look into Azure gave no answer"));
             break;
         };

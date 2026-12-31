@@ -179,6 +179,9 @@
       return false;
     }
 
+    // A chosen subscription or resource group, as the scope list and the links of other screens write it.
+    const SCOPE_IS_PLACE = /^(rg:.+|(scope-[0-9a-f]{16}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})(\/resource-group\/[^/]+)?)$/i;
+
     // <welcome-metrics>
     /* The start card is labelled "open incidents", so only an open count may fill it. "Observed resources" counts
        Azure resources, as the dashboard does, not every ontology object. */
@@ -194,6 +197,7 @@
       if (incs != null) merged.open_incidents = incs;
       if (hil != null) merged.hil_pending = hil;
       if (audits != null) merged.audits_total = audits;
+      if (patch.scope) merged.scope = patch.scope;
       if (patch.measurement_status) merged.measurement_status = patch.measurement_status;
       return merged;
     }
@@ -201,6 +205,8 @@
 
     function applyMetricsToWelcome(summary, opts) {
       if (!summary) return;
+      // Live updates count everything. They must not stand next to the name of one subscription.
+      if (SCOPE_IS_PLACE.test(state.selectedNode || "") && summary.scope !== state.selectedNode) return;
       const merged = mergeWelcomeMetrics(state.lastWelcomeSummary, summary);
       state.lastWelcomeSummary = merged;
       const silent = Boolean(opts && opts.silent);

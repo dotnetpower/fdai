@@ -192,3 +192,11 @@
     [data-parts] .cd-insp-item-top { flex-wrap: wrap; gap: 0 8px; }
     [data-parts] .cd-insp-item-top > span:first-child { flex: 1 1 58%; }
     [data-parts] .cd-insp-sub-chip { padding: 8px 0; border: 0; border-top: 1px solid var(--cs-hairline-soft); border-radius: 0; background: none; font-size: var(--fp-text-body); }
+
+/* The list of places to choose from in the scope drawer. */
+#cdScopeSearch { width: 100%; }
+.cd-scope-choices { display: grid; gap: 8px; }
+.cd-scope-icon { width: 20px; height: 20px; display: block; }
+.cd-scope-heading { margin: 12px 0 0; font-size: 13px; font-weight: 600; }
+.cd-scope-none { margin: 12px 0 0; }
+.cd-scope-choices .fp-row-text strong { overflow-wrap: anywhere; }

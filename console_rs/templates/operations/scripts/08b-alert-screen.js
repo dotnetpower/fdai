@@ -169,6 +169,7 @@
         ].filter(Boolean),
         sections: [
           ...(health ? health.sections : []),
+          ...opsOwnChangeSections(al),
           // A decision with a reason stays; a plain acknowledgement can be taken back by the same person.
           a.state === "acknowledged" && !al.disposition && !al.incident_id ? { title: opsTx("확인 되돌리기", "Take the check back"), text: opsTx("잘못 눌렀다면 다시 확인할 알림으로 돌려놓을 수 있습니다. 확인한 사람만 되돌릴 수 있습니다.", "If this was a mistake, put the alert back to be checked. Only the person who checked it can do this."), node: aqReopenButton(a.id) } : null,
           a.state === "open" && !al.incident_is_open ? { title: opsTx("판단하기", "Decide"), node: mountAlertDecision(a.id, a.title, aqAckButton(a.id)) } : null,

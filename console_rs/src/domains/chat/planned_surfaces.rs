@@ -191,6 +191,7 @@ mod tests {
             points: Vec::new(),
             sound_points: Vec::new(),
             screens: String::new(),
+            scope: chat_scope::AppliedScope::default(),
         }
     }
 

@@ -133,8 +133,12 @@ fn subscriptions(
 
 pub async fn state(db: &DbHandle, now_ms: i64) -> Value {
     let sql = state_sql();
-    let (found, (names, scopes), risky) =
-        tokio::join!(db.query_readonly(&sql), crate::operations_report::subscription_names(db), risky_of(db));
+    let (found, (names, scopes), risky, size) = tokio::join!(
+        db.query_readonly(&sql),
+        crate::operations_report::subscription_names(db),
+        risky_of(db),
+        db.query_readonly("SELECT (pg_database_size(current_database()) / 1048576)::bigint")
+    );
     let Ok(found) = found else {
         return json!({ "measurement_status": "not-measured", "execution_authority": false });
     };
@@ -153,6 +157,7 @@ pub async fn state(db: &DbHandle, now_ms: i64) -> Value {
         "measurement_status": "measured",
         "now_ms": now_ms,
         "keeps_days": KEEPS_DAYS,
+        "database_mb": size.ok().and_then(|found| cell_str(found.rows.first()?, 0).parse::<i64>().ok()),
         "subscriptions": subscriptions(&records, &names, &scopes, now_ms),
         "run": {
             // The Core takes a request within seconds. Until then nothing of it is known.

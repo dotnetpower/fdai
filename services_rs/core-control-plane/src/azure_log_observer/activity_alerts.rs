@@ -48,6 +48,8 @@ pub(super) struct Alerts {
     pub(super) installed: HashMap<String, String>,
     /// Late alerts with a message of their own.
     pub(super) told_apart: usize,
+    /// Late alerts for the shared message at the end of a gap that takes several reads, by scope.
+    pub(super) held: BTreeMap<String, usize>,
     messages: Vec<AdminAlertSignal>,
     /// The stored alert reaches the webhooks and the mail, so these go to the other channels only.
     beside: Vec<AdminAlertSignal>,
@@ -104,15 +106,15 @@ pub(super) fn plan(read: &ActivityLogOutcome, mutes: &ActiveMutes) -> Alerts {
     let mut alerts = Alerts::default();
     let (mut late, mut again) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
-    let ended: HashMap<&str, &str> = read
-        .events
-        .iter()
-        .filter(|event| {
-            let operation = event.operation.to_ascii_lowercase();
-            operation.starts_with("microsoft.resourcehealth/") && operation.contains("/resolved/")
-        })
-        .map(|event| (event.resource_id.as_str(), event.timestamp.as_str()))
-        .collect();
+    let mut ended: HashMap<&str, &str> = HashMap::new();
+    let ends = read.events.iter().filter(|event| {
+        let operation = event.operation.to_ascii_lowercase();
+        operation.starts_with("microsoft.resourcehealth/") && operation.contains("/resolved/")
+    });
+    for event in ends {
+        let last = ended.entry(event.resource_id.as_str()).or_default();
+        *last = event.timestamp.as_str().max(last);
+    }
     for event in read.events.iter().filter(|event| event.raises_alerts()) {
         let is_threat = !event.threat_hits().is_empty();
         let signal = signal_of(event);
@@ -141,7 +143,7 @@ pub(super) fn plan(read: &ActivityLogOutcome, mutes: &ActiveMutes) -> Alerts {
             continue;
         }
         alerts.raised.push(Raised { scope: event.scope_ref.clone(), key: key.clone(), at_ms });
-        let gap = window.and_then(|window| window.gap);
+        let gap = window.and_then(|window| window.gap_at(at_ms));
         if is_threat {
             let sends_message = gap.is_none();
             alerts.threats.insert(event.event_id.clone(), Threat { key: key.clone(), sends_message });
@@ -155,7 +157,7 @@ pub(super) fn plan(read: &ActivityLogOutcome, mutes: &ActiveMutes) -> Alerts {
         if let Some(inbox_key) = read.windows.maybe_told.get(&key) {
             // The same record as before the update, and not a second one.
             signal.dedup_key.clone_from(inbox_key);
-            let gap = Gap { since_ms: at_ms, until_ms: at_ms, why: Why::Updated };
+            let gap = Gap { since_ms: at_ms, until_ms: at_ms, why: Why::Updated, goes_on: false, is_rest: false };
             again.push(Late { event, key, signal, gap, is_threat, is_over });
             continue;
         }
@@ -167,6 +169,7 @@ pub(super) fn plan(read: &ActivityLogOutcome, mutes: &ActiveMutes) -> Alerts {
     }
     let told_before = read.windows.by_scope.values().filter(|window| window.gap.is_some()).map(|window| window.told_apart).max();
     alerts.add_late(late, told_before.unwrap_or_default());
+    alerts.add_held(read);
     alerts.add_again(again);
     alerts
 }
@@ -216,10 +219,38 @@ impl Alerts {
                 self.messages.push(one.signal);
             }
         }
+        // A long gap takes many reads. The first message is about its newest part, and one more follows at the end.
+        shared.retain(|one| {
+            let waits = one.gap.is_rest && one.gap.goes_on;
+            if waits {
+                *self.held.entry(one.event.scope_ref.clone()).or_default() += 1;
+            }
+            !waits
+        });
         if shared.is_empty() {
             return;
         }
         self.messages.push(shared_message(&shared, self.told_apart));
+    }
+
+    /// The end of a gap whose reads held alerts back.
+    fn add_held(&mut self, read: &ActivityLogOutcome) {
+        for (scope, window) in &read.windows.by_scope {
+            let Some(gap) = window.gap.filter(|gap| !gap.goes_on && window.held > 0) else { continue };
+            let (count, until) = (window.held, minute_of(gap.until_ms));
+            let (ko, en) = if gap.why == Why::Stopped { ("FDAI가 멈춘 동안", "while FDAI was stopped") } else { ("기록을 읽지 못한 동안", "while the Activity Log could not be read") };
+            self.messages.push(AdminAlertSignal {
+                dedup_key: format!("activity-late-rest:{scope}:{}", gap.until_ms),
+                source: String::from("azure_log_observer"),
+                severity: String::from("high"),
+                scope: scope.clone(),
+                title: format!("{count} more event{} {en}", if count == 1 { "" } else { "s" }),
+                body: format!("The log of that time is now read up to {until} (UTC) | Live monitoring in the Console has each of them"),
+                korean: Some((format!("{ko} 생긴 일 {count}건 더"), format!("그동안의 기록을 {until}(UTC)까지 모두 읽었습니다 | 하나하나의 내용은 콘솔의 실시간 모니터링에 있습니다"))),
+                recommended_action: String::from("review_what_happened_while_stopped"),
+                requires_hil_approval: false,
+            });
+        }
     }
 }
 
@@ -348,6 +379,10 @@ fn shared_message(shared: &[Late<'_>], own: usize) -> AdminAlertSignal {
     if let Some(more) = groups.len().checked_sub(MAX_LINES).filter(|more| *more > 0) {
         ko.push(format!("그 밖에 {more}가지가 더 있습니다"));
         en.push(format!("{more} more kinds"));
+    }
+    if shared.iter().any(|one| one.gap.goes_on) {
+        ko.push(String::from("그동안의 기록을 아직 읽고 있어 더 알릴 수 있습니다"));
+        en.push(String::from("The log of that time is still being read, so more can follow"));
     }
     ko.push(String::from("하나하나의 내용은 콘솔의 실시간 모니터링에 있습니다"));
     en.push(String::from("Live monitoring in the Console has each of them"));

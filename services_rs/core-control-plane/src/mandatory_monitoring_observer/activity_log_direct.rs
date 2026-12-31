@@ -42,6 +42,8 @@ pub const DIRECT_OVERLAP_MS: i64 = 40 * 60 * 1_000;
 /// Longest part of a gap read in one go, and the shortest one a crowded part is split into.
 const CHUNK_MS: i64 = 6 * 60 * 60 * 1_000;
 const MIN_CHUNK_MS: i64 = 60 * 1_000;
+/// The reason of a read that ran out of time.
+pub(crate) const TOO_LATE: &str = "lane_deadline_exceeded";
 
 const OID_CLAIM: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 
@@ -315,7 +317,7 @@ async fn follow_pages(
             }
             pages += 1;
             if Instant::now() >= deadline {
-                return DirectReadState::Failed(String::from("lane_deadline_exceeded"));
+                return DirectReadState::Failed(String::from(TOO_LATE));
             }
             let page = match tokio::time::timeout(per_call, get(path)).await {
                 Ok(Ok(v)) => v,

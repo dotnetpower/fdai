@@ -198,6 +198,7 @@ mod question_breakdowns;
 pub(crate) mod question_labels;
 mod monitoring_setting_record;
 mod own_identity_record;
+mod chat_scope;
 mod screen_text;
 mod status_overview;
 use question_axis::{is_about_another_ledger, question_axis, subject_text};

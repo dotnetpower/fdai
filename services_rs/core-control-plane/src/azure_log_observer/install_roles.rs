@@ -87,16 +87,16 @@ pub(crate) enum Own {
 /// One record of the Activity Log about something that an installation does. IDs are in lower case.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct InstallRecord {
-    pub(super) operation: String,
-    pub(super) status: String,
-    pub(super) at_ms: i64,
+    pub(crate) operation: String,
+    pub(crate) status: String,
+    pub(crate) at_ms: i64,
     /// Path of the assignment or the resource, as Azure writes it.
-    pub(super) path: String,
+    pub(crate) path: String,
     /// Object ID of the account that asked, from its token.
-    pub(super) by: String,
-    pub(super) correlation: String,
+    pub(crate) by: String,
+    pub(crate) correlation: String,
     /// The request. Only the record of the start has it, and only for some operations.
-    pub(super) request: Option<String>,
+    pub(crate) request: Option<String>,
     /// Set for the success of an act that the installation of FDAI provably did.
     own: Option<Own>,
 }
@@ -345,6 +345,23 @@ pub(crate) async fn confirm(config: &PgConnectionConfig, records: &[InstallRecor
     let mut ordered: Vec<&InstallRecord> = records.iter().collect();
     ordered.sort_by_key(|record| record.at_ms);
     installation.confirm(&ordered)
+}
+
+/// Who installed FDAI, where and when, for a reader that judges something else.
+#[derive(Clone, Debug)]
+pub(crate) struct Installed {
+    /// Object ID of the account.
+    pub(crate) by: String,
+    /// `/subscriptions/<id>/resourcegroups/<name>`
+    pub(crate) group: String,
+    pub(crate) span_ms: std::ops::RangeInclusive<i64>,
+    /// The first step of the database.
+    pub(crate) database_since_ms: i64,
+}
+
+pub(crate) async fn installed(config: &PgConnectionConfig) -> Option<Installed> {
+    let installation = Installation::load(config).await?;
+    Some(Installed { span_ms: installation.span_ms(), database_since_ms: installation.database_since_ms, by: installation.installer, group: installation.group })
 }
 
 /// The key under which such a record is remembered. It belongs to this one record, so it never covers

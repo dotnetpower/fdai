@@ -31,9 +31,11 @@ pub fn resource_changes_kql(from_ms: i64) -> String {
          changedBy = tostring(properties.changeAttributes.changedBy), \
          changedByType = tostring(properties.changeAttributes.changedByType), \
          clientType = tostring(properties.changeAttributes.clientType), \
+         correlationId = tostring(properties.changeAttributes.correlationId), \
+         changesCount = toint(properties.changeAttributes.changesCount), \
          changes = properties.changes \
          | where changeTime >= datetime({}) \
-         | project id, changeTime, targetResourceId, changeType, changedBy, changedByType, clientType, changes, subscriptionId, resourceGroup \
+         | project id, changeTime, targetResourceId, changeType, changedBy, changedByType, clientType, correlationId, changesCount, changes, subscriptionId, resourceGroup \
          | order by changeTime asc, id asc",
         format_iso_utc(from_ms)
     )
@@ -170,8 +172,9 @@ pub(super) async fn store_changes(
     read: &ReadChanges,
     cycle_seq: u64,
     now_iso: &str,
+    own: &super::own_update::OwnUpdates,
 ) -> Vec<String> {
-    let stored = super::delta_changes::persist_arg_delta_changes(pg_cfg, &read.page.rows, cycle_seq, now_iso).await;
+    let stored = super::delta_changes::persist_arg_delta_changes(pg_cfg, &read.page.rows, cycle_seq, now_iso, own).await;
     if !stored.complete {
         return stored.changed_ids;
     }

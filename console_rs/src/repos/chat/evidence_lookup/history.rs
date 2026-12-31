@@ -30,6 +30,7 @@ fn target_condition(column: &str, found: &[Target], lookup: &EvidenceLookup) -> 
             sql_list(&lookup.resource_groups)
         ));
     }
+    out.push_str(&subscription_sql(lookup, column));
     // The exact name decides, as for a resource. A type next to it is only how the model read it.
     if lookup.names.is_empty() {
         out.push_str(&type_condition(lookup, column, true));
@@ -42,8 +43,7 @@ fn target_text(lookup: &EvidenceLookup) -> String {
     let filter = EvidenceLookup {
         types: if parts.is_empty() { lookup.types.clone() } else { Vec::new() },
         excluded_types: if parts.is_empty() { lookup.excluded_types.clone() } else { Vec::new() },
-        resource_groups: lookup.resource_groups.clone(),
-        ..EvidenceLookup::default()
+        ..lookup.place()
     };
     parts.extend(target_filter_text(&filter));
     if parts.is_empty() { String::from("the whole estate") } else { parts.join(", ") }
@@ -146,7 +146,7 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         format!("SELECT * FROM (SELECT to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}), j.operation, j.operation_status, \
                  COALESCE(j.properties->>'caller', ''), j.subject_ref, sum(count(*)) OVER ()::bigint, count(*), \
                  to_char(min(j.effective_at) AT TIME ZONE 'UTC', {iso}), count(*) OVER (), \
-                 to_json((array_agg(j.properties->>'event_timestamp' ORDER BY j.effective_at DESC))[1:10])::text, \
+                 to_json((array_agg(COALESCE(j.properties->>'event_timestamp', to_char(j.effective_at AT TIME ZONE 'UTC', {iso})) ORDER BY j.effective_at DESC))[1:10])::text, \
                  row_number() OVER (PARTITION BY CASE WHEN lower(j.operation) ~ '/delete$' THEN 1 WHEN lower(j.operation) ~ '/write$' THEN 2 ELSE 3 END ORDER BY max(j.effective_at) DESC) AS place {activity} \
                  GROUP BY 2, 3, 4, 5) a ORDER BY place, 1 DESC LIMIT 40"),
         format!("SELECT COALESCE(NULLIF(j.properties->>'caller', ''), '(not recorded)'), count(*), \
@@ -495,7 +495,7 @@ pub(super) async fn metrics(db: &DbHandle, lookup: &EvidenceLookup, ahead: bool)
             estate::resources(db, &EvidenceLookup { source: String::from("resource"), names: lookup.names.clone(), ..EvidenceLookup::default() }).await.lines
         } else if found.len() == 1 {
             // A stopped machine has no CPU values, and the state says so.
-            estate::resources(db, &EvidenceLookup { source: String::from("resource"), names: lookup.names.clone(), resource_groups: lookup.resource_groups.clone(), ..EvidenceLookup::default() })
+            estate::resources(db, &EvidenceLookup { source: String::from("resource"), names: lookup.names.clone(), ..lookup.place() })
                 .await.lines.into_iter().take(1).collect()
         } else {
             Vec::new()
@@ -648,10 +648,14 @@ pub(super) async fn health(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
          ORDER BY s.resource_id, s.valid_at DESC, s.id DESC) x WHERE value < 100 ORDER BY 2, 1 LIMIT 80",
         target_condition("s.resource_id", &found, lookup),
     );
-    let events = "SELECT properties->>'name', COALESCE(properties->>'status', ''), COALESCE(properties->>'event_type', ''), \
+    let events = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT properties->>'name', COALESCE(properties->>'status', ''), COALESCE(properties->>'event_type', ''), \
          COALESCE(properties->>'impact_start_time', ''), COALESCE(properties->>'last_update_time', '') \
-         FROM ontology_resource WHERE object_type = 'ServiceHealthEvent' ORDER BY 5 DESC LIMIT 20";
-    let Ok(read) = db.query_many_readonly(&[&sql, events]).await else {
+         FROM ontology_resource WHERE object_type = 'ServiceHealthEvent'{} ORDER BY 5 DESC LIMIT 20",
+        subscription_sql(lookup, "id"),
+    );
+    let Ok(read) = db.query_many_readonly(&[&sql, &events]).await else {
         return result.failed();
     };
     let rows = &read[0].rows;

@@ -41,3 +41,24 @@ test("an answer that was not checked is not called measured", () => {
   assert.equal(label("v_claim_passed"), "vfPassed");
   assert.equal(label("not-measured"), "notMeasured");
 });
+
+test("a scope is found by its key, its id or its name, and a stored key is never its label", () => {
+  const code = block("templates/chat/scripts/03-refresh-health-and-context.js", "chat-scope-names");
+  const key = "scope-0123456789abcdef";
+  const where = {
+    keyOf: (id) => (/^scope-/.test(id) ? id.split("/")[0] : ""),
+    groupOf: (id) => id.split("/resource-group/")[1] || "",
+    wholeName: (id) => (id === key ? "shop-1" : "unknown subscription"),
+  };
+  const options = [
+    { id: key, label: "shop-1", kind: "subscription", keys: ["00000001-0000-0000-0000-000000000000"] },
+    { id: `${key}/resource-group/rg-a`, label: "rg-a", kind: "group" },
+    { id: "scope-2/resource-group/rg-a", label: "rg-a", kind: "group" },
+  ];
+  const find = vm.runInNewContext(`(() => { ${code}; return resolveChatScope; })()`, { window: { FdaiParts: { where } }, state: { scopeOptions: options } });
+  for (const asked of [key, "shop-1", "00000001-0000-0000-0000-000000000000"]) assert.equal(find(asked).id, key, asked);
+  assert.equal(find(`${key}/resource-group/rg-a`).label, "rg-a");
+  // Two groups have this name, so none of them is taken for the other.
+  assert.equal(find("rg:rg-a").id, "rg:rg-a");
+  assert.equal(find("scope-fedcba9876543210").label, "unknown subscription");
+});

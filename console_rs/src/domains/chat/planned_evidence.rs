@@ -57,12 +57,15 @@ pub(super) struct PlannedEvidence {
     pub(super) sound_points: Vec<String>,
     /// The screens that this console has, by the names and paths of its menu.
     pub(super) screens: String,
+    /// The subscription or resource group that the records and the look into Azure hold.
+    pub(super) scope: chat_scope::AppliedScope,
 }
 
 /// A greeting, thanks or a test needs no record. Everything else is for the model to read.
 pub(super) fn needs_plan(req: &ParsedStreamRequest, kind: ConversationalKind) -> bool {
     !req.tier.eq_ignore_ascii_case("t0")
-        && !req.raw_prompt.trim().starts_with('/')
+        // The fixed answers of the short commands know no chosen place.
+        && (!req.raw_prompt.trim().starts_with('/') || chat_scope::is_place(&req.selected_node))
         && !(req.asked_agents.is_empty() && matches!(
             kind,
             ConversationalKind::Greeting
@@ -159,6 +162,7 @@ async fn fetch_plan(
         points: Vec::new(),
         sound_points: Vec::new(),
         screens: String::new(),
+        scope: chat_scope::AppliedScope::default(),
     })
 }
 
@@ -283,7 +287,7 @@ async fn look_with_first_words(
         azure_investigation::look(state, auth, req, turns, planned, progress).await;
         return;
     };
-    let records = record_texts(planned).join("\n").replace("[REDACTED:EMAIL]", "(a person, name hidden)");
+    let records = [vec![clean_line(&planned.scope.rules)], record_texts(planned)].concat().join("\n").replace("[REDACTED:EMAIL]", "(a person, name hidden)");
     let records = if asked_in_english(req) { iso_dates(&records) } else { records };
     let ask = json!({ "question": &req.raw_prompt, "records": records });
     let facts = planned_payload(req, planned, &PriorTurns { identifiers: &[], history }, "").2;
@@ -384,6 +388,7 @@ pub(super) async fn plan_and_read(
     waf_orders::bind_numbers(&mut planned.plan, &req.raw_prompt);
     name_packages(state, &mut planned.plan, &req.raw_prompt).await;
     let asked_right = if firewall_order { Some(planned.plan.order.action.clone()) } else { waf_orders::asked_right(&mut planned.plan) };
+    planned.scope = chat_scope::apply(state, req, &mut planned.plan, &catalog).await;
     // How the question was read is shown while the records are still being read.
     if let Some(tx) = progress {
         let _ = tx.send(make_sse_event("trajectory", &plan_step(&planned))).await;
@@ -473,7 +478,7 @@ pub(super) async fn plan_and_read(
             monitoring_setting_record::SOURCE => planned.results.push(monitoring_setting_record::record(state, auth, lookup, asked_in_english(req)).await),
             own_identity_record::SOURCE => planned.results.push(own_identity_record::record(state, asked_in_english(req)).await),
             // The first thing to read, also when no model writes about it.
-            status_overview::SOURCE => planned.results.insert(0, status_overview::record(state, auth, asked_in_english(req)).await),
+            status_overview::SOURCE => planned.results.insert(0, status_overview::record(state, auth, lookup, asked_in_english(req)).await),
             _ => {}
         }
     }
@@ -558,6 +563,9 @@ pub(super) async fn read_with_document(
     let mut planned = plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread);
     planned.plan.reading = String::from("첨부한 문서를 읽고 답합니다");
     read_asked_agents(&mut planned.plan, &req.asked_agents);
+    if let Some(catalog) = evidence_plan_catalog(&state.db).await {
+        planned.scope = chat_scope::apply(state, req, &mut planned.plan, &catalog).await;
+    }
     let started = Instant::now();
     planned.results = run_evidence_lookups(&state.db, &planned.plan.lookups).await;
     actor_names::name_people(state, auth, &mut planned.results).await;
@@ -774,6 +782,7 @@ impl PlannedEvidence {
             points: Vec::new(),
             sound_points: Vec::new(),
             screens: String::new(),
+            scope: chat_scope::AppliedScope::default(),
         }
     }
 
@@ -880,6 +889,7 @@ pub(super) fn planned_payload(
             text.push_str(&format!("- {topic}: {note}\n"));
         }
     }
+    text.push_str(&clean_line(&planned.scope.rules));
     text.push_str("\n[RECORDS READ FOR THIS QUESTION]\n");
     let mut blocks = record_texts(planned);
     for (block, result) in blocks.iter_mut().zip(&planned.results).filter(|(_, r)| r.agent.is_empty()) {
@@ -916,8 +926,9 @@ pub(super) fn planned_payload(
     let mut known = std::collections::BTreeSet::new();
     // Whatever stands in the records or was named by the operator is no invented name.
     let shown = candidate_identifiers(&format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         req.raw_prompt,
+        planned.scope.rules,
         blocks.join("\n"),
         planned.notes.iter().map(|(topic, note)| format!("{topic} {note}")).collect::<Vec<_>>().join("\n")
     ));
@@ -1038,6 +1049,7 @@ pub(super) fn apply_plan_intent(
 /// Step 1 of the turn again, now with how the question was read and which model read it.
 pub(super) fn plan_step(planned: &PlannedEvidence) -> Value {
     let reading = if planned.plan.reading.is_empty() { "질문을 읽었습니다" } else { &planned.plan.reading };
+    let reading = if planned.scope.label.is_empty() { reading.to_string() } else { format!("{reading} (조회 범위: {})", chat_scope::shown_label(&planned.scope.label, false)) };
     let mut step = json!({
         "step": 1,
         "total": 4,
@@ -1374,6 +1386,9 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
         (false, Some(_)) => "AI 모델이 답하지 않아, 조회한 기록을 결론 없이 그대로 보여 드립니다.\n",
         (false, None) => "작성한 답변이 기록과 맞지 않아, 조회한 기록을 그대로 보여 드립니다.\n",
     });
+    if !planned.scope.label.is_empty() {
+        out.push_str(&format!("\n{}: {}\n", if english { "Scope" } else { "조회 범위" }, clean_line(&chat_scope::shown_label(&planned.scope.label, english))));
+    }
     let dated = |line: &str| if english { iso_dates(line) } else { line.to_string() };
     if unanswered.is_some() && !planned.sound_points.is_empty() {
         // The results were weighed before the answer failed, so the verdict is not lost.
@@ -1439,6 +1454,7 @@ mod tests {
             points: Vec::new(),
             sound_points: Vec::new(),
             screens: String::new(),
+            scope: chat_scope::AppliedScope::default(),
         }
     }
 

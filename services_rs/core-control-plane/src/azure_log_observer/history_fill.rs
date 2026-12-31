@@ -17,7 +17,7 @@ use super::{
     activity_alerts, activity_record, http_json_request, is_auth_token_error, neutralize_arm_resource_id,
     parse_activity_log_event, persistence, ActivityLogEventItem, AzureLogObserverState, ARM_BASE_URL, ARM_SCOPE,
 };
-use crate::mandatory_monitoring_observer::activity_log_direct::{read_every_page, read_past_events, DirectReadState, DirectReadTarget, ReadPage};
+use crate::mandatory_monitoring_observer::activity_log_direct::{read_every_page, read_past_events, DirectReadState, DirectReadTarget, ReadPage, TOO_LATE};
 use crate::mandatory_monitoring_observer::collectors::format_iso_utc;
 use crate::mandatory_monitoring_observer::telemetry_source::SourceFuture;
 use fdai_http_runtime::hyper::Method;
@@ -68,7 +68,6 @@ const QUIET_EVENTS_A_DAY: f64 = 3_000.0;
 const PART_LIMIT: Duration = Duration::from_secs(600);
 /// A part that was not read in time is cut in half, down to this size.
 const SMALLEST_PART_MS: i64 = 10 * MINUTE_MS;
-const TOO_LATE: &str = "lane_deadline_exceeded";
 const CHECK_AGAIN_AFTER_MS: i64 = DAY_MS;
 const STOPPED: &str = "stopped";
 
@@ -284,14 +283,23 @@ fn says_nothing(name: &str) -> bool {
     name.ends_with("provisioningstate") || name.ends_with("etag") || name.starts_with("systemdata.") || name.ends_with("lastmodifiedat")
 }
 
+/// What a filled row keeps beside its columns. The columns name the operation, its result, its time and the event,
+/// and Azure still has the rest. Months of rows are many, so nothing is stored twice.
+fn kept_properties(ev: &ActivityLogEventItem) -> Value {
+    let mut kept = persistence::event_properties(ev);
+    if let Some(kept) = kept.as_object_mut() {
+        kept.retain(|key, value| matches!(key.as_str(), "caller" | "caller_ip") && value != "");
+    }
+    kept
+}
+
 /// Stores the events of one part. Returns the new rows and how many of them are risky.
 async fn store_events(client: &mut PgWireClient, events: &[ActivityLogEventItem], settings: &Settings, now_iso: &str) -> Result<(u64, u64), String> {
     let finished = HashSet::new();
     let (mut added, mut risky) = (0, 0);
     for ev in events {
         let Some(key) = activity_record::record_key(ev, &finished, now_iso) else { continue };
-        let mut properties = persistence::event_properties(ev);
-        properties["filled_at"] = json!(now_iso);
+        let mut properties = kept_properties(ev);
         let risk = risk_of(ev);
         if let Some(risk) = &risk {
             properties["risk"] = json!(risk);
@@ -301,7 +309,7 @@ async fn store_events(client: &mut PgWireClient, events: &[ActivityLogEventItem]
         }
         let is_new = persistence::insert_journal_row(
             client, &key, &ev.resource_id, &ev.resource_type, "upsert", &properties.to_string(), &ev.scope_ref, &ev.operation,
-            &ev.operation_status, &ev.timestamp, FILLED,
+            &ev.operation_status, &ev.timestamp, &ev.event_id, FILLED,
         )
         .await?;
         added += u64::from(is_new);
@@ -410,6 +418,8 @@ impl Run<'_> {
         let mut refused = 0;
         loop {
             self.wait_until(take_turn(&shared.next, self.pace.between_requests).await).await;
+            // The running service reads the same log, and it comes first.
+            crate::activity_log_pace::wait_for_room(path).await;
             requests.fetch_add(1, Ordering::SeqCst);
             let answer = tokio::time::timeout(REQUEST_LIMIT, (self.azure.page)(path.to_string())).await;
             match answer.unwrap_or_else(|_| Err(String::from("source_call_timeout"))) {

@@ -400,6 +400,47 @@
       };
     }
 
+    /** Alerts that stand for many changes that FDAI provably made to its own resources. */
+    const OPS_OWN_CHANGES = {
+      fdai_installation_changes: {
+        name: ["FDAI 설치가 만들거나 바꾼 리소스", "Resources made or changed by the FDAI installation"],
+        tell: ["FDAI를 설치하면서 FDAI의 리소스 그룹에 생긴 변경을 하나로 묶었습니다. 설치한 계정이 한 일인지 활동 로그에서 하나씩 확인했습니다.", "These are the changes in the resource group of FDAI while it was installed. Each one was checked against the activity log and was made by the account that installed FDAI."],
+      },
+      fdai_installation_update: {
+        name: ["FDAI 업데이트로 바뀐 리소스", "Resources changed by an FDAI update"],
+        tell: ["FDAI를 업데이트하거나 업데이트할 수 있는지 점검하면서 생긴 변경을 하나로 묶었습니다. 설치한 계정이 한 일인지 활동 로그에서 확인했고, 새 이미지의 FDAI 서명도 확인했습니다.", "These are the changes of an FDAI update or of the check before it. The activity log shows that the account that installed FDAI made them, and each new image has the signature of FDAI."],
+      },
+      fdai_installation_downgrade: {
+        name: ["FDAI를 예전 버전으로 되돌렸습니다", "FDAI was returned to an older version"],
+        tell: ["예전 버전에는 이미 고친 문제가 다시 있을 수 있습니다. 활동 로그에서 FDAI를 설치한 계정이 한 일로 확인했고, 이미지의 FDAI 서명도 확인했습니다.", "An older version can have problems again that were fixed since. The activity log shows that the account that installed FDAI did this, and each image has the signature of FDAI."],
+      },
+    };
+
+    /** The changed resources of such an alert: `[{ ref, name, acts: ["create", …] }]`. */
+    function opsOwnChanges(alert) {
+      if (!OPS_OWN_CHANGES[String(alert?.category || "").toLowerCase()]) return [];
+      const listed = String(alert.observation || "").match(/\[items=([^\]]*)\]/);
+      const found = new Map();
+      (listed ? listed[1] : "").split(",").forEach((item) => {
+        const [, act, path] = item.match(/^(create|update|delete):([^:]+)$/) || [];
+        if (!path) return;
+        const one = found.get(path) || { ref: `${alert.resource}/providers/${path}`, name: path.split("/").pop(), acts: [] };
+        one.acts.push(act);
+        found.set(path, one);
+      });
+      return [...found.values()];
+    }
+
+    /** The changes behind such an alert, for a detail drawer. */
+    function opsOwnChangeSections(alert) {
+      const all = opsOwnChanges(alert);
+      if (!all.length) return [];
+      const tx = window.FdaiParts.tx;
+      const names = { create: tx("생성", "Created"), update: tx("변경", "Changed"), delete: tx("삭제", "Deleted") };
+      const list = all.map((one) => ({ name: one.name, ref: one.ref, sub: ["create", "update", "delete"].filter((act) => one.acts.includes(act)).map((act) => names[act]).join(" · ") }));
+      return [{ title: tx("묶인 변경", "Changes in this alert"), count: tx(`리소스 ${all.length}개`, `${all.length} resources`), list }];
+    }
+
     /**
      * `[ko, en]` for who did something. An app or a managed identity is recorded with its ID only; its name is
      * known when it holds a right on a resource (window.FdaiRights). The names are read once and then used.
@@ -525,6 +566,21 @@
         return done(
           ["FDAI 설치가 만든 리소스와 연결", "Resources set up by the FDAI installation"],
           ["FDAI를 설치하면서 한 작업입니다. 설치 프로그램이 남긴 작업 시각과 대상을 활동 로그와 하나씩 비교해 확인했습니다.", "These acts belong to the installation of FDAI. The time and target that the installer noted were checked against the activity log one by one."],
+          ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."]
+        );
+      }
+      if (OPS_OWN_CHANGES[kind]) {
+        const n = opsOwnChanges(alert).length;
+        const own = OPS_OWN_CHANGES[kind];
+        if (kind === "fdai_installation_downgrade") {
+          const [, from, to] = observation.match(/^FDAI went back from version ([\d.]+) to ([\d.]+)\. /) || [];
+          add(["되돌리기 전 버전", "Version before"], from);
+          add(["되돌린 버전", "Version now"], to);
+          return done(own.name, own.tell, ["직접 되돌렸거나 업데이트가 실패해서 되돌아갔다면 확인 처리하세요. 모르는 일이면 FDAI를 설치한 계정의 사용을 막고 다시 업데이트하세요.", "If you did this yourself, or an update failed and went back, acknowledge it. If not, block the account that installed FDAI and update again."]);
+        }
+        return done(
+          [`${own.name[0]} ${n}개`, `${own.name[1]}: ${n}`],
+          own.tell,
           ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."]
         );
       }

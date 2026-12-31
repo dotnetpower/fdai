@@ -25,9 +25,10 @@ const SIGN_CLASS_CASES: &str = "\
     WHEN kind IN ('cloud_security_posture_drift', 'defender_cve_confirmed', \
       'forseti_opa_violation', 'nsg_risky_port', 'fdai.mon.ex-11', 'fdai.mon.pq-03', \
       'fdai.mon.activity_log_coverage_gap') THEN 'finding' \
-    WHEN kind IN ('service_health_advisory', 'hot_calibration_drift', 'fdai_installation_acts', 'fdai_installation_roles') THEN 'notice' \
+    WHEN kind IN ('service_health_advisory', 'hot_calibration_drift', 'fdai_installation_acts', 'fdai_installation_changes', \
+      'fdai_installation_roles', 'fdai_installation_update') THEN 'notice' \
     WHEN kind LIKE 'fdai.mon.%' OR kind LIKE '%security%' OR kind IN ('activity_threat_hit', \
-      'unauthorized_change', 'shield_attack_path', 'access_denied') THEN 'security_sign' \
+      'unauthorized_change', 'shield_attack_path', 'access_denied', 'fdai_installation_downgrade') THEN 'security_sign' \
     ELSE 'anomaly'";
 
 /// Predicate for a stored alert about security that repeats no finding. Capacity and health alerts

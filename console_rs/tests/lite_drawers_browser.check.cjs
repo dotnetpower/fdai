@@ -184,6 +184,11 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
         mark = await page.evaluate(markItem, want).catch(() => null);
       }
       if (!mark) continue;
+      // A list that was drawn again just now is translated a moment later. A row that stays Korean is still read as it is.
+      for (let i = 0; i < 12 && opts.lang === "en" && /[가-힣]/.test(mark.row); i += 1) {
+        await page.waitForTimeout(100);
+        mark = (await page.evaluate(markItem, want).catch(() => null)) || mark;
+      }
       const item = { ...want, row: mark.row };
       const before = await page.evaluate(readPanels, want);
       const beforeMain = await page.evaluate(MAIN_TEXT);

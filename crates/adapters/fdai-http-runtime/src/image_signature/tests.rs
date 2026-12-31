@@ -217,3 +217,71 @@ async fn only_releases_with_signed_images_are_checked() -> Result<(), String> {
     assert!(wrong.is_err_and(|error| error.contains("was refused")));
     Ok(())
 }
+
+/// `fdai-core-control-plane` of release 0.7.24 as the public registry has it.
+const RELEASE: &str = include_str!("test_release.json");
+
+fn release(field: &str) -> String {
+    let release: Value = serde_json::from_str(RELEASE).unwrap_or_default();
+    release.get(field).and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+/// A registry with this release. It asks for a sign-in, and `from` in the image settings reads `to`.
+async fn own_registry(from: &'static str, to: &'static str) -> Result<String, String> {
+    let listener = crate::tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+    let host = listener.local_addr().map_err(|e| e.to_string())?.to_string();
+    let answer = move |headers: crate::axum::http::HeaderMap, Path((kind, name)): Path<(String, String)>| async move {
+        if headers.get("authorization").is_none_or(|value| value != "Bearer t") {
+            return (StatusCode::UNAUTHORIZED, String::new());
+        }
+        let signature = release("signature");
+        let body = match (kind.as_str(), name.as_str()) {
+            ("referrers", name) if name == release("digest") => {
+                format!(r#"{{"manifests":[{{"artifactType":"{BUNDLE_TYPE}.v0.3+json","digest":"{signature}"}}]}}"#)
+            }
+            ("referrers", _) => String::from(r#"{"manifests":[]}"#),
+            ("manifests", name) if name == signature => release("signature_manifest"),
+            ("manifests", name) if name == release("digest") || name.starts_with("0.7.") => release("manifest"),
+            ("manifests", _) => return (StatusCode::NOT_FOUND, String::new()),
+            (_, name) if release("manifest").contains(name) => release("settings").replace(from, to),
+            _ => release("bundle"),
+        };
+        (StatusCode::OK, body)
+    };
+    let app = Router::new().route("/v2/core/{kind}/{name}", get(answer));
+    crate::tokio::spawn(async move { crate::axum::serve(listener, app).await });
+    Ok(host)
+}
+
+#[tokio::test]
+async fn the_version_of_an_image_comes_from_what_was_signed() -> Result<(), String> {
+    let host = own_registry("", "").await?;
+    let digest = release("digest");
+    let read = |image: &'static str, signer: &'static str| {
+        let (host, digest) = (host.clone(), digest.clone());
+        async move { signed_version((&host, "core", if image.is_empty() { &digest } else { image }), "t", signer).await }
+    };
+    assert_eq!(read("", RELEASE_SIGNER).await, Ok(Some([0, 7, 24])));
+    assert_eq!(read("0.7.24", RELEASE_SIGNER).await, Ok(Some([0, 7, 24])));
+    assert_eq!(read("0.7.25", RELEASE_SIGNER).await, Ok(None), "a tag that was moved to another release");
+    assert_eq!(read("latest", RELEASE_SIGNER).await, Err(SignatureError::Missing));
+    assert!(matches!(read(OTHER_IMAGE, RELEASE_SIGNER).await, Err(SignatureError::Missing)));
+    assert!(matches!(read("", "https://github.com/someone/fdai").await, Err(SignatureError::Invalid(_))));
+    assert!(matches!(read("a/../b", RELEASE_SIGNER).await, Err(SignatureError::Invalid(_))));
+    let closed = signed_version((&host, "core", &digest), "other", RELEASE_SIGNER).await;
+    assert!(matches!(closed, Err(SignatureError::Unreachable(..))), "{closed:?}");
+    // The statement was changed after the signature.
+    let host = own_registry("0.7.24", "0.7.99").await?;
+    let changed = signed_version((&host, "core", &digest), "t", RELEASE_SIGNER).await;
+    assert!(matches!(changed, Err(SignatureError::Invalid(_))), "{changed:?}");
+    Ok(())
+}
+
+#[test]
+fn only_a_release_number_is_a_version() {
+    assert_eq!(release_version("0.7.24"), Some([0, 7, 24]));
+    assert!(release_version("0.7.9") < release_version("0.7.10"));
+    for text in ["", "latest", "0.0.0", "0.0.0-ci", "0.7", "0.7.24.1", "0.7.24-rc.1", "v0.7.24", "0.7.+4", "0..4", "0.7.9999999999"] {
+        assert_eq!(release_version(text), None, "{text}");
+    }
+}

@@ -1930,6 +1930,7 @@ pub(super) async fn send_arm_json(
             .body(Full::new(payload.clone()))
             .map_err(|e| format!("failed to build ARM request: {e}"))?;
 
+        crate::activity_log_pace::take_turn(url).await;
         let resp = tokio::time::timeout(ARM_REQUEST_TIMEOUT, client.request(req))
             .await
             .map_err(|_| String::from("ARM request timed out"))?
@@ -1956,6 +1957,9 @@ pub(super) async fn send_arm_json(
                 .map_err(|e| format!("ARM JSON decode error: {e}"));
         }
         let code = status.as_u16();
+        if code == 429 {
+            crate::activity_log_pace::was_refused(url);
+        }
         if crate::azure_log_observer_telemetry::is_retryable_azure_status(code)
             && attempt + 1 < crate::azure_log_observer_telemetry::MAX_AZURE_HTTP_ATTEMPTS
         {
