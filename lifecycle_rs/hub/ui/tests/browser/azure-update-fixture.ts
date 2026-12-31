@@ -187,7 +187,7 @@ export async function serveUpdateHub(page: Page, locale: "en" | "ko" = "en"): Pr
     }
     if (path === "/v1/azure-installations/update/abort") return hub.onAbort();
     if ((path === "/v1/azure-installations/update" || path === "/v1/azure-installations/update/dry-run") && method === "POST") {
-      const started = hub.onStart(path.endsWith("/dry-run"));
+      const started = hub.onStart((route.request().postDataJSON() as { dry_run: boolean }).dry_run);
       if ("status" in started && "json" in started) return started as { status: number; json: unknown };
       hub.job = started as ReturnType<typeof updateJob>;
       return { json: hub.job };

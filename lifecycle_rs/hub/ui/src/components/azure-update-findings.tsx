@@ -35,6 +35,8 @@ const CHANGE_TEXT: Readonly<Record<string, Text>> = {
   route_detached: ["The route table was removed from the subnet", "서브넷에서 라우팅 테이블이 분리됨"],
   route_changed: ["The default route has another next hop", "기본 경로의 다음 홉이 바뀜"],
   endpoint_disconnected: ["The private endpoint is not connected", "프라이빗 엔드포인트가 연결되지 않음"],
+  firewall_stopped: ["The firewall that every connection of FDAI goes through does not run", "FDAI의 모든 연결이 거치는 방화벽이 꺼져 있음"],
+  firewall_unknown: ["Could not find out whether the firewall runs", "방화벽이 켜져 있는지 확인 못 함"],
   lock_readonly: ["A read-only lock blocks every change", "읽기 전용 잠금이 모든 변경을 막음"],
   no_baseline: [
     "No record of the last installation or update exists. Changed settings cannot be found this time; this update writes the record for the next one.",
@@ -145,12 +147,28 @@ function stopCount(job: AzureDirectUpdateJob): number {
 
 /** Why a check or an update failed, in one or two sentences. The heading beside it says that it failed. */
 export function failureCause(job: AzureDirectUpdateJob, locale: Locale): string {
+  if ((job.manual_changes ?? []).some((c) => c.decision === "stop" && c.code === "firewall_stopped")) {
+    return tr(
+      locale,
+      "The firewall does not run, so the apps could not get their new images. Start it with the command below, wait two minutes, then run the dry run again.",
+      "방화벽이 꺼져 있어 앱이 새 이미지를 받을 수 없습니다. 아래 명령으로 켜고 2분 뒤 드라이런을 다시 실행하세요.",
+    );
+  }
+  if (job.pull?.result === "failed") {
+    return job.pull.reason === "pull"
+      ? tr(
+          locale,
+          `Azure could not get an image through the network of the apps${job.pull.firewall ? ` (firewall ${job.pull.firewall})` : ""}.`,
+          `앱 네트워크에서 이미지를 받지 못했습니다${job.pull.firewall ? ` (방화벽 ${job.pull.firewall})` : ""}.`,
+        )
+      : tr(locale, "Azure did not run the test job in the network of the apps. The log says why.", "앱 네트워크에서 시험 작업을 실행하지 못했습니다. 이유는 로그에 있습니다.");
+  }
   const stops = job.error_code === "update_guard_blocked" ? stopCount(job) : 0;
   if (stops > 0) {
     return tr(
       locale,
-      `${stops} change(s) made by hand would make the update fail. Repair them, then check again.`,
-      `직접 바꾼 항목 ${stops}건 때문에 업데이트가 실패할 수 있어 멈췄습니다. 고친 뒤 다시 점검하세요.`,
+      `${stops} change(s) made by hand would make the update fail. Repair them, then run the dry run again.`,
+      `직접 바꾼 항목 ${stops}건 때문에 업데이트가 실패할 수 있어 멈췄습니다. 고친 뒤 드라이런을 다시 실행하세요.`,
     );
   }
   const database = databaseCause(job, locale);

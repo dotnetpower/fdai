@@ -41,7 +41,7 @@ fn legacy_stage(id: &str) -> Option<(&'static str, usize)> {
     Some(match id {
         "inspect" => ("discover", 1),
         "release" => ("resolve", 2),
-        "plan" => ("plan", 3),
+        "plan" | "network" => ("plan", 3),
         "images" => ("import", 4),
         "database" => ("migrate", 5),
         "rollout" => ("rollout", 6),

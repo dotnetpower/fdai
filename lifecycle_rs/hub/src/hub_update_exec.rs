@@ -45,6 +45,9 @@ const EMBEDDED_EDITION_LIB: &str = include_str!("../../../scripts/deployment/azu
 pub const EMBEDDED_DATABASE_UPDATE_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/database-update.sh");
 
+/// Tries whether the apps can get images through their network; sourced as `lib/pull-check.sh`.
+const EMBEDDED_PULL_CHECK_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/pull-check.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -112,6 +115,7 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("ai-model.sh", EMBEDDED_AI_MODEL_LIB),
             ("database-guard.sh", EMBEDDED_DATABASE_GUARD_LIB),
             ("database-update.sh", EMBEDDED_DATABASE_UPDATE_LIB),
+            ("pull-check.sh", EMBEDDED_PULL_CHECK_LIB),
             ("edition.sh", EMBEDDED_EDITION_LIB),
         ] {
             let mut lib_opts = fs::OpenOptions::new();

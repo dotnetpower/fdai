@@ -40,7 +40,7 @@
 #     [--allow-skew] \
 #     [--accept-network-changes] \
 #     [--pre-migration-dump] \
-#     [--check-database] [--accept-database-changes] [--without-database-backup] [--grow-database-disk <GiB>] \
+#     [--check-pull] [--check-database] [--accept-database-changes] [--without-database-backup] [--grow-database-disk <GiB>] \
 #     [--installation-report on|off] \
 #     [--dry-run] \
 #     [--yes|-y]
@@ -95,6 +95,12 @@
 # the removal. --grow-database-disk enlarges the disk of Azure Database for PostgreSQL, which cannot shrink again.
 # A database in the installation itself is backed up into its volume first (fdai-pre-update.dump).
 #
+# Network of the apps: --check-pull with --dry-run starts one small job in the environment of the apps, with an image that
+# runs there now, and deletes it again. It shows whether Azure can sign in and get an image through the firewall, and
+# tries the addresses several times. The result is FDAI_PULL_JSON={...}; "not_checked" means that nothing tried it. An
+# update tries every new image this way before it changes the database. A stopped firewall ends both with exit code 3.
+# On AKS neither runs.
+#
 # A stopped AKS cluster ends the run with exit code 2 and prints the command that starts it.
 #
 # Exit codes: 0 ok, 1 failure (auto-rolled back), 2 usage/precondition, 3 guard (downgrade /
@@ -126,6 +132,8 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/manual-changes.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/private-endpoint.sh"
 # shellcheck source=lib/ai-model.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/ai-model.sh"
+# shellcheck source=lib/pull-check.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/pull-check.sh"
 # shellcheck source=lib/database-update.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/database-update.sh"
 # shellcheck source=lib/edition.sh
@@ -169,6 +177,7 @@ ALLOW_SKEW=0
 ACCEPT_NETWORK_CHANGES=0
 PRE_MIGRATION_DUMP=0
 CHECK_DATABASE=0
+CHECK_PULL=0
 ACCEPT_DATABASE_CHANGES=0
 WITHOUT_DATABASE_BACKUP=0
 GROW_DATABASE_DISK=""
@@ -202,6 +211,8 @@ cleanup() {
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
+  # The job of the pull check holds nothing, so it goes in every case.
+  [[ "${#PULL_CLEANUP[@]}" -eq 0 ]] || "${PULL_CLEANUP[@]}"
   if [[ "$rc" -ge 130 && "${#DB_CHECK_JOB_DELETE[@]}" -gt 0 ]]; then "${DB_CHECK_JOB_DELETE[@]}" </dev/null >/dev/null 2>&1 || true; fi
   fdai_release_install_lock
   exit "$rc"
@@ -261,6 +272,7 @@ while [[ $# -gt 0 ]]; do
     --accept-network-changes) ACCEPT_NETWORK_CHANGES=1; shift ;;
     --pre-migration-dump) PRE_MIGRATION_DUMP=1; shift ;;
     --check-database) CHECK_DATABASE=1; shift ;;
+    --check-pull) CHECK_PULL=1; shift ;;
     --accept-database-changes) ACCEPT_DATABASE_CHANGES=1; shift ;;
     --without-database-backup) WITHOUT_DATABASE_BACKUP=1; shift ;;
     --grow-database-disk) require_opt_arg "$1" "$#"; GROW_DATABASE_DISK="$2"; shift 2 ;;
@@ -286,6 +298,10 @@ if [[ ! "$AI_MODEL_MODE" =~ ^(|auto|existing)$ ]]; then
   exit 2
 fi
 
+if [[ "$CHECK_PULL" -eq 1 && "$DRY_RUN" -ne 1 ]]; then
+  echo "ERROR: --check-pull belongs to --dry-run. An update always tries whether the apps can get the new images." >&2
+  exit 2
+fi
 if [[ "$CHECK_DATABASE" -eq 1 && ( "$DRY_RUN" -ne 1 || "$SKIP_MIGRATIONS" -eq 1 ) ]]; then
   echo "ERROR: --check-database belongs to --dry-run and needs the migrations. An update always checks the database." >&2
   exit 2
@@ -2230,12 +2246,13 @@ inspect_manual_changes() {
   fi
   [[ "$WORKLOAD_SUBNET_ID" == /subscriptions/*/subnets/* ]] || WORKLOAD_SUBNET_ID=""
   fdai_mc_inspect_network "$WORKLOAD_SUBNET_ID" "${record:-"{}"}"
+  fdai_mc_inspect_firewall
   fdai_mc_inspect_group "$SUB_ID" "$RG" "$group_tags"
   if [[ "$ACCEPT_NETWORK_CHANGES" -eq 1 ]]; then
     for row in "${FDAI_MANUAL_CHANGES[@]}"; do
       code="$(jq -r .code <<<"$row")"
       case "$code" in
-        route_*|peering_*|endpoint_*) row="$(jq -c '.decision = "keep"' <<<"$row")" ;;
+        route_*|peering_*|endpoint_*|firewall_stopped) row="$(jq -c '.decision = "keep"' <<<"$row")" ;;
       esac
       kept+=("$row")
     done
@@ -2414,6 +2431,10 @@ fi
 
 _stops="$(fdai_mc_count stop)"
 if [[ "$_stops" != "0" ]]; then
+  if [[ "${FDAI_MANUAL_CHANGES[*]}" == *'"firewall_stopped"'* ]]; then
+    echo "ERROR: the firewall ${MC_NET_HOP} does not run, so the update cannot get its images. Nothing was changed. Start it as the plan shows, wait two minutes, then start again." >&2
+    exit 3
+  fi
   echo "ERROR: ${_stops} change(s) made by hand would make this update fail, so nothing was changed. Repair what the plan marks with STOP, then start the update again." >&2
   if [[ "$(printf '%s\n' "${FDAI_MANUAL_CHANGES[@]}" | jq -s 'any(.[]; .decision == "stop" and (.code | test("^(route|peering|endpoint)_")))')" == "true" ]]; then
     echo "       If the network was changed on purpose, run the update with --accept-network-changes." >&2
@@ -2573,6 +2594,29 @@ stopped_database_app() {
   done
 }
 
+# The image that runs now is in the registry already, so the check copies nothing. The Console image holds curl.
+preview_pull() {
+  local comp image=""
+  if [[ "$CHECK_PULL" -ne 1 || "$RUNTIME" != "aca" ]]; then
+    fdai_pull_report not_checked "$([[ "$RUNTIME" == "aca" ]] && echo not_asked || echo runtime)"
+    return 0
+  fi
+  for comp in "${!T_COMP[@]}"; do
+    [[ "${T_COMP[$comp]}" != "console-v1" ]] || image="${T_CUR_IMG[$comp]}"
+  done
+  if [[ -z "$image" ]] || ! fdai_pull_possible "$image"; then
+    fdai_pull_report not_checked no_image
+    return 0
+  fi
+  update_stage network
+  echo "[update-console-azure] Trying whether the apps can get an image through their network. The test job is deleted afterwards."
+  if ! fdai_pull_check run "$image"; then
+    echo "ERROR: the update would fail, because Azure could not get an image through the network of the apps. Nothing was changed." >&2
+    exit 3
+  fi
+  update_stage ""
+}
+
 # The preview has read what Azure knows about the disk. The check runs only when a person asked for it.
 preview_database() {
   local host dsn stopped start
@@ -2719,7 +2763,7 @@ record_db_restore_point() {
 # route to a firewall this is the usual cause, so name the address in words that the Lifecycle Hub lists.
 refused_pull_host() { # refused_pull_host <what Azure said>: prints the address, or fails for another cause
   [[ "$RUNTIME" == "aca" && -n "${MC_NET_HOP:-}" ]] || return 1
-  grep -qiE 'unable to pull image|required network access being blocked|operation expired' <<<"$1" || return 1
+  grep -qiE "$FDAI_PULL_REFUSED" <<<"$1" || return 1
   local host="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
   host="${host#https://}"
   printf '%s' "${host%%/*}"
@@ -2729,6 +2773,40 @@ print_refused_pull() { # print_refused_pull <what Azure said>
   local host
   host="$(refused_pull_host "$1")" || return 0
   echo "ERROR: Azure Container Apps could not pull the image, most likely because it failed to connect to ${host} through the firewall ${MC_NET_HOP}. Allow TCP 443 to this address from the FDAI network." >&2
+}
+
+# aca_put_job <name> <ARM body>: creates a manual job and sets JOB_PROV, JOB_ERROR and JOB_ATTEMPTS. The body reaches
+# Azure via stdin, because it can hold a secret.
+# Azure checks the image when it creates the job, and a closed registry can refuse single pulls while its
+# private address is not known everywhere. The job has not started yet, so sending it again is safe.
+JOB_PROV="" JOB_ERROR="" JOB_ATTEMPTS=0
+aca_put_job() {
+  local name="$1" body="$2" attempt refused_host
+  for attempt in 1 2 3 4 5; do
+    JOB_PROV="Failed" JOB_ATTEMPTS="$attempt"
+    if JOB_ERROR="$(printf '%s' "$body" | az rest --method PUT \
+      --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${name}?api-version=2024-03-01" \
+      --headers "Content-Type=application/json" --body @/dev/stdin -o none 2>&1)"; then
+      JOB_ERROR=""
+      for _ in $(seq 1 20); do
+        JOB_PROV="$(az containerapp job show -g "$RG" -n "$name" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+        [[ "$JOB_PROV" == "Succeeded" || "$JOB_PROV" == "Failed" || "$JOB_PROV" == "Canceled" ]] && break
+        sleep 3
+      done
+      [[ "$JOB_PROV" == "Failed" ]] || break
+    elif ! fdai_az_error_is_transient "$JOB_ERROR"; then
+      break
+    fi
+    # Azure waits minutes before it reports this timeout. Once more finds a short cut; a closed firewall stays closed.
+    [[ "$attempt" -lt 5 && ( "$attempt" -lt 2 || "$JOB_ERROR" != *WebhookValidationTimeout* ) ]] || break
+    if refused_host="$(refused_pull_host "$JOB_ERROR")"; then
+      refused_host="the firewall ${MC_NET_HOP} may block ${refused_host}, or the private registry address may still be spreading"
+    else
+      refused_host="the private registry address may still be spreading"
+    fi
+    echo "[update-console-azure] Azure did not accept '${name}' yet (attempt ${attempt}/5; ${refused_host}) - sending it again..." >&2
+    sleep "${FDAI_ACA_RETRY_DELAY:-15}"
+  done
 }
 
 run_aca_migration_job() {
@@ -2818,38 +2896,12 @@ run_aca_migration_job() {
     }' | fdai_pg_tls_aca_mount "$pg_ca")"
   unset db_url
 
-  # Azure checks the image when it creates the job, and a closed registry can refuse single pulls while its
-  # private address is not known everywhere. The job has not started yet, so sending it again is safe.
-  local job_prov="" put_err="" attempt refused_host
-  for attempt in 1 2 3 4 5; do
-    job_prov="Failed"
-    if put_err="$(printf '%s' "$job_body" | az rest --method PUT \
-      --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
-      --headers "Content-Type=application/json" --body @/dev/stdin -o none 2>&1)"; then
-      put_err=""
-      for _ in $(seq 1 20); do
-        job_prov="$(az containerapp job show -g "$RG" -n "$job_name" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
-        [[ "$job_prov" == "Succeeded" || "$job_prov" == "Failed" || "$job_prov" == "Canceled" ]] && break
-        sleep 3
-      done
-      [[ "$job_prov" == "Failed" ]] || break
-    elif ! fdai_az_error_is_transient "$put_err"; then
-      break
-    fi
-    [[ "$attempt" -lt 5 ]] || break
-    if refused_host="$(refused_pull_host "$put_err")"; then
-      refused_host="the firewall ${MC_NET_HOP} may block ${refused_host}, or the private registry address may still be spreading"
-    else
-      refused_host="the private registry address may still be spreading"
-    fi
-    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; ${refused_host}) - sending it again..." >&2
-    sleep "${FDAI_ACA_RETRY_DELAY:-15}"
-  done
+  aca_put_job "$job_name" "$job_body"
   unset job_body
-  print_refused_pull "$put_err"
-  [[ -z "$put_err" ]] || printf '%s\n' "${put_err:0:900}" >&2
-  if [[ "$job_prov" != "Succeeded" ]]; then
-    echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
+  print_refused_pull "$JOB_ERROR"
+  [[ -z "$JOB_ERROR" ]] || printf '%s\n' "${JOB_ERROR:0:900}" >&2
+  if [[ "$JOB_PROV" != "Succeeded" ]]; then
+    echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${JOB_PROV}). Aborting before workload rollout." >&2
     az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
       || echo "[update-console-azure] WARN: could not delete un-started migration job '${job_name}'." >&2
     exit 1
@@ -3059,9 +3111,12 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$EDITION_PENDING" -eq 1 ]]; then echo "edition change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$AI_MODEL_PENDING" -eq 1 ]]; then echo "AI model"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
+    preview_pull
     preview_database
     if [[ "$CHECK_DATABASE" -eq 1 && -n "$MIGRATOR_IMAGE_REF" ]]; then
       echo "[update-console-azure] DRY-RUN complete, including the database check. No app and no stored data was changed; the registry keeps the migrator image that the update needs."
+    elif [[ "$CHECK_PULL" -eq 1 && "$RUNTIME" == "aca" ]]; then
+      echo "[update-console-azure] DRY-RUN complete, including the network of the apps. No app and no stored data was changed; the job of the check was deleted."
     else
       echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
     fi
@@ -3207,6 +3262,17 @@ elif [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
 else
   # Direct anonymous pull mode
   [[ "$SKIP_MIGRATIONS" -eq 1 ]] || prepare_migrator_image
+fi
+
+# A database that changed before the apps can get their images would leave old apps on a new structure.
+if [[ "$RUNTIME" == "aca" && "$ALL_ALREADY_CURRENT" -eq 0 ]]; then
+  PULL_IMAGES=()
+  for _i in "${!T_COMP[@]}"; do PULL_IMAGES+=("${T_TGT_IMG[$_i]}"); done
+  [[ -z "$MIGRATOR_IMAGE_REF" || "$SKIP_MIGRATIONS" -eq 1 ]] || PULL_IMAGES+=("$MIGRATOR_IMAGE_REF")
+  if fdai_pull_possible "${PULL_IMAGES[0]}" && ! fdai_pull_check images "${PULL_IMAGES[@]}"; then
+    echo "ERROR: Azure could not get the new images through the network of the apps. No app and no database was changed." >&2
+    exit 1
+  fi
 fi
 
 update_stage database

@@ -20,7 +20,7 @@ import { tr } from "../locale";
 import { startSequentialPoller } from "../polling";
 import { compareSemver } from "../release-order";
 import { catalogPath } from "../router";
-import { CHECK_STAGES, LIVE_STAGES, showsJob, usualMinutes, versionKo } from "../update-progress";
+import { CHECK_STAGES, LIVE_STAGES, NETWORK_CHECK_STAGES, showsJob, usualMinutes, versionKo } from "../update-progress";
 import { restoreReviewed, storeReviewed, type ReviewedDryRun } from "./azure-update-reviewed";
 import { formatTimestamp } from "../format";
 import { Link } from "./link";
@@ -29,6 +29,7 @@ import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure
 import { AzureVulnerabilityData } from "./azure-vulnerability-data";
 import { EditionChoice } from "./azure-update-edition";
 import { UpdateDatabase } from "./azure-update-database";
+import { UpdateNetwork } from "./azure-update-network";
 import { editionChange, editionFact } from "../update-edition";
 import { databaseDecision } from "../update-database";
 import { AzureUpdateDiagram, type ResourcesState } from "./azure-update-diagram";
@@ -397,7 +398,7 @@ export type DirectUpdateErrorKind = "live-disabled" | "catalog-trust" | "approve
 export function classifyDirectUpdateError(err: unknown): DirectUpdateErrorKind {
   if (err instanceof HubApiError && err.reasonCode === "live_execute_not_enabled") return "live-disabled";
   if (err instanceof HubApiError && err.reasonCode === "catalog_trust_not_configured") return "catalog-trust";
-  // Any other 403 (including on a dry-run preview) means the operator lacks the Approver role.
+  // Any other 403 (including on a dry run) means the operator lacks the Approver role.
   if (isApproverRequired(err)) return "approver-required";
   return "other";
 }
@@ -861,8 +862,8 @@ export function AzureDirectUpdatePanel({
       setErrorMsg(
         tr(
           locale,
-          `This Hub is connected to ${releaseHubUrl} and has no public key to check its signature. You don't create the key: that Release Hub shows it on its Trust page. Register it here once, then check again.`,
-          `이 Hub는 ${releaseHubUrl}에 연결되어 있는데 그 서명을 확인할 공개 키가 없습니다. 키를 새로 만들 필요는 없습니다. 해당 Release Hub의 신뢰 · 이력 화면에 표시된 키를 여기에 한 번만 등록한 뒤 다시 점검하세요.`,
+          `This Hub is connected to ${releaseHubUrl} and has no public key to check its signature. You don't create the key: that Release Hub shows it on its Trust page. Register it here once, then run the dry run again.`,
+          `이 Hub는 ${releaseHubUrl}에 연결되어 있는데 그 서명을 확인할 공개 키가 없습니다. 키를 새로 만들 필요는 없습니다. 해당 Release Hub의 신뢰 · 이력 화면에 표시된 키를 여기에 한 번만 등록한 뒤 드라이런을 다시 실행하세요.`,
         ),
       );
       setCliFallback(fallback);
@@ -870,8 +871,8 @@ export function AzureDirectUpdatePanel({
       setErrorMsg(
         tr(
           locale,
-          `Azure updates, including the check, require the Approver role (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Ask an Approver to run it, or run the CLI below with your own Azure permissions.`,
-          `Azure 업데이트는 점검을 포함해 Approver 역할이 필요합니다 (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Approver에게 실행을 요청하거나 본인 Azure 권한으로 아래 CLI를 실행하세요.`,
+          `Azure updates, including the dry run, require the Approver role (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Ask an Approver to run it, or run the CLI below with your own Azure permissions.`,
+          `Azure 업데이트는 드라이런을 포함해 Approver 역할이 필요합니다 (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Approver에게 실행을 요청하거나 본인 Azure 권한으로 아래 CLI를 실행하세요.`,
         ),
       );
       setCliFallback(fallback);
@@ -892,7 +893,14 @@ export function AzureDirectUpdatePanel({
     setCliFallback("");
     setCatalogTrustMissing(false);
     try {
-      const started = await hubApi.startAzureDirectUpdate(body);
+      // Without `check_pull` the dry run would only read, and a closed firewall would first show in the update.
+      const started = body.dry_run && localExecuteEnabled
+        ? await hubApi.startAzureDirectUpdate({ ...body, check_pull: true }).catch((err: unknown) => {
+          // A person who may not change Azure still gets the dry run that only reads.
+          if (err instanceof HubApiError && err.status === 403) return hubApi.startAzureDirectUpdate(body);
+          throw err;
+        })
+        : await hubApi.startAzureDirectUpdate(body);
       setJob(started);
       setLeftJobId("");
       setLastRequest(body);
@@ -1079,7 +1087,7 @@ export function AzureDirectUpdatePanel({
   );
   const checkAgain = (primary: boolean) => (
     <button type="button" class={`btn ${primary ? "primary" : ""}`} disabled={starting} onClick={() => void handleCheckAgain()}>
-      {starting ? tr(locale, "Starting...", "시작 중...") : tr(locale, "Check again", "다시 점검")}
+      {starting ? tr(locale, "Starting...", "시작 중...") : tr(locale, "Run the dry run again", "드라이런 다시 실행")}
     </button>
   );
 
@@ -1105,7 +1113,7 @@ export function AzureDirectUpdatePanel({
               <div class="banner warn" role="alertdialog" aria-labelledby="lc-abort-confirm-title">
                 <strong id="lc-abort-confirm-title">
                   {shown.dry_run
-                    ? tr(locale, "Stop the check?", "점검을 멈출까요?")
+                    ? tr(locale, "Stop the dry run?", "드라이런을 멈출까요?")
                     : tr(locale, `Stop the update during "${abortInfo.stage.en}"?`, `"${abortInfo.stage.ko}" 단계에서 업데이트를 멈출까요?`)}
                 </strong>
                 {!shown.dry_run && (
@@ -1240,6 +1248,8 @@ export function AzureDirectUpdatePanel({
             </div>
           </section>
         )}
+
+        {!isRunning && <UpdateNetwork job={shown} locale={locale} />}
 
         {!isRunning && (
           <UpdateDatabase
@@ -1399,19 +1409,25 @@ export function AzureDirectUpdatePanel({
               disabled={starting || isRunning || installationsPending || !resourceGroup.trim()}
               onClick={() => void handleCheck()}
             >
-              {starting ? tr(locale, "Starting...", "시작 중...") : tr(locale, "Start the check", "점검 시작")}
+              {starting ? tr(locale, "Starting...", "시작 중...") : tr(locale, "Start the dry run", "드라이런 시작")}
             </button>
             {earlierCheck && (
               <button type="button" class="btn" onClick={() => setLeftJobId("")}>
-                {tr(locale, "Back to the result of the check", "점검 결과로 돌아가기")}
+                {tr(locale, "Back to the result of the dry run", "드라이런 결과로 돌아가기")}
               </button>
             )}
             <span class="soft">
-              {tr(
-                locale,
-                `About ${usualMinutes(CHECK_STAGES)} min. The check changes nothing.`,
-                `약 ${usualMinutes(CHECK_STAGES)}분. 점검은 아무것도 바꾸지 않습니다.`,
-              )}
+              {localExecuteEnabled
+                ? tr(
+                    locale,
+                    `About ${usualMinutes(NETWORK_CHECK_STAGES)} min. A dry run changes no app and no data. A small test job runs in the network of FDAI and is deleted at the end.`,
+                    `약 ${usualMinutes(NETWORK_CHECK_STAGES)}분. 실제로 바꾸지 않고 미리 확인합니다. FDAI와 같은 네트워크에 작은 시험 작업을 잠시 만들고, 끝나면 지웁니다.`,
+                  )
+                : tr(
+                    locale,
+                    `About ${usualMinutes(CHECK_STAGES)} min. A dry run changes nothing.`,
+                    `약 ${usualMinutes(CHECK_STAGES)}분. 실제로 바꾸지 않고 미리 확인합니다.`,
+                  )}
             </span>
           </div>
         </section>
@@ -1572,7 +1588,7 @@ export function AzureDirectUpdatePanel({
         <div class="lc-last-run">
           <p class="note">
             {tr(locale, "Last run", "마지막 실행")}: <span class="mono">{lastRun.resource_group}</span> ·{" "}
-            {lastRun.dry_run ? tr(locale, "Check", "점검") : tr(locale, "Update", "업데이트")} ·{" "}
+            {lastRun.dry_run ? tr(locale, "Dry run", "드라이런") : tr(locale, "Update", "업데이트")} ·{" "}
             {formatTimestamp(lastRun.started_at, undefined, locale)}
           </p>
           <div class="acts acts-gap-sm">

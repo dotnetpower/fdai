@@ -52,7 +52,7 @@ describe("database part of an update", () => {
   it("offers a decision only where a person can decide", () => {
     const blocked = (over: Partial<AzureUpdateDatabase>) => databaseDecision({ database: db({ result: "blocked", ...over }) }, "ko");
     expect(blocked({ reason: "needs_consent", removes: [{ table: "a", how: "drop" }] })?.change).toEqual({ accept_database_changes: true });
-    expect(blocked({ reason: "disk", grow_to_gb: 128 })).toMatchObject({ label: "디스크를 128 GB로 늘려 다시 점검", change: { grow_database_disk: 128 } });
+    expect(blocked({ reason: "disk", grow_to_gb: 128 })).toMatchObject({ label: "디스크를 128 GB로 늘려 드라이런 다시 실행", change: { grow_database_disk: 128 } });
     expect(blocked({ reason: "disk" })).toBeNull();
     expect(blocked({ reason: "no_backup", backup: "no_room" })?.change).toEqual({ without_database_backup: true });
     expect(blocked({ reason: "no_backup", backup: "no_room", removes: [{ table: "a", how: "drop" }] })).toBeNull();

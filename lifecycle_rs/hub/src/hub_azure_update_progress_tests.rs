@@ -154,6 +154,17 @@ fn the_database_result_and_its_progress_reach_the_page_and_not_the_log() {
 }
 
 #[test]
+fn the_network_check_reaches_the_page_and_not_the_log() {
+    let mut j = job();
+    feed(&mut j, &[
+        r#"FDAI_PULL_JSON={"result":"unstable","reason":"","attempts":6,"hosts":[{"host":"management.azure.com","ok":4,"tries":6}]}"#,
+        "FDAI_PULL_JSON=not json",
+    ]);
+    assert_eq!(j.pull.as_ref().and_then(|p| p["result"].as_str()), Some("unstable"));
+    assert!(j.logs.is_empty());
+}
+
+#[test]
 fn planned_services_outlive_the_log() {
     let mut j = job();
     feed(&mut j, &[

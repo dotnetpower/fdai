@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 193007c61ceba31f6504853c55bfdfc5713e932c
-translation_revised: 2026-12-30
+translation_source_sha: a5b0bbe444039427665a058297f95266cb73d2e0
+translation_revised: 2026-12-31
 ---
 
 # Lifecycle Hub 시작하기
@@ -809,11 +809,12 @@ in_db "dropdb -U $DB_USER fdai_restore_check"
 
 먼저 [설치 환경을 선택](#아래-명령을-실행할-설치-환경-선택)하세요.
 
-먼저 미리보기로 현재 버전과 최신 릴리스를 비교합니다. Azure는 변경하지 않습니다:
+먼저 드라이런을 실행합니다. 설치 환경을 바꾸지 않고 현재 버전과 최신 릴리스를 비교합니다. 앱의 네트워크까지
+시험하려면 `--check-pull`을 추가하세요([드라이런이 실제로 해 보는 것](#드라이런이-실제로-해-보는-것) 참고):
 
 ```bash
 fdai-hub update-console --resource-group "$FDAI_RG" \
-  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run --check-pull
 ```
 
 전체 업데이트를 **실제로 적용**합니다(DB 마이그레이션, core, operator, console-v1 순서):
@@ -967,9 +968,29 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko
 업데이트부터 찾을 수 있습니다. 네트워크를 일부러 바꿨다면 **버전과 옵션**에서 **네트워크가 바뀌었어도
 계속**을 켜거나 `--accept-network-changes`를 지정하세요.
 
+### 드라이런이 실제로 해 보는 것
+
+설치와 업데이트는 모두 **드라이런**으로 시작합니다. 드라이런은 설치 환경을 실제로 바꾸지 않고 미리 확인하는
+단계입니다. 설정만 읽어서는 방화벽이 꺼져 있는지 알 수 없으므로, 웹에서 시작한 업데이트 드라이런은 실제
+업데이트가 지나갈 길도 직접 시험합니다.
+
+| 확인 | 방법 |
+|------|------|
+| 방화벽 장비 | 앱의 트래픽이 연결된 네트워크의 주소로 나가면 그 주소를 쓰는 가상 머신이나 Azure Firewall을 찾습니다. 꺼져 있으면 아무것도 바꾸기 전에 멈추고 켜는 명령을 보여 줍니다. |
+| 로그인과 Azure 연결 | 앱과 같은 네트워크, 같은 관리 ID로 `caj-fdai-update-pull`이라는 임시 작업을 실행합니다. 현재 Console 이미지를 받고 Azure 로그인 주소와 관리 주소에 여섯 번씩 연결합니다. |
+| 새 이미지 | 실제 업데이트는 데이터베이스를 바꾸기 전에 새 이미지를 모두 Azure에 확인합니다. |
+
+임시 작업은 확인이 끝나면 바로 삭제합니다. 화면에는 다음 중 하나가 나옵니다.
+
+- **확인됨:** 모든 시도가 성공했습니다.
+- **가끔 끊김:** 일부 시도가 실패했습니다. 업데이트도 같은 이유로 실패할 수 있으니 방화벽을 먼저 살펴보세요.
+- **실패:** 성공한 시도가 없습니다. 막힌 주소와 방화벽을 알려 줍니다.
+- **확인 못 함:** 시험하지 못했으며 이유를 함께 보여 줍니다. 통과로 치지 않습니다. AKS이거나 현재 이미지를 작업으로
+  실행할 수 없는 설치 환경도 이 결과가 나옵니다.
+
 ### 업데이트 보고서 읽기
 
-웹에서 시작한 사전 점검과 실제 업데이트는 매번 Hub 상태 파일 옆의 `update-logs/`에 보고서와 전체 로그를
+웹에서 시작한 드라이런과 실제 업데이트는 매번 Hub 상태 파일 옆의 `update-logs/`에 보고서와 전체 로그를
 저장합니다. 보고서에는 버전, 선택한 옵션, 단계별 시간, 경고, 직접 바꾼 항목, 앱별 최종 상태, 실패 원인이
 있습니다. **보고서 내려받기**와 **전체 로그 내려받기**로 받을 수 있으며, Hub를 다시 시작한 뒤에도 받을 수
 있습니다. Hub를 실행하는 사용자만 파일을 읽을 수 있고, 비밀은 지워지며, 최근 40번의 실행을 보관합니다.
@@ -1003,7 +1024,7 @@ fdai-hub update-console --resource-group "$FDAI_RG" \
 }
 ```
 
-dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합니다.
+드라이런 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합니다.
 
 ### 업데이트 문제 해결
 
@@ -1013,7 +1034,9 @@ dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합�
 | `live_execute_not_enabled` (HTTP 403) | 웹 UI 실제 업데이트에는 `FDAI_BOOTSTRAP_EXECUTE=1`로 시작한 `fdai-hub`가 필요합니다. 다시 시작하거나 반환된 CLI 명령을 실행하세요. |
 | `catalog_trust_not_configured` (HTTP 409) | Hub에 카탈로그 신뢰/공개 키가 설정되지 않았습니다. Release Hub 연결 / 카탈로그 신뢰에서 설정하거나 CLI에서 `--hub-public-key`를 사용하세요. |
 | `Lifecycle Agent detected` (종료 코드 `3`) | Lifecycle Agent가 이 리소스 그룹을 조정(reconcile)하고 있어 수동 업데이트를 덮어쓸 수 있습니다. Lifecycle Hub로 릴리스를 실제 적용으로 전환하거나, 수동 업데이트가 의도된 경우 `--override-lifecycle-agent`를 지정하세요. |
-| `update_guard_blocked` (종료 코드 `3`): 직접 바꾼 항목 때문에 업데이트가 실패할 상황 | 아무것도 바꾸지 않았습니다. 계획에 나온 고치는 명령을 실행한 뒤 사전 점검을 다시 시작하세요. [직접 바꾼 항목](#직접-바꾼-항목)을 참고하세요. |
+| `update_guard_blocked` (종료 코드 `3`): 직접 바꾼 항목 때문에 업데이트가 실패할 상황 | 아무것도 바꾸지 않았습니다. 계획에 나온 고치는 명령을 실행한 뒤 드라이런을 다시 시작하세요. [직접 바꾼 항목](#직접-바꾼-항목)을 참고하세요. |
+| `update_guard_blocked` (종료 코드 `3`): 방화벽이 꺼져 있음 | 앱의 트래픽이 꺼진 장비로 나가고 있습니다. 야간 자동 종료가 흔한 원인입니다. 화면에 나온 명령으로 켠 뒤 드라이런을 다시 시작하세요. |
+| `WebhookValidationTimeout` | Azure가 제한 시간 안에 새 이미지를 확인하지 못했습니다. 방화벽이 꺼져 있거나 레지스트리 또는 로그인 주소를 막는 경우가 대부분입니다. 네트워크까지 확인하는 드라이런이 막힌 주소를 알려 줍니다. |
 | `update_guard_blocked` (종료 코드 `3`): `The database was not changed` | 데이터베이스가 준비되지 않았습니다. 변경이나 백업에 쓸 공간 부족, 새 규칙에 맞지 않는 데이터, 동의가 필요한 삭제, 아직 실행 중인 변경이 원인입니다. 화면과 로그에 원인이 나옵니다. [업데이트할 때 데이터베이스 처리](#업데이트할-때-데이터베이스-처리)를 참고하세요. |
 | `transient_in_progress`, `update_already_running` 또는 "another operation in progress" | 다른 업데이트나 Azure 작업이 아직 실행 중입니다. 해당 작업이 끝날 때까지 기다린 뒤(패널의 실행 중 작업 또는 `az containerapp revision list`로 확인) 업데이트를 재개하거나 다시 시도하세요. |
 

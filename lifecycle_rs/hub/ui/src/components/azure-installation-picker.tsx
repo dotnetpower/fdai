@@ -247,7 +247,7 @@ export function AzureInstallationPicker({
                       <Badge variant="mute">
                         {item.current_release
                           ? `v${item.current_release}`
-                          : tr(locale, "The check shows the version", "버전은 점검에서 확인")}
+                          : tr(locale, "The dry run shows the version", "버전은 드라이런에서 확인")}
                       </Badge>
                     )}
                   </span>

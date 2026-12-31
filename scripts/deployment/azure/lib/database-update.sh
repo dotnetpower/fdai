@@ -73,14 +73,14 @@ fdai_db_job_env() {
      {name: "FDAI_DB_FREE_MB", value: $free}, {name: "FDAI_DB_RESERVE_MB", value: $reserve}] | map(select(.value != ""))'
 }
 
-# fdai_db_aca_log <job> <execution> [tries]: sets DB_LOG to what the job printed. Azure shows it only after a
+# fdai_db_aca_log <job> <execution> [tries] [container] [text that ends the waiting]: sets DB_LOG to what the job printed. Azure shows it only after a
 # while, and a closed network can block the first of the two ways to read it.
 fdai_db_aca_log() {
-  local job="$1" exec="${2//[^a-zA-Z0-9_-]/}" tries="${3:-12}" i workspace="" q
+  local job="$1" exec="${2//[^a-zA-Z0-9_-]/}" tries="${3:-12}" container="${4:-pg-migrator}" mark="${5:-FDAI_DATABASE_JSON=}" i workspace="" q
   DB_LOG=""
   for ((i = 1; i <= tries; i++)); do
-    DB_LOG="$(az containerapp job logs show -g "$RG" -n "$job" --execution "$exec" --container pg-migrator --tail 100 --format text </dev/null 2>/dev/null || true)"
-    if [[ "$DB_LOG" != *FDAI_DATABASE_JSON=* ]]; then
+    DB_LOG="$(az containerapp job logs show -g "$RG" -n "$job" --execution "$exec" --container "$container" --tail 100 --format text </dev/null 2>/dev/null || true)"
+    if [[ "$DB_LOG" != *"$mark"* ]]; then
       [[ -n "$workspace" ]] || workspace="$(az containerapp env show --ids "$ACA_ENV_ID" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv </dev/null 2>/dev/null || true)"
       if [[ "$workspace" =~ ^[0-9a-fA-F-]{36}$ ]]; then
         q="ContainerAppConsoleLogs_CL | where TimeGenerated > ago(6h) and ContainerGroupName_s startswith '${exec}' | order by TimeGenerated desc | take 100 | order by TimeGenerated asc | project Log_s"
@@ -89,7 +89,7 @@ fdai_db_aca_log() {
         [[ -z "$q" ]] || DB_LOG="$q"
       fi
     fi
-    [[ "$DB_LOG" != *FDAI_DATABASE_JSON=* ]] || return 0
+    [[ "$DB_LOG" != *"$mark"* ]] || return 0
     [[ "$i" -ge "$tries" ]] || sleep "${FDAI_DB_LOG_DELAY:-10}"
   done
 }

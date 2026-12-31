@@ -28,10 +28,14 @@ export const LIVE_STAGES: readonly StageInfo[] = [
 /** A check stops after the plan and changes nothing. */
 export const CHECK_STAGES: readonly StageInfo[] = LIVE_STAGES.slice(0, 3);
 
+/** A job in the network of the apps gets an image. */
+const NETWORK_STAGE: StageInfo = { id: "network", en: "Try the network of the apps", ko: "앱 네트워크 시험", usual: 75 };
+export const NETWORK_CHECK_STAGES: readonly StageInfo[] = [...CHECK_STAGES, NETWORK_STAGE];
+
 /** A check that also tries the change in the database and undoes it. */
 export const DATABASE_CHECK_STAGES: readonly StageInfo[] = [
   ...CHECK_STAGES,
-  { id: "database", en: "Try the database change", ko: "데이터베이스 점검", usual: 90 },
+  { id: "database", en: "Try the database change", ko: "데이터베이스 변경 시험", usual: 90 },
 ];
 
 /** Stage names that a Hub used before the script announced its stages. */
@@ -54,9 +58,10 @@ function time(value: string | null | undefined): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run" | "check_database">): readonly StageInfo[] {
+export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run" | "check_database"> & { cli_command?: string }): readonly StageInfo[] {
   if (!job.dry_run) return LIVE_STAGES;
-  return job.check_database ? DATABASE_CHECK_STAGES : CHECK_STAGES;
+  const stages = job.check_database ? DATABASE_CHECK_STAGES : CHECK_STAGES;
+  return job.cli_command?.includes("--check-pull") ? [...stages.slice(0, 3), NETWORK_STAGE, ...stages.slice(3)] : stages;
 }
 
 /** Every stage of the run with its state. `now` is the clock of the Hub in milliseconds. */
@@ -154,6 +159,7 @@ const ACTIVITIES: readonly Activity[] = [
   [/Importing DB migrator/, "Copying the database tool image", "데이터베이스 도구 이미지 가져오는 중"],
   [/Copied \d+ image signatures/, "Copied the image signatures", "이미지 서명 복사 완료"],
   [/Running (?:ACA|AKS) DB migration/, "Bringing the database to the new version", "데이터베이스를 새 버전에 맞추는 중"],
+  [/Trying whether the apps can get an image/, "Getting an image through the network of the apps", "앱 네트워크에서 이미지를 받아 보는 중"],
   [/Checking the database with the changes/, "Trying the change with the stored data", "저장된 데이터로 변경을 시험하는 중"],
   [/DB migration job succeeded/, "The database is ready", "데이터베이스 준비 완료"],
   [/Rolling out ([a-z0-9-]+) \(/, "Replacing $1", "$1 교체 중"],
@@ -205,7 +211,7 @@ export function stateAfterFailure(job: AzureDirectUpdateJob, locale: HubLocale):
     );
   }
   const stage = currentStage(stageRows(job, 0)).id;
-  if (job.dry_run || job.error_code === "update_guard_blocked" || ["inspect", "release", "plan"].includes(stage)) {
+  if (job.dry_run || job.error_code === "update_guard_blocked" || ["inspect", "release", "plan", "network"].includes(stage)) {
     return tr(locale, "Nothing was changed. FDAI runs as before.", "아무것도 바뀌지 않았습니다. FDAI는 전과 같이 실행됩니다.");
   }
   if (stage === "images") {

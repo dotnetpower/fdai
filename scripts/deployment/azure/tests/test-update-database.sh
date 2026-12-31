@@ -68,7 +68,7 @@ for mode in check update; do
   kill -TERM "$pid"
   rc=0; wait "$pid" || rc=$?
   [[ "$rc" -eq 143 ]] || oai_fail "a stopped $mode ended with $rc"
-  if [[ "$mode" == check ]]; then called "containerapp job delete"; else not_called "containerapp job delete"; fi
+  if [[ "$mode" == check ]]; then called "containerapp job delete .*update-migrate"; else not_called "containerapp job delete .*update-migrate"; fi
 done
 
 echo "[test] 3. A blocked database changes no app, and the reason reaches the output"

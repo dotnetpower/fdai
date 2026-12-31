@@ -88,8 +88,8 @@ export function OnboardingLaunchpad({
           {bootstrapAvailable
             ? tr(
                 locale,
-                "The wizard takes you through sign-in, settings, checks, and deployment. The deployment starts only after you approve it.",
-                "마법사가 연결, 설정, 점검, 배포를 차례로 안내합니다. 배포는 마지막에 승인해야 시작됩니다.",
+                "The wizard takes you through sign-in, settings, a dry run, and deployment. The deployment starts only after you approve it.",
+                "마법사가 연결, 설정, 드라이런, 배포를 차례로 안내합니다. 배포는 마지막에 승인해야 시작됩니다.",
               )
             : tr(
                 locale,
