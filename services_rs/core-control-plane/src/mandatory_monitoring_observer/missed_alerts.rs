@@ -57,7 +57,7 @@ struct Open {
     /// Nothing before this is judged: monitoring began here, or it is too long ago.
     from_ms: i64,
     next_ms: i64,
-    /// Up to here an earlier version read the log.
+    /// When this version began. The earlier one also judged acts after the position that it saved.
     until_ms: i64,
     failures: u32,
     found: Vec<MandatoryControlFinding>,
@@ -67,6 +67,9 @@ struct Open {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(crate = "fdai_http_runtime::serde", default)]
 pub(super) struct Recheck {
+    /// The first versions with this work stopped at the saved position and missed what came after it.
+    /// Where one of them ran, everything is looked at once more.
+    is_up_to_start: bool,
     open: BTreeMap<String, Open>,
 }
 
@@ -230,13 +233,16 @@ fn alert_about(subscription: &str, missed: &mut [MandatoryControlFinding]) -> Op
 }
 
 impl MandatoryMonitoringObserverState {
-    /// Notes, before anything is read, up to where an earlier version came. An installation that never
+    /// Notes, before anything is read, what an earlier version may have judged. An installation that never
     /// read the log has nothing to look for.
     pub(super) async fn prepare_recheck(&self, now_ms: i64) -> Result<(), String> {
         let saved = self.persistence.load_state_blobs(MISSED_ALERTS_BLOB_KEY, false, now_ms).await?;
         if let Some((_, blob)) = saved.into_iter().next() {
-            *self.recheck.lock().await = serde_json::from_value(blob).unwrap_or_default();
-            return Ok(());
+            let recheck: Recheck = serde_json::from_value(blob).unwrap_or_default();
+            if recheck.is_up_to_start {
+                *self.recheck.lock().await = recheck;
+                return Ok(());
+            }
         }
         let began_ms = match self.persistence.checkout_client().await {
             Some(mut client) => crate::azure_log_observer::install_roles::database_since(&mut client).await,
@@ -246,10 +252,10 @@ impl MandatoryMonitoringObserverState {
         let read = self.source_positions.read().await.read_through_all(SOURCE_ACTIVITY_LOG_DIRECT);
         let open = read
             .into_iter()
-            .filter(|(_, until_ms)| *until_ms > from_ms)
-            .map(|(sub, until_ms)| (sub, Open { from_ms, next_ms: from_ms, until_ms, ..Open::default() }))
+            .filter(|(_, position_ms)| *position_ms > from_ms)
+            .map(|(sub, _)| (sub, Open { from_ms, next_ms: from_ms, until_ms: now_ms, ..Open::default() }))
             .collect();
-        let recheck = Recheck { open };
+        let recheck = Recheck { is_up_to_start: true, open };
         if !self.save_recheck(&recheck).await {
             return Err(String::from("missed_alerts_not_saved"));
         }

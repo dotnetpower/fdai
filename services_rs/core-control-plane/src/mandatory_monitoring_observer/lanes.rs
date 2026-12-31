@@ -1112,17 +1112,22 @@ impl MandatoryMonitoringObserverState {
                 })
                 .collect()
         };
-        let mut read = read_activity_log_direct(src, &scopes, &plans, now_ms, run.per_call, deadline).await;
+        let mut read = {
+            let mut unfinished = self.unfinished_reads.lock().await;
+            read_activity_log_direct(src, &scopes, &plans, &mut unfinished, now_ms, run.per_call, deadline).await
+        };
         if !read.behind.is_empty() {
             run.incomplete.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), ABSTAIN_CATCHING_UP);
         }
         if plans.values().any(|plan| plan.gap_too_long) {
             run.incomplete.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), ABSTAIN_GAP_TOO_LONG);
         }
-        let of_newest = read.read_through.iter().map(|(sub, at)| (sub, plans[sub].from_ms, *at));
-        let of_past = read.caught_up.iter().map(|(sub, from, to)| (sub, *from, *to));
-        for (sub, from, to) in of_newest.chain(of_past) {
-            run.covers.push((String::from(SOURCE_ACTIVITY_LOG_DIRECT), sub.clone(), from, to));
+        {
+            let mut unfinished = self.is_present_unfinished.write().await;
+            *unfinished = (unfinished.1, read.is_present_unfinished);
+        }
+        for (sub, from, to) in &read.covered {
+            run.covers.push((String::from(SOURCE_ACTIVITY_LOG_DIRECT), sub.clone(), *from, *to));
         }
         {
             let seen = self.seen_events.read().await;
