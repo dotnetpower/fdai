@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { AzureDirectUpdateJob } from "./api";
 import {
-  activityText, blockedAddresses, blockedRequestText, currentStage, durationText, secondsLeft, showsJob, stageRows,
+  activityText, blockedAddresses, blockedRequestText, currentStage, durationText, secondsLeft, showsJob, slowRolloutText, stageRows,
   stateAfterFailure, timeLeftText, versionKo,
 } from "./update-progress";
 
@@ -30,6 +30,13 @@ describe("stages of an update", () => {
     const rows = stageRows(job({ stage_log: [{ id: "verify", state: "running", started_at: at(0) }] }), T0 + 900_000);
     expect(secondsLeft(rows)).toBe(0);
     expect(timeLeftText(rows, "ko")).toBe("거의 끝났습니다");
+  });
+
+  it("says that the running app keeps working when Azure needs long for the new one", () => {
+    const rolloutAfter = (seconds: number) => stageRows(job({ stage_log: [{ id: "rollout", state: "running", started_at: at(0) }] }), T0 + seconds * 1000);
+    expect(slowRolloutText(rolloutAfter(250), "ko")).toBeNull();
+    expect(timeLeftText(rolloutAfter(251), "ko")).toBe("평소보다 오래 걸립니다");
+    expect(slowRolloutText(rolloutAfter(251), "ko")).toContain("지금 앱은 계속 작동합니다");
   });
 
   it("shows only the three stages of a check, all done when it is ready", () => {

@@ -30,6 +30,10 @@ pub const EMBEDDED_MANUAL_CHANGES_LIB: &str =
 pub const EMBEDDED_PRIVATE_ENDPOINT_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/private-endpoint.sh");
 
+/// Records the rights and other acts of the installation; sourced as `lib/access-record.sh`.
+const EMBEDDED_ACCESS_RECORD_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/access-record.sh");
+
 /// Finds or creates the AI model of an installation; sourced as `lib/ai-model.sh`.
 pub const EMBEDDED_AI_MODEL_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/ai-model.sh");
@@ -44,6 +48,16 @@ const EMBEDDED_EDITION_LIB: &str = include_str!("../../../scripts/deployment/azu
 /// Disk facts, result and progress of the database job; sourced as `lib/database-update.sh`.
 pub const EMBEDDED_DATABASE_UPDATE_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/database-update.sh");
+
+/// The database job of an update and the way back; sourced as `lib/update-database-job.sh`.
+pub const EMBEDDED_DATABASE_JOB_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/update-database-job.sh");
+/// Going back to the stored data from before an update; sourced as `lib/update-return.sh`.
+const EMBEDDED_RETURN_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/update-return.sh");
+
+/// The return point of the database; sourced by `lib/database-guard.sh`.
+const EMBEDDED_RETURN_POINT_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/database-return-point.sh");
 
 /// Tries whether the apps can get images through their network; sourced as `lib/pull-check.sh`.
 const EMBEDDED_PULL_CHECK_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/pull-check.sh");
@@ -112,9 +126,13 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("key-vault.sh", EMBEDDED_KEY_VAULT_LIB),
             ("manual-changes.sh", EMBEDDED_MANUAL_CHANGES_LIB),
             ("private-endpoint.sh", EMBEDDED_PRIVATE_ENDPOINT_LIB),
+            ("access-record.sh", EMBEDDED_ACCESS_RECORD_LIB),
             ("ai-model.sh", EMBEDDED_AI_MODEL_LIB),
             ("database-guard.sh", EMBEDDED_DATABASE_GUARD_LIB),
             ("database-update.sh", EMBEDDED_DATABASE_UPDATE_LIB),
+            ("update-database-job.sh", EMBEDDED_DATABASE_JOB_LIB),
+            ("database-return-point.sh", EMBEDDED_RETURN_POINT_LIB),
+            ("update-return.sh", EMBEDDED_RETURN_LIB),
             ("pull-check.sh", EMBEDDED_PULL_CHECK_LIB),
             ("edition.sh", EMBEDDED_EDITION_LIB),
         ] {
@@ -268,6 +286,48 @@ pub fn hub_program() -> std::io::Result<std::path::PathBuf> {
 fn replaced_program(exe: std::path::PathBuf) -> std::path::PathBuf {
     let current = exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")).map(std::path::PathBuf::from);
     current.filter(|path| !exe.exists() && path.is_file()).unwrap_or(exe)
+}
+
+#[cfg(unix)]
+async fn send_signal_to_process_group(pid: u32, sig_name: &str) {
+    if let Ok(pgid) = i32::try_from(pid) {
+        if pgid > 0 {
+            let neg_pgid = format!("-{pgid}");
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                tokio::process::Command::new("kill")
+                    .args(["-s", sig_name, "--", &neg_pgid])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status(),
+            )
+            .await;
+        }
+    }
+}
+
+pub async fn terminate_update_child_gracefully(child: &mut tokio::process::Child) -> i32 {
+    #[cfg(unix)]
+    {
+        if let Some(pid) = child.id() {
+            send_signal_to_process_group(pid, "TERM").await;
+            if let Ok(Ok(status)) = tokio::time::timeout(
+                std::time::Duration::from_secs(40),
+                child.wait(),
+            )
+            .await
+            {
+                return status.code().unwrap_or(1);
+            }
+            send_signal_to_process_group(pid, "KILL").await;
+        }
+    }
+    let _ = child.kill().await;
+    match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+        Ok(Ok(status)) => status.code().unwrap_or(1),
+        _ => 1,
+    }
 }
 
 #[cfg(test)]

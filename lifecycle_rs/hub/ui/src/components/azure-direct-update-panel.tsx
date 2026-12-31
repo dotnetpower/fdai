@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import type { AzureReturnPoint, AzureUpdateGoBack } from "../api";
 import { diagramModel, networkText, updatePicture } from "../azure-resources";
 import {
   hubApi,
@@ -23,6 +24,8 @@ import { catalogPath } from "../router";
 import { CHECK_STAGES, LIVE_STAGES, NETWORK_CHECK_STAGES, showsJob, usualMinutes, versionKo } from "../update-progress";
 import { restoreReviewed, storeReviewed, type ReviewedDryRun } from "./azure-update-reviewed";
 import { formatTimestamp } from "../format";
+import { returnPointFor } from "../update-return";
+import { ReturnRun, UpdateReturn } from "./azure-update-return";
 import { Link } from "./link";
 import { failureCause, UpdateManualChanges, UpdateReportLinks, updateWarnings, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
@@ -493,6 +496,7 @@ export function AzureDirectUpdatePanel({
   const editionGroup = resourceGroup.trim().toLowerCase();
   const chosenEdition = editionChoice.group === editionGroup ? editionChoice.edition : "";
   const [lastRun, setLastRun] = useState<AzureUpdateLastRun | null>(null);
+  const [returnPoints, setReturnPoints] = useState<readonly AzureReturnPoint[]>([]);
 
   // Merge live completed `/setup` session if it hasn't been persisted into azure_direct_installations yet.
   const combinedInstallations = useMemo<readonly AzureDirectInstallation[]>(
@@ -640,15 +644,19 @@ export function AzureDirectUpdatePanel({
     if (listed.length === 1) selectInstallation(listed[0]!);
   }, [search, listed, resourceGroup, installationsPending]);
 
-  // After the Hub started again there is no job, but the report of the last run is still stored.
+  // After the Hub started again there is no job, but the report of the last run and the way back are still stored.
+  // A finished run changes both.
   useEffect(() => {
+    if (job?.phase === "running") return;
     void hubApi
       .getAzureDirectUpdateStatus()
       .then((res) => {
-        if (mountedRef.current) setLastRun(res.last_run ?? null);
+        if (!mountedRef.current) return;
+        setLastRun(res.last_run ?? null);
+        setReturnPoints(res.return_points ?? []);
       })
       .catch(() => {});
-  }, []);
+  }, [job?.phase, job?.job_id]);
 
   // After a reload the Hub still holds the check, so the reviewed plan and its form come back too.
   useEffect(() => {
@@ -894,7 +902,7 @@ export function AzureDirectUpdatePanel({
     setCatalogTrustMissing(false);
     try {
       // Without `check_pull` the dry run would only read, and a closed firewall would first show in the update.
-      const started = body.dry_run && localExecuteEnabled
+      const started = body.dry_run && !body.go_back && localExecuteEnabled
         ? await hubApi.startAzureDirectUpdate({ ...body, check_pull: true }).catch((err: unknown) => {
           // A person who may not change Azure still gets the dry run that only reads.
           if (err instanceof HubApiError && err.status === 403) return hubApi.startAzureDirectUpdate(body);
@@ -904,7 +912,7 @@ export function AzureDirectUpdatePanel({
       setJob(started);
       setLeftJobId("");
       setLastRequest(body);
-      if (body.dry_run) {
+      if (body.dry_run && !body.go_back) {
         const next = { jobId: started.job_id, request: body };
         setReviewed(next);
         storeReviewed(next);
@@ -950,6 +958,15 @@ export function AzureDirectUpdatePanel({
     const tried = job.check_database || job.database?.result === "blocked" || job.database?.result === "failed";
     const next = { ...(same ? known : buildCheckFromJob(job)), ...change, dry_run: true };
     await startUpdate(tried && localExecuteEnabled && !next.skip_migrations ? { ...next, check_database: true } : next);
+  }
+
+  /** Goes back from the last update of the shown installation, or counts what would be missing. */
+  function handleGoBack(goBack: AzureUpdateGoBack, dryRun: boolean) {
+    const point = returnPoints.find((row) => row.snapshot === goBack.snapshot);
+    const group = point?.resource_group ?? job?.resource_group;
+    const subscription = point?.subscription_id || job?.subscription_id;
+    if (!group || starting) return;
+    void startUpdate({ resource_group: group, ...(subscription ? { subscription_id: subscription } : {}), dry_run: dryRun, go_back: goBack });
   }
 
   async function handleAbort() {
@@ -1091,6 +1108,40 @@ export function AzureDirectUpdatePanel({
     </button>
   );
 
+  const point = returnPointFor(returnPoints, targetGroup, targetSubscription);
+  const offerReturn = point && !isRunning && (
+    <UpdateReturn point={point} busy={starting} canStart={localExecuteEnabled} locale={locale} onStart={handleGoBack} />
+  );
+  const pollNotice = pollFailingSince && pollFailureCount >= DIRECT_POLL_UNAVAILABLE_AFTER && (
+    <p class="banner warn" role="status">
+      {tr(
+        locale,
+        `Status unavailable since ${formatTimestamp(pollFailingSince, undefined, locale)}; retrying with backoff. The update may still be running.`,
+        `${formatTimestamp(pollFailingSince, undefined, locale)}부터 상태를 확인할 수 없습니다. 간격을 늘려 재시도 중이며, 업데이트는 계속 진행 중일 수 있습니다.`,
+      )}
+    </p>
+  );
+
+  if (shown?.go_back) {
+    return (
+      <div class="lc-direct-update lu-root">
+        <UpdateFacts rows={facts.slice(0, 2)} locale={locale} />
+        {errorNote}
+        <ReturnRun
+          job={shown}
+          point={point}
+          now={now}
+          busy={starting}
+          consoleUrl={jobConsoleUrl}
+          locale={locale}
+          onStart={handleGoBack}
+          notice={pollNotice}
+          leave={chooseAgain}
+        />
+      </div>
+    );
+  }
+
   if (shown) {
     return (
       <div class="lc-direct-update lu-root">
@@ -1100,15 +1151,7 @@ export function AzureDirectUpdatePanel({
 
         {isRunning && (
           <UpdateProgress job={shown} now={now} locale={locale}>
-            {pollFailingSince && pollFailureCount >= DIRECT_POLL_UNAVAILABLE_AFTER && (
-              <p class="banner warn" role="status">
-                {tr(
-                  locale,
-                  `Status unavailable since ${formatTimestamp(pollFailingSince, undefined, locale)}; retrying with backoff. The update may still be running.`,
-                  `${formatTimestamp(pollFailingSince, undefined, locale)}부터 상태를 확인할 수 없습니다. 간격을 늘려 재시도 중이며, 업데이트는 계속 진행 중일 수 있습니다.`,
-                )}
-              </p>
-            )}
+            {pollNotice}
             {abortConfirmOpen && abortInfo.allowed ? (
               <div class="banner warn" role="alertdialog" aria-labelledby="lc-abort-confirm-title">
                 <strong id="lc-abort-confirm-title">
@@ -1176,6 +1219,8 @@ export function AzureDirectUpdatePanel({
           </UpdateDone>
         )}
 
+        {(step === "done" || (failed && !shown.dry_run)) && offerReturn}
+
         {step === "done" && <AzureVulnerabilityData subscription={targetSubscription} group={targetGroup} busy={isRunning} locale={locale} />}
 
         {step === "check" && shown.phase === "ready" && (
@@ -1194,6 +1239,7 @@ export function AzureDirectUpdatePanel({
                 <span>{tr(locale, "Nothing changed yet", "아직 바뀐 것 없음")}</span>
               </p>
             )}
+            {liveRequest && <p class="lu-calm">{safetyText(shown, locale)}</p>}
             {liveRequest && riskyOptions.length > 0 && (
               <div class="lc-live-confirm">
                 <p class="banner warn">
@@ -1582,6 +1628,8 @@ export function AzureDirectUpdatePanel({
         </div>
       </details>
 
+      {offerReturn}
+
       {diagram}
 
       {lastRun && (
@@ -1598,6 +1646,21 @@ export function AzureDirectUpdatePanel({
       )}
     </div>
   );
+}
+
+/** What happens when the update does not work, before a person starts it. */
+function safetyText(job: AzureDirectUpdateJob, locale: "en" | "ko"): string {
+  const apps = tr(locale, "If the update fails, the apps go back to the earlier version by themselves.", "업데이트가 실패하면 앱은 자동으로 이전 버전으로 돌아갑니다.");
+  if (job.database?.managed) {
+    return `${apps} ${tr(locale, "Azure backs up the database continuously, so its data can go back too.", "데이터베이스는 Azure가 계속 백업하므로 데이터도 되돌릴 수 있습니다.")}`;
+  }
+  // A person decided to go on although there is no room for a copy.
+  if (job.database?.backup === "no_room") return apps;
+  return `${apps} ${tr(
+    locale,
+    "Before the database changes, FDAI backs it up and reads the backup to the end. You have nothing to prepare.",
+    "데이터베이스는 바꾸기 전에 FDAI가 직접 백업하고 끝까지 읽어 확인합니다. 따로 준비할 것은 없습니다.",
+  )}`;
 }
 
 function PlanTable({ job, locale }: { job: AzureDirectUpdateJob; locale: "en" | "ko" }) {

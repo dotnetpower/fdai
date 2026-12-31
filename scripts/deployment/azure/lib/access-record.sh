@@ -91,6 +91,52 @@ fdai_installation_accounts() {
   printf 'FDAI_INSTALLATION_ACCOUNTS=%s\n' "$out"
 }
 
+# What the installation did besides giving roles, for the Core container. Azure does not record what was asked for
+# in these acts. So the resource and the seconds are noted here, and Core compares them with the Activity Log.
+# The notes are in a file, because the steps run in subshells.
+FDAI_ACTS_FILE=""
+
+fdai_installation_acts_start() {
+  FDAI_ACTS_FILE="$(mktemp "${TMPDIR:-/tmp}/.fdai-acts-XXXXXX")"
+}
+
+# fdai_installation_act <ai-account|ai-model|log-key|peering> <second before it> <resource id> : notes an act that
+# just succeeded. A change of what was there before belongs to the notes as well, because Azure logs it the same.
+fdai_installation_act() {
+  [[ -n "$FDAI_ACTS_FILE" && "$2" =~ ^[0-9]+$ && "$3" =~ ^/subscriptions/[^,@[:space:]]+$ ]] || return 0
+  printf '%s@%s-%s@%s\n' "$1" "$2" "$(date +%s)" "$3" >> "$FDAI_ACTS_FILE"
+}
+
+# Prints the setting, or nothing. Core reads 20 notes at most.
+fdai_installation_acts() {
+  [[ -n "$FDAI_ACTS_FILE" && -s "$FDAI_ACTS_FILE" ]] || return 0
+  printf 'FDAI_INSTALLATION_ACTS=%s\n' "$(head -n 20 "$FDAI_ACTS_FILE" | paste -sd, -)"
+}
+
+# The object ID of the account that is signed in now, from its token.
+fdai_signed_in_oid() { # <subscription>
+  local payload
+  payload="$(command az account get-access-token --subscription "$1" --resource "${FDAI_ARM_ENDPOINT:-https://management.azure.com}" --query accessToken -o tsv 2>/dev/null </dev/null \
+    | cut -d. -f2 | tr '_-' '/+')" || return 0
+  while (( ${#payload} % 4 )); do payload+="="; done
+  base64 -d <<<"$payload" 2>/dev/null | jq -r '.oid // empty' 2>/dev/null || true
+}
+
+# Who installed FDAI, for an update of an installation that did not note it: the account that gave Core its first
+# role. It counts only when FDAI knows that account by itself, as its recorded maintainer or as the account that
+# runs this update. Otherwise nothing is printed, and Core reports every role by itself as before.
+# fdai_installer_of <principal of Core> <subscription> <known object id>...
+fdai_installer_of() {
+  local first known
+  first="$(az role assignment list --all --assignee-object-id "$1" --fill-principal-name false --subscription "$2" -o json 2>/dev/null </dev/null \
+    | jq -r '[.[]? | select((.createdOn // "") != "" and (.createdBy // "") != "")] | sort_by(.createdOn) | .[0].createdBy // empty' 2>/dev/null)" || return 0
+  [[ -n "$first" ]] || return 0
+  shift 2
+  for known in "$@"; do
+    if [[ "${known,,}" == "${first,,}" ]]; then printf '%s\n' "${first,,}"; return 0; fi
+  done
+}
+
 # The roles that the lifecycle agent needs on Container Apps, as "<role name>|<scope>" lines. It changes the apps
 # and the migration job of its own resource group, gives that job the identity of Core, and copies images
 # into the registry. Tested against every request that the agent sends.

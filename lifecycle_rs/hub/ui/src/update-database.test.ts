@@ -32,14 +32,14 @@ describe("database part of an update", () => {
   it("never promises a backup that was not made", () => {
     expect(backupText(db({ managed: false }), "en")).toBe("The update makes one before the change");
     expect(backupText(db({ mode: "update", result: "failed", managed: false }), "en")).toBe("");
-    expect(backupText(db({ pending: 0, managed: false }), "ko")).toBe("바꿀 것이 없어 백업하지 않습니다");
-    expect(backupText(db({ mode: "update", result: "updated", pending: 0 }), "en")).toBe("Not needed, nothing changes");
+    // Every update leaves a way back, also when the structure stays.
+    expect(backupText(db({ pending: 0, managed: false }), "ko")).toBe("업데이트가 바꾸기 전에 만듭니다");
     expect(backupText(db({ result: "blocked", backup: "no_room" }), "ko")).toBe("공간이 부족해 만들지 못했습니다");
     expect(backupText(db({ result: "ok", backup: "no_room" }), "ko")).toBe("선택한 대로 백업 없이 진행합니다");
   });
 
   it("gives every reason of the script its own words in both languages", () => {
-    const reasons = ["data_conflict", "structure_conflict", "disk", "read_only", "needs_consent", "no_backup", "busy", "running", "permission", "unreachable"];
+    const reasons = ["data_conflict", "structure_conflict", "disk", "read_only", "needs_consent", "no_backup", "busy", "stopped", "running", "permission", "unreachable"];
     for (const locale of ["en", "ko"] as const) {
       const texts = reasons.map((reason) => databaseCause({ database: db({ result: "blocked", reason }) }, locale));
       expect(new Set([...texts, databaseCause({ database: db({ result: "failed" }) }, locale)]).size).toBe(reasons.length + 1);

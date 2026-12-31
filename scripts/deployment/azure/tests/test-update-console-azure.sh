@@ -99,11 +99,39 @@ grep -q -- "-n ca-custom-web .*--set-env-vars FDAI_CORE_IMAGE=custacr123.azurecr
 # Every app learns the database address, and no credential comes with it.
 [[ "$(grep -cE "containerapp update .*FDAI_DATABASE_HOST=pg( |$)" "$MOCK_LOG")" -eq 3 ]]
 ! grep -E "containerapp update" "$MOCK_LOG" | grep -q "user:pass"
-eval "$(sed -n '/^database_host_of() {/,/^}/p' "$SCRIPTS_DIR/update-console-azure.sh")"
+eval "$(sed -n '/^database_host_of() {/,/^}/p' "$SCRIPTS_DIR/lib/update-database-job.sh")"
 [[ "$(database_host_of 'postgresql://u:p%40w@db.postgres.database.azure.com:5432/fdai?sslmode=require')" == "db.postgres.database.azure.com" ]]
 for odd in 'postgresql://u:p@w@db:5432/fdai' 'postgresql://u:p/w@db/fdai' 'host=db password=secret' ''; do
   [[ -z "$(database_host_of "$odd")" ]] || { echo "FAIL: an unclear database address was used" >&2; exit 1; }
 done
+
+# Who installed this mock is not known, so Core gets no note about it.
+! grep -q "FDAI_INSTALLATION_ACCOUNTS" "$MOCK_LOG"
+
+# --- Test 5b: an older installation learns its own accounts ---
+echo "[test] 5b. Core learns who installed FDAI, once, and only from the first role of Core"
+_id() { printf '00000000-0000-0000-0000-0000000000%s' "$1"; }
+RUNTIME=aca; SUB_ID=s; RG=rg
+eval "$(sed -n '/^note_installation_accounts() {/,/^}/p; /^app_identity_principal() {/,/^}/p' "$SCRIPTS_DIR/update-console-azure.sh")"
+(
+  source "$SCRIPTS_DIR/lib/access-record.sh"
+  declare -A APP_NAMES=([core-control-plane]=core [console-v1]=web [operator-service]=ops)
+  noted=""
+  app_env_json() { jq -cn --arg c "cid-$1" --arg m "$(_id a1)" --arg noted "$noted" '[{name:"AZURE_CLIENT_ID",value:$c},{name:"FDAI_MAINTAINERS",value:$m}] + (if $noted == "" then [] else [{name:"FDAI_INSTALLATION_ACCOUNTS",value:$noted}] end)'; }
+  az_retry() { jq -cn --arg c "$(_id c2)" --arg w "$(_id c1)" --arg o "$(_id c3)" '[{clientId:"cid-core-control-plane",principalId:$c},{clientId:"cid-console-v1",principalId:$w},{clientId:"cid-operator-service",principalId:$o}]'; }
+  creator="$(_id a1)"
+  az() { jq -cn --arg by "$creator" '[{createdOn:"2026-03-01",createdBy:$by}]'; }
+  fdai_signed_in_oid() { _id b7; }
+  _install_accounts_env=(); note_installation_accounts
+  [[ "${_install_accounts_env[*]}" == "FDAI_INSTALLATION_ACCOUNTS=installer=$(_id a1),core=$(_id c2),console=$(_id c1),operator=$(_id c3)" ]] || { echo "FAIL: ${_install_accounts_env[*]}" >&2; exit 1; }
+  creator="$(_id b7)"; _install_accounts_env=(); note_installation_accounts
+  [[ "${_install_accounts_env[*]}" == *"installer=$(_id b7),"* ]] || { echo "FAIL: the account that updates now" >&2; exit 1; }
+  creator="$(_id e1)"; _install_accounts_env=(); note_installation_accounts
+  [[ "${#_install_accounts_env[@]}" -eq 0 ]] || { echo "FAIL: an unknown installer" >&2; exit 1; }
+  creator="$(_id a1)"; noted="installer=x"; _install_accounts_env=(); note_installation_accounts
+  [[ "${#_install_accounts_env[@]}" -eq 0 ]] || { echo "FAIL: an existing note was replaced" >&2; exit 1; }
+)
+unset RUNTIME SUB_ID RG
 
 # --- Test 6: Single-component --only console-v1 update ---
 echo "[test] 6. Single-component --only console-v1 updates only console app"

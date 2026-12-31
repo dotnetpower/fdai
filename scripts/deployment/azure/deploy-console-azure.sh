@@ -3336,6 +3336,8 @@ ensure_subnet_nsg_id() {
   az network nsg show -g "$RG" -n "$nsg_name" --query id -o tsv </dev/null
 }
 
+fdai_installation_acts_start
+TEMP_FILES+=("$FDAI_ACTS_FILE")
 # Build the private network first so that every later resource starts with a working outbound path.
 if [[ -n "$EGRESS_MODE" ]]; then
   _net_nsg="$(ensure_subnet_nsg_id "$RESOLVED_VNET_NAME")"
@@ -5997,12 +5999,14 @@ if [[ "$RUNTIME" == "aca" ]]; then
         LAW_SHARED_KEY=""
         _law_key_err="$(mktemp)"
         _law_key_rc=0
+        _law_key_from="$(date +%s)"
         # stdout only: stderr (warnings/errors) must never be mistaken for the key.
         LAW_SHARED_KEY="$(az_retry monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv 2>"$_law_key_err")" || _law_key_rc=$?
         _law_key_msg="$(head -n 1 "$_law_key_err" 2>/dev/null || true)"
         rm -f "$_law_key_err"
         if [[ "$_law_key_rc" -eq 0 && -n "$LAW_SHARED_KEY" && "$LAW_SHARED_KEY" =~ ^[A-Za-z0-9+/=]{20,}$ ]]; then
           LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
+          fdai_installation_act log-key "$_law_key_from" "$LAW_ID"
         else
           echo "[deploy-console-azure] WARN: Log Analytics shared key retrieval failed (rc=${_law_key_rc}; likely disableLocalAuth=true policy: ${_law_key_msg:-empty key}); creating ACA environment with --logs-destination none." >&2
           LAW_SHARED_KEY=""
@@ -6971,7 +6975,8 @@ MIG_PRIV_DOCKER_EOF
   )
   mapfile -t _INSTALL_ACCOUNTS_ENV < <(fdai_installation_accounts "${DEPLOYER_PRINCIPAL_OID:-}" "console=${UAMI_CONSOLE_PRINCIPAL}" "operator=${UAMI_OPERATOR_PRINCIPAL}" \
     "core=${UAMI_CORE_PRINCIPAL}" "agent=${UAMI_AGENT_PRINCIPAL:-}")
-  CORE_APP_ENV+=("${_INSTALL_ACCOUNTS_ENV[@]}")
+  mapfile -t _INSTALL_ACTS_ENV < <(fdai_installation_acts)
+  CORE_APP_ENV+=("${_INSTALL_ACCOUNTS_ENV[@]}" "${_INSTALL_ACTS_ENV[@]}")
   _TOPOLOGY_ENV_ARGS=()
   for _app in "$CA_CORE_NAME" "$CA_OPERATOR_NAME"; do
     _app_json="$(az containerapp list -g "$RG" --query "[?name=='${_app}'] | [0]" -o json)" \
@@ -8392,6 +8397,7 @@ render_and_apply_aks_deployment() {
 
 mapfile -t _INSTALL_ACCOUNTS_ENV < <(fdai_installation_accounts "${DEPLOYER_PRINCIPAL_OID:-}" "console=${UAMI_CONSOLE_PRINCIPAL}" "operator=${UAMI_OPERATOR_PRINCIPAL}" \
   "core=${UAMI_CORE_PRINCIPAL}" "agent=${UAMI_AGENT_PRINCIPAL:-}" "kubelet=${AKS_KUBELET_OID:-}")
+mapfile -t _INSTALL_ACTS_ENV < <(fdai_installation_acts)
 render_and_apply_aks_deployment \
   "$ROOT/deploy_rs/k8s-core-deployment.yaml" \
   "core-control-plane" \
@@ -8410,7 +8416,7 @@ render_and_apply_aks_deployment \
   "${K8S_CORE_LLM_ENVS[@]}" \
   "${CORE_MAIL_ENV_ARGS[@]}" \
   "${CORE_LICENSING_ENV[@]}" \
-  "${_INSTALL_ACCOUNTS_ENV[@]}" \
+  "${_INSTALL_ACCOUNTS_ENV[@]}" "${_INSTALL_ACTS_ENV[@]}" \
   FDAI_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \

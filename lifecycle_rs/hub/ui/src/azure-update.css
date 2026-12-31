@@ -168,6 +168,14 @@
 }
 @keyframes lu-working { to { opacity: 0.55; } }
 
+/* Going back */
+.lu-return p, .lu-return-data p, .lu-calm { margin: 0; font-size: 0.875rem; }
+.lu-calm { color: var(--cs-text-soft); max-width: 72ch; }
+.lu-return-data { display: grid; gap: 12px; padding-top: 10px; }
+.lu-return-data .lu-result-facts { margin: 0; }
+.lu-return .banner { display: grid; gap: 8px; }
+.lu-return-title { margin: 0; font-size: 1.25rem; }
+
 /* A command to run elsewhere */
 .lu-command { border: 1px solid var(--cs-hairline); border-radius: 10px; overflow: hidden; background: var(--cs-shade); }
 .lu-command-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--cs-hairline); font-size: 0.8125rem; color: var(--cs-text-soft); }

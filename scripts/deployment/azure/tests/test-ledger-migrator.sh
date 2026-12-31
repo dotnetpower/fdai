@@ -61,11 +61,12 @@ build_bundle > "$WORK/full.sql"
 headers="$(grep -cE '^-- [A-Za-z0-9_./-]+\.sql$' "$WORK/full.sql")"
 expected="$(jq -r '.total_files' "$ROOT/migrations/0000_execution_order.json")"
 [[ "$headers" == "$expected" ]] || fail "bundle has ${headers} file headers, execution order declares ${expected}"
-for s in deploy-console-azure.sh update-console-azure.sh publish-console-release.sh; do
+# The update runs its database job from the library.
+for s in deploy-console-azure.sh lib/update-database-job.sh publish-console-release.sh; do
   grep -q 'fdai_ledger_migrator_' "$ROOT/scripts/deployment/azure/$s" || fail "$s does not use the ledger migrator"
 done
 if grep -nE 'exec /usr/local/bin/fdai-run-migrations.sh|ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql' \
-  "$ROOT/scripts/deployment/azure/deploy-console-azure.sh" "$ROOT/scripts/deployment/azure/update-console-azure.sh" "$ROOT/scripts/deployment/azure/publish-console-release.sh"; then
+  "$ROOT/scripts/deployment/azure/deploy-console-azure.sh" "$ROOT/scripts/deployment/azure/update-console-azure.sh" "$ROOT/scripts/deployment/azure/lib/update-database-job.sh" "$ROOT/scripts/deployment/azure/publish-console-release.sh"; then
   fail "a migration path still replays the whole bundle instead of using the ledger runner"
 fi
 echo "PASS static ledger migrator checks (${headers} files)"

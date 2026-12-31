@@ -632,7 +632,7 @@ _pg="$(_pg_growth '{"storage":{"autoGrow":"Disabled"},"tags":null}')"
 _pg="$(_pg_growth '{"storage":{"autoGrow":"Disabled"}}' refuse)"
 [[ "$_pg" == *"WARNING: Automatic disk growth"*"no write access"*continued* ]] || fail "a refusal must not stop the installation: ${_pg}"
 [[ "$(_pg_growth '')" == *WARNING*continued* ]] || fail "an unreadable server must not stop the installation"
-grep -q 'fdai_pg_enable_storage_growth "$RG"' "$SD/update-console-azure.sh" || fail "an update must turn on disk growth"
+grep -q 'fdai_pg_enable_storage_growth "$RG"' "$SD/lib/update-database-job.sh" || fail "an update must turn on disk growth"
 
 _hidden="$(grep -rnE 'parameter set.*\|\| true' "$SD" --include='*.sh' --exclude-dir=tests || true)"
 [[ -z "$_hidden" ]] || fail "a refused database setting must not be hidden: ${_hidden}"

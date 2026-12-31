@@ -15,6 +15,7 @@ use crate::hub_azure_update_progress::{
 pub use crate::hub_azure_update_lock::{acquire_update_lock, finish_update_lock, renew_update_lock, UPDATE_LOCK_TTL_SECS};
 use crate::hub_azure_update_edition::{edition_id, edition_of_app, AzureUpdateEdition};
 use crate::hub_azure_update_report::{collect_database, collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
+use crate::hub_azure_update_return::{collect_return, return_points, AzureUpdateGoBack};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
 use crate::hub_bootstrap_validation::{
     validate_azure_resource_group, validate_azure_subscription_id, validate_release_channel,
@@ -26,7 +27,7 @@ use crate::hub_state::{
     now_unix_secs, parse_strict_json_object, AuditContext, AzureUpdateLockRecord, HubError,
     LifecycleHubState, PersistedLifecycleHubData,
 };
-use crate::hub_update_exec::{hub_program, resolve_update_script};
+use crate::hub_update_exec::{hub_program, resolve_update_script, terminate_update_child_gracefully};
 use fdai_http_runtime::axum::body::to_bytes;
 use fdai_http_runtime::axum::extract::{Request, State};
 use fdai_http_runtime::axum::http::StatusCode;
@@ -197,6 +198,14 @@ pub struct AzureDirectUpdateJob {
     /// Whether the apps can get images through their network: `FDAI_PULL_JSON` of `lib/pull-check.sh`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull: Option<Value>,
+    /// This run goes back instead of forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_back: Option<AzureUpdateGoBack>,
+    /// The way back that this update left, and what going back found or did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_point: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<Value>,
     /// Finished and planned files of the database change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_progress: Option<[u32; 2]>,
@@ -274,6 +283,9 @@ pub struct AzureDirectUpdateRequest {
     /// that the resource group remembers.
     #[serde(default)]
     pub installation_report: Option<bool>,
+    /// Goes back from the update of this snapshot. The options of an update do not count then.
+    #[serde(default)]
+    pub go_back: Option<AzureUpdateGoBack>,
 }
 
 fn default_true() -> bool {
@@ -608,6 +620,16 @@ pub fn build_update_console_argv(
         None => None,
     };
 
+    if let Some(back) = &req.go_back {
+        // Everything comes from the snapshot on this computer, so no release list is read.
+        let mut argv = vec![String::from("--resource-group"), rg];
+        if let Some(sub) = sub_id {
+            argv.extend([String::from("--subscription"), sub]);
+        }
+        argv.extend(back.argv(req.dry_run)?);
+        return Ok((argv, Vec::new(), runtime, channel));
+    }
+
     let resolved_public_key = trusted_public_key_b64
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -764,6 +786,7 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
         apply_stage_line(job, trimmed, &now);
         collect_manual_change(&mut job.manual_changes, trimmed);
         collect_database(job, trimmed);
+        collect_return(job, raw_line.trim());
         if let Some(edition) = AzureUpdateEdition::from_line(trimmed) {
             job.edition = Some(edition);
         }
@@ -1248,48 +1271,6 @@ async fn read_azure_mutation_json_allow_empty(
     }
 }
 
-#[cfg(unix)]
-async fn send_signal_to_process_group(pid: u32, sig_name: &str) {
-    if let Ok(pgid) = i32::try_from(pid) {
-        if pgid > 0 {
-            let neg_pgid = format!("-{pgid}");
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(2),
-                Command::new("kill")
-                    .args(["-s", sig_name, "--", &neg_pgid])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status(),
-            )
-            .await;
-        }
-    }
-}
-
-async fn terminate_update_child_gracefully(child: &mut tokio::process::Child) -> i32 {
-    #[cfg(unix)]
-    {
-        if let Some(pid) = child.id() {
-            send_signal_to_process_group(pid, "TERM").await;
-            if let Ok(Ok(status)) = tokio::time::timeout(
-                std::time::Duration::from_secs(40),
-                child.wait(),
-            )
-            .await
-            {
-                return status.code().unwrap_or(1);
-            }
-            send_signal_to_process_group(pid, "KILL").await;
-        }
-    }
-    let _ = child.kill().await;
-    match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
-        Ok(Ok(status)) => status.code().unwrap_or(1),
-        _ => 1,
-    }
-}
-
 pub async fn handle_discover_azure_installations(
     State(st): State<Arc<LifecycleHubState>>,
     req: Request,
@@ -1472,7 +1453,7 @@ async fn start_azure_update_inner(
     if force_dry_run {
         parsed_req.dry_run = true;
         // These trials start a job, which this route never does.
-        if parsed_req.check_database || parsed_req.check_pull {
+        if parsed_req.check_database || parsed_req.check_pull || parsed_req.go_back.is_some() {
             return err_resp(&HubError::new(403, "database_check_not_allowed_here"));
         }
     }
@@ -1493,7 +1474,7 @@ async fn start_azure_update_inner(
         };
     let cli_command = format!("fdai-hub update-console {}", argv.join(" "));
 
-    if (!parsed_req.dry_run || parsed_req.check_database || parsed_req.check_pull) && !is_live_bootstrap_execute_enabled() {
+    if (!parsed_req.dry_run || parsed_req.check_database || parsed_req.check_pull || parsed_req.go_back.is_some()) && !is_live_bootstrap_execute_enabled() {
         return json_resp(
             StatusCode::FORBIDDEN,
             &json!({
@@ -1553,6 +1534,9 @@ async fn start_azure_update_inner(
         check_database: parsed_req.check_database,
         database: None,
         pull: None,
+        go_back: parsed_req.go_back.clone(),
+        return_point: None,
+        returned: None,
         database_progress: None,
         edition: None,
         log_file: None,
@@ -1624,6 +1608,7 @@ async fn start_azure_update_inner(
         "grow_database_disk": parsed_req.grow_database_disk,
         "edition": parsed_req.edition,
         "installation_report": parsed_req.installation_report,
+        "go_back": parsed_req.go_back,
     });
     let lock_key = match acquire_update_lock(&st, lock, lock_detail) {
         Ok(k) => k,
@@ -1822,7 +1807,9 @@ async fn start_azure_update_inner(
                         .as_deref()
                         .map(|v| format!("v{v}"))
                         .unwrap_or_else(|| String::from("target release"));
-                    job.message = if job.already_current {
+                    job.message = if job.go_back.is_some() {
+                        format!("Finished going back in '{rg_bg}' ({ver_label}).")
+                    } else if job.already_current {
                         format!("All selected components in '{rg_bg}' are already running {ver_label}.")
                     } else if dry_run_bg {
                         format!("Dry-run preflight ready for '{rg_bg}' ({ver_label}). No Azure resources were modified.")
@@ -1960,6 +1947,7 @@ pub async fn handle_get_azure_update_status(State(st): State<Arc<LifecycleHubSta
             "remote_mode": remote_mode,
             "local_execute_enabled": local_execute_enabled,
             "last_run": last_run(st.state_path.as_deref()),
+            "return_points": if remote_mode { Vec::new() } else { return_points() },
             // The page measures times against this clock, so another clock in the browser changes nothing.
             "server_time": format_utc_rfc3339_now(),
             "job": job,

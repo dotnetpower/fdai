@@ -87,6 +87,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         grow_database_disk: None,
         edition: None,
         installation_report: None,
+        go_back: None,
     };
     let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     let (argv, comps, runtime, channel) =
@@ -215,6 +216,7 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         grow_database_disk: None,
         edition: None,
         installation_report: None,
+        go_back: None,
     };
     assert!(needs_dry_run_subscription(&req));
     req.subscription_id = Some(String::from("  "));
@@ -269,6 +271,9 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         check_database: false,
         database: None,
         pull: None,
+        go_back: None,
+        return_point: None,
+        returned: None,
         database_progress: None,
         edition: None,
         log_file: None,
@@ -553,6 +558,9 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
         check_database: false,
         database: None,
         pull: None,
+        go_back: None,
+        return_point: None,
+        returned: None,
         database_progress: None,
         edition: None,
         log_file: None,

@@ -63,3 +63,45 @@ me=00000000-0000-0000-0000-0000000000A1; con=00000000-0000-0000-0000-0000000000c
 [[ -z "$(fdai_installation_accounts "" "console=$con")" ]] || fail "without the installer there is no setting"
 [[ "$(grep -c '"${_INSTALL_ACCOUNTS_ENV\[@\]}"' "$SD/deploy-console-azure.sh")" == 2 ]] || fail "Core on both runtimes gets the setting"
 echo "PASS Core learns who installed FDAI and which accounts belong to it"
+
+# Acts whose requests Azure does not record: the resource and the seconds, also from a step in a subshell.
+[[ -z "$(fdai_installation_acts)" ]] || fail "no notes and no setting"
+fdai_installation_act log-key 5 /subscriptions/s/x
+fdai_installation_acts_start
+[[ -z "$(fdai_installation_acts)" ]] || fail "nothing was done yet"
+at="$(date +%s)"
+(fdai_installation_act log-key "$at" /subscriptions/s/workspaces/log)
+fdai_installation_act peering "" /subscriptions/s/x
+fdai_installation_act peering "$at" "/subscriptions/s/x,y"
+fdai_installation_act peering "$at" ""
+[[ "$(fdai_installation_acts)" =~ ^FDAI_INSTALLATION_ACTS=log-key@${at}-[0-9]+@/subscriptions/s/workspaces/log$ ]] || fail "acts: $(fdai_installation_acts)"
+[[ "$(grep -c '"${_INSTALL_ACTS_ENV\[@\]}"' "$SD/deploy-console-azure.sh")" == 2 ]] || fail "Core on both runtimes gets the acts"
+
+# The libraries note what they created, and only when it succeeded.
+( source "$SD/lib/ai-model.sh"
+  SUB_ID=s RG=rg AI_ACCOUNT_NAME=oai FDAI_OPENAI_POLL_SECS=0
+  az() { case "$*" in "rest "*) return "${DENY:-0}" ;; *) echo "${STATE:-Succeeded}" ;; esac; }
+  openai_time_is_up() { return 1; }
+  DENY=1 put_openai_account '{}' >/dev/null || true
+  STATE=Failed put_openai_account '{}' >/dev/null || true
+  put_openai_account '{}' )
+[[ "$(fdai_installation_acts | tr ',' '\n' | grep -c '^ai-account@[0-9]*-[0-9]*@/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/oai$')" == 1 ]] || fail "AI account: $(fdai_installation_acts)"
+grep -qF 'fdai_installation_act ai-model "$from"' "$SD/lib/ai-model.sh" || fail 'the AI model is noted'
+[[ "$(grep -cF 'fdai_installation_act peering "$from"' "$SD/lib/network-egress.sh")" == 2 ]] || fail 'both sides of the peering are noted'
+echo "PASS Core learns what the installation did besides giving roles"
+
+# An update finds out who installed FDAI from the first role of Core, and only among accounts that it knows.
+other=00000000-0000-0000-0000-0000000000e1
+az() { [[ "$*" == "role assignment list --all --assignee-object-id p-core "* ]] || return 1; printf '%s' "$ROLES"; }
+ROLES="$(jq -cn --arg me "$me" --arg other "$other" '[{createdOn:"2026-03-02", createdBy:$other},{createdOn:"2026-03-01", createdBy:$me}]')"
+[[ "$(fdai_installer_of p-core s "" "$other" "$me")" == "${me,,}" ]] || fail "the account of the first role"
+[[ -z "$(fdai_installer_of p-core s "" "$other")" ]] || fail "an unknown installer stays unknown"
+for ROLES in '' '[]' 'ERROR' '[{"createdOn":"x"}]'; do [[ -z "$(fdai_installer_of p-core s "" "$me")" ]] || fail "no proof in: $ROLES"; done
+az() { return 1; }
+[[ -z "$(fdai_installer_of p-core s "$me")" ]] || fail "unreadable roles prove nothing"
+command() { [[ "$2 $3 $4" == "account get-access-token --subscription" ]] && printf 'h.%s.s' "$(printf '{"oid":"%s"}' "$me" | base64 -w0 | tr -d '=' | tr '+/' '-_')"; }
+[[ "$(fdai_signed_in_oid s)" == "$me" ]] || fail "the signed-in account"
+command() { return 1; }
+[[ -z "$(fdai_signed_in_oid s)" ]] || fail "no token"
+unset -f command az
+echo "PASS an update names the installer only when it is certain"

@@ -84,9 +84,6 @@ export function backupText(database: AzureUpdateDatabase, locale: HubLocale): st
   if (database.backup === "no_room") return tr(locale, "Not made, too little free space", "공간이 부족해 만들지 못했습니다");
   if (database.backup === "failed") return tr(locale, "Not made, it failed", "만들지 못했습니다");
   if (database.managed) return tr(locale, "Azure keeps automatic backups", "Azure가 자동으로 백업합니다");
-  if (database.pending === 0 && (database.result === "ok" || database.result === "updated")) {
-    return tr(locale, "Not needed, nothing changes", "바꿀 것이 없어 백업하지 않습니다");
-  }
   return database.mode === "check" || database.result === "not_checked"
     ? tr(locale, "The update makes one before the change", "업데이트가 바꾸기 전에 만듭니다")
     : "";
@@ -158,6 +155,12 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
         locale,
         `The volume of the database has no room for a backup${missingBackup > 0 ? `, ${sizeText(missingBackup, locale)} more is needed` : ""}. Enlarge it and run the dry run again, or go on without a backup.`,
         `데이터베이스 볼륨에 백업할 공간이 부족합니다${missingBackup > 0 ? `. ${sizeText(missingBackup, locale)}가 더 필요합니다` : ""}. 볼륨을 늘린 뒤 드라이런을 다시 실행하거나 백업 없이 계속할 수 있습니다.`,
+      );
+    case "stopped":
+      return tr(
+        locale,
+        "The database job was stopped before it finished. Start the update again, and it goes on with the changes that are left.",
+        "데이터베이스 작업이 끝나기 전에 중지됐습니다. 업데이트를 다시 시작하면 남은 변경부터 이어서 진행합니다.",
       );
     case "busy":
       return tr(

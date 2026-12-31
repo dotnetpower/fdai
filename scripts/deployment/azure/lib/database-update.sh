@@ -143,6 +143,7 @@ fdai_db_explain() {
       + (if (.removes // []) == [] then " To change the database without a backup, start again with --without-database-backup." else " This update removes stored data, so it does not run without a backup." end)' <<<"$DB_RESULT" ;;
     busy) echo "other work kept a table locked for too long${where}. Start again at a quieter time. The update continues where it stopped." ;;
     running) echo "another change of the same database is still running. Wait until it ends, then start again." ;;
+    stopped) echo "the database job was stopped before it finished. Changes that were finished stay." ;;
     permission) echo "the database user may not make this change${where}." ;;
     unreachable) echo "the database did not answer or closed the connection${where}. Check that it runs, then start again." ;;
     *) echo "the database could not be changed${where}." ;;

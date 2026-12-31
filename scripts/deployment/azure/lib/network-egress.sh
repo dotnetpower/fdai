@@ -581,7 +581,7 @@ fdai_net_hub_peering_delete_command() {
 # Peer spoke $1/$2 with the hub in both directions. A peering is found by the VNet it points to, never
 # by its name, so one that somebody deleted and created again under another name is used as it is.
 fdai_net_ensure_peering() {
-  local rg="$1" vnet="$2" spoke_id hub gw=false hub_side spoke_side spoke_name spoke_peerings name state err sides remote_gw_args=()
+  local rg="$1" vnet="$2" spoke_id hub gw=false hub_side spoke_side spoke_name spoke_peerings name state err sides from remote_gw_args=()
   [[ -n "$NET_HUB_VNET_ID" ]] || return 0
   spoke_id="$(az network vnet show -g "$rg" -n "$vnet" --query id -o tsv)"
   hub="$(fdai_net_hub_json)"
@@ -621,6 +621,7 @@ fdai_net_ensure_peering() {
     return 1
   fi
   if [[ -z "$hub_side" ]]; then
+    from="$(date +%s)"
     if ! az network vnet peering create --subscription "$NET_HUB_SUB" -g "$NET_HUB_RG" --vnet-name "$NET_HUB_VNET" -n "$name" \
       --remote-vnet "$spoke_id" --allow-vnet-access true --allow-forwarded-traffic true --allow-gateway-transit "$gw" -o none; then
       sides="hub"
@@ -628,9 +629,11 @@ fdai_net_ensure_peering() {
       fdai_net_peering_handoff "$spoke_id" "$name" "$gw" "$sides" "$spoke_name"
       return 1
     fi
+    ! declare -F fdai_installation_act >/dev/null || fdai_installation_act peering "$from" "${NET_HUB_VNET_ID}/virtualNetworkPeerings/${name}"
   fi
   if [[ -z "$spoke_side" ]]; then
     spoke_side="$spoke_name"
+    from="$(date +%s)"
     if ! err="$(az network vnet peering create -g "$rg" --vnet-name "$vnet" -n "$spoke_side" --remote-vnet "$NET_HUB_VNET_ID" \
       --allow-vnet-access true --allow-forwarded-traffic true ${remote_gw_args[@]+"${remote_gw_args[@]}"} -o none 2>&1)"; then
       echo "$err" >&2
@@ -638,6 +641,7 @@ fdai_net_ensure_peering() {
       [[ "$err" == *AuthorizationFailed* ]] && fdai_net_peering_handoff "$spoke_id" "$name" "$gw" spoke "$spoke_name"
       return 1
     fi
+    ! declare -F fdai_installation_act >/dev/null || fdai_installation_act peering "$from" "${spoke_id}/virtualNetworkPeerings/${spoke_side}"
   fi
   for _ in $(seq 1 12); do
     state="$(az network vnet peering show -g "$rg" --vnet-name "$vnet" -n "$spoke_side" --query peeringState -o tsv 2>/dev/null || true)"

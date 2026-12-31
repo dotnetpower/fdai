@@ -165,6 +165,23 @@ fn the_network_check_reaches_the_page_and_not_the_log() {
 }
 
 #[test]
+fn the_counts_of_a_return_point_stay_numbers_for_every_table() {
+    let mut j = job();
+    feed(&mut j, &[
+        r#"FDAI_DATABASE_JSON={"mode":"update","result":"updated","records":{"before":{"audit_log":7}}}"#,
+        r#"FDAI_RETURN_POINT_JSON={"snapshot":"s","at":"t","records":{"before":{"standing_authorization_audit":4,"audit_log":7}}}"#,
+        r#"FDAI_RETURN_JSON={"mode":"return-check","result":"ok","reason":"password=hunter2hunter2","lost":{"standing_authorization_audit":2}}"#,
+    ]);
+    let before = j.return_point.as_ref().map(|p| p["records"]["before"].clone());
+    assert_eq!(before, Some(serde_json::json!({"standing_authorization_audit": 4, "audit_log": 7})));
+    let returned = j.returned.clone().unwrap_or_default();
+    assert_eq!(returned["lost"]["standing_authorization_audit"], 2);
+    assert!(!returned.to_string().contains("hunter2"), "a secret in a text is still removed");
+    assert!(j.database.as_ref().is_some_and(|d| d.get("records").is_none()), "the counts are kept once");
+    assert!(j.logs.is_empty());
+}
+
+#[test]
 fn planned_services_outlive_the_log() {
     let mut j = job();
     feed(&mut j, &[

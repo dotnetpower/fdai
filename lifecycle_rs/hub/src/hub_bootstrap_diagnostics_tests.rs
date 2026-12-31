@@ -616,7 +616,7 @@ az network private-dns zone create -g rg-dns -n example.internal\n\
 
 #[test]
 fn embedded_update_script_resolves_and_enforces_safe_update_guards() -> Result<(), &'static str> {
-    let script = crate::hub_update_exec::EMBEDDED_UPDATE_SCRIPT;
+    let script = [crate::hub_update_exec::EMBEDDED_UPDATE_SCRIPT, crate::hub_update_exec::EMBEDDED_DATABASE_JOB_LIB].concat();
     assert!(
         script.contains("https://hub.msfdai.com")
             && script.contains("verify-installation-release")

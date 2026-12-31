@@ -1025,6 +1025,12 @@ export interface AzureDirectUpdateJob {
   database?: AzureUpdateDatabase | null;
   pull?: AzureUpdatePull | null;
   edition?: AzureUpdateEdition | null;
+  /** This run goes back instead of forward. */
+  go_back?: AzureUpdateGoBack | null;
+  /** The way back that this update left. */
+  return_point?: AzureUpdateReturnPoint | null;
+  /** What going back found or did. */
+  returned?: AzureUpdateReturned | null;
   /** Finished and planned changes while the database is updated. */
   database_progress?: readonly [done: number, total: number] | null;
   log_file?: string | null;
@@ -1035,6 +1041,49 @@ export interface AzureDirectUpdateJob {
   error_code?: string | null;
   cli_command: string;
   logs: readonly AzureUpdateLogLine[];
+}
+
+/** `apps` keeps every record, `data` takes the stored data back too, `undo` brings the later data back. */
+export interface AzureUpdateGoBack {
+  snapshot: string;
+  mode: "apps" | "data" | "undo";
+}
+
+export interface AzureUpdateReturnPoint {
+  snapshot: string;
+  /** When the copy was made and read back. */
+  at?: string | null;
+  mb?: number | null;
+  managed?: boolean;
+  /** Rows of each table before and after the change. */
+  records?: { before?: Readonly<Record<string, number>>; after?: Readonly<Record<string, number>> } | null;
+}
+
+export interface AzureUpdateReturned {
+  mode?: string;
+  result: "ok" | "blocked" | string;
+  reason?: string;
+  at?: string;
+  managed?: boolean;
+  /** Rows of each table that were added since the return point. */
+  lost?: Readonly<Record<string, number>>;
+}
+
+/** The newest update of an installation that this computer can take back. */
+export interface AzureReturnPoint {
+  snapshot: string;
+  resource_group: string;
+  subscription_id: string;
+  /** False when the update failed and put its apps back already. */
+  finished: boolean;
+  updated_at: string;
+  from_version: string;
+  to_version: string;
+  /** The stored data can go back too. */
+  data: boolean;
+  at: string;
+  managed: boolean;
+  went_back: "" | "apps" | "data" | string;
 }
 
 export interface AzureDirectInstallationsResponse {
@@ -1079,6 +1128,8 @@ export interface AzureDirectUpdateRequest {
   edition?: string;
   /** False sends neither the installation report nor the status code. Without it the remembered choice counts. */
   installation_report?: boolean;
+  /** Goes back instead of forward. The options of an update do not count then. */
+  go_back?: AzureUpdateGoBack;
 }
 
 export const hubApi = {
@@ -1295,7 +1346,7 @@ export const hubApi = {
     ),
   startAzureDirectUpdate: (body: AzureDirectUpdateRequest) =>
     request<AzureDirectUpdateJob>(
-      body.dry_run && !body.check_database && !body.check_pull ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
+      body.dry_run && !body.check_database && !body.check_pull && !body.go_back ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
       {
         method: "POST",
         body: JSON.stringify(body),
@@ -1308,6 +1359,7 @@ export const hubApi = {
       local_execute_enabled: boolean;
       job: AzureDirectUpdateJob | null;
       last_run?: AzureUpdateLastRun | null;
+      return_points?: readonly AzureReturnPoint[];
       server_time?: string;
     }>("/v1/azure-installations/update/status", {
       signal: AbortSignal.timeout(10_000),
