@@ -127,14 +127,6 @@ variable "document_intelligence_private_endpoint_name" {
   type = string
 }
 
-variable "communication_service_name" {
-  type = string
-}
-
-variable "email_communication_service_name" {
-  type = string
-}
-
 variable "deployer_principal_id" {
   type = string
 }
@@ -186,11 +178,6 @@ variable "secret_bindings" {
     )
     error_message = "secret_bindings must contain the exact three generated environment-to-Key Vault Secret bindings."
   }
-}
-
-variable "email_data_location" {
-  type    = string
-  default = "Korea"
 }
 
 variable "tags" {

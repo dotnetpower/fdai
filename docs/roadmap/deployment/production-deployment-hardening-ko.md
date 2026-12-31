@@ -1,8 +1,8 @@
 ---
 title: 운영 배포 강화
 translation_of: production-deployment-hardening.md
-translation_source_sha: 01f10c3007ddb43a7205b91159732bc24ddc4883
-translation_revised: 2026-10-30
+translation_source_sha: 5b05f84863859c49df897e4b70082bf0e8a22b9e
+translation_revised: 2026-12-31
 ---
 # 운영 배포 강화
 
@@ -72,7 +72,7 @@ revision 1개를 보존합니다. 계획은 이전 보존값을 `0`에서 `1`로
 | Postgres 내구성 | `postgres_backup_retention_days`, `postgres_geo_redundant_backup` | `35`, `true` |
 | Postgres 가용성 | `postgres_high_availability_mode` | `ZoneRedundant` |
 | HIL 전달 | `enable_chatops_hil`, `chatops_webhook_url`, `chatops_webhook_secret` | 활성화 + CI secrets |
-| 이메일 알림 | `enable_email_notifications`, `notification_email_recipients`, `email_data_location` | 활성화 + 수신자 그룹 |
+| 이메일 알림 | Settings > Integrations의 Microsoft 365 연결, `FDAI_ALERT_EMAIL_TO` | 저장된 연결 + 수신자 그룹 |
 | 레지스트리 | `acr_sku` | `Premium` |
 | 모니터링 | `enable_monitoring`, `alert_email`, `alert_webhook_url` | on + 대상 |
 | 비용 | `monthly_budget_amount`, `budget_alert_emails` | 설정 |
@@ -125,13 +125,18 @@ ops VNet에 비공개 DNS 영역을 연결하며 공개 접근과 `AllowAllAzure
 탐색은 개발 데이터베이스를 교체하지 않고 Container Apps 서브넷 또는 peered 실행기에서 실행할
 수 있습니다.
 
-## 기존 이메일 채택
+## 기존 ACS 이메일 리소스
 
-승인된 out-of-band ACS Email bootstrap은 첫 개발 수렴 계획에서
-`import_existing_email_notifications=true`를 설정할 수 있습니다. 가져오기 블록은
-Communication Service, Email Service, Azure-managed domain, association, notification identity,
-규칙 기반 역할 배정을 상태로 가져옵니다. 계획을 적용한 뒤 플래그를 끄는 것이 좋으며 새 환경은
-Terraform이 stack을 직접 생성하도록 합니다.
+Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되므로 Terraform은 더 이상 이 리소스를
+만들지 않습니다. 메일은 Microsoft 365로 보냅니다. 자세한 내용은
+[채널과 알림](../interfaces/channels-and-notifications-ko.md#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)을
+참고하세요.
+
+설치에 ACS 리소스가 이미 있으면 다음 apply는 Azure의 리소스를 그대로 두고 추적만 중단합니다.
+Communication Service, Email Service, Azure 관리형 도메인, 연결, 알림 신원, 역할 배정이 해당합니다.
+사용하는 곳이 없어지면 직접 삭제하세요. 루트가 더 이상 선언하지 않으므로 입력에서
+`enable_email_notifications`, `notification_email_recipients`, `email_data_location`,
+`import_existing_email_notifications`를 제거합니다.
 
 ## 지속적인 인프라 검사
 

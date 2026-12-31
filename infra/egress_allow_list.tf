@@ -47,7 +47,6 @@ locals {
       "${id}.ods.opinsights.azure.com",
       "${id}.oms.opinsights.azure.com",
     ]]),
-    azurerm_communication_service.notifications[*].hostname,
     var.model_apim_gateway == null ? [] : [try(regex("^https://([^/:]+)", var.model_apim_gateway.gateway_url)[0], "")],
   )) : lower(host)])
 

@@ -1,8 +1,8 @@
 ---
 title: 단일 명령 소스 배포
 translation_of: source-deployment.md
-translation_source_sha: 287a01047213c8ae0cdb1680c634914860ded821
-translation_revised: 2026-12-26
+translation_source_sha: 78af29af869df1ef3b7ced39589b862e7717b7e0
+translation_revised: 2026-12-31
 ---
 
 # 단일 명령 소스 배포
@@ -177,7 +177,9 @@ source AKS 개발 설치에서는 `--development-authority-profile <path>`로 �
 철회하지 않습니다. `--clear-development-profile`은 별도의 정확한 plan을 통해
 프로필을 제거합니다.
 
-소스 AKS 설치의 `notifications` add-on에는 `--notification-recipients <path>`가 필요합니다. 이 옵션은 최대 20개 주소를 담은 소유자 전용 비공개 JSON 파일 `{"recipients": ["name@domain"]}`입니다. 이 옵션이 없거나, 반대로 `notifications` add-on 없이 이 옵션만 주면 Azure 효과 전에 실행이 중단됩니다. 주소는 관리형 호스트에 비공개 staged 파일 하나로 전달되어 Terraform `notification_email_recipients` 입력으로만 쓰입니다. 런타임 프로파일, 그 digest, plan review, receipt, 로그에는 들어가지 않습니다. 정규 목록의 digest만 비공개 보존 호스트 컨텍스트에 합류하므로, 이후 실행에서 목록이 달라지면 목록 차이로 실패합니다. 자리 표시자 도메인은 거부합니다. 이 옵션은 준비, 사전 점검, teardown, 서명 키트, 비 AKS 경로와 소스 복구에서 사용할 수 없습니다.
+`notifications` add-on은 메일 리소스를 만들지 않으며 설치 중에 수신자 목록을 받지 않습니다. 메일은 설치한 뒤
+Settings > Integrations의 Microsoft 365 연결로 설정합니다. 자세한 내용은
+[채널과 알림](../interfaces/channels-and-notifications-ko.md#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)을 참고하세요.
 
 대화형 소스 배포는 추가 전용 설치 진행 스트림을 사용합니다. 각 전환은 번호가 있는 단계 제목,
 정확한 완료/건너뜀/남은 단계 수, 출력이 없는 장기 하위 작업의 경과 시간 활동 신호를 기록합니다.

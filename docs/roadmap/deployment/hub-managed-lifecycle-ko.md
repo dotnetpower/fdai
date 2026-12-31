@@ -1,8 +1,8 @@
 ---
 title: Hub 관리형 수명 주기
 translation_of: hub-managed-lifecycle.md
-translation_source_sha: 20ed7e0ae9695228ea79c914a675a508c44b9775
-translation_revised: 2026-12-30
+translation_source_sha: db6d8db28cf2f3073c6c195d38db9baf794d152f
+translation_revised: 2026-12-31
 ---
 # Hub 관리형 수명 주기
 
@@ -1318,7 +1318,7 @@ Plan은 기존 혼합 범위 파이프라인으로 7개를 인수하고 9개를 
    사용합니다. 이 루트는 기존 ACR, Key Vault, Event Hubs, Log Analytics, VNet, AKS 리소스를
    조회하고 전용 Operator API 신원과 명령 신원을 포함한 워크로드 신원 6개 및 페더레이션 자격
    증명을 소유합니다. 또한 문서 스토리지와 비공개 엔드포인트, Document Intelligence와 비공개
-   엔드포인트, 역할 범위 DSN 참조, ACS Email, 보존된 네임스페이스에 없던 생성 결과의 정확한
+   엔드포인트, 역할 범위 DSN 참조, 보존된 네임스페이스에 없던 생성 결과의 정확한
    ServiceAccount, 환경 ConfigMap, SecretProviderClass, 부트스트랩 Secret을 소유합니다. 비밀 값은
    Key Vault에서 직접 읽고 변수나 출력이 아닌 보호된 Terraform state에만 보존합니다. 배포별 이름,
    식별자, 엔드포인트, ConfigMap 데이터, 비밀 이름은 비공개 변수를 통해 전달합니다. 보존

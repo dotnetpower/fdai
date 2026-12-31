@@ -245,20 +245,7 @@ output "runtime_identity_bindings" {
       client_id    = module.operational_evidence_verifier_identity[0].client_id
       principal_id = module.operational_evidence_verifier_identity[0].principal_id
     } : null
-    notification = var.enable_email_notifications ? {
-      resource_id  = module.notification_identity[0].resource_id
-      client_id    = module.notification_identity[0].client_id
-      principal_id = module.notification_identity[0].principal_id
-    } : null
   }
-}
-
-output "notification_email_binding" {
-  description = "Non-secret ACS Email endpoint and sender for a separately stateful runtime renderer. Null unless email notifications are enabled; recipients are a private input and are never an output."
-  value = var.enable_email_notifications ? {
-    endpoint       = "https://${azurerm_communication_service.notifications[0].hostname}"
-    sender_address = "DoNotReply@${azurerm_email_communication_service_domain.notifications[0].from_sender_domain}"
-  } : null
 }
 
 output "container_app_environment_id" {
@@ -298,7 +285,6 @@ output "contributor_core_service_tfvars" {
         [module.rca_reader_identity.resource_id],
         local.core_vertical_identity_ids,
         var.enable_isolated_executor ? [module.inventory_identity.resource_id] : [],
-        var.enable_email_notifications ? [module.notification_identity[0].resource_id] : [],
         var.enable_case_history ? [module.case_history_identity[0].resource_id] : [],
       )
     }
@@ -461,16 +447,6 @@ output "catalog_review_gitops_binding" {
       pull_requests = "write"
     }
   } : null
-}
-
-output "email_communication_service_id" {
-  description = "ACS resource id for send-only A2/A4 notification delivery. Empty when email notifications are disabled."
-  value       = length(azurerm_communication_service.notifications) > 0 ? azurerm_communication_service.notifications[0].id : ""
-}
-
-output "email_sender_address" {
-  description = "Azure-managed sender address used by FDAI notifications. Empty when email notifications are disabled."
-  value       = length(azurerm_email_communication_service_domain.notifications) > 0 ? "DoNotReply@${azurerm_email_communication_service_domain.notifications[0].from_sender_domain}" : ""
 }
 
 output "canary_job_name" {

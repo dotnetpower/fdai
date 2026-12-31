@@ -21,8 +21,6 @@ output "installation_binding" {
     document_source_file_system              = module.document_storage.source_file_system
     document_derived_file_system             = module.document_storage.derived_file_system
     document_intelligence_endpoint           = module.document_intelligence.endpoint
-    communication_service_id                 = azurerm_communication_service.notifications.id
-    email_sender_domain                      = azurerm_email_communication_service_domain.notifications.from_sender_domain
   }
 }
 
@@ -101,9 +99,6 @@ output "evidence" {
     document_blob_private_endpoint = module.document_blob_private_endpoint.private_endpoint_id
     document_dfs_private_endpoint  = module.document_dfs_private_endpoint.private_endpoint_id
     document_intelligence_endpoint = module.document_intelligence_private_endpoint.private_endpoint_id
-    communication_service_id       = azurerm_communication_service.notifications.id
-    email_communication_service_id = azurerm_email_communication_service.notifications.id
-    email_domain_id                = azurerm_email_communication_service_domain.notifications.id
     kubernetes_prerequisite_counts = {
       service_accounts        = length(kubernetes_service_account_v1.prerequisite)
       config_maps             = length(kubernetes_config_map_v1.runtime_environment)

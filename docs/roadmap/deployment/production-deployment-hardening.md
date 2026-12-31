@@ -70,7 +70,7 @@ reduce or widen that rollback boundary without a separately reviewed design chan
 | Postgres durability | `postgres_backup_retention_days`, `postgres_geo_redundant_backup` | `35`, `true` |
 | Postgres availability | `postgres_high_availability_mode` | `ZoneRedundant` |
 | HIL delivery | `enable_chatops_hil`, `chatops_webhook_url`, `chatops_webhook_secret` | enabled + CI secrets |
-| Email notifications | `enable_email_notifications`, `notification_email_recipients`, `email_data_location` | enabled + recipient group |
+| Email notifications | Microsoft 365 connection in Settings > Integrations, `FDAI_ALERT_EMAIL_TO` | saved connection + recipient group |
 | Registry | `acr_sku` | `Premium` |
 | Monitoring | `enable_monitoring`, `alert_email`, `alert_webhook_url` | on + destination |
 | Cost | `monthly_budget_amount`, `budget_alert_emails` | set |
@@ -122,13 +122,17 @@ and ops VNets. Both Event Hubs shards share `privatelink.servicebus.windows.net`
 has its own private endpoint, and public network access is disabled. This lets startup probes run
 from the Container Apps subnet or the peered runner without replacing the development database.
 
-## Existing email adoption
+## Existing ACS Email resources
 
-An approved out-of-band ACS Email bootstrap can set
-`import_existing_email_notifications=true` for its first development convergence plan. The import
-blocks adopt the Communication Service, Email Service, Azure-managed domain, association,
-notification identity, and deterministic role assignment. Turn the flag off after the plan is
-applied; new environments should let Terraform create the stack directly.
+Terraform no longer creates Azure Communication Services (ACS) Email, which retires on 2028-09-30.
+Mail goes through Microsoft 365, as described in
+[Channels and notifications](../interfaces/channels-and-notifications.md#72-report-and-alert-email-go-through-microsoft-365).
+
+If your installation already has the ACS resources, the next apply leaves them in Azure and stops
+tracking them. This covers the Communication Service, Email Service, Azure-managed domain,
+association, notification identity, and role assignment. Delete them yourself when nothing uses
+them. Remove `enable_email_notifications`, `notification_email_recipients`, `email_data_location`,
+and `import_existing_email_notifications` from your inputs, because the root no longer declares them.
 
 ## Continuous infrastructure checks
 
