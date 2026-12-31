@@ -1,7 +1,7 @@
 ---
 title: 운영 배포 강화
 translation_of: production-deployment-hardening.md
-translation_source_sha: 5b05f84863859c49df897e4b70082bf0e8a22b9e
+translation_source_sha: f2d187d394682007da1dc36e7c3e7c9cec4b3704
 translation_revised: 2026-12-31
 ---
 # 운영 배포 강화
@@ -131,6 +131,9 @@ Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되므로 Ter
 만들지 않습니다. 메일은 Microsoft 365로 보냅니다. 자세한 내용은
 [채널과 알림](../interfaces/channels-and-notifications-ko.md#72-보고서와-알림-이메일은-microsoft-365로-발송합니다)을
 참고하세요.
+
+Terraform으로 이메일을 켠 환경에서는 다음 apply 전에 Settings > Integrations에서 Microsoft 365 연결을
+먼저 설정하세요. 다음 apply가 Core의 ACS 설정을 제거합니다.
 
 설치에 ACS 리소스가 이미 있으면 다음 apply는 Azure의 리소스를 그대로 두고 추적만 중단합니다.
 Communication Service, Email Service, Azure 관리형 도메인, 연결, 알림 신원, 역할 배정이 해당합니다.
