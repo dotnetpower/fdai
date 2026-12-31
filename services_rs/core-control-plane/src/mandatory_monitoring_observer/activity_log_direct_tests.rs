@@ -82,7 +82,7 @@ fn since(from: i64) -> BTreeMap<String, ReadPlan> {
 
 async fn read(src: &ArmScript, groups: Option<Vec<String>>) -> DirectActivityRead {
     let deadline = Instant::now() + Duration::from_secs(5);
-    read_activity_log_direct(src, &target(groups), &since(T0), T0 + 60_000, Duration::from_secs(1), deadline).await
+    read_activity_log_direct(src, &target(groups), &since(T0), &mut UnfinishedReads::default(), T0 + 60_000, Duration::from_secs(1), deadline).await
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn store(count: i64, every_ms: i64, fail_from: Option<i64>) -> ArmStore {
 
 async fn catch_up(src: &ArmStore, hours: i64) -> DirectActivityRead {
     let deadline = Instant::now() + Duration::from_secs(20);
-    read_activity_log_direct(src, &target(None), &since(T0), T0 + hours * 3_600_000, Duration::from_secs(1), deadline).await
+    read_activity_log_direct(src, &target(None), &since(T0), &mut UnfinishedReads::default(), T0 + hours * 3_600_000, Duration::from_secs(1), deadline).await
 }
 
 fn minute(op: &str, status: &str, sub_status: &str, at_min: i64, ids: (&str, &str)) -> Value {
@@ -355,7 +355,7 @@ async fn a_long_outage_is_read_again_without_a_hole() {
     let ids: std::collections::BTreeSet<String> = out.rows.iter().map(|r| r["EventDataId"].to_string()).collect();
     assert_eq!(ids.len(), 72 * 6);
     assert!(out.all_complete());
-    assert_eq!(out.read_through.get(SUB), Some(&(T0 + 72 * 3_600_000)));
+    assert_eq!(out.covered, [(String::from(SUB), T0, T0 + 72 * 3_600_000)]);
 }
 
 #[tokio::test]
@@ -375,8 +375,129 @@ async fn a_failure_in_the_middle_keeps_the_position_before_it() {
     let src = store(72 * 6, 600_000, Some(T0 + 13 * 3_600_000));
     let out = catch_up(&src, 72).await;
     assert_eq!(out.first_error().as_deref(), Some("http_503"));
-    assert_eq!(out.read_through.get(SUB), Some(&(T0 + 12 * 3_600_000)), "the next read continues here");
+    assert_eq!(out.covered, [(String::from(SUB), T0, T0 + 12 * 3_600_000)], "the next read continues here");
     assert!(!out.rows.is_empty(), "what was read is judged now");
+}
+
+/// A crowd that takes far longer than one cycle: every cycle answers `pages` pages of 50 records.
+struct Slow {
+    log: ArmStore,
+    left: Mutex<usize>,
+    read_at: Mutex<i64>,
+}
+
+impl MandatoryTelemetrySource for Slow {
+    fn query_resource_graph<'a>(&'a self, _: &'a [String], _: &'a str) -> SourceFuture<'a, Vec<Value>> {
+        unused()
+    }
+    fn query_log_analytics<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str) -> SourceFuture<'a, Vec<Value>> {
+        unused()
+    }
+    fn arm_get<'a>(&'a self, path: &'a str) -> SourceFuture<'a, Value> {
+        let mut left = self.left.lock().expect("lock");
+        if *left == 0 {
+            return Box::pin(async { Err(String::from(TOO_LATE)) });
+        }
+        *left -= 1;
+        let now = *self.read_at.lock().expect("lock");
+        let (from, to) = (ArmStore::bound(path, "ge").unwrap_or(0), ArmStore::bound(path, "le").unwrap_or(i64::MAX).min(now));
+        let skip: usize = path.split("&skip=").nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+        let hits: Vec<&Value> = self.log.events.iter().rev().filter(|(at, _)| (from..=to).contains(at)).map(|(_, e)| e).collect();
+        let page: Vec<&Value> = hits.iter().skip(skip).take(50).copied().collect();
+        let first = path.split("&skip=").next().unwrap_or(path);
+        let link = (skip + 50 < hits.len()).then(|| format!("{ARM_BASE_URL}{first}&skip={}", skip + 50));
+        let page = json!({ "value": page, "nextLink": link });
+        Box::pin(async move { Ok(page) })
+    }
+    fn arm_list_appsettings<'a>(&'a self, _: &'a str) -> SourceFuture<'a, Value> {
+        unused()
+    }
+    fn kudu_get<'a>(&'a self, _: &'a KuduGetRequest) -> SourceFuture<'a, Value> {
+        unused()
+    }
+}
+
+/// Reads every five minutes with `pages` answers each, and notes in which cycle a record made a row.
+async fn cycles(log: ArmStore, pages: usize, count: i64) -> (BTreeMap<String, i64>, SourcePositions) {
+    let src = Slow { log, left: Mutex::new(0), read_at: Mutex::new(0) };
+    let mut positions = SourcePositions::default();
+    positions.advance("s", SUB, T0);
+    let (mut unfinished, mut first) = (UnfinishedReads::default(), BTreeMap::new());
+    for cycle in 0..count {
+        let now = T0 + (30 + cycle * 5) * 60_000;
+        (*src.left.lock().expect("lock"), *src.read_at.lock().expect("lock")) = (pages, now);
+        let plans = BTreeMap::from([(String::from(SUB), positions.plan("s", SUB, now, DIRECT_OVERLAP_MS))]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let out = read_activity_log_direct(&src, &target(None), &plans, &mut unfinished, now, Duration::from_secs(1), deadline).await;
+        for (sub, from, to) in &out.covered {
+            positions.cover("s", sub, *from, *to);
+        }
+        for row in &out.rows {
+            first.entry(row["EventDataId"].as_str().unwrap_or_default().to_string()).or_insert(cycle);
+        }
+    }
+    (first, positions)
+}
+
+/// 27 minutes with 7,000 records, and answers for 2,000 in one cycle.
+#[tokio::test]
+async fn a_crowd_that_takes_several_cycles_is_read_to_the_end() {
+    let mut log = store(7_000, 230, None);
+    log.events[6_999].1["operationName"]["value"] = json!("a/b/delete");
+    let (rows, positions) = cycles(log, 40, 24).await;
+    assert_eq!(rows.len(), 7_000, "every record");
+    assert_eq!(rows["e-6999"], 0, "the newest act is not held up");
+    let last = T0 + (30 + 23 * 5) * 60_000;
+    assert_eq!(positions.read_through("s", SUB), Some(last), "and the reading is up to date again");
+}
+
+/// After a stop the same crowd lies in the overlap before the missing part.
+#[tokio::test]
+async fn a_crowd_in_the_overlap_of_the_past_does_not_stop_the_catch_up() {
+    let mut log = store(7_000, 230, None);
+    log.events.iter_mut().for_each(|(at, e)| {
+        *at -= 300 * 60_000;
+        e["eventTimestamp"] = json!(format_iso_utc(*at));
+    });
+    let src = Slow { log, left: Mutex::new(0), read_at: Mutex::new(T0) };
+    let mut positions = SourcePositions::default();
+    positions.advance("s", SUB, T0 - 270 * 60_000);
+    let mut unfinished = UnfinishedReads::default();
+    for cycle in 0..12 {
+        let now = T0 + cycle * 5 * 60_000;
+        (*src.left.lock().expect("lock"), *src.read_at.lock().expect("lock")) = (40, now);
+        let plans = BTreeMap::from([(String::from(SUB), positions.plan("s", SUB, now, DIRECT_OVERLAP_MS))]);
+        let out = read_activity_log_direct(&src, &target(None), &plans, &mut unfinished, now, Duration::from_secs(1), Instant::now() + Duration::from_secs(20)).await;
+        for (sub, from, to) in &out.covered {
+            positions.cover("s", sub, *from, *to);
+        }
+        if out.all_complete() {
+            assert_eq!(positions.read_through("s", SUB), Some(now));
+            assert!(unfinished.0.is_empty());
+            return;
+        }
+    }
+    panic!("the past was never finished");
+}
+
+/// The start of a write lies in the part that is not read yet. Judged without it, nobody would learn what
+/// was written, and the act would count as judged.
+#[tokio::test]
+async fn a_write_waits_for_its_start_while_a_crowd_is_read() {
+    let mut log = store(7_000, 230, None);
+    let at = |second: i64| T0 + second * 1_000;
+    for (second, status) in [(600, "Started"), (1_500, "Succeeded")] {
+        let mut e = record("Microsoft.Network/networkSecurityGroups/write", status, 1, ("c-long", "o-long"), None);
+        if status == "Started" {
+            e["properties"] = json!({ "requestbody": json!({ "location": "somewhere" }).to_string() });
+        }
+        e["eventTimestamp"] = json!(format_iso_utc(at(second)));
+        log.events.push((at(second), e));
+    }
+    log.events.sort_by_key(|(at, _)| *at);
+    let (rows, _) = cycles(log, 40, 24).await;
+    let judged = rows.iter().find(|(id, _)| id.starts_with("Succeeded")).map(|(_, cycle)| *cycle);
+    assert!(judged.is_some_and(|cycle| cycle > 0), "{judged:?}");
 }
 
 const OWNER: &str = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635";

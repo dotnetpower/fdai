@@ -676,6 +676,7 @@ Each read has "kind", "title" (what it looks at, at most 10 words, in the answer
 
 What helps in Resource Graph:
 - type is in lower case. Compare ids with tolower() on both sides. resourceGroup and subscriptionId are columns. Turn dynamic values into text with tostring() before you group, sort or join.
+- Days and hours of the day, here and in the query of query: a person means the days of Korea, and the times in Azure are UTC. Group by text, such as day=format_datetime(todatetime(<time>) + 9h, 'yyyy-MM-dd'), and never by bin(<time>, 1d) or startofday(<time>), which cut a day of Korea in two.
 - join: give the key the same name on both sides and keep it there until the join: resources | where ... | project name, resourceGroup, rid=tolower(id) | join kind=leftouter (resources | where ... | project rid=tolower(properties.x), state=name) on rid. project and summarize drop every column that they do not name, so a key that is not in them is gone and the query fails.
 - Power state of a VM: tostring(properties.extended.instanceView.powerState.code) is PowerState/running or PowerState/deallocated.
 - Container apps: microsoft.app/containerapps with properties.runningStatus, properties.latestReadyRevisionName, properties.configuration.ingress, properties.template.scale, properties.template.containers (image, resources, probes, env), properties.managedEnvironmentId, properties.outboundIpAddresses. Environments: microsoft.app/managedenvironments with properties.vnetConfiguration, properties.zoneRedundant, properties.appLogsConfiguration.

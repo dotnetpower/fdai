@@ -17,6 +17,7 @@
 #![deny(clippy::all)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -26,7 +27,7 @@ use fdai_http_runtime::serde_json::{self, Map, Value};
 use futures_util::stream::{self, StreamExt as _};
 
 use super::collectors::{format_iso_utc, COVERAGE_ARM_CONCURRENCY};
-use super::source_windows::{ReadPlan, SourcePositions};
+use super::source_windows::{ReadPlan, SourcePositions, Unread};
 use super::telemetry_source::{MandatoryTelemetrySource, SourceFuture};
 use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use crate::activity_log_pace;
@@ -43,10 +44,15 @@ pub const DIRECT_OVERLAP_MS: i64 = 40 * 60 * 1_000;
 /// Longest part of a gap read in one go, and the shortest one a crowded part is split into.
 const CHUNK_MS: i64 = 6 * 60 * 60 * 1_000;
 const MIN_CHUNK_MS: i64 = 60 * 1_000;
+/// A part that took at most this many pages is followed by one twice as long.
+const FEW_PAGES: usize = 10;
+/// So many operations are remembered between two cycles for the sake of the past.
+const MAX_REMEMBERED: usize = 50_000;
 /// A read about the past may wait this long for its turn.
 const PACE_WAIT: Duration = Duration::from_secs(35);
 /// The reason of a read that ran out of time.
 pub(crate) const TOO_LATE: &str = "lane_deadline_exceeded";
+const CALL_TIMEOUT: &str = "source_call_timeout";
 
 const OID_CLAIM: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 
@@ -80,14 +86,14 @@ pub struct DirectActivityRead {
     /// remember them, because a later read can return them without the first one.
     pub repeats: Vec<Value>,
     pub subscriptions: BTreeMap<String, DirectReadState>,
-    /// Up to when the newest part of each subscription is read without a hole.
-    pub read_through: BTreeMap<String, i64>,
     /// Records about what an installation of FDAI does, to tell its own acts from others.
     pub(crate) installation: Vec<InstallRecord>,
-    /// Earlier parts that were missing after a stop and are read now: `(subscription, from, to)`.
-    pub caught_up: Vec<(String, i64, i64)>,
+    /// What is read now without a hole: `(subscription, from, to)`.
+    pub covered: Vec<(String, i64, i64)>,
     /// Subscriptions of which something earlier is still missing.
     pub behind: BTreeSet<String>,
+    /// Acts of the present are judged here before what happened shortly before them is read.
+    pub(crate) is_present_unfinished: bool,
 }
 
 impl DirectActivityRead {
@@ -178,38 +184,170 @@ fn first_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), group: O
     ))
 }
 
-/// One subscription while it is read: the newest part first, then what is missing before it. Both feed
+/// A stretch that is read part by part, oldest first. A slow or crowded read needs several cycles.
+#[derive(Clone, Copy, Debug)]
+struct Pass {
+    /// What counts as read once the pass has come this far, without the overlap.
+    from_ms: i64,
+    to_ms: i64,
+    /// What is read. The end stays where it was when the pass began: records that arrive late are found
+    /// by the next pass, which reads the last part of this one again.
+    since_ms: i64,
+    until_ms: i64,
+    /// Everything before this is read.
+    next_ms: i64,
+    step_ms: i64,
+}
+
+impl Pass {
+    fn is_done(&self) -> bool {
+        self.next_ms >= self.until_ms
+    }
+
+    fn covered(&self) -> Option<(i64, i64)> {
+        let to = self.next_ms.min(self.to_ms);
+        (to > self.from_ms).then_some((self.from_ms, to))
+    }
+
+    /// Reads on until the end or the deadline. Azure answers with the newest page first, so a part counts
+    /// only as a whole: the end of an act without its start would be judged before what explains it.
+    async fn go_on(&mut self, get: &ReadPage<'_>, target: &DirectReadTarget, per_call: Duration, deadline: Instant, builder: &mut ActivityRowBuilder) -> DirectReadState {
+        let pages = AtomicUsize::new(0);
+        let counted = |path: String| {
+            pages.fetch_add(1, Ordering::Relaxed);
+            get(path)
+        };
+        let (mut state, mut is_first) = (DirectReadState::Complete, true);
+        while !self.is_done() {
+            let to = self.until_ms.min(self.next_ms + self.step_ms);
+            let length = to - self.next_ms;
+            let mut held: Vec<Value> = Vec::new();
+            pages.store(0, Ordering::Relaxed);
+            let read = read_pages(&counted, target, (self.next_ms, Some(to)), MAX_ACTIVITY_LOG_PAGES, per_call, deadline, &mut |event| held.push(event.clone())).await;
+            match read {
+                DirectReadState::Truncated if length > MIN_CHUNK_MS => {
+                    self.step_ms = (length / 2).max(MIN_CHUNK_MS);
+                    continue;
+                }
+                DirectReadState::Failed(reason) => {
+                    // The whole time was not enough for this part, so the next cycle begins with less.
+                    if is_first && matches!(reason.as_str(), TOO_LATE | CALL_TIMEOUT) {
+                        self.step_ms = (length / 2).max(MIN_CHUNK_MS);
+                    }
+                    return DirectReadState::Failed(reason);
+                }
+                // Reading it once more would end the same way; the state says that events are missing.
+                DirectReadState::Truncated => state = DirectReadState::Truncated,
+                read if state == DirectReadState::Complete => state = read,
+                _ => {}
+            }
+            held.iter().for_each(|event| builder.push(event));
+            self.next_ms = to;
+            is_first = false;
+            if pages.load(Ordering::Relaxed) <= FEW_PAGES {
+                self.step_ms = (self.step_ms * 2).min(CHUNK_MS);
+            }
+        }
+        state
+    }
+}
+
+/// What a cycle could not finish. Without it a read that takes longer than one cycle would begin again
+/// every time and never end. A restart loses only the time that it took.
+#[derive(Default)]
+pub(crate) struct UnfinishedReads(BTreeMap<String, Unfinished>);
+
+struct Unfinished {
+    builder: ActivityRowBuilder,
+    whole: Vec<(i64, i64)>,
+    newest: Option<Pass>,
+    past: Option<Pass>,
+}
+
+/// One subscription while it is read: the newest part first, then what is missing before it. All parts feed
 /// one builder, so an operation that began in one part and ended in the other stays one row.
 struct SubscriptionRead {
     target: DirectReadTarget,
     plan: ReadPlan,
-    builder: ActivityRowBuilder,
+    work: Unfinished,
     state: DirectReadState,
-    read_through: Option<i64>,
-    /// Parts that were read without a hole.
-    whole: Vec<(i64, i64)>,
-    caught_up: Vec<(i64, i64)>,
+    covered: Vec<(i64, i64)>,
     is_behind: bool,
+    /// Nothing after this was read without a hole, although records from there are known.
+    read_ms: Option<i64>,
+}
+
+fn is_read(state: &DirectReadState) -> bool {
+    matches!(state, DirectReadState::Complete | DirectReadState::Scoped)
 }
 
 impl SubscriptionRead {
-    async fn newest(src: &dyn MandatoryTelemetrySource, target: DirectReadTarget, plan: ReadPlan, now_ms: i64, per_call: Duration, deadline: Instant) -> Self {
-        let mut builder = ActivityRowBuilder::new(target.subscription_id.trim());
+    /// One look at the newest records. What it finds is judged at once, also when it does not reach back
+    /// to what was read before; then a pass reads everything in order.
+    async fn newest(src: &dyn MandatoryTelemetrySource, target: DirectReadTarget, plan: ReadPlan, before: Option<Unfinished>, now_ms: i64, per_call: Duration, deadline: Instant) -> Self {
+        let mut work = before.unwrap_or_else(|| Unfinished {
+            builder: ActivityRowBuilder::new(target.subscription_id.trim()),
+            whole: Vec::new(),
+            newest: None,
+            past: None,
+        });
         let get = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { src.arm_get(&path).await }) };
-        let window = (plan.since_ms, now_ms);
-        let (state, read_through) = read_events(&get, &target, window, per_call, deadline, &mut |event| builder.push(event)).await;
-        let is_whole = matches!(state, DirectReadState::Complete | DirectReadState::Scoped);
-        let whole = is_whole.then_some(window).into_iter().collect();
-        let is_behind = !plan.unread.is_empty();
-        Self { target, plan, builder, state, read_through, whole, caught_up: Vec::new(), is_behind }
+        let since = work.newest.map_or(plan.since_ms, |pass| pass.until_ms);
+        // The pass needs the larger share, because the look reads the same again in every cycle.
+        let share = if work.newest.is_some() { 3 } else { 2 };
+        let look_until = Instant::now() + deadline.saturating_duration_since(Instant::now()) / share;
+        let mut oldest = now_ms;
+        let builder = &mut work.builder;
+        // Without an upper end, so that a clock difference hides nothing.
+        let state = read_pages(&get, &target, (since, None), MAX_ACTIVITY_LOG_PAGES, per_call, look_until, &mut |event| {
+            oldest = oldest.min(event_time_ms(event));
+            builder.push(event);
+        })
+        .await;
+        let mut covered = Vec::new();
+        let is_all = is_read(&state) || (state == DirectReadState::Truncated && now_ms - since <= MIN_CHUNK_MS);
+        if is_read(&state) {
+            work.whole.push((since, now_ms));
+        }
+        if work.newest.is_none() {
+            if is_all {
+                covered.push((plan.from_ms, now_ms));
+            } else {
+                let length = now_ms - since;
+                // As much as the look could read is what fits into one part.
+                let fits = if oldest < now_ms { now_ms - oldest.max(since) } else { length / 8 };
+                let step_ms = fits.min(length / 2).clamp(MIN_CHUNK_MS, CHUNK_MS);
+                work.newest = Some(Pass { from_ms: plan.from_ms, to_ms: now_ms, since_ms: since, until_ms: now_ms, next_ms: since, step_ms });
+            }
+        }
+        Self { target, plan, work, state, covered, is_behind: false, read_ms: None }
     }
 
-    /// Reads what is missing, oldest first, until the time is over. What it could not read is read next time.
-    async fn catch_up(mut self, src: &dyn MandatoryTelemetrySource, now_ms: i64, per_call: Duration, deadline: Instant) -> Self {
+    /// Reads what the look at the newest records left out, then what is missing from earlier, oldest first,
+    /// until the time is over. What it could not read is read next time.
+    async fn go_on(mut self, src: &dyn MandatoryTelemetrySource, now_ms: i64, per_call: Duration, deadline: Instant) -> Self {
+        if let Some(mut pass) = self.work.newest.take() {
+            let get = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { src.arm_get(&path).await }) };
+            let state = pass.go_on(&get, &self.target, per_call, deadline, &mut self.work.builder).await;
+            self.covered.extend(pass.covered());
+            if pass.next_ms > pass.since_ms && state != DirectReadState::Truncated {
+                self.work.whole.push((pass.since_ms, pass.next_ms));
+            }
+            let is_present_read = pass.until_ms == now_ms || is_read(&self.state);
+            if !pass.is_done() {
+                self.work.newest = Some(pass);
+                self.state = state;
+            } else if is_present_read {
+                self.state = state;
+            }
+            self.is_behind = !pass.is_done() || !is_present_read;
+            self.read_ms = self.is_behind.then_some(pass.next_ms);
+        }
         // Without the newest part there is no reason to read about the past.
-        if !matches!(self.state, DirectReadState::Complete | DirectReadState::Scoped | DirectReadState::Truncated) {
+        if self.is_behind || !(is_read(&self.state) || self.state == DirectReadState::Truncated) {
             return self;
         }
+        self.is_behind = !self.plan.unread.is_empty();
         let get = |path: String| -> SourceFuture<'_, Value> {
             Box::pin(async move {
                 if tokio::time::timeout_at(deadline, activity_log_pace::wait_for_room(&path)).await.is_err() {
@@ -218,28 +356,53 @@ impl SubscriptionRead {
                 src.arm_get(&path).await
             })
         };
+        let mut before = self.work.past.take();
         for part in std::mem::take(&mut self.plan.unread) {
-            // The overlap on both sides joins what began before the part or ended after it.
-            let window = (part.since_ms - DIRECT_OVERLAP_MS, (part.until_ms + DIRECT_OVERLAP_MS).min(now_ms));
-            let builder = &mut self.builder;
-            let (state, read_through) =
-                read_past_events(&get, &self.target, window, per_call + PACE_WAIT, deadline, &mut |event| builder.push(event)).await;
-            let Some(through) = read_through else { return self };
-            if state == DirectReadState::Truncated {
-                self.state = state.clone();
-            } else {
-                self.whole.push((window.0, through));
-            }
-            let to = through.min(part.until_ms);
-            if to > part.since_ms {
-                self.caught_up.push((part.from_ms, to));
-            }
-            if matches!(state, DirectReadState::Failed(_)) {
-                return self;
+            let mut from_ms = part.from_ms;
+            let mut at = part.since_ms;
+            while at < part.until_ms {
+                let is_same = |pass: &Pass| pass.since_ms <= at && pass.to_ms > at && pass.to_ms <= part.until_ms;
+                let mut pass = before.take().filter(is_same).unwrap_or_else(|| Self::past_pass(&part, from_ms, at, now_ms));
+                let state = pass.go_on(&get, &self.target, per_call + PACE_WAIT, deadline, &mut self.work.builder).await;
+                self.covered.extend(pass.covered());
+                if state == DirectReadState::Truncated {
+                    self.state = state;
+                } else if pass.next_ms > pass.since_ms {
+                    self.work.whole.push((pass.since_ms, pass.next_ms));
+                }
+                if !pass.is_done() {
+                    self.work.past = Some(pass);
+                    return self;
+                }
+                (from_ms, at) = (pass.to_ms, pass.to_ms);
             }
         }
         self.is_behind = false;
         self
+    }
+
+    fn past_pass(part: &Unread, from_ms: i64, at: i64, now_ms: i64) -> Pass {
+        let to_ms = part.until_ms.min(at + CHUNK_MS);
+        // The overlap on both sides joins what began before the part or ended after it.
+        let (since_ms, until_ms) = (at - DIRECT_OVERLAP_MS, (to_ms + DIRECT_OVERLAP_MS).min(now_ms));
+        Pass { from_ms, to_ms, since_ms, until_ms, next_ms: since_ms, step_ms: until_ms - since_ms }
+    }
+
+    /// The rows, and what the next cycle goes on with.
+    fn finish(self) -> (ActivityRows, Option<Unfinished>) {
+        let Self { mut work, read_ms, .. } = self;
+        let mut known = work.builder.clone();
+        if let Some(at) = read_ms {
+            known.leave_out_unexplained(at);
+        }
+        let rows = known.finish(&work.whole);
+        match (work.newest, work.past) {
+            // The next look reaches further than this one.
+            (Some(pass), _) => work.whole.retain(|(from, _)| *from < pass.until_ms),
+            (None, Some(_)) if work.builder.closed.len() <= MAX_REMEMBERED => {}
+            _ => return (rows, None),
+        }
+        (rows, Some(work))
     }
 }
 
@@ -389,7 +552,7 @@ async fn follow_pages(
             let page = match tokio::time::timeout(per_call, get(path)).await {
                 Ok(Ok(v)) => v,
                 Ok(Err(e)) => return DirectReadState::Failed(status_only(&e)),
-                Err(_) => return DirectReadState::Failed(String::from("source_call_timeout")),
+                Err(_) => return DirectReadState::Failed(String::from(CALL_TIMEOUT)),
             };
             let Some(events) = page.get("value").and_then(Value::as_array) else {
                 return DirectReadState::Failed(String::from("malformed_response"));
@@ -547,43 +710,48 @@ fn status_only(err: &str) -> String {
 
 /// Reads every target with bounded concurrency; one failing subscription never hides the others. The
 /// newest part of every subscription comes before the past of any.
-pub async fn read_activity_log_direct(
+pub(crate) async fn read_activity_log_direct(
     src: &dyn MandatoryTelemetrySource,
     targets: &[DirectReadTarget],
     plans: &BTreeMap<String, ReadPlan>,
+    unfinished: &mut UnfinishedReads,
     now_ms: i64,
     per_call: Duration,
     deadline: Instant,
 ) -> DirectActivityRead {
-    let newest: Vec<SubscriptionRead> = stream::iter(targets.to_vec())
-        .map(|t| {
+    // Whatever nobody watches any more is forgotten here.
+    let mut before = std::mem::take(&mut unfinished.0);
+    let targets: Vec<_> = targets.iter().map(|t| (t.clone(), before.remove(&t.subscription_id.trim().to_ascii_lowercase()))).collect();
+    let newest: Vec<SubscriptionRead> = stream::iter(targets)
+        .map(|(t, before)| {
             let first_read = || SourcePositions::default().plan("", "", now_ms, 0);
             let plan = plans.get(&t.subscription_id.trim().to_ascii_lowercase()).cloned().unwrap_or_else(first_read);
-            SubscriptionRead::newest(src, t, plan, now_ms, per_call, deadline)
+            SubscriptionRead::newest(src, t, plan, before, now_ms, per_call, deadline)
         })
         .buffered(COVERAGE_ARM_CONCURRENCY)
         .collect()
         .await;
     let reads: Vec<SubscriptionRead> = stream::iter(newest)
-        .map(|read| read.catch_up(src, now_ms, per_call, deadline))
+        .map(|read| read.go_on(src, now_ms, per_call, deadline))
         .buffered(COVERAGE_ARM_CONCURRENCY)
         .collect()
         .await;
     let mut out = DirectActivityRead::default();
     for read in reads {
         let sub = read.target.subscription_id.trim().to_ascii_lowercase();
-        if let Some(at) = read.read_through {
-            out.read_through.insert(sub.clone(), at);
-        }
         if read.is_behind {
             out.behind.insert(sub.clone());
         }
-        out.caught_up.extend(read.caught_up.iter().map(|(from, to)| (sub.clone(), *from, *to)));
-        let rows = read.builder.finish(&read.whole);
+        out.covered.extend(read.covered.iter().map(|(from, to)| (sub.clone(), *from, *to)));
+        out.is_present_unfinished |= read.read_ms.is_some();
+        out.subscriptions.insert(sub.clone(), read.state.clone());
+        let (rows, left) = read.finish();
         out.rows.extend(rows.rows);
         out.repeats.extend(rows.repeats);
         out.installation.extend(rows.installation);
-        out.subscriptions.insert(sub, read.state);
+        if let Some(left) = left {
+            unfinished.0.insert(sub, left);
+        }
     }
     out
 }
@@ -678,12 +846,14 @@ const ENDED_AT: &str = "EndedAt";
 /// Status of an accepted request without an end record.
 const STATUS_NO_END: &str = "SuccessNotConfirmed";
 
+#[derive(Clone)]
 struct OpenedRequest {
     operation_id: String,
     at_ms: i64,
     columns: RequestColumns,
 }
 
+#[derive(Clone)]
 struct AcceptedRequest {
     at_ms: i64,
     created: bool,
@@ -699,6 +869,7 @@ struct ActivityRows {
 }
 
 /// Builds rows from the lifecycle records of one subscription, in any order and across pages.
+#[derive(Clone)]
 struct ActivityRowBuilder {
     subscription_id: String,
     /// Records so far. Parts of a read overlap, and a record that comes twice happened once.
@@ -710,6 +881,7 @@ struct ActivityRowBuilder {
     installation: BTreeMap<String, InstallRecord>,
 }
 
+#[derive(Clone)]
 struct ClosedOperation {
     key: OperationKey,
     status: String,
@@ -764,6 +936,15 @@ impl ActivityRowBuilder {
         if !columns.is_empty() {
             self.opened.entry(key).or_default().push(OpenedRequest { operation_id, at_ms, columns });
         }
+    }
+
+    /// Leaves out the writes after `read_ms` whose start is not read yet. Only the start says what was
+    /// written, and an act that was judged once is never judged again.
+    fn leave_out_unexplained(&mut self, read_ms: i64) {
+        let started = &self.started;
+        self.closed.retain(|end| {
+            end.at_ms <= read_ms || end.key.0.is_empty() || !end.key.1.ends_with("/write") || end.row.contains_key("HasRequestBody") || started.contains_key(&end.key)
+        });
     }
 
     /// `whole` are the times that were read without a hole; only there a missing end is known to be missing.

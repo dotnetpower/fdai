@@ -427,6 +427,10 @@ pub struct MandatoryMonitoringObserverState {
     source_positions: Arc<RwLock<source_windows::SourcePositions>>,
     /// Edges of the parts of the Activity Log that were read, while something between them is missing.
     activity_borders: Arc<RwLock<Vec<i64>>>,
+    /// Reads of the Activity Log that take longer than one cycle.
+    unfinished_reads: Arc<tokio::sync::Mutex<activity_log_direct::UnfinishedReads>>,
+    /// Whether acts were judged before what came shortly before them was read: in the last cycle, and in this one.
+    is_present_unfinished: Arc<RwLock<(bool, bool)>>,
     /// Activity Log events judged so far: `identity hash -> (event time, had request details)`.
     seen_events: Arc<RwLock<BTreeMap<String, (i64, bool)>>>,
     /// Source of every kind of Entra record in the latest cycle.
@@ -544,6 +548,8 @@ impl MandatoryMonitoringObserverState {
             production_read_ms: Arc::default(),
             source_positions: Arc::default(),
             activity_borders: Arc::default(),
+            unfinished_reads: Arc::default(),
+            is_present_unfinished: Arc::default(),
             seen_events: Arc::default(),
             identity_sources: Arc::default(),
             account_ids: Arc::default(),
@@ -672,13 +678,23 @@ impl MandatoryMonitoringObserverState {
         for (source, key, from, to) in covers {
             positions.cover(source, key, *from, *to);
         }
-        *self.activity_borders.write().await = positions.borders(&ACTIVITY_SOURCES);
+        *self.activity_borders.write().await = self.borders_of(&positions).await;
+    }
+
+    /// Edges of what was read, while something before the newest acts is missing: after a stop, and while
+    /// a crowded read goes on.
+    async fn borders_of(&self, positions: &source_windows::SourcePositions) -> Vec<i64> {
+        if self.is_present_unfinished.read().await.1 {
+            return positions.edges(&ACTIVITY_SOURCES);
+        }
+        positions.borders(&ACTIVITY_SOURCES)
     }
 
     /// Drops the events that no later read can need: those far from now and from every missing part.
     /// `false` while nothing is missing, because then the time alone decides.
     pub(crate) async fn keep_events_near_borders(&self, now_ms: i64) -> bool {
-        let borders = self.source_positions.read().await.borders(&ACTIVITY_SOURCES);
+        let positions = self.source_positions.read().await.clone();
+        let borders = self.borders_of(&positions).await;
         self.activity_borders.write().await.clone_from(&borders);
         if borders.is_empty() {
             return false;
@@ -1185,7 +1201,7 @@ impl MandatoryMonitoringObserverState {
             let snapshots = self.previous_arg_by_sub.read().await;
             // While a part of the past is missing, writes from there have to find what was set before them.
             // The read that brings the last of it has nothing missing after it, only before.
-            let was_missing = !self.source_positions.read().await.borders(&ACTIVITY_SOURCES).is_empty();
+            let was_missing = self.is_present_unfinished.read().await.0 || !self.source_positions.read().await.borders(&ACTIVITY_SOURCES).is_empty();
             let is_past_missing = was_missing || !self.activity_borders.read().await.is_empty();
             let again = self.known_settings.write().await.mark_repeats(&mut current_arm_events, &snapshots, is_past_missing);
             if !again.is_empty() {

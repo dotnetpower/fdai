@@ -268,11 +268,18 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
     be told for both writes, because the second one was judged before the first was known.
   - *Not "normal" yet.* While a part is missing, its controls are on hold instead of "normal".
   - *Still read oldest first:* flow log files, AI and app metrics, and logs above the subscriptions.
+- **When many records come at once:** One cycle can be too short to read them. FDAI then judges the newest
+  records at once and reads the rest in order over several cycles. It goes on where the last cycle ended.
+  - *Smaller parts.* A part that did not fit into one cycle is read in halves.
+  - *Writes wait for their start.* A write whose start is not read yet is judged when the reading gets there,
+    because only the start says what was written.
+  - *Not "normal" yet.* Until everything is read, the affected controls are on hold.
 - **Alerts that an earlier version lost:** Until this fix, a read of the Activity Log with more than 25 pages
   could mark acts as judged without an alert. The first start of a version with the fix therefore looks back
   once.
   - *What it reads.* Up to seven days, but nothing before the installation or the start of the monitoring,
-    and only up to where the earlier version had read. It waits until the monitoring has caught up and
+    and only up to the first start of this version. An earlier version also judged acts after the position
+    that it saved. Where a version looked back only up to that position, FDAI looks once more. It waits until the monitoring has caught up and
     leaves room for it within the requests that Azure allows.
   - *What it judges.* Only times with 2,500 or more records within six hours. A calm subscription gets
     no alert.
@@ -540,7 +547,8 @@ merged in, and an event that arrives through both paths is evaluated once.
 - **Permission:** `Microsoft.Insights/eventtypes/management/read` on the subscription, included in
   `Reader` and `Monitoring Reader`. An installation with a resource-group scope cannot read
   subscription-level operations and reports that gap.
-- **Window:** 20 minutes of overlap per run, and up to 60 minutes after a restart or failure.
+- **Window:** 40 minutes of overlap per run. A restart or failure goes on from the saved position, up to seven
+  days back.
 - **Result:** when every subscription was read completely, no matching event means `compliant`. A
   failed, truncated, or resource-group-only read does not count as coverage.
 - **Off switch:** `FDAI_MANDATORY_ACTIVITY_LOG_DIRECT=false` (default on).

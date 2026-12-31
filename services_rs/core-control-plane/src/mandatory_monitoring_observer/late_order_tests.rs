@@ -189,6 +189,20 @@ async fn a_key_reading_finds_the_grant_that_was_read_later() {
     same_result(|at| vec![act(at, GRANT, "grant"), act(at + 45 * MINUTE, KEYS, "store")], "fdai.mon.ex-03", false, 1).await;
 }
 
+/// In a crowd the reading is judged at once, and the grant some cycles later.
+#[tokio::test]
+async fn a_key_reading_finds_its_grant_behind_a_crowd() {
+    let mut events: Vec<_> = (0..3_000_i64).map(|n| act(T0 + n * 1_300, "Microsoft.Resources/tags/write", &format!("tag-{n}"))).collect();
+    events.extend([act(T0 + 10 * MINUTE + 500, GRANT, "grant"), act(T0 + 64 * MINUTE + 500, KEYS, "store")]);
+    events.sort_by_key(|(at, _)| *at);
+    let whole = run_paged(&events, T0, T0 + 70 * MINUTE, usize::MAX, 1_000).await;
+    assert!(whole.controls.contains("fdai.mon.ex-03"), "{whole:?}");
+    for requests in [30, 40] {
+        let parts = run_paged(&events, T0, T0 + 70 * MINUTE, requests, 50).await;
+        assert!(parts.controls.is_superset(&whole.controls) && parts.alerts <= whole.alerts + 1, "{requests}: {parts:?}, {whole:?}");
+    }
+}
+
 /// Azure answers with the newest page first, so a part that ends early has the reading but not its grant.
 #[tokio::test]
 async fn a_part_that_ended_early_is_judged_when_all_of_it_is_read() {
@@ -425,6 +439,45 @@ async fn a_failed_read_is_tried_again_and_nothing_before_the_monitoring_is_told(
         recheck_all(&state, &log, 20).await;
         let summary = db.scalar(SUMMARIES).await;
         assert!(summary.contains("missed=10; ") && !summary.contains("logs-14-") && summary.contains("logs-16-"), "{summary}");
+    })
+    .await;
+}
+
+/// The earlier version also judged acts after the position that it saved, and the first version with the
+/// recheck did not look there.
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn an_act_lost_after_the_saved_position_is_told_once() {
+    with_test_database(|db| async move {
+        let until = current_unix_ms() - 40 * MINUTE;
+        let (mut all, told) = deletions(until);
+        let old = updated(&db, &told, until).await;
+        let late: Vec<_> = (1..=30_i64).map(|n| act(until + n * MINUTE, WIPE, &format!("late-{n}-"))).collect();
+        let log = Log::new(vec![late[6].clone()]);
+        // What the earlier version left behind: the act counts as judged, and nobody was told.
+        let judged = state_with(MandatoryMonitoringPolicy::default(), Arc::new(MockSource::default()));
+        log.cycle(&judged, current_unix_ms(), usize::MAX).await;
+        let mut seen = old.seen_events.read().await.clone();
+        seen.extend(judged.seen_events.read().await.clone());
+        assert!(old.save_blob("seen_events", &fdai_http_runtime::serde_json::to_value(&seen).expect("blob"), until).await);
+        assert!(old.save_blob("missed_alerts", &json!({ "open": {} }), until).await);
+        all.extend(late);
+
+        let state = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+        assert!(state.hydrate_from_persistence().await);
+        let log = Log::new(all);
+        log.cycle(&state, current_unix_ms() + MINUTE, usize::MAX).await;
+        assert_eq!(db.scalar(SUMMARIES).await, "");
+        *log.left.lock().unwrap() = usize::MAX;
+        recheck_all(&state, &log, 20).await;
+        let summary = db.scalar(SUMMARIES).await;
+        assert!(summary.contains("missed=21; ") && summary.contains("late-7-"), "{summary}");
+        assert!((1..=30).filter(|n| *n != 7).all(|n| !summary.contains(&format!("late-{n}-"))), "{summary}");
+
+        let state = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+        assert!(state.hydrate_from_persistence().await);
+        log.cycle(&state, current_unix_ms() + 6 * MINUTE, usize::MAX).await;
+        assert_eq!(recheck_all(&state, &log, 20).await, 0, "it is done for good");
     })
     .await;
 }

@@ -227,7 +227,7 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             .collect();
         // The chart beside the answer shows these numbers, so the answer has to know them.
         result.lines.push(format!(
-            "Changed settings recorded by Azure Resource Graph per {slot} in Korean time (created, updated, deleted): {}",
+            "Changes recorded by Azure Resource Graph per {slot} in Korean time, as total (resources created, resources with changed settings, resources deleted): {}",
             result.change_buckets.iter().map(|b| format!("{} {} ({}, {}, {})", b.label, b.created + b.updated + b.deleted, b.created, b.updated, b.deleted)).collect::<Vec<_>>().join("; ")
         ));
         result.period_en = period_text(lookup).replace(" (Korean time, both days included)", "");
