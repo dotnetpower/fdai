@@ -606,34 +606,13 @@ pub fn build_operational_alert_persist_sql(
     .to_string();
     let k_q = pg_quote_literal(&kv_key);
     let v_q = pg_quote_literal(&kv_val.to_string());
+    let (kept, told) = (stored_alert::KEPT_SQL, stored_alert::NOW_SQL);
     let ch_q = pg_quote_literal(OPERATIONAL_ALERT_NOTIFY_CHANNEL);
     let p_q = pg_quote_literal(&notify_payload);
     format!(
-        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb, NOW()) \
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb || jsonb_build_object('told_at', {told}), NOW()) \
          ON CONFLICT (key) DO UPDATE SET \
-         value = CASE \
-             WHEN COALESCE(state_kv.value->>'state', 'open') = 'acknowledged' THEN \
-                 EXCLUDED.value \
-                 || jsonb_build_object(\
-                     'state', 'acknowledged', \
-                     'acknowledged_by', COALESCE(state_kv.value->'acknowledged_by', '\"operator\"'::jsonb), \
-                     'acknowledged_at', COALESCE(state_kv.value->'acknowledged_at', to_jsonb(NOW()::text))\
-                 ) \
-                 || jsonb_strip_nulls(jsonb_build_object(\
-                     'disposition', state_kv.value->'disposition', \
-                     'disposition_reason', state_kv.value->'disposition_reason', \
-                     'disposition_class', state_kv.value->'disposition_class'\
-                 )) \
-             WHEN COALESCE(state_kv.value->>'state', 'open') = 'open' THEN \
-                 EXCLUDED.value || (SELECT COALESCE(jsonb_object_agg(kept.key, kept.value), '{{}}') FROM jsonb_each(state_kv.value) kept \
-                     WHERE kept.key IN ('earlier_decision', 'news_key', 'acknowledged_by', 'acknowledged_at', 'disposition', 'disposition_reason', 'disposition_class')) \
-             ELSE EXCLUDED.value \
-         END \
-         || jsonb_build_object('first_detected_at', \
-             CASE WHEN COALESCE(state_kv.value->>'state', 'open') = 'resolved' \
-                  THEN EXCLUDED.value->'detected_at' \
-                  ELSE COALESCE(state_kv.value->'first_detected_at', state_kv.value->'detected_at', \
-                                EXCLUDED.value->'detected_at') END), \
+         value = {kept}, \
          updated_at = NOW(); \
          SELECT pg_notify({ch_q}, {p_q});"
     )
@@ -806,6 +785,7 @@ pub(crate) async fn retire_unconditional_alert(
 }
 
 mod chat_channels;
+mod stored_alert;
 mod graph_mail;
 pub(crate) use chat_channels::{chat_signal, split_fallbacks, takes_slack_blocks, telegram_request};
 use chat_channels::chat_alert;

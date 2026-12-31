@@ -7,7 +7,7 @@ title: Console Web Notifications
 This document owns the client-local `console-web` notification channel, its personal selection
 surface, browser capability gates, local delivery ledger, and notification-click acknowledgement.
 It does not add a server-side subscription store or execution authority. The separate
-server-side [Console inbox](#console-inbox) is a Core A2 channel, not this client-local channel.
+server-side [Console inbox](#console-inbox) reads stored alerts and isn't this client-local channel.
 
 ## Scope and ownership
 
@@ -25,20 +25,39 @@ local receipts never satisfy Core `notification.delivery.observed`.
 
 ## Console inbox
 
-`console-inbox` is a no-authority Core A2 channel. It writes one pre-redacted, bounded record per
-`operational_alert`, `adapter_health`, `kill_switch_state`, or `code_security_operational_alert`
-message under `console-inbox:` in tracked state, keyed by the audit id so a retry never duplicates
-it, and keeps the newest 200. The presentation boundary rejects secret-like or oversized content
-before any write. A stored record is the channel's publication and never claims that a person saw
-it; it carries no approval, execution, or action link.
+The bell in the header of Console Web lists what an installation without Teams, Slack, Telegram, or mail
+must not miss. The inbox stores no alerts of its own. `GET /api/v1/notifications/inbox` reads three
+sources:
 
-Because it is a fan-out target, an alert is no longer escalated as having no eligible channel when
-no external channel is bound, and a failing external channel appears as `partially_delivered`
-rather than a silent loss. `FDAI_CONSOLE_INBOX=0` removes the channel. Operator serves
-`GET /notifications/inbox` to Reader principals, validating every record, and the Console header
-**Alerts** control and the Findings page list it for every authenticated reader, with a per-browser
-unread count. It starts enabled because it has no external effect or authority. A4 digests, per-
-principal routing, and closed-browser Web Push remain out of scope.
+- **Open alerts:** critical and high alerts that nobody has checked, grouped by the work that caused them,
+  as on the alert screen.
+- **Messages of the live checks:** findings that Core sends to a chat channel without storing an alert,
+  such as a resource opened to the internet or an exploited vulnerability. Findings of one check share one
+  line. A message whose end was reported is left out.
+- **Waiting approvals:** one line with the number of requests.
+
+Core marks each record under `operator-state:realtime-alert:` with `has_alert`. The inbox lists only
+records with `false`, so nobody reads a finding twice. Records from a version without the mark aren't
+listed.
+
+Alert mutes apply here too. The inbox never hides an alert on its own: it counts muted alerts and alerts
+of medium or low severity, and links to the alert screen, which lists them.
+
+An alert is new when Core stores it, when it comes back after its end, or when its severity becomes higher
+than ever before in that alert. Core records this time in `told_at` and the highest severity in `peak`. If
+someone already checked the alert, a higher severity opens it again and keeps the earlier decision. An alert
+that a person promoted to an incident stays checked. A message is new when it was first recorded, after a
+day without a report, or when it becomes critical.
+
+`POST /api/v1/notifications/inbox/read` remembers what a person has read in one record under
+`runtime:inbox-read:`. The key and the entries hold hashes instead of names. Reading never changes or closes
+an alert. The page sends the time of the list that it showed, so an alert that arrived later stays new. The
+record holds up to 200 entries. When it's full, the oldest entry is dropped and its alerts show as new again.
+The next write by any person deletes records unused for 180 days. Every role with
+access to the Console can mark its own rows, including Reader.
+
+An open page asks again every minute while it's visible, and all pages of one Console share a read for 20
+seconds. If a read fails, the bell keeps the last list and says so. It never shows an empty inbox instead.
 
 ## Capability and selection
 

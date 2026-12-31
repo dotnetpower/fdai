@@ -95,6 +95,8 @@ async function shot(page, name) {
 // Boxes that spill out of their parent, and neighbours in a row that cover each other.
 const LAYOUT = () => {
   const root = document.querySelector("dialog.fdisc");
+  // A square that is still popping in is larger than its place. Only the finished picture is measured.
+  root.getAnimations({ subtree: true }).forEach((one) => { try { one.finish(); } catch { /* it has no end */ } });
   const bad = [];
   const label = (e) => `${e.className || e.tagName}: ${e.textContent.trim().slice(0, 40)}`;
   const seen = (e) => e.offsetParent && !e.closest(".fdisc-say, .fdisc-tip") && getComputedStyle(e).display !== "inline";

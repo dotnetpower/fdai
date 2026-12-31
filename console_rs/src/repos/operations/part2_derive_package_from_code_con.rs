@@ -678,6 +678,8 @@ pub(super) fn operational_alert_item(kv_key: &str, record: &Value, state: &str, 
         "fdai_installed": str_field(record, &["fdai_installed"]),
         "detected_at": str_field(record, &["detected_at"]),
         "first_detected_at": str_field(record, &["first_detected_at"]),
+        // When it became news, in seconds: stored, back after its end, worse than before, or more was added.
+        "news_at": record["told_at"].as_i64().max(record["news_key"].as_i64()),
         "updated_at": updated_at
     })
 }

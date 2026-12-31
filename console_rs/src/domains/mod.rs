@@ -17,6 +17,7 @@ pub mod chat;
 pub mod components;
 pub mod evidence;
 pub mod governance;
+pub mod inbox;
 pub mod labs;
 pub mod operations;
 pub mod overview;
@@ -214,6 +215,7 @@ pub fn router() -> Router<AppState> {
         .merge(subscription_shield::router())
         .merge(service_bridge::router())
         .merge(operations::router())
+        .merge(inbox::router())
         .merge(agents::router())
         .merge(governance::router())
         .merge(repository_documents::router())

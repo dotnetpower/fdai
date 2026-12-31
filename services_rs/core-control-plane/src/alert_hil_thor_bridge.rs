@@ -31,6 +31,8 @@ const ALERT_PREFIX: &str = "operator-state:realtime-alert:";
 const ALERT_KEPT_DAYS: u32 = 30;
 const MAX_KEPT_ALERTS: usize = 5_000;
 const CLEAN_EVERY_S: u64 = 3_600;
+/// A finding is raised again while it lasts. After a pause this long it is news again.
+const QUIET_S: u64 = 24 * 3_600;
 /// Longer than the provider calls that one executor request can make.
 const THOR_DISPATCH_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -65,12 +67,16 @@ pub fn steward_agent_for_source(source: &str) -> &'static str {
     }
 }
 
+/// `has_alert` says that the same finding is also stored as an alert. The inbox of the Console leaves such
+/// a record out, so nobody reads it twice.
 #[must_use]
-fn alert_record(sig: &AdminAlertSignal, recorded_at_s: u64) -> Value {
+fn alert_record(sig: &AdminAlertSignal, has_alert: bool, recorded_at_s: u64) -> Value {
     let digest = sha256_prefixed_hex(format!("{}:{}", sig.source, sig.dedup_key).as_bytes());
     let alert_id = format!("alert-{}", &digest[7..19]);
-    json!({
+    let mut record = json!({
         "alert_id": alert_id,
+        "has_alert": has_alert,
+        "news_at_s": recorded_at_s,
         "dedup_key": sig.dedup_key,
         "source": sig.source,
         "steward_agent": steward_agent_for_source(&sig.source),
@@ -82,7 +88,12 @@ fn alert_record(sig: &AdminAlertSignal, recorded_at_s: u64) -> Value {
         "requires_hil_approval": sig.requires_hil_approval,
         "approval_status": "informational",
         "recorded_at_s": recorded_at_s,
-    })
+    });
+    if let Some((title, body)) = &sig.korean {
+        record["title_ko"] = json!(title);
+        record["body_ko"] = json!(body);
+    }
+    record
 }
 
 fn parse_older_alerts(raw: Option<&str>) -> Result<Vec<Value>, String> {
@@ -149,7 +160,11 @@ async fn store_alerts(pg: &PgConnectionConfig, raised: &[Value]) -> Result<(), S
         "INSERT INTO state_kv (key, value, updated_at) VALUES {} ON CONFLICT (key) DO UPDATE SET \
            value = EXCLUDED.value || jsonb_build_object( \
              'first_recorded_at_s', COALESCE(state_kv.value->'first_recorded_at_s', state_kv.value->'recorded_at_s'), \
-             'times', COALESCE((state_kv.value->>'times')::bigint, 1) + 1), \
+             'times', COALESCE((state_kv.value->>'times')::bigint, 1) + 1, \
+             'news_at_s', CASE WHEN (state_kv.value->>'recorded_at_s')::bigint + {QUIET_S} > (EXCLUDED.value->>'recorded_at_s')::bigint \
+                 AND NOT (EXCLUDED.value->>'severity' = 'critical' AND state_kv.value->>'severity' <> 'critical') \
+               THEN COALESCE(state_kv.value->'news_at_s', state_kv.value->'recorded_at_s') \
+               ELSE EXCLUDED.value->'news_at_s' END), \
            updated_at = NOW()",
         values.join(", ")
     );
@@ -183,7 +198,7 @@ fn is_cleaning_due(now_s: u64) -> bool {
 }
 
 /// Records alerts for later, whether or not a channel is set up.
-pub fn spawn_record_alerts(signals: &[AdminAlertSignal]) {
+pub fn spawn_record_alerts(signals: &[AdminAlertSignal], has_alerts: bool) {
     if signals.is_empty() || tokio::runtime::Handle::try_current().is_err() {
         return;
     }
@@ -191,7 +206,7 @@ pub fn spawn_record_alerts(signals: &[AdminAlertSignal]) {
         return;
     };
     let now = unix_now_s();
-    let raised: Vec<Value> = signals.iter().map(|signal| alert_record(signal, now)).collect();
+    let raised: Vec<Value> = signals.iter().map(|signal| alert_record(signal, has_alerts, now)).collect();
     tokio::spawn(async move {
         for attempt in 1_u64..=4 {
             match store_alerts(&pg, &raised).await {
@@ -295,10 +310,10 @@ mod tests {
         assert_eq!(steward_agent_for_source("pantheon_control_loop"), "Forseti");
         assert_eq!(steward_agent_for_source("pg_direct_access_guard"), "Saga");
 
-        let first = alert_record(&alert("nsg-1", true), 100);
+        let first = alert_record(&alert("nsg-1", true), false, 100);
         assert_eq!((&first["steward_agent"], &first["approval_status"]), (&json!("Heimdall"), &json!("informational")));
-        assert_eq!(alert_key(&first), alert_key(&alert_record(&alert("nsg-1", false), 200)));
-        assert_ne!(alert_key(&first), alert_key(&alert_record(&alert("nsg-2", true), 100)));
+        assert_eq!(alert_key(&first), alert_key(&alert_record(&alert("nsg-1", false), false, 200)));
+        assert_ne!(alert_key(&first), alert_key(&alert_record(&alert("nsg-2", true), false, 100)));
     }
 
     fn alert(name: &str, requires_hil_approval: bool) -> AdminAlertSignal {
@@ -326,7 +341,7 @@ mod tests {
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
     async fn alerts_have_a_record_each_and_the_removal_touches_nothing_else() {
         with_test_database(|db| async move {
-            let old = json!({ "items": [alert_record(&alert("nsg-1", true), 50), alert_record(&alert("nsg-old", true), 40)] });
+            let old = json!({ "items": [alert_record(&alert("nsg-1", true), false, 50), alert_record(&alert("nsg-old", true), false, 40)] });
             db.query(&format!(
                 "INSERT INTO state_kv (key, value, updated_at) VALUES \
                  ('{REALTIME_ALERT_INBOX_KV_KEY}', '{old}'::jsonb, NOW() - INTERVAL '90 days'), \
@@ -337,15 +352,19 @@ mod tests {
                 FROM state_kv WHERE NOT starts_with(key, '{ALERT_PREFIX}')");
             let before = db.scalar(&others).await;
 
-            let twice = [alert_record(&alert("nsg-1", true), 100), alert_record(&alert("nsg-2", true), 100), alert_record(&alert("nsg-2", true), 100)];
+            let twice = [alert_record(&alert("nsg-1", true), false, 100), alert_record(&alert("nsg-2", true), false, 100), alert_record(&alert("nsg-2", true), false, 100)];
             store_alerts(&db.cfg, &twice).await.expect("stored");
-            store_alerts(&db.cfg, &[alert_record(&alert("nsg-1", true), 200)]).await.expect("stored again");
+            store_alerts(&db.cfg, &[alert_record(&alert("nsg-1", true), false, 200)]).await.expect("stored again");
             let alerts = load_alerts(&db.cfg).await.expect("alerts");
             let shown: Vec<_> = alerts.iter().map(|one| (one["dedup_key"].as_str().unwrap_or_default().rsplit('/').next().unwrap_or_default(), one["recorded_at_s"].as_u64())).collect();
             assert_eq!(shown, [("nsg-1", Some(200)), ("nsg-2", Some(100)), ("nsg-old", Some(40))]);
             assert_eq!((&alerts[0]["first_recorded_at_s"], &alerts[0]["times"]), (&json!(100), &json!(2)));
+            assert_eq!(alerts[0]["news_at_s"], json!(100), "the same finding goes on");
+            let later = 200 + QUIET_S;
+            store_alerts(&db.cfg, &[alert_record(&alert("nsg-1", true), false, later)]).await.expect("stored after a pause");
+            assert_eq!(load_alerts(&db.cfg).await.expect("alerts")[0]["news_at_s"], json!(later), "news again");
 
-            let many: Vec<Value> = (0..20).map(|n| alert_record(&alert(&format!("many-{n}"), true), 300)).collect();
+            let many: Vec<Value> = (0..20).map(|n| alert_record(&alert(&format!("many-{n}"), true), false, 300)).collect();
             store_alerts(&db.cfg, &many).await.expect("many");
             db.query(&format!("UPDATE state_kv SET updated_at = NOW() - INTERVAL '31 days' WHERE key = '{}'", alert_key(&many[0]))).await;
             let count = format!("SELECT count(*)::text FROM state_kv WHERE starts_with(key, '{ALERT_PREFIX}')");

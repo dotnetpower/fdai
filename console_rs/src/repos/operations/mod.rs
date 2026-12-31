@@ -75,6 +75,8 @@ pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_r
 mod alert_accounts;
 mod alert_works;
 pub(crate) use alert_works::{fetch_alert_works, open_works, OpenWorks};
+mod inbox;
+pub(crate) use inbox::{inbox_of, mark_read, read_inbox, read_reading, Inbox, Mark};
 mod alert_mute_effect;
 pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestion};
 mod alert_mutes;

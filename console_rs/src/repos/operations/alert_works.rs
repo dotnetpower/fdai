@@ -94,13 +94,22 @@ where
     F: FnOnce(Vec<(String, String)>) -> R,
     R: Future<Output = Asked>,
 {
+    open_works_where(db, "", names_of).await
+}
+
+/// `which` is a further condition, such as `AND …`, without values from outside.
+pub(super) async fn open_works_where<F, R>(db: &DbHandle, which: &str, names_of: F) -> Result<OpenWorks, &'static str>
+where
+    F: FnOnce(Vec<(String, String)>) -> R,
+    R: Future<Output = Asked>,
+{
     if !db.is_configured() {
         return Err("postgres_unconfigured");
     }
     let sql = format!(
         "SELECT key, value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
-           AND lower(COALESCE(value->>'state', '')) NOT IN ('acknowledged', 'resolved') \
+           AND lower(COALESCE(value->>'state', '')) NOT IN ('acknowledged', 'resolved') {which} \
          ORDER BY updated_at DESC, key LIMIT {}",
         LISTED + 1
     );

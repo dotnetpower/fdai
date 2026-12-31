@@ -51,13 +51,16 @@
     };
     const reviewNotifications = () => notifStore.filter((n) => n.reviewKey);
     const visibleNotifications = () => notifStore;
+    // The stored alerts of 01f-inbox.js. Everything else in this list lives only on the open page.
+    const inbox = () => window.fdaiInbox;
     const renderNotifBadge = () => {
       if (!notifTrigger || !notifCount) return;
-      const unread = reviewNotifications().filter((n) => n.unread).length;
+      const unread = reviewNotifications().filter((n) => n.unread).length + (inbox()?.unreadCount() || 0);
       notifCount.hidden = unread === 0;
-      notifCount.textContent = unread ? String(unread) : "";
+      notifCount.textContent = unread > 99 ? "99+" : unread ? String(unread) : "";
+      notifCount.classList.toggle("is-critical", Boolean(inbox()?.hasCritical()));
       notifTrigger.setAttribute("aria-label", unread
-        ? tUi(`알림: 읽지 않은 검토 요청 ${unread}건`, `Notifications: ${unread} unread review requests`)
+        ? tUi(`알림: 읽지 않은 알림 ${unread}건`, `Notifications: ${unread} unread`)
         : tUi("알림", "Notifications"));
     };
     const makeReviewRow = (entry) => {
@@ -91,20 +94,28 @@
     };
     const renderNotifPreview = () => {
       if (!notifPreviewList) return;
-      const rows = reviewNotifications();
-      const focusedKey = document.activeElement?.dataset.notifReviewKey;
-      notifPreviewList.replaceChildren();
+      const keyOf = (el) => el?.dataset.notifReviewKey || el?.dataset.inboxKey;
+      const focusedKey = keyOf(document.activeElement);
+      const close = () => notifPreview?.hidePopover();
+      // Notices of this page first: there are few of them, and only the Console itself can tell them.
+      const rows = [
+        ...reviewNotifications().map((entry) => () => makeReviewRow(entry)),
+        ...(inbox()?.unread() || []).map((row) => () => inbox().rowNode(row, close)),
+      ].slice(0, 5).map((make) => make());
+      const failure = inbox()?.failureNode() || "";
+      notifPreviewList.replaceChildren(...rows, ...(failure ? [failure] : []));
       if (!rows.length) {
-        const empty = document.createElement("p");
-        empty.className = "fdai-notif-preview-empty";
-        empty.textContent = tUi("새 검토 알림이 없습니다.", "No new review notices.");
-        notifPreviewList.append(empty);
+        if (!failure) {
+          const empty = document.createElement("p");
+          empty.className = "fdai-notif-preview-empty";
+          empty.textContent = inbox()?.isLoading() ? tUi("알림을 읽고 있습니다.", "Reading the alerts.") : tUi("새 알림이 없습니다.", "No new notifications.");
+          notifPreviewList.append(empty);
+        }
         if (focusedKey) notifCenterButton?.focus();
         return;
       }
-      notifPreviewList.append(...rows.slice(0, 5).map(makeReviewRow));
       if (focusedKey) {
-        const row = Array.from(notifPreviewList.children).find((link) => link.dataset.notifReviewKey === focusedKey);
+        const row = Array.from(notifPreviewList.children).find((el) => keyOf(el) === focusedKey);
         (row || notifCenterButton)?.focus({ preventScroll: true });
       }
     };
@@ -119,15 +130,35 @@
     const renderNotifModalBody = () => {
       const host = document.getElementById("fdaiNotifList");
       if (!host) return;
-      host.replaceChildren();
+      const focusedKey = host.contains(document.activeElement) ? document.activeElement.dataset.inboxKey : "";
+      const top = host.scrollTop;
       const entries = visibleNotifications();
-      if (!entries.length) {
+      const stored = inbox()?.rows() || [];
+      const failure = inbox()?.failureNode() || "";
+      const group = (title, count) => {
+        const head = document.createElement("h4");
+        head.className = "fdai-inbox-group";
+        head.textContent = count ? `${title} ${count}` : title;
+        return head;
+      };
+      const lines = (rows) => rows.map((row) => inbox().rowNode(row, closeNotifModal));
+      const fresh = stored.filter((row) => row.unread > 0);
+      const read = stored.filter((row) => !(row.unread > 0));
+      host.replaceChildren(...(failure ? [failure] : []));
+      if (fresh.length) host.append(group(tUi("새 알림", "New"), fresh.length), ...lines(fresh));
+      if (read.length) host.append(group(tUi("읽은 알림", "Read"), read.length), ...lines(read));
+      const rest = inbox()?.restNode() || "";
+      if (rest) host.append(rest);
+      if (!stored.length && !entries.length && !failure) {
         const empty = document.createElement("div");
         empty.className = "fdai-activity-meta";
-        empty.textContent = tUi("새로운 알림이 없습니다.", "No notifications yet.");
-        host.appendChild(empty);
-        return;
+        empty.textContent = inbox()?.isLoading() ? tUi("알림을 읽고 있습니다.", "Reading the alerts.") : tUi("새 알림이 없습니다.", "No new notifications.");
+        host.prepend(empty);
       }
+      if (focusedKey) Array.from(host.children).find((el) => el.dataset.inboxKey === focusedKey)?.focus({ preventScroll: true });
+      host.scrollTop = top;
+      if (!entries.length) return;
+      host.append(group(tUi("콘솔 안내", "Notices of this Console"), entries.length));
       entries.forEach((n) => {
         if (n.reviewKey) {
           host.appendChild(makeReviewRow(n));
@@ -241,6 +272,7 @@
       unreadCount() { return visibleNotifications().filter((x) => x.unread).length; },
       markAllRead() {
         visibleNotifications().forEach((x) => { x.unread = false; rememberRead(x); });
+        inbox()?.markAllRead();
         renderNotifBadge();
         renderNotifModalBody();
       },
@@ -266,7 +298,7 @@
           head.className = "fdai-kbd-head";
           const h3 = document.createElement("h3");
           h3.id = "fdaiNotifTitle";
-          h3.textContent = tUi("통합 알림 센터", "Notification Center");
+          h3.textContent = tUi("알림함", "Notification Center");
           const acts = document.createElement("div");
           acts.className = "toolbar-inline";
           const readBtn = document.createElement("button");
@@ -296,6 +328,11 @@
         if (returnFocus) notifBd.querySelector("button")?.focus();
       },
     };
+    inbox()?.onChange(() => {
+      renderNotifBadge();
+      refreshOpenNotifPreview();
+      if (notifBd && !notifBd.hidden) renderNotifModalBody();
+    });
     notifPreview?.addEventListener("beforetoggle", (event) => {
       if (event.newState === "open") renderNotifPreview();
     });
