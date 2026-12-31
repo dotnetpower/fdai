@@ -2,7 +2,7 @@
 title: 알림 과다 수신 관리
 description: 조직 전체의 과도한 알림을 진단하고 탐지 품질을 유지하면서 승인 기반 알림 변경을 제안합니다.
 translation_of: alert-noise-governance.md
-translation_source_sha: c92801d1b54d42ac266453c29e2260f279193269
+translation_source_sha: 3383353bc4fd1b51f03e51e1cb33bca1a669a3b7
 translation_revised: 2026-12-31
 ---
 # 알림 과다 수신 관리
@@ -444,6 +444,21 @@ FDAI가 보내는 메시지뿐입니다. 탐지, 저장된 알림, 인시던트,
 설치 프로그램이 Core 컨테이너의 `FDAI_INSTALLATION_ACCOUNTS` 설정에 계정을 적습니다. 설정이 없거나 기록이 없거나
 읽을 수 없거나 다르면 긴급 알림을 그대로 둡니다. 확인된 할당이 나중에 생긴 할당을 가리는 일은 없습니다. 운영 이력에는
 모든 할당이 남습니다. 규칙은 `services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`에 있습니다.
+
+#### Terraform이 부여한 강한 역할
+
+Terraform으로 설치하면 고정 목록으로 판단할 수 없는 강한 역할도 부여합니다. 자기 AKS 클러스터의 관리자나 자기 스토리지
+계정의 데이터 소유자가 그 예입니다. Terraform은 역할 할당마다 ID를 정하고 상태 파일에 보관합니다. `infra`,
+`infra/bootstrap`, `infra/runtimes/aks/cluster`의 `installation_role_proofs` 출력에는 할당 ID, 계정, 역할로 만든
+다이제스트가 있습니다. `infra/services/core-control-plane`의 같은 이름 입력이 세 목록을 함께 받습니다. 빠른 시작은
+`infra`의 목록을 스스로 넘기며, 나머지 두 목록은 입력에 더해야 합니다.
+
+Core는 이 방법으로 네 역할만 인정합니다. Azure Kubernetes Service RBAC Cluster Admin, Storage Blob Data Owner,
+Key Vault Secrets Officer, Cognitive Services Contributor입니다. 활동 로그에 이 할당 ID의 요청이 정확히 한 건 있고,
+그 요청에서 같은 다이제스트가 나와야 합니다. 같은 계정에 같은 역할을 주었더라도 ID가 다르면 긴급 알림으로 남습니다.
+Azure가 처음에 거절했거나 누군가 삭제한 할당도 마찬가지입니다. Contributor, Owner, 그리고 역할을 부여할 수 있는 두
+역할은 절대 인정하지 않습니다. 나중에 Terraform이 더한 역할은 Core가 새 목록을 받을 때까지 알립니다. 규칙은 같은 폴더의
+`install_state_roles.rs`에 있습니다.
 
 ### 설치가 한 다른 작업
 

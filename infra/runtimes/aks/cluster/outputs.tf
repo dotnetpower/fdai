@@ -37,3 +37,10 @@ output "cluster_ca_certificate" {
   value       = azurerm_kubernetes_cluster.runtime.kube_config[0].cluster_ca_certificate
   sensitive   = true
 }
+
+output "installation_role_proofs" {
+  description = "Digests of the strong roles that this configuration gave (assignment, account and role). Core accepts a role as a part of the installation only when the Activity Log shows exactly this assignment. The input installation_role_proofs of infra/services/core-control-plane takes them."
+  value = [for role in [azurerm_role_assignment.managed_host_cluster_admin] :
+    substr(sha256(lower("${role.id}|${role.principal_id}|${basename(role.role_definition_id)}")), 0, 32)
+  ]
+}

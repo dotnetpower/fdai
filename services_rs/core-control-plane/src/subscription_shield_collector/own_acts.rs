@@ -32,7 +32,7 @@ pub(super) async fn leave_out(events: &mut Vec<Value>, now_ms: i64) {
     }
     let persistence = MandatoryObserverPersistence::from_env();
     let Some(config) = persistence.pg_config() else { return };
-    let Some(installed) = installed(config).await else { return };
+    let installed = installed(config).await;
     let (new, waiting) = confirm(config, &records, now_ms).await;
     let mut proven = PROVEN.lock().unwrap_or_else(PoisonError::into_inner);
     for act in new {
@@ -40,7 +40,7 @@ pub(super) async fn leave_out(events: &mut Vec<Value>, now_ms: i64) {
             proven.push(act);
         }
     }
-    let kept = without_own(std::mem::take(events), &[proven.as_slice(), &waiting].concat(), &open_acts(&records, &installed, now_ms));
+    let kept = without_own(std::mem::take(events), &[proven.as_slice(), &waiting].concat(), &installed.as_ref().map_or_else(Vec::new, |installed| open_acts(&records, installed, now_ms)));
     *events = kept;
 }
 

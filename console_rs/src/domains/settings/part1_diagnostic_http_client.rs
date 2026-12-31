@@ -339,6 +339,7 @@ pub fn router() -> Router<AppState> {
         .merge(super::part13_self_observation::router())
         .merge(super::part15_log_setup::router())
         .merge(super::part14_self_health::router())
+        .merge(super::part14e_own_backup::router())
         .merge(super::part15_diagnostic_file::router())
         .merge(super::part16_vulnerability_data::router())
         .merge(super::part17_firewall_needs::router())

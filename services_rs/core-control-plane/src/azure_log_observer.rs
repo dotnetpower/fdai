@@ -50,6 +50,7 @@ mod history_fill;
 pub(crate) mod install_acts;
 pub(crate) mod install_roles;
 mod install_roles_again;
+mod install_state_roles;
 pub(crate) mod install_steps;
 pub(crate) mod lines;
 mod metrics;

@@ -24,6 +24,7 @@ use fdai_adapter_cloud::mail_logic_app::{
     MAIL_SIGN_IN_KV_KEY,
 };
 use fdai_domain_core::change_freeze::{covering, PLANNED_WORK_SQL};
+use fdai_domain_core::on_call::{OnCall, ON_CALL_KEY};
 use fdai_http_runtime::axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -61,6 +62,8 @@ pub(super) struct MailSettings {
     planned_work: Vec<Vec<Option<String>>>,
     connection: Option<Value>,
     sign_in: Option<Value>,
+    /// Who takes care of alerts. Without it nobody gets a message of their own.
+    pub(super) on_call: Option<OnCall>,
 }
 
 impl MailSettings {
@@ -86,7 +89,7 @@ async fn read_mail_settings() -> Option<MailSettings> {
     let mut pg = PgWireClient::connect(&cfg).await.ok()?;
     let sql = format!(
         "SELECT key, value::text FROM state_kv \
-         WHERE key IN ('settings:integrations:v1', '{GRAPH_MAIL_CONFIG_KV_KEY}', '{MAIL_SIGN_IN_KV_KEY}')"
+         WHERE key IN ('settings:integrations:v1', '{GRAPH_MAIL_CONFIG_KV_KEY}', '{MAIL_SIGN_IN_KV_KEY}', '{ON_CALL_KEY}')"
     );
     let result = pg.simple_query(&sql).await.ok();
     let names = pg.simple_query(SUBSCRIPTIONS_SQL).await.map(|names| names.rows).unwrap_or_default();
@@ -103,6 +106,8 @@ async fn read_mail_settings() -> Option<MailSettings> {
             settings.connection = Some(serde_json::from_str(raw).unwrap_or(Value::Null));
         } else if key == MAIL_SIGN_IN_KV_KEY {
             settings.sign_in = Some(serde_json::from_str(raw).unwrap_or(Value::Null));
+        } else if key == ON_CALL_KEY {
+            settings.on_call = serde_json::from_str(raw).ok().filter(|schedule: &OnCall| schedule.check().is_ok());
         } else {
             settings.custom_email = extract_console_custom_email_from_json(raw);
             let saved: Value = serde_json::from_str(raw).unwrap_or_default();
@@ -226,19 +231,35 @@ pub(super) fn email_target(
     console_url: &str,
     settings: &MailSettings,
 ) -> Result<Option<AlertTarget>, &'static str> {
+    mail_target(alert_id, severity, mail, console_url, settings, None)
+}
+
+/// The same for one person instead of the usual recipients.
+pub(super) fn mail_target(
+    alert_id: &str,
+    severity: &str,
+    mail: &RenderedMail,
+    console_url: &str,
+    settings: &MailSettings,
+    person: Option<&str>,
+) -> Result<Option<AlertTarget>, &'static str> {
     let payload = |to: &[String]| email_payload(alert_id, severity, mail, console_url, to);
+    let (listed, custom) = match person {
+        Some(address) => (vec![address.to_string()], None),
+        None => (recipients_from_env(), settings.custom_email.clone()),
+    };
     // An operator who set up a relay keeps it.
     let relay_url = fdai_contracts::runtime_settings::var("FDAI_EMAIL_WEBHOOK_URL")
         .map(|url| url.trim().to_string())
         .unwrap_or_default();
     if !relay_url.is_empty() {
-        let mut recipients = recipients_from_env();
+        let mut recipients = listed;
         if recipients.is_empty() {
-            recipients.extend(settings.custom_email.clone());
+            recipients.extend(custom);
         }
         return Ok(Some(("email", "default", relay_url, payload(&recipients))));
     }
-    let recipients = usable_recipients(recipients_from_env(), settings.custom_email.clone());
+    let recipients = usable_recipients(listed, custom);
     build_target(route(settings), &recipients, &payload(&recipients))
 }
 

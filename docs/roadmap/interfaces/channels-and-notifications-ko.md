@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 6d37bce71ba01bc30a410ff790a520515869f47d
+translation_source_sha: 508f5b4103a9b7a71588c0c67b02c8ff03687beb
 translation_revised: 2026-12-31
 ---
 
@@ -194,6 +194,13 @@ Owner는 Console의 설정 > 연동에서 Slack, Teams, Telegram 연결을 정�
 알림은 다시 알리지 않습니다. 코드는
 [`unanswered_alerts.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/unanswered_alerts.rs)에
 있습니다.
+
+**당번.** 승인자나 소유자가 Console의 알림 품질 > 당번에서 지금 누가 알림을 맡는지 정할 수 있습니다. 사람의 순서, 하루
+또는 일주일마다의 교대, 일정 기간 대신 맡는 사람을 정합니다. 그러면 위의 다시 알림이 모든 채널에서 지금 당번의
+이름을 말하고, 알림 메일을 꺼 두었더라도 당번에게 메일로도 갑니다. 메일이 연결되어 있지 않으면 채널에서 이름만
+말합니다. 당번표가 없으면 아무것도 달라지지 않습니다. 교대는 정확히 1일 또는 7일마다 하므로 서머타임이 있는
+시간대에서는 교대 시각이 한 시간 움직입니다. 당번표는 권한을 주지 않습니다. 규칙은
+[`on_call.rs`](../../../crates/core/fdai-domain-core/src/on_call.rs)에 있습니다.
 
 **구현되지 않은 것.** 승인 부하 계획, 방해 금지 시간, 묶어 보내기, 경로마다 채널이 있는지 시작할 때 확인하는
 기능입니다.

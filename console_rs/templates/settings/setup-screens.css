@@ -95,3 +95,7 @@
 .sl-health-alias input { flex: 1 1 180px; min-width: 0; }
 .sl-health-alias p { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
 .sl-health-alias p:empty { display: none; }
+.sl-health-record { display: grid; gap: 12px; justify-items: start; }
+.sl-health-record label { display: grid; gap: 4px; color: var(--cs-text-soft, inherit); }
+.sl-health-record label[hidden], .sl-health-record p:empty { display: none; }
+.sl-health-record p { margin: 0; }

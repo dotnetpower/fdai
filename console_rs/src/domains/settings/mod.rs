@@ -196,6 +196,7 @@ pub use part14_self_health::{product_version, spawn_status_code_log};
 mod part14b_self_health_checks;
 mod part14c_state_for_chat;
 mod part14d_limit_prices;
+mod part14e_own_backup;
 pub(crate) use part14c_state_for_chat::state_for_chat;
 pub(crate) use part15_log_setup::own_identities_for_chat;
 mod part15_diagnostic_file;

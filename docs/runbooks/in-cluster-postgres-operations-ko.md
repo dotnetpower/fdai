@@ -1,8 +1,8 @@
 ---
 title: 클러스터 내부 PostgreSQL 운영
 translation_of: in-cluster-postgres-operations.md
-translation_source_sha: e374841d425c89e1d0bb0e6d5e707eb6abb38d71
-translation_revised: 2026-12-30
+translation_source_sha: 0ebf017b6e33c2618b6888b0fdc23b396fa1ccc3
+translation_revised: 2026-12-31
 ---
 
 # 클러스터 내부 PostgreSQL 운영
@@ -68,6 +68,9 @@ scripts/deployment/azure/aks-postgres-backup.sh restore --dir ./fdai-backup-2026
 
 정상 백업이면 `VERIFIED`가 표시됩니다. 새 데이터베이스 이름은 `fdai_restore_<time>`입니다. 스크립트는
 이를 삭제하지 않으므로 더 이상 필요하지 않으면 직접 제거하세요.
+
+보관한 사본과 복원 시험은 **설정 > 시스템 상태 진단 > 백업과 복원**에 기록하세요. 마지막 기록이 한 달보다 오래되면
+Console이 새 사본을 만들도록 안내합니다.
 
 ### 백업을 운영 데이터베이스로 전환
 

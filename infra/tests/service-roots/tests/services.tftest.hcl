@@ -59,8 +59,9 @@ run "core_mandatory_alert_intake_plan" {
       enabled                  = true
       alert_eventhub_bootstrap = "evhns-example-ops.servicebus.windows.net:9093"
     }
-    name            = "ca-fdai-core"
-    source_revision = "0123456789abcdef0123456789abcdef01234567"
+    installation_role_proofs = ["e3bcf3178de4838ae31c4813fcffafed"]
+    name                     = "ca-fdai-core"
+    source_revision          = "0123456789abcdef0123456789abcdef01234567"
     platform = {
       resource_group_name          = "rg-example"
       container_app_environment_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.App/managedEnvironments/cae-example"
@@ -401,7 +402,8 @@ run "operator_service_plan" {
   command = plan
   module { source = "../../services/operator-service" }
   variables {
-    name = "ca-fdai-operator-api"
+    cost_pseudonym_key_secret_id = "https://example.vault.azure.net/secrets/cost-pseudonym-key"
+    name                         = "ca-fdai-operator-api"
     platform = {
       resource_group_name          = "rg-example"
       container_app_environment_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.App/managedEnvironments/cae-example"
@@ -419,7 +421,7 @@ run "operator_service_plan" {
     database     = { dsn_secret_id = "https://example.vault.azure.net/secrets/operator-dsn", host = "postgres.example.com", role = "fdai_operator" }
     rollback     = { strategy = "previous-revision", previous_image = "registry.example.com/operator@sha256:1111111111111111111111111111111111111111111111111111111111111111" }
     runtime_env  = "dev"
-    auth         = { tenant_id = "example-tenant", api_audience = "api://fdai-example" }
+    auth         = { tenant_id = "example-tenant", api_audience = "00000000-0000-0000-0000-000000000000" }
     rbac = {
       readers_group_id      = "readers-group"
       contributors_group_id = "contributors-group"
@@ -453,7 +455,7 @@ run "document_ingestion_api_plan" {
     document_store = { account_name = "storageexample", account_url = "https://storage.example.com", source_file_system = "documents" }
     rollback       = { strategy = "previous-revision", previous_image = "registry.example.com/ingestion@sha256:1111111111111111111111111111111111111111111111111111111111111111" }
     runtime_env    = "dev"
-    auth           = { tenant_id = "example-tenant", api_audience = "api://fdai-example" }
+    auth           = { tenant_id = "example-tenant", api_audience = "00000000-0000-0000-0000-000000000000" }
     rbac = {
       readers_group_id      = "readers-group"
       contributors_group_id = "contributors-group"

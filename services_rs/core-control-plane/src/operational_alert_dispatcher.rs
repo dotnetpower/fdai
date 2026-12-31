@@ -1431,7 +1431,8 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
             eprintln!("[operational-alert-dispatcher] channel=email alert={alert_id} code={code}");
         }
     }
-
+    let on_call = unanswered_alerts::on_call_target(alert_id, event, &console_url, &settings, &dispatch_targets);
+    dispatch_targets.extend(on_call);
     dispatch_targets
 }
 

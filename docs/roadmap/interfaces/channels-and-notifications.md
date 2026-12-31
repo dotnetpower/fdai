@@ -199,6 +199,13 @@ twice: after one hour, and eight hours later. Acknowledging, deciding, muting, o
 Alerts from before the update that brought this are left out. The code is in
 [`unanswered_alerts.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher/unanswered_alerts.rs).
 
+**On call.** An Approver or an Owner can say in the Console, under Alert quality > On call, who takes care of alerts:
+an order of people, a turn of a day or a week, and stand-ins for a period. The reminder above then names the person on
+call in every channel and also goes to this person by mail, even when alert mail is off. Without a mail connection the
+channels only name the person. Without a schedule nothing changes. Every turn changes after exactly one or seven days,
+so in a time zone with daylight saving time the hour moves. The schedule gives no permission. The rules are in
+[`on_call.rs`](../../../crates/core/fdai-domain-core/src/on_call.rs).
+
 **Not built.** Approval load plans, quiet hours, grouping, and a check at startup that each route has a channel.
 
 ## 7. Channel-specific notes

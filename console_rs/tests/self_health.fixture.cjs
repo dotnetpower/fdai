@@ -30,6 +30,9 @@ const HEALTH = {
       items: [{ name: { ko: "Azure 지표", en: "Azure metrics" }, sub: "2.4 GB" }, { name: { ko: "리소스 관측 기록", en: "Resource observation records" }, sub: "454 MB" }, { name: { ko: "감사 기록", en: "Audit records" }, sub: "123 MB" }],
       steps: [w("Azure에서 데이터베이스 저장 공간의 여유를 확인하세요.", "Check in Azure how much storage of the database is left.")],
     }),
+    check("backup", "ok", null, w("백업과 복원", "Backup and restore"), w("최근 7일 안의 어느 때로든 되돌릴 수 있습니다. 복원을 시험한 기록은 없습니다", "The data can go back to any time in the last 7 days, and no restore was tried yet"), {
+      facts: [[w("보관 기간", "Kept for"), w("7일", "7 days")], [w("마지막 전체 백업", "Last complete backup"), { at: AT - 18000 }], [w("마지막 복원 훈련", "Last restore drill"), w("기록 없음", "No record")]],
+    }),
     check("collection", "attention", "C11", w("Azure 수집", "Azure collection"), w("구독 24개 중 1개가 38분 동안 새로 읽히지 않았습니다", "1 of 24 subscriptions was not read for 38 minutes"), {
       items_title: w("늦은 구독", "Late subscriptions"),
       items: [{ name: "Example Payments", sub: w("마지막으로 읽은 때 38분 전", "Last read 38 minutes ago"), state: "attention" }],

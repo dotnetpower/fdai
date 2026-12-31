@@ -338,7 +338,7 @@ const SCENARIOS = {
     const page = await open(browser, origin, "/settings/diagnostics", { [HEALTH_API]: HEALTH });
     const rows = page.locator("#slHealthList [data-check-id]");
     await rows.first().waitFor();
-    assert.equal(await rows.count(), 12);
+    assert.equal(await rows.count(), 13);
     assert.deepEqual((await rows.evaluateAll((all) => all.map((r) => r.dataset.checkId))).slice(0, 3), ["alerts", "database", "collection"]);
     assert.equal(await page.locator('[data-diag-view="health"]').getAttribute("aria-selected"), "true");
     assert.equal(await page.locator("#slDiagServiceTable").isVisible(), false);
@@ -410,7 +410,7 @@ const SCENARIOS = {
     answers[HEALTH_API] = 503;
     await page.click("#slHealthReload");
     await page.getByText("이전 결과를 보여 드립니다").first().waitFor();
-    assert.equal(await page.locator("#slHealthList [data-check-id]").count(), 12);
+    assert.equal(await page.locator("#slHealthList [data-check-id]").count(), 13);
     assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 

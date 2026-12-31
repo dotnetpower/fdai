@@ -65,6 +65,9 @@ scripts/deployment/azure/aks-postgres-backup.sh restore --dir ./fdai-backup-2026
 A good backup ends with `VERIFIED`. The new database is named `fdai_restore_<time>`. The script doesn't
 delete it, so remove it yourself when you no longer need it.
 
+Record the copy and the restore under **Settings > System diagnostics > Backup and restore**. The Console
+asks for a new copy when the last record is older than a month.
+
 ### Make a backup the live database
 
 Everything that FDAI recorded after the backup isn't in the restored database. The previous database stays

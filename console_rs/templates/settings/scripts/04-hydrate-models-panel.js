@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
     async function hydrateModelsPanel(extraOpts) {
+      window.fdaiPeoplePanels.loadChatRatings();
       const res = await callSettingsApi("/api/v1/settings/models", "GET", undefined, extraOpts);
       if (res?.aborted) return null;
       if (!isMeasuredResp(res) || !res.data.data) {

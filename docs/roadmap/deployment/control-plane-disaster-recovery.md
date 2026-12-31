@@ -166,6 +166,47 @@ If the source cannot prove completeness, FDAI records the gap and holds affected
 review. It never invents offsets, silently starts at the end, or treats an empty secondary topic as
 successful recovery.
 
+## Restore drill of the FDAI database
+
+A backup is proof of nothing until it was restored. This drill answers one question for a single
+installation: can its own database be brought back, and how long does that take? It is smaller than a
+regional failover and needs no second region.
+
+**Checked without cost (implemented).** The health check of the Console has an area **Backup and
+restore**. For Azure Database for PostgreSQL, Core reads the retention, the earliest restore time, and the
+newest complete backup every hour with the read permission it already has. A database inside the
+installation has no automatic backup, so the check asks for a copy outside it every month, from the
+second week on. An Owner records each copy and each drill. A failed drill stays visible until a later one
+succeeds. "No restore was tried yet" is stated but isn't a fault. Core and the Console never start a
+backup or a restore.
+
+**The drill itself (designed, not built).** A person starts every run and sees the cost and the names of
+the temporary resources first. There is no schedule, because each run creates a paid server.
+
+1. **Refuse early.** Azure has no backup of the chosen time, a server of an earlier drill still exists,
+   or the person has no right to create a server: stop before anything is created.
+2. **Restore beside the used server.** Azure restores the chosen time into a temporary server with its own
+   name. The update already does this when it returns stored data
+   (`scripts/deployment/azure/lib/update-return.sh`), including the private endpoint, and the drill uses
+   the same functions.
+3. **Compare without writing.** A job inside the installation reads every table of the temporary server
+   to its end, compares the number of rows with the used database, where a restored audit table may
+   never hold more, and checks that the newest audit records link to each other. It opens the used
+   database in a read-only transaction.
+4. **Delete and prove it.** The temporary server and its endpoint are deleted by the exact names that this
+   run created, also after a failure. The run counts as failed while one of them still exists.
+5. **Record.** The restored time, the duration, the counts, and the result go into the same record that the
+   Console shows.
+
+The used database keeps its address, its data, and its connections in every step. The drill has no mode
+that switches FDAI over to the restored server.
+
+| Decision of the owner | Recommendation | Effect |
+|-----------------------|----------------|--------|
+| Where a drill starts | A button on the Hub page that also runs updates | The Hub operator already has the right to create a server. Core and the Console need no new permission |
+| How often | Once after the installation, then every six months | One more database server of the same size runs for the duration of a drill |
+| First run | One drill against a small test installation | Proves the duration and the cleanup before a real installation uses it |
+
 ## Failback contract
 
 Failback is a new governed recovery, not the reverse of failover commands.

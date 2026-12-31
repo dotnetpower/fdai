@@ -21,6 +21,7 @@ const CHECK_RANGE: u32 = 31 * 31;
 pub const AREAS: &[(char, &str, &str)] = &[
     ('S', "서비스", "Services"),
     ('D', "데이터베이스", "Database"),
+    ('B', "백업과 복원", "Backup and restore"),
     ('C', "Azure 수집", "Azure collection"),
     ('J', "정기 작업", "Regular jobs"),
     ('P', "필요 권한", "Permissions"),
@@ -46,6 +47,9 @@ pub const CAUSES: &[(&str, &str, &str)] = &[
     ("D21", "연결되지 않음", "cannot be reached"),
     ("D22", "연결이 거의 다 찼음", "almost no connection left"),
     ("D23", "읽기 전용이 됨", "became read-only"),
+    ("B11", "새 백업이 만들어지지 않음", "no new backup is made"),
+    ("B12", "마지막 복원 훈련이 실패함", "the last restore drill failed"),
+    ("B13", "자동 백업이 없고 보관한 백업도 오래됨", "no automatic backup and no recent stored one"),
     ("C11", "일부 구독이 늦음", "some subscriptions are late"),
     ("C12", "아직 읽지 않은 구독이 있음", "some subscriptions were not read yet"),
     ("C21", "모든 구독의 수집이 멈춤", "collection stopped for every subscription"),
