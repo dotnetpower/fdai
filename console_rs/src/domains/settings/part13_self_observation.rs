@@ -81,6 +81,7 @@ fn paths_json(paths: &[PathState], core_known: bool, now: u64) -> Value {
                 "effect": { "ko": address.effect_ko, "en": address.effect_en },
                 "host": path.host,
                 "port": path.port,
+                "firewall_name": address.firewall_name(&path.host),
                 "state": state,
                 "cause": path.cause.map(outbound_paths::Cause::code),
                 "failing_since": path.failing_since,
@@ -127,6 +128,8 @@ const LINE_WORDS: &[Words] = &[
     words(&["activity events wait for the next cycle"], "활동 로그가 많아 나머지는 다음 수집 때 저장합니다", "There are many activity events, so the next collection stores the rest"),
     words(&["ARG role_assignments query failed", "401"], "권한 할당 목록을 읽다가 Azure 로그인이 만료됐습니다. 다음 수집 때 다시 읽습니다", "The Azure sign-in ended while role assignments were read. The next collection reads them again"),
     words(&["ARG role_assignments query failed"], "권한 할당 목록을 읽지 못했습니다", "Role assignments could not be read"),
+    words(&["the finished files differ", "could not be hidden"], "가리지 못한 이름이 있어 보고서 파일을 만들지 않았습니다", "A name could not be hidden, so no report file was made"),
+    words(&["the finished files differ"], "보고서 파일의 내용이 서로 달라 만들지 않았습니다", "The report files did not match each other, so none was made"),
     words(&["a query of the AI was not valid"], "AI가 쓴 조회문이 맞지 않아 고쳐서 다시 물었습니다", "A query of the AI was not valid, so it asked again"),
     words(&["a live read of kind"], "AI 채팅이 답에 쓸 Azure 자료를 읽지 못했습니다", "The AI chat could not read Azure data for an answer"),
     words(&[" status=501"], "이 버전에 없는 기능이라 답하지 않았습니다", "This version does not have it, so there was no answer"),
@@ -457,6 +460,8 @@ mod tests {
     #[test]
     fn known_lines_and_areas_have_words() {
         let title = |area, message| line_words(area, message).map(|w| w.en);
+        assert_eq!(title("", "the finished files differ: 1 names could not be hidden"), Some("A name could not be hidden, so no report file was made"));
+        assert_eq!(title("", "the finished files differ: page 2"), Some("The report files did not match each other, so none was made"));
         assert_eq!(title("service", "started"), Some("The service started"));
         assert_eq!(title("agents", "started"), None);
         assert_eq!(title("azure-log-observer", "cycle=1 logs=ok (rows=2)"), Some("Logs and metrics were collected"));

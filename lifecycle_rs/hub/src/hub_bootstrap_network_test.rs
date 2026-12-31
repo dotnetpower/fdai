@@ -116,6 +116,15 @@ fn failed_after_tcp(check: &NetworkCheck) -> bool {
     [": The TCP connection opens, but", ": TLS works, but", ": TLS failed."].iter().any(|text| check.detail.contains(text))
 }
 
+/// The name to allow in the firewall. The test uses the sign-in addresses of the region, and Azure can
+/// move to another one of the same domain, so the list before the installation names the domain.
+fn firewall_name(host: &str) -> String {
+    [".login.microsoft.com", ".identity.azure.net"]
+        .into_iter()
+        .find(|domain| host.ends_with(domain))
+        .map_or_else(|| host.to_string(), |domain| format!("*{domain}"))
+}
+
 /// Explains a failed run. The check lines are results, not errors: the "timed out" of a blocked
 /// address must not read as Azure throttling. A handoff or a real Azure error keeps its own text.
 fn diagnose(log_tail: &str, checks: &[NetworkCheck]) -> FailureClassification {
@@ -129,7 +138,7 @@ fn diagnose(log_tail: &str, checks: &[NetworkCheck]) -> FailureClassification {
     let (dns, rest): (Vec<&NetworkCheck>, Vec<&NetworkCheck>) =
         failed.into_iter().filter(|c| c.id.starts_with("channel:")).partition(|c| failed_at_dns(c));
     let (filtered, blocked): (Vec<&NetworkCheck>, Vec<&NetworkCheck>) = rest.into_iter().partition(|c| failed_after_tcp(c));
-    let names = |checks: &[&NetworkCheck]| checks.iter().filter_map(|c| c.id.strip_prefix("channel:")).collect::<Vec<_>>().join(", ");
+    let names = |checks: &[&NetworkCheck]| checks.iter().filter_map(|c| c.id.strip_prefix("channel:")).map(firewall_name).collect::<Vec<_>>().join(", ");
     let (category, remediation, remediation_ko) = if dns.is_empty() && filtered.is_empty() && blocked.is_empty() {
         (
             "network_check_problem",

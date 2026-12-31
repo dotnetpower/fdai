@@ -113,6 +113,7 @@ fn effect(purpose: &str, role: &str, component: &str) -> (&'static str, &'static
         ("ai-chat", _) if component == "core" => ("AI를 쓰는 분석이 동작하지 않습니다. 규칙으로 하는 탐지는 그대로입니다.", "Analysis that uses AI does not work. Detection by rules is not affected."),
         ("ai-chat", _) => ("대화와 AI 요약이 동작하지 않습니다.", "The chat and the AI summaries do not work."),
         ("ai-models", _) => ("콘솔이 새 AI 모델을 만들지 못합니다. 이미 있는 모델은 계속 씁니다.", "The Console cannot create new AI models. Existing models keep working."),
+        ("images", _) => ("이 레지스트리의 이미지를 읽지 못해, 그 이미지를 쓰는 서비스의 취약점을 확인하지 못합니다.", "Images in this registry are not read, so the services that run them are not checked for vulnerabilities."),
         ("agent-update", _) => ("Hub에서 시작한 업데이트를 적용하지 못합니다.", "An update that starts in the Hub cannot be applied."),
         _ => ("이 권한을 쓰는 기능이 동작하지 않습니다.", "Functions that use this permission do not work."),
     }
@@ -178,6 +179,7 @@ pub(super) fn account_for_chat(entry: &Value, names: &Value) -> Option<Value> {
     Some(json!({
         "part": { "ko": entry["display_name_ko"], "en": entry["display_name_en"] },
         "names": instances.iter().map(|i| &i["name"]).collect::<Vec<_>>(),
+        "group": entry["id"].as_str().and_then(|id| id.split_once('@')?.1.rsplit('/').next()),
         "roles": roles, "not_held": entry["missing_required_roles"]
     }))
 }
@@ -335,9 +337,12 @@ fn wanted_scopes(role: &Value, principal: &str, entry: &Value, rows: &[Value], k
                     .map(|g| format!("/subscriptions/{}", of(g, "subscription_id"))).collect();
             }
             // The Core service watches everything that FDAI watches.
+            // An installation can be limited to its own resource group.
+            let own = installation(entry).rsplit('/').next().unwrap_or_default();
+            let is_own_group = |s: &str| s.split('/').count() == 5 && !own.is_empty() && s.rsplit('/').next().is_some_and(|g| g.eq_ignore_ascii_case(own));
             let Some(core) = core.filter(|c| is_uuid(c)) else { return Vec::new() };
             let watched: Vec<String> = held(&|p| p.eq_ignore_ascii_case(&core), &ROLES[..5]).into_iter()
-                .filter(|s| s.split('/').count() == 3 || s.to_ascii_lowercase().contains("/managementgroups/")).collect();
+                .filter(|s| s.split('/').count() == 3 || s.to_ascii_lowercase().contains("/managementgroups/") || is_own_group(s)).collect();
             watched.iter().filter(|s| !watched.iter().any(|w| !w.eq_ignore_ascii_case(s) && covers(w, s))).cloned().collect()
         }
         _ => Vec::new(),
@@ -404,6 +409,21 @@ fn design_rows(out: &mut Access, asked: &[Pending], rows: &[Value], snapshot: &L
     }
 }
 
+/// Registries that hold images of running services which the Console may not read. With two installations it is
+/// not known which of them runs this Console, so nothing is offered.
+fn registry_rows(out: &mut Access, registries: &Value, rows: &[Value], known: &Known<'_>) {
+    let consoles: Vec<&Value> = rows.iter().filter(|r| r["entry_id"] == "installed-console").flat_map(|r| r["observed_instances"].as_array().into_iter().flatten()).collect();
+    let [console] = consoles[..] else { return };
+    let (Some(principal), Some(name)) = (console["principal_id"].as_str(), console["name"].as_str()) else { return };
+    let role = ROLES[5];
+    for scope in registries.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let path = format!("{scope}{SUFFIX}/{}", assignment_name(principal, role.1, scope));
+        if !out.grants.iter().any(|g| g["parts"][0]["path"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(&path))) {
+            out.grants.extend(grant_row(known, "images", "console", name, &[principal], role.0, scope, "images"));
+        }
+    }
+}
+
 /// `design` is the comparison of the screen, and `steps` holds what people did here before.
 pub(super) fn plan(pending: &str, snapshot: &LiveRbacSnapshot, design: &Value, steps: &Map<String, Value>) -> Access {
     let known = Known { assignments: &snapshot.role_assignments, steps };
@@ -427,6 +447,7 @@ pub(super) fn plan(pending: &str, snapshot: &LiveRbacSnapshot, design: &Value, s
     let rows = design["identities"].as_array().map(Vec::as_slice).unwrap_or_default();
     let list = |v: &Value, key: &str| -> Vec<Value> { v[key].as_array().cloned().unwrap_or_default() };
     design_rows(&mut out, &asked, rows, snapshot, &known);
+    registry_rows(&mut out, &design["image_registries"], rows, &known);
     let core_of = |entry: &Value| {
         let core = rows.iter().find(|r| r["entry_id"] == "installed-core" && installation(r) == installation(entry))?;
         core["observed_instances"][0]["name"].as_str().filter(|n| safe_segment(n))
@@ -700,6 +721,12 @@ mod tests {
         assert_eq!(keys(&after.grants), [("design", "Security Reader"), ("design", "AcrPull")]);
         assert!(after.by_hand.is_empty());
 
+        // An installation that watches only its own resource group gets the permission there.
+        let mut limited = LiveRbacSnapshot { role_assignments: vec![assigned(CORE, "Reader", ROLES[0].1, &group, 1)], ..Default::default() };
+        assert_eq!(plan("", &limited, &design, &Map::new()).grants[0]["scope"], group);
+        limited.role_assignments[0].scope = format!("{SUB}/resourceGroups/rg-logs");
+        assert!(!keys(&plan("", &limited, &design, &Map::new()).grants).contains(&("design", "Security Reader")));
+
         // Without a sure scope there is a row, but no button and no invented command.
         design["identities"][1]["missing_secrets"] = json!([]);
         snapshot.role_assignments.clear();
@@ -712,6 +739,21 @@ mod tests {
         design["identities"][0]["missing_required_roles"] = json!(["Security Reader (sub:00000000)"]);
         design["identities"][0]["partial_subscription_gaps"] = json!([{ "subscription_id": "00000000-0000-0000-0000-000000000001", "missing_roles": ["Security Reader"] }]);
         assert_eq!(plan("", &snapshot, &design, &Map::new()).grants[0]["scope"], SUB);
+    }
+
+    #[test]
+    fn a_registry_with_running_images_is_offered_to_the_one_console() {
+        let registry = format!("{SUB}/resourceGroups/rg-shop/providers/Microsoft.ContainerRegistry/registries/shop");
+        let console = json!({ "entry_id": "installed-console", "observed_instances": [{ "name": "id-console", "principal_id": CONSOLE }] });
+        let mut design = json!({ "identities": [console], "image_registries": [registry] });
+        let first = plan("", &LiveRbacSnapshot::default(), &design, &Map::new());
+        assert_eq!(keys(&first.grants), [("images", "AcrPull")]);
+        assert_eq!(first.grants[0]["scope"], registry);
+        assert!(first.grants[0]["effect"]["en"].as_str().unwrap().contains("not checked for vulnerabilities"));
+        let done = described(&first.targets(), &Value::Null, &[first.grants[0]["key"].as_str().unwrap()]).unwrap();
+        assert!(plan("", &LiveRbacSnapshot::default(), &design, &steps_after(&Value::Null, "applied", &done, 5)).grants.is_empty());
+        design["identities"] = json!([console, console]);
+        assert!(plan("", &LiveRbacSnapshot::default(), &design, &Map::new()).grants.is_empty());
     }
 
     #[test]

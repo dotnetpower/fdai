@@ -23,9 +23,8 @@ one of three outcomes:
 - **AUTO**: safe enough to run directly. The audit-log entry still records who,
   what, when, and why.
 - **Human approval (`hil`)**: an operator has to approve it. FDAI pauses
-  execution and raises a request through an identity-verified channel such as
-  Teams, a configured Slack workspace with re-authentication, or a review on a
-  fix pull request.
+  execution and raises a request in the Console, where you are signed in and
+  your role is checked. A fix pull request is approved with its review in Git.
 - **DENY**: a hard rule refuses the action no matter who asks. BreakGlass does
   not turn `deny` into `hil` or `auto`. It only lets someone take part in an
   emergency approval where policy allows it.
@@ -124,17 +123,17 @@ promoted silently. The normal risk evaluation simply runs again.
 
 ## Operator controls stay bounded
 
-An authorized operator can reject a pending action or activate a kill-switch. A
-rule override is a different control that lives in the catalog as code: it
-narrows, downgrades, or disables one accepted rule for a bounded scope. It cannot
-widen autonomy, erase the underlying detected issue, or get around a denial.
+An authorized operator can reject a pending action or activate a kill-switch. An
+[exemption or a rule that is turned off](../guides/override-a-rule.md) is a
+different control: it only stops the reports of a rule, for one resource or
+everywhere. It cannot widen autonomy or get around a denial.
 Every control action is audited.
 
 ## Evidence behind a past decision
 
 The audit record keeps the matched risk rule, a snapshot of the feature vector,
 the risk-catalog version, the required quorum, every autonomy ceiling, the
-strictest axis that won, and the final execution path. That `resolved_ceiling`
+strictest axis that won, and the final execution path. That
 evidence answers both "why did this need human approval?" and "what stopped it
 from running automatically?" without recomputing anything against today's
 configuration.

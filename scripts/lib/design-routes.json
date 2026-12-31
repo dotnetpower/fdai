@@ -165,6 +165,7 @@
       "id": "code-security-findings",
       "paths": [
         "docs/roadmap/operations/code-security-findings*.md",
+        "docs/roadmap/operations/running-software-vulnerabilities*.md",
         "docs/roadmap-implementation/operations/code-security-findings.md",
         "rule-catalog/code-security/**",
         "config/code-security-agent-providers.yaml",

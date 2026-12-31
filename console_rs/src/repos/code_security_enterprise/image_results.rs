@@ -15,7 +15,20 @@ pub(super) fn keep_worst_once(sarif: &mut Value, limit: usize) -> usize {
     let mut seen = BTreeSet::new();
     results.retain(|result| seen.insert(problem(result)));
     let left_out = results.len().saturating_sub(limit);
+    if left_out > 0 {
+        // One old kernel or Windows has thousands of problems and one update. It must not hide an application.
+        let mut of_package: HashMap<String, usize> = HashMap::new();
+        let place: Vec<bool> = results.iter().map(|result| {
+            let count = of_package.entry(result["properties"]["packageName"].as_str().unwrap_or("").to_owned()).or_default();
+            *count += 1;
+            *count > limit / 4
+        }).collect();
+        let mut place = place.into_iter();
+        let (first, later): (Vec<Value>, Vec<Value>) = std::mem::take(results).into_iter().partition(|_| !place.next().unwrap_or(false));
+        *results = first.into_iter().chain(later).collect();
+    }
     results.truncate(limit);
+    results.sort_by_cached_key(urgency);
     left_out
 }
 

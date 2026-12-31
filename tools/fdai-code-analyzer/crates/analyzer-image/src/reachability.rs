@@ -324,7 +324,26 @@ pub fn evaluate_image_package_reachability(
             vec![format!("import:{}", pkg.dep.name)],
         );
     }
+    // Nobody can see from outside which .NET or Java classes a program loads, so "unused" would be a guess.
+    if pkg.source_tier.starts_with("app_dotnet") || pkg.source_tier.starts_with("app_java") {
+        let started = index.entrypoint_binaries.iter().find(|started| starts_package(started, pkg));
+        let place = pkg.dep.lockfile_path.clone();
+        return match started {
+            Some(program) => (ImageReachabilityStatus::EntrypointReachable, vec![program.clone(), place]),
+            None => (ImageReachabilityStatus::CodeReachable, vec![place]),
+        };
+    }
     (ImageReachabilityStatus::InstalledUnused, Vec::new())
+}
+
+/// Whether the program that the container starts brings this .NET or Java package with it.
+fn starts_package(started: &str, pkg: &ExtractedImagePackage) -> bool {
+    let (folder, file) = started.rsplit_once('/').unwrap_or(("", started));
+    if pkg.source_tier == "app_dotnet_shared_runtime" {
+        return file == "dotnet" || file.ends_with(".dll");
+    }
+    let stem = file.strip_suffix(".dll").or_else(|| file.strip_suffix(".exe")).unwrap_or(file);
+    pkg.owned_files.iter().any(|own| own == started || own.strip_suffix(".deps.json").is_some_and(|own| own == format!("{folder}/{stem}")))
 }
 
 /// Supply Chain Reaction (IEEE 2025/26): Function/symbol-level CVE reachability classification
@@ -423,6 +442,7 @@ mod symbol_reachability_tests {
             layer_digest: String::from("sha256:test"),
             layer_created_by: String::from("pip install"),
             source_tier: String::from("app"),
+            source: String::new(),
             owned_files: Vec::new(),
         }
     }
@@ -437,6 +457,7 @@ mod symbol_reachability_tests {
         inv.merged_files.insert(
             String::from("app/main.py"),
             MergedFile {
+                facts: None,
                 path: String::from("app/main.py"),
                 layer_index: 0,
                 layer_digest: String::from("sha256:app"),
@@ -462,6 +483,7 @@ mod symbol_reachability_tests {
         inv.merged_files.insert(
             String::from("app/README.md"),
             MergedFile {
+                facts: None,
                 path: String::from("app/README.md"),
                 layer_index: 0,
                 layer_digest: String::from("sha256:doc"),

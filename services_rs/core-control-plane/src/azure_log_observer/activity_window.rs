@@ -346,6 +346,7 @@ impl AzureLogObserverState {
         events.retain(|event| seen.insert(event.event_id.clone()));
         events.sort_by_cached_key(|event| parse_iso8601_utc_ms(&event.timestamp));
         super::activity_handover::recognize(dsn, &mut windows, &events).await;
+        super::install_roles::recognize(dsn, &mut events).await;
         for (scope, through) in ends {
             if let Some(window) = windows.by_scope.get_mut(&scope) {
                 window.advance(through, now_ms, self.activity_memory.started_ms);

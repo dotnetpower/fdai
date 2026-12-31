@@ -1,8 +1,8 @@
 ---
 title: 네트워크 연결 매트릭스
 translation_of: network-connectivity-matrix.md
-translation_source_sha: 2f2282a261fa99413f5168b8ed1b780fac8d51c5
-translation_revised: 2026-12-30
+translation_source_sha: 72bd6363be9b0947d1c4c8034c9e6ff1e6a13220
+translation_revised: 2026-12-31
 ---
 # 네트워크 연결 매트릭스
 
@@ -75,6 +75,7 @@ Apps 환경입니다. 출처 포트는 일시적인입니다. Rule은 대상, �
 | 텔레메트리 내보내기 도구 | Azure Monitor 인제스트 호스트 또는 AMPLS(Azure Monitor Private Link 범위) | TCP 443 | 로그, 메트릭, 추적 및 Application Insights | 컨트롤 결정은 계속되지만 텔레메트리와 operational 근거 사용 불가 |
 | Operator 브라우저 | 콘솔 FQDN, Operator API FQDN 및 `login.microsoftonline.com` | TCP 443 | SPA 전달, 읽기 전용 근거 및 interactive Entra sign-in | 콘솔 또는 sign-in 사용 불가, headless 코어는 계속 동작 |
 | 선택적 전달 어댑터 | 구성된 Teams, Slack, Telegram(`api.telegram.org`), GitHub, 이메일, pager 또는 웹훅 FQDN | TCP 443 | 승인, 알림 및 교정 pull 요청 | 채널 큐 또는 장애 조치, 승인 요구사항은 우회하지 않음 |
+| 선택적 외부 도구 서버(MCP) | Owner가 연결한 서버. GitHub는 `api.githubcopilot.com` | TCP 443 | 연결을 확인할 때 도구 목록 읽기, 고른 도구로 채팅이 조회 | 기본값은 꺼짐. 확인 결과와 답변에 원인을 표시하며 다른 기능은 영향을 받지 않음 |
 
 HTTP 유입을 사용하는 내부 Container Apps 환경에서는 승인된 클라이언트에서
 환경의 TCP 443 및 platform 내부 HTTPS 간선 포트 31443도 허용하세요. TCP
@@ -265,6 +266,10 @@ fdaictl run-runner-preflight \
 콘솔웹과 핵심 제어 서비스는 자신이 쓰는 모든 공개 주소를 자신이 실행되는 네트워크에서 확인합니다. 목록은
 `crates/contracts/fdai-contracts/src/outbound_addresses.rs`의 `OUTBOUND_ADDRESSES`이며, Lifecycle Hub의 방화벽
 목록에도 같은 호스트가 들어 있습니다. 꺼져 있는 기능의 주소는 확인하지 않습니다.
+
+Azure Container Apps에서 관리 ID는 `eastus2.login.microsoft.com`, `control-eastus2.identity.azure.net`처럼 지역별
+주소로 로그인합니다. 핵심 제어 서비스는 두 주소를 모두 확인하고, 방화벽 담당자에게는 설치 전 목록에도 들어 있는
+`*.login.microsoft.com`과 `*.identity.azure.net`을 요청하도록 안내합니다.
 
 | 결과 | 뜻 |
 |------|----|

@@ -3761,6 +3761,10 @@ if [[ "$RUNTIME" == "aca" && "$ALL_ALREADY_CURRENT" -eq 0 ]]; then
   [[ -z "$_db_host" ]] || _db_host_env=("FDAI_DATABASE_HOST=${_db_host}")
 fi
 
+# On AKS, the Console learns which secrets each identity reads, so that it can compare the rights secret by secret.
+_vault_reads_env=()
+[[ "$RUNTIME" == "aca" ]] || mapfile -t _vault_reads_env < <(fdai_kv_aks_reads_env "$K8S_NAMESPACE")
+
 update_stage rollout
 fdai_installation_status_again update-console-azure "$HUB_URL" "${STATUS_SOURCE[@]}"
 [[ "$ALL_ALREADY_CURRENT" -eq 1 ]] || ROLLOUT_BEGAN="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -3769,7 +3773,7 @@ for _i in "${!T_COMP[@]}"; do
   app="${T_NAME[$_i]}"
   tgt_img="${T_TGT_IMG[$_i]}"
   _new_env=()
-  [[ "$comp" != "console-v1" ]] || _new_env=("${_core_image_env[@]}")
+  [[ "$comp" != "console-v1" ]] || _new_env=("${_core_image_env[@]}" "${_vault_reads_env[@]}")
   case "$comp" in core-control-plane | operator-service | console-v1) _new_env+=("${_db_host_env[@]}") ;; esac
   if [[ "${T_CUR_IMG[$_i]}" == "$tgt_img" ]]; then
     echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img} (already current)."

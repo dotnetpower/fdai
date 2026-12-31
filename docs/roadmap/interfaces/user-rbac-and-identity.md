@@ -337,7 +337,7 @@ text and the other results out of the database and the log.
 | People in the access records of this Console | Nothing |
 | Everybody in Microsoft Entra ID | Microsoft Graph application permission `User.ReadBasic.All` on the Console managed identity |
 | Groups in Microsoft Entra ID | `Group.ReadBasic.All` on the same identity |
-| The names behind Azure role assignments on the ontology screen, and of accounts in the operations and security report | The same two, and `Application.Read.All` for apps and managed identities |
+| The names behind Azure role assignments on the ontology screen, and of accounts in the operations and security report and in the alerts by work | The same two, and `Application.Read.All` for apps and managed identities |
 | Whether the creator of a report schedule was deleted | `User.ReadBasic.All` and `Application.Read.All`, because an ID can belong to either |
 | Whether that account is disabled | `User.Read.All` for people, `Application.Read.All` for apps |
 

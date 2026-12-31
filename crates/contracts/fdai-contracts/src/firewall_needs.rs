@@ -239,6 +239,22 @@ pub const FEATURES: &[FirewallFeature] = &[
         ..BASE
     },
     FirewallFeature {
+        id: "outside-tools",
+        group: "ai",
+        name: ("외부 도구 (MCP)", "Outside tools (MCP)"),
+        purpose: ("Owner가 연결한 도구 서버(예: GitHub)의 도구 목록 조회", "Read the list of tools of a tool server that an Owner connected, such as GitHub"),
+        hosts: &["api.githubcopilot.com"],
+        own_address: (
+            "GitHub 말고 다른 도구 서버를 연결하면 그 서버의 주소도 적어 주세요.",
+            "When you connect a tool server other than GitHub, add its address too.",
+        ),
+        alternative: (
+            "처음에는 꺼져 있습니다. 연결하지 않으면 열지 않아도 됩니다.",
+            "It is off at first. Without a connection, no opening is needed.",
+        ),
+        ..BASE
+    },
+    FirewallFeature {
         id: "document-reading",
         group: "ai",
         name: ("Azure 문서 인식", "Azure document reading"),
@@ -361,6 +377,7 @@ pub const REQUIRED_HOSTS: &[&str] = &[
     "login.microsoftonline.com",
     "sts.windows.net",
     "login.microsoft.com",
+    "*.login.microsoft.com",
     "*.identity.azure.net",
     "management.azure.com",
     "graph.microsoft.com",
@@ -398,6 +415,10 @@ pub const NOT_CALLED: &[(&str, &str)] = &[
     ("go.dev", "source name of the built-in list"),
     ("secdb.alpinelinux.org", "source name of the built-in list"),
     ("security-tracker.debian.org", "source name of the built-in list"),
+    ("security.access.redhat.com", "source name of the built-in list"),
+    ("ftp.suse.com", "source name of the built-in list"),
+    ("www.suse.com", "license page of the built-in list"),
+    ("www.cve.org", "license page of the built-in list"),
     ("creativecommons.org", "license name"),
     ("sigstore.dev", "name inside a signature"),
     ("slsa.dev", "name inside a signature"),

@@ -15,12 +15,19 @@
 #![deny(clippy::all)]
 
 pub mod blame;
+pub mod contents;
 pub mod extractors;
+pub mod feed;
 pub mod forensics;
+pub mod listing;
 pub mod loader;
+pub mod programs;
 pub mod provenance;
 pub mod reachability;
 mod rpmdb;
+pub mod source;
+mod unpack;
+mod zip;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,12 +35,14 @@ use std::time::Instant;
 
 use analyzer_edb::CoverageLimit;
 use analyzer_sca::kev::{compute_composite_exploitability_score, ThreatIntelCatalog};
-use analyzer_sca::lockfiles::LockedDependency;
-use analyzer_sca::osv::{load_or_match_offline_db_with_releases, match_dependency_advisories_with_release};
+use analyzer_sca::osv::{listed_names, load_or_match_offline_db_with_releases, is_kernel_package, match_dependency_advisories_with_release, named_vulnerabilities, package_is_listed, windows_list};
+use analyzer_sca::osv::rpm_lists::{is_rpm_family, is_rpm_kernel, release_of};
 use analyzer_sca::sbom::{build_sbom_components, SbomComponent};
+use analyzer_sca::version::{normalize_package_name, Ecosystem};
 use serde_json::{json, Value};
 
 use crate::blame::{build_base_image_fix_groups, is_base_image_layer, BaseImageFixGroup, ImageVulnFinding};
+use crate::contents::{ImageContents, KnownLayer, KnownPackage, KnownSystem, CONTENTS_VERSION};
 use crate::extractors::{extract_image_inventory, DistroInfo};
 use crate::forensics::{audit_image_forensics, ImageForensicFinding, LibraryNameMatch};
 use crate::loader::{load_container_image, LoadedImageBundle, LoadedImageManifest};
@@ -42,7 +51,7 @@ use crate::provenance::{
     ProvenanceVerificationReport,
 };
 use crate::reachability::{
-    build_image_reachability_index, evaluate_image_package_reachability, ImageReachabilityStatus,
+    build_image_reachability_index, evaluate_image_package_reachability,
 };
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -240,25 +249,25 @@ fn severity_rank(s: &str) -> u8 {
     }
 }
 
-/// Analyzes an already-loaded `LoadedImageBundle` (used by both CLI and unit tests).
+/// Labels that name where an image comes from.
+const SOURCE_LABELS: [&str; 6] = [
+    "org.opencontainers.image.source",
+    "org.opencontainers.image.revision",
+    "org.opencontainers.image.version",
+    "org.opencontainers.image.url",
+    "org.label-schema.vcs-url",
+    "org.label-schema.vcs-ref",
+];
+
+/// Lists what the images hold. This runs in the isolated reader and needs nothing but the content.
 #[must_use]
-pub fn analyze_loaded_image_bundle(
-    bundle: LoadedImageBundle,
-    osv_db_dir: Option<&Path>,
-    forbidden_licenses: &[String],
-    acr_assessments: Option<&Value>,
-) -> ImageScanReport {
-    let started = Instant::now();
+pub fn read_contents(bundle: LoadedImageBundle) -> ImageContents {
     let mut coverage_limits = bundle.coverage_limits;
-    let mut platforms_scanned: Vec<String> = Vec::new();
-    let mut distros: Vec<DistroInfo> = Vec::new();
+    let mut systems: Vec<KnownSystem> = Vec::new();
     let mut total_layers_scanned = 0_usize;
     let mut shared_layer_digests_deduped = 0_usize;
     let mut seen_layer_digests: BTreeSet<String> = BTreeSet::new();
     let mut elf_binaries_analyzed = 0_usize;
-
-    let mut all_deps: Vec<LockedDependency> = Vec::new();
-    let mut per_manifest_data = Vec::new();
     let mut forensic_findings: Vec<ImageForensicFinding> = Vec::new();
     let mut library_name_matches: Vec<LibraryNameMatch> = Vec::new();
     let mut provenance_reports: Vec<ProvenanceVerificationReport> = Vec::new();
@@ -266,7 +275,6 @@ pub fn analyze_loaded_image_bundle(
     let mut layer_waste = LayerWasteSummary::default();
 
     for manifest in &bundle.manifests {
-        platforms_scanned.push(manifest.platform.clone());
         total_layers_scanned += manifest.layers.len();
         for layer in &manifest.layers {
             if !layer.digest.is_empty() && !seen_layer_digests.insert(layer.digest.clone()) {
@@ -277,8 +285,8 @@ pub fn analyze_loaded_image_bundle(
 
         let inv = extract_image_inventory(manifest);
         elf_binaries_analyzed += inv.elf_binaries.len();
-        if !inv.distro.id.is_empty() {
-            distros.push(inv.distro.clone());
+        for reason in inv.unread_programs.iter().take(200) {
+            coverage_limits.push(CoverageLimit { code: String::from("image.program_unread"), detail: reason.clone() });
         }
         if let Some(reason) = &inv.unread_packages {
             coverage_limits.push(CoverageLimit {
@@ -373,11 +381,132 @@ pub fn analyze_loaded_image_bundle(
         provenance_reports.push(prov);
 
         let reach_idx = build_image_reachability_index(manifest, &inv);
-        for pkg in &inv.packages {
-            all_deps.push(pkg.dep.clone());
-        }
-        per_manifest_data.push((manifest, inv, reach_idx));
+        let packages = inv.packages.iter().map(|pkg| {
+            let (used, proof) = evaluate_image_package_reachability(pkg, &reach_idx);
+            let class_roots = inv.class_roots.get(&pkg.dep.name).cloned().unwrap_or_default();
+            KnownPackage {
+                ecosystem: pkg.dep.ecosystem,
+                name: pkg.dep.name.clone(),
+                version: pkg.dep.version.clone(),
+                path: pkg.dep.lockfile_path.clone(),
+                license: pkg.dep.license_spdx.clone(),
+                purl: pkg.dep.purl.clone(),
+                tier: pkg.source_tier.clone(),
+                source: pkg.source.clone(),
+                layer: pkg.layer_index,
+                direct: pkg.dep.direct,
+                used: used.as_str().to_owned(),
+                proof,
+                class_roots,
+            }
+        });
+        let layers = manifest.layers.iter().enumerate().map(|(index, layer)| KnownLayer {
+            digest: layer.digest.clone(),
+            created_by: crate::forensics::sanitize_created_by(&layer.created_by),
+            base: is_base_image_layer(index, manifest),
+        });
+        let labels = SOURCE_LABELS.iter().filter_map(|key| Some(((*key).to_owned(), manifest.config.labels.get(*key)?.clone())));
+        let labels = labels.chain(source::built_from(&manifest.referrers)).chain(source::revisions(&inv.merged_files));
+        systems.push(KnownSystem {
+            platform: manifest.platform.clone(),
+            digest: manifest.digest.clone(),
+            packages: packages.collect(),
+            layers: layers.collect(),
+            source_labels: labels.collect(),
+            services: Vec::new(),
+            distro: inv.distro,
+        });
     }
+
+    // The same file on several platforms counts once.
+    library_name_matches.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+    library_name_matches.dedup();
+    ImageContents {
+        schema_version: CONTENTS_VERSION,
+        source_kind: bundle.source_kind,
+        target: bundle.target,
+        digest: bundle.digest,
+        systems,
+        total_layers: total_layers_scanned,
+        shared_layers: shared_layer_digests_deduped,
+        programs: elf_binaries_analyzed,
+        hardening: hardening_summary,
+        layer_waste,
+        findings: forensic_findings,
+        library_name_matches,
+        provenance: provenance_reports,
+        coverage_limits,
+    }
+}
+
+/// Analyzes an already-loaded `LoadedImageBundle` inside this process.
+#[must_use]
+pub fn analyze_loaded_image_bundle(
+    bundle: LoadedImageBundle,
+    osv_db_dir: Option<&Path>,
+    forbidden_licenses: &[String],
+    acr_assessments: Option<&Value>,
+) -> ImageScanReport {
+    match_contents(read_contents(bundle), osv_db_dir, forbidden_licenses, acr_assessments)
+}
+
+/// Finds the group of the Java libraries that name only themselves, in the names of the vulnerability list.
+///
+/// `spring-core` with classes in `org.springframework.core` is `org.springframework:spring-core`.
+fn name_java_groups(systems: &mut [KnownSystem], osv_db_dir: &Path, limits: &mut Vec<CoverageLimit>) {
+    let without_group = |p: &KnownPackage| p.ecosystem == Ecosystem::Maven && !p.name.contains(':');
+    if !systems.iter().flat_map(|s| &s.packages).any(without_group) {
+        return;
+    }
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for name in listed_names(osv_db_dir, Ecosystem::Maven) {
+        if let Some((group, artifact)) = name.split_once(':') {
+            groups.entry(artifact.to_owned()).or_default().push(group.to_owned());
+        }
+    }
+    for package in systems.iter_mut().flat_map(|s| &mut s.packages).filter(|p| without_group(p)) {
+        // A library that no list names has no known vulnerability.
+        let Some(listed) = groups.get(&package.name.to_ascii_lowercase()) else { continue };
+        let fits = |group: &&String| {
+            package.class_roots.iter().any(|root| {
+                let (root, group) = (root.to_ascii_lowercase(), group.as_str());
+                root == group || root.starts_with(&format!("{group}.")) || group.starts_with(&format!("{root}."))
+            })
+        };
+        let fitting: Vec<_> = listed.iter().filter(fits).collect();
+        let group = match (fitting.as_slice(), listed.as_slice()) {
+            ([.., _], _) => fitting.into_iter().max_by_key(|group| group.len()),
+            ([], [only]) => Some(only),
+            _ => None,
+        };
+        let Some(group) = group else {
+            limits.push(CoverageLimit {
+                code: String::from("image.library_name_unclear"),
+                detail: format!("{}: {} could be from {}", package.path, package.name, listed.join(", ")),
+            });
+            continue;
+        };
+        package.purl = format!("pkg:maven/{group}/{}@{}", package.name, package.version);
+        package.name = format!("{group}:{}", package.name);
+    }
+}
+
+/// Compares a list of packages with the vulnerability lists. The image itself isn't needed again.
+#[must_use]
+pub fn match_contents(
+    contents: ImageContents,
+    osv_db_dir: Option<&Path>,
+    forbidden_licenses: &[String],
+    acr_assessments: Option<&Value>,
+) -> ImageScanReport {
+    let started = Instant::now();
+    let ImageContents { mut systems, mut coverage_limits, findings: forensic_findings, .. } = contents;
+    if let Some(dir) = osv_db_dir {
+        name_java_groups(&mut systems, dir, &mut coverage_limits);
+    }
+    let platforms_scanned: Vec<String> = systems.iter().map(|s| s.platform.clone()).collect();
+    let distros: Vec<DistroInfo> = systems.iter().map(|s| s.distro.clone()).filter(|d| !d.id.is_empty()).collect();
+    let all_deps: Vec<_> = systems.iter().flat_map(|s| s.packages.iter().map(KnownPackage::dependency)).collect();
 
     // Load offline SHA-256 verified OSV DB shards for all discovered OS + App ecosystems.
     let mut osv_db_loaded = false;
@@ -389,7 +518,7 @@ pub fn analyze_loaded_image_bundle(
     for d in &distros {
         if let Some(eco) = d.ecosystem {
             if !d.version_id.is_empty() {
-                os_releases.insert(eco, d.version_id.clone());
+                os_releases.insert(eco, release_of(&d.id, &d.version_id));
             }
         }
     }
@@ -402,6 +531,13 @@ pub fn analyze_loaded_image_bundle(
                 index_sha256_verified = loaded.index_sha256_verified;
                 osv_ecosystems = loaded.ecosystems;
                 adv_map = loaded.advisories_by_package;
+                // Microsoft publishes updates each month, so an older list does not know the newest ones.
+                if all_deps.iter().any(|dep| dep.ecosystem == Ecosystem::Windows) {
+                    let as_of = loaded.windows_as_of.unwrap_or_default();
+                    if windows_list::age_in_days(&as_of).is_none_or(|days| days > 45) {
+                        coverage_limits.push(CoverageLimit { code: String::from("machine.windows_list_old"), detail: as_of });
+                    }
+                }
                 for (eco, release) in loaded.unlisted_releases {
                     coverage_limits.push(CoverageLimit {
                         code: String::from("image.osv_release_missing"),
@@ -443,7 +579,7 @@ pub fn analyze_loaded_image_bundle(
                 coverage_limits.push(CoverageLimit {
                     code: format!("image.osv_ecosystem_missing.{}", eco.to_ascii_lowercase().replace(' ', "_")),
                     detail: format!(
-                        "image contains '{eco}' packages but offline OSV DB has no '{eco}' shard; run `fdai-code-analyzer update-db --ecosystems 'Alpine,Debian,Ubuntu,Azure Linux,crates.io,npm,PyPI,Go,Maven,NuGet'`"
+                        "image contains '{eco}' packages but offline OSV DB has no '{eco}' shard; run `fdai-code-analyzer update-db --ecosystems 'Alpine,Debian,Ubuntu,Azure Linux,Red Hat,Rocky Linux,AlmaLinux,SUSE,openSUSE,crates.io,npm,PyPI,Go,Maven,NuGet'`"
                     ),
                 });
             }
@@ -462,25 +598,43 @@ pub fn analyze_loaded_image_bundle(
     let mut installed_unused_vulns = 0_usize;
     let mut kev_vulns_count = 0_usize;
 
-    for (manifest, inv, reach_idx) in &per_manifest_data {
-        let distro_rel = if inv.distro.version_id.is_empty() {
-            None
-        } else {
-            Some(inv.distro.version_id.as_str())
-        };
-        for pkg in &inv.packages {
-            let rel_for_pkg = if pkg.source_tier.starts_with("os_") {
+    for system in &systems {
+        let release = release_of(&system.distro.id, &system.distro.version_id);
+        let distro_rel = Some(release.as_str()).filter(|_| !system.distro.version_id.is_empty());
+        for pkg in &system.packages {
+            let dep = pkg.dependency();
+            let rel_for_pkg = if pkg.tier.starts_with("os_") {
                 distro_rel
             } else {
                 None
             };
-            let matches = match_dependency_advisories_with_release(&pkg.dep, &adv_map, rel_for_pkg);
+            // An Ubuntu image can hold files of a kernel that never runs, and a machine more than one kernel.
+            if pkg.ecosystem == Ecosystem::Ubuntu && pkg.tier != "os_kernel" && is_kernel_package(&pkg.name) {
+                continue;
+            }
+            // `kernel-headers` of an image is no kernel that runs.
+            let of_rpm = is_rpm_family(pkg.ecosystem) && pkg.tier.starts_with("os_rpm");
+            if of_rpm && (is_rpm_kernel(&pkg.name) || is_rpm_kernel(&pkg.source)) {
+                continue;
+            }
+            // A kernel or a Windows without any entry is one that the lists do not know, and not a safe one.
+            if osv_db_loaded && matches!(pkg.tier.as_str(), "os_kernel" | "os_update") && !package_is_listed(&dep, &adv_map, rel_for_pkg) {
+                let code = if pkg.tier == "os_kernel" { "machine.kernel_unlisted" } else { "machine.windows_updates" };
+                coverage_limits.push(CoverageLimit { code: code.to_owned(), detail: format!("{} {}", pkg.name, pkg.version) });
+            }
+            let mut matches = match_dependency_advisories_with_release(&dep, &adv_map, rel_for_pkg);
+            // The source package has the finding already. Some advisories name only the parts.
+            if of_rpm && !pkg.source.is_empty() && !matches.is_empty() {
+                let mut source = dep.clone();
+                source.normalized_name = normalize_package_name(pkg.ecosystem, &pkg.source);
+                let of_source = named_vulnerabilities(&source, &adv_map, rel_for_pkg);
+                matches.retain(|m| m.primary_cve.as_ref().is_none_or(|cve| !of_source.contains(cve)));
+            }
             if matches.is_empty() {
                 continue;
             }
-            let (reach_status, proof) = evaluate_image_package_reachability(pkg, reach_idx);
-            let is_base = is_base_image_layer(pkg.layer_index, manifest)
-                || pkg.source_tier.starts_with("os_");
+            let layer = system.layers.get(pkg.layer).cloned().unwrap_or_default();
+            let is_base = layer.base || pkg.tier.starts_with("os_");
 
             for m in matches {
                 let rule_id = m
@@ -488,13 +642,15 @@ pub fn analyze_loaded_image_bundle(
                     .clone()
                     .unwrap_or_else(|| m.advisory_id.clone());
                 vulns_by_purl
-                    .entry(pkg.dep.purl.clone())
+                    .entry(dep.purl.clone())
                     .or_default()
                     .push(rule_id.clone());
-                match reach_status {
-                    ImageReachabilityStatus::EntrypointReachable => entrypoint_reachable_vulns += 1,
-                    ImageReachabilityStatus::CodeReachable => code_reachable_vulns += 1,
-                    ImageReachabilityStatus::InstalledUnused => installed_unused_vulns += 1,
+                match pkg.used.as_str() {
+                    "entrypoint_reachable" => entrypoint_reachable_vulns += 1,
+                    "installed_unused" => installed_unused_vulns += 1,
+                    // A machine list names the operating system packages, but not whether they are used.
+                    "" => {}
+                    _ => code_reachable_vulns += 1,
                 }
                 let is_kev = intel.lookup_kev(&rule_id, &m.aliases).is_some();
                 if is_kev {
@@ -502,10 +658,10 @@ pub fn analyze_loaded_image_bundle(
                 }
                 let epss_score = intel.lookup_epss(&rule_id, &m.aliases);
                 let eff_sev = analyzer_sca::normalize_sca_severity(&m.severity, m.cvss_score);
-                let reach_key = match reach_status {
-                    ImageReachabilityStatus::EntrypointReachable => "entrypoint_reachable",
-                    ImageReachabilityStatus::CodeReachable => "runtime_loaded",
-                    ImageReachabilityStatus::InstalledUnused => "unused",
+                let reach_key = match pkg.used.as_str() {
+                    "entrypoint_reachable" => "entrypoint_reachable",
+                    "installed_unused" => "unused",
+                    _ => "runtime_loaded",
                 };
                 let exploitability_score = compute_composite_exploitability_score(
                     m.cvss_score,
@@ -518,22 +674,23 @@ pub fn analyze_loaded_image_bundle(
                     advisory_id: m.advisory_id,
                     aliases: m.aliases,
                     cwe_ids: m.cwe_ids,
-                    ecosystem: pkg.dep.ecosystem.display_label().to_string(),
-                    package_name: pkg.dep.name.clone(),
-                    installed_version: pkg.dep.version.clone(),
+                    ecosystem: pkg.ecosystem.display_label().to_string(),
+                    package_name: pkg.name.clone(),
+                    installed_version: pkg.version.clone(),
                     fixed_version: m.fixed_version,
-                    purl: pkg.dep.purl.clone(),
+                    purl: dep.purl.clone(),
                     severity: eff_sev,
                     cvss_score: m.cvss_score,
                     summary: m.summary,
-                    platform: manifest.platform.clone(),
-                    source_tier: pkg.source_tier.clone(),
-                    layer_index: pkg.layer_index,
-                    layer_digest: pkg.layer_digest.clone(),
-                    layer_created_by: crate::forensics::sanitize_created_by(&pkg.layer_created_by),
+                    platform: system.platform.clone(),
+                    source_tier: pkg.tier.clone(),
+                    layer_index: pkg.layer,
+                    layer_digest: layer.digest.clone(),
+                    layer_created_by: layer.created_by.clone(),
                     is_base_layer: is_base,
-                    image_reachability: reach_status.as_str().to_string(),
-                    reachability_proof: proof.clone(),
+                    image_reachability: if pkg.used.is_empty() { String::from("not_known") } else { pkg.used.clone() },
+                    reachability_proof: pkg.proof.clone(),
+                    path: pkg.path.clone(),
                     is_kev,
                     epss_score,
                     exploitability_score,
@@ -548,7 +705,7 @@ pub fn analyze_loaded_image_bundle(
         let kb = u8::from(!b.is_kev);
         let rr = |s: &str| match s {
             "entrypoint_reachable" => 0_u8,
-            "code_reachable" => 1,
+            "code_reachable" | "not_known" => 1,
             _ => 2,
         };
         ka.cmp(&kb)
@@ -559,9 +716,6 @@ pub fn analyze_loaded_image_bundle(
             .then_with(|| a.rule_id.cmp(&b.rule_id))
     });
 
-    // The same file on several platforms counts once.
-    library_name_matches.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
-    library_name_matches.dedup();
     let base_image_fix_groups = build_base_image_fix_groups(&vulnerabilities);
     let ghost_secrets_count = forensic_findings.iter().filter(|f| f.ghost_deleted).count();
     let acr_gap = compare_with_acr_assessments(&vulnerabilities, &forensic_findings, acr_assessments);
@@ -569,14 +723,14 @@ pub fn analyze_loaded_image_bundle(
 
     ImageScanReport {
         engine_version: format!("fdai-image/{}", env!("CARGO_PKG_VERSION")),
-        source_kind: bundle.source_kind,
-        target: bundle.target,
+        source_kind: contents.source_kind,
+        target: contents.target,
         platforms_scanned,
         distros,
-        total_layers_scanned,
-        shared_layer_digests_deduped,
+        total_layers_scanned: contents.total_layers,
+        shared_layer_digests_deduped: contents.shared_layers,
         total_packages: all_deps.len(),
-        elf_binaries_analyzed,
+        elf_binaries_analyzed: contents.programs,
         osv_db_loaded,
         index_sha256_verified,
         entrypoint_reachable_vulns,
@@ -584,13 +738,13 @@ pub fn analyze_loaded_image_bundle(
         installed_unused_vulns,
         kev_vulns_count,
         ghost_secrets_count,
-        hardening_summary,
-        layer_waste,
+        hardening_summary: contents.hardening,
+        layer_waste: contents.layer_waste,
         vulnerabilities,
         forensic_findings,
-        library_name_matches,
+        library_name_matches: contents.library_name_matches,
         base_image_fix_groups,
-        provenance: provenance_reports,
+        provenance: contents.provenance,
         acr_gap,
         sbom_components,
         coverage_limits,
@@ -655,6 +809,7 @@ pub fn image_report_to_sarif(report: &ImageScanReport) -> Value {
         };
         let reach_mapped = match v.image_reachability.as_str() {
             "entrypoint_reachable" | "code_reachable" => "reachable",
+            "not_known" => "not_known",
             _ => "transitive_only",
         };
         let fix_hint = v
@@ -707,6 +862,7 @@ pub fn image_report_to_sarif(report: &ImageScanReport) -> Value {
                 "layerCreatedBy": v.layer_created_by,
                 "isBaseLayer": v.is_base_layer,
                 "sourceTier": v.source_tier,
+                "installPath": v.path,
                 "platform": v.platform
             }
         }));
@@ -736,6 +892,7 @@ pub fn image_report_to_sarif(report: &ImageScanReport) -> Value {
         let weakness_class = match f.category.as_str() {
             "secret" => "hardcoded_secret",
             "supply_chain" => "supply_chain_integrity",
+            "app_code" => "application_code",
             _ => "insecure_configuration",
         };
         results.push(json!({
@@ -1150,6 +1307,7 @@ mod tests {
     #[test]
     fn wave8_image_passwd_forensics_layer_waste_php_ruby_and_diff_engine() {
         let mut bundle_base = LoadedImageBundle {
+            digest: String::new(),
             source_kind: String::from("synthetic"),
             target: String::from("demo:v1"),
             manifests: vec![LoadedImageManifest {
@@ -1167,6 +1325,7 @@ mod tests {
                         created_by: String::from("RUN setup"),
                         entries: vec![
                             crate::loader::TarEntry {
+                                facts: None,
                                 path: String::from("etc/passwd"),
                                 mode: 0o644,
                                 entry_type: b'0',
@@ -1175,6 +1334,7 @@ mod tests {
                                 data: b"root:x:0:0:root:/root:/bin/sh\nbackdoor:x:0:0:dup:/root:/bin/sh\n".to_vec(),
                             },
                             crate::loader::TarEntry {
+                                facts: None,
                                 path: String::from("etc/shadow"),
                                 mode: 0o600,
                                 entry_type: b'0',
@@ -1183,6 +1343,7 @@ mod tests {
                                 data: b"admin::19000:0:99999:7:::\n".to_vec(),
                             },
                             crate::loader::TarEntry {
+                                facts: None,
                                 path: String::from("var/www/vendor/composer/installed.json"),
                                 mode: 0o644,
                                 entry_type: b'0',
@@ -1191,6 +1352,7 @@ mod tests {
                                 data: br#"{"packages":[{"name":"symfony/http-kernel","version":"v6.4.1"}]}"#.to_vec(),
                             },
                             crate::loader::TarEntry {
+                                facts: None,
                                 path: String::from("usr/local/lib/ruby/rack.gemspec"),
                                 mode: 0o644,
                                 entry_type: b'0',
@@ -1199,6 +1361,7 @@ mod tests {
                                 data: b"Gem::Specification.new do |s|\n  s.name = \"rack\"\n  s.version = \"3.0.9\"\nend\n".to_vec(),
                             },
                             crate::loader::TarEntry {
+                                facts: None,
                                 path: String::from("tmp/bigcache.bin"),
                                 mode: 0o644,
                                 entry_type: b'0',

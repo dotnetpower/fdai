@@ -8,7 +8,7 @@ use super::*;
 
 /// Status shown for one resource. Types that never report a state count as collected, but nothing
 /// was measured about their health, so they are not labelled healthy.
-fn resource_status_display(
+pub(super) fn resource_status_display(
     object_type: &str,
     resource_type: &str,
     prov_state: &str,
@@ -18,6 +18,22 @@ fn resource_status_display(
         return ("stateless", "수집됨 (상태 미제공)", "tone-neutral");
     }
     shown
+}
+
+/// What the last deployment left behind, as the screen reads it.
+pub(super) fn provisioning_display(status: &str, prov_state: &str) -> String {
+    match prov_state.trim().to_ascii_lowercase().as_str() {
+        "" if status == "stateless" => "상태 미제공 유형".to_string(),
+        "" => "미수집".to_string(),
+        "succeeded" => "정상 완료".to_string(),
+        "running" | "active" | "enabled" | "ready" => "실행 중".to_string(),
+        // Azure sets this after any failed operation, a deletion too, and does not say which.
+        "failed" => "마지막 작업 실패".to_string(),
+        "degraded" | "unhealthy" => "상태 저하".to_string(),
+        s if is_stopped_state(s) => "중지됨".to_string(),
+        "noncompliant" | "violated" | "exposed" | "quarantined" | "alert" => "보안 점검 필요".to_string(),
+        other => other.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -116,7 +132,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          ), \
          samples AS ( \
            SELECT rule_id, severity, \
-                  string_agg(split_part(resource_ref, '/', array_length(string_to_array(resource_ref, '/'), 1)), ',' ORDER BY detected_at DESC) AS refs \
+                  string_agg(resource_ref, ',' ORDER BY detected_at DESC) AS refs \
            FROM ranked WHERE rn <= 3 AND resource_ref <> '' \
            GROUP BY rule_id, severity \
          ) \
@@ -497,12 +513,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let severity = cell_str(row, 1);
             let cnt = cell_i64(row, 2).unwrap_or(0);
             let refs_raw = cell_str(row, 3);
-            let sample_resources: Vec<String> = refs_raw
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
-                .collect();
+            let sample_refs: Vec<&str> = refs_raw.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+            let sample_resources: Vec<&str> =
+                sample_refs.iter().map(|r| r.rsplit('/').next().unwrap_or(r)).collect();
             let summary = if sample_resources.is_empty() {
                 format!("{rule_id} 규칙 위반 {cnt}건")
             } else {
@@ -513,6 +526,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 "severity": severity,
                 "count": cnt,
                 "sample_resources": sample_resources,
+                "sample_refs": sample_refs,
                 "summary": summary,
             }));
         }
@@ -1691,20 +1705,7 @@ pub async fn fetch_resources(
             } else {
                 rg.clone()
             };
-            let prov_display = match prov_state.trim().to_ascii_lowercase().as_str() {
-                "" if status == "stateless" => "상태 미제공 유형".to_string(),
-                "" => "미수집".to_string(),
-                "succeeded" => "정상 완료".to_string(),
-                "running" | "active" | "enabled" | "ready" => "실행 중".to_string(),
-                // Azure sets this after any failed operation, a deletion too, and does not say which.
-                "failed" => "마지막 작업 실패".to_string(),
-                "degraded" | "unhealthy" => "상태 저하".to_string(),
-                s if is_stopped_state(s) => "중지됨".to_string(),
-                "noncompliant" | "violated" | "exposed" | "quarantined" | "alert" => {
-                    "보안 점검 필요".to_string()
-                }
-                other => other.to_string(),
-            };
+            let prov_display = provisioning_display(status, &prov_state);
             let loc_display = if location.is_empty() {
                 "전역".to_string()
             } else {
@@ -1785,6 +1786,7 @@ pub async fn fetch_resources(
                     "name": cell_str(row, 0),
                     "count": cell_i64(row, 1).unwrap_or(0),
                     "problems": cell_i64(row, 2).unwrap_or(0),
+                    "scopes": cell_str(row, 3).split(',').filter(|v| !v.is_empty()).collect::<Vec<_>>(),
                 })
             })
             .collect()

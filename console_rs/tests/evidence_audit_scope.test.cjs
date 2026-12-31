@@ -175,6 +175,8 @@ test("a change before an incident is a candidate to check and never a proven cau
   assert.equal(found.citations.length, 0, "a candidate is no evidence record");
   assert.equal(run({ ...base, changes_before: [{ ...change, source: "fdai.delivery.azure_inventory_observer" }] }, change.at).candidates[0].source, "Azure 변경 기록");
   assert.deepEqual(["kim", "System", "00000000-0000-0000-0000-00000000abcd", ""].map(run.by), ["kim", "Azure 자체 작업", "계정 이름은 모름 (끝자리 abcd)", ""]);
+  const byPerson = run({ ...base, changes_before: [{ ...change, changed_by: "00000000-0000-0000-0000-00000000abcd", changed_by_name: "김운영" }] }, change.at).candidates[0];
+  assert.deepEqual([run.by(byPerson.by), byPerson.account], ["김운영", "00000000-0000-0000-0000-00000000abcd"], "the drawer shows the name and keeps the account below");
   assert.ok(found.events.some((e) => e.node === "before-0"));
   assert.match(run(base, null).why, /읽지 못해/);
   assert.match(run(base, "").why, /바뀐 기록이 없어/);

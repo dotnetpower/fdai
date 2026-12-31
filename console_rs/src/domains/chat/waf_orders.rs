@@ -7,7 +7,7 @@
 //! the order adds the reviewed rule to that policy. Where nothing stands in front, it deploys a gateway
 //! that has the rule and stays closed to the internet. The rule itself never comes from a model.
 
-use super::change_judgment::{order_check, said, Said, SOURCE as PERMISSION};
+use super::change_judgment::{order_check, request_note, said, Said, SOURCE as PERMISSION};
 use super::planned_orders::{action_name, choice, field, PlannedOrder, APPROVAL_REQUEST, SEVERITIES};
 use super::*;
 use crate::repos::chat::waf::{Firewall, Network, Protection, CHECK, SOURCE};
@@ -437,7 +437,7 @@ fn form(req: &ParsedStreamRequest, plan: &EvidencePlan, prepared: &Prepared<'_>,
         Effect::Log => ("log", "먼저 기록만 (막지 않음)", "Log only first (blocks nothing)"),
         Effect::Block => ("block", "바로 차단", "Block now"),
     }).collect();
-    let summary = format!("채팅에서 만든 요청이며, 모의 실행은 하지 않았습니다. 요청할 때 확인한 조건: {}", order_check(judged, action, false).replace("**", ""));
+    let summary = |english| request_note(&order_check(judged, action, english), english);
     json!({
         "id": format!("chat-order-{}", req.request_id),
         "kind": "order",
@@ -457,7 +457,8 @@ fn form(req: &ParsedStreamRequest, plan: &EvidencePlan, prepared: &Prepared<'_>,
             "rollback_ref": if action == ADD { "추가한 규칙만 정책에서 제거" } else { "이 배포로 만든 리소스를 모두 삭제" },
             "stop_condition": format!("조치 유형 {action}에 정해진 조건"),
             "blast_radius": if action == ADD { "선택한 WAF 정책을 쓰는 모든 사이트" } else { "새 게이트웨이와 서브넷. 기존 서버와 DNS는 바뀌지 않음" },
-            "dry_run_summary": summary.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1500).collect::<String>(),
+            "dry_run_summary": summary(false),
+            "dry_run_summary_en": summary(true),
             "parameters": {},
         },
         "fields": [

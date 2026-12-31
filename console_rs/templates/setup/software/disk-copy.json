@@ -1,0 +1,79 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "vm": { "type": "string" },
+    "windows": { "type": "bool" },
+    "data": { "type": "int", "minValue": 0, "maxValue": 3 },
+    "size": { "type": "string" },
+    "unused": { "type": "securestring", "defaultValue": "[concat('Aa1!', newGuid())]" }
+  },
+  "variables": {
+    "place": "[resourceGroup().location]",
+    "linux": { "publisher": "MicrosoftCBLMariner", "offer": "azure-linux-3", "sku": "azure-linux-3-gen2", "version": "latest" },
+    "server": { "publisher": "MicrosoftWindowsServer", "offer": "WindowsServer", "sku": "2022-datacenter-azure-edition-core-smalldisk", "version": "latest" }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Compute/snapshots", "apiVersion": "2023-10-02", "location": "[variables('place')]",
+      "name": "[concat('copy-', copyIndex())]", "copy": { "name": "copies", "count": "[add(parameters('data'), 1)]" },
+      "sku": { "name": "Standard_LRS" },
+      "properties": {
+        "incremental": true, "networkAccessPolicy": "DenyAll", "publicNetworkAccess": "Disabled",
+        "creationData": {
+          "createOption": "Copy",
+          "sourceResourceId": "[if(equals(copyIndex(), 0), reference(parameters('vm'), '2024-07-01').storageProfile.osDisk.managedDisk.id, reference(parameters('vm'), '2024-07-01').storageProfile.dataDisks[max(sub(copyIndex(), 1), 0)].managedDisk.id)]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Compute/disks", "apiVersion": "2023-10-02", "location": "[variables('place')]",
+      "name": "[concat('disk-', copyIndex())]", "copy": { "name": "disks", "count": "[add(parameters('data'), 1)]" },
+      "dependsOn": ["copies"],
+      "sku": { "name": "StandardSSD_LRS" },
+      "properties": {
+        "networkAccessPolicy": "DenyAll", "publicNetworkAccess": "Disabled",
+        "creationData": { "createOption": "Copy", "sourceResourceId": "[resourceId('Microsoft.Compute/snapshots', concat('copy-', copyIndex()))]" }
+      }
+    },
+    {
+      "type": "Microsoft.Network/networkSecurityGroups", "apiVersion": "2024-05-01", "location": "[variables('place')]", "name": "closed",
+      "properties": {
+        "securityRules": [
+          { "name": "no-way-in", "properties": { "priority": 100, "direction": "Inbound", "access": "Deny", "protocol": "*", "sourceAddressPrefix": "*", "sourcePortRange": "*", "destinationAddressPrefix": "*", "destinationPortRange": "*" } },
+          { "name": "no-names", "properties": { "priority": 110, "direction": "Outbound", "access": "Deny", "protocol": "*", "sourceAddressPrefix": "*", "sourcePortRange": "*", "destinationAddressPrefix": "AzurePlatformDNS", "destinationPortRange": "*" } },
+          { "name": "no-way-out", "properties": { "priority": 100, "direction": "Outbound", "access": "Deny", "protocol": "*", "sourceAddressPrefix": "*", "sourcePortRange": "*", "destinationAddressPrefix": "*", "destinationPortRange": "*" } }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks", "apiVersion": "2024-05-01", "location": "[variables('place')]", "name": "closed",
+      "dependsOn": ["[resourceId('Microsoft.Network/networkSecurityGroups', 'closed')]"],
+      "properties": {
+        "addressSpace": { "addressPrefixes": ["192.168.255.0/28"] },
+        "dhcpOptions": { "dnsServers": ["127.0.0.1"] },
+        "subnets": [{ "name": "closed", "properties": { "addressPrefix": "192.168.255.0/28", "defaultOutboundAccess": false, "networkSecurityGroup": { "id": "[resourceId('Microsoft.Network/networkSecurityGroups', 'closed')]" } } }]
+      }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces", "apiVersion": "2024-05-01", "location": "[variables('place')]", "name": "closed",
+      "dependsOn": ["[resourceId('Microsoft.Network/virtualNetworks', 'closed')]"],
+      "properties": { "ipConfigurations": [{ "name": "closed", "properties": { "privateIPAllocationMethod": "Dynamic", "subnet": { "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', 'closed', 'closed')]" } } }] }
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines", "apiVersion": "2024-07-01", "location": "[variables('place')]", "name": "reader",
+      "dependsOn": ["disks", "[resourceId('Microsoft.Network/networkInterfaces', 'closed')]"],
+      "properties": {
+        "hardwareProfile": { "vmSize": "[parameters('size')]" },
+        "securityProfile": { "securityType": "TrustedLaunch", "uefiSettings": { "secureBootEnabled": true, "vTpmEnabled": true } },
+        "storageProfile": {
+          "imageReference": "[if(parameters('windows'), variables('server'), variables('linux'))]",
+          "osDisk": { "createOption": "FromImage", "deleteOption": "Delete", "managedDisk": { "storageAccountType": "StandardSSD_LRS" } },
+          "copy": [{ "name": "dataDisks", "count": "[add(parameters('data'), 1)]", "input": { "lun": "[copyIndex('dataDisks')]", "createOption": "Attach", "caching": "ReadOnly", "managedDisk": { "id": "[resourceId('Microsoft.Compute/disks', concat('disk-', copyIndex('dataDisks')))]" } } }]
+        },
+        "osProfile": { "computerName": "fdai-reader", "adminUsername": "fdaireader", "adminPassword": "[parameters('unused')]" },
+        "networkProfile": { "networkInterfaces": [{ "id": "[resourceId('Microsoft.Network/networkInterfaces', 'closed')]", "properties": { "deleteOption": "Delete" } }] }
+      }
+    }
+  ]
+}

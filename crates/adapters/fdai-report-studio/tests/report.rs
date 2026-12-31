@@ -106,6 +106,24 @@ fn the_shared_edition_holds_no_name_in_any_file() {
 }
 
 #[test]
+fn a_name_that_is_also_a_word_of_the_file_format_can_be_hidden() {
+    let mut original = bundle(Locale::Ko, Audience::Security);
+    let words = ["core", "center", "text", "table", "theme", "minor"];
+    for (a, word) in original.activities.iter_mut().zip(words) {
+        a.target = word.into();
+    }
+    let (_, book, paper, slides) = files(&mask::mask(&original).unwrap());
+    let text = consistency::seen_text(&book, &paper, &slides).unwrap();
+    assert_eq!(mask::leaks(&original, &text), Vec::<String>::new());
+    // The same search finds each of them, and all other names, when nothing was hidden.
+    let (_, book, paper, slides) = files(&original);
+    let found = mask::leaks(&original, &consistency::seen_text(&book, &paper, &slides).unwrap());
+    for name in words.into_iter().chain(original.principals.iter().map(|p| p.name.as_str())) {
+        assert!(found.iter().any(|f| f == name), "{name} is not found in {found:?}");
+    }
+}
+
+#[test]
 fn text_from_logs_cannot_become_a_formula_or_markup() {
     let mut b = bundle(Locale::Ko, Audience::Security);
     let evil = "=HYPERLINK(\"http://192.0.2.1\",\"x\")<a:t>&]]>#panic(\"x\")";

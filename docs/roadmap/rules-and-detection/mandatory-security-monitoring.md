@@ -257,6 +257,28 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   - *Sign-ins, vault reads, and AI calls* that go on without an hour's pause are told once a day, or again
     when a counter grows to four times and at least 20. The attack stage chain of one person in one
     subscription is one alert until an hour passes without a new act.
+- **Who changed a setting:** Azure records many writes without their request, so FDAI reads the resource
+  afterwards. That shows only the last of several writes.
+  - When two accounts write the same setting one after the other, FDAI judges only the last write. It
+    abstains on the earlier one and names that account in the alert. If the earlier write was already
+    alerted, the same alert is corrected.
+  - Azure can record the earlier write after the later one. If the later write had looked like a
+    repetition, FDAI judges it then. It keeps such a write for 24 hours, and an alert that was sent is
+    not repeated.
+  - Several rules that one write of a network security group opens are one alert that lists the rules.
+- **Protection turned off in one place:** `al-14` also covers a protection or log agent that is removed
+  from a machine, except when Defender removes its own agent after its plan is turned off. `al-17` also
+  covers a storage account that leaves the Defender for Storage plan and turns it off, and one Azure
+  Cosmos DB account, Azure SQL, Azure Database for PostgreSQL or MySQL, or Synapse resource whose threat
+  protection is turned off (`advancedThreatProtectionSettings`, `securityAlertPolicies`).
+  - Azure records these changes without their value, so FDAI reads the one setting after a change. It
+    reads nothing while nothing changes, and at most 60 settings in one round.
+  - The older setting of a storage account always reads as off, so FDAI reads the newer one instead.
+  - What Microsoft Defender for Databases changes itself follows the plan and is left out.
+- **What Azure creates itself:** Azure adds the action group `Application Insights Smart Detection` with
+  Application Insights. `al-14` leaves it out only when Azure's own application created it and it is on.
+- **Stopped machines:** The inventory sees a stop first. Its alert ends when Azure Resource Health says
+  why the machine stopped, so one stop is one open alert.
 
 ### Extended tier (`al-22` .. `al-32`, `ex-12` .. `ex-15`)
 
@@ -722,7 +744,10 @@ configured (invalid DSNs surface explicitly as `pg_persistence_error` / `degrade
 the observer automatically syncs live active table counts and query errors from
 `azure_log_observer` (`state_kv` `observation-campaign:source:logs`, never fabricating 24h
 silence from 30-minute snapshots) and surfaces `collector_feed_unobserved` whenever the scheduler
-is active before periodic bundles arrive. Periodic ARG queries inspect child
+is active before periodic bundles arrive. After a start, the service reports
+`first_check_running = true` until all four checks have finished once, for at most 35 minutes. The
+Console and the chat then show an unobserved control as being checked, not as a failure. Periodic
+ARG queries inspect child
 `basicPublishingCredentialsPolicies` resources (`ARG_BASIC_AUTH_POLICIES_KQL`) for accurate
 SCM/FTP Basic Auth state, `/evaluate` correlates cross-cycle rolling ARM history and enriches
 `al-05` Stopped-app state, and webhooks never raise an alert for `Resolved` while routing Defender

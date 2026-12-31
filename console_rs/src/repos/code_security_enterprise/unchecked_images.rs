@@ -47,7 +47,7 @@ pub(super) fn was_compared(component: &Value, limits: &[Value]) -> bool {
 
 /// What one scan left open: `[{reason, kinds}]`. `available_now` says that the list has arrived since then, so
 /// a new check closes the gap.
-fn gaps(receipt: &Value, lists_now: &[String]) -> Vec<Value> {
+pub(super) fn gaps(receipt: &Value, lists_now: &[String]) -> Vec<Value> {
     let limits = receipt["analyzer_coverage_limits"].as_array().map_or(&[][..], Vec::as_slice);
     let has = |code: &str| limits.iter().any(|limit| code_of(limit) == code);
     if NO_LIST.iter().any(|code| has(code)) || receipt.pointer("/osv_db/total_advisories").and_then(Value::as_u64) == Some(0) {
@@ -85,7 +85,7 @@ pub(super) fn unchecked_images(scan_runs: &[Value], lists: &Value) -> Vec<Value>
     scan_runs
         .iter()
         .filter_map(|run| {
-            let target = run.pointer("/coverage_receipt/image_target")?.as_str().filter(|image| !image.is_empty())?;
+            let target = run.pointer("/coverage_receipt/image_target")?.as_str().filter(|image| !image.is_empty() && !image.starts_with("resource://"))?;
             if !seen.insert((run["repo_id"].to_string(), target)) {
                 return None;
             }

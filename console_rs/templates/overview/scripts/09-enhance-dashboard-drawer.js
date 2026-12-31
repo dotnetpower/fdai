@@ -24,7 +24,7 @@
               .join(" · ");
         const hint = factSnippet ? ` [핵심 근거: ${factSnippet}]` : "";
         const idTag = itemId ? ` (ID: ${itemId})` : "";
-        askBtn.dataset.askPrompt = `[전체 현황 · ${panelTitle} · ${scopeLabel} · ${modeLabel}] '${title}'${idTag}${meta ? ` (${meta})` : ""}${hint} 항목의 실측 원장 근거, 영향 범위, 우선 점검할 다음 조치를 요약해 줘.`;
+        askBtn.dataset.askPrompt = ovTx(`[전체 현황 · ${panelTitle} · ${scopeLabel} · ${modeLabel}] '${title}'${idTag}${meta ? ` (${meta})` : ""}${hint} 항목의 실측 원장 근거, 영향 범위, 우선 점검할 다음 조치를 요약해 줘.`, `Explain '${title}'${idTag}: the evidence for it, what it affects, and what to check first.`);
       }
 
       async function enhanceDashboardDrawer(triggerEl) {
@@ -161,7 +161,7 @@
               const typeKo = ovHumanize.resourceType(fr.resource_type || "") || "Azure 리소스";
               const subParts = [typeKo, fr.resource_group || "", window.fdaiSubscriptionName?.(fr.id) || ""].filter(Boolean);
               fList.appendChild(drItemLink({
-                icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name),
+                icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name, fr.id),
                 parentPrefix: parsed.parent,
                 title: parsed.name,
                 sub: subParts.join(" · "),
@@ -196,7 +196,7 @@
               const typeKo = ovHumanize.resourceType(sr.resource_type || "") || "Azure 리소스";
               const subParts = [typeKo, sr.resource_group || "", window.fdaiSubscriptionName?.(sr.id) || ""].filter(Boolean);
               stList.appendChild(drItemLink({
-                icon: window.fdaiResolveAzureIcon(sr.resource_type, sr.name),
+                icon: window.fdaiResolveAzureIcon(sr.resource_type, sr.name, sr.resource_id || sr.id),
                 parentPrefix: parsed.parent,
                 title: parsed.name,
                 sub: subParts.join(" · "),
@@ -265,7 +265,7 @@
               const frag = document.createDocumentFragment();
               unobsItems.slice(0, 3).forEach((r) => {
                 frag.appendChild(drItemLink({
-                  icon: r.icon || "/azure-icons/monitor.svg",
+                  icon: r.icon || "/azure-icons/resource-graph.svg",
                   title: r.name || r.id,
                   sub: `${ovHumanize.resourceType(r.resource_type || r.type)} · ${r.rg || r.resource_group || r.sub || "스코프 미지정"}`,
                   badge: "상태 미수집",
@@ -416,7 +416,7 @@
               const why = opsReasonKo(it.approval_context?.reason) || opsRuleNameKo(it.rule_id);
               const expRaw = (it.approval_context && it.approval_context.expires_at) || it.expires_at || "";
               frag.appendChild(drItemLink({
-                icon: window.fdaiResolveAzureIcon(target?.type || "", name),
+                icon: window.fdaiResolveAzureIcon(target?.type || "", name, it.target_resource_ref),
                 title: actKo || opsRuleNameKo(it.rule_id) || "승인 요청",
                 sub: [name, why].filter(Boolean).join(" · "),
                 subTail: expRaw ? `만료 ${ovHumanize.timestamp(expRaw)}` : "",
@@ -872,7 +872,8 @@
         // 2. Dashboard-v2 (Resource Status): ?view=, ?lens= (status/sub/type/q/page handled in syncResFiltersFromUrl)
         if (activePanel === "resources") {
           const rawView = (sp.get("view") || "").trim();
-          const nextView = ["cluster", "hex", "list"].includes(rawView) ? rawView : (resetMissing ? "cluster" : null);
+          const nextView = ["cluster", "hex", "list"].includes(rawView) ? rawView : (resetMissing ? "list" : null);
+          ovResModeFromUrl(sp);
           if (nextView && resState.view !== nextView) {
             resState.view = nextView;
             changed = true;

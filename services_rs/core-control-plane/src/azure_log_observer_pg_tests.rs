@@ -328,6 +328,7 @@ async fn many_events_hide_no_threat_and_lose_no_change() {
             timestamp: String::from("2026-12-26T00:01:00Z"),
             level: String::from("Informational"),
             caller: String::from("a@example.com"),
+            role: None,
             caller_name: String::new(),
             caller_ip: String::new(),
             user_agent: String::new(),
@@ -346,7 +347,7 @@ async fn many_events_hide_no_threat_and_lose_no_change() {
             error: None,
             windows: Default::default(),
         };
-        let threats_now = activity_alerts::plan(&outcome).threats;
+        let threats_now = activity_alerts::plan(&outcome, &ActiveMutes::default()).threats;
         let count = |table: &str| format!("SELECT count(*)::text FROM {table}");
         let threats = "SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:threat-event:observer:%'";
         for stored in [limit + 1, limit + 51, limit + 51] {

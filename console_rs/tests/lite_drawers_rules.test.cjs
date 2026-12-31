@@ -7,9 +7,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { moments, figures, named, wrongLanguage, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
+const { moments, figures, named, wrongLanguage, writtenLines, azureNames, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
 const { invent, FILE } = require("./lite_drawers.record.cjs");
-const { SECOND_ROUND } = require("./lite_drawers_browser.check.cjs");
+const { SECOND_ROUND, invented } = require("./lite_drawers_browser.check.cjs");
 
 const rulesOf = (item) => comparePanel(item).map((f) => f.rule);
 const LONG = "이 항목에 대한 설명이 충분히 길게 적혀 있습니다.";
@@ -54,10 +54,47 @@ test("codes an operator cannot read are found, names of files and packages are n
   for (const fine of ["requirements.txt", "src/app_main/index.js", "필수 비용부서(cost_center) 태그", "example.com"]) assert.deepEqual(read(fine), [], fine);
 });
 
+test("names in Azure may look like codes, and other codes next to them are still found", () => {
+  const names = azureNames({ items: [{ id: "/subscriptions/s/resourceGroups/AzureBackupRG_region_1/providers/Microsoft.Compute/disks/disk_one" }, { resource_group: "team_rg" }], reason: "missing_tag" });
+  const read = (readable) => comparePanel({ row: "", panel: `${LONG} ${readable}`, readable, names }).filter((f) => f.rule === "raw-code").map((f) => f.detail);
+  assert.deepEqual(read("azurebackuprg_region_1 disk_one team_rg, 필수 태그 cost_center 없음, Required tag cost_center is missing, the cost_center tag"), []);
+  assert.deepEqual(read("team_rg missing_tag"), ["internal code: missing_tag"]);
+});
+
+test("a row of one short word is named by that word, not by a part of another one", () => {
+  const other = (panel) => comparePanel({ row: "rpm\n6", panel }).some((f) => f.rule === "other-subject");
+  assert.equal(other(`${LONG} rpm 4.18.2`), false);
+  assert.equal(other(`${LONG} librpmio 4.18.2`), true);
+});
+
 test("sentences in the other language are found, product names are not", () => {
   assert.ok(wrongLanguage("Azure no longer reports the outage that opened this incident.", "ko"));
   assert.equal(wrongLanguage("Microsoft Defender for Cloud 권장 조치", "ko"), "");
   assert.ok(wrongLanguage("Status 정상", "en"));
+  const notice = writtenLines("/api/v1/advisor/overview", { service_health_events: [{ title: "Action required: move to the new version of this by May" }] });
+  assert.equal(wrongLanguage("Action required: move to the new version of this by May", "ko", notice), "");
+  assert.ok(wrongLanguage("The new version of this is needed for the old one", "ko", notice));
+});
+
+test("what a person wrote stays in its language, and every other Korean text on an English screen is found", () => {
+  const written = writtenLines("/api/v1/governance/documents", { data: {
+    documents: [{ title: "CPU 대응 절차", markdown: "# CPU 대응 절차\n\n- 노드 CPU 사용률을 대시보드에서 확인\n최근 배포 확인" }], items: [{ title: "서버가 쓴 제목" }] } });
+  assert.deepEqual(written, ["CPU 대응 절차", "CPU 대응 절차", "노드 CPU 사용률을 대시보드에서 확인", "최근 배포 확인", "CPU 대응 절차 노드 CPU 사용률을 대시보드에서 확인 최근 배포 확인"]);
+  const left = (text) => wrongLanguage(text, "en", written);
+  for (const own of ["CPU 대응 절차", "Document: CPU 대응 절차", "노드 CPU 사용률을 대시보드에서…", "노드 CPU 사용률을 대시보드에서 확인 최근 배포 확인"]) assert.equal(left(own), "", own);
+  for (const ours of ["확인", "서버가 쓴 제목", "CPU 대응 절차 · 정상", "작성자: CPU 대응 절차 문서"]) assert.equal(left(ours), ours);
+  const people = writtenLines("/api/v1/agents/handover", { data: { steward_overrides: { Odin: { primary: "김예시 (Lead)", sla: "15분 이내" } } } });
+  assert.equal(wrongLanguage("김예시 (Lead) is responsible.", "en", people), "");
+  assert.equal(wrongLanguage("김예시 (Lead) 담당", "en", people), "김예시 (Lead) 담당");
+  assert.equal(wrongLanguage("15분 이내", "en", people), "15분 이내");
+  assert.deepEqual(writtenLines("/api/v1/labs/summary", { data: { title: "실험실 문장" } }), []);
+});
+
+test("a screen in English gets the invented answer that the server writes in English", async () => {
+  const answer = invented(SECOND_ROUND.answers);
+  const guide = async (lang) => JSON.parse((await answer(`http://127.0.0.1/api/v1/labs/agent-gateway/handoff-prompt?target=other&lang=${lang}`)).body).data.prompt_text;
+  assert.doesNotMatch(await guide("en"), /[가-힣]/);
+  assert.match(await guide("ko"), /[가-힣]/);
 });
 
 test("different rows of one kind may not open the same text", () => {

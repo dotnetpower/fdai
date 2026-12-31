@@ -1226,7 +1226,7 @@
         const left = createEl("div", "ov-dr-item-left");
         if (opts.icon) {
           const ico = createEl("img", "ov-az-ico ov-dr-ico-sm");
-          ico.src = safeRouteHref(opts.icon, "/azure-icons/monitor.svg");
+          ico.src = safeRouteHref(opts.icon, "/azure-icons/resource-graph.svg");
           ico.alt = "";
           ico.setAttribute("aria-hidden", "true");
           left.appendChild(ico);

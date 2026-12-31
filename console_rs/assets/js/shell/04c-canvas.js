@@ -30,6 +30,7 @@
     const { tx } = window.FdaiParts;
     const DOT = 22, KEEP = 90, HOME = 40000, FLOAT = ".fp-canvas-float", CLICKS = `button, a, [role="button"], [data-click], ${FLOAT}`;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const ENDS = "onscrollend" in window; // not every browser says when a scroll ends
     const EASE = "cubic-bezier(.3, .3, .2, 1)";
     const play = (node, frames, ms, more) => (reduced.matches || !node ? null : node.animate(frames, { duration: ms, easing: EASE, ...more }));
     const div = (cls, ...kids) => { const n = document.createElement("div"); n.className = cls; n.append(...kids); return n; };
@@ -103,10 +104,12 @@
       }
       /** Moves by hand. A part of the picture always stays in sight. */
       function pan(dx, dy, ms = 60) {
+        takeOver();
         const hold = (v, room, len) => Math.min(room - KEEP, Math.max(KEEP - len * aim.z, v));
         glide({ x: hold(aim.x + dx, box.clientWidth, size.w), y: hold(aim.y + dy, box.clientHeight, size.h) }, ms);
       }
       function zoom(by, x = box.clientWidth / 2, y = box.clientHeight / 2, ms = 60) {
+        takeOver();
         const z = Math.max(0.2, Math.min(2, aim.z * by));
         glide({ x: x - (x - aim.x) * (z / aim.z), y: y - (y - aim.y) * (z / aim.z), z }, ms);
       }
@@ -119,14 +122,26 @@
         const y = place(H, size.h, main?.y);
         glide({ z, x: place(W, size.w, main?.x), y: top && y > pad ? Math.min(60, y) : y }, ms);
       }
-      /** Brings a card into the part of the canvas that no panel covers. */
+      /** The upper and lower end of the canvas in the window, without the notice strip at the bottom of the page. */
+      function span(r) {
+        const strip = document.querySelector(".fdai-global-ticker")?.getBoundingClientRect(), page = box.closest("main")?.getBoundingClientRect();
+        const top = Math.max(0, (page?.top || 0) - r.top), end = Math.min(r.height, (strip?.height ? Math.min(strip.top, innerHeight) : innerHeight) - r.top);
+        return end - top < 200 ? [0, r.height] : [top, end]; // hardly in the window: the page has to scroll first
+      }
+      /** Brings a card into the part of the canvas that no panel, button or notice covers. */
       function reveal(node, ms = 85) {
         if (!node || !world.contains(node)) return;
         takeOver(); let x = 0, y = 0; for (let n = node; n && n !== world; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; }
         const r = box.getBoundingClientRect(), panel = document.getElementById("fdaiDrawerPanel"), m = 30;
         const room = drawerIsOver() && innerWidth > 900 ? Math.max(320, Math.min(r.width, innerWidth - (panel?.offsetWidth || 0) - r.left)) : r.width;
         const x0 = x * aim.z + aim.x, x1 = x0 + node.offsetWidth * aim.z, y0 = y * aim.z + aim.y, y1 = y0 + node.offsetHeight * aim.z;
-        const dx = x0 < m ? m - x0 : x1 > room - m ? Math.max(room - m - x1, m - x0) : 0, dy = y0 < m ? m - y0 : y1 > r.height - m ? Math.max(r.height - m - y1, m - y0) : 0;
+        const [top, end] = span(r), dx = x0 < m ? m - x0 : x1 > room - m ? Math.max(room - m - x1, m - x0) : 0;
+        let dy = y0 < top + m ? top + m - y0 : y1 > end - m ? Math.max(end - m - y1, top + m - y0) : 0;
+        for (const n of (box.parentElement || box).querySelectorAll(FLOAT)) { // some screens put them beside the box
+          const f = n.getBoundingClientRect(), up = f.top - r.top - 8 - (y1 + dy);
+          if (!f.width || f.right - r.left <= x0 + dx || f.left - r.left >= x1 + dx || f.bottom - r.top <= y0 + dy || up >= 0) continue;
+          if (y0 + dy + up >= top) dy += up; // a card too tall to stand above the buttons stays at the top
+        }
         if (dx || dy) glide({ x: aim.x + dx, y: aim.y + dy }, ms);
       }
 
@@ -197,7 +212,9 @@
       box.addEventListener("pointerdown", (e) => {
         if (e.button || e.target.closest(FLOAT)) return;
         fingers.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; gap = 0; tap = { ...inside(e), t: performance.now(), dx: 0, dy: 0 };
-        if (frame) glide({ ...at }, 0);
+        // First what the browser has just scrolled, then the stop. The other way round the picture jumps back by
+        // that scroll between press and release, and the click misses its card.
+        takeOver(); if (frame) glide({ ...at }, 0);
       });
       addEventListener("pointermove", (e) => {
         const was = fingers.get(e.pointerId); if (!was) return;
@@ -234,8 +251,12 @@
         // A key has moved the focus: the picture glides there by itself. A drag scrolls nothing.
         if (fingers.size || performance.now() - told < 250) return back();
         kept = [view.scrollLeft, view.scrollTop];
-        clearTimeout(still); still = setTimeout(takeOver, 120); // a smooth scroll comes in many steps
+        // Only the browser scrolls away from the start. A picture that still glides would move its target away.
+        if (frame && (kept[0] !== HOME || kept[1] !== HOME)) { stop(); aim = { ...at }; }
+        // A smooth scroll comes in many steps, and on a slow computer far apart. Taking over between two would end it.
+        if (!ENDS) { clearTimeout(still); still = setTimeout(takeOver, 120); }
       });
+      if (ENDS) view.addEventListener("scrollend", takeOver);
       new ResizeObserver(() => { if (view.clientWidth && view.scrollLeft < HOME / 2) home(); }).observe(view);
       box.addEventListener("focusin", (e) => {
         if (e.target === box || !e.target.matches(":focus-visible") || e.target.closest(FLOAT)) return;

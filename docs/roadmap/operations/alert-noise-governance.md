@@ -373,6 +373,68 @@ Required approvals and urgent safety escalations bypass optional digest preferen
 one proposal or approval card for each of hundreds of recipients. Per-audience interruption budgets
 can prioritize advice or aggregate optional FDAI messages, never silently drop protected traffic.
 
+### Muting FDAI messages for a while
+
+The alert screen groups open alerts by the work that caused them, and a person can mute the messages of
+one piece of work for a while. This stops FDAI's own messages only. Detection, the stored alert, incidents,
+and every Azure alert rule stay as they are.
+
+| Rule | Behavior |
+|------|----------|
+| Who | The acts of one recorded account, or one kind of finding that has no account. The same act by another account is told. |
+| Where | Resource groups that this account used in the last seven days, or names that start with a test prefix that covers at least three of them. A group tagged as production is always told, and its work shows that reason instead of the button. |
+| How long | Three hours, until 09:00, or seven days at most. Critical alerts stay muted for at most 24 hours in total; a longer mute leaves them out. |
+| Never muted | Kinds that report an act of an intruder or an outage of now, kinds that nobody has classified yet, questions to a person, and changes that lower the protection or the monitoring. |
+| Uncertain | When a mute, the account, or the production tags cannot be read, the message is sent. |
+| Preview | Before saving, the screen counts from the records of the last seven days what the mute would have kept back and what would still have been told. |
+| Start and end | Every channel gets one message at the start and one at the end. A risk that began during the mute and is still open is told again. |
+
+The list of kinds is in `crates/core/fdai-domain-core/src/alert_mute.rs`. The Console checks a request against
+it, and Core checks each message again before it sends it. A mute is one `runtime:alert-mute:<id>` record in
+`state_kv`, with an audit record for its start and its early end, so it survives a restart. It is removed 90 days
+after its end. An older Core ignores these records and sends every message; the screen says so when Core has
+not confirmed a mute.
+
+#### What a mute changed, and what could help next
+
+The alert screen compares each mute with the seven days before it: alerts a day inside its range, alerts a day
+outside it, the messages kept back, and how many of those became an incident. The result reads "better" only when
+the alerts got fewer and none became an incident. It reads "too early to tell" below 20 alerts on either side or
+with less than one day of records before the mute. When incidents cannot be read, the screen says so instead of
+showing zero.
+
+The comparison is counted from the alert, mute and audit records that already exist, each time the screen opens.
+FDAI stores no totals and no record of who opened which screen.
+
+| Suggestion | Condition |
+|------------|-----------|
+| Turn on again | A muted alert became an incident. A person cannot hide this one. |
+| Mute test work | One account caused at least 50 mutable alerts on two or more of the last seven days in places with the same test prefix. After two quick ends within 30 days, the suggestion covers only the places of that work. |
+| Mute a kind | One kind was only checked at least five times on three or more of the last 30 days, and none became an incident. |
+
+The screen shows one suggestion at a time and only after 14 days of records, except for "turn on again". A
+suggestion opens the filled-in form with its preview, and nothing changes before a person saves it. "Do not
+suggest" hides it for 30 days as a `runtime:alert-suggestion:<id>` record that holds only the end time; the audit
+record holds who did it.
+
+### Roles that the installation gave
+
+An installation gives about thirty roles to the accounts of FDAI, and each role assignment is a critical alert.
+Core turns them into one low alert, `fdai_installation_roles`, without a message. A role assignment joins it only
+when the Activity Log proves all of this:
+
+| Check | What must hold |
+|-------|----------------|
+| Who asked | The account that ran the installation, by its object ID, from two hours before to one hour after the first database step. |
+| Who got it | One of the accounts of FDAI, with a role from a fixed list for that account. No role in the list can give roles. |
+| Where | The resource group of FDAI or a resource in it. Roles that only read may also be given on a watched subscription or resource group. |
+| What Azure recorded | One request without a condition, one success within a minute, and nothing else for this assignment ID. |
+
+The installer names the accounts in the `FDAI_INSTALLATION_ACCOUNTS` setting of the Core container. Without the
+setting, or when a record is missing, unreadable, or different, the critical alert stays. A confirmed assignment
+never covers a later one. The operations history keeps every assignment, and the control `al-06` still reports a
+privileged role. The rule is in `services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`.
+
 ## 9. Delivery sequence and exit evidence
 
 These are dependency-ordered exit conditions, not completion claims or rollout dates. The

@@ -1075,6 +1075,26 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
             "cognitiveservices/accounts/listkeys/action",
             "cognitiveservices/accounts/regeneratekey/action",
             "cognitiveservices/accounts/deployments/write",
+        ],
+        exclude_any: &[],
+        #[cfg(test)]
+        sample_trigger: "Cloud AI Monitor: shadow_ai_endpoint_detected unauthorized_openai_deployment",
+    },
+    // Protection settings are no new endpoint, and Defender for Cloud writes its own.
+    ThreatRuleSpec {
+        id: "ATLAS-AI-GUARD-015",
+        title: "AI Service Protection Settings Changed or Removed",
+        framework: Fw::OwaspLlmAtlas,
+        standard_ref: "MITRE ATLAS / FDAI AP-15 Shadow AI",
+        mitre: "T1562 - Impair Defenses",
+        surface: Surf::AiLlmMcp,
+        category: Cat::Exploit,
+        severity: Sev::High,
+        tier: Tier::T1,
+        owner_agent: "Vidar",
+        signal_kind: ActivitySignalKind::UnapprovedAiResourceCreated,
+        all_of: &[],
+        any_of: &[
             "cognitiveservices/accounts/raipolicies/write",
             "cognitiveservices/accounts/raipolicies/delete",
             "cognitiveservices/accounts/raiblocklists/delete",
@@ -1083,6 +1103,6 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
         ],
         exclude_any: &[],
         #[cfg(test)]
-        sample_trigger: "Cloud AI Monitor: shadow_ai_endpoint_detected unauthorized_openai_deployment",
+        sample_trigger: "Azure Activity: Microsoft.CognitiveServices/accounts/raiPolicies/delete",
     },
 ];

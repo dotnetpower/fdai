@@ -204,7 +204,7 @@ pub(super) struct Left {
 }
 
 impl Left {
-    fn add(&mut self, ev: &ActivityLogEventItem) {
+    pub(super) fn add(&mut self, ev: &ActivityLogEventItem) {
         if let Some(at) = parse_iso8601_utc_ms(&ev.timestamp) {
             let oldest = self.waiting_since.entry(ev.scope_ref.clone()).or_insert(at);
             *oldest = at.min(*oldest);
@@ -405,12 +405,12 @@ pub(super) async fn persist_activity_outcome(
                     };
                     // A second person who does the same is an alert of its own.
                     let part = format!("{}|{}", top_hit.rule.id, ev.caller);
-                    let (is_untold, stored) = record_security_alert(client, &event, &part).await;
-                    if stored.is_err() {
+                    let recorded = record_security_alert(client, &event, &part).await;
+                    if recorded.stored.is_err() {
                         refused.push(ev);
                         left.unrecorded.insert(threat.key.clone());
                     }
-                    if is_untold && threat.sends_message {
+                    if recorded.is_untold && threat.sends_message {
                         send_security_alert(client, &alert_id(&event, &part), &event).await;
                     }
                 }

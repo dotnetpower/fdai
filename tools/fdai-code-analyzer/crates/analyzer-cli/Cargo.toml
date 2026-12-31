@@ -34,3 +34,12 @@ analyzer-image = { path = "../analyzer-image", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 syn.workspace = true
+
+# The isolated image reader needs the filters of the Linux kernel.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+rustix.workspace = true
+seccompiler.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true

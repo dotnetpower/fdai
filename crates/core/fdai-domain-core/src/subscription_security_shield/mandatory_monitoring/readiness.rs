@@ -79,6 +79,9 @@ pub struct ControlReadinessEntry {
     pub tier: MandatoryControlTier,
     pub operational_state: ControlOperationalState,
     pub evaluation_status: MandatoryEvaluationStatus,
+    /// Abstained because no record could be read at all, so nothing is watched.
+    #[serde(default)]
+    pub nothing_read: bool,
     pub advisory_codes: Vec<String>,
     pub external_prerequisites_en: Vec<String>,
     pub external_prerequisites_ko: Vec<String>,
@@ -97,6 +100,8 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub webhook_auth_configured: bool,
     pub webhook_entra_auth_available: bool,
     pub live_observer_connected: bool,
+    /// The service started a moment ago and has not finished every check once.
+    pub first_check_running: bool,
     pub log_observer_error: Option<String>,
     pub observed_tables: Vec<TelemetryTableHealth>,
     pub last_report: Option<MandatoryMonitoringReport>,
@@ -121,6 +126,9 @@ pub struct MandatoryMonitoringReadinessReport {
     pub false_healthy_blocked: bool,
     pub execution_authority: bool,
     pub live_observer_connected: bool,
+    /// While this is `true`, an unobserved control is still being checked. It is not a failed one.
+    #[serde(default)]
+    pub first_check_running: bool,
     pub total_controls_registered: usize,
     #[serde(default)]
     pub core_controls_registered: usize,
@@ -946,7 +954,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
             remediation_en: s("Set FDAI_MANDATORY_SCHEDULER_ENABLED=true when live PG table-health sync and heartbeats should run, and verify collector jobs post ARG/metric/Entra telemetry to /evaluate."),
             remediation_ko: s("PostgreSQL 테이블 상태 동기화·하트비트를 실행하려면 FDAI_MANDATORY_SCHEDULER_ENABLED=true를 설정하고, ARG·메트릭·Entra 수집기가 /evaluate로 데이터를 전송하는지 확인하세요."),
         });
-    } else if ctx.observer_enabled && ctx.scheduler_enabled && ctx.last_report.is_none() {
+    } else if ctx.observer_enabled && ctx.scheduler_enabled && ctx.last_report.is_none() && !ctx.first_check_running {
         advisories.push(PolicyReadinessAdvisory {
             code: s("collector_feed_unobserved"),
             severity: ReadinessAdvisorySeverity::Warning,
@@ -1172,6 +1180,8 @@ pub fn evaluate_mandatory_monitoring_readiness(
             tier: mandatory_control_tier(cid).unwrap_or_default(),
             operational_state,
             evaluation_status: eval_status,
+            nothing_read: eval_status == MandatoryEvaluationStatus::Abstained
+                && ctx.last_report.as_ref().is_some_and(|r| r.unread_controls.contains(cid)),
             advisory_codes: ctrl_advs.iter().map(|a| a.code.clone()).collect(),
             external_prerequisites_en: prereq_en,
             external_prerequisites_ko: prereq_ko,
@@ -1203,6 +1213,8 @@ pub fn evaluate_mandatory_monitoring_readiness(
         .is_some_and(|e| !e.trim().is_empty())
     {
         "degraded_persistence"
+    } else if ctx.first_check_running {
+        "first_check_running"
     } else if !ctx.live_observer_connected {
         "offline_catalog_only"
     } else if blocker_count > 0 {
@@ -1223,6 +1235,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
         false_healthy_blocked: true,
         execution_authority: false,
         live_observer_connected: ctx.live_observer_connected,
+        first_check_running: ctx.first_check_running,
         egress_paths: ctx.egress_paths.clone(),
         egress_unread_logs: ctx.egress_unread_logs.clone(),
         total_controls_registered: MANDATORY_CONTROL_COUNT,

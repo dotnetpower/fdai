@@ -28,6 +28,7 @@ use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 
 use fdai_http_runtime::serde::Serialize;
@@ -43,6 +44,7 @@ mod activity_handover;
 mod activity_record;
 mod activity_window;
 mod change_actors;
+mod install_roles;
 pub(crate) mod lines;
 mod metrics;
 mod persistence;
@@ -330,7 +332,18 @@ impl AzureLogObserverState {
             self.probe_azure_metrics(dsn),
         );
 
-        let alerts = activity_outcome.as_ref().map(activity_alerts::plan).unwrap_or_default();
+        let mutes = match PgConnectionConfig::from_dsn(dsn) {
+            Ok(cfg) => match PgWireClient::checkout_pooled(&cfg).await {
+                Ok(mut client) => {
+                    let mutes = ActiveMutes::load(&mut client).await;
+                    PgWireClient::checkin_pooled(&cfg, client).await;
+                    mutes
+                }
+                Err(_) => ActiveMutes::default(),
+            },
+            Err(_) => ActiveMutes::default(),
+        };
+        let alerts = activity_outcome.as_ref().map(|read| activity_alerts::plan(read, &mutes)).unwrap_or_default();
         alerts.send();
         self.activity_memory.remember(&alerts.raised);
 
@@ -341,7 +354,10 @@ impl AzureLogObserverState {
                 }
                 if let Some(ref ao) = activity_outcome {
                     match persist_activity_outcome(&mut client, ao, &alerts.threats, persistence::STORE_LIMIT, &now_iso).await {
-                        Ok(left) => self.activity_memory.store(&mut client, ao, &alerts, left).await,
+                        Ok(mut left) => {
+                            install_roles::record(&mut client, &ao.events, &alerts.installed, &mut left).await;
+                            self.activity_memory.store(&mut client, ao, &alerts, left).await;
+                        }
                         Err(err) => eprintln!("[azure-log-observer] {err}"),
                     }
                     if let Err(err) = change_actors::name_change_actors(&mut client, &ao.events).await {
@@ -701,6 +717,8 @@ struct ActivityLogEventItem {
     caller_name: String,
     caller_ip: String,
     user_agent: String,
+    /// For a record about a role assignment: what the log says about it.
+    role: Option<Box<install_roles::RoleWrite>>,
 }
 
 impl ActivityLogEventItem {
@@ -1262,7 +1280,9 @@ fn parse_activity_log_event(item: &Value, subscription_id: &str, controls_judge:
     let correlation_id = item.get("correlationId").and_then(Value::as_str).unwrap_or("").trim().chars().take(128).collect();
     let judged_by_control = controls_judge
         && fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation(&operation);
+    let role = install_roles::RoleWrite::read(item, &operation);
     Some(ActivityLogEventItem {
+        role,
         event_id,
         correlation_id,
         judged_by_control,
@@ -1314,6 +1334,11 @@ fn neutralize_arm_resource_id(raw_rid: &str, scope_ref: &str) -> String {
         return format!("{scope_ref}/resource-group/{tail}");
     }
     format!("{scope_ref}/{}", lower.trim_start_matches('/'))
+}
+
+/// `scope-<hash>/resource-group/<name>`
+fn scope_group(scope_ref: &str, group: &str) -> String {
+    format!("{scope_ref}/resource-group/{}", group.trim().to_ascii_lowercase())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

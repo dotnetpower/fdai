@@ -24,7 +24,8 @@ const NAMES = [
   "LIVE_SOURCES", "liveAgentRecord", "liveSignalReason", "liveSignalRule", "liveRefType", "liveRetrySeconds", "liveAgentId", "liveScopeKey", "liveSubOf", "liveScopedBuckets",
   "liveScopeTotals", "liveMergeBuckets", "liveHeatCuts", "liveHeatLevel", "liveFillFrame", "liveRises", "isOpenLiveIncident", "liveConnectionText",
 ];
-const live = vm.runInNewContext(`(() => {${logic}\nreturn { ${NAMES.join(", ")} };})()`);
+const ruleText = between(read("../../shared/rule-text.js"), "// <fdai-rule-text>", "// </fdai-rule-text>");
+const live = vm.runInNewContext(`(() => {${ruleText}\n${logic}\nreturn { ${NAMES.join(", ")} };})()`);
 
 const SUB_A = "11111111-2222-3333-4444-555555555555";
 const SUB_B = "66666666-7777-8888-9999-aaaaaaaaaaaa";
@@ -90,6 +91,7 @@ test("a reason that an agent wrote reads in both languages", () => {
   assert.equal(live.liveSignalRule("signal.drift")[0], "짧은 시간에 반복된 변경");
   assert.equal(live.liveSignalRule("object-storage.public-access.deny"), null);
   assert.equal(live.liveRefType("scope-aaaa/resource-group/rg-example/providers/microsoft.app/containerapps/app-example"), "microsoft.app/containerapps");
+  assert.equal(live.liveRefType("scope-aaaa/resource-group/rg-example/providers/microsoft.network/virtualnetworks/vnet-a/subnets/snet-a"), "microsoft.network/virtualnetworks/subnets");
 });
 
 test("agents and collectors have a name and an icon", () => {
@@ -125,7 +127,7 @@ const feed = (payload) => {
   const context = {
     liveScopeSubs: SUBS, opsTx: (ko) => ko, hRes: same, hSev: same, hAct: same, hRule: same, hMode: same, hActor: same, hTime: same,
     humanizeIncidentText: same, formatScopeLabelKo: same, shortRef: same, opsIncidentStateKo: same,
-    leafResourceName: (v) => same(v).split("/").pop(), iconForResourceType: () => "", safeTone: same,
+    leafResourceName: (v) => same(v).split("/").pop(), iconForResourceType: () => "", iconOfTarget: () => "", safeTone: same,
     hSub: same, isOpenLiveIncidentTile: (t) => t.id.startsWith("inc:") && t.tone !== "live",
     humanizeAuditEventForTicker: (ev) => ({ badge: ev.action_kind, title: ev.target, tone: "live", id: `audit-${ev.seq}`, eventMs: 0 }),
   };
@@ -335,7 +337,8 @@ const detailLogic = between(read("20-live-detail.js"), "// <fdai-ops-live-detail
 const DETAIL_NAMES = ["LIVE_LEAD_TEXT", "LIVE_ROUTE_TEXT", "liveLeadText", "liveOperationText", "liveCallerText", "liveAttackChain", "liveIncidentLead",
   "liveIncidentTodo", "liveIncidentSteps", "liveFlowSteps", "liveManualReasons", "liveFlowSolved", "liveIsGone", "liveAgentHealth", "liveAgentTodo", "liveRecordTodo", "liveResourceTodo"];
 const cveLogic = between(read("../../shared/rule-text.js"), "    function opsCveOfRule(", "    /** What the check found");
-const detail = vm.runInNewContext(`(() => {${cveLogic}\n${detailLogic}\nreturn { ${DETAIL_NAMES.join(", ")} };})()`);
+const nameLogic = read("../../shared/person-name.js");
+const detail = vm.runInNewContext(`(() => {const window = {};\n${nameLogic}\n${cveLogic}\n${detailLogic}\nreturn { ${DETAIL_NAMES.join(", ")} };})()`);
 const REF = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-example/providers";
 const CHAIN = `[actor=person@example.com; privilege_gain: Microsoft.Authorization/roleAssignments/write on ${REF}/Microsoft.Authorization/roleAssignments/66666666-7777-8888-9999-aaaaaaaaaaaa; `
   + `credential_read: Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action on ${REF}/Microsoft.ContainerService/managedClusters/aks-example; `
@@ -375,6 +378,8 @@ test("the progress of an incident shows people, closing and opening again in tim
   }));
   assert.deepEqual(steps.map((s) => s.text[1]), ["Opened as an incident", "A person set it to resolved", "Resolved", "Opened again"]);
   assert.ok(!JSON.stringify(steps).includes("example.com"));
+  const [byPerson] = plain(detail.liveIncidentSteps({ history: [{ actor: "00000000-0000-4000-8000-000000000091", actor_name: "김운영", action_kind: "incident.open", entry: { kind: "incident.open" } }] }));
+  assert.equal(byPerson.actor, "김운영");
   assert.deepEqual(plain(detail.liveIncidentSteps({})), []);
 });
 
@@ -423,6 +428,9 @@ test("a measured signal reads with its unit and its usual value", () => {
   assert.deepEqual(plain(live.liveSignalReason("cpupercentage is 97.6, usually 1.4")), ["CPU 사용률 97.6%, 평소 1.4%", "CPU usage 97.6%, usually 1.4%"]);
   assert.deepEqual(plain(live.liveSignalReason("available_memory_bytes is 21032919950.2, usually 31107112524.0")), ["남은 메모리 21.0 GB, 평소 31.1 GB", "Free memory 21.0 GB, usually 31.1 GB"]);
   assert.match(live.liveSignalReason("cpupercentage reaches 90% in 1 hours")[1], /CPU usage is expected to reach 90% within 1 hour$/);
+  assert.deepEqual(plain(live.liveSignalReason("log_error_rate_syslog is 0.4, usually 0.1")), ["syslog 로그의 오류 비율 40%, 평소 10%", "Error rate in the log syslog 40%, usually 10%"]);
+  assert.equal(live.liveSignalReason("log_error_rate_syslog is 0.0015, usually 0.0")[0], "syslog 로그의 오류 비율 0.15%, 평소 0%");
+  assert.deepEqual(plain(live.liveSignalReason("log_error_rate_syslog is 0.0, usually 0.0")), ["syslog 로그의 오류 비율이 평소보다 높음 (5% 미만)", "Error rate in the log syslog higher than usual (below 5%)"], "an old record that rounded the share away");
   assert.deepEqual(plain(live.liveSignalReason("some_metric is 2, usually 1")), ["some_metric 2, 평소 1", "some_metric 2, usually 1"]);
   assert.match(live.liveSignalReason("Resilience score 16 of 100")[0], /100점 중 16점/);
   assert.doesNotMatch(live.liveSignalReason("postgres query error: SERRORVERRORC55P03").join(" "), /SERROR/);

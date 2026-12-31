@@ -46,6 +46,7 @@
       /** Rounded down, so a value below the limit never reads as if it reached it. */
       const percent = (share) => `${Math.floor(Number(share || 0) * 1000 + 1e-6) / 10}%`;
 /* @include: shared/action-names.js */
+/* @include: shared/person-name.js */
       function nameOf(action) {
         if (Object.hasOwn(ACTION_NAMES, action)) return tr(...ACTION_NAMES[action]);
         const name = hPromoTitle(hAction(action)).replace(/^거버넌스 조치 · /, "");
@@ -55,15 +56,10 @@
       const pythonTaskName = (reference) => String(reference || "").replace(/^python-task:/, "").replace(/#.*$/, "");
       const para = (text, muted) => el("p", { cls: muted ? "mm-muted" : "", text });
 
-      function who(raw) {
-        const name = String(raw || "").replace(/^local-azure-cli:/, "");
-        if (!name) return tr("알 수 없는 사용자", "an unknown user");
-        const isId = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(name);
-        return isId ? tr(`사용자 ${name.slice(0, 8)}`, `user ${name.slice(0, 8)}`) : name;
-      }
-      function changeText(change, by) {
+      const who = (rec, field = "actor") => personName(rec, field) || tr("알 수 없는 사용자", "an unknown user");
+      function changeText(change) {
         if (!change?.changed_at) return "";
-        const head = tr(`마지막 변경: ${who(by)}, ${hTimestamp(change.changed_at)}`, `Last changed by ${who(by)}, ${hTimestamp(change.changed_at)}`);
+        const head = tr(`마지막 변경: ${who(change)}, ${hTimestamp(change.changed_at)}`, `Last changed by ${who(change)}, ${hTimestamp(change.changed_at)}`);
         return change.reason ? `${head}. ${tr("이유", "Reason")}: ${change.reason}` : head;
       }
 
@@ -296,7 +292,7 @@
             : mm.notice(tr("변경이 중지되어 있는지 확인하지 못했습니다", "Could not check whether changes are stopped"), problemText(problem), () => loadAll(true)));
           return;
         }
-        const changed = changeText(stop, stop.actor);
+        const changed = changeText(stop);
         put($("actStopState"),
           para(stop.stopped
             ? tr("모든 변경이 중지되어 있습니다. FDAI는 관찰과 제안만 합니다.", "All changes are stopped. FDAI only observes and proposes.")
@@ -512,7 +508,7 @@
           expected ? tr(`월말 예상 ${money(expected, currency)}`, `${money(expected, currency)} expected by the end of the month`) : "",
           monthly ? tr(`예산 ${money(monthly, currency)}`, `Budget ${money(monthly, currency)}`) : "",
         ].filter(Boolean).join(" · ");
-        const changed = monthly ? changeText(spend, spend.actor) : "";
+        const changed = monthly ? changeText(spend) : "";
         return el("li", {},
           el("div", { cls: "mm-stack" },
             el("div", { cls: "mm-row" }, el("strong", { cls: "mm-mono", text: scope }), mm.badge(...badge)),
@@ -576,7 +572,7 @@
           target && typeof left === "number" ? (left > 0 ? tr(`허용한 오류의 ${share(left)} 남음`, `${share(left)} of the allowed errors left`) : tr("남은 허용 오류 없음", "No allowed errors left")) : "",
           measured ? tr(`측정한 시간 ${num(hours)}시간`, `Measured for ${num(hours)} hours`) : "",
         ].filter(Boolean);
-        const changed = target ? changeText(service, service.actor) : "";
+        const changed = target ? changeText(service) : "";
         return el("li", {},
           el("div", { cls: "mm-stack" },
             el("div", { cls: "mm-row" }, el("strong", { cls: "mm-mono", text: resource.split("/").pop(), title: resource }), mm.badge(...state)),
@@ -723,7 +719,7 @@
               : tr(`${num(action.shadow_days)}일 / 최소 ${num(action.min_shadow_days)}일`, `${num(action.shadow_days)} of at least ${num(action.min_shadow_days)} days`)],
             [tr("이 버전에서 실행", "Can this version perform it"), action.executable ? tr("가능", "Yes") : tr("불가", "No")],
             ...(action.changed_at ? [
-              [tr("마지막 변경", "Last change"), `${who(action.changed_by)}, ${hTimestamp(action.changed_at)}`],
+              [tr("마지막 변경", "Last change"), `${who(action, "changed_by")}, ${hTimestamp(action.changed_at)}`],
               [tr("변경 이유", "Reason"), action.reason, tr("이유를 남기지 않았습니다", "No reason was given")],
             ] : []),
           ] : [],
@@ -801,7 +797,7 @@
       const historyId = (entry) => `change-${entry.created_at}-${entry.action_kind}`;
       function historyItem(entry) {
         const { what, time } = historyParts(entry);
-        return { name: what, sub: [who(entry.actor), time, entry.detail].filter(Boolean).join(" · "), onOpen: (node) => openChange(entry, node) };
+        return { name: what, sub: [who(entry), time, entry.detail].filter(Boolean).join(" · "), onOpen: (node) => openChange(entry, node) };
       }
       function openChange(entry, trigger) {
         const { what, target, time } = historyParts(entry);
@@ -810,10 +806,10 @@
           id: historyId(entry),
           title: what,
           meta: time,
-          summary: [target ? tr(`${who(entry.actor)} 님이 '${target}' 설정을 바꿨습니다.`, `${who(entry.actor)} changed "${target}".`) : tr(`${who(entry.actor)} 님이 바꿨습니다.`, `Changed by ${who(entry.actor)}.`)],
+          summary: [target ? tr(`${who(entry)} 님이 '${target}' 설정을 바꿨습니다.`, `${who(entry)} changed "${target}".`) : tr(`${who(entry)} 님이 바꿨습니다.`, `Changed by ${who(entry)}.`)],
           targets: target ? [{ name: target, onOpen: isAction ? (node) => openAction(entry.target, node) : undefined }] : [],
           facts: [
-            [tr("바꾼 사람", "Changed by"), who(entry.actor)],
+            [tr("바꾼 사람", "Changed by"), who(entry)],
             [tr("바꾼 시각", "Changed at"), time],
             [tr("이유", "Reason"), entry.detail, tr("이유를 남기지 않았습니다", "No reason was given")],
           ],
@@ -831,7 +827,7 @@
         historyDrawn = drawn;
         const rows = (gates?.audit_history || []).map((entry) => {
           const { what, target, time } = historyParts(entry);
-          return { title: target || what, sub: [target && what, who(entry.actor), entry.detail].filter(Boolean).join(" · "), end: time, onOpen: (node) => openChange(entry, node) };
+          return { title: target || what, sub: [target && what, who(entry), entry.detail].filter(Boolean).join(" · "), end: time, onOpen: (node) => openChange(entry, node) };
         });
         host.replaceChildren(gates === undefined ? kit.loading(3)
           : gates === null ? kit.state("unavailable", { title: tr("바뀐 기록을 읽지 못했습니다", "The changes could not be read"), onRetry: () => probeGovernanceApi(PANEL, true) })

@@ -3,8 +3,11 @@
 
             <section class="fp-card" id="aqLiveAlertsCard" aria-label="운영 알림 목록">
               <div class="ops-tabs" role="tablist" aria-label="알림 보기 전환" id="aqListTabs">
-                <button type="button" role="tab" class="ops-tab is-active" aria-selected="true" data-aq-list="alerts">알림 목록</button>
+                <button type="button" role="tab" class="ops-tab is-active" aria-selected="true" data-aq-list="works">작업별</button>
+                <button type="button" role="tab" class="ops-tab" aria-selected="false" data-aq-list="alerts">알림 목록</button>
                 <button type="button" role="tab" class="ops-tab" aria-selected="false" data-aq-list="kinds">종류별 건수</button>
+                <button type="button" role="tab" class="ops-tab" aria-selected="false" data-aq-list="muted">꺼 둔 알림</button>
+                <button type="button" role="tab" class="ops-tab" aria-selected="false" data-aq-list="effect">바꾼 효과</button>
               </div>
               <div class="fp-card-head"><h3>운영 알림</h3><span class="fp-count" id="aqLiveAlertsCountBadge" role="status"></span></div>
               <div class="fp-card-body">
@@ -16,12 +19,15 @@
                       <button type="button" role="tab" class="fp-chip" aria-selected="false" data-aq-state="resolved">해결됨</button>
                       <button type="button" role="tab" class="fp-chip" aria-selected="false" data-aq-state="all">전체</button>
                     </div>
+                    <div id="aqWorkBy"></div>
                     <div class="vr-filter-host" id="aqFilterCollapseHost"></div>
                     <button type="button" class="fp-chip" id="aqDeletedBtn" data-no-float-open="true" hidden></button>
                     <button type="button" class="fp-chip is-end" id="aqGroupBtn" aria-pressed="true" title="같은 알림을 한 줄로 모아 보기" data-no-float-open="true">묶어 보기</button>
                   </div>
                 </div>
                 <div id="aqAlertState"></div>
+                <div id="aqWorkList"></div>
+                <div id="aqMuteList" hidden></div>
                 <div id="aqKindList"></div>
                 <div class="ops-rows" id="aqAlertTableWrap" hidden>
                   <table class="cs-table" id="aqLiveAlertsTable" aria-label="운영 알림 목록">

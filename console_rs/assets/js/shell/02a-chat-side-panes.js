@@ -436,7 +436,8 @@
     const figure = (value) => (measured && value != null && Number.isFinite(Number(value))
       ? Number(value).toLocaleString()
       : tUi("미측정", "Not measured"));
-    const row = (panel, label, value) => `<a class="chat-side-stat" href="${esc(panelUrl(panel))}"><span>${esc(label)}</span>${value == null ? CHAT_SIDE_ICONS.go : `<strong data-i18n-skip>${esc(value)}</strong>`}</a>`;
+    // A screen that this edition does not have gets no row, because its address would not open.
+    const row = (panel, label, value) => window.fdaiIsPanelDisabled?.(panel) ? "" : `<a class="chat-side-stat" href="${esc(panelUrl(panel))}"><span>${esc(label)}</span>${value == null ? CHAT_SIDE_ICONS.go : `<strong data-i18n-skip>${esc(value)}</strong>`}</a>`;
     const screen = currentPanelTitle === menuDomainLabel() ? currentPanelTitle : `${menuDomainLabel()} / ${currentPanelTitle}`;
     const middle = `
         <section class="chat-side-sec">

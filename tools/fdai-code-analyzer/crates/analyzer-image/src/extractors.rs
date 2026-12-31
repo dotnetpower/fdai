@@ -29,7 +29,8 @@ use analyzer_sca::version::{normalize_package_name, Ecosystem};
 use serde_json::Value;
 
 use crate::loader::LoadedImageManifest;
-use crate::rpmdb::{read_packages, split_source_rpm, version_with_epoch, RpmPackage};
+use crate::programs::{self, dotnet_list, dotnet_runtime_package, shared_dotnet_runtime, FileFacts, FoundPackage};
+use crate::rpmdb::{read_packages, source_version, split_source_rpm, version_with_epoch, RpmPackage};
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct DistroInfo {
@@ -48,6 +49,7 @@ pub struct MergedFile {
     pub entry_type: u8,
     pub link_target: String,
     pub data: Vec<u8>,
+    pub facts: Option<Box<FileFacts>>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -75,6 +77,8 @@ pub struct ExtractedImagePackage {
     pub layer_digest: String,
     pub layer_created_by: String,
     pub source_tier: String,
+    /// The source package of a part of it, because the advisories of RPM systems name that one.
+    pub source: String,
     pub owned_files: Vec<String>,
 }
 
@@ -90,6 +94,10 @@ pub struct ExtractedImageInventory {
     pub embedded_sboms: Vec<(String, Value)>,
     /// Why some or all packages of the distribution are missing from `packages`.
     pub unread_packages: Option<String>,
+    /// Programs and libraries that could not be identified, with the reason.
+    pub unread_programs: Vec<String>,
+    /// Class folders of the Java libraries that name no group, by library name.
+    pub class_roots: BTreeMap<String, Vec<String>>,
 }
 
 /// Keeps the name that the image gives itself, such as `wolfi` with the package tool of Alpine.
@@ -137,6 +145,7 @@ pub fn build_merged_rootfs(manifest: &LoadedImageManifest) -> BTreeMap<String, M
                     entry_type: e.entry_type,
                     link_target: e.link_target.clone(),
                     data: e.data.clone(),
+                    facts: e.facts.clone(),
                 },
             );
         }
@@ -165,11 +174,19 @@ fn parse_os_release(content: &str) -> DistroInfo {
         "alpine" => Some(Ecosystem::Alpine),
         "debian" => Some(Ecosystem::Debian),
         "ubuntu" => Some(Ecosystem::Ubuntu),
-        "rhel" | "centos" | "rocky" | "almalinux" => Some(Ecosystem::RedHat),
-        "azurelinux" | "mariner" => Some(Ecosystem::AzureLinux),
-        _ => None,
+        id => rpm_system(id),
     };
     info
+}
+
+/// The lists of a system with RPM packages.
+pub(crate) fn rpm_system(id: &str) -> Option<Ecosystem> {
+    match id {
+        "rhel" | "centos" | "rocky" | "almalinux" => Some(Ecosystem::RedHat),
+        "sles" | "sles_sap" | "opensuse-leap" => Some(Ecosystem::Suse),
+        "azurelinux" | "mariner" => Some(Ecosystem::AzureLinux),
+        _ => None,
+    }
 }
 
 fn make_os_purl(eco: Ecosystem, distro_ns: &str, name: &str, version: &str) -> String {
@@ -220,6 +237,7 @@ fn parse_alpine_apk_db(file: &MergedFile) -> Vec<ExtractedImagePackage> {
                 layer_digest: file.layer_digest.clone(),
                 layer_created_by: file.layer_created_by.clone(),
                 source_tier: String::from("os_apk"),
+                source: String::new(),
                 owned_files: std::mem::take(files),
             });
         }
@@ -305,6 +323,7 @@ fn parse_dpkg_status(
                 layer_digest: file.layer_digest.clone(),
                 layer_created_by: file.layer_created_by.clone(),
                 source_tier: String::from("os_dpkg"),
+                source: String::new(),
                 owned_files: owned.clone(),
             });
             // `glibc (2.36-9)`: the version in brackets is there when it differs from the binary package.
@@ -335,6 +354,7 @@ fn parse_dpkg_status(
                         layer_digest: file.layer_digest.clone(),
                         layer_created_by: file.layer_created_by.clone(),
                         source_tier: String::from("os_dpkg_source"),
+                        source: String::new(),
                         owned_files: owned,
                     });
                 }
@@ -403,7 +423,7 @@ fn read_cstr(buf: &[u8], off: usize) -> Option<String> {
     }
 }
 
-fn parse_go_buildinfo_text(text: &str, info: &mut ElfBinaryInfo) {
+pub(crate) fn parse_go_buildinfo_text(text: &str, info: &mut ElfBinaryInfo) {
     for line in text.lines() {
         let t = line.trim();
         if t.starts_with("go1.") && t.len() <= 24 && info.go_version.is_none() {
@@ -665,6 +685,7 @@ fn parse_node_package_json(file: &MergedFile) -> Option<ExtractedImagePackage> {
         layer_digest: file.layer_digest.clone(),
         layer_created_by: file.layer_created_by.clone(),
         source_tier: String::from("app_node_modules"),
+        source: String::new(),
         owned_files: vec![file.path.clone()],
     })
 }
@@ -710,141 +731,72 @@ fn parse_python_dist_info_metadata(file: &MergedFile) -> Option<ExtractedImagePa
         layer_digest: file.layer_digest.clone(),
         layer_created_by: file.layer_created_by.clone(),
         source_tier: String::from("app_python_dist_info"),
+        source: String::new(),
         owned_files: vec![file.path.clone()],
     })
 }
 
-fn parse_dotnet_deps_json(file: &MergedFile) -> Vec<ExtractedImagePackage> {
-    let Ok(doc) = serde_json::from_slice::<Value>(&file.data) else {
-        return Vec::new();
+/// The entry of the inventory for a package that `file` names.
+fn image_package(found: FoundPackage, file: &MergedFile) -> ExtractedImagePackage {
+    let FoundPackage { ecosystem, name, version, inside, tier, .. } = found;
+    let purl = match ecosystem {
+        Ecosystem::NuGet => format!("pkg:nuget/{name}@{version}"),
+        Ecosystem::Go => format!("pkg:golang/{name}@{version}"),
+        Ecosystem::Maven => format!("pkg:maven/{}@{version}", name.replacen(':', "/", 1)),
+        _ => format!("pkg:generic/{name}@{version}"),
     };
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    if let Some(libs) = doc.get("libraries").and_then(Value::as_object) {
-        for (k, v) in libs {
-            let ltype = v.get("type").and_then(Value::as_str).unwrap_or("");
-            if ltype != "package" {
-                continue;
-            }
-            if let Some((name, ver)) = k.split_once('/') {
-                let norm = normalize_package_name(Ecosystem::NuGet, name);
-                if !norm.is_empty() && !ver.is_empty() && seen.insert((norm.clone(), ver.to_string())) {
-                    out.push(ExtractedImagePackage {
-                        dep: LockedDependency {
-                            ecosystem: Ecosystem::NuGet,
-                            normalized_name: norm.clone(),
-                            purl: format!("pkg:nuget/{name}@{ver}"),
-                            name: name.to_string(),
-                            version: ver.to_string(),
-                            lockfile_path: file.path.clone(),
-                            lockfile_line: 1,
-                            direct: true,
-                            license_spdx: String::from("UNKNOWN"),
-                        },
-                        layer_index: file.layer_index,
-                        layer_digest: file.layer_digest.clone(),
-                        layer_created_by: file.layer_created_by.clone(),
-                        source_tier: String::from("app_dotnet_deps_json"),
-                        owned_files: vec![file.path.clone()],
-                    });
-                }
-            }
-        }
+    ExtractedImagePackage {
+        dep: LockedDependency {
+            ecosystem,
+            normalized_name: normalize_package_name(ecosystem, &name),
+            purl,
+            name,
+            version,
+            lockfile_path: format!("{}{inside}", file.path),
+            lockfile_line: 1,
+            direct: true,
+            license_spdx: String::from("UNKNOWN"),
+        },
+        layer_index: file.layer_index,
+        layer_digest: file.layer_digest.clone(),
+        layer_created_by: file.layer_created_by.clone(),
+        source_tier: tier.to_owned(),
+        source: String::new(),
+        owned_files: vec![file.path.clone()],
     }
-    out
 }
 
-const MAX_JAR_TOTAL_INFLATED_BYTES: usize = 4 * 1024 * 1024;
-const MAX_JAR_COMPRESSION_RATIO: usize = 100;
-
-/// Pure-Rust ZIP reader extracting Maven coordinates (`META-INF/maven/**/pom.properties`) from JAR/WAR files.
-fn parse_jar_maven_packages(file: &MergedFile) -> Vec<ExtractedImagePackage> {
-    let data = &file.data;
-    if data.len() < 30 || &data[0..4] != b"PK\x03\x04" {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
+/// The .NET runtimes that programs share in this image. A runtime of another layer hides the one that it
+/// replaces, because only the files that are left count.
+fn shared_dotnet_runtimes(files: &BTreeMap<String, MergedFile>, platform: &str, musl: bool) -> Vec<ExtractedImagePackage> {
     let mut seen = BTreeSet::new();
-    let mut pos = 0_usize;
-    let mut entries_checked = 0_usize;
-    let mut total_inflated = 0_usize;
-    while pos + 30 <= data.len() && entries_checked < 4096 && total_inflated < MAX_JAR_TOTAL_INFLATED_BYTES {
-        if &data[pos..pos + 4] != b"PK\x03\x04" {
-            break;
-        }
-        entries_checked += 1;
-        let method = u16::from_le_bytes([data[pos + 8], data[pos + 9]]);
-        let comp_sz = u32::from_le_bytes([data[pos + 18], data[pos + 19], data[pos + 20], data[pos + 21]]) as usize;
-        let name_len = u16::from_le_bytes([data[pos + 26], data[pos + 27]]) as usize;
-        let extra_len = u16::from_le_bytes([data[pos + 28], data[pos + 29]]) as usize;
-        let name_start = pos + 30;
-        let name_end = name_start.saturating_add(name_len);
-        let data_start = name_end.saturating_add(extra_len);
-        let data_end = data_start.saturating_add(comp_sz);
-        if data_end > data.len() || comp_sz > 2 * 1024 * 1024 {
-            break;
-        }
-        let ename = std::str::from_utf8(&data[name_start..name_end]).unwrap_or("");
-        if ename.ends_with("pom.properties") && ename.contains("META-INF/maven/") {
-            let remaining = MAX_JAR_TOTAL_INFLATED_BYTES.saturating_sub(total_inflated);
-            let entry_cap = remaining.min(128 * 1024);
-            let body_opt = if method == 0 && comp_sz <= entry_cap {
-                Some(data[data_start..data_end].to_vec())
-            } else if method == 8 && comp_sz > 0 {
-                miniz_oxide::inflate::decompress_to_vec_with_limit(
-                    &data[data_start..data_end],
-                    entry_cap,
-                )
-                .ok()
-                .filter(|b| comp_sz < 64 || b.len() <= comp_sz.saturating_mul(MAX_JAR_COMPRESSION_RATIO))
-            } else {
-                None
-            };
-            if let Some(body) = body_opt {
-                total_inflated = total_inflated.saturating_add(body.len());
-                if let Ok(txt) = std::str::from_utf8(&body) {
-                    let mut gid = String::new();
-                    let mut aid = String::new();
-                    let mut ver = String::new();
-                    for line in txt.lines() {
-                        let t = line.trim();
-                        if let Some(v) = t.strip_prefix("groupId=") {
-                            gid = v.trim().to_string();
-                        } else if let Some(v) = t.strip_prefix("artifactId=") {
-                            aid = v.trim().to_string();
-                        } else if let Some(v) = t.strip_prefix("version=") {
-                            ver = v.trim().to_string();
-                        }
-                    }
-                    if !gid.is_empty() && !aid.is_empty() && !ver.is_empty() {
-                        let full = format!("{gid}:{aid}");
-                        if seen.insert((full.clone(), ver.clone())) {
-                            out.push(ExtractedImagePackage {
-                                dep: LockedDependency {
-                                    ecosystem: Ecosystem::Maven,
-                                    normalized_name: normalize_package_name(Ecosystem::Maven, &full),
-                                    purl: format!("pkg:maven/{gid}/{aid}@{ver}"),
-                                    name: full,
-                                    version: ver,
-                                    lockfile_path: format!("{}!/{ename}", file.path),
-                                    lockfile_line: 1,
-                                    direct: true,
-                                    license_spdx: String::from("UNKNOWN"),
-                                },
-                                layer_index: file.layer_index,
-                                layer_digest: file.layer_digest.clone(),
-                                layer_created_by: file.layer_created_by.clone(),
-                                source_tier: String::from("app_java_jar"),
-                                owned_files: vec![file.path.clone()],
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        pos = data_end;
-    }
-    out
+    let runtimes = files.values().filter_map(|file| {
+        let (name, version, folder) = shared_dotnet_runtime(&file.path)?;
+        let package = FoundPackage {
+            ecosystem: Ecosystem::NuGet,
+            name: dotnet_runtime_package(name, version, platform, musl),
+            version: version.to_owned(),
+            inside: String::new(),
+            tier: "app_dotnet_shared_runtime",
+            class_roots: Vec::new(),
+        };
+        seen.insert(folder.to_ascii_lowercase()).then(|| {
+            let mut package = image_package(package, file);
+            package.dep.lockfile_path = folder.to_owned();
+            package
+        })
+    });
+    runtimes.collect()
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// Whether the packages of Debian and Ubuntu fill this folder. Their version has corrections that the number
+/// of the library does not show, so only the list of the distribution can judge them.
+fn kept_by_distribution(path: &str) -> bool {
+    ["usr/lib/python3/dist-packages/", "usr/share/java/", "usr/share/maven-repo/", "usr/share/nodejs/"].iter().any(|folder| path.starts_with(folder))
 }
 
 /// Parses PHP `vendor/composer/installed.json` inside container images.
@@ -885,6 +837,7 @@ fn parse_composer_installed_json(file: &MergedFile) -> Vec<ExtractedImagePackage
                 layer_digest: file.layer_digest.clone(),
                 layer_created_by: file.layer_created_by.clone(),
                 source_tier: String::from("app_php_composer"),
+                source: String::new(),
                 owned_files: vec![file.path.clone()],
             });
         }
@@ -929,6 +882,7 @@ fn parse_ruby_gemspec(file: &MergedFile) -> Option<ExtractedImagePackage> {
         layer_digest: file.layer_digest.clone(),
         layer_created_by: file.layer_created_by.clone(),
         source_tier: String::from("app_ruby_gemspec"),
+        source: String::new(),
         owned_files: vec![file.path.clone()],
     })
 }
@@ -956,11 +910,11 @@ fn parse_rpm_manifest(file: &MergedFile) -> Vec<RpmPackage> {
         .collect()
 }
 
-/// Each installed package, and the source package that it was built from, because the advisories of
-/// Azure Linux name that one: `openssl` and not `openssl-libs`.
+/// Each installed package, and the source package that it was built from, because the advisories name
+/// that one: `openssl` and not `openssl-libs`.
 fn rpm_packages(rpms: Vec<RpmPackage>, file: &MergedFile, distro: &DistroInfo, tier: &str) -> Vec<ExtractedImagePackage> {
     let eco = distro.ecosystem.unwrap_or(Ecosystem::RedHat);
-    let package = |name: &str, version: &str, direct: bool, tier: String, files: Vec<String>| {
+    let package = |name: &str, version: &str, source: &str, tier: String, files: Vec<String>| {
         let norm = normalize_package_name(eco, name);
         ExtractedImagePackage {
             dep: LockedDependency {
@@ -971,24 +925,24 @@ fn rpm_packages(rpms: Vec<RpmPackage>, file: &MergedFile, distro: &DistroInfo, t
                 version: version.to_owned(),
                 lockfile_path: file.path.clone(),
                 lockfile_line: 1,
-                direct,
+                direct: !tier.ends_with("_source"),
                 license_spdx: String::from("UNKNOWN"),
             },
             layer_index: file.layer_index,
             layer_digest: file.layer_digest.clone(),
             layer_created_by: file.layer_created_by.clone(),
             source_tier: tier,
+            source: source.to_owned(),
             owned_files: files,
         }
     };
     let mut out = Vec::new();
     for rpm in rpms {
-        let source = split_source_rpm(&rpm.source_rpm)
-            .filter(|(name, _)| eco == Ecosystem::AzureLinux && *name != rpm.name);
+        let source = split_source_rpm(&rpm.source_rpm).filter(|(name, _)| *name != rpm.name);
         if let Some((name, version)) = source {
-            out.push(package(name, version, false, format!("{tier}_source"), rpm.files.clone()));
+            out.push(package(name, &source_version(&rpm.version, version), "", format!("{tier}_source"), rpm.files.clone()));
         }
-        out.push(package(&rpm.name, &rpm.version, true, tier.to_owned(), rpm.files));
+        out.push(package(&rpm.name, &rpm.version, source.map_or("", |(name, _)| name), tier.to_owned(), rpm.files.clone()));
     }
     out
 }
@@ -1054,6 +1008,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
         }
     }
 
+    let by_distribution = inv.merged_files.contains_key("var/lib/dpkg/status");
     let mut seen_pkg: BTreeSet<(Ecosystem, String, String)> = BTreeSet::new();
     let mut push_pkg = |p: ExtractedImagePackage,
                         packages: &mut Vec<ExtractedImagePackage>,
@@ -1077,12 +1032,36 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
         }
     };
 
+    let musl = inv.distro.ecosystem == Some(Ecosystem::Alpine) || inv.merged_files.contains_key("lib/apk/db/installed");
+    for p in shared_dotnet_runtimes(&inv.merged_files, &manifest.platform, musl) {
+        push_pkg(p, &mut inv.packages, &mut inv.file_to_packages);
+    }
+    // Next to a package list, the version that a .NET library names itself adds nothing.
+    let listed_folders: BTreeSet<String> =
+        inv.merged_files.keys().filter(|p| p.ends_with(".deps.json")).map(|p| folder_of(p).to_owned()).collect();
+
     // 3. Walk merged files IN-PLACE (zero-clone! avoids duplicating 100MB+ ELF buffers in RAM).
+    let has_new_list = inv.merged_files.keys().any(|path| is_rpm_folder(path) && path.ends_with("/rpmdb.sqlite"));
     for mf in inv.merged_files.values_mut() {
-        // Fast magic-byte ELF64 check before allocating lowercase path strings.
-        let is_elf = mf.data.len() >= 64 && &mf.data[0..4] == b"\x7fELF";
-        if is_elf {
-            if let Some(elf) = parse_elf64_binary(&mf.path, mf.layer_index, &mf.data) {
+        // The layer reader keeps only the facts of a program.
+        let facts = mf.facts.take().or_else(|| {
+            let is_program = programs::is_program(&mf.path, &mf.data);
+            is_program.then(|| programs::facts(&mf.path, mf.layer_index, &mf.data).map(Box::new)).flatten()
+        });
+        if let Some(facts) = facts {
+            let covered = listed_folders.contains(folder_of(&mf.path)) || shared_dotnet_runtime(&mf.path).is_some();
+            for found in facts.packages {
+                if found.tier == "app_dotnet_library" && covered {
+                    continue;
+                }
+                if !found.class_roots.is_empty() {
+                    inv.class_roots.entry(found.name.clone()).or_default().extend(found.class_roots.iter().cloned());
+                }
+                push_pkg(image_package(found, mf), &mut inv.packages, &mut inv.file_to_packages);
+            }
+            inv.unread_programs.extend(facts.unread);
+            if let Some(mut elf) = facts.elf {
+                elf.layer_index = mf.layer_index;
                 if let Some(ref gver) = elf.go_version {
                     let clean_ver = gver.trim().trim_start_matches("go").to_string();
                     if !clean_ver.is_empty() {
@@ -1103,6 +1082,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                                 layer_digest: mf.layer_digest.clone(),
                                 layer_created_by: mf.layer_created_by.clone(),
                                 source_tier: String::from("elf_go_stdlib"),
+                                source: String::new(),
                                 owned_files: vec![mf.path.clone()],
                             },
                             &mut inv.packages,
@@ -1129,6 +1109,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                             layer_digest: mf.layer_digest.clone(),
                             layer_created_by: mf.layer_created_by.clone(),
                             source_tier: String::from("elf_go_buildinfo"),
+                            source: String::new(),
                             owned_files: vec![mf.path.clone()],
                         },
                         &mut inv.packages,
@@ -1154,6 +1135,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                             layer_digest: mf.layer_digest.clone(),
                             layer_created_by: mf.layer_created_by.clone(),
                             source_tier: String::from("elf_rust_auditable"),
+                            source: String::new(),
                             owned_files: vec![mf.path.clone()],
                         },
                         &mut inv.packages,
@@ -1206,7 +1188,9 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
 
         // The package database of an RPM distribution
         if is_rpm_folder(&low) && !mf.data.is_empty() {
-            if low.ends_with("/rpmdb.sqlite") {
+            // An older system keeps the list in one of two other files, and an updated one can still have that file.
+            let old_list = (low.ends_with("/packages") || low.ends_with("/packages.db")) && !has_new_list;
+            if low.ends_with("/rpmdb.sqlite") || old_list {
                 match read_packages(&mf.data) {
                     Ok(rpms) => {
                         for p in rpm_packages(rpms, mf, &inv.distro, "os_rpm") {
@@ -1231,6 +1215,9 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
             }
         }
 
+        if by_distribution && kept_by_distribution(&mf.path) {
+            continue;
+        }
         // Node.js installed `node_modules/**/package.json`
         if low.contains("node_modules/") && low.ends_with("/package.json") {
             if let Some(p) = parse_node_package_json(mf) {
@@ -1261,15 +1248,8 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
 
         // .NET `*.deps.json` installed NuGet packages
         if low.ends_with(".deps.json") && !mf.data.is_empty() {
-            for p in parse_dotnet_deps_json(mf) {
-                push_pkg(p, &mut inv.packages, &mut inv.file_to_packages);
-            }
-        }
-
-        // Java `*.jar` / `*.war` Maven coordinates (`META-INF/maven/**/pom.properties`)
-        if (low.ends_with(".jar") || low.ends_with(".war")) && !mf.data.is_empty() {
-            for p in parse_jar_maven_packages(mf) {
-                push_pkg(p, &mut inv.packages, &mut inv.file_to_packages);
+            for found in dotnet_list(&mf.data) {
+                push_pkg(image_package(found, mf), &mut inv.packages, &mut inv.file_to_packages);
             }
         }
 
@@ -1295,6 +1275,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                             layer_digest: mf.layer_digest.clone(),
                             layer_created_by: mf.layer_created_by.clone(),
                             source_tier: String::from("app_lockfile_in_image"),
+                            source: String::new(),
                             owned_files: vec![mf.path.clone()],
                         },
                         &mut inv.packages,
@@ -1368,22 +1349,6 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
 mod tests {
     use super::*;
 
-    #[test]
-    fn jar_zip_bomb_and_cumulative_cap_enforced() {
-        let bogus = MergedFile {
-            path: String::from("app/bad.jar"),
-            layer_index: 0,
-            layer_digest: String::from("sha256:00"),
-            layer_created_by: String::new(),
-            entry_type: b'0',
-            link_target: String::new(),
-            data: b"PK\x03\x04\x14\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00test".to_vec(),
-        };
-        assert!(parse_jar_maven_packages(&bogus).is_empty());
-        assert_eq!(MAX_JAR_TOTAL_INFLATED_BYTES, 4 * 1024 * 1024);
-        assert_eq!(MAX_JAR_COMPRESSION_RATIO, 100);
-    }
-
     fn inventory(files: &[(&str, &str)]) -> ExtractedImageInventory {
         let entry = |(path, data): &(&str, &str)| crate::loader::TarEntry {
             path: (*path).to_owned(),
@@ -1392,6 +1357,7 @@ mod tests {
             link_target: String::new(),
             size: data.len(),
             data: data.as_bytes().to_vec(),
+            facts: None,
         };
         extract_image_inventory(&LoadedImageManifest {
             image_ref: String::from("demo:v1"),
@@ -1408,6 +1374,19 @@ mod tests {
             }],
             referrers: Vec::new(),
         })
+    }
+
+    #[test]
+    fn a_shared_dotnet_runtime_counts_once_and_libraries_beside_a_list_are_left_out() {
+        let inv = inventory(&[
+            ("lib/apk/db/installed", ""),
+            ("usr/share/dotnet/shared/Microsoft.AspNetCore.App/8.0.1/Microsoft.AspNetCore.dll", "x"),
+            ("usr/share/dotnet/shared/Microsoft.AspNetCore.App/8.0.1/Microsoft.AspNetCore.Http.dll", "x"),
+            ("usr/share/dotnet/shared/Microsoft.NETCore.App/8.0.1/libcoreclr.so", "x"),
+        ]);
+        let names: Vec<_> = inv.packages.iter().map(|p| format!("{} {}", p.dep.normalized_name, p.dep.version)).collect();
+        assert_eq!(names, ["microsoft.aspnetcore.app.runtime.linux-musl-x64 8.0.1", "microsoft.netcore.app.runtime.linux-musl-x64 8.0.1"]);
+        assert_eq!(inv.packages[0].dep.lockfile_path, "usr/share/dotnet/shared/Microsoft.AspNetCore.App/8.0.1");
     }
 
     #[test]

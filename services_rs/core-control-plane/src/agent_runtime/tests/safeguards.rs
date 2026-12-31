@@ -876,7 +876,20 @@ agent_tests! {
                 "action": {"target_resource_ref": resource, "parameters": parameters},
                 "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
             })).await;
+            if action == "ops.deploy-waf-gateway" {
+                *lab.executor.dry_run.lock().expect("dry run") = Some(json!({"passed": true, "simulated": true,
+                    "dry_run_id": "dry-1", "dry_run_digest": "digest", "evidence_digest": "evidence",
+                    "expected_change": {"would_change": true, "subject": change.subject(),
+                        "value_before": {"gateway": null, "_used": ["10.0.1.0/24"]},
+                        "value_after": {"gateway": {"attached": true, "subnet": "10.0.0.0/24"}}}}));
+            }
             lab.settle().await;
+            if action == "ops.deploy-waf-gateway" {
+                let shown = lab.db.scalar("SELECT value #>> '{approval_context,summary}' FROM state_kv \
+                    WHERE key = 'hil_park:waf-2'").await;
+                assert!(shown.contains("The dry run shows: the application gateway in front of the web servers \
+                    from none to one in the new subnet 10.0.0.0/24, closed to the internet"), "{shown}");
+            }
             let before = lab.executor.called("/execute");
             lab.decide(id, "person-9", "approve").await;
             assert_eq!(lab.executor.called("/execute"), before, "{action}: nobody approves an own request");
@@ -884,6 +897,7 @@ agent_tests! {
             assert_eq!(lab.count(topic::APPROVAL, &format!("payload->>'decision' = 'approved' \
                 AND payload->'approvers' = '[\"person-1\"]' AND payload->>'approval_id' = '{id}'")).await, 1, "{action}");
             assert_eq!(lab.executor.called("/execute"), before + 1, "{action}: one approval starts it");
+            *lab.executor.dry_run.lock().expect("dry run") = None;
         }
     }
 
@@ -902,12 +916,16 @@ agent_tests! {
         lab.settle().await;
         assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, &format!("payload->>'kind' = 'undo_rehearsal' \
             AND payload->>'resource_ref' = '{APP_IN_CLUSTER}'")).await, 1);
+        *lab.executor.rollback.lock().expect("rollback") =
+            Some((200, json!({"status": "rolled_back", "work": "/operations/1?s=signature"})));
         lab.decide_all("approve").await;
         lab.app_shows(4, "");
         let mut lab = lab;
         lab.runtime.clock_offset_s = 700;
         lab.settle().await;
         assert_eq!(lab.executor.called("/rollback"), 1, "the test takes its own change back");
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_event WHERE payload::text LIKE '%signature%'").await, "0");
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state WHERE value::text LIKE '%signature%'").await, "0");
         lab.app_shows(2, "");
         lab.runtime.clock_offset_s = 710;
         lab.settle().await;

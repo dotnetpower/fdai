@@ -2,7 +2,7 @@
 title: SRE 기초(SRE foundations)
 description: FDAI가 자동화하는 핵심 SRE 기능과 각 기능이 컨트롤 루프, 에이전트, 세 가지 운영 영역에 어떻게 연결되는지 알아봅니다.
 translation_of: sre-foundations.md
-translation_source_sha: ce12a2be97173ef9e32bebc24c99647fc03b480a
+translation_source_sha: 91e005a27654e6fba7276ba8ef24ac63dd5d73dd
 translation_revised: 2026-12-31
 sidebar:
   order: 1
@@ -93,7 +93,7 @@ T2 결과도 관찰 모드에 머물 수 있습니다.
 request**로 전달되므로 검토, 승인, 롤백 기록을 Git에서 그대로 활용합니다.
 
 예시: IaC pull request가 public-egress 규칙을 제안 -> 안전성 검토가 고위험으로 판정 ->
-Teams로 승인 카드 도착 -> 승인 -> 병합 정책이나 권한 있는 승인자가 전달 완료 -> FDAI가
+콘솔에 승인 요청 표시 -> 승인 -> 병합 정책이나 권한 있는 승인자가 전달 완료 -> FDAI가
 감사 기록 생성.
 
 ## 용량, 성능, 비용

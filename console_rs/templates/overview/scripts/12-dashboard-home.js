@@ -92,7 +92,7 @@
         places.forEach((names, where) => {
           const top = [...names].slice(0, 2).join(", ");
           add(`pkg:${where}`, "pkg",
-            where === "container-image" ? ["컨테이너 이미지의 취약한 패키지", "Vulnerable packages in container images"] : [`${where} 저장소의 취약한 패키지`, `Vulnerable packages in the ${where} repository`],
+            where === "container-image" ? ["컨테이너 이미지의 취약한 패키지", "Vulnerable packages in container images"] : where === "running-service" ? ["실행 중인 서비스의 취약한 패키지", "Vulnerable packages in running services"] : [`${where} 저장소의 취약한 패키지`, `Vulnerable packages in the ${where} repository`],
             [`${top}부터 업데이트하세요`, `Update ${top} first`], null, names.size);
         });
         return [...found.values()];
@@ -145,12 +145,17 @@
       function ovWatchSummary(controls, live, stateOf) {
         const now = new Map((live.controls || []).map((c) => [c.control_id, c]));
         const list = controls.map((c) => ({ ...c, state: stateOf(now.get(c.id)), violated: now.get(c.id)?.evaluation_status === "violated" }));
-        const of = (state) => list.filter((c) => c.state === state);
+        const of = (state) => list.filter((c) => c.state === state), watchOf = (c) => now.get(c.id)?.watch;
+        // A check that sees nothing can still have an old alert. Both are said.
+        const off = list.filter((c) => watchOf(c) === "gap");
         return {
           total: list.length,
-          n: Object.fromEntries(["ok", "hit", "off", "set", "none", ""].map((state) => [state || "unknown", of(state).length])),
+          n: Object.fromEntries(["ok", "hit", "check", ""].map((state) => [state || "unknown", of(state).length]).concat([["off", off.length]])),
+          detecting: list.filter((c) => ["on", "tune", "part"].includes(watchOf(c))).length,
+          // A check with an open alert is counted there, also while it waits for its first check.
+          checking: list.filter((c) => watchOf(c) === "check").length,
           hits: of("hit"),
-          off: of("off"),
+          off,
           causes: live.console_summary?.causes || [],
           partSeen: (live.console_summary?.notes || []).some((note) => note.code === "activity_log_direct_read_scoped"),
         };
@@ -257,7 +262,7 @@
             read("/api/v1/governance/mandatory-controls"), read("/api/v1/operations/mandatory-monitoring-readiness"),
           ]);
           // Without an answer of the collector the states are not known.
-          if (!live.console_summary || live.live_observer_connected === false) throw new Error("not_connected");
+          if (!live.console_summary || (live.live_observer_connected === false && !live.first_check_running)) throw new Error("not_connected");
           return ovWatchSummary(list.controls, live, watchStateOf);
         };
         const scope = sub === "all" ? "" : `?subscription=${encodeURIComponent(sub)}`;
@@ -346,8 +351,8 @@
         });
         if (off.length) {
           watch.push({
-            kind: "watch", key: "watch:off", rank: -1, off, tone: "high", badge: ovTx("중단", "Off"),
-            title: ovTx(`지금 지켜보지 못하는 관제 · ${off.length.toLocaleString()}가지`, `Checks that are not watching now · ${off.length.toLocaleString()}`),
+            kind: "watch", key: "watch:off", rank: -1, off, tone: "high", badge: ovTx("못 봄", "Unseen"),
+            title: ovTx(`지금 탐지하지 못하는 관제 · ${off.length.toLocaleString()}가지`, `Checks that detect nothing now · ${off.length.toLocaleString()}`),
             place: ovNames(off.map(ovWatchTitle), true),
           });
         }
@@ -515,16 +520,10 @@
         }
         if (work.off) {
           const names = new Map(work.off.map((check) => [check.id, ovWatchTitle(check)]));
-          const blocked = causes.map((cause) => [cause, cause.controls.filter((id) => names.has(id))]).filter(([cause, ids]) => ids.length && /silence|disabled/.test(cause.code));
+          const blocked = causes.map((cause) => [cause, (cause.gaps || []).filter((id) => names.has(id))]).filter(([, ids]) => ids.length);
           const told = new Set(blocked.flatMap(([, ids]) => ids));
           const list = (ids) => ids.map((id) => ({ name: names.get(id), href: link(id) }));
           const rest = [...names.keys()].filter((id) => !told.has(id));
-          const entra = blocked.some(([cause]) => /_(auditlogs|signinlogs|aad)/.test(cause.code));
-          const activity = blocked.find(([cause]) => cause.code === "telemetry_silence_azureactivity");
-          const turnOn = activity
-            ? [{ label: ovTx(`활동 로그 연결하기 (관제 ${activity[1].length}가지)`, `Connect the activity log (${ovAmount(activity[1].length, "check")})`), href: link("setup:activity") }]
-            : blocked.some(([cause]) => /silence/.test(cause.code))
-            ? [{ label: ovTx("필요한 기록 켜기", "Turn on the logs"), href: link(entra ? "setup:entra" : "setup:resources") }] : [];
           return window.FdaiParts.drawer.open({
             title: work.title,
             badge: { text: work.badge, tone: "sre" },
@@ -534,7 +533,7 @@
               ...blocked.map(([cause, ids]) => ({ title: ovTx(cause.title_ko, cause.title_en), count: ovTx(`${ids.length}가지`, String(ids.length)), text: why(cause), list: list(ids) })),
               ...(rest.length ? [{ title: ovTx("이유를 확인할 관제", "Checks without a known reason"), count: ovTx(`${rest.length}가지`, String(rest.length)), list: list(rest) }] : []),
             ],
-            next: { steps: [], links: [...turnOn, all] },
+            next: { steps: [], links: [{ label: ovTx("부족한 설정 켜기", "Turn on what is missing"), href: "/operations/detection-readiness" }, all] },
             context,
           }, trigger);
         }
@@ -648,7 +647,7 @@
         window.addEventListener("fdai:locale-change", () => { if (liveDashData) renderDashboardTodo(liveDashData); });
       }
 
-      /** The first figure: how many checks watch without a finding, and why the others do not count. */
+      /** The first figure: how many checks can find something now, and what waits. */
       function drawWatchTile(panel) {
         const tile = panel.querySelector('[data-ov-tile="watch"]');
         if (!tile) return;
@@ -662,9 +661,14 @@
           foot.textContent = watch === null ? ovTx("상태를 확인하고 있습니다", "Checking the state") : ovTx("관제 서비스가 답하지 않았습니다", "The monitoring service did not answer");
           return;
         }
-        value.replaceChildren(createEl("small", "", ovTx("정상 ", "Running ")), String(watch.n.ok), createEl("small", "", ` / ${watch.total}`));
+        if (watch.checking && !watch.detecting) {
+          value.textContent = ovTx("확인 중", "Checking");
+          foot.textContent = ovTx(`관제 서비스가 방금 다시 시작해 ${watch.total}개 중 ${watch.checking}개를 확인하고 있습니다`, `The monitoring service has just started and is checking ${watch.checking} of ${watch.total}`);
+          return;
+        }
+        value.replaceChildren(createEl("small", "", ovTx("탐지 중 ", "Detecting ")), String(watch.detecting), createEl("small", "", ` / ${watch.total}`));
         const parts = WATCH.filter(([state]) => state !== "ok" && watch.n[state || "unknown"]).map(([state, name]) => `${ovSay(name)} ${watch.n[state || "unknown"]}`.replace(/ /g, "\u00a0"));
-        foot.textContent = parts.join(" · ") || ovTx("모두 지켜보고 있습니다", "All of them are watching");
+        foot.textContent = parts.join(" · ") || ovTx("확인할 이상이 없습니다", "Nothing to check");
       }
 
       /** One list of what needs a person now: incidents, requests that end today, critical alerts and rules. */

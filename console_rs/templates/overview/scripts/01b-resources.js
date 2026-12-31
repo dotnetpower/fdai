@@ -241,7 +241,7 @@
         ];
         const next = (text) => ({ text, links });
         const agent = ovResAgentSection(r, refs);
-        return window.FdaiParts.drawer.open({
+        const opened = window.FdaiParts.drawer.open({
           id,
           title: name,
           badge: { text: ovResStateText(r), tone: st.tone },
@@ -276,6 +276,9 @@
             };
           },
         }, trigger);
+        resMap.picking += 1; // a slower answer must not replace this resource
+        ovResMarkPicked(id);
+        return opened;
       }
 
       /* ---- Data of the screen: the page of the list, the groups of the map, the problems ---- */
@@ -368,7 +371,7 @@
         chip.setAttribute("aria-haspopup", "dialog");
         chip.setAttribute("data-res-select", r.id);
         const ico = createEl("img", "ov-az-ico");
-        ico.src = safeRouteHref(r.icon, "/azure-icons/monitor.svg");
+        ico.src = safeRouteHref(r.icon, "/azure-icons/resource-graph.svg");
         ico.alt = "";
         const copy = createEl("span", "ov-res-chip-copy");
         const name = createEl("span", "ov-res-chip-name", r.name || r.id);
@@ -428,6 +431,8 @@
         const chev = createEl("i", "fp-chev");
         chev.setAttribute("aria-hidden", "true");
         left.append(chev, ico, title);
+        const subs = (band.scopes || []).map((s) => window.FdaiParts.where.subscription(s)).filter(Boolean);
+        if (subs.length) left.append(createEl("span", "fp-count", subs.length > 2 ? ovResTx(`${subs[0]} 외 ${fmtNum(subs.length - 1)}개 구독`, `${subs[0]} and ${fmtNum(subs.length - 1)} more subscriptions`) : subs.join(", ")));
         const right = createEl("span", "ov-res-band-end");
         if (band.problems) right.append(window.FdaiParts.badge(ovResTx(`문제 ${fmtNum(band.problems)}개`, `${fmtNum(band.problems)} ${band.problems === 1 ? "problem" : "problems"}`), "sre"));
         right.append(createEl("span", "fp-count", ovResCount(band.count)));
@@ -548,7 +553,7 @@
           tile.setAttribute("data-ut-body", [ovResTypeText(r), resState.lens === "resource" ? "" : ovResLensCell(r)].filter(Boolean).join(" · "));
           tile.setAttribute("data-ut-meta", ovResGroup(r));
           const ico = createEl("img", "ov-az-ico-lg");
-          ico.src = safeRouteHref(r.icon, "/azure-icons/monitor.svg");
+          ico.src = safeRouteHref(r.icon, "/azure-icons/resource-graph.svg");
           ico.alt = "";
           tile.append(ico, createEl("span", "ov-hex-tile-name", r.name || r.id), ovResDot(r));
           stage.append(tile);
@@ -695,6 +700,55 @@
         host.replaceChildren(...rows);
       }
 
+      /** The numbers to look at first. A number that was not read says so. */
+      function ovResDrawFigures(waiting) {
+        const host = document.getElementById("ovResFigures");
+        if (host.hidden) return;
+        if (!liveResState.active) return void host.replaceChildren(...(waiting ? [window.FdaiParts.loading(3)] : []));
+        const c = liveResState.statusCounts || {};
+        const [failed, security] = [Number(c.sre) || 0, Number(c.sec) || 0];
+        const known = typeof c.sre === "number" || typeof c.sec === "number";
+        const only = (status) => () => {
+          resState.status = status;
+          syncQuickStatusButtons();
+          syncResFiltersToUrl();
+          triggerLiveResourceRefresh(true);
+          document.getElementById("ovResourceWorkbench").scrollIntoView({ block: "start", behavior: "smooth" });
+        };
+        const unit = ovResTx("개", "");
+        host.replaceChildren(window.FdaiParts.figures([
+          {
+            label: ovResTx("문제", "Problems"), value: known ? failed + security : null, unit, alert: failed + security > 0,
+            note: ovResTx(`작업 실패, 저하 ${fmtNum(failed)} · 보안 이상 ${fmtNum(security)}`, `Failed or degraded ${fmtNum(failed)} · security ${fmtNum(security)}`),
+            onOpen: failed && !security ? only("sre") : security && !failed ? only("sec") : undefined,
+          },
+          { label: ovResTx("중지됨", "Stopped"), value: c.stopped, unit, note: c.stopped ? ovResTx("의도한 중지인지 확인하세요", "Check that it was on purpose") : "", onOpen: c.stopped ? only("stopped") : undefined },
+          { label: ovResTx("상태 미수집", "State not collected"), value: c.uncollected, unit, note: ovResTx("정상으로 세지 않습니다", "Not counted as normal"), onOpen: c.uncollected ? only("uncollected") : undefined },
+          { label: ovResTx("전체", "All"), value: c.all, unit, note: liveResState.lastObservedAt ? ovResTx(`마지막 변경 ${ovHumanize.timestamp(liveResState.lastObservedAt)}`, `Last change ${ovHumanize.timestamp(liveResState.lastObservedAt)}`) : "", onOpen: only("all") },
+        ]));
+      }
+
+      /** Page numbers: the first, the last, and the neighbours of the current one. */
+      function ovResDrawPages(page, pages) {
+        const near = [1, page - 1, page, page + 1, pages].filter((n, i, all) => n >= 1 && n <= pages && all.indexOf(n) === i);
+        const nodes = [];
+        near.forEach((n, i) => {
+          if (i && n - near[i - 1] > 1) nodes.push(createEl("span", "", "…"));
+          const b = createEl("button", "cs-btn", fmtNum(n));
+          b.type = "button";
+          b.setAttribute("aria-label", ovResTx(`${fmtNum(n)}쪽`, `Page ${fmtNum(n)}`));
+          if (n === page) b.setAttribute("aria-current", "page");
+          b.addEventListener("click", () => {
+            if (n === page) return;
+            liveResState.offset = (n - 1) * liveResState.limit;
+            syncResFiltersToUrl();
+            hydrateActivePanel("resources", { force: true });
+          });
+          nodes.push(b);
+        });
+        document.getElementById("ovResPages").replaceChildren(...nodes);
+      }
+
       let resAnswered = false;
 
       function renderResourceViews(liveReason, isWaiting) {
@@ -705,24 +759,30 @@
           const parts = window.FdaiParts;
           const measured = liveResState.active;
           const items = activeResourceList();
-          const view = ["hex", "list"].includes(resState.view) ? resState.view : "cluster";
+          const view = ["hex", "cluster"].includes(resState.view) ? resState.view : "list";
           const total = liveResState.filteredCount;
           const bands = ovResAllBands();
           document.getElementById("ovResResultSummary").textContent = !measured ? "" : view === "cluster"
             ? ovResTx(`${fmtNum(total)}개 · 리소스 그룹 ${fmtNum(bands.filter((b) => b.name).length)}개`, `${fmtNum(total)} in ${fmtNum(bands.filter((b) => b.name).length)} resource groups`)
             : ovResTx(`${fmtNum(total)}개`, fmtNum(total));
 
+          const onMap = ovResDrawMode();
+          // Without an answer the list alone says what went wrong.
+          if (!measured && !waiting) ["ovResFigures", "ovResProblemCard"].forEach((id) => { document.getElementById(id).hidden = true; });
+          ovResDrawFigures(waiting);
           const pager = document.getElementById("ovResPager");
           const pages = Math.max(1, Math.ceil(total / liveResState.limit));
-          pager.hidden = !measured || view === "cluster" || pages < 2;
-          document.getElementById("ovResPageMeta").textContent = `${Math.floor(liveResState.offset / liveResState.limit) + 1} / ${pages}`;
+          pager.hidden = !measured || onMap || view === "cluster" || pages < 2;
+          const [from, to] = [liveResState.offset + 1, Math.min(total, liveResState.offset + liveResState.limit)];
+          document.getElementById("ovResPageMeta").textContent = ovResTx(`표시 ${fmtNum(from)}–${fmtNum(to)} / 전체 ${fmtNum(total)}개`, `${fmtNum(from)}–${fmtNum(to)} of ${fmtNum(total)}`);
+          ovResDrawPages(Math.floor(liveResState.offset / liveResState.limit) + 1, pages);
           document.getElementById("ovResPrevBtn").disabled = !measured || liveResState.offset <= 0;
           document.getElementById("ovResNextBtn").disabled = !measured || liveResState.offset + liveResState.limit >= total;
 
           const lens = document.getElementById("ovResLens");
           if (lens.value !== resState.lens) lens.value = resState.lens;
           const note = document.getElementById("ovResLensNote");
-          note.textContent = !measured || !["serving", "availability"].includes(resState.lens) ? "" : resState.lens === "serving"
+          note.textContent = !measured || onMap || !["serving", "availability"].includes(resState.lens) ? "" : resState.lens === "serving"
             ? ovResTx("서비스 응답은 아직 수집하지 않습니다.", "FDAI does not collect service responses yet.")
             : ovResTx("가용성은 중지된 리소스만 알 수 있습니다.", "Availability is known for stopped resources only.");
           note.hidden = !note.textContent;
@@ -730,30 +790,28 @@
           const panes = { cluster: "ovResClusterPane", hex: "ovResHexPane", list: "ovResListPane" };
           Object.entries(panes).forEach(([key, id]) => {
             const pane = document.getElementById(id);
-            pane.hidden = key !== view;
+            pane.hidden = onMap || key !== view;
             if (pane.hidden) pane.replaceChildren();
           });
-          document.getElementById("ovResTableTools").hidden = view !== "list";
-          const pane = document.getElementById(panes[view]);
-          if (!measured) {
+          document.getElementById("ovResTableTools").hidden = onMap || view !== "list";
+          const pane = document.getElementById(onMap ? "ovResStage" : panes[view]);
+          if (onMap && (!measured || !liveResState.totalCount)) { ovResMapStop(); resMap.sig = ""; document.getElementById("ovResSide").hidden = true; }
+          const isUnknown = measured && !resState.mode; // the last view of this person is still on its way
+          if (isUnknown) pane.replaceChildren(parts.loading(12));
+          else if (!measured) {
             const wait = () => (waiting ? parts.loading(12) : parts.state("unavailable", { text: liveReason, onRetry: () => hydrateActivePanel("resources", { force: true }) }));
             pane.replaceChildren(wait());
             document.getElementById("ovResProblems").replaceChildren(waiting ? parts.loading(4) : parts.state("unavailable", {}));
             document.getElementById("ovResCollection").replaceChildren(waiting ? parts.loading(2) : ovKvRow(parts.tx("상태", "State"), parts.tx("미측정", "Not measured")));
-          } else if (!total) pane.replaceChildren(ovResEmpty());
+          } else if (onMap && liveResState.totalCount) ovResDrawMap();
+          else if (!total) pane.replaceChildren(ovResEmpty());
           else if (view === "cluster") ovResDrawBands(pane);
           else if (view === "hex") ovResDrawHex(pane, items);
           else ovResDrawList(pane, items);
-          ovResDrawProblems();
+          if (!onMap) ovResDrawProblems();
           if (measured) ovResDrawCollection();
+          if (!onMap) ovResMarkPicked("");
         }));
-      }
-
-      function triggerLiveResourceRefresh(resetOffset) {
-        updateResActiveFilterChip();
-        if (resetOffset) liveResState.offset = 0;
-        if (resolveActivePanelId() === "resources") hydrateActivePanel("resources", { force: true });
-        else renderResourceViews();
       }
 
       document.getElementById("ovResourceWorkbench")?.addEventListener("click", (ev) => {
@@ -825,12 +883,12 @@
 
       document.querySelectorAll("[data-res-view]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const nextView = btn.getAttribute("data-res-view") || "cluster";
+          const nextView = btn.getAttribute("data-res-view") || "list";
           const sameView = resState.view === nextView;
           resState.view = nextView;
           saveOvViewPrefs({ resView: nextView });
           if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
-            window.FdaiUrlState.set({ view: nextView !== "cluster" ? nextView : null }, { push: !sameView });
+            window.FdaiUrlState.set({ view: nextView !== "list" ? nextView : null }, { push: !sameView });
           }
           document.querySelectorAll("[data-res-view]").forEach((b) => {
             const on = b === btn;
@@ -864,6 +922,7 @@
 
       function ovResSetAllBands(open) {
         ovResAllBands().forEach((b) => resBandOpen.set(ovResBandKey(b.name), open));
+        if (ovResOnMap()) ovResSetMode("classic");
         if (resState.view !== "cluster") document.querySelector('[data-res-view="cluster"]')?.click();
         else renderResourceViews();
         window.fdaiAnnounce?.(open ? ovResTx("리소스 그룹을 모두 펼쳤습니다.", "All groups are open.") : ovResTx("리소스 그룹을 모두 접었습니다.", "All groups are closed."));

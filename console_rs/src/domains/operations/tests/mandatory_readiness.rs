@@ -9,8 +9,8 @@ use crate::domains::operations::mandatory_fix_guide::{
     cause_guide, describe, Fix, ALERT_INTAKE_HREF, CAUSE_GUIDES, SCOPE_HREF,
 };
 use crate::domains::operations::mandatory_readiness_api::{
-    add_open_alerts, console_summary, fetch_core_readiness, offline_response, CoreServiceTokens,
-    CoreUnavailable,
+    add_open_alerts, array_of, checking_count, console_summary, fetch_core_readiness, live_response, watch_of, Watch,
+    offline_response, CoreServiceTokens, CoreUnavailable,
 };
 use crate::upstream::UpstreamClient;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -259,11 +259,11 @@ fn every_engine_advisory_code_has_a_place_to_fix_it() -> Result<(), String> {
             advisory.code
         );
     }
-    // No stale rows, apart from the two Console-only causes.
+    // No stale rows, apart from the causes that only the Console knows.
     for guide in CAUSE_GUIDES {
         assert!(
             codes.contains(guide.code)
-                || ["no_evidence_yet", "evaluation_abstained"].contains(&guide.code),
+                || ["no_evidence_yet", "evaluation_abstained", "no_budget_alert_yet"].contains(&guide.code),
             "{} is no longer emitted",
             guide.code
         );
@@ -275,7 +275,7 @@ fn every_engine_advisory_code_has_a_place_to_fix_it() -> Result<(), String> {
 fn fixes_follow_the_agreed_destinations() {
     for (code, fix) in [
         ("activity_log_coverage_gap", Fix::Scope),
-        ("telemetry_silence_azureactivity", Fix::Scope),
+        ("telemetry_silence_azureactivity", Fix::Setup("activity")),
         ("webhook_auth_not_configured", Fix::AlertIntake),
         ("alert_intake_event_hub_disconnected", Fix::AlertIntake),
         ("empty_allowed_key_callers", Fix::Setup("work")),
@@ -288,7 +288,6 @@ fn fixes_follow_the_agreed_destinations() {
     for code in [
         "policy_file_load_failed",
         "prereq_entra_p2_identity_protection",
-        "telemetry_silence_auditlogs",
     ] {
         assert!(
             matches!(
@@ -308,10 +307,17 @@ fn fixes_follow_the_agreed_destinations() {
         .as_str()
         .unwrap_or_default()
         .is_empty());
-    let entra = describe("telemetry_silence_auditlogs", &json!({}));
-    assert_eq!(entra["fix"]["href"], "https://entra.microsoft.com/");
+    for (code, setup) in [
+        ("telemetry_silence_auditlogs", "entra"),
+        ("telemetry_silence_appservicehttplogs", "resources"),
+        ("telemetry_silence_azureactivity", "activity"),
+        ("egress_paths_unwatched", "flow"),
+        ("telemetry_silence_unknowntable", ""),
+    ] {
+        assert_eq!(describe(code, &json!({}))["setup"], setup, "{code}");
+    }
     // Each link names a setting that the rules screen has.
-    let setups = include_str!("../../../../templates/governance/scripts/rules/08b-setup.js");
+    let setups = include_str!("../../../../templates/shared/monitoring-setup.js");
     for guide in CAUSE_GUIDES {
         if let Fix::Setup(id) = guide.fix {
             assert!(setups.contains(&format!("{{ id: \"{id}\"")), "{}", guide.code);
@@ -389,7 +395,7 @@ fn summary_counts_working_controls_and_ranks_causes_by_impact() {
     assert_eq!(
         summary["tiers"],
         json!([
-            {"tier": "core", "registered": 4, "working": 2, "with_conditions": 1},
+            {"tier": "core", "registered": 4, "working": 4, "with_conditions": 2},
             {"tier": "extended", "registered": 3, "working": 0, "with_conditions": 0},
         ])
     );
@@ -417,8 +423,79 @@ fn summary_counts_working_controls_and_ranks_causes_by_impact() {
         "No logs arrived in the last 24 hours: AuditLogs"
     );
     assert_eq!(causes[1]["fix"]["href"], "/governance/rules?tab=watch&item=setup:work");
+    let gaps: Vec<_> = causes.iter().map(|c| c["gaps"].as_array().map_or(0, Vec::len)).collect();
+    assert_eq!(gaps, [2, 0, 1, 0], "only missing records keep a control from seeing something");
     // A prerequisite that stops nothing is a note, not a cause.
     assert_eq!(summary["notes"].as_array().map(Vec::len), Some(1));
+}
+
+/// Every row is a state that a running service reported, and what it means for the operator.
+#[test]
+fn a_control_counts_as_detecting_whenever_it_can_find_something() {
+    let advisory = |code: &str, category: &str, severity: &str| json!({"code": code, "category": category, "severity": severity, "affected_controls": ["fdai.mon.al-01"]});
+    let list = advisory("empty_cicd_principals_allowlist", "allowlist_config", "warning");
+    let paths = advisory("egress_paths_unwatched", "telemetry_coverage", "warning");
+    let baseline = advisory("empty_actor_ip_baseline", "baseline_warmup", "warning");
+    let blocker = advisory("webhook_auth_not_configured", "alert_intake", "blocker");
+    for (state, judged, nothing_read, advisories, expected) in [
+        ("active", "compliant", false, vec![], Watch::On),
+        ("active_with_caveats", "violated", false, vec![], Watch::On),
+        ("needs_policy_configuration", "compliant", false, vec![&list], Watch::Tune),
+        ("needs_policy_configuration", "unobserved", false, vec![&list, &paths], Watch::Gap),
+        ("needs_policy_configuration", "compliant", false, vec![&list, &blocker], Watch::Gap),
+        ("warming_up", "compliant", false, vec![&baseline], Watch::Part),
+        ("warming_up", "abstained", false, vec![], Watch::Part),
+        ("warming_up", "abstained", true, vec![], Watch::Gap),
+        ("active_with_caveats", "abstained", false, vec![&paths], Watch::Part),
+        ("degraded_telemetry_silence", "compliant", false, vec![], Watch::Gap),
+        ("disabled_by_policy", "compliant", false, vec![], Watch::Gap),
+        ("unobserved", "unobserved", false, vec![], Watch::Gap),
+    ] {
+        let control = json!({"control_id": "fdai.mon.al-01", "tier": "core", "operational_state": state, "evaluation_status": judged, "nothing_read": nothing_read});
+        let report = json!({"controls": [control.clone()], "advisories": advisories});
+        assert_eq!(watch_of(&report, &control), expected, "{state} {judged} {nothing_read}");
+        let summary = console_summary(&report);
+        let gaps = array_of(&summary, "causes").iter().filter(|c| !array_of(c, "gaps").is_empty()).count();
+        assert_eq!(gaps > 0, expected == Watch::Gap, "each gap says why: {state} {judged} {summary}");
+        assert_eq!(live_response(report)["controls"][0]["watch"].is_string(), true);
+    }
+}
+
+#[test]
+fn the_cost_control_says_what_it_waits_for() {
+    let report = json!({"controls": [{"control_id": "fdai.mon.ex-06", "tier": "core", "operational_state": "unobserved", "evaluation_status": "unobserved"}], "advisories": []});
+    let summary = console_summary(&report);
+    assert_eq!(summary["causes"][0]["code"], "no_budget_alert_yet");
+    assert_eq!(summary["causes"][0]["fix"]["href"], ALERT_INTAKE_HREF);
+}
+
+#[test]
+fn a_service_that_just_started_reads_as_checking_and_not_as_stopped() -> Result<(), String> {
+    let report = |first_check_running| {
+        let context = MandatoryMonitoringRuntimeContext {
+            observer_enabled: true,
+            scheduler_enabled: true,
+            first_check_running,
+            ..MandatoryMonitoringRuntimeContext::default()
+        };
+        serde_json::to_value(evaluate_mandatory_monitoring_readiness(&MandatoryMonitoringPolicy::default(), &context))
+            .map_err(|e| e.to_string())
+    };
+    let waiting = |code: &Value| code == "no_evidence_yet" || code == "collector_feed_unobserved";
+    let started = live_response(report(true)?);
+    let states = |body: &Value, state: &str| array_of(body, "controls").iter().filter(|c| c["operational_state"] == state).count();
+    let checking = states(&started, "first_check");
+    assert!(checking > 0 && states(&started, "unobserved") == 0, "{checking}");
+    let waits = array_of(&started, "controls").iter().filter(|c| c["watch"] == "check").count();
+    assert!(waits >= checking && waits == checking_count(&report(true)?), "{waits}");
+    assert!(!array_of(&started, "controls").iter().any(|c| c["watch"] == "gap"), "nothing is missing before the first check");
+    for list in ["causes", "notes"] {
+        assert!(!array_of(&started["console_summary"], list).iter().any(|c| waiting(&c["code"])), "{list}");
+    }
+    let settled = live_response(report(false)?);
+    assert_eq!((states(&settled, "first_check"), checking_count(&report(false)?)), (0, 0));
+    assert!(array_of(&settled["console_summary"], "causes").iter().any(|c| waiting(&c["code"])));
+    Ok(())
 }
 
 #[test]

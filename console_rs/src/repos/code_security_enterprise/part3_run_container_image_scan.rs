@@ -6,292 +6,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// Runs Pure-Rust 0-CVE Deep Container Image Security Analysis (`fdai-code-analyzer scan-image`)
-/// against a local Docker tar, OCI multi-arch layout, Docker daemon image, or ACR Registry v2 image,
-/// persisting findings, SBOM components, Ghost Secrets, Binary Reachability, and Base-Image Fix Groups.
-pub async fn run_container_image_scan(
-    db: &DbHandle,
-    repo_root: &Path,
-    req: &ScanContainerImageRequest,
-) -> Result<Value, String> {
-    let started = Instant::now();
-    let target = sanitize_container_image_target(&req.image_target)?;
-    let repo_id = req
-        .repo_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("container-image");
-    if !is_safe_identifier(repo_id) {
-        return Err(String::from("invalid_repo_id"));
-    }
-    ensure_vulnerability_list(repo_root).await;
-    let _permit = code_scan_semaphore()
-        .try_acquire()
-        .map_err(|_| String::from("scan_capacity_busy"))?;
-    let (bin_path, _) = resolve_fdai_code_analyzer_binary(repo_root)
-        .ok_or_else(|| String::from("fdai_code_analyzer_not_installed"))?;
-
-    let (_, policy_val) = fetch_policy(db).await;
-    let forbidden_licenses: Vec<String> = policy_val
-        .get("forbidden_licenses")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_else(default_forbidden_licenses);
-
-    let mut cmd = Command::new(&bin_path);
-    cmd.arg("scan-image").arg("--format").arg("sarif");
-    if !forbidden_licenses.is_empty() {
-        cmd.arg("--forbidden-licenses")
-            .arg(forbidden_licenses.join(","));
-    }
-    if let Some(osv_dir) = resolve_offline_osv_db_dir() {
-        cmd.arg("--osv-db").arg(&osv_dir);
-    }
-    cmd.arg("--").arg(&target).kill_on_drop(true);
-    super::analyzer_lane::pass_saved_settings(&mut cmd);
-
-    let out = tokio::time::timeout(Duration::from_secs(90), cmd.output())
-        .await
-        .map_err(|_| String::from("image_scan_timeout"))?
-        .map_err(|_| String::from("image_scan_exec_failed"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("image_scan_failed:{}", stderr.trim()));
-    }
-    if out.stdout.len() > MAX_ANALYZER_OUTPUT_BYTES {
-        return Err(String::from("image_scan_output_too_large"));
-    }
-    let sarif_text =
-        String::from_utf8(out.stdout).map_err(|_| String::from("image_scan_utf8_error"))?;
-    let mut sarif_doc: Value =
-        serde_json::from_str(&sarif_text).map_err(|_| String::from("image_scan_invalid_sarif"))?;
-
-    let inv_props = sarif_doc
-        .pointer("/runs/0/invocations/0/properties")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let sbom_rows: Vec<Value> = inv_props
-        .get("sbomComponents")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().take(MAX_SBOM_COMPONENTS).cloned().collect())
-        .unwrap_or_default();
-    let coverage_limits: Vec<Value> = sarif_doc
-        .pointer("/runs/0/invocations/0/toolExecutionNotifications")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-
-    let lists_on_the_way = fetch_missing_lists(repo_root, &coverage_limits);
-
-    let commit_sha = deterministic_hex_digest(&[repo_id, &target])
-        .chars()
-        .take(12)
-        .collect::<String>();
-    let left_out = super::image_results::keep_worst_once(&mut sarif_doc, MAX_SCAN_ISSUES);
-    let parsed =
-        parse_sarif_2_1_0(&sarif_doc.to_string(), repo_id, &commit_sha, MAX_SCAN_ISSUES)?;
-    let not_listed = left_out + parsed.rejected_count;
-    let workloads = fetch_live_ontology_workloads(db).await;
-    let reach_repo = evaluate_code_to_cloud_reachability(repo_id, Some(&target), &workloads);
-
-    let mut issues_json: Vec<Value> = Vec::new();
-    let mut curr_fps: Vec<String> = Vec::new();
-    for f in parsed.findings {
-        let mut item = f.to_json("live-scan");
-        let reach =
-            evaluate_code_to_cloud_reachability(repo_id, f.package_name.as_deref(), &workloads);
-        let prio = compute_enterprise_priority(&f.severity, &f.confidence, f.known_exploited, None, &reach);
-        let code_reach = f.code_reachability.as_deref().unwrap_or("");
-        let (score_tier, adj_score, adj_rationale, _) =
-            apply_code_reachability_priority(&prio, code_reach);
-        if let Value::Object(ref mut map) = item {
-            let (adj_prio, adj_due) = super::advisory_facts::deadline(map, score_tier);
-            map.insert("priority".to_string(), json!(adj_prio));
-            map.insert("enterprise_priority".to_string(), json!(adj_prio));
-            map.insert("sla_due_days".to_string(), json!(adj_due));
-            map.insert("risk_score_100".to_string(), json!(adj_score));
-            map.insert("priority_rationale".to_string(), json!(adj_rationale));
-            map.insert("image_target".to_string(), json!(&target));
-            map.insert(
-                "reachability".to_string(),
-                json!({
-                    "deployed": reach.deployed,
-                    "internet_exposed": reach.internet_exposed,
-                    "waf_mitigated": reach.waf_mitigated,
-                    "matched_workloads": reach.matched_workloads,
-                    "exposure_label": reach.exposure_label,
-                    "unless_guards": reach.unless_guards
-                }),
-            );
-        }
-        super::image_results::own_identity(&mut item);
-        curr_fps.push(item["fingerprint"].as_str().unwrap_or("").to_string());
-        issues_json.push(item);
-    }
-
-    let run_id = format!("imgscan-{}-{}", repo_id, now_epoch_ms());
-    let prev_fps = fetch_latest_run_fingerprints(db, repo_id, &format!("image:{target}")).await;
-    let lane = ScannerLaneStatus {
-        scanner_id: String::from("fdai-image-scanner"),
-        installed: true,
-        succeeded: true,
-        findings_count: issues_json.len(),
-        reason_code: None,
-    };
-    let diff_cov = compute_scan_diff_and_coverage(&prev_fps, &curr_fps, &[lane]);
-    let duration_ms = started.elapsed().as_millis() as i64;
-    let osv_loaded = inv_props
-        .get("osvDbLoaded")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let coverage_complete = osv_loaded && coverage_limits.is_empty() && not_listed == 0;
-    let coverage_receipt = json!({
-        "coverage_complete": coverage_complete,
-        "image_target": target,
-        "source_kind": inv_props.get("sourceKind"),
-        "platforms_scanned": inv_props.get("platformsScanned"),
-        "total_layers_scanned": inv_props.get("totalLayersScanned"),
-        "elf_binaries_analyzed": inv_props.get("elfBinariesAnalyzed"),
-        "ghost_secrets_count": inv_props.get("ghostSecretsCount"),
-        "library_name_matches_count": inv_props.get("libraryNameMatchesCount"),
-        "library_name_matches": inv_props.get("libraryNameMatches"),
-        "entrypoint_reachable_vulns": inv_props.get("entrypointReachableVulns"),
-        "installed_unused_vulns": inv_props.get("installedUnusedVulns"),
-        "base_image_fix_groups": inv_props.get("baseImageFixGroups"),
-        "acr_gap": inv_props.get("acrGap"),
-        "analyzer_coverage_limits": &coverage_limits,
-        "vulnerability_lists_on_the_way": lists_on_the_way,
-        "truncated_findings_count": not_listed,
-        "osv_db": read_osv_db_freshness(),
-        "lanes": [{
-            "scanner_id": "fdai-image-scanner",
-            "installed": true,
-            "succeeded": true,
-            "findings_count": issues_json.len(),
-            "reason_code": Value::Null
-        }]
-    });
-    let diff_summary = json!({
-        "new_count": diff_cov.new_count,
-        "fixed_count": diff_cov.fixed_count,
-        "persisting_count": diff_cov.persisting_count
-    });
-    let prepared_digest = deterministic_hex_digest(&[repo_id, &target, &run_id]);
-    let reg_req = RegisterRepoRequest {
-        repo_id: repo_id.to_string(),
-        display_name: Some(repo_id.to_string()),
-        scm_provider: Some(String::from("oci")),
-        remote_url: None,
-        local_path: None,
-        default_branch: Some(String::from("main")),
-        exposure_tier: Some(String::from("internal")),
-        codeowners: None,
-        schedule_cron: None,
-    };
-    let _ = register_repository(db, &reg_req).await;
-
-    let actor = req
-        .actor_oid
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("operator");
-    let run_sql = format!(
-        "INSERT INTO code_security_scan_run \
-         (run_id, repo_id, commit_sha, git_ref, trigger_kind, status, prepared_digest, \
-          coverage_complete, coverage_receipt, diff_summary, issues_count, sbom_count, \
-          secrets_count, issues_json, duration_ms, actor_oid, started_at, completed_at) \
-         VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}::jsonb, {}::jsonb, {}, {}, {}, {}::jsonb, {}, {}, NOW(), NOW());",
-        pg_quote_literal(&run_id),
-        pg_quote_literal(repo_id),
-        pg_quote_literal(&commit_sha),
-        pg_quote_literal(&target),
-        pg_quote_literal(if actor == IMAGE_SCHEDULE_ACTOR { "schedule" } else { "manual" }),
-        pg_quote_literal(if coverage_complete { "completed" } else { "partial" }),
-        pg_quote_literal(&prepared_digest),
-        if coverage_complete { "TRUE" } else { "FALSE" },
-        pg_quote_literal(&coverage_receipt.to_string()),
-        pg_quote_literal(&diff_summary.to_string()),
-        issues_json.len(),
-        sbom_rows.len(),
-        inv_props.get("ghostSecretsCount").and_then(Value::as_u64).unwrap_or(0),
-        pg_quote_literal(&serde_json::to_string(&issues_json).unwrap_or_else(|_| "[]".into())),
-        duration_ms,
-        pg_quote_literal(actor),
-    );
-    db.execute_code_security_dml(&run_sql).await?;
-
-    for comp in &sbom_rows {
-        let purl = comp.get("purl").and_then(Value::as_str).unwrap_or("");
-        if purl.is_empty() {
-            continue;
-        }
-        let name = comp.get("name").and_then(Value::as_str).unwrap_or("");
-        let version = comp.get("version").and_then(Value::as_str).unwrap_or("");
-        let eco = comp
-            .get("ecosystem")
-            .and_then(Value::as_str)
-            .unwrap_or("oci");
-        let lic = comp
-            .get("license_spdx")
-            .and_then(Value::as_str)
-            .unwrap_or("UNKNOWN");
-        let forb = comp
-            .get("license_forbidden")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let direct = comp.get("direct").and_then(Value::as_bool).unwrap_or(true);
-        // Without a list for its kind, nobody knows whether a package has a vulnerability.
-        let vex = match comp.get("vex_status").and_then(Value::as_str).unwrap_or("not_affected") {
-            "not_affected" if !super::unchecked_images::was_compared(comp, &coverage_limits) => "under_investigation",
-            status => status,
-        };
-        let vulns = dedupe_json_string_array(
-            comp.get("vulnerability_ids")
-                .cloned()
-                .unwrap_or_else(|| json!([])),
-        );
-        let dw = dedupe_json_string_array(json!(reach_repo.matched_workloads));
-        let sbom_sql = format!(
-            "INSERT INTO code_security_sbom_component \
-             (run_id, repo_id, purl, name, version, ecosystem, license_spdx, license_forbidden, \
-              direct, vex_status, vulnerability_ids, deployed_workloads, observed_at) \
-             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}::jsonb, {}::jsonb, NOW());",
-            pg_quote_literal(&run_id),
-            pg_quote_literal(repo_id),
-            pg_quote_literal(purl),
-            pg_quote_literal(name),
-            pg_quote_literal(version),
-            pg_quote_literal(eco),
-            pg_quote_literal(lic),
-            if forb { "TRUE" } else { "FALSE" },
-            if direct { "TRUE" } else { "FALSE" },
-            pg_quote_literal(vex),
-            pg_quote_literal(&vulns.to_string()),
-            pg_quote_literal(&dw.to_string()),
-        );
-        let _ = db.execute_code_security_dml(&sbom_sql).await;
-    }
-
-    Ok(json!({
-        "run_id": run_id,
-        "repo_id": repo_id,
-        "image_target": target,
-        "status": if coverage_complete { "completed" } else { "partial" },
-        "issues_count": issues_json.len(),
-        "sbom_count": sbom_rows.len(),
-        "duration_ms": duration_ms,
-        "coverage_receipt": coverage_receipt,
-        "diff_summary": diff_summary
-    }))
-}
-
 /// Records an audited Triage adjudication (`triaged`, `in_progress`, `fix_claimed`, `false_positive`,
 /// `accepted_risk` with mandatory future TTL, or `reopen`).
 pub async fn record_adjudication(
@@ -908,7 +622,8 @@ fn run_source(receipt: &Value) -> String {
 
 /// Newest scan runs. The issue list is read only for the runs that
 /// [`merge_latest_scan_run_issues`] uses: the newest one per repository and source. Those come along
-/// however old they are, so many checks of one image never hide what another one still has.
+/// however old they are, so many checks of one image never hide what another one still has. The images and
+/// machines that FDAI reads by itself come last, so they never push out what a person registered.
 pub(crate) const SCAN_RUNS_SQL: &str = concat!(
     "SELECT run_id, repo_id, commit_sha, git_ref, \
      trigger_kind, status, prepared_digest, coverage_complete, coverage_receipt::text, \
@@ -916,23 +631,23 @@ pub(crate) const SCAN_RUNS_SQL: &str = concat!(
      CASE WHEN of_source = 1 THEN issues_json::text ELSE '[]' END, \
      duration_ms, actor_oid, \
      to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-     FROM (SELECT *, row_number() OVER (ORDER BY started_at DESC) AS of_all, \
+     FROM (SELECT * FROM (SELECT *, row_number() OVER (ORDER BY started_at DESC) AS of_all, \
          row_number() OVER (PARTITION BY lower(repo_id), ",
     run_source_sql!(),
     " \
          ORDER BY started_at DESC) AS of_source FROM code_security_scan_run) runs \
-     WHERE of_all <= 25 OR of_source = 1 ORDER BY started_at DESC LIMIT 125"
+     WHERE of_all <= 25 OR of_source = 1 ORDER BY repo_id = 'running-service', started_at DESC LIMIT 125) kept ORDER BY started_at DESC"
 );
 
 /// What [`SCAN_RUNS_SQL`] and the ten state entries of pushed scans leave out: images and repositories,
 /// their issues, and the issues that the read runs did not store themselves.
 pub(crate) const LEFT_OUT_SQL: &str = concat!(
-    "WITH runs AS (SELECT started_at, issues_count, coverage_receipt->'truncated_findings_count' AS cut, \
+    "WITH runs AS (SELECT repo_id, started_at, issues_count, coverage_receipt->'truncated_findings_count' AS cut, \
          row_number() OVER (ORDER BY started_at DESC) AS of_all, \
          row_number() OVER (PARTITION BY lower(repo_id), ",
     run_source_sql!(),
     " ORDER BY started_at DESC) AS of_source FROM code_security_scan_run), \
-     listed AS (SELECT *, row_number() OVER (ORDER BY started_at DESC) AS place FROM runs \
+     listed AS (SELECT *, row_number() OVER (ORDER BY repo_id = 'running-service', started_at DESC) AS place FROM runs \
          WHERE of_all <= 25 OR of_source = 1), \
      pushed AS (SELECT split_part(key, ':', 3) AS repo, value::jsonb->'issues' AS issues, \
          row_number() OVER (ORDER BY updated_at DESC) AS place FROM state_kv \
@@ -954,7 +669,7 @@ pub(crate) const NEWEST_RUNS_SQL: &str = concat!(
     run_source_sql!(),
     ") repo_id, issues_json, started_at FROM code_security_scan_run ORDER BY lower(repo_id), ",
     run_source_sql!(),
-    ", started_at DESC) newest ORDER BY started_at DESC LIMIT 125"
+    ", started_at DESC) newest ORDER BY repo_id = 'running-service', started_at DESC LIMIT 125"
 );
 
 /// The runs of [`NEWEST_RUNS_SQL`] as `(repository, time, issues)`.

@@ -98,7 +98,7 @@ fn a_repeated_write_is_judged_once_and_every_change_again() {
         ev.public_network_access = access.to_string();
         ev.is_new_resource = new;
         let mut events = [ev];
-        known.mark_repeats(&mut events, &none);
+        let _ = known.mark_repeats(&mut events, &none);
         verdict("fdai.mon.al-10", &events[0])
     };
     assert_eq!(judge(0, "Enabled", false), Violated);
@@ -114,7 +114,7 @@ fn a_repeated_write_is_judged_once_and_every_change_again() {
     let mut batch = [write("Microsoft.Storage/storageAccounts/write", 220), write("Microsoft.Storage/storageAccounts/write", 210)];
     batch[0].public_network_access = String::from("Enabled");
     batch[1].public_network_access = String::from("Disabled");
-    known.mark_repeats(&mut batch, &none);
+    let _ = known.mark_repeats(&mut batch, &none);
     assert_eq!(verdict("fdai.mon.al-10", &batch[0]), Violated);
 
     let saved = fdai_http_runtime::serde_json::to_value(&known).unwrap();
@@ -135,7 +135,7 @@ fn acts_are_never_treated_as_repeated_settings() {
         for minute in [0, 20, 40] {
             let mut events = [write(operation, minute)];
             events[0].location = String::from("koreacentral");
-            known.mark_repeats(&mut events, &BTreeMap::new());
+            let _ = known.mark_repeats(&mut events, &BTreeMap::new());
             assert_eq!(verdict(control, &events[0]), Violated, "{operation}");
         }
     }
@@ -154,7 +154,7 @@ fn whole_requests_are_compared_without_noise() {
     let mut judge = |minute, resource: Value| {
         let mut events = [write(op, minute)];
         apply_resource(&mut events[0], &resource);
-        known.mark_repeats(&mut events, &BTreeMap::new());
+        let _ = known.mark_repeats(&mut events, &BTreeMap::new());
         verdict("fdai.mon.al-10", &events[0])
     };
     assert_eq!(judge(0, group("443", "a")), Violated);
@@ -176,7 +176,7 @@ fn a_resource_that_was_open_before_is_not_reported_as_opened() {
     };
     for (open_before, new, expected) in [(true, false, Compliant), (false, false, Violated), (true, true, Violated)] {
         let mut events = [MandatoryArmEvent { is_new_resource: new, ..ev.clone() }];
-        KnownSettings::default().mark_repeats(&mut events, &snapshot(open_before));
+        let _ = KnownSettings::default().mark_repeats(&mut events, &snapshot(open_before));
         assert_eq!(verdict("fdai.mon.al-10", &events[0]), expected);
     }
     // Snapshots of an older query are no evidence that something was opened since.
@@ -229,4 +229,164 @@ fn a_new_app_is_told_from_an_updated_one_by_its_creation_time() {
     let mut old = [at(site_op, app, 60)];
     mark_creations(&mut old, &created);
     assert!(!old[0].is_new_resource, "an update an hour later creates nothing");
+}
+
+/// A company policy turns a plan on, and a few minutes later somebody else turns it off again.
+#[test]
+fn two_writers_in_a_row_are_not_mixed_up() {
+    let op = "Microsoft.Security/pricings/write";
+    let by = |who: &str, minute: i64| MandatoryArmEvent { caller: String::from(who), ..write(op, minute) };
+    let free = json!({"properties": {"pricingTier": "Free"}});
+    let judged = |events: &[MandatoryArmEvent]| events.iter().map(|ev| verdict("fdai.mon.al-17", ev)).collect::<Vec<_>>();
+    let mut known = KnownSettings::default();
+    let mut read = |events: &mut [MandatoryArmEvent], read_minute: i64| {
+        mark_replaced(events, &known);
+        for ev in events.iter_mut().filter(|ev| needs_resource(ev)) {
+            apply_resource(ev, &free);
+            ev.request_scalars.insert(String::from(REQ_READ_FROM_RESOURCE), (T0 + read_minute * 60_000).to_string());
+        }
+        let _ = known.mark_repeats(events, &BTreeMap::new());
+    };
+
+    // Both are read after the second write: only the second one is known to have set `Free`.
+    for round in [0, 360, 720] {
+        let mut events = [by("policy", round), by("guard", round + 3)];
+        read(&mut events, round + 5);
+        assert_eq!(judged(&events), [Abstained, Violated], "round {round}");
+        assert_eq!(events[1].request_scalars[REQ_ALSO_CHANGED_BY], "policy");
+        assert!(!has_request_details(&events[0]), "a copy with the request can still be judged");
+    }
+    // The second record comes later, although the first was read after both writes.
+    let mut first = [by("policy", 1080)];
+    read(&mut first, 1085);
+    let mut second = [by("guard", 1083)];
+    read(&mut second, 1090);
+    assert_eq!(judged(&second), [Violated]);
+    assert_eq!(second[0].request_scalars[REQ_ALSO_CHANGED_BY], "policy");
+    // The first record comes later.
+    let mut late = [by("policy", 1082)];
+    read(&mut late, 1095);
+    assert_eq!(judged(&late), [Abstained]);
+    // One person who writes the same twice, and another who repeats it much later, change nothing.
+    let mut same = [by("guard", 1100), by("GUARD", 1101)];
+    read(&mut same, 1105);
+    assert_eq!(judged(&same), [Compliant, Compliant]);
+    let mut other = [by("somebody", 1200)];
+    read(&mut other, 1205);
+    assert_eq!(judged(&other), [Compliant]);
+}
+
+#[test]
+fn a_storage_account_that_leaves_the_defender_plan_is_reported() {
+    let op = "Microsoft.Security/defenderForStorageSettings/write";
+    let after = |on: bool, own: bool| {
+        let mut ev = write(op, 0);
+        assert!(needs_resource(&ev));
+        apply_resource(&mut ev, &json!({"properties": {"isEnabled": on, "overrideSubscriptionLevelSettings": own}}));
+        verdict("fdai.mon.al-17", &ev)
+    };
+    assert_eq!((after(false, true), after(false, false), after(true, true)), (Violated, Compliant, Compliant));
+    assert_eq!(verdict("fdai.mon.al-17", &write(op, 0)), Abstained);
+}
+
+#[test]
+fn an_action_group_with_a_known_maker_is_still_read() {
+    let mut ev = write("Microsoft.Insights/actionGroups/write", 0);
+    ev.request_scalars.insert(String::from(REQ_INSTALLER_APP_ID), String::from("maker"));
+    assert!(needs_resource(&ev));
+    apply_resource(&mut ev, &json!({"properties": {"enabled": true}}));
+    assert_eq!(ev.is_enabled_after, Some(true));
+    assert_eq!(ev.request_scalars[REQ_INSTALLER_APP_ID], "maker");
+}
+
+/// Azure can record the write in between after the later one.
+#[test]
+fn a_late_record_brings_back_the_write_that_looked_like_a_repetition() {
+    let op = "Microsoft.Security/pricings/write";
+    let set = |who: &str, minute: i64, tier: &str| MandatoryArmEvent {
+        caller: String::from(who),
+        pricing_tier: String::from(tier),
+        ..write(op, minute)
+    };
+    let none = BTreeMap::new();
+    let first = |known: &mut KnownSettings| {
+        assert!(known.mark_repeats(&mut [set("guard", 0, "Free")], &none).is_empty());
+        let mut later = [set("guard", 360, "Free")];
+        assert!(known.mark_repeats(&mut later, &none).is_empty());
+        assert_eq!(verdict("fdai.mon.al-17", &later[0]), Compliant, "it looks like a repetition");
+    };
+    // The late record says what it set, or it was overwritten before it could be read.
+    let unread = {
+        let mut ev = set("policy", 357, "");
+        ev.request_scalars.insert(String::from(REQ_REPLACED_BEFORE_READ), String::from("true"));
+        ev
+    };
+    for late in [set("policy", 357, "Standard"), unread] {
+        let mut known = KnownSettings::default();
+        first(&mut known);
+        // The state is saved and read again in between.
+        let saved = fdai_http_runtime::serde_json::to_value(&known).unwrap();
+        let mut known: KnownSettings = fdai_http_runtime::serde_json::from_value(saved).unwrap();
+        let again = known.mark_repeats(&mut [late.clone()], &none);
+        assert_eq!(again.len(), 1);
+        assert_eq!((again[0].caller.as_str(), again[0].timestamp_ms), ("guard", T0 + 360 * 60_000));
+        assert_eq!(verdict("fdai.mon.al-17", &again[0]), Violated);
+        assert_eq!(again[0].request_scalars[REQ_ALSO_CHANGED_BY], "policy");
+        assert!(known.mark_repeats(&mut [late], &none).is_empty(), "told once");
+        assert!(known.mark_repeats(&mut [set("other", 356, "Standard")], &none).is_empty(), "also for a second late record");
+    }
+    // Late records that change nothing: the same setting, or from before the last change.
+    let mut known = KnownSettings::default();
+    first(&mut known);
+    assert!(known.mark_repeats(&mut [set("policy", 200, "Free"), set("policy", -5, "Standard")], &none).is_empty());
+    // A write that was alerted itself is not told again.
+    let mut known = KnownSettings::default();
+    let _ = known.mark_repeats(&mut [set("guard", 0, "Standard"), set("guard", 5, "Free")], &none);
+    assert!(known.mark_repeats(&mut [set("policy", 3, "Standard")], &none).is_empty());
+}
+
+#[test]
+fn a_resource_that_leaves_the_protection_is_reported() {
+    let id = |rest: &str| format!("/subscriptions/sub-1/resourceGroups/rg/providers/{rest}");
+    let at = |operation: &str, resource: &str| MandatoryArmEvent { resource_id: id(resource), ..write(operation, 0) };
+    let after = |ev: &MandatoryArmEvent, properties: Value| {
+        let mut ev = ev.clone();
+        assert!(needs_resource(&ev), "{}", ev.operation);
+        apply_resource(&mut ev, &json!({"properties": properties}));
+        verdict("fdai.mon.al-17", &ev)
+    };
+    let atp = "Microsoft.Security/advancedThreatProtectionSettings/write";
+    let cosmos = at(atp, "Microsoft.DocumentDB/databaseAccounts/db/providers/Microsoft.Security/advancedThreatProtectionSettings/current");
+    assert_eq!((after(&cosmos, json!({"isEnabled": false})), after(&cosmos, json!({"isEnabled": true}))), (Violated, Compliant));
+    assert!(resource_path(&cosmos).unwrap().ends_with("/advancedthreatprotectionsettings/current?api-version=2019-01-01"));
+
+    // The older setting of a storage account says nothing, so the newer one is read.
+    let store = at(atp, "Microsoft.Storage/storageAccounts/st/providers/Microsoft.Security/advancedThreatProtectionSettings/current");
+    assert!(resource_path(&store).unwrap().ends_with("/st/providers/microsoft.security/defenderforstoragesettings/current?api-version=2022-12-01-preview"));
+    let own = |on: bool, own: bool| json!({"isEnabled": on, "overrideSubscriptionLevelSettings": own});
+    assert_eq!((after(&store, own(false, false)), after(&store, own(true, true)), after(&store, own(false, true))), (Compliant, Compliant, Violated));
+    assert_eq!(after(&store, json!({"isEnabled": false})), Abstained);
+
+    for operation in [
+        "Microsoft.Sql/servers/advancedThreatProtectionSettings/write",
+        "Microsoft.Sql/servers/databases/securityAlertPolicies/write",
+        "Microsoft.DBforPostgreSQL/flexibleServers/advancedThreatProtectionSettings/write",
+        "Microsoft.Synapse/workspaces/securityAlertPolicies/write",
+    ] {
+        let ev = at(operation, "Microsoft.Sql/servers/s/x/Default");
+        assert_eq!((after(&ev, json!({"state": "Disabled"})), after(&ev, json!({"state": "Enabled"}))), (Violated, Compliant), "{operation}");
+        // Defender switches each server together with the plan, which has its own alert.
+        let with_app = |app: &str| {
+            let mut ev = ev.clone();
+            ev.request_scalars.insert(String::from(REQ_INSTALLER_APP_ID), String::from(app));
+            after(&ev, json!({"state": "Disabled"}))
+        };
+        assert_eq!(with_app("4bf1d72f-eee1-495f-b12c-2e60a0cc3a5a"), Compliant);
+        assert_eq!(with_app("00000000-0000-0000-0000-000000000001"), Violated);
+    }
+    // `state` means something else for a server.
+    let mut server = at("Microsoft.DBforPostgreSQL/flexibleServers/write", "Microsoft.DBforPostgreSQL/flexibleServers/pg");
+    apply_resource(&mut server, &json!({"properties": {"state": "Disabled", "network": {"publicNetworkAccess": "Disabled"}}}));
+    assert_eq!(verdict("fdai.mon.al-17", &server), verdict("fdai.mon.al-17", &write("Microsoft.Web/sites/write", 0)));
+    assert!(!server.request_scalars.values().any(|v| v == "Disabled"));
 }

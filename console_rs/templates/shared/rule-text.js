@@ -235,6 +235,26 @@
       return opsKo(OPS_REASON_TEXT, code.toLowerCase());
     }
 
+    /** The measured share of errors in one kind of log, "log_error_rate_syslog", as `[Korean, English]`, or null. */
+    function opsLogSignal(raw) {
+      const log = String(raw || "").match(/^(?:resource_)?log_error_rate_(\w+)$/i)?.[1];
+      return log ? [`${log} 로그의 오류 비율`, `Error rate in the log ${log}`] : null;
+    }
+
+    /**
+     * A measured share of failed log lines such as "log_error_rate_x is 0.0015, usually 0.0", as
+     * [Korean, English], or null. The share is 0 to 1 and reads as a percentage. Records from before
+     * small shares were kept hold "0.0" for everything below 5%.
+     */
+    function opsLogReading(text) {
+      const m = String(text || "").match(/^(\w+) is ([\d.]+), usually ([\d.]+)$/);
+      const name = m && opsLogSignal(m[1]);
+      if (!name) return null;
+      if (Number(m[2]) === 0) return [`${name[0]}이 평소보다 높음 (5% 미만)`, `${name[1]} higher than usual (below 5%)`];
+      const share = (value) => `${Number((Number(value) * 100).toPrecision(6))}%`;
+      return [`${name[0]} ${share(m[2])}, 평소 ${share(m[3])}`, `${name[1]} ${share(m[2])}, usually ${share(m[3])}`];
+    }
+
     /** Headline of a breached policy: "... 준수 미준수" would say both. A vulnerability is not a policy. */
     function opsUnmetPolicyKo(name) {
       if (/^CVE-[\d-]+ 취약점$/.test(String(name || ""))) return String(name);

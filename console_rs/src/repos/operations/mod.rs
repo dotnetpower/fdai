@@ -72,6 +72,13 @@ pub use threat_coverage::fetch_live_threat_coverage_matrix;
 mod alert_measurement;
 mod deleted_resource_alerts;
 pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_resource_alerts};
+mod alert_accounts;
+mod alert_works;
+pub(crate) use alert_works::{fetch_alert_works, open_works, OpenWorks};
+mod alert_mute_effect;
+pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestion};
+mod alert_mutes;
+pub(crate) use alert_mutes::{end_alert_mute, fetch_alert_mutes, is_mute_id, preview_alert_mute, start_alert_mute, MuteRequest};
 mod urgent_alerts;
 pub use urgent_alerts::fetch_urgent_alerts;
 pub(crate) use urgent_alerts::alert_controls;
@@ -79,7 +86,7 @@ mod recommended_actions;
 pub use recommended_actions::fetch_recommended_actions;
 mod observability_closed_loop;
 pub use observability_closed_loop::{
-    acknowledge_operational_alert, acknowledge_operational_alerts, fetch_closed_loop_live_counts, fetch_observability_closed_loop,
+    acknowledge_operational_alert, acknowledge_operational_alerts, reopen_acknowledged_alerts, fetch_closed_loop_live_counts, fetch_observability_closed_loop,
 };
 pub(crate) use observability_closed_loop::{
     incidents_by_alert, read_open_alert, record_alert_disposition,

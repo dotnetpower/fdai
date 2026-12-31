@@ -32,8 +32,9 @@ results feed the canonical issue model, severity, priority, and remediation pack
 > blocks the download, the scan still lists the packages, and the result says that known vulnerabilities
 > were not checked. The list covers the packages of Debian, Alpine, and Azure Linux. The Ubuntu list has
 > 1 GB, so it is downloaded in the background after the first scan of an Ubuntu image, and that scan tells
-> the user to scan again. FDAI keeps the 70 MB of it that matter to a container and leaves out the kernels.
-> The packages of Red Hat and similar distributions are listed but not checked. A scan is marked as partial
+> the user to scan again. FDAI keeps the part of it that matters to a container or an Azure machine. The lists for
+> Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, SUSE Linux Enterprise, and openSUSE Leap arrive in the same way.
+> A scan is marked as partial
 > when it cannot read the packages of an image or has no list for them. Public images of Docker Hub and
 > GitHub need no sign-in.
 > A problem that several platforms of an image have is one issue. The Console keeps the 350 worst issues of

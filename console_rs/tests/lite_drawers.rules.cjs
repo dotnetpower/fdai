@@ -45,10 +45,76 @@ const OWN_TIME = /^(?:근거|관측|발생|기록|탐지|감지)?\s*시각$|^(?:
 
 const ENGLISH_WORDS = /\b(?:the|is|are|was|were|this|that|of|to|for|with|within|no|not|has|have|from|by|when|which)\b/gi;
 
-function wrongLanguage(text, lang) {
-  if (lang === "en") return (String(text).match(/[^\n]*[가-힣]{2,}[^\n]*/) || [])[0] || "";
+// Where the Console keeps what a person wrote or a conversation said. It stays in the words of its author.
+const WRITTEN = [
+  [/\/chat\/sessions/, /(^|\.)(display_)?title$|_message$|_answer$/],
+  [/\/chat\/memory$/, /\.content$/],
+  [/\/settings\/memory$/, /\.body$/],
+  [/\/evidence\/conversations/, /\.summary$/],
+  [/\/agents\/handover$/, /\.stewards\[\]\.id$|\.steward_overrides\.\w+\.(primary|backup)$/],
+  [/\/advisor\//, /\.service_health_events\[\]\.title$/],
+  [/\/governance\/(documents|knowledge)/, /\.(documents|files)\[\]\./],
+];
+const HANGUL = /[가-힣]{2,}/;
+const LETTERS = /[A-Za-z가-힣]{2,}/;
+const bare = (text) => String(text).replace(/[#*_`>|"'“”‘’]|^\s*(?:-|\d+\.)\s+/g, " ").replace(/\s+/g, " ").trim();
+
+/** The lines that a person or Azure wrote, in one answer of the server. */
+function writtenLines(address, answer) {
+  const rule = WRITTEN.find(([path]) => path.test(address.split("?")[0]));
+  const found = [];
+  const walk = (value, at) => {
+    if (Array.isArray(value)) value.forEach((entry) => walk(entry, `${at}[]`));
+    else if (value && typeof value === "object") Object.entries(value).forEach(([key, entry]) => walk(entry, `${at}.${key}`));
+    else if (typeof value === "string" && LETTERS.test(value) && rule[1].test(at)) {
+      const lines = value.split("\n").map(bare).filter(Boolean);
+      // The Console shows the lines of one paragraph after each other, so the whole text counts too.
+      found.push(...lines.filter((line) => LETTERS.test(line)), ...(lines.length > 1 ? [lines.join(" ")] : []));
+    }
+  };
+  if (rule) walk(answer, "");
+  return found;
+}
+
+/** The names of Azure resources, resource groups and tags in one answer. They may look like internal codes. */
+function azureNames(answer) {
+  const names = new Set();
+  const walk = (value, key) => {
+    if (Array.isArray(value)) value.forEach((entry) => walk(entry, key));
+    else if (value && typeof value === "object") Object.entries(value).forEach(([name, entry]) => walk(entry, name));
+    else if (typeof value === "string") {
+      if (/^(?:resource_group|rg|tag_name)$/.test(key)) names.add(value.toLowerCase());
+      const [, own] = value.split(/resource-?groups?\//i);
+      if (own) own.split(/[\s/?&#]/).forEach((part) => part && names.add(part.toLowerCase()));
+    }
+  };
+  walk(answer, "");
+  return names;
+}
+
+const quoted = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether a line only repeats what a person wrote: a whole line of it, a long part of it, its shortened
+ * start, or such text as a word of our own English sentence, as the name of a person is.
+ */
+function isWritten(line, written) {
+  const parts = (text) => text.split(/ · |: /).filter((part) => HANGUL.test(part));
+  const known = (text) => {
+    const start = bare(text).replace(/(?:…|\.\.\.)$/, "").trim();
+    return written.some((own) => own === start || (start.length >= 10 && own.includes(start)));
+  };
+  if (known(line) || parts(line).every(known)) return true;
+  return !HANGUL.test(written.reduce((left, own) => left.replace(new RegExp(`(?<![가-힣])${quoted(own)}(?![가-힣])`, "g"), " "), bare(line)));
+}
+
+function wrongLanguage(text, lang, written = []) {
+  if (lang === "en") {
+    const lines = String(text).split("\n").filter((line) => line.trim());
+    return lines.find((line) => HANGUL.test(line) && !isWritten(line, written)) || "";
+  }
   for (const run of String(text).match(/[A-Za-z][A-Za-z0-9 ,.'’()/:-]{24,}/g) || []) {
-    if (run.trim().split(/\s+/).length >= 5 && (run.match(ENGLISH_WORDS) || []).length >= 2) return run.trim();
+    if (!written.some((own) => own.includes(bare(run))) && run.trim().split(/\s+/).length >= 5 && (run.match(ENGLISH_WORDS) || []).length >= 2) return run.trim();
   }
   return "";
 }
@@ -59,6 +125,8 @@ function named(row, panel) {
   const body = clean(panel).toLowerCase();
   const lines = String(row).split(/\n|\t/).map((line) => clean(line).toLowerCase()).filter((line) => /[a-z가-힣]{2,}/.test(line));
   if (!lines.length || [figures, moments].some((read) => read(row).some((value) => read(panel).includes(value)))) return true;
+  // A row that is one short word, such as the name of a package.
+  if (lines.length === 1 && /^[a-z][a-z0-9.+-]*$/.test(lines[0]) && new RegExp(`(?<![\\w가-힣-])${quoted(lines[0])}(?![\\w가-힣-])`).test(body)) return true;
   return lines.some((line) => {
     if (line.length >= 4 && body.includes(line)) return true;
     const words = line.split(/[\s·,()]+/).filter((word) => /[a-z가-힣]/.test(word) && word.length >= 2);
@@ -70,10 +138,11 @@ function named(row, panel) {
 /**
  * @param {{row: string, siblings: string[], panel: string, readable?: string, facts?: string[][], lang?: string}} item
  *   `panel` is all visible text of the panel, `readable` leaves out folded and code blocks,
- *   `facts` are the label and value pairs of the panel.
+ *   `facts` are the label and value pairs of the panel, `written` are the lines of writtenLines() and the
+ *   parts of the panel that hold a conversation, `names` are those of azureNames().
  * @returns {{rule: string, detail: string}[]}
  */
-function comparePanel({ row, siblings = [], panel, readable = panel, facts = [], lang = "ko" }) {
+function comparePanel({ row, siblings = [], panel, readable = panel, facts = [], lang = "ko", written = [], names = new Set() }) {
   const findings = [];
   const add = (rule, text) => {
     const detail = clean(text).slice(0, 160);
@@ -106,10 +175,12 @@ function comparePanel({ row, siblings = [], panel, readable = panel, facts = [],
     }
   }
   for (const [what, pattern] of RAW_CODES) {
-    const hit = String(readable).match(pattern);
+    // The name of a tag stands next to the word tag.
+    const hit = [...String(readable).matchAll(new RegExp(pattern, `g${pattern.flags}`))].find(({ 0: code, index, input }) => !names.has(code.toLowerCase())
+      && !/(?:태그|\btags?)\s*['"]?$/i.test(input.slice(0, index)) && !/^['"]?\s*(?:태그|tags?\b)/i.test(input.slice(index + code.length)));
     if (hit) add("raw-code", `${what}: ${hit[0]}`);
   }
-  const foreignText = wrongLanguage(readable, lang);
+  const foreignText = wrongLanguage(readable, lang, written);
   if (foreignText) add("wrong-language", foreignText);
   return findings;
 }
@@ -129,4 +200,4 @@ function samePanels(items) {
   return findings;
 }
 
-module.exports = { RAW_CODES, clean, moments, figures, named, wrongLanguage, comparePanel, samePanels };
+module.exports = { RAW_CODES, clean, moments, figures, named, wrongLanguage, writtenLines, azureNames, comparePanel, samePanels };

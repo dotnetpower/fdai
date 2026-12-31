@@ -304,8 +304,17 @@ fn checked(request: &Value) -> String {
     if text(request, "mode") != "enforce" || expected.is_null() {
         return String::new();
     }
+    // The executor reports the state that it compares. A person reads what the state means.
+    let change = fdai_agents::change::plan(
+        text(request, "action_type"), text(request, "resource_ref"), &request["parameters"],
+    );
+    let change = change.ok().flatten();
+    let words = |value: &Value| match &change {
+        Some(change) if value.is_object() => change.in_words(value),
+        _ => value.clone(),
+    };
     let mut parts = vec![super::cost::describe_change(
-        text(expected, "subject"), &expected["value_before"], &expected["value_after"],
+        text(expected, "subject"), &words(&expected["value_before"]), &words(&expected["value_after"]),
     )];
     if request["undo"]["untested_rehearsal"] == true {
         parts.push(String::from(

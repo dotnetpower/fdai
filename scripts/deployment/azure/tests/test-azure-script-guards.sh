@@ -411,6 +411,8 @@ echo "[test] an app that Azure accepted but could not pull is sent again, and a 
   put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 1 ]] || exit 1
   sent=0; reason="DENIED: client with IP '20.0.0.1' is not allowed access. Refer https://aka.ms/acr/firewall to grant access."
   put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 3 ]] || exit 1
+  sent=0; reason='Invalid value: "r.azurecr.io/app:1": Get "https://r.azurecr.io/v2/": EOF'
+  put_aca_resource_with_acr_retry uri body core 2>/dev/null && [[ "$sent" -eq 3 ]] || exit 1
   FDAI_ACA_READY_TRIES=2
   az() { case "$*" in *"-n good "*) echo '["Succeeded","r2","r2"]' ;; *"-n stale "*) echo '["Succeeded","r2","r1"]' ;; *) echo '["Failed",null,null]' ;; esac; }
   require_containerapps_ready good || exit 1
@@ -429,6 +431,7 @@ echo "[test] every change that pulls an image again is repeated when the registr
   }
   fdai_aca_send_with_refs PUT "$id" 2>/dev/null <<<'{}' && [[ "$sent" -eq 3 ]] || exit 1
   fdai_az_error_is_transient "DENIED: client with IP '20.0.0.1' is not allowed access. Refer https://aka.ms/acr/firewall" || exit 1
+  fdai_az_error_is_transient 'Invalid value: "r.azurecr.io/app:1": Get "https://r.azurecr.io/v2/": EOF' || exit 1
   ! fdai_az_error_is_transient "ERROR: (AuthorizationFailed) the client does not have authorization" || exit 1
 ) || fail "a refused image pull must be repeated by fdai_aca_send_with_refs and az_retry"
 ! grep -nE '(^|[^_y]) *\baz containerapp (job )?update\b' "$SD"/{console-installation-licensing,deploy-console-azure,expand-enterprise-topology,update-console-azure}.sh | grep -vE ':[0-9]+: *(#|echo)|`az|"[^"]*az containerapp' \
@@ -453,6 +456,8 @@ echo "[test] a Hub that Azure accepted but could not start is sent again, at mos
   : > "$calls"; good=99
   put_hub_aca_resource_with_acr_retry uri body hub && [[ "$(puts)" -eq 3 ]] || exit 1
   : > "$calls"; good=3; answer="client with IP '20.0.0.1' is not allowed access"
+  put_hub_aca_resource_with_acr_retry uri body hub && [[ "$(puts)" -eq 3 ]] || exit 1
+  : > "$calls"; answer='Invalid value: "r.azurecr.io/app:1": Get "https://r.azurecr.io/v2/": EOF'
   put_hub_aca_resource_with_acr_retry uri body hub && [[ "$(puts)" -eq 3 ]] || exit 1
   : > "$calls"
   update_hub_app -n hub && [[ "$(puts)" -eq 3 ]] || exit 1

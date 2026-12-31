@@ -198,10 +198,11 @@
     m = v.match(/^Outbound internet egress anomaly \(dest=`?([^`,)]+)(?:`?, bytes=(\d+))?/i);
     if (m) return { id: "egress", dest: m[1], bytes: m[2] };
     if (/^Monitoring\/diagnostic defense evasion/i.test(v)) return { id: "logStop" };
-    if (/^Cloud VPC Peering/i.test(v)) return { id: "peering" };
+    if (/^(?:Cloud VPC Peering|Virtual Network Peering or Transit Route)/i.test(v)) return { id: "peering" };
     if (/^Log store or data collection rule deleted or purged/i.test(v)) return { id: "logDelete" };
     if (/^Azure ResourceHealth Unavailable/i.test(v)) return { id: "resourceHealth" };
     if (/^Unauthorized Shadow AI Endpoint/i.test(v)) return { id: "shadowAi" };
+    if (/^AI Service Protection Settings/i.test(v)) return { id: "aiGuard" };
     if (/^Disk or snapshot export link issued/i.test(v)) return { id: "diskLink" };
     if (/^Key Vault or managed HSM deleted or purged/i.test(v)) return { id: "vaultDelete" };
     if (/^Storage account key\/SAS operation/i.test(v)) return { id: "sasCaller" };
@@ -220,7 +221,14 @@
     return t ? tUi(t[0], t[1]) : metric;
   }
 
-  function tmVectorLabel(vector) {
+  /* The Korean sentence that the rule recorded, without the stored fields after it. A rule records its
+   * short name only in English. */
+  function tmSaid(observation) {
+    var text = String(observation || "").replace(/\s*\[[^\[\]]*=[^\]]*\]\s*$/, "").replace(/`/g, "").replace(/\.$/, "").trim();
+    return /[가-힣]/.test(text) ? text : "";
+  }
+
+  function tmVectorLabel(vector, observation) {
     var k = tmKind(vector);
     switch (k.id) {
       case "metric": return tUi("지표 위험 신호 · ", "Metric alert · ") + tmMetricName(k.metric);
@@ -233,12 +241,13 @@
       case "egress": return tUi("평소와 다른 바깥 통신 · ", "Unusual outbound traffic · ") + k.dest;
       case "logDelete": return tUi("로그 저장소 삭제", "Log store deleted");
       case "logStop": return tUi("로그 수집 설정 변경 (기록 숨기기 의심)", "Log collection changed (possible hiding of traces)");
-      case "peering": return tUi("가상 네트워크 연결 추가 (유출 경로 의심)", "Virtual network peering added (possible way out for data)");
+      case "peering": return tUi("가상 네트워크 연결 추가 또는 변경", "Virtual network peering added or changed");
       case "diskLink": return tUi("디스크 내보내기 링크 발급", "Disk export link issued");
       case "appDrift": return tUi("App Service 설정이 기준과 다름", "App Service settings differ from the baseline");
       case "serviceHealth": return tUi("Azure 서비스 공지", "Azure service notice");
       case "resourceHealth": return tUi("리소스 사용 불가 보고", "Resource reported unavailable");
       case "shadowAi": return tUi("승인되지 않은 AI 모델 배포 의심", "Possible unapproved AI model deployment");
+      case "aiGuard": return tUi("AI 서비스의 보호 설정 변경", "AI service protection settings changed");
       case "sasCaller": return tUi("허용 목록 밖 계정의 스토리지 키 사용", "Storage key used by an account not on the allow list");
       case "role": return tUi("역할 할당 추가 (권한 상승 의심)", "Role assignment added (possible escalation)");
       case "sas": return tUi("스토리지 SAS 발급 (유출 의심)", "Storage SAS issued (possible data theft)");
@@ -246,7 +255,10 @@
       case "code": return tUi("코드 보안 탐지", "Code security finding");
       case "sim": return tUi(TM_SIM_TEXT[k.name], k.name);
       case "rule": return tmCatalogText(k.rule + " 미준수");
-      default: return k.name || tUi("보안 탐지", "Security detection");
+      default: {
+        var name = k.name.replace(/`/g, "");
+        return name ? tUi(tmSaid(observation) || name, name) : tUi("보안 탐지", "Security detection");
+      }
     }
   }
 
@@ -342,6 +354,11 @@
         return {
           summary: tUi("Azure가 " + q + "를 사용할 수 없는 상태로 보고했습니다. 침입 신호는 아닙니다.", "Azure reported that " + q + " is unavailable. It is not a sign of an intrusion."),
           next: tUi("일부러 중지한 것인지 확인하고, 아니라면 Azure Portal의 리소스 상태에서 원인을 확인하세요.", "Check whether it was stopped on purpose. If not, see the cause under Resource health in the Azure portal.")
+        };
+      case "aiGuard":
+        return {
+          summary: tUi(q + "의 AI 보호 설정이 바뀌거나 지워졌습니다.", "AI protection settings on " + q + " were changed or removed."),
+          next: activityLog
         };
       case "shadowAi":
         return {
@@ -473,6 +490,7 @@
       originCounts: new Map(),
       targetCounts: new Map(),
       vectorCounts: new Map(),
+      vectorSaid: new Map(),
       activeArcs: [],
       impacts: [],
       recentFeed: [],
@@ -643,6 +661,7 @@
       st.originCounts.set(ev.originCode, (st.originCounts.get(ev.originCode) || 0) + 1);
       st.targetCounts.set(ev.hubName, (st.targetCounts.get(ev.hubName) || 0) + 1);
       st.vectorCounts.set(ev.vector, (st.vectorCounts.get(ev.vector) || 0) + 1);
+      st.vectorSaid.set(ev.vector, ev.observation);
       st.recentFeed.unshift(ev);
       if (st.recentFeed.length > 18) st.recentFeed.pop();
       st.auditHistory.unshift(ev);
@@ -779,7 +798,7 @@
     /* One detection as a list row: its name, what it needs, where it is and when. */
     function detectionRow(ev) {
       return {
-        title: tmVectorLabel(ev.vector),
+        title: tmVectorLabel(ev.vector, ev.observation),
         tone: ev.state === "resolved" ? "live" : ev.severity ? tmSeverityTone(ev.severity) : ev.tone,
         badge: ev.state === "resolved" || !ev.severity ? tmActionLabel(ev) : tmSeverity(ev.severity),
         sub: tmTarget(ev).name + " · " + tmHubName(ev.hubName),
@@ -1022,7 +1041,7 @@
         [tUi("필요한 조치", "Needed"), ev.state === "resolved" ? "" : tmActionLabel(ev)]
       ].concat(told.facts || []);
       openDetailInspector(
-        tmVectorLabel(ev.vector),
+        tmVectorLabel(ev.vector, ev.observation),
         tmTimeWithZone(ev.at),
         facts,
         told.summary,
@@ -1287,7 +1306,7 @@
             feedBody.innerHTML = visible.map(function (ev) {
               var cls = ev.id === st.selectedEventId ? " class=\"is-selected\"" : "";
               var targetName = tmTarget(ev).name;
-              var vectorName = tmVectorLabel(ev.vector);
+              var vectorName = tmVectorLabel(ev.vector, ev.observation);
               var routeText = ev.telemetryKind === "live_trajectory" && ev.originCode
                 ? (tUi(COUNTRY_KO_LABELS[ev.originCode] || ev.originCode, ev.originCountry || ev.originCode) + tUi("에서 ", " to ") + targetName)
                 : (targetName + " · " + tmHubName(ev.hubName));
@@ -1321,7 +1340,8 @@
           barColor = "var(--sig-sre)";
           /* Two stored names can mean the same detection. */
           var byLabel = new Map();
-          st.vectorCounts.forEach(function (n, name) { var l = tmVectorLabel(name); byLabel.set(l, (byLabel.get(l) || 0) + n); });
+          // fdai-ignore: fdai-ql/hot-causal-zero-shot-proto-pollution reason=byLabel is a Map, so no name reaches a prototype
+          st.vectorCounts.forEach(function (n, name) { var l = tmVectorLabel(name, st.vectorSaid.get(name)); byLabel.set(l, (byLabel.get(l) || 0) + n); });
           entries = Array.from(byLabel.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5).map(function (kv, idx) {
             return { badge: "0" + (idx + 1), label: kv[0], val: kv[1] };
           });
@@ -1357,7 +1377,7 @@
               return "<tr data-tm-ev-id=\"" + escHtml(ev.id) + "\" data-no-float-open=\"true\" tabindex=\"0\">" +
                 "<td class=\"ops-mono\">" + escHtml(ev.ts) + "</td>" +
                 "<td>" + escHtml(tmCategory(ev.category) || tUi("기타", "Other")) + "</td>" +
-                "<td><strong>" + escHtml(tmVectorLabel(ev.vector)) + "</strong></td>" +
+                "<td><strong>" + escHtml(tmVectorLabel(ev.vector, ev.observation)) + "</strong></td>" +
                 "<td class=\"ops-mono\">" + escHtml(srcLabel) + "</td>" +
                 "<td><strong>" + escHtml(tmTarget(ev).name) + "</strong><span class=\"tm-feed-sub\" title=\"" + escHtml(ev.subscription || "") + "\">" + escHtml(((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + tmHubName(ev.hubName)) + "</span></td>" +
                 "<td>" + escHtml(ev.agent || tUi("기록 없음", "No record")) + "</td>" +
@@ -1852,7 +1872,7 @@
       } else {
         var ev = hit.ev;
         var origTip = ev.srcIp ? ((ev.originCountry ? (ev.originCountry + " ") : "") + "(" + ev.srcIp + ")") : tUi("외부 IP 없음", "No outside IP");
-        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(tmVectorLabel(ev.vector)) + '</span><span class="cs-badge tone-' + escHtml(ev.tone) + '"><span class="cs-dot"></span>' + escHtml(tmActionLabel(ev)) + '</span></div>' +
+        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(tmVectorLabel(ev.vector, ev.observation)) + '</span><span class="cs-badge tone-' + escHtml(ev.tone) + '"><span class="cs-dot"></span>' + escHtml(tmActionLabel(ev)) + '</span></div>' +
           '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("출발지", "Origin")) + "</span><strong>" + escHtml(origTip) + "</strong><span>" + escHtml(tUi("대상", "Target")) + "</span><strong>" + escHtml(tmTarget(ev).name + " · " + tmHubName(ev.hubName)) + "</strong></div>";
       }
       tooltipEl.style.left = Math.min(st.stageW - 270, Math.max(12, mx + 14)) + "px";

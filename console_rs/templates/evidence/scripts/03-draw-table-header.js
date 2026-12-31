@@ -832,7 +832,7 @@
     /** The icon of the resource type. The recorded icon is the same picture for every unknown type. */
     function auditTargetIcon(r) {
       var type = (String(r.targetRef || "").match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "";
-      return (type && typeof window.fdaiResolveAzureIcon === "function" && window.fdaiResolveAzureIcon(type, r.targetText || "")) || r.targetIcon || "/azure-icons/monitor.svg";
+      return (type && typeof window.fdaiResolveAzureIcon === "function" && window.fdaiResolveAzureIcon(type, "", r.targetRef)) || r.targetIcon || "/azure-icons/resource-graph.svg";
     }
 
     function renderAuditList() {

@@ -21,7 +21,14 @@ pub enum UsedWhen {
     AnySet(&'static [&'static str]),
     /// The address is the value of one of these settings.
     AddressSet,
+    /// The service runs in Azure Container Apps, whose identity service signs in over addresses of
+    /// its region. `host` holds `{region}`.
+    ContainerApps,
 }
+
+/// The default domain of the environment, set by Azure Container Apps: `<name>.<region>.azurecontainerapps.io`.
+const ENVIRONMENT_DOMAIN: &str = "CONTAINER_APP_ENV_DNS_SUFFIX";
+const REGION: &str = "{region}";
 
 #[derive(Debug)]
 pub struct OutboundAddress {
@@ -54,6 +61,28 @@ pub const OUTBOUND_ADDRESSES: &[OutboundAddress] = &[
         name_en: "Sign-in and Azure authentication",
         effect_ko: "새로 로그인할 수 없고, Azure 정보를 새로 읽지 못합니다.",
         effect_en: "Nobody can sign in again, and nothing new is read from Azure.",
+    },
+    OutboundAddress {
+        id: "azure-identity",
+        service: CORE,
+        host: "{region}.login.microsoft.com",
+        address_settings: &[],
+        used_when: UsedWhen::ContainerApps,
+        name_ko: "관리 ID 로그인",
+        name_en: "Sign-in of the managed identity",
+        effect_ko: "FDAI가 Azure에 로그인하지 못해 자원을 읽거나 바꾸지 못합니다.",
+        effect_en: "FDAI cannot sign in to Azure, so it neither reads nor changes resources.",
+    },
+    OutboundAddress {
+        id: "azure-identity-service",
+        service: CORE,
+        host: "control-{region}.identity.azure.net",
+        address_settings: &[],
+        used_when: UsedWhen::ContainerApps,
+        name_ko: "관리 ID 서비스",
+        name_en: "Managed identity service",
+        effect_ko: "FDAI가 Azure에 로그인하지 못해 자원을 읽거나 바꾸지 못합니다.",
+        effect_en: "FDAI cannot sign in to Azure, so it neither reads nor changes resources.",
     },
     OutboundAddress {
         id: "azure-resources",
@@ -269,7 +298,26 @@ pub fn host_and_port(address: &str) -> Option<(String, u16)> {
     valid.then(|| (host.to_ascii_lowercase(), port))
 }
 
+/// The region in the default domain of a Container Apps environment. Newer ones add a number, as in
+/// `koreacentral-01`.
+fn region_of(domain: &str) -> Option<String> {
+    let region = domain.trim().trim_end_matches('.').strip_suffix(".azurecontainerapps.io")?.rsplit('.').next()?;
+    let region = region.split('-').next()?;
+    let valid = !region.is_empty() && region.bytes().all(|b| b.is_ascii_alphanumeric());
+    valid.then(|| region.to_ascii_lowercase())
+}
+
 impl OutboundAddress {
+    /// What a firewall has to allow for `host`. An address of a region stands for its whole domain,
+    /// because Azure moves a sign-in between addresses there.
+    #[must_use]
+    pub fn firewall_name(&self, host: &str) -> String {
+        match self.host.split_once(REGION).and_then(|_| host.split_once('.')) {
+            Some((_, domain)) => format!("*.{domain}"),
+            None => host.to_string(),
+        }
+    }
+
     /// The host and port that this process has to reach, or `None` while the function is not used.
     #[must_use]
     pub fn target(&self) -> Option<(String, u16)> {
@@ -286,13 +334,16 @@ impl OutboundAddress {
             setting(name).is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false"))
         };
         let used = match self.used_when {
-            UsedWhen::Always | UsedWhen::AddressSet => true,
+            UsedWhen::Always | UsedWhen::AddressSet | UsedWhen::ContainerApps => true,
             UsedWhen::PublicFeeds => !is_off("FDAI_LIVE_CVE_FEED_SYNC") && !DOWNLOADS_OFF.iter().any(|name| is_on(name)),
             UsedWhen::PackageList => !is_off("FDAI_OSV_REFRESH") && !DOWNLOADS_OFF.iter().any(|name| is_on(name)),
             UsedWhen::AnySet(names) => names.iter().any(|name| setting(name).is_some()),
         };
         if !used {
             return None;
+        }
+        if self.used_when == UsedWhen::ContainerApps {
+            return Some((self.host.replace(REGION, &region_of(&setting(ENVIRONMENT_DOMAIN)?)?), 443));
         }
         self.address_settings
             .iter()
@@ -332,6 +383,24 @@ mod tests {
         for bad in ["", "http://example.com", "https://", "https://a b/", "https://example.com:x"] {
             assert_eq!(host_and_port(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_sign_in_addresses_follow_the_region_of_the_environment() {
+        let target = |id: &str, domain: &'static str| {
+            address(id).target_with(|name| (name == ENVIRONMENT_DOMAIN).then(|| String::from(domain))).map(|(host, _)| host)
+        };
+        let login = |domain| target("azure-identity", domain);
+        assert_eq!(login("calm-sea-1a2b.koreacentral.azurecontainerapps.io").as_deref(), Some("koreacentral.login.microsoft.com"));
+        assert_eq!(login("calm-sea-1a2b.eastus2-01.azurecontainerapps.io").as_deref(), Some("eastus2.login.microsoft.com"));
+        assert_eq!(login("apps.example.com"), None);
+        assert_eq!(login(".azurecontainerapps.io"), None);
+        assert_eq!(address("azure-identity").target_with(|_| None), None);
+        let service = target("azure-identity-service", "x.eastus2.azurecontainerapps.io").expect("host");
+        assert_eq!(service, "control-eastus2.identity.azure.net");
+        assert_eq!(address("azure-identity-service").firewall_name(&service), "*.identity.azure.net");
+        assert_eq!(address("azure-identity").firewall_name("eastus2.login.microsoft.com"), "*.login.microsoft.com");
+        assert_eq!(address("azure-resources").firewall_name("management.azure.com"), "management.azure.com");
     }
 
     #[test]

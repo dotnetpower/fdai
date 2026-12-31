@@ -402,7 +402,7 @@
         box.className = "ops-notice";
         box.replaceChildren(
           domEl("strong", { text: known ? opsPair(known) : partial ? opsPair(REASON.graph_query_failed) : tr("기록을 읽지 못했습니다.", "The records could not be read.") }),
-          ...(unread(data) ? [domEl("p", { text: tr(`FDAI 실행 ID나 로그인한 계정에 Microsoft Graph 읽기 권한 ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All"]).join(", ")}을 주면 기록을 읽습니다.`, `Give the FDAI identity or the signed-in account the Microsoft Graph read permissions ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All"]).join(", ")}.`) })] : [])
+          ...(unread(data) ? [domEl("p", { text: tr(`FDAI 실행 ID나 로그인한 계정에 Microsoft Graph 읽기 권한 ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All", "Policy.Read.All"]).join(", ")}을 주면 기록을 읽습니다.`, `Give the FDAI identity or the signed-in account the Microsoft Graph read permissions ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All", "Policy.Read.All"]).join(", ")}.`) })] : [])
         );
       }
 

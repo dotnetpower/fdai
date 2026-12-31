@@ -42,6 +42,10 @@ pub(super) const API_ENDPOINTS: &[&str] = &[
     "/api/v1/operations/alerts/decision",
     "/api/v1/operations/alerts/deleted-resources",
     "/api/v1/operations/alerts/urgent",
+    "/api/v1/operations/alerts/works",
+    "/api/v1/operations/alert-mutes",
+    "/api/v1/operations/alert-mutes/preview",
+    "/api/v1/operations/alert-mutes/end",
     "/api/v1/operations/recommended-actions",
     "/api/v1/operations/detection-readiness",
     "/api/v1/operations/gpu",
@@ -212,6 +216,10 @@ pub fn router() -> Router<AppState> {
             }),
         )
         .route(
+            "/api/v1/operations/observability-closed-loop/reopen",
+            post(super::alert_reopen::reopen_alerts),
+        )
+        .route(
             "/api/v1/operations/alerts/deleted-resources",
             get(|State(state): State<AppState>| async move {
                 json_no_store_response(StatusCode::OK, ops_repo::fetch_deleted_resource_alerts(&state.db).await)
@@ -246,6 +254,12 @@ pub fn router() -> Router<AppState> {
                 )
             }),
         )
+        .route("/api/v1/operations/alerts/works", get(super::alert_mutes_api::works))
+        .route("/api/v1/operations/alert-mutes", get(super::alert_mutes_api::list).post(super::alert_mutes_api::start))
+        .route("/api/v1/operations/alert-mutes/preview", get(super::alert_mutes_api::preview))
+        .route("/api/v1/operations/alert-mutes/end", post(super::alert_mutes_api::end))
+        .route("/api/v1/operations/alert-mutes/effect", get(super::alert_mutes_api::effect))
+        .route("/api/v1/operations/alert-mutes/suggestion", post(super::alert_mutes_api::suggestion))
         .route(
             "/api/v1/operations/alerts/urgent",
             get(|State(state): State<AppState>| async move {
@@ -1961,6 +1975,8 @@ pub(super) struct IncidentHilRequestPayload {
     pub(super) blast_radius: Option<String>,
     #[serde(default)]
     pub(super) dry_run_summary: Option<String>,
+    #[serde(default)]
+    pub(super) dry_run_summary_en: Option<String>,
     /// How many copies of an app in a cluster are wanted. Empty means one more or one fewer.
     #[serde(default)]
     pub(super) replica_count: Option<i64>,

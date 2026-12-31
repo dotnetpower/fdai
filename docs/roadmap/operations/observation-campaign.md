@@ -156,6 +156,8 @@ fails again after an operator acknowledged the earlier failure, and when an NSG 
 port. Otherwise the alert is updated without a message. It ends when Azure reports the resource as
 available, a later job of the item succeeds, or a complete read no longer lists the failure or the open
 rule. An unknown state, an unread vault, stale NSG rules, and an incomplete list end nothing.
+Azure stops listing the state of a deleted resource. Its alert ends when Azure reported the deletion of
+exactly this resource and the inventory no longer holds it. A missing resource alone ends nothing.
 
 Alerts of the same kind and severity that begin in the same cycle share one message per subscription,
 which lists each of them. The message leaves in that cycle and never waits for further alerts. Chat apps

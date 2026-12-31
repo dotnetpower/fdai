@@ -405,6 +405,9 @@ pub(crate) fn abstain_controls(report: &mut MandatoryMonitoringReport, a: &LaneA
         return;
     };
     for cid in &a.controls {
+        if report.control_statuses.get(cid).is_none_or(|s| *s == MandatoryEvaluationStatus::Unobserved) {
+            report.unread_controls.insert(cid.clone());
+        }
         let entry = report
             .control_statuses
             .entry(cid.clone())
@@ -817,6 +820,18 @@ impl MandatoryMonitoringObserverState {
             let mut m = self.lane_metrics.write().await;
             m.lane_collect_errors = m.lane_collect_errors.saturating_add(run.errors.len() as u64);
         }
+    }
+
+    /// Whether a check of this process has not finished once yet. A check that hangs does not
+    /// extend this, or its controls would read as "being checked" for good.
+    pub(crate) async fn first_check_running(&self, now_ms: i64) -> bool {
+        const LONGEST_FIRST_CHECK_MS: i64 = 35 * 60 * 1_000;
+        let started = self.checks_started_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if started == 0 || now_ms.saturating_sub(started) > LONGEST_FIRST_CHECK_MS {
+            return false;
+        }
+        let done = self.lane_status.read().await;
+        [LANE_FAST, LANE_BASELINE, LANE_WEEKLY, LANE_KUDU].iter().any(|lane| !done.contains_key(*lane))
     }
 
     /// `true` once any lane (or authenticated `/evaluate` feed) collected successfully within

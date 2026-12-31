@@ -1112,6 +1112,8 @@
     "network.network-security-group": "네트워크 보안 그룹 (NSG)",
     "network-security-group": "네트워크 보안 그룹 (NSG)",
     "network.application-gateway": "애플리케이션 게이트웨이",
+    "network.waf-policy": "WAF 정책",
+    "network.front-door-waf-policy": "WAF 정책",
     "nosql-database": "Azure Cosmos DB",
     "observability.dashboard-service": "Azure Managed Grafana",
     "network.firewall": "Azure 방화벽",
@@ -1320,6 +1322,8 @@
     if (low.includes("/natgateways/")) return "network.nat-gateway";
     if (low.includes("/routetables/")) return "network.route-table";
     if (low.includes("/bastionhosts/")) return "network.bastion-host";
+    if (low.includes("webapplicationfirewallpolicies/")) return "network.waf-policy";
+    if (low.includes("/applicationgateways/")) return "network.application-gateway";
     if (low.includes("/azurefirewalls/")) return "network.firewall";
     if (low.includes("/firewallpolicies/")) return "network.firewall-policy";
     if (low.includes("/vaults/")) return "secret-store";

@@ -30,6 +30,7 @@ const REPEATED_KEY_READING_MS: i64 = 10 * MINUTE_MS;
 const REMEMBER_MS: i64 = 6 * HOUR_MS;
 const MAX_ACTS: usize = 400;
 const UNKNOWN_CALLER: &str = "unknown-caller";
+const ALSO_CHANGED_BY: &str = "also_changed_by";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(crate = "fdai_http_runtime::serde")]
@@ -51,6 +52,12 @@ pub(super) fn evidence<'a>(f: &'a MandatoryControlFinding, key: &str) -> Option<
 
 pub(super) fn target(f: &MandatoryControlFinding) -> String {
     f.target_resource.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+fn rule_name(f: &MandatoryControlFinding) -> Option<String> {
+    let id = f.target_resource.trim().trim_end_matches('/');
+    let is_rule = id.to_ascii_lowercase().contains("/securityrules/");
+    id.rsplit('/').next().filter(|_| is_rule).map(String::from)
 }
 
 pub(super) fn is_unknown(actor: &str) -> bool {
@@ -86,6 +93,29 @@ fn event_made_state(event: &MandatoryControlFinding, state: &MandatoryControlFin
     } else {
         by == "al-10" && is_same
     }
+}
+
+/// The rules of one security group that a single write opened; each is a state change of its own.
+fn is_rule_of_same_write(told: &[MandatoryControlFinding], new: &MandatoryControlFinding) -> bool {
+    let group = |f: &MandatoryControlFinding| target(f).split_once("/securityrules/").map(|(group, _)| group.to_string());
+    let Some(of) = group(new).filter(|_| control(new) == "pq-02" && evidence(new, "source").is_some()) else {
+        return false;
+    };
+    let is_other_rule = |f: &MandatoryControlFinding| group(f).as_deref() == Some(of.as_str()) && target(f) != target(new);
+    let rules = || told.iter().filter(|f| control(f) == "pq-02");
+    told.iter().any(|f| control(f) == "al-10" && target(f) == of)
+        && rules().all(is_other_rule)
+        && rules().any(|f| {
+            f.event_time_ms == new.event_time_ms && (is_unknown(&f.actor) || is_unknown(&new.actor) || same_actor(f, new))
+        })
+}
+
+/// The first alert named who wrote the settings first, but only the result of both writes could be read.
+fn corrects(told: &MandatoryControlFinding, new: &MandatoryControlFinding) -> bool {
+    told.control_id == new.control_id
+        && target(told) == target(new)
+        && evidence(new, ALSO_CHANGED_BY).is_some_and(|other| other.trim().eq_ignore_ascii_case(told.actor.trim()))
+        && (0..=HOUR_MS).contains(&new.event_time_ms.saturating_sub(told.event_time_ms))
 }
 
 /// `is_waiting` means that the alert about `told` is not sent yet, so both came with one read.
@@ -209,14 +239,25 @@ impl ToldAct {
         self.findings.first().is_some_and(|first| first.priority <= new.priority)
             && (self.goes_on_with(new)
                 || self.is_at_newest_event(new)
+                || is_rule_of_same_write(&self.findings, new)
+                || self.is_corrected_by(new)
                 // The same control finds one act once; a second time is another act.
                 || (self.findings.iter().all(|f| f.control_id != new.control_id)
                     && self.findings.iter().any(|told| is_same_act(told, new, is_waiting))))
     }
 
+    /// Only the newest writer is corrected, so a third person's write is an act of its own.
+    fn is_corrected_by(&self, new: &MandatoryControlFinding) -> bool {
+        self.findings.iter().rev().find(|f| f.control_id == new.control_id).is_some_and(|told| corrects(told, new))
+    }
+
     pub(super) fn add(&mut self, new: &MandatoryControlFinding, production: &BTreeSet<String>) -> Added {
         if self.goes_on_with(new) {
             return self.course.as_mut().map_or(Added::Nothing, |course| course.add(new, production));
+        }
+        if is_rule_of_same_write(&self.findings, new) || self.is_corrected_by(new) {
+            self.findings.push(new.clone());
+            return Added::News;
         }
         if self.findings.iter().any(|f| f.control_id == new.control_id) {
             return Added::Nothing;
@@ -236,6 +277,11 @@ impl ToldAct {
             }
         }
         let others = &self.findings[1..];
+        if let Some(last) = others.iter().rev().find(|f| control(f) == control(self.first()) && evidence(f, ALSO_CHANGED_BY).is_some()) {
+            out.actor.clone_from(&last.actor);
+            out.source_ip.clone_from(&last.source_ip);
+            out.evidence.extend(evidence(last, ALSO_CHANGED_BY).map(|other| format!("{ALSO_CHANGED_BY}={other}")));
+        }
         if others.is_empty() {
             return out;
         }
@@ -244,7 +290,19 @@ impl ToldAct {
                 out.title_ko.push_str(&format!(" 함께 확인된 내용: {}", other.title_ko));
             }
         }
-        out.evidence.push(format!("also_controls={}", others.iter().map(control).collect::<Vec<_>>().join(",")));
+        let rules: Vec<String> = self.findings.iter().filter(|f| control(f) == "pq-02").filter_map(rule_name).collect();
+        if rules.len() > 1 {
+            out.evidence.push(format!("rules={}", rules.join(",")));
+        }
+        let mut controls: Vec<&str> = Vec::new();
+        for by in others.iter().map(control).filter(|by| *by != control(self.first())) {
+            if !controls.contains(&by) {
+                controls.push(by);
+            }
+        }
+        if !controls.is_empty() {
+            out.evidence.push(format!("also_controls={}", controls.join(",")));
+        }
         out
     }
 
@@ -332,6 +390,47 @@ mod tests {
         }
         let again = [state.clone(), finding("al-10", &ip, WHO, 0, &[]), finding("al-10", &ip, WHO, 8, &[])];
         assert_eq!(sent(&again), 2, "a second act of the same kind");
+    }
+
+    #[test]
+    fn a_security_group_written_with_two_open_rules_is_one_alert() {
+        let nsg = format!("{NET}/networkSecurityGroups/nsg");
+        let rule = |name: &str, who: &str, minute| finding("pq-02", &format!("{nsg}/securityRules/{name}"), who, minute, &["source=*"]);
+        let act = finding("al-10", &nsg, WHO, 0, &["source=*"]);
+        let mut log = DispatchLog::default();
+        for f in [act.clone(), rule("ssh", WHO, 5), rule("rdp", "unknown-caller", 5)] {
+            assert!(log.enqueue(&f));
+        }
+        assert_eq!(log.pending.len(), 1);
+        let evidence = &log.pending[0].evidence;
+        assert!(evidence.contains(&String::from("rules=ssh,rdp")), "{evidence:?}");
+        assert_eq!(evidence.last().map(String::as_str), Some("also_controls=pq-02"));
+        assert_eq!(sent(&[act.clone(), rule("ssh", WHO, 5), rule("rdp", "other@example.invalid", 5)]), 2, "another person");
+        assert_eq!(sent(&[act.clone(), rule("ssh", WHO, 5), rule("rdp", WHO, 10)]), 2, "opened later");
+        assert_eq!(sent(&[rule("ssh", WHO, 5), rule("rdp", WHO, 5)]), 2, "nothing shows that it was one write");
+    }
+
+    #[test]
+    fn the_last_writer_corrects_the_alert_that_named_the_one_before() {
+        let plan = "/subscriptions/s/providers/Microsoft.Security/pricings/KeyVaults";
+        let first = finding("al-17", plan, "policy", 0, &["pricing_tier=Free"]);
+        let last = finding("al-17", plan, WHO, 3, &["pricing_tier=Free", "also_changed_by=policy"]);
+        let mut log = DispatchLog::default();
+        log.enqueue(&first);
+        assert_eq!(std::mem::take(&mut log.pending).len(), 1);
+        log.enqueue(&last);
+        assert!(log.pending.is_empty());
+        let (shown, whole) = &log.continued[0];
+        assert_eq!((shown.actor.as_str(), whole.actor.as_str()), ("policy", WHO));
+        assert!(whole.evidence.contains(&String::from("also_changed_by=policy")));
+        assert!(!whole.evidence.iter().any(|item| item.starts_with("also_controls=")));
+        for (other, why) in [
+            (finding("al-17", plan, WHO, 3, &[]), "no sign that both wrote"),
+            (finding("al-17", plan, WHO, 360, &["also_changed_by=policy"]), "the next round"),
+            (finding("al-17", plan, WHO, 3, &["also_changed_by=somebody"]), "after another person"),
+        ] {
+            assert_eq!(sent(&[first.clone(), other]), 2, "{why}");
+        }
     }
 
     #[test]

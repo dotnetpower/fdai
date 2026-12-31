@@ -192,7 +192,7 @@
               const tdTarget = createEl("td", "cell-strong");
               const rowSpan = createEl("span", "ov-icon-row");
               const ico = createEl("img", "ov-az-ico");
-              ico.src = safeRouteHref(item.icon, "/azure-icons/monitor.svg");
+              ico.src = safeRouteHref(item.icon, "/azure-icons/resource-graph.svg");
               ico.alt = "";
               ico.setAttribute("aria-hidden", "true");
               rowSpan.appendChild(ico);
@@ -283,7 +283,7 @@
           ? `대상: ${bf.sample_resources.slice(0, 3).join(", ")}`
           : (bf.summary || "");
         return drItemLink({
-          icon: window.fdaiResolveAzureIcon("", bf.sample_resources?.[0]),
+          icon: window.fdaiResolveAzureIcon(bf.sample_refs?.[0] || "", /^scope-/.test(bf.sample_resources?.[0] || "") ? bf.sample_resources[0] : ""),
           title: ovFindingProblemKo(bf) || "규칙 위반",
           sub: refs || `${bf.rule_id || ""}`,
           badge: `${ovHumanize.severity(sevRaw)} · ${fmtNum(bf.count)}건`,

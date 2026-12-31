@@ -801,8 +801,17 @@
           const bracketText = src.slice(pos + 1, closeB);
           if (src[closeB + 1] === "(") {
             const closeP = src.indexOf(")", closeB + 2);
-            if (closeP > closeB + 2 && closeP - closeB <= 96) {
-              const routeInfo = parseConsoleInternalRoute(src.slice(closeB + 2, closeP));
+            if (closeP > closeB + 2 && closeP - closeB <= 400) {
+              const target = src.slice(closeB + 2, closeP);
+              // The server keeps an outside link only when a record of the answer holds it.
+              if (/^https:\/\/[^\s@\\]+$/i.test(target)) {
+                flushText(pos, null);
+                parent.appendChild(el("a", { className: "cs-md-link", href: target, target: "_blank", rel: "noopener noreferrer", title: target }, bracketText));
+                pos = closeP + 1;
+                textStart = pos;
+                continue;
+              }
+              const routeInfo = parseConsoleInternalRoute(target);
               if (routeInfo) {
                 flushText(pos, null);
                 parent.appendChild(createConsoleRouteButton(routeInfo.href, bracketText.trim() || routeInfo.label));
@@ -1391,6 +1400,14 @@
       panel_ontology: "Ontology",
       panel_rules: "Rules",
       panel_audit: "Audit ledger",
+      "panel_cost-governance": "Cost",
+      "panel_deliberations": "Agent discussions",
+      "panel_agents": "Agents",
+      "panel_settings-memory": "Saved notes",
+      "panel_settings-iam": "Users & IAM",
+      "panel_settings-integrations": "Integrations",
+      "panel_documents": "Knowledge",
+      "panel_alert-quality": "Alerts",
       "panel_code-security": "Code security",
       panel_incidents: "Incidents",
       panel_live: "Live observation",
@@ -1441,6 +1458,14 @@
       panel_ontology: "자산 관계",
       panel_rules: "운영 규칙",
       panel_audit: "운영 이력",
+      "panel_cost-governance": "비용",
+      "panel_deliberations": "에이전트 토론",
+      "panel_agents": "에이전트",
+      "panel_settings-memory": "저장된 메모",
+      "panel_settings-iam": "사용자 · 권한",
+      "panel_settings-integrations": "외부 연동",
+      "panel_documents": "지식",
+      "panel_alert-quality": "알림",
       "panel_code-security": "코드 보안",
       panel_incidents: "인시던트",
       panel_live: "실시간 관측",

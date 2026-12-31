@@ -611,6 +611,7 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "inventory.delta" => "변경 기록".to_string(),
         "network.private-dns-zone-link" => "프라이빗 DNS 영역 링크".to_string(),
         "network.private-dns-zone-group" => "프라이빗 DNS 영역 그룹".to_string(),
+        "network.waf-policy" | "network.front-door-waf-policy" => "WAF 정책".to_string(),
         "network.virtual-network-gateway" => "VPN 게이트웨이".to_string(),
         "network.registered-domain" => "등록된 도메인".to_string(),
         "network.cdn-profile" | "microsoft.cdn/profiles/afdendpoints" => {
@@ -686,6 +687,100 @@ pub fn resource_kind_ko(id: &str, resource_type: &str) -> String {
     }
 }
 
+/// The icon of a canonical FDAI type such as `compute.vm`, or `None` for any other value.
+fn icon_of_fdai_type(resource_type: &str) -> Option<&'static str> {
+    if let Some(icon) = crate::icon_catalog::azure_icon(resource_type) {
+        return Some(icon);
+    }
+    Some(match resource_type {
+        "subscription" => "/azure-icons/subscriptions.svg",
+        "resource-group" => "/azure-icons/resource-groups.svg",
+        "authorization.role-assignment" => "/azure-icons/users.svg",
+        "managed-identity" => "/azure-icons/managed-identity.svg",
+        "kubernetes-cluster" | "kubernetes-node-pool" => "/azure-icons/kubernetes-services.svg",
+        "container-registry" => "/azure-icons/container-registry.svg",
+        "compute.container-app"
+        | "compute.container-app-job"
+        | "compute.container-app-environment"
+        | "managed-certificate" => "/azure-icons/container-apps.svg",
+        "compute.vm-scale-set" => "/azure-icons/vm-scale-sets.svg",
+        "compute.vm"
+        | "compute.vm-extension"
+        | "compute.vm-run-command"
+        | "compute.vm-shutdown-schedule"
+        | "compute.image"
+        | "compute.image-gallery"
+        | "compute.gallery-image"
+        | "compute.gallery-image-version" => "/azure-icons/virtual-machine.svg",
+        "disk" => "/azure-icons/disks.svg",
+        "object-storage" => "/azure-icons/storage-account.svg",
+        "postgresql-server" => "/azure-icons/postgresql.svg",
+        "secret-store" => "/azure-icons/key-vault.svg",
+        "network.nsg" => "/azure-icons/network-security-group.svg",
+        "network.vnet" => "/azure-icons/virtual-network.svg",
+        "network.subnet" => "/azure-icons/subnet.svg",
+        "network.interface" => "/azure-icons/network-interface.svg",
+        "network.public-ip" => "/azure-icons/public-ip.svg",
+        "network.private-endpoint" => "/azure-icons/private-endpoint.svg",
+        "network.private-dns-zone"
+        | "network.private-dns-zone-link"
+        | "network.private-dns-zone-group"
+        | "network.dns-zone"
+        | "network.registered-domain" => "/azure-icons/dns-zones.svg",
+        "network.nat-gateway" => "/azure-icons/nat.svg",
+        "network.load-balancer" => "/azure-icons/load-balancer.svg",
+        "network.bastion-host" => "/azure-icons/bastion.svg",
+        "network.route-table" => "/azure-icons/route-table.svg",
+        "network.firewall" => "/azure-icons/firewall.svg",
+        "network.firewall-policy" => "/azure-icons/waf-policy.svg",
+        "api-gateway" => "/azure-icons/api-management-services.svg",
+        "event-hub" => "/azure-icons/event-hubs.svg",
+        "static-web-app" => "/azure-icons/static-web-app.svg",
+        "app-service-plan" => "/azure-icons/app-service-plans.svg",
+        "compute.function" => "/azure-icons/function-apps.svg",
+        "workflow.logic-app" => "/azure-icons/logic-apps.svg",
+        "llm-endpoint" | "llm-model-deployment" => "/azure-icons/azure-openai.svg",
+        "ai-project" | "managed-sre-agent" => "/azure-icons/ai-foundry.svg",
+        "data-collection-rule" => "/azure-icons/data-collection-rules.svg",
+        "anomaly-alert-rule" | "action-group" => "/azure-icons/alerts.svg",
+        "communication-service" | "email-service" | "email-domain" => "/azure-icons/communication-services.svg",
+        "log-workspace" => "/azure-icons/log-analytics-workspaces.svg",
+        "application-insights" => "/azure-icons/application-insights.svg",
+        "observability.network-monitor" => "/azure-icons/monitor.svg",
+        _ => return None,
+    })
+}
+
+/// The icon of what a record names: by its ID, else by its type, which may be the start of a rule ID
+/// such as `compute.vm.environment-tag`. A name alone proves nothing, so it has the general icon.
+#[must_use]
+pub fn resource_icon_of_ref(target: &str, resource_type: &str) -> &'static str {
+    let id = target.trim().trim_start_matches("resource:");
+    let kind = resource_type.trim().to_ascii_lowercase();
+    if !crate::icon_catalog::type_of_id(id).is_empty() || crate::icon_catalog::product_of_ref(id).is_some() {
+        let known = if icon_of_fdai_type(&kind).is_some() { kind.as_str() } else { "" };
+        return resource_icon_for(known, id, "Resource");
+    }
+    for value in [kind.as_str(), &id.to_ascii_lowercase()] {
+        if value.starts_with("microsoft.") && value.contains('/') {
+            return resource_icon_for("", value, "Resource");
+        }
+        // `compute/vm/<name>` and `compute.vm.<rule>` start with the type.
+        let dotted = value.replace('/', ".");
+        let mut left = dotted.as_str();
+        while !left.is_empty() {
+            if let Some(icon) = icon_of_fdai_type(left) {
+                return icon;
+            }
+            left = left.rsplit_once('.').map_or("", |(start, _)| start);
+        }
+    }
+    GENERAL_RESOURCE_ICON
+}
+
+/// Stands for a resource whose type is not known.
+pub const GENERAL_RESOURCE_ICON: &str = "/azure-icons/resource-graph.svg";
+
 /// Maps canonical FDAI `resource_type`, Azure `provider_type`, and ontology `object_type`
 /// to an exact, verified `/azure-icons/*.svg` asset path without substring collisions.
 #[must_use]
@@ -694,84 +789,30 @@ pub fn resource_icon_for(
     provider_type: &str,
     object_type: &str,
 ) -> &'static str {
-    let rt = resource_type.trim().to_ascii_lowercase();
-    let pt = provider_type.trim().to_ascii_lowercase();
+    let mut rt = resource_type.trim().to_ascii_lowercase();
+    let mut pt = provider_type.trim().to_ascii_lowercase();
     let ot = object_type.trim().to_ascii_lowercase();
 
-    // 0. The shared catalog: types with their own icon, and products of other companies.
-    if let Some(icon) = crate::icon_catalog::azure_icon(&rt).or_else(|| crate::icon_catalog::azure_icon(&pt)) {
-        return icon;
-    }
+    // 0. An ID counts by its type only. The names in it, such as `rg-aks`, say nothing.
     if let Some(product) =
         crate::icon_catalog::product_of_ref(&pt).or_else(|| crate::icon_catalog::product_of_type(&rt))
     {
         return &product.icon;
     }
-
-    // 1. Exact canonical `resource_type` matches (highest specificity, zero collision)
-    match rt.as_str() {
-        "subscription" => return "/azure-icons/subscriptions.svg",
-        "resource-group" => return "/azure-icons/resource-groups.svg",
-        "authorization.role-assignment" => return "/azure-icons/users.svg",
-        "managed-identity" => return "/azure-icons/managed-identity.svg",
-        "kubernetes-cluster" | "kubernetes-node-pool" => {
-            return "/azure-icons/kubernetes-services.svg"
-        }
-        "container-registry" => return "/azure-icons/container-registry.svg",
-        "compute.container-app"
-        | "compute.container-app-job"
-        | "compute.container-app-environment"
-        | "managed-certificate" => return "/azure-icons/container-apps.svg",
-        "compute.vm-scale-set" => return "/azure-icons/vm-scale-sets.svg",
-        "compute.vm"
-        | "compute.vm-extension"
-        | "compute.vm-run-command"
-        | "compute.vm-shutdown-schedule"
-        | "compute.image"
-        | "compute.image-gallery"
-        | "compute.gallery-image"
-        | "compute.gallery-image-version" => return "/azure-icons/virtual-machine.svg",
-        "disk" => return "/azure-icons/disks.svg",
-        "object-storage" => return "/azure-icons/storage-account.svg",
-        "postgresql-server" => return "/azure-icons/postgresql.svg",
-        "secret-store" => return "/azure-icons/key-vault.svg",
-        "network.nsg" => return "/azure-icons/network-security-group.svg",
-        "network.vnet" => return "/azure-icons/virtual-network.svg",
-        "network.subnet" => return "/azure-icons/subnet.svg",
-        "network.interface" => return "/azure-icons/network-interface.svg",
-        "network.public-ip" => return "/azure-icons/public-ip.svg",
-        "network.private-endpoint" => return "/azure-icons/private-endpoint.svg",
-        "network.private-dns-zone"
-        | "network.private-dns-zone-link"
-        | "network.private-dns-zone-group"
-        | "network.dns-zone"
-        | "network.registered-domain" => return "/azure-icons/dns-zones.svg",
-        "network.nat-gateway" => return "/azure-icons/nat.svg",
-        "network.load-balancer" => return "/azure-icons/load-balancer.svg",
-        "network.bastion-host" => return "/azure-icons/bastion.svg",
-        "network.route-table" => return "/azure-icons/route-table.svg",
-        "network.firewall" => return "/azure-icons/firewall.svg",
-        "network.firewall-policy" => return "/azure-icons/waf-policy.svg",
-        "api-gateway" => return "/azure-icons/api-management-services.svg",
-        "event-hub" => return "/azure-icons/event-hubs.svg",
-        "static-web-app" => return "/azure-icons/static-web-app.svg",
-        "app-service-plan" => return "/azure-icons/app-service-plans.svg",
-        "compute.function" => return "/azure-icons/function-apps.svg",
-        "workflow.logic-app" => return "/azure-icons/logic-apps.svg",
-        "llm-endpoint" | "llm-model-deployment" => return "/azure-icons/azure-openai.svg",
-        "ai-project" | "managed-sre-agent" => return "/azure-icons/ai-foundry.svg",
-        "data-collection-rule" => return "/azure-icons/data-collection-rules.svg",
-        "anomaly-alert-rule" | "action-group" => return "/azure-icons/alerts.svg",
-        "communication-service" | "email-service" | "email-domain" => {
-            return "/azure-icons/communication-services.svg"
-        }
-        "log-workspace" | "application-insights" | "observability.network-monitor" => {
-            return "/azure-icons/monitor.svg"
-        }
-        _ => {}
+    let exact = crate::icon_catalog::type_of_id(&pt);
+    if matches!(exact.as_str(), "subscription" | "resource-group") {
+        rt.clone_from(&exact);
+    }
+    if !exact.is_empty() {
+        pt = exact;
     }
 
-    // 2. Azure provider type / resource ID matching (ordered from most specific to general)
+    // 1. The shared catalog and the canonical `resource_type`, with zero collision
+    if let Some(icon) = icon_of_fdai_type(&rt).or_else(|| crate::icon_catalog::azure_icon(&pt)) {
+        return icon;
+    }
+
+    // 2. Azure provider type matching (ordered from most specific to general)
     let combined = format!("{pt} {rt}");
     if combined.contains("microsoft.resources/subscriptions") {
         "/azure-icons/subscriptions.svg"
@@ -937,8 +978,11 @@ pub fn resource_icon_for(
         || combined.contains("scheduledqueryrules")
     {
         "/azure-icons/alerts.svg"
+    } else if combined.contains("microsoft.operationalinsights") {
+        "/azure-icons/log-analytics-workspaces.svg"
+    } else if combined.contains("microsoft.insights/components") {
+        "/azure-icons/application-insights.svg"
     } else if combined.contains("microsoft.insights")
-        || combined.contains("microsoft.operationalinsights")
         || combined.contains("microsoft.monitor")
     {
         "/azure-icons/monitor.svg"
@@ -960,8 +1004,10 @@ pub fn resource_icon_for(
         || ot == "reviewcheck"
     {
         "/azure-icons/resource-graph.svg"
-    } else {
+    } else if rt.starts_with("observability.") {
         "/azure-icons/monitor.svg"
+    } else {
+        GENERAL_RESOURCE_ICON
     }
 }
 

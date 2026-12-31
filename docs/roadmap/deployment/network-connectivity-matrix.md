@@ -71,6 +71,7 @@ protocol, and destination port.
 | Telemetry exporters | Azure Monitor ingestion hosts or Azure Monitor Private Link Scope (AMPLS) | TCP 443 | logs, metrics, traces, and Application Insights | control decisions continue, but telemetry and operational evidence become unavailable |
 | Operator browser | console FQDN, Operator API FQDN, and `login.microsoftonline.com` | TCP 443 | SPA delivery, read-only evidence, and interactive Entra sign-in | console or sign-in is unavailable; the headless core continues |
 | Optional delivery adapters | configured Teams, Slack, Telegram (`api.telegram.org`), GitHub, email, pager, or webhook FQDN | TCP 443 | approvals, notifications, and remediation pull requests | the channel queues or fails over; approval requirements are never bypassed |
+| Optional outside tool servers (MCP) | the server an Owner connects; GitHub is `api.githubcopilot.com` | TCP 443 | reading the list of tools during a connection check, and what the chat reads with the picked tools | off by default; the check and the answer name the cause and nothing else depends on it |
 
 For an internal Container Apps environment with HTTP ingress, also allow approved clients to the
 environment on TCP 443 and the platform's internal HTTPS edge port 31443. Allow the Azure Load
@@ -256,6 +257,10 @@ no command runs it today.
 The Console and Core test every public address that they use, from the network where they run. The list is
 `OUTBOUND_ADDRESSES` in `crates/contracts/fdai-contracts/src/outbound_addresses.rs`, and the firewall list
 of the Lifecycle Hub contains the same hosts. An address that belongs to a function that is off is not tested.
+
+In Azure Container Apps the managed identity signs in over addresses of the region, for example
+`eastus2.login.microsoft.com` and `control-eastus2.identity.azure.net`. Core tests both and asks the firewall
+owner for `*.login.microsoft.com` and `*.identity.azure.net`, which the list before the installation contains.
 
 | Result | Meaning |
 |--------|---------|

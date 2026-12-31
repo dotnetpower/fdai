@@ -11,7 +11,7 @@
 //! - Audited Triage/TTL Exceptions, Fix Groups, SBOM/VEX Blast-Radius, and PR Gate Governance.
 #![deny(clippy::all)]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -62,9 +62,10 @@ use part1_invalidate_hot_ontology_cach::{
     resolve_fdai_code_analyzer_binary, resolve_offline_osv_db_dir, sanitize_local_repo_path,
     short_digest_id, strip_yaml_inline_comment, CODE_SCAN_SEM, HOT_ONTOLOGY_CACHE,
     HOT_ONTOLOGY_CACHE_TTL_SECS, HOT_ONTOLOGY_SINGLEFLIGHT, MAX_ANALYZER_OUTPUT_BYTES,
-    MAX_CONCURRENT_CODE_SCANS, MAX_SARIF_IMPORT_BYTES, MAX_SBOM_COMPONENTS, MAX_SCAN_ISSUES,
+    MAX_CONCURRENT_CODE_SCANS, MAX_SARIF_IMPORT_BYTES, MAX_SBOM_COMPONENTS,
     OSV_REFRESH_SEM, SCANNER_INVENTORY_CACHE,
 };
+pub(crate) use part1_invalidate_hot_ontology_cach::MAX_SCAN_ISSUES;
 pub use part1_invalidate_hot_ontology_cach::{
     detect_installed_scanners, detect_installed_scanners_with_root, fetch_live_ontology_workloads,
     fetch_policy, invalidate_hot_ontology_cache, invalidate_scanner_inventory_cache,
@@ -83,7 +84,15 @@ pub(crate) use decisions::{add_decisions, is_settled};
 mod vulnerability_list;
 mod advisory_facts;
 mod fixed_versions;
+mod defender_software;
 mod running_images;
+mod running_software;
+pub(crate) mod scale_sets;
+pub mod running_services;
+pub use running_services::{fetch_running_services, find_running_services, packages_in_question};
+pub(crate) use running_software::{keep_software_list, states as software_states, target_name};
+mod image_scan;
+pub use image_scan::run_container_image_scan;
 mod unchecked_images;
 mod list_renewal;
 mod packaged_index;
@@ -108,6 +117,7 @@ use part2_run_deterministic_scan::{
 pub use part2_run_deterministic_scan::{import_sarif_report, run_deterministic_scan};
 mod tree_check;
 pub use tree_check::{check_code_tree, TreeCheck};
+pub(crate) use advisory_facts::advisory_ids;
 mod scan_schedule;
 pub use scan_schedule::spawn_code_scan_schedule_worker;
 pub(crate) use scan_schedule::next_image_check_at;
@@ -119,7 +129,7 @@ pub(crate) use part3_run_container_image_scan::{merge_latest_scan_run_issues, ne
 pub use part3_run_container_image_scan::{
     approve_accepted_risk, RISK_APPROVED_SQL,
     cwe_coverage_catalog_json, enrich_and_build_enterprise_posture, generate_remediation_pack,
-    query_sbom, record_adjudication, run_container_image_scan, security_framework_scorecard_json,
+    query_sbom, record_adjudication, security_framework_scorecard_json,
     update_policy,
 };
 #[cfg(test)]

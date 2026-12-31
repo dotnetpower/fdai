@@ -51,7 +51,7 @@ function loadOps(lang) {
       FdaiParts: { where: { wholeName: () => "Contoso production", isSubscription: (ref) => /^scope-[0-9a-f]+$/.test(ref) } },
     },
     domEl: el, mkIcon: () => null, mkBadge: (_tone, text) => el("b", { text }), mkKvGrid: rows, mkTechDetails: rows,
-    buildPanelItemUrl: () => "#", iconForResourceType: () => "", hRes: (v) => String(v), hSev: (v) => String(v), hActor: (v) => String(v), hRule: () => "",
+    buildPanelItemUrl: () => "#", iconForResourceType: () => "", iconOfTarget: () => "", hRes: (v) => String(v), hSev: (v) => String(v), hActor: (v) => String(v), hRule: () => "",
     hCleanParens: (v) => String(v), leafResourceName: (v) => String(v).split("/").pop(),
     formatEventClockWithDate: (ms) => new Date(ms).toISOString().slice(0, 16), opsFormatTime: (v) => String(v || "-"),
     opsFormatDurationMs: (ms) => `${ms}ms`, Intl, Date, Number, String, Math,
@@ -265,7 +265,7 @@ test("a security detection explains itself, and a resolved one asks for nothing"
   assert.deepEqual(plain(notice.facts), [["공지 제목 (원문)", "Action required: X"]]);
   const en = loadThreatMap("en");
   for (const vector of [metric.vector, vault.vector, "One caller deleted 12 distinct resources within 5 minutes", "Azure Policy NonCompliant: abc", "Defender for Cloud pricing changed to `Free`",
-    "[shadow] Weekly App Service config drift (A=``, b=false)", "Azure Service Health Active Outage: X", "Azure ResourceHealth Unavailable (Unavailable)", "Unauthorized Shadow AI Endpoint / Model Deployment Exfiltration"]) {
+    "[shadow] Weekly App Service config drift (A=``, b=false)", "Azure Service Health Active Outage: X", "Azure ResourceHealth Unavailable (Unavailable)", "Unauthorized Shadow AI Endpoint / Model Deployment Exfiltration", "AI Service Protection Settings Changed or Removed", "Virtual Network Peering or Transit Route Created or Changed"]) {
     const out = en({ vector });
     assert.doesNotMatch(`${out.summary} ${out.next}`, HANGUL, vector);
   }

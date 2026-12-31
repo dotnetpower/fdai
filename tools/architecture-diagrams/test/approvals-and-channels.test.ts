@@ -14,54 +14,28 @@ const approvalsUrl = new URL(
   import.meta.url,
 );
 
-test("approval decisions persist and resume without direct execution authority", async () => {
+test("an approval is given in the Console and checked again before a change runs", async () => {
   const spec = parseDiagram(await readFile(approvalsUrl, "utf8"));
 
   assert.deepEqual(
     spec.groups.map((group) => group.id),
-    ["park", "notify", "decide", "record", "resume", "close"],
+    ["ask", "decide", "result", "close"],
   );
-  assert.equal(spec.nodes.length, 14);
-  assert.equal(spec.edges.length, 16);
+  assert.equal(spec.nodes.length, 7);
+  assert.equal(spec.edges.length, 7);
 
-  assert.ok(
-    spec.edges.some(
-      (edge) =>
-        edge.from === "risk-authority" &&
-        edge.to === "pending-action" &&
-        edge.kind === "write",
-    ),
+  // Only the second check leads to the run; a decision never does so directly.
+  assert.deepEqual(
+    spec.edges.filter((edge) => edge.to === "executor").map((edge) => edge.from),
+    ["recheck"],
   );
   assert.ok(
     spec.edges.some(
-      (edge) =>
-        edge.from === "decision-registry" && edge.to === "decision-outbox",
+      (edge) => edge.from === "approver" && edge.to === "recheck" && edge.kind === "approval",
     ),
   );
-  assert.ok(
-    spec.edges.some(
-      (edge) =>
-        edge.from === "decision-outbox" && edge.to === "resume-coordinator",
-    ),
-  );
-  assert.ok(
-    spec.edges.some(
-      (edge) => edge.from === "resume-coordinator" && edge.to === "executor",
-    ),
-  );
-  assert.ok(
-    !spec.edges.some(
-      (edge) =>
-        ["decision-ingress", "callback-checks", "decision-outbox"].includes(
-          edge.from,
-        ) && edge.to === "executor",
-    ),
-  );
-
-  const ingress = spec.nodes.find((node) => node.id === "decision-ingress");
-  assert.ok(ingress?.content?.some((item) => item.en.includes("Console approve_hil")));
-  assert.ok(ingress?.content?.some((item) => item.en.includes("planned, not current")));
-  assert.equal(spec.nodes.find((node) => node.id === "teams")?.label.en, "Teams A1 | Current");
+  // Approvals are given in the Console; a messenger must not appear as a way to approve.
+  assert.doesNotMatch(JSON.stringify(spec), /teams|slack|telegram|approve_hil/iu);
   assert.ok(
     spec.edges.every(
       (edge) => edge.label?.ko !== "yes" && edge.label?.ko !== "no",
@@ -82,7 +56,7 @@ test("approval decisions persist and resume without direct execution authority",
       [...source.matchAll(/class="diagram-group\b/g)].length,
       spec.groups.length,
     );
-    assert.match(source, /data-node-id="decision-outbox"/u);
-    assert.match(source, /data-node-id="resume-coordinator"/u);
+    assert.match(source, /data-node-id="stored-request"/u);
+    assert.match(source, /data-node-id="recheck"/u);
   }
 });

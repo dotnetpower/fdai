@@ -6,7 +6,9 @@
 
 use super::part8_deployment_identities::{installation_of, role_satisfies_expected, ObservedManagedIdentity, ObservedRoleAssignment};
 use super::*;
+use base64::Engine;
 use fdai_contracts::azure_identity_manifest::AzureIdentityEntry;
+use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +32,29 @@ pub(super) struct ObservedSecrets {
     /// Stored ID in lower case, and whether role assignments decide who may read it.
     pub vaults: BTreeMap<String, bool>,
     pub references: Vec<SecretReference>,
+    /// The same for AKS, from the installer.
+    pub aks: Vec<AksReads>,
+}
+
+/// The secrets that one identity reads on AKS. Azure does not know them there, so the installer puts the names
+/// into a setting of the Console. See `fdai_kv_aks_reads_env` in `lib/key-vault.sh`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(super) struct AksReads {
+    /// Client ID of the identity.
+    #[serde(rename = "c")]
+    pub client: String,
+    /// Azure ID of the vault.
+    #[serde(rename = "v")]
+    pub vault: String,
+    #[serde(rename = "s")]
+    pub secrets: Vec<String>,
+}
+
+const AKS_ENV: &str = "FDAI_VAULT_READS_B64";
+
+fn aks_reads(raw: &str) -> Vec<AksReads> {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(raw.trim().trim_end_matches('=')).unwrap_or_default();
+    serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
 pub(super) async fn read_secrets(state: &AppState) -> Option<ObservedSecrets> {
@@ -59,7 +84,8 @@ pub(super) async fn read_secrets(state: &AppState) -> Option<ObservedSecrets> {
         let secret = path.split('/').next().filter(|name| !name.is_empty())?;
         Some(SecretReference { place: cell(row, 0), identity: cell(row, 1), vault: host.split('.').next()?.to_string(), secret: secret.to_string() })
     });
-    Some(ObservedSecrets { references: references.collect(), vaults: vaults.rows.iter().map(|row| (cell(row, 0), cell(row, 1) == "true")).collect() })
+    let aks = aks_reads(&std::env::var(AKS_ENV).unwrap_or_default());
+    Some(ObservedSecrets { references: references.collect(), aks, vaults: vaults.rows.iter().map(|row| (cell(row, 0), cell(row, 1) == "true")).collect() })
 }
 
 /// Whether a permission on `held` also holds on `wanted`.
@@ -74,7 +100,7 @@ enum VaultNeed {
     Secrets(Vec<(String, String)>),
     /// Nothing is needed or it cannot be judged. The text goes to `optional_flag` of the role.
     Nothing(&'static str),
-    /// There is a vault, but no app names its secrets (AKS). The role alone is compared.
+    /// There is a vault, but nothing names its secrets (AKS before the installer listed them). The role alone is compared.
     Unknown,
 }
 
@@ -90,6 +116,15 @@ fn vault_need(secrets: &ObservedSecrets, matched: &[&ObservedManagedIdentity]) -
         }
         match secrets.vaults.get(&vault_id(&r.vault)) {
             Some(true) => needed.push((name.to_ascii_lowercase(), format!("{group}/providers/Microsoft.KeyVault/vaults/{}/secrets/{}", r.vault, r.secret))),
+            Some(false) => by_policy = true,
+            None => return VaultNeed::Unknown,
+        }
+    }
+    for r in &secrets.aks {
+        let Some(mi) = matched.iter().find(|mi| !r.client.is_empty() && mi.client_id.eq_ignore_ascii_case(&r.client)) else { continue };
+        let vault = r.vault.rsplit('/').next().unwrap_or_default();
+        match secrets.vaults.get(&format!("{}/providers/microsoft.keyvault/vaults/{}", installation_of(mi), vault.to_ascii_lowercase())) {
+            Some(true) => needed.extend(r.secrets.iter().map(|secret| (mi.name.to_ascii_lowercase(), format!("{}/secrets/{secret}", r.vault)))),
             Some(false) => by_policy = true,
             None => return VaultNeed::Unknown,
         }
@@ -201,13 +236,13 @@ mod tests {
         let other = BTreeMap::from([(String::from("scope-a/resource-group/rg-one-more/providers/microsoft.keyvault/vaults/kv"), true)]);
         snapshot.secrets = Some(ObservedSecrets { vaults: other, ..Default::default() });
         assert_eq!(console(&snapshot), (json!("verified"), json!("optional_not_assigned"), json!("no_key_vault"), json!([])));
-        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(false), references: vec![read("db")] });
+        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(false), references: vec![read("db")], ..Default::default() });
         assert_eq!(console(&snapshot).2, "key_vault_access_policy");
-        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(true), references: vec![] });
-        assert_eq!(console(&snapshot).0, "missing_roles", "AKS names no secret of the vault");
+        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(true), ..Default::default() });
+        assert_eq!(console(&snapshot).0, "missing_roles", "nothing names a secret of the vault");
 
         // One secret of two is not enough. Officer reads as well, and so does a role on the whole vault.
-        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(true), references: vec![read("db"), read("settings"), read("db")] });
+        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(true), references: vec![read("db"), read("settings"), read("db")], ..Default::default() });
         snapshot.role_assignments.push(assignment("pid-id-fdai-console-krc", "Key Vault Secrets User", &secret("db").replace("resourcegroups", "resourceGroups")));
         let one = console(&snapshot);
         assert_eq!((one.0, one.1), (json!("missing_roles"), json!("missing_required")));
@@ -217,5 +252,25 @@ mod tests {
         snapshot.role_assignments.truncate(2);
         snapshot.role_assignments.push(assignment("pid-id-fdai-console-krc", "Key Vault Secrets User", &format!("{group}/providers/Microsoft.KeyVault/vaults/kv-one")));
         assert_eq!(console(&snapshot).3, json!([]));
+
+        // AKS: the installer names the secrets per client ID, and each one is compared the same way.
+        let raw = json!([
+            { "c": "CID-CONSOLE", "v": format!("{group}/providers/Microsoft.KeyVault/vaults/kv-one"), "s": ["db", "settings"] },
+            { "c": "cid-other", "v": format!("{group}/providers/Microsoft.KeyVault/vaults/kv-one"), "s": ["not-mine"] },
+        ]);
+        let aks = aks_reads(&base64::engine::general_purpose::URL_SAFE.encode(raw.to_string()));
+        assert_eq!(aks.len(), 2);
+        assert!(aks_reads("").is_empty() && aks_reads("no list").is_empty());
+        snapshot.identities[0].client_id = "cid-console".into();
+        snapshot.role_assignments.truncate(2);
+        snapshot.role_assignments.push(assignment("pid-id-fdai-console-krc", "Key Vault Secrets User", &secret("db")));
+        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(true), aks: aks.clone(), ..Default::default() });
+        let one = console(&snapshot);
+        assert_eq!((one.0, one.3), (json!("missing_roles"), json!([{ "principal_id": "pid-id-fdai-console-krc", "name": "id-fdai-console-krc", "scope": secret("settings") }])));
+        snapshot.role_assignments.push(assignment("pid-id-fdai-console-krc", "Key Vault Secrets Officer", &secret("settings")));
+        assert_eq!((console(&snapshot).0, console(&snapshot).3), (json!("verified"), json!([])));
+        snapshot.role_assignments.truncate(2);
+        snapshot.secrets = Some(ObservedSecrets { vaults: vaults(false), aks, ..Default::default() });
+        assert_eq!(console(&snapshot).2, "key_vault_access_policy");
     }
 }

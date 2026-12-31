@@ -97,7 +97,7 @@ use part3_governance_documents::{
     api_governance_frameworks, api_governance_frameworks_summary, api_governance_interviews_queue,
     api_governance_ontology_lineage_graph, api_governance_rule_request_verify,
     api_governance_scope, api_governance_security_cves, api_governance_security_cves_sync,
-    api_governance_security_places, api_governance_security_posture, api_governance_security_subscription_shield,
+    api_governance_security_places, api_governance_security_services, api_governance_security_posture, api_governance_security_subscription_shield,
     api_governance_security_unknown_vulns, api_governance_trust_routing, check_doc_mutation_guards,
     interview_queue_cache, invalidate_interview_queue_cache, invalidate_subscription_shield_live_cache, INTERVIEW_QUEUE_CACHE,
     INTERVIEW_QUEUE_CACHE_TTL_SECS, SHIELD_LIVE_CACHE_TTL_SECS, SUBSCRIPTION_SHIELD_LIVE_CACHE,

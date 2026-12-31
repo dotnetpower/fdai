@@ -53,8 +53,8 @@ promotion gates still apply.
   history, and service metrics enter through provider adapters.
 - **Telemetry systems**: metric, log, and trace providers supply evidence. They
   never become a second execution path.
-- **Git and ChatOps**: fix pull requests carry changes, while Teams or
-  Slack carries approvals and operational notifications.
+- **Git and messengers**: fix pull requests carry changes, while Teams, Slack,
+  and Telegram carry alerts. Approvals are given in the Console.
 - **Audit and reporting**: every terminal outcome remains reconstructable from
   the append-only audit record and correlation references.
 

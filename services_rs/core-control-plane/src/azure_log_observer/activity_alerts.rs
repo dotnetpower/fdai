@@ -8,11 +8,12 @@
 //! own then, and one message sums up the rest.
 
 use super::activity_window::{Gap, Why};
-use super::{sha256_hex, ActivityLogEventItem, ActivityLogOutcome};
+use super::{install_roles, sha256_hex, ActivityLogEventItem, ActivityLogOutcome};
 use crate::azure_log_observer_telemetry::{build_admin_alerts_from_activity_candidates, ActivityAlertCandidate};
 use crate::realtime_admin_alert_bridge::{
     dispatch_beside_webhooks, dispatch_realtime_admin_alerts, AdminAlertSignal, MAX_ADMIN_ALERTS_PER_CALL,
 };
+use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// So few alerts are easier to read one by one.
@@ -43,6 +44,8 @@ pub(super) struct Alerts {
     pub(super) raised: Vec<Raised>,
     /// New threats by the ID of their event.
     pub(super) threats: HashMap<String, Threat>,
+    /// Roles that the installation of FDAI gave, by the ID of their event. One low alert tells about them.
+    pub(super) installed: HashMap<String, String>,
     /// Late alerts with a message of their own.
     pub(super) told_apart: usize,
     messages: Vec<AdminAlertSignal>,
@@ -97,7 +100,7 @@ fn signal_of(event: &ActivityLogEventItem) -> Option<AdminAlertSignal> {
     .pop()
 }
 
-pub(super) fn plan(read: &ActivityLogOutcome) -> Alerts {
+pub(super) fn plan(read: &ActivityLogOutcome, mutes: &ActiveMutes) -> Alerts {
     let mut alerts = Alerts::default();
     let (mut late, mut again) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
@@ -117,13 +120,26 @@ pub(super) fn plan(read: &ActivityLogOutcome) -> Alerts {
             continue;
         }
         let window = read.windows.by_scope.get(&event.scope_ref);
+        let at_ms = crate::subscription_shield_collector::parse_iso8601_utc_ms(&event.timestamp)
+            .or(window.map(|window| window.read_to))
+            .unwrap_or_default();
+        if let Some(key) = install_roles::key_of(event) {
+            // Also when the start of the request is no longer in this read.
+            if window.is_some_and(|window| window.alerted.contains_key(&key)) {
+                continue;
+            }
+            // A read that did not have the start yet may have raised the usual alert.
+            let is_told = window.is_some_and(|window| window.alerted.contains_key(&key_of(event)));
+            if install_roles::is_installed(event) && !is_told {
+                alerts.raised.push(Raised { scope: event.scope_ref.clone(), key: key.clone(), at_ms });
+                alerts.installed.insert(event.event_id.clone(), key);
+                continue;
+            }
+        }
         let key = key_of(event);
         if window.is_some_and(|window| window.alerted.contains_key(&key)) || !seen.insert(key.clone()) {
             continue;
         }
-        let at_ms = crate::subscription_shield_collector::parse_iso8601_utc_ms(&event.timestamp)
-            .or(window.map(|window| window.read_to))
-            .unwrap_or_default();
         alerts.raised.push(Raised { scope: event.scope_ref.clone(), key: key.clone(), at_ms });
         let gap = window.and_then(|window| window.gap);
         if is_threat {
@@ -131,6 +147,9 @@ pub(super) fn plan(read: &ActivityLogOutcome) -> Alerts {
             alerts.threats.insert(event.event_id.clone(), Threat { key: key.clone(), sends_message });
         }
         let Some(mut signal) = signal else { continue };
+        if !is_threat && mutes.covers_change(&event.operation, &event.caller, &event.resource_id, &signal.severity) {
+            continue;
+        }
         let is_over = signal.dedup_key.starts_with("activity-outage:")
             && ended.get(event.resource_id.as_str()).is_some_and(|end| *end > event.timestamp.as_str());
         if let Some(inbox_key) = read.windows.maybe_told.get(&key) {

@@ -337,7 +337,7 @@
 
     document.getElementById("slOnbAskChatBtn")?.addEventListener("click", () => {
       const facts = window.fdaiSetupPanels.promptFacts("settings-scope").join(", ") || "미측정";
-      const prompt = `[설정 · 관제 범위] 현재 상태: ${facts}. 빠진 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`;
+      const prompt = tx(`[설정 · 관제 범위] 현재 상태: ${facts}. 빠진 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`, `Settings, monitored scope. Current state: ${facts}. Explain step by step why something is missing and which least permission fixes it.`);
       sendSettingsChatPrompt(prompt, "settings-scope", "onboarding", "settings-scope:onboarding", "관제 범위 · 초기 설정 점검");
     });
 

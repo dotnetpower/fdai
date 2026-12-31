@@ -17,7 +17,7 @@
   sessionStorage.removeItem(KEEP);
   const asked = new URLSearchParams(location.search);
   const wantedItem = kept.item || asked.get("item");
-  const item = ["activity", "resources", "flow", "budget", "defender", "policy", "access"].includes(wantedItem) ? wantedItem : "entra";
+  const item = ["activity", "resources", "flow", "budget", "defender", "policy", "access", "software"].includes(wantedItem) ? wantedItem : "entra";
   const undoing = kept.undo ?? asked.get("do") === "undo";
   const language = kept.language || asked.get("lang") || "";
   // Which plan of which subscription, for a Defender plan. For a permission the plan is its key.
@@ -32,8 +32,8 @@
   if (saved("fdai-mockup-theme") === "dark") document.documentElement.dataset.theme = "dark";
 
   // Budgets, plans and policies bring their own texts and steps. A kit only uses what is ready when it is asked.
-  const KITS = { budget: window.fdaiBudgetSetup, defender: window.fdaiDefenderSetup, policy: window.fdaiPolicySetup, access: window.fdaiAccessSetup };
-  const kit = KITS[item]?.({ T, esc, same: (a, b) => same(a, b), azure: (...a) => azure(...a), refused: r => refused(r), plan: () => plan, asked: only }) || null;
+  const KITS = { budget: window.fdaiBudgetSetup, defender: window.fdaiDefenderSetup, policy: window.fdaiPolicySetup, access: window.fdaiAccessSetup, software: window.fdaiSoftwareSetup };
+  const kit = KITS[item]?.({ T, esc, same: (a, b) => same(a, b), azure: (...a) => azure(...a), own: (...a) => own(...a), refused: r => refused(r), plan: () => plan, asked: { ...only, undoing }, record: (...a) => record(...a), step: text => show(`<p role="status">${esc(text)}</p>`) }) || null;
   const TITLE = kit ? kit.title : item === "entra"
     ? T("로그인 · 관리자 기록 받기", "Receive sign-in and admin logs")
     : item === "activity" ? T("구독 활동 로그 받기", "Receive the activity log of subscriptions")
@@ -66,7 +66,7 @@
   let workspace = 0;
   // Flow logs cost money for each network, and a subscription can send its log elsewhere already, so
   // the person picks.
-  const picks = ["activity", "flow", "budget", "policy", "access"].includes(item);
+  const picks = ["activity", "flow", "budget", "policy", "access", "software"].includes(item);
   const picked = new Set();
   let dropStorage = false;
   const left = new Set(kept.left || []);
@@ -88,6 +88,19 @@
     access_changed: T("Azure의 권한이 화면에서 본 것과 달라 그대로 두었습니다. 화면을 새로 고친 뒤 다시 여세요.", "The permission in Azure is not the one on the screen, so it was kept. Reload the screen and try again."),
     policy_partly: T("일부만 할당되었고 되돌리지 못했습니다. 이 창에서 되돌리기를 하거나 상태를 다시 확인하세요.", "Only a part was assigned, and it could not be taken back. Undo it here or check the state again."),
     not_confirmed: T("Azure에서 결과를 확인하지 못했습니다. 잠시 뒤 상태를 다시 확인하세요.", "The result could not be confirmed in Azure. Check the state again in a moment."),
+    disk_locked: T("디스크가 암호화되어 있어 사본에서 읽을 수 없습니다. 가상 머신을 켠 뒤 다시 읽으세요.", "The disk is encrypted, so its copy cannot be read. Start the virtual machine and read it again."),
+    copy_failed: T("임시 환경을 만들지 못해 읽지 않았습니다. 만들던 것은 지웠습니다. 디스크의 종류나 지역의 남은 용량 때문일 수 있습니다.", "The temporary environment could not be made, so nothing was read. What was made is deleted. The kind of disk or the capacity of the region can be the reason."),
+    copy_policy: T("회사의 Azure 정책이 임시 환경을 만드는 것을 막았습니다. 만들던 것은 지웠습니다. 가상 머신을 켜면 안에서 읽을 수 있습니다.", "An Azure policy of your company does not allow the temporary environment. What was made is deleted. If you start the virtual machine, it can be read from inside."),
+    copy_left: T("임시 리소스가 지워졌는지 확인하지 못했습니다. 취약점 화면의 안내에서 다시 지우세요.", "It is not confirmed that the temporary resources are deleted. Delete them again from the notice on the vulnerability screen."),
+    copy_not_ours: T("같은 이름의 리소스 그룹이 이미 있는데 FDAI가 만든 것이 아니어서 그대로 두었습니다.", "A resource group with the same name exists, but FDAI did not make it, so it was left alone."),
+    vm_stopped: T("가상 머신이 꺼져 있어 읽지 못했습니다. 켠 뒤 다시 시도하세요.", "The virtual machine is not running. Start it and try again."),
+    vm_busy: T("이 가상 머신에서 다른 명령이 실행 중입니다. 끝난 뒤 다시 시도하세요.", "Another command is running in this virtual machine. Try again when it is done."),
+    vm_agent: T("Azure 가상 머신 에이전트가 응답하지 않아 안을 읽지 못했습니다.", "The Azure virtual machine agent does not answer, so the machine could not be read."),
+    not_supported: T("이 App Service는 안을 읽는 방법을 지원하지 않습니다. 배포한 소스 저장소나 이미지를 검사하세요.", "This App Service does not support reading its files. Check its source repository or image instead."),
+    not_readable: T("목록을 끝까지 받지 못했습니다. 잠시 뒤 다시 시도하세요.", "The list did not arrive complete. Try again in a moment."),
+    timeout: T("정해진 시간 안에 끝나지 않았습니다. 잠시 뒤 다시 시도하세요.", "It did not finish in time. Try again in a moment."),
+    software_list_refused: T("받은 목록이 올바르지 않아 저장하지 않았습니다.", "The list was not valid, so it was not stored."),
+    software_not_approved: T("이 대상의 승인을 찾지 못해 목록을 저장하지 않았습니다. 다시 시작하세요.", "No approval was found for this target, so its list was not stored. Start again."),
     no_licence: T("이 테넌트의 라이선스로는 고른 기록 중 일부를 받을 수 없습니다. 관리자 기록만 골라 다시 시도하세요.", "The licence of this tenant does not cover all selected logs. Select only admin activity and try again."),
   })[code] || (status === 401 || code === "operator_role_required"
     ? kit ? T("콘솔에 로그인한 소유자만 할 수 있습니다.", "Only a signed-in Owner can do this.") : T("콘솔에 로그인한 기여자 이상만 할 수 있습니다.", "Only a signed-in Contributor or higher can do this.")
@@ -113,7 +126,9 @@
       method, body: body ? JSON.stringify(body) : undefined,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     }).catch(() => { throw new Stop("azure_not_reached"); });
-    return { status: response.status, body: await response.json().catch(() => null) };
+    // Where Azure tells how far a long request is.
+    const progress = response.headers.get("azure-asyncoperation") || response.headers.get("location");
+    return { status: response.status, body: await response.json().catch(() => null), progress };
   }
 
   const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -482,7 +497,7 @@
     const blocked = states.filter(s => s.problem);
     if (blocked.length === states.length) return first(say(blocked[0].problem));
     show(`<p>${T("아직 아무것도 바뀌지 않았습니다.", "Nothing has changed yet.")}</p>${account ? `<p>${T("로그인한 계정", "Signed in as")}: ${esc(account)}</p>` : ""}${problem ? note(problem, "bad") : ""}
-      ${kit.form(states, picked, account)}${blocked.length ? note(T(`구독 ${blocked.length}개는 확인하지 못했습니다. `, `${blocked.length} subscription(s) could not be checked. `) + say(blocked[0].problem), "bad") : ""}
+      ${kit.form(states, picked, account)}${blocked.length ? note(item === "software" ? T(`${blocked.length}개는 지금 읽을 수 없습니다. `, `${blocked.length} cannot be read now. `) + say(blocked[0].problem) : T(`구독 ${blocked.length}개는 확인하지 못했습니다. `, `${blocked.length} subscription(s) could not be checked. `) + say(blocked[0].problem), "bad") : ""}
       <div class="ls-acts">${button("review", T("바뀔 내용 보기", "Review the changes"), true)}${button("close", T("취소", "Cancel"))}</div>${facts()}`);
   }
   function review() {
@@ -490,8 +505,8 @@
     const problem = kit.wrong(work());
     if (problem) return kit.form ? fill(problem) : first(problem, work().length ? "bad" : "ok");
     show(`<p>${T("아래 내용이 맞는지 확인하세요. 아직 아무것도 바뀌지 않았습니다.", "Check these changes. Nothing has changed yet.")}</p>${account ? `<p>${T("로그인한 계정", "Signed in as")}: ${esc(account)}</p>` : ""}
-      <h2>${T("바뀌는 내용", "What changes")}</h2>${kit.review(work())}
-      <div class="ls-acts">${button("go", T("확인하고 적용", "Confirm and apply"), true)}${kit.form ? button("fill", T("고치기", "Edit")) : ""}${button("close", T("취소", "Cancel"))}</div>${kit.form ? "" : facts()}`);
+      <h2>${item === "software" ? T("승인할 내용", "What you approve") : T("바뀌는 내용", "What changes")}</h2>${kit.review(work())}
+      <div class="ls-acts">${button("go", item === "software" ? T("승인하고 읽기", "Approve and read") : T("확인하고 적용", "Confirm and apply"), true)}${kit.form ? button("fill", T("고치기", "Edit")) : ""}${button("close", T("취소", "Cancel"))}</div>${kit.form ? "" : facts()}`);
   }
 
   function preview() {
@@ -544,7 +559,7 @@
     }, item === "flow" ? 1 : 4);
     const failed = problems.filter(Boolean);
     const changed = todo.length - failed.length;
-    const stays = picks && item !== "access" && undoing && states.filter(able).length > changed;
+    const stays = picks && !["access", "software"].includes(item) && undoing && states.filter(able).length > changed;
     const phase = !changed ? "failed" : undoing && !stays ? "undone" : "applied";
     const kept = item === "flow" && undoing && dropStorage && changed
       ? await deleteStorage([...new Set(todo.filter((s, i) => !problems[i]).map(s => s.target.region))]).catch(e => [e.code || "failed"]) : [];
@@ -572,7 +587,7 @@
   const ACT = {
     sign: signIn, check, go, review, fill: () => fill(),
     back: () => first(),
-    close: () => { window.close(); if (!window.closed) location.assign("/governance/rules?tab=watch"); },
+    close: () => { window.close(); if (!window.closed) location.assign(item === "software" ? "/governance/rules?tab=vuln" : "/governance/rules?tab=watch"); },
     copy: async (el) => {
       await navigator.clipboard.writeText(commandText());
       el.textContent = T("복사했습니다", "Copied");

@@ -290,9 +290,15 @@
         Object.entries((chosen && chosen.set) || {}).forEach(([name, value]) => put(name, value));
       });
       /* The person who approves reads the values that this person chose. */
-      const choices = (form.fields || []).filter((f) => String(f.key).startsWith("parameters."))
-        .map((f) => `${pick(f.label_ko, f.label_en)}: ${inputs[f.key].input.selectedOptions[0].text}`);
-      if (choices.length) body.dry_run_summary = `${choices.join(" · ")}. ${body.dry_run_summary || ""}`.trim();
+      const chosenFields = (form.fields || []).filter((f) => String(f.key).startsWith("parameters."));
+      [["dry_run_summary", "ko"], ["dry_run_summary_en", "en"]].forEach(([key, lang]) => {
+        const choices = chosenFields.map((f) => {
+          const { input, options } = inputs[f.key];
+          const option = options.find((opt) => String(opt.value) === input.value);
+          return `${f[`label_${lang}`]}: ${(option && option[`label_${lang}`]) || input.selectedOptions[0].text}`;
+        });
+        if (choices.length) body[key] = `${choices.join(" · ")}. ${body[key] || ""}`.trim();
+      });
       send.disabled = true;
       say("busy", tUi("보내는 중…", "Sending…"));
       try {

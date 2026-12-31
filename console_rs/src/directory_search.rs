@@ -410,7 +410,7 @@ fn join(mut found: Vec<Found>, recorded: Vec<Found>, q: &str) -> Vec<Found> {
 pub(crate) struct Named {
     pub name: String,
     pub sign_in: String,
-    /// `User`, `Group`, `Application`, `ManagedIdentity`, or empty.
+    /// `User`, `Group`, `Application`, `ManagedIdentity`, `DELETED_APP`, or empty.
     pub kind: String,
 }
 
@@ -435,6 +435,9 @@ const QUESTIONS: usize = 20;
 const NAMES_TTL: Duration = Duration::from_secs(10 * 60);
 static NAMES: LazyLock<TtlCache<Asked>> = LazyLock::new(TtlCache::new);
 
+/// An app or a managed identity that was deleted. Entra ID keeps its name for 30 days.
+pub(crate) const DELETED_APP: &str = "DeletedServicePrincipal";
+
 /// Where the objects of one kind are, the fields to read, and the narrowest permission for them.
 /// One question for all kinds (`getByIds`) would need `Directory.Read.All`, which reads far more.
 fn home(kind: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -442,6 +445,9 @@ fn home(kind: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "User" => Some(("users", "id,displayName,userPrincipalName,mail", "User.ReadBasic.All")),
         "Group" => Some(("groups", "id,displayName", "Group.ReadBasic.All")),
         "ServicePrincipal" => Some(("servicePrincipals", "id,displayName,servicePrincipalType", "Application.Read.All")),
+        DELETED_APP => {
+            Some(("directory/deletedItems/microsoft.graph.servicePrincipal", "id,displayName", "Application.Read.All"))
+        }
         _ => None,
     }
 }
@@ -504,7 +510,11 @@ impl Graph {
             let Some((kind, _)) = ids.first() else { continue };
             let answer = answers.iter().find(|a| a["id"].as_str() == Some(i.to_string().as_str()));
             let status = answer.and_then(|a| a["status"].as_u64()).and_then(|s| StatusCode::from_u16(s as u16).ok());
-            let rows = answer.and_then(|a| a["body"]["value"].as_array());
+            // Microsoft Graph answers a question about one ID that it does not hold with "not found".
+            let nothing = Vec::new();
+            let is_none = status == Some(StatusCode::NOT_FOUND) && answer.is_some_and(|a| a["body"]["error"]["code"] == "Request_ResourceNotFound");
+            let rows = if is_none { Some(&nothing) } else { answer.and_then(|a| a["body"]["value"].as_array()) };
+            let status = if is_none { Some(StatusCode::OK) } else { status };
             let (Some(StatusCode::OK), Some(rows)) = (status, rows) else {
                 let miss = Miss::from_status(status);
                 if let (Miss::Denied, Some((_, _, need))) = (miss, home(kind)) {
@@ -816,6 +826,28 @@ mod tests {
         // Only what the directory was allowed to answer counts as gone.
         assert_eq!(asked.absent.iter().collect::<Vec<_>>(), [&id(4)]);
         assert_eq!((asked.why, asked.needs), ("denied", vec!["Group.ReadBasic.All"]));
+    }
+
+    #[tokio::test]
+    async fn a_deleted_app_has_a_name_and_an_id_that_nobody_holds_is_absent() {
+        use axum::routing::post;
+        let app = Router::new().route(
+            "/v1.0/$batch",
+            post(|Json(asked): Json<Value>| async move {
+                let answers: Vec<Value> = asked["requests"].as_array().unwrap().iter().map(|q| {
+                    let (status, body) = if q["url"].as_str().unwrap().starts_with("/directory/deletedItems/") {
+                        (200, json!({ "value": [{ "id": id(21), "displayName": "old-job" }] }))
+                    } else {
+                        (404, json!({ "error": { "code": "Request_ResourceNotFound" } }))
+                    };
+                    json!({ "id": q["id"], "status": status, "body": body })
+                }).collect();
+                Json(json!({ "responses": answers }))
+            }),
+        );
+        let asked = graph(app).await.names(&[(id(21), "ServicePrincipal".into()), (id(21), DELETED_APP.into())]).await;
+        assert_eq!((asked.names[&id(21)].name.as_str(), asked.names[&id(21)].kind.as_str()), ("old-job", DELETED_APP));
+        assert_eq!((asked.why, asked.absent.len()), ("", 1));
     }
 
     async fn closed_with(app_right: bool, state_right: bool) -> HashMap<String, &'static str> {

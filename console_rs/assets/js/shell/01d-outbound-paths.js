@@ -17,6 +17,8 @@
     const t = (ko, en) => parts().tx(ko, en);
     const words = (pair) => (pair ? t(pair.ko, pair.en) : "");
     const address = (p) => `${p.host}:${p.port}`;
+    // What the firewall has to allow. It covers more than the tested host where Azure changes hosts.
+    const toAllow = (p) => p.firewall_name || p.host;
 
     // The clock of the reader, the same way as on the settings screens.
     function when(seconds, long) {
@@ -33,7 +35,7 @@
       const inside = p.private_address
         ? t("이 이름은 사설 IP로 연결됩니다. 프라이빗 엔드포인트 앞의 네트워크 보안 그룹과 경로를 확인하세요.", "This name leads to a private IP. Check the network security group and the route in front of the private endpoint.")
         : "";
-      const allow = inside || t(`FDAI가 설치된 서브넷에서 ${p.host}로 나가는 TCP ${p.port} 연결을 허용하세요.`, `Allow outbound TCP ${p.port} from the subnet of FDAI to ${p.host}.`);
+      const allow = inside || t(`FDAI가 설치된 서브넷에서 ${toAllow(p)}로 나가는 TCP ${p.port} 연결을 허용하세요.`, `Allow outbound TCP ${p.port} from the subnet of FDAI to ${toAllow(p)}.`);
       return {
         name_not_found: {
           seen: t("주소 이름을 IP로 바꾸지 못했습니다 (DNS)", "The name has no IP address (DNS)"),
@@ -43,11 +45,11 @@
         refused: { seen: t("연결을 바로 거절했습니다", "The connection was refused at once"), fix: allow },
         cut_off: {
           seen: t("연결되자마자 끊깁니다. 방화벽이 주소 이름을 보고 막을 때 이렇게 보입니다", "The connection ends at once. It looks like this when a firewall blocks by host name"),
-          fix: inside || t(`방화벽의 애플리케이션 규칙에서 ${p.host} (HTTPS ${p.port})를 허용하세요.`, `Allow ${p.host} (HTTPS ${p.port}) in the application rules of the firewall.`),
+          fix: inside || t(`방화벽의 애플리케이션 규칙에서 ${toAllow(p)} (HTTPS ${p.port})를 허용하세요.`, `Allow ${toAllow(p)} (HTTPS ${p.port}) in the application rules of the firewall.`),
         },
         foreign_certificate: {
           seen: t("중간 장비가 다른 인증서로 답합니다", "Something in between answers with another certificate"),
-          fix: t(`방화벽의 TLS 검사 대상에서 ${p.host}를 빼세요.`, `Leave ${p.host} out of the TLS inspection of the firewall.`),
+          fix: t(`방화벽의 TLS 검사 대상에서 ${toAllow(p)}를 빼세요.`, `Leave ${toAllow(p)} out of the TLS inspection of the firewall.`),
         },
       }[p.cause] || { seen: "", fix: allow };
     }
@@ -67,7 +69,7 @@
     const requestText = (items) => [
       t("FDAI 외부 연결 요청", "Outbound connection request for FDAI"),
       t("방향: 나가는 연결 (출발지: FDAI가 설치된 서브넷)", "Direction: outbound (source: the subnet of FDAI)"),
-      ...items.map((p) => `- ${p.host}  TCP ${p.port}  (${words(p.name)})\n  ${causeWords(p).fix}`),
+      ...items.map((p) => `- ${toAllow(p)}  TCP ${p.port}  (${words(p.name)})\n  ${causeWords(p).fix}`),
     ].join("\n");
 
     async function copy(text) {
@@ -180,7 +182,7 @@
 
     window.fdaiOutboundPaths = {
       state: () => ({ data: last, failure }),
-      refresh, openPath, badgeOf, address, when, words, causeWords, copy,
+      refresh, openPath, badgeOf, address, toAllow, when, words, causeWords, requestText, copy,
       open: (id, trigger) => {
         if (id === "path:blocked") return blocked().length > 0 && openBlocked(trigger);
         const p = last && last.items.find((x) => `path:${x.id}` === id);

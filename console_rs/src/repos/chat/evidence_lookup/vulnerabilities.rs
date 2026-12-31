@@ -13,6 +13,9 @@ pub(super) const SOURCE: &str = "vulnerability";
 const MAX_CHANGES: usize = 30;
 const MAX_IDS: usize = 6;
 const MAX_RESOURCES: usize = 8;
+/// Names whose running services one answer looks up, and the services listed for each.
+const MAX_SEARCHED: usize = 3;
+const MAX_SERVICES: usize = 25;
 const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
 
 /// One change that removes vulnerabilities at one place.
@@ -142,6 +145,7 @@ fn place_text(place: &Value, resources: &[&Value]) -> String {
             format!("{count} Azure resources of type {}: {}{}", text(place, "name"), names.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
         }
         "image" => format!("the container image {}", text(place, "name")),
+        "machine" => format!("the programs of the virtual machine or web app {}", text(place, "name")),
         _ => format!("the code repository {}", text(place, "name")),
     }
 }
@@ -155,6 +159,7 @@ fn change_text(place: &Value, fix: &Value) -> String {
         "azure" if kind.contains("kubernetes") || kind.contains("cluster") || kind.contains("aks") => String::from("replace the running images with newer versions (Defender for Cloud names the images)"),
         "azure" if kind.contains("machine") || kind.contains("vm") || kind.contains("compute") => String::from("install the updates of the operating system and the programs (Defender for Cloud names them, a restart may be needed)"),
         "azure" => String::from("follow the Defender for Cloud recommendations"),
+        "base" if text(place, "kind") == "machine" => String::from("install the updates of the operating system"),
         "base" => String::from("move to a newer base image, which replaces its operating system packages at once"),
         "file" => format!("update the packages in {name}"),
         _ => {
@@ -166,11 +171,119 @@ fn change_text(place: &Value, fix: &Value) -> String {
     }
 }
 
-pub(super) async fn vulnerabilities(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
-    record(&crate::repos::governance::fetch_vulnerability_places(db).await, lookup)
+/// The kind of a running service as people call it.
+fn service_kind(kind: &str) -> &str {
+    match kind {
+        k if k.starts_with("kubernetes") => "AKS",
+        k if k.contains("container-app") => "Container Apps",
+        k if k.contains("function") => "Functions",
+        k if k.contains("web-app") => "App Service",
+        k if k.contains("scale-set") => "VM Scale Sets",
+        k if k.contains("vm") || k.contains("virtual-machine") => "VM",
+        _ => "resource",
+    }
 }
 
-fn record(data: &Value, lookup: &EvidenceLookup) -> LookupResult {
+/// Which running services use a package or have a vulnerability: the answer of the screen in lines.
+fn service_lines(answer: &Value, result: &mut LookupResult) -> bool {
+    let find = text(answer, "find");
+    if text(answer, "measurement_status") != "measured" {
+        result.lines.push(format!("INCOMPLETE: which running services use {find} could not be read now. Say so."));
+        return false;
+    }
+    let what = if text(answer, "advisory").is_empty() { "use" } else { "are affected by" };
+    // The same number as on the screen. What Azure keeps itself is said apart.
+    let (of_azure, own): (Vec<&Value>, Vec<&Value>) = list(answer, "unchecked").partition(|s| s["of_platform"] == true);
+    let (hits, unchecked) = (list(answer, "services").count(), own.len());
+    // A repository or a resource is no package, so its name finds nothing here and needs no line.
+    if hits == 0 && text(answer, "advisory").is_empty() {
+        return false;
+    }
+    result.lines.push(format!("Running services that {what} {find}: {hits}{}.", if answer["cut"] == true { " or more, the list is a part" } else { "" }));
+    for service in list(answer, "services").take(MAX_SERVICES) {
+        let cluster = text(service, "cluster");
+        let place = if cluster.is_empty() { format!("resource group {}", text(service, "group")) } else { format!("cluster {cluster}, namespace {}", text(service, "namespace")) };
+        let packages: BTreeSet<String> = list(service, "parts")
+            .flat_map(|part| list(part, "packages"))
+            .map(|p| match (text(p, "name"), text(p, "fixed")) {
+                ("", _) => String::from("reported by Defender for Cloud without a package"),
+                (name, "") => format!("{name} {}", text(p, "version")),
+                (name, fixed) => format!("{name} {} (fixed in {fixed})", text(p, "version")),
+            })
+            .collect();
+        let packages: Vec<String> = packages.into_iter().take(4).collect();
+        let off = if service["off"] == true { ", switched off now" } else { "" };
+        result.lines.push(format!("- {} ({}), subscription {}, {place}{off}: {}", text(service, "name"), service_kind(text(service, "type")), text(service, "subscription"), packages.join(", ")));
+        result.identifier(text(service, "name"));
+    }
+    if hits > MAX_SERVICES {
+        result.lines.push(format!("{} further services are not listed. Say that this is only a part.", hits - MAX_SERVICES));
+    }
+    let clusters: Vec<&str> = list(answer, "unread_clusters").filter_map(Value::as_str).collect();
+    let partly = answer["partly"].as_u64().unwrap_or(0);
+    if unchecked + of_azure.len() + clusters.len() > 0 || partly > 0 {
+        let names: Vec<&str> = own.iter().take(5).map(|s| text(s, "name")).collect();
+        let nodes = if of_azure.is_empty() { String::new() } else { format!(" {} more that Azure manages were not looked into either.", of_azure.len()) };
+        let clusters = if clusters.is_empty() { String::new() } else { format!(" What runs in the clusters {} is not known.", clusters.join(", ")) };
+        result.lines.push(format!(
+            "NOT PROVEN for the rest: {unchecked} running services were not looked into ({}), and {partly} only partly.{nodes}{clusters} Always say this number, and that these can be affected too. The screen Rules, tab Vulnerabilities, view Running services (in Korean: 규칙 화면, 취약점 탭, 실행 중인 서비스) shows the reason for each and lets an administrator approve the reading.",
+            if names.is_empty() { String::from("none") } else { names.join(", ") },
+        ));
+    }
+    hits > 0
+}
+
+fn of_type(service: &Value, wanted: &[String]) -> bool {
+    let kind = text(service, "type");
+    wanted.is_empty() || wanted.iter().any(|w| w.strip_suffix('*').map_or(kind == w, |start| kind.starts_with(start)))
+}
+
+/// Which running services have a known vulnerability, when the question names none: the view of the screen in lines.
+/// Returns how many have one.
+fn overview_lines(answer: &Value, lookup: &EvidenceLookup, result: &mut LookupResult) -> usize {
+    if text(answer, "measurement_status") != "measured" {
+        result.lines.push(String::from("INCOMPLETE: which running services have a vulnerability could not be read now. Say so when the question is about services."));
+        return 0;
+    }
+    let in_group = |s: &Value| lookup.resource_groups.is_empty() || lookup.resource_groups.iter().any(|g| same(g, text(s, "group")));
+    let wanted = |s: &&Value| of_type(s, &lookup.types) && in_group(s) && s["off"] != true && s["of_platform"] != true;
+    let services: Vec<&Value> = list(answer, "services").filter(wanted).collect();
+    if services.is_empty() {
+        return 0;
+    }
+    let count = |s: &Value| s["vulnerabilities"].as_i64().unwrap_or(0);
+    let mut hit: Vec<&&Value> = services.iter().filter(|s| count(s) > 0).collect();
+    hit.sort_by_key(|s| std::cmp::Reverse(count(s)));
+    let names = |rows: Vec<&&Value>| rows.iter().take(5).map(|s| text(s, "name")).collect::<Vec<_>>().join(", ");
+    let unchecked: Vec<&&Value> = services.iter().filter(|s| text(s, "state") == "unchecked").collect();
+    let partly = services.iter().filter(|s| text(s, "state") == "partly").count();
+    result.lines.push(format!(
+        "Running services: {}. {} have a known vulnerability. {} were not looked into ({}), {partly} only partly, so these can be affected too. For a question about services answer with these lines and always say the number that was not looked into.",
+        services.len(), hit.len(), unchecked.len(), if unchecked.is_empty() { String::from("none") } else { names(unchecked) },
+    ));
+    for service in hit.iter().take(MAX_SERVICES) {
+        result.lines.push(format!("- {} ({}), subscription {}, resource group {}: {} vulnerabilities", text(service, "name"), service_kind(text(service, "type")), text(service, "subscription"), text(service, "group"), count(service)));
+        result.identifier(text(service, "name"));
+    }
+    if hit.len() > MAX_SERVICES {
+        result.lines.push(format!("{} further services are not listed. Say that this is only a part.", hit.len() - MAX_SERVICES));
+    }
+    hit.len()
+}
+
+pub(super) async fn vulnerabilities(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let data = crate::repos::governance::fetch_vulnerability_places(db).await;
+    let mut services = Vec::new();
+    if lookup.names.is_empty() {
+        services.push(crate::repos::code_security_enterprise::fetch_running_services(db).await);
+    }
+    for name in lookup.names.iter().take(MAX_SEARCHED) {
+        services.push(crate::repos::code_security_enterprise::find_running_services(db, name).await);
+    }
+    record(&data, &services, lookup)
+}
+
+fn record(data: &Value, services: &[Value], lookup: &EvidenceLookup) -> LookupResult {
     let mut scope = lookup.names.clone();
     scope.extend(target_filter_text(lookup));
     let scope = if scope.is_empty() { String::from("everything that was checked") } else { scope.join(", ") };
@@ -181,7 +294,16 @@ fn record(data: &Value, lookup: &EvidenceLookup) -> LookupResult {
     if data["azure_read"] == false {
         result.lines.push(String::from("INCOMPLETE: the vulnerabilities of Azure resources could not be read now. Only images and code are counted here. Say so."));
     }
-    let (found, unknown) = changes(data, lookup);
+    let (found, mut unknown) = changes(data, lookup);
+    let mut in_services = 0;
+    for answer in services {
+        if lookup.names.is_empty() {
+            in_services += overview_lines(answer, lookup, &mut result);
+        } else if service_lines(answer, &mut result) {
+            in_services += list(answer, "services").count();
+            unknown.retain(|name| !same(name, text(answer, "find")));
+        }
+    }
     if found.is_empty() && data["checked"] != true {
         result.before_records = true;
         result.lines.push(String::from("Nothing has been checked for vulnerabilities yet, so their number is unknown and not zero. The repositories and images to check are chosen on the screen Code security."));
@@ -193,7 +315,12 @@ fn record(data: &Value, lookup: &EvidenceLookup) -> LookupResult {
         result.lines.push(format!("No check found a vulnerability with or on: {}. That is no proof that it is safe: it may not have been checked.", unknown.join(", ")));
     }
     if found.is_empty() {
-        result.lines.push(String::from("The checks found no vulnerability here."));
+        if in_services == 0 {
+            result.lines.push(String::from("The checks found no vulnerability here."));
+        } else {
+            result.what = if lookup.names.is_empty() { String::from("running services with a known vulnerability") } else { format!("running services that use {scope}") };
+            (result.total, result.listed) = (i64::try_from(in_services).ok(), in_services.min(MAX_SERVICES));
+        }
         return result;
     }
     let mut places: BTreeMap<&str, usize> = BTreeMap::new();
@@ -307,7 +434,7 @@ mod tests {
     }
     fn ask(names: &[&str], groups: &[&str]) -> LookupResult {
         let of = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
-        record(&data(), &EvidenceLookup { source: String::from(SOURCE), names: of(names), resource_groups: of(groups), ..EvidenceLookup::default() })
+        record(&data(), &[], &EvidenceLookup { source: String::from(SOURCE), names: of(names), resource_groups: of(groups), ..EvidenceLookup::default() })
     }
 
     #[test]
@@ -353,7 +480,7 @@ mod tests {
         let mut many = data();
         let place = &mut many["places"][2];
         place["fixes"] = (0..40).map(|i| json!({"kind": "package", "name": format!("p{i}"), "from": [], "to": "", "cves": if i == 39 { vec!["A-1", "A-2", "A-3", "A-4"] } else { vec!["CVE-2026-5"] }, "used": [], "packages": []})).collect();
-        let r = record(&many, &EvidenceLookup { source: String::from(SOURCE), ..EvidenceLookup::default() });
+        let r = record(&many, &[], &EvidenceLookup { source: String::from(SOURCE), ..EvidenceLookup::default() });
         let text = r.lines.join("\n");
         assert!(text.contains("change 42 with 4") && text.contains("42. In the code repository shop: update p39 to a fixed version"), "{text}");
         assert!(text.contains("11 further changes are not listed"), "{text}");
@@ -362,11 +489,62 @@ mod tests {
     #[test]
     fn what_was_not_checked_or_not_read_is_no_zero() {
         let lookup = EvidenceLookup { source: String::from(SOURCE), ..EvidenceLookup::default() };
-        let r = record(&json!({"measurement_status": "measured", "azure_read": true, "checked": false, "places": [], "cves": {}}), &lookup);
+        let r = record(&json!({"measurement_status": "measured", "azure_read": true, "checked": false, "places": [], "cves": {}}), &[], &lookup);
         assert!(r.total.is_none() && r.before_records);
-        let r = record(&json!({"measurement_status": "not-measured"}), &lookup);
+        let r = record(&json!({"measurement_status": "not-measured"}), &[], &lookup);
         assert!(r.total.is_none() && !r.before_records);
-        let r = record(&json!({"measurement_status": "measured", "azure_read": false, "checked": true, "places": [], "cves": {}}), &lookup);
+        let r = record(&json!({"measurement_status": "measured", "azure_read": false, "checked": true, "places": [], "cves": {}}), &[], &lookup);
         assert!(r.total == Some(0) && r.lines[0].starts_with("INCOMPLETE"));
+    }
+
+    #[test]
+    fn a_question_without_a_name_gets_the_running_services_too() {
+        let row = |name: &str, kind: &str, state: &str, n: i64| json!({ "name": name, "type": kind, "subscription": "Shop", "group": "rg-shop", "state": state, "vulnerabilities": n });
+        let answer = json!({ "measurement_status": "measured", "services": [
+            row("vm-2", "compute.vm", "unchecked", 0), row("web-a", "compute.container-app", "checked", 2), row("web-b", "compute.container-app", "checked", 9), row("web-c", "compute.container-app", "checked", 0)] });
+        let ask = |types: &[&str]| {
+            let lookup = EvidenceLookup { source: String::from(SOURCE), types: types.iter().map(|t| (*t).to_string()).collect(), ..EvidenceLookup::default() };
+            record(&json!({"measurement_status": "measured", "azure_read": true, "checked": true, "places": [], "cves": {}}), std::slice::from_ref(&answer), &lookup)
+        };
+        let all = ask(&[]);
+        let said = all.lines.join("\n");
+        assert!(said.contains("Running services: 4. 2 have a known vulnerability. 1 were not looked into (vm-2)"), "{said}");
+        assert!(said.find("- web-b (Container Apps)").unwrap() < said.find("- web-a (Container Apps)").unwrap(), "{said}");
+        assert_eq!(all.total, Some(2));
+        assert!(ask(&["compute.container-app"]).lines[0].starts_with("Running services: 3. 2 have"));
+        let vms = ask(&["compute.vm"]).lines.join("\n");
+        assert!(vms.contains("Running services: 1. 0 have a known vulnerability. 1 were not looked into (vm-2)"), "{vms}");
+    }
+
+    #[test]
+    fn a_vulnerable_version_leads_to_the_running_services_and_to_what_nobody_looked_into() {
+        let service = |name: &str, kind: &str, more: Value| {
+            let mut row = json!({ "name": name, "type": kind, "subscription": "Shop", "group": "rg-shop",
+                "parts": [{ "packages": [{ "name": "Microsoft.AspNetCore.App.Runtime.linux-x64", "version": "8.0.1", "fixed": "8.0.21" }] }] });
+            row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            row
+        };
+        let answer = |find: &str, advisory: &str| {
+            json!({ "measurement_status": "measured", "find": find, "advisory": advisory, "partly": 1, "unread_clusters": ["aks-b"],
+                "services": [service("shop", "kubernetes.deployment", json!({ "cluster": "aks-a", "namespace": "web" })), service("vm-1", "compute.vm", json!({}))],
+                "unchecked": [{ "name": "vm-2" }] })
+        };
+        let lookup = |name: &str| EvidenceLookup { source: String::from(SOURCE), names: vec![name.to_string()], ..EvidenceLookup::default() };
+        let r = record(&data(), &[answer("CVE-2025-55315", "CVE-2025-55315")], &lookup("CVE-2025-55315"));
+        let said = r.lines.join("\n");
+        for part in [
+            "Running services that are affected by CVE-2025-55315: 2.",
+            "- shop (AKS), subscription Shop, cluster aks-a, namespace web: Microsoft.AspNetCore.App.Runtime.linux-x64 8.0.1 (fixed in 8.0.21)",
+            "- vm-1 (VM), subscription Shop, resource group rg-shop: ",
+            "1 running services were not looked into (vm-2), and 1 only partly. What runs in the clusters aks-b is not known.",
+        ] {
+            assert!(said.contains(part), "{part} is missing in {said}");
+        }
+        assert!(!said.contains("found no vulnerability") && !said.contains("No check found") && r.total == Some(2));
+        // Nothing found is only said together with what was not looked into.
+        let mut none = answer("CVE-2025-1", "CVE-2025-1");
+        none["services"] = json!([]);
+        let said = record(&data(), &[none], &lookup("CVE-2025-1")).lines.join("\n");
+        assert!(said.contains("affected by CVE-2025-1: 0.") && said.contains("NOT PROVEN"), "{said}");
     }
 }

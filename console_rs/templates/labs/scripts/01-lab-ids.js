@@ -39,7 +39,7 @@
       if (typeof src === "string" && src.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(src)) {
         return src;
       }
-      return fallback || "/azure-icons/monitor.svg";
+      return fallback || "/azure-icons/resource-graph.svg";
     }
 
     function setBadge(el, toneCls, text) {

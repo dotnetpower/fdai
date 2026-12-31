@@ -35,7 +35,7 @@
     function safeIcon(src, fallback) {
       const s = String(src || "");
       if (s.startsWith("/azure-icons/") || s.startsWith("/agent-icons/") || s.startsWith("/vendor-icons/")) return s;
-      return fallback || "/azure-icons/monitor.svg";
+      return fallback || "/azure-icons/resource-graph.svg";
     }
 
     /** A recorded moment in the page time zone. A text that is already prepared, such as "11-04 09:15", stays as it is: a browser reads it as the year 2001. */
@@ -500,7 +500,7 @@
       );
     }
 
-    function mkIcon(src, cls = "ops-ico-sm", fallback = "/azure-icons/monitor.svg") {
+    function mkIcon(src, cls = "ops-ico-sm", fallback = "/azure-icons/resource-graph.svg") {
       return domEl("img", { className: cls, src: safeIcon(src, fallback), alt: "" });
     }
 
@@ -1175,6 +1175,8 @@
       const s = String(raw || "").trim();
       if (!s) return "운영 지표";
       const clean = s.replace(/^metric:/i, "");
+      const log = opsLogSignal(clean);
+      if (log) return log[0];
       const low = clean.toLowerCase();
       if (low.includes("container.restart") || low.includes("container_restart")) return "컨테이너 재시작 횟수";
       if (low.includes("cpu")) return "CPU 사용률";

@@ -447,7 +447,9 @@ pub fn evaluate_dependency_reachability(
         | Ecosystem::Debian
         | Ecosystem::Ubuntu
         | Ecosystem::RedHat
-        | Ecosystem::AzureLinux => {
+        | Ecosystem::Suse
+        | Ecosystem::AzureLinux
+        | Ecosystem::Windows => {
             // Package reachability for PHP/Ruby/OS packages evaluated in dedicated analyzers.
         }
     }

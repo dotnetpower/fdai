@@ -250,7 +250,7 @@ of each target-state element.
 | Private Application Gateway subnet with Application Gateway and WAF policy | Not provisioned | Keep in the diagram as planned topology; add its Terraform profile before treating the path as deployable |
 | Microsoft Foundry account, project, and private endpoint | Opt-in feature profile | Keep in the diagram; availability depends on LLM and web-search settings |
 | Azure Managed Grafana | Not provisioned | Keep in the diagram as planned observability topology |
-| Email, Teams, and Slack approval channels | Email is opt-in; Teams and Slack are deployment adapters | Keep as provider choices; each deployment selects credentials, callback identity, and fallback policy |
+| Email, Teams, and Slack alert channels | Email is opt-in; Teams and Slack are deployment adapters | Keep as provider choices; each deployment selects credentials, callback identity, and fallback policy |
 | GitHub, GitLab, and Azure DevOps delivery providers | Deployment adapters | Keep as provider choices; each deployment selects the Git host and review bindings |
 
 The diagram does not need every Terraform resource as a separate node. Use the
@@ -304,11 +304,11 @@ state.
 | Headless control plane | Normalize events, pick a trust tier, verify proposals, classify risk, and coordinate execution | No UI logic and no direct cloud SDK imports |
 | Action delivery | Turn approved actions into fix pull requests or registered provider calls | Every action keeps its typed safety contract and rollback reference |
 | Operator console | Show state, evidence, audit history, observation-mode results, and pending approvals | Read-only identity with no permission to execute |
-| Human channel | Deliver approval requests and operational alerts through ChatOps | The approver is never the executor |
+| Human channel | Show approval requests in the Console and send alerts to messengers and mail | The approver is never the executor |
 | Rule catalog | Keep rules, policies, action types, prompts, and promotion evidence versioned as code | Catalog changes go through review, regression tests, and observation-mode evaluation |
 
 These layers fail and scale independently. If the console goes down, event
-processing keeps running. If ChatOps goes down, high-risk work waits in a queue
+processing keeps running. If nobody can approve, high-risk work waits in a queue
 instead of executing without approval.
 
 ## How one event moves through the system
@@ -529,7 +529,7 @@ Container Apps remains a compatibility profile.
 | Console | Static read-only application | Azure Static Web Apps | Azure Static Web Apps |
 | Console Operator API | HTTP read contract | Operator Service behind API Management | Container App with its own read-only identity |
 | Document ingestion | Upload and chunking contract | Ingestion API and Processing Worker with Data Lake Storage | Container Apps with Data Lake Storage |
-| Human approval | Typed approval message | Teams bot and Adaptive Cards | Teams bot and Adaptive Cards |
+| Human approval | Typed approval request | Approval requests in the Console | Approval requests in the Console |
 
 On AKS, each service sets its own replica floor and ceiling, and the floor is at
 least one. On Container Apps, the core runs continuously with a floor of one
@@ -568,7 +568,7 @@ Consider a resource change that opens network access wider than policy allows:
 3. T0 matches a versioned network rule and proposes a typed fix.
 4. What-if confirms the exact diff. The safety check sees that the impact scope
    needs approval.
-5. ChatOps sends an approval card with the rule, the evidence, the impact scope,
+5. The Console shows an approval request with the rule, the evidence, the impact scope,
    the stop condition, and the rollback reference.
 6. After approval, the executor opens a fix pull request instead of changing the
    resource from the console.
@@ -582,8 +582,8 @@ step differs.
 
 | Failure | System response |
 |---------|-----------------|
-| Console unavailable | Core processing, Git delivery, and ChatOps keep running |
-| ChatOps unavailable | Work that needs approval waits in a queue and never auto-executes |
+| Console unavailable | Core processing, Git delivery, and alerts keep running. Work that needs approval waits and never auto-executes |
+| Messenger unavailable | Alerts are missing there; approvals in the Console keep working |
 | Event backlog grows | Backpressure caps concurrency and keeps work for retry or dead-letter handling |
 | Audit or critical provider unavailable | Autonomy drops to observation mode, or the action is held |
 | Duplicate delivery | Idempotency keys and resource locks stop a second change |

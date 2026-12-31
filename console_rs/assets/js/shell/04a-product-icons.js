@@ -19,6 +19,14 @@
       return [provider, ...parts.filter((p, i) => p && i % 2 === 0)].join("/");
     }
 
+    // The type of what an ID names: a resource, a resource group or a subscription. "" for any other value.
+    function typeOfId(value) {
+      const id = low(value);
+      if (/\/providers\/[^/]+\/[^/]+\/[^/]/.test(id)) return typeIn(id);
+      if (/\/resource-?groups?\/[^/]+\/?$/.test(id)) return "resource-group";
+      return /^(scope-[0-9a-f]{8,}|(scope-[0-9a-f]+)?\/subscriptions\/[^/]+)\/?$/.test(id) ? "subscription" : "";
+    }
+
     // The official icon of an Azure type. A part without its own icon has the one of what it belongs to.
     function azure(typeOrId) {
       for (let left = typeIn(typeOrId); left; left = left.includes("/") ? left.slice(0, left.lastIndexOf("/")) : "") {
@@ -38,7 +46,7 @@
     else (window.__FDAI_I18N_DOMAIN_CATALOGS__ ||= []).push(words);
 
     return {
-      typeIn, azure, ofType, ofImage, of, icon,
+      typeIn, typeOfId, azure, ofType, ofImage, of, icon,
       // "Datadog 모니터링 서비스" for a type of another company, else "".
       label: (typeOrId) => { const p = ofType(typeOrId); return p ? named(p, low(document.documentElement.lang).startsWith("en") ? "en" : "ko") : ""; },
       // "가상 머신 · Fortinet": what the machine is, with the product that runs on it.

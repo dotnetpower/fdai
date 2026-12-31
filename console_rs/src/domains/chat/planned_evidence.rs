@@ -10,6 +10,7 @@ use fdai_domain_core::conversation_grounding::evidence_plan::{
 };
 use super::application_log_lines::application_log_lines;
 use super::azure_investigation;
+use super::outside_tools;
 use super::change_judgment;
 use super::asked_agents::{asked_agents_rules, asked_agents_voice, other_records_note, read_asked_agents};
 use super::chat_attachment_analyzer::{columns_of_table, ChatAttachmentAnalysis};
@@ -54,6 +55,8 @@ pub(super) struct PlannedEvidence {
     pub(super) points: Vec<String>,
     /// The points that pass the check of an answer. They stand in for it when the model writes none.
     pub(super) sound_points: Vec<String>,
+    /// The screens that this console has, by the names and paths of its menu.
+    pub(super) screens: String,
 }
 
 /// A greeting, thanks or a test needs no record. Everything else is for the model to read.
@@ -70,7 +73,7 @@ pub(super) fn needs_plan(req: &ParsedStreamRequest, kind: ConversationalKind) ->
 }
 
 /// The last turns, so that "the second one" can be resolved.
-fn recent_turns(messages: &[Value]) -> String {
+pub(super) fn recent_turns(messages: &[Value]) -> String {
     messages[messages.len().saturating_sub(6)..]
         .iter()
         .map(|m| {
@@ -155,6 +158,7 @@ async fn fetch_plan(
         failed_reads: Vec::new(),
         points: Vec::new(),
         sound_points: Vec::new(),
+        screens: String::new(),
     })
 }
 
@@ -165,6 +169,10 @@ fn plan_of_names(question: &str) -> Option<PlannedEvidence> {
         .into_iter()
         .take(6)
         .partition(|id| id.to_ascii_lowercase().starts_with("inc-"));
+    let (vulnerabilities, names): (Vec<String>, Vec<String>) = names.into_iter().partition(|id| {
+        let id = id.to_ascii_lowercase();
+        id.starts_with("cve-") || id.starts_with("ghsa-")
+    });
     let lookup = |source: &str, names: &[String]| EvidenceLookup {
         source: source.to_string(),
         names: names.to_vec(),
@@ -173,6 +181,9 @@ fn plan_of_names(question: &str) -> Option<PlannedEvidence> {
     let mut lookups = Vec::new();
     if !incidents.is_empty() {
         lookups.push(lookup("incident", &incidents));
+    }
+    if !vulnerabilities.is_empty() {
+        lookups.push(lookup("vulnerability", &vulnerabilities));
     }
     if !names.is_empty() {
         lookups.extend(["resource", "health", "change"].map(|source| lookup(source, &names)));
@@ -203,6 +214,14 @@ fn may_lack_something(plan: &EvidencePlan) -> bool {
     let general = plan.lookups.iter().any(|l| l.source == status_overview::SOURCE) && plan.lookups.iter().all(|l| l.names.is_empty());
     !plan.live && !general && plan.intent == "answer" && plan.clarify.is_empty()
         && plan.lookups.iter().any(|l| azure_investigation::is_from_azure(&l.source) || matches!(l.source.as_str(), "alert" | "incident" | "finding"))
+}
+
+/// Whether an item of a screen was only looked for as an Azure resource and is none, such as a job, an agent
+/// or a policy of FDAI. Its panel can still hold the answer.
+fn is_no_resource(req: &ParsedStreamRequest, planned: &PlannedEvidence) -> bool {
+    let main = planned.plan.lookups.first();
+    req.screen_text.is_item() && planned.plan.intent == "answer" && !planned.plan.live
+        && main.is_some_and(|main| main.source == "resource" && planned.results.iter().filter(|r| azure_investigation::leaves_open(main, r)).all(|r| r.total == Some(0)))
 }
 
 /// A question from a detail panel about the state of a resource also needs what changed it: a stopped
@@ -277,9 +296,8 @@ async fn look_with_first_words(
     }
 }
 
-/// Asks a fast model whether the records hold what the question asks for. Without a reply they are taken
-/// as they are, because the answer itself says what it does not know.
-async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: &ParsedStreamRequest, turns: &str, planned: &mut PlannedEvidence) -> bool {
+/// Asks a fast model whether the records hold what the question asks for. `None` without a reply.
+async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: &ParsedStreamRequest, turns: &str, planned: &mut PlannedEvidence) -> Option<bool> {
     planned.results.iter_mut().for_each(make_safe);
     let mut records = record_texts(planned).join("\n");
     if let Some(mut screen) = req.screen_text.record(&planned.plan) {
@@ -287,9 +305,9 @@ async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: 
         records.push_str(&screen.lines.join("\n"));
     }
     let ask = json!({ "gate": true, "question": &req.raw_prompt, "history": turns, "records": records, "now": now_utc_iso() });
-    let Some(reply) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await else { return false };
+    let reply = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await?;
     azure_investigation::add_usage(&mut planned.usage, &reply["usage"]);
-    reply["available"] == true && reply["holds"] == false
+    if reply["available"] == true { reply["holds"].as_bool().map(|holds| !holds) } else { None }
 }
 
 /// Whether a later question of a conversation still needs the file that came with an earlier one. Without
@@ -320,8 +338,9 @@ pub(super) async fn plan_and_read(
     let catalog = evidence_plan_catalog(&state.db).await?;
     let (turns, screen) = (recent_turns(history), screen_of(req));
     let plan = || fetch_plan(&state.upstream, auth, &req.raw_prompt, &turns, &screen, &catalog);
-    let mut found = plan().await;
-    if found.as_ref().is_none_or(|planned| reads_nothing(&planned.plan)) {
+    let (mut found, mut outside) = tokio::join!(plan(), outside_tools::connected(state, req, history));
+    // The plan knows no outside tools, so it finds nothing to read for a question about one.
+    if found.as_ref().is_none_or(|planned| reads_nothing(&planned.plan) && !outside.is_named()) {
         // Without a plan the question gets a general overview, so one more try is worth its seconds.
         // A busy service can also hand the plan to a smaller model, which leaves the sources out.
         found = plan().await.or(found);
@@ -336,7 +355,21 @@ pub(super) async fn plan_and_read(
             }
             None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
-    if req.asked_agents.is_empty() && !req.screen_text.is_item() && (reads_nothing(&planned.plan) || status_overview::is_general(&req.raw_prompt)) {
+    planned.screens = screens_of(&state.stencil, asked_in_english(req));
+    let answers = |plan: &EvidencePlan| matches!(plan.intent.as_str(), "answer" | "chat");
+    let of_outside = outside.is_named() && answers(&planned.plan);
+    let mut outside_read = false;
+    // A question about a tool that is not connected is answered with that, and with nothing else.
+    let asks_missing = !matches!(planned.plan.intent.as_str(), "change_resource" | "open_incident" | "send_report" | "schedule_check" | "remember" | "forget" | "support_request");
+    if let Some(record) = outside.take_missing().filter(|_| asks_missing) {
+        planned.plan.lookups.retain(|l| l.source != "feature");
+        planned.results.push(record);
+        outside_read = true;
+    }
+    if !of_outside && !outside_read && !outside.is_empty() && reads_nothing(&planned.plan) && !status_overview::is_general(&req.raw_prompt) {
+        outside_read = outside.read(state, auth, req, history, &mut planned, progress).await;
+    }
+    if !of_outside && !outside_read && req.asked_agents.is_empty() && !req.screen_text.is_item() && (reads_nothing(&planned.plan) || status_overview::is_general(&req.raw_prompt)) {
         status_overview::ask_for_status(&mut planned.plan);
     }
     status_overview::add_parts(&mut planned.plan);
@@ -347,6 +380,7 @@ pub(super) async fn plan_and_read(
     change_judgment::judge_every_order(&mut planned.plan);
     let firewall_order = waf_orders::claim(&mut planned.plan, &req.raw_prompt);
     waf_orders::bind_numbers(&mut planned.plan, &req.raw_prompt);
+    name_packages(state, &mut planned.plan, &req.raw_prompt).await;
     let asked_right = if firewall_order { Some(planned.plan.order.action.clone()) } else { waf_orders::asked_right(&mut planned.plan) };
     // How the question was read is shown while the records are still being read.
     if let Some(tx) = progress {
@@ -375,6 +409,7 @@ pub(super) async fn plan_and_read(
         actor_names::name_people(state, auth, &mut records).await;
         records
     };
+    let from_outside = std::mem::take(&mut planned.results);
     let (results, notes, written, judged, guarded) = tokio::join!(
         records,
         notes_of(&state.db, &req.viewer),
@@ -385,6 +420,7 @@ pub(super) async fn plan_and_read(
     (planned.results, planned.notes) = (results, notes);
     status_overview::only_counts(&planned.plan, &mut planned.results);
     planned.results.extend(written);
+    planned.results.extend(from_outside);
     let (judged_records, mut judged): (Vec<LookupResult>, Vec<Option<Value>>) = judged.into_iter().unzip();
     planned.results.extend(judged_records);
     let mut judged = judged.drain(..).next().flatten();
@@ -439,19 +475,41 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
+    if of_outside {
+        // That the own records hold nothing about it is no part of an answer about another service.
+        planned.results.retain(|r| r.total != Some(0));
+        planned.results.iter_mut().for_each(make_safe);
+        outside_read = outside.read(state, auth, req, history, &mut planned, progress).await;
+    }
+    if outside_read {
+        // It was read as small talk or as unclear only because the plan knows no outside tools.
+        planned.plan.intent = String::from("answer");
+        planned.plan.clarify.clear();
+    }
+    let only_outside = outside_read && !["azure", "애저"].iter().any(|name| req.raw_prompt.to_lowercase().contains(name));
     // The clusters were asked for the app of an order just now, so there is nothing left to look for.
     let clusters_read = judged.as_ref().is_some_and(|j| j["apps"].is_object());
     let revisions_read = revision_orders::is_meant(&planned.plan) && revision_orders::is_read(judged.as_ref());
     let of_app = !planned.plan.order.app.is_empty() || !change_judgment::apps_found(judged.as_ref()).is_empty();
+    let (left_open, no_resource) = (needs_a_look(&planned), is_no_resource(req, &planned));
     if firewall_order.is_none() && planned.plan.intent == "change_resource" && (revisions_read || clusters_read && of_app || planned_orders::lacks_its_app(&req.raw_prompt, &planned.plan)) {
         planned.plan.live = false;
-    } else if is_unknown || firewall_order.is_none() && (needs_a_look(&planned) || may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
+    } else if only_outside {
+        planned.plan.live = false;
+    } else if is_unknown || firewall_order.is_none() && left_open && !no_resource {
         planned.plan.live = true;
+    } else if firewall_order.is_none() && (left_open || may_lack_something(&planned.plan)) {
+        planned.plan.live = records_lack_the_answer(state, auth, req, &turns, &mut planned).await.unwrap_or(left_open);
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
     if planned.plan.live {
         look_with_first_words(state, auth, req, history, &turns, &mut planned, progress).await;
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
+        // Neither the stored records nor Azure settled it, or they lead to something that a tool knows.
+        if !outside_read && !outside.is_empty() && answers(&planned.plan) {
+            planned.results.iter_mut().for_each(make_safe);
+            outside.read(state, auth, req, history, &mut planned, progress).await;
+        }
     }
     planned.results.iter_mut().for_each(make_safe);
     let approvals = state.stencil.is_panel_enabled("hil-queue");
@@ -469,6 +527,18 @@ pub(super) async fn plan_and_read(
     }
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)
+}
+
+/// The model sometimes leaves out the package that a question names. Then the lookup counts every
+/// vulnerability, and the answer says that no service uses the package.
+async fn name_packages(state: &AppState, plan: &mut EvidencePlan, question: &str) {
+    if !plan.lookups.iter().any(|l| l.source == "vulnerability" && l.names.is_empty()) {
+        return;
+    }
+    let packages = crate::repos::code_security_enterprise::packages_in_question(&state.db, question).await;
+    for lookup in plan.lookups.iter_mut().filter(|l| l.source == "vulnerability" && l.names.is_empty()) {
+        lookup.names.clone_from(&packages);
+    }
 }
 
 /// The records for a question with an attached document. No model plans it, because the planner does not
@@ -498,7 +568,7 @@ pub(super) async fn read_with_document(
         azure_investigation::add_usage(&mut planned.usage, &usage);
     }
     planned.results.iter_mut().for_each(make_safe);
-    if records_lack_the_answer(state, auth, req, &turns, &mut planned).await {
+    if records_lack_the_answer(state, auth, req, &turns, &mut planned).await == Some(true) {
         planned.plan.live = true;
         azure_investigation::look(state, auth, req, &turns, &mut planned, progress).await;
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
@@ -624,10 +694,21 @@ pub(super) fn asked_in_english(req: &ParsedStreamRequest) -> bool {
 const SCREENS: &str = "\
 Console screens for work that chat cannot do. When the question is how or where to do one of these, copy its link from here:\n\
 - [긴급 중지](/governance/promotion-gates) (Emergency stop): an Owner stops or allows again every change that FDAI makes. FDAI keeps observing and proposing. This is how all automatic execution is stopped.\n\
-- [승인 대기열](/operations/hil-queue) (Approval Queue): an Approver or Owner decides a waiting request, never their own.\n\
-- [권한 설정](/settings/iam) (IAM Settings): an administrator gives a person the Reader, Contributor, Approver or Owner role. The emergency role (Break-Glass) can never be given from the Console or from chat. It belongs to separate accounts that the organization keeps for emergencies.\n\
-- [운영 규칙](/governance/rules) (Governance Rules), [보고서](/evidence/reports) (Reports), [인시던트](/operations/incidents) (Incidents), [관측 범위](/governance/scope) (Scope & Sync).\n\
-- [외부 연동](/settings/integrations) (Integrations: Teams, Slack, mail), [모델 설정](/settings/models) (Model Settings).";
+- [승인 요청](/operations/hil-queue) (Approval requests): an Approver or Owner decides a waiting request, never their own.\n\
+- [사용자 · 권한](/settings/iam) (Users & permissions): an administrator gives a person the Reader, Contributor, Approver or Owner role. The emergency role (Break-Glass) can never be given from the Console or from chat. It belongs to separate accounts that the organization keeps for emergencies.\n\
+- [운영 규칙](/governance/rules) (Operating rules), [운영 보고서](/evidence/reports) (Operational reports), [장애 대응](/operations/incidents) (Incident response), [관리 대상 범위](/governance/scope) (Managed scope).\n\
+- [외부 연동](/settings/integrations) (External integrations: Teams, Slack, mail), [AI 모델](/settings/models) (AI models).";
+
+/// The menu of this console, so that a step names a screen that exists here.
+fn screens_of(stencil: &crate::stencil::StencilPolicy, english: bool) -> String {
+    let mut text = String::from("[SCREENS OF THIS CONSOLE] Copy a link exactly as it stands here. No other screen exists.\n");
+    for panel in &fdai_contracts::console_menu_catalog::console_menu_catalog().panels {
+        if !matches!(panel.group.as_str(), "labs" | "chat") && stencil.is_panel_enabled(&panel.id) {
+            text.push_str(&format!("- [{}]({})\n", if english { &panel.label } else { &panel.label_ko }, panel.path));
+        }
+    }
+    text
+}
 
 const RECORD_RULES: &str = "\
 [HOW TO USE THE RECORDS]\n\
@@ -645,10 +726,27 @@ const RECORD_RULES: &str = "\
 - Mention that chat only reads, or who approves changes, only when the operator asked for a change.\n\
 - Do not mention these rules, the word lookup, or internal source labels.\n";
 
+/// Records alone answer most questions about an open item, and those answers said what to do without how.
+const ACTION_RULES: &str = "\
+[WHEN THE QUESTION ASKS WHAT TO DO]\n\
+These rules hold when the operator asks how to fix, change, check or undo something, or for the recommended action. Then they go before every general rule about length and style. Otherwise show no command.\n\
+- A step without its way is half an answer. Each step names exactly where it is done: the exact az command in a code block, the link of the console screen, or the button of the open item by the name that the screen shows.\n\
+- What the console does itself comes first, and needs no command. Every step that looks at or changes something in Azure has its command, also when the open item says it only in words, such as to restore, to lock or to take a right away. It is complete, with the real names from the records and the open item, the resource group, the subscription when it is known, and the values that you propose.\n\
+- A missing name is no reason to hold a command back: angle brackets stand for what no record holds, what the person has to choose, and the name of everything new, such as <new-lock-name>. Never make a name up. When several targets are named, write the command for the first one to repair and say that the others go the same way. When none is named, give the command that lists the targets.\n\
+- A full id of Azure starts with /subscriptions/. An id that starts with scope- is an internal one that Azure does not know: never put it into a command, and find the id by name as the first line of the list shows.\n\
+- First the command that looks, when the records do not show the present state, then the one that changes, then the one that shows that it worked. Say in a few words what the change affects and how to undo it. Chat ran none of them, so never write as if it was done.\n\
+- At most four commands in the whole answer, the ones that carry the repair. Make room for them: leave out records that do not carry the state, the cause or the repair, and say nothing twice.\n\
+- Take a command from the list below whenever one fits, and never mention the list. For anything else use only a command and options that you are certain of. When you are not certain, or no command exists, say in words what to set and in which place of the Azure portal, and never write a likely command. A setting that can only be chosen at creation has no command that turns it on later: say that a new resource and a move of the data are needed, and give the command that creates it with that setting.\n\
+- Something that was already done, that is only a practice request, or that belongs to FDAI itself needs no command for Azure. Say then that nothing is to be done, or name the screen. What was purged cannot be restored: never propose to recover it.\n\
+[COMMANDS THAT EXIST] Their names and options were checked with Azure CLI 2.89. -g is the resource group.\n";
+
+/// Before an entry goes in, its command and options are checked with `az <command> --help`.
+const AZURE_COMMANDS: &str = include_str!("azure_commands.txt");
+
 /// Names the text of the rules that go to the model with the records.
 pub(super) fn record_rules_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, azure_investigation::RULES].concat()))
+    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, ACTION_RULES, AZURE_COMMANDS, azure_investigation::RULES, azure_investigation::COMMANDS, outside_tools::RULES].concat()))
 }
 
 impl PlannedEvidence {
@@ -673,6 +771,7 @@ impl PlannedEvidence {
             failed_reads: Vec::new(),
             points: Vec::new(),
             sound_points: Vec::new(),
+            screens: String::new(),
         }
     }
 
@@ -715,7 +814,7 @@ fn record_numbers(evidence: &str, req: &ParsedStreamRequest, history: &[Value]) 
 
 /// The text of every record, as long as all of them together may be.
 pub(super) fn record_texts(planned: &PlannedEvidence) -> Vec<String> {
-    let records_chars = if planned.has_azure() {
+    let records_chars = if planned.has_azure() || planned.results.iter().any(|r| r.source == outside_tools::SOURCE) {
         RECORDS_CHARS_WITH_AZURE
     } else if planned.has_document() {
         RECORDS_CHARS_WITH_DOCUMENT
@@ -794,9 +893,20 @@ pub(super) fn planned_payload(
     if planned.plan.live {
         // Before the records these rules stood tens of thousands of characters away from the answer, and it came out short.
         text.push_str(azure_investigation::RULES);
+        text.push_str(azure_investigation::COMMANDS);
         text.push_str(&azure_investigation::gaps_text(planned));
-    } else if req.screen_text.is_item() && planned.plan.intent == "answer" {
-        text.push_str(if english { ONLY_RECORDS_EN } else { ONLY_RECORDS_KO });
+    } else if planned.plan.intent == "answer" {
+        text.push_str(ACTION_RULES);
+        text.push_str(AZURE_COMMANDS);
+        text.push_str(azure_investigation::COMMANDS);
+        text.push_str(&planned.screens);
+        text.push_str("[BEFORE YOU ANSWER] Does a step tell the person to look at, restore, lock, switch or take away something in Azure? Then its command stands right under that step. An answer with commands is short in everything else, because the person acts on it: the state and its evidence in at most four short lines, then the steps, one or two sentences each. Name an open point once. Leave out how approval works.\n");
+        if req.screen_text.is_item() {
+            text.push_str(if english { ONLY_RECORDS_EN } else { ONLY_RECORDS_KO });
+        }
+    }
+    if planned.results.iter().any(|r| r.source == outside_tools::SOURCE) {
+        text.push_str(outside_tools::RULES);
     }
     text.push_str(&asked_agents_voice(&req.asked_agents));
 
@@ -809,6 +919,8 @@ pub(super) fn planned_payload(
         blocks.join("\n"),
         planned.notes.iter().map(|(topic, note)| format!("{topic} {note}")).collect::<Vec<_>>().join("\n")
     ));
+    // Values such as StorageV2 stand in the commands that the answer may copy, and are no invented names either.
+    let values = candidate_identifiers(&[AZURE_COMMANDS, azure_investigation::COMMANDS].concat());
     let hosts = first_parts_of_hosts(&shown);
     for id in planned
         .results
@@ -816,6 +928,7 @@ pub(super) fn planned_payload(
         .flat_map(|r| r.identifiers.iter())
         .chain(planned.plan.lookups.iter().flat_map(|l| l.names.iter()))
         .chain(&shown)
+        .chain(&values)
         .chain(&hosts)
         .chain(&names_read(&planned.points, &planned.results))
         .chain(prior.identifiers)
@@ -1005,6 +1118,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "permission" => "FDAI가 할 수 있는 일",
         "mitigation" => "WAF 보호 상태",
         "azure" => "Azure 실시간 조회",
+        "outside" => "외부 도구",
         "screen" => "보고 있는 화면",
         "status" => "지금 상태",
         "alert" => "알림",
@@ -1038,6 +1152,7 @@ fn source_label_en(source: &str) -> &'static str {
         "permission" => "What FDAI can do",
         "mitigation" => "Firewall protection",
         "azure" => "Live look into Azure",
+        "outside" => "Outside tool",
         "screen" => "The open screen",
         "status" => "Current state",
         "alert" => "Alerts",
@@ -1047,6 +1162,9 @@ fn source_label_en(source: &str) -> &'static str {
 
 /// The label of what was read, with the agent whose records they are.
 fn result_label(result: &LookupResult, english: bool) -> String {
+    if let Some((server, _)) = result.what.split_once(": ").filter(|_| result.source == outside_tools::SOURCE) {
+        return format!("{} {server}", if english { source_label_en(&result.source) } else { source_label(&result.source) });
+    }
     match (result.agent, english) {
         ("", true) => source_label_en(&result.source).to_string(),
         ("", false) => source_label(&result.source).to_string(),
@@ -1086,6 +1204,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "document" | "product" => ("documents", "/governance/documents"),
         "log" => ("live", "/operations/live"),
         "alert" => ("alert-quality", "/operations/alert-quality"),
+        "outside" => ("settings-integrations", "/settings/integrations"),
         _ => ("audit", "/evidence/audit"),
     }
 }
@@ -1124,11 +1243,13 @@ pub(super) fn apply_plan_to_bundle(
         }
         return;
     }
+    bundle.answer_text = outside_tools::only_known_links(&bundle.answer_text, planned);
     bundle.citations = planned
         .results
         .iter()
         // That an asked agent recorded nothing is an answer too.
         .filter(|r| (r.before_records || r.total.is_some_and(|t| t > 0 || !r.agent.is_empty())) && !["me", "attachment", super::screen_text::SOURCE].contains(&r.source.as_str()))
+        .filter(|r| r.what != outside_tools::CONNECTED)
         .enumerate()
         .map(|(i, r)| {
             let (panel, path) = source_screen(&r.source);
@@ -1313,7 +1434,30 @@ mod tests {
             failed_reads: Vec::new(),
             points: Vec::new(),
             sound_points: Vec::new(),
+            screens: String::new(),
         }
+    }
+
+    /// Only answers that came from a look into Azure were told to give commands, so the fast ones left them out.
+    #[test]
+    fn an_answer_from_records_is_told_to_say_how_a_step_is_done() {
+        use crate::stencil::{StencilLayerInput, StencilPolicy};
+        let ask = |found: &PlannedEvidence| planned_payload(&parse_stream_request(&json!({"message": "vm-a를 어떻게 고쳐?"})), found, &NO_TURNS, "").0;
+        let mut found = planned(vm_result());
+        found.screens = screens_of(&StencilPolicy::unscoped(), false);
+        let text = ask(&found);
+        assert!(text.contains(ACTION_RULES) && text.contains("[사용자 · 권한](/settings/iam)") && !text.contains("](/labs"), "{text}");
+        assert_eq!(text.matches(azure_investigation::COMMANDS).count(), 1);
+        let lite = StencilPolicy::from_layers(StencilLayerInput::default(), StencilLayerInput { edition: Some("lite"), ..StencilLayerInput::default() }).unwrap();
+        let menu = screens_of(&lite, false);
+        assert!(menu.contains("(/settings/iam)") && !menu.contains("(/overview/cost-governance)"), "a screen of another edition does not open here: {menu}");
+        let (_, _, facts, _) = planned_payload(&parse_stream_request(&json!({"message": "vm-a를 어떻게 고쳐?"})), &found, &NO_TURNS, "");
+        let verdict = verify_answer_claims_full(&facts, "```bash\naz storage account create -g <rg> -n <new-account> --sku Standard_LRS --kind StorageV2\n```");
+        assert!(!verdict.violations.iter().any(|v| v.starts_with("hallucinated_identifier:")), "{:?}", verdict.violations);
+        found.plan.live = true;
+        let text = ask(&found);
+        assert!(!text.contains(ACTION_RULES));
+        assert_eq!(text.matches(azure_investigation::COMMANDS).count(), 1);
     }
 
     #[test]
@@ -1383,6 +1527,7 @@ mod tests {
         let sources = |q: &str| plan_of_names(q).map(|p| p.plan.lookups.iter().map(|l| format!("{}:{}", l.source, l.names.join(","))).collect::<Vec<_>>());
         assert_eq!(sources("INC-1001의 원인은 뭐야?"), Some(vec![String::from("incident:INC-1001")]));
         assert_eq!(sources("vm-app-01 켜져 있어?").unwrap()[0], "resource:vm-app-01");
+        assert_eq!(sources("CVE-2025-55315에 영향을 받는 서비스가 뭐야?"), Some(vec![String::from("vulnerability:CVE-2025-55315")]));
         assert_eq!(sources("지금 위험한 게 뭐야?"), None);
     }
 
@@ -1408,7 +1553,7 @@ mod tests {
         assert!(text.contains("vm-a") && records.contains("vm-b"));
         assert!(v_in.evidence_truncated);
         assert_eq!(v_in.expected_language_en, Some(false));
-        assert_eq!(context["allowed_identifiers"], json!(["vm-a", "vm-b"]));
+        assert_eq!(context["allowed_identifiers"], json!(["vm-a", "vm-b", "StorageV2"]));
         assert!(!v_in.causal_evidence_present, "a list of machines proves no cause");
     }
 

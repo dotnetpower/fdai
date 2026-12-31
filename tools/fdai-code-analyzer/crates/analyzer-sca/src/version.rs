@@ -27,8 +27,12 @@ pub enum Ecosystem {
     Alpine,
     Debian,
     Ubuntu,
+    /// Red Hat Enterprise Linux, CentOS, Rocky Linux, and AlmaLinux.
     RedHat,
+    Suse,
     AzureLinux,
+    /// Windows, .NET Framework, and SQL Server, whose version is the build of the last update.
+    Windows,
 }
 
 impl Ecosystem {
@@ -51,7 +55,9 @@ impl Ecosystem {
             Self::Debian => "Debian",
             Self::Ubuntu => "Ubuntu",
             Self::RedHat => "Red Hat",
+            Self::Suse => "SUSE",
             Self::AzureLinux => "Azure Linux",
+            Self::Windows => "Windows",
         }
     }
 
@@ -72,7 +78,8 @@ impl Ecosystem {
             Self::SwiftURL => "swift",
             Self::Alpine => "apk",
             Self::Debian | Self::Ubuntu => "deb",
-            Self::RedHat | Self::AzureLinux => "rpm",
+            Self::RedHat | Self::Suse | Self::AzureLinux => "rpm",
+            Self::Windows => "generic",
         }
     }
 
@@ -95,7 +102,9 @@ impl Ecosystem {
             Self::Debian => "debian",
             Self::Ubuntu => "ubuntu",
             Self::RedHat => "rpm",
+            Self::Suse => "suse",
             Self::AzureLinux => "azurelinux",
+            Self::Windows => "windows",
         }
     }
 
@@ -119,7 +128,9 @@ impl Ecosystem {
             "debian" | "deb" | "dpkg" => Some(Self::Debian),
             "ubuntu" => Some(Self::Ubuntu),
             "red hat" | "redhat" | "rhel" | "rpm" | "rocky linux" | "almalinux" => Some(Self::RedHat),
+            "suse" | "opensuse" => Some(Self::Suse),
             "azure linux" | "azurelinux" | "mariner" => Some(Self::AzureLinux),
+            "windows" => Some(Self::Windows),
             _ => None,
         }
     }
@@ -166,7 +177,9 @@ pub fn normalize_package_name(ecosystem: Ecosystem, raw: &str) -> String {
         | Ecosystem::Debian
         | Ecosystem::Ubuntu
         | Ecosystem::RedHat
-        | Ecosystem::AzureLinux => trimmed.to_ascii_lowercase(),
+        | Ecosystem::Suse
+        | Ecosystem::AzureLinux
+        | Ecosystem::Windows => trimmed.to_ascii_lowercase(),
         Ecosystem::Npm | Ecosystem::Go | Ecosystem::Maven => trimmed.to_string(),
     }
 }
@@ -491,12 +504,77 @@ pub fn compare_alpine_versions(a: &str, b: &str) -> Ordering {
         .then_with(|| ra.cmp(&rb))
 }
 
-/// Compares two RPM EVR version strings (`[epoch:]version[-release]`), honoring RPM `~` (pre-release) and `^` (post-snapshot).
+/// Compares two versions of RPM packages, `[epoch:]version[-release]`, in the way of `rpm` itself. Its order differs from
+/// the one of Debian: `553.200.1.el8` is newer than `553.el8`, because a number comes after a word.
 #[must_use]
 pub fn compare_rpm_versions(a: &str, b: &str) -> Ordering {
-    // RPM EVR matches Debian epoch/tilde/numeric segment comparison with `^` sorting right after empty.
-    let norm = |s: &str| s.replace('^', "+");
-    compare_debian_versions(&norm(a), &norm(b))
+    let parts = |raw: &str| {
+        let raw = raw.trim();
+        let (epoch, rest) = raw
+            .split_once(':')
+            .and_then(|(epoch, rest)| Some((epoch.parse::<u64>().ok()?, rest)))
+            .unwrap_or((0, raw));
+        let (version, release) = rest.rsplit_once('-').unwrap_or((rest, ""));
+        (epoch, version.to_owned(), release.to_owned())
+    };
+    let ((epoch_a, version_a, release_a), (epoch_b, version_b, release_b)) = (parts(a), parts(b));
+    epoch_a.cmp(&epoch_b).then_with(|| compare_rpm_part(&version_a, &version_b)).then_with(|| {
+        // An advisory without a release means every build of the version.
+        if release_a.is_empty() || release_b.is_empty() { Ordering::Equal } else { compare_rpm_part(&release_a, &release_b) }
+    })
+}
+
+fn compare_rpm_part(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    let skip = |text: &mut &[u8]| {
+        while text.first().is_some_and(|c| !c.is_ascii_alphanumeric() && !matches!(c, b'~' | b'^')) {
+            *text = &text[1..];
+        }
+    };
+    loop {
+        skip(&mut a);
+        skip(&mut b);
+        // `~` comes before everything, even before the end.
+        match (a.first() == Some(&b'~'), b.first() == Some(&b'~')) {
+            (true, true) => {
+                (a, b) = (&a[1..], &b[1..]);
+                continue;
+            }
+            (true, false) => return Ordering::Less,
+            (false, true) => return Ordering::Greater,
+            _ => {}
+        }
+        // `^` comes after the end, but before any other text.
+        match (a.first() == Some(&b'^'), b.first() == Some(&b'^')) {
+            (true, true) => {
+                (a, b) = (&a[1..], &b[1..]);
+                continue;
+            }
+            (true, false) => return if b.is_empty() { Ordering::Greater } else { Ordering::Less },
+            (false, true) => return if a.is_empty() { Ordering::Less } else { Ordering::Greater },
+            _ => {}
+        }
+        let (Some(first_a), Some(first_b)) = (a.first(), b.first()) else {
+            return a.len().min(1).cmp(&b.len().min(1));
+        };
+        let number = first_a.is_ascii_digit();
+        if number != first_b.is_ascii_digit() {
+            return if number { Ordering::Greater } else { Ordering::Less };
+        }
+        let length = |text: &[u8]| text.iter().take_while(|c| c.is_ascii_alphanumeric() && c.is_ascii_digit() == number).count();
+        let ((part_a, rest_a), (part_b, rest_b)) = (a.split_at(length(a)), b.split_at(length(b)));
+        let order = if number {
+            let plain = |text: &[u8]| text.iter().position(|c| *c != b'0').map_or(Vec::new(), |at| text[at..].to_vec());
+            let (part_a, part_b) = (plain(part_a), plain(part_b));
+            part_a.len().cmp(&part_b.len()).then_with(|| part_a.cmp(&part_b))
+        } else {
+            part_a.cmp(part_b)
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+        (a, b) = (rest_a, rest_b);
+    }
 }
 
 /// The advisories leave out the epoch and the release mark: they call `1:10.1.0-1.azl3` just `10.1.0-1`.
@@ -522,7 +600,7 @@ pub fn compare_ecosystem_versions(ecosystem: Ecosystem, a: &str, b: &str) -> Ord
     match ecosystem {
         Ecosystem::Debian | Ecosystem::Ubuntu => compare_debian_versions(a, b),
         Ecosystem::Alpine => compare_alpine_versions(a, b),
-        Ecosystem::RedHat => compare_rpm_versions(a, b),
+        Ecosystem::RedHat | Ecosystem::Suse => compare_rpm_versions(a, b),
         Ecosystem::AzureLinux => compare_rpm_versions(azure_linux_version(a), azure_linux_version(b)),
         _ => compare_versions(a, b),
     }
@@ -648,6 +726,12 @@ mod tests {
             compare_ecosystem_versions(Ecosystem::RedHat, "1:1.1.1k-7.el9", "1:1.1.1k-12.el9"),
             Ordering::Less
         );
+        for (older, newer) in [
+            ("4.18.0-553.el8_10", "4.18.0-553.200.1.el8_10"), ("1.0~rc1-1", "1.0-1"), ("1.0-1", "1.0^git1-1"), ("1.0^git1-1", "1.0.1-1"),
+            ("2.34-100.el9_4", "2.34-100.el9_4.2"), ("9.9-1", "1:1.0-1"), ("1.a-1", "1.1-1"), ("3.0.7-9.el9", "3.0.7-10.el9"),
+        ] {
+            assert_eq!((compare_rpm_versions(older, newer), compare_rpm_versions(newer, older)), (Ordering::Less, Ordering::Greater), "{older} {newer}");
+        }
         assert_eq!(
             compare_ecosystem_versions(Ecosystem::Debian, "2.36-9+deb12u14", "2.36-9+deb12u3"),
             Ordering::Greater

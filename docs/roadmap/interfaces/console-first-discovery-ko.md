@@ -1,8 +1,8 @@
 ---
 title: Console 첫 탐색
 translation_of: console-first-discovery.md
-translation_source_sha: 66a4e11794668f39e2ebade9c888f3e21f504923
-translation_revised: 2026-12-26
+translation_source_sha: 3e6ef209d6337f7de002f6e522fdcac5ffd84120
+translation_revised: 2026-12-31
 ---
 
 # Console 첫 탐색
@@ -63,6 +63,14 @@ translation_revised: 2026-12-26
 
 읽기 권한(Reader)이 없는 구독은 따로 표시하고, Core가 쓰는 ID에 권한을 주는 Azure CLI 명령을 보여
 줍니다. 다른 구독은 계속 진행합니다. Core가 스스로 다시 시도하므로 화면에 다시 확인 버튼은 없습니다.
+
+## 주소가 막혔을 때
+
+핵심 제어 서비스가 Azure에 로그인하지 못하거나 Azure를 읽지 못하면, 화면은
+[실행 중인 제품의 자체 확인](../deployment/network-connectivity-matrix-ko.md#실행-중인-제품의-자체-확인)의
+결과를 첫 실패부터 보여 줍니다. 탐색에 필요한 주소와 확인된 모습을 표시하고, 막혀 있는 다른 주소도 함께
+표시하므로 방화벽 요청은 한 번이면 됩니다. 버튼을 누르면 요청 내용이 복사됩니다. 주소가 열리면 탐색은 저절로
+이어집니다. 실패한 주소가 없으면 Azure를 읽지 못한 이유를 말로 보여 줍니다.
 
 ## 구현 원장
 

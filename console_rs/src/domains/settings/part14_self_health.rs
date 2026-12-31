@@ -12,7 +12,7 @@ use super::part14b_self_health_checks::{
 use super::part4_settings_diagnostics::diagnostics_payload;
 use super::settings_json_response;
 use crate::db::{cell_i64, cell_str, DbHandle};
-use crate::domains::operations::mandatory_readiness_api::{console_summary, core_client, fetch_core_readiness, CoreServiceTokens};
+use crate::domains::operations::mandatory_readiness_api::{console_summary, core_client, fetch_core_readiness, watch_of, CoreServiceTokens, Watch};
 use crate::repos::operations::regular_jobs::fetch_regular_jobs;
 use crate::repos::overview::subscription_scope_hash;
 use crate::AppState;
@@ -251,13 +251,13 @@ async fn monitoring(state: &AppState, headers: &HeaderMap) -> Option<Monitoring>
     Some(monitoring_of(&found))
 }
 
-/// What waits for its first data or is switched off on purpose is no fault.
+/// What waits for its first check or is switched off on purpose is no fault. A control with an empty
+/// setting still detects, so it is none either.
 fn monitoring_of(found: &Value) -> Monitoring {
-    const STOPPED: [&str; 3] = ["needs_policy_configuration", "degraded_telemetry_silence", "unobserved"];
     let controls = found["controls"].as_array().map(Vec::as_slice).unwrap_or_default();
     let stopped: Vec<&str> = controls
         .iter()
-        .filter(|c| STOPPED.contains(&c["operational_state"].as_str().unwrap_or_default()))
+        .filter(|c| c["operational_state"] != "disabled_by_policy" && watch_of(found, c) == Watch::Gap)
         .filter_map(|c| c["control_id"].as_str())
         .collect();
     let causes = console_summary(found)["causes"]
@@ -265,7 +265,7 @@ fn monitoring_of(found: &Value) -> Monitoring {
         .into_iter()
         .flatten()
         .filter_map(|cause| {
-            let affected = cause["controls"].as_array()?.iter().filter(|id| id.as_str().is_some_and(|id| stopped.contains(&id))).count();
+            let affected = cause["gaps"].as_array()?.iter().filter(|id| id.as_str().is_some_and(|id| stopped.contains(&id))).count();
             let title = text(cause["title_ko"].as_str()?, cause["title_en"].as_str()?);
             (affected > 0).then_some((title, u64::try_from(affected).unwrap_or(u64::MAX)))
         })

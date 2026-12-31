@@ -10,7 +10,7 @@ use super::{infer_resource_type_from_ref, resource_icon_for};
 use serde_json::{json, Map, Value};
 
 const MAX_AFFECTED_NAMES: usize = 20;
-const UNKNOWN_TARGET_ICON: &str = "/azure-icons/monitor.svg";
+const UNKNOWN_TARGET_ICON: &str = "/azure-icons/resource-graph.svg";
 
 fn entry_text<'a>(entry: &'a Value, keys: &[&str]) -> &'a str {
     keys.iter()
@@ -286,7 +286,7 @@ mod tests {
         ] {
             assert_eq!(facts[field], Value::Null, "{field}");
         }
-        assert_eq!(facts["icon"], "/azure-icons/monitor.svg");
+        assert_eq!(facts["icon"], "/azure-icons/resource-graph.svg");
 
         let local = incident_facts(&json!({
             "title": "Elevated container restart rate on monitored workload",

@@ -57,6 +57,9 @@
       scanning: ["탐색 중", "Reading"], done: ["완료", "Done"], waiting: ["대기", "Waiting"],
       denied: ["권한 없음", "No access"], failed: ["읽지 못함", "Not read"]
     };
+    // Addresses without which nothing can be read, by their id in the list of outside addresses.
+    const NEEDED = ["entra-sign-in", "azure-identity", "azure-identity-service", "azure-resources"];
+    const PATHS_MS = 10000;
     const RANK = { scanning: 0, denied: 1, failed: 1, waiting: 2, done: 3 };
     const RELATION_STEPS = {
       groups: ["리소스 그룹 읽는 중", "Reading resource groups"], details: ["상세 정보 읽는 중", "Reading details"],
@@ -94,6 +97,7 @@
     let ageMs = 0;
     let pace = { share: -1, elapsed: 0 };
     let announced = "";
+    let askedPaths = 0;
     const rows = new Map();
 
     const $ = (part) => dialog.querySelector(`[data-fdisc="${part}"]`);
@@ -346,11 +350,67 @@
       return `az role assignment create ${who} --role Reader --scope /subscriptions/${sub.id}`;
     }
 
+    // The addresses that Core and the Console tested and cannot reach. The test runs apart from the
+    // discovery, so it can name an address a few seconds later than the discovery fails.
+    const failing = () => {
+      const data = window.fdaiOutboundPaths?.state().data;
+      const items = data ? data.items.filter((p) => p.state === "blocked" || p.state === "checking") : [];
+      return { needed: items.filter((p) => NEEDED.includes(p.id)), others: items.filter((p) => !NEEDED.includes(p.id)) };
+    };
+    const allowed = (items) => [...new Set(items.map((p) => window.fdaiOutboundPaths.toAllow(p)))];
+
+    function askPaths() {
+      const paths = window.fdaiOutboundPaths;
+      if (!paths || !board.problem || isDone() || Date.now() - askedPaths < PATHS_MS) return;
+      if (!askedPaths) paths.onChange(() => { if (board && dialog.open) draw(); });
+      askedPaths = Date.now();
+      paths.refresh();
+    }
+
+    // Why Azure or the database could not be read, without the code of the program.
+    function reasonWords(code) {
+      const has = (...parts) => parts.some((part) => String(code || "").includes(part));
+      if (has("identity_unavailable", "unauthorized")) return tUi("Azure에 로그인하지 못했습니다.", "FDAI could not sign in to Azure.");
+      if (has("state_store")) return tUi("FDAI 데이터베이스에 저장하지 못했습니다.", "The FDAI database could not store the result.");
+      if (has("throttled")) return tUi("Azure가 요청이 많다며 잠시 거절했습니다.", "Azure refused for a moment because of too many requests.");
+      if (has("forbidden", "denied")) return tUi("Azure가 권한이 없다고 거절했습니다.", "Azure refused because a permission is missing.");
+      if (has("timeout", "transport", "server_error")) return tUi("Azure에서 정상 응답을 받지 못했습니다.", "Azure gave no proper answer.");
+      return tUi("Azure에서 읽지 못한 부분이 있습니다.", "Part of Azure could not be read.");
+    }
+
+    function problemWords(problem) {
+      if (problem === "arm_no_subscriptions") return tUi("읽을 수 있는 구독이 아직 없습니다. FDAI 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어집니다. 방금 권한을 줬다면 적용까지 몇 분 걸릴 수 있습니다.", "No subscription can be read yet. Give FDAI's managed identity the Reader role and the discovery continues by itself. A role that was just given can take a few minutes to work.");
+      const { needed } = failing();
+      if (needed.length) {
+        const hosts = allowed(needed).join(", ");
+        return tUi(`탐색에 필요한 주소에 연결하지 못했습니다: ${hosts}. 연결되면 탐색이 저절로 이어집니다.`, `The discovery cannot reach the addresses it needs: ${hosts}. It continues by itself once they can be reached.`);
+      }
+      return `${reasonWords(problem)} ${tUi("자동으로 다시 시도합니다.", "It is tried again automatically.")}`;
+    }
+
+    // What the owner of the firewall has to open, in the place where the resources appear later.
+    function blockedPanel() {
+      const { needed, others } = board.problem && board.problem !== "arm_no_subscriptions" ? failing() : { needed: [] };
+      if (!needed.length) return "";
+      const paths = window.fdaiOutboundPaths;
+      const list = (items) => `<ul>${items.map((p) => {
+        const cause = paths.causeWords(p);
+        const more = ["name_not_found", "foreign_certificate"].includes(p.cause) ? ` ${cause.fix}` : "";
+        return `<li><b>${esc(paths.toAllow(p))}</b> <span>TCP ${esc(p.port)}</span><small>${esc(paths.words(p.name))} · ${esc(cause.seen)}${more ? `.${esc(more)}` : ""}</small></li>`;
+      }).join("")}</ul>`;
+      return `<div class="fdisc-deny fdisc-paths"><b>${esc(tUi("방화벽에서 열어야 할 주소", "Addresses to open in the firewall"))}</b>${list(needed)}
+        ${others.length ? `<b>${esc(tUi("함께 여세요: 다른 기능에 필요한 주소", "Open these too: other functions need them"))}</b>${list(others)}` : ""}
+        <button type="button" class="cs-btn" data-fdisc-copy>${esc(tUi("방화벽 요청 내용 복사", "Copy the firewall request"))}</button>
+        <p>${esc(tUi("주소가 열리면 탐색이 저절로 이어집니다. 다시 설치할 필요가 없습니다.", "The discovery continues by itself once they are open. You need not install again."))}</p></div>`;
+    }
+
     async function copyCommand(event) {
       const button = event.target.closest("[data-fdisc-copy]");
       if (!button) return;
       let copied = true;
-      try { await navigator.clipboard.writeText($("groups").querySelector("code").textContent); } catch (_e) { copied = false; }
+      const command = $("groups").querySelector("code");
+      const { needed, others } = failing();
+      try { await navigator.clipboard.writeText(command ? command.textContent : window.fdaiOutboundPaths.requestText([...needed, ...others])); } catch (_e) { copied = false; }
       const text = copied ? tUi("복사했습니다", "Copied") : tUi("복사하지 못했습니다", "Could not copy");
       put(button, text);
       put($("say"), text);
@@ -364,7 +424,7 @@
         area.dataset.mark = mark;
         const denied = sub.status === "denied";
         area.innerHTML = `<div class="fdisc-deny"><b>${esc(denied ? tUi("이 구독을 읽을 권한이 없습니다", "FDAI may not read this subscription") : tUi("이 구독을 읽지 못했습니다", "This subscription could not be read"))}</b>
-          <p>${esc(tUi("구독 ID", "Subscription ID"))} ${esc(sub.id)}${denied || !sub.reason ? "" : `<br>${esc(sub.reason)}`}</p>
+          <p>${esc(tUi("구독 ID", "Subscription ID"))} ${esc(sub.id)}${denied || !sub.reason ? "" : `<br>${esc(reasonWords(sub.reason))}`}</p>
           ${denied ? `<p>${esc(tUi("FDAI 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어서 탐색합니다. 다른 구독은 계속 진행합니다.", "Give FDAI's managed identity the Reader role and the discovery continues by itself. The other subscriptions go on."))}</p><code>${esc(commandFor(sub))}</code><button type="button" class="cs-btn" data-fdisc-copy>${esc(tUi("명령 복사", "Copy command"))}</button>`
             : `<p>${esc(tUi("자동으로 다시 시도합니다.", "It is tried again automatically."))}</p>`}</div>`;
         return;
@@ -441,11 +501,19 @@
       $("follow").hidden = !["checking", "resources"].includes(board.stage);
       $("follow").setAttribute("aria-pressed", String(following));
       if (!sub) {
-        put($("name"), tUi("구독 확인 중", "Checking subscriptions"));
-        put($("facts"), tUi("읽을 수 있는 구독을 찾고 있습니다", "Looking for subscriptions that can be read"));
-        $("groups").innerHTML = "";
+        const panel = blockedPanel();
+        $("follow").hidden = $("follow").hidden || Boolean(panel);
+        $("feed").parentNode.hidden = Boolean(panel);
+        put($("name"), panel ? tUi("Azure에 연결하지 못함", "Azure cannot be reached") : tUi("구독 확인 중", "Checking subscriptions"));
+        put($("facts"), panel ? tUi("자동으로 다시 확인하고 있습니다", "It is checked again automatically") : tUi("읽을 수 있는 구독을 찾고 있습니다", "Looking for subscriptions that can be read"));
+        // The same panel stays in place, so that a selected address or the button keeps its state.
+        if ($("groups").dataset.mark !== panel) {
+          $("groups").dataset.mark = panel;
+          $("groups").innerHTML = panel;
+        }
         return;
       }
+      $("feed").parentNode.hidden = false;
       const heading = $("name");
       if (heading.dataset.name !== nameOf(sub)) {
         heading.dataset.name = nameOf(sub);
@@ -493,13 +561,12 @@
       $("setup").hidden = !done;
       const problem = done ? "" : board.problem;
       $("problem").hidden = !problem;
-      put($("problem"), !problem ? "" : problem === "arm_no_subscriptions"
-        ? tUi("읽을 수 있는 구독이 아직 없습니다. FDAI 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어집니다. 방금 권한을 줬다면 적용까지 몇 분 걸릴 수 있습니다.", "No subscription can be read yet. Give FDAI's managed identity the Reader role and the discovery continues by itself. A role that was just given can take a few minutes to work.")
-        : tUi(`Azure에서 읽지 못한 부분이 있어 자동으로 다시 시도합니다 (${problem}).`, `Part of Azure could not be read and is tried again automatically (${problem}).`));
+      put($("problem"), problem ? problemWords(problem) : "");
+      askPaths();
       const left = missing ? tUi(` 읽지 못한 구독 ${missing}개는 빠져 있습니다.`, ` ${missing} subscription${missing === 1 ? " that" : "s that"} could not be read ${missing === 1 ? "is" : "are"} left out.`) : "";
       put($("note"), done ? tUi(`리소스 ${count(found)}개와 관계 ${count(board.relations.found)}개를 찾았습니다. 대시보드는 리소스 그룹과 역할 할당도 함께 세어 더 많습니다.${left}`, `Found ${things(found, "", "resource", "resources")} and ${things(board.relations.found, "", "relation", "relations")}. The dashboard also counts resource groups and role assignments, so its total is higher.${left}`)
-        : tUi("오른쪽 사각형 하나가 리소스 하나입니다. 창을 닫아도 탐색은 계속됩니다.", "Each square is one resource. The discovery goes on when you close this window."));
-      const news = `${board.stage}${problem || ""}`;
+        : (subs.length ? tUi("오른쪽 사각형 하나가 리소스 하나입니다. ", "Each square is one resource. ") : "") + tUi("창을 닫아도 탐색은 계속됩니다.", "The discovery goes on when you close this window."));
+      const news = `${board.stage}${problem ? $("problem").textContent : ""}`;
       if (announced !== news) {
         announced = news;
         put($("say"), problem ? $("problem").textContent : done ? $("note").textContent : dialog.querySelector(".is-on b") ? $("title").textContent : "");

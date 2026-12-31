@@ -22,6 +22,7 @@ const PAGE_CATALOG = {
   governance: "governance/scripts/00-i18n-catalog.js",
   settings: "settings/scripts/00-settings-i18n.js",
   labs: "labs/scripts/00-labs-i18n.js",
+  chat: "chat/scripts/00-chat-i18n.js",
 };
 
 // `languages` is what the browser asks for. `ready` and `timers` collect the start-up callbacks, for a test to run.
@@ -44,6 +45,15 @@ function loadEngine(page, { catalog = true, languages = [], ready = [], timers =
 }
 
 const CASES = {
+  chat: [
+    ["표 복사", "Copy table"],
+    ["3행 · 헤더 클릭 정렬", "3 rows · Click header to sort"],
+    ["알림 1,231건", "1,231 alerts"],
+    ["Azure 리소스 실측 (580건 · 대표 pep-a.nic.1)", "Live Azure resources (580, such as pep-a.nic.1)"],
+    ["보안 규칙 · 통제 실측 (규칙 53개 · 통제 530개)", "Live security rules and controls (53 rules, 530 controls)"],
+    ["온톨로지 리소스 · 스냅샷 검색", "Ontology resources, snapshot search"],
+    ["이 답변은 기록을 조회하지 않아 출처가 없습니다.", "This answer read no records, so it has no sources."],
+  ],
   labs: [
     ["누적 보안 발견 항목 1,354건 · 활성 점검 신호 40건", "Security findings in total: 1,354 · active check signals: 40"],
     ["관측 리소스 759개 (전체 항목 34,934건) 기준으로 실험실 데이터가 자동 동기화됩니다. 운영 환경과는 완전히 격리되어 있습니다.", /^Lab data syncs automatically from 759 observed resources /],
@@ -164,6 +174,10 @@ const CASES = {
     ["WARA 규칙 비활성(OFF) 1건", "1 WARA rule off"],
   ],
   settings: [
+    ["사람에게 승인 요청", "Asked a person for approval"],
+    ["가상 머신 (VM) × 8", /^virtual machine \(VM\) × 8$/i],
+    ["Azure 역할 부여: Contributor (승인 목록에 없는 사용자) [role=Contributor]", "Azure role assigned: Contributor (the caller is not on the approved list) [role=Contributor]"],
+    ["링크 복사: /overview", "Copied the link: /overview"],
     ["연결할 메신저", "Messenger to connect"],
     ["Telegram 연결 요약", "Telegram connection summary"],
     ["0/8회", "0 of 8"],
@@ -534,4 +548,23 @@ test("the lab screens have no Korean left in English", () => {
     words.map((m) => m[1].replace(/\s+/g, " ").trim()).filter((ko) => HANGUL.test(ko) && HANGUL.test(i18n.translate(ko))).forEach((ko) => left.add(`${file}: ${ko}`));
   }
   assert.deepEqual([...left], []);
+});
+
+test("every collection state of the detection screen has an English word", () => {
+  const i18n = loadEngine("operations");
+  const source = fs.readFileSync(path.join(ROOT, "templates/operations/scripts/05d-detection-screen.js"), "utf8");
+  const own = vm.runInNewContext(`(${/const DET_WORD_EN = (\{.*?\});/.exec(source)[1]})`);
+  const states = vm.runInNewContext(`(${/const detStateKo = [\s\S]*?const m = (\{[\s\S]*?\});/.exec(source)[1]})`);
+  assert.ok(Object.keys(states).length > 5);
+  assert.deepEqual(Object.values(states).filter((ko) => HANGUL.test(own[ko] || i18n.translate(ko))), []);
+});
+
+test("a conversation without a screen names the chat as its start", () => {
+  const source = fs.readFileSync(path.join(ROOT, "templates/evidence/scripts/records/01-conversations.js"), "utf8");
+  const start = (en) => vm.runInNewContext(`${/function cvStart\(raw\) \{[\s\S]*?\n    \}/.exec(source)[0]}; cvStart`, { gcTx: (ko, english) => (en ? english : ko) });
+  for (const raw of ["온톨로지 · 활성 스코프", "Ontology · 활성 스코프"]) {
+    assert.equal(start(true)(raw), "AI Chat");
+    assert.equal(start(false)(raw), "AI 채팅");
+  }
+  assert.equal(start(false)("운영 / GPU 현황 (item=vm-a) · [focus::vm-a]"), "운영 / GPU 현황");
 });

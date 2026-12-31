@@ -21,7 +21,7 @@ pub use part1_resourcefilter::{
     build_resource_where_sql, resource_order_sql, classify_audit_series, classify_resource_status,
     collector_status_label_ko, extract_resource_from_idempotency_key,
     fetch_summary, infer_resource_type_from_ref, is_stateless_arm_resource_type,
-    normalize_event_severity, resolve_audit_deep_link, resource_icon_for, resource_icon_of, resource_kind_ko, resource_type_label_ko,
+    normalize_event_severity, resolve_audit_deep_link, resource_icon_for, resource_icon_of, resource_icon_of_ref, resource_kind_ko, resource_type_label_ko,
     source_label_ko, stateless_arm_collected_sql, ResourceFilter,
 };
 #[allow(unused_imports)]
@@ -59,6 +59,8 @@ pub(crate) use scope_sql::{
 };
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};
+mod resource_map;
+pub use resource_map::{fetch_resource_map, load_resource_view, save_resource_view, RESOURCE_VIEWS};
 mod part3_outcomes;
 pub use part3_outcomes::{
     disambiguate_duplicate_outcome_names, fetch_llm_cost, fetch_outcomes,

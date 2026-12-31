@@ -645,12 +645,13 @@ put_aca_resource_with_acr_retry() {
     fi
     # A new identity's AcrPull role can still be spreading, and Azure may report that only after it accepted the app.
     # A closed registry answers "client with IP ... is not allowed access" while its private address is not known everywhere.
-    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]] && ! { [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access' <<<"$err_out"; }; then
+    # A firewall on the way out cuts that connection instead: Get "https://<registry>/v2/": EOF.
+    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]] && ! { [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|Get "https://[^"]+/v2/' <<<"$err_out"; }; then
       # Azure accepted the app. The caller checks its state and decides about a repair.
       echo "[deploy-console-azure] WARN: Container App '${label}' was accepted but did not finish: ${err_out:0:600}" >&2
       return 0
     fi
-    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
+    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|is not allowed access|Get "https://[^"]+/v2/|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
       wait_s=$((attempt * 15))
       [[ "$wait_s" -gt 45 ]] && wait_s=45
       echo "[deploy-console-azure] Transient ACA create/update failure for ${label} (attempt ${attempt}/7; Private ACR DNS/RBAC or pending delete may still be settling) - retrying in ${wait_s}s..." >&2
@@ -6968,6 +6969,9 @@ MIG_PRIV_DOCKER_EOF
     "${MANDATORY_MONITORING_ENV_ARGS[@]}"
     "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_MAIL_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
+  mapfile -t _INSTALL_ACCOUNTS_ENV < <(fdai_installation_accounts "${DEPLOYER_PRINCIPAL_OID:-}" "console=${UAMI_CONSOLE_PRINCIPAL}" "operator=${UAMI_OPERATOR_PRINCIPAL}" \
+    "core=${UAMI_CORE_PRINCIPAL}" "agent=${UAMI_AGENT_PRINCIPAL:-}")
+  CORE_APP_ENV+=("${_INSTALL_ACCOUNTS_ENV[@]}")
   _TOPOLOGY_ENV_ARGS=()
   for _app in "$CA_CORE_NAME" "$CA_OPERATOR_NAME"; do
     _app_json="$(az containerapp list -g "$RG" --query "[?name=='${_app}'] | [0]" -o json)" \
@@ -8321,11 +8325,13 @@ if [[ "$OBSERVER_RELAY" == "on" && -z "$_RELAY_HOST" ]]; then
   echo "[deploy-console-azure] WARNING: the Console accepts AKS observers, but their address is unknown. Run again with --custom-domain <host name of your HTTPS gateway>." >&2
 fi
 mapfile -t _CORE_IMAGE_ENV_ARGS < <(core_image_env <<<"$_CONSOLE_RECORDED_ENV")
+mapfile -t _VAULT_READS_ENV_ARGS < <(fdai_kv_aks_reads_env "$K8S_NAMESPACE")
 
 K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "${_RELAY_ENV_ARGS[@]}"
   "${_CORE_IMAGE_ENV_ARGS[@]}"
+  "${_VAULT_READS_ENV_ARGS[@]}"
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
@@ -8384,6 +8390,8 @@ render_and_apply_aks_deployment() {
   rm -f "$rendered_json"
 }
 
+mapfile -t _INSTALL_ACCOUNTS_ENV < <(fdai_installation_accounts "${DEPLOYER_PRINCIPAL_OID:-}" "console=${UAMI_CONSOLE_PRINCIPAL}" "operator=${UAMI_OPERATOR_PRINCIPAL}" \
+  "core=${UAMI_CORE_PRINCIPAL}" "agent=${UAMI_AGENT_PRINCIPAL:-}" "kubelet=${AKS_KUBELET_OID:-}")
 render_and_apply_aks_deployment \
   "$ROOT/deploy_rs/k8s-core-deployment.yaml" \
   "core-control-plane" \
@@ -8402,6 +8410,7 @@ render_and_apply_aks_deployment \
   "${K8S_CORE_LLM_ENVS[@]}" \
   "${CORE_MAIL_ENV_ARGS[@]}" \
   "${CORE_LICENSING_ENV[@]}" \
+  "${_INSTALL_ACCOUNTS_ENV[@]}" \
   FDAI_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \

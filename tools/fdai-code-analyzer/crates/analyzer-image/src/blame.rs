@@ -33,6 +33,9 @@ pub struct ImageVulnFinding {
     pub is_base_layer: bool,
     pub image_reachability: String,
     pub reachability_proof: Vec<String>,
+    /// The file or folder that brings the package.
+    #[serde(default)]
+    pub path: String,
     #[serde(default)]
     pub is_kev: bool,
     #[serde(default)]

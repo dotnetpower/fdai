@@ -25,7 +25,7 @@ const SIGN_CLASS_CASES: &str = "\
     WHEN kind IN ('cloud_security_posture_drift', 'defender_cve_confirmed', \
       'forseti_opa_violation', 'nsg_risky_port', 'fdai.mon.ex-11', 'fdai.mon.pq-03', \
       'fdai.mon.activity_log_coverage_gap') THEN 'finding' \
-    WHEN kind IN ('service_health_advisory', 'hot_calibration_drift') THEN 'notice' \
+    WHEN kind IN ('service_health_advisory', 'hot_calibration_drift', 'fdai_installation_roles') THEN 'notice' \
     WHEN kind LIKE 'fdai.mon.%' OR kind LIKE '%security%' OR kind IN ('activity_threat_hit', \
       'unauthorized_change', 'shield_attack_path', 'access_denied') THEN 'security_sign' \
     ELSE 'anomaly'";

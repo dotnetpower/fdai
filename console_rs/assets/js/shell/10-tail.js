@@ -112,8 +112,8 @@
         "communication-service": "/azure-icons/communication-services.svg",
         "email-service": "/azure-icons/communication-services.svg",
         "email-domain": "/azure-icons/communication-services.svg",
-        "log-workspace": "/azure-icons/monitor.svg",
-        "application-insights": "/azure-icons/monitor.svg",
+        "log-workspace": "/azure-icons/log-analytics-workspaces.svg",
+        "application-insights": "/azure-icons/application-insights.svg",
         "observability.network-monitor": "/azure-icons/monitor.svg",
       };
       if (EXACT_ICON_MAP[t]) return EXACT_ICON_MAP[t];
@@ -165,7 +165,9 @@
       if (t.includes("logic")) return "/azure-icons/logic-apps.svg";
       if (t.includes("data-collection") || t.includes("datacollectionrules")) return "/azure-icons/data-collection-rules.svg";
       if (t.includes("alert") || t.includes("action-group") || t.includes("anomaly") || t.includes("알림")) return "/azure-icons/alerts.svg";
-      if (t.includes("monitor") || t.includes("log-workspace") || t.includes("operationalinsights") || t.includes("insights")) return "/azure-icons/monitor.svg";
+      if (t.includes("log-workspace") || t.includes("operationalinsights")) return "/azure-icons/log-analytics-workspaces.svg";
+      if (t.includes("microsoft.insights/components") || t.includes("application-insights")) return "/azure-icons/application-insights.svg";
+      if (t.includes("monitor") || t.includes("insights")) return "/azure-icons/monitor.svg";
       if (t.includes("identity") || t.includes("rbac")) return "/azure-icons/managed-identity.svg";
       if (t.includes("subscription") || t.includes("구독")) return "/azure-icons/subscriptions.svg";
       return "";
@@ -174,10 +176,15 @@
     // typeStr is a type or a resource ID. Give the ID as refStr too when typeStr is only a type: it tells
     // which product runs on a virtual machine.
     window.fdaiResolveAzureIcon = function fdaiResolveAzureIcon(typeStr, nameStr, refStr) {
+      // The ID knows the part, such as a subnet, where a caller only gives the network it belongs to.
+      const exact = productIcons.typeOfId(refStr);
+      if (exact && (!typeStr || exact.startsWith(`${productIcons.typeIn(typeStr)}/`))) typeStr = exact;
       const product = productIcons.of(refStr) || productIcons.of(typeStr);
+      // The names in an ID, such as `rg-aks`, say nothing about the type.
+      typeStr = productIcons.typeOfId(typeStr) || typeStr;
       const known = productIcons.icon(product) || productIcons.azure(typeStr);
       if (known) return known;
-      const fromType = resolveAzureIconFromTypeOnly(productIcons.typeIn(typeStr)) || resolveAzureIconFromTypeOnly(typeStr);
+      const fromType = resolveAzureIconFromTypeOnly(productIcons.typeIn(typeStr));
       if (fromType) return fromType;
       // Only when typeStr is empty/generic, use safe prefix/token heuristics on nameStr
       // (never bare substring checks like `.includes("aks")` which misclassify `rg-fdaiaks-*` or `psql-fdaiaks-*`).
@@ -203,7 +210,7 @@
       if (/^vmss[-_]/.test(n)) return "/azure-icons/vm-scale-sets.svg";
       if (/^vm[-_]/.test(n)) return "/azure-icons/virtual-machine.svg";
       if (/_osdisk_|_datadisk_/.test(n) || /^disk[-_]/.test(n)) return "/azure-icons/disks.svg";
-      if (/^law[-_]/.test(n)) return "/azure-icons/monitor.svg";
+      if (/^law[-_]/.test(n)) return "/azure-icons/log-analytics-workspaces.svg";
       if (/^scope-[0-9a-f]{8,}$/.test(n)) return "/azure-icons/subscriptions.svg";
       return "/azure-icons/resource-graph.svg";
     };
@@ -851,7 +858,7 @@
       const rawIcon = String(r.icon || "").trim();
       const safeIcon = (rawIcon.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(rawIcon) && !rawIcon.includes("\\"))
         ? rawIcon
-        : window.fdaiResolveAzureIcon(rawType, name);
+        : window.fdaiResolveAzureIcon(rawType, name, id);
       const typeLabel = window.fdaiHumanizeAzureType(rawType);
       const tagsObj = r.tags && typeof r.tags === "object" ? r.tags : null;
       const tagsLow = tagsObj

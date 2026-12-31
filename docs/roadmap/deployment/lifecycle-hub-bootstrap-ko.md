@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: e6d9b132beae0f9c00c3d331d8b46377ae5807b8
-translation_revised: 2026-12-29
+translation_source_sha: b19d535a1e7f062a2aaa41899e55753898726657
+translation_revised: 2026-12-31
 ---
 # Lifecycle Hub Bootstrap
 
@@ -120,7 +120,9 @@ VNet이 그 VNet으로 바뀝니다. Azure는 두 VNet 사이에 피어링을 �
 2. 3단계의 **네트워크 테스트**는 리소스 그룹, VNet, 피어링과 경로 또는 NAT 게이트웨이를 만든 뒤
    VNet 안의 임시 컨테이너에서 필요한 모든 주소에 접속해 봅니다. 실제 실행 모드여야 하고, 리소스를
    만든다는 점을 명시적으로 확인해야 합니다. 테스트하는 동안 현재 단계와 이미 확인된 주소별 결과를
-   카드에 표시합니다. 배포에서는 이 네트워크를 다시 사용합니다. 테스트가
+   카드에 표시합니다. Container Apps에서는 `eastus2.login.microsoft.com`,
+   `control-eastus2.identity.azure.net`처럼 선택한 리전에서 관리 ID가 로그인할 때 쓰는 두 주소도
+   시험합니다. 배포에서는 이 네트워크를 다시 사용합니다. 테스트가
    끝나면 15분 검토 기한이 새로 시작됩니다.
 3. `udr`에서는 테스트를 권장하지만 건너뛸 수 있습니다. 드라이런은 선택 사항입니다. Azure를 바꾸지
    않으며 네트워크 테스트 없이도 실행할 수 있습니다.

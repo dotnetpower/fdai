@@ -387,7 +387,7 @@
     const lineNum = Number(ctx?.highlight_start || cur.startLine || 0);
     const locChip = lineNum > 0 ? `\`${file}\` (\`L${lineNum}\`)` : `\`${file}\``;
     const advId = (Array.isArray(cur.advisoryIds) && cur.advisoryIds[0])
-      || (/^(?:CVE|GHSA|RUSTSEC)-/i.test(String(cur.ruleId || "")) ? String(cur.ruleId) : "");
+      || (/^(?:CVE|GHSA|RUSTSEC|GO|PYSEC|MAL|OSV)-/i.test(String(cur.ruleId || "")) ? String(cur.ruleId) : "");
     const cweId = Array.isArray(cur.cweIds) && cur.cweIds[0] ? cur.cweIds[0] : "";
 
     if (kind === "dependency") {
@@ -825,7 +825,7 @@
     const cweList = Array.isArray(item.cweIds || item.cwe_ids) ? (item.cweIds || item.cwe_ids) : [];
     const cwe = cweList[0] || (rawTitle.match(/\b(CWE-\d+)\b/i) || [])[1] || "";
     const advList = Array.isArray(item.advisoryIds || item.advisory_ids) ? (item.advisoryIds || item.advisory_ids) : [];
-    const adv = advList[0] || (/^(?:CVE|GHSA|RUSTSEC)-/i.test(ruleId) ? ruleId : "") || (rawTitle.match(/\b((?:CVE|GHSA|RUSTSEC)-[A-Z0-9-]+)\b/i) || [])[1] || "";
+    const adv = advList[0] || (/^(?:CVE|GHSA|RUSTSEC|GO|PYSEC|MAL|OSV)-/i.test(ruleId) ? ruleId : "") || (rawTitle.match(/\b((?:CVE|GHSA|RUSTSEC|GO|PYSEC|MAL|OSV)-[A-Z0-9-]+)\b/i) || [])[1] || "";
     const pkg = String(item.packageName || item.package || item.package_name || "").trim();
     const installed = String(item.installedVersion || item.installed_version || "").trim();
     const fixed = String(item.fixedVersion || item.fixed_version || "").trim();

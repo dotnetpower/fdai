@@ -11,7 +11,7 @@ const path = require("node:path");
 const { loadPlaywright } = require("./detail_panel_browser.check.cjs");
 
 const file = (name) => fs.readFileSync(path.join(__dirname, "../templates/setup", name), "utf8");
-const PAGE = file("logs.html").replace("/*FDAI_SETUP_STYLE*/", () => file("logs.css")).replace("/*FDAI_SETUP_SCRIPT*/", () => ["budget.js", "defender.js", "policy.js", "access.js", "logs.js"].map(file).join(""));
+const PAGE = file("logs.html").replace("/*FDAI_SETUP_STYLE*/", () => file("logs.css")).replace("/*FDAI_SETUP_SCRIPT*/", () => ["budget.js", "defender.js", "policy.js", "access.js", "software.js", "logs.js"].map(file).join(""));
 const HOME = "https://console.example.com";
 const WORKSPACE = "/subscriptions/s/resourceGroups/rg/providers/microsoft.operationalinsights/workspaces/log";
 const PATH = "/providers/microsoft.aadiam/diagnosticSettings";
@@ -44,7 +44,7 @@ function azure(settings = {}, refuse = 0) {
   return { settings, calls, run };
 }
 
-async function openWindow(browser, { cloud, setup = plan(), query = "?item=entra&lang=en", login, recordFails }) {
+async function openWindow(browser, { cloud, setup = plan(), query = "?item=entra&lang=en", login, recordFails, result }) {
   const context = await browser.newContext();
   const page = await context.newPage();
   const records = [];
@@ -66,6 +66,7 @@ async function openWindow(browser, { cloud, setup = plan(), query = "?item=entra
       records.push(`${phase}:${changed}`);
       return route.fulfill({ json: { persisted: true } });
     }
+    if (result && url.pathname.endsWith("/result")) return route.fulfill({ json: result(request.postDataJSON()) });
     return url.pathname.startsWith("/api/") ? route.fulfill({ json: setup }) : route.fulfill({ status: 404, body: "" });
   });
   await page.goto(`${HOME}/setup/logs${query}`);
@@ -77,6 +78,123 @@ async function openWindow(browser, { cloud, setup = plan(), query = "?item=entra
 }
 
 const SCENARIOS = {
+  async "the software of a machine is read once after an approval, page by page, and a failure keeps its reason"(browser) {
+    const at = "/subscriptions/s/resourceGroups/rg/providers", vm = `${at}/Microsoft.Compute/virtualMachines/vm-1`, app = `${at}/Microsoft.Web/sites/app-1`;
+    const row = (key, path, kind, more = {}) => ({ key, path, kind, os: "linux", name: path.split("/").pop(), subscription: "Shop", group: "rg", running: true, ...more });
+    const script = (...lines) => ({ commandId: "RunShellScript", script: lines });
+    const bodies = { vm: { linux: [script("PAGE=1", "list"), script("PAGE=1", "rest")] }, app: { linux: { command: "list-app" } } };
+    const setup = plan({ item: "software", workspaces: [], groups: [], poll_ms: 1, bodies, targets: [row("a", vm, "vm"), row("b", app, "app"), row("c", vm.replace("vm-1", "vm-2"), "vm", { running: false })] });
+    const ran = [], sent = [];
+    const run = (method, url, body) => {
+      if (method === "GET") return { status: 200, body: { properties: {} } };
+      ran.push([url, body]);
+      if (url === `${app}/extensions/api/command`) return { status: 404, body: null };
+      const page = Number(body.script[0].slice(5));
+      return { status: 200, body: { value: [{ message: `[stdout]\nFDAI ${page} 5000 ${"AB"[page - 1].repeat(4)} IADF` }] } };
+    };
+    const result = (body) => { sent.push(body); return { packages: 12, compared: true, issues: 3 }; };
+    for (const [lang, asks, read, foreign] of [["en", /names and versions of the installed software once/, /The software list of 1 target/, /[가-힣]/], ["ko", /설치된 소프트웨어의 이름과 버전을 한 번 읽습니다/, /1개의 소프트웨어 목록을 읽었습니다/, null]]) {
+      ran.length = sent.length = 0;
+      const all = await openWindow(browser, { cloud: { run }, setup, result, query: `?item=software&lang=${lang}` });
+      assert.match(await all.text(), asks);
+      await all.page.click('[data-act="check"]');
+      await all.page.waitForSelector('[data-act="review"]');
+      assert.deepEqual(ran, [], "nothing runs before the approval");
+      assert.equal(await all.page.locator("[data-pick]").count(), 2, "a machine that is off cannot be picked");
+      for (const path of [vm, app]) await all.page.check(`[data-pick="${path}"]`);
+      await all.page.click('[data-act="review"]');
+      assert.deepEqual([ran, all.records], [[], []]);
+      await all.go();
+      await all.page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+      assert.deepEqual(ran.map(([url, body]) => [url.split("/").slice(-2).join("/"), body.command || body.script.join(" ")]).sort(), [["api/command", "list-app"], ["vm-1/runCommand", "PAGE=1 list"], ["vm-1/runCommand", "PAGE=2 rest"]]);
+      assert.deepEqual(sent.sort((a, b) => a.key.localeCompare(b.key)), [{ key: "a", listing: "AAAABBBB" }, { key: "b", failure: "not_supported" }]);
+      assert.equal(all.records[0], "started:0");
+      assert.match(await all.text(), read);
+      if (foreign) assert.doesNotMatch(await all.text(), foreign);
+    }
+  },
+  async "a machine that is off is read from a copy of its disks, and the copy is gone afterwards whatever happens"(browser) {
+    const vm = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-1", copy = "/subscriptions/s/resourceGroups/rg-fdai-read-k";
+    const script = (...lines) => ({ commandId: "RunShellScript", script: lines });
+    const tags = { "fdai:purpose": "software-list" }, at = "/providers/Microsoft.Resources/deployments/x", reader = "/providers/Microsoft.Compute/virtualMachines/reader";
+    const bodies = { versions: { vm: "1", web: "1" }, copy: { linux: [script("PAGE=1", "LEFT=0", "list"), script("PAGE=2", "rest")], deployment: { properties: { template: { resources: [] } } }, sizes: ["small", "other"], most: 3, tags, group_version: "1", deployment_path: at, reader_path: reader } };
+    const target = (path, key) => ({ key, path, kind: "vm", os: "linux", name: path.split("/").pop(), subscription: "Shop", group: "rg", region: "here", running: false, copy: copy.replace(/k$/, key) });
+    const setup = plan({ item: "software", workspaces: [], groups: [], poll_ms: 1, bodies, targets: [target(vm, "k"), target(vm.replace("vm-1", "vm-2"), "m")] });
+    const world = ({ group = null, prints = "FDAI 1 8 QUJDRA== IADF", stays = false, refuse = "" } = {}) => {
+      const seen = [];
+      const run = (method, url, body) => {
+        if (url === vm || url.endsWith("vm-2")) return { status: 200, body: { properties: { instanceView: { statuses: [{ code: "PowerState/deallocated" }] }, storageProfile: { dataDisks: [{}, {}, {}, {}, {}] } } } };
+        assert.ok(url.startsWith(copy), url);
+        const rest = url.slice(copy.length);
+        if (method !== "GET") seen.push([method, rest.split("/").pop(), body?.properties?.parameters?.size.value || body?.script?.[1] || ""].join(" ").trim());
+        if (!rest && method === "GET") return group ? { status: 200, body: { tags: group } } : { status: 404, body: null };
+        if (!rest && method === "PUT") { assert.deepEqual(body, { location: "here", tags }); group = tags; return { status: 201, body: {} }; }
+        if (!rest && method === "DELETE") { if (!stays) group = null; return { status: 202, body: null }; }
+        if (rest === at) {
+          if (refuse) return { status: 200, body: { properties: { provisioningState: "Failed", error: { details: [{ code: refuse }] } } } };
+          const { size, data, vm: of } = body?.properties.parameters || {};
+          if (size) assert.deepEqual([data.value, of.value], [3, vm]);
+          return size?.value === "small" ? { status: 400, body: { error: { code: "SkuNotAvailable" } } } : { status: 201, body: { properties: { provisioningState: "Succeeded" } } };
+        }
+        assert.equal(rest, `${reader}/runCommand`);
+        return { status: 200, body: { value: [{ message: prints }] } };
+      };
+      return { seen, run, group: () => group };
+    };
+    const sent = [];
+    const result = (body) => { sent.push(body); return { packages: 12, compared: true, issues: 3 }; };
+    const read = async (cloud, query = "&plan=k", lang = "en") => {
+      sent.length = 0;
+      const all = await openWindow(browser, { cloud, setup, result, query: `?item=software&lang=${lang}${query}` });
+      await all.page.click('[data-act="check"]');
+      await all.page.waitForSelector('[data-act="go"], .ls-note');
+      return all;
+    };
+    const full = ["PUT rg-fdai-read-k".replace(" rg-fdai-read-k", ""), "PUT x small", "PUT x other", "POST runCommand LEFT=2", "DELETE"];
+    let cloud = world(), all = await read(cloud);
+    assert.deepEqual(cloud.seen, [], "nothing is made before the approval");
+    assert.match(await all.text(), /It is off, so its disks are copied and read[\s\S]*rg-fdai-read-k[\s\S]*Azure is asked whether it is gone/);
+    await all.go();
+    assert.deepEqual([cloud.seen, cloud.group()], [full, null]);
+    assert.deepEqual(sent, [{ key: "k", copied: true, listing: "QUJDRA==" }]);
+    assert.deepEqual(all.records, ["started:0", "undone:1", "applied:1"]);
+    assert.match(await all.text(), /Azure no longer lists them/);
+    // What a run before left behind goes first.
+    cloud = world({ group: tags }); all = await read(cloud, "&plan=k", "ko");
+    assert.match(await all.text(), /꺼져 있어 디스크를 복사해서 읽습니다/);
+    await all.go();
+    assert.deepEqual(cloud.seen, ["DELETE", ...full]);
+    // A copy that cannot be read or made is deleted as well, and its reason is kept.
+    for (const [more, failure, says] of [[{ prints: "FDAI locked IADF" }, "disk_locked", /encrypted/], [{ refuse: "RequestDisallowedByPolicy" }, "copy_failed", /Azure policy/], [{ prints: "nothing" }, "not_readable", /did not arrive/]]) {
+      cloud = world(more); all = await read(cloud);
+      await all.go();
+      assert.deepEqual([cloud.seen.at(-1), cloud.group(), sent], ["DELETE", null, [{ key: "k", copied: true, failure }]]);
+      assert.match(await all.text(), says);
+      assert.deepEqual(all.records, ["started:0", "undone:1", "failed:0"]);
+    }
+    // A group of somebody else is never touched, and one that stays is never called deleted.
+    cloud = world({ group: { owner: "x" } }); all = await read(cloud);
+    await all.go();
+    assert.deepEqual([cloud.seen, all.records], [[], ["started:0", "failed:0"]]);
+    assert.match(await all.text(), /FDAI did not make it/);
+    cloud = world({ stays: true }); all = await read(cloud);
+    await all.page.click('[data-act="go"]');
+    await all.page.waitForSelector(".ls-note", { timeout: 60000 });
+    assert.ok(!all.records.some((r) => r.startsWith("undone")) && sent[0].listing);
+    assert.match(await all.text(), /not confirmed that the temporary resources are deleted/);
+    // The notice on the screen leads here, and only the deletion is offered.
+    cloud = world({ group: tags }); all = await read(cloud, "&plan=k&do=undo");
+    assert.match(await all.text(), /still exists/);
+    await all.go();
+    assert.deepEqual([cloud.seen, all.records], [["DELETE"], ["undo_started:0", "undone:1"]]);
+    // Two copies need two approvals.
+    all = await openWindow(browser, { cloud: world(), setup, result, query: "?item=software&lang=en" });
+    await all.page.click('[data-act="check"]');
+    await all.page.waitForSelector('[data-act="review"]');
+    for (const box of await all.page.locator("[data-pick]").all()) await box.check();
+    await all.page.click('[data-act="review"]');
+    assert.match(await all.text(), /one at a time/);
+  },
   async "a missing permission is given exactly as planned, and one that is not needed is taken back"(browser) {
     const scope = "/subscriptions/s", me = "11111111-0000-0000-0000-000000000001", base = `${scope}/providers/Microsoft.Authorization/roleAssignments`;
     const part = (role) => ({ principal: me, path: `${base}/${role}`, list_path: base, list_query: `api-version=2022-04-01&$filter=${role}`, body: { properties: { roleDefinitionId: `/providers/x/${role}`, principalId: me } } });

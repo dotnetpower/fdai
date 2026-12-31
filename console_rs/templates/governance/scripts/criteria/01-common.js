@@ -85,9 +85,11 @@
       const ko = opsReasonKo(raw);
       if (ko) return gcTx(ko, gcEnglish(ko));
       if (/^[a-z0-9_:.]+$/i.test(raw)) return "";
+      const log = opsLogReading(raw);
+      if (log) return gcTx(...log);
       const now = raw.match(/^(\w+) is (-?[\d.]+), usually (-?[\d.]+)$/);
       const soon = raw.match(/^(\w+) reaches ([\d.]+)% in (\d+) hours?$/);
-      const metric = GC_METRICS[(now || soon)?.[1].toLowerCase()];
+      const metric = GC_METRICS[(now || soon)?.[1].toLowerCase()] || opsLogSignal((now || soon)?.[1]);
       if (now) return `${metric ? gcT(metric) : now[1]} ${gcReading(now[1], now[2])}${gcTx(`, 평소 ${gcReading(now[1], now[3])}`, `, usually ${gcReading(now[1], now[3])}`)}`;
       if (soon) return gcTx(`${metric ? metric[0] : soon[1]} ${soon[3]}시간 안에 ${soon[2]}% 예상`, `${metric ? metric[1] : soon[1]} expected to reach ${soon[2]}% in ${soon[3]} h`);
       if (/^anomaly on \S+$/.test(raw)) return gcTx("로그 오류가 평소보다 급증함", "Far more error logs than usual");

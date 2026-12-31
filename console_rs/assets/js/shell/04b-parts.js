@@ -171,8 +171,8 @@
           const id = String(ref ?? "").trim();
           const product = productIcons.icon(productIcons.of(id));
           if (product) return product;
-          const kind = [...id.matchAll(/\/providers\/([^/]+\/[^/]+)\/[^/]+(?:\/([^/]+)\/[^/]+)?/gi)].pop();
-          if (kind) return (kind[2] && known(`${kind[1]}/${kind[2]}`)) || known(kind[1]);
+          const type = productIcons.typeOfId(id);
+          if (type) return known(type);
           if (/\/resource-?groups?\/[^/]+$/i.test(id)) return GROUP;
           return "";
         },
@@ -267,6 +267,8 @@
       return { load, keyOf, nameOf, idOf, groupOf, subscription, spread, isSubscription, line, wholeName, grid, isReady: () => ready };
     })();
     window.fdaiSubscriptionName = where.nameOf;
+    // Resolves when the names are known, or when they could not be read.
+    window.fdaiSubscriptionsRead = where.load;
     if (document.querySelector(".panel-view")) where.load();
 
     /* Resource name with its icon: resource({ name, type, icon, ref }) */
@@ -531,7 +533,7 @@
         if (said) copy.append(el("span", "ov-dr-item-sub", said));
         const left = el("div", "ov-dr-item-left");
         // The product on a machine says more than the picture of a machine that the screen passed.
-        const src = productIcons.icon(productIcons.ofImage(ref)) || safeHref(icon) || (type && typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type, name || "")) : "");
+        const src = productIcons.icon(productIcons.ofImage(ref)) || safeHref(icon) || (type && typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type, name || "", ref || "")) : "");
         if (src) {
           const img = el("img", "ov-dr-ico-sm");
           img.src = src;

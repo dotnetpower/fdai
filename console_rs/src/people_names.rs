@@ -22,13 +22,19 @@ use crate::{db::DbHandle, AppState};
 
 /// Fields that can name the person behind a record. The name goes to `<field>_name`.
 const PERSON_FIELDS: &[&str] = &[
+    "acknowledged_by",
     "actor",
     "actor_id",
     "actor_oid",
     "approved_by",
     "approver",
     "approver_oid",
+    "by",
+    "changed_by",
+    "created_by",
     "decided_by",
+    "ended_by",
+    "muted_by",
     "raw_actor",
     "requested_by",
     "revoked_by",
@@ -37,17 +43,35 @@ const PERSON_FIELDS: &[&str] = &[
 ];
 /// The answers that show who acted, asked or decided.
 const ANSWERS: &[&str] = &[
+    "/api/v1/agents/controls",
+    "/api/v1/agents/controls/python-tasks",
+    "/api/v1/agents/handover",
+    "/api/v1/changes/calendar",
+    "/api/v1/changes/requests",
+    "/api/v1/changes/unauthorized",
     "/api/v1/evidence/audit",
+    "/api/v1/evidence/rca",
     "/api/v1/evidence/trace",
     "/api/v1/governance/documents",
     "/api/v1/governance/exemptions",
+    "/api/v1/governance/promotion-gates",
+    "/api/v1/governance/rules/changes",
+    "/api/v1/labs/assurance-twin",
+    "/api/v1/operations/alert-mutes",
+    "/api/v1/operations/alert-quality",
+    "/api/v1/operations/alerts/urgent",
     "/api/v1/operations/hil-queue",
+    "/api/v1/operations/incidents",
+    "/api/v1/operations/live/item",
+    "/api/v1/operations/observability-closed-loop",
     "/api/v1/operations/processes",
     "/api/v1/operations/security",
     "/api/v1/settings/runtime",
 ];
 /// Every answer below this path can show who scanned, asked or approved.
 const CODE_SECURITY: &str = "/api/v1/operations/code-security/";
+/// The sign-in with the Azure CLI on a local console is recorded with this in front of the account.
+const LOCAL_SIGN_IN: &str = "local-azure-cli:";
 const MAX_PEOPLE: usize = 200;
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
@@ -60,6 +84,13 @@ pub(crate) fn is_account(raw: &str) -> bool {
                 && domain.contains('.')
                 && !raw.contains(|c: char| c.is_whitespace() || c == '/' || c == ':')
         })
+}
+
+/// The account behind the value of a person field, as names are looked up.
+fn account_of(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let account = raw.strip_prefix(LOCAL_SIGN_IN).unwrap_or(raw);
+    is_account(account).then(|| account.to_ascii_lowercase())
 }
 
 fn shows_people(path: &str) -> bool {
@@ -107,6 +138,16 @@ pub(crate) async fn add_people_names(
     }
 }
 
+/// The name behind one account ID, or nothing when no record and no sign-in tells it.
+pub(crate) async fn person_name(state: &AppState, headers: &HeaderMap, raw: &str) -> String {
+    let Some(id) = account_of(raw) else { return String::new() };
+    let viewer = crate::access_gate::signed_in_person(state, headers).await;
+    match viewer.name_for(&id) {
+        "" => recorded_names(&state.db, &BTreeSet::from([id.clone()])).await.remove(&id).unwrap_or_default(),
+        own => own.to_string(),
+    }
+}
+
 async fn name_people(state: &AppState, headers: &HeaderMap, payload: &mut Value) -> bool {
     let mut ids = BTreeSet::new();
     collect(payload, &mut ids);
@@ -133,13 +174,14 @@ fn collect(value: &Value, ids: &mut BTreeSet<String>) {
         Value::Array(items) => items.iter().for_each(|item| collect(item, ids)),
         Value::Object(obj) => {
             for (key, item) in obj {
-                match item.as_str() {
-                    Some(id) if PERSON_FIELDS.contains(&key.as_str()) && is_account(id) => {
+                let person = item.as_str().filter(|_| PERSON_FIELDS.contains(&key.as_str()));
+                match person.and_then(account_of) {
+                    Some(id) => {
                         if ids.len() < MAX_PEOPLE {
-                            ids.insert(id.trim().to_ascii_lowercase());
+                            ids.insert(id);
                         }
                     }
-                    _ => collect(item, ids),
+                    None => collect(item, ids),
                 }
             }
         }
@@ -156,7 +198,8 @@ fn write_names(value: &mut Value, names: &HashMap<String, String>) {
                 let found = obj
                     .get(*field)
                     .and_then(Value::as_str)
-                    .and_then(|id| names.get(&id.trim().to_ascii_lowercase()))
+                    .and_then(account_of)
+                    .and_then(|id| names.get(&id))
                     .cloned();
                 if let Some(name) = found {
                     if matches!(*field, "actor" | "raw_actor") {
@@ -273,6 +316,27 @@ mod tests {
         assert_eq!(payload["items"][1]["actor_label"], "Var");
         assert!(payload["items"][1].get("actor_name").is_none());
         assert_eq!(payload["summary"]["actors"][0]["actor_label"], "김운영");
+    }
+
+    #[test]
+    fn a_change_an_alert_and_a_local_sign_in_get_names_too() {
+        for path in ["/api/v1/changes/requests", "/api/v1/operations/incidents", "/api/v1/agents/controls"] {
+            assert!(shows_people(path), "{path}");
+        }
+        let mail = "kim@example.com";
+        let mut payload = json!({
+            "alerts": {"by": mail}, "acknowledged_by": format!("local-azure-cli:{mail}"),
+            "changed_by": "System", "created_by": ID, "by": {"actor": ID}
+        });
+        let mut ids = BTreeSet::new();
+        collect(&payload, &mut ids);
+        assert_eq!(ids, BTreeSet::from([ID.to_string(), mail.to_string()]));
+        write_names(&mut payload, &HashMap::from([(mail.to_string(), "김운영".to_string())]));
+        assert_eq!(payload["alerts"]["by_name"], "김운영");
+        assert_eq!(payload["acknowledged_by_name"], "김운영");
+        for field in ["changed_by_name", "created_by_name", "by_name"] {
+            assert!(payload.get(field).is_none(), "{field}");
+        }
     }
 
     #[tokio::test]

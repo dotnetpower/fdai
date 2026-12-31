@@ -199,6 +199,8 @@ mod part15_diagnostic_file;
 mod part15b_aliases;
 mod part16_vulnerability_data;
 mod part17_firewall_needs;
+mod part18_mcp_connections;
+pub(crate) use part18_mcp_connections::{connected_for_chat, keep_listing_for_chat, ChatConnections, ConnectedServer};
 #[allow(unused_imports)]
 use part8_deployment_identities::{
     api_settings_iam_identities_export, api_settings_iam_identities_get, resolve_azure_role_name,

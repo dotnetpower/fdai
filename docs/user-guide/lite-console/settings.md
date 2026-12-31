@@ -69,6 +69,24 @@ Questions work only in the connected private chat. Anybody can join a group, so 
 Teams, Slack, and Telegram get critical and high alerts whatever you choose for mail. For mail, **Sign in with the sender account** is the simplest way. Choose **Microsoft Graph app** if mail should not
 depend on a person's sign-in. It needs the approval of a Microsoft 365 administrator.
 
+### Connect outside tools
+
+On the **Outside tools** tab an Owner can connect a tool server that speaks the Model Context Protocol (MCP), such as GitHub. The chat then reads from it when a question needs it. This is optional: FDAI works the same without it.
+
+1. Select **GitHub** or **Another tool server**, and enter the address and a token that may only read. For GitHub, a button opens the GitHub form for a new token with read permissions already chosen.
+2. Select **Save and check**. FDAI reads the list of tools and nothing else.
+3. Pick the tools you want, and turn the connection on. It stays off until you do.
+
+Only tools that the server marks as read only can be picked. When a picked tool changes later, FDAI stops counting it until you look at it and pick it again.
+
+Before you turn a connection on, know this:
+
+- **Who can read**: everybody who uses the chat reads with the token entered here. Use a token that sees only what all of them may see.
+- **What is sent**: names of resources and repositories, periods, and a few search words. IP addresses, mail addresses, subscription IDs, logs, and secrets are never sent. The answer shows what was sent.
+- **What is recorded**: each call goes to the audit log with the person, the tool, and the values sent.
+
+For GitHub, the firewall must allow `api.githubcopilot.com`.
+
 ## Choose the AI models
 
 ![AI Models settings](images/settings-models.en.webp)

@@ -583,7 +583,7 @@ pub(super) const PANELS: [&str; 13] = [
     "documents",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 17] = [
+pub(super) const API_ENDPOINTS: [&str; 18] = [
     "/api/v1/governance/summary",
     "/api/v1/governance/rules",
     "/api/v1/governance/rules/findings-summary",
@@ -601,6 +601,7 @@ pub(super) const API_ENDPOINTS: [&str; 17] = [
     "/api/v1/governance/security/cves",
     "/api/v1/governance/security/unknown-vulns",
     "/api/v1/governance/security/places",
+    "/api/v1/governance/security/services",
 ];
 
 pub fn panel_ids() -> &'static [&'static str] {
@@ -850,6 +851,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/governance/security/places",
             get(api_governance_security_places),
+        )
+        .route(
+            "/api/v1/governance/security/services",
+            get(api_governance_security_services),
         )
         .route(
             "/api/v1/governance/security/subscription-shield",

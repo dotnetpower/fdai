@@ -10,8 +10,13 @@
 
 mod bench;
 mod commands;
+#[cfg(feature = "image-scan")]
+mod image_code;
+#[cfg(feature = "image-scan")]
+mod isolation;
 mod sarif;
 mod unseen_bench;
+mod windows_updates;
 use commands::*;
 
 use analyzer_cli::{
@@ -32,7 +37,7 @@ use analyzer_frontends::{
     parse_jvm_class_bytes, ScipSemanticOverlay,
 };
 #[cfg(feature = "image-scan")]
-use analyzer_image::{analyze_container_image, compare_image_reports, image_report_to_sarif, ImageScanReport};
+use analyzer_image::{compare_image_reports, image_report_to_sarif, ImageScanReport};
 use analyzer_rules::{
     analyze_edb_with_rules_and_fdql, apply_audited_suppressions,
     builtin_fdql_enterprise_ruleset, builtin_realworld_production_fdql_ruleset, default_flow_rules,
@@ -41,7 +46,7 @@ use analyzer_rules::{
     supported_rule_packs, FdqlRule, FdqlTaintRule, MadCatalog, CWE_COMPLIANCE_CATALOG,
 };
 use analyzer_sca::{
-    osv::{build_sharded_osv_index, shrink_ubuntu_archive},
+    osv::shrink_ubuntu_archive,
     reachability::{
         compute_composite_exploit_risk_score, evaluate_function_level_reachability,
         evaluate_transitive_callgraph_reachability, SourceUnitRef,
@@ -119,9 +124,15 @@ pub(crate) fn print_usage() {
            fdai-code-analyzer scan [--format sarif|json|junit|markdown] [--rule-pack all|cwe-top25|owasp|owasp-api|ai-llm|crypto|iac|k8s|azure-iac|multicloud|supply-chain|frameworks|mobile-serverless|pqc|agentic-mcp|privacy-compliance|distributed|mlops-data|embedded-ot|smart-contract|browser-client|identity-iam|observability-audit|runtime-kernel|policy-vault-db|mitre-attack|provenance-signing|network-gateway|finops-safety|multitenant-saas|cicd-top10|memory-concurrency|genai-rag-atlas|realtime-rpc|zerotrust-mesh|pki-kms-hsm|tool-isolation|orm-di-reflection|deser-ssti-xxe|authz-business-logic|sbom-vex-supply-chain|cloud-iam-k8s-drift|api-abuse-ssrf|ai-agent-runtime|crypto-secrets-compliance|db-storage-security|frontend-spa-mobile|devsecops-iac-helm|exploit-chain-resilience|secrets] [--rules <yaml|json|dir>] [--include-fdql] [--edb-cache <dir>] [--sca] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--vex-out <path>] [--report-bundle <dir>] [--attestation-out <path>] [--exclude-tests] [--context-root <dir>] [--diff-base <git-ref>] [--policy <json>] [--baseline <sarif|json>] [--forbidden-licenses <csv>] [--fail-on critical|high|medium] [--mad <yaml>] [--scip <json>] [--llvm-ir <ll>] [--jvm-class <class>] [--cache <json>] [--max-files <N>] [--max-rss-mb <N>] [--timeout-ms <N>] [--] <path>\n\
            fdai-code-analyzer fix [--dry-run|--apply] [--exclude-tests] [--format json|diff] [--] <path>\n\
            fdai-code-analyzer lsp\n\
-           fdai-code-analyzer scan-image [--format sarif|json] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--forbidden-licenses <csv>] [--acr-assessments <json>] [--fail-on critical|high|medium] [--] <tar|oci-dir|docker://ref|registry://ref>\n\
+           fdai-code-analyzer scan-image [--format sarif|json] [--osv-db <dir>] [--sbom-out <path>] [--sbom-format cyclonedx|spdx] [--forbidden-licenses <csv>] [--acr-assessments <json>] [--fail-on critical|high|medium] [--contents-out <path>] [--platforms <os/arch,...>] [--] <tar|oci-dir|docker://ref|registry://ref>\n\
+           fdai-code-analyzer match-contents [the flags of scan-image] <contents.json|->\n\
+           fdai-code-analyzer list-image [--platforms <csv>] <image>\n\
+           fdai-code-analyzer read-listing\n\
+           fdai-code-analyzer image-digest <image>\n\
+           fdai-code-analyzer isolation-check\n\
            fdai-code-analyzer compare-images [--osv-db <dir>] <base-json-or-image> <head-json-or-image>\n\
-           fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu,Azure Linux] [--with-kev] [--index-only]\n\
+           fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu,Azure Linux,Red Hat,Rocky Linux,AlmaLinux,SUSE,openSUSE,Windows] [--windows-list <file>] [--with-kev] [--index-only]\n\
+           fdai-code-analyzer windows-list <cves.zip> <file>\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
            fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
            fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--securibench] [--framework-suite] [--causal-suite] [--ontology-suite] [--whitebox-evasion-suite] [--sota-llm-challenge-suite] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>] [--arena-all] [--arena-10] [--arena-12] [--arena-14] [--arena-16]\n\
@@ -1019,8 +1030,20 @@ fn main() -> ExitCode {
             }
         },
         "scan-image" => run_scan_image(&args[2..]),
+        "match-contents" => run_match_contents(&args[2..]),
+        #[cfg(feature = "image-scan")]
+        "list-image" => run_list_image(&args[2..]),
+        #[cfg(feature = "image-scan")]
+        "read-listing" => run_read_listing(),
+        #[cfg(feature = "image-scan")]
+        "image-digest" => run_image_digest(&args[2..]),
+        #[cfg(feature = "image-scan")]
+        "read-image" => isolation::run_read_image(&args[2..]),
+        #[cfg(feature = "image-scan")]
+        "isolation-check" => isolation::run_isolation_check(),
         "compare-images" => run_compare_images(&args[2..]),
         "update-db" => run_update_db(&args[2..]),
+        "windows-list" => windows_updates::run_windows_list(&args[2..]),
         "cwe-catalog" => run_cwe_catalog(&args[2..]),
         "scorecard" => run_scorecard(),
         "sbom-validate" => run_sbom_validate(&args[2..]),

@@ -246,16 +246,26 @@
   const scannerState = (p) => (p.configured ? { text: t("키 있음", "Key set"), tone: "live" } : { text: t("키 없음", "No key"), tone: "neutral" });
 
   function tools() {
-    const c = integrations().data?.mcp_catalog;
-    const servers = Number(c?.mcp_server_count || 0);
+    const T = window.fdaiOutsideTools;
+    const base = {
+      id: "integration:mcp", title: t("외부 도구 (MCP)", "Outside tools (MCP)"),
+      summary: t("Owner가 연결한 외부 서버의 도구입니다. 조회 전용 도구만 하나씩 골라 켭니다. 질문에 필요하면 채팅이 이 도구를 조회합니다.", "Tools of outside servers that an Owner connected. Only read-only tools can be picked, one by one. The chat asks them when a question needs them."),
+      links: [goTo("tools", t("외부 도구 설정", "Outside tool settings"), "slMcpList")],
+    };
+    if (failed("mcp")) return { ...base, badge: { text: t("확인하지 못함", "Not checked"), tone: "neutral" } };
+    if (waiting("mcp")) return { ...base, loading: true };
+    const all = list(data("mcp").connections);
+    if (!all.length) return { ...base, badge: NOT_USED(), sub: t("선택 사항: 연결하면 채팅이 GitHub 이슈와 코드도 찾아 답합니다", "Optional: once connected, the chat also answers from GitHub issues and code") };
+    const states = all.map((c) => ({ c, state: T.stateOf(c) }));
+    const worst = ["sec", "sre", "live"].map((tone) => states.find((s) => s.state.tone === tone)).find(Boolean) || states[0];
+    const broken = states.find((s) => s.c.test?.problem);
+    const [seen, fix] = broken ? T.problemText(broken.c.test.problem.code, broken.c.address) : [];
+    const changed = all.reduce((n, c) => n + T.lost(c).length, 0);
     return {
-      id: "integration:mcp", title: t("도구 서버 (MCP)", "Tool servers (MCP)"),
-      badge: !c ? { text: t("확인하지 못함", "Not checked"), tone: "neutral" } : servers ? { text: t(`${count(servers)} 등록`, `${count(servers)} registered`), tone: "neutral" } : { text: t("없음", "None"), tone: "neutral" },
-      sub: servers ? t("에이전트가 쓸 수 있는 외부 도구입니다", "Outside tools the agents can use") : t("에이전트는 FDAI에 들어 있는 도구만 씁니다", "The agents use only the tools of FDAI"),
-      summary: t("에이전트가 쓸 수 있도록 등록한 외부 도구 서버입니다. 없어도 FDAI의 기능은 모두 동작합니다.", "Outside tool servers registered for the agents. Everything in FDAI works without them."),
-      facts: !c ? [] : [[t("등록한 서버", "Registered servers"), count(servers)], [t("목록이 바뀐 때", "List changed"), P.when(c.updated_at)]],
-      links: [environment()],
-      refs: [[t("목록 버전", "List version"), c?.revision]],
+      ...base, badge: worst.state,
+      sub: broken ? `${broken.c.name}: ${seen}` : t(`서버 ${count(all.length)}, 고른 도구 ${count(all.reduce((n, c) => n + c.ready_tools, 0))}`, `Servers: ${count(all.length)}, tools picked: ${count(all.reduce((n, c) => n + c.ready_tools, 0))}`),
+      sections: [{ title: t("연결한 서버", "Connected servers"), list: states.map(({ c, state }) => ({ name: c.name, sub: [c.address, t(`고른 도구 ${count(c.ready_tools)}`, `Tools picked: ${count(c.ready_tools)}`)].join(" · "), badge: state })) }],
+      step: broken ? fix : changed ? t(`고른 도구 ${count(changed)}가 바뀌어 꺼졌습니다. 확인하고 다시 고르세요.`, `${count(changed)} picked tools changed and are off. Look at them and pick them again.`) : "",
     };
   }
 
@@ -268,7 +278,7 @@
   const setText = (id, value) => { const node = byId(id); if (node) node.textContent = value; };
   const badge = (b) => page().badge(b.text, b.tone);
   // Drawings of the panel template: the marks of the messengers and one plain picture for every other connection.
-  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp" };
+  const ICONS = { teams: "teams", slack: "slack", telegram: "telegram", email: "mail", "email-advisory": "mail", webhook: "webhook", webhooks: "webhook", "azure-alerts": "intake", "document-ocr": "ocr", "easm-byok": "easm", mcp: "mcp", code: "code" };
   function icon(kind) {
     const name = ICONS[low(kind)];
     if (!name) return null;
@@ -413,6 +423,6 @@
     if (view) page().drawer.open({ id, ...view }, trigger);
   }
 
-  P.integrations = { channelName, alertName, tookMs, isSent, isFailed, webhookName, webhookSource, named, el };
-  P.screen("settings-integrations", { sources: ["integrations", "delivery", "intake", "mail-sign-in", "graph-mail"], draw, describe });
+  P.integrations = { channelName, alertName, tookMs, isSent, isFailed, webhookName, webhookSource, named, icon, el };
+  P.screen("settings-integrations", { sources: ["integrations", "delivery", "intake", "mail-sign-in", "graph-mail", "mcp"], draw, describe });
 })();

@@ -17,10 +17,11 @@
       const [, [ko, one, more]] = azKind(p);
       return T(`${ko} ${num(p.resource_count)}개`, many(p.resource_count, one, more));
     };
-    const placeKind = (p) => (p.kind === "image" ? T("컨테이너 이미지", "Container image") : T("코드 저장소", "Code repository"));
-    const placeIcon = (p) => (p.kind === "azure" ? pic(azIcon(p.resource_type, p.resources[0]?.id) || GENERIC) : ic(p.kind === "image" ? "pkg" : "log"));
+    const placeKind = (p) => (p.kind === "machine" ? svKind(p.runs[0] || { type: "" }) : p.kind === "image" ? T("컨테이너 이미지", "Container image") : T("코드 저장소", "Code repository"));
+    const placeIcon = (p) => (p.kind === "machine" ? pic(azIcon(p.runs[0]?.type, p.runs[0]?.id) || GENERIC) : p.kind === "azure" ? pic(azIcon(p.resource_type, p.resources[0]?.id) || GENERIC) : ic(p.kind === "image" ? "pkg" : "log"));
     const fixTitle = (p, f) => (f.kind === "azure" ? tx(azKind(p)[2])
-      : f.fix_state === "none_published" ? (f.kind === "base" ? T("베이스 이미지의 패키지, 수정 버전 없음", "Packages of the base image, no fix yet") : T(`${f.name}, 수정 버전 없음`, `${f.name}, no fix yet`))
+      : f.fix_state === "none_published" ? (f.kind === "base" && p.kind === "machine" ? T("운영체제 패키지, 수정 버전 없음", "Packages of the operating system, no fix yet") : f.kind === "base" ? T("베이스 이미지의 패키지, 수정 버전 없음", "Packages of the base image, no fix yet") : T(`${f.name}, 수정 버전 없음`, `${f.name}, no fix yet`))
+      : f.kind === "base" && p.kind === "machine" ? T("운영체제 패키지 업데이트하기", "Update the packages of the operating system")
       : f.kind === "base" ? T("베이스 이미지를 새 버전으로 바꾸기", "Move to a newer base image")
         : f.kind === "file" ? T(`${f.name}의 패키지 올리기`, `Update the packages in ${f.name}`) : T(`${f.name} 올리기`, `Update ${f.name}`));
     const sevRank = (c) => rank[c.sev] ?? 9;
@@ -43,7 +44,7 @@
       : nowOn(p).length ? T(`${nameList(nowOn(p).map((r) => r.name), 1)}에서 실행 중`, `Runs in ${nameList(nowOn(p).map((r) => r.name), 1)}`)
         : p.runs.length ? T(`시작할 때만 실행 (${nameList(p.runs.map((r) => r.name), 1)})`, `Runs only at the start (${nameList(p.runs.map((r) => r.name), 1)})`)
         : !p.running_known || dark().length ? T("실행 여부 모름", "Not known if it runs") : T("실행하는 리소스 없음", "Nothing runs it"));
-    const isLive = (p) => p.kind === "azure" || nowOn(p).length > 0;
+    const isLive = (p) => ["azure", "machine"].includes(p.kind) || nowOn(p).length > 0;
     /** What a change can remove: all, a part, nothing yet, or not known. */
     const FIX_STATE = { fixed: ["있음", "Yes"], partly: ["일부만 있음", "For some"], none_published: ["아직 없음", "None yet"] };
     const solves = (o) => { const n = num(o.list.length); return { fixed: T(`${n}개 해결`, `removes ${n}`), partly: T(`${n}개 중 일부 해결`, `removes some of ${n}`), none_published: T(`${n}개, 수정 버전이 아직 없음`, `${n}, no fixed version yet`) }[o.fix_state] || T(`관련 취약점 ${n}개`, cveN(o.list.length)); };
@@ -58,7 +59,7 @@
       const known = (ids, used) => ids.map((id) => { const c = d.cves[id] || {}; return { id, sev: c.severity || "low", cvss: c.cvss, tier: c.tier, due: c.due_days, src: c.severity_source, kev: c.exploited, used: used.has(id) }; }).sort((a, b) => b.kev - a.kev || b.used - a.used || sevRank(a) - sevRank(b) || (b.cvss || 0) - (a.cvss || 0) || a.id.localeCompare(b.id));
       return d.places.map((p) => {
         const at = { ...p, key: p.id, gap: p.kind === "image" ? (d.unchecked_images || []).find((x) => x.image === p.name) : undefined, runs: [...(p.running_on || [])].sort((a, b) => b.internet - a.internet || Boolean(a.start_only) - Boolean(b.start_only) || a.name.localeCompare(b.name)).map((r) => ({ ...r, group: groupOf(r) })), resources: [...p.resources].sort((a, b) => b.internet - a.internet) };
-        at.fixes = p.fixes.map((f) => { const list = known(f.cves, new Set(f.used)); return { ...f, pane: "fix", at, list, title: fixTitle(p, f), sev: worstOf(list) }; });
+        at.fixes = p.fixes.map((f) => ({ ...f, name: svName(f.name) })).map((f) => { const list = known(f.cves, new Set(f.used)); return { ...f, pane: "fix", at, list, title: fixTitle(p, f), sev: worstOf(list) }; });
         at.tiles = at.fixes.flatMap((o) => {
           const piece = (name, list, more) => ({ ...o, id: `${o.id}|${name}`, piece: { name, list, ...more } });
           if (o.kind === "base") return o.packages.map((k) => piece(k.name, o.list.filter((c) => k.cves.includes(c.id)), { version: k.version }));
@@ -88,7 +89,7 @@
 
     /** Which view of the tab is open: "" is the map. */
     const vulnView = () => st.vv || (st.ref?.all ? "all" : "");
-    const vulnViews = () => `<div class="rx-tools is-views">${segment(T("취약점 보기", "Vulnerability view"), "data-vv", [["", T("조치할 항목", "To fix")], ["all", T("전체 CVE", "All CVEs")], ["lens", T("사전 점검", "Early check")], ["policy", T("처리 기준", "Handling rules")]], vulnView())}<span class="rx-links"><a href="/operations/code-security">${T("코드 보안", "Code security")}</a><a href="/operations/vulnerability-risk">${T("노출 위험", "Exposure risk")}</a><a href="/settings/environment?view=vulnerability-data">${T("목록 받기 설정", "List settings")}</a></span></div>`;
+    const vulnViews = () => `<div class="rx-tools is-views">${segment(T("취약점 보기", "Vulnerability view"), "data-vv", [["", T("조치할 항목", "To fix")], ["services", T("실행 중인 서비스", "Running services")], ["all", T("전체 CVE", "All CVEs")], ["lens", T("사전 점검", "Early check")], ["policy", T("처리 기준", "Handling rules")]], vulnView())}<span class="rx-links"><a href="/operations/code-security">${T("코드 보안", "Code security")}</a><a href="/operations/vulnerability-risk">${T("노출 위험", "Exposure risk")}</a><a href="/settings/environment?view=vulnerability-data">${T("목록 받기 설정", "List settings")}</a></span></div>`;
     const syncButton = () => `<span class="rx-sync"><em class="rx-said" aria-live="polite">${esc(st.said || "")}</em><button type="button" class="rx-btn is-edge" data-job="sync">${T("CVE 목록 갱신", "Update CVE list")}</button></span>`;
     const picky = () => Boolean(st.rq.trim() || Object.values(st.f).some(Boolean));
     /** How many vulnerabilities of a tile fit the search and the filters. */
@@ -101,7 +102,7 @@
       const chip = (k, label) => `<button type="button" class="rx-chip" data-fset="${k}=1" aria-pressed="${st.f[k] === "1"}">${label}</button>`;
       const cves = [...new Map(places.flatMap((p) => p.all).map((c) => [c.id, c])).values()];
       const left = legend(T("심각도로 보기", "By severity"), SEV.map(([k, t]) => [k, SEV_TONE[k], tx(t), cves.filter((c) => c.sev === k).length]), (k) => `data-fset="v=${k}"`, st.f.v);
-      const filters = pickFilter("at", T("모든 위치", "Every place"), [["azure", T("Azure 리소스", "Azure resources")], ["image", T("컨테이너 이미지", "Container images")], ["repository", T("코드 저장소", "Code repositories")]])
+      const filters = pickFilter("at", T("모든 위치", "Every place"), [["azure", T("Azure 리소스", "Azure resources")], ["image", T("컨테이너 이미지", "Container images")], ["machine", T("VM과 웹 앱", "VMs and web apps")], ["repository", T("코드 저장소", "Code repositories")]])
         + pickFilter("due", T("조치 기한", "Deadline"), dueChoices())
         + chip("open", T("인터넷에 열림", "Open to the internet")) + chip("live", T("실행 중", "Running")) + chip("kev", T("실제 악용 확인", "Used in real attacks")) + chip("run", T("실행할 때 씀", "Used at run time")) + chip("to", T("수정 버전 있음", "Fixed version known"));
       return bar(left, search(T("패키지, CVE, 위치 검색", "Search package, CVE, place"), T("취약점 검색", "Search vulnerabilities"), st.rq), filterMenu(filters, [st.f.at, st.f.due, st.f.kev, st.f.run, st.f.to, st.f.live, st.f.open]));
@@ -135,8 +136,8 @@
         return `<button type="button" class="vx-tile is-${SEV_TONE[sev] || "low"}${hits ? "" : " is-dim"}${w * h < 2600 || w < 52 ? " is-small" : ""}" data-open="${esc(o.id)}" aria-expanded="${st.open === o.id}" style="left:${(x / W) * 100}%;top:${(y / H) * 100}%;width:${(w / W) * 100}%;height:${(h / H) * 100}%" title="${esc(`${name}${o.piece.version ? ` ${o.piece.version}` : ""}\n${cveN(n)}, ${sevName(sev)}`)}" aria-label="${esc(`${name}, ${cveN(n)}, ${sevName(sev)}`)}"><span><b>${esc(name)}</b>${flat ? "" : `<em>${num(hits || n)}</em>`}</span></button>`;
       };
       const subs = p.kind === "azure" ? subsOf(p.resources) : [], top = p.fixes.find((o) => o.fix_state !== "none_published") || p.fixes[0];
-      const note = [p.kind === "azure" ? nameList(subs) : placeKind(p), runText(p), checkedAt(p), p.internet ? `<b>${openText(p)}</b>` : "", p.gap ? `<b>${T("일부 패키지 확인 못 함", "Some packages not checked")}</b>` : "", p.stale ? `<b>${T("다시 검사 필요", "Check again")}</b>` : ""].filter(Boolean).join(" · ");
-      return `<section class="vx-place${p.stale ? " is-old" : ""}"><header><span class="rx-ic">${placeIcon(p)}</span><div><h3>${esc(placeName(p))}</h3><p>${note}</p></div><strong>${num(p.count)}<small>${T("개", "")}</small></strong></header><div class="vx-map" style="--h:${H}px">${boxes.map(tile).join("")}</div><footer>${T("먼저 할 조치", "Do first")}: <button type="button" class="rx-link" data-open="${esc(top.id)}">${esc(top.title)}</button><span>${solves(top)}</span>${rest ? `<button type="button" class="rx-link" data-sheet-more="${esc(p.key)}">${T(`지도에 ${num(rest)}개 더 표시`, `Show ${num(rest)} more on the map`)}</button>` : ""}</footer></section>`;
+      const note = [p.kind === "azure" ? nameList(subs) : placeKind(p), p.kind === "machine" ? [p.runs[0]?.group, subOf(p.runs[0]?.id)].filter(Boolean).map(esc).join(" · ") : "", runText(p), checkedAt(p), p.internet ? `<b>${openText(p)}</b>` : "", p.whole > p.count ? `<button type="button" class="rx-link" data-vv="services">${T(`심한 순서로 ${num(p.count)}개만 표시, 전체 보기`, `Worst ${num(p.count)} shown, see all`)}</button>` : "", p.gap ? `<b>${T("일부 패키지 확인 못 함", "Some packages not checked")}</b>` : "", p.stale ? `<b>${T("다시 검사 필요", "Check again")}</b>` : ""].filter(Boolean).join(" · ");
+      return `<section class="vx-place${p.stale ? " is-old" : ""}"><header><span class="rx-ic">${placeIcon(p)}</span><div><h3>${esc(placeName(p))}</h3><p>${note}</p></div><strong>${num(p.whole || p.count)}<small>${T("개", "")}</small></strong></header><div class="vx-map" style="--h:${H}px">${boxes.map(tile).join("")}</div><footer>${T("먼저 할 조치", "Do first")}: <button type="button" class="rx-link" data-open="${esc(top.id)}">${esc(top.title)}</button><span>${solves(top)}</span>${rest ? `<button type="button" class="rx-link" data-sheet-more="${esc(p.key)}">${T(`지도에 ${num(rest)}개 더 표시`, `Show ${num(rest)} more on the map`)}</button>` : ""}</footer></section>`;
     }
     const gapTitle = (l) => T(`다 검사하지 못한 이미지 ${num(l.length)}개`, `${many(l.length, "image")} not fully checked`);
     /** What is not proven and what is no vulnerability. It is never added to the number above. */
@@ -151,6 +152,7 @@
     };
     function placesView() {
       needPlaces();
+      needServices();
       const title = T("취약점", "Vulnerabilities");
       if (!st.vx) return hero(title, "", syncButton()) + vulnViews() + (st.err.vx ? failed() : skel);
       const d = st.vx, places = d.at, side = aside_(), kev = new Set(places.flatMap((p) => p.all).filter((c) => c.kev).map((c) => c.id)).size, open = places.filter((p) => p.internet).length;
@@ -160,6 +162,9 @@
       const facts_ = places.length ? [kev ? T(`실제 공격에 쓰인 취약점 ${num(kev)}개`, `${num(kev)} used in real attacks`) : T("실제 공격에 쓰인 취약점 없음", "None used in real attacks"), open ? T(`인터넷에 열린 곳 ${num(open)}곳`, `${many(open, "place")} open to the internet`) : T("인터넷에 열린 곳은 확인되지 않음", "No place known to be open to the internet")] : [];
       const gaps = d.unchecked_images || [], gapLink = gaps.length ? `<button type="button" class="rx-link" data-open="vx:gap">${gapTitle(gaps)}</button>` : "";
       if (gapLink) facts_.push(gapLink);
+      const blind = (st.sv?.services || []).filter((s) => s.state === "unchecked" && !s.off && !s.of_platform).length;
+      if (blind) facts_.push(`<button type="button" class="rx-link" data-vv="services">${T(`확인 못 한 서비스 ${num(blind)}개`, `${many(blind, "service")} not checked`)}</button>`);
+      if (st.err.services) facts_.push(T("실행 중인 서비스의 확인 상태를 읽지 못함", "What was checked in running services could not be read"));
       const unread = d.azure_read ? "" : `<p class="rx-scope">${T("Azure 리소스의 취약점은 지금 읽지 못했습니다. 아래에는 이미지와 코드의 결과만 있습니다.", "The vulnerabilities of Azure resources could not be read now. Only images and code are shown below.")}</p>`;
       const head = hero(places.length ? T(`<b>${num(places.length)}곳</b>에 취약점 <b>${num(d.total)}개</b>`, `<b>${num(d.total)}</b> ${d.total === 1 ? "vulnerability" : "vulnerabilities"} in <b>${num(places.length)}</b> ${places.length === 1 ? "place" : "places"}`) : title, `${facts_.join(" · ")}${facts_.length ? "<br>" : ""}<small class="vx-sync">${syncText(st.ref || {})}</small>`, syncButton()) + wholeEstate() + unread + vulnViews();
       const rest = side.length && !picky() ? `<h3 class="rx-h">${T("위 숫자에 넣지 않은 항목", "Not counted above")}</h3>${box(side, "ask")}` : "";
@@ -175,16 +180,19 @@
     const COMMAND = { pip: (o) => `pip install --upgrade "${o.name}${o.to ? `>=${o.to}` : ""}"`, "Node.js": (o) => `npm update ${o.name}` };
     COMMAND.Python = COMMAND.pip;
     const FILE_COMMAND = [[/go\.mod$/, "go get -u ./... && go mod tidy"], [/Cargo\.lock$/, "cargo update"], [/package-lock\.json$/, "npm audit fix"]];
-    const commandOf = (o) => (o.kind === "base" ? "docker build --pull ." : o.kind === "file" ? FILE_COMMAND.find(([re]) => re.test(o.name))?.[1] : /^[@\w][\w./-]*$/.test(o.name) && /^[\w.+-]*$/.test(o.to) ? COMMAND[o.ecosystem]?.(o) : "");
+    const APT = "sudo apt-get update && sudo apt-get upgrade";
+    const OS_COMMAND = { ubuntu: APT, debian: APT, rpm: "sudo dnf upgrade", azurelinux: "sudo dnf upgrade", suse: "sudo zypper patch" };
+    const commandOf = (o) => (o.at.kind === "machine" ? (o.kind === "base" ? OS_COMMAND[String(o.ecosystem).toLowerCase()] || "" : "") : o.kind === "base" ? "docker build --pull ." : o.kind === "file" ? FILE_COMMAND.find(([re]) => re.test(o.name))?.[1] : /^[@\w][\w./-]*$/.test(o.name) && /^[\w.+-]*$/.test(o.to) ? COMMAND[o.ecosystem]?.(o) : "");
     const DEFENDER = "https://portal.azure.com/#view/Microsoft_Azure_Security/SecurityMenuBlade/~/5";
     const defenderLink = () => `<div class="rx-act"><a class="rx-btn is-main" href="${DEFENDER}" target="_blank" rel="noopener">${T("Defender 권장 사항 열기", "Open Defender recommendations")}</a></div>`;
-    const cveLink = (id) => (/^CVE-/.test(id) ? `<button type="button" class="rx-link" data-cve="${esc(id)}">${esc(id)}</button>` : outside(/^GHSA-/.test(id) ? `https://github.com/advisories/${encodeURIComponent(id)}` : `https://rustsec.org/advisories/${encodeURIComponent(id)}.html`, esc(id)));
+    const cveLink = (id) => (/^CVE-/.test(id) ? `<button type="button" class="rx-link" data-cve="${esc(id)}">${esc(id)}</button>` : outside(/^GHSA-/.test(id) ? `https://github.com/advisories/${encodeURIComponent(id)}` : /^RUSTSEC-/.test(id) ? `https://rustsec.org/advisories/${encodeURIComponent(id)}.html` : /^GO-/.test(id) ? `https://pkg.go.dev/vuln/${encodeURIComponent(id)}` : `https://osv.dev/vulnerability/${encodeURIComponent(id)}`, esc(id)));
     const cveLine = (c) => `<li>${cveLink(c.id)}<span>${rated({ severity_source: c.src }, sevName(c.sev))}${c.cvss ? ` ${esc(c.cvss)}` : ""}${c.kev ? T(", 실제 악용", ", used in attacks") : c.used ? T(", 실행할 때 씀", ", used at run time") : ""}</span></li>`;
     const firstFive = (l, line, key) => `<ul class="rx-res">${l.slice(0, 5).map(line).join("")}</ul>${l.length > 5 ? `<details data-keep="${key}"><summary>${T(`${num(l.length - 5)}개 더 보기`, `Show ${num(l.length - 5)} more`)}</summary><ul class="rx-res">${l.slice(5).map(line).join("")}</ul></details>` : ""}`;
     /** What a click on "check again" said last, by place. */
     const rescans = {};
     function rescanPart(p) {
       if (p.kind === "azure") return "";
+      if (p.kind === "machine") return `<div class="rx-act">${svLink(svApprove(), T("승인하고 다시 읽기", "Approve and read again"), p.stale, true)}</div>`;
       const run = rescans[p.key] || {};
       if (!p.can_check) return `<p class="rx-rest">${p.recheck === "no_source" ? T("저장소의 폴더가 등록되지 않아 여기서 검사할 수 없습니다.", "The folder of this repository is not registered, so it cannot be checked from here.") : T("등록되지 않은 저장소라 여기서 검사할 수 없습니다.", "This repository is not registered, so it cannot be checked from here.")}</p><div class="rx-act"><a class="rx-btn${p.stale ? " is-main" : ""}" href="/governance/repositories">${T("저장소 설정 열기", "Open the repository settings")}</a></div>`;
       return `<div class="rx-act"><button type="button" class="rx-btn${p.stale || (p.gap && gapWay(p.gap) === "again") ? " is-main" : ""}" data-rescan="${esc(p.key)}"${run.on ? ' disabled aria-busy="true"' : ""}>${run.on ? T("검사 중", "Checking") : T("다시 검사", "Check again")}</button><p class="rx-said" aria-live="polite">${esc(run.said || "")}</p></div>`;
@@ -192,6 +200,7 @@
     /** When this is checked again, or why it is not. */
     function nextCheck(p) {
       if (p.kind === "azure") return T("다음 검사는 Defender가 정함", "Defender decides when it checks again");
+      if (p.kind === "machine") return T("새 목록이 나오면 자동으로 비교하고, 프로그램은 승인할 때마다 다시 읽음", "compared with new lists by itself, and read again after each approval");
       const at = Date.parse(p.next_check_at || "");
       if (at) return at - Date.now() < 3600000 ? T("다음 검사는 곧 시작", "the next check starts soon") : T(`다음 ${when(at)}`, `next ${when(at)}`);
       return p.recheck === "schedule_off" ? T("정기 검사가 꺼져 있음", "regular checks are off") : p.recheck === "no_source" && p.kind === "image" ? T("파일로 올린 이미지라 자동으로 검사하지 않음", "an image from a file is not checked again by itself") : T("예정된 검사 없음", "none planned");
@@ -215,12 +224,14 @@
     const fixBody = (o) => {
       const p = o.at, azure = o.kind === "azure", why = fixWhy(o), due = fixDue(o), n = o.list.length, cmd = commandOf(o), from = o.from.join(", ");
       const what = azure ? T(`Defender for Cloud가 ${placeName(p)}에서 이 취약점을 찾았습니다.`, `Defender for Cloud found these in ${placeName(p)}.`)
+        : o.kind === "base" && p.kind === "machine" ? T(`운영체제 패키지 ${num(o.packages.length)}개에 취약점이 있습니다.`, `${many(o.packages.length, "OS package")} ${o.packages.length === 1 ? "has" : "have"} vulnerabilities.`)
         : o.kind === "base" ? T(`이미지에 들어 있는 OS 패키지 ${num(o.packages.length)}개에 취약점이 있습니다.`, `${many(o.packages.length, "OS package")} in the image ${o.packages.length === 1 ? "has" : "have"} vulnerabilities.`) + ({ fixed: T(" 이미지 하나를 바꾸면 한 번에 해결됩니다.", " One new image removes them together."), partly: T(" 이미지를 바꾸면 일부가 해결됩니다.", " A new image removes some of them.") }[o.fix_state] || "")
           : o.kind === "file" ? T("이 파일의 패키지에 알려진 취약점이 있습니다. 검사 기록에 패키지 이름이 없습니다.", "Packages in this file have known vulnerabilities. The check did not record their names.")
             : T(`${o.name}${from ? ` ${from}` : ""}에 알려진 취약점이 있습니다.`, `${o.name}${from ? ` ${from}` : ""} has known vulnerabilities.`);
       const none = o.fix_state === "none_published";
       const how = azure ? tx(azKind(p)[3])
         : none ? T("고쳐진 버전이 아직 나오지 않았습니다. 쓰지 않는 패키지라면 지우고, 써야 한다면 새 버전이 나올 때까지 인터넷 접근을 막으세요.", "No fixed version was published yet. Remove the package if nobody needs it. Otherwise keep it away from the internet until a new version is out.")
+        : p.kind === "machine" ? (o.kind === "base" ? T("운영체제의 업데이트를 설치하고, 필요하면 다시 시작하세요.", "Install the updates of the operating system, and restart when it asks for it.") : T(`${o.name} 버전을 ${o.to ? `${o.to} 이상` : "최신"}으로 올린 뒤 이것을 쓰는 앱을 다시 시작하세요.`, `Move ${o.name} to ${o.to ? `${o.to} or later` : "the latest version"} and restart the apps that use it.`))
         : o.kind === "base" ? T("최신 베이스 이미지를 받아 다시 빌드하고 배포하세요.", "Pull the latest base image, build again, and deploy.")
           : o.to && o.kind === "package" ? T(`${o.name} 버전을 ${o.to} 이상으로 올리고 다시 빌드하세요.`, `Move ${o.name} to ${o.to} or later and build again.`) : T("최신 버전으로 올리고 다시 빌드하세요. 고쳐진 버전 번호는 검사 기록에 없습니다.", "Move to the latest version and build again. The check did not record which version has the fix.");
       const it = o.piece && !o.piece.whole ? o.piece : null;
@@ -233,9 +244,9 @@
           : !p.running_known ? T("모름. 리소스 목록을 읽지 못했습니다.", "Not known. The list of resources could not be read.")
             : dark().length ? T(`모름. FDAI가 읽은 리소스에는 없지만, ${nameList(dark())}에서 무엇이 실행되는지 읽지 못했습니다.`, `Not known. No resource that FDAI could read runs it, but what runs in ${nameList(dark())} could not be read.`)
               : T("없음. FDAI가 읽은 리소스 가운데 이 이미지를 실행하는 것이 없습니다.", "None. No resource that FDAI reads runs this image.")}</p>`;
-      const where_ = azure ? placeList(T("대상", "Resources"), p.resources, p.resource_count)
+      const where_ = p.kind === "machine" ? placeList(T("대상", "Where"), p.runs, 1) : azure ? placeList(T("대상", "Resources"), p.resources, p.resource_count)
         : `<h4>${T("대상", "Where")}</h4><ul class="rx-res"><li>${ic(p.kind === "image" ? "pkg" : "log")}<b>${esc(p.name)}</b><span>${placeKind(p)}</span></li>${p.kind === "image" ? "" : o.files.map((x) => `<li>${ic("log")}<b>${esc(x.path)}</b></li>`).join("")}</ul>${runs}`;
-      const check = azure ? T("조치한 뒤 Defender가 다시 검사하면 목록에서 사라집니다.", "It leaves the list after Defender has checked again.") : T("다시 검사해서 이 취약점이 나오지 않으면 목록에서 사라집니다.", "When a new check no longer finds them, they leave the list.");
+      const check = p.kind === "machine" ? T("업데이트한 뒤 다시 읽어서 이 취약점이 나오지 않으면 목록에서 사라집니다.", "When a new read after the update no longer finds them, they leave the list.") : azure ? T("조치한 뒤 Defender가 다시 검사하면 목록에서 사라집니다.", "It leaves the list after Defender has checked again.") : T("다시 검사해서 이 취약점이 나오지 않으면 목록에서 사라집니다.", "When a new check no longer finds them, they leave the list.");
       return `<p class="rx-lead">${esc(what)}</p>${p.stale ? `<p class="vx-old">${T(`${checkedAt(p)}한 결과입니다. 이미 고쳤을 수 있으니 먼저 다시 검사하세요.`, `${checkedAt(p)}. It may be fixed already, so check again first.`)}</p>` : ""}${p.gap ? `<p class="vx-old">${T("이 이미지에는 여기 없는 취약점이 더 있을 수 있습니다.", "This image may have more vulnerabilities than shown here.")} ${p.gap.gaps.map((g) => esc(gapText(g))).join(" ")}</p>` : ""}
         <div class="vx-sum"><span><b>${num(n)}</b>${o.fix_state === "fixed" ? T("해결되는 취약점", "Vulnerabilities removed") : T("관련 취약점", "Vulnerabilities")}</span><span><b>${dueText(due)}</b>${T("권장 기한", "Suggested deadline")}</span><span><b>${o.to && o.kind === "package" ? esc(o.to) : FIX_STATE[o.fix_state] ? tx(FIX_STATE[o.fix_state]) : T("기록 없음", "Not recorded")}</b>${T("수정 버전", "Fixed version")}</span></div>
         ${sevBar(o.list)}<p class="rx-rest">${sevLine(o.list)}</p>

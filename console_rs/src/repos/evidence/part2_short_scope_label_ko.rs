@@ -609,7 +609,7 @@ pub(crate) fn build_trace_from_audit_items(
     let mut spans: Vec<Value> = Vec::new();
     let mut target_ref = String::new();
     let mut target_label = String::new();
-    let mut target_icon = String::from("/azure-icons/monitor.svg");
+    let mut target_icon = String::from("/azure-icons/resource-graph.svg");
     if let Some(ref cid) = selected_cid {
         if let Some(group) = by_corr.get(cid) {
             let mut ordered = group.clone();
@@ -660,7 +660,8 @@ pub(crate) fn build_trace_from_audit_items(
                     .get("seq")
                     .and_then(Value::as_i64)
                     .unwrap_or((idx + 1) as i64);
-                if target_ref.is_empty() {
+                let first_target = target_ref.is_empty();
+                if first_target {
                     if let Some(tr) = it
                         .get("target_resource_ref")
                         .and_then(Value::as_str)
@@ -681,7 +682,7 @@ pub(crate) fn build_trace_from_audit_items(
                 if let Some(ti) = it
                     .get("target_icon")
                     .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| first_target && !s.is_empty())
                 {
                     target_icon = ti.to_string();
                 }

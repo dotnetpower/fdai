@@ -15,11 +15,11 @@
       key_vault_caller: { name: ["Key Vault를 읽는 계정", "Accounts that read Key Vault"], hint: "00000000-0000-0000-0000-000000000000", form: ["계정의 개체 ID", "The object ID of the account"] },
     };
     const SETTING_GROUP = {
-      egress: { kinds: ["egress_address"], lead: ["평소에 쓰는 외부 주소를 고르면 그 주소와의 통신은 알리지 않습니다.", "Pick the internet addresses you normally use. Traffic with them is no longer reported."],
+      egress: { kinds: setupOf("egress").kinds, lead: ["평소에 쓰는 외부 주소를 고르면 그 주소와의 통신은 알리지 않습니다.", "Pick the internet addresses you normally use. Traffic with them is no longer reported."],
         notes: [["이름을 허용하면 그 아래 주소도 함께 허용됩니다.", "많은 데이터가 한꺼번에 나가면 허용한 주소라도 알립니다."], ["Allowing a name also allows the names below it.", "A large transfer is reported even to an allowed address."]] },
-      ai: { kinds: ["ai_model", "ai_sku", "ai_subscription", "ai_region"], lead: ["회사가 승인한 모델과 용량, 구독, 지역을 정하면 그 밖의 AI 배포만 알립니다.", "Set the approved models, capacities, subscriptions and regions. Only other AI deployments are reported."] },
-      emergency: { kinds: ["emergency_account"], lead: ["등록한 비상 계정으로 로그인하거나 로그인에 실패하면 긴급으로 알립니다. 평소에는 쓰지 않는 계정만 등록하세요.", "Every sign-in with a registered emergency account, also a failed one, is reported as critical. Register only accounts that nobody uses day to day."] },
-      apps: { kinds: ["slot_name", "web_job", "key_vault_caller"], lead: ["평소에 쓰는 배포 슬롯과 WebJob, Key Vault를 읽는 계정을 고르면 나머지만 알립니다.", "Pick the slots, WebJobs and Key Vault readers you normally use. Only others are reported."] },
+      ai: { kinds: setupOf("ai").kinds, lead: ["회사가 승인한 모델과 용량, 구독, 지역을 정하면 그 밖의 AI 배포만 알립니다.", "Set the approved models, capacities, subscriptions and regions. Only other AI deployments are reported."] },
+      emergency: { kinds: setupOf("emergency").kinds, lead: ["등록한 비상 계정으로 로그인하거나 로그인에 실패하면 긴급으로 알립니다. 평소에는 쓰지 않는 계정만 등록하세요.", "Every sign-in with a registered emergency account, also a failed one, is reported as critical. Register only accounts that nobody uses day to day."] },
+      apps: { kinds: setupOf("apps").kinds, lead: ["평소에 쓰는 배포 슬롯과 WebJob, Key Vault를 읽는 계정을 고르면 나머지만 알립니다.", "Pick the slots, WebJobs and Key Vault readers you normally use. Only others are reported."] },
       limits: { kinds: [], lead: ["알림이 너무 많거나 적으면 기준을 바꾸세요.", "Change the limits when there are too many or too few alerts."] },
     };
     const LIMIT = {
@@ -36,7 +36,7 @@
     const settingsNow = () => st.setup?.settings;
     const installed = () => st.live?.deployment_policy;
     const savedOf = (kinds) => (settingsNow()?.saved || []).filter((s) => kinds.includes(s.kind));
-    const groupKinds = (group) => (group === "limits" ? [...Object.keys(LIMIT), "work_hours", "work_weekdays_only"] : SETTING_GROUP[group].kinds);
+    const groupKinds = (group) => setupOf(group).kinds;
     const settingName = (kind, name, amount) => `${esc(kind === "key_vault_caller" || kind === "ai_subscription" ? accountName(name) : name)}${amount ? ` · ${T(`용량 ${num(amount)}까지`, `up to ${num(amount)}`)}` : ""}`;
     const mega = (bytes) => (bytes >= 1048576 ? `${num(Math.round(bytes / 1048576))} MB` : bytes >= 1024 ? `${num(Math.round(bytes / 1024))} KB` : "");
     const ownerOnly = () => (settingsNow().may_change ? "" : `<p>${T("콘솔 소유자만 바꿀 수 있습니다. 소유자에게 이 화면의 링크를 보내세요.", "Only a Console Owner can change this. Send the link of this screen to an Owner.")}</p>${actions(['data-job="link"', T("링크 복사", "Copy the link")])}`);

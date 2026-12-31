@@ -727,7 +727,7 @@ jobs:
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 15
-    # The browser checks take about 14 minutes one after another, longer than any other job.
+    # The browser checks take about 20 minutes one after another, longer than any other job.
     strategy:
       fail-fast: false
       matrix:
@@ -802,32 +802,41 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           PARTS: ${{ strategy.job-total }}
+          # A standard GitHub runner is free for a public repository. Our own runners cost money.
+          FREE_RUNNER: ${{ runner.environment == 'github-hosted' && github.event.repository.private == false }}
         run: |
           set -euo pipefail
           # Typical seconds of the long checks. A check that is not named here counts as 15 seconds.
           declare -A seconds=(
-            [lite_features]=205 [round_two_drawers]=110 [round_two_features]=105 [lite_drawers]=75
-            [azure_scope]=40 [record_screens]=35 [chat_side_panes]=30 [mandatory_monitoring]=30
+            [canvas_reach]=225 [lite_features]=145 [round_two_drawers]=110 [round_two_features]=105
+            [zoom_hint]=80 [lite_drawers]=75 [map_names]=60 [azure_scope]=40 [settings_people]=35
+            [record_screens]=35 [chat_side_panes]=25
           )
+          # These checks run a second time in English, only where a run costs nothing.
+          in_english=""
+          [ "$FREE_RUNNER" != "true" ] || in_english=" lite_drawers round_two_drawers "
           # The longest check goes first, each to the part with the least work. Every part computes the
           # same plan, so each check, also a new one, always runs in exactly one part.
           plan="$(for check in console_rs/tests/*.check.cjs; do
             name="$(basename "$check" _browser.check.cjs)"
             echo "${seconds[$name]:-15} ${check}"
+            [[ "$in_english" != *" $name "* ]] || echo "${seconds[$name]:-15} ${check} --lang en"
           done | LC_ALL=C sort -k1,1nr -k2 | awk -v parts="$PARTS" '{
             least = 1
             for (p = 2; p <= parts; p++) if (load[p] < load[least]) least = p
             load[least] += $1
-            print least, $2
+            $1 = least
+            print
           }')"
           failed=0
-          mine="$(awk -v part="$PART" '$1 == part { print $2 }' <<<"$plan")"
+          mine="$(awk -v part="$PART" '$1 == part { print substr($0, length($1) + 2) }' <<<"$plan")"
           [ -n "$mine" ] || { echo "::error::No console web browser check belongs to part ${PART}"; exit 1; }
-          for check in $mine; do
-            echo "::group::${check}"
-            node "$check" || { echo "::error file=${check}::console web browser check failed"; failed=1; }
+          while read -r check args; do
+            echo "::group::${check} ${args}"
+            # shellcheck disable=SC2086 # The arguments are words of the plan above.
+            node "$check" $args </dev/null || { echo "::error file=${check}::console web browser check failed ${args}"; failed=1; }
             echo "::endgroup::"
-          done
+          done <<<"$mine"
           exit "$failed"
 
   docs-site:

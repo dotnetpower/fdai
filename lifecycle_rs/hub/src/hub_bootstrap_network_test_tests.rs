@@ -491,6 +491,13 @@ async fn a_blocked_address_is_named_in_the_log_and_is_not_azure_throttling() {
         assert!(text.contains(": a.example. ") && text.contains(": c.example. ") && text.contains("443"), "{text}");
     }
 
+    // The request to the firewall owner names the domain and not only the address of one region.
+    let region = ["eastus2.login.microsoft.com", "control-eastus2.identity.azure.net", "login.microsoftonline.com"];
+    let sign_in = diagnose("", &region.map(|host| channel(host, "TCP 443 is blocked or timed out from the spoke.")));
+    for text in [&sign_in.remediation, &sign_in.remediation_ko] {
+        assert!(text.contains(": *.login.microsoft.com, *.identity.azure.net, login.microsoftonline.com. "), "{text}");
+    }
+
     // A failed check without a channel, and a real Azure error, keep an explanation of their own.
     let checks = |id: &str| vec![NetworkCheck::new(id, "fail", "d")];
     assert_eq!(diagnose("", &checks("next-hop")).category, "network_check_problem");

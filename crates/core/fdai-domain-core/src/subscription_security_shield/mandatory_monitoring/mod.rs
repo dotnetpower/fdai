@@ -38,6 +38,7 @@ mod mass_deletion;
 pub mod network_egress;
 pub mod periodic_and_extended_rules;
 pub mod readiness;
+mod protection_agents;
 mod readiness_intake;
 #[cfg(test)]
 mod boundary_tests;
@@ -85,7 +86,8 @@ pub use extended_control_rules::{
     evaluate_extended_activity_log_rules, request_scalars_from_body, REQ_ACR_ADMIN_ENABLED,
     REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_READ_FROM_RESOURCE, REQ_ENFORCEMENT_MODE,
     REQ_ACCESS_SECONDS, REQ_ERROR_CODE, REQ_KEY_NAME, REQ_LOCAL_AUTH_OFF, REQ_POLICY_EFFECT, REQ_FEDERATED_ISSUER,
-    REQ_SETTINGS_DIGEST, REQ_SETTINGS_UNCHANGED, is_settings_write, is_whole_request_write,
+    REQ_SETTINGS_DIGEST, REQ_SETTINGS_UNCHANGED, REQ_ALSO_CHANGED_BY, REQ_DEFENDER_ON, REQ_DEFENDER_OWN_SETTING,
+    REQ_REPLACED_BEFORE_READ, REQ_PROTECTION_STATE, is_replacing_write, is_resource_protection_write, is_settings_write, is_whole_request_write,
     REQ_FEDERATED_SUBJECT,
     REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
     REQ_WAF_STATE,
@@ -94,12 +96,13 @@ pub use identity_sources::{
     IdentityKindStatus, IdentityRecordKind, IdentityRecordSource, IdentitySourceStatus,
 };
 pub use managed_extensions::{
-    is_aks_cluster_id, is_managed_extension_install, may_be_managed_extension_install, REQ_EXTENSION_PUBLISHER,
+    is_aks_cluster_id, is_managed_extension_install, keeps_installer, may_be_managed_extension_install, REQ_EXTENSION_PUBLISHER,
     REQ_EXTENSION_TYPE, REQ_INSTALLER_APP_ID, REQ_INSTALLER_RESOURCE,
 };
 pub use network_egress::{
     AzureEgressSample, EgressBypass, EgressEvidence, EgressPath, EgressWatch, FirewallThreatSample, UnreadLog, WayOut,
 };
+pub use protection_agents::is_vm_extension_delete;
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,
     aoai_usage_jump, is_allowed_egress_target, is_posture_finding, is_suspicious_i5_filename_with_options, AoaiUsageJump, AoaiUsageWindowSample, AppDeploymentEvent,
@@ -592,6 +595,9 @@ pub struct MandatoryMonitoringReport {
     /// Number of `Violated` findings whose control is in shadow mode (notified with `[shadow]`).
     #[serde(default)]
     pub shadow_violation_count: usize,
+    /// Abstained controls of which no record at all could be read, unlike those with a few undecided records.
+    #[serde(default)]
+    pub unread_controls: std::collections::BTreeSet<String>,
 }
 
 /// Evaluates every mandatory control deterministically with zero I/O.
@@ -752,6 +758,7 @@ pub fn evaluate_mandatory_monitoring(
         policy_advisories,
         control_rollout_modes,
         shadow_violation_count,
+        unread_controls: std::collections::BTreeSet::new(),
     }
 }
 

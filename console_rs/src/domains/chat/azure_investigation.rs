@@ -60,7 +60,10 @@ FDAI answered from its stored records first and read Azure live only for what th
 - For a ranking say how many were compared, and give the amount as well as the share of the limit when both were read, because the largest amount and the fullest one are often different things.\n\
 - When the answer is that there is none, say how many of each kind were checked. For values over time, give the rows in the order of time without gaps, also the latest ones, with the number of requests beside a response time: a value from almost no traffic proves little.\n\
 - For a review of an environment, go through all five pillars of the Well-Architected Framework by name: reliability, security, cost, operations, performance. Say for each what was found, then give one order of repair for all.\n\
-- For a list of checks, put the command or the query next to each check.\n\
+- For a list of checks, put the command or the query next to each check.\n";
+
+/// Goes with every answer that may show commands, also with one that rests on records alone.
+pub(super) const COMMANDS: &str = "\
 [COMMANDS THAT ARE OFTEN WRITTEN WRONGLY]\n\
 Use only commands and options that you are sure of. A command that fails is worse than none.\n\
 - Container apps: shares of traffic between revisions need the multiple revision mode. In single mode go back with az containerapp revision copy --from-revision <old revision>, which makes a new revision from the old one, or first az containerapp revision set-mode --mode multiple. Say which mode the app has. external=true in an environment with internal=true means that the application is reached from the virtual network and from networks that are connected to it, and not from the Internet. external=false means only from inside the environment. Secrets and the database keep their present state when a revision goes back.\n\
@@ -121,7 +124,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// `2026-12-28T01:02:03Z` inside a text as `2026-12-28 10:02:03 KST`, so that nobody has to count hours.
-fn korean_times(line: &str) -> String {
+pub(super) fn korean_times(line: &str) -> String {
     let (mut out, mut rest) = (String::with_capacity(line.len()), line);
     while let Some(at) = rest.find("T") {
         let stamp = at.checked_sub(10).and_then(|from| {

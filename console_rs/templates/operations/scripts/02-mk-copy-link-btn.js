@@ -231,7 +231,7 @@
         ? opts.footerLinks
         : [buildSafeAuditLink(itemId, itemId)];
 
-      const resolvedAskPrompt = opts.askChatPrompt || `${title} 항목의 실측 상태·원인 근거와 권장 조치를 쉽게 설명해 줘.`;
+      const resolvedAskPrompt = opts.askChatPrompt || opsTx(`${title} 항목의 실측 상태·원인 근거와 권장 조치를 쉽게 설명해 줘.`, `Explain the state of ${title}, its cause and what to do, in simple words.`);
       const resolvedFocusContext = opts.focusContext && typeof opts.focusContext === "object"
         ? opts.focusContext
         : {

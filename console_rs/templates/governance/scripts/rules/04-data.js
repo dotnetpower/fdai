@@ -165,7 +165,7 @@
       return Object.entries(places).map(([where, p]) => {
         const pk = Object.entries(p.kinds).map(([name, v]) => ({ name, ...v })).sort((a, b) => rank[a.sev] - rank[b.sev] || b.ids.length - a.ids.length);
         const top = pk.filter((k) => !k.name.includes("/")).slice(0, 2).map((k) => k.name.split(/==|@/)[0]).join(", ") || pk[0].name, image = where === "container-image";
-        const title = image ? ["컨테이너 이미지의 취약한 패키지", "Vulnerable packages in container images"] : [`${where} 저장소의 취약한 패키지`, `Vulnerable packages in the ${where} repository`];
+        const title = image ? ["컨테이너 이미지의 취약한 패키지", "Vulnerable packages in container images"] : where === "running-service" ? ["실행 중인 서비스의 취약한 패키지", "Vulnerable packages in running services"] : [`${where} 저장소의 취약한 패키지`, `Vulnerable packages in the ${where} repository`];
         // Defender names the resource and not the packages, so there is no package to begin with.
         if (pk.length === 1 && pk[0].name === where) return { id: `pkg:${where}`, sev: p.sev, theme: "pkg", unit: "cve", n: p.n, text: { title: [`${where}의 취약점`, `Vulnerabilities in ${where.replace(/ 외 (\d+)개$/, " and $1 more")}`], todo: ["Defender for Cloud 권장 사항에서 대상을 확인하고 새 버전으로 바꾸세요.", "Look up what is affected in the Defender for Cloud recommendations and move to newer versions."] }, due: p.due, pk, cves: p.n, bare: true, rules: [], hits: [] };
         return { id: `pkg:${where}`, sev: p.sev, theme: "pkg", unit: "pkg", n: pk.length, text: { title, why: [`${top}부터 업데이트하세요`, `Update ${top} first`] }, due: p.due, pk, cves: p.n, image, rules: [], hits: [] };

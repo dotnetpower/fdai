@@ -865,7 +865,7 @@
   // 2. Settings Integrations - tabs and the list of sent alerts
   // =========================================================================
 
-  const INT_TABS = ["status", "channels", "mail", "intake", "delivery"];
+  const INT_TABS = ["status", "channels", "mail", "intake", "tools", "delivery"];
   const DELIV_PAGE = 20;
   const dt = (ko, en) => (window.FdaiParts ? window.FdaiParts.tx(ko, en) : ko);
   let delivChannelFilter = "all";

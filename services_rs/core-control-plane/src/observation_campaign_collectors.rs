@@ -1278,19 +1278,26 @@ async fn probe_recovery_vaults(
 /// The protected items of a vault whose last job failed, and whether the jobs were read completely.
 async fn read_failing_items(vault_id: &str, token: &str) -> Result<(Vec<FailedItem>, bool), String> {
     let jobs_url = format!("{ARM_BASE_URL}{vault_id}/backupJobs?api-version=2024-04-01");
-    let (failed, complete) =
-        arm_get_paginated_values_bounded(&format!("{jobs_url}&$filter=status%20eq%20'Failed'"), token).await?;
-    if failed.is_empty() {
-        return Ok((Vec::new(), complete));
-    }
-    // A later job of the same item may have succeeded. Without that answer the failures stand.
-    match arm_get_paginated_values_bounded(&jobs_url, token).await {
-        Ok((mut jobs, rest_complete)) => {
-            jobs.extend(failed);
-            Ok((failing_items(&jobs), complete && rest_complete))
+    let failed = arm_get_paginated_values_bounded(&format!("{jobs_url}&$filter=status%20eq%20'Failed'"), token).await?;
+    // A later job of the same item may have succeeded.
+    let all = if failed.0.is_empty() { None } else { Some(arm_get_paginated_values_bounded(&jobs_url, token).await) };
+    Ok(judge_jobs(failed, all))
+}
+
+/// Both lists come with whether they are incomplete. Without the list of all jobs the failures stand.
+fn judge_jobs(
+    (mut jobs, truncated): (Vec<Value>, bool),
+    all: Option<Result<(Vec<Value>, bool), String>>,
+) -> (Vec<FailedItem>, bool) {
+    let rest_truncated = match all {
+        Some(Ok((mut rest, rest_truncated))) => {
+            jobs.append(&mut rest);
+            rest_truncated
         }
-        Err(_) => Ok((failing_items(&failed), false)),
-    }
+        Some(Err(_)) => true,
+        None => false,
+    };
+    (failing_items(&jobs), !truncated && !rest_truncated)
 }
 
 async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> (DomainCollectorOutcome, Option<NetworkRead>) {
@@ -1658,6 +1665,22 @@ mod tests {
     }
 
     #[test]
+    fn backup_jobs_count_as_read_only_when_no_list_was_cut_short() {
+        let job = |status: &str, day: u32| json!({"name": status, "properties": {"entityFriendlyName": "vm-a", "status": status, "startTime": format!("2026-12-{day:02}T01:00:00Z")}});
+        let failed = || vec![job("Failed", 2)];
+        let all = || vec![job("Failed", 2), job("Completed", 3)];
+        let judge = |failed, all| {
+            let (items, is_complete) = judge_jobs(failed, all);
+            (items.len(), is_complete)
+        };
+        assert_eq!(judge((vec![], false), None), (0, true));
+        assert_eq!(judge((vec![], true), None), (0, false));
+        assert_eq!(judge((failed(), false), Some(Ok((all(), false)))), (0, true));
+        assert_eq!(judge((failed(), false), Some(Ok((failed(), true)))), (1, false));
+        assert_eq!(judge((failed(), false), Some(Err(String::from("timeout")))), (1, false));
+    }
+
+    #[test]
     fn format_arm_http_error_extracts_azure_code_and_sanitizes_body() {
         let body = br#"{"error":{"code":"AuthorizationFailed","message":"The client does not have authorization to perform action 'Microsoft.CostManagement/query/action'.\nDenied."}}"#;
         let formatted = format_arm_http_error(403, body);
@@ -1665,5 +1688,21 @@ mod tests {
         assert!(!formatted.contains('\n'));
         assert!(formatted.len() <= 270);
         assert_eq!(format_arm_http_error(500, b""), "arm http status 500");
+    }
+
+    /// Reads only, stores nothing and sends nothing.
+    /// `FDAI_RUNTIME_LOCAL_AZURE_CLI=1 FDAI_SHIELD_REAL_SUBSCRIPTION=<ids> cargo test ... -- --ignored real_subscription_backups --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "reads a real Azure subscription with the credential of this computer"]
+    async fn real_subscription_backups_are_read_completely() {
+        // CI runs every ignored test with a database only.
+        let Ok(subs) = std::env::var("FDAI_SHIELD_REAL_SUBSCRIPTION") else { return };
+        let token = acquire_arm_token().await.expect("token");
+        for sub in subs.split(',') {
+            let (outcome, reads) = probe_recovery_vaults(Some(sub), None, Some(&token), "2026-12-31T00:00:00Z").await;
+            println!("{} vaults, {} failing, error {:?}", outcome.items_observed, outcome.degraded_items, outcome.error);
+            assert_eq!(outcome.coverage, "ready");
+            assert!(reads.iter().flat_map(|read| &read.vaults).all(|vault| vault.jobs_complete));
+        }
     }
 }

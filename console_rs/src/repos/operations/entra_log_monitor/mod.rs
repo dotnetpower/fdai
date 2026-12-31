@@ -309,9 +309,9 @@ fn normalize_severity(severity: &str) -> &'static str {
 
 fn setup_guidance_value() -> Value {
     json!({
-        "ko": "실측 Entra ID 로그인·디렉터리 감사 로그를 수집하려면 FDAI 실행 ID 또는 로그인 계정에 Microsoft Graph AuditLog.Read.All 및 Directory.Read.All 읽기 전용 권한을 부여하고, 선택적으로 FDAI_MONITOR_WORKSPACE_ID 환경 변수에 Log Analytics 작업 영역 ID를 설정하세요. 권한이 확인되기 전에는 0건 정상으로 표시하지 않습니다.",
-        "en": "To collect live Entra ID sign-in and directory audit logs, grant read-only Microsoft Graph AuditLog.Read.All and Directory.Read.All permissions to the FDAI execution identity or signed-in operator, and optionally set FDAI_MONITOR_WORKSPACE_ID for Log Analytics queries. Unmeasured surfaces are never reported as zero-risk healthy.",
-        "required_permissions": ["AuditLog.Read.All", "Directory.Read.All"]
+        "ko": "실측 Entra ID 로그인·디렉터리 감사 로그를 수집하려면 FDAI 실행 ID 또는 로그인 계정에 Microsoft Graph AuditLog.Read.All, Directory.Read.All, Policy.Read.All 읽기 전용 권한을 부여하고, 선택적으로 FDAI_MONITOR_WORKSPACE_ID 환경 변수에 Log Analytics 작업 영역 ID를 설정하세요. 권한이 확인되기 전에는 0건 정상으로 표시하지 않습니다.",
+        "en": "To collect live Entra ID sign-in and directory audit logs, grant read-only Microsoft Graph AuditLog.Read.All, Directory.Read.All and Policy.Read.All permissions to the FDAI execution identity or signed-in operator, and optionally set FDAI_MONITOR_WORKSPACE_ID for Log Analytics queries. Unmeasured surfaces are never reported as zero-risk healthy.",
+        "required_permissions": ["AuditLog.Read.All", "Directory.Read.All", "Policy.Read.All"]
     })
 }
 

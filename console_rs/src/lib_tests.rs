@@ -1762,6 +1762,10 @@ async fn operations_writes_accept_the_consoles_own_address_and_refuse_other_site
     for (path, body) in [
         ("alerts/decision", r#"{"alert_id":"a1","decision":"expected","reason":"x"}"#),
         ("alerts/deleted-resources", r#"{"alert_ids":[]}"#),
+        ("observability-closed-loop/reopen", r#"{"alert_ids":[]}"#),
+        ("alert-mutes", r#"{"alert_id":"a1","kinds":[],"until":0}"#),
+        ("alert-mutes/end", r#"{"id":""}"#),
+        ("alert-mutes/suggestion", r#"{"id":"","hidden":true}"#),
         ("incidents", r#"{"title":"x","severity":"","subscription":"","resource":"","summary":""}"#),
         ("incidents/intervention", r#"{"correlation_id":"","action":"","reason":""}"#),
         (

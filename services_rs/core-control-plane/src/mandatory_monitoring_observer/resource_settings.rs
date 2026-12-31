@@ -10,9 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    activity_took_effect, is_settings_write, is_whole_request_write, needs_request_body_marker, MandatoryArmEvent,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_READ_FROM_RESOURCE, REQ_SETTINGS_DIGEST,
-    REQ_SETTINGS_UNCHANGED,
+    activity_took_effect, is_replacing_write, is_settings_write, is_whole_request_write, needs_request_body_marker, MandatoryArmEvent,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_ALSO_CHANGED_BY, REQ_BODY_PRESENT, REQ_INSTALLER_APP_ID, REQ_INSTALLER_RESOURCE,
+    REQ_READ_FROM_RESOURCE, REQ_REPLACED_BEFORE_READ, REQ_SETTINGS_DIGEST, REQ_SETTINGS_UNCHANGED,
 };
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{Map, Value};
@@ -34,6 +34,8 @@ pub(crate) const DIGEST_COLUMN: &str = "SettingsDigest";
 const MAX_SETTING_READS: usize = 60;
 const MAX_KNOWN_RESOURCES: usize = 20_000;
 
+const STORAGE_DEFENDER_API: &str = "2022-12-01-preview";
+
 /// `(operation, API version)` of the settings writes that can be read back.
 const READABLE_WRITES: &[(&str, &str)] = &[
     ("microsoft.authorization/roleassignments/write", "2022-04-01"),
@@ -46,8 +48,10 @@ const READABLE_WRITES: &[(&str, &str)] = &[
     ("microsoft.containerregistry/registries/write", "2023-07-01"),
     ("microsoft.containerservice/managedclusters/agentpools/write", "2023-10-01"),
     ("microsoft.dataprotection/backupvaults/write", "2023-05-01"),
+    ("microsoft.dbformysql/flexibleservers/advancedthreatprotectionsettings/write", "2023-12-30"),
     ("microsoft.dbformysql/flexibleservers/firewallrules/write", "2021-05-01"),
     ("microsoft.dbformysql/flexibleservers/write", "2021-05-01"),
+    ("microsoft.dbforpostgresql/flexibleservers/advancedthreatprotectionsettings/write", "2024-08-01"),
     ("microsoft.dbforpostgresql/flexibleservers/firewallrules/write", "2022-12-01"),
     ("microsoft.dbforpostgresql/flexibleservers/write", "2022-12-01"),
     ("microsoft.documentdb/databaseaccounts/write", "2023-04-15"),
@@ -68,11 +72,23 @@ const READABLE_WRITES: &[(&str, &str)] = &[
     ("microsoft.operationalinsights/workspaces/write", "2022-10-01"),
     ("microsoft.recoveryservices/vaults/backupconfig/write", "2023-04-01"),
     ("microsoft.recoveryservices/vaults/write", "2023-04-01"),
+    ("microsoft.security/advancedthreatprotectionsettings/write", "2019-01-01"),
+    ("microsoft.security/defenderforstoragesettings/write", STORAGE_DEFENDER_API),
     ("microsoft.security/pricings/write", "2024-01-01"),
     ("microsoft.servicebus/namespaces/write", "2021-11-01"),
+    ("microsoft.sql/managedinstances/advancedthreatprotectionsettings/write", "2021-11-01"),
+    ("microsoft.sql/managedinstances/securityalertpolicies/write", "2021-11-01"),
+    ("microsoft.sql/managedinstances/databases/advancedthreatprotectionsettings/write", "2021-11-01"),
+    ("microsoft.sql/managedinstances/databases/securityalertpolicies/write", "2021-11-01"),
+    ("microsoft.sql/servers/advancedthreatprotectionsettings/write", "2021-11-01"),
+    ("microsoft.sql/servers/securityalertpolicies/write", "2021-11-01"),
+    ("microsoft.sql/servers/databases/advancedthreatprotectionsettings/write", "2021-11-01"),
+    ("microsoft.sql/servers/databases/securityalertpolicies/write", "2021-11-01"),
     ("microsoft.sql/servers/firewallrules/write", "2021-11-01"),
     ("microsoft.sql/servers/write", "2021-11-01"),
     ("microsoft.storage/storageaccounts/write", "2023-01-01"),
+    ("microsoft.synapse/workspaces/securityalertpolicies/write", "2021-06-01"),
+    ("microsoft.synapse/workspaces/sqlpools/securityalertpolicies/write", "2021-06-01"),
     ("microsoft.web/sites/basicpublishingcredentialspolicies/write", "2022-09-01"),
     ("microsoft.web/sites/slots/basicpublishingcredentialspolicies/write", "2022-09-01"),
 ];
@@ -108,8 +124,38 @@ pub(crate) fn digest_column(operation: &str, body: &Value) -> Option<(&'static s
     Some((DIGEST_COLUMN, hash.as_ref().iter().take(16).map(|b| format!("{b:02x}")).collect()))
 }
 
+fn same_caller(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+fn write_key(ev: &MandatoryArmEvent) -> String {
+    format!("{}|{}", resource_key(ev), ev.operation.trim().to_ascii_lowercase())
+}
+
+/// The resource shows only the last of several writes. When somebody else wrote the same settings
+/// afterwards, nobody can tell what the earlier write had set, so it is not judged by their values.
+fn mark_replaced(events: &mut [MandatoryArmEvent], known: &KnownSettings) {
+    let mut last: BTreeMap<String, (i64, String)> = BTreeMap::new();
+    for ev in events.iter().filter(|ev| is_replacing_write(&ev.operation) && activity_took_effect(&ev.status)) {
+        let entry = last.entry(write_key(ev)).or_insert((ev.timestamp_ms, ev.caller.clone()));
+        if ev.timestamp_ms > entry.0 {
+            *entry = (ev.timestamp_ms, ev.caller.clone());
+        }
+    }
+    for ev in events.iter_mut().filter(|ev| needs_resource(ev) && is_replacing_write(&ev.operation)) {
+        let key = write_key(ev);
+        let in_batch = last.get(&key).map(|(at, by)| (*at, by.as_str()));
+        let earlier_read = known.by_write.get(&key).filter(|k| !k.by.is_empty()).map(|k| (k.at_ms, k.by.as_str()));
+        if in_batch.into_iter().chain(earlier_read).any(|(at, by)| at > ev.timestamp_ms && !same_caller(by, &ev.caller)) {
+            ev.request_scalars.insert(String::from(REQ_REPLACED_BEFORE_READ), String::from("true"));
+        }
+    }
+}
+
 fn needs_resource(ev: &MandatoryArmEvent) -> bool {
-    activity_took_effect(&ev.status) && !has_request_details(ev) && api_version(&ev.operation).is_some()
+    !ev.request_scalars.contains_key(REQ_REPLACED_BEFORE_READ)
+        && activity_took_effect(&ev.status)
+        && !has_request_details(ev) && api_version(&ev.operation).is_some()
 }
 
 /// Fills in the request values from the resource. Who, when, and whether it is new stay as recorded.
@@ -144,6 +190,7 @@ fn apply_resource(ev: &mut MandatoryArmEvent, resource: &Value) {
         is_new_resource: recorded.is_new_resource,
         ..read
     };
+    ev.request_scalars.extend(recorded.request_scalars);
     let op = ev.operation.trim().to_ascii_lowercase();
     let is_network_rule = op.contains("/networksecuritygroups/") || op.ends_with("/firewallrules/write");
     // Azure leaves the value out when public access was never restricted.
@@ -181,7 +228,14 @@ fn settings_of(ev: &MandatoryArmEvent) -> BTreeMap<String, String> {
         ("network_acl_default_action", ev.network_acl_default_action.clone()),
         ("allow_shared_key_access", flag(ev.allow_shared_key_access)),
     ];
-    let marks = [REQ_BODY_PRESENT, REQ_READ_FROM_RESOURCE, REQ_SETTINGS_UNCHANGED];
+    let marks = [
+        REQ_ALSO_CHANGED_BY,
+        REQ_BODY_PRESENT,
+        REQ_INSTALLER_APP_ID,
+        REQ_INSTALLER_RESOURCE,
+        REQ_READ_FROM_RESOURCE,
+        REQ_SETTINGS_UNCHANGED,
+    ];
     single
         .into_iter()
         .map(|(key, value)| (key.to_string(), value))
@@ -200,8 +254,20 @@ fn settings_of(ev: &MandatoryArmEvent) -> BTreeMap<String, String> {
 #[serde(crate = "fdai_http_runtime::serde", default)]
 struct Known {
     at_ms: i64,
+    /// Empty when somebody else replaced them before they were read.
     settings: BTreeMap<String, String>,
+    by: String,
+    /// When the resource was read for them; 0 when the request itself was recorded.
+    read_at_ms: i64,
+    /// Last write that changed something.
+    changed_ms: i64,
+    /// The latest write since then, while it counts as a repetition. It is judged after all when a write
+    /// that came in between arrives late.
+    unchanged: Option<Box<MandatoryArmEvent>>,
 }
+
+/// Azure can record a write hours after a later one.
+const LATE_RECORD_MS: i64 = 24 * 60 * 60_000;
 
 /// `resource|operation -> settings` after the latest judged write.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,11 +286,16 @@ impl KnownSettings {
     /// Marks the writes that left everything as it was. The first write to a resource is judged,
     /// unless the previous snapshot already had the resource open; the snapshot comparison (`pq-02`)
     /// reports the opening itself.
+    ///
+    /// Returns earlier writes that counted as repetitions until a late record showed that they were none.
+    /// They were never alerted, so judging them now repeats nothing.
+    #[must_use]
     pub(crate) fn mark_repeats(
         &mut self,
         events: &mut [MandatoryArmEvent],
         snapshots: &BTreeMap<String, ArgSecuritySnapshot>,
-    ) {
+    ) -> Vec<MandatoryArmEvent> {
+        let mut judge_again = Vec::new();
         let mut order: Vec<usize> = (0..events.len()).collect();
         order.sort_by_key(|&i| events[i].timestamp_ms);
         for i in order {
@@ -232,18 +303,46 @@ impl KnownSettings {
             if !activity_took_effect(&ev.status) || !is_settings_write(&ev.operation) {
                 continue;
             }
-            let settings = settings_of(ev);
-            if settings.is_empty() {
+            let is_replaced = ev.request_scalars.contains_key(REQ_REPLACED_BEFORE_READ);
+            let settings = if is_replaced { BTreeMap::new() } else { settings_of(ev) };
+            if settings.is_empty() && !is_replaced {
                 continue;
             }
             let resource = resource_key(ev);
-            let key = format!("{resource}|{}", ev.operation.trim().to_ascii_lowercase());
+            let key = write_key(ev);
             let known = self.by_write.get(&key);
             // A record that arrives late says nothing about what came after it.
             if known.is_some_and(|k| k.at_ms > ev.timestamp_ms) {
+                // But when the later write set the same as before this one, it has changed it back.
+                let is_between = is_replacing_write(&ev.operation)
+                    && known.is_some_and(|k| {
+                        ev.timestamp_ms > k.changed_ms
+                            && (is_replaced || settings.iter().any(|(name, value)| k.settings.get(name) != Some(value)))
+                    });
+                if let Some(k) = self.by_write.get_mut(&key).filter(|_| is_between) {
+                    if let Some(mut later) = k.unchanged.take() {
+                        k.changed_ms = k.at_ms;
+                        later.request_scalars.remove(REQ_SETTINGS_UNCHANGED);
+                        if !same_caller(&later.caller, &ev.caller) {
+                            later.request_scalars.insert(String::from(REQ_ALSO_CHANGED_BY), ev.caller.clone());
+                        }
+                        judge_again.push(*later);
+                    }
+                }
                 continue;
             }
+            if is_replaced {
+                let unread = Known { at_ms: ev.timestamp_ms, changed_ms: ev.timestamp_ms, by: ev.caller.clone(), ..Known::default() };
+                self.by_write.insert(key, unread);
+                continue;
+            }
+            // What was known came from this write already, or was never read.
+            let shared_with = known
+                .filter(|k| is_replacing_write(&ev.operation) && !k.by.is_empty() && !same_caller(&k.by, &ev.caller))
+                .filter(|k| k.settings.is_empty() || k.read_at_ms >= ev.timestamp_ms)
+                .map(|k| k.by.clone());
             let repeated = match known {
+                _ if shared_with.is_some() => false,
                 Some(k) => settings.iter().all(|(name, value)| k.settings.get(name) == Some(value)),
                 None => was_open_before(ev, &resource, snapshots),
             };
@@ -252,9 +351,24 @@ impl KnownSettings {
                 entry.settings.clear();
             }
             entry.at_ms = ev.timestamp_ms;
+            entry.by.clone_from(&ev.caller);
+            entry.read_at_ms = ev.request_scalars.get(REQ_READ_FROM_RESOURCE).and_then(|at| at.parse().ok()).unwrap_or(0);
             entry.settings.extend(settings);
+            if let Some(other) = shared_with {
+                ev.request_scalars.insert(String::from(REQ_ALSO_CHANGED_BY), other);
+            }
             if repeated && !ev.is_new_resource {
                 ev.request_scalars.insert(String::from(REQ_SETTINGS_UNCHANGED), String::from("true"));
+                entry.unchanged = is_replacing_write(&ev.operation).then(|| Box::new(ev.clone()));
+            } else {
+                entry.changed_ms = ev.timestamp_ms;
+                entry.unchanged = None;
+            }
+        }
+        let newest = events.iter().map(|ev| ev.timestamp_ms).max().unwrap_or(0);
+        for known in self.by_write.values_mut() {
+            if known.unchanged.as_ref().is_some_and(|ev| newest.saturating_sub(ev.timestamp_ms) > LATE_RECORD_MS) {
+                known.unchanged = None;
             }
         }
         if self.by_write.len() > MAX_KNOWN_RESOURCES {
@@ -263,6 +377,7 @@ impl KnownSettings {
             let keep_from = times[times.len() - MAX_KNOWN_RESOURCES];
             self.by_write.retain(|_, k| k.at_ms >= keep_from);
         }
+        judge_again
     }
 }
 
@@ -343,6 +458,7 @@ impl MandatoryMonitoringObserverState {
         if !events.iter().any(needs_resource) {
             return;
         }
+        mark_replaced(events, &*self.known_settings.read().await);
         let paths: BTreeSet<String> = {
             let seen = self.seen_events.read().await;
             let judged = |ev: &MandatoryArmEvent| seen.get(&arm_event_hash(ev)).is_some_and(|(_, detailed)| *detailed);
@@ -369,9 +485,14 @@ impl MandatoryMonitoringObserverState {
             .filter_map(|r| async move { r })
             .collect()
             .await;
+        // A write that comes while the resources are read may already show in the answer.
+        let read_at_ms = super::current_unix_ms();
         for ev in events.iter_mut().filter(|ev| needs_resource(ev)) {
             if let Some(resource) = resource_path(ev).and_then(|path| read.get(&path)) {
                 apply_resource(ev, resource);
+                if let Some(mark) = ev.request_scalars.get_mut(REQ_READ_FROM_RESOURCE) {
+                    *mark = read_at_ms.to_string();
+                }
             }
         }
     }
@@ -423,8 +544,14 @@ impl MandatoryMonitoringObserverState {
 }
 
 fn resource_path(ev: &MandatoryArmEvent) -> Option<String> {
-    let id = resource_key(ev);
-    let version = api_version(&ev.operation)?;
+    let mut id = resource_key(ev);
+    let mut version = api_version(&ev.operation)?;
+    // The older setting of a storage account always reads as off, even while the account is protected.
+    if let Some(account) = id.strip_suffix("/advancedthreatprotectionsettings/current") {
+        if account.contains("/microsoft.storage/storageaccounts/") {
+            (id, version) = (format!("{account}/defenderforstoragesettings/current"), STORAGE_DEFENDER_API);
+        }
+    }
     // Names can contain spaces, such as `Application Insights Smart Detection`.
     let path: Vec<String> = id.split('/').map(encode).collect();
     (id.starts_with("/subscriptions/") && !id.contains("..")).then(|| format!("{}?api-version={version}", path.join("/")))
@@ -434,6 +561,7 @@ fn resource_path(ev: &MandatoryArmEvent) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn replay(events: &mut [MandatoryArmEvent], resources: &BTreeMap<String, Value>) -> Vec<String> {
     let mut missing = BTreeSet::new();
+    mark_replaced(events, &KnownSettings::default());
     for ev in events.iter_mut().filter(|ev| needs_resource(ev)) {
         let Some(path) = resource_path(ev) else { continue };
         match resources.get(&path) {
@@ -443,7 +571,7 @@ pub(crate) fn replay(events: &mut [MandatoryArmEvent], resources: &BTreeMap<Stri
             }
         }
     }
-    KnownSettings::default().mark_repeats(events, &BTreeMap::new());
+    let _ = KnownSettings::default().mark_repeats(events, &BTreeMap::new());
     missing.into_iter().collect()
 }
 
