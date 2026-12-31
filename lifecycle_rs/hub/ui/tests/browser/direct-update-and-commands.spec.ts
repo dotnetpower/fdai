@@ -93,7 +93,7 @@ test("an update starts only after a check, repeats its parameters, and asks befo
       const body = route.request().postDataJSON() as Record<string, unknown>;
       updates.push({ path, body });
       return ({
-        json: path.endsWith("/dry-run")
+        json: body.dry_run
           ? job({})
           : job({ job_id: "azupd-live", dry_run: false, phase: "running", stage: "migrate", stage_index: 5 }),
       });
@@ -122,11 +122,11 @@ test("an update starts only after a check, repeats its parameters, and asks befo
 
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
   await expect(page.getByRole("button", { name: "Start the update" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Start the check" }).click();
+  await page.getByRole("button", { name: "Start the dry run" }).click();
   await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
   expect(updates[0]).toMatchObject({
-    path: "/v1/azure-installations/update/dry-run",
-    body: { resource_group: "rg-prod", dry_run: true },
+    path: "/v1/azure-installations/update",
+    body: { resource_group: "rg-prod", dry_run: true, check_pull: true },
   });
 
   // Without a risky option one click is enough: the page shows exactly what was checked.
@@ -172,11 +172,11 @@ test("a reload keeps the checked update with its options, and only for the job t
   let held: ReturnType<typeof job> | null = null;
   await serveHub(page, async (route, path, method) => {
     if (path === "/v1/azure-installations" && method === "GET") return ({ json: { ...azureInstallations, active_job: held } });
-    if (path === "/v1/azure-installations/update/dry-run") {
-      held = job({});
-      return ({ json: held });
-    }
     if (path === "/v1/azure-installations/update" && method === "POST") {
+      if ((route.request().postDataJSON() as { dry_run: boolean }).dry_run) {
+        held = job({});
+        return ({ json: held });
+      }
       live.push(route.request().postDataJSON() as Record<string, unknown>);
       return ({ json: job({ job_id: "azupd-live", dry_run: false, phase: "running", stage: "migrate", stage_index: 5 }) });
     }
@@ -185,7 +185,7 @@ test("a reload keeps the checked update with its options, and only for the job t
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
   await page.getByText("Version and options").click();
   await page.getByLabel("Skip DB migrations (--skip-migrations)").check();
-  await page.getByRole("button", { name: "Start the check" }).click();
+  await page.getByRole("button", { name: "Start the dry run" }).click();
   await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
 
   await page.goto("https://hub.test/deploy?mode=upgrade");
@@ -217,14 +217,14 @@ test("a check waits for the recorded installations and targets the resource grou
         { ...azureInstallations.installations[0]!, resource_group: "rg-test", subscription_id: "sub-2", runtime: "aks" },
       ] } });
     }
-    if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
+    if (path === "/v1/azure-installations/update" && method === "POST") {
       bodies.push(route.request().postDataJSON() as Record<string, unknown>);
       return ({ json: job({ resource_group: "rg-test", subscription_id: "sub-2", runtime: "aks" }) });
     }
     return undefined;
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  const preview = page.getByRole("button", { name: "Start the check" });
+  const preview = page.getByRole("button", { name: "Start the dry run" });
   await expect(page.getByText("Loading recorded installations...")).toBeVisible();
   await expect(preview).toBeDisabled();
   // The name typed while the list is loading decides the subscription, not the one of the link.
@@ -275,7 +275,7 @@ async function serveUpdatePage(page: Page, options: {
         { id: "0.5.8", state: "published", channels: ["RELEASE"] },
       ], release_details: { "0.5.8": { channels: ["RELEASE"], prebuilt_ready: true } }, channels: { RELEASE: "0.5.8" } } });
     }
-    if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
+    if (path === "/v1/azure-installations/update" && method === "POST") {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       options.bodies?.push(body);
       return ({ json: job({ resource_group: body.resource_group, subscription_id: body.subscription_id }) });
@@ -310,7 +310,7 @@ test("the update page finds the installed FDAI by itself and the operator picks 
   // Several candidates: none is chosen for the operator, and nothing has to be typed.
   await expect(list.getByRole("radio", { checked: true })).toHaveCount(0);
   await expect(page.getByLabel("Target Resource Group")).toHaveCount(0);
-  const preview = page.getByRole("button", { name: "Start the check" });
+  const preview = page.getByRole("button", { name: "Start the dry run" });
   await expect(preview).toHaveCount(0);
   await expect(page.getByText("Choose the FDAI to update.", { exact: true })).toBeVisible();
   // What can be updated comes first, what is already on the newest version last.
@@ -336,7 +336,7 @@ test("a single FDAI is chosen by itself and another subscription can be searched
   });
   await page.goto("https://hub.test/deploy?mode=upgrade");
   await expect(page.getByRole("radio", { name: /rg-only/ })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Start the check" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Start the dry run" })).toBeEnabled();
   await page.getByLabel("Subscription to search").selectOption({ label: "Test" });
   await expect(page.getByRole("radio", { name: /rg-other/ })).toBeVisible();
   await expect(page.getByRole("radio", { name: /rg-only/ })).toHaveCount(0);
@@ -359,7 +359,7 @@ test("a recorded FDAI that Azure no longer has stops being the target", async ({
   answer();
   await expect(page.getByText("rg-gone is no longer in Azure. Choose another FDAI.")).toBeVisible();
   await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Start the check" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start the dry run" })).toHaveCount(0);
 });
 
 test("an existing FDAI is connected by finding it in Azure", async ({ page }) => {
@@ -430,7 +430,7 @@ for (const [name, reply, text] of [
     await page.goto("https://hub.test/deploy?mode=upgrade");
     await expect(page.getByText(text)).toBeVisible();
     await page.getByLabel("Target Resource Group").fill("rg-typed");
-    await page.getByRole("button", { name: "Start the check" }).click();
+    await page.getByRole("button", { name: "Start the dry run" }).click();
     await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
     expect(bodies[0]).toMatchObject({ resource_group: "rg-typed", subscription_id: SUB_A, runtime: "auto" });
   });
@@ -448,7 +448,7 @@ test("a check stays available when the recorded installations cannot be read", a
     return undefined;
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  await page.getByRole("button", { name: "Start the check" }).click();
+  await page.getByRole("button", { name: "Start the dry run" }).click();
   await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({ resource_group: "rg-prod" });
@@ -458,13 +458,13 @@ test("catalog trust rejection is localized and the CLI fallback carries the sign
   await page.setViewportSize({ width: 1440, height: 900 });
   await serveHub(page, async (route, path, method) => {
     if (path === "/v1/azure-installations" && method === "GET") return ({ json: { ...azureInstallations, release_hub_url: "https://releases.example.com" } });
-    if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
+    if (path === "/v1/azure-installations/update" && method === "POST") {
       return ({ status: 409, json: { error: "catalog_trust_not_configured" } });
     }
     return undefined;
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  await page.getByRole("button", { name: "Start the check" }).click();
+  await page.getByRole("button", { name: "Start the dry run" }).click();
   const alert = page.getByRole("alert").filter({ hasText: "has no public key to check its signature" });
   await expect(alert).toBeVisible();
   await expect(alert.getByRole("link", { name: "Register the public key" })).toHaveAttribute("href", "/catalog");

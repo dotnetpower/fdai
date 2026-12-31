@@ -32,6 +32,7 @@ const MAX_LOG_BYTES: u64 = 24 * 1024 * 1024;
 const MAX_MANUAL_CHANGES: usize = 200;
 const MANUAL_CHANGE_PREFIX: &str = "FDAI_MANUAL_CHANGE_JSON=";
 const DATABASE_PREFIX: &str = "FDAI_DATABASE_JSON=";
+const PULL_PREFIX: &str = "FDAI_PULL_JSON=";
 const DATABASE_PROGRESS_PREFIX: &str = "FDAI_DB_PROGRESS=";
 const MAX_DATABASE_REPORT_BYTES: usize = 64 * 1024;
 
@@ -55,12 +56,13 @@ pub struct AzureManualChange {
 #[must_use]
 pub fn is_machine_line(line: &str) -> bool {
     let line = line.trim();
-    ["FDAI_STAGE_", "FDAI_RUN_FACT_JSON=", MANUAL_CHANGE_PREFIX, DATABASE_PREFIX, DATABASE_PROGRESS_PREFIX, EDITION_PREFIX]
+    ["FDAI_STAGE_", "FDAI_RUN_FACT_JSON=", MANUAL_CHANGE_PREFIX, DATABASE_PREFIX, PULL_PREFIX, DATABASE_PROGRESS_PREFIX, EDITION_PREFIX]
         .iter()
         .any(|prefix| line.starts_with(prefix))
 }
 
-/// Keeps what the script says about the database: the newest result, and how far the change came.
+/// Keeps what the script says about the database and the network of the apps: the newest result of each, and how far
+/// the change of the database came.
 pub fn collect_database(job: &mut AzureDirectUpdateJob, line: &str) {
     let line = line.trim();
     if let Some(raw) = line.strip_prefix(DATABASE_PREFIX) {
@@ -69,6 +71,10 @@ pub fn collect_database(job: &mut AzureDirectUpdateJob, line: &str) {
         }
         if let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
             job.database = Some(value);
+        }
+    } else if let Some(raw) = line.strip_prefix(PULL_PREFIX).filter(|raw| raw.len() <= MAX_DATABASE_REPORT_BYTES) {
+        if let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
+            job.pull = Some(value);
         }
     } else if let Some((done, total)) = line
         .strip_prefix(DATABASE_PROGRESS_PREFIX)
@@ -130,7 +136,7 @@ fn one_line(value: &str) -> String {
 
 fn header(job: &AzureDirectUpdateJob) -> String {
     let rows = [
-        ("run", String::from(if job.dry_run { "update preview" } else { "update" })),
+        ("run", String::from(if job.dry_run { "update dry run" } else { "update" })),
         ("job", job.job_id.clone()),
         ("started", job.started_at.clone()),
         ("hub", crate::hub_build_info().build_label),
@@ -267,7 +273,7 @@ fn plan_sections(log: &str) -> String {
 
 /// The shared report with the parts that only an update has, and without inputs that it does not have.
 fn update_report(log: &str) -> String {
-    let preview = log.lines().any(|l| l == "# run: update preview");
+    let preview = log.lines().any(|l| l == "# run: update dry run" || l == "# run: update preview");
     let mut inputs = false;
     let mut out = String::new();
     for line in render_report(log).lines() {
@@ -281,7 +287,7 @@ fn update_report(log: &str) -> String {
             continue;
         }
         if preview && line.starts_with("The run ended before the script read") {
-            out += "A preview changes nothing, so there is no new state.\n";
+            out += "A dry run changes nothing, so there is no new state.\n";
             continue;
         }
         out += line;

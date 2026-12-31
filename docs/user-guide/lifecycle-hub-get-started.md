@@ -808,11 +808,13 @@ the database.
 
 First [select the installation](#select-an-installation-for-the-commands-below).
 
-Preview first. This compares the current version with the latest release and changes nothing in Azure:
+Start with a dry run. It compares the current version with the latest release and changes nothing in the
+installation. Add `--check-pull` to try the network of the apps as well (see
+[What the dry run tries for real](#what-the-dry-run-tries-for-real)):
 
 ```bash
 fdai-hub update-console --resource-group "$FDAI_RG" \
-  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run --check-pull
 ```
 
 **Apply** the full update (database migration, then core, operator and console-v1):
@@ -972,9 +974,31 @@ An installation without a record says so in its first update. That update writes
 detection starts with the update after it. If you changed the network on purpose, select **Continue
 although the network was changed** under **Version and options**, or pass `--accept-network-changes`.
 
+### What the dry run tries for real
+
+An installation and an update both start with a **dry run**: it checks everything first and changes
+nothing in the installation. The dry run of an update from the web page also tries the way that the
+update itself will use, because settings alone can't show that a firewall is switched off:
+
+| Check | How |
+|-------|-----|
+| Firewall machine | When the traffic of the apps goes to an address in a connected network, the dry run looks up the machine or the Azure Firewall behind it. If it is stopped, the update ends before the first change and shows the start command. |
+| Sign-in and Azure | A temporary job named `caj-fdai-update-pull` runs in the network and with the identity of the apps. It pulls the current Console image and opens the sign-in and management addresses of Azure six times. |
+| New images | A live update asks Azure to check all new images before it changes the database. |
+
+The temporary job is deleted right after the check. The page shows one of these results:
+
+- **Works:** Every attempt worked.
+- **Unstable:** Some attempts failed. The update may fail for the same reason, so look at the firewall first.
+- **Address blocked:** Azure got the image, but an address never answered. You can update, but what needs that
+  address doesn't work, so ask for TCP 443 to it.
+- **Failed:** Azure couldn't get the image. The page names the blocked address and the firewall.
+- **Not tried:** The dry run couldn't try it, and the page says why. This never counts as passed. It is
+  also the result for AKS and for an installation whose current image can't be run as a job.
+
 ### Read the report of an update
 
-Every preview and every live update that starts from the web page stores two files in
+Every dry run and every live update that starts from the web page stores two files in
 `update-logs/` beside the Hub state: a report and the full log. The report lists the versions, the
 options, the time of each stage, warnings, changes made by hand, the final state of each app, and the
 cause of a failure. Download both with **Download report** and **Download full log**, also after a
@@ -1022,6 +1046,8 @@ Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
 | `catalog_trust_not_configured` (HTTP 409) | Catalog trust / public key not configured in the Hub. Configure it under Release Hub connection / catalog trust, or use the CLI with `--hub-public-key`. |
 | `Lifecycle Agent detected` (exit code `3`) | A Lifecycle Agent reconciles this resource group and may overwrite manual updates. Promote the release through Lifecycle Hub, or pass `--override-lifecycle-agent` if you intend to update manually. |
 | `update_guard_blocked` (exit code `3`): a change made by hand would make the update fail | Nothing was changed. Run the repair command that the plan shows, then start the dry-run again. See [Changes made by hand](#changes-made-by-hand). |
+| `update_guard_blocked` (exit code `3`): the firewall is stopped | The traffic of the apps goes to a machine that is switched off, often because of a nightly shutdown. Start it with the command that the page shows, then start the dry run again. |
+| `WebhookValidationTimeout` | Azure couldn't check the new image within its time limit. The usual cause is a firewall that is stopped or that blocks the registry or the sign-in address. The dry run with the network check names the address. |
 | `update_guard_blocked` (exit code `3`): `The database was not changed` | The database is not ready: too little space for the change or for a backup, data that breaks a new rule, a removal that needs your consent, or a change that still runs. The page and the log name the cause. See [How an update treats the database](#how-an-update-treats-the-database). |
 | `transient_in_progress`, `update_already_running`, or "another operation in progress" | Another update or Azure operation is still running. Wait for it to finish (watch the running job in the panel or `az containerapp revision list`), then resume or retry the update. |
 

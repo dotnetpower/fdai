@@ -53,3 +53,5 @@ installed() {
   network
 }
 export MOCK_SUBNET_ID="$VNET/subnets/snet-apps" MOCK_GROUP_TAGS='{"env":"prd","fdai:managed":"true"}'
+# The firewall of the hub runs.
+export MOCK_NICS='[{"id":"/nic/fw","virtualMachine":{"id":"/vm/fw"},"ipConfigurations":[{"privateIPAddress":"10.1.0.4"}]}]'

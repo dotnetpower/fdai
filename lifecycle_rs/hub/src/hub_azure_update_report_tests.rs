@@ -92,7 +92,7 @@ fn a_change_made_by_hand_is_read_once_and_is_not_shown_as_output() {
 
 #[test]
 fn the_report_of_an_update_names_versions_and_changes_made_by_hand() {
-    let log = "# run: update preview\n# resource group: rg-demo\n# version: 1.2.3 (channel RELEASE)\n# result: succeeded (exit code 0)\n\
+    let log = "# run: update dry run\n# resource group: rg-demo\n# version: 1.2.3 (channel RELEASE)\n# result: succeeded (exit code 0)\n\
 2026-01-01T00:00:01Z     1s plan | FDAI_STAGE_START=plan\n\
 2026-01-01T00:00:02Z     2s plan |   Resource Group   : rg-demo (ACA)\n\
 2026-01-01T00:00:02Z     2s plan |   core-control-plane   [UPDATE]\n\
@@ -108,10 +108,10 @@ fn the_report_of_an_update_names_versions_and_changes_made_by_hand() {
         "- UPDATE core-control-plane (ca-core): version 1.2.2 -> 1.2.3\n  - from reg.example/core:1.2.2\n  - to reg.example/core@sha256:ab",
         "## Changed by hand since the last run: 1",
         "- STOP rt route_missing 0.0.0.0/0: 10.0.0.4 -> none\n  - repair: `az one`\n  - repair: `az two`",
-        "A preview changes nothing",
+        "A dry run changes nothing",
     ] {
         assert!(report.contains(part), "{part} in {report}");
     }
     assert!(!report.contains(": -\n"), "{report}");
-    assert!(!update_report("# run: update\n").contains("A preview"));
+    assert!(!update_report("# run: update\n").contains("A dry run"));
 }

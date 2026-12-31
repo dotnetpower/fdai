@@ -30,14 +30,16 @@ test("an update goes from the choice over the check to the new version", async (
   await expect(node(page, "database")).toContainText("fdai-ca-pg-prd");
   await expect(node(page, "console-v1").locator("image")).toHaveAttribute("href", /^data:image\/svg/);
 
-  await page.getByRole("button", { name: "Start the check" }).click();
+  await page.getByRole("button", { name: "Start the dry run" }).click();
   await expect(page.getByRole("heading", { name: "Ready to update to v0.7.1" })).toBeVisible();
   await expect(node(page, "operator-service")).toContainText("Will be replaced");
 
   await page.getByRole("button", { name: "Start the update" }).click();
   await expect(page.getByRole("heading", { name: "Find the installation" })).toBeVisible();
   const started = hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path));
-  expect(started.map((call) => call.path)).toEqual(["/v1/azure-installations/update/dry-run", "/v1/azure-installations/update"]);
+  expect(started.map((call) => call.path)).toEqual(["/v1/azure-installations/update", "/v1/azure-installations/update"]);
+  expect(started[0]!.body).toMatchObject({ dry_run: true, check_pull: true });
+  expect(started[1]!.body).not.toHaveProperty("check_pull");
   expect(started[1]!.body).toMatchObject({ resource_group: GROUP, subscription_id: SUB, target_version: "0.7.1", dry_run: false });
 
   // The live run works out its plan again. The apps stay what the update is about, also after a reload.
@@ -95,7 +97,7 @@ test("another edition is chosen, checked and sent with the update", async ({ pag
 
   const edition = { current: "lite-observe-alert", target: "standard-sre", result: "planned" };
   hub.onStart = (dryRun) => (dryRun ? updateJob({ edition }) : liveJob("inspect"));
-  await page.getByRole("button", { name: "점검 시작" }).click();
+  await page.getByRole("button", { name: "드라이런 시작" }).click();
   await expect(page.getByText("Lite → Standard")).toBeVisible();
   if (process.env.LU_SHOTS) await page.screenshot({ path: `${process.env.LU_SHOTS}/edition-check.png`, fullPage: true });
   await page.getByRole("button", { name: "업데이트 시작" }).click();
@@ -123,7 +125,7 @@ test("a stopped database shows how to start it instead of a backup that would fa
   const card = page.getByRole("region", { name: "데이터베이스" });
   await expect(card).toContainText("중지됨");
   await expect(card.locator("pre")).toHaveText([start_command]);
-  await expect(card.getByRole("button", { name: "데이터베이스까지 점검" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "데이터베이스까지 드라이런" })).toHaveCount(0);
   if (process.env.LU_SHOTS) await page.screenshot({ path: `${process.env.LU_SHOTS}/stopped.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -150,7 +152,7 @@ test("a reload during the update shows the same progress", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Copy the images" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Copy the images" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start the check" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start the dry run" })).toHaveCount(0);
 });
 
 test("a stop is refused by the Hub when the database change just began", async ({ page }) => {
@@ -191,9 +193,9 @@ test("a blocked address is named with what to open, and the request can be copie
   expect(copied).toContain("구독: Production Subscription");
 
   // The same check again, without choosing anything again.
-  await page.getByRole("button", { name: "다시 점검" }).click();
+  await page.getByRole("button", { name: "드라이런 다시 실행" }).click();
   await expect(page.getByRole("heading", { name: "v0.7.1로 업데이트할 수 있습니다" })).toBeVisible();
-  expect(hub.calls.find((call) => call.path.endsWith("/dry-run"))!.body).toMatchObject({ resource_group: GROUP, subscription_id: SUB });
+  expect(hub.calls.find((call) => call.method === "POST" && /update/.test(call.path))!.body).toMatchObject({ resource_group: GROUP, subscription_id: SUB, dry_run: true, check_pull: true });
 });
 
 test("a failed update says which apps run the earlier version", async ({ page }) => {
@@ -209,14 +211,14 @@ test("a failed update says which apps run the earlier version", async ({ page })
   await expect(node(page, "operator-service")).toContainText("Earlier version");
   await expect(node(page, "console-v1")).toContainText("Not changed");
   await page.getByRole("button", { name: "Change the selection" }).click();
-  await expect(page.getByRole("button", { name: "Start the check" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Start the dry run" })).toBeEnabled();
 });
 
 test("a Hub that may not update offers the command instead", async ({ page }) => {
   const hub = await serveUpdateHub(page);
   hub.liveEnabled = false;
   await page.goto(URL_UPDATE);
-  await page.getByRole("button", { name: "Start the check" }).click();
+  await page.getByRole("button", { name: "Start the dry run" }).click();
   await expect(page.getByRole("button", { name: "Copy the command" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start the update" })).toHaveCount(0);
 });
@@ -227,7 +229,7 @@ test("the update works when the resources cannot be read", async ({ page }) => {
   await page.goto(URL_UPDATE);
   await expect(node(page, "console-v1")).toContainText("Console");
   await expect(node(page, "database")).toHaveCount(0);
-  await page.getByRole("button", { name: "Start the check" }).click();
+  await page.getByRole("button", { name: "Start the dry run" }).click();
   await expect(page.getByRole("button", { name: "Start the update" })).toBeEnabled();
 });
 
@@ -242,16 +244,16 @@ test("a disk that is too small is found before the update, and one click plans t
   hub.job = updateJob({ database: NOT_CHECKED });
   await page.goto(URL_UPDATE);
   const card = page.getByRole("region", { name: "데이터베이스", exact: true });
-  await expect(card).toContainText("아직 점검 안 함");
+  await expect(card).toContainText("확인 못 함");
 
   hub.onStart = () => updateJob({ job_id: "azupd-db", phase: "failed", error_code: "update_guard_blocked", check_database: true, database: NEEDS_SPACE, message: "ERROR: The database was not changed" });
-  await card.getByRole("button", { name: "데이터베이스까지 점검" }).click();
+  await card.getByRole("button", { name: "데이터베이스까지 드라이런" }).click();
   await expect(page.getByText("데이터베이스 디스크에 남은 공간이 부족합니다. 디스크를 늘리세요. 데이터는 지우지 않습니다.")).toBeVisible();
   await expect(page.getByText("아무것도 바뀌지 않았습니다. FDAI는 전과 같이 실행됩니다.")).toBeVisible();
   await expect(card).toContainText("audit_events (23.4 GB, 88,000,000행)");
 
   hub.onStart = () => updateJob({ job_id: "azupd-db2", check_database: true, database: { ...NEEDS_SPACE, result: "ok", reason: undefined, grow_to_gb: undefined, tested: 1, trial: "partial" } });
-  await card.getByRole("button", { name: "디스크를 128 GB로 늘려 다시 점검" }).click();
+  await card.getByRole("button", { name: "디스크를 128 GB로 늘려 드라이런 다시 실행" }).click();
   await expect(page.getByRole("heading", { name: "v0.7.1로 업데이트할 수 있습니다" })).toBeVisible();
   const start = page.getByRole("button", { name: "업데이트 시작" });
   await expect(start).toBeDisabled();
@@ -277,7 +279,7 @@ test("stored data is removed only after a person agreed", async ({ page }) => {
   await expect(page.getByText("The new version removes stored data. Look at the list below and decide.")).toBeVisible();
   await expect(page.getByText("old_notes (whole table, 1,204 rows)")).toBeVisible();
   hub.onStart = () => updateJob({ phase: "running", check_database: true, stage_log: stageLog("plan"), finished_at: null });
-  await page.getByRole("button", { name: "Agree to the removal and check again" }).click();
+  await page.getByRole("button", { name: "Agree to the removal and run the dry run again" }).click();
   await expect(page.getByText("Step 3 of 4", { exact: true })).toBeVisible();
   expect(hub.calls.find((call) => call.method === "POST" && /update/.test(call.path))!.body)
     .toMatchObject({ resource_group: GROUP, dry_run: true, check_database: true, accept_database_changes: true });
@@ -290,9 +292,9 @@ test("a database without room for a backup waits for a decision", async ({ page 
     database: { mode: "check", result: "blocked", reason: "no_backup", managed: false, pending: 2, backup: "no_room", db_mb: 61440, need_mb: 1024, reserve_mb: 512, free_mb: 11776, backup_mb: 30720 },
   });
   await page.goto(URL_UPDATE);
-  await expect(page.getByText("데이터베이스 볼륨에 백업할 공간이 부족합니다. 20 GB가 더 필요합니다. 볼륨을 늘린 뒤 다시 점검하거나 백업 없이 계속할 수 있습니다.")).toBeVisible();
+  await expect(page.getByText("데이터베이스 볼륨에 백업할 공간이 부족합니다. 20 GB가 더 필요합니다. 볼륨을 늘린 뒤 드라이런을 다시 실행하거나 백업 없이 계속할 수 있습니다.")).toBeVisible();
   hub.onStart = () => updateJob({ phase: "running", check_database: true, stage_log: stageLog("plan"), finished_at: null });
-  await page.getByRole("button", { name: "백업 없이 계속하도록 다시 점검" }).click();
+  await page.getByRole("button", { name: "백업 없이 계속하도록 드라이런 다시 실행" }).click();
   await expect(page.getByText("Step 3 of 4", { exact: true }).or(page.getByText("4단계 중 3단계", { exact: true }))).toBeVisible();
   expect(hub.calls.find((call) => call.method === "POST" && /update/.test(call.path))!.body).toMatchObject({ dry_run: true, check_database: true, without_database_backup: true });
 });
@@ -329,3 +331,41 @@ for (const locale of ["ko", "en"] as const) {
     });
   }
 }
+
+for (const [result, badge, text] of [
+  ["ok", "확인됨", "6번 중 6번 연결"],
+  ["unstable", "가끔 끊김", "6번 중 4번 연결"],
+  ["blocked", "막힌 주소 있음", "TCP 443 허용을 요청하세요"],
+  ["failed", "실패", "이미지를 받지 못했습니다"],
+  ["not_checked", "확인 못 함", "AKS에서는 드라이런이 아직 시험하지 못합니다."],
+] as const) {
+  test(`the network of the apps is shown as ${result}, never as passed without a try`, async ({ page }) => {
+    const hub = await serveUpdateHub(page, "ko");
+    hub.job = updateJob({
+      pull: {
+        result, reason: result === "failed" ? "pull" : result === "not_checked" ? "runtime" : "", attempts: 1, firewall: "10.0.0.4",
+        hosts: result === "ok" || result === "unstable" || result === "blocked" ? [{ host: "management.azure.com", ok: { ok: 6, unstable: 4, blocked: 0 }[result], tries: 6 }] : [],
+      },
+    });
+    await page.goto(URL_UPDATE);
+    const card = page.getByRole("region", { name: "앱 네트워크" });
+    await expect(card).toContainText(badge);
+    await expect(card).toContainText(text);
+    if (result !== "ok") await expect(card).not.toContainText("확인됨");
+  });
+}
+
+test("a person who may not change Azure still gets the dry run that only reads", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  let first = true;
+  hub.onStart = () => {
+    if (!first) return updateJob();
+    first = false;
+    return { status: 403, json: { error: "approver_required" } };
+  };
+  await page.goto(URL_UPDATE);
+  await page.getByRole("button", { name: "Start the dry run" }).click();
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.7.1" })).toBeVisible();
+  const sent = hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path));
+  expect(sent.map((call) => call.path)).toEqual(["/v1/azure-installations/update", "/v1/azure-installations/update/dry-run"]);
+});

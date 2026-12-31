@@ -149,7 +149,7 @@ export function derivePlanProgress(
         {
           id: "agent-started",
           title: tr(locale, "Agent verified & started", "에이전트 수신 · 검증"),
-          detail: tr(locale, "Signature & dry-run passed", "서명 · 사전 점검 통과"),
+          detail: tr(locale, "Signature & dry run passed", "서명 · 드라이런 통과"),
           state: "done",
           timestamp: startedReport?.received_at ?? latestReport.received_at,
         },

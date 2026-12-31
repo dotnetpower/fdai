@@ -25,7 +25,7 @@ import { UpdateReportLinks } from "./azure-update-findings";
 export type UpdateStep = "choose" | "check" | "update" | "done";
 const STEPS: readonly { id: UpdateStep; en: string; ko: string }[] = [
   { id: "choose", en: "Choose", ko: "선택" },
-  { id: "check", en: "Check", ko: "점검" },
+  { id: "check", en: "Dry run", ko: "드라이런" },
   { id: "update", en: "Update", ko: "업데이트" },
   { id: "done", en: "Done", ko: "완료" },
 ];
@@ -150,12 +150,12 @@ export function StageList({ job, now, locale }: { job: AzureDirectUpdateJob; now
 }
 
 function failureTitle(job: AzureDirectUpdateJob, blocked: number, locale: HubLocale): string {
-  if (job.phase === "aborted") return job.dry_run ? tr(locale, "The check was stopped", "점검을 멈췄습니다") : tr(locale, "The update was stopped", "업데이트를 멈췄습니다");
+  if (job.phase === "aborted") return job.dry_run ? tr(locale, "The dry run was stopped", "드라이런을 멈췄습니다") : tr(locale, "The update was stopped", "업데이트를 멈췄습니다");
   if (blocked > 0) return tr(locale, "An address could not be reached", "연결하지 못한 주소가 있습니다");
   if (job.error_code === "update_guard_blocked") return tr(locale, "Something must be repaired first", "먼저 고쳐야 할 것이 있습니다");
   if (job.error_code === "update_rolled_back") return tr(locale, "The update failed and went back", "업데이트에 실패해 되돌렸습니다");
   if (job.error_code === "update_timeout") return tr(locale, "The time limit was reached", "제한 시간을 넘겼습니다");
-  return job.dry_run ? tr(locale, "The check failed", "점검하지 못했습니다") : tr(locale, "The update failed", "업데이트에 실패했습니다");
+  return job.dry_run ? tr(locale, "The dry run failed", "드라이런에 실패했습니다") : tr(locale, "The update failed", "업데이트에 실패했습니다");
 }
 
 export function UpdateFailure({ job, now, message, subscription, nextHop, locale, children }: {
@@ -249,8 +249,8 @@ export function UpdateDone({ job, now, consoleUrl, isPrivate, locale, children }
         <p class="banner warn">
           {tr(
             locale,
-            "The edition could not be changed, so the earlier one was put back. The log says why. Check again to repeat it.",
-            "에디션은 바꾸지 못해 이전 에디션으로 되돌렸습니다. 이유는 로그에 있습니다. 다시 점검한 뒤 한 번 더 바꿀 수 있습니다.",
+            "The edition could not be changed, so the earlier one was put back. The log says why. Run the dry run again to repeat it.",
+            "에디션은 바꾸지 못해 이전 에디션으로 되돌렸습니다. 이유는 로그에 있습니다. 드라이런을 다시 실행한 뒤 한 번 더 바꿀 수 있습니다.",
           )}
         </p>
       )}

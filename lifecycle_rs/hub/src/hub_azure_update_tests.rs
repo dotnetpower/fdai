@@ -81,6 +81,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         override_lifecycle_agent: false,
         accept_network_changes: false,
         check_database: false,
+        check_pull: false,
         accept_database_changes: false,
         without_database_backup: false,
         grow_database_disk: None,
@@ -147,6 +148,11 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
     ] {
         assert_eq!(build(&wrong).err().map(|e| e.code).as_deref(), Some(code));
     }
+    // The try of the network belongs to a dry run too, and an update always makes it by itself.
+    let (argv, _, _, _) = build(&AzureDirectUpdateRequest { check_pull: true, ..req.clone() }).map_err(|e| e.code)?;
+    assert!(argv.contains(&String::from("--check-pull")));
+    let wrong = AzureDirectUpdateRequest { check_pull: true, dry_run: false, ..req.clone() };
+    assert_eq!(build(&wrong).err().map(|e| e.code).as_deref(), Some("pull_check_needs_a_dry_run"));
     let sizes = DATABASE_DISK_SIZES_GB.map(|gb| gb.to_string()).join(" ");
     assert!(crate::hub_update_exec::EMBEDDED_DATABASE_UPDATE_LIB.contains(&format!("FDAI_DB_DISK_SIZES=\"{sizes}\"")));
 
@@ -203,6 +209,7 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         override_lifecycle_agent: false,
         accept_network_changes: false,
         check_database: false,
+        check_pull: false,
         accept_database_changes: false,
         without_database_backup: false,
         grow_database_disk: None,
@@ -261,6 +268,7 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         planned_services: Vec::new(),
         check_database: false,
         database: None,
+        pull: None,
         database_progress: None,
         edition: None,
         log_file: None,
@@ -544,6 +552,7 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
         planned_services: Vec::new(),
         check_database: false,
         database: None,
+        pull: None,
         database_progress: None,
         edition: None,
         log_file: None,

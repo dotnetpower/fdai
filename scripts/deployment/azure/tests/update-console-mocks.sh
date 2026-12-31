@@ -473,6 +473,7 @@ case "$*" in
     echo "ERROR: (ResourceNotFound) The Resource 'Microsoft.App/jobs/caj-fdai-update-migrate' was not found." >&2
     exit 1
     ;;
+  "containerapp job logs show "*caj-fdai-update-pull*) printf '%s\n' "${MOCK_PULL_LOG:-}" ;;
   "containerapp job logs show "*) printf '%s\n' "${MOCK_DB_LOG:-}" ;;
   "rest --method POST --resource https://api.loganalytics.io "*) printf '%s\n' "${MOCK_DB_WORKSPACE_ROWS:-}" ;;
   "postgres flexible-server show "*)
@@ -483,10 +484,21 @@ case "$*" in
   "monitor metrics list "*"storage_free"*)
     jq -cn --argjson mb "${MOCK_DB_FREE_MB:-20000}" '{value: [{timeseries: [{data: [{average: 1}, {average: ($mb * 1048576)}, {average: null}]}]}]}' ;;
   "containerapp job start "*) echo x >> "$STATE_DIR/job_starts"; echo "exec-00$(wc -l < "$STATE_DIR/job_starts" | tr -d ' ')" ;;
+  "containerapp job execution show "*caj-fdai-update-pull*) echo "${MOCK_PULL_STATUS:-Succeeded}" ;;
   "containerapp job execution show "*)
     if [[ -n "${MOCK_JOB_STATUS:-}" ]]; then echo "$MOCK_JOB_STATUS"; elif [[ -n "${MOCK_JOB_IMAGE_AT_START:-}" && "$(wc -l < "$STATE_DIR/job_starts")" -lt "$MOCK_JOB_IMAGE_AT_START" ]]; then echo "Running"; else echo "Succeeded"; fi ;;
   "rest --method GET "*"/executions/"*"/replicas"*)
     echo '{"value":[{"properties":{"containers":[{"runningState":"Waiting","started":false,"restartCount":0}]}}]}' ;;
+  "rest --method PUT "*"/jobs/caj-fdai-update-pull"*)
+    cat > "$STATE_DIR/pull_job.json"
+    if [[ -n "${MOCK_PULL_PUT_ERROR:-}" ]]; then
+      echo x >> "$STATE_DIR/pull_puts"
+      if [[ "$(wc -l < "$STATE_DIR/pull_puts")" -lt "${MOCK_PULL_PUT_OK_AT:-99}" ]]; then echo "ERROR: ${MOCK_PULL_PUT_ERROR}" >&2; exit 1; fi
+    fi
+    touch "$STATE_DIR/job_exists" ;;
+  "network lb list "*) echo "${MOCK_LBS:-[]}" ;;
+  "network nic list "*) echo "${MOCK_NICS:-[]}" ;;
+  "vm get-instance-view "*) echo "${MOCK_VM_STATE:-PowerState/running}" ;;
   "rest --method PUT "*"/jobs/"*)
     cat > "$STATE_DIR/last_job.json"
     if [[ -n "${MOCK_JOB_PUT_ERROR:-}" ]]; then

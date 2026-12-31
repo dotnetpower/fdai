@@ -194,6 +194,9 @@ pub struct AzureDirectUpdateJob {
     /// What the script found in the database: `FDAI_DATABASE_JSON` of `lib/database-guard.sh`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<Value>,
+    /// Whether the apps can get images through their network: `FDAI_PULL_JSON` of `lib/pull-check.sh`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<Value>,
     /// Finished and planned files of the database change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_progress: Option<[u32; 2]>,
@@ -252,6 +255,9 @@ pub struct AzureDirectUpdateRequest {
     /// A check that also tries the database change in the database and rolls it back.
     #[serde(default)]
     pub check_database: bool,
+    /// A dry run that also gets an image through the network of the apps with a small temporary job.
+    #[serde(default)]
+    pub check_pull: bool,
     /// The person agreed that the new version removes stored data.
     #[serde(default)]
     pub accept_database_changes: bool,
@@ -663,6 +669,9 @@ pub fn build_update_console_argv(
         });
     }
 
+    if req.check_pull && !req.dry_run {
+        return Err(HubError::unprocessable("pull_check_needs_a_dry_run"));
+    }
     if req.check_database && (!req.dry_run || req.skip_migrations) {
         return Err(HubError::unprocessable("database_check_needs_a_check"));
     }
@@ -734,11 +743,10 @@ pub fn build_update_console_argv(
     if let Some(report) = req.installation_report {
         argv.extend([String::from("--installation-report"), String::from(if report { "on" } else { "off" })]);
     }
-    if req.dry_run {
-        argv.push(String::from("--dry-run"));
-    }
-    if req.check_database {
-        argv.push(String::from("--check-database"));
+    for (wanted, flag) in [(req.dry_run, "--dry-run"), (req.check_pull, "--check-pull"), (req.check_database, "--check-database")] {
+        if wanted {
+            argv.push(String::from(flag));
+        }
     }
 
     Ok((argv, selected_components, runtime, channel))
@@ -1463,8 +1471,8 @@ async fn start_azure_update_inner(
     // regardless of the client-supplied `dry_run` boolean.
     if force_dry_run {
         parsed_req.dry_run = true;
-        // The trial in the database copies an image and starts a job, which this route never does.
-        if parsed_req.check_database {
+        // These trials start a job, which this route never does.
+        if parsed_req.check_database || parsed_req.check_pull {
             return err_resp(&HubError::new(403, "database_check_not_allowed_here"));
         }
     }
@@ -1485,12 +1493,12 @@ async fn start_azure_update_inner(
         };
     let cli_command = format!("fdai-hub update-console {}", argv.join(" "));
 
-    if (!parsed_req.dry_run || parsed_req.check_database) && !is_live_bootstrap_execute_enabled() {
+    if (!parsed_req.dry_run || parsed_req.check_database || parsed_req.check_pull) && !is_live_bootstrap_execute_enabled() {
         return json_resp(
             StatusCode::FORBIDDEN,
             &json!({
                 "error": "live_execute_not_enabled",
-                "message": "Live Azure updates from the web UI require FDAI_BOOTSTRAP_EXECUTE=1. Run a dry-run preview here or execute the CLI command below.",
+                "message": "Live Azure updates from the web UI require FDAI_BOOTSTRAP_EXECUTE=1. Run a dry run here or execute the CLI command below.",
                 "cli_command": cli_command,
             }),
         );
@@ -1544,6 +1552,7 @@ async fn start_azure_update_inner(
         planned_services: Vec::new(),
         check_database: parsed_req.check_database,
         database: None,
+        pull: None,
         database_progress: None,
         edition: None,
         log_file: None,

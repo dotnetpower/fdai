@@ -941,6 +941,16 @@ export interface AzureUpdateEdition {
   result: "kept" | "planned" | "changed" | "failed" | string;
 }
 
+/** Whether the apps can get images through their network. */
+export interface AzureUpdatePull {
+  result: "ok" | "unstable" | "blocked" | "failed" | "not_checked" | string;
+  reason?: string;
+  hosts?: readonly { host: string; ok: number; tries: number }[];
+  attempts?: number;
+  /** Next hop of the default route, or nothing. */
+  firewall?: string;
+}
+
 export interface AzureUpdateDatabase {
   /** Somebody stopped the app that holds the database. */
   stopped?: boolean;
@@ -1013,6 +1023,7 @@ export interface AzureDirectUpdateJob {
   planned_services?: readonly string[];
   check_database?: boolean;
   database?: AzureUpdateDatabase | null;
+  pull?: AzureUpdatePull | null;
   edition?: AzureUpdateEdition | null;
   /** Finished and planned changes while the database is updated. */
   database_progress?: readonly [done: number, total: number] | null;
@@ -1057,6 +1068,8 @@ export interface AzureDirectUpdateRequest {
   accept_network_changes?: boolean;
   /** A check that also tries the change in the database. It needs the same rights as an update. */
   check_database?: boolean;
+  /** A dry run that also gets an image through the network of the apps. It starts and deletes one job. */
+  check_pull?: boolean;
   accept_database_changes?: boolean;
   /** Change a self-hosted database although no backup can be made. */
   without_database_backup?: boolean;
@@ -1282,7 +1295,7 @@ export const hubApi = {
     ),
   startAzureDirectUpdate: (body: AzureDirectUpdateRequest) =>
     request<AzureDirectUpdateJob>(
-      body.dry_run && !body.check_database ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
+      body.dry_run && !body.check_database && !body.check_pull ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
       {
         method: "POST",
         body: JSON.stringify(body),

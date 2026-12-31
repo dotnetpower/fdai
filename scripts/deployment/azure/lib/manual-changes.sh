@@ -46,6 +46,8 @@ fdai_mc_text() {
          peering_missing: "the peering with the hub network was removed: \(.subject)", peering_disconnected: "the peering \(.subject) is not connected\($was)",
          route_missing: "the default route to the firewall was removed: \(.subject)", route_detached: "the route table was removed from the subnet: \(.subject)",
          route_changed: "the default route has another next hop\($was)", endpoint_disconnected: "the private endpoint is not connected\($was)",
+         firewall_stopped: "the firewall \(.subject) that every connection of FDAI goes through does not run\($was)",
+         firewall_unknown: "could not find out whether the firewall \(.subject) runs, so this was not checked",
          lock_readonly: "a read-only lock blocks every change: \(.subject)", no_baseline: "no record of the last installation or update exists, so changed settings cannot be found this time",
          not_readable: "could not be read, so it was not compared: \(.subject)" }[.code] // .code) as $what
     | ({ keep: "The update keeps this.", replace: "The update replaces this with the value of the new version.", restore: "The update starts it again.",
@@ -326,6 +328,46 @@ fdai_mc_inspect_group() {
   lock="$(az lock list --resource-group "$2" -o json 2>/dev/null | jq -r '[.[]? | select(.level == "ReadOnly") | select((.id // "") | (test("/resourceGroups/[^/]+/providers/(?!Microsoft.Authorization/locks/)"; "i") | not)
       or test("/providers/(Microsoft.App|Microsoft.ContainerRegistry|Microsoft.ContainerService)/"; "i")) | .name] | join(", ")' 2>/dev/null || true)"
   [[ -z "$lock" ]] || fdai_mc_add stop lock_readonly "$2" "$lock"
+}
+
+# fdai_mc_inspect_firewall: a stopped firewall blocks every image and sign-in although the route and the peering are
+# right. Finds the machines behind the next hop in the peered networks. What cannot be read counts as unknown.
+fdai_mc_inspect_firewall() {
+  local hop="${MC_NET_HOP:-}" subs sub lbs nics fws ids id states="" state stopped=() running=0 unknown=0 found=0 names=""
+  [[ -n "$hop" ]] || return 0
+  subs="$({ cut -d/ -f3 <<<"$MC_NET_VNET"; jq -r '.[] | .remoteVirtualNetwork.id // empty | split("/")[2]' <<<"$MC_NET_PEERINGS"; } | sort -u)"
+  while IFS= read -r sub; do
+    [[ -n "$sub" ]] || continue
+    lbs="$(az network lb list --subscription "$sub" -o json </dev/null 2>/dev/null)" && nics="$(az network nic list --subscription "$sub" -o json </dev/null 2>/dev/null)" || continue
+    # The address belongs to a load balancer in front of the machines, or to one machine.
+    ids="$(jq -rn --arg ip "$hop" --slurpfile l <(echo "${lbs:-[]}") --slurpfile n <(echo "${nics:-[]}") '
+      ([$l[0][] | select(any(.frontendIPConfigurations[]?; .privateIPAddress == $ip)) | .backendAddressPools[]?
+         | (.backendIPConfigurations[]?.id), (.loadBalancerBackendAddresses[]?.networkInterfaceIPConfiguration.id // empty)
+         | sub("/ipConfigurations/.*$"; "") | ascii_downcase] | unique) as $behind
+      | $n[0][] | select(any(.ipConfigurations[]?; .privateIPAddress == $ip) or ((.id | ascii_downcase) as $n | $behind | index($n) != null))
+      | .virtualMachine.id // empty' 2>/dev/null | sort -u)" || ids=""
+    while IFS= read -r id; do
+      [[ -n "$id" ]] || continue
+      found=1
+      state="$(az vm get-instance-view --ids "$id" --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv </dev/null 2>/dev/null || true)"
+      case "$state" in
+        PowerState/running | PowerState/starting) running=1 ;;
+        PowerState/*) stopped+=("$id"); states="${state#PowerState/}"; names+="${names:+, }${id##*/}" ;;
+        *) unknown=1 ;;
+      esac
+    done <<<"$ids"
+    if [[ "$found" -eq 0 ]]; then
+      # Azure Firewall has no machine to look at. A stopped one gives its address back.
+      fws="$(az rest --method GET --uri "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${sub}/providers/Microsoft.Network/azureFirewalls?api-version=2024-05-01" -o json </dev/null 2>/dev/null || true)"
+      ! jq -e --arg ip "$hop" 'any(.value[]?; any(.properties.ipConfigurations[]?; .properties.privateIPAddress == $ip) or .properties.hubIPAddresses.privateIPAddress == $ip)' <<<"${fws:-null}" >/dev/null 2>&1 || return 0
+    fi
+  done <<<"$subs"
+  [[ "$running" -eq 0 ]] || return 0
+  if [[ "${#stopped[@]}" -gt 0 && "$unknown" -eq 0 ]]; then
+    fdai_mc_add stop firewall_stopped "$hop" "$names" "running" "$states" "$(for id in "${stopped[@]}"; do echo "az vm start --ids \"${id}\""; done)"
+  else
+    fdai_mc_add info firewall_unknown "${MC_NET_VNET##*/}" "$hop"
+  fi
 }
 
 fdai_mc_count() { # fdai_mc_count <decision>

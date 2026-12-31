@@ -25,6 +25,14 @@ shows each change made by hand with its decision (keep, replace, restore, or sto
 when a missing network part would make it fail. Each run from the web page leaves a report and a full log beside the
 Hub state (`lifecycle_rs/hub/src/hub_azure_update_report.rs`).
 
+A dry run from the web page also tries what the update will need (`--check-pull`,
+`scripts/deployment/azure/lib/pull-check.sh`). A temporary job with the network and the identity of the apps pulls
+the running Console image and opens the sign-in and management addresses several times, and it is deleted afterwards.
+The result is `ok`, `unstable`, `failed`, or `not_checked`, and `not_checked` is never shown as passed. The dry run
+also reads the power state of the firewall that the default route names, and a stopped firewall ends the update before
+the first change. A live update lets Azure validate all new images before the database stage, so an image that can't be
+reached never leaves a changed database behind.
+
 The Lifecycle Agent changes a Container App in this order (`lifecycle_rs/agent/src/aca_executor.rs`):
 
 1. It accepts only the apps on its own list and only images named by digest.

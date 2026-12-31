@@ -19,11 +19,11 @@ type ResultText = readonly [variant: "ok" | "info" | "warn" | "fail" | "mute", e
 
 const STOPPED: ResultText = ["warn", "Not running", "중지됨"];
 const RESULT: Readonly<Record<string, ResultText>> = {
-  ok: ["ok", "Checked", "점검함"],
+  ok: ["ok", "Tried", "확인함"],
   updated: ["ok", "Updated", "변경 완료"],
   blocked: ["fail", "Stopped", "멈춤"],
   failed: ["fail", "Failed", "실패"],
-  not_checked: ["mute", "Not checked", "아직 점검 안 함"],
+  not_checked: ["mute", "Not tried", "확인 못 함"],
 };
 
 function lines(values: readonly string[]): ComponentChildren {
@@ -81,7 +81,7 @@ export function UpdateDatabase({ job, locale, busy, canCheck, onCheck }: {
             {tr(
               locale,
               "The update starts it by itself. To check the data or to back up first, start it with this command and wait a minute or two. If the installation reaches the internet through a firewall, start the firewall first.",
-              "업데이트를 시작하면 자동으로 켜집니다. 데이터를 점검하거나 직접 백업하려면 이 명령으로 먼저 켜고 1~2분 기다리세요. 방화벽을 거쳐 인터넷에 나가는 설치라면 방화벽부터 켜세요.",
+              "업데이트를 시작하면 자동으로 켜집니다. 데이터를 확인하거나 직접 백업하려면 이 명령으로 먼저 켜고 1~2분 기다리세요. 방화벽을 거쳐 인터넷에 나가는 설치라면 방화벽부터 켜세요.",
             )}
           </p>
           {database.start_command && (
@@ -113,7 +113,7 @@ export function UpdateDatabase({ job, locale, busy, canCheck, onCheck }: {
       {offersCheck && (
         <div class="lu-actions">
           <button type="button" class="btn" disabled={busy} onClick={() => onCheck({})}>
-            {tr(locale, "Check the database too", "데이터베이스까지 점검")}
+            {tr(locale, "Dry run with the database too", "데이터베이스까지 드라이런")}
           </button>
           <span class="soft">
             {tr(

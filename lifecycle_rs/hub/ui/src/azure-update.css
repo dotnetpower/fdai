@@ -145,6 +145,8 @@
 .lu-result-facts dt { color: var(--cs-text-soft); font-size: 0.875rem; }
 .lu-result-facts dd { margin: 0; overflow-wrap: anywhere; }
 .lu-database .lu-result-facts { margin: 0; }
+/* Host names are longer than the other labels. On a narrow page the rule below puts them above the value. */
+.lu-network .lu-result-facts > div { grid-template-columns: minmax(0, 19rem) minmax(0, 1fr); }
 .lu-database dd ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .lu-blocked { display: grid; gap: 10px; justify-items: start; padding: 14px; border-radius: 10px; background: var(--lc-fail-bg); }
 .lu-blocked h4 { margin: 0; font-size: 0.9375rem; }
@@ -197,6 +199,6 @@
   .lu-steps li { flex-direction: column; gap: 4px; font-size: 0.75rem; padding: 8px 2px; }
   .lu-card { padding: 14px; }
   .lu-progress-time { text-align: left; }
-  .lu-result-facts > div { grid-template-columns: minmax(0, 1fr); }
+  .lu-result-facts > div, .lu-network .lu-result-facts > div { grid-template-columns: minmax(0, 1fr); }
   .lu-actions .btn { flex: 1 1 auto; }
 }

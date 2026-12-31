@@ -107,14 +107,14 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
     case "data_conflict":
       return tr(
         locale,
-        `Stored data does not fit a rule of the new version${at}. Correct these rows, then check again.`,
-        `저장된 데이터가 새 버전의 규칙에 맞지 않습니다${at}. 해당 행을 고친 뒤 다시 점검하세요.`,
+        `Stored data does not fit a rule of the new version${at}. Correct these rows, then run the dry run again.`,
+        `저장된 데이터가 새 버전의 규칙에 맞지 않습니다${at}. 해당 행을 고친 뒤 드라이런을 다시 실행하세요.`,
       );
     case "structure_conflict":
       return tr(
         locale,
-        `The structure of the database is not as the installed version made it${at}. Somebody probably changed it by hand. Undo that change, then check again.`,
-        `데이터베이스 구조가 설치된 버전이 만든 것과 다릅니다${at}. 누군가 직접 바꿨을 수 있습니다. 그 변경을 되돌린 뒤 다시 점검하세요.`,
+        `The structure of the database is not as the installed version made it${at}. Somebody probably changed it by hand. Undo that change, then run the dry run again.`,
+        `데이터베이스 구조가 설치된 버전이 만든 것과 다릅니다${at}. 누군가 직접 바꿨을 수 있습니다. 그 변경을 되돌린 뒤 드라이런을 다시 실행하세요.`,
       );
     case "disk":
       if (database.grow_to_gb) {
@@ -122,8 +122,8 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
       }
       return tr(
         locale,
-        `The volume of the database has too little free space${missing > 0 ? `, ${sizeText(missing, locale)} more is needed` : ""}. Enlarge it, then check again.`,
-        `데이터베이스 볼륨에 남은 공간이 부족합니다${missing > 0 ? `. ${sizeText(missing, locale)}가 더 필요합니다` : ""}. 볼륨을 늘린 뒤 다시 점검하세요.`,
+        `The volume of the database has too little free space${missing > 0 ? `, ${sizeText(missing, locale)} more is needed` : ""}. Enlarge it, then run the dry run again.`,
+        `데이터베이스 볼륨에 남은 공간이 부족합니다${missing > 0 ? `. ${sizeText(missing, locale)}가 더 필요합니다` : ""}. 볼륨을 늘린 뒤 드라이런을 다시 실행하세요.`,
       );
     case "read_only":
       return tr(
@@ -143,21 +143,21 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
       if ((database.removes ?? []).length > 0) {
         return tr(
           locale,
-          "The update removes stored data, but no backup could be made before it. Enlarge the volume of the database, then check again.",
-          "저장된 데이터를 지우는 업데이트인데 먼저 백업을 만들지 못했습니다. 데이터베이스 볼륨을 늘린 뒤 다시 점검하세요.",
+          "The update removes stored data, but no backup could be made before it. Enlarge the volume of the database, then run the dry run again.",
+          "저장된 데이터를 지우는 업데이트인데 먼저 백업을 만들지 못했습니다. 데이터베이스 볼륨을 늘린 뒤 드라이런을 다시 실행하세요.",
         );
       }
       if (database.backup !== "no_room") {
         return tr(
           locale,
-          "No backup of the database could be made before the change. The log says why. Correct that and check again, or go on without a backup.",
-          "바꾸기 전에 데이터베이스를 백업하지 못했습니다. 이유는 로그에 있습니다. 고친 뒤 다시 점검하거나 백업 없이 계속할 수 있습니다.",
+          "No backup of the database could be made before the change. The log says why. Correct that and run the dry run again, or go on without a backup.",
+          "바꾸기 전에 데이터베이스를 백업하지 못했습니다. 이유는 로그에 있습니다. 고친 뒤 드라이런을 다시 실행하거나 백업 없이 계속할 수 있습니다.",
         );
       }
       return tr(
         locale,
-        `The volume of the database has no room for a backup${missingBackup > 0 ? `, ${sizeText(missingBackup, locale)} more is needed` : ""}. Enlarge it and check again, or go on without a backup.`,
-        `데이터베이스 볼륨에 백업할 공간이 부족합니다${missingBackup > 0 ? `. ${sizeText(missingBackup, locale)}가 더 필요합니다` : ""}. 볼륨을 늘린 뒤 다시 점검하거나 백업 없이 계속할 수 있습니다.`,
+        `The volume of the database has no room for a backup${missingBackup > 0 ? `, ${sizeText(missingBackup, locale)} more is needed` : ""}. Enlarge it and run the dry run again, or go on without a backup.`,
+        `데이터베이스 볼륨에 백업할 공간이 부족합니다${missingBackup > 0 ? `. ${sizeText(missingBackup, locale)}가 더 필요합니다` : ""}. 볼륨을 늘린 뒤 드라이런을 다시 실행하거나 백업 없이 계속할 수 있습니다.`,
       );
     case "busy":
       return tr(
@@ -168,8 +168,8 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
     case "running":
       return tr(
         locale,
-        "Another change of this database is still running. Wait until it ends, then check again.",
-        "이 데이터베이스를 바꾸는 다른 작업이 아직 실행 중입니다. 끝난 뒤 다시 점검하세요.",
+        "Another change of this database is still running. Wait until it ends, then run the dry run again.",
+        "이 데이터베이스를 바꾸는 다른 작업이 아직 실행 중입니다. 끝난 뒤 드라이런을 다시 실행하세요.",
       );
     case "permission":
       return tr(
@@ -180,14 +180,14 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
     case "stopped":
       return tr(
         locale,
-        "The database is stopped, so its data cannot be checked. Start it with the command below, then check again.",
-        "데이터베이스가 중지되어 있어 데이터를 점검할 수 없습니다. 아래 명령으로 켠 뒤 다시 점검하세요.",
+        "The database is stopped, so its data cannot be checked. Start it with the command below, then run the dry run again.",
+        "데이터베이스가 중지되어 있어 데이터를 확인할 수 없습니다. 아래 명령으로 켠 뒤 드라이런을 다시 실행하세요.",
       );
     case "unreachable":
       return tr(
         locale,
-        "The database did not answer. Check that it runs, then check again.",
-        "데이터베이스가 응답하지 않습니다. 실행 중인지 확인한 뒤 다시 점검하세요.",
+        "The database did not answer. Check that it runs, then run the dry run again.",
+        "데이터베이스가 응답하지 않습니다. 실행 중인지 확인한 뒤 드라이런을 다시 실행하세요.",
       );
     default:
       return tr(
@@ -214,7 +214,7 @@ export function databaseDecision(job: Pick<AzureDirectUpdateJob, "database">, lo
   if (database.reason === "needs_consent") {
     const removes = (database.removes ?? []).length > 0;
     return {
-      label: removes ? tr(locale, "Agree to the removal and check again", "삭제에 동의하고 다시 점검") : tr(locale, "Agree and check again", "동의하고 다시 점검"),
+      label: removes ? tr(locale, "Agree to the removal and run the dry run again", "삭제에 동의하고 드라이런 다시 실행") : tr(locale, "Agree and run the dry run again", "동의하고 드라이런 다시 실행"),
       note: removes
         ? tr(locale, "Nothing is removed before you start the update.", "업데이트를 시작하기 전에는 아무것도 지우지 않습니다.")
         : tr(locale, "Going back to the earlier version then needs a restore of the database.", "이전 버전으로 돌아가려면 데이터베이스를 복원해야 합니다."),
@@ -224,7 +224,7 @@ export function databaseDecision(job: Pick<AzureDirectUpdateJob, "database">, lo
   }
   if (database.reason === "no_backup" && (database.removes ?? []).length === 0) {
     return {
-      label: tr(locale, "Go on without a backup and check again", "백업 없이 계속하도록 다시 점검"),
+      label: tr(locale, "Go on without a backup and run the dry run again", "백업 없이 계속하도록 드라이런 다시 실행"),
       note: tr(
         locale,
         "Without a backup, the database cannot go back to the time before the update.",
@@ -236,7 +236,7 @@ export function databaseDecision(job: Pick<AzureDirectUpdateJob, "database">, lo
   }
   if (database.grow_to_gb) {
     return {
-      label: tr(locale, `Check again with a disk of ${database.grow_to_gb} GB`, `디스크를 ${database.grow_to_gb} GB로 늘려 다시 점검`),
+      label: tr(locale, `Run the dry run again with a disk of ${database.grow_to_gb} GB`, `디스크를 ${database.grow_to_gb} GB로 늘려 드라이런 다시 실행`),
       note: tr(
         locale,
         "The disk grows only when you start the update. Azure cannot make it smaller again, and a larger disk costs more.",

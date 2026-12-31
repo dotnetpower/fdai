@@ -257,7 +257,7 @@ fdai_az_error_is_transient() {
   # A resolver of a new Container Apps environment can keep the public address of a registry for up to an hour
   # after its private endpoint was made. Until then the closed registry refuses single pulls while others work.
   # A firewall on the way out cuts that connection instead: Get "https://<registry>/v2/": EOF.
-  grep -qiE 'unable to pull image|client with IP .* is not allowed access|Get "https://[^"]+/v2/' <<<"$err" && return 0
+  grep -qiE 'unable to pull image|WebhookValidationTimeout|client with IP .* is not allowed access|Get "https://[^"]+/v2/' <<<"$err" && return 0
   grep -qiE '(^|[^0-9])(429|500|502|503|504)([^0-9]|$)|TooManyRequests|Throttl|Retry-After|RetryableError|InternalServerError|ServiceUnavailable|GatewayTimeout|BadGateway|\(Conflict\)|Code: Conflict|"code": *"Conflict"|AnotherOperationInProgress|OperationNotAllowed.*(in progress|is in progress)|ServerBusy|Connection (reset|aborted|refused)|timed out|Read timed out|Temporary failure in name resolution|RemoteDisconnected' <<<"$err"
 }
 
@@ -334,14 +334,14 @@ aca_job_runs() {
     | jq -e 'any(.value[]?.properties.containers[]?; .runningState == "Running")' >/dev/null 2>&1
 }
 
-# run_aca_job_execution <job> [polls] : starts the job, waits for it, and sets ACA_JOB_EXEC and ACA_JOB_STATUS.
+# run_aca_job_execution <job> [polls] : starts the job, waits for it, and sets ACA_JOB_EXEC, ACA_JOB_STATUS and ACA_JOB_STARTS.
 # Azure does not repeat a refused image pull of a job. A new node can still know only the public address of a
 # registry that was just closed, so an execution whose container never started is stopped and started again.
 # FDAI_ACA_POLL_HOOK names a function that is called after each poll; it ends the waiting when it fails.
 run_aca_job_execution() {
   local job="$1" polls="${2:-90}" attempt i
   for attempt in 1 2 3 4; do
-    ACA_JOB_STATUS="Running"
+    ACA_JOB_STATUS="Running" ACA_JOB_STARTS="$attempt"
     ACA_JOB_EXEC="$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)" || return 1
     for i in $(seq 1 "$polls"); do
       ACA_JOB_STATUS="$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$ACA_JOB_EXEC" --query properties.status -o tsv 2>/dev/null || echo Running)"

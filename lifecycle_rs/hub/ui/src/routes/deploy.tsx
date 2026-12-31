@@ -818,7 +818,7 @@ export function DeployPage() {
                         checked={bsDryRun}
                         onChange={(e) => setBsDryRun(e.currentTarget.checked)}
                       />
-                      <span>{tr(locale, "Dry-run preview (--dry-run)", "사전 검증 모드 (--dry-run)")}</span>
+                      <span>{tr(locale, "Dry-run preview (--dry-run)", "드라이런 (--dry-run)")}</span>
                     </label>
                     <button
                       type="button"
