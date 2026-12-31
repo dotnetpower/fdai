@@ -1946,6 +1946,8 @@
     .aqm-cover ul { max-height: 226px; overflow: auto; }
     .aqm-cover li { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 30px; border-top: 1px solid var(--cs-hairline-soft); font-variant-numeric: tabular-nums; }
     .aqm-cover li.is-out > .aqw-place { opacity: 0.6; }
+    .aqo-box { display: grid; justify-items: start; gap: 12px; }
+    .aqo-box .fp-loading { width: 100%; }
     .aqm-off { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 18px; padding: 14px 4px; border-top: 1px solid var(--cs-hairline-soft); }
     .aqm-off strong { font-size: var(--fp-text-row); overflow-wrap: anywhere; }
     .aqm-late { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; font-size: var(--fp-text-body); line-height: 1.5; }
@@ -1987,7 +1989,7 @@
       .aqm-checks label { min-height: 44px; }
       .aqm-cover summary { padding: 11px 0; }
       .aqm-line { align-items: baseline; }
-      .aqm-form .cs-btn, .aqm-off .cs-btn { min-height: 44px; }
+      .aqm-form .cs-btn, .aqm-off .cs-btn, .aqo-box .cs-btn { min-height: 44px; }
     }
     .ops-rows #aqFindingsTable td.ops-cell-main { width: 32%; }
     .ops-rows #aqLiveAlertsTable td.ops-cell-main { width: 46%; }

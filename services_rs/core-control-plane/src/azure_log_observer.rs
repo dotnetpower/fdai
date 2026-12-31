@@ -44,13 +44,16 @@ mod activity_handover;
 mod activity_record;
 mod activity_window;
 mod change_actors;
+pub(crate) mod defender_protection;
 mod history_coverage;
 mod history_fill;
 pub(crate) mod install_acts;
 pub(crate) mod install_roles;
 mod install_roles_again;
+pub(crate) mod install_steps;
 pub(crate) mod lines;
 mod metrics;
+pub(crate) mod other_installation;
 mod persistence;
 
 use persistence::{persist_activity_outcome, persist_logs_outcome, persist_metrics_outcome};
@@ -736,13 +739,18 @@ struct ActivityLogEventItem {
     user_agent: String,
     /// For a record about something that an installation of FDAI does: what the log says about it.
     install: Option<Box<install_roles::InstallRecord>>,
+    /// For a write of Microsoft Defender for Cloud to the protection of an AI account.
+    protection: Option<Box<defender_protection::ProtectionWrite>>,
+    /// For a record about how an installation of FDAI begins.
+    setup: Option<Box<other_installation::Setup>>,
 }
 
 impl ActivityLogEventItem {
-    /// `false` for a record that changed nothing and for an act that a mandatory control reports.
+    /// `false` for a record that changed nothing, for an act that a mandatory control reports, and when
+    /// Microsoft Defender for Cloud provably turned the protection of an AI account on.
     fn raises_alerts(&self) -> bool {
         use fdai_domain_core::subscription_security_shield::mandatory_monitoring::activity_took_effect;
-        activity_took_effect(&self.operation_status) && !self.judged_by_control
+        activity_took_effect(&self.operation_status) && !self.judged_by_control && !self.protection.as_ref().is_some_and(|write| write.is_proven())
     }
 
     fn threat_hits(&self) -> Vec<fdai_domain_core::subscription_security_shield::ThreatRuleMatch> {
@@ -1303,7 +1311,9 @@ fn parse_activity_log_event(item: &Value, subscription_id: &str, controls_judge:
         && fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation(&operation);
     let install = install_roles::InstallRecord::read(item);
     Some(ActivityLogEventItem {
+        setup: other_installation::Setup::read(item).map(Box::new),
         install,
+        protection: defender_protection::ProtectionWrite::read(item).map(Box::new),
         event_id,
         correlation_id,
         judged_by_control,

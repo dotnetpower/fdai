@@ -1267,3 +1267,6 @@ fn a_source_without_any_record_is_told_apart_from_a_few_undecided_ones() {
     let unread: Vec<_> = ready.controls.iter().filter(|c| c.nothing_read).map(|c| c.control_id.clone()).collect();
     assert_eq!(unread, [blind]);
 }
+
+#[path = "late_order_tests.rs"]
+mod late_order_tests;

@@ -26,9 +26,10 @@ use fdai_http_runtime::serde_json::{self, Map, Value};
 use futures_util::stream::{self, StreamExt as _};
 
 use super::collectors::{format_iso_utc, COVERAGE_ARM_CONCURRENCY};
-use super::source_windows::FIRST_READ_MS;
+use super::source_windows::{ReadPlan, SourcePositions};
 use super::telemetry_source::{MandatoryTelemetrySource, SourceFuture};
 use crate::subscription_shield_collector::parse_iso8601_utc_ms;
+use crate::activity_log_pace;
 use crate::azure_log_observer::{install_roles::InstallRecord, ARM_BASE_URL};
 use crate::azure_log_observer_telemetry::{
     activity_log_group_reads, extract_safe_arm_next_link, MAX_ACTIVITY_LOG_PAGES,
@@ -42,6 +43,8 @@ pub const DIRECT_OVERLAP_MS: i64 = 40 * 60 * 1_000;
 /// Longest part of a gap read in one go, and the shortest one a crowded part is split into.
 const CHUNK_MS: i64 = 6 * 60 * 60 * 1_000;
 const MIN_CHUNK_MS: i64 = 60 * 1_000;
+/// A read about the past may wait this long for its turn.
+const PACE_WAIT: Duration = Duration::from_secs(35);
 /// The reason of a read that ran out of time.
 pub(crate) const TOO_LATE: &str = "lane_deadline_exceeded";
 
@@ -77,10 +80,14 @@ pub struct DirectActivityRead {
     /// remember them, because a later read can return them without the first one.
     pub repeats: Vec<Value>,
     pub subscriptions: BTreeMap<String, DirectReadState>,
-    /// Up to when each subscription is read without a hole.
+    /// Up to when the newest part of each subscription is read without a hole.
     pub read_through: BTreeMap<String, i64>,
     /// Records about what an installation of FDAI does, to tell its own acts from others.
     pub(crate) installation: Vec<InstallRecord>,
+    /// Earlier parts that were missing after a stop and are read now: `(subscription, from, to)`.
+    pub caught_up: Vec<(String, i64, i64)>,
+    /// Subscriptions of which something earlier is still missing.
+    pub behind: BTreeSet<String>,
 }
 
 impl DirectActivityRead {
@@ -96,10 +103,10 @@ impl DirectActivityRead {
             && self.subscriptions.values().all(|s| matches!(s, DirectReadState::Complete | DirectReadState::Scoped | DirectReadState::Routed))
     }
 
-    /// `true` only when every requested subscription was read completely.
+    /// `true` only when every requested subscription was read completely, without a missing part.
     #[must_use]
     pub fn all_complete(&self) -> bool {
-        !self.subscriptions.is_empty() && self.complete_count() == self.subscriptions.len()
+        self.behind.is_empty() && !self.subscriptions.is_empty() && self.complete_count() == self.subscriptions.len()
     }
 
     #[must_use]
@@ -171,19 +178,69 @@ fn first_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), group: O
     ))
 }
 
-async fn read_subscription(
-    src: &dyn MandatoryTelemetrySource,
-    target: &DirectReadTarget,
-    window: (i64, i64),
-    per_call: Duration,
-    deadline: Instant,
-) -> (ActivityRows, DirectReadState, Option<i64>) {
-    let mut builder = ActivityRowBuilder::new(target.subscription_id.trim());
-    let get = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { src.arm_get(&path).await }) };
-    let (state, read_through) =
-        read_events(&get, target, window, per_call, deadline, &mut |event| builder.push(event)).await;
-    let all_read = matches!(state, DirectReadState::Complete | DirectReadState::Scoped);
-    (builder.finish(all_read.then_some(window.1)), state, read_through)
+/// One subscription while it is read: the newest part first, then what is missing before it. Both feed
+/// one builder, so an operation that began in one part and ended in the other stays one row.
+struct SubscriptionRead {
+    target: DirectReadTarget,
+    plan: ReadPlan,
+    builder: ActivityRowBuilder,
+    state: DirectReadState,
+    read_through: Option<i64>,
+    /// Parts that were read without a hole.
+    whole: Vec<(i64, i64)>,
+    caught_up: Vec<(i64, i64)>,
+    is_behind: bool,
+}
+
+impl SubscriptionRead {
+    async fn newest(src: &dyn MandatoryTelemetrySource, target: DirectReadTarget, plan: ReadPlan, now_ms: i64, per_call: Duration, deadline: Instant) -> Self {
+        let mut builder = ActivityRowBuilder::new(target.subscription_id.trim());
+        let get = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { src.arm_get(&path).await }) };
+        let window = (plan.since_ms, now_ms);
+        let (state, read_through) = read_events(&get, &target, window, per_call, deadline, &mut |event| builder.push(event)).await;
+        let is_whole = matches!(state, DirectReadState::Complete | DirectReadState::Scoped);
+        let whole = is_whole.then_some(window).into_iter().collect();
+        let is_behind = !plan.unread.is_empty();
+        Self { target, plan, builder, state, read_through, whole, caught_up: Vec::new(), is_behind }
+    }
+
+    /// Reads what is missing, oldest first, until the time is over. What it could not read is read next time.
+    async fn catch_up(mut self, src: &dyn MandatoryTelemetrySource, now_ms: i64, per_call: Duration, deadline: Instant) -> Self {
+        // Without the newest part there is no reason to read about the past.
+        if !matches!(self.state, DirectReadState::Complete | DirectReadState::Scoped | DirectReadState::Truncated) {
+            return self;
+        }
+        let get = |path: String| -> SourceFuture<'_, Value> {
+            Box::pin(async move {
+                if tokio::time::timeout_at(deadline, activity_log_pace::wait_for_room(&path)).await.is_err() {
+                    return Err(String::from(TOO_LATE));
+                }
+                src.arm_get(&path).await
+            })
+        };
+        for part in std::mem::take(&mut self.plan.unread) {
+            // The overlap on both sides joins what began before the part or ended after it.
+            let window = (part.since_ms - DIRECT_OVERLAP_MS, (part.until_ms + DIRECT_OVERLAP_MS).min(now_ms));
+            let builder = &mut self.builder;
+            let (state, read_through) =
+                read_past_events(&get, &self.target, window, per_call + PACE_WAIT, deadline, &mut |event| builder.push(event)).await;
+            let Some(through) = read_through else { return self };
+            if state == DirectReadState::Truncated {
+                self.state = state.clone();
+            } else {
+                self.whole.push((window.0, through));
+            }
+            let to = through.min(part.until_ms);
+            if to > part.since_ms {
+                self.caught_up.push((part.from_ms, to));
+            }
+            if matches!(state, DirectReadState::Failed(_)) {
+                return self;
+            }
+        }
+        self.is_behind = false;
+        self
+    }
 }
 
 /// Answers an ARM path with one page.
@@ -248,7 +305,17 @@ async fn read_parts(
     let mut state = DirectReadState::Complete;
     while let Some((from, to)) = parts.pop() {
         let window = (from, (!has_open_end || to < now_ms).then_some(to));
-        match read_pages(get, target, window, MAX_ACTIVITY_LOG_PAGES, per_call, deadline, keep).await {
+        // Azure answers with the newest page first. What is new is judged at once, but the end of a past
+        // part without its start would count as judged before the acts that explain it are read.
+        let mut held: Vec<Value> = Vec::new();
+        let mut hold = |event: &Value| held.push(event.clone());
+        let sink: &mut (dyn FnMut(&Value) + Send) = if has_open_end { &mut *keep } else { &mut hold };
+        let read = read_pages(get, target, window, MAX_ACTIVITY_LOG_PAGES, per_call, deadline, sink).await;
+        let is_read_again = matches!(read, DirectReadState::Failed(_)) || (read == DirectReadState::Truncated && to - from > MIN_CHUNK_MS);
+        if !is_read_again {
+            held.iter().for_each(&mut *keep);
+        }
+        match read {
             DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
                 let middle = from + (to - from) / 2;
                 parts.push((middle, to));
@@ -395,7 +462,7 @@ pub async fn read_activity_log_part(
             _ => {}
         }
     }
-    Ok(builder.finish(None).rows)
+    Ok(builder.finish(&[]).rows)
 }
 
 /// Reads the events of one subscription between two times. An error means that some can be missing.
@@ -435,36 +502,63 @@ fn status_only(err: &str) -> String {
     short.trim().replace(' ', "_")
 }
 
-/// Reads every target with bounded concurrency; one failing subscription never hides the others.
+/// Reads every target with bounded concurrency; one failing subscription never hides the others. The
+/// newest part of every subscription comes before the past of any.
 pub async fn read_activity_log_direct(
     src: &dyn MandatoryTelemetrySource,
     targets: &[DirectReadTarget],
-    since_ms: &BTreeMap<String, i64>,
+    plans: &BTreeMap<String, ReadPlan>,
     now_ms: i64,
     per_call: Duration,
     deadline: Instant,
 ) -> DirectActivityRead {
-    let results: Vec<(String, ActivityRows, DirectReadState, Option<i64>)> = stream::iter(targets.to_vec())
-        .map(|t| async move {
-            let sub = t.subscription_id.trim().to_ascii_lowercase();
-            let since = since_ms.get(&sub).copied().unwrap_or(now_ms - FIRST_READ_MS);
-            let (rows, state, through) = read_subscription(src, &t, (since, now_ms), per_call, deadline).await;
-            (sub, rows, state, through)
+    let newest: Vec<SubscriptionRead> = stream::iter(targets.to_vec())
+        .map(|t| {
+            let first_read = || SourcePositions::default().plan("", "", now_ms, 0);
+            let plan = plans.get(&t.subscription_id.trim().to_ascii_lowercase()).cloned().unwrap_or_else(first_read);
+            SubscriptionRead::newest(src, t, plan, now_ms, per_call, deadline)
         })
         .buffered(COVERAGE_ARM_CONCURRENCY)
         .collect()
         .await;
+    let reads: Vec<SubscriptionRead> = stream::iter(newest)
+        .map(|read| read.catch_up(src, now_ms, per_call, deadline))
+        .buffered(COVERAGE_ARM_CONCURRENCY)
+        .collect()
+        .await;
     let mut out = DirectActivityRead::default();
-    for (sub, rows, state, through) in results {
-        if let Some(at) = through {
+    for read in reads {
+        let sub = read.target.subscription_id.trim().to_ascii_lowercase();
+        if let Some(at) = read.read_through {
             out.read_through.insert(sub.clone(), at);
         }
+        if read.is_behind {
+            out.behind.insert(sub.clone());
+        }
+        out.caught_up.extend(read.caught_up.iter().map(|(from, to)| (sub.clone(), *from, *to)));
+        let rows = read.builder.finish(&read.whole);
         out.rows.extend(rows.rows);
         out.repeats.extend(rows.repeats);
         out.installation.extend(rows.installation);
-        out.subscriptions.insert(sub, state);
+        out.subscriptions.insert(sub, read.state);
     }
     out
+}
+
+impl DirectActivityRead {
+    /// Rows of long operations are dated by their acceptance. One whose end was judged before its
+    /// acceptance was read is not news: it moves to the repeats.
+    pub(crate) fn set_aside_judged_ends(&mut self, is_judged: impl Fn(&Value) -> bool) {
+        for mut row in std::mem::take(&mut self.rows) {
+            let ended = row.as_object_mut().and_then(|r| r.remove(ENDED_AT));
+            let is_known = ended.is_some_and(|at| {
+                let mut end = row.clone();
+                end["TimeGenerated"] = at;
+                is_judged(&end)
+            });
+            if is_known { self.repeats.push(row) } else { self.rows.push(row) }
+        }
+    }
 }
 
 pub(crate) fn text(v: &Value, ptr: &str) -> String {
@@ -536,6 +630,8 @@ const NO_END_MS: i64 = 15 * 60 * 1_000;
 /// Operations that take this long are dated by their acceptance, because they may have been judged
 /// before their end arrived.
 const LONG_OPERATION_MS: i64 = 5 * 60 * 1_000;
+/// When an operation ended that is dated by its acceptance.
+const ENDED_AT: &str = "EndedAt";
 /// Status of an accepted request without an end record.
 const STATUS_NO_END: &str = "SuccessNotConfirmed";
 
@@ -562,6 +658,8 @@ struct ActivityRows {
 /// Builds rows from the lifecycle records of one subscription, in any order and across pages.
 struct ActivityRowBuilder {
     subscription_id: String,
+    /// Records so far. Parts of a read overlap, and a record that comes twice happened once.
+    taken: BTreeSet<String>,
     started: BTreeMap<OperationKey, usize>,
     opened: BTreeMap<OperationKey, Vec<OpenedRequest>>,
     accepted: BTreeMap<OperationKey, Vec<AcceptedRequest>>,
@@ -581,6 +679,7 @@ impl ActivityRowBuilder {
     fn new(subscription_id: &str) -> Self {
         Self {
             subscription_id: subscription_id.to_string(),
+            taken: BTreeSet::new(),
             started: BTreeMap::new(),
             opened: BTreeMap::new(),
             accepted: BTreeMap::new(),
@@ -590,6 +689,10 @@ impl ActivityRowBuilder {
     }
 
     fn push(&mut self, event: &Value) {
+        let record = text(event, "/eventDataId").to_ascii_lowercase();
+        if !record.is_empty() && !self.taken.insert(record) {
+            return;
+        }
         if let Some(record) = InstallRecord::read(event) {
             // Two parts of a read share the events at their border.
             self.installation.insert(text(event, "/eventDataId"), *record);
@@ -620,9 +723,8 @@ impl ActivityRowBuilder {
         }
     }
 
-    /// `complete_until` is the time of a read without a hole; only then a missing end is known to be
-    /// missing.
-    fn finish(self, complete_until: Option<i64>) -> ActivityRows {
+    /// `whole` are the times that were read without a hole; only there a missing end is known to be missing.
+    fn finish(self, whole: &[(i64, i64)]) -> ActivityRows {
         let Self { started, opened, mut accepted, mut closed, installation, .. } = self;
         closed.sort_by_key(|end| end.at_ms);
         let mut ends: BTreeMap<(OperationKey, String), usize> = BTreeMap::new();
@@ -647,6 +749,9 @@ impl ActivityRowBuilder {
                 if end.at_ms - request.at_ms >= LONG_OPERATION_MS {
                     out.repeats.push(Value::Object(end.row.clone()));
                     if let Some(at) = request.row.get("TimeGenerated") {
+                        if let Some(ended) = end.row.get("TimeGenerated").cloned() {
+                            end.row.insert(String::from(ENDED_AT), ended);
+                        }
                         end.row.insert(String::from("TimeGenerated"), at.clone());
                     }
                 }
@@ -659,7 +764,7 @@ impl ActivityRowBuilder {
             let Some(mut request) = requests.into_iter().max_by_key(|a| a.at_ms) else {
                 continue;
             };
-            if complete_until.is_some_and(|now| now - request.at_ms >= NO_END_MS) {
+            if whole.iter().any(|(from, to)| *from <= request.at_ms && to - request.at_ms >= NO_END_MS) {
                 add_request(&opened, &key, "", request.at_ms, &mut request.row);
                 request.row.insert(String::from("ActivityStatusValue"), Value::String(String::from(STATUS_NO_END)));
                 out.rows.push(Value::Object(request.row));

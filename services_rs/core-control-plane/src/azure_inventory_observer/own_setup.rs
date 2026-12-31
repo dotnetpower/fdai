@@ -22,12 +22,11 @@ use super::delta_changes::{build_admin_alerts_from_arg_deltas, ParsedArmDeltaCha
 use super::own_update::{Candidate, Log, Verdict, Work, CLOCK_MS, LOG_IS_LATE_MS};
 use super::*;
 use crate::azure_log_observer::install_roles::Installed;
+use crate::azure_log_observer::install_steps::AFTER_DATABASE_MS;
 
 pub(super) const ALERT_KIND: &str = "fdai_installation_changes";
 /// The key of the one alert.
 pub(super) const INSTALLATION: &str = "installation";
-/// The apps come within some minutes after the database, and checks of the installer follow them.
-const AFTER_DATABASE_MS: i64 = 30 * 60_000;
 
 const KINDS: &[&str] = &[
     "microsoft.app/containerapps",

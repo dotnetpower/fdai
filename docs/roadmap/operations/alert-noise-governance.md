@@ -448,6 +448,33 @@ they write a low alert. The low alert can't be muted. The rules are in `install_
 `mandatory_monitoring_observer/own_installation.rs`. If an installation stops and a second run finishes it, the acts
 of the first run have no note and stay critical.
 
+Three more kinds of acts need no note. Core reads the proof from the Activity Log alone (`install_steps.rs`):
+
+| Act | Joins only when |
+|-----|-----------------|
+| Setting up the key vault, the storage account, the database server, or a network security group | The installer wrote it in the resource group of FDAI, from two hours before to 30 minutes after the first database step, and nobody else wrote it in that time. |
+| Reading the settings of an FDAI app during the installation | The installer wrote the same app from the same address up to ten minutes before. |
+| Reading the settings of an FDAI app during an update | The installer created one of the two jobs of an update as a new job, from the same address, at most ten minutes later or before the last step of the update. |
+
+What a write sets is still judged. A setting that lowers protection and a rule that opens a port keep their own alerts.
+An update reads the settings some minutes before its first job. A reading by the installer therefore waits up to 15
+minutes for that job, also across a restart of Core. Without the job it is told as always, and so is every reading
+after an installation or an update. A person who holds the account of the installer, works from its address, and
+starts such a job at that time gets a low alert for these readings. The low alert still names their number.
+
+### Protection that Microsoft Defender for Cloud turns on
+
+When the plan for AI is on, Microsoft Defender for Cloud turns on the protection of each new AI account by itself.
+The Activity Log doesn't say whether such a write turned the protection on or off. It is no threat only when all of
+this holds (`defender_protection.rs`):
+
+- The request came from the application of Microsoft for this task. An application ID is unique in Microsoft Entra ID,
+  and the tenant of Microsoft owns this one. It signed in with a certificate, not with a password.
+- Azure says that the setting is on, that it holds nothing else, and that this application wrote it last, at the time
+  of the request.
+
+A write by anybody else, a setting that is off or can't be read, and a write that a later one replaced are told as always.
+
 ### Resources that an installation or an update changes
 
 An installation creates and connects about twenty resources, and an update creates two jobs, deletes them, and gives
@@ -459,7 +486,7 @@ muted. A change joins only when all of this holds:
 |-------|--------------|--------|
 | Where | A resource in the resource group of FDAI, of a kind that an installation creates. A role, a lock, a policy, a public address, or a virtual machine never counts. | A job or an app in the resource group of FDAI. |
 | Who | The Activity Log shows only the installer, by its object ID, on the resource since the installation began. | The same, since the first job of the update. |
-| When | From two hours before to 30 minutes after the first database step. | At most three hours after the installer created the first job of the update. |
+| When | From two hours before to 30 minutes after the first database step. | At most three hours after the installer created the first job of the update. The job must be newer than the database, so the jobs of an older FDAI in the same group don't count. |
 | What | Nothing that lowers protection, no endpoint of somebody else, and no other image. | Only new images of the same repository, named by digest, each with the signature of an FDAI release and a higher version than the image before. |
 | Deletions | The installer created the resource as a new one in the same installation. | The installer created the job as a new one for this update. |
 
@@ -480,6 +507,39 @@ created and deleted by that account. The rules are in
 The attack chains of the subscription shield leave out the roles and acts that Core has proven one by one. Their
 resource findings, such as a key vault without purge protection, stay, and they now name the resource with the gap. A
 failed request counts as a refused attempt unless Azure names another reason, such as a wrong value or a name conflict.
+
+### Another FDAI in a watched subscription
+
+Installing another FDAI in a subscription that this FDAI watches gives about thirty roles within minutes. The signed
+images of FDAI are public, so an installation doesn't prove that your organization runs it. The acts therefore share
+one alert, which stays critical because each act alone would be. It names the account, the resource group, the rights
+that were given, and the other acts. It can't be muted.
+
+An act joins this alert only when the Activity Log shows all of this (`other_installation.rs`):
+
+- One account created the resource group as a new one, at most three hours before.
+- The same account created the identities of the Console, the Operator, and Core in it before the act.
+- The same account did the act inside the group: a role that an installation needs, given to an application, or setting
+  up the AI account, the network connection, the key vault, the storage account, the database, a network security
+  group, or the app settings.
+
+An Owner can confirm that the organization runs the installation. For 30 days, the same acts of this account in this
+resource group are then low alerts without a message. The Owner can take the confirmation back at any time, and the
+alert becomes critical again. The operation history records both.
+
+These acts keep their own critical alerts, also after a confirmation:
+
+- An act outside the group, or a role for the whole subscription
+- A role that an installation doesn't need, or a role for a person
+- An act by another account
+- Resources moved into the group, and every act after the first 80
+
+Known limits:
+
+- An installation in an existing group, or in a group that another account created, keeps separate alerts.
+- Acts before the three identities exist keep separate alerts. The network security groups and the AI account often
+  come first.
+- The Activity Log doesn't say which app receives a role. The new group and the list of roles limit what it can reach.
 
 ### Installations that were updated
 

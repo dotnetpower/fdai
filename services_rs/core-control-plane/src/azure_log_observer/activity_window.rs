@@ -555,6 +555,9 @@ impl AzureLogObserverState {
         });
         super::activity_handover::recognize(dsn, &mut windows, &events).await;
         super::install_roles::recognize(dsn, &mut events).await;
+        let writes: Vec<_> = events.iter().filter_map(|event| event.protection.as_deref().cloned()).collect();
+        super::defender_protection::prove(get, &writes).await;
+        super::other_installation::recognize(dsn, &mut events).await;
         for (scope, through) in ends {
             if let Some(window) = windows.by_scope.get_mut(&scope) {
                 window.advance(through, now_ms, self.activity_memory.started_ms);

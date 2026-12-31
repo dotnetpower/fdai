@@ -59,7 +59,7 @@ impl MandatoryTelemetrySource for ArmScript {
 fn event(op: &str, status: &str, body: Value) -> Value {
     json!({
         "eventTimestamp": "2026-06-01T00:00:00.1234567Z",
-        "eventDataId": "e-1",
+        "eventDataId": format!("{op}-{status}"),
         "operationName": { "value": op, "localizedValue": "x" },
         "status": { "value": status },
         "subStatus": { "value": "Created" },
@@ -75,9 +75,14 @@ fn target(groups: Option<Vec<String>>) -> Vec<DirectReadTarget> {
     vec![DirectReadTarget { subscription_id: SUB.to_string(), resource_groups: groups }]
 }
 
+/// One read without a missing part.
+fn since(from: i64) -> BTreeMap<String, ReadPlan> {
+    BTreeMap::from([(String::from(SUB), ReadPlan { since_ms: from, from_ms: from, unread: Vec::new(), gap_too_long: false })])
+}
+
 async fn read(src: &ArmScript, groups: Option<Vec<String>>) -> DirectActivityRead {
     let deadline = Instant::now() + Duration::from_secs(5);
-    read_activity_log_direct(src, &target(groups), &BTreeMap::from([(String::from(SUB), T0)]), T0 + 60_000, Duration::from_secs(1), deadline).await
+    read_activity_log_direct(src, &target(groups), &since(T0), T0 + 60_000, Duration::from_secs(1), deadline).await
 }
 
 #[test]
@@ -170,7 +175,7 @@ async fn an_authorized_resource_group_scope_is_kept_and_is_not_full_coverage() {
     let src = ArmScript::new(vec![("eventtypes", Ok(json!({ "value": [event("a/b/write", "Succeeded", json!({}))] })))]);
     let out = read(&src, Some(vec![String::from("rg-a"), String::from("rg-b")])).await;
     assert_eq!(out.subscriptions.get(SUB), Some(&DirectReadState::Scoped));
-    assert_eq!(out.rows.len(), 2);
+    assert_eq!(out.rows.len(), 1, "the same record in both answers happened once");
     // Azure refuses parentheses, and without them it ignores every group but the first.
     let paths = src.paths();
     assert_eq!(paths.len(), 2);
@@ -245,8 +250,7 @@ fn store(count: i64, every_ms: i64, fail_from: Option<i64>) -> ArmStore {
 
 async fn catch_up(src: &ArmStore, hours: i64) -> DirectActivityRead {
     let deadline = Instant::now() + Duration::from_secs(20);
-    let since = BTreeMap::from([(String::from(SUB), T0)]);
-    read_activity_log_direct(src, &target(None), &since, T0 + hours * 3_600_000, Duration::from_secs(1), deadline).await
+    read_activity_log_direct(src, &target(None), &since(T0), T0 + hours * 3_600_000, Duration::from_secs(1), deadline).await
 }
 
 fn minute(op: &str, status: &str, sub_status: &str, at_min: i64, ids: (&str, &str)) -> Value {
@@ -263,7 +267,7 @@ fn minute(op: &str, status: &str, sub_status: &str, at_min: i64, ids: (&str, &st
 fn rows_of(events: &[Value], now_min: Option<i64>) -> ActivityRows {
     let mut b = ActivityRowBuilder::new(SUB);
     events.iter().for_each(|e| b.push(e));
-    b.finish(now_min.map(|m| T0 + m * 60_000))
+    b.finish(&now_min.map(|m| (T0, T0 + m * 60_000)).into_iter().collect::<Vec<_>>())
 }
 
 const SITE: &str = "Microsoft.Web/sites/write";
@@ -320,7 +324,7 @@ fn replay_recorded_events() {
     let mut b = ActivityRowBuilder::new(SUB);
     let unique: BTreeMap<String, &Value> = events.iter().map(|e| (text(e, "/eventDataId"), e)).collect();
     unique.values().for_each(|e| b.push(e));
-    let out = b.finish(Some(now));
+    let out = b.finish(&[(0, now)]);
     let mut arm_events = map_activity_rows_to_arm_events(&out.rows, now);
     // Optional file `{path: resource}` with what the resources look like now.
     if let Ok(path) = std::env::var("FDAI_RESOURCE_REPLAY") {
@@ -361,6 +365,8 @@ async fn a_crowded_part_is_split_until_it_fits() {
     let out = catch_up(&src, 6).await;
     let ids: std::collections::BTreeSet<String> = out.rows.iter().map(|r| r["EventDataId"].to_string()).collect();
     assert_eq!(ids.len(), 600);
+    // The halves bring the first pages once more. A repeat counts as judged, so none may be one.
+    assert_eq!((out.rows.len(), out.repeats.len()), (600, 0));
     assert!(out.all_complete());
 }
 
@@ -426,7 +432,7 @@ fn a_request_is_never_borrowed_from_another_operation() {
     let build = |events: Vec<Value>| {
         let mut b = ActivityRowBuilder::new(SUB);
         events.iter().for_each(|e| b.push(e));
-        map_activity_rows_to_arm_events(&b.finish(None).rows, T0).into_iter().map(|e| e.role_definition).collect::<Vec<_>>()
+        map_activity_rows_to_arm_events(&b.finish(&[]).rows, T0).into_iter().map(|e| e.role_definition).collect::<Vec<_>>()
     };
     let end = |second, ids| record(GRANT, "Succeeded", second, ids, None);
     // Another correlation id, another resource, or a request that began after the end.

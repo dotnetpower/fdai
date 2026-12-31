@@ -75,6 +75,7 @@ pub(super) async fn read_activity_log(
     }
     let has_any = !unread || !events.is_empty();
     super::own_acts::leave_out(&mut events, now_ms).await;
+    super::own_acts::leave_out_protection(&mut events, arm_base, token).await;
     let events = has_any.then(|| json!({ "value": without_steps(events) }));
     ActivityLog { events, blind_spot }
 }

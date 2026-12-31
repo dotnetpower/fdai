@@ -167,6 +167,11 @@ impl Course {
         self.last_ms
     }
 
+    /// Whether an event at `at` is the newest one, or one of before that was read late.
+    pub(super) const fn has_event_at(&self, at: i64) -> bool {
+        at <= self.last_ms && at >= self.start_ms.saturating_sub(PAUSE_MS)
+    }
+
     /// Whether `new` is about the act that `first` began.
     pub(super) fn goes_on_with(&self, first: &MandatoryControlFinding, new: &MandatoryControlFinding) -> bool {
         let (Some((kind, _)), Some((new_kind, _))) = (kind_and_count(first), kind_and_count(new)) else {

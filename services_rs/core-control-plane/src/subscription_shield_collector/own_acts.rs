@@ -10,10 +10,13 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use fdai_http_runtime::hyper::Method;
 use fdai_http_runtime::serde_json::Value;
 
+use crate::azure_log_observer::defender_protection::{prove, ProtectionWrite};
 use crate::azure_log_observer::install_roles::{confirm, installed, Done, InstallRecord, Installed};
 use crate::mandatory_monitoring_observer::persistence::MandatoryObserverPersistence;
+use crate::mandatory_monitoring_observer::telemetry_source::SourceFuture;
 
 const MOST_ACTS: usize = 200;
 /// The end of an act can show this much later than its start.
@@ -30,15 +33,28 @@ pub(super) async fn leave_out(events: &mut Vec<Value>, now_ms: i64) {
     let persistence = MandatoryObserverPersistence::from_env();
     let Some(config) = persistence.pg_config() else { return };
     let Some(installed) = installed(config).await else { return };
-    let new = confirm(config, &records).await;
+    let (new, waiting) = confirm(config, &records, now_ms).await;
     let mut proven = PROVEN.lock().unwrap_or_else(PoisonError::into_inner);
     for act in new {
         if proven.len() < MOST_ACTS && !proven.contains(&act) {
             proven.push(act);
         }
     }
-    let kept = without_own(std::mem::take(events), &proven, &open_acts(&records, &installed, now_ms));
+    let kept = without_own(std::mem::take(events), &[proven.as_slice(), &waiting].concat(), &open_acts(&records, &installed, now_ms));
     *events = kept;
+}
+
+/// Leaves out the protection of an AI account that Microsoft Defender for Cloud provably turned on.
+pub(super) async fn leave_out_protection(events: &mut Vec<Value>, arm_base: &str, token: &str) {
+    let writes: Vec<ProtectionWrite> = events.iter().filter_map(ProtectionWrite::read).collect();
+    if writes.is_empty() {
+        return;
+    }
+    let get = |path: String| -> SourceFuture<'_, Value> {
+        Box::pin(async move { super::send_arm_json(Method::GET, &format!("{arm_base}{path}"), token, None).await })
+    };
+    prove(&get, &writes).await;
+    events.retain(|event| !ProtectionWrite::read(event).is_some_and(|write| write.is_proven()));
 }
 
 /// Correlations of acts of the installation that did not end yet. The next read shows whether they are proven.
@@ -47,7 +63,7 @@ fn open_acts<'a>(records: &'a [InstallRecord], installed: &Installed, now_ms: i6
     let ends = |step: &InstallRecord| records.iter().any(|one| one.correlation == step.correlation && one.path == step.path && !is_step(&one));
     records
         .iter()
-        .filter(|record| is_step(record) && record.by == installed.by && installed.span_ms.contains(&record.at_ms))
+        .filter(|record| record.is_act() && is_step(record) && record.by == installed.by && installed.span_ms.contains(&record.at_ms))
         .filter(|record| now_ms - record.at_ms < LOG_IS_LATE_MS && !record.correlation.is_empty() && !ends(record))
         .map(|record| record.correlation.as_str())
         .collect()

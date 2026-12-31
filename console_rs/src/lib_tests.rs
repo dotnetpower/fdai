@@ -1766,6 +1766,8 @@ async fn operations_writes_accept_the_consoles_own_address_and_refuse_other_site
         ("alert-mutes", r#"{"alert_id":"a1","kinds":[],"until":0}"#),
         ("alert-mutes/end", r#"{"id":""}"#),
         ("alert-mutes/suggestion", r#"{"id":"","hidden":true}"#),
+        ("other-installations/confirm", r#"{"id":""}"#),
+        ("other-installations/end", r#"{"id":""}"#),
         ("incidents", r#"{"title":"x","severity":"","subscription":"","resource":"","summary":""}"#),
         ("incidents/intervention", r#"{"correlation_id":"","action":"","reason":""}"#),
         (

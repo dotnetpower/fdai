@@ -38,7 +38,7 @@ use super::arg_and_kudu::{
     ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL, ARG_WEB_SITES_AND_SLOTS_KQL,
 };
 use super::activity_log_direct::{read_activity_log_direct, DirectActivityRead, DirectReadState, DIRECT_OVERLAP_MS, SOURCE_ACTIVITY_LOG_DIRECT};
-use super::source_windows::{IngestionWindow, INGESTION_OVERLAP_MS, SIGNIN_OVERLAP_MS};
+use super::source_windows::{IngestionWindow, ReadPlan, INGESTION_OVERLAP_MS, SIGNIN_OVERLAP_MS};
 use super::activity_log_lane::dedupe_arm_events;
 use super::identity_logs::{
     dedupe_signins, TRAVEL_MEMORY_MS, GRAPH_AUTOMATIC, GRAPH_DIRECTORY, GRAPH_INTERACTIVE, GRAPH_MANAGED_IDENTITY, GRAPH_SERVICE_PRINCIPAL,
@@ -67,7 +67,7 @@ use super::persistence::{
 };
 use super::telemetry_source::{KuduGetRequest, MandatoryTelemetrySource};
 use super::{
-    current_unix_ms, CoverageStateBlob, LaneAbstention, MandatoryEvaluationRequest,
+    arm_event_hash, current_unix_ms, ACTIVITY_SOURCES, CoverageStateBlob, LaneAbstention, MandatoryEvaluationRequest,
     MandatoryMonitoringObserverState,
 };
 
@@ -140,6 +140,8 @@ pub(crate) struct LaneRun {
     pub(crate) incomplete: BTreeMap<String, &'static str>,
     /// Read positions to take over once the evidence is judged: `(source, key, read through)`.
     pub(crate) advances: Vec<(String, String, i64)>,
+    /// Read parts to take over in the same way: `(source, key, from, to)`.
+    pub(crate) covers: Vec<(String, String, i64, i64)>,
     /// Log Analytics sources whose records came from Microsoft Graph, so their gaps lose nothing.
     pub(crate) replaced: BTreeSet<String>,
 }
@@ -157,6 +159,7 @@ impl LaneRun {
             truncated: BTreeSet::new(),
             incomplete: BTreeMap::new(),
             advances: Vec::new(),
+            covers: Vec::new(),
             replaced: BTreeSet::new(),
         }
     }
@@ -244,6 +247,9 @@ impl LaneRun {
         self.needs_configuration.insert(what.to_string());
     }
 }
+
+/// Read position of the comparison of the resource states.
+const SOURCE_COMPARISON: &str = "resource_states";
 
 /// Splits sign-ins into groups of at most an hour, oldest first. The sign-in rules count over all
 /// records they get, so a whole outage in one group would turn slow, ordinary failures into a burst.
@@ -568,28 +574,45 @@ impl MandatoryMonitoringObserverState {
         overlap_ms: i64,
         now_ms: i64,
     ) -> Option<Vec<Value>> {
-        let mut groups: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+        let mut groups: BTreeMap<ReadPlan, Vec<String>> = BTreeMap::new();
         {
             let positions = self.source_positions.read().await;
             for ws in workspaces {
-                let start = positions.start(source, ws, now_ms, overlap_ms);
-                if start.gap_too_long {
+                let plan = positions.plan(source, ws, now_ms, overlap_ms);
+                if plan.gap_too_long {
                     run.incomplete.insert(source.to_string(), ABSTAIN_GAP_TOO_LONG);
                 }
-                groups.entry(start.since_ms).or_default().push(ws.clone());
+                groups.entry(plan).or_default().push(ws.clone());
             }
         }
+        // The newest part of every workspace comes before the past of any.
+        let newest = groups.iter().map(|(plan, group)| {
+            (group.clone(), plan.from_ms, IngestionWindow::open_ended(plan.since_ms, now_ms), now_ms)
+        });
+        let past = groups.iter().flat_map(|(plan, group)| {
+            plan.unread.iter().map(|part| {
+                // What belongs together across the border has to be in one of the two reads.
+                let window = IngestionWindow { since_ms: part.since_ms - overlap_ms, until_ms: (part.until_ms + overlap_ms).min(now_ms) };
+                (group.clone(), part.from_ms, window, part.until_ms)
+            })
+        });
         let mut rows = Vec::new();
         let mut failed: BTreeMap<String, String> = BTreeMap::new();
         let mut any_read = false;
-        for (since_ms, group) in groups {
-            let mut windows = vec![IngestionWindow::open_ended(since_ms, now_ms)];
-            let mut read_through = since_ms;
+        let parts: Vec<_> = newest.chain(past).collect();
+        let is_overlapping = parts.len() > 1;
+        // Rows of the windows read so far. Windows overlap, and what is in two of them happened once.
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        for (group, from_ms, whole, end_ms) in parts {
+            let mut windows = vec![whole];
+            let mut read_through = whole.since_ms;
             let mut queries = 0_usize;
             while let Some(window) = windows.pop() {
+                if group.iter().all(|ws| failed.contains_key(ws)) {
+                    break;
+                }
                 let Some(budget) = run.remaining().filter(|_| queries < MAX_WINDOW_QUERIES) else {
                     run.incomplete.insert(source.to_string(), ABSTAIN_CATCHING_UP);
-                    windows.push(window);
                     break;
                 };
                 queries += 1;
@@ -612,7 +635,7 @@ impl MandatoryMonitoringObserverState {
                     Err(e) => {
                         // What was read before the failure stays read.
                         for ws in group.iter().filter(|w| !failed.contains_key(*w)) {
-                            run.advances.push((source.to_string(), ws.clone(), read_through));
+                            run.covers.push((source.to_string(), ws.clone(), from_ms, read_through.min(end_ms)));
                         }
                         for ws in &group {
                             failed.entry(ws.clone()).or_insert_with(|| sanitize_error(&e));
@@ -635,11 +658,18 @@ impl MandatoryMonitoringObserverState {
                     let mut lm = self.lane_metrics.write().await;
                     lm.la_result_truncated = lm.la_result_truncated.saturating_add(1);
                 }
-                rows.extend(m.rows);
+                if is_overlapping {
+                    let named: Vec<(String, Value)> = m.rows.into_iter().map(|row| (row.to_string(), row)).collect();
+                    let names: Vec<String> = named.iter().map(|(name, _)| name.clone()).collect();
+                    rows.extend(named.into_iter().filter(|(name, _)| !taken.contains(name)).map(|(_, row)| row));
+                    taken.extend(names);
+                } else {
+                    rows.extend(m.rows);
+                }
                 read_through = window.until_ms.min(now_ms);
             }
             for ws in group.iter().filter(|w| !failed.contains_key(*w)) {
-                run.advances.push((source.to_string(), ws.clone(), read_through));
+                run.covers.push((source.to_string(), ws.clone(), from_ms, read_through.min(end_ms)));
             }
         }
         let failed_n = failed.len();
@@ -675,10 +705,17 @@ impl MandatoryMonitoringObserverState {
             for (source, key, at) in run.advances.drain(..) {
                 positions.advance(&source, &key, at);
             }
+            for (source, key, from, to) in run.covers.drain(..) {
+                positions.cover(&source, &key, from, to);
+            }
             positions.forget_unused(now_ms);
             positions.clone()
         };
+        let is_catching_up = self.keep_events_near_borders(now_ms).await;
         if self.alerts_are_safe().await {
+            if is_catching_up {
+                self.save_ring(now_ms).await;
+            }
             if let Ok(blob) = fdai_http_runtime::serde_json::to_value(&snapshot) {
                 self.save_blob(SOURCE_POSITIONS_BLOB_KEY, &blob, now_ms).await;
             }
@@ -1022,6 +1059,8 @@ impl MandatoryMonitoringObserverState {
                 .collect(),
             ..MandatoryEvaluationRequest::default()
         };
+        self.note_activity_borders(&run.covers).await;
+        self.note_comparison(&mut run, now_ms, !req.arg_snapshots.is_empty()).await;
         let report = if run.ok.is_empty() {
             None
         } else {
@@ -1033,6 +1072,16 @@ impl MandatoryMonitoringObserverState {
         self.commit_positions(&mut run, now_ms).await;
         self.record_lane_status(LANE_FAST, &run, report.as_ref(), None).await;
         report
+    }
+
+    /// Notes since when nobody compared the state of the resources, so that a change which happened during
+    /// a stop and the event that made it, read later, become one alert.
+    async fn note_comparison(&self, run: &mut LaneRun, now_ms: i64, is_compared: bool) {
+        let before = self.source_positions.read().await.read_through(SOURCE_COMPARISON, SOURCE_COMPARISON);
+        self.dispatch_log.lock().await.compared_since_ms = before.unwrap_or(0);
+        if is_compared {
+            run.advances.push((String::from(SOURCE_COMPARISON), String::from(SOURCE_COMPARISON), now_ms));
+        }
     }
 
     /// Reads the Activity Log of every monitored subscription from ARM, so detection does not
@@ -1052,22 +1101,35 @@ impl MandatoryMonitoringObserverState {
         }
         // Half of what is left, so the workspace queries after this always get a turn.
         let deadline = Instant::now() + run.remaining().unwrap_or_default() / 2;
-        let since: BTreeMap<String, i64> = {
+        let plans: BTreeMap<String, ReadPlan> = {
             let positions = self.source_positions.read().await;
             scopes
                 .iter()
                 .map(|t| {
-                    let start = positions.start(SOURCE_ACTIVITY_LOG_DIRECT, &t.subscription_id, now_ms, DIRECT_OVERLAP_MS);
-                    if start.gap_too_long {
-                        run.incomplete.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), ABSTAIN_GAP_TOO_LONG);
-                    }
-                    (t.subscription_id.trim().to_ascii_lowercase(), start.since_ms)
+                    let sub = t.subscription_id.trim().to_ascii_lowercase();
+                    let plan = positions.plan(SOURCE_ACTIVITY_LOG_DIRECT, &sub, now_ms, DIRECT_OVERLAP_MS);
+                    (sub, plan)
                 })
                 .collect()
         };
-        let mut read = read_activity_log_direct(src, &scopes, &since, now_ms, run.per_call, deadline).await;
-        for (sub, at) in &read.read_through {
-            run.advances.push((String::from(SOURCE_ACTIVITY_LOG_DIRECT), sub.clone(), *at));
+        let mut read = read_activity_log_direct(src, &scopes, &plans, now_ms, run.per_call, deadline).await;
+        if !read.behind.is_empty() {
+            run.incomplete.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), ABSTAIN_CATCHING_UP);
+        }
+        if plans.values().any(|plan| plan.gap_too_long) {
+            run.incomplete.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), ABSTAIN_GAP_TOO_LONG);
+        }
+        let of_newest = read.read_through.iter().map(|(sub, at)| (sub, plans[sub].from_ms, *at));
+        let of_past = read.caught_up.iter().map(|(sub, from, to)| (sub, *from, *to));
+        for (sub, from, to) in of_newest.chain(of_past) {
+            run.covers.push((String::from(SOURCE_ACTIVITY_LOG_DIRECT), sub.clone(), from, to));
+        }
+        {
+            let seen = self.seen_events.read().await;
+            read.set_aside_judged_ends(|end| {
+                let events = map_activity_rows_to_arm_events(std::slice::from_ref(end), now_ms);
+                events.first().is_some_and(|ev| seen.get(&arm_event_hash(ev)).is_some_and(|(_, is_judged)| *is_judged))
+            });
         }
         if let Some(e) = read.first_error() {
             run.errors.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), e);
@@ -1078,7 +1140,7 @@ impl MandatoryMonitoringObserverState {
         self.remember_as_judged(&map_activity_rows_to_arm_events(&read.repeats, now_ms)).await;
         self.mark_routed(src, run, &mut read).await;
         self.record_direct_read(&read, now_ms).await;
-        self.recognize_installation(&read.installation).await;
+        self.recognize_installation(&read.installation, now_ms).await;
         read
     }
 
@@ -1711,7 +1773,10 @@ impl MandatoryMonitoringObserverState {
         }
         if let Some(blob) = first(load(SOURCE_POSITIONS_BLOB_KEY).await?) {
             if let Ok(saved) = fdai_http_runtime::serde_json::from_value(blob) {
-                self.source_positions.write().await.hydrate(saved);
+                let mut positions = self.source_positions.write().await;
+                positions.hydrate(saved);
+                // An alert that arrives before the first read must not push out what happened before the stop.
+                *self.activity_borders.write().await = positions.edges(&ACTIVITY_SOURCES);
             }
         }
         if let Some(blob) = first(load(SEEN_EVENTS_BLOB_KEY).await?) {

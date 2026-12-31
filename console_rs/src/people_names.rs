@@ -65,6 +65,7 @@ const ANSWERS: &[&str] = &[
     "/api/v1/operations/incidents",
     "/api/v1/operations/live/item",
     "/api/v1/operations/observability-closed-loop",
+    "/api/v1/operations/other-installations",
     "/api/v1/operations/processes",
     "/api/v1/operations/security",
     "/api/v1/settings/runtime",

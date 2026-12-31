@@ -623,7 +623,7 @@ fn ex12_counts_each_caller_separately_and_only_success() {
 }
 
 #[test]
-fn ex12_reports_the_newest_burst_and_abstains_without_attribution() {
+fn ex12_reports_every_run_of_deletions_and_abstains_without_attribution() {
     let mut v: Vec<_> = (0..20)
         .map(|i| delete_at(i, ROGUE, T0 + i as i64))
         .collect();
@@ -631,9 +631,9 @@ fn ex12_reports_the_newest_burst_and_abstains_without_attribution() {
     v.reverse(); // input order must not matter
     let r = run(v);
     let f = findings(&r, "ex-12");
-    assert_eq!(f.len(), 1);
-    assert_eq!(f[0].event_time_ms, T0 + 1_800_124);
-    assert!(f[0]
+    // The past can be read after the present, so an earlier run counts as well.
+    assert_eq!(f.iter().map(|f| f.event_time_ms).collect::<Vec<_>>(), [T0 + 19, T0 + 1_800_124]);
+    assert!(f[1]
         .evidence
         .contains(&String::from("distinct_deletes_10m=25")));
 

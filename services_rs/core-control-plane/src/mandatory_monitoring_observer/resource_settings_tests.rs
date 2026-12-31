@@ -98,7 +98,7 @@ fn a_repeated_write_is_judged_once_and_every_change_again() {
         ev.public_network_access = access.to_string();
         ev.is_new_resource = new;
         let mut events = [ev];
-        let _ = known.mark_repeats(&mut events, &none);
+        let _ = known.mark_repeats(&mut events, &none, false);
         verdict("fdai.mon.al-10", &events[0])
     };
     assert_eq!(judge(0, "Enabled", false), Violated);
@@ -114,7 +114,7 @@ fn a_repeated_write_is_judged_once_and_every_change_again() {
     let mut batch = [write("Microsoft.Storage/storageAccounts/write", 220), write("Microsoft.Storage/storageAccounts/write", 210)];
     batch[0].public_network_access = String::from("Enabled");
     batch[1].public_network_access = String::from("Disabled");
-    let _ = known.mark_repeats(&mut batch, &none);
+    let _ = known.mark_repeats(&mut batch, &none, false);
     assert_eq!(verdict("fdai.mon.al-10", &batch[0]), Violated);
 
     let saved = fdai_http_runtime::serde_json::to_value(&known).unwrap();
@@ -135,7 +135,7 @@ fn acts_are_never_treated_as_repeated_settings() {
         for minute in [0, 20, 40] {
             let mut events = [write(operation, minute)];
             events[0].location = String::from("koreacentral");
-            let _ = known.mark_repeats(&mut events, &BTreeMap::new());
+            let _ = known.mark_repeats(&mut events, &BTreeMap::new(), false);
             assert_eq!(verdict(control, &events[0]), Violated, "{operation}");
         }
     }
@@ -154,7 +154,7 @@ fn whole_requests_are_compared_without_noise() {
     let mut judge = |minute, resource: Value| {
         let mut events = [write(op, minute)];
         apply_resource(&mut events[0], &resource);
-        let _ = known.mark_repeats(&mut events, &BTreeMap::new());
+        let _ = known.mark_repeats(&mut events, &BTreeMap::new(), false);
         verdict("fdai.mon.al-10", &events[0])
     };
     assert_eq!(judge(0, group("443", "a")), Violated);
@@ -176,7 +176,7 @@ fn a_resource_that_was_open_before_is_not_reported_as_opened() {
     };
     for (open_before, new, expected) in [(true, false, Compliant), (false, false, Violated), (true, true, Violated)] {
         let mut events = [MandatoryArmEvent { is_new_resource: new, ..ev.clone() }];
-        let _ = KnownSettings::default().mark_repeats(&mut events, &snapshot(open_before));
+        let _ = KnownSettings::default().mark_repeats(&mut events, &snapshot(open_before), false);
         assert_eq!(verdict("fdai.mon.al-10", &events[0]), expected);
     }
     // Snapshots of an older query are no evidence that something was opened since.
@@ -245,7 +245,7 @@ fn two_writers_in_a_row_are_not_mixed_up() {
             apply_resource(ev, &free);
             ev.request_scalars.insert(String::from(REQ_READ_FROM_RESOURCE), (T0 + read_minute * 60_000).to_string());
         }
-        let _ = known.mark_repeats(events, &BTreeMap::new());
+        let _ = known.mark_repeats(events, &BTreeMap::new(), false);
     };
 
     // Both are read after the second write: only the second one is known to have set `Free`.
@@ -310,9 +310,9 @@ fn a_late_record_brings_back_the_write_that_looked_like_a_repetition() {
     };
     let none = BTreeMap::new();
     let first = |known: &mut KnownSettings| {
-        assert!(known.mark_repeats(&mut [set("guard", 0, "Free")], &none).is_empty());
+        assert!(known.mark_repeats(&mut [set("guard", 0, "Free")], &none, false).is_empty());
         let mut later = [set("guard", 360, "Free")];
-        assert!(known.mark_repeats(&mut later, &none).is_empty());
+        assert!(known.mark_repeats(&mut later, &none, false).is_empty());
         assert_eq!(verdict("fdai.mon.al-17", &later[0]), Compliant, "it looks like a repetition");
     };
     // The late record says what it set, or it was overwritten before it could be read.
@@ -327,22 +327,65 @@ fn a_late_record_brings_back_the_write_that_looked_like_a_repetition() {
         // The state is saved and read again in between.
         let saved = fdai_http_runtime::serde_json::to_value(&known).unwrap();
         let mut known: KnownSettings = fdai_http_runtime::serde_json::from_value(saved).unwrap();
-        let again = known.mark_repeats(&mut [late.clone()], &none);
+        let again = known.mark_repeats(&mut [late.clone()], &none, false);
         assert_eq!(again.len(), 1);
         assert_eq!((again[0].caller.as_str(), again[0].timestamp_ms), ("guard", T0 + 360 * 60_000));
         assert_eq!(verdict("fdai.mon.al-17", &again[0]), Violated);
         assert_eq!(again[0].request_scalars[REQ_ALSO_CHANGED_BY], "policy");
-        assert!(known.mark_repeats(&mut [late], &none).is_empty(), "told once");
-        assert!(known.mark_repeats(&mut [set("other", 356, "Standard")], &none).is_empty(), "also for a second late record");
+        assert!(known.mark_repeats(&mut [late], &none, false).is_empty(), "told once");
+        assert!(known.mark_repeats(&mut [set("other", 356, "Standard")], &none, false).is_empty(), "also for a second late record");
     }
     // Late records that change nothing: the same setting, or from before the last change.
     let mut known = KnownSettings::default();
     first(&mut known);
-    assert!(known.mark_repeats(&mut [set("policy", 200, "Free"), set("policy", -5, "Standard")], &none).is_empty());
+    assert!(known.mark_repeats(&mut [set("policy", 200, "Free"), set("policy", -5, "Standard")], &none, false).is_empty());
     // A write that was alerted itself is not told again.
     let mut known = KnownSettings::default();
-    let _ = known.mark_repeats(&mut [set("guard", 0, "Standard"), set("guard", 5, "Free")], &none);
-    assert!(known.mark_repeats(&mut [set("policy", 3, "Standard")], &none).is_empty());
+    let _ = known.mark_repeats(&mut [set("guard", 0, "Standard"), set("guard", 5, "Free")], &none, false);
+    assert!(known.mark_repeats(&mut [set("policy", 3, "Standard")], &none, false).is_empty());
+}
+
+/// Writes of one storage account as `(minute, access, account)`, judged in the given batches. Returns the
+/// minutes that were found as an opening, in the order of the findings.
+fn openings(batches: &[&[(i64, &str, &str)]]) -> Vec<i64> {
+    let none = BTreeMap::new();
+    let mut known = KnownSettings::default();
+    let mut found = Vec::new();
+    for (i, batch) in batches.iter().enumerate() {
+        let mut events: Vec<_> = batch
+            .iter()
+            .map(|(minute, access, who)| MandatoryArmEvent {
+                caller: String::from(*who),
+                public_network_access: String::from(*access),
+                ..write("Microsoft.Storage/storageAccounts/write", *minute)
+            })
+            .collect();
+        // The first batch is from before the stop.
+        let is_missing = i > 0;
+        let again = known.mark_repeats(&mut events, &none, is_missing);
+        found.extend(events.iter().chain(&again).filter(|ev| verdict("fdai.mon.al-10", ev) == Violated).map(|ev| (ev.timestamp_ms - T0) / 60_000));
+        // What is known is saved between two cycles.
+        known = fdai_http_runtime::serde_json::from_value(fdai_http_runtime::serde_json::to_value(&known).unwrap()).unwrap();
+    }
+    found
+}
+
+#[test]
+fn openings_are_found_once_when_the_past_is_read_after_the_present() {
+    const A: &str = "a@example.com";
+    let (on, off) = ("Enabled", "Disabled");
+    // Nothing changed at all.
+    assert_eq!(openings(&[&[(0, on, A)], &[(300, on, A)], &[(100, on, A)], &[(200, on, A)]]), [0]);
+    // Closed in the missed time and opened again by the write that looked like a repetition.
+    assert_eq!(openings(&[&[(0, on, A)], &[(300, on, A)], &[(100, off, A)], &[(200, off, A)]]), [0, 300]);
+    // Closed and opened again before it, so the newest write is a repetition after all.
+    assert_eq!(openings(&[&[(0, on, A)], &[(300, on, A)], &[(100, off, A), (200, on, A)], &[]]), [0, 200]);
+    // Open for an hour in the missed time only.
+    assert_eq!(openings(&[&[(0, off, A)], &[(300, off, A)], &[(100, on, A)], &[(200, off, A)]]), [100]);
+    // Opened twice in the missed time.
+    assert_eq!(openings(&[&[(0, off, A)], &[(300, off, A)], &[(100, on, A), (150, off, A)], &[(200, on, A), (250, on, A)]]), [100, 200]);
+    // The overlap returns nothing new: a change that was judged stays judged.
+    assert_eq!(openings(&[&[(0, off, A)], &[(300, on, A)], &[(100, off, A)], &[(200, off, A)]]), [300]);
 }
 
 #[test]

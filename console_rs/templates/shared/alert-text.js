@@ -441,6 +441,33 @@
       return [{ title: tx("묶인 변경", "Changes in this alert"), count: tx(`리소스 ${all.length}개`, `${all.length} resources`), list }];
     }
 
+    /** What an alert about another FDAI in a watched subscription recorded, or null for any other alert. */
+    function opsOtherInstallation(alert) {
+      if (String(alert?.category || "").toLowerCase() !== "fdai_other_installation") return null;
+      const [, id, confirmed, roles, acts] = String(alert.observation || "").match(/; installation=([0-9a-f]{24}); confirmed=(yes|no); roles=([^;\]]*); acts=([^;\]]*)\]$/) || [];
+      if (!id) return null;
+      const counted = (text) => text.split(",").map((one) => one.split(":")).filter(([name, n]) => name && Number(n) > 0).map(([name, n]) => ({ name, n: Number(n) }));
+      return { id, isOurs: confirmed === "yes", roles: counted(roles), acts: counted(acts) };
+    }
+
+    const OPS_INSTALLATION_ACTS = { "ai-account": ["AI 계정 생성", "AI account created"], "ai-model": ["AI 모델 배포", "AI model deployed"], "log-key": ["로그 저장소 키 읽기", "Key of the log workspace read"], peering: ["네트워크 연결", "Network connected"], "strong-role": ["AI 모델 관리 권한 부여", "Role to manage AI models given"],
+      "key-vault": ["Key Vault 생성·설정", "Key Vault set up"], storage: ["저장소 생성·설정", "Storage account set up"], "network-rules": ["네트워크 보안 그룹 생성·설정", "Network security group set up"], database: ["데이터베이스 생성·설정", "Database set up"], "app-secrets": ["FDAI 앱의 비밀 값 조회", "Secrets of the FDAI apps read"]
+    };
+
+    /** The rights and the other acts behind such an alert, for a detail drawer. */
+    function opsOtherInstallationSections(alert) {
+      const seen = opsOtherInstallation(alert);
+      if (!seen) return [];
+      const tx = window.FdaiParts.tx;
+      const sum = (list) => list.reduce((n, one) => n + one.n, 0);
+      const count = (n) => tx(`${n}개`, String(n));
+      const role = (name) => tx(window.FdaiRights?.roleKo({ role: name }) || name, name);
+      return [
+        seen.roles.length ? { title: tx("부여한 권한", "Rights given"), count: count(sum(seen.roles)), facts: seen.roles.map((one) => [role(one.name), count(one.n)]) } : null,
+        seen.acts.length ? { title: tx("그 밖의 설치 작업", "Other acts of the installation"), count: tx(`${sum(seen.acts)}건`, String(sum(seen.acts))), facts: seen.acts.map((one) => [tx(...(OPS_INSTALLATION_ACTS[one.name] || [one.name, one.name])), tx(`${one.n}건`, String(one.n))]) } : null,
+      ].filter(Boolean);
+    }
+
     /**
      * `[ko, en]` for who did something. An app or a managed identity is recorded with its ID only; its name is
      * known when it holds a right on a resource (window.FdaiRights). The names are read once and then used.
@@ -560,14 +587,29 @@
         );
       }
       if (kind === "fdai_installation_acts") {
-        const names = { "ai-account": ["AI 계정 생성", "AI account created"], "ai-model": ["AI 모델 배포", "AI model deployed"], "log-key": ["로그 저장소 키 읽기", "Key of the log workspace read"], peering: ["네트워크 연결", "Network connected"], "strong-role": ["AI 모델 관리 권한 부여", "Role to manage AI models given"] };
+        const names = OPS_INSTALLATION_ACTS;
         const acts = String(fields.acts || "").split(",").map((one) => one.split(":")).filter(([name, times]) => names[name] && Number(times) > 0);
         acts.forEach(([name, times]) => add(names[name], [`${Number(times)}건`, `${Number(times)}`]));
-        return done(
-          ["FDAI 설치가 만든 리소스와 연결", "Resources set up by the FDAI installation"],
-          ["FDAI를 설치하면서 한 작업입니다. 설치 프로그램이 남긴 작업 시각과 대상을 활동 로그와 하나씩 비교해 확인했습니다.", "These acts belong to the installation of FDAI. The time and target that the installer noted were checked against the activity log one by one."],
+        if (acts.length && acts.every(([name]) => name === "app-secrets")) return done(
+          ["FDAI 설치·업데이트 중 앱의 비밀 값 조회", "App secrets read during an FDAI installation or update"],
+          ["FDAI를 설치한 계정이 설치나 업데이트를 하면서 FDAI 앱의 설정을 읽은 기록입니다. 계정, 접속 주소, 시각을 활동 로그와 하나씩 비교해 확인했습니다.", "The account that installed FDAI read the settings of the FDAI apps during an installation or update. Its account, address and time were checked against the activity log one by one."],
           ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."]
         );
+        return done(
+          ["FDAI 설치가 만든 리소스와 연결", "Resources set up by the FDAI installation"],
+          ["FDAI를 설치하면서 한 작업입니다. 계정, 대상, 시각을 활동 로그와 하나씩 비교해 확인했습니다.", "These acts belong to the installation of FDAI. Their account, target and time were checked against the activity log one by one."],
+          ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."]
+        );
+      }
+      if (kind === "fdai_other_installation") {
+        const seen = opsOtherInstallation(alert);
+        const n = (seen?.roles || []).reduce((sum, one) => sum + one.n, 0);
+        const where = [`${at[0]}에 새로 만든 FDAI의 앱에 권한 ${n}개를 주었습니다.`, `It gave ${n} rights to the apps of a new FDAI in ${at[1]}.`];
+        return seen?.isOurs
+          ? done(["우리가 설치한 다른 FDAI", "Another FDAI that your organization installed"], [`소유자가 우리가 한 설치로 확인했습니다. ${where[0]}`, `An Owner confirmed it. ${where[1]}`], ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."])
+          : done(["이 구독에 다른 FDAI가 설치되고 있습니다", "Another FDAI is being installed in this subscription"],
+            [`${where[0]} 우리 조직이 한 설치인지는 아직 확인되지 않았습니다.`, `${where[1]} Nobody confirmed yet that your organization installs it.`],
+            ["우리가 한 설치면 소유자가 알림 화면의 '설치 확인'에서 확인하세요. 모르는 설치면 실행한 계정의 사용을 막고 리소스 그룹을 점검하세요.", "If your organization installs it, an Owner confirms it under 'Confirm the installation' on the alert screen. If you do not know it, block the account and check the resource group."]);
       }
       if (OPS_OWN_CHANGES[kind]) {
         const n = opsOwnChanges(alert).length;

@@ -329,6 +329,8 @@ async fn many_events_hide_no_threat_and_lose_no_change() {
             level: String::from("Informational"),
             caller: String::from("a@example.com"),
             install: None,
+            protection: None,
+            setup: None,
             caller_name: String::new(),
             caller_ip: String::new(),
             user_agent: String::new(),

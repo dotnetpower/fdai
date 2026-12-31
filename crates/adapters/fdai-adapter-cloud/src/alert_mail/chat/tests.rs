@@ -356,3 +356,22 @@ fn a_return_to_an_older_version_is_understood_at_once() {
     let alert = ChatAlert::of_alert(&mail(MailLang::En), None, Reach::Anywhere);
     assert_eq!((alert.title.as_str(), alert.lead.as_str()), ("FDAI was returned to an older version", "It went from version 0.7.24 to 0.7.18."));
 }
+
+#[test]
+fn another_installation_says_who_can_confirm_it() {
+    let mail = |lang| AlertMail {
+        lang,
+        kind: "fdai_other_installation",
+        source: "azure_log_observer",
+        title: "Another FDAI is being installed in this subscription",
+        summary: "Nobody confirmed that the organization installs it [actor=a@example.com; installation=0123456789abcdef01234567; confirmed=no; roles=AcrPull:3; acts=]",
+        resource_id: "/subscriptions/s/resourcegroups/rg-a",
+        ..deletion()
+    };
+    let alert = ChatAlert::of_alert(&mail(MailLang::Ko), None, Reach::Anywhere);
+    assert_eq!(alert.title, "이 구독에 다른 FDAI가 설치되고 있습니다");
+    assert!(alert.todo.starts_with("우리가 한 설치면 소유자가 콘솔에서 확인하세요."), "{}", alert.todo);
+    assert_eq!(row(&alert.facts, "실행 계정"), Some("a@example.com"));
+    let alert = ChatAlert::of_alert(&mail(MailLang::En), None, Reach::Anywhere);
+    assert!(alert.todo.contains("an Owner confirms it"), "{}", alert.todo);
+}

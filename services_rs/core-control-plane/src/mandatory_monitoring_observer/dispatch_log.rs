@@ -46,6 +46,8 @@ pub struct DispatchLog {
     pub continued: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
     /// Like `continued`, and so much worse that a message goes out even while the alert is open.
     pub again: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
+    /// Findings that wait some minutes, because they can still turn out to belong to an update of FDAI.
+    pub held: Vec<MandatoryControlFinding>,
     /// What was alerted in the last hours, so that one act is one alert.
     acts: Vec<ToldAct>,
     digests: VecDeque<String>,
@@ -53,6 +55,8 @@ pub struct DispatchLog {
     episodes: BTreeMap<String, Vec<i64>>,
     /// When the same was last found again. What goes on is not said again every hour.
     seen: BTreeMap<String, i64>,
+    /// The same for a part of the past that is read after the present.
+    seen_late: BTreeMap<String, i64>,
     /// `counter of a finding -> value when it was alerted`.
     counts: BTreeMap<String, f64>,
     /// Resource groups that are marked as production, by their ID in the inventory.
@@ -60,6 +64,13 @@ pub struct DispatchLog {
     pub production: BTreeSet<String>,
     #[serde(skip)]
     known: BTreeSet<String>,
+    /// When the findings that come next are told.
+    #[serde(skip)]
+    pub told_at_ms: i64,
+    /// When the state of the resources was compared the last time. What a comparison finds now
+    /// happened since then.
+    #[serde(skip)]
+    pub compared_since_ms: i64,
     /// Changes that are not saved yet.
     #[serde(skip)]
     pub unsaved: bool,
@@ -154,7 +165,7 @@ impl DispatchLog {
             return false;
         };
         told.iter().any(|t| t.abs_diff(at) < span)
-            || (self.seen.get(key).is_some_and(|last| last.abs_diff(at) < span)
+            || ([&self.seen, &self.seen_late].iter().any(|seen| seen.get(key).is_some_and(|last| last.abs_diff(at) < span))
                 && told.iter().any(|t| (0..DAY_MS).contains(&at.saturating_sub(*t))))
     }
 
@@ -168,9 +179,15 @@ impl DispatchLog {
         if is_told {
             self.episodes.entry(key.clone()).or_default().push(at);
         }
-        let last = self.seen.entry(key).or_insert(at);
-        self.unsaved |= is_told || at > *last;
-        *last = at.max(*last);
+        self.unsaved |= is_told;
+        if let Some(newest) = self.seen.get(&key).copied().filter(|newest| at < *newest) {
+            // The past is read from its oldest part on, so this moves towards the newest.
+            if newest - at >= HOUR_MS && self.seen_late.insert(key, at) != Some(at) {
+                self.unsaved = true;
+            }
+            return;
+        }
+        self.unsaved |= self.seen.insert(key, at) != Some(at);
     }
 
     fn first_statement(&mut self, f: &MandatoryControlFinding) -> bool {
@@ -212,7 +229,8 @@ impl DispatchLog {
                 self.counts.insert(key.clone(), now.max(1.0));
                 self.unsaved = true;
             }
-            self.seen.insert(key, at);
+            let last = self.seen.entry(key).or_insert(at);
+            *last = at.max(*last);
         }
         is_new
     }
@@ -237,7 +255,7 @@ impl DispatchLog {
         for act in self.acts.iter_mut().rev() {
             let before = act.alert();
             let waiting = self.pending.iter().position(|p| *p == before);
-            if !act.takes(f, waiting.is_some()) {
+            if !act.takes(f, waiting.is_some(), self.compared_since_ms) {
                 continue;
             }
             let added = act.add(f, &self.production);
@@ -274,7 +292,7 @@ impl DispatchLog {
             }
             return true;
         }
-        self.acts.push(ToldAct::new(f, &self.production));
+        self.acts.push(ToldAct::new(f, &self.production, self.told_at_ms, self.compared_since_ms));
         joined_alerts::forget_old(&mut self.acts);
         false
     }
@@ -286,6 +304,7 @@ impl DispatchLog {
             !times.is_empty()
         });
         self.seen.retain(|_, at| *at >= cutoff);
+        self.seen_late.retain(|_, at| *at >= cutoff);
         if self.episodes.len() > MAX_EPISODES {
             let mut newest: Vec<i64> = self.episodes.values().filter_map(|t| t.iter().max().copied()).collect();
             newest.sort_unstable();
@@ -309,10 +328,14 @@ impl DispatchLog {
             let last = self.seen.entry(key).or_insert(at);
             *last = at.max(*last);
         }
+        for (key, at) in saved.seen_late {
+            self.seen_late.entry(key).or_insert(at);
+        }
         for (key, told) in saved.counts {
             self.counts.entry(key).or_insert(told);
         }
         self.pending.splice(0..0, saved.pending);
+        self.held.splice(0..0, saved.held);
         self.completed.splice(0..0, saved.completed);
         self.continued.splice(0..0, saved.continued);
         self.again.splice(0..0, saved.again);

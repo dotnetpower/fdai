@@ -24,7 +24,7 @@ use fdai_http_runtime::serde_json::{json, Value};
 use super::baselines::DAY_MS;
 use super::collectors::{format_iso_utc, map_risk_event_rows, map_sp_signin_rows};
 use super::lanes::{bounded, sanitize_error, LaneRun, ABSTAIN_CATCHING_UP, ABSTAIN_GAP_TOO_LONG, ABSTAIN_SOURCE_READ_PARTIAL, ROWS_SEEN};
-use super::source_windows::IngestionWindow;
+use super::source_windows::{IngestionWindow, MAX_CATCH_UP_MS};
 use super::telemetry_source::MandatoryTelemetrySource;
 use super::MandatoryMonitoringObserverState;
 
@@ -316,7 +316,8 @@ impl MandatoryMonitoringObserverState {
         query: &GraphQuery,
         now_ms: i64,
     ) -> Result<Vec<EntraSignInRecord>, String> {
-        let since = self.source_positions.read().await.start(query.source, TENANT, now_ms, GRAPH_OVERLAP_MS).since_ms;
+        let plan = self.source_positions.read().await.plan(query.source, TENANT, now_ms, GRAPH_OVERLAP_MS);
+        let since = plan.since_ms;
         let rows = self.graph_new(run, src, query, now_ms).await?;
         let mut fresh: Vec<EntraSignInRecord> =
             rows.iter().map(|r| parse_entra_signin_record_from_json(r, now_ms)).collect();
@@ -326,6 +327,19 @@ impl MandatoryMonitoringObserverState {
             .map(|r| r.user_principal_name.to_ascii_lowercase())
             .collect();
         let mut recent = self.recent_signins.lock().await;
+        // Where people were before a part that is read late belongs to their journey as well.
+        let read_late = run.covers.iter().filter(|(source, _, _, to)| source == query.source && *to <= plan.from_ms);
+        let before: Vec<i64> = read_late.map(|(_, _, from, _)| (*from).max(now_ms - MAX_CATCH_UP_MS) - GRAPH_OVERLAP_MS).collect();
+        let mut before_past = Vec::new();
+        for until_ms in before.into_iter().filter(|_| !people.is_empty()) {
+            let window = IngestionWindow { since_ms: until_ms - TRAVEL_MEMORY_MS, until_ms };
+            match graph_pages(run, src, query, window, " and status/errorCode eq 0", &mut 0).await {
+                Ok(Some(rows)) => before_past.extend(rows.iter().map(|r| parse_entra_signin_record_from_json(r, now_ms))),
+                _ => {
+                    run.incomplete.insert(String::from(query.source), ABSTAIN_SOURCE_READ_PARTIAL);
+                }
+            }
+        }
         if !people.is_empty() && recent.through_ms < since {
             let window = IngestionWindow { since_ms: since - TRAVEL_MEMORY_MS, until_ms: since };
             let mut requests = 0;
@@ -344,6 +358,7 @@ impl MandatoryMonitoringObserverState {
         let earlier: Vec<EntraSignInRecord> = recent
             .successes
             .values()
+            .chain(&before_past)
             .filter(|r| !new.contains(&r.event_id) && people.contains(&r.user_principal_name.to_ascii_lowercase()))
             .map(|r| EntraSignInRecord { context_only: true, ..r.clone() })
             .collect();
@@ -370,28 +385,35 @@ impl MandatoryMonitoringObserverState {
         now_ms: i64,
     ) -> Result<Vec<Value>, String> {
         let source = String::from(query.source);
-        let (start, worked) = {
+        let (plan, worked) = {
             let positions = self.source_positions.read().await;
-            let worked = positions.read_through(query.source, TENANT).is_some_and(|at| now_ms - at <= DAY_MS);
-            (positions.start(query.source, TENANT, now_ms, GRAPH_OVERLAP_MS), worked)
+            let worked = positions.newest(query.source, TENANT).is_some_and(|at| now_ms - at <= DAY_MS);
+            (positions.plan(query.source, TENANT, now_ms, GRAPH_OVERLAP_MS), worked)
         };
-        let end = IngestionWindow::open_ended(start.since_ms, now_ms).until_ms;
+        // The newest part comes first, then what is missing before it, oldest first.
+        let newest = (IngestionWindow::open_ended(plan.since_ms, now_ms), plan.from_ms, now_ms);
+        let past = plan.unread.iter().map(|part| {
+            let window = IngestionWindow { since_ms: part.since_ms - GRAPH_OVERLAP_MS, until_ms: (part.until_ms + GRAPH_OVERLAP_MS).min(now_ms) };
+            (window, part.from_ms, part.until_ms)
+        });
         let mut windows = Vec::new();
-        let mut at = start.since_ms;
-        while at < end {
-            let until_ms = if end - at <= SLICE_MS + HOUR_MS { end } else { at + SLICE_MS };
-            windows.push(IngestionWindow { since_ms: at, until_ms });
-            at = until_ms;
+        for (whole, from_ms, end_ms) in std::iter::once(newest).chain(past) {
+            let mut at = whole.since_ms;
+            while at < whole.until_ms {
+                let until_ms = if whole.until_ms - at <= SLICE_MS + HOUR_MS { whole.until_ms } else { at + SLICE_MS };
+                windows.push((IngestionWindow { since_ms: at, until_ms }, from_ms, end_ms));
+                at = until_ms;
+            }
         }
         windows.reverse();
         let mut rows = Vec::new();
-        let mut read_through = None;
+        let mut covers: Vec<(i64, i64)> = Vec::new();
         let mut requests = 0;
-        while let Some(window) = windows.pop() {
+        while let Some((window, from_ms, end_ms)) = windows.pop() {
             match graph_pages(run, src, query, window, "", &mut requests).await {
                 Ok(Some(found)) => {
                     rows.extend(found);
-                    read_through = Some(window.until_ms.min(now_ms));
+                    covers.push((from_ms, window.until_ms.min(end_ms)));
                     if requests >= REQUESTS_PER_KIND && !windows.is_empty() {
                         run.incomplete.insert(source.clone(), ABSTAIN_CATCHING_UP);
                         break;
@@ -400,8 +422,8 @@ impl MandatoryMonitoringObserverState {
                 // Too many records for one window.
                 Ok(None) => match window.halves() {
                     Some((older, newer)) if requests < REQUESTS_PER_KIND => {
-                        windows.push(newer);
-                        windows.push(older);
+                        windows.push((newer, from_ms, end_ms));
+                        windows.push((older, from_ms, end_ms));
                     }
                     Some(_) => {
                         run.incomplete.insert(source.clone(), ABSTAIN_CATCHING_UP);
@@ -409,10 +431,10 @@ impl MandatoryMonitoringObserverState {
                     }
                     None => {
                         run.truncated.insert(source.clone());
-                        read_through = Some(window.until_ms.min(now_ms));
+                        covers.push((from_ms, window.until_ms.min(end_ms)));
                     }
                 },
-                Err(e) if read_through.is_none() => {
+                Err(e) if covers.is_empty() => {
                     let e = sanitize_error(&e);
                     if worked {
                         run.errors.insert(source, e.clone());
@@ -431,12 +453,10 @@ impl MandatoryMonitoringObserverState {
             ids.learn(&text(r, "/initiatedBy/user/userPrincipalName"), &text(r, "/initiatedBy/user/id"));
         }
         drop(ids);
-        if start.gap_too_long {
+        if plan.gap_too_long {
             run.incomplete.insert(source.clone(), ABSTAIN_GAP_TOO_LONG);
         }
-        if let Some(at) = read_through {
-            run.advances.push((source.clone(), String::from(TENANT), at));
-        }
+        run.covers.extend(covers.into_iter().map(|(from, to)| (source.clone(), String::from(TENANT), from, to)));
         run.ok.insert(source);
         let mut seen = BTreeSet::new();
         rows.retain(|r| {

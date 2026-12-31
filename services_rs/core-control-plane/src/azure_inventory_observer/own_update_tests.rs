@@ -253,6 +253,25 @@ fn another_job_counts_only_while_fdai_is_installed() {
 }
 
 #[test]
+fn an_installation_does_not_belong_to_an_update_of_the_fdai_before_it() {
+    let store = format!("/subscriptions/{SUB}/resourceGroups/rg-fdai/providers/Microsoft.Storage/storageAccounts/stexample");
+    let app = id_of("rg-fdai", "containerApps", "fdai-ca-core");
+    let mut one = update();
+    // The new FDAI has its database two hours after the update of the old one.
+    let new = Installed { span_ms: T0..=T0 + 180 * MINUTE, database_since_ms: T0 + 120 * MINUTE, ..installed_long_ago() };
+    let (stored, written) = (T0 + 100 * MINUTE, T0 + 125 * MINUTE);
+    one.log.extend(request(INSTALLER, "Microsoft.Storage/storageAccounts/write", &store, stored, "c-store"));
+    one.log.extend(request(INSTALLER, "Microsoft.App/containerApps/write", &app, written, "c-new"));
+    // A new app looks like this some seconds after it was created.
+    let started = json!({ "properties.provisioningState": { "previousValue": "InProgress", "newValue": "Succeeded" } });
+    one.rows = vec![change("Create", &store, stored + MINUTE, "c-store", json!({})), change("Update", &app, written + MINUTE, "c-new", started)];
+    let acts: Vec<Act> = one.log.iter().filter_map(Act::read).collect();
+    let log = Log { acts: &acts, installed: &new };
+    let works: Vec<Verdict> = candidates(&one.rows, &new, "db-host").iter().map(|found| log.judge(found, T0 + 240 * MINUTE, &|_| NEWER)).collect();
+    assert_eq!(works, [Verdict::Other, Verdict::Own(Work::Installation)], "the start of the app raises no alert, so it needs no work");
+}
+
+#[test]
 fn two_changes_that_are_stored_as_one_must_both_fit() {
     let mut one = update();
     let mut twin = one.rows[2].clone();

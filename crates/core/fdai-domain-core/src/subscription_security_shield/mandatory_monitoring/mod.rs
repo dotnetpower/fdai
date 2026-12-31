@@ -610,10 +610,8 @@ pub fn evaluate_mandatory_monitoring(
     let mut weekly_drift_apps = BTreeSet::new();
 
     // Section 1 (21 Activity Log controls) + Section 3 #3 (List key + RBAC correlation)
-    evaluate_mandatory_activity_log_rules(&input.arm_events, policy, &mut findings);
-
     // Extended tier: al-22..al-32, ex-12 (Activity Log) and ex-13..ex-15 (Entra directory audit)
-    evaluate_extended_activity_log_rules(&input.arm_events, policy, &mut findings);
+    evaluate_activity_events(&input.arm_events, policy, &mut findings);
     evaluate_entra_directory_rules(&input.entra_directory_events, policy, &mut findings);
 
     // Section 2 (3 periodic execution/query controls)
@@ -630,7 +628,10 @@ pub fn evaluate_mandatory_monitoring(
 
     // Before duplicates are merged: a late event would otherwise vanish in a newer, already judged one.
     if let Some(current) = &input.current_arm_event_keys {
-        findings.retain(|f| concerns_current_event(f, current));
+        let before = findings_before(&input.arm_events, current, policy);
+        findings.retain(|f| {
+            concerns_current_event(f, current) || before.as_ref().is_some_and(|before| is_made_by_late_event(f, before))
+        });
     }
 
     // Deterministic anti-over-alerting deduplication within policy.dedup_window_ms.
@@ -816,6 +817,48 @@ pub const LOG_SOURCE_CONTROLS: [&str; 10] = [
     "fdai.mon.ex-14",
     "fdai.mon.ex-15",
 ];
+
+fn evaluate_activity_events(events: &[MandatoryArmEvent], policy: &MandatoryMonitoringPolicy, out: &mut Vec<MandatoryControlFinding>) {
+    evaluate_mandatory_activity_log_rules(events, policy, out);
+    evaluate_extended_activity_log_rules(events, policy, out);
+}
+
+/// What the events that were judged before say without the current ones. `None` when every current event
+/// is newer, because then it cannot change what an earlier one meant.
+fn findings_before(
+    events: &[MandatoryArmEvent],
+    current: &BTreeSet<(i64, String, String)>,
+    policy: &MandatoryMonitoringPolicy,
+) -> Option<Vec<MandatoryControlFinding>> {
+    let is_current = |ev: &MandatoryArmEvent| {
+        let resource = ev.resource_id.trim().trim_end_matches('/').to_ascii_lowercase();
+        current.contains(&(ev.timestamp_ms, ev.caller.trim().to_ascii_lowercase(), resource))
+    };
+    let oldest = current.first()?.0;
+    let judged: Vec<MandatoryArmEvent> = events.iter().filter(|ev| !is_current(ev)).cloned().collect();
+    if judged.iter().all(|ev| ev.timestamp_ms < oldest) {
+        return None;
+    }
+    let mut before = Vec::new();
+    evaluate_activity_events(&judged, policy, &mut before);
+    Some(before)
+}
+
+/// Rules that count or join events look back from the newest one. When an older event is read later, a
+/// newer one that was judged already can turn out to be a part of something. Nobody was told of that.
+fn is_made_by_late_event(f: &MandatoryControlFinding, before: &[MandatoryControlFinding]) -> bool {
+    f.status == MandatoryEvaluationStatus::Violated
+        && !before.iter().any(|told| {
+            told.control_id == f.control_id
+                && told.status == f.status
+                && told.event_time_ms == f.event_time_ms
+                && told.priority <= f.priority
+                && told.target_resource.eq_ignore_ascii_case(&f.target_resource)
+                && told.actor.eq_ignore_ascii_case(&f.actor)
+                // A run of deletions that turns out to be longer completes its alert.
+                && (f.control_id != "fdai.mon.ex-12" || told.evidence == f.evidence)
+        })
+}
 
 /// Whether a finding is about an event under evaluation, not about one that was judged before.
 fn concerns_current_event(f: &MandatoryControlFinding, current: &BTreeSet<(i64, String, String)>) -> bool {

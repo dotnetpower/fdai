@@ -62,6 +62,11 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
             };
             with("FDAI를 예전 버전으로 되돌렸습니다", title, lead)
         }
+        "fdai_other_installation" => with(
+            "이 구독에 다른 FDAI가 설치되고 있습니다",
+            title,
+            lang.pick("우리 조직이 설치하는 것인지 아직 확인되지 않았습니다.", "Nobody confirmed yet that your organization installs it.").to_string(),
+        ),
         "service_health_outage" => named("Azure 서비스 장애", "Azure service issue", after(": ")?),
         "service_health_planned_maintenance" => named("Azure 예정된 점검", "Azure planned maintenance", after(": ")?),
         "service_health_advisory" => named("Azure 서비스 공지", "Azure health advisory", after(": ")?),
@@ -78,6 +83,14 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
 
 /// What a person does first when no rule names a fix.
 pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang) -> String {
+    if kind == "fdai_other_installation" {
+        return lang
+            .pick(
+                "우리가 한 설치면 소유자가 콘솔에서 확인하세요. 모르는 설치면 실행 계정의 사용을 막으세요.",
+                "If your organization installs it, an Owner confirms it in the Console. If you do not know it, block the account.",
+            )
+            .to_string();
+    }
     if let (Some(actor), MailLang::Ko) = (actor, lang) {
         return format!("{actor} 계정이 직접 한 작업인지 확인하세요. 아니면 계정 사용을 막고 대상 리소스를 점검하세요.");
     }

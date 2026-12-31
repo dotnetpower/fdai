@@ -19,13 +19,18 @@
 //! When the same account puts an older signed version back, that is told as one high alert with both versions,
 //! whether an update ran or not. When a version is unknown, the change is told as always.
 //!
+//! An update needs an FDAI that runs already. So the jobs of an older FDAI in the same resource group say
+//! nothing about an installation after them.
+//!
 //! The updater leaves no note for this. A note that this account writes would prove no more than the log
 //! does. The log shows an act some minutes late, so a change that fits is held for up to ten minutes.
 
 use super::delta_changes::{deterministic_arg_change_node_id, parse_arg_delta_change_rows_bounded};
 use super::own_setup::{self, INSTALLATION};
 use super::*;
+use crate::azure_log_observer::defender_protection::{prove, ProtectionWrite};
 use crate::azure_log_observer::install_roles::{installed, Installed};
+use crate::azure_log_observer::install_steps::{LONGEST_UPDATE_MS, UPDATE_JOBS};
 use crate::mandatory_monitoring_observer::activity_log_direct::{read_events_between, DirectReadTarget};
 use crate::mandatory_monitoring_observer::collectors::format_iso_utc;
 use crate::mandatory_monitoring_observer::telemetry_source::SourceFuture;
@@ -37,15 +42,13 @@ use std::sync::{Mutex, PoisonError};
 
 pub(super) const ALERT_KIND: &str = "fdai_installation_update";
 pub(super) const RETURN_KIND: &str = "fdai_installation_downgrade";
-/// Names in `update-console-azure.sh` and `lib/pull-check.sh`.
-const PULL_JOB: &str = "caj-fdai-update-pull";
-const MIGRATION_JOB: &str = "caj-fdai-update-migrate";
+const PULL_JOB: &str = UPDATE_JOBS[0];
+const MIGRATION_JOB: &str = UPDATE_JOBS[1];
 const JOB_WRITE: &str = "microsoft.app/jobs/write";
 const JOB_DELETE: &str = "microsoft.app/jobs/delete";
 const APP_WRITE: &str = "microsoft.app/containerapps/write";
 const SETTING: &str = "properties.template.containers[0].env[";
 const DATABASE_SETTING: &str = "FDAI_DATABASE_HOST";
-const LONGEST_UPDATE_MS: i64 = 3 * 60 * 60_000;
 /// The apps that go back to an older version within this time share one alert.
 const LONGEST_RETURN_MS: i64 = 30 * 60_000;
 /// The log is late. This must stay shorter than the overlap of two reads of the changes.
@@ -361,7 +364,7 @@ impl Log<'_> {
     /// The last creation of one of the two jobs of an update at most three hours before.
     fn update_start(&self, names: &[&str], at_ms: i64) -> Option<&Act> {
         let path = |name: &str| format!("{}/providers/microsoft.app/jobs/{name}", self.installed.group);
-        let start = |name: &&str| self.last_start(JOB_WRITE, &path(name), (at_ms - LONGEST_UPDATE_MS, at_ms + CLOCK_MS));
+        let start = |name: &&str| self.last_start(JOB_WRITE, &path(name), ((at_ms - LONGEST_UPDATE_MS).max(self.installed.database_since_ms + 1), at_ms + CLOCK_MS));
         names.iter().filter_map(start).filter(|act| act.by == self.installed.by && self.made_new(act)).max_by_key(|act| act.at_ms)
     }
 
@@ -438,7 +441,7 @@ impl Log<'_> {
             let since = (change.at_ms - LONGEST_UPDATE_MS, now_ms.max(change.at_ms));
             return if self.others_touched(&change.path, since) { Verdict::Other } else { not_yet };
         };
-        let before = (deleted.at_ms - LONGEST_UPDATE_MS, deleted.at_ms);
+        let before = ((deleted.at_ms - LONGEST_UPDATE_MS).max(self.installed.database_since_ms + 1), deleted.at_ms);
         let Some(made) = self.last_start(JOB_WRITE, &change.path, before) else {
             return if self.others_touched(&change.path, before) { Verdict::Other } else { not_yet };
         };
@@ -523,10 +526,15 @@ async fn read_log((base, token): (&str, &str), group: &str, from_ms: i64, now_ms
     let get = |path: String| -> SourceFuture<'_, Value> {
         Box::pin(async move { send_arm_json(Method::GET, &format!("{base}{path}"), token, None).await })
     };
-    let mut acts = Vec::new();
-    let mut keep = |item: &Value| acts.extend(Act::read(item));
+    let (mut acts, mut writes) = (Vec::new(), Vec::new());
+    let mut keep = |item: &Value| {
+        writes.extend(ProtectionWrite::read(item));
+        acts.extend(Act::read(item).map(|act| (act, ProtectionWrite::read(item))));
+    };
     read_events_between(&get, &target, (from_ms, now_ms), CALL_LIMIT, tokio::time::Instant::now() + READ_LIMIT, &mut keep).await?;
-    Ok(acts)
+    // Microsoft Defender for Cloud protects a new AI account by itself. That is no touch of somebody else.
+    prove(&get, &writes).await;
+    Ok(acts.into_iter().filter(|(_, write)| !write.as_ref().is_some_and(ProtectionWrite::is_proven)).map(|(act, _)| act).collect())
 }
 
 async fn check_image(identity: &str, (host, repository, image): &Image) -> Proof {

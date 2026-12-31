@@ -41,6 +41,8 @@ pub struct AttackStageChain {
     /// The act that completed the chain.
     pub completed_at_ms: i64,
     pub completed_on: String,
+    /// The newest act of this actor that belongs to it.
+    pub last_act_ms: i64,
     /// The first act of each stage, in time order.
     pub steps: Vec<(AttackStage, MandatoryArmEvent)>,
 }
@@ -84,7 +86,9 @@ pub fn attack_stage_of(operation: &str) -> Option<AttackStage> {
     }
 }
 
-/// Finds the latest complete chain of each actor. Failed acts and approved automation do not count.
+/// Finds the latest complete chain of each actor. What the same actor did more than an hour apart is looked
+/// at on its own, because the past can be read after the present. Failed acts and approved automation do
+/// not count.
 #[must_use]
 pub fn find_attack_stage_chains(
     events: &[MandatoryArmEvent],
@@ -109,34 +113,37 @@ pub fn find_attack_stage_chains(
     let mut chains = Vec::new();
     for mut acts in by_actor.into_values() {
         acts.sort_by_key(|(_, event)| event.timestamp_ms);
-        for (index, (_, last)) in acts.iter().enumerate().rev() {
-            let start = last.timestamp_ms.saturating_sub(ATTACK_CHAIN_WINDOW_MS);
-            let mut first: BTreeMap<AttackStage, &MandatoryArmEvent> = BTreeMap::new();
-            for (stage, event) in &acts[..=index] {
-                if event.timestamp_ms >= start {
-                    first.entry(*stage).or_insert(event);
-                }
-            }
-            if first.len() < 3 {
-                continue;
-            }
-            let mut steps: Vec<_> =
-                first.into_iter().map(|(stage, event)| (stage, event.clone())).collect();
-            steps.sort_by_key(|(_, event)| event.timestamp_ms);
-            // The chain is complete at the last of the first acts; later repeats do not renew it.
-            if let Some((_, done)) = steps.last().cloned() {
-                chains.push(AttackStageChain {
-                    actor: done.caller.trim().to_string(),
-                    subscription_id: done.subscription_id.trim().to_string(),
-                    completed_at_ms: done.timestamp_ms,
-                    completed_on: done.resource_id.trim().to_string(),
-                    steps,
-                });
-            }
-            break;
-        }
+        let parts = acts.chunk_by(|(_, a), (_, b)| b.timestamp_ms.saturating_sub(a.timestamp_ms) <= ATTACK_CHAIN_WINDOW_MS);
+        chains.extend(parts.filter_map(latest_chain));
     }
     chains
+}
+
+/// The latest chain in the acts of one actor, which are in time order.
+fn latest_chain(acts: &[(AttackStage, &MandatoryArmEvent)]) -> Option<AttackStageChain> {
+    let last_act_ms = acts.last()?.1.timestamp_ms;
+    acts.iter().enumerate().rev().find_map(|(index, (_, last))| {
+        let start = last.timestamp_ms.saturating_sub(ATTACK_CHAIN_WINDOW_MS);
+        let mut first: BTreeMap<AttackStage, &MandatoryArmEvent> = BTreeMap::new();
+        for (stage, event) in acts[..=index].iter().filter(|(_, event)| event.timestamp_ms >= start) {
+            first.entry(*stage).or_insert(event);
+        }
+        if first.len() < 3 {
+            return None;
+        }
+        let mut steps: Vec<_> = first.into_iter().map(|(stage, event)| (stage, event.clone())).collect();
+        steps.sort_by_key(|(_, event)| event.timestamp_ms);
+        // The chain is complete at the last of the first acts; later repeats do not renew it.
+        let done = steps.last()?.1.clone();
+        Some(AttackStageChain {
+            actor: done.caller.trim().to_string(),
+            subscription_id: done.subscription_id.trim().to_string(),
+            completed_at_ms: done.timestamp_ms,
+            completed_on: done.resource_id.trim().to_string(),
+            last_act_ms,
+            steps,
+        })
+    })
 }
 
 #[cfg(test)]
@@ -216,6 +223,19 @@ mod tests {
         let mut events = vec![act(0, "actor-a", GRANT), act(5, "actor-a", WIPE), act(10, "actor-a", KEYS)];
         let first = find(&events);
         events.push(act(15, "actor-a", KEYS));
-        assert_eq!(find(&events), first);
+        let later = find(&events);
+        assert_eq!((later.len(), later[0].completed_at_ms, &later[0].steps), (1, first[0].completed_at_ms, &first[0].steps));
+        assert_eq!(later[0].last_act_ms, 15 * MINUTE);
+    }
+
+    #[test]
+    fn a_chain_of_another_day_is_found_next_to_the_latest_one() {
+        let day = 24 * 60;
+        let events: Vec<_> = [0, day]
+            .iter()
+            .flat_map(|d| [act(*d, "actor-a", GRANT), act(d + 5, "actor-a", WIPE), act(d + 10, "actor-a", KEYS)])
+            .collect();
+        let done: Vec<i64> = find(&events).iter().map(|c| c.completed_at_ms / MINUTE).collect();
+        assert_eq!(done, [10, day + 10]);
     }
 }
