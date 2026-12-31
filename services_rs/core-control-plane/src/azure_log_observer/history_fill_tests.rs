@@ -5,6 +5,7 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use super::*;
+use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use crate::test_database::{with_test_database, TestDatabase};
 use std::sync::atomic::AtomicUsize;
 
@@ -15,9 +16,19 @@ fn hours(value: i64) -> i64 {
 }
 
 #[test]
-fn a_gap_is_cut_at_midnight_and_the_newest_day_comes_first() {
-    let parts = days_of(&[(hours(20), hours(50)), (hours(60), hours(61)), (hours(70), hours(70) + 1_000)]);
-    assert_eq!(parts, [(hours(60), hours(61)), (hours(48), hours(50)), (hours(24), hours(48)), (hours(20), hours(24))]);
+fn a_busy_gap_is_cut_every_six_hours_and_the_newest_part_comes_first() {
+    let gaps = [(hours(20), hours(32)), (hours(60), hours(61)), (hours(70), hours(70) + 1_000)];
+    let parts = parts_of(&gaps, |_| false);
+    assert_eq!(parts, [(hours(60), hours(61)), (hours(30), hours(32)), (hours(24), hours(30)), (hours(20), hours(24))]);
+    assert_eq!(parts_of(&gaps, |_| true), [(hours(60), hours(61)), (hours(24), hours(32)), (hours(20), hours(24))]);
+}
+
+#[test]
+fn a_time_is_quiet_when_its_age_has_few_events() {
+    let ages = [(7, 20_000.0), (30, 50.0), (90, 9_000.0)].map(|(days, events_a_day)| Age { days, events_a_day, rows_a_day: 0.0 }).to_vec();
+    let check = Check { ages, ..Check::default() };
+    assert_eq!([3, 7, 8, 30, 31, 91].map(|days| check.is_quiet(days * DAY_MS)), [false, false, true, true, false, false]);
+    assert!(!Check::default().is_quiet(0), "without a check nothing is known");
 }
 
 #[test]
@@ -58,10 +69,22 @@ struct Log {
     denied: &'static str,
     fails: AtomicUsize,
     requests: AtomicUsize,
+    /// Events of one page, or zero for all.
+    page_size: usize,
+    /// Requests that run now, for each subscription, and the most at once for one and for all.
+    open: std::sync::Mutex<(BTreeMap<String, usize>, usize, usize)>,
+    graph_requests: AtomicUsize,
+    /// The subscription of every request, in order.
+    asked: std::sync::Mutex<Vec<(String, std::time::Instant)>>,
     /// Every request takes this long.
     takes: Duration,
     /// How long one part may take, or zero for a minute.
     limit: Duration,
+    /// The least time between two requests for one subscription.
+    between: Duration,
+    /// Azure refuses more than this in one tenth of a second for a subscription. Zero is no limit.
+    allowed: usize,
+    refused: AtomicUsize,
 }
 
 impl Log {
@@ -79,13 +102,48 @@ impl Log {
         let value: Vec<Value> = of
             .filter(|event| (from..=to).contains(&event["eventTimestamp"].as_str().and_then(parse_iso8601_utc_ms).expect("time")))
             .collect();
-        Ok(json!({ "value": value }))
+        if self.page_size == 0 {
+            return Ok(json!({ "value": value }));
+        }
+        let skip: usize = path.split("&$skipToken=").nth(1).map_or(0, |raw| raw.parse().expect("number"));
+        let base = path.split("&$skipToken=").next().expect("path");
+        let rest = value.len().saturating_sub(skip + self.page_size);
+        let page: Vec<Value> = value.into_iter().skip(skip).take(self.page_size).collect();
+        let next = (rest > 0).then(|| format!("{ARM_BASE_URL}{base}&$skipToken={}", skip + self.page_size));
+        Ok(json!({ "value": page, "nextLink": next }))
+    }
+
+    /// Like [`Self::page`], and notes how many requests run at the same time.
+    async fn timed_page(&self, path: &str) -> Result<Value, String> {
+        let sub = path.split('/').nth(2).expect("subscription").to_string();
+        let is_refused = {
+            let mut asked = self.asked.lock().expect("lock");
+            asked.push((sub.clone(), std::time::Instant::now()));
+            let lately = asked.iter().filter(|(of, at)| *of == sub && at.elapsed() < Duration::from_millis(100)).count();
+            self.allowed > 0 && lately > self.allowed
+        };
+        if is_refused {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            return Err(String::from("http 429: ActivityLogSubscriptionThrottledError"));
+        }
+        {
+            let mut open = self.open.lock().expect("lock");
+            let of = open.0.entry(sub.clone()).or_default();
+            *of += 1;
+            let of = *of;
+            open.1 = open.1.max(of);
+            open.2 = open.2.max(open.0.values().sum());
+        }
+        tokio::time::sleep(self.takes).await;
+        *self.open.lock().expect("lock").0.entry(sub).or_default() -= 1;
+        self.page(path)
     }
 
     async fn fill(&self, db: &TestDatabase, subs: &[&str], request: &str, is_stopped: &AtomicBool) -> Status {
-        let page = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { tokio::time::sleep(self.takes).await; self.page(&path) }) };
+        let page = |path: String| -> SourceFuture<'_, Value> { Box::pin(async move { self.timed_page(&path).await }) };
         let graph = |body: Value| -> SourceFuture<'_, Value> {
             Box::pin(async move {
+                self.graph_requests.fetch_add(1, Ordering::SeqCst);
                 assert!(body["query"].as_str().is_some_and(|query| query.starts_with("resourcechanges")));
                 Ok(json!({ "data": [{ "cid": "c-w-changed", "names": ["properties.provisioningState", "properties.securityRules"], "power": "",
                     "rid": format!("/subscriptions/sub-a/resourceGroups/RG/providers/{NSG}/w-changed") }] }))
@@ -95,7 +153,13 @@ impl Log {
         let targets = subs.iter().map(|id| ((*id).to_string(), read_target(id, &groups))).collect();
         let request = Request { id: String::from(request), days: 7, action: String::from("start") };
         let before = status(db).await;
-        fill(&db.cfg, Azure { page: &page, graph: &graph }, targets, &request, before, is_stopped, (Duration::ZERO, if self.limit.is_zero() { Duration::from_secs(60) } else { self.limit })).await.expect("filled");
+        let pace = Pace {
+            between_requests: self.between,
+            after_refusal: self.between * 5,
+            after_failure: Duration::ZERO,
+            part_limit: if self.limit.is_zero() { Duration::from_secs(60) } else { self.limit },
+        };
+        fill(&db.cfg, Azure { page: &page, graph: &graph }, targets, &request, before, is_stopped, pace).await.expect("filled");
         status(db).await
     }
 }
@@ -196,20 +260,107 @@ async fn one_refused_subscription_stops_no_other_and_a_stop_goes_on_later() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
-async fn a_busy_day_is_stored_piece_by_piece() {
+async fn a_busy_part_is_read_page_by_page_and_only_once() {
+    with_test_database(|db| async move {
+        let write = format!("{NSG}/write");
+        let mut log = Log {
+            // Three events in each hour of two days, so a part has 18.
+            events: (0..144).map(|at| ("sub-a", event("sub-a", &format!("w{at}"), &write, "Succeeded", 24 + at / 3))).collect(),
+            page_size: 1,
+            ..Log::default()
+        };
+        // One hour has more than the 25 pages of a normal read.
+        for at in 0..40 {
+            log.events.push(("sub-a", event("sub-a", &format!("v{at}"), &write, "Succeeded", 30)));
+        }
+        let done = log.fill(&db, &["sub-a"], "one", &AtomicBool::new(false)).await;
+        let of = &done.subscriptions["sub-a"];
+        assert_eq!((of.state.as_str(), of.added, of.events, of.filled_ms), ("done", 184, 184, of.total_ms));
+        // One request for each event, and one for each part without any.
+        assert!(of.requests < 184 + 30 && of.requests == log.requests.load(Ordering::SeqCst) as u64, "{of:?}");
+        assert!(log.open.lock().expect("lock").1 <= PARTS_AT_ONCE);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_part_that_takes_too_long_is_cut_in_half() {
     with_test_database(|db| async move {
         let write = format!("{NSG}/write");
         let log = Log {
-            events: (24..72).map(|ago| ("sub-a", event("sub-a", &format!("w{ago}"), &write, "Succeeded", ago))).collect(),
-            // A day is read in four requests, and only about two of them end in time.
-            takes: Duration::from_millis(100),
-            limit: Duration::from_millis(250),
+            events: (0..24).map(|at| ("sub-a", event("sub-a", &format!("w{at}"), &write, "Succeeded", 24 + at))).collect(),
+            page_size: 1,
+            takes: Duration::from_millis(60),
+            limit: Duration::from_millis(200),
             ..Log::default()
         };
         let done = log.fill(&db, &["sub-a"], "one", &AtomicBool::new(false)).await;
         let of = &done.subscriptions["sub-a"];
-        assert_eq!((of.state.as_str(), of.added, of.filled_ms), ("done", 48, of.total_ms));
-        assert_eq!(db.scalar("SELECT count(*)::text FROM inventory_observation_journal").await, "48");
+        assert_eq!((of.state.as_str(), of.added, of.filled_ms), ("done", 24, of.total_ms));
+        assert_eq!(db.scalar("SELECT count(*)::text FROM inventory_observation_journal").await, "24");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn sixty_subscriptions_never_ask_too_much_at_once() {
+    with_test_database(|db| async move {
+        let write = format!("{NSG}/write");
+        let ids: Vec<&'static str> = (0..60).map(|at| &*Box::leak(format!("sub-{at:02}").into_boxed_str())).collect();
+        let log = Log {
+            events: ids.iter().map(|id| (*id, event(id, &format!("w-{id}"), &write, "Succeeded", 30))).collect(),
+            takes: Duration::from_millis(5),
+            // Azure is busy now and then.
+            fails: AtomicUsize::new(2),
+            ..Log::default()
+        };
+        let done = log.fill(&db, &ids, "one", &AtomicBool::new(false)).await;
+        assert_eq!(done.subscriptions.values().filter(|of| of.state == "done" && of.added == 1).count(), 60);
+        let (_, of_one, of_all) = *log.open.lock().expect("lock");
+        assert!(of_one <= PARTS_AT_ONCE && of_all <= PARTS_AT_ONCE * AT_ONCE, "{of_one} {of_all}");
+        assert_eq!(log.graph_requests.load(Ordering::SeqCst), 60, "one question for each day with a change");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_fill_stays_below_the_limit_of_azure_and_waits_when_it_is_reached() {
+    with_test_database(|db| async move {
+        let write = format!("{NSG}/write");
+        let events_of = |sub: &'static str| (0..60).map(|at| (sub, event(sub, &format!("{sub}-{at}"), &write, "Succeeded", 30))).collect();
+        let log = Log { events: events_of("sub-a"), page_size: 1, between: Duration::from_millis(20), allowed: 8, ..Log::default() };
+        let done = log.fill(&db, &["sub-a"], "one", &AtomicBool::new(false)).await;
+        assert_eq!((done.subscriptions["sub-a"].added, log.refused.load(Ordering::SeqCst)), (60, 0));
+        // Someone else uses most of what Azure allows.
+        let log = Log { events: events_of("sub-b"), page_size: 1, between: Duration::from_millis(20), allowed: 3, ..Log::default() };
+        let done = log.fill(&db, &["sub-b"], "two", &AtomicBool::new(false)).await;
+        let of = &done.subscriptions["sub-b"];
+        assert_eq!((of.state.as_str(), of.added, of.filled_ms), ("done", 60, of.total_ms), "{of:?}");
+        assert!(log.refused.load(Ordering::SeqCst) > 0);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_slow_subscription_never_holds_up_the_others() {
+    with_test_database(|db| async move {
+        let write = format!("{NSG}/write");
+        let log = Log {
+            events: (0..400).map(|at| ("slow", event("slow", &format!("w{at}"), &write, "Succeeded", 30))).collect(),
+            page_size: 1,
+            takes: Duration::from_millis(20),
+            ..Log::default()
+        };
+        let done = log.fill(&db, &["quick", "slow"], "one", &AtomicBool::new(false)).await;
+        assert!(done.subscriptions.values().all(|of| of.state == "done"), "{done:?}");
+        let asked = log.asked.lock().expect("lock");
+        let last = |sub: &str| asked.iter().rposition(|(of, _)| of == sub).expect("asked");
+        // The slow one is still in its last week when the quick one has all of its time.
+        assert!(last("quick") + 100 < last("slow"), "{} {}", last("quick"), last("slow"));
     })
     .await;
 }
@@ -220,7 +371,11 @@ async fn the_check_says_what_can_be_read_and_how_much() {
     with_test_database(|db| async move {
         let write = format!("{NSG}/write");
         let log = Log {
-            events: (0..6).map(|at| ("sub-a", event("sub-a", "w", &write, if at < 3 { "Succeeded" } else { "Started" }, 24 + at))).collect(),
+            // Two events an hour in the last week and one before, and every second one is a completed change.
+            events: (0..90 * 24)
+                .flat_map(|at| [at, at].into_iter().take(if at < 7 * 24 { 2 } else { 1 }).enumerate())
+                .map(|(nth, at)| ("sub-a", event("sub-a", "w", &write, if (at + nth as i64) % 2 == 0 { "Succeeded" } else { "Started" }, at)))
+                .collect(),
             denied: "sub-b",
             ..Log::default()
         };
@@ -231,8 +386,11 @@ async fn the_check_says_what_can_be_read_and_how_much() {
         let checks = asked(&db.cfg).await.expect("read").checks;
         assert!(!checks.is_running && checks.asked_ms == 5);
         let a = &checks.subscriptions["sub-a"];
-        // One of three days has events: up to six in six hours are 24 a day, so 8 on average.
-        assert!(a.state == "ok" && (6.0..=8.0).contains(&a.events_a_day) && a.rows_a_day <= a.events_a_day / 2.0 + 1.0, "{a:?}");
+        let ages: Vec<_> = a.ages.iter().map(|age| (age.days, age.events_a_day as i64)).collect();
+        assert!(a.state == "ok" && ages.iter().map(|age| age.0).eq(ROUNDS), "{a:?}");
+        // The test log has an event at both ends of a sample, so it counts slightly more.
+        assert!((44..=57).contains(&ages[0].1) && (22..=28).contains(&ages[1].1) && (22..=28).contains(&ages[2].1), "{a:?}");
+        assert!((0.4..=0.6).contains(&(a.rows_a_day / a.events_a_day)), "{a:?}");
         assert_eq!((checks.subscriptions["sub-b"].state.as_str(), checks.subscriptions["sub-b"].events_a_day), ("denied", 0.0));
     })
     .await;

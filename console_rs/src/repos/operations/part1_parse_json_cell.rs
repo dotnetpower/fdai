@@ -1384,7 +1384,7 @@ pub async fn fetch_incidents_filtered_scoped(
                          ORDER BY updated_at DESC LIMIT 500";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let sub_lookup_sql = "SELECT DISTINCT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) \
-                          FROM ontology_resource WHERE object_type = 'Resource' LIMIT 40";
+                          FROM ontology_resource WHERE object_type = 'Resource' LIMIT 1000";
 
     let (Ok(res), local_inc_res, local_int_res, scope_res, sub_lookup_res) = tokio::join!(
         db.query_single_readonly(&sql),

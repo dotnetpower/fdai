@@ -8,12 +8,15 @@
     const HIST_DAY = 86400000;
     const HIST_DAYS = 90;
     const HIST_PERIODS = [[7, ["지난 1주", "Last week"]], [30, ["지난 1개월", "Last month"]], [90, ["지난 3개월", "Last 3 months"]]];
-    /** One page of the Activity Log holds this many events, and a read is cut into parts of six hours. */
-    const HIST_PAGE_EVENTS = 200;
-    const HIST_READS_A_DAY = 4;
-    const HIST_ROW_KB = 2.4;
-    /** So many subscriptions are read at the same time. */
+    /** One page of the Activity Log holds about this many events. A quiet day is one part, and a busy one has four. */
+    const HIST_PAGE_EVENTS = 150;
+    const HIST_QUIET_EVENTS = 3000;
+    const HIST_ROW_KB = 2.6;
+    /** So many subscriptions are read at the same time, and so many parts of each. */
     const HIST_AT_ONCE = 4;
+    const HIST_PARTS_AT_ONCE = 2;
+    /** Azure limits how often one subscription can be read, so there is a second between two requests. */
+    const HIST_SECONDS_A_READ = 1;
     const HIST_LONG_SECONDS = 3600;
 
     const HIST_KIND_TEXT = {
@@ -53,16 +56,36 @@
         sum.subs += 1;
         sum.missingMs += missing;
         if (!sub.check) { sum.unknown += 1; return; }
-        const dayCount = missing / HIST_DAY;
-        const reads = dayCount * Math.max(HIST_READS_A_DAY, sub.check.events_a_day / HIST_PAGE_EVENTS + HIST_READS_A_DAY / 2);
-        const seconds = reads * sub.check.ms_per_request / 1000;
+        let [reads, newer] = [0, 0];
+        // Old days often have a different number of changes than new ones, so each age counts for itself.
+        (sub.check.ages?.length ? sub.check.ages : [{ ...sub.check, days }]).filter((age) => age.days <= days).forEach((age) => {
+          const upTo = Number(sub.missing_ms[age.days]) || 0;
+          const dayCount = Math.max(0, upTo - newer) / HIST_DAY;
+          newer = upTo;
+          const partsADay = age.events_a_day < HIST_QUIET_EVENTS ? 1 : 4;
+          reads += dayCount * Math.max(partsADay, age.events_a_day / HIST_PAGE_EVENTS + partsADay / 2);
+          sum.rows += dayCount * age.rows_a_day;
+        });
+        const seconds = reads * Math.max(HIST_SECONDS_A_READ, sub.check.ms_per_request / 1000 / HIST_PARTS_AT_ONCE);
         longest = Math.max(longest, seconds);
         sum.seconds += seconds;
-        sum.rows += dayCount * sub.check.rows_a_day;
       });
       sum.seconds = Math.max(longest, sum.seconds / HIST_AT_ONCE);
       sum.mb = sum.rows * HIST_ROW_KB / 1024;
       return sum;
+    }
+
+    /** How long a run still takes. What the filled part needed corrects an estimate that is too low. */
+    function histTimeLeft(subs, days) {
+      let [longest, sum] = [0, 0];
+      subs.filter((s) => s.progress?.state === "running" || s.progress?.state === "waiting").forEach((sub) => {
+        const { filled_ms: filled = 0, total_ms: total = 0, requests = 0 } = sub.progress;
+        const measured = filled >= total * 0.05 && filled ? requests * HIST_SECONDS_A_READ * Math.max(0, total - filled) / filled : 0;
+        const seconds = Math.max(histEstimate([sub], days).seconds, measured);
+        longest = Math.max(longest, seconds);
+        sum += seconds;
+      });
+      return Math.max(longest, sum / HIST_AT_ONCE);
     }
 
     /** The longest period that ends within an hour and adds something. 0 when nothing is missing. */
@@ -335,6 +358,7 @@
         const isSilent = run.state === "asked" && data.now_ms - (run.asked_ms || 0) > 60000;
         days = run.days;
         const bar = domEl("i");
+        const timeLeft = histTimeLeft(subs, days);
         bar.style.width = `${run.state === "asked" ? 0 : p.percent}%`;
         body.append(
           domEl("div", { className: "hist-bar", attrs: { role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(run.state === "asked" ? 0 : p.percent), "aria-label": opsTx("기록 채우기 진행", "Progress of the fill") } }, bar),
@@ -342,7 +366,7 @@
             ? opsTx("수집 프로그램이 아직 요청을 받지 않았습니다. 설정의 자가 진단에서 수집 프로그램이 실행 중인지 확인하세요.", "The collector has not taken the request yet. Check on the diagnostics screen whether it is running.")
             : run.state === "asked" ? opsTx("곧 시작합니다.", "It starts in a moment.")
               : run.state === "stopping" ? opsTx("읽던 것까지만 저장하고 멈춥니다.", "It stops after the part that is being read.")
-              : opsTx(`지난 ${days}일의 빈 기간 중 ${p.percent}%를 채웠고 변경 ${histCount(p.added)}건을 추가했습니다. 이 화면을 닫거나 FDAI를 다시 시작해도 이어서 진행합니다.`, `${p.percent}% of the missing time in the last ${days} days is filled, and ${histCount(p.added)} changes were added. It goes on when you close this page or restart FDAI.`) }),
+              : opsTx(`지난 ${days}일의 빈 기간 중 ${p.percent}%를 채웠고 변경 ${histCount(p.added)}건을 추가했습니다.${timeLeft ? ` 남은 시간은 ${histTimeText(timeLeft)[0]}입니다.` : ""} 이 화면을 닫거나 FDAI를 다시 시작해도 이어서 진행합니다.`, `${p.percent}% of the missing time in the last ${days} days is filled, and ${histCount(p.added)} changes were added.${timeLeft ? ` ${histTimeText(timeLeft)[1].replace(/^./, (c) => c.toUpperCase())} left.` : ""} It goes on when you close this page or restart FDAI.`) }),
           run.state === "stopping" ? "" : parts.button({ label: opsTx("멈추기", "Stop"), onClick: () => histAsk("stop") })
         );
       } else {
@@ -383,8 +407,8 @@
           const e = histEstimate(subs, days);
           body.append(group,
             domEl("p", { className: "hist-say", text: opsTx(
-              `구독 ${e.subs}개의 빈 기간을 Azure 활동 로그로 채웁니다. 읽기만 하며, 지난 일로 알림을 보내지 않습니다. 변경이 많았던 날은 예상보다 오래 걸립니다.${e.blocked ? ` 구독 ${e.blocked}개는 읽을 수 없어 빠집니다.` : ""}`,
-              `The missing time of ${e.subs} ${e.subs === 1 ? "subscription" : "subscriptions"} is filled from the Azure activity log. It only reads, and sends no alert for the past. Days with many changes take longer than estimated.${e.blocked ? ` ${e.blocked} that cannot be read ${e.blocked === 1 ? "is" : "are"} left out.` : ""}`) }),
+              `구독 ${e.subs}개의 빈 기간을 Azure 활동 로그로 채웁니다. 읽기만 하며, 지난 일로 알림을 보내지 않습니다. 예상 시간은 일부 기록만 읽고 셈한 값이라 실제와 두 배쯤 다를 수 있습니다.${e.blocked ? ` 구독 ${e.blocked}개는 읽을 수 없어 빠집니다.` : ""}`,
+              `The missing time of ${e.subs} ${e.subs === 1 ? "subscription" : "subscriptions"} is filled from the Azure activity log. It only reads, and sends no alert for the past. The time is estimated from a few samples, so the real one can differ by a factor of two.${e.blocked ? ` ${e.blocked} that cannot be read ${e.blocked === 1 ? "is" : "are"} left out.` : ""}`) }),
             parts.button({ label: opsTx(`${histSay(HIST_PERIODS.find((x) => x[0] === days)[1])} 채우기`, `Fill the ${histSay(HIST_PERIODS.find((x) => x[0] === days)[1]).toLowerCase()}`), kind: "main", onClick: () => histAsk("start", { days }) }));
         }
       }

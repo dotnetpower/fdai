@@ -27,7 +27,10 @@ const MOVING_INTERVAL: Duration = Duration::from_secs(5);
 const MOVING_FOR: Duration = Duration::from_secs(180);
 const LONGEST_PAUSE: Duration = Duration::from_secs(120);
 /// Each page beyond the first asks for this much more time between two reads.
-const PAUSE_PER_PAGE: Duration = Duration::from_secs(5);
+/// Azure allows 15 questions within 5 seconds, and the deep lane asks at the same time.
+const PAUSE_PER_PAGE: Duration = Duration::from_secs(2);
+/// Up to so many pages the faster pace of a moving resource stays far below that limit.
+const PAGES_WHILE_MOVING: usize = 3;
 const SECOND_READ_AFTER: Duration = Duration::from_secs(2);
 const MAX_DIRECT_READS: usize = 30;
 const DIRECT_READS_AT_ONCE: usize = 6;
@@ -205,7 +208,7 @@ impl SeenStates {
     /// The time from the start of one read to the start of the next one.
     fn pause(&self, pages: usize) -> Duration {
         let moving = self.moving_since.values().any(|since| since.elapsed() < MOVING_FOR);
-        if moving && pages <= 1 {
+        if moving && pages <= PAGES_WHILE_MOVING {
             return MOVING_INTERVAL;
         }
         let more = u32::try_from(pages.saturating_sub(1)).unwrap_or(u32::MAX);
@@ -634,3 +637,7 @@ pub(super) async fn tell_resource_state(client: &mut PgWireClient, id: &str, neu
 #[cfg(test)]
 #[path = "state_watch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "state_load_tests.rs"]
+mod load_tests;

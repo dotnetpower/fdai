@@ -10,7 +10,7 @@ const vm = require("node:vm");
 
 const script = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/23-change-history.js"), "utf8");
 const logic = script.match(/\/\/ <fdai-ops-history-logic>([\s\S]*?)\/\/ <\/fdai-ops-history-logic>/)[1];
-const hist = vm.runInNewContext(`(() => {${logic}\nreturn { histDays, histEstimate, histSuggest, histSpanText, histReason, histProgress, histWhat };})()`);
+const hist = vm.runInNewContext(`(() => {${logic}\nreturn { histDays, histEstimate, histTimeLeft, histSuggest, histSpanText, histReason, histProgress, histWhat };})()`);
 
 const DAY = 86400000;
 const NOW = 1_800_000_000_000;
@@ -48,6 +48,27 @@ test("many subscriptions take longer than one, and never less than the largest",
   const one = hist.histEstimate([sub()], 30).seconds;
   assert.equal(hist.histEstimate([sub(), sub()], 30).seconds, one, "two are read side by side");
   assert.ok(Math.abs(hist.histEstimate(Array.from({ length: 40 }, () => sub()), 30).seconds - one * 10) < 1e-6);
+});
+
+test("every age counts with its own number of changes", () => {
+  const ages = [{ days: 7, events_a_day: 15000, rows_a_day: 1000 }, { days: 30, events_a_day: 1500, rows_a_day: 100 }, { days: 90, events_a_day: 0, rows_a_day: 0 }];
+  const of = (days) => hist.histEstimate([sub({ check: ok({ ages, ms_per_request: 1000 }) })], days);
+  same([of(7).rows, of(30).rows, of(90).rows], [7000, 9300, 9300]);
+  // 102, 10.5 and 1 requests a day, one a second.
+  same([of(7).seconds, of(30).seconds, of(90).seconds], [714, 955.5, 1015.5]);
+  assert.equal(hist.histEstimate([sub({ check: ok({ ages, ms_per_request: 4000 }) })], 7).seconds, 1428, "a slow answer costs more");
+  const known = sub({ check: ok({ ages, ms_per_request: 1000 }), missing_ms: { 7: 0, 30: 23 * DAY, 90: 83 * DAY } });
+  assert.equal(hist.histEstimate([known], 30).rows, 2300, "the filled week no longer counts");
+});
+
+test("the time left counts only what is still being filled", () => {
+  const running = sub({ progress: { state: "running" } });
+  assert.equal(hist.histTimeLeft([running, sub({ progress: { state: "done" } }), sub({ progress: { state: "failed" } })], 30), hist.histEstimate([running], 30).seconds);
+  assert.equal(hist.histTimeLeft([sub({ progress: { state: "done" } })], 30), 0);
+  const slow = sub({ progress: { state: "running", filled_ms: 10 * DAY, total_ms: 30 * DAY, requests: 5000 } });
+  assert.equal(hist.histTimeLeft([slow], 30), 10000, "the filled third needed 5000 seconds");
+  const early = sub({ progress: { state: "running", filled_ms: DAY, total_ms: 30 * DAY, requests: 5000 } });
+  assert.equal(hist.histTimeLeft([early], 30), hist.histEstimate([early], 30).seconds, "one day says too little");
 });
 
 test("the progress leaves out what can never be filled", () => {

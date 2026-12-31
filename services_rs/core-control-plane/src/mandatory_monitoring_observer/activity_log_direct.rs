@@ -213,6 +213,18 @@ pub(crate) async fn read_past_events(
     read_parts(get, target, window, false, per_call, deadline, keep).await
 }
 
+/// Every page of a time that is over, however many there are. The deadline is the only bound.
+pub(crate) async fn read_every_page(
+    get: &ReadPage<'_>,
+    target: &DirectReadTarget,
+    (from, to): (i64, i64),
+    per_call: Duration,
+    deadline: Instant,
+    keep: &mut (dyn FnMut(&Value) + Send),
+) -> DirectReadState {
+    read_pages(get, target, (from, Some(to)), usize::MAX, per_call, deadline, keep).await
+}
+
 async fn read_parts(
     get: &ReadPage<'_>,
     target: &DirectReadTarget,
@@ -234,7 +246,7 @@ async fn read_parts(
     let mut state = DirectReadState::Complete;
     while let Some((from, to)) = parts.pop() {
         let window = (from, (!has_open_end || to < now_ms).then_some(to));
-        match read_pages(get, target, window, per_call, deadline, keep).await {
+        match read_pages(get, target, window, MAX_ACTIVITY_LOG_PAGES, per_call, deadline, keep).await {
             DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
                 let middle = from + (to - from) / 2;
                 parts.push((middle, to));
@@ -264,6 +276,7 @@ async fn read_pages(
     get: &ReadPage<'_>,
     target: &DirectReadTarget,
     window: (i64, Option<i64>),
+    page_limit: usize,
     per_call: Duration,
     deadline: Instant,
     keep: &mut (dyn FnMut(&Value) + Send),
@@ -274,7 +287,7 @@ async fn read_pages(
     }
     let groups = activity_log_group_reads(target.resource_groups.as_deref());
     let paths = groups.into_iter().map(|group| first_page_path(sub, window, group.as_deref())).collect();
-    match follow_pages(get, paths, per_call, deadline, keep).await {
+    match follow_pages(get, paths, page_limit, per_call, deadline, keep).await {
         DirectReadState::Complete if target.resource_groups.as_ref().is_some_and(|g| !g.is_empty()) => DirectReadState::Scoped,
         state => state,
     }
@@ -283,6 +296,7 @@ async fn read_pages(
 async fn follow_pages(
     get: &ReadPage<'_>,
     first_pages: Vec<Result<String, String>>,
+    page_limit: usize,
     per_call: Duration,
     deadline: Instant,
     keep: &mut (dyn FnMut(&Value) + Send),
@@ -295,7 +309,7 @@ async fn follow_pages(
         };
         let mut pages = 0_usize;
         while let Some(path) = next.take() {
-            if pages >= MAX_ACTIVITY_LOG_PAGES {
+            if pages >= page_limit {
                 truncated = true;
                 break;
             }
@@ -366,8 +380,8 @@ pub async fn read_activity_log_part(
     while let Some((from, to)) = parts.pop() {
         let mut keep = |event: &Value| builder.push(event);
         let state = match scope {
-            LogScope::Subscription(t) => read_pages(&get, t, (from, Some(to)), per_call, deadline, &mut keep).await,
-            LogScope::Above(path) => follow_pages(&get, vec![log_path_above(path, (from, Some(to)))], per_call, deadline, &mut keep).await,
+            LogScope::Subscription(t) => read_pages(&get, t, (from, Some(to)), MAX_ACTIVITY_LOG_PAGES, per_call, deadline, &mut keep).await,
+            LogScope::Above(path) => follow_pages(&get, vec![log_path_above(path, (from, Some(to)))], MAX_ACTIVITY_LOG_PAGES, per_call, deadline, &mut keep).await,
         };
         match state {
             DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
@@ -393,7 +407,7 @@ pub(crate) async fn read_events_between(
 ) -> Result<(), String> {
     let mut parts = vec![(from_ms, to_ms)];
     while let Some((from, to)) = parts.pop() {
-        match read_pages(get, target, (from, Some(to)), per_call, deadline, keep).await {
+        match read_pages(get, target, (from, Some(to)), MAX_ACTIVITY_LOG_PAGES, per_call, deadline, keep).await {
             DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
                 let middle = from + (to - from) / 2;
                 parts.push((middle, to));

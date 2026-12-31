@@ -1644,7 +1644,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
              count(*), \
              COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
              FROM ontology_resource WHERE ", resource_kinds::counted_resource_sql!(), " \
-             GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
+             GROUP BY 1 ORDER BY 2 DESC LIMIT 1000"
         )),
     );
 
