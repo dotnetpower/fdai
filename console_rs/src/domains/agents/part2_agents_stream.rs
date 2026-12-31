@@ -662,9 +662,10 @@ pub(super) async fn api_agents_deliberation_feedback(
     AxumPath(id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if let Err(resp) = require_deliberation_write_guard(&headers, &state).await {
-        return resp;
-    }
+    let actor = match require_deliberation_write_guard(&headers, &state).await {
+        Ok(actor) => actor,
+        Err(resp) => return resp,
+    };
     let trimmed = id.trim();
     if trimmed.is_empty()
         || trimmed.len() > 64
@@ -700,6 +701,9 @@ pub(super) async fn api_agents_deliberation_feedback(
     .await
     {
         if status < 500 {
+            if status == 200 {
+                state.db.note_person_action(&actor, "agents.deliberation.feedback", trimmed).await;
+            }
             let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
             return json_no_store(
                 code,
@@ -712,7 +716,7 @@ pub(super) async fn api_agents_deliberation_feedback(
         }
     }
     if state.db.is_configured() {
-        match repos::agents::save_deliberation_feedback(&state.db, trimmed, &payload_val).await {
+        match repos::agents::save_deliberation_feedback(&state.db, &actor, trimmed, &payload_val).await {
             Ok(data) => {
                 return json_no_store(
                     StatusCode::OK,
@@ -1003,9 +1007,10 @@ pub(super) async fn api_agents_deliberation_policy_put(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(resp) = require_deliberation_write_guard(&headers, &state).await {
-        return resp;
-    }
+    let actor = match require_deliberation_write_guard(&headers, &state).await {
+        Ok(actor) => actor,
+        Err(resp) => return resp,
+    };
     if serde_json::to_vec(&body).map_or(true, |v| v.len() > MAX_DELIB_REQ_JSON_BYTES) {
         return json_no_store(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -1022,12 +1027,15 @@ pub(super) async fn api_agents_deliberation_policy_put(
     .await
     {
         if status < 500 {
+            if status == 200 {
+                state.db.note_person_action(&actor, "agents.deliberation.policy.update", "").await;
+            }
             let code = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
             return json_no_store(code, payload);
         }
     }
     if state.db.is_configured() {
-        match repos::agents::save_deliberation_policy(&state.db, &body).await {
+        match repos::agents::save_deliberation_policy(&state.db, &actor, &body).await {
             Ok(payload) => return json_no_store(StatusCode::OK, payload),
             Err(err) if err == "invalid_policy_payload" => {
                 return json_no_store(

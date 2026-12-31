@@ -149,23 +149,24 @@ async fn post_knowledge_ingest(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    if let Err((status, code)) = verify_mutation_auth(
-        &headers,
-        state.db.is_configured(),
-        MutationAuthPolicy::operator_write(),
-    )
-    .await
-    {
-        return (status, Json(json!({"error": code})));
-    }
+    let policy = MutationAuthPolicy::operator_write();
+    let actor = match verify_mutation_auth(&headers, state.db.is_configured(), policy).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return (status, Json(json!({"error": code}))),
+    };
     let ingest = resolve_backend_service_url("FDAI_INGESTION_URL", "http://127.0.0.1:8011");
-    forward_json(
+    let answer = forward_json(
         Method::POST,
         &format!("{ingest}/documents/ingest"),
         &headers,
         Some(&body),
     )
-    .await
+    .await;
+    if answer.0.is_success() {
+        let title = body.get("title").or_else(|| body.get("source_ref")).and_then(Value::as_str).unwrap_or_default();
+        state.db.note_person_action(&actor, "knowledge.ingest", title).await;
+    }
+    answer
 }
 
 async fn post_knowledge_search(

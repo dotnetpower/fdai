@@ -97,7 +97,7 @@
         document.getElementById(emptyId)?.remove();
         const rows = Array.from(tbody.querySelectorAll("tr[data-sl-item-id]"));
         rows.forEach((tr) => {
-          const roleOk = val === "all" || !tr.hasAttribute("data-iam-role") || tr.getAttribute("data-iam-role") === val;
+          const roleOk = val === "all" || !tr.hasAttribute("data-iam-role") || tr.getAttribute("data-iam-role").replace("Viewer", "Reader") === val;
           tr.hidden = !(roleOk && (!q || (tr.textContent || "").toLowerCase().includes(q)));
         });
         if (!rows.length || rows.some((tr) => !tr.hidden)) return;

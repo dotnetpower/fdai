@@ -195,11 +195,11 @@
           resState.view = "list";
         }
 
-        ensureSelectValue(document.getElementById("ovResSubFilter"), resState.sub, "스코프");
+        ensureSelectValue(document.getElementById("ovResSubFilter"), resState.sub, "조회 범위");
         ensureSelectValue(document.getElementById("ovResRgFilter"), resState.rg, "RG");
         const gSub = document.getElementById("ovGlobalSubFilter");
         // The names of the subscriptions come later. The picker keeps the one of the address until then.
-        ensureSelectValue(gSub, resState.sub, "스코프");
+        ensureSelectValue(gSub, resState.sub, "조회 범위");
         ensureSelectValue(document.getElementById("ovResTypeFilter"), resState.type, "유형", { strictExisting: true });
         ensureSelectValue(document.getElementById("ovResEnvFilter"), resState.env, "환경", { strictExisting: true });
         const sInp = document.getElementById("ovResSearch");
@@ -362,7 +362,7 @@
               resState.status = "all";
               resState.env = "all";
               if (globalSub) globalSub.value = "all";
-              if (resSub) ensureSelectValue(resSub, "all", "스코프");
+              if (resSub) ensureSelectValue(resSub, "all", "조회 범위");
               const rgSel = document.getElementById("ovResRgFilter");
               if (rgSel) ensureSelectValue(rgSel, "all", "RG");
               const tSel = document.getElementById("ovResTypeFilter");
@@ -550,7 +550,7 @@
         resState.env = prevResFilterSnap.env || "all";
         resState.query = prevResFilterSnap.query || "";
         if (globalSub) globalSub.value = resState.sub;
-        if (resSub) ensureSelectValue(resSub, resState.sub, "스코프");
+        if (resSub) ensureSelectValue(resSub, resState.sub, "조회 범위");
         const rgSel = document.getElementById("ovResRgFilter");
         if (rgSel) ensureSelectValue(rgSel, resState.rg, "RG");
         const tSel = document.getElementById("ovResTypeFilter");

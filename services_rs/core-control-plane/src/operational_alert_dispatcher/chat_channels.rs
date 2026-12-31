@@ -4,7 +4,7 @@
 //! What an alert looks like in Slack, Teams and Telegram, for alerts that are stored and for live signals.
 
 use super::{
-    console_base, graph_mail::recent_mail_settings, post_webhook_bounded, sanitize_console_base_url,
+    console_base, graph_mail::{recent_mail_settings, MailSettings}, post_webhook_bounded, sanitize_console_base_url,
     OperationalAlertEvent, WebhookDispatchOutcome,
 };
 use crate::realtime_admin_alert_bridge::AdminAlertSignal;
@@ -19,9 +19,17 @@ fn reach(url: &str) -> Reach {
     Reach::of(&choice, &std::env::var("FDAI_NETWORK_MODE").unwrap_or_default(), url)
 }
 
-pub(super) fn chat_alert(alert_id: &str, ev: &OperationalAlertEvent, console_url: &str, lang: MailLang, names: &SubscriptionNames) -> ChatAlert {
-    let alert = AlertMail {
+/// The alert as mail and chat describe it.
+pub(super) fn alert_text<'a>(
+    alert_id: &'a str,
+    ev: &'a OperationalAlertEvent,
+    console_url: &'a str,
+    lang: MailLang,
+    planned_work: &'a Value,
+) -> AlertMail<'a> {
+    AlertMail {
         lang,
+        planned_work: Some(planned_work),
         alert_id,
         severity: ev.severity.as_str(),
         kind: &ev.alert_kind,
@@ -32,8 +40,13 @@ pub(super) fn chat_alert(alert_id: &str, ev: &OperationalAlertEvent, console_url
         rule: ev.recommended_guard.as_deref(),
         observed_at: &ev.observed_at,
         console_url,
-    };
-    ChatAlert::of_alert(&alert, names.label(&ev.subscription_id).as_deref(), reach(console_url))
+    }
+}
+
+pub(super) fn chat_alert(alert_id: &str, ev: &OperationalAlertEvent, console_url: &str, settings: &MailSettings) -> ChatAlert {
+    let work = settings.planned_work(&ev.resource_id);
+    let alert = alert_text(alert_id, ev, console_url, settings.lang, &work);
+    ChatAlert::of_alert(&alert, settings.subscriptions.label(&ev.subscription_id).as_deref(), reach(console_url))
 }
 
 /// A live signal in the language and with the links of the alert settings.

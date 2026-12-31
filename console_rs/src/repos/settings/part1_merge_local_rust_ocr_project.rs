@@ -1524,10 +1524,9 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga", "Mimir",
         "Norns", "Muninn", "Njord", "Freyr", "Loki",
     ];
-    let live_agents = stewardship_kv
-        .as_ref()
-        .and_then(|(v, _)| v.pointer("/map/agents"))
-        .and_then(Value::as_array);
+    // Read as the owner screen of the agents reads it, so both screens show the same owners.
+    let stewardship = crate::repos::agents::fetch_handover_stewardship(db).await;
+    let live_agents = stewardship.pointer("/map/agents").and_then(Value::as_array);
     let pantheon_stewards: Vec<Value> = PANTHEON_AGENTS
         .iter()
         .map(|agent_name| {
@@ -1539,8 +1538,14 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
                 })
             });
             let resolve_duty = |duty_key: &str| -> Value {
-                if let Some(ov) =
-                    override_map.get(&(agent_name.to_ascii_lowercase(), duty_key.to_string()))
+                let chosen = live_entry
+                    .filter(|e| e["persisted_override"] == true)
+                    .and_then(|e| e["stewards"].as_array())
+                    .and_then(|all| all.iter().find(|s| s["duty"] == duty_key))
+                    .and_then(|s| s["id"].as_str());
+                if let Some(ov) = override_map
+                    .get(&(agent_name.to_ascii_lowercase(), duty_key.to_string()))
+                    .filter(|ov| chosen.is_none_or(|name| ov["assignee_name"] == name || ov["assignee_id"] == name))
                 {
                     return json!({
                         "assignee_id": ov.get("assignee_id").and_then(Value::as_str).unwrap_or(""),
@@ -1585,6 +1590,7 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
                 .count();
             json!({
                 "agent": agent_name,
+                "no_owner_needed": live_entry.is_some_and(|e| e["autonomous"] == true),
                 "primary": primary,
                 "backup": backup,
                 "escalation": escalation,

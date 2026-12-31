@@ -3,12 +3,12 @@
 
     /* ---- supported functions: what FDAI can do, which permission it takes and what has to be connected ---- */
     const FN_AREAS = {
-      failure: { name: ["복원력 · 장애 대응", "Resilience and incidents"], of: ["chaos", "detection", "incident", "remediation", "response_plan"] },
+      failure: { name: ["감지 · 장애 대응", "Detection and incidents"], of: ["chaos", "detection", "incident", "remediation", "response_plan"] },
       security: { name: ["보안 · 감사 · 분석", "Security, audit and analysis"], of: ["investigation", "reporting", "security"] },
       cost: { name: ["비용 · 일정 자동화", "Cost and schedules"], of: ["cost", "scheduling"] },
       knowledge: { name: ["지식 · 자산 목록", "Knowledge and resources"], of: [] },
     };
-    const FN_EFFECTS = { read: ["읽기 전용", "Reads only"], change: ["변경 수반", "Makes changes"] };
+    const FN_EFFECTS = { read: ["바꾸지 않음", "Changes nothing"], change: ["바꿈", "Changes resources or records"] };
     const FN_DOES = { read: ["읽기만 합니다", "It only reads"], execute: ["Azure나 연결된 도구를 바꿀 수 있습니다", "It can change Azure or a connected tool"], simulate: ["바꾸지 않고 시험만 합니다", "It only simulates a change"], approve: ["변경을 승인하는 데 씁니다", "It approves changes"] };
     const FN_MODES = { shadow: ["관찰 전용", "Observes only"], enforce: ["승인 후 적용", "Applied after approval"] };
     const FN_ROLES = { owner: ["소유자 권한", "Owner"], approver: ["승인 권한", "Approver"], contributor: ["운영 기여 권한", "Contributor"], reader: ["조회 권한", "Reader"] };

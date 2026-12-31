@@ -15,26 +15,26 @@
         "remediate.enable-rbac": ["역할 기반 접근 켜기", "Turn on role-based access"],
         "remediate.enable-backup-protection": ["백업 보호 켜기", "Turn on backup protection"],
         "remediate.restrict-network-access": ["네트워크 접근 제한", "Restrict network access"],
-        "remediate.enable-encryption": ["전송 암호화 켜기", "Turn on encryption in transit"],
+        "remediate.enable-encryption": ["암호화 켜기", "Turn on encryption"],
         "remediate.enable-tde": ["데이터베이스 암호화 켜기", "Turn on database encryption"],
         "remediate.enable-purge-protection": ["영구 삭제 방지 켜기", "Turn on purge protection"],
-        "remediate.enable-diagnostic-settings": ["진단 설정 켜기", "Turn on diagnostic settings"],
-        "remediate.enable-zone-redundancy": ["영역 중복 켜기", "Turn on zone redundancy"],
+        "remediate.enable-diagnostic-settings": ["진단 로그 켜기", "Turn on diagnostic logs"],
+        "remediate.enable-zone-redundancy": ["가용성 영역 이중화 켜기", "Turn on zone redundancy"],
         "remediate.assign-identity": ["관리 ID 부여", "Assign a managed identity"],
-        "remediate.right-size-role": ["역할 권한 줄이기", "Reduce the permissions of a role"],
-        "remediate.right-size": ["크기 줄이기", "Resize to fit the load"],
+        "remediate.right-size-role": ["과도한 역할 권한 줄이기", "Reduce excessive role permissions"],
+        "remediate.right-size": ["사용량에 맞게 크기 조정", "Resize to fit the load"],
         "remediate.remove-orphan-resource": ["쓰지 않는 리소스 삭제", "Delete an unused resource"],
         "remediate.set-retention-policy": ["보존 기간 설정", "Set a retention period"],
-        "ops.start-vm": ["가상 머신 시작", "Start the virtual machine"],
-        "ops.deallocate-vm": ["가상 머신 중지", "Deallocate the virtual machine"],
-        "ops.restart-service": ["서비스 다시 시작", "Restart the service"],
+        "ops.start-vm": ["가상 머신 시작", "Start a virtual machine"],
+        "ops.deallocate-vm": ["가상 머신 중지", "Deallocate a virtual machine"],
+        "ops.restart-service": ["서비스 재시작", "Restart a service"],
         "ops.scale-out": ["처리 용량 늘리기", "Scale out"],
         "ops.scale-in": ["처리 용량 줄이기", "Scale in"],
         "ops.failover-primary": ["예비 서버로 전환", "Fail over to the standby"],
         "remediate.add-waf-rule": ["WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"],
         "ops.rollback-container-app": ["이전 리비전으로 되돌리기", "Return to an earlier revision"],
         "ops.deploy-waf-gateway": ["WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"],
-        "tool.run-chaos-experiment": ["장애 대응 연습", "Run a resilience drill"],
+        "tool.run-chaos-experiment": ["장애 대응 실험 실행", "Run a chaos experiment"],
       };
       function ovActionName(id) {
         const known = OV_ACTION_NAMES[String(id || "").toLowerCase()];
@@ -66,7 +66,7 @@
         unattributed_effect_guard: {
           what: ["Azure에서 바뀐 설정을 누가 바꿨는지 알 수 있는지 봅니다.", "Checks that it is known who changed a setting in Azure."],
           rule: ["98% 이상", "98% or more"], link: "resources",
-          todo: ["누가 바꿨는지 모르는 변경은 변경 이력에서 시각을 확인한 뒤 Azure 활동 로그에서 찾으세요.", "For a change without a name, take its time from the change history and look it up in the Azure activity log."],
+          todo: ["변경 이력에서 변경한 사람이 비어 있는 항목을 고르고 Azure 활동 로그에서 확인하세요.", "Pick the entries without a person in the change history and look them up in the Azure activity log."],
         },
         external_settlement_guard: {
           what: ["절감 조치가 실제 청구 금액을 줄였는지 대조합니다.", "Compares the saving of a change with the real bill."],
@@ -288,7 +288,7 @@
           document.getElementById("ovCtrlCatalog").replaceChildren(...(c ? [
             ovKvRow(ovCtrlTx("운영 규칙", "Rules"), ovCtrlCount(c.rules, "개")), ovKvRow(ovCtrlTx("정책 파일", "Policy files"), ovCtrlCount(c.policy_artifacts, "개")),
             ovKvRow(ovCtrlTx("할 수 있는 조치", "Kinds of change"), ovCtrlCount(c.action_types, "개")), ovKvRow(ovCtrlTx("외부 보안 기준 항목", "Items of security frameworks"), ovCtrlCount(c.framework_controls, "개")),
-            ovKvRow(ovCtrlTx("코드로 확인한 시험 시나리오", "Test scenarios confirmed in the code"), ovCtrlTx(`${fmtNum(c.benchmark_validations)}개 중 ${fmtNum(c.benchmark_passed)}개`, `${fmtNum(c.benchmark_passed)} of ${fmtNum(c.benchmark_validations)}`)),
+            ovKvRow(ovCtrlTx("통과한 시험 시나리오", "Test scenarios passed"), ovCtrlTx(`${fmtNum(c.benchmark_validations)}개 중 ${fmtNum(c.benchmark_passed)}개`, `${fmtNum(c.benchmark_passed)} of ${fmtNum(c.benchmark_validations)}`)),
             ...(ovScopePicked(data) ? [createEl("p", "fp-figure-note", ovCtrlTx("이 기준과 절감액 청구서 대조는 모든 구독에 똑같이 적용됩니다.", "These rules and the comparison of savings with the bill cover all subscriptions."))] : []),
           ] : [ovKvRow(ovCtrlTx("상태", "State"), none)]));
 

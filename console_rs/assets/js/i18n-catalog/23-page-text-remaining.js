@@ -49,7 +49,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "알림 품질 측정 결과를 읽지 못했습니다.": "The alert quality results could not be read.",
   "잦은 알림이 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.": "This does not mean that there are no frequent alerts. Check the connection and try again.",
   "선택할 규칙 없음": "No rule to choose",
-  "표에서 '제안에 반영'을 누르거나 규칙을 고르세요.": "Press 'Add to proposal' in the table, or choose a rule.",
+  "표에서 '초안에 넣기'를 누르거나 규칙을 고르세요.": "Press 'Use in draft' in the table, or choose a rule.",
   "저장된 자동화": "Saved automations",
   "실제 적용으로 설정": "Set to apply changes",
   "최근 24시간에 끝남": "Finished in the last 24 hours",

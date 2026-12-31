@@ -69,6 +69,13 @@
       [/diagnosticsetting/i, "az:diag", "log", "la", ["Logic App 로그 수집 안 됨", "Logic app logs are not collected"], ["실패 원인을 찾기 어렵습니다", "The cause of a failure is hard to find"], ["진단 설정에서 로그를 Log Analytics로 보내세요.", "Send the logs to Log Analytics in the diagnostic settings."], ["로그 저장 비용이 추가됩니다.", "Storing logs costs money."]],
     ];
 
+    /** Short words for a problem that Azure names only in English, as [Korean, English], or null. */
+    const reportedWords = (name) => {
+      const hit = REPORTED.find(([pattern]) => pattern.test(String(name || "")));
+      return (hit && (hit.length > 2 ? hit[4] : PROBLEM[hit[1]]?.[2])) || null;
+    };
+    if (typeof window !== "undefined") (window.__FDAI_I18N_DOMAIN_CATALOGS__ ||= []).push(Object.fromEntries(REPORTED.filter((entry) => entry.length > 2).map((entry) => entry[4])));
+
     // Mandatory monitoring: the states of a check, the most urgent first, and what each one means.
     const WATCH = [["hit", ["이상 발견", "Problem found"]], ["off", ["탐지 못 함", "Not detecting"]], ["check", ["확인 중", "Checking"]], ["", ["상태 모름", "Unknown"]], ["ok", ["탐지 중", "Detecting"]]];
     const WATCH_WHY = { hit: ["기준에 맞지 않는 상태가 발견됐습니다.", "Something was found that breaks the rule."] };

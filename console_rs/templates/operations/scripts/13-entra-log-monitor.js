@@ -525,6 +525,6 @@
       wireEntraLogControls();
       if (window.FdaiParts) renderAll();
       else document.addEventListener("DOMContentLoaded", renderAll, { once: true });
-      document.addEventListener("fdai:i18n-ready", renderAll);
+      window.addEventListener("fdai:i18n-ready", renderAll);
       fetchEntraLogs();
     })();

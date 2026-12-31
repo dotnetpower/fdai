@@ -343,11 +343,29 @@ pub(super) fn interview_satisfaction(assessment_key: &str, interview: &Value) ->
 }
 
 pub(super) fn format_utc_now_iso() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("unix:{secs}")
+    crate::repos::advisor::now_iso()
+}
+
+/// A stored time as ISO 8601. Older records hold `unix:<seconds>`, which no screen can read.
+pub(super) fn stored_time_iso(stored: &str) -> String {
+    match stored.strip_prefix("unix:").and_then(|secs| secs.parse().ok()) {
+        Some(secs) => crate::repos::advisor::epoch_iso(secs),
+        None => stored.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod stored_time_tests {
+    use super::{format_utc_now_iso, stored_time_iso};
+
+    #[test]
+    fn a_stored_time_can_be_read_as_a_date() {
+        assert_eq!(stored_time_iso("unix:1798713224"), "2026-12-31T10:33:44Z");
+        assert_eq!(stored_time_iso("2026-12-31T10:33:44Z"), "2026-12-31T10:33:44Z");
+        assert_eq!(stored_time_iso(""), "");
+        let now = format_utc_now_iso();
+        assert!(now.starts_with("20") && now.ends_with('Z'), "{now}");
+    }
 }
 
 pub async fn fetch_csa_assessment(

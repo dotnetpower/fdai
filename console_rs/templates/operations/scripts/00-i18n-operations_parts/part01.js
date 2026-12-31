@@ -1492,8 +1492,8 @@
     "인벤토리 동기화 및 기준 설정 대사가 완료되어 정상 상태로 복구되었습니다.":
       "Inventory sync and baseline reconciliation completed; restored to healthy state.",
     "인벤토리 수집기": "Inventory collector",
-    "인벤토리 수집기(Huginn) → 관측 수집기(Heimdall) → 실측":
-      "Inventory collector (Huginn) → Observation collector (Heimdall) → Live",
+    "원천 수집(Huginn) → 이상 감지(Heimdall) → 실측":
+      "Source Ingestion (Huginn) → Observation collector (Heimdall) → Live",
     "인벤토리 스냅샷 수집 대기": "Awaiting inventory snapshot",
     "인벤토리 조회": "Inventory read",
     "인시던트 등록 중...": "Registering incident...",
@@ -1714,7 +1714,7 @@
     "FDAI 취약점 · 노출 위험 브리핑": "FDAI Vulnerabilities & Exposure Risk Briefing",
     "현재 표시된 취약점·노출 위험 목록을 CSV로 내보냈습니다.": "Exported visible vulnerabilities & exposure risks to CSV.",
     "수집된 취약점·노출 위험 항목이 없습니다 (미측정 또는 0건).": "No vulnerabilities or exposure risks collected (unmeasured or 0).",
-    "사전 점검 신호는 확인된 취약점이 아니며, 자동 변경 없이 감시 전용 조사와 검토만 지원합니다.":
+    "사전 점검 신호는 확인된 취약점이 아니며, 자동 변경 없이 관찰 전용 조사와 검토만 지원합니다.":
       "Proactive signals are not confirmed vulnerabilities; only read-only investigation and review are supported.",
     "확인된 취약점 미측정": "Confirmed vulnerabilities not measured",
     "노출 · 연계 위험 미측정": "Exposure & chained risks not measured",
@@ -1881,7 +1881,7 @@
     "규칙별 알림 전달 · 발생 현황": "Alert Deliveries & Episodes by Rule",
     "알림 규칙": "Alert Rule",
     "전달 · 억제 현황": "Delivery & Suppression",
-    "KEV 악용 확인만 보기": "Confirmed KEV Only",
+    "실제 공격에 쓰인 것만 보기": "Only those used in real attacks",
     "찾은 위험": "Risks found",
     "묶어 보기": "Group",
     "CVE, 리소스 검색": "Search CVE or resource",

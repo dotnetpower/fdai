@@ -320,12 +320,10 @@
     }
     // </fdai-ops-live-detail-logic>
 
-    /** Same item, same panel: an answer that arrives late never lands in the panel of another item. */
-    let liveDetailTurn = 0;
-
+    /** The parts below are fields of the shared detail panel: sections, facts, the next step and the flow. */
     function liveBlock(title, ...children) {
       const kids = children.flat().filter(Boolean);
-      return kids.length ? domEl("section", { className: "live-detail-block" }, domEl("h4", { className: "drawer-block-title", text: title }), ...kids) : null;
+      return kids.length ? { sections: [{ title, node: domEl("div", { className: "live-detail-block" }, ...kids) }] } : null;
     }
 
     const liveText = (pair, soft) => (pair ? domEl("p", { className: `live-detail-text${soft ? " is-soft" : ""}`, text: liveTr(pair) }) : null);
@@ -357,15 +355,12 @@
         : liveText(["Azure 활동 로그에서 받은 변경 기록이 없습니다.", "No change was received from the Azure activity log."], true));
     }
 
-    function liveResourceFacts(about, ref) {
-      const group = String(ref || "").match(/\/resource-?groups?\/([^/]+)/i)?.[1] || "";
-      const own = !/\/providers\//i.test(String(ref || ""));
-      return mkKvGrid([
+    function liveResourceFacts(about) {
+      return { facts: [
         about?.known && about.type ? [opsTx("종류", "Type"), liveTypeText(about.type) ? liveTr(liveTypeText(about.type)) : liveTypeName(hRes(about.type), liveSay)] : null,
-        group && !own ? [opsTx("리소스 그룹", "Resource group"), group] : null,
         about?.location ? [opsTx("위치", "Region"), about.location] : null,
         about?.status ? [opsTx("상태", "State"), liveSay(hMode(about.status))] : null,
-      ].filter(Boolean));
+      ].filter(Boolean) };
     }
 
     function liveFindingsBlock(about) {
@@ -383,36 +378,38 @@
     }
 
     function liveTodoBlock(list) {
-      const steps = (list || []).filter(Boolean);
+      const steps = (list || []).filter(Boolean).map(liveTr);
       if (!steps.length) return null;
-      return liveBlock(opsTx("지금 할 일", "What to do now"), steps.length === 1
-        ? liveText(steps[0])
-        : domEl("ol", { className: "live-todo-steps" }, ...steps.map((step) => domEl("li", { text: liveTr(step) }))));
+      return { next: steps.length === 1 ? { text: steps[0] } : { steps } };
     }
 
-    /** Blocks for an incident. `inc` starts as the live record and becomes the full one after the read. */
-    function liveIncidentBlocks(inc, more) {
-      const done = !isOpenLiveIncident(inc);
+    /** What happened to the item so far, in the order it happened. */
+    const liveFlow = (steps) => ({ flow: steps.map((s) => ({ title: s.name, text: s.by, time: s.at, current: s.current })) });
+
+    /** What the live record already says about an incident. */
+    function liveIncidentStart(inc) {
       const chain = liveAttackChain(inc.summary);
+      const fix = opsFixStep(opsIncidentReason(inc.title));
+      return [
+        isOpenLiveIncident(inc) ? liveTodoBlock(fix ? [[fix, fix]] : liveIncidentTodo(inc)) : null,
+        chain ? { facts: [[opsTx("작업한 계정", "Account"), chain.actor || opsTx("기록되지 않음", "Not recorded")]] } : null,
+        chain ? liveBlock(opsTx("확인된 작업", "What was done"), liveStepList(chain.acts.map((a) => ({ name: liveTr(a.stage), by: `${liveTr(a.operation)} · ${a.on}` })))) : null,
+      ];
+    }
+
+    /** What the full record of an incident adds. */
+    function liveIncidentBlocks(inc, item) {
       const first = (inc.history || []).map((h) => h.entry || h).find((e) => e.promotion_basis || e.affected_resource_count) || {};
       const count = Number(first.affected_resource_count) || 0;
-      const fix = opsFixStep(opsIncidentReason(inc.title));
-      const facts = mkKvGrid([
-        chain ? [opsTx("작업한 계정", "Account"), chain.actor || opsTx("기록되지 않음", "Not recorded")] : null,
-        count > 1 ? [opsTx("영향받은 리소스", "Affected resources"), opsTx(`${count}개`, String(count))] : null,
-        LIVE_BASIS_TEXT[first.promotion_basis] ? [opsTx("등록한 이유", "Why it was opened"), liveTr(LIVE_BASIS_TEXT[first.promotion_basis])] : null,
-        inc.lead_agent ? [opsTx("담당 에이전트", "Agent in charge"), String(inc.lead_agent)] : null,
-      ].filter(Boolean));
-      const steps = liveIncidentSteps(inc);
       return [
-        chain ? liveBlock(opsTx("확인된 작업", "What was done"), liveStepList(chain.acts.map((a) => ({ name: liveTr(a.stage), by: `${liveTr(a.operation)} · ${a.on}` })))) : null,
-        done ? null : liveTodoBlock(fix ? [[fix, fix]] : liveIncidentTodo(inc)),
-        facts,
-        more.incident ? liveBlock(opsTx("처리 경과", "Progress"), steps.length
-          ? liveStepList(steps.map((s) => ({ name: liveTr(s.text), by: s.actor, at: liveStamp(s.at), iso: s.at })))
-          : liveText(["처리 기록이 없습니다.", "No progress was recorded."], true)) : null,
-        more.item?.resource ? liveResourceFacts(more.item.resource, inc.resource) : null,
-        more.item?.resource ? liveChangesBlock(more.item.resource) : null,
+        { facts: [
+          count > 1 ? [opsTx("영향받은 리소스", "Affected resources"), opsTx(`${count}개`, String(count))] : null,
+          LIVE_BASIS_TEXT[first.promotion_basis] ? [opsTx("등록한 이유", "Why it was opened"), liveTr(LIVE_BASIS_TEXT[first.promotion_basis])] : null,
+          inc.lead_agent ? [opsTx("담당 에이전트", "Agent in charge"), String(inc.lead_agent)] : null,
+        ].filter(Boolean) },
+        liveFlow(liveIncidentSteps(inc).map((s) => ({ name: liveTr(s.text), by: s.actor, at: liveStamp(s.at) }))),
+        item?.resource ? liveResourceFacts(item.resource) : null,
+        item?.resource ? liveChangesBlock(item.resource) : null,
       ];
     }
 
@@ -431,7 +428,7 @@
       if (health) {
         return [
           liveTodoBlock([liveAgentTodo(health)]),
-          mkKvGrid([[opsTx("에이전트", "Agent"), health.agent], health.state ? [opsTx("지금 상태", "State now"), liveTr(health.state)] : null].filter(Boolean)),
+          { facts: [[opsTx("에이전트", "Agent"), health.agent], health.state ? [opsTx("지금 상태", "State now"), liveTr(health.state)] : null].filter(Boolean) },
           health.changes.length ? liveBlock(opsTx("최근 상태 변화", "Recent state changes"),
             liveStepList(health.changes.map((c) => ({ name: liveTr(c.text), at: liveStamp(c.at), iso: c.at, current: c.seq === t.auditSeq })))) : null,
         ];
@@ -440,9 +437,9 @@
         liveTodoBlock([approval ? ["승인 요청 화면에서 내용을 확인하고 승인하거나 거절하세요.", "Read the request on the Approvals screen, then approve or reject it."]
           : liveRecordTodo(raw, { solved, fix: fix ? [fix, fix] : null, hasTarget: Boolean(raw.target), alone: total === 1, gone: liveIsGone(about) })]),
         why.length ? liveBlock(opsTx("자동으로 처리하지 않은 이유", "Why it was not handled automatically"), domEl("ul", { className: "live-todo-steps" }, ...why.map((pair) => domEl("li", { text: liveTr(pair) })))) : null,
-        shown.length ? liveBlock(total > shown.length ? opsTx(`처리 과정 (전체 ${total}단계 중 ${shown.length}단계)`, `Steps (${shown.length} of ${total})`) : opsTx("처리 과정", "Steps"),
-          liveStepList(shown.map((s) => ({ name: label(s.kind), by: personName(s, "actor").replace(/^fdai\.pantheon\.(\w)/, (_, c) => c.toUpperCase()), at: liveStamp(s.at), iso: s.at, current: s.current })))) : null,
-        about ? liveResourceFacts(about, raw.target) : null,
+        total > shown.length && shown.length ? { facts: [[opsTx("처리 과정", "Steps so far"), opsTx(`전체 ${total}단계 중 ${shown.length}단계 표시`, `${shown.length} of ${total} shown`)]] } : null,
+        shown.length ? liveFlow(shown.map((s) => ({ name: label(s.kind), by: personName(s, "actor").replace(/^fdai\.pantheon\.(\w)/, (_, c) => c.toUpperCase()), at: liveStamp(s.at), current: s.current }))) : null,
+        about ? liveResourceFacts(about) : null,
         about ? liveFindingsBlock(about) : null,
         about ? liveChangesBlock(about) : null,
       ];
@@ -454,7 +451,7 @@
       const source = kind === "observer_source" || /(?:^|\/)deployments$/i.test(String(t.raw?.resource_type || ""));
       return [
         liveTodoBlock([liveResourceTodo(about, kind === "deleted_resource", source)]),
-        liveResourceFacts(about, t.raw?.resource_id),
+        liveResourceFacts(about),
         kind === "deleted_resource" ? null : liveFindingsBlock(about),
         source ? null : liveChangesBlock(about),
       ];
@@ -467,41 +464,40 @@
       return body.data;
     }
 
-    /** Adds the recorded facts of an item to its open detail panel, first the known ones, then the rest. */
-    async function fillLiveDetail(t, kind) {
-      const turn = ++liveDetailTurn;
-      const body = document.getElementById("fdaiFloatDrawerBody");
-      if (!body || kind === "policy_evaluation") return;
+    /** The parts of an item as one set of fields for the shared detail panel. */
+    function liveFields(blocks) {
+      const out = {};
+      blocks.flat().filter(Boolean).forEach((block) => Object.entries(block).forEach(([key, value]) => {
+        out[key] = Array.isArray(value) ? [...(out[key] || []), ...value] : value;
+      }));
+      return out;
+    }
+
+    /** Reads the recorded facts of an item for its detail panel, or null when nothing more is recorded. */
+    function liveDetailLoader(t, kind) {
+      if (kind === "policy_evaluation") return null;
       const incident = kind === "incident";
       const raw = t.raw || {};
       const known = (value) => (/^[\w.:/()-]{1,600}$/.test(String(value || "")) ? String(value) : "");
       const ref = known(incident ? raw.resource : raw.target || raw.resource_id);
-      const resource = /^scope-[0-9a-f]+\/.+/i.test(ref) ? ref : "";
-      const flow = incident ? "" : known(raw.correlation_id);
-      const box = domEl("div", { className: "live-detail", attrs: { "aria-live": "polite" } });
-      body.insertBefore(box, body.querySelector(":scope > .drawer-tech-details"));
-      const paint = (state, more = {}) => {
-        if (turn !== liveDetailTurn || !box.isConnected) return;
-        const blocks = incident ? liveIncidentBlocks(more.incident || raw, more)
-          : kind === "audit_event" || kind === "hil_approval" ? (state === "loading" ? [] : liveRecordBlocks(t, more.item)) : liveResourceBlocks(t, kind, more.item);
-        const note = state === "loading" ? domEl("p", { className: "live-detail-text is-soft", text: opsTx("자세한 기록을 불러오는 중입니다.", "Loading the detailed records.") })
-          : state === "failed" ? domEl("div", { className: "live-detail-failed" },
-            domEl("p", { className: "live-detail-text", text: opsTx("자세한 기록의 일부를 불러오지 못했습니다.", "Some of the detailed records could not be loaded.") }),
-            domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: opsTx("다시 시도", "Try again"), on: { click: () => { box.remove(); fillLiveDetail(t, kind); } } })) : null;
-        box.replaceChildren(...[...blocks, note].flat().filter(Boolean));
-        box.setAttribute("aria-busy", String(state === "loading"));
-      };
       const query = new URLSearchParams();
-      if (resource) query.set("resource", resource);
-      if (flow) query.set("flow", flow);
-      const reads = [
-        incident ? liveReadJson("/api/v1/operations/incidents") : null,
-        query.size ? liveReadJson(`/api/v1/operations/live/item?${query}`) : null,
-      ];
-      if (!reads.some(Boolean)) { paint("done"); return; }
-      paint("loading");
-      const [list, item] = await Promise.allSettled(reads);
-      const full = (list.value?.items || []).find((x) => x.correlation_id && x.correlation_id === raw.correlation_id);
-      const failed = list.status === "rejected" || item.status === "rejected" || (incident && !full);
-      paint(failed ? "failed" : "done", { incident: full, item: item.value });
+      if (/^scope-[0-9a-f]+\/.+/i.test(ref)) query.set("resource", ref);
+      if (!incident && known(raw.correlation_id)) query.set("flow", raw.correlation_id);
+      if (!incident && !query.size) return null;
+      return async () => {
+        const [list, item] = await Promise.all([
+          incident ? liveReadJson("/api/v1/operations/incidents") : null,
+          query.size ? liveReadJson(`/api/v1/operations/live/item?${query}`) : null,
+        ]);
+        if (incident) {
+          const full = (list.items || []).find((x) => x.correlation_id && x.correlation_id === raw.correlation_id);
+          if (!full) throw new Error("not found");
+          // The live record often comes without the summary and the rule, so the full record says what to do
+          // and what was done. Parts that the panel already shows are not added a second time.
+          const start = liveIncidentStart(full);
+          const lead = liveIncidentLead(full, !isOpenLiveIncident(full));
+          return liveFields([lead ? { summary: liveTr(lead) } : null, ...(liveAttackChain(raw.summary) ? start.slice(0, 1) : start), ...liveIncidentBlocks(full, item)]);
+        }
+        return liveFields(kind === "audit_event" || kind === "hil_approval" ? liveRecordBlocks(t, item) : liveResourceBlocks(t, kind, item));
+      };
     }

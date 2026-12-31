@@ -32,6 +32,14 @@ FDAI Console v1 retains its 8 top-level domain menus (`overview`, `operations`, 
 | Phase 3 | Heimdall Continuous Verification, Vidar rollback trigger, Unauthorized Change detection, Saga automatic PIR | Implemented | `crates/core/fdai-domain-core/src/change_verification.rs` |
 | Phase 4 | Channel-neutral CI/CD Deployment Gating port and ServiceNow/JSM bidirectional ITSM bridge port | Implemented | `crates/ports/fdai-ports/src/change_bridges.rs` |
 
+## Planned Work and the Changes of FDAI
+
+[`change_freeze.rs`](../../../crates/core/fdai-domain-core/src/change_freeze.rs) holds the rules that Core and the Console share:
+
+- **Work in progress**: An approved request during its planned time, or a request that somebody started. Started work that nobody closed counts until one day after its planned end.
+- **Changes of FDAI**: A freeze, a blackout, or work in progress on the resource makes Thor wait for the approval of an Owner. When it begins after an approval, Thor asks again. An undo and a practice run never wait.
+- **Alerts and incidents**: An alert, its messages, and an incident without a known cause name the maintenance period or the work that covers the resource. Work on one server says nothing about an alert of its whole subscription. No alert is held back, and the work is never reported as the cause.
+
 ## Remaining Work
 
 - Connect live outbound HTTP adapters for ServiceNow Table API, Jira Service Management Change API, and GitHub/Azure DevOps/GitLab webhook callbacks behind operator-configured credentials.

@@ -88,6 +88,8 @@
       m = s.match(/^([\d.]+) of ([\d.]+) verdicts would be different now$/i);
       if (m) return evTx("지난 판정 " + m[2] + "건을 다시 확인해 " + m[1] + "건이 달라짐", m[1] + " of " + m[2] + " earlier decisions would be different now");
       if (/^anomaly on \S+$/i.test(s)) return evTx("평소와 다른 신호가 나타남", "An unusual signal appeared");
+      var sentence = fdaiAgentSentence(s);
+      if (sentence) return evTx(sentence[0], sentence[1]);
       if (/lock timeout/i.test(s)) return evTx("데이터베이스를 기다리다 시간이 초과됨", "Waiting for the database took too long");
       if (/postgres|SERROR/i.test(s)) return evTx("데이터베이스 오류", "A database error");
       if (/^[a-z0-9]+(?:[_.:-][a-z0-9*]+)+$/.test(s)) return "";
@@ -124,6 +126,8 @@
         if (id.indexOf("signal.detection-not-ready") === 0) return evTx("탐지 준비 부족", "Detection is not ready");
         return evTx("평소와 다른 신호", "Unusual signal");
       }
+      var said = reportedWords(ruleTitle);
+      if (said) return evTx(said[0], said[1]);
       if (evFindingText(ruleTitle)) return evFindingText(ruleTitle);
       var policy = id.match(/^azure-policy\.([0-9a-f-]{36})$/);
       if (policy) return AZURE_POLICY_DEF_KO[policy[1]] ? evTr(opsUnmetPolicyKo(AZURE_POLICY_DEF_KO[policy[1]])) : evTx("Azure Policy 기준 미충족", "Azure Policy is not met");
@@ -139,11 +143,11 @@
 
     /** What each agent does, in words a reader knows. */
     var EV_AGENT_WORK = {
-      saga: ["기록 보관", "keeps the records"], forseti: ["규칙 판정", "judges by rules"], heimdall: ["이상 감시", "watches for problems"],
-      huginn: ["신호 수집", "collects signals"], mimir: ["원인 분석", "finds causes"], var: ["승인 관리", "handles approvals"],
-      thor: ["조치 담당", "carries out changes"], vidar: ["되돌리기 준비", "prepares rollbacks"], odin: ["전체 조율", "coordinates the work"],
-      bragi: ["알림 전달", "sends notices"], muninn: ["기억 보관", "keeps what was learned"], norns: ["학습", "learns from results"],
-      njord: ["비용 관리", "watches costs"], freyr: ["용량 관리", "watches capacity"], loki: ["복원력 실험", "tests resilience"]
+      saga: ["운영 이력", "Audit Ledger"], forseti: ["정책 판정", "Policy Judgment"], heimdall: ["이상 감지", "Anomaly Detection"],
+      huginn: ["원천 수집", "Source Ingestion"], mimir: ["규칙 관리", "Rule Management"], var: ["승인 중재", "Approval Mediation"],
+      thor: ["격리 실행", "Isolated Execution"], vidar: ["복구 검증", "Recovery Verification"], odin: ["총괄 조정", "Lead Orchestration"],
+      bragi: ["대화 서술", "Dialogue Narration"], muninn: ["기억 저장", "Memory Store"], norns: ["회고 학습", "Retrospective Learning"],
+      njord: ["비용 자문", "Cost Advisory"], freyr: ["용량 예측", "Capacity Forecasting"], loki: ["카오스 검증", "Chaos Verification"]
     };
     function evAgentText(name) {
       var n = String(name || "").trim();
@@ -249,7 +253,7 @@
         return Object.assign({ title: title, summary: summary, status: status, tone: tone || "neutral", next: "", facts: [] }, more || {});
       };
       var noted = evTx("기록됨", "Recorded");
-      var unchanged = rec.watchOnly ? evTx(" 감시 전용이라 리소스는 바꾸지 않았습니다.", " The resource was not changed, because FDAI only watches.") : "";
+      var unchanged = rec.watchOnly ? evTx(" 관찰 전용이라 리소스는 바꾸지 않았습니다.", " The resource was not changed, because FDAI only watches.") : "";
       var agent = String(e.agent || (String(e.title || "").match(/^Agent (\S+) is /) || [])[1] || "");
       var route = String(e.gate_route || e.route || e.decision || "").toLowerCase();
 

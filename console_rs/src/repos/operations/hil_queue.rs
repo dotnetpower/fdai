@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use super::*;
 use fdai_agents::promotion::{own_approval, RUNTIME_POLICY_KEY};
-use fdai_domain_core::change_freeze::{touching, ACTIVE_FREEZES_SQL};
+use fdai_domain_core::change_freeze::{is_only_work, touching, ACTIVE_HOLDS_SQL};
 
 /// Whether the person who approves made the request.
 #[derive(Debug, PartialEq, Eq)]
@@ -51,11 +51,12 @@ pub async fn own_request(db: &DbHandle, approval_id: &str, person: &str) -> OwnR
 /// The change of the agents' own rules, which touches no resource.
 const RULE_CHANGE: &str = "governance.retire-rule";
 
-/// Whether only an administrator can settle this request, because a freeze period is active for its
-/// resource. When two people must approve, one of them may be another approver.
+/// The code of the reason why only an administrator can settle this request: a freeze period is active
+/// for its resource, or somebody works on it. When two people must approve, one of them may be another
+/// approver.
 ///
 /// The agents check it again before anything runs. This answer only tells the person at once.
-pub async fn needs_an_administrator(db: &DbHandle, approval_id: &str) -> bool {
+pub async fn needs_an_administrator(db: &DbHandle, approval_id: &str) -> Option<&'static str> {
     let sql = format!(
         "SELECT COALESCE(value->'action'->>'target_resource_ref', '') FROM state_kv WHERE key = {} \
            AND value->'action'->>'mode' = 'enforce' AND value->>'action_type' <> '{RULE_CHANGE}' \
@@ -63,11 +64,16 @@ pub async fn needs_an_administrator(db: &DbHandle, approval_id: &str) -> bool {
         fdai_adapter_postgres::pg_quote_literal(&format!("hil_park:{approval_id}"))
     );
     let (Ok(asked), Ok(freezes)) =
-        tokio::join!(db.query_single_readonly(&sql), db.query_single_readonly(ACTIVE_FREEZES_SQL))
+        tokio::join!(db.query_single_readonly(&sql), db.query_single_readonly(ACTIVE_HOLDS_SQL))
     else {
-        return false;
+        return None;
     };
-    asked.rows.first().is_some_and(|row| !touching(&freezes.rows, &cell_str(row, 0)).is_empty())
+    let holds = touching(&freezes.rows, &cell_str(asked.rows.first()?, 0));
+    match holds.is_empty() {
+        true => None,
+        false if is_only_work(&holds) => Some("work_needs_administrator"),
+        false => Some("freeze_needs_administrator"),
+    }
 }
 
 pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
@@ -104,7 +110,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         db.query_single_readonly(dec_sql),
         db.query_single_readonly(audit_sql),
         db.query_single_readonly(waiting_sql),
-        db.query_single_readonly(ACTIVE_FREEZES_SQL),
+        db.query_single_readonly(ACTIVE_HOLDS_SQL),
     ) else {
         return db.not_measured(
             "operations",

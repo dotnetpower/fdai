@@ -17,16 +17,17 @@ macro_rules! recorded_change_where_sql {
 pub(crate) use recorded_change_where_sql;
 
 /// Who made a change, for reading only. The first argument is the column with the properties. An account
-/// that the Core only inferred from the activity log says so, with the time of the log entry.
+/// that the Core only inferred from the activity log says so, with the time of the log entry. Azure writes
+/// "Unspecified" when it does not know who it was.
 macro_rules! change_actor_sql {
     ($p:literal) => {
         concat!(
-            "CASE WHEN COALESCE(", $p, "->>'probable_actor_ref', '') <> '' \
+            "COALESCE(NULLIF(CASE WHEN COALESCE(", $p, "->>'probable_actor_ref', '') <> '' \
              THEN COALESCE(", $p, "->>'probable_actor_name', ", $p, "->>'probable_actor_ref') \
                || ' (활동 로그로 추정, ' || to_char((", $p, "->>'probable_actor_at')::timestamptz \
                   AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI:SS') || ' KST)' \
              ELSE COALESCE(", $p, "->>'actor_name', NULLIF(", $p, "->>'actor_ref', 'unknown'), ",
-            $p, "->>'changed_by', '') END"
+            $p, "->>'changed_by', '') END, 'Unspecified'), '')"
         )
     };
 }

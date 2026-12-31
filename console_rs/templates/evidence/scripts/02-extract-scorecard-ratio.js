@@ -52,8 +52,8 @@
       function extractFindingAnchor(line, idx) {
         var s = fmtInlineNumbersKo(line);
         if (idx === 0) {
-          var mPct = s.match(/감시 전용 비중은\s*([\d.]+%|미측정)/);
-          if (mPct) return { value: mPct[1], caption: "감시 전용 비중" };
+          var mPct = s.match(/관찰 전용 비중은\s*([\d.]+%|미측정)/);
+          if (mPct) return { value: mPct[1], caption: "관찰 전용 비중" };
           var mAssets = s.match(/([\d,]+개)\s*연결 자산/);
           if (mAssets) return { value: mAssets[1], caption: "관측 연결 자산" };
         }

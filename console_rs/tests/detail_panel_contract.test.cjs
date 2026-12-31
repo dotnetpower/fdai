@@ -563,7 +563,7 @@ test("close labels use one term and the dashboard incident status is stated once
   const ADVISOR = read("assets/js/fdai-advisor-inline.js");
   const I18N = read("assets/js/fdai-console-i18n.js");
   assert.ok(!ADVISOR.includes("상세 드로어 닫기"));
-  assert.ok(ADVISOR.includes('aria-label="상세 패널 닫기"'));
+  assert.ok(!ADVISOR.includes("adv-drawer"), "a recommendation opens in the drawer of the shell");
   for (const ko of ["상세 패널 닫기", "설정 화면으로 이동", "다음 행동", "현재 항목 링크 복사", "이 항목 채팅으로 질문"]) {
     assert.ok(I18N.includes(`["${ko}", "`), `English pair for ${ko}`);
   }

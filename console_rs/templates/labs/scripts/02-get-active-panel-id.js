@@ -314,13 +314,13 @@
           if (pulseBadge) setBadge(pulseBadge, "tone-live", "실시간 관측 중");
           if (bar) bar.setAttribute("data-pulse-status", "live");
           if (syncNowBtn) syncNowBtn.hidden = true;
-          setTxt("slLivePulseText", "실시간 관측 연결됨 · 최신 동기화 완료");
+          setTxt("slLivePulseText", "새 기록을 읽었습니다");
           if (pid === "threat-map" && window.fdaiThreatMapEngine && typeof window.fdaiThreatMapEngine.refreshAll === "function") {
             window.fdaiThreatMapEngine.refreshAll();
           }
           const srcLabel = "기록 저장소";
           const scopeLabel = scope === "lab-sandbox" ? "읽기 전용" : scope;
-          setBadge(badge, "tone-live", `Live · ${srcLabel} (${scopeLabel})`);
+          setBadge(badge, "tone-live", "실시간");
           badge.setAttribute("data-sandbox-scope", scope);
           badge.setAttribute("data-ut-val", `${srcLabel} (${scopeLabel})`);
           badge.setAttribute("data-ut-body", "기록 저장소에서 새 기록을 읽었습니다.");

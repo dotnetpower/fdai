@@ -156,7 +156,7 @@
       const row = domEl("tr", { className: done ? "is-done" : "", attrs: { "data-hil-id": it.id, title: it.rawTarget || v.place } },
         domEl("td", { className: "ops-cell-main" },
           domEl("div", { className: "ops-cell-res" }, mkIcon(safeIcon(it.icon, "/azure-icons/resource-graph.svg"), "ops-ico-sm"),
-            domEl("div", null, domEl("strong", { text: v.place }), domEl("small", { text: [v.action, v.type].filter(Boolean).join(" · ") }), v.frozen && !done ? domEl("small", { className: "chg-warn", text: opsTx("동결 기간 · 소유자 승인 필요", "Freeze · needs an owner") }) : null))),
+            domEl("div", null, domEl("strong", { text: v.place }), domEl("small", { text: [v.action, v.type].filter(Boolean).join(" · ") }), v.frozen && !done ? domEl("small", { className: "chg-warn", text: v.heldByWork ? opsTx("다른 사람이 작업 중 · 소유자 승인 필요", "Work in progress · needs an owner") : opsTx("동결 기간 · 소유자 승인 필요", "Freeze · needs an owner") }) : null))),
         domEl("td", label("종류", "Kind"), window.FdaiParts.badge(opsTx(...v.kind.label), v.kind.tone)),
         domEl("td", { ...label("이유", "Reason"), className: "hil-why", text: why || opsTx("기록 없음", "Not recorded") }),
         domEl("td", { ...label("심각도", "Severity"), text: v.severity || opsTx("기록 없음", "Not recorded") }),
@@ -295,7 +295,7 @@
       if (noRole) [approveBtn, rejectBtn].forEach((btn) => btn.setAttribute("aria-describedby", "hilNoRole"));
       const form = domEl("form", { className: "hil-form", id: "hilDecisionSection", attrs: { "aria-label": opsTx("결정", "Decision") }, on: { submit: (ev) => ev.preventDefault() } },
         noRole || (v.checking ? null : missing.length && !practice ? domEl("p", { className: "hil-warn", text: opsTx(`기록되지 않은 안전장치가 있습니다: ${missing.join(", ")}. 먼저 확인하세요.`, `Some safeguards are not recorded: ${missing.join(", ")}. Check them first.`) }) : null),
-        v.frozen && !noRole ? domEl("p", { className: "hil-warn", text: opsTx("동결 기간입니다. 소유자가 승인하면 지금 실행되고, 승인한 사람이 기록에 남습니다. 급하지 않으면 동결이 끝난 뒤 결정하세요.", "A freeze is active. If an owner approves, it runs now and the record names that person. If it can wait, decide after the freeze.") }) : null,
+        v.frozen && !noRole ? domEl("p", { className: "hil-warn", text: v.heldByWork ? opsTx("다른 사람이 이 리소스에서 작업하고 있습니다. 소유자가 승인하면 지금 실행되고, 승인한 사람이 기록에 남습니다. 급하지 않으면 작업이 끝난 뒤 결정하세요.", "Somebody works on this resource. If an owner approves, it runs now and the record names that person. If it can wait, decide after the work.") : opsTx("동결 기간입니다. 소유자가 승인하면 지금 실행되고, 승인한 사람이 기록에 남습니다. 급하지 않으면 동결이 끝난 뒤 결정하세요.", "A freeze is active. If an owner approves, it runs now and the record names that person. If it can wait, decide after the freeze.") }) : null,
         domEl("div", { className: "hil-form-row" }, noRole ? null : input, rejectBtn, approveBtn)
       );
       let hilDecisionInFlight = false;

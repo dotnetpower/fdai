@@ -271,6 +271,81 @@
       return "all";
     };
 
+    /* The one list of resource kind names: the kind of the inventory and the type that Azure uses.
+       Screens ask fdaiHumanizeAzureType or the humanizer of the live script; both read it. */
+    const RESOURCE_KIND_NAMES = (() => {
+      const kinds = [
+        ["compute.vm|microsoft.compute/virtualmachines", "가상 머신 (VM)", "Virtual machine"],
+        ["compute.vm-scale-set|microsoft.compute/virtualmachinescalesets", "가상 머신 확장 집합 (VMSS)", "VM scale set"],
+        ["disk|microsoft.compute/disks", "관리 디스크", "Managed disk"],
+        ["compute.vm-run-command", "VM 실행 명령", "VM run command"],
+        ["compute.vm-shutdown-schedule|microsoft.devtestlab/schedules", "VM 종료 예약", "VM shutdown schedule"],
+        ["compute.restore-point-collection|microsoft.compute/restorepointcollections", "VM 복원 지점", "VM restore points"],
+        ["compute.container-app|microsoft.app/containerapps", "컨테이너 앱", "Container app"],
+        ["compute.container-app-job|microsoft.app/jobs", "컨테이너 앱 작업", "Container app job"],
+        ["compute.container-app-environment|microsoft.app/managedenvironments", "컨테이너 앱 환경", "Container Apps environment"],
+        ["managed-certificate", "관리 인증서", "Managed certificate"],
+        ["compute.function", "함수 앱", "Function app"],
+        ["compute.web-app", "웹 앱", "Web app"],
+        ["app-service-plan|microsoft.web/serverfarms", "App Service 요금제", "App Service plan"],
+        ["kubernetes-cluster|microsoft.containerservice/managedclusters", "Kubernetes 클러스터 (AKS)", "Kubernetes cluster (AKS)"],
+        ["kubernetes-node-pool|microsoft.containerservice/managedclusters/agentpools", "AKS 노드 풀", "AKS node pool"],
+        ["container-registry|microsoft.containerregistry/registries", "컨테이너 레지스트리 (ACR)", "Container registry (ACR)"],
+        ["microsoft.containerregistry/registries/replications", "레지스트리 복제본", "Registry replica"],
+        ["microsoft.containerregistry/registries/tasks", "레지스트리 작업", "Registry task"],
+        ["object-storage|microsoft.storage/storageaccounts", "스토리지 계정", "Storage account"],
+        ["secret-store|microsoft.keyvault/vaults", "키 볼트 (Key Vault)", "Key vault"],
+        ["postgresql-server|microsoft.dbforpostgresql/flexibleservers", "PostgreSQL 서버", "PostgreSQL server"],
+        ["network.vnet|microsoft.network/virtualnetworks", "가상 네트워크 (VNet)", "Virtual network"],
+        ["network.subnet|microsoft.network/virtualnetworks/subnets", "서브넷", "Subnet"],
+        ["network.nsg|microsoft.network/networksecuritygroups", "네트워크 보안 그룹 (NSG)", "Network security group"],
+        ["network.interface|microsoft.network/networkinterfaces", "네트워크 인터페이스", "Network interface"],
+        ["network.public-ip|microsoft.network/publicipaddresses", "공용 IP 주소", "Public IP address"],
+        ["network.private-endpoint|microsoft.network/privateendpoints", "프라이빗 엔드포인트", "Private endpoint"],
+        ["network.private-dns-zone|microsoft.network/privatednszones", "프라이빗 DNS 영역", "Private DNS zone"],
+        ["network.private-dns-zone-link|microsoft.network/privatednszones/virtualnetworklinks", "프라이빗 DNS 연결", "Private DNS link"],
+        ["network.dns-zone|microsoft.network/dnszones", "DNS 영역", "DNS zone"],
+        ["network.registered-domain", "등록한 도메인", "Registered domain"],
+        ["network.load-balancer|microsoft.network/loadbalancers", "부하 분산 장치", "Load balancer"],
+        ["network.nat-gateway|microsoft.network/natgateways", "NAT 게이트웨이", "NAT gateway"],
+        ["network.route-table|microsoft.network/routetables", "라우팅 테이블", "Route table"],
+        ["network.virtual-network-gateway|microsoft.network/virtualnetworkgateways", "가상 네트워크 게이트웨이", "Virtual network gateway"],
+        ["network.application-gateway|microsoft.network/applicationgateways", "애플리케이션 게이트웨이", "Application gateway"],
+        ["network.firewall|microsoft.network/azurefirewalls", "Azure 방화벽", "Azure Firewall"],
+        ["network.cdn-profile|microsoft.cdn/profiles", "CDN 프로필", "CDN profile"],
+        ["microsoft.security/servervulnerabilityassessmentssettings", "서버 취약점 평가 설정", "Server vulnerability assessment setting"],
+        ["microsoft.cdn/profiles/afdendpoints", "Front Door 엔드포인트", "Front Door endpoint"],
+        ["managed-identity|microsoft.managedidentity/userassignedidentities", "관리 ID", "Managed identity"],
+        ["authorization.role-assignment|microsoft.authorization/roleassignments", "역할 할당", "Role assignment"],
+        ["authorization.role-definition|microsoft.authorization/roledefinitions", "역할 정의", "Role definition"],
+        ["log-workspace|microsoft.operationalinsights/workspaces", "로그 분석 (Log Analytics)", "Log Analytics workspace"],
+        ["application-insights|microsoft.insights/components", "앱 모니터링 (Application Insights)", "Application Insights"],
+        ["observability.network-monitor|microsoft.network/networkwatchers", "네트워크 감시", "Network watcher"],
+        ["data-collection-rule|microsoft.insights/datacollectionrules", "데이터 수집 규칙", "Data collection rule"],
+        ["data-collection-endpoint|microsoft.insights/datacollectionendpoints", "데이터 수집 엔드포인트", "Data collection endpoint"],
+        ["workflow.logic-app|microsoft.logic/workflows", "Logic App", "Logic app"],
+        ["workflow.api-connection|api connection|microsoft.web/connections", "API 연결", "API connection"],
+        ["event-grid-topic|microsoft.eventgrid/systemtopics|microsoft.eventgrid/topics", "Event Grid 토픽", "Event Grid topic"],
+        ["llm-endpoint|microsoft.cognitiveservices/accounts", "AI 모델 엔드포인트", "AI model endpoint"],
+        ["llm-model-deployment|microsoft.cognitiveservices/accounts/deployments", "AI 모델 배포", "AI model deployment"],
+        ["ai-project|microsoft.cognitiveservices/accounts/projects", "AI Foundry 프로젝트", "AI Foundry project"],
+        ["backup-vault|microsoft.dataprotection/backupvaults", "백업 볼트", "Backup vault"],
+        ["code-signing-account|microsoft.codesigning/codesigningaccounts", "코드 서명 계정", "Code signing account"],
+        ["container-image", "컨테이너 이미지", "Container image"],
+        ["resource-group|microsoft.resources/resourcegroups", "리소스 그룹", "Resource group"],
+        ["subscription|microsoft.resources/subscriptions", "Azure 구독", "Azure subscription"],
+      ];
+      return new Map(kinds.flatMap(([keys, ko, en]) => keys.split("|").map((key) => [key, [ko, en]])));
+    })();
+    window.fdaiResourceKindName = (rawType, lang) => {
+      const pair = RESOURCE_KIND_NAMES.get(String(rawType || "").trim().toLowerCase());
+      return pair ? pair[lang === "en" ? 1 : 0] : "";
+    };
+    /* Texts drawn before the translation script are translated from the same list. */
+    const kindNamesKoEn = Object.fromEntries(RESOURCE_KIND_NAMES.values());
+    if (window.fdaiV1I18n?.registerCatalog) window.fdaiV1I18n.registerCatalog(kindNamesKoEn);
+    else (window.__FDAI_I18N_DOMAIN_CATALOGS__ ||= []).push(kindNamesKoEn);
+
     window.fdaiHumanizeAzureType = function fdaiHumanizeAzureType(rawType) {
       const s = String(rawType || "").trim().toLowerCase();
       if (!s) return "";
@@ -278,6 +353,8 @@
       if (product) return product;
       const isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
       const pick = (ko, en) => (isEn ? en : ko);
+      const known = window.fdaiResourceKindName(s, isEn ? "en" : "ko");
+      if (known) return known;
       if (s.includes("managedcluster") || s.includes("kubernetes") || s === "aks") return pick("Kubernetes 클러스터", "Kubernetes Cluster");
       if (s.includes("agentpool") || s.includes("nodepool")) return pick("AKS 노드 풀", "AKS Node Pool");
       if (s.includes("virtualmachinescaleset") || s.includes("vmss")) return pick("가상 머신 확장 집합", "VM Scale Set");

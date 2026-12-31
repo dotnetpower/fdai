@@ -202,6 +202,7 @@
       resource_health_unavailable: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 직접 중지한 리소스이면 이 알림을 확인 처리하세요.", "Check the cause under Resource health in the Azure portal. If you stopped the resource, acknowledge this alert."],
       resource_health_degraded: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 이 리소스를 쓰는 업무가 느려졌는지 살펴보세요.", "Check the cause under Resource health in the Azure portal, and whether the work that uses the resource got slower."],
       backup_job_failure: ["Azure Portal의 백업 작업에서 실패 원인을 확인하고, 고친 뒤 작업을 다시 실행하세요.", "Check why it failed under Backup jobs in the Azure portal, fix that, and run the job again."],
+      credential_expiring: ["새로 만들어 바꾼 뒤, 이것을 쓰는 앱이 새 것을 읽는지 확인하세요. 자동 갱신을 켜 두었다면 왜 갱신되지 않았는지 확인하세요. 쓰지 않는 것이면 삭제하세요.", "Renew it, then check that the apps that use it read the new one. If it renews itself, check why that did not happen. Delete it if nobody uses it."],
       backup_vault_failed: ["Azure Portal에서 이 저장소의 상태와 최근 변경을 확인하세요. 이 저장소를 쓰는 백업도 함께 확인하세요.", "Check the state and the last change of this vault in the Azure portal, and the backups that use it."],
       nsg_risky_port: ["Azure Portal에서 이 규칙의 원본을 꼭 필요한 주소로 제한하고, 쓰지 않는 규칙이면 삭제하세요.", "In the Azure portal, limit the source of this rule to the addresses that need it. Delete the rule if nobody uses it."],
       resource_state_degraded: ["의도한 중지인지 확인하고, 아니면 리소스를 다시 시작하세요.", "Check that the stop was intended. If not, start the resource again."],
@@ -809,6 +810,22 @@
             ? [`${item[0]} 항목의 마지막 복원 작업이 실패했습니다.`, `The last restore of ${item[1]} failed.`]
             : [`${item[0]} 항목의 마지막 백업 작업이 실패했습니다. 다음 작업이 성공하면 이 알림은 저절로 끝납니다.`, `The last backup job of ${item[1]} failed. This alert ends by itself when the next one succeeds.`],
           OPS_ALERT_NEXT_TEXT.backup_job_failure
+        );
+      }
+      const ends = kind === "credential_expiring" && observation.match(/^The (certificate|secret|key) (.+) \(([^()]+)\) (ended|ends) at (\S+)\.$/);
+      if (ends) {
+        const [, what, name, place, verb, at] = ends;
+        const ko = { certificate: "인증서", secret: "비밀", key: "키" }[what];
+        const over = verb === "ended", time = globalThis.fdaiTimezone?.format?.(at) || at;
+        add(["만료 대상", "What ends"], [ko, what[0].toUpperCase() + what.slice(1)]);
+        add(["보관 위치", "Where it is"], [place, place]);
+        add(over ? ["끝난 시각", "Ended"] : ["끝나는 시각", "Ends"], [time, time]);
+        return done(
+          over ? [`${ko} 만료됨: ${name}`, `The ${what} has ended: ${name}`] : [`${ko} 만료 예정: ${name}`, `The ${what} ends soon: ${name}`],
+          over
+            ? [`${place}에 있는 ${ko} ${name}의 사용 기간이 끝났습니다. 이것을 쓰는 접속이나 로그인이 막힐 수 있습니다. 새로 바꾸면 이 알림은 저절로 끝납니다.`, `The ${what} ${name} in ${place} has ended. Connections and sign-ins that use it can fail. This alert ends by itself when it is renewed.`]
+            : [`${place}에 있는 ${ko} ${name}의 사용 기간이 곧 끝납니다. 새로 바꾸면 이 알림은 저절로 끝납니다.`, `The ${what} ${name} in ${place} ends soon. This alert ends by itself when it is renewed.`],
+          OPS_ALERT_NEXT_TEXT[kind]
         );
       }
       if (kind === "backup_vault_failed") {

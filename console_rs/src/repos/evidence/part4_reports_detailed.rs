@@ -599,7 +599,7 @@ pub async fn fetch_reports_detailed(
                 .into_iter()
                 .max_by_key(|(_, c)| *c)
                 .map(|(m, _)| m)
-                .unwrap_or("감시 전용");
+                .unwrap_or("관찰 전용");
             (label, role, total_cnt, top_mode)
         })
         .collect();
@@ -739,7 +739,7 @@ pub async fn fetch_reports_detailed(
             "status": if audit_in_window > 0 { "준수 (실측)" } else { "미측정" },
             "tone": if audit_in_window > 0 { "live" } else { "neutral" },
             "evidence": format!(
-                "{win_ko} 운영 이력 {}건 중 감시 전용 {} · 활성 에이전트 {}개 계층 기록",
+                "{win_ko} 운영 이력 {}건 중 관찰 전용 {} · 활성 에이전트 {}개 계층 기록",
                 fmt_ko_num(audit_in_window),
                 shadow_pct_str,
                 agent_activity.len()
@@ -1078,7 +1078,7 @@ pub async fn fetch_reports_detailed(
             e.severity = sev.to_string();
         }
         if e.mode.is_empty() {
-            e.mode = String::from("감시 전용");
+            e.mode = String::from("관찰 전용");
         }
     }
 
@@ -1107,7 +1107,7 @@ pub async fn fetch_reports_detailed(
                 "rule_label_ko": humanize_rule_id_ko(&rid),
                 "domain": dom,
                 "engine": engine,
-                "mode": if st.mode.is_empty() { "감시 전용" } else { st.mode.as_str() },
+                "mode": if st.mode.is_empty() { "관찰 전용" } else { st.mode.as_str() },
                 "severity": sev,
                 "severity_ko": humanize_severity_ko(sev),
                 "eval_count": st.eval_count,

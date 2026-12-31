@@ -180,13 +180,13 @@
       });
     }
 
-    function fillAbPair(d) {
+    function fillAbPair(d, unread = "미측정") {
       [["slAbBaseName", d?.baseDisplayName], ["slAbBaseCalls", d?.baseCalls], ["slAbBaseTok", d?.baseTok], ["slAbBaseLat", d?.baseLat],
         ["slAbCandName", d?.candDisplayName], ["slAbCandCalls", d?.candCalls], ["slAbCandTok", d?.candTok], ["slAbCandLat", d?.candLat],
         ["slAbKpiTok", d?.tokDelta], ["slAbKpiAcc", d?.accDelta], ["slAbKpiMiss", d?.missDelta],
-        ["slAbOverlap", d?.overlap], ["slAbOmissions", d?.omissions]].forEach(([id, value]) => setTxt(id, value || "미측정"));
+        ["slAbOverlap", d?.overlap], ["slAbOmissions", d?.omissions]].forEach(([id, value]) => setTxt(id, value || unread));
       [["Base", d ? "100%" : "0%"], ["Cand", d?.candPct || "0%"]].forEach(([side, width]) => {
-        const tok = d?.[side === "Base" ? "baseTok" : "candTok"] || "미측정";
+        const tok = d?.[side === "Base" ? "baseTok" : "candTok"] || unread;
         const state = syncTokenTrackState(`slAb${side}Track`, `slAb${side}Bar`, `slAb${side}BarNote`, tok, width);
         const wrap = document.getElementById(`slAb${side}BarWrap`);
         if (!wrap) return;
@@ -199,8 +199,8 @@
     function clearAbDetail(reasonMsg) {
       activeAbRunId = null;
       setTxt("slAbTitle", "나란히 보기");
-      setBadge(document.getElementById("slAbBadge"), "tone-neutral", "미측정");
-      fillAbPair(null);
+      setBadge(document.getElementById("slAbBadge"), "tone-neutral", labUnread(reasonMsg));
+      fillAbPair(null, labUnread(reasonMsg));
       setTxt("slAbSavedSrc", reasonMsg || "기록 없음");
     }
 
@@ -335,7 +335,7 @@
       activeSummaryRunsMap = {};
       if (!Array.isArray(runs) || runs.length === 0) {
         renderEmptyTableRow(tbody, 4, emptyMsg || "아직 모은 기록이 없습니다.");
-        setTxt("slRunsCount", "0건");
+        setTxt("slRunsCount", labUnread(emptyMsg) === "미측정" ? "0건" : "");
         const empty = document.getElementById("slRunsEmpty");
         if (empty) empty.hidden = true;
         return;
@@ -386,9 +386,9 @@
       const isoDescEl = document.getElementById("slIsoSummaryDesc");
       if (isoDescEl) isoDescEl.hidden = true;
       setPlainBadge(document.getElementById("slSummaryEndpointHint"), "tone-neutral", "기록 없음");
-      setTxt("slIsoResCount", "미측정");
-      setTxt("slIsoBatchCount", "미측정");
-      setTxt("slIsoRuleCount", "미측정");
+      setTxt("slIsoResCount", labUnread(reason));
+      setTxt("slIsoBatchCount", labUnread(reason));
+      setTxt("slIsoRuleCount", labUnread(reason));
       setTxt("slIsoSideEffects", "없음");
       Object.entries(LIVE_DEFAULT_LAUNCHER_SUBS).forEach(([modId, defaultSub]) => {
         const card = document.querySelector(`.sl-launcher-card[data-sl-nav="${modId}"]`);
@@ -410,7 +410,7 @@
       const note = reason || "미측정 (수집된 데이터 없음)";
       LIVE_NODE_DRAWER_INFO = {};
       setTxt("slAksSub", note);
-      setBadge(document.getElementById("slAksOverallBadge"), "tone-neutral", "미측정");
+      setBadge(document.getElementById("slAksOverallBadge"), "tone-neutral", labUnread(reason));
       const defaultTitles = {
         gateway: "에지 · 로드밸런서 계층",
         orders: activeAksService === "catalog-browse" ? "카탈로그 · 컴퓨트 계층" : "컴퓨트 · AKS 워크로드",
@@ -422,28 +422,28 @@
         node.classList.remove("is-warn", "is-err");
         const strong = node.querySelector("strong");
         if (strong && defaultTitles[key]) strong.textContent = defaultTitles[key];
-        setBadge(node.querySelector("[data-node-badge]"), "tone-neutral", "미측정");
+        setBadge(node.querySelector("[data-node-badge]"), "tone-neutral", labUnread(reason));
         const mEl = node.querySelector("[data-node-metric]");
-        if (mEl) mEl.textContent = "미측정";
+        if (mEl) mEl.textContent = labUnread(reason);
         node.setAttribute("data-ut-title", defaultTitles[key] || key);
-        node.setAttribute("data-ut-val", "미측정");
+        node.setAttribute("data-ut-val", labUnread(reason));
         node.setAttribute("data-ut-body", note);
         node.setAttribute("data-ut-tone", "neutral");
       });
       setTxt("slSlo1Title", "상태 회복 비율");
       setTxt("slSlo2Title", "변경 기록 완전성");
-      setPlainBadge(document.getElementById("slSlo1Badge"), "tone-neutral", "미측정");
-      setSloDisplay("slSlo1Primary", "slSlo1Val", "미측정", "기록 없음");
-      setPlainBadge(document.getElementById("slSlo2Badge"), "tone-neutral", "미측정");
-      setSloDisplay("slSlo2Primary", "slSlo2Val", "미측정", "기록 없음");
+      setPlainBadge(document.getElementById("slSlo1Badge"), "tone-neutral", labUnread(reason));
+      setSloDisplay("slSlo1Primary", "slSlo1Val", labUnread(reason), labUnread(reason) === "미측정" ? "기록 없음" : " ");
+      setPlainBadge(document.getElementById("slSlo2Badge"), "tone-neutral", labUnread(reason));
+      setSloDisplay("slSlo2Primary", "slSlo2Val", labUnread(reason), labUnread(reason) === "미측정" ? "기록 없음" : " ");
       setTxt("slAksRollbackLabel", "상태 변경 기록");
-      setTxt("slAksRollbackStat", "미측정");
-      setPlainBadge(document.getElementById("slAksSignalBadge"), "tone-neutral", "미측정");
+      setTxt("slAksRollbackStat", labUnread(reason));
+      setPlainBadge(document.getElementById("slAksSignalBadge"), "tone-neutral", labUnread(reason));
       renderAksSignalsTable([]);
       renderAksTransitionsTable([], note);
       setTopoLiveRings(false);
       setTxt("slAksGapNote", note);
-      setBadge(document.getElementById("slAksEffectBadge"), "tone-neutral", "미측정");
+      setBadge(document.getElementById("slAksEffectBadge"), "tone-neutral", labUnread(reason));
       setTxt("slAksActionName", "없음");
       setTxt("slAksEffectText", note);
     };
@@ -492,7 +492,7 @@
     LIVE_EMPTY_RENDERERS["context-selection-comparisons"] = (reason) => {
       const note = reason || "비교할 기록이 없습니다";
       activeAbRunsMap = {};
-      setBadge(document.getElementById("slAbHeaderBadge"), "tone-neutral", "미측정");
+      setBadge(document.getElementById("slAbHeaderBadge"), "tone-neutral", labUnread(reason));
       clearAbDetail(note);
       const filterSel = document.getElementById("slAbFilter");
       if (filterSel && filterSel.options.length >= 4) {
@@ -505,7 +505,7 @@
       const searchEl = document.getElementById("slAbSearch");
       if (searchEl) searchEl.value = "";
       renderEmptyTableRow(document.querySelector("#slAbTable tbody"), 6, note);
-      setTxt("slAbCount", "0건");
+      setTxt("slAbCount", labUnread(reason) === "미측정" ? "0건" : "");
       const empty = document.getElementById("slAbEmpty");
       if (empty) empty.hidden = true;
     };

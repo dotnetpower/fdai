@@ -24,6 +24,7 @@ pub(crate) use fdai_agents::promotion::KILL_SWITCH_KEY;
 use fdai_agents::promotion::{self, KILL_SWITCH_ON, READ_ONLY_POLICY};
 use fdai_agents::safeguard::{UNDO_NOT_TESTED, UNDO_VERIFIED, VALUE_CHANGED};
 use fdai_agents::spec::{topic, SPECS};
+use fdai_domain_core::change_freeze::is_only_work;
 use fdai_http_runtime::serde_json::json;
 
 pub(super) const EXECUTOR_ID: &str = "thor-isolated-executor";
@@ -130,6 +131,37 @@ async fn withdraw(tx: &mut AgentTx<'_>, run_id: &str, reason: &str) -> Result<()
         save(tx, &mut run, "superseded").await?;
     }
     Ok(())
+}
+
+/// Withdraws changes that wait for a resource which was deleted meanwhile. A finding ends with its
+/// resource, but a signal such as a low resilience does not, so its question would wait forever. Two
+/// records have to agree: Azure reported the deletion, and the inventory does not hold the resource.
+/// Returns whether more of them may wait.
+async fn withdraw_for_deleted_resources(tx: &mut AgentTx<'_>) -> Result<bool, String> {
+    let gone = tx
+        .sql(&format!(
+            "WITH waiting AS MATERIALIZED ( \
+               SELECT value->>'run_id' AS run_id, updated_at, \
+                 lower(regexp_replace(value->>'resource_ref', '^resource:', '')) AS resource \
+               FROM agent_state WHERE agent = 'Thor' AND starts_with(key, 'run:') \
+                 AND value->>'state' IN ('planned', 'awaiting_approval', 'recommended', 'held', 'queued')), \
+             gone AS MATERIALIZED (SELECT * FROM waiting WHERE NOT EXISTS ( \
+               SELECT 1 FROM ontology_resource r WHERE r.object_type <> 'Change' AND lower(r.id) = waiting.resource)) \
+             SELECT run_id FROM gone WHERE EXISTS ( \
+               SELECT 1 FROM ontology_resource c WHERE c.object_type = 'Change' \
+                 AND 'arm.resourcechange.delete' IN (c.properties->>'type', c.properties->>'change_kind') \
+                 AND lower(COALESCE(NULLIF(c.properties->>'target_resource_id', ''), c.properties->>'target_ref')) = gone.resource \
+                 AND (gone.updated_at < statement_timestamp() - interval '1 day' \
+                   OR COALESCE(NULLIF(c.properties->>'effective_at', ''), \
+                        to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+                      >= to_char(gone.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))) \
+             ORDER BY run_id LIMIT {MOVED_PER_TICK}"
+        ))
+        .await?;
+    for row in &gone {
+        withdraw(tx, cell(row, 0), "the_resource_was_deleted").await?;
+    }
+    Ok(gone.len() == MOVED_PER_TICK)
 }
 
 pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
@@ -423,6 +455,7 @@ async fn hold(tx: &mut AgentTx<'_>, mut run: Value, reason: &str) -> Result<(), 
 
 const EXECUTOR_IS_OLDER: &str = "the_executor_needs_an_update";
 pub(super) const FREEZE_BEGAN: &str = "a_freeze_began_after_the_approval";
+pub(super) const WORK_BEGAN: &str = "somebody_began_to_work_on_it_after_the_approval";
 const HEALTH_UNKNOWN: &str = "nothing_measured_the_health_after_the_change";
 
 async fn end(tx: &mut AgentTx<'_>, mut run: Value, state: &str, reason: &str) -> Result<(), String> {
@@ -593,12 +626,12 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     };
     let untested = run["undo"]["untested_rehearsal"] == true;
     let same = run["approved"]["evidence"] == run["dry_run"]["evidence_digest"];
-    let freezes = active_freezes(tx, text(&run, "resource_ref")).await?;
+    let freezes = active_holds(tx, text(&run, "resource_ref")).await?;
     let frozen = !freezes.is_empty() && !run["approved"]["administrator"].is_string();
     if !same || frozen || (untested && run["approved"]["untested_undo"] != true) {
         // An operator's request and an approval of an older version come without a dry run.
         let why = if same && frozen {
-            FREEZE_BEGAN
+            if is_only_work(&freezes) { WORK_BEGAN } else { FREEZE_BEGAN }
         } else if run["approved"]["evidence"].is_string() {
             VALUE_CHANGED
         } else {
@@ -793,7 +826,7 @@ async fn proceed(tx: &mut AgentTx<'_>, run: Value) -> Result<(), String> {
 /// Moves on one waiting run, a rollback before everything else. Returns zero while more of them
 /// wait, so each run has its own transaction and many runs still go on quickly.
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
-    if follow_edition(tx).await? {
+    if follow_edition(tx).await? || withdraw_for_deleted_resources(tx).await? {
         return Ok(0);
     }
     let due = tx

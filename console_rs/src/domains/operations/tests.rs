@@ -939,6 +939,11 @@ async fn operations_db_write_path_enforces_bearer_and_runtime_guard() -> Result<
 
 #[test]
 fn operations_template_hardening_invariants() {
+    // The names of the automations are kept once, for every screen.
+    let shared = include_str!("../../../assets/js/live/01-hydration-and-pulse.js");
+    for workflow in ["dr-failover-drill", "planned-vm-start-change"] {
+        assert!(shared.contains(workflow), "the shared names lack {workflow}");
+    }
     assert!(
         TEMPLATE.contains("<title>FDAI 운영 콘솔 · 운영</title>"),
         "expected unified Korean page title"
@@ -1001,8 +1006,6 @@ fn operations_template_hardening_invariants() {
         "LIVE_FEED_LIMIT",
         "HIL_PAGE_SIZE",
         "BL_PAGE_SIZE",
-        "dr-failover-drill",
-        "planned-vm-start-change",
         "opsDebounce",
         "opsActiveAbortCtrl",
         "registerPanelRenderer",

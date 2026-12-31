@@ -628,7 +628,7 @@
       if (!s) return "FDAI 시스템";
       const low = s.toLowerCase();
       if (low === "system" || low === "system-policy") return "FDAI 시스템 정책";
-      if (low === "fdai.delivery.inventory_delta") return "인벤토리 변경 수집기 (Huginn)";
+      if (low === "fdai.delivery.inventory_delta") return "원천 수집 (Huginn)";
       if (low === "fdai.core.control_loop" || low === "system:control-loop" || low === "control-loop") return "자율 제어 루프";
       if (PANTHEON_ACTOR_KO[low]) return PANTHEON_ACTOR_KO[low];
 
@@ -792,33 +792,10 @@
       return shortRefName(s);
     }
 
-    const WORKFLOW_NAME_KO = {
-      "alert-evaluation-change": "알림 평가 기준 변경",
-      "alert-notification-window-change": "알림 보내는 시간 변경",
-      "alert-routing-change": "알림 받는 곳 변경",
-      "architecture-review": "아키텍처 검토",
-      "blast-radius-gated-service-change": "영향 범위를 확인한 서비스 변경",
-      "blast-radius-gated-service-restart": "영향 범위를 확인한 서비스 재시작",
-      "change-risk-gated-scale-in": "변경 위험을 확인한 규모 축소",
-      "chaos-detection-validation": "장애 실험으로 탐지 확인",
-      "deployment-release-request": "배포 요청",
-      "dr-failover-drill": "재해 복구 전환 훈련",
-      "operational-planning": "운영 계획",
-      "planned-vm-start-change": "가상 머신 시작 예약",
-      "predictive-scale": "예측 확장",
-      "scheduled-error-triage": "정기 오류 분류",
-      "scheduled-gpu-python-task": "정기 GPU Python 작업",
-      "security-kpi-followup": "보안 지표 후속 조치",
-      "sre4sre-self-debug": "FDAI 자체 점검",
-      "draft-pg-pool-advisory": "PostgreSQL 연결 풀 증설 초안",
-      "aks-nodepool-autoscale": "AKS 노드 풀 예측 확장",
-      "kv-firewall-temp-revoke": "Key Vault 임시 예외 회수"
-    };
     function hWorkflowName(raw) {
       const s = String(raw || "").trim();
       if (!s) return "자동화 워크플로";
       const base = s.replace(/\.v\d+\.\d+\.\d+\.yaml$/i, "").replace(/\.yaml$/i, "");
-      if (WORKFLOW_NAME_KO[base]) return WORKFLOW_NAME_KO[base];
       const res = window.fdaiV1Humanize?.workflowName?.(s);
       return res && res !== s ? res : base.replace(/[-_]+/g, " ");
     }

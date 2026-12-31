@@ -10,7 +10,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
-const SCRIPT = read("templates/operations/scripts/22-task-screens.js");
+const SCRIPT = `${read("templates/shared/signal-text.js")}\n${read("templates/operations/scripts/22-task-screens.js")}`;
 const answers = JSON.parse(read("tests/round_two_drawers.fixtures.json"));
 const data = (name) => JSON.parse(JSON.stringify(answers[`/api/v1/operations/${name}`].data));
 const NOW = Date.parse("2026-11-04T03:00:00Z");

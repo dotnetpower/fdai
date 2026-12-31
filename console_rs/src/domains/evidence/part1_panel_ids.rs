@@ -102,6 +102,7 @@ pub fn router() -> Router<AppState> {
         .route("/evidence", get(page_evidence))
         .route("/api/v1/evidence/summary", get(api_evidence_summary))
         .route("/api/v1/evidence/audit", get(api_evidence_audit))
+        .route("/api/v1/evidence/person-actions", get(api_evidence_person_actions))
         .route("/api/v1/evidence/trace", get(api_evidence_trace))
         .route("/api/v1/evidence/rca", get(api_evidence_rca))
         .route(

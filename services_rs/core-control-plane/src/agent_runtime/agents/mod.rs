@@ -22,6 +22,7 @@ mod readiness;
 mod review;
 mod safeguards;
 mod saga;
+mod settled_signals;
 pub(crate) mod thor;
 
 use super::store::{cell, AgentTx};
@@ -108,10 +109,10 @@ async fn people_can_answer(tx: &mut AgentTx<'_>) -> Result<bool, String> {
 }
 
 /// Reads a value that other parts of the product also use.
-/// The freeze periods that forbid a change of this resource now.
-async fn active_freezes(tx: &mut AgentTx<'_>, resource: &str) -> Result<Vec<Value>, String> {
-    use fdai_domain_core::change_freeze::{touching, ACTIVE_FREEZES_SQL};
-    Ok(touching(&tx.sql(ACTIVE_FREEZES_SQL).await?, resource))
+/// The freeze periods and the work of people that hold a change of this resource now.
+async fn active_holds(tx: &mut AgentTx<'_>, resource: &str) -> Result<Vec<Value>, String> {
+    use fdai_domain_core::change_freeze::{touching, ACTIVE_HOLDS_SQL};
+    Ok(touching(&tx.sql(ACTIVE_HOLDS_SQL).await?, resource))
 }
 
 async fn shared_setting(tx: &mut AgentTx<'_>, key: &str) -> Result<Option<Value>, String> {

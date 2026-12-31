@@ -49,7 +49,7 @@
       A0: ["A0 · 읽기만 함", "A0 · read only"], A1: ["A1 · 낮음", "A1 · low"], A2: ["A2 · 보통", "A2 · medium"], A3: ["A3 · 높음", "A3 · high"], A4: ["A4 · 항상 거부", "A4 · always denied"],
     };
     const CHG_WINDOW_KINDS = {
-      maintenance: { tone: "live", blocks: false, label: ["점검 기간", "Maintenance"], say: ["이 시간에 변경하도록 정해 둔 기간입니다.", "Changes are meant to happen in this time."] },
+      maintenance: { tone: "live", blocks: false, label: ["점검 기간", "Maintenance"], say: ["이 시간에 변경하도록 정해 둔 기간입니다. 이때 온 알림과 장애에는 점검 기간이었다고 표시합니다. 알림을 막지는 않습니다.", "Changes are meant to happen in this time. Alerts and incidents of this time say so. No alert is held back."] },
       freeze: { tone: "sre", blocks: true, label: ["동결", "Freeze"], say: ["변경 요청과 FDAI 조치 모두 소유자 한 명이 승인해야 진행됩니다.", "A change request and what FDAI does itself both wait until one owner approves."] },
       blackout: { tone: "sec", blocks: true, label: ["차단", "Blackout"], say: ["변경 요청과 FDAI 조치 모두 소유자 한 명이 승인해야 진행됩니다.", "A change request and what FDAI does itself both wait until one owner approves."] },
     };

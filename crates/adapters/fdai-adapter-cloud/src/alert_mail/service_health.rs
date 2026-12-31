@@ -250,6 +250,7 @@ mod tests {
             resource_id: "service-health:scope-0123:abcdef",
             rule: Some("azure_health_probe_and_availability_alert"),
             observed_at: "2026-12-25T15:43:10Z",
+            planned_work: None,
             console_url: "https://console.example.com/",
         }
     }

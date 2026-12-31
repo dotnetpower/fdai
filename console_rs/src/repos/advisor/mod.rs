@@ -27,7 +27,7 @@ use part1_dispositionrecord::{
     RuleMeta, DB_CACHE_TTL, DB_RAW_CACHE, OVERLAY,
 };
 pub use part1_dispositionrecord::{
-    days_until_iso_date, is_postponement_active, now_epoch_s, now_iso, AdvisorAlertItem,
+    days_until_iso_date, epoch_iso, is_postponement_active, now_epoch_s, now_iso, AdvisorAlertItem,
     AdvisorAssessmentItem, AdvisorConfigState, AdvisorDigestItem, DispositionRecord,
     EvaluatedResourceInstance, EvaluatedRuleSummary, EvaluationSnapshot, FeedbackItem,
     BLAST_RADIUS_MAX_TARGETS, FORMULA_VERSION, MAX_DISPOSITIONS, MAX_FEEDBACK_ITEMS,
@@ -37,7 +37,7 @@ mod part2_eval_rule_on_resource;
 mod part3_extended_security_rules;
 mod part4_operator_state;
 use part4_operator_state::load_operator_state;
-pub use part4_operator_state::{apply_disposition, persistence_mode, update_config};
+pub use part4_operator_state::{apply_disposition, persistence_mode, update_config, CONFIG_KV_KEY};
 pub use part2_eval_rule_on_resource::{
     build_review_fix_plan, create_assessment, evaluate_live, get_config,
     list_alerts, list_assessments, list_digests, mutate_alerts, mutate_digests, pillar_meta,

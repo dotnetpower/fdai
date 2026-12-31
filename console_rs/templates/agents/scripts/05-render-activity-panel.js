@@ -103,6 +103,10 @@
       if (!host || !kit) return;
       host.hidden = actState.view === "deliberations";
       const on = actState.activityMeasured;
+      if (!on && !panelLastError["agent-activity"]) {
+        host.replaceChildren(kit.loading(2));
+        return;
+      }
       const none = T("확인 전", "Not checked yet");
       const need = TRAJECTORIES.filter(isHighRiskTrajectory).length;
       const week = !on ? null : actState.week7dCount != null ? actState.week7dCount : actState.heatmapMeasured && Array.isArray(actState.liveHeatmap)
@@ -129,6 +133,9 @@
 
     function renderActivityPanel() {
       const measured = actState.activityMeasured;
+      // Records on their way are neither unmeasured nor a failure.
+      const waiting = !measured && !panelLastError["agent-activity"];
+      const LOADING = T("작업 기록을 불러오는 중", "Loading the work records");
 
       // Populate selects safely via DOM API
       const agSel = document.getElementById("actAgentSelect");
@@ -342,11 +349,11 @@
           const frag = document.createDocumentFragment();
           if (groupedTrajs.length === 0) {
             frag.appendChild(createEmptyStateEl({
-              title: !measured ? "운영 이력 미측정" : "일치하는 작업 흐름 없음",
-              desc: !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "필터를 변경하거나 초기화해 보세요.",
+              title: waiting ? LOADING : !measured ? "운영 이력 미측정" : "일치하는 작업 흐름 없음",
+              desc: waiting ? "" : !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "필터를 변경하거나 초기화해 보세요.",
               actionLabel: measured ? "필터 초기화" : "",
               onAction: measured ? () => document.getElementById("actFilterResetBtn")?.click() : null,
-              retryPanelId: !measured ? "agent-activity" : ""
+              retryPanelId: !measured && !waiting ? "agent-activity" : ""
             }));
           } else {
             visibleGroups.forEach((grp) => {
@@ -1025,12 +1032,12 @@
           if (copyCorrBtnEmpty) copyCorrBtnEmpty.hidden = true;
           if (traceDirectLinkEmpty) traceDirectLinkEmpty.hidden = true;
           if (titleEl) {
-            titleEl.textContent = !measured
+            titleEl.textContent = waiting ? LOADING : !measured
               ? `${targetLabel}운영 이력 미측정`
               : `${targetLabel}수집된 활동 이력 없음 (대기)`;
           }
-          if (subEl) subEl.textContent = !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "조건에 일치하는 작업 흐름이 없습니다.";
-          if (badgeEl) setBadgeTextSafe(badgeEl, "neutral", !measured ? "미측정" : "기록 없음");
+          if (subEl) subEl.textContent = waiting ? "" : !measured ? humanizeErrorReason(panelLastError["agent-activity"]) : "조건에 일치하는 작업 흐름이 없습니다.";
+          if (badgeEl) setBadgeTextSafe(badgeEl, "neutral", waiting ? T("불러오는 중", "Loading") : !measured ? "미측정" : "기록 없음");
           if (occEl) { occEl.hidden = true; occEl.replaceChildren(); }
           if (routeEl) routeEl.replaceChildren();
           if (metricsEl) metricsEl.replaceChildren();
@@ -1039,15 +1046,15 @@
           if (axisEl) axisEl.replaceChildren();
           if (lanesEl) {
             lanesEl.replaceChildren(createEmptyStateEl({
-              title: !measured
+              title: waiting ? LOADING : !measured
                 ? "운영 이력 실측을 불러오지 못했습니다 (미측정)"
                 : `${targetLabel}선택 조건에 일치하는 작업 이력이 없습니다.`,
-              desc: !measured
+              desc: waiting ? "" : !measured
                 ? humanizeErrorReason(panelLastError["agent-activity"])
                 : "필터를 초기화하거나 상단 새로고침 버튼으로 최신 운영 이력을 다시 확인하세요.",
               actionLabel: measured ? "필터 초기화" : "",
               onAction: measured ? () => document.getElementById("actFilterResetBtn")?.click() : null,
-              retryPanelId: !measured ? "agent-activity" : ""
+              retryPanelId: !measured && !waiting ? "agent-activity" : ""
             }));
           }
           if (stepsEl) stepsEl.replaceChildren();

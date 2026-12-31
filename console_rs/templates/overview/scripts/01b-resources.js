@@ -160,7 +160,8 @@
         return Object.entries(r && r.tags && typeof r.tags === "object" ? r.tags : {})
           .filter(([k, v]) => !/^aks-managed-/i.test(k) && v !== "[REDACTED]")
           .sort(([a], [b]) => rank(a) - rank(b))
-          .map(([k, v]) => `${k}=${v}`);
+          // A whole JSON text that Azure stored as the name of one tag: say so, and do not cut it into pieces.
+          .map(([k, v]) => (/^\s*[{[]/.test(k) ? ovResTx(`잘못 입력된 태그 ${k}`, `Wrongly entered tag ${k}`) : `${k}=${v}`));
       }
       const ovResSub = (r) => (r.subscription_id ? window.FdaiParts?.where.nameOf(r.subscription_id) || ovHumanize.shortSub(`sub-${String(r.subscription_id).slice(0, 8)}`) : "");
       const ovResGroup = (r) => {
@@ -660,7 +661,7 @@
           window.FdaiParts.drawer.bindRow(tr, () => ovResOpen(r, tr));
           const place = createEl("td", "", ovResPlace(r));
           const tags = ovResTags(r).slice(0, 2);
-          if (tags.length) place.append(createEl("small", "ov-res-tags", tags.join(" · ")));
+          if (tags.length) place.append(createEl("small", "ov-res-tags", tags.map((t) => t.replace(/^(잘못 입력된 태그|Wrongly entered tag) .*$/s, "$1")).join(" · ")));
           const name = createEl("td", "cell-strong");
           name.append(window.FdaiParts.resource({ name: r.name || r.id, icon: r.icon }));
           const state = document.createElement("td");

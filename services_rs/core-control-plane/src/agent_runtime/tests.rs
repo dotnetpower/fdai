@@ -435,6 +435,7 @@ macro_rules! agent_tests {
 }
 
 mod closed_loops;
+mod deleted_resources;
 mod editions;
 mod integrity;
 mod presence;

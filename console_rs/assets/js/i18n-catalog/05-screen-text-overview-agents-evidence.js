@@ -157,12 +157,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "RG · 리전": "Resource group and region",
   "영향 리소스 (4-상태 거버넌스 · 행 클릭 시 실측 JSONB 근거 + 이웃 링크)":
     "Affected resources (4-state governance, click a row for the measured JSONB evidence and linked resources)",
-  "장애 감지 지연(MTTD) 최소화 및 담당 Steward 즉시 에스컬레이션": "Shorter time to detect (MTTD) and immediate escalation to the steward",
   "주요 리소스 그룹별 Service Health 및 메트릭 이상 알림 규칙과 Action Group을 구성하세요.":
     "Set up Service Health alerts, metric anomaly alert rules and an action group for each main resource group.",
-  "Service Health Activity Log 알림은 무료": "Service Health activity log alerts are free",
-  "알림 노이즈 방지를 위해 alert-quality SNR 기준과 함께 구성": "Set it up together with the alert-quality SNR limit to avoid alert noise",
-  "무비용·무중단 운영 필수 조치": "Required action with no cost and no downtime",
   "비운영 VM에 자동 종료 스케줄(compute.vm-shutdown-schedule)을 연결하거나 상위 프로비저너 SKU를 적정 크기로 조정하세요.":
     "Attach an auto-shutdown schedule (compute.vm-shutdown-schedule) to non-production VMs, or right-size the SKU in the parent provisioner.",
   "Freyr 용량 예측 확인: 피크 트래픽 스파이크 없는 비운영/유휴 VM 대상: SLO 영향 낮음":
@@ -171,7 +167,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
     "Passed the Njord savings and Freyr headroom checks. Apply to dev and lab environments first.",
   "네트워크 지연 대폭 감소 및 처리량(최대 30Gbps+) 향상(추가 비용 없음)":
     "Much lower network latency and higher throughput (up to 30 Gbps or more) at no extra cost",
-  "Accelerated Networking 활성화에 따른 추가 Azure 비용 없음": "Accelerated Networking adds no Azure cost",
   "무비용 성능 향상: 다음 유지보수 창(ChangeWindow)에 일괄 반영 권장 사항":
     "Better performance at no cost. Apply it to all in the next change window.",
   "수집률 99.9%": "Collected 99.9%",
@@ -200,7 +195,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "규칙별 점검 · 핵심 알림 성과": "Checks and key alerts by rule",
   "규칙별 점검 및 핵심 알림 성과": "Checks and key alerts by rule",
   "규칙별 점검 및 핵심 알림 성과 표": "Table of checks and key alerts by rule",
-  "운영자가 읽기 쉬운 점검 항목명과 운영 방식(감시 전용 · 승인 후 조치 · 자동 조치) 기준으로 성과를 집계합니다. 행을 클릭하면 상세 확인 결과가 열립니다.":
+  "운영자가 읽기 쉬운 점검 항목명과 운영 방식(관찰 전용 · 승인 후 조치 · 자동 조치) 기준으로 성과를 집계합니다. 행을 클릭하면 상세 확인 결과가 열립니다.":
     "Results by check name and mode (observe only, act after approval, act automatically). Click a row for the details.",
   "비용 데이터 분석 검증": "Cost data analysis check",
   "규칙 기반 즉시 처리 (AI 호출 절감)": "Handled by rules right away (saves AI calls)",
@@ -214,7 +209,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "자동화 적용 심사 (실제 적용 검토)": "Automation review (promotion)",
   "2. 100건당 담당자 확인 요청 (낮을수록 좋음)": "2. Owner reviews per 100 items (lower is better)",
   "3. 평균 복구 시간": "3. Mean time to recover",
-  "원가 귀속 설정": "Cost attribution settings",
   "코드 보안 사전 점검 (aks-store-demo)": "Code security pre-check (aks-store-demo)",
   "필터 초기화 ×": "Reset filters ×",
   "연한 막대는 선택한 영역의 규칙별 점검 횟수, 진한 선·점은 담당자 확인·승인이 필요한 건수입니다.":

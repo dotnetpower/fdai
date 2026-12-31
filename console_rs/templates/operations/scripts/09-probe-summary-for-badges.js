@@ -624,6 +624,13 @@
         if (opsLastEnvelopes.has(id)) hydrateOperationsPanel(id, opsLastEnvelopes.get(id), { fromPulse: true });
       });
     });
+    // The names of the subscriptions can arrive after the list. Requests for a whole subscription are then written again.
+    document.addEventListener("DOMContentLoaded", () => {
+      window.fdaiSubscriptionsRead?.().then(() => {
+        const queue = opsLastEnvelopes.get("hil-queue");
+        if (JSON.stringify(queue?.data || "").includes('"target_resource_ref":"scope-')) hydrateOperationsPanel("hil-queue", queue, { fromPulse: true });
+      });
+    });
     function hydrateOperationsPanel(panelId, envelope) {
       const opts = (arguments.length > 2 && arguments[2] && typeof arguments[2] === "object") ? arguments[2] : {};
       if (!envelope || typeof envelope !== "object") {

@@ -35,9 +35,9 @@
       box?.replaceChildren(...(rule
         ? [
           domEl("strong", { text: opsRuleText(rule) }),
-          domEl("div", { text: `${opsTx(...axis[0])}: ${input?.value.trim() || opsTx("(값을 입력하세요)", "(enter a value)")}` }),
+          domEl("div", { text: `${opsTx(...axis[0])}: ${input?.value.trim() || opsTx("입력 전", "not entered yet")}` }),
         ]
-        : [domEl("div", { className: "ops-muted", text: opsTx("표에서 '제안에 반영'을 누르거나 규칙을 고르세요.", "Press \"Use in draft\" in the table, or choose a rule.") })]));
+        : [domEl("div", { className: "ops-muted", text: opsTx("표에서 '초안에 넣기'를 누르거나 규칙을 고르세요.", "Press \"Use in draft\" in the table, or choose a rule.") })]));
     }
     ["aqRuleSelect", "aqAxisSelect", "aqValueInput"].forEach((id) => {
       const el = document.getElementById(id);
@@ -201,7 +201,7 @@
                     bp.title,
                     `상태: ${bp.stateLabel} · ${bp.mode}`,
                     [["적용 범위", bp.scope], ["격리 프로필", bp.iso], ["허용 도구", bp.tools], ["추정 비용", bp.cost]],
-                    "자동화 템플릿 후보의 격리 프로필과 허용 도구 경계입니다. 신규 템플릿은 기본 감시 전용 (Shadow) 모드로 시작합니다.",
+                    "자동화 템플릿 후보의 격리 프로필과 허용 도구 경계입니다. 신규 템플릿은 기본 관찰 전용 (Shadow) 모드로 시작합니다.",
                     {
                       itemId: bp.id,
                       badgeText: bp.stateLabel,

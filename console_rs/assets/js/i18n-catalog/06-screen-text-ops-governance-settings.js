@@ -50,8 +50,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "일괄 조치 바": "Bulk action bar",
   "해제": "Clear",
   "장애 AI 요약 및 관련 화면": "AI incident summary and related screens",
-  "운영자가 확인한 장애·고객 제보·수동 에스컬레이션을 장애 대응 목록에 직접 등록합니다.":
-    "Add an incident confirmed by an operator, a customer report or a manual escalation to the incident list.",
+  "직접 확인했거나 고객이 알려 준 장애를 목록에 등록합니다.": "Add an incident that you confirmed or that a customer reported.",
   "장애 등록 창 닫기": "Close the incident form",
   "입력한 내용을 등록하지 않고 닫습니다.": "Closes the form without registering what you typed.",
   "초기 상황 및 확인 내용 (10~2000자, 필수)": "First observations (10 to 2000 characters, required)",
@@ -176,10 +175,10 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "알림 품질: 실측 데이터 조회 중...": "Alert quality: loading measured data...",
   "확인 응답률: 미측정": "Acknowledged: not measured",
   "알림 품질 규칙별 노이즈 분해 표": "Table of alert noise by rule",
-  "알림 개선 초안 만들기 (감시 전용 · 안전)": "Draft an alert improvement (observe only)",
+  "알림 개선 초안 만들기 (관찰 전용 · 안전)": "Draft an alert improvement (observe only)",
   "초안 검토 후 승인 절차를 거쳐 반영됩니다.": "It applies only after the draft is reviewed and approved.",
-  "알림 처리 규칙 및 감시 전용 안전 기준 확인": "Check alert handling rules and observe-only safety limits",
-  "사전 준비된 알림 처리 규칙 및 감시 전용 (Shadow) 안전 기준을 확인했습니다.":
+  "알림 처리 규칙 및 관찰 전용 안전 기준 확인": "Check alert handling rules and observe-only safety limits",
+  "사전 준비된 알림 처리 규칙 및 관찰 전용 (Shadow) 안전 기준을 확인했습니다.":
     "Checked the prepared alert handling rules and the observe-only (Shadow) safety limits.",
   "코어 관측 파이프라인에서 발생한 실시간 운영 알림의 상태를 확인하고 감사 이력과 함께 확인(Ack) 처리합니다.":
     "See live alerts from the core observation pipeline and acknowledge them. Each acknowledgement is recorded in the audit history.",

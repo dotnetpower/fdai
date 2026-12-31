@@ -125,15 +125,23 @@ async fn a_question_in_a_freeze_says_so_and_needs_an_administrator() {
              CREATE TABLE change_window (window_id text, window_kind text, title text, scope_pattern text, \
                start_utc timestamptz, end_utc timestamptz, timezone text, \
                emergency_override_allowed boolean, active boolean); \
+             CREATE TABLE change_request (change_id text, summary text, state text, target_scope text, \
+               affected_resources jsonb, planned_start_utc timestamptz, planned_end_utc timestamptz, \
+               updated_at timestamptz DEFAULT now()); \
+             INSERT INTO change_request VALUES \
+               ('chg-1', 'New disk', 'implementing', 's/rg-w', '[]', now() - interval '3 h', now() - interval '1 h'), \
+               ('chg-2', 'Later', 'approved', 's/rg-b', '[]', now() + interval '3 h', now() + interval '4 h'), \
+               ('chg-3', 'Forgotten', 'verifying', 's/rg-b', '[]', now() - interval '3 d', now() - interval '2 d'); \
              INSERT INTO change_window VALUES \
                ('win-1', 'freeze', 'Year end', 's/rg-a/*', now() - interval '1 h', now() + interval '1 h', 'UTC', true, true), \
                ('win-2', 'freeze', 'Over', '*', now() - interval '3 h', now() - interval '2 h', 'UTC', true, true), \
                ('win-3', 'freeze', 'Off', '*', now() - interval '1 h', now() + interval '1 h', 'UTC', true, false); \
-             {}{}{}{}{}",
+             {}{}{}{}{}{}",
             ask("real", "enforce", "s/rg-a/vm-1", ""),
             ask("two", "enforce", "s/rg-a/vm-2", ", \"effective_quorum_required\": \"2\""),
             ask("practice", "shadow", "s/rg-a/vm-1", ""),
             ask("elsewhere", "enforce", "s/rg-b/vm-1", ""),
+            ask("at-work", "enforce", "s/rg-w/vm-1", ""),
             ask("passed", "enforce", "s/rg-a/vm-3", ", \"administrator_name\": \"kim\", \
                 \"during_freeze\": [{\"window_id\": \"win-1\"}]")
         ))
@@ -141,7 +149,7 @@ async fn a_question_in_a_freeze_says_so_and_needs_an_administrator() {
     let queue = fetch_hil_queue(&graph.db).await;
     let calendar = crate::repos::change_registration::calendar_with_records(&graph.db).await;
     let mut needs = Vec::new();
-    for id in ["real", "two", "practice", "elsewhere", "unknown"] {
+    for id in ["real", "two", "practice", "elsewhere", "at-work", "unknown"] {
         needs.push(needs_an_administrator(&graph.db, id).await);
     }
     graph.run("DROP TABLE change_window").await;
@@ -152,12 +160,14 @@ async fn a_question_in_a_freeze_says_so_and_needs_an_administrator() {
         let items = queue["items"].as_array().expect("items").clone();
         items.into_iter().find(|item| item["approval_id"] == id).expect("item")
     };
-    for (id, count) in [("real", 1), ("two", 1), ("practice", 0), ("elsewhere", 0)] {
+    for (id, count) in [("real", 1), ("two", 1), ("practice", 0), ("elsewhere", 0), ("at-work", 1)] {
         assert_eq!(of(&queue, id)["freezes"].as_array().map(Vec::len), Some(count), "{id}");
     }
     assert_eq!(of(&queue, "real")["freezes"][0]["title"], "Year end");
     // Of two people, the first one may be another approver. The agents wait for the owner.
-    assert_eq!(needs, [true, false, false, false, false]);
+    let (freeze, work) = (Some("freeze_needs_administrator"), Some("work_needs_administrator"));
+    assert_eq!(needs, [freeze, None, None, None, work, None]);
+    assert_eq!(of(&queue, "at-work")["freezes"][0]["kind"], "work", "it takes longer than planned");
     assert!(of(&unread, "real")["freezes"].is_null(), "an unread calendar is not an empty one");
     assert_eq!(calendar["let_through"][0]["window_ids"], json!(["win-1"]), "{calendar}");
     assert_eq!(calendar["let_through"][0]["by"], "kim");

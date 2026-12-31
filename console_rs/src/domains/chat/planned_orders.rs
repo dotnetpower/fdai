@@ -101,12 +101,12 @@ const ACTION_NAMES: &[(&str, &str, &str)] = &[
     ("remediate.enable-rbac", "역할 기반 접근 켜기", "Turn on role-based access"),
     ("remediate.enable-backup-protection", "백업 보호 켜기", "Turn on backup protection"),
     ("remediate.restrict-network-access", "네트워크 접근 제한", "Restrict network access"),
-    ("remediate.enable-encryption", "전송 암호화 켜기", "Turn on encryption in transit"),
+    ("remediate.enable-encryption", "암호화 켜기", "Turn on encryption"),
     ("remediate.enable-tde", "데이터베이스 암호화 켜기", "Turn on database encryption"),
     ("remediate.assign-identity", "관리 ID 부여", "Assign a managed identity"),
-    ("ops.start-vm", "가상 머신 시작", "Start the virtual machine"),
-    ("ops.restart-service", "재시작", "Restart"),
-    ("ops.deallocate-vm", "가상 머신 중지", "Deallocate the virtual machine"),
+    ("ops.start-vm", "가상 머신 시작", "Start a virtual machine"),
+    ("ops.restart-service", "서비스 재시작", "Restart a service"),
+    ("ops.deallocate-vm", "가상 머신 중지", "Deallocate a virtual machine"),
     ("ops.scale-out", "처리 용량 늘리기", "Scale out"),
     ("ops.scale-in", "처리 용량 줄이기", "Scale in"),
     ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
@@ -149,7 +149,7 @@ pub(super) fn with_own_approval(order: &mut PlannedOrder, policy: Option<&Value>
     form["note_en"] = json!("This goes to the approval queue. Nothing can undo this action. An owner allows it, so you can approve it yourself if you have the approver role, and the audit log says so. It must still pass the execution checks.");
 }
 
-pub(super) fn action_name(action: &str) -> (&str, &str) {
+pub(crate) fn action_name(action: &str) -> (&str, &str) {
     ACTION_NAMES.iter().find(|(known, _, _)| *known == action).map_or((action, action), |(_, ko, en)| (*ko, *en))
 }
 

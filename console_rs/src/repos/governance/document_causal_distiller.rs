@@ -7,6 +7,7 @@ use super::shield_attack_steps::{has_only_private_frontends, runs_code};
 use super::shield_live_evaluator::{
     apply_observed_properties, is_evidence_store_name, is_runner_name,
 };
+use super::assessment_interviews::stored_time_iso;
 #[allow(unused_imports)]
 use super::*;
 
@@ -181,11 +182,16 @@ pub(super) fn format_user_doc_for_console(doc: &Value) -> Value {
         .get("current_version")
         .and_then(Value::as_u64)
         .unwrap_or(1);
-    let versions = doc
+    let mut versions = doc
         .get("versions")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    for version in &mut versions {
+        if let Some(at) = version.get("created_at").and_then(Value::as_str).map(stored_time_iso) {
+            version["created_at"] = json!(at);
+        }
+    }
     let latest = versions
         .iter()
         .find(|v| v.get("version").and_then(Value::as_u64) == Some(cur_ver))
@@ -243,7 +249,7 @@ pub(super) fn format_user_doc_for_console(doc: &Value) -> Value {
         "content_hash": content_sha,
         "scan_status": "clean",
         "forked_from": doc.get("forked_from").cloned().unwrap_or(Value::Null),
-        "updated_at": doc.get("updated_at").and_then(Value::as_str).unwrap_or(""),
+        "updated_at": stored_time_iso(doc.get("updated_at").and_then(Value::as_str).unwrap_or("")),
         "updated_by": doc.get("updated_by").and_then(Value::as_str).unwrap_or(""),
         "ontology_refs": onto_refs,
         "distillation": distillation

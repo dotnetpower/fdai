@@ -287,7 +287,7 @@ pub fn human_remediation_ko(raw: &str) -> String {
     }
     let k = s.to_ascii_lowercase();
     match k.as_str() {
-        "remediate.tag-add" => "필수 태그 자동 추가".to_string(),
+        "remediate.tag-add" => "태그 추가".to_string(),
         "remediate.tag-update" => "리소스 태그 보정".to_string(),
         "remediate.scale-out" => "노드 풀 수평 확장".to_string(),
         "remediate.restart" => "워크로드 재시작".to_string(),

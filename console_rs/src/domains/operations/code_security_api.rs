@@ -145,7 +145,7 @@ pub(super) async fn api_cs_register_repository(
     headers: HeaderMap,
     Json(req): Json<cs_ent::RegisterRepoRequest>,
 ) -> Response {
-    let _verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
+    let actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
@@ -162,15 +162,18 @@ pub(super) async fn api_cs_register_repository(
         );
     }
     match cs_ent::register_repository(&state.db, &req).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
+        Ok(val) => {
+            state.db.note_person_action(&actor, "code_security.repository.save", req.repo_id.trim()).await;
+            json_no_store_response(
+                StatusCode::OK,
+                json!({
+                    "domain": "operations",
+                    "panel": "code-security",
+                    "observed_unix_ms": now_unix_ms(),
+                    "data": val
+                }),
+            )
+        }
         Err(err) => {
             let status = if err.starts_with("invalid_") || err.starts_with("local_path_") {
                 StatusCode::BAD_REQUEST

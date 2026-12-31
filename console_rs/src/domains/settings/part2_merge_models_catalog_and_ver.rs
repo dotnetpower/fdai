@@ -807,6 +807,7 @@ pub(super) async fn api_settings_models_provision_apply(
             })
         })
     };
+    let (asked_by, asked_for) = (approver.clone(), account.name.clone());
     match crate::repos::model_provision_executor::start_governed_provision_job(
         state.model_provision_jobs.clone(),
         state.workspace_root.clone(),
@@ -821,16 +822,19 @@ pub(super) async fn api_settings_models_provision_apply(
     )
     .await
     {
-        Ok(job) => settings_json_response(
-            StatusCode::ACCEPTED,
-            json!({
-                "source": "fdai-model-provision-executor",
-                "domain": "settings",
-                "panel": "settings-models",
-                "accepted": true,
-                "job": job
-            }),
-        ),
+        Ok(job) => {
+            state.db.note_person_action(&asked_by, "settings.models.provision_requested", &asked_for).await;
+            settings_json_response(
+                StatusCode::ACCEPTED,
+                json!({
+                    "source": "fdai-model-provision-executor",
+                    "domain": "settings",
+                    "panel": "settings-models",
+                    "accepted": true,
+                    "job": job
+                }),
+            )
+        }
         Err(err) if err == crate::repos::model_provision_executor::ALREADY_RUNNING => settings_json_response(
             StatusCode::CONFLICT,
             json!({
@@ -870,18 +874,24 @@ pub(super) async fn api_settings_models_provision_cancel(
     headers: HeaderMap,
     Json(req): Json<ModelProvisionCancelRequest>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
-        return settings_json_response(
-            status,
-            json!({
-                "error": code,
-                "message": "Cancelling Azure model provisioning jobs requires verified operator credentials",
-                "cancelled": false,
-                "execution_authority": false
-            }),
-        );
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_json_response(
+                status,
+                json!({
+                    "error": code,
+                    "message": "Cancelling Azure model provisioning jobs requires verified operator credentials",
+                    "cancelled": false,
+                    "execution_authority": false
+                }),
+            );
+        }
+    };
     let ok = crate::repos::model_provision_executor::cancel_job(&state.db, &state.model_provision_jobs, req.job_id.trim()).await;
+    if ok {
+        state.db.note_person_action(&actor, "settings.models.provision_cancelled", req.job_id.trim()).await;
+    }
     settings_json_response(
         if ok {
             StatusCode::OK

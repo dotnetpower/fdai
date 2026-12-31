@@ -201,7 +201,7 @@
       const OV_WORK_WORD = { watch: ["필수 관제", "Monitoring"], incident: ["장애", "Incident"], approval: ["승인", "Approval"], alert: ["알림", "Alert"], rule: ["규칙", "Rule"], recommend: ["권장 조치", "Recommended"], clean: ["알림", "Alert"] };
       const OV_ACTION_WORD = {
         "remediate.enable-encryption": ["암호화 켜기", "Turn on encryption"],
-        "remediate.enable-zone-redundancy": ["가용성 영역 이중화", "Turn on zone redundancy"],
+        "remediate.enable-zone-redundancy": ["가용성 영역 이중화 켜기", "Turn on zone redundancy"],
         "remediate.set-tls-policy": ["HTTPS와 TLS 보안 연결만 허용", "Allow only secure HTTPS and TLS connections"],
         "remediate.restrict-network-access": ["네트워크 접근 제한", "Restrict network access"],
         "remediate.right-size-role": ["과도한 역할 권한 줄이기", "Reduce excessive role permissions"],
@@ -210,11 +210,11 @@
         "remediate.disable-public-access": ["공개 접근 끄기", "Turn off public access"],
         "remediate.tag-add": ["태그 추가", "Add a tag"],
         "remediate.enable-purge-protection": ["영구 삭제 방지 켜기", "Turn on purge protection"],
-        "remediate.assign-identity": ["관리 ID 할당", "Assign a managed identity"],
+        "remediate.assign-identity": ["관리 ID 부여", "Assign a managed identity"],
         "remediate.enable-tde": ["데이터베이스 암호화 켜기", "Turn on database encryption"],
-        "remediate.enable-rbac": ["역할 기반 접근 제어 켜기", "Turn on role-based access control"],
-        "remediate.right-size": ["크기 줄이기", "Reduce the size"],
-        "ops.scale-out": ["인스턴스 늘리기", "Add instances"],
+        "remediate.enable-rbac": ["역할 기반 접근 켜기", "Turn on role-based access"],
+        "remediate.right-size": ["사용량에 맞게 크기 조정", "Resize to fit the load"],
+        "ops.scale-out": ["처리 용량 늘리기", "Scale out"],
       };
       const OV_WORK_FRESH_MS = 30000;
       // null: not read yet. false: the read failed, which the list says instead of leaving it out unseen.
@@ -230,7 +230,11 @@
         if (reading.title) return ovSay(reading.title);
         return String(alert.title || alert.observation || alert.alert_id).replace(/^\[shadow\]\s*/i, "");
       }
-      const ovAlertPlace = (alert) => ovSay(opsReadAlert(alert).target);
+      /** The target of an alert. An account that has no name yet is not told by its number in a list. */
+      const ovAlertPlace = (alert) => {
+        const target = ovSay(opsReadAlert(alert).target);
+        return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(target) ? ovTx("이름을 확인하지 못한 계정", "accounts without a known name") : target;
+      };
       const ovWorkActionName = (item) => ovSay(OV_ACTION_WORD[item.action_type] || [item.action_type, item.action_type]);
       const ovLeaf = (ref) => String(ref || "").split("/").filter(Boolean).pop() || ovTx("대상 기록 없음", "No target recorded");
       const ovActionTarget = (a) => a.resource_name || ovLeaf(a.resource_ref);

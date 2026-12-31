@@ -2,7 +2,7 @@
 title: 상용 수준 변경 관리(Change Management) 통합 계획
 description: FDAI 헌법, FDAI 에이전트 15종, 8대 콘솔 메뉴 원칙을 준수하는 Phase 0~4 Pure-Rust 변경 관리 아키텍처 및 구현 원장입니다.
 translation_of: commercial-change-management-integration.md
-translation_source_sha: 7e57ed4b80a87b303b73922de0abd68b6d6a9132
+translation_source_sha: 43d1a4cfeabd19f747cd0b27a066941f7affcc50
 translation_revised: 2026-12-27
 ---
 
@@ -34,6 +34,14 @@ FDAI Console v1는 기존 8대 최상위 도메인 메뉴(`overview`, `operation
 | Phase 2 | Component-First 6종 공용 컴포넌트 등록, `/api/v1/changes/*` Pure-Rust API, 최소 3개 서브패널(`68`패널) | 구현 완료 | `console_rs/templates/components.html`, `console_rs/src/repos/changes.rs`, `console_rs/src/domains/changes.rs`, `console_rs/templates/operations.html`, `console_rs/templates/governance.html` |
 | Phase 3 | Heimdall Continuous Verification, Vidar 자동 롤백 트리거, 미승인 변경 탐지, Saga 자동 PIR | 구현 완료 | `crates/core/fdai-domain-core/src/change_verification.rs` |
 | Phase 4 | 채널 중립 CI/CD Deployment Gating 포트 및 ServiceNow/JSM 양방향 ITSM 브리지 포트 | 구현 완료 | `crates/ports/fdai-ports/src/change_bridges.rs` |
+
+## 계획된 작업과 FDAI의 변경
+
+Core와 Console이 함께 쓰는 규칙은 [`change_freeze.rs`](../../../crates/core/fdai-domain-core/src/change_freeze.rs)에 있습니다.
+
+- **진행 중인 작업**: 예정 시간이 된 승인된 변경 요청과 담당자가 시작을 기록한 변경 요청입니다. 시작한 뒤 끝을 기록하지 않은 작업은 예정된 끝에서 하루가 지날 때까지 진행 중으로 봅니다.
+- **FDAI의 변경**: 그 리소스에 동결 기간, 금지 기간, 진행 중인 작업이 있으면 Thor는 Owner의 승인을 기다립니다. 승인을 받은 뒤에 시작되었으면 다시 묻습니다. 되돌리기와 연습 실행은 기다리지 않습니다.
+- **알림과 장애**: 알림과 알림 메시지, 원인을 모르는 장애에는 그 리소스가 속한 점검 기간이나 작업을 표시합니다. 서버 하나의 작업은 구독 전체에 대한 알림에 표시하지 않습니다. 알림을 막지 않으며, 작업이 원인이라고 단정하지도 않습니다.
 
 ## 남은 작업
 

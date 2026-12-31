@@ -135,6 +135,59 @@ async function main() {
       check("conversations: unread is not empty", (await down.text(`${down.panel} [data-gc-host]`)).includes("읽지 못했습니다"));
       await down.done("conversations: unread");
     },
+    async "what people did"() {
+      const base = { area: "alerts", count: 1, is_chained: false, is_named: true, actor: "11111111-2222-3333-4444-555555555555", actor_name: "김운영" };
+      const act = (n, more) => ({ id: `console-audit:${n}`, at_ms: 1767000000000 - n * 1000, what: { ko: `CPU 알림 ${n}`, en: `CPU alert ${n}` }, resource: "", reason: "", seq: null, ...more });
+      const row = (n, more, acts) => ({ id: String(n).padStart(32, "0"), cursor: `${n}~${String(n).padStart(32, "0")}`, at_ms: 1767000000000 - n * 1000, from_ms: 1767000000000 - n * 1000, kind: "operations.alert.acknowledge", title: { ko: "알림 확인", en: "Checked an alert" }, ...base, ...more, acts: acts || [act(n)] });
+      const rows = [
+        row(1, { count: 3, from_ms: 1766999990000 }, [act(1), act(2), act(3)]),
+        row(4, { area: "agents", kind: "governance.changes_stopped", title: { ko: "모든 자동 변경 멈춤", en: "Stopped all automatic changes" }, is_chained: true }, [act(4, { what: { ko: "", en: "" }, reason: "점검", seq: 77 })]),
+        row(5, { actor: "console-v1-operator", actor_name: undefined, is_named: false }),
+        row(6, {}, [act(6, { reason: null, reason_hidden: true, what: { ko: "=1+1", en: "=1+1" } })]),
+      ];
+      const answer = (url) => {
+        if (url.pathname !== "/api/v1/evidence/person-actions") return null;
+        const p = url.searchParams;
+        const found = rows.filter((r) => (!p.get("area") || r.area === p.get("area")) && (!p.get("q") || r.title.ko.includes(p.get("q")) || r.title.en.includes(p.get("q"))));
+        const page = p.get("each") ? found : p.get("before") ? found.slice(2) : found.slice(0, 2);
+        return [200, { measurement_state: "measured", data: { rows: page, next: page.length < found.length && !p.get("before") ? page.at(-1).cursor : null, total: found.length + 2, areas: { alerts: 5, agents: 1 }, people: [{ actor: base.actor, actor_name: "김운영", is_named: true, count: 5 }, { actor: "console-v1-operator", is_named: false, count: 1 }] } }];
+      };
+      const s = await open("/evidence/audit", answer);
+      check("people: the tab says how many there are", await s.until(() => /사람이 한 작업 6/.test(document.querySelector("#evRecordTabs").innerText)), await s.text("#evRecordTabs"));
+      check("people: the audit log is what opens first", await s.page.locator("#evAuditLog").isVisible() && !(await s.page.locator("#evPeopleHost").isVisible()));
+      await s.page.click('[data-records="people"]');
+      check("people: the list shows", await s.until(() => document.querySelectorAll("#evPeopleTable tbody tr").length === 2) && !(await s.page.locator("#evAuditLog").isVisible()) && s.param("records") === "people");
+      const table = await s.text("#evPeopleTable");
+      check("people: who, what and how it is protected", ["김운영", "알림 확인", "CPU 알림 1 등 3건", "위변조 방지", "일반 기록"].every((t) => table.includes(t)), table);
+      await s.page.click("#evPeopleMore");
+      check("people: earlier ones follow", await s.until(() => document.querySelectorAll("#evPeopleTable tbody tr").length === 4));
+      check("people: an old record without a name says so", (await s.text("#evPeopleTable")).includes("이름 기록 없음"));
+      await s.page.locator("#evPeopleTable tbody tr").first().click();
+      const many = await s.drawer();
+      check("people: a group lists each act", ["CPU 알림 1", "CPU 알림 2", "CPU 알림 3", "김운영"].every((t) => many.includes(t)), many);
+      await s.page.keyboard.press("Escape");
+      await s.page.locator("#evPeopleTable tbody tr", { hasText: "자동 변경 멈춤" }).click();
+      const one = await s.drawer();
+      check("people: a chained act leads to its entry", one.includes("감사 기록 #77 보기") && one.includes("점검"), one);
+      await s.page.keyboard.press("Escape");
+      const [file] = await Promise.all([s.page.waitForEvent("download", { timeout: 8000 }), s.page.locator("#evPeopleHost details.gc-more summary").click().then(() => s.page.click("#evPeopleCsv"))]);
+      const csv = require("fs").readFileSync(await file.path(), "utf8");
+      check("people: the file has every act, and no cell starts a formula", csv.trim().split("\n").length === 5 && csv.includes("'=1+1"), csv);
+      await s.page.locator("#evPeopleHost .fp-chip", { hasText: "에이전트" }).click();
+      check("people: an area narrows the list", await s.until(() => document.querySelectorAll("#evPeopleTable tbody tr").length === 1) && s.param("area") === "agents");
+      await s.page.fill("#evPeopleSearch", "없는 말");
+      check("people: no match offers a way back", await s.until(() => /조건에 맞는 작업이 없습니다/.test(document.querySelector("#evPeopleHost").innerText)) && (await s.page.inputValue("#evPeopleSearch")) === "없는 말");
+      await s.page.click('[data-records="log"]');
+      check("people: the search goes along to the audit log", await s.page.locator("#evAuditLog").isVisible() && (await s.page.inputValue("#evAuditSearch")) === "없는 말" && !s.param("records"));
+      check("people: it fits", await s.fits());
+      await s.done("people");
+      const en = await open("/evidence/audit?records=people", answer, { lang: "en", width: 390 });
+      check("people: English and a phone", await en.until(() => /What people did/.test(document.querySelector("#evPeopleHost").innerText) && document.querySelector("#evPeopleTable")) && !/[가-힣]/.test((await en.text("#evPeopleHost")).replaceAll("김운영", "")) && await en.fits(), await en.text("#evPeopleHost"));
+      await en.done("people: English");
+      const down = await open("/evidence/audit?records=people", (url) => (url.pathname === "/api/v1/evidence/person-actions" ? [200, { measurement_state: "not-measured", data: null }] : null));
+      check("people: unread is not empty", await down.until(() => document.querySelector("#evPeopleHost").innerText.trim() && !document.querySelector("#evPeopleTable") && !/아직 없습니다/.test(document.querySelector("#evPeopleHost").innerText) && document.querySelector("#evPeopleHost button")), await down.text("#evPeopleHost"));
+      await down.done("people: unread");
+    },
     async "web pages"() {
       const s = await open("/evidence/browser-evidence?finding=present");
       const rows = await s.page.locator("#evBeTable tbody tr").count();

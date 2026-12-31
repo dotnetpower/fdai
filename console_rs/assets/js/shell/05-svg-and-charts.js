@@ -182,7 +182,7 @@
         const isSre = /SRE|이상|포화|지연/.test(cat);
         const tone = isHuman ? "human" : isSec ? "sec" : isSre ? "sre" : "live";
         const agent = isHuman ? "Var (승인 관문)" : isSec ? "Forseti (판정)" : isSre ? "Heimdall · Freyr" : "Heimdall (자동 감시)";
-        const auth = isHuman ? "승인 후 조치 (HIL)" : isSec ? "감시 · 승인 검토" : isSre ? "감시 전용 · 사전 예측" : "자동 조치 · 알림 억제";
+        const auth = isHuman ? "승인 후 조치 (HIL)" : isSec ? "감시 · 승인 검토" : isSre ? "관찰 전용 · 사전 예측" : "자동 조치 · 알림 억제";
         p.title = `${cat} · ${targetRes}`;
         p.val = riskScore ? `위험도 ${riskScore}` : (p.val || "");
         p.body = detail || rawTip;

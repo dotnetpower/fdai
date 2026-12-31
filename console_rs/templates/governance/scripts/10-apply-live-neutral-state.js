@@ -73,7 +73,7 @@
       const subSel = document.querySelector("select[data-sub-filter]");
       if (subSel) {
         clearEl(subSel);
-        subSel.appendChild(mkEl("option", { value: "all" }, "구독: 실측 스코프 확인 중..."));
+        subSel.appendChild(mkEl("option", { value: "all" }, "구독: 확인 중..."));
       }
       const activePid = activeGovernancePanelId();
       ensurePanelLiveNeutralized(activePid);

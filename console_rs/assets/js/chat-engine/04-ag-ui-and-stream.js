@@ -941,9 +941,21 @@
   function readableRecordScope(text, isEn) {
     const pieces = text.split(" | ");
     const out = [];
+    const whole = {
+      "state of the FDAI agents": ["FDAI 에이전트의 상태", "State of the FDAI agents"],
+      "regular jobs of FDAI": ["FDAI 정기 작업", "Regular jobs of FDAI"],
+      "who has which Azure role": ["Azure 역할을 가진 사람과 앱", "Who has which Azure role"],
+
+    }[pieces[0]];
+    const open = pieces[0].match(/^open vulnerabilities of (.+), as the vulnerability screen shows them$/);
     const target = pieces[0].match(/^(?:changes|health|log error rates and failed operations|(?:open|resolved) rule findings) of (.+)$/);
     const who = pieces[0].match(/^(?:discussions between the agents with|what FDAI did, actor) (.+)$/);
-    if (target) out.push(readableTarget(target[1], isEn));
+    if (whole) out.push(whole[isEn ? 1 : 0]);
+    else if (open) {
+      const of = open[1] === "everything that was checked" ? (isEn ? open[1] : "점검한 모든 대상") : readableTarget(open[1], isEn);
+      out.push(isEn ? `Open vulnerabilities of ${of}` : `${of}의 열린 취약점`);
+    }
+    else if (target) out.push(readableTarget(target[1], isEn));
     else if (who) out.push(who[1]);
     else if (!/^(?:incidents|approval requests|discussions between the agents|what FDAI did|Azure cost)$/.test(pieces[0])) return "";
     pieces.slice(1).forEach((piece) => out.push(readablePeriod(piece, isEn) || piece));

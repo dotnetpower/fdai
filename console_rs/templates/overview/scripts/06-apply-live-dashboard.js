@@ -11,7 +11,7 @@
         const subOpts = Array.isArray(data.subscriptions) ? data.subscriptions : [];
         const scopeOpts = Array.isArray(data.scope_options) ? data.scope_options : [];
         if (globalSub) {
-          const liveSubPairs = [["all", "스코프: 전체 실측"]];
+          const liveSubPairs = [["all", "구독: 전체"]];
           const seenIds = new Set(["all"]);
           subOpts.forEach((sub) => {
             if (sub && sub.id && !seenIds.has(sub.id)) {
@@ -26,7 +26,7 @@
             }
           });
           if (resState.sub && resState.sub !== "all" && !seenIds.has(resState.sub)) {
-            liveSubPairs.push([resState.sub, `스코프: ${resState.sub}`]);
+            liveSubPairs.push([resState.sub, `조회 범위: ${resState.sub}`]);
           }
           restoreSelectOptions(globalSub, liveSubPairs, resState.sub);
         }
@@ -67,7 +67,7 @@
           href: ovBuildItemUrl("incidents", ""),
           hrefLabel: "장애 대응 화면 열기 →",
         });
-        setTile("resources", azRes, `${covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "커버리지 미측정"} · 실패 ${fmtNum(failedRes)}${lateRes ? ` · 수집 지연 ${fmtNum(lateRes)}` : ""}`, false, {
+        setTile("resources", azRes, `${covPct !== null ? `상태 확인 ${covPct.toFixed(1)}%` : "상태 미측정"} · 마지막 작업 실패 ${fmtNum(failedRes)}${lateRes ? ` · 수집 지연 ${fmtNum(lateRes)}` : ""}`, false, {
           title: "관측 중인 Azure 리소스 현황",
           badge: covPct !== null ? `수집률 ${covPct.toFixed(1)}%` : "실측 연동",
           tone: covPct !== null ? "live" : "neutral",
@@ -356,7 +356,7 @@
 
         const rgs = data.facets && Array.isArray(data.facets.resource_groups) ? data.facets.resource_groups : [];
         if (resSub) {
-          const pairs = [["all", `스코프: 전체 실측 (${liveResState.totalCount.toLocaleString()})`]];
+          const pairs = [["all", `리소스 그룹: 전체 (${liveResState.totalCount.toLocaleString()})`]];
           rgs.forEach((g) => {
             if (g && g.name) pairs.push([g.name, `${g.name} (${fmtNum(g.count)})`]);
           });
@@ -366,7 +366,7 @@
             if (ciHit) {
               resState.sub = ciHit[0];
             } else {
-              pairs.push([resState.sub, `스코프: ${resState.sub}`]);
+              pairs.push([resState.sub, `조회 범위: ${resState.sub}`]);
             }
           }
           restoreSelectOptions(resSub, pairs, resState.sub || "all");

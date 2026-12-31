@@ -82,7 +82,7 @@ fn audit_classification_uses_event_centric_korean_without_generic_fallback_or_do
     }
     assert_eq!(
         humanize_remediation_action_ko("remediate.tag-add"),
-        "필수 태그 자동 추가"
+        "태그 추가"
     );
     assert_eq!(humanize_severity_ko("low"), "낮음");
     assert_eq!(humanize_severity_ko("high"), "높음");
@@ -99,11 +99,11 @@ fn audit_classification_uses_event_centric_korean_without_generic_fallback_or_do
     assert_eq!(cat, "approval");
     assert_eq!(
         title,
-        "가상 머신 필수 environment 태그 기준: 필수 태그 자동 추가 승인 요청"
+        "가상 머신 필수 environment 태그 기준: 태그 추가 승인 요청"
     );
     assert!(summary.contains("fdai-ci-worker-docker-02eab480"));
     assert!(!summary.contains("구독 전체"));
-    assert!(!summary.contains("(감시 전용)"));
+    assert!(!summary.contains("(관찰 전용)"));
 
     let (_c2, _t2, _s2, blocked_title, blocked_summary, _p2) = classify_audit_entry(
         "hil.request.dispatch_unavailable",
@@ -117,7 +117,7 @@ fn audit_classification_uses_event_centric_korean_without_generic_fallback_or_do
     assert!(!blocked_title.contains("구독 전체"));
     assert!(!blocked_title.contains("플랫폼 시스템"));
     assert!(blocked_summary.contains("대상 리소스 미지정"));
-    assert!(!blocked_summary.contains("(감시 전용)"));
+    assert!(!blocked_summary.contains("(관찰 전용)"));
 
     let (_c3, _t3, _s3, gate_title, gate_summary, _p3) = classify_audit_entry(
         "risk_gate.unified",
@@ -133,7 +133,7 @@ fn audit_classification_uses_event_centric_korean_without_generic_fallback_or_do
         "가상 머신 필수 environment 태그 기준: 위험 평가 결과 담당자 승인 필요"
     );
     assert!(gate_summary.contains("fdai-ci-worker-docker-02eab480"));
-    assert!(gate_summary.contains("필수 태그 자동 추가"));
+    assert!(gate_summary.contains("태그 추가"));
 
     let (_c4, _t4, _s4, loop_title, _loop_summary, _p4) = classify_audit_entry(
         "measurement.control_loop.v1",
@@ -570,7 +570,7 @@ async fn evidence_mode_labels_and_before_seq_validation() -> TestResult {
         "승인 후 조치"
     );
     assert_eq!(crate::repos::evidence::mode_label_ko("auto"), "자동 조치");
-    assert_eq!(crate::repos::evidence::mode_label_ko("shadow"), "감시 전용");
+    assert_eq!(crate::repos::evidence::mode_label_ko("shadow"), "관찰 전용");
 
     let app = build_router(test_state("http://127.0.0.1:1".to_string()));
     let (bad_st, _) = fetch_body(&app, "/api/v1/evidence/audit?before_seq=not-a-num").await?;
@@ -1214,7 +1214,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
     );
     assert_eq!(
         norm_audit.pointer("/items/0/mode_label_ko"),
-        Some(&json!("감시 전용"))
+        Some(&json!("관찰 전용"))
     );
     assert!(norm_audit
         .pointer("/items/0/title_ko")

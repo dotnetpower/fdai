@@ -27,7 +27,7 @@ pub fn mode_label_ko(mode: &str) -> &'static str {
     match mode.trim().to_ascii_lowercase().as_str() {
         "enforce" | "enforced" | "approval" | "승인 후 조치" => "승인 후 조치",
         "auto" | "autonomous" | "auto_remediate" | "자동 조치" => "자동 조치",
-        _ => "감시 전용",
+        _ => "관찰 전용",
     }
 }
 
@@ -64,7 +64,7 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
     } else if has_tok("forseti") || low.contains("policy") {
         (
             "Forseti",
-            "정책 심의 엔진 (Forseti)",
+            "정책 판정 (Forseti)",
             "/agent-icons/forseti.svg",
         )
     } else if has_tok("heimdall")
@@ -74,7 +74,7 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
     {
         (
             "Heimdall",
-            "관측 수집기 (Heimdall)",
+            "이상 감지 (Heimdall)",
             "/agent-icons/heimdall.svg",
         )
     } else if has_tok("huginn")
@@ -84,7 +84,7 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
     {
         (
             "Huginn",
-            "이벤트 수집기 (Huginn)",
+            "원천 수집 (Huginn)",
             "/agent-icons/huginn.svg",
         )
     } else if has_tok("mimir")
@@ -92,29 +92,29 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
         || low == "fdai.core.rca"
         || low.contains("rule_evaluator")
     {
-        ("Mimir", "원인 분석 엔진 (Mimir)", "/agent-icons/mimir.svg")
+        ("Mimir", "규칙 관리 (Mimir)", "/agent-icons/mimir.svg")
     } else if has_tok("var") || low.contains("risk") || low.contains("hil_resume") {
-        ("Var", "승인 워크플로 (Var)", "/agent-icons/var.svg")
+        ("Var", "승인 중재 (Var)", "/agent-icons/var.svg")
     } else if has_tok("thor") || low.contains("executor") {
-        ("Thor", "격리 실행기 (Thor)", "/agent-icons/thor.svg")
+        ("Thor", "격리 실행 (Thor)", "/agent-icons/thor.svg")
     } else if has_tok("vidar") || low.contains("effect_verif") {
-        ("Vidar", "독립 효과 검증 (Vidar)", "/agent-icons/vidar.svg")
+        ("Vidar", "복구 검증 (Vidar)", "/agent-icons/vidar.svg")
     } else if has_tok("odin") || low.contains("control_loop") {
-        ("Odin", "제어 루프 엔진 (Odin)", "/agent-icons/odin.svg")
+        ("Odin", "총괄 조정 (Odin)", "/agent-icons/odin.svg")
     } else if has_tok("bragi") || low.contains("handover") || low.contains("narrator") {
-        ("Bragi", "알림 · 내레이터 (Bragi)", "/agent-icons/bragi.svg")
+        ("Bragi", "대화 서술 (Bragi)", "/agent-icons/bragi.svg")
     } else if has_tok("muninn") || low.contains("ontology") {
         (
             "Muninn",
-            "온톨로지 · 메모리 (Muninn)",
+            "기억 저장 (Muninn)",
             "/agent-icons/muninn.svg",
         )
     } else if has_tok("norns") || low.contains("learner") {
-        ("Norns", "학습 엔진 (Norns)", "/agent-icons/norns.svg")
+        ("Norns", "회고 학습 (Norns)", "/agent-icons/norns.svg")
     } else if has_tok("njord") || low.contains("finops") {
-        ("Njord", "비용 거버넌스 (Njord)", "/agent-icons/njord.svg")
+        ("Njord", "비용 자문 (Njord)", "/agent-icons/njord.svg")
     } else if has_tok("freyr") || low.contains("capacity") || low.contains("forecast") {
-        ("Freyr", "용량 · 예측 (Freyr)", "/agent-icons/freyr.svg")
+        ("Freyr", "용량 예측 (Freyr)", "/agent-icons/freyr.svg")
     } else if has_tok("loki") || low.contains("chaos") {
         ("Loki", "카오스 검증 (Loki)", "/agent-icons/loki.svg")
     } else if low.contains("console-operator") || low.contains("console-v1-operator") {
@@ -248,7 +248,7 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
         "analyzer.finding.detected" => "정책·이상 항목 탐지",
         "inventory.observer.sync" => "인벤토리 동기화",
         "observation_campaign.inventory" | "observation_campaign.rules" => "정기 관측 캠페인",
-        "remediate.tag-add" => "필수 태그 자동 추가",
+        "remediate.tag-add" => "태그 추가",
         "process.created" => "워크플로 실행 시작",
         "process.completed" => "워크플로 실행 완료",
         "process.failed" => "워크플로 실행 실패",
@@ -311,7 +311,7 @@ pub(super) fn audit_action_ko(action_kind: &str, reason: &str) -> &'static str {
     }
 }
 
-pub(super) fn fmt_ko_num(n: i64) -> String {
+pub(crate) fn fmt_ko_num(n: i64) -> String {
     let neg = n < 0;
     let digits = n.unsigned_abs().to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
@@ -414,23 +414,20 @@ pub fn humanize_remediation_action_ko(raw: &str) -> String {
         return String::new();
     }
     let low = trimmed.to_ascii_lowercase();
+    // The approval screen, the chat and the operation log call a change the same.
+    let (known, _) = crate::domains::chat::action_name(&low);
+    if known != low {
+        return known.to_string();
+    }
     match low.as_str() {
-        "remediate.tag-add" => String::from("필수 태그 자동 추가"),
-        "remediate.assign-identity" => String::from("관리 ID 자동 할당"),
         "remediate.restart" => String::from("워크로드 재시작"),
         "remediate.revoke-access" => String::from("임시 접근 권한 회수"),
         "remediate.restrict-network" => String::from("네트워크 접근 제한"),
         "remediate.scale-out" => String::from("인스턴스 확장"),
-        "remediate.set-tls-policy" => String::from("암호화 전송 설정"),
-        "remediate.enable-encryption" => String::from("암호화 켜기"),
         "remediate.enable-zone-redundancy" => String::from("가용성 영역 이중화 켜기"),
         "remediate.enable-diagnostic-settings" => String::from("진단 로그 켜기"),
-        "remediate.enable-backup-protection" => String::from("백업 보호 켜기"),
         "remediate.enable-purge-protection" => String::from("영구 삭제 보호 켜기"),
-        "remediate.disable-public-access" => String::from("공용 접근 차단"),
-        "remediate.restrict-network-access" => String::from("네트워크 접근 제한"),
         "remediate.right-size-role" => String::from("과한 권한 줄이기"),
-        "remediate.enable-rbac" => String::from("역할 기반 접근 제어 켜기"),
         "remediate.set-retention-policy" => String::from("보관 기간 설정"),
         "remediate.rotate-secret" => String::from("비밀 값 교체"),
         "remediate.remove-orphan-resource" => String::from("쓰지 않는 리소스 정리"),
@@ -641,9 +638,9 @@ pub(crate) fn classify_audit_entry(
             return (
                 "action",
                 "neutral",
-                "감시 전용 기록",
+                "관찰 전용 기록",
                 format!("{subj}: {act_label} (실행 안 함)"),
-                format!("{target_phrase} '{act_label}' 조치를 감시 전용으로 기록했습니다. 실제로 실행하지 않았습니다."),
+                format!("{target_phrase} '{act_label}' 조치를 관찰 전용으로 기록했습니다. 실제로 실행하지 않았습니다."),
                 "close",
             );
         }
@@ -1343,7 +1340,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
                 "mode IN ('auto', 'autonomous', 'auto_remediate')",
             ));
             has_non_seq_filter = true;
-        } else if low == "shadow" || m == "감시 전용" {
+        } else if low == "shadow" || m == "관찰 전용" {
             clauses.push(String::from("mode = 'shadow'"));
             has_non_seq_filter = true;
         }

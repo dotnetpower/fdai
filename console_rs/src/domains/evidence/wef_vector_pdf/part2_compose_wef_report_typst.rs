@@ -535,7 +535,7 @@ table.header(..headers.map(h => text(weight: "bold", size: 7.8pt, fill: rgb("#0F
         )
     } else {
         format!(
-            "연결 자산 {}개(온톨로지 관계 {}건)를 관측 중이며, {} 운영 이력 {}건 중 감시 전용 비중은 {}입니다. 진행 중 장애 {}건, 담당자 승인 대기 {}건, 코드 보안 항목 {}건이 식별되었습니다.",
+            "연결 자산 {}개(온톨로지 관계 {}건)를 관측 중이며, {} 운영 이력 {}건 중 관찰 전용 비중은 {}입니다. 진행 중 장애 {}건, 담당자 승인 대기 {}건, 코드 보안 항목 {}건이 식별되었습니다.",
             fmt_num(scoped_assets), fmt_num(link_cnt), win_lbl, fmt_num(audit_win), shadow_pct, active_inc, hil_total, code_sec_total
         )
     };
@@ -807,7 +807,7 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
     } else {
         (
             format!(
-                "{} 기간 동안 전체 온톨로지 {}개 자산 중 선택 범위 {}개 자산(온톨로지 관계 {}건)을 기준으로 총 {}건의 운영 이력이 봉인되었습니다. 전체 이력 중 감시 전용 비중은 {}입니다.",
+                "{} 기간 동안 전체 온톨로지 {}개 자산 중 선택 범위 {}개 자산(온톨로지 관계 {}건)을 기준으로 총 {}건의 운영 이력이 봉인되었습니다. 전체 이력 중 관찰 전용 비중은 {}입니다.",
                 win_lbl, fmt_num(ontology_total), fmt_num(scoped_assets), fmt_num(link_cnt), fmt_num(audit_win), shadow_pct
             ),
             format!(
@@ -829,7 +829,7 @@ stroke: (left: 0.6pt + rgb("#CBD5E1")),
         if is_en {
             format!("Shadow-only mode accounts for {shadow_pct} of {} measured operational events in {win_lbl}.", fmt_num(audit_win))
         } else {
-            format!("{win_lbl} 실측 운영 이력 {}건 중 감시 전용 비중은 {shadow_pct}입니다.", fmt_num(audit_win))
+            format!("{win_lbl} 실측 운영 이력 {}건 중 관찰 전용 비중은 {shadow_pct}입니다.", fmt_num(audit_win))
         },
         typst_esc(&s1_left),
         typst_esc(&s1_right),
@@ -1054,7 +1054,7 @@ gutter: 10pt,
             let mode = en_safe_label(
                 it.get("mode")
                     .and_then(Value::as_str)
-                    .unwrap_or("감시 전용"),
+                    .unwrap_or("관찰 전용"),
                 "Shadow Only",
                 lang,
             );

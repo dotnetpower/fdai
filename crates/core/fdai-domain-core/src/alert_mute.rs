@@ -37,8 +37,8 @@ const ORDINARY: &[&str] = &[
     "fdai.mon.al-29", "fdai.mon.al-31", "fdai.mon.pq-01", "fdai.mon.pq-02", "fdai.mon.pq-03", "fdai.mon.ex-04",
     "fdai.mon.ex-06", "fdai.mon.ex-10", "fdai.mon.ex-12",
     "agent_issue", "agent_verdict", "backup_job_failure", "backup_vault_failed", "cloud_security_posture_drift",
-    "cost_anomaly_spike", "fdai_installation_acts", "fdai_installation_changes", "fdai_installation_roles",
-    "fdai_installation_update", "forseti_opa_violation", "hot_calibration_drift", "k8s_workload_anomaly",
+    "cost_anomaly_spike", "credential_expiring", "fdai_installation_acts", "fdai_installation_changes",
+    "fdai_installation_roles", "fdai_installation_update", "forseti_opa_violation", "hot_calibration_drift", "k8s_workload_anomaly",
     "log_error_burst", "log_volume_growth", "metric_stress_critical", "resource_health_degraded",
     "resource_health_unavailable", "resource_state_degraded", "service_health_advisory",
     "service_health_billing_notice", "service_health_planned_maintenance", "unauthorized_change",
@@ -53,8 +53,8 @@ const NEVER_MUTED: &[&str] = &[
 /// What these alerts report goes on until somebody ends it, so it is told again after a mute.
 pub const LASTING_KINDS: &[&str] = &[
     "fdai.mon.al-10", "fdai.mon.al-11", "fdai.mon.al-18", "fdai.mon.al-22", "fdai.mon.pq-02",
-    "backup_job_failure", "backup_vault_failed", "cloud_security_posture_drift", "forseti_opa_violation",
-    "k8s_workload_anomaly", "metric_stress_critical", "resource_health_degraded",
+    "backup_job_failure", "backup_vault_failed", "cloud_security_posture_drift", "credential_expiring",
+    "forseti_opa_violation", "k8s_workload_anomaly", "metric_stress_critical", "resource_health_degraded",
     "resource_health_unavailable", "resource_state_degraded",
 ];
 

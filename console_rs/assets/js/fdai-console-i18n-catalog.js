@@ -24,3 +24,5 @@
 /* @include: js/i18n-catalog/22-concept-names.js */
 /* @include: js/i18n-catalog/23-page-text-remaining.js */
 /* @include: js/i18n-catalog/24-detail-panels.js */
+/* @include: js/i18n-catalog/25-azure-recommendations.js */
+/* @include: js/i18n-catalog/26-action-names.js */

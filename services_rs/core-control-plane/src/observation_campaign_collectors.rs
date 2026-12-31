@@ -44,7 +44,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
-const ARM_BASE_URL: &str = "https://management.azure.com";
+pub(crate) const ARM_BASE_URL: &str = "https://management.azure.com";
 const ARM_SCOPE: &str = "https://management.azure.com/";
 const DEFAULT_CAMPAIGN_INTERVAL_SECS: u64 = 300;
 const MIN_CAMPAIGN_INTERVAL_SECS: u64 = 60;
@@ -56,7 +56,7 @@ const DEFAULT_COST_MIN_REFRESH_SECS: u64 = 14_400;
 /// After a refused or failed request. Asking every few minutes would keep the limit in force.
 const COST_RETRY_SECS: u64 = 1_800;
 const MAX_CAMPAIGN_SUBSCRIPTIONS: usize = 256;
-const CAMPAIGN_PROBE_CONCURRENCY: usize = 8;
+pub(crate) const CAMPAIGN_PROBE_CONCURRENCY: usize = 8;
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct DomainCollectorOutcome {
@@ -222,6 +222,11 @@ impl ObservationCampaignCollectorsState {
             probe_guest_logs_from_pg(dsn, &now_iso),
         );
 
+        let now_secs = fdai_contracts::digest::now_unix_secs_i64();
+        let ends =
+            crate::observation_campaign_expiry::read_when_due(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), now_secs).await;
+        let mut ends_stored = ends.is_empty();
+
         let sh_impacted = crate::observation_campaign_service_health::impacted::read_impacted_resources(
             &sh_reads,
             &rg_allow_map,
@@ -337,6 +342,10 @@ impl ObservationCampaignCollectorsState {
                 // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=every value of the statements behind this call is a quoted literal
                     crate::observation_campaign_recovery::apply_recovery(&mut client, &rec_reads, &now_iso).await;
                 tell_chat_apps(&mut client, "recovery", backups, "check_the_failed_backup_and_run_it_again").await;
+                // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=every value of the statements behind this call is a quoted literal
+                let ending = crate::observation_campaign_expiry::apply_expiry(&mut client, &ends, now_secs, &now_iso).await;
+                ends_stored |= ending.is_ok();
+                tell_chat_apps(&mut client, "expiry", ending, "renew_it_and_check_who_uses_it").await;
                 if let Some(read) = &net_read {
                     let open = crate::observation_campaign_network::apply_network(&mut client, read, &now_iso).await;
                     tell_chat_apps(&mut client, "network-config", open, "limit_the_rule_to_known_addresses_or_remove_it").await;
@@ -351,6 +360,9 @@ impl ObservationCampaignCollectorsState {
                 }
                 let _ = client.terminate().await;
             }
+        }
+        if !ends_stored {
+            crate::observation_campaign_expiry::read_again();
         }
         if !service_health_tracked && !sh_reads.is_empty() {
             mark_service_health_degraded(&mut outcomes, "state_store_unavailable");
@@ -396,7 +408,7 @@ pub fn build_extended_collectors_routes(state: ObservationCampaignCollectorsStat
         .with_state(state)
 }
 
-async fn acquire_arm_token() -> Result<String, String> {
+pub(crate) async fn acquire_arm_token() -> Result<String, String> {
     let adapter = KeylessAzureAdapter::try_new(None).map_err(String::from)?;
     let imds_override = std::env::var("FDAI_AZURE_IMDS_ENDPOINT").ok();
     adapter
@@ -767,7 +779,7 @@ async fn arm_get_paginated_values(initial_url: &str, token: &str) -> Result<Vec<
 }
 
 /// Returns the collected items and whether the listing is incomplete.
-async fn arm_get_paginated_values_bounded(
+pub(crate) async fn arm_get_paginated_values_bounded(
     initial_url: &str,
     token: &str,
 ) -> Result<(Vec<Value>, bool), String> {

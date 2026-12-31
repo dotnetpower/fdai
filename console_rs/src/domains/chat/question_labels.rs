@@ -207,6 +207,7 @@ pub(crate) fn alert_category_names(raw: &str) -> (String, String) {
         "forseti_opa_violation" => ("정책 위반", "Policy violation"),
         "cost_anomaly_spike" => ("비용 급증", "Cost spike"),
         "backup_job_failure" => ("백업 작업 실패", "Backup job failure"),
+        "credential_expiring" => ("인증서·비밀·키 만료", "Certificate, secret or key ends"),
         "backup_vault_failed" => ("백업 저장소 오류", "Backup vault problem"),
         "resource_health_degraded" => ("리소스 성능 저하", "Resource degraded"),
         "resource_health_outage" => ("Azure 리소스 장애", "Azure resource outage"),

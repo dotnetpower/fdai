@@ -888,10 +888,12 @@ pub(super) async fn api_operations_hil_decision(
             ops_repo::OwnRequest::RestartRefused => Some("own_restart"),
             ops_repo::OwnRequest::No | ops_repo::OwnRequest::RestartAllowed => None,
         };
-        let frozen = decision == "approve"
-            && !person.owner
-            && ops_repo::needs_an_administrator(&state.db, approval_id).await;
-        if own_code.is_some() || frozen {
+        let held = if decision == "approve" && !person.owner {
+            ops_repo::needs_an_administrator(&state.db, approval_id).await
+        } else {
+            None
+        };
+        if let Some(code) = own_code.or(held) {
             return json_no_store_response(
                 StatusCode::FORBIDDEN,
                 json!({
@@ -907,9 +909,11 @@ pub(super) async fn api_operations_hil_decision(
                     "observed_unix_ms": now_unix_ms(),
                     "approval_id": approval_id,
                     "decision": decision,
-                    "error": own_code.unwrap_or("freeze_needs_administrator"),
+                    "error": code,
                     "message": if own_code.is_some() {
                         "Another person than the one who asked must approve."
+                    } else if code == "work_needs_administrator" {
+                        "Somebody works on this resource, so an administrator must approve."
                     } else {
                         "A freeze period is active for this resource, so an administrator must approve."
                     }

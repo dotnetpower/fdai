@@ -17,6 +17,7 @@
 
     /** Icon of a target by its ID. `kind`, such as a rule or an area, counts only when the ID tells no type. */
     function iconOfTarget(ref, kind) {
+      if (/^scope-[0-9a-f]+$/i.test(String(ref || ""))) return iconForResourceType("microsoft.resources/subscriptions");
       return iconForResourceType(window.fdaiProducts?.typeOfId?.(ref) ? ref : kind || ref);
     }
 
@@ -311,7 +312,7 @@
           "extensions": "가상 머신 확장",
           "deletedvaults": "삭제된 Key Vault",
           "diskrestorepoints": "디스크 복원 지점",
-          "metrics": "Azure Monitor 메트릭",
+          "metrics": "성능 지표",
           "log-analytics": "Log Analytics 작업 영역",
         };
         if (exact[s]) return exact[s];
@@ -1126,7 +1127,7 @@
           finding,
           listHint,
           resource: `${repoLabel} · ${loc}`,
-          icon: iconForResourceType(it.lang || it.weakness_class || repoLabel, loc),
+          icon: repoLabel === "container-image" ? "/azure-icons/container-registry.svg" : iconForResourceType(it.lang || it.weakness_class || repoLabel, loc),
           exposure,
           expLabel,
           conf,

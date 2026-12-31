@@ -301,6 +301,51 @@ fn reason_in_words(code: &str) -> Option<&'static str> {
     })
 }
 
+/// A change as the approval screen calls it, in both languages. The code stays out of the answer.
+fn change_name(action: &str) -> String {
+    match crate::domains::chat::action_name(action) {
+        (ko, en) if ko != en => format!("{ko} ({en})"),
+        _ if action.is_empty() => String::from("a change without a name"),
+        _ => crate::repos::evidence::humanize_remediation_action_ko(action),
+    }
+}
+
+fn rule_in_words(rule: &str) -> String {
+    if rule.is_empty() { String::from("no rule recorded") } else { crate::repos::evidence::humanize_rule_id_ko(rule) }
+}
+
+/// Who owns each agent. A record with the empty account of a new installation is no owner.
+fn owner_lines(handover: &Value) -> Vec<String> {
+    let Some(agents) = handover["map"]["agents"].as_array().filter(|a| !a.is_empty()) else {
+        return vec![String::from("Who owns the agents could not be read. This does not mean that nobody does.")];
+    };
+    let (mut owned, mut nobody, mut none_needed) = (Vec::new(), Vec::new(), Vec::new());
+    for agent in agents {
+        let name = agent["name"].as_str().unwrap_or("");
+        let people: Vec<String> = agent["stewards"].as_array().map_or(&[][..], Vec::as_slice).iter()
+            .filter_map(|s| {
+                let who = s["display_name"].as_str().or_else(|| s["id"].as_str()).unwrap_or("");
+                let empty = who.is_empty() || who.chars().all(|c| c == '0' || c == '-');
+                (!empty).then(|| format!("{who}{}", if s["duty"] == "backup" { " (backup)" } else { "" }))
+            })
+            .collect();
+        if !people.is_empty() {
+            owned.push(format!("{name}: {}", people.join(", ")));
+        } else if agent["autonomous"] == true {
+            none_needed.push(name);
+        } else {
+            nobody.push(name);
+        }
+    }
+    let list = |of: &[&str]| if of.is_empty() { String::from("none") } else { of.join(", ") };
+    vec![
+        format!("Agents with an owner ({}): {}", owned.len(), if owned.is_empty() { String::from("none") } else { owned.join("; ") }),
+        format!("Agents WITHOUT an owner ({}): {}", nobody.len(), list(&nobody)),
+        format!("Agents that need no owner ({}): {}", none_needed.len(), list(&none_needed)),
+        String::from("Owners are set on the screen of people and access (사용자와 권한), under the owners of the agents."),
+    ]
+}
+
 pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let of_targets = target_filter_text(lookup);
     let mut result = LookupResult::new(lookup, format!("approval requests{} | {}",
@@ -324,7 +369,7 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          COALESCE(value->'action'->>'target_resource_ref', ''), COALESCE(value->>'submitter_oid', ''), \
          COALESCE(value->'approval_context'->>'expires_at', ''), COALESCE(value->'action'->>'mode', ''), \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(value->>'approval_id', ''), \
-         count(*) OVER () FROM state_kv kv WHERE {}{filter} \
+         count(*) OVER (), COALESCE(value->'approval_context'->>'summary', '') FROM state_kv kv WHERE {}{filter} \
          ORDER BY CASE value->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, 1, updated_at DESC LIMIT 60",
         hil_park_pending_predicate_sql!()
     );
@@ -387,9 +432,11 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     for (i, r) in waiting.iter().enumerate() {
         let target = cell_str(r, 3);
         result.lines.push(format!(
-            "  {}. {} | rule {} | severity {} | {} | proposed by {} | mode {} | expires {}",
-            i + 1, cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), short_target(&target), cell_str(r, 4),
-            cell_str(r, 6), format_iso_utc_to_kst(&cell_str(r, 5))
+            "  {}. {}{} | reason: {} | severity {} | {} | proposed by {} | mode {} | expires {} KST",
+            i + 1, change_name(&cell_str(r, 0)),
+            match cell_str(r, 10) { x if x.is_empty() => x, x => format!(" | what changes: {}", brief(&x, 240)) },
+            rule_in_words(&cell_str(r, 1)), cell_str(r, 2), short_target(&target), cell_str(r, 4),
+            cell_str(r, 6), format_iso_utc_to_kst(&cell_str(r, 5)).trim_end_matches(" KST")
         ));
         for x in [&cell_str(r, 0), &cell_str(r, 1), &cell_str(r, 8), target.rsplit('/').next().unwrap_or("")] {
             result.identifier(x);
@@ -413,7 +460,7 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         let run_at = cell_str(r, 9);
         result.lines.push(format!(
             "  - asked {} | {} | {} | by {}{} | {}{}{}",
-            format_iso_utc_to_kst(&cell_str(r, 0)), cell_str(r, 1), short_target(&target), cell_str(r, 3),
+            format_iso_utc_to_kst(&cell_str(r, 0)), change_name(&cell_str(r, 1)), short_target(&target), cell_str(r, 3),
             match cell_str(r, 10) { x if x.is_empty() => x, x => format!(
                 " | decision {} by {}{} at {}", cell_str(r, 5), cell_str(r, 6),
                 if cell_str(r, 11) == "true" { ", the same person who asked" } else { "" }, format_iso_utc_to_kst(&x)
@@ -439,7 +486,7 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         let who = cell_str(r, 2);
         result.lines.push(format!(
             "  - {} | {} | {} | by {} | {}{}",
-            format_iso_utc_to_kst(&cell_str(r, 4)), cell_str(r, 1), cell_str(r, 5),
+            format_iso_utc_to_kst(&cell_str(r, 4)), cell_str(r, 1), change_name(&cell_str(r, 5)),
             if who.is_empty() { "no person recorded" } else { &who }, short_target(&cell_str(r, 6)),
             match cell_str(r, 3) { x if x.is_empty() => x, x => format!(" | reason {}", brief(&x, 160)) }
         ));
@@ -644,14 +691,13 @@ pub(super) async fn deliberations(db: &DbHandle, lookup: &EvidenceLookup) -> Loo
 
 pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut result = LookupResult::new(lookup, "state of the FDAI agents");
-    let read = db
-        .query_single_readonly(
+    let of_runtime = db.query_single_readonly(
             "SELECT agent, to_char(last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
              COALESCE(to_char(last_event_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), events_handled, \
              COALESCE(last_error, ''), COALESCE(to_char(last_error_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
              last_seen_at > now() - interval '10 minutes' FROM agent_runtime ORDER BY agent",
-        )
-        .await;
+        );
+    let (read, handover) = tokio::join!(of_runtime, crate::repos::agents::fetch_handover_stewardship(db));
     let Ok(read) = read else {
         return result.failed();
     };
@@ -679,12 +725,33 @@ pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
             result.observed_at = at;
         }
     }
+    result.lines.extend(owner_lines(&handover));
     result
 }
 
 #[cfg(test)]
 mod tests {
     use super::{open_and_ended, open_whenever};
+
+    #[test]
+    fn a_change_and_its_rule_are_named_without_their_codes() {
+        assert_eq!(super::change_name("remediate.set-tls-policy"), "HTTPS와 TLS 보안 연결만 허용 (Allow only secure HTTPS and TLS connections)");
+        assert!(!super::change_name("remediate.rotate-secret").contains("remediate."));
+        assert_eq!(super::rule_in_words("compute.vm.environment-tag.required"), "가상 머신 필수 environment 태그 기준");
+    }
+
+    #[test]
+    fn an_agent_with_the_empty_account_has_no_owner() {
+        let lines = super::owner_lines(&serde_json::json!({"map": {"agents": [
+            {"name": "Odin", "autonomous": false, "stewards": [{"duty": "primary", "id": "Kim"}, {"duty": "backup", "id": "Lee"}]},
+            {"name": "Thor", "autonomous": false, "stewards": [{"id": "00000000-0000-0000-0000-000000000000"}]},
+            {"name": "Loki", "autonomous": true, "stewards": []},
+        ]}}));
+        assert_eq!(lines[0], "Agents with an owner (1): Odin: Kim, Lee (backup)");
+        assert_eq!(lines[1], "Agents WITHOUT an owner (1): Thor");
+        assert_eq!(lines[2], "Agents that need no owner (1): Loki");
+        assert!(super::owner_lines(&serde_json::json!({}))[0].contains("could not be read"));
+    }
 
     #[test]
     fn a_change_that_waits_says_what_a_person_can_do() {

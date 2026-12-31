@@ -96,6 +96,8 @@ pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/22-concept-names.js"),
     include_str!("../assets/js/i18n-catalog/23-page-text-remaining.js"),
     include_str!("../assets/js/i18n-catalog/24-detail-panels.js"),
+    include_str!("../assets/js/i18n-catalog/25-azure-recommendations.js"),
+    include_str!("../assets/js/i18n-catalog/26-action-names.js"),
 );
 pub const I18N_JS: &str = concat!(
     include_str!("../assets/js/i18n/01-exact-dictionary.js"),

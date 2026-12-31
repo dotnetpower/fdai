@@ -108,11 +108,10 @@
         );
         return;
       }
-      const srcSuffix = source === "postgres-direct" ? " · 실DB" : (source === "operator-service" ? " · 운영 API" : "");
       if (state === "measured") {
         setBadgeEl(badge, "live", "실시간", true);
       } else if (state === "partial") {
-        setBadgeEl(badge, "sre", `부분 실측${srcSuffix}`, true);
+        setBadgeEl(badge, "sre", "일부만 측정됨", true);
       } else if (state === "loading") {
         setBadgeEl(badge, "neutral", "연결 확인 중", true);
       } else {
@@ -131,7 +130,7 @@
       if (!unique.length) return;
       const prev = sel.value;
       clearEl(sel);
-      sel.appendChild(mkEl("option", { value: "all" }, `구독: 전체 실측 스코프 (${unique.length})`));
+      sel.appendChild(mkEl("option", { value: "all" }, `구독: 전체 (${unique.length})`));
       unique.forEach((s) => {
         const shortLbl = window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function"
           ? window.fdaiV1Humanize.shortSubscription(s)

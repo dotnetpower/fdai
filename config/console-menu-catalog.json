@@ -1400,9 +1400,9 @@
       "id": "role-security-watch",
       "category": "role",
       "title": "Role Template: Security & Vulnerability Watch",
-      "title_ko": "역할 템플릿: 보안 · 취약점 감시 전용",
+      "title_ko": "역할 템플릿: 보안 · 취약점 관찰 전용",
       "description": "Lightweight security monitoring edition with Incident response, Code Security, Vulnerability & exposure risk, Live threat detection, Baselines, Rules, AI Chat, and Audit without executor or ingestion overhead.",
-      "description_ko": "장애 대응, 코드 보안, 취약점·노출 위험, 실시간 해킹 탐지, 설정 기준 관리, 운영 규칙, AI 채팅, 감사·보고서로 구성된 보안 감시 전용 템플릿입니다.",
+      "description_ko": "장애 대응, 코드 보안, 취약점·노출 위험, 실시간 해킹 탐지, 설정 기준 관리, 운영 규칙, AI 채팅, 감사·보고서로 구성된 보안 관찰 전용 템플릿입니다.",
       "topology_profile": "standard-sre",
       "workloads": [
         "core-control-plane",

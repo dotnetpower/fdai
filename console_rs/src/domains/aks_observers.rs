@@ -94,9 +94,14 @@ async fn change(state: AppState, headers: HeaderMap, path: &str, mut body: Value
     let Some(fields) = body.as_object_mut() else {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": "invalid_body" }));
     };
-    fields.insert(String::from("actor"), Value::String(actor));
+    fields.insert(String::from("actor"), Value::String(actor.clone()));
     let url = format!("{}{path}", core_url());
     let (status, Json(answer)) = forward_json(Method::POST, &url, &headers, Some(&body)).await;
+    if status.is_success() {
+        let kind = if path.ends_with("/revoke") { "aks_observer.revoke" } else { "aks_observer.enroll" };
+        let about = ["cluster_name", "cluster_ref", "connector_id", "enrollment_id"].iter().find_map(|key| body[*key].as_str());
+        state.db.note_person_action(&actor, kind, about.unwrap_or_default()).await;
+    }
     json_no_store(status, answer)
 }
 

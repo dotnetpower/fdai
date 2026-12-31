@@ -52,6 +52,12 @@
         const name = hPromoTitle(hAction(action)).replace(/^거버넌스 조치 · /, "");
         return mm.isEn() ? window.fdaiV1I18n.translate(name) : name;
       }
+      /** A draft names its signal as "signal.drift", or as "signal.drift / log error burst" with what was seen. */
+      function signalText(code) {
+        const [kind, seen] = String(code || "").split(" / ");
+        const names = [kind, seen && `signal.anomaly.${seen.trim().replace(/ /g, "_")}`].map((id) => fdaiSignalName(id)).filter(Boolean).map((name) => tr(...name));
+        return [...new Set(names)].join(": ") || String(code || "");
+      }
       /** `python-task:check@1.0.0#<hash>` without the parts that only machines need. */
       const pythonTaskName = (reference) => String(reference || "").replace(/^python-task:/, "").replace(/#.*$/, "");
       const para = (text, muted) => el("p", { cls: muted ? "mm-muted" : "", text });
@@ -403,7 +409,7 @@
           })))));
         return el("li", {},
           el("div", { cls: "mm-stack" },
-            el("strong", { cls: "mm-mono", text: draft.rule_id }),
+            el("strong", { text: signalText(draft.rule_id), title: draft.rule_id }),
             el("span", { cls: "mm-muted" },
               el("span", { text: hResourceType(draft.resource_type) }), " · ",
               el("span", { text: tr(`심각도 ${hSeverity(draft.severity)}`, `Severity: ${draft.severity}`) }), " · ",

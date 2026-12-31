@@ -374,7 +374,7 @@ pub async fn fetch_deliberation_policy(db: &DbHandle) -> Option<Value> {
     }))
 }
 
-pub async fn save_deliberation_policy(db: &DbHandle, body: &Value) -> Result<Value, String> {
+pub async fn save_deliberation_policy(db: &DbHandle, actor: &str, body: &Value) -> Result<Value, String> {
     if !db.is_configured() {
         return Err(String::from("db_unconfigured"));
     }
@@ -385,7 +385,7 @@ pub async fn save_deliberation_policy(db: &DbHandle, body: &Value) -> Result<Val
     db.execute_audited_kv_mutation(
         DELIBERATION_POLICY_KV_KEY,
         &body.to_string(),
-        "console-v1-operator",
+        actor,
         "agents.deliberation.policy.update",
         &idem,
     )
@@ -399,6 +399,7 @@ pub async fn save_deliberation_policy(db: &DbHandle, body: &Value) -> Result<Val
 
 pub async fn save_deliberation_feedback(
     db: &DbHandle,
+    actor: &str,
     session_id: &str,
     body: &Value,
 ) -> Result<Value, String> {
@@ -460,7 +461,7 @@ pub async fn save_deliberation_feedback(
     db.execute_audited_kv_mutation(
         DELIBERATION_FEEDBACK_KV_KEY,
         &Value::Object(fb_map).to_string(),
-        "console-v1-operator",
+        actor,
         "agents.deliberation.feedback",
         &idem,
     )

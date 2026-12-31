@@ -90,6 +90,14 @@ impl Lab {
             now() - interval '1 hour', now() + interval '1 hour')")).await;
     }
 
+    async fn work(&self, id: &str, state: &str, target: &str) {
+        self.db.query(&format!("INSERT INTO change_request (change_id, change_model, state, risk_tier, \
+            target_scope, summary, requested_by, planned_start_utc, planned_end_utc, rollback_ref, \
+            idempotency_key, evidence_digest) VALUES ('{id}', 'normal', '{state}', 'A2', '{target}', \
+            'New disk', 'person-9', now() - interval '1 hour', now() + interval '1 hour', 'restore', \
+            '{id}', 'd') ON CONFLICT (change_id) DO UPDATE SET state = EXCLUDED.state")).await;
+    }
+
     async fn decide_as(&self, person: &str, role: &str) {
         let id = self.questions().await.remove(0).remove(0);
         let key = format!("console_v1:operations:hil_decision:{id}");
@@ -242,6 +250,35 @@ agent_tests! {
             WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'").await;
         assert!(summary.contains("a freeze period began after the last approval"), "{summary}");
         lab.decide_as("person-1", "owner").await;
+        assert_eq!(lab.executor.called("/execute"), 1);
+    }
+
+    a_change_waits_while_somebody_works_on_the_resource(lab) {
+        lab.work("chg-2", "implementing", "vm-2").await;
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        // The emergency stop holds the approved change until somebody starts to work.
+        lab.setting(agents::thor::KILL_SWITCH_KEY, &json!({"stopped": true})).await;
+        lab.decide_as("person-1", "approver").await;
+        assert_eq!(lab.run_state("vm-1").await, "held", "work on another server holds nothing");
+        lab.work("chg-1", "implementing", "VM-1").await;
+        lab.setting(agents::thor::KILL_SWITCH_KEY, &json!({"stopped": false})).await;
+        lab.db.query("UPDATE agent_state SET updated_at = now() - interval '1 hour' \
+            WHERE key LIKE 'waiting:%'").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'").await;
+        assert!(summary.contains("somebody began to work on this resource"), "{summary}");
+        lab.decide_as("person-1", "approver").await;
+        assert_eq!(lab.executor.called("/execute"), 0);
+        let note = lab.db.scalar("SELECT value->'approval_context'->>'note' FROM state_kv \
+            WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'").await;
+        assert!(note.starts_with("Somebody works on this resource."), "{note}");
+        // When the work is over, the approval of any approver is enough again.
+        lab.work("chg-1", "closed", "vm-1").await;
+        lab.decide_as("person-2", "approver").await;
         assert_eq!(lab.executor.called("/execute"), 1);
     }
 

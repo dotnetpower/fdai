@@ -73,7 +73,9 @@
 
   /* The resource a detection is about. The stored path names it best; some sources only give a name. */
   function tmTarget(ev) {
-    return tmResource(String(ev.resourceRef || "").indexOf("/") >= 0 ? ev.resourceRef : ev.resource);
+    var target = tmResource(String(ev.resourceRef || "").indexOf("/") >= 0 ? ev.resourceRef : ev.resource);
+    if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(target.name)) target.name = tUi("이름을 확인하지 못한 계정", "Account without a known name");
+    return target;
   }
 
   function tmHubName(name) {
@@ -224,7 +226,7 @@
   /* The Korean sentence that the rule recorded, without the stored fields after it. A rule records its
    * short name only in English. */
   function tmSaid(observation) {
-    var text = String(observation || "").replace(/\s*\[[^\[\]]*=[^\]]*\]\s*$/, "").replace(/`/g, "").replace(/\.$/, "").trim();
+    var text = String(observation || "").replace(/\s*\[[^\[\]]*=[^\]]*\]\s*$/, "").replace(/\s*\(`?[\w.]+(?:\/[\w.]+)+`?\)/g, "").replace(/`/g, "").replace(/\.$/, "").trim();
     return /[가-힣]/.test(text) ? text : "";
   }
 
@@ -257,6 +259,7 @@
       case "rule": return tmCatalogText(k.rule + " 미준수");
       default: {
         var name = k.name.replace(/`/g, "");
+        name = window.fdaiV1Humanize?.seenSigns?.(name) || name;
         return name ? tUi(tmSaid(observation) || name, name) : tUi("보안 탐지", "Security detection");
       }
     }

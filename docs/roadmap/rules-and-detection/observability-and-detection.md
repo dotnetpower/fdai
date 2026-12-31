@@ -124,6 +124,10 @@ An alert ends when its subject is over, not when somebody has read it:
 - **An unavailable resource:** when Azure Resource Health reports it as available. The alert has the severity low when Azure says
   that a person or automation stopped the resource, and high for every other cause.
 - **A deleted resource:** its alerts about a critical metric or missing availability end after a day outside the inventory.
+- **An alert that the agents need help with a signal:** when another record proves that the signal is over. Azure reported the
+  deletion of the resource, the collector that measured the signal ended its own alert about the resource, or the cost of the
+  service is usual again. The alert keeps this reason. Without such a proof it stays open. While it is open, the same problem
+  is not told again.
 
 An alert that a person promoted to an incident stays, because the incident ends on its own evidence. Alerts about a single moment,
 such as an operation in the Azure Activity Log, have no later state and stay open until a person handles them.

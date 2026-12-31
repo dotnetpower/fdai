@@ -674,8 +674,12 @@ pub(super) fn operational_alert_item(kv_key: &str, record: &Value, state: &str, 
         "earlier_decision": record.get("earlier_decision").filter(|d| d.is_object()).cloned().unwrap_or(Value::Null),
         // The subscriptions and resources of an Azure Service Health event.
         "affected": record.get("affected").filter(|a| a.is_object()).cloned().unwrap_or(Value::Null),
+        // The maintenance periods and the work of people that were in progress when it was told.
+        "planned_work": record.get("planned_work").filter(|w| w.is_array()).cloned().unwrap_or_else(|| json!([])),
         // The role that the installation of FDAI gave, when Core proved it later.
         "fdai_installed": str_field(record, &["fdai_installed"]),
+        // Why it ended by itself, when a record proves it.
+        "resolved_reason": if state == "resolved" { str_field(record, &["resolved_reason"]) } else { String::new() },
         "detected_at": str_field(record, &["detected_at"]),
         "first_detected_at": str_field(record, &["first_detected_at"]),
         // When it became news, in seconds: stored, back after its end, worse than before, or more was added.

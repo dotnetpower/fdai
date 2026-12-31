@@ -68,11 +68,16 @@ pub(super) async fn api_operations_gpu_driver_observations_ingest(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(resp) = enforce_code_security_write_auth(&headers, &state).await {
-        return resp;
-    }
+    let actor = match enforce_code_security_write_auth(&headers, &state).await {
+        Ok(actor) => actor,
+        Err(resp) => return resp,
+    };
     let (code, payload) =
         ops_repo::gpu_driver_probe::ingest_passive_gpu_driver_observation(&state.db, &body).await;
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    if status.is_success() {
+        let about = body.get("vm_name").and_then(Value::as_str).unwrap_or_default();
+        state.db.note_person_action(&actor, "operations.gpu_driver.observe", about).await;
+    }
     json_no_store_response(status, payload)
 }

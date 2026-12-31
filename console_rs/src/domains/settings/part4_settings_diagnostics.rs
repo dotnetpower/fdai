@@ -529,11 +529,10 @@ pub(super) async fn api_settings_memory_create(
     headers: HeaderMap,
     Json(req): Json<MemoryCreateRequest>,
 ) -> Response {
-    if let Err((status, code)) =
-        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("memory", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("memory", status, code),
+    };
     let scope = req.scope.trim();
     if !matches!(scope, "subscription" | "resource-group" | "resource") {
         return settings_json_response(
@@ -613,7 +612,7 @@ pub(super) async fn api_settings_memory_create(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &record.to_string(),
-                "console-v1-operator",
+                &actor,
                 "settings.memory.create",
                 &idem,
             )
@@ -793,11 +792,10 @@ pub(super) async fn api_settings_memory_delete(
     headers: HeaderMap,
     Json(req): Json<MemoryDeleteRequest>,
 ) -> Response {
-    if let Err((status, code)) =
-        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("memory", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("memory", status, code),
+    };
     let mem_id = req.memory_id.trim();
     if mem_id.is_empty() || mem_id.len() > MAX_ID_LEN || has_control_chars(mem_id) {
         return settings_json_response(
@@ -837,7 +835,7 @@ pub(super) async fn api_settings_memory_delete(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &rec.to_string(),
-                "console-v1-operator",
+                &actor,
                 "settings.memory.delete",
                 &idem,
             )

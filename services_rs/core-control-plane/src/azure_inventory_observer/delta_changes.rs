@@ -778,7 +778,7 @@ fn sanitize_rule_slug(raw: &str) -> String {
     }
 }
 
-fn is_guid(text: &str) -> bool {
+pub(super) fn is_guid(text: &str) -> bool {
     text.len() == 36
         && text.char_indices().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -878,21 +878,27 @@ fn apply_policy_rules(
     }
 }
 
-/// Corrects the severity of open Azure Policy findings that differ from the current rating.
+/// Corrects the severity and the name of open Azure Policy findings that differ from what is known now.
 async fn correct_policy_severities(
     client: &mut PgWireClient,
     findings: &[CloudPostureFindingRecord],
 ) {
-    let ratings: BTreeSet<String> = findings
+    // One line per rule: two initiatives can call the same definition by different reference names.
+    let ratings: BTreeMap<&str, String> = findings
         .iter()
+        .rev()
         .filter(|finding| finding.source_provider == "azure_policy")
         .map(|finding| {
-            format!(
-                "({}, {}, {})",
+            let name = finding.title.strip_prefix(AZURE_POLICY_TITLE_PREFIX).unwrap_or("");
+            let title = if name.is_empty() || is_guid(name) { "" } else { finding.title.as_str() };
+            let rating = format!(
+                "({}, {}, {}, {})",
                 pg_quote_literal(&finding.rule_id),
                 pg_quote_literal(&finding.severity),
-                finding.is_rated
-            )
+                finding.is_rated,
+                pg_quote_literal(title)
+            );
+            (finding.rule_id.as_str(), rating)
         })
         .collect();
     if ratings.is_empty() {
@@ -901,12 +907,14 @@ async fn correct_policy_severities(
     let sql = format!(
         "UPDATE ontology_finding f SET severity = r.severity, \
                 details = f.details || jsonb_build_object('severity_rated', r.rated) \
-         FROM (VALUES {}) AS r(rule_id, severity, rated) \
+                  || CASE WHEN r.title = '' THEN '{{}}'::jsonb ELSE jsonb_build_object('observation', r.title) END \
+         FROM (VALUES {}) AS r(rule_id, severity, rated, title) \
          WHERE f.rule_id = r.rule_id AND f.state = 'open' \
            AND f.details->>'source_provider' = 'azure_policy' \
            AND (f.severity <> r.severity \
-                OR (f.details->>'severity_rated') IS DISTINCT FROM r.rated::text)",
-        ratings.into_iter().collect::<Vec<_>>().join(", ")
+                OR (f.details->>'severity_rated') IS DISTINCT FROM r.rated::text \
+                OR (r.title <> '' AND (f.details->>'observation') IS DISTINCT FROM r.title))",
+        ratings.into_values().collect::<Vec<_>>().join(", ")
     );
     if client.simple_query(&sql).await.is_err() {
         eprintln!("azure_policy_severity_correction_failed");
@@ -1856,7 +1864,7 @@ use super::*;
                     severity: String::from("medium"),
                     is_rated: false,
                     source_provider,
-                    title: String::new(),
+                    title: String::from("Azure Policy NonCompliant: Storage accounts should restrict network access"),
                     cve_ids: Vec::new(),
                 })
                 .collect();
@@ -1864,11 +1872,12 @@ use super::*;
             correct_policy_severities(&mut client, &findings).await;
             let stored = db
                 .query(
-                    "SELECT rule_id, severity, COALESCE(details->>'severity_rated', '-') \
+                    "SELECT rule_id, severity, COALESCE(details->>'severity_rated', '-'), \
+                            (details ? 'observation')::text \
                      FROM ontology_finding ORDER BY rule_id",
                 )
                 .await;
-            assert_eq!(stored, [["p1", "medium", "false"], ["p2", "high", "-"], ["p3", "high", "-"]]);
+            assert_eq!(stored, [["p1", "medium", "false", "true"], ["p2", "high", "-", "false"], ["p3", "high", "-", "false"]]);
         })
         .await;
     }

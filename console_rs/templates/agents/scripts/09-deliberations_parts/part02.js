@@ -84,7 +84,7 @@
           badgesEl.appendChild(pLink);
         }
       }
-      const fullTitle = delibPickBi(s.title_ko, s.title_en) || s.id;
+      const fullTitle = delibTitle(s) || s.id;
       if (titleEl) {
         titleEl.textContent = fullTitle;
         titleEl.setAttribute("data-ut-tip", fullTitle);
@@ -1130,7 +1130,7 @@
 
           const title = document.createElement("strong");
           title.className = "delib-sess-title";
-          title.textContent = delibPickBi(s.title_ko, s.title_en) || s.id;
+          title.textContent = delibTitle(s) || s.id;
           btn.appendChild(title);
 
           const sumPreview = delibPickBi(s.summary_ko, s.summary_en).replace(/^핵심 요약:\s*/, "").trim();
@@ -1582,7 +1582,7 @@
         showLocalToast(delibT("복사할 심의 세션이 선택되지 않았습니다.", "No deliberation session selected."));
         return;
       }
-      const title = delibPickBi(s.title_ko, s.title_en) || s.id;
+      const title = delibTitle(s) || s.id;
       const summary = delibPickBi(s.summary_ko, s.summary_en) || "-";
       const turns = Array.isArray(s.turns) ? s.turns : [];
       const lines = [
@@ -1602,7 +1602,7 @@
         showLocalToast(delibT("체크리스트에 추가할 심의 세션이 선택되지 않았습니다.", "No deliberation session selected."));
         return;
       }
-      const title = delibPickBi(s.title_ko, s.title_en) || s.id;
+      const title = delibTitle(s) || s.id;
       const summary = delibPickBi(s.summary_ko, s.summary_en) || "-";
       addAgentsChecklistItem(
         `[협업 심의] ${title} 후속 조치`,
@@ -1613,7 +1613,7 @@
 
     document.getElementById("delibAskChatBtn")?.addEventListener("click", () => {
       const s = delibState.detailCache.get(delibState.selectedId);
-      const title = s ? delibPickBi(s.title_ko, s.title_en) : "";
+      const title = s ? delibTitle(s) : "";
       const summary = s ? delibPickBi(s.summary_ko, s.summary_en) : "";
       const prompt = s
         ? delibT(

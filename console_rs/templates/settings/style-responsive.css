@@ -480,3 +480,13 @@
       .cs-table { font-size: 12px; }
       a[href]::after { content: none !important; }
     }
+    /* On a phone the menu is one line to swipe, and wide tables scroll instead of breaking words into letters. */
+    @media (max-width: 640px) {
+      .sl-unified-workspace > .settings-nav { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: 8px; }
+      .sl-unified-workspace > .settings-nav > .settings-nav-btn { min-height: 44px; }
+      .sl-unified-workspace > .settings-nav > .sl-nav-search-wrap { display: none; }
+      #slT1LatencyTable { min-width: 760px; }
+      #slT1LatencyTable .sl-t1-model-cell { min-width: 190px; }
+      #slIamUserTable, #slIamActorTable { min-width: 720px; }
+      #slIamUserTable td:first-child { min-width: 200px; }
+    }

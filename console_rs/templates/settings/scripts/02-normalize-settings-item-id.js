@@ -160,7 +160,7 @@
         }
         const roleEl = document.getElementById("slIamRoleFilter");
         const searchEl = document.getElementById("slIamUserSearch");
-        const urlRole = (params.get("role") || "").trim();
+        const urlRole = (params.get("role") || "").trim().replace("Viewer", "Reader");
         const urlQ = params.get("q") || "";
         if (roleEl) {
           roleEl.value = Array.from(roleEl.options).some((o) => o.value === urlRole) ? urlRole : "all";
@@ -259,6 +259,9 @@
         nb.classList.toggle("is-active", on);
         if (on) nb.setAttribute("aria-current", "page");
         else nb.removeAttribute("aria-current");
+        // On a phone the menu is one line, so the open page has to be scrolled into sight.
+        const menu = on ? nb.closest(".settings-nav") : null;
+        if (menu && menu.scrollWidth > menu.clientWidth) menu.scrollLeft = nb.offsetLeft - menu.offsetLeft - 24;
       });
       const titleEl = document.getElementById("activePanelTitle");
       const subEl = document.getElementById("activePanelSubtitle");

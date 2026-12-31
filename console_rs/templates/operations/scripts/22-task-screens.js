@@ -714,15 +714,13 @@
     };
     const bgState = (raw) => BG_STATES[{ succeeded: "completed", complete: "completed", error: "failed", cancelled: "aborted" }[raw] || raw] || ["neutral", ["상태 기록 없음", "State not recorded"]];
 
-    /** Titles of discussions name a signal by its code. */
-    const bgTitle = (title) => String(title || "").replace(/signal\.cost-anomaly/g, opsTx("비용 이상", "unusual cost")).replace(/signal\.anomaly(?:\.anomaly)?/g, opsTx("이상 징후", "unusual behaviour"));
 
     function readBgDiscussion(r) {
       const [tone, state] = bgState(r.status);
       const result = BG_RESULTS[r.consensus_state];
       const row = {
         id: r.id, raw: r, group: "discussion", ms: taskMs(r.completed_at) || taskMs(r.created_at), tone, state, failed: r.status === "aborted", keys: [],
-        name: bgTitle(opsTx(r.title_ko, r.title_en || r.title_ko)), kind: opsTx("에이전트 토론", "Agent discussion"), agent: r.moderator_agent,
+        name: opsTx(fdaiDiscussionTitle(r.title_ko), fdaiDiscussionTitle(r.title_en || r.title_ko, true)), kind: opsTx("에이전트 토론", "Agent discussion"), agent: r.moderator_agent,
         result: r.status === "running" ? opsTx("토론 중", "In progress") : result ? opsTx(...result[1]) : opsTx("기록 없음", "Not recorded"),
       };
       row.find = `${r.title_ko} ${r.title_en} ${r.moderator_agent}`;
@@ -848,7 +846,7 @@
     });
 
     /* ---- automations ---- */
-    const WF_CHIPS = { all: ["전체", "All"], enforce: ["실제 적용", "Applies changes"], shadow: ["감시 전용", "Observe only"], failed: ["실패 · 주의", "Failed"] };
+    const WF_CHIPS = { all: ["전체", "All"], enforce: ["실제 적용", "Applies changes"], shadow: ["관찰 전용", "Observe only"], failed: ["실패 · 주의", "Failed"] };
     let wfView = "board";
 
     function readWorkflow(w, processes) {
@@ -868,7 +866,7 @@
         meta: row.origin,
         summary: [
           opsTx("저장된 자동화 정의입니다. 아직 이 정의를 실행하는 기능이 없어 스스로 시작하지 않습니다.", "A stored automation. Nothing runs these definitions yet, so it does not start by itself."),
-          live ? opsTx("'실제 적용'으로 설정되어 있지만 지금은 아무것도 바꾸지 않습니다.", "It is set to apply changes, but it changes nothing now.") : opsTx("감시 전용으로 저장되어 있습니다.", "It is stored as observe only."),
+          live ? opsTx("'실제 적용'으로 설정되어 있지만 지금은 아무것도 바꾸지 않습니다.", "It is set to apply changes, but it changes nothing now.") : opsTx("관찰 전용으로 저장되어 있습니다.", "It is stored as observe only."),
         ],
         facts: [
           [opsTx("설정된 방식", "Set mode"), opsTx(...WF_CHIPS[row.mode])],
@@ -907,7 +905,7 @@
           { label: opsTx("저장된 자동화", "Stored automations"), value: d ? rows.length : null, unit: one, onOpen: pick("all") },
           { label: opsTx("지금 실행 중", "Running now"), value: d ? 0 : null, unit: one, note: d ? opsTx("실행 기능이 아직 없습니다", "Nothing runs them yet") : "" },
           { label: opsTx("실제 적용으로 설정", "Set to apply changes"), value: d ? of("enforce") : null, unit: one, onOpen: pick("enforce") },
-          { label: opsTx("감시 전용", "Observe only"), value: d ? of("shadow") : null, unit: one, onOpen: pick("shadow") },
+          { label: opsTx("관찰 전용", "Observe only"), value: d ? of("shadow") : null, unit: one, onOpen: pick("shadow") },
         ];
       },
       paint: () => opsPaintChips("data-mode-switch-btn", wfView, { board: ["단계 보드", "Board"], schedule: ["실행 일정", "Schedule"] }),

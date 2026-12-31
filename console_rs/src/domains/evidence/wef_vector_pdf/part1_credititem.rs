@@ -167,7 +167,7 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
         return fallback_en.to_string();
     }
     let mapped = match s {
-        "감시 전용" | "모니터링 전용" => Some("Shadow Only"),
+        "관찰 전용" | "모니터링 전용" => Some("Shadow Only"),
         "승인 후 조치" | "승인 후 실행" => Some("Human Approval (HIL)"),
         "자동 조치" | "자동 실행" => Some("Autonomous"),
         "긴급" => Some("Critical"),
@@ -214,16 +214,16 @@ pub fn en_safe_label(raw: &str, fallback_en: &str, lang: PdfLang) -> String {
         "변경 불가 운영 이력 보존" => Some("Immutable operational audit log retention"),
         "FDAI 시스템" => Some("FDAI System"),
         "FDAI 운영 플랫폼" => Some("FDAI Operations Platform"),
-        "관측 수집기 (Heimdall)" => Some("Observer (Heimdall)"),
-        "정책 심의 엔진 (Forseti)" => Some("Policy Engine (Forseti)"),
-        "제어 루프 엔진 (Odin)" => Some("Control Loop (Odin)"),
-        "승인 워크플로 (Var)" => Some("Approval Workflow (Var)"),
+        "이상 감지 (Heimdall)" => Some("Anomaly Detection (Heimdall)"),
+        "정책 판정 (Forseti)" => Some("Policy Judgment (Forseti)"),
+        "총괄 조정 (Odin)" => Some("Lead Orchestration (Odin)"),
+        "승인 중재 (Var)" => Some("Approval Mediation (Var)"),
         "운영 이력 (Saga)" => Some("Audit Ledger (Saga)"),
-        "원인 분석 엔진 (Mimir)" => Some("Root Cause Analysis (Mimir)"),
-        "알림 · 내레이터 (Bragi)" => Some("Narrator & Alerts (Bragi)"),
+        "규칙 관리 (Mimir)" => Some("Rule Management (Mimir)"),
+        "대화 서술 (Bragi)" => Some("Dialogue Narration (Bragi)"),
         "위험 게이트 (Forseti)" => Some("Risk Gate (Forseti)"),
-        "실행 엔진 (Thor)" => Some("Execution Engine (Thor)"),
-        "독립 효과 검증 (Vidar)" => Some("Effect Verification (Vidar)"),
+        "격리 실행 (Thor)" => Some("Isolated Execution (Thor)"),
+        "복구 검증 (Vidar)" => Some("Recovery Verification (Vidar)"),
         _ => None,
     };
     if let Some(m) = mapped {
@@ -324,10 +324,10 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
             ],
             "top_triggered": [
                 { "rule_id": "compute.aks.nodepool.scale", "rule_label_ko": "AKS 노드풀 탄력 확장 정책", "domain": "change_safety", "engine": "T0 OPA", "mode": "승인 후 조치", "severity": "high", "severity_ko": "높음", "eval_count": 182, "compliant_count": 181, "violation_count": 1, "abstain_count": 0, "hil_count": 1, "finding_count": 0 },
-                { "rule_id": "network.nsg.ssh-open", "rule_label_ko": "NSG 인바운드 SSH 제한 기준", "domain": "security", "engine": "T0 OPA", "mode": "감시 전용", "severity": "high", "severity_ko": "높음", "eval_count": 248, "compliant_count": 247, "violation_count": 1, "abstain_count": 0, "hil_count": 0, "finding_count": 1 },
-                { "rule_id": "compute.vm.environment-tag.required", "rule_label_ko": "VM 필수 환경 태그 검증", "domain": "change_safety", "engine": "T0 OPA", "mode": "감시 전용", "severity": "medium", "severity_ko": "보통", "eval_count": 202, "compliant_count": 198, "violation_count": 4, "abstain_count": 0, "hil_count": 0, "finding_count": 1 },
-                { "rule_id": "object-storage.private-endpoint.required", "rule_label_ko": "스토리지 프라이빗 엔드포인트 필수", "domain": "security", "engine": "T0 OPA", "mode": "감시 전용", "severity": "high", "severity_ko": "높음", "eval_count": 214, "compliant_count": 213, "violation_count": 1, "abstain_count": 0, "hil_count": 0, "finding_count": 1 },
-                { "rule_id": "database.postgresql.connection-pool.saturation", "rule_label_ko": "PostgreSQL 커넥션 풀 임계 감시", "domain": "resilience", "engine": "T1 Catalog", "mode": "감시 전용", "severity": "high", "severity_ko": "높음", "eval_count": 238, "compliant_count": 237, "violation_count": 1, "abstain_count": 0, "hil_count": 0, "finding_count": 0 }
+                { "rule_id": "network.nsg.ssh-open", "rule_label_ko": "NSG 인바운드 SSH 제한 기준", "domain": "security", "engine": "T0 OPA", "mode": "관찰 전용", "severity": "high", "severity_ko": "높음", "eval_count": 248, "compliant_count": 247, "violation_count": 1, "abstain_count": 0, "hil_count": 0, "finding_count": 1 },
+                { "rule_id": "compute.vm.environment-tag.required", "rule_label_ko": "VM 필수 환경 태그 검증", "domain": "change_safety", "engine": "T0 OPA", "mode": "관찰 전용", "severity": "medium", "severity_ko": "보통", "eval_count": 202, "compliant_count": 198, "violation_count": 4, "abstain_count": 0, "hil_count": 0, "finding_count": 1 },
+                { "rule_id": "object-storage.private-endpoint.required", "rule_label_ko": "스토리지 프라이빗 엔드포인트 필수", "domain": "security", "engine": "T0 OPA", "mode": "관찰 전용", "severity": "high", "severity_ko": "높음", "eval_count": 214, "compliant_count": 213, "violation_count": 1, "abstain_count": 0, "hil_count": 0, "finding_count": 1 },
+                { "rule_id": "database.postgresql.connection-pool.saturation", "rule_label_ko": "PostgreSQL 커넥션 풀 임계 감시", "domain": "resilience", "engine": "T1 Catalog", "mode": "관찰 전용", "severity": "high", "severity_ko": "높음", "eval_count": 238, "compliant_count": 237, "violation_count": 1, "abstain_count": 0, "hil_count": 0, "finding_count": 0 }
             ]
         },
         "constitutional_assurance": {
@@ -447,10 +447,10 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
                 { "state_type": "security.baseline", "total": 18, "complete": 18, "complete_pct": 100.0 }
             ],
             "agent_activity": [
-                { "agent": "Saga", "role_ko": "운영 이력 (Saga)", "count": 514, "primary_mode": "감시 전용" },
-                { "agent": "Forseti", "role_ko": "정책 심의 엔진 (Forseti)", "count": 320, "primary_mode": "감시 전용" },
-                { "agent": "Heimdall", "role_ko": "관측 수집기 (Heimdall)", "count": 180, "primary_mode": "감시 전용" },
-                { "agent": "Var", "role_ko": "승인 워크플로 (Var)", "count": 14, "primary_mode": "승인 후 조치" }
+                { "agent": "Saga", "role_ko": "운영 이력 (Saga)", "count": 514, "primary_mode": "관찰 전용" },
+                { "agent": "Forseti", "role_ko": "정책 판정 (Forseti)", "count": 320, "primary_mode": "관찰 전용" },
+                { "agent": "Heimdall", "role_ko": "이상 감지 (Heimdall)", "count": 180, "primary_mode": "관찰 전용" },
+                { "agent": "Var", "role_ko": "승인 중재 (Var)", "count": 14, "primary_mode": "승인 후 조치" }
             ]
         },
         "governance_assurance": {
@@ -618,7 +618,7 @@ pub fn svg_autonomy_horizon_ribbon(data: &Value, lang: PdfLang) -> String {
         ]
     } else {
         [
-            "감시 전용 (관측)",
+            "관찰 전용 (관측)",
             "승인 후 조치 (HIL)",
             "자동 조치",
             "기타 · 시스템",

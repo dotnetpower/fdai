@@ -50,6 +50,7 @@ const ANSWERS: &[&str] = &[
     "/api/v1/changes/requests",
     "/api/v1/changes/unauthorized",
     "/api/v1/evidence/audit",
+    "/api/v1/evidence/person-actions",
     "/api/v1/evidence/rca",
     "/api/v1/evidence/trace",
     "/api/v1/governance/documents",
@@ -89,7 +90,7 @@ pub(crate) fn is_account(raw: &str) -> bool {
 }
 
 /// The account behind the value of a person field, as names are looked up.
-fn account_of(raw: &str) -> Option<String> {
+pub(crate) fn account_of(raw: &str) -> Option<String> {
     let raw = raw.trim();
     let account = raw.strip_prefix(LOCAL_SIGN_IN).unwrap_or(raw);
     is_account(account).then(|| account.to_ascii_lowercase())
@@ -231,6 +232,42 @@ fn relabel(obj: &mut Map<String, Value>, name: &str) {
     obj.insert(String::from("actor_label"), Value::String(name.to_string()));
 }
 
+/// Every account that a record names, with its name and its mail address.
+const RECORDED: &str = "(VALUES \
+    (value->>'subject_id', value->>'display_name', ''), \
+    (value->>'requester_subject_id', value->>'requester_name', value->>'requester_username'), \
+    (value->>'requester_username', value->>'requester_name', ''), \
+    (value->>'target_subject_id', value->>'target_name', value->>'target_username'), \
+    (value->>'target_username', value->>'target_name', ''), \
+    (value->>'actor_subject_id', value->>'actor_name', ''), \
+    (value->>'assigned_by', value->>'assigned_by_name', ''), \
+    (value->>'actor_id', value->>'actor_name', '')) AS p(id, name, mail)";
+
+/// The accounts whose recorded or signed-in name holds this text.
+pub(crate) async fn accounts_named(state: &AppState, headers: &HeaderMap, text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let viewer = crate::access_gate::signed_in_person(state, headers).await;
+    let holds = |name: &str| name.to_lowercase().contains(&text.to_lowercase());
+    if holds(&viewer.display_name) || holds(&viewer.username) {
+        found.extend([viewer.subject_id, viewer.username]);
+    }
+    let sql = format!(
+        "SELECT DISTINCT lower(p.id) FROM state_kv CROSS JOIN LATERAL {RECORDED} \
+         WHERE (starts_with(key, 'settings:iam:') OR starts_with(key, {})) AND COALESCE(p.id, '') <> '' \
+           AND concat_ws(' ', p.name, p.mail) ILIKE {} LIMIT {MAX_PEOPLE}",
+        pg_quote_literal(RULE_CHANGE_KEY_PREFIX),
+        crate::db::quote_like_contains(text)
+    );
+    if let Ok(read) = state.db.query_single_readonly(&sql).await {
+        found.extend(read.rows.iter().filter_map(|row| row.first()?.clone()));
+    }
+    // The Azure CLI sign-in is recorded with a mark in front of the account.
+    let local: Vec<String> = found.iter().map(|id| format!("{LOCAL_SIGN_IN}{id}")).collect();
+    found.extend(local);
+    found.retain(|id| !id.is_empty() && id != LOCAL_SIGN_IN);
+    found
+}
+
 /// The newest name that a record of this console holds for each account.
 pub(crate) async fn recorded_names(db: &DbHandle, ids: &BTreeSet<String>) -> HashMap<String, String> {
     if !db.is_configured() {
@@ -239,15 +276,7 @@ pub(crate) async fn recorded_names(db: &DbHandle, ids: &BTreeSet<String>) -> Has
     let wanted: Vec<String> = ids.iter().map(|id| pg_quote_literal(id)).collect();
     let sql = format!(
         "SELECT DISTINCT ON (lower(p.id)) lower(p.id), COALESCE(NULLIF(p.name, ''), p.mail) \
-         FROM state_kv CROSS JOIN LATERAL (VALUES \
-           (value->>'subject_id', value->>'display_name', ''), \
-           (value->>'requester_subject_id', value->>'requester_name', value->>'requester_username'), \
-           (value->>'requester_username', value->>'requester_name', ''), \
-           (value->>'target_subject_id', value->>'target_name', value->>'target_username'), \
-           (value->>'target_username', value->>'target_name', ''), \
-           (value->>'actor_subject_id', value->>'actor_name', ''), \
-           (value->>'assigned_by', value->>'assigned_by_name', ''), \
-           (value->>'actor_id', value->>'actor_name', '')) AS p(id, name, mail) \
+         FROM state_kv CROSS JOIN LATERAL {RECORDED} \
          WHERE (starts_with(key, 'settings:iam:') OR starts_with(key, {})) \
            AND lower(p.id) IN ({}) AND lower(COALESCE(p.name, '')) <> lower(p.id) \
            AND COALESCE(NULLIF(p.name, ''), p.mail, '') <> '' \

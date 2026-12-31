@@ -1,44 +1,21 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-/* FDAI Console — Zero-Bloat In-Place Advisor Integration & Shared Drilldown Drawer
- * Embeds Well-Architected 5-Pillar posture, recommendations, retirements, What-If score,
- * IQL workbooks, alerts, digests, and configuration directly inside the existing 8 domains
- * (65 panels) without adding any new top-level rail menu or redundant page bloat.
- * Invariants: >=12px typography, 0 colored left/top rails, 0 native browser tooltip attrs, AbortController,
- * honest not-measured fidelity, Fail-Closed 7-Safeguard Review+Fix drawer.
+/* Azure recommendations inside the existing screens: the score on the dashboard, the areas on the results
+ * screen, the savings on the cost screens, and one detail drawer. The operating rules screen owns the full list
+ * and every decision about a recommendation, so the drawer leads there.
  */
 (function () {
   "use strict";
 
   const st = {
     rg: "all",
-    pillar: "all",
-    viewing: "active",
-    impact: "all",
-    resourceType: "all",
-    sort: "score_desc",
-    groupBy: "none",
     riTerm: "P3Y",
     riLookback: 30,
-    search: "",
-    advisorView: "",
-    retirementsOnly: false,
-    savingsOnly: false,
-    summaryCollapsed: false,
     inFlight: new Map(),
     overview: null,
     score: null,
     simSelected: new Set(),
-    activeRule: null,
-    detailTab: "active",
-    selectedResIds: new Set(),
-    expandedResId: null,
-    reviewFixPlan: null,
-    reviewFixLoading: false,
-    pendingConfirm: null,
-    statusBanner: "",
-    feedbackChoice: "",
     lastConfig: null,
   };
 
@@ -69,8 +46,8 @@
   /* A date that already passed reads as overdue, never as a negative countdown. */
   function retirementLabel(daysLeft) {
     const days = Math.trunc(Number(daysLeft));
-    if (days < 0) return `지원 종료 ${-days}일 지남`;
-    return days === 0 ? "오늘 지원 종료" : `은퇴 D-${days}`;
+    if (days < 0) return [`${-days}일 지남`, `${-days} days ago`];
+    return days === 0 ? ["오늘", "Today"] : [`${days}일 남음`, `${days} days left`];
   }
   // </adv-display-labels>
   // <adv-service-health>
@@ -136,89 +113,6 @@
     const el = document.querySelector("[data-adv-service-health]");
     if (el && st.overview) el.outerHTML = serviceHealthSection(st.overview, currentLang()); // fdai-ignore: fdai-ql/client-dom-sink-unsafe reason=serviceHealthSection escapes every value with esc
   });
-  /* Rule texts arrive with internal shorthand; the reader gets the same statement in plain words. */
-  const ADV_PLAIN_KO = {
-    "A0 무위험 거버넌스 작업: 일괄 자동화 실제 적용 전환 최우선 후보": "서비스에 영향을 주지 않는 작업이라 한꺼번에 처리하기 좋습니다.",
-    "완전 무중단 메타데이터 작업": "태그 정보만 바꾸므로 서비스가 멈추지 않습니다.",
-    "온톨로지 자동 귀속·FinOps 비용 배부 정확도 100% 및 신속한 장애 에스컬레이션": "비용을 담당 업무별로 정확히 나누고, 장애가 나면 담당자를 바로 찾을 수 있습니다.",
-    "동일 워크로드 성능 유지 상태에서 계약 단가(Contractual) 기반 대규모 고정비 절감": "성능은 그대로 두고 약정 단가로 고정 비용을 줄입니다.",
-    "선택한 약정 기간(P1Y/P3Y) 및 Lookback(7/30/60일) 분석 결과를 검토해 예약 구매를 승인하세요.": "1년과 3년 약정, 최근 7일·30일·60일 사용량을 비교한 뒤 예약 구매를 승인하세요.",
-    "인프라 변경 없음(결제 할인 모델 전환): 가용성/성능 영향 0": "결제 방식만 바뀌므로 가용성과 성능에 영향이 없습니다.",
-    "무중단 순수 재무 최적화; 30일 이상 안정 가동 워크로드 기준 P1Y/P3Y 비교 후 재무 승인": "30일 이상 꾸준히 쓴 리소스를 기준으로 1년과 3년 약정을 비교한 뒤 재무 담당자의 승인을 받으세요.",
-    "AI 토큰·용량 단가 절감 및 불필요한 추론 전력·탄소 감축": "AI 토큰과 용량 비용, 불필요한 전력 사용을 줄입니다.",
-    "배포별 TPM/RPM 할당 한도를 실측 피크에 맞춰 조정하고 T0/T1 규칙 처리 캐시 적중률을 높이세요.": "배포별 분당 토큰·요청 한도를 실제 최대 사용량에 맞추고, 규칙과 캐시로 먼저 처리하는 비율을 높이세요.",
-    "초과 TPM 예약 축소 및 T0/T1 규칙 우선 처리로 AI 호출 비용 절감": "남는 토큰 한도를 줄이고 규칙으로 먼저 처리하면 AI 호출 비용이 줄어듭니다.",
-    "레이트 리밋(429) 방지 안전 마진 30% 유지 필요": "요청 제한 오류(429)가 나지 않도록 한도에 30% 여유를 두세요.",
-    "T2 품질 게이트 회귀 없음 확인 후 점진적 라우팅 조정 권장 사항": "답변 품질이 떨어지지 않는지 확인하면서 조금씩 조정하세요.",
-    "성능+비용 동시 개선 항목: Freyr 예측 범위 기반 min/max 적용 권장": "성능과 비용이 함께 좋아집니다. 예측한 사용량에 맞춰 최소·최대 노드 수를 정하세요.",
-    "D-18 임박 긴급 은퇴 항목: DCR 미연결 작업 영역 즉시 우선 전환": "지원 종료가 다가옵니다. 데이터 수집 규칙(DCR)에 연결되지 않은 작업 영역부터 전환하세요.",
-    "기한 엄수 필수 항목: 비용 영향 0, 즉시 Fix PR 및 호출 로그 점검 착수": "기한을 꼭 지켜야 합니다. 비용 영향은 없으니 코드 수정과 호출 로그 점검을 바로 시작하세요.",
-    "AI LLMjacking 차단 필수 통제: Audit→Deny 6대 Azure Policy 및 기존 리소스 격리 병행": "AI 계정 도용을 막는 필수 설정입니다. 6가지 Azure Policy를 감사에서 차단으로 바꾸고, 기존 리소스도 함께 격리하세요.",
-    "네트워크 핵심 경로 SPOF 제거를 위해 우선 적용 권장": "한 곳이 멈추면 전체가 끊기는 경로를 없애므로 먼저 적용하는 것이 좋습니다.",
-    "프로덕션 워크로드는 신뢰성 우선 승인; 임시 CI 워커는 상위 프로비저너 IaC 템플릿 일괄 변경 권장 사항": "운영 VM부터 적용하고, 임시 CI VM은 생성 템플릿에서 한 번에 바꾸는 것이 좋습니다.",
-    "정적 시크릿 제거를 위해 Managed Identity 우선 적용, Host Encryption은 ChangeWindow 반영": "저장된 비밀번호를 없애도록 Managed Identity를 먼저 적용하고, 호스트 암호화는 변경 작업 시간에 적용하세요.",
-    "프로덕션 컨테이너 앱 환경 우선 적용; 블루/그린 ChangeWindow 수립 필요": "운영 환경부터 적용하고, 새 환경으로 옮길 변경 작업 시간을 잡으세요.",
-    "알림 노이즈 방지를 위해 alert-quality SNR 기준과 함께 구성": "불필요한 알림이 늘지 않도록 알림 품질 기준과 함께 설정하세요.",
-    "장애 감지 지연(MTTD) 최소화 및 담당 Steward 즉시 에스컬레이션": "장애를 더 빨리 발견하고 담당자에게 바로 알립니다.",
-    "이상 탐지 알림 규칙이나 Action Group이 부족하면 리전 장애·할당 실패·성능 저하를 운영자가 사후에 인지하게 됩니다.": "알림 규칙이나 Action Group이 없으면 리전 장애, 할당 실패, 성능 저하를 뒤늦게 알게 됩니다.",
-    "무비용·무중단 운영 필수 조치": "비용이 들지 않고 서비스도 멈추지 않으니 꼭 적용하세요.",
-  };
-  function advPlain(text) {
-    const s = String(text ?? "").trim();
-    return ADV_PLAIN_KO[s] || s;
-  }
-  const ADV_TYPE_KO = {
-    "compute.vm": "가상 머신 (VM)", "compute.vm-scale-set": "가상 머신 확장 집합", "compute.function": "함수 앱", "compute.container-app": "컨테이너 앱",
-    "compute.container-app-job": "컨테이너 앱 작업", "compute.container-app-environment": "컨테이너 앱 환경", "app-service-plan": "App Service 요금제",
-    "network.subnet": "서브넷", "network.interface": "네트워크 인터페이스", "network.nat-gateway": "NAT Gateway", "network.cdn-profile": "CDN 프로필",
-    "network.virtual-network-gateway": "VNet Gateway", "log-workspace": "Log Analytics 작업 영역", "container-registry": "컨테이너 레지스트리 (ACR)",
-    "backup-vault": "백업 볼트", "code-signing-account": "코드 서명 계정", "workflow.logic-app": "Logic App", "secret-store": "Key Vault",
-    "kubernetes-node-pool": "AKS 노드 풀", "kubernetes-cluster": "AKS 클러스터", "resource-group": "리소스 그룹", disk: "관리 디스크",
-    "event-grid-topic": "Event Grid 토픽", "object-storage": "스토리지 계정", "ai-project": "AI 프로젝트", "llm-model-deployment": "AI 모델 배포",
-    "llm-endpoint": "AI 서비스 계정", "postgresql-server": "PostgreSQL 서버",
-  };
-  const advType = (code) => ADV_TYPE_KO[String(code || "")] || String(window.fdaiHumanizeAzureType?.(code) || code || "");
-  const ADV_LINK_KO = {
-    contains: ["포함하는 리소스", "속해 있는 곳"], attached_to: ["붙어 있는 대상", "여기에 붙은 리소스"], depends_on: ["필요로 하는 리소스", "이 리소스를 쓰는 곳"],
-    emits_to: ["로그를 보내는 곳", "로그를 보내 오는 곳"], authorization_targets: ["권한 대상", "이 리소스에 준 권한"],
-    change_targets_resource: ["변경한 대상", "변경 기록"], cost_observation_targets_resource: ["비용 대상", "비용 기록"],
-    resource_classified_as: ["리소스 분류", "이 분류의 리소스"], evidence_supports_hypothesis: ["뒷받침하는 원인 후보", "뒷받침하는 근거"],
-    evidence_refutes_hypothesis: ["맞지 않는 원인 후보", "맞지 않는 근거"],
-  };
-  /* Evidence keys worth reading: h = present or missing, b = on or off, v = the recorded value. */
-  const ADV_EVIDENCE_KO = {
-    has_alert_or_action_group: ["알림 규칙 또는 알림 그룹", "h"], has_env_tag: ["환경 태그", "h"], has_workload_tag: ["업무 태그", "h"], tag_count: ["태그 수", "v"],
-    has_nat_gateway: ["NAT Gateway 연결", "h"], hasPrivateEndpoint: ["Private Endpoint 연결", "h"], health_probe_detected: ["상태 확인(Health Probe)", "h"],
-    appInsightsConfiguration_present: ["Application Insights 연결", "h"], dcr_in_same_rg: ["같은 리소스 그룹의 데이터 수집 규칙(DCR)", "h"], wafPolicyLinked: ["WAF 정책 연결", "h"],
-    has_shutdown_schedule: ["자동 종료 예약", "h"], enableAcceleratedNetworking: ["가속 네트워킹", "b"], enableAutoScaling: ["자동 확장", "b"],
-    retention_policy_enabled: ["보존 정책", "b"], blob_soft_delete_enabled: ["Blob 일시 삭제", "b"], encryption_at_host_enabled: ["호스트 암호화", "b"],
-    zone_redundant: ["영역 중복", "b"], zoneRedundant: ["영역 중복", "b"], zrs_redundant: ["영역 중복 저장(ZRS)", "b"], adminUserEnabled: ["관리자 계정 로그인", "b"],
-    allowInsecure: ["암호화하지 않은 HTTP 허용", "b"], externalIngress: ["외부 공개 접속", "b"], vnetInternal: ["내부 전용 네트워크", "b"], httpsOnly: ["HTTPS만 허용", "b"],
-    diagnosticSettingsEnabled: ["진단 로그", "b"], publicNetworkAccess: ["공용 네트워크 접근", "v"], networkAccessPolicy: ["네트워크 접근 정책", "v"],
-    identity_type: ["관리 ID", "v"], zones: ["가용성 영역", "v"], disk_zones: ["디스크의 가용성 영역", "v"], attached_vm_zones: ["VM의 가용성 영역", "v"], attached_vm: ["연결된 VM", "v"],
-    disk_state: ["디스크 상태", "v"], disk_size_gb: ["디스크 크기", "v", " GB"], sku: ["요금 등급", "v"], sku_name: ["요금 등급", "v"], sku_tier: ["요금 등급", "v"], vmSize: ["VM 크기", "v"], count: ["노드 수", "v"],
-    power_state: ["전원 상태", "v"], availability_state: ["전원 상태", "v"], ri_term: ["약정 기간", "v"], savings_plan_term: ["약정 기간", "v"],
-    ri_lookback_days: ["사용량을 본 기간", "v", "일"], lookback_days: ["사용량을 본 기간", "v", "일"], configured_low_cpu_threshold_p95: ["CPU 사용률이 낮다고 보는 기준", "v", "%"],
-    capacity_tpm_k: ["분당 토큰 한도", "v", "K"], model_name: ["모델", "v"], retentionInDays: ["보존 기간", "v", "일"], retention_days: ["보존 기간", "v", "일"],
-    minimalTlsVersion: ["최소 TLS 버전", "v"], minTlsVersion: ["최소 TLS 버전", "v"], minimumTlsVersion: ["최소 TLS 버전", "v"], ftpsState: ["FTP 허용 상태", "v"],
-    immutabilityState: ["백업 잠금", "v"], softDeleteState: ["일시 삭제", "v"], retirement_date: ["지원 종료일", "v"], replacement: ["바꿀 대상", "v"], access_tier: ["저장 등급", "v"], addressPrefix: ["주소 범위", "v"],
-  };
-  const ADV_VALUE_KO = {
-    p1y: "1년", p3y: "3년", unavailable: "확인할 수 없음", enabled: "켜짐", disabled: "꺼짐", on: "켜짐", off: "꺼짐", none: "없음", none_linked: "없음", allowall: "모두 허용", allallowed: "모두 허용", attached: "VM에 연결됨", reserved: "VM이 꺼져 있음",
-    "powerstate/running": "실행 중", "powerstate/deallocated": "중지됨(할당 해제)", systemassigned: "시스템 할당", "systemassigned, userassigned": "시스템 할당, 사용자 할당", userassigned: "사용자 할당",
-  };
-  /* [label, value] rows of the recorded settings behind one finding. The full record stays in the collapsed block. */
-  function advEvidenceRows(evidence) {
-    const seen = new Set();
-    return Object.entries(evidence || {}).map(([key, raw]) => {
-      const [label, kind, unit] = ADV_EVIDENCE_KO[key] || [];
-      if (!label || seen.has(label) || raw === null || raw === "") return null;
-      seen.add(label);
-      if (typeof raw === "boolean") return [label, kind === "h" ? (raw ? "있음" : "없음") : (raw ? "켜짐" : "꺼짐")];
-      if (Array.isArray(raw)) return [label, raw.length ? raw.join(", ") : "지정 안 됨"];
-      return [label, `${ADV_VALUE_KO[String(raw).toLowerCase()] || raw}${unit || ""}`];
-    }).filter(Boolean);
-  }
   const fmtUsd = (n) => (n && n > 0 ? "$" + Number(n).toLocaleString("en-US") : "-");
 
   function advShowError(msg) {
@@ -233,13 +127,11 @@
       document.body.appendChild(host);
     }
     host.hidden = false;
-    host.innerHTML = `<span><strong style="color:var(--sig-sec-text);">Advisor 요청 오류:</strong> ${esc(msg)}</span><button type="button" class="cs-btn cs-btn-sm" id="advErrCloseBtn">닫기</button>`;
+    host.innerHTML = `<span><strong style="color:var(--sig-sec-text);">불러오지 못했습니다.</strong> ${esc(msg)}</span><button type="button" class="cs-btn cs-btn-sm" id="advErrCloseBtn">닫기</button>`;
     document.getElementById("advErrCloseBtn")?.addEventListener("click", () => {
       host.hidden = true;
     });
   }
-
-  const ADV_DEFAULT_REASON = "다음 변경 창(ChangeWindow) 승인 반영 예정";
 
   /** The server sends each rule name in Korean and English, so English mode never guesses one. */
   function registerEnglishTitles(value, found) {
@@ -281,638 +173,197 @@
     }
   }
 
-  function syncAdvisorUrlState() {
-    try {
-      const sp = new URLSearchParams(location.search || "");
-      const put = (k, v, defVal) => {
-        if (!v || v === defVal) sp.delete(k);
-        else sp.set(k, String(v));
-      };
-      put("adv_rule", st.activeRule?.id || "", "");
-      const qs = sp.toString();
-      const next = qs ? `${location.pathname}?${qs}` : location.pathname;
-      history.replaceState(history.state, "", next);
-    } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("advisor", _e); }
-  }
-
+  const LINK = "advisor:";
   /** The item that the address asks for. The operating rules screen opens it in its own list. */
   function linkedRule() {
-    return activePanelId() === "rules" ? "" : new URLSearchParams(location.search || "").get("adv_rule") || "";
+    const sp = new URLSearchParams(location.search || "");
+    const item = sp.get("item") || "";
+    return activePanelId() === "rules" ? "" : sp.get("adv_rule") || (item.startsWith(LINK) ? item.slice(LINK.length) : "");
   }
 
-  function impactPill(imp) {
-    if (imp === "high") return `<span class="adv-pill is-high"><span class="adv-dot is-risk" style="margin:0;"></span>높음</span>`;
-    if (imp === "medium") return `<span class="adv-pill is-medium"><span class="adv-dot is-warn" style="margin:0;"></span>보통</span>`;
-    return `<span class="adv-pill is-low"><span class="adv-dot" style="margin:0;"></span>낮음</span>`;
+  const tx = (ko, en) => window.FdaiParts.tx(ko, en);
+  const said = (text) => tx(String(text || ""), "") || window.fdaiV1I18n?.translate?.(String(text || "")) || String(text || "");
+  const AREAS = {
+    cost: ["비용", "Cost"], security: ["보안", "Security"], reliability: ["안정성", "Reliability"],
+    operational_excellence: ["운영", "Operations"], performance: ["성능", "Performance"],
+  };
+  const areaName = (key) => (AREAS[key] ? tx(...AREAS[key]) : advLabel(key));
+  const DOWNTIME = {
+    zero_downtime: ["없음", "None"], low_risk_network_cutover: ["네트워크를 바꾸는 동안 잠깐", "Briefly, while the network changes"],
+    restart_required: ["다시 시작하는 동안", "During the restart"], redeploy_required: ["다시 배포하는 동안", "During the redeployment"],
+  };
+  const COST_EFFECT = { no_cost_impact: ["추가 비용 없음", "No extra cost"], low: ["비용이 조금 늘어남", "Slightly higher cost"], medium: ["비용이 늘어남", "Higher cost"], high: ["비용이 많이 늘어남", "Much higher cost"] };
+  const points = (rule) => Math.round(Number(rule.potential_score_increase_pct) || 0);
+  const gainText = (rule) => (points(rule) > 0 ? tx(`${areaName(rule.pillar)} 점수 +${points(rule)}점`, `${areaName(rule.pillar)} score +${points(rule)}`) : "");
+  const countText = (n) => tx(`리소스 ${Number(n || 0).toLocaleString()}개`, `${Number(n || 0).toLocaleString()} ${Number(n) === 1 ? "resource" : "resources"}`);
+  const rulesHref = (id) => `/governance/rules?tab=adv${id ? `&item=${encodeURIComponent(id)}` : ""}`;
+  /** A purchase or a smaller size saves money. What was not calculated is never shown as "no effect". */
+  function costText(rule) {
+    if (rule.total_yearly_savings_usd > 0) return tx(`1년에 ${fmtUsd(rule.total_yearly_savings_usd)} 절감 예상`, `Saves about ${fmtUsd(rule.total_yearly_savings_usd)} a year`);
+    if (rule.pillar === "cost") return tx("절감액 미측정", "Savings not measured");
+    return COST_EFFECT[rule.cost_implication_tier] ? tx(...COST_EFFECT[rule.cost_implication_tier]) : "";
   }
 
-  function costPill(tier) {
-    const map = {
-      no_cost_impact: ["비용 영향 없음", "is-low"],
-      low: ["비용 영향 낮음", "is-low"],
-      medium: ["비용 영향 보통", "is-medium"],
-      high: ["비용 영향 높음", "is-high"],
+  const ADV_LINK_KO = {
+    contains: ["포함하는 리소스", "속해 있는 곳"], attached_to: ["붙어 있는 대상", "여기에 붙은 리소스"], depends_on: ["필요로 하는 리소스", "이 리소스를 쓰는 곳"],
+    emits_to: ["로그를 보내는 곳", "로그를 보내 오는 곳"], authorization_targets: ["권한 대상", "이 리소스에 준 권한"],
+    change_targets_resource: ["변경한 대상", "변경 기록"], cost_observation_targets_resource: ["비용 대상", "비용 기록"],
+    resource_classified_as: ["리소스 분류", "이 분류의 리소스"], evidence_supports_hypothesis: ["뒷받침하는 원인 후보", "뒷받침하는 근거"],
+    evidence_refutes_hypothesis: ["맞지 않는 원인 후보", "맞지 않는 근거"],
+  };
+  /* Evidence keys worth reading: h = present or missing, b = on or off, v = the recorded value.
+     The reservation term and the look-back days are settings that no calculation uses, so they are left out. */
+  const ADV_EVIDENCE_KO = {
+    has_alert_or_action_group: ["알림 규칙 또는 알림 그룹", "h"], has_env_tag: ["환경 태그", "h"], has_workload_tag: ["업무 태그", "h"], tag_count: ["태그 수", "v"],
+    has_nat_gateway: ["NAT Gateway 연결", "h"], hasPrivateEndpoint: ["Private Endpoint 연결", "h"], health_probe_detected: ["상태 확인(Health Probe)", "h"],
+    appInsightsConfiguration_present: ["Application Insights 연결", "h"], dcr_in_same_rg: ["같은 리소스 그룹의 데이터 수집 규칙(DCR)", "h"], wafPolicyLinked: ["WAF 정책 연결", "h"],
+    has_shutdown_schedule: ["자동 종료 예약", "h"], enableAcceleratedNetworking: ["가속 네트워킹", "b"], enableAutoScaling: ["자동 확장", "b"],
+    retention_policy_enabled: ["보존 정책", "b"], blob_soft_delete_enabled: ["Blob 일시 삭제", "b"], encryption_at_host_enabled: ["호스트 암호화", "b"],
+    zone_redundant: ["영역 중복", "b"], zoneRedundant: ["영역 중복", "b"], zrs_redundant: ["영역 중복 저장(ZRS)", "b"], adminUserEnabled: ["관리자 계정 로그인", "b"],
+    allowInsecure: ["암호화하지 않은 HTTP 허용", "b"], externalIngress: ["외부 공개 접속", "b"], vnetInternal: ["내부 전용 네트워크", "b"], httpsOnly: ["HTTPS만 허용", "b"],
+    diagnosticSettingsEnabled: ["진단 로그", "b"], publicNetworkAccess: ["공용 네트워크 접근", "v"], networkAccessPolicy: ["네트워크 접근 정책", "v"],
+    identity_type: ["관리 ID", "v"], zones: ["가용성 영역", "v"], disk_zones: ["디스크의 가용성 영역", "v"], attached_vm_zones: ["VM의 가용성 영역", "v"], attached_vm: ["연결된 VM", "v"],
+    disk_state: ["디스크 상태", "v"], disk_size_gb: ["디스크 크기", "v", " GB"], sku: ["요금 등급", "v"], sku_name: ["요금 등급", "v"], sku_tier: ["요금 등급", "v"], vmSize: ["VM 크기", "v"], count: ["노드 수", "v"],
+    power_state: ["전원 상태", "v"], availability_state: ["전원 상태", "v"],
+    configured_low_cpu_threshold_p95: ["CPU 사용률이 낮다고 보는 기준", "v", "%"],
+    capacity_tpm_k: ["분당 토큰 한도", "v", "K"], model_name: ["모델", "v"], retentionInDays: ["보존 기간", "v", "일"], retention_days: ["보존 기간", "v", "일"],
+    minimalTlsVersion: ["최소 TLS 버전", "v"], minTlsVersion: ["최소 TLS 버전", "v"], minimumTlsVersion: ["최소 TLS 버전", "v"], ftpsState: ["FTP 허용 상태", "v"],
+    immutabilityState: ["백업 잠금", "v"], softDeleteState: ["일시 삭제", "v"], retirement_date: ["지원 종료일", "v"], replacement: ["바꿀 대상", "v"], access_tier: ["저장 등급", "v"], addressPrefix: ["주소 범위", "v"],
+  };
+  const ADV_VALUE_KO = {
+    unavailable: "확인할 수 없음", enabled: "켜짐", disabled: "꺼짐", on: "켜짐", off: "꺼짐", none: "없음", none_linked: "없음", allowall: "모두 허용", allallowed: "모두 허용", attached: "VM에 연결됨", reserved: "VM이 꺼져 있음",
+    "powerstate/running": "실행 중", "powerstate/deallocated": "중지됨(할당 해제)", systemassigned: "시스템 할당", "systemassigned, userassigned": "시스템 할당, 사용자 할당", userassigned: "사용자 할당",
+  };
+  /* [label, value] rows of the recorded settings behind one finding. The full record stays in the collapsed block. */
+  function advEvidenceRows(evidence) {
+    const seen = new Set();
+    return Object.entries(evidence || {}).map(([key, raw]) => {
+      const [label, kind, unit] = ADV_EVIDENCE_KO[key] || [];
+      if (!label || seen.has(label) || raw === null || raw === "") return null;
+      seen.add(label);
+      if (typeof raw === "boolean") return [label, kind === "h" ? (raw ? "있음" : "없음") : (raw ? "켜짐" : "꺼짐")];
+      if (Array.isArray(raw)) return [label, raw.length ? raw.join(", ") : "지정 안 됨"];
+      return [label, `${ADV_VALUE_KO[String(raw).toLowerCase()] || raw}${unit || ""}`];
+    }).filter(Boolean);
+  }
+  /** Linked resources by name. Records such as a change or a cost have no name, so they are only counted. */
+  function linkRows(neighbors) {
+    const groups = new Map();
+    (neighbors || []).forEach((n) => {
+      const label = (ADV_LINK_KO[n.link_type] || [])[n.direction === "in" ? 1 : 0] || "연결된 항목";
+      const group = groups.get(label) || { names: [], count: 0 };
+      group.count += 1;
+      const target = String(n.target || "");
+      const name = target.split("/").pop();
+      if (/\/providers\/|\/resource-?groups?\//i.test(target) && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name)) group.names.push(name);
+      groups.set(label, group);
+    });
+    return [...groups].map(([label, { names, count }]) => {
+      const shown = names.slice(0, 5);
+      const rest = count - shown.length;
+      return [label, [...shown, rest ? (shown.length ? tx(`그 밖에 ${rest}건`, `${rest} more`) : tx(`${rest}건`, String(rest))) : ""].filter(Boolean).join(", ")];
+    });
+  }
+
+  /** What was read from Azure for one resource. It opens inside the list, so the reader keeps the place. */
+  function foundSettings(inst) {
+    const box = document.createElement("details");
+    box.className = "adv-found";
+    const head = document.createElement("summary");
+    head.append(window.FdaiParts.resource({ name: inst.resource_name, type: inst.resource_type, ref: inst.resource_id }));
+    box.append(head);
+    const part = (title, rows) => {
+      if (!rows.length) return;
+      const dl = document.createElement("dl");
+      rows.forEach(([label, value]) => {
+        const [dt, dd] = [document.createElement("dt"), document.createElement("dd")];
+        dt.textContent = said(label);
+        dd.textContent = said(value);
+        dl.append(dt, dd);
+      });
+      const heading = document.createElement("strong");
+      heading.textContent = title;
+      box.append(heading, dl);
     };
-    const [t, cls] = map[tier] || ["비용 정보 없음", ""];
-    return `<span class="adv-pill ${cls}">${t}</span>`;
+    box.addEventListener("toggle", () => {
+      if (!box.open || box.childElementCount > 1) return;
+      part(tx("확인된 설정", "Settings found"), advEvidenceRows(inst.evidence));
+      part(tx("연결된 리소스와 기록", "Linked resources and records"), linkRows(inst.neighbors));
+      if (box.childElementCount === 1) part(tx("확인된 설정", "Settings found"), [[tx("기록", "Record"), tx("기록 없음", "Not recorded")]]);
+    });
+    return box;
   }
 
-  function progressHtml(pct, active, total) {
-    const p = Math.max(0, Math.min(100, Number(pct || 0)));
-    const tone = p >= 75 ? "" : p >= 40 ? "is-warn" : "is-risk";
-    return `<div class="adv-progress" data-ut-title="준수 진행률" data-ut-body="${Number(total - active)}/${Number(total)} 준수 (${p}%)"><div class="adv-progress-track"><div class="adv-progress-fill ${tone}" style="width:${p}%"></div></div><span class="adv-progress-label">${Math.round(p)}%</span></div>`;
+  function foundSection(open) {
+    if (!open.length) return null;
+    const box = document.createElement("div");
+    open.slice(0, 20).forEach((inst) => box.append(foundSettings(inst)));
+    return { title: tx("리소스별 확인 결과", "Findings per resource"), count: open.length > 20 ? tx("앞의 20개", "First 20") : "", node: box };
   }
 
-  function ensureDrawerDom() {
-    let scrim = document.getElementById("advSharedDrawerScrim");
-    if (scrim) return scrim;
-    scrim = document.createElement("div");
-    scrim.id = "advSharedDrawerScrim";
-    scrim.className = "adv-drawer-scrim";
-    scrim.hidden = true;
-    scrim.setAttribute("role", "presentation");
-    scrim.innerHTML = `
-      <section class="adv-drawer" role="dialog" aria-modal="true" aria-labelledby="advSharedDrawerTitle">
-        <header class="adv-drawer-head">
-          <div class="adv-drawer-head-top">
-            <div class="adv-drawer-badges" id="advSharedDrawerBadges"></div>
-            <button type="button" class="cs-btn cs-btn-sm adv-drawer-close-btn" id="advSharedCloseBtn" aria-label="상세 패널 닫기">닫기 (Esc)</button>
-          </div>
-          <div class="adv-drawer-title-block">
-            <h2 id="advSharedDrawerTitle">권장사항 상세</h2>
-            <div id="advSharedDrawerSub" class="adv-drawer-sub"></div>
-          </div>
-          <div class="adv-drawer-actions">
-            <div class="adv-drawer-actions-btns">
-              <button type="button" class="cs-btn cs-btn-sm" id="advSharedOpenInRulesBtn" data-ut-title="거버넌스 규칙 화면에서 보기" data-ut-body="규칙 목록에서 이 규칙을 엽니다.">규칙 화면에서 보기</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="advSharedAskBragiBtn" data-ut-title="채팅으로 질문" data-ut-body="채팅창을 열어 비용과 위험을 함께 물어봅니다. 리소스는 바뀌지 않습니다.">Bragi에게 질문</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="advSharedCreateAlertBtn" data-ut-title="알림 규칙 생성 화면으로 이동" data-ut-body="이 규칙의 내용을 미리 채운 알림 규칙 만들기 화면으로 이동합니다.">알림 규칙 만들기</button>
-            </div>
-            <span class="adv-pill" data-ut-title="리소스는 바로 바뀌지 않습니다" data-ut-body="이 화면의 버튼은 Azure 리소스를 바꾸지 않습니다. 실제 변경은 사전 검증과 담당자 승인 또는 코드 변경 요청(PR) 병합을 거칩니다.">조회 전용 · 리소스는 바뀌지 않음</span>
-          </div>
-        </header>
-        <div class="adv-drawer-body" id="advSharedDrawerBody"></div>
-      </section>
-    `;
-    document.body.appendChild(scrim);
-    const close = () => {
-      scrim.hidden = true;
-      returnFocusToOpener();
-      st.activeRule = null;
-      st.pendingConfirm = null;
-      st.statusBanner = "";
-      syncAdvisorUrlState();
+  const ruleTitle = (rule) => tx(rule.title_ko, rule.title_en || rule.title_ko);
+  const resourceItem = (inst) => ({ name: inst.resource_name, type: inst.resource_type, ref: inst.resource_id, sub: "" });
+
+  function ruleView(rule) {
+    const open = (rule.instances || []).filter((i) => i.effective_bucket === "active");
+    const total = Number(rule.active_count) || 0;
+    const rest = total - open.length;
+    const days = rule.retirement_days_left;
+    return {
+      title: ruleTitle(rule),
+      badge: total ? { text: tx("조치 필요", "Needs action"), tone: "sre" } : { text: tx("이상 없음", "No finding"), tone: "live" },
+      meta: areaName(rule.pillar),
+      summary: said(rule.description_ko),
+      next: total ? { text: said(rule.remediation_ko), links: [
+        { label: tx("조치 계획 보고 처리하기", "Open the plan and decide"), href: rulesHref(rule.id) },
+        { label: tx("알림 만들기", "Create an alert"), href: `/operations/alert-quality?adv_alert_rule=${encodeURIComponent(rule.id)}&adv_alert_cat=${encodeURIComponent(rule.pillar)}` },
+      ] } : null,
+      facts: [
+        [tx("고칠 리소스", "Resources to fix"), tx(`${total.toLocaleString()}개 (확인한 ${Number(rule.total_evaluated || 0).toLocaleString()}개 중)`, `${total.toLocaleString()} of ${Number(rule.total_evaluated || 0).toLocaleString()} checked`)],
+        [tx("고치면", "After the fix"), gainText(rule)],
+        [tx("서비스 중단", "Interruption"), DOWNTIME[rule.downtime_class] ? tx(...DOWNTIME[rule.downtime_class]) : ""],
+        [tx("비용", "Cost"), costText(rule)],
+        ...(days === null || days === undefined ? [] : [[tx("지원 종료", "End of support"), `${tx(...retirementLabel(days))} (${rule.retirement_date})`]]),
+        [tx("확인 시각", "Checked"), advLocalTime(rule.last_refreshed_at)],
+      ],
+      sections: [
+        { title: tx("이점", "Benefit"), text: said(rule.benefits_ko) },
+        { title: tx("주의", "Be careful"), text: said(rule.reliability_tradeoff_ko) },
+        { title: tx("조언", "Advice"), text: said(rule.odin_verdict_ko) },
+        ...((rule.cluster_hints || []).length ? [{ title: tx("같은 원인", "Common cause"), list: rule.cluster_hints.map((h) => ({ name: String(h.pattern || ""), sub: `${countText(h.count)} · ${said(h.suggestion)}` })) }] : []),
+        {
+          title: tx("대상 리소스", "Affected resources"), count: tx(`${total.toLocaleString()}개`, total.toLocaleString()), list: open.map(resourceItem),
+          link: rest > 0 ? { label: tx(`나머지 ${rest.toLocaleString()}개 보기`, `Show the other ${rest.toLocaleString()}`), href: rulesHref(rule.id) } : null,
+        },
+        ...[foundSection(open)].filter(Boolean),
+        { title: tx("공식 문서", "Documentation"), node: rule.learn_more_url ? window.FdaiParts.link("Microsoft Learn", rule.learn_more_url) : null },
+      ],
+      refs: [[tx("규칙 ID", "Rule ID"), rule.id], [tx("평가 기준", "Based on"), rule.waf_ref], [tx("조치 유형", "Kind of action"), rule.action_type_ref], [tx("조치 위험 등급", "Risk level of the action"), rule.risk_tier]],
+      ask: tx(`"${ruleTitle(rule)}" 권장 사항을 적용할 때 드는 비용과 위험, 안전한 순서를 알려줘.`, `What are the cost, the risks and the safe order for applying "${ruleTitle(rule)}"?`),
+      context: { entity_kind: "azure_recommendation" },
     };
-    document.getElementById("advSharedCloseBtn")?.addEventListener("click", close);
-    scrim.addEventListener("click", (e) => { if (e.target === scrim) close(); });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !scrim.hidden) close();
-    });
-    document.getElementById("advSharedAskBragiBtn")?.addEventListener("click", () => {
-      const r = st.activeRule;
-      const prompt = r
-        ? `Advisor 규칙 ${r.id}(${r.title_ko}) 해당 리소스 ${esc(r.active_count)}개를 조치할 때 드는 비용과 위험, 안전한 적용 순서를 알려줘.`
-        : "";
-      close();
-      if (typeof window.fdaiOpenChatWithPrompt === "function") {
-        window.fdaiOpenChatWithPrompt(prompt);
-      } else {
-        location.href = prompt ? `/chat?prompt=${encodeURIComponent(prompt)}` : "/chat";
-      }
-    });
-    document.getElementById("advSharedOpenInRulesBtn")?.addEventListener("click", () => {
-      const r = st.activeRule;
-      if (!r) return;
-      const qs = new URLSearchParams({ framework: "adv-waf", adv_rule: r.id });
-      if (r.pillar) qs.set("adv_pillar", r.pillar);
-      location.href = `/governance/rules?${qs.toString()}`;
-    });
-    document.getElementById("advSharedCreateAlertBtn")?.addEventListener("click", () => {
-      const r = st.activeRule;
-      close();
-      const qs = r ? `?adv_alert_rule=${encodeURIComponent(r.id)}&adv_alert_cat=${encodeURIComponent(r.pillar)}` : "";
-      location.href = `/operations/alert-quality${qs}`;
-    });
-    return scrim;
   }
 
-  /* The panel behind can redraw while the drawer is open, so find the opener again by its rule id. */
-  function returnFocusToOpener() {
-    const { el, id } = st.drawerOpener || {};
-    st.drawerOpener = null;
-    const target = el && document.contains(el)
-      ? el
-      : Array.from(document.querySelectorAll("button, a")).find((b) => id && b.closest(".panel-view:not([hidden])")
-        && Array.from(b.attributes).some((a) => a.name.startsWith("data-adv") && a.value === id));
-    target?.focus?.({ preventScroll: true });
+  const knownRule = (id) => [...(st.overview?.quick_wins || []), ...(st.score?.ranked_recommendations || [])].find((r) => r.id === id);
+
+  /** One recommendation in the drawer of the shell. It shows the row at once and reads the rest. */
+  function openRule(id, trigger) {
+    if (!id) return false;
+    const known = knownRule(id);
+    return window.FdaiParts.drawer.open({
+      id: `${LINK}${id}`,
+      title: known ? ruleTitle(known) : tx("Azure 권장 사항", "Azure recommendation"),
+      meta: known ? areaName(known.pillar) : "",
+      pending: [tx("대상 리소스", "Affected resources")],
+      load: async (signal) => {
+        const data = await window.FdaiParts.fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(id)}?rg=${encodeURIComponent(st.rg)}`, { signal });
+        registerEnglishTitles(data);
+        return ruleView(data.rule);
+      },
+    }, trigger);
   }
 
-  async function openRuleDrawer(ruleId) {
-    if (!ruleId) return;
-    const scrim = ensureDrawerDom();
-    if (scrim.hidden) {
-      const active = document.activeElement;
-      st.drawerOpener = { el: active && active !== document.body ? active : null, id: ruleId };
-    }
-    st.detailTab = "active";
-    st.selectedResIds.clear();
-    st.expandedResId = null;
-    st.reviewFixPlan = null;
-    st.reviewFixLoading = false;
-    st.pendingConfirm = null;
-    st.statusBanner = "";
-    st.feedbackChoice = "";
-    scrim.hidden = false;
-    const openInRulesBtn = document.getElementById("advSharedOpenInRulesBtn");
-    if (openInRulesBtn) {
-      openInRulesBtn.hidden = activePanelId() === "rules";
-    }
-    document.getElementById("advSharedDrawerTitle").textContent = "권장 사항을 불러오는 중...";
-    document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:20px;text-align:center;color:var(--cs-text-soft);font-size:13px;">영향받는 리소스와 조치 방법을 불러오고 있습니다.</div>`;
-
-    const qs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
-    const data = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(ruleId)}?${qs}`, null, "adv_detail");
-    if (!data || !data.rule) {
-      document.getElementById("advSharedDrawerTitle").textContent = "권장사항 조회 실패";
-      document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:16px;color:var(--cs-text-soft);font-size:13px;">${esc(data?.reason || data?.error || "상세 내용을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")}</div>`;
-      return;
-    }
-    st.activeRule = data.rule;
-    syncAdvisorUrlState();
-    renderDrawerBody();
-  }
-
-  const advIsEn = () => (document.documentElement.lang || "").toLowerCase().startsWith("en");
-  const ADV_STEP_KO = { ready: "준비됨", blocked: "막힘", pending_approval: "승인 대기", gated: "승인 후 진행", armed: "실행 후 확인" };
-
-  function renderReviewFixHtml(plan) {
-    if (!plan) return "";
-    return `
-      <div class="adv-tradeoff-box" id="advReviewFixBox" tabindex="-1">
-        <div class="adv-tradeoff-head">
-          <strong>사전 검증 결과 (대상 ${esc(plan.target_count)}개)</strong>
-          <span class="adv-pill ${plan.execution_blocked ? "is-high" : "is-human"}">${plan.execution_blocked ? "적용할 수 없음 · 안전 조건 미충족" : "검증 완료 · 리소스는 바뀌지 않음"}</span>
-        </div>
-        <div style="font-size:12px;color:var(--cs-text-soft);">실제 변경은 안전 조건 7가지를 모두 채우고 담당자가 승인하거나 코드 변경 요청(PR)이 병합된 뒤에만 이루어집니다.</div>
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          ${(plan.pantheon_pipeline || []).map((s) => `
-            <div class="adv-step-row">
-              <span class="adv-step-num">${esc(s.step)}</span>
-              <strong>${esc(s.agent)}</strong>
-              <span>${esc(advIsEn() ? s.role : s.role_ko || s.role)}: <span style="color:var(--cs-text-soft);">${esc(advPlain(advIsEn() ? s.detail : s.detail_ko || s.detail))}</span></span>
-              <span class="adv-pill ${s.status === "blocked" ? "is-high" : s.status === "pending_approval" ? "is-human" : "is-low"}">${esc(ADV_STEP_KO[s.status] || s.status)}</span>
-            </div>
-          `).join("")}
-        </div>
-        <div style="font-size:12.5px;font-weight:700;margin-top:4px;">안전 조건 7가지</div>
-        <div class="adv-safeguard-grid">
-          ${(plan.seven_safeguards || []).map((sg) => `
-            <div class="adv-safeguard-item">
-              <span class="adv-dot ${sg.satisfied ? "" : "is-risk"}"></span>
-              <div><strong>${esc(advIsEn() ? sg.label : sg.label_ko || sg.label)}</strong><div style="color:var(--cs-text-soft);margin-top:2px;">${esc(advIsEn() ? sg.detail : sg.detail_ko || sg.detail)}</div></div>
-            </div>
-          `).join("")}
-        </div>
-        <pre class="adv-code-box" data-code-title="수정 코드 초안 (미리보기)">${esc(plan.iac_fix_pr_preview || "")}</pre>
-      </div>
-    `;
-  }
-
-  function renderDrawerBody() {
-    const r = st.activeRule;
-    if (!r) return;
-    document.getElementById("advSharedDrawerBadges").innerHTML = `
-      ${impactPill(r.impact)}
-      <span class="adv-pill"><span>${esc(advLabel(r.pillar))}</span> · <span>${esc(advLabel(r.subcategory))}</span></span>
-      <span class="adv-pill is-human"><span>담당 에이전트</span> ${esc(r.owner_agent)}</span>
-      ${r.potential_score_increase_pct > 0 ? `<span class="adv-score-delta-pill"><span>조치하면 점수</span> +${esc(r.potential_score_increase_pct)}%p</span>` : ""}
-      ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">${retirementLabel(r.retirement_days_left)} (${esc(r.retirement_date)})</span>` : ""}
-    `;
-    document.getElementById("advSharedDrawerTitle").textContent = r.title_ko;
-    document.getElementById("advSharedDrawerSub").innerHTML = [
-      `조치가 필요한 리소스 ${r.active_count}개 (평가 ${r.total_evaluated}개)`, `확인 시각 ${advLocalTime(r.last_refreshed_at)}`,
-    ].map((t) => `<span>${esc(t)}</span>`).join(" · ");
-
-    const openInRulesBtn = document.getElementById("advSharedOpenInRulesBtn");
-    if (openInRulesBtn) openInRulesBtn.hidden = activePanelId() === "rules";
-
-    const DISP_LABELS = {
-      complete: "완료 표시",
-      postpone: "14일 연기",
-      dismiss: "예외 처리",
-      reopen: "다시 열기",
-    };
-
-    const techRows = [["규칙 ID", r.id], ["조치 유형", r.action_type_ref], ["조치 위험 등급", r.risk_tier], ["평가 기준", r.waf_ref]].filter(([, v]) => v);
-    const filtered = (r.instances || []).filter((i) => i.effective_bucket === st.detailTab);
-    const body = document.getElementById("advSharedDrawerBody");
-    body.innerHTML = `
-      <div class="adv-status-banner" id="advDrawerStatusBanner" role="status" aria-live="polite"${st.statusBanner ? "" : " hidden"}>
-        <span>${esc(st.statusBanner)}</span>
-        <button type="button" class="cs-btn cs-btn-sm" id="advDismissBannerBtn">확인</button>
-      </div>
-      <div class="adv-tradeoff-box" data-drawer-block="summary">
-        <div class="adv-tradeoff-head"><strong>요약</strong><a class="cs-btn cs-btn-sm" href="${esc(r.learn_more_url)}" target="_blank" rel="noopener">공식 문서 ↗</a></div>
-        <div style="font-size:13px;line-height:1.55;">${esc(advPlain(r.description_ko))}</div>
-        ${r.benefits_ko ? `<div style="font-size:12.5px;"><strong>조치하면 좋아지는 점</strong><div style="color:var(--cs-text-soft);margin-top:2px;">${esc(advPlain(r.benefits_ko))}</div></div>` : ""}
-      </div>
-      ${r.remediation_ko ? `
-        <div class="adv-tradeoff-box" data-drawer-block="actions">
-          <div class="adv-tradeoff-head"><strong>지금 할 일</strong><span class="adv-pill"><span>서비스 중단</span> · <span>${esc(advLabel(r.downtime_class))}</span></span></div>
-          <div style="font-size:13px;line-height:1.55;">${esc(advPlain(r.remediation_ko))}</div>
-        </div>` : ""}
-      <div class="adv-two-col">
-        <div class="adv-tradeoff-box">
-          <div class="adv-tradeoff-head"><strong>비용</strong>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)} 절감</span>` : costPill(r.cost_implication_tier)}</div>
-          <ul class="adv-tradeoff-list">${(r.cost_factors || []).map((f) => `<li>${esc(advPlain(f))}</li>`).join("")}</ul>
-          ${r.total_yearly_carbon_kg_co2e > 0 ? `<div><span class="adv-carbon-pill">탄소 감축: ${esc(r.total_yearly_carbon_kg_co2e)} kgCO2e/년</span></div>` : ""}
-        </div>
-        <div class="adv-tradeoff-box">
-          <div class="adv-tradeoff-head"><strong>적용 전에 확인할 점</strong></div>
-          <ul class="adv-tradeoff-list">${[r.reliability_tradeoff_ko, r.odin_verdict_ko].filter(Boolean).map((f) => `<li>${esc(advPlain(f))}</li>`).join("")}</ul>
-        </div>
-      </div>
-
-      ${(r.cluster_hints || []).length ? `
-        <div class="adv-tradeoff-box">
-          <div class="adv-tradeoff-head"><strong>같은 원인으로 묶인 리소스</strong><span class="adv-pill is-human">공통 템플릿 한 곳만 고치면 됩니다</span></div>
-          ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${esc(h.count)}개): ${esc(h.suggestion)}</div>`).join("")}
-        </div>
-      ` : ""}
-
-      ${renderReviewFixHtml(st.reviewFixPlan)}
-
-      <div class="adv-tradeoff-box">
-        <div class="adv-tradeoff-head">
-          <strong>영향받는 리소스</strong>
-          <span style="font-size:12px;color:var(--cs-text-soft);">행을 누르면 확인된 설정과 연결된 리소스를 볼 수 있습니다.</span>
-        </div>
-        <div class="adv-state-tabs" role="tablist">
-          ${[
-            ["active", "조치 필요", r.active_count],
-            ["completed", "완료 · 이상 없음", r.completed_count],
-            ["postponed", "연기됨", r.postponed_count],
-            ["dismissed", "예외 처리", r.dismissed_count],
-          ].map(([k, lbl, cnt]) => `<button type="button" role="tab" class="adv-state-tab ${st.detailTab === k ? "is-active" : ""}" aria-selected="${st.detailTab === k}" data-adv-dtab="${esc(k)}">${esc(lbl)} <span class="adv-state-count">${esc(cnt)}</span></button>`).join("")}
-        </div>
-        <div class="adv-bulk-bar">
-          <span id="advSharedSelCnt">선택 ${st.selectedResIds.size}개</span>
-          <div class="adv-inline-bar">
-            <input type="text" class="cs-input" id="advSharedReasonInput" value="${esc(st.pendingConfirm?.reason || (window.fdaiV1I18n?.t?.(ADV_DEFAULT_REASON) ?? ADV_DEFAULT_REASON))}" placeholder="연기 또는 예외 사유 (8자 이상)" aria-label="연기 또는 예외 사유" style="min-width:190px;height:30px;font-size:12px;">
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advSharedReviewFixBtn" ${st.reviewFixLoading ? "disabled aria-busy=\"true\"" : ""} data-ut-title="사전 검증과 수정 코드 초안" data-ut-body="안전 조건을 확인하고 수정 코드 초안을 만들어 아래에 보여 줍니다. 리소스는 바뀌지 않습니다.">${st.reviewFixLoading ? "사전 검증 중…" : "사전 검증 · Fix PR 초안"}</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="complete" data-ut-title="완료로 기록" data-ut-body="선택한 리소스를 완료로 기록합니다. 한 번 더 확인한 뒤 기록하며 Azure 리소스는 바뀌지 않습니다.">완료 표시</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="postpone" data-ut-title="14일 연기" data-ut-body="선택한 리소스의 권장 사항을 14일 동안 미룹니다. 사유를 적고 한 번 더 확인해야 합니다.">14일 연기</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="dismiss" data-ut-title="예외 처리" data-ut-body="선택한 리소스를 이 규칙의 예외로 기록합니다. 사유를 적고 한 번 더 확인해야 합니다.">예외 처리</button>
-            ${st.detailTab !== "active" ? `<button type="button" class="cs-btn cs-btn-sm" data-adv-disp="reopen" data-ut-title="다시 열기" data-ut-body="선택한 리소스를 조치 필요 목록으로 되돌립니다. 한 번 더 확인해야 합니다.">다시 열기</button>` : ""}
-          </div>
-        </div>
-        ${r[`${st.detailTab}_count`] > filtered.length ? `<div style="font-size:12px;color:var(--cs-text-soft);">리소스가 많아 ${esc(filtered.length)}개만 표시합니다.</div>` : ""}
-        ${st.pendingConfirm ? `
-          <div class="adv-inline-confirm" id="advPendingConfirmBox" role="region" aria-label="기록 전 확인">
-            <div class="adv-inline-confirm-head">
-              <strong>선택한 리소스 ${st.pendingConfirm.ids.length}개를 기록할까요? → ${esc(DISP_LABELS[st.pendingConfirm.action] || st.pendingConfirm.action)}</strong>
-              <span class="adv-pill">상태만 기록 · Azure 리소스는 바뀌지 않음</span>
-            </div>
-            <div style="color:var(--cs-text-soft);">기록 사유: ${esc(st.pendingConfirm.reason || "(사유 없음)")}</div>
-            <div class="adv-inline-confirm-actions">
-              <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advConfirmExecBtn">기록하기</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="advConfirmCancelBtn">취소</button>
-            </div>
-          </div>
-        ` : ""}
-        <div class="adv-inline-table-wrap">
-          <table class="adv-inline-table">
-            <thead>
-              <tr>
-                <th style="width:30px;"><input type="checkbox" id="advSharedSelAll" aria-label="리소스 전체 선택"></th>
-                <th>리소스</th>
-                <th>상태</th>
-                <th>리소스 그룹 · 리전</th>
-                <th>연결</th>
-                <th>조치</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filtered.length ? filtered.map((inst) => {
-                const exp = st.expandedResId === inst.resource_id;
-                const badge = inst.customer_state === "originally_compliant"
-                  ? `<span class="adv-pill is-low">이상 없음</span>`
-                  : inst.customer_state === "manually_completed"
-                  ? `<span class="adv-pill is-medium">수동 완료</span>`
-                  : inst.customer_state === "postponed"
-                  ? `<span class="adv-pill is-medium">연기 ~${esc((inst.postponed_until || "").slice(0, 10))}</span>`
-                  : inst.customer_state === "dismissed"
-                  ? `<span class="adv-pill">예외</span>`
-                  : `<span class="adv-pill is-high">조치 필요</span>`;
-                return `
-                  <tr class="adv-click-row" data-adv-exp="${esc(inst.resource_id)}">
-                    <td data-adv-stop-prop="1"><input type="checkbox" class="adv-shared-rcb" value="${esc(inst.resource_id)}" ${st.selectedResIds.has(inst.resource_id) ? "checked" : ""}></td>
-                    <td><strong>${esc(inst.resource_name)}</strong><div style="font-size:12px;color:var(--cs-text-soft);"><span>${esc(advType(inst.resource_type))}</span>${inst.environment && inst.environment !== "unspecified" ? ` · <span>환경</span> ${esc(inst.environment)}` : ""}</div></td>
-                    <td>${badge}</td>
-                    <td>${inst.resource_type === "resource-group" ? esc(inst.location) : `${esc(inst.resource_group)} (${esc(inst.location)})`}</td>
-                    <td><span class="adv-pill">${esc(inst.neighbors_count)}개</span></td>
-                    <td data-adv-stop-prop="1"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}" ${st.reviewFixLoading ? "disabled" : ""} data-ut-title="이 리소스만 사전 검증" data-ut-body="안전 조건을 확인하고 수정 코드 초안을 만들어 아래에 보여 줍니다. 리소스는 바뀌지 않습니다.">사전 검증</button></td>
-                  </tr>
-                  ${exp ? `
-                    <tr><td colspan="6" style="background:var(--cs-shade);">
-                      <div class="adv-two-col">
-                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">확인된 설정</div>${advEvidenceRows(inst.evidence).map(([k, v]) => `<div class="drawer-fact-row"><span style="color:var(--cs-text-soft);">${esc(k)}</span><strong style="text-align:right;overflow-wrap:anywhere;">${esc(v)}</strong></div>`).join("") || `<div style="font-size:12px;color:var(--cs-text-soft);">정리해서 보여 줄 설정이 없습니다. 원본 기록을 확인하세요.</div>`}</div>
-                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">연결된 리소스와 기록 (${esc(inst.neighbors_count)}개)</div>
-                          ${(inst.neighbors || []).length ? `<ul class="adv-tradeoff-list">${inst.neighbors.map((n) => `<li><span>${esc((ADV_LINK_KO[n.link_type] || [])[n.direction === "in" ? 1 : 0] || "연결된 항목")}</span>: <span style="overflow-wrap:anywhere;">${esc(n.target.split("/").pop())}</span></li>`).join("")}</ul>` : `<div style="font-size:12px;color:var(--cs-text-soft);">직접 연결된 리소스가 없습니다.</div>`}
-                        </div>
-                      </div>
-                      <details class="drawer-tech-details" style="margin-top:10px;">
-                        <summary><span>원본 기록</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-                        <pre class="adv-code-box" data-code-lang="json" data-code-title="${esc(inst.resource_name)}">${esc(JSON.stringify({ resource_id: inst.resource_id, evidence: inst.evidence, neighbors: inst.neighbors }, null, 2))}</pre>
-                      </details>
-                    </td></tr>
-                  ` : ""}
-                `;
-              }).join("") : `<tr><td colspan="6" style="text-align:center;padding:16px;color:var(--cs-text-soft);">이 상태의 리소스가 없습니다.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div class="adv-inline-bar" role="group" aria-label="권장 사항 평가">
-        <span style="font-size:12px;color:var(--cs-text-soft);">이 권장 사항이 도움이 됐나요?</span>
-        <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "yes" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "yes"}" data-adv-fb="yes" data-ut-title="도움이 됨" data-ut-body="평가를 기록해 다음 권장 사항에 반영합니다. 리소스는 바뀌지 않습니다.">도움이 됨</button>
-        <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "no" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "no"}" data-adv-fb="no" data-ut-title="잘못됨 · 개선 필요" data-ut-body="평가를 기록해 규칙을 고치는 데 씁니다. 리소스는 바뀌지 않습니다.">잘못됨 · 개선 필요</button>
-        <span id="advSharedFbMsg" style="font-size:12px;color:var(--sig-live-text);"></span>
-      </div>
-      <details class="drawer-tech-details" data-drawer-block="evidence">
-        <summary><span>추적 참조 ID (${techRows.length}건)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-        <div class="drawer-tech-list">${techRows.map(([k, v]) => `<div class="drawer-tech-row"><span>${esc(k)}</span><code class="cell-mono">${esc(v)}</code></div>`).join("")}</div>
-      </details>
-    `;
-
-    body.querySelectorAll("[data-adv-dtab]").forEach((b) => {
-      b.addEventListener("click", () => {
-        st.detailTab = b.getAttribute("data-adv-dtab") || "active";
-        st.selectedResIds.clear();
-        renderDrawerBody();
-      });
-    });
-    body.querySelectorAll("tr[data-adv-exp]").forEach((tr) => {
-      tr.addEventListener("click", () => {
-        const id = tr.getAttribute("data-adv-exp");
-        st.expandedResId = st.expandedResId === id ? null : id;
-        renderDrawerBody();
-      });
-    });
-    body.querySelectorAll(".adv-shared-rcb").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        if (cb.checked) st.selectedResIds.add(cb.value);
-        else st.selectedResIds.delete(cb.value);
-        const el = document.getElementById("advSharedSelCnt");
-        if (el) el.textContent = `선택 ${st.selectedResIds.size}개`;
-      });
-    });
-    document.getElementById("advSharedSelAll")?.addEventListener("change", (e) => {
-      filtered.forEach((i) => {
-        if (e.target.checked) st.selectedResIds.add(i.resource_id);
-        else st.selectedResIds.delete(i.resource_id);
-      });
-      renderDrawerBody();
-    });
-    document.getElementById("advDismissBannerBtn")?.addEventListener("click", () => {
-      st.statusBanner = "";
-      renderDrawerBody();
-    });
-    const runFix = async (ids, label) => {
-      const targetIds = Array.isArray(ids) && ids.length ? ids : filtered.slice(0, 1).map((i) => i.resource_id);
-      if (!targetIds.length) {
-        st.statusBanner = "사전 검증할 대상 리소스가 없습니다.";
-        renderDrawerBody();
-        return;
-      }
-      st.reviewFixLoading = true;
-      st.pendingConfirm = null;
-      st.statusBanner = `${label || `${targetIds.length}개 리소스`} 사전 검증과 수정 코드 초안을 만들고 있습니다. 리소스는 바뀌지 않습니다.`;
-      renderDrawerBody();
-      const plan = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(r.id)}/review-fix`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resource_ids: targetIds }),
-      }, "adv_review_fix");
-      st.reviewFixLoading = false;
-      if (plan) {
-        st.reviewFixPlan = plan;
-        st.statusBanner = `사전 검증을 마쳤습니다. 대상 ${esc(plan.target_count)}개의 수정 코드 초안을 만들었고 리소스는 바뀌지 않았습니다.`;
-        renderDrawerBody();
-        const box = document.getElementById("advReviewFixBox");
-        if (box) {
-          box.scrollIntoView({ behavior: "smooth", block: "start" });
-          box.focus({ preventScroll: true });
-          window.fdaiV1Shimmer?.border?.(box, 1200);
-        }
-      } else {
-        st.statusBanner = "사전 검증 요청을 완료하지 못했습니다. 상단 오류 안내를 확인해 주세요.";
-        renderDrawerBody();
-      }
-    };
-    document.getElementById("advSharedReviewFixBtn")?.addEventListener("click", () => {
-      const ids = Array.from(st.selectedResIds);
-      runFix(ids, ids.length ? `선택 ${ids.length}개 리소스` : "대표 리소스");
-    });
-    body.querySelectorAll("[data-adv-sfix]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const rid = b.getAttribute("data-adv-sfix");
-        const hit = filtered.find((i) => i.resource_id === rid);
-        runFix([rid], hit ? hit.resource_name : "단일 리소스");
-      });
-    });
-    body.querySelectorAll("[data-adv-disp]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const action = b.getAttribute("data-adv-disp");
-        const ids = Array.from(st.selectedResIds);
-        if (!ids.length) {
-          st.statusBanner = "왼쪽 체크박스에서 기록할 리소스를 1개 이상 선택해 주세요.";
-          renderDrawerBody();
-          document.getElementById("advSharedSelAll")?.focus();
-          return;
-        }
-        const reason = (document.getElementById("advSharedReasonInput")?.value || "").trim();
-        if ((action === "postpone" || action === "dismiss") && reason.length < 8) {
-          advShowError("연기하거나 예외로 처리하려면 사유를 8자 이상 적어 주세요.");
-          document.getElementById("advSharedReasonInput")?.focus();
-          return;
-        }
-        st.pendingConfirm = { action, ids, reason };
-        renderDrawerBody();
-        document.getElementById("advPendingConfirmBox")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      });
-    });
-    document.getElementById("advConfirmCancelBtn")?.addEventListener("click", () => {
-      st.pendingConfirm = null;
-      renderDrawerBody();
-    });
-    document.getElementById("advConfirmExecBtn")?.addEventListener("click", async () => {
-      const pending = st.pendingConfirm;
-      if (!pending) return;
-      const execBtn = document.getElementById("advConfirmExecBtn");
-      if (execBtn) { execBtn.disabled = true; execBtn.textContent = "기록 중…"; }
-      const ok = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(r.id)}/disposition`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resource_ids: pending.ids, action: pending.action, reason: pending.reason, postpone_days: 14 }),
-      }, "adv_disp");
-      st.pendingConfirm = null;
-      if (ok) {
-        await openRuleDrawer(r.id);
-        st.statusBanner = `${pending.ids.length}개 리소스의 상태를 기록했습니다: ${DISP_LABELS[pending.action] || pending.action}. Azure 리소스는 바뀌지 않았습니다.`;
-        renderDrawerBody();
-        enhanceActivePanel(true);
-      } else {
-        renderDrawerBody();
-      }
-    });
-    body.querySelectorAll("[data-adv-fb]").forEach((b) => {
-      b.addEventListener("click", async () => {
-        const val = b.getAttribute("data-adv-fb");
-        const helpful = val === "yes";
-        b.disabled = true;
-        const res = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(r.id)}/feedback`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ helpful, reason: helpful ? "operator_helpful" : "needs_tuning" }),
-        }, "adv_fb");
-        b.disabled = false;
-        if (res) {
-          st.feedbackChoice = val;
-          body.querySelectorAll("[data-adv-fb]").forEach((btn) => {
-            const on = btn.getAttribute("data-adv-fb") === val;
-            btn.classList.toggle("is-active", on);
-            btn.setAttribute("aria-pressed", String(on));
-          });
-          const el = document.getElementById("advSharedFbMsg");
-          if (el) el.textContent = `평가를 기록했습니다 (이 규칙의 평가 ${res.total_feedback_for_rule}건)`;
-        }
-      });
-    });
-    if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.enhanceAll === "function") {
-      window.fdaiCodeHighlight.enhanceAll(body);
-    }
-  }
-
-  /* ── 1. /overview/dashboard (1-line KPI parity + synced #fdaiDrawer Advisor section + compact bottom disclosure) ── */
-  function syncGovCardFooterAndDrawer(govCard, data) {
-    if (!govCard || !data) return;
-    // Remove any legacy extra second line so all 4 KPI cards keep identical 1-line footer height
-    govCard.querySelectorAll("[data-adv-kpi-line]").forEach((el) => el.remove());
-
-    const s = data.summary || {};
-    // Merge Advisor facts cleanly into govCard's data-drawer-facts without duplicating
-    const baseFacts = (govCard.getAttribute("data-drawer-facts") || "")
-      .split(";")
-      .filter((p) => p && !p.startsWith("Advisor 포스처|") && !p.startsWith("개선 권장 · 은퇴|"));
-    if (data.measured) {
-      const pText = (data.pillars || [])
-        .map((p) => `${p.label_ko} ${p.measured ? `${esc(p.score_pct)}%` : "미측정"}`)
-        .join(" · ");
-      baseFacts.push(`Advisor 포스처|${esc(data.overall_score_pct)}% (${pText})`);
-      baseFacts.push(
-        `개선 권장 · 은퇴|활성 ${esc(s.active_recommendations)}/${s.total_rules_evaluated}규칙 · 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
-      );
-    } else {
-      baseFacts.push("Advisor 포스처|미측정 (not-measured)");
-    }
-    const mergedFacts = baseFacts.join(";");
-    if (govCard.getAttribute("data-drawer-facts") !== mergedFacts) {
-      govCard.setAttribute("data-drawer-facts", mergedFacts);
-    }
-    govCard.setAttribute("data-adv-gov-card", "1");
-  }
-
-  function renderAdvisorInSharedOverviewDrawer(isGovCard) {
-    const panel = document.querySelector("#fdaiDrawerPanel .drawer-body");
-    if (!panel) return;
-    let sec = document.getElementById("advOverviewDrawerSection");
-    if (!isGovCard || !st.overview) {
-      if (sec) sec.hidden = true;
-      return;
-    }
-    if (!sec) {
-      sec = document.createElement("div");
-      sec.id = "advOverviewDrawerSection";
-      sec.className = "adv-tradeoff-box";
-      sec.style.marginTop = "12px";
-      panel.appendChild(sec);
-    }
-    sec.hidden = false;
-    const data = st.overview;
-    const s = data.summary || {};
-    const pillarsHtml = (data.pillars || [])
-      .map(
-        (p) =>
-          `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}">${esc(p.label_ko)} <strong>${p.measured ? `${esc(p.score_pct)}%` : "미측정"}</strong></a>`
-      )
-      .join("");
-    const qw = (data.quick_wins || []).slice(0, 3);
-    sec.innerHTML = `
-      <div class="adv-tradeoff-head">
-        <strong>Well-Architected Advisor 포스처 (${data.measured ? `${esc(data.overall_score_pct)}%` : "미측정"})</strong>
-        <span class="adv-pill ${data.measured ? "is-low" : ""}">활성 ${esc(s.active_recommendations ?? "-")}/${esc(s.total_rules_evaluated ?? "-")} · 은퇴 ${esc(s.active_retirements ?? 0)}건</span>
-      </div>
-      <div class="adv-inline-bar">${pillarsHtml}</div>
-      ${qw.length ? `
-        <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">
-          <div style="font-size:12px;font-weight:700;color:var(--cs-text-soft);">먼저 하면 좋은 개선 항목 (누르면 상세 보기)</div>
-          ${qw.map((r) => `
-            <button type="button" class="adv-rec-btn" data-adv-drawer-jump="${esc(r.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card);width:100%;">
-              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.title_ko)}</span>
-              <span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span>
-            </button>
-          `).join("")}
-        </div>
-      ` : ""}
-      <div class="adv-inline-bar" style="margin-top:4px;">
-        <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
-        <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 권장사항 · 은퇴 →</a>
-      </div>
-    `;
-    sec.querySelectorAll("[data-adv-drawer-jump]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const ruleId = btn.getAttribute("data-adv-drawer-jump");
-        document.getElementById("fdaiDrawerClose")?.click();
-        if (ruleId) openRuleDrawer(ruleId);
-      });
-    });
-  }
-
-  function wireGovCardDrawerBridge(govCard) {
-    if (!govCard || govCard.dataset.advBridgeWired === "1") return;
-    govCard.dataset.advBridgeWired = "1";
-
-    // Re-sync 1-line footer & drawer facts if overview.html live hydration updates the card
-    let syncing = false;
-    const obs = new MutationObserver(() => {
-      if (syncing || !st.overview) return;
-      syncing = true;
-      try {
-        syncGovCardFooterAndDrawer(govCard, st.overview);
-      } finally {
-        syncing = false;
-      }
-    });
-    obs.observe(govCard, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-drawer-facts"] });
-    window.addEventListener("fdai:locale-change", () => {
-      if (st.overview && document.contains(govCard)) {
-        syncGovCardFooterAndDrawer(govCard, st.overview);
-      }
-    });
-
-    // Delegate click across dashboard triggers so #fdaiDrawer always matches the clicked card
-    if (!document.body.dataset.advDrawerClickWired) {
-      document.body.dataset.advDrawerClickWired = "1";
-      document.addEventListener("click", (e) => {
-        const trg = e.target instanceof Element ? e.target.closest("[data-drawer-title]") : null;
-        if (!trg) return;
-        const isGov = trg.getAttribute("data-adv-gov-card") === "1";
-        setTimeout(() => renderAdvisorInSharedOverviewDrawer(isGov), 30);
-      });
-    }
-  }
-
+  /* ── 1. /overview/dashboard ── */
   async function enhanceDashboard(forceRefresh) {
     const panel = document.querySelector('.panel-view[data-panel-id="dashboard"]');
     if (!panel || panel.hidden) return;
@@ -922,14 +373,6 @@
     if (!data) return;
     st.overview = data;
 
-    // 1a. Add the advisor score to the drawer of the policy card
-    const govCard = panel.querySelector('[data-ov-tile="policy"]');
-    if (govCard) {
-      syncGovCardFooterAndDrawer(govCard, data);
-      wireGovCardDrawerBridge(govCard);
-    }
-
-    // 1b. Score, pillars from the lowest up, and the changes that raise the score most
     const slot = panel.querySelector("#ovDashAdvisorSlot");
     if (!slot) return;
     let box = panel.querySelector("#advDashInlineMount");
@@ -940,14 +383,13 @@
       box.setAttribute("aria-labelledby", "advDashTitle");
       slot.appendChild(box);
     }
-    const SHORT_PILLAR = { cost: "비용", security: "보안", reliability: "신뢰성", operational_excellence: "운영", performance: "성능" };
     const pillars = (data.pillars || []).slice().sort((a, b) => Number(b.measured) - Number(a.measured) || a.score_pct - b.score_pct);
     const bars = pillars.map((p) => {
       const pct = p.measured ? Math.max(0, Math.min(100, Number(p.score_pct) || 0)) : 0;
-      return `<a class="${p.measured ? "" : "is-unmeasured"}" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-ut-title="${esc(p.label_ko)}" data-ut-body="${p.measured ? `개선 권장 ${esc(p.active_recommendations)}건` : "아직 수집된 데이터가 없습니다."}">
-          <span>${esc(SHORT_PILLAR[p.pillar] || p.label_ko)}</span>
+      return `<a class="${p.measured ? "" : "is-unmeasured"}" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-ut-title="${esc(areaName(p.pillar))}" data-ut-body="${p.measured ? esc(tx(`권장 사항 ${p.active_recommendations}건`, `${p.active_recommendations} recommendations`)) : "아직 수집된 데이터가 없습니다."}">
+          <span>${esc(areaName(p.pillar))}</span>
           <span class="ov-wa-track" aria-hidden="true"><i class="${pct < 50 ? "is-low" : ""}" style="width:${pct}%"></i></span>
-          <strong>${p.measured ? `${Math.round(pct)}%` : "미측정"}</strong>
+          <strong>${p.measured ? Math.round(pct) : "미측정"}</strong>
         </a>`;
     });
     const sh = data.service_health_status;
@@ -957,8 +399,8 @@
     }
     const recs = (data.quick_wins || []).slice(0, 4).map((r) => `
         <button type="button" class="ov-wa-rec" data-adv-open="${esc(r.id)}">
-          <span><strong>${esc(r.title_ko)}</strong><small>${esc(r.pillar_label_ko)} · 대상 ${esc(r.active_count)}개</small></span>
-          <em>+${esc(r.potential_score_increase_pct)}%p</em>
+          <span><strong>${esc(r.title_ko)}</strong><small>${esc(countText(r.active_count))}</small></span>
+          <em>${esc(gainText(r))}</em>
         </button>`).join("");
     const active = data.summary?.active_recommendations;
     // A refresh must not close an open export menu.
@@ -966,13 +408,13 @@
     box.innerHTML = `
       <div class="ov-dash-card-head">
         <h3 class="card-title" id="advDashTitle">Well-Architected 점수</h3>
-        <strong class="ov-wa-score">${data.measured ? `${esc(data.overall_score_pct)}%` : "미측정"}</strong>
+        <strong class="ov-wa-score">${data.measured ? esc(tx(`${data.overall_score_pct}점`, String(data.overall_score_pct))) : "미측정"}</strong>
       </div>
       <div class="ov-wa-bars">${bars.join("")}</div>
-      <h4>점수를 가장 많이 올리는 개선</h4>
-      ${recs || `<p class="ov-dash-note">${data.measured ? "지금 권장하는 개선이 없습니다." : "아직 측정하지 못했습니다"}</p>`}
+      <h4>점수를 가장 많이 올리는 조치</h4>
+      ${recs || `<p class="ov-dash-note">${data.measured ? "지금 권장하는 조치가 없습니다." : "아직 측정하지 못했습니다"}</p>`}
       <div class="ov-wa-foot">
-        <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">${active ? `권장 ${esc(active)}건 모두 보기` : "권장 규칙 모두 보기"}</a>
+        <a class="cs-btn cs-btn-sm" href="${rulesHref()}">${active ? `권장 사항 ${esc(active)}건 모두 보기` : "권장 사항 모두 보기"}</a>
         <details class="ov-wa-export">
           <summary class="cs-btn cs-btn-sm">내보내기</summary>
           <div><a href="/api/v1/advisor/export?format=xlsx">Excel</a><a href="/api/v1/advisor/export?format=csv">CSV</a></div>
@@ -982,100 +424,99 @@
     bindOpenTriggers(box);
   }
 
-  /* ── 2. /overview/verticals (In-place 5-Pillar Advisor Score + Formula + What-If Simulator) ── */
+  /* ── 2. /overview/verticals ── */
+  /** The expected score of the picked recommendations, from the same rule as the score itself. */
+  // <adv-expected-score>
+  function expectedScore(pillars, picked) {
+    const now = new Map(pillars.filter((p) => p.measured && p.score_pct !== null).map((p) => [p.pillar, Number(p.score_pct)]));
+    if (!now.size) return null;
+    const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+    const then = new Map(now);
+    picked.forEach((r) => { if (then.has(r.pillar)) then.set(r.pillar, Math.min(100, then.get(r.pillar) + Number(r.potential_score_increase_pct || 0))); });
+    return { now: mean([...now.values()]), then: mean([...then.values()]) };
+  }
+  // </adv-expected-score>
+
+  function hostCard(panel, id, after) {
+    let box = panel.querySelector(`#${id}`);
+    if (!box) {
+      box = document.createElement("div");
+      box.id = id;
+      if (after) after.after(box);
+      else panel.appendChild(box);
+    }
+    return box;
+  }
+
   async function enhanceVerticals(forceRefresh) {
     const panel = document.querySelector('.panel-view[data-panel-id="verticals"]');
     if (!panel || panel.hidden) return;
-    const qs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
-    if (forceRefresh) qs.set("refresh", "1");
-    const data = await fetchJson(`/api/v1/advisor/score?${qs}`, null, "adv_score");
-    if (!data) return;
-    st.score = data;
-
-    let box = panel.querySelector("#advVertScoreMount");
-    if (!box) {
-      box = document.createElement("details");
-      box.id = "advVertScoreMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
-      panel.appendChild(box);
-    }
-    const measuredPillars = (data.pillars || []).filter((p) => p.measured && p.score_pct !== null);
-    const measuredPillarsCount = measuredPillars.length;
-    const ranked = (data.ranked_recommendations || []).slice(0, 12);
-    const ft = data.formula_transparency || {};
-    box.innerHTML = `
-      <summary>
-        <span>Advisor 5대 필러 점수 · What-If 시뮬레이터 (종합 ${data.measured ? `${esc(data.overall_score_pct)}%` : "미측정"} · 실측 앵커)</span>
-        <span class="adv-inline-bar">
-          ${(data.pillars || []).map((p) => `<span class="adv-pill">${esc(p.label_ko)} <strong>${p.measured ? `${esc(p.score_pct)}%` : "미측정"}</strong></span>`).join("")}
-        </span>
-      </summary>
-      <div class="adv-inline-body">
-        <div class="adv-inline-bar" style="justify-content:space-between;align-items:center;">
-          <div class="cs-meta-strip is-compact" aria-label="점수 산식 및 범위 요약">
-            <span class="cs-meta-item tone-live"><span class="cs-dot" aria-hidden="true"></span><span class="cs-meta-item-v">실측 가중 점수</span></span>
-            <span class="cs-meta-item"><span class="cs-meta-item-k">제외 리소스</span><span class="cs-meta-item-v">${esc(ft.excluded_resources_count ?? 0)}개</span></span>
-            <details class="cs-meta-details">
-              <summary>산식 상세 ▾</summary>
-              <div class="cs-meta-popover" role="region" aria-label="Advisor 점수 산식 상세">
-                <div class="cs-meta-popover-title">Advisor 점수 산식 · 범위 상세</div>
-                <dl class="cs-meta-kv">
-                  <dt>산식 버전</dt><dd class="is-mono">${esc(data.formula_version || "-")}</dd>
-                  <dt>심각도 가중치</dt><dd>High 3 · Medium 2 · Low 1</dd>
-                  <dt>제외 리소스</dt><dd>${esc(ft.excluded_resources_count ?? 0)}개</dd>
-                  ${data.history_notice ? `<dt>이력 안내</dt><dd>${esc(data.history_notice)}</dd>` : ""}
-                </dl>
-              </div>
-            </details>
-          </div>
-          <strong id="advVertWhatIfOut" style="font-size:13px;color:var(--sig-live-text);">체크박스로 목표 점수 시뮬레이션 (실측 ${measuredPillarsCount}필러)</strong>
-        </div>
-        <div class="adv-inline-table-wrap">
-          <table class="adv-inline-table">
-            <thead><tr><th style="width:32px;"></th><th>권장사항 (점수 상승 우선)</th><th>필러</th><th>잠재 점수 상승</th><th>활성 리소스</th><th>추정 절감 / 파급</th></tr></thead>
-            <tbody>
-              ${ranked.map((r) => `
-                <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
-                  <td data-adv-stop-prop="1"><input type="checkbox" class="adv-vsim-cb" value="${esc(r.id)}" ${st.simSelected.has(r.id) ? "checked" : ""}></td>
-                  <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
-                  <td><span class="adv-pill">${esc(r.pillar_label_ko)}</span></td>
-                  <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
-                  <td>${esc(r.active_count)} / ${esc(r.total_evaluated)}</td>
-                  <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-    bindOpenTriggers(box);
-    const recalc = () => {
-      const chosen = (data.ranked_recommendations || []).filter((r) => st.simSelected.has(r.id));
-      const out = document.getElementById("advVertWhatIfOut");
-      if (!out) return;
-      if (!chosen.length || measuredPillarsCount === 0) {
-        out.textContent = `선택 0건 · 현재 종합 ${data.overall_score_pct ?? "미측정"}% (실측 ${measuredPillarsCount}필러)`;
+    const box = hostCard(panel, "advVertScoreMount");
+    enhanceRecommendationSearch(panel);
+    const { card, figures, loading, failure, row, state } = window.FdaiParts;
+    const title = tx("점수를 올리는 조치", "Actions that raise the score");
+    if (!box.childElementCount) box.replaceChildren(card({ title, body: loading(4) }));
+    if (forceRefresh || !st.score) {
+      try {
+        const data = await window.FdaiParts.fetchJson(`/api/v1/advisor/score${forceRefresh ? "?refresh=1" : ""}`);
+        registerEnglishTitles(data);
+        st.score = data;
+      } catch (err) {
+        box.replaceChildren(card({ title, body: failure(err, () => enhanceVerticals(true)) }));
         return;
       }
-      const pmap = new Map(measuredPillars.map((p) => [p.pillar, Number(p.score_pct)]));
-      for (const r of chosen) {
-        if (pmap.has(r.pillar)) pmap.set(r.pillar, Math.min(100, pmap.get(r.pillar) + Number(r.potential_score_increase_pct || 0)));
-      }
-      const next = Array.from(pmap.values()).reduce((a, b) => a + b, 0) / measuredPillarsCount;
-      const curr = Number(data.overall_score_pct || 0);
-      const sav = chosen.reduce((a, r) => a + Number(r.total_yearly_savings_usd || 0), 0);
-      const carb = chosen.reduce((a, r) => a + Number(r.total_yearly_carbon_kg_co2e || 0), 0);
-      out.textContent = `선택 ${chosen.length}건 해결 시: 종합 ${curr.toFixed(1)}% → ${next.toFixed(1)}% (+${Math.max(0, next - curr).toFixed(1)}%p) · 추정 연 ${fmtUsd(sav)} · ${carb.toFixed(2)} kgCO2e`;
+    }
+    const data = st.score;
+    const rules = (data.ranked_recommendations || []).filter((r) => Number(r.active_count) > 0);
+    st.simSelected.forEach((id) => { if (!rules.some((r) => r.id === id)) st.simSelected.delete(id); });
+
+    const said = document.createElement("p");
+    said.className = "adv-expected";
+    said.setAttribute("role", "status");
+    const recalc = () => {
+      const picked = rules.filter((r) => st.simSelected.has(r.id));
+      const s = expectedScore(data.pillars || [], picked);
+      if (!s) said.textContent = tx("아직 점수를 측정하지 못했습니다.", "The score has not been measured yet.");
+      else if (!picked.length) said.textContent = tx("항목을 고르면 조치한 뒤의 예상 점수를 보여 줍니다.", "Pick items to see the expected score after the fix.");
+      else said.textContent = tx(`고른 ${picked.length}건을 조치하면 전체 점수가 ${s.now.toFixed(1)}점에서 ${s.then.toFixed(1)}점으로 오를 것으로 예상합니다.`, `Fixing the ${picked.length} picked items is expected to raise the overall score from ${s.now.toFixed(1)} to ${s.then.toFixed(1)}.`);
     };
-    box.querySelectorAll(".adv-vsim-cb").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        if (cb.checked) st.simSelected.add(cb.value);
-        else st.simSelected.delete(cb.value);
-        recalc();
-      });
+    const list = document.createElement("ul");
+    list.className = "fp-list";
+    const PAGE = 10;
+    const add = (from) => rules.slice(from, from + PAGE).forEach((r) => {
+      const li = document.createElement("li");
+      li.className = "adv-pick-row";
+      const pick = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = st.simSelected.has(r.id);
+      cb.setAttribute("aria-label", tx(`예상 점수에 넣기: ${ruleTitle(r)}`, `Add to the expected score: ${ruleTitle(r)}`));
+      cb.addEventListener("change", () => { if (cb.checked) st.simSelected.add(r.id); else st.simSelected.delete(r.id); recalc(); });
+      pick.append(cb);
+      li.append(pick, row({ title: ruleTitle(r), sub: [countText(r.active_count), costText(r)].filter(Boolean).join(" · "), end: gainText(r), onOpen: (node) => openRule(r.id, node) }));
+      list.append(li);
     });
+    add(0);
+    const totals = figures([
+        { label: tx("Well-Architected 점수", "Well-Architected score"), value: data.measured ? Number(data.overall_score_pct).toFixed(1) : "", unit: tx("점", ""), note: tx("측정한 분야의 평균", "Mean of the measured areas") },
+        ...(data.pillars || []).map((p) => ({
+          label: areaName(p.pillar), value: p.measured ? Number(p.score_pct).toFixed(1) : "", unit: tx("점", ""),
+          note: tx(`권장 사항 ${p.active_recommendations}건`, `${p.active_recommendations} ${Number(p.active_recommendations) === 1 ? "recommendation" : "recommendations"}`),
+          href: `/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}`,
+        })),
+      ]);
+    const body = rules.length ? [said, list] : [state("empty", { title: tx("지금 조치할 권장 사항이 없습니다", "No recommendation needs action") })];
+    if (rules.length > PAGE) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "fp-more";
+      const label = () => { const left = rules.length - list.childElementCount; more.hidden = left <= 0; more.textContent = tx(`${Math.min(PAGE, left)}건 더 보기 (남은 ${left}건)`, `Show ${Math.min(PAGE, left)} more (${left} left)`); };
+      more.addEventListener("click", () => { add(list.childElementCount); label(); });
+      label();
+      body.push(more);
+    }
+    box.className = "fp-stack";
+    box.replaceChildren(totals, card({ title, count: tx(`${rules.length}건`, String(rules.length)), link: { label: tx("모두 처리하기", "Work on all"), href: rulesHref() }, body }));
     recalc();
   }
 
@@ -1083,167 +524,186 @@
   async function enhanceCost(panelId) {
     const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
     if (!panel || panel.hidden) return;
-    const qs = new URLSearchParams({ pillar: "cost", viewing: "active", ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
-    const data = await fetchJson(`/api/v1/advisor/recommendations?${qs}`, null, `adv_${panelId}`);
-    if (!data) return;
-    const items = panelId === "llm-cost"
-      ? (data.items || []).filter((r) => r.id === "adv.cost.llm-capacity-opt")
-      : (data.items || []);
-
-    let box = panel.querySelector(`#advInline_${panelId}`);
-    if (!box) {
-      box = document.createElement("details");
-      box.id = `advInline_${panelId}`;
-      box.className = "adv-inline-disclosure";
-      box.open = true;
-      panel.appendChild(box);
+    const box = hostCard(panel, `advInline_${panelId}`, panel.querySelector('[data-cost-pane="efficiency"] > .fp-card'));
+    const { card, list, loading, failure } = window.FdaiParts;
+    const ai = panelId === "llm-cost";
+    const title = ai ? tx("AI 용량 권장 사항", "AI capacity recommendations") : tx("Azure 비용 권장 사항", "Azure cost recommendations");
+    if (!box.childElementCount && !ai) box.replaceChildren(card({ title, body: loading(3) }));
+    let rules;
+    try {
+      const data = await window.FdaiParts.fetchJson("/api/v1/advisor/recommendations?pillar=cost&viewing=active");
+      registerEnglishTitles(data);
+      rules = (data.items || []).filter((r) => Number(r.active_count) > 0 && (!ai || r.id === "adv.cost.llm-capacity-opt"));
+    } catch (err) {
+      box.replaceChildren(card({ title, body: failure(err, () => enhanceCost(panelId)) }));
+      return;
     }
-    const k = data.kpi || {};
-    box.innerHTML = `
-      <summary>
-        <span>${panelId === "llm-cost" ? "LLM 용량 · 라우팅 최적화 권장사항" : `Advisor 비용 · 탄소 최적화 권장사항 (${items.length}건 · ${k.total_yearly_savings_usd > 0 ? `추정 연 ${fmtUsd(k.total_yearly_savings_usd)}${k.total_yearly_carbon_kg_co2e > 0 ? ` · ${Number(k.total_yearly_carbon_kg_co2e)} kgCO2e` : ""}` : "절감액 미측정"})`}</span>
-        <span class="adv-inline-bar" data-adv-stop-prop="1">
-          ${panelId === "cost-governance" ? `
-            <select class="cs-select" id="advCostRiSel" aria-label="RI 약정 기간" style="height:28px;font-size:12px;">
-              <option value="P3Y" ${st.riTerm === "P3Y" ? "selected" : ""}>RI/SP: 3년 (P3Y)</option>
-              <option value="P1Y" ${st.riTerm === "P1Y" ? "selected" : ""}>RI/SP: 1년 (P1Y)</option>
-            </select>
-            <select class="cs-select" id="advCostLbSel" aria-label="분석 기간" style="height:28px;font-size:12px;">
-              <option value="30" ${st.riLookback === 30 ? "selected" : ""}>분석 기간: 30일</option>
-              <option value="7" ${st.riLookback === 7 ? "selected" : ""}>분석 기간: 7일</option>
-              <option value="60" ${st.riLookback === 60 ? "selected" : ""}>분석 기간: 60일</option>
-            </select>
-          ` : ""}
-        </span>
-      </summary>
-      <div class="adv-inline-body">
-        <div class="adv-inline-table-wrap">
-          <table class="adv-inline-table">
-            <thead><tr><th>비용 권장사항 (SKU 휴리스틱 추정치 포함)</th><th>영향도</th><th>활성 리소스</th><th>연간 추정 절감</th><th>단가 기준 · 탄소</th></tr></thead>
-            <tbody>
-              ${items.map((r) => `
-                <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
-                  <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
-                  <td>${impactPill(r.impact)}</td>
-                  <td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td>
-                  <td><strong style="color:var(--sig-live-text);">${r.total_yearly_savings_usd > 0 ? `${fmtUsd(r.total_yearly_savings_usd)}/년` : "미측정"}</strong></td>
-                  <td><span class="adv-pill" title="${esc(r.pricing_basis || "Retail")}">${esc(r.pricing_basis === "Contractual" ? "참고 단가 (약정)" : (r.pricing_basis === "Retail" || !r.pricing_basis ? "참고 단가 (정가)" : r.pricing_basis))}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${Number(r.total_yearly_carbon_kg_co2e)} kgCO2e</span>` : ""}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-    bindOpenTriggers(box);
-    box.querySelector("#advCostRiSel")?.addEventListener("change", (e) => { st.riTerm = e.target.value; enhanceCost(panelId); });
-    box.querySelector("#advCostLbSel")?.addEventListener("change", (e) => { st.riLookback = Number(e.target.value || 30); enhanceCost(panelId); });
+    if (ai && !rules.length) { box.replaceChildren(); return; }
+    box.replaceChildren(card({
+      title,
+      count: tx(`${rules.length}건`, String(rules.length)),
+      link: { label: tx("모두 처리하기", "Work on all"), href: "/governance/rules?framework=adv-waf&adv_pillar=cost" },
+      body: list(rules.map((r) => ({ title: ruleTitle(r), sub: countText(r.active_count), end: costText(r), onOpen: (node) => openRule(r.id, node) })), { empty: tx("지금 줄일 수 있는 비용이 없습니다", "No savings to make right now") }),
+    }));
   }
 
-  /* ── 5. /governance/ontology (Lazy IQL Workbooks) & /governance/scope (Lazy RG Inclusion/Exclusion) ── */
-  async function enhanceOntologyWorkbooks() {
-    const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
-    if (!panel || panel.hidden) return;
-    let box = panel.querySelector("#advOntoWbMount");
-    if (!box) {
-      box = document.createElement("details");
-      box.id = "advOntoWbMount";
-      box.className = "adv-inline-disclosure";
-      box.innerHTML = `<summary><span>온톨로지 분석 워크북 · IQL 쿼리 실행기 (열면 로드 · 6대 템플릿)</span><span class="cs-badge tone-neutral">읽기 전용 IQL</span></summary><div class="adv-inline-body"><div class="cell-muted">펼치면 IQL 워크북을 불러옵니다.</div></div>`;
-      panel.appendChild(box);
-      box.addEventListener("toggle", async () => {
-        if (!box.open || box.dataset.loaded === "1") return;
-        box.dataset.loaded = "1";
-        const wb = await fetchJson("/api/v1/advisor/workbooks", null, "adv_wb");
-        if (!wb) { box.dataset.loaded = "0"; return; }
-        const body = box.querySelector(".adv-inline-body");
-        if (!body) return;
-        body.innerHTML = `
-          <div class="adv-inline-bar">
-            <select class="cs-select" id="advIqlPresetSel" aria-label="워크북 프리셋" style="height:32px;font-size:12.5px;">
-              ${(wb.templates || []).map((t) => `<option value="${esc(t.default_iql)}">${esc(t.title)}</option>`).join("")}
-            </select>
-            <input type="text" class="cs-input" id="advOntoIqlInput" value="pillar == 'reliability' and impact == 'high'" style="flex:1;min-width:220px;height:32px;font-family:var(--cs-font-mono);font-size:12px;">
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advOntoIqlRun">IQL 실행</button>
-          </div>
-          <div class="table-wrap"><table class="cs-table"><thead><tr><th>규칙</th><th>필러</th><th>영향도</th><th>활성 / 평가</th><th>점수 상승</th></tr></thead><tbody id="advOntoIqlTbody"></tbody></table></div>
-        `;
-        const runIql = async () => {
-          const iql = box.querySelector("#advOntoIqlInput")?.value || "";
-          const res = await fetchJson("/api/v1/advisor/workbooks/query", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ iql }),
-          }, "adv_iql_run");
-          if (!res) return;
-          const tb = box.querySelector("#advOntoIqlTbody");
-          tb.innerHTML = (res.rows || []).map((r) => `
-            <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
-              <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
-              <td><span class="cs-badge tone-neutral">${esc(r.pillar_label_ko)}</span></td>
-              <td>${impactPill(r.impact)}</td>
-              <td>${esc(r.active_count)} / ${esc(r.total_evaluated)}</td>
-              <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
-            </tr>
-          `).join("") || `<tr><td colspan="5" class="cell-muted" style="text-align:center;padding:12px;">일치하는 결과 없음</td></tr>`;
-          bindOpenTriggers(tb);
-        };
-        box.querySelector("#advIqlPresetSel")?.addEventListener("change", (e) => {
-          box.querySelector("#advOntoIqlInput").value = e.target.value;
-          runIql();
-        });
-        box.querySelector("#advOntoIqlRun")?.addEventListener("click", runIql);
-        runIql();
-      });
-    }
+  /* ── Find recommendations with a condition, below the list of all of them. It was on the ontology screen, where the
+     bar at the bottom covered it. ── */
+  const PRESETS = {
+    "wb-reliability-az": ["안정성", "Reliability"], "wb-service-retirement": ["지원 종료", "End of support"], "wb-cost-carbon": ["비용", "Cost"],
+    "wb-cross-pillar-tradeoff": ["추가 비용 없음", "No extra cost"], "wb-security-hardening": ["보안", "Security"], "wb-agent-automation": ["수정 코드 제안 가능", "Fix can be proposed as code"],
+  };
+  function enhanceRecommendationSearch(panel) {
+    const { card, chips, list, loading, failure, button } = window.FdaiParts;
+    const existing = document.getElementById("advRecSearch");
+    const box = existing || document.createElement("details");
+    if (existing && existing.dataset.lang === currentLang()) return;
+    const wasOpen = Boolean(existing?.open);
+    box.id = "advRecSearch";
+    box.className = "adv-search";
+    box.dataset.lang = currentLang();
+    const head = document.createElement("summary");
+    head.textContent = tx("조건으로 권장 사항 찾기", "Find recommendations with a condition");
+    const body = document.createElement("div");
+    box.replaceChildren(head, body);
+    if (!existing) panel.append(box);
+
+    const result = document.createElement("div");
+    result.setAttribute("aria-live", "polite");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "cs-input";
+    input.maxLength = 500;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", tx("조건", "Condition"));
+    input.addEventListener("input", () => body.querySelectorAll(".fp-chip").forEach((c) => c.setAttribute("aria-pressed", "false")));
+    let turn = 0;
+    const run = async () => {
+      const mine = ++turn;
+      result.replaceChildren(loading(3));
+      try {
+        const res = await fetch("/api/v1/advisor/workbooks/query", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ iql: input.value.trim() }) });
+        if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+        const data = await res.json();
+        if (mine !== turn) return;
+        registerEnglishTitles(data);
+        const rows = data.rows || [];
+        result.replaceChildren(card({
+          title: tx("찾은 권장 사항", "Recommendations found"), count: tx(`${rows.length}건`, String(rows.length)),
+          body: list(rows.map((r) => ({
+            title: ruleTitle(r), sub: [areaName(r.pillar), tx(`고칠 리소스 ${Number(r.active_count).toLocaleString()}개 / 확인 ${Number(r.total_evaluated).toLocaleString()}개`, `${Number(r.active_count).toLocaleString()} to fix of ${Number(r.total_evaluated).toLocaleString()} checked`)].join(" · "),
+            end: gainText(r), onOpen: (node) => openRule(r.id, node),
+          })), { empty: tx("조건에 맞는 권장 사항이 없습니다", "No recommendation matches") }),
+        }));
+      } catch (err) {
+        if (mine === turn) result.replaceChildren(failure(err, run));
+      }
+    };
+    const start = async () => {
+      if (!box.open || box.dataset.ready === box.dataset.lang) return;
+      box.dataset.ready = box.dataset.lang;
+      body.replaceChildren(loading(3));
+      let templates;
+      try {
+        templates = (await window.FdaiParts.fetchJson("/api/v1/advisor/workbooks")).templates || [];
+      } catch (err) {
+        box.dataset.ready = "";
+        body.replaceChildren(failure(err, start));
+        return;
+      }
+      const form = document.createElement("form");
+      form.className = "adv-search-form";
+      form.append(input, button({ label: tx("찾기", "Find"), onClick: run }));
+      form.addEventListener("submit", (e) => { e.preventDefault(); run(); });
+      const hint = document.createElement("p");
+      hint.className = "fp-figure-note";
+      hint.textContent = tx("예: pillar == 'security' and active_count >= 5", "Example: pillar == 'security' and active_count >= 5");
+      input.value = templates[0]?.default_iql || "";
+      body.replaceChildren(chips({
+        label: tx("자주 쓰는 조건", "Common conditions"), active: templates[0]?.id,
+        items: templates.map((t) => ({ key: t.id, label: PRESETS[t.id] ? tx(...PRESETS[t.id]) : said(t.title) })),
+        onChange: (key) => { input.value = templates.find((t) => t.id === key)?.default_iql || ""; run(); },
+      }), form, hint, result);
+      run();
+    };
+    box.ontoggle = start;
+    if (wasOpen) start();
   }
 
+  /* One card below a screen, built again on every call unless someone is working in it. */
+  function settingsCard(panel, id, { title, count, body }) {
+    const old = panel.querySelector(`#${id}`);
+    if (old?.contains(document.activeElement)) return null;
+    const box = document.createElement("div");
+    box.id = id;
+    const inner = document.createElement("div");
+    inner.className = "fp-card-body";
+    // fdai-ignore: fdai.js.inner-html reason=every caller escapes names, and the rest is text and numbers from this file
+    inner.innerHTML = body;
+    box.append(window.FdaiParts.card({ title, count, body: inner }));
+    if (old) old.replaceWith(box);
+    else panel.appendChild(box);
+    return box;
+  }
+
+  /* Saves the evaluation settings and says in `note` whether they were kept. */
+  async function saveAdvisorConfig(change, note, button) {
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    button.disabled = true;
+    note.textContent = tx("저장하는 중입니다", "Saving");
+    // The stored values are read first, so that this form does not undo a change of the other one.
+    const now = await fetchJson("/api/v1/advisor/config", null, "adv_cfg_before_save");
+    const res = now?.config && await fetchJson("/api/v1/advisor/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...now.config, ...(typeof change === "function" ? change(now.config) : change) }),
+    }, "adv_cfg_save");
+    button.disabled = false;
+    note.textContent = !res?.ok
+      ? tx("저장하지 못했습니다. 바꿀 권한이 있는지 확인해 주세요.", "Not saved. Check whether you may change this.")
+      : res.persisted
+        ? tx("저장했습니다. 권장 사항에 바로 반영됩니다.", "Saved. The recommendations follow at once.")
+        : tx("이 콘솔이 다시 시작될 때까지만 적용됩니다. 데이터베이스가 연결되지 않아 저장하지 못했습니다.", "Applies only until this console restarts, because no database is connected.");
+    return Boolean(res?.ok);
+  }
+
+  /* ── 4. /governance/scope ── */
   async function enhanceScopeConfig() {
     const panel = document.querySelector('.panel-view[data-panel-id="scope"]');
-    if (!panel || panel.hidden) return;
-    let box = panel.querySelector("#advScopeRgMount");
-    if (!box) {
-      box = document.createElement("details");
-      box.id = "advScopeRgMount";
-      box.className = "adv-inline-disclosure";
-      box.innerHTML = `<summary><span>Advisor 평가 포함 · 제외 리소스 그룹 설정 (열면 로드)</span><span class="cs-badge tone-neutral">즉시 재평가</span></summary><div class="adv-inline-body"><div class="cell-muted">펼치면 리소스 그룹 포함·제외 설정을 불러옵니다.</div></div>`;
-      panel.appendChild(box);
-      box.addEventListener("toggle", async () => {
-        if (!box.open || box.dataset.loaded === "1") return;
-        box.dataset.loaded = "1";
-        const cfgData = await fetchJson("/api/v1/advisor/config", null, "adv_scope_cfg");
-        if (!cfgData) { box.dataset.loaded = "0"; return; }
-        st.lastConfig = cfgData;
-        const sumSpan = box.querySelector("summary > span:first-child");
-        if (sumSpan) sumSpan.textContent = `Advisor 평가 포함 · 제외 리소스 그룹 설정 (제외 ${cfgData.excluded_resources_count ?? 0}개 리소스)`;
-        const body = box.querySelector(".adv-inline-body");
-        if (!body) return;
-        body.innerHTML = `
-          <div class="table-wrap" style="max-height:240px;overflow-y:auto;">
-            <table class="cs-table"><thead><tr><th style="width:48px;">포함</th><th>리소스 그룹</th><th>실측 리소스</th></tr></thead>
-              <tbody>${(cfgData.resource_groups || []).map((g) => `<tr><td><input type="checkbox" class="adv-scope-rg-cb" value="${esc(g.name)}" ${g.included ? "checked" : ""}></td><td><strong>${esc(g.name)}</strong></td><td>${esc(g.resource_count)}개</td></tr>`).join("")}</tbody>
+    if (!panel || panel.hidden || !window.FdaiParts) return;
+    const data = await fetchJson("/api/v1/advisor/config", null, "adv_scope_cfg");
+    if (!data) return;
+    st.lastConfig = data;
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const num = (n) => Number(n || 0).toLocaleString();
+    const groups = data.resource_groups || [];
+    const out = groups.filter((g) => !g.included).length;
+    const box = settingsCard(panel, "advScopeRgMount", {
+      title: tx("권장 사항에서 뺄 리소스 그룹", "Resource groups left out of recommendations"),
+      count: out ? tx(`${num(groups.length)}개 중 ${num(out)}개 뺌`, `${num(out)} of ${num(groups.length)} left out`) : tx(`${num(groups.length)}개 모두 확인 중`, `All ${num(groups.length)} are checked`),
+      body: `
+        <details class="ops-fold">
+          <summary>${tx("리소스 그룹 고르기", "Choose resource groups")}</summary>
+          <p class="cell-muted">${tx("선택을 해제한 그룹은 권장 사항과 점수에서 빠집니다. 감지와 알림은 그대로 동작합니다.", "A group without a check mark is left out of recommendations and scores. Detection and alerts keep working.")}</p>
+          <div class="table-wrap" style="max-height:280px;overflow-y:auto;">
+            <table class="cs-table"><thead><tr><th style="width:56px;">${tx("포함", "Include")}</th><th>${tx("리소스 그룹", "Resource group")}</th><th style="text-align:right;">${tx("리소스", "Resources")}</th></tr></thead>
+              <tbody>${groups.map((g) => `<tr><td><input type="checkbox" class="adv-scope-rg-cb" aria-label="${esc(g.name)}" value="${esc(g.name)}" ${g.included ? "checked" : ""}></td><td>${esc(g.name)}</td><td style="text-align:right;">${num(g.resource_count)}</td></tr>`).join("")}</tbody>
             </table>
           </div>
-          <div class="adv-inline-bar">
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advScopeSaveBtn">범위 적용</button>
-            <span id="advScopeMsg" style="font-size:12px;color:var(--sig-live-text);"></span>
+          <div class="adv-inline-bar" style="margin-top:12px;">
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advScopeSaveBtn">${tx("저장", "Save")}</button>
+            <span id="advScopeMsg" class="cell-muted" role="status"></span>
           </div>
-        `;
-        box.querySelector("#advScopeSaveBtn")?.addEventListener("click", async () => {
-          const excluded = Array.from(box.querySelectorAll(".adv-scope-rg-cb")).filter((c) => !c.checked).map((c) => c.value);
-          const next = Object.assign({}, cfgData.config, { excluded_resource_groups: excluded });
-          const res = await fetchJson("/api/v1/advisor/config", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(next),
-          }, "adv_scope_save");
-          if (res?.ok) {
-            const msg = box.querySelector("#advScopeMsg");
-            if (msg) msg.textContent = `적용 완료 (제외 RG ${excluded.length}개 · 세션 오버레이)`;
-          }
-        });
-      });
-    }
+        </details>`,
+    });
+    box?.querySelector("#advScopeSaveBtn").addEventListener("click", (e) => {
+      const listed = Array.from(box.querySelectorAll(".adv-scope-rg-cb"));
+      // A group that is excluded but has no resource now is not in the list and stays excluded.
+      const names = new Set(listed.map((c) => c.value.toLowerCase()));
+      const hidden = (data.config?.excluded_resource_groups || []).filter((g) => !names.has(String(g).toLowerCase()));
+      const excluded = hidden.concat(listed.filter((c) => !c.checked).map((c) => c.value));
+      saveAdvisorConfig({ excluded_resource_groups: excluded }, box.querySelector("#advScopeMsg"), e.currentTarget);
+    });
   }
 
   /* ── 6. /operations/vulnerability-risk (Security Pillar) & /operations/alert-quality (Advisor Alerts) ── */
@@ -1270,7 +730,6 @@
     if (tabBadge) tabBadge.textContent = String(items.length);
     const parts = window.FdaiParts;
     if (!parts) return;
-    const tx = (ko, en) => (advIsEn() ? en : ko);
     const num = (n) => Number(n || 0).toLocaleString();
     const impact = { high: [tx("높음", "High"), "sre"], medium: [tx("보통", "Medium"), "neutral"], low: [tx("낮음", "Low"), "neutral"] };
     const rank = { high: 0, medium: 1, low: 2 };
@@ -1282,7 +741,7 @@
       end: tx(`${num(r.active_count)}개`, num(r.active_count)),
       onOpen: (node) => {
         box.querySelectorAll(".fp-row").forEach((row) => row.classList.toggle("row-active", row === node));
-        openRuleDrawer(r.id);
+        openRule(r.id, node);
       },
     })), { empty: tx("고칠 보안 권장 사항이 없습니다", "No security recommendation to apply") });
     list.querySelectorAll(".fp-row").forEach((row, i) => row.setAttribute("data-adv-rec", rows[i].id));
@@ -1304,7 +763,6 @@
     if (!data) return;
     const parts = window.FdaiParts;
     if (!parts) return;
-    const tx = (ko, en) => (advIsEn() ? en : ko);
     const signals = { new_recommendation: tx("새 권장 사항", "New recommendation"), score_regression: tx("점수 하락", "Score drop"), retirement_approaching: tx("서비스 종료 임박", "Service retirement ahead"), postpone_expired: tx("연기 기간 만료", "Postponement ended") };
     const categories = { all: tx("모든 분야", "Every area"), cost: tx("비용", "Cost"), security: tx("보안", "Security"), reliability: tx("안정성", "Reliability"), operational_excellence: tx("운영", "Operations"), performance: tx("성능", "Performance") };
     let box = panel.querySelector("#advOpsAlertsMount");
@@ -1331,6 +789,7 @@
     const fold = document.createElement("details");
     fold.className = "ops-fold";
     fold.open = wasOpen || Boolean(preRule);
+    // fdai-ignore: fdai.js.inner-html reason=the name and the choices are escaped, and the rest is text from this file
     fold.innerHTML = `
       <summary>${tx("새 알림 만들기", "Create an alert")}</summary>
       <form id="advOpsAlertForm" class="adv-form-inline">
@@ -1371,126 +830,55 @@
     });
   }
 
-  /* ── 7. /evidence/reports (Recommendation Digests + Persona Preview + CSV/JSON Export) ── */
+  /* ── 7. /evidence/reports: the recommendations as a file. Nothing sends them regularly, so no
+     subscription is offered here. ── */
   async function enhanceEvidenceReports() {
     const panel = document.querySelector('.panel-view[data-panel-id="reports"]');
-    if (!panel || panel.hidden) return;
-    const data = await fetchJson("/api/v1/advisor/digests", null, "adv_ev_digests");
-    if (!data) return;
-    let box = panel.querySelector("#advEvDigestsMount");
-    if (!box) {
-      box = document.createElement("details");
-      box.id = "advEvDigestsMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
-      panel.appendChild(box);
-    }
-    box.innerHTML = `
-      <summary>
-        <span>Advisor 정기 권장사항 다이제스트 (BriefingSubscription · ${(data.items || []).length}건)</span>
-        <span class="adv-inline-bar" data-adv-stop-prop="1">
-          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx">Excel (.xlsx)</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv">CSV 다운로드</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=json">JSON 다운로드</a>
-        </span>
-      </summary>
-      <div class="adv-inline-body">
-        <form id="advEvDigestForm" class="adv-form-inline">
-          <label class="adv-field-inline">다이제스트 이름<input type="text" name="name" placeholder="예: 주간 경영진 스코어카드" required></label>
-          <label class="adv-field-inline">주기<select name="frequency"><option value="weekly">매주</option><option value="biweekly">격주</option><option value="monthly">매월</option></select></label>
-          <label class="adv-field-inline">페르소나<select name="persona"><option value="executive">임원 요약</option><option value="engineering">엔지니어 실행 목록</option><option value="finops">FinOps · 탄소</option></select></label>
-          <label class="adv-field-inline">타임존<select name="timezone"><option value="Asia/Seoul">Asia/Seoul</option><option value="UTC">UTC</option></select></label>
-          <div class="adv-inline-bar"><button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">구독 추가</button><button type="button" class="cs-btn cs-btn-sm" id="advDigestPreviewBtn">미리보기</button></div>
-        </form>
-        <div id="advEvDigestPrev" class="adv-tradeoff-box" hidden></div>
-        <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>구독명</th><th>주기 · Cron</th><th>페르소나</th><th>다음 발송</th></tr></thead><tbody>
-          ${(data.items || []).length ? data.items.map((d) => `<tr><td><strong>${esc(d.name)}</strong></td><td>${esc(d.frequency)} · <code>${esc(d.cron_expression)}</code></td><td><span class="adv-pill is-human">${esc(d.persona)}</span></td><td>${esc(d.next_run_at)}</td></tr>`).join("") : `<tr><td colspan="4" style="text-align:center;color:var(--cs-text-soft);padding:12px;">등록된 정기 다이제스트 구독이 없습니다.</td></tr>`}
-        </tbody></table></div>
-      </div>
-    `;
-    box.querySelector("#advDigestPreviewBtn")?.addEventListener("click", () => {
-      const fd = new FormData(box.querySelector("#advEvDigestForm"));
-      const p = String(fd.get("persona") || "executive");
-      const map = {
-        executive: "임원 스코어카드: 종합 Advisor 점수 · 5대 필러 변화 · 추정 절감액 · 긴급 은퇴 Top 3",
-        engineering: "엔지니어 실행 목록: High 영향도 Fix PR 링크 · 은퇴 D-Day · 7대 안전장치 상태",
-        finops: "FinOps · GreenOps 리포트: RI(P1Y/P3Y) · Savings Plan · 고아 디스크 · 탄소(kgCO2e)",
-      };
-      const prev = box.querySelector("#advEvDigestPrev");
-      prev.hidden = false;
-      prev.innerHTML = `<strong>페르소나 미리보기 (${esc(p)})</strong><div style="font-size:12.5px;color:var(--cs-text-soft);">${esc(map[p] || map.executive)}</div>`;
-    });
-    box.querySelector("#advEvDigestForm")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const ok = await fetchJson("/api/v1/advisor/digests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: fd.get("name"),
-          scope: "전체 스코프",
-          categories: ["cost", "security", "reliability", "operational_excellence", "performance"],
-          frequency: fd.get("frequency"),
-          timezone: fd.get("timezone"),
-          locale: "ko",
-          persona: fd.get("persona"),
-          channels: ["Email", "Teams"],
-          enabled: true,
-        }),
-      }, "adv_create_digest");
-      if (ok) enhanceEvidenceReports();
+    if (!panel || panel.hidden || !window.FdaiParts) return;
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const lang = advIsEn() ? "en" : "ko";
+    const file = (format, label) => `<a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=${format}&lang=${lang}" download>${label}</a>`;
+    settingsCard(panel, "advEvDigestsMount", {
+      title: tx("권장 사항 전체 목록", "Full list of recommendations"),
+      body: `<div class="adv-inline-bar">${file("xlsx", tx("Excel로 받기", "Download as Excel"))}${file("csv", tx("CSV로 받기", "Download as CSV"))}${file("json", tx("JSON으로 받기", "Download as JSON"))}</div>`,
     });
   }
 
-  /* ── 8. /settings/runtime (VM Low-CPU Threshold · Lookback · RI Term · Environment Profile) ── */
+  /* ── 8. /settings/runtime: only the two settings that change a recommendation. ── */
   async function enhanceSettingsRuntime() {
     const panel = document.querySelector('.panel-view[data-panel-id="settings-runtime"]');
-    if (!panel || panel.hidden) return;
-    const cfgData = await fetchJson("/api/v1/advisor/config", null, "adv_set_cfg");
-    if (!cfgData) return;
-    st.lastConfig = cfgData;
-    const c = cfgData.config || {};
-    let box = panel.querySelector("#advSetRuntimeMount");
-    if (!box) {
-      box = document.createElement("details");
-      box.id = "advSetRuntimeMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
-      panel.appendChild(box);
-    }
-    box.innerHTML = `
-      <summary><span>Advisor 평가 임계치 · Right-sizing 정책 (저CPU ${esc(c.low_cpu_threshold_p95 ?? 5)}% · ${esc(c.ri_term || "P3Y")})</span><span class="adv-pill">즉시 반영</span></summary>
-      <div class="adv-inline-body">
+    if (!panel || panel.hidden || !window.FdaiParts) return;
+    const data = await fetchJson("/api/v1/advisor/config", null, "adv_set_cfg");
+    if (!data) return;
+    st.lastConfig = data;
+    const c = data.config || {};
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const everyVm = Number(c.low_cpu_threshold_p95) >= 10;
+    const devRelaxed = c.environment_profile === "dev_cost_first";
+    const option = (value, label, chosen) => `<option value="${value}" ${chosen ? "selected" : ""}>${label}</option>`;
+    const box = settingsCard(panel, "advSetRuntimeMount", {
+      title: tx("권장 사항 기준", "Recommendation settings"),
+      body: `
         <form id="advSetCfgForm" class="adv-form-inline">
-          <label class="adv-field-inline">VM 저CPU P95 임계치<select id="advSetLowCpu"><option value="5" ${c.low_cpu_threshold_p95 === 5 ? "selected" : ""}>5%</option><option value="10" ${c.low_cpu_threshold_p95 === 10 ? "selected" : ""}>10%</option><option value="15" ${c.low_cpu_threshold_p95 === 15 ? "selected" : ""}>15%</option><option value="20" ${c.low_cpu_threshold_p95 === 20 ? "selected" : ""}>20%</option></select></label>
-          <label class="adv-field-inline">분석 기간<select id="advSetLb"><option value="7" ${c.lookback_days === 7 ? "selected" : ""}>7일</option><option value="14" ${c.lookback_days === 14 ? "selected" : ""}>14일</option><option value="30" ${c.lookback_days === 30 ? "selected" : ""}>30일</option><option value="60" ${c.lookback_days === 60 ? "selected" : ""}>60일</option></select></label>
-          <label class="adv-field-inline">기본 RI 약정<select id="advSetRi"><option value="P3Y" ${c.ri_term === "P3Y" ? "selected" : ""}>3년 (P3Y)</option><option value="P1Y" ${c.ri_term === "P1Y" ? "selected" : ""}>1년 (P1Y)</option></select></label>
-          <label class="adv-field-inline">환경 프로파일<select id="advSetProf"><option value="balanced" ${c.environment_profile === "balanced" ? "selected" : ""}>균형 (Balanced)</option><option value="prod_strict" ${c.environment_profile === "prod_strict" ? "selected" : ""}>운영 엄격 (Prod Strict)</option><option value="dev_cost_first" ${c.environment_profile === "dev_cost_first" ? "selected" : ""}>개발 비용 우선 (Dev Cost-First)</option></select></label>
-          <div class="adv-inline-bar">
-            <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">적용</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="advDiscardConfigBtn">변경 취소</button>
-          </div>
-        </form>
-        <div id="advSetCfgMsg" style="font-size:12px;color:var(--sig-live-text);"></div>
-      </div>
-    `;
-    box.querySelector("#advDiscardConfigBtn")?.addEventListener("click", () => enhanceSettingsRuntime());
-    box.querySelector("#advSetCfgForm")?.addEventListener("submit", async (e) => {
+          <label class="adv-field-inline">${tx("자동 종료 예약이 없는 가상 머신", "Virtual machines without a shutdown schedule")}<select id="advSetLowCpu">
+            ${option("some", tx("개발용과 꺼진 것만 알림", "Report development and stopped ones"), !everyVm)}
+            ${option("all", tx("모두 알림", "Report all of them"), everyVm)}</select></label>
+          <label class="adv-field-inline">${tx("개발 환경의 가용성 영역 권장", "Availability zone advice for development")}<select id="advSetProf">
+            ${option("on", tx("알림", "Report"), !devRelaxed)}
+            ${option("off", tx("알리지 않음", "Do not report"), devRelaxed)}</select></label>
+          <div class="adv-inline-bar"><button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">${tx("저장", "Save")}</button><span id="advSetCfgMsg" class="cell-muted" role="status"></span></div>
+        </form>`,
+    });
+    box?.querySelector("#advSetCfgForm").addEventListener("submit", (e) => {
       e.preventDefault();
-      const next = Object.assign({}, c, {
-        low_cpu_threshold_p95: Number(box.querySelector("#advSetLowCpu").value || 5),
-        lookback_days: Number(box.querySelector("#advSetLb").value || 30),
-        ri_term: box.querySelector("#advSetRi").value || "P3Y",
-        environment_profile: box.querySelector("#advSetProf").value || "balanced",
+      const wantsAll = box.querySelector("#advSetLowCpu").value === "all";
+      const wantsRelaxed = box.querySelector("#advSetProf").value === "off";
+      // A stored value stays unless the choice behind it changed.
+      const change = (now) => ({
+        low_cpu_threshold_p95: wantsAll === (Number(now.low_cpu_threshold_p95) >= 10) ? now.low_cpu_threshold_p95 : wantsAll ? 10 : 5,
+        environment_profile: wantsRelaxed === (now.environment_profile === "dev_cost_first") ? now.environment_profile : wantsRelaxed ? "dev_cost_first" : "balanced",
       });
-      const res = await fetchJson("/api/v1/advisor/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next),
-      }, "adv_set_save");
-      if (res?.ok) {
-        box.querySelector("#advSetCfgMsg").textContent = `적용 완료 (저CPU ${res.config.low_cpu_threshold_p95}% · ${res.config.ri_term} · 세션 오버레이)`;
-      }
+      saveAdvisorConfig(change, box.querySelector("#advSetCfgMsg"), e.target.querySelector("button[type=submit]"));
     });
   }
 
@@ -1509,7 +897,7 @@
     root.querySelectorAll("[data-adv-open]").forEach((el) => {
       el.addEventListener("click", (e) => {
         e.stopPropagation();
-        openRuleDrawer(el.getAttribute("data-adv-open"));
+        openRule(el.getAttribute("data-adv-open"), el);
       });
     });
   }
@@ -1524,7 +912,6 @@
     if (pid === "dashboard") enhanceDashboard(forceRefresh);
     else if (pid === "verticals") enhanceVerticals(forceRefresh);
     else if (pid === "cost-governance" || pid === "llm-cost") enhanceCost(pid);
-    else if (pid === "ontology") enhanceOntologyWorkbooks();
     else if (pid === "scope") enhanceScopeConfig();
     else if (pid === "vulnerability-risk") enhanceOpsSecurity();
     else if (pid === "alert-quality") enhanceOpsAlerts();
@@ -1532,34 +919,26 @@
     else if (pid === "settings-runtime") enhanceSettingsRuntime();
   }
 
-  function closeAdvisorDrawer() {
-    const scrim = document.getElementById("advSharedDrawerScrim");
-    if (scrim && !scrim.hidden) scrim.hidden = true;
-    st.activeRule = null;
-    st.pendingConfirm = null;
-    st.statusBanner = "";
-  }
-
   window.fdaiAdvisor = {
-    openRule: openRuleDrawer,
-    closeDrawer: closeAdvisorDrawer,
+    openRule,
     refresh: () => enhanceActivePanel(true),
   };
 
-  document.addEventListener("fdai:i18n-ready", () => { if (document.getElementById("advOpsSecMount")) enhanceOpsSecurity(); if (document.getElementById("advOpsAlertsMount")) enhanceOpsAlerts(); });
+  window.addEventListener("fdai:locale-change", () => { if (["dashboard", "verticals", "cost-governance", "llm-cost"].includes(activePanelId())) enhanceActivePanel(false); });
+  window.addEventListener("fdai:i18n-ready", () => { if (document.getElementById("advOpsSecMount")) enhanceOpsSecurity(); if (document.getElementById("advOpsAlertsMount")) enhanceOpsAlerts(); if (["scope", "reports", "settings-runtime"].includes(activePanelId())) enhanceActivePanel(false); });
   window.addEventListener("fdai:panelchange", () => setTimeout(() => {
     enhanceActivePanel(false);
   }, 60));
   window.addEventListener("popstate", () => setTimeout(() => {
     const deepRule = linkedRule();
     enhanceActivePanel(false);
-    if (deepRule) openRuleDrawer(deepRule);
+    if (deepRule) openRule(deepRule);
   }, 60));
   document.addEventListener("DOMContentLoaded", () => {
     const deepRule = linkedRule();
     setTimeout(() => {
       enhanceActivePanel(false);
-      if (deepRule) openRuleDrawer(deepRule);
+      if (deepRule) openRule(deepRule);
     }, 120);
   });
 })();

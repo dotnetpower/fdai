@@ -11,7 +11,7 @@
       parallel: { labelKo: "병렬 영역 검토", labelEn: "Parallel Review", dot: "var(--sig-sre)", color: "var(--sig-sre-text)", badge: "병렬 검토" },
       wait: { labelKo: "근거·조건 대기", labelEn: "Wait for Evidence", dot: "var(--sig-auto)", color: "var(--cs-text-soft)", badge: "조건 대기" },
       decision: { labelKo: "판정·분기", labelEn: "Decision Gate", dot: "var(--sig-human)", color: "var(--sig-human-text)", badge: "판정 분기" },
-      audit: { labelKo: "운영 이력 기록 (Saga)", labelEn: "Operational History (Saga)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "이력 기록" }
+      audit: { labelKo: "운영 이력 기록 (Saga)", labelEn: "Audit Ledger (Saga)", dot: "var(--sig-live)", color: "var(--sig-live-text)", badge: "이력 기록" }
     };
     const WF_STEP_ID_KO = {
       approve_plan: "계획 승인",

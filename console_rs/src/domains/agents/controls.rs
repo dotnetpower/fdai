@@ -127,13 +127,16 @@ async fn what_if(
 }
 
 async fn redrive(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, code)) =
-        verify_mutation_auth(&headers, state.db.is_configured(), OPERATOR).await
-    {
-        return refusal(status, code);
-    }
+    let actor = match verify_mutation_auth(&headers, state.db.is_configured(), OPERATOR).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return refusal(status, code),
+    };
     let core = resolve_core_base_url(&state.operator_url);
-    ask_core(core, Method::POST, "redrive", &headers, Some(&json!({}))).await
+    let answer = ask_core(core, Method::POST, "redrive", &headers, Some(&json!({}))).await;
+    if answer.status().is_success() {
+        state.db.note_person_action(&actor, "agents.events_redriven", "").await;
+    }
+    answer
 }
 
 async fn change(

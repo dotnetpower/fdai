@@ -189,7 +189,7 @@
         prevHash: fc.previous_hash || item.previous_hash || "",
         prevSeq: seq > 1 ? (seq - 1) : 0,
         idem: item.idempotency_key || ("audit-seq-" + seq),
-        rollback: modeKo === "감시 전용" ? "해당 없음 (감시 전용)" : "안전 롤백 경로 연결",
+        rollback: modeKo === "관찰 전용" ? "해당 없음 (관찰 전용)" : "안전 롤백 경로 연결",
         recordedPhase: item.recorded_phase || "close",
         summaryNote: summaryNote,
         // The ledger stores no before/after values, so there is nothing to compare.
@@ -206,7 +206,7 @@
         kind: rec.action, entry: rec.raw.entry, ruleId: rec.ruleId,
         target: rec.targetRef && rec.targetRef !== "*.rego" ? evRecordTarget(rec.targetRef, rec.targetLabel) : "",
         actionLabel: rec.actionType ? evNameOf(hzRemediationAction(rec.actionType), rec.actionType) : "",
-        watchOnly: rec.mode === "감시 전용"
+        watchOnly: rec.mode === "관찰 전용"
       });
       rec.targetText = rec.targetRef ? evRecordTarget(rec.targetRef, rec.targetLabel) : "";
       if (!w) {
@@ -255,7 +255,7 @@
       applyAuditKpiCard("evAuditKpiAll", count(total), evTx("저장된 모든 기록", "Everything that was stored"));
       applyAuditKpiCard("evAuditKpiApproval", count(approval), evTx("승인 요청과 위험도 판정", "Approval requests and risk checks"));
       applyAuditKpiCard("evAuditKpiAction", count(action), onlyWatched
-        ? evTx("감시 전용이라 실제로 바꾼 리소스 없음", "Monitor only, no resource was changed")
+        ? evTx("관찰 전용이라 실제로 바꾼 리소스 없음", "Monitor only, no resource was changed")
         : evTx("조치와 되돌리기 준비 기록", "Changes and prepared rollbacks"));
       var checkedN = Number(integrity.checked_window) || 0;
       auditLiveMeta.checkedWindow = checkedN;
@@ -316,7 +316,7 @@
     function auditModeParamValue(label) {
       if (label === "승인 후 조치") return "enforce";
       if (label === "자동 조치") return "auto";
-      if (label === "감시 전용") return "shadow";
+      if (label === "관찰 전용") return "shadow";
       return "";
     }
 

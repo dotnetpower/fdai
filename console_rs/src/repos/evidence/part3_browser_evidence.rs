@@ -104,7 +104,10 @@ pub async fn fetch_rca(
     };
 
     let incident_ids: Vec<String> = ir.rows.iter().map(|r| cell_str(r, 0)).collect();
-    let changes = super::incident_changes::changes_before(db, &incident_ids).await;
+    let (changes, planned_work) = tokio::join!(
+        super::incident_changes::changes_before(db, &incident_ids),
+        super::incident_work::PlannedWork::load(db),
+    );
 
     let (snap_res_cnt, snap_link_cnt) = snap_res
         .ok()
@@ -527,6 +530,7 @@ pub async fn fetch_rca(
             "matched_transitions": matched_transitions,
             "matched_hypotheses": matched_hypotheses,
             "excluded_transitions": excluded_transitions,
+            "planned_work": planned_work.at(&target_ref, &opened_at),
             "changes_before": candidates.iter().map(|change| change.facts()).collect::<Vec<_>>(),
             "timeline_transitions": transitions.iter().take(6).cloned().collect::<Vec<_>>(),
             "causal_gates": causal_gates,
@@ -690,10 +694,10 @@ pub async fn fetch_rca(
                     { "key": "exclusion", "label": "Non-causal exclusion", "label_ko": "비인과 이벤트 배제", "status": if hyp_excluded_count == 0 { "not-measured" } else { "met" }, "detail": format!("Excluded {hyp_excluded_count} unrelated concurrent transition(s)"), "detail_ko": format!("무관한 동시 상태 전이 {hyp_excluded_count}건 분리") }
                 ],
                 "timeline_events": [
-                    { "offset": format!("#{h_seq}"), "kind": "hypothesis", "title": format!("{rule_ko} 위반 식별"), "source": h.get("actor_role").and_then(Value::as_str).unwrap_or("원인 분석 엔진 (Mimir)"), "timestamp": created_at, "is_causal": true }
+                    { "offset": format!("#{h_seq}"), "kind": "hypothesis", "title": format!("{rule_ko} 위반 식별"), "source": h.get("actor_role").and_then(Value::as_str).unwrap_or("규칙 관리 (Mimir)"), "timestamp": created_at, "is_causal": true }
                 ],
                 "competing_hypotheses": [
-                    { "verdict": "adopted", "verdict_label": "정책 근거 확인", "title": rule_ko, "supporting": cause_raw, "missing_or_refuting": "OPA Rego 정해진 규칙 평가로 검증됨 (감시 전용)" }
+                    { "verdict": "adopted", "verdict_label": "정책 근거 확인", "title": rule_ko, "supporting": cause_raw, "missing_or_refuting": "OPA Rego 정해진 규칙 평가로 검증됨 (관찰 전용)" }
                 ],
                 "evidence_citations": [
                     { "source_tag": format!("감사 #{h_seq}"), "title": format!("{rule_ko} (rca.hypothesis)"), "summary": cause_raw, "timestamp": created_at, "tab": "audit", "audit_seq": h_seq }
@@ -707,7 +711,7 @@ pub async fn fetch_rca(
                     "scope_note": if h_target.is_empty() {
                         "정책 규칙 유형 매칭 · 개별 영향 인스턴스 수 미측정"
                     } else {
-                        "정책 위반 규칙 매칭 대상 (감시 전용 · 자동 변경 없음)"
+                        "정책 위반 규칙 매칭 대상 (관찰 전용 · 자동 변경 없음)"
                     }
                 },
                 "linked_hil": filter_linked_hil_for_case(&hil_items, &h_target, &h_rule)
@@ -1400,7 +1404,7 @@ pub async fn fetch_reports(
     };
     let exec_highlights = vec![
         format!(
-            "자산 · 통제: 현재 {}개 연결 자산(연결 관계 {}건)을 모니터링 중이며, {} 운영 이력 {}건 중 감시 전용 비중은 {}입니다. ({})",
+            "자산 · 통제: 현재 {}개 연결 자산(연결 관계 {}건)을 모니터링 중이며, {} 운영 이력 {}건 중 관찰 전용 비중은 {}입니다. ({})",
             fmt_ko_num(scoped_resources),
             fmt_ko_num(link_count),
             win_ko,
@@ -1438,7 +1442,7 @@ pub async fn fetch_reports(
         .collect();
 
     let autonomy_bars = vec![
-        json!({ "label": "감시 전용", "value": shadow_in_window, "tone": "auto", "unit": "건" }),
+        json!({ "label": "관찰 전용", "value": shadow_in_window, "tone": "auto", "unit": "건" }),
         json!({ "label": "승인 후 조치", "value": enforce_in_window, "tone": "human", "unit": "건" }),
         json!({ "label": "자동 조치", "value": auto_in_window, "tone": "live", "unit": "건" }),
     ];
@@ -1528,7 +1532,7 @@ pub async fn fetch_reports(
             "area": "변경 안전 · 자동화 통제",
             "headline": format!("승인 대기 {}건", fmt_ko_num(hil_pending_total)),
             "detail": format!("Shadow {shadow_pct} · {} automated actions in window", action_in_window),
-                "detail_ko": format!("{win_ko} 감시 전용 {shadow_pct} · 자동 변경 실행 {}건 · {integrity_summary_ko}", fmt_ko_num(action_in_window)),
+                "detail_ko": format!("{win_ko} 관찰 전용 {shadow_pct} · 자동 변경 실행 {}건 · {integrity_summary_ko}", fmt_ko_num(action_in_window)),
             "scope_label": if is_all_scope { format!("{win_ko} · 전체 범위") } else { String::from("승인 대기는 선택 범위 · 나머지는 전체 범위") },
             "ratio": Value::Null,
             "tone": if integrity_alert { "sec" } else if hil_pending_total > 0 { "human" } else { "live" }
@@ -1712,10 +1716,10 @@ pub async fn fetch_reports(
             ],
             "rows": [
                 { "item": "운영 이력 위변조 점검", "owner": "기록 관리", "result": format!("전체 {audit_total}건 · {integrity_summary_ko}"), "as_of": generated_at },
-                { "item": "자동화 통제 실행 모드 분포", "owner": "운영 제어 · 승인 관리", "result": format!("{win_ko} 감시 전용 {shadow_in_window}건 · 승인 후 조치 {enforce_in_window}건 · 자동 조치 {auto_in_window}건"), "as_of": generated_at },
+                { "item": "자동화 통제 실행 모드 분포", "owner": "운영 제어 · 승인 관리", "result": format!("{win_ko} 관찰 전용 {shadow_in_window}건 · 승인 후 조치 {enforce_in_window}건 · 자동 조치 {auto_in_window}건"), "as_of": generated_at },
                 { "item": "장애 대응 및 원인 분석", "owner": "상태 모니터링 · 원인 분석", "result": format!("진행 중 {inc_open}건 / 전체 {inc_total}건 · 상태 변경 {trans_total}건"), "as_of": generated_at },
                 { "item": "보안 · 설정 준수 · 승인 대기", "owner": "정책·보안 점검 · 승인 관리", "result": format!("코드 보안 중요·높음 {}건 · 승인 대기 {hil_pending_total}건 · 주의 항목 {active_findings}건", if cs_measured { cs_crit_high.to_string() } else { String::from("미수집") }), "as_of": generated_at },
-                { "item": "운영 규칙 카탈로그 · 평가", "owner": "정책·규칙 심의 (Forseti)", "result": rules_row_result, "as_of": generated_at },
+                { "item": "운영 규칙 카탈로그 · 평가", "owner": "정책 판정 (Forseti)", "result": rules_row_result, "as_of": generated_at },
                 { "item": "데이터 보관 정책 · 알림 전달", "owner": "기록 관리 · 알림·소통 관리", "result": format!("보관 정책 {}건(자동 삭제 방지 {retain_count}건) · 알림 전달 {conv_total}건", retention_policies.len()), "as_of": generated_at }
             ],
             "sources": [
@@ -1742,7 +1746,7 @@ pub async fn fetch_reports(
             "integrity_summary": integrity_summary_ko,
             "executive_highlights": [
                 format!("{win_ko} 동안 {audit_in_window}건(누적 {audit_total}건)의 운영 기록이 변경 불가 이력에 저장되었으며, 위변조 점검 결과는 '{integrity_summary_ko}'입니다."),
-                format!("동일 기간 담당자 승인·위험 평가 기록은 {hil_in_window}건, 자동 변경 실행은 {action_in_window}건(감시 전용 비중 {shadow_pct})입니다.")
+                format!("동일 기간 담당자 승인·위험 평가 기록은 {hil_in_window}건, 자동 변경 실행은 {action_in_window}건(관찰 전용 비중 {shadow_pct})입니다.")
             ],
             "charts": {
                 "scope_distribution": scope_bars,

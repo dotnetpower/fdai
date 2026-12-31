@@ -101,8 +101,8 @@ async fn a_proposal_is_counted_once_and_a_rule_without_a_case_has_no_share() {
     graph
         .run(
             "INSERT INTO ontology_resource (id, object_type, properties) \
-             SELECT 'change-' || n, 'Change', jsonb_build_object('change_kind', 'arm.update', 'actor_ref', actor, \
-               'occurred_at', to_char((now() - ago) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+             SELECT 'change-' || n, 'Change', jsonb_build_object('change_kind', 'arm.update', 'change_type', 'Update', 'actor_ref', actor, \
+               'effective_at', to_char((now() - ago) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
              FROM (VALUES (1, 'sample-user', interval '1 day'), (2, 'Unspecified', '2 days'), (3, 'unknown', '60 days')) v(n, actor, ago)",
         )
         .await;
