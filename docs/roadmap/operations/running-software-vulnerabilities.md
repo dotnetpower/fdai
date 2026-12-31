@@ -33,6 +33,8 @@ another one takes over.
   compared again.
 - **Waiting is not zero.** While a list is missing, the service shows "Not compared yet". When the address of the lists is
   blocked, the screen names the address and links to the settings.
+- **A firewall that opens later needs no restart.** When no address of a list answers, the download is tried again every
+  15 minutes on the first day and then every hour. The settings show the next time and have a button to download at once.
 
 The same Console scans the repositories on their schedule. The other regular jobs have a lease of their own
 (`shared_work`): reports by mail, documents of repositories, the retention of conversations, sign-in logs, external exposure,
@@ -54,6 +56,8 @@ memory, so each Console loads them again right after the scheduled run.
 
 The inventory of FDAI says which images run. A background task in the Console reads the ones that it doesn't know yet, one after
 another. It asks once a day whether a tag points to a new image, and reads an image again after 30 days.
+A registry that can't be reached is asked again after 15 minutes, a missing permission is checked again after an hour, and any
+other failure is tried again after six hours.
 
 ## What counts as a package
 

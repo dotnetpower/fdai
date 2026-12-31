@@ -38,6 +38,11 @@ impl ScreenText {
         self.item && !self.lines.is_empty()
     }
 
+    /// The lines of the item from which the question was asked.
+    pub(super) fn item_lines(&self) -> &[String] {
+        if self.item { &self.lines } else { &[] }
+    }
+
     /// The beginning, for the model that chooses the records.
     pub(super) fn for_plan(&self) -> String {
         let text = self.lines.join("\n");

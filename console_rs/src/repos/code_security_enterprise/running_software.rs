@@ -26,6 +26,8 @@ const PLATFORMS: &str = "linux/amd64,linux/arm64,windows/amd64";
 const DAY_S: i64 = 86_400;
 /// A target that cannot be read is tried a few times a day.
 const RETRY_AFTER_S: i64 = 6 * 3_600;
+/// So many images of one registry in a row that cannot be reached, then the round goes on with the next registry.
+const SILENT_LIMIT: u32 = 3;
 /// The content behind a digest never changes. Reading it again brings what a newer analyzer finds.
 const READ_AGAIN_AFTER_S: i64 = 30 * DAY_S;
 const FORGET_AFTER_DAYS: u32 = 7;
@@ -116,6 +118,9 @@ pub(super) fn failure_code(reason: &str) -> &'static str {
         "isolation"
     } else if has(&["analyzer_not_installed"]) {
         "no_analyzer"
+    } else if has(&["failed to connect", "couldn't connect", "connection timed out", "connection timeout", "resolving timed out"]) {
+        // A firewall that drops the traffic lets the connection time out. That is no slow image.
+        "unreachable"
     } else if has(&["timeout", "timed out", "in time"]) {
         "timeout"
     } else if has(&["curl:", "did not answer", "connection"]) {
@@ -280,7 +285,7 @@ pub(super) struct Known {
     has_contents: bool,
     read_s: i64,
     tried_s: i64,
-    failed: bool,
+    failure: String,
     compared_with: String,
 }
 
@@ -294,14 +299,14 @@ impl Known {
             has_contents: true,
             read_s: 0,
             tried_s: 0,
-            failed: false,
+            failure: String::new(),
             compared_with: String::new(),
         }
     }
 }
 
 const KNOWN_SQL: &str = "SELECT target, repo_id, digest, contents <> '', COALESCE(EXTRACT(EPOCH FROM read_at)::bigint, 0), \
-     COALESCE(EXTRACT(EPOCH FROM tried_at)::bigint, 0), failure <> '', compared_with FROM code_security_software_inventory \
+     COALESCE(EXTRACT(EPOCH FROM tried_at)::bigint, 0), failure, compared_with FROM code_security_software_inventory \
      ORDER BY read_at NULLS FIRST, tried_at NULLS FIRST, target";
 
 async fn known(db: &DbHandle) -> Vec<Known> {
@@ -313,7 +318,7 @@ async fn known(db: &DbHandle) -> Vec<Known> {
         has_contents: cell_str(row, 3) == "t",
         read_s: cell_i64(row, 4).unwrap_or(0),
         tried_s: cell_i64(row, 5).unwrap_or(0),
-        failed: cell_str(row, 6) == "t",
+        failure: cell_str(row, 6),
         compared_with: cell_str(row, 7),
     };
     rows.rows.iter().map(row).collect()
@@ -327,8 +332,17 @@ enum Step {
     Read,
 }
 
+/// A network or a permission is often opened after the installation. Then the image is read soon, without a click.
+fn retry_after_s(failure: &str) -> i64 {
+    match failure {
+        "unreachable" | "registry_closed" => 900,
+        "no_permission" | "sign_in" => 3_600,
+        _ => RETRY_AFTER_S,
+    }
+}
+
 fn next_step(of: &Known, now_s: i64) -> Step {
-    if !of.target.starts_with("registry://") || (of.failed && now_s - of.tried_s < RETRY_AFTER_S) {
+    if !of.target.starts_with("registry://") || (!of.failure.is_empty() && now_s - of.tried_s < retry_after_s(&of.failure)) {
         return Step::Nothing;
     }
     let age = now_s - of.read_s;
@@ -374,17 +388,18 @@ async fn note_running(db: &DbHandle, running: &RunningImages) {
     }
 }
 
-async fn read_one(db: &DbHandle, repo_root: &Path, of: &Known, step: &Step) {
+/// Reads one image. The answer is the reason when that failed.
+async fn read_one(db: &DbHandle, repo_root: &Path, of: &Known, step: &Step) -> Option<&'static str> {
     let target = pg_quote_literal(&of.target);
     let unchanged = format!("UPDATE code_security_software_inventory SET tried_at = NOW(), failure = '' WHERE target = {target};");
     if *step == Step::AskDigest {
         match ask(repo_root, &["image-digest"], &of.target, PERSON_WAITS).await {
             Ok(digest) if digest == of.digest && !digest.is_empty() => {
                 write(db, &unchanged).await;
-                return;
+                return None;
             }
             Ok(_) => {}
-            Err(reason) => return note_failure(db, of, &reason).await,
+            Err(reason) => return Some(note_failure(db, of, &reason).await),
         }
     }
     // The same image under another name was read already.
@@ -397,7 +412,7 @@ async fn read_one(db: &DbHandle, repo_root: &Path, of: &Known, step: &Step) {
             again = compare_again_sql("compared_with"),
         );
         if db.execute_code_security_dml(&copy).await.is_ok_and(|done| !done.rows.is_empty()) {
-            return;
+            return None;
         }
     }
     match read_software(repo_root, &of.target, WORKER_WAITS).await {
@@ -410,12 +425,13 @@ async fn read_one(db: &DbHandle, repo_root: &Path, of: &Known, step: &Step) {
                 compare_again_sql("compared_with"),
             );
             write(db, &sql).await;
+            None
         }
-        Err(reason) => note_failure(db, of, &reason).await,
+        Err(reason) => Some(note_failure(db, of, &reason).await),
     }
 }
 
-async fn note_failure(db: &DbHandle, of: &Known, reason: &str) {
+async fn note_failure(db: &DbHandle, of: &Known, reason: &str) -> &'static str {
     let code = failure_code(reason);
     eprintln!("running software: an image was not read: {code}: {}", reason.replace(['\r', '\n'], " ").chars().take(300).collect::<String>());
     let sql = format!(
@@ -424,6 +440,7 @@ async fn note_failure(db: &DbHandle, of: &Known, reason: &str) {
         pg_quote_literal(&of.target)
     );
     write(db, &sql).await;
+    code
 }
 
 /// Compares one stored list with the lists of this Console, unless its result is better already.
@@ -469,10 +486,16 @@ pub(super) async fn check_running_software(db: &DbHandle, repo_root: &Path, last
         return;
     }
     let started = Instant::now();
+    let mut silent: HashMap<&str, u32> = HashMap::new();
     for of in &targets {
         let step = next_step(of, now_epoch_s());
-        if step != Step::Nothing {
-            read_one(db, repo_root, of, &step).await;
+        let host = registry_of(&of.target).map_or("", |(host, _)| host);
+        if step != Step::Nothing && silent.get(host).is_none_or(|times| *times < SILENT_LIMIT) {
+            if read_one(db, repo_root, of, &step).await == Some("unreachable") {
+                *silent.entry(host).or_default() += 1;
+            } else {
+                silent.remove(host);
+            }
         }
         if !works_here() || started.elapsed() > ROUND {
             break;
@@ -576,7 +599,7 @@ mod tests {
 
     const NOW: i64 = 1_798_243_200;
 
-    fn image(target: &str, read_s: i64, tried_s: i64, failed: bool) -> Known {
+    fn image(target: &str, read_s: i64, tried_s: i64, failure: &str) -> Known {
         Known {
             target: target.to_owned(),
             repo_id: String::new(),
@@ -584,7 +607,7 @@ mod tests {
             has_contents: read_s > 0,
             read_s,
             tried_s,
-            failed,
+            failure: failure.to_owned(),
             compared_with: String::new(),
         }
     }
@@ -592,15 +615,18 @@ mod tests {
     #[test]
     fn an_image_is_read_once_and_only_a_tag_is_asked_for_again() {
         let (tag, digest) = ("registry://reg.example/app:1", "registry://reg.example/app:1@sha256:00");
-        assert_eq!(next_step(&image(tag, 0, 0, false), NOW), Step::Read);
-        assert_eq!(next_step(&image(tag, NOW - 3_600, NOW - 3_600, false), NOW), Step::Nothing);
-        assert_eq!(next_step(&image(tag, NOW - 2 * DAY_S, NOW - 2 * DAY_S, false), NOW), Step::AskDigest);
-        assert_eq!(next_step(&image(tag, NOW - 2 * DAY_S, NOW - 3_600, false), NOW), Step::Nothing, "asked an hour ago");
-        assert_eq!(next_step(&image(digest, NOW - 2 * DAY_S, 0, false), NOW), Step::Nothing);
-        assert_eq!(next_step(&image(digest, NOW - 31 * DAY_S, 0, false), NOW), Step::Read);
-        assert_eq!(next_step(&image(tag, 0, NOW - 3_600, true), NOW), Step::Nothing, "just failed");
-        assert_eq!(next_step(&image(tag, 0, NOW - 7 * 3_600, true), NOW), Step::Read);
-        assert_eq!(next_step(&image("resource:///subscriptions/a", 0, 0, false), NOW), Step::Nothing);
+        assert_eq!(next_step(&image(tag, 0, 0, ""), NOW), Step::Read);
+        assert_eq!(next_step(&image(tag, NOW - 3_600, NOW - 3_600, ""), NOW), Step::Nothing);
+        assert_eq!(next_step(&image(tag, NOW - 2 * DAY_S, NOW - 2 * DAY_S, ""), NOW), Step::AskDigest);
+        assert_eq!(next_step(&image(tag, NOW - 2 * DAY_S, NOW - 3_600, ""), NOW), Step::Nothing, "asked an hour ago");
+        assert_eq!(next_step(&image(digest, NOW - 2 * DAY_S, 0, ""), NOW), Step::Nothing);
+        assert_eq!(next_step(&image(digest, NOW - 31 * DAY_S, 0, ""), NOW), Step::Read);
+        assert_eq!(next_step(&image(tag, 0, NOW - 3_600, "not_readable"), NOW), Step::Nothing, "just failed");
+        assert_eq!(next_step(&image(tag, 0, NOW - 3_600, "no_permission"), NOW), Step::Read, "the role may be there now");
+        assert_eq!(next_step(&image(tag, 0, NOW - 600, "unreachable"), NOW), Step::Nothing);
+        assert_eq!(next_step(&image(tag, 0, NOW - 900, "unreachable"), NOW), Step::Read, "the firewall may be open now");
+        assert_eq!(next_step(&image(tag, 0, NOW - 7 * 3_600, "not_readable"), NOW), Step::Read);
+        assert_eq!(next_step(&image("resource:///subscriptions/a", 0, 0, ""), NOW), Step::Nothing);
     }
 
     #[test]
@@ -629,6 +655,10 @@ mod tests {
             ("registry_http_failed:curl: (22) The requested URL returned error: 404", "not_found"),
             ("registry_http_failed:curl: (7) Failed to connect: Connection refused", "unreachable"),
             ("registry_http_failed:curl: (6) Could not resolve host: a", "unreachable"),
+            ("registry_http_failed:curl: (28) Failed to connect to a port 443 after 10001 ms: Timeout was reached", "unreachable"),
+            ("registry_http_failed:curl: (28) Connection timed out after 10001 milliseconds", "unreachable"),
+            ("registry_http_failed:curl: (28) Connection timeout after 15001 ms", "unreachable"),
+            ("registry_http_failed:curl: (28) Operation timed out after 300000 milliseconds with 5 bytes received", "timeout"),
             ("image_scan_timeout", "timeout"),
             ("the image reader is not isolated: x", "isolation"),
             ("registry_response_exceeds_max_bytes:9", "too_large"),
