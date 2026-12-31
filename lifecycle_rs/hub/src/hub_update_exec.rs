@@ -50,7 +50,7 @@ pub const EMBEDDED_DATABASE_UPDATE_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/database-update.sh");
 
 /// The database job of an update and the way back; sourced as `lib/update-database-job.sh`.
-const EMBEDDED_DATABASE_JOB_LIB: &str =
+pub const EMBEDDED_DATABASE_JOB_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/update-database-job.sh");
 /// Going back to the stored data from before an update; sourced as `lib/update-return.sh`.
 const EMBEDDED_RETURN_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/update-return.sh");
