@@ -8,7 +8,7 @@
 //! beside the Hub state, in the same format as the files of an installation, so one renderer explains both.
 //! Secrets are removed. Names and addresses stay, because an engineer needs them.
 
-use crate::hub_azure_update_return::{collect_return, is_return_line};
+use crate::hub_azure_update_return::is_return_line;
 use crate::hub_azure_update::AzureDirectUpdateJob;
 use crate::hub_azure_update_edition::EDITION_PREFIX;
 use crate::hub_bootstrap_exec::redact_log_secrets;
@@ -67,12 +67,13 @@ pub fn is_machine_line(line: &str) -> bool {
 /// the change of the database came.
 pub fn collect_database(job: &mut AzureDirectUpdateJob, line: &str) {
     let line = line.trim();
-    collect_return(job, line);
     if let Some(raw) = line.strip_prefix(DATABASE_PREFIX) {
         if raw.len() > MAX_DATABASE_REPORT_BYTES {
             return;
         }
-        if let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
+        if let Ok(mut value @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
+            // The return point carries the same counts.
+            value.as_object_mut().map(|fields| fields.remove("records"));
             job.database = Some(value);
         }
     } else if let Some(raw) = line.strip_prefix(PULL_PREFIX).filter(|raw| raw.len() <= MAX_DATABASE_REPORT_BYTES) {

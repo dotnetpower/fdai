@@ -15,7 +15,7 @@ use crate::hub_azure_update_progress::{
 pub use crate::hub_azure_update_lock::{acquire_update_lock, finish_update_lock, renew_update_lock, UPDATE_LOCK_TTL_SECS};
 use crate::hub_azure_update_edition::{edition_id, edition_of_app, AzureUpdateEdition};
 use crate::hub_azure_update_report::{collect_database, collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
-use crate::hub_azure_update_return::{return_points, AzureUpdateGoBack};
+use crate::hub_azure_update_return::{collect_return, return_points, AzureUpdateGoBack};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
 use crate::hub_bootstrap_validation::{
     validate_azure_resource_group, validate_azure_subscription_id, validate_release_channel,
@@ -786,6 +786,7 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
         apply_stage_line(job, trimmed, &now);
         collect_manual_change(&mut job.manual_changes, trimmed);
         collect_database(job, trimmed);
+        collect_return(job, raw_line.trim());
         if let Some(edition) = AzureUpdateEdition::from_line(trimmed) {
             job.edition = Some(edition);
         }

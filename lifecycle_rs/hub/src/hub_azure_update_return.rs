@@ -7,6 +7,7 @@
 //! newest one of each installation, also after the Hub started again.
 
 use crate::hub_azure_update::AzureDirectUpdateJob;
+use crate::hub_bootstrap_exec::redact_log_secrets;
 use crate::hub_state::HubError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -63,13 +64,25 @@ pub fn is_return_line(line: &str) -> bool {
     line.starts_with(RETURN_POINT_PREFIX) || line.starts_with(RETURN_PREFIX)
 }
 
-/// Keeps the return point that an update made, and the result of going back.
+/// Removes secrets from texts. The counts of a table such as `standing_authorization_audit` stay numbers, which a
+/// removal over the whole line would take for the value of a secret.
+fn without_secrets(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact_log_secrets(&text)),
+        Value::Array(items) => Value::Array(items.into_iter().map(without_secrets).collect()),
+        Value::Object(fields) => Value::Object(fields.into_iter().map(|(key, item)| (key, without_secrets(item))).collect()),
+        other => other,
+    }
+}
+
+/// Keeps the return point that an update made, and the result of going back. `line` is what the script wrote.
 pub fn collect_return(job: &mut AzureDirectUpdateJob, line: &str) {
     let object = |raw: &str| {
         (raw.len() <= MAX_REPORT_BYTES)
             .then(|| serde_json::from_str::<Value>(raw).ok())
             .flatten()
             .filter(Value::is_object)
+            .map(without_secrets)
     };
     if let Some(raw) = line.strip_prefix(RETURN_POINT_PREFIX) {
         job.return_point = object(raw);
