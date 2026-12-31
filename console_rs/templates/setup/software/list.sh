@@ -1,6 +1,6 @@
 # FDAI software list. Reads names and versions of installed software and prints them.
 # It changes no file and no setting, starts no program of this machine that it looks at, and opens no connection.
-# ROOT is the folder to look at, or empty for the whole machine.
+# ROOT is the folder to look at, or empty for the whole machine. AT is where the copied disk of a machine is, or empty.
 
 # Copyright (c) 2026 FDAI contributors
 # SPDX-License-Identifier: BUSL-1.1
@@ -9,17 +9,30 @@ export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
 renice -n 19 -p $$ >/dev/null 2>&1; ionice -c 3 -p $$ >/dev/null 2>&1
 T=$(printf '\t')
 say() { printf '%s' "$1"; shift; for v in "$@"; do printf '\t%s' "$(printf '%s' "$v" | tr -d '\000-\037')"; done; printf '\n'; }
-release() { sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n 1 | tr -d "\"'"; }
+release() { sed -n "s/^$1=//p" "$AT/etc/os-release" 2>/dev/null | head -n 1 | tr -d "\"'"; }
 packages() {
-  if [ -s /var/lib/dpkg/status ]; then
+  if [ -s "$AT/var/lib/dpkg/status" ]; then
     awk 'function out() { if (p != "" && v != "" && ok) { split(s, a, " "); n = a[1] == "" ? p : a[1]; w = a[2]; gsub(/[()]/, "", w); print "deb\t" n "\t" (w == "" ? v : w) } p = s = v = ""; ok = 0 }
-      /^Package: / { p = $2 } /^Status: / { ok = $4 == "installed" } /^Version: / { v = $2 } /^Source: / { s = substr($0, 9) } /^$/ { out() } END { out() }' /var/lib/dpkg/status | sort -u
+      /^Package: / { p = $2 } /^Status: / { ok = $4 == "installed" } /^Version: / { v = $2 } /^Source: / { s = substr($0, 9) } /^$/ { out() } END { out() }' "$AT/var/lib/dpkg/status" | sort -u
   elif command -v rpm >/dev/null 2>&1; then
-    rpm -qa --qf 'rpm\t%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{SOURCERPM}\n' 2>/dev/null | grep -v "^rpm${T}gpg-pubkey" | sed 's/(none)://' | sort -u
-  elif [ -s /lib/apk/db/installed ]; then
-    awk '/^P:/ { p = substr($0, 3) } /^V:/ { v = substr($0, 3) } /^$/ { if (p != "") print "apk\t" p "\t" v; p = "" }' /lib/apk/db/installed | sort -u
+    rpm $DB -qa --qf 'rpm\t%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{SOURCERPM}\n' 2>/dev/null | grep -v "^rpm${T}gpg-pubkey" | sed 's/(none)://' | sort -u | awk '{ print } END { if (!NR) print "cut\tos_packages_unread" }'
+  elif [ -s "$AT/lib/apk/db/installed" ]; then
+    awk '/^P:/ { p = substr($0, 3) } /^V:/ { v = substr($0, 3) } /^$/ { if (p != "") print "apk\t" p "\t" v; p = "" }' "$AT/lib/apk/db/installed" | sort -u
   else
     say cut os_packages_unread
+  fi
+}
+# The kernel that runs now. An installed newer one protects nobody before the next start.
+kernel() {
+  k=${K:-$(uname -r)}
+  if [ -s "$AT/var/lib/dpkg/status" ]; then
+    awk -v k="$k" 'function out() { if ((p == "linux-image-" k || p == "linux-image-unsigned-" k) && ok) { split(s, a, " "); w = a[2]; gsub(/[()]/, "", w); print "kern\t" (a[1] == "" ? p : a[1]) "\t" (w == "" ? v : w); found = 1; exit } p = s = v = ""; ok = 0 }
+      /^Package: / { p = $2 } /^Status: / { ok = $4 == "installed" } /^Version: / { v = $2 } /^Source: / { s = substr($0, 9) } /^$/ { out() } END { if (!found) { out(); if (!found) print "cut\tkernel_unread\t" k } }' "$AT/var/lib/dpkg/status"
+  elif command -v rpm >/dev/null 2>&1; then
+    for f in "/boot/vmlinuz-$k" "/lib/modules/$k/vmlinuz"; do rpm -qf --qf 'kern\t%{NAME}\t%{VERSION}-%{RELEASE}\n' "$f" 2>/dev/null | grep "^kern$T" | sed 's/-core\t/\t/' && return; done
+    say cut kernel_unread "$k"
+  else
+    say cut kernel_unread "$k"
   fi
 }
 # Which programs run, and which .NET runtime they have loaded. Of the arguments only the program file is named.
@@ -82,12 +95,12 @@ for f in sys.stdin.read().splitlines():
 }
 files() {
   places | while IFS= read -r from; do
-    find "$from" -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /snap -o -path /var/lib/docker -o -path /var/lib/containerd -o -path /var/lib/containers -o -path /var/lib/kubelet -o -name .git -o -path '/usr/lib/python3/dist-packages' -o -path /usr/share/java -o -path /usr/share/maven-repo -o -path /usr/share/nodejs -o -path '/var/lib/waagent/Microsoft.CPlat.Core.RunCommand*' \) -prune -o \
+    find "$from" -xdev \( -path "$AT/proc" -o -path "$AT/sys" -o -path "$AT/dev" -o -path "$AT/snap" -o -path "$AT/var/lib/docker" -o -path "$AT/var/lib/containerd" -o -path "$AT/var/lib/containers" -o -path "$AT/var/lib/kubelet" -o -name .git -o -path "$AT/usr/lib/python3/dist-packages" -o -path "$AT/usr/share/java" -o -path "$AT/usr/share/maven-repo" -o -path "$AT/usr/share/nodejs" -o -path "$AT/var/lib/waagent/Microsoft.CPlat.Core.RunCommand*" \) -prune -o \
       \( -type d -path '*/shared/Microsoft.*.App/[0-9]*' ! -path '*/shared/Microsoft.*.App/*/*' -printf 'rt\t%p\n' \) -o \
       -type f \( -name '*.deps.json' ! -path '*/shared/Microsoft.*' ! -path '*/dotnet/sdk/*' -printf 'net\t%p\n' -o -name '*.runtimeconfig.json' ! -path '*/dotnet/sdk/*' -printf 'fw\t%p\n' \
         -o -path '*/node_modules/*' -name package.json -printf 'npm\t%p\n' -o -path '*.dist-info/METADATA' -printf 'py\t%p\n' -o -path '*.egg-info/PKG-INFO' -printf 'py\t%p\n' \
         -o -name '*.[jw]ar' -printf 'jar\t%p\n' -o -name '*.gemspec' -path '*/specifications/*' -printf 'gem\t%p\n' \
-        -o -perm /111 -size +900k ! -path '/usr/bin/*' ! -path '/usr/sbin/*' ! -path '/usr/lib/*' ! -path '/usr/libexec/*' ! -name '*.so*' ! -name '*.dll' -printf 'bin\t%p\n' \) 2>/dev/null
+        -o -perm /111 -size +900k ! -path "$AT/usr/bin/*" ! -path "$AT/usr/sbin/*" ! -path "$AT/usr/lib/*" ! -path "$AT/usr/libexec/*" ! -name '*.so*' ! -name '*.dll' -printf 'bin\t%p\n' \) 2>/dev/null
   done | sort -u > "$KEEP.files"
   while IFS="$T" read -r kind f; do
     case "$kind" in
@@ -106,11 +119,12 @@ files() {
 list() {
   say v 1
   if [ -z "$ROOT" ]; then
-    say os "$(release ID)" "$(release VERSION_ID)" "linux/$(uname -m)" "$(release PRETTY_NAME)"
+    say os "$(release ID)" "$(release VERSION_ID)" "linux/${M:-$(uname -m)}" "$(release PRETTY_NAME)"
     running > "$KEEP.run"
     inside=$(grep -c '^inside$' "$KEEP.run"); [ "$inside" -gt 0 ] && say cut containers_inside "$inside"
     grep -v '^inside$' "$KEEP.run"; rm -f "$KEEP.run"
     packages
+    kernel
   else
     # A web app runs in another container than this one. Its log may name the image.
     say os "" "" "linux/$(uname -m)" ""

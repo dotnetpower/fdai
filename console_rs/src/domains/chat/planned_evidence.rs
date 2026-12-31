@@ -380,6 +380,7 @@ pub(super) async fn plan_and_read(
     change_judgment::judge_every_order(&mut planned.plan);
     let firewall_order = waf_orders::claim(&mut planned.plan, &req.raw_prompt);
     waf_orders::bind_numbers(&mut planned.plan, &req.raw_prompt);
+    name_packages(state, &mut planned.plan, &req.raw_prompt).await;
     let asked_right = if firewall_order { Some(planned.plan.order.action.clone()) } else { waf_orders::asked_right(&mut planned.plan) };
     // How the question was read is shown while the records are still being read.
     if let Some(tx) = progress {
@@ -526,6 +527,18 @@ pub(super) async fn plan_and_read(
     }
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)
+}
+
+/// The model sometimes leaves out the package that a question names. Then the lookup counts every
+/// vulnerability, and the answer says that no service uses the package.
+async fn name_packages(state: &AppState, plan: &mut EvidencePlan, question: &str) {
+    if !plan.lookups.iter().any(|l| l.source == "vulnerability" && l.names.is_empty()) {
+        return;
+    }
+    let packages = crate::repos::code_security_enterprise::packages_in_question(&state.db, question).await;
+    for lookup in plan.lookups.iter_mut().filter(|l| l.source == "vulnerability" && l.names.is_empty()) {
+        lookup.names.clone_from(&packages);
+    }
 }
 
 /// The records for a question with an attached document. No model plans it, because the planner does not

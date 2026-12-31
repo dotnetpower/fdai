@@ -21,11 +21,13 @@ use crate::lockfiles::LockedDependency;
 use crate::version::{compare_ecosystem_versions, normalize_package_name, Ecosystem};
 
 mod index_build;
+pub mod rpm_lists;
 mod ubuntu_list;
+pub mod windows_list;
 mod zip_reader;
-pub use index_build::build_sharded_osv_index;
+pub use index_build::{build_index_with_windows, build_sharded_osv_index};
 use index_build::collect_db_files;
-pub use ubuntu_list::shrink_ubuntu_archive;
+pub use ubuntu_list::{is_kernel_package, shrink_ubuntu_archive};
 use zip_reader::for_each_json_in_zip;
 
 const MAX_SINGLE_ENTRY_BYTES: usize = 2 * 1024 * 1024;
@@ -228,6 +230,9 @@ pub struct CompactAdvisory {
     pub ranges: Vec<VersionRangeEvent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exact_versions: Vec<String>,
+    /// Fixes for machines that stay on an older minor release of Red Hat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub staying_fixes: Vec<String>,
 }
 
 fn normalize_osv_release_qualifier(eco_str: &str) -> Option<String> {
@@ -280,6 +285,9 @@ pub struct CompactOsvIndexMeta {
     /// Per-shard SHA-256 hex digests keyed by shard filename (`osv-index-<eco>.json`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shard_sha256: BTreeMap<String, String>,
+    /// The day up to which the updates of Windows are known. A network that blocks Microsoft keeps an older list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_as_of: Option<String>,
 }
 
 /// Canonical filename for a per-ecosystem sharded OSV index (`osv-index-npm.json`, etc.).
@@ -300,8 +308,12 @@ pub fn ecosystem_index_filename(eco: Ecosystem) -> String {
         Ecosystem::Alpine => "alpine",
         Ecosystem::Debian => "debian",
         Ecosystem::Ubuntu => "ubuntu",
-        Ecosystem::RedHat => "redhat",
+        // Earlier versions look for `redhat`. They compare these updates incompletely and say nothing about it, so
+        // they must keep reporting that they have no list.
+        Ecosystem::RedHat => "redhat-updates",
+        Ecosystem::Suse => "suse",
         Ecosystem::AzureLinux => "azurelinux",
+        Ecosystem::Windows => "windows",
     };
     format!("osv-index-{slug}.json")
 }
@@ -597,6 +609,10 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
         let Some(ecosystem) = Ecosystem::from_osv_name(eco_str) else {
             continue;
         };
+        // One update of these systems removes many vulnerabilities, and `rpm_lists` reads them.
+        if rpm_lists::is_rpm_family(ecosystem) {
+            continue;
+        }
         let eco_release = normalize_osv_release_qualifier(eco_str);
         if ecosystem == Ecosystem::Ubuntu && eco_release.is_none() {
             continue;
@@ -605,7 +621,7 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
             continue;
         };
         let norm_pkg = normalize_package_name(ecosystem, pkg_name);
-        if norm_pkg.is_empty() || (ecosystem == Ecosystem::Ubuntu && ubuntu_list::is_kernel_package(&norm_pkg)) {
+        if norm_pkg.is_empty() || (ecosystem == Ecosystem::Ubuntu && ubuntu_list::is_kernel_package(&norm_pkg) && !ubuntu_list::keeps_kernel(&norm_pkg, eco_release.as_deref())) {
             continue;
         }
         let entry = grouped.entry((ecosystem, eco_release, norm_pkg)).or_default();
@@ -687,6 +703,7 @@ pub fn parse_osv_advisory_json(raw: &[u8]) -> Vec<CompactAdvisory> {
             unmaintained,
             ranges,
             exact_versions: vers.into_iter().collect(),
+            staying_fixes: Vec::new(),
         })
         .collect()
 }
@@ -698,6 +715,9 @@ pub fn match_advisory_version(
     adv: &CompactAdvisory,
     installed_version: &str,
 ) -> Option<Option<String>> {
+    if rpm_lists::is_rpm_family(adv.ecosystem) {
+        return rpm_lists::missing_fix(adv, installed_version).map(Some);
+    }
     let mut affected = false;
     let mut best_fix: Option<String> = None;
 
@@ -738,6 +758,9 @@ pub fn match_advisory_version(
         affected = true;
     }
 
+    if affected && adv.ecosystem == Ecosystem::Windows {
+        return Some(windows_list::next_full_fix(adv, installed_version).or(best_fix));
+    }
     if affected {
         Some(best_fix)
     } else {
@@ -756,6 +779,7 @@ pub struct LoadedOsvDb {
     pub index_sha256_verified: bool,
     /// Releases of a distribution that the list does not know, although it knows the distribution.
     pub unlisted_releases: Vec<(Ecosystem, String)>,
+    pub windows_as_of: Option<String>,
 }
 
 /// `3.0` of an image is `3` of the list, and `12` is `12.5`.
@@ -1114,6 +1138,7 @@ pub fn load_or_match_offline_db_with_releases(
                         .collect();
                     return Ok(LoadedOsvDb {
                         unlisted_releases,
+                        windows_as_of: idx_meta.windows_as_of,
                         advisories_by_package: filtered,
                         ecosystems: idx_meta.ecosystems,
                         scanned_count: idx_meta.total_advisories,
@@ -1140,6 +1165,7 @@ pub fn load_or_match_offline_db_with_releases(
                 corrupted_shards: Vec::new(),
                 index_sha256_verified: false,
                 unlisted_releases: Vec::new(),
+                windows_as_of: None,
             });
         }
     }
@@ -1206,6 +1232,7 @@ pub fn load_or_match_offline_db_with_releases(
         corrupted_shards: Vec::new(),
         index_sha256_verified: false,
         unlisted_releases: Vec::new(),
+                windows_as_of: None,
     })
 }
 
@@ -1216,6 +1243,26 @@ pub fn match_dependency_advisories(
     db: &BTreeMap<String, Vec<CompactAdvisory>>,
 ) -> Vec<AdvisoryMatch> {
     match_dependency_advisories_with_release(dep, db, None)
+}
+
+/// Whether the lists name this package at all for this release.
+#[must_use]
+pub fn package_is_listed(dep: &LockedDependency, db: &BTreeMap<String, Vec<CompactAdvisory>>, os_release: Option<&str>) -> bool {
+    entries_of(dep, db, os_release).next().is_some()
+}
+
+/// The vulnerabilities that the lists name for this package and release, for any version.
+#[must_use]
+pub fn named_vulnerabilities(dep: &LockedDependency, db: &BTreeMap<String, Vec<CompactAdvisory>>, os_release: Option<&str>) -> BTreeSet<String> {
+    entries_of(dep, db, os_release).filter_map(|adv| extract_canonical_cve(&adv.id, &adv.aliases)).collect()
+}
+
+fn entries_of<'a>(dep: &LockedDependency, db: &'a BTreeMap<String, Vec<CompactAdvisory>>, os_release: Option<&str>) -> impl Iterator<Item = &'a CompactAdvisory> {
+    let want = os_release.map(plain_release).filter(|s| !s.is_empty());
+    db.get(&pkg_index_key(dep.ecosystem, &dep.normalized_name)).into_iter().flatten().filter(move |adv| match (&want, &adv.ecosystem_release) {
+        (Some(want), Some(release)) => same_release(release, want),
+        _ => true,
+    })
 }
 
 /// Evaluates all advisories for a single `LockedDependency`, optionally filtering OS-scoped
@@ -1369,6 +1416,7 @@ mod tests {
                     last_affected: None,
                 }],
                 exact_versions: Vec::new(),
+                staying_fixes: vec![],
             }],
         );
         let idx = CompactOsvIndex {
@@ -1426,6 +1474,7 @@ mod tests {
                         last_affected: None,
                     }],
                     exact_versions: Vec::new(),
+                    staying_fixes: vec![],
                 }],
             );
         }
@@ -1480,6 +1529,7 @@ mod tests {
                         last_affected: None,
                     }],
                     exact_versions: Vec::new(),
+                    staying_fixes: vec![],
                 }],
             );
         }

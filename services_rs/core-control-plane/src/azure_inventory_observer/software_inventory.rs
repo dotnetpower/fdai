@@ -10,6 +10,7 @@ use super::*;
 
 const KEY: &str = "azure_inventory:software";
 const REGISTRY_IMAGES_KEY: &str = "runtime:cloud-registry-images:v1";
+const SCALE_SET_KEY: &str = "runtime:scale-set-instances:v1";
 const READ_EVERY_MS: i64 = 60 * 60 * 1_000;
 const MAX_ITEMS: usize = 5_000;
 const MAX_IMAGE_FINDINGS: usize = 50_000;
@@ -24,6 +25,52 @@ const SOFTWARE_KQL: &str = concat!(
     "| summarize items = make_list(item, 1000), found = count() ",
     "by machine, system = tostring(properties.osPlatform), part = hash(item, 16)"
 );
+
+/// The instances of a uniform scale set are no resources of their own. The machines of a flexible one are.
+const SCALE_SET_KQL: &str = concat!(
+    "computeresources ",
+    "| where type =~ 'microsoft.compute/virtualmachinescalesets/virtualmachines' ",
+    "| project id = tolower(id), state = tolower(tostring(properties.extended.instanceView.powerState.code))"
+);
+
+/// `{set: {instance: runs}}`. An instance without a known state counts as running, so that it stays visible.
+fn scale_sets(rows: &[Value]) -> BTreeMap<String, BTreeMap<String, bool>> {
+    let mut found: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
+    for row in rows {
+        let Some((set, number)) = row["id"].as_str().and_then(|id| id.rsplit_once("/virtualmachines/")) else { continue };
+        if set.starts_with("/subscriptions/") && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+            let state = row["state"].as_str().unwrap_or("");
+            found.entry(to_neutral_id(set)).or_default().insert(number.to_owned(), state.is_empty() || state.ends_with("/running"));
+        }
+    }
+    found
+}
+
+/// Keeps which instances each scale set has, about once an hour. An incomplete answer changes nothing.
+pub(super) async fn store_scale_sets(dsn: Option<&str>, arm_base: &str, token: &str, subscriptions: &[String], read: &BTreeSet<String>) -> Result<(), String> {
+    let Some(dsn) = dsn else {
+        return Ok(());
+    };
+    let cfg = PgConnectionConfig::from_dsn(dsn)?;
+    let now_ms = current_unix_ms();
+    let known = PgWireClient::query_once(&cfg, &format!("SELECT value::text FROM state_kv WHERE key = '{SCALE_SET_KEY}'")).await?;
+    let known: Value = known.rows.first().and_then(|row| serde_json::from_str(row.first()?.as_deref()?).ok()).unwrap_or_default();
+    if known["read_ms"].as_i64().is_some_and(|last| last + READ_EVERY_MS > now_ms) {
+        return Ok(());
+    }
+    let answer = query_arg_paginated(arm_base, token, subscriptions, SCALE_SET_KQL).await?;
+    if !answer.complete {
+        return Err(String::from("the list of scale set instances is incomplete"));
+    }
+    let mut sets = json!(scale_sets(&answer.rows));
+    // A subscription that could not be read keeps what was known.
+    for (id, instances) in known["sets"].as_object().into_iter().flatten() {
+        if id.split('/').next().is_some_and(|scope| !read.contains(scope)) {
+            sets[id] = instances.clone();
+        }
+    }
+    PgWireClient::query_once(&cfg, &upsert(SCALE_SET_KEY, &json!({ "read_ms": now_ms, "sets": sets }))).await.map(|_| ())
+}
 
 /// The software of each machine, and the machines of which Azure did not return all of it.
 fn machines(rows: &[Value]) -> BTreeMap<String, Value> {
@@ -143,6 +190,20 @@ mod tests {
     }
 
     #[test]
+    fn the_instances_of_a_scale_set_are_kept_with_their_state() {
+        let set = "/subscriptions/sub-1/resourcegroups/rg-1/providers/microsoft.compute/virtualmachinescalesets/set-1";
+        let row = |rest: &str, state: &str| json!({ "id": format!("{set}{rest}"), "state": state });
+        let found = scale_sets(&[
+            row("/virtualmachines/0", "powerstate/running"),
+            row("/virtualmachines/7", "powerstate/deallocated"),
+            row("/virtualmachines/8", ""),
+            row("/virtualmachines/x'y", "powerstate/running"),
+            row("", "powerstate/running"),
+        ]);
+        assert_eq!(json!(found), json!({ to_neutral_id(set): { "0": true, "7": false, "8": true } }));
+    }
+
+    #[test]
     fn a_registry_finding_keeps_its_image_and_package() {
         let digest = format!("sha256:{}", "a".repeat(64));
         let row = json!({ "properties": { "id": "CVE-2026-0001", "status": { "code": "Unhealthy", "severity": "High" }, "additionalData": {
@@ -152,5 +213,44 @@ mod tests {
         let found = registry_images(&[row, json!({ "properties": { "id": "CVE-2026-0002", "additionalData": {} } })]);
         assert_eq!(found, [json!({ "image": format!("reg.azurecr.io/shop/web:1@{digest}"), "cve": "CVE-2026-0001", "severity": "high",
             "package": "openssl", "version": "3.0.1", "fixed": "3.0.2" })]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_instances_are_stored_and_an_incomplete_answer_changes_nothing() {
+        super::super::cycle_lock::pg_tests::with_temp_database(|db| async move {
+            let answer = |number: &str, truncated: &str| {
+                let id = format!("/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.compute/virtualmachinescalesets/set-1/virtualmachines/{number}");
+                json!({ "data": [{ "id": id, "state": "powerstate/running" }], "resultTruncated": truncated }).to_string()
+            };
+            let serve = |body: String| async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+                let base = format!("http://{}", listener.local_addr().expect("address"));
+                let app = fdai_http_runtime::axum::Router::new().fallback(move || std::future::ready(body.clone()));
+                tokio::spawn(async move { fdai_http_runtime::axum::serve(listener, app).await });
+                base
+            };
+            let sql = |statement: String| {
+                let config = db.config.clone();
+                async move { PgWireClient::query_once(&config, &statement).await.expect("query").rows.into_iter().next().and_then(|row| row.into_iter().next().flatten()).unwrap_or_default() }
+            };
+            let sets = || sql(format!("SELECT (value->'sets')::text FROM state_kv WHERE key = '{SCALE_SET_KEY}'"));
+            let scope = to_neutral_id("/subscriptions/sub-1/x").split('/').next().expect("scope").to_owned();
+            let (subscriptions, read) = ([String::from("sub-1")], BTreeSet::from([scope]));
+            let store = |base: String| { let (dsn, subscriptions, read) = (&db.dsn, &subscriptions, &read); async move { store_scale_sets(Some(dsn), &base, "token", subscriptions, read).await } };
+
+            store(serve(answer("0", "false")).await).await.expect("stored");
+            let first = sets().await;
+            assert!(first.contains(r#"{"0": true}"#), "{first}");
+            store(serve(answer("1", "false")).await).await.expect("within the hour nothing is asked");
+            assert_eq!(sets().await, first);
+            sql(format!("UPDATE state_kv SET value = jsonb_set(value, '{{read_ms}}', '0') WHERE key = '{SCALE_SET_KEY}'")).await;
+            assert!(store(serve(answer("1", "true")).await).await.is_err());
+            assert_eq!(sets().await, first, "an incomplete answer");
+            store(serve(answer("1", "false")).await).await.expect("stored");
+            assert!(sets().await.contains(r#"{"1": true}"#), "instance 0 is gone");
+            Ok(())
+        })
+        .await;
     }
 }

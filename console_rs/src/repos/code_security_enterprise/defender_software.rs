@@ -28,11 +28,11 @@ fn ubuntu_release(item: &str) -> Option<&str> {
 /// The name and version of the operating system, as `/etc/os-release` has them. Without the agent of Azure
 /// the packages themselves tell the release: `3.0.2-0ubuntu0.22.04.1`.
 fn system_of(name: &str, version: &str, offer: &str, items: &[&str]) -> (String, String) {
-    const KNOWN: [(&str, &str); 7] = [("ubuntu", "ubuntu"), ("debian", "debian"), ("red hat", "rhel"), ("rhel", "rhel"), ("azure linux", "azurelinux"), ("azurelinux", "azurelinux"), ("mariner", "mariner")];
+    const KNOWN: [(&str, &str); 10] = [("rocky", "rocky"), ("almalinux", "almalinux"), ("suse", "sles"), ("ubuntu", "ubuntu"), ("debian", "debian"), ("red hat", "rhel"), ("rhel", "rhel"), ("azure linux", "azurelinux"), ("azurelinux", "azurelinux"), ("mariner", "mariner")];
     let known = |text: &str| KNOWN.iter().find(|(word, _)| text.to_ascii_lowercase().contains(word)).map(|(_, id)| *id);
     let vendor = || {
         let vendors: Vec<&str> = items.iter().filter_map(|item| known(&item.split('|').next()?.replace('_', " "))).collect();
-        ["ubuntu", "debian", "rhel", "azurelinux", "mariner"].into_iter().max_by_key(|id| vendors.iter().filter(|v| *v == id).count()).filter(|id| vendors.contains(id))
+        ["ubuntu", "debian", "rhel", "rocky", "almalinux", "sles", "azurelinux", "mariner"].into_iter().max_by_key(|id| vendors.iter().filter(|v| *v == id).count()).filter(|id| vendors.contains(id))
     };
     let Some(id) = known(name).or_else(|| known(offer)).or_else(vendor) else { return (name.to_ascii_lowercase(), version.to_owned()) };
     if !version.is_empty() || id != "ubuntu" {

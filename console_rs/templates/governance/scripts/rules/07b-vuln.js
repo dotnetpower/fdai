@@ -180,7 +180,9 @@
     const COMMAND = { pip: (o) => `pip install --upgrade "${o.name}${o.to ? `>=${o.to}` : ""}"`, "Node.js": (o) => `npm update ${o.name}` };
     COMMAND.Python = COMMAND.pip;
     const FILE_COMMAND = [[/go\.mod$/, "go get -u ./... && go mod tidy"], [/Cargo\.lock$/, "cargo update"], [/package-lock\.json$/, "npm audit fix"]];
-    const commandOf = (o) => (o.at.kind === "machine" ? (o.kind === "base" && /^(ubuntu|debian)$/i.test(o.ecosystem) ? "sudo apt-get update && sudo apt-get upgrade" : "") : o.kind === "base" ? "docker build --pull ." : o.kind === "file" ? FILE_COMMAND.find(([re]) => re.test(o.name))?.[1] : /^[@\w][\w./-]*$/.test(o.name) && /^[\w.+-]*$/.test(o.to) ? COMMAND[o.ecosystem]?.(o) : "");
+    const APT = "sudo apt-get update && sudo apt-get upgrade";
+    const OS_COMMAND = { ubuntu: APT, debian: APT, rpm: "sudo dnf upgrade", azurelinux: "sudo dnf upgrade", suse: "sudo zypper patch" };
+    const commandOf = (o) => (o.at.kind === "machine" ? (o.kind === "base" ? OS_COMMAND[String(o.ecosystem).toLowerCase()] || "" : "") : o.kind === "base" ? "docker build --pull ." : o.kind === "file" ? FILE_COMMAND.find(([re]) => re.test(o.name))?.[1] : /^[@\w][\w./-]*$/.test(o.name) && /^[\w.+-]*$/.test(o.to) ? COMMAND[o.ecosystem]?.(o) : "");
     const DEFENDER = "https://portal.azure.com/#view/Microsoft_Azure_Security/SecurityMenuBlade/~/5";
     const defenderLink = () => `<div class="rx-act"><a class="rx-btn is-main" href="${DEFENDER}" target="_blank" rel="noopener">${T("Defender 권장 사항 열기", "Open Defender recommendations")}</a></div>`;
     const cveLink = (id) => (/^CVE-/.test(id) ? `<button type="button" class="rx-link" data-cve="${esc(id)}">${esc(id)}</button>` : outside(/^GHSA-/.test(id) ? `https://github.com/advisories/${encodeURIComponent(id)}` : /^RUSTSEC-/.test(id) ? `https://rustsec.org/advisories/${encodeURIComponent(id)}.html` : /^GO-/.test(id) ? `https://pkg.go.dev/vuln/${encodeURIComponent(id)}` : `https://osv.dev/vulnerability/${encodeURIComponent(id)}`, esc(id)));

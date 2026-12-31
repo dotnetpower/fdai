@@ -677,6 +677,7 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
     ];
     let mut index_only = false;
     let mut with_kev = false;
+    let mut windows_file: Option<PathBuf> = None;
 
     let mut i = 0_usize;
     while i < args.len() {
@@ -701,6 +702,10 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
             "--index-only" => {
                 index_only = true;
                 i += 1;
+            }
+            "--windows-list" if i + 1 < args.len() => {
+                windows_file = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
             }
             other => {
                 eprintln!("error: unknown update-db flag: {other}");
@@ -737,6 +742,10 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
         "Ubuntu",
         "Azure Linux",
         "Red Hat",
+        "Rocky Linux",
+        "AlmaLinux",
+        "SUSE",
+        "openSUSE",
     ];
     let mut downloaded: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
@@ -776,7 +785,7 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
     }
 
     if !index_only {
-        for eco in &ecosystems {
+        for eco in ecosystems.iter().filter(|eco| *eco != "Windows") {
             if !allowed_ecos.contains(&eco.as_str()) {
                 eprintln!("warning: skipping unsupported ecosystem '{eco}'");
                 continue;
@@ -843,6 +852,20 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
         }
     }
 
+    let wants_windows = !index_only && ecosystems.iter().any(|eco| eco == "Windows");
+    let windows = match crate::windows_updates::list(&db_dir, windows_file.as_deref(), wants_windows && windows_file.is_none()) {
+        Ok((list, complete)) => {
+            if wants_windows {
+                (if complete { &mut downloaded } else { &mut failed }).push(String::from("Windows"));
+            }
+            list
+        }
+        Err(reason) => {
+            eprintln!("error: {reason}");
+            return ExitCode::from(1);
+        }
+    };
+
     if !index_only && downloaded.is_empty() && !failed.is_empty() {
         eprintln!(
             "error: all OSV ecosystem downloads failed ({})",
@@ -851,13 +874,14 @@ pub(crate) fn run_update_db(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    match build_sharded_osv_index(&db_dir) {
+    match analyzer_sca::osv::build_index_with_windows(&db_dir, Some(&windows)) {
         Ok(meta) => {
             let partial = !failed.is_empty();
             println!(
                 "{}",
                 serde_json::json!({
-                    "ok": !partial,
+                    // The program has a list of Windows updates of its own, and a scan says when it is old.
+                    "ok": failed.iter().all(|list| list == "Windows"),
                     "partial": partial,
                     "db_dir": db_dir.to_string_lossy(),
                     "sharded": meta.sharded,

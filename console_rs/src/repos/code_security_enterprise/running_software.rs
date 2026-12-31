@@ -131,7 +131,7 @@ fn digest_of(contents: &str) -> String {
 }
 
 /// The lists that a comparison used. It changes with every new list.
-fn lists_now() -> String {
+pub(super) fn lists_now() -> String {
     let lists = read_osv_db_freshness();
     match lists["total_advisories"].as_u64() {
         Some(count) if count > 0 => format!("{}:{count}", lists["built_at_unix_s"]),
@@ -171,7 +171,7 @@ pub(crate) async fn store_resource(db: &DbHandle, resource_id: &str, origin: &st
          VALUES ({}, {}, 'running-service', {list}, {digest}, CASE WHEN {list} <> '' THEN NOW() END, NOW(), {failure}) \
          ON CONFLICT (target) DO UPDATE SET tried_at = NOW(), failure = EXCLUDED.failure, last_running_at = NOW(), \
            origin = CASE WHEN EXCLUDED.contents = '' THEN {keep}.origin ELSE EXCLUDED.origin END, \
-           compared_with = CASE WHEN EXCLUDED.contents IN ('', {keep}.contents) THEN {keep}.compared_with ELSE '' END, \
+           compared_with = CASE WHEN EXCLUDED.contents = '' THEN {keep}.compared_with ELSE '' END, \
            digest = CASE WHEN EXCLUDED.contents = '' THEN {keep}.digest ELSE EXCLUDED.digest END, \
            read_at = COALESCE(EXCLUDED.read_at, {keep}.read_at), \
            contents = CASE WHEN EXCLUDED.contents = '' THEN {keep}.contents ELSE EXCLUDED.contents END;",
@@ -207,21 +207,24 @@ pub(crate) async fn keep_software_list(db: &DbHandle, repo_root: &Path, resource
     let known: Value = serde_json::from_str(&contents).map_err(|_| String::from("image_scan_invalid_sarif"))?;
     let packages = known["systems"].as_array().into_iter().flatten().filter_map(|s| s["packages"].as_array()).map(Vec::len).sum::<usize>();
     let lists = lists_now();
-    if lists.is_empty() {
+    // The instances of a set are compared together, as the set.
+    if lists.is_empty() || super::scale_sets::instance_of(&resource_id.to_ascii_lowercase()).is_some() {
         return Ok(json!({ "packages": packages, "compared": false }));
     }
-    let of = Known {
-        target: format!("{RESOURCE}{}", resource_id.to_ascii_lowercase()),
-        repo_id: String::from("running-service"),
-        digest: digest_of(&contents),
-        has_contents: true,
-        read_s: 0,
-        tried_s: 0,
-        failed: false,
-        compared_with: String::new(),
-    };
+    let of = Known::of_resource(resource_id, digest_of(&contents));
     let compared = compare_one(db, repo_root, &of, &lists).await;
-    Ok(json!({ "packages": packages, "compared": compared.is_some(), "issues": compared.map(|run| run["issues_count"].clone()) }))
+    Ok(answer(packages, compared.as_ref()))
+}
+
+/// The answer for the person who approved the reading.
+pub(super) fn answer(packages: usize, compared: Option<&Value>) -> Value {
+    let Some(run) = compared else { return json!({ "packages": packages, "compared": false }) };
+    let number = |value: Option<&Value>| value.and_then(Value::as_u64).unwrap_or(0);
+    // Also what the list of issues has no room for.
+    let issues = number(run.get("issues_count")) + number(run.pointer("/coverage_receipt/truncated_findings_count"));
+    let waits = super::unchecked_images::gaps(&run["coverage_receipt"], &[]).iter().any(|gap| gap["reason"] == "list_missing" || gap["reason"] == "no_list");
+    // Nothing found without the list of these packages is no result.
+    json!({ "packages": packages, "compared": issues > 0 || !waits, "issues": issues })
 }
 
 pub(super) async fn write(db: &DbHandle, sql: &str) -> bool {
@@ -235,7 +238,7 @@ pub(super) async fn write(db: &DbHandle, sql: &str) -> bool {
     }
 }
 
-struct Known {
+pub(super) struct Known {
     target: String,
     repo_id: String,
     digest: String,
@@ -244,6 +247,22 @@ struct Known {
     tried_s: i64,
     failed: bool,
     compared_with: String,
+}
+
+impl Known {
+    /// A machine, a set or a web app whose list was stored just now.
+    pub(super) fn of_resource(resource_id: &str, digest: String) -> Self {
+        Self {
+            target: format!("{RESOURCE}{}", resource_id.to_ascii_lowercase()),
+            repo_id: String::from("running-service"),
+            digest,
+            has_contents: true,
+            read_s: 0,
+            tried_s: 0,
+            failed: false,
+            compared_with: String::new(),
+        }
+    }
 }
 
 const KNOWN_SQL: &str = "SELECT target, repo_id, digest, contents <> '', COALESCE(EXTRACT(EPOCH FROM read_at)::bigint, 0), \
@@ -371,7 +390,7 @@ async fn note_failure(db: &DbHandle, of: &Known, reason: &str) {
 }
 
 /// Compares one stored list with the lists of today.
-async fn compare_one(db: &DbHandle, repo_root: &Path, of: &Known, lists: &str) -> Option<Value> {
+pub(super) async fn compare_one(db: &DbHandle, repo_root: &Path, of: &Known, lists: &str) -> Option<Value> {
     let sql = format!(
         "SELECT contents FROM code_security_software_inventory WHERE target = {} AND compared_with <> {}",
         pg_quote_literal(&of.target),
@@ -403,6 +422,7 @@ pub(super) async fn check_running_software(db: &DbHandle, repo_root: &Path, last
     let running = super::running_images::load(db).await;
     note_running(db, &running).await;
     super::defender_software::take(db, repo_root).await;
+    super::scale_sets::take(db, repo_root).await;
     let targets = known(db).await;
     if targets.is_empty() || resolve_fdai_code_analyzer_binary(repo_root).is_none() {
         return;
@@ -433,7 +453,8 @@ pub(super) async fn check_running_software(db: &DbHandle, repo_root: &Path, last
     if lists.is_empty() {
         return;
     }
-    for of in known(db).await.iter().filter(|of| of.has_contents && of.compared_with != lists) {
+    let single = |of: &&Known| super::scale_sets::instance_of(&of.target).is_none();
+    for of in known(db).await.iter().filter(|of| of.has_contents && of.compared_with != lists).filter(single) {
         compare_one(db, repo_root, of, &lists).await;
     }
 }
@@ -509,6 +530,17 @@ mod tests {
         assert_eq!(next_step(&image(tag, 0, NOW - 3_600, true), NOW), Step::Nothing, "just failed");
         assert_eq!(next_step(&image(tag, 0, NOW - 7 * 3_600, true), NOW), Step::Read);
         assert_eq!(next_step(&image("resource:///subscriptions/a", 0, 0, false), NOW), Step::Nothing);
+    }
+
+    #[test]
+    fn nothing_found_without_the_list_of_the_packages_is_no_result() {
+        let run = |issues: u64, limit: &str| json!({ "issues_count": issues, "coverage_receipt": { "truncated_findings_count": 2, "osv_db": { "total_advisories": 9 },
+            "analyzer_coverage_limits": [{ "descriptor": { "id": limit }, "message": { "text": "" } }] } });
+        assert_eq!(answer(5, Some(&run(3, "x"))), json!({ "packages": 5, "compared": true, "issues": 5 }));
+        let mut empty = run(0, "image.osv_ecosystem_missing.pypi");
+        empty["coverage_receipt"]["truncated_findings_count"] = json!(0);
+        assert_eq!(answer(5, Some(&empty))["compared"], false);
+        assert_eq!(answer(5, None)["compared"], false);
     }
 
     #[test]

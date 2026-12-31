@@ -35,9 +35,10 @@ use std::time::Instant;
 
 use analyzer_edb::CoverageLimit;
 use analyzer_sca::kev::{compute_composite_exploitability_score, ThreatIntelCatalog};
-use analyzer_sca::osv::{listed_names, load_or_match_offline_db_with_releases, match_dependency_advisories_with_release};
+use analyzer_sca::osv::{listed_names, load_or_match_offline_db_with_releases, is_kernel_package, match_dependency_advisories_with_release, named_vulnerabilities, package_is_listed, windows_list};
+use analyzer_sca::osv::rpm_lists::{is_rpm_family, is_rpm_kernel, release_of};
 use analyzer_sca::sbom::{build_sbom_components, SbomComponent};
-use analyzer_sca::version::Ecosystem;
+use analyzer_sca::version::{normalize_package_name, Ecosystem};
 use serde_json::{json, Value};
 
 use crate::blame::{build_base_image_fix_groups, is_base_image_layer, BaseImageFixGroup, ImageVulnFinding};
@@ -391,6 +392,7 @@ pub fn read_contents(bundle: LoadedImageBundle) -> ImageContents {
                 license: pkg.dep.license_spdx.clone(),
                 purl: pkg.dep.purl.clone(),
                 tier: pkg.source_tier.clone(),
+                source: pkg.source.clone(),
                 layer: pkg.layer_index,
                 direct: pkg.dep.direct,
                 used: used.as_str().to_owned(),
@@ -516,7 +518,7 @@ pub fn match_contents(
     for d in &distros {
         if let Some(eco) = d.ecosystem {
             if !d.version_id.is_empty() {
-                os_releases.insert(eco, d.version_id.clone());
+                os_releases.insert(eco, release_of(&d.id, &d.version_id));
             }
         }
     }
@@ -529,6 +531,13 @@ pub fn match_contents(
                 index_sha256_verified = loaded.index_sha256_verified;
                 osv_ecosystems = loaded.ecosystems;
                 adv_map = loaded.advisories_by_package;
+                // Microsoft publishes updates each month, so an older list does not know the newest ones.
+                if all_deps.iter().any(|dep| dep.ecosystem == Ecosystem::Windows) {
+                    let as_of = loaded.windows_as_of.unwrap_or_default();
+                    if windows_list::age_in_days(&as_of).is_none_or(|days| days > 45) {
+                        coverage_limits.push(CoverageLimit { code: String::from("machine.windows_list_old"), detail: as_of });
+                    }
+                }
                 for (eco, release) in loaded.unlisted_releases {
                     coverage_limits.push(CoverageLimit {
                         code: String::from("image.osv_release_missing"),
@@ -570,7 +579,7 @@ pub fn match_contents(
                 coverage_limits.push(CoverageLimit {
                     code: format!("image.osv_ecosystem_missing.{}", eco.to_ascii_lowercase().replace(' ', "_")),
                     detail: format!(
-                        "image contains '{eco}' packages but offline OSV DB has no '{eco}' shard; run `fdai-code-analyzer update-db --ecosystems 'Alpine,Debian,Ubuntu,Azure Linux,crates.io,npm,PyPI,Go,Maven,NuGet'`"
+                        "image contains '{eco}' packages but offline OSV DB has no '{eco}' shard; run `fdai-code-analyzer update-db --ecosystems 'Alpine,Debian,Ubuntu,Azure Linux,Red Hat,Rocky Linux,AlmaLinux,SUSE,openSUSE,crates.io,npm,PyPI,Go,Maven,NuGet'`"
                     ),
                 });
             }
@@ -590,11 +599,8 @@ pub fn match_contents(
     let mut kev_vulns_count = 0_usize;
 
     for system in &systems {
-        let distro_rel = if system.distro.version_id.is_empty() {
-            None
-        } else {
-            Some(system.distro.version_id.as_str())
-        };
+        let release = release_of(&system.distro.id, &system.distro.version_id);
+        let distro_rel = Some(release.as_str()).filter(|_| !system.distro.version_id.is_empty());
         for pkg in &system.packages {
             let dep = pkg.dependency();
             let rel_for_pkg = if pkg.tier.starts_with("os_") {
@@ -602,7 +608,28 @@ pub fn match_contents(
             } else {
                 None
             };
-            let matches = match_dependency_advisories_with_release(&dep, &adv_map, rel_for_pkg);
+            // An Ubuntu image can hold files of a kernel that never runs, and a machine more than one kernel.
+            if pkg.ecosystem == Ecosystem::Ubuntu && pkg.tier != "os_kernel" && is_kernel_package(&pkg.name) {
+                continue;
+            }
+            // `kernel-headers` of an image is no kernel that runs.
+            let of_rpm = is_rpm_family(pkg.ecosystem) && pkg.tier.starts_with("os_rpm");
+            if of_rpm && (is_rpm_kernel(&pkg.name) || is_rpm_kernel(&pkg.source)) {
+                continue;
+            }
+            // A kernel or a Windows without any entry is one that the lists do not know, and not a safe one.
+            if osv_db_loaded && matches!(pkg.tier.as_str(), "os_kernel" | "os_update") && !package_is_listed(&dep, &adv_map, rel_for_pkg) {
+                let code = if pkg.tier == "os_kernel" { "machine.kernel_unlisted" } else { "machine.windows_updates" };
+                coverage_limits.push(CoverageLimit { code: code.to_owned(), detail: format!("{} {}", pkg.name, pkg.version) });
+            }
+            let mut matches = match_dependency_advisories_with_release(&dep, &adv_map, rel_for_pkg);
+            // The source package has the finding already. Some advisories name only the parts.
+            if of_rpm && !pkg.source.is_empty() && !matches.is_empty() {
+                let mut source = dep.clone();
+                source.normalized_name = normalize_package_name(pkg.ecosystem, &pkg.source);
+                let of_source = named_vulnerabilities(&source, &adv_map, rel_for_pkg);
+                matches.retain(|m| m.primary_cve.as_ref().is_none_or(|cve| !of_source.contains(cve)));
+            }
             if matches.is_empty() {
                 continue;
             }

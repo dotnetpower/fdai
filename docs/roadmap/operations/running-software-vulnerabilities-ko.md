@@ -1,7 +1,7 @@
 ---
 title: 실행 중인 소프트웨어의 취약점
 translation_of: running-software-vulnerabilities.md
-translation_source_sha: c57b19442436878fee91a50d136814ee80fe2c65
+translation_source_sha: 42488bd85a3d64fef3fbe2f0f829843d91d8bb49
 translation_revised: 2026-12-31
 ---
 
@@ -29,7 +29,10 @@ AKS, Container Apps, App Service, 가상 머신에서 그 답을 찾는 방법�
 | AKS, Container Apps, 컨테이너 웹앱 | 레지스트리의 이미지(다이제스트 기준) | 필요 없음 |
 | 가상 머신 | Defender for Cloud의 소프트웨어 인벤토리(요금제를 켠 경우) | 필요 없음 |
 | Linux와 Windows 가상 머신 | Run Command로 실행하는 읽기 전용 스크립트 | 읽을 때마다 |
+| 가상 머신 확장 집합 | 실행 중인 모든 인스턴스에서 같은 스크립트를 8대씩 실행 | 읽을 때마다 |
+| 꺼져 있거나 에이전트가 응답하지 않는 가상 머신 | 디스크 사본을 임시 가상 머신에서 읽기 | 읽을 때마다, 한 대씩 |
 | App Service와 Functions | 앱의 관리 엔드포인트로 실행하는 읽기 전용 명령 | 읽을 때마다 |
+| Flex Consumption 요금제의 Functions | 함수 호스트로 읽는 앱 파일 | 읽을 때마다 |
 | 레지스트리 이미지 | Defender for Containers의 결과(요금제를 켠 경우) | 필요 없음 |
 
 어떤 이미지가 실행되는지는 FDAI의 인벤토리에서 압니다. Console의 백그라운드 작업이 아직 모르는 이미지를 하나씩 읽습니다. 태그가 새
@@ -37,7 +40,12 @@ AKS, Container Apps, App Service, 가상 머신에서 그 답을 찾는 방법�
 
 ## 패키지로 보는 것
 
-- **운영체제:** Debian, Ubuntu, Alpine, Azure Linux, Red Hat의 패키지.
+- **운영체제:** Debian, Ubuntu, Alpine, Azure Linux, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, SUSE Linux Enterprise,
+  openSUSE Leap의 패키지. 가상 머신에서는 실행 중인 커널도 비교합니다. 컨테이너는 호스트의 커널을 쓰므로 커널을 비교하지 않습니다.
+- **Red Hat과 SUSE:** 이전 마이너 릴리스에 머무는 가상 머신은 그 릴리스의 업데이트와 비교하고, 모듈은 같은 버전의 업데이트하고만
+  비교합니다. Console은 이런 시스템을 처음 만났을 때 이 목록을 내려받습니다.
+- **Windows:** Windows, .NET Framework, SQL Server의 빌드를 취약점마다 그것을 없앤 빌드와 비교합니다. 목록은 Microsoft가 작성한
+  CVE 기록으로 만듭니다.
 - **.NET:** 빌드가 프로그램 옆에 남기는 파일. 프레임워크 종속 앱은 시작할 때 쓰는 공유 런타임과 연결합니다. 자체 포함 앱과 단일
   파일 앱은 프로그램 파일 안에서 버전을 읽습니다.
 - **Java, Node.js, Python, Go, Rust:** 아카이브, 설치된 모듈과 배포판, 프로그램 파일에 든 빌드 정보.
@@ -57,6 +65,23 @@ AKS, Container Apps, App Service, 가상 머신에서 그 답을 찾는 방법�
 격리를 준비하지 못하면 아무것도 읽지 않고, 그 서비스는 확인하지 못한 것으로 표시합니다.
 
 컨테이너 대신 프로세스를 쓰는 이유는 Container Apps를 포함해 Console이 실행되는 모든 곳에서 똑같이 작동하기 때문입니다.
+
+## 디스크 사본
+
+꺼져 있는 가상 머신에서는 스크립트를 실행할 수 없고, FDAI가 그 가상 머신을 켜지도 않습니다. 그 한 대를 승인하면 Console이 승인한
+사람의 권한으로 다음과 같이 처리합니다.
+
+1. 가상 머신이 있는 구독에 전용 리소스 그룹 `rg-fdai-read-<키>`를 만듭니다. 운영체제 디스크와 데이터 디스크 최대 세 개의 사본,
+   작은 가상 머신 한 대가 그 안에 생깁니다. 원래 디스크는 바뀌지 않습니다.
+2. 작은 가상 머신에는 공용 주소와 ID가 없고, 들어오는 길과 나가는 길도 없습니다. 경로와 이름 풀이가 없으며 모든 통신을 거부합니다.
+   복사한 디스크는 내보낼 수 없게 막습니다.
+3. 사본을 읽기 전용으로 연결하고, 그 안의 어떤 것도 실행하지 않습니다. 실행 중인 가상 머신과 같은 형식의 목록만 돌려주며, 그
+   목록은 격리된 프로세스가 읽습니다.
+4. 실패했을 때도 리소스 그룹을 지웁니다. 그룹이 더는 없다고 Azure가 답해야만 지운 것으로 보고, 그 사실도 기록합니다. 남은 그룹은
+   삭제 버튼과 함께 화면에 계속 보입니다.
+
+가상 머신 안의 키로 잠근 디스크는 읽을 수 없으며, 그 이유를 표시합니다. 데이터 디스크를 복사할 수 없으면 운영체제 디스크만 읽고
+일부만 확인한 것으로 표시합니다.
 
 ## 승인
 
@@ -82,10 +107,13 @@ API: `GET /api/v1/governance/security/services`. 찾을 때는 `find`를 붙입�
 
 ## 한계
 
-- 가상 머신 확장 집합의 인스턴스와 꺼져 있는 가상 머신은 읽지 않습니다.
-- 디스크 스냅샷은 쓰지 않습니다. 에이전트가 작동하지 않는 가상 머신은 확인하지 못한 상태로 남습니다.
-- Flex Consumption 요금제의 Functions는 안을 읽을 수 없습니다.
-- Windows 업데이트는 비교하지 않습니다. Azure Update Manager나 Defender for Servers를 사용하세요.
+- 꺼져 있는 확장 집합과 앱은 읽지 않습니다. 확장 집합에 새로 생긴 인스턴스를 읽으려면 다시 승인해야 합니다.
+- 디스크 사본을 만들려면 승인하는 사람에게 구독의 기여자 역할이 있어야 합니다. 정책이 임시 가상 머신을 막으면 읽기를 멈추고
+  서비스는 확인하지 못한 상태로 남습니다.
+- 플랫폼이 함수에 직접 더하는 패키지는 보이지 않으므로, 이런 함수는 일부만 확인한 것으로 표시합니다.
+- Red Hat, Rocky Linux, AlmaLinux, SUSE는 업데이트가 이미 나온 취약점만 알 수 있습니다. OpenShift나 Satellite처럼 운영체제 위에
+  설치하는 제품과 openSUSE Tumbleweed는 비교하지 않습니다.
+- 버전에 관한 공개 기록이 없는 다른 Windows 프로그램은 비교하지 않습니다.
 - 기록 없이 C나 C++ 프로그램에 컴파일해 넣은 라이브러리는 어떤 패키지 목록으로도 찾을 수 없습니다.
 - Container Apps는 이미지의 다이제스트가 아니라 태그만 알려 주므로, 태그가 옮겨간 것은 하루 한 번 확인할 때 압니다.
 
@@ -98,13 +126,17 @@ API: `GET /api/v1/governance/security/services`. 찾을 때는 `find`를 붙입�
 | 격리된 읽기 | implemented | `cargo test -p analyzer-image`와 악의적인 이미지: 압축 폭탄, 경로 조작, 링크, EICAR 문자열 |
 | 실행 중인 이미지 | implemented | 임시 AKS 클러스터의 취약한 앱 세 개를 요청 없이 찾음 |
 | 승인한 가상 머신과 웹앱 | implemented | 웹앱 두 개와 가상 머신 두 대, `console_rs/tests/log_setup_browser.check.cjs` |
+| 확장 집합, Flex Consumption 함수, Windows 업데이트, Ubuntu 커널 | implemented | 인스턴스 두 개인 확장 집합, 함수 한 개, Windows Server 가상 머신 한 대 |
+| 디스크 사본 | implemented | 꺼져 있는 Ubuntu, Red Hat, Windows 가상 머신 |
+| Red Hat, Rocky Linux, AlmaLinux, SUSE의 패키지 | implemented | 공개 이미지 여섯 개를 다른 검사 도구와 비교하고, 차이마다 게시 기관의 목록에서 원인을 확인함 |
+| Console이 실행되는 플랫폼에서의 격리 | implemented | 설치와 같은 제한을 건 컨테이너로 Container Apps와 AKS에서 읽기 도구의 격리 확인을 통과함 |
 | Defender 인벤토리와 레지스트리 결과 | implemented | 쿼리를 Azure에서 실행함. 시험할 레지스트리 이미지 결과는 없었음 |
 | 설치된 Console | not started | 이 변경이 들어간 릴리스가 필요함 |
 
 ### 남은 작업
 
-- [ ] Container Apps와 AKS에 설치된 Console에서 읽기를 실행하고 격리 확인이 통과하는지 확인하기.
-- [ ] 가상 머신 확장 집합의 인스턴스를 읽거나, 그 이미지로 확인한 범위를 밝히기.
+- [ ] Container Apps와 AKS에 설치된 Console에서 이미지와 가상 머신을 하나씩 읽어 보기.
+- [ ] 승인한 사람의 브라우저가 Azure를 부르는 설치된 Console에서 디스크 사본을 시험하기.
 
 ## 관련 문서
 

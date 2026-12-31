@@ -30,7 +30,7 @@ use serde_json::Value;
 
 use crate::loader::LoadedImageManifest;
 use crate::programs::{self, dotnet_list, dotnet_runtime_package, shared_dotnet_runtime, FileFacts, FoundPackage};
-use crate::rpmdb::{read_packages, split_source_rpm, version_with_epoch, RpmPackage};
+use crate::rpmdb::{read_packages, source_version, split_source_rpm, version_with_epoch, RpmPackage};
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct DistroInfo {
@@ -77,6 +77,8 @@ pub struct ExtractedImagePackage {
     pub layer_digest: String,
     pub layer_created_by: String,
     pub source_tier: String,
+    /// The source package of a part of it, because the advisories of RPM systems name that one.
+    pub source: String,
     pub owned_files: Vec<String>,
 }
 
@@ -172,11 +174,19 @@ fn parse_os_release(content: &str) -> DistroInfo {
         "alpine" => Some(Ecosystem::Alpine),
         "debian" => Some(Ecosystem::Debian),
         "ubuntu" => Some(Ecosystem::Ubuntu),
-        "rhel" | "centos" | "rocky" | "almalinux" => Some(Ecosystem::RedHat),
-        "azurelinux" | "mariner" => Some(Ecosystem::AzureLinux),
-        _ => None,
+        id => rpm_system(id),
     };
     info
+}
+
+/// The lists of a system with RPM packages.
+pub(crate) fn rpm_system(id: &str) -> Option<Ecosystem> {
+    match id {
+        "rhel" | "centos" | "rocky" | "almalinux" => Some(Ecosystem::RedHat),
+        "sles" | "sles_sap" | "opensuse-leap" => Some(Ecosystem::Suse),
+        "azurelinux" | "mariner" => Some(Ecosystem::AzureLinux),
+        _ => None,
+    }
 }
 
 fn make_os_purl(eco: Ecosystem, distro_ns: &str, name: &str, version: &str) -> String {
@@ -227,6 +237,7 @@ fn parse_alpine_apk_db(file: &MergedFile) -> Vec<ExtractedImagePackage> {
                 layer_digest: file.layer_digest.clone(),
                 layer_created_by: file.layer_created_by.clone(),
                 source_tier: String::from("os_apk"),
+                source: String::new(),
                 owned_files: std::mem::take(files),
             });
         }
@@ -312,6 +323,7 @@ fn parse_dpkg_status(
                 layer_digest: file.layer_digest.clone(),
                 layer_created_by: file.layer_created_by.clone(),
                 source_tier: String::from("os_dpkg"),
+                source: String::new(),
                 owned_files: owned.clone(),
             });
             // `glibc (2.36-9)`: the version in brackets is there when it differs from the binary package.
@@ -342,6 +354,7 @@ fn parse_dpkg_status(
                         layer_digest: file.layer_digest.clone(),
                         layer_created_by: file.layer_created_by.clone(),
                         source_tier: String::from("os_dpkg_source"),
+                        source: String::new(),
                         owned_files: owned,
                     });
                 }
@@ -672,6 +685,7 @@ fn parse_node_package_json(file: &MergedFile) -> Option<ExtractedImagePackage> {
         layer_digest: file.layer_digest.clone(),
         layer_created_by: file.layer_created_by.clone(),
         source_tier: String::from("app_node_modules"),
+        source: String::new(),
         owned_files: vec![file.path.clone()],
     })
 }
@@ -717,6 +731,7 @@ fn parse_python_dist_info_metadata(file: &MergedFile) -> Option<ExtractedImagePa
         layer_digest: file.layer_digest.clone(),
         layer_created_by: file.layer_created_by.clone(),
         source_tier: String::from("app_python_dist_info"),
+        source: String::new(),
         owned_files: vec![file.path.clone()],
     })
 }
@@ -746,6 +761,7 @@ fn image_package(found: FoundPackage, file: &MergedFile) -> ExtractedImagePackag
         layer_digest: file.layer_digest.clone(),
         layer_created_by: file.layer_created_by.clone(),
         source_tier: tier.to_owned(),
+        source: String::new(),
         owned_files: vec![file.path.clone()],
     }
 }
@@ -821,6 +837,7 @@ fn parse_composer_installed_json(file: &MergedFile) -> Vec<ExtractedImagePackage
                 layer_digest: file.layer_digest.clone(),
                 layer_created_by: file.layer_created_by.clone(),
                 source_tier: String::from("app_php_composer"),
+                source: String::new(),
                 owned_files: vec![file.path.clone()],
             });
         }
@@ -865,6 +882,7 @@ fn parse_ruby_gemspec(file: &MergedFile) -> Option<ExtractedImagePackage> {
         layer_digest: file.layer_digest.clone(),
         layer_created_by: file.layer_created_by.clone(),
         source_tier: String::from("app_ruby_gemspec"),
+        source: String::new(),
         owned_files: vec![file.path.clone()],
     })
 }
@@ -892,11 +910,11 @@ fn parse_rpm_manifest(file: &MergedFile) -> Vec<RpmPackage> {
         .collect()
 }
 
-/// Each installed package, and the source package that it was built from, because the advisories of
-/// Azure Linux name that one: `openssl` and not `openssl-libs`.
+/// Each installed package, and the source package that it was built from, because the advisories name
+/// that one: `openssl` and not `openssl-libs`.
 fn rpm_packages(rpms: Vec<RpmPackage>, file: &MergedFile, distro: &DistroInfo, tier: &str) -> Vec<ExtractedImagePackage> {
     let eco = distro.ecosystem.unwrap_or(Ecosystem::RedHat);
-    let package = |name: &str, version: &str, direct: bool, tier: String, files: Vec<String>| {
+    let package = |name: &str, version: &str, source: &str, tier: String, files: Vec<String>| {
         let norm = normalize_package_name(eco, name);
         ExtractedImagePackage {
             dep: LockedDependency {
@@ -907,24 +925,24 @@ fn rpm_packages(rpms: Vec<RpmPackage>, file: &MergedFile, distro: &DistroInfo, t
                 version: version.to_owned(),
                 lockfile_path: file.path.clone(),
                 lockfile_line: 1,
-                direct,
+                direct: !tier.ends_with("_source"),
                 license_spdx: String::from("UNKNOWN"),
             },
             layer_index: file.layer_index,
             layer_digest: file.layer_digest.clone(),
             layer_created_by: file.layer_created_by.clone(),
             source_tier: tier,
+            source: source.to_owned(),
             owned_files: files,
         }
     };
     let mut out = Vec::new();
     for rpm in rpms {
-        let source = split_source_rpm(&rpm.source_rpm)
-            .filter(|(name, _)| eco == Ecosystem::AzureLinux && *name != rpm.name);
+        let source = split_source_rpm(&rpm.source_rpm).filter(|(name, _)| *name != rpm.name);
         if let Some((name, version)) = source {
-            out.push(package(name, version, false, format!("{tier}_source"), rpm.files.clone()));
+            out.push(package(name, &source_version(&rpm.version, version), "", format!("{tier}_source"), rpm.files.clone()));
         }
-        out.push(package(&rpm.name, &rpm.version, true, tier.to_owned(), rpm.files));
+        out.push(package(&rpm.name, &rpm.version, source.map_or("", |(name, _)| name), tier.to_owned(), rpm.files.clone()));
     }
     out
 }
@@ -1023,6 +1041,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
         inv.merged_files.keys().filter(|p| p.ends_with(".deps.json")).map(|p| folder_of(p).to_owned()).collect();
 
     // 3. Walk merged files IN-PLACE (zero-clone! avoids duplicating 100MB+ ELF buffers in RAM).
+    let has_new_list = inv.merged_files.keys().any(|path| is_rpm_folder(path) && path.ends_with("/rpmdb.sqlite"));
     for mf in inv.merged_files.values_mut() {
         // The layer reader keeps only the facts of a program.
         let facts = mf.facts.take().or_else(|| {
@@ -1063,6 +1082,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                                 layer_digest: mf.layer_digest.clone(),
                                 layer_created_by: mf.layer_created_by.clone(),
                                 source_tier: String::from("elf_go_stdlib"),
+                                source: String::new(),
                                 owned_files: vec![mf.path.clone()],
                             },
                             &mut inv.packages,
@@ -1089,6 +1109,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                             layer_digest: mf.layer_digest.clone(),
                             layer_created_by: mf.layer_created_by.clone(),
                             source_tier: String::from("elf_go_buildinfo"),
+                            source: String::new(),
                             owned_files: vec![mf.path.clone()],
                         },
                         &mut inv.packages,
@@ -1114,6 +1135,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                             layer_digest: mf.layer_digest.clone(),
                             layer_created_by: mf.layer_created_by.clone(),
                             source_tier: String::from("elf_rust_auditable"),
+                            source: String::new(),
                             owned_files: vec![mf.path.clone()],
                         },
                         &mut inv.packages,
@@ -1166,7 +1188,9 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
 
         // The package database of an RPM distribution
         if is_rpm_folder(&low) && !mf.data.is_empty() {
-            if low.ends_with("/rpmdb.sqlite") {
+            // An older system keeps the list in one of two other files, and an updated one can still have that file.
+            let old_list = (low.ends_with("/packages") || low.ends_with("/packages.db")) && !has_new_list;
+            if low.ends_with("/rpmdb.sqlite") || old_list {
                 match read_packages(&mf.data) {
                     Ok(rpms) => {
                         for p in rpm_packages(rpms, mf, &inv.distro, "os_rpm") {
@@ -1251,6 +1275,7 @@ pub fn extract_image_inventory(manifest: &LoadedImageManifest) -> ExtractedImage
                             layer_digest: mf.layer_digest.clone(),
                             layer_created_by: mf.layer_created_by.clone(),
                             source_tier: String::from("app_lockfile_in_image"),
+                            source: String::new(),
                             owned_files: vec![mf.path.clone()],
                         },
                         &mut inv.packages,

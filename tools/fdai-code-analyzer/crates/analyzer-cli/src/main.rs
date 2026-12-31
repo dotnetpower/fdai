@@ -16,6 +16,7 @@ mod image_code;
 mod isolation;
 mod sarif;
 mod unseen_bench;
+mod windows_updates;
 use commands::*;
 
 use analyzer_cli::{
@@ -45,7 +46,7 @@ use analyzer_rules::{
     supported_rule_packs, FdqlRule, FdqlTaintRule, MadCatalog, CWE_COMPLIANCE_CATALOG,
 };
 use analyzer_sca::{
-    osv::{build_sharded_osv_index, shrink_ubuntu_archive},
+    osv::shrink_ubuntu_archive,
     reachability::{
         compute_composite_exploit_risk_score, evaluate_function_level_reachability,
         evaluate_transitive_callgraph_reachability, SourceUnitRef,
@@ -130,7 +131,8 @@ pub(crate) fn print_usage() {
            fdai-code-analyzer image-digest <image>\n\
            fdai-code-analyzer isolation-check\n\
            fdai-code-analyzer compare-images [--osv-db <dir>] <base-json-or-image> <head-json-or-image>\n\
-           fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu,Azure Linux] [--with-kev] [--index-only]\n\
+           fdai-code-analyzer update-db [--dir <dir>] [--ecosystems crates.io,npm,PyPI,Go,Maven,NuGet,Alpine,Debian,Ubuntu,Azure Linux,Red Hat,Rocky Linux,AlmaLinux,SUSE,openSUSE,Windows] [--windows-list <file>] [--with-kev] [--index-only]\n\
+           fdai-code-analyzer windows-list <cves.zip> <file>\n\
            fdai-code-analyzer cwe-catalog [--format json|md]\n\
            fdai-code-analyzer sbom-validate <sbom.cdx.json|sbom.spdx.json|report.openvex.json>\n\
            fdai-code-analyzer bench [--nodes <N>] [--owasp-java <dir>] [--owasp-python <dir>] [--realworld-cve] [--multifile-cve] [--enterprise-80] [--core2-100] [--real-cve-commits] [--juliet-c] [--securibench] [--framework-suite] [--causal-suite] [--ontology-suite] [--whitebox-evasion-suite] [--sota-llm-challenge-suite] [--dx-verify] [--head-to-head <dir>] [--oss-dir <dir>] [--arena-all] [--arena-10] [--arena-12] [--arena-14] [--arena-16]\n\
@@ -1041,6 +1043,7 @@ fn main() -> ExitCode {
         "isolation-check" => isolation::run_isolation_check(),
         "compare-images" => run_compare_images(&args[2..]),
         "update-db" => run_update_db(&args[2..]),
+        "windows-list" => windows_updates::run_windows_list(&args[2..]),
         "cwe-catalog" => run_cwe_catalog(&args[2..]),
         "scorecard" => run_scorecard(),
         "sbom-validate" => run_sbom_validate(&args[2..]),

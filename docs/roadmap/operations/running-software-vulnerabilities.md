@@ -27,7 +27,10 @@ untrusted content without being harmed by it.
 | AKS, Container Apps, container web apps | The image in the registry, by digest | No |
 | Virtual machines | The software inventory of Defender for Cloud, when that plan is on | No |
 | Virtual machines, Linux and Windows | A read-only script through Run Command | For each reading |
+| Virtual machine scale sets | The same script in every running instance, eight at a time | For each reading |
+| Virtual machines that are off, or whose agent doesn't answer | A copy of the disks, read on a temporary machine | For each reading, one machine at a time |
 | App Service and Functions | A read-only command through the app's management endpoint | For each reading |
+| Functions on the Flex Consumption plan | The files of the app through the function host | For each reading |
 | Registry images | The results of Defender for Containers, when that plan is on | No |
 
 The inventory of FDAI says which images run. A background task in the Console reads the ones that it doesn't know yet, one after
@@ -35,7 +38,13 @@ another. It asks once a day whether a tag points to a new image, and reads an im
 
 ## What counts as a package
 
-- **Operating system:** Debian, Ubuntu, Alpine, Azure Linux, and Red Hat packages.
+- **Operating system:** Packages of Debian, Ubuntu, Alpine, Azure Linux, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux,
+  SUSE Linux Enterprise, and openSUSE Leap. On a machine, the running kernel is compared too. In a container it isn't, because
+  a container uses the kernel of its host.
+- **Red Hat and SUSE:** A machine that stays on an older minor release is compared with the update for that release, and a
+  module only with updates of the same version. The Console downloads these lists when it first meets such a system.
+- **Windows:** The builds of Windows, .NET Framework, and SQL Server are compared with the build that removes each
+  vulnerability. The list comes from the CVE records that Microsoft wrote.
 - **.NET:** The files that a build leaves next to the program. A framework-dependent app is matched to the shared runtime that
   it starts with. For a self-contained or single-file app, the versions are read from inside the program file.
 - **Java, Node.js, Python, Go, Rust:** Archives, installed modules, installed distributions, and the build information in
@@ -57,6 +66,23 @@ only names to it, because it can't open files. The first process accepts only a 
 nothing else from the image is stored. If the isolation can't be set up, nothing is read, and the services are shown as not checked.
 
 A process is used instead of a container because it works the same in every place where the Console runs, including Container Apps.
+
+## Copy of the disks
+
+A machine that is off can't run a script, and FDAI doesn't start it. After an approval for that one machine, the Console works
+with the permission of the approving person:
+
+1. It creates a resource group of its own, `rg-fdai-read-<key>`, in the subscription of the machine. A copy of the operating
+   system disk and of up to three data disks goes there, and one small machine. The original disks don't change.
+2. The small machine has no public address, no identity, no way in, and no way out: no route, no name resolution, and rules that
+   refuse all traffic. Export of the copied disks is off.
+3. It mounts the copy as read-only, starts nothing from it, and returns the same list as the script for a running machine. The
+   isolated process reads that list.
+4. The resource group is deleted, also after a failure. Only the answer of Azure that the group no longer exists counts as
+   deleted, and this is recorded too. A group that is left behind stays visible on the screen, with a button to delete it.
+
+A disk that is locked with a key inside the machine can't be read, and the reason says so. When a data disk can't be copied, the
+operating system disk is still read, and the service is shown as checked in part.
 
 ## Approval
 
@@ -82,10 +108,13 @@ API: `GET /api/v1/governance/security/services`, with `find` for a search.
 
 ## Limits
 
-- Instances of virtual machine scale sets, and machines that are off, aren't read.
-- A disk snapshot isn't used. A machine without a working agent stays unchecked.
-- Functions on the Flex Consumption plan can't be read from inside.
-- Windows updates aren't compared. Use Azure Update Manager or Defender for Servers.
+- A scale set or an app that is off isn't read. A new instance of a scale set needs a new approval.
+- A copy of the disks needs the Contributor role of the approving person on the subscription. A policy that refuses the temporary
+  machine stops the reading, and the service stays not checked.
+- The packages that the platform itself adds to a function aren't visible, so such a function is checked in part.
+- For Red Hat, Rocky Linux, AlmaLinux, and SUSE, only vulnerabilities that already have an update are known. Products on top of
+  the operating system, such as OpenShift or Satellite, aren't compared, and neither is openSUSE Tumbleweed.
+- Other Windows programs without a public record of their versions aren't compared.
 - Libraries that are compiled into a C or C++ program without a record can't be found by any package list.
 - Container Apps report the tag of an image and not its digest, so a tag that moved is seen at the next daily check.
 
@@ -98,13 +127,17 @@ API: `GET /api/v1/governance/security/services`, with `find` for a search.
 | Isolated reader | implemented | `cargo test -p analyzer-image` and hostile images: compression bomb, path traversal, links, EICAR text |
 | Running images | implemented | Three vulnerable apps on a temporary AKS cluster were found without a request |
 | Machines and web apps after an approval | implemented | Two web apps and two machines, `console_rs/tests/log_setup_browser.check.cjs` |
+| Scale sets, Flex Consumption functions, updates of Windows, kernels of Ubuntu | implemented | A set of two instances, one function, and a Windows Server machine |
+| Copy of the disks | implemented | Ubuntu, Red Hat, and Windows machines that were off |
+| Packages of Red Hat, Rocky Linux, AlmaLinux, and SUSE | implemented | Six public images, compared with a second scanner. Each difference was traced to the list of the publisher |
+| Isolation on the platforms of the Console | implemented | The check of the reader passed as a container on Container Apps and on AKS, with the restricted settings of the installation |
 | Defender inventory and registry results | implemented | Queries ran against Azure. No row for registry images was available to test with |
 | Installed Console | not started | Needs a release with this change |
 
 ### Remaining work
 
-- [ ] Run the reader in an installed Console on Container Apps and on AKS, and confirm that the isolation check passes there.
-- [ ] Read instances of virtual machine scale sets, or state the coverage through their image.
+- [ ] Read an image and a machine from an installed Console on Container Apps and on AKS.
+- [ ] Test the copy of the disks from an installed Console, where the browser of the approving person calls Azure.
 
 ## Related docs
 

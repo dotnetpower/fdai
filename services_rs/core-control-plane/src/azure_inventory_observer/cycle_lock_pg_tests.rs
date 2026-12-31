@@ -36,7 +36,7 @@ pub(in super::super) async fn query(cfg: &PgConnectionConfig, sql: &str) -> Vec<
 #[derive(Clone)]
 pub(in super::super) struct TempDb {
     pub(in super::super) config: PgConnectionConfig,
-    dsn: String,
+    pub(in super::super) dsn: String,
 }
 
 impl TempDb {

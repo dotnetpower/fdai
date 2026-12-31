@@ -27,6 +27,8 @@ mod policy;
 mod access;
 #[path = "part15f_software_check.rs"]
 mod software;
+#[path = "part15g_disk_copy.rs"]
+mod disk_copy;
 
 /// Core keeps the Defender plans of the monitored subscriptions in this row.
 const DEFENDER_PLANS_KEY: &str = "runtime:defender-plans";
@@ -652,7 +654,7 @@ impl Detail {
             && self.plan.as_deref().is_none_or(defender::is_plan)
             && self.checks.len() <= 20
             && self.checks.iter().all(|c| policy::is_check(c))
-            && self.access.as_deref().is_none_or(|k| k.len() == 16 && k.bytes().all(|b| b.is_ascii_hexdigit()))
+            && self.access.as_deref().map(|k| k.strip_suffix(disk_copy::MARK).unwrap_or(k)).is_none_or(|k| k.len() == 16 && k.bytes().all(|b| b.is_ascii_hexdigit()))
     }
 }
 
@@ -736,11 +738,17 @@ async fn record(
             return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_recorded");
         };
         let keys: Vec<&str> = request.details.iter().filter_map(|d| d.access.as_deref()).collect();
-        let rows = software::described(&plan.targets, &keys).filter(|_| keys.len() == request.details.len() && !request.phase.starts_with("und"));
+        let rows = software::described(&plan.targets, &keys)
+            // Only what was made for a copy can be taken back, and one copy is approved at a time.
+            .filter(|_| keys.len() == request.details.len() && (keys.len() == 1 || !keys.iter().any(|k| k.ends_with(disk_copy::MARK))))
+            .filter(|_| !request.phase.starts_with("und") || keys.iter().all(|k| k.ends_with(disk_copy::MARK)));
         let Some(rows) = rows else {
             return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
         };
-        kept = json!({ "approved": software::approved_after(&before, &request.phase, &keys, now_ms as u64) });
+        kept = json!({
+            "approved": software::approved_after(&before, &request.phase, &keys, now_ms as u64),
+            "copies": software::copies_after(&before, &request.phase, &rows, now_ms as u64)
+        });
         value["details"] = json!(rows);
     }
     let kind = format!("settings.logs.{}.{}", item.as_str(), request.phase);

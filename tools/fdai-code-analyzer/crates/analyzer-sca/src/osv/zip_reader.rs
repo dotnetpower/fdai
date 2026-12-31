@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 
+use super::ubuntu_list::Useful;
 use super::MAX_SINGLE_ENTRY_BYTES;
 
 const MAX_ZIP_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -112,9 +113,19 @@ struct Entry<'a> {
 pub(super) fn for_each_json_in_zip(
     zip_path: &Path,
     wants: impl Fn(&str) -> bool,
+    on_entry: impl FnMut(&str, &[u8]),
+) -> Result<usize, String> {
+    for_each_json_up_to(zip_path, MAX_SINGLE_ENTRY_BYTES, wants, on_entry)
+}
+
+/// The same for an archive whose entries may have up to `max_entry` bytes.
+pub(super) fn for_each_json_up_to(
+    zip_path: &Path,
+    max_entry: usize,
+    wants: impl Fn(&str) -> bool,
     mut on_entry: impl FnMut(&str, &[u8]),
 ) -> Result<usize, String> {
-    for_each_entry(zip_path, wants, |entry| {
+    for_each_entry(zip_path, max_entry, wants, |entry| {
         on_entry(entry.name, entry.json);
         Ok(())
     })
@@ -125,19 +136,28 @@ pub(super) fn copy_entries(
     from: &Path,
     to: &Path,
     wants: impl Fn(&str) -> bool,
-    keeps: impl Fn(&[u8]) -> bool,
+    useful: impl Fn(&[u8]) -> Useful,
 ) -> std::io::Result<()> {
     let mut out = BufWriter::new(fs::File::create(to)?);
     let (mut contents, mut place, mut count) = (Vec::new(), 0_u64, 0_u64);
-    let copied = for_each_entry(from, wants, |entry| {
-        if !keeps(entry.json) {
-            return Ok(());
-        }
+    let copied = for_each_entry(from, MAX_SINGLE_ENTRY_BYTES, wants, |entry| {
+        let (fields, packed) = match useful(entry.json) {
+            Useful::Nothing => return Ok(()),
+            Useful::All => (entry.fields.to_vec(), None),
+            Useful::Part(json) => {
+                let packed = miniz_oxide::deflate::compress_to_vec(&json, 6);
+                // Method, the time of the entry, checksum and both sizes.
+                // fdai-ignore: fdai-ql/rust-weak-crypto reason=the zip format asks for this checksum, and nothing relies on it for security
+                let sizes = [crc32(&json), packed.len() as u32, json.len() as u32];
+                ([&[8, 0], &entry.fields[2..6]].concat().into_iter().chain(sizes.iter().flat_map(|n| n.to_le_bytes())).collect(), Some(packed))
+            }
+        };
+        let packed = packed.as_deref().unwrap_or(entry.packed);
         // A part of a list looks like a complete one, so a place that does not fit is an error.
         let offset = u32::try_from(place).map_err(|_| String::from("archive too large"))?;
         let name_len = (entry.name.len() as u16).to_le_bytes();
-        let head = [&[20, 0, 0, 0][..], entry.fields, &name_len, &[0, 0]].concat();
-        for part in [&0x0403_4b50_u32.to_le_bytes()[..], &head, entry.name.as_bytes(), entry.packed] {
+        let head = [&[20, 0, 0, 0][..], &fields, &name_len, &[0, 0]].concat();
+        for part in [&0x0403_4b50_u32.to_le_bytes()[..], &head, entry.name.as_bytes(), packed] {
             out.write_all(part).map_err(|e| e.to_string())?;
             place += part.len() as u64;
         }
@@ -169,8 +189,16 @@ pub(super) fn copy_entries(
     out.flush()
 }
 
+/// The checksum of the ZIP format.
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |crc, _| (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg()))
+    })
+}
+
 fn for_each_entry(
     zip_path: &Path,
+    max_entry: usize,
     wants: impl Fn(&str) -> bool,
     mut on_entry: impl FnMut(Entry<'_>) -> Result<(), String>,
 ) -> Result<usize, String> {
@@ -228,13 +256,17 @@ fn for_each_entry(
             continue;
         }
         let [unpacked, packed, local] = entry_fields(extra, [unpacked, packed, local]);
-        if unpacked > MAX_SINGLE_ENTRY_BYTES as u64 || packed > MAX_SINGLE_ENTRY_BYTES as u64 {
+        if unpacked > max_entry as u64 || packed > max_entry as u64 {
+            eprintln!("warning: {name} left out, because it is too large");
             continue;
         }
         let packed = packed as usize;
         // Reject suspicious compression ratios before inflating.
-        let too_dense = |size: usize| packed >= 64 && size > packed.saturating_mul(MAX_COMPRESSION_RATIO);
+        // The large updates of SUSE repeat themselves up to 200 times.
+        let ratio = if max_entry > MAX_SINGLE_ENTRY_BYTES { 10 * MAX_COMPRESSION_RATIO } else { MAX_COMPRESSION_RATIO };
+        let too_dense = |size: usize| packed >= 64 && size > packed.saturating_mul(ratio);
         if too_dense(unpacked as usize) {
+            eprintln!("warning: {name} left out, because it is packed too densely");
             continue;
         }
         let Some(header) = read_at(&mut file, local, 30) else {
@@ -251,7 +283,7 @@ fn for_each_entry(
         };
         let inflated = match method {
             0 => None,
-            8 => match miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, MAX_SINGLE_ENTRY_BYTES) {
+            8 => match miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, max_entry) {
                 Ok(inflated) if !too_dense(inflated.len()) => Some(inflated),
                 _ => continue,
             },

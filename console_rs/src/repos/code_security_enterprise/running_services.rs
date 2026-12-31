@@ -19,7 +19,8 @@ const MAX_HITS: usize = 5_000;
 const MAX_OPENED: usize = 200;
 
 const MACHINES_SQL: &str = "SELECT id, COALESCE(NULLIF(properties->>'name', ''), id), COALESCE(properties->>'type', ''), \
-        lower(COALESCE(properties #>> '{properties,state}', '')), lower(COALESCE(properties #>> '{properties,kind}', '')) \
+        lower(COALESCE(properties #>> '{properties,state}', '')), lower(COALESCE(properties #>> '{properties,kind}', '')), \
+        lower(COALESCE(properties #>> '{properties,properties,orchestrationMode}', '')), COALESCE(properties #>> '{properties,sku,capacity}', '') \
      FROM ontology_resource WHERE object_type = 'Resource' \
        AND id ~* '/providers/microsoft\\.(compute/virtualmachines|compute/virtualmachinescalesets|web/sites)/[^/]+$' ORDER BY id LIMIT 20000";
 /// The newest comparison of every target: what it left open, and where the image was built.
@@ -60,6 +61,8 @@ struct Service {
     off: bool,
     /// An administrator can let it be read.
     by_approval: bool,
+    /// The running instances of a scale set. Each is read on its own, and `parts` holds their common list.
+    instances: Vec<String>,
 }
 
 /// The limits of the analyzer that leave a part of the software open, as the words of the screen.
@@ -75,6 +78,10 @@ fn open_reason(code: &str) -> Option<&'static str> {
         "machine.names_from_defender" => "names_from_defender",
         "machine.platform_image" | "machine.platform_runtime" => "platform_runtime",
         "machine.windows_updates" => "windows_updates",
+        "machine.windows_list_old" => "windows_list_old",
+        "machine.data_disks_unread" => "data_disks_unread",
+        "machine.kernel_unlisted" => "kernel_unlisted",
+        "machine.programs_uncompared" => "programs_uncompared",
         _ => return None,
     })
 }
@@ -110,6 +117,28 @@ fn judge(service: &Service, known: &HashMap<String, Value>, results: &HashMap<St
         return ("unchecked", BTreeSet::from([service.reason.to_owned()]));
     }
     let (mut read, mut open) = (0, BTreeSet::new());
+    let old = |state: &Value| now_s - state["read_s"].as_i64().unwrap_or(now_s) > OLD_AFTER_S;
+    if !service.instances.is_empty() {
+        let state = |target: &String| known.get(target).unwrap_or(&Value::Null);
+        let (seen, unseen): (Vec<_>, Vec<_>) = service.instances.iter().map(state).partition(|state| state["read"] == true);
+        let failures = unseen.iter().filter_map(|state| state["failure"].as_str()).filter(|failure| !failure.is_empty()).map(str::to_owned);
+        open.extend(failures);
+        if seen.is_empty() {
+            if open.is_empty() {
+                open.insert(String::from("needs_approval"));
+            }
+            return ("unchecked", open);
+        }
+        if !unseen.is_empty() {
+            open.insert(String::from("instances_unread"));
+        }
+        if seen.iter().any(|state| !state["failure"].as_str().unwrap_or("").is_empty()) {
+            open.insert(String::from("newest_unread"));
+        }
+        if seen.iter().any(|state| old(state)) {
+            open.insert(String::from("old"));
+        }
+    }
     for part in &service.parts {
         let state = known.get(&part.target).unwrap_or(&Value::Null);
         let failure = state["failure"].as_str().unwrap_or("");
@@ -126,8 +155,7 @@ fn judge(service: &Service, known: &HashMap<String, Value>, results: &HashMap<St
         if !failure.is_empty() {
             open.insert(String::from("newest_unread"));
         }
-        let read_at = state["read_s"].as_i64().unwrap_or(now_s);
-        if service.by_approval && now_s - read_at > OLD_AFTER_S {
+        if service.by_approval && old(state) {
             open.insert(String::from("old"));
         }
     }
@@ -146,7 +174,7 @@ fn machine_part(id: &str, results: &HashMap<String, Outcome>) -> Part {
     Part { target, start_only: false }
 }
 
-fn services(running: &RunningImages, machines: &[Vec<Option<String>>], results: &HashMap<String, Outcome>) -> Vec<Service> {
+fn services(running: &RunningImages, machines: &[Vec<Option<String>>], sets: &super::scale_sets::Sets, results: &HashMap<String, Outcome>) -> Vec<Service> {
     let mut found: Vec<Service> = running
         .runners
         .iter()
@@ -163,6 +191,7 @@ fn services(running: &RunningImages, machines: &[Vec<Option<String>>], results: 
                 reason: "",
                 off: false,
                 by_approval: false,
+                instances: Vec::new(),
             }
         })
         .collect();
@@ -173,13 +202,20 @@ fn services(running: &RunningImages, machines: &[Vec<Option<String>>], results: 
             continue;
         }
         let set = id.contains("/virtualmachinescalesets/");
-        let on = set || state.is_empty() || state.ends_with("running");
+        // The machines of a flexible set are machines of their own.
+        if set && cell_str(row, 5) == "flexible" {
+            continue;
+        }
+        let listed = sets.get(&id).filter(|_| set);
+        let instances: Vec<String> = listed.into_iter().flatten().filter(|(_, runs)| **runs).map(|(n, _)| format!("{RESOURCE}{id}/virtualmachines/{n}")).collect();
+        let on = if !set { state.is_empty() || state.ends_with("running") } else if listed.is_some() { !instances.is_empty() } else { cell_str(row, 6) != "0" };
         found.push(Service {
             parts: vec![machine_part(&id, results)],
             // Its image could not be named, so nobody knows what it runs.
-            reason: if set { "scale_set" } else if web.contains("container") { "image_unknown" } else { "" },
+            reason: if set && on && instances.is_empty() { "scale_set" } else if web.contains("container") { "image_unknown" } else { "" },
             off: !on,
-            by_approval: !set,
+            by_approval: true,
+            instances,
             name: cell_str(row, 1),
             kind: cell_str(row, 2),
             namespace: String::new(),
@@ -200,9 +236,10 @@ struct World {
 }
 
 async fn load(db: &DbHandle) -> Option<World> {
-    let (running, machines, results, known, subscriptions) = tokio::join!(
+    let (running, machines, sets, results, known, subscriptions) = tokio::join!(
         super::running_images::load(db),
         db.query_single_readonly(MACHINES_SQL),
+        super::scale_sets::load(db),
         db.query_single_readonly(RESULTS_SQL),
         super::running_software::states(db),
         crate::repos::overview::fetch_subscription_names(db),
@@ -220,7 +257,7 @@ async fn load(db: &DbHandle) -> Option<World> {
         .collect();
     let lists_state = read_osv_db_freshness();
     Some(World {
-        services: services(&running, &machines, &results),
+        services: services(&running, &machines, &sets, &results),
         known,
         results,
         lists: lists_state["ecosystems"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
@@ -266,12 +303,26 @@ fn azure_id(subscriptions: &Value, id: &str) -> Option<String> {
 
 /// The key of the approval page for one machine or web app.
 fn approval_key(world: &World, service: &Service) -> Value {
-    if !service.by_approval || service.off {
+    // A machine that is off is read from a copy of its disks. An app or a set that is off cannot be read.
+    if !service.by_approval || (service.off && !service.id.contains("/virtualmachines/")) {
         return Value::Null;
     }
     let Some(path) = azure_id(&world.subscriptions, &service.id) else { return Value::Null };
     let path = path.to_ascii_lowercase();
     json!(fdai_contracts::digest::sha256_hex_raw(path.as_bytes())[..16])
+}
+
+/// Temporary resources of a disk copy that nobody has seen deleted, some time after the reading began.
+async fn copies_left(db: &DbHandle, now_s: i64) -> Value {
+    let found = db.query_single_readonly("SELECT (value->'copies')::text FROM state_kv WHERE key = 'settings:logs:software'").await;
+    let copies = found.ok().and_then(|found| found.rows.first().map(|row| parse_json_cell(row, 0))).unwrap_or_default();
+    let late = copies.as_object().into_iter().flatten().filter(|(_, copy)| now_s - copy["at_ms"].as_i64().unwrap_or(0) / 1000 > 45 * 60);
+    json!(late
+        .map(|(key, copy)| {
+            let key = key.trim_end_matches("+disk");
+            json!({ "key": key, "name": copy["name"], "subscription": copy["subscription"], "group": format!("rg-fdai-read-{key}") })
+        })
+        .collect::<Vec<_>>())
 }
 
 /// Every running service with its state, the unchecked ones first.
@@ -306,6 +357,10 @@ pub async fn fetch_running_services(db: &DbHandle) -> Value {
             row["vulnerabilities"] = json!(service.parts.iter().map(|p| of(p).1).max().unwrap_or(0));
             row["parts"] = json!(service.parts.iter().map(|p| world.part(p)).collect::<Vec<_>>());
             row["approval"] = approval_key(&world, service);
+            row["instances"] = json!(service.instances.iter().map(|target| {
+                let state = world.known.get(target).unwrap_or(&Value::Null);
+                json!({ "number": target.rsplit('/').next(), "read_at": state["read_at"], "failure": state["failure"] })
+            }).collect::<Vec<_>>());
             let order = match state { "unchecked" => 0, "partly" => 1, _ => 2 };
             (order + usize::from(service.off) * 3, row)
         })
@@ -313,7 +368,7 @@ pub async fn fetch_running_services(db: &DbHandle) -> Value {
     rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1["name"].as_str().cmp(&b.1["name"].as_str())));
     json!({
         "measurement_status": "measured", "services": rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
-        "unread_clusters": world.unread_clusters, "lists": world.lists_state,
+        "unread_clusters": world.unread_clusters, "lists": world.lists_state, "copies_left": copies_left(db, now).await,
     })
 }
 
@@ -385,6 +440,40 @@ pub async fn registries_without_permission(db: &DbHandle) -> Vec<String> {
     let (found, subscriptions) = tokio::join!(found, crate::repos::overview::fetch_subscription_names(db));
     let rows = found.map(|found| found.rows).unwrap_or_default();
     rows.iter().filter_map(|row| azure_id(&subscriptions, &cell_str(row, 0))).collect()
+}
+
+/// The words of a question that can name a package. In a Korean sentence every Latin word can be one. In an
+/// English sentence only what somebody uses or runs, because `which` and `file` are packages too.
+fn package_words(question: &str) -> Vec<String> {
+    const BEFORE: [&str; 14] = ["use", "uses", "using", "used", "run", "runs", "contain", "contains", "containing", "include", "includes", "install", "installed", "with"];
+    let korean = question.chars().any(|c| ('가'..='힣').contains(&c));
+    let words: Vec<String> = question
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "-_.+".contains(c)))
+        .map(|word| word.trim_matches(['-', '_', '.']).to_ascii_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut found: Vec<String> = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let asked = korean || at > 0 && BEFORE.contains(&words[at - 1].as_str());
+        if asked && (3..=60).contains(&word.len()) && word.starts_with(|c: char| c.is_ascii_alphabetic()) && !word.starts_with("cve-") && !found.contains(word) {
+            found.push(word.clone());
+        }
+    }
+    found.truncate(10);
+    found
+}
+
+/// The packages that a question names and that FDAI has seen in a list of software, spelled as asked.
+pub async fn packages_in_question(db: &DbHandle, question: &str) -> Vec<String> {
+    let words = package_words(question);
+    if words.is_empty() {
+        return words;
+    }
+    let list = words.iter().map(|word| pg_quote_literal(word)).collect::<Vec<_>>().join(",");
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal
+    let sql = format!("SELECT DISTINCT lower(name) FROM code_security_sbom_component WHERE lower(name) IN ({list})");
+    let known: HashSet<String> = db.query_single_readonly(&sql).await.map(|found| found.rows).unwrap_or_default().iter().map(|row| cell_str(row, 0)).collect();
+    words.into_iter().filter(|word| known.contains(word)).collect()
 }
 
 /// The running services that use a package or have a vulnerability, and how much was not checked.
@@ -504,6 +593,15 @@ async fn of_defender(db: &DbHandle, advisory: &str) -> Defender {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_question_names_a_package_only_where_one_can_stand() {
+        assert_eq!(package_words("실행 중인 서비스 중 openssl을 쓰는 곳은 어디야?"), ["openssl"]);
+        assert_eq!(package_words("CVE-2026-1234 취약점이 있는 서비스는?"), Vec::<String>::new());
+        assert_eq!(package_words("Which running services use OpenSSL?"), ["openssl"]);
+        // `which` and `patch` are packages too, and nobody asks for them here.
+        assert_eq!(package_words("Which services have a patch available?"), Vec::<String>::new());
+    }
+
     fn receipt(codes: &[&str]) -> Value {
         json!({ "analyzer_coverage_limits": codes.iter().map(|c| json!({ "descriptor": { "id": c }, "message": { "text": "" } })).collect::<Vec<_>>(), "osv_db": { "total_advisories": 9 } })
     }
@@ -515,7 +613,7 @@ mod tests {
     fn vm(target: &str) -> Service {
         Service {
             id: String::from("s/vm"), name: String::from("vm"), kind: String::from("compute.vm"), namespace: String::new(),
-            parts: vec![Part { target: target.to_owned(), start_only: false }], reason: "", off: false, by_approval: true,
+            parts: vec![Part { target: target.to_owned(), start_only: false }], reason: "", off: false, by_approval: true, instances: Vec::new(),
         }
     }
 
@@ -541,6 +639,38 @@ mod tests {
         let image = Service { by_approval: false, ..vm("registry://reg.example/a:1") };
         assert_eq!(of(&image, &states(&[]), None), row("unchecked", "waiting"));
         assert_eq!(of(&Service { reason: "scale_set", ..vm("x") }, &read, None), row("unchecked", "scale_set"));
+    }
+
+    #[test]
+    fn a_scale_set_is_checked_only_when_every_running_instance_was_read() {
+        let set = Service { instances: vec![String::from("resource://s/set/virtualmachines/0"), String::from("resource://s/set/virtualmachines/1")], ..vm("resource://s/set") };
+        let ok = || json!({ "read": true, "failure": "", "read_s": 1_799_990_000 });
+        let of = |known: &[(&str, Value)], result: bool| {
+            let known: HashMap<_, _> = known.iter().map(|(t, v)| ((*t).to_owned(), v.clone())).collect();
+            let results = result.then(|| (String::from("resource://s/set"), outcome(&[]))).into_iter().collect();
+            let (state, reasons) = judge(&set, &known, &results, &[], 1_800_000_000);
+            (state, reasons.into_iter().collect::<Vec<_>>().join(","))
+        };
+        let (zero, one) = ("resource://s/set/virtualmachines/0", "resource://s/set/virtualmachines/1");
+        assert_eq!(of(&[], false), ("unchecked", String::from("needs_approval")));
+        assert_eq!(of(&[(zero, json!({ "failure": "vm_agent" }))], false), ("unchecked", String::from("vm_agent")));
+        assert_eq!(of(&[(zero, ok())], true), ("partly", String::from("instances_unread")));
+        assert_eq!(of(&[(zero, ok()), (one, json!({ "failure": "vm_busy" }))], true), ("partly", String::from("instances_unread,vm_busy")));
+        assert_eq!(of(&[(zero, ok()), (one, ok())], true), ("checked", String::new()));
+    }
+
+    #[test]
+    fn a_scale_set_shows_its_running_instances_and_a_flexible_one_is_left_to_its_machines() {
+        let row = |id: &str, mode: &str, capacity: &str| [id, "set", "compute.vm-scale-set", "succeeded", "", mode, capacity].iter().map(|v| Some((*v).to_owned())).collect::<Vec<_>>();
+        let (a, b, c, d) = ("s/virtualmachinescalesets/a", "s/virtualmachinescalesets/b", "s/virtualmachinescalesets/c", "s/virtualmachinescalesets/d");
+        let sets = super::super::scale_sets::Sets::from([
+            (a.to_owned(), BTreeMap::from([(String::from("0"), true), (String::from("1"), false)])),
+            (b.to_owned(), BTreeMap::from([(String::from("0"), false)])),
+        ]);
+        let rows = [row(a, "uniform", "2"), row(b, "uniform", "1"), row(c, "uniform", "3"), row(d, "uniform", "0"), row("s/virtualmachinescalesets/e", "flexible", "2")];
+        let found = services(&RunningImages::default(), &rows, &sets, &HashMap::new());
+        let of: Vec<_> = found.iter().map(|s| (s.id.as_str(), s.instances.len(), s.off, s.reason)).collect();
+        assert_eq!(of, [(a, 1, false, ""), (b, 0, true, ""), (c, 0, false, "scale_set"), (d, 0, true, "")]);
     }
 
     #[test]

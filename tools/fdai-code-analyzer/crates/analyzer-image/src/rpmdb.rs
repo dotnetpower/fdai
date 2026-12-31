@@ -1,7 +1,8 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Reads the package database of an RPM distribution (`rpmdb.sqlite`).
+//! Reads the package database of an RPM distribution: `rpmdb.sqlite`, the Berkeley file `Packages` of Red Hat 8
+//! and older, and `Packages.db` of SUSE.
 //!
 //! An SQLite file with a table `Packages(hnum, blob)`, whose blob is an RPM header. This reads that one
 //! table and nothing else of SQLite. The file comes from an image, so each offset is checked, each page
@@ -47,24 +48,19 @@ pub(crate) fn split_source_rpm(file: &str) -> Option<(&str, &str)> {
     (version_at > 0).then(|| (&stem[..version_at], &stem[version_at + 1..]))
 }
 
+/// The version of the source package. Its file name has no epoch, and a package of the same version has the same one.
+pub(crate) fn source_version(package: &str, source: &str) -> String {
+    match package.split_once(':') {
+        Some((epoch, version)) if version == source => format!("{epoch}:{source}"),
+        _ => source.to_owned(),
+    }
+}
+
 /// All installed packages, or why they cannot be read. A part of them would look like a complete list.
 pub(crate) fn read_packages(db: &[u8]) -> Result<Vec<RpmPackage>, &'static str> {
-    let reader = Sqlite::open(db).ok_or("not an SQLite database")?;
-    let mut root = None;
-    reader.for_each_row(1, &mut |row| {
-        let columns = record_columns(row).ok_or("unreadable schema")?;
-        let text = |i: usize| columns.get(i).map(|c| c.bytes);
-        if text(0) == Some(b"table") && text(1) == Some(b"Packages") {
-            root = columns.get(3).map(Column::integer);
-        }
-        Ok(())
-    })?;
-    let root = root.and_then(|page| u32::try_from(page).ok()).ok_or("no Packages table")?;
     let mut packages = Vec::new();
-    reader.for_each_row(root, &mut |row| {
-        let columns = record_columns(row).ok_or("unreadable row")?;
-        let header = columns.get(1).ok_or("unreadable row")?;
-        let package = parse_header(header.bytes).ok_or("unreadable package header")?;
+    let mut take = |header: &[u8]| {
+        let package = parse_header(header).ok_or("unreadable package header")?;
         if packages.len() >= MAX_PACKAGES {
             return Err("too many packages");
         }
@@ -73,8 +69,101 @@ pub(crate) fn read_packages(db: &[u8]) -> Result<Vec<RpmPackage>, &'static str> 
             packages.push(package);
         }
         Ok(())
-    })?;
-    Ok(packages)
+    };
+    if db.starts_with(b"RpmP") {
+        slots(db, &mut take)?;
+    } else if le_u32(db, 12) == Some(0x0006_1561) {
+        berkeley(db, &mut take)?;
+    } else {
+        let reader = Sqlite::open(db).ok_or("not a known package database")?;
+        let mut root = None;
+        reader.for_each_row(1, &mut |row| {
+            let columns = record_columns(row).ok_or("unreadable schema")?;
+            let text = |i: usize| columns.get(i).map(|c| c.bytes);
+            if text(0) == Some(b"table") && text(1) == Some(b"Packages") {
+                root = columns.get(3).map(Column::integer);
+            }
+            Ok(())
+        })?;
+        let root = root.and_then(|page| u32::try_from(page).ok()).ok_or("no Packages table")?;
+        reader.for_each_row(root, &mut |row| {
+            let columns = record_columns(row).ok_or("unreadable row")?;
+            take(columns.get(1).ok_or("unreadable row")?.bytes)
+        })?;
+    }
+    // A database without any package is one that was not understood.
+    if packages.is_empty() { Err("no packages found") } else { Ok(packages) }
+}
+
+fn le_u16(buf: &[u8], at: usize) -> Option<usize> {
+    let bytes = buf.get(at..at.checked_add(2)?)?;
+    Some(usize::from(u16::from_le_bytes(bytes.try_into().ok()?)))
+}
+
+fn le_u32(buf: &[u8], at: usize) -> Option<u32> {
+    let bytes = buf.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
+}
+
+/// The hash file of Berkeley DB. Each page has pairs of key and value, and a long value goes on in other pages.
+fn berkeley(db: &[u8], on_header: &mut OnRow<'_>) -> Result<(), &'static str> {
+    const DAMAGED: &str = "damaged database page";
+    let size = le_u32(db, 20).map(|size| size as usize).filter(|size| (512..=65_536).contains(size) && size.is_power_of_two()).ok_or(DAMAGED)?;
+    let page = |number: usize| db.get(number.checked_mul(size)?..number.checked_add(1)?.checked_mul(size)?);
+    let long = |entry: &[u8]| -> Option<Vec<u8>> {
+        let (mut next, len) = (le_u32(entry, 4)? as usize, le_u32(entry, 8)? as usize);
+        let mut out = Vec::new();
+        // Each step adds data, so a chain that leads back to itself ends at the length.
+        while out.len() < len.min(MAX_BLOB_BYTES) && next != 0 {
+            let more = page(next)?;
+            let part = more.get(26..26 + le_u16(more, 22)?).filter(|part| !part.is_empty())?;
+            out.extend_from_slice(part);
+            next = le_u32(more, 16)? as usize;
+        }
+        (out.len() == len).then_some(out)
+    };
+    for number in 1..db.len() / size {
+        let this = page(number).ok_or(DAMAGED)?;
+        if !matches!(this[25], 2 | 13) {
+            continue;
+        }
+        let count = le_u16(this, 20).ok_or(DAMAGED)?;
+        let start = |i: usize| le_u16(this, 26 + 2 * i);
+        for i in (1..count).step_by(2) {
+            let (from, to) = (start(i).ok_or(DAMAGED)?, start(i - 1).ok_or(DAMAGED)?);
+            let entry = this.get(from..).ok_or(DAMAGED)?;
+            let whole;
+            let header = match entry.first() {
+                Some(1) => this.get(from + 1..to).ok_or(DAMAGED)?,
+                Some(3) => {
+                    whole = long(entry).ok_or(DAMAGED)?;
+                    &whole
+                }
+                _ => return Err(DAMAGED),
+            };
+            // The record number 0 holds the next free number and not a package.
+            if header.len() > 24 {
+                on_header(header)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The file of SUSE. A table at its start has a slot for each package, with the place of its header.
+fn slots(db: &[u8], on_header: &mut OnRow<'_>) -> Result<(), &'static str> {
+    const DAMAGED: &str = "damaged database page";
+    let end = (le_u32(db, 12).ok_or(DAMAGED)? as usize).checked_mul(4096).filter(|end| *end <= db.len()).ok_or(DAMAGED)?;
+    for at in (32..end).step_by(16) {
+        let (number, block) = (le_u32(db, at + 4).ok_or(DAMAGED)?, le_u32(db, at + 8).ok_or(DAMAGED)? as usize);
+        if db.get(at..at + 4) != Some(b"Slot") || number == 0 || block == 0 {
+            continue;
+        }
+        let from = block * 16;
+        let len = le_u32(db, from + 12).ok_or(DAMAGED)? as usize;
+        on_header(db.get(from + 16..from + 16 + len).filter(|_| len <= MAX_BLOB_BYTES).ok_or(DAMAGED)?)?;
+    }
+    Ok(())
 }
 
 fn be_u16(buf: &[u8], at: usize) -> Option<usize> {
@@ -416,5 +505,69 @@ mod tests {
             let _ = read_packages(&changed);
         }
         assert!(read_packages(b"").is_err());
+    }
+
+    #[test]
+    fn the_two_older_forms_give_the_same_packages() {
+        let headers = [header("openssl-libs", 1, &[], 10), header("bash", 0, &[(1, "bashrc")], 9_000)];
+        // Berkeley: page 1 has both pairs, and the second value goes on in the pages 2 to 4.
+        const PAGE: usize = 4096;
+        let mut db = vec![0_u8; PAGE];
+        db[12..16].copy_from_slice(&0x0006_1561_u32.to_le_bytes());
+        db[20..24].copy_from_slice(&(PAGE as u32).to_le_bytes());
+        let mut page = vec![0_u8; PAGE];
+        let mut long = vec![3, 0, 0, 0];
+        long.extend(2_u32.to_le_bytes());
+        long.extend((headers[1].len() as u32).to_le_bytes());
+        let key = |n: u32| [vec![1], n.to_le_bytes().to_vec()].concat();
+        let mut end = PAGE;
+        let items = [key(1), [vec![1], headers[0].clone()].concat(), key(2), long];
+        for (i, item) in items.iter().enumerate() {
+            end -= item.len();
+            page[end..end + item.len()].copy_from_slice(item);
+            page[26 + 2 * i..28 + 2 * i].copy_from_slice(&(end as u16).to_le_bytes());
+        }
+        page[20..22].copy_from_slice(&4_u16.to_le_bytes());
+        page[25] = 13;
+        db.extend(page);
+        let parts: Vec<&[u8]> = headers[1].chunks(PAGE - 26).collect();
+        for (i, part) in parts.iter().enumerate() {
+            let mut page = vec![0_u8; PAGE];
+            let next = if i + 1 < parts.len() { i as u32 + 3 } else { 0 };
+            page[16..20].copy_from_slice(&next.to_le_bytes());
+            page[22..24].copy_from_slice(&(part.len() as u16).to_le_bytes());
+            page[25] = 7;
+            page[26..26 + part.len()].copy_from_slice(part);
+            db.extend(page);
+        }
+        let found = read_packages(&db).unwrap();
+        assert_eq!(found.iter().map(|p| (p.name.as_str(), p.version.as_str())).collect::<Vec<_>>(), [("openssl-libs", "1:3.3.5-1.azl3"), ("bash", "3.3.5-1.azl3")]);
+        assert_eq!(found[1].files, ["etc/bashrc"]);
+        // A chain that leads back to itself, and a page that ends too early.
+        let mut ring = db.clone();
+        ring[4 * PAGE + 16..4 * PAGE + 20].copy_from_slice(&4_u32.to_le_bytes());
+        assert!(read_packages(&ring).is_ok(), "the length ends the chain");
+        assert!(read_packages(&db[..3 * PAGE]).is_err());
+
+        // The file of SUSE.
+        let mut db = b"RpmP".to_vec();
+        db.extend([0; 8]);
+        db.extend(1_u32.to_le_bytes());
+        db.extend([0; 16]);
+        let mut at = 4096;
+        let mut blobs = Vec::new();
+        for (i, header) in headers.iter().enumerate() {
+            db.extend(b"Slot");
+            [i as u32 + 1, at / 16, 0].iter().for_each(|n| db.extend(n.to_le_bytes()));
+            let mut blob = [b"BlbS".to_vec(), vec![0; 8], (header.len() as u32).to_le_bytes().to_vec(), header.clone()].concat();
+            blob.resize(blob.len().next_multiple_of(16), 0);
+            at += blob.len() as u32;
+            blobs.extend(blob);
+        }
+        db.resize(4096, 0);
+        db.extend(blobs);
+        assert_eq!(read_packages(&db).unwrap(), found);
+        assert!(read_packages(&db[..5000]).is_err());
+        assert!(read_packages(&db[..4096]).is_err());
     }
 }
