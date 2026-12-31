@@ -805,6 +805,28 @@ Then start the apps in the version that belongs to the backup.
 `--pre-migration-dump` saves a backup on your machine instead, but only when that machine can connect to
 the database.
 
+### Restore drill
+
+A drill shows whether the backups of Azure Database for PostgreSQL can bring FDAI back, and how long that
+takes. Azure restores its newest backup into a temporary server, a job reads all of it, and the server is
+deleted. FDAI keeps running, and its own database is only read.
+
+1. Choose the FDAI on the update page, and select **Show cost and time first** under **Restore drill**. This
+   creates nothing.
+2. Check the cost, the time, and the server that will be created. Then select **Start the restore drill**.
+3. Keep the Hub running. You can close the browser. **Stop** also deletes the server before the run ends.
+4. Enter the result in the Console under **Settings** > **System Diagnostics** > **Backup and restore**.
+
+If the computer stops during a drill, start the Hub again. It deletes the temporary server by itself and shows
+it until Azure confirms that it is gone. A drill needs a database with a private address. A database that runs
+inside the installation has no Azure backup, so test its copy with `--return-data --dry-run` instead.
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --restore-drill plan
+```
+
+Use `run` instead of `plan` to start the drill, and `clean` to delete what an interrupted drill left.
+
 ### Update from the CLI (`fdai-hub update-console`)
 
 First [select the installation](#select-an-installation-for-the-commands-below).
@@ -872,6 +894,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--rollback <snapshot>` | | Go back to the version from before the update of this snapshot. |
 | `--return-data` | off | With `--rollback`: take the stored data back too. With `--dry-run` it only counts what would be missing. |
 | `--undo-return-data` | off | With `--rollback`: bring the data back that `--return-data` replaced. |
+| `--restore-drill` | off | `plan` shows cost and time, `run` restores a backup into a temporary server and deletes it, `clean` deletes what is left. Updates nothing. |
 | `--grow-database-disk <GiB>` | off | Enlarge the disk of Azure Database for PostgreSQL before the change. It can't be made smaller again and costs more. |
 | `--edition <lite\|standard\|enterprise>` | installed edition | Change the edition with the update. It decides which menus the Console shows. No data is deleted and no Azure resource is added. Works also when the version is already current. |
 | `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |

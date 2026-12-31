@@ -10,6 +10,7 @@
 #   return-check   puts the return point into a second database and counts the records that exist only now
 #   return         the same, and then lets the two databases change places
 #   return-undo    lets them change places again, so the records from after the update are back
+#   restore-drill  reads all of a restored server and compares its tables with the used database, which is only read
 # The database that is replaced stays on the server as <name>_replaced until the next update. So going back never
 # deletes a record. A failure before the last step leaves the used database as it is, and the two renames of the
 # last step happen together or not at all.
@@ -137,6 +138,42 @@ return_to_point() {
   drop_db "$old"
   change_places "$new" "$db" "$old" || return_stop in_use
   return_report ok
+}
+# names_json: reads "<table>|<rows>" and prints the first names as a JSON list.
+names_json() { awk -F'|' 'BEGIN { printf "[" } NF == 2 && n < 12 { printf "%s\"%s\"", (n++ ? "," : ""), $1 } END { printf "]" }'; }
+drill_result() { # drill_result <result> <reason>
+  touch "$W/then" "$W/missing" "$W/empty"
+  printf 'FDAI_RETURN_JSON={"mode":"%s","result":"%s","reason":"%s","tables":%s,"rows":%s,"mb":%s,"missing":%s,"empty":%s}\n' "$GUARD" "$1" "$2" \
+    "$(grep -c . "$W/then" || true)" "$(awk -F'|' '{ n += $2 } END { printf "%d", n }' "$W/then")" "${DRILL_MB:-0}" "$(names_json < "$W/missing")" "$(names_json < "$W/empty")"
+  [ "$1" = ok ] || { echo "[fdai-pg-migrator] The restore drill failed ($2). The used database was only read." >&2; exit 6; }
+}
+restore_drill() {
+  # From here on, no statement can change a database, neither the used one nor the restored one.
+  export PGOPTIONS="${PGOPTIONS:-} -c default_transaction_read_only=on"
+  db="$(q -tAc 'SELECT current_database();')"
+  [ -n "${FDAI_RETURN_SOURCE_URL:-}" ] || drill_result blocked source_unreachable
+  # The name of a new private address needs a while until it is known here.
+  i=0
+  until psql "$FDAI_RETURN_SOURCE_URL" -X -q -tAc 'SELECT 1;' > /dev/null 2> "$W/log"; do
+    i=$((i + 1))
+    [ "$i" -lt "${FDAI_DRILL_CONNECT_TRIES:-60}" ] || { tail -n 3 "$W/log" >&2; drill_result blocked source_unreachable; }
+    sleep 5
+  done
+  echo "[fdai-pg-migrator] Reading every record of the restored database..."
+  { pg_dump -w -Fc -Z 0 -d "$FDAI_RETURN_SOURCE_URL" || : > "$W/broken"; } 2> "$W/dump.log" | wc -c > "$W/bytes"
+  if [ -e "$W/broken" ] || [ "$(cat "$W/bytes")" -lt 1000 ]; then
+    grep -vE 'DETAIL|CONTEXT' "$W/dump.log" | tail -n 6 >&2
+    drill_result blocked unreadable
+  fi
+  (CONN="$FDAI_RETURN_SOURCE_URL"; row_counts "$(q -tAc 'SELECT current_database();')") > "$W/then" || drill_result blocked unreadable
+  row_counts "$db" > "$W/now" || drill_result blocked unreadable
+  DRILL_MB="$(psql "$FDAI_RETURN_SOURCE_URL" -X -q -tAc 'SELECT ceil(pg_database_size(current_database()) / 1048576.0);')"
+  awk -F'|' 'NR == FNR { was[$1] = 1; next } !($1 in was)' "$W/then" "$W/now" > "$W/missing"
+  # A table that filled up only after the backup can be empty there, so this is shown and does not fail the drill.
+  awk -F'|' 'NR == FNR { was[$1] = $2; next } ($1 in was) && was[$1] == 0 && $2 >= 100' "$W/then" "$W/now" > "$W/empty"
+  [ ! -s "$W/missing" ] || drill_result blocked tables_missing
+  [ "$(awk -F'|' '{ n += $2 } END { printf "%d", n }' "$W/then")" -gt 0 ] || drill_result blocked unreadable
+  drill_result ok ""
 }
 FDAI_DATABASE_RETURN_EOF
 }

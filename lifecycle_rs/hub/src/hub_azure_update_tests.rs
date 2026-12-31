@@ -88,6 +88,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         edition: None,
         installation_report: None,
         go_back: None,
+        restore_drill: None,
     };
     let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     let (argv, comps, runtime, channel) =
@@ -217,6 +218,7 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         edition: None,
         installation_report: None,
         go_back: None,
+        restore_drill: None,
     };
     assert!(needs_dry_run_subscription(&req));
     req.subscription_id = Some(String::from("  "));
@@ -272,6 +274,7 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         database: None,
         pull: None,
         go_back: None,
+        drill: None,
         return_point: None,
         returned: None,
         database_progress: None,
@@ -559,6 +562,7 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
         database: None,
         pull: None,
         go_back: None,
+        drill: None,
         return_point: None,
         returned: None,
         database_progress: None,
@@ -598,4 +602,39 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
     apply_update_output_line(&mut job, "stdout", "[update-console-azure] Console live health & fail-closed Easy Auth verified (healthz=200, readyz=200, unauth_meta=401, unauth_mut=401, root_redirect=302->entra).");
     assert_eq!(job.stage, "verify");
     assert_eq!(job.stage_index, 7);
+}
+
+#[test]
+fn a_restore_drill_runs_with_the_signed_images_and_is_never_called_an_update() -> Result<(), String> {
+    let request = |mode: &str| -> Result<AzureDirectUpdateRequest, String> {
+        let body = json!({"resource_group": "rg-a", "subscription_id": "11111111-2222-3333-4444-555555555555", "restore_drill": mode, "allow_rollback": true});
+        let mut req = serde_json::from_value(body).map_err(|e| e.to_string())?;
+        prepare_drill(&mut req, false).map_err(|e| e.code)?;
+        Ok(req)
+    };
+    let argv = |mode: &str| -> Result<Vec<String>, String> {
+        build_update_console_argv(&request(mode)?, "https://hub.msfdai.com", false, None).map(|v| v.0).map_err(|e| e.code)
+    };
+    let plan = argv("plan")?;
+    assert_eq!(plan, ["--resource-group", "rg-a", "--subscription", "11111111-2222-3333-4444-555555555555", "--restore-drill", "plan"]);
+    let run = argv("run")?;
+    assert!(run.ends_with(&[String::from("--restore-drill"), String::from("run")]), "{run:?}");
+    assert!(run.contains(&String::from("--hub-public-key")) && !run.contains(&String::from("--allow-rollback")), "{run:?}");
+
+    let mut job: AzureDirectUpdateJob = serde_json::from_value(json!({
+        "job_id": "azupd-1", "phase": "running", "stage": "discover", "stage_index": 1, "stage_total": 7, "dry_run": true,
+        "resource_group": "rg-a", "runtime": "aca", "channel": "RELEASE", "components": [], "signature_verified": false,
+        "already_current": false, "rollback_triggered": false, "plan_items": [], "started_at": "2026-01-02T03:04:05Z",
+        "message": "", "cli_command": "", "logs": []
+    }))
+    .map_err(|e| e.to_string())?;
+    job.drill = drill_of(&request("run")?);
+    apply_update_output_line(&mut job, "stdout", "FDAI_STAGE_START=restore");
+    apply_update_output_line(&mut job, "stdout", r#"FDAI_DRILL_JSON={"mode":"run","result":"failed","reason":"unreadable","deleted":false}"#);
+    assert_eq!(job.stage_log.last().map(|s| s.id.as_str()), Some("restore"));
+    assert!(job.logs.iter().all(|l| !l.message.contains("FDAI_DRILL_JSON")));
+    job.phase = String::from("failed");
+    finish_drill(&mut job);
+    assert_eq!(job.error_code.as_deref(), Some("restore_drill_left"));
+    Ok(())
 }

@@ -119,4 +119,22 @@ is "a managed server goes back through a restored server" 0 R '.result == "ok" a
 DB=managed PGROLE=app run managed FDAI_DB_GUARD=return FDAI_RETURN_SOURCE_URL='postgres://app:fdai@127.0.0.1:5432/nowhere'
 is "a restored server that does not answer changes nothing" 6 R '.reason == "unreadable"'
 [[ "$(sql managed 'SELECT count(*) FROM incidents;')" == 1 ]] || fail "the failed return changed the database"
+
+# --- a restore drill reads the restored server in full and never writes ---
+SOURCE='postgres://app:fdai@127.0.0.1:5432/source'
+before="$(sql fdai "SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database;")"
+PGROLE=app sql managed "INSERT INTO approvals (note) SELECT 'n' FROM generate_series(1, 150);"
+DB=managed PGROLE=app run managed FDAI_DB_GUARD=restore-drill FDAI_RETURN_SOURCE_URL="$SOURCE"
+is "a restore drill reads the restored server and counts it" 0 R '.result == "ok" and .mode == "restore-drill" and .tables == 2 and .rows == 1 and .mb > 0 and .missing == [] and .empty == ["approvals"]'
+[[ "$(sql fdai "SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database;")" == "$before" ]] || fail "the drill created a database"
+! grep -q 'secret-title' <<<"$OUT" || fail "a stored value is in the output"
+PGROLE=app sql source "DROP TABLE approvals;"
+DB=managed PGROLE=app run managed FDAI_DB_GUARD=restore-drill FDAI_RETURN_SOURCE_URL="$SOURCE"
+is "a missing table fails the drill" 6 R '.reason == "tables_missing" and .missing == ["approvals"]'
+PGROLE=app sql source "ALTER TABLE incidents OWNER TO app;"
+sql source "ALTER TABLE incidents OWNER TO fdai; REVOKE ALL ON incidents FROM app;"
+DB=managed PGROLE=app run managed FDAI_DB_GUARD=restore-drill FDAI_RETURN_SOURCE_URL="$SOURCE"
+is "records that cannot be read fail the drill" 6 R '.reason == "unreadable"'
+DB=managed PGROLE=app run managed FDAI_DB_GUARD=restore-drill FDAI_DRILL_CONNECT_TRIES=1 FDAI_RETURN_SOURCE_URL='postgres://app:fdai@127.0.0.1:5432/nowhere'
+is "a server that does not answer fails the drill" 6 R '.reason == "source_unreachable"'
 echo "PASS database return point"

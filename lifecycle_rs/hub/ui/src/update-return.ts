@@ -103,6 +103,8 @@ export function returnCause(job: AzureDirectUpdateJob, locale: HubLocale): strin
   switch (job.returned?.result === "blocked" ? job.returned.reason : "") {
     case "no_return_point":
       return tr(locale, "The copy from before the update no longer exists.", "업데이트 전 사본이 남아 있지 않습니다.");
+    case "unreachable":
+      return tr(locale, "The database did not answer. Check that its server is running.", "데이터베이스가 응답하지 않습니다. 서버가 켜져 있는지 확인하세요.");
     case "other_point":
       return tr(locale, "A later update has replaced the copy from before this update.", "그 뒤의 업데이트가 사본을 새로 만들어, 이 업데이트 전으로는 되돌릴 수 없습니다.");
     case "no_room":

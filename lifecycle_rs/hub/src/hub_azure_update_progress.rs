@@ -15,7 +15,8 @@ const MAX_ROLLOUTS: usize = 64;
 /// One stage of the update script.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AzureUpdateStage {
-    /// `inspect`, `release`, `plan`, `images`, `database`, `rollout`, `settings` or `verify`.
+    /// `inspect`, `release`, `plan`, `images`, `database`, `rollout`, `settings` or `verify`. A restore drill has
+    /// `restore`, `read` and `delete`.
     pub id: String,
     /// `running`, `done`, `skipped` or `failed`.
     pub state: String,
@@ -46,7 +47,10 @@ fn legacy_stage(id: &str) -> Option<(&'static str, usize)> {
         "database" => ("migrate", 5),
         "rollout" => ("rollout", 6),
         "settings" => ("auth_repair", 6),
+        "restore" => ("restore", 5),
+        "read" => ("read", 6),
         "verify" => ("verify", 7),
+        "delete" => ("delete", 7),
         _ => return None,
     })
 }

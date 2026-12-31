@@ -48,6 +48,15 @@
 #   scripts/deployment/azure/update-console-azure.sh \
 #     --resource-group <existing-rg> --rollback <~/.fdai/update-snapshots/<ts>.json> [--return-data | --undo-return-data] [--dry-run] [--yes]
 #
+#   scripts/deployment/azure/update-console-azure.sh \
+#     --resource-group <existing-rg> --restore-drill <plan|run|clean>
+#
+# --restore-drill proves that the backups of Azure Database for PostgreSQL can be read (lib/restore-drill.sh). "run" lets
+# Azure restore the newest backup into a second server with a private address, reads all of it, compares its tables with
+# the used database, and deletes the second server again, also when the run fails or is stopped. "plan" shows the
+# resources, the time and the price first and creates nothing. "clean" deletes what an interrupted run left. The used
+# database is only read, and the result is FDAI_DRILL_JSON={...}.
+#
 # --rollback alone takes the apps back and keeps every stored record. --return-data also takes the stored data back
 # to the time right before that update; with --dry-run it only counts the records that would be missing. The replaced
 # database is kept until the next update, and --undo-return-data brings it back.
@@ -146,6 +155,8 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/database-update.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/update-database-job.sh"
 # shellcheck source=lib/update-return.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/update-return.sh"
+# shellcheck source=lib/restore-drill.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/restore-drill.sh"
 # shellcheck source=lib/edition.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/edition.sh"
 FDAI_LOG_TAG="update-console-azure"
@@ -224,6 +235,7 @@ cleanup() {
   # The job of the pull check holds nothing, so it goes in every case.
   [[ "${#PULL_CLEANUP[@]}" -eq 0 ]] || "${PULL_CLEANUP[@]}"
   return_cleanup
+  drill_end "$rc"
   if [[ "$rc" -ge 130 && "${#DB_CHECK_JOB_DELETE[@]}" -gt 0 ]]; then "${DB_CHECK_JOB_DELETE[@]}" </dev/null >/dev/null 2>&1 || true; fi
   fdai_release_install_lock
   exit "$rc"
@@ -284,6 +296,13 @@ while [[ $# -gt 0 ]]; do
     --pre-migration-dump) PRE_MIGRATION_DUMP=1; shift ;;
     --check-database) CHECK_DATABASE=1; shift ;;
     --check-pull) CHECK_PULL=1; shift ;;
+    --restore-drill)
+      require_opt_arg "$1" "$#"
+      [[ "$2" =~ ^(plan|run|clean)$ ]] || { echo "ERROR: --restore-drill must be plan, run or clean, got '$2'." >&2; exit 2; }
+      # A drill never updates anything, whatever else was asked for.
+      RESTORE_DRILL="$2" DRY_RUN=1 SKIP_MIGRATIONS=0
+      shift 2
+      ;;
     --accept-database-changes) ACCEPT_DATABASE_CHANGES=1; shift ;;
     --without-database-backup) WITHOUT_DATABASE_BACKUP=1; shift ;;
     --grow-database-disk) require_opt_arg "$1" "$#"; GROW_DATABASE_DISK="$2"; shift 2 ;;
@@ -421,6 +440,10 @@ if [[ -z "$ROLLBACK_SNAPSHOT" && $((RETURN_DATA + RETURN_UNDO)) -gt 0 ]] || [[ "
   echo "ERROR: use --rollback <snapshot> with either --return-data or --undo-return-data." >&2
   exit 2
 fi
+if [[ -n "$RESTORE_DRILL" && -n "$ROLLBACK_SNAPSHOT" ]]; then
+  echo "ERROR: --restore-drill and --rollback cannot run together." >&2
+  exit 2
+fi
 # The Lifecycle Hub names only the file.
 [[ -z "$ROLLBACK_SNAPSHOT" || "$ROLLBACK_SNAPSHOT" == */* || -e "$ROLLBACK_SNAPSHOT" ]] || ROLLBACK_SNAPSHOT="$(fdai_secure_state_dir update-snapshots)/${ROLLBACK_SNAPSHOT}"
 if [[ -n "$ROLLBACK_SNAPSHOT" && ! -r "$ROLLBACK_SNAPSHOT" ]]; then
@@ -555,6 +578,13 @@ ARM="$FDAI_ARM_ENDPOINT"
 if ! command az account get-access-token --subscription "$SUB_ID" -o none >/dev/null 2>&1; then
   echo "ERROR: Azure CLI access token is expired or unavailable for subscription '${SUB_ID}'. Run 'az login' and retry." >&2
   exit 1
+fi
+# The group is not needed: it can be gone already, together with what a drill left in it.
+if [[ "$RESTORE_DRILL" == clean ]]; then
+  _drill_rc=0
+  drill_clean || _drill_rc=1
+  drill_report "$([[ "$_drill_rc" -eq 0 ]] && echo ok || echo failed)"
+  exit "$_drill_rc"
 fi
 _rg_rc=0
 RG_LOCATION="$(az_read group show -n "$RG" --query location -o tsv)" || _rg_rc=$?
@@ -1136,7 +1166,9 @@ elif [[ "$RUNTIME" == "aks" ]]; then
   discover_aks || { echo "ERROR: failed to discover AKS Console workloads in '${RG}' (namespace=${K8S_NAMESPACE})." >&2; exit 1; }
 fi
 
-if [[ "$LIFECYCLE_AGENT_DETECTED" -eq 1 && "$OVERRIDE_LIFECYCLE_AGENT" -ne 1 ]]; then
+if [[ "$RESTORE_DRILL" == plan ]]; then drill_plan; exit 0; fi
+
+if [[ "$LIFECYCLE_AGENT_DETECTED" -eq 1 && "$OVERRIDE_LIFECYCLE_AGENT" -ne 1 && -z "$RESTORE_DRILL" ]]; then
   echo "ERROR: Lifecycle Agent detected in '${RG}'. Manual updates may be overwritten by Lifecycle Hub reconciliation." >&2
   echo "       Re-run with --override-lifecycle-agent to proceed anyway, or promote via Lifecycle Hub." >&2
   exit 3
@@ -1495,6 +1527,8 @@ else
   USE_DIRECT_PULL=0
   EFFECTIVE_REGISTRY="$TARGET_ACR_LOGIN"
 fi
+
+if [[ "$RESTORE_DRILL" == run ]]; then drill_run; exit 0; fi
 
 # ---------------------------------------------------------------------------
 # Step 3: Plan display, No-op check, Downgrade guard, and version-skew guard

@@ -2,7 +2,7 @@
 title: "10. 설정(Settings)"
 description: 관제 범위, 사용자, 알림, AI 모델을 정하고 시스템 상태를 진단합니다.
 translation_of: settings.md
-translation_source_sha: c51c376888945875dca91682c405b76f68da1e23
+translation_source_sha: a5dd5a60d1ae1ae5b58f812ed82a780b2d6f6565
 translation_revised: 2026-12-31
 ---
 
@@ -138,7 +138,8 @@ GitHub를 연결하려면 방화벽에서 `api.githubcopilot.com`을 허용해�
 
 **백업과 복원**은 FDAI의 데이터를 되살릴 수 있는지 보여 줍니다. Azure Database for PostgreSQL이면 Azure가 백업을
 만들고, 언제까지 되돌릴 수 있는지 표시됩니다. 설치 안에서 실행하는 데이터베이스에는 자동 백업이 없습니다. 한 달에 한
-번 설치 밖에 사본을 보관하고 **기록 추가**에 남기세요. 복원을 시험했을 때도 같은 곳에 기록합니다.
+번 설치 밖에 사본을 보관하고 **기록 추가**에 남기세요. 복원을 시험했을 때도 같은 곳에 기록합니다. Lifecycle Hub의
+업데이트 화면에 있는 복원 훈련이 이 시험을 대신 하고, 기록할 시간(분)을 알려 줍니다.
 
 ### 진단 파일 전달하기
 

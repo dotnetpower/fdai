@@ -62,6 +62,9 @@ const EMBEDDED_RETURN_POINT_LIB: &str =
 /// Tries whether the apps can get images through their network; sourced as `lib/pull-check.sh`.
 const EMBEDDED_PULL_CHECK_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/pull-check.sh");
 
+/// Proves that the backups of the database can be read; sourced as `lib/restore-drill.sh`.
+const EMBEDDED_RESTORE_DRILL_LIB: &str = include_str!("../../../scripts/deployment/azure/lib/restore-drill.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -134,6 +137,7 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("database-return-point.sh", EMBEDDED_RETURN_POINT_LIB),
             ("update-return.sh", EMBEDDED_RETURN_LIB),
             ("pull-check.sh", EMBEDDED_PULL_CHECK_LIB),
+            ("restore-drill.sh", EMBEDDED_RESTORE_DRILL_LIB),
             ("edition.sh", EMBEDDED_EDITION_LIB),
         ] {
             let mut lib_opts = fs::OpenOptions::new();
@@ -303,6 +307,40 @@ async fn send_signal_to_process_group(pid: u32, sig_name: &str) {
                     .status(),
             )
             .await;
+        }
+    }
+}
+
+/// Sends a signal to the script and to every program that it started.
+pub async fn signal_update_group(child: &tokio::process::Child, sig_name: &str) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        send_signal_to_process_group(pid, sig_name).await;
+    }
+}
+
+/// What the script writes, line by line, until it has ended.
+pub fn update_output_lines(child: &mut tokio::process::Child) -> tokio::sync::mpsc::Receiver<(&'static str, String)> {
+    let (tx, rx) = tokio::sync::mpsc::channel(256);
+    if let Some(out) = child.stdout.take() {
+        tokio::spawn(send_lines("stdout", out, tx.clone()));
+    }
+    if let Some(err) = child.stderr.take() {
+        tokio::spawn(send_lines("stderr", err, tx));
+    }
+    rx
+}
+
+async fn send_lines(
+    stream: &'static str,
+    pipe: impl tokio::io::AsyncRead + Unpin,
+    tx: tokio::sync::mpsc::Sender<(&'static str, String)>,
+) {
+    use tokio::io::AsyncBufReadExt as _;
+    let mut reader = tokio::io::BufReader::new(pipe).lines();
+    while let Ok(Some(line)) = reader.next_line().await {
+        if tx.send((stream, line)).await.is_err() {
+            break;
         }
     }
 }

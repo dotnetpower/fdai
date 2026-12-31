@@ -61,6 +61,9 @@ MOCK_JOB_STATUS=Failed MOCK_DB_LOG='FDAI_RETURN_JSON={"mode":"return","result":"
 has "too little free space for a second copy"
 has "FDAI uses its database as it was"
 not_called "revision restart"
+MOCK_JOB_STATUS=Failed MOCK_DB_LOG='FDAI_DATABASE_JSON={"mode":"return","result":"blocked","reason":"unreachable"}' oai_run 3 --rollback "$SNAP" --return-data --yes
+report '.mode == "return" and .reason == "unreachable"'
+has "the database did not answer"
 MOCK_JOB_STATUS=Failed MOCK_DB_LOG='nothing' oai_run 3 --rollback "$SNAP" --return-data --yes
 report '.reason == "no_result"'
 

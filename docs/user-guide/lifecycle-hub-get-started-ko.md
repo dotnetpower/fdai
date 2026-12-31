@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 123c1b287100f2ff9093f64bfedf8bce043fb328
+translation_source_sha: df95a58b3ff06c7352975cc4df13fd2cd9472066
 translation_revised: 2026-12-31
 ---
 
@@ -805,6 +805,27 @@ in_db "dropdb -U $DB_USER fdai_restore_check"
 `--pre-migration-dump`는 백업을 실행한 PC에 저장하지만, 그 PC에서 데이터베이스에 접속할 수 있을 때만
 동작합니다.
 
+### 복원 훈련
+
+Azure Database for PostgreSQL의 백업으로 FDAI를 되살릴 수 있는지, 얼마나 걸리는지 확인합니다. Azure가 최신 백업을
+임시 서버에 복원하고, 작업 하나가 전부 읽은 뒤 서버를 지웁니다. FDAI는 계속 실행되고, 쓰고 있는 데이터베이스는
+읽기만 합니다.
+
+1. 업데이트 화면에서 FDAI를 고르고 **복원 훈련**의 **비용과 시간 먼저 보기**를 누릅니다. 아직 아무것도 만들지 않습니다.
+2. 비용, 시간, 만들 서버를 확인하고 **복원 훈련 시작**을 누릅니다.
+3. Hub를 켜 둡니다. 브라우저는 닫아도 됩니다. **멈추기**를 눌러도 서버를 지운 뒤에 끝납니다.
+4. 결과를 Console의 **설정** > **시스템 상태 진단** > **백업과 복원**에 기록합니다.
+
+훈련 중에 컴퓨터가 꺼졌다면 Hub를 다시 실행하세요. Hub가 임시 서버를 스스로 지우고, Azure가 삭제를 확인할 때까지
+화면에 표시합니다. 훈련하려면 데이터베이스에 비공개 주소가 있어야 합니다. 설치 안에서 실행하는 데이터베이스는 Azure
+백업이 없으므로 `--return-data --dry-run`으로 사본을 시험합니다.
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --restore-drill plan
+```
+
+`plan` 대신 `run`을 쓰면 훈련을 시작하고, `clean`을 쓰면 중단된 훈련이 남긴 것을 지웁니다.
+
 ### CLI로 업데이트 (`fdai-hub update-console`)
 
 먼저 [설치 환경을 선택](#아래-명령을-실행할-설치-환경-선택)하세요.
@@ -872,6 +893,7 @@ fdai-hub update-console --resource-group "$FDAI_RG" \
 | `--rollback <스냅샷>` | | 이 스냅샷의 업데이트 전 버전으로 되돌립니다. |
 | `--return-data` | 꺼짐 | `--rollback`과 함께 쓰면 저장된 데이터도 되돌립니다. `--dry-run`을 더하면 빠지는 기록만 셉니다. |
 | `--undo-return-data` | 꺼짐 | `--rollback`과 함께 쓰면 `--return-data`가 바꾼 데이터를 다시 가져옵니다. |
+| `--restore-drill` | 꺼짐 | `plan`은 비용과 시간을 보여 주고, `run`은 백업을 임시 서버에 복원해 읽은 뒤 지우며, `clean`은 남은 것을 지웁니다. 업데이트는 하지 않습니다. |
 | `--grow-database-disk <GiB>` | 꺼짐 | 바꾸기 전에 Azure Database for PostgreSQL의 디스크를 늘립니다. 다시 줄일 수 없고 비용이 늘어납니다. |
 | `--edition <lite\|standard\|enterprise>` | 설치된 에디션 | 업데이트하면서 에디션을 바꿉니다. 에디션은 Console에 보이는 메뉴를 정합니다. 데이터를 지우거나 Azure 리소스를 추가하지 않습니다. 이미 최신 버전이어도 바꿀 수 있습니다. |
 | `--yes`, `-y` | 꺼짐 | 확인 질문을 생략합니다. 비대화형 셸에서는 필수입니다(없으면 종료 코드 `2`). |

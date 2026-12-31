@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import type { AzureReturnPoint, AzureUpdateGoBack } from "../api";
+import type { AzureRestoreDrillLeftover, AzureRestoreDrillMode, AzureReturnPoint, AzureUpdateGoBack } from "../api";
 import { diagramModel, networkText, updatePicture } from "../azure-resources";
 import {
   hubApi,
@@ -26,6 +26,8 @@ import { restoreReviewed, storeReviewed, type ReviewedDryRun } from "./azure-upd
 import { formatTimestamp } from "../format";
 import { returnPointFor } from "../update-return";
 import { ReturnRun, UpdateReturn } from "./azure-update-return";
+import { drillLeftoversElsewhere, drillLeftoversOf } from "../restore-drill";
+import { DrillRun, LeftoversElsewhere, RestoreDrillOffer } from "./azure-restore-drill";
 import { Link } from "./link";
 import { failureCause, UpdateManualChanges, UpdateReportLinks, updateWarnings, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
@@ -497,6 +499,7 @@ export function AzureDirectUpdatePanel({
   const chosenEdition = editionChoice.group === editionGroup ? editionChoice.edition : "";
   const [lastRun, setLastRun] = useState<AzureUpdateLastRun | null>(null);
   const [returnPoints, setReturnPoints] = useState<readonly AzureReturnPoint[]>([]);
+  const [drillLeftovers, setDrillLeftovers] = useState<readonly AzureRestoreDrillLeftover[]>([]);
 
   // Merge live completed `/setup` session if it hasn't been persisted into azure_direct_installations yet.
   const combinedInstallations = useMemo<readonly AzureDirectInstallation[]>(
@@ -654,6 +657,7 @@ export function AzureDirectUpdatePanel({
         if (!mountedRef.current) return;
         setLastRun(res.last_run ?? null);
         setReturnPoints(res.return_points ?? []);
+        setDrillLeftovers(res.drill_leftovers ?? []);
       })
       .catch(() => {});
   }, [job?.phase, job?.job_id]);
@@ -831,6 +835,10 @@ export function AzureDirectUpdatePanel({
     (riskyOptions.length === 0 || liveConfirmationSatisfied(liveConfirmText, liveRequest!.resource_group));
 
   function cliFor(body: AzureDirectUpdateRequest): string {
+    if (body.restore_drill) {
+      const target = `--resource-group ${body.resource_group}${body.subscription_id ? ` --subscription ${body.subscription_id}` : ""}`;
+      return `fdai-hub update-console ${target} --restore-drill ${body.restore_drill}`;
+    }
     return buildDirectUpdateCliFallback({
       resourceGroup: body.resource_group,
       ...(body.subscription_id ? { subscriptionId: body.subscription_id } : {}),
@@ -900,9 +908,11 @@ export function AzureDirectUpdatePanel({
     setErrorMsg("");
     setCliFallback("");
     setCatalogTrustMissing(false);
+    // Neither of these prepares an update.
+    const own = body.go_back !== undefined || body.restore_drill !== undefined;
     try {
       // Without `check_pull` the dry run would only read, and a closed firewall would first show in the update.
-      const started = body.dry_run && !body.go_back && localExecuteEnabled
+      const started = body.dry_run && !own && localExecuteEnabled
         ? await hubApi.startAzureDirectUpdate({ ...body, check_pull: true }).catch((err: unknown) => {
           // A person who may not change Azure still gets the dry run that only reads.
           if (err instanceof HubApiError && err.status === 403) return hubApi.startAzureDirectUpdate(body);
@@ -912,7 +922,7 @@ export function AzureDirectUpdatePanel({
       setJob(started);
       setLeftJobId("");
       setLastRequest(body);
-      if (body.dry_run && !body.go_back) {
+      if (body.dry_run && !own) {
         const next = { jobId: started.job_id, request: body };
         setReviewed(next);
         storeReviewed(next);
@@ -969,13 +979,26 @@ export function AzureDirectUpdatePanel({
     void startUpdate({ resource_group: group, ...(subscription ? { subscription_id: subscription } : {}), dry_run: dryRun, go_back: goBack });
   }
 
-  async function handleAbort() {
-    if (aborting || !abortAvailability(job).allowed) return;
+  /** Checks, runs or cleans up a restore drill of the shown installation. */
+  function handleDrill(mode: AzureRestoreDrillMode) {
+    if (!targetGroup || starting) return;
+    void startUpdate({
+      resource_group: targetGroup,
+      ...(targetSubscription ? { subscription_id: targetSubscription } : {}),
+      channel: record?.channel || channel,
+      dry_run: true,
+      restore_drill: mode,
+    });
+  }
+
+  async function handleAbort(): Promise<boolean> {
+    if (aborting || !abortAvailability(job).allowed) return false;
     setAborting(true);
     setErrorMsg("");
     try {
       await hubApi.abortAzureDirectUpdate();
       setAbortConfirmOpen(false);
+      return true;
     } catch (err) {
       setErrorMsg(
         tr(
@@ -984,6 +1007,7 @@ export function AzureDirectUpdatePanel({
           `Azure 업데이트를 중단하지 못했습니다: ${describeHubError(err, locale)}`,
         ),
       );
+      return false;
     } finally {
       setAborting(false);
     }
@@ -1138,6 +1162,16 @@ export function AzureDirectUpdatePanel({
           notice={pollNotice}
           leave={chooseAgain}
         />
+      </div>
+    );
+  }
+
+  if (shown?.drill) {
+    return (
+      <div class="lc-direct-update lu-root">
+        <UpdateFacts rows={facts.slice(0, 2)} locale={locale} />
+        {errorNote}
+        <DrillRun job={shown} now={now} busy={starting} locale={locale} onStart={handleDrill} onStop={handleAbort} notice={pollNotice} leave={chooseAgain} />
       </div>
     );
   }
@@ -1345,6 +1379,7 @@ export function AzureDirectUpdatePanel({
   return (
     <div class="lc-direct-update lu-root">
       <UpdateSteps step={step} failed={false} locale={locale} />
+      <LeftoversElsewhere rows={drillLeftoversElsewhere(drillLeftovers, targetGroup, targetSubscription)} locale={locale} />
       <AzureInstallationPicker
         locale={locale}
         installations={listed}
@@ -1629,6 +1664,15 @@ export function AzureDirectUpdatePanel({
       </details>
 
       {offerReturn}
+
+      {localExecuteEnabled && !isRunning && targetGroup && targetSubscription && (
+        <RestoreDrillOffer
+          leftovers={drillLeftoversOf(drillLeftovers, targetGroup, targetSubscription)}
+          busy={starting}
+          locale={locale}
+          onStart={handleDrill}
+        />
+      )}
 
       {diagram}
 

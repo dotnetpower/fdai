@@ -29,7 +29,8 @@ pub fn acquire_update_lock(
         }
         let job_id = lock.job_id.clone();
         draft.azure_update_locks.insert(key.clone(), lock);
-        LifecycleHubState::append_audit_detail(draft, "azure_direct_update_started", &key, &job_id, detail);
+        let action = if detail["restore_drill"].is_string() { "azure_restore_drill_started" } else { "azure_direct_update_started" };
+        LifecycleHubState::append_audit_detail(draft, action, &key, &job_id, detail);
         Ok(())
     })?;
     Ok(key)

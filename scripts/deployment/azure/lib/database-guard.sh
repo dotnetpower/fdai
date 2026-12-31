@@ -7,6 +7,7 @@
 #   FDAI_DB_GUARD=check    check only: every statement of the check is rolled back, then the job ends
 #   FDAI_DB_GUARD=update   check, make the return point of a self-hosted database, then apply the files
 #   FDAI_DB_GUARD=return*  go back to the return point (database-return-point.sh)
+#   FDAI_DB_GUARD=restore-drill  read a restored server and compare it (database-return-point.sh)
 #   FDAI_DB_ACCEPT=1       a person agreed that the update removes stored data or breaks the earlier version
 #   FDAI_DB_NO_BACKUP=1    a person agreed to change a self-hosted database although no backup can be made. It does
 #                          not count for an update that removes stored data
@@ -238,7 +239,7 @@ drop_returned() {
   drop_db "${live}_return"; drop_db "${live}_replaced"
 }
 guard_database() {
-  case "$GUARD" in return*) return_to_point; exit 0 ;; esac
+  case "$GUARD" in return*) return_to_point; exit 0 ;; restore-drill) restore_drill; exit 0 ;; esac
   [ "$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name <> 'fdai_schema_migrations';")" != 0 ] || { GUARD=""; [ "$FDAI_DB_GUARD" != check ] || exit 0; return 0; }
   : > "$W/recorded"
   if [ "$(q -tAc "SELECT to_regclass('public.fdai_schema_migrations') IS NOT NULL;")" = t ]; then

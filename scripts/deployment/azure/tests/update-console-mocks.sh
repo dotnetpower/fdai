@@ -96,6 +96,10 @@ if [[ "$url" == *"/oauth2/v2.0/token" ]]; then
   fi
   exit 0
 fi
+if [[ "$url" == https://prices.azure.com/* ]]; then
+  echo "${MOCK_PRICES:-{\}}"
+  exit 0
+fi
 if [[ "$url" == *"/auth/config" ]]; then
   echo '{}'
   exit 0
@@ -476,6 +480,26 @@ case "$*" in
   "containerapp job logs show "*caj-fdai-update-pull*) printf '%s\n' "${MOCK_PULL_LOG:-}" ;;
   "containerapp job logs show "*) printf '%s\n' "${MOCK_DB_LOG:-}" ;;
   "rest --method POST --resource https://api.loganalytics.io "*) printf '%s\n' "${MOCK_DB_WORKSPACE_ROWS:-}" ;;
+  "postgres flexible-server show "*"-drill"*)
+    # Azure can refuse a deletion for a while; the server is gone when the counter is used up.
+    [[ -e "$STATE_DIR/pg_drill" ]] || { echo "ERROR: (ResourceNotFound) The Resource was not found." >&2; exit 3; }
+    case "$*" in
+      *fullyQualifiedDomainName*) sed 's/$/.postgres.database.azure.com/' "$STATE_DIR/pg_drill" ;;
+      *publicNetworkAccess*) echo "${MOCK_DRILL_PUBLIC:-Disabled}" ;;
+      *) echo /subscriptions/s/pg-drill ;;
+    esac ;;
+  "postgres flexible-server restore "*"-drill"*)
+    [[ -z "${MOCK_RESTORE_ERROR:-}" ]] || { echo "ERROR: $MOCK_RESTORE_ERROR" >&2; exit 1; }
+    sed -E 's/.* -n ([^ ]+) .*/\1/' <<<"$*" > "$STATE_DIR/pg_drill"
+    sleep "${MOCK_RESTORE_SECS:-0}" ;;
+  "postgres flexible-server delete "*"-drill"*)
+    echo x >> "$STATE_DIR/drill_deletes"
+    [[ "$(wc -l < "$STATE_DIR/drill_deletes")" -le "${MOCK_DRILL_BUSY:-0}" ]] || rm -f "$STATE_DIR/pg_drill" ;;
+  "postgres flexible-server list "*) echo "${MOCK_PG_LIST:-[]}" ;;
+  "network private-endpoint create "*"-drill"*) touch "$STATE_DIR/pep_drill" ;;
+  "network private-endpoint delete "*"-drill"*) rm -f "$STATE_DIR/pep_drill" ;;
+  "network private-endpoint show "*"-drill"*)
+    [[ -e "$STATE_DIR/pep_drill" ]] || { echo "ERROR: (ResourceNotFound) The Resource was not found." >&2; exit 3; } ;;
   "postgres flexible-server show "*"-back"*)
     [[ -e "$STATE_DIR/pg_restored" ]] || exit 3
     case "$*" in *fullyQualifiedDomainName*) sed 's/$/.postgres.database.azure.com/' "$STATE_DIR/pg_restored" ;; *) echo /subscriptions/s/pg-back ;; esac ;;
@@ -484,7 +508,7 @@ case "$*" in
   "network private-endpoint dns-zone-group list "*) echo /zones/pg ;;
   "network private-endpoint "*" -n pep-psql-mock-back"*|"network private-endpoint dns-zone-group create "*) exit 0 ;;
   "postgres flexible-server show "*)
-    jq -cn --argjson gb "$(cat "$STATE_DIR/pg_disk" 2>/dev/null || echo 32)" '{id: "/subscriptions/s/pg", backup: {earliestRestoreDate: "'"${MOCK_PG_EARLIEST:-2020-01-01T00:00:00Z}"'"}, storage: {storageSizeGb: $gb, autoGrow: "Enabled"}}' ;;
+    jq -cn --argjson gb "$(cat "$STATE_DIR/pg_disk" 2>/dev/null || echo 32)" '{id: "/subscriptions/s/pg", name: "psql-mock", location: "Korea Central", state: "Ready", sku: {name: "Standard_D2ds_v5"}, backup: {earliestRestoreDate: "'"${MOCK_PG_EARLIEST:-2020-01-01T00:00:00Z}"'"}, storage: {storageSizeGb: $gb, autoGrow: "Enabled"}}' ;;
   "postgres flexible-server update "*"--storage-size "*)
     if [[ "${MOCK_GROW_DENIED:-0}" == "1" ]]; then echo "ERROR: (AuthorizationFailed) no write access" >&2; exit 1; fi
     sed -E 's/.*--storage-size ([0-9]+).*/\1/' <<<"$*" > "$STATE_DIR/pg_disk" ;;

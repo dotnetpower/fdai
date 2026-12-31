@@ -180,32 +180,31 @@ second week on. An Owner records each copy and each drill. A failed drill stays 
 succeeds. "No restore was tried yet" is stated but isn't a fault. Core and the Console never start a
 backup or a restore.
 
-**The drill itself (designed, not built).** A person starts every run and sees the cost and the names of
-the temporary resources first. There is no schedule, because each run creates a paid server.
+**The drill itself (implemented).** The update page of the Lifecycle Hub offers a restore drill for a chosen
+installation. A person sees the cost of an hour, the usual time, and the name of the temporary server first,
+and starts every run. There is no schedule, because each run creates a paid server.
 
-1. **Refuse early.** Azure has no backup of the chosen time, a server of an earlier drill still exists,
-   or the person has no right to create a server: stop before anything is created.
-2. **Restore beside the used server.** Azure restores the chosen time into a temporary server with its own
-   name. The update already does this when it returns stored data
-   (`scripts/deployment/azure/lib/update-return.sh`), including the private endpoint, and the drill uses
-   the same functions.
-3. **Compare without writing.** A job inside the installation reads every table of the temporary server
-   to its end, compares the number of rows with the used database, where a restored audit table may
-   never hold more, and checks that the newest audit records link to each other. It opens the used
-   database in a read-only transaction.
-4. **Delete and prove it.** The temporary server and its endpoint are deleted by the exact names that this
-   run created, also after a failure. The run counts as failed while one of them still exists.
-5. **Record.** The restored time, the duration, the counts, and the result go into the same record that the
-   Console shows.
+1. **Refuse early.** The database runs inside the installation, isn't running, has no backup yet, or has no
+   private address: stop before anything is created.
+2. **Restore beside the used server.** Azure restores its backup of ten minutes ago into a temporary server
+   with its own name and a private endpoint. Its public access is closed before anything connects.
+3. **Compare without writing.** A job inside the installation reads every table of the temporary server to its
+   end and compares the tables with the used database. A missing table fails the drill, and a table that is
+   empty only in the backup is named. The used database is opened for reading only.
+4. **Delete and prove it.** The temporary server and its endpoint are deleted by the exact names that this run
+   wrote down before it created them. This also happens after a failure, after a person stopped the run, and
+   when the Hub ends. If the computer stops, the Hub deletes the server when it runs again, tries again every
+   10 minutes, and shows the server until Azure confirms that it is gone.
+5. **Record.** The page shows the restored time, the duration, and the counts. The Hub keeps the log and an
+   audit entry. The Owner enters the result in the Console, because the Hub has no access to it.
 
 The used database keeps its address, its data, and its connections in every step. The drill has no mode
-that switches FDAI over to the restored server.
+that switches FDAI over to the restored server. The same drill runs in a terminal with
+`fdai-hub update-console --resource-group <name> --restore-drill plan`, then `run`. `clean` deletes what an
+interrupted drill of that computer left.
 
-| Decision of the owner | Recommendation | Effect |
-|-----------------------|----------------|--------|
-| Where a drill starts | A button on the Hub page that also runs updates | The Hub operator already has the right to create a server. Core and the Console need no new permission |
-| How often | Once after the installation, then every six months | One more database server of the same size runs for the duration of a drill |
-| First run | One drill against a small test installation | Proves the duration and the cleanup before a real installation uses it |
+Recommended: one drill after the installation, then one every six months. Core and the Console need no new
+permission, because the Hub operator already has the right to create a server.
 
 ## Failback contract
 

@@ -27,7 +27,11 @@ use crate::hub_state::{
     now_unix_secs, parse_strict_json_object, AuditContext, AzureUpdateLockRecord, HubError,
     LifecycleHubState, PersistedLifecycleHubData,
 };
-use crate::hub_update_exec::{hub_program, resolve_update_script, terminate_update_child_gracefully};
+use crate::hub_restore_drill::{
+    collect_drill, drill_action, drill_changes_azure, drill_leftovers, drill_of, finish_drill, let_drill_delete, prepare_drill,
+    short_drill_argv, AzureRestoreDrill,
+};
+use crate::hub_update_exec::{hub_program, resolve_update_script, terminate_update_child_gracefully, update_output_lines};
 use fdai_http_runtime::axum::body::to_bytes;
 use fdai_http_runtime::axum::extract::{Request, State};
 use fdai_http_runtime::axum::http::StatusCode;
@@ -38,7 +42,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -206,6 +209,9 @@ pub struct AzureDirectUpdateJob {
     pub return_point: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned: Option<Value>,
+    /// This run is a restore drill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<AzureRestoreDrill>,
     /// Finished and planned files of the database change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_progress: Option<[u32; 2]>,
@@ -286,6 +292,9 @@ pub struct AzureDirectUpdateRequest {
     /// Goes back from the update of this snapshot. The options of an update do not count then.
     #[serde(default)]
     pub go_back: Option<AzureUpdateGoBack>,
+    /// `plan`, `run` or `clean`: tests the backups of the database instead of updating.
+    #[serde(default)]
+    pub restore_drill: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -620,13 +629,17 @@ pub fn build_update_console_argv(
         None => None,
     };
 
-    if let Some(back) = &req.go_back {
-        // Everything comes from the snapshot on this computer, so no release list is read.
+    let own = match &req.go_back {
+        Some(back) => Some(back.argv(req.dry_run)?),
+        None => short_drill_argv(req),
+    };
+    if let Some(own) = own {
+        // Everything comes from this computer and the installation, so no release list is read.
         let mut argv = vec![String::from("--resource-group"), rg];
         if let Some(sub) = sub_id {
             argv.extend([String::from("--subscription"), sub]);
         }
-        argv.extend(back.argv(req.dry_run)?);
+        argv.extend(own);
         return Ok((argv, Vec::new(), runtime, channel));
     }
 
@@ -770,6 +783,9 @@ pub fn build_update_console_argv(
             argv.push(String::from(flag));
         }
     }
+    if let Some(mode) = &req.restore_drill {
+        argv.extend([String::from("--restore-drill"), mode.clone()]);
+    }
 
     Ok((argv, selected_components, runtime, channel))
 }
@@ -787,6 +803,7 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
         collect_manual_change(&mut job.manual_changes, trimmed);
         collect_database(job, trimmed);
         collect_return(job, raw_line.trim());
+        collect_drill(job, raw_line.trim());
         if let Some(edition) = AzureUpdateEdition::from_line(trimmed) {
             job.edition = Some(edition);
         }
@@ -1457,6 +1474,9 @@ async fn start_azure_update_inner(
             return err_resp(&HubError::new(403, "database_check_not_allowed_here"));
         }
     }
+    if let Err(e) = prepare_drill(&mut parsed_req, force_dry_run) {
+        return err_resp(&e);
+    }
     if needs_dry_run_subscription(&parsed_req) {
         let signed_in = run_az_stdout(&["account", "show", "--query", "id", "-o", "tsv"], 15).await;
         parsed_req.subscription_id = signed_in_subscription(signed_in);
@@ -1474,7 +1494,7 @@ async fn start_azure_update_inner(
         };
     let cli_command = format!("fdai-hub update-console {}", argv.join(" "));
 
-    if (!parsed_req.dry_run || parsed_req.check_database || parsed_req.check_pull || parsed_req.go_back.is_some()) && !is_live_bootstrap_execute_enabled() {
+    if (!parsed_req.dry_run || parsed_req.check_database || parsed_req.check_pull || parsed_req.go_back.is_some() || drill_changes_azure(&parsed_req)) && !is_live_bootstrap_execute_enabled() {
         return json_resp(
             StatusCode::FORBIDDEN,
             &json!({
@@ -1537,6 +1557,7 @@ async fn start_azure_update_inner(
         go_back: parsed_req.go_back.clone(),
         return_point: None,
         returned: None,
+        drill: drill_of(&parsed_req),
         database_progress: None,
         edition: None,
         log_file: None,
@@ -1609,6 +1630,7 @@ async fn start_azure_update_inner(
         "edition": parsed_req.edition,
         "installation_report": parsed_req.installation_report,
         "go_back": parsed_req.go_back,
+        "restore_drill": parsed_req.restore_drill,
     });
     let lock_key = match acquire_update_lock(&st, lock, lock_detail) {
         Ok(k) => k,
@@ -1640,6 +1662,8 @@ async fn start_azure_update_inner(
     let st_bg = Arc::clone(&st);
     let job_id_bg = job_id.clone();
     let dry_run_bg = parsed_req.dry_run;
+    let drill_bg = drill_changes_azure(&parsed_req);
+    let is_drill = parsed_req.restore_drill.is_some();
     let rg_bg = rg.clone();
     let sub_bg = sub_id.clone();
     let channel_bg = channel.clone();
@@ -1654,7 +1678,8 @@ async fn start_azure_update_inner(
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            // A drill that loses its Hub still deletes its server.
+            .kill_on_drop(!drill_bg);
         #[cfg(unix)]
         {
             cmd.process_group(0);
@@ -1689,33 +1714,7 @@ async fn start_azure_update_inner(
             }
         };
 
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let (tx_line, mut rx_line) = tokio::sync::mpsc::channel::<(&'static str, String)>(256);
-
-        if let Some(out) = stdout {
-            let tx = tx_line.clone();
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(out).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if tx.send(("stdout", line)).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-        if let Some(err) = stderr {
-            let tx = tx_line.clone();
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(err).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if tx.send(("stderr", line)).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-        drop(tx_line);
+        let mut rx_line = update_output_lines(&mut child);
 
         let mut aborted = false;
         let mut timed_out = false;
@@ -1749,11 +1748,16 @@ async fn start_azure_update_inner(
                 }
                 _ = &mut abort_rx, if !aborted => {
                     aborted = true;
-                    break;
+                    if !let_drill_delete(drill_bg, &child, deadline.as_mut()).await {
+                        break;
+                    }
                 }
                 _ = &mut deadline => {
+                    let stopping = aborted || timed_out;
                     timed_out = true;
-                    break;
+                    if stopping || !let_drill_delete(drill_bg, &child, deadline.as_mut()).await {
+                        break;
+                    }
                 }
             }
         }
@@ -1875,6 +1879,7 @@ async fn start_azure_update_inner(
                     job.error_code = Some(String::from(update_failure_code(exit_code, job.rollback_triggered)));
                     job.message = err_line;
                 }
+                finish_drill(job);
             }
         }
 
@@ -1891,7 +1896,7 @@ async fn start_azure_update_inner(
                 } else {
                     "azure_direct_update_failed"
                 };
-                (action, code)
+                (drill_action(is_drill, !drill_bg, action), code)
             }
             Err(_) => ("azure_direct_update_failed", Some(String::from("runtime_unavailable"))),
         };
@@ -1948,6 +1953,7 @@ pub async fn handle_get_azure_update_status(State(st): State<Arc<LifecycleHubSta
             "local_execute_enabled": local_execute_enabled,
             "last_run": last_run(st.state_path.as_deref()),
             "return_points": if remote_mode { Vec::new() } else { return_points() },
+            "drill_leftovers": if remote_mode { Vec::new() } else { drill_leftovers() },
             // The page measures times against this clock, so another clock in the browser changes nothing.
             "server_time": format_utc_rfc3339_now(),
             "job": job,

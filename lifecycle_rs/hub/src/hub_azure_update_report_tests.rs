@@ -115,3 +115,16 @@ fn the_report_of_an_update_names_versions_and_changes_made_by_hand() {
     assert!(!report.contains(": -\n"), "{report}");
     assert!(!update_report("# run: update\n").contains("A dry run"));
 }
+
+#[test]
+fn a_restore_drill_does_not_hide_the_last_update() {
+    let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-drill-log-test").unwrap();
+    let state = dir.join("state.json");
+    UpdateRunLog::create(Some(&state), &job("azupd-1")).unwrap().finish("succeeded", 0, None);
+    let mut drill = job("azupd-2");
+    drill.started_at = String::from("2026-02-02T03:04:05Z");
+    drill.drill = Some(crate::hub_restore_drill::AzureRestoreDrill { mode: String::from("run"), report: None });
+    UpdateRunLog::create(Some(&state), &drill).unwrap().finish("succeeded", 0, None);
+    assert_eq!(last_run(Some(&state)).unwrap()["job_id"], "azupd-1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
