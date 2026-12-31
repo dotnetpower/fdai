@@ -350,6 +350,7 @@
   initFirstDiscovery();
   initOutboundPaths();
   initAccessGaps();
+  initInbox();
   initGlobalAsyncJobMonitor();
   renderRailAndExplorer();
   renderChatSidebar();

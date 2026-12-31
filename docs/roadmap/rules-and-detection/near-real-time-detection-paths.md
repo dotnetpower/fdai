@@ -53,6 +53,8 @@ Approvals screen, and an agent or an operator makes each of them. Core keeps one
 under `operator-state:realtime-alert:`, for 30 days and up to 5,000 records. Older versions kept every
 alert in the one record `operator-state:inbox:realtime-alerts`, which Core still reads but no longer
 changes.
+The [Console inbox](../interfaces/console-web-notifications.md#console-inbox) lists the records that no
+stored alert stands for.
 
 Core accepts pushes at these addresses. Every caller needs an Entra ID token: a Contributor, Approver, or
 Owner, or for the two Azure addresses the identity in `FDAI_EVENTGRID_AAD_APP_ID` or

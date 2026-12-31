@@ -16033,6 +16033,7 @@ mark.fdai-hl {
 }
 @media (max-width: 720px) {
   .topbar .fdai-notif-trigger { --fdai-topbar-icon-size: 44px; }
+  .fdai-diag-modal > .fdai-notif-list { max-height: 72dvh; }
   .topbar .fdai-notif-count:not([hidden]) { inset: 0 0 auto auto; }
 }
 .fdai-notif-list {
@@ -16073,6 +16074,25 @@ mark.fdai-hl {
   font-size: 12px;
   word-break: break-word;
 }
+.fdai-notif-count.is-critical:not([hidden]) {
+  border-color: transparent;
+  background: var(--sig-sec);
+  color: var(--fp-critical-text, #fff);
+}
+.fdai-inbox-row { color: var(--cs-text); font-family: var(--cs-font); }
+.fdai-inbox-row > .fdai-notif-body * { word-break: keep-all; overflow-wrap: anywhere; }
+.fdai-inbox-row > .fdai-notif-body { flex: 1 1 auto; }
+.fdai-inbox-mark { flex: none; }
+.fdai-inbox-title { font-weight: 500; overflow-wrap: anywhere; }
+.fdai-inbox-row.is-unread .fdai-inbox-title { font-weight: 600; }
+.fdai-inbox-place { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.fdai-inbox-place small, .fdai-inbox-end small { color: var(--cs-text-soft); font-size: 12px; }
+.fdai-inbox-end { display: grid; flex: none; justify-items: end; gap: 3px; white-space: nowrap; }
+.fdai-inbox-group { margin: 8px 0 0; color: var(--cs-text-soft); font-size: 12px; font-weight: 600; }
+.fdai-inbox-group:first-child { margin-top: 0; }
+.fdai-inbox-rest { margin: 4px 0; color: var(--cs-text-soft); font-size: 12px; }
+.fdai-inbox-rest a { display: inline-block; margin-inline-start: 6px; color: var(--cs-text); font-weight: 600; text-decoration: underline; }
+.fdai-inbox-failure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 
 
 /* === FDAI Console v1 Wave 5 Enterprise Suite (W5-004..016) === */

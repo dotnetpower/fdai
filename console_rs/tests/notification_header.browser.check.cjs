@@ -13,7 +13,11 @@ async function waitForFocus(page, selector) {
   await page.waitForFunction((sel) => document.activeElement === document.querySelector(sel), selector, { timeout: 5000 });
 }
 
+// Without stored alerts the bell holds only the notices of the page. inbox_browser.check.cjs covers the rest.
+const emptyInbox = (page) => page.route(/\/api\/v1\/notifications\/inbox$/, (route) => route.fulfill({ json: { measurement_status: "measured", unread: 0, rows: [], counts: {}, until: {} } }));
+
 async function checkDesktop(page, origin) {
+  await emptyInbox(page);
   let guestHealthy = false;
   let fetchFails = false;
   let revision = 0;
@@ -128,7 +132,7 @@ async function checkDesktop(page, origin) {
   await waitForFocus(page, "#fdaiNotifTrigger");
 
   await trigger.click();
-  await preview.getByText("No new review notices.").waitFor();
+  await preview.getByText("No new notifications.").waitFor();
   assert.equal(await badge.isVisible(), false);
   await page.keyboard.press("Escape");
   for (const [width, height] of [[1440, 900], [993, 641], [390, 844]]) {

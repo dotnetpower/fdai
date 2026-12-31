@@ -1,8 +1,8 @@
 ---
 title: Near-real-time detection paths
 translation_of: near-real-time-detection-paths.md
-translation_source_sha: 99489b5a68d6b7f5c669207fa56486bc07c38dda
-translation_revised: 2026-12-30
+translation_source_sha: aceabf28e58673c3610048854def256bcd3eb9d2
+translation_revised: 2026-12-31
 ---
 
 # 근실시간 감지 경로
@@ -51,7 +51,8 @@ Activity Log를 20분 넘게 읽지 못한 뒤 보낼 알림이 세 건보다 �
 있고, 에이전트나 운영자가 하나씩 만듭니다. Core는 알림마다 `operator-state:realtime-alert:` 아래에 기록
 하나를 두며, 30일 동안 최대 5,000건을 보관합니다. 이전 버전은 모든 알림을
 `operator-state:inbox:realtime-alerts` 기록 하나에 모았습니다. Core는 이 기록을 읽기만 하고 더는 바꾸지
-않습니다.
+않습니다. 저장된 알림이 따로 없는 기록은
+[Console 알림함](../interfaces/console-web-notifications-ko.md#console-알림함)에서 볼 수 있습니다.
 
 Core는 다음 주소로 push를 받습니다. 모든 호출자는 Entra ID 토큰이 필요합니다. Contributor, Approver,
 Owner이거나, Azure용 두 주소에서는 `FDAI_EVENTGRID_AAD_APP_ID` 또는 `FDAI_EVENTGRID_AAD_OBJECT_ID`에

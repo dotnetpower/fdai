@@ -121,6 +121,8 @@ pub struct AdminAlertBridge {
     inflight: Arc<Semaphore>,
     dlq_path: Option<PathBuf>,
     dlq_worker_active: Arc<AtomicBool>,
+    /// The signals are also stored as alerts, so the Console lists them already.
+    has_alerts: bool,
 }
 
 impl Default for AdminAlertBridge {
@@ -240,6 +242,7 @@ impl AdminAlertBridge {
             inflight: Arc::new(Semaphore::new(MAX_CONCURRENT_ALERT_DELIVERIES)),
             dlq_path,
             dlq_worker_active: Arc::new(AtomicBool::new(false)),
+            has_alerts: false,
         }
     }
 
@@ -251,6 +254,7 @@ impl AdminAlertBridge {
             inflight: Arc::new(Semaphore::new(MAX_CONCURRENT_ALERT_DELIVERIES)),
             dlq_path: None,
             dlq_worker_active: Arc::new(AtomicBool::new(false)),
+            has_alerts: false,
         }
     }
 
@@ -262,6 +266,7 @@ impl AdminAlertBridge {
             inflight: Arc::new(Semaphore::new(MAX_CONCURRENT_ALERT_DELIVERIES)),
             dlq_path: None,
             dlq_worker_active: Arc::new(AtomicBool::new(false)),
+            has_alerts: false,
         }
     }
 
@@ -536,7 +541,7 @@ impl AdminAlertBridge {
         }
 
         if !overflow_deferred.is_empty() {
-            crate::alert_hil_thor_bridge::spawn_record_alerts(&overflow_deferred);
+            crate::alert_hil_thor_bridge::spawn_record_alerts(&overflow_deferred, self.has_alerts);
             if !targets.is_empty() {
                 if let Ok(mut g) = self.ledger.write() {
                     for sig in overflow_deferred {
@@ -559,7 +564,7 @@ impl AdminAlertBridge {
         if eligible.is_empty() {
             return out;
         }
-        crate::alert_hil_thor_bridge::spawn_record_alerts(&eligible);
+        crate::alert_hil_thor_bridge::spawn_record_alerts(&eligible, self.has_alerts);
         if targets.is_empty() {
             // Do NOT poison cooldowns when unconfigured so operators receive alerts
             // immediately once a delivery channel is configured.
@@ -694,7 +699,7 @@ pub fn dispatch_beside_webhooks(signals: &[AdminAlertSignal]) {
         .into_iter()
         .filter(|target| !matches!(target, AdminAlertTarget::Webhook { .. }))
         .collect();
-    let _ = AdminAlertBridge::with_targets(targets).dispatch(signals);
+    let _ = AdminAlertBridge { has_alerts: true, ..AdminAlertBridge::with_targets(targets) }.dispatch(signals);
 }
 
 #[must_use]
