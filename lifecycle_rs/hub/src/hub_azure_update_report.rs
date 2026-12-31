@@ -8,6 +8,7 @@
 //! beside the Hub state, in the same format as the files of an installation, so one renderer explains both.
 //! Secrets are removed. Names and addresses stay, because an engineer needs them.
 
+use crate::hub_azure_update_return::{collect_return, is_return_line};
 use crate::hub_azure_update::AzureDirectUpdateJob;
 use crate::hub_azure_update_edition::EDITION_PREFIX;
 use crate::hub_bootstrap_exec::redact_log_secrets;
@@ -59,12 +60,14 @@ pub fn is_machine_line(line: &str) -> bool {
     ["FDAI_STAGE_", "FDAI_RUN_FACT_JSON=", MANUAL_CHANGE_PREFIX, DATABASE_PREFIX, PULL_PREFIX, DATABASE_PROGRESS_PREFIX, EDITION_PREFIX]
         .iter()
         .any(|prefix| line.starts_with(prefix))
+        || is_return_line(line)
 }
 
 /// Keeps what the script says about the database and the network of the apps: the newest result of each, and how far
 /// the change of the database came.
 pub fn collect_database(job: &mut AzureDirectUpdateJob, line: &str) {
     let line = line.trim();
+    collect_return(job, line);
     if let Some(raw) = line.strip_prefix(DATABASE_PREFIX) {
         if raw.len() > MAX_DATABASE_REPORT_BYTES {
             return;

@@ -151,6 +151,14 @@ export interface FakeHub {
   /** What a start of a check or a live update answers. The Hub then holds it as its job. */
   onStart: (dryRun: boolean) => ReturnType<typeof updateJob> | { status: number; json: unknown };
   onAbort: () => { status: number; json: unknown };
+  returnPoints: Record<string, unknown>[];
+}
+
+export function returnPoint(overrides: Record<string, unknown> = {}) {
+  return {
+    snapshot: "20270101T000000Z.json", resource_group: GROUP, subscription_id: SUB, finished: true, updated_at: "2027-01-01T00:10:00Z",
+    from_version: "0.7.0", to_version: "0.7.1", data: true, at: "2027-01-01T00:02:00Z", managed: false, went_back: "", ...overrides,
+  };
 }
 
 export async function serveUpdateHub(page: Page, locale: "en" | "ko" = "en"): Promise<FakeHub> {
@@ -162,6 +170,7 @@ export async function serveUpdateHub(page: Page, locale: "en" | "ko" = "en"): Pr
     calls: [],
     onStart: (dryRun) => (dryRun ? updateJob() : liveJob("inspect")),
     onAbort: () => ({ status: 200, json: { aborted: true } }),
+    returnPoints: [],
   };
   await page.addInitScript((value) => window.localStorage.setItem("fdai-lifecycle-hub-locale", value), locale);
   const installation = {
@@ -183,7 +192,7 @@ export async function serveUpdateHub(page: Page, locale: "en" | "ko" = "en"): Pr
       return { json: { subscription_id: SUB, discovered_count: 1, warnings: [], installations: [installation] } };
     }
     if (path === "/v1/azure-installations/update/status") {
-      return { json: { remote_mode: false, local_execute_enabled: hub.liveEnabled, job: hub.job, last_run: null, server_time: new Date().toISOString() } };
+      return { json: { remote_mode: false, local_execute_enabled: hub.liveEnabled, job: hub.job, last_run: null, return_points: hub.returnPoints, server_time: new Date().toISOString() } };
     }
     if (path === "/v1/azure-installations/update/abort") return hub.onAbort();
     if ((path === "/v1/azure-installations/update" || path === "/v1/azure-installations/update/dry-run") && method === "POST") {

@@ -476,8 +476,15 @@ case "$*" in
   "containerapp job logs show "*caj-fdai-update-pull*) printf '%s\n' "${MOCK_PULL_LOG:-}" ;;
   "containerapp job logs show "*) printf '%s\n' "${MOCK_DB_LOG:-}" ;;
   "rest --method POST --resource https://api.loganalytics.io "*) printf '%s\n' "${MOCK_DB_WORKSPACE_ROWS:-}" ;;
+  "postgres flexible-server show "*"-back"*)
+    [[ -e "$STATE_DIR/pg_restored" ]] || exit 3
+    case "$*" in *fullyQualifiedDomainName*) sed 's/$/.postgres.database.azure.com/' "$STATE_DIR/pg_restored" ;; *) echo /subscriptions/s/pg-back ;; esac ;;
+  "postgres flexible-server restore "*) sed -E 's/.* -n ([^ ]+) .*/\1/' <<<"$*" > "$STATE_DIR/pg_restored" ;;
+  "postgres flexible-server delete "*) rm -f "$STATE_DIR/pg_restored" ;;
+  "network private-endpoint dns-zone-group list "*) echo /zones/pg ;;
+  "network private-endpoint "*" -n pep-psql-mock-back"*|"network private-endpoint dns-zone-group create "*) exit 0 ;;
   "postgres flexible-server show "*)
-    jq -cn --argjson gb "$(cat "$STATE_DIR/pg_disk" 2>/dev/null || echo 32)" '{id: "/pg/1", storage: {storageSizeGb: $gb, autoGrow: "Enabled"}}' ;;
+    jq -cn --argjson gb "$(cat "$STATE_DIR/pg_disk" 2>/dev/null || echo 32)" '{id: "/subscriptions/s/pg", backup: {earliestRestoreDate: "'"${MOCK_PG_EARLIEST:-2020-01-01T00:00:00Z}"'"}, storage: {storageSizeGb: $gb, autoGrow: "Enabled"}}' ;;
   "postgres flexible-server update "*"--storage-size "*)
     if [[ "${MOCK_GROW_DENIED:-0}" == "1" ]]; then echo "ERROR: (AuthorizationFailed) no write access" >&2; exit 1; fi
     sed -E 's/.*--storage-size ([0-9]+).*/\1/' <<<"$*" > "$STATE_DIR/pg_disk" ;;

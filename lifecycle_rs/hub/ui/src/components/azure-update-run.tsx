@@ -20,6 +20,8 @@ import {
   timeLeftText,
   versionKo,
 } from "../update-progress";
+import { sizeText } from "../update-database";
+import { recordsKeptText, timeText } from "../update-return";
 import { UpdateReportLinks } from "./azure-update-findings";
 
 export type UpdateStep = "choose" | "check" | "update" | "done";
@@ -232,6 +234,7 @@ export function UpdateDone({ job, now, consoleUrl, isPrivate, locale, children }
   children: ComponentChildren;
 }) {
   const version = job.resolved_version ?? "";
+  const kept = recordsKeptText(job, locale);
   const edition = job.edition?.result === "changed" ? editionChange(job.edition, locale) : "";
   const items = job.plan_items ?? [];
   const onlyEdition = edition && items.length > 0 && items.every((item) => item.current_version === item.target_version);
@@ -253,6 +256,24 @@ export function UpdateDone({ job, now, consoleUrl, isPrivate, locale, children }
             "에디션은 바꾸지 못해 이전 에디션으로 되돌렸습니다. 이유는 로그에 있습니다. 드라이런을 다시 실행한 뒤 한 번 더 바꿀 수 있습니다.",
           )}
         </p>
+      )}
+      {kept && (
+        <dl class="lu-result-facts">
+          <div>
+            <dt>{tr(locale, "Stored data", "저장된 데이터")}</dt>
+            <dd>{kept}</dd>
+          </div>
+          {!job.return_point?.managed && job.return_point?.at && (
+            <div>
+              <dt>{tr(locale, "Return point", "되돌림 지점")}</dt>
+              <dd>
+                {timeText(job.return_point.at, locale)}
+                {job.return_point.mb ? `, ${sizeText(job.return_point.mb, locale)}` : ""}
+                {tr(locale, ", read to the end", ", 끝까지 읽어 확인함")}
+              </dd>
+            </div>
+          )}
+        </dl>
       )}
       <p class="soft">{tr(locale, `Took ${durationText(elapsedSeconds(job, now), locale)}`, `${durationText(elapsedSeconds(job, now), locale)} 걸렸습니다`)}</p>
       {consoleUrl && (

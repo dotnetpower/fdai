@@ -17,6 +17,7 @@
 #   FDAI_RETURN_SOURCE_URL   a server that Azure restored to the time before the update. Without it, the copy comes
 #                            from the file that the update left on the volume of the database.
 #   FDAI_RETURN_AT           the time to which that server was restored, for the report
+#   FDAI_RETURN_EXPECT       the time of the return point that is wanted. Another one is refused
 #
 # The result is one line: FDAI_RETURN_JSON={...}. It names tables and counts, never a stored value.
 
@@ -51,7 +52,7 @@ return_file() {
 return_report() { # return_report <result> <reason>
   printf 'FDAI_RETURN_JSON={"mode":"%s","result":"%s","reason":"%s"%s%s%s}\n' "$GUARD" "$1" "${2:-}" \
     "$([ -z "$RP_AT" ] || printf ',"at":"%s"' "$RP_AT")" "$([ -z "$RP_MB" ] || printf ',"mb":%s' "$RP_MB")" \
-    "$([ ! -s "$W/lost" ] || printf ',"lost":%s,"rows":%s' "$(rows_json < "$W/lost")" "$(rows_json < "$W/now")")"
+    "$([ ! -s "$W/lost" ] || printf ',"lost":%s' "$(rows_json < "$W/lost")")$([ ! -s "$W/now" ] || printf ',"rows":%s' "$(rows_json < "$W/now")")"
 }
 return_stop() {
   return_report blocked "$1"
@@ -92,9 +93,15 @@ return_to_point() {
     change_places "$old" "$db" "$new" || return_stop in_use
     return_report ok; return 0
   fi
-  if [ -z "${FDAI_RETURN_SOURCE_URL:-}" ]; then
-    self_hosted || return_stop no_return_point
+  if [ -z "${FDAI_RETURN_SOURCE_URL:-}" ] && ! self_hosted; then
+    # Azure keeps the backups of this server. The caller compares these counts with the ones from before the update.
+    [ "$GUARD" = return-check ] || return_stop no_return_point
+    row_counts "$db" > "$W/now" || return_stop unreadable
+    return_report ok; return 0
+  elif [ -z "${FDAI_RETURN_SOURCE_URL:-}" ]; then
     return_file || return_stop no_return_point
+    # A later update has written its own return point into the same file.
+    [ -z "${FDAI_RETURN_EXPECT:-}" ] || [ "$FDAI_RETURN_EXPECT" = "$RP_AT" ] || return_stop other_point
   else
     RP_AT="${FDAI_RETURN_AT:-}"
   fi

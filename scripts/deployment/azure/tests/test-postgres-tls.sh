@@ -160,8 +160,9 @@ for ca in "" "$CA"; do
     source "$SD/lib/database-guard.sh"
     # shellcheck source=/dev/null
     source "$SD/lib/database-update.sh"
+    # shellcheck source=/dev/null
+    source "$SD/lib/update-database-job.sh"
     finish_database_job() { :; }
-    eval "$(function_of "$SD/update-console-azure.sh" run_aks_migration_job)"
     run_aks_migration_job image:1 update
   ) > "$WORK/log" 2>&1 || fail "AKS migration job: $(cat "$WORK/log")"
   [[ -n "$ca" ]] && want=1 || want=0

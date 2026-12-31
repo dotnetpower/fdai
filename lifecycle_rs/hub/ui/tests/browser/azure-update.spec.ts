@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { expect, test, type Page } from "@playwright/test";
-import { GROUP, liveJob, rollout, serveUpdateHub, stageLog, SUB, updateJob } from "./azure-update-fixture";
+import { GROUP, liveJob, returnPoint, rollout, serveUpdateHub, stageLog, SUB, updateJob } from "./azure-update-fixture";
 
 // The update page from the first look to the end, against a Hub that a test moves along.
 
@@ -73,8 +73,12 @@ test("the backup command is copied, and the picture opens in a large view", asyn
   const backup_command = 'az containerapp exec -g rg-fdai-prod -n fdai-ca-pg-prd --command "pg_dump -U fdai"';
   hub.job = updateJob({ database: { mode: "plan", result: "not_checked", managed: false, backup_command } });
   await page.goto(URL_UPDATE);
-  await page.locator(".lu-backup").getByRole("button", { name: "Copy", exact: true }).click();
-  await expect(page.locator(".lu-backup").getByText("Copied")).toBeVisible();
+  // The update backs up by itself, so the own backup is folded away.
+  const own = page.locator(".lu-database details");
+  await expect(own.getByRole("button", { name: "Copy", exact: true })).toBeHidden();
+  await own.getByText("Back up yourself (optional)").click();
+  await own.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(own.getByText("Copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(backup_command);
 
   await expect(node(page, "route-table")).toContainText("rt-fdai-vnet-prd");
@@ -368,4 +372,88 @@ test("a person who may not change Azure still gets the dry run that only reads",
   await expect(page.getByRole("heading", { name: "Ready to update to v0.7.1" })).toBeVisible();
   const sent = hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path));
   expect(sent.map((call) => call.path)).toEqual(["/v1/azure-installations/update", "/v1/azure-installations/update/dry-run"]);
+});
+
+/** A run that goes back, as the Hub describes it. */
+const returnJob = (mode: string, overrides: Record<string, unknown> = {}) => updateJob({
+  job_id: `azupd-back-${mode}-${overrides.dry_run === true}`, dry_run: false, resolved_version: "0.7.0", plan_items: [],
+  go_back: { snapshot: "20270101T000000Z.json", mode },
+  stage_log: ["rollout", "database"].filter((id) => mode === "data" || (id === "rollout") === (mode === "apps"))
+    .map((id) => ({ id, state: "done", started_at: new Date().toISOString(), finished_at: new Date().toISOString() })),
+  ...overrides,
+});
+
+test("after an update the data is shown as unchanged, and the apps go back with two clicks", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.returnPoints = [returnPoint()];
+  hub.job = liveJob("verify", {
+    phase: "ready", stage_log: stageLog("verify", "done"), resolved_version: "0.7.1",
+    return_point: { snapshot: "20270101T000000Z.json", at: "2027-01-01T00:02:00Z", mb: 12, managed: false, records: { before: { audit_log: 74 }, after: { audit_log: 75 } } },
+  });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("Unchanged. 74 records counted before and after the update")).toBeVisible();
+  await expect(page.getByText(/12 MB, read to the end/)).toBeVisible();
+  const card = page.getByRole("region", { name: "Going back" });
+  await card.getByRole("button", { name: "Go back to the earlier version" }).click();
+  await expect(card.getByText("Every stored record stays.")).toBeVisible();
+  hub.onStart = () => returnJob("apps");
+  hub.returnPoints = [returnPoint({ went_back: "apps" })];
+  await card.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "FDAI runs v0.7.0 again" })).toBeVisible();
+  expect(hub.calls.filter((call) => call.method === "POST").at(-1)!.body).toEqual({
+    resource_group: GROUP, subscription_id: SUB, dry_run: false, go_back: { snapshot: "20270101T000000Z.json", mode: "apps" },
+  });
+  // The apps went back already, so only the data is left to offer.
+  await expect(card.getByRole("button", { name: "Go back to the earlier version" })).toHaveCount(0);
+  await expect(card.getByText("Take the stored data back too")).toBeVisible();
+});
+
+test("the data goes back only after a person saw what would be missing, and comes back again", async ({ page }) => {
+  const hub = await serveUpdateHub(page, "ko");
+  hub.returnPoints = [returnPoint()];
+  await page.goto(URL_UPDATE);
+  const card = page.getByRole("region", { name: "되돌리기" });
+  await card.getByText("저장된 데이터까지 되돌리기").click();
+  await expect(card.getByText("다음 업데이트 전까지")).toBeVisible();
+  hub.onStart = () => returnJob("data", { dry_run: true, returned: { result: "ok", at: "2027-01-01T00:02:00Z", lost: { audit_log: 12, agent_event: 3 } } });
+  await card.getByRole("button", { name: "빠지는 기록 먼저 보기" }).click();
+  await expect(page.getByRole("heading", { name: "되돌리면 이 기록이 빠집니다" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "결과" })).toContainText("운영 이력12건");
+  expect(hub.calls.filter((call) => call.method === "POST").at(-1)).toMatchObject({ path: "/v1/azure-installations/update", body: { dry_run: true, go_back: { mode: "data" } } });
+
+  hub.onStart = () => returnJob("data");
+  hub.returnPoints = [returnPoint({ went_back: "data" })];
+  await page.getByRole("button", { name: "기록 15건을 빼고 되돌리기" }).click();
+  await expect(page.getByRole("heading", { name: "앱과 데이터를 v0.7.0 때로 되돌렸습니다" })).toBeVisible();
+
+  hub.onStart = () => returnJob("undo");
+  await page.getByRole("button", { name: "나중 데이터 다시 쓰기" }).click();
+  await expect(page.getByRole("heading", { name: "나중 데이터를 다시 씁니다" })).toBeVisible();
+  expect(hub.calls.filter((call) => call.method === "POST").at(-1)!.body).toMatchObject({ dry_run: false, go_back: { mode: "undo" } });
+});
+
+test("a return that stops says what runs now and can be tried again", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.returnPoints = [returnPoint({ went_back: "apps" })];
+  hub.job = returnJob("data", {
+    phase: "failed", message: "ERROR: x", returned: { result: "blocked", reason: "no_room" },
+    stage_log: [
+      { id: "rollout", state: "done", started_at: new Date().toISOString(), finished_at: new Date().toISOString() },
+      { id: "database", state: "failed", started_at: new Date().toISOString(), finished_at: new Date().toISOString() },
+    ],
+  });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "Going back stopped" })).toBeVisible();
+  await expect(page.getByText("The apps run the earlier version. The stored data was not changed.")).toBeVisible();
+  await expect(page.getByText(/no room for a second copy/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
+});
+
+test("a Hub that may not update offers no way back that would be refused", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.liveEnabled = false;
+  hub.returnPoints = [returnPoint()];
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("button", { name: "Start the dry run" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Going back" })).toHaveCount(0);
 });

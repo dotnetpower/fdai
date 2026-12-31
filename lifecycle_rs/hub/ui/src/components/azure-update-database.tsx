@@ -94,8 +94,9 @@ export function UpdateDatabase({ job, locale, busy, canCheck, onCheck }: {
         </div>
       )}
       {job.dry_run && database.backup_command && !stopped && (
-        <div class="lu-backup">
-          <h4>{tr(locale, "Back up yourself (optional)", "직접 백업하기 (선택)")}</h4>
+        <details class="lc-disclosure lc-disclosure--inline">
+          <summary>{tr(locale, "Back up yourself (optional)", "직접 백업하기 (선택)")}</summary>
+          <div class="lu-return-data">
           <p class="soft">
             {tr(
               locale,
@@ -108,7 +109,8 @@ export function UpdateDatabase({ job, locale, busy, canCheck, onCheck }: {
             label={tr(locale, "Run in a terminal that is signed in to Azure", "Azure에 로그인한 터미널에서 실행")}
             locale={locale}
           />
-        </div>
+          </div>
+        </details>
       )}
       {offersCheck && (
         <div class="lu-actions">

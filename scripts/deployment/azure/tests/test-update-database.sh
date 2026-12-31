@@ -118,7 +118,7 @@ has "--accept-database-changes"
 fresh
 MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","backup":"done"}')" oai_run 0 --yes --accept-database-changes
 [[ "$(job_env FDAI_DB_ACCEPT)" == 1 ]] || oai_fail "the decision did not reach the job"
-has "Verified: the database was backed up"
+has "Verified: the database was copied"
 
 fresh
 full='{"mode":"update","result":"blocked","reason":"no_backup","backup":"no_room","free_mb":900,"backup_mb":600,"need_mb":100,"reserve_mb":512}'
@@ -139,11 +139,11 @@ has "WARNING: the database will be updated without a backup"
 
 fresh
 MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","pending":0,"applied":0}')" oai_run 0 --yes
-has "The database needs no change, so no backup was made"
+hasnt "needs no change"
 hasnt "is backed up|was backed up"
 fresh
 MOCK_DB_LOG="$(line '{"mode":"check","result":"ok","pending":0}')" oai_run 0 --dry-run --check-database
-has "no backup will be made"
+has "The database needs no change. The update still keeps a copy of it first."
 fresh
 MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","pending":1,"applied":1,"backup":"done"}')" oai_run 0 --yes
 hasnt "needs no change"

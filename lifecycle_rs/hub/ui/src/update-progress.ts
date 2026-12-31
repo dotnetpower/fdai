@@ -3,7 +3,7 @@
 
 // What a running or finished Azure update means for a person: its stages, the time that is left,
 // the work it does now, what a failure left behind, and which addresses it could not reach.
-import type { AzureDirectUpdateJob, AzureUpdateStage } from "./api";
+import type { AzureDirectUpdateJob, AzureUpdateGoBack, AzureUpdateStage } from "./api";
 import { tr, type HubLocale } from "./locale";
 
 export interface StageInfo {
@@ -38,6 +38,16 @@ export const DATABASE_CHECK_STAGES: readonly StageInfo[] = [
   { id: "database", en: "Try the database change", ko: "데이터베이스 변경 시험", usual: 90 },
 ];
 
+const RETURN_STAGES: Readonly<Record<AzureUpdateGoBack["mode"], readonly StageInfo[]>> = {
+  apps: [{ id: "rollout", en: "Start the earlier apps", ko: "이전 앱 시작", usual: 125 }],
+  data: [
+    { id: "rollout", en: "Start the earlier apps", ko: "이전 앱 시작", usual: 125 },
+    { id: "database", en: "Take the data back", ko: "데이터 되돌리기", usual: 150 },
+  ],
+  undo: [{ id: "database", en: "Bring the later data back", ko: "나중 데이터 가져오기", usual: 90 }],
+};
+const RETURN_CHECK_STAGES: readonly StageInfo[] = [{ id: "database", en: "Count the records", ko: "기록 세기", usual: 60 }];
+
 /** Stage names that a Hub used before the script announced its stages. */
 const LEGACY_STAGE: Readonly<Record<string, string>> = {
   discover: "inspect", resolve: "release", preflight: "plan", plan: "plan", import: "images",
@@ -58,7 +68,8 @@ function time(value: string | null | undefined): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run" | "check_database"> & { cli_command?: string }): readonly StageInfo[] {
+export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run" | "check_database" | "go_back"> & { cli_command?: string }): readonly StageInfo[] {
+  if (job.go_back) return job.dry_run ? RETURN_CHECK_STAGES : RETURN_STAGES[job.go_back.mode];
   if (!job.dry_run) return LIVE_STAGES;
   const stages = job.check_database ? DATABASE_CHECK_STAGES : CHECK_STAGES;
   return job.cli_command?.includes("--check-pull") ? [...stages.slice(0, 3), NETWORK_STAGE, ...stages.slice(3)] : stages;
@@ -153,6 +164,8 @@ export function componentName(id: string, locale: HubLocale): string {
 type Activity = readonly [pattern: RegExp, en: string, ko: string];
 /** `$1` stands for the first group: the name of an app, or the id of a component. */
 const ACTIVITIES: readonly Activity[] = [
+  [/Azure restores the backup/, "Azure restores its backup into a temporary server", "Azure가 백업을 임시 서버에 복원하는 중"],
+  [/Deleting the temporary database server/, "Deleting the temporary server", "임시 서버 지우는 중"],
   [/ROLLBACK/, "Restoring the earlier version", "이전 버전으로 되돌리는 중"],
   [/Starting (\S+), which was stopped/, "Starting $1, which was stopped", "정지된 $1 켜는 중"],
   [/Importing \S*\/fdai-([a-z0-9-]+)@/, "Copying the $1 image", "$1 이미지 가져오는 중"],
@@ -204,6 +217,13 @@ export function stateAfterFailure(job: AzureDirectUpdateJob, locale: HubLocale):
   }
   const restored = names("restored");
   if (restored) {
+    if ((job.database?.removes ?? []).length === 0) {
+      return tr(
+        locale,
+        `Running the earlier version again: ${restored}. The stored data is still there. Only the structure of the database is that of the new version.`,
+        `이전 버전으로 다시 실행 중인 앱: ${restored}. 저장된 데이터는 그대로이고, 데이터베이스 구조만 새 버전에 맞춰져 있습니다.`,
+      );
+    }
     return tr(
       locale,
       `Running the earlier version again: ${restored}. The database keeps the changes of the new version.`,

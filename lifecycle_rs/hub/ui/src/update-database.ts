@@ -84,9 +84,6 @@ export function backupText(database: AzureUpdateDatabase, locale: HubLocale): st
   if (database.backup === "no_room") return tr(locale, "Not made, too little free space", "공간이 부족해 만들지 못했습니다");
   if (database.backup === "failed") return tr(locale, "Not made, it failed", "만들지 못했습니다");
   if (database.managed) return tr(locale, "Azure keeps automatic backups", "Azure가 자동으로 백업합니다");
-  if (database.pending === 0 && (database.result === "ok" || database.result === "updated")) {
-    return tr(locale, "Not needed, nothing changes", "바꿀 것이 없어 백업하지 않습니다");
-  }
   return database.mode === "check" || database.result === "not_checked"
     ? tr(locale, "The update makes one before the change", "업데이트가 바꾸기 전에 만듭니다")
     : "";

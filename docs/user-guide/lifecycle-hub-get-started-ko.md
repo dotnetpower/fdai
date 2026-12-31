@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 3f997575698c4e345423aba4a0f6bb04d838de48
+translation_source_sha: 123c1b287100f2ff9093f64bfedf8bce043fb328
 translation_revised: 2026-12-31
 ---
 
@@ -750,9 +750,10 @@ fdai-hub update-console --resource-group "$FDAI_RG" --dry-run --check-database
 
 ### 데이터베이스 백업과 복원
 
-`--rollback`은 데이터베이스 변경을 되돌리지 않습니다. Azure Database for PostgreSQL은 자동으로 백업되며
-특정 시점으로 복원할 수 있습니다. 설치 안에서 컨테이너로 실행되는 데이터베이스에는 이런 백업이 없으므로,
-업데이트가 바꾸기 직전에 백업을 만듭니다.
+따로 준비할 것은 없습니다. 업데이트는 바꾸기 직전에 데이터베이스 사본을 만들고 끝까지 읽어 확인합니다. 이 사본이
+되돌림 지점입니다. Azure Database for PostgreSQL은 자동으로 백업되므로 업데이트 직전 시각이 되돌림 지점이 됩니다.
+업데이트가 끝나면 화면에 업데이트 전후로 센 기록 수와 되돌리는 방법이 나옵니다. [업데이트 롤백](#업데이트-롤백)을
+참고하세요.
 
 볼륨에 백업할 공간이 부족하면 업데이트는 바꾸기 전에 멈추고, 다음 중 하나를 고르게 합니다.
 
@@ -778,13 +779,12 @@ az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
 }
 ```
 
-복원할 때는 같은 `DB_APP`, `DB_USER`, `DB_NAME`을 씁니다. 먼저 별도의 데이터베이스에 복원합니다. FDAI에는
-영향이 없고, 백업이 온전한지 확인할 수 있습니다.
+업데이트의 되돌림 지점으로 돌아가려면 업데이트 화면이나 `--return-data`를 씁니다. 그것으로 부족할 때만 직접 만든 파일을
+복원합니다. 먼저 별도의 데이터베이스에 복원합니다. FDAI에는 영향이 없고, 파일이 온전한지 확인할 수 있습니다.
 
 ```bash
 in_db() { az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" --command "$1"; }
-# 업데이트가 만든 백업입니다. 직접 만든 백업은 fdai-manual.dump로 바꿉니다
-DUMP=/var/lib/postgresql/data/fdai-pre-update.dump
+DUMP=/var/lib/postgresql/data/fdai-manual.dump
 # 데이터를 한 벌 더 담을 빈 공간이 필요합니다
 in_db "createdb -U $DB_USER fdai_restore_check"
 in_db "pg_restore -U $DB_USER -d fdai_restore_check --no-owner $DUMP"
@@ -800,7 +800,7 @@ in_db "pg_restore -U $DB_USER -d $DB_NAME --no-owner $DUMP"
 in_db "dropdb -U $DB_USER fdai_restore_check"
 ```
 
-그다음 백업과 맞는 버전으로 앱을 시작합니다. [업데이트 롤백](#업데이트-롤백)을 참고하세요.
+그다음 백업과 맞는 버전으로 앱을 시작합니다.
 
 `--pre-migration-dump`는 백업을 실행한 PC에 저장하지만, 그 PC에서 데이터베이스에 접속할 수 있을 때만
 동작합니다.
@@ -869,6 +869,9 @@ fdai-hub update-console --resource-group "$FDAI_RG" \
 | `--check-database` | 꺼짐 | `--dry-run`과 함께 사용: 저장된 데이터로 데이터베이스 변경까지 시험하고 되돌립니다. 실제 업데이트는 항상 이 확인을 합니다. |
 | `--accept-database-changes` | 꺼짐 | 점검에 나온 저장된 데이터를 새 버전이 지우는 것에 동의합니다. |
 | `--without-database-backup` | 꺼짐 | 설치 안의 데이터베이스 볼륨에 백업할 공간이 없어도 바꿉니다. 이 옵션이 없으면 업데이트가 멈춥니다. 저장된 데이터를 지우는 업데이트에는 적용되지 않습니다. |
+| `--rollback <스냅샷>` | | 이 스냅샷의 업데이트 전 버전으로 되돌립니다. |
+| `--return-data` | 꺼짐 | `--rollback`과 함께 쓰면 저장된 데이터도 되돌립니다. `--dry-run`을 더하면 빠지는 기록만 셉니다. |
+| `--undo-return-data` | 꺼짐 | `--rollback`과 함께 쓰면 `--return-data`가 바꾼 데이터를 다시 가져옵니다. |
 | `--grow-database-disk <GiB>` | 꺼짐 | 바꾸기 전에 Azure Database for PostgreSQL의 디스크를 늘립니다. 다시 줄일 수 없고 비용이 늘어납니다. |
 | `--edition <lite\|standard\|enterprise>` | 설치된 에디션 | 업데이트하면서 에디션을 바꿉니다. 에디션은 Console에 보이는 메뉴를 정합니다. 데이터를 지우거나 Azure 리소스를 추가하지 않습니다. 이미 최신 버전이어도 바꿀 수 있습니다. |
 | `--yes`, `-y` | 꺼짐 | 확인 질문을 생략합니다. 비대화형 셸에서는 필수입니다(없으면 종료 코드 `2`). |
@@ -999,18 +1002,55 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko
 
 ### 업데이트 롤백
 
-업데이트가 실패하면 자동으로 롤백됩니다. 의도적으로 이전 상태로 되돌리려면, 업데이트 도구가
-`~/.fdai/update-snapshots/`에 기록한 업데이트 전 이미지 스냅샷을 다음과 같이 복원합니다.
+새 버전의 앱이 시작되지 않으면 업데이트가 스스로 이전 버전으로 되돌립니다. 저장된 데이터는 그대로 남습니다.
+
+성공한 업데이트를 되돌리려면 해당 설치의 업데이트 화면에서 **되돌리기** 카드를 사용합니다.
+
+| 선택 | 하는 일 | 사용할 때 |
+|------|---------|-----------|
+| **이전 버전으로 되돌리기** | 앱을 이전 버전으로 시작합니다. 저장된 기록은 모두 남습니다. | 새 버전이 맞지 않을 때 |
+| **저장된 데이터까지 되돌리기** | 되돌림 지점 뒤에 새로 생긴 기록을 먼저 세어 보여 줍니다. 동의하면 데이터도 되돌립니다. | 업데이트 뒤 데이터 자체가 잘못됐을 때 |
+| **나중 데이터 다시 쓰기** | 두 번째 선택을 취소합니다. | 데이터까지 되돌린 뒤 빠진 기록이 필요할 때 |
+
+데이터까지 되돌리면 그 뒤에 기존 기록을 고친 내용도 되돌아가며, 이 수정은 세어 보여 주는 수에 들어가지 않습니다. 바뀐
+데이터는 다음 업데이트 전까지 데이터베이스에 남으므로 데이터를 한 벌 더 담을 빈 공간이 필요합니다. 다음 업데이트는 되돌림
+지점을 새로 만듭니다.
+
+Azure Database for PostgreSQL에서는 Azure가 먼저 백업을 임시 서버에 복원합니다. 10분에서 몇 시간까지 걸릴 수
+있습니다. 데이터는 임시 서버에서 기존 서버로 복사하며, 기존 서버의 이름과 주소는 그대로입니다. 임시 서버는 끝나면
+지우고, 실패해도 지웁니다. 임시 서버가 있는 동안 Azure 비용이 발생합니다. Azure가 그 시각의 백업을 보관하는 동안 되돌릴 수
+있습니다.
+
+업데이트 기록은 업데이트를 실행한 컴퓨터의 `~/.fdai/update-snapshots/`에 저장되므로 카드는 그 컴퓨터에서만
+나옵니다. 터미널에서는 먼저 업데이트를 고릅니다.
 
 ```bash
-{
-select SNAPSHOT in ~/.fdai/update-snapshots/*; do [ -n "$SNAPSHOT" ] && break; done
-scripts/deployment/azure/update-console-azure.sh --rollback "$SNAPSHOT"
-}
+select SNAPSHOT in $(ls ~/.fdai/update-snapshots/); do [ -n "$SNAPSHOT" ] && break; done
 ```
 
-`--rollback`은 업데이트 전 스냅샷에 기록된 워크로드 이미지를 복원합니다. 스냅샷은 워크로드 이미지만
-다루며, 확장 우선(expand-first) DB 마이그레이션은 되돌리지 않습니다.
+앱만 되돌리려면 다음을 실행합니다.
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT"
+```
+
+아무것도 바꾸지 않고 빠지는 기록만 세려면 다음을 실행합니다.
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT" --return-data --dry-run
+```
+
+데이터까지 되돌리려면 다음을 실행합니다.
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT" --return-data
+```
+
+나중 데이터를 다시 가져오려면 다음을 실행합니다.
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT" --undo-return-data
+```
 
 ### 이전 릴리스로 다운그레이드
 

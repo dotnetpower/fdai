@@ -749,9 +749,10 @@ This check copies one image to your registry and runs one job, which it deletes 
 
 ### Database backup and restore
 
-`--rollback` does not undo a database change. Azure Database for PostgreSQL has automatic
-backups and can be restored to a point in time. A database that runs as a container in the installation
-has none, so the update makes a backup right before the change.
+You have nothing to prepare. Right before the change, the update makes a copy of the database and reads it to the
+end. This copy is the return point. Azure Database for PostgreSQL has automatic backups, so there the return point is
+the time right before the update. After the update the page shows how many records were counted before and after it,
+and offers the way back. See [Roll back an update](#roll-back-an-update).
 
 When the volume has too little space for a backup, the update stops before the change and you choose:
 
@@ -777,13 +778,13 @@ az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
 }
 ```
 
-To restore it, use the same `DB_APP`, `DB_USER`, and `DB_NAME`. First restore into a second database, which changes
-nothing for FDAI and shows whether the backup is complete:
+To go back to the return point of the update, use the update page or `--return-data`. Restore your own file only when that
+is not enough. First restore it into a second database, which changes nothing for FDAI and shows whether the file is
+complete:
 
 ```bash
 in_db() { az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" --command "$1"; }
-# The backup of the update. Use fdai-manual.dump for your own backup
-DUMP=/var/lib/postgresql/data/fdai-pre-update.dump
+DUMP=/var/lib/postgresql/data/fdai-manual.dump
 # Needs free space for a second copy of the data
 in_db "createdb -U $DB_USER fdai_restore_check"
 in_db "pg_restore -U $DB_USER -d fdai_restore_check --no-owner $DUMP"
@@ -799,7 +800,7 @@ in_db "pg_restore -U $DB_USER -d $DB_NAME --no-owner $DUMP"
 in_db "dropdb -U $DB_USER fdai_restore_check"
 ```
 
-Then start the apps in the version that belongs to the backup. See [Roll back an update](#roll-back-an-update).
+Then start the apps in the version that belongs to the backup.
 
 `--pre-migration-dump` saves a backup on your machine instead, but only when that machine can connect to
 the database.
@@ -868,6 +869,9 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--check-database` | off | With `--dry-run`: also try the database changes with the stored data and undo them. An update always does this check. |
 | `--accept-database-changes` | off | Agree that the new version removes the stored data that the check listed. |
 | `--without-database-backup` | off | Change a database in the installation although its volume has no room for a backup. Without this option the update stops. Never counts for an update that removes stored data. |
+| `--rollback <snapshot>` | | Go back to the version from before the update of this snapshot. |
+| `--return-data` | off | With `--rollback`: take the stored data back too. With `--dry-run` it only counts what would be missing. |
+| `--undo-return-data` | off | With `--rollback`: bring the data back that `--return-data` replaced. |
 | `--grow-database-disk <GiB>` | off | Enlarge the disk of Azure Database for PostgreSQL before the change. It can't be made smaller again and costs more. |
 | `--edition <lite\|standard\|enterprise>` | installed edition | Change the edition with the update. It decides which menus the Console shows. No data is deleted and no Azure resource is added. Works also when the version is already current. |
 | `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |
@@ -1007,19 +1011,55 @@ Hub keeps the last 40 runs.
 
 ### Roll back an update
 
-A failed update rolls back automatically. To restore a previous state on purpose, the updater
-records a pre-update image snapshot under `~/.fdai/update-snapshots/`; restore it with:
+When an app doesn't start in the new version, the update puts the earlier version back by itself. The stored data stays.
+
+To go back after an update that worked, open the update page of the installation and use the **Going back** card:
+
+| Choice | What happens | When to use it |
+|--------|--------------|----------------|
+| **Go back to the earlier version** | The apps start in the earlier version. Every stored record stays. | The new version does not suit you |
+| **Take the stored data back too** | The page first counts the records that were added since the return point. After you agree, the data also goes back. | The data itself is wrong after the update |
+| **Use the later data again** | Undoes the second choice. | You went back with the data and miss something |
+
+Going back with the data also undoes later changes of older records, and the count does not show these. The replaced
+data stays in the database until the next update, so a second copy of the data needs free space. A later update replaces
+the return point.
+
+For Azure Database for PostgreSQL, Azure restores its backup into a temporary server first. This can take from 10 minutes
+to some hours. The data is copied from there into your server, whose name and address stay. The temporary server is
+deleted at the end, also after a failure. Azure charges for the hours in which it exists. The way back is open as long as
+Azure keeps the backup of that time.
+
+The card appears on the computer that ran the update, because the record of the update is stored there under
+`~/.fdai/update-snapshots/`. In a terminal, choose the update first:
 
 ```bash
-{
-select SNAPSHOT in ~/.fdai/update-snapshots/*; do [ -n "$SNAPSHOT" ] && break; done
-scripts/deployment/azure/update-console-azure.sh --rollback "$SNAPSHOT"
-}
+select SNAPSHOT in $(ls ~/.fdai/update-snapshots/); do [ -n "$SNAPSHOT" ] && break; done
 ```
 
-`--rollback` restores the workload images recorded in the pre-update snapshot. The snapshot covers
-workload images only; expand-first DB migrations are not reverted. To undo those as well, see
-[Database backup and restore](#database-backup-and-restore).
+To take only the apps back:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT"
+```
+
+To count the records that would be missing, without any change:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT" --return-data --dry-run
+```
+
+To take the data back too:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT" --return-data
+```
+
+To bring the later data back:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" --rollback "$SNAPSHOT" --undo-return-data
+```
 
 ### Downgrade to an older release
 
