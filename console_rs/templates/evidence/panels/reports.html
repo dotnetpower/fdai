@@ -1,9 +1,9 @@
 <section class="panel-view" data-panel-id="reports" data-hub-root="reports" data-panel-title="운영 보고서" data-panel-summary="운영·보안 보고서, 현황 보고서, 정기 메일, 웹 사이트 로그인 화면 점검" data-parts hidden>
-  <div class="fp-chips" id="evRepViews" role="tablist" aria-label="운영 보고서 보기 선택">
-    <button type="button" class="fp-chip" role="tab" data-rep-view="ops" aria-selected="true" aria-controls="evOpsReport">운영·보안 보고서</button>
-    <button type="button" class="fp-chip" role="tab" data-rep-view="report" aria-selected="false" aria-controls="evReportsWb">현황 보고서</button>
-    <button type="button" class="fp-chip" role="tab" data-rep-view="mail" aria-selected="false" aria-controls="evRepScheduleSection">정기 메일</button>
-    <button type="button" class="fp-chip" role="tab" data-rep-view="login" aria-selected="false" aria-controls="evRepSiteLoginSection">로그인 화면 점검</button>
+  <div class="fp-tabs" id="evRepViews" role="tablist" aria-label="운영 보고서 보기 선택">
+    <button type="button" role="tab" data-rep-view="ops" aria-selected="true" aria-controls="evOpsReport">운영·보안 보고서</button>
+    <button type="button" role="tab" data-rep-view="report" aria-selected="false" aria-controls="evReportsWb">현황 보고서</button>
+    <button type="button" role="tab" data-rep-view="mail" aria-selected="false" aria-controls="evRepScheduleSection">정기 메일</button>
+    <button type="button" role="tab" data-rep-view="login" aria-selected="false" aria-controls="evRepSiteLoginSection">로그인 화면 점검</button>
   </div>
 
   <section class="fp-stack" id="evOpsReport" data-rep-section="ops" aria-label="운영·보안 보고서">
@@ -21,7 +21,7 @@
         <h2 class="rp-title" id="evRepLibTitle">보고서 목록</h2>
         <input type="search" class="cs-input" id="evRepSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="보고서 검색" aria-label="운영 보고서 검색">
         <div class="rp-list-count">
-          <span id="evRepCount">보고서 불러오는 중...</span>
+          <span id="evRepCount"><span data-wait>불러오는 중</span></span>
           <button type="button" class="cs-btn cs-btn-sm" id="evRepSearchClear" data-action-surface="none" hidden>검색 지우기</button>
         </div>
       </div>
@@ -40,19 +40,19 @@
           <time id="evRepLastGenAt" data-live-reltime="" data-fdai-reltime="" hidden></time>
         </div>
         <div class="rp-head-actions" role="toolbar" aria-label="운영 보고서 프리뷰 및 내보내기 도구">
-          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdfDetailed" data-action-surface="download" aria-label="상세 운영 보고서 PDF 다운로드">상세 PDF 다운로드</button>
+          <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepPdfDetailed" data-action-surface="download" aria-label="상세 운영 보고서 PDF 내려받기">상세 PDF 내려받기</button>
           <div class="cs-action-menu" id="evRepExportMenu">
             <button type="button" class="cs-btn cs-btn-sm" id="evRepExportMenuBtn" data-action-surface="menu" aria-label="보고서 다른 형식 · 공유 메뉴" aria-haspopup="menu" aria-expanded="false" aria-controls="evRepExportMenuPop">다른 형식 · 공유</button>
             <div class="cs-action-menu-pop" id="evRepExportMenuPop" role="menu" aria-label="보고서 내보내기 옵션" hidden>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepPdf" data-action-surface="download" aria-label="요약 운영 보고서 PDF 다운로드">요약 PDF 다운로드</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepXlsx" data-action-surface="download" aria-label="운영 보고서 Excel (.xlsx) 다운로드">Excel (.xlsx) 다운로드</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepPdf" data-action-surface="download" aria-label="요약 운영 보고서 PDF 내려받기">요약 PDF 내려받기</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepXlsx" data-action-surface="download" aria-label="운영 보고서 Excel (.xlsx) 내려받기">Excel (.xlsx) 내려받기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepPrintPdf" data-action-surface="modal" aria-label="보고서 인쇄 및 PDF 저장">인쇄 · PDF 저장</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepJson" data-action-surface="download">JSON 파일 내보내기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepMd" data-action-surface="download">Markdown 내보내기</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyLink" data-action-surface="copy">보고서 고유 링크 복사</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyHash" data-action-surface="copy">문서 확인 코드(SHA-256) 복사</button>
               <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepCopyMetaJson" data-action-surface="copy">보고서 메타데이터 JSON 복사</button>
-              <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepAddChecklist" data-action-surface="none">보고서 검토 체크리스트 추가</button>
+              <button type="button" class="cs-action-menu-item" role="menuitem" id="evRepAddChecklist" data-action-surface="none">보고서 검토 체크리스트에 추가</button>
             </div>
           </div>
           <button type="button" class="cs-btn cs-btn-sm" id="evRepScheduleToggle" data-action-surface="none" aria-label="정기 이메일 발송 일정 관리">정기 이메일 발송</button>

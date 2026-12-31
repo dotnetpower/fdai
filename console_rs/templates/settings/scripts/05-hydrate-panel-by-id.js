@@ -102,9 +102,7 @@
       if (isReducedMotionActive()) return;
       const sh = shimmerApi();
       if (!sh) return;
-      const topBar = document.getElementById("slLiveBoundaryBar");
-      const topPulse = document.getElementById("slLivePulseSummary");
-      if (topBar && !topBar.hidden) sh.border(topBar, 1150);
+      const topPulse = document.getElementById("slHeaderLiveChip");
       if (topPulse) sh.pulse(topPulse, 1150);
 
       if (panelId === "settings-environment") {
@@ -160,13 +158,7 @@
       if (lastLivePulsePayload.measurement_status !== "measured") return;
       const age = formatRelativeAgeKo(lastLivePulseRxMs);
       const lat = typeof lastLivePulsePayload.db_latency_ms === "number" ? `${lastLivePulsePayload.db_latency_ms}ms` : "미측정";
-      const topPulse = document.getElementById("slLivePulseSummary");
-      if (topPulse) {
-        const pulseText = age ? `실시간 연결됨 · DB 응답 ${lat} · ${age}` : `실시간 연결됨 · DB 응답 ${lat}`;
-        topPulse.textContent = "실시간";
-        topPulse.setAttribute("data-ut-tip", pulseText);
-        document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
-      }
+      window.fdaiPageState("slHeaderLiveChip", "live", age ? `DB 응답 ${lat} · ${age}` : `DB 응답 ${lat}`);
     }
 
     function ensureRelativeClockTicker() {
@@ -231,7 +223,6 @@
         diagAbortController = null;
       }
       document.querySelectorAll("[data-sl-form-panel]").forEach((p) => cancelPanelAutoSave(p));
-      if (toastTimer) { window.clearTimeout(toastTimer); toastTimer = null; }
       if (browserSavedHintTimer) { window.clearTimeout(browserSavedHintTimer); browserSavedHintTimer = null; }
       hideRevealedWebhookUrls();
     }, { passive: true });
@@ -255,17 +246,7 @@
       const measured = payload.measurement_status === "measured";
       syncStreamingMarks(measured);
       const lat = typeof payload.db_latency_ms === "number" ? `${payload.db_latency_ms}ms` : "미측정";
-      const pulseLine = measured
-        ? `실시간 연결됨 · DB 응답 ${lat}`
-        : "실시간 미연결";
-
-      const topPulse = document.getElementById("slLivePulseSummary");
-      if (topPulse) {
-        const pulseText = measured ? `${pulseLine} · 방금 전` : pulseLine;
-        topPulse.textContent = measured ? "실시간" : pulseLine;
-        topPulse.setAttribute("data-ut-tip", pulseText);
-        document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
-      }
+      window.fdaiPageState("slHeaderLiveChip", measured ? "live" : "off", measured ? `DB 응답 ${lat}` : "");
 
       const activePid = getActivePanelId();
       const hasDelta = Boolean((payload.delta_audit || 0) > 0 || (payload.delta_watermark || 0) > 0);
@@ -289,85 +270,25 @@
       applyLivePulse(ev?.detail);
     });
 
+    /* The connection of the settings: one word in the header, and a line above the screen when it is gone. */
     async function syncLiveBoundaryBar() {
-      const bar = document.getElementById("slLiveBoundaryBar");
-      const retryBtn = document.getElementById("slBoundaryRetryBtn");
-      const headChip = document.getElementById("slHeaderLiveChip");
-      const headPulse = document.getElementById("slLivePulseSummary");
-      if (!bar) return;
       const res = await callSettingsApi("/api/v1/settings/summary", "GET", undefined, { noPanelAbort: true });
       if (res?.aborted) return;
-      const badge = document.getElementById("slLiveBoundaryBadge");
-      const text = document.getElementById("slLiveBoundaryText");
-      if (!res.ok || !res.data) {
-        // R080: Graceful degradation on DB/API outage - safe read-only mode + zero crash + retry button
-        syncStreamingMarks(false);
-        syncReadonlyPills(false);
-        setBadgeElement(badge, "neutral", "실시간 미연결 · 안전 읽기 전용");
-        if (text) {
-          text.textContent = "설정 API 또는 PostgreSQL 연결이 일시 중단되어 안전한 읽기 전용 모드로 동작 중입니다.";
-        }
-        if (headChip) {
-          headChip.hidden = false;
-          headChip.classList.add("is-unmeasured");
-        }
-        if (headPulse) headPulse.textContent = "실시간 미연결";
-        if (retryBtn) retryBtn.hidden = false;
-        bar.hidden = false;
-        return;
-      }
-      if (typeof res.data.db_writes_allowed === "boolean") {
-        syncReadonlyPills(res.data.db_writes_allowed);
-      }
-      const measured = res.data.measurement_status === "measured" || res.data.measurement_state === "measured";
-      if (measured && res.data.source === "postgres-direct") {
-        setBadgeElement(badge, "live", "실시간 연결됨 · 실측 데이터");
-        const latMeta = typeof res.data.db_latency_ms === "number" ? `DB 응답 ${res.data.db_latency_ms}ms` : "";
-        const sizeMeta = res.data.db_size ? `${res.data.db_size}` : "";
-        const dbMeta = [latMeta, sizeMeta].filter(Boolean).join(" · ");
-        const prefix = dbMeta ? `실시간 연결됨 (${dbMeta})` : "실시간 연결됨";
-        const detailSummary = `${prefix} · 보존 정책 ${res.data.retention_policy_count ?? 0}건 · AI 모델 호출 ${res.data.llm_invocation_count ?? 0}건 · 감사 기록 ${res.data.audit_log_count ?? 0}건`;
-        if (text) text.textContent = detailSummary;
-        if (headChip) {
-          headChip.hidden = false;
-          headChip.classList.remove("is-unmeasured");
-          headChip.setAttribute("data-ut-body", detailSummary);
-        }
-        if (headPulse) headPulse.textContent = latMeta ? `실시간 연결됨 · ${latMeta}` : "실시간 연결됨";
-        if (retryBtn) retryBtn.hidden = true;
-        bar.hidden = true;
-        syncStreamingMarks(true);
-      } else if (measured) {
-        if (headChip) {
-          headChip.hidden = false;
-          headChip.classList.remove("is-unmeasured");
-        }
-        if (headPulse) headPulse.textContent = "실시간 연결됨";
-        if (retryBtn) retryBtn.hidden = true;
-        syncStreamingMarks(true);
-        bar.hidden = true;
-      } else {
-        syncStreamingMarks(false);
-        syncReadonlyPills(false);
-        setBadgeElement(badge, "neutral", "실시간 미연결 · 미수집");
-        if (text) {
-          text.textContent = "상위 서비스 및 PostgreSQL 미연결 상태입니다. 측정되지 않은 값을 0으로 대체하지 않습니다.";
-        }
-        if (headChip) {
-          headChip.hidden = false;
-          headChip.classList.add("is-unmeasured");
-        }
-        if (headPulse) headPulse.textContent = "실시간 미연결";
-        if (retryBtn) retryBtn.hidden = false;
-        bar.hidden = false;
-      }
+      const data = res.ok ? res.data : null;
+      const measured = data?.measurement_status === "measured" || data?.measurement_state === "measured";
+      if (typeof data?.db_writes_allowed === "boolean") syncReadonlyPills(data.db_writes_allowed);
+      else if (!measured) syncReadonlyPills(false);
+      const facts = measured && typeof data.db_latency_ms === "number" ? tx(`DB 응답 ${data.db_latency_ms}ms`, `Database answered in ${data.db_latency_ms} ms`) : "";
+      window.fdaiPageState("slHeaderLiveChip", measured ? "live" : "off", facts);
+      window.fdaiPageProblem(getActivePanelId(), measured ? "" : data
+        ? tx("저장된 설정을 불러오지 못해 지금은 바꿀 수 없습니다. 잠시 후 다시 시도해 주세요.", "The saved settings could not be loaded and cannot be changed now. Please try again in a moment.")
+        : window.fdaiTrouble(res));
     }
 
-    const boundaryRetryBtn = document.getElementById("slBoundaryRetryBtn");
-    boundaryRetryBtn?.addEventListener("click", () => runWithSubmitLock(boundaryRetryBtn, async () => {
+    window.fdaiPageRefresh = async () => {
       await syncLiveBoundaryBar();
-      await hydratePanelById(getActivePanelId(), { force: true });
-    }));
+      return hydratePanelById(getActivePanelId(), { force: true });
+    };
 
     document.addEventListener("click", (ev) => {
       if (ev.target?.closest?.("[data-sl-memory-reset]")) {

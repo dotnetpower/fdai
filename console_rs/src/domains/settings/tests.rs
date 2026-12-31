@@ -1312,7 +1312,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "sl-mini-track",
         "sl-recovery-banner",
         "showPanelRecoveryError(",
-        "id=\"slBoundaryRetryBtn\"",
+        "window.fdaiPageProblem(",
         "data-sl-memory-reset",
         "FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1",
         "@media print",

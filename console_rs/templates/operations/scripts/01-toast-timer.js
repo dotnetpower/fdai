@@ -4,19 +4,7 @@
   (function () {
     "use strict";
 
-    let toastTimer = null;
-    function showToast(msg) {
-      const el = document.getElementById("opsToast");
-      const txt = document.getElementById("opsToastMsg");
-      if (!el || !txt) return;
-      const text = window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()
-        ? window.fdaiV1I18n.translate(msg)
-        : String(msg ?? "");
-      txt.textContent = text;
-      el.hidden = false;
-      window.clearTimeout(toastTimer);
-      toastTimer = window.setTimeout(() => { el.hidden = true; }, 3200);
-    }
+    function showToast(msg) { window.fdaiToast?.(msg); }
 
     function escapeHtml(raw) {
       return String(raw ?? "")
@@ -59,21 +47,7 @@
 
     /** Clock of a record of today, or its date and clock when it is older. */
     function shortWhen(iso) {
-      const ms = typeof iso === "number" ? iso : Date.parse(String(iso || ""));
-      const clock = shortClock(iso);
-      if (!Number.isFinite(ms)) return clock;
-      const zone = document.documentElement.getAttribute("data-fdai-tz") || "Asia/Seoul";
-      const day = (at) => {
-        try {
-          return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
-        } catch (_e) {
-          return new Date(at).toISOString().slice(0, 10);
-        }
-      };
-      const own = day(ms);
-      const today = day(Date.now());
-      if (own === today) return clock;
-      return `${own.slice(0, 4) === today.slice(0, 4) ? own.slice(5) : own} ${clock.slice(0, 5)}`;
+      return window.fdaiTime.recent(iso) || shortClock(iso);
     }
 
     function shortClock(iso) {
@@ -185,14 +159,7 @@
           }
         }
       }
-      const d = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(String(isoOrMs));
-      if (Number.isNaN(d.getTime())) return shortClock(isoOrMs);
-      const now = new Date();
-      const hh = String(d.getHours()).padStart(2, "0");
-      const mm = String(d.getMinutes()).padStart(2, "0");
-      const ss = String(d.getSeconds()).padStart(2, "0");
-      const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-      return sameDay ? `${hh}:${mm}:${ss}` : `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}:${ss}`;
+      return window.fdaiTime.exact(isoOrMs) || shortClock(isoOrMs);
     }
 
     function formatEventFreshnessKo(isoOrMs) {
@@ -1448,7 +1415,7 @@
           await navigator.clipboard.writeText(txt);
         }
         if (btn) flashBtnFeedback(btn, "복사됨 ✓", 1600);
-        showToast(`${label} 복사 완료 (민감 정보 마스킹 적용)`);
+        showToast(`민감한 정보를 가리고 복사했습니다: ${label}`);
       } catch (_e) {
         window.__fdaiReportDiag?.("operations", _e);
       }
@@ -1532,7 +1499,7 @@
       const headers = Array.from(tableEl.querySelectorAll("thead th"));
       if (headers.length < 2) return;
       const details = domEl("details", { className: "cs-filter-collapse", attrs: { "data-no-float-open": "true" } });
-      details.appendChild(domEl("summary", { attrs: { "data-action-surface": "menu" }, text: "컬럼 표시" }));
+      details.appendChild(domEl("summary", { attrs: { "data-action-surface": "menu" }, text: "열 고르기" }));
       const body = domEl("div", { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px;padding:6px 0" });
       headers.forEach((th, colIdx) => {
         const cb = domEl("input", { type: "checkbox" });
@@ -1580,7 +1547,7 @@
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
         if (btn) flashBtnFeedback(btn, "내보냄 ✓", 1600);
-        showToast(`${filename} (${safeRows.length}건) JSONL 내보내기 완료`);
+        showToast(`${filename} 파일로 ${safeRows.length}건을 내보냈습니다.`);
       } catch (_e) {
         window.__fdaiReportDiag?.("operations", _e);
       }
@@ -1649,7 +1616,7 @@
           cur.unshift({ domain: "operations", title: text, done: false, ...meta, at: new Date().toISOString() });
           window.localStorage.setItem(key, JSON.stringify(cur.slice(0, 50)));
         }
-        if (btn) flashBtnFeedback(btn, "체크리스트 추가됨 ✓", 1600);
+        if (btn) flashBtnFeedback(btn, "체크리스트에 추가됨 ✓", 1600);
         opsPushActivity("checklist_add", text);
         showToast(`운영 체크리스트에 추가했습니다: ${text}`);
       } catch (_e) {

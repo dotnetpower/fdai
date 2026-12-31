@@ -67,7 +67,7 @@
         corr: rev.correlation_id || "-",
         digest: rev.evidence_digest || "-",
         rev: rev.source_revision || "-",
-        evaluatedAt: rev.recorded_at ? H.localizeIsoTimestamps(rev.recorded_at) : "",
+        evaluatedAt: rev.recorded_at ? window.fdaiTime.short(rev.recorded_at) : "",
         withheld: rev.withheld || "-"
       };
     }

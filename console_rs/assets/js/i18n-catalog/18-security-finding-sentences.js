@@ -13,6 +13,7 @@
     "정책 할당이 생성되거나 변경되었습니다 (enforcementMode={}).": "A policy assignment was created or changed (enforcementMode={}).",
     "고위험 작업(`{}`)에 대한 실패·거부(Failed/Denied) 반복 정찰 시도가 탐지되었습니다 (10분 내 {}회).": "Repeated failed or denied attempts at a high-risk operation (`{}`) were detected ({} in 10 minutes).",
     "배포 파이프라인 외 호출자가 App Service·슬롯 게시 프로필(publishxml)을 다운로드했습니다.": "A caller outside the deployment pipeline downloaded an App Service or slot publish profile (publishxml).",
+    "배포 파이프라인 외 호출자가 App Service·슬롯 게시 프로필(publishxml)을 내려받았습니다.": "A caller outside the deployment pipeline downloaded an App Service or slot publish profile (publishxml).",
     "게시 자격 증명(listpublishingcredentials)이 조회되었습니다. Azure가 호출자를 기록하지 않았습니다.": "Publishing credentials were read (listpublishingcredentials). Azure did not record the caller.",
     "허용 호출자 외 주체가 게시 자격 증명(listpublishingcredentials)을 조회했습니다.": "A caller that is not allowed read the publishing credentials (listpublishingcredentials).",
     "앱·슬롯 구성·설정 조회(config/list) 탐지 (비허용호출자={}, 10분내호출={}회).": "App or slot settings were read (config/list) (caller not allowed={}, calls in 10 minutes={}).",

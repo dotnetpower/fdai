@@ -897,6 +897,8 @@
       const btn = document.getElementById("agSseToggleBtn");
       const chip = document.getElementById("agLivePulseBanner");
       if (chip) chip.setAttribute("aria-pressed", String(Boolean(agentsSse)));
+      window.fdaiPageState?.("agLiveStateBadge", agentsSseState === "connected" ? "live"
+        : agentsSseState === "reconnecting" ? "retry" : ["paused", "stopped"].includes(agentsSseState) ? "off" : "checking");
       if (!btn) return;
       if (agentsSseState === "paused") {
         btn.textContent = "일시정지됨 · 클릭하여 재개";

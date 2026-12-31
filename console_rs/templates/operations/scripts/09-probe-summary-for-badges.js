@@ -58,7 +58,7 @@
     function normalizeOpsFilter(value, kind) {
       const token = String(value || "").trim().toLowerCase().replace(/^scope:/, "");
       const aliases = kind === "severity"
-        ? { "sev-1": "critical", "sev-2": "high", "sev-3": "medium", "sev-4": "low", clear: "low", "치명": "critical", "높음": "high", "보통": "medium", "낮음": "low" }
+        ? { "sev-1": "critical", "sev-2": "high", "sev-3": "medium", "sev-4": "low", clear: "low", "긴급": "critical", "높음": "high", "보통": "medium", "낮음": "low" }
         : kind === "status"
           ? {
               active: "open",
@@ -136,7 +136,7 @@
     const OPS_FILTER_SELECT_OPTIONS = {
       severity: [
         ["", "전체 심각도"],
-        ["critical", "치명 (Critical)"],
+        ["critical", "긴급 (Critical)"],
         ["high", "높음 (High)"],
         ["medium", "보통 (Medium)"],
         ["low", "낮음 (Low)"],
@@ -152,7 +152,7 @@
 
     /** Panels whose rows carry their own severity and status values. */
     const OPS_ROW_FILTER_LABELS = {
-      severity: { critical: "치명 (Critical)", high: "높음 (High)", medium: "보통 (Medium)", low: "낮음 (Low)" },
+      severity: { critical: "긴급 (Critical)", high: "높음 (High)", medium: "보통 (Medium)", low: "낮음 (Low)" },
       status: {
         violated: "기준 이탈", compliant: "기준 일치", abstained: "보류 (미확인)",
         open: "진행 중 / 미해결", pending: "조치 대기", resolved: "해결 완료", suppressed: "억제됨",
@@ -634,14 +634,14 @@
     function hydrateOperationsPanel(panelId, envelope) {
       const opts = (arguments.length > 2 && arguments[2] && typeof arguments[2] === "object") ? arguments[2] : {};
       if (!envelope || typeof envelope !== "object") {
-        if (!opts.fromPulse) clearPanelForLive(panelId, "운영 API 응답 없음 (미측정)");
+        if (!opts.fromPulse) clearPanelForLive(panelId, window.fdaiTrouble());
         return;
       }
       const st = envelope.measurement_status || envelope.measurement_state || "not-measured";
       if (st !== "measured" && st !== "partial") {
         if (!opts.fromPulse) {
           hydratedPanels.delete(panelId);
-          clearPanelForLive(panelId, "미측정 (0 대체 금지)");
+          clearPanelForLive(panelId, opsTx("아직 모은 데이터가 없습니다.", "Nothing has been collected yet."));
         }
         return;
       }
@@ -651,7 +651,7 @@
         : envelope.data;
       if (!d || typeof d !== "object") {
         hydratedPanels.delete(panelId);
-        clearPanelForLive(panelId, "수집된 데이터 없음 (미측정)");
+        clearPanelForLive(panelId, opsTx("아직 모은 데이터가 없습니다.", "Nothing has been collected yet."));
         return;
       }
       applyOpsUrlFilters(panelId);
@@ -698,56 +698,24 @@
       return (match && match[1]) || "live";
     }
 
-    function updateLiveMeasurementBar(stateLabel, endpoint, detailText, tone, sourceLabel, panelId, fullTip) {
-      const bar = document.getElementById("opsLiveMeasurementBar");
-      const badge = document.getElementById("opsLiveMeasurementBadge");
-      const detail = document.getElementById("opsLiveMeasurementDetail");
-      const ep = document.getElementById("opsLiveMeasurementEndpoint");
-      const retryBtn = document.getElementById("opsLiveRetryBtn");
-      if (!bar) return;
-      // A working connection needs one word in the title row. The strip appears only when a reader has to act.
-      const calm = { loading: ["neutral", "연결 확인 중", "Checking"], measured: ["live", "실시간", "Live"], partial: ["sre", "일부만 연결됨", "Partly connected"] }[stateLabel];
-      const state = document.getElementById("opsDataStateBadge");
-      if (state) {
-        state.hidden = !calm;
-        if (calm) {
-          setLiveBadge("opsDataStateBadge", calm[0], opsTx(calm[1], calm[2]));
-          state.setAttribute("data-ut-tip", fullTip || detailText || "");
-        }
-      }
-      bar.hidden = Boolean(calm);
-      bar.setAttribute("data-measurement-state", stateLabel);
-      bar.setAttribute("data-measurement-source", sourceLabel || "");
-      bar.setAttribute("data-measurement-panel", panelId || activePanelId());
-      if (badge) {
-        badge.className = `cs-badge tone-${safeTone(tone)}`;
-        const label = stateLabel === "loading"
-          ? "실제 운영 데이터 조회 중…"
-          : stateLabel === "measured"
-            ? "실제 운영 데이터 연결됨"
-            : stateLabel === "partial"
-              ? "일부 운영 데이터 연결됨"
-              : stateLabel === "interrupted"
-                ? opsTx("서버 연결 끊김", "Server connection lost")
-              : stateLabel === "error"
-                ? "운영 서비스 연결 오류"
-                : "데이터 수집 대기 중 (0 대체 금지)";
-        badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(label));
-      }
-      if (detail) {
-        detail.textContent = detailText;
-        detail.setAttribute("data-ut-tip", fullTip || detailText || "");
-      }
-      if (ep) {
-        ep.textContent = endpoint;
-        ep.hidden = true;
-      }
-      if (badge && endpoint) {
-        badge.setAttribute("data-ut-title", "데이터 연결 상태");
-        badge.setAttribute("data-ut-meta", endpoint);
-      }
-      const showRecovery = ["error", "not-measured", "interrupted"].includes(stateLabel);
-      if (retryBtn) retryBtn.hidden = !showRecovery;
+    function updateLiveMeasurementBar(stateLabel, _endpoint, detailText, tone, _sourceLabel, panelId, fullTip) {
+      // A working connection needs one word in the title row. The line above the screen appears only when a reader has to act.
+      const id = panelId || activePanelId();
+      const known = { loading: "checking", measured: "live", partial: "partial", interrupted: "retry" }[stateLabel] || "off";
+      if (id === activePanelId()) window.fdaiPageState("opsDataStateBadge", known, fullTip || detailText || "");
+      const label = {
+        interrupted: opsTx("서버 연결 끊김", "Server connection lost"),
+        "not-measured": opsTx("아직 데이터 없음", "No data yet"),
+      }[stateLabel];
+      window.fdaiPageProblem(id, ["loading", "measured", "partial"].includes(stateLabel) ? "" : detailText, {
+        label,
+        tone: safeTone(tone),
+        retry: () => {
+          opsPanelFetchedAt.delete(id);
+          if (id === "live") startLiveSse();
+          return probeActivePanelApi(id, { force: true });
+        },
+      });
     }
 
     function closeLiveStream() {
@@ -992,48 +960,30 @@
             const nmReason = String(res.data.reason || "").trim().toLowerCase();
             const isChangeTableMissing = nmReason.includes("table_unavailable");
             const isDbUnconfigured = !nmReason || nmReason === "database_unconfigured" || nmReason === "postgres_unreachable";
-            const clearMsg = isChangeTableMissing
-              ? "변경 관리 원장 미초기화: 미측정 경계 유지 (0 대체 금지)"
-              : (isDbUnconfigured
-                ? "운영 제어 서비스 및 DB 미연결: 미측정 (0 대체 금지)"
-                : "실측 운영 데이터 미수집: 미측정 경계 유지 (0 대체 금지)");
-            const barTitle = isChangeTableMissing
-              ? "변경 원장 미초기화 · 미측정 경계 유지"
-              : (isDbUnconfigured
-                ? "DB 미연결 · 미측정 경계 유지"
-                : "미수집 · 미측정 경계 유지");
-            const barTip = isChangeTableMissing
-              ? "변경 관리 원장 테이블이 아직 초기화되지 않아 미측정 경계를 유지합니다 (0 대체 금지)."
-              : (isDbUnconfigured
-                ? "운영 제어 서비스 및 DB가 미연결 상태이며 미측정 항목을 0으로 대체하지 않습니다."
-                : "아직 수집된 실측 데이터가 없으며 미측정 항목을 0으로 대체하지 않습니다.");
-            clearPanelForLive(panelId, clearMsg);
-            updateLiveMeasurementBar("not-measured", url, barTitle, "neutral", src, panelId, barTip);
+            const nothing = isChangeTableMissing
+              ? opsTx("변경을 기록하는 표가 아직 없습니다.", "The table that records changes does not exist yet.")
+              : isDbUnconfigured
+                ? opsTx("데이터베이스에 연결되지 않아 값을 확인할 수 없습니다.", "The database is not connected, so the values are unknown.")
+                : opsTx("아직 모은 데이터가 없습니다.", "Nothing has been collected yet.");
+            clearPanelForLive(panelId, nothing);
+            updateLiveMeasurementBar("not-measured", url, nothing, "neutral", src, panelId);
           }
         } else {
           hydratedPanels.delete(panelId);
-          const codeTxt = res && res.status ? `HTTP ${res.status}` : "네트워크 단절";
-          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하세요.`);
-          updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}): 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
+          const trouble = window.fdaiTrouble(res);
+          clearPanelForLive(panelId, trouble);
+          updateLiveMeasurementBar("error", url, trouble, "sec", "", panelId);
         }
       } catch (err) {
         if (seq !== opsProbeSeq || activePanelId() !== panelId) return;
         console.warn("[fdai-ops] panel probe/hydrate error:", panelId, err);
         hydratedPanels.delete(panelId);
-        clearPanelForLive(panelId, "운영 데이터 조회 중 일시적 오류가 발생했습니다. 안전 경계를 유지합니다.");
-        updateLiveMeasurementBar("error", url, "운영 데이터 조회 중 일시적 오류: 다시 시도를 눌러 재연결하세요.", "sec", "", panelId);
+        clearPanelForLive(panelId, window.fdaiTrouble());
+        updateLiveMeasurementBar("error", url, window.fdaiTrouble(), "sec", "", panelId);
       } finally {
         if (panelEl) opsSetBusy(panelEl, false);
       }
     }
-
-    document.getElementById("opsLiveRetryBtn")?.addEventListener("click", (ev) => {
-      const btn = ev.currentTarget;
-      flashBtnFeedback(btn, "재조회 중…", 1200);
-      opsPanelFetchedAt.delete(activePanelId());
-      probeActivePanelApi(activePanelId(), { force: true });
-      if (activePanelId() === "live") startLiveSse();
-    });
 
     const onOpsPanelChange = (ev) => {
       if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
@@ -1092,6 +1042,7 @@
     };
     window.addEventListener("beforeunload", cleanupOpsIntervalsAndStreams);
     window.addEventListener("pagehide", cleanupOpsIntervalsAndStreams);
+    window.fdaiPageRefresh = () => probeActivePanelApi(activePanelId(), { force: true, fresh: true });
     let opsGlobalRefreshTimer = null;
     window.addEventListener("fdai:refresh-interval-change", (ev) => {
       const ms = Number(ev?.detail?.intervalMs ?? ev?.detail?.ms ?? 0);
@@ -1332,7 +1283,7 @@
       if (canRender("conversation-delivery")) renderDelivery();
       if (canRender("automation-blueprints")) renderBlueprints();
       const subCnt = Math.max(0, (e.currentTarget.options?.length || 1) - 1);
-      showToast(currentSub === "all" ? `전체 Azure 구독(${subCnt}개)으로 필터를 복원했습니다.` : `구독 필터 적용: ${hSub(currentSub)}`);
+      showToast(currentSub === "all" ? `전체 Azure 구독(${subCnt}개)으로 필터를 복원했습니다.` : `구독을 골랐습니다: ${hSub(currentSub)}`);
     });
     setOpsActionHint(document.getElementById("incCreateOpenBtn"), "read", "등록 양식만 엽니다. 대상·영향 확인 후 등록 버튼에서 원장 기록을 요청합니다.");
     setOpsActionHint(document.getElementById("incCreateSubmitBtn"), "write", "대상·초기 상황 확인 후 새 인시던트를 원장에 등록합니다. 실제 리소스를 즉시 변경하지 않습니다.");

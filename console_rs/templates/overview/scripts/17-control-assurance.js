@@ -266,7 +266,7 @@
           const missing = undo ? undo.total - undo.prepared : 0;
           document.getElementById("ovCtrlFirst").replaceChildren(parts.list([
             ...(wait.queued ? [{ title: ovCtrlTx("담당자 승인 대기", "Requests waiting for a decision"), sub: ovCtrlTx("승인하거나 거절하면 다음 조치를 묻습니다", "The next change is asked about after you decide"), end: ovCtrlCount(wait.queued), onOpen: (n) => ovCtrlOpenFigure("waiting", n) }] : []),
-            ...(sig.baseline_violated ? [{ title: ovCtrlTx("기준선 규칙 위반", "Violated rules"), sub: sig.baseline_checked_at ? ovCtrlTx(`마지막 점검 ${ovHumanize.timestamp(sig.baseline_checked_at)}`, `Last check ${ovHumanize.timestamp(sig.baseline_checked_at)}`) : "", end: ovCtrlCount(sig.baseline_violated), href: "/overview/operating-outcomes" }] : []),
+            ...(sig.baseline_violated ? [{ title: ovCtrlTx("기준선 규칙 위반", "Violated rules"), sub: sig.baseline_checked_at ? ovCtrlTx(`마지막 점검 ${window.fdaiTime.short(sig.baseline_checked_at)}`, `Last check ${window.fdaiTime.short(sig.baseline_checked_at)}`) : "", end: ovCtrlCount(sig.baseline_violated), href: "/overview/operating-outcomes" }] : []),
             ...(missing > 0 ? [{ title: ovCtrlTx("되돌릴 방법이 없는 조치", "Changes without a way back"), sub: ovCtrlTx("승인하기 전에 백업을 확인하세요", "Check the backup before you approve"), end: ovCtrlCount(missing), onOpen: (n) => ovCtrlOpenFigure("missing", n) }] : []),
           ], { empty: ovCtrlTx("먼저 확인할 일이 없습니다", "Nothing to check first") }));
 

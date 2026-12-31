@@ -521,8 +521,7 @@ fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
 
     // Wave 8: Empty state, 12s timeout recovery, Stale warning & graceful catch
     assert!(TEMPLATE.contains("function buildOvEmptyStateCard("));
-    assert!(TEMPLATE.contains("id=\"ovLiveErrorCallout\""));
-    assert!(TEMPLATE.contains("id=\"ovLiveRetryBtn\""));
+    assert!(TEMPLATE.contains("window.fdaiPageProblem("));
     assert!(TEMPLATE.contains("aria-busy"));
     assert!(TEMPLATE.contains("\"갱신 지연\""));
 
@@ -600,8 +599,8 @@ fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
         "fromHydration",
         "window.fdaiCodeHighlight",
         "window.fdaiOpenChatWithPrompt",
-        "drawer-head adv-drawer-head",
-        "adv-drawer-title-block",
+        "id=\"fdaiDrawerTitle\"",
+        "id=\"fdaiDrawerMeta\"",
     ] {
         assert!(
             TEMPLATE.contains(required),

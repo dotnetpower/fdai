@@ -105,7 +105,7 @@ pub(super) fn arm_type_names(raw: &str) -> (String, String) {
 
 pub(super) fn severity_names(raw: &str) -> (String, String) {
     let known = match raw.trim().to_ascii_lowercase().as_str() {
-        "critical" => ("치명적", "Critical"),
+        "critical" => ("긴급", "Critical"),
         "high" => ("높음", "High"),
         "medium" => ("보통", "Medium"),
         "low" => ("낮음", "Low"),

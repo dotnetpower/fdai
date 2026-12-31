@@ -73,7 +73,7 @@
         sections: row.count > 1 ? [{
           title: gcTx("하나씩 보기", "One by one"),
           count: row.count > row.acts.length ? gcTx(`최근 ${gcNum(row.acts.length)}건`, `Latest ${gcNum(row.acts.length)}`) : gcTx(`${gcNum(row.count)}건`, gcNum(row.count)),
-          list: row.acts.map((a) => ({ name: act(a) || gcTx("대상 기록 없음", "No target recorded"), sub: gcWhen(a.at_ms), onOpen: a.seq ? (node) => openAuditSeq(a.seq, node) : undefined })),
+          list: row.acts.map((a) => ({ name: act(a) || gcTx("대상 기록 없음", "No target recorded"), sub: gcShort(a.at_ms), onOpen: a.seq ? (node) => openAuditSeq(a.seq, node) : undefined })),
         }] : [],
         next: { text: gcTx("할 일은 없습니다.", "Nothing needs to be done."), links: seqs.length === 1 ? [{ label: gcTx(`감사 기록 #${seqs[0].seq} 보기`, `Open audit record #${seqs[0].seq}`), onClick: () => openAuditSeq(seqs[0].seq, true) }] : [] },
         refs: [[gcTx("계정", "Account"), row.is_named ? row.actor : ""], [gcTx("기록 종류", "Record kind"), row.kind], [gcTx("기록 위치", "Stored as"), one.id], [gcTx("감사 기록 번호", "Audit record number"), seqs.map((a) => `#${a.seq}`).join(", ")], [gcTx("대상 원본", "Resource reference"), row.count > 1 ? "" : one.resource]],
@@ -160,7 +160,7 @@
           gcSearch({ id: "evPeopleSearch", label: gcTx("사람이 한 작업 검색", "Search what people did"), placeholder: gcTx("작업, 사람, 대상 검색", "Search action, person or target"), value: pa.q, onInput: (q) => paChoose({ q }) }),
           gcSelect({ id: "evPeopleWindow", label: gcTx("기간", "Time"), value: pa.win, options: Object.entries(PA_WINDOWS).map(([k, v]) => [k, gcT(v)]), onChange: (win) => paChoose({ win }) }),
           gcSelect({ id: "evPeoplePerson", label: gcTx("사람", "Person"), value: "all", options: [["all", gcTx("모든 사람", "Everyone")]], onChange: (person) => paChoose({ person }) }),
-          gcButton(gcTx("새로고침", "Refresh"), () => paLoad(), { id: "evPeopleRefresh" }),
+          gcButton(gcTx("새로고침", "Refresh"), () => paLoad(), { id: "evPeopleRefresh", "data-panel-refresh": "" }),
         ],
         chips: () => {
           const areas = pa.data.areas || {};
@@ -183,7 +183,7 @@
             rows: pa.rows.map((r) => ({
               id: r.id,
               open: (node) => paOpen(r, node),
-              cells: [gcNameCell(gcT([r.title.ko, r.title.en]), gcT(PA_AREAS[r.area])), paTarget(r) || "-", paWho(r), gcEl("time", null, gcWhen(r.at_ms)), parts.badge(paGuard(r).text, paGuard(r).tone)],
+              cells: [gcNameCell(gcT([r.title.ko, r.title.en]), gcT(PA_AREAS[r.area])), paTarget(r) || "-", paWho(r), gcEl("time", null, gcShort(r.at_ms)), parts.badge(paGuard(r).text, paGuard(r).tone)],
             })),
           });
           const more = pa.next ? gcEl("button", { type: "button", className: "fp-more", id: "evPeopleMore", "data-action-surface": "none", on: { click: (ev) => { ev.currentTarget.disabled = true; paLoad(true); } } }, gcTx("이전 작업 더 보기", "Show earlier ones")) : null;

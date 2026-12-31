@@ -1477,18 +1477,9 @@
     return extraState[key] || s;
   }
 
-  const MONTHS_EN_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
   function humanizeTimestamp(isoOrMs) {
-    const en = isEnglishLocale();
-    if (isoOrMs == null || isoOrMs === "") return en ? "Not measured" : "미측정";
-    const d = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(String(isoOrMs));
-    if (Number.isNaN(d.getTime())) return String(isoOrMs);
-    const pad = (n) => String(n).padStart(2, "0");
-    if (en) {
-      return `${MONTHS_EN_SHORT[d.getMonth()]} ${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-    }
-    return `${d.getMonth() + 1}월 ${d.getDate()}일 ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    if (isoOrMs == null || isoOrMs === "") return isEnglishLocale() ? "Not measured" : "미측정";
+    return window.fdaiTime?.exact(isoOrMs) || String(isoOrMs);
   }
 
   function humanizeEventSummary(ev) {
@@ -1588,10 +1579,7 @@
 
   function humanizeLocalClock(isoOrMs) {
     if (isoOrMs == null || isoOrMs === "") return "--:--:--";
-    const d = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(String(isoOrMs));
-    if (Number.isNaN(d.getTime())) return String(isoOrMs);
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return window.fdaiTime?.clock(isoOrMs) || String(isoOrMs);
   }
 
   function humanizeSeverity(raw) {

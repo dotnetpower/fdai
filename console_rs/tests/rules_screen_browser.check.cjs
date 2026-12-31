@@ -408,7 +408,7 @@ const SCENARIOS = {
     await has(darkPage, "Defender가 알려 준 리소스");
     assert.match(await text(darkPage, "#rx .rx-panel"), /vm-gone[\s\S]*rg-old[\s\S]*CVE-2026-2[\s\S]*높음, vm-gone[\s\S]*리소스 기록이 없는 취약점[\s\S]*CVE-2026-1[\s\S]*심각도 모름/);
     const [unread] = await show({ running_known: false, running_on: null });
-    assert.match(unread, /모름\. 리소스 목록을 읽지 못했습니다\./);
+    assert.match(unread, /모름\. 리소스 목록을 불러오지 못했습니다\./);
   },
   async "an image that was not fully checked never looks safe, and is checked again when its list has arrived"(browser, origin) {
     const gap = (image, reason, kinds, now) => ({ image, image_target: `registry://${image}`, repo: "images", observed_at: new Date(Date.now() - 3600000).toISOString(), gaps: [{ reason, kinds, available_now: now }] });

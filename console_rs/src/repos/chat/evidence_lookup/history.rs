@@ -165,7 +165,7 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         format!("SELECT to_char(date_trunc('{slot}', (c.properties->>'effective_at')::timestamptz AT TIME ZONE 'Asia/Seoul'), '{slot_text}'), \
                  count(*) FILTER (WHERE c.properties->>'change_type' = 'create'), \
                  count(*) FILTER (WHERE c.properties->>'change_type' = 'update'), \
-                 count(*) FILTER (WHERE c.properties->>'change_type' = 'delete') {recorded} GROUP BY 1 ORDER BY 1 LIMIT 120"),
+                 count(*) FILTER (WHERE c.properties->>'change_type' = 'delete') {recorded} GROUP BY 1 ORDER BY min((c.properties->>'effective_at')::timestamptz) LIMIT 120"),
         format!("SELECT x.id, sum(x.n)::bigint, max(x.at), count(*) OVER () FROM ( \
                  SELECT j.subject_ref AS id, count(*) AS n, to_char(max(j.effective_at) AT TIME ZONE 'UTC', {iso}) AS at {activity} GROUP BY 1 \
                  UNION ALL SELECT c.properties->>'target_resource_id', count(*), max(c.properties->>'effective_at') {recorded} GROUP BY 1) x \
@@ -225,6 +225,11 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             .iter()
             .map(|r| ChangeBucket { label: cell_str(r, 0), created: n(r, 1), updated: n(r, 2), deleted: n(r, 3) })
             .collect();
+        // The chart beside the answer shows these numbers, so the answer has to know them.
+        result.lines.push(format!(
+            "Changed settings recorded by Azure Resource Graph per {slot} in Korean time (created, updated, deleted): {}",
+            result.change_buckets.iter().map(|b| format!("{} {} ({}, {}, {})", b.label, b.created + b.updated + b.deleted, b.created, b.updated, b.deleted)).collect::<Vec<_>>().join("; ")
+        ));
         result.period_en = period_text(lookup).replace(" (Korean time, both days included)", "");
         result.period_ko = match (lookup.since.as_str(), lookup.until.as_str(), lookup.last_minutes) {
             ("", "", 0) => String::from("전체 기간"),

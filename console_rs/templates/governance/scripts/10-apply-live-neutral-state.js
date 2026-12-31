@@ -5,7 +5,7 @@
       const val = isNotMeasured ? "미측정" : "-";
       const meta = isNotMeasured ? "운영 집계 · 연결 대기" : "운영 집계 · 실시간 불러오는 중";
       const body = isNotMeasured
-        ? "실시간 운영 데이터를 불러오지 못해 미측정 상태로 표시합니다. 연결 상태를 확인하거나 잠시 후 다시 시도하세요."
+        ? "실시간 운영 데이터를 불러오지 못해 미측정 상태로 표시합니다. 연결 상태를 확인하거나 잠시 후 다시 시도해 주세요."
         : "최신 운영 현황 데이터를 불러오고 있습니다.";
       const msg = isNotMeasured
         ? "미측정 · 실시간 데이터를 불러올 수 없습니다."
@@ -278,8 +278,8 @@
           setGovPanelInlineNotice(
             panelId,
             isHttpErr ? "error" : "degraded",
-            "저장된 자료를 읽지 못했습니다. 문제가 없다는 뜻이 아닙니다",
-            govReadFailureText(res?.data?.reason || (res?.ok ? "" : res?.status === 401 || res?.status === 403 ? "authentication" : ""))
+            "",
+            govReadFailureText(res?.data?.reason) || window.fdaiTrouble(res)
           );
         }
         updateLiveStatusBadge(panelId, state, src);
@@ -291,8 +291,8 @@
         setGovPanelInlineNotice(
           panelId,
           "degraded",
-          "실측 데이터 조회 중 일시적인 오류가 발생했습니다",
-          "네트워크 또는 데이터베이스 연결 상태를 확인한 뒤 다시 시도하세요."
+          "",
+          window.FdaiParts.tx("받은 내용을 화면에 표시하지 못했습니다. 다시 시도해 주세요.", "The answer could not be shown. Please try again.")
         );
         updateLiveStatusBadge(panelId, "not-measured", "");
       } finally {

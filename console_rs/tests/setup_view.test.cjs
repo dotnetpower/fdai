@@ -8,10 +8,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { sharedTime } = require("./shared_time.cjs");
 
 const dir = path.join(__dirname, "../templates/settings/scripts");
 function load(lang) {
-  const window = { fdaiV1I18n: { t: (ko, en) => (lang === "en" ? en : ko) } };
+  const window = { fdaiTime: sharedTime({ lang }), fdaiV1I18n: { t: (ko, en) => (lang === "en" ? en : ko) } };
   const document = { documentElement: { lang, getAttribute: () => "Asia/Seoul" } };
   for (const file of ["00c-settings-display-facts.js", "00d-setup-view.js"]) {
     vm.runInNewContext(fs.readFileSync(path.join(dir, file), "utf8"), { window, document, Intl, Date });

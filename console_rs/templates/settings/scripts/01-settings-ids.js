@@ -131,7 +131,7 @@
       ["[data-sl-webhook-test], #slWebhookProbeBtn, #slA1TestBtn", ["연결 확인", "Check the connection"], ["입력한 주소가 안전하고 쓸 수 있는지 확인합니다. 메시지는 보내지 않습니다.", "Checks that the address is safe and can be used. No message is sent."]],
       ["#slA1PlanBtn", ["채팅에 묻기", "Ask in chat"], ["연결 순서를 채팅에 묻습니다. 설정은 바뀌지 않습니다.", "Asks in chat how to connect. No setting changes."]],
       ["[data-sl-switch]", ["저장 전 값", "Not saved yet"], ["값만 바꿉니다. 저장을 눌러야 적용됩니다.", "Only changes the value here. It applies once you save."]],
-      ["#slEnvRefreshBtn, #slDiagRefreshBtn, #slBoundaryRetryBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
+      ["#slDiagRefreshBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
       ["[data-sl-mask-toggle]", ["주소 보기", "Show the address"], ["저장된 주소를 가린 채로 보여 주거나 숨깁니다.", "Shows or hides the masked address."]],
       ["[data-email-preview-mode]", ["미리보기 형식", "Preview format"], ["미리보기 모양만 바꿉니다. 메일은 보내지 않습니다.", "Only changes the preview. No email is sent."]],
       ["#slModelAddBtn", ["모델 등록", "Register the model"], ["모델을 한 번 호출해 확인한 뒤 목록에 넣습니다. 채팅에 연결된 모델이 없을 때만 채팅에 바로 연결합니다.", "Calls the model once to check it, then adds it to the list. It is connected to chat only when chat has no model."]],
@@ -348,22 +348,7 @@
       }, 15000);
     }
 
-    let toastTimer = null;
-    function toast(msg) {
-      let el = document.getElementById("fdaiToast");
-      if (!el) {
-        el = document.createElement("div");
-        el.id = "fdaiToast";
-        el.className = "fdai-toast";
-        el.setAttribute("role", "status");
-        el.setAttribute("aria-live", "polite");
-        document.body.appendChild(el);
-      }
-      el.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(msg) : msg;
-      el.hidden = false;
-      if (toastTimer) window.clearTimeout(toastTimer);
-      toastTimer = window.setTimeout(() => { el.hidden = true; }, 3200);
-    }
+    function toast(msg) { window.fdaiToast?.(msg); }
 
     function nowTime(isoOrMs) {
       const src = isoOrMs == null ? Date.now() : isoOrMs;
@@ -397,12 +382,7 @@
     }
 
     function formatRelativeAgeKo(rxMs) {
-      if (!rxMs) return "";
-      const sec = Math.max(0, Math.floor((Date.now() - rxMs) / 1000));
-      if (sec <= 3) return "방금 전";
-      if (sec < 60) return `${sec}초 전`;
-      if (sec < 3600) return `${Math.floor(sec / 60)}분 전`;
-      return `${Math.floor(sec / 3600)}시간 전`;
+      return rxMs ? window.fdaiTime.ago(rxMs) : "";
     }
 
     function isValidIanaTz(raw) {
@@ -746,7 +726,7 @@
       if (!sh || typeof sh.markStreaming !== "function") return;
       const effective = Boolean(active) && !isReducedMotionActive();
       [
-        "slLiveBoundaryBar"
+        "slHeaderLiveChip"
       ].forEach((id) => {
         const el = document.getElementById(id);
         if (el) sh.markStreaming(el, effective);

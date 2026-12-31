@@ -364,6 +364,7 @@
         "실시간 로그를 불러오는 중입니다.": "Loading the live log.",
         "막대를 누르면 아래에서 그 기록이 펼쳐집니다.": "Select a bar to open that record below.",
         "표 다운로드": "Download table",
+        "표 내려받기": "Download table",
         "실시간 로그": "Live log"
       };
       const add = (copy) => {

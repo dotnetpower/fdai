@@ -54,7 +54,7 @@
         if (code === "too_many_recipients") return tr("수신자는 20명까지 넣을 수 있습니다.", "At most 20 recipients are possible.");
         if (code === "schedule_limit_reached") return tr("일정을 더 만들 수 없습니다. 쓰지 않는 일정을 지우세요.", "No more schedules are possible. Delete one you do not use.");
         if (code === "schedule_not_found") return tr("이미 지워진 일정입니다. 새로고침하세요.", "This schedule is already gone. Refresh the list.");
-        return tr("잠시 후 다시 시도하세요.", "Try again shortly.");
+        return tr("잠시 후 다시 시도해 주세요.", "Try again shortly.");
       }
       /** Answers like fetch, but a refusal carries its reason. */
       function asked(resp) {
@@ -533,7 +533,7 @@
           .catch(function (err) {
             window.__fdaiReportDiag?.("evidence-schedules", err);
             setFeedback("error", tr("발송 일정 목록을 불러오지 못했습니다.", "Failed to load report schedules."));
-            if (!lastItems) listBody.replaceChildren(mkEl("tr", null, [mkEl("td", { colspan: "6", className: "ops-muted", text: tr("일정을 읽지 못했습니다. 일정이 없다는 뜻이 아닙니다.", "The schedules could not be read. This does not mean that there are none.") })]));
+            if (!lastItems) listBody.replaceChildren(mkEl("tr", null, [mkEl("td", { colspan: "6", className: "ops-muted", text: tr("일정을 불러오지 못했습니다. 일정이 없다는 뜻이 아닙니다.", "The schedules could not be read. This does not mean that there are none.") })]));
           });
       }
 

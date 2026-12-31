@@ -111,11 +111,11 @@
       if (state === "measured") {
         setBadgeEl(badge, "live", "실시간", true);
       } else if (state === "partial") {
-        setBadgeEl(badge, "sre", "일부만 측정됨", true);
+        setBadgeEl(badge, "sre", "일부만 연결됨", true);
       } else if (state === "loading") {
         setBadgeEl(badge, "neutral", "연결 확인 중", true);
       } else {
-        setBadgeEl(badge, "neutral", "미측정 · 연결 대기", true);
+        setBadgeEl(badge, "neutral", "연결 안 됨", true);
       }
     }
 

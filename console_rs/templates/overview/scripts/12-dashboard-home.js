@@ -406,7 +406,7 @@
       const ovAlertRow = (a) => ({
         name: ovAlertPlace(a) || ovTx("대상 기록 없음", "No target recorded"),
         ref: a.resource,
-        sub: a.detected_at ? new Date(a.detected_at).toLocaleString(ovTx("ko-KR", "en-US"), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, ...ovZone() }) : "",
+        sub: a.detected_at ? window.fdaiTime.short(a.detected_at) : "",
         href: `/operations/alert-quality?item=${encodeURIComponent(a.alert_id)}`,
       });
 

@@ -75,7 +75,7 @@
         domEl("td", { className: "ops-cell-main" }, domEl("div", { className: "ops-cell-res" }, mkIcon(r.icon, "ops-ico-sm"), domEl("strong", { text: detName(r) }))),
         domEl("td", label("수집 상태", "State"), window.FdaiParts.badge(detWord(state), detNeedsCheck(r) && r.stateTone === "live" ? "sre" : r.stateTone)),
         domEl("td", { ...label("수집 범위", "Coverage"), text: detCoverage(r) }),
-        domEl("td", { ...label("최신 기록", "Latest record"), className: "ops-cell-time", text: at ? formatEventClockWithDate(at) : opsTx("기록 없음", "No record") }),
+        domEl("td", { ...label("최신 기록", "Latest record"), className: "ops-cell-time", text: at ? window.fdaiTime.short(at) : opsTx("기록 없음", "No record") }),
         domEl("td", { ...label("담당", "Owner"), text: r.raw?.owner_agent ? opsTx(hActor(r.raw.owner_agent), opsEnOf(hActor(r.raw.owner_agent))) : "-" }),
         domEl("td", { ...label("제한 사항", "Limits"), text: limits || opsTx("없음", "None") }));
       return window.FdaiParts.drawer.bindRow(row, (node) => openDetectionItem(r, node));
@@ -104,7 +104,7 @@
         state.replaceChildren(node);
       };
       if (count) count.textContent = ready && DET_ROWS.length ? opsTx(`수집기 ${DET_ROWS.filter((r) => r.kind === "source").length}개 · 쿠버네티스 수집기 ${detKubernetes}개`, `${DET_ROWS.filter((r) => r.kind === "source").length} collectors · ${detKubernetes} Kubernetes collectors`) : "";
-      if (detUnreadReason) return blank(opsUnreadState("detection-readiness", opsTx("수집기 상태를 읽지 못했습니다", "The collectors could not be read")));
+      if (detUnreadReason) return blank(opsUnreadState("detection-readiness", opsTx("수집기 상태를 불러오지 못했습니다", "The collectors could not be read")));
       if (!ready) return blank(window.FdaiParts.loading(5, opsTx("수집기 상태를 읽는 중", "Reading the collectors")));
       const q = detQuery.trim().toLowerCase();
       const rows = DET_ROWS.filter((r) => (detFilter === "all" || detNeedsCheck(r)) && (!q

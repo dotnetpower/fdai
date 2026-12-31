@@ -109,10 +109,10 @@
           ));
         } else {
           const errCode = (resp && (resp.error || (resp.data && resp.data.error))) || `HTTP ${res.status}`;
-          showLocalToast(delibT(`토론 개입 실패: ${errCode}`, `Intervention failed: ${errCode}`));
+          showLocalToast(delibT(`토론에 의견을 보내지 못했습니다: ${errCode}`, `Intervention failed: ${errCode}`));
         }
       } catch (_) {
-        showLocalToast(delibT("토론 개입 실패: 코어 서비스 연결을 확인하세요.", "Intervention failed: core unreachable."));
+        showLocalToast(delibT("토론에 의견을 보내지 못했습니다. 코어 서비스 연결을 확인하세요.", "Intervention failed: core unreachable."));
       } finally {
         delibState.intervening = false;
         if (btn) btn.disabled = false;
@@ -192,10 +192,10 @@
           showLocalToast(delibT("상위 모델 심화 재토론이 완료되었습니다.", "Escalated deliberation completed."));
         } else {
           const err = (resp && (resp.error || (resp.data && resp.data.error))) || `HTTP ${res.status}`;
-          showLocalToast(delibT(`심화 재토론 실패: ${err}`, `Escalation failed: ${err}`));
+          showLocalToast(delibT(`심화 토론을 다시 시작하지 못했습니다: ${err}`, `Escalation failed: ${err}`));
         }
       } catch (_) {
-        showLocalToast(delibT("코어 서비스 연결 실패", "Core service unreachable"));
+        showLocalToast(delibT("코어 서비스에 연결하지 못했습니다.", "Core service unreachable"));
       } finally {
         delibState.escalating = false;
         btn.disabled = false;
@@ -245,7 +245,7 @@
           if (statusEl) statusEl.textContent = delibT(`저장 실패: ${errMsg}`, `Save failed: ${errMsg}`);
         }
       } catch (_) {
-        if (statusEl) statusEl.textContent = delibT("코어 서비스 연결 실패", "Core service unreachable");
+        if (statusEl) statusEl.textContent = delibT("코어 서비스에 연결하지 못했습니다.", "Core service unreachable");
       } finally {
         delibState.saving = false;
         btn.disabled = false;
@@ -278,7 +278,7 @@
           if (statusEl) statusEl.textContent = delibT("실측 실패", "Calibration failed");
         }
       } catch (_) {
-        if (statusEl) statusEl.textContent = delibT("코어 서비스 연결 실패", "Core service unreachable");
+        if (statusEl) statusEl.textContent = delibT("코어 서비스에 연결하지 못했습니다.", "Core service unreachable");
       } finally {
         delibState.calibrating = false;
         btn.disabled = false;

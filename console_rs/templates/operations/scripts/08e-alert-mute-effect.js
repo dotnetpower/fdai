@@ -126,7 +126,7 @@
     }
 
     function aqEffectCard(m) {
-      const when = (s) => { const at = aqClock(Number(s) * 1000); return `${at.day} ${at.time}`; };
+      const when = (s) => window.fdaiTime.short(Number(s) * 1000);
       const enough = m.verdict !== "unclear";
       const all = m.during.n + m.kept_back;
       return domEl("section", { className: "aqm-eff", attrs: { "data-aq-effect": m.id } },

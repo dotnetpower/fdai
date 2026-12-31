@@ -81,7 +81,7 @@
     [data-parts] .cd-transcript { padding: 24px 24px 20px; }
     [data-parts] .cd-transcript-inner { max-width: 800px; padding-inline: 0; container-type: inline-size; }
     [data-parts] .cd-composer-shell { width: 100%; max-width: 800px; margin-inline: auto; }
-    [data-parts] .cd-turns-list .chat-turn-user .chat-bubble-user { border: 0; border-radius: 10px; background: var(--sig-live-soft); font-size: var(--fp-text-row); }
+    [data-parts] .cd-turns-list .chat-turn-user .chat-bubble-user { border: 0; border-radius: 8px; background: var(--sig-live-soft); font-size: var(--fp-text-row); }
 
     /* Start screen */
     [data-parts] .cd-welcome { display: grid; width: 100%; max-width: none; margin: 0; gap: var(--fp-gap); padding: 0; text-align: left; }

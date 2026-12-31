@@ -136,7 +136,7 @@
     function markMetricsUnmeasured() {
       ["kpiResourcesVal", "kpiIncidentsVal", "kpiHilVal", "kpiAuditVal"].forEach((id) => {
         const node = document.getElementById(id);
-        if (node && (node.textContent === "확인 중" || node.textContent === "Checking" || node.textContent === "미측정" || node.textContent === "Not measured" || !node.textContent)) {
+        if (node && (node.querySelector("[data-wait]") || node.textContent === "미측정" || node.textContent === "Not measured" || !node.textContent)) {
           node.textContent = chatT("미측정", "Not measured");
         }
       });

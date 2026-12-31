@@ -23,7 +23,7 @@
       return el;
     };
     const ago = (seconds) => window.fdaiRelTime?.format(new Date(Number(seconds) * 1000).toISOString()) || "";
-    const timeOf = (seconds) => new Date(Number(seconds) * 1000).toLocaleString(t("ko-KR", "en-US"));
+    const timeOf = (seconds) => window.fdaiTime.short(Number(seconds) * 1000);
     const changed = () => listeners.forEach((fn) => fn());
     const rows = () => (Array.isArray(last?.rows) ? last.rows : []);
     const unread = () => rows().filter((row) => row.unread > 0);
@@ -149,7 +149,7 @@
       if (!failure) return "";
       const retry = parts().button({ label: t("다시 시도", "Try again"), onClick: () => refresh() });
       const text = last ? t("새 알림을 확인하지 못했습니다. 마지막으로 읽은 내용입니다.", "Could not check for new alerts. This is what was read last.")
-        : t("저장된 알림을 읽지 못했습니다.", "Could not read the stored alerts.");
+        : t("저장된 알림을 불러오지 못했습니다.", "Could not read the stored alerts.");
       return node("div", "fdai-inbox-failure", node("span", "", text), retry);
     }
 

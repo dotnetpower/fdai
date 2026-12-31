@@ -1030,7 +1030,7 @@ fn operations_template_hardening_invariants() {
         "ops-responsive-svg",
         "ops-aq-bar",
         "cs-empty-state",
-        "opsLiveRetryBtn",
+        "window.fdaiPageProblem(",
         "aria-busy",
         "@media (max-width: 1024px)",
         ":root[data-theme=\"dark\"]",

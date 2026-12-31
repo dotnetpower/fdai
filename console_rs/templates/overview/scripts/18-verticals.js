@@ -50,7 +50,7 @@
         badge: window.FdaiParts.severity(i.severity),
         tone: { critical: "critical", high: "sre" }[String(i.severity || "").toLowerCase()],
         title: ovVertIncidentName(i),
-        sub: [i.incident_number, ovHumanize.timestamp(i.opened_at)].filter(Boolean).join(" · "),
+        sub: [i.incident_number, window.fdaiTime.short(i.opened_at)].filter(Boolean).join(" · "),
         href: ovBuildItemUrl("incidents", i.incident_id),
       });
       const ovVertLinkOf = (v) => (v.key === "resilience" || v.key === "unattributed" ? { label: ovVertTx("장애 대응 열기", "Open the incidents"), href: "/operations/incidents" }

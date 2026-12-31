@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { sharedTime } = require("./shared_time.cjs");
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
 const HANGUL = /[가-힣]/;
@@ -155,12 +156,12 @@ test("the English sidebars of the operations screens hold no Korean sentence", (
 test("a record of today shows its clock, an older one its date too", () => {
   for (const file of ["templates/operations/scripts/01-toast-timer.js", "templates/settings/scripts/07-provision-and-delivery_parts/part01.js"]) {
     const shortWhen = vm.runInNewContext(`${functionSource(read(file), "shortWhen")};shortWhen`, {
-      document: { documentElement: { getAttribute: () => "UTC" } }, Intl, Date, Number, String,
+      document: { documentElement: { getAttribute: () => "UTC" } }, Intl, Date, Number, String, window: { fdaiTime: sharedTime({ zone: "UTC" }) },
       shortClock: (iso) => (Number.isFinite(Date.parse(iso)) ? `${new Date(iso).toISOString().slice(11, 19)} UTC` : "-"),
     });
     const now = new Date();
     assert.equal(shortWhen(now.toISOString()), `${now.toISOString().slice(11, 19)} UTC`, file);
-    assert.match(shortWhen("2020-03-04T05:06:07Z"), /^2020-03-04 05:06$/, file);
+    assert.match(shortWhen("2020-03-04T05:06:07Z"), /^2020년 3월 4일 05:06 UTC$/, file);
     assert.equal(shortWhen(""), "-", file);
   }
 });

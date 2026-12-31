@@ -39,7 +39,7 @@
   ],
   "checks": {
     "activity_log_coverage_gap": ["활동 로그 수집 범위 누락","Activity log coverage gap","읽을 수 없는 구독의 작업 영역 권한과 활동 로그 내보내기 설정을 확인하세요.","Check workspace access and the activity log export for the subscriptions that cannot be read."],
-    "al-01": ["게시 프로필 다운로드","Publish profile download"],
+    "al-01": ["게시 프로필 내려받기","Publish profile download"],
     "al-02": ["게시 자격 증명 조회","Publishing credentials listed"],
     "al-03": ["앱 설정 조회","App settings listed"],
     "al-04": ["Function 호스트 키 조회","Function host keys listed"],

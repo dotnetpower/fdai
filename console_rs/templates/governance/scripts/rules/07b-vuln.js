@@ -245,7 +245,7 @@
         + placeList(T(`시작할 때만 실행하는 리소스 ${num(starts.length)}개`, `Runs only at the start of ${many(starts.length, "resource")}`), starts, starts.length, on.length > 0)
         + (starts.length ? `<p class="rx-rest">${T("리소스가 시작할 때 준비 작업을 하고 끝나는 이미지입니다. 외부에서 접속할 수 없지만, 다음에 시작할 때 다시 실행됩니다.", "This image prepares the start of the resource and then ends. Nobody can connect to it from outside, but it runs again at the next start.")}</p>` : "")
         : `<h4>${T("실행 중인 리소스", "Running in")}</h4><p>${p.kind !== "image" ? T("모름. 저장소의 코드가 어디에서 실행되는지는 확인하지 않습니다.", "Not known. FDAI does not check where the code of a repository runs.")
-          : !p.running_known ? T("모름. 리소스 목록을 읽지 못했습니다.", "Not known. The list of resources could not be read.")
+          : !p.running_known ? T("모름. 리소스 목록을 불러오지 못했습니다.", "Not known. The list of resources could not be read.")
             : dark().length ? T(`모름. FDAI가 읽은 리소스에는 없지만, ${nameList(dark())}에서 무엇이 실행되는지 읽지 못했습니다.`, `Not known. No resource that FDAI could read runs it, but what runs in ${nameList(dark())} could not be read.`)
               : T("없음. FDAI가 읽은 리소스 가운데 이 이미지를 실행하는 것이 없습니다.", "None. No resource that FDAI reads runs this image.")}</p>`;
       const where_ = p.kind === "machine" ? placeList(T("대상", "Where"), p.runs, 1) : azure ? placeList(T("대상", "Resources"), p.resources, p.resource_count)

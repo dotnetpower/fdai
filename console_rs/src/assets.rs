@@ -29,6 +29,8 @@ use crate::AppState;
 pub const META_STRIP_CSS: &str = include_str!("../templates/components/meta-strip.css");
 pub const PARTS_CSS: &str = include_str!("../assets/css/fdai-console-parts.css");
 pub const CHAT_ANSWER_CSS: &str = include_str!("../assets/css/fdai-chat-answer.css");
+/// Comes last, so the look of shared controls is the same on every screen.
+pub const STANDARD_CSS: &str = include_str!("../assets/css/fdai-console-standard.css");
 pub const SHARED_CSS: &str = concat!(
     include_str!("../assets/css/fdai-console-shared.css"),
     "\n",
@@ -37,6 +39,8 @@ pub const SHARED_CSS: &str = concat!(
     include_str!("../assets/css/fdai-chat-answer.css"),
     "\n",
     include_str!("../templates/components/meta-strip.css"),
+    "\n",
+    include_str!("../assets/css/fdai-console-standard.css"),
 );
 pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/01-nav-and-chrome.js"),
@@ -57,6 +61,10 @@ pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/04c-canvas.js"),
     include_str!("../assets/js/shell/04d-access-rights.js"),
     include_str!("../assets/js/shell/04e-resource-fresh.js"),
+    include_str!("../assets/js/shell/04f-page-refresh.js"),
+    include_str!("../assets/js/shell/04g-time.js"),
+    include_str!("../assets/js/shell/04h-tab-keys.js"),
+    include_str!("../assets/js/shell/04i-toast.js"),
     include_str!("../assets/js/shell/05-svg-and-charts.js"),
     include_str!("../assets/js/shell/06-tooltips-and-zoom.js"),
     include_str!("../assets/js/shell/07-jobs-and-highlight.js"),
@@ -530,7 +538,8 @@ async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
             .join("templates/components/meta-strip.css");
         let extra = std::fs::read_to_string(&extra_path)
             .unwrap_or_else(|_| META_STRIP_CSS.to_string());
-        let mut combined = String::with_capacity(base.len() + parts.len() + answer.len() + extra.len() + 3);
+        let standard = crate::template_loader::asset_text("css/fdai-console-standard.css", STANDARD_CSS);
+        let mut combined = String::with_capacity(base.len() + parts.len() + answer.len() + extra.len() + standard.len() + 4);
         combined.push_str(&base);
         combined.push('\n');
         combined.push_str(&parts);
@@ -538,6 +547,8 @@ async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
         combined.push_str(&answer);
         combined.push('\n');
         combined.push_str(&extra);
+        combined.push('\n');
+        combined.push_str(&standard);
         return (
             StatusCode::OK,
             [

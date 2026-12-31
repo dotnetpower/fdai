@@ -11,7 +11,7 @@
     .gc-more > summary { justify-content: center; min-width: 32px; list-style: none; cursor: pointer; }
     .gc-more > summary::-webkit-details-marker { display: none; }
     .gc-more-pop { position: absolute; top: calc(100% + 4px); right: 0; z-index: 35; display: grid; gap: 2px; min-width: 180px; padding: 4px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm); background: var(--cs-card); box-shadow: var(--cs-shadow-lg); }
-    .gc-more-item { min-height: 32px; padding: 6px 9px; border: 0; border-radius: 5px; background: none; color: var(--cs-text); font: inherit; font-size: var(--fp-text-body); text-align: left; white-space: nowrap; cursor: pointer; }
+    .gc-more-item { min-height: 32px; padding: 6px 9px; border: 0; border-radius: 6px; background: none; color: var(--cs-text); font: inherit; font-size: var(--fp-text-body); text-align: left; white-space: nowrap; cursor: pointer; }
     .gc-more-item:hover { background: var(--cs-shade); }
     .gc-more-item:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
     .gc-rows .cs-table { width: 100%; table-layout: auto; }

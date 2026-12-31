@@ -428,7 +428,6 @@
     exportCsv: exportTableCsv,
     csvSafeCell,
   };
-  window.fdaiShowToast = showToast;
   window.fdaiOpenFloatingDrawer = openFloatingDrawer;
   window.fdaiCloseFloatingDrawer = closeFloatingDrawer;
 

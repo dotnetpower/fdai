@@ -131,7 +131,7 @@ body.is-labs-catalog-view #slLabTabs {
   min-width: 0;
 }
 .comp-token-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--cs-text);
 }
@@ -198,7 +198,7 @@ body.is-labs-catalog-view #slLabTabs {
   align-items: flex-end;
   padding: 0 0 0 18px;
   border: 1px solid var(--cs-hairline);
-  border-radius: 10px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--cs-ink) 22%, transparent);
   overflow-x: auto;
 }
@@ -242,7 +242,7 @@ body.is-labs-catalog-view #slLabTabs {
   gap: 12px;
   padding-top: 8px;
   border-top: 1px solid var(--cs-hairline-soft);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .cd-spec-row:first-child {
   padding-top: 0;

@@ -55,26 +55,14 @@
               <p class="page-subtitle" id="activePanelSubtitle">실시간 운영 활동, 수집기 상태, 정책 점검 및 승인 대기 현황</p>
             </div>
             <div class="page-head-actions">
-              <span class="cs-badge tone-neutral" id="liveStreamStatusBadge"><span class="cs-dot"></span>실시간 연결 확인 중...</span>
+              <span class="cs-badge tone-neutral" id="liveStreamStatusBadge"><span class="cs-dot"></span>연결 확인 중</span>
               <span class="cs-badge tone-neutral" id="opsDataStateBadge" role="status"><span class="cs-dot"></span>연결 확인 중</span>
-              <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="opsSubFilter">
-                <option value="all">구독: 전체</option>
-              </select>
+              <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="opsSubFilter"><option value="all">구독: 전체</option></select>
+              <button type="button" class="cs-btn" id="opsRefreshBtn" data-page-refresh data-action-surface="none">새로고침</button>
               <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
             </div>
           </header>
 
-
-          <div class="ops-coverage-strip" id="opsLiveMeasurementBar" role="status" aria-live="polite" hidden>
-            <div class="ops-coverage-items">
-              <span class="cs-badge tone-neutral" id="opsLiveMeasurementBadge"><span class="cs-dot"></span>Live 관측 상태 확인 중</span>
-              <span class="ops-muted" id="opsLiveMeasurementDetail" data-ut-tip="운영 제어 서비스 실시간 연결 상태를 확인하고 있습니다. 미수집 값은 0으로 대체하지 않습니다.">실시간 연결 확인 중 · 미수집 0 대체 금지</span>
-            </div>
-            <div class="toolbar-inline">
-              <span class="ops-mono ops-muted" id="opsLiveMeasurementEndpoint" hidden>/api/v1/operations/live</span>
-              <button type="button" class="cs-btn cs-btn-sm" id="opsLiveRetryBtn" data-no-float-open="true" data-action-surface="none" hidden>다시 시도</button>
-            </div>
-          </div>
 
           <nav class="hub-tabs" role="tablist" aria-label="운영 메뉴 허브">
             <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="live"><span>실시간 모니터링</span></button>
@@ -179,16 +167,14 @@
 
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
-      <div class="drawer-head adv-drawer-head">
-        <div class="adv-drawer-head-top">
-          <div id="fdaiDrawerMeta" class="drawer-meta adv-drawer-badges"></div>
-          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
-          </button>
-        </div>
-        <div class="adv-drawer-title-block">
+      <div class="drawer-head">
+        <div>
           <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
+          <p id="fdaiDrawerMeta" class="drawer-meta"></p>
         </div>
+        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+        </button>
       </div>
       <div class="drawer-body">
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>
@@ -199,11 +185,6 @@
         <button type="button" class="cs-btn" id="fdaiDrawerDismiss" data-action-surface="none" data-ut-title="상세 패널 닫기" data-ut-body="현재 열린 상세 보기를 닫고 원래 화면으로 돌아갑니다.">닫기</button>
       </div>
     </aside>
-  </div>
-
-  <div class="ops-toast" id="opsToast" role="status" aria-live="polite" hidden>
-    <span class="cs-dot" style="background:var(--sig-live)"></span>
-    <span id="opsToastMsg"></span>
   </div>
 
   <script defer src="/assets/fdai-console-shell.js"></script>

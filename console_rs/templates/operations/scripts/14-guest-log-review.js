@@ -95,9 +95,7 @@
         else portal.href = `https://portal.azure.com/#resource/subscriptions/${id}/overview`;
       };
       scopes.addEventListener("change", syncPortal);
-      const time = (value) => Number.isFinite(Date.parse(value))
-        ? new Date(value).toLocaleString(document.documentElement.lang || "en", { timeZoneName: "short" })
-        : unknown;
+      const time = (value) => window.fdaiTime.exact(value) || unknown;
       renderGuestLogDetails = () => {
         const source = guestLogSource;
         const collectorState = source?.raw_status === "unmeasured" ? t("미수집", "Not collected")

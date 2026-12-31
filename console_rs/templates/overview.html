@@ -52,33 +52,14 @@
   </div>
   <div class="page-head-actions">
     <div class="ov-live-bar" id="ovLiveHydrationBanner" role="status" aria-live="polite">
-      <div class="ov-live-bar-left">
-        <span class="cs-badge" id="ovLiveStateBadge"><span class="cs-dot"></span>연결 확인 중</span>
-        <time class="ov-num-cell" id="ovLivePulseMeta" data-fdai-reltime="" data-live-reltime=""></time>
-      </div>
-      <div class="toolbar-inline">
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovLiveInlineRetryBtn" hidden aria-label="실시간 API 연결 다시 시도">다시 시도</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="ovLiveRefreshBtn" aria-label="실시간 운영 기록 수동 새로고침" data-ut-title="실시간 데이터 새로고침 (조회 전용)" data-ut-body="현재 패널의 실측 운영 원장·API 데이터를 다시 조회합니다. 시스템 상태는 변경하지 않습니다.">새로고침</button>
-      </div>
+      <span class="cs-badge tone-neutral" id="ovLiveStateBadge"><span class="cs-dot"></span>연결 확인 중</span>
+      <time class="ov-num-cell" id="ovLivePulseMeta" data-fdai-reltime="" data-live-reltime=""></time>
     </div>
-    <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="ovGlobalSubFilter">
-      <option value="all">구독: 전체 Azure 구독</option>
-    </select>
-    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat" data-ut-title="AI 어시스턴트 질문 (조회 전용)" data-ut-body="현재 화면과 선택 스코프를 문맥으로 전달해 읽기 전용 AI 채팅을 엽니다. 리소스를 직접 변경하지 않습니다.">이 화면 질문하기</button>
+    <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="ovGlobalSubFilter"><option value="all">구독: 전체</option></select>
+    <button type="button" class="cs-btn" id="ovLiveRefreshBtn" data-page-refresh data-action-surface="none">새로고침</button>
+    <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
   </div>
 </header>
-<div class="cs-empty-state fdai-empty-elegant" id="ovLiveErrorCallout" role="alert" hidden>
-  <div class="cs-empty-state-head">
-    <h3 class="cs-empty-state-title" id="ovLiveErrorTitle">실시간 데이터를 불러오지 못했습니다</h3>
-    <span class="cs-badge tone-sre" id="ovLiveErrorBadge"><span class="cs-dot"></span>응답 지연 · 미측정</span>
-  </div>
-  <p class="cs-empty-state-desc" id="ovLiveErrorDesc">상위 API 또는 운영 원장에 연결할 수 없어 예제 값이나 0으로 대체하지 않고 미측정 상태로 유지합니다.</p>
-  <p class="ov-num-cell" id="ovLiveErrorStatusMeta" style="margin:4px 0 0;font-size:12px;color:var(--cs-text-soft)" aria-live="polite" hidden></p>
-  <div class="cs-empty-state-actions">
-    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="ovLiveRetryBtn" aria-label="실시간 데이터 조회 다시 시도" data-ut-title="실시간 연결 재시도 (조회 전용)" data-ut-body="실시간 운영 원장 조회를 즉시 다시 요청합니다.">다시 시도</button>
-    <a class="cs-btn cs-btn-sm" href="/settings/integrations" data-action-surface="navigate" data-ut-title="수집기 연동 설정 이동" data-ut-body="데이터 수집기 및 연동 상태를 점검할 설정 화면으로 이동합니다.">수집기 연동 설정</a>
-  </div>
-</div>
 <nav class="hub-tabs" role="tablist" aria-label="전체 현황 메뉴 허브">
   <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="dashboard"><span>대시보드</span><span class="tab-count" aria-label="하위 메뉴 2개">2</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="operating-outcomes"><span>운영 성과</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
@@ -135,19 +116,14 @@
   </div>
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
-      <div class="drawer-head adv-drawer-head">
-        <div class="adv-drawer-head-top">
-          <div class="adv-drawer-badges">
-            <span class="ov-drawer-boundary-note">상세 내용</span>
-          </div>
-          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
-          </button>
-        </div>
-        <div class="adv-drawer-title-block">
+      <div class="drawer-head">
+        <div>
           <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
-          <p id="fdaiDrawerMeta" class="drawer-meta adv-drawer-sub"></p>
+          <p id="fdaiDrawerMeta" class="drawer-meta"></p>
         </div>
+        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+        </button>
       </div>
       <div class="drawer-body">
         <p id="fdaiDrawerBody" class="drawer-desc" data-drawer-block="summary"></p>

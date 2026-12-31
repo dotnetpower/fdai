@@ -26,7 +26,7 @@
       disk_locked: [["디스크가 암호화됨", "Disk is encrypted"], ["디스크 사본이 암호화되어 있어 읽지 못했습니다.", "The copy of the disk is encrypted, so it was not read."], ["VM을 켠 뒤 다시 승인하세요.", "Start the VM, then approve again."]],
       copy_failed: [["디스크 사본을 만들지 못함", "Disks could not be copied"], ["디스크 사본을 읽을 임시 환경을 만들지 못했습니다.", "The temporary environment for the copy of the disks could not be made."], ["VM을 켠 뒤 다시 승인하세요.", "Start the VM, then approve again."]],
       data_disks_unread: [["일부 데이터 디스크를 읽지 못함", "Some data disks not read"], ["복사하거나 열 수 없는 데이터 디스크가 있어 그 안의 프로그램은 모릅니다.", "Some data disks could not be copied or opened, so the programs on them are not known."], ["VM을 켠 뒤 다시 승인하면 모두 읽습니다.", "Start the VM and approve again to read all of them."]],
-      vm_busy: [["다른 명령 실행 중", "Another command is running"], ["읽을 때 VM에서 다른 명령이 실행 중이었습니다.", "Another command was running in the VM."], ["잠시 뒤 다시 승인하세요.", "Approve again later."]],
+      vm_busy: [["다른 명령 실행 중", "Another command is running"], ["읽을 때 VM에서 다른 명령이 실행 중이었습니다.", "Another command was running in the VM."], ["잠시 후 다시 승인하세요.", "Approve again later."]],
       vm_agent: [["VM 에이전트 응답 없음", "VM agent does not answer"], ["VM 안의 Azure 에이전트가 응답하지 않았습니다.", "The Azure agent in the VM did not answer."], ["승인하면 디스크 사본에서 읽습니다.", "After an approval it is read from a copy of its disks."]],
       not_supported: [["지원하지 않는 요금제", "Plan not supported"], ["이 요금제에서는 앱 안을 읽을 수 없습니다.", "The inside of an app cannot be read on this plan."], ["앱의 코드 저장소를 등록해 확인하세요.", "Register the code repository of the app to check it."]],
       scale_set: [["인스턴스 목록을 기다림", "Waiting for the instances"], ["이 확장 집합에 어떤 인스턴스가 있는지 아직 수집하지 않았습니다.", "The instances of this scale set were not collected yet."], ["FDAI가 한 시간마다 자동으로 수집합니다.", "FDAI collects them by itself every hour."]],
@@ -37,7 +37,7 @@
       old: [["읽은 지 30일 넘음", "Read more than 30 days ago"], ["읽은 지 30일이 넘어 그 뒤에 바뀐 프로그램은 모릅니다.", "It was read more than 30 days ago. What changed since then is not known."], ["다시 승인해 새로 읽으세요.", "Approve again to read it anew."]],
       newest_unread: [["새 상태를 읽지 못함", "Newest state not read"], ["마지막에 읽지 못해 이전 결과를 보여 줍니다.", "The last attempt failed, so the earlier result is shown."], ["FDAI가 자동으로 다시 시도합니다.", "FDAI tries again by itself."]],
       nothing_known: [["알아볼 수 있는 패키지 없음", "No known package inside"], ["프로그램은 있지만 어떤 라이브러리로 만들었는지 기록이 없습니다.", "There is a program, but no record of the libraries in it."], ["빌드할 때 SBOM을 만들거나 코드 저장소를 등록하면 확인할 수 있습니다.", "Create an SBOM during the build, or register the code repository."]],
-      program_unread: [["일부 프로그램을 읽지 못함", "Some programs not read"], ["너무 크거나 압축된 프로그램 파일은 안을 읽지 못했습니다.", "Program files that are too large or packed were not read inside."], ["코드 저장소를 등록하면 그 프로그램의 패키지도 확인합니다.", "Register the code repository to check the packages of these programs too."]],
+      program_unread: [["일부 프로그램을 읽지 못함", "Some programs not read"], ["너무 크거나 압축된 프로그램 파일은 안을 불러오지 못했습니다.", "Program files that are too large or packed were not read inside."], ["코드 저장소를 등록하면 그 프로그램의 패키지도 확인합니다.", "Register the code repository to check the packages of these programs too."]],
       names_refused: [["이름이 잘못된 패키지 있음", "Packages with a strange name"], ["이름이 규칙에 맞지 않는 패키지는 비교하지 않았습니다.", "Packages whose names break the rules were not compared."], ["이미지를 만든 곳에서 그 패키지를 확인하세요.", "Look at these packages where the image is built."]],
       part_unread: [["일부만 읽음", "Only a part was read"], ["크기 제한이나 손상 때문에 일부를 읽지 못했습니다.", "A part was not read because of its size or damage."], ["이미지를 작게 만들거나 다른 검사 도구로 확인하세요.", "Make the image smaller or check it with another tool."]],
       containers_inside: [["VM 안에 컨테이너 있음", "Containers inside the VM"], ["VM 안에서 직접 실행하는 컨테이너는 확인하지 않았습니다.", "Containers that the VM runs by itself were not checked."], ["그 이미지를 코드 보안 화면에 등록해 확인하세요.", "Register these images on the code security screen."]],
@@ -134,7 +134,7 @@
       const fits = (s) => !f.kind || svKind(s) === f.kind, q = st.svFind;
       if (q) {
         const names = d.services.filter((s) => fits(s) && svPlace(s, q.find.toLowerCase().split(/\s+/)));
-        if (q.wait || q.failed) { st.pane = names.map(svLine); return head + split(tools + (q.wait ? skel : `<div class="rx-list"><div class="rx-empty">${T("찾지 못했습니다. 잠시 뒤 다시 시도하세요.", "The search failed. Try again shortly.")}</div></div>`) + svSection("name", T("이름이 맞는 서비스", "Services with this name"), st.pane)); }
+        if (q.wait || q.failed) { st.pane = names.map(svLine); return head + split(tools + (q.wait ? skel : `<div class="rx-list"><div class="rx-empty">${T("찾지 못했습니다. 잠시 후 다시 시도해 주세요.", "The search failed. Try again shortly.")}</div></div>`) + svSection("name", T("이름이 맞는 서비스", "Services with this name"), st.pane)); }
         const hits = (q.services || []).filter(fits), dark_ = (q.unchecked || []).filter((s) => fits(s) && !s.of_platform);
         const own_ = hits.filter((s) => !s.off && !s.of_platform), rest = hits.filter((s) => s.off || s.of_platform);
         const byName = names.filter((s) => !hits.some((h) => h.id === s.id));

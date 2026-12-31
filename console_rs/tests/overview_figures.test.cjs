@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { sharedTime } = require("./shared_time.cjs");
 
 const root = path.join(__dirname, "..");
 const source = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -21,7 +22,7 @@ function block(rel, tag) {
 }
 
 function load(rel, tag, names, globals = {}) {
-  return vm.runInNewContext(`(() => { ${block(rel, tag)}; return { ${names.join(", ")} }; })()`, { ...globals });
+  return vm.runInNewContext(`(() => { ${block(rel, tag)}; return { ${names.join(", ")} }; })()`, { window: { fdaiTime: sharedTime() }, ...globals });
 }
 
 const SCRIPTS = "templates/overview/scripts";
@@ -57,6 +58,9 @@ test("the check chart shows the days without a record", () => {
   const out = fill([day("12/30"), day("01/02")], Date.parse("2027-01-02T09:00:00Z"));
   assert.equal(out.map((s) => s.label).join(), "12/30,12/31,01/01,01/02");
   assert.equal(out[1].detected, 0);
+  // In Korea the new year begins nine hours before the UTC one.
+  const newYear = fill([day("12/30"), day("01/01")], Date.parse("2026-12-31T18:55:00Z"));
+  assert.equal(newYear.map((s) => s.label).join(), "12/30,12/31,01/01");
   const hours = [day("12/30 09:00"), day("12/30 11:00")];
   assert.equal(fill(hours, 0), hours);
 });
@@ -150,7 +154,7 @@ test("advisor codes and times read as words and local time", () => {
   assert.equal(advLabel("zero_downtime"), "중단 없음");
   assert.equal(advLabel("brand_new_code"), "brand new code");
   assert.equal(advLocalTime(""), "미측정");
-  assert.match(advLocalTime("2026-12-24T09:08:00Z"), /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.match(advLocalTime("2026-12-24T09:08:00Z"), /^(?:2026년 )?12월 24일 18:08$/);
 });
 
 test("scoped dashboards and edition gates keep their guards", () => {

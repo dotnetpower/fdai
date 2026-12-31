@@ -701,19 +701,9 @@
       toggle() { return this.set(readTz() === "UTC" ? "Asia/Seoul" : "UTC"); },
       format(isoOrMs, opts) {
         if (isoOrMs === null || isoOrMs === undefined || isoOrMs === "") return tUi("미측정", "Not measured");
-        const d = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(String(isoOrMs));
-        if (Number.isNaN(d.getTime())) return String(isoOrMs);
-        const tz = readTz();
-        const timeOnly = Boolean(opts && opts.timeOnly);
-        try {
-          const fmtOpts = timeOnly
-            ? { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }
-            : { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false };
-          const formatted = new Intl.DateTimeFormat(activeLocTag(), fmtOpts).format(d);
-          return `${formatted} ${tz === "UTC" ? "UTC" : "KST"}`;
-        } catch (_e) {
-          return d.toISOString();
-        }
+        const kind = typeof opts === "string" ? opts : opts?.timeOnly || opts?.clockOnly ? "clock" : opts?.short ? "short" : "exact";
+        const write = { clock: "clock", short: "short", date: "day" }[kind] || "exact";
+        return window.fdaiTime[write](isoOrMs) || String(isoOrMs);
       },
     };
     document.documentElement.setAttribute("data-fdai-tz", readTz());
@@ -846,7 +836,7 @@
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(href), 2000);
         window.fdaiPushActivity(tUi("교대근무 핸드오버 생성", "Shift Handover Generated"), a.download);
-        window.fdaiToast(tUi("교대근무 핸드오버 패키지(.md)를 다운로드했습니다.", "Shift Handover package (.md) downloaded."));
+        window.fdaiToast(tUi("교대근무 핸드오버 패키지(.md)를 내려받았습니다.", "Shift Handover package (.md) downloaded."));
         return md;
       },
     };
@@ -1126,7 +1116,7 @@
         writeChecklist(next);
         if (chkBd && !chkBd.hidden) renderChecklistModal();
         if (window.fdaiWarRoom) window.fdaiWarRoom.syncCounts();
-        window.fdaiPushActivity(tUi("체크리스트 추가", "Checklist Added"), clean, safeHref);
+        window.fdaiPushActivity(tUi("체크리스트에 추가", "Checklist Added"), clean, safeHref);
         window.fdaiToast(tUi("운영 체크리스트에 항목을 추가했습니다.", "Added item to Runbook Checklist."));
         // The list opens nowhere on the page itself, so the message leads to it.
         const toast = document.getElementById("fdaiToast");
@@ -1589,14 +1579,10 @@
       const formatRelativeTimeKoEn = (isoStr) => {
         const ts = Date.parse(String(isoStr || ""));
         if (!Number.isFinite(ts)) return null;
-        const diffSec = Math.round((Date.now() - ts) / 1000);
-        if (Math.abs(diffSec) < 45) return tUi("방금 전", "just now");
-        const absMin = Math.round(Math.abs(diffSec) / 60);
-        if (absMin < 60) return diffSec >= 0 ? tUi(`${absMin}분 전`, `${absMin}m ago`) : tUi(`${absMin}분 후`, `in ${absMin}m`);
-        const absHr = Math.round(absMin / 60);
-        if (absHr < 24) return diffSec >= 0 ? tUi(`${absHr}시간 전`, `${absHr}h ago`) : tUi(`${absHr}시간 후`, `in ${absHr}h`);
-        const absDay = Math.round(absHr / 24);
-        return diffSec >= 0 ? tUi(`${absDay}일 전`, `${absDay}d ago`) : tUi(`${absDay}일 후`, `in ${absDay}d`);
+        const wait = Math.round((ts - Date.now()) / 60000);
+        if (wait < 1) return window.fdaiTime.ago(ts);
+        const [n, ko, en] = wait < 60 ? [wait, "분", "min"] : wait < 1440 ? [Math.round(wait / 60), "시간", "h"] : [Math.round(wait / 1440), "일", "d"];
+        return tUi(`${n}${ko} 후`, `in ${n} ${en}`);
       };
       const refreshRelTimes = () => {
         const nodes = document.querySelectorAll("[data-fdai-reltime]");
@@ -1670,7 +1656,7 @@
             if (res.ok) {
               setConnBannerState("online", "");
               window.fdaiAnnounce(tUi("콘솔 서버 연결이 정상입니다.", "Console server connection is healthy."));
-              if (typeof window.fdaiToast === "function") window.fdaiToast(tUi("콘솔 서버 연결 정상", "Console server connected"));
+              if (typeof window.fdaiToast === "function") window.fdaiToast(tUi("콘솔 서버와 연결되어 있습니다.", "Console server connected"));
               return true;
             }
           } catch (_e) {}

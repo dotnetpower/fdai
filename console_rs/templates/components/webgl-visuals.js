@@ -1640,7 +1640,7 @@
     ["catAffDemoDlCsvBtn", "catAffDemoDlPdfBtn"].forEach(function (id) {
       var b = doc.getElementById(id);
       if (b) b.addEventListener("click", function () {
-        setAffStatus("파일 다운로드(download) 표본 클릭: '" + b.textContent.trim() + "' (표본 데모에서는 실제 파일을 내려받지 않고 동작만 확인합니다).");
+        setAffStatus("파일 내려받기(download) 표본 클릭: '" + b.textContent.trim() + "' (표본 데모에서는 실제 파일을 내려받지 않고 동작만 확인합니다).");
       });
     });
     ["catAffDemoChatBtn", "catAffDemoBriefBtn"].forEach(function (id) {

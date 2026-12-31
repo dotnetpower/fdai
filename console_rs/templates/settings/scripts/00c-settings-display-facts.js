@@ -152,7 +152,7 @@
       ["외부 연동 설정에서 웹훅 주소가 맞는지 확인하세요.", "Check the webhook address in the integration settings."]],
     [/\b(?:http )?429\b|too many requests/i,
       ["짧은 시간에 요청이 많아 받는 서비스가 알림을 거절했습니다.", "The receiving service rejected the alert because of too many requests."],
-      ["잠시 뒤 다음 알림이 정상으로 전달되는지 확인하세요.", "Check that the next alert is delivered after a short wait."]],
+      ["잠시 후 다음 알림이 정상으로 전달되는지 확인하세요.", "Check that the next alert is delivered after a short wait."]],
     [/webhook_transport_error/,
       ["받는 주소에 연결하지 못해 전달되지 않았습니다.", "The receiving address could not be reached, so the alert was not delivered."],
       ["방화벽에서 이 채널의 주소를 열었는지 확인하세요.", "Check that the firewall allows the address of this channel."]],

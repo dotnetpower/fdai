@@ -140,18 +140,17 @@
     const chgLeaf = (raw) => opsPlaceName(String(raw || "").split("/").filter(Boolean).pop() || "");
     const chgScopeText = (raw) => (chgScopeKey(raw) === "*" ? opsTx("모든 대상", "Every target") : String(raw || "").endsWith("/*") ? opsTx(`${chgLeaf(raw.slice(0, -2))} · 안의 리소스 모두 포함`, `${chgLeaf(raw.slice(0, -2))} with everything in it`) : String(raw || "").endsWith("*") ? opsTx(`${raw} 아래 전체`, `Everything under ${raw}`) : chgLeaf(raw) || opsTx("기록 없음", "Not recorded"));
     const chgTitle = (r) => String(r.summary || "").trim() || chgLeaf(r.target_scope) || r.id;
-    const chgRange = (a, b) => (a && b ? `${formatEventClockWithDate(a)} – ${formatEventClockWithDate(b)}` : "");
+    const chgRange = (a, b) => (a && b ? window.fdaiTime.span(a, b) : "");
     /** Short day and time for a table cell. */
     function chgShort(ms) {
-      if (!ms) return "";
-      return new Intl.DateTimeFormat(opsTx("ko-KR", "en-US"), { timeZone: chgZone(), month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+      return ms ? window.fdaiTime.short(ms) : "";
     }
     const chgIcon = (raw) => mkIcon(safeIcon(iconForResourceType(liveRefType(`${raw || ""}/`) || String(raw || "")), "/azure-icons/resource-graph.svg"), "ops-ico-sm");
     const chgUnread = (name) => (chgData[name] === null
       ? window.FdaiParts.loading(4)
       : window.FdaiParts.state("unavailable", {
-        title: { requests: opsTx("변경 요청을 읽지 못했습니다", "The change requests could not be read"), windows: opsTx("변경 일정을 읽지 못했습니다", "The change calendar could not be read"), unauthorized: opsTx("외부 변경을 읽지 못했습니다", "The outside changes could not be read") }[name],
-        text: opsTx("없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean that there are none. Check the connection and try again."),
+        title: { requests: opsTx("변경 요청을 불러오지 못했습니다", "The change requests could not be read"), windows: opsTx("변경 일정을 불러오지 못했습니다", "The change calendar could not be read"), unauthorized: opsTx("외부 변경을 불러오지 못했습니다", "The outside changes could not be read") }[name],
+        text: opsTx("없다는 뜻이 아닙니다. 잠시 후 다시 시도해 주세요.", "This does not mean that there are none. Check the connection and try again."),
         onRetry: () => loadChangeScreens(true),
       }));
 
@@ -303,7 +302,7 @@
       const outcome = CHG_OUTCOMES[chgSampleView?.evaluation?.outcome];
       said.textContent = chgSampleView
         ? `${opsTx("예시 변경의 결과: ", "Result for the sample change: ")}${outcome ? opsTx(...outcome) : opsTx("판정을 받지 못했습니다.", "No verdict was given.")}`
-        : opsTx("점검을 실행하지 못했습니다. 잠시 뒤 다시 시도하세요.", "The checks could not run. Try again in a moment.");
+        : opsTx("점검을 실행하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The checks could not run. Try again in a moment.");
     }
 
     /** Runs the checks on invented values. Nothing is stored or changed. */
@@ -415,7 +414,7 @@
           chgWindowActs(w),
           hit.length ? { title: opsTx("이 기간에 걸리는 변경 요청", "Change requests in this time"), count: String(hit.length), list: hit.map((r) => ({ name: chgTitle(r), sub: chgRange(r.startMs, r.endMs), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
           passedRequests.length ? { title: opsTx("소유자가 허용한 변경 요청", "Change requests that an owner let through"), count: String(passedRequests.length), list: passedRequests.map((r) => ({ name: chgTitle(r), sub: [personName(r.records.find((x) => x.let_through?.includes(w.id))), chgRange(r.startMs, r.endMs)].filter(Boolean).join(" · "), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
-          w.kindView.blocks && passed === null ? { title: opsTx("FDAI가 실행한 조치", "What FDAI did in this time"), empty: opsTx("기록을 읽지 못했습니다. 없다는 뜻이 아닙니다.", "The record could not be read. This does not mean that there is nothing.") } : null,
+          w.kindView.blocks && passed === null ? { title: opsTx("FDAI가 실행한 조치", "What FDAI did in this time"), empty: opsTx("기록을 불러오지 못했습니다. 없다는 뜻이 아닙니다.", "The record could not be read. This does not mean that there is nothing.") } : null,
           passed?.length ? { title: opsTx("소유자가 허용한 FDAI 조치", "FDAI actions that an owner let through"), count: String(passed.length), list: passed.map((x) => ({
             name: chgLeaf(x.resource_id), sub: [taskActionName(x.action_type), personName(x, "by"), x.at_ms ? formatEventClockWithDate(Number(x.at_ms)) : ""].filter(Boolean).join(" · "),
             onOpen: off("hil-queue") ? undefined : () => { location.href = buildPanelItemUrl("hil-queue", x.approval_id); },
@@ -620,7 +619,7 @@
           cur.unshift({ domain: "operations", panel: "change-requests", title, done: false, at: new Date().toISOString() });
           window.localStorage.setItem(key, JSON.stringify(cur.slice(0, 50)));
         }
-        flashBtnFeedback(ev.currentTarget, "체크리스트 추가됨 ✓");
+        flashBtnFeedback(ev.currentTarget, "체크리스트에 추가됨 ✓");
       } catch (err) { window.__fdaiReportDiag?.("operations", err); }
     });
     document.getElementById("chgDryRunBtn")?.addEventListener("click", (ev) => runChangeSample(ev.currentTarget));

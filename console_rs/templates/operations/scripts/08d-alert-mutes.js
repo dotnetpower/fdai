@@ -282,8 +282,7 @@
         return;
       }
       aqMuteForm = null;
-      const at = aqClock(until);
-      offerUndo(opsTx(`${at.day} ${at.time}까지 알림을 껐습니다.`, `Muted until ${at.day} ${at.time}.`), (undo) => endAlertMute(saved.mute.id, undo));
+      offerUndo(opsTx(`${window.fdaiTime.short(until)}까지 알림을 껐습니다.`, `Muted until ${window.fdaiTime.short(until)}.`), (undo) => endAlertMute(saved.mute.id, undo));
       readAlertEffect();
       await readAlertMutes();
       document.querySelector(`[data-aq-muted="${CSS.escape(f.work)}"]`)?.focus({ preventScroll: true });
@@ -308,7 +307,7 @@
     function aqMuteCard(m) {
       const isOn = aqMuteIsOn(m);
       const line = (name, ...value) => domEl("div", { className: "aqm-line" }, domEl("span", { text: name }), domEl("div", null, ...value));
-      const when = (s) => { const at = aqClock(Number(s) * 1000); return `${at.day} ${at.time}`; };
+      const when = (s) => window.fdaiTime.short(Number(s) * 1000);
       const places = aqList(m.places).map(aqMutePlace);
       const kinds = aqList(m.kinds);
       const isLate = isOn && !m.told_at && Date.now() - Number(m.from) * 1000 > AQ_MUTE_LATE_MS;

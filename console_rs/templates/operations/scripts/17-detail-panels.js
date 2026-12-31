@@ -315,7 +315,7 @@
       const version = [opsTx("기준 버전", "Rule version"), cur.ver && cur.ver !== "미수집" ? cur.ver : "", opsTx("점검할 때 버전을 남기지 않았습니다", "The check did not record a version")];
       const badge = { text: { sec: opsTx("보안 기준 이탈", "Security violation"), sre: opsTx("운영 기준 이탈", "Operations violation"), live: opsTx("기준 일치", "Compliant") }[cur.tone] || opsTx("판정 보류", "Not judged"),
         tone: { sec: "sre", live: "live" }[cur.tone] || "neutral" };
-      const severityOf = (m) => ({ critical: ["치명", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(m?.filterFacts?.severity || "").toLowerCase()]);
+      const severityOf = (m) => ({ critical: ["긴급", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(m?.filterFacts?.severity || "").toLowerCase()]);
       const recheck = opsTx("고친 뒤 다음 점검에서 판정이 바뀌는지 확인하세요.", "After the fix, check that the next evaluation changes the result.");
       const collect = opsTx("이 리소스의 설정이 수집되고 있는지 확인하세요. 판정이 없다는 것은 문제가 없다는 뜻이 아닙니다.", "Check that the settings of this resource are collected. No result does not mean that nothing is wrong.");
       const fixSteps = (code) => [/^missing_required_tag:/i.test(code || "") ? "" : opsPair(OPS_CHECK_FIRST), opsFixStep(code), recheck].filter(Boolean);
@@ -544,10 +544,7 @@
     function opsAgeText(seconds) {
       const n = Number(seconds);
       if (!Number.isFinite(n) || n < 0) return "";
-      if (n < 60) return opsTx(`${Math.round(n)}초 전`, `${Math.round(n)} s ago`);
-      if (n < 3600) return opsTx(`${Math.round(n / 60)}분 전`, `${Math.round(n / 60)} min ago`);
-      if (n < 86400) return opsTx(`${Math.round(n / 3600)}시간 전`, `${Math.round(n / 3600)} h ago`);
-      return opsTx(`${Math.round(n / 86400)}일 전`, `${Math.round(n / 86400)} d ago`);
+      return window.fdaiTime.ago(Date.now() - n * 1000);
     }
 
     /** What the drawer says about one collector, or one group of recorded events. */

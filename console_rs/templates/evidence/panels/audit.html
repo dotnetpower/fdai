@@ -1,37 +1,37 @@
 <section class="panel-view" data-panel-id="audit" data-parts data-hub-root="audit" data-panel-title="감사 로그" data-panel-summary="FDAI와 담당자가 언제 무엇을 했는지 남긴 기록입니다">
-  <div class="subtab-bar"><div class="seg-group" role="tablist" aria-label="기록 종류" id="evRecordTabs"></div></div>
+  <div class="fp-tabs" role="tablist" aria-label="기록 종류" id="evRecordTabs"></div>
   <div class="fp-stack" id="evPeopleHost" hidden></div>
   <div class="aud-shell" id="evAuditLog">
     <div class="fp-figures" role="group" aria-label="기록 요약과 빠른 필터">
       <button type="button" class="fp-figure aud-figure is-active" id="evAuditKpiAll" data-aud-kpi="all">
         <span class="fp-figure-label">전체 기록</span>
-        <span class="fp-figure-value aud-kpi-val">-</span>
-        <span class="fp-figure-note aud-kpi-sub">불러오는 중</span>
+        <span class="fp-figure-value aud-kpi-val"><span data-wait>불러오는 중</span></span>
+        <span class="fp-figure-note aud-kpi-sub"></span>
       </button>
       <button type="button" class="fp-figure aud-figure" id="evAuditKpiApproval" data-aud-kpi="approval">
         <span class="fp-figure-label">승인 · 차단</span>
-        <span class="fp-figure-value aud-kpi-val">-</span>
-        <span class="fp-figure-note aud-kpi-sub">불러오는 중</span>
+        <span class="fp-figure-value aud-kpi-val"><span data-wait>불러오는 중</span></span>
+        <span class="fp-figure-note aud-kpi-sub"></span>
       </button>
       <button type="button" class="fp-figure aud-figure" id="evAuditKpiAction" data-aud-kpi="action">
         <span class="fp-figure-label">조치 · 되돌리기</span>
-        <span class="fp-figure-value aud-kpi-val">-</span>
-        <span class="fp-figure-note aud-kpi-sub">불러오는 중</span>
+        <span class="fp-figure-value aud-kpi-val"><span data-wait>불러오는 중</span></span>
+        <span class="fp-figure-note aud-kpi-sub"></span>
       </button>
       <button type="button" class="fp-figure aud-figure" id="evAuditKpiIntegrity" data-aud-kpi="integrity" aria-haspopup="dialog">
         <span class="fp-figure-label">기록 변경 여부</span>
-        <span class="fp-figure-value aud-kpi-val" id="evAuditIntegrityVal">-</span>
-        <span class="fp-figure-note aud-kpi-sub">불러오는 중</span>
+        <span class="fp-figure-value aud-kpi-val" id="evAuditIntegrityVal"><span data-wait>불러오는 중</span></span>
+        <span class="fp-figure-note aud-kpi-sub"></span>
       </button>
     </div>
 
     <div class="fp-card">
       <div class="fp-card-head">
         <h3>기록 목록</h3>
-        <span class="fp-count" id="evAuditCount">불러오는 중</span>
+        <span class="fp-count" id="evAuditCount"><span data-wait>불러오는 중</span></span>
         <span class="aud-head-end">
           <span class="cs-badge tone-neutral" id="evAuditChainBadge" hidden></span>
-          <button type="button" class="cs-btn is-quiet" id="evAuditRefreshBtn" data-action-surface="none">새로고침</button>
+          <button type="button" class="cs-btn is-quiet" id="evAuditRefreshBtn" data-panel-refresh data-action-surface="none">새로고침</button>
         </span>
       </div>
       <div class="ev-lead-summary" id="evAuditLeadSummary" role="status" aria-live="polite" hidden>
@@ -79,8 +79,8 @@
           <button type="button" class="cs-btn is-quiet" id="evAuditAddChecklist" data-action-surface="none" >체크리스트에 추가</button>
           <button type="button" class="cs-btn is-quiet" id="evAuditPrintBtn" data-action-surface="modal" aria-label="감사 로그 인쇄">인쇄</button>
           <div class="ev-col-picker-wrap" id="evAuditColPickerWrap">
-            <button type="button" class="cs-btn is-quiet" id="evAuditColPickerBtn" data-action-surface="menu" aria-label="감사 테이블 컬럼 선택" aria-haspopup="true" aria-expanded="false" aria-controls="evAuditColPickerPop">열 선택</button>
-            <div class="ev-col-picker-pop" id="evAuditColPickerPop" role="group" aria-label="감사 로그 테이블 컬럼 표시 옵션" hidden></div>
+            <button type="button" class="cs-btn is-quiet" id="evAuditColPickerBtn" data-action-surface="menu" aria-label="감사 테이블 열 고르기" aria-haspopup="true" aria-expanded="false" aria-controls="evAuditColPickerPop">열 고르기</button>
+            <div class="ev-col-picker-pop" id="evAuditColPickerPop" role="group" aria-label="감사 로그 테이블 열 고르기" hidden></div>
           </div>
           <button type="button" class="cs-btn is-quiet" id="evAuditReset" data-action-surface="none" aria-label="감사 로그 필터 초기화">필터 초기화</button>
           <div class="cs-action-menu" id="evAuditExportMenu">

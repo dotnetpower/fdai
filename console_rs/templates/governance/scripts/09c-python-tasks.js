@@ -139,7 +139,7 @@
         if (select.selectedIndex < 0) select.value = "";
         select.disabled = false;
         const hint = field.row.querySelector(".mm-muted");
-        hint.textContent = !Array.isArray(items) ? tr("자원 목록을 읽지 못했습니다. ID를 직접 입력하세요.", "The inventory could not be read. Enter the ID yourself.")
+        hint.textContent = !Array.isArray(items) ? tr("자원 목록을 불러오지 못했습니다. ID를 직접 입력하세요.", "The inventory could not be read. Enter the ID yourself.")
           : !machines.length ? tr("자원 목록에 가상 머신이 없습니다.", "The inventory has no virtual machine.")
             : answer.data.total > items.length ? tr("일부만 표시했습니다. 목록에 없으면 ID를 직접 입력하세요.", "Only some are shown. Enter the ID if yours is missing.")
               : tr("실행 중인 Linux 가상 머신에서만 실행됩니다.", "It runs only on a Linux virtual machine that is on.");
@@ -214,7 +214,7 @@
       }
       function render() {
         $("actPythonTitle").textContent = tr("예약된 Python 작업", "Scheduled Python tasks");
-        $("actPythonDesc").textContent = tr("정한 시각마다 가상 머신에서 Python 작업을 실행하자고 요청합니다. 실행할 때마다 사람이 승인해야 하고, 시각은 모두 UTC입니다.", "At each set time, FDAI asks to run a Python task on a virtual machine. A person must approve every run, and all times are UTC.");
+        $("actPythonDesc").textContent = tr("정한 시각마다 가상 머신에서 Python 작업을 실행하자고 요청합니다. 실행할 때마다 사람이 승인해야 하고, 예약 시각은 UTC입니다.", "At each set time, FDAI asks to run a Python task on a virtual machine. A person must approve every run, and the set times are UTC.");
         put($("actPythonNote"), ...noteNodes());
         const schedules = list?.schedules || [];
         const shown = showsAll ? schedules : schedules.slice(0, FIRST_SHOWN);

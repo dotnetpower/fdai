@@ -13,8 +13,8 @@
                   <span class="cs-status-inline tone-live" id="agGatewayStatusBadge"><span class="cs-dot"></span>확인 중</span>
                   <time class="cell-muted ag-meta-chip" id="agProbeLatencyMeta" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">확인 대기</time>
                   <button type="button" class="cs-btn cs-btn-sm" id="agProbeConnBtn" data-action-surface="none" data-ut-title="연결 상태 점검" data-ut-body="MCP와 A2A 주소가 응답하는지, 얼마나 걸리는지 확인합니다.">연결 상태 점검</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="agChecklistBtn" data-action-surface="none">점검 항목에 추가</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="agRefreshBtn" data-action-surface="none">새로고침</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="agChecklistBtn" data-action-surface="none">체크리스트에 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="agRefreshBtn" data-panel-refresh data-action-surface="none">새로고침</button>
                 </div>
               </div>
 
@@ -199,7 +199,7 @@
                   <aside class="ag-cat-rail" aria-label="MCP 도구 분류">
                     <input type="search" id="agCatRailSearch" class="cs-input" maxlength="120" autocomplete="off" spellcheck="false" placeholder="분류 검색..." aria-label="MCP 도구 분류 검색" style="width:100%;margin-bottom:8px">
                     <div class="ag-cat-tablist" id="agMcpCategoryTabs" role="tablist" aria-label="MCP 도구 분류 목록" aria-orientation="vertical">
-                      <div class="cell-muted ag-cat-loading">분류 목록을 불러오는 중입니다...</div>
+                      <div class="cell-muted ag-cat-loading"><span data-wait>불러오는 중</span></div>
                     </div>
                   </aside>
 
@@ -234,7 +234,7 @@
                     </tr>
                           </thead>
                           <tbody>
-                            <tr><td colspan="4" class="cell-muted">도구 목록을 불러오는 중입니다...</td></tr>
+                            <tr><td colspan="4" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -251,7 +251,7 @@
                     </tr>
                           </thead>
                           <tbody>
-                            <tr><td colspan="3" class="cell-muted">MCP 자료를 불러오는 중입니다...</td></tr>
+                            <tr><td colspan="3" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -268,7 +268,7 @@
                     </tr>
                           </thead>
                           <tbody>
-                            <tr><td colspan="3" class="cell-muted">안내문을 불러오는 중입니다...</td></tr>
+                            <tr><td colspan="3" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -305,7 +305,7 @@
                   </tr>
                         </thead>
                         <tbody>
-                          <tr><td colspan="5" class="cell-muted">스킬 목록을 불러오는 중입니다...</td></tr>
+                          <tr><td colspan="5" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                         </tbody>
                       </table>
                     </div>

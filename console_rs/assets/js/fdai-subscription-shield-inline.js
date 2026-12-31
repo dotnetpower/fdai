@@ -454,6 +454,7 @@
     const ovData = st.overview?.data || st.overview || {};
     const measured = ovData.measurement_status === "measured";
     const refresh = parts.button({ label: tShield("새로고침", "Refresh"), onClick: refreshAll });
+    refresh.setAttribute("data-panel-refresh", "");
     refresh.classList.add("is-end");
     refresh.setAttribute("data-shield-refresh", "");
     const body = (node) => make("div", "fp-card-body", node);
@@ -611,6 +612,7 @@
     if (hc) st.hotCausal = hc;
     if (dr) st.dynamicRules = dr;
     st.loaded = true;
+    syncShieldTabBadge();
     mountIntoVisiblePanels();
   }
 

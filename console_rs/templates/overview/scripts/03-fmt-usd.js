@@ -653,7 +653,8 @@
           const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
           cards.forEach((card) => {
             const val = card.querySelector(".kpi-val");
-            if (val) val.textContent = stateLabel;
+            if (val) val.textContent = isWait ? "" : stateLabel;
+            if (val && isWait) val.appendChild(createEl("span")).setAttribute("data-wait", "");
             const foot = card.querySelector(".kpi-foot span");
             if (foot) foot.textContent = msg;
             if (!card.hasAttribute("data-drawer-title")) return;

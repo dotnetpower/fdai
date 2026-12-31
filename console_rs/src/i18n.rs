@@ -109,7 +109,7 @@ pub fn translate_key(locale: Locale, key: &str) -> Option<&'static str> {
         "status.degraded" => LocalizedText::new("Degraded", "저하"),
         "status.critical" => LocalizedText::new("Critical", "긴급"),
         "status.high" => LocalizedText::new("High", "높음"),
-        "status.medium" => LocalizedText::new("Medium", "중간"),
+        "status.medium" => LocalizedText::new("Medium", "보통"),
         "status.low" => LocalizedText::new("Low", "낮음"),
         "status.warning" => LocalizedText::new("Warning", "주의"),
         "notice.readonly_execution_authority" => LocalizedText::new(

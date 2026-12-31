@@ -111,7 +111,7 @@ pub struct LookupResult {
 
 /// The counts of each severity as one line, worst first. Rows with the same severity are added up.
 pub(super) fn severity_totals(before: (&str, &str), rows: &[(String, i64)]) -> Option<(String, String)> {
-    const NAMES: [(&str, &str); 4] = [("critical", "치명적"), ("high", "높음"), ("medium", "보통"), ("low", "낮음")];
+    const NAMES: [(&str, &str); 4] = [("critical", "긴급"), ("high", "높음"), ("medium", "보통"), ("low", "낮음")];
     let of = |key: &str| rows.iter().filter(|(name, _)| name == key).map(|(_, n)| n).sum::<i64>();
     let known: Vec<(&str, &str, i64)> = NAMES.iter().map(|(en, ko)| (*ko, *en, of(en))).filter(|(_, _, n)| *n > 0).collect();
     let rest = rows.iter().map(|(_, n)| n).sum::<i64>() - known.iter().map(|(_, _, n)| n).sum::<i64>();

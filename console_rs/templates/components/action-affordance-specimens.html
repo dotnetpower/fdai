@@ -3,7 +3,7 @@
   <div class="sec-head">
     <div>
       <h3>버튼 동작 예고 (Action Affordance · 8종 표준 · 모달 A안 확정)</h3>
-      <p><span class="fdai-text-ko" data-i18n-skip>사용자가 버튼을 클릭하기 전에 <strong>사이드바 · 모달(A안 창 팝업형) · 새 탭 · 다운로드 · 화면 이동 · 복사 · 메뉴 · 채팅</strong> 결과를 0.2초 만에 예측할 수 있는 공용 <code class="inline-code">data-action-surface</code> 컴포넌트 표준입니다. 제자리 상태 전환(필터·탭·정렬·새로고침)은 Calm Slate 절제를 위해 무아이콘을 유지합니다.</span><span class="fdai-text-en">The shared <code class="inline-code">data-action-surface</code> component standard. It lets users see in 0.2 seconds, before they click, what a button does: <strong>sidebar, modal (option A, pop-up window), new tab, download, page change, copy, menu or chat</strong>. Changes in place (filter, tab, sort, refresh) have no icon, to keep the Calm Slate look quiet.</span></p>
+      <p><span class="fdai-text-ko" data-i18n-skip>사용자가 버튼을 클릭하기 전에 <strong>사이드바 · 모달(A안 창 팝업형) · 새 탭 · 내려받기 · 화면 이동 · 복사 · 메뉴 · 채팅</strong> 결과를 0.2초 만에 예측할 수 있는 공용 <code class="inline-code">data-action-surface</code> 컴포넌트 표준입니다. 제자리 상태 전환(필터·탭·정렬·새로고침)은 Calm Slate 절제를 위해 무아이콘을 유지합니다.</span><span class="fdai-text-en">The shared <code class="inline-code">data-action-surface</code> component standard. It lets users see in 0.2 seconds, before they click, what a button does: <strong>sidebar, modal (option A, pop-up window), new tab, download, page change, copy, menu or chat</strong>. Changes in place (filter, tab, sort, refresh) have no icon, to keep the Calm Slate look quiet.</span></p>
     </div>
     <span class="sec-src">fdai-console-shared.css · assets/js/live/02-humanizers-and-ticker.js</span>
   </div>
@@ -61,7 +61,7 @@
     <!-- 4. Download -->
     <article class="cat-aff-card">
       <div class="cat-aff-head">
-        <strong>4. 파일 다운로드 (내보내기)</strong>
+        <strong>4. 파일 내려받기 (내보내기)</strong>
         <span class="cat-aff-pos">좌측 배치</span>
       </div>
       <p class="cat-aff-desc">CSV·JSONL·PDF·마크다운 패키지를 로컬 파일로 저장합니다. 좌측 하향 트레이 기호로 일반 필터 버튼과 즉시 구분됩니다.</p>
@@ -109,7 +109,7 @@
       <p class="cat-aff-desc"><span class="fdai-text-ko" data-i18n-skip>보조 작업이나 세부 필터 팝오버를 아래로 펼칩니다. <code class="inline-code">aria-expanded="true"</code>일 때 셰브론이 180도 회전합니다.</span><span class="fdai-text-en">Opens a list of extra actions or a detailed filter below the button. The chevron turns 180 degrees when <code class="inline-code">aria-expanded=&quot;true&quot;</code>.</span></p>
       <div class="cat-aff-row">
         <div class="cat-aff-menu-wrap">
-          <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoMenuBtn" data-action-surface="menu" aria-controls="catAffDemoPopover" aria-expanded="false">더보기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="catAffDemoMenuBtn" data-action-surface="menu" aria-controls="catAffDemoPopover" aria-expanded="false">더 보기</button>
           <div class="cat-aff-popover" id="catAffDemoPopover" role="menu" hidden>
             <button type="button" class="cs-btn cs-btn-sm" role="menuitem" data-action-surface="download" data-cat-aff-menu-item="JSONL 내보내기">JSONL 내보내기</button>
             <button type="button" class="cs-btn cs-btn-sm" role="menuitem" data-action-surface="copy" data-cat-aff-menu-item="링크 복사">고유 링크 복사</button>
@@ -181,7 +181,7 @@
         <div style="font-size:12px;font-weight:600;color:var(--cs-text);margin-top:4px;">After · 표준 적용 (제자리 무아이콘 + 8종 동작 기호 분리)</div>
         <div class="cat-aff-row">
           <button type="button" class="cs-btn cs-btn-sm" data-action-surface="none" data-cat-aff-ping="제자리 새로고침 (무아이콘)">새로고침</button>
-          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="download" data-cat-aff-ping="CSV 다운로드">CSV 내보내기</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-action-surface="download" data-cat-aff-ping="CSV 내려받기">CSV 내보내기</button>
           <button type="button" class="cs-btn cs-btn-sm" data-action-surface="copy" id="catAffAfterCopyBtn">복사</button>
           <button type="button" class="cs-btn cs-btn-sm" data-action-surface="sidebar" data-cat-aff-ping="우측 사이드바 열기" aria-label="After 표준 툴바 · 단계 상세">단계 상세</button>
           <button type="button" class="cs-btn cs-btn-sm" data-action-surface="modal" id="catAffAfterModalBtn">전체 프롬프트</button>

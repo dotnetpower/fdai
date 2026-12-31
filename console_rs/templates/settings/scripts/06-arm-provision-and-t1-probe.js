@@ -141,18 +141,7 @@
   const { said, azureNote } = window.fdaiPeoplePanels;
   const jobText = (status) => (JOB_TEXT[status] ? t(...JOB_TEXT[status]) : String(status || "-"));
 
-  function showToast(msg) {
-    if (typeof window.fdaiToast === "function") {
-      window.fdaiToast(msg);
-      return;
-    }
-    const existing = document.getElementById("fdaiToast");
-    if (existing) {
-      existing.textContent = msg;
-      existing.classList.add("show");
-      setTimeout(() => existing.classList.remove("show"), 3200);
-    }
-  }
+  function showToast(msg) { window.fdaiToast?.(msg); }
 
   async function apiJson(url, method, body) {
     const opts = { method: method || "GET", headers: { Accept: "application/json" } };

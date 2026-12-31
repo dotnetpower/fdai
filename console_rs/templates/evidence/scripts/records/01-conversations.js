@@ -218,7 +218,7 @@
     function cvDraw(st) {
       const parts = window.FdaiParts;
       const host = cvScreen.host();
-      const wait = gcWaiting(cvScreen, st, gcTx("대화 기록을 읽지 못했습니다", "The conversations could not be read"));
+      const wait = gcWaiting(cvScreen, st, gcTx("대화 기록을 불러오지 못했습니다", "The conversations could not be read"));
       if (wait) { cv.list = null; host.replaceChildren(wait); return; }
       // The search box stays: only a change of the language or a new visit draws it again.
       if (cv.list?.card.isConnected && cv.en === gcPage.en()) { cv.list.refresh(); return; }
@@ -226,8 +226,8 @@
       const list = rcListCard({
         title: gcTx("지난 대화", "Past conversations"),
         end: gcMore([
-          { id: "evConvExportCsv", label: gcTx("목록 CSV 다운로드", "Download the list as CSV"), surface: "download", run: (btn) => { const rows = cvExport(cvShown()); safeExportCsvRows(Object.keys(rows[0] || { conversation_id: "" }), rows.map((r) => Object.values(r)), "conversation-search-export.csv", gcTx(`대화 ${rows.length}건을 내려받았습니다.`, `${rows.length} conversations downloaded.`), btn); } },
-          { id: "evConvExportJsonl", label: gcTx("목록 JSONL 다운로드", "Download the list as JSONL"), surface: "download", run: (btn) => { const rows = cvExport(cvShown()); safeExportJsonl(rows, "conversation-search-export.jsonl", gcTx(`대화 ${rows.length}건을 내려받았습니다.`, `${rows.length} conversations downloaded.`), btn); } },
+          { id: "evConvExportCsv", label: gcTx("목록 CSV 내려받기", "Download the list as CSV"), surface: "download", run: (btn) => { const rows = cvExport(cvShown()); safeExportCsvRows(Object.keys(rows[0] || { conversation_id: "" }), rows.map((r) => Object.values(r)), "conversation-search-export.csv", gcTx(`대화 ${rows.length}건을 내려받았습니다.`, `${rows.length} conversations downloaded.`), btn); } },
+          { id: "evConvExportJsonl", label: gcTx("목록 JSONL 내려받기", "Download the list as JSONL"), surface: "download", run: (btn) => { const rows = cvExport(cvShown()); safeExportJsonl(rows, "conversation-search-export.jsonl", gcTx(`대화 ${rows.length}건을 내려받았습니다.`, `${rows.length} conversations downloaded.`), btn); } },
         ]),
         tools: [
           gcSearch({ id: "evConvSearch", label: gcTx("대화 내용 검색", "Search the conversations"), placeholder: gcTx("질문과 답변에서 찾기", "Find in questions and answers"), value: cv.q, onInput: (q) => cvSeek({ q }) }),
@@ -258,7 +258,7 @@
                 gcNameCell(r.title, r.kind === "asked" ? r.start : r.channel),
                 r.kind === "asked" ? gcT(CV_KINDS.asked) : parts.badge(gcT(CV_STATES[r.state]?.name) || gcT(CV_KINDS.sent), CV_STATES[r.state]?.tone || "neutral"),
                 r.kind === "asked" ? gcTimes(r.turns) : "",
-                gcEl("time", null, gcWhen(r.at)),
+                gcEl("time", null, gcShort(r.at)),
               ],
             })),
           });

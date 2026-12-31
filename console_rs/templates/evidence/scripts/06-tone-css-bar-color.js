@@ -311,7 +311,7 @@
           clearReportPreview("운영 보고서 불러오는 중...", "");
         } else {
           listEl.replaceChildren(window.FdaiParts.state("unavailable", {
-            title: gcTx("보고서를 읽지 못했습니다", "The reports could not be read"),
+            title: gcTx("보고서를 불러오지 못했습니다", "The reports could not be read"),
             text: gcTx("보고서가 없다는 뜻이 아닙니다.", "This does not mean that there are none."),
             onRetry: function () { hydrateEvidencePanel("reports"); }
           }));
@@ -811,11 +811,11 @@
     function runReportPdfDownload(btn, variant) {
       if (repPdfBusy) return;
       var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
-      if (!rep) { showToast("다운로드할 보고서가 없습니다."); return; }
+      if (!rep) { showToast("내려받을 보고서가 없습니다."); return; }
       repPdfBusy = true;
       setReportPdfButtonsDisabled(true);
       if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
-      var defaultLabel = evTr(variant === "detailed" ? "상세 PDF 다운로드" : "요약 PDF 다운로드");
+      var defaultLabel = evTr(variant === "detailed" ? "상세 PDF 내려받기" : "요약 PDF 내려받기");
       btn.textContent = evTr(variant === "detailed" ? "상세 PDF 생성 중..." : "PDF 생성 중...");
       setReportPdfStatus("busy", variant === "detailed"
         ? "상세 운영 보고서 PDF를 생성하고 있습니다. 완료될 때까지 잠시 기다려 주세요..."
@@ -862,17 +862,17 @@
         if (resp && resp.ok && ct.toLowerCase().indexOf("application/pdf") !== -1) {
           return resp.blob().then(function (blob) {
             if (blob && blob.size > 1024) {
-              downloadBlob(filename, blob, variantLabel + " 벡터 PDF 파일(" + filename + ")을 다운로드했습니다.");
+              downloadBlob(filename, blob, variantLabel + " 벡터 PDF 파일(" + filename + ")을 내려받았습니다.");
               var genIso = new Date().toISOString();
               updateReportLastGeneratedBadge(genIso);
               safePushActivity({ panel: "reports", action: "report.export_pdf", title: variantLabel + " (" + filename + ")" });
               safeNotifyGlobal({
                 level: "success",
                 title: evTr("운영 보고서 PDF 생성 완료"),
-                body: evTr(variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").")
+                body: evTr(variantLabel + " PDF 내려받기가 완료되었습니다 (" + filename + ").")
               });
               flashButtonFeedback(btn, "저장됨 ✓", 1800);
-              setReportPdfStatus("done", variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").");
+              setReportPdfStatus("done", variantLabel + " PDF 내려받기가 완료되었습니다 (" + filename + ").");
               return true;
             }
             return false;
@@ -918,16 +918,16 @@
               variant: variant,
               detailedData: detailed
             });
-            downloadBlob(filename, pdfBlob, variantLabel + " PDF 파일(" + filename + ")을 다운로드했습니다.");
+            downloadBlob(filename, pdfBlob, variantLabel + " PDF 파일(" + filename + ")을 내려받았습니다.");
             updateReportLastGeneratedBadge(new Date().toISOString());
             safePushActivity({ panel: "reports", action: "report.export_pdf", title: variantLabel + " (" + filename + ")" });
             safeNotifyGlobal({
               level: "success",
               title: evTr("운영 보고서 PDF 생성 완료"),
-              body: evTr(variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").")
+              body: evTr(variantLabel + " PDF 내려받기가 완료되었습니다 (" + filename + ").")
             });
             flashButtonFeedback(btn, "저장됨 ✓", 1800);
-            setReportPdfStatus("done", variantLabel + " PDF 다운로드가 완료되었습니다 (" + filename + ").");
+            setReportPdfStatus("done", variantLabel + " PDF 내려받기가 완료되었습니다 (" + filename + ").");
           } catch (err) {
             window.__fdaiReportDiag?.("evidence", err);
             var errMsg = err && err.message ? err.message : "일시적인 브라우저 렌더링 오류";
@@ -1008,16 +1008,16 @@
           }
           return resp.blob();
         }).then(function (blob) {
-          downloadBlob(filename, blob, evTr("운영 보고서 Excel 파일(" + filename + ")을 다운로드했습니다."));
+          downloadBlob(filename, blob, evTr("운영 보고서 Excel 파일(" + filename + ")을 내려받았습니다."));
           updateReportLastGeneratedBadge(new Date().toISOString());
           safePushActivity({ panel: "reports", action: "report.export_xlsx", title: "Excel (.xlsx) (" + filename + ")" });
           safeNotifyGlobal({
             level: "success",
             title: evTr("운영 보고서 Excel 생성 완료"),
-            body: evTr("Excel (.xlsx) 다운로드가 완료되었습니다 (" + filename + ").")
+            body: evTr("Excel (.xlsx) 내려받기가 완료되었습니다 (" + filename + ").")
           });
           flashButtonFeedback(btn, evTr("저장됨 ✓"), 1800);
-          setReportPdfStatus("done", evTr("Excel (.xlsx) 다운로드가 완료되었습니다 (" + filename + ")."));
+          setReportPdfStatus("done", evTr("Excel (.xlsx) 내려받기가 완료되었습니다 (" + filename + ")."));
         }).catch(function (_e) {
           window.__fdaiReportDiag?.("evidence", _e);
           btn.textContent = btn.dataset.origLabel || "Excel (.xlsx)";
@@ -1054,7 +1054,7 @@
             });
             safePushActivity({ panel: "reports", action: "report.shift_handover", title: (rep && rep.title) || "교대 핸드오버 패키지" });
             flashButtonFeedback(btn, "저장됨 ✓", 1800);
-            showToast("교대 핸드오버 패키지(.md)를 다운로드했습니다.");
+            showToast("교대 핸드오버 패키지(.md)를 내려받았습니다.");
             return;
           } catch (_e) {
             window.__fdaiReportDiag?.("evidence", _e);
@@ -1083,7 +1083,7 @@
           lines.push("");
         }
         var fname = "fdai-shift-handover-" + formatLocalIsoDate() + ".md";
-        downloadText(fname, lines.join("\n") + "\n", "text/markdown;charset=utf-8", "교대 핸드오버 패키지(.md)를 다운로드했습니다.");
+        downloadText(fname, lines.join("\n") + "\n", "text/markdown;charset=utf-8", "교대 핸드오버 패키지(.md)를 내려받았습니다.");
         safePushActivity({ panel: "reports", action: "report.shift_handover", title: fname });
         flashButtonFeedback(btn, "저장됨 ✓", 1800);
       });
@@ -1132,7 +1132,7 @@
         badge.setAttribute("data-ut-val", "실측 연결됨");
         syncStreamingIndicators(true);
       } else {
-        setBadge(badge, "neutral", "실측 대기 · 미측정");
+        setBadge(badge, "neutral", "연결 안 됨");
         badge.setAttribute("data-ut-val", "미측정");
         syncStreamingIndicators(false);
       }
@@ -1147,6 +1147,7 @@
       var s = btn.querySelector(".aud-kpi-sub");
       if (v && valText !== undefined) v.textContent = valText;
       if (s && subText !== undefined) s.textContent = subText;
+      evWaitFigure(v, subText);
       if (utTitle !== undefined) btn.setAttribute("data-ut-title", utTitle);
       if (utVal !== undefined) btn.setAttribute("data-ut-val", utVal);
       if (utBody !== undefined) btn.setAttribute("data-ut-body", utBody);
@@ -1161,7 +1162,7 @@
       }
       var topSubEl = document.querySelector("[data-sub-filter]");
       if (topSubEl) {
-        setSelectOptions(topSubEl, [{ value: "all", label: "구독: 전체 연결 범위 (실측 로딩 중)" }], "all");
+        setSelectOptions(topSubEl, [{ value: "all", label: "구독: 전체" }], "all");
       }
       var repWinEl = document.getElementById("evRepWindow");
       if (repWinEl) {
@@ -1194,7 +1195,7 @@
       var topSubEl = document.querySelector("[data-sub-filter]");
       if (topSubEl) {
         var prevTop = topSubEl.value || "all";
-        setSelectOptions(topSubEl, opts, validIds[prevTop] ? prevTop : "all");
+        setSelectOptions(topSubEl, [{ value: "all", label: "구독: 전체" }].concat(opts.slice(1)), validIds[prevTop] ? prevTop : "all");
       }
     }
 

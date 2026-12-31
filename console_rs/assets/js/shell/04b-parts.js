@@ -103,7 +103,9 @@
         unavailable: [tx("아직 측정되지 않았습니다", "Not measured yet"), ""],
         error: [tx("불러오지 못했습니다", "Could not load this"), tx("잠시 후 다시 시도해 주세요.", "Please try again in a moment.")],
       }[kind] || ["", ""];
-      const box = el("div", `fp-state is-${kind}`, el("strong", "", clean(title) || known[0]));
+      // A reason why it could not be read is a failure, whatever the caller calls it.
+      const failed = kind === "unavailable" && /못했습니다|않았습니다\. 잠시|연결할 수 없|멈췄습니다|could not|did not answer|cannot be reached|too long/i.test(clean(text));
+      const box = el("div", `fp-state is-${kind}`, el("strong", "", clean(title) || (failed ? tx("불러오지 못했습니다", "Could not load this") : known[0])));
       const more = clean(text) || known[1];
       if (more) box.append(el("p", "", more));
       if (typeof onRetry === "function") box.append(button({ label: tx("다시 시도", "Try again"), onClick: onRetry }));
@@ -351,8 +353,9 @@
       const opens = typeof onOpen === "function";
       const node = el(opens ? "button" : safe ? "a" : "div", `fp-figure${alert ? " is-alert" : ""}`, el("span", "fp-figure-label", clean(label)));
       const number = typeof value === "number" ? (Number.isFinite(value) ? value.toLocaleString() : "") : clean(value);
-      const val = el("strong", `fp-figure-value${number ? "" : " is-unmeasured"}`, number || tx("미측정", "Not measured"));
-      if (number && clean(unit)) val.append(el("small", "", clean(unit)));
+      const val = el("strong", `fp-figure-value${number ? "" : " is-unmeasured"}`, number === "…" ? "" : number || tx("미측정", "Not measured"));
+      if (number === "…") { const wait = el("span", "", tx("불러오는 중", "Loading")); wait.dataset.wait = ""; val.append(wait); }
+      if (number && number !== "…" && clean(unit)) val.append(el("small", "", clean(unit)));
       node.append(val);
       if (clean(note)) node.append(el("span", "fp-figure-note", clean(note)));
       if (opens) {
@@ -775,9 +778,6 @@
         const memo = !isOpen() ? captureFocusReturn(trigger instanceof Element ? trigger : null) : lastDrawerTrigger;
         openDrawerFrom(seed, { userGesture: fromUser });
         lastDrawerTrigger = memo;
-        // The older drawer of a page writes the number of its incident here.
-        const note = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
-        if (note) note.textContent = "상세 내용";
         const ask = document.getElementById("fdaiDrawerAskChat");
         if (ask) {
           if (clean(opts.ask)) ask.dataset.askPrompt = clean(opts.ask);
@@ -914,7 +914,7 @@
       return { open, isOpen, close, closeThen, onLink, syncLink, bindRow, freshen };
     })();
 
-    return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, where, state, loading, failure, fetchJson, drawer };
+    return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, where, state, loading, failure, fetchJson, runBusy, drawer };
   })();
   window.FdaiParts = FdaiParts;
   // </fdai-parts>

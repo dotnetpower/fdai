@@ -50,7 +50,7 @@
                   <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slSimRunBtn" data-action-surface="none">계산하기</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimResetDefaultsBtn" data-action-surface="none">기본값으로</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimCopyJsonBtn" data-action-surface="copy" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">결과 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimChecklistBtn" data-action-surface="none" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">점검 항목에 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimChecklistBtn" data-action-surface="none" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">체크리스트에 추가</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimCopyProposalBtn" data-action-surface="copy" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">승인 초안 복사</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimAskChatBtn" data-action-surface="chat" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">결과 질문하기</button>
                   <span class="sl-sim-validation" id="slSimValidationMsg" role="status" aria-live="polite" hidden></span>
@@ -95,7 +95,7 @@
               <div class="card-head">
                 <div>
                   <h3 class="card-title">저장된 점검 결과</h3>
-                  <p class="card-desc" id="slTwinRevisionPill">불러오는 중입니다.</p>
+                  <p class="card-desc" id="slTwinRevisionPill"><span data-wait>불러오는 중</span></p>
                 </div>
                 <div class="toolbar-inline">
                   <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slTwinActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
@@ -120,7 +120,7 @@
                 <table class="cs-table" id="slTwinPrTable" aria-label="저장된 점검 결과">
                   <thead><tr><th scope="col" data-sortable="text" aria-sort="none">점검 항목</th><th scope="col" data-sortable="text" aria-sort="none">결과</th><th scope="col" data-sortable="text" aria-sort="none">적용 방식</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">찾은 항목</th><th scope="col" data-sortable="text" aria-sort="none">평가 시각</th></tr></thead>
                   <tbody>
-                    <tr><td colspan="5" class="cell-muted">불러오는 중입니다.</td></tr>
+                    <tr><td colspan="5" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                   </tbody>
                 </table>
                 <div class="cs-empty-state fdai-empty-elegant" id="slTwinEmpty" hidden>
@@ -134,7 +134,7 @@
                 </div>
                 <div class="sl-table-more-bar" id="slTwinMoreBar" hidden>
                   <span id="slTwinMoreText"></span>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slTwinMoreBtn" data-action-surface="menu">더보기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slTwinMoreBtn" data-action-surface="menu">더 보기</button>
                 </div>
               </div>
             </section>

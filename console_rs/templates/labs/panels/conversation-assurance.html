@@ -20,7 +20,7 @@
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvFailFirstBtn" data-action-surface="none" aria-pressed="false">실패부터 보기</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">열 고르기</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvChecklistBtn" data-action-surface="none">점검 항목에 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvChecklistBtn" data-action-surface="none">체크리스트에 추가</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvPrintBtn" data-action-surface="none">인쇄</button>
                 </div>
               </div>
@@ -43,7 +43,7 @@
                 <table class="cs-table" id="slConvTable" aria-label="최근 답변 기록">
                   <thead><tr><th scope="col" data-sortable="text" aria-sort="none">기록</th><th scope="col" data-sortable="text" aria-sort="none">기록 시각</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">사용량</th><th scope="col" data-sortable="text" aria-sort="none">품질 평가</th></tr></thead>
                   <tbody>
-                    <tr><td colspan="4" class="cell-muted">불러오는 중입니다.</td></tr>
+                    <tr><td colspan="4" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                   </tbody>
                 </table>
                 <div class="cs-empty-state fdai-empty-elegant" id="slConvEmpty" hidden>
@@ -57,7 +57,7 @@
                 </div>
                 <div class="sl-table-more-bar" id="slConvMoreBar" hidden>
                   <span id="slConvMoreText"></span>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvMoreBtn" data-action-surface="menu">더보기</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvMoreBtn" data-action-surface="menu">더 보기</button>
                 </div>
               </div>
             </section>
@@ -72,7 +72,7 @@
                 <table class="cs-table" id="slConvAgentTable" aria-label="모델별 호출">
                   <thead id="slConvAgentHead"><tr><th scope="col">한 일</th><th scope="col">모델</th><th scope="col">적용 방식</th><th scope="col" class="sl-table-num">호출 수</th><th scope="col" class="sl-table-num">평균 입력 토큰</th><th scope="col" class="sl-table-num">평균 출력 토큰</th><th scope="col" class="sl-table-num">총 토큰</th></tr></thead>
                   <tbody>
-                    <tr><td colspan="7" class="cell-muted">불러오는 중입니다.</td></tr>
+                    <tr><td colspan="7" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                   </tbody>
                 </table>
               </div>

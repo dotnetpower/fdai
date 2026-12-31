@@ -19,7 +19,7 @@
                 <div class="toolbar-inline">
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slForecastMetricsColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">열 고르기</button>
                   <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slForecastMetricsCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slForecastChecklistBtn" data-action-surface="none">점검 항목에 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slForecastChecklistBtn" data-action-surface="none">체크리스트에 추가</button>
                 </div>
               </div>
               <div class="fp-split sl-fc-split">
@@ -42,7 +42,7 @@
                   <text x="62" y="108" text-anchor="end">50%</text>
                   <text x="62" y="192" text-anchor="end">0%</text>
                 </svg>
-                  <div class="hm-readout" id="slCalReadout">불러오는 중입니다.</div>
+                  <div class="hm-readout" id="slCalReadout"><span data-wait>불러오는 중</span></div>
                 </div>
                 <div>
                   <div class="toolbar-inline sl-fc-filter-bar" role="group" aria-label="진단 방식 거르기">
@@ -65,7 +65,7 @@
                         </tr>
                       </thead>
                       <tbody>
-                        <tr><td colspan="6" class="cell-muted">불러오는 중입니다.</td></tr>
+                        <tr><td colspan="6" class="cell-muted"><span data-wait="rows">불러오는 중</span></td></tr>
                       </tbody>
                     </table>
                   </div>
@@ -109,7 +109,7 @@
                 </div>
               </div>
               <div class="sl-ratio-list" id="slForecastOutcomeList">
-                <div class="sl-unmeasured-note">불러오는 중입니다.</div>
+                <div class="sl-unmeasured-note"><span data-wait>불러오는 중</span></div>
               </div>
             </section>
           </section>

@@ -89,7 +89,7 @@
     }
     const diagRefreshBtn = document.getElementById("slDiagRefreshBtn");
     diagRefreshBtn?.addEventListener("click", () => runWithSubmitLock(diagRefreshBtn, async () => {
-      const origLabel = diagRefreshBtn.textContent || "지금 다시 진단 ↻";
+      const origLabel = diagRefreshBtn.textContent || "지금 다시 진단";
       diagRefreshBtn.textContent = "진단 중...";
       try {
         await refreshDiagnosticsProbe(false);

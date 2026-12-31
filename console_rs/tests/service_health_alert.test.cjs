@@ -63,7 +63,7 @@ test("the drawer lists subscriptions and resources, and says what Azure did not 
   assert.equal(none.targets[0].ref, "scope-0123456789abcdef");
   assert.match(none.sections[0].text, /알려 주지 않았습니다/);
   assert.match(affected({ affected: { ...base, resource_state: "restricted" } }).sections[0].text, /별도 권한/);
-  assert.match(affected({ affected: { ...base, resource_state: "unread" } }).sections[0].text, /읽지 못했습니다/);
+  assert.match(affected({ affected: { ...base, resource_state: "unread" } }).sections[0].text, /불러오지 못했습니다/);
   const listed = affected({ affected: { ...base, event_type: "PlannedMaintenance", resource_state: "listed", resource_count: 4, outside_count: 2, ended_subscriptions: ["scope-fedcba9876543210"],
     resources: [{ ref: REF, done: false, start: "2999-01-02T07:05:00Z", end: "2999-01-02T08:05:00Z" }, { ref: `${REF}2`, done: true }] } });
   assert.equal(listed.sections[0].count, "4개");

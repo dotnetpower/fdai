@@ -336,7 +336,7 @@
         setTraceFigure("evRcaStatRate", evTx(fmtNum(n) + "건", fmtNum(n)), all.length ? evTx("전체의 " + Math.round((n / all.length) * 100) + "%", Math.round((n / all.length) * 100) + "% of all") : "");
       } else {
         ["evRcaStatDone", "evRcaStatRate"].forEach(function (id) {
-          setTraceFigure(id, status === "not-measured" ? evTx("확인 안 됨", "Unknown") : "-", status === "not-measured" ? evTx("서버에 연결할 수 없음", "The server cannot be reached") : evTx("불러오는 중", "Loading"));
+          setTraceFigure(id, status === "not-measured" ? evTx("미측정", "Not measured") : "-", status === "not-measured" ? "" : evTx("불러오는 중", "Loading"));
         });
       }
       if (!c) {

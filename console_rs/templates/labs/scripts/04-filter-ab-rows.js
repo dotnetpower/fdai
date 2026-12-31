@@ -576,7 +576,7 @@
         if (idx === 0) tr.classList.add("sl-row-selected");
 
         const tdId = makeCell(displayLbl, "cell-strong");
-        const tdTime = makeCell(c.recorded_at ? labFormatTimestamp(c.recorded_at) : "기록 없음", c.recorded_at ? "" : "cell-muted");
+        const tdTime = makeCell(c.recorded_at ? window.fdaiTime.short(c.recorded_at) : "기록 없음", c.recorded_at ? "" : "cell-muted");
         const tdScore = makeCell(c.score_text || "-", "sl-num-cell");
         const tdVerdict = document.createElement("td");
         tdVerdict.appendChild(makeInlineStatusSpan(c.verdict_tone || "tone-neutral", c.verdict_badge || "평가 전"));

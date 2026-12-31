@@ -86,23 +86,10 @@
     const lastHydratedAt = {};
     const pendingPanelRender = new Set();
 
-    function setApiErrorBanner(visible, title, desc) {
-      const banner = document.getElementById("slApiErrorBanner");
-      if (!banner) return;
-      if (!visible) {
-        banner.hidden = true;
-        return;
-      }
-      setTxt("slApiErrorTitle", title || "기록을 불러오지 못했습니다");
-      setTxt("slApiErrorDesc", desc || "로컬 관측 저장소 연결을 확인한 뒤 다시 시도하세요.");
-      banner.hidden = false;
-    }
-
-    document.getElementById("slApiRetryBtn")?.addEventListener("click", (ev) => {
+    function setApiErrorBanner(visible, text) {
       const pid = getActivePanelId();
-      setApiErrorBanner(false);
-      refreshLabPanelWithFeedback(ev.currentTarget, pid);
-    });
+      window.fdaiPageProblem(pid, visible ? text || window.fdaiTrouble() : "");
+    }
 
     function isReducedMotionActive() {
       return document.documentElement.getAttribute("data-reduced-motion") === "true"
@@ -115,9 +102,8 @@
       const ageSec = Math.floor((Date.now() - lastLiveSyncMs) / 1000);
       const syncBtn = document.getElementById("slLiveSyncNowBtn");
       if (ageSec >= 45) {
-        const badge = document.getElementById("slLivePulseBadge");
         const bar = document.getElementById("slLiveBoundaryBar");
-        if (badge) setBadge(badge, "tone-sre", "동기화 지연 (Stale)");
+        window.fdaiPageState("slLiveStatusBadge", "late", window.FdaiParts.tx("새로고침을 누르면 바로 다시 읽습니다.", "Press refresh to read again now."));
         if (bar) bar.setAttribute("data-pulse-status", "stale");
         setTxt("slLivePulseText", `마지막 동기화 후 ${ageSec}초 경과 · 우측 버튼으로 즉시 갱신`);
         if (syncBtn) syncBtn.hidden = false;
@@ -162,10 +148,9 @@
 
     window.addEventListener("offline", () => {
       abortPendingLabRequests();
-      const badge = document.getElementById("slLivePulseBadge");
       const bar = document.getElementById("slLiveBoundaryBar");
       const syncBtn = document.getElementById("slLiveSyncNowBtn");
-      if (badge) setBadge(badge, "tone-sre", "연결 재시도 대기");
+      window.fdaiPageState("slLiveStatusBadge", "retry", "");
       if (bar) bar.setAttribute("data-pulse-status", "offline");
       setTxt("slLivePulseText", "네트워크 연결이 끊어졌습니다 · 복구 시 자동 재동기화됩니다.");
       if (syncBtn) syncBtn.hidden = false;
@@ -208,10 +193,6 @@
       if (labsAutoRefreshTimerId !== null) {
         labClearInterval(labsAutoRefreshTimerId);
         labsAutoRefreshTimerId = null;
-      }
-      if (typeof toastTimer === "number" || toastTimer) {
-        window.clearTimeout(toastTimer);
-        toastTimer = null;
       }
       labClearAllIntervals();
       abortPendingLabRequests();
@@ -370,21 +351,21 @@
             : (pid === "assurance-twin" && isOptionalSourceMissing
               ? "아직 수집된 사전 검증 기록이 없습니다. 위 시뮬레이터로 변경 영향을 바로 점검할 수 있습니다."
               : (reasonCode === "upstream_unreachable" || /operator-service|offline|unreachable/i.test(rawReason)
-                ? "운영 API 미연결"
+                ? window.fdaiTrouble()
                 : (/unauthenticated|unauthorized|401|403/i.test(rawReason)
-                  ? "운영 API 인증 필요"
+                  ? window.fdaiTrouble({ status: 401 })
                   : (/timeout|timed out/i.test(rawReason)
-                    ? "운영 API 응답 시간 초과"
+                    ? window.fdaiTrouble({ timedOut: true })
                     : (rawReason && !/[A-Za-z]{4,}/.test(rawReason) ? rawReason : "아직 모은 기록이 없습니다")))));
           if (isDbDown) {
-            setApiErrorBanner(true, "로컬 관측 데이터베이스 연결 끊김", "로컬 관측 저장소 연결이 복구되면 [다시 시도]를 누르세요.");
+            setApiErrorBanner(true);
             updateLastProbeReltime(new Date().toISOString(), false);
           } else {
             setApiErrorBanner(false);
             updateLastProbeReltime(new Date().toISOString(), true);
           }
-          const nmScopeLabel = scope === "lab-sandbox" ? "읽기 전용" : scope;
-          setBadge(badge, "tone-neutral", `Live · 데이터 없음 (${nmScopeLabel})`);
+          if (isDbDown) window.fdaiPageState(badge, "off");
+          else setBadge(badge, "tone-neutral", window.FdaiParts.tx("아직 데이터 없음", "No data yet"));
           badge.setAttribute("data-ut-val", "미측정");
           badge.setAttribute("data-ut-body", reasonMsg);
           badge.setAttribute("data-ut-meta", `사유 코드: ${reasonCode}`);
@@ -400,19 +381,15 @@
         }
       } else {
         updateLastProbeReltime(new Date().toISOString(), false);
-        setApiErrorBanner(
-          true,
-          res && res.timedOut ? "기록을 불러오는 데 8초가 넘게 걸려 멈췄습니다" : "기록을 불러오지 못했습니다",
-          "값을 모르는 항목은 미측정으로 표시합니다. [다시 시도]를 누르세요."
-        );
-        setBadge(badge, "tone-neutral", "Live: 미측정");
+        setApiErrorBanner(true, window.fdaiTrouble(res));
+        window.fdaiPageState(badge, "off");
         badge.setAttribute("data-ut-val", "미측정");
         badge.setAttribute("data-ut-body", "기록을 받지 못해 미측정으로 표시합니다.");
         badge.setAttribute("data-ut-meta", `요청 경로: ${url}`);
         badge.setAttribute("data-ut-tone", "neutral");
         delete lastHydratedDigest[`${pid}::${querySuffix || ""}`];
         if (typeof LIVE_EMPTY_RENDERERS[pid] === "function") {
-          LIVE_EMPTY_RENDERERS[pid]("기록을 불러오지 못했습니다");
+          LIVE_EMPTY_RENDERERS[pid](window.fdaiTrouble(res));
         }
         if (activeSection) activeSection.setAttribute("data-live-hydrated", "not-measured");
         badge.setAttribute("data-hydrated-panel", pid);
@@ -537,8 +514,7 @@
         btn.textContent = origTxt;
       }
     }
-    document.getElementById("slLabsRefreshBtn")?.addEventListener("click", (ev) =>
-      refreshLabPanelWithFeedback(ev.currentTarget, getActivePanelId()));
+    window.fdaiPageRefresh = () => probePanelApi(getActivePanelId(), buildActiveLabQuery(getActivePanelId()), { force: true });
     document.getElementById("slTwinReloadBtn")?.addEventListener("click", (ev) =>
       refreshLabPanelWithFeedback(ev.currentTarget, "assurance-twin"));
 

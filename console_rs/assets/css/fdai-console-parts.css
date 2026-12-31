@@ -191,7 +191,6 @@ html[data-first-read] .fp-figure-value.is-unmeasured { width: 72px; height: 22px
 .fp-state > strong { color: var(--cs-text); font-size: var(--fp-text-row); font-weight: 600; }
 .fp-state > p { margin: 0; color: var(--cs-text-soft); word-break: keep-all; overflow-wrap: anywhere; }
 .fp-state > .cs-btn { margin-top: 6px; }
-.fp-state.is-error > strong { color: var(--sig-sec-text); }
 .fp-loading { display: grid; padding: 0 var(--fp-pad-x) 10px; }
 .fp-loading > span { display: grid; align-content: center; gap: 8px; min-height: 44px; border-top: 1px solid var(--cs-hairline-soft); }
 .fp-loading > span > i { height: 10px; border-radius: 4px; }
@@ -289,7 +288,7 @@ body:has(.panel-view.is-active .fp-canvas) #fdaiDrawerBackdrop > .drawer-panel {
 /* </fdai-parts> */
 
 /* Says what was done and takes it back. It stays above the drawer. */
-.fp-undo { position: fixed; bottom: 26px; left: 50%; z-index: 1200; display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 32px); padding: 8px 10px 8px 18px; border-radius: 10px; transform: translateX(-50%); background: var(--cs-text); color: var(--cs-card); font-size: var(--fp-text-row); box-shadow: var(--cs-shadow); }
+.fp-undo { position: fixed; bottom: 26px; left: 50%; z-index: 1200; display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 32px); padding: 8px 10px 8px 18px; border-radius: 8px; transform: translateX(-50%); background: var(--cs-text); color: var(--cs-card); font-size: var(--fp-text-row); box-shadow: var(--cs-shadow); }
 .fp-undo button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--cs-card) 18%, transparent); color: inherit; font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; }
 .fp-undo button:hover { background: color-mix(in srgb, var(--cs-card) 28%, transparent); }
 .fp-undo button:focus-visible { outline: 2px solid var(--cs-card); outline-offset: 2px; }

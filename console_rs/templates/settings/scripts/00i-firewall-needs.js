@@ -60,7 +60,7 @@
           results.set(f.id, await res.json());
           redraw();
         } catch (e) {
-          status.textContent = ["401", "403"].includes(e.message) ? t("이 확인을 실행할 권한이 없습니다.", "You may not run this check.") : t("확인하지 못했습니다. 잠시 뒤 다시 하세요.", "The check did not run. Try again in a moment.");
+          status.textContent = ["401", "403"].includes(e.message) ? t("이 확인을 실행할 권한이 없습니다.", "You may not run this check.") : t("확인하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The check did not run. Try again in a moment.");
           check.disabled = false;
         }
       },

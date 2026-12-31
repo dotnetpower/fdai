@@ -165,7 +165,7 @@
       const sec = site.security_headers || {};
       const found = Array.isArray(site.findings) ? site.findings : [];
       const shot = site.capture_state === "captured" && site.screenshot_api_url;
-      const LEVEL = { critical: ["긴급", "Critical", "sec"], high: ["높음", "High", "sec"], medium: ["중간", "Medium", "sre"], low: ["낮음", "Low", "neutral"] };
+      const LEVEL = { critical: ["긴급", "Critical", "sec"], high: ["높음", "High", "sec"], medium: ["보통", "Medium", "sre"], low: ["낮음", "Low", "neutral"] };
       return rpOpen({
         title: words.name(site),
         badge: words.badge(site),

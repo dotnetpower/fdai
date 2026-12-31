@@ -106,6 +106,39 @@ The first eight come from the user's own requests.
 - Read a finished screen of the same area before you start.
 - Change the shared files only when every screen needs it, and then check several screens.
 
+### One Look
+
+Screens differ in what they show and not in how they show it. `fdai-console-standard.css` draws the look, and
+two checks fail when a screen leaves it.
+
+| Part | On every screen |
+|------|-----------------|
+| Page header | title left; then status badge, subscription, "새로고침", "이 화면 질문하기" (settings adds "닫기") |
+| Page tabs | `.fp-tabs`: the parts of one screen, underlined. Chips filter a list; a segment (`.seg-group`) switches the drawing |
+| Controls | buttons, fields and selects 32 px high, 13 px text; 28 px in a table row; 44 px on a phone |
+| Corners | card 8, control 6, badge 4, floating window 12: `--cs-radius`, `--cs-radius-sm`, `--cs-radius-badge` |
+| Text | only the six sizes `--fp-text-*`; never a literal size |
+| Badge | a soft tint, without border and dot |
+| Severity | 긴급, 높음, 보통, 낮음, also in chat, mail and Excel |
+| Time | `window.fdaiTime`: `short` in lists, `exact` in drawers and tooltips, `ago` for ages. Lists have no seconds |
+| Waiting | `<span data-wait>` for a value, `<span data-wait="rows">` for a list, `FdaiParts.loading` in scripts. No words |
+| Failure | `window.fdaiPageProblem(panel, window.fdaiTrouble(res))` above the screen, or `FdaiParts.failure` in its place. No status codes and no part names of the server |
+| Connection | `window.fdaiPageState(badge, state)`: 실시간, 연결 확인 중, 일부만 연결됨, 갱신 지연, 다시 연결 중, 연결 안 됨 |
+| After an action | `window.fdaiToast("저장했습니다.")`, a full sentence. No own box |
+| Tabs by keyboard | `role=tablist` with `role=tab`; `04h-tab-keys.js` does the keys, the focus and the single Tab stop |
+| Drawer head | the same markup in each page: title, state below it, pin, link, close. `one_look.test.cjs` compares it |
+| Buttons | "내보내기" makes a file of a list, "내려받기" gets an existing file, "열 고르기", "더 보기", "체크리스트에 추가" |
+
+- The header refresh reads the visible screen again through `window.fdaiPageRefresh`. A screen has no second one.
+- A text or button that must keep a size of its own (a drawing, a map) stands inside `[data-own-size]`. A raw
+  value of a log or a file stands inside `[data-raw]`.
+- `node --test console_rs/tests/look_scale.test.cjs console_rs/tests/screen_words.test.cjs
+  console_rs/tests/one_look.test.cjs` reads the files.
+  `node console_rs/tests/look_scale.cjs --fix` and `node console_rs/tests/screen_words.cjs --fix` correct sizes and
+  names by themselves, also after a merge.
+- `node console_rs/tests/screen_standard_browser.check.cjs` opens every screen, with answers and without, and
+  measures the rest. `check_screen.cjs` runs it for one screen.
+
 ### Detail Drawer
 
 A drawer explains one item of a list. It is not the place for the main work of a "Make" screen.

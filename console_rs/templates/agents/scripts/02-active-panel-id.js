@@ -349,16 +349,7 @@
 
     function formatRelativeAgeKo(tsInput) {
       const ms = typeof tsInput === "number" ? tsInput : parseEventEpochMs(tsInput);
-      if (ms == null || ms <= 0) return "";
-      const diffSec = Math.max(0, Math.round((Date.now() - ms) / 1000));
-      if (diffSec < 60) return "방금 전";
-      const diffMin = Math.floor(diffSec / 60);
-      if (diffMin < 60) return `${diffMin}분 전`;
-      const diffHr = Math.floor(diffMin / 60);
-      if (diffHr < 24) return `${diffHr}시간 전`;
-      const diffDay = Math.floor(diffHr / 24);
-      if (diffDay === 1) return "어제";
-      return `${diffDay}일 전`;
+      return ms > 0 ? window.fdaiTime.ago(ms) : "";
     }
 
     function getAgentAuthoritySummary(a) {
@@ -474,21 +465,7 @@
       }
     }
 
-    function showLocalToast(msg) {
-      let el = document.getElementById("fdaiToast");
-      if (!el) {
-        el = document.createElement("div");
-        el.id = "fdaiToast";
-        el.className = "fdai-toast";
-        el.setAttribute("role", "status");
-        el.setAttribute("aria-live", "polite");
-        document.body.appendChild(el);
-      }
-      el.textContent = i18nText(msg);
-      el.hidden = false;
-      window.clearTimeout(window.__agToastTimer);
-      window.__agToastTimer = window.setTimeout(() => { el.hidden = true; }, 2600);
-    }
+    function showLocalToast(msg) { window.fdaiToast?.(msg); }
 
     function flashButtonFeedback(btn, okText = "복사됨 ✓", durationMs = 1800) {
       if (!(btn instanceof HTMLElement)) return;
@@ -542,7 +519,7 @@
         return false;
       }
       if (triggerBtn) flashButtonFeedback(triggerBtn, "복사됨 ✓", 1800);
-      showLocalToast(`${label} 복사 완료`);
+      showLocalToast(`복사했습니다: ${label}`);
       return true;
     }
 

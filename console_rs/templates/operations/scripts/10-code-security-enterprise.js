@@ -155,7 +155,7 @@
     };
     /** Why the parts below the finding list have nothing to show yet, or null when they were read. */
     function csEntWaiting() {
-      if (csUnreadReason) return opsUnreadState("code-security", opsTx("코드 보안 기록을 읽지 못했습니다", "The records could not be read"));
+      if (csUnreadReason) return opsUnreadState("code-security", opsTx("코드 보안 기록을 불러오지 못했습니다", "The records could not be read"));
       return csIsRead() ? null : window.FdaiParts.loading(4, opsTx("기록을 읽는 중", "Reading the records"));
     }
 
@@ -226,7 +226,7 @@
         }
         return answer?.data || {};
       } catch (_) {
-        showToast(csEntT("서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.", "The server did not answer. Try again in a moment."));
+        showToast(csEntT("서버에 닿지 못했습니다. 잠시 후 다시 시도해 주세요.", "The server did not answer. Try again in a moment."));
         return null;
       } finally {
         if (btn) {
@@ -776,7 +776,7 @@
       );
       const cal = paths?.calibration;
       if (!cal) {
-        box.replaceChildren(window.FdaiParts.state("unavailable", { title: opsTx("분석 엔진 기록을 읽지 못했습니다", "The engine records could not be read"), onRetry: loadCsEngine }), links);
+        box.replaceChildren(window.FdaiParts.state("unavailable", { title: opsTx("분석 엔진 기록을 불러오지 못했습니다", "The engine records could not be read"), onRetry: loadCsEngine }), links);
         return;
       }
       const n = (v) => Number(v || 0).toLocaleString();
@@ -838,7 +838,7 @@
         }
         await refreshCodeSecurityLive();
       } catch (_) {
-        showToast(csEntT("서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.", "The server did not answer. Try again in a moment."));
+        showToast(csEntT("서버에 닿지 못했습니다. 잠시 후 다시 시도해 주세요.", "The server did not answer. Try again in a moment."));
       } finally {
         if (triggerBtn) triggerBtn.disabled = false;
       }
@@ -893,7 +893,7 @@
       const day = (v) => opsTx(`${v}일`, `${v} days`);
       document.getElementById("csPolicyFacts").replaceChildren(waiting() || csFactList([
         [opsTx("이 규칙에 걸리는 지금 이슈", "Findings that match this rule now"), `${csCount(now)}${now ? (enforce ? opsTx(" · 새 PR에 들어오면 막힘", ", blocked in a new PR") : opsTx(" · 막지 않고 알려 주기만 함", ", reported but not blocked")) : ""}`],
-        [opsTx("권장 조치 기한", "Fix within"), opsTx(`치명 ${day(pol.sla_p0_days ?? 3)} · 높음 ${day(pol.sla_p1_days ?? 14)} · 보통 ${day(pol.sla_p2_days ?? 30)} · 낮음 ${day(pol.sla_p3_days ?? 90)}`, `Critical ${day(pol.sla_p0_days ?? 3)}, high ${day(pol.sla_p1_days ?? 14)}, medium ${day(pol.sla_p2_days ?? 30)}, low ${day(pol.sla_p3_days ?? 90)}`)],
+        [opsTx("권장 조치 기한", "Fix within"), opsTx(`긴급 ${day(pol.sla_p0_days ?? 3)} · 높음 ${day(pol.sla_p1_days ?? 14)} · 보통 ${day(pol.sla_p2_days ?? 30)} · 낮음 ${day(pol.sla_p3_days ?? 90)}`, `Critical ${day(pol.sla_p0_days ?? 3)}, high ${day(pol.sla_p1_days ?? 14)}, medium ${day(pol.sla_p2_days ?? 30)}, low ${day(pol.sla_p3_days ?? 90)}`)],
         [opsTx("위험을 받아들이기로 한 이슈", "Findings with accepted risk"), `${csCount(sla.suppressed_count)}${sla.expiring_soon_7d ? opsTx(` · 7일 안에 끝나는 것 ${sla.expiring_soon_7d}건`, `, ${sla.expiring_soon_7d} end within 7 days`) : ""}${sla.expired_reopened_count ? opsTx(` · 기한이 끝나 다시 열린 것 ${sla.expired_reopened_count}건`, `, ${sla.expired_reopened_count} reopened`) : ""}`],
         [opsTx("외부 코딩 도구로 보내기", "Sending to outside coding tools"), send.approved_providers?.length ? opsTx(`허용: ${send.approved_providers.join(", ")}`, `Allowed: ${send.approved_providers.join(", ")}`) : opsTx("막힘 (허용한 도구 없음)", "Blocked, no tool is allowed")],
         [opsTx("금지 라이선스", "Forbidden licenses"), Array.isArray(pol.forbidden_licenses) && pol.forbidden_licenses.length ? pol.forbidden_licenses.join(", ") : opsTx("없음", "None")],
@@ -966,7 +966,7 @@
           if (res.ok) return answer?.data || {};
           showToast(csEntRiskApprovalError(answer?.error, answer?.message || failed));
         } catch (_) {
-          showToast(csEntT("서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.", "The server did not answer. Try again in a moment."));
+          showToast(csEntT("서버에 닿지 못했습니다. 잠시 후 다시 시도해 주세요.", "The server did not answer. Try again in a moment."));
         } finally {
           btn.disabled = false;
         }

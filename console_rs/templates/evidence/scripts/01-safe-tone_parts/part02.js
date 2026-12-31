@@ -161,7 +161,7 @@
         showToast(msg);
         return true;
       } catch (err) {
-        showToast("파일 다운로드에 실패했습니다: " + (err && err.message ? err.message : "브라우저 제한"));
+        showToast("파일 내려받기에 실패했습니다: " + (err && err.message ? err.message : "브라우저 제한"));
         return false;
       }
     }
@@ -479,16 +479,14 @@
       function fmtPdfDateTime(iso, withSeconds) {
         var dt = parseIsoDateSafe(iso);
         if (!dt) return iso ? String(iso) : "미측정";
-        var pad = function (n) { return String(n).padStart(2, "0"); };
-        var dStr = dt.getFullYear() + "." + pad(dt.getMonth() + 1) + "." + pad(dt.getDate());
-        var tStr = pad(dt.getHours()) + ":" + pad(dt.getMinutes()) + (withSeconds ? (":" + pad(dt.getSeconds())) : "");
-        return dStr + " " + tStr + " KST";
+        var p = formatKstParts(dt);
+        return p.year + "." + p.month + "." + p.day + " " + p.hour + ":" + p.minute + (withSeconds ? ":" + p.second : "") + " " + getActiveEvidenceTz();
       }
       function fmtPdfDateShort(iso) {
         var dt = parseIsoDateSafe(iso);
         if (!dt) return iso ? String(iso) : "-";
-        var pad = function (n) { return String(n).padStart(2, "0"); };
-        return dt.getFullYear() + "." + pad(dt.getMonth() + 1) + "." + pad(dt.getDate()) + " " + pad(dt.getHours()) + ":" + pad(dt.getMinutes());
+        var p = formatKstParts(dt);
+        return p.year + "." + p.month + "." + p.day + " " + p.hour + ":" + p.minute;
       }
       function fmtInlineNumbersKo(text) {
         return String(text == null ? "" : text).replace(/(^|[^\w#.-])(\d{4,})(?=(?:개|건|회|명|원|초|분|시간|%|\s*\/|\s|$|[^\dA-Za-z]))/g, function (full, pre, digits) {

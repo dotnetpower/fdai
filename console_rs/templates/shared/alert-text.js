@@ -158,7 +158,7 @@
     };
     /** Names of the other required checks, for alerts that recorded no operation. */
     const OPS_MONITOR_NAME_TEXT = {
-      "al-01": ["게시 프로필 다운로드", "Publish profile download"],
+      "al-01": ["게시 프로필 내려받기", "Publish profile download"],
       "al-02": ["게시 자격 증명 조회", "Publishing credentials listed"],
       "al-03": ["앱 설정 조회", "App settings listed"],
       "al-04": ["Function 호스트 키 조회", "Function host keys listed"],
@@ -388,7 +388,7 @@
       const missing = {
         none: tx("Azure가 영향받는 리소스를 알려 주지 않았습니다. 위의 서비스와 지역을 쓰는 리소스가 있는지 직접 확인하세요.", "Azure did not say which resources are affected. Check whether your resources use the services and regions above."),
         restricted: tx("Azure가 영향받는 리소스를 보여 주지 않았습니다. 보안 공지의 리소스 목록은 별도 권한이 있어야 볼 수 있습니다.", "Azure did not show the affected resources. The list of a security advisory needs an extra Azure role."),
-        unread: tx("영향받는 리소스 목록을 읽지 못했습니다. 다음 점검에서 다시 읽습니다.", "The list of affected resources could not be read. The next check tries again."),
+        unread: tx("영향받는 리소스 목록을 불러오지 못했습니다. 다음 점검에서 다시 읽습니다.", "The list of affected resources could not be read. The next check tries again."),
       }[it.resource_state];
       const note = [
         items.length || outside ? "" : missing,

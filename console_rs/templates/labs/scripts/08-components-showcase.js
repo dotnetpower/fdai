@@ -122,7 +122,7 @@
       primitives: ["핀 고정 헤더", "3열 KPI", "세로 대응 타임라인", "빠른 복사·체크리스트", "영향 리소스", "바로가기"],
       utils: [
         { label: "요약 데이터 복사", log: "장애 #001 요약 JSON 클립보드 복사" },
-        { label: "체크리스트 추가", log: "장애 #001 대응 항목 체크리스트 등록" },
+        { label: "체크리스트에 추가", log: "장애 #001 대응 항목 체크리스트 등록" },
       ],
       title: "복원력 높음 장애 #001",
       badgeTone: "tone-sec",
@@ -348,7 +348,7 @@
       utils: [
         { label: "지문(SHA-256) 복사", log: "감사 레코드 SHA-256 지문 복사 완료" },
         { label: "이전 연결 기록으로 이동", log: "해시 체인 직전 기록(audit:99769) 이동" },
-        { label: "체크리스트 추가", log: "감사 기록 검토 항목 체크리스트 추가" },
+        { label: "체크리스트에 추가", log: "감사 기록 검토 항목 체크리스트에 추가" },
       ],
       timeline: [
         { title: "원천 이벤트 수신 (Huginn)", sub: "policy_bundle.observed", time: "2ms", tone: "live" },
@@ -1874,7 +1874,7 @@
         ov.setAttribute("data-action-surface", "navigate");
         ov.addEventListener("click", (ev) => {
           ev.preventDefault();
-          appendLog(`더보기 클릭: ${secCfg.overflowLabel} (${secCfg.overflowHref})`);
+          appendLog(`더 보기 클릭: ${secCfg.overflowLabel} (${secCfg.overflowHref})`);
         });
         list.appendChild(ov);
       }

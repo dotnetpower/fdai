@@ -1618,6 +1618,7 @@
     "승인 필요": "Approval Required",
     "능동 위협 감지": "Active Threat",
     "치명 노출": "Critical Exposure",
+    "긴급 노출": "Critical Exposure",
     "주의 필요": "Elevated Risk",
     "외부/AzureCloud 노출 진입점에서 핵심 자산(Crown Jewel) 도달 경로 차단":
       "Block Internet or AzureCloud exposure paths reaching Crown Jewel resources",

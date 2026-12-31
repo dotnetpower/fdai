@@ -16,11 +16,7 @@
     return s;
   }
 
-  function showToast(msg) {
-    if (typeof window.fdaiToast === "function") {
-      window.fdaiToast(tr(msg));
-    }
-  }
+  function showToast(msg) { window.fdaiToast?.(msg); }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -389,21 +385,7 @@
 
   /** Clock of a record of today, or its date and clock when it is older. */
   function shortWhen(iso) {
-    const ms = typeof iso === "number" ? iso : Date.parse(String(iso || ""));
-    const clock = shortClock(iso);
-    if (!Number.isFinite(ms)) return clock;
-    const zone = document.documentElement.getAttribute("data-fdai-tz") || "Asia/Seoul";
-    const day = (at) => {
-      try {
-        return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
-      } catch (_e) {
-        return new Date(at).toISOString().slice(0, 10);
-      }
-    };
-    const own = day(ms);
-    const today = day(Date.now());
-    if (own === today) return clock;
-    return `${own.slice(0, 4) === today.slice(0, 4) ? own.slice(5) : own} ${clock.slice(0, 5)}`;
+    return window.fdaiTime.recent(iso) || shortClock(iso);
   }
 
   function shortClock(iso) {
@@ -589,7 +571,7 @@
         state.appendChild(el("span", "wb-item-sub", at ? "마지막 수신" : "아직 받은 데이터 없음"));
         if (at) state.appendChild(el("span", "cell-mono", new Date(at * 1000).toLocaleString()));
         state.appendChild(el("span", "wb-item-sub", "만료"));
-        state.appendChild(el("span", "cell-mono", new Date(active.enrollment.expires_at_epoch_s * 1000).toLocaleDateString()));
+        state.appendChild(el("span", "cell-mono", window.fdaiTime.day(active.enrollment.expires_at_epoch_s * 1000)));
       }
       enrollBtn.textContent = active ? "새 키 발급" : "관측기 등록";
       enrollBtn.disabled = !list.key_configured;

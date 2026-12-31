@@ -60,7 +60,7 @@ fn localize_credential_kind(kind: &str, locale: WorkbookLocale) -> &'static str 
 
 fn build_risk_flags_label(entry: &LogSpSecretTrackingInput, locale: WorkbookLocale) -> String {
     let tier = match entry.risk_tier.trim().to_ascii_lowercase().as_str() {
-        "critical" => locale.pick("Critical", "치명"),
+        "critical" => locale.pick("Critical", "긴급"),
         "high" => locale.pick("Warning", "주의"),
         "medium" => locale.pick("Caution", "경고"),
         _ => locale.pick("Normal", "정상"),

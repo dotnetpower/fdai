@@ -37,7 +37,7 @@
       [/^(AzureMonitorLinuxAgent|AzureMonitorWindowsAgent|AzurePolicyforLinux|AzurePolicyforWindows)$/i, ["Azure 정책이 설치하는 확장과 이름이 같습니다.", "Same name as an extension that Azure Policy installs."]],
     ];
     const selfMade = (g) => (g.apps.size ? tx(SELF_MADE.find(([re]) => re.test(g.extension))?.[1]) : "");
-    const dayTime = (t) => new Date(t).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    const dayTime = (t) => window.fdaiTime.short(t);
     const idsOf = (list) => esc(list.map((a) => a.alert_id).join(" "));
     const ackButton = (list) => `<button type="button" class="sh-ack" data-job="ack" data-ids="${idsOf(list)}">${list.length > 1 ? T(`${num(list.length)}건 확인 처리`, `Mark ${num(list.length)} as checked`) : T("확인 처리", "Mark as checked")}</button>`;
     const KINDS_FIRST = 5, EACH_MOST = 60;

@@ -773,6 +773,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "머지를 막기": "Cannot be merged",
   "규칙 저장": "Save rule",
   "심각한 이슈는 치명 등급, 실제 공격에 쓰이는 취약점, 비밀 값, 금지 라이선스를 말합니다.": "Serious means a critical severity, a vulnerability used in real attacks, a secret or a forbidden license.",
+  "심각한 이슈는 긴급 등급, 실제 공격에 쓰이는 취약점, 비밀 값, 금지 라이선스를 말합니다.": "Serious means a critical severity, a vulnerability used in real attacks, a secret or a forbidden license.",
   "수정 묶음 기록": "Records of fix bundles",
   "수정 묶음 기록 목록": "Records of fix bundles",
   "수정 묶음": "Fix bundle",

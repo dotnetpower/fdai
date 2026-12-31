@@ -216,7 +216,7 @@
           if (!found) throw new Error("gone");
           ovResOpen(found, trigger || document.querySelector("#ovResStage .ov-res-canvas"));
         } catch (_e) {
-          if (run === resMap.picking) window.fdaiShowToast?.(ovResTx(`${data.name(n)}의 상세 정보를 읽지 못했습니다. 다시 눌러 주세요.`, `The details of ${data.name(n)} could not be read. Please click again.`));
+          if (run === resMap.picking) window.fdaiShowToast?.(ovResTx(`${data.name(n)}의 상세 정보를 불러오지 못했습니다. 다시 눌러 주세요.`, `The details of ${data.name(n)} could not be read. Please click again.`));
         }
       }
 

@@ -25,12 +25,12 @@
         core_unsupported: ["지금 버전의 FDAI Core에는 조사 자료가 없습니다", "This version of FDAI Core has no investigation", "FDAI를 업데이트하면 보고서를 만들 수 있습니다.", "Update FDAI to make this report."],
         core_invalid_response: ["조사 자료를 해석하지 못했습니다", "The investigation could not be read", "콘솔과 Core의 버전이 같은지 확인하세요.", "Check that the Console and Core have the same version."],
         period_in_the_future: ["아직 오지 않은 기간입니다", "This period lies ahead", "오늘까지의 날짜를 고르세요.", "Choose days up to today."],
-        report_busy: ["다른 보고서를 만들고 있습니다", "Another report is being made", "잠시 후 다시 시도하세요.", "Try again in a moment."],
+        report_busy: ["다른 보고서를 만들고 있습니다", "Another report is being made", "잠시 후 다시 시도해 주세요.", "Try again in a moment."],
         report_files_differ: ["파일을 내보내지 않았습니다", "The files were not released", "세 파일의 숫자가 서로 다르거나 가려야 할 이름이 남아 있어 멈췄습니다.", "The numbers of the three files differ, or a hidden name was still readable."],
         report_facts_differ: ["조사 자료끼리 서로 맞지 않습니다", "The facts contradict each other", "맞지 않는 자료로는 보고서를 만들지 않습니다.", "No report is made from facts that contradict each other."],
       }[code];
       if (words) return { title: gcTx(words[0], words[1]), text: gcTx(words[2], words[3]) };
-      return status === 401 ? { title: gcTx("로그인이 끝났습니다", "Your sign-in has ended"), text: gcTx("다시 로그인해 주세요.", "Please sign in again.") } : { title: gcTx("보고서를 만들지 못했습니다", "The report could not be made"), text: gcTx("잠시 후 다시 시도하세요.", "Try again in a moment.") };
+      return status === 401 ? { title: gcTx("로그인이 끝났습니다", "Your sign-in has ended"), text: gcTx("다시 로그인해 주세요.", "Please sign in again.") } : { title: gcTx("보고서를 만들지 못했습니다", "The report could not be made"), text: gcTx("잠시 후 다시 시도해 주세요.", "Try again in a moment.") };
     }
     async function oprRefusal(res) {
       const body = await res.json().catch(() => ({}));
@@ -130,7 +130,7 @@
           } } });
           box.checked = opr.subscriptions.has(s.id);
           return gcEl("label", { className: "rp-check" }, box, gcEl("span", null, s.name || s.id));
-        }) : [gcEl("p", { className: "rp-note" }, opr.known ? gcTx("맞는 구독이 없습니다.", "No subscription matches.") : gcTx("구독 이름을 읽지 못했습니다.", "The subscriptions could not be read."))]));
+        }) : [gcEl("p", { className: "rp-note" }, opr.known ? gcTx("맞는 구독이 없습니다.", "No subscription matches.") : gcTx("구독 이름을 불러오지 못했습니다.", "The subscriptions could not be read."))]));
       };
       const head = gcEl("summary", { className: "cs-select rp-pick-head", id: "evOprSubs", "aria-label": gcTx("구독 고르기", "Choose subscriptions") }, oprPickText());
       const all = gcButton(gcTx("전체 구독", "All subscriptions"), () => { opr.subscriptions.clear(); head.textContent = oprPickText(); draw(""); oprSoon(); }, { className: "cs-btn cs-btn-sm" });
@@ -389,7 +389,7 @@
       const focused = document.activeElement?.id;
       document.getElementById("evOprHead")?.replaceChildren(
         gcEl("div", { className: "rp-head-copy" }, gcEl("h2", null, r && !opr.failed ? r.title : gcTx("운영·보안 보고서", "Operations and security report")),
-          gcEl("p", null, ready ? [r.subtitle, opr.subscriptions.size ? oprPickText() : "", r.mark, r.report_id].filter(Boolean).join("  ·  ") : "")),
+          gcEl("p", { "data-raw": "" }, ready ? [r.subtitle, opr.subscriptions.size ? oprPickText() : "", r.mark, r.report_id].filter(Boolean).join("  ·  ") : "")),
         gcEl("div", { className: "rp-head-actions" }, choose, keep, gcEl("div", { className: "rp-files", role: "toolbar", "aria-label": gcTx("보고서 내려받기", "Download the report") }, gcEl("span", { "aria-hidden": "true" }, gcTx("내려받기", "Download")), files)));
       if (/^evOpr(Choose|Keep|-)/.test(focused || "")) document.getElementById(focused)?.focus();
       oprChoosing();

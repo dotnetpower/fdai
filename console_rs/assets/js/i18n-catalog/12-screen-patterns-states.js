@@ -97,6 +97,7 @@
 
     // Incidents
     [/^(비용 거버넌스|복원력|변경 안전|보안|운영) (긴급|치명|높음|보통|낮음|정보) 장애( #\d+)?$/, (_, area, sev, id) => `${tr(area)} incident, ${tr(sev).toLowerCase()}${id || ""}`],
+    [/^(비용 거버넌스|복원력|변경 안전|보안|운영) (긴급|긴급|높음|보통|낮음|정보) 장애( #\d+)?$/, (_, area, sev, id) => `${tr(area)} incident, ${tr(sev).toLowerCase()}${id || ""}`],
     [/^(A[0-4]) · (.+) \((?!승인)(.+)\)$/, (_, level, what, rest) => riskClass(level, what, rest)],
     [/^- 현재 상태: (.+?) \((\S+) · (.+)\)$/, (_, st, code, res) => `- State now: ${tr(st)} (${code}, ${tr(res)})`],
     [/^중지 조건: (.+)$/, (_, what) => `Stop condition: ${tr(what)}`],
@@ -310,6 +311,7 @@
     [/^체크리스트 항목을 기록했습니다: (.+)$/, (_, what) => `Added to the checklist: ${tr(what)}`],
     [/^'(.+)' 보기를 저장했습니다\.$/, (_, what) => `Saved the view '${what}'.`],
     [/^(.+) 컬럼 표시$/, (_, col) => `Show the column ${tr(col)}`],
+    [/^(.+) 열 표시$/, (_, col) => `Show the column ${tr(col)}`],
     [/^(표 데이터|알림 전송 이력|수집기|수집기 상태|배포·초기설정 항목|Azure 권한 그룹|서비스 진단|운영 메모) ([\d,]+)건을 (CSV|JSONL)로 내보냈습니다\.$/,
       (_, w, n, f) => `Exported ${{ "표 데이터": count(n, "table row"), "알림 전송 이력": count(n, "alert delivery", "alert deliveries"), 수집기: count(n, "collector"), "수집기 상태": count(n, "collector state"), "배포·초기설정 항목": count(n, "deployment and setup item"), "Azure 권한 그룹": count(n, "Azure permission group"), "서비스 진단": count(n, "service check"), "운영 메모": count(n, "note") }[w]} as ${f}.`],
     [/^운영 체크리스트에 (.+) 항목 ([\d,]+)건을 추가했습니다\.$/, (_, what, n) => `Added ${items(n)} to the operations checklist: ${tr(what)}.`],

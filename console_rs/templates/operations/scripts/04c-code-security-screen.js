@@ -22,7 +22,7 @@
     const csIsRead = () => hydratedPanels.has("code-security") && !csUnreadReason;
 
     const CS_SEV_TEXT = {
-      all: ["전체", "All"], critical: ["치명", "Critical"], high: ["높음", "High"],
+      all: ["전체", "All"], critical: ["긴급", "Critical"], high: ["높음", "High"],
       medium: ["보통", "Medium"], clear: ["낮음", "Low"], undetermined: ["미판정", "Not rated"],
     };
     const CS_EXP_TEXT = {
@@ -30,7 +30,7 @@
       internal: ["내부망에 배포", "Deployed, internal"], none: ["배포된 곳 못 찾음", "No deployment found"], unknown: ["확인 못 함", "Not checked"],
     };
     const CS_FOCUS_TEXT = {
-      first: ["먼저 고칠 이슈", "Fix first"], high: ["치명 · 높음", "Critical and high"],
+      first: ["먼저 고칠 이슈", "Fix first"], high: ["긴급 · 높음", "Critical and high"],
       secret: ["비밀 값 의심", "Possible secrets"], fixable: ["고친 버전이 나온 이슈", "A fixed version is out"],
     };
     const CS_TOOL_TEXT = {
@@ -49,7 +49,7 @@
 
     function normalizeCsPriority(sev) {
       const s = String(sev || "").toLowerCase();
-      if (s === "critical") return { prio: "P0", cls: "prio-p0", tone: "sec", label: "치명", bucket: "critical" };
+      if (s === "critical") return { prio: "P0", cls: "prio-p0", tone: "sec", label: "긴급", bucket: "critical" };
       if (s === "high") return { prio: "P1", cls: "prio-p1", tone: "sre", label: "높음", bucket: "high" };
       if (s === "medium") return { prio: "P2", cls: "prio-p2", tone: "neutral", label: "보통", bucket: "medium" };
       if (s === "low" || s === "info" || s === "clear") return { prio: "P3", cls: "prio-p3", tone: "live", label: s === "clear" ? "안전" : "낮음", bucket: "clear" };
@@ -574,7 +574,7 @@
                   () => { flashBtnFeedback(btn, "복사됨 ✓", 1800); showToast(`파일 경로를 복사했습니다: ${csPlace(it)}`); },
                   () => showToast(csPlace(it))
                 )),
-                csSmall(opsTx("체크리스트 추가", "Add to checklist"), "none", (btn) => opsAddChecklist(`[코드 보안] ${csTitle(it)} (${csPlace(it)})`, { panel: "code-security", entityId: it.id, severity: it.sev }, btn)),
+                csSmall(opsTx("체크리스트에 추가", "Add to checklist"), "none", (btn) => opsAddChecklist(`[코드 보안] ${csTitle(it)} (${csPlace(it)})`, { panel: "code-security", entityId: it.id, severity: it.sev }, btn)),
                 csSmall(opsTx("같은 심각도만 보기", "Show the same severity"), "none", () => csShowList({ sev: it.sev })),
                 it.ruleId ? csSmall(opsTx("같은 규칙만 보기", "Show the same rule"), "none", () => csShowList({ q: String(it.ruleId) })) : null
               ),
@@ -796,7 +796,7 @@
         csVisibleRows = [];
       };
       const parts = window.FdaiParts;
-      if (csUnreadReason) return blank(opsUnreadState("code-security", opsTx("찾은 이슈를 읽지 못했습니다", "The findings could not be read")));
+      if (csUnreadReason) return blank(opsUnreadState("code-security", opsTx("찾은 이슈를 불러오지 못했습니다", "The findings could not be read")));
       if (!csIsRead()) return blank(parts.loading(6, opsTx("찾은 이슈를 읽는 중", "Reading the findings")));
       const rows = csSorted(csMatching());
       csVisibleRows = rows;

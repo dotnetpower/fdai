@@ -38,10 +38,7 @@
     return ADV_LABELS_KO[key.toLowerCase()] || key.replace(/_/g, " ") || "미지정";
   }
   function advLocalTime(iso) {
-    const d = new Date(String(iso || ""));
-    if (!iso || Number.isNaN(d.getTime())) return "미측정";
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return window.fdaiTime.short(iso) || "미측정";
   }
   /* A date that already passed reads as overdue, never as a negative countdown. */
   function retirementLabel(daysLeft) {
@@ -108,6 +105,7 @@
   }
   // </adv-service-health>
   const currentLang = () => (document.documentElement.lang === "en" ? "en" : "ko");
+  const advIsEn = () => currentLang() === "en";
   // fdai-ignore: fdai-ql/client-dom-sink-unsafe reason=serviceHealthSection escapes every value with esc
   window.addEventListener("fdai:locale-change", () => {
     const el = document.querySelector("[data-adv-service-health]");
@@ -116,21 +114,7 @@
   const fmtUsd = (n) => (n && n > 0 ? "$" + Number(n).toLocaleString("en-US") : "-");
 
   function advShowError(msg) {
-    let host = document.getElementById("advInlineErrorToast");
-    if (!host) {
-      host = document.createElement("div");
-      host.id = "advInlineErrorToast";
-      host.setAttribute("role", "alert");
-      host.setAttribute("aria-live", "assertive");
-      host.style.cssText =
-        "position:fixed;bottom:18px;right:18px;z-index:160;max-width:440px;padding:10px 14px;border:1px solid var(--sig-sec);border-radius:8px;background:var(--cs-card);color:var(--cs-text);box-shadow:var(--cs-shadow-lg);font-size:12.5px;display:flex;gap:10px;align-items:center;justify-content:space-between;";
-      document.body.appendChild(host);
-    }
-    host.hidden = false;
-    host.innerHTML = `<span><strong style="color:var(--sig-sec-text);">불러오지 못했습니다.</strong> ${esc(msg)}</span><button type="button" class="cs-btn cs-btn-sm" id="advErrCloseBtn">닫기</button>`;
-    document.getElementById("advErrCloseBtn")?.addEventListener("click", () => {
-      host.hidden = true;
-    });
+    window.fdaiToast?.(`${currentLang() === "en" ? "Could not load." : "불러오지 못했습니다."} ${window.fdaiV1I18n?.translate?.(String(msg)) || msg}`);
   }
 
   /** The server sends each rule name in Korean and English, so English mode never guesses one. */

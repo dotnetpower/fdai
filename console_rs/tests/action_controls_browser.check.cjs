@@ -308,7 +308,7 @@ async function schedules(browser, origin) {
   const p = await open(browser, origin, fx);
   await says(p, "#actPythonList", "nightly");
   const [first, second] = await p.locator("#actPythonList > li").allInnerTexts();
-  check("a schedule shows its machine, time, task and last request", /예약됨[\s\S]*vm-a[\s\S]*매일 02:30 \(UTC\)[\s\S]*disk-check@1\.0\.0\s[\s\S]*2026-01-02 02:30 UTC/.test(first), first);
+  check("a schedule shows its machine, time, task and last request", /예약됨[\s\S]*vm-a[\s\S]*매일 02:30 \(UTC\)[\s\S]*disk-check@1\.0\.0\s[\s\S]*2026년 1월 2일 11:30/.test(first), first);
   check("the time of saving is not shown as a run", /멈춤[\s\S]*매주 월요일 09:00 \(UTC\)[\s\S]*아직 없음/.test(second), second);
   check("a reason from data is never markup", !(await p.evaluate(() => window.injected)));
   check("the card says that a person approves and that times are UTC", /사람이 승인해야[\s\S]*UTC/.test(await p.innerText("#actPythonDesc")));

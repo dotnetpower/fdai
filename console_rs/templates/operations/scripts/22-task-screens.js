@@ -302,7 +302,7 @@
 
     defineTaskScreen("processes", {
       box: "proc", rowAttr: "data-proc-id", chipAttr: "data-proc-state", urlName: "state", chips: RUN_CHIPS,
-      unread: ["실행 중인 작업을 읽지 못했습니다", "The running work could not be read"],
+      unread: ["실행 중인 작업을 불러오지 못했습니다", "The running work could not be read"],
       empty: [["기록된 작업이 없습니다", "No work is recorded"], ["FDAI가 조치를 시작하면 여기에 표시합니다.", "Actions show up here when FDAI starts them."]],
       read: (d) => {
         const events = Array.isArray(d.process_events) ? d.process_events : [];
@@ -322,7 +322,7 @@
         const total = this.query ? NaN : this.chipCount(this.chip);
         return total > rows.length ? opsTx(`${taskNumber(total)}건 중 최근 ${rows.length}건`, `Newest ${rows.length} of ${taskNumber(total)}`) : opsTx(`${rows.length}건`, `${rows.length}`);
       },
-      note: (d) => (d.action_runs ? "" : opsTx("지금 실행 중인 조치를 읽지 못했습니다. 아래에는 오래된 기록만 있습니다.", "The current actions could not be read. The list holds old records only.")),
+      note: (d) => (d.action_runs ? "" : opsTx("지금 실행 중인 조치를 불러오지 못했습니다. 아래에는 오래된 기록만 있습니다.", "The current actions could not be read. The list holds old records only.")),
       noneIn: (chip) => ({
         running: opsTx("지금 실행 중인 조치가 없습니다.", "No action is running now."),
         queued: opsTx("시작을 기다리는 조치가 없습니다.", "No action waits to start."),
@@ -517,7 +517,7 @@
     async function syncCveFeed() {
       const res = await fetch("/api/v1/governance/security/cves/sync", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       if (!res.ok) {
-        showToast(opsTx("취약점 목록을 동기화하지 못했습니다. 잠시 뒤 다시 시도하세요.", "The vulnerability list could not be synchronised. Try again in a moment."));
+        showToast(opsTx("취약점 목록을 동기화하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The vulnerability list could not be synchronised. Try again in a moment."));
         return;
       }
       await opsReadAgain("scheduler-runs");
@@ -650,7 +650,7 @@
     const jobBad = (row) => /^(?:failed|late|partial)$/.test(row.result || "");
     defineTaskScreen("scheduler-runs", {
       box: "sched", rowAttr: "data-sched-id", chipAttr: "data-sched-view", urlName: "view", chips: JOB_CHIPS,
-      unread: ["정기 작업을 읽지 못했습니다", "The regular jobs could not be read"],
+      unread: ["정기 작업을 불러오지 못했습니다", "The regular jobs could not be read"],
       empty: [["실행된 정기 작업이 없습니다", "No regular job has run"], ["FDAI 서버가 첫 작업을 마치면 여기에 표시합니다.", "Jobs show up here after the FDAI server finished the first one."]],
       read: readRegularJobs,
       // With one job chosen the list shows its runs, or the job itself when only the last run is kept.
@@ -662,7 +662,7 @@
       inChip: (row, chip) => chip === "all" || (chip === "old" ? Boolean(row.old) : jobBad(row)),
       noneIn: (chip) => (chip === "bad" ? opsTx("실패하거나 늦은 작업이 없습니다.", "No job failed or is late.") : ""),
       note: (d, rows) => {
-        if (!d.regular_jobs) return opsTx("일부 정기 작업을 읽지 못했습니다. 아래 목록이 전부가 아닐 수 있습니다.", "Some regular jobs could not be read. The list may not be complete.");
+        if (!d.regular_jobs) return opsTx("일부 정기 작업을 불러오지 못했습니다. 아래 목록이 전부가 아닐 수 있습니다.", "Some regular jobs could not be read. The list may not be complete.");
         const timed = rows.filter((row) => row.every);
         return timed.length && timed.every((row) => row.result === "late")
           ? opsTx("정기 작업이 모두 멈춰 있습니다. FDAI 서버(Core)가 실행 중인지 확인하세요.", "Every regular job has stopped. Check that the FDAI server (Core) is running.") : "";
@@ -752,14 +752,14 @@
 
     /** Why an investigation has no answer, and what the person can do. */
     const BG_REASONS = {
-      no_free_place: ["다른 조사가 많아 시작하지 못했습니다. 잠시 뒤 다시 요청하세요.", "It could not start because of other investigations. Ask again in a moment."],
+      no_free_place: ["다른 조사가 많아 시작하지 못했습니다. 잠시 후 다시 요청하세요.", "It could not start because of other investigations. Ask again in a moment."],
       chat_did_not_answer: ["답을 만들지 못했습니다. 질문을 조금 바꿔 다시 요청하세요.", "No answer could be made. Change the question a little and ask again."],
       time_limit: ["10분 안에 끝내지 못했습니다. 질문의 범위를 좁혀 다시 요청하세요.", "It did not end within 10 minutes. Ask a narrower question."],
       process_lost: ["조사 중에 콘솔이 다시 시작되어 결과가 없습니다. 다시 요청하세요.", "The Console restarted during the investigation, so there is no result. Ask again."],
       cancelled_by_person: ["사람이 취소했습니다.", "A person cancelled it."],
     };
     const bgActive = (t) => t.status === "queued" || t.status === "running";
-    const bgFailedSay = () => opsTx("처리하지 못했습니다. 잠시 뒤 다시 시도하세요.", "That did not work. Try again in a moment.");
+    const bgFailedSay = () => opsTx("처리하지 못했습니다. 잠시 후 다시 시도해 주세요.", "That did not work. Try again in a moment.");
 
     /** The answer of the chat, first as plain text and then with its headings and tables. */
     function bgAnswerNode(answer) {
@@ -883,7 +883,7 @@
 
     defineTaskScreen("background-tasks", {
       box: "bg", rowAttr: "data-bg-id", chipAttr: "data-bg-filter", urlName: "filter", chips: BG_CHIPS,
-      unread: ["백그라운드 작업을 읽지 못했습니다", "The background work could not be read"],
+      unread: ["백그라운드 작업을 불러오지 못했습니다", "The background work could not be read"],
       empty: [["기록된 백그라운드 작업이 없습니다", "No background work is recorded"], ["에이전트가 토론하거나 조사를 마치면 여기에 표시합니다.", "Discussions and investigations of the agents show up here."]],
       read: (d) => [...(d.operator_tasks || []).map(readBgInvestigation), ...(d.deliberations || []).map(readBgDiscussion)].sort((a, b) => b.ms - a.ms)
         .concat((d.inventory_progress_runs || []).map(readBgInventory)),
@@ -892,7 +892,7 @@
         investigation: opsTx("요청한 조사가 없습니다. 아래에서 새 조사를 시작할 수 있습니다.", "You asked for no investigation yet. You can start one below."),
         failed: opsTx("실패하거나 중단된 작업이 없습니다.", "No work failed or was stopped."),
       })[chip] || "",
-      note: (d) => (d.deliberations === null ? opsTx("에이전트 토론을 읽지 못했습니다. 아래 목록이 전부가 아닙니다.", "The agent discussions could not be read. The list is not complete.") : ""),
+      note: (d) => (d.deliberations === null ? opsTx("에이전트 토론을 불러오지 못했습니다. 아래 목록이 전부가 아닙니다.", "The agent discussions could not be read. The list is not complete.") : ""),
       countText: (rows, all) => (all.filter((row) => row.group === "discussion").length >= 60 ? opsTx(`최근 토론 60건까지 표시 · ${rows.length}건`, `Up to 60 recent discussions · ${rows.length}`) : ""),
       figures: (d, rows) => {
         const now = Date.now();
@@ -913,7 +913,7 @@
         taskMainCell(row.group === "inventory" ? "/azure-icons/monitor.svg" : "/azure-icons/logic-apps.svg", row.name, row.kind),
         taskCell("담당 에이전트", "Agent", opsTx(hActor(row.agent), opsEnOf(hActor(row.agent)))),
         taskCell("상태", "State", window.FdaiParts.badge(opsTx(...row.state), row.tone)),
-        taskCell("결과", "Result", row.result),
+        taskCell("결과", "Result", domEl("span", { text: row.result, attrs: { "data-raw": "" } })),
         taskTimeCell("확인 시각", "Checked", row.ms),
       ],
       plain: (row) => (row.old ? { ...row.raw, old_record: true } : row.raw),
@@ -962,7 +962,7 @@
 
     defineTaskScreen("workflow-apps", {
       box: "wf", rowAttr: "data-wf-id", chipAttr: "data-wf-mode", urlName: "mode", chips: WF_CHIPS,
-      unread: ["저장된 자동화를 읽지 못했습니다", "The stored automations could not be read"],
+      unread: ["저장된 자동화를 불러오지 못했습니다", "The stored automations could not be read"],
       empty: [["저장된 자동화가 없습니다", "No automation is stored"], ["자동화를 만들어 저장하면 여기에 표시합니다.", "An automation shows up here when it is made and stored."]],
       read: (d) => (d.workflows || []).map((w) => readWorkflow(w, d.processes || [])),
       inChip: (row, chip) => chip === "all" || (chip === "failed" ? row.failed : row.mode === chip),
@@ -1051,7 +1051,7 @@
         return window.FdaiParts.drawer.open({
           ...base, badge: { text: opsTx("불러오지 못함", "Not loaded"), tone: "neutral" },
           summary: [opsTx("미리보기를 불러오지 못했습니다. VM은 바뀌지 않았습니다.", "The preview could not be loaded. The VM was not changed.")],
-          next: { steps: [opsTx("연결을 확인한 뒤 다시 시도하세요.", "Check the connection and try again.")], links: [back] },
+          next: { steps: [opsTx("잠시 후 다시 시도해 주세요.", "Check the connection and try again.")], links: [back] },
         }, trigger);
       }
       const command = Object.values(plan.whitelisted_commands || {})[0] || "nvidia-smi --query-gpu=driver_version,name --format=csv,noheader";
@@ -1093,7 +1093,7 @@
         ok: [opsTx("문제 없이 측정되고 있습니다.", "It is measured, and nothing is wrong.")],
         alert: row.problems.map((p) => `${p}.`),
         off: [opsTx("가상 머신이 꺼져 있어 지금은 GPU를 쓰지 않습니다.", "The virtual machine is off, so the GPU is not in use.")],
-        late: [opsTx("가상 머신은 꺼진 상태로 기록되어 있지만, 한동안 Azure에서 상태를 읽지 못했습니다. 지금은 다를 수 있습니다.", "The virtual machine is recorded as off, but its state could not be read from Azure for a while. It may have changed.")],
+        late: [opsTx("가상 머신은 꺼진 상태로 기록되어 있지만, 한동안 Azure에서 상태를 불러오지 못했습니다. 지금은 다를 수 있습니다.", "The virtual machine is recorded as off, but its state could not be read from Azure for a while. It may have changed.")],
         old: [opsTx(`마지막 측정이 ${taskAgo(row.ms)}입니다. 지금 상태는 알 수 없습니다.`, `The last measurement was ${taskAgo(row.ms)}. The current state is unknown.`)],
         unread: [opsTx("GPU 지표 수집기가 연결되지 않아 지금 상태를 알 수 없습니다.", "The GPU metric collector is not connected, so the current state is unknown.")],
       }[row.key];
@@ -1149,7 +1149,7 @@
 
     defineTaskScreen("gpu", {
       box: "gpu", rowAttr: "data-gpu-id",
-      unread: ["GPU 정보를 읽지 못했습니다", "The GPU data could not be read"],
+      unread: ["GPU 정보를 불러오지 못했습니다", "The GPU data could not be read"],
       empty: [["GPU가 없습니다", "There is no GPU"], ["GPU가 있는 가상 머신이나 지표 수집기가 생기면 여기에 표시합니다.", "A virtual machine with a GPU, or a metric collector, shows up here."]],
       read: (d) => {
         const cves = d.nvidia_driver_cve_summary || null;

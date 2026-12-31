@@ -136,11 +136,15 @@
     "현재 적용된 검색어·기간·주체·중요도·표시 건수 조합을 저장된 보기로 보관합니다.":
       "Saves the active search, window, actor, severity, and page-size filter combination as a saved view.",
     "테이블 컬럼 표시 설정": "Configure Table Columns",
+    "테이블 열 고르기": "Configure Table Columns",
     "감사 로그 테이블에서 표시하거나 숨길 열을 선택합니다.":
       "Choose which columns to show or hide in the audit log table.",
     "감사 테이블 컬럼 선택": "Select audit table columns",
+    "감사 테이블 열 고르기": "Select audit table columns",
     "감사 로그 테이블 컬럼 표시 옵션": "Audit log table column visibility options",
+    "감사 로그 테이블 열 고르기": "Audit log table column visibility options",
     "컬럼 ▾": "Columns ▾",
+    "열 고르기 ▾": "Columns ▾",
     "최소 1개 이상의 열은 표시되어야 합니다.": "At least one column must remain visible.",
     "MD 복사": "Copy MD",
     "감사 레코드 마크다운 요약 복사": "Copy Audit Record Markdown Summary",
@@ -158,9 +162,11 @@
     "500ms 초과 느린 단계만 표시합니다.": "Showing only steps slower than 500ms.",
     "전체 실행 단계를 표시합니다.": "Showing all execution steps.",
     "스팬 테이블 컬럼 선택": "Select Span Table Columns",
+    "스팬 테이블 열 고르기": "Select Span Table Columns",
     "실행 단계 목록 표에서 표시하거나 숨길 열을 선택합니다.":
       "Choose which columns to show or hide in the execution span table.",
     "스팬 테이블 컬럼 표시 옵션": "Span table column visibility options",
+    "스팬 테이블 열 고르기": "Span table column visibility options",
     "원인 분석 보기 저장": "Save RCA View",
     "현재 선택된 RCA 필터·검색어·제외 이벤트 표시 설정을 저장된 보기로 보관합니다.":
       "Saves the active RCA filter, query, and excluded-event visibility settings as a saved view.",
@@ -220,17 +226,21 @@
     "교대 핸드오버 (.md)": "Shift Handover (.md)",
     "교대 핸드오버 패키지 (.md)": "Shift Handover Package (.md)",
     "교대 핸드오버 패키지 마크다운 다운로드": "Download Shift Handover Package Markdown",
+    "교대 핸드오버 패키지 마크다운 내려받기": "Download Shift Handover Package Markdown",
     "현재 운영 보고서·진행 장애·승인 대기·무결성 요약을 교대 인수인계용 Markdown 패키지로 즉시 저장합니다. (읽기 전용)":
       "Saves the current operational report, active incidents, pending approvals, and integrity summary as a shift handover Markdown package. (Read-only)",
     "교대 핸드오버 패키지(.md)를 다운로드했습니다.": "Downloaded shift handover package (.md).",
+    "교대 핸드오버 패키지(.md)를 내려받았습니다.": "Downloaded shift handover package (.md).",
     "표시 시간대를 UTC 기준으로 전환했습니다.": "Switched display timezone to UTC.",
     "표시 시간대를 KST(한국 표준시) 기준으로 전환했습니다.": "Switched display timezone to KST (Asia/Seoul).",
     "시작 · 종료 시각": "Start / End Time",
     /* ===== Wave 7 (W7-065..075) Evidence Domain Upgrades ===== */
     "체크리스트": "Checklist",
     "체크리스트 추가": "Add to Checklist",
+    "체크리스트에 추가": "Add to Checklist",
     "체크리스트 등록": "Register to Checklist",
     "감사 결손·주의 항목 체크리스트 추가": "Add Audit Gap/Caution to Checklist",
+    "감사 결손·주의 항목 체크리스트에 추가": "Add Audit Gap/Caution to Checklist",
     "현재 원장 무결성 경고 또는 주의·차단 감사 항목을 운영 체크리스트에 등록합니다.":
       "Adds the current ledger integrity alert or caution/blocked audit item to the runbook checklist.",
     "감사 레코드 체크리스트 바로 추가": "Add Audit Record to Checklist",
@@ -239,10 +249,12 @@
       "Adds the selected audit record (#seq, target, fingerprint) as a runbook follow-up checklist item.",
     "병목 체크리스트": "Bottleneck Checklist",
     "병목 스팬 조사 체크리스트 추가": "Add Bottleneck Span Investigation to Checklist",
+    "병목 스팬 조사 체크리스트에 추가": "Add Bottleneck Span Investigation to Checklist",
     "현재 실행 추적의 최대 지연 병목 스팬(또는 선택 단계)을 운영 체크리스트 조사 항목으로 원클릭 등록합니다.":
       "Adds the peak-latency bottleneck span (or selected step) to the runbook checklist in one click.",
     "후속 체크리스트": "Follow-up Checklist",
     "원인 분석 후속 조치 체크리스트 추가": "Add RCA Follow-up to Checklist",
+    "원인 분석 후속 조치 체크리스트에 추가": "Add RCA Follow-up to Checklist",
     "현재 원인 분석 사건의 후속 검증 및 조치 항목을 운영 체크리스트에 추가합니다.":
       "Adds follow-up verification and action items for the selected RCA case to the runbook checklist.",
     "웹 수집 실패·점검 항목 체크리스트 등록": "Register Browser Capture Issue to Checklist",
@@ -250,9 +262,11 @@
       "Registers capture failure, missing digests, or injection-block review items to the runbook checklist.",
     "추적 체크리스트": "Track Checklist",
     "중요 대화 추적 체크리스트 추가": "Add Important Conversation Tracking to Checklist",
+    "중요 대화 추적 체크리스트에 추가": "Add Important Conversation Tracking to Checklist",
     "선택한 대화 이력의 후속 추적 항목을 운영 체크리스트에 추가합니다.":
       "Adds a follow-up tracking item for the selected conversation to the runbook checklist.",
     "보고서 검토 체크리스트 추가": "Add Report Review to Checklist",
+    "보고서 검토 체크리스트에 추가": "Add Report Review to Checklist",
     "체크리스트에 추가할 감사 항목이 없습니다.": "No audit item available to add to checklist.",
     "체크리스트에 추가할 실행 추적 스팬이 없습니다.": "No trace span available to add to checklist.",
     "체크리스트에 추가할 실행 단계가 없습니다.": "No execution step available to add to checklist.",
@@ -261,6 +275,7 @@
     "기록 위변조 점검": "Record Integrity Check",
     "기록 참조 정보": "Record Reference Info",
     "조사 체크리스트 추가": "Add to Investigation Checklist",
+    "조사 체크리스트에 추가": "Add to Investigation Checklist",
     "넓게 보기": "Wide View",
     "복사 · 내보내기": "Copy · Export",
     "사건 추적 번호 복사": "Copy Trace Number",
@@ -270,6 +285,7 @@
     "6단계 안전 실행 흐름": "6-Stage Safe Execution Flow",
     "단계별 판단 흐름 (감지 → 정책·위험 → 승인 경계 → 실행·검증 → 이력)": "Decision Flow (Detect → Policy/Risk → Approval → Execute/Verify → History)",
     "단계 표 열 선택": "Select Step Table Columns",
+    "단계 표 열 고르기": "Select Step Table Columns",
     "표시 열": "Columns",
     "6. 운영 이력 기록": "6. Operational History Record",
     "규칙 기반 정책 점검": "Rule-Based Policy Check",
@@ -346,6 +362,7 @@
     "정기 이메일 발송 일정 (Excel · PDF 첨부)": "Scheduled email (Excel · PDF attached)",
     "운영 · 보안 보고서의 Excel(.xlsx) 및 벡터 PDF(.pdf) 첨부 파일을 매일·매주·매월 이메일로 자동 발송하는 일정을 등록하고 즉시 실행할 수 있습니다.": "Set up daily, weekly or monthly emails with the operations and security reports attached as Excel (.xlsx) and vector PDF (.pdf), or send one now.",
     "운영 보고서 Excel (.xlsx) 다운로드": "Download Report Excel (.xlsx)",
+    "운영 보고서 Excel (.xlsx) 내려받기": "Download Report Excel (.xlsx)",
     "Summary 대시보드(KPI 수식 · 네이티브 차트 · 핵심 발견사항)와 운영 규칙 · 주의 리소스 · 모니터링 자산 · 거버넌스 상세 시트를 포함한 Excel 파일입니다.": "An Excel file with a summary dashboard (KPI formulas, native charts, key findings) and detail sheets for operational rules, resources that need attention, monitored assets and governance.",
     "보고서 JSON · Markdown 내보내기 메뉴": "Report JSON · Markdown export menu",
     "JSON · Markdown 내보내기 및 링크 복사": "Export JSON or Markdown, or copy a link",
@@ -550,6 +567,7 @@
     [/^(\d+)일 전$/, function (_m, n) { return n + "d ago"; }],
     [/^감사 레코드\(#(\d+)\) JSON을 클립보드에 복사했습니다\.$/, function (_m, seq) { return "Copied audit record (#" + seq + ") JSON to clipboard."; }],
     [/^(.+) PDF 다운로드가 완료되었습니다 \((.+)\)\.$/, function (_m, kind, fn) { return subTr(kind) + " PDF download completed (" + fn + ")."; }],
+    [/^(.+) PDF 내려받기가 완료되었습니다 \((.+)\)\.$/, function (_m, kind, fn) { return subTr(kind) + " PDF download completed (" + fn + ")."; }],
     [/^PDF 생성에 실패했습니다 \((.+)\)\. 네트워크 및 메모리 상태를 확인한 뒤 다시 시도해 주세요\.$/, function (_m, msg) { return "PDF generation failed (" + subTr(msg) + "). Check network/memory status and retry."; }],
     [/^미수집 지문: (.+) \(0 또는 가상값으로 대체하지 않음\)$/, function (_m, cols) { return "Uncollected digests: " + subTr(cols) + " (never substituted with 0 or placeholder)"; }],
     [/^사유: (.+)$/, function (_m, r) { return "Reason: " + subTr(r); }],
@@ -962,9 +980,11 @@
     [/^기대 효과: (.+)$/, function (_m, rest) { return "Expected Impact: " + subTr(rest); }],
     [/^(.+) JSON 파일을 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " JSON file."; }],
     [/^(.+) Markdown 파일을 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " Markdown file."; }],
-    [/^(.+) PDF 파일\((.+)\)을 다운로드했습니다\.$/, function (_m, t, f) { return "Downloaded " + subTr(t) + " PDF (" + f + ")."; }],
+    [/^(.+) PDF 파일\((.+)\)을 (?:다운로드했|내려받았)습니다\.$/, function (_m, t, f) { return "Downloaded " + subTr(t) + " PDF (" + f + ")."; }],
+    [/^(.+) PDF 파일\((.+)\)을 내려받았습니다\.$/, function (_m, t, f) { return "Downloaded " + subTr(t) + " PDF (" + f + ")."; }],
     [/^PDF 생성 중 오류가 발생했습니다: (.+)$/, function (_m, e) { return "PDF generation error: " + subTr(e); }],
     [/^파일 다운로드에 실패했습니다: (.+)$/, function (_m, e) { return "File download failed: " + subTr(e); }],
+    [/^파일 내려받기에 실패했습니다: (.+)$/, function (_m, e) { return "File download failed: " + subTr(e); }],
     [/^(.+)의 고유 URL을 복사했습니다\.$/, function (_m, l) { return "Copied permalink for " + subTr(l) + "."; }],
     [/^자동화 통제 모드 비중 \((.+)\)$/, function (_m, src) { return "Automation Control Mode Share (" + subTr(src) + ")"; }],
     [/^자율 운영 통제 모드 구성 \((.+)\)$/, function (_m, win) { return "Autonomous Control Mode Breakdown (" + subTr(win) + ")"; }],
@@ -1167,10 +1187,10 @@
       return "Summarize the key risks and top 3 priority actions in operational report '" + subTr(t) + "' (" + subTr(meta) + ").";
     }],
     /* ===== Report PDF Dynamic Parameterized Rules (Executive + Detailed · Live & Sample) ===== */
-    [/^(.+) 벡터 PDF 파일\((.+)\)을 다운로드했습니다\.$/, function (_m, lbl, f) {
+    [/^(.+) 벡터 PDF 파일\((.+)\)을 (?:다운로드했|내려받았)습니다\.$/, function (_m, lbl, f) {
       return "Downloaded " + subTr(lbl) + " Vector PDF (" + f + ").";
     }],
-    [/^(.+) PDF 파일\((.+)\)을 다운로드했습니다\.$/, function (_m, lbl, f) {
+    [/^(.+) PDF 파일\((.+)\)을 (?:다운로드했|내려받았)습니다\.$/, function (_m, lbl, f) {
       return "Downloaded " + subTr(lbl) + " PDF (" + f + ").";
     }],
     [/^표지\s*·\s*(.+)$/, function (_m, t) { return "Cover · " + subTr(t); }],

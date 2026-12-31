@@ -260,13 +260,13 @@
         ? opsTx("등록된 장애를 찾지 못해 저장하지 않았습니다.", "The incident was not found, so nothing was saved.")
         : res.status === 401 || res.status === 403
         ? opsTx("권한이 없어 저장하지 못했습니다. 운영자 권한이 있는 계정으로 다시 시도하세요.", "Nothing was saved, because you do not have access. Try again with an operator account.")
-        : opsTx("저장하지 못했습니다. 운영 서비스 연결을 확인한 뒤 다시 시도하세요.", "Nothing was saved. Check the connection to the operations service and try again."));
+        : opsTx("저장하지 못했습니다. 운영 서비스 잠시 후 다시 시도해 주세요.", "Nothing was saved. Check the connection to the operations service and try again."));
 
       async function readAgain() {
         try {
           const res = await post("reprobe", JSON.stringify({ correlation_id: cur.correlationId || cur.id }));
           if (!res.ok || res.data?.measurement_state !== "measured") {
-            showToast(opsTx("최신 기록을 읽지 못했습니다. 연결을 확인하세요.", "The newest records could not be read. Check the connection."));
+            showToast(opsTx("최신 기록을 불러오지 못했습니다. 연결을 확인하세요.", "The newest records could not be read. Check the connection."));
             return;
           }
           const state = incidentStateWords(res.data.observed_state);
@@ -276,7 +276,7 @@
             ? opsTx(`지금 상태는 '${state[0]}'입니다. 원인 기록이 있어 화면에 반영했습니다.`, `The state is: ${state[1]}. A cause is on record, and the screen shows it now.`)
             : opsTx(`지금 상태는 '${state[0]}'입니다. 확인된 원인은 아직 없습니다.`, `The state is: ${state[1]}. No cause is on record yet.`));
         } catch (_err) {
-          showToast(opsTx("최신 기록을 읽지 못했습니다. 연결을 확인하세요.", "The newest records could not be read. Check the connection."));
+          showToast(opsTx("최신 기록을 불러오지 못했습니다. 연결을 확인하세요.", "The newest records could not be read. Check the connection."));
         }
       }
 

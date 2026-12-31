@@ -82,7 +82,7 @@
                   <button type="button" class="cd-undo-btn" id="cdUndoBtn" data-action-surface="none">실행 취소</button>
                 </div>
                 <div class="cd-session-list" id="cdSessionList" role="list">
-                  <div class="cs-empty-state cd-empty-compact">대화 목록을 불러오는 중입니다</div>
+                  <div class="cs-empty-state cd-empty-compact"><span data-wait="rows">불러오는 중</span></div>
                 </div>
                 <div class="cd-rail-foot">
                   <span id="cdSessionFootStatus">연결 확인 중</span>
@@ -150,19 +150,19 @@
                       <div class="cd-live-strip fp-figures" id="cdWelcomeKpis" aria-label="운영 현황">
                         <button type="button" class="cd-live-metric-pill fp-figure" data-action-surface="none" data-starter="/ontology 현재 관측 중인 리소스 분포와 관계를 요약해 줘" data-starter-en="/ontology Summarize the currently observed resource distribution and relationships" data-ut-title="관측 리소스" data-ut-body="누르면 리소스 분포와 연결 관계를 조회합니다.">
                           <span class="fp-figure-label">관측 리소스</span>
-                          <strong class="fp-figure-value is-unmeasured" id="kpiResourcesVal">확인 중</strong>
+                          <strong class="fp-figure-value is-unmeasured" id="kpiResourcesVal"><span data-wait>불러오는 중</span></strong>
                         </button>
                         <button type="button" class="cd-live-metric-pill fp-figure" data-action-surface="none" data-starter="/risks 현재 진행 중인 인시던트와 우선 대응 항목을 요약해 줘" data-starter-en="/risks Summarize active incidents and priority response items" data-ut-title="진행 중 인시던트" data-ut-body="누르면 심각도와 먼저 처리할 항목을 조회합니다.">
                           <span class="fp-figure-label">진행 중 인시던트</span>
-                          <strong class="fp-figure-value is-unmeasured" id="kpiIncidentsVal">확인 중</strong>
+                          <strong class="fp-figure-value is-unmeasured" id="kpiIncidentsVal"><span data-wait>불러오는 중</span></strong>
                         </button>
                         <button type="button" class="cd-live-metric-pill fp-figure" data-action-surface="none" data-starter="/approvals 현재 승인 대기 항목과 7대 안전장치 상태를 점검해 줘" data-starter-en="/approvals Check pending approvals and the 7 safeguards status" data-ut-title="승인 대기" data-ut-body="누르면 승인을 기다리는 변경 요청을 조회합니다.">
                           <span class="fp-figure-label">승인 대기</span>
-                          <strong class="fp-figure-value is-unmeasured" id="kpiHilVal">확인 중</strong>
+                          <strong class="fp-figure-value is-unmeasured" id="kpiHilVal"><span data-wait>불러오는 중</span></strong>
                         </button>
                         <button type="button" class="cd-live-metric-pill fp-figure" data-action-surface="none" data-starter="/trace 최근 운영 이력 활동과 주요 거버넌스 규칙을 정리해 줘" data-starter-en="/trace Summarize recent audit activity and key governance rules" data-ut-title="운영 이력" data-ut-body="누르면 최근 운영 이력과 적용된 규칙을 조회합니다.">
                           <span class="fp-figure-label">운영 이력</span>
-                          <strong class="fp-figure-value is-unmeasured" id="kpiAuditVal">확인 중</strong>
+                          <strong class="fp-figure-value is-unmeasured" id="kpiAuditVal"><span data-wait>불러오는 중</span></strong>
                         </button>
                       </div>
                       <div class="fp-card">
@@ -203,7 +203,6 @@
                 <!-- Bottom Floating Composer -->
                 <div class="cd-composer-dock">
                   <div class="cd-composer-shell">
-                    <div class="cd-micro-toast" id="cdMicroToast" hidden role="status" aria-live="polite"></div>
                     <button type="button" class="cd-scroll-bottom-btn" id="cdScrollBottomBtn" data-action-surface="none" hidden aria-label="최신 답변으로 이동">최신 답변</button>
                     <div class="cd-slash-popover" id="cdSlashPopover" hidden role="listbox" aria-label="빠른 명령어">
                       <button type="button" class="cd-slash-row" data-action-surface="none" role="option" aria-selected="true" data-cmd="/risks" data-aliases="/incidents" data-slash="/risks 현재 진행 중인 인시던트와 핵심 리스크를 요약해 줘" data-slash-en="/risks Summarize active incidents and top operational risks">
@@ -403,7 +402,7 @@
                         <a class="cd-insp-kpi-tile" href="/governance/ontology" data-action-surface="navigate"><span class="cd-insp-kpi-k">연결된 리소스</span><strong class="cd-insp-kpi-v" id="inspKpiConn">미측정</strong></a>
                       </div>
                       <div class="cd-insp-sub-list" id="inspSubList"></div>
-                      <div class="cd-insp-kv"><span>데이터 연결</span><strong id="inspCtxSource">확인 중</strong></div>
+                      <div class="cd-insp-kv"><span>데이터 연결</span><strong id="inspCtxSource"><span data-wait>불러오는 중</span></strong></div>
                       <div class="cd-insp-kv"><span>최근 관측 (KST)</span><strong><time id="inspCtxTime" data-fdai-reltime="">미측정</time></strong></div>
                     </div>
                     <div class="cd-insp-card" id="inspMemoryCard">
@@ -425,7 +424,7 @@
                       </div>
                       <details class="drawer-tech-details" id="inspTechMeta">
                         <summary>연결 정보</summary>
-                        <div id="inspTechMetaPre">연결 요약 확인 중...</div>
+                        <div id="inspTechMetaPre"><span data-wait>불러오는 중</span></div>
                       </details>
                     </div>
                   </div>

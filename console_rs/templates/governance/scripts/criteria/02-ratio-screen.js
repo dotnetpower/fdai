@@ -42,7 +42,7 @@
     const rtTypeOf = (ev) => gcTypeName(ev.resource_type, ev.resource_label);
     const rtProblem = (ev) => gcProblem(ev.rule_id) || (ev.tier === "T1" ? gcTx("비슷한 사례 찾기", "Search for a similar case") : gcTx("신호 판단", "Judgment of a signal"));
     const rtTarget = (ev) => String(ev.resource_name || "").trim() || rtTypeOf(ev);
-    const rtAsList = (events) => events.map((ev) => ({ name: rtProblem(ev), sub: `${rtTarget(ev)} · ${gcWhen(ev.created_at)}`, badge: { text: gcT(rtRoute(ev).name), tone: rtRoute(ev).tone }, onOpen: (node) => rtOpenEvent(ev, node) }));
+    const rtAsList = (events) => events.map((ev) => ({ name: rtProblem(ev), sub: `${rtTarget(ev)} · ${gcShort(ev.created_at)}`, badge: { text: gcT(rtRoute(ev).name), tone: rtRoute(ev).tone }, onOpen: (node) => rtOpenEvent(ev, node) }));
     const rtRecent = (data, keep) => {
       const list = (data.recent_events || []).filter(keep).slice(0, 8);
       return list.length ? { title: gcTx("최근 판단", "Latest judgments"), list: rtAsList(list) } : null;
@@ -110,7 +110,7 @@
         facts: [
           [gcTx("판단 횟수", "Judgments"), gcTimes(count)],
           [gcTx("전체 중 비율", "Share of all"), gcPct(count, data.total_events), gcTx("이 기간에 판단이 없습니다", "No judgment in this period")],
-          [gcTx("판단한 대상 전체", "Targets judged in all"), Number.isFinite(data.judged_resources) ? gcTx(`${gcNum(data.judged_resources)}개`, gcNum(data.judged_resources)) : "", gcTx("대상 수를 읽지 못했습니다", "The number of targets could not be read")],
+          [gcTx("판단한 대상 전체", "Targets judged in all"), Number.isFinite(data.judged_resources) ? gcTx(`${gcNum(data.judged_resources)}개`, gcNum(data.judged_resources)) : "", gcTx("대상 수를 불러오지 못했습니다", "The number of targets could not be read")],
         ],
         sections: [
           reasons.length ? { title: gcTx("최근 판단의 이유", "Reasons in the latest judgments"), node: gcEl("ul", { className: "ov-dr-steps" }, reasons.map((r) => gcEl("li", null, r))) } : null,
@@ -213,7 +213,7 @@
         picker(gcTx("판단 결과 필터", "Filter by result"), gcTx("모든 결과", "Every result"), RT_ROUTES, rt.route, (route) => rtChoose({ route })));
       if (!all) {
         count.textContent = "";
-        host.replaceChildren(parts.state("unavailable", { title: gcTx("최근 판단 기록을 읽지 못했습니다", "The latest judgments could not be read"), onRetry: () => gcRefresh("trust-routing", true) }));
+        host.replaceChildren(parts.state("unavailable", { title: gcTx("최근 판단 기록을 불러오지 못했습니다", "The latest judgments could not be read"), onRetry: () => gcRefresh("trust-routing", true) }));
         return;
       }
       const rows = rtRows();
@@ -232,7 +232,7 @@
           columns: [gcTx("문제 · 대상", "Problem and target"), gcTx("처리 방식", "Judged by"), gcTx("결과", "Result"), gcTx("시각", "Time")],
           rows: gcSlice(rows, rt.page).map((ev) => ({
             id: ev.event_key,
-            cells: [gcNameCell(rtProblem(ev), ev.resource_name ? `${rtTarget(ev)} · ${rtTypeOf(ev)}` : rtTypeOf(ev), ev.resource_type || "resource"), gcT(rtTier(ev).name), parts.badge(gcT(rtRoute(ev).name), rtRoute(ev).tone), gcEl("time", { datetime: ev.created_at }, gcWhen(ev.created_at))],
+            cells: [gcNameCell(rtProblem(ev), ev.resource_name ? `${rtTarget(ev)} · ${rtTypeOf(ev)}` : rtTypeOf(ev), ev.resource_type || "resource"), gcT(rtTier(ev).name), parts.badge(gcT(rtRoute(ev).name), rtRoute(ev).tone), gcEl("time", { datetime: ev.created_at }, gcShort(ev.created_at))],
             open: (node) => rtOpenEvent(ev, node),
           })),
         }),
@@ -273,7 +273,7 @@
       const parts = window.FdaiParts;
       const period = gcSelect({ id: "trustPeriodSelect", label: gcTx("집계 기간 선택", "Choose the period"), value: rt.period, options: Object.entries(RT_PERIODS).map(([k, t]) => [k, gcT(t)]), onChange: (v) => rtChoose({ period: v }) });
       const head = gcEl("div", { className: "fp-toolbar" }, period);
-      const wait = gcWaiting(rtScreen, st, gcTx("판단 기록을 읽지 못했습니다", "The judgments could not be read"));
+      const wait = gcWaiting(rtScreen, st, gcTx("판단 기록을 불러오지 못했습니다", "The judgments could not be read"));
       if (wait) { host.replaceChildren(head, wait); return; }
       const data = st.data;
       const total = data.total_events;

@@ -1074,7 +1074,7 @@
       });
 
       if (cntEl) {
-        cntEl.textContent = delibT(`${filtered.length}건`, `${filtered.length} sessions`);
+        cntEl.textContent = delibState.lastError && !sessions.length ? delibT("미측정", "Not measured") : delibT(`${filtered.length}건`, `${filtered.length} sessions`);
       }
 
       if (filtered.length > 0 && (!delibState.selectedId || !filtered.some((s) => s.id === delibState.selectedId))) {
@@ -1082,7 +1082,7 @@
       }
 
       const langKey = delibIsEn() ? "en" : "ko";
-      const listSig = `${filtered.map((s) => `${s.id}:${s.total_tokens}:${s.mention_count}`).join(",")}|${delibState.selectedId}|${delibState.cadFilter}|${delibState.showCalibration}|${q}|${langKey}|${"live"}|${delibState.loading}`;
+      const listSig = `${filtered.map((s) => `${s.id}:${s.total_tokens}:${s.mention_count}`).join(",")}|${delibState.selectedId}|${delibState.cadFilter}|${delibState.showCalibration}|${q}|${langKey}|${delibState.lastError}|${Boolean(window.FdaiParts)}|${delibState.loading}`;
 
       if (listEl && (forceRender || delibState.lastListSig !== listSig)) {
         delibState.lastListSig = listSig;
@@ -1095,12 +1095,22 @@
           empty.style.padding = "18px 14px";
           empty.style.fontSize = "12px";
           empty.style.color = "var(--cs-text-soft)";
-          empty.textContent = delibState.loading
-            ? delibT("토론 이력을 불러오는 중입니다...", "Loading deliberation history...")
-            : delibT(
-                "표시할 토론이 없습니다. 필터를 조정하거나 상단 '지금 1회 토론 실행'을 눌러 보세요.",
-                "No matching deliberations. Adjust filters or click 'Run 1 Deliberation Now'."
-              );
+          // A list that could not be read is not an empty one.
+          const unread = !delibState.loading && delibState.lastError && delibState.sessions.length === 0;
+          if (unread && !window.FdaiParts) {
+            empty.textContent = delibT("불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "Could not load this. Please try again in a moment.");
+          } else if (unread) {
+            empty.setAttribute("data-parts", "");
+            const status = Number(String(delibState.lastError).replace(/^http_/, "")) || 0;
+            empty.appendChild(window.FdaiParts.failure({ status }, () => { void fetchDeliberationsOverview(true); }));
+          } else if (delibState.loading) {
+            empty.appendChild(document.createElement("span")).setAttribute("data-wait", "rows");
+          } else {
+            empty.textContent = delibT(
+              "표시할 토론이 없습니다. 필터를 조정하거나 상단 '지금 1회 토론 실행'을 눌러 보세요.",
+              "No matching deliberations. Adjust filters or click 'Run 1 Deliberation Now'."
+            );
+          }
           listEl.appendChild(empty);
           renderDelibSessionDetail(null, { force: forceRender });
           return;
@@ -1338,6 +1348,7 @@
           delibState.loading = false;
           setDelibWorkbenchBusy(false);
           renderDeliberationsPane();
+          if (delibState.lastError && document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => renderDeliberationsPane(), { once: true });
           if (delibState.pendingDtab && actState.view === "deliberations") {
             const dt = delibState.pendingDtab;
             delibState.pendingDtab = "";

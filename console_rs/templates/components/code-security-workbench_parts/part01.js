@@ -1340,10 +1340,7 @@
   function formatSbomTimestamp(iso) {
     const s = String(iso || "").trim();
     if (!s) return "-";
-    const d = new Date(s);
-    if (Number.isNaN(d.getTime())) return s;
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return window.fdaiTime.short(s) || s;
   }
 
   function normalizeSbomCatalog(rawComponents) {

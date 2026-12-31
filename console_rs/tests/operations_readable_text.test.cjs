@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { sharedTime } = require("./shared_time.cjs");
 
 const source = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/16-readable-text.js"), "utf8");
 const shared = fs.readFileSync(path.join(__dirname, "../templates/shared/rule-text.js"), "utf8");
@@ -446,7 +447,7 @@ function mapIncidents(items, lite = false) {
   Object.assign(known, incidentText, { opsTx: (ko) => ko, opsEnOf: (ko) => ko });
   const screen = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/03b-incident-screen.js"), "utf8");
   known.INC_STATES = new Function(`return (${screen.match(/const INC_STATES = (\{[\s\S]*?\n    \});/)[1]})`)();
-  known.shortIncidentTime = new Function(`return (${cut("shortIncidentTime")})`)();
+  known.shortIncidentTime = sharedTime().short;
   known.opsIncidentEvent = new Function("scope", `with (scope) { return (${cut("opsIncidentEvent")}); }`)(scope);
   known.window = {};
   known.personName = new Function("scope", `with (scope) { return (${fs.readFileSync(path.join(__dirname, "../templates/shared/person-name.js"), "utf8").replace(/^[\s\S]*?(?=function personName)/, "")}); }`)(known);

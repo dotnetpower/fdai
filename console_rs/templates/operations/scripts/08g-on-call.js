@@ -19,7 +19,7 @@
     let aqCallPainted = null;
     let aqCallNote = "";
 
-    const aqCallTime = (s) => { const at = aqClock(Number(s) * 1000); return `${at.day} ${at.time}`; };
+    const aqCallTime = (s) => window.fdaiTime.short(Number(s) * 1000);
 
     function aqCallTake(got) {
       const saved = got.schedule;

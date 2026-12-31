@@ -22,7 +22,7 @@
     function draw(focus) {
       if (!root) return;
       const side = root.querySelector(".rx-side")?.scrollTop || 0, before = root.querySelector(".rx-panel"), at = before?.scrollTop || 0;
-      const fresh = elementOf(`<div class="rx-tabs" role="tablist" aria-label="${T("운영 규칙", "Operating rules")}">${TABS.map(([k, t]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${st.tab === k}">${tx(t)}</button>`).join("")}</div><div role="tabpanel">${VIEW[st.tab]()}</div>`);
+      const fresh = elementOf(`<div class="rx-tabs fp-tabs" role="tablist" aria-label="${T("운영 규칙", "Operating rules")}">${TABS.map(([k, t]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${st.tab === k}">${tx(t)}</button>`).join("")}</div><div role="tabpanel">${VIEW[st.tab]()}</div>`);
       const o = st.open && chosen(), slot = fresh.querySelector(".rx-panel"), stays = o && slot && before?.dataset.mark === markOf(o) && before.childElementCount;
       if (stays) slot.replaceWith(before);
       const typing = document.activeElement?.classList.contains("rx-search") && root.contains(document.activeElement) ? document.activeElement : null, twin = typing && fresh.querySelector(".rx-search");
@@ -417,6 +417,7 @@
       if (st.tab === "watch") readWatchAlerts().then(() => redraw("watch"), () => {});
     }
     // The ontology screen shows the same rule names, and the chat gets the open item by its name.
+    window.fdaiRulesRefresh = async () => { reload(); await Promise.allSettled(Object.values(once)); return { ok: !st.err.index }; };
     window.fdaiRuleTitle = (id) => (NAME[id] ? ruleName({ id, n: "", ko: "" }) : "");
     window.fdaiRulesSelectedTitle = () => { const o = st.open && chosen(); return o ? headline(o) : ""; };
     function start() {

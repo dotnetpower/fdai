@@ -22,7 +22,7 @@
   border: 1px solid var(--cs-hairline);
   border-radius: var(--cs-radius);
   background: var(--cs-card);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .tm-control-left {
@@ -41,7 +41,7 @@
 }
 
 .tm-kpi-grid .kpi-val {
-  font-size: 22px;
+  font-size: 24px;
 }
 
 .tm-kpi-grid .kpi-foot {
@@ -93,7 +93,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--cs-text);
 }
@@ -117,7 +117,7 @@
   border: 1px solid var(--cs-hairline-soft);
   border-radius: 6px;
   background: var(--cs-bg);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--cs-text-soft);
 }
 
@@ -309,7 +309,7 @@
   gap: 8px;
   margin-bottom: 5px;
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .tm-tooltip-grid {
@@ -344,7 +344,7 @@
 
 .tm-live-overlay-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--cs-text);
   display: flex;
@@ -355,7 +355,7 @@
 
 .tm-live-overlay-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--cs-text-soft);
   line-height: 1.5;
 }
@@ -420,7 +420,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 10px;
   align-items: center;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .tm-rank-name {
@@ -443,7 +443,7 @@
   height: 19px;
   padding: 0 5px;
   border: 1px solid var(--cs-hairline);
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--cs-shade);
   color: var(--cs-text-soft);
   font-family: var(--cs-font-mono);
@@ -462,7 +462,7 @@
 .tm-bar-track {
   grid-column: 1 / -1;
   height: 6px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--cs-shade);
   overflow: hidden;
   display: flex;
@@ -476,7 +476,7 @@
 .tm-tier-bar {
   display: flex;
   height: 10px;
-  border-radius: 3px;
+  border-radius: 4px;
   overflow: hidden;
   background: var(--cs-shade);
   gap: 2px;
@@ -501,7 +501,7 @@
 }
 
 .tm-cov-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--cs-text);
 }

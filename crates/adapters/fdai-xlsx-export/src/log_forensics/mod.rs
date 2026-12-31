@@ -1104,7 +1104,7 @@ fn build_plane_metrics_sheet(
         for (metric, val) in custom_entries {
             let status = if metric.contains("threat") || metric.starts_with("rule:") {
                 if val > 0 {
-                    locale.pick("Critical", "치명")
+                    locale.pick("Critical", "긴급")
                 } else {
                     locale.pick("Normal", "정상")
                 }
@@ -1165,7 +1165,7 @@ fn build_actors_sheet(
         .map(|actor| {
             let cross_plane = actor.planes.len() >= 2;
             let risk = if cross_plane && actor.hit_count >= 5 {
-                locale.pick("Critical", "치명")
+                locale.pick("Critical", "긴급")
             } else if cross_plane || actor.hit_count >= 10 {
                 locale.pick("Warning", "주의")
             } else {
@@ -1209,7 +1209,7 @@ fn build_actors_sheet(
         description: locale
             .pick(
                 "Ephemeral HMAC-pseudonymized actor identifiers ranked by finding volume (Priority: Critical = >=2 planes & >=5 hits, Warning = >=2 planes or >=10 hits). Filter 'Forensic Timeline' by the same Actor HMAC.",
-                "실행별 임시 HMAC으로 가명화된 행위자별 탐지 횟수 요약입니다(위험 등급: 치명=교차 플레인 2개↑ & 5건↑, 주의=교차 플레인 또는 10건↑). 동일한 행위자 ID로 '포렌식 타임라인'을 바로 필터링할 수 있습니다.",
+                "실행별 임시 HMAC으로 가명화된 행위자별 탐지 횟수 요약입니다(위험 등급: 긴급=교차 플레인 2개↑ & 5건↑, 주의=교차 플레인 또는 10건↑). 동일한 행위자 ID로 '포렌식 타임라인'을 바로 필터링할 수 있습니다.",
             )
             .to_string(),
         category: SheetCategory::Security,
@@ -1475,7 +1475,7 @@ fn non_empty_or_dash(raw: &str) -> &str {
 
 fn localize_severity_label(raw: &str, locale: WorkbookLocale) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "critical" => locale.pick("Critical", "치명").to_string(),
+        "critical" => locale.pick("Critical", "긴급").to_string(),
         "high" => locale.pick("High", "높음").to_string(),
         "medium" | "warning" => locale.pick("Medium", "주의").to_string(),
         "low" | "info" => locale.pick("Info", "관측").to_string(),
@@ -1578,7 +1578,7 @@ fn classify_category_severity(category: &str, count: usize, locale: WorkbookLoca
         || lower.contains("highest_risk_vba")
         || lower.starts_with("extended_det_")
     {
-        return locale.pick("Critical", "치명");
+        return locale.pick("Critical", "긴급");
     }
     if lower.contains("spray")
         || lower.contains("brute")

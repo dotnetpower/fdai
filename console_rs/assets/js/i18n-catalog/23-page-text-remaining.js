@@ -47,7 +47,9 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "반복된 알림 종류": "Kinds of repeated alerts",
   "분석기 신호": "Analyzer signals",
   "알림 품질 측정 결과를 읽지 못했습니다.": "The alert quality results could not be read.",
+  "알림 품질 측정 결과를 불러오지 못했습니다.": "The alert quality results could not be read.",
   "잦은 알림이 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.": "This does not mean that there are no frequent alerts. Check the connection and try again.",
+  "잦은 알림이 없다는 뜻이 아닙니다. 잠시 후 다시 시도해 주세요.": "This does not mean that there are no frequent alerts. Check the connection and try again.",
   "선택할 규칙 없음": "No rule to choose",
   "표에서 '초안에 넣기'를 누르거나 규칙을 고르세요.": "Press 'Use in draft' in the table, or choose a rule.",
   "저장된 자동화": "Saved automations",
@@ -120,6 +122,21 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "Telegram 채팅 ID": "Telegram chat ID",
   "로그 검색": "Search logs",
   "실행 환경 나누어 보기": "Views of the runtime environment",
+  "실시간 동기화": "Live updates",
+  "기록을 불러오지 못했습니다": "The records could not be loaded",
+  "기록 종류": "Kind of record",
+  "연결 안 됨": "Not connected",
+  "연결 확인 중": "Checking",
+  "일부만 연결됨": "Partly connected",
+  "다시 연결 중": "Reconnecting",
+  "갱신 지연": "Updates are late",
+  "마지막 변경": "Last change",
+  "내려받기, 인쇄": "Download, print",
+  "불러오지 못함": "Not loaded",
+  "아직 데이터 없음": "No data yet",
+  "다시 시도": "Try again",
+  "열 고르기": "Choose columns",
+  "더 보기": "More",
 });
 
 (function () {
@@ -127,6 +144,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   const tr = (s) => window.fdaiV1I18n.translate(s);
   window.fdaiV1I18n.registerRules([
     [/^(\d\. )(영향 범위 · Rego 정책 가드|독립 지표 검증 · Saga 감사 봉인)([^가-힣]*)$/, (_, n, name, rest) => `${n}${tr(name)}${rest}`],
+    [/^(Bastion 호스트|AI Foundry 프로젝트|컨테이너 레지스트리 \(ACR\)|로그 분석 \(Log Analytics\)|PostgreSQL 서버) (\d+)$/, (_, name, n) => `${tr(name)} ${n}`],
     [/^최근 운영 이력 무결성 ([\d.]+%)$/, (_, p) => `Integrity of the latest history: ${p}`],
     [/^누적 보안 발견 항목 ([\d,]+)건 · 활성 점검 신호 ([\d,]+)건$/, (_, a, b) => `Security findings in total: ${a} · active check signals: ${b}`],
   ], true);

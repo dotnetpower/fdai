@@ -406,7 +406,6 @@
       showAllRefSessions: false,
       slashIndex: 0,
       activeInspTab: "evidence",
-      microToastTimer: null,
       lastSubmittedText: "",
       lastSubmittedAt: 0,
       prevStageStatus: { label: "연결 확인 중", tone: "tone-neutral" },
@@ -495,7 +494,6 @@
 
     const workspaceEl = document.getElementById("cdWorkspace");
     const mobileScrimEl = document.getElementById("cdMobileScrim");
-    const microToastEl = document.getElementById("cdMicroToast");
     const scrollBottomBtnEl = document.getElementById("cdScrollBottomBtn");
     const activeFilterBarEl = document.getElementById("cdActiveFilterBar");
     const activeFilterTextEl = document.getElementById("cdActiveFilterText");
@@ -716,8 +714,8 @@
         const csvBtn = el("button", "cd-table-tool-btn", "CSV");
         csvBtn.type = "button";
         csvBtn.setAttribute("data-action-surface", "download");
-        csvBtn.setAttribute("data-ut-title", "CSV 다운로드");
-        csvBtn.setAttribute("data-ut-body", "표 데이터를 CSV 파일로 다운로드합니다.");
+        csvBtn.setAttribute("data-ut-title", "CSV 내려받기");
+        csvBtn.setAttribute("data-ut-body", "표 데이터를 CSV 파일로 내려받습니다.");
         csvBtn.addEventListener("click", () => {
           if (downloadTextFile("fdai-chat-table-" + Date.now() + ".csv", "\uFEFF" + tableToCsv(table), "text/csv;charset=utf-8")) {
             showMicroToast("표 데이터를 CSV로 저장했습니다");
@@ -912,13 +910,13 @@
           const clBtn = el("button", "cd-checklist-btn", chatT("체크리스트에 추가", "Add to checklist"));
           clBtn.type = "button";
           clBtn.setAttribute("data-action-surface", "none");
-          clBtn.setAttribute("data-ut-title", chatT("운영 체크리스트 추가", "Add to runbook checklist"));
+          clBtn.setAttribute("data-ut-title", chatT("운영 체크리스트에 추가", "Add to runbook checklist"));
           clBtn.setAttribute("data-ut-body", chatT("이 에이전트 응답의 핵심 조치 항목을 운영 체크리스트에 추가합니다.", "Add key remediation guidance from this reply to the runbook checklist."));
           clBtn.addEventListener("click", () => {
             const md = extractTurnMarkdown(turnEl);
             const heading = String(stageTitleEl?.textContent || chatT("채팅 응답 점검", "Chat response check")).trim();
             if (addRunbookChecklistItem(heading, md)) {
-              clBtn.textContent = chatT("체크리스트 추가됨", "Added");
+              clBtn.textContent = chatT("체크리스트에 추가됨", "Added");
               showMicroToast(chatT("운영 체크리스트에 항목을 추가했습니다", "Added item to runbook checklist"));
               window.setTimeout(() => { clBtn.textContent = chatT("체크리스트에 추가", "Add to checklist"); }, 1400);
             } else {

@@ -57,11 +57,12 @@
       function ovFillDays(series, endMs) {
         const day = /^(\d{2})\/(\d{2})$/;
         if (series.length < 2 || !series.every((s) => day.test(s.label))) return series;
-        const year = new Date(endMs).getUTCFullYear();
+        // The latest such day that is not after the end. A reader ahead of UTC is in the new year first.
+        const latest = endMs + 86400e3, year = new Date(latest).getUTCFullYear();
         const at = (label) => {
           const [, m, d] = label.match(day);
           const ms = Date.UTC(year, Number(m) - 1, Number(d));
-          return ms > endMs + 2 * 86400e3 ? Date.UTC(year - 1, Number(m) - 1, Number(d)) : ms;
+          return ms > latest ? Date.UTC(year - 1, Number(m) - 1, Number(d)) : ms;
         };
         const byDay = new Map(series.map((s) => [at(s.label), s]));
         const days = [...byDay.keys()].sort((a, b) => a - b);
@@ -256,7 +257,7 @@
             badge: { text: typeof asked === "number" ? ovOutCount(asked, "건", "") : ovOutTx("미측정", "Not measured"), tone: late ? "sre" : "neutral" },
             summary: typeof asked === "number"
               ? ovOutTx(`${ovOutPeriodText()} 동안 담당자에게 승인을 ${fmtNum(asked)}번 요청했습니다.`, `${ovOutPeriodText()}: FDAI asked for approval ${fmtNum(asked)} times.`)
-              : ovOutTx("승인 요청 기록을 읽지 못했습니다.", "The approval requests could not be read."),
+              : ovOutTx("승인 요청 기록을 불러오지 못했습니다.", "The approval requests could not be read."),
             facts: [
               [ovOutTx("요청", "Requests"), typeof asked === "number" ? ovOutCount(asked, "건", "") : null],
               [ovOutTx("답 없이 기한 지남", "Expired without an answer"), typeof data.hil_timeout === "number" ? ovOutCount(late, "건", "") : null],

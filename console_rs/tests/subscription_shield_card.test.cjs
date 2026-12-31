@@ -59,7 +59,7 @@ function loadReader(answers) {
   const window = { fdaiIsPanelDisabled: () => false };
   const code = [
     part("  const st = {", "\n  };") + "\n  };",
-    "function mountIntoVisiblePanels() {} function activeTargetPanelVisible() { return true; }",
+    "function mountIntoVisiblePanels() {} function syncShieldTabBadge() {} function activeTargetPanelVisible() { return true; }",
     part("  async function refreshAll()", "\n  function activeTargetPanelVisible()"),
     part("  function ensureLoadedWhenVisible()", "\n  function init()"),
     "({ st, refreshAll, ensureLoadedWhenVisible });",

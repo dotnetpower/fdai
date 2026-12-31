@@ -88,26 +88,14 @@
       if (w.account_gone) return w.account_named ? opsTx("삭제된 계정", "Deleted account") : opsTx("Entra ID에 이 계정이 더 이상 없습니다.", "Entra ID does not hold this account any more.");
       if (w.account_named) return "";
       return {
-        denied: opsTx("콘솔에 Entra ID 앱 읽기 권한(Application.Read.All)이 없어 이름을 읽지 못했습니다.", "The name was not read, because the Console lacks the right to read apps in Entra ID (Application.Read.All)."),
-        signed_out: opsTx("Azure에 로그인되어 있지 않아 이름을 읽지 못했습니다.", "The name was not read, because there is no Azure sign-in."),
-        unreachable: opsTx("Entra ID에 연결하지 못해 이름을 읽지 못했습니다.", "The name was not read, because Entra ID did not answer."),
+        denied: opsTx("콘솔에 Entra ID 앱 읽기 권한(Application.Read.All)이 없어 이름을 불러오지 못했습니다.", "The name was not read, because the Console lacks the right to read apps in Entra ID (Application.Read.All)."),
+        signed_out: opsTx("Azure에 로그인되어 있지 않아 이름을 불러오지 못했습니다.", "The name was not read, because there is no Azure sign-in."),
+        unreachable: opsTx("Entra ID에 연결하지 못해 이름을 불러오지 못했습니다.", "The name was not read, because Entra ID did not answer."),
       }[aqWorkNames?.why] || opsTx("이름이 기록되지 않았습니다.", "No name is recorded.");
     }
 
-    /** "12/29 13:20" in the time zone of the page, with the year only when it is another one. */
-    function aqClock(ms) {
-      const read = (at) => Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: chgZone(), hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).formatToParts(at).map((p) => [p.type, p.value]));
-      const p = read(ms);
-      return { day: `${p.year === read(Date.now()).year ? "" : `${p.year}/`}${p.month}/${p.day}`, time: `${p.hour}:${p.minute}` };
-    }
-
-    /** "12/29 13:20 ~ 15:02". The day comes once when both ends share it. */
-    function aqWorkSpan(w) {
-      const [from, to] = [aqClock(w.start), aqClock(w.end)];
-      const start = `${from.day} ${from.time}`;
-      if (w.end - w.start < 60000) return start;
-      return `${start} ~ ${from.day === to.day ? "" : `${to.day} `}${to.time}`;
-    }
+    /** The day comes once when both ends share it. */
+    const aqWorkSpan = (w) => (w.end - w.start < 60000 ? window.fdaiTime.short(w.start) : window.fdaiTime.span(w.start, w.end));
 
     /** The kinds of these alerts, the largest first, each with its most severe level. */
     function aqByKind(items) {
@@ -148,11 +136,10 @@
 
     /** One alert: what was changed, where, and when. It opens the alert itself. */
     function aqWorkAlertRow(a, titled) {
-      const at = a.when ? aqClock(a.when) : null;
       const what = window.FdaiParts.resource({ name: a.target || opsTx("대상 기록 없음", "No target recorded"), icon: iconForResourceType(a.resource), ref: a.resource });
       const place = a.group ? aqPlace(AQ_PLACE.group, a.group) : a.sub ? aqPlace(AQ_PLACE.sub, a.sub) : domEl("span", { className: "aqw-place", text: /^entra:/i.test(a.resource) ? "Entra ID" : "" });
       return domEl("li", null, domEl("button", { type: "button", attrs: { "data-no-float-open": "true", "data-aq-work-alert": a.id }, on: { click: () => openOpsAlert(a, true) } },
-        domEl("span", { className: "aqw-it" }, what, a.al.fdai_installed ? domEl("small", { text: a.al.fdai_installed }) : titled ? domEl("small", { text: a.title }) : null), place, domEl("time", { text: at ? `${at.day} ${at.time}` : "" })));
+        domEl("span", { className: "aqw-it" }, what, a.al.fdai_installed ? domEl("small", { text: a.al.fdai_installed }) : titled ? domEl("small", { text: a.title }) : null), place, domEl("time", { text: a.when ? window.fdaiTime.short(a.when) : "" })));
     }
 
     function aqWorkKinds(items, openFirst) {

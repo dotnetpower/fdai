@@ -148,6 +148,7 @@
             lane,
             left,
             width,
+            timeShort: window.fdaiTime.short(stepMs != null ? stepMs : r.created_at),
             time: stepMs != null ? H.timestamp(stepMs) : (r.created_at ? H.timestamp(r.created_at) : "-"),
             offset: elapsedMs ? durationText(elapsedMs) : "",
             stepDeltaLabel,
@@ -481,32 +482,9 @@
         : "not-measured";
       panelMeasurementState[panelId] = ms;
     function syncInlineRetryBanner(panelId, reason) {
-      const sec = document.querySelector(`.panel-view[data-panel-id="${CSS.escape(panelId)}"]`);
-      if (!sec) return;
-      const existing = sec.querySelector(":scope > .ag-inline-retry-bar");
-      if (!reason) {
-        if (existing) existing.remove();
-        return;
-      }
-      const bar = existing || createEl("div", {
-        className: "ag-notice-bar ag-inline-retry-bar",
-        attrs: { role: "status", "aria-live": "polite" }
+      window.fdaiPageProblem(panelId, reason ? humanizeErrorReason(reason) : "", {
+        retry: () => (panelId === "agent-activity" ? probeActivityWithFilters({ shimmerDelta: true }) : probePanelEndpoint(panelId, { force: true })),
       });
-      const msg = createEl("span", { text: `미측정 · ${humanizeErrorReason(reason)}` });
-      const retryBtn = createEl("button", {
-        type: "button",
-        className: "cs-btn cs-btn-sm cs-btn-accent",
-        attrs: { "data-retry-panel": panelId, "aria-label": `${panelId} 실측 데이터 다시 시도` },
-        text: "다시 시도",
-        onClick: (ev) => {
-          const b = ev.currentTarget;
-          if (panelId === "agent-activity") probeActivityWithFilters({ shimmerDelta: true });
-          else probePanelEndpoint(panelId, { force: true });
-          flashButtonFeedback(b, "재조회 중...", 1200);
-        }
-      });
-      bar.replaceChildren(msg, retryBtn);
-      if (!existing) sec.prepend(bar);
     }
 
       if (ms !== "measured") {
@@ -732,6 +710,7 @@
       if (activePanelId() === "agents") syncConstellationSvgModeAndDots();
     });
     window.addEventListener("resize", onResizeRaf, { passive: true });
+    window.fdaiPageRefresh = () => probePanelEndpoint(activePanelId(), { force: true });
     let agentsRefreshIntervalTimer = null;
     function applyAgentsRefreshInterval(ms) {
       if (agentsRefreshIntervalTimer) {
@@ -941,7 +920,7 @@
     document.getElementById("actExportCsvBtn")?.addEventListener("click", (ev) => {
       const logs = actState.lastRenderedLogs || [];
       const rows = logs.map((r) => [
-        r.time || "", r.agent || "", r.headline || r.actionLabel || r.topic || "",
+        r.timestamp || r.ts || r.timeIso || r.payload?.created_at || r.payload?.timestamp || r.time || "", r.agent || "", r.headline || r.actionLabel || r.topic || "",
         r.targetLabel || r.target || "", r.result || "", r.traj ? (r.traj.displayLabel || r.traj.id) : ""
       ]);
       exportCsvSafe("fdai-agent-activity-log.csv", ["발생 시각", "에이전트", "수행 작업", "대상", "상태", "작업 묶음"], rows);

@@ -1042,7 +1042,7 @@ fn parse_hex_rgb(raw: &str) -> Option<u32> {
 
 fn tone_label(tone: Tone, locale: fdai_contracts::xlsx_workbook::WorkbookLocale) -> &'static str {
     match tone {
-        Tone::Critical => locale.pick("Critical", "치명"),
+        Tone::Critical => locale.pick("Critical", "긴급"),
         Tone::Warning => locale.pick("Warning", "주의"),
         Tone::Positive => locale.pick("Healthy", "양호"),
         Tone::Info => locale.pick("Info", "정보"),

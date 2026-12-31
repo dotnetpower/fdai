@@ -259,25 +259,24 @@
       el.setAttribute("data-tz-iso", cleanIso);
       if (prefix !== undefined) el.dataset.tzPrefix = String(prefix);
       if (suffix !== undefined) el.dataset.tzSuffix = String(suffix);
-      el.setAttribute("title", cleanIso);
-      const pre = el.dataset.tzPrefix || "";
-      const suf = el.dataset.tzSuffix || "";
-      const clockOnly = el.dataset.tzClockOnly === "1";
-      el.textContent = `${pre}${labFormatTimestamp(cleanIso, clockOnly ? { clockOnly: true } : undefined)}${suf}`;
+      labWriteTzEl(el);
+    }
+
+    // A table keeps to the minute; the tooltip has the seconds.
+    function labWriteTzEl(el) {
+      const iso = el.getAttribute("data-tz-iso");
+      el.setAttribute("title", labFormatTimestamp(iso));
+      const text = el.dataset.tzClockOnly === "1" ? labFormatTimestamp(iso, { clockOnly: true }) : el.closest("td") || el.tagName === "TD" ? window.fdaiTime.short(iso) : labFormatTimestamp(iso);
+      el.textContent = `${el.dataset.tzPrefix || ""}${text}${el.dataset.tzSuffix || ""}`;
     }
 
     function refreshLabsTimezoneElements() {
       const tz = labGetTimezone();
       document.querySelectorAll("#fdaiMain [data-tz-iso]").forEach((el) => {
-        const iso = el.getAttribute("data-tz-iso");
-        if (!iso) return;
-        const pre = el.dataset.tzPrefix || "";
-        const suf = el.dataset.tzSuffix || "";
-        const clockOnly = el.dataset.tzClockOnly === "1";
-        el.textContent = `${pre}${labFormatTimestamp(iso, clockOnly ? { clockOnly: true } : undefined)}${suf}`;
+        if (el.getAttribute("data-tz-iso")) labWriteTzEl(el);
       });
       const auditTimeTh = document.querySelector("#agAuditTable thead th:nth-child(2)");
-      if (auditTimeTh) auditTimeTh.textContent = `시각 (${tz})`;
+      if (auditTimeTh) auditTimeTh.textContent = tz === "UTC" ? "시각 (UTC)" : "시각";
     }
 
     window.addEventListener("fdai:timezone-change", () => {
@@ -468,7 +467,7 @@
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
         navigator.clipboard.writeText(content).then(() => {
           onDone();
-          toast(`${label || "내용"} 복사 완료`);
+          toast(`복사했습니다: ${label || "내용"}`);
         }, (err) => {
           window.__fdaiReportDiag?.("labs", err);
           toast("클립보드 복사에 실패했습니다.");
@@ -484,7 +483,7 @@
           document.execCommand("copy");
           ta.remove();
           onDone();
-          toast(`${label || "내용"} 복사 완료`);
+          toast(`복사했습니다: ${label || "내용"}`);
         } catch (_e) {
           window.__fdaiReportDiag?.("labs", _e);
           toast("클립보드 복사에 실패했습니다.");
@@ -649,7 +648,7 @@
           const cb = document.createElement("input");
           cb.type = "checkbox";
           cb.checked = !hiddenCols.has(idx);
-          cb.setAttribute("aria-label", `${(th.textContent || "").trim()} 컬럼 표시`);
+          cb.setAttribute("aria-label", `${(th.textContent || "").trim()} 열 표시`);
           cb.addEventListener("change", () => {
             if (!cb.checked && ths.length - hiddenCols.size <= 1) {
               cb.checked = true;
@@ -660,7 +659,7 @@
             applyColVisibility();
           });
           const sp = document.createElement("span");
-          sp.textContent = (th.textContent || "").trim() || `컬럼 ${idx + 1}`;
+          sp.textContent = (th.textContent || "").trim() || `열 ${idx + 1}`;
           lbl.append(cb, sp);
           frag.appendChild(lbl);
         });
@@ -1040,7 +1039,7 @@
           : `상위 ${TABLE_ROW_CAP}${unitLabel} 우선 표시 · 전체 ${totalMatched}${unitLabel}`;
       }
       if (btn) {
-        btn.textContent = expanded ? "간략히 보기" : `더보기 (+${totalMatched - TABLE_ROW_CAP}${unitLabel})`;
+        btn.textContent = expanded ? "간략히 보기" : `더 보기 (+${totalMatched - TABLE_ROW_CAP}${unitLabel})`;
       }
       return shown;
     }
@@ -1061,7 +1060,7 @@
       const box = document.createElement("div");
       box.className = "fdai-empty-elegant";
       box.setAttribute("role", "status");
-      box.textContent = message || "수집된 데이터 없음 (미측정)";
+      box.textContent = message || "아직 모은 기록이 없습니다.";
       td.appendChild(box);
       tr.appendChild(td);
       tbody.replaceChildren(tr);
@@ -1723,21 +1722,5 @@
       });
     }
 
-    let toastTimer = null;
-    function toast(msg) {
-      let el = document.getElementById("fdaiToast");
-      if (!el) {
-        el = document.createElement("div");
-        el.id = "fdaiToast";
-        el.className = "fdai-toast";
-        el.setAttribute("role", "status");
-        el.setAttribute("aria-live", "polite");
-        document.body.appendChild(el);
-      }
-      el.textContent = msg;
-      el.hidden = false;
-      window.fdaiAnnounce?.(String(msg || ""));
-      if (toastTimer) window.clearTimeout(toastTimer);
-      toastTimer = window.setTimeout(() => { el.hidden = true; }, 2800);
-    }
+    function toast(msg) { window.fdaiToast?.(msg); }
 

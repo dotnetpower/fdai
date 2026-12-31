@@ -978,7 +978,7 @@
         }
         const shown = dashObsExpanded ? n : Math.min(n, DASH_OBS_LIMIT);
         if (meta) meta.textContent = dashObsExpanded ? `전체 ${n}건 표시 중` : `상위 ${shown} / ${n}건 표시`;
-        if (btn) btn.textContent = dashObsExpanded ? "접기 (상위 5건)" : `더보기 (+${n - DASH_OBS_LIMIT}건)`;
+        if (btn) btn.textContent = dashObsExpanded ? "접기 (상위 5건)" : `더 보기 (+${n - DASH_OBS_LIMIT}건)`;
       }
 
       function resyncDashObsRows() {

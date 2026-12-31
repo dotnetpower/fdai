@@ -201,7 +201,7 @@
     const broken = Boolean(s) && s.mode !== "none" && !s.connected;
     return {
       ...base, badge: local ? { tone: "neutral", text: t("필요 없음", "Not needed") } : s ? { tone: answer.badge[0], text: answer.badge[1] } : { tone: "neutral", text: t("확인 못 함", "Not checked") },
-      sub: !s ? t("수신 상태를 읽지 못했습니다", "The intake state could not be read") : local ? t("이 컴퓨터에서 실행 중이라 필요하지 않습니다", "Not needed, because FDAI runs on this computer") : s.mode === "none" ? t("켜면 문제를 더 빨리 찾습니다", "Finds problems sooner once it is on") : t(`경보 ${num(s.alerts_received || 0)}건을 받았습니다`, `${num(s.alerts_received || 0)} alerts received`),
+      sub: !s ? t("수신 상태를 불러오지 못했습니다", "The intake state could not be read") : local ? t("이 컴퓨터에서 실행 중이라 필요하지 않습니다", "Not needed, because FDAI runs on this computer") : s.mode === "none" ? t("켜면 문제를 더 빨리 찾습니다", "Finds problems sooner once it is on") : t(`경보 ${num(s.alerts_received || 0)}건을 받았습니다`, `${num(s.alerts_received || 0)} alerts received`),
       summary: local ? t("Azure가 이 컴퓨터로는 경보를 보낼 수 없습니다. FDAI가 Azure를 주기적으로 조회해 문제를 찾고 있으니 할 일은 없습니다.", "Azure cannot send alerts to this computer. FDAI finds problems by reading Azure regularly, so there is nothing to do.") : t("Azure가 보낸 경보를 바로 받습니다. 꺼져 있어도 FDAI가 주기적으로 조회해 문제를 찾습니다.", "Receives Azure alerts at once. When it is off, FDAI still finds problems by reading Azure regularly."),
       facts: !s || s.mode === "none" ? [] : [[t("받은 경보", "Alerts received"), num(s.alerts_received || 0)], [t("마지막 경보", "Last alert"), s.last_alert_ms ? P.when(new Date(Number(s.last_alert_ms)).toISOString()) : "", t("아직 없음", "none yet")], [t("마지막 오류", "Last error"), s.last_error, t("없음", "none")]],
       step: !s ? t("새로고침해도 그대로면 시스템 상태를 확인하세요.", "If a refresh does not help, check the system health.") : broken ? t("경보 수신 설정에서 연결 정보를 확인하세요.", "Check the connection in the alert intake settings.") : "",
@@ -216,7 +216,7 @@
     return {
       id: "integration:document-ocr", title: t("문서 글자 읽기 (OCR)", "Reading text in documents (OCR)"),
       badge: !o ? { text: t("확인하지 못함", "Not checked"), tone: "neutral" } : ready ? { text: t("사용 가능", "Ready"), tone: "live" } : { text: t("사용 못 함", "Not available"), tone: "sre" },
-      sub: !o ? t("엔진의 상태를 읽지 못했습니다", "The state of the engine could not be read") : ready ? (azure ? "Azure Document Intelligence" : t("기본 엔진이 읽습니다. 문서를 밖으로 보내지 않습니다", "The built-in engine reads them. No document leaves FDAI")) : t("글자를 읽는 엔진이 설치되어 있지 않습니다", "The engine that reads text is not installed"),
+      sub: !o ? t("엔진의 상태를 불러오지 못했습니다", "The state of the engine could not be read") : ready ? (azure ? "Azure Document Intelligence" : t("기본 엔진이 읽습니다. 문서를 밖으로 보내지 않습니다", "The built-in engine reads them. No document leaves FDAI")) : t("글자를 읽는 엔진이 설치되어 있지 않습니다", "The engine that reads text is not installed"),
       summary: t("올린 PDF나 그림 속의 글자를 읽어 검색할 수 있게 합니다.", "Reads the text in uploaded PDFs and pictures so that it can be searched."),
       facts: !o ? [] : [[t("쓰는 엔진", "Engine"), azure ? "Azure Document Intelligence" : t("기본 엔진", "Built-in engine")], [t("읽는 언어", "Languages"), [o.korean_enabled ? t("한국어", "Korean") : "", o.english_enabled ? t("영어", "English") : ""].filter(Boolean).join(", "), t("확인하지 못함", "not checked")], [t("응답 시간", "Response time"), P.duration(o.probe_latency_ms), t("재지 않음", "not measured")]],
       step: !o || ready ? "" : t("FDAI를 설치한 이미지에 tesseract가 들어 있는지 확인하세요.", "Check that the FDAI image contains tesseract."),

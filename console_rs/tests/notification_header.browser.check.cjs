@@ -126,7 +126,7 @@ async function checkDesktop(page, origin) {
   guestHealthy = true;
   await refresh(details.getByRole("button", { name: "Check collector status again" }));
   await details.getByText("Reported healthy", { exact: true }).waitFor();
-  assert.match(await details.getByText("Observation time reported by the collector").locator("..").textContent(), /2026/);
+  assert.match(await details.getByText("Observation time reported by the collector").locator("..").textContent(), /Dec 20, 10:00:04/);
   await details.getByRole("button", { name: "Close", exact: true }).click();
   await details.waitFor({ state: "hidden" });
   await waitForFocus(page, "#fdaiNotifTrigger");

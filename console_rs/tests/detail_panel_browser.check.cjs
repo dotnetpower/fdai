@@ -96,7 +96,7 @@ function startServer({ runtimeAssets = false } = {}) {
         ? assemble(`js/${path.basename(pathname)}`, 0, "assets")
         // assets.rs serves the shared sheet with the shared parts behind it.
         : path.basename(file) === "fdai-console-shared.css"
-          ? `${fs.readFileSync(file, "utf8")}\n${fs.readFileSync(path.join(ROOT, "assets/css/fdai-console-parts.css"), "utf8")}`
+          ? ["shared", "parts", "standard"].map((name) => fs.readFileSync(path.join(ROOT, `assets/css/fdai-console-${name}.css`), "utf8")).join("\n")
           : fs.readFileSync(file));
     }
     if (/\.(svg|png)$/.test(pathname)) {

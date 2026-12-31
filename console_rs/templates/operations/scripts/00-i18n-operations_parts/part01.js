@@ -155,6 +155,7 @@
     "KEV 악용 확정만 보기": "Confirmed KEV Only",
     "요약 MD 복사": "Copy Summary MD",
     "컬럼 표시": "Columns",
+    "열 고르기": "Columns",
     "리소스·조치 검색": "Search resources & actions",
     "리소스·기준선 검색": "Search resources & baselines",
     "JSONL 내보내기": "Export JSONL",
@@ -182,9 +183,12 @@
     "변경 관리 리포트": "Change Management Report",
     "교대 핸드오버 (.md)": "Shift Handover (.md)",
     "다운로드 ✓": "Downloaded ✓",
+    "내려받기 ✓": "Downloaded ✓",
     "온콜 워룸": "On-Call War Room",
     "체크리스트 추가": "Add to Checklist",
+    "체크리스트에 추가": "Add to Checklist",
     "체크리스트 추가됨 ✓": "Added to Checklist ✓",
+    "체크리스트에 추가됨 ✓": "Added to Checklist ✓",
     "+ 체크": "+ Check",
     "측정 원칙: 미수집 데이터는 0으로 대체하지 않음 · 정책 위반 허용치 = 0 · 승인자 ≠ 실행자 분리":
       "Measurement rule: never substitute 0 for uncollected data · policy violation tolerance = 0 · approver ≠ executor separation",
@@ -420,6 +424,7 @@
       "Directly register operator-detected incidents, customer reports, or manual escalations in the incident ledger.",
     "장애 제목 (5~160자, 필수)": "Incident title (5–160 chars, required)",
     "SEV-1 · 치명 (즉시 대응)": "SEV-1 · Critical (Immediate response)",
+    "SEV-1 · 긴급 (즉시 대응)": "SEV-1 · Critical (Immediate response)",
     "SEV-2 · 높음 (15분 내 조사)": "SEV-2 · High (Investigate within 15m)",
     "SEV-3 · 보통 (업무 시간 내)": "SEV-3 · Medium (Business hours)",
     "SEV-4 · 낮음 (관찰·추적)": "SEV-4 · Low (Observe & track)",
@@ -1689,6 +1694,8 @@
     "최근 실측 승인 대기열 또는 선택한 필터 조건에 해당하는 승인 요청이 없습니다.":
       "No live approval requests match the current filter criteria.",
     "최근 커밋(a94f12c) 기준 치명·높음 취약점 0건, 비밀 유출 0건 확인.":
+      "0 critical/high vulnerabilities and 0 secret leaks on latest commit a94f12c.",
+    "최근 커밋(a94f12c) 기준 긴급·높음 취약점 0건, 비밀 유출 0건 확인.":
       "0 critical/high vulnerabilities and 0 secret leaks on latest commit a94f12c.",
     "최근 테스트 전송 240ms 정상 도달": "Latest test delivery reached in 240ms",
     "최근 확정 5건": "Latest 5 confirmed",

@@ -3,13 +3,13 @@
   <section class="graph-wb" data-graph-wb aria-label="자동화 편집기 비주얼 워크플로 편집 화면">
     <div class="graph-toolbar gov-wf-toolbar">
       <div class="toolbar-inline gov-wf-title-row">
-        <strong id="wfActiveName">워크플로 불러오는 중</strong>
+        <strong id="wfActiveName"><span data-wait>불러오는 중</span></strong>
         <span class="cs-status-inline" id="wfModeBadge"><span class="cs-dot" style="background:var(--sig-human)"></span><span>관찰 전용</span></span>
         <span class="cs-status-inline" id="wfDryRunBadge"><span>사전 점검 대기</span></span>
         <span class="cs-badge tone-neutral" id="wfDirtyBadge" hidden>미저장 변경</span>
       </div>
       <div class="toolbar-inline gov-wf-action-row">
-        <select class="cs-select" id="wfTemplateSelect" aria-label="워크플로 선택" style="height:30px;min-height:30px;font-size:12.5px">
+        <select class="cs-select" id="wfTemplateSelect" aria-label="워크플로 선택">
           <option value="pg-pool" selected>PostgreSQL 연결 풀 증설 (A3)</option>
           <option value="aks-scale">AKS 노드 풀 예측 확장 (A2)</option>
           <option value="kv-revoke">Key Vault 임시 예외 회수 (A3)</option>
@@ -26,14 +26,14 @@
             <button type="button" class="cs-btn cs-btn-sm" id="wfCopyYamlBtn" data-action-surface="copy">정의 원문 복사</button>
             <button type="button" class="cs-btn cs-btn-sm" id="wfCopyJsonBtn" data-action-surface="copy" aria-label="워크플로 명세 안전 복사">명세 복사</button>
             <button type="button" class="cs-btn cs-btn-sm" id="wfExportJsonlBtn" data-action-surface="download" aria-label="워크플로 단계 목록 내보내기">단계 목록 내려받기</button>
-            <button type="button" class="cs-btn cs-btn-sm" id="wfChecklistBtn" data-action-surface="none" aria-label="현재 워크플로 초안 검토 항목을 운영 체크리스트에 추가">체크리스트 추가</button>
+            <button type="button" class="cs-btn cs-btn-sm" id="wfChecklistBtn" data-action-surface="none" aria-label="현재 워크플로 초안 검토 항목을 운영 체크리스트에 추가">체크리스트에 추가</button>
             <button type="button" class="cs-btn cs-btn-sm" id="wfPrGuideBtn" data-action-surface="chat" data-ut-title="검토 안내 · 조회 전용" data-ut-body="채팅에 변경 검토 절차를 준비합니다. 파일 저장, 승인, 배포는 실행하지 않습니다.">검토 절차 안내</button>
             <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat">AI 편집 보조</button>
           </div>
         </details>
       </div>
     </div>
-    <div id="wfValidationStatus" role="status" aria-live="polite" style="padding:8px 16px;border-bottom:1px solid var(--cs-hairline-soft);background:var(--cs-bg);font-size:12.5px;color:var(--sig-live-text)" hidden></div>
+    <div id="wfValidationStatus" role="status" aria-live="polite" style="padding:8px 16px;border-bottom:1px solid var(--cs-hairline-soft);background:var(--cs-bg);font-size:13px;color:var(--sig-live-text)" hidden></div>
     <div class="gov-code-host" data-yaml-preview data-gov-code-host data-code-lang="yaml" data-code-title="워크플로 YAML 정의" data-code-max-height="360px" hidden id="wfYamlPreview" style="padding:10px 14px;border-bottom:1px solid var(--cs-hairline);background:var(--cs-bg)">name: draft-pg-pool-advisory
 default_mode: shadow</div>
     <div class="graph-grid">

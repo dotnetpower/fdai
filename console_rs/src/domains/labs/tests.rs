@@ -875,13 +875,11 @@ fn labs_template_wave7_charts_heatmap_tokens_and_colorblind_contract() {
 fn labs_template_wave8_empty_loading_error_stale_and_isolation_contract() {
     for required in [
         "class=\"cs-empty-state\"",
-        "id=\"slApiErrorBanner\"",
-        "id=\"slApiRetryBtn\"",
-        "다시 시도",
+        "window.fdaiPageProblem(",
         "aria-busy",
         "function setApiErrorBanner(",
         "function syncLiveFreshnessStale(",
-        "동기화 지연 (Stale)",
+        "\"slLiveStatusBadge\", \"late\"",
         "postgres_unreachable",
     ] {
         assert!(

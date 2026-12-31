@@ -1013,7 +1013,7 @@ pub(super) fn build_glossary_sheet(
         ),
         locale.pick(
             "Review breakdown in 'Detection Categories' sorted by count and triage Critical tiers first.",
-            "'탐지 유형별 현황' 시트에서 유형별 비중을 확인하고 '치명' 등급 항목부터 우선 점검하세요.",
+            "'탐지 유형별 현황' 시트에서 유형별 비중을 확인하고 '긴급' 등급 항목부터 우선 점검하세요.",
         ),
     );
     push_row(
@@ -1023,7 +1023,7 @@ pub(super) fn build_glossary_sheet(
         locale.pick("Peak Risk Score (0.00 - 10.00)", "최고 위험 점수 (0.00 ~ 10.00)"),
         locale.pick(
             "Normalized severity score on a 0.00 to 10.00 scale (stored as integer x100). >= 7.50 Critical, 4.00-7.49 Warning, < 4.00 Normal.",
-            "0.00~10.00 척도로 정규화된 최고 위협 점수입니다(내부 x100 정수 저장). 7.50 이상 치명, 4.00~7.49 주의, 4.00 미만 정상 기준입니다.",
+            "0.00~10.00 척도로 정규화된 최고 위협 점수입니다(내부 x100 정수 저장). 7.50 이상 긴급, 4.00~7.49 주의, 4.00 미만 정상 기준입니다.",
         ),
         locale.pick(
             "Sort 'Forensic Timeline' by Risk Score descending to inspect the highest-impact events immediately.",
@@ -1034,14 +1034,14 @@ pub(super) fn build_glossary_sheet(
         &mut rows,
         sec_kpi,
         "triage_tier",
-        locale.pick("Triage Tier (Critical / Warning / Info)", "위험 등급 (치명 / 주의 / 관측)"),
+        locale.pick("Triage Tier (Critical / Warning / Info)", "위험 등급 (긴급 / 주의 / 관측)"),
         locale.pick(
             "Critical: compromise, secret/CA/MFA/federation tampering, privilege escalation, killchain, exfil. Warning: spray, brute-force, ROPC, MFA-less AI, OAuth, CA bursts. Info: low-volume baseline telemetry.",
-            "치명: 계정 침해·시크릿/CA/MFA/페더레이션 변조·권한 상승·킬체인·유출. 주의: 스프레이·무차별 대입·ROPC·MFA 미적용 AI·OAuth·CA 대량 차단. 관측: 저위험 기준선 신호.",
+            "긴급: 계정 침해·시크릿/CA/MFA/페더레이션 변조·권한 상승·킬체인·유출. 주의: 스프레이·무차별 대입·ROPC·MFA 미적용 AI·OAuth·CA 대량 차단. 관측: 저위험 기준선 신호.",
         ),
         locale.pick(
             "Escalate all Critical items to immediate incident triage; schedule Warning items for policy hardening.",
-            "'치명' 항목은 즉시 보안 사고 트리아지 대상으로 격상하고, '주의' 항목은 정책 강화 과제로 조치하세요.",
+            "'긴급' 항목은 즉시 보안 사고 트리아지 대상으로 격상하고, '주의' 항목은 정책 강화 과제로 조치하세요.",
         ),
     );
     push_row(

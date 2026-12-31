@@ -573,7 +573,7 @@ fn pillar_label(raw: &str, locale: WorkbookLocale) -> &'static str {
 
 fn impact_label(raw: &str, locale: WorkbookLocale) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "critical" => locale.pick("Critical", "치명"),
+        "critical" => locale.pick("Critical", "긴급"),
         "high" => locale.pick("High", "높음"),
         "medium" => locale.pick("Medium", "보통"),
         "low" => locale.pick("Low", "낮음"),

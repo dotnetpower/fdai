@@ -158,7 +158,7 @@
       const sumEl = document.getElementById("delivFilterSummary");
       if (sumEl) sumEl.setAttribute("data-filter-seq", String(delivFilterSeq));
       const cnt = DELIV_ROWS.filter((r) => delivCh === "all" || String(r.ch || "").toLowerCase() === delivCh.toLowerCase()).length;
-      showToast(delivCh === "all" ? `전체 채널 전송 이력 ${cnt}건 표시` : `${delivCh} 채널 필터 적용 (${cnt}건)`);
+      showToast(delivCh === "all" ? `전체 채널의 전송 이력 ${cnt}건을 표시합니다.` : `${delivCh} 채널의 전송 이력 ${cnt}건을 표시합니다.`);
     }));
     /* deferred via registerPanelRenderer("conversation-delivery") (Wave 4 R040) */
 

@@ -175,13 +175,7 @@
     const liveTr = (pair) => opsTx(pair[0], pair[1]);
     /** A Korean label of a feed item in the language of the page. */
     const liveSay = (ko) => opsTx(String(ko || ""), opsEnOf(ko));
-    const liveAgo = (ms) => {
-      if (!(ms > 0)) return opsTx("시각 기록 없음", "No time recorded");
-      const minutes = Math.max(0, Math.floor((Date.now() - ms) / 60000));
-      if (!minutes) return opsTx("방금 전", "Just now");
-      const [ko, en] = liveAge(minutes);
-      return opsTx(`${ko} 전`, `${en} ago`);
-    };
+    const liveAgo = (ms) => (ms > 0 ? window.fdaiTime.ago(ms) : opsTx("시각 기록 없음", "No time recorded"));
 
     /** Date parts of a time in the time zone that the operator chose. */
     let liveDateFormat = null;
@@ -204,7 +198,9 @@
     }
 
     function liveNote(text) {
-      return domEl("div", { className: "live-note", text });
+      const line = domEl("div", { className: "live-note", text: text === OPS_LOADING_REASON ? "" : text });
+      if (text === OPS_LOADING_REASON) line.appendChild(domEl("span")).setAttribute("data-wait", "rows");
+      return line;
     }
 
     /** Draws the cards again from the data that is already here. */

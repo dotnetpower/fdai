@@ -153,7 +153,7 @@
         tableId: "tbl-cost-eff",
         open: (r, tr) => ovCostOpenRun(r, tr),
         columns: [
-          { key: "at", value: (r) => r.recorded_at || "", cell: (r) => ovHumanize.timestamp(r.recorded_at) },
+          { key: "at", value: (r) => r.recorded_at || "", cell: (r) => window.fdaiTime.short(r.recorded_at) },
           { key: "scope", cls: "cell-strong", value: (r) => r.scope_label, cell: (r) => window.FdaiParts.resource({ name: r.scope_label, icon: ovCostScopeIcon }) },
           { key: "status", value: (r) => ovCostTx(...ovCostRunState(r)), cell: (r) => { const s = ovCostRunState(r); return window.FdaiParts.badge(ovCostTx(s[0], s[1]), s[2]); } },
           { key: "observed", cls: "ov-num-cell", value: (r) => Number(r.observation_count || 0), cell: (r) => fmtNum(r.observation_count) },
@@ -375,7 +375,7 @@
             id,
             title: ovCostTx("평소보다 늘어난 비용", "Above the usual cost"),
             badge: { text: data.anomalies ? ovCostTx(`${fmtNum(items.length)}건`, fmtNum(items.length)) : ovCostTx("미측정", "Not measured"), tone: items.length ? "sre" : "neutral" },
-            summary: !data.anomalies ? ovCostTx("비용 알림 기록을 읽지 못했습니다.", "The cost alerts could not be read.")
+            summary: !data.anomalies ? ovCostTx("비용 알림 기록을 불러오지 못했습니다.", "The cost alerts could not be read.")
               : items.length ? ovCostTx(`최근 30일에 서비스 ${fmtNum(items.length)}곳의 하루 비용이 평소보다 늘었습니다. 같은 서비스가 여러 날 늘어도 한 번만 셉니다.`, `${fmtNum(items.length)} services cost more than usual in the last 30 days. A service that rose on several days counts once.`)
                 : ovCostTx("최근 30일에 평소보다 늘어난 비용이 없습니다.", "Nothing cost more than usual in the last 30 days."),
             facts: [

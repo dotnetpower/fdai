@@ -1150,7 +1150,7 @@
         return parseIsoDateSafe(rw.asOf) ? fmtPdfDateShort(rw.asOf) : (rw.asOf || "-");
       });
       var allRowsSameTime = formattedRowTimes.length > 1 && formattedRowTimes.every(function (t) { return t === formattedRowTimes[0]; });
-      var sec5Right = allRowsSameTime ? ("확인 시각: " + formattedRowTimes[0] + " KST") : "실제 운영 데이터 기준 (읽기 전용)";
+      var sec5Right = allRowsSameTime ? ("확인 시각: " + formattedRowTimes[0]) : "실제 운영 데이터 기준 (읽기 전용)";
       drawSectionHeading("단계별 검증 · 항목 분해 표", sec5Right, 150);
 
       var colWidths = allRowsSameTime

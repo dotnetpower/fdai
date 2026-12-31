@@ -21,8 +21,8 @@
     .rc-handover { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .rc-handover .gc-note { margin: 0; }
     .rc-handover textarea { width: 100%; min-height: 76px; padding: 8px 10px; line-height: 1.5; resize: vertical; }
-    .rc-progress { height: 6px; overflow: hidden; border-radius: 3px; background: var(--cs-shade); }
-    .rc-progress span { display: block; height: 100%; border-radius: 3px; background: var(--sig-live); transition: width .25s ease; }
+    .rc-progress { height: 6px; overflow: hidden; border-radius: 4px; background: var(--cs-shade); }
+    .rc-progress span { display: block; height: 100%; border-radius: 4px; background: var(--sig-live); transition: width .25s ease; }
     .rc-checks, .rc-plain { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
     .rc-checks li + li, .rc-plain li + li { border-top: 1px solid var(--cs-hairline-soft); }
     .rc-checks label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; cursor: pointer; }

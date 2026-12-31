@@ -678,7 +678,7 @@
                 className: "btn btn-sm",
                 style: "padding:3px 10px;border:1px solid var(--border-subtle,#cbd5e1);border-radius:6px;text-decoration:none;font-weight:500;",
               },
-              tUi("Excel (.xlsx) 다운로드", "Download Excel (.xlsx)")
+              tUi("Excel (.xlsx) 내려받기", "Download Excel (.xlsx)")
             ),
             el(
               "a",
@@ -693,7 +693,7 @@
             el(
               "span",
               { style: "opacity:0.7;" },
-              tUi("Zero-PII · 30분 동안 다운로드", "Zero-PII · available for 30 minutes")
+              tUi("Zero-PII · 30분 동안 내려받기", "Zero-PII · available for 30 minutes")
             ),
           ]
         );
@@ -876,7 +876,7 @@
     const card = el("div", {
       className: "fdai-cli-offload-card",
       role: "status",
-      style: "margin:8px 0;padding:12px 14px;border:1px solid var(--cs-border, #d8dee6);border-radius:10px;background:var(--cs-surface-subtle, var(--cs-card, #ffffff));color:var(--cs-text, inherit);display:grid;gap:8px;font-size:12.5px;line-height:1.5;",
+      style: "margin:8px 0;padding:12px 14px;border:1px solid var(--cs-border, #d8dee6);border-radius:10px;background:var(--cs-surface-subtle, var(--cs-card, #ffffff));color:var(--cs-text, inherit);display:grid;gap:8px;font-size:13px;line-height:1.5;",
     });
 
     const headRow = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;" });
@@ -901,7 +901,7 @@
     )));
 
     const osRow = el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap;" });
-    osRow.appendChild(el("span", { style: "font-weight:600;" }, tUi("1) CLI 다운로드 (서명 검증):", "1) Download signed CLI:")));
+    osRow.appendChild(el("span", { style: "font-weight:600;" }, tUi("1) CLI 내려받기 (서명 검증):", "1) Download signed CLI:")));
     const targetSel = el("select", {
       "aria-label": tUi("대상 OS/아키텍처", "Target OS/architecture"),
       style: "border:1px solid var(--cs-border, #d8dee6);border-radius:6px;padding:3px 6px;background:var(--cs-card, transparent);color:inherit;font-size:12px;",
@@ -923,12 +923,12 @@
 
     const makeCmdRow = (labelKo, labelEn, initialCmd) => {
       const wrap = el("div", { style: "display:grid;gap:3px;" });
-      wrap.appendChild(el("span", { style: "font-size:11.5px;color:var(--cs-text-muted, inherit);" }, tUi(labelKo, labelEn)));
+      wrap.appendChild(el("span", { style: "font-size:12px;color:var(--cs-text-muted, inherit);" }, tUi(labelKo, labelEn)));
       const box = el("div", { style: "display:flex;align-items:center;gap:6px;border:1px solid var(--cs-border, #d8dee6);border-radius:7px;padding:5px 8px;background:var(--cs-code-bg, rgba(127,127,127,0.06));" });
-      const codeEl = el("code", { style: "flex:1;overflow-x:auto;white-space:nowrap;font-family:var(--cs-mono, monospace);font-size:11.5px;" }, initialCmd);
+      const codeEl = el("code", { style: "flex:1;overflow-x:auto;white-space:nowrap;font-family:var(--cs-mono, monospace);font-size:12px;" }, initialCmd);
       const copyBtn = el("button", {
         type: "button",
-        style: "border:1px solid var(--cs-border, #d8dee6);border-radius:6px;padding:2px 8px;background:var(--cs-card, transparent);color:inherit;cursor:pointer;font-size:11.5px;flex-shrink:0;",
+        style: "border:1px solid var(--cs-border, #d8dee6);border-radius:6px;padding:2px 8px;background:var(--cs-card, transparent);color:inherit;cursor:pointer;font-size:12px;flex-shrink:0;",
       }, tUi("복사", "Copy"));
       copyBtn.addEventListener("click", () => copyWithFeedback(copyBtn, codeEl.textContent || ""));
       box.appendChild(codeEl);
@@ -954,7 +954,7 @@
     card.appendChild(inspectRow.wrap);
     card.appendChild(interRow.wrap);
     card.appendChild(analyzeRow.wrap);
-    card.appendChild(el("div", { style: "font-size:11.5px;color:var(--cs-text-muted, inherit);" }, tUi(
+    card.appendChild(el("div", { style: "font-size:12px;color:var(--cs-text-muted, inherit);" }, tUi(
       "4) 분석 완료 후 생성된 수십 KB의 Zero-PII 요약 파일(./fdai-summary.json)을 이 채팅창에 첨부하면 AI 브리핑과 대응 플레이북으로 바로 이어갈 수 있습니다.",
       "4) After analysis, attach the tiny Zero-PII summary file (./fdai-summary.json) right back here for AI executive briefing and remediation playbooks."
     )));

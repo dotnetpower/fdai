@@ -10,6 +10,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "TLS 1.0이나 1.1로 접속하는 오래된 프로그램이 있는지 먼저 확인하세요.": "First check whether old programs still connect with TLS 1.0 or 1.1.",
   "오래된 프로그램이 없으면 바로 적용하는 것이 좋습니다.": "Apply it right away when no old program depends on it.",
   "공용 네트워크 접근이 열린 디스크와 스냅샷은 다운로드 주소(SAS URL)가 새면 내용 전체가 외부로 나갈 수 있습니다.": "When public network access is open, a leaked download address (SAS URL) can expose the whole content of a disk or snapshot.",
+  "공용 네트워크 접근이 열린 디스크와 스냅샷은 내려받기 주소(SAS URL)가 새면 내용 전체가 외부로 나갈 수 있습니다.": "When public network access is open, a leaked download address (SAS URL) can expose the whole content of a disk or snapshot.",
   "디스크 내용을 인터넷으로 빼내지 못하고 내부 네트워크에서만 접근합니다.": "Disk contents cannot leave over the internet and are reached from the private network only.",
   "디스크와 스냅샷의 네트워크 접근을 '모두 거부'나 '프라이빗만'으로, 공용 네트워크 접근을 '사용 안 함'으로, 데이터 접근 인증을 Entra ID로 바꾸세요.": "Set network access of disks and snapshots to deny all or private only, turn off public network access, and use Entra ID to authorize data access.",
   "디스크를 내보내는 작업이 있으면 프라이빗 링크로 접근할 길을 먼저 만드세요.": "If disks are exported, prepare access through a private link first.",

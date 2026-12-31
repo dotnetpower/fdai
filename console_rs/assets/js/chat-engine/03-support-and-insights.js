@@ -810,7 +810,7 @@
       doc.title = t("FDAI · Azure 지원 요청 4단계 PIP 도우미", "FDAI · Azure Support 4-Step PIP Helper");
       doc.body.setAttribute(
         "style",
-        "margin:0;padding:14px;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;line-height:1.5;background:#f8fafc;color:#0f172a;display:grid;gap:10px;"
+        "margin:0;padding:14px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.5;background:#f8fafc;color:#0f172a;display:grid;gap:10px;"
       );
       const head = mk("div", "display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #cbd5e1;padding-bottom:8px;");
       const progBadge = mk("span", "font-size:12px;font-weight:600;color:#334155;", "");
@@ -893,7 +893,7 @@
       const dlBtn = mk(
         "button",
         "padding:6px 10px;font-size:12px;border:1px solid #94a3b8;border-radius:4px;background:#ffffff;color:#0f172a;cursor:pointer;",
-        t("Step 3 첨부용 진단 증적 (.md) 다운로드", "Download Step 3 Evidence (.md)")
+        t("Step 3 첨부용 진단 증적 (.md) 내려받기", "Download Step 3 Evidence (.md)")
       );
       dlBtn.type = "button";
       dlBtn.addEventListener("click", () => downloadSupportBundleFile(draftState));
@@ -1255,7 +1255,7 @@
             : t("✓ 요청 사항을 설명 섹션에 반영했습니다.", "✓ Added your request to the description.");
           syncAll();
         } else {
-          refineStatus.textContent = t("재생성 실패 — 잠시 후 다시 시도하세요.", "Rewrite failed — please retry.");
+          refineStatus.textContent = t("재생성 실패 — 잠시 후 다시 시도해 주세요.", "Rewrite failed — please retry.");
         }
       };
       refineBtn.addEventListener("click", () => runDescriptionRefine(refineInput.value, null));
@@ -1528,7 +1528,7 @@
             ? t("우측 Azure Portal 창과 항상 위 Document PIP 도우미가 열렸습니다.", "Side-by-side Portal + Always-on-Top PIP opened.")
             : mode === "popup_fallback"
             ? t("우측 Azure Portal 창과 도우미 팝업이 열렸습니다.", "Side-by-side Portal + helper popup opened.")
-            : t("팝업 차단을 해제하거나 증적(.md)을 다운로드해 붙여넣으세요.", "Allow popups or download evidence (.md).");
+            : t("팝업 차단을 해제하거나 증적(.md)을 내려받아 붙여넣으세요.", "Allow popups or download evidence (.md).");
       });
 
       const dlBtn = el("button", { type: "button", className: "ed-agui-tool-btn" }, t("증적 (.md)", "Evidence (.md)"));
