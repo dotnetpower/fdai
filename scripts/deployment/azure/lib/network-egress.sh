@@ -864,6 +864,7 @@ fdai_net_channels() {
     [[ -n "$host" ]] && echo "1|${host}"
   done
   for host in "${@:3}"; do echo "1|${host}"; done
+  [[ "$runtime" == "aks" ]] || fdai_net_identity_hosts "${FDAI_NET_REGION:-}" | sed 's/^/1|/'
   echo "0|global.handler.control.monitor.azure.com"
   if [[ "$runtime" == "aks" ]]; then
     printf '1|%s\n' packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com
@@ -872,6 +873,13 @@ fdai_net_channels() {
   local -a feature_hosts=()
   read -ra feature_hosts <<<"${FDAI_NET_FEATURE_HOSTS:-}" || true
   for host in ${feature_hosts[@]+"${feature_hosts[@]}"}; do echo "0|${host}"; done
+}
+
+# Addresses of a region over which a managed identity in Container Apps signs in. The firewall list names them
+# as *.login.microsoft.com and *.identity.azure.net. Nothing for another cloud or a region name that is not plain.
+fdai_net_identity_hosts() {
+  [[ "${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}" =~ ^https://login\.microsoftonline\.com/?$ && "$1" =~ ^[a-z]+[0-9]?$ && "$1" != *stage ]] || return 0
+  printf '%s\n' "$1.login.microsoft.com" "control-$1.identity.azure.net"
 }
 
 # Reads the value of --also-test-hosts: host names with commas between them.
@@ -1071,7 +1079,7 @@ fdai_net_probe() {
     az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$subnet" --address-prefixes "$(fdai_net_probe_range "$rg" "$vnet" "$cidr")" \
       --default-outbound-access false --delegations Microsoft.ContainerInstance/containerGroups "${EGRESS_SUBNET_ARGS[@]}" -o none
   fi
-  script="$(fdai_net_probe_script "$runtime" "$release_hub" "${@:7}" | base64 | tr -d '\n')"
+  script="$(FDAI_NET_REGION="$region" fdai_net_probe_script "$runtime" "$release_hub" "${@:7}" | base64 | tr -d '\n')"
   err="$(mktemp)"
   if az container create -g "$rg" -n "$name" -l "$region" --image "${FDAI_PROBE_IMAGE:-mcr.microsoft.com/azurelinux/base/core:3.0}" \
     --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \
@@ -1221,6 +1229,7 @@ fdai_net_blocked_effect() {
   case "$1" in
     "${graph#*://}") echo "The Console cannot read names, groups and photos of people, and cannot send approval mail." ;;
     "${arm#*://}") echo "FDAI cannot read or change Azure resources, so the Console stays empty." ;;
+    *.login.microsoft.com|*.identity.azure.net) echo "FDAI cannot sign in to Azure, so the Console stays empty. The firewall list names this address as *.${1#*.}." ;;
     "${hub%%/*}") echo "The Console cannot see or install new versions." ;;
     global.handler.control.monitor.azure.com) echo "FDAI cannot send its own metrics to Azure Monitor." ;;
     *) echo "A part of FDAI that needs this address does not work." ;;

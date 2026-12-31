@@ -121,7 +121,9 @@ installation still accepts Console allowlist CIDRs, because the others have no p
 2. **Network test** in Step 3 creates the resource group, VNet, peering and route or NAT
    gateway, then reaches every required address from a temporary container inside the VNet. It needs
    live execution and an explicit confirmation that it creates resources. While it runs, the card
-   shows the current step and each address result that is already known. The deployment reuses the
+   shows the current step and each address result that is already known. For Container Apps the addresses
+   include the two over which a managed identity signs in from the chosen region, such as
+   `eastus2.login.microsoft.com` and `control-eastus2.identity.azure.net`. The deployment reuses the
    network. When the test ends, the 15-minute review window starts again.
 3. The test is recommended for `udr`, but the operator can skip it. The Dry Run is optional, changes
    nothing in Azure and never needs the test.

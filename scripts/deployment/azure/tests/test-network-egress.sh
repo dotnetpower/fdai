@@ -224,6 +224,16 @@ grep -qx '0|api.telegram.org' "$T/v" && grep -qx '0|slack.com' "$T/v" || fail "t
 for bad in '' 'a.example,' 'a b' '*.a.example' '$(id)'; do fdai_net_set_feature_hosts "$bad" && fail "bad host list accepted: $bad"; done
 [[ -z "${FDAI_NET_FEATURE_HOSTS:-}" ]] || fail "a bad list must not stay"
 echo "PASS addresses of chosen features"
+# A managed identity in Container Apps signs in over addresses of the region, so those are required too.
+is "sign-in of the region" "$(FDAI_NET_REGION=eastus2 fdai_net_channels aca https://hub.example.com | grep eastus2 | tr '\n' ' ')" \
+  "1|eastus2.login.microsoft.com 1|control-eastus2.identity.azure.net "
+is "AKS" "$(FDAI_NET_REGION=eastus2 fdai_net_channels aks https://hub.example.com | grep -c eastus2)" 0
+is "another cloud" "$(FDAI_NET_REGION=usgovvirginia FDAI_AAD_ENDPOINT=https://login.microsoftonline.us fdai_net_channels aca '' | grep -c usgov)" 0
+for region in '' 'a b' 'x;id' northcentralusstage; do is "region '$region'" "$(fdai_net_identity_hosts "$region")" ""; done
+run_probe "$done_probe" || fail "a reachable network must pass"
+sent="$(sed -n "s/.*echo \([A-Za-z0-9+/=]*\) | base64 -d.*/\1/p" "$T/calls" | base64 -d)"
+[[ "$sent" == *"p 1 koreacentral.login.microsoft.com "*"p 1 control-koreacentral.identity.azure.net "* ]] || fail "the test must use the region of the installation: $sent"
+echo "PASS sign-in addresses of the region"
 run_probe "" LOGS_RC=1 VNET_RC=1 && fail "a container without output must fail"
 is "logs error" "$(fact container .logs_error)" "(ContainerNotReady) wait"
 is "unread VNet" "$(fact vnet '"\(.unread) \(.error)"')" "true (Denied) read"
@@ -431,6 +441,8 @@ out="$(during 'fail=mcr.microsoft.com fail=hub.example fail=graph.microsoft.com|
 [[ "$out" == *"hub.example answers now"*"rc=0"* && "$out" != *"graph.microsoft.com answers now"* ]] || fail "an address that somebody opened during the wait: $out"
 out="$(LIMIT=0 during 'fail=mcr.microsoft.com')"; [[ "$out" == *"ERROR: the new network still cannot reach mcr.microsoft.com"*"rc=1"* ]] || fail "it must end with the cause: $out"
 out="$(MODE=report during 'fail=mcr.microsoft.com')"; [[ "$out" == *"rc=0"* && "$out" != *"installation waits"* ]] || fail "a finished installation must not wait: $out"
+out="$(during 'fail=eastus2.login.microsoft.com')"
+[[ "$out" == *"FDAI cannot sign in to Azure, so the Console stays empty. The firewall list names this address as *.login.microsoft.com."*"rc=0"* && "$out" != *"installation waits"* ]] || fail "a blocked sign-in of the region: $out"
 # The test subnet has the name from the naming rules, and an old one with the fixed name is removed.
 for name in snet-fdai-probe acme-fdai-sbn-probe-pri; do
   ( FDAI_PROBE_SUBNET="$name" EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4 FDAI_PROBE_POLL_SECS=0 TEMP_FILES=() EGRESS_SUBNET_ARGS=()
