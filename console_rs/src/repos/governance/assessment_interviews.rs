@@ -1441,10 +1441,10 @@ pub(super) fn active_rule_guidance_ko(
             "`property.network.nsg.inbound_security_rules` 평가 결과 인터넷발 TCP/22 트래픽이 거부되는지 검증합니다.",
         )),
         "network.vnet.ddos-plan.required" => Some((
-            "가상 네트워크(`network.vnet`)에 `ddos_protection_plan_id`가 연결되지 않아 대용량 DDoS 공격에 취약합니다.",
-            "`remediate.restrict-network-access` 조치를 통해 가상 네트워크에 Azure DDoS 보호 계획을 연결합니다.",
+            "공용 IP가 있는 가상 네트워크에 DDoS 보호 계획이 없어 대용량 DDoS 공격으로 서비스가 멈출 수 있습니다.",
+            "가상 네트워크에 Azure DDoS 보호 계획을 연결하거나 공용 IP에 IP 보호를 켭니다. 둘 다 월 비용이 있어 FDAI가 스스로 켜지 않습니다.",
             "외부 접점 가상 네트워크에 대해 적응형 트래픽 스크러빙과 DDoS 공격 완화 메트릭을 제공합니다.",
-            "최신 VNet 인벤토리 레코드에서 `property.network.vnet.ddos_protection_plan_id`가 유효하게 설정되었는지 확인합니다.",
+            "Azure에서 가상 네트워크에 DDoS 보호 계획이 보이는지 확인합니다. 다음 점검에서 위반이 닫힙니다.",
         )),
         "object-storage.cost-center-tag.required" => Some((
             "오브젝트 스토리지 계정에 `cost_center` 태그가 누락되어 비용 귀속 부서를 식별할 수 없습니다.",

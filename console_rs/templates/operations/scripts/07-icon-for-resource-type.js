@@ -498,6 +498,17 @@
             artifact: `correlation_id=${it.correlation_id || id} | canonical=${it.canonical_incident_id || id}${h.seq ? ` | seq=${h.seq}` : ""}`,
           };
         });
+        /** `[ko, en]` for an incident that went to the alert channels. Only a confirmed message counts as sent. */
+        const opsShareWords = (delivery) => {
+          const names = { slack: ["Slack", "Slack"], teams: ["Teams", "Teams"], telegram: ["Telegram", "Telegram"], email: ["메일", "mail"], webhook: ["웹훅", "webhook"] };
+          const list = (all, n) => (all || []).map((one) => (names[one] || [one, one])[n]).join(", ");
+          const { state, sent, failed } = delivery || {};
+          if (state === "no_channel") return ["보내지 못함: 설정된 알림 채널이 없음", "Not sent: no alert channel is set up"];
+          if (state !== "done") return ["알림 채널로 보내는 중", "Being sent to the alert channels"];
+          const lost = failed?.length ? [`${list(failed, 0)}에는 보냈는지 확인되지 않음`, `not confirmed for ${list(failed, 1)}`] : null;
+          if (!sent?.length) return lost ? [`알림 채널: ${lost[0]}`, `Alert channels: ${lost[1]}`] : ["보내지 못함", "Not sent"];
+          return [`${list(sent, 0)}(으)로 인시던트를 보냄${lost ? `, ${lost[0]}` : ""}`, `Sent the incident to ${list(sent, 1)}${lost ? `, ${lost[1]}` : ""}`];
+        };
         (it.interventions || []).forEach((iv) => {
           const ivAct = String(iv.action || "guidance");
           const ivWord = {
@@ -506,8 +517,8 @@
             close: ["종결을 요청함", "Asked to close it"],
             triage_status: [`상태를 '${(INC_STATES[iv.target_status] || INC_STATES.investigating)[0]}'으로 바꿈`, `Changed the state to "${(INC_STATES[iv.target_status] || INC_STATES.investigating)[1]}"`],
             assign_owner: [`담당자를 ${iv.owner || "미지정"}(으)로 정함`, `Named ${iv.owner || "nobody"} as the owner`],
-            exempt_ttl: [`${iv.ttl_days || 30}일 예외를 적용함`, `Applied an exception for ${iv.ttl_days || 30} days`],
-            escalate: [`${{ slack: "Slack", teams: "Teams" }[iv.channel] || "운영 채널"}에 공유했다고 기록함`, `Recorded sharing it with ${{ slack: "Slack", teams: "Teams" }[iv.channel] || "the operations channel"}`],
+            exempt_ttl: [`${iv.ttl_days || 30}일 예외를 기록함`, `Recorded an exception for ${iv.ttl_days || 30} days`],
+            escalate: iv.queued ? opsShareWords(iv.delivery) : [`${{ slack: "Slack", teams: "Teams" }[iv.channel] || "운영 채널"}에 공유했다고 기록함`, `Recorded sharing it with ${{ slack: "Slack", teams: "Teams" }[iv.channel] || "the operations channel"}`],
             hil_request: ["승인을 요청함", "Asked for approval"],
           }[ivAct] || [`사람이 처리함 (${hAct(ivAct)})`, `Handled by a person (${ivAct})`];
           // The reason of a button press repeats the title; a note holds what the person wrote.

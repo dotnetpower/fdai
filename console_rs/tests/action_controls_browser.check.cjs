@@ -43,6 +43,10 @@ const controls = (extra) => ({
     { resource_ref: "/s/web-c", resource_type: "", good_percent: null, measured_hours: 0, state: "not_measured", target: 99.9, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
     { measure: "recovery_point", resource_ref: "/s/vm-old", age_hours: 30.4, no_point: false, state: "too_old", target: 24, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
     { measure: "recovery_point", resource_ref: "/s/vm-none", age_hours: null, no_point: true, state: "not_measured", target: null, actor: "", changed_at: "" },
+    { measure: "response_time", resource_ref: "/s/web-slow", metric: "averageresponsetime", average_ms: 2345, good_percent: 41.5, measured_hours: 30, state: "burns_fast", target: 1000, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
+    { measure: "response_time", resource_ref: "/s/web-new", metric: "averageresponsetime", average_ms: 180, good_percent: null, measured_hours: 3, state: "not_measured", target: null, actor: "", changed_at: "" },
+    { measure: "recovery_time", resource_ref: "/s/db-late", open_hours: 5.24, longest_hours: null, recovered: 0, state: "too_long", target: 4, actor: "Kim", changed_at: "2026-01-01T00:00:00Z" },
+    { measure: "recovery_time", resource_ref: "/s/db-calm", open_hours: null, longest_hours: 0.5, recovered: 2, state: "not_measured", target: null, actor: "", changed_at: "" },
   ],
   learned_rules: [{ id: "active:tls.old|x", rule_id: "tls.old", action_type: TLS, effect: "stop_proposing", reason: "", active_since: "2026-01-01T00:00:00Z" }],
   ...extra,
@@ -253,6 +257,21 @@ async function objectives(browser, origin) {
   await answer(p, "복구 약속");
   await p.waitForFunction(() => !document.querySelector("#actObjectiveList form, #actObjectiveList [data-act-form]"));
   check("a recovery objective says what it measures", JSON.stringify(p.sent[1]) === JSON.stringify(["/objective", { resource_ref: "/s/vm-none", target: 24, measure: "recovery_point", reason: "복구 약속" }]), JSON.stringify(p.sent));
+  check("a slow service says how slow it is", /web-slow[\s\S]*대부분의 응답이 느림[\s\S]*2\.35초[\s\S]*목표 1초 이내[\s\S]*41\.5%[\s\S]*web-new[\s\S]*목표 없음[\s\S]*180 ms/.test(text), text);
+  await p.click("#actObjectiveBtn6");
+  await p.locator("#actObjectiveList input[type=number]").fill("5");
+  await answer(p, "응답 약속");
+  check("a response time that no service reaches is not sent", p.sent.length === 2, JSON.stringify(p.sent));
+  await p.locator("#actObjectiveList input[type=number]").fill("800");
+  await answer(p, "응답 약속");
+  await p.waitForFunction(() => !document.querySelector("#actObjectiveList form, #actObjectiveList [data-act-form]"));
+  check("a response time objective says what it measures", JSON.stringify(p.sent[2]) === JSON.stringify(["/objective", { resource_ref: "/s/web-new", target: 800, measure: "response_time", reason: "응답 약속" }]), JSON.stringify(p.sent));
+  check("a recovery time says what still goes on", /db-late[\s\S]*복구가 늦어지는 중[\s\S]*5\.2시간째 진행 중[\s\S]*4시간 안에 복구[\s\S]*db-calm[\s\S]*목표 없음[\s\S]*진행 중인 인시던트 없음[\s\S]*2건[\s\S]*30분/.test(text), text);
+  await p.click("#actObjectiveBtn8");
+  await p.locator("#actObjectiveList input[type=number]").fill("0.5");
+  await answer(p, "복구 약속");
+  await p.waitForFunction(() => !document.querySelector("#actObjectiveList form, #actObjectiveList [data-act-form]"));
+  check("a recovery time objective says what it measures", JSON.stringify(p.sent[3]) === JSON.stringify(["/objective", { resource_ref: "/s/db-calm", target: 0.5, measure: "recovery_time", reason: "복구 약속" }]), JSON.stringify(p.sent));
   await close(p, "objectives");
 }
 

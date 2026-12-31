@@ -5,6 +5,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use fdai_agents::readiness::{Dimensions, Readiness};
 
 
 /// First configured event broker address, if any.
@@ -1673,8 +1674,8 @@ impl LiveInfraHandle {
         }))
     }
 
-    /// Counts the resources and current findings. Which of the resources can be watched is not
-    /// known here, because no analyzer run receipt is read.
+    /// Counts the resources and current findings, and tells how much of each resource Heimdall can
+    /// see. A resource that Heimdall has not judged yet stays unknown.
     pub async fn query_detection_coverage(&self, now_iso: &str) -> Option<Value> {
         let res = self
             .pg_query(
@@ -1685,7 +1686,32 @@ impl LiveInfraHandle {
         let row = res.rows.first()?;
         let target_count = cell_u64(row, 0);
         let finding_count = cell_u64(row, 1);
-        Some(detection_coverage_json(target_count, finding_count, now_iso))
+        // An installation whose agents have never run has no such table.
+        let judged = self
+            .pg_query(
+                &format!(
+                    "SELECT substr(s.key, 7), COALESCE(r.properties->>'name', ''), COALESCE(r.properties->>'type', ''), \
+                       s.value::text FROM agent_state s JOIN ontology_resource r \
+                         ON r.id = substr(s.key, 7) AND r.object_type = 'Resource' \
+                     WHERE s.agent = 'Heimdall' AND starts_with(s.key, 'ready:') ORDER BY 1 LIMIT {MAX_JUDGED_RESOURCES}"
+                ),
+                now_iso,
+            )
+            .await
+            .map(|found| {
+                let one = |row: &Vec<Option<String>>| {
+                    let known = serde_json::from_str::<Dimensions>(cell_str(row, 3)).ok()?;
+                    Some(JudgedResource {
+                        id: cell_str(row, 0).to_string(),
+                        name: cell_str(row, 1).to_string(),
+                        kind: cell_str(row, 2).to_string(),
+                        known,
+                    })
+                };
+                found.rows.iter().filter_map(one).collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Some(detection_coverage_json(target_count, finding_count, &judged, now_iso))
     }
 
     pub async fn query_recent_live_stages(
@@ -1741,21 +1767,51 @@ impl LiveInfraHandle {
     }
 }
 
-pub(super) fn detection_coverage_json(target_count: u64, finding_count: u64, now_iso: &str) -> Value {
+const MAX_JUDGED_RESOURCES: usize = 50_000;
+/// The resources that a response names. The counts cover all of them.
+const MAX_NAMED_TARGETS: usize = 200;
+
+/// One resource and what Heimdall can see of it.
+pub(super) struct JudgedResource {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) kind: String,
+    pub(super) known: Dimensions,
+}
+
+pub(super) fn detection_coverage_json(
+    target_count: u64,
+    finding_count: u64,
+    judged: &[JudgedResource],
+    now_iso: &str,
+) -> Value {
+    let count = |wanted: Readiness| judged.iter().filter(|one| one.known.readiness() == wanted).count() as u64;
+    // A resource without a rule or with a stuck event comes first, because nothing judges it.
+    let named = [Readiness::Blocked, Readiness::Partial].into_iter().flat_map(|state| {
+        judged.iter().filter(move |one| one.known.readiness() == state).map(move |one| {
+            json!({
+                "resource_ref": one.id,
+                "resource_name": one.name,
+                "resource_type": one.kind,
+                "readiness": state,
+                "missing": one.known.missing(),
+            })
+        })
+    });
     json!({
         "source": "postgres-live",
         "observed_at": now_iso,
         "target_count": target_count,
         "observed_finding_count": finding_count,
         "counts": {
-            "ready": 0,
-            "partial": 0,
-            "blocked": 0,
+            "ready": count(Readiness::Ready),
+            "partial": count(Readiness::Partial),
+            "blocked": count(Readiness::Blocked),
             "stale": 0,
             "unauthorized": 0,
-            "unknown": target_count
+            "unknown": target_count.saturating_sub(judged.len() as u64)
         },
-        "targets": [],
+        "targets": named.take(MAX_NAMED_TARGETS).collect::<Vec<_>>(),
         "analyzer_coverage": {
             "schema_version": "1.1.0",
             "status": "unavailable",

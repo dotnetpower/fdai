@@ -131,19 +131,21 @@ pub(crate) async fn enqueue_finding_deliveries(
     if alert_mutes::keeps_quiet(pg, alert_id, event).await {
         return Ok(());
     }
-    enqueue(pg, alert_id, event, prepare_delivery).await
+    enqueue(pg, alert_id, event, prepare_delivery).await.map(|_| ())
 }
 
-/// Queues a message that no repeat gate may drop and that waits up to a day for its channel.
+/// Queues a message that no repeat gate may drop and that waits up to a day for its channel. Returns the
+/// channel and the ID of each delivery.
 pub(super) async fn enqueue_notice(
     pg: &mut PgWireClient,
     notice_id: &str,
     event: &OperationalAlertEvent,
-) -> Result<(), &'static str> {
+) -> Result<Vec<(String, String)>, &'static str> {
     let now = current_unix_secs();
-    enqueue(pg, notice_id, event, |id, event, target| prepare_deferred(id, event, target, now)).await?;
+    let queued =
+        enqueue(pg, notice_id, event, |id, event, target| prepare_deferred(id, event, target, now)).await?;
     ensure_delivery_worker();
-    Ok(())
+    Ok(queued)
 }
 
 async fn enqueue(
@@ -151,13 +153,14 @@ async fn enqueue(
     alert_id: &str,
     event: &OperationalAlertEvent,
     prepare: impl Fn(&str, &OperationalAlertEvent, &AlertTarget) -> Delivery,
-) -> Result<(), &'static str> {
+) -> Result<Vec<(String, String)>, &'static str> {
     let targets = tokio::time::timeout(
         Duration::from_secs(3),
         collect_alert_targets(alert_id, event),
     )
     .await
     .map_err(|_| "finding_delivery_bindings_timeout")?;
+    let mut queued = Vec::new();
     for target in &targets {
         if lacks_recipient(target) {
             eprintln!("finding_delivery_email_recipient_unavailable");
@@ -167,8 +170,9 @@ async fn enqueue(
         pg.simple_query(&enqueue_sql(&delivery)?)
             .await
             .map_err(|_| "finding_delivery_enqueue_failed")?;
+        queued.push((delivery.channel_kind, delivery.delivery_id));
     }
-    Ok(())
+    Ok(queued)
 }
 
 fn delivery_database_url() -> Option<String> {
@@ -555,6 +559,12 @@ pub(crate) fn spawn_finding_delivery_worker(dsn: &str) {
                 eprintln!("finding_delivery_worker_database_unavailable");
                 continue;
             };
+            if let Err(code) = super::incident_shares::tick(&mut pg).await {
+                eprintln!("{code}");
+            }
+            if let Err(code) = super::approval_notices::tick(&mut pg).await {
+                eprintln!("approval_notices: {code}");
+            }
             let result = run_delivery_tick(
                 &mut pg,
                 |id, event| async move { collect_alert_targets(&id, &event).await },

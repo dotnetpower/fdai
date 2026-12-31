@@ -4,11 +4,11 @@
 //! Live Multi-Subscription Fleet 15-Trend Threat Coverage Repository (`repos::operations::threat_coverage`).
 //!
 //! Concurrently queries `operator-service` Subscription Shield overview and local PostgreSQL
-//! (`ontology_resource`, `operational_state_transition_coverage`, `state_kv`) and projects all
+//! (`ontology_resource`, `state_kv`) and projects all
 //! observed subscriptions through `fdai_domain_core::threat_fleet_lifecycle::aggregate_fleet_15_trend_matrix`.
 //! Never fabricates coverage when upstream/DB telemetry is absent (`false_healthy_blocked = true`).
 
-use crate::db::{cell_i64, cell_str, DbHandle};
+use crate::db::DbHandle;
 use crate::upstream::UpstreamClient;
 use fdai_domain_core::threat_coverage_control_plane::{
     CANONICAL_SECURITY_ACTION_TYPES, CANONICAL_THREAT_TRENDS,
@@ -45,11 +45,14 @@ fn parse_upstream_shield_subscriptions(payload: &Value) -> Vec<LiveShieldTelemet
         let ms = item
             .get("multi_surface_coverage")
             .or_else(|| item.get("multi_surface"));
-        let age = item
+        // A record without a time must not look new.
+        let Some(age) = item
             .get("freshness_seconds")
             .or_else(|| item.get("snapshot_age_secs"))
             .and_then(Value::as_u64)
-            .unwrap_or(0);
+        else {
+            continue;
+        };
         let resources = item
             .get("resource_count")
             .or_else(|| item.get("nodes_count"))
@@ -89,7 +92,7 @@ fn parse_upstream_shield_subscriptions(payload: &Value) -> Vec<LiveShieldTelemet
             snapshot_age_secs: age,
             resource_count: resources,
             role_binding_count: edges,
-            nsg_exposure_count: edges,
+            nsg_exposure_count: item.get("nsg_exposure_count").and_then(Value::as_u64).unwrap_or(0),
             activity_signal_count: signals,
             entra_graph_observed: is_surface_observed(ms.and_then(|m| m.get("entra_graph_status"))),
             entra_la_observed: is_surface_observed(ms.and_then(|m| m.get("entra_la_status"))),
@@ -123,126 +126,84 @@ fn parse_upstream_shield_subscriptions(payload: &Value) -> Vec<LiveShieldTelemet
     out
 }
 
-async fn query_db_telemetry_inputs(db: &DbHandle) -> Vec<LiveShieldTelemetryInput> {
-    if !db.is_configured() {
-        return Vec::new();
-    }
-    let subs_sql = "SELECT COALESCE(NULLIF(properties->>'subscriptionId',''), \
-                    NULLIF(properties->'properties'->>'subscriptionId',''), '') AS sub_id, \
-                    count(*)::bigint, \
-                    GREATEST(0, EXTRACT(EPOCH FROM (NOW() - MAX(updated_at)))::bigint) \
-                    FROM ontology_resource \
-                    WHERE object_type = 'Resource' \
-                    GROUP BY 1 ORDER BY 2 DESC LIMIT 64";
-    let cov_sql = "SELECT source_identity, count(*)::bigint, \
-                   SUM(CASE WHEN complete THEN 1 ELSE 0 END)::bigint, \
-                   GREATEST(0, EXTRACT(EPOCH FROM (NOW() - MAX(recorded_at)))::bigint) \
-                   FROM operational_state_transition_coverage \
-                   GROUP BY source_identity LIMIT 32";
-    let camp_sql = "SELECT key, \
-                    GREATEST(0, EXTRACT(EPOCH FROM (NOW() - updated_at)))::bigint \
-                    FROM state_kv WHERE key LIKE 'observation-campaign:source:%' LIMIT 32";
+/// The collectors whose records can show an attack. One that never reported counts as missing.
+const THREAT_COLLECTORS: [&str; 6] =
+    ["activity-log", "logs", "guest-logs", "network-config", "resource-health", "rules"];
 
-    let (subs_res, cov_res, camp_res) = tokio::join!(
-        db.query_single_readonly(subs_sql),
-        db.query_single_readonly(cov_sql),
-        db.query_single_readonly(camp_sql),
-    );
+/// A collector that has not reported for this long does not watch any more.
+const COLLECTOR_SILENT_SECS: i64 = 3_600;
 
-    let mut has_activity_logs = false;
-    let mut has_network_or_diagnostics = false;
-    let mut has_rules = false;
-    let mut has_recovery = false;
-    let mut healthy_sources = 0_u64;
-    let mut expected_sources = 0_u64;
-
-    if let Ok(res) = cov_res {
-        for row in &res.rows {
-            let src = cell_str(row, 0).to_ascii_lowercase();
-            let total = cell_i64(row, 1).unwrap_or(0).max(0) as u64;
-            let complete = cell_i64(row, 2).unwrap_or(0).max(0) as u64;
-            if total > 0 {
-                expected_sources += 1;
-                if complete > 0 {
-                    healthy_sources += 1;
-                }
-            }
-            if src.contains("activity") || src.contains("entra") || src.contains("log") {
-                has_activity_logs = has_activity_logs || complete > 0;
-            }
-            if src.contains("network") || src.contains("diag") || src.contains("waf") {
-                has_network_or_diagnostics = has_network_or_diagnostics || complete > 0;
-            }
-            if src.contains("rule") {
-                has_rules = has_rules || complete > 0;
-            }
-            if src.contains("recovery") || src.contains("backup") {
-                has_recovery = has_recovery || complete > 0;
-            }
-        }
-    }
-
-    if let Ok(res) = camp_res {
-        for row in &res.rows {
-            let key = cell_str(row, 0).to_ascii_lowercase();
-            let age = cell_i64(row, 1).unwrap_or(i64::MAX);
-            if age <= 3_600 {
-                if key.contains("activity") || key.contains("log") {
-                    has_activity_logs = true;
-                }
-                if key.contains("network") {
-                    has_network_or_diagnostics = true;
-                }
-                if key.contains("rules") {
-                    has_rules = true;
-                }
-                if key.contains("recovery") {
-                    has_recovery = true;
-                }
-            }
-        }
-    }
-
-    let Ok(sub_res) = subs_res else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for row in &sub_res.rows {
-        let sub_id = cell_str(row, 0);
-        if sub_id.is_empty() {
-            continue;
-        }
-        let resources = cell_i64(row, 1).unwrap_or(0).max(0) as u64;
-        let age = cell_i64(row, 2).unwrap_or(0).max(0) as u64;
-        out.push(LiveShieldTelemetryInput {
-            subscription_id: sub_id,
+/// What the collectors of this installation prove. A record that nothing collects stays unobserved:
+/// a running network collector does not show that a web firewall is watched, and a running backup
+/// collector does not show that a restore was tried.
+fn telemetry_inputs(
+    subscriptions: &[Vec<Option<String>>],
+    collectors: &[Vec<Option<String>>],
+) -> Vec<LiveShieldTelemetryInput> {
+    let text = |row: &[Option<String>], at: usize| row.get(at).cloned().flatten().unwrap_or_default();
+    let count = |row: &[Option<String>], at: usize| text(row, at).parse::<i64>().unwrap_or(0).max(0) as u64;
+    let healthy: Vec<String> = collectors
+        .iter()
+        .filter(|row| text(row, 1) == "healthy")
+        .filter(|row| text(row, 2).parse::<i64>().is_ok_and(|age| age <= COLLECTOR_SILENT_SECS))
+        .map(|row| text(row, 0))
+        .collect();
+    let reports = |name: &str| healthy.iter().any(|one| one == name);
+    subscriptions
+        .iter()
+        .filter(|row| !text(row, 0).is_empty())
+        .map(|row| LiveShieldTelemetryInput {
+            subscription_id: text(row, 0),
             business_service_id: String::new(),
-            snapshot_age_secs: age,
-            resource_count: resources,
+            snapshot_age_secs: count(row, 3),
+            resource_count: count(row, 1),
             role_binding_count: 0,
-            nsg_exposure_count: if has_network_or_diagnostics {
-                resources
-            } else {
-                0
-            },
-            activity_signal_count: if has_activity_logs { 1 } else { 0 },
+            nsg_exposure_count: if reports("network-config") { count(row, 2) } else { 0 },
+            activity_signal_count: u64::from(reports("activity-log")),
             entra_graph_observed: false,
-            entra_la_observed: has_activity_logs,
+            entra_la_observed: false,
             defender_xdr_observed: false,
-            l7_waf_observed: has_network_or_diagnostics,
+            l7_waf_observed: false,
             ddos_observed: false,
             dataplane_pii_observed: false,
-            healthy_sensor_count: healthy_sources,
-            expected_sensor_count: expected_sources,
-            active_dynamic_rule_count: if has_rules { 1 } else { 0 },
-            cleanroom_dr_verified: has_recovery,
+            healthy_sensor_count: THREAT_COLLECTORS.iter().filter(|name| reports(name)).count() as u64,
+            expected_sensor_count: THREAT_COLLECTORS.len() as u64,
+            active_dynamic_rule_count: u64::from(reports("rules")),
+            cleanroom_dr_verified: false,
             ai_mlbom_verified: false,
             cicd_perimeter_observed: false,
             edge_gateway_observed: false,
             telemetry_source: String::from("pg_ontology_coverage"),
-        });
+        })
+        .collect()
+}
+
+async fn query_db_telemetry_inputs(db: &DbHandle) -> Vec<LiveShieldTelemetryInput> {
+    if !db.is_configured() {
+        return Vec::new();
     }
-    out
+    // A resource row keeps its time while nothing changes, so the age is the one of the last read.
+    let subs_sql = "WITH read AS (SELECT to_timestamp((value->>'synced_epoch_ms')::bigint / 1000.0) AS at \
+                      FROM state_kv WHERE key = 'inventory-observer:latest-status' \
+                        AND value->>'synced_epoch_ms' ~ '^[0-9]{1,15}$') \
+                    SELECT COALESCE(NULLIF(properties->>'subscriptionId',''), \
+                    NULLIF(properties->'properties'->>'subscriptionId',''), '') AS sub_id, \
+                    count(*)::bigint, \
+                    count(*) FILTER (WHERE properties->>'type' = 'network.nsg')::bigint, \
+                    GREATEST(0, EXTRACT(EPOCH FROM (NOW() - \
+                      COALESCE((SELECT at FROM read), MAX(updated_at)))))::bigint \
+                    FROM ontology_resource \
+                    WHERE object_type = 'Resource' \
+                    GROUP BY 1 ORDER BY 2 DESC LIMIT 64";
+    let collectors_sql = "SELECT replace(key, 'observation-campaign:source:', ''), value->>'status', \
+                    GREATEST(0, EXTRACT(EPOCH FROM (NOW() - updated_at)))::bigint \
+                    FROM state_kv WHERE key LIKE 'observation-campaign:source:%' LIMIT 64";
+    let (subs, collectors) =
+        tokio::join!(db.query_single_readonly(subs_sql), db.query_single_readonly(collectors_sql));
+    let Ok(subs) = subs else {
+        return Vec::new();
+    };
+    telemetry_inputs(&subs.rows, &collectors.map(|read| read.rows).unwrap_or_default())
 }
 
 /// Builds the live 15-trend Fleet Threat Coverage Matrix payload for Console Operations.
@@ -292,4 +253,36 @@ pub async fn fetch_live_threat_coverage_matrix(
         "summary": fleet.summary,
         "entries": fleet.entries,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(rows: &[&[&str]]) -> Vec<Vec<Option<String>>> {
+        rows.iter().map(|row| row.iter().map(|cell| Some(cell.to_string())).collect()).collect()
+    }
+
+    #[test]
+    fn a_running_collector_proves_only_what_it_reads() {
+        let collectors = rows(&[
+            &["network-config", "healthy", "60"],
+            &["recovery", "healthy", "60"],
+            &["activity-log", "healthy", "9000"],
+            &["rules", "failed", "60"],
+        ]);
+        let inputs = telemetry_inputs(&rows(&[&["s1", "500", "4", "30"], &["", "3", "0", "30"]]), &collectors);
+        let [input] = inputs.as_slice() else { panic!("one subscription") };
+        assert!(!input.cleanroom_dr_verified && !input.l7_waf_observed && !input.entra_la_observed);
+        assert_eq!((input.nsg_exposure_count, input.snapshot_age_secs), (4, 30));
+        // The silent, the failed and the missing collectors are not healthy.
+        assert_eq!((input.healthy_sensor_count, input.expected_sensor_count), (1, 6));
+        let fleet = aggregate_fleet_15_trend_matrix(&inputs, "s1", 300);
+        let entries = json!(fleet.entries);
+        let state = |id: &str| {
+            entries.as_array().unwrap().iter().find(|e| e["trend_id"] == id).unwrap_or_else(|| panic!("{entries}"))["coverage_state"].clone()
+        };
+        assert_eq!(state("T07"), state("T15"));
+        assert_ne!(state("T02"), state("T07"));
+    }
 }

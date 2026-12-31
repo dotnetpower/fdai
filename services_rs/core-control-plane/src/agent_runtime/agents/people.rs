@@ -716,6 +716,65 @@ async fn count_on_alert(tx: &mut AgentTx<'_>, alert_id: &str, count: i64) -> Res
     .map(|_| ())
 }
 
+/// The titles of the alerts about an objective that an owner set, with the records that Heimdall keeps.
+const MISSED_OBJECTIVES: [(&str, &str); 4] = [
+    ("The newest backup is older than the objective", "rpo:"),
+    ("A service answers slower than its objective", "lat:"),
+    ("A service has more errors than its objective allows", "slo:"),
+    ("An incident lasts longer than its objective", "rto:"),
+];
+
+fn missed_objective(rule_id: &str) -> Option<(&'static str, &'static str)> {
+    let symptom = rule_id.strip_prefix("signal.anomaly.")?;
+    if symptom == "recovery_point_too_old" {
+        return Some(MISSED_OBJECTIVES[0]);
+    }
+    if symptom == "recovery_takes_too_long" {
+        return Some(MISSED_OBJECTIVES[3]);
+    }
+    let metric = symptom.strip_suffix("_slo_burn").or_else(|| symptom.strip_suffix("_slo_used_up"))?;
+    let slow = fdai_agents::objective::RESPONSE_TIMES.contains(&metric);
+    Some(MISSED_OBJECTIVES[if slow { 1 } else { 2 }])
+}
+
+/// People hear of a missed objective once. While their alert is open, only a more severe miss is news.
+async fn tell_missed_objective(tx: &mut AgentTx<'_>, event: &AgentEvent, title: &str) -> Result<(), String> {
+    let severity = event.text("severity");
+    let open = tx
+        .sql(&format!(
+            "SELECT value->>'alert_id', COALESCE(value->>'occurrences', '1') FROM state_kv \
+             WHERE key LIKE 'runtime:operational-alert:%' AND value->>'category' = 'agent_verdict' \
+               AND value->>'vector' = {} AND value->>'resource' = {} \
+               AND value->>'severity' IN ({}, 'high', 'critical') \
+               AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged') LIMIT 1",
+            pg_quote_literal(title),
+            pg_quote_literal(event.text("resource_ref")),
+            pg_quote_literal(severity),
+        ))
+        .await?;
+    if let Some(row) = open.first() {
+        let count = cell(row, 1).parse::<i64>().unwrap_or(1) + 1;
+        return count_on_alert(tx, cell(row, 0), count).await;
+    }
+    tell_people(tx, event, severity, title.to_string(), event.text("reason")).await.map(|_| ())
+}
+
+/// The condition in SQL that ends the alert about an objective: the owner removed the objective, or it is
+/// met again. Without a measurement, nobody knows, so the alert stays.
+fn objective_is_over_sql() -> String {
+    let titles: Vec<String> = MISSED_OBJECTIVES
+        .iter()
+        .map(|(title, prefix)| format!("WHEN {} THEN '{prefix}'", pg_quote_literal(title)))
+        .collect();
+    let prefix = format!("CASE alert.value->>'vector' {} END", titles.join(" "));
+    format!(
+        "(alert.value->>'category' = 'agent_verdict' AND {prefix} IS NOT NULL AND NOT EXISTS ( \
+           SELECT 1 FROM agent_state known JOIN state_kv goal ON goal.key = 'agents:' || known.key \
+           WHERE known.agent = 'Heimdall' AND known.key = {prefix} || (alert.value->>'resource') \
+             AND known.value->>'state' <> 'kept'))"
+    )
+}
+
 /// Closes the messages about a signal, because the agents can act on it now.
 async fn close_alerts(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     for (key, told) in tx.states(&format!("told:{}|", event.text("rule_id")), 200).await? {
@@ -815,10 +874,12 @@ async fn end_settled_alerts(tx: &mut AgentTx<'_>) -> Result<(), String> {
                    WHERE health.agent = 'Heimdall' AND starts_with(health.key, 'health:') \
                      AND health.value->>'state' <> 'active' \
                      AND alert.value->>'vector' = \
-                       'Agent ' || substr(health.key, 8) || ' is ' || (health.value->>'state')))) \
+                       'Agent ' || substr(health.key, 8) || ' is ' || (health.value->>'state'))) \
+               OR {objective_is_over}) \
            RETURNING alert.value->>'alert_id' AS id) \
          SELECT pg_notify({channel}, jsonb_build_object('alert_id', id, 'state', 'resolved')::text) FROM ended",
         now = tx.now_s,
+        objective_is_over = objective_is_over_sql(),
         channel = pg_quote_literal(crate::operational_alert_dispatcher::OPERATIONAL_ALERT_NOTIFY_CHANNEL),
     );
     tx.sql(&sql).await.map(|_| ())
@@ -874,6 +935,10 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
                 let title = format!("Handover review: {}", event.text("result"));
                 let severity = event.text("severity");
                 return tell_people(tx, event, severity, title, event.text("reason")).await.map(|_| ());
+            }
+            // An owner who sets an objective asks to be told, however severe the miss is.
+            if let Some((title, _)) = missed_objective(event.text("rule_id")) {
+                return tell_missed_objective(tx, event, title).await;
             }
             let unresolved = event.text("route") == "abstain";
             if !unresolved || !matches!(event.text("severity"), "critical" | "high") {

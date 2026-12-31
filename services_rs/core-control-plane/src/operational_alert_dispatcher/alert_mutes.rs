@@ -318,7 +318,7 @@ async fn tell(
         observed_at: format_utc_rfc3339_now(),
     };
     let step = kind.rsplit('_').next().unwrap_or_default();
-    enqueue_notice(client, &format!("mute-{}-{step}", mute.id), &event).await
+    enqueue_notice(client, &format!("mute-{}-{step}", mute.id), &event).await.map(|_| ())
 }
 
 #[cfg(test)]

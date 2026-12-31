@@ -19,6 +19,14 @@ async fn every_rule_keeps_its_own_resources_and_way_of_acting() {
                recorded_at timestamptz); \
              CREATE TABLE cost_governance_analytics_run_receipt (recorded_at timestamptz, status text); \
              CREATE TABLE llm_invocation (occurred_at timestamptz); \
+             CREATE TABLE operator_incident_projection (correlation_id text, last_seq bigint, valid_to_seq bigint, \
+               projected_state text, canonical_opened_at text, history jsonb); \
+             INSERT INTO operator_incident_projection \
+               SELECT id, 1, NULL, state, to_char((now() - took) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                 jsonb_build_array(jsonb_build_object('entry', jsonb_build_object('resource_ref', 'resource:scope-1/vm-1')), \
+                   jsonb_build_object('created_at', now(), 'entry', jsonb_build_object('to_state', last_step))) \
+               FROM (VALUES ('one', 'resolved', interval '1 hour', 'resolved'), ('two', 'closed', '3 hours', 'resolved'), \
+                 ('finding', 'closed', '9 hours', 'closed'), ('open', 'open', '9 hours', 'open')) v(id, state, took, last_step); \
              INSERT INTO llm_invocation VALUES (now()); \
              INSERT INTO audit_log VALUES \
                ('event-1', '{\"tier\":\"t0\"}', now(), 'control_loop.t0_evaluate', 'shadow'), \
@@ -51,6 +59,13 @@ async fn every_rule_keeps_its_own_resources_and_way_of_acting() {
     assert_eq!(rows[0]["violated_resources"], json!([format!("resource:{other}/vm-9")]), "{one}");
     assert_eq!((&one["data"]["event_count"], &one["data"]["hil_requested"]), (&json!(1), &json!(1)), "{one}");
     assert_eq!(empty["data"]["rule_outcomes"], json!([]), "{empty}");
+
+    // Two incidents recovered after one and three hours. The finding and the open one have no recovery.
+    let auto = &answer["data"]["autonomy"];
+    assert_eq!(auto["recovered_incidents"], 2, "{auto}");
+    assert!((7_199..=7_201).contains(&auto["mttr_seconds"].as_i64().unwrap_or(0)), "{auto}");
+    assert_eq!(answer["data"]["metric_states"]["mttr"], "measured");
+    assert_eq!(one["data"]["metric_states"]["mttr"], "not-measured", "no incident there");
 
     let data = &answer["data"];
     let rules: Vec<&Value> = data["rule_outcomes"]

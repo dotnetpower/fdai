@@ -124,8 +124,34 @@ fn builds_rules_catalog_snapshot_summary_and_filters() {
 
 #[test]
 fn a_counted_resource_is_not_reported_as_ready_for_detection() {
-    let coverage = part2::detection_coverage_json(12, 3, "2026-12-26T00:00:00Z");
+    let coverage = part2::detection_coverage_json(12, 3, &[], "2026-12-26T00:00:00Z");
     assert_eq!((&coverage["counts"]["ready"], &coverage["counts"]["unknown"]), (&json!(0), &json!(12)));
     assert_eq!(coverage["analyzer_coverage"]["status"], "unavailable");
     assert!(coverage["analyzer_run"].is_null());
+}
+
+#[test]
+fn a_resource_that_heimdall_judged_tells_what_is_missing() {
+    let judged = |id: &str, telemetry: bool, detector_binding: bool| part2::JudgedResource {
+        id: id.into(),
+        name: id.into(),
+        kind: "compute.vm".into(),
+        known: fdai_agents::readiness::Dimensions {
+            discovery: true,
+            collector_configuration: telemetry,
+            telemetry,
+            detector_binding,
+            pipeline_coverage: true,
+            action_governance: true,
+        },
+    };
+    let known = [judged("quiet", false, true), judged("seen", true, true), judged("no-rule", true, false)];
+    let coverage = part2::detection_coverage_json(5, 0, &known, "2026-12-26T00:00:00Z");
+    let counts = &coverage["counts"];
+    assert_eq!([&counts["ready"], &counts["partial"], &counts["blocked"], &counts["unknown"]], [1, 1, 1, 2]);
+    let named: Vec<_> = coverage["targets"].as_array().unwrap().iter().map(|t| (&t["resource_ref"], &t["missing"])).collect();
+    assert_eq!(named, [
+        (&json!("no-rule"), &json!(["detector_binding"])),
+        (&json!("quiet"), &json!(["collector_configuration", "telemetry"])),
+    ]);
 }

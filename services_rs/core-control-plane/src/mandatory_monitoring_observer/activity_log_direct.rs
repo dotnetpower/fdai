@@ -465,6 +465,49 @@ pub async fn read_activity_log_part(
     Ok(builder.finish(&[]).rows)
 }
 
+/// A part of the past that is read once more.
+pub(crate) struct PastPart {
+    pub(crate) rows: Vec<Value>,
+    pub(crate) installation: Vec<InstallRecord>,
+    /// Time of every record, also of those that make no row.
+    pub(crate) times: Vec<i64>,
+}
+
+/// Reads the past of one subscription in pieces of `piece_ms`, and leaves room for the present.
+pub(crate) async fn read_past(
+    src: &dyn MandatoryTelemetrySource,
+    target: &DirectReadTarget,
+    (from_ms, to_ms): (i64, i64),
+    piece_ms: i64,
+    per_call: Duration,
+    within: Duration,
+) -> Result<PastPart, String> {
+    let deadline = Instant::now() + within;
+    let get = |path: String| -> SourceFuture<'_, Value> {
+        Box::pin(async move {
+            crate::activity_log_pace::wait_for_room(&path).await;
+            src.arm_get(&path).await
+        })
+    };
+    let mut builder = ActivityRowBuilder::new(target.subscription_id.trim());
+    let mut times = Vec::new();
+    let mut from = from_ms;
+    while from < to_ms {
+        let to = from.saturating_add(piece_ms).min(to_ms);
+        let mut keep = |event: &Value| {
+            let before = builder.taken.len();
+            builder.push(event);
+            if builder.taken.len() > before {
+                times.push(event_time_ms(event));
+            }
+        };
+        read_events_between(&get, target, (from, to), per_call, deadline, &mut keep).await?;
+        from = to;
+    }
+    let ActivityRows { rows, installation, .. } = builder.finish(&[]);
+    Ok(PastPart { rows, installation, times })
+}
+
 /// Reads the events of one subscription between two times. An error means that some can be missing.
 pub(crate) async fn read_events_between(
     get: &ReadPage<'_>,

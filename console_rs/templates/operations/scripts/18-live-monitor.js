@@ -105,6 +105,7 @@
       ];
       if (/^anomaly on \S+$/.test(s)) return ["로그 오류가 평소보다 급증함", "Far more error logs than usual"];
       if (s === "its_content_does_not_match_its_hash") return ["기록 내용이 저장된 확인 값과 다름", "The record does not match its stored check value"];
+      if (s === "the_newest_entry_of_the_last_check_is_missing") return ["지난 점검 때 있던 기록이 지금은 없음", "A record of the last check is missing now"];
       // The rest of a database message is made of codes for a developer.
       if (/postgres query error/.test(s)) return ["데이터베이스 요청이 실패함", "A database request failed"];
       if (s === "a_repeated_signal_has_no_action") return ["반복되는 신호에 맞는 조치가 없음", "A repeated signal has no matching action"];

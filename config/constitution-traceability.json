@@ -49,7 +49,7 @@
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/saga.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust judge abstains when no safe action is known, needs a person when evidence conflicts or detection is not ready, and records the grounds of each verdict. The Rust Console shows a value that was not measured as not measured. Exceptions remain: the benchmark and coverage figures of the code security screen, the fixed confidences in the chat evidence ledger, and the Sample mode of the TypeScript Console. The decision-evidence schemas, the quality gates, and the qualification tests have no Rust version yet."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. The Rust judge abstains when no safe action is known, needs a person when evidence conflicts or detection is not ready, and records the grounds of each verdict. The Rust Console shows a value that was not measured as not measured. Exceptions remain: the fallback confidences of the attack paths, the fixed confidences in the chat evidence ledger, and the Sample mode of the TypeScript Console. The decision-evidence schemas, the quality gates, and the qualification tests have no Rust version yet."
     },
     {
       "id": "FDAI-CONST-003",
@@ -117,7 +117,7 @@
       "runtime_evidence": [
         "services_rs/core-control-plane/src/agent_runtime/agents/domain.rs"
       ],
-      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed. Heimdall computes the error budget of an objective that an owner sets, for request errors and availability only. It also compares the age of the newest backup with the recovery point (RPO) that an owner accepts. No Rust code computes RTO or realized savings. An incident closes after a verified change. A chaos drill checks its stop condition while it runs, but that was not observed in Azure."
+      "gap": "The earlier references pointed to the Python implementation that FDAI removed. Cost, capacity, and chaos agents run in the same runtime. The frozen scenario sets that measured the domains were removed. Heimdall computes the error budget of an objective that an owner sets, for request errors and availability, and compares response times with the slowest one that an owner accepts. It also compares the age of the newest backup with the recovery point (RPO) that an owner accepts. It reports an incident that lasts longer than the recovery time (RTO) that an owner accepts, but no restore drill measures that time in advance. No Rust code computes realized savings. An incident closes after a verified change. A chaos drill checks its stop condition while it runs, but that was not observed in Azure."
     },
     {
       "id": "FDAI-CONST-006",

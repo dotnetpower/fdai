@@ -6,7 +6,7 @@
 //!
 //! Every accepted request becomes an `object.policy` event, so Saga audits who asked for it.
 
-use super::agents::{cost, forseti, learning, objectives, recovery_points, thor};
+use super::agents::{cost, forseti, learning, objectives, recovery_points, recovery_times, response_times, thor};
 use super::store::{self, cell, json_literal};
 use super::AgentRuntime;
 use fdai_agents::judge::{ActionPolicy, LearnedEffect};
@@ -298,8 +298,8 @@ impl AgentRuntime {
                 "SELECT known.value::text, goal.value->>'target', goal.value->>'actor', {} \
                  FROM agent_state known LEFT JOIN state_kv goal \
                    ON goal.key = 'agents:' || known.key \
-                 WHERE known.agent = 'Heimdall' AND known.key ~ '^(slo|rpo):' \
-                 ORDER BY goal.key IS NULL, known.key LIMIT 400",
+                 WHERE known.agent = 'Heimdall' AND known.key ~ '^(slo|rpo|lat|rto):' \
+                 ORDER BY goal.key IS NULL, known.key LIMIT 800",
                 time("goal.updated_at")
             ))
             .await?
@@ -555,8 +555,9 @@ impl AgentRuntime {
         Ok(setting)
     }
 
-    /// Sets the share of good requests that a service must reach, or the hours of data that an owner
-    /// accepts to lose. A target of 0 removes the objective.
+    /// Sets the share of good requests that a service must reach, the hours of data that an owner
+    /// accepts to lose, the hours that an incident may last, or the slowest response time that an owner
+    /// accepts. A target of 0 removes the objective.
     pub(super) async fn set_objective(&self, body: &Value) -> Result<Value, Refusal> {
         let (actor, reason) = requester(body)?;
         let resource = body["resource_ref"].as_str().map(str::trim).unwrap_or("");
@@ -569,6 +570,16 @@ impl AgentRuntime {
             Some("recovery_point") => {
                 (recovery_points::RECOVERY_KEY, 1.0..=720.0, "Send target as hours from 1 to 720, or 0.")
             }
+            Some("recovery_time") => (
+                recovery_times::RECOVERY_TIME_KEY,
+                0.25..=720.0,
+                "Send target as hours from 0.25 to 720, or 0.",
+            ),
+            Some("response_time") => (
+                response_times::RESPONSE_KEY,
+                10.0..=60_000.0,
+                "Send target as milliseconds from 10 to 60000, or 0.",
+            ),
             Some(_) => return Err(invalid("Unknown measure.")),
         };
         let target = body["target"]

@@ -344,7 +344,7 @@ impl Done {
 }
 
 /// The first step of the first installation. An update adds later ones and does not change it.
-async fn database_since(client: &mut PgWireClient) -> Option<i64> {
+pub(crate) async fn database_since(client: &mut PgWireClient) -> Option<i64> {
     let sql = "SELECT (extract(epoch FROM min(applied_at)) * 1000)::bigint FROM public.fdai_schema_migrations";
     client.simple_query(sql).await.ok()?.rows.first()?.first()?.as_deref()?.parse().ok()
 }

@@ -1597,7 +1597,8 @@ pub async fn fetch_resources(
         db.query_single_readonly(&rg_sql),
         db.query_single_readonly(
             "SELECT state_type, count(*), count(*) FILTER (WHERE complete = true) \
-             FROM operational_state_transition_coverage GROUP BY state_type ORDER BY count(*) DESC LIMIT 40"
+             FROM operational_state_transition_coverage \
+             WHERE state_type <> 'resource.operational_state' GROUP BY state_type ORDER BY count(*) DESC LIMIT 40"
         ),
         db.query_single_readonly(&cat_summary_sql),
         db.query_single_readonly(

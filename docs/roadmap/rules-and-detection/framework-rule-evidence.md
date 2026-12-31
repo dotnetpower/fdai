@@ -235,7 +235,8 @@ duplicate, unexplained, or unreviewed binding.
   isn't met for the workload. 17 bindings are decisive.
 - The other 8 bindings are `supporting_only`. They add context to a control without deciding it,
   for example internet-exposed RDP under NS-8, which targets insecure protocols, or the DDoS plan
-  Rule under NS-5, which also denies internal-only virtual networks. The runtime combines only
+  Rule under NS-5, which applies only to virtual networks with a public address that has no protection
+  of its own, and leaves the other networks of the workload unjudged. The runtime combines only
   decisive requirements, so a supporting requirement can neither fail nor block a control.
 - Rule requirements use the same producer, inventory generation, one-day freshness, and activation
   pin as WAF. The assessment job loads the scoped Rule coverage once and builds both the WAF and

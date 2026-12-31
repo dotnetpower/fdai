@@ -151,7 +151,7 @@
             plan.inspectOnly ? null : [opsTx("멈춰야 할 때", "When to stop"), plan.stopCondition],
           ]),
           domEl("div", { className: "inc-actions" }, incActionTab === "dryrun" ? null : copyBtn,
-            btn("incCardEscalateBtn", opsTx("운영 채널에 알림 기록", "Record an alert to the operations channel"), { risk: "write", onClick: (ev) => runEscalate("ops-channel", ev?.currentTarget) })),
+            btn("incCardEscalateBtn", opsTx("알림 채널로 보내기", "Send to the alert channels"), { risk: "write", hint: opsTx("설정된 Teams, Slack, Telegram, 메일로 이 장애를 보냅니다.", "Sends this incident to the Teams, Slack, Telegram and mail that are set up."), onClick: (ev) => runEscalate("ops-channel", ev?.currentTarget) })),
           domEl("p", { className: "inc-note", text: done || linkedApproval || askable.length
             ? opsTx("이 화면은 명령을 보여 줄 뿐 Azure를 바꾸지 않습니다.", "This screen only shows the commands. It does not change Azure.")
             : opsTx("FDAI가 대신 실행하지 않습니다. 내용을 확인하고 직접 적용하세요. 다음 자동 수집에서 결과가 반영됩니다.", "FDAI does not run this for you. Review it and apply it yourself. The next automatic collection picks up the result.") })));
@@ -201,7 +201,7 @@
         domEl("p", { className: "inc-note", text: opsTx("여기서 바꾼 내용은 기록으로 남습니다. Azure 리소스는 바뀌지 않습니다.", "Changes here are kept as a record. They do not touch any Azure resource.") }),
         field(opsTx("상태", "State"), select("incTriageStatusSel", opsTx("장애 상태 선택", "State of the incident"), Object.entries(INC_STATES).map(([k, words]) => [k, opsTx(...words)]), stateNow), btn("incApplyStatusBtn", opsTx("상태 바꾸기", "Change the state"), { risk: "write" })),
         field(opsTx("담당자", "Owner"), domEl("input", { type: "text", className: "cs-input", id: "incOwnerInput", attrs: { value: cur.owner || "", placeholder: opsTx("이름 또는 이메일", "Name or email"), maxlength: "120", "data-person-search": "label" } }), btn("incAssignOwnerBtn", opsTx("담당자 정하기", "Set the owner"), { risk: "write" })),
-        field(opsTx("예외로 두기", "Exception"), select("incExemptDaysSel", opsTx("예외 유효 기간", "Length of the exception"), ["7", "14", "30", "90"].map((d) => [d, opsTx(`${d}일`, `${d} days`)]), "30"), btn("incExemptTtlBtn", opsTx("예외 적용", "Apply the exception"), { risk: "write" })),
+        field(opsTx("예외로 두기", "Exception"), select("incExemptDaysSel", opsTx("예외 유효 기간", "Length of the exception"), ["7", "14", "30", "90"].map((d) => [d, opsTx(`${d}일`, `${d} days`)]), "30"), btn("incExemptTtlBtn", opsTx("예외 기록", "Record the exception"), { risk: "write" })),
         domEl("div", { className: "inc-field" }, domEl("span", { text: opsTx("보고서 공유", "Share the report") }),
           btn("incEscalateSlackBtn", "Slack", { risk: "write", hint: opsTx("보고서를 복사하고 Slack에 알렸다고 기록합니다.", "Copies the report and records that Slack was told."), onClick: (ev) => runEscalate("slack", ev?.currentTarget) }),
           btn("incEscalateTeamsBtn", "Teams", { risk: "write", hint: opsTx("보고서를 복사하고 Teams에 알렸다고 기록합니다.", "Copies the report and records that Teams was told."), onClick: (ev) => runEscalate("teams", ev?.currentTarget) })));
@@ -278,6 +278,7 @@
           if (!res.ok || !res.data?.recorded) { showToast(refused(res)); return false; }
           incActionStored(request);
           bodyEl.dataset.incDraftOf = "";
+          if (res.data.dispatch_status === "queued") say = opsTx("설정된 알림 채널로 보내고 있습니다. 결과는 시간순 기록에 남습니다.", "It is being sent to the alert channels that are set up. The record below shows the result.");
           showToast(res.data.dispatch_status === "no_consumer"
             ? opsTx("요청을 기록만 했습니다. 이 요청을 처리하는 기능이 아직 없어 바뀌는 것은 없습니다.", "The request is only recorded. Nothing handles it yet, so nothing changes.")
             : say);
@@ -292,6 +293,10 @@
       };
 
       async function runEscalate(channel, node) {
+        if (channel === "ops-channel") {
+          await submitGovernedTriage({ action: "escalate", channel, reason: `[${cur.id}] ${cur.title} (${target.name || cur.sub})` }, node, opsTx("요청을 기록만 했습니다. 알림 채널로 보내려면 FDAI를 업데이트하세요.", "The request is only recorded. Update FDAI to send it to the alert channels."));
+          return;
+        }
         await copyTextWithFallback(incidentReport(cur, ctx));
         const name = { slack: "Slack", teams: "Teams" }[channel] || opsTx("운영 채널", "the operations channel");
         await submitGovernedTriage({ action: "escalate", channel, reason: `[${cur.id}] ${cur.title} (${target.name || cur.sub}) ${name}` }, node, opsTx(`보고서를 복사했고 ${name} 공유를 기록했습니다. 채널에 붙여 넣으세요.`, `The report is copied and sharing it with ${name} is recorded. Paste it into the channel.`));
@@ -314,7 +319,7 @@
         const ttlDays = Number(document.getElementById("incExemptDaysSel")?.value || 30);
         const reason = `운영자 검토 결과 ${ttlDays}일간 기한부 예외(오탐·의도된 구성)로 분류합니다.`;
         if (!await confirmOpsAction({ button: node, target: `${cur.id} · ${cur.title}`, impact: opsTx(`${ttlDays}일 동안 예외로 기록합니다. 기간이 끝나면 다시 검사합니다.`, `Records an exception for ${ttlDays} days. After that it is checked again.`), snapshot: () => JSON.stringify([cur.id, ttlDays]) })) return;
-        await submitGovernedTriage({ action: "exempt_ttl", ttl_days: ttlDays, reason }, node, opsTx(`${ttlDays}일 예외를 기록했습니다.`, `The exception for ${ttlDays} days is recorded.`));
+        await submitGovernedTriage({ action: "exempt_ttl", ttl_days: ttlDays, reason }, node, opsTx(`${ttlDays}일 예외를 기록했습니다. 탐지와 알림은 그대로 계속됩니다.`, `The exception for ${ttlDays} days is recorded. Detection and alerts go on as before.`));
       });
       on("incCreateHilBtn", async (node) => {
         const action = document.getElementById("incAskSelect")?.value || "";

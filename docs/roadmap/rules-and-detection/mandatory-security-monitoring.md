@@ -268,6 +268,19 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
     be told for both writes, because the second one was judged before the first was known.
   - *Not "normal" yet.* While a part is missing, its controls are on hold instead of "normal".
   - *Still read oldest first:* flow log files, AI and app metrics, and logs above the subscriptions.
+- **Alerts that an earlier version lost:** Until this fix, a read of the Activity Log with more than 25 pages
+  could mark acts as judged without an alert. The first start of a version with the fix therefore looks back
+  once.
+  - *What it reads.* Up to seven days, but nothing before the installation or the start of the monitoring,
+    and only up to where the earlier version had read. It waits until the monitoring has caught up and
+    leaves room for it within the requests that Azure allows.
+  - *What it judges.* Only times with 2,500 or more records within six hours. A calm subscription gets
+    no alert.
+  - *What it sends.* One alert for each subscription, with the count of each kind and up to 20 acts, the gravest
+    first. Acts that were alerted before, or that belong to an installation or update of FDAI, are left out. When
+    in doubt, FDAI counts an act as told.
+  - *What it cannot find.* Writes that Azure recorded without their request, and combinations such as an attack
+    chain. Logs above the subscriptions are not read again.
 - **Who changed a setting:** Azure records many writes without their request, so FDAI reads the resource
   afterwards. That shows only the last of several writes.
   - When two accounts write the same setting one after the other, FDAI judges only the last write. It

@@ -1803,6 +1803,7 @@ impl MandatoryMonitoringObserverState {
             }
         }
         self.hydrate_investigation(now_ms).await?;
+        self.prepare_recheck(now_ms).await?;
         for (key, blob) in self.persistence.load_state_blobs(KUDU_KNOWN_BLOB_PREFIX, true, now_ms).await? {
             if let Ok(k) = fdai_http_runtime::serde_json::from_value::<KuduKnownArtifacts>(blob) {
                 let app = key.trim_start_matches(KUDU_KNOWN_BLOB_PREFIX).to_string();

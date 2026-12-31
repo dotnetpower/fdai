@@ -375,3 +375,23 @@ fn another_installation_says_who_can_confirm_it() {
     let alert = ChatAlert::of_alert(&mail(MailLang::En), None, Reach::Anywhere);
     assert!(alert.todo.contains("an Owner confirms it"), "{}", alert.todo);
 }
+
+#[test]
+fn acts_that_were_not_reported_are_one_calm_message() {
+    let mail = |lang| AlertMail {
+        lang,
+        kind: "fdai_missed_alerts",
+        source: "mandatory_monitoring_observer",
+        title: "31 acts of the last days that an earlier version of FDAI did not report",
+        summary: "The Activity Log was read once more after the update [missed=31; from_ms=1; to_ms=2; checks=al-25:31; items=al-25|1|a@example.com|/subscriptions/s/x]",
+        resource_id: "/subscriptions/s",
+        ..deletion()
+    };
+    let alert = ChatAlert::of_alert(&mail(MailLang::Ko), Some("shop"), Reach::Anywhere);
+    assert_eq!(alert.title, "이전 버전의 FDAI가 알리지 못한 작업 31건");
+    assert!(alert.lead.ends_with("이미 알린 작업은 뺐습니다.") && alert.todo.starts_with("콘솔에서 이 알림을 열어"), "{} {}", alert.lead, alert.todo);
+    assert_eq!(row(&alert.facts, "구독"), Some("shop"));
+    assert_eq!(row(&alert.facts, "실행 계정"), None);
+    let alert = ChatAlert::of_alert(&mail(MailLang::En), None, Reach::Anywhere);
+    assert_eq!(alert.title, "31 acts that an earlier version of FDAI did not report");
+}

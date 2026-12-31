@@ -39,6 +39,8 @@ pub use part1_pantheonagent::{RULE_ACTIVATIONS_KV_KEY, PANTHEON_EVALUATOR_IDENTI
 use part1_pantheonagent::{SAGA_AUDIT_ADVISORY_LOCK_KEY, DEFAULT_SCAN_INTERVAL_SECS, MIN_SCAN_INTERVAL_SECS, MAX_SCAN_INTERVAL_SECS, MAX_STATE_KV_FINDINGS, resolve_opa_binary, handle_pantheon_status, handle_pantheon_run, RuleMeta, ProjectedRegoInput, ForsetiEvalReport, policy_ref_to_package_key, required_observed_prop_for_rule, project_resource_for_rego, rules_apply, run_opa_batch_eval, RawRegoRuleRow, CachedRegoCatalog, REGO_RULE_CATALOG_CACHE, REGO_RULE_CATALOG_REFRESH_LOCK, parse_rego_rules_from_rules_json, load_rego_rules_cached};
 mod part2_forseti_evaluate_with_opa;
 pub(crate) use part2_forseti_evaluate_with_opa::{append_chained_audit_entry, new_audit_event_id, RULE_DOES_NOT_APPLY, RULE_TURNED_OFF};
+mod public_address_evidence;
+use public_address_evidence::PublicAddressEvidence;
 mod role_assignment_evidence;
 use role_assignment_evidence::{RoleAssignmentEvidence, RoleSubject};
 #[allow(unused_imports)]

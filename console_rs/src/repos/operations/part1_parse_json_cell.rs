@@ -1443,6 +1443,8 @@ pub async fn fetch_incidents_filtered_scoped(
                     "owner": v.get("owner").cloned().unwrap_or(Value::Null),
                     "ttl_days": v.get("ttl_days").cloned().unwrap_or(Value::Null),
                     "channel": v.get("channel").cloned().unwrap_or(Value::Null),
+                    "delivery": v.get("delivery").cloned().unwrap_or(Value::Null),
+                    "queued": v["receipt"]["dispatch_status"] == "queued",
                     "linked_hil_id": v.get("linked_hil_id").cloned().unwrap_or(Value::Null),
                     "recorded_at": cell_str(row, 2)
                 }));

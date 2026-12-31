@@ -199,6 +199,7 @@ pub(crate) fn alert_category_names(raw: &str) -> (String, String) {
         "fdai_installation_update" => ("FDAI 업데이트로 바뀐 리소스", "Resources changed by an FDAI update"),
         "fdai_installation_downgrade" => ("FDAI를 예전 버전으로 되돌림", "FDAI returned to an older version"),
         "fdai_other_installation" => ("이 구독에 설치되는 다른 FDAI", "Another FDAI installed in this subscription"),
+        "fdai_missed_alerts" => ("이전 버전이 알리지 못한 작업", "Acts that an earlier version did not report"),
         "fdai_installation_roles" => ("FDAI 설치가 부여한 권한", "Roles given by the FDAI installation"),
         "activity_threat_hit" => ("의심 활동 로그", "Suspicious activity"),
         "k8s_workload_anomaly" => ("AKS 워크로드 이상", "AKS workload anomaly"),

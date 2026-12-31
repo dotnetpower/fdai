@@ -1290,17 +1290,6 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
 
     let threat_catalog =
         fdai_domain_core::subscription_security_shield::threat_catalog_summary_json();
-    observation_sources.push(json!({
-        "source_id": "airgapped-threat-signature-engine",
-        "domain": "security",
-        "status": "healthy",
-        "coverage": "complete",
-        "freshness": "live",
-        "owner_agent": "Heimdall",
-        "duration_ms": 0,
-        "reason_codes": [],
-        "updated_at": ""
-    }));
 
     json!({
         "measurement_status": "measured",

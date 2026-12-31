@@ -73,6 +73,7 @@ mod joined_alerts;
 mod firewall_logs;
 mod flow_log_blobs;
 mod log_volume;
+pub(crate) mod missed_alerts;
 mod network_egress;
 mod own_installation;
 mod production_groups;
@@ -436,6 +437,8 @@ pub struct MandatoryMonitoringObserverState {
     may_be_update: Arc<RwLock<Vec<crate::azure_log_observer::install_roles::Done>>>,
     /// The same for another FDAI that somebody installs, with its resource group.
     other_installations: Arc<RwLock<Vec<(String, crate::azure_log_observer::install_roles::Done)>>>,
+    /// The one search for alerts that an earlier version lost.
+    recheck: Arc<tokio::sync::Mutex<missed_alerts::Recheck>>,
     recent_signins: Arc<tokio::sync::Mutex<identity_logs::RecentSignIns>>,
     /// Since when an app has been seen stopped.
     stopped_since: Arc<RwLock<BTreeMap<String, i64>>>,
@@ -546,6 +549,7 @@ impl MandatoryMonitoringObserverState {
             installation: Arc::default(),
             may_be_update: Arc::default(),
             other_installations: Arc::default(),
+            recheck: Arc::default(),
             recent_signins: Arc::default(),
             stopped_since: Arc::default(),
             known_settings: Arc::default(),
@@ -752,6 +756,8 @@ impl MandatoryMonitoringObserverState {
         if let Ok(Some(cfg)) = &self.alert_intake_settings.event_hub {
             tokio::spawn(self.clone().run_alert_intake(cfg.clone()));
         }
+        let state = self.clone();
+        crate::keep_running::keep_running("missed-alerts", move || state.clone().look_for_missed_alerts());
         let lanes_cfg: [(&'static str, u64, u64, usize); 4] = [
             (lanes::LANE_FAST, self.config.fast_lane_interval_secs, 20, 0),
             (lanes::LANE_BASELINE, self.config.baseline_lane_interval_secs, 60, 1),

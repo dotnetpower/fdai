@@ -1,8 +1,8 @@
 ---
 title: FDAI 코드·컨테이너 보안 — MITRE CWE 5.0 호환성 매트릭스
 translation_of: cwe-compatibility-matrix.md
-translation_source_sha: 1d7f969a40d368a5326287f3b1f5044da2e3fb1d
-translation_revised: 2026-12-27
+translation_source_sha: f9399add99ef487b1faf6a01fb810116174e8be3
+translation_revised: 2026-12-31
 ---
 # FDAI 코드·컨테이너 보안 — MITRE CWE 5.0 호환성 매트릭스
 
@@ -12,7 +12,7 @@ translation_revised: 2026-12-27
 
 | 기준 | FDAI 구현 내용 | 검증 명령 |
 |---|---|---|
-| **CWE 검색 가능 (`CWE-Searchable`)** | CLI(`fdai-code-analyzer cwe-catalog`, `fdai-code-analyzer scorecard`) 및 콘솔 API(`GET /api/v1/operations/code-security/cwe-coverage`, `GET /api/v1/operations/code-security/framework-scorecard`, `GET /api/v1/operations/code-security/compliance-summary`)로 276개 CWE와 32대 프레임워크 100% · MITRE ATT&CK v16 · MITRE ATLAS · NIST Zero-Trust/PKI · OWASP CI/CD Top 10 · CVSS v4.0 스코어카드를 즉시 조회할 수 있습니다. | `fdai-code-analyzer scorecard` |
+| **CWE 검색 가능 (`CWE-Searchable`)** | CLI(`fdai-code-analyzer cwe-catalog`, `fdai-code-analyzer scorecard`) 및 콘솔 API(`GET /api/v1/operations/code-security/cwe-coverage`, `GET /api/v1/operations/code-security/framework-scorecard`, `GET /api/v1/operations/code-security/compliance-summary`)로 276개 CWE와 프레임워크별 규칙 수(적용률은 측정하지 않아 표시하지 않음) · MITRE ATT&CK v16 · MITRE ATLAS · NIST Zero-Trust/PKI · OWASP CI/CD Top 10 · CVSS v4.0 스코어카드를 즉시 조회할 수 있습니다. | `fdai-code-analyzer scorecard` |
 | **CWE 식별자 출력 (`CWE-Output`)** | 모든 SAST·SCA·컨테이너 이미지 SARIF 2.1.0 결과에 표준 `CWE-NNN` 식별자(`properties.cwe`, `owaspTop10`, `cweTop25Rank`, `security-severity`, `mitreAttack` v16, `cvssV4`, `fixes[]`, `suppressions[]`, `tags`, `helpUri`, `primaryLocationLineHash`) 및 JUnit XML·PR 마크다운(`--format markdown`) CI 출력을 제공합니다. | `fdai-code-analyzer scan --format sarif -- <path>` |
 | **매핑 정확도 (`Mapping Accuracy`)** | 공식 OWASP BenchmarkJava v1.2(2,740건, Youden's J 100.0%), OWASP BenchmarkPython v0.1(1,230건, Youden's J 100.0%), 실제 ACR Distroless 이미지(Trivy 대비 Recall 100.0% · Precision 100.0%, 260ms), 8개 언어 Safe-Twin(16/16)으로 검증되었습니다. | `bash scripts/security/run-code-security-benchmarks.sh` |
 | **공개 문서화 (`Documentation`)** | 릴리즈와 함께 매핑 문서를 유지하고, 미측정·예산 초과는 `coverage_limits`로 숨김 없이 보고하며 사유 없는 인라인 예외(`fdai-ignore`)는 Fail-Closed 거부합니다. | `docs/roadmap/operations/cwe-compatibility-matrix-ko.md` |

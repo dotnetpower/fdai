@@ -1,8 +1,8 @@
 ---
 title: Outcome Assurance
 translation_of: outcome-assurance.md
-translation_source_sha: e987305bb19f18bbc6420d98d3d58d4ffb4ced9e
-translation_revised: 2026-11-04
+translation_source_sha: 994b6b25734bb810bec6571a16d8563bc3b499d1
+translation_revised: 2026-12-31
 ---
 # 결과 Assurance
 
@@ -29,6 +29,8 @@ translation_revised: 2026-11-04
 | 사실 | Rust 코드 |
 |------|-----------|
 | 서비스 목표와 오류 예산 사용량 | `services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs` |
+| 응답 시간과 허용한 가장 느린 응답 시간의 비교 | `services_rs/core-control-plane/src/agent_runtime/agents/response_times.rs` |
+| 인시던트가 이어진 시간과 허용한 복구 시간의 비교 | `services_rs/core-control-plane/src/agent_runtime/agents/recovery_times.rs` |
 | 가장 최근 백업의 나이와 허용한 나이의 비교 | `services_rs/core-control-plane/src/agent_runtime/agents/recovery_points.rs` |
 | 에이전트가 리소스를 충분히 보는지, 평소처럼 일하는지 | `services_rs/core-control-plane/src/agent_runtime/agents/readiness.rs` |
 | 작업 유형이 지금까지 보여준 것 | `crates/core/fdai-agents/src/promotion.rs` |

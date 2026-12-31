@@ -5,13 +5,15 @@
 //! owner set, and reports a service that uses its error budget too fast or used it up.
 
 use super::*;
-use fdai_agents::objective::{judge, BudgetState, Counts, Judgment, MEASURES, WINDOW_DAYS};
+use fdai_agents::objective::{judge, BudgetState, Counts, Judgment, MEASURES, MIN_REQUESTS, WINDOW_DAYS};
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::json;
 use std::collections::BTreeMap;
 
 pub(crate) const OBJECTIVE_KEY: &str = "agents:slo:";
 const CHECK_S: i64 = 15 * 60;
+/// Heimdall watches a change for ten minutes, so an objective that breaks must show within them.
+const CHECK_DURING_CHANGE_S: i64 = 2 * 60;
 const DAY_S: i64 = 86_400;
 /// An owner chooses from this many resources without an objective.
 const CANDIDATES: usize = 200;
@@ -108,7 +110,10 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<BTreeMap<String, Measured>, Str
 
 pub(super) async fn check(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let last = tx.state("slo-check").await?.and_then(|value| value["at_s"].as_i64());
-    if last.is_some_and(|at| at + CHECK_S > tx.now_s) {
+    if last.is_some_and(|at| at + CHECK_DURING_CHANGE_S > tx.now_s) {
+        return Ok(());
+    }
+    if last.is_some_and(|at| at + CHECK_S > tx.now_s) && tx.states("effect:", 1).await?.is_empty() {
         return Ok(());
     }
     tx.set_state("slo-check", &json!({"at_s": tx.now_s})).await?;
@@ -133,7 +138,9 @@ pub(super) async fn check(tx: &mut AgentTx<'_>) -> Result<(), String> {
             tx.delete_state(&key).await?;
         }
     }
-    super::recovery_points::check(tx).await
+    super::recovery_points::check(tx).await?;
+    super::recovery_times::check(tx).await?;
+    super::response_times::check(tx).await
 }
 
 async fn store(
@@ -150,7 +157,7 @@ async fn store(
         "state": BudgetState::NotMeasured.as_str(),
     });
     if let (Some(target), Some((metric, requests, [window, six_hours, hour]))) = (measured.target, counts) {
-        let found = judge(target, requests, window, six_hours, hour);
+        let found = judge(target, if requests { MIN_REQUESTS } else { 1.0 }, window, six_hours, hour);
         known["state"] = json!(found.state.as_str());
         known["left_percent"] = json!(found.left_percent);
         known["hour_burn"] = json!(found.hour_burn);

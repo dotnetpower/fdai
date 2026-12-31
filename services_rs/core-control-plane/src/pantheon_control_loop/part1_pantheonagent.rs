@@ -458,6 +458,8 @@ pub(super) struct ProjectedRegoInput {
     pub(super) blob_retention_days: Option<i64>,
     /// Why a rule fails, where its policy cannot tell.
     pub(super) reasons: BTreeMap<String, &'static str>,
+    /// Rules that ask nothing of this resource. Their open findings close.
+    pub(super) not_applicable: BTreeSet<&'static str>,
 }
 
 pub(super) struct ForsetiEvalReport {
@@ -891,6 +893,7 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
             ))
             .and_then(Value::as_i64),
         reasons: BTreeMap::new(),
+        not_applicable: BTreeSet::new(),
     })
 }
 

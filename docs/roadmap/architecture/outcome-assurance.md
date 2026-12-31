@@ -28,6 +28,8 @@ The picture shows the design.
 | Fact | Rust code |
 |------|-----------|
 | Service objectives and their use of the error budget | `services_rs/core-control-plane/src/agent_runtime/agents/objectives.rs` |
+| Response times compared with the slowest accepted one | `services_rs/core-control-plane/src/agent_runtime/agents/response_times.rs` |
+| Time that an incident lasts, compared with the accepted recovery time | `services_rs/core-control-plane/src/agent_runtime/agents/recovery_times.rs` |
 | Age of the newest backup compared with the accepted age | `services_rs/core-control-plane/src/agent_runtime/agents/recovery_points.rs` |
 | Whether the agents see enough of a resource, and whether each agent works as usual | `services_rs/core-control-plane/src/agent_runtime/agents/readiness.rs` |
 | What an action type has shown so far | `crates/core/fdai-agents/src/promotion.rs` |
