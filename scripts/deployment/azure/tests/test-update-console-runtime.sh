@@ -76,6 +76,12 @@ MOCK_JOB_PUT_ERROR="Field 'image' is invalid with details: unable to pull image 
 [[ "$(grep -c "containerapp job stop " "$MOCK_LOG")" -eq 2 ]]
 ! grep -q "BODY_FILE_USED" "$MOCK_LOG"
 : > "$MOCK_LOG"; rm -f "$STATE_DIR"/job_{puts,starts}
+MOCK_JOB_PUT_ERROR="Conflict: Request specified that resource 'job' is new, but resource already exists. This may be due to a pending delete operation, try again later." \
+  MOCK_JOB_PUT_OK_AT=2 FDAI_ACA_RETRY_DELAY=0 MOCK_HEALTH_CODE=200 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null 2>&1 \
+  || { echo "FAIL: a job must be sent again while Azure still deletes the earlier one" >&2; exit 1; }
+[[ "$(wc -l < "$STATE_DIR/job_puts")" -ge 2 ]]
+: > "$MOCK_LOG"; rm -f "$STATE_DIR"/job_{puts,starts}
 if put_out="$(MOCK_JOB_PUT_ERROR="(AuthorizationFailed) the client does not have authorization" FDAI_ACA_RETRY_DELAY=0 \
   bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes 2>&1)"; then
   echo "FAIL: a migration job that Azure refuses must stop the update" >&2

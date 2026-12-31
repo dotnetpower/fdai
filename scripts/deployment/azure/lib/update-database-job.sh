@@ -307,13 +307,16 @@ aca_put_job() {
         sleep 3
       done
       [[ "$JOB_PROV" == "Failed" ]] || break
-    elif ! fdai_az_error_is_transient "$JOB_ERROR"; then
+    # Azure can still be deleting the identity of an earlier job with this name.
+    elif [[ "$JOB_ERROR" != *"pending delete operation"* ]] && ! fdai_az_error_is_transient "$JOB_ERROR"; then
       break
     fi
     # Azure waits minutes before it reports this timeout. Once more finds a short cut; a closed firewall stays closed.
     [[ "$attempt" -lt 5 && ( "$attempt" -lt 2 || "$JOB_ERROR" != *WebhookValidationTimeout* ) ]] || break
     if refused_host="$(refused_pull_host "$JOB_ERROR")"; then
       refused_host="the firewall ${MC_NET_HOP} may block ${refused_host}, or the private registry address may still be spreading"
+    elif [[ "$JOB_ERROR" == *"pending delete operation"* ]]; then
+      refused_host="it still deletes the earlier job with this name"
     else
       refused_host="the private registry address may still be spreading"
     fi
