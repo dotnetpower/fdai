@@ -128,6 +128,9 @@ Terraform no longer creates Azure Communication Services (ACS) Email, which reti
 Mail goes through Microsoft 365, as described in
 [Channels and notifications](../interfaces/channels-and-notifications.md#72-report-and-alert-email-go-through-microsoft-365).
 
+If you turned on email with Terraform, set up the Microsoft 365 connection in
+Settings > Integrations before the next apply, because that apply removes the ACS settings from Core.
+
 If your installation already has the ACS resources, the next apply leaves them in Azure and stops
 tracking them. This covers the Communication Service, Email Service, Azure-managed domain,
 association, notification identity, and role assignment. Delete them yourself when nothing uses
