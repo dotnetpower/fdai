@@ -13,6 +13,7 @@
 /* @include: components/code-security-workbench.css */
 /* @include: components/mandatory-monitoring.css */
 /* @include: operations/monitoring-status.css */
+/* @include: operations/change-history.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
 /* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
@@ -88,6 +89,7 @@
           <div class="subtab-bar" data-subtab-group="live">
             <div class="seg-group" role="tablist" aria-label="실시간 모니터링 하위 탭">
               <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="live" data-hub-owner="live" data-panel-title="실시간 모니터링">실시간 모니터링</button>
+              <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="change-history" data-hub-owner="live" data-panel-title="변경 기록">변경 기록</button>
               <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="gpu" data-hub-owner="live" data-panel-title="GPU 현황">GPU 현황</button>
             </div>
           </div>
@@ -123,6 +125,7 @@
 <!-- @include: operations/panels/live.html -->
 
           <!-- ==================== 2. GPU (GPU 현황) ==================== -->
+<!-- @include: operations/panels/change-history.html -->
 <!-- @include: operations/panels/gpu.html -->
 
           <!-- ==================== 3. INCIDENTS (장애 대응: 3단 인박스) ==================== -->
@@ -231,6 +234,7 @@
 /* @include: operations/scripts/21-change-screens.js */
 /* @include: operations/scripts/21b-change-registration.js */
 /* @include: operations/scripts/22-task-screens.js */
+/* @include: operations/scripts/23-change-history.js */
 /* @include: operations/scripts/11-url-state-sync.js */
 /* @include: operations/scripts/12-threat-coverage-matrix.js */
 /* @include: components/mandatory-monitoring.js */

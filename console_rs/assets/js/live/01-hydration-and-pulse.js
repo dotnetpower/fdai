@@ -32,6 +32,7 @@
     "cost-governance": { domain: "overview", endpoint: "/api/v1/overview/cost-governance", virtualized: false },
     "llm-cost": { domain: "overview", endpoint: "/api/v1/overview/llm-cost", virtualized: false },
     "live": { domain: "operations", endpoint: "/api/v1/operations/live", virtualized: false },
+    "change-history": { domain: "operations", endpoint: "/api/v1/operations/change-history", virtualized: false },
     "gpu": { domain: "operations", endpoint: "/api/v1/operations/gpu", virtualized: false },
     "incidents": { domain: "operations", endpoint: "/api/v1/operations/incidents", virtualized: true },
     "code-security": { domain: "operations", endpoint: "/api/v1/operations/security", virtualized: false },

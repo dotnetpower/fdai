@@ -493,6 +493,8 @@ const SCENARIOS = {
     await choice.locator('input[value="oneway"]').check();
     assert.deepEqual(page.changes, [], "choosing changes nothing");
 
+    // The guide names the search word, the template to choose and the words that confirm it.
+    assert.match(await page.innerText("#slTeamsStep1Panel"), /webhook[\s\S]*채널에 웹후크 알림 보내기[\s\S]*누구나[\s\S]*특정 사용자/);
     await page.click("#slTeamsStep1NextBtn");
     await page.fill("#slA1TeamsWebhookInput", "https://example.webhook.office.com/webhookb2/x");
     await page.click("#slA1TeamsSaveConfigBtn");

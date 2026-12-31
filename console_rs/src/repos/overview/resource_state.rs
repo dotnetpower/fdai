@@ -32,6 +32,21 @@ pub(crate) use resource_state_sql;
 pub(crate) const STOPPED_STATES_SQL: &str =
     "('stopped', 'deallocated', 'disabled', 'paused', 'stopping', 'deallocating')";
 
+/// SQL list of the states of a resource whose last operation has not ended. It is neither normal nor broken.
+pub(crate) const MOVING_STATES_SQL: &str = "('starting', 'restarting', 'resuming', 'creating', 'updating', 'provisioning', \
+     'inprogress', 'in progress', 'scaling', 'migrating', 'accepted', 'deleting', 'dropping', 'scheduledfordelete', 'canceled')";
+
+/// Rust side of [`MOVING_STATES_SQL`].
+#[must_use]
+pub fn is_moving_state(normalized: &str) -> bool {
+    matches!(
+        normalized,
+        "starting" | "restarting" | "resuming" | "creating" | "updating" | "provisioning" | "inprogress"
+            | "in progress" | "scaling" | "migrating" | "accepted" | "deleting" | "dropping"
+            | "scheduledfordelete" | "canceled"
+    )
+}
+
 /// SQL list of the states that name a problem: a failed or degraded resource, or a security alert.
 macro_rules! problem_states_sql {
     () => {

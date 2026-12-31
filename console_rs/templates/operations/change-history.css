@@ -1,0 +1,38 @@
+/* Copyright (c) 2026 FDAI contributors */
+/* SPDX-License-Identifier: BUSL-1.1 */
+
+/* Which of the last 90 days are known, the choice of a period to fill, and the list of changes. */
+[data-panel-id="change-history"] > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fp-gap); min-width: 0; }
+[data-panel-id="change-history"] > div:empty { display: none; }
+.hist-strip { display: flex; align-items: stretch; gap: 2px; height: 44px; }
+.hist-day { position: relative; display: flex; flex: 1 1 0; flex-direction: column-reverse; min-width: 0; overflow: hidden; border-radius: 2px; background: var(--cs-hover-tint); box-shadow: inset 0 0 0 1px var(--cs-hairline-soft); }
+.hist-day > i { display: block; flex: 0 0 auto; }
+.hist-day.is-chosen { box-shadow: inset 0 0 0 1px var(--sig-human); }
+.hist-live { background: var(--sig-live); }
+.hist-late { background: color-mix(in srgb, var(--sig-live) 45%, var(--cs-card)); }
+.hist-filled { background: var(--sig-human); }
+.hist-none { background: var(--cs-hover-tint); box-shadow: inset 0 0 0 1px var(--cs-edge); }
+.hist-axis { display: flex; justify-content: space-between; margin-top: 6px; color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+.hist-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0; padding: 0; list-style: none; color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+.hist-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+.hist-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 12px; padding: 0; border: 0; }
+.hist-period { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--cs-edge); border-radius: var(--cs-radius); background: var(--cs-card); color: var(--cs-text-soft); font: inherit; font-size: var(--fp-text-body); text-align: left; cursor: pointer; }
+.hist-period > strong { color: var(--cs-text); font-size: var(--fp-text-row); }
+.hist-period:hover { background: var(--cs-hover-tint); }
+.hist-period[aria-checked="true"] { border-color: var(--sig-live); box-shadow: inset 0 0 0 1px var(--sig-live); }
+.hist-period:focus-visible { outline: 2px solid var(--sig-live); outline-offset: 2px; }
+.hist-say { margin: 0 0 12px; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.55; }
+.hist-kind { display: flex; align-items: center; gap: 12px; margin: 12px 0 0; }
+.hist-say.is-problem { color: var(--sig-sec-text); }
+.hist-bar { height: 8px; margin: 0 0 10px; overflow: hidden; border-radius: 4px; background: var(--cs-hover-tint); }
+.hist-bar > i { display: block; height: 100%; border-radius: 4px; background: var(--sig-live); transition: width .4s ease; }
+.hist-subs { margin-top: 14px; border-top: 1px solid var(--cs-hairline-soft); }
+.hist-subs > h4, .hist-date { margin: 14px 0 4px; color: var(--cs-text-soft); font-size: var(--fp-text-body); font-weight: 600; }
+.hist-more { margin-top: 12px; text-align: center; }
+.hist-command { display: block; margin: 6px 0; padding: 10px 12px; border-radius: 6px; background: var(--cs-hover-tint); font-size: var(--fp-text-meta); overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 720px) {
+  .hist-periods { grid-template-columns: minmax(0, 1fr); }
+  .hist-strip { gap: 1px; }
+  [data-panel-id="change-history"] .cs-btn, [data-panel-id="change-history"] .fp-chip { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .hist-bar > i { transition: none; } }

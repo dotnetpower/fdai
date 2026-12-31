@@ -1,0 +1,28 @@
+# Console Change History implementation ledger
+
+This ledger tracks delivery of
+[Console Change History](../../roadmap/interfaces/console-change-history.md).
+
+## Implementation status
+
+### Implementation scope
+
+| Area | State | Evidence | Notes |
+|------|-------|----------|-------|
+| Known time of each subscription | implemented | `services_rs/core-control-plane/src/azure_log_observer/history_coverage.rs` and its tests with PostgreSQL | An installation without the record derives it from stored rows. |
+| Fill in Core | implemented | `services_rs/core-control-plane/src/azure_log_observer/history_fill.rs` and its tests with PostgreSQL | One Core process does the work. |
+| Late alerts as one summary | implemented | `services_rs/core-control-plane/src/delta_changes.rs` and its tests | Covers the time that the running reader catches up by itself. |
+| Console endpoints | implemented | `console_rs/src/domains/change_history.rs`, `console_rs/src/repos/change_history.rs` and their tests | |
+| Console screen | implemented | `console_rs/templates/operations/scripts/23-change-history.js`; `console_rs/tests/change_history.test.cjs` | |
+
+### Implementation history
+
+| Date | State | Change | Evidence | Remaining |
+|------|-------|--------|----------|-----------|
+| 2026-12-31 | implemented | Added the known time, the fill, the endpoints, and the screen. | `current change`; focused Core and Console tests; a local fill of seven days of two real subscriptions with 14,303 changes and no duplicate, compared with the Azure CLI for one hour; a fill of 30 days ended for the quiet subscription and was stopped after more than 25 minutes for a subscription with over 10,000 changes on single days | A deployed installation, a real subscription that refuses the read, and an environment with 50 or more subscriptions. |
+
+### Remaining work
+
+- [ ] On a deployed installation, a fill of 30 days ends and goes on after an update of the application.
+- [ ] A real subscription without the Reader role can be filled after the role is granted.
+- [ ] In an environment with 50 or more subscriptions, a fill of 90 days ends without a refused request.

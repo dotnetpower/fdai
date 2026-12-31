@@ -4,6 +4,7 @@
 //! Every resource of the selected scope in one short answer, for the map that shows all of them at
 //! once. A resource is a few numbers here; its full record is read when somebody opens it.
 
+use super::state_reads::StateReads;
 use super::{
     build_resource_where_sql, effective_resource_state_sql, extract_rg_from_arm_id, part2_dashboard::provisioning_display,
     part2_dashboard::resource_status_display, resource_icon_of, subscription_scope_hash, ResourceFilter,
@@ -99,7 +100,7 @@ struct Listed {
     revisions: i64,
 }
 
-fn listed(rows: &[Vec<Option<String>>]) -> Listed {
+fn listed(rows: &[Vec<Option<String>>], reads: &StateReads) -> Listed {
     let mut out = Listed::default();
     let (mut kinds_seen, mut states_seen) = (HashMap::new(), HashMap::new());
     for row in rows {
@@ -120,7 +121,7 @@ fn listed(rows: &[Vec<Option<String>>]) -> Listed {
             group = extract_rg_from_arm_id(&id).unwrap_or_default();
         }
         let raw_state = cell_str(row, 6);
-        let status = resource_status_display("Resource", &rtype, &raw_state).0;
+        let status = resource_status_display("Resource", &rtype, &raw_state, reads.is_late(&id)).0;
         let icon = resource_icon_of(&id, &rtype, &provider_type, "Resource");
         if !name.is_empty() && name != leaf {
             out.names.insert(out.leaf.len().to_string(), json!(name));
@@ -134,8 +135,12 @@ fn listed(rows: &[Vec<Option<String>>]) -> Listed {
     out
 }
 
-fn version_of(count: i64, changed: i64, revisions: i64) -> String {
-    format!("{count}.{changed}.{revisions}")
+fn version_of(count: i64, changed: i64, revisions: i64, late: &str) -> String {
+    if late.is_empty() {
+        format!("{count}.{changed}.{revisions}")
+    } else {
+        format!("{count}.{changed}.{revisions}.{late}")
+    }
 }
 
 /// `known` is the version that the browser already holds. It then gets only the positions that fit
@@ -146,6 +151,8 @@ pub async fn fetch_resource_map(db: &DbHandle, filter: &ResourceFilter<'_>, know
     let matches = match_sql(filter);
     let summary = summary_sql(&scope_where, &matches);
     let list = list_sql(&scope_where);
+    let reads = StateReads::load(db).await;
+    let late = reads.late_scopes();
     let mut answer = None;
     // An inventory run can change the list between the two statements; the positions would then
     // point at the wrong resources, so both are read again.
@@ -153,7 +160,7 @@ pub async fn fetch_resource_map(db: &DbHandle, filter: &ResourceFilter<'_>, know
         let Ok(result) = db.query_single_readonly(&summary).await else { break };
         let Some(row) = result.rows.first() else { break };
         let count = cell_i64(row, 0).unwrap_or(0);
-        let version = version_of(count, cell_i64(row, 1).unwrap_or(0), cell_i64(row, 2).unwrap_or(0));
+        let version = version_of(count, cell_i64(row, 1).unwrap_or(0), cell_i64(row, 2).unwrap_or(0), &late);
         let shown = if matches.is_empty() {
             Value::Null
         } else {
@@ -167,8 +174,8 @@ pub async fn fetch_resource_map(db: &DbHandle, filter: &ResourceFilter<'_>, know
         }
         let Ok(result) = db.query_single_readonly(&list).await else { break };
         let complete = result.rows.len() <= MOST_RESOURCES;
-        let read = listed(&result.rows[..result.rows.len().min(MOST_RESOURCES)]);
-        let same = !complete || version_of(read.leaf.len() as i64, read.changed, read.revisions) == version;
+        let read = listed(&result.rows[..result.rows.len().min(MOST_RESOURCES)], &reads);
+        let same = !complete || version_of(read.leaf.len() as i64, read.changed, read.revisions, &late) == version;
         answer = Some(json!({ "measurement_status": "measured", "data": {
             "version": version,
             "unchanged": false,
@@ -230,14 +237,14 @@ mod tests {
         let read = listed(&[
             row([&format!("{vm}vm-1"), "vm-1", "compute.vm", "", "", "rg-a", "running", "2", "10"]),
             row([&format!("{vm}vm-2"), "Shop", "compute.vm", "", "", "rg-a", "failed", "3", "30"]),
-        ]);
+        ], &StateReads::default());
         assert_eq!(read.kinds.len(), 1);
         assert_eq!(read.kinds[0].0, vm);
         assert_eq!((read.kinds[0].1.as_str(), read.kinds[0].2.as_str()), ("scope-1", "rg-a"));
         assert_eq!(read.leaf, ["vm-1", "vm-2"]);
         assert_eq!(Value::Object(read.names), json!({ "1": "Shop" }));
         assert_eq!(read.states, [("live", String::from("실행 중")), ("sre", String::from("마지막 작업 실패"))]);
-        assert_eq!(version_of(2, read.changed, read.revisions), "2.30.5");
+        assert_eq!(version_of(2, read.changed, read.revisions, ""), "2.30.5");
     }
 
     #[test]
@@ -246,7 +253,7 @@ mod tests {
         let read = listed(&[
             row(["scope-9", "Payments", "subscription", "", "", "", "", "1", "1"]),
             row(["vm-1", "", "compute.vm", "", id, "", "", "1", "1"]),
-        ]);
+        ], &StateReads::default());
         assert_eq!(read.kinds[0].1, "scope-9");
         assert_eq!(read.kinds[1].1, subscription_scope_hash(id));
         assert_eq!(read.leaf, ["scope-9", "vm-1"]);

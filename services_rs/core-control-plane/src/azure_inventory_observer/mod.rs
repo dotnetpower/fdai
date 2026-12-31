@@ -95,6 +95,7 @@ mod part3_topology_links;
 mod public_exposure;
 pub(crate) mod recovery_points;
 mod software_inventory;
+mod state_watch;
 mod scope_proxy;
 mod scope_spec;
 pub(crate) mod setting_reads;

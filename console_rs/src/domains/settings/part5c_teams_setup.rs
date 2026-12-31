@@ -273,6 +273,15 @@ pub(super) fn build_teams_summary(
     })
 }
 
+const CHANNEL_KEYS: [&str; 4] = ["teams_team_id", "teams_channel_id", "teams_channel_name", "teams_channel_url"];
+
+/// A new webhook address can belong to another channel, so the name of the earlier one must go.
+fn forget_channel(saved: &mut serde_json::Map<String, Value>) {
+    for key in CHANNEL_KEYS {
+        saved.remove(key);
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct TeamsParseLinkRequest {
     pub(super) channel_link: String,
@@ -340,6 +349,9 @@ pub(super) async fn api_settings_a1_teams_config_post(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let other_address = raw_webhook.is_some_and(|wh| {
+        lookup_teams_env_var(Some(state.workspace_root.as_path()), "FDAI_TEAMS_OPS_ENDPOINT").as_deref() != Some(wh)
+    });
     if let Some(wh) = raw_webhook {
         if !is_safe_webhook_url(wh) {
             return settings_json_response(
@@ -462,6 +474,9 @@ pub(super) async fn api_settings_a1_teams_config_post(
     if let Some(ref tid) = validated_tenant_id {
         obj.insert("teams_tenant_id".to_string(), json!(tid));
     }
+    if other_address || parsed_link.is_some() {
+        forget_channel(&mut obj);
+    }
     if let Some(ref p) = parsed_link {
         obj.insert("teams_channel_id".to_string(), json!(p.channel_id));
         obj.insert("teams_channel_url".to_string(), json!(p.channel_url));
@@ -485,14 +500,14 @@ pub(super) async fn api_settings_a1_teams_config_post(
         ("teams_team_id", "FDAI_TEAMS_TEAM_ID"),
         ("teams_channel_id", "FDAI_TEAMS_CHANNEL_ID"),
     ] {
-        let Some(value) = obj.get(key).and_then(Value::as_str) else {
-            continue;
-        };
-        if fdai_contracts::runtime_settings::var(name).as_deref() == Ok(value) {
+        let value = obj.get(key).and_then(Value::as_str);
+        let saved = fdai_contracts::runtime_settings::var(name).ok();
+        // A channel that was forgotten is cleared here, too. The other values only change.
+        let forgotten = other_address && CHANNEL_KEYS.contains(&key) && saved.is_some();
+        if saved.as_deref() == value || (value.is_none() && !forgotten) {
             continue;
         }
-        if let Err(response) =
-            save_environment_setting(&state, name, Some(value), &actor, &idem).await
+        if let Err(response) = save_environment_setting(&state, name, value, &actor, &idem).await
         {
             return *response;
         }
@@ -810,6 +825,23 @@ mod tests {
         }
         assert!(parse_teams_channel_link("http://127.0.0.1/l/channel/19:x@thread.tacv2").is_none());
         assert!(parse_teams_channel_link("https://evil.example.com/l/channel/19:x@thread.tacv2").is_none());
+    }
+
+    #[test]
+    fn a_new_address_does_not_keep_the_name_of_the_earlier_channel() {
+        let mut saved = json!({
+            "provider": "slack",
+            "teams_tenant_id": "00000000-0000-4000-8000-000000000001",
+            "teams_team_id": "00000000-0000-4000-8000-000000000002",
+            "teams_channel_id": "19:abc@thread.tacv2",
+            "teams_channel_name": "Ops Alerts",
+            "teams_channel_url": "https://teams.microsoft.com/l/channel/x"
+        });
+        forget_channel(saved.as_object_mut().expect("object"));
+        assert_eq!(
+            saved,
+            json!({"provider": "slack", "teams_tenant_id": "00000000-0000-4000-8000-000000000001"})
+        );
     }
 
     #[test]

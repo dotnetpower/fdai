@@ -55,6 +55,7 @@ pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/04b-parts.js"),
     include_str!("../assets/js/shell/04c-canvas.js"),
     include_str!("../assets/js/shell/04d-access-rights.js"),
+    include_str!("../assets/js/shell/04e-resource-fresh.js"),
     include_str!("../assets/js/shell/05-svg-and-charts.js"),
     include_str!("../assets/js/shell/06-tooltips-and-zoom.js"),
     include_str!("../assets/js/shell/07-jobs-and-highlight.js"),

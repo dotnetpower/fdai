@@ -36,7 +36,7 @@ macro_rules! live_events_sql {
              UNION ALL SELECT observed_at, false, false, false, true, COALESCE(resource_id, '') \
              FROM inventory_realtime_resource WHERE observed_at >= ", $start, " \
              UNION ALL SELECT recorded_at, false, false, false, true, COALESCE(subject_ref, '') \
-             FROM inventory_observation_journal WHERE recorded_at >= ", $start, " \
+             FROM inventory_observation_journal WHERE source_revision IS DISTINCT FROM 'filled' AND recorded_at >= ", $start, " \
              UNION ALL SELECT occurred_at, false, false, false, false, '' \
              FROM llm_invocation WHERE occurred_at >= ", $start, " \
              UNION ALL SELECT created_at, false, false, false, false, '' \

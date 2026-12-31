@@ -208,6 +208,23 @@
       ]
     },
     {
+      "id": "change-history",
+      "path": "/operations/change-history",
+      "group": "operations",
+      "label": "Change history",
+      "label_ko": "변경 기록",
+      "locked": false,
+      "edition_tier": "lite",
+      "workloads": [],
+      "loops": [
+        "inventory-reconciliation"
+      ],
+      "addons": [],
+      "features": [
+        "F02.1"
+      ]
+    },
+    {
       "id": "gpu",
       "path": "/operations/gpu",
       "group": "operations",
@@ -1294,6 +1311,7 @@
         "resources",
         "operating-outcomes",
         "live",
+        "change-history",
         "incidents",
         "alert-quality",
         "detection-readiness",

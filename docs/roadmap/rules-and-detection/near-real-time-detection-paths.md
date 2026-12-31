@@ -24,6 +24,7 @@ Faster push paths remain opt-in through Terraform and composition seams.
 | Path | How often or how fast | Where |
 |------|-----------------------|-------|
 | Azure Resource Graph changes and inventory | Every 30 s for changes and 60 s for the inventory by default (`FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS`, `FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS`) | [`azure_inventory_observer`](../../../services_rs/core-control-plane/src/azure_inventory_observer/mod.rs) |
+| Run state and failed deployments of resources | Every 15 s by default (`FDAI_AZURE_STATE_OBSERVE_INTERVAL_SECS`), one query for all subscriptions, and every 5 s for up to 3 minutes while a resource is changing. The Console shows a state that was not read for 3 minutes as late | [`state_watch.rs`](../../../services_rs/core-control-plane/src/azure_inventory_observer/state_watch.rs) |
 | Activity Log and Log Analytics signals | Every 60 s by default (`FDAI_LOG_OBSERVER_INTERVAL_SECS`), plus the publishing delay of Azure | [`azure_log_observer.rs`](../../../services_rs/core-control-plane/src/azure_log_observer.rs) |
 | Mandatory security controls | Three lanes, the fastest every 5 minutes, and an optional Event Hub | [Mandatory security monitoring](mandatory-security-monitoring.md) |
 | Push from Event Grid, Action Groups, pipelines, and OTLP metrics | On arrival, when a deployment connects a sender | [`realtime_event_ingress.rs`](../../../services_rs/core-control-plane/src/realtime_event_ingress.rs) |

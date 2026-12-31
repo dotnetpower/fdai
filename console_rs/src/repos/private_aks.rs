@@ -25,11 +25,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::db::{cell_str, DbHandle};
+use crate::running_jobs::{ask_to_stop, saved_jobs, RunningJob, Which};
 use crate::repos::private_aks_executor::{
-    extract_acr_name, is_placeholder_observer_image, job_to_value, PrivateAksJobRegistry, PrivateAksJobSpec,
+    extract_acr_name, is_placeholder_observer_image, job_to_value, new_job_id, PrivateAksJobRecord, PrivateAksJobRegistry, PrivateAksJobSpec,
     EXECUTOR_IDENTITY,
 };
-use fdai_adapter_postgres::pg_quote_literal;
 
 /// Offered when no usable image is known. The executor and the operator can tell it from a real one.
 const PLACEHOLDER_IMAGE_PATH: &str =
@@ -302,6 +302,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
         }
     }
 
+    let shown_jobs = stored_jobs(db, EXECUTION_KEYS, 200).await;
     let mut first_acr_login: Option<String> = None;
     if let Ok(ar) = acr_res {
         for row in &ar.rows {
@@ -584,10 +585,15 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             .get(&cluster_ref)
             .cloned()
             .unwrap_or(Value::Null);
-        let execution_record = exec_by_cluster
+        let mut execution_record = exec_by_cluster
             .get(&cluster_ref)
             .cloned()
             .unwrap_or(Value::Null);
+        if let Some((_, job)) = shown_jobs.iter().find(|(cref, _)| *cref == cluster_ref) {
+            if execution_record.is_object() {
+                execution_record["execution"] = job.clone();
+            }
+        }
         let ticket_status = s_ptr(&hil_ticket, "/ticket/status");
         let is_approved =
             ticket_status == "approved_ready_to_execute" || !execution_record.is_null();
@@ -656,26 +662,51 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
 
 /// Fetch all active and recent background operations jobs for the global topbar monitor.
 /// Live in-memory executor state overrides persisted PostgreSQL `state_kv` rows per `cluster_ref`.
+const EXECUTION_KEYS: &str = "observer-deployment:execution:v1:";
+
+/// The saved jobs by cluster, also those that another Console works on now.
+async fn stored_jobs(db: &DbHandle, keys: &str, limit: u32) -> Vec<(String, Value)> {
+    let found = saved_jobs(db, keys, limit).await.unwrap_or_default();
+    found.into_iter().map(|saved| (saved.key.trim_start_matches(EXECUTION_KEYS).to_string(), as_shown(saved.job, saved.stopping))).collect()
+}
+
+fn as_shown(mut job: Value, stopping: bool) -> Value {
+    if stopping {
+        job["status"] = json!("cancelling");
+    } else if job["status"] == "interrupted" {
+        job["finished_unix_s"] = job["updated_unix_s"].clone();
+        job["verification_summary"] = json!("작업하던 콘솔이 멈춰 결과를 알 수 없습니다. Azure에서 클러스터 상태를 확인한 뒤 다시 실행하세요.");
+    }
+    job
+}
+
+/// Whether the job in the memory of this Console is the latest one. Another Console may have started a later one.
+fn is_current(live: &PrivateAksJobRecord, stored: &Value) -> bool {
+    stored["job_id"] == json!(live.job_id) || stored["started_unix_s"].as_u64().is_none_or(|at| at < live.started_unix_s)
+}
+
+/// Asks the Console that works on this cluster to stop.
+pub async fn cancel_private_aks_job(db: &DbHandle, jobs: &PrivateAksJobRegistry, cluster_ref: &str) -> bool {
+    let here = jobs.cancel(cluster_ref);
+    let anywhere = ask_to_stop(db, Which::Target(&target_of(cluster_ref))).await;
+    here || anywhere.unwrap_or(false)
+}
+
+fn target_of(cluster_ref: &str) -> String {
+    format!("aks-observer:{}", sanitize_cluster_ref(cluster_ref))
+}
+
 pub async fn fetch_active_operations_jobs(db: &DbHandle, jobs: &PrivateAksJobRegistry) -> Value {
     let mut by_ref: BTreeMap<String, Value> = BTreeMap::new();
-
-    let kv_sql = "SELECT key, value::text FROM state_kv \
-                  WHERE key LIKE 'observer-deployment:execution:v1:%' \
-                  ORDER BY updated_at DESC LIMIT 16";
-    if let Ok(res) = db.query_single_readonly(kv_sql).await {
-        for row in &res.rows {
-            let key = cell_str(row, 0);
-            if let Some(cref) = key.strip_prefix("observer-deployment:execution:v1:") {
-                let parsed = parse_json(&cell_str(row, 1));
-                if !parsed.is_null() && parsed.get("steps").is_some() {
-                    by_ref.insert(cref.to_string(), parsed);
-                }
-            }
+    for (cref, job) in stored_jobs(db, EXECUTION_KEYS, 16).await {
+        if job.get("steps").is_some() {
+            by_ref.insert(cref, job);
         }
     }
-
     for live in jobs.list_all() {
-        by_ref.insert(live.cluster_ref.clone(), job_to_value(&live));
+        if by_ref.get(&live.cluster_ref).is_none_or(|stored| is_current(&live, stored)) {
+            by_ref.insert(live.cluster_ref.clone(), job_to_value(&live));
+        }
     }
 
     let mut list: Vec<Value> = by_ref
@@ -746,29 +777,21 @@ pub async fn fetch_private_aks_job_status(
     cluster_ref: &str,
 ) -> Value {
     let safe_ref = sanitize_cluster_ref(cluster_ref);
-    if let Some(live) = jobs.get(&safe_ref) {
+    let key = format!("{EXECUTION_KEYS}{safe_ref}");
+    let stored = stored_jobs(db, &key, 16).await.into_iter().find(|(cref, _)| *cref == safe_ref).map(|(_, job)| job);
+    if let Some(live) = jobs.get(&safe_ref).filter(|live| stored.as_ref().is_none_or(|stored| is_current(live, stored))) {
         return json!({
             "found": true,
             "source": "live-executor",
             "job": job_to_value(&live),
         });
     }
-    let key = format!("observer-deployment:execution:v1:{safe_ref}");
-    let sql = format!(
-        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
-        pg_quote_literal(&key)
-    );
-    if let Ok(res) = db.query_single_readonly(&sql).await {
-        if let Some(row) = res.rows.first() {
-            let parsed = parse_json(&cell_str(row, 0));
-            if !parsed.is_null() {
-                return json!({
-                    "found": true,
-                    "source": "postgres-kv",
-                    "job": parsed,
-                });
-            }
-        }
+    if let Some(job) = stored {
+        return json!({
+            "found": true,
+            "source": "postgres-kv",
+            "job": job,
+        });
     }
     json!({
         "found": false,
@@ -914,6 +937,22 @@ pub async fn configure_and_submit_private_aks_hil(
     let mut persist_notice: Option<String> = None;
     let mut execution_summary = Value::Null;
 
+    // Taken before the files and the approval are written, because a running job uses its own.
+    let mut running = None;
+    if req.immediate_owner_approve && req.execute_now {
+        let job_id = new_job_id(&plan, &plan.cluster_ref);
+        let taken = RunningJob::start(db, &target_of(&plan.cluster_ref), &job_id)
+            .await
+            .map_err(|e| format!("Nothing was started: it could not be checked whether another job runs ({e})."))?;
+        let taken = taken.ok_or_else(|| {
+            format!(
+                "A job for cluster '{}' is already running. Wait for completion or stop it before retrying.",
+                req.topology.target_cluster_name
+            )
+        })?;
+        running = Some((job_id, taken));
+    }
+
     if req.immediate_owner_approve {
         let (bundle_dir, files_written) = export_verified_execution_bundle(repo_root, &plan)?;
         let power_state = req
@@ -959,7 +998,7 @@ pub async fn configure_and_submit_private_aks_hil(
             "kubectl apply -f {bundle_dir}/observer_manifests.yaml"
         ));
 
-        if req.execute_now {
+        if let Some(running) = running {
             // Nothing may change before it is stored what will change and who approved it.
             store_plan_and_approval(db, &plan_key, &plan, &hil_key, &hil_payload, actor, &short_digest)
                 .await
@@ -984,9 +1023,8 @@ pub async fn configure_and_submit_private_aks_hil(
                 auto_start_stopped_cluster: req.auto_start_stopped_cluster,
                 apply_changes: req.apply_changes,
             };
-            let mut job = jobs.spawn_execution(db.clone(), job_spec)?;
-            job.preflight_notes = preflight_notes;
-            job.next_commands = next_commands;
+            let (job, stored) = jobs.spawn_execution(db.clone(), job_spec, running, (preflight_notes, next_commands)).await?;
+            execution_persisted = stored;
             execution_summary = job_to_value(&job);
         } else {
             execution_summary = json!({
@@ -1023,7 +1061,8 @@ pub async fn configure_and_submit_private_aks_hil(
             }
         }
     }
-    if plan_persisted && req.immediate_owner_approve && !execution_summary.is_null() {
+    // A started job stores its own progress. The first state must not replace a later one.
+    if plan_persisted && req.immediate_owner_approve && !req.execute_now {
         match db
             .execute_audited_kv_mutation(
                 &exec_key,

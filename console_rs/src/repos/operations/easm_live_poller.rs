@@ -27,6 +27,7 @@ use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use crate::db::DbHandle;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -121,7 +122,7 @@ pub struct EasmLivePollReceipt {
     pub secrets_exposed: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct EasmLivePollCache {
     updated_at_secs: u64,
     observations: Vec<ExternalSurfaceObservation>,
@@ -869,20 +870,51 @@ pub async fn run_easm_scheduled_poll_cycle(
     receipts
 }
 
+const SHARED_KEY: &str = "runtime:external-exposure:latest:v1";
+/// How soon every Console shows a new result.
+const LOOK_EVERY: Duration = Duration::from_secs(20);
+
+async fn share_results(db: &DbHandle) {
+    let held = live_poll_cache().read().ok().and_then(|held| serde_json::to_string(&*held).ok());
+    let Some(held) = held.filter(|_| db.settings_mutations_allowed()) else { return };
+    let idem = format!("external-exposure-{}", unix_secs_now());
+    if let Err(reason) = db.execute_audited_kv_mutation(SHARED_KEY, &held, "fdai-external-exposure", "external_exposure_poll", &idem).await {
+        eprintln!("external exposure: the result was not shared: {reason}");
+    }
+}
+
+async fn take_shared_results(db: &DbHandle) {
+    let Ok(found) = db.query_single_readonly(&format!("SELECT value::text FROM state_kv WHERE key = '{SHARED_KEY}'")).await else { return };
+    let shared = found.rows.first().and_then(|row| serde_json::from_str::<EasmLivePollCache>(&crate::db::cell_str(row, 0)).ok());
+    if let (Some(shared), Ok(mut held)) = (shared, live_poll_cache().write()) {
+        if shared.updated_at_secs > held.updated_at_secs {
+            *held = shared;
+        }
+    }
+}
+
 /// Spawns the bounded background EASM Tier 1 CT-log + Tier 2 BYOK + P2 EoC polling scheduler
 /// when `FDAI_EASM_MONITORED_DOMAINS` is explicitly configured by the operator.
 /// When unconfigured, stays cleanly idle with zero outbound network traffic.
-pub fn spawn_easm_live_poller_worker() {
+///
+/// Several Consoles can run. One of them asks the services, and the others take its results from the database.
+pub fn spawn_easm_live_poller_worker(db: DbHandle) {
     let domains = configured_monitored_domains_from_env();
     if domains.is_empty() {
         return;
     }
     let interval_secs = configured_poll_interval_secs();
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+        let mut asked_at: Option<tokio::time::Instant> = None;
         loop {
-            ticker.tick().await;
-            let _ = run_easm_scheduled_poll_cycle(&domains, None, false).await;
+            tokio::time::sleep(LOOK_EVERY).await;
+            if !crate::shared_work::is_mine() {
+                take_shared_results(&db).await;
+            } else if asked_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(interval_secs)) {
+                asked_at = Some(tokio::time::Instant::now());
+                let _ = run_easm_scheduled_poll_cycle(&domains, None, false).await;
+                share_results(&db).await;
+            }
         }
     });
 }

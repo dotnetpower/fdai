@@ -1448,6 +1448,8 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
     trigger: &str,
 ) -> Value {
     let _guard = sync_singleflight_lock().lock().await;
+    // The run of another Console is in the database already. A second record of it would say nothing new.
+    let write = db.settings_mutations_allowed() && trigger != FOLLOWS;
     LAST_SYNC_ATTEMPT_UNIX.store(now_unix_secs(), Ordering::Relaxed);
     let started_instant = std::time::Instant::now();
     let started_unix = now_unix_secs();
@@ -1493,7 +1495,7 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
             "attempts": snap.attempts,
             "last_received": received
         });
-        if db.settings_mutations_allowed() {
+        if write {
             let idem = format!("live-cve-sync-{started_unix}");
             persisted_db = db
                 .execute_audited_kv_mutation(
@@ -1531,7 +1533,7 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
     append_live_cve_sync_run_to_disk(workspace_root, run_record.clone());
     updated_history.insert(0, json!(run_record));
     updated_history.truncate(MAX_CVE_SYNC_HISTORY_RUNS);
-    if db.settings_mutations_allowed() {
+    if write {
         let hist_payload = json!({
             "schema_version": "1.0.0",
             "runs": updated_history
@@ -1563,6 +1565,19 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
     })
 }
 
+/// Each Console holds the lists in its memory. One of them keeps the schedule, and the others load the lists
+/// again right after it, so that all show the same number.
+const FOLLOWS: &str = "follows_another_console";
+
+fn follows_now(due: bool, has_lists: bool, last_run: u64, own_try: u64) -> bool {
+    if has_lists { last_run > own_try } else { due }
+}
+
+async fn last_run_of_any_console(db: &DbHandle) -> u64 {
+    let sql = format!("SELECT value->>'synced_at_unix' FROM state_kv WHERE key = '{LIVE_CVE_FEED_META_KV_KEY}'");
+    db.query_single_readonly(&sql).await.ok().and_then(|found| found.rows.first().and_then(|row| cell_str(row, 0).parse().ok())).unwrap_or(0)
+}
+
 /// Loads the lists of the last run from disk and starts the worker that renews them. The worker reads its
 /// settings again before each run, so a change on the settings screen needs no restart.
 pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
@@ -1590,9 +1605,14 @@ pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            if public_feed_schedule().next_run_unix.is_some_and(|at| at <= now_unix_secs()) {
-                let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, trigger).await;
-                trigger = "scheduled_poll";
+            let due = public_feed_schedule().next_run_unix.is_some_and(|at| at <= now_unix_secs());
+            if crate::shared_work::is_mine() {
+                if due {
+                    let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, trigger).await;
+                    trigger = "scheduled_poll";
+                }
+            } else if follows_now(due, held_snapshot().is_some(), last_run_of_any_console(&db).await, LAST_SYNC_ATTEMPT_UNIX.load(Ordering::Relaxed)) {
+                let _ = trigger_live_cve_feed_sync_with_trigger(&workspace_root, &db, FOLLOWS).await;
             }
         }
     });
@@ -1613,6 +1633,13 @@ mod tests {
         assert!(validate_cve_feed_url("https://user@www.cisa.gov/feed.json", false).is_err());
         assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", false).is_err());
         assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", true).is_ok());
+    }
+
+    #[test]
+    fn another_console_is_followed_once_for_each_run() {
+        assert!(follows_now(false, true, 200, 100));
+        assert!(!follows_now(true, true, 200, 210), "its schedule is not the one that counts");
+        assert!(follows_now(true, false, 0, 0), "a new Console has no lists yet");
     }
 
     #[test]

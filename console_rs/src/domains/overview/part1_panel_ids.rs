@@ -79,6 +79,8 @@ async fn api_overview_subscriptions(State(state): State<AppState>) -> Response {
 
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct DashboardQuery {
+    /// The version of the resources that the page wants to show. An answer kept from before it is not used.
+    pub(super) version: Option<String>,
     pub(super) subscription: Option<String>,
     pub(super) window: Option<String>,
 }
@@ -974,7 +976,7 @@ pub(super) async fn api_overview_dashboard(
 
     if !sources.iter().any(|(_, o)| is_measured(o)) {
         if should_fallback_to_db(&state, &sources) {
-            let db_val = fetch_dashboard_cached(&state, &subscription, window).await;
+            let db_val = fetch_dashboard_cached(&state, &subscription, window, query.version.as_deref()).await;
             return build_db_envelope(
                 &state,
                 "dashboard",
@@ -1076,7 +1078,7 @@ pub(super) async fn api_overview_dashboard(
     });
 
     if should_enrich_with_db(&state, &sources) {
-        let db_val = fetch_dashboard_cached(&state, &subscription, window).await;
+        let db_val = fetch_dashboard_cached(&state, &subscription, window, query.version.as_deref()).await;
         return build_enriched_envelope(
             &state,
             "dashboard",
@@ -1099,14 +1101,15 @@ pub(super) async fn api_overview_dashboard(
     )
 }
 
-async fn fetch_dashboard_cached(state: &AppState, subscription: &str, window: &str) -> Value {
+async fn fetch_dashboard_cached(state: &AppState, subscription: &str, window: &str, version: Option<&str>) -> Value {
     static DASHBOARD_DB_CACHE: std::sync::OnceLock<
         crate::perf_http::SingleflightTtlCache<String, Value>,
     > = std::sync::OnceLock::new();
     let cache = DASHBOARD_DB_CACHE.get_or_init(|| {
         crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(5), 32)
     });
-    let cache_key = format!("{}:{subscription}:{window}", state.db.cache_scope_key());
+    let version: String = version.unwrap_or("").chars().take(200).collect();
+    let cache_key = format!("{}:{subscription}:{window}:{version}", state.db.cache_scope_key());
     let db = state.db.clone();
     let sub_owned = subscription.to_string();
     let win_owned = window.to_string();

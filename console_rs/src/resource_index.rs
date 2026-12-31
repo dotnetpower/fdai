@@ -12,8 +12,8 @@ use crate::repos::{governance::access_rights, resource_kinds::{is_right_type, WI
 use crate::db::{cell_str, DbHandle};
 use crate::icon_catalog;
 use crate::repos::overview::{
-    classify_resource_status, effective_resource_state_sql, extract_rg_from_arm_id,
-    resource_icon_of, sanitize_resource_tags,
+    effective_resource_state_sql, extract_rg_from_arm_id, resource_status_display,
+    resource_icon_of, sanitize_resource_tags, state_reads::StateReads,
 };
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -193,6 +193,7 @@ fn build_entry(
     location_raw: String,
     prov_state: String,
     tags_raw: String,
+    reads: &StateReads,
 ) -> ResourceIndexEntry {
     let rg = if rg_raw.is_empty() {
         extract_rg_from_arm_id(&id).unwrap_or_default()
@@ -210,7 +211,7 @@ fn build_entry(
         .unwrap_or_else(|| json!({}));
     let tags = sanitize_resource_tags(&tags_parsed);
     let (_status, status_label, tone) =
-        classify_resource_status(&object_type, &resource_type, &prov_state);
+        resource_status_display(&object_type, &resource_type, &prov_state, reads.is_late(&id));
     let icon = resource_icon_of(&id, &resource_type, &provider_type, &object_type);
     let category = infer_category(&resource_type, &provider_type, &object_type);
 
@@ -278,6 +279,7 @@ async fn load_from_db(db: &DbHandle) -> Result<CachedIndex, String> {
          LIMIT {fetch_lim}"
     );
     let res = db.query_single_readonly(&sql).await?;
+    let reads = StateReads::load(db).await;
     let truncated = res.rows.len() > MAX_INDEX_ENTRIES;
     let mut entries = Vec::with_capacity(res.rows.len().min(MAX_INDEX_ENTRIES));
     for row in res.rows.into_iter().take(MAX_INDEX_ENTRIES) {
@@ -295,6 +297,7 @@ async fn load_from_db(db: &DbHandle) -> Result<CachedIndex, String> {
             cell_str(&row, 7),
             cell_str(&row, 8),
             cell_str(&row, 9),
+            &reads,
         ));
     }
     Ok(CachedIndex {
@@ -599,6 +602,7 @@ mod tests {
                 "koreacentral".to_string(),
                 "Succeeded".to_string(),
                 r#"{"env":"prod","secret_key":"should-redact"}"#.to_string(),
+                &StateReads::default(),
             ),
             build_entry(
                 "/subscriptions/sub-bbb/resourceGroups/rg-bench-sregym/providers/Microsoft.Compute/virtualMachines/aks-eval-vm-01".to_string(),
@@ -611,6 +615,7 @@ mod tests {
                 "westus3".to_string(),
                 "Running".to_string(),
                 r#"{"env":"benchmark","workload":"sregym"}"#.to_string(),
+                &StateReads::default(),
             ),
             build_entry(
                 "policy/aks-baseline-rule".to_string(),
@@ -623,6 +628,7 @@ mod tests {
                 "global".to_string(),
                 "Active".to_string(),
                 "{}".to_string(),
+                &StateReads::default(),
             ),
         ]
     }

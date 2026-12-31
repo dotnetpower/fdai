@@ -1,6 +1,9 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
+      /** The reader looks at one part of the chart: a refresh in the background leaves it alone. */
+      let dashKeepChart = false;
+
       function applyLiveDashboard(data) {
         liveDashData = data;
         const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
@@ -35,6 +38,7 @@
         const policyEsc = count(posture.policy_escape_count) || 0;
         const azRes = count(data.azure_resources);
         const failedRes = count(data.failed_resources);
+        const lateRes = count(data.delayed_resources) || 0;
         const covPct = count(data.coverage_pct);
         const inc = count(sig.active_incidents);
         const baseViol = count(sig.baseline_violated);
@@ -63,14 +67,16 @@
           href: ovBuildItemUrl("incidents", ""),
           hrefLabel: "장애 대응 화면 열기 →",
         });
-        setTile("resources", azRes, `${covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "커버리지 미측정"} · 실패 ${fmtNum(failedRes)}`, false, {
+        setTile("resources", azRes, `${covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "커버리지 미측정"} · 실패 ${fmtNum(failedRes)}${lateRes ? ` · 수집 지연 ${fmtNum(lateRes)}` : ""}`, false, {
           title: "관측 중인 Azure 리소스 현황",
           badge: covPct !== null ? `수집률 ${covPct.toFixed(1)}%` : "실측 연동",
           tone: covPct !== null ? "live" : "neutral",
           meta: `Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(data.observed_resources)}개`,
           body: failedRes
             ? `작업이 실패했거나 상태가 나빠진 리소스 ${failedRes.toLocaleString()}건과 중지된 리소스 ${fmtNum(data.stopped_resources)}건을 아래에서 바로 확인할 수 있습니다.`
-            : `Azure 리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다.`,
+            : lateRes
+              ? `리소스 ${fmtNum(lateRes)}개는 3분 넘게 상태를 읽지 못해 지금 상태와 다를 수 있습니다.`
+              : `Azure 리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다.`,
           itemId: "kpi:resources",
           href: failedRes ? "/overview/resources?status=failed" : ovBuildItemUrl("resources", ""),
           hrefLabel: failedRes ? `실패 리소스 ${failedRes.toLocaleString()}건 보기 →` : "리소스 전체 보기 →",
@@ -85,7 +91,7 @@
         }
 
         // Hydrate live scatter SVG (strictly past..=NOW <= 640, honest not-measured future +5m)
-        renderLiveDashboardScatter(data);
+        if (!dashKeepChart) renderLiveDashboardScatter(data);
 
         // Hydrate domain breakdown bars from real PostgreSQL domain_breakdown
         const domainBars = sec.querySelector('[data-chart-view="domain"] .domain-bars');
@@ -304,7 +310,7 @@
           const rg = r.rg || r.resource_group || "";
           const sub = r.sub || rg || "";
           const stRaw = String(r.status || "").toLowerCase();
-          const normStatus = (stRaw === "live" || stRaw === "stateless" || stRaw === "sre" || stRaw === "sec" || stRaw === "stopped" || stRaw === "delayed" || stRaw === "uncollected")
+          const normStatus = (stRaw === "live" || stRaw === "stateless" || stRaw === "sre" || stRaw === "sec" || stRaw === "stopped" || stRaw === "delayed" || stRaw === "moving" || stRaw === "uncollected")
             ? stRaw
             : (stRaw.includes("fail") || stRaw.includes("error") || stRaw.includes("degrad") ? "sre" : (stRaw.includes("stop") || stRaw.includes("dealloc") || stRaw.includes("disabl") ? "stopped" : (stRaw ? "live" : "uncollected")));
           const statusLabel = r.statusLabel || (normStatus === "sre" ? "SRE 주의" : normStatus === "stopped" ? "중지됨" : normStatus === "uncollected" ? "상태 미수집" : "정상 관측");
@@ -322,6 +328,7 @@
         liveResState.filteredCount = typeof data.filtered_count === "number" ? data.filtered_count : liveResState.totalCount;
         liveResState.coveragePct = typeof data.coverage_pct === "number" ? data.coverage_pct : null;
         liveResState.lastObservedAt = data.last_observed_at || null;
+        liveResState.lastCheckedAt = data.last_checked_at || null;
         liveResState.facets = data.facets && typeof data.facets === "object" ? data.facets : null;
         liveResState.serverQuery = String((data.filters && data.filters.search) || "").trim().toLowerCase();
         liveResState.serverEnv = String((data.filters && data.filters.env) || "all").trim().toLowerCase() || "all";
@@ -331,7 +338,7 @@
 
         const sc = data.status_counts && typeof data.status_counts === "object" ? data.status_counts : {};
         liveResState.statusCounts = sc;
-        ["all", "live", "stateless", "sre", "sec", "stopped", "delayed", "uncollected"].forEach((k) => {
+        ["all", "live", "stateless", "sre", "sec", "stopped", "moving", "delayed", "uncollected"].forEach((k) => {
           const chip = document.querySelector(`#ovResStatStrip [data-res-quick="${k}"]`);
           chip.querySelector("span").textContent = typeof sc[k] === "number" ? sc[k].toLocaleString() : "-";
           chip.disabled = typeof sc[k] !== "number" && resState.status !== k;

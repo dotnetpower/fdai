@@ -8,49 +8,27 @@
 //! in the database which lists it has, so that every screen shows the same.
 
 use super::*;
+use crate::shared_work::{Lease, SIGN_EVERY};
 use fdai_contracts::digest::sha256_hex_raw;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-const KEY: &str = "runtime:vulnerability-list:worker:v1";
 /// A person asked for a download. Every Console can take the request, and the one that works carries it out.
 pub const REFRESH_REQUEST_KEY: &str = "operator-state:vulnerability-data:packages:request";
-const SIGN_EVERY: Duration = Duration::from_secs(15);
-/// Another Console takes over after this time without a sign.
-const HELD_FOR_S: i64 = 120;
-/// This Console stops a little earlier than another one starts.
-const SURE_FOR_S: i64 = 90;
 /// An older result says too little, so a comparison with fewer lists is better then.
 const OLD_AFTER_S: i64 = 14 * 86_400;
 /// Set before a stored value when the packages changed since that comparison.
 const AGAIN: char = '!';
 
-static STARTED: AtomicBool = AtomicBool::new(false);
-static SURE_UNTIL_S: AtomicI64 = AtomicI64::new(0);
+static LEASE: Lease = Lease::new("runtime:vulnerability-list:worker:v1");
 
 /// Whether this Console compares and downloads. A Console without the worker does its own work.
 pub(super) fn works_here() -> bool {
-    !STARTED.load(Ordering::Relaxed) || now_epoch_s() < SURE_UNTIL_S.load(Ordering::Relaxed)
-}
-
-fn own_name() -> &'static str {
-    static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| {
-        let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let host = std::env::var("HOSTNAME").unwrap_or_default();
-        sha256_hex_raw(format!("{host}\n{}\n{started}", std::process::id()).as_bytes())[..24].to_owned()
-    })
+    LEASE.works_here()
 }
 
 /// Shows what this Console has, and keeps or takes the work.
 async fn sign(db: &DbHandle) {
     let schedule = package_list_schedule();
-    let state = json!({ "holder": own_name(), "lists": without_folder(read_osv_db_freshness()), "running": schedule.running, "next_run_unix": schedule.next_run_unix });
-    match db.hold_shared_job(KEY, &state, HELD_FOR_S).await {
-        Ok(true) => SURE_UNTIL_S.store(now_epoch_s() + SURE_FOR_S, Ordering::Relaxed),
-        Ok(false) => SURE_UNTIL_S.store(0, Ordering::Relaxed),
-        // The time runs out by itself when the database stays away.
-        Err(reason) => eprintln!("vulnerability lists: the working Console is not known: {reason}"),
-    }
+    LEASE.sign(db, json!({ "lists": without_folder(read_osv_db_freshness()), "running": schedule.running, "next_run_unix": schedule.next_run_unix })).await;
 }
 
 fn without_folder(mut lists: Value) -> Value {
@@ -61,7 +39,7 @@ fn without_folder(mut lists: Value) -> Value {
 }
 
 pub(super) fn spawn(db: DbHandle) {
-    STARTED.store(true, Ordering::Relaxed);
+    LEASE.start();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SIGN_EVERY);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -74,7 +52,7 @@ pub(super) fn spawn(db: DbHandle) {
 
 /// What the working Console last said: `{lists, running, next_run_unix}`. This Console alone when there is none.
 pub(super) async fn shared(db: &DbHandle) -> Value {
-    let said = if db.is_configured() { db.query_single_readonly(&format!("SELECT value::text FROM state_kv WHERE key = '{KEY}'")).await.ok() } else { None };
+    let said = if db.is_configured() { db.query_single_readonly(&format!("SELECT value::text FROM state_kv WHERE key = '{}'", LEASE.key)).await.ok() } else { None };
     let said = said.and_then(|found| found.rows.first().map(|row| parse_json_cell(row, 0))).filter(|said| said["lists"].is_object());
     said.unwrap_or_else(|| {
         let schedule = package_list_schedule();
@@ -228,15 +206,15 @@ mod tests {
         let of = |holder: &str| json!({ "holder": holder, "lists": { "total_advisories": holder.len() } });
         // All start in the same moment.
         let (a, bb, ccc) = (of("a"), of("bb"), of("ccc"));
-        let (x, y, z) = tokio::join!(db.hold_shared_job(KEY, &a, 120), db.hold_shared_job(KEY, &bb, 120), db.hold_shared_job(KEY, &ccc, 120));
+        let (x, y, z) = tokio::join!(db.hold_shared_job(LEASE.key, &a, 120), db.hold_shared_job(LEASE.key, &bb, 120), db.hold_shared_job(LEASE.key, &ccc, 120));
         let first = [x, y, z].map(|held| held.expect("saved"));
         let holder = shared(&db).await["holder"].as_str().unwrap_or("").to_owned();
-        let again = db.hold_shared_job(KEY, &of(&holder), 120).await;
-        let other = db.hold_shared_job(KEY, &of("dddd"), 120).await;
+        let again = db.hold_shared_job(LEASE.key, &of(&holder), 120).await;
+        let other = db.hold_shared_job(LEASE.key, &of("dddd"), 120).await;
         let shown = shared(&db).await["holder"].clone();
         graph.run("UPDATE state_kv SET updated_at = now() - interval '121 seconds'").await;
-        let taken = db.hold_shared_job(KEY, &of("dddd"), 120).await;
-        let lost = db.hold_shared_job(KEY, &of(&holder), 120).await;
+        let taken = db.hold_shared_job(LEASE.key, &of("dddd"), 120).await;
+        let lost = db.hold_shared_job(LEASE.key, &of(&holder), 120).await;
         graph.remove().await;
         assert_eq!(first.iter().filter(|held| **held).count(), 1, "one works");
         assert_eq!((again, other, shown), (Ok(true), Ok(false), json!(holder)));

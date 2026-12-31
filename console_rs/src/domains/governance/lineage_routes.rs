@@ -154,15 +154,18 @@ async fn entries(State(state): State<AppState>, headers: HeaderMap, RawQuery(que
 }
 
 async fn relations(State(state): State<AppState>, headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
-    if let Err(refusal) = read_params(&headers, query.as_deref(), PATH_KEYS) {
-        return refusal;
-    }
+    let params = match read_params(&headers, query.as_deref(), PATH_KEYS) {
+        Ok(params) => params,
+        Err(refusal) => return refusal,
+    };
+    // An answer kept from before the version that the screen names is not used.
+    let version = text(&params, "version");
     // Dozens of subscriptions make some megabytes, so everyone shares one written answer for a moment.
-    type Written = crate::perf_http::SingleflightTtlCache<u64, axum::body::Bytes>;
+    type Written = crate::perf_http::SingleflightTtlCache<(u64, String), axum::body::Bytes>;
     static WRITTEN: std::sync::OnceLock<Written> = std::sync::OnceLock::new();
     let written = WRITTEN.get_or_init(|| Written::new(std::time::Duration::from_secs(30), 4));
     let read = written
-        .get_or_try_load(state.db.cache_scope_key(), false, || async {
+        .get_or_try_load((state.db.cache_scope_key(), version), false, || async {
             let data = fetch_relations(&state.db).await?;
             serde_json::to_vec(&envelope(RELATIONS_PATH, "measured", data))
                 .map(axum::body::Bytes::from)

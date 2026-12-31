@@ -576,8 +576,8 @@ test("subtab-only panels are discoverable from the explorer and the command pale
   const nav = loadNavChildren();
   const OPS_HTML = read("templates/operations.html");
   const GOV_HTML = read("templates/governance.html");
-  assert.equal(nav.NAV_CHILD_PANELS.length, 9);
-  assert.equal(new Set(nav.NAV_CHILD_PANELS.map((c) => c.id)).size, 9, "ids are unique");
+  assert.equal(nav.NAV_CHILD_PANELS.length, 10);
+  assert.equal(new Set(nav.NAV_CHILD_PANELS.map((c) => c.id)).size, 10, "ids are unique");
   for (const c of nav.NAV_CHILD_PANELS) {
     assert.ok(SHELL.includes(`["${c.id}", "${c.parent}"]`), `${c.id} agrees with PANEL_NAV_PARENT_MAP`);
     const tab = `data-panel-tab="${c.id}" data-hub-owner="${c.parent}" data-panel-title="${c.label}"`;

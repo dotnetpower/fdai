@@ -83,6 +83,7 @@ const PANEL_BY_PREFIX: &[(&str, &str)] = &[
     ("/knowledge", "knowledge"),
     ("/policy/revisions", "settings-runtime"),
     ("/gpu", "gpu"),
+    ("/change-history", "change-history"),
     ("/labs", "labs"),
     ("/chaos", "labs"),
 ];

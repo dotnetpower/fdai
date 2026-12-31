@@ -1311,8 +1311,16 @@ pub async fn fetch_ontology_instances_explore(
         .unwrap_or("fdai.pantheon.huginn");
     let root_rt_str = cell_str(root_row, 3);
     let key_properties = extract_key_ontology_properties(&root_props_val, &root_rt_str);
-    let recorded_state =
+    let mut recorded_state =
         extract_recorded_state_3axis(&root_props_val, root_updated_secs, latest_src);
+    // An unchanged resource is not written again: its state is as old as the last read, not the last change.
+    let reads = crate::repos::overview::state_reads::StateReads::load(db).await;
+    let root_id = cell_str(root_row, 0);
+    if let Some(checked) = reads.checked_at(&root_id) {
+        recorded_state["observed_at"] = json!(checked);
+        recorded_state["freshness_seconds"] = json!(reads.age_secs(&root_id));
+        recorded_state["stale"] = json!(reads.is_late(&root_id));
+    }
     let applicable_actions = resolve_applicable_actions_for_resource_type(&root_rt_str);
 
     let governance_context = match (root_findings_res, root_rules_res) {

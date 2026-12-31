@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FDAI contributors
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Domain registry uniting all 8 top-level menus (68 panels) + Component Catalog.
+//! Domain registry uniting all 8 top-level menus + Component Catalog.
 //! Advisor (`/api/v1/advisor/*`) and Change Management (`/api/v1/changes/*`) REST APIs
 //! are mounted inline across existing domains without adding a 9th top-level rail menu.
 
@@ -10,6 +10,7 @@ pub mod advisor;
 pub(crate) mod advisor_xlsx;
 pub mod agent_gateway;
 pub mod agents;
+pub mod change_history;
 pub mod change_registration;
 pub mod changes;
 pub mod chat;
@@ -206,6 +207,7 @@ pub fn router() -> Router<AppState> {
         .merge(overview::router())
         .merge(advisor::router())
         .merge(changes::router())
+        .merge(change_history::router())
         .merge(change_registration::router())
         .merge(private_aks::router())
         .merge(aks_observers::router())

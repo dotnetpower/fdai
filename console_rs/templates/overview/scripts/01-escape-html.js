@@ -469,7 +469,7 @@
         if (low === "stopped" || low === "disabled" || low === "deallocated" || low === "중지") {
           return "stopped";
         }
-        if (["live", "stateless", "sre", "sec", "delayed", "stopped"].includes(low)) return low;
+        if (["live", "stateless", "sre", "sec", "delayed", "stopped", "moving"].includes(low)) return low;
         return "all";
       }
 

@@ -1,6 +1,6 @@
 ---
 title: Lite console manual
-description: A step-by-step guide with pictures to the 26 screens of the FDAI Console, Lite edition.
+description: A step-by-step guide with pictures to the 27 screens of the FDAI Console, Lite edition.
 ---
 
 # Lite console manual

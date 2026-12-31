@@ -269,6 +269,9 @@ pub fn spawn_repository_reader(db: DbHandle) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(TICK).await;
+            if !crate::shared_work::is_mine() {
+                continue;
+            }
             let due: Vec<String> = load(&db).await.unwrap_or_default().into_iter()
                 .filter(|(_, saved)| is_due(saved, now_ms()))
                 .map(|(id, _)| id)

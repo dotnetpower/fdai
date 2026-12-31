@@ -1,7 +1,7 @@
 ---
 title: Near-real-time detection paths
 translation_of: near-real-time-detection-paths.md
-translation_source_sha: 0c636cbe61fbd04cbd5556e7d155e86eba965241
+translation_source_sha: 99489b5a68d6b7f5c669207fa56486bc07c38dda
 translation_revised: 2026-12-30
 ---
 
@@ -24,6 +24,7 @@ translation_revised: 2026-12-30
 | 경로 | 주기 또는 속도 | 위치 |
 |------|----------------|------|
 | Azure Resource Graph 변경과 인벤토리 | 기본값은 변경 30초, 인벤토리 60초 (`FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS`, `FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS`) | [`azure_inventory_observer`](../../../services_rs/core-control-plane/src/azure_inventory_observer/mod.rs) |
+| 리소스의 실행 상태와 실패한 배포 | 기본값 15초 (`FDAI_AZURE_STATE_OBSERVE_INTERVAL_SECS`), 모든 구독을 질의 한 번으로 읽음. 상태가 바뀌는 중이면 최대 3분 동안 5초마다 읽음. 3분 동안 읽지 못한 상태는 콘솔에 수집 지연으로 표시 | [`state_watch.rs`](../../../services_rs/core-control-plane/src/azure_inventory_observer/state_watch.rs) |
 | Activity Log와 Log Analytics 신호 | 기본값 60초 (`FDAI_LOG_OBSERVER_INTERVAL_SECS`)에 Azure의 게시 지연이 더해짐 | [`azure_log_observer.rs`](../../../services_rs/core-control-plane/src/azure_log_observer.rs) |
 | 필수 보안 점검 | 세 가지 주기이며 가장 빠른 주기는 5분. Event Hub는 선택 사항 | [필수 보안 모니터링](mandatory-security-monitoring-ko.md) |
 | Event Grid, 액션 그룹, 파이프라인, OTLP 메트릭의 push | 배포에서 보내는 쪽을 연결하면 도착 즉시 | [`realtime_event_ingress.rs`](../../../services_rs/core-control-plane/src/realtime_event_ingress.rs) |

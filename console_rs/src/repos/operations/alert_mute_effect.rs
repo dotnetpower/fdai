@@ -108,6 +108,7 @@ async fn read(db: &DbHandle) -> Result<Records, Refusal> {
         "SELECT (value->>'recorded_epoch_s')::bigint FROM state_kv WHERE key LIKE 'console-audit:operations.alert.reopen:%' \
            AND updated_at >= now() - interval '{READ_DAYS} days' LIMIT {READ_LIMIT}"
     );
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=only a constant of this module and the current time are inserted, and no request value reaches the query
     let hidden = format!(
         "SELECT substr(key, length('{HIDDEN_KEY_PREFIX}') + 1) FROM state_kv WHERE key LIKE '{HIDDEN_KEY_PREFIX}%' \
            AND (value->>'until')::bigint > {now}"

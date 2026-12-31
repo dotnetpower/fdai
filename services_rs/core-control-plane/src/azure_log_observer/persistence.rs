@@ -212,6 +212,21 @@ impl Left {
     }
 }
 
+/// What the journal keeps of one event.
+pub(super) fn event_properties(ev: &ActivityLogEventItem) -> Value {
+    let safe = |text: &str| fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(text).sanitized;
+    json!({
+        "operation": ev.operation,
+        "status": ev.operation_status,
+        "level": ev.level,
+        "caller": safe(&ev.caller),
+        "caller_ip": ev.caller_ip,
+        "user_agent": safe(&ev.user_agent),
+        "event_timestamp": ev.timestamp,
+        "event_id": ev.event_id,
+    })
+}
+
 /// How long a cycle stores events beyond its usual number, such as after a stop.
 pub(super) const STORE_LIMIT: Duration = Duration::from_secs(60);
 
@@ -316,19 +331,7 @@ pub(super) async fn persist_activity_outcome(
                 others += 1;
             }
             let row_key = activity_record::record_key(ev, &finished, &running_since);
-            let safe_caller = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.caller).sanitized;
-            let safe_ua = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.user_agent).sanitized;
-            let props_str = json!({
-                "operation": ev.operation,
-                "status": ev.operation_status,
-                "level": ev.level,
-                "caller": safe_caller,
-                "caller_ip": ev.caller_ip,
-                "user_agent": safe_ua,
-                "event_timestamp": ev.timestamp,
-                "event_id": ev.event_id,
-            })
-            .to_string();
+            let props_str = event_properties(ev).to_string();
             let obs_ts = if ev.timestamp.is_empty() {
                 now_iso
             } else {
@@ -475,6 +478,30 @@ async fn insert_observation_journal(
     operation_status: &str,
     observed_iso: &str,
 ) -> Result<(), String> {
+    insert_journal_row(
+        client, idem_key, subject_ref, subject_type, mutation_kind, props_str, scope_ref, operation, operation_status,
+        observed_iso, "live",
+    )
+    .await
+    .map(|_| ())
+}
+
+/// `revision` tells how the row got here: `live`, or [`super::history_fill::FILLED`] for the past.
+/// Returns whether the row is new.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn insert_journal_row(
+    client: &mut PgWireClient,
+    idem_key: &str,
+    subject_ref: &str,
+    subject_type: &str,
+    mutation_kind: &str,
+    props_str: &str,
+    scope_ref: &str,
+    operation: &str,
+    operation_status: &str,
+    observed_iso: &str,
+    revision: &str,
+) -> Result<bool, String> {
     let content_digest = format!("sha256:{}", sha256_hex(props_str.as_bytes()));
     let obs_seed = format!("{idem_key}|{content_digest}");
     let observation_id = format!("sha256:{}", sha256_hex(obs_seed.as_bytes()));
@@ -507,9 +534,9 @@ async fn insert_observation_journal(
          'object', {}, {}, {}, {}, \
          {}::jsonb, ARRAY[]::text[], false, false, {tombstone_confirmed}, \
          NULL, {}, {}, {}, \
-         {}, {}, 'live', \
+         {}, {}, {}, \
          {}::timestamptz, {}::timestamptz, {}::timestamptz, NOW(), 'shadow', NOW()\
-         ) ON CONFLICT DO NOTHING",
+         ) ON CONFLICT DO NOTHING RETURNING 1",
         pg_quote_literal(&observation_id),
         pg_quote_literal(&content_digest),
         pg_quote_literal(&idem_short),
@@ -523,6 +550,7 @@ async fn insert_observation_journal(
         pg_quote_literal(&st_short),
         pg_quote_literal(LOG_OBSERVER_SOURCE_IDENTITY),
         pg_quote_literal(&idem_short),
+        pg_quote_literal(revision),
         pg_quote_literal(observed_iso),
         pg_quote_literal(observed_iso),
         pg_quote_literal(observed_iso),
@@ -530,6 +558,6 @@ async fn insert_observation_journal(
     client
         .simple_query(&sql)
         .await
-        .map(|_| ())
+        .map(|stored| !stored.rows.is_empty())
         .map_err(|e| format!("journal insert failed: {e}"))
 }

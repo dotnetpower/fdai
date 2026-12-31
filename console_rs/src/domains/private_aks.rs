@@ -132,7 +132,7 @@ async fn api_private_aks_job_cancel(
             }),
         );
     }
-    let cancelled = state.private_aks_jobs.cancel(&cluster_ref);
+    let cancelled = private_aks::cancel_private_aks_job(&state.db, &state.private_aks_jobs, &cluster_ref).await;
     json_no_store(
         StatusCode::OK,
         json!({

@@ -1,9 +1,9 @@
 ---
 title: Lite 콘솔 매뉴얼(Lite console manual)
-description: FDAI 콘솔 Lite 버전의 26개 화면을 처음 쓰는 사람도 따라 할 수 있게 사진과 함께 설명합니다.
+description: FDAI 콘솔 Lite 버전의 27개 화면을 처음 쓰는 사람도 따라 할 수 있게 사진과 함께 설명합니다.
 translation_of: README.md
-translation_source_sha: f83f0783a2593e3831290179a7ca21467d6d0dd2
-translation_revised: 2026-12-30
+translation_source_sha: 44233f444e19e8d183a7f2141e146e33bbaa816a
+translation_revised: 2026-12-31
 ---
 
 # Lite 콘솔 매뉴얼(Lite console manual)

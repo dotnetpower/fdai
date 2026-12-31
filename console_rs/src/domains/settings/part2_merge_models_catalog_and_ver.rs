@@ -831,6 +831,15 @@ pub(super) async fn api_settings_models_provision_apply(
                 "job": job
             }),
         ),
+        Err(err) if err == crate::repos::model_provision_executor::ALREADY_RUNNING => settings_json_response(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "provision_already_running",
+                "message": err,
+                "message_ko": "이 계정에서 다른 모델 만들기가 진행 중입니다. 끝난 뒤 다시 만드세요.",
+                "message_en": "Other models are being created in this account. Try again when that is done."
+            }),
+        ),
         Err(err) => settings_json_response(
             StatusCode::CONFLICT,
             json!({ "error": "provision_start_rejected", "message": err }),
@@ -839,7 +848,7 @@ pub(super) async fn api_settings_models_provision_apply(
 }
 
 pub(super) async fn api_settings_models_provision_jobs(State(state): State<AppState>) -> Response {
-    let jobs = state.model_provision_jobs.list_all();
+    let jobs = crate::repos::model_provision_executor::list_jobs(&state.db, &state.model_provision_jobs).await;
     settings_json_response(
         StatusCode::OK,
         json!({
@@ -872,7 +881,7 @@ pub(super) async fn api_settings_models_provision_cancel(
             }),
         );
     }
-    let ok = state.model_provision_jobs.cancel(req.job_id.trim());
+    let ok = crate::repos::model_provision_executor::cancel_job(&state.db, &state.model_provision_jobs, req.job_id.trim()).await;
     settings_json_response(
         if ok {
             StatusCode::OK

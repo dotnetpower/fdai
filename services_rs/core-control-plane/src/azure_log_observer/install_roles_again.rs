@@ -8,7 +8,7 @@
 //! when `install_roles` proves its role. The note is all that changes: the alert keeps its severity and
 //! stays open until a person checks it. A newer act on the same role replaces the alert and its note.
 
-use super::activity_window::{now_ms, scope_of, AZURE_KEEPS_MS, READ_LIMIT, REQUEST_LIMIT};
+use super::activity_window::{now_ms, read_target, scope_of, AZURE_KEEPS_MS, READ_LIMIT, REQUEST_LIMIT};
 use super::install_roles::{InstallRecord, Installation, Own, WRITE};
 use super::{neutralize_arm_resource_id, sha256_hex, AzureLogObserverState};
 use crate::mandatory_monitoring_observer::activity_log_direct::{read_events_between, ReadPage};
@@ -119,7 +119,7 @@ impl AzureLogObserverState {
         let span = installation.span_ms();
         let mut roles = HashMap::new();
         for id in self.activity_log_subscriptions(dsn).await {
-            let target = Self::read_target(&id, &saved_groups)?;
+            let target = read_target(&id, &saved_groups)?;
             // Two parts of a read share the events at their border.
             let mut records: BTreeMap<String, InstallRecord> = BTreeMap::new();
             let mut keep = |event: &Value| {

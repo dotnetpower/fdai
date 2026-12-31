@@ -8,12 +8,17 @@ use super::*;
 
 /// Status shown for one resource. Types that never report a state count as collected, but nothing
 /// was measured about their health, so they are not labelled healthy.
-pub(super) fn resource_status_display(
+pub(crate) fn resource_status_display(
     object_type: &str,
     resource_type: &str,
     prov_state: &str,
+    late: bool,
 ) -> (&'static str, &'static str, &'static str) {
     let shown = classify_resource_status(object_type, resource_type, prov_state);
+    // An old state is no proof that the resource is still in it. A problem stays visible.
+    if late && matches!(shown.0, "live" | "stopped" | "moving") {
+        return ("delayed", "수집 지연", "tone-neutral");
+    }
     if shown.0 == "live" && prov_state.trim().is_empty() {
         return ("stateless", "수집됨 (상태 미제공)", "tone-neutral");
     }
@@ -30,6 +35,8 @@ pub(super) fn provisioning_display(status: &str, prov_state: &str) -> String {
         // Azure sets this after any failed operation, a deletion too, and does not say which.
         "failed" => "마지막 작업 실패".to_string(),
         "degraded" | "unhealthy" => "상태 저하".to_string(),
+        // The screen says that it is still going on.
+        "stopping" | "deallocating" => prov_state.trim().to_ascii_lowercase(),
         s if is_stopped_state(s) => "중지됨".to_string(),
         "noncompliant" | "violated" | "exposed" | "quarantined" | "alert" => "보안 점검 필요".to_string(),
         other => other.to_string(),
@@ -42,12 +49,19 @@ mod status_display_tests {
 
     #[test]
     fn a_type_without_a_state_is_collected_but_not_called_healthy() {
-        let role = resource_status_display("Resource", "authorization.role-assignment", "");
+        let role = resource_status_display("Resource", "authorization.role-assignment", "", false);
         assert_eq!(role, ("stateless", "수집됨 (상태 미제공)", "tone-neutral"));
-        let vm = resource_status_display("Resource", "compute.vm", "Succeeded");
+        let vm = resource_status_display("Resource", "compute.vm", "PowerState/running", false);
         assert_eq!(vm.1, "정상 관측");
-        let unknown = resource_status_display("Resource", "compute.vm", "");
+        let unknown = resource_status_display("Resource", "compute.vm", "", false);
         assert_eq!(unknown.0, "neutral");
+        let key = |rtype: &str, state: &str, late: bool| resource_status_display("Resource", rtype, state, late).0;
+        assert_eq!(key("compute.vm", "Succeeded", false), "neutral", "a finished deployment is not a running machine");
+        assert_eq!(key("compute.disk", "Succeeded", false), "live");
+        assert_eq!(key("compute.vm", "PowerState/starting", false), "moving");
+        assert_eq!(key("compute.vm", "PowerState/running", true), "delayed", "an old state is not called normal");
+        assert_eq!(key("compute.vm", "PowerState/deallocated", true), "delayed");
+        assert_eq!(key("compute.vm", "Failed", true), "sre", "a problem stays visible");
     }
 }
 
@@ -66,17 +80,19 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     };
 
     let eff_state = effective_resource_state_sql();
-    let stateless_ok = stateless_arm_collected_sql();
+    let status = state_reads::status_key_sql();
     let counted = resource_kinds::COUNTED_SQL;
     let res_stats_sql = format!(
         "SELECT (SELECT count(*) FROM ontology_resource {res_where}), \
          count(*) FILTER (WHERE {counted}), \
          count(*) FILTER (WHERE object_type = 'Rule'), \
-         count(*) FILTER (WHERE {counted} AND ({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR {stateless_ok})), \
-         count(*) FILTER (WHERE {counted} AND {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
-         count(*) FILTER (WHERE {counted} AND {eff_state} = '' AND NOT {stateless_ok}), \
-         count(*) FILTER (WHERE {counted} AND {eff_state} IN {STOPPED_STATES_SQL}), \
-         count(*) FILTER (WHERE {counted} AND {eff_state} = '' AND {stateless_ok}) \
+         count(*) FILTER (WHERE {counted} AND {status} IN ('live', 'stateless')), \
+         count(*) FILTER (WHERE {counted} AND {status} = 'sre'), \
+         count(*) FILTER (WHERE {counted} AND {status} = 'neutral'), \
+         count(*) FILTER (WHERE {counted} AND {status} = 'stopped'), \
+         count(*) FILTER (WHERE {counted} AND {status} = 'stateless'), \
+         count(*) FILTER (WHERE {counted} AND {status} = 'delayed'), \
+         count(*) FILTER (WHERE {counted} AND {status} = 'moving') \
          FROM ontology_resource {}",
         // Change records are almost all of the rows of a large environment, and none is counted here.
         if res_where.is_empty() {
@@ -102,9 +118,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          ORDER BY updated_at DESC, id ASC LIMIT 6"
     );
     let stopped_where = if res_where.is_empty() {
-        format!("WHERE {counted} AND {eff_state} IN {STOPPED_STATES_SQL}")
+        format!("WHERE {counted} AND {status} = 'stopped'")
     } else {
-        format!("{res_where} AND {counted} AND {eff_state} IN {STOPPED_STATES_SQL}")
+        format!("{res_where} AND {counted} AND {status} = 'stopped'")
     };
     let stopped_samples_sql = format!(
         "SELECT id, \
@@ -452,6 +468,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let unobserved_resources = cell_i64(rr, 5).unwrap_or(0);
     let stopped_resources = cell_i64(rr, 6).unwrap_or(0);
     let stateless_resources = cell_i64(rr, 7).unwrap_or(0);
+    let delayed_resources = cell_i64(rr, 8).unwrap_or(0);
+    let moving_resources = cell_i64(rr, 9).unwrap_or(0);
     let coverage_pct = if azure_resources > 0 {
         pct_rounded(
             (azure_resources - unobserved_resources).max(0),
@@ -1414,6 +1432,8 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         "stopped_resources": stopped_resources,
         "stateless_resources": stateless_resources,
         "unobserved_resources": unobserved_resources,
+        "delayed_resources": delayed_resources,
+        "moving_resources": moving_resources,
         "failed_resource_samples": failed_resource_samples,
         "stopped_resource_samples": stopped_resource_samples,
         "top_baseline_findings": top_baseline_findings,
@@ -1526,7 +1546,6 @@ pub async fn fetch_resources(
     let scope_where_sql = only(&build_resource_where_sql(&sub_scope_filter), kind_sql);
 
     let eff_state = effective_resource_state_sql();
-    let stateless_ok = stateless_arm_collected_sql();
     let filtered_count_sql = format!("SELECT count(*) FROM ontology_resource {where_sql}");
     let row_category_sql = resource_category_sql();
     let order_sql = resource_order_sql(sort.map(|(key, _)| key), sort.is_some_and(|(_, desc)| desc));
@@ -1550,20 +1569,15 @@ pub async fn fetch_resources(
          LIMIT {lim} OFFSET {off}"
     );
 
-    let sec_cond = format!(
-        "({eff_state} IN ('noncompliant', 'violated', 'exposed', 'quarantined', 'alert'))"
-    );
+    let status_key = state_reads::status_key_sql();
     let status_summary_sql = format!(
-        "SELECT count(*), \
-         count(*), \
-         count(*) FILTER (WHERE {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
-         count(*) FILTER (WHERE {eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert') AND {eff_state} NOT IN {STOPPED_STATES_SQL})), \
-         count(*) FILTER (WHERE {sec_cond}), \
-         count(*) FILTER (WHERE {eff_state} = '' AND NOT {stateless_ok}), \
+        "SELECT count(*), count(*), \
+         count(*) FILTER (WHERE s = 'sre'), count(*) FILTER (WHERE s = 'live'), \
+         count(*) FILTER (WHERE s = 'sec'), count(*) FILTER (WHERE s = 'neutral'), \
          COALESCE(to_char(MAX(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-         count(*) FILTER (WHERE {eff_state} IN {STOPPED_STATES_SQL}), \
-         count(*) FILTER (WHERE {eff_state} = '' AND {stateless_ok}) \
-         FROM ontology_resource {scope_where_sql}"
+         count(*) FILTER (WHERE s = 'stopped'), count(*) FILTER (WHERE s = 'stateless'), \
+         count(*) FILTER (WHERE s = 'delayed'), count(*) FILTER (WHERE s = 'moving') \
+         FROM (SELECT updated_at, {status_key} AS s FROM ontology_resource {scope_where_sql} OFFSET 0) r"
     );
 
     let category_sql = resource_category_sql();
@@ -1576,7 +1590,7 @@ pub async fn fetch_resources(
         &format!("({eff_state} IN {PROBLEM_STATES_SQL})"),
     );
 
-    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res, agent_cov_res, bands_res, parts_res) = tokio::join!(
+    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res, agent_cov_res, bands_res, parts_res, reads) = tokio::join!(
         db.query_single_readonly(&status_summary_sql),
         db.query_single_readonly(&filtered_count_sql),
         db.query_single_readonly(&list_sql),
@@ -1591,6 +1605,7 @@ pub async fn fetch_resources(
         ),
         db.query_single_readonly(&bands_sql),
         db.query_single_readonly(&parts_sql),
+        state_reads::StateReads::load(db),
     );
 
     let (Ok(sum_q), Ok(cnt_q), Ok(list_q)) = (summary_res, cnt_res, list_res) else {
@@ -1611,6 +1626,8 @@ pub async fn fetch_resources(
     let last_observed_at = cell_str(sr, 6);
     let stopped_count = cell_i64(sr, 7).unwrap_or(0);
     let stateless_count = cell_i64(sr, 8).unwrap_or(0);
+    let delayed_count = cell_i64(sr, 9).unwrap_or(0);
+    let moving_count = cell_i64(sr, 10).unwrap_or(0);
     let mut by_category = serde_json::Map::new();
     if let Ok(cat_q) = &cat_res {
         for key in [
@@ -1675,7 +1692,7 @@ pub async fn fetch_resources(
                 .unwrap_or(Value::Null);
 
             let (status, status_label, tone) =
-                resource_status_display(&object_type, &rtype, &prov_state);
+                resource_status_display(&object_type, &rtype, &prov_state, reads.is_late(&id));
             let icon = resource_icon_of(&id, &rtype, &provider_type, &object_type);
             let kind_ko = resource_kind_ko(&id, &rtype);
             let category = cell_str(row, 14);
@@ -1752,6 +1769,7 @@ pub async fn fetch_resources(
                 "icon": icon,
                 "revision": revision,
                 "updated_at": updated_at,
+                "checked_at": reads.checked_at(&id),
                 "lineage": format!("{loc_display} · 갱신 {revision}회"),
                 "axes": {
                     "resource": format!("{status_label} · {kind_ko}"),
@@ -1847,6 +1865,7 @@ pub async fn fetch_resources(
         "stopped_count": stopped_count,
         "coverage_pct": coverage_pct,
         "last_observed_at": if last_observed_at.is_empty() { Value::Null } else { json!(last_observed_at) },
+        "last_checked_at": reads.oldest_read(),
         "complete": true,
         "status_counts": {
             "all": total_all,
@@ -1855,8 +1874,9 @@ pub async fn fetch_resources(
             "sre": sre_count,
             "sec": sec_count,
             "stopped": stopped_count,
-            // Nothing records when a resource was last read, only when it last changed.
-            "delayed": Value::Null,
+            "moving": moving_count,
+            // Null when no read is recorded: then nobody knows whether one is late.
+            "delayed": if reads.is_known() { json!(delayed_count) } else { Value::Null },
             "uncollected": neutral_count,
             "neutral": neutral_count
         },

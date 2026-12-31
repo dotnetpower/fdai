@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use super::private_aks_commands::{run_change, run_cmd};
 use crate::db::DbHandle;
+use crate::running_jobs::RunningJob;
 
 pub const EXECUTOR_IDENTITY: &str = "fdai-aks-observer-provision-executor";
 
@@ -123,14 +124,23 @@ impl PrivateAksJobRegistry {
 
     pub fn get(&self, cluster_ref: &str) -> Option<PrivateAksJobRecord> {
         let guard = self.jobs.lock().ok()?;
-        guard.get(cluster_ref).cloned()
+        guard.get(cluster_ref).cloned().map(|job| self.as_asked(job))
     }
 
     pub fn list_all(&self) -> Vec<PrivateAksJobRecord> {
         let Ok(guard) = self.jobs.lock() else {
             return Vec::new();
         };
-        guard.values().cloned().collect()
+        guard.values().cloned().map(|job| self.as_asked(job)).collect()
+    }
+
+    /// The request to stop may have come to another Console.
+    fn as_asked(&self, mut job: PrivateAksJobRecord) -> PrivateAksJobRecord {
+        let asked = self.cancel_flags.lock().ok().and_then(|all| all.get(&job.cluster_ref).map(|flag| flag.load(Ordering::SeqCst)));
+        if job.status == "running" && asked == Some(true) {
+            job.status = String::from("cancelling");
+        }
+        job
     }
 
     pub fn cancel(&self, cluster_ref: &str) -> bool {
@@ -168,21 +178,13 @@ impl PrivateAksJobRegistry {
         if let Some(existing) = guard.get(&spec.cluster_ref) {
             if existing.status == "running" || existing.status == "cancelling" {
                 return Err(format!(
-                    "Cluster '{}' already has a running job ({}). Wait for completion or stop it before retrying.",
+                    "A job for cluster '{}' is already running ({}). Wait for completion or stop it before retrying.",
                     spec.cluster_name, existing.job_id
                 ));
             }
         }
         let now = now_unix_s();
-        let short_digest: String = spec
-            .plan
-            .plan_digest
-            .strip_prefix("sha256:")
-            .unwrap_or(&spec.plan.plan_digest)
-            .chars()
-            .take(8)
-            .collect();
-        let job_id = format!("job-{}-{short_digest}-{now}", spec.cluster_ref);
+        let job_id = new_job_id(&spec.plan, &spec.cluster_ref);
 
         let steps = vec![
             ExecutionStepState {
@@ -279,18 +281,34 @@ impl PrivateAksJobRegistry {
         Ok((record, cancel_flag))
     }
 
-    /// Spawn the autonomous 5-step execution pipeline in the background and return the initial job record.
-    pub fn spawn_execution(
+    /// Spawn the autonomous 5-step execution pipeline in the background. Returns the initial job record and
+    /// whether it is stored. The job keeps `running`, so no other Console works on the cluster meanwhile.
+    pub(super) async fn spawn_execution(
         &self,
         db: DbHandle,
         spec: PrivateAksJobSpec,
-    ) -> Result<PrivateAksJobRecord, String> {
-        let (initial, cancel_flag) = self.try_register_job(&spec)?;
+        (job_id, running): (String, RunningJob),
+        (preflight_notes, next_commands): (Vec<String>, Vec<String>),
+    ) -> Result<(PrivateAksJobRecord, bool), String> {
+        let (registered, _) = self.try_register_job(&spec)?;
+        let cancel_flag = running.stop_flag();
+        if let Ok(mut flags) = self.cancel_flags.lock() {
+            flags.insert(spec.cluster_ref.clone(), Arc::clone(&cancel_flag));
+        }
+        let initial = self
+            .update(&spec.cluster_ref, |job| {
+                job.job_id = job_id;
+                job.preflight_notes = preflight_notes;
+                job.next_commands = next_commands;
+            })
+            .unwrap_or(registered);
+        let stored = persist_job(&db, &initial).await;
         let registry = self.clone();
         tokio::spawn(async move {
             run_pipeline(registry, db, spec, cancel_flag).await;
+            drop(running);
         });
-        Ok(initial)
+        Ok((initial, stored))
     }
 
     fn update<F>(&self, cluster_ref: &str, f: F) -> Option<PrivateAksJobRecord>
@@ -303,6 +321,11 @@ impl PrivateAksJobRegistry {
         job.updated_unix_s = now_unix_s();
         Some(job.clone())
     }
+}
+
+pub(super) fn new_job_id(plan: &ConfiguredDeploymentPlan, cluster_ref: &str) -> String {
+    let digest = plan.plan_digest.strip_prefix("sha256:").unwrap_or(&plan.plan_digest);
+    format!("job-{cluster_ref}-{}-{}", digest.chars().take(8).collect::<String>(), now_unix_s())
 }
 
 fn now_unix_s() -> u64 {
@@ -528,13 +551,13 @@ pub fn evaluate_observer_deployment_readiness(
     Ok((ready, desired, summary))
 }
 
-async fn persist_job(db: &DbHandle, record: &PrivateAksJobRecord) {
+async fn persist_job(db: &DbHandle, record: &PrivateAksJobRecord) -> bool {
     let exec_key = format!("observer-deployment:execution:v1:{}", record.cluster_ref);
     let Ok(payload) = serde_json::to_string(record) else {
-        return;
+        return false;
     };
     let short_job: String = record.job_id.chars().take(48).collect();
-    let _ = db
+    db
         .execute_audited_kv_mutation(
             &exec_key,
             &payload,
@@ -542,7 +565,8 @@ async fn persist_job(db: &DbHandle, record: &PrivateAksJobRecord) {
             "aks_observer.job.progress",
             &short_job,
         )
-        .await;
+        .await
+        .is_ok()
 }
 
 fn step_set(
@@ -597,9 +621,6 @@ async fn run_pipeline(
     cancel_flag: Arc<AtomicBool>,
 ) {
     let cref = spec.cluster_ref.clone();
-    if let Some(rec) = registry.get(&cref) {
-        persist_job(&db, &rec).await;
-    }
 
     // -------------------------------------------------------------------------
     // STEP 1: Live Azure login + subscription + AKS cluster preflight

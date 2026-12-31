@@ -28,7 +28,7 @@
       if (!low || low === "unknown" || s === "관측됨") return "";
       return {
         running: "실행 중", succeeded: "배포 완료", healthy: "정상", available: "정상", active: "활성",
-        stopped: "중지됨", deallocated: "중지됨 (할당 해제)", failed: "실패", unhealthy: "비정상",
+        stopped: "중지됨", deallocated: "중지됨 (할당 해제)", stopping: "중지하는 중", deallocating: "중지하는 중", starting: "시작 중", failed: "실패", unhealthy: "비정상",
         degraded: "성능 저하", unavailable: "사용 불가", updating: "변경 중", creating: "만드는 중", deleting: "삭제 중"
       }[low] || s;
     }

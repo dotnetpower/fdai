@@ -127,7 +127,7 @@
   }
 
   const tierText = (tier) => (tier === "T1" ? t("빠른 모델", "Fast") : tier === "T2" ? t("심층 모델", "Deep") : String(tier || "-"));
-  const JOB_TEXT = { pending: ["기다리는 중", "waiting"], provisioning: ["만드는 중", "creating"], running: ["진행 중", "running"], succeeded: ["완료", "done"], completed: ["완료", "done"], failed: ["실패", "failed"], cancelled: ["취소됨", "cancelled"], partial_success: ["일부 실패", "partly failed"], completed_with_skips: ["일부만 만듦", "partly created"], skipped: ["만들지 못함", "nothing created"] };
+  const JOB_TEXT = { pending: ["기다리는 중", "waiting"], provisioning: ["만드는 중", "creating"], running: ["진행 중", "running"], succeeded: ["완료", "done"], completed: ["완료", "done"], failed: ["실패", "failed"], cancelled: ["취소됨", "cancelled"], interrupted: ["중단됨", "interrupted"], partial_success: ["일부 실패", "partly failed"], completed_with_skips: ["일부만 만듦", "partly created"], skipped: ["만들지 못함", "nothing created"] };
   // Why Azure did not create a model, and what helps.
   const REASON_TEXT = {
     skipped_quota_exceeded: ["남은 할당량이 없습니다. Azure에서 할당량을 늘리거나 다른 모델을 고르세요.", "No quota is left. Ask Azure for more quota, or choose another model."],
@@ -827,6 +827,9 @@
       message_ko: "이 콘솔에는 모델을 만들 권한이 없습니다. Azure 관리자가 아래 명령을 한 번 실행하고 몇 분 뒤 다시 만드세요.",
       message_en: "This Console may not create models. An Azure administrator runs the command below once. Create the model again a few minutes later.",
       grant_command: job.grant_command
+    } : job.status === "interrupted" ? {
+      message_ko: "작업하던 콘솔이 멈춰 결과를 알 수 없습니다. '이미 만든 모델 등록'에서 만들어졌는지 확인한 뒤 다시 만드세요.",
+      message_en: "The Console that did this stopped, so the result is unknown. Check under 'Register a model you already created' before you create it again."
     } : null);
 
     tbody.textContent = "";

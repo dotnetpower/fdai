@@ -77,7 +77,7 @@ test("a failed delivery states only the cause that the record shows", () => {
   assert.match(off.next[0], /워크플로 앱에서[\s\S]*켜기/);
   const teams = (last_error_code) => facts.deliveryText({ ...failed, last_error_code });
   assert.match(teams("http_404").summary[0], /찾을 수 없습니다/);
-  assert.match(teams("http_403").next[0], /채널에 웹후크 경고 보내기/);
+  assert.match(teams("http_403").next[0], /채널에 웹후크 알림 보내기/);
   assert.match(teams("webhook_transport_error").summary[0], /연결하지 못했습니다/);
 
   const unknown = facts.deliveryText({ ...failed, last_error_code: "circuit_open" });

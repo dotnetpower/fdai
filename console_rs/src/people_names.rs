@@ -60,6 +60,7 @@ const ANSWERS: &[&str] = &[
     "/api/v1/operations/alert-mutes",
     "/api/v1/operations/alert-quality",
     "/api/v1/operations/alerts/urgent",
+    "/api/v1/operations/change-history",
     "/api/v1/operations/hil-queue",
     "/api/v1/operations/incidents",
     "/api/v1/operations/live/item",

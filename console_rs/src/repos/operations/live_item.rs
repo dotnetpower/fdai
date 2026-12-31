@@ -77,7 +77,7 @@ fn flow_sql(flow: &str) -> String {
 }
 
 /// Kind of the caller. The address of a person stays on the server.
-fn caller_kind(caller: &str) -> &'static str {
+pub(in crate::repos) fn caller_kind(caller: &str) -> &'static str {
     match caller {
         "" => "unknown",
         person if person.contains('@') || person.contains("REDACTED") => "person",

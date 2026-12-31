@@ -9,6 +9,7 @@
 //! alert is kept as well, so that the overlap and a restart raise nothing twice.
 
 use super::activity_alerts::{Alerts, Raised};
+use super::history_coverage::{How, Span};
 use super::persistence::Left;
 use super::{
     http_json_request, is_auth_token_error, parse_activity_log_event, parse_authorized_rg_scopes_for_subscription,
@@ -80,6 +81,9 @@ pub(super) struct Window {
     pub(super) follows_older: bool,
     #[serde(skip)]
     pub(super) gap: Option<Gap>,
+    /// The time that this read covers.
+    #[serde(skip)]
+    pub(super) covered: Option<Span>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -103,6 +107,8 @@ impl Window {
             let why = if self.read_to < service_started_ms { Why::Stopped } else { Why::Unread };
             self.gap = Some(Gap { since_ms: self.read_to, until_ms: through, why });
         }
+        let (since, how) = self.gap.map_or((self.from, How::Live), |gap| (gap.since_ms, How::Late));
+        self.covered = Some(Span(since, through, how));
         self.follows_older &= through < self.read_to;
         self.read_to = self.read_to.max(through);
         self.from = self.from.max(through - OVERLAP_MS);
@@ -177,6 +183,11 @@ impl Memory {
             let oldest = window.from - ALERT_KEPT_MS;
             window.alerted.retain(|_, at| *at >= oldest);
         }
+        // Before the position, so that a stop in between only repeats it.
+        let covered = next.iter().filter_map(|(scope, window)| Some((scope.clone(), window.covered?))).collect();
+        if let Err(err) = super::history_coverage::add_read(client, &covered, now_ms()).await {
+            eprintln!("[azure-log-observer] the time that was read is not stored: {err}");
+        }
         match save(client, &next).await {
             Ok(()) => self.unsaved.lock().unwrap_or_else(PoisonError::into_inner).clear(),
             Err(err) => eprintln!("[azure-log-observer] the last read time of the activity log was not stored: {err}"),
@@ -239,6 +250,15 @@ pub(super) fn scope_of(subscription: &str) -> String {
     format!("scope-{}", &super::sha256_hex(subscription.as_bytes())[..16])
 }
 
+/// The subscription with the resource groups that an operator chose, if any.
+pub(super) fn read_target(id: &str, saved_groups: &BTreeMap<String, Vec<String>>) -> Result<DirectReadTarget, String> {
+    let resource_groups = match parse_authorized_rg_scopes_for_subscription(id)? {
+        Some(groups) => Some(groups),
+        None => saved_groups.get(&id.to_ascii_lowercase()).cloned(),
+    };
+    Ok(DirectReadTarget { subscription_id: id.to_string(), resource_groups })
+}
+
 struct ReadSubscription {
     scope: String,
     events: Vec<ActivityLogEventItem>,
@@ -247,15 +267,6 @@ struct ReadSubscription {
 }
 
 impl AzureLogObserverState {
-    /// The part of a subscription that FDAI may read.
-    pub(super) fn read_target(id: &str, saved_groups: &BTreeMap<String, Vec<String>>) -> Result<DirectReadTarget, String> {
-        let resource_groups = match parse_authorized_rg_scopes_for_subscription(id)? {
-            Some(groups) => Some(groups),
-            None => saved_groups.get(&id.to_ascii_lowercase()).cloned(),
-        };
-        Ok(DirectReadTarget { subscription_id: id.to_string(), resource_groups })
-    }
-
     /// Reads every subscription from where its last read ended. One that fails is read again from the
     /// same time.
     pub(super) async fn read_activity_log(&self, dsn: &str, subscriptions: &[String]) -> ActivityLogOutcome {
@@ -288,7 +299,7 @@ impl AzureLogObserverState {
         answer
     }
 
-    async fn get_activity_page(&self, url: &str, with_new_token: bool) -> Result<Value, String> {
+    pub(super) async fn get_activity_page(&self, url: &str, with_new_token: bool) -> Result<Value, String> {
         let token = Self::acquire_cached_token(&self.arm_token_cache, ARM_SCOPE, with_new_token)
             .await
             .map_err(|err| format!("arm token error: {err}"))?;
@@ -311,7 +322,7 @@ impl AzureLogObserverState {
         let reads: Vec<ReadSubscription> = stream::iter(subscriptions.to_vec())
             .map(|id| async move {
                 let scope = scope_of(&id);
-                let target = match Self::read_target(&id, saved_groups) {
+                let target = match read_target(&id, saved_groups) {
                     Ok(target) => target,
                     Err(err) => {
                         return ReadSubscription { scope, events: Vec::new(), state: DirectReadState::Failed(err), through: None }

@@ -832,6 +832,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "메모리": "Memory",
   "사용률 · 온도": "Utilization · temperature",
   "마지막 측정": "Last measured",
+  "지난 90일의 리소스 변경을 확인하고 빈 기간을 Azure 기록으로 채웁니다": "See the resource changes of the last 90 days and fill missing time from Azure",
   "GPU의 메모리, 사용률, 온도와 드라이버 취약점을 확인합니다": "See memory, utilization, temperature and driver vulnerabilities of the GPUs",
   "확인 필요": "Needs a look",
 });

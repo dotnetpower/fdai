@@ -16,13 +16,14 @@ use super::{AzureInventoryObserverState, InventoryObserverSnapshot, TelemetrySee
 
 pub(super) const CYCLE_LOCK_LOST_REASON: &str = "inventory cycle lock lost";
 
-const TRY_LOCK_SQL: &str = "SELECT pg_try_advisory_lock(hashtext('fdai.inventory.cycle.v1'))";
+pub(super) const CYCLE_LOCK: &str = "fdai.inventory.cycle.v1";
+/// The lane that reads only states runs beside a cycle, so it has a lock of its own.
+pub(super) const STATE_LOCK: &str = "fdai.inventory.state.v1";
 // A replica that vanishes without closing its connection would otherwise keep the lock until the
 // server's own keepalive gives up, which can take hours. These free it after about a minute.
 const KEEPALIVE_OPTIONS: &str =
     "-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3";
-const UNLOCK_SQL: &str = "SELECT pg_advisory_unlock(hashtext('fdai.inventory.cycle.v1'))";
-// The lock session takes no other advisory lock, so any granted one is the cycle lock.
+// The lock session takes no other advisory lock, so any granted one is its lock.
 const HELD_SQL: &str = "SELECT EXISTS (SELECT 1 FROM pg_locks \
      WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted)";
 
@@ -71,7 +72,7 @@ impl AzureInventoryObserverState {
         let Some(dsn) = self.config.database_url.as_deref() else {
             return Some(Ok(None));
         };
-        match CycleLock::try_acquire(dsn).await {
+        match CycleLock::try_acquire(dsn, CYCLE_LOCK).await {
             Ok(None) => None,
             held => Some(held.map_err(|err| format!("{STATE_STORE_ERROR_PREFIX}{err}"))),
         }
@@ -101,6 +102,7 @@ pub(super) fn restarts_deep_interval(deep: &Result<CycleOutcome, String>) -> boo
 
 pub(super) struct CycleLock {
     session: Mutex<PgWireClient>,
+    name: &'static str,
 }
 
 impl std::fmt::Debug for CycleLock {
@@ -111,14 +113,15 @@ impl std::fmt::Debug for CycleLock {
 
 impl CycleLock {
     /// `None` means another session holds the lock.
-    pub(super) async fn try_acquire(dsn: &str) -> Result<Option<Self>, String> {
+    pub(super) async fn try_acquire(dsn: &str, name: &'static str) -> Result<Option<Self>, String> {
         let mut config = PgConnectionConfig::from_dsn(dsn)?;
         let given = config.options.take().unwrap_or_default();
         config.options = Some(format!("{given} {KEEPALIVE_OPTIONS}").trim().to_string());
         let mut session = PgWireClient::connect(&config).await?;
-        if query_bool(&mut session, TRY_LOCK_SQL).await? {
+        if query_bool(&mut session, &format!("SELECT pg_try_advisory_lock(hashtext('{name}'))")).await? {
             return Ok(Some(Self {
                 session: Mutex::new(session),
+                name,
             }));
         }
         let _ = session.terminate().await;
@@ -134,8 +137,9 @@ impl CycleLock {
     }
 
     pub(super) async fn release(self) {
+        let unlock = format!("SELECT pg_advisory_unlock(hashtext('{}'))", self.name);
         let mut session = self.session.into_inner();
-        let _ = session.simple_query(UNLOCK_SQL).await;
+        let _ = session.simple_query(&unlock).await;
         let _ = session.terminate().await;
     }
 }

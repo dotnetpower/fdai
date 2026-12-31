@@ -35,6 +35,10 @@ async fn model_server(deployment: &str, replies: Vec<String>) -> (AzureOpenAiCon
                     break;
                 }
             }
+            // Tests run side by side. One that looks for a closed port can connect here, and that is no model call.
+            if request.is_empty() {
+                continue;
+            }
             let answer = if request.starts_with(b"GET /token") {
                 reply("200 OK", "Content-Type: application/json\r\n", r#"{"access_token":"t","expires_on":"9999999999"}"#)
             } else {

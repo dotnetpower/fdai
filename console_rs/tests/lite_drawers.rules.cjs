@@ -83,13 +83,23 @@ function azureNames(answer) {
     if (Array.isArray(value)) value.forEach((entry) => walk(entry, key));
     else if (value && typeof value === "object") Object.entries(value).forEach(([name, entry]) => walk(entry, name));
     else if (typeof value === "string") {
-      if (/^(?:resource_group|rg|tag_name)$/.test(key)) names.add(value.toLowerCase());
+      if (/^(?:resource_group|resource_name|rg|tag_name)$/.test(key)) names.add(value.toLowerCase());
       const [, own] = value.split(/resource-?groups?\//i);
       if (own) own.split(/[\s/?&#]/).forEach((part) => part && names.add(part.toLowerCase()));
     }
   };
   walk(answer, "");
   return names;
+}
+
+/** Whether this place of the text is a name, or a part of one. A name may contain an ID that Azure made. */
+function partOfName(code, index, input, names) {
+  const [line, end] = [input.toLowerCase(), index + code.length];
+  return [...names].some((name) => {
+    if (!name.includes(code.toLowerCase())) return false;
+    for (let at = line.indexOf(name); at >= 0 && at <= index; at = line.indexOf(name, at + 1)) if (at + name.length >= end) return true;
+    return false;
+  });
 }
 
 const quoted = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -176,7 +186,7 @@ function comparePanel({ row, siblings = [], panel, readable = panel, facts = [],
   }
   for (const [what, pattern] of RAW_CODES) {
     // The name of a tag stands next to the word tag.
-    const hit = [...String(readable).matchAll(new RegExp(pattern, `g${pattern.flags}`))].find(({ 0: code, index, input }) => !names.has(code.toLowerCase())
+    const hit = [...String(readable).matchAll(new RegExp(pattern, `g${pattern.flags}`))].find(({ 0: code, index, input }) => !partOfName(code, index, input, names)
       && !/(?:태그|\btags?)\s*['"]?$/i.test(input.slice(0, index)) && !/^['"]?\s*(?:태그|tags?\b)/i.test(input.slice(index + code.length)));
     if (hit) add("raw-code", `${what}: ${hit[0]}`);
   }

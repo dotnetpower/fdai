@@ -19,7 +19,7 @@ pub fn spawn_conversation_retention(db: DbHandle) {
         tokio::time::sleep(FIRST_AFTER).await;
         loop {
             let days = fdai_contracts::runtime_settings::var(SETTING).ok().as_deref().and_then(days_of);
-            if let Some(days) = days.filter(|_| db.mutations_allowed()) {
+            if let Some(days) = days.filter(|_| db.mutations_allowed() && crate::shared_work::is_mine()) {
                 match delete_older_than(&db, days, "chat:").await {
                     Ok(0) => {}
                     Ok(deleted) => record(&db, days, deleted).await,

@@ -34,6 +34,11 @@ another one takes over.
 - **Waiting is not zero.** While a list is missing, the service shows "Not compared yet". When the address of the lists is
   blocked, the screen names the address and links to the settings.
 
+The same Console scans the repositories on their schedule. The other regular jobs have a lease of their own
+(`shared_work`): reports by mail, documents of repositories, the retention of conversations, sign-in logs, external exposure,
+and the speed of the AI models. The other Consoles show the saved results of these jobs. The public lists of Microsoft, CISA, and NVD are kept in
+memory, so each Console loads them again right after the scheduled run.
+
 ## Sources
 
 | Service | Source | Approval |
@@ -145,7 +150,7 @@ API: `GET /api/v1/governance/security/services`, with `find` for a search.
 | Copy of the disks | implemented | Ubuntu, Red Hat, and Windows machines that were off |
 | Packages of Red Hat, Rocky Linux, AlmaLinux, and SUSE | implemented | Six public images, compared with a second scanner. Each difference was traced to the list of the publisher |
 | Isolation on the platforms of the Console | implemented | The check of the reader passed as a container on Container Apps and on AKS, with the restricted settings of the installation |
-| Several Consoles | implemented | `one_worker` tests, and three Consoles on one database: different lists, one stopped, one added. The numbers stayed the same |
+| Several Consoles | implemented | `one_worker` tests, and three Consoles on one database: different lists, one stopped, one added. The numbers stayed the same. For the regular jobs, `shared_work` tests and two Consoles on one test database: a due report was delivered once, twice without the lease, and the other Console took over when the working one stopped |
 | Defender inventory and registry results | implemented | Queries ran against Azure. No row for registry images was available to test with |
 | Installed Console | not started | Needs a release with this change |
 

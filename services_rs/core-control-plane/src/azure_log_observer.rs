@@ -44,6 +44,8 @@ mod activity_handover;
 mod activity_record;
 mod activity_window;
 mod change_actors;
+mod history_coverage;
+mod history_fill;
 pub(crate) mod install_acts;
 pub(crate) mod install_roles;
 mod install_roles_again;
@@ -237,6 +239,8 @@ impl AzureLogObserverState {
         {
             return;
         }
+        let state = self.clone();
+        crate::keep_running::keep_running("history-fill", move || history_fill::run(state.clone()));
         let state = self.clone();
         let interval = Duration::from_secs(self.config.interval_secs);
         crate::keep_running::keep_running("azure-log-observer", move || {
@@ -673,6 +677,7 @@ impl AzureLogObserverState {
         Some(self.read_activity_log(dsn, &sub_ids).await)
     }
 
+    /// The subscriptions whose Activity Log is read.
     async fn activity_log_subscriptions(&self, dsn: &str) -> Vec<String> {
         let mut sub_ids = load_saved_scope_subscriptions_from_pg(dsn).await;
         let mut seen: std::collections::BTreeSet<String> = sub_ids
