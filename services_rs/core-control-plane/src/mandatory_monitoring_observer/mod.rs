@@ -76,6 +76,7 @@ mod log_volume;
 pub(crate) mod missed_alerts;
 mod network_egress;
 mod own_installation;
+mod proven_ends;
 mod production_groups;
 mod virtual_hubs;
 pub mod lanes;
@@ -738,6 +739,9 @@ impl MandatoryMonitoringObserverState {
         let state = self.clone();
         if self.config.enabled && self.config.scheduler_enabled {
             self.checks_started_ms.store(current_unix_ms(), std::sync::atomic::Ordering::Relaxed);
+            // Before the saved state is read. Meanwhile the log observer reads the acts of the last half
+            // hour, and without this it raises an alert for each one that the controls judge.
+            self.start_judging_activity();
         }
         tokio::spawn(async move {
             state.hydrate_until_complete().await;
@@ -747,10 +751,14 @@ impl MandatoryMonitoringObserverState {
         });
     }
 
-    fn spawn_lanes(&self) {
+    fn start_judging_activity(&self) {
         if self.collection.activity_log_direct {
             activity_log_lane::start_judging_activity(current_unix_ms());
         }
+    }
+
+    fn spawn_lanes(&self) {
+        self.start_judging_activity();
         // Deliveries deferred before a restart are sent even when no new alert arrives.
         crate::operational_alert_dispatcher::ensure_delivery_worker();
         if let Ok(Some(cfg)) = &self.alert_intake_settings.event_hub {
@@ -758,6 +766,8 @@ impl MandatoryMonitoringObserverState {
         }
         let state = self.clone();
         crate::keep_running::keep_running("missed-alerts", move || state.clone().look_for_missed_alerts());
+        let state = self.clone();
+        crate::keep_running::keep_running("proven-ends", move || state.clone().keep_ending_proven_alerts());
         let lanes_cfg: [(&'static str, u64, u64, usize); 4] = [
             (lanes::LANE_FAST, self.config.fast_lane_interval_secs, 20, 0),
             (lanes::LANE_BASELINE, self.config.baseline_lane_interval_secs, 60, 1),

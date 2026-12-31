@@ -152,6 +152,37 @@ async fn a_changed_resource_is_read_at_once_and_its_old_answer_is_not_kept() {
 }
 
 #[tokio::test]
+async fn a_person_who_asks_gets_a_new_read_and_learns_when_azure_gave_none() {
+    let step = Arc::new(AtomicUsize::new(0));
+    let now = Arc::clone(&step);
+    let (base, _) = azure(move |path, _| {
+        let step = now.load(Ordering::SeqCst);
+        let answer = json!({ "value": [], "properties": { "deleteRetentionPolicy": { "enabled": step == 1 } } });
+        (step < 2 && !path.contains("Microsoft.ResourceGraph")).then_some(answer)
+    })
+    .await;
+    let id = format!("{GROUP}/Microsoft.Storage/storageAccounts/st1");
+    let other = format!("{GROUP}/Microsoft.Storage/storageAccounts/st2");
+    let rows = [row(&id, "microsoft.storage/storageaccounts"), row(&other, "microsoft.storage/storageaccounts")];
+    let cache = SettingReadCache::default();
+    read(&cache, &base, &mut rows.clone()).await;
+    let asked = std::collections::HashSet::from([to_neutral_id(&id)]);
+    // After the fix in Azure only the resource somebody asked about changes. A failed read keeps the
+    // older value and is reported.
+    for (azure, shown, older) in [(1, true, 0), (2, true, 1)] {
+        step.store(azure, Ordering::SeqCst);
+        let since = Instant::now();
+        cache.expire(&asked);
+        assert!(cache.not_tried(&asked) > 0);
+        let mut rows = rows.clone();
+        read(&cache, &base, &mut rows).await;
+        assert_eq!(observed(&rows[0])["blob_soft_delete_enabled"], shown, "step {azure}");
+        assert_eq!(observed(&rows[1])["blob_soft_delete_enabled"], false, "step {azure}");
+        assert_eq!((cache.not_tried(&asked), cache.older_than(&asked, since)), (0, older), "step {azure}");
+    }
+}
+
+#[tokio::test]
 async fn an_incomplete_listing_never_becomes_evidence() {
     let (base, _) = azure(|path, _| {
         // Azure answers the disk queries but cuts the list of backups.

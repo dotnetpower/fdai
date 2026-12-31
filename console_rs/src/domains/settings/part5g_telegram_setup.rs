@@ -186,6 +186,8 @@ pub(super) async fn api_settings_a1_telegram_config_post(
         let name = req.chat_name.as_deref().map(clean_name).filter(|n| !n.is_empty());
         record.insert(CHAT_NAME_KEY.to_string(), json!(name));
         record.insert(CHAT_NAME_OF_KEY.to_string(), json!(chat));
+        let person = crate::access_gate::signed_in_person(&state, &headers).await;
+        super::part3e_channel_access::remember_telegram_owner(&mut record, chat, [&person.subject_id, &person.username]);
     }
     if state.db.is_configured() {
         record.insert("secrets_exposed".to_string(), json!(false));

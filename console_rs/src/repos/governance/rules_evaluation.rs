@@ -225,6 +225,12 @@ static SHIELD_LIVE_OUTCOMES_CACHE: OnceLock<
 > = OnceLock::new();
 
 /// What the guard rules that are on found.
+pub(super) fn forget_shield_outcomes() {
+    if let Some(Ok(mut outcomes)) = SHIELD_LIVE_OUTCOMES_CACHE.get().map(|cache| cache.write()) {
+        *outcomes = None;
+    }
+}
+
 pub async fn load_subscription_shield_live_outcomes(
     db: &DbHandle,
 ) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
@@ -1258,118 +1264,6 @@ pub async fn fetch_rule_detail_with_outcomes(
             "uncatalogued_finding": finding_facts::uncatalogued_finding(db, rule_id).await
         }),
     }
-}
-
-pub(super) const RULE_VERIFY_REQUESTS_KV_KEY: &str =
-    "operator-state:governance:rule-verify-requests";
-pub(super) const MAX_RULE_VERIFY_REQUESTS: usize = 128;
-
-pub(super) static RULE_VERIFY_WRITE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-
-pub async fn request_rule_agent_verification(
-    db: &DbHandle,
-    rule_id: &str,
-    actor: &str,
-    idempotency_key: &str,
-) -> Result<Value, (u16, Value)> {
-    let rid = rule_id.trim();
-    if rid.is_empty()
-        || rid.len() > 160
-        || !rid
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
-    {
-        return Err((
-            400,
-            json!({ "code": "invalid_rule_id", "message": "Invalid rule ID format." }),
-        ));
-    }
-    if !db.is_configured() {
-        return Err((
-            503,
-            json!({ "code": "postgres_unconfigured", "message": "PostgreSQL ledger is not configured." }),
-        ));
-    }
-    if !db.mutations_allowed() {
-        return Err((
-            403,
-            json!({ "code": "db_writes_disabled", "message": "Cannot record agent verification requests in read-only mode." }),
-        ));
-    }
-    let detail = fetch_rule_detail(db, rid).await;
-    if detail.get("rule").is_none_or(Value::is_null) {
-        return Err((
-            404,
-            json!({ "code": "rule_not_found", "message": "Requested operating rule was not found." }),
-        ));
-    }
-    let obs_ev = detail
-        .pointer("/rule/observation_evidence")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let assigned_agent = obs_ev
-        .get("observed_by_agent")
-        .and_then(Value::as_str)
-        .unwrap_or("fdai.pantheon.forseti")
-        .to_string();
-    let now_iso = format_utc_now_iso();
-
-    let _guard = RULE_VERIFY_WRITE_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
-    let load_sql = format!(
-        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
-        pg_quote_literal(RULE_VERIFY_REQUESTS_KV_KEY)
-    );
-    let mut requests_map: Map<String, Value> = db
-        .query_single_readonly(&load_sql)
-        .await
-        .ok()
-        .and_then(|qr| qr.rows.first().map(|r| cell_str(r, 0)))
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v.get("requests").and_then(Value::as_object).cloned())
-        .unwrap_or_default();
-    if !requests_map.contains_key(rid) && requests_map.len() >= MAX_RULE_VERIFY_REQUESTS {
-        if let Some(oldest_k) = requests_map.keys().next().cloned() {
-            requests_map.remove(&oldest_k);
-        }
-    }
-    let req_entry = json!({
-        "rule_id": rid,
-        "assigned_agent": assigned_agent,
-        "requested_by": utf8_truncate(actor.trim(), 96),
-        "requested_at": now_iso,
-        "status": "queued_for_agent_observation",
-        "execution_authority": false
-    });
-    requests_map.insert(rid.to_string(), req_entry.clone());
-    let doc = json!({
-        "schema_version": "1.0.0",
-        "updated_at": now_iso,
-        "request_count": requests_map.len(),
-        "requests": requests_map
-    });
-    db.execute_audited_kv_mutation(
-        RULE_VERIFY_REQUESTS_KV_KEY,
-        &doc.to_string(),
-        actor,
-        "governance.rule.verify.requested",
-        idempotency_key,
-    )
-    .await
-    .map_err(|_| {
-        (
-            500,
-            json!({ "code": "rule_verify_persist_failed", "message": "Failed to record agent verification request." }),
-        )
-    })?;
-    Ok(json!({
-        "persisted": true,
-        "execution_authority": false,
-        "request": req_entry,
-        "observation_evidence": obs_ev
-    }))
 }
 
 pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {

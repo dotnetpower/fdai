@@ -96,6 +96,8 @@ use part3b_iam_lifecycle::{
     IamUserRevokeRequest, ResolvedDecisionSubjects,
 };
 pub(crate) use part3b_iam_lifecycle::resolve_cached_local_azure_principal;
+mod part3d_saved_roles;
+mod part3e_channel_access;
 mod part4_settings_diagnostics;
 #[allow(unused_imports)]
 use part4_settings_diagnostics::{

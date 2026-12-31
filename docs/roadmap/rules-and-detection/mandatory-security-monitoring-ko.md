@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 3f30e60b79da3a2565d7b6a2e6bc8a99ece61798
+translation_source_sha: cf96a8e4c9b38c794ab6418453511684a5c9d672
 translation_revised: 2026-12-31
 ---
 # 필수 보안 관제 기준
@@ -389,7 +389,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 
 | 통제 | 동작 |
 |---|---|
-| `al-06` | `privileged && !(KST 업무 시간 중 허용 호출자)`이면 상(High)입니다. `allowed_rbac_callers`만 허용으로 인정하며, 파이프라인이 Owner를 부여하는 것 자체가 침해 패턴이므로 일반 CI/CD 서비스 주체는 허용 대상이 아닙니다. 업무 시간은 KST `09:00-18:00`이며 `business_hours_weekdays_only`(기본 `true`)이면 월요일부터 금요일까지만 인정합니다. 비허용 호출자의 비특권 역할 부여는 `al06_alert_non_privileged_unallowlisted`가 `true`(기본 `false`)일 때만 중(Medium)으로 알립니다. |
+| `al-06` | `privileged && !(KST 업무 시간 중 허용 호출자)`이면 상(High)입니다. 특권 역할은 모든 리소스를 바꿀 수 있는 역할, 비밀·키·인증서를 바꿀 수 있는 역할(예: `Key Vault Secrets Officer`, `Storage Account Contributor`), 다른 주체의 권한이나 ID를 바꿀 수 있는 역할(예: `Key Vault Data Access Administrator`, `Managed Identity Contributor`), `extra_privileged_role_definitions`에 넣은 역할입니다. 사용자 지정 역할은 만들거나 바꿀 때 `al-13`이 알립니다. `allowed_rbac_callers`만 허용으로 인정하며, 파이프라인이 Owner를 부여하는 것 자체가 침해 패턴이므로 일반 CI/CD 서비스 주체는 허용 대상이 아닙니다. 업무 시간은 KST `09:00-18:00`이며 `business_hours_weekdays_only`(기본 `true`)이면 월요일부터 금요일까지만 인정합니다. 비허용 호출자의 비특권 역할 부여는 `al06_alert_non_privileged_unallowlisted`가 `true`(기본 `false`)일 때만 중(Medium)으로 알립니다. |
 | `al-04`, `al-19` | 비허용 호출자, 신규 원본 IP, 10분 내 반복의 세 신호를 가중 점수로 합산합니다. 허용 호출자의 약한 신호 하나는 중(Medium), 비허용 호출자이거나 신호가 둘 이상이면 상(High)입니다. 근거에 `signal_score`를 기록합니다. |
 | `al-09` | `restore-*`가 아니면서 비어 있지 않은 `approved_slot_names`에 없는 신규 슬롯은 비-CI/CD 호출자일 때 `restore-*` 슬롯과 동일하게 상향합니다(`is_unapproved_new_slot`). |
 | `al-10` | 공용 액세스 쓰기는 Azure가 요청 본문을 기록했을 때만 `compliant`입니다. 본문이 없는 쓰기는 `Abstained`입니다. |

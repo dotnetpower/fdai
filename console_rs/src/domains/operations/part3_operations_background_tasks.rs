@@ -6,8 +6,9 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) async fn api_operations_background_tasks(State(state): State<AppState>) -> Response {
-    let read = ops_repo::fetch_background_tasks(&state.db);
+pub(super) async fn api_operations_background_tasks(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let viewer = crate::access_gate::private_data_viewer(&state, &headers).await;
+    let read = ops_repo::fetch_background_tasks(&state.db, &viewer);
     database_response(&state, "background-tasks", read, json!({ "read_only": true })).await
 }
 

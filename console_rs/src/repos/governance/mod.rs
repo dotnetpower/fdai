@@ -109,18 +109,19 @@ pub use rules_evaluation::{
     fetch_rules_filtered_view_with_outcomes, fetch_rules_findings_summary,
     find_subscription_shield_rule,
     load_subscription_security_operational_rules, load_subscription_shield_live_outcomes,
-    parse_operator_shield_outcomes, request_rule_agent_verification, update_rule_activation,
+    parse_operator_shield_outcomes, update_rule_activation,
     SubscriptionShieldLiveRuleOutcome,
 };
 #[allow(unused_imports)]
 use rules_evaluation::{
     matches_sub_shield_filters, render_subscription_shield_rule_json, shield_rule_on,
     switched_off_shield_signatures, MAX_EXEMPTION_TTL_MS,
-    MAX_RULE_VERIFY_REQUESTS, RULE_VERIFY_REQUESTS_KV_KEY, RULE_VERIFY_WRITE_LOCK,
     SUB_SHIELD_RULES_CACHE,
 };
+mod rule_rechecks;
+pub use rule_rechecks::{fetch_rule_recheck, request_rule_recheck};
 mod rules_index;
-pub use rules_index::{fetch_reference_rules, fetch_rules_index};
+pub use rules_index::{fetch_reference_rules, fetch_rules_index, forget_rule_results};
 mod monitoring_settings;
 pub use monitoring_settings::{fetch_monitoring_settings, save_monitoring_settings};
 mod normal_work;

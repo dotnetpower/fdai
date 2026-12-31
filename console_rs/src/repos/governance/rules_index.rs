@@ -96,6 +96,18 @@ async fn measure(db: &DbHandle, scope: Option<&str>) -> Result<Measured, String>
     Ok(out)
 }
 
+/// Drops the kept results, because Core has just judged the rules again.
+pub async fn forget_rule_results() {
+    if let Some(cache) = MEASURED.get() {
+        cache.invalidate_all().await;
+    }
+    super::rules_evaluation::forget_shield_outcomes();
+    if let Some(Ok(mut index)) = ONTOLOGY_INDEX_CACHE.get().map(|cache| cache.write()) {
+        *index = None;
+    }
+    invalidate_rule_enrichment_cache();
+}
+
 fn named_resource(id: &str, kind: &str, name: &str) -> Value {
     let name = if name.trim().is_empty() { id.rsplit('/').next().unwrap_or(id) } else { name };
     let group = extract_resource_group_from_id(id, &json!({}));
@@ -118,12 +130,13 @@ pub async fn fetch_rules_index(
     let unread = |reason: &str| db.not_measured("governance", "/api/v1/governance/rules/index", reason);
     let scope = selected_scope(subscription);
     let scope = scope.as_deref();
-    let (measured, snapshot, overrides, shield, inventory) = tokio::join!(
+    let (measured, snapshot, overrides, shield, inventory, rechecks) = tokio::join!(
         measured(db, scope),
         load_rule_catalog_snapshot(db),
         load_rule_overrides(db),
         resolve_shield_outcomes(db, reported),
         load_governance_ontology_index(db),
+        super::rule_rechecks::load_rechecks(db, None),
     );
     let (measured, snapshot, overrides) = match (measured, snapshot, overrides) {
         (Ok(measured), Ok(snapshot), Ok(overrides)) => (measured, snapshot, overrides),
@@ -206,6 +219,8 @@ pub async fn fetch_rules_index(
     json!({
         "measurement_status": "measured", "scope": scope, "checked_at_ms": last_check,
         "rules": rules, "findings": findings, "hits": hits, "named_per_rule": NAMED_PER_RULE,
+        // Without them the screen only misses when somebody asked to check a rule again.
+        "rechecks": rechecks.unwrap_or_default(),
     })
 }
 

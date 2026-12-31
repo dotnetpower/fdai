@@ -64,7 +64,7 @@
         base: !r.judged || r.checked === 0 ? "none" : r.violated ? "bad" : "ok",
         s: serviceOf(r.type || "", r.title_en || "", r.source), p: topicOf(r.title_en || "", r.id),
       })));
-      return { rules: rows, rows, byId: new Map(rows.map((x) => [x.id, x])), findings: data.findings, hits: data.hits, at: data.checked_at_ms, scope: data.scope || null, whole: false };
+      return { rules: rows, rows, byId: new Map(rows.map((x) => [x.id, x])), findings: data.findings, hits: data.hits, at: data.checked_at_ms, scope: data.scope || null, rechecks: data.rechecks || {}, whole: false };
     }
     /** Adds the thousands of rules that FDAI does not evaluate. Equal rules of several versions become one line. */
     function addReference(ix, table) {

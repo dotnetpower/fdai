@@ -51,6 +51,7 @@ pub mod canonical_incident_projection;
 pub mod incident_promotion;
 mod incident_recovery;
 mod power_requests;
+mod rule_recheck;
 
 #[cfg(test)]
 mod incident_pg_tests;

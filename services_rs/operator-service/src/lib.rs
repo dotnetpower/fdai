@@ -7,6 +7,7 @@ macro_rules! eprintln {
 }
 
 mod approval_queue_state;
+mod chat_access;
 mod chat_alerts;
 pub mod slack_bidirectional_gateway;
 pub mod slack_channel_formatter;

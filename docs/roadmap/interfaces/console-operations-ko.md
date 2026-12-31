@@ -1,8 +1,8 @@
 ---
 title: 콘솔 운영
 translation_of: console-operations.md
-translation_source_sha: e89d0499c51e17f89bce3a244b2429091f7f5d69
-translation_revised: 2026-11-08
+translation_source_sha: 18bfcd80f4a700fad3fe15cbee489a84396669cd
+translation_revised: 2026-12-31
 ---
 
 # 콘솔 운영
@@ -62,12 +62,12 @@ Console은 에이전트와 수집기가 저장한 기록을 읽습니다. 사람
 | `gpu` | GPU 머신과 드라이버 |
 | `workflow-apps`, `processes` | `workflow_definition`, `process_runtime`, `process_event` |
 | `scheduler-runs` | `scheduled_task`, `schedule_dispatch_run` |
-| `background-tasks` | `operator_background_task_projection`, 인벤토리 실행 |
+| `background-tasks` | `state_kv`의 조사, 에이전트 토론, 인벤토리 실행 |
 | `change-requests`, `change-calendar` | `change_request`, `change_window`(`console_rs/src/domains/changes.rs`) |
 
 기록이 빈 패널은 측정한 것이 없다고 알립니다. 0을 결과처럼 보여주지 않습니다.
 
-`process_runtime`, `process_event`, `schedule_dispatch_run`, `operator_background_task_projection`,
+`process_runtime`, `process_event`, `schedule_dispatch_run`,
 `change_request`, `change_window`에 쓰는 Rust 서비스는 없습니다. 새로 설치한 환경에서는 이를 읽는 패널의 해당 부분이
 계속 비어 있습니다.
 

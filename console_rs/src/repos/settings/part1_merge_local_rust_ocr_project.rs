@@ -1426,6 +1426,7 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
             "justification": justification,
             "assigned_by": assigned_by,
             "assigned_by_name": v.get("assigned_by_name").and_then(Value::as_str).unwrap_or(""),
+            "effective": v.get("effective").and_then(Value::as_bool).unwrap_or(false),
             "updated_at": ts
         }));
     }

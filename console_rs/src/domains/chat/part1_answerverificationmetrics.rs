@@ -1379,6 +1379,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/chat/stream", post(api_chat_stream))
         .route("/api/v1/chat/messages", post(api_chat_messages))
         .route(
+            "/api/v1/operations/background-tasks",
+            post(super::investigations::api_investigation_start),
+        )
+        .route(
+            "/api/v1/operations/background-tasks/{id}/cancel",
+            post(super::investigations::api_investigation_cancel),
+        )
+        .route(
             "/api/v1/chat/benchmark/health",
             get(api_chat_benchmark_health),
         )

@@ -45,30 +45,83 @@ pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47ae-9be6-808
 /// Built-in Storage Account Key Operator Service Role GUID.
 pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
 
+/// Built-in roles whose assignment `al-06` reports: ID and name. They may change everything, secrets, keys and
+/// certificates, or the rights and identities of others. A custom role is reported by `al-13` when it is made.
+const PRIVILEGED_ROLES: &[(&str, &str)] = &[
+    (OWNER_ROLE_DEF_GUID, "Owner"),
+    (CONTRIBUTOR_ROLE_DEF_GUID, "Contributor"),
+    (USER_ACCESS_ADMIN_ROLE_DEF_GUID, "User Access Administrator"),
+    (RBAC_ADMIN_ROLE_DEF_GUID, "Role Based Access Control Administrator"),
+    (KEY_VAULT_ADMIN_ROLE_DEF_GUID, "Key Vault Administrator"),
+    (AOAI_CONTRIBUTOR_ROLE_DEF_GUID, "Cognitive Services OpenAI Contributor"),
+    (WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID, "Website Contributor"),
+    (STORAGE_KEY_OPERATOR_ROLE_DEF_GUID, "Storage Account Key Operator Service Role"),
+    // Secrets, keys and certificates, also by the access policies of a vault or by new account keys.
+    ("b86a8fe4-44ce-4948-aee5-eccb2c155cd7", "Key Vault Secrets Officer"),
+    ("a4417e6f-fecd-4de8-b567-7b0420556985", "Key Vault Certificates Officer"),
+    ("14b46e9e-c2b7-41b4-b07b-48a6ebf60603", "Key Vault Crypto Officer"),
+    ("f25e0fa2-a7c8-4377-a976-54943a77a395", "Key Vault Contributor"),
+    ("18500a29-7fe2-46b2-a342-b16a415e101d", "Managed HSM contributor"),
+    ("44f0a1a8-6fea-4b35-980a-8ff50c487c97", "Operator Nexus Key Vault Writer Service Role (Preview)"),
+    ("b78c5d69-af96-48a3-bf8d-a8b4d589de94", "Azure AI Administrator"),
+    ("7859c0b0-0bb9-4994-bd12-cd529af7d646", "Azure Migrate Decide and Plan Expert"),
+    ("17d1049b-9a84-46fb-8f53-869881c3d3ab", "Storage Account Contributor"),
+    ("4f8fab4f-1852-4a58-a46a-8eaf358af14a", "Avere Contributor"),
+    ("25fbc0a9-bd7c-42a3-aa1a-3b75d497ee68", "Cognitive Services Contributor"),
+    ("14f26b53-9d80-4924-8141-f664426a48f6", "Cognitive Services Security Integration Admin"),
+    // Rights and identities: they give roles, sign-in to an identity, or administrator rights inside a service.
+    ("8b54135c-b56d-4d72-a534-26097cfdc8d8", "Key Vault Data Access Administrator"),
+    ("e40ec5ca-96e0-45a2-b4ff-59039f2c2b59", "Managed Identity Contributor"),
+    ("7e559ce2-48d7-4b27-9128-fa1b247f1308", "Managed Identity Federated Identity Credential Contributor"),
+    ("ef318e2a-8334-4a05-9e4a-295a196c6a6e", "Azure Red Hat OpenShift Federated Credential"),
+    ("b7e6dc6d-f1e8-4753-8033-0f276bb0955b", "Storage Blob Data Owner"),
+    ("b1ff04bb-8a4e-4dc4-8eb5-8693973ce19b", "Azure Kubernetes Service RBAC Cluster Admin"),
+    ("3498e952-d568-435e-9b2c-8d77e338d7f7", "Azure Kubernetes Service RBAC Admin"),
+    ("0ab0b1a8-8aac-4efd-b8c2-3ee1fb270be8", "Azure Kubernetes Service Cluster Admin Role"),
+    ("ed7f3fbd-7b88-4dd4-9017-9adb7ce333f8", "Azure Kubernetes Service Contributor Role"),
+    ("92b92042-07d9-4307-87f7-36a593fc5850", "Azure File Sync Administrator"),
+    ("bda0d508-adf1-4af0-9c28-88919fc3ae06", "Azure Stack HCI Administrator"),
+    ("fd8ea4d5-6509-4db0-bada-356ab233b4fa", "Azure Migrate Owner"),
+    ("fd8ea4d5-6509-4db0-bada-356ab233b4fb", "Azure Local Migrate Owner"),
+    ("1cfa4eac-9a23-481c-a793-bfb6958e836b", "Azure Migrate Execute Expert"),
+    ("1cfa4eac-9a23-481c-a793-bfb6958e836c", "Azure Local Migrate Execute Expert"),
+    ("c914561b-1575-4601-af9c-a1356bf59818", "Azure Resilience Management Drills Administrator"),
+    ("5a2ec2f1-2375-4950-9906-59ec1d979249", "Azure Resilience Management Drills Assets Administrator"),
+    ("e4c7f620-39b8-4688-bba2-70dd82ef367b", "Azure Resilience Management Drills Target Resource Administrator"),
+    ("a2b7cc47-30ec-462f-a2f4-9ac6e1c266af", "Azure Resilience Management Goals Administrator"),
+];
+
+/// Known built-in roles that may change none of that: ID and name.
+const ORDINARY_ROLES: &[(&str, &str)] = &[
+    ("acdd72a7-3385-48ef-bd42-f606fba81ae7", "Reader"),
+    ("43d0d8ad-25c7-4714-9337-8ba259a9fe05", "Monitoring Reader"),
+    ("73c42c96-874c-492b-b04d-ab87d138a893", "Log Analytics Reader"),
+    ("72fafb9e-0641-4937-9268-a91bfd8191a3", "Cost Management Reader"),
+    ("7f951dda-4ed3-4680-a7ca-43fe172d538d", "AcrPull"),
+    ("4633458b-17de-408a-b874-0445c86b69e6", "Key Vault Secrets User"),
+    ("5e0bd9bd-7b93-4f28-af87-19fc36ad61bd", "Cognitive Services OpenAI User"),
+];
+
 /// Name of a role that a person can read. A role that is not listed here keeps the last part of its ID.
 #[must_use]
 pub fn role_label(role_definition: &str) -> String {
     let id = role_definition.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
-    match id.to_ascii_lowercase().as_str() {
-        OWNER_ROLE_DEF_GUID => "Owner",
-        CONTRIBUTOR_ROLE_DEF_GUID => "Contributor",
-        USER_ACCESS_ADMIN_ROLE_DEF_GUID => "User Access Administrator",
-        RBAC_ADMIN_ROLE_DEF_GUID => "Role Based Access Control Administrator",
-        KEY_VAULT_ADMIN_ROLE_DEF_GUID => "Key Vault Administrator",
-        AOAI_CONTRIBUTOR_ROLE_DEF_GUID => "Cognitive Services OpenAI Contributor",
-        WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID => "Website Contributor",
-        STORAGE_KEY_OPERATOR_ROLE_DEF_GUID => "Storage Account Key Operator Service Role",
-        "acdd72a7-3385-48ef-bd42-f606fba81ae7" => "Reader",
-        "43d0d8ad-25c7-4714-9337-8ba259a9fe05" => "Monitoring Reader",
-        "73c42c96-874c-492b-b04d-ab87d138a893" => "Log Analytics Reader",
-        "72fafb9e-0641-4937-9268-a91bfd8191a3" => "Cost Management Reader",
-        "7f951dda-4ed3-4680-a7ca-43fe172d538d" => "AcrPull",
-        "4633458b-17de-408a-b874-0445c86b69e6" => "Key Vault Secrets User",
-        "b86a8fe4-44ce-4948-aee5-eccb2c155cd7" => "Key Vault Secrets Officer",
-        "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd" => "Cognitive Services OpenAI User",
-        _ => id,
+    let known = PRIVILEGED_ROLES.iter().chain(ORDINARY_ROLES).find(|(guid, _)| guid.eq_ignore_ascii_case(id));
+    known.map_or(id, |(_, name)| name).to_string()
+}
+
+/// IDs of the known roles whose assignment `al-06` does not report under this policy. An unknown role is
+/// never part of it.
+#[must_use]
+pub fn roles_without_admin_rights(policy: &MandatoryMonitoringPolicy) -> Vec<&'static str> {
+    if policy.al06_alert_non_privileged_unallowlisted {
+        return Vec::new();
     }
-    .to_string()
+    ORDINARY_ROLES
+        .iter()
+        .filter(|(id, name)| !is_privileged_role(id, policy) && !is_privileged_role(name, policy))
+        .map(|(id, _)| *id)
+        .collect()
 }
 
 /// Exact (lowercase) Activity Log `OperationNameValue`s consumed by the `al-*` rules, `ex-03`, and
@@ -767,30 +820,8 @@ fn is_privileged_role(role_def: &str, policy: &MandatoryMonitoringPolicy) -> boo
     if r.is_empty() {
         return false;
     }
-    const PRIVILEGED_GUIDS: [&str; 8] = [
-        OWNER_ROLE_DEF_GUID,
-        CONTRIBUTOR_ROLE_DEF_GUID,
-        USER_ACCESS_ADMIN_ROLE_DEF_GUID,
-        RBAC_ADMIN_ROLE_DEF_GUID,
-        KEY_VAULT_ADMIN_ROLE_DEF_GUID,
-        AOAI_CONTRIBUTOR_ROLE_DEF_GUID,
-        WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID,
-        STORAGE_KEY_OPERATOR_ROLE_DEF_GUID,
-    ];
-    if PRIVILEGED_GUIDS.iter().any(|g| r.contains(g)) {
-        return true;
-    }
-    if matches!(
-        r.as_str(),
-        "owner"
-            | "contributor"
-            | "user access administrator"
-            | "role based access control administrator"
-            | "key vault administrator"
-            | "cognitive services openai contributor"
-            | "website contributor"
-            | "storage account key operator service role"
-    ) || r.contains("소유자")
+    if PRIVILEGED_ROLES.iter().any(|(id, name)| r.contains(id) || r.eq_ignore_ascii_case(name))
+        || r.contains("소유자")
         || r.contains("기여자")
     {
         return true;

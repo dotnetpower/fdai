@@ -150,6 +150,7 @@ alert decides whether people hear about it, so neither time nor a restart of Cor
 | Last finished backup or restore job of an item failed | One alert per protected item and operation |
 | Recovery Services vault in the `Failed` provisioning state | One alert per vault |
 | Certificate, secret, or key that ends soon or has ended | One alert per certificate, secret, or key |
+| Quota, subnet, or outbound ports almost used up, or outbound connections that fail | One alert per quota, subnet, or gateway |
 | Inbound NSG rule that opens port 22, 1433, 3389, 5432, or 6379 to the internet | One alert per rule |
 
 A message is sent when a problem begins, begins again after it ended, or gets more severe, when a job
@@ -176,6 +177,15 @@ automatic renewal happens earlier, so an alert also means that a renewal failed.
 new date is read. What ended more than 30 days ago starts no alert. Not covered: secrets of applications in
 Microsoft Entra ID, certificates inside a machine or a container, certificates uploaded to an Application
 Gateway, and the keys of a vault that accepts only private connections, because Azure refuses that list.
+
+Core reads the compute, network, and storage quotas of a subscription and the addresses of its subnets every hour,
+and the outbound (SNAT) ports of NAT gateways, Standard load balancers, and Azure Firewall every 15 minutes. An
+alert begins at 85 percent, gets more severe at 95 percent, and ends below 75 percent, so a value that moves around
+the limit does not begin it again. A quota is often requested exactly as large as needed, so it never gets more than
+a medium alert. More than 50 failed outbound connections in an hour also raise an alert. Quotas below 5, subnets
+with fewer than 8 addresses, and subnets with 256 or more free addresses raise none. Not covered: subnets whose
+addresses Azure does not count, such as those of Container Apps and gateways, the outbound ports of App Service, and
+the quotas of AI models.
 
 ## Permission and coverage model
 

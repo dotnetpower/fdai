@@ -362,6 +362,16 @@ test("a failed backup names its item, and a slow resource is not called stopped"
   assert.match(read("resource_health_degraded", "Azure Resource Health: degraded").summary[0], /멈춘 것은 아닙니다/);
 });
 
+test("a quota, a subnet or outbound ports that run out say how much is used and what fails", () => {
+  const read = (title, observation) => detail.opsReadAlert({ category: "capacity_running_out", title, observation, resource: `/subscriptions/${SUB}/resourceGroups/rg-a/providers/Microsoft.Network/virtualNetworks/vnet-a` });
+  const subnet = read("Almost used up: snet-a", "snet-a (vnet-a): subnet, 56 of 59 used (94%).");
+  assert.deepEqual([...subnet.title], ["거의 다 씀: snet-a", "Almost used up: snet-a"]);
+  assert.match(subnet.summary[0], /새 리소스가 들어가지 못해.*저절로 끝납니다/);
+  assert.deepEqual([...subnet.facts].map(([label, value]) => [label[0], value[0]]), [["종류", "서브넷 주소"], ["가상 네트워크", "vnet-a"], ["사용량", "59 중 56 (94%)"]]);
+  assert.match(read("Almost used up: fw-a", "fw-a (rg-a): firewall, 92% used.").summary[1], /outbound connections fail/);
+  assert.equal(read("Outbound connections fail: nat-a", "nat-a (rg-a): NAT gateway, 120 failed in an hour.").title[0], "밖으로 나가는 연결 실패: nat-a");
+});
+
 test("a certificate, secret or key that ends names its vault, its end and what to do", () => {
   const read = (title, observation) => detail.opsReadAlert({ category: "credential_expiring", title, observation, resource: `/subscriptions/${SUB}/resourceGroups/rg-a/providers/Microsoft.KeyVault/vaults/kv-a` });
   const soon = read("The secret ends soon: api-key", "The secret api-key (kv-a) ends at 2027-01-03T09:00:00Z.");

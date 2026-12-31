@@ -84,6 +84,32 @@
       if (!codes.length) return "";
       return part(T("저장한 답변", "Saved answer"), `${codes.map((c) => esc(tx(ANSWER[c]) || c)).join(", ")}${interview.note ? `<br>${esc(interview.note)}` : ""}${interview.answered_at || interview.recorded_at ? `<br>${when(interview.answered_at || interview.recorded_at)}` : ""}`);
     };
+    // What came out of the newest "check again" of the rules behind a problem.
+    const rechecksOf = (o) => o.rules.map((id) => ({ id, ...st.ix?.rechecks?.[id] })).filter((r) => r.state);
+    const recheckWaits = (o) => rechecksOf(o).some((r) => r.state === "waiting");
+    const NOT_CHECKED = {
+      azure_not_read: ["Azure를 새로 읽지 못해 다시 확인하지 못했습니다. FDAI의 Azure 읽기 권한과 연결을 확인하세요.", "Azure could not be read, so nothing was checked again. Check FDAI's read access and connection to Azure."],
+      rules_not_checked: ["Azure는 새로 읽었지만 규칙 검사를 하지 못했습니다. 설정 화면의 진단에서 상태를 확인하세요.", "Azure was read again, but the rules could not be checked. See the diagnostics in the settings."],
+      nothing_to_judge: ["이 규칙은 꺼져 있거나 대상 리소스가 없어 확인할 것이 없습니다.", "This rule is off or has no resources, so there was nothing to check."],
+    };
+    const recheckSays = (o) => {
+      const all = rechecksOf(o), sum = (key) => all.reduce((n, r) => n + (r[key] || 0), 0);
+      if (!all.length) return "";
+      if (recheckWaits(o)) return T("Azure에서 다시 읽고 있습니다. 몇 분 걸릴 수 있습니다. 이 창을 닫아도 계속합니다.", "Reading from Azure again. This can take a few minutes and goes on when you close this panel.");
+      if (all.some((r) => r.state === "no_answer")) return T("다시 확인을 요청했지만 답이 오지 않았습니다. 다시 요청하세요.", "The check was requested, but no answer came. Request it again.");
+      const at = when(Math.max(...all.map((r) => Date.parse(r.answered_at) || 0))), failed = all.find((r) => r.state === "not_checked");
+      if (failed && !all.some((r) => r.state !== "not_checked")) return `${at} · ${tx(NOT_CHECKED[failed.reason] || NOT_CHECKED.rules_not_checked)}`;
+      // The live guard names its result in the list only.
+      const bad = sum("violated") + all.filter((r) => r.state === "read_again").reduce((n, r) => n + (byId(r.id)?.violated || 0), 0);
+      const undecided = sum("undecided"), old = Math.max(0, ...all.map((r) => r.settings_not_read || 0));
+      return [
+        bad ? T(`${at}에 다시 확인했습니다. 아직 ${num(bad)}곳에 문제가 있습니다.`, `Checked again at ${at}. The problem is still there in ${many(bad, "place")}.`)
+          : undecided ? T(`${at}에 다시 확인했습니다. 문제는 보이지 않습니다.`, `Checked again at ${at}. No problem was seen.`)
+          : T(`${at}에 다시 확인했습니다. 문제가 없습니다.`, `Checked again at ${at}. There is no problem.`),
+        undecided && T(`${num(undecided)}곳은 값을 읽지 못해 판단하지 못했습니다.`, `${many(undecided, "place")} could not be judged because a value is missing.`),
+        old && T(`${num(old)}곳은 Azure가 새 값을 주지 않아 전에 읽은 값으로 판단했습니다.`, `Azure gave no new value for ${many(old, "place")}, so the earlier value was used.`),
+      ].filter(Boolean).join(" ");
+    };
     const exemptionRule = (o) => o.rules.map(byId).find((x) => x?.exempt && st.ix.hits[x.id]?.length);
     const exemptionForm = (o) => {
       const x = exemptionRule(o), hits = st.ix.hits[x.id];
@@ -191,9 +217,10 @@
         const target = UNIT_IS_SUB.has(o.id) ? T("구독", "Subscriptions") : `${T("대상", "Resources")}: ${o.split ? o.split.map(([k, v]) => counted(KIND_UNIT[k] || "res", v)).join(", ") : amountOf(o)}`;
         const html = (ds) => lead(why || !ds ? esc(whyOf(o)) : rich(first(said(ds[0].current_state_ko, ds[0].current_state_en)))) + (todo ? part(T("조치 방법", "What to do"), esc(tx(todo))) : ds ? part(T("조치 방법", "What to do"), rich(first(said(ds[0].recommended_config_ko, ds[0].recommended_config_en)))) : o.outside ? part(T("조치 방법", "What to do"), T("아래 세부 정보의 원래 이름을 확인하세요.", "See the original name in the details below.")) : "") + part(T("주의", "Be careful"), care ? esc(tx(care)) : "")
           + placeList(target, o.hits, total) + (o.id === "sub-shield.ap-01" ? `<p class="rx-more-at"><button type="button" class="rx-btn" data-view="path">${T("공격 경로 보기", "Show the attack paths")}</button></p>` : "") + checksOf(o.rules, o.az)
-          + (o.outside ? `<p class="rx-rest">${T("Azure가 찾은 문제입니다. 고치면 Azure가 다시 확인한 뒤 사라집니다.", "Found by Azure. After the fix it disappears once Azure has checked again.")}</p>` : st.form === "exempt" && exempt ? exemptionForm(o) : actions(again && ['data-job="verify"', T("다시 확인 요청", "Check again")], exempt && ['data-form="exempt"', T("예외 신청", "Request an exemption")]) + `<p class="rx-said" aria-live="polite"></p>`)
+          + (o.outside ? `<p class="rx-rest">${T("Azure가 찾은 문제입니다. 고치면 Azure가 다시 확인한 뒤 사라집니다.", "Found by Azure. After the fix it disappears once Azure has checked again.")}</p>` : st.form === "exempt" && exempt ? exemptionForm(o) : actions(again && ['data-job="verify"', T("다시 확인 요청", "Check again")], exempt && ['data-form="exempt"', T("예외 신청", "Request an exemption")]) + `<p class="rx-said" aria-live="polite">${again ? esc(recheckSays(o)) : ""}</p>`)
           + facts([[T("확인한 곳", "Checked by"), esc([...new Set([...(again ? ["FDAI"] : []), ...(o.az || []).map((f) => f.source)])].join(", "))], [T("원래 이름", "Original name"), [...o.rules.map((id) => byId(id)?.n), ...(o.az || []).map((f) => f.title)].filter(Boolean).map((t) => esc(plainName(t))).join("<br>")], [T("규칙 ID", "Rule ID"), [...o.rules, ...(o.az || []).map((f) => f.id)].map(esc).join("<br>")]]);
         put(html());
+        if (recheckWaits(o)) followRecheck(o);
         // The resources are known already, so they stay when only the longer explanation cannot be read.
         if (!title && again) await Promise.all(o.rules.map(ruleDetail)).then((ds) => put(html(ds)), () => {});
       },

@@ -322,6 +322,23 @@ fn every_azure_check_has_its_own_columns_and_words() {
 }
 
 #[test]
+fn what_runs_out_names_how_much_is_left() {
+    let read = |title: &str, summary: &str, lang| {
+        ChatAlert::of_alert(&AlertMail { lang, kind: "capacity_running_out", ..outages(title, summary) }, None, Reach::Anywhere)
+    };
+    let list = "Subscription: s\n- snet-a (vnet-a): subnet, 56 of 59 used (94%)\n- Total Regional vCPUs (koreacentral): quota, 90 of 100 used (90%)\n- nat-a (rg-a): NAT gateway, 120 failed in an hour";
+    let alert = read("Quotas, addresses and outbound ports that run out (3)", list, MailLang::Ko);
+    assert_eq!(alert.title, "거의 다 쓴 할당량·주소·연결 포트 3건");
+    let items = alert.items.unwrap_or_else(|| panic!("a list"));
+    assert_eq!(items.rows, [["snet-a\nvnet-a", "서브넷 주소", "59 중 56 사용 (94%)"], ["Total Regional vCPUs\nkoreacentral", "할당량", "100 중 90 사용 (90%)"], ["nat-a\nrg-a", "NAT 게이트웨이", "한 시간에 120번 연결 실패"]]);
+    let one = read("Almost used up: snet-a", "snet-a (vnet-a): subnet, 56 of 59 used (94%).", MailLang::Ko);
+    assert_eq!((one.title.as_str(), one.lead.as_str()), ("서브넷 주소를 거의 다 썼습니다", "snet-a (vnet-a): 59 중 56 사용 (94%)."));
+    assert_eq!(read("Almost used up: fw-a", "fw-a (rg-a): firewall, 92% used.", MailLang::Ko).title, "방화벽의 연결 포트를 거의 다 썼습니다");
+    assert_eq!(read("Almost used up: Total Regional vCPUs", "Total Regional vCPUs (koreacentral): quota, 90 of 100 used (90%).", MailLang::Ko).title, "할당량을 거의 다 썼습니다");
+    assert_eq!(read("Outbound connections fail: nat-a", "nat-a (rg-a): NAT gateway, 120 failed in an hour.", MailLang::En).title, "Outbound connections fail");
+}
+
+#[test]
 fn an_end_date_names_the_thing_its_place_and_whether_it_is_over() {
     let read = |title: &str, summary: &str, lang| {
         ChatAlert::of_alert(&AlertMail { lang, kind: "credential_expiring", ..outages(title, summary) }, None, Reach::Anywhere)

@@ -48,8 +48,8 @@
     "group": "account",
     "title_ko": "역할 부여",
     "title_en": "Role assigned",
-    "criteria_ko": "소유자나 기여자 역할이 부여되거나, 등록하지 않은 계정이 역할을 부여할 때. 등록한 계정도 업무 시간이 아니면 알립니다.",
-    "criteria_en": "Owner or Contributor is granted, or an account that is not registered assigns a role. Registered accounts are also reported outside business hours",
+    "criteria_ko": "모든 리소스나 비밀, 다른 사람의 권한을 바꿀 수 있는 역할이 부여될 때(예: 소유자, 기여자, Key Vault 비밀 책임자). 등록한 계정이 업무 시간에 부여하면 알리지 않습니다.",
+    "criteria_en": "A role is granted that may change every resource, secrets, or the rights of others (such as Owner, Contributor, Key Vault Secrets Officer). A grant by a registered account in business hours is not reported",
     "risk_ko": "침입자는 접근을 계속 유지하려고 자기 계정에 높은 권한을 추가합니다.",
     "risk_en": "Intruders add high privileges to their own account to keep their access."
   },

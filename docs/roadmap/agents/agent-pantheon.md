@@ -227,6 +227,9 @@ The lists say what each agent does on an event and what it does by itself as tim
 - **Issues.** Opens an issue in FDAI for a failed undo, a failed or unproven run, a rollback, and an expired
   approval. People read issues through the alert channels.
 - **By itself.** Checks the chain again, part by part. A changed entry becomes a critical issue.
+  It also remembers the first and the last entry of a check, and how many entries come before the ones it compares.
+  Removed entries at either end therefore become an issue once too. The first check only remembers the start, and
+  somebody who can also change the memory of the agent in the database can hide a removal.
 
 #### Mimir
 

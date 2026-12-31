@@ -564,6 +564,13 @@ pub(super) async fn api_settings_iam_decision(
             .await
         {
             Ok(receipt) => {
+                if req.decision == "approve" {
+                    let names = [resolved_subjects.target_subject_id.as_str(), asked("target_username")];
+                    let by = (actor_label, person.name_for(actor_label));
+                    if let Err(error) = super::part3d_saved_roles::lift_limit(&state, &names, &resolved_subjects.requested_role, by, &idem).await {
+                        return settings_persistence_failure("settings-iam", &error);
+                    }
+                }
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
@@ -780,13 +787,13 @@ pub(super) async fn api_settings_iam_user_assign(
     let person = crate::access_gate::signed_in_person(&state, &headers).await;
     if !effective_actor.is_empty()
         && (effective_actor.eq_ignore_ascii_case(subject_id) || person.is(subject_id))
-        && role == "Owner"
     {
+        // An Owner who lowers the own role cannot take it back, and could be the last one.
         return settings_json_response(
             StatusCode::FORBIDDEN,
             json!({
-                "error": "self_escalation_blocked",
-                "message": "Cannot self-assign the Owner role. Submit a permission request for another Owner to approve."
+                "error": "own_role_change_blocked",
+                "message": "You cannot change your own role. Ask another Owner."
             }),
         );
     }
@@ -796,8 +803,10 @@ pub(super) async fn api_settings_iam_user_assign(
     } else {
         effective_actor
     };
+    let names = super::part3e_channel_access::names_of(&state, subject_id, None).await;
     let record = json!({
         "subject_id": subject_id,
+        "names": names,
         "display_name": display_name,
         "principal_kind": kind,
         "role": role,
@@ -806,6 +815,7 @@ pub(super) async fn api_settings_iam_user_assign(
         "assigned_by": assigned_by,
         "assigned_by_name": person.name_for(assigned_by),
         "authority": "console_iam_assignment",
+        "effective": super::part3d_saved_roles::limits_a_person(kind, scope),
         "execution_authority": false,
         "direct_infra_mutation_blocked": true
     });
@@ -826,6 +836,7 @@ pub(super) async fn api_settings_iam_user_assign(
             .await
         {
             Ok(receipt) => {
+                state.db.reload_saved_roles().await;
                 return settings_json_response(
                     StatusCode::OK,
                     json!({

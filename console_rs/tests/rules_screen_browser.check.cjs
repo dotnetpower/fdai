@@ -48,7 +48,7 @@ function answer(world, path, q) {
   const page = (list) => list.slice(Number(q.get("offset") || 0), Number(q.get("offset") || 0) + Number(q.get("limit") || 50));
   const GOV = "/api/v1/governance/";
   switch (path) {
-    case `${GOV}rules/index`: return { scope: null, checked_at_ms: Date.now() - 60000, named_per_rule: 200, rules: world.rules, hits: world.hits, findings: [] };
+    case `${GOV}rules/index`: return { scope: null, checked_at_ms: Date.now() - 60000, named_per_rule: 200, rules: world.rules, hits: world.hits, findings: [], rechecks: world.rechecks || {} };
     case `${GOV}rules/reference`: return { columns: [], rows: REFERENCE };
     case `${GOV}rules/changes`: return { changes: world.changes, has_more: false, cursor: null };
     case `${GOV}exemptions`: return { exemptions: world.exemptions };
@@ -90,6 +90,11 @@ async function open(browser, origin, { query = "", world = estate(), locale = "k
         world.alerts = world.alerts.filter((a) => !body.alert_ids.includes(a.alert_id));
         return send(200, { acknowledged: true, acknowledged_count: body.alert_ids.length, already_handled_count: 0 });
       }
+      const asked = path.match(/rules\/(.+)\/request-verify$/)?.[1];
+      if (asked) {
+        (world.rechecks ||= {})[asked] = { state: "waiting", requested_at: new Date().toISOString() };
+        return send(200, { persisted: true, data: { recheck: world.rechecks[asked] } });
+      }
       if (path.endsWith("/exemptions")) world.exemptions.push({ ...body, status: "active" });
       return send(200, { data: { persisted: true } });
     }
@@ -97,7 +102,9 @@ async function open(browser, origin, { query = "", world = estate(), locale = "k
     const end = path.split("/").pop();
     if (gates[end]) await gates[end];
     if (world.broken.has(end)) return send(503, { error: "test" });
-    const data = answer(world, path, url.searchParams);
+    const followed = path.match(/rules\/(.+)\/request-verify$/)?.[1];
+    if (followed && world.answers?.length) Object.assign(world.rechecks[followed], world.answers.shift()(world));
+    const data = followed ? { recheck: world.rechecks?.[followed] || null } : answer(world, path, url.searchParams);
     return data ? send(200, { data: { measurement_status: "measured", ...data } }) : send(503, { error: "test" });
   });
   await page.goto(`${origin}/governance/rules${query}`, { waitUntil: "commit" });
@@ -238,6 +245,38 @@ const SCENARIOS = {
     const [saved] = page.world.exemptions;
     assert.deepEqual([saved.rule_id, saved.subscription_id, saved.target_node_id, saved.rationale], ["sub-shield.ap-02", "scope-1", vault(1).id, "점검 기간 동안 그대로 둡니다"]);
     await until(async () => /1개/.test(await row(page, "sub-shield.ap-02").innerText()));
+  },
+  async "checking again waits for the answer and then shows the new result"(browser, origin) {
+    for (const [locale, waits, still, unread, gone] of [
+      ["ko-KR", "Azure에서 다시 읽고 있습니다", "아직 1곳에 문제가 있습니다", "Azure를 새로 읽지 못해", "문제가 없습니다"],
+      ["en-US", "Reading from Azure again", "still there in 1 place.", "Azure could not be read", "There is no problem"],
+    ]) {
+      const world = estate(), answered_at = new Date().toISOString(), id = "secret-store.evil";
+      const page = await open(browser, origin, { query: `?tab=todo&item=${id}&lang=${locale.slice(0, 2)}`, world, locale });
+      const check = page.locator('#rx [data-job="verify"]');
+      world.answers = [() => ({}), () => ({ state: "checked", answered_at, violated: 1, compliant: 3, undecided: 0, settings_not_read: 0 })];
+      await check.click();
+      await has(page, waits);
+      await has(page, still);
+      // Without a new read there is no result, and the problem stays in the list.
+      world.answers = [() => ({ state: "not_checked", reason: "azure_not_read", answered_at })];
+      await check.click();
+      await has(page, unread);
+      assert.equal(await row(page, id).count() > 0, true);
+      world.answers = [(w) => {
+        Object.assign(w.rules.find((r) => r.id === id), { violated: 0 });
+        delete w.hits[id];
+        return { state: "checked", answered_at, violated: 0, compliant: 4 };
+      }];
+      await check.click();
+      await page.waitForFunction((t) => document.body.innerText.includes(t), gone);
+      await until(async () => (await row(page, id).count()) === 0);
+      assert.deepEqual(page.errors, []);
+      // Somebody who opens the page during the check sees that it runs.
+      const other = estate();
+      other.rechecks = { [id]: { state: "waiting", requested_at: answered_at } };
+      await has(await open(browser, origin, { query: `?tab=todo&item=${id}&lang=${locale.slice(0, 2)}`, world: other, locale }), waits);
+    }
   },
   async "every rule can be looked up, and only rules with a check have a switch"(browser, origin) {
     const page = await open(browser, origin, { query: "?tab=rules" });

@@ -24,7 +24,7 @@ function load(lang) {
   const sandbox = {
     window: { FdaiParts: null, addEventListener() {} },
     document: { getElementById: () => null, querySelectorAll: () => [], addEventListener() {} },
-    opsTx: say, opsEnOf: label, opsAgeText: (sec) => `${Math.round(sec / 60)} min`, opsDebounce: (fn) => fn, opsArrowRows() {}, opsArrowTabs() {},
+    opsTx: say, opsEnOf: label, domEl: () => ({}), opsAgeText: (sec) => `${Math.round(sec / 60)} min`, opsDebounce: (fn) => fn, opsArrowRows() {}, opsArrowTabs() {},
     opsPlaceName: String, humanizeWorkflowSlug: String, hAct: String, hActor: String, hRes: String, hMode: String, opsRuleText: (v) => `Rule ${v}`, opsReasonText: (v) => `Reason ${v}`, opsRollbackText: () => null,
     formatEventClockWithDate: (ms) => new Date(ms).toISOString(), opsDrawerTools: () => null, liveTypeText: () => null, liveRefType: () => "", iconForResourceType: () => "", opsGpuDriverText: () => "",
     buildPanelItemUrl: (panel, id) => `/${panel}?item=${id}`, buildAuditSearchUrl: () => "/audit", matchesDeepLinkToken: (id, ids) => ids.includes(id), matchesSub: () => true,
@@ -118,6 +118,26 @@ test("a discussion without one opinion is a result and not a failure", () => {
   assert.equal(of("aborted").failed, true);
   assert.doesNotMatch(of("held").name, /signal\./);
   assert.equal(rows.at(-1).old, true, "old records come last");
+});
+
+test("an investigation tells its state, its reason and its answer", () => {
+  const task = (over) => ({ operator_tasks: [{ task_id: "t1", status: "running", resource: "vm-1", request_summary: "why", created_ms: NOW - 60000, started_ms: NOW - 50000, session_id: "investigation-t1", ...over }] });
+  const row = (over, side = KO) => side.rows("background-tasks", task(over))[0];
+  const running = KO.drawer(row({}));
+  assert.match(running.summary[0], /지금 조사하고 있습니다/);
+  assert.equal(running.next.links[0].label, "조사 취소");
+  assert.equal(KO.figures("background-tasks", { ...task({ status: "queued" }), deliberations: [] })[0].value, 1);
+  const lost = row({ status: "failed", reason: "process_lost", ended_ms: null });
+  assert.equal(lost.failed, true);
+  assert.match(KO.drawer(lost).summary[0], /다시 시작되어/);
+  assert.equal(KO.drawer(lost).next, null);
+  assert.equal(row({ status: "cancelled", reason: "cancelled_by_person" }).failed, false);
+  const done = row({ status: "succeeded", ended_ms: NOW, answer: "## A", evidence_count: 2 });
+  assert.equal(done.result, "답변 있음", "an answer without a first sentence is still an answer");
+  const panel = KO.drawer(done);
+  assert.equal(panel.sections[0].title, "답변");
+  assert.equal(panel.next.links[0].href, "/chat/sessions/investigation-t1");
+  for (const status of ["queued", "running", "succeeded", "failed", "timed_out", "cancelled"]) assert.doesNotMatch(row({ status }).state[0], /기록 없음/, status);
 });
 
 test("a stored automation is never shown as running", () => {

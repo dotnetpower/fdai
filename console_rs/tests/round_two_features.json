@@ -2145,7 +2145,8 @@
   "button | 에이전트 토론": "",
   "button | 이 화면 질문하기": "",
   "button | 전체": "",
-  "button | 조사 요청 초안 채팅 검토": "",
+  "button | 조사 시작": "",
+  "button | 조사 요청 초안 채팅 검토": "renamed: 조사 시작, which runs the investigation",
   "choice | Azure 구독 필터: 구독: 전체 연결 구독": "renamed: the first choice also says how many subscriptions there are",
   "column | 결과": "",
   "column | 담당 에이전트": "",
@@ -2176,7 +2177,8 @@
   "panel title | 다음 행동": "renamed: 지금 할 일",
   "panel title | 조회 전용 심층 조사 요청": "moved: the form below the list",
   "title | 백그라운드 작업 목록": "",
-  "title | 조회 전용 심층 조사 요청": ""
+  "title | 조사 시작": "",
+  "title | 조회 전용 심층 조사 요청": "renamed: 조사 시작"
  },
  "/operations/change-calendar": {
   "button | 긴급": "",

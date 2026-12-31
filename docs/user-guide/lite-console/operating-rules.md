@@ -14,7 +14,7 @@ to fix first. The vulnerability and baseline screens show the check results behi
 2. Select the first item in the red **Critical** group.
 3. Read **What to do** and **Be careful**. Settings that cannot be undone are named there.
 4. Fix the listed **Resources** in Azure.
-5. Select **Check again** to confirm the result.
+5. Select **Check again**. FDAI reads the resources from Azure again and shows the result here after a few minutes.
 
 ![One item to fix, opened](images/rules-item.en.webp)
 
@@ -115,7 +115,7 @@ Subscription Security Guard, and the Advisor security advice.
 | Situation | What to check |
 |-----------|---------------|
 | Thousands of rules look like too much | Look only at the **To fix** tab. The number of rules is not the number of tasks. |
-| You fixed an item, but it is still listed | Select **Check again** and wait for the next check. |
+| You fixed an item, but it is still listed | Select **Check again**. The answer says how many places still have the problem, or why FDAI could not check. |
 | The switch does not move | You need the Owner role. |
 | Many results are not judged | See in **Settings > Monitoring Scope** whether a log or a permission is missing. |
 

@@ -630,7 +630,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/governance/rules/{rule_id}/request-verify",
-            post(
+            get(api_governance_rule_recheck).post(
                 api_governance_rule_request_verify
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),

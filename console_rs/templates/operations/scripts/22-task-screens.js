@@ -33,6 +33,7 @@
     const taskPart = (s, name) => document.getElementById(s.box + name);
 
     function hydrateTaskScreen(panelId, data) {
+      if (panelId === "background-tasks") followBgInvestigations(data);
       const s = TASK_SCREENS[panelId];
       s.data = data;
       s.rows = s.read(data);
@@ -710,9 +711,10 @@
       insufficient_evidence: ["neutral", ["근거 부족", "Not enough evidence"], ["판단할 근거가 부족해 결론을 내지 않았습니다.", "There was not enough evidence for a conclusion."]],
     };
     const BG_STATES = {
+      queued: ["neutral", ["순서 대기", "In line"]], cancelled: ["neutral", ["취소됨", "Cancelled"]], timed_out: ["sec", ["시간 초과", "Out of time"]],
       running: ["sre", ["진행 중", "Running"]], completed: ["live", ["끝남", "Ended"]], partial: ["neutral", ["일부만 끝남", "Partly ended"]], held: ["neutral", ["결론 없이 끝남", "Ended without a conclusion"]], aborted: ["sec", ["중단됨", "Stopped"]], failed: ["sec", ["실패", "Failed"]],
     };
-    const bgState = (raw) => BG_STATES[{ succeeded: "completed", complete: "completed", error: "failed", cancelled: "aborted" }[raw] || raw] || ["neutral", ["상태 기록 없음", "State not recorded"]];
+    const bgState = (raw) => BG_STATES[{ succeeded: "completed", complete: "completed", error: "failed" }[raw] || raw] || ["neutral", ["상태 기록 없음", "State not recorded"]];
 
 
     function readBgDiscussion(r) {
@@ -748,32 +750,104 @@
       return row;
     }
 
+    /** Why an investigation has no answer, and what the person can do. */
+    const BG_REASONS = {
+      no_free_place: ["다른 조사가 많아 시작하지 못했습니다. 잠시 뒤 다시 요청하세요.", "It could not start because of other investigations. Ask again in a moment."],
+      chat_did_not_answer: ["답을 만들지 못했습니다. 질문을 조금 바꿔 다시 요청하세요.", "No answer could be made. Change the question a little and ask again."],
+      time_limit: ["10분 안에 끝내지 못했습니다. 질문의 범위를 좁혀 다시 요청하세요.", "It did not end within 10 minutes. Ask a narrower question."],
+      process_lost: ["조사 중에 콘솔이 다시 시작되어 결과가 없습니다. 다시 요청하세요.", "The Console restarted during the investigation, so there is no result. Ask again."],
+      cancelled_by_person: ["사람이 취소했습니다.", "A person cancelled it."],
+    };
+    const bgActive = (t) => t.status === "queued" || t.status === "running";
+    const bgFailedSay = () => opsTx("처리하지 못했습니다. 잠시 뒤 다시 시도하세요.", "That did not work. Try again in a moment.");
+
+    /** The answer of the chat, first as plain text and then with its headings and tables. */
+    function bgAnswerNode(answer) {
+      const node = domEl("div", { className: "agent-prose chat-md ed-prose bg-answer", attrs: { "data-i18n-skip": "" }, text: answer });
+      window.fdaiRenderAnswer?.(node, answer);
+      return node;
+    }
+
     function readBgInvestigation(t) {
       const [tone, state] = bgState(String(t.status || "").toLowerCase());
-      const seq = Number(t.linked_audit_seq) || 0;
+      const active = bgActive(t);
+      const why = BG_REASONS[t.reason] ? opsTx(...BG_REASONS[t.reason]) : "";
       const row = {
-        id: t.task_id, raw: t, group: "investigation", ms: taskMs(t.updated_at), tone, state, failed: tone === "sec", keys: [],
-        name: t.request_summary || t.result_summary || opsTx("심층 조사", "Investigation"), kind: opsTx("심층 조사", "Investigation"), agent: t.accountable_agent || "Mimir",
-        result: t.result_summary || opsTx("아직 없음", "Not yet"),
+        id: t.task_id, raw: t, group: "investigation", ms: t.ended_ms || t.started_ms || t.created_ms || 0, tone, state, failed: tone === "sec", keys: [],
+        name: t.request_summary || opsTx("심층 조사", "Investigation"), kind: [opsTx("심층 조사", "Investigation"), t.resource].filter(Boolean).join(" · "), agent: "Bragi",
+        result: t.result_summary || (t.answer ? opsTx("답변 있음", "Answered") : active ? opsTx("아직 없음", "Not yet") : opsTx("없음", "None")),
       };
-      row.find = `${t.request_summary} ${t.result_summary} ${t.accountable_agent}`;
-      row.open = (node) => window.FdaiParts.drawer.open({
+      row.find = `${t.request_summary} ${t.resource} ${t.result_summary}`;
+      const took = t.started_ms && t.ended_ms ? t.ended_ms - t.started_ms : 0;
+      const links = [
+        active ? { label: opsTx("조사 취소", "Cancel the investigation"), onClick: () => cancelBgInvestigation(row.id) } : null,
+        t.answer ? taskLink("command-deck-chat", opsTx("채팅에서 이어서 묻기", "Ask more in the chat"), `/chat/sessions/${encodeURIComponent(t.session_id)}`) : null,
+      ].filter(Boolean);
+      row.view = () => ({
         id: row.id,
         title: row.name,
         badge: { text: opsTx(...state), tone },
-        meta: row.kind,
-        summary: [t.result_summary || opsTx("아직 결과가 없습니다.", "There is no result yet."), opsTx("조사는 읽기만 하므로 리소스를 바꾸지 않습니다.", "An investigation only reads. It changes no resource.")],
+        meta: opsTx("심층 조사", "Investigation"),
+        summary: [
+          t.status === "queued" ? opsTx("앞선 조사가 끝나기를 기다립니다.", "It waits for other investigations to end.")
+            : t.status === "running" ? opsTx("지금 조사하고 있습니다. 이 화면을 떠나도 계속합니다.", "It is running now and goes on when you leave this screen.")
+              : t.answer && t.measurement_status === "not-measured" ? opsTx("조사를 마쳤지만 실제 자료로 확인한 답이 아닙니다.", "The investigation is done, but the answer was not checked against real data.")
+              : t.answer ? opsTx("조사를 마쳤습니다. 아래에서 답변을 읽을 수 있습니다.", "The investigation is done. The answer is below.") : why || opsTx("결과가 없습니다.", "There is no result."),
+          opsTx("조사는 읽기만 하므로 리소스를 바꾸지 않습니다.", "An investigation only reads. It changes no resource."),
+        ],
         facts: [
-          [opsTx("담당 에이전트", "Agent"), opsTx(hActor(row.agent), opsEnOf(hActor(row.agent)))],
-          [opsTx("마지막 변화", "Last change"), taskWhen(row.ms)],
-          (t.evidence_refs || []).length ? [opsTx("근거", "Evidence"), opsTx(`${t.evidence_refs.length}건`, String(t.evidence_refs.length))] : null,
+          [opsTx("대상", "Target"), t.resource],
+          [opsTx("요청 시각", "Asked at"), taskWhen(t.created_ms)],
+          t.ended_ms ? [opsTx("끝난 시각", "Ended at"), taskWhen(t.ended_ms)] : null,
+          took >= 1000 ? [opsTx("걸린 시간", "Time taken"), jobTook(took)] : null,
+          t.evidence_count ? [opsTx("근거", "Evidence"), opsTx(`${t.evidence_count}건`, String(t.evidence_count))] : null,
         ].filter(Boolean),
-        sections: [opsDrawerTools(t, row.kind, row.name, row.id)],
-        next: seq && !taskOff("audit") ? { links: [{ label: opsTx("연결된 운영 이력 보기", "Open the linked audit record"), href: buildPanelItemUrl("audit", `audit:${seq}`) }] } : null,
+        sections: [
+          t.answer ? { title: opsTx("답변", "Answer"), node: bgAnswerNode(t.answer) } : null,
+          opsDrawerTools(t, row.kind, row.name, row.id),
+        ].filter(Boolean),
+        next: links.length ? { links } : null,
         refs: [[opsTx("작업 번호", "Task ID"), row.id]],
         context: { source_domain: "operations", source_panel: "background-tasks", entity_kind: "workflow", entity_id: row.id },
+      });
+      row.open = (node) => window.FdaiParts.drawer.open({
+        ...row.view(),
+        // The open details follow the investigation until it ends.
+        again: async () => {
+          const now = TASK_SCREENS["background-tasks"].rows?.find?.((one) => one.id === row.id);
+          return now?.view ? now.view() : null;
+        },
       }, node);
       return row;
+    }
+
+    async function bgSend(path, body) {
+      const res = await fetch(`/api/v1/operations/background-tasks${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      return { ok: res.ok, status: res.status, answer: await res.json().catch(() => ({})) };
+    }
+
+    async function bgReadNow() {
+      await probeActivePanelApi("background-tasks", { force: true, fresh: true, fromPulse: true });
+      await window.FdaiParts.drawer.freshen();
+    }
+
+    /** Reads the list again every few seconds while an investigation of this person goes on. */
+    let bgTimer = 0;
+    function followBgInvestigations(data) {
+      if (bgTimer || !(data.operator_tasks || []).some(bgActive)) return;
+      bgTimer = window.setTimeout(async () => {
+        bgTimer = 0;
+        if (activePanelId() !== "background-tasks") return;
+        if (!document.hidden) await bgReadNow();
+        followBgInvestigations(TASK_SCREENS["background-tasks"].data || {});
+      }, 4000);
+    }
+
+    async function cancelBgInvestigation(id) {
+      const sent = await bgSend(`/${encodeURIComponent(id)}/cancel`, {});
+      showToast(sent.ok ? opsTx("조사를 취소했습니다.", "The investigation is cancelled.")
+        : sent.status === 409 ? opsTx("이미 끝난 조사입니다.", "The investigation has already ended.") : bgFailedSay());
+      await bgReadNow();
     }
 
     /** The progress ledger belongs to the earlier version. Today the resource list is a regular job. */
@@ -815,7 +889,7 @@
         .concat((d.inventory_progress_runs || []).map(readBgInventory)),
       inChip: (row, chip) => chip === "all" || (chip === "failed" ? row.failed : row.group === chip),
       noneIn: (chip) => ({
-        investigation: opsTx("조사를 뒤에서 실행하는 기능이 아직 없어 기록이 없습니다.", "Nothing runs investigations in the background yet, so there is no record."),
+        investigation: opsTx("요청한 조사가 없습니다. 아래에서 새 조사를 시작할 수 있습니다.", "You asked for no investigation yet. You can start one below."),
         failed: opsTx("실패하거나 중단된 작업이 없습니다.", "No work failed or was stopped."),
       })[chip] || "",
       note: (d) => (d.deliberations === null ? opsTx("에이전트 토론을 읽지 못했습니다. 아래 목록이 전부가 아닙니다.", "The agent discussions could not be read. The list is not complete.") : ""),
@@ -824,7 +898,7 @@
         const now = Date.now();
         const talks = rows.filter((row) => row.group === "discussion");
         const read = Boolean(d) && d.deliberations !== null;
-        const running = rows.filter((row) => row.raw.status === "running" && !row.old).length;
+        const running = rows.filter((row) => /^(?:running|queued)$/.test(row.raw.status) && !row.old).length;
         const recent = talks.filter((row) => now - row.ms < 7 * 86400000);
         const failed = rows.filter((row) => row.failed && !row.old).length;
         const one = opsTx("건", "");
@@ -1130,12 +1204,17 @@
     }));
     opsArrowTabs(document.getElementById("wfViewTabs"));
 
-    /** The form prepares a question for the chat. Nothing registers or runs an investigation. */
-    document.getElementById("bgCreateForm")?.addEventListener("submit", (ev) => {
+    /** Starts an investigation that goes on without this screen. */
+    const BG_REFUSALS = {
+      investigation_only_reads: ["조사는 읽기만 합니다. 바꾸는 작업은 채팅에서 요청하세요.", "An investigation only reads. Ask for a change in the chat."],
+      too_many_investigations: ["조사 3건이 진행 중입니다. 하나가 끝나거나 취소한 뒤 다시 요청하세요.", "Three of your investigations are running. Wait for one to end or cancel one."],
+    };
+    document.getElementById("bgCreateForm")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const ask = document.getElementById("bgPromptInput");
       const target = document.getElementById("bgResourceInput");
       const said = document.getElementById("bgFormFeedback");
+      const button = document.getElementById("bgCreateSubmitBtn");
       const tell = (text) => { if (said) { said.textContent = text; said.hidden = false; } };
       const what = (ask?.value || "").trim();
       const where = (target?.value || "").trim();
@@ -1144,10 +1223,24 @@
         (where ? ask : target)?.focus();
         return;
       }
-      const prompt = opsTx(`대상 ${where}: ${what}. 조회 전용 조사 요청 초안을 검토해 줘. 백그라운드 작업 등록이나 리소스 변경은 하지 마.`, `Target ${where}: ${what}. Review this draft of a read-only investigation. Do not register background work or change a resource.`);
-      if (!openChatWithPrompt(prompt)) return;
-      opsPushActivity("bg_investigation_draft", `${where}: ${what.slice(0, 60)}`);
-      tell(opsTx("채팅에 초안을 넣었습니다. 아직 아무것도 실행하지 않았습니다.", "The draft is in the chat. Nothing has been run."));
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const sent = await bgSend("", { resource: where, question: what, lang: opsTx("ko", "en") });
+        if (!sent.ok) {
+          const known = BG_REFUSALS[sent.answer.error];
+          tell(known ? opsTx(...known) : sent.status === 401 || sent.status === 403 ? opsTx("이 계정으로는 조사를 시작할 수 없습니다. 참여자 이상의 역할이 필요합니다.", "This account cannot start an investigation. It needs the Contributor role or higher.") : bgFailedSay());
+          return;
+        }
+        ask.value = "";
+        opsPushActivity("bg_investigation_started", `${where}: ${what.slice(0, 60)}`);
+        tell(opsTx("조사를 시작했습니다. 이 화면을 떠나도 계속되고, 결과는 위 목록에 남습니다.", "The investigation has started. It goes on when you leave, and the result stays in the list above."));
+        await bgReadNow();
+      } catch (_e) {
+        tell(bgFailedSay());
+      } finally {
+        button.disabled = false;
+      }
     });
 
     function startTaskScreens() {

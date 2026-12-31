@@ -7,7 +7,7 @@
 #![deny(clippy::all)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{atomic::{AtomicI64, Ordering}, Mutex, PoisonError};
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     REQ_INSTALLER_APP_ID, REQ_INSTALLER_RESOURCE, REQ_REPLACED_BEFORE_READ,
@@ -291,7 +291,8 @@ const JUDGED_START_GRACE_MS: i64 = 10 * 60 * 1_000;
 
 /// Subscription -> wall-clock time of the last direct read whose events the controls judged.
 static JUDGED_SUBSCRIPTIONS: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
-static JUDGING_SINCE_MS: OnceLock<i64> = OnceLock::new();
+/// Zero while the controls do not judge the Activity Log.
+static JUDGING_SINCE_MS: AtomicI64 = AtomicI64::new(0);
 
 fn remember_judged_subscriptions(read: &BTreeMap<String, DirectReadState>, wall_ms: i64) {
     let mut judged = JUDGED_SUBSCRIPTIONS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -302,9 +303,10 @@ fn remember_judged_subscriptions(read: &BTreeMap<String, DirectReadState>, wall_
     }
 }
 
-/// Starts the grace period; called when the lanes of this process start.
+/// Starts the grace period. Called when the process starts, and again when the lanes start, because the
+/// saved state can take a while to read.
 pub(crate) fn start_judging_activity(wall_ms: i64) {
-    let _ = JUDGING_SINCE_MS.set(wall_ms);
+    JUDGING_SINCE_MS.store(wall_ms, Ordering::Relaxed);
 }
 
 /// `true` while the mandatory controls judge the Activity Log of `subscription_id`. When their reads
@@ -316,7 +318,8 @@ pub(crate) fn controls_judge_subscription(subscription_id: &str) -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .get(&subscription_id.trim().to_ascii_lowercase())
         .copied();
-    is_judged_at(judged_at, JUDGING_SINCE_MS.get().copied(), current_unix_ms())
+    let since = Some(JUDGING_SINCE_MS.load(Ordering::Relaxed)).filter(|&at| at > 0);
+    is_judged_at(judged_at, since, current_unix_ms())
 }
 
 fn is_judged_at(judged_at_ms: Option<i64>, since_ms: Option<i64>, now_ms: i64) -> bool {

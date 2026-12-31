@@ -30,10 +30,10 @@
                 <div id="bgPager"></div>
               </div>
             </section>
-            <section class="fp-card" aria-label="조회 전용 조사 작업 요청">
-              <div class="fp-card-head"><h3>조회 전용 심층 조사 요청</h3></div>
+            <section class="fp-card" aria-label="조사 시작">
+              <div class="fp-card-head"><h3>조사 시작</h3></div>
               <div class="fp-card-body">
-                <p class="chg-note">조사할 내용을 적으면 채팅에서 초안을 함께 검토합니다. 조사를 뒤에서 실행하는 기능은 아직 없어 이 목록에는 등록되지 않습니다.</p>
+                <p class="chg-note">조사할 내용을 적으면 뒤에서 조사하고 결과를 위 목록에 남깁니다. 다른 화면으로 옮겨도 계속됩니다. 조사는 읽기만 하고, 요청한 사람만 결과를 볼 수 있습니다.</p>
                 <form id="bgCreateForm" class="bg-form" novalidate>
                   <label><span>대상 리소스</span>
                     <input type="text" class="cs-input" id="bgResourceInput" aria-label="백그라운드 조사 대상 리소스 입력" maxlength="120" placeholder="대상 리소스 이름" data-resource-autocomplete="1" required>
@@ -41,7 +41,7 @@
                   <label><span>조사 질의</span>
                     <textarea class="chat-textarea" id="bgPromptInput" aria-label="백그라운드 조사 질의 입력" rows="3" maxlength="500" placeholder="예: 최근 6시간 동안 파드가 다시 시작된 이유 조사" required></textarea>
                   </label>
-                  <button type="submit" class="cs-btn cs-btn-accent" id="bgCreateSubmitBtn" data-action-surface="chat">조사 요청 초안 채팅 검토</button>
+                  <button type="submit" class="cs-btn cs-btn-accent" id="bgCreateSubmitBtn" data-action-surface="none">조사 시작</button>
                   <p id="bgFormFeedback" class="chg-note" role="status" aria-live="polite" hidden></p>
                 </form>
               </div>

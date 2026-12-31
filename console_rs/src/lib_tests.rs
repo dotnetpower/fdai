@@ -514,6 +514,23 @@ async fn legacy_flat_panel_urls_redirect_308_to_canonical_domain_path_preserving
     }
 }
 
+/// Lite has no code security screen, but its rules screen checks an image or a repository again.
+#[tokio::test]
+async fn lite_screens_reach_the_addresses_that_they_borrow_from_other_screens() -> Result<(), Box<dyn std::error::Error>> {
+    let edition = stencil::StencilLayerInput { edition: Some("lite-observe-alert"), ..stencil::StencilLayerInput::default() };
+    let app = build_router(test_state().with_stencil(stencil::StencilPolicy::from_layers(stencil::StencilLayerInput::default(), edition)?));
+    for (uri, blocked) in [
+        ("/api/v1/operations/code-security/scans", false),
+        ("/api/v1/operations/code-security/scan-image", false),
+        ("/api/v1/operations/code-security/issues", true),
+        ("/api/v1/governance/ontology/relations/rights", false),
+    ] {
+        let answer = app.clone().oneshot(Request::builder().uri(uri).body(Body::empty())?).await?;
+        assert_eq!(answer.status() == StatusCode::FORBIDDEN, blocked, "{uri}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_injection(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -582,6 +599,12 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
     assert_eq!(api_resp.status(), StatusCode::FORBIDDEN);
     let api_body = String::from_utf8(api_resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(api_body.contains("stencil_panel_disabled"));
+
+    // Who holds which right belongs to every screen, also where the ontology screen is switched off.
+    for (uri, blocked) in [("/api/v1/governance/ontology/relations/rights", false), ("/api/v1/governance/ontology/relations", true)] {
+        let answer = app.clone().oneshot(Request::builder().uri(uri).body(Body::empty())?).await?;
+        assert_eq!(answer.status() == StatusCode::FORBIDDEN, blocked, "{uri}");
+    }
 
     // /api/v1/meta reflects filtered enabled_panels count
     let meta_req = Request::builder().uri("/api/v1/meta").body(Body::empty())?;

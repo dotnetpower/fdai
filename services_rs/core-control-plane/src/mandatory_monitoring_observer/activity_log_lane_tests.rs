@@ -391,3 +391,14 @@ fn signatures_yield_only_while_the_controls_really_read() {
     assert!(!judged.contains_key("judged-failed") && !judged.contains_key("judged-truncated"));
     assert!(controls_judge_subscription("JUDGED-Complete"));
 }
+
+/// The log observer reads the last half hour right after a start. Its signatures reported every role of
+/// that time as an administrator role, because the controls first waited for their saved state.
+#[tokio::test]
+async fn the_controls_count_as_judging_from_the_start_and_not_after_the_saved_state() {
+    // Nothing waits here, so the work in the background has not begun yet.
+    observer(&Arc::new(ArmSource::default()), &["sub-1"], true).spawn_background_lanes_if_enabled();
+    let is_judged = controls_judge_subscription("not-read-yet");
+    JUDGING_SINCE_MS.store(0, Ordering::Relaxed);
+    assert!(is_judged);
+}

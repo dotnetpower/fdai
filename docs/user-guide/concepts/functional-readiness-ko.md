@@ -2,7 +2,7 @@
 title: FDAI 기능 준비 상태 평가
 description: 제품 기능 52개가 지금 하는 일, 실행을 확인한 곳, 남은 일을 정리합니다.
 translation_of: functional-readiness.md
-translation_source_sha: b9c5cd1be14aabcf3bd7576e38b3c9d2f031462c
+translation_source_sha: 508551d2ab9eddd168317c55b660d5dfe5cf2aa0
 translation_revised: 2026-12-31
 ---
 
@@ -108,7 +108,7 @@ translation_revised: 2026-12-31
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
 | <span id="f09-1">F09.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 채팅이 저장한 데이터로 답하고, 출처를 밝히고, 변경 양식을 준비합니다. [`turn_record.rs`](../../../console_rs/src/domains/chat/turn_record.rs) | 로컬, 2026-12-27 | 배포한 Console과 채팅 보존 기간. |
-| <span id="f09-2">F09.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 에이전트가 발견 항목을 백그라운드에서 논의하고, 사람이 참여할 수 있습니다. [`background_tasks.rs`](../../../console_rs/src/repos/operations/background_tasks.rs) | 테스트에서만 | 백그라운드 작업 목록이 읽는 테이블을 채우는 코드가 없습니다. |
+| <span id="f09-2">F09.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 에이전트가 발견 항목을 백그라운드에서 논의하고, 사람이 참여할 수 있습니다. 사람이 조사를 시작하면 뒤에서 실행하고 답을 목록에 남깁니다. [`background_tasks.rs`](../../../console_rs/src/repos/operations/background_tasks.rs) | 테스트에서만 | 콘솔이 다시 시작되면 진행 중이던 조사가 끝납니다. |
 | <span id="f09-3">F09.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 경보가 Console, webhook, Slack, Teams, 메일로 갑니다. 반복은 묶습니다. 승인을 기다리는 실제 변경을 알리고, 요청이 끝나기 전에 한 번 더 알립니다. [`operational_alert_dispatcher.rs`](../../../services_rs/core-control-plane/src/operational_alert_dispatcher.rs) | 배포에서 보낸 테스트 메일, 2026년 12월 | 배포에서 받는 사람에게 도착한 경보. 당직 일정이 없습니다. |
 | <span id="f09-4">F09.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 스튜어드가 에이전트를 인계하고, 채팅은 그 사람에게 남습니다. [`part1_pantheonagentmeta.rs`](../../../console_rs/src/domains/agents/part1_pantheonagentmeta.rs) | 배포에서 확인하지 않음 | 다음 사람을 위한 열린 작업 요약. |
 
@@ -118,7 +118,7 @@ translation_revised: 2026-12-31
 |---|---|---|---|---|
 | <span id="f10-1">F10.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Console이 스캔본을 포함한 문서를 읽고 텍스트와 버전을 저장합니다. [`document_upload_parser.rs`](../../../console_rs/src/repos/governance/document_upload_parser.rs) | 로컬 | 배포에서 업로드부터 삭제까지. |
 | <span id="f10-2">F10.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 검색이 저장한 텍스트를 찾고 출처와 버전을 보여 줍니다. [`catalog_documents.rs`](../../../console_rs/src/repos/governance/catalog_documents.rs) | 로컬 | 검색은 의미가 아니라 단어를 비교합니다. 측정한 품질이 없습니다. |
-| <span id="f10-3">F10.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 사람이 규칙을 켜고 끄며, 후보를 등록하고, 두 번째 사람이 확인한 뒤 활성화합니다. [`rule.rs`](../../../crates/core/fdai-agents/src/rule.rs) | 로컬 | 예외에는 한 사람만 필요합니다. 규칙 검증 요청을 읽는 것이 없습니다. |
+| <span id="f10-3">F10.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 사람이 규칙을 켜고 끄며, 후보를 등록하고, 두 번째 사람이 확인한 뒤 활성화하고, 고친 뒤 규칙을 다시 확인하게 합니다. [`rule.rs`](../../../crates/core/fdai-agents/src/rule.rs) | 로컬 | 예외에는 한 사람만 필요합니다. |
 | <span id="f10-4">F10.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 문서가 원인과 규칙의 초안이 되며, 사람이 처리할 때까지 비활성입니다. [`document_causal_distiller.rs`](../../../console_rs/src/repos/governance/document_causal_distiller.rs) | 로컬 | 초안을 사실과 비교하는 검사와 출처의 철회. |
 
 ## F11. 평가 및 학습과 실제 적용 전환
@@ -133,9 +133,9 @@ translation_revised: 2026-12-31
 
 | 기능 | 상태 | 되는 일과 근거 | 실행을 본 곳 | 남은 일 |
 |---|---|---|---|---|
-| <span id="f12-1">F12.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Entra 로그인, 역할 네 개, 다른 사람의 승인. [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) | Azure, 2026-12-25의 승인 왕복 | Console이 기록한 역할은 효과가 없습니다. AKS에는 브라우저 로그인이 없습니다. |
+| <span id="f12-1">F12.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Entra 로그인, 역할 네 개, 다른 사람의 승인. [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) | Azure, 2026-12-25의 승인 왕복 | Console에 저장한 역할은 사람의 권한을 낮추지만 높이지는 못합니다. AKS에는 브라우저 로그인이 없습니다. |
 | <span id="f12-2">F12.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 위험 표, 비상 정지, 읽기 전용 정책이 모든 변경 전에 결정합니다. [`risk.rs`](../../../crates/core/fdai-agents/src/risk.rs) | 테스트에서만 | 배포에서 측정한 비상 정지 테스트. |
-| <span id="f12-3">F12.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 결정과 변경이 해시 체인을 이룹니다. Saga가 매시간 다시 계산해, 바뀌거나 지워진 기록을 알립니다. 사례에는 보존 기간과 법적 보존이 있습니다. [`saga.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/saga.rs) | Azure | 모든 서비스가 데이터베이스 계정 하나를 씁니다. 가장 오래된 기록이 지워진 것은 알리지 않습니다. |
+| <span id="f12-3">F12.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 결정과 변경이 해시 체인을 이룹니다. Saga가 매시간 다시 계산해, 바뀌거나 지워진 기록을 알립니다. 사례에는 보존 기간과 법적 보존이 있습니다. [`saga.rs`](../../../services_rs/core-control-plane/src/agent_runtime/agents/saga.rs) | Azure | 모든 서비스가 데이터베이스 계정 하나를 쓰므로, 그 계정이 있으면 Saga가 기억하는 값도 바꿀 수 있습니다. |
 | <span id="f12-4">F12.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Core가 자신과 에이전트를 확인하고, 실패한 이벤트를 다시 시도합니다. [`startup_readiness.rs`](../../../services_rs/core-control-plane/src/startup_readiness.rs) | Azure | 데이터베이스가 없어도 `/readyz`가 응답합니다. 합성 점검이 실패해도 경보가 없습니다. |
 
 ## F13. 근거 조회 및 보고서
@@ -152,7 +152,7 @@ translation_revised: 2026-12-31
 |---|---|---|---|---|
 | <span id="f14-1">F14.1</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 마법사와 스크립트가 Container Apps나 AKS에, 프라이빗 네트워크에도 FDAI를 설치합니다. [`deploy-console-azure.sh`](../../../scripts/deployment/azure/deploy-console-azure.sh) | Azure, 2026-12-27의 프라이빗 설치 | AKS의 자체 로그인과, FDAI 개발자가 아닌 사람의 설치. |
 | <span id="f14-2">F14.2</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 릴리스가 설치를 업데이트하고, 실패하면 이전 이미지로 돌아갑니다. [`update-console-azure.sh`](../../../scripts/deployment/azure/update-console-azure.sh) | Azure, 2026년 12월 | 인터넷이 없는 설치를 위한 패키지를 만들거나 설치할 수 없습니다. |
-| <span id="f14-3">F14.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Console이 설정마다 출처를 보여 주고 Owner가 바꿉니다. [`runtime-settings-catalog.json`](../../../config/runtime-settings-catalog.json) | 로컬 | 배포에서 에디션 변경. 저장한 역할은 효과가 없습니다. |
+| <span id="f14-3">F14.3</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | Console이 설정마다 출처를 보여 주고 Owner가 바꿉니다. [`runtime-settings-catalog.json`](../../../config/runtime-settings-catalog.json) | 로컬 | 배포에서 에디션 변경. |
 | <span id="f14-4">F14.4</span> | <span class="fdai-readiness-badge" data-readiness="partial">Partial</span> | 다른 도구가 MCP와 A2A로 FDAI를 읽으며, 도구 설명은 고정됩니다. [`mod.rs`](../../../console_rs/src/domains/agent_gateway/mod.rs) | 테스트에서만 | 추가 기능 패키지 네 개는 빈 껍데기입니다. 확장을 설치하는 기능이 없습니다. |
 
 ## F15. 코드 보안

@@ -60,13 +60,13 @@ The panel list is in `console_rs/src/domains/operations/part1_panel_ids.rs`.
 | `gpu` | GPU machines and their drivers |
 | `workflow-apps`, `processes` | `workflow_definition`, `process_runtime`, `process_event` |
 | `scheduler-runs` | `scheduled_task`, `schedule_dispatch_run` |
-| `background-tasks` | `operator_background_task_projection`, inventory runs |
+| `background-tasks` | Investigations in `state_kv`, agent discussions, inventory runs |
 | `change-requests`, `change-calendar` | `change_request`, `change_window` (`console_rs/src/domains/changes.rs`) |
 
 A panel with an empty record shows that nothing was measured. It doesn't show zero as a result.
 
 No Rust service writes `process_runtime`, `process_event`, `schedule_dispatch_run`,
-`operator_background_task_projection`, `change_request`, or `change_window`. In a new installation, the parts of the
+`change_request`, or `change_window`. In a new installation, the parts of the
 panels that read them stay empty.
 
 ### Operations task view

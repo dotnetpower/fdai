@@ -75,7 +75,7 @@ pub(crate) struct ExpiryRead {
     pub unread_lists: BTreeSet<(&'static str, String)>,
 }
 
-fn text(row: &Value, key: &str) -> String {
+pub(crate) fn text(row: &Value, key: &str) -> String {
     row[key].as_str().unwrap_or_default().trim().to_string()
 }
 
@@ -170,11 +170,11 @@ fn stage(ending: &Ending, now: i64) -> Option<Stage> {
     }
 }
 
-fn scope_of(subscription_id: &str) -> String {
+pub(crate) fn scope_of(subscription_id: &str) -> String {
     format!("scope-{}", short_digest(subscription_id))
 }
 
-fn short_digest(text: &str) -> String {
+pub(crate) fn short_digest(text: &str) -> String {
     sha256_prefixed_hex(text.as_bytes())[7..23].to_string()
 }
 
@@ -239,7 +239,7 @@ fn is_over(reads: &[ExpiryRead], evidence_digest: &str) -> bool {
 }
 
 /// All rows of a Resource Graph query, and whether nothing is missing.
-async fn graph(subscription_id: &str, query: &str, token: &str) -> Result<(Vec<Value>, bool), String> {
+pub(crate) async fn graph(subscription_id: &str, query: &str, token: &str) -> Result<(Vec<Value>, bool), String> {
     let url = format!("{ARM_BASE_URL}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
     let (mut rows, mut options) = (Vec::new(), json!({"resultFormat": "objectArray", "$top": 1000}));
     for _ in 0..MAX_GRAPH_PAGES {
@@ -255,7 +255,7 @@ async fn graph(subscription_id: &str, query: &str, token: &str) -> Result<(Vec<V
 }
 
 /// The rows of the resource groups that the operator chose. Nothing chosen means every group.
-fn in_scope(rows: Vec<Value>, groups: &[String]) -> Vec<Value> {
+pub(crate) fn in_scope(rows: Vec<Value>, groups: &[String]) -> Vec<Value> {
     let is_chosen = |row: &Value| groups.is_empty() || groups.iter().any(|group| group.eq_ignore_ascii_case(&text(row, "resourceGroup")));
     rows.into_iter().filter(is_chosen).collect()
 }

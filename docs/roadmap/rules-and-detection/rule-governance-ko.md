@@ -1,8 +1,8 @@
 ---
 title: 규칙 거버넌스(Rule Governance)
 translation_of: rule-governance.md
-translation_source_sha: 9f72e7f627c4da27f50b67e412c3e7b7c6e17dfe
-translation_revised: 2026-12-29
+translation_source_sha: 7010cb12a9366c46808a5f4ff5c0adbb68fa635a
+translation_revised: 2026-12-31
 ---
 
 # 규칙 거버넌스(Rule 거버넌스)
@@ -195,6 +195,19 @@ compare-and-set을 사용합니다. 서버는 충돌을 반환하며 권한을 �
 성공한 각 세대는 직전 세대를 rollback 대상으로 저장합니다. Rollback도 감사되고 승인에
 연결된 포인터 전이입니다. 실행 중인 결정은 사용한 세대를 고정하므로 이후 활성화가 결정 도중
 Rule 신원이나 의미를 변경할 수 없습니다.
+
+### 규칙 다시 확인
+
+정기 점검은 저장된 인벤토리를 판단합니다. 그중 blob 보호나 감사처럼 Azure Resource Graph가 알려 주지 않는 설정은
+한 시간에 한 번만 읽습니다. 그래서 문제를 고친 사람은 그 규칙을 다시 확인해 달라고 요청할 수 있습니다. Core는 문제가
+있는 리소스의 설정과 전체 인벤토리를 Azure에서 바로 읽고, 규칙을 판단한 뒤, 요청에 대한 답을 저장합니다
+([`rule_recheck.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/rule_recheck.rs)). 규칙 화면은
+답을 기다렸다가 아직 문제가 있는 곳의 수를 보여 줍니다.
+
+- Azure를 읽지 못했거나 규칙을 검사하지 못했으면 그렇다고 답하고 결과를 말하지 않습니다.
+- Azure가 어떤 설정의 새 값을 주지 않으면 전에 읽은 값으로 판단하고, 몇 곳이 그런지 답에 적습니다.
+- 답을 기다리는 동안 다시 요청해도 두 번 읽지 않습니다. 10분 동안 답이 없으면 다시 요청할 수 있습니다.
+- 이 요청은 Azure의 어떤 것도 바꾸지 않습니다.
 
 ## 커스텀 규칙과 우선순위
 

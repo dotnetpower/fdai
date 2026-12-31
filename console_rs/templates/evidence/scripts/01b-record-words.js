@@ -58,6 +58,7 @@
       no_rule_matches_resource_and_signal_type: ["이 리소스와 신호에 맞는 규칙이 없음", "No rule fits this resource and signal"],
       its_content_does_not_match_its_hash: ["기록 내용이 저장할 때 남긴 확인 값과 다름", "The record does not match the check value stored with it"],
       the_newest_entry_of_the_last_check_is_missing: ["지난 점검 때 있던 기록이 지금은 없음", "A record of the last check is missing now"],
+      the_oldest_entries_of_the_last_check_are_missing: ["지난 점검 때 있던 오래된 기록이 지금은 없음", "Old records of the last check are missing now"],
       a_repeated_signal_has_no_action: ["반복되는 신호에 정해진 조치가 없음", "A repeated signal has no action"],
       approval_expired: ["승인 기한이 지남", "The approval time ran out"]
     };
@@ -285,6 +286,9 @@
         });
         var gone = String(e.title || "").match(/^Audit entry (\d+) was removed after it was written$/i);
         if (gone) return words(evTx("감사 기록 #" + gone[1] + " 삭제 의심", "Audit record #" + gone[1] + " may have been removed"), evTx("지난 점검 때 있던 감사 기록 #" + gone[1] + "이 지금은 없습니다.", "Audit record #" + gone[1] + " existed at the last check and is missing now."), handed ? evTx("담당자에게 전달", "Handed to a person") : evTx("확인 필요", "Needs a check"), "sec", {
+          next: evTx("백업에서 빠진 기록을 찾고, 누가 데이터베이스에서 지웠는지 확인하세요.", "Look for the missing records in a backup, and find out who removed them from the database.")
+        });
+        if (e.title === "The oldest audit entries were removed after they were written") return words(evTx("오래된 감사 기록 삭제 의심", "Old audit records may have been removed"), evTx("지난 점검 때 있던 오래된 감사 기록이 지금은 없습니다.", "Old audit records existed at the last check and are missing now."), handed ? evTx("담당자에게 전달", "Handed to a person") : evTx("확인 필요", "Needs a check"), "sec", {
           next: evTx("백업에서 빠진 기록을 찾고, 누가 데이터베이스에서 지웠는지 확인하세요.", "Look for the missing records in a backup, and find out who removed them from the database.")
         });
         if (agent) {

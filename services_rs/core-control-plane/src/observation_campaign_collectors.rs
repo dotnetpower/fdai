@@ -226,6 +226,9 @@ impl ObservationCampaignCollectorsState {
         let ends =
             crate::observation_campaign_expiry::read_when_due(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), now_secs).await;
         let mut ends_stored = ends.is_empty();
+        let capacity =
+            crate::observation_campaign_capacity::read_when_due(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), now_secs).await;
+        let mut capacity_stored = capacity.is_empty();
 
         let sh_impacted = crate::observation_campaign_service_health::impacted::read_impacted_resources(
             &sh_reads,
@@ -346,6 +349,10 @@ impl ObservationCampaignCollectorsState {
                 let ending = crate::observation_campaign_expiry::apply_expiry(&mut client, &ends, now_secs, &now_iso).await;
                 ends_stored |= ending.is_ok();
                 tell_chat_apps(&mut client, "expiry", ending, "renew_it_and_check_who_uses_it").await;
+                // fdai-ignore: fdai-ql/hot-causal-zero-shot-sqli reason=every value of the statements behind this call is a quoted literal
+                let full = crate::observation_campaign_capacity::apply_capacity(&mut client, &capacity, &now_iso).await;
+                capacity_stored |= full.is_ok();
+                tell_chat_apps(&mut client, "capacity", full, "raise_the_limit_or_free_some").await;
                 if let Some(read) = &net_read {
                     let open = crate::observation_campaign_network::apply_network(&mut client, read, &now_iso).await;
                     tell_chat_apps(&mut client, "network-config", open, "limit_the_rule_to_known_addresses_or_remove_it").await;
@@ -363,6 +370,9 @@ impl ObservationCampaignCollectorsState {
         }
         if !ends_stored {
             crate::observation_campaign_expiry::read_again();
+        }
+        if !capacity_stored {
+            crate::observation_campaign_capacity::read_again();
         }
         if !service_health_tracked && !sh_reads.is_empty() {
             mark_service_health_degraded(&mut outcomes, "state_store_unavailable");

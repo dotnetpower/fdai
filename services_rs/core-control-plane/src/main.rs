@@ -118,6 +118,7 @@ async fn main() {
     }
     // Workers read their configuration when they start, so load the saved settings first.
     fdai_http_runtime::runtime_settings_store::load_and_watch_from_env().await;
+    fdai_http_runtime::access_limits::load_and_watch_from_env().await;
     if args.iter().any(|a| a == "--sync-inventory-once") {
         use fdai_core_control_plane::azure_inventory_observer::{AzureInventoryObserverState, CycleOutcome};
         let observer = AzureInventoryObserverState::from_env();
@@ -161,6 +162,7 @@ async fn main() {
         fdai_core_control_plane::pantheon_control_loop::PantheonControlLoopState::from_env()
             .with_discovery_progress(observer_state.discovery_progress());
     pantheon_state.spawn_pantheon_agents();
+    pantheon_state.spawn_rule_recheck(observer_state.clone());
     let deliberation_state =
         fdai_core_control_plane::pantheon_deliberation::PantheonDeliberationState::from_env();
     deliberation_state.spawn_background_loop();

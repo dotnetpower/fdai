@@ -5,7 +5,7 @@
 //!
 //! Converges high-signal events from all FDAI observation, distillation, and analysis layers
 //! (`two_layer_rca`, `preventive_guard_gap`, `unauthorized_change`, `service_health_outage`,
-//! `cost_anomaly_spike`, `backup_job_failure`, `credential_expiring`, `nsg_risky_port`, `log_error_burst`,
+//! `cost_anomaly_spike`, `backup_job_failure`, `credential_expiring`, `capacity_running_out`, `nsg_risky_port`, `log_error_burst`,
 //! `k8s_workload_anomaly`, `realtime_ingress`) into one fail-safe pipeline:
 //! 1. State-delta & escalation gate (0s first/escalation emit, 300s identical-repeat coalescing).
 //! 2. Durable PostgreSQL feed (`state_kv` `runtime:operational-alert:*`) + `pg_notify('fdai_operational_alerts', ...)`.

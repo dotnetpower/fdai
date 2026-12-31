@@ -2,8 +2,8 @@
 title: 영구 Background Task Session
 translation_of: background-task-sessions.md
 translation_source: docs/roadmap/interfaces/background-task-sessions.md
-translation_source_sha: 72fc2085e08faa770b59ba0f140058698b4427c0
-translation_revised: 2026-10-15
+translation_source_sha: 6603498b1e174285016ad059951e332d4b0c7bd6
+translation_revised: 2026-12-31
 ---
 
 # 영구 Background 작업 세션
@@ -17,10 +17,24 @@ translation_revised: 2026-10-15
 > Direct 및 streamed 읽기 조사는 별도의 Core 소유 실행 원장과 append-only 진행 상황 저장소를
 > 사용합니다. 플래너와 읽기 프로바이더는 공유하지만 이 detached 시도 상태 머신을 재사용하지 않습니다.
 
-> **현재 상태(2026-12-27 확인):** Rust 버전에는 아직 구현되지 않았습니다. 백그라운드 작업을 만들거나
-> 점유, 실행, 취소, 완료하는 Rust 코드가 없고, Azure 읽기 조사를 실행하는 코드도 없습니다. 아래 내용은
-> 설계입니다. 현재형으로 쓰여 있지만 동작하는 코드를 설명하는 것이 아닙니다. 남아 있는 부분은
-> [구현 상태](#구현-상태)에서 확인할 수 있습니다.
+> **현재 상태(2026-12-31 확인):** 간단한 버전이 콘솔에서 동작합니다. 기여자가 **백그라운드 작업** 화면에서
+> 조사를 시작하면 콘솔이 뒤에서 채팅으로 답을 만들고, 답은 목록에 남습니다. 이 문서의 영구 버전은 아직
+> 없습니다. 콘솔이 다시 시작되면 진행 중이던 조사는 끝나고, Operator에는 이 기능의 경로가 없습니다. 아래
+> 내용은 설계입니다. 현재형으로 쓰여 있지만 [지금 동작하는 것](#지금-동작하는-것)에 적은 부분 말고는
+> 동작하는 코드를 설명하지 않습니다.
+
+## 지금 동작하는 것
+
+- `POST /api/v1/operations/background-tasks`는 리소스와 질문을 받고 `202`로 답합니다. 기여자 역할이
+  필요합니다. 무언가를 바꾸라는 요청과, 한 사람의 네 번째 진행 중 조사는 거절합니다.
+- 콘솔은 조사를 한 번에 두 건 실행합니다. 각 조사는 시작한 사람의 권한으로, 채팅의 사용 한도 안에서
+  채팅에 묻습니다. 자리가 날 때까지 최대 5분을 기다리고 최대 10분 동안 실행합니다.
+- 기록은 `state_kv`의 항목 하나이며 상태, 사유, 답변을 담습니다. 시작, 끝, 취소는 각각 변경 기록을
+  남기고, 이 기록에는 질문 내용이 없습니다.
+- `POST /api/v1/operations/background-tasks/{id}/cancel`은 요청한 사람과 소유자가 쓸 수 있습니다. 목록에서는
+  요청한 사람만 자기 조사를 봅니다. 소유자는 요청한 사람이 기록되지 않은 조사도 봅니다.
+- 멈춘 콘솔이 실행하던 조사는 16분 뒤 실패로 표시합니다. 다시 시작하지는 않습니다.
+- 질문과 답변은 채팅 대화로도 남으므로 그곳에서 이어서 물을 수 있습니다.
 
 ## 설계 요약
 
@@ -207,9 +221,10 @@ claim할 수 있게 만들지 않습니다. 재전달은 같은 표식을 재사
 | 영역 | 상태 | 현재 파일 | 참고 |
 |------|------|-----------|------|
 | 데이터베이스 테이블 | in-progress | `migrations/alembic/0042_20260720_0040_background_task.sql`; `migrations/alembic/0053_20260722_0051_background_task_completion.sql`; `migrations/services/0142_branches__operator-service__versions__20260829_operator_background_task_projection_transport.sql` | 마이그레이션이 작업, 진행, 완료, 변환 결과 테이블을 만듭니다. 이 테이블에 쓰는 Rust 코드는 없습니다. |
-| 저장소, 조정기, 실행기, 완료 전달 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. |
+| 콘솔이 실행하는 조사 | implemented | `console_rs/src/domains/chat/investigations.rs`; `console_rs/src/repos/operations/investigations.rs` | [지금 동작하는 것](#지금-동작하는-것)을 참고하세요. PostgreSQL과 AI 모델이 없는 브라우저에서 확인했고, 배포된 설치에서는 확인하지 않았습니다. |
+| 영구 저장소, 조정기, 실행기, 완료 전달 | not-started | 없음 | Rust 버전에는 구현되지 않았습니다. |
 | Operator API 경로 | not-started | `crates/adapters/fdai-http-runtime/src/console_routes.rs` | `GET /background-tasks`는 사유 `not_implemented`와 함께 `503`을 반환합니다. 생성, 취소, 진행 경로 중 기록을 남기는 것은 없습니다. |
-| Console 화면 | in-progress | `console_rs/src/repos/operations/background_tasks.rs`; `console_rs/templates/operations/panels/background-tasks.html` | 화면은 `operator_background_task_projection`과 인벤토리 수집 진행 기록을 읽습니다. 앞의 테이블은 쓰는 코드가 생기기 전까지 비어 있으므로 화면에는 인벤토리 수집만 보입니다. 양식은 채팅 초안만 열고 작업을 등록하지 않습니다. |
+| Console 화면 | in-progress | `console_rs/src/repos/operations/background_tasks.rs`; `console_rs/templates/operations/panels/background-tasks.html` | 화면에서 조사를 시작하고, 진행을 보고, 취소합니다. 에이전트 토론과 이전 인벤토리 수집도 보여 줍니다. `operator_background_task_projection`은 쓰는 코드가 없어 읽지 않습니다. |
 | 토픽과 설정 | in-progress | `infra/services/operator-service/modules/operator-service/main.tf` | Terraform은 여전히 읽기 조사 토픽 이름을 서비스에 설정합니다. 이 값을 읽는 Rust 서비스는 없습니다. |
 
 ### 구현 이력
@@ -223,7 +238,8 @@ claim할 수 있게 만들지 않습니다. 재전달은 같은 표식을 재사
   [Azure 읽기 조사](azure-read-investigations-ko.md)의 도구도 필요합니다.
 - [ ] 저장소, 조정기, 재조정, 할당량, 취소, 보존 정리를 구현합니다.
 - [ ] 소유자 범위로 읽는 Operator 경로와 변환 결과 전송을 구현합니다.
-- [ ] 완료된 결과를 대화에 전달하고 Console 양식을 연결합니다.
+- [x] Console 양식에서 조사를 실행하고 답을 목록과 대화에 남깁니다.
+- [ ] 정한 기간이 지난 조사를 지웁니다.
 - [ ] 배포된 환경에서 재시작, 프로세스 손실, 재시도, 보존 동작을 입증합니다.
 
 ## 관련 문서
