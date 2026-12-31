@@ -189,12 +189,13 @@ const APPROVAL_GROUPS_SQL: &str = concat!(
      FROM state_kv kv WHERE kv.key LIKE 'hil_park:%' GROUP BY 1, 2, 3 ORDER BY 4 DESC"
 );
 
-const RESOURCES_BY_SUBSCRIPTION_SQL: &str =
+const RESOURCES_BY_SUBSCRIPTION_SQL: &str = concat!(
     "SELECT COALESCE(NULLIF(s.properties->>'name', ''), r.scope_id), r.n, r.scope_id \
      FROM (SELECT split_part(id, '/', 1) AS scope_id, count(*) AS n FROM ontology_resource \
-           WHERE object_type = 'Resource' GROUP BY 1) r \
+           WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " GROUP BY 1) r \
      LEFT JOIN ontology_resource s ON s.id = r.scope_id AND s.properties->>'type' = 'subscription' \
-     ORDER BY 2 DESC";
+     ORDER BY 2 DESC"
+);
 
 /// Matches `token` as a whole path segment or word, so `aks-1` does not find `aks-10`.
 fn whole_token_pattern(token: &str) -> String {

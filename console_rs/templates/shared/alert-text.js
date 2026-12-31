@@ -401,6 +401,26 @@
     }
 
     /**
+     * `[ko, en]` for who did something. An app or a managed identity is recorded with its ID only; its name is
+     * known when it holds a right on a resource (window.FdaiRights). The names are read once and then used.
+     */
+    function opsPrincipal(id) {
+      if (!OPS_PRINCIPAL_ID.test(id || "")) return id;
+      const rights = window.FdaiRights;
+      if (rights && !rights.isReady() && !opsPrincipal.asked) { opsPrincipal.asked = true; rights.load().catch(() => null); }
+      const name = rights?.nameOf(id);
+      return name ? [name, name] : [`앱 또는 관리 ID (${id.slice(0, 8)}...)`, `App or managed identity (${id.slice(0, 8)}...)`];
+    }
+    const OPS_PRINCIPAL_ID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
+
+    /** Waits a moment for the names that a detail drawer of this alert needs, or null when it needs none. */
+    function opsNamesFor(alert) {
+      const rights = window.FdaiRights;
+      if (!rights || rights.isReady() || !/(?:actor|caller|principal|changed_by)=[0-9a-f]{8}-[0-9a-f-]{27}/i.test(alert?.observation || "")) return null;
+      return Promise.race([rights.load().catch(() => null), new Promise((done) => setTimeout(done, 1200))]);
+    }
+
+    /**
      * Reads one stored alert: title, summary, facts and next step, each text `[ko, en]`.
      * Only the recorded values are used; the raw sentences go to the collapsed reference list.
      */
@@ -423,10 +443,14 @@
       const at = target || ["대상 기록 없음", "No target recorded"];
       const facts = [];
       const add = (label, value) => { if (value) facts.push([label, Array.isArray(value) ? value : [value, value]]); };
-      const caller = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(fields.caller || "")
-        ? [`앱 또는 관리 ID (${fields.caller.slice(0, 8)}...)`, `App or managed identity (${fields.caller.slice(0, 8)}...)`]
-        : fields.caller;
+      const caller = opsPrincipal(fields.caller);
       add(["실행한 주체", "Caller"], caller);
+      // A changed right says whose it is and what it allows. The ID of the assignment tells a reader nothing.
+      if (/\/roleassignments\//i.test(alert?.resource || "") && (fields.role || fields.target_principal)) {
+        const right = { role: fields.role || "" };
+        add(["권한을 받은 주체", "Right given to"], opsPrincipal(fields.target_principal));
+        if (right.role) add(["역할", "Role"], [window.FdaiRights?.roleKo(right) || right.role, right.role]);
+      }
       if (Number(fields.suppressed_duplicates) > 0) {
         add(["묶인 중복 알림", "Grouped duplicates"], [`${fields.suppressed_duplicates}건`, fields.suppressed_duplicates]);
       }
@@ -436,9 +460,7 @@
       if (also.length) add(["같은 작업에서 함께 확인됨", "Also found in the same operation"], [also.map((n) => n[0]).join(", "), also.map((n) => n[1]).join(", ")]);
       add(["함께 열린 보안 규칙", "Security rules opened together"], String(fields.rules || "").split(",").filter(Boolean).join(", "));
       if (fields.also_changed_by) {
-        const other = fields.also_changed_by;
-        const by = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(other) ? [`앱 또는 관리 ID (${other.slice(0, 8)}...)`, `App or managed identity (${other.slice(0, 8)}...)`] : [other, other];
-        add(["바로 전에 같은 설정을 바꾼 주체", "Changed the same setting just before"], by);
+        add(["바로 전에 같은 설정을 바꾼 주체", "Changed the same setting just before"], opsPrincipal(fields.also_changed_by));
       }
       add(["운영 환경으로 표시된 리소스 그룹", "Resource groups marked as production"], String(fields.production_groups || "").split(",").filter(Boolean).join(", "));
       add(["이어서 삭제한 리소스 그룹", "Went on deleting in"], String(fields.also_deleted_in || "").split(",").filter(Boolean).join(", "));

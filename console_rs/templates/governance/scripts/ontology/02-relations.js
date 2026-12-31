@@ -5,7 +5,7 @@
       const CARD = { w: 240, h: 62 }, MANY = 12, ROW = 12;
       // [from the owner's side, from the other side]: both read from the start of the arrow to its end.
       const VERB = { depends_on: ["사용", "uses"], attached_to: ["연결", "attached to"], routes_to: ["트래픽", "traffic to"], emits_to: ["로그", "logs to"], peered_with: ["피어링", "peered with"], authorization_targets: ["접근 권한", "has access to"], violates: ["위반", "breaks"], contains: ["포함", "contains"] };
-      const verb = (k) => (VERB[k] ? T(...VERB[k]) : linkName(k));
+      const verb = (k) => (k === "right*" ? T("접근 권한", "Access rights") : byRole(k) ? k.slice(6) : VERB[k] ? T(...VERB[k]) : linkName(k));
 
       // Names of two short lines can meet in the gap between two cards: move both apart, each by half.
       function partNames(names) {
@@ -48,9 +48,24 @@
           if (!held.has(id)) held.set(id, (inside.get(id) || []).flatMap((x) => (way.has(x) ? [] : [byId.get(x), ...all(x, new Set(way).add(x))])));
           return held.get(id);
         };
-        const things = (id) => all(id).filter((n) => !isBox(n) && !isRight(n));
-        return { byId, near, inside, all, things, parent, subs, at: Date.now(), truncated: g.truncated };
+        const things = (id) => all(id).filter((n) => !isBox(n) && !isRight(n) && !n.part);
+        return { byId, near, inside, all, things, parent, subs, at: Date.now(), truncated: g.truncated, counted: g.counted };
       }
+      // A part without a problem waits behind "딸린 항목". Subnets stay: they say which network a machine is in.
+      const isFolded = (n) => Boolean(n?.part) && n.type !== "network.subnet";
+      const foldsParts = (n) => isFolded(n) && !ox.layers.has("parts") && n.id !== ox.item && !ox.open.has(n.id);
+      const shows = (n) => Boolean(n) && !isRight(n) && !foldsParts(n);
+      // The links of a card without the rights. A folded part that joins two resources, such as a DNS link, is one line between them.
+      function linksOf(id) {
+        const { byId, near } = ox.net, far = (l, me) => (l.from === me ? l.to : l.from), out = [];
+        (near.get(id) || []).forEach((l) => {
+          const n = byId.get(far(l, id)); if (!n || isRight(n)) return;
+          if (!foldsParts(n)) { out.push(l); return; }
+          (near.get(n.id) || []).forEach((m) => { const end = far(m, n.id), kind = l.kind === "contains" ? m.kind : l.kind; if (end !== id && kind !== "contains" && shows(byId.get(end))) out.push(m.from === n.id ? { kind, from: id, to: end } : { kind, from: end, to: id }); });
+        });
+        return out;
+      }
+      const foldedOf = (n) => (!n ? 0 : isBox(n) ? ox.net.all(n.id).filter(isFolded).length : (ox.net.near.get(n.id) || []).filter((l) => isFolded(ox.net.byId.get(l.from === n.id ? l.to : l.from))).length);
       const subOf = (id) => ox.net.subs.get(P().where.keyOf(id)) || "";
       const isBox = (n) => /^(subscription|resource-group)$/.test(n?.type || "");
       const AT = [/^network\.(vnet|nsg|nat-gateway|route-table|public-ip|private-dns|dns|registered|virtual-network-gateway|firewall)|^microsoft\.cdn|^network\.cdn/, /^network\.subnet/, /^network\./, /^(compute\.vm-(run|ext|shut))/, /^(compute\.|workflow\.|app-service|kubernetes)/, /^(log-workspace|application-insights|observability|action-group)/];
@@ -68,16 +83,17 @@
             const rule = id.slice(5), severity = severityOf(rule), box = isBox(byId.get(ox.item));
             return { id, name: ruleName(rule), sub: [T("위반한 규칙", "Violated rule"), grade(severity)].filter(Boolean).join(" · "), severity, icon: "", band: "rules", bandName: T("위반한 규칙", "Violated rules"), group: `rule:${severity}`, sup: box ? P().where.keyOf(ox.item) : "", supName: box ? P().where.nameOf(ox.item) || "" : "" };
           }
-          const n = byId.get(id); if (!n) return null;
-          const right = isRight(n) && rightOf(id);
+          if (id.startsWith("who:")) return whoCard(id);
+          if (id.startsWith(HERE)) { const one = whoCard(rightsHere().find((l) => l.to === id)?.from) || {}; return { ...this.node(ox.item), id, group: id, band: `rights:${P().where.keyOf(ox.item)}`, bandName: T("접근 권한을 가진 주체", "Who has access"), bandId: "", sup: P().where.keyOf(ox.item), supName: one.supName || P().where.nameOf(ox.item) || "", bad: 0, raw: null }; }
+          const n = byId.get(id); if (!n || isRight(n)) return null;
           const inner = isBox(n) ? ox.net.all(id).reduce((s, x) => s + x.v.length, 0) : 0;
           let up = parent.get(id); while (up && !isBox(byId.get(up))) up = parent.get(up);
           const p = isBox(n) ? null : byId.get(up), place = P().where.keyOf?.(id) || id.split("/")[0];
-          return { id, raw: n, name: right ? whoOf(right) : nameOf(n), sub: right ? `${right.role} · ${scopeOf(right)}` : [typeOf(n), n.location].filter(Boolean).join(" · "), icon: iconOf(n), group: right ? rightGroup(right) : n.type, band: isBox(n) ? (n.type === "subscription" ? "top" : `sub:${place}`) : p ? p.id : `sub:${place}`, bandName: p && p.type !== "subscription" ? nameOf(p) : "", bandId: p?.id, sup: place, supName: P().where.nameOf(id) || "", bad: n.v.length + inner, count: isBox(n) ? ox.net.things(id).length : 0 };
+          return { id, raw: n, name: nameOf(n), sub: [typeOf(n), n.location].filter(Boolean).join(" · "), icon: iconOf(n), group: n.type, band: isBox(n) ? (n.type === "subscription" ? "top" : `sub:${place}`) : p ? p.id : `sub:${place}`, bandName: p && p.type !== "subscription" ? nameOf(p) : "", bandId: p?.id, sup: place, supName: P().where.nameOf(id) || "", bad: n.v.length + inner, count: isBox(n) ? ox.net.things(id).length : 0 };
         },
         links(id) {
           const n = ox.net.byId.get(id);
-          const real = (ox.net.near.get(id) || []).filter((l) => ox.layers.has("rights") || !(isRight(ox.net.byId.get(l.from)) || isRight(ox.net.byId.get(l.to))));
+          const real = [...linksOf(id), ...rightsHere().filter((l) => l.from === id || l.to === id)];
           return n && ox.layers.has("rules") ? [...real, ...n.v.map((v) => ({ kind: "violates", from: id, to: `rule:${v[1]}` }))] : real;
         },
         verb,
@@ -88,13 +104,15 @@
             return groups.map((n) => [n.id, t.node(n.id).bad]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
           }
           const n = ox.net.byId.get(id); if (!isBox(n)) return null;
-          const all = [], ok = (x) => { const m = ox.net.byId.get(x); return m && (ox.layers.has("rights") || !isRight(m)); }, walk = (x) => (ox.net.inside.get(x) || []).filter(ok).forEach((y) => { all.push(y); if (!isBox(ox.net.byId.get(y))) walk(y); });
+          const all = [], ok = (x) => { const m = ox.net.byId.get(x); return shows(m); }, walk = (x) => (ox.net.inside.get(x) || []).filter(ok).forEach((y) => { all.push(y); if (!isBox(ox.net.byId.get(y))) walk(y); });
           walk(id);
           // A subnet of another group is shown too, or the machines in it would seem to hang in the air.
           if (n.type === "resource-group") { const own = new Set(all); all.slice().forEach((x) => (ox.net.near.get(x) || []).forEach((l) => { const o = l.from === x ? l.to : l.from; if (!own.has(o) && ox.net.byId.get(o)?.type === "network.subnet") { own.add(o); all.push(o); } })); }
+          // Who may do what here, and the group or subscription itself when the right is given on all of it.
+          rightsHere().forEach((l) => [l.from, l.to].forEach((x) => { if (!all.includes(x)) all.push(x); }));
           return ox.layers.has("rules") ? [...all, ...new Set(n.v.map((v) => `rule:${v[1]}`))] : all; },
-        column(id) { const t = ox.net.byId.get(id)?.type || ""; if (t === "resource-group") return null; const i = AT.findIndex((x) => x.test(t)); return i < 0 ? 4 : COLUMN[i]; },
-        info: (id, b) => (id.startsWith("rule:") ? openRule(id.slice(5), b) : openResource(ox.net.byId.get(id), b)),
+        column(id) { if (id.startsWith("who:")) return 0; if (id.startsWith(HERE)) return 1; const t = ox.net.byId.get(id)?.type || ""; if (t === "resource-group") return null; const i = AT.findIndex((x) => x.test(t)); return i < 0 ? 4 : COLUMN[i]; },
+        info: (id, b) => (id.startsWith("rule:") ? openRule(id.slice(5), b) : id.startsWith("who:") ? R().openWho(whoCard(id).rights[0], b) : openResource(ox.net.byId.get(id.startsWith(HERE) ? id.slice(5) : id), b)),
       };
 
       const conceptSource = {
@@ -120,14 +138,7 @@
         return new Map(keys.flatMap((c) => cols.get(c)).map((n) => [n.id, n]));
       }
 
-      // Rights on the whole box and its own violations have no line in it. They stand in rows below it, the strongest and the gravest first.
-      function rowsBelow(shown, links) {
-        const tied = new Set(links.flatMap((l) => [l.from, l.to])), first = (n) => rightOf((n.members?.[0] || n).id);
-        const alone = [...shown.values()].filter((n) => /^right:/.test(n.group) && !tied.has(n.id));
-        alone.sort((a, b) => first(b).power - first(a).power || (first(b).state === "missing") - (first(a).state === "missing") || (b.fold || 1) - (a.fold || 1) || rightOrder(first(a), first(b)));
-        alone.forEach((n, i) => { shown.delete(n.id); shown.set(n.id, { ...n, col: i % 4, band: `rights:${n.sup}`, bandName: T("접근 권한", "Access rights"), bandId: "" }); });
-        return graveFirst(shown, true);
-      }
+      // The violations of the whole box have no line in it. They stand in rows below it, the gravest first.
       function graveFirst(shown, rows) {
         const broken = [...shown.values()].filter((n) => /^rule:/.test(n.group)).sort((a, b) => worse(a.severity, b.severity) || (b.fold || 1) - (a.fold || 1));
         broken.forEach((n, i) => { shown.delete(n.id); shown.set(n.id, rows ? { ...n, col: i % 4 } : n); });
@@ -179,8 +190,8 @@
           const m = merged.get(k) || { kinds: new Map(), from, to, hub: l.hub, faint: l.faint, into };
           m.kinds.set(l.kind, (m.kinds.get(l.kind) || 0) + 1); m.faint = m.faint && l.faint; merged.set(k, m);
         });
-        const out = [...merged.values()].map((m) => ({ ...m, kind: m.kinds.size === 1 ? [...m.kinds.keys()][0] : "*", n: [...m.kinds.values()].reduce((a, b) => a + b, 0) }));
-        const plan = { shown: inner ? rowsBelow(sorted(shown, out), out) : graveFirst(shown), rep, links: out, root, hubs, boxed: Boolean(inner) };
+        const out = [...merged.values()].map((m) => ({ ...m, kind: m.kinds.size === 1 ? [...m.kinds.keys()][0] : [...m.kinds.keys()].every(byRole) ? "right*" : "*", n: [...m.kinds.values()].reduce((a, b) => a + b, 0) }));
+        const plan = { shown: inner ? graveFirst(sorted(shown, out), true) : graveFirst(shown), rep, links: out, root, hubs, boxed: Boolean(inner) };
         if (!plan.boxed) plan.sides = sidesOf(plan, src);
         return plan;
       }
@@ -279,6 +290,11 @@
         const names = h("div", "ox-names");
         const title = (id) => shown.get(id)?.name || "";
         const listLinks = (list) => {
+          // A right is read as "who, which role, where", not as a link between two names.
+          if (list.every((l) => byRole(l.kind))) {
+            const end = (id) => (plan.rep || new Map()).get(id) || id;
+            return listRights(T("접근 권한", "Access rights"), rightsHere().filter((r) => list.some((l) => end(r.from) === l.from && end(r.to) === l.to && (l.kind === "right*" || l.kind === r.kind))).map((r) => r.r));
+          }
           const back = new Map(); (plan.rep || new Map()).forEach((key, id) => back.set(key, [...(back.get(key) || []), id]));
           const ends = list.flatMap((l) => { const own = (list.length > 1 || l.hub ? l.hub : l.from) || l.from, far = own === l.from ? l.to : l.from, out = far === l.to; return (back.get(far) || [far]).map((id) => ({ id, out, kind: l.kind })); });
           const own = list[0].hub || list[0].from;
@@ -365,7 +381,7 @@
         const more = n.fold || isRoot ? 0 : src.links(n.id).filter((l) => !plan.shown.has(l.from) || !plan.shown.has(l.to)).filter((l) => ![l.from, l.to].every((x) => x === n.id)).length;
         const open = ox.open.has(n.id), into = src === resourceSource && isBox(n.raw);
         const face = btn("ox-face", () => {
-          if (n.right) return listRights(n.name, n.members);
+          if (n.right) return listRights(n.name, n.members.flatMap((m) => m.rights));
           if (n.fold > MANY) return sideList(n.name, T("하나를 고르면 상세 정보를 엽니다.", "Select one to open its details."), n.members, (m) => { const r = row(m.icon, m.name, m.sub, m.bad ? T(`위반 ${N(m.bad)}`, `${N(m.bad)} violated`) : "", false, () => src.info(m.id, r)); return r; });
           if (n.fold) { ox.unfolded.add(n.id); return redraw(src, n.id); }
           if (into && !isRoot) return setRoot(n.id);

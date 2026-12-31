@@ -85,9 +85,9 @@ pub async fn fetch_rca(
         COALESCE(entry->>'target_resource_ref', entry->>'resource_id', ''), \
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
         FROM audit_log ORDER BY seq DESC LIMIT 30";
-    let snap_link_sql = "SELECT \
-        COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
-        COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0))";
+    let snap_link_sql = concat!("SELECT \
+        COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+        COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0))");
 
     let (inc_res, trans_res, hyp_res, hil_res, audit_res, snap_res, latest_change) = tokio::join!(
         db.query_single_readonly(&inc_sql),

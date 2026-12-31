@@ -67,15 +67,16 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
 
     let eff_state = effective_resource_state_sql();
     let stateless_ok = stateless_arm_collected_sql();
+    let counted = resource_kinds::COUNTED_SQL;
     let res_stats_sql = format!(
         "SELECT (SELECT count(*) FROM ontology_resource {res_where}), \
-         count(*) FILTER (WHERE object_type = 'Resource'), \
+         count(*) FILTER (WHERE {counted}), \
          count(*) FILTER (WHERE object_type = 'Rule'), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND ({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR {stateless_ok})), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND NOT {stateless_ok}), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN {STOPPED_STATES_SQL}), \
-         count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND {stateless_ok}) \
+         count(*) FILTER (WHERE {counted} AND ({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR {stateless_ok})), \
+         count(*) FILTER (WHERE {counted} AND {eff_state} IN ('failed', 'degraded', 'unhealthy')), \
+         count(*) FILTER (WHERE {counted} AND {eff_state} = '' AND NOT {stateless_ok}), \
+         count(*) FILTER (WHERE {counted} AND {eff_state} IN {STOPPED_STATES_SQL}), \
+         count(*) FILTER (WHERE {counted} AND {eff_state} = '' AND {stateless_ok}) \
          FROM ontology_resource {}",
         // Change records are almost all of the rows of a large environment, and none is counted here.
         if res_where.is_empty() {
@@ -86,10 +87,10 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     );
     let failed_where = if res_where.is_empty() {
         format!(
-            "WHERE object_type = 'Resource' AND {eff_state} IN ('failed', 'degraded', 'unhealthy')"
+            "WHERE {counted} AND {eff_state} IN ('failed', 'degraded', 'unhealthy')"
         )
     } else {
-        format!("{res_where} AND object_type = 'Resource' AND {eff_state} IN ('failed', 'degraded', 'unhealthy')")
+        format!("{res_where} AND {counted} AND {eff_state} IN ('failed', 'degraded', 'unhealthy')")
     };
     let failed_samples_sql = format!(
         "SELECT id, \
@@ -101,9 +102,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          ORDER BY updated_at DESC, id ASC LIMIT 6"
     );
     let stopped_where = if res_where.is_empty() {
-        format!("WHERE object_type = 'Resource' AND {eff_state} IN {STOPPED_STATES_SQL}")
+        format!("WHERE {counted} AND {eff_state} IN {STOPPED_STATES_SQL}")
     } else {
-        format!("{res_where} AND object_type = 'Resource' AND {eff_state} IN {STOPPED_STATES_SQL}")
+        format!("{res_where} AND {counted} AND {eff_state} IN {STOPPED_STATES_SQL}")
     };
     let stopped_samples_sql = format!(
         "SELECT id, \
@@ -283,9 +284,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     };
     let findings_sql = "SELECT COALESCE(value->>'signal', 'signal'), COALESCE(value->>'assessed_by', 'analyzer'), COALESCE(value->>'resource_ref', key), COALESCE(value->>'publication', 'recorded'), COALESCE(value->>'recorded_at', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-receipt:%' ORDER BY updated_at DESC LIMIT 8";
     // The selector always lists every group, so another group can be picked while one is active.
-    let subs_sql = resource_group_counts_sql("WHERE object_type = 'Resource'", 50);
+    let subs_sql = resource_group_counts_sql(&format!("WHERE {counted}"), 50);
     let scoped_groups_sql = if is_sub_filtered {
-        resource_group_counts_sql(&format!("{res_where} AND object_type = 'Resource'"), 50)
+        resource_group_counts_sql(&format!("{res_where} AND {counted}"), 50)
     } else {
         subs_sql.clone()
     };
@@ -1236,13 +1237,13 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     });
 
     let az_subs_res = db
-        .query_single_readonly(
+        .query_single_readonly(concat!(
             "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
              count(*), \
              COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
-             FROM ontology_resource WHERE object_type = 'Resource' \
+             FROM ontology_resource WHERE ", resource_kinds::counted_resource_sql!(), " \
              GROUP BY 1 ORDER BY 2 DESC LIMIT 20",
-        )
+        ))
         .await;
     let subscriptions: Vec<Value> = az_subs_res
         .ok()
@@ -1493,12 +1494,22 @@ pub async fn fetch_resources(
     crate::icon_catalog::refresh_image_products(db).await;
     let lim = clamp_limit(filter.limit, 50, 200);
     let off = filter.offset.unwrap_or(0).min(100_000);
+    let kind_sql = filter.kind_sql();
     let base_where_sql = build_resource_where_sql(filter);
-    let where_sql = if base_where_sql.is_empty() {
-        "WHERE object_type = 'Resource'".to_string()
-    } else {
-        format!("{base_where_sql} AND object_type = 'Resource'")
+    let only = |where_sql: &str, kind: &str| {
+        if where_sql.is_empty() {
+            format!("WHERE {kind}")
+        } else {
+            format!("{where_sql} AND {kind}")
+        }
     };
+    let where_sql = only(&base_where_sql, kind_sql);
+    // How many parts the same filters would find. The switch for them says this number.
+    let parts_sql = format!(
+        "SELECT count(*) FROM ontology_resource {} AND NOT {}",
+        only(&base_where_sql, resource_kinds::WITH_PARTS_SQL),
+        resource_kinds::COUNTED_SQL
+    );
     let sub_scope_filter = ResourceFilter {
         subscription: filter.subscription,
         resource_group: None,
@@ -1508,15 +1519,11 @@ pub async fn fetch_resources(
         tag: None,
         search: None,
         lens: filter.lens,
+        with_parts: filter.with_parts,
         limit: None,
         offset: None,
     };
-    let sub_where_sql = build_resource_where_sql(&sub_scope_filter);
-    let scope_where_sql = if sub_where_sql.is_empty() {
-        "WHERE object_type = 'Resource'".to_string()
-    } else {
-        format!("{sub_where_sql} AND object_type = 'Resource'")
-    };
+    let scope_where_sql = only(&build_resource_where_sql(&sub_scope_filter), kind_sql);
 
     let eff_state = effective_resource_state_sql();
     let stateless_ok = stateless_arm_collected_sql();
@@ -1569,7 +1576,7 @@ pub async fn fetch_resources(
         &format!("({eff_state} IN {PROBLEM_STATES_SQL})"),
     );
 
-    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res, agent_cov_res, bands_res) = tokio::join!(
+    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res, agent_cov_res, bands_res, parts_res) = tokio::join!(
         db.query_single_readonly(&status_summary_sql),
         db.query_single_readonly(&filtered_count_sql),
         db.query_single_readonly(&list_sql),
@@ -1583,6 +1590,7 @@ pub async fn fetch_resources(
             "SELECT value::text FROM state_kv WHERE key = 'ai-agent-discovery:coverage:v1' LIMIT 1"
         ),
         db.query_single_readonly(&bands_sql),
+        db.query_single_readonly(&parts_sql),
     );
 
     let (Ok(sum_q), Ok(cnt_q), Ok(list_q)) = (summary_res, cnt_res, list_res) else {
@@ -1855,7 +1863,8 @@ pub async fn fetch_resources(
         "facets": {
             "resource_groups": resource_groups,
             "bands": resource_bands,
-            "by_category": by_category
+            "by_category": by_category,
+            "parts": parts_res.ok().and_then(|q| q.rows.first().and_then(|row| cell_i64(row, 0)))
         },
         "detection_coverage": {
             "source": "operational_state_transition_coverage",

@@ -176,7 +176,7 @@ const SCENARIOS = {
     await page.waitForFunction(() => document.querySelector(".fdisc-dock b").textContent === "첫 탐색 완료");
     await dock.click();
     assert.equal(await part("title").textContent(), "첫 리소스 탐색 완료");
-    assert.match(await part("note").textContent(), /관계 12,345개를 찾았습니다\. 대시보드는 리소스 그룹과 역할 할당도 함께 세어 더 많습니다\. 읽지 못한 구독 2개는 빠져 있습니다\.$/);
+    assert.match(await part("note").textContent(), /관계 12,345개를 찾았습니다\. 대시보드는 리소스 그룹도 함께 세어 더 많습니다\. 읽지 못한 구독 2개는 빠져 있습니다\.$/);
     await page.waitForFunction(() => document.querySelectorAll(".fdisc-live .is-link").length === 4);
     const asked = state.asked;
     await page.waitForTimeout(2500);

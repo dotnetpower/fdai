@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod resource_state;
 pub use resource_state::{effective_resource_state_sql, is_stopped_state};
 pub(crate) use resource_state::{resource_state_sql, STOPPED_STATES_SQL};
-use resource_state::PROBLEM_STATES_SQL;
+pub(crate) use resource_state::{effective_state_sql, problem_states_sql, PROBLEM_STATES_SQL};
+use super::resource_kinds;
 mod part1_resourcefilter;
 pub use part1_resourcefilter::{
     build_resource_where_sql, resource_order_sql, classify_audit_series, classify_resource_status,

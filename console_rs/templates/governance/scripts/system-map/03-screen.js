@@ -461,7 +461,9 @@
     const s = R.services.get(home), un = s && agUnknown(g, s.ids).get(id), order = (i) => (/subnet|vnet/.test(type(i)) ? 0 : g.host.has(i) ? 2 : type(i) === "resource-group" ? 3 : 1);
     const list = [...m].filter(([i]) => !own.includes(i)).sort((a, b) => order(a[0]) - order(b[0]) || name(a[0]).localeCompare(name(b[0])));
     const close = () => $("fdaiDrawerClose")?.click();
+    const identity = /managed-identity/.test(t), rights = window.FdaiRights;
     P.drawer.open({
+      pending: rights.pending(identity), load: async () => ({ sections: await rights.sections(id, { identity }) }),
       id: `arch:${id}`, title: name(id), badge: { text: kindOf(id), tone: "neutral" },
       summary: [s ? T(`${svcName(s)} 묶음에 속합니다.`, `Belongs to ${svcName(s)}.`) : "", list.length ? T(`기록된 연결은 ${list.length}개입니다.`, `It has ${list.length} recorded links.`) : T("기록된 연결은 없습니다.", "No link is recorded."), un ? `${T(...WHY[un])}: ${T("Azure 설정에서 읽은 연결이 없습니다.", "the Azure settings that were read name none.")}` : ""].filter(Boolean).join(" "),
       targets: [{ name: name(id), type: t, ref: id }],

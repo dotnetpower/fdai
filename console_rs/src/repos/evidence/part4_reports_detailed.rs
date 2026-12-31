@@ -67,7 +67,7 @@ pub async fn fetch_reports_detailed(
          (SELECT count(*) FROM audit_log WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND COALESCE(mode, 'shadow') <> 'shadow' AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
-         (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
+         (SELECT count(*) FROM ontology_resource WHERE {}), \
          (SELECT count(*) FROM state_kv kv WHERE {hil_where}), \
          (SELECT count(*) FROM state_kv WHERE {analyzer_where}), \
          (SELECT count(*) FROM operational_state_transition_coverage), \
@@ -78,7 +78,8 @@ pub async fn fetch_reports_detailed(
          (SELECT count(*) FROM ontology_finding WHERE {open_where}), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where}), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where} \
-            AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed'))"
+            AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed'))",
+        crate::repos::resource_kinds::COUNTED_SQL
     );
     let inc_sql = format!(
         "SELECT \
@@ -133,11 +134,11 @@ pub async fn fetch_reports_detailed(
          ORDER BY updated_at DESC LIMIT 30",
         crate::repos::overview::resource_state_sql!()
     );
-    let snap_sql = "SELECT 'active', \
-        COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
+    let snap_sql = concat!("SELECT 'active', \
+        COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
         COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
         COALESCE((SELECT to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), '')), \
-        COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), ''))";
+        COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), COALESCE((SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), ''))");
     let cov_sql = "SELECT state_type, \
         count(*), \
         count(*) FILTER (WHERE complete = true) \

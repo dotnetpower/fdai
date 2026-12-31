@@ -307,7 +307,7 @@
   function openGuardLinks(ovData, trigger) {
     const links = Array.isArray(ovData.cross_subscription_links) ? ovData.cross_subscription_links : [];
     const total = Math.max(links.length, Number(ovData.cross_subscription_link_count || 0));
-    const line = (l) => ({ name: `${l.from_name || "-"} → ${l.to_name || "-"}`, sub: `${l.from_subscription_name || tShield("구독 미확인", "Unknown subscription")} → ${l.to_subscription_name || tShield("구독 미확인", "Unknown subscription")}` });
+    const line = (l) => ({ name: `${(window.FdaiRights?.is(l.from_id) && tShield(window.FdaiRights.roleKo({ role: l.from_name }), l.from_name)) || l.from_name || "-"} → ${l.to_name || "-"}`, sub: `${l.from_subscription_name || tShield("구독 미확인", "Unknown subscription")} → ${l.to_subscription_name || tShield("구독 미확인", "Unknown subscription")}` });
     const roles = links.filter((l) => l.link_type === "attached_to");
     const rest = links.filter((l) => l.link_type !== "attached_to");
     const num = (n) => tShield(`${count(n)}개`, count(n));

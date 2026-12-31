@@ -791,6 +791,8 @@ pub(super) fn clean_opt_bounded(raw: Option<&str>) -> Option<String> {
 pub fn ontology_type_label_ko(object_type: &str) -> &'static str {
     match object_type.trim() {
         "AccessGrant" => "접근 권한 부여",
+        "AccessRight" => "역할 할당",
+        "ResourcePart" => "딸린 항목",
         "AccessGrantRequest" => "접근 권한 요청",
         "ActionOption" => "조치 선택지",
         "ActionRun" => "조치 실행",

@@ -86,8 +86,9 @@ function findSwitches(wanted) {
   return names;
 }
 
-// `patience` makes every wait longer, for a computer that draws slowly.
-async function featuresOf(browser, screen, origin, answer, isStatic, patience = 1) {
+// `patience` makes every wait longer, for a computer that draws slowly. With `lost`, reading ends as soon as
+// all of these functions were seen. When one stays away, the whole screen is read.
+async function featuresOf(browser, screen, origin, answer, isStatic, patience = 1, lost = []) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "ko-KR", timezoneId: "Asia/Seoul", serviceWorkers: "block" });
   await context.route("**/*", async (route) => {
     if (route.request().method() !== "GET") return route.abort();
@@ -105,6 +106,11 @@ async function featuresOf(browser, screen, origin, answer, isStatic, patience = 
   page.on("dialog", (dialog) => (dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(() => {}));
   const found = new Set();
   const collect = async (inPanel) => (await page.evaluate(readFeatures, inPanel)).forEach((f) => found.add(f));
+  const complete = () => lost.length > 0 && lost.every((f) => found.has(f));
+  const finish = async () => {
+    await context.close();
+    return [...found].filter(isStatic).sort();
+  };
   let view = "";
   const load = async () => {
     // A click can still be reloading the screen, which stops the first attempt.
@@ -116,6 +122,7 @@ async function featuresOf(browser, screen, origin, answer, isStatic, patience = 
   for (view of WHOLE_VIEWS[screen] || [""]) {
     await load();
     await collect(false);
+    if (complete()) return finish();
     // A tab can bring its own menus, so names found on the way join the queue, with the clicks that lead to them.
     // The menus and folds of a tab go before the next tab, because the next tab hides them.
     const isButton = (name) => name.startsWith("BUTTON");
@@ -141,6 +148,7 @@ async function featuresOf(browser, screen, origin, answer, isStatic, patience = 
         continue;
       }
       await collect(false);
+      if (complete()) return finish();
       for (const name of await page.evaluate(findSwitches)) {
         if (queue.includes(name)) continue;
         // Menus come first, so the rows of long lists do not use up MAX_SWITCHES before them.
@@ -161,12 +169,12 @@ async function featuresOf(browser, screen, origin, answer, isStatic, patience = 
       if (!(await page.locator("[data-drawer-check]").first().click({ timeout: 1500 * patience }).then(() => true, () => false))) continue;
       await page.waitForTimeout(700 * patience);
       if (new URL(page.url()).pathname === screen && (await page.evaluate(readPanels, item)).length) await collect(true);
+      if (complete()) return finish();
       await load();
       await page.evaluate(findItems, 1);
     }
   }
-  await context.close();
-  return [...found].filter(isStatic).sort();
+  return finish();
 }
 
 // Address parameters come from the code: other screens, mails and chat answers link with them.
@@ -199,8 +207,8 @@ async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, a
   // The screens with the most controls first, so no long one is left for the end.
   const queue = [...screens].sort((a, b) => Object.keys(list[b] || {}).length - Object.keys(list[a] || {}).length);
   const now = {};
-  const read = (screen, patience) => {
-    const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic, patience);
+  const read = (screen, patience, lost) => {
+    const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic, patience, lost);
     // A screen that reloads itself in the middle of a step is read again from the start.
     return once().catch(once);
   };
@@ -211,10 +219,10 @@ async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, a
     }
   }));
   // What a busy computer drew too late is looked for once more, with no other screen open and longer waits, before it counts as missing.
+  // The addresses come from the code below, so no screen can show them.
   for (const screen of screens) {
-    if (Object.keys(list[screen] || {}).some((f) => !list[screen][f] && !now[screen].includes(f))) {
-      now[screen] = [...new Set([...now[screen], ...(await read(screen, 4))])].sort();
-    }
+    const lost = Object.keys(list[screen] || {}).filter((f) => !list[screen][f] && !f.startsWith("address | ") && !now[screen].includes(f));
+    if (lost.length) now[screen] = [...new Set([...now[screen], ...(await read(screen, 4, lost))])].sort();
   }
   for (const domain of new Set(screens.map((s) => s.split("/")[1]))) now[`/${domain}`] = [...(now[`/${domain}`] || []), ...parametersOf(`/${domain}`)];
   await browser.close();

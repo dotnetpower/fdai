@@ -208,6 +208,7 @@
           let found = ovResFind(id);
           if (!found) {
             const q = new URLSearchParams({ subscription: group.sub.key || "all", rg: ovResBandParam(group.key ? group.name : ""), limit: "200", search: data.name(n) });
+            if (resState.parts) q.set("parts", "1");
             const page = await window.FdaiParts.fetchJson(`/api/v1/overview/resources?${q}`);
             found = ovFindLinkedResource((page.data || page).items, id);
           }
@@ -286,6 +287,7 @@
           if (all.length > OV_RES_MAP_LIST) body.append(createEl("p", "ov-res-calm", ovResTx(`처음 ${fmtNum(OV_RES_MAP_LIST)}개입니다. 구독이나 그룹을 열면 나머지를 볼 수 있습니다.`, `The first ${fmtNum(OV_RES_MAP_LIST)}. Open a subscription or a group to see the others.`)));
         } else if (shown?.size === 0) {
           body = parts.state("empty", { title: ovResTx("조건에 맞는 리소스가 없습니다.", "No resource matches.") });
+          ovResRightsOf(resState.query, body);
           body.append(parts.button({ label: ovResTx("필터 초기화", "Reset the filters"), kind: "main", onClick: () => resetResourceFiltersWithUndo() }));
         } else {
           body = createEl("p", "ov-res-calm", shown ? ovResTx("이 범위에는 조건에 맞는 리소스가 없습니다.", "No match in this place.") : ovResTx("작업이 실패했거나 상태가 나빠진 리소스가 없습니다.", "No resource has failed or is degraded."));
@@ -402,6 +404,12 @@
         if (ev.key === "Escape" && !ev.defaultPrevented && !window.FdaiParts?.drawer.isOpen() && document.querySelector("#ovResourceWorkbench.is-full")) ovResFull(false);
       });
       document.querySelectorAll("[data-res-mode]").forEach((btn) => btn.addEventListener("click", () => ovResSetMode(btn.dataset.resMode, { save: true })));
+      document.getElementById("ovResParts")?.addEventListener("click", () => {
+        resState.parts = !resState.parts;
+        syncResFiltersToUrl();
+        ovResDrawParts();
+        triggerLiveResourceRefresh(true);
+      });
       document.getElementById("ovResMoreFilters")?.addEventListener("click", (ev) => {
         const box = document.getElementById("ovResMoreBox");
         box.hidden = !box.hidden;

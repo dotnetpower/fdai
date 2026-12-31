@@ -1008,7 +1008,8 @@
           : (isEn ? `Suggested Resources (${items.length})` : `추천 실측 리소스 (${items.length}건)`),
         items,
         notMeasured: false,
-        needsRemote: liveResIndex.truncated && Boolean(sanitized),
+        // An ID that no resource has may belong to someone with access rights. The server knows whose it is.
+        needsRemote: (liveResIndex.truncated && Boolean(sanitized)) || (!items.length && /^[0-9a-f-]{36}$/i.test(sanitized)),
       };
     };
 
@@ -1060,6 +1061,11 @@
         const data = payload && (payload.data || payload);
         const arr = Array.isArray(data?.items) ? data.items : (Array.isArray(data?.resources) ? data.resources : []);
         const mapped = arr.slice(0, limit).map(mapRawAutocompleteItem);
+        const rights = mapped.filter((it) => FdaiRights.is(it.id));
+        if (rights.length) {
+          await FdaiRights.load().catch(() => null);
+          rights.forEach((it) => { const r = FdaiRights.find(it.id); if (r) Object.assign(it, { name: FdaiRights.titleOf(r), typeLabel: isEn ? "Access right" : "접근 권한", category: isEn ? "Access right" : "접근 권한", resourceGroup: FdaiRights.scopeOf(r), statusLabel: "" }); });
+        }
         const out = {
           heading: sanitized
             ? (isEn ? `Live Resources (${mapped.length})` : `실측 리소스 자동완성 (${mapped.length}건)`)

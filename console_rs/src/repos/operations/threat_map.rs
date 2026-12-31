@@ -410,16 +410,16 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
     let findings_sql = open_security_findings_sql(subscription_filter);
 
     // 2. Real observed Azure region distribution from ontology_resource
-    let hubs_sql = "SELECT COALESCE(NULLIF(properties->>'location',''), NULLIF(properties->>'region',''), 'unknown') AS loc, \
+    let hubs_sql = concat!("SELECT COALESCE(NULLIF(properties->>'location',''), NULLIF(properties->>'region',''), 'unknown') AS loc, \
                     COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), NULLIF(properties->>'subscription',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub, \
                     COUNT(*)::bigint \
                     FROM ontology_resource \
-                    WHERE object_type = 'Resource' \
+                    WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " \
                       AND (id LIKE 'scope-%' OR id LIKE '/subscriptions/%') \
                       AND COALESCE(properties->>'type', '') <> 'ResourceType' \
                     GROUP BY 1, 2 \
                     ORDER BY 3 DESC \
-                    LIMIT 5000";
+                    LIMIT 5000");
 
     // 3. Real T0/T1/T2 control-loop & HIL counts from audit_log (split by Shadow vs Enforced mode)
     let audit_counts_sql = "SELECT action_kind, COALESCE(NULLIF(mode,''), 'shadow'), COUNT(*)::bigint \

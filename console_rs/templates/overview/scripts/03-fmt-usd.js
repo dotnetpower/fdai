@@ -421,7 +421,7 @@
       /* Search by the last path segment: the API limits the search text, and a full id can exceed it. */
       function ovLinkedResourceSearchUrl(targetId) {
         const last = String(targetId || "").split("/").filter(Boolean).pop() || "";
-        return `/api/v1/overview/resources?limit=50&search=${encodeURIComponent(last)}`;
+        return `/api/v1/overview/resources?limit=50&parts=1&search=${encodeURIComponent(last)}`;
       }
       // </ov-linked-resource>
       let linkedResourceLookup = "";
@@ -435,6 +435,11 @@
 
       /** Opens a resource by its id. It is fetched when the current page and filters do not hold it. */
       async function ovResOpenById(targetId, trigger) {
+        // An access right is no resource of the list: it has details of its own.
+        if (window.FdaiRights.is(targetId)) {
+          setResLinkNotice("");
+          return window.FdaiRights.openById(targetId, trigger);
+        }
         const held = ovFindLinkedResource([...activeResourceList(), ...(resProblems.items || []), ...[...resBands.values()].flatMap((b) => b.items)], targetId);
         if (held) {
           setResLinkNotice("");

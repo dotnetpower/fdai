@@ -25,7 +25,9 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         " AND ",
         crate::repos::overview::incident_state_sql!(),
         " NOT IN ('resolved', 'closed')), \
-        (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource')"
+        (SELECT count(*) FROM ontology_resource WHERE ",
+        crate::repos::resource_kinds::counted_resource_sql!(),
+        ")"
     );
 
     match db.query_single_readonly(consolidated_sql).await {

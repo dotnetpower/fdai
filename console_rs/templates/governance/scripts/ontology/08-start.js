@@ -36,7 +36,7 @@
         if (/^kg:/.test(item)) { ox.tab = "concept"; ox.concept = item.slice(3); } else if (ox.tab === "resource" && (q.get("root") || /^scope-/.test(item))) ox.item = q.get("root") || item;
         ox.detail = item;
         if (q.get("concept")) ox.concept = q.get("concept");
-        if (ox.tab === "resource") ox.layers = new Set((q.get("with") || "").split("~").filter((x) => x === "rules" || x === "rights"));
+        if (ox.tab === "resource") ox.layers = new Set((q.get("with") || "").split("~").filter((x) => ["rules", "rights", "norights", "parts"].includes(x)));
         ox.open = new Set((q.get("open") || "").split("~").filter(Boolean)); ox.unfolded = new Set((q.get("unfold") || "").split("~").filter(Boolean));
         ox.conceptMap = q.get("view") === "map" || tab === "graph"; ox.follow = q.get("follow") || "";
         ox.as = q.get("as") === "nodes" ? "nodes" : "flow"; ox.scope = q.get("scope") === "all" ? "all" : "open"; ox.stage = /^[0-5]$/.test(q.get("stage") || "") ? Number(q.get("stage")) : null;
@@ -56,10 +56,12 @@
         search.placeholder = ox.tab === "resource" ? T("리소스 찾기", "Find a resource") : ox.tab === "concept" ? T("개념 찾기", "Find a concept") : T("위반이나 알림 찾기", "Find a violation or alert");
         search.setAttribute("aria-label", search.placeholder);
         if (ox.tab === "resource") {
-          const n = ox.net?.byId.get(ox.item), toggle = (key, label, count) => { const x = btn("ox-toggle", () => { if (ox.layers.has(key)) ox.layers.delete(key); else ox.layers.add(key); tools(); const ready = key === "rights" && ox.layers.has(key) ? loadRights() : null, draw = () => { redraw(resourceSource, ox.item); tools(); }; if (!ready) return draw(); $("oxSheet").classList.add("is-busy"); ready.catch(() => {}).then(() => { $("oxSheet").classList.remove("is-busy"); draw(); }); }, label, count ? h("span", "", N(count)) : ""); x.setAttribute("aria-pressed", String(ox.layers.has(key))); if (!count && !ox.layers.has(key)) { x.disabled = true; x.title = !n ? T("구독이나 리소스를 고르면 볼 수 있습니다", "Choose a subscription or a resource first") : key === "rules" ? T("여기에는 위반한 규칙이 없습니다", "No rule is violated here") : T("여기에 주어진 접근 권한이 없습니다", "No access right is given here"); } return x; };
-          const rights = n ? (isBox(n) ? ox.net.all(n.id).filter(isRight).length : (ox.net.near.get(n.id) || []).filter((l) => isRight(ox.net.byId.get(l.from)) || isRight(ox.net.byId.get(l.to))).length) : 0;
-          box.replaceChildren(toggle("rules", T("위반한 규칙", "Violated rules"), n ? new Set(n.v.map((v) => v[1])).size : 0), toggle("rights", T("접근 권한", "Access rights"), rights));
-          s.replaceChildren(...(ox.net ? [T("리소스 ", "Resources "), b(N(ox.net.byId.size)), T("개", "")] : []));
+          const n = ox.net?.byId.get(ox.item), isOn = (key) => (key === "rights" ? showsRights() : ox.layers.has(key));
+          // One resource shows its rights by itself, so switching them off there is a choice of its own.
+          const flip = (key) => { if (key !== "rights") { if (!ox.layers.delete(key)) ox.layers.add(key); return; } const want = !showsRights(); ox.layers.delete("rights"); ox.layers.delete("norights"); if (showsRights() !== want) ox.layers.add(want ? "rights" : "norights"); };
+          const toggle = (key, label, count) => { const x = btn("ox-toggle", () => { flip(key); tools(); const ready = key === "rights" && isOn(key) && !ox.rights ? loadRights() : null, draw = () => { redraw(resourceSource, ox.item); tools(); }; if (!ready) return draw(); $("oxSheet").classList.add("is-busy"); ready.catch(() => {}).then(() => { $("oxSheet").classList.remove("is-busy"); draw(); }); }, label, count ? h("span", "", N(count)) : ""); x.setAttribute("aria-pressed", String(isOn(key) && Boolean(count))); if (!count) { x.disabled = true; x.title = !n ? T("구독이나 리소스를 고르면 볼 수 있습니다", "Choose a subscription or a resource first") : key === "rules" ? T("여기에는 위반한 규칙이 없습니다", "No rule is violated here") : key === "parts" ? T("여기에 접어 둔 항목이 없습니다", "Nothing is folded here") : T("여기에 주어진 접근 권한이 없습니다", "No access right is given here"); } return x; };
+          box.replaceChildren(toggle("rules", T("위반한 규칙", "Violated rules"), n ? new Set(n.v.map((v) => v[1])).size : 0), toggle("rights", T("접근 권한", "Access rights"), countRights(n)), toggle("parts", T("딸린 항목", "Parts"), foldedOf(n)));
+          s.replaceChildren(...(ox.net ? [T("리소스 ", "Resources "), b(N(ox.net.counted)), T("개", "")] : []));
           if (ox.net && ox.states?.azure_resource_isolated) s.lastChild.textContent = T(`개 · 연결 없는 리소스 ${N(ox.states.azure_resource_isolated)}개`, ` · ${N(ox.states.azure_resource_isolated)} without a link`);
           if (ox.net?.truncated) s.append(T(" · 많아서 앞부분만 표시", " · only the first part is shown"));
         } else if (ox.tab === "concept") {
@@ -79,7 +81,14 @@
         const card = [...$("oxSheet").querySelectorAll(".ox-i")].find((b) => b.dataset.open === id.replace(/^kg:/, ""));
         if (/^kg:/.test(id)) { if (ox.graph?.nodes.some((n) => n.id === id.slice(3))) openConcept(id.slice(3), card); }
         else if (/^rule:/.test(id)) openRule(id.slice(5), card);
+        else if (R().is(id)) openRight(id, card);
         else if (/^scope-.+\//.test(id)) openResource(thing(id), card);
+      }
+
+      // The names of who has access need the directory. The picture does not wait for them.
+      function lateRights(run) {
+        if (ox.rights || !showsRights()) return;
+        loadRights().then(() => { if (run !== ox.run || ox.tab !== "resource") return; if (rightsHere().length) drawRelations(resourceSource, { fit: false, hold: ox.item }); tools(); }, () => {});
       }
 
       async function show() {
@@ -92,7 +101,7 @@
           // The lineage draws without the relations and takes the names from them when they are there.
           const net = ox.net && !old ? null : Promise.all([get(`${API}/relations`), places]).then(([g]) => { ox.net = indexGraph(g); updateHeaderSubFilterFromScopes([...ox.net.subs.values()].map((id) => P().where.idOf(id) || P().where.keyOf(id))); });
           const need = [places];
-          if (ox.tab === "resource") need.push(net, ox.layers.has("rights") || isRight({ type: /roleassignments\//i.test(`${ox.item}${ox.detail}`) ? "authorization." : "" }) ? loadRights()?.catch(() => {}) : null); else net?.then(() => { if (ox.tab === "flow" && ox.flow && run === ox.run) renderCrumbs(); }, () => {});
+          if (ox.tab === "resource") need.push(net, R().is(ox.item) || ox.layers.has("rights") ? loadRights().catch(() => {}) : null); else net?.then(() => { if (ox.tab === "flow" && ox.flow && run === ox.run) renderCrumbs(); }, () => {});
           if (ox.tab === "concept" && !ox.graph) need.push(get(`${API}/graph`).then((g) => { ox.graph = g; }));
           if (ox.tab !== "flow" && (!ox.states || old)) need.push(get(`${API}/instances/states`).then((s) => { ox.states = s; }));
           const slow = setTimeout(() => { if (run === ox.run) tell(P().loading(6)); }, 150);
@@ -100,12 +109,14 @@
           if (run !== ox.run) return;
           tell();
           if (ox.tab === "resource") {
+            // An old link to a right leads to what it is given on, with the right itself open beside it.
+            if (R().is(ox.item)) { const id = ox.item, at = rightLines().find((l) => l.r.id === id); if (at) { ox.item = at.to; ox.detail = id; address(false); } }
             if (ox.item && ox.item !== "*" && !ox.net.byId.has(ox.item)) { cv.world().replaceChildren(); tell(P().state("empty", { title: T("리소스를 찾지 못했습니다", "Resource not found"), text: T("지워졌거나 아직 읽지 않은 리소스입니다. 위에서 다른 리소스를 찾으세요.", "It was deleted or has not been read yet. Find another one above.") }), btn("ox-link ox-way", () => setRoot("*"), T("전체 구독 보기", "Show all subscriptions"))); ox.look = ""; tools(); return; }
-            if (!ox.item) { const real = (id) => (ox.net.near.get(id) || []).filter((l) => !isRight(ox.net.byId.get(l.from))).length; ox.item = [...ox.net.byId.values()].filter((n) => /^compute\./.test(n.type) && inSub(n)).sort((a, b) => real(b.id) - real(a.id))[0]?.id || ox.net.byId.keys().next().value; address(false); }
+            if (!ox.item) { const real = (id) => linksOf(id).length; ox.item = [...ox.net.byId.values()].filter((n) => /^compute\./.test(n.type) && inSub(n)).sort((a, b) => real(b.id) - real(a.id))[0]?.id || ox.net.byId.keys().next().value; address(false); }
             if (!ox.item) { tell(P().state("empty", { title: T("아직 읽은 리소스가 없습니다", "No resource has been read yet"), text: T("첫 수집이 끝나면 여기에 관계가 나옵니다.", "The relations appear here after the first read.") })); return tools(); }
-            drawRelations(resourceSource);
+            drawRelations(resourceSource); lateRights(run);
           } else if (ox.tab === "concept") { if (!ox.graph.nodes.some((n) => n.id === ox.concept)) ox.concept = "Resource"; if (ox.conceptMap) drawConceptMap(); else drawRelations(conceptSource); }
-          else await drawFlow();
+          else { await drawFlow(); if (!ox.rights) loadRights().then(() => { if (run === ox.run && ox.tab === "flow") drawFlow(); }, () => {}); }
           tools(); report("measured"); ox.drawn = true; openLinked();
         } catch (err) { if (run === ox.run) { report("not-measured"); tell(P().failure(err, show)); } }
       }

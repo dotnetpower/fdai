@@ -93,7 +93,9 @@ pub(super) const SCOPE_COUNTS_SQL: &str = concat!(
     "SELECT scope, SUM(res)::bigint, SUM(hil)::bigint, SUM(inc)::bigint FROM ( \
        SELECT ",
     scope_of_ref_sql!("id"),
-    " AS scope, 1 AS res, 0 AS hil, 0 AS inc FROM ontology_resource WHERE object_type = 'Resource' \
+    " AS scope, 1 AS res, 0 AS hil, 0 AS inc FROM ontology_resource WHERE ",
+    crate::repos::resource_kinds::counted_resource_sql!(),
+    " \
        UNION ALL SELECT ",
     scope_of_ref_sql!("COALESCE(kv.value->'action'->>'target_resource_ref', '')"),
     ", 0, 1, 0 FROM state_kv kv WHERE ",

@@ -130,11 +130,17 @@
         const none = (t, x) => P().state("empty", { title: t, text: x });
         if (ox.tab === "resource") {
           if (!ox.net) return box.replaceChildren(P().loading(5));
-          if (q && !ox.rights) loadRights()?.then(() => { if (!$("oxFind").hidden) fillFinder(); }, () => {});
-          const real = (n) => (ox.net.near.get(n.id) || []).filter((l) => !isRight(ox.net.byId.get(l.from)) && !isRight(ox.net.byId.get(l.to))).length;
-          const list = [...ox.net.byId.values()].filter(inSub), make = (n) => { const g = P().where.groupOf(n.id); return row(iconOf(n), nameOf(n), [typeOf(n), g === nameOf(n) ? "" : g].filter(Boolean).join(" · "), isBox(n) ? T(`리소스 ${N(ox.net.things(n.id).length)}`, `${N(ox.net.things(n.id).length)} inside`) : real(n) ? T(`연결 ${real(n)}`, `${real(n)} links`) : "", n.id === ox.item, () => setRoot(n.id)); };
-          if (q || ox.every) { const rows = list.filter((n) => hit(nameOf(n), typeOf(n), hResourceType(n.type), n.type, n.id)); box.replaceChildren(head(q ? T("검색 결과", "Results") : T("전체 리소스", "All resources"), cnt(rows.length)), ...(rows.length ? [...rows.slice(0, 500).map(make), rows.length > 500 ? h("p", "ox-note", T("앞의 500개입니다. 검색해서 좁히세요.", "The first 500. Search to narrow them down.")) : ""] : [none(T("맞는 리소스가 없습니다", "No resource matches"), T("이름의 일부나 '스토리지' 같은 유형으로 찾아보세요.", "Try part of the name, or a type such as storage."))])); return; }
-          const things = list.filter((n) => !isBox(n) && !isRight(n)).sort((a, b) => real(b) - real(a)).slice(0, 8), groups = list.filter(isBox).sort((a, b) => ox.net.things(b.id).length - ox.net.things(a.id).length);
+          if (q && !ox.rights) loadRights().then(() => { if (!$("oxFind").hidden) fillFinder(); }, () => {});
+          const real = (n) => linksOf(n.id).length;
+          const list = [...ox.net.byId.values()].filter((n) => !isRight(n) && inSub(n)), make = (n) => { const g = P().where.groupOf(n.id); return row(iconOf(n), nameOf(n), [typeOf(n), g === nameOf(n) ? "" : g].filter(Boolean).join(" · "), isBox(n) ? T(`리소스 ${N(ox.net.things(n.id).length)}`, `${N(ox.net.things(n.id).length)} inside`) : real(n) ? T(`연결 ${real(n)}`, `${real(n)} links`) : "", n.id === ox.item, () => setRoot(n.id)); };
+          if (q || ox.every) {
+            const rows = list.filter((n) => hit(nameOf(n), typeOf(n), hResourceType(n.type), n.type, n.id));
+            // An ID that is no resource, or the name of a person or an app: who it is and what they may do.
+            const seen = new Set(), found = q ? (R().byId(q).length ? R().byId(q) : (ox.rights?.all || []).filter((r) => !r.holder && !seen.has(r.principal_id) && hit(R().whoOf(r), r.sign_in) && seen.add(r.principal_id))) : [];
+            const rights = found.length ? [head(T("접근 권한", "Access rights"), cnt(found.length)), ...found.slice(0, 50).map((r) => { if (R().byId(q).length) return rightRow(r); const b = row(R().iconOf(r), R().whoOf(r), R().kindOf(r), cnt(R().heldBy(r).length), false, () => R().openWho(r, b)); return b; })] : [];
+            if (rights.length && !rows.length) { box.replaceChildren(...rights); return; }
+            box.replaceChildren(head(q ? T("검색 결과", "Results") : T("전체 리소스", "All resources"), cnt(rows.length)), ...(rows.length ? [...rows.slice(0, 500).map(make), rows.length > 500 ? h("p", "ox-note", T("앞의 500개입니다. 검색해서 좁히세요.", "The first 500. Search to narrow them down.")) : "", ...rights] : [none(T("맞는 리소스가 없습니다", "No resource matches"), T("이름의 일부나 '스토리지' 같은 유형으로 찾아보세요.", "Try part of the name, or a type such as storage."))])); return; }
+          const things = list.filter((n) => !isBox(n)).sort((a, b) => real(b) - real(a)).slice(0, 8), groups = list.filter(isBox).sort((a, b) => ox.net.things(b.id).length - ox.net.things(a.id).length);
           box.replaceChildren(head(T("연결이 많은 리소스", "Most linked resources")), ...things.map(make), head(T("구독과 리소스 그룹", "Subscriptions and groups")), ...groups.slice(0, 8).map(make), btn("ox-more ox-every", () => { ox.every = true; fillFinder(); }, T(`전체 리소스 ${N(list.length)}개 보기`, `Show all ${N(list.length)} resources`)));
         } else if (ox.tab === "concept") {
           if (!ox.graph || !ox.states) return box.replaceChildren(P().loading(5));

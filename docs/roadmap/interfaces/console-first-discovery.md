@@ -16,7 +16,7 @@ how much time is left. It only reads. Closing it never stops the discovery.
 |-----------|----------|
 | First discovery runs | The screen opens on any Console page. |
 | Minimized | A small progress button stays in the corner, also on the next page. |
-| Finished less than 24 hours ago | The result opens once per browser. After it is closed, it stays closed. It says that the dashboard also counts resource groups and role assignments, so its total is higher. |
+| Finished less than 24 hours ago | The result opens once per browser. After it is closed, it stays closed. It says that the dashboard also counts resource groups, so its total is higher. |
 | An installation that already finished a full scan | Nothing opens. |
 | Core restarts after the discovery | Nothing opens. The progress is kept in memory only. |
 | Core cannot be reached | Nothing opens. The Console asks again after 3 seconds, then less often, up to once a minute. |

@@ -11,7 +11,7 @@ mod world;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fdai_domain_core::subscription_security_shield::breach_investigation::{CoverageState, InvestigationReport, Verdict as CoreVerdict};
+use fdai_domain_core::subscription_security_shield::breach_investigation::{CoverageState, Label, InvestigationReport, Verdict as CoreVerdict};
 use fdai_report_studio::figures::{change_of, Change, Derived};
 use fdai_report_studio::live::{bundle, entered, nameless, Options};
 use fdai_report_studio::model::{ActionState, Audience, Coverage, Locale, ReportBundle, StatementKind, Verdict};
@@ -53,6 +53,27 @@ fn an_investigation_becomes_three_files_that_agree() {
         assert!(!b.incidents.is_empty() && b.findings.iter().any(|f| f.verdict == Verdict::Confirmed) && b.findings.iter().any(|f| f.verdict == Verdict::Normal));
         files(&b);
     }
+}
+
+#[test]
+fn a_right_is_told_with_the_name_of_the_role_and_the_group() {
+    let role = "00000000-0000-0000-0000-00000000ff0a";
+    let group = "00000000-0000-0000-0000-00000000ff0b";
+    let mut r = investigation(NOW, 0);
+    let c = r.cases.iter_mut().find(|c| !c.reasons.is_empty() && c.verdict == CoreVerdict::ConfirmedBreach).unwrap();
+    c.resource_id = format!("/providers/Microsoft.Management/managementGroups/{group}/providers/Microsoft.Authorization/roleAssignments/{role}");
+    c.title = Some(Label { ko: format!("역할 부여: {group}"), en: format!("Role given: {group}") });
+    c.reasons[0].values.insert("role".into(), role.to_uppercase());
+    let mut o = options(Locale::Ko, Audience::Security);
+    let unknown = serde_json::to_string(&bundle(&r, &o)).unwrap();
+    assert!(unknown.contains(&format!("역할 {}", role.to_uppercase())));
+    o.names.insert(role.into(), "Contributor".into());
+    let b = bundle(&r, &o);
+    let said = serde_json::to_string(&b).unwrap();
+    assert!(said.contains("역할 Contributor") && !said.contains(&role.to_uppercase()));
+    assert!(b.findings.iter().any(|f| f.title == "역할 부여: 관리 그룹 00000000…"), "{:?}", b.findings.iter().map(|f| &f.title).collect::<Vec<_>>());
+    o.names.insert(group.into(), "mg-shop".into());
+    assert!(bundle(&r, &o).findings.iter().any(|f| f.title == "역할 부여: mg-shop"));
 }
 
 #[test]

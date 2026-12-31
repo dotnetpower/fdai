@@ -8,6 +8,7 @@
 //! with pre-normalized lowercase search keys and structured token matching
 //! (`rg:`, `type:`, `tag:`, `env:`, `sub:`).
 
+use crate::repos::{governance::access_rights, resource_kinds::{is_right_type, WITH_PARTS_SQL}};
 use crate::db::{cell_str, DbHandle};
 use crate::icon_catalog;
 use crate::repos::overview::{
@@ -92,16 +93,11 @@ pub fn spawn_warmup(db: DbHandle) {
     });
 }
 
-/// Search offers Azure resources. Internal objects (rules, controls, agents) and role assignments,
-/// whose only name is a GUID, open nothing on the screens that use it.
+/// Search offers Azure resources. Internal objects (rules, controls, agents) open nothing on the
+/// screens that use it. Access rights are found by their ID or the ID of their principal
+/// ([`rights_of_id`]), because they have no other name.
 fn is_searchable_resource(object_type: &str, resource_type: &str, provider_type: &str) -> bool {
-    let is_role_assignment = |t: &str| {
-        let low = t.to_ascii_lowercase();
-        low.contains("role-assignment") || low.contains("roleassignments")
-    };
-    object_type == "Resource"
-        && !is_role_assignment(resource_type)
-        && !is_role_assignment(provider_type)
+    object_type == "Resource" && !is_right_type(resource_type) && !is_right_type(provider_type)
 }
 
 fn infer_category(resource_type: &str, provider_type: &str, object_type: &str) -> &'static str {
@@ -277,9 +273,7 @@ async fn load_from_db(db: &DbHandle) -> Result<CachedIndex, String> {
          {eff_state}, \
          COALESCE((properties->'properties'->'tags')::text, (properties->'tags')::text, '{{}}') \
          FROM ontology_resource \
-         WHERE object_type = 'Resource' \
-           AND COALESCE(properties->>'type', '') NOT ILIKE '%role-assignment%' \
-           AND COALESCE(properties->'properties'->>'providerType', properties->>'provider_type', '') NOT ILIKE '%roleassignments%' \
+         WHERE {WITH_PARTS_SQL} \
          ORDER BY {CLUSTER_OBJECTS_LAST}, updated_at DESC, id ASC \
          LIMIT {fetch_lim}"
     );
@@ -492,6 +486,36 @@ pub fn filter_and_rank_entries(
         .into_iter()
         .take(cap)
         .map(|(_, _, e)| entry_to_autocomplete_json(e))
+        .collect()
+}
+
+/// The access rights behind an ID that someone pasted: the assignment itself, or what the principal
+/// with this ID may do. Empty for every other text, so an ordinary search never reads them.
+pub async fn rights_of_id(db: &DbHandle, raw_query: &str, limit: usize) -> Vec<Value> {
+    let id = raw_query.trim().rsplit('/').next().unwrap_or_default();
+    if !crate::account_profile::is_uuid(id) {
+        return Vec::new();
+    }
+    let read = access_rights::fetch_rights_with_names(db).await.unwrap_or_default();
+    let mut found: Vec<&Value> =
+        read["items"].as_array().map(|all| all.iter().filter(|r| access_rights::is_of(r, id)).collect()).unwrap_or_default();
+    found.sort_by_key(|r| std::cmp::Reverse(r["power"].as_u64()));
+    found
+        .into_iter()
+        .take(limit)
+        .map(|r| {
+            let text = |key: &str| r[key].as_str().unwrap_or_default();
+            let who = if text("who").is_empty() { text("principal_id") } else { text("who") };
+            let scope = text("scope").trim_start_matches("/subscriptions/");
+            json!({
+                "id": text("id"), "name": format!("{who} · {}", text("role")),
+                "resource_type": "authorization.role-assignment", "type": "microsoft.authorization/roleassignments",
+                "category": "identity", "rg": scope.split('/').skip(2).collect::<Vec<_>>().join("/"), "sub": text("kind"),
+                "subscription_id": "", "location": "", "statusLabel": text("role"),
+                "tone": if r["power"].as_u64() == Some(2) { "tone-human" } else { "tone-neutral" },
+                "icon": "/azure-icons/users.svg", "tags": {},
+            })
+        })
         .collect()
 }
 

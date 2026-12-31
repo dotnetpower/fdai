@@ -27,6 +27,7 @@ pub(super) struct CleanFilter {
     pub(super) tag: Option<String>,
     pub(super) search: Option<String>,
     pub(super) lens: &'static str,
+    pub(super) with_parts: bool,
 }
 
 impl CleanFilter {
@@ -48,6 +49,7 @@ impl CleanFilter {
             tag: sanitize_search_query(query.tag.as_deref()),
             search: sanitize_search_query(query.search.as_deref().or(query.q.as_deref())),
             lens: sanitize_lens(query.lens.as_deref()),
+            with_parts: query.parts.as_deref() == Some("1"),
         }
     }
 
@@ -61,6 +63,7 @@ impl CleanFilter {
             tag: self.tag.as_deref(),
             search: self.search.as_deref(),
             lens: self.lens,
+            with_parts: self.with_parts,
             limit: None,
             offset: None,
         }

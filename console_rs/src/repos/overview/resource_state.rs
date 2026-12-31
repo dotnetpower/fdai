@@ -33,8 +33,13 @@ pub(crate) const STOPPED_STATES_SQL: &str =
     "('stopped', 'deallocated', 'disabled', 'paused', 'stopping', 'deallocating')";
 
 /// SQL list of the states that name a problem: a failed or degraded resource, or a security alert.
-pub(crate) const PROBLEM_STATES_SQL: &str = "('failed', 'degraded', 'unhealthy', \
-     'noncompliant', 'violated', 'exposed', 'quarantined', 'alert')";
+macro_rules! problem_states_sql {
+    () => {
+        "('failed', 'degraded', 'unhealthy', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert')"
+    };
+}
+pub(crate) use problem_states_sql;
+pub(crate) const PROBLEM_STATES_SQL: &str = problem_states_sql!();
 
 /// Rust side of [`STOPPED_STATES_SQL`].
 #[must_use]
@@ -47,18 +52,26 @@ pub fn is_stopped_state(normalized: &str) -> bool {
 
 /// Lowercase form of [`resource_state_sql`] without Azure's `PowerState/` and `VM ` prefixes. A
 /// resource that reports only an `enabled` flag gets `enabled` or `disabled`.
+macro_rules! effective_state_sql {
+    () => {
+        concat!(
+            "COALESCE(NULLIF(REPLACE(REPLACE(LOWER(",
+            $crate::repos::overview::resource_state_sql!(),
+            "), 'powerstate/', ''), 'vm ', ''), ''), \
+             CASE LOWER(properties->'properties'->'properties'->>'enabled') \
+               WHEN 'true' THEN 'enabled' \
+               WHEN 'false' THEN 'disabled' \
+               ELSE '' \
+             END)"
+        )
+    };
+}
+pub(crate) use effective_state_sql;
+
+/// [`effective_state_sql!`] for a format argument.
 #[must_use]
 pub const fn effective_resource_state_sql() -> &'static str {
-    concat!(
-        "COALESCE(NULLIF(REPLACE(REPLACE(LOWER(",
-        resource_state_sql!(),
-        "), 'powerstate/', ''), 'vm ', ''), ''), \
-         CASE LOWER(properties->'properties'->'properties'->>'enabled') \
-           WHEN 'true' THEN 'enabled' \
-           WHEN 'false' THEN 'disabled' \
-           ELSE '' \
-         END)"
-    )
+    effective_state_sql!()
 }
 
 #[cfg(test)]

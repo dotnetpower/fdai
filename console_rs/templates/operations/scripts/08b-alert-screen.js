@@ -134,8 +134,11 @@
       });
     }
 
-    function openOpsAlert(a, trigger) {
-      const { al, reading } = a;
+    function openOpsAlert(a, trigger, named = false) {
+      const { al } = a;
+      const names = named ? null : opsNamesFor(al);
+      if (names) { names.then(() => openOpsAlert(a, trigger, true)); return true; }
+      const reading = opsReadAlert(al);
       const source = al.source ? opsAlertSourceKo(al.source) || hRes(al.source) : "";
       const reason = a.reasonCode ? opsReasonText(a.reasonCode) : "";
       const decided = { promoted: ["인시던트로 전환함", "Promoted to an incident"], expected_work: ["정상 작업으로 확인함", "Marked as planned work"] }[al.disposition];

@@ -68,7 +68,12 @@
     const imScreen = gcScreen({
       id: "blast-radius",
       url: () => `${IM_API}?hop=3${im.target ? `&target=${encodeURIComponent(im.target)}` : ""}`,
-      usable: (body) => (body.data && body.measurement_state !== "not-measured" && body.data.measurement_status === "measured" ? body.data : null),
+      usable: (body) => {
+        if (!body.data || body.measurement_state === "not-measured" || body.data.measurement_status !== "measured") return null;
+        // An access right on the way is named as one. Its ID says nothing.
+        (body.data.affected_resources || []).forEach((r) => { if (window.FdaiRights.is(r.parent_id)) r.parent_name = gcTx("접근 권한", "an access right"); });
+        return body.data;
+      },
       restore: () => {
         const get = (key) => window.FdaiUrlState?.getParam?.(key, "") || "";
         const item = get("item");

@@ -8,7 +8,7 @@
       // <ov-res-state>
       /* Names of the types that the shared name table leaves out or reads as another type. */
       const OV_RES_TYPES = {
-        "authorization.role-assignment": ["역할 할당", "Role assignment"], "authorization.role-definition": ["역할 정의", "Role definition"],
+        "authorization.role-definition": ["역할 정의", "Role definition"],
         "network.private-dns-zone-link": ["프라이빗 DNS 연결", "Private DNS link"], "network.private-dns-zone": ["프라이빗 DNS 영역", "Private DNS zone"],
         "network.virtual-network-gateway": ["가상 네트워크 게이트웨이", "Virtual network gateway"], "network.application-gateway": ["애플리케이션 게이트웨이", "Application gateway"],
         "network.cdn-profile": ["CDN 프로필", "CDN profile"], "microsoft.cdn/profiles/afdendpoints": ["CDN 엔드포인트", "CDN endpoint"],
@@ -226,6 +226,7 @@
         const name = String(r.name || id);
         const [type, group] = [ovResTypeText(r), ovResGroup(r)];
         const isGroup = /^resource-group$/i.test(r.resource_type || "");
+        const isIdentity = /^managed-identity$/i.test(r.resource_type || "");
         const refs = [[ovResTx("리소스 ID", "Resource ID"), id], [ovResTx("Azure 유형", "Azure type"), r.type || r.resource_type]];
         const portal = ovResPortalUrl(r);
         const link = ovBuildItemUrl("resources", id);
@@ -262,17 +263,18 @@
           next: OV_RES_TODO[st.key] ? next(ovResTx(...OV_RES_TODO[st.key])) : next(ovResTx("할 일은 없습니다.", "Nothing needs to be done.")),
           refs,
           context: { entity_kind: "azure_resource", resource_id: id, resource_type: r.resource_type || "", status: r.status || "" },
-          pending: [ovResTx("지키지 않는 규칙", "Rules it breaks")],
+          pending: [...window.FdaiRights.pending(isIdentity), ovResTx("지키지 않는 규칙", "Rules it breaks")],
           load: async () => {
-            const broken = ovResBrokenRules(await ovResReadRules(), id);
+            const [rights, rules] = await Promise.all([window.FdaiRights.sections(id, { identity: isIdentity }), ovResReadRules()]);
+            const broken = ovResBrokenRules(rules, id);
             return {
-              sections: [{
+              sections: [...rights, {
                 title: ovResTx("지키지 않는 규칙", "Rules it breaks"),
                 count: broken.length ? ovResCount(broken.length) : "",
                 list: broken.map((o) => ({ name: ovOutRuleName(o), sub: ovOutTx(ovOutDomain(o).ko, ovOutDomain(o).en), href: ovBuildItemUrl("operating-outcomes", o.id) })),
                 empty: ovResTx("최근 30일 점검에서 어긴 규칙이 없습니다.", "It broke no rule in the checks of the last 30 days."),
               }],
-              next: broken.length && !OV_RES_TODO[st.key] ? next(ovResTx("위의 규칙을 열어 어떤 설정을 고쳐야 하는지 확인하세요.", "Open the rules above to see which settings to correct.")) : undefined,
+              next: broken.length && !OV_RES_TODO[st.key] ? next(ovResTx("아래 규칙을 열어 어떤 설정을 고쳐야 하는지 확인하세요.", "Open the rules below to see which settings to correct.")) : undefined,
             };
           },
         }, trigger);
@@ -630,7 +632,40 @@
         if (!nothing) acts.append(parts.button({ label: ovResTx("필터 초기화", "Reset the filters"), kind: "main", onClick: () => resetResourceFiltersWithUndo() }));
         acts.append(parts.button({ label: ovResTx("관측 범위 확인", "Check the scope"), href: "/settings/scope" }));
         box.append(acts);
+        ovResRightsOf(resState.query, box);
         return box;
+      }
+
+      /** An ID that is no resource may belong to someone with rights: `box` then says who and which. */
+      function ovResRightsOf(query, box) {
+        const rights = window.FdaiRights;
+        if (!/^[0-9a-f-]{36}$/i.test(String(query || "").trim())) return;
+        rights.load().then(() => {
+          const found = rights.byId(query);
+          if (!found.length || !box.isConnected) return;
+          const parts = window.FdaiParts;
+          const list = parts.list(found.map((r) => {
+            const mark = rights.badgeOf(r);
+            return {
+              badge: mark ? parts.badge(mark.text, mark.tone) : null,
+              title: parts.resource({ name: rights.titleOf(r), icon: rights.iconOf(r) }),
+              sub: rights.scopeOf(r),
+              onOpen: (node) => rights.open(r, node),
+            };
+          }), { page: 10 });
+          const head = createEl("div", "ov-res-side-head");
+          head.append(createEl("h4", "", ovResTx("이 ID의 접근 권한", "Access rights of this ID")), createEl("span", "fp-count", rights.count(found.length)));
+          box.replaceWith(head, list);
+        }).catch(() => { /* The empty state stays. */ });
+      }
+
+      /** The button for parts such as subnets and DNS links. Without any, there is no button. */
+      function ovResDrawParts() {
+        const btn = document.getElementById("ovResParts");
+        const n = liveResState.facets?.parts;
+        btn.hidden = !resState.parts && !(n > 0);
+        btn.setAttribute("aria-pressed", String(resState.parts));
+        btn.textContent = resState.parts ? ovResTx("딸린 항목 접기", "Hide the parts") : ovResTx(`딸린 항목 보기 ${fmtNum(n)}`, `Show ${fmtNum(n)} parts`);
       }
 
       function ovResDrawProblems() {
@@ -770,6 +805,7 @@
           // Without an answer the list alone says what went wrong.
           if (!measured && !waiting) ["ovResFigures", "ovResProblemCard"].forEach((id) => { document.getElementById(id).hidden = true; });
           ovResDrawFigures(waiting);
+          ovResDrawParts();
           const pager = document.getElementById("ovResPager");
           const pages = Math.max(1, Math.ceil(total / liveResState.limit));
           pager.hidden = !measured || onMap || view === "cluster" || pages < 2;

@@ -389,13 +389,14 @@
           const srvEnv = String(data.filters.env || "all").toLowerCase();
           const srvQ = String(data.filters.search || "").trim().toLowerCase();
           const srvOffset = typeof data.filters.offset === "number" ? data.filters.offset : 0;
-          const wantKey = `${resState.status}|${String(resState.sub || "all").toLowerCase()}|${String(resState.rg || "all").toLowerCase()}|${String(resState.type || "all").toLowerCase()}|${String(resState.env || "all").toLowerCase()}|${String(resState.query || "").trim().toLowerCase()}|${liveResState.offset}`;
+          const wantKey = `${resState.status}|${String(resState.sub || "all").toLowerCase()}|${String(resState.rg || "all").toLowerCase()}|${String(resState.type || "all").toLowerCase()}|${String(resState.env || "all").toLowerCase()}|${String(resState.query || "").trim().toLowerCase()}|${resState.parts}|${liveResState.offset}`;
           const mismatch = srvStatus !== resState.status
             || srvSub !== String(resState.sub || "all").toLowerCase()
             || srvRg !== String(resState.rg || "all").toLowerCase()
             || srvType !== String(resState.type || "all").toLowerCase()
             || srvEnv !== String(resState.env || "all").toLowerCase()
             || srvQ !== String(resState.query || "").trim().toLowerCase()
+            || Boolean(data.filters.parts) !== resState.parts
             || srvOffset !== liveResState.offset;
           if (mismatch && lastLiveResUrlReconcileKey !== wantKey) {
             lastLiveResUrlReconcileKey = wantKey;

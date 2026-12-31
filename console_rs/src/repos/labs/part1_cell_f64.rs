@@ -246,14 +246,14 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                  FROM operational_state_transition_coverage",
             ),
             db.query_single_readonly(
-                "SELECT count(*), \
-                 count(*) FILTER (WHERE object_type = 'Resource'), \
+                concat!("SELECT count(*), \
+                 count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), \
                  count(*) FILTER (WHERE object_type = 'BenchmarkValidation'), \
                  (SELECT count(*) FROM ontology_resource \
                    WHERE object_type = 'BenchmarkValidation' AND (properties->>'passed')::boolean), \
                  count(*) FILTER (WHERE object_type = 'Rule'), \
                  COALESCE(MAX(revision), 1) \
-                 FROM ontology_resource",
+                 FROM ontology_resource"),
             ),
             db.query_single_readonly(
                 "SELECT count(*), \
@@ -755,9 +755,9 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
 pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
     let (res_types, trans_stats, transitions, coverage_gaps, batch_cnt, demo_repo) = tokio::join!(
         db.query_single_readonly(
-            "SELECT COALESCE(properties->>'type', 'unknown') AS rtype, count(*) \
-             FROM ontology_resource WHERE object_type = 'Resource' \
-             GROUP BY 1 ORDER BY 2 DESC LIMIT 100",
+            concat!("SELECT COALESCE(properties->>'type', 'unknown') AS rtype, count(*) \
+             FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " \
+             GROUP BY 1 ORDER BY 2 DESC LIMIT 100"),
         ),
         db.query_single_readonly(recorded_changes::COUNT_SQL),
         db.query_single_readonly(recorded_changes::LATEST_SQL),
@@ -1055,12 +1055,12 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         sim_targets_res,
     ) = tokio::join!(
         db.query_single_readonly(
-            "SELECT count(*), \
+            concat!("SELECT count(*), \
              count(*) FILTER (WHERE object_type = 'Rule'), \
              count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
              COALESCE(MAX(revision), 1), \
-             count(*) FILTER (WHERE object_type = 'Resource') \
-             FROM ontology_resource",
+             count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), ") \
+             FROM ontology_resource"),
         ),
         db.query_single_readonly(
             "SELECT COALESCE(value->>'outcome', 'unknown'), count(*) \

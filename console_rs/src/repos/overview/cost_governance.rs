@@ -129,10 +129,11 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
                AND created_at >= now() - interval '30 days') AS step \
          WHERE {resource_where} ORDER BY entry->>'run_id', seq DESC LIMIT 200"
     );
+    let counted = super::resource_kinds::COUNTED_SQL;
     let groups_sql = format!(
         "SELECT max(rg), count(*), count(*) OVER () \
          FROM (SELECT {RESOURCE_GROUP_EXPR_SQL} AS rg FROM ontology_resource \
-               WHERE object_type = 'Resource' AND {resource_where}) AS g \
+               WHERE {counted} AND {resource_where}) AS g \
          WHERE rg <> '' GROUP BY lower(rg) ORDER BY 2 DESC, 1 LIMIT 500"
     );
     let receipts_sql = "SELECT run_id, package_id, scope_id, venue, status, observation_count, \

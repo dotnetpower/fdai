@@ -212,7 +212,9 @@ fn may_lack_something(plan: &EvidencePlan) -> bool {
     // The general state is answered by its own record. Judged by a small model, it sometimes started a
     // look into Azure that read nothing and made the answer four times slower.
     let general = plan.lookups.iter().any(|l| l.source == status_overview::SOURCE) && plan.lookups.iter().all(|l| l.names.is_empty());
-    !plan.live && !general && plan.intent == "answer" && plan.clarify.is_empty()
+    // The stored assignments are complete. A look into Azure takes a minute and mixes up the resources.
+    let of_access = plan.lookups.iter().any(|l| l.source == "access");
+    !plan.live && !general && !of_access && plan.intent == "answer" && plan.clarify.is_empty()
         && plan.lookups.iter().any(|l| azure_investigation::is_from_azure(&l.source) || matches!(l.source.as_str(), "alert" | "incident" | "finding"))
 }
 
@@ -1094,6 +1096,7 @@ pub(super) fn records_step(planned: &PlannedEvidence, english: bool) -> Value {
 pub(super) fn source_label(source: &str) -> &'static str {
     match source {
         "resource" => "Azure 리소스",
+        "access" => "접근 권한",
         "relation" => "연결 관계",
         "change" => "변경 이력",
         "metric" => "지표",
@@ -1129,6 +1132,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
 fn source_label_en(source: &str) -> &'static str {
     match source {
         "resource" => "Azure resources",
+        "access" => "Access rights",
         "relation" => "Connections",
         "change" => "Changes",
         "metric" => "Metrics",
@@ -1190,7 +1194,7 @@ fn counted_label(result: &LookupResult, english: bool) -> String {
 fn source_screen(source: &str) -> (&'static str, &'static str) {
     match source {
         "resource" | "metric" | "forecast" | "health" | "mitigation" => ("resources", "/overview/resources"),
-        "relation" => ("ontology", "/governance/ontology"),
+        "relation" | "access" => ("ontology", "/governance/ontology"),
         "incident" => ("incidents", "/operations/incidents"),
         "finding" => ("rules", "/governance/rules"),
         "vulnerability" => ("rules", "/governance/rules?tab=vuln"),

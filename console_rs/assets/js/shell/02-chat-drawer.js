@@ -1209,7 +1209,7 @@
               right.textContent = String(r.statusLabel || r.category || tUi("리소스", "Resource"));
               btn.append(ico, body, right);
               bindCmdRowSelect(btn, idx, () => {
-                jumpToResourceInventory(String(r.name || rawQ), String(r.id || ""));
+                jumpToResourceInventory(String(FdaiRights.is(r.id) ? rawQ : r.name || rawQ), String(r.id || ""));
               });
               list.appendChild(btn);
             });

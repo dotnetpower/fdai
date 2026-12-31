@@ -323,7 +323,7 @@ pub async fn query_chat_evidence_with_form(
         }
         format!("WHERE {}", clauses.join(" AND "))
     } else if keywords.is_empty() {
-        String::from("WHERE object_type = 'Resource'")
+        format!("WHERE {}", crate::repos::resource_kinds::COUNTED_SQL)
     } else {
         let conds: Vec<String> = keywords
             .iter()
@@ -388,7 +388,7 @@ pub async fn query_chat_evidence_with_form(
                                     lower(split_part(id, '/', 3)) AS rg_key, \
                                     count(*) FILTER (WHERE COALESCE(properties->>'type', '') <> 'resource-group') AS child_resources \
                                 FROM ontology_resource \
-                                WHERE object_type = 'Resource' \
+                                WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " \
                                   AND split_part(id, '/', 2) = 'resource-group' \
                                   AND split_part(id, '/', 3) <> '' \
                                 GROUP BY 1, 2 \
@@ -402,14 +402,14 @@ pub async fn query_chat_evidence_with_form(
                             LEFT JOIN rg_member_counts m ON e.scope_id = m.scope_id AND e.rg_key = m.rg_key \
                             ORDER BY 5 DESC, 2 ASC \
                             LIMIT 200");
-    let type_loc_sql = "SELECT 'type' AS kind, COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS label, count(*) AS cnt \
+    let type_loc_sql = concat!("SELECT 'type' AS kind, COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS label, count(*) AS cnt \
                         FROM ontology_resource WHERE object_type = 'Resource' \
                         GROUP BY 2 \
                         UNION ALL \
                         SELECT 'loc' AS kind, COALESCE(NULLIF(trim(properties->>'location'), ''), 'global') AS label, count(*) AS cnt \
-                        FROM ontology_resource WHERE object_type = 'Resource' \
+                        FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " \
                         GROUP BY 2 \
-                        ORDER BY 1 ASC, 3 DESC, 2 ASC LIMIT 140";
+                        ORDER BY 1 ASC, 3 DESC, 2 ASC LIMIT 140");
     // Each list has its own limit, so that many stopped resources do not push out the workloads.
     let state_and_workloads_sql = concat!("(SELECT 'anomaly' AS bucket, id, \
                                    COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS rtype, \
@@ -455,7 +455,7 @@ pub async fn query_chat_evidence_with_form(
         "WITH res_stats AS ( \
                              SELECT \
                                  (SELECT count(*) FROM ontology_resource) AS total_all, \
-                                 count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%') AS azure_res, \
+                                 count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND id NOT LIKE 'doc:%') AS azure_res, \
                                  count(*) FILTER (WHERE object_type = 'Rule') AS rules_cnt, \
                                  count(*) FILTER (WHERE object_type = 'PolicyArtifact') AS policies_cnt, \
                                  count(*) FILTER (WHERE id ILIKE '%focus-cost-export%') AS focus_cost_cnt, \
@@ -467,8 +467,8 @@ pub async fn query_chat_evidence_with_form(
                                  count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND updated_at >= now() - interval '24 hours') AS updated_24h, \
                                  count(*) FILTER (WHERE object_type = 'EvidenceArtifact' AND id LIKE 'doc:%') AS doc_ev_cnt, \
                                  count(*) FILTER (WHERE object_type = 'FrameworkControl') AS fw_ctrl_cnt, \
-                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(", resource_state_sql!(), ") ~ '(fail|degrad|unavail|error)') AS failed_cnt, \
-                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(", resource_state_sql!(), ") ~ '(stop|dealloc|pause)') AS stopped_cnt \
+                                 count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND lower(", resource_state_sql!(), ") ~ '(fail|degrad|unavail|error)') AS failed_cnt, \
+                                 count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND lower(", resource_state_sql!(), ") ~ '(stop|dealloc|pause)') AS stopped_cnt \
                              FROM ontology_resource WHERE object_type <> 'Change' \
                          ), \
                          audit_stats AS ( \
@@ -782,15 +782,16 @@ pub async fn query_chat_evidence_with_form(
                           FROM ontology_link l \
                           LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
                           LEFT JOIN ontology_resource rt ON rt.id = l.to_id";
-    let connected_nodes_sql = "WITH linked AS ( \
+    let counted = crate::repos::resource_kinds::of("r", crate::repos::resource_kinds::COUNTED_SQL);
+    let connected_nodes_sql = format!("WITH linked AS ( \
                                    SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                    UNION \
                                    SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                ) \
                                SELECT \
                                    count(l.nid) AS total_connected, \
-                                   count(l.nid) FILTER (WHERE r.object_type = 'Resource' AND r.id NOT LIKE 'doc:%') AS azure_connected \
-                               FROM linked l JOIN ontology_resource r ON r.id = l.nid";
+                                   count(l.nid) FILTER (WHERE {counted} AND r.id NOT LIKE 'doc:%') AS azure_connected \
+                               FROM linked l JOIN ontology_resource r ON r.id = l.nid");
     let isolated_by_type_sql = "WITH linked AS ( \
                                     SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                     UNION \
@@ -867,7 +868,7 @@ pub async fn query_chat_evidence_with_form(
             db.query_single_readonly(rules_sql),
             db.query_single_readonly(rule_findings_sql),
             db.query_single_readonly(links_meta_sql),
-            db.query_single_readonly(connected_nodes_sql),
+            db.query_single_readonly(&connected_nodes_sql),
             db.query_single_readonly(isolated_by_type_sql),
             db.query_single_readonly(link_types_sql),
             db.query_single_readonly(sample_links_sql),
@@ -1261,10 +1262,11 @@ pub async fn query_chat_evidence_with_form(
         if let Some(target_rg) = matched_rg {
             scoped_rg_name = target_rg.name.clone();
             let rg_lit = pg_quote_literal(&target_rg.name.to_ascii_lowercase());
+            let counted = crate::repos::resource_kinds::COUNTED_SQL;
             let scoped_types_sql = format!(
                 "SELECT COALESCE(NULLIF(trim(properties->>'type'), ''), object_type), count(*) \
                  FROM ontology_resource \
-                 WHERE object_type = 'Resource' \
+                 WHERE {counted} \
                    AND lower(split_part(id, '/', 3)) = {rg_lit} \
                    AND COALESCE(properties->>'type', '') <> 'resource-group' \
                  GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 50"
@@ -1280,13 +1282,12 @@ pub async fn query_chat_evidence_with_form(
                         COALESCE(NULLIF(trim(properties->'properties'->'sku'->>'name'), ''), ''), \
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                  FROM ontology_resource \
-                 WHERE object_type = 'Resource' \
+                 WHERE {counted} \
                    AND lower(split_part(id, '/', 3)) = {rg_lit} \
                    AND COALESCE(properties->>'type', '') <> 'resource-group' \
                  ORDER BY CASE \
                      WHEN lower({state_sql}) ~ '(fail|degrad|unavail|stop|dealloc)' THEN 0 \
                      WHEN COALESCE(properties->>'type', '') IN ('kubernetes-cluster','kubernetes-node-pool','postgresql-server','compute.vm','compute.container-app','compute.function','compute.vm-scale-set','object-storage','secret-store','container-registry','network.vnet','network.firewall','api-gateway','log-workspace','application-insights') THEN 1 \
-                     WHEN COALESCE(properties->>'type', '') = 'authorization.role-assignment' THEN 9 \
                      ELSE 3 END, 2 ASC, 3 ASC LIMIT 60"
             );
             let (st_q, sr_q) = tokio::join!(
@@ -1420,8 +1421,9 @@ pub async fn query_chat_evidence_with_form(
              {ENTITY_DISPLAY_NAME_SQL}, \
              COALESCE(properties->>'location', ''), revision, \
              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM ontology_resource WHERE object_type = 'Resource' \
-             ORDER BY updated_at DESC LIMIT 5"
+             FROM ontology_resource WHERE {} \
+             ORDER BY updated_at DESC LIMIT 5",
+            crate::repos::resource_kinds::COUNTED_SQL
         );
         if let Ok(fb) = db.query_single_readonly(&fallback_sql).await {
             matched_resources = fb

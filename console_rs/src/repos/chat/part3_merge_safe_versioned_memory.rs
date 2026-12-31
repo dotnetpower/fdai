@@ -842,8 +842,8 @@ pub async fn fetch_chat_context(db: &DbHandle) -> Value {
 
 pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&str>) -> Value {
     // Change records are almost all of the rows of a large environment, so they are only counted.
-    let counts_sql = "SELECT (SELECT count(*) FROM ontology_resource), \
-                      count(*) FILTER (WHERE object_type = 'Resource'), \
+    let counts_sql = concat!("SELECT (SELECT count(*) FROM ontology_resource), \
+                      count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), "), \
                       count(*) FILTER (WHERE object_type = 'Rule'), \
                       count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
                       count(*) FILTER (WHERE object_type = 'ActionType'), \
@@ -853,7 +853,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                       (SELECT count(*) FROM ontology_resource r WHERE r.id IN ( \
                         SELECT from_id FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                         UNION SELECT to_id FROM ontology_link WHERE link_type <> 'resource_classified_as')) \
-                      FROM ontology_resource WHERE object_type <> 'Change'";
+                      FROM ontology_resource WHERE object_type <> 'Change'");
     let link_cnt_sql = "SELECT count(*), count(DISTINCT link_type), \
                         count(*) FILTER (WHERE rf.id IS NULL OR rt.id IS NULL) \
                         FROM ontology_link \
@@ -885,11 +885,11 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
         crate::repos::overview::hil_park_pending_predicate_sql!(),
         ")"
     );
-    let subs_sql = "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
+    let subs_sql = concat!("SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
                     count(*), \
                     COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
-                    FROM ontology_resource WHERE object_type = 'Resource' \
-                    GROUP BY 1 ORDER BY 2 DESC LIMIT 10";
+                    FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " \
+                    GROUP BY 1 ORDER BY 2 DESC LIMIT 10");
     let rules_sample_sql = format!(
         "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL} \
          FROM ontology_resource WHERE object_type = 'Rule' \
@@ -912,13 +912,12 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
              LIMIT 20"
         )
     } else {
-        // Role assignments have no display name, so an unscoped list would show bare GUIDs.
         format!(
             "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL}, \
              COALESCE(properties->>'location', ''), revision, \
              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM ontology_resource WHERE object_type = 'Resource' \
-             AND id NOT ILIKE '%/roleassignments/%' ORDER BY updated_at DESC LIMIT 20"
+             FROM ontology_resource WHERE {} ORDER BY updated_at DESC LIMIT 20",
+            crate::repos::resource_kinds::COUNTED_SQL
         )
     };
 
@@ -1432,8 +1431,8 @@ pub async fn fetch_full_catalog_snapshot(db: &DbHandle) -> Option<CatalogSnapsho
                         UNION ALL \
                         SELECT 'link' AS kind, link_type AS label, count(*) AS cnt \
                         FROM ontology_link GROUP BY 2";
-    let ts_sql = "SELECT count(*), COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), '') \
-                  FROM ontology_resource WHERE object_type = 'Resource'";
+    let ts_sql = concat!("SELECT count(*), COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), '') \
+                  FROM ontology_resource WHERE ", crate::repos::resource_kinds::counted_resource_sql!());
     let (cat_res, ts_res) = tokio::join!(
         db.query_single_readonly(type_loc_sql),
         db.query_single_readonly(ts_sql),

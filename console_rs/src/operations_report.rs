@@ -360,6 +360,20 @@ async fn tell_core(operator_url: &str, auth: Option<&str>, path: &str, body: Val
     }
 }
 
+/// Names of the roles that are given anywhere, by the ID of the role. Records name a role by this ID.
+pub async fn role_names(db: &DbHandle) -> BTreeMap<String, String> {
+    const P: &str = "properties->'properties'->'properties'";
+    let sql = format!(
+        "SELECT DISTINCT LOWER(substring({P}->>'roleDefinitionId' FROM '[^/]+$')), {P}#>>'{{fdaiObservedSettings,role_name}}' \
+         FROM ontology_resource WHERE object_type = 'Resource' AND {} \
+           AND {P}->>'roleDefinitionId' <> '' AND {P}#>>'{{fdaiObservedSettings,role_name}}' <> ''",
+        crate::repos::resource_kinds::RIGHT_SQL
+    );
+    let read = db.query_single_readonly(&sql).await;
+    let rows = read.iter().flat_map(|r| &r.rows);
+    rows.map(|r| (crate::db::cell_str(r, 0), crate::db::cell_str(r, 1))).collect()
+}
+
 /// Names of the connected subscriptions by Azure ID, and the ID of each stored scope.
 pub async fn subscription_names(db: &DbHandle) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
     let known = crate::repos::overview::fetch_subscription_names(db).await;

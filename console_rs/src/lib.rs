@@ -1083,7 +1083,10 @@ async fn api_console_autocomplete(
     let trimmed: String = raw_q.trim().chars().take(128).collect();
     let sub = query.subscription.as_deref().unwrap_or("all");
     let limit = query.limit.unwrap_or(12).clamp(1, 30);
-    let outcome = resource_index::search_fast(&state.db, &trimmed, sub, limit).await;
+    let mut outcome = resource_index::search_fast(&state.db, &trimmed, sub, limit).await;
+    if outcome.items.is_empty() {
+        outcome.items = resource_index::rights_of_id(&state.db, &trimmed, limit).await;
+    }
     if !outcome.measured {
         return (
             StatusCode::OK,
@@ -1215,7 +1218,10 @@ async fn api_console_search(
 
     if matches.len() < limit && trimmed.chars().count() >= 2 && state.db.is_configured() {
         let rem = limit.saturating_sub(matches.len()).clamp(1, 10);
-        let fast = resource_index::search_fast(&state.db, &trimmed, "all", rem).await;
+        let mut fast = resource_index::search_fast(&state.db, &trimmed, "all", rem).await;
+        if fast.items.is_empty() {
+            fast.items = resource_index::rights_of_id(&state.db, &trimmed, rem).await;
+        }
         for r in fast.items.iter().take(rem) {
             let rid = r
                 .get("id")
@@ -1553,7 +1559,7 @@ async fn sample_live_pulse(
              FROM audit_log ORDER BY seq DESC LIMIT 1"
         ),
         db.query_single_readonly(
-            "SELECT count(*), count(*) FILTER (WHERE object_type = 'Resource') FROM ontology_resource"
+            concat!("SELECT count(*), count(*) FILTER (WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), ") FROM ontology_resource")
         ),
         db.query_single_readonly(
             "SELECT watermark, subject_ref, mutation_kind, source_identity, \

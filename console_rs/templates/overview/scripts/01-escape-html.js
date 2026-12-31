@@ -96,7 +96,7 @@
         observation: "수집 최신성",
       };
 
-      const resState = { mode: "", view: "list", lens: "resource", sub: "all", rg: "all", type: "all", status: "all", env: "all", query: "", selectedId: "" };
+      const resState = { mode: "", view: "list", lens: "resource", sub: "all", rg: "all", type: "all", status: "all", env: "all", query: "", parts: false, selectedId: "" };
 
       function resourceTagsText(r) {
         if (!r || !r.tags || typeof r.tags !== "object") return "";
