@@ -22,6 +22,9 @@ use std::{collections::{HashMap, HashSet}, future::Future};
 const LISTED: usize = 5_000;
 /// A longer pause of the same account starts the next piece of work.
 const BREAK_SECS: i64 = 2 * 3600;
+/// Roles that Core proved to come from the installation of FDAI are one group, also those from before it
+/// could tell. They keep their severity, and a person still checks them.
+const INSTALLED_ROLES: &str = "fdai_installation_roles";
 
 struct Work {
     account: String,
@@ -117,6 +120,9 @@ where
         .map(|alert| {
             let text = |key: &str| alert[key].as_str().unwrap_or("");
             let at = ["first_detected_at", "detected_at", "updated_at"].iter().find_map(|key| parse_rfc3339_epoch_secs(text(key)));
+            if text("category") == "activity_threat_hit" && !text("fdai_installed").is_empty() {
+                return (String::new(), String::from(INSTALLED_ROLES), at.unwrap_or(0));
+            }
             (account_of(text("observation")).to_ascii_lowercase(), text("category").to_string(), at.unwrap_or(0))
         })
         .collect();
@@ -204,6 +210,10 @@ mod tests {
             ("done", "acknowledged", "x", id, "rg-a", "1 hour"),
             ("shop", "open", "fdai.mon.al-25", "bob@example.com", "RG-shop", "1 hour"),
             ("old", "open", "fdai.mon.al-25", "cho@example.com", "rg-a", "8 days"),
+            ("role-own", "open", "activity_threat_hit", "ann@example.com", "rg-a", "1 hour"),
+            ("role-other", "open", "activity_threat_hit", "ann@example.com", "rg-a", "1 hour"),
+            // Only an alert about a role can have the note.
+            ("noted", "open", "fdai.mon.al-14", "ann@example.com", "rg-a", "1 hour"),
         ] {
             sql.push_str(&format!(
                 "INSERT INTO state_kv VALUES ('runtime:operational-alert:{key}', jsonb_build_object('state', '{state}', 'category', '{kind}', \
@@ -211,6 +221,10 @@ mod tests {
                  'first_detected_at', to_char((now() - interval '{age}') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')));"
             ));
         }
+        sql.push_str(
+            "UPDATE state_kv SET value = value || '{\"fdai_installed\": \"Reader\"}' \
+             WHERE key IN ('runtime:operational-alert:role-own', 'runtime:operational-alert:noted');",
+        );
         graph.run(&sql).await;
         let answer = fetch_alert_works(&graph.writable(), |_| async { Asked::default() }).await;
         graph.remove().await;
@@ -220,11 +234,12 @@ mod tests {
             .flatten()
             .map(|w| (w["by"].as_str().unwrap_or(""), w["account"].as_str().unwrap_or(""), w["alerts"].as_array().map_or(0, Vec::len)))
             .collect();
-        assert_eq!(read, [("person", "ann", 2), ("service", "id-build", 1), ("person", "bob", 1), ("person", "cho", 1)], "{answer}");
+        assert_eq!(read, [("person", "ann", 4), ("service", "id-build", 1), ("system", "", 1), ("person", "bob", 1), ("person", "cho", 1)], "{answer}");
         let first = answer["alerts"].as_array().into_iter().flatten().filter(|a| a["look_first"] == true).count();
         let of = |field: &str, value: Value| -> Vec<&str> {
             answer["alerts"].as_array().into_iter().flatten().filter(|a| a[field] == value).filter_map(|a| a["alert_id"].as_str()).collect()
         };
-        assert_eq!((first, of("can_mute", json!(true)).len(), of("mute_blocked", json!("production")).len()), (1, 1, 1));
+        assert_eq!((first, of("can_mute", json!(true)).len(), of("mute_blocked", json!("production")).len()), (3, 1, 1));
+        assert!(!of("look_first", json!(true)).contains(&"role-own"));
     }
 }

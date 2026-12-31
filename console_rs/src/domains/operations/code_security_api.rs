@@ -319,11 +319,11 @@ pub(super) async fn api_cs_refresh_osv_db(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let _verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
+    let actor = match enforce_code_security_write_auth(&headers, &state).await {
         Ok(a) => a,
         Err(resp) => return resp,
     };
-    match cs_ent::refresh_offline_osv_db(&state.workspace_root).await {
+    match cs_ent::renew_or_ask(&state.db, &state.workspace_root, &actor).await {
         Ok(val) => json_no_store_response(
             StatusCode::OK,
             json!({

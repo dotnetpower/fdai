@@ -17,8 +17,22 @@ untrusted content without being harmed by it.
 |----------|--------|
 | What is read? | The names and versions of packages, and which program uses them. No file content, setting, or secret is kept. |
 | When is it compared? | At the first reading, and again each time the vulnerability lists change. The image or machine isn't read again for that. |
+| What if several Consoles run? | One of them downloads the lists and compares. The others show its results, so the numbers are the same everywhere. |
 | Who may read it? | Images: the managed identity of the Console, with the right to pull. Machines and web apps: a Console Owner approves each reading and uses their own Azure permission. |
 | What if something can't be read? | It's shown as not checked, with the reason and the next step. It never counts as free of vulnerabilities. |
+
+## Several Consoles
+
+Container Apps and AKS can run more than one Console at a time, and each one has its own disk. One Console holds a lease in the
+database. Only this Console downloads the vulnerability lists, reads images, and compares. When it gives no sign for two minutes,
+another one takes over.
+
+- **Fewer lists never replace a result.** Each result names the lists that it was compared with. A Console that has fewer or
+  older lists downloads the missing ones first. When the packages changed, lists of the same kinds are enough. A result older than 14 days is replaced in any case.
+- **The content decides.** Lists that were downloaded at another time but hold the same entries count as the same, so nothing is
+  compared again.
+- **Waiting is not zero.** While a list is missing, the service shows "Not compared yet". When the address of the lists is
+  blocked, the screen names the address and links to the settings.
 
 ## Sources
 
@@ -131,12 +145,14 @@ API: `GET /api/v1/governance/security/services`, with `find` for a search.
 | Copy of the disks | implemented | Ubuntu, Red Hat, and Windows machines that were off |
 | Packages of Red Hat, Rocky Linux, AlmaLinux, and SUSE | implemented | Six public images, compared with a second scanner. Each difference was traced to the list of the publisher |
 | Isolation on the platforms of the Console | implemented | The check of the reader passed as a container on Container Apps and on AKS, with the restricted settings of the installation |
+| Several Consoles | implemented | `one_worker` tests, and three Consoles on one database: different lists, one stopped, one added. The numbers stayed the same |
 | Defender inventory and registry results | implemented | Queries ran against Azure. No row for registry images was available to test with |
 | Installed Console | not started | Needs a release with this change |
 
 ### Remaining work
 
 - [ ] Read an image and a machine from an installed Console on Container Apps and on AKS.
+- [ ] Check an installed Console with several replicas on Azure.
 - [ ] Test the copy of the disks from an installed Console, where the browser of the approving person calls Azure.
 
 ## Related docs

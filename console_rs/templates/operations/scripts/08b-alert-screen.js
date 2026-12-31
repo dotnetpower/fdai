@@ -159,6 +159,7 @@
           source ? [opsTx("감지한 곳", "Detected by"), opsTx(source, opsEnOf(source))] : null,
           [opsTx("종류", "Kind"), a.kindName],
           ...reading.facts.map(([label, value]) => [opsPair(label), opsPair(value)]),
+          al.fdai_installed ? [opsTx("설치 기록 확인", "Installation record"), opsTx(`FDAI를 설치하면서 FDAI의 앱에 준 ${al.fdai_installed} 권한입니다. 활동 로그에서 확인했습니다.`, `FDAI gave this ${al.fdai_installed} role to its own app while it was installed. The activity log confirms it.`)] : null,
           al.acknowledged_by ? [tidied ? opsTx("정리를 결정한 사람", "Closing decided by") : opsTx("확인한 사람", "Acknowledged by"), personName(al, "acknowledged_by")] : null,
           al.earlier_decision && a.state === "open" ? [opsTx("다시 열린 이유", "Why it is open again"), opsTx(
             `${al.earlier_decision.by ? `${personName(al.earlier_decision, "by")} 확인` : "해결"} 뒤에 새로운 내용이 더해졌습니다.`,
@@ -173,7 +174,7 @@
           a.state === "open" && !al.incident_is_open ? { title: opsTx("판단하기", "Decide"), node: mountAlertDecision(a.id, a.title, aqAckButton(a.id)) } : null,
         ].filter(Boolean),
         next: {
-          ...(a.state === "resolved" ? { text: opsTx("해결된 알림이라 할 일이 없습니다.", "This alert is resolved. Nothing needs to be done.") } : { steps: [opsFixStep(a.reasonCode) || opsPair(reading.next)] }),
+          ...(al.fdai_installed ? { text: opsTx("할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it.") } : a.state === "resolved" ? { text: opsTx("해결된 알림이라 할 일이 없습니다.", "This alert is resolved. Nothing needs to be done.") } : { steps: [opsFixStep(a.reasonCode) || opsPair(reading.next)] }),
           links: [
             a.kind === "unauthorized_change" && !window.fdaiIsPanelDisabled?.("change-calendar") ? { label: opsTx("변경 캘린더 열기", "Open the change calendar"), href: "/operations/change-calendar" } : null,
             al.incident_id ? { label: opsTx("연결된 인시던트 열기", "Open the linked incident"), href: buildPanelItemUrl("incidents", al.incident_id) } : null,

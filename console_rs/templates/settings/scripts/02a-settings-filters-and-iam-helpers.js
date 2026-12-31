@@ -352,20 +352,29 @@
     });
     const a1TestBtn = document.getElementById("slA1TestBtn");
     a1TestBtn?.addEventListener("click", () => runWithSubmitLock(a1TestBtn, async () => {
-      const res = await callSettingsApi("/api/v1/settings/integrations/test", "POST", {
-        channel: "Microsoft Teams A1 Approval",
-        boundary: "a1_approval_callback"
-      });
-      if (!res.ok) {
-        toast(tx(`Teams 연결을 확인하지 못했습니다 (${res.status || "연결 오류"})`, `The Teams connection could not be checked (${res.status || "connection error"})`));
-        return;
+      // Tests the server of the address in the field, or of the saved one. No message is sent.
+      const C = window.fdaiConnect, P = window.fdaiPeoplePanels;
+      const typed = document.getElementById("slA1TeamsWebhookInput")?.value || "";
+      const host = C.hostOf(typed.trim() || latestA1Bidirectional?.teams?.webhook_url_masked || "");
+      const box = document.getElementById("slA1TeamsConfigFeedback");
+      const say = (text, tone = "") => { const node = P.el("div", "sl-tg-note", text); node.dataset.tone = tone; box.replaceChildren(node); };
+      if (!host) return void say(tx("먼저 웹훅 주소를 붙여넣으세요.", "First paste the webhook address."), "bad");
+      say(tx(`${host}에 연결해 보는 중입니다.`, `Connecting to ${host}.`));
+      let found;
+      try { found = await window.fdaiFirewallNeeds.checkHost("teams", host); } catch (_e) { found = { failed: 0 }; }
+      if (found.open) {
+        say(tx("방화벽에 막히지 않고 연결됩니다. 메시지는 보내지 않았습니다.", "The address can be reached. No message was sent."), "good");
+        toast(tx("Teams 주소에 연결됩니다.", "The Teams address can be reached."));
+      } else if (found.failed === 400) {
+        say(tx("Teams 주소가 아니어서 확인하지 않았습니다.", "Not checked, because this is not a Teams address."), "bad");
+      } else if (found.failed !== undefined) {
+        const text = [401, 403].includes(found.failed) ? tx("이 확인을 실행할 권한이 없습니다.", "You may not run this check.") : tx("확인하지 못했습니다. 잠시 뒤 다시 하세요.", "The check did not run. Try again in a moment.");
+        say(text, "bad");
+        toast(text);
+      } else {
+        box.replaceChildren(C.testProblem("teams", { error_code: "webhook_transport_error", blocked: found }, []));
+        toast(tx("Teams 주소에 연결하지 못했습니다.", "The Teams address could not be reached."));
       }
-      const detail = res.data?.delivery_status === "verified_boundary"
-        ? tx("주소와 권한이 맞습니다", "The address and the permissions are right")
-        : tx("설정은 맞습니다. 메시지는 보내지 않았습니다", "The settings are right. No message was sent");
-      const a1Msg = tx(`Teams 연결 확인: ${detail}.`, `Teams connection: ${detail}.`);
-      window.fdaiAnnounce?.(a1Msg);
-      toast(a1Msg);
     }));
     const webhookProbeBtn = document.getElementById("slWebhookProbeBtn");
     document.getElementById("slWebhookProbeInput")?.addEventListener("keydown", (ev) => {

@@ -337,6 +337,7 @@
     }
 
     function renderIntegrationsUnmeasured(res) {
+      if (res === READING) return; // the screen shows its own skeleton
       const P = window.fdaiPeoplePanels;
       P.fail("integrations", res, () => hydrateIntegrationsPanel());
       if (P.data("integrations")) return;

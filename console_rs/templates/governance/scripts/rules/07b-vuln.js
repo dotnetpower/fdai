@@ -212,7 +212,11 @@
       rescans[key] = { on: true, said: T("최대 몇 분이 걸립니다. 다른 화면을 봐도 계속됩니다.", "This takes up to a few minutes and goes on if you leave.") };
       again();
       try {
-        await scanNow(image ? "scan-image" : "scans", image ? { image_target: p.name, repo_id: p.repo } : { repo_id: p.repo });
+        const done = await scanNow(image ? "scan-image" : "scans", image ? { image_target: p.name, repo_id: p.repo } : { repo_id: p.repo });
+        if (done?.data?.waits) {
+          rescans[key] = { said: T("이미지를 읽었습니다. 취약점 목록을 받으면 자동으로 비교합니다. 그때까지 이전 결과를 표시합니다.", "The image was read. It is compared by itself when the vulnerability list has arrived. The earlier result stays until then.") };
+          return again();
+        }
         rescans[key] = { said: T("검사를 마쳤습니다.", "The check is done.") };
         await loadPlaces(true);
         if (!st.err.vx && !st.vx.at.some((x) => x.fixes.concat(x.tiles).some((o) => o.id === id))) toast(T(`검사를 마쳤습니다. ${placeName(p)}에서 이 취약점은 더 나오지 않습니다.`, `The check is done. It no longer finds this in ${placeName(p)}.`));
@@ -294,16 +298,16 @@
     /** Checks the images whose list has arrived, one after another, because the server takes only a few at a time. */
     async function rescanGaps() {
       const l = (st.vx.unchecked_images || []).filter((x) => gapWay(x) === "again"), key = "vx:gap";
-      let done = 0, failed_ = 0, stop = "";
+      let done = 0, failed_ = 0, waits = 0, stop = "";
       for (const x of l) {
         rescans[key] = { on: true, said: l.length > 1 ? T(`${num(l.length)}개 중 ${num(done + failed_ + 1)}번째 검사 중입니다. 이 화면을 닫으면 남은 이미지는 검사하지 않습니다.`, `Checking ${num(done + failed_ + 1)} of ${num(l.length)}. The rest is not checked if you close this page.`) : T("최대 몇 분이 걸립니다.", "This takes up to a few minutes.") };
         if (st.tab === "vuln") again();
-        try { await scanNow("scan-image", { image_target: x.image, repo_id: x.repo }); done += 1; } catch (e) {
+        try { if ((await scanNow("scan-image", { image_target: x.image, repo_id: x.repo }))?.data?.waits) waits += 1; done += 1; } catch (e) {
           if ([0, 401, 403, 429].includes(e.status)) { stop = scanError(e); break; }
           failed_ += 1;
         }
       }
-      rescans[key] = { said: [done && T(`이미지 ${num(done)}개를 검사했습니다.`, `${many(done, "image")} checked.`), failed_ && T(`${num(failed_)}개는 검사하지 못했습니다.`, `${num(failed_)} could not be checked.`), stop].filter(Boolean).join(" ") };
+      rescans[key] = { said: [done && T(`이미지 ${num(done)}개를 검사했습니다.`, `${many(done, "image")} checked.`), waits && T(`그중 ${num(waits)}개는 취약점 목록을 받으면 자동으로 비교합니다.`, `${num(waits)} of them are compared by themselves when the vulnerability list has arrived.`), failed_ && T(`${num(failed_)}개는 검사하지 못했습니다.`, `${num(failed_)} could not be checked.`), stop].filter(Boolean).join(" ") };
       if (done) await loadPlaces(true);
       if (done && !st.vx.unchecked_images?.length) toast(rescans[key].said);
       if (st.tab === "vuln") again();

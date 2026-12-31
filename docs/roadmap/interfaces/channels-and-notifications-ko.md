@@ -1,8 +1,8 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 122a999b39b974699d0b665614ff13be00b9788e
-translation_revised: 2026-12-30
+translation_source_sha: d930a7ec6be96b6b328d5f8f50c4cd81d8a09f7a
+translation_revised: 2026-12-31
 ---
 
 # 채널과 알림(Channels and Notifications)
@@ -166,6 +166,21 @@ Rust에서는 주소를 구성하면 채널이 켜집니다.
 
 Owner는 Console의 설정 > 연동에서 Slack, Teams, Telegram 연결을 정할 수 있습니다. 구성된 채널이 모두 알림을 받으며, 우선
 채널이나 대체 채널은 없습니다.
+
+**연결 방식 고르기.** Console은 단방향과 양방향으로 할 수 있는 일을 먼저 보여 주고, 그다음에 단계를 안내합니다.
+
+| 채널 | 단방향(알림만) | 양방향(질문도 가능) |
+|------|----------------|---------------------|
+| **Teams** | 채널의 Workflows 주소 | Teams 앱으로 여는 Console 채팅([7.1.1](#711-teams-안에서-여는-console-채팅)). 채널 안에서는 FDAI에 질문할 수 없습니다. |
+| **Slack** | 수신 웹훅 | Socket Mode로 밖으로만 연결하는 봇 |
+| **Telegram** | 그룹에 넣은 봇 | 한 사람의 개인 채팅에 연결한 봇 |
+
+- **네트워크.** 고른 방식에 필요한 주소만 방향별로 보여 주며, 네트워크 담당자에게 보낼 내용을 복사할 수 있습니다. 정확한
+  주소는 Console이 직접 점검합니다. `*.api.powerplatform.com` 같은 패턴은 입력한 주소의 서버가 그 패턴에 속할 때만
+  그 서버를 점검합니다.
+- **테스트.** Teams 주소를 저장하면 테스트 카드를 보냅니다. Teams는 워크플로를 실행하기 전에 응답하므로 Console은 카드가
+  보이는지 묻습니다. 실패한 테스트는 막힌 서버, 잘못된 주소, 꺼진 워크플로 같은 원인과 함께 기록합니다.
+- **나중에 생긴 실패.** 구성한 채널의 알림이 실패하면 그 채널의 설정에 원인과 할 일을 표시합니다.
 
 **구현되지 않은 것.** 승인 부하 계획, 방해 금지 시간, 묶어 보내기, 다시 알리기, 경로마다 채널이 있는지 시작할 때
 확인하는 기능입니다.

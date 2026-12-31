@@ -674,6 +674,8 @@ pub(super) fn operational_alert_item(kv_key: &str, record: &Value, state: &str, 
         "earlier_decision": record.get("earlier_decision").filter(|d| d.is_object()).cloned().unwrap_or(Value::Null),
         // The subscriptions and resources of an Azure Service Health event.
         "affected": record.get("affected").filter(|a| a.is_object()).cloned().unwrap_or(Value::Null),
+        // The role that the installation of FDAI gave, when Core proved it later.
+        "fdai_installed": str_field(record, &["fdai_installed"]),
         "detected_at": str_field(record, &["detected_at"]),
         "first_detected_at": str_field(record, &["first_detected_at"]),
         "updated_at": updated_at

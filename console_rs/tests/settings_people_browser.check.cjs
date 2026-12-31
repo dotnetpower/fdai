@@ -21,7 +21,8 @@ const template = (name) => fs.readFileSync(path.join(__dirname, "../templates", 
 
 // `answers` maps "/path" or "POST /path" to a body, a function of the invented body and the sent data,
 // a failing status, or [status, body]. A change without an answer is stopped.
-async function open(browser, origin, url, answers = {}, options = {}) {
+// `wait` holds every read until the promise is done.
+async function open(browser, origin, url, answers = {}, { wait, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: "ko-KR", serviceWorkers: "block", ...options });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -39,6 +40,7 @@ async function open(browser, origin, url, answers = {}, options = {}) {
     if (typeof own === "number") return route.fulfill({ status: own, contentType: "application/json", body: "{}" });
     if (Array.isArray(own)) return route.fulfill({ status: own[0], contentType: "application/json", body: JSON.stringify(own[1]) });
     if (change) return own ? route.fulfill({ contentType: "application/json", body: JSON.stringify(own) }) : route.abort();
+    await wait;
     const answer = await base(request.url());
     const body = own === undefined ? answer.body : JSON.stringify(typeof own === "function" ? own(JSON.parse(String(answer.body))) : own);
     return route.fulfill({ status: own === undefined ? answer.status : 200, contentType: "application/json", body }).catch(() => {});
@@ -425,6 +427,108 @@ const SCENARIOS = {
       assert.equal(await page.locator("[data-int-tab-panel]:visible").count(), 1, tab);
     }
     assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "a slow answer shows a skeleton and never a failure"(browser, origin) {
+    await Promise.all(["status", "channels", "mail", "delivery"].map(async (tab) => {
+      let answer;
+      const page = await open(browser, origin, "/no/such/screen", {}, { wait: new Promise((done) => { answer = done; }) });
+      await page.addInitScript(() => {
+        window.failures = [];
+        setInterval(() => {
+          for (const e of document.querySelectorAll("#slIntegrationsBadge, .sl-int .fp-state, .sl-int [role=alert], [data-connect-trouble]")) {
+            if (e.checkVisibility() && /못했습니다|could not/i.test(e.textContent)) window.failures.push(e.textContent.trim().slice(0, 80));
+          }
+        }, 20);
+      });
+      await page.goto(`${origin}/settings/integrations?tab=${tab}`);
+      await page.waitForTimeout(1500);
+      if (tab === "channels") {
+        assert.ok(await page.locator("#slA1Wait").isVisible());
+        assert.ok(await page.locator("#slA1Panes").isHidden());
+      }
+      answer();
+      await page.waitForFunction(() => document.querySelector("#slIntStatusList .fp-row") && document.getElementById("slA1Wait").hidden);
+      assert.deepEqual(await page.evaluate(() => window.failures), [], tab);
+      assert.deepEqual(page.errors, []);
+    }));
+    const failed = await open(browser, origin, "/settings/integrations?tab=channels", { "/api/v1/settings/integrations": 503, "/api/v1/settings/integrations/a1-channel": 503 });
+    await failed.locator("#slA1Wait .fp-state button").waitFor();
+  },
+
+  async "Teams says what each way can do, and connects one way with a test"(browser, origin) {
+    const API = "/api/v1/settings/integrations";
+    const NEEDS = "/api/v1/settings/firewall-needs";
+    const SAVE = `POST ${API}/a1-channel/teams-config`;
+    const TEST = `POST ${API}/a1-channel/teams-send-test`;
+    const CHECK = `POST ${NEEDS}/check`;
+    const host = "default1.ab.environment.api.powerplatform.com";
+    const address = `https://${host}/powerautomate/automations/direct/workflows/x/triggers/manual/paths/invoke?api-version=1&sig=abc`;
+    const pair = (ko, en) => ({ ko, en });
+    const needs = { network: "private", features: [{ id: "teams", name: pair("Teams", "Teams"), purpose: pair("알림", "Alerts"), hosts: ["*.api.powerplatform.com", "*.logic.azure.com"], ports: "TCP 443", own_address: pair("", ""), alternative: pair("", ""), inbound: pair("", ""), testable: 0 }] };
+    const none = { ready: false, webhook_configured: false, webhook_url_masked: null, channel_id: null, channel_name: null, can_send_test_card: false, missing_requirements: ["webhook_url"] };
+    const withTeams = (teams) => (b) => ({ ...b, a1_bidirectional: { ...b.a1_bidirectional, teams } });
+    const saved = { ok: true, a1_bidirectional: { active_provider: "teams", teams: { ...none, ready: true, webhook_configured: true, can_send_test_card: true, missing_requirements: [] } } };
+    const SENT = "/api/v1/operations/conversation-delivery";
+    const sent = (state, last_error_code = null) => ({ items: [{ delivery_id: `dlv-${state}`, channel_kind: "teams", state, last_error_code, attempt_count: 1, created_at: "2026-12-16T00:05:12Z" }], breakers: [] });
+    const answers = { [SENT]: sent("failed", "webhook_transport_error"), [API]: withTeams(none), [`${API}/a1-channel`]: withTeams(none), [NEEDS]: needs, [SAVE]: saved, [TEST]: [502, { ok: false, error_code: "webhook_transport_error", blocked: { host, port: 443, cause: "no_answer" } }] };
+    const start = async (lang, options) => {
+      const page = await open(browser, origin, `/settings/integrations?tab=channels&lang=${lang}`, answers, options);
+      await page.click('[data-a1-provider="teams"]');
+      await page.locator('[data-connect-choice="teams"] input').first().waitFor();
+      return page;
+    };
+    const page = await start("ko", { permissions: ["clipboard-read", "clipboard-write"] });
+    const choice = page.locator('[data-connect-choice="teams"]');
+    assert.match(await choice.innerText(), /단방향[\s\S]*채널에서 질문하거나 승인할 수 없습니다[\s\S]*양방향[\s\S]*채널에서 FDAI를 불러 묻는 것은 아직 없습니다/);
+    assert.ok(await page.locator('[data-connect-part="teams:oneway"]').isVisible());
+    assert.ok(await page.locator('[data-connect-part="teams:twoway"]').isHidden());
+    const network = page.locator('[data-connect-network="teams"]');
+    assert.match(await network.innerText(), /\*\.api\.powerplatform\.com[\s\S]*필요 없음/);
+    await network.getByRole("button", { name: "요청 내용 복사" }).click();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\*\.logic\.azure\.com/);
+    await choice.locator('input[value="twoway"]').check();
+    assert.ok(await page.locator('[data-connect-part="teams:oneway"]').isHidden());
+    assert.doesNotMatch(await network.innerText(), /powerplatform/);
+    await choice.locator('input[value="oneway"]').check();
+    assert.deepEqual(page.changes, [], "choosing changes nothing");
+
+    await page.click("#slTeamsStep1NextBtn");
+    await page.fill("#slA1TeamsWebhookInput", "https://example.webhook.office.com/webhookb2/x");
+    await page.click("#slA1TeamsSaveConfigBtn");
+    assert.deepEqual(page.changes, [], "a retired address is not saved");
+    await page.fill("#slA1TeamsWebhookInput", address);
+    // The network is blocked: the server and the reason are named, and the address stays saved.
+    await page.click("#slA1TeamsSaveConfigBtn");
+    await page.waitForFunction((h) => document.querySelector('[data-connect-part="teams:oneway"]').innerText.includes(h), host);
+    assert.deepEqual(page.changes.map((c) => c.to), [SAVE, TEST]);
+    const tile = page.locator('[data-a1-state="teams"]');
+    await page.waitForFunction(() => !/연결 안 함/.test(document.querySelector('[data-a1-state="teams"]').textContent));
+    // A test that Teams took is only a success once a person sees the card.
+    assert.ok(await page.locator('[data-connect-trouble="teams"]').isVisible());
+    answers[TEST] = { ok: true };
+    answers[SENT] = sent("delivered");
+    await page.click("#slA1TeamsSendTestBtn");
+    await page.locator("#slTeamsSeenBtn").waitFor();
+    await page.click("#slTeamsNotSeenBtn");
+    assert.match(await page.innerText('[data-connect-part="teams:oneway"]'), /실행 기록/);
+    await page.click("#slTeamsSeenBtn");
+    // The new record ends the trouble without a new visit.
+    await page.locator('[data-connect-trouble="teams"]').waitFor({ state: "hidden" });
+    assert.match(await tile.innerText(), /^전달됨$/);
+    assert.ok(await noOverflow(page));
+    assert.deepEqual(page.errors, []);
+
+    const phone = await start("en", { viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+    for (const kind of ["teams", "slack", "telegram"]) {
+      await phone.click(`[data-a1-provider="${kind}"]`);
+      for (const way of ["oneway", "twoway"]) {
+        await phone.locator(`[data-connect-choice="${kind}"] input[value="${way}"]`).check();
+        assert.doesNotMatch(await phone.innerText("#slIntChannelsCard"), /[가-힣]/, `${kind} ${way}`);
+        assert.ok(await noOverflow(phone), `${kind} ${way}`);
+      }
+    }
+    assert.deepEqual([phone.errors, phone.changes], [[], []]);
   },
 
   async "a Telegram chat is connected by pressing Start"(browser, origin) {

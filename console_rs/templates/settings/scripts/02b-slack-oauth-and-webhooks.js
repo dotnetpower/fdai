@@ -572,8 +572,7 @@
       document.querySelectorAll("#slSlackWizardStepper [data-slack-step]").forEach((btn) => {
         const s = Number(btn.getAttribute("data-slack-step"));
         const on = s === target;
-        btn.classList.toggle("is-active", on);
-        btn.setAttribute("aria-selected", String(on));
+        btn.setAttribute("aria-expanded", String(on));
       });
       document.querySelectorAll("#slA1SlackWizardWrap [data-slack-step-panel]").forEach((panel) => {
         const s = Number(panel.getAttribute("data-slack-step-panel"));
@@ -602,7 +601,7 @@
       [1, 2, 3].forEach((n) => {
         const tab = document.getElementById(`slSlackStepTab${n}`);
         if (!tab) return;
-        tab.classList.toggle("is-done", Boolean(stepDone[n]));
+        tab.closest(".sl-tg-step").classList.toggle("is-done", Boolean(stepDone[n]));
         const numEl = tab.querySelector(".sl-step-num");
         if (numEl) numEl.textContent = stepDone[n] ? "✓" : String(n);
       });
@@ -888,7 +887,11 @@
       }
 
       const bannerCard = document.getElementById("slA1SlackNextStepCard");
-      if (bannerCard) bannerCard.setAttribute("data-sl-banner-tone", badgeTone);
+      if (bannerCard) {
+        bannerCard.setAttribute("data-sl-banner-tone", badgeTone);
+        // Until both tokens are there, the open step says the same thing.
+        bannerCard.hidden = !hasBot || (mode === "socket_mode" && hasSign && hasMap && !hasAppTok);
+      }
       titleEl.textContent = title;
       if (badgeEl) setBadgeElement(badgeEl, badgeTone, badgeText);
       const stepNodes = steps.map(mkStep);
@@ -949,15 +952,7 @@
 
     let teamsWizardExpandedByUser = false;
     let teamsWizardStepChosenByUser = false;
-
-    function formatTeamsMissingRequirements(missing) {
-      const labels = {
-        webhook_url: tx("웹훅 주소", "the webhook address")
-      };
-      return (Array.isArray(missing) ? missing : [])
-        .map((k) => labels[String(k)] || String(k))
-        .filter(Boolean);
-    }
+    let teamsCardSeen = false; // a person said that the card is in the channel
 
     function setTeamsWizardStep(stepNum, lockStep) {
       const target = [1, 2, 3].includes(Number(stepNum)) ? Number(stepNum) : 1;
@@ -965,8 +960,7 @@
       document.querySelectorAll("#slTeamsWizardStepper [data-teams-step]").forEach((btn) => {
         const s = Number(btn.getAttribute("data-teams-step"));
         const on = s === target;
-        btn.classList.toggle("is-active", on);
-        btn.setAttribute("aria-selected", String(on));
+        btn.setAttribute("aria-expanded", String(on));
       });
       document.querySelectorAll("#slA1TeamsWizardWrap [data-teams-step-panel]").forEach((panel) => {
         const s = Number(panel.getAttribute("data-teams-step-panel"));
@@ -981,14 +975,14 @@
 
       const canSendTestCard = Boolean(tm.can_send_test_card ?? tm.webhook_configured);
       const stepDone = {
-        1: true,
+        1: Boolean(tm.webhook_configured),
         2: Boolean(tm.webhook_configured),
-        3: isReady
+        3: teamsCardSeen
       };
       [1, 2, 3].forEach((n) => {
         const tab = document.getElementById(`slTeamsStepTab${n}`);
         if (!tab) return;
-        tab.classList.toggle("is-done", Boolean(stepDone[n]));
+        tab.closest(".sl-tg-step").classList.toggle("is-done", Boolean(stepDone[n]));
         const numEl = tab.querySelector(".sl-step-num");
         if (numEl) numEl.textContent = stepDone[n] ? "✓" : String(n);
       });
@@ -996,15 +990,10 @@
       const step3Desc = document.getElementById("slTeamsStep3Desc");
       const sendTestBtn = document.getElementById("slA1TeamsSendTestBtn");
       const summaryTestBtn = document.getElementById("slA1TeamsSummaryTestBtn");
-      const missingLabels = formatTeamsMissingRequirements(tm.missing_requirements);
-      const missingSuffix = missingLabels.length > 0 ? tx(` 아직 없는 것: ${missingLabels.join(", ")}`, ` Still missing: ${missingLabels.join(", ")}`) : "";
-      if (step3Desc) {
-        if (canSendTestCard) {
-          step3Desc.textContent = tx("'테스트 카드 보내기'를 누르고 Teams 채널에 카드가 왔는지 보세요.", "Press 'Send a test card' and check that a card arrives in the Teams channel.");
-        } else {
-          step3Desc.textContent = tx(`먼저 2단계에서 웹훅 주소를 저장하세요.${missingSuffix}`, `First save the webhook address in step 2.${missingSuffix}`);
-        }
-      }
+      document.querySelector("#slTeamsStepTab2 .sl-tg-value").textContent = tm.webhook_configured ? (tm.channel_name ? `#${String(tm.channel_name).replace(/^#+/, "")}` : tx("저장됨", "Saved")) : "";
+      if (step3Desc) step3Desc.textContent = canSendTestCard ? "" : tx("먼저 2단계에서 웹훅 주소를 저장하세요.", "First save the webhook address in step 2.");
+      const activateBtn = document.getElementById("slA1TeamsActivateBtn");
+      if (activateBtn) activateBtn.hidden = !canSendTestCard || activeProv === "teams";
       if (sendTestBtn) {
         sendTestBtn.disabled = !canSendTestCard;
         sendTestBtn.title = canSendTestCard
@@ -1057,8 +1046,12 @@
       if (summaryCard) summaryCard.hidden = !showSummary;
       if (wizardWrap) wizardWrap.hidden = showSummary;
       if (collapseBtn) collapseBtn.hidden = !(isReady && teamsWizardExpandedByUser);
+      // The result of a test stays next to the button that was pressed.
+      const result = document.getElementById("slA1TeamsTestFeedback");
+      if (showSummary) summaryCard.append(result);
+      else step3Desc.after(result);
       if (!teamsWizardExpandedByUser && !teamsWizardStepChosenByUser) {
-        const autoStep = isReady ? 3 : (stepDone[2] ? 3 : (tm.channel_id ? 2 : 1));
+        const autoStep = isReady ? 3 : (tm.channel_id ? 2 : 1);
         setTeamsWizardStep(autoStep, false);
       }
     }
@@ -1066,8 +1059,39 @@
     document.querySelectorAll("#slTeamsWizardStepper [data-teams-step]").forEach((btn) => {
       btn.addEventListener("click", () => setTeamsWizardStep(Number(btn.getAttribute("data-teams-step")), true));
     });
-    document.getElementById("slTeamsStep1NextBtn")?.addEventListener("click", () => setTeamsWizardStep(2, true));
-    document.getElementById("slTeamsStep2NextBtn")?.addEventListener("click", () => setTeamsWizardStep(3, true));
+    document.getElementById("slTeamsStep1NextBtn")?.addEventListener("click", () => {
+      setTeamsWizardStep(2, true);
+      document.getElementById("slA1TeamsWebhookInput")?.focus();
+    });
+    const teamsAddress = () => (document.getElementById("slA1TeamsWebhookInput")?.value || "").trim();
+    const teamsAddressCheck = () => window.fdaiConnect.checkTeamsAddress(teamsAddress());
+    document.getElementById("slA1TeamsWebhookInput")?.addEventListener("input", () => {
+      const seen = teamsAddressCheck();
+      const hint = document.getElementById("slA1TeamsAddressHint");
+      hint.textContent = seen?.text || "";
+      hint.dataset.tone = seen ? (seen.stop ? "bad" : seen.tone) : "";
+      document.getElementById("slA1TeamsConfigFeedback").replaceChildren();
+    });
+    document.getElementById("slTeamsSeenBtn")?.addEventListener("click", () => {
+      teamsCardSeen = true;
+      teamsWizardExpandedByUser = false;
+      teamsWizardStepChosenByUser = false;
+      showTeamsResult(null);
+      if (latestA1Bidirectional) renderA1TeamsState(latestA1Bidirectional);
+      toast(tx("Teams 채널을 연결했습니다. 이제 알림이 이 채널로 옵니다.", "The Teams channel is connected. Alerts arrive there from now on."));
+    });
+    document.getElementById("slTeamsNotSeenBtn")?.addEventListener("click", (ev) => {
+      document.getElementById("slTeamsNotSeen").hidden = false;
+      ev.currentTarget.setAttribute("aria-expanded", "true");
+    });
+
+    /** `accepted` is what Teams answered. Only a person can say that the card is really in the channel. */
+    function showTeamsResult(node, accepted = false) {
+      document.getElementById("slA1TeamsTestFeedback").replaceChildren(...(node ? [node] : []));
+      document.getElementById("slTeamsSeenRow").hidden = !accepted;
+      document.getElementById("slTeamsNotSeen").hidden = true;
+      document.getElementById("slTeamsNotSeenBtn").setAttribute("aria-expanded", "false");
+    }
     document.getElementById("slA1TeamsSummaryManageBtn")?.addEventListener("click", () => {
       teamsWizardExpandedByUser = true;
       setTeamsWizardStep(2, true);
@@ -1107,57 +1131,61 @@
       const fb = document.getElementById("slA1TeamsConfigFeedback");
       const wh = (whIn?.value || "").trim();
       const link = (linkIn?.value || "").trim();
-      if (!wh && !link) {
-        if (fb) fb.textContent = tx("저장할 웹훅 주소나 채널 링크를 입력하세요.", "Enter a webhook address or a channel link to save.");
-        return;
-      }
+      const el = window.fdaiPeoplePanels.el;
+      const bad = (text) => { const node = el("div", "sl-tg-note", text); node.dataset.tone = "bad"; fb.replaceChildren(node); };
+      fb.replaceChildren();
+      if (!wh && !link) return void bad(tx("웹훅 주소를 붙여넣으세요.", "Paste the webhook address."));
+      const seen = teamsAddressCheck();
+      if (seen?.stop) return void bad(seen.text);
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-config", "POST", {
         webhook_url: wh || undefined,
         channel_link: link || undefined
       });
-      if (!res.ok) {
-        const msg = res.data?.message || tx("입력한 값을 확인하세요.", "Check what you entered.");
-        if (fb) fb.textContent = tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`);
-        toast(tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`));
+      if (!res.ok) return void bad(teamsSaveProblem(res));
+      if (whIn) whIn.value = "";
+      document.getElementById("slA1TeamsAddressHint").textContent = "";
+      const configured = Boolean(res.data?.a1_bidirectional?.teams?.webhook_configured);
+      teamsCardSeen = false;
+      teamsWizardExpandedByUser = Boolean(wh) || teamsWizardExpandedByUser;
+      renderA1BidirectionalState(res.data?.a1_bidirectional || latestA1Bidirectional, { preferredTab: "teams" });
+      if (!wh) {
+        fb.replaceChildren(el("div", "sl-tg-note", configured ? tx("채널 링크를 저장했습니다.", "The channel link is saved.") : tx("채널 링크만 저장했습니다. 알림을 보내려면 웹훅 주소도 필요합니다.", "Only the channel link is saved. Alerts also need the webhook address.")));
         return;
       }
-      if (whIn) whIn.value = "";
-      if (res.data?.a1_bidirectional) {
-        renderA1BidirectionalState(res.data.a1_bidirectional, { preferredTab: "teams" });
-      } else {
-        setA1ProviderTab("teams", true);
-      }
-      const savedTm = res.data?.a1_bidirectional?.teams || {};
-      const readyForStep3 = Boolean(savedTm.webhook_configured);
-      setTeamsWizardStep(readyForStep3 ? 3 : 2, true);
-      if (fb) {
-        fb.textContent = readyForStep3
-          ? tx("저장했습니다. 3단계에서 테스트 카드를 보내 보세요.", "Saved. Send a test card in step 3.")
-          : tx("채널 링크만 저장했습니다. 알림을 보내려면 웹훅 주소도 필요합니다.", "Only the channel link is saved. Alerts also need the webhook address.");
-      }
-      toast(tx("Teams 연결을 저장했습니다.", "The Teams connection is saved."));
+      setTeamsWizardStep(3, true);
+      await runTeamsTestSend();
     }));
 
+    function teamsSaveProblem(res) {
+      const code = String(res.data?.error?.code || res.data?.error || "");
+      const known = {
+        unsafe_webhook_url: ["이 주소로는 보낼 수 없습니다. https://로 시작하는 Teams 주소를 모두 붙여넣으세요.", "FDAI cannot send to this address. Paste the whole Teams address, which starts with https://."],
+        invalid_teams_channel_link: ["채널 링크가 아닙니다. https://teams.microsoft.com/l/channel/로 시작해야 합니다.", "This is not a channel link. It starts with https://teams.microsoft.com/l/channel/."],
+        settings_writes_disabled: ["이 콘솔은 설정을 저장하지 않는 읽기 전용 모드입니다.", "This console is read-only and saves no settings."],
+      }[code];
+      if (known) return tx(...known);
+      if (res.status === 401 || res.status === 403) return tx("저장하지 못했습니다. Owner 역할로 로그인해야 합니다.", "Not saved. Sign in with the Owner role.");
+      return tx(`저장하지 못했습니다. 잠시 뒤 다시 하세요 (${res.status || "연결 오류"}).`, `Not saved. Try again in a moment (${res.status || "connection error"}).`);
+    }
+
     const runTeamsTestSend = async () => {
-      const fb = document.getElementById("slA1TeamsTestFeedback");
+      const el = window.fdaiPeoplePanels.el;
+      showTeamsResult(el("div", "sl-tg-note", tx("테스트 카드를 보내는 중입니다.", "Sending a test card.")));
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-send-test", "POST", {});
-      if (!res.ok || !res.data?.ok) {
-        const errCode = String(res.data?.error_code || res.data?.error || "");
-        const httpSt = res.data?.http_status ? ` (HTTP ${res.data.http_status})` : "";
-        let msg = res.data?.message || errCode || tx("먼저 웹훅 주소를 저장하세요.", "First save the webhook address.");
-        if (errCode === "teams_webhook_not_configured") {
-          msg = tx("먼저 2단계에서 웹훅 주소를 저장하세요.", "First save the webhook address in step 2.");
-        } else if (errCode === "WorkflowTriggerIsNotEnabled") {
-          msg = tx(`Teams 워크플로가 꺼져 있습니다${httpSt}. Teams의 Workflows에서 다시 켜거나, 새 웹훅 주소를 만들어 저장하세요.`, `The Teams workflow is turned off${httpSt}. Turn it on in Workflows of Teams, or create a new webhook address and save it.`);
-        }
-        if (fb) fb.textContent = tx(`테스트 카드를 보내지 못했습니다: ${msg}`, `The test card was not sent: ${msg}`);
-        toast(tx(`테스트 카드를 보내지 못했습니다: ${msg}`, `The test card was not sent: ${msg}`));
-        if (typeof refreshDeliveryHistory === "function") refreshDeliveryHistory();
+      window.dispatchEvent(new Event("fdai:test-alert-sent"));
+      if (res.ok && res.data?.ok) {
+        const inSummary = !document.getElementById("slA1TeamsConnectedSummary").hidden;
+        showTeamsResult(el("div", "sl-tg-note", el("strong", "", tx("Teams가 테스트 카드를 받았습니다.", "Teams accepted the test card.")), " ", inSummary ? tx("채널에서 카드를 확인하세요.", "Look for it in the channel.") : tx("채널에 카드가 보이나요?", "Is the card in the channel?")), !inSummary);
         return;
       }
-      if (fb) fb.textContent = tx("테스트 카드를 보냈습니다. Teams 채널에서 확인하세요.", "The test card is sent. Check the Teams channel.");
-      toast(tx("테스트 카드를 보냈습니다.", "The test card is sent."));
-      if (typeof refreshDeliveryHistory === "function") refreshDeliveryHistory();
+      if ([401, 403].includes(res.status)) return void showTeamsResult(window.fdaiConnect.problem({ seen: tx("테스트를 보낼 권한이 없습니다.", "You may not send a test."), fix: tx("Approver 이상의 역할로 로그인하세요.", "Sign in with the Approver role or higher.") }));
+      const change = window.fdaiPeoplePanels.parts().button({ label: tx("주소 다시 넣기", "Enter another address"), onClick: () => {
+        teamsWizardExpandedByUser = true;
+        setTeamsWizardStep(2, true);
+        renderA1TeamsState(latestA1Bidirectional);
+        document.getElementById("slA1TeamsWebhookInput").focus();
+      } });
+      showTeamsResult(window.fdaiConnect.testProblem("teams", res.data, [change]));
     };
     const teamsTestSendBtn = document.getElementById("slA1TeamsSendTestBtn");
     teamsTestSendBtn?.addEventListener("click", () => runWithSubmitLock(teamsTestSendBtn, runTeamsTestSend));
@@ -1186,9 +1214,32 @@
     const teamsSumActBtn = document.getElementById("slA1TeamsSummaryActivateBtn");
     teamsSumActBtn?.addEventListener("click", () => runWithSubmitLock(teamsSumActBtn, activateTeamsProvider));
 
+    /** What is connected already, so that the choice between one way and both ways starts there. */
+    function tellConnectGuide(a1) {
+      const set = { text: tx("설정됨", "Set up"), tone: "live" };
+      const tm = a1.teams || {}, sl = a1.slack || {}, tg = a1.telegram || {};
+      window.fdaiConnect.setState("teams", { oneway: tm.webhook_configured ? set : null, ...(tm.webhook_configured ? { suggested: "oneway" } : {}) });
+      window.fdaiConnect.setState("slack", { twoway: sl.bot_token_configured && sl.app_token_configured && sl.channel_id ? set : null, ...(sl.bot_token_configured ? { suggested: "twoway" } : {}) });
+      const group = tg.questions === "group";
+      window.fdaiConnect.setState("telegram", { suggested: tg.ready && group ? "oneway" : "twoway", oneway: tg.ready && group ? set : null, twoway: tg.ready && !group ? set : null });
+    }
+
+    document.querySelectorAll("[data-connect-open]").forEach((btn) => btn.addEventListener("click", () => {
+      const box = document.getElementById(btn.dataset.connectOpen);
+      box.open = true;
+      box.scrollIntoView({ block: "start", behavior: "smooth" });
+      box.querySelector("summary")?.focus({ preventScroll: true });
+    }));
+
     function renderA1BidirectionalState(a1, opts) {
       if (!a1 || typeof a1 !== "object") return;
       latestA1Bidirectional = a1;
+      // The channel tiles and the list of connections show the same answer.
+      const known = window.fdaiPeoplePanels.data("integrations");
+      if (known) window.fdaiPeoplePanels.set("integrations", { ...known, a1_bidirectional: a1 });
+      document.getElementById("slA1Wait").hidden = true;
+      document.getElementById("slA1Panes").hidden = false;
+      tellConnectGuide(a1);
       renderA1TeamsState(a1);
       const sl = a1.slack || {};
       const activeProv = a1.active_provider === "slack" ? "slack" : "teams";
@@ -1510,6 +1561,7 @@
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-send-test", "POST", {
         channel_id: latestA1Bidirectional?.slack?.channel_id || undefined
       });
+      window.dispatchEvent(new Event("fdai:test-alert-sent"));
       if (!res.ok || !res.data?.ok) {
         const msg = res.data?.message || res.data?.error || tx("Slack이 메시지를 받지 않았습니다.", "Slack did not accept the message.");
         toast(tx(`테스트 메시지를 보내지 못했습니다: ${msg}`, `The test message was not sent: ${msg}`));

@@ -432,8 +432,33 @@ when the Activity Log proves all of this:
 
 The installer names the accounts in the `FDAI_INSTALLATION_ACCOUNTS` setting of the Core container. Without the
 setting, or when a record is missing, unreadable, or different, the critical alert stays. A confirmed assignment
-never covers a later one. The operations history keeps every assignment, and the control `al-06` still reports a
-privileged role. The rule is in `services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`.
+never covers a later one. The operations history keeps every assignment. The rule is in
+`services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`.
+
+### Other acts of the installation
+
+An installation also creates the AI account, deploys the models, connects its network, and reads one key of its log
+workspace. The installer notes each act in `FDAI_INSTALLATION_ACTS` with its time range and its target. Core puts
+an act into one low alert, `fdai_installation_acts`, only when the Activity Log holds exactly one start and one
+success with the same correlation ID, by the installer, inside the noted time, and on the noted target at a place of
+FDAI. A failed, repeated, or later act stays critical.
+
+The required monitoring controls `al-06`, `al-08`, `al-20`, and `ex-03` prove the same acts for themselves before
+they write a low alert. The low alert can't be muted. The rules are in `install_acts.rs` in the same folder and in
+`mandatory_monitoring_observer/own_installation.rs`. If an installation stops and a second run finishes it, the acts
+of the first run have no note and stay critical.
+
+### Installations that were updated
+
+An update fills in `FDAI_INSTALLATION_ACCOUNTS` when it is missing. The installer is the account that created the
+oldest role assignment of Core. The update accepts it only when FDAI knows the account already: a maintainer of the
+installation or the account that runs the update. Otherwise the setting stays empty.
+
+Core then reads the Activity Log of the installation once more. Azure keeps it for 90 days. Core adds the role name
+as `fdai_installed` to each open role alert that passes all checks above. It changes no severity and no state, and
+deletes nothing. The Console shows these alerts as one group that a person can acknowledge with one click. Alerts
+without proof stay in the group of the account that caused them, under "Look first". After a review, a person can
+acknowledge that group at once in its details. Old alerts of the acts and of `al-06` get no note.
 
 ## 9. Delivery sequence and exit evidence
 

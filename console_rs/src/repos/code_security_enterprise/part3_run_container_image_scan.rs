@@ -1216,7 +1216,7 @@ pub async fn enrich_and_build_enterprise_posture(
             "fail_closed": approved_providers.is_empty()
         }),
     );
-    let lists = read_osv_db_freshness();
+    let lists = super::one_worker::shared(db).await["lists"].take();
     env.insert("unchecked_images".to_string(), json!(super::unchecked_images::unchecked_images(&scan_runs, &lists)));
     env.insert("osv_db_freshness".to_string(), lists);
     env.insert(

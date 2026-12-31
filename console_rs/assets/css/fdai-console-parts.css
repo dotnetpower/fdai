@@ -151,6 +151,8 @@ a.fp-figure:hover, button.fp-figure:hover { border-color: var(--cs-hairline-stro
 .fp-figure-value { font-size: var(--fp-text-figure); font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .fp-figure-value > small { margin-left: 3px; color: var(--cs-text-soft); font-size: var(--fp-text-body); font-weight: 500; letter-spacing: 0; }
 .fp-figure-value.is-unmeasured { color: var(--cs-text-soft); font-size: var(--fp-text-title); font-weight: 500; letter-spacing: 0; }
+/* Before the first answers of a screen are in, a missing value waits and is not called "not measured" yet */
+html[data-first-read] .fp-figure-value.is-unmeasured { width: 72px; height: 22px; border-radius: 4px; background: var(--cs-hairline-soft); color: transparent; overflow: hidden; }
 .fp-figure-note { color: var(--cs-text-soft); font-size: var(--fp-text-meta); line-height: 1.45; }
 .fp-figure.is-alert .fp-figure-note { color: var(--sig-sre-text); }
 

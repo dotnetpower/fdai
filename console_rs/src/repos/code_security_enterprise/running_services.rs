@@ -236,13 +236,15 @@ struct World {
 }
 
 async fn load(db: &DbHandle) -> Option<World> {
-    let (running, machines, sets, results, known, subscriptions) = tokio::join!(
+    let (running, machines, sets, results, known, subscriptions, state, last) = tokio::join!(
         super::running_images::load(db),
         db.query_single_readonly(MACHINES_SQL),
         super::scale_sets::load(db),
         db.query_single_readonly(RESULTS_SQL),
         super::running_software::states(db),
         crate::repos::overview::fetch_subscription_names(db),
+        super::one_worker::shared(db),
+        super::list_renewal::last_download(db),
     );
     let (machines, results) = (machines.ok()?.rows, results.ok()?.rows);
     if !running.read {
@@ -255,19 +257,54 @@ async fn load(db: &DbHandle) -> Option<World> {
             (cell_str(row, 0), outcome)
         })
         .collect();
-    let lists_state = read_osv_db_freshness();
+    let lists_state = &state["lists"];
+    // Why the lists are not complete: `running`, or the reason of the last download.
+    let problem = super::list_renewal::list_problem(&last);
     Some(World {
         services: services(&running, &machines, &sets, &results),
         known,
         results,
         lists: lists_state["ecosystems"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
-        lists_state: json!({ "status": lists_state["status"], "stale": lists_state["stale"], "age_days": lists_state["age_days"] }),
+        lists_state: json!({ "status": lists_state["status"], "stale": lists_state["stale"], "age_days": lists_state["age_days"], "running": state["running"] == true, "problem": problem }),
         unread_clusters: running.unread_clusters,
         subscriptions,
     })
 }
 
+/// The words for a service that waits for a list: it comes by itself, or its address is blocked.
+fn waits_for(reason: &str, lists: &Value) -> Option<&'static str> {
+    if !matches!(reason, "list_missing" | "no_list" | "not_compared") {
+        return None;
+    }
+    if lists["running"] == true {
+        Some("lists_coming")
+    } else if lists["problem"] == "addresses_unreachable" {
+        Some("lists_blocked")
+    } else {
+        None
+    }
+}
+
 impl World {
+    /// The state of a service and its reasons. What only a missing list leaves open comes first, because the
+    /// number of vulnerabilities says nothing until then.
+    fn judge(&self, service: &Service, now_s: i64) -> (&'static str, Vec<String>) {
+        let (state, reasons) = judge(service, &self.known, &self.results, &self.lists, now_s);
+        let (mut first, mut rest) = (Vec::new(), Vec::new());
+        for reason in reasons {
+            let word = waits_for(&reason, &self.lists_state).unwrap_or(&reason).to_owned();
+            let list = matches!(word.as_str(), "lists_coming" | "lists_blocked" | "list_missing" | "no_list" | "not_compared");
+            let into = if list { &mut first } else { &mut rest };
+            if !into.contains(&word) {
+                into.push(word);
+            }
+        }
+        // Without its list, nobody can say that the kernel is too old for it.
+        let known = first.is_empty();
+        first.extend(rest.into_iter().filter(|reason| known || !matches!(reason.as_str(), "kernel_unlisted" | "nothing_known")));
+        (state, first)
+    }
+
     fn subscription(&self, id: &str) -> String {
         let scope = id.split('/').next().unwrap_or("");
         let known = self.subscriptions["subscriptions"].as_array().into_iter().flatten().find(|s| s["scope"] == scope);
@@ -347,7 +384,7 @@ pub async fn fetch_running_services(db: &DbHandle) -> Value {
         .services
         .iter()
         .map(|service| {
-            let (state, reasons) = judge(service, &world.known, &world.results, &world.lists, now);
+            let (state, reasons) = world.judge(service, now);
             let mut row = world.head(service);
             let of = |part: &Part| world.results.get(&part.target).and_then(|r| counts.get(&r.run_id)).copied().unwrap_or((0, 0));
             row["state"] = json!(state);
@@ -540,7 +577,7 @@ pub async fn find_running_services(db: &DbHandle, text: &str) -> Value {
         if parts.is_empty() && by_defender.resources.contains(&service.id) {
             parts.push(json!({ "target": "", "packages": [{ "name": "", "version": "", "vulnerabilities": [wanted.advisory], "found_by": "defender" }] }));
         }
-        let (state, reasons) = judge(service, &world.known, &world.results, &world.lists, now);
+        let (state, reasons) = world.judge(service, now);
         let mut row = world.head(service);
         row["state"] = json!(state);
         row["reasons"] = json!(reasons);
@@ -639,6 +676,15 @@ mod tests {
         let image = Service { by_approval: false, ..vm("registry://reg.example/a:1") };
         assert_eq!(of(&image, &states(&[]), None), row("unchecked", "waiting"));
         assert_eq!(of(&Service { reason: "scale_set", ..vm("x") }, &read, None), row("unchecked", "scale_set"));
+    }
+
+    #[test]
+    fn a_missing_list_says_whether_it_comes_by_itself() {
+        let of = |reason, running: bool, problem| waits_for(reason, &json!({ "running": running, "problem": problem }));
+        assert_eq!(of("list_missing", true, ""), Some("lists_coming"));
+        assert_eq!(of("not_compared", false, "addresses_unreachable"), Some("lists_blocked"));
+        assert_eq!(of("no_list", false, "osv_db_refresh_timeout"), None);
+        assert_eq!(of("old", true, ""), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 ---
 title: 실행 중인 소프트웨어의 취약점
 translation_of: running-software-vulnerabilities.md
-translation_source_sha: 42488bd85a3d64fef3fbe2f0f829843d91d8bb49
+translation_source_sha: d6929034aeca061d6a285a622f29947c6a164e28
 translation_revised: 2026-12-31
 ---
 
@@ -19,8 +19,20 @@ AKS, Container Apps, App Service, 가상 머신에서 그 답을 찾는 방법�
 |------|----|
 | 무엇을 읽나 | 패키지의 이름과 버전, 그것을 쓰는 프로그램. 파일의 내용, 설정, 비밀 값은 저장하지 않습니다. |
 | 언제 비교하나 | 처음 읽을 때와 취약점 목록이 바뀔 때마다 비교합니다. 이때 이미지나 가상 머신을 다시 읽지는 않습니다. |
+| Console이 여러 개면 | 그중 하나만 목록을 내려받아 비교합니다. 나머지는 그 결과를 보여 주므로 어디서 보아도 숫자가 같습니다. |
 | 누가 읽을 수 있나 | 이미지는 Console의 관리 ID가 이미지를 가져오는 권한으로 읽습니다. 가상 머신과 웹앱은 Console 소유자가 매번 승인하고 본인의 Azure 권한으로 읽습니다. |
 | 읽지 못하면 | 이유와 다음에 할 일을 붙여 확인하지 못했다고 표시합니다. 취약점이 없는 것으로 세지 않습니다. |
+
+## Console이 여러 개일 때
+
+Container Apps와 AKS에서는 Console이 동시에 여러 개 실행될 수 있고, 저마다 자기 디스크를 씁니다. 그중 하나가 데이터베이스에 담당
+표시를 남깁니다. 담당 Console만 취약점 목록을 내려받고, 이미지를 읽고, 비교합니다. 2분 동안 신호가 없으면 다른 Console이 이어받습니다.
+
+- **부족한 목록으로 결과를 바꾸지 않습니다.** 결과마다 어떤 목록과 비교했는지 기록합니다. 목록이 더 적거나 오래된 Console은 부족한
+  목록을 먼저 내려받습니다. 패키지가 바뀌었으면 종류가 같은 목록만 있어도 비교합니다. 14일이 지난 결과는 그래도 바꿉니다.
+- **내용으로 판단합니다.** 내려받은 시각이 달라도 내용이 같으면 같은 목록으로 보고 다시 비교하지 않습니다.
+- **기다리는 것은 0건이 아닙니다.** 목록이 없는 동안에는 "비교 대기"로 표시합니다. 목록 주소가 막혀 있으면 화면이 그 주소를 알려 주고
+  설정으로 연결합니다.
 
 ## 읽는 곳
 
@@ -130,12 +142,14 @@ API: `GET /api/v1/governance/security/services`. 찾을 때는 `find`를 붙입�
 | 디스크 사본 | implemented | 꺼져 있는 Ubuntu, Red Hat, Windows 가상 머신 |
 | Red Hat, Rocky Linux, AlmaLinux, SUSE의 패키지 | implemented | 공개 이미지 여섯 개를 다른 검사 도구와 비교하고, 차이마다 게시 기관의 목록에서 원인을 확인함 |
 | Console이 실행되는 플랫폼에서의 격리 | implemented | 설치와 같은 제한을 건 컨테이너로 Container Apps와 AKS에서 읽기 도구의 격리 확인을 통과함 |
+| Console 여러 개 | implemented | `one_worker` 테스트. 데이터베이스 하나에 Console 세 개를 연결해 목록을 다르게 주고, 하나를 끄고, 하나를 추가해도 숫자가 그대로였음 |
 | Defender 인벤토리와 레지스트리 결과 | implemented | 쿼리를 Azure에서 실행함. 시험할 레지스트리 이미지 결과는 없었음 |
 | 설치된 Console | not started | 이 변경이 들어간 릴리스가 필요함 |
 
 ### 남은 작업
 
 - [ ] Container Apps와 AKS에 설치된 Console에서 이미지와 가상 머신을 하나씩 읽어 보기.
+- [ ] Azure에 설치된 Console을 여러 개로 늘려 확인하기.
 - [ ] 승인한 사람의 브라우저가 Azure를 부르는 설치된 Console에서 디스크 사본을 시험하기.
 
 ## 관련 문서

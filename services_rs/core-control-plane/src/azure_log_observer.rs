@@ -44,7 +44,9 @@ mod activity_handover;
 mod activity_record;
 mod activity_window;
 mod change_actors;
-mod install_roles;
+pub(crate) mod install_acts;
+pub(crate) mod install_roles;
+mod install_roles_again;
 pub(crate) mod lines;
 mod metrics;
 mod persistence;
@@ -170,6 +172,7 @@ pub struct AzureLogObserverState {
     log_token_cache: Arc<RwLock<Option<CachedToken>>>,
     arm_token_cache: Arc<RwLock<Option<CachedToken>>>,
     activity_memory: Arc<activity_window::Memory>,
+    earlier_roles: Arc<install_roles_again::Check>,
     anomaly_tx: tokio::sync::broadcast::Sender<Vec<crate::agent_runtime::ObservedAnomaly>>,
 }
 
@@ -219,6 +222,7 @@ impl AzureLogObserverState {
             log_token_cache: Arc::new(RwLock::new(None)),
             arm_token_cache: Arc::new(RwLock::new(None)),
             activity_memory: Arc::default(),
+            earlier_roles: Arc::default(),
             anomaly_tx: tokio::sync::broadcast::channel(256).0,
         }
     }
@@ -372,6 +376,7 @@ impl AzureLogObserverState {
                     }
                 }
                 PgWireClient::checkin_pooled(&pg_cfg, client).await;
+                self.check_earlier_roles(dsn, &pg_cfg).await;
             }
         }
 
@@ -661,6 +666,14 @@ impl AzureLogObserverState {
     }
 
     async fn probe_activity_log(&self, dsn: &str) -> Option<ActivityLogOutcome> {
+        let sub_ids = self.activity_log_subscriptions(dsn).await;
+        if sub_ids.is_empty() {
+            return None;
+        }
+        Some(self.read_activity_log(dsn, &sub_ids).await)
+    }
+
+    async fn activity_log_subscriptions(&self, dsn: &str) -> Vec<String> {
         let mut sub_ids = load_saved_scope_subscriptions_from_pg(dsn).await;
         let mut seen: std::collections::BTreeSet<String> = sub_ids
             .iter()
@@ -672,14 +685,10 @@ impl AzureLogObserverState {
             }
         }
         if sub_ids.is_empty() {
-            if let Some(primary) = self.config.subscription_id.as_deref() {
-                sub_ids.push(primary.to_string());
-            } else {
-                return None;
-            }
+            sub_ids.extend(self.config.subscription_id.clone());
         }
         sub_ids.truncate(crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUBSCRIPTIONS);
-        Some(self.read_activity_log(dsn, &sub_ids).await)
+        sub_ids
     }
 }
 
@@ -717,8 +726,8 @@ struct ActivityLogEventItem {
     caller_name: String,
     caller_ip: String,
     user_agent: String,
-    /// For a record about a role assignment: what the log says about it.
-    role: Option<Box<install_roles::RoleWrite>>,
+    /// For a record about something that an installation of FDAI does: what the log says about it.
+    install: Option<Box<install_roles::InstallRecord>>,
 }
 
 impl ActivityLogEventItem {
@@ -1280,9 +1289,9 @@ fn parse_activity_log_event(item: &Value, subscription_id: &str, controls_judge:
     let correlation_id = item.get("correlationId").and_then(Value::as_str).unwrap_or("").trim().chars().take(128).collect();
     let judged_by_control = controls_judge
         && fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation(&operation);
-    let role = install_roles::RoleWrite::read(item, &operation);
+    let install = install_roles::InstallRecord::read(item);
     Some(ActivityLogEventItem {
-        role,
+        install,
         event_id,
         correlation_id,
         judged_by_control,

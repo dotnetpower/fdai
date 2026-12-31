@@ -153,12 +153,30 @@
     [/\b(?:http )?429\b|too many requests/i,
       ["짧은 시간에 요청이 많아 받는 서비스가 알림을 거절했습니다.", "The receiving service rejected the alert because of too many requests."],
       ["잠시 뒤 다음 알림이 정상으로 전달되는지 확인하세요.", "Check that the next alert is delivered after a short wait."]],
+    [/webhook_transport_error/,
+      ["받는 주소에 연결하지 못해 전달되지 않았습니다.", "The receiving address could not be reached, so the alert was not delivered."],
+      ["방화벽에서 이 채널의 주소를 열었는지 확인하세요.", "Check that the firewall allows the address of this channel."]],
     [/timed? ?out|timeout/i,
       ["받는 서비스가 제시간에 응답하지 않아 전달을 확인하지 못했습니다.", "The receiving service did not answer in time, so delivery is not confirmed."],
       ["받는 서비스의 상태를 확인하세요.", "Check the status of the receiving service."]],
-    [/\bhttp 5\d\d\b/i,
+    [/\bhttp[ _]5\d\d\b/i,
       ["받는 서비스에 오류가 생겨 전달되지 않았습니다.", "The receiving service had an error, so the alert was not delivered."],
       ["받는 서비스의 상태를 확인하세요.", "Check the status of the receiving service."]],
+  ];
+  // Teams gives these codes a meaning of its own.
+  const TEAMS_CAUSES = [
+    [/WorkflowTriggerIsNotEnabled|trigger is not enabled|state 'Suspended'/i,
+      ["알림을 받는 Teams 워크플로가 꺼져 있습니다.", "The Teams workflow that receives the alerts is turned off."],
+      ["Teams의 워크플로 앱에서 내 워크플로를 열고, 이 워크플로의 ··· 메뉴에서 켜기를 누르세요.", "Open the Workflows app in Teams, find this workflow and choose Turn on in its ... menu."]],
+    [/\b(?:http[ _])?40[13]\b|unauthori[sz]ed|forbidden|AuthorizationFailed/i,
+      ["Teams가 이 주소로 보내는 것을 거부했습니다.", "Teams refused a message to this address."],
+      ["주소 끝이 잘렸거나 로그인이 필요한 템플릿으로 만든 주소입니다. '채널에 웹후크 경고 보내기'로 주소를 새로 만들어 모두 붙여넣으세요.", "The end of the address is missing, or its template needs a sign-in. Create a new address with 'Send webhook alerts to a channel' and paste all of it."]],
+    [/\b(?:http[ _])?(?:404|410)\b|not ?found/i,
+      ["이 주소의 Teams 워크플로를 찾을 수 없습니다.", "The Teams workflow of this address was not found."],
+      ["워크플로가 삭제됐거나 만든 사람이 조직을 떠났을 수 있습니다. 주소를 새로 만들어 저장하세요.", "The workflow may be deleted, or its owner may have left. Create a new address and save it."]],
+    [/webhook_transport_error/,
+      ["Teams 주소에 연결하지 못했습니다.", "The Teams address could not be reached."],
+      ["Teams 설정에서 연결 확인을 누르면 방화벽과 DNS 중 어디에서 막혔는지 보여 줍니다.", "Press Check the connection in the Teams settings to see whether the firewall or DNS stops it."]],
   ];
   const DELIVERY_OTHER = {
     recorded: [["알림이 전달되지 않았습니다. 기록된 오류는 아래 추적 정보에 있습니다.", "The alert was not delivered. The recorded error is in the tracking section below."],
@@ -180,7 +198,8 @@
     const error = [rec.last_error_code, rec.http_status != null ? `HTTP ${rec.http_status}` : "", rec.error_detail].filter(Boolean).join(" ");
     const kind = state === "delivered" || state === "sent" ? "delivered"
       : (state === "failed" || state === "dlq" || rec.last_error_code ? "failed" : "waiting");
-    const cause = kind === "failed" ? DELIVERY_CAUSES.find(([pattern]) => pattern.test(error)) : null;
+    const known = String(rec.channel_kind || "").toLowerCase() === "teams" ? TEAMS_CAUSES.concat(DELIVERY_CAUSES) : DELIVERY_CAUSES;
+    const cause = kind === "failed" ? known.find(([pattern]) => pattern.test(error)) : null;
     const [summary, next] = cause ? cause.slice(1)
       : DELIVERY_OTHER[kind === "failed" ? (rec.last_error_code || rec.error_detail ? "recorded" : "unrecorded") : kind];
     const channel = String(rec.channel_kind || "").trim();
@@ -202,7 +221,7 @@
     "반입한 묶음의 공개키 서명과 체크섬을 배포할 때 검증합니다.": "The imported bundle's signature and checksum are checked at deployment.",
     "hub.msfdai.com 서명 이미지를 배포할 때 검증합니다. 실패해도 소스 빌드로 바꾸지 않습니다.": "The signed hub.msfdai.com image is checked at deployment. A failure never switches to a source build.",
   };
-  const DELIVERY_PAIRS = DELIVERY_CAUSES.map((entry) => entry.slice(1)).concat(Object.values(DELIVERY_OTHER), [Object.values(DELIVERY_STATE)])
+  const DELIVERY_PAIRS = TEAMS_CAUSES.concat(DELIVERY_CAUSES).map((entry) => entry.slice(1)).concat(Object.values(DELIVERY_OTHER), [Object.values(DELIVERY_STATE)])
     .map((pairs) => pairs.filter(Boolean));
   Object.values(PROBE_TEXT).concat(DELIVERY_PAIRS, Object.values(EDITION_TEXT).map((pair) => [pair]), [[LICENSE_OK]])
     .forEach((pairs) => pairs.forEach(([ko, en]) => { if (ko !== en) CATALOG[ko] = en; }));

@@ -34,14 +34,14 @@ const MINUTE_MS: i64 = 60_000;
 /// How far every read reaches back before the previous one.
 pub(super) const OVERLAP_MS: i64 = 30 * MINUTE_MS;
 /// Azure keeps the Activity Log for 90 days.
-const AZURE_KEEPS_MS: i64 = 90 * 24 * 60 * MINUTE_MS;
+pub(super) const AZURE_KEEPS_MS: i64 = 90 * 24 * 60 * MINUTE_MS;
 /// The longest interval is ten minutes, so after this time a read was missing.
 pub(super) const LATE_AFTER_MS: i64 = 20 * MINUTE_MS;
 /// Two records of one operation can be written some time apart.
 const ALERT_KEPT_MS: i64 = 60 * MINUTE_MS;
 /// One request with its own repeats, and all of one cycle. A long gap goes on in the next cycle.
-const REQUEST_LIMIT: Duration = Duration::from_secs(60);
-const READ_LIMIT: Duration = Duration::from_secs(120);
+pub(super) const REQUEST_LIMIT: Duration = Duration::from_secs(60);
+pub(super) const READ_LIMIT: Duration = Duration::from_secs(120);
 
 /// Why an alert comes late or again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +121,7 @@ impl Default for Memory {
     }
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
 }
@@ -247,6 +247,15 @@ struct ReadSubscription {
 }
 
 impl AzureLogObserverState {
+    /// The part of a subscription that FDAI may read.
+    pub(super) fn read_target(id: &str, saved_groups: &BTreeMap<String, Vec<String>>) -> Result<DirectReadTarget, String> {
+        let resource_groups = match parse_authorized_rg_scopes_for_subscription(id)? {
+            Some(groups) => Some(groups),
+            None => saved_groups.get(&id.to_ascii_lowercase()).cloned(),
+        };
+        Ok(DirectReadTarget { subscription_id: id.to_string(), resource_groups })
+    }
+
     /// Reads every subscription from where its last read ended. One that fails is read again from the
     /// same time.
     pub(super) async fn read_activity_log(&self, dsn: &str, subscriptions: &[String]) -> ActivityLogOutcome {
@@ -254,11 +263,7 @@ impl AzureLogObserverState {
         let get = |path: String| -> SourceFuture<'_, Value> {
             let first_error = &first_error;
             Box::pin(async move {
-                let url = format!("{ARM_BASE_URL}{path}");
-                let mut answer = self.get_activity_page(&url, false).await;
-                if answer.as_ref().err().is_some_and(|err| is_auth_token_error(err)) {
-                    answer = self.get_activity_page(&url, true).await;
-                }
+                let answer = self.get_activity_path(&path).await;
                 if let Err(err) = &answer {
                     first_error.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(|| err.clone());
                 }
@@ -272,6 +277,15 @@ impl AzureLogObserverState {
             outcome.error = said;
         }
         outcome
+    }
+
+    pub(super) async fn get_activity_path(&self, path: &str) -> Result<Value, String> {
+        let url = format!("{ARM_BASE_URL}{path}");
+        let answer = self.get_activity_page(&url, false).await;
+        if answer.as_ref().err().is_some_and(|err| is_auth_token_error(err)) {
+            return self.get_activity_page(&url, true).await;
+        }
+        answer
     }
 
     async fn get_activity_page(&self, url: &str, with_new_token: bool) -> Result<Value, String> {
@@ -297,14 +311,12 @@ impl AzureLogObserverState {
         let reads: Vec<ReadSubscription> = stream::iter(subscriptions.to_vec())
             .map(|id| async move {
                 let scope = scope_of(&id);
-                let resource_groups = match parse_authorized_rg_scopes_for_subscription(&id) {
-                    Ok(Some(groups)) => Some(groups),
-                    Ok(None) => saved_groups.get(&id.to_ascii_lowercase()).cloned(),
+                let target = match Self::read_target(&id, saved_groups) {
+                    Ok(target) => target,
                     Err(err) => {
                         return ReadSubscription { scope, events: Vec::new(), state: DirectReadState::Failed(err), through: None }
                     }
                 };
-                let target = DirectReadTarget { subscription_id: id.clone(), resource_groups };
                 let mut from = known.get(&scope).map_or(now_ms - OVERLAP_MS, |window| window.from);
                 let kept_since = now_ms - AZURE_KEEPS_MS;
                 if from < kept_since {

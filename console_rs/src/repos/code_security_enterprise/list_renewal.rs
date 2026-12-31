@@ -6,13 +6,15 @@
 //! The list is large, so an installation that never scans code or images does not download it. After the
 //! first scan the list is renewed on its schedule, and an old list stays in use when a download fails.
 
+use super::one_worker::{lists_in_results, shared, works_here};
+use super::vulnerability_list::lists_with;
 use super::*;
 use crate::repos::governance::RenewalSchedule;
 use std::sync::RwLock;
 
 /// The last download, for the settings screen and the regular jobs.
 pub const LIST_STATUS_KEY: &str = "runtime:vulnerability-list:latest:v1";
-const TICK: Duration = Duration::from_secs(60);
+const TICK: Duration = Duration::from_secs(10);
 const DEFAULT_INTERVAL_S: u64 = 86_400;
 const SHORTEST_INTERVAL_S: u64 = 3_600;
 
@@ -66,17 +68,65 @@ fn next_run(planned: bool, interval_secs: u64, freshness: &Value, tried: i64) ->
     planned.then(|| u64::try_from(last).unwrap_or(0).saturating_add(interval_secs))
 }
 
-/// What the settings screen shows of the list: the content in use and the last download.
-pub async fn package_list(db: &DbHandle) -> Value {
-    let freshness = read_osv_db_freshness();
-    let mut last = LAST.read().ok().and_then(|last| last.clone()).unwrap_or(Value::Null);
-    if last.is_null() && db.is_configured() {
-        let sql = format!("SELECT value::text FROM state_kv WHERE key = '{LIST_STATUS_KEY}' LIMIT 1");
-        if let Ok(found) = db.query_single_readonly(&sql).await {
-            last = found.rows.first().map_or(Value::Null, |row| parse_json_cell(row, 0));
-        }
+/// Downloads all lists again, together with the large ones that recent results used.
+pub async fn renew_lists(db: &DbHandle, repo_root: &Path) -> Result<Value, String> {
+    let _permit = osv_refresh_semaphore().try_acquire().map_err(|_| String::from("osv_refresh_already_running"))?;
+    let used = lists_in_results(db).await;
+    download_osv_db(repo_root, &lists_with(&read_osv_db_freshness(), &used)).await
+}
+
+/// Downloads the lists here, or asks the Console that keeps them. Then the answer is `{"asked": true}`.
+pub async fn renew_or_ask(db: &DbHandle, repo_root: &Path, actor: &str) -> Result<Value, String> {
+    if works_here() {
+        return renew_lists(db, repo_root).await;
     }
-    let in_use = list_in_use(&freshness).then(|| {
+    let request = json!({ "at_unix": now_epoch_s(), "actor": actor });
+    let idem = format!("vulnerability-list-request-{}", request["at_unix"]);
+    db.execute_audited_kv_mutation(REFRESH_REQUEST_KEY, &request.to_string(), actor, "vulnerability_data.refresh", &idem).await.map_err(|_| String::from("request_not_saved"))?;
+    Ok(json!({ "asked": true }))
+}
+
+async fn saved(db: &DbHandle, key: &str) -> Value {
+    if !db.is_configured() {
+        return Value::Null;
+    }
+    let found = db.query_single_readonly(&format!("SELECT value::text FROM state_kv WHERE key = '{key}' LIMIT 1")).await;
+    found.ok().and_then(|found| found.rows.first().map(|row| parse_json_cell(row, 0))).unwrap_or(Value::Null)
+}
+
+/// How the last download of the Console that keeps the lists ended.
+pub(super) async fn last_download(db: &DbHandle) -> Value {
+    let here = LAST.read().ok().and_then(|last| last.clone()).filter(|_| works_here());
+    match here {
+        Some(here) => here,
+        None => saved(db, LIST_STATUS_KEY).await,
+    }
+}
+
+/// Why the lists are not complete, or an empty text. The Windows list comes from another address, so when only that
+/// one arrived, the address of all others is blocked.
+pub(super) fn list_problem(last: &Value) -> &str {
+    let failed = |name: &str| last["failed_lists"].as_array().is_some_and(|lists| lists.iter().any(|list| list == name));
+    match last["status"].as_str() {
+        Some("partial") if ["npm", "PyPI", "Go"].into_iter().all(failed) => "addresses_unreachable",
+        Some("partial") => "partial",
+        Some("failed") => last["error"].as_str().unwrap_or("partial"),
+        _ => "",
+    }
+}
+
+/// Whether a person asked for a download that nobody has started or finished yet.
+fn is_asked(asked: &Value, last: &Value, now_s: i64) -> bool {
+    let at = asked["at_unix"].as_i64().unwrap_or(0);
+    at > last["at_unix"].as_i64().unwrap_or(0) && now_s - at < 900
+}
+
+/// What the settings screen shows of the list: the content in use, the last download and the next one. It is the
+/// same whichever Console answers.
+pub async fn package_list(db: &DbHandle) -> Value {
+    let (state, last, asked) = tokio::join!(shared(db), last_download(db), saved(db, REFRESH_REQUEST_KEY));
+    let freshness = &state["lists"];
+    let in_use = list_in_use(freshness).then(|| {
         json!({
             "received_unix": freshness["built_at_unix_s"],
             "count": freshness["total_advisories"],
@@ -85,20 +135,30 @@ pub async fn package_list(db: &DbHandle) -> Value {
             "package": freshness["package"],
         })
     });
-    json!({ "in_use": in_use, "last": last })
+    let running = state["running"] == true || is_asked(&asked, &last, now_epoch_s());
+    json!({ "in_use": in_use, "last": last, "running": running, "next_run_unix": state["next_run_unix"] })
 }
 
 /// Starts the worker that renews the list and writes the result of every download to the database.
 pub fn spawn_package_list_worker(repo_root: PathBuf, db: DbHandle) {
     tokio::spawn(async move {
         let mut written = Value::Null;
+        let mut answered = 0;
         let mut interval = tokio::time::interval(TICK);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
+            if !works_here() {
+                written = Value::Null;
+                continue;
+            }
+            let (asked, before) = tokio::join!(saved(&db, REFRESH_REQUEST_KEY), last_download(&db));
+            let asked_at = asked["at_unix"].as_i64().unwrap_or(0);
+            let asked = asked_at != answered && is_asked(&asked, &before, now_epoch_s());
             let due = package_list_schedule().next_run_unix.is_some_and(|at| i64::try_from(at).is_ok_and(|at| at <= now_epoch_s()));
-            if due && resolve_fdai_code_analyzer_binary(&repo_root).is_some() {
-                if let Err(reason) = refresh_offline_osv_db(&repo_root).await {
+            if (due || asked) && resolve_fdai_code_analyzer_binary(&repo_root).is_some() {
+                answered = asked_at;
+                if let Err(reason) = renew_lists(&db, &repo_root).await {
                     eprintln!("vulnerability list not renewed: {reason}");
                 }
             }
@@ -136,6 +196,22 @@ mod tests {
         assert_eq!(next_run(true, 3_600, &list, 4_600), Some(8_200), "the failed try counts");
         assert_eq!(next_run(false, 3_600, &list, 0), None);
         assert!(!list_in_use(&json!({"available": false, "total_advisories": 0})));
+    }
+
+    #[test]
+    fn a_blocked_address_is_told_apart_from_one_missing_list() {
+        assert_eq!(list_problem(&json!({"status": "partial", "failed_lists": ["Go", "npm", "PyPI", "Ubuntu"]})), "addresses_unreachable");
+        assert_eq!(list_problem(&json!({"status": "partial", "failed_lists": ["Ubuntu"]})), "partial");
+        assert_eq!(list_problem(&json!({"status": "failed", "error": "osv_db_refresh_timeout"})), "osv_db_refresh_timeout");
+        assert_eq!(list_problem(&json!({"status": "succeeded", "failed_lists": []})), "");
+    }
+
+    #[test]
+    fn a_request_waits_until_a_download_ended_after_it() {
+        assert!(is_asked(&json!({"at_unix": 200}), &json!({"at_unix": 100}), 210));
+        assert!(!is_asked(&json!({"at_unix": 200}), &json!({"at_unix": 230}), 240));
+        assert!(!is_asked(&json!({"at_unix": 200}), &Value::Null, 2_000), "nobody took it");
+        assert!(!is_asked(&Value::Null, &Value::Null, 2_000));
     }
 
     #[test]

@@ -51,6 +51,8 @@
       list_missing: [["취약점 목록 없음", "Vulnerability list missing"], ["일부 패키지는 비교할 취약점 목록이 없습니다.", "There is no vulnerability list for some packages."], ["취약점 목록을 받으세요.", "Get the vulnerability list."]],
       release_missing: [["운영체제 버전이 목록에 없음", "OS version not in the list"], ["이 운영체제 버전은 취약점 목록에 없습니다.", "The vulnerability list does not have this version of the operating system."], ["지원하는 운영체제 버전으로 바꾸세요.", "Move to a supported version of the operating system."]],
       packages_unread: [["OS 패키지를 읽지 못함", "OS packages not read"], ["운영체제의 패키지 목록을 읽지 못했습니다.", "The packages of the operating system were not read."], ["다른 검사 도구로 확인하세요.", "Check it with another tool."]],
+      lists_coming: [["비교 대기", "Not compared yet"], ["취약점 목록을 받는 중이라 아직 비교하지 못했습니다.", "The vulnerability list is being downloaded, so nothing was compared yet."], ["목록을 받으면 FDAI가 자동으로 비교합니다.", "FDAI compares it by itself when the list has arrived."]],
+      lists_blocked: [["취약점 목록 주소가 막힘", "Address of the vulnerability list is blocked"], ["취약점 목록을 받는 주소에 연결하지 못해 비교하지 못했습니다.", "The address of the vulnerability list could not be reached, so nothing was compared."], ["방화벽에서 osv-vulnerabilities.storage.googleapis.com (443)을 허용하거나, Lifecycle Hub의 업데이트 화면에서 취약점 데이터를 받으세요.", "Allow osv-vulnerabilities.storage.googleapis.com (443) in the firewall, or receive the vulnerability data on the update page of the Lifecycle Hub."]],
       no_list: [["취약점 목록 없음", "No vulnerability list"], ["비교할 취약점 목록이 아직 없습니다.", "There is no vulnerability list to compare with yet."], ["취약점 목록을 받으세요.", "Get the vulnerability list."]],
     };
     const svWhy = (code) => SV_WHY[code] || [["확인 못 함", "Not checked"], ["이유가 기록되지 않았습니다.", "The reason was not recorded."], ["FDAI가 자동으로 다시 시도합니다.", "FDAI tries again by itself."]];
@@ -60,18 +62,19 @@
     /** The button that closes an open point, when there is one. */
     const svAct = (code, key) => (["needs_approval", "instances_unread", "old", "vm_stopped", "vm_busy", "vm_agent", "disk_locked", "copy_failed", "data_disks_unread", "names_from_defender", "windows_updates", "kernel_unlisted"].includes(code) ? svLink(svApprove(key), T("승인하고 읽기", "Approve and read"), true, true)
       : code === "no_permission" ? svLink(SV_RIGHTS, T("부족한 권한 보기", "Show missing permissions"), true)
-        : ["list_missing", "no_list", "windows_list_old"].includes(code) ? svLink(SV_LISTS, T("목록 받기 설정", "List settings"), true)
+        : ["lists_blocked", "list_missing", "no_list", "windows_list_old"].includes(code) ? svLink(SV_LISTS, T("목록 받기 설정", "List settings"), true)
           : code === "nothing_known" || code === "program_unread" || code === "containers_inside" || code === "not_supported" ? svLink("/operations/code-security", T("코드 보안 열기", "Open code security")) : "");
 
     /** The runtimes under the name that people know. The name of the lists stays in the detail. */
     const SV_NAME = [[/^Microsoft\.AspNetCore\.App\.Runtime\..*/, "ASP.NET Core"], [/^Microsoft\.NETCore\.App\.Runtime\..*/, ".NET"], [/^Microsoft\.WindowsDesktop\.App\.Runtime\..*/, ".NET Desktop"]];
     const svName = (name) => SV_NAME.reduce((text, [re, plain]) => text.replace(re, plain), name || "");
     const svRow = (s) => ({ id: `sv:${s.id}`, pane: "service", raw: s, title: s.name, icon: azIcon(s.type, s.id, s.name) || GENERIC });
+    const SV_NO_LIST = ["lists_coming", "lists_blocked", "list_missing", "no_list", "not_compared"];
     /** One line of the list. What is open stands before what was found. */
     function svLine(s) {
       const open = s.state !== "checked" && s.reasons.length ? tx(svWhy(s.reasons[0])[0]) : "";
       return { ...svRow(s), why: [svKind(s), svWhere(s), s.state === "partly" ? open : ""].filter(Boolean).join(" · "),
-        state: s.state === "unchecked" ? T("확인 못 함", "Not checked") : s.vulnerabilities ? cveN(s.vulnerabilities) : s.state === "partly" ? T("일부만 확인", "Partly checked") : T("취약점 없음", "None found") };
+        state: s.state === "unchecked" ? T("확인 못 함", "Not checked") : s.vulnerabilities ? cveN(s.vulnerabilities) : SV_NO_LIST.includes(s.reasons[0]) ? T("비교 대기", "Not compared yet") : s.state === "partly" ? T("일부만 확인", "Partly checked") : T("취약점 없음", "None found") };
     }
     /** One line of an answer: the package that makes it a hit. */
     function svHit(s) {
@@ -115,6 +118,8 @@
     const svPlace = (s, words) => words.every((w) => `${s.name} ${svWhere(s)} ${svKind(s)} ${s.type} ${(s.parts || []).map((p) => p.image || "").join(" ")}`.toLowerCase().includes(w));
     /** Temporary resources of a disk copy that nobody has seen deleted. They cost money and hold a copy of a disk. */
     const leftCopies = (d) => (d.copies_left || []).map((c) => `<div class="sv-todo"><p>${T(`${esc(c.name)}의 디스크 사본을 읽으려고 만든 리소스 그룹 ${esc(c.group)}이 지워졌는지 확인되지 않았습니다. 구독: ${esc(c.subscription)}`, `It is not confirmed that the resource group ${esc(c.group)}, made to read a copy of the disks of ${esc(c.name)}, is deleted. Subscription: ${esc(c.subscription)}`)}</p>${svLink(`${svApprove(c.key)}&do=undo`, T("확인하고 지우기", "Check and delete"), true, true)}</div>`).join("");
+    /** Without the lists no number below is complete, so this stands above the services. */
+    const svBlocked = (d) => (d.lists?.problem === "addresses_unreachable" && d.services.some((s) => s.reasons.includes("lists_blocked")) ? `<div class="sv-todo"><p><b>${tx(svWhy("lists_blocked")[0])}</b><br>${tx(svWhy("lists_blocked")[2])}</p>${svAct("lists_blocked")}</div>` : "");
     function servicesView() {
       needServices();
       const title = T("실행 중인 서비스", "Running services"), d = st.sv;
@@ -124,7 +129,7 @@
       const open = n("unchecked");
       const head = hero(!own.length ? title : open ? T(`서비스 ${num(own.length)}개 중 <b>${num(open)}개</b>는 확인 못 함`, `<b>${num(open)}</b> of ${many(own.length, "service")} not checked`) : T(`실행 중인 서비스 <b>${num(own.length)}개</b> 확인`, `<b>${num(own.length)}</b> running ${own.length === 1 ? "service" : "services"} checked`), says) + wholeEstate() + vulnViews();
       const kinds = [...new Set(d.services.map(svKind))].sort();
-      const tools = `${leftCopies(d)}<div class="sv-find">${bar(segment(T("상태", "State"), "data-fset", [["s=", T("전체", "All")], ["s=found", T("취약점 있음", "With vulnerabilities")], ["s=open", T("확인 못 함", "Not checked")]], `s=${f.s || ""}`),
+      const tools = `${svBlocked(d)}${leftCopies(d)}<div class="sv-find">${bar(segment(T("상태", "State"), "data-fset", [["s=", T("전체", "All")], ["s=found", T("취약점 있음", "With vulnerabilities")], ["s=open", T("확인 못 함", "Not checked")]], `s=${f.s || ""}`),
         search(T("CVE, 패키지와 버전, 이름 검색", "Search CVE, package and version, name"), T("쓰는 서비스 찾기", "Find the services that use it"), st.rq), kinds.length > 1 ? chooser("data-fpick", "kind", T("모든 종류", "Every kind"), kinds.map((k) => [k, k]), f.kind) : "")}</div>`;
       const fits = (s) => !f.kind || svKind(s) === f.kind, q = st.svFind;
       if (q) {
@@ -177,7 +182,7 @@
       const packs = [...new Map((hit?.parts || []).flatMap((p) => p.packages).map((k) => [`${k.name} ${k.version}`, k])).values()], cves = [...new Set(packs.flatMap((k) => k.vulnerabilities || []))].filter((c) => c !== q?.advisory);
       const open = s.reasons || [], main = open.find((c) => svAct(c, s.approval)) || open[0], n = known?.vulnerabilities || 0;
       const says = hit ? (q.advisory ? T(`이 서비스에 ${esc(q.advisory)} 취약점이 있습니다.`, `This service has ${esc(q.advisory)}.`) : T("이 서비스가 찾은 패키지를 씁니다.", "This service uses the package.")) + (s.off ? T(" 지금은 꺼져 있습니다.", " It is off now.") : "")
-        : s.off ? T("지금은 꺼져 있어 실행되는 프로그램이 없습니다.", "It is off now, so nothing runs in it.") : s.state === "unchecked" ? tx(svWhy(open[0])[1]) : n ? T(`알려진 취약점 ${num(n)}개가 있는 패키지를 씁니다.`, `It uses packages with ${many(n, "known vulnerability", "known vulnerabilities")}.`) : T("읽은 패키지에서는 알려진 취약점이 나오지 않았습니다.", "No known vulnerability was found in the packages that were read.");
+        : s.off ? T("지금은 꺼져 있어 실행되는 프로그램이 없습니다.", "It is off now, so nothing runs in it.") : s.state === "unchecked" ? tx(svWhy(open[0])[1]) : !n && SV_NO_LIST.includes(open[0]) ? tx(svWhy(open[0])[1]) : n ? T(`알려진 취약점 ${num(n)}개가 있는 패키지를 씁니다.`, `It uses packages with ${many(n, "known vulnerability", "known vulnerabilities")}.`) : T("읽은 패키지에서는 알려진 취약점이 나오지 않았습니다.", "No known vulnerability was found in the packages that were read.");
       const fix = [...new Set(packs.filter((k) => k.fixed).map((k) => `${svName(k.name)} ${k.fixed}`))];
       const machine = /vm|virtual-machine/.test(s.type);
       const todo = fix.length ? (machine ? T(`${nameList(fix, 2)} 이상을 설치한 뒤 이것을 쓰는 앱을 다시 시작하세요. 런타임을 함께 담은 앱은 새로 빌드해야 합니다.`, `Install ${nameList(fix, 2)} or later and restart the apps that use it. An app that brings its own runtime has to be built again.`) : T(`${nameList(fix, 2)} 이상으로 올린 뒤 다시 배포하세요.`, `Move to ${nameList(fix, 2)} or later and deploy again.`)) : hit && q.advisory && packs.some((k) => k.name) ? T("고쳐진 버전이 목록에 없습니다. 이 서비스의 인터넷 접근을 먼저 줄이세요.", "The list has no fixed version. Limit the internet access of this service first.") : "";
@@ -188,6 +193,7 @@
         + (cves.length ? `<details data-keep="sv-cves"><summary>${T(`같은 패키지의 다른 취약점 ${num(cves.length)}개`, `${many(cves.length, "other vulnerability", "other vulnerabilities")} of these packages`)}</summary><p class="rx-cves">${cves.map((c) => `<button type="button" class="rx-link" data-using="${esc(c)}">${esc(c)}</button>`).join(" ")}</p></details>` : "")
         + (!s.off && open.length ? `<h4>${s.state === "unchecked" ? T("할 일", "What to do") : T("확인하지 못한 부분", "What is still open")}</h4>${open.map((c) => { const w = svWhy(c); return `<p>${s.state === "unchecked" && open.length === 1 ? "" : `${tx(w[1])} `}${tx(w[2])}</p>`; }).join("")}${main && svAct(main, s.approval) ? `<div class="rx-act is-inline">${svAct(main, s.approval)}</div>` : ""}` : "")
         + (s.off && s.approval && (s.state === "unchecked" || open.includes("old")) ? `<h4>${T("켜기 전에 확인하기", "Check it before it starts")}</h4><p>${T("관리자가 승인하면 VM을 켜지 않고 디스크 사본에서 프로그램 목록을 읽습니다.", "After an administrator's approval the list of programs is read from a copy of its disks. The VM is not started.")}</p><div class="rx-act is-inline">${svLink(svApprove(s.approval), T("승인하고 읽기", "Approve and read"), true, true)}</div>` : "")
+        + (!s.off && s.approval && known?.parts?.some((p) => p.read_at && p.origin !== "azure_inventory") && !(main && svAct(main, s.approval).includes("software")) ? `<h4>${T("다시 읽기", "Read it again")}</h4><p>${T("프로그램을 설치하거나 업데이트했다면 다시 읽어야 결과가 바뀝니다. 읽을 때마다 관리자의 승인이 필요합니다.", "After an installation or an update the result changes only with a new reading. Each reading needs an administrator's approval.")}</p><div class="rx-act is-inline">${svLink(svApprove(s.approval), T("승인하고 다시 읽기", "Approve and read again"), false, true)}</div>` : "")
         + (!hit && n ? `<div class="rx-act is-inline"><button type="button" class="rx-btn${open.length ? "" : " is-main"}" data-on-map="${esc(s.name)}">${T("취약점 보기", "Show the vulnerabilities")}</button></div>` : "")
         + ((known?.parts || []).length ? `<h4>${T("확인한 내용", "What was read")}</h4><ul class="rx-res">${known.parts.map(svImage).join("")}</ul>${svInstances(known)}` : "")
         + facts([[T("종류", "Kind"), svKind(s)], [T("읽은 패키지", "Packages read"), known?.packages ? num(known.packages) : ""], [T("목록과 비교", "Compared with the lists"), known?.parts?.[0]?.compared_at ? when(Date.parse(known.parts[0].compared_at)) : ""], [T("이미지 해시", "Image digest"), (known?.parts || []).filter((p) => p.image?.includes("@")).map((p) => `<code>${esc(p.image.split("@")[1].slice(0, 23))}</code>`).join("<br>")]]);

@@ -172,6 +172,22 @@ In Rust a channel is on when its address is configured:
 An Owner can set the Slack, Teams, and Telegram connections in the Console under Settings > Integrations. All configured
 channels get the alert; there is no first choice and no fallback.
 
+**Choosing a connection.** The Console first shows what one-way and two-way can do, and only then the steps:
+
+| Channel | One-way (alerts only) | Two-way (questions too) |
+|---------|-----------------------|--------------------------|
+| **Teams** | A Workflows address of a channel | The Console chat as a Teams app ([7.1.1](#711-the-console-chat-inside-teams)). FDAI can't be asked inside a channel. |
+| **Slack** | An incoming webhook | A bot that connects outward through Socket Mode |
+| **Telegram** | A bot in a group | A bot in the private chat of one person |
+
+- **Network.** Below the choice stand only the addresses of that way, in both directions, with a text to copy for the
+  network team. The Console can test an exact address. For a pattern such as `*.api.powerplatform.com`, it tests
+  the server of the entered address, and only when the pattern covers it.
+- **Test.** Saving a Teams address sends a test card. Teams answers before the workflow has run, so the Console asks
+  whether the card is visible. A failed test is recorded with its cause, such as a blocked server, a wrong address, or
+  a workflow that is off.
+- **Later failures.** When alerts of a configured channel fail, its settings show the cause and what to do.
+
 **Not built.** Approval load plans, quiet hours, grouping, reminders, and a check at startup that each route
 has a channel.
 

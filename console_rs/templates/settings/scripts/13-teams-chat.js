@@ -21,6 +21,7 @@
     const known = Boolean(state && !state.problem);
     const on = known && state.on;
     byId("slTeamsChatState").textContent = !state ? t("확인 중", "Checking") : !known ? t("확인하지 못함", "Not known") : on ? t("켜짐", "On") : t("꺼짐", "Off");
+    if (known) window.fdaiConnect?.setState("teams", { twoway: on ? { text: t("켜짐", "On"), tone: "live" } : null });
     byId("slTeamsChatMark").textContent = on ? "✓" : "1";
     const button = byId("slTeamsChatSwitch");
     button.textContent = on ? t("끄기", "Turn off") : t("켜기", "Turn on");

@@ -93,12 +93,10 @@
       watchTelegramChats();
     }
 
-    /** Shows a new answer on this tab and in the list of connections. */
+    /** Shows a new answer on this tab. */
     function takeTelegramAnswer(a1) {
       if (!a1) return;
       renderA1BidirectionalState(a1, { preferredTab: "telegram" });
-      const known = window.fdaiPeoplePanels.data("integrations");
-      if (known) window.fdaiPeoplePanels.set("integrations", { ...known, a1_bidirectional: a1 });
     }
 
     async function saveTelegram(body, noteId) {
@@ -206,6 +204,7 @@
     async function sendTelegramTest(welcome) {
       tgSay("TestFeedback", tx("Telegram으로 메시지를 보내는 중입니다.", "Sending a message to Telegram."));
       const res = await callSettingsApi(`${TELEGRAM_API}send-test`, "POST", { welcome });
+      window.dispatchEvent(new Event("fdai:test-alert-sent"));
       if (res.ok) tgSay("TestFeedback", tx("메시지를 보냈습니다. Telegram에서 확인하세요.", "The message is sent. Check it in Telegram."), "good");
       else tgSay("TestFeedback", tx(`메시지를 보내지 못했습니다. ${telegramProblem(res)}`, `The message was not sent. ${telegramProblem(res)}`), "bad");
       window.fdaiSettingsDelivery?.hydrate?.();
@@ -254,3 +253,10 @@
     document.querySelectorAll("[data-telegram-open]").forEach((btn) => btn.addEventListener("click", () => openTelegramStep(Number(btn.getAttribute("data-telegram-open")))));
     // The step can also come into sight by another tab of this screen.
     document.querySelectorAll('#slA1ProviderTabs [data-a1-provider="telegram"], [data-int-tab="channels"]').forEach((btn) => btn.addEventListener("click", () => window.setTimeout(() => watchTelegramChats(true))));
+
+    // Alerts for several people need a group, questions need the own chat.
+    document.addEventListener("fdai:connect-way", ({ detail }) => {
+      if (detail.kind !== "telegram") return;
+      tgShow("AddToGroup", detail.way === "oneway");
+      tgShow("OpenBot", detail.way === "twoway");
+    });

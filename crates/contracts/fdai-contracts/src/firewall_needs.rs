@@ -112,7 +112,7 @@ pub const FEATURES: &[FirewallFeature] = &[
         group: "messages",
         name: ("Microsoft Teams", "Microsoft Teams"),
         purpose: ("Teams 채널로 알림 전송", "Send alerts to a Teams channel"),
-        hosts: &["*.logic.azure.com", "*.webhook.office.com", "*.powerplatform.com"],
+        hosts: &["*.api.powerplatform.com", "*.logic.azure.com"],
         own_address: (
             "정확한 주소는 Teams에서 워크플로를 만들 때 정해집니다.",
             "Teams sets the exact address when you create the workflow.",
