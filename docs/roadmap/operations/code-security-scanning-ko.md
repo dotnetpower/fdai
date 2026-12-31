@@ -1,8 +1,8 @@
 ---
 title: 코드 보안 스캔
 translation_of: code-security-scanning.md
-translation_source_sha: b124b63c791d7f317c54cbef0265a9c026cb44b0
-translation_revised: 2026-12-30
+translation_source_sha: 103e5fa24c9ba8a441f4251316d4bcf4a75a7732
+translation_revised: 2026-12-31
 ---
 
 # 코드 보안 스캔
@@ -31,8 +31,8 @@ translation_revised: 2026-12-30
 > 네트워크가 다운로드를 막으면 스캔은 패키지만 나열하고,
 > 알려진 취약점은 확인하지 못했다고 결과에 표시합니다. 목록은 Debian, Alpine, Azure Linux 패키지를 다룹니다.
 > Ubuntu 목록은 1GB이므로 Ubuntu 이미지를 처음 스캔한 뒤 백그라운드에서 내려받으며, 그 스캔은 사용자에게 다시
-> 스캔하라고 안내합니다. FDAI는 그중 컨테이너에 필요한 70MB만 보관하고 커널은 제외합니다. Red Hat과 그 계열의
-> 패키지는 나열만 하고 확인하지 않습니다. 이미지의 패키지를 읽지 못했거나 해당 목록이 없으면 스캔을 일부만
+> 스캔하라고 안내합니다. FDAI는 그중 컨테이너와 Azure 가상 머신에 필요한 부분만 보관합니다. Red Hat Enterprise Linux,
+> Rocky Linux, AlmaLinux, SUSE Linux Enterprise, openSUSE Leap의 목록도 같은 방식으로 받습니다. 이미지의 패키지를 읽지 못했거나 해당 목록이 없으면 스캔을 일부만
 > 검사한 것으로 표시합니다. Docker Hub와 GitHub의 공개 이미지는 로그인 없이 검사합니다. 이미지의 여러 플랫폼에 있는 같은 문제는 이슈 하나로 나타냅니다. Console은 스캔마다
 > 가장 심각한 이슈 350건을 보관하며, 빠진 이슈가 있으면 스캔을 일부만 검사한 것으로 표시합니다. CI는
 > [`check-code-security.sh`](../../../scripts/security/check-code-security.sh)로 풀 리퀘스트마다 검사합니다. C와

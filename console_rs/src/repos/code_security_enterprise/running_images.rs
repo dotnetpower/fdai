@@ -140,7 +140,7 @@ impl RunningImages {
         // The programs of a machine or web app run in that machine or web app.
         if let Some(id) = image.strip_prefix("resource://") {
             let id = id.trim_end_matches(super::defender_software::MARK);
-            let kind = if id.contains("/microsoft.web/") { "compute.web-app" } else { "compute.vm" };
+            let kind = if id.contains("/microsoft.web/") { "compute.web-app" } else if id.contains("/virtualmachinescalesets/") { "compute.vm-scale-set" } else { "compute.vm" };
             return vec![json!({
                 "id": id, "name": id.rsplit('/').next(), "type": kind, "namespace": "",
                 "internet": public.iter().any(|open| open.eq_ignore_ascii_case(id)), "start_only": false,

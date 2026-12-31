@@ -10,11 +10,13 @@
 //! Each line has a kind and its values, separated by tabs: `deb openssl 3.0.13-0ubuntu3`.
 
 use crate::contents::{ImageContents, KnownPackage, KnownService, KnownSystem, CONTENTS_VERSION};
-use crate::extractors::DistroInfo;
+use crate::extractors::{rpm_system, DistroInfo};
 use crate::programs::{dotnet_runtime_package, shared_dotnet_runtime};
-use crate::rpmdb::{split_source_rpm, version_with_epoch};
+use crate::rpmdb::{source_version, split_source_rpm, version_with_epoch};
 use crate::source::base64;
 use analyzer_edb::CoverageLimit;
+use analyzer_sca::osv::is_kernel_package;
+use analyzer_sca::osv::windows_list::{framework_name, sql_name, windows_name};
 use analyzer_sca::version::{normalize_package_name, Ecosystem};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -55,9 +57,7 @@ fn distro(id: &str, version: &str, name: &str) -> DistroInfo {
         "alpine" => Some(Ecosystem::Alpine),
         "debian" => Some(Ecosystem::Debian),
         "ubuntu" => Some(Ecosystem::Ubuntu),
-        "rhel" | "centos" | "rocky" | "almalinux" => Some(Ecosystem::RedHat),
-        "azurelinux" | "mariner" => Some(Ecosystem::AzureLinux),
-        _ => None,
+        id => rpm_system(id),
     };
     DistroInfo { id, version_id: version.to_owned(), pretty_name: name.to_owned(), ecosystem }
 }
@@ -68,6 +68,15 @@ fn jar_name(file: &str) -> Option<(String, String)> {
     let stem = stem.rsplit_once('.').map_or(stem, |(stem, _)| stem);
     let at = stem.match_indices('-').map(|(at, _)| at).find(|at| stem[at + 1..].starts_with(|c: char| c.is_ascii_digit()))?;
     Some((stem[..at].to_owned(), stem[at + 1..].to_owned()))
+}
+
+/// `linux-signed-azure-6.8` holds the signed copy of `linux-azure-6.8`, which is the name in the lists.
+fn unsigned(source: &str) -> String {
+    match source.strip_prefix("linux-signed") {
+        Some("-amd64" | "-arm64") => String::from("linux"),
+        Some(kind) => format!("linux{kind}"),
+        None => source.to_owned(),
+    }
 }
 
 /// Numbers of a version, to find the newest of several.
@@ -127,6 +136,10 @@ struct Listed {
     /// Folder of a loaded runtime and the service that loaded it.
     loaded: Vec<(String, String)>,
     broken: usize,
+    /// Kernels that Defender for Cloud found. It does not say which one runs.
+    kernels: Vec<(String, String)>,
+    /// Installed programs of Windows that no list knows.
+    programs: BTreeSet<String>,
 }
 
 impl Listed {
@@ -156,8 +169,9 @@ impl Listed {
             version: version.to_owned(),
             path: path.to_owned(),
             license: String::new(),
-            purl: format!("pkg:{}/{place}{purl_name}@{version}", ecosystem.purl_type()),
+            purl: format!("pkg:{}/{place}{}@{version}", ecosystem.purl_type(), purl_name.replace(' ', "%20")),
             tier: tier.to_owned(),
+            source: String::new(),
             layer: 0,
             direct: true,
             used: String::new(),
@@ -189,10 +203,14 @@ impl Listed {
             "rpm" => {
                 let os = os.unwrap_or(Ecosystem::RedHat);
                 let version = at(1).split_once(':').map_or_else(|| at(1).to_owned(), |(epoch, version)| version_with_epoch(epoch, version));
-                if let Some((name, source)) = split_source_rpm(at(2)).filter(|(name, _)| os == Ecosystem::AzureLinux && *name != at(0)) {
-                    self.add(os, name, source, "/var/lib/rpm", "os_rpm_source");
+                let source = split_source_rpm(at(2)).filter(|(name, _)| *name != at(0));
+                if let Some((name, source)) = source {
+                    self.add(os, name, &source_version(&version, source), "/var/lib/rpm", "os_rpm_source");
                 }
                 self.add(os, at(0), &version, "/var/lib/rpm", "os_rpm");
+                if let (Some((name, _)), Some(package)) = (source, self.system.packages.last_mut().filter(|package| package.name == at(0))) {
+                    package.source = name.to_owned();
+                }
             }
             "net" => {
                 let (name, version) = at(2).split_once('/')?;
@@ -202,6 +220,23 @@ impl Listed {
                     _ => return None,
                 };
                 self.add(Ecosystem::NuGet, name, version, at(0), tier);
+            }
+            // The kernel that runs now, with its source package.
+            "kern" => {
+                let (name, path) = (unsigned(at(0)), if matches!(os, Some(Ecosystem::AzureLinux | Ecosystem::RedHat | Ecosystem::Suse)) { "/var/lib/rpm" } else { "/var/lib/dpkg/status" });
+                self.system.packages.retain(|p| p.name != name && p.name != at(0));
+                self.seen.retain(|(_, known, ..)| *known != name);
+                self.add(os.unwrap_or(Ecosystem::Debian), &name, at(1), path, "os_kernel");
+            }
+            "win" => self.windows(at(0).eq_ignore_ascii_case("server"), at(1)),
+            "ndp" => self.update(framework_name(at(0)), at(0), ".NET Framework"),
+            "sql" => self.update(sql_name(at(1)), at(1), &format!("SQL Server {}", at(0))),
+            // What an installer of Windows recorded. Only the products of the monthly updates have a list.
+            "prog" => {
+                const KNOWN: [&str; 6] = ["Microsoft .NET", "Microsoft ASP.NET Core", "Microsoft Windows Desktop Runtime", "Microsoft SQL Server", "Windows Azure", "Microsoft Azure"];
+                if !KNOWN.iter().any(|known| at(0).starts_with(known)) && !at(0).is_empty() {
+                    self.programs.insert(format!("{} {}", at(0), at(1)));
+                }
             }
             // The number of a library file is mostly, but not always, the one of its package.
             "dll" => self.add(Ecosystem::NuGet, at(1), at(2).split(['+', ' ']).next()?, at(0), "app_dotnet_library"),
@@ -233,12 +268,31 @@ impl Listed {
                 "containers_inside" => self.limit("machine.containers_inside", at(1).to_owned()),
                 "jars_by_name" => self.limit("machine.jars_by_name", String::from("Java libraries are named only by their files")),
                 "names_from_defender" => self.limit("machine.names_from_defender", String::from("Defender for Cloud names the packages, not every library in a program")),
+                "data_disks_unread" => self.limit("machine.data_disks_unread", at(1).to_owned()),
+                "kernel_unread" => self.limit("machine.kernel_unlisted", at(1).to_owned()),
                 "windows_updates" => self.limit("machine.windows_updates", at(1).to_owned()),
                 _ => self.limit("machine.part_unread", at(0).to_owned()),
             },
             _ => return None,
         }
         Some(())
+    }
+
+    /// A Windows and its build, which says which monthly update is installed.
+    fn windows(&mut self, server: bool, version: &str) {
+        let parts = numbers(version);
+        match parts.as_slice() {
+            [major, minor, number, _] => self.add(Ecosystem::Windows, &windows_name(server, *major, *minor, *number), version, "", "os_update"),
+            _ => self.limit("machine.windows_updates", version.to_owned()),
+        }
+    }
+
+    /// A product of Microsoft that Windows updates serve.
+    fn update(&mut self, name: Option<String>, version: &str, product: &str) {
+        match name {
+            Some(name) => self.add(Ecosystem::Windows, &name, version, "", "os_update"),
+            None => self.limit("machine.windows_updates", format!("{product} {version}")),
+        }
     }
 
     /// A line of the software inventory of Defender for Cloud: `ubuntu`, `openssl_for_linux`, `3.0.2`.
@@ -251,6 +305,11 @@ impl Listed {
             ("dotnet_core", "Microsoft.NETCore.App"),
             (".net", "Microsoft.NETCore.App"),
         ];
+        // `windows_server_2022`, `windows_11`.
+        if vendor == "microsoft" && name.starts_with("windows_") && numbers(version).len() == 4 {
+            self.windows(name.starts_with("windows_server"), version);
+            return;
+        }
         let linux = name.strip_suffix("_for_linux");
         let plain = linux.unwrap_or(name);
         let runtime = DOTNET.iter().find(|(start, _)| if start.ends_with('-') { linux.is_some() && plain.starts_with(start) } else { linux.is_none() && plain == *start });
@@ -265,9 +324,14 @@ impl Listed {
         match self.system.distro.ecosystem {
             // Another vendor of the machine has no list for its own packages.
             Some(os @ (Ecosystem::Ubuntu | Ecosystem::Debian)) if vendor.eq_ignore_ascii_case(&self.system.distro.id) => {
-                self.add(os, &source_of(plain), version, "/var/lib/dpkg/status", "os_dpkg");
+                let source = source_of(plain);
+                if source != "linux-meta" && is_kernel_package(&source) && os == Ecosystem::Ubuntu {
+                    self.kernels.push((source, version.to_owned()));
+                    return;
+                }
+                self.add(os, &source, version, "/var/lib/dpkg/status", "os_dpkg");
             }
-            Some(os @ (Ecosystem::RedHat | Ecosystem::AzureLinux)) => self.add(os, plain, version, "/var/lib/rpm", "os_rpm"),
+            Some(os @ (Ecosystem::RedHat | Ecosystem::Suse | Ecosystem::AzureLinux)) => self.add(os, plain, version, "/var/lib/rpm", "os_rpm"),
             _ => {}
         }
     }
@@ -338,6 +402,10 @@ impl Listed {
     }
 
     fn finish(mut self) -> ImageContents {
+        // A machine starts its newest kernel, unless it waits for a restart.
+        if let Some((name, version)) = std::mem::take(&mut self.kernels).into_iter().max_by_key(|(_, version)| numbers(version)) {
+            self.add(Ecosystem::Ubuntu, &name, &version, "/var/lib/dpkg/status", "os_kernel");
+        }
         self.finish_runtimes();
         for at in 0..self.system.packages.len() {
             let package = &self.system.packages[at];
@@ -348,6 +416,10 @@ impl Listed {
                 self.system.packages[at].used = RUNNING.to_owned();
                 self.system.packages[at].proof = vec![service];
             }
+        }
+        if !self.programs.is_empty() {
+            let names: Vec<String> = std::mem::take(&mut self.programs).into_iter().take(100).collect();
+            self.limit("machine.programs_uncompared", names.join(", "));
         }
         if self.broken > 0 {
             let broken = self.broken;
@@ -471,11 +543,27 @@ mod tests {
         find(&found, "linux-azure", "6.8.0-1015.17");
         find(&found, "jq", "1.7.1-3build1");
         find(&found, "linux-meta", "6.8.0-50.51");
+        assert_eq!(find(&found, "linux-azure", "6.8.0-1015.17").tier, "os_kernel");
         find(&found, "Microsoft.AspNetCore.App.Runtime.linux-x64", "8.0.1");
         assert_eq!((found.systems[0].packages.len(), found.coverage_limits.len()), (5, 1));
-        let windows = read(&["os\twindows\t\twindows/x64\t", "tvm\tmicrosoft|asp.net_core|8.0.1.0", "tvm\tmicrosoft|.net|4.8.1.0", "tvm\tgoogle|chrome|140.0.1.2"]);
+        let windows = read(&["os\twindows\t\twindows/x64\t", "tvm\tmicrosoft|asp.net_core|8.0.1.0", "tvm\tmicrosoft|.net|4.8.1.0", "tvm\tgoogle|chrome|140.0.1.2", "tvm\tmicrosoft|windows_server_2022|10.0.20348.4529"]);
         find(&windows, "Microsoft.AspNetCore.App.Runtime.win-x64", "8.0.1");
-        assert_eq!(windows.systems[0].packages.len(), 1);
+        find(&windows, "Windows Server 2022", "10.0.20348.4529");
+        assert_eq!(windows.systems[0].packages.len(), 2);
+    }
+
+    #[test]
+    fn the_updates_of_windows_and_the_running_kernel_are_named_as_the_lists_do() {
+        let found = read(&["os\twindows\t10.0.20348.3207\twindows/x64\tMicrosoft Windows Server 2022", "win\tServer\t10.0.20348.3207",
+            "ndp\t4.8.4772.0", "ndp\t2.0.50727.9068", "sql\tMSSQLSERVER\t16.0.4175.1", "sql\tOLD\t10.50.6000.34", "prog\tMicrosoft Edge\t142.0.1", "prog\tMicrosoft SQL Server 2022 (64-bit)\t"]);
+        let found = found.validated().unwrap();
+        let names: Vec<_> = found.systems[0].packages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Windows Server 2022", ".NET Framework 4.8", ".NET Framework 3.5", "SQL Server 2022"]);
+        let limits: Vec<_> = found.coverage_limits.iter().map(|l| (l.code.as_str(), l.detail.as_str())).collect();
+        assert_eq!(limits, [("machine.windows_updates", "SQL Server OLD 10.50.6000.34"), ("machine.programs_uncompared", "Microsoft Edge 142.0.1")]);
+        let ubuntu = read(&["os\tubuntu\t24.04\tlinux/x86_64\tUbuntu", "deb\tlinux-signed-azure\t6.8.0-1020.22", "deb\tlinux-azure\t6.8.0-1015.17", "kern\tlinux-signed-azure\t6.8.0-1015.17"]);
+        assert_eq!(find(&ubuntu, "linux-azure", "6.8.0-1015.17").tier, "os_kernel");
+        assert_eq!(ubuntu.systems[0].packages.len(), 1);
     }
 
     #[test]

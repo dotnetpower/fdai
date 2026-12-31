@@ -49,6 +49,9 @@ pub struct KnownPackage {
     /// How the package was found, such as `os_dpkg` or `app_dotnet_shared_runtime`.
     #[serde(default)]
     pub tier: String,
+    /// The source package, when an RPM package is a part of another one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     #[serde(default)]
     pub layer: usize,
     #[serde(default)]
@@ -161,7 +164,9 @@ impl ImageContents {
         for system in &mut self.systems {
             [&mut system.platform, &mut system.digest].into_iter().for_each(shorten);
             system.packages.retain_mut(|package| {
-                let plain = is_plain(&package.name) && is_plain(&package.version) && package.layer <= system.layers.len();
+                // The products of Microsoft have names of several words, all of them made here.
+                let words = package.ecosystem == Ecosystem::Windows && package.name.len() <= 80 && package.name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.'));
+                let plain = (words || is_plain(&package.name)) && is_plain(&package.version) && package.layer <= system.layers.len();
                 dropped += usize::from(!plain);
                 [&mut package.path, &mut package.license, &mut package.purl, &mut package.tier, &mut package.used].into_iter().for_each(shorten);
                 package.proof.truncate(MAX_PLACES);

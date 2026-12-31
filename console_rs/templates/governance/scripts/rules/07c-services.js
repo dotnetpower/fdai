@@ -22,11 +22,15 @@
       timeout: [["시간 초과", "Took too long"], ["정해진 시간 안에 읽지 못했습니다.", "It could not be read in the allowed time."], ["FDAI가 자동으로 다시 시도합니다.", "FDAI tries again by itself."]],
       isolation: [["격리 실행 불가", "No isolation available"], ["이 콘솔에서는 이미지를 격리해 읽을 수 없어 열지 않았습니다.", "This Console cannot read images in isolation, so none was opened."], ["콘솔이 실행되는 환경의 보안 설정을 확인하세요.", "Check the security settings of the place where the Console runs."]],
       no_analyzer: [["분석기 없음", "Analyzer is missing"], ["이 콘솔에 분석기가 없습니다.", "This Console has no analyzer."], ["콘솔을 최신 버전으로 업데이트하세요.", "Update the Console to the latest version."]],
-      vm_stopped: [["VM이 꺼져 있음", "VM is off"], ["읽을 때 VM이 꺼져 있었습니다.", "The VM was off when it was read."], ["VM을 켠 뒤 다시 승인하세요.", "Start the VM, then approve again."]],
+      vm_stopped: [["VM이 꺼져 있음", "VM is off"], ["읽을 때 VM이 꺼져 있었습니다.", "The VM was off when it was read."], ["승인하면 VM을 켜지 않고 디스크 사본에서 읽습니다.", "After an approval it is read from a copy of its disks. The VM is not started."]],
+      disk_locked: [["디스크가 암호화됨", "Disk is encrypted"], ["디스크 사본이 암호화되어 있어 읽지 못했습니다.", "The copy of the disk is encrypted, so it was not read."], ["VM을 켠 뒤 다시 승인하세요.", "Start the VM, then approve again."]],
+      copy_failed: [["디스크 사본을 만들지 못함", "Disks could not be copied"], ["디스크 사본을 읽을 임시 환경을 만들지 못했습니다.", "The temporary environment for the copy of the disks could not be made."], ["VM을 켠 뒤 다시 승인하세요.", "Start the VM, then approve again."]],
+      data_disks_unread: [["일부 데이터 디스크를 읽지 못함", "Some data disks not read"], ["복사하거나 열 수 없는 데이터 디스크가 있어 그 안의 프로그램은 모릅니다.", "Some data disks could not be copied or opened, so the programs on them are not known."], ["VM을 켠 뒤 다시 승인하면 모두 읽습니다.", "Start the VM and approve again to read all of them."]],
       vm_busy: [["다른 명령 실행 중", "Another command is running"], ["읽을 때 VM에서 다른 명령이 실행 중이었습니다.", "Another command was running in the VM."], ["잠시 뒤 다시 승인하세요.", "Approve again later."]],
-      vm_agent: [["VM 에이전트 응답 없음", "VM agent does not answer"], ["VM 안의 Azure 에이전트가 응답하지 않았습니다.", "The Azure agent in the VM did not answer."], ["VM 에이전트의 상태를 확인한 뒤 다시 승인하세요.", "Check the VM agent, then approve again."]],
+      vm_agent: [["VM 에이전트 응답 없음", "VM agent does not answer"], ["VM 안의 Azure 에이전트가 응답하지 않았습니다.", "The Azure agent in the VM did not answer."], ["승인하면 디스크 사본에서 읽습니다.", "After an approval it is read from a copy of its disks."]],
       not_supported: [["지원하지 않는 요금제", "Plan not supported"], ["이 요금제에서는 앱 안을 읽을 수 없습니다.", "The inside of an app cannot be read on this plan."], ["앱의 코드 저장소를 등록해 확인하세요.", "Register the code repository of the app to check it."]],
-      scale_set: [["VM Scale Sets는 읽지 않음", "VM Scale Sets are not read"], ["VM Scale Sets의 인스턴스 안은 아직 읽지 않습니다.", "The instances of a VM scale set are not read yet."], ["Defender for Servers로 확인하거나, 인스턴스를 만드는 VM 이미지를 확인하세요.", "Use Defender for Servers, or check the VM image that the instances are made from."]],
+      scale_set: [["인스턴스 목록을 기다림", "Waiting for the instances"], ["이 확장 집합에 어떤 인스턴스가 있는지 아직 수집하지 않았습니다.", "The instances of this scale set were not collected yet."], ["FDAI가 한 시간마다 자동으로 수집합니다.", "FDAI collects them by itself every hour."]],
+      instances_unread: [["읽지 않은 인스턴스 있음", "Some instances were not read"], ["새로 생겼거나 아직 읽지 않은 인스턴스가 있습니다.", "Some instances are new or were not read yet."], ["다시 승인하면 읽지 않은 인스턴스부터 읽습니다.", "Approve again. The instances that were not read come first."]],
       image_unknown: [["이미지 이름 모름", "Image not known"], ["어떤 이미지를 실행하는지 기록이 없습니다.", "It is not recorded which image it runs."], ["다음 리소스 수집 뒤에도 그대로면 FDAI의 읽기 권한을 확인하세요.", "If this stays after the next collection, check the read permission of FDAI."]],
       waiting: [["확인 차례를 기다림", "Waiting to be checked"], ["아직 확인할 차례가 되지 않았습니다.", "Its turn has not come yet."], ["FDAI가 자동으로 확인합니다.", "FDAI checks it by itself."]],
       not_compared: [["목록과 비교 전", "Not compared yet"], ["읽었지만 취약점 목록과 아직 비교하지 않았습니다.", "It was read, but not compared with the vulnerability lists yet."], ["FDAI가 자동으로 비교합니다.", "FDAI compares it by itself."]],
@@ -40,7 +44,10 @@
       jars_by_name: [["Java 파일을 이름으로만 확인", "Java files known by name only"], ["일부 Java 라이브러리는 파일 이름으로만 버전을 확인했습니다.", "The version of some Java libraries comes from the file name only."], ["중요한 앱은 코드 저장소를 등록해 확인하세요.", "Register the code repository of important apps."]],
       names_from_defender: [["Defender 목록으로만 확인", "Known from Defender only"], ["Defender가 준 목록에는 앱이 직접 가져온 라이브러리가 없습니다.", "The list of Defender does not contain the libraries that an app brings along."], ["관리자가 승인하면 FDAI가 앱의 라이브러리까지 읽습니다.", "After an approval FDAI reads the libraries of the apps too."]],
       platform_runtime: [["Azure가 관리하는 런타임", "Runtime managed by Azure"], ["런타임은 Azure가 업데이트합니다. 정확한 버전을 모두 알 수는 없습니다.", "Azure updates the runtime. Its exact version is not always known."], ["앱에 들어 있는 라이브러리의 결과를 확인하세요.", "Look at the results for the libraries of the app."]],
-      windows_updates: [["Windows 업데이트는 따로 확인", "Windows updates are separate"], ["Windows 자체의 보안 업데이트는 여기서 비교하지 않습니다.", "The security updates of Windows itself are not compared here."], ["Azure Update Manager나 Defender for Servers에서 확인하세요.", "Look at Azure Update Manager or Defender for Servers."]],
+      windows_updates: [["Windows 업데이트 확인 못 함", "Windows updates not checked"], ["설치된 Windows, .NET Framework, SQL Server 가운데 버전을 알 수 없거나 목록에 없는 것이 있습니다.", "A version of Windows, .NET Framework or SQL Server is not known or not in the list."], ["다시 승인해 새로 읽거나, Azure Update Manager에서 확인하세요.", "Approve again to read it anew, or look at Azure Update Manager."]],
+      windows_list_old: [["Windows 업데이트 목록이 오래됨", "List of Windows updates is old"], ["목록이 45일보다 오래되어 최근 업데이트로 고친 취약점은 모릅니다.", "The list is older than 45 days, so vulnerabilities fixed by recent updates are not known."], ["취약점 목록을 새로 받으세요.", "Get the vulnerability lists again."]],
+      programs_uncompared: [["일부 설치 프로그램은 비교 못 함", "Some installed programs not compared"], ["Microsoft Edge처럼 따로 설치한 프로그램은 비교할 취약점 목록이 없습니다.", "There is no vulnerability list for programs with their own installer, such as Microsoft Edge."], ["Defender for Servers로 확인하세요.", "Check them with Defender for Servers."]],
+      kernel_unlisted: [["커널을 비교하지 못함", "Kernel not compared"], ["실행 중인 커널은 지원이 끝났거나 취약점 목록에 없습니다.", "The running kernel is no longer supported or not in the vulnerability list."], ["커널을 업데이트하고 VM을 다시 시작한 뒤 다시 승인하세요.", "Update the kernel, restart the VM, then approve again."]],
       list_missing: [["취약점 목록 없음", "Vulnerability list missing"], ["일부 패키지는 비교할 취약점 목록이 없습니다.", "There is no vulnerability list for some packages."], ["취약점 목록을 받으세요.", "Get the vulnerability list."]],
       release_missing: [["운영체제 버전이 목록에 없음", "OS version not in the list"], ["이 운영체제 버전은 취약점 목록에 없습니다.", "The vulnerability list does not have this version of the operating system."], ["지원하는 운영체제 버전으로 바꾸세요.", "Move to a supported version of the operating system."]],
       packages_unread: [["OS 패키지를 읽지 못함", "OS packages not read"], ["운영체제의 패키지 목록을 읽지 못했습니다.", "The packages of the operating system were not read."], ["다른 검사 도구로 확인하세요.", "Check it with another tool."]],
@@ -51,9 +58,9 @@
     const svApprove = (key) => `/setup/logs?item=software${key ? `&scope=&plan=${encodeURIComponent(key)}` : ""}&lang=${isEn() ? "en" : "ko"}`;
     const svLink = (href, label, main, window_) => `<a class="rx-btn${main ? " is-main" : ""}" href="${esc(href)}"${window_ ? ' target="fdai-log-setup"' : ""}>${label}</a>`;
     /** The button that closes an open point, when there is one. */
-    const svAct = (code, key) => (["needs_approval", "old", "vm_stopped", "vm_busy", "vm_agent", "names_from_defender"].includes(code) ? svLink(svApprove(key), T("승인하고 읽기", "Approve and read"), true, true)
+    const svAct = (code, key) => (["needs_approval", "instances_unread", "old", "vm_stopped", "vm_busy", "vm_agent", "disk_locked", "copy_failed", "data_disks_unread", "names_from_defender", "windows_updates", "kernel_unlisted"].includes(code) ? svLink(svApprove(key), T("승인하고 읽기", "Approve and read"), true, true)
       : code === "no_permission" ? svLink(SV_RIGHTS, T("부족한 권한 보기", "Show missing permissions"), true)
-        : ["list_missing", "no_list"].includes(code) ? svLink(SV_LISTS, T("목록 받기 설정", "List settings"), true)
+        : ["list_missing", "no_list", "windows_list_old"].includes(code) ? svLink(SV_LISTS, T("목록 받기 설정", "List settings"), true)
           : code === "nothing_known" || code === "program_unread" || code === "containers_inside" || code === "not_supported" ? svLink("/operations/code-security", T("코드 보안 열기", "Open code security")) : "");
 
     /** The runtimes under the name that people know. The name of the lists stays in the detail. */
@@ -106,6 +113,8 @@
       }).join("");
     }
     const svPlace = (s, words) => words.every((w) => `${s.name} ${svWhere(s)} ${svKind(s)} ${s.type} ${(s.parts || []).map((p) => p.image || "").join(" ")}`.toLowerCase().includes(w));
+    /** Temporary resources of a disk copy that nobody has seen deleted. They cost money and hold a copy of a disk. */
+    const leftCopies = (d) => (d.copies_left || []).map((c) => `<div class="sv-todo"><p>${T(`${esc(c.name)}의 디스크 사본을 읽으려고 만든 리소스 그룹 ${esc(c.group)}이 지워졌는지 확인되지 않았습니다. 구독: ${esc(c.subscription)}`, `It is not confirmed that the resource group ${esc(c.group)}, made to read a copy of the disks of ${esc(c.name)}, is deleted. Subscription: ${esc(c.subscription)}`)}</p>${svLink(`${svApprove(c.key)}&do=undo`, T("확인하고 지우기", "Check and delete"), true, true)}</div>`).join("");
     function servicesView() {
       needServices();
       const title = T("실행 중인 서비스", "Running services"), d = st.sv;
@@ -115,7 +124,7 @@
       const open = n("unchecked");
       const head = hero(!own.length ? title : open ? T(`서비스 ${num(own.length)}개 중 <b>${num(open)}개</b>는 확인 못 함`, `<b>${num(open)}</b> of ${many(own.length, "service")} not checked`) : T(`실행 중인 서비스 <b>${num(own.length)}개</b> 확인`, `<b>${num(own.length)}</b> running ${own.length === 1 ? "service" : "services"} checked`), says) + wholeEstate() + vulnViews();
       const kinds = [...new Set(d.services.map(svKind))].sort();
-      const tools = `<div class="sv-find">${bar(segment(T("상태", "State"), "data-fset", [["s=", T("전체", "All")], ["s=found", T("취약점 있음", "With vulnerabilities")], ["s=open", T("확인 못 함", "Not checked")]], `s=${f.s || ""}`),
+      const tools = `${leftCopies(d)}<div class="sv-find">${bar(segment(T("상태", "State"), "data-fset", [["s=", T("전체", "All")], ["s=found", T("취약점 있음", "With vulnerabilities")], ["s=open", T("확인 못 함", "Not checked")]], `s=${f.s || ""}`),
         search(T("CVE, 패키지와 버전, 이름 검색", "Search CVE, package and version, name"), T("쓰는 서비스 찾기", "Find the services that use it"), st.rq), kinds.length > 1 ? chooser("data-fpick", "kind", T("모든 종류", "Every kind"), kinds.map((k) => [k, k]), f.kind) : "")}</div>`;
       const fits = (s) => !f.kind || svKind(s) === f.kind, q = st.svFind;
       if (q) {
@@ -156,6 +165,13 @@
       const read_ = p.failure && !p.read_at ? esc(tx(svWhy(p.failure)[1])) : p.read_at ? T(`${ago(Date.parse(p.read_at))} 읽음`, `Read ${ago(Date.parse(p.read_at))}`) : "";
       return `<li class="vx-gap">${ic("pkg")}<b>${esc(p.image ? p.image.split("@")[0] : p.origin === "azure_inventory" ? T("Defender의 프로그램 목록", "Program list of Defender") : T("설치된 프로그램", "Installed programs"))}</b><span>${[p.start_only ? T("시작할 때만 실행", "Runs only at the start") : "", read_].filter(Boolean).join(" · ")}${source ? `<br>${source}` : ""}</span></li>`;
     };
+    /** Which instances of a scale set were read. */
+    function svInstances(s) {
+      const all = s.instances || [], read_ = all.filter((i) => i.read_at).length;
+      if (!all.length) return "";
+      const line = (i) => `<li class="vx-gap">${ic("pkg")}<b>${T(`인스턴스 ${esc(i.number)}`, `Instance ${esc(i.number)}`)}</b><span>${[i.read_at ? T(`${ago(Date.parse(i.read_at))} 읽음`, `Read ${ago(Date.parse(i.read_at))}`) : i.failure ? "" : T("아직 읽지 않음", "Not read yet"), i.failure ? esc(tx(svWhy(i.failure)[0])) : ""].filter(Boolean).join(" · ")}</span></li>`;
+      return `<details data-keep="sv-instances"${all.length < 6 ? " open" : ""}><summary>${T(`실행 중인 인스턴스 ${num(all.length)}대 중 ${num(read_)}대 읽음`, `${num(read_)} of ${many(all.length, "running instance")} read`)}</summary><ul class="rx-res">${all.map(line).join("")}</ul></details>`;
+    }
     function serviceBody(o) {
       const known = st.sv?.services.find((s) => s.id === o.raw.id), s = { ...known, ...o.raw, approval: o.raw.approval ?? known?.approval }, q = st.svFind, hit = q?.services?.find((x) => x.id === s.id);
       const packs = [...new Map((hit?.parts || []).flatMap((p) => p.packages).map((k) => [`${k.name} ${k.version}`, k])).values()], cves = [...new Set(packs.flatMap((k) => k.vulnerabilities || []))].filter((c) => c !== q?.advisory);
@@ -171,8 +187,9 @@
         + (packs.length ? `<h4>${T(`찾은 패키지 ${num(packs.length)}개`, many(packs.length, "package"))}</h4><ul class="rx-res">${packs.slice(0, 5).map(svPack).join("")}</ul>${packs.length > 5 ? `<details data-keep="sv-packs"><summary>${T(`${num(packs.length - 5)}개 더 보기`, `Show ${num(packs.length - 5)} more`)}</summary><ul class="rx-res">${packs.slice(5).map(svPack).join("")}</ul></details>` : ""}` : "")
         + (cves.length ? `<details data-keep="sv-cves"><summary>${T(`같은 패키지의 다른 취약점 ${num(cves.length)}개`, `${many(cves.length, "other vulnerability", "other vulnerabilities")} of these packages`)}</summary><p class="rx-cves">${cves.map((c) => `<button type="button" class="rx-link" data-using="${esc(c)}">${esc(c)}</button>`).join(" ")}</p></details>` : "")
         + (!s.off && open.length ? `<h4>${s.state === "unchecked" ? T("할 일", "What to do") : T("확인하지 못한 부분", "What is still open")}</h4>${open.map((c) => { const w = svWhy(c); return `<p>${s.state === "unchecked" && open.length === 1 ? "" : `${tx(w[1])} `}${tx(w[2])}</p>`; }).join("")}${main && svAct(main, s.approval) ? `<div class="rx-act is-inline">${svAct(main, s.approval)}</div>` : ""}` : "")
+        + (s.off && s.approval && (s.state === "unchecked" || open.includes("old")) ? `<h4>${T("켜기 전에 확인하기", "Check it before it starts")}</h4><p>${T("관리자가 승인하면 VM을 켜지 않고 디스크 사본에서 프로그램 목록을 읽습니다.", "After an administrator's approval the list of programs is read from a copy of its disks. The VM is not started.")}</p><div class="rx-act is-inline">${svLink(svApprove(s.approval), T("승인하고 읽기", "Approve and read"), true, true)}</div>` : "")
         + (!hit && n ? `<div class="rx-act is-inline"><button type="button" class="rx-btn${open.length ? "" : " is-main"}" data-on-map="${esc(s.name)}">${T("취약점 보기", "Show the vulnerabilities")}</button></div>` : "")
-        + ((known?.parts || []).length ? `<h4>${T("확인한 내용", "What was read")}</h4><ul class="rx-res">${known.parts.map(svImage).join("")}</ul>` : "")
+        + ((known?.parts || []).length ? `<h4>${T("확인한 내용", "What was read")}</h4><ul class="rx-res">${known.parts.map(svImage).join("")}</ul>${svInstances(known)}` : "")
         + facts([[T("종류", "Kind"), svKind(s)], [T("읽은 패키지", "Packages read"), known?.packages ? num(known.packages) : ""], [T("목록과 비교", "Compared with the lists"), known?.parts?.[0]?.compared_at ? when(Date.parse(known.parts[0].compared_at)) : ""], [T("이미지 해시", "Image digest"), (known?.parts || []).filter((p) => p.image?.includes("@")).map((p) => `<code>${esc(p.image.split("@")[1].slice(0, 23))}</code>`).join("<br>")]]);
     }
     /** For the detail of a CVE: the services that have it, and how much nobody could look into. */

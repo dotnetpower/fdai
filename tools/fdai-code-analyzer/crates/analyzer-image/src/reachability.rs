@@ -442,6 +442,7 @@ mod symbol_reachability_tests {
             layer_digest: String::from("sha256:test"),
             layer_created_by: String::from("pip install"),
             source_tier: String::from("app"),
+            source: String::new(),
             owned_files: Vec::new(),
         }
     }

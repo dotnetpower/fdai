@@ -15,8 +15,9 @@ use std::path::{Path, PathBuf};
 use super::{
     ecosystem_index_filename, ecosystem_release_index_filename, extract_canonical_cve,
     for_each_json_in_zip, parse_osv_advisory_json, pkg_index_key, severity_of_score, sha256_hex_bytes,
-    ubuntu_list, CompactAdvisory, CompactOsvIndexMeta, Sha256, MAX_SINGLE_ENTRY_BYTES,
+    rpm_lists, ubuntu_list, CompactAdvisory, CompactOsvIndexMeta, Sha256, MAX_SINGLE_ENTRY_BYTES,
 };
+use super::windows_list::WindowsList;
 use crate::version::Ecosystem;
 
 pub(super) type Packages = BTreeMap<String, Vec<PackedAdvisory>>;
@@ -34,6 +35,11 @@ impl PackedAdvisory {
             release: adv.ecosystem_release.as_deref().map(Into::into),
             json: serde_json::to_vec(adv).ok()?.into_boxed_slice(),
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn json(&self) -> &[u8] {
+        &self.json
     }
 }
 
@@ -53,6 +59,11 @@ fn json_list(advs: &[&PackedAdvisory]) -> Vec<u8> {
 /// Compiles all `<dir>/<Ecosystem>/all.zip` and `<dir>/**/*.json` advisory files into one index file
 /// per ecosystem and per operating system release, plus `osv-index-meta.json` with their digests.
 pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, String> {
+    build_index_with_windows(db_dir, None)
+}
+
+/// The same with the updates of Windows, which come in a form of their own.
+pub fn build_index_with_windows(db_dir: &Path, windows: Option<&WindowsList>) -> Result<CompactOsvIndexMeta, String> {
     let built_at_unix_s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -62,8 +73,9 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
     // Azure Linux comes last, because it takes missing scores from the others.
     zip_paths.sort_by_key(|p| (archive_ecosystem(p) == Some(Ecosystem::AzureLinux), p.clone()));
     json_paths.sort();
+    let (rpm_paths, zip_paths): (Vec<PathBuf>, Vec<PathBuf>) = zip_paths.into_iter().partition(|p| rpm_lists::archive(p).is_some());
     let mut scores = Scores {
-        needed: zip_paths.last().and_then(|p| archive_ecosystem(p)) == Some(Ecosystem::AzureLinux),
+        needed: !rpm_paths.is_empty() || zip_paths.last().and_then(|p| archive_ecosystem(p)) == Some(Ecosystem::AzureLinux),
         by_cve: BTreeMap::new(),
     };
 
@@ -74,6 +86,9 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
             add_once(others.entry(adv.ecosystem).or_default(), &adv);
         }
     }
+    for adv in windows.map(WindowsList::advisories).unwrap_or_default() {
+        add_once(others.entry(adv.ecosystem).or_default(), &adv);
+    }
     let with_archive: BTreeSet<Ecosystem> = zip_paths.iter().filter_map(|p| archive_ecosystem(p)).collect();
 
     let mut writer = IndexWriter::new(db_dir, built_at_unix_s);
@@ -83,9 +98,12 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
         let is_ubuntu = own == Some(Ecosystem::Ubuntu);
         let wants = |name: &str| !is_ubuntu || ubuntu_list::wants_entry(name);
         let read = for_each_json_in_zip(path, wants, |_name, bytes| {
-            if is_ubuntu && !ubuntu_list::names_other_package(bytes) {
-                return;
-            }
+            let part = if is_ubuntu { ubuntu_list::useful(bytes) } else { ubuntu_list::Useful::All };
+            let bytes = match &part {
+                ubuntu_list::Useful::All => bytes,
+                ubuntu_list::Useful::Part(part) => part,
+                ubuntu_list::Useful::Nothing => return,
+            };
             for mut adv in parse_osv_advisory_json(bytes) {
                 scores.exchange(&mut adv);
                 if own == Some(adv.ecosystem) {
@@ -106,9 +124,21 @@ pub fn build_sharded_osv_index(db_dir: &Path) -> Result<CompactOsvIndexMeta, Str
             writer.write_ecosystem(eco, &packages)?;
         }
     }
+    // These take their scores from all others. A distribution with only a part of its archives is one that a scan
+    // calls missing, because the index then has no file for its releases.
+    let mut rpm = rpm_lists::RpmLists::default();
+    for path in &rpm_paths {
+        if let Err(reason) = rpm.read(path) {
+            eprintln!("warning: {} left out: {reason}", path.display());
+        }
+    }
+    for eco in [Ecosystem::RedHat, Ecosystem::Suse] {
+        writer.write_ecosystem(eco, &rpm.packages(eco, &scores.by_cve))?;
+    }
     for (eco, packages) in &others {
         writer.write_ecosystem(*eco, packages)?;
     }
+    writer.meta.windows_as_of = windows.map(|list| list.as_of().to_owned());
     writer.finish()
 }
 
@@ -228,7 +258,7 @@ impl<'a> IndexWriter<'a> {
         self.meta.total_advisories += count;
         self.meta.total_packages += packages.len();
 
-        if matches!(eco, Ecosystem::Debian | Ecosystem::Alpine | Ecosystem::Ubuntu | Ecosystem::AzureLinux) {
+        if matches!(eco, Ecosystem::Debian | Ecosystem::Alpine | Ecosystem::Ubuntu | Ecosystem::RedHat | Ecosystem::Suse | Ecosystem::AzureLinux) {
             let mut releases: BTreeMap<&str, BTreeMap<&str, Vec<&PackedAdvisory>>> = BTreeMap::new();
             for (key, advs) in packages {
                 for adv in advs {

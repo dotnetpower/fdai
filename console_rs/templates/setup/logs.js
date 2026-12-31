@@ -33,7 +33,7 @@
 
   // Budgets, plans and policies bring their own texts and steps. A kit only uses what is ready when it is asked.
   const KITS = { budget: window.fdaiBudgetSetup, defender: window.fdaiDefenderSetup, policy: window.fdaiPolicySetup, access: window.fdaiAccessSetup, software: window.fdaiSoftwareSetup };
-  const kit = KITS[item]?.({ T, esc, same: (a, b) => same(a, b), azure: (...a) => azure(...a), own: (...a) => own(...a), refused: r => refused(r), plan: () => plan, asked: only }) || null;
+  const kit = KITS[item]?.({ T, esc, same: (a, b) => same(a, b), azure: (...a) => azure(...a), own: (...a) => own(...a), refused: r => refused(r), plan: () => plan, asked: { ...only, undoing }, record: (...a) => record(...a), step: text => show(`<p role="status">${esc(text)}</p>`) }) || null;
   const TITLE = kit ? kit.title : item === "entra"
     ? T("로그인 · 관리자 기록 받기", "Receive sign-in and admin logs")
     : item === "activity" ? T("구독 활동 로그 받기", "Receive the activity log of subscriptions")
@@ -88,6 +88,11 @@
     access_changed: T("Azure의 권한이 화면에서 본 것과 달라 그대로 두었습니다. 화면을 새로 고친 뒤 다시 여세요.", "The permission in Azure is not the one on the screen, so it was kept. Reload the screen and try again."),
     policy_partly: T("일부만 할당되었고 되돌리지 못했습니다. 이 창에서 되돌리기를 하거나 상태를 다시 확인하세요.", "Only a part was assigned, and it could not be taken back. Undo it here or check the state again."),
     not_confirmed: T("Azure에서 결과를 확인하지 못했습니다. 잠시 뒤 상태를 다시 확인하세요.", "The result could not be confirmed in Azure. Check the state again in a moment."),
+    disk_locked: T("디스크가 암호화되어 있어 사본에서 읽을 수 없습니다. 가상 머신을 켠 뒤 다시 읽으세요.", "The disk is encrypted, so its copy cannot be read. Start the virtual machine and read it again."),
+    copy_failed: T("임시 환경을 만들지 못해 읽지 않았습니다. 만들던 것은 지웠습니다. 디스크의 종류나 지역의 남은 용량 때문일 수 있습니다.", "The temporary environment could not be made, so nothing was read. What was made is deleted. The kind of disk or the capacity of the region can be the reason."),
+    copy_policy: T("회사의 Azure 정책이 임시 환경을 만드는 것을 막았습니다. 만들던 것은 지웠습니다. 가상 머신을 켜면 안에서 읽을 수 있습니다.", "An Azure policy of your company does not allow the temporary environment. What was made is deleted. If you start the virtual machine, it can be read from inside."),
+    copy_left: T("임시 리소스가 지워졌는지 확인하지 못했습니다. 취약점 화면의 안내에서 다시 지우세요.", "It is not confirmed that the temporary resources are deleted. Delete them again from the notice on the vulnerability screen."),
+    copy_not_ours: T("같은 이름의 리소스 그룹이 이미 있는데 FDAI가 만든 것이 아니어서 그대로 두었습니다.", "A resource group with the same name exists, but FDAI did not make it, so it was left alone."),
     vm_stopped: T("가상 머신이 꺼져 있어 읽지 못했습니다. 켠 뒤 다시 시도하세요.", "The virtual machine is not running. Start it and try again."),
     vm_busy: T("이 가상 머신에서 다른 명령이 실행 중입니다. 끝난 뒤 다시 시도하세요.", "Another command is running in this virtual machine. Try again when it is done."),
     vm_agent: T("Azure 가상 머신 에이전트가 응답하지 않아 안을 읽지 못했습니다.", "The Azure virtual machine agent does not answer, so the machine could not be read."),
