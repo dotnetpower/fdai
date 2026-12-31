@@ -38,6 +38,8 @@ const TRUST: &str = include_str!("image_signature/sigstore_trust.json");
 const CODE_SIGNING: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 3, 3];
 /// Extension 1.3.6.1.4.1.57264.1.8: who proved the identity to Fulcio.
 const ISSUER_EXTENSION: &[u8] = &[0x06, 0x0a, 0x2b, 6, 1, 4, 1, 0x83, 0xbf, 0x30, 1, 8];
+const IMAGE_TYPES: &str = "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+const VERSION_LABEL: &str = "org.opencontainers.image.version";
 const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
 const MAX_SIGNATURES: usize = 10;
 const ATTEMPTS: u32 = 3;
@@ -389,7 +391,10 @@ impl Registry {
 
     async fn check(&self, repository: &str, image: &str, signer: &str) -> Result<String, SignatureError> {
         let token = self.token(repository).await?;
-        let token = token.as_deref();
+        self.check_with(token.as_deref(), repository, image, signer).await
+    }
+
+    async fn check_with(&self, token: Option<&str>, repository: &str, image: &str, signer: &str) -> Result<String, SignatureError> {
         let mut result = SignatureError::Missing;
         for digest in self.attached(repository, image, token).await? {
             let documents = self.documents(repository, token, &digest).await;
@@ -575,6 +580,50 @@ async fn verify_images_with(
         results.swap(0, refused);
     }
     results.into_iter().collect()
+}
+
+/// `0.7.24` as numbers. A build that has no version says `0.0.0-ci`, which is none.
+#[must_use]
+pub fn release_version(text: &str) -> Option<[u64; 3]> {
+    let is_number = |part: &str| (1..=9).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+    let numbers: Option<Vec<u64>> = text.split('.').map(|part| part.parse().ok().filter(|_| is_number(part))).collect();
+    <[u64; 3]>::try_from(numbers?).ok().filter(|version| *version != [0; 3])
+}
+
+/// The version that a signed image in an own registry states about itself, or `None` when it states none.
+/// The signature covers the digest, and the digest covers the statement. `image` is a digest or a tag. A tag
+/// can be moved, so it has to say the same as the image behind it. `token` is the right
+/// to read `repository`, from `registry_image::pull_token`.
+pub async fn signed_version(
+    (registry, repository, image): (&str, &str, &str),
+    token: &str,
+    signer: &str,
+) -> Result<Option<[u64; 3]>, SignatureError> {
+    if !is_plain_name(registry, b":") || !is_plain_name(repository, b"/_") || !(is_digest(image) || is_plain_name(image, b"_")) {
+        return Err(invalid("the image reference is not valid"));
+    }
+    let source = Registry::new(registry);
+    let base = format!("{}/v2/{repository}", source.base());
+    let answer = source.get(&format!("{base}/manifests/{image}"), IMAGE_TYPES, Some(token)).await?;
+    match answer.status {
+        200 => {}
+        404 => return Err(SignatureError::Missing),
+        status => return Err(SignatureError::Unreachable(registry.to_owned(), format!("HTTP {status}"))),
+    }
+    let digest = format!("sha256:{}", sha256_hex(&answer.body));
+    if is_digest(image) && image != digest {
+        return Err(invalid("the registry returned another document"));
+    }
+    source.check_with(Some(token), repository, &digest, signer).await?;
+    let manifest: Value = serde_json::from_slice(&answer.body).map_err(|_| invalid("the image manifest is not JSON"))?;
+    // A list of images for several platforms has no settings of its own.
+    let Some(settings) = manifest.pointer("/config/digest").and_then(Value::as_str).filter(|digest| is_digest(digest)) else {
+        return Ok(None);
+    };
+    let settings = source.document(&format!("{base}/blobs/{settings}"), "*/*", Some(token), settings).await?;
+    let settings: Value = serde_json::from_slice(&settings).map_err(|_| invalid("the image settings are not JSON"))?;
+    let stated = settings.pointer("/config/Labels").and_then(|labels| labels.get(VERSION_LABEL)).and_then(Value::as_str);
+    Ok(stated.filter(|stated| is_digest(image) || *stated == image).and_then(release_version))
 }
 
 /// Checks the signatures of release images (`repository@sha256:...`) at the registry that they come from.

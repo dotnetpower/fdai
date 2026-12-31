@@ -39,8 +39,8 @@ pub(super) async fn application_log_lines(
     if let Some(answer) = ask_core(state, auth, "/internal/log/lines", &body).await {
         describe(&mut record, &answer);
     }
-    if !lookup.resource_groups.is_empty() || !lookup.types.is_empty() {
-        record.lines.push(String::from("Log lines cannot be restricted by resource group or type. Say that these lines are not restricted by it."));
+    if lookup.has_place() || !lookup.types.is_empty() {
+        record.lines.push(String::from("Log lines cannot be restricted by subscription, resource group or type. Say that these lines are not restricted by it."));
     }
     record
 }

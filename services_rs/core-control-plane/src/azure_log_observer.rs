@@ -249,6 +249,7 @@ impl AzureLogObserverState {
             // Brief startup stagger so inventory observer acquires initial token first.
             tokio::time::sleep(Duration::from_secs(3)).await;
             loop {
+                let started = Instant::now();
                 let snap = state.run_cycle_once().await;
                 if snap.logs_error.is_some() || snap.activity_error.is_some() || snap.metrics_error.is_some() {
                     eprintln!(
@@ -280,7 +281,9 @@ impl AzureLogObserverState {
                         snap.metrics_duration_ms.unwrap_or(0),
                     );
                 }
-                tokio::time::sleep(interval).await;
+                // Reading the past must not make the present later, so its time counts as waiting.
+                let took = if state.activity_memory.is_behind() { started.elapsed() } else { Duration::ZERO };
+                tokio::time::sleep(interval.saturating_sub(took).max(Duration::from_secs(5))).await;
             }
         }
         });
@@ -941,6 +944,7 @@ pub(crate) async fn http_json_request(
             .body(Full::new(payload.clone()))
             .map_err(|e| format!("request build error: {e}"))?;
 
+        crate::activity_log_pace::take_turn(url).await;
         let resp = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req))
             .await
             .map_err(|_| String::from("http request timed out"))?
@@ -963,6 +967,9 @@ pub(crate) async fn http_json_request(
             .to_bytes();
         if status.is_success() {
             return serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("json parse error: {e}"));
+        }
+        if status.as_u16() == 429 {
+            crate::activity_log_pace::was_refused(url);
         }
         if crate::azure_log_observer_telemetry::is_retryable_azure_status(status.as_u16())
             && attempt + 1 < crate::azure_log_observer_telemetry::MAX_AZURE_HTTP_ATTEMPTS

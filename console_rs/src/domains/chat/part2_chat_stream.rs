@@ -242,7 +242,7 @@ pub(super) async fn api_chat_stream(
             },
             "status": "done",
             "duration_ms": intent_ms,
-            "input": format!("조회 범위({}) · 대상({})", req.context, req.selected_node),
+            "input": if chat_scope::is_place(&req.selected_node) { format!("조회 범위({})", req.context) } else { format!("조회 범위({}) · 대상({})", req.context, req.selected_node) },
             "output": format!("조회 범위({}) · 조회 전용 경계 확인", req.context),
             "summary": format!("조회 범위({}) · 조회 전용 경계 확인", req.context),
             "details": {

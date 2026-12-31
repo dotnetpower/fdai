@@ -54,8 +54,10 @@ fn names_place(name: &str, place: &Value) -> bool {
 fn changes<'a>(data: &'a Value, lookup: &EvidenceLookup) -> (Vec<Change<'a>>, Vec<String>) {
     let mut found = Vec::new();
     let mut known = vec![false; lookup.names.len()];
+    let of_place = EvidenceLookup { resource_groups: Vec::new(), ..lookup.place() };
+    let in_subscription = |r: &Value| is_in_place(&of_place, text(r, "id"));
     for place in list(data, "places") {
-        let of_azure = !lookup.types.is_empty() || !lookup.excluded_types.is_empty() || !lookup.resource_groups.is_empty();
+        let of_azure = !lookup.types.is_empty() || !lookup.excluded_types.is_empty() || lookup.has_place();
         let kind = text(place, "resource_type");
         let wrong_type = !lookup.types.is_empty() && !lookup.types.iter().any(|t| same(t, kind)) || lookup.excluded_types.iter().any(|t| same(t, kind));
         if of_azure && (text(place, "kind") != "azure" || wrong_type) {
@@ -63,10 +65,11 @@ fn changes<'a>(data: &'a Value, lookup: &EvidenceLookup) -> (Vec<Change<'a>>, Ve
         }
         let here: Vec<&Value> = list(place, "resources")
             .filter(|r| lookup.resource_groups.is_empty() || lookup.resource_groups.iter().any(|g| same(g, text(r, "group"))))
+            .filter(|r| in_subscription(r))
             .collect();
         for fix in list(place, "fixes") {
             let mut all = ids(fix, "cves");
-            if !lookup.resource_groups.is_empty() {
+            if lookup.has_place() {
                 let of_group: BTreeSet<&str> = here.iter().flat_map(|r| ids(r, "cves")).collect();
                 all.retain(|cve| of_group.contains(cve));
             }
@@ -246,6 +249,8 @@ fn overview_lines(answer: &Value, lookup: &EvidenceLookup, result: &mut LookupRe
         return 0;
     }
     let in_group = |s: &Value| lookup.resource_groups.is_empty() || lookup.resource_groups.iter().any(|g| same(g, text(s, "group")));
+    let of_place = EvidenceLookup { resource_groups: Vec::new(), ..lookup.place() };
+    let in_group = |s: &Value| in_group(s) && is_in_place(&of_place, text(s, "id"));
     let wanted = |s: &&Value| of_type(s, &lookup.types) && in_group(s) && s["off"] != true && s["of_platform"] != true;
     let services: Vec<&Value> = list(answer, "services").filter(wanted).collect();
     if services.is_empty() {

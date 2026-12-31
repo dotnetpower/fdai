@@ -7,7 +7,7 @@ use super::*;
 use fdai_http_runtime::serde_json::{json, Value};
 
 const NSG: &str = "Microsoft.Network/networkSecurityGroups";
-const GAP: Gap = Gap { since_ms: 1_798_538_400_000, until_ms: 1_798_556_400_000, why: Why::Stopped };
+const GAP: Gap = Gap { since_ms: 1_798_538_400_000, until_ms: 1_798_556_400_000, why: Why::Stopped, goes_on: false, is_rest: false };
 
 /// Without mutes.
 fn plan(read: &ActivityLogOutcome) -> Alerts {
@@ -118,6 +118,30 @@ fn many_critical_ones_do_not_flood_and_a_long_gap_shares_one_limit() {
     // Without a gap every one of them gets its own message.
     read.windows = Default::default();
     assert_eq!(sent(&plan(&read)).len(), 79);
+}
+
+#[test]
+fn a_gap_of_many_reads_ends_with_one_message() {
+    let records: Vec<Value> = (0..8).map(|n| record(n, &format!("{NSG}/delete"), &format!("nsg-{n}"), n)).collect();
+    let scope = scope_of("s");
+    // The newest part is told at once and says that more can follow.
+    let newest = plan(&read(&records, Some(Gap { goes_on: true, ..GAP })));
+    assert!(newest.held.is_empty() && newest.messages.iter().any(|one| one.body.contains("still being read")));
+    // Older parts wait, except for the critical one of each kind.
+    let mut middle = read(&records, Some(Gap { goes_on: true, is_rest: true, ..GAP }));
+    let alerts = plan(&middle);
+    assert_eq!((sent(&alerts).len(), alerts.raised.len(), alerts.held[&scope]), (1, 8, 7));
+    // The end has nothing of its own and tells about them.
+    middle.events.clear();
+    if let Some(window) = middle.windows.by_scope.get_mut(&scope) {
+        window.held = 7;
+        window.gap = Some(Gap { is_rest: true, ..GAP });
+    }
+    let end = plan(&middle);
+    assert_eq!(end.messages.iter().map(|one| one.title.as_str()).collect::<Vec<_>>(), ["7 more events while FDAI was stopped"]);
+    // What happens now is no part of the gap.
+    let now = plan(&read(&records, Some(Gap { until_ms: GAP.since_ms - 86_400_000, goes_on: true, is_rest: true, ..GAP })));
+    assert_eq!((sent(&now).len(), now.told_apart), (8, 0));
 }
 
 #[test]

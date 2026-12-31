@@ -26,6 +26,48 @@ fn is_attack_reachability_relation(rel: SecurityRelation) -> bool {
     )
 }
 
+fn lacks_deletion_protection(n: &SecurityNode) -> bool {
+    (n.is_crown_jewel && !n.resource_lock_can_not_delete)
+        || (n.kind == SecurityNodeKind::KeyVault && !n.purge_protection_enabled)
+        || (n.is_evidence_store && !n.worm_locked)
+}
+
+fn allows_local_auth(n: &SecurityNode) -> bool {
+    n.local_auth_enabled
+        && matches!(
+            n.kind,
+            SecurityNodeKind::KeyVault
+                | SecurityNodeKind::Database
+                | SecurityNodeKind::StorageAccount
+                | SecurityNodeKind::ContainerRegistry
+                | SecurityNodeKind::AiEndpoint
+                | SecurityNodeKind::ContainerCluster
+        )
+}
+
+fn with_several_identities(snapshot: &SubscriptionSecuritySnapshot) -> BTreeSet<&str> {
+    let mut identities: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for edge in snapshot.edges.iter().filter(|edge| edge.relation == SecurityRelation::HasIdentity) {
+        identities.entry(edge.from.as_str()).or_default().insert(edge.to.as_str());
+    }
+    identities.into_iter().filter(|(_, ids)| ids.len() >= 2).map(|(from, _)| from).collect()
+}
+
+/// The resource with the gap that `INV-02` or `INV-03` is about, the first one by its ID. The other
+/// invariants are about acts and not about the state of a resource.
+#[must_use]
+pub fn resource_with_gap<'a>(snapshot: &'a SubscriptionSecuritySnapshot, invariant: &str) -> Option<&'a SecurityNode> {
+    let first = |has_gap: &dyn Fn(&SecurityNode) -> bool| snapshot.nodes.iter().filter(|n| has_gap(n)).min_by(|a, b| a.node_id.cmp(&b.node_id));
+    match invariant {
+        "INV-02" => first(&lacks_deletion_protection),
+        "INV-03" => first(&allows_local_auth).or_else(|| {
+            let several = with_several_identities(snapshot);
+            first(&|n| several.contains(n.node_id.as_str()))
+        }),
+        _ => None,
+    }
+}
+
 pub fn evaluate_security_invariants(
     dsl: &SecurityInvariantDsl,
     snapshot: &SubscriptionSecuritySnapshot,
@@ -109,11 +151,7 @@ pub fn evaluate_security_invariants(
     });
 
     // INV-02: Anti-wiper & ransomware immutability
-    let anti_wiper_gap = snapshot.nodes.iter().any(|n| {
-        (n.is_crown_jewel && !n.resource_lock_can_not_delete)
-            || (n.kind == SecurityNodeKind::KeyVault && !n.purge_protection_enabled)
-            || (n.is_evidence_store && !n.worm_locked)
-    });
+    let anti_wiper_gap = snapshot.nodes.iter().any(lacks_deletion_protection);
     results.push(InvariantViolationRecord {
         invariant_id: String::from("INV-02"),
         violated: anti_wiper_gap,
@@ -122,28 +160,8 @@ pub fn evaluate_security_invariants(
     });
 
     // INV-03: Identity sovereignty (no local auth on sensitive planes, no multi-MI co-location)
-    let local_auth_gap = snapshot.nodes.iter().any(|n| {
-        n.local_auth_enabled
-            && matches!(
-                n.kind,
-                SecurityNodeKind::KeyVault
-                    | SecurityNodeKind::Database
-                    | SecurityNodeKind::StorageAccount
-                    | SecurityNodeKind::ContainerRegistry
-                    | SecurityNodeKind::AiEndpoint
-                    | SecurityNodeKind::ContainerCluster
-            )
-    });
-    let mut mi_identities: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for e in &snapshot.edges {
-        if e.relation == SecurityRelation::HasIdentity {
-            mi_identities
-                .entry(e.from.as_str())
-                .or_default()
-                .insert(e.to.as_str());
-        }
-    }
-    let multi_mi = mi_identities.values().any(|ids| ids.len() >= 2);
+    let local_auth_gap = snapshot.nodes.iter().any(allows_local_auth);
+    let multi_mi = !with_several_identities(snapshot).is_empty();
     results.push(InvariantViolationRecord {
         invariant_id: String::from("INV-03"),
         violated: local_auth_gap || multi_mi,

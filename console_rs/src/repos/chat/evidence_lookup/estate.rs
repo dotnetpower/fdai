@@ -79,6 +79,7 @@ pub(super) fn filter_sql(lookup: &EvidenceLookup) -> String {
             sql_list(&lookup.resource_groups)
         ));
     }
+    out.push_str(&subscription_sql(lookup, "r.id"));
     let states: Vec<&str> = lookup
         .states
         .iter()
@@ -120,7 +121,7 @@ pub(super) async fn targets(db: &DbHandle, lookup: &EvidenceLookup) -> Vec<Targe
         "SELECT r.id, {NAME_SQL} FROM ontology_resource r WHERE r.object_type = 'Resource' AND {}{} \
          ORDER BY r.id LIMIT 40",
         name_match_sql(&lookup.names),
-        filter_sql(&EvidenceLookup { resource_groups: lookup.resource_groups.clone(), ..EvidenceLookup::default() }),
+        filter_sql(&lookup.place()),
     );
     db.query_single_readonly(&sql)
         .await
@@ -284,6 +285,9 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     if !lookup.resource_groups.is_empty() {
         what.push(format!("in resource group {}", lookup.resource_groups.join(", ")));
     }
+    if !lookup.subscriptions.is_empty() {
+        what.push(format!("in subscription {}", lookup.subscriptions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")));
+    }
     if !lookup.states.is_empty() {
         what.push(format!("in state {}", lookup.states.join(", ")));
     }
@@ -297,10 +301,7 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         format!(
             "{}{}",
             name_match_sql(&lookup.names),
-            filter_sql(&EvidenceLookup {
-                resource_groups: lookup.resource_groups.clone(),
-                ..EvidenceLookup::default()
-            })
+            filter_sql(&lookup.place())
         )
     };
     // Without a name or a type, the number is the one of the screens: no access right, and no part of

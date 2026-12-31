@@ -27,7 +27,7 @@ use super::*;
 pub use notes::operating_notes;
 use crate::domains::chat::question_labels::ARM_TYPES;
 use fdai_domain_core::ag_ui_surface::{ChangeBucket, GraphEdgeInput};
-use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlanCatalog};
+use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlanCatalog, PlanSubscription};
 
 /// Rows listed by name: what one answer can show. The total and the complete counts are always given with them.
 const LISTED_ROWS: usize = 40;
@@ -390,12 +390,39 @@ pub(super) fn group_sql(id: &str) -> String {
     format!("lower(substring({id} FROM '(?i)/resource-?groups?/([^/]+)'))")
 }
 
+/// The subscriptions of a lookup as a condition on a resource id, starting with ` AND`, or empty. The inventory
+/// begins an id with the scope, Azure with `/subscriptions/`, and a notice of Azure has the scope behind a colon.
+/// A record that belongs to no subscription, such as an address or an account, matches none.
+pub(super) fn subscription_sql(lookup: &EvidenceLookup, id: &str) -> String {
+    if lookup.subscriptions.is_empty() {
+        return String::new();
+    }
+    let scopes = sql_list(&lookup.subscriptions.iter().map(|s| s.scope.clone()).collect::<Vec<_>>());
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=the scopes and ids are quoted literals and the column is fixed text
+    let ids: Vec<String> = lookup.subscriptions.iter().map(|s| s.id.clone()).filter(|id| !id.is_empty()).collect();
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=the scopes and ids are quoted literals and the column is fixed text
+    let by_id = if ids.is_empty() { String::new() } else { format!(" OR lower({id}) LIKE '/subscriptions/%' AND lower(split_part({id}, '/', 3)) IN ({})", sql_list(&ids)) };
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=the scopes and ids are quoted literals and the column is fixed text
+    format!(" AND (lower(split_part({id}, '/', 1)) IN ({scopes}) OR lower(split_part({id}, ':', 2)) IN ({scopes}){by_id})")
+}
+
+/// Whether a stored id lies in the place of a lookup.
+pub(crate) fn is_in_place(lookup: &EvidenceLookup, id: &str) -> bool {
+    let id = id.trim_start_matches('/');
+    let id = id.get(..14).filter(|start| start.eq_ignore_ascii_case("subscriptions/")).map_or(id, |_| &id[14..]);
+    let mut parts = id.split('/');
+    let (scope, group) = (parts.next().unwrap_or(""), parts.nth(1).unwrap_or(""));
+    (lookup.subscriptions.is_empty() || lookup.subscriptions.iter().any(|s| s.scope.eq_ignore_ascii_case(scope) || s.id.eq_ignore_ascii_case(scope)))
+        && (lookup.resource_groups.is_empty() || lookup.resource_groups.iter().any(|one| one.eq_ignore_ascii_case(group)))
+}
+
 /// The type and group conditions of a lookup for records that name their target by its id.
 pub(super) fn target_filter(lookup: &EvidenceLookup, id: &str) -> String {
     let mut out = type_condition(lookup, id, true);
     if !lookup.resource_groups.is_empty() {
         out.push_str(&format!(" AND {} IN ({})", group_sql(id), sql_list(&lookup.resource_groups)));
     }
+    out.push_str(&subscription_sql(lookup, id));
     out
 }
 
@@ -409,6 +436,7 @@ pub(super) fn target_filter_text(lookup: &EvidenceLookup) -> Vec<String> {
         parts.push(format!("everything but resources of type {}", lookup.excluded_types.join(", ")));
     }
     parts.extend(lookup.resource_groups.iter().map(|g| format!("resource group {g}")));
+    parts.extend(lookup.subscriptions.iter().map(|s| format!("subscription {}", s.name)));
     parts
 }
 
@@ -423,7 +451,10 @@ fn unread_filters(lookup: &EvidenceLookup) -> Vec<String> {
     let source = lookup.source.as_str();
     let mut out = Vec::new();
     // A relation takes the type as its other end, and a cost says itself that no group is stored.
-    if !OF_TARGETS.contains(&source) && !matches!(source, "relation" | "cost") {
+    // Rates of a log table belong to its workspace, and events of a service to a region.
+    if source == "cost" {
+        // Says itself what it holds of a group. The subscription is applied.
+    } else if !OF_TARGETS.contains(&source) && source != "relation" {
         out.extend(target_filter_text(lookup));
     }
     if !lookup.actor.is_empty() && !OF_ACTORS.contains(&source) {
@@ -470,6 +501,7 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
         ])
         .await
         .ok()?;
+    let names = crate::repos::overview::fetch_subscription_names(db).await;
     let column = |i: usize| -> Vec<String> {
         results
             .get(i)
@@ -486,6 +518,7 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
             .collect(),
         resource_types,
         resource_groups: column(1),
+        subscriptions: subscriptions_of(&names["subscriptions"]),
         metrics: column(2),
         // The catalog also names changes that nobody can carry out. Offering one would end in a refusal.
         action_types: column(3)
@@ -500,6 +533,68 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
     };
     *cache = Some((std::time::Instant::now(), catalog.clone()));
     Some(EvidencePlanCatalog { now_kst: now_kst(), ..catalog })
+}
+
+/// The observed subscriptions. A name that two of them have gets the begin of the id, so that each can be meant.
+pub(crate) fn subscriptions_of(rows: &Value) -> Vec<PlanSubscription> {
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").trim().to_string();
+    let rows: Vec<&Value> = rows.as_array().into_iter().flatten().filter(|row| !crate::repos::overview::is_unattributed_subscription_key(&text(row, "scope"))).collect();
+    let short = |row: &Value| {
+        let id = text(row, "id");
+        id.get(..8).map_or_else(|| text(row, "scope"), String::from)
+    };
+    rows.iter()
+        .map(|row| {
+            let name = text(row, "name");
+            let twice = rows.iter().filter(|other| text(other, "name").eq_ignore_ascii_case(&name)).count() > 1;
+            let name = if name.is_empty() { short(row) } else if twice { format!("{name} ({})", short(row)) } else { name };
+            PlanSubscription { name, scope: text(row, "scope"), id: text(row, "id") }
+        })
+        .filter(|one| !one.scope.is_empty())
+        .collect()
+}
+
+/// Where a name of a question lies: a resource, or with an empty `name` a resource group.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NamedPlace {
+    pub(crate) name: String,
+    pub(crate) scope: String,
+    pub(crate) group: String,
+}
+
+/// Where the resources with these names and the groups lie.
+pub(crate) async fn places_of_names(db: &DbHandle, names: &[String], groups: &[String]) -> Vec<NamedPlace> {
+    let lower = |items: &[String]| items.iter().map(|item| item.to_lowercase()).collect::<Vec<_>>();
+    let (names, groups) = (lower(names), lower(groups));
+    // An empty list is no valid condition, and one failed query would lose the answer of the other.
+    let named = if names.is_empty() { String::from("false") } else { estate::name_match_sql(&names) };
+    let grouped = if groups.is_empty() { String::from("false") } else { format!("lower(split_part(r.id, '/', 3)) IN ({})", sql_list(&groups)) };
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=values are quoted literals
+    let of_names = format!(
+        "SELECT DISTINCT lower(COALESCE(r.properties->>'name', '')), lower(r.id) FROM ontology_resource r WHERE r.object_type = 'Resource' AND {named} LIMIT 200"
+    );
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=values are quoted literals
+    let of_groups = format!(
+        "SELECT DISTINCT '', lower(split_part(r.id, '/', 1) || '/resource-group/' || split_part(r.id, '/', 3)) FROM ontology_resource r \
+         WHERE r.object_type = 'Resource' AND split_part(r.id, '/', 2) = 'resource-group' AND {grouped} LIMIT 200"
+    );
+    let Ok(read) = db.query_many_readonly(&[&of_names, &of_groups]).await else { return Vec::new() };
+    let mut out = Vec::new();
+    for (of_name, rows) in [(true, &read[0].rows), (false, &read[1].rows)] {
+        for row in rows {
+            let id = cell_str(row, 1);
+            let mut parts = id.split('/');
+            let (scope, group) = (parts.next().unwrap_or("").to_string(), parts.nth(1).unwrap_or("").to_string());
+            let last = id.rsplit('/').next().unwrap_or("");
+            if of_name {
+                // The question may write the name, the end of the path or the whole path.
+                out.extend(names.iter().filter(|name| [cell_str(row, 0).as_str(), last, id.as_str()].contains(&name.as_str())).map(|name| NamedPlace { name: name.clone(), scope: scope.clone(), group: group.clone() }));
+            } else {
+                out.push(NamedPlace { name: String::new(), scope, group });
+            }
+        }
+    }
+    out
 }
 
 /// Today and yesterday in Korean time, for the text that an answer is written from.
@@ -731,6 +826,30 @@ mod tests {
         assert!(!exact.contains("No request has the name") && exact.contains("  - asked") && !exact.contains("net-2"), "{exact}");
     }
 
+    /// Without the place of a name, a question about one resource also gets those of the same name elsewhere.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_name_or_a_group_alone_is_found_where_it_lies() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_places", &[], &[]).await;
+        graph
+            .run(
+                "INSERT INTO ontology_resource (id, object_type, properties) SELECT 'scope-' || n || '/resource-group/rg-' || n || '/providers/microsoft.compute/virtualmachines/vm-a', \
+                   'Resource', '{\"type\": \"compute.vm\", \"name\": \"vm-a\"}' FROM generate_series(1, 2) n",
+            )
+            .await;
+        let db = graph.db.clone();
+        let list = |items: &[&str]| items.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let by_name = places_of_names(&db, &list(&["VM-a"]), &[]).await;
+        let by_group = places_of_names(&db, &[], &list(&["rg-2"])).await;
+        let none = places_of_names(&db, &[], &[]).await;
+        drop(db);
+        graph.remove().await;
+        let of = |found: &[NamedPlace]| { let mut out: Vec<_> = found.iter().map(|p| format!("{} {} {}", p.name, p.scope, p.group)).collect(); out.sort(); out };
+        assert_eq!(of(&by_name), ["vm-a scope-1 rg-1", "vm-a scope-2 rg-2"]);
+        assert_eq!(of(&by_group), [" scope-2 rg-2"]);
+        assert!(none.is_empty());
+    }
+
     /// Two versions of the collector wrote the same act, which happened once.
     #[tokio::test]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
@@ -861,6 +980,30 @@ mod tests {
             ask("deliberation", &["network.public-ip"], &[], &[]),
         ])
         .await;
+        // The network parts move to a second subscription. What the two hold has to come to the whole.
+        graph
+            .run(
+                "UPDATE ontology_resource SET id = replace(id, 'scope-1/', 'scope-2/') WHERE id LIKE '%/microsoft.network/%'; \
+                 UPDATE ontology_finding SET resource_ref = replace(resource_ref, 'scope-1/', 'scope-2/') WHERE resource_ref LIKE '%/microsoft.network/%'; \
+                 UPDATE inventory_observation_journal SET subject_ref = replace(subject_ref, 'scope-1/', 'scope-2/') WHERE subject_ref LIKE '%/microsoft.network/%'; \
+                 UPDATE audit_log SET entry = replace(entry::text, 'scope-1/', 'scope-2/')::jsonb WHERE entry::text LIKE '%/microsoft.network/%'; \
+                 UPDATE operator_incident_projection SET history = replace(history::text, 'scope-1/', 'scope-2/')::jsonb WHERE history::text LIKE '%/microsoft.network/%'; \
+                 UPDATE state_kv SET value = replace(replace(value::text, 'scope-1/', 'scope-2/'), '/subscriptions/s/', '/subscriptions/t/')::jsonb WHERE value::text LIKE '%/microsoft.network/%'",
+            )
+            .await;
+        for source in ["resource", "alert", "audit", "change", "incident", "finding"] {
+            let of = |scope: &str, id: &str| EvidenceLookup {
+                subscriptions: vec![PlanSubscription { name: format!("shop {scope}"), scope: scope.into(), id: id.into() }],
+                last_minutes: if source == "resource" { 0 } else { 24 * 60 },
+                ..ask(source, &[], &[], &[])
+            };
+            let read = run_evidence_lookups(&db, &[of("scope-1", "s"), of("scope-2", "t"), of("scope-3", "u")]).await;
+            let totals: Vec<_> = read.iter().map(|r| r.total.unwrap_or(-1)).collect();
+            // A subnet is a part of its network and no resource of its own.
+            if totals != [60, if source == "resource" { 2 } else { 51 }, 0] {
+                wrong.push(format!("{source} by subscription: {totals:?} {:?}", read[1].lines.first()));
+            }
+        }
         drop(db);
         graph.remove().await;
         assert!(wrong.is_empty(), "{wrong:#?}");

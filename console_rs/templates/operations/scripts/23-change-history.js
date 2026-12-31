@@ -11,13 +11,15 @@
     /** One page of the Activity Log holds about this many events. A quiet day is one part, and a busy one has four. */
     const HIST_PAGE_EVENTS = 150;
     const HIST_QUIET_EVENTS = 3000;
-    const HIST_ROW_KB = 2.6;
+    const HIST_ROW_KB = 2.2;
     /** So many subscriptions are read at the same time, and so many parts of each. */
     const HIST_AT_ONCE = 4;
     const HIST_PARTS_AT_ONCE = 2;
     /** Azure limits how often one subscription can be read, so there is a second between two requests. */
     const HIST_SECONDS_A_READ = 1;
     const HIST_LONG_SECONDS = 3600;
+    /** A longer period than this is a choice, and no suggestion. */
+    const HIST_LARGE_MB = 2048;
 
     const HIST_KIND_TEXT = {
       live: ["실시간으로 기록", "Recorded live"], late: ["나중에 자동으로 읽음", "Read later by itself"],
@@ -88,11 +90,11 @@
       return Math.max(longest, sum / HIST_AT_ONCE);
     }
 
-    /** The longest period that ends within an hour and adds something. 0 when nothing is missing. */
+    /** The longest period that ends within an hour, stays small and adds something. 0 when nothing is missing. */
     function histSuggest(subs) {
       const all = HIST_PERIODS.map(([days]) => histEstimate(subs, days)).filter((e) => e.missingMs > 0);
       if (!all.length) return 0;
-      const fits = all.filter((e) => e.seconds <= HIST_LONG_SECONDS);
+      const fits = all.filter((e) => e.seconds <= HIST_LONG_SECONDS && e.mb <= HIST_LARGE_MB);
       const best = fits.length ? fits[fits.length - 1] : all[0];
       // A longer period with the same missing time adds nothing.
       return all.find((e) => e.missingMs >= best.missingMs * 0.99).days;
@@ -105,7 +107,19 @@
       return [`${n}분`, `${n} min`];
     }
     const histTimeText = (seconds) => (seconds < 60 ? ["1분 이내", "less than a minute"] : seconds < 3600 ? [`약 ${Math.ceil(seconds / 60)}분`, `about ${Math.ceil(seconds / 60)} min`] : [`약 ${Math.ceil(seconds / 3600)}시간`, `about ${Math.ceil(seconds / 3600)} h`]);
-    const histSizeText = (mb) => (mb < 1 ? ["1MB 미만", "less than 1 MB"] : [`약 ${Math.ceil(mb).toLocaleString()}MB`, `about ${Math.ceil(mb).toLocaleString()} MB`]);
+    const histSizeText = (mb) => (mb < 1 ? ["1MB 미만", "less than 1 MB"]
+      : mb >= 1024 ? [`약 ${(mb / 1024).toFixed(1)}GB`, `about ${(mb / 1024).toFixed(1)} GB`]
+      : [`약 ${Math.ceil(mb)}MB`, `about ${Math.ceil(mb)} MB`]);
+
+    /** What the chosen period adds to the database, beside the size it has now. */
+    function histGrowthText(mb, databaseMb) {
+      const [ko, en] = histSizeText(mb);
+      const now = databaseMb > 0 ? histSizeText(databaseMb) : null;
+      return [
+        `데이터베이스는 ${ko} 늘어납니다${now ? ` (지금 ${now[0]})` : ""}.${mb > HIST_LARGE_MB ? " 많이 늘어나므로 남은 저장 공간을 먼저 확인하거나 더 짧은 기간을 고르세요." : ""}`,
+        `The database grows by ${en}${now ? ` (now ${now[1]})` : ""}.${mb > HIST_LARGE_MB ? " This is a lot, so check the free storage first or choose a shorter period." : ""}`,
+      ];
+    }
 
     /** Why a subscription could not be read. */
     function histReason(reason) {
@@ -407,8 +421,9 @@
           const e = histEstimate(subs, days);
           body.append(group,
             domEl("p", { className: "hist-say", text: opsTx(
-              `구독 ${e.subs}개의 빈 기간을 Azure 활동 로그로 채웁니다. 읽기만 하며, 지난 일로 알림을 보내지 않습니다. 예상 시간은 일부 기록만 읽고 셈한 값이라 실제와 두 배쯤 다를 수 있습니다.${e.blocked ? ` 구독 ${e.blocked}개는 읽을 수 없어 빠집니다.` : ""}`,
-              `The missing time of ${e.subs} ${e.subs === 1 ? "subscription" : "subscriptions"} is filled from the Azure activity log. It only reads, and sends no alert for the past. The time is estimated from a few samples, so the real one can differ by a factor of two.${e.blocked ? ` ${e.blocked} that cannot be read ${e.blocked === 1 ? "is" : "are"} left out.` : ""}`) }),
+              `구독 ${e.subs}개의 빈 기간을 Azure 활동 로그로 채웁니다. 읽기만 하며, 지난 일로 알림을 보내지 않습니다. 예상 시간과 크기는 일부 기록만 읽고 셈한 값이라 실제와 몇 배까지 다를 수 있습니다.${e.blocked ? ` 구독 ${e.blocked}개는 읽을 수 없어 빠집니다.` : ""}`,
+              `The missing time of ${e.subs} ${e.subs === 1 ? "subscription" : "subscriptions"} is filled from the Azure activity log. It only reads, and sends no alert for the past. Time and size are estimated from a few samples, so the real ones can be several times smaller or larger.${e.blocked ? ` ${e.blocked} that cannot be read ${e.blocked === 1 ? "is" : "are"} left out.` : ""}`) }),
+            e.rows ? domEl("p", { className: "hist-say", text: histSay(histGrowthText(e.mb, Number(data.database_mb) || 0)) }) : "",
             parts.button({ label: opsTx(`${histSay(HIST_PERIODS.find((x) => x[0] === days)[1])} 채우기`, `Fill the ${histSay(HIST_PERIODS.find((x) => x[0] === days)[1]).toLowerCase()}`), kind: "main", onClick: () => histAsk("start", { days }) }));
         }
       }

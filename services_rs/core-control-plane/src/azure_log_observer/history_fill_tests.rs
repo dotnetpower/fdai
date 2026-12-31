@@ -169,8 +169,8 @@ async fn status(db: &TestDatabase) -> Status {
 }
 
 async fn rows(db: &TestDatabase) -> String {
-    let sql = "SELECT coalesce(string_agg(properties->>'event_id' || ':' || source_revision || ':' || coalesce(properties->>'risk', '-'), ' ' \
-               ORDER BY properties->>'event_id'), '') FROM inventory_observation_journal";
+    let sql = "SELECT coalesce(string_agg(source_event_id || ':' || source_revision || ':' || coalesce(properties->>'risk', '-'), ' ' \
+               ORDER BY source_event_id), '') FROM inventory_observation_journal";
     db.scalar(sql).await
 }
 
@@ -199,7 +199,7 @@ async fn the_past_is_filled_once_and_only_where_it_is_missing() {
         let known = parse_activity_log_event(&log.events[3].1, "sub-a", false).expect("event");
         let key = activity_record::record_key(&known, &HashSet::new(), "").expect("key");
         let props = json!({ "event_id": "w-known" }).to_string();
-        assert!(persistence::insert_journal_row(&mut client, &key, &known.resource_id, NSG, "upsert", &props, &known.scope_ref, &write, "Succeeded", &known.timestamp, "live").await.expect("row"));
+        assert!(persistence::insert_journal_row(&mut client, &key, &known.resource_id, NSG, "upsert", &props, &known.scope_ref, &write, "Succeeded", &known.timestamp, &known.event_id, "live").await.expect("row"));
 
         let done = log.fill(&db, &["sub-a", "sub-b"], "one", &AtomicBool::new(false)).await;
         assert_eq!(done.state, "done");
@@ -208,7 +208,7 @@ async fn the_past_is_filled_once_and_only_where_it_is_missing() {
         assert!(!stored.contains("x-"), "{stored}");
         let a = &done.subscriptions["sub-a"];
         assert_eq!((a.state.as_str(), a.added, a.filled_ms), ("done", 1, a.total_ms));
-        let names = "SELECT properties->'changed'->>'names' FROM inventory_observation_journal WHERE properties->>'event_id' = 'w-changed'";
+        let names = "SELECT properties->'changed'->>'names' FROM inventory_observation_journal WHERE source_event_id = 'w-changed'";
         assert_eq!(db.scalar(names).await, r#"["properties.securityRules"]"#);
         // Nothing outside the journal changes, so no screen takes the past for something new.
         assert_eq!(db.scalar("SELECT count(*)::text FROM ontology_resource").await, "0");

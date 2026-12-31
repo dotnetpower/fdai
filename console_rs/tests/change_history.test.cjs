@@ -10,7 +10,7 @@ const vm = require("node:vm");
 
 const script = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/23-change-history.js"), "utf8");
 const logic = script.match(/\/\/ <fdai-ops-history-logic>([\s\S]*?)\/\/ <\/fdai-ops-history-logic>/)[1];
-const hist = vm.runInNewContext(`(() => {${logic}\nreturn { histDays, histEstimate, histTimeLeft, histSuggest, histSpanText, histReason, histProgress, histWhat };})()`);
+const hist = vm.runInNewContext(`(() => {${logic}\nreturn { histDays, histEstimate, histTimeLeft, histSuggest, histSpanText, histReason, histProgress, histWhat, histGrowthText };})()`);
 
 const DAY = 86400000;
 const NOW = 1_800_000_000_000;
@@ -36,6 +36,9 @@ test("a longer period that adds nothing is not proposed", () => {
   assert.equal(hist.histSuggest([sub({ missing_ms: { 7: 2 * DAY, 30: 2 * DAY, 90: 2 * DAY } })]), 7);
   assert.equal(hist.histSuggest([sub({ missing_ms: { 7: 0, 30: 0, 90: 0 } })]), 0);
   assert.equal(hist.histSuggest([]), 0);
+  // Quick to read, and still too much for a database.
+  const large = Array.from({ length: 30 }, () => sub({ check: ok({ events_a_day: 1500, rows_a_day: 1500 }) }));
+  assert.equal(hist.histSuggest(large), 7, "a period that adds gigabytes is not suggested");
 });
 
 test("a subscription without access is counted apart and does not stop the others", () => {
@@ -95,4 +98,9 @@ test("every list item in a detail drawer has the field that the drawer shows as 
   // `title` belongs to the rows of a list on a screen, which `ovPanelRows` turns into items. Without that the item is "Unnamed".
   const wrong = files.filter((file) => /\blist: (?!ovPanelRows)[^\n]*?=> \(\{ title:/.test(fs.readFileSync(path.join(root, file), "utf8")));
   assert.deepEqual(wrong, []);
+});
+
+test("the growth of the database stands beside its size", () => {
+  assert.deepEqual([...hist.histGrowthText(466, 900)], ["데이터베이스는 약 466MB 늘어납니다 (지금 약 900MB).", "The database grows by about 466 MB (now about 900 MB)."]);
+  assert.match(hist.histGrowthText(5000, 0)[0], /약 4\.9GB 늘어납니다\. 많이 늘어나므로/);
 });

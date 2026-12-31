@@ -529,6 +529,9 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
                     .and_then(fdai_domain_core::subscription_security_shield::parse_iso8601_utc_ms)
             })
             .unwrap_or(default_ts_ms);
+        if is_failed && !is_high_risk_denied_recon && !super::activity_log_reads::may_be_refused(&op, row) {
+            continue;
+        }
         if is_failed && !is_high_risk_denied_recon {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("arm-denied-{idx}-{ts}"),
@@ -774,6 +777,9 @@ pub(crate) async fn send_arm_json(
             .map_err(|e| format!("ARM response read/size limit error: {e}"))?;
         let bytes = collected.to_bytes();
         let code = status.as_u16();
+        if code == 429 {
+            crate::activity_log_pace::was_refused(url);
+        }
         if matches!(code, 429 | 502 | 503 | 504) && attempt < MAX_ATTEMPTS {
             last_err = format!("ARM returned HTTP {code}");
             let wait_secs = retry_after_secs.unwrap_or(attempt as u64);

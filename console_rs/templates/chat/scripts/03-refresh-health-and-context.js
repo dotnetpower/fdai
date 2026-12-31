@@ -536,35 +536,64 @@
       if (window.innerWidth <= 1280) syncChatUrlState({ insp_open: null, hist: null }, { push: false });
     });
 
+    // <chat-scope-names>
     function scopeMatchKey(value) {
       return String(value || "").trim().replace(/^rg:/i, "").toLowerCase();
+    }
+
+    // A name, or a plain sentence that it is not known. A person cannot read the stored key.
+    function chatScopeName(id) {
+      const where = window.FdaiParts?.where;
+      const key = String(id || "");
+      if (/^rg:/i.test(key)) return key.slice(3);
+      if (!where?.keyOf(key)) return key;
+      return where.groupOf(key) || where.wholeName(key);
     }
 
     function resolveChatScope(value) {
       const clean = String(value || "").trim();
       const key = scopeMatchKey(clean);
-      const byId = state.scopeOptions.filter((option) => scopeMatchKey(option.id) === key);
+      const matches = (test) => state.scopeOptions.filter(test);
+      const byId = matches((option) => scopeMatchKey(option.id) === key || option.keys?.includes(key));
       if (byId.length === 1) return byId[0];
-      const byLabel = state.scopeOptions.filter((option) => scopeMatchKey(option.label) === key);
-      return byLabel.length === 1 ? byLabel[0] : { id: clean, label: clean };
+      const byLabel = matches((option) => scopeMatchKey(option.label) === key);
+      return byLabel.length === 1 ? byLabel[0] : { id: clean, label: chatScopeName(clean) };
     }
+    // </chat-scope-names>
 
     async function loadChatScopes() {
       const loadSeq = ++state.scopesLoadSeq;
       try {
-        const resp = await fetch("/api/v1/governance/scope", { headers: { Accept: "application/json" } });
+        const [resp] = await Promise.all([
+          fetch("/api/v1/governance/scope", { headers: { Accept: "application/json" } }),
+          window.FdaiParts?.where.load(),
+        ]);
         if (!resp.ok) throw new Error("HTTP " + resp.status);
-        const data = await resp.json();
+        const body = await resp.json();
+        const data = body.data && typeof body.data === "object" ? body.data : body;
         if (loadSeq !== state.scopesLoadSeq) return;
         if (data.measurement_status !== "measured" && data.measurement_state !== "measured") {
           throw new Error("Scope inventory is not measured");
         }
+        const where = window.FdaiParts?.where;
         const scopes = Array.isArray(data.observed_scopes) ? data.observed_scopes : [];
         const groups = Array.isArray(data.observed_resource_groups) ? data.observed_resource_groups : [];
+        const byName = (a, b) => a.label.localeCompare(b.label);
         state.scopeOptions = [
-          ...scopes.map((s) => ({ id: String(s.scope || ""), label: String(s.scope || "") })),
-          ...groups.map((g) => ({ id: "rg:" + String(g.resource_group || ""), label: String(g.resource_group || "") })),
-        ].filter((s) => s.label);
+          ...scopes
+            .filter((s) => where?.idOf(s.scope))
+            .map((s) => ({ id: String(s.scope), label: chatScopeName(s.scope), kind: "subscription", keys: [String(where.idOf(s.scope)).toLowerCase()] }))
+            .sort(byName),
+          ...groups
+            .filter((g) => g.resource_group && g.key)
+            .map((g) => ({
+              id: String(g.key).split("/")[0] + "/resource-group/" + g.resource_group,
+              label: String(g.resource_group),
+              kind: "group",
+              place: chatScopeName(String(g.key).split("/")[0]),
+            }))
+            .sort(byName),
+        ];
         state.scopesError = false;
       } catch (err) {
         if (loadSeq !== state.scopesLoadSeq) return;
@@ -577,28 +606,56 @@
       syncChatScopeSelect();
     }
 
+    // The places to choose from, with a search that finds a subscription and everything in it.
     function syncChatScopeSelect() {
-      const select = document.getElementById("cdScopeSelect");
-      if (!select) return;
+      const host = document.getElementById("cdScopeChoices");
+      const parts = window.FdaiParts;
+      if (!host || !parts) return;
       const status = document.getElementById("cdScopeStatus");
       if (status) {
         status.hidden = !state.scopesError;
         status.textContent = status.hidden ? "" : "범위 목록을 불러오지 못했습니다. 전달된 조회 범위는 유지됩니다.";
       }
-      const options = [{ id: "active-scope", label: "전체 관측 범위" }, ...state.scopeOptions];
-      if (!options.some((s) => s.id === state.selectedNode)) {
-        options.push({ id: state.selectedNode, label: state.selectedScopeLabel || state.selectedNode });
-      }
-      const nextSig = JSON.stringify(options.map((s) => [s.id, s.label]));
-      if (nextSig !== state.scopeSelectSig || select.options.length !== options.length) {
-        state.scopeSelectSig = nextSig;
-        select.replaceChildren(...options.map((s) => {
-          const option = el("option", "", s.label);
-          option.value = s.id;
-          return option;
-        }));
-      }
-      if (select.value !== state.selectedNode) select.value = state.selectedNode;
+      const wanted = String(document.getElementById("cdScopeSearch")?.value || "").trim().toLowerCase();
+      const fits = (option) => !wanted || [option.label, option.place, ...(option.keys || [])].some((text) => String(text || "").toLowerCase().includes(wanted));
+      const known = state.scopeOptions.slice();
+      const current = state.selectedNode;
+      const isAll = !current || current === "active-scope";
+      if (!isAll && !known.some((option) => option.id === current)) known.unshift({ id: current, label: state.selectedScopeLabel || chatScopeName(current), kind: "other" });
+      const icon = (src) => {
+        const img = el("img", "cd-scope-icon");
+        img.src = src;
+        img.alt = "";
+        return img;
+      };
+      const row = (option) => ({
+        badge: option.kind === "subscription" ? icon("/azure-icons/subscriptions.svg") : option.kind === "group" ? icon("/azure-icons/resource-groups.svg") : null,
+        title: option.label,
+        sub: option.place || "",
+        end: option.id === (isAll ? "active-scope" : current) ? chatT("선택됨", "Selected") : "",
+        onOpen: () => {
+          setChatScope(option.id, "", true);
+          refreshHealthAndContext();
+        },
+      });
+      const section = (title, options) => {
+        const shown = options.filter(fits).sort((a, b) => Number(b.id === current) - Number(a.id === current));
+        return shown.length ? [el("h4", "cd-scope-heading", title + " " + formatChatNum(shown.length)), parts.list(shown.map(row), { page: 20 })] : [];
+      };
+      const nodes = [
+        ...(wanted ? [] : [parts.list([row({ id: "active-scope", label: chatT("전체 관측 범위", "Full observation scope") })])]),
+        ...section(chatT("지금 고른 항목", "Chosen item"), known.filter((option) => option.kind === "other")),
+        ...section(chatT("구독", "Subscriptions"), known.filter((option) => option.kind === "subscription")),
+        ...section(chatT("리소스 그룹", "Resource groups"), known.filter((option) => option.kind === "group")),
+      ];
+      if (!nodes.length) nodes.push(el("p", "cd-scope-none", chatT("찾는 이름과 같은 구독이나 리소스 그룹이 없습니다.", "No subscription or resource group has this name.")));
+      const hadFocus = host.contains(document.activeElement);
+      host.replaceChildren(...nodes);
+      host.querySelectorAll(".fp-row").forEach((node) => {
+        const chosen = node.querySelector(".fp-row-end")?.textContent !== "";
+        node.setAttribute("aria-pressed", String(chosen));
+        if (chosen && hadFocus) node.focus();
+      });
     }
 
     function setChatScope(scopeValue, labelOverride, syncUrl) {
@@ -608,7 +665,7 @@
       const prevNode = state.selectedNode;
       const prevLabel = state.selectedScopeLabel;
       state.selectedNode = resolved.id;
-      state.selectedScopeLabel = isAll ? "" : labelOverride || resolved.label;
+      state.selectedScopeLabel = isAll ? "" : (/^scope-[0-9a-f]{16}/i.test(labelOverride || "") ? "" : labelOverride) || resolved.label;
       const scopeChanged = prevNode !== state.selectedNode || prevLabel !== state.selectedScopeLabel;
       const friendlyLabel = isAll
         ? "전체 관측 범위"
@@ -646,6 +703,17 @@
       }
       if (scopeChanged) {
         state.contextSignature = "";
+        // The numbers above belong to the place before.
+        if (prevNode !== state.selectedNode && (SCOPE_IS_PLACE.test(prevNode) || SCOPE_IS_PLACE.test(state.selectedNode))) {
+          state.lastWelcomeSummary = null;
+          state.welcomeMetricsSig = "";
+          ["kpiResourcesVal", "kpiIncidentsVal", "kpiHilVal"].forEach((id) => {
+            const value = document.getElementById(id);
+            if (value) value.textContent = chatT("확인 중", "Checking");
+          });
+          const actsPill = document.getElementById("kpiAuditVal")?.closest(".fp-figure");
+          if (actsPill) actsPill.hidden = SCOPE_IS_PLACE.test(state.selectedNode);
+        }
         syncQuickCrossLinks(state.lastEvidence?.citations || []);
       }
       syncChatScopeSelect();
@@ -936,35 +1004,24 @@
     }
 
     document.getElementById("cdScopeBtn")?.addEventListener("click", () => {
-      const ctx = state.lastContext || {};
-      const isScoped = state.selectedNode && state.selectedNode !== "active-scope";
       openDetailDrawer({
-        title: "현재 조회 범위",
-        meta: "실측 모드",
-        summary: "질문할 때 이 범위 안의 리소스 현황, 인시던트, 운영 규칙, 감사 기록을 조회합니다.",
-        kv: [
-          ["조회 범위", scopeLabelEl?.textContent || "전체 관측 범위"],
-          ["데이터 모드", "실측 우선 (Live)"],
-          ["최근 관측 시각 (KST)", formatKstTime(ctx.observed_at || ctx.server_time)],
-        ],
-        onResetAction: isScoped
-          ? () => {
-              setChatScope("active-scope", "", true);
-              refreshHealthAndContext();
-              showMicroToast("조회 범위를 전체 관측 범위로 재설정했습니다");
-            }
-          : null,
-        resetActionLabel: "전체 관측 범위로 재설정",
+        title: "조회 범위",
+        meta: "",
+        summary: chatT(
+          "고른 구독이나 리소스 그룹 안에서만 답합니다. 질문에 다른 구독이나 리소스 이름을 쓰면 그곳을 조회하고, 답에 그렇게 적습니다.",
+          "Answers cover only the chosen subscription or resource group. When a question names another one, FDAI reads that one and says so in the answer.",
+        ),
       });
-      const label = el("label", "drawer-kv-k", "조회 범위 선택");
-      label.htmlFor = "cdScopeSelect";
-      const select = el("select", "cs-select");
-      select.id = "cdScopeSelect";
-      select.addEventListener("change", () => {
-        setChatScope(select.value, "", true);
-        refreshHealthAndContext();
-      });
-      drawerBodyEl.append(label, select);
+      const search = el("input", "cs-input");
+      search.type = "search";
+      search.id = "cdScopeSearch";
+      search.autocomplete = "off";
+      search.placeholder = chatT("구독이나 리소스 그룹 이름", "Name of a subscription or resource group");
+      search.setAttribute("aria-label", chatT("조회 범위 찾기", "Find a scope"));
+      search.addEventListener("input", syncChatScopeSelect);
+      const choices = el("div", "cd-scope-choices");
+      choices.id = "cdScopeChoices";
+      drawerBodyEl.append(search, choices);
       const status = el("p", "");
       status.id = "cdScopeStatus";
       status.setAttribute("role", "status");

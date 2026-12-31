@@ -16,6 +16,7 @@ mod temporal_causal_pg_tests;
 mod ontology_writes_pg_tests;
 #[cfg(test)]
 mod operator_requests_pg_tests;
+mod activity_log_pace;
 pub mod agent_runtime;
 pub mod aks_observer_snapshot;
 pub mod aks_outbound_connector;

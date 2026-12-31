@@ -512,8 +512,9 @@ pub(super) async fn api_chat_context(
             });
             let mut merged_from_db = false;
             if state.db.is_configured() {
-                let db_payload =
+                let mut db_payload =
                     fetch_chat_context_for_node(&state.db, explicit_node.as_deref()).await;
+                chat_scope::put_counts(&state.db, &node, &mut db_payload).await;
                 if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured")
                 {
                     merged_from_db = true;
@@ -562,6 +563,7 @@ pub(super) async fn api_chat_context(
 
     if state.db.is_configured() {
         let mut db_payload = fetch_chat_context_for_node(&state.db, explicit_node.as_deref()).await;
+        chat_scope::put_counts(&state.db, &node, &mut db_payload).await;
         if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured") {
             let resolved_node = explicit_node.unwrap_or_else(|| {
                 db_payload

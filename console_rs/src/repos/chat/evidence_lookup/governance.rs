@@ -31,6 +31,7 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
     if !lookup.resource_groups.is_empty() {
         condition.push_str(&format!(" AND lower(split_part(f.resource_ref, '/', 3)) IN ({})", sql_list(&lookup.resource_groups)));
     }
+    condition.push_str(&subscription_sql(lookup, "f.resource_ref"));
     // Only the rules of FDAI store the type. What Azure Policy and Defender found names just the resource.
     condition.push_str(&type_condition(lookup, "f.resource_ref", false));
     let order = "CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END";
@@ -126,7 +127,9 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         lookup.last_minutes = 30 * 24 * 60;
     }
     let lookup = &lookup;
-    let mut result = LookupResult::new(lookup, format!("Azure cost | {}", period_text(lookup)));
+    let of: Vec<&str> = lookup.subscriptions.iter().map(|s| s.name.as_str()).collect();
+    let of = if of.is_empty() { String::new() } else { format!(" of subscription {}", of.join(", ")) };
+    let mut result = LookupResult::new(lookup, format!("Azure cost{of} | {}", period_text(lookup)));
     let (from, to) = period(lookup);
     let day = |bound: String| format!("(({bound}) AT TIME ZONE 'Asia/Seoul')::date");
     let mut condition = String::from("true");
@@ -142,6 +145,7 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
             lookup.names.iter().map(|n| format!("c.service_id ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
         )
     };
+    let named = named + &subscription_sql(lookup, "c.scope_id");
     condition.push_str(&named);
     let base = format!("FROM cost_observation_current c JOIN cost_observation o USING (observation_id) WHERE {condition}");
     let sqls = [
@@ -214,7 +218,7 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         });
     }
     if result.settings_unheld {
-        result.lines.push(String::from("These records hold the cost per service and day only, over everything. The split per resource or resource group comes from the read of Azure below. Without one, say that the split is not known."));
+        result.lines.push(String::from("These records hold the cost per service and day only. The split per resource or resource group comes from the read of Azure below. Without one, say that the split is not known."));
     }
     result
 }

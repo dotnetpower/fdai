@@ -37,14 +37,18 @@ const ORDINARY: &[&str] = &[
     "fdai.mon.al-29", "fdai.mon.al-31", "fdai.mon.pq-01", "fdai.mon.pq-02", "fdai.mon.pq-03", "fdai.mon.ex-04",
     "fdai.mon.ex-06", "fdai.mon.ex-10", "fdai.mon.ex-12",
     "agent_issue", "agent_verdict", "backup_job_failure", "backup_vault_failed", "cloud_security_posture_drift",
-    "cost_anomaly_spike", "fdai_installation_acts", "fdai_installation_roles", "forseti_opa_violation", "hot_calibration_drift", "k8s_workload_anomaly",
+    "cost_anomaly_spike", "fdai_installation_acts", "fdai_installation_changes", "fdai_installation_roles",
+    "fdai_installation_update", "forseti_opa_violation", "hot_calibration_drift", "k8s_workload_anomaly",
     "log_error_burst", "log_volume_growth", "metric_stress_critical", "resource_health_degraded",
     "resource_health_unavailable", "resource_state_degraded", "service_health_advisory",
     "service_health_billing_notice", "service_health_planned_maintenance", "unauthorized_change",
 ];
 
 /// These ask a person for something, have a setting of their own, or send no message anyway.
-const NEVER_MUTED: &[&str] = &["agent_issue", "agent_verdict", "fdai_installation_acts", "fdai_installation_roles", "unauthorized_change"];
+const NEVER_MUTED: &[&str] = &[
+    "agent_issue", "agent_verdict", "fdai_installation_acts", "fdai_installation_changes", "fdai_installation_roles",
+    "fdai_installation_update", "unauthorized_change",
+];
 
 /// What these alerts report goes on until somebody ends it, so it is told again after a mute.
 pub const LASTING_KINDS: &[&str] = &[

@@ -221,11 +221,11 @@ pub(super) async fn access(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
     let result = LookupResult::new(lookup, "who has which Azure role");
     // A type next to a name is the model's reading of it. The exact name decides.
     let condition = if !lookup.names.is_empty() {
-        Some(format!("{}{}", name_match_sql(&lookup.names), filter_sql(&EvidenceLookup { resource_groups: lookup.resource_groups.clone(), ..EvidenceLookup::default() })))
+        Some(format!("{}{}", name_match_sql(&lookup.names), filter_sql(&lookup.place())))
     } else if !lookup.types.is_empty() {
         Some(format!("true{}", filter_sql(&EvidenceLookup { states: Vec::new(), ..lookup.clone() })))
     } else if !lookup.resource_groups.is_empty() {
-        Some(format!("lower(r.properties->>'type') = 'resource-group' AND lower(r.properties->>'name') IN ({})", sql_list(&lookup.resource_groups)))
+        Some(format!("lower(r.properties->>'type') = 'resource-group' AND lower(r.properties->>'name') IN ({}){}", sql_list(&lookup.resource_groups), subscription_sql(lookup, "r.id")))
     } else {
         None
     };
@@ -263,7 +263,10 @@ pub(super) async fn access(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
 }
 
 fn report(mut result: LookupResult, resources: &[Asked], rights: &Value, lookup: &EvidenceLookup) -> LookupResult {
-    let rights: &[Value] = rights["items"].as_array().map_or(&[], Vec::as_slice);
+    // Each subscription lists its own rights and those that it inherits, so the row says for which one it was read.
+    let of_place = EvidenceLookup { resource_groups: Vec::new(), ..lookup.place() };
+    let rights: Vec<Value> = rights["items"].as_array().into_iter().flatten().filter(|r| is_in_place(&of_place, r["id"].as_str().unwrap_or(""))).cloned().collect();
+    let rights = rights.as_slice();
     if rights.is_empty() {
         result.before_records = true;
         result.lines.push(String::from("No role assignment was collected yet. That is not zero: who has access is not known. Say so."));

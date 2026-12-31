@@ -206,8 +206,7 @@ fn assess(lookup: &EvidenceLookup, rows: &[Row]) -> Protection {
     }
     let names_a_front = of_kind("network.application-gateway").chain(of_kind("network.waf-policy")).any(is_named);
     let names_a_server = of_kind("compute.vm").any(is_named);
-    let in_groups = |id: &str| lookup.resource_groups.is_empty()
-        || id.split('/').nth(2).is_some_and(|group| lookup.resource_groups.iter().any(|one| one.eq_ignore_ascii_case(group)));
+    let in_groups = |id: &str| is_in_place(lookup, id);
     let servers: Vec<Server> = servers_of(rows, &scopes).into_iter()
         .filter(|server| in_groups(&server.id))
         // Only a name that is no server leaves the choice of the servers open.

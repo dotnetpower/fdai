@@ -406,7 +406,7 @@ pub use agentic_killchain_invariants::{
 pub use declarative_pattern_eval::{evaluate_declarative_pattern_ast, DeclarativePatternMatch};
 pub use cost_and_stealth_invariants::{evaluate_cost_and_stealth_invariants, is_off_hours_local};
 pub use invariants_and_blast::{
-    evaluate_security_invariants, simulate_counterfactual_compromise,
+    evaluate_security_invariants, resource_with_gap, simulate_counterfactual_compromise,
 };
 
 #[cfg(test)]

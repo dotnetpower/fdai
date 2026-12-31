@@ -576,9 +576,12 @@ pub(super) async fn persist_arg_delta_changes(
     rows: &[Value],
     cycle_seq: u64,
     now_iso: &str,
+    own: &super::own_update::OwnUpdates,
 ) -> StoredChanges {
     let max_rows = resolve_arg_delta_max_rows();
-    let (parsed, overflow_count) = parse_arg_delta_change_rows_bounded(rows, now_iso, max_rows);
+    let (mut parsed, overflow_count) = parse_arg_delta_change_rows_bounded(rows, now_iso, max_rows);
+    // The next read returns these again, and then the Activity Log shows who made them.
+    parsed.retain(|ch| !own.waits(&deterministic_arg_change_node_id(ch)));
     let mut stored = StoredChanges { rows_taken: rows.len() - overflow_count, complete: true, ..StoredChanges::default() };
     if parsed.is_empty() {
         return stored;
@@ -604,8 +607,12 @@ pub(super) async fn persist_arg_delta_changes(
     // Azure shows a change after a few minutes. What is older was read after a stop, and then many are due at once.
     let late_before = parse_iso8601_utc_ms(now_iso).unwrap_or_default() - LATE_AFTER_MS;
     let is_late = |ch: &ParsedArmDeltaChange| parse_iso8601_utc_ms(&ch.change_time_iso).is_some_and(|at| at < late_before);
-    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&parsed, |ch| is_new(ch) && !is_late(ch), &mutes);
-    delta_alerts.extend(calm_late_alerts(build_admin_alerts_from_arg_deltas(&parsed, |ch| is_new(ch) && is_late(ch), &mutes)));
+    let (ours, told): (Vec<_>, Vec<_>) = parsed.iter().cloned().partition(|ch| own.has(&deterministic_arg_change_node_id(ch)));
+    if !ours.is_empty() {
+        eprintln!("[azure-inventory-observer] {} changes belong to an update of FDAI", ours.len());
+    }
+    let mut delta_alerts = build_admin_alerts_from_arg_deltas(&told, |ch| is_new(ch) && !is_late(ch), &mutes);
+    delta_alerts.extend(calm_late_alerts(build_admin_alerts_from_arg_deltas(&told, |ch| is_new(ch) && is_late(ch), &mutes)));
     if overflow_count > 0 {
         delta_alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
             dedup_key: String::from("arm-delta:overflow"),

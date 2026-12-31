@@ -107,7 +107,7 @@ async fn round(db: &TempDb, base: &str) -> Result<Vec<String>, String> {
     let (parts, errors) = observer.read_changes(base, "token", &[String::from(SUB)]).await;
     let mut changed = Vec::new();
     for part in &parts {
-        changed.extend(store_changes(&db.config, part, 1, &format_utc_rfc3339_now()).await);
+        changed.extend(store_changes(&db.config, part, 1, &format_utc_rfc3339_now(), &Default::default()).await);
     }
     match errors.into_iter().next() {
         Some(err) => Err(err),
@@ -162,7 +162,7 @@ async fn a_read_that_ends_early_goes_on_after_its_last_change() {
             started_ms: current_unix_ms(),
             page: page(&[(500, "a"), (400, "b")]),
         };
-        assert_eq!(store_changes(&db.config, &cut, 1, &format_utc_rfc3339_now()).await.len(), 2);
+        assert_eq!(store_changes(&db.config, &cut, 1, &format_utc_rfc3339_now(), &Default::default()).await.len(), 2);
         assert_eq!(start_hours_ago(&db).await, 6, "goes on after the change of 400 minutes ago");
         azure.set(Some(&[(500, "a"), (400, "b"), (300, "c")]));
         assert_eq!(round(&db, &base).await?, ["c"]);

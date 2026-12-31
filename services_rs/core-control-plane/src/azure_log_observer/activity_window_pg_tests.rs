@@ -69,6 +69,13 @@ async fn starts_minutes_ago(db: &TestDatabase) -> i64 {
     (now_ms() - from) / MINUTE_MS
 }
 
+/// The time that waits for its read, in minutes ago.
+async fn behind(db: &TestDatabase) -> Vec<(i64, i64)> {
+    let sql = format!("SELECT value->'{}'->'behind' FROM state_kv WHERE key = '{WINDOW_KEY}'", scope_of(SUB));
+    let parts: Vec<Behind> = serde_json::from_str(&db.scalar(&sql).await).expect("parts");
+    parts.iter().map(|part| ((now_ms() - part.from) / MINUTE_MS, (now_ms() - part.to) / MINUTE_MS)).collect()
+}
+
 async fn journal(db: &TestDatabase) -> String {
     let sql = "SELECT coalesce(string_agg(properties->>'event_id', ' ' ORDER BY properties->>'event_id'), '') \
                FROM inventory_observation_journal WHERE properties ? 'event_id'";
@@ -93,12 +100,15 @@ async fn nothing_is_missed_after_a_long_stop_and_nothing_is_told_twice() {
         set_window(&db, 480).await;
         let service = AzureLogObserverState::from_env();
         let (_, failed) = cycle(&db, &service, &None, t0).await;
-        assert_eq!((failed.status.as_str(), starts_minutes_ago(&db).await), ("degraded", 510));
+        assert_eq!((failed.status.as_str(), starts_minutes_ago(&db).await, behind(&db).await), ("degraded", 60, vec![(510, 60)]));
         let after = log(&[(470, "w-first"), (200, "w-mid"), (100, "w-late"), (1, "w-now")]);
         let (raised, read) = cycle(&db, &service, &after, t0).await;
         let gap = read.windows.by_scope[&scope_of(SUB)].gap.expect("a gap");
         assert!(gap.why == Why::Stopped && (gap.until_ms - gap.since_ms) / MINUTE_MS >= 479);
-        assert_eq!((raised, read.status.as_str(), starts_minutes_ago(&db).await), (4, "healthy", 30));
+        assert_eq!((raised, read.status.as_str(), starts_minutes_ago(&db).await, behind(&db).await), (4, "healthy", 30, Vec::new()));
+        let spans = "SELECT concat_ws(' ', round(sum((s->>1)::numeric - (s->>0)::numeric) / 60000), (array_agg(s->>2 ORDER BY s->>0))[1]) \
+                     FROM state_kv, jsonb_each(value) e, jsonb_array_elements(e.value) s WHERE state_kv.key = 'runtime:change-history:read:v1'";
+        assert_eq!(db.scalar(spans).await, "510 late", "no minute of the stop is missing");
         assert_eq!(journal(&db).await, "w-a w-first w-late w-mid w-now");
         let (raised, read) = cycle(&db, &service, &after, t0).await;
         assert_eq!((raised, read.windows.by_scope[&scope_of(SUB)].gap), (0, None), "only the first read is late");
@@ -200,12 +210,12 @@ async fn events_that_do_not_fit_into_a_cycle_keep_the_start_back() {
             }
             Box::pin(async move { answer })
         };
-        for (starts, rows) in [(200, limit), (30, limit + 5)] {
+        for (starts, waits, rows) in [(30, vec![(200, 60)], limit), (30, Vec::new(), limit + 5)] {
             let read = service.read_activity_log_through(&get, &db.dsn, &[String::from(SUB)]).await;
             let mut client = PgWireClient::connect(&db.cfg).await.expect("connection");
             let left = persist_activity_outcome(&mut client, &read, &Default::default(), Duration::ZERO, &format_iso_utc(now)).await.expect("stored");
             service.activity_memory.store(&mut client, &read, &Default::default(), left).await;
-            assert_eq!(starts_minutes_ago(&db).await, starts);
+            assert_eq!((starts_minutes_ago(&db).await, behind(&db).await), (starts, waits));
             assert_eq!(db.scalar("SELECT count(*)::text FROM inventory_observation_journal").await, rows.to_string());
             service = AzureLogObserverState::from_env();
         }
@@ -218,7 +228,7 @@ async fn events_that_do_not_fit_into_a_cycle_keep_the_start_back() {
 async fn an_event_that_the_database_refuses_does_not_stop_the_others() {
     with_test_database(|db| async move {
         let service = AzureLogObserverState::from_env();
-        for (events, starts) in [(&[(100, "x-bad")][..], 100), (&[(100, "x-bad"), (50, "x-good")][..], 30)] {
+        for (events, waits) in [(&[(100, "x-bad")][..], vec![(100, 60)]), (&[(100, "x-bad"), (90, "x-good")][..], Vec::new())] {
             set_window(&db, 200).await;
             let now = now_ms();
             let get = |path: String| -> SourceFuture<'_, Value> {
@@ -234,9 +244,63 @@ async fn an_event_that_the_database_refuses_does_not_stop_the_others() {
             let mut client = PgWireClient::connect(&db.cfg).await.expect("connection");
             let left = persist_activity_outcome(&mut client, &read, &Default::default(), Duration::ZERO, &format_iso_utc(now)).await.expect("stored");
             service.activity_memory.store(&mut client, &read, &Default::default(), left).await;
-            assert_eq!(starts_minutes_ago(&db).await, starts);
+            assert_eq!((starts_minutes_ago(&db).await, behind(&db).await), (30, waits));
         }
         assert_eq!(journal(&db).await, "x-good");
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_present_never_waits_for_a_long_past() {
+    with_test_database(|db| async move {
+        set_window(&db, 300).await;
+        let t0 = now_ms();
+        let names = [(290, "p-1"), (200, "p-2"), (130, "p-3"), (61, "p-4"), (2, "p-now")];
+        // Azure is so slow that one cycle cannot read more than an hour of the past.
+        let get = |path: String| -> SourceFuture<'_, Value> {
+            let from = bound(&path, "ge").expect("a start");
+            let is_too_much = bound(&path, "le").is_some_and(|to| to - from > 60 * MINUTE_MS);
+            let answer = if is_too_much { Err(String::from(TOO_LATE)) } else { page(&log(&names), t0, &path) };
+            Box::pin(async move { answer })
+        };
+        let (mut raised, mut told, mut left) = (Vec::new(), 0, Vec::new());
+        for at in 0..14 {
+            // A restart after every cycle loses nothing.
+            let service = AzureLogObserverState::from_env();
+            let read = service.read_activity_log_through(&get, &db.dsn, &[String::from(SUB)]).await;
+            assert_eq!(read.status, "healthy");
+            let alerts = activity_alerts::plan(&read, &ActiveMutes::default());
+            let mut client = PgWireClient::connect(&db.cfg).await.expect("connection");
+            let waits = persist_activity_outcome(&mut client, &read, &alerts.threats, Duration::ZERO, &format_iso_utc(now_ms())).await.expect("stored");
+            service.activity_memory.store(&mut client, &read, &alerts, waits).await;
+            if at == 0 {
+                assert_eq!((alerts.raised.len(), journal(&db).await.as_str(), starts_minutes_ago(&db).await), (1, "p-now", 30));
+                assert!(read.windows.by_scope[&scope_of(SUB)].gap.is_some_and(|gap| gap.goes_on));
+            }
+            raised.extend(alerts.raised.iter().map(|one| one.key.clone()));
+            told += alerts.told_apart;
+            left = behind(&db).await;
+            if left.is_empty() {
+                break;
+            }
+        }
+        assert_eq!((left.len(), raised.len(), told), (0, 5, 5));
+        assert_eq!(db.scalar(&format!("SELECT value->'{}'->>'held' FROM state_kv WHERE key = '{WINDOW_KEY}'", scope_of(SUB))).await, "0");
+        assert_eq!(journal(&db).await, "p-1 p-2 p-3 p-4 p-now");
+        let service = AzureLogObserverState::from_env();
+        let (again, read) = cycle(&db, &service, &log(&names), t0).await;
+        assert_eq!((again, read.windows.by_scope[&scope_of(SUB)].gap), (0, None));
+    })
+    .await;
+}
+
+#[test]
+fn what_waits_goes_back_to_the_part_it_came_from() {
+    let part = |from: i64, to: i64| Behind { from, to, since: from, stopped: true, step: LONGEST_STEP_MS };
+    let mut window = Window { from: 950, head_from: 900, behind: vec![part(100, 100), part(800, 900)], ..Window::default() };
+    window.read_again(&[960, 920, 850, 870, 60]);
+    let parts: Vec<_> = window.behind.iter().map(|part| (part.from, part.to)).collect();
+    assert_eq!((window.from, parts), (920, vec![(60, 100), (800, 900)]));
 }

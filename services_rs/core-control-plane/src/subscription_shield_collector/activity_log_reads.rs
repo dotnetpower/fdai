@@ -73,7 +73,9 @@ pub(super) async fn read_activity_log(
     if !unread {
         positions.with(|p| p.advance(SOURCE, subscription_id, now_ms));
     }
-    let events = (!unread || !events.is_empty()).then(|| json!({ "value": without_steps(events) }));
+    let has_any = !unread || !events.is_empty();
+    super::own_acts::leave_out(&mut events, now_ms).await;
+    let events = has_any.then(|| json!({ "value": without_steps(events) }));
     ActivityLog { events, blind_spot }
 }
 
@@ -95,6 +97,30 @@ fn without_steps(events: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+/// A failed request counts as an attempt that was refused unless Azure names another reason. A wrong value,
+/// a name that is taken or a fault of Azure says nothing about the rights of the account.
+pub(super) fn may_be_refused(operation: &str, event: &Value) -> bool {
+    const REFUSED: &[&str] = &["authorizationfailed", "forbidden", "unauthorized", "disallowed", "denyassignment", "scopelocked", "accessdenied"];
+    const OTHER: &[&str] = &[
+        "badrequest",
+        "notfound",
+        "conflict",
+        "preconditionfailed",
+        "internalservererror",
+        "serviceunavailable",
+        "gatewaytimeout",
+        "requesttimeout",
+        "resourceoperationfailure",
+    ];
+    // Azure Policy writes such a record about every resource that a policy looks at. Only `deny` refuses.
+    if operation.starts_with("microsoft.authorization/policies/") && !operation.contains("/deny") {
+        return false;
+    }
+    let text = |pointer: &str| event.pointer(pointer).and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+    let reason = [text("/subStatus/value"), text("/properties/statusCode"), text("/properties/statusMessage")].join(" ");
+    REFUSED.iter().any(|word| reason.contains(word)) || !OTHER.iter().any(|word| reason.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +136,26 @@ mod tests {
         let left = without_steps(vec![event("Succeeded", "a"), event("Accepted", "a"), event("Started", "a"), event("Started", "b"), event("Failed", "c"), event("Failed", "c")]);
         let status: Vec<&str> = left.iter().filter_map(|e| e["status"]["value"].as_str()).collect();
         assert_eq!(status, ["Succeeded", "Started", "Failed"]);
+    }
+
+    #[test]
+    fn only_a_refused_request_counts_as_a_probe() {
+        let write = "microsoft.app/jobs/write";
+        let with = |code: &str, message: &str| json!({ "subStatus": { "value": code }, "properties": { "statusCode": code, "statusMessage": message } });
+        for (code, message) in [("BadRequest", "{}"), ("NotFound", "{}"), ("Conflict", "MissingSubscriptionRegistration"), ("", "ResourceOperationFailure")] {
+            assert!(!may_be_refused(write, &with(code, message)), "{code} {message}");
+        }
+        for (code, message) in [
+            ("Forbidden", "AuthorizationFailed"),
+            ("Conflict", "ScopeLocked"),
+            ("BadRequest", "InvalidTemplateDeployment: RequestDisallowedByPolicy"),
+            ("", ""),
+            ("SomethingNew", ""),
+        ] {
+            assert!(may_be_refused(write, &with(code, message)), "{code} {message}");
+        }
+        assert!(!may_be_refused("microsoft.authorization/policies/auditifnotexists/action", &with("", "")));
+        assert!(may_be_refused("microsoft.authorization/policies/deny/action", &with("", "")));
     }
 
     #[tokio::test]

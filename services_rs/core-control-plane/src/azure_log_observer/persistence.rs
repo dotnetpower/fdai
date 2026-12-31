@@ -197,8 +197,8 @@ pub(super) async fn persist_logs_outcome(
 /// What a cycle did not store. The next read has to start before it.
 #[derive(Debug, Default)]
 pub(super) struct Left {
-    /// The time of the oldest such event of a subscription, by its scope.
-    pub(super) waiting_since: BTreeMap<String, i64>,
+    /// The times of such events of a subscription, by its scope.
+    pub(super) waiting: BTreeMap<String, Vec<i64>>,
     /// Threats that the Console does not have, so they raise their alert again.
     pub(super) unrecorded: BTreeSet<String>,
 }
@@ -206,8 +206,7 @@ pub(super) struct Left {
 impl Left {
     pub(super) fn add(&mut self, ev: &ActivityLogEventItem) {
         if let Some(at) = parse_iso8601_utc_ms(&ev.timestamp) {
-            let oldest = self.waiting_since.entry(ev.scope_ref.clone()).or_insert(at);
-            *oldest = at.min(*oldest);
+            self.waiting.entry(ev.scope_ref.clone()).or_default().push(at);
         }
     }
 }
@@ -480,7 +479,7 @@ async fn insert_observation_journal(
 ) -> Result<(), String> {
     insert_journal_row(
         client, idem_key, subject_ref, subject_type, mutation_kind, props_str, scope_ref, operation, operation_status,
-        observed_iso, "live",
+        observed_iso, idem_key, "live",
     )
     .await
     .map(|_| ())
@@ -500,6 +499,7 @@ pub(super) async fn insert_journal_row(
     operation: &str,
     operation_status: &str,
     observed_iso: &str,
+    source_event: &str,
     revision: &str,
 ) -> Result<bool, String> {
     let content_digest = format!("sha256:{}", sha256_hex(props_str.as_bytes()));
@@ -512,6 +512,7 @@ pub(super) async fn insert_journal_row(
     } else {
         subject_type.trim()
     };
+    let source_event: String = if source_event.is_empty() { idem_key } else { source_event }.chars().take(500).collect();
     let type_short: String = effective_type.chars().take(500).collect();
     let op_short: String = operation.chars().take(200).collect();
     let st_short: String = operation_status.chars().take(100).collect();
@@ -549,7 +550,7 @@ pub(super) async fn insert_journal_row(
         pg_quote_literal(&op_short),
         pg_quote_literal(&st_short),
         pg_quote_literal(LOG_OBSERVER_SOURCE_IDENTITY),
-        pg_quote_literal(&idem_short),
+        pg_quote_literal(&source_event),
         pg_quote_literal(revision),
         pg_quote_literal(observed_iso),
         pg_quote_literal(observed_iso),

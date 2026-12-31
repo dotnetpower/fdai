@@ -448,6 +448,39 @@ they write a low alert. The low alert can't be muted. The rules are in `install_
 `mandatory_monitoring_observer/own_installation.rs`. If an installation stops and a second run finishes it, the acts
 of the first run have no note and stay critical.
 
+### Resources that an installation or an update changes
+
+An installation creates and connects about twenty resources, and an update creates two jobs, deletes them, and gives
+the apps new images. Core turns these changes into one low alert, `fdai_installation_changes`, for the installation
+and one, `fdai_installation_update`, for each update. Both list the changed resources, send no message, and can't be
+muted. A change joins only when all of this holds:
+
+| Check | Installation | Update |
+|-------|--------------|--------|
+| Where | A resource in the resource group of FDAI, of a kind that an installation creates. A role, a lock, a policy, a public address, or a virtual machine never counts. | A job or an app in the resource group of FDAI. |
+| Who | The Activity Log shows only the installer, by its object ID, on the resource since the installation began. | The same, since the first job of the update. |
+| When | From two hours before to 30 minutes after the first database step. | At most three hours after the installer created the first job of the update. |
+| What | Nothing that lowers protection, no endpoint of somebody else, and no other image. | Only new images of the same repository, named by digest, each with the signature of an FDAI release and a higher version than the image before. |
+| Deletions | The installer created the resource as a new one in the same installation. | The installer created the job as a new one for this update. |
+
+The Activity Log is late, so a change that fits can wait up to ten minutes. After that, or when the log can't be read,
+the alert is sent as always.
+
+The version is the label of the image, which the signature covers. When the installer puts an older signed version
+back, Core raises one high alert, `fdai_installation_downgrade`, that names both versions and sends a message. This
+includes going back after an update. The two images must pass the same signature check. When a version is unknown, as
+for images before 0.7.14 that are named by digest, the change is told as always.
+
+A tag that can't be proven, any other setting, an unsigned image, or another account is
+always told. The installer writes no note for this, because a note by the same account would prove no more than the
+log. A person who holds the account of the installer can still get a low alert for a job with one of the two names,
+created and deleted by that account. The rules are in
+`services_rs/core-control-plane/src/azure_inventory_observer/own_setup.rs` and `own_update.rs`.
+
+The attack chains of the subscription shield leave out the roles and acts that Core has proven one by one. Their
+resource findings, such as a key vault without purge protection, stay, and they now name the resource with the gap. A
+failed request counts as a refused attempt unless Azure names another reason, such as a wrong value or a name conflict.
+
 ### Installations that were updated
 
 An update fills in `FDAI_INSTALLATION_ACCOUNTS` when it is missing. The installer is the account that created the

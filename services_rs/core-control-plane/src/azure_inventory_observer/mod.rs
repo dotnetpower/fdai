@@ -91,6 +91,8 @@ mod exposure_alerts;
 mod inherited_roles;
 mod mapped_links;
 mod outcome;
+mod own_setup;
+mod own_update;
 mod part3_topology_links;
 mod public_exposure;
 pub(crate) mod recovery_points;

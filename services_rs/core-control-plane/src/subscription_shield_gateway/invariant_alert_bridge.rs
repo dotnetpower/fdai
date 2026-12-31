@@ -21,7 +21,7 @@ use fdai_contracts::subscription_security::{
 use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use fdai_domain_core::subscription_security_shield::{
     alert_state_delta_gate, correlate_multilayer_weak_signals, detect_silent_disappearance,
-    evaluate_first_seen_novelty, is_off_hours_local, ActivityFiveTuple, InvariantViolationRecord,
+    evaluate_first_seen_novelty, is_off_hours_local, resource_with_gap, ActivityFiveTuple, InvariantViolationRecord,
     SensorHeartbeatObservation, WeakSignalEvent, ACCOUNT_ALERT_KEY_PREFIX, STANDING_QUIET_MS, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
     TRUST_TIER_A2_OPERATIONAL_ALERT,
 };
@@ -257,6 +257,11 @@ pub(super) fn build_invariant_and_discovery_notifications(
     // 1. Direct INV-01..INV-11 invariant violation alerts
     for inv in invariants.iter().filter(|r| r.violated) {
         let sev = severity_for_score(inv.severity_score);
+        // An unprotected resource has nothing to do with the loudest act of the moment.
+        let (primary_actor, primary_target, primary_rg) = match resource_with_gap(snapshot, &inv.invariant_id) {
+            Some(node) => (String::from("subscription-posture"), node.node_id.clone(), node.resource_group.clone()),
+            None => (primary_actor.clone(), primary_target.clone(), primary_rg.clone()),
+        };
         let is_zero_day_active = matches!(
             inv.invariant_id.as_str(),
             "INV-06"
@@ -657,6 +662,37 @@ mod tests {
         ActiveChangeWindow, SecurityActivitySignal, SecurityNode, SecurityNodeKind,
         DEFAULT_ACTIVE_INCIDENT_COALESCE_SECONDS,
     };
+
+    #[test]
+    fn a_missing_protection_names_its_resource_and_not_the_loudest_act() {
+        let now = 1_750_000_000_000_i64;
+        let make_snap = |score: u32, act_on: &str| {
+            let mut snap = SubscriptionSecuritySnapshot::new("sub-bridge-gap", now);
+            let node = |id: &str| SecurityNode::hardened_default(id, SecurityNodeKind::KeyVault, "Microsoft.KeyVault/vaults", "rg-a", id);
+            let mut open = node("kv-open");
+            open.purge_protection_enabled = false;
+            snap.nodes = vec![node("kv-safe"), open];
+            snap.activity_signals = vec![SecurityActivitySignal {
+                signal_id: String::from("sig-1"),
+                event_time_ms: now,
+                actor_id: String::from("someone"),
+                target_node_id: String::from(act_on),
+                kind: ActivitySignalKind::DeniedProbeAttempt,
+                anomaly_score_x100: score,
+                detail: String::from("denied"),
+            }];
+            snap
+        };
+        let of = |snap: &SubscriptionSecuritySnapshot| {
+            let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-bridge-gap")));
+            let result = evaluate_and_record(&state, snap.clone(), None).expect("eval");
+            let found = result.assessment.notifications.into_iter().find(|n| n.title_en.contains("[INV-02]"));
+            found.map(|n| (n.top_choke_points, n.dedup_key, n.body_en.contains("someone"))).expect("INV-02 is told")
+        };
+        let (first, second) = (of(&make_snap(160, "job-a")), of(&make_snap(200, "job-b")));
+        assert_eq!(first, second, "another act is no other gap");
+        assert_eq!((first.0, first.2), (vec![String::from("kv-open")], false));
+    }
 
     #[test]
     fn inv07_to_11_bridge_delivers_immediately_coalesces_5s_repeats_escalates_on_new_actor_and_ignores_change_window() {

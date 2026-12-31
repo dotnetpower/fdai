@@ -637,8 +637,9 @@ impl AzureInventoryObserverState {
                     eprintln!("[azure-inventory-observer] what is open to the internet not judged: {err}");
                 }
                 for read in &recent_changes {
+                    let own = self.own_updates(&pg_cfg, &arm_base, &read.page.rows).await;
                     let arg_changed =
-                        super::change_window::store_changes(&pg_cfg, read, report.cycle_seq, &now_iso).await;
+                        super::change_window::store_changes(&pg_cfg, read, report.cycle_seq, &now_iso, &own).await;
                     for rid in arg_changed {
                         if report.changed_resource_ids.len() < 1_024
                             && !report.changed_resource_ids.contains(&rid)
