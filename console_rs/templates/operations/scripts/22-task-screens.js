@@ -674,7 +674,7 @@
         const cve = jobs.find((row) => row.id === JOB_CVE);
         const pick = (chip) => () => { schedTask = "all"; chooseTaskChip("scheduler-runs", chip); };
         return [
-          { label: opsTx("정상으로 도는 작업", "Jobs that run well"), value: d ? good : null, unit: opsTx(`/ ${jobs.length}개`, `of ${jobs.length}`), onOpen: pick("all") },
+          { label: opsTx("정상으로 도는 작업", "Jobs that run well"), value: d ? good : null, unit: opsTx(`/ ${jobs.length}개`, `of ${jobs.length}`), note: rows.length > jobs.length ? opsTx(`오래된 기록 ${rows.length - jobs.length}건은 뺐습니다`, `Without ${rows.length - jobs.length} old records`) : "", onOpen: pick("all") },
           { label: opsTx("확인이 필요한 작업", "Jobs that need a look"), value: d ? bad.length : null, unit: opsTx("개", ""), alert: bad.length > 0, note: bad[0]?.name || "", onOpen: pick("bad") },
           { label: opsTx("마지막 실행", "Last run"), value: d ? taskAgo(last) || opsTx("없음", "None") : null },
           { label: opsTx("취약점 목록 동기화", "Vulnerability list"), value: d ? (cve ? taskAgo(cve.ms) : opsTx("없음", "None")) : null, ...(cve ? { note: opsTx(...cve.state), onOpen: (node) => cve.open(node) } : {}) },

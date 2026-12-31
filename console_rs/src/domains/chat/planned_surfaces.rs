@@ -147,6 +147,7 @@ pub(super) fn planned_insight(planned: &PlannedEvidence, v_status: &str, epistem
         "fail_closed_verified_evidence" => "답변이 기록과 달라 기록만 표시",
         "order_prepared" => "양식만 준비함",
         "records_shown" => "AI 답변 없이 기록만 표시",
+        "partial_records" => "일부 기록만 봄",
         "denied_read_only" => "변경 요청이라 실행하지 않음",
         _ => "기록과 대조하지 않음",
     };

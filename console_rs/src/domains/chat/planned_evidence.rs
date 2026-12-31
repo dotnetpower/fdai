@@ -357,7 +357,9 @@ pub(super) async fn plan_and_read(
             // An order without a plan keeps its refusal.
             None if req.mutation_blocked => return None,
             None if req.asked_agents.is_empty() && !req.screen_text.is_item() => {
-                plan_of_names(&req.raw_prompt).or_else(|| status_overview::plan_without_model(&req.raw_prompt))?
+                plan_of_names(&req.raw_prompt)
+                    .or_else(|| status_overview::plan_without_model(&req.raw_prompt))
+                    .or_else(|| topic_plan::plan_of_topic(&req.raw_prompt, topic_plan::today()))?
             }
             None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
@@ -1101,6 +1103,7 @@ pub(super) fn records_step(planned: &PlannedEvidence, english: bool) -> Value {
                     Some(total) if english => format!("{} · {total}", r.what),
                     Some(total) => format!("{} · {total}건", r.what),
                     None if r.before_records => format!("{} · {}", r.what, if english { "not recorded yet" } else { "기록 시작 전" }),
+                    None if r.name_not_found => format!("{} · {}", r.what, if english { "not found" } else { "찾지 못함" }),
                     None if english => format!("{} · not read", r.what),
                     None => format!("{} · 읽지 못함", r.what),
                 },
@@ -1211,7 +1214,12 @@ fn counted_label(result: &LookupResult, english: bool) -> String {
     match (result.total, english) {
         (None, true) if result.before_records => format!("{label}: not recorded yet"),
         (None, false) if result.before_records => format!("{label} 시작 전"),
+        (None, true) if result.name_not_found => format!("{label}: name not found"),
+        (None, false) if result.name_not_found => format!("{label} 이름 찾지 못함"),
         _ if result.source == status_overview::SOURCE => label,
+        // The records of a cost are services, so their number is no amount.
+        (Some(total), true) if result.source == "cost" => format!("{label}: {total} services"),
+        (Some(total), false) if result.source == "cost" => format!("{label}: 서비스 {total}개"),
         (Some(total), true) => format!("{label}: {total}"),
         (Some(total), false) => format!("{label} {total}건"),
         (None, true) => format!("{label}: not read"),
@@ -1307,7 +1315,7 @@ pub(super) fn apply_plan_to_bundle(
         })
         .collect();
     bundle.followups = followups(planned, asked_in_english(req));
-    if planned.results.iter().all(|r| r.total.is_none()) && !planned.results.is_empty() {
+    if planned.results.iter().all(|r| r.total.is_none() && !r.name_not_found) && !planned.results.is_empty() {
         bundle.measurement_state = "not-measured";
     }
 }
@@ -1422,6 +1430,8 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
             || String::from(match (r.before_records, english) {
                 (true, true) => "unknown, nothing was recorded yet in this period",
                 (true, false) => "이 기간에는 아직 기록이 없어 알 수 없음",
+                (false, true) if r.name_not_found => "nothing has this name",
+                (false, false) if r.name_not_found => "그 이름을 찾지 못함",
                 (false, true) => "could not be read",
                 (false, false) => "읽지 못함",
             }),
@@ -1429,8 +1439,13 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
         );
         let live = r.source == super::azure_investigation::SOURCE;
         let label = if live && !r.what.is_empty() { r.what.clone() } else { result_label(r, english) };
-        let counted = if r.source == status_overview::SOURCE { label } else { format!("{label}: {total}") };
+        let counted = match (r.source.as_str(), r.total) {
+            (status_overview::SOURCE, _) => label,
+            ("cost", Some(_)) => counted_label(r, english),
+            _ => format!("{label}: {total}"),
+        };
         out.push_str(&format!("\n**{counted}**\n"));
+        r.totals.iter().for_each(|(ko, en)| out.push_str(&format!("- {}\n", if english { en } else { ko })));
         if live {
             r.lines.iter().take(5).for_each(|line| out.push_str(&format!("- {}\n", dated(line.chars().take(300).collect::<String>().trim()))));
             continue;

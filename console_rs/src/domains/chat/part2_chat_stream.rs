@@ -346,6 +346,7 @@ pub(super) async fn api_chat_stream(
                 || ev.keyword_matched
                 || has_live_focus_target
         });
+        let is_partial = partial_answer::applies(wants_plan, planned.as_ref(), inject_db_context, &tool_bundle, &req);
         let skip_upstream = has_attachment_analysis
             || req.mutation_blocked
             || planned.as_ref().is_some_and(PlannedEvidence::is_order)
@@ -513,6 +514,9 @@ pub(super) async fn api_chat_stream(
             }
             if let Some(section) = tool_bundle.service_health_summary.as_ref().filter(|_| planned.is_none()) {
                 evidence_context = format!("{section}\n\n{evidence_context}");
+            }
+            if is_partial {
+                evidence_context.push_str(&partial_answer::rule(&req.raw_prompt));
             }
             let mut body = json!({
                 "request_id": req.request_id,
@@ -893,6 +897,10 @@ pub(super) async fn api_chat_stream(
                 elapsed_ms: 0,
             };
         }
+        if is_partial {
+            partial_answer::mark(&mut upstream_res.verification);
+            partial_answer::without_false_total(&req.raw_prompt, &mut upstream_res.answer, planned_evidence::asked_in_english(&req));
+        }
         let mut bundle = build_chat_turn_bundle_with_timings_and_focus(
             &req,
             &upstream_res,
@@ -903,6 +911,10 @@ pub(super) async fn api_chat_stream(
         );
         if planned.is_none() {
             prepend_service_health_section(&tool_bundle, &upstream_res, &mut bundle.answer_text);
+        }
+        if is_partial {
+            let said = partial_answer::notice(&req.raw_prompt, planned_evidence::asked_in_english(&req), upstream_res.answer.is_some(), |panel| state_bg.stencil.is_panel_enabled(panel));
+            bundle.answer_text = format!("{said}\n\n{}", bundle.answer_text);
         }
         if let Some(ref p) = planned {
             apply_plan_to_bundle(&mut bundle, p, &req);
@@ -1289,6 +1301,7 @@ pub(super) async fn api_chat_messages(
     let inject_db_context = planned.is_none() && db_evidence.as_ref().is_some_and(|ev| {
         conv_kind == ConversationalKind::Operational || ev.keyword_matched || has_live_focus_target
     });
+    let is_partial = partial_answer::applies(wants_plan, planned.as_ref(), inject_db_context, &tool_bundle, &req);
     let skip_upstream = req.mutation_blocked
         || planned.as_ref().is_some_and(PlannedEvidence::is_order)
         || is_pure_self_knowledge
@@ -1394,6 +1407,9 @@ pub(super) async fn api_chat_messages(
         }
         if let Some(section) = tool_bundle.service_health_summary.as_ref().filter(|_| planned.is_none()) {
             evidence_context = format!("{section}\n\n{evidence_context}");
+        }
+        if is_partial {
+            evidence_context.push_str(&partial_answer::rule(&req.raw_prompt));
         }
         let mut body = json!({
             "request_id": req.request_id,
@@ -1570,6 +1586,10 @@ pub(super) async fn api_chat_messages(
         generation_ms: upstream_res.elapsed_ms,
         total_ms: u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0),
     };
+    if is_partial {
+        partial_answer::mark(&mut upstream_res.verification);
+        partial_answer::without_false_total(&req.raw_prompt, &mut upstream_res.answer, planned_evidence::asked_in_english(&req));
+    }
     let mut bundle = build_chat_turn_bundle_with_timings_and_focus(
         &req,
         &upstream_res,
@@ -1582,6 +1602,10 @@ pub(super) async fn api_chat_messages(
         apply_plan_to_bundle(&mut bundle, p, &req);
     } else {
         prepend_service_health_section(&tool_bundle, &upstream_res, &mut bundle.answer_text);
+    }
+    if is_partial {
+        let said = partial_answer::notice(&req.raw_prompt, planned_evidence::asked_in_english(&req), upstream_res.answer.is_some(), |panel| state.stencil.is_panel_enabled(panel));
+        bundle.answer_text = format!("{said}\n\n{}", bundle.answer_text);
     }
     attach_l0_meta_citations_to_bundle(
         &mut bundle,

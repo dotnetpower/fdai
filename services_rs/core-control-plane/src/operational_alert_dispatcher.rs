@@ -474,7 +474,7 @@ pub fn build_console_alert_deep_link(
     ev: &OperationalAlertEvent,
 ) -> String {
     let kind = ev.alert_kind.trim().to_ascii_lowercase();
-    if let Some(path) = incident_shares::link_path(ev).or_else(|| approval_notices::link_path(ev)) {
+    if let Some(path) = incident_shares::link_path(ev).or_else(|| approval_notices::link_path(ev)).or_else(|| unanswered_alerts::link_path(ev)) {
         return base_url.and_then(sanitize_console_base_url).unwrap_or_default() + &path;
     }
     let route = if kind.contains("nsg")
@@ -1110,9 +1110,11 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
 }
 
 mod alert_digest;
+mod alert_exceptions;
 pub(crate) mod alert_mutes;
 mod amended_alerts;
 mod approval_notices;
+mod unanswered_alerts;
 mod incident_shares;
 pub(crate) use amended_alerts::{amend_security_alert, forget_told_alert, reopen_security_alert};
 pub(crate) mod change_alerts;

@@ -1522,17 +1522,20 @@ fi`,
         });
         if (ownerName.length < 2) return;
       }
-      const labelMap = { exempt: "30일 기한부 예외 일괄 적용", assign: `담당자(${ownerName}) 일괄 지정` };
+      const labelMap = { exempt: "30일 예외", assign: `담당자(${ownerName}) 일괄 지정` };
       if (!await confirmOpsAction({
         button: btn,
         target: `선택한 장애 ${targets.length}건 (${targets.slice(0, 3).map((t) => t.id).join(", ")}${targets.length > 3 ? " 외" : ""})`,
-        impact: `${labelMap[kind]} 작업을 각 장애의 운영 이력에 순차 기록합니다 (클라우드 리소스 직접 변경 없음).`,
+        impact: kind === "exempt"
+          ? opsTx("30일 동안 이 문제들의 알림을 보내지 않습니다. 탐지와 기록은 계속하고, 더 심각해지거나 다른 문제가 생기면 알립니다. 운영 태그가 있거나 꼭 알려야 하는 것은 계속 알립니다.", "Alerts about these problems are not sent for 30 days. Detection and records go on, and a worse or another problem is still told. Production and what must be told is still sent.")
+          : `${labelMap[kind]} 작업을 각 장애의 운영 이력에 순차 기록합니다 (클라우드 리소스 직접 변경 없음).`,
         reason: `${targets.length}건 ${labelMap[kind]}`,
         snapshot: () => JSON.stringify([kind, targets.map((t) => t.id), ownerName]),
       })) return;
       const prevTxt = btn.textContent;
       btn.disabled = true;
       let okCnt = 0;
+      let mutedCnt = 0;
       try {
         for (const it of targets) {
           btn.textContent = `${okCnt}/${targets.length}…`;
@@ -1547,14 +1550,20 @@ fi`,
             });
             if (r.ok && r.data?.recorded) {
               incActionStored(body);
-              if (kind === "exempt") it.exemption = { ttl_days: 30 };
+              if (kind === "exempt") {
+                const { muted, until, mute_id } = r.data.alerts || {};
+                it.exemption = { ttl_days: 30, until, mute_id, alerts: muted ? "muted" : "told" };
+                if (muted) mutedCnt += 1;
+              }
               if (kind === "assign") it.owner = ownerName;
               okCnt += 1;
             }
           } else { okCnt += 1; }
         }
         incBulkSelected.clear();
-        showToast(`${okCnt} / ${targets.length}건 ${labelMap[kind]} 완료.`);
+        showToast(kind === "exempt"
+          ? opsTx(`${okCnt}건을 예외로 기록했고, 그 가운데 ${mutedCnt}건의 알림을 껐습니다.`, `Recorded ${okCnt} as exceptions. Alerts are muted for ${mutedCnt} of them.`)
+          : `${okCnt} / ${targets.length}건 ${labelMap[kind]} 완료.`);
         renderIncidents();
         opsPanelFetchedAt.delete("incidents");
         probeActivePanelApi("incidents", { force: true });

@@ -109,6 +109,13 @@ fn list_line(run: &Value) -> String {
     }
 }
 
+/// The download of the vulnerability list has a record of its own and is a regular job like the others.
+fn with_list(jobs: usize, failed: usize, lists: &[Value]) -> (usize, usize) {
+    lists.first().map_or((jobs, failed), |run| {
+        (jobs + 1, failed + usize::from(!matches!(run["status"].as_str(), Some("synced" | "partial"))))
+    })
+}
+
 pub(super) async fn jobs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut result = LookupResult::new(lookup, "regular jobs of FDAI");
     let read = crate::repos::operations::fetch_scheduler_runs(db).await;
@@ -118,9 +125,12 @@ pub(super) async fn jobs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult
     let now = epoch(&crate::domains::chat::now_utc_iso());
     let late = all.iter().filter(|j| state_of(j, now).starts_with("LATE")).count();
     let bad = all.iter().filter(|j| state_of(j, now).starts_with("FAILED")).count();
-    result.total = i64::try_from(all.len()).ok();
-    result.listed = all.len();
-    result.lines.push(format!("{} regular jobs have a result: {bad} failed and {late} are late. Times are the last runs, in Korean time.", all.len()));
+    let lists = read["cve_sync_runs"].as_array().map_or(&[][..], Vec::as_slice);
+    let (count, bad) = with_list(all.len(), bad, lists);
+    result.total = i64::try_from(count).ok();
+    result.listed = count;
+    result.lines.push(format!("{count} regular jobs have a result: {bad} failed and {late} are late. Times are the last runs, in Korean time."));
+    result.totals.push((format!("실패 {bad}개, 늦어진 작업 {late}개"), format!("{bad} failed, {late} late")));
     for job in all {
         result.lines.push(job_line(job, now));
         let at = job["last_run"].as_str().unwrap_or("");
@@ -128,7 +138,6 @@ pub(super) async fn jobs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult
             result.observed_at = at.to_string();
         }
     }
-    let lists = read["cve_sync_runs"].as_array().map_or(&[][..], Vec::as_slice);
     if lists.is_empty() {
         result.lines.push(String::from("취약점(CVE) 목록 동기화 (Synchronise the vulnerability list): no run is recorded, so it is not known when the list was received."));
     } else {
@@ -153,6 +162,13 @@ mod tests {
         // One slow run of a job that runs each minute is no stop.
         let minute = json!({"status": "healthy", "interval_seconds": 60, "last_run": "2026-12-31T10:00:00Z"});
         assert_eq!(state_of(&minute, at + 899), "done");
+    }
+
+    #[test]
+    fn the_vulnerability_list_counts_as_one_job() {
+        assert_eq!(with_list(18, 0, &[]), (18, 0));
+        assert_eq!(with_list(18, 1, &[json!({"status": "synced"}), json!({"status": "failed"})]), (19, 1));
+        assert_eq!(with_list(18, 0, &[json!({"status": "failed"})]), (19, 1));
     }
 
     #[test]

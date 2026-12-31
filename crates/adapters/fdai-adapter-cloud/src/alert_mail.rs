@@ -143,7 +143,7 @@ fn source_label(source: &str, lang: MailLang) -> &str {
         "threat_intel_hot_cve" | "threat_intel_hot_cve_api" => {
             lang.pick("취약점 위협 정보", "Vulnerability threat intelligence")
         }
-        "alert_mutes" => lang.pick("FDAI 알림 설정", "FDAI alert settings"),
+        "alert_mutes" | "alert_reminder" => lang.pick("FDAI 알림 설정", "FDAI alert settings"),
         "pantheon_forseti_opa" | "agents" => lang.pick("FDAI 에이전트", "FDAI agents"),
         "pg_direct_access_guard" => lang.pick("데이터베이스 접근 점검", "Database access check"),
         other => other,

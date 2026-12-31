@@ -466,11 +466,17 @@
       return true;
     }
 
+    /** The question of a rule violation. It has no incident, and its number is not on the screen. */
+    function rcaRuleQuestion(c) {
+      return evTx("규칙 점검에서 찾은 '" + c.title + "'에 대해 쉽게 설명해 줘. 이 기준이 무엇을 요구하는지, 지금 어기고 있는 리소스가 무엇인지, 어떻게 고치는지 알려 줘.",
+        "Explain the finding '" + c.title + "' of the rule check in simple words. Say what the rule requires, which resources violate it now, and how to fix them.");
+    }
+
     function rcaItemView(c, id) {
       var when = function (iso) { return iso ? safeFormatTimezone(iso, "full") : ""; };
       var target = c.target ? [{ name: c.target, ref: c.ref, type: rcaType(c.ref), sub: auditTargetGroup(c.ref) }] : [];
       var next = { text: c.steps[0], steps: c.steps.slice(1), links: rcaLinks(c) };
-      var ask = function (what) { return evTx("원인 분석 " + c.id + " (" + c.title + ")에서 " + what + "에 대해 쉽게 설명하고, 무엇을 더 확인하면 좋은지 알려 줘.", "In root cause analysis " + c.id + " (" + c.title + "), explain " + what + " in simple words and say what else to check."); };
+      var ask = function (what) { return c.byRule ? rcaRuleQuestion(c) : evTx("원인 분석 " + c.id + " (" + c.title + ")에서 " + what + "에 대해 쉽게 설명하고, 무엇을 더 확인하면 좋은지 알려 줘.", "In root cause analysis " + c.id + " (" + c.title + "), explain " + what + " in simple words and say what else to check."); };
       var chain = rcaNodes(c);
       var flow = function (at) { return chain.map(function (n) { return { title: n.role + ": " + n.title, text: n.text, current: n.id === at }; }); };
       var cand = c.candidates.find(function (h) { return h.id === id; });

@@ -31,6 +31,8 @@ const READ_LIMIT: usize = 20_000;
 const ACTIVE_LIMIT: usize = 50;
 const PLACES_LIMIT: usize = 500;
 const LISTED: usize = 200;
+/// More than all mutes and exceptions that may be on together.
+const LISTED_NOW: usize = 1_000;
 /// The browser counts the end from its own clock.
 const CLOCK_DIFFERENCE_SECS: i64 = 300;
 const SHORTEST_SECS: i64 = 60;
@@ -265,7 +267,7 @@ where
     let (kinds, places) = (sorted(&request.kinds), sorted(&request.places));
     let from = now();
     let until = request.until.min(from + LONGEST_MUTE_SECS);
-    let active = stored(db, &format!("value->>'ended_at' IS NULL AND (value->>'until')::bigint > {from}"), ACTIVE_LIMIT).await?;
+    let active = stored(db, &format!("NOT value ? 'exception' AND value->>'ended_at' IS NULL AND (value->>'until')::bigint > {from}"), ACTIVE_LIMIT).await?;
     let what = json!({ "account": past.account, "kinds": kinds, "places": places, "name_start": request.name_start });
     // Pressed twice, or sent again after a lost answer.
     let is_same = |mute: &&Value| {
@@ -347,7 +349,15 @@ pub(crate) async fn fetch_alert_mutes(db: &DbHandle) -> Value {
     }
     let count = "SELECT value->>'mute_id', count(*) FROM state_kv \
         WHERE key LIKE 'runtime:operational-alert:%' AND value ? 'mute_id' GROUP BY 1";
-    let (mutes, counted) = tokio::join!(stored(db, "true", LISTED), db.query_single_readonly(count));
+    let (mutes, counted) = tokio::join!(
+        async {
+            // What is muted now must never fall out of the list.
+            let mut mutes = stored(db, "value->>'closed_at' IS NULL", LISTED_NOW).await?;
+            mutes.extend(stored(db, "value->>'closed_at' IS NOT NULL", LISTED).await?);
+            Ok::<_, Refusal>(mutes)
+        },
+        db.query_single_readonly(count)
+    );
     let (Ok(mut mutes), Ok(counted)) = (mutes, counted) else { return unread("postgres_unreachable") };
     let counted: BTreeMap<String, i64> =
         counted.rows.iter().map(|row| (cell_str(row, 0), cell_i64(row, 1).unwrap_or(0))).collect();

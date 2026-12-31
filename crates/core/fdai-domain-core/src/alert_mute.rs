@@ -6,6 +6,9 @@
 //! A mute stops messages only: every alert is still detected, stored and able to become an incident.
 //! It covers the acts of one account, or one kind of finding without an account, in named places and
 //! until a fixed time. Everything that is not certainly inside a mute is told.
+//!
+//! An exception that a person recorded for an incident is a mute too. It lasts longer and covers only the
+//! same problems of the same resources, and none of them after it got worse.
 
 use fdai_contracts::digest::sha256_hex_raw;
 use serde_json::Value;
@@ -15,6 +18,8 @@ pub const ALERT_MUTE_KEY_PREFIX: &str = "runtime:alert-mute:";
 pub const LONGEST_MUTE_SECS: i64 = 7 * 86_400;
 /// A longer mute leaves out critical alerts.
 pub const LONGEST_CRITICAL_MUTE_SECS: i64 = 86_400;
+/// The longest exception for the problems of one incident.
+pub const LONGEST_EXCEPTION_SECS: i64 = 365 * 86_400;
 /// A mute stays readable this long after its end.
 pub const KEEP_ENDED_SECS: i64 = 90 * 86_400;
 /// A start of a name must cover this many resource groups of the same work.
@@ -179,13 +184,68 @@ pub fn kinds_of_change(operation_or_type: &str) -> &'static [&'static str] {
 #[derive(Clone, Copy, Debug)]
 pub struct Act<'a> {
     pub kind: &'a str,
-    pub is_critical: bool,
+    pub severity: &'a str,
+    /// What the alert says in one line. Empty when it is not known, and then no exception covers it.
+    pub title: &'a str,
     /// Empty when no account is known.
     pub account: &'a str,
     /// From `neutral_path`.
     pub path: &'a str,
     /// Whether the resource group is marked as production now.
     pub is_production: bool,
+}
+
+/// How bad an alert is. An unknown word is worse than all others, so it is told.
+fn weight(severity: &str) -> u8 {
+    match severity.trim().to_ascii_lowercase().as_str() {
+        "low" => 1,
+        "medium" => 2,
+        "high" => 3,
+        "critical" => 4,
+        _ => 5,
+    }
+}
+
+/// One alert whose repeats an exception keeps back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub alert_id: String,
+    pub kind: String,
+    /// From `neutral_path`.
+    pub path: String,
+    pub title: String,
+    pub severity: String,
+    /// In lower case. Empty when no account is known.
+    pub account: String,
+}
+
+impl Problem {
+    fn read(value: &Value) -> Option<Self> {
+        let text = |key: &str| value[key].as_str().map(ToString::to_string);
+        let problem = Self {
+            alert_id: text("alert_id")?,
+            kind: text("kind")?,
+            path: text("path")?,
+            title: text("title")?,
+            severity: text("severity")?,
+            account: text("account")?,
+        };
+        (!problem.path.is_empty() && !problem.title.is_empty()).then_some(problem)
+    }
+
+    /// Whether an exception may keep back the repeats of this alert.
+    #[must_use]
+    pub fn can_be_muted(&self) -> bool {
+        can_be_muted(&self.kind) && weight(&self.severity) < weight("critical")
+    }
+
+    fn is_repeated_by(&self, act: &Act<'_>) -> bool {
+        self.kind == act.kind
+            && self.path == act.path
+            && self.title == act.title
+            && self.account == act.account.to_ascii_lowercase()
+            && weight(act.severity) <= weight(&self.severity)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -201,6 +261,8 @@ pub struct AlertMute {
     pub from: i64,
     pub until: i64,
     pub is_ended: bool,
+    /// Only in the exception of an incident. Then the account, the kinds and the places above mean nothing.
+    pub problems: Vec<Problem>,
 }
 
 impl AlertMute {
@@ -210,7 +272,15 @@ impl AlertMute {
         let texts = |key: &str| -> Option<Vec<String>> {
             value[key].as_array()?.iter().map(|one| one.as_str().map(str::to_ascii_lowercase)).collect()
         };
+        let problems = match &value["exception"] {
+            Value::Null => Vec::new(),
+            exception => {
+                let problems: Vec<Problem> = exception["problems"].as_array()?.iter().map(Problem::read).collect::<Option<_>>()?;
+                (!problems.is_empty()).then_some(problems)?
+            }
+        };
         Some(Self {
+            problems,
             id: value["id"].as_str().filter(|id| !id.is_empty())?.to_string(),
             account: value["account"].as_str()?.to_ascii_lowercase(),
             kinds: texts("kinds")?,
@@ -222,14 +292,21 @@ impl AlertMute {
         })
     }
 
+    /// Whether a person recorded it as the exception of an incident.
     #[must_use]
-    pub fn is_on(&self, now: i64) -> bool {
-        !self.is_ended && self.from <= now && now < self.until && self.until - self.from <= LONGEST_MUTE_SECS
+    pub fn is_exception(&self) -> bool {
+        !self.problems.is_empty()
     }
 
     #[must_use]
-    pub const fn takes_critical(&self) -> bool {
-        self.until - self.from <= LONGEST_CRITICAL_MUTE_SECS
+    pub fn is_on(&self, now: i64) -> bool {
+        let longest = if self.is_exception() { LONGEST_EXCEPTION_SECS } else { LONGEST_MUTE_SECS };
+        !self.is_ended && self.from <= now && now < self.until && self.until - self.from <= longest
+    }
+
+    #[must_use]
+    pub fn takes_critical(&self) -> bool {
+        !self.is_exception() && self.until - self.from <= LONGEST_CRITICAL_MUTE_SECS
     }
 
     fn holds(&self, path: &str) -> bool {
@@ -247,9 +324,13 @@ impl AlertMute {
     pub fn covers(&self, act: &Act<'_>, now: i64) -> bool {
         self.is_on(now)
             && !act.is_production
-            && (!act.is_critical || self.takes_critical())
+            && (weight(act.severity) < weight("critical") || self.takes_critical())
             && can_be_muted(act.kind)
-            && self.kinds.iter().any(|kind| kind == act.kind)
+            && if self.is_exception() { self.problems.iter().any(|one| one.is_repeated_by(act)) } else { self.names(act) }
+    }
+
+    fn names(&self, act: &Act<'_>) -> bool {
+        self.kinds.iter().any(|kind| kind == act.kind)
             && self.account == act.account.to_ascii_lowercase()
             && self.holds(act.path)
     }
@@ -276,7 +357,7 @@ mod tests {
     }
 
     fn act<'a>(kind: &'a str, account: &'a str, path: &'a str) -> Act<'a> {
-        Act { kind, is_critical: true, account, path, is_production: false }
+        Act { kind, severity: "critical", title: "", account, path, is_production: false }
     }
 
     #[test]
@@ -320,9 +401,48 @@ mod tests {
         let group = path("resourceGroups/rg-test-1");
         let own = act("fdai.mon.al-25", "ann@example.com", &group);
         let week = mute(&[group.clone()], "", 7 * 24);
-        assert!(!week.covers(&own, 1000) && week.covers(&Act { is_critical: false, ..own }, 1000));
+        assert!(!week.covers(&own, 1000) && week.covers(&Act { severity: "high", ..own }, 1000));
         assert!(mute(&[group.clone()], "", 24).covers(&own, 1000));
-        assert!(!mute(&[group.clone()], "", 7 * 24 + 1).covers(&Act { is_critical: false, ..own }, 1000));
+        assert!(!mute(&[group.clone()], "", 7 * 24 + 1).covers(&Act { severity: "high", ..own }, 1000));
+    }
+
+    #[test]
+    fn an_exception_covers_the_same_problem_until_its_end_and_nothing_that_is_wider_or_worse() {
+        let store = path("resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/s");
+        let title = "Secure transfer to storage accounts should be enabled";
+        let stored = |days: i64| {
+            json!({
+                "id": "e1", "account": "", "kinds": [], "places": [], "name_start": "", "from": 1000, "until": 1000 + days * 86_400,
+                "exception": { "incident": "inc-1", "problems": [{ "alert_id": "a1", "kind": "cloud_security_posture_drift",
+                    "path": store, "title": title, "severity": "medium", "account": "" }] },
+            })
+        };
+        let m = AlertMute::read(&stored(30)).unwrap();
+        let own = Act { kind: "cloud_security_posture_drift", severity: "medium", title, account: "", path: &store, is_production: false };
+        assert!(m.covers(&own, 1000) && m.covers(&Act { severity: "low", ..own }, 1000 + 30 * 86_400 - 1));
+        assert!(!m.covers(&own, 999) && !m.covers(&own, 1000 + 30 * 86_400));
+        let other = path("resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/s2");
+        for told in [
+            Act { severity: "high", ..own },
+            Act { severity: "critical", ..own },
+            Act { severity: "urgent", ..own },
+            Act { title: "Storage accounts should restrict network access", ..own },
+            Act { title: "", ..own },
+            Act { path: &other, ..own },
+            Act { kind: "forseti_opa_violation", ..own },
+            Act { account: "ann@example.com", ..own },
+            Act { is_production: true, ..own },
+        ] {
+            assert!(!m.covers(&told, 1000), "{told:?}");
+        }
+        assert!(!AlertMute { is_ended: true, ..m }.covers(&own, 1000));
+        assert!(!AlertMute::read(&stored(366)).unwrap().covers(&own, 1000));
+        // What cannot be read must not become an ordinary mute.
+        for broken in [json!({}), json!({ "problems": [] }), json!({ "problems": [{ "kind": "x" }] })] {
+            let mut damaged = stored(1);
+            damaged["exception"] = broken;
+            assert_eq!(AlertMute::read(&damaged), None);
+        }
     }
 
     #[test]

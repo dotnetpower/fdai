@@ -16,7 +16,7 @@ pub(super) fn known(kind: &str, title: &str, text: &str, lang: MailLang) -> Opti
     }
     match kind {
         // These are written in the language of the alert settings.
-        k if k.starts_with("alert_mute_") || matches!(k, "incident_shared" | "approval_waits" | "approval_ends_soon") => Some((title.to_string(), text.to_string())),
+        k if k.starts_with("alert_mute_") || matches!(k, "incident_shared" | "approval_waits" | "approval_ends_soon" | "alerts_unanswered") => Some((title.to_string(), text.to_string())),
         "agent_agent_health" => {
             let name = title.strip_prefix("Agent ")?.strip_suffix(" is stopped")?;
             named("에이전트가 멈췄습니다", "An agent stopped", name.to_string())
@@ -152,6 +152,7 @@ pub(super) fn todo(kind: &str, source: &str, actor: Option<&str>, lang: MailLang
             "콘솔의 승인 화면에서 바뀔 내용을 확인하고 승인하거나 거절하세요.",
             "Check on the approvals page of the Console what would change, and approve or refuse it.",
         ),
+        "alerts_unanswered" => ("콘솔에서 열어 확인했다고 표시하거나, 인시던트로 올리거나, 알림을 끄세요.", "Open it in the Console and acknowledge it, turn it into an incident, or mute it."),
         "incident_shared" => ("콘솔에서 이 인시던트의 원인과 다음 단계를 확인하세요.", "Check the cause and the next steps of this incident in the Console."),
         "defender_cve_confirmed" => ("고쳐진 버전으로 업데이트하세요.", "Update to a fixed version."),
         _ if matches!(source, "azure_policy" | "defender_for_cloud") => {

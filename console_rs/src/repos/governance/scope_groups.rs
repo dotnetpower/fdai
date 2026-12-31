@@ -19,6 +19,10 @@ pub(super) const SCOPE_GROUPS_SQL: &str = concat!("SELECT split_part(id, '/', 1)
      WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND split_part(id, '/', 2) = 'resource-group' \
      GROUP BY 1, 2, 3");
 
+/// Resources that belong to no resource group, such as a subscription. Every other screen counts them too.
+pub(super) const OUTSIDE_GROUPS_SQL: &str = concat!("SELECT count(*) FROM ontology_resource \
+     WHERE ", crate::repos::resource_kinds::counted_resource_sql!(), " AND split_part(id, '/', 2) <> 'resource-group'");
+
 /// Whether an axis covers a resource group. The entry of the group wins over the entry of its
 /// subscription, and an exclusion wins over an inclusion of the same level. `None`: no entry.
 fn covered(entries: &[Value], scope: &str, group: &str) -> Option<bool> {

@@ -60,6 +60,18 @@
       const broken = (n) => T(`위반한 규칙 ${N(n)}건`, `${N(n)} violated ${Number(n) === 1 ? "rule" : "rules"}`);
 
       const nameOf = (n) => (rightOf(n.id) && R().titleOf(rightOf(n.id))) || (isRight(n) && T("접근 권한", "Access right")) || (n.resource_type === "subscription" && P().where.nameOf(n.id)) || n.display_name || n.name || shortRefName(n.id);
+      // Records that carry a stored code or an English phrase as their name.
+      const CAUSES = {
+        cpu_saturation: ["CPU 포화", "CPU saturation"], memory_pressure: ["메모리 부족", "Low memory"], error_rate_spike: ["오류율 급증", "Rise in errors"],
+        latency_degradation: ["응답 지연 증가", "Slower responses"], availability_drop: ["가용성 저하", "Lower availability"], config_change_event: ["구성 변경", "Configuration change"],
+        cost_anomaly_spike: ["비용 급증", "Rise in cost"], traffic_load_surge: ["트래픽 급증", "Rise in traffic"], recovery_readiness_gap: ["복구 준비 부족", "Recovery not ready"],
+      };
+      const recordName = (n) => {
+        const name = nameOf(n), cause = /^(\w+)\s*(?:->|→)\s*(\w+)$/.exec(name), cost = /^Daily Cost \((.*)\)$/.exec(name);
+        if (cause && CAUSES[cause[1]] && CAUSES[cause[2]]) return `${T(...CAUSES[cause[1]])} → ${T(...CAUSES[cause[2]])}`;
+        if (cost) return T(`하루 비용 (${cost[1]})`, `Daily cost (${cost[1]})`);
+        return n.resource_type === "inventory.delta" ? T("FDAI가 읽은 변경", "Change read by FDAI") : name;
+      };
       const PART = { "compute.vm-run-command": ["VM 실행 명령", "VM run command"], "compute.vm-extension": ["VM 확장", "VM extension"], "compute.vm-shutdown-schedule": ["VM 자동 종료 일정", "VM shutdown schedule"] };
       const kindOf = (n) => PART[n.resource_type] ? T(...PART[n.resource_type]) : tr(n.resource_type_ko || hResourceType(n.resource_type || n.object_type));
       const typeOf = (n) => window.fdaiProducts?.withProduct(kindOf(n), n.id) ?? kindOf(n);
@@ -76,6 +88,7 @@
         const t = titles.get(id), say = t?.say || "";
         if (id === OUTAGE) return T("Azure가 알린 장애", "Outage reported by Azure");
         if (t?.title_ko) return T(t.title_ko, t.title_en || t.title_ko);
+        if (/^defender\.assessment\./i.test(id) && window.fdaiRuleProblem) return window.fdaiRuleProblem(id);
         // A rule of Azure itself has no name of our own: its message is used, or its key is read as words.
         if (say && !/\(.*_.*\)|required - /.test(say)) return tr(say);
         if (/^azure-policy\.[0-9a-f-]{30,}$/.test(id)) return T(`Azure 정책 ${id.slice(13, 21)}`, `Azure policy ${id.slice(13, 21)}`);

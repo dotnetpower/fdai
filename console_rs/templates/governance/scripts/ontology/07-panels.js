@@ -50,10 +50,10 @@
               ...(gov.evaluated ? [{ title: T("규칙 점검", "Rule results"), facts: [[T("위반", "Violated"), cnt(bad)], [T("준수", "Met"), cnt(gov.compliant_count)], [T("판단 보류", "Undecided"), cnt(gov.abstained_count)]], list: [] }] : []),
               ...(bad3.items.length ? [{ title: T("위반이 나온 과정", "How the violations came about"), count: cnt(bad3.total), list: bad3.items.map((i) => ({ name: itemName(i), sub: `${grade(i.severity)} · ${actName(i.action)}`, onOpen: () => leaveDrawer(() => openFlow({ follow: i.id })) })) }] : []),
               ...rights,
-              ...(notes.length ? [{ title: T("변경 기록과 알림", "Changes and notices"), count: cnt(notes.length), list: notes.map((l) => l.node).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))).map((x) => ({ name: nameOf(x), sub: hTimestamp(x.updated_at), onOpen: (t) => openRecord(x, t instanceof Element ? t : trigger) })) }] : []),
+              ...(notes.length ? [{ title: T("변경 기록과 알림", "Changes and notices"), count: cnt(notes.length), list: notes.map((l) => l.node).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))).map((x) => ({ name: recordName(x), sub: hTimestamp(x.updated_at), onOpen: (t) => openRecord(x, t instanceof Element ? t : trigger) })) }] : []),
               ...(d.applicable_actions?.length ? [{ title: T("할 수 있는 조치", "Possible actions"), text: T("여기서 실행되지는 않습니다. 안전장치 확인과 담당자 승인이 필요합니다.", "Nothing runs from here. Safeguards and an approval are needed."), list: d.applicable_actions.map((a) => ({ name: hAction(a.action_type) || a.title_ko, sub: T(`위험 ${govRiskKo(a.risk_class)}`, `Risk: ${govRiskKo(a.risk_class)}`) })) }] : []),
               ...(reads.items.length ? [{ title: T("읽은 기록", "Reads"), count: latestOf(reads), list: reads.items.map((x) => ({ name: hTimestamp(x.read_at), sub: readerName(x.source), onOpen: (t) => openRead(x, again(t, trigger)) })) }] : []),
-              { title: T("내보내기", "Export"), node: h("div", "ox-acts", P().button({ label: T("연결 목록 CSV", "Links as CSV"), onClick: () => save("links.csv", csv(links)) }), P().button({ label: T("연결 목록 JSONL", "Links as JSONL"), onClick: () => save("links.jsonl", links.map((l) => JSON.stringify({ direction: l.dir, relation: l.kind, id: l.node.id, name: nameOf(l.node), type: l.node.resource_type })).join("\n")) }), P().button({ label: T("리소스 ID 복사", "Copy the resource ID"), onClick: () => navigator.clipboard.writeText(n.id) })) },
+              { title: T("내보내기", "Export"), node: h("div", "ox-acts", P().button({ label: T("연결 목록 CSV", "Links as CSV"), onClick: () => save("links.csv", csv(links)) }), P().button({ label: T("연결 목록 JSONL", "Links as JSONL"), onClick: () => save("links.jsonl", links.map((l) => JSON.stringify({ direction: l.dir, relation: l.kind, id: l.node.id, name: nameOf(l.node), type: l.node.resource_type })).join("\n")) }), P().button({ label: T("리소스 ID 복사", "Copy the resource ID"), onClick: () => window.fdaiCopyText(n.id, T("리소스 ID", "Resource ID")) })) },
             ],
           };
         };
@@ -81,7 +81,7 @@
 
       function openRecord(n, trigger) {
         openPanel({
-          id: n.id, title: nameOf(n), meta: typeOf(n),
+          id: n.id, title: recordName(n), meta: typeOf(n),
           summary: n.object_type === "Change" ? T(`${hTimestamp(n.updated_at)}에 읽은 변경입니다.`, `A change read on ${hTimestamp(n.updated_at)}.`) : humanizeSchemaTypeKo(n.object_type),
           facts: [[T("시각", "Time"), hTimestamp(n.updated_at)], [T("종류", "Kind"), typeOf(n)], [T("상태", "State"), govStateKo(n.status) || null, T("기록 없음", "Not recorded")]],
           next: null, refs: [[T("기록 ID", "Record ID"), n.id]],

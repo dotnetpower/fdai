@@ -6,6 +6,7 @@
     window.fdaiLabsRuleText = {
       name: opsRuleNameKo,
       reason: opsReasonKo,
+      posture: opsPostureTitleKo,
       policy: (id) => AZURE_POLICY_DEF_KO[String(id || "").toLowerCase()] || "",
     };
 

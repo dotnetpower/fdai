@@ -222,33 +222,27 @@
     // C100-015: Accessible global toast helper with duplicate debounce
     let lastToastMsg = "";
     let lastToastAt = 0;
-    const origToast = typeof window.fdaiToast === "function" ? window.fdaiToast : null;
     window.fdaiToast = function fdaiAccessibleToast(msg) {
-      const text = String(msg || "").trim();
+      const said = String(msg || "").trim();
+      const text = typeof window.fdaiV1I18n?.t === "function" ? window.fdaiV1I18n.t(said) : said;
       if (!text) return;
       const now = Date.now();
       if (text === lastToastMsg && (now - lastToastAt) < 800) return;
       lastToastMsg = text;
       lastToastAt = now;
-      if (origToast) {
-        origToast(text);
-      } else {
-        let el = document.getElementById("fdaiToast");
-        if (!el) {
-          el = document.createElement("div");
-          el.id = "fdaiToast";
-          el.className = "cs-toast";
-          document.body.appendChild(el);
-        }
-        el.textContent = text;
-        el.classList.add("show");
-        window.setTimeout(() => el.classList.remove("show"), 3200);
+      let el = document.getElementById("fdaiToast");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "fdaiToast";
+        document.body.appendChild(el);
       }
-      const toastEl = document.getElementById("fdaiToast");
-      if (toastEl) {
-        toastEl.setAttribute("role", "status");
-        toastEl.setAttribute("aria-live", "polite");
-      }
+      el.className = "fdai-toast";
+      el.setAttribute("role", "status");
+      el.setAttribute("aria-live", "polite");
+      el.textContent = text;
+      el.hidden = false;
+      window.clearTimeout(window.__fdaiToastTimer);
+      window.__fdaiToastTimer = window.setTimeout(() => { el.hidden = true; }, 3200);
     };
 
     // C100-013: FdaiUrlState.copyCanonicalLink() helper
@@ -528,18 +522,20 @@
     // W2-005: Safe clipboard text copy with HTTP fallback
     window.fdaiCopyText = async function fdaiCopyText(text, label) {
       const clean = String(text == null ? "" : text);
+      // A browser may refuse the clipboard, so the older way follows.
+      const written = navigator.clipboard && typeof navigator.clipboard.writeText === "function"
+        ? await navigator.clipboard.writeText(clean).then(() => true, () => false) : false;
       try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-          await navigator.clipboard.writeText(clean);
-        } else {
+        if (!written) {
           const ta = document.createElement("textarea");
           ta.value = clean;
           ta.setAttribute("readonly", "");
           ta.style.cssText = "position:fixed;left:-9999px;top:0";
           document.body.appendChild(ta);
           ta.select();
-          document.execCommand("copy");
+          const done = document.execCommand("copy");
           ta.remove();
+          if (!done) throw new Error("copy refused");
         }
         window.fdaiToast(
           label
@@ -549,6 +545,7 @@
         return true;
       } catch (err) {
         window.__fdaiReportDiag("copy-text", err);
+        window.fdaiToast(tUi("복사하지 못했습니다. 글자를 선택해 직접 복사해 주세요.", "Could not copy. Select the text and copy it yourself."));
         return false;
       }
     };

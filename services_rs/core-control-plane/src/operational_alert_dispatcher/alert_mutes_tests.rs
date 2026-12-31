@@ -205,3 +205,56 @@ fn a_message_names_the_person_and_never_an_account_id() {
         assert_eq!(who_muted(&stored, MailLang::Ko), said);
     }
 }
+
+const UNSAFE_STORE: &str = "cloud_security_posture_drift";
+
+/// Records an exception for the alert about this resource.
+async fn except(db: &TestDatabase, id: &str, alert: &OperationalAlertEvent, from: i64, days: i64) {
+    put(db, &format!("{ALERT_MUTE_KEY_PREFIX}{id}"), &json!({
+        "id": id, "account": "", "account_label": "", "kinds": [], "places": [], "name_start": "",
+        "from": from, "until": from + days * 86_400, "muted_by": "bob@example.com", "ended_at": null,
+        "exception": { "incident": "inc-1", "problems": [{ "alert_id": "before", "kind": alert.alert_kind,
+            "path": alert.resource_id, "title": alert.title, "severity": alert.severity.as_str(), "account": "" }] },
+    }))
+    .await;
+}
+
+fn finding(group_name: &str, severity: AlertSeverity) -> OperationalAlertEvent {
+    OperationalAlertEvent { summary: "a rule is not met".into(), ..event(UNSAFE_STORE, "", group_name, severity) }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn exceptions_keep_back_repeats_share_one_message_and_name_what_is_left() {
+    std::env::set_var("FDAI_ALERT_WEBHOOK_URL", "https://relay.example.com/alerts");
+    with_test_database(|db| async move {
+        let mut pg = PgWireClient::connect(&db.cfg).await.expect("connect");
+        let now = current_unix_secs() as i64;
+        let (one, two) = (finding("rg-shop-a", AlertSeverity::Medium), finding("rg-shop-b", AlertSeverity::Medium));
+        except(&db, "e1", &one, now - 60, 30).await;
+        except(&db, "e2", &two, now - 60, 30).await;
+        for _ in 0..2 {
+            tick_at(&mut pg, now, MailLang::Ko).await.unwrap();
+        }
+        assert_eq!(notices(&db).await, ["alert_mute_started"]);
+        let texts = |kind: &str| format!("SELECT DISTINCT value->'event'->>'summary' FROM state_kv WHERE key LIKE 'runtime:alert-delivery:%' AND value->'event'->>'alert_kind' = '{kind}'");
+        let started = db.query(&texts("alert_mute_started")).await;
+        assert_eq!(started.len(), 1);
+        assert!(started[0][0].contains("2건") && started[0][0].contains("rg-shop-a") && started[0][0].contains("bob@example.com"), "{started:?}");
+
+        assert!(record_security_alert(&mut pg, &one, "").await.is_muted);
+        assert!(!record_security_alert(&mut pg, &finding("rg-shop-a", AlertSeverity::High), "worse").await.is_muted);
+        let other = OperationalAlertEvent { title: "Another rule".into(), ..finding("rg-shop-a", AlertSeverity::Medium) };
+        assert!(!record_security_alert(&mut pg, &other, "other").await.is_muted);
+        assert!(!record_security_alert(&mut pg, &finding("rg-shop-c", AlertSeverity::Medium), "").await.is_muted);
+
+        let end = now + 30 * 86_400;
+        for _ in 0..2 {
+            tick_at(&mut pg, end, MailLang::Ko).await.unwrap();
+        }
+        assert_eq!(notices(&db).await, ["alert_mute_left", "alert_mute_started"]);
+        let left = db.query(&texts("alert_mute_left")).await;
+        assert!(left.len() == 1 && left[0][0].contains("rg-shop-a") && !left[0][0].contains("rg-shop-b"), "{left:?}");
+    })
+    .await;
+}

@@ -1386,12 +1386,13 @@ pub async fn fetch_incidents_filtered_scoped(
     let sub_lookup_sql = "SELECT DISTINCT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) \
                           FROM ontology_resource WHERE object_type = 'Resource' LIMIT 1000";
 
-    let (Ok(res), local_inc_res, local_int_res, scope_res, sub_lookup_res) = tokio::join!(
+    let (Ok(res), local_inc_res, local_int_res, scope_res, sub_lookup_res, exceptions) = tokio::join!(
         db.query_single_readonly(&sql),
         db.query_single_readonly(local_inc_sql),
         db.query_single_readonly(local_int_sql),
         db.query_single_readonly(scope_sql),
         db.query_single_readonly(sub_lookup_sql),
+        super::incident_exceptions::read_exceptions(db),
     ) else {
         return db.not_measured(
             "operations",
@@ -1442,6 +1443,7 @@ pub async fn fetch_incidents_filtered_scoped(
                     "target_status": v.get("target_status").cloned().unwrap_or(Value::Null),
                     "owner": v.get("owner").cloned().unwrap_or(Value::Null),
                     "ttl_days": v.get("ttl_days").cloned().unwrap_or(Value::Null),
+                    "mute_id": super::incident_exceptions::exception_id(&str_field(&v, &["idempotency_key"])),
                     "channel": v.get("channel").cloned().unwrap_or(Value::Null),
                     "delivery": v.get("delivery").cloned().unwrap_or(Value::Null),
                     "queued": v["receipt"]["dispatch_status"] == "queued",
@@ -1523,12 +1525,7 @@ pub async fn fetch_incidents_filtered_scoped(
             let latest_exemption = extra_interventions
                 .iter()
                 .find(|iv| iv.get("action").and_then(Value::as_str) == Some("exempt_ttl"))
-                .map(|iv| json!({
-                    "ttl_days": iv.get("ttl_days").cloned().unwrap_or(json!(30)),
-                    "reason": iv.get("reason").cloned().unwrap_or(Value::Null),
-                    "recorded_at": iv.get("recorded_at").cloned().unwrap_or(Value::Null),
-                    "actor": iv.get("actor").cloned().unwrap_or(Value::Null)
-                }));
+                .map(|iv| super::incident_exceptions::exception_shown(iv, exceptions.as_ref()));
             json!({
                 "correlation_id": corr,
                 "last_seq": cell_i64(row, 1),

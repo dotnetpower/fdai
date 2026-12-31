@@ -60,6 +60,7 @@
       if (ko) return gcTx(opsUnmetPolicyKo(ko), gcEnglish(opsUnmetPolicyKo(ko)) || `${gcKeyWords(id)} not met`);
       return window.fdaiRuleTitle?.(id) || gcTx("운영 규칙 미준수", "Operating rule not met");
     }
+    window.fdaiRuleProblem = gcProblem;
     /** What the check saw. A code without words here is left out, because its rule already says what it is about. */
     function gcFound(reason) {
       const raw = String(reason || "").trim();

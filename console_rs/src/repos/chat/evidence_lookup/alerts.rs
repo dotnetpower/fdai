@@ -260,6 +260,19 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
         _ => format!("{n_open} open, {n_closed} closed"),
     };
     result.lines.push(format!("Complete count by state and severity: {}", counted(&read[0].rows)));
+    let of_state = |state: &str| -> Vec<(String, i64)> {
+        read[0].rows.iter().filter_map(|r| {
+            let severity = cell_str(r, 0).strip_prefix(state)?.strip_prefix(", severity ")?.to_string();
+            Some((severity, cell_i64(r, 1).unwrap_or(0)))
+        }).collect()
+    };
+    let (open_ones, closed_ones) = (of_state("open"), of_state("closed"));
+    result.totals.extend(severity_totals(("열림: ", "open: "), &open_ones));
+    result.totals.extend(severity_totals(("닫힘: ", "closed: "), &closed_ones));
+    if open == closed {
+        let both: Vec<(String, i64)> = open_ones.into_iter().chain(closed_ones).collect();
+        result.lines.extend(severity_totals(("", "Complete count by severity, open and closed together: "), &both).map(|(_, line)| line));
+    }
     // A lookup of a period already says how old its alerts are.
     if period_sql(lookup, SEEN).is_empty() {
         result.lines.extend(age_line(&read[5].rows));

@@ -1128,6 +1128,17 @@
         if (window.fdaiWarRoom) window.fdaiWarRoom.syncCounts();
         window.fdaiPushActivity(tUi("체크리스트 추가", "Checklist Added"), clean, safeHref);
         window.fdaiToast(tUi("운영 체크리스트에 항목을 추가했습니다.", "Added item to Runbook Checklist."));
+        // The list opens nowhere on the page itself, so the message leads to it.
+        const toast = document.getElementById("fdaiToast");
+        if (toast && (!chkBd || chkBd.hidden)) {
+          const show = document.createElement("button");
+          show.type = "button";
+          show.className = "cs-btn cs-btn-sm";
+          show.style.cssText = "margin-left:12px;pointer-events:auto";
+          show.textContent = tUi("목록 보기", "Show list");
+          show.addEventListener("click", () => { if (!chkBd || chkBd.hidden) window.fdaiRunbookChecklist.openModal(); });
+          toast.append(show);
+        }
         return entry;
       },
       toggle(id) {
@@ -1163,7 +1174,7 @@
           head.className = "fdai-kbd-head";
           const h3 = document.createElement("h3");
           h3.id = "fdaiChkTitle";
-          h3.textContent = tUi("운영 체크리스트 (Runbook Checklist)", "Runbook Checklist");
+          h3.textContent = tUi("운영 체크리스트", "Runbook Checklist");
           const sum = document.createElement("span");
           sum.id = "fdaiChecklistSummary";
           sum.className = "fdai-activity-meta";

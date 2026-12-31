@@ -26,6 +26,15 @@
       };
     }
 
+    /** The exception that is in effect, until when, and the way to end it. */
+    function exceptionNow(cur, btn, onEnd) {
+      const line = incExceptionLine(cur);
+      if (!line) return null;
+      const ex = cur.exemption;
+      return domEl("div", { className: "inc-field is-exception", id: "incExceptionNow" }, domEl("span", { text: line }), domEl("p", { className: "inc-note", text: incExceptionAlerts(ex) }),
+        ex.mute_id ? btn("incExceptionEndBtn", opsTx("예외 끝내기", "End the exception"), { risk: "write", onClick: (ev) => onEnd(ev?.currentTarget) }) : null);
+    }
+
     /** Draws the chosen incident: what happened, what to do, how to fix it, and its record. */
     function renderIncidentCase(cur, bodyEl) {
       const parts = window.FdaiParts;
@@ -201,7 +210,8 @@
         domEl("p", { className: "inc-note", text: opsTx("여기서 바꾼 내용은 기록으로 남습니다. Azure 리소스는 바뀌지 않습니다.", "Changes here are kept as a record. They do not touch any Azure resource.") }),
         field(opsTx("상태", "State"), select("incTriageStatusSel", opsTx("장애 상태 선택", "State of the incident"), Object.entries(INC_STATES).map(([k, words]) => [k, opsTx(...words)]), stateNow), btn("incApplyStatusBtn", opsTx("상태 바꾸기", "Change the state"), { risk: "write" })),
         field(opsTx("담당자", "Owner"), domEl("input", { type: "text", className: "cs-input", id: "incOwnerInput", attrs: { value: cur.owner || "", placeholder: opsTx("이름 또는 이메일", "Name or email"), maxlength: "120", "data-person-search": "label" } }), btn("incAssignOwnerBtn", opsTx("담당자 정하기", "Set the owner"), { risk: "write" })),
-        field(opsTx("예외로 두기", "Exception"), select("incExemptDaysSel", opsTx("예외 유효 기간", "Length of the exception"), ["7", "14", "30", "90"].map((d) => [d, opsTx(`${d}일`, `${d} days`)]), "30"), btn("incExemptTtlBtn", opsTx("예외 기록", "Record the exception"), { risk: "write" })),
+        field(opsTx("예외 기간", "Exception"), select("incExemptDaysSel", opsTx("예외 유효 기간", "Length of the exception"), ["7", "14", "30", "90"].map((d) => [d, opsTx(`${d}일`, `${d} days`)]), "30"), btn("incExemptTtlBtn", cur.exemption ? opsTx("기간 바꾸기", "Change the length") : opsTx("예외로 두기", "Make an exception"), { risk: "write" })),
+        exceptionNow(cur, btn, endException),
         domEl("div", { className: "inc-field" }, domEl("span", { text: opsTx("보고서 공유", "Share the report") }),
           btn("incEscalateSlackBtn", "Slack", { risk: "write", hint: opsTx("보고서를 복사하고 Slack에 알렸다고 기록합니다.", "Copies the report and records that Slack was told."), onClick: (ev) => runEscalate("slack", ev?.currentTarget) }),
           btn("incEscalateTeamsBtn", "Teams", { risk: "write", hint: opsTx("보고서를 복사하고 Teams에 알렸다고 기록합니다.", "Copies the report and records that Teams was told."), onClick: (ev) => runEscalate("teams", ev?.currentTarget) })));
@@ -270,6 +280,18 @@
         }
       }
 
+      async function endException(node) {
+        const ex = cur.exemption;
+        if (!await confirmOpsAction({ button: node, target: `${cur.id} · ${cur.title}`, impact: opsTx("예외를 지금 끝내고 이 문제의 알림을 다시 보냅니다.", "Ends the exception now. Alerts about this problem are sent again."), snapshot: () => JSON.stringify([cur.id, ex.mute_id]) })) return;
+        node.disabled = true;
+        const done = await aqMuteSend(`${AQ_MUTES_URL}/end`, { id: ex.mute_id });
+        node.disabled = false;
+        if (!done) return;
+        showToast(opsTx("예외를 끝냈습니다. 이 문제의 알림을 다시 보냅니다.", "The exception is over. Alerts about this problem are sent again."));
+        aqMutesRead = false;
+        await reload();
+      }
+
       const submitGovernedTriage = async (payload, node, say) => {
         if (node) node.disabled = true;
         try {
@@ -281,7 +303,7 @@
           if (res.data.dispatch_status === "queued") say = opsTx("설정된 알림 채널로 보내고 있습니다. 결과는 시간순 기록에 남습니다.", "It is being sent to the alert channels that are set up. The record below shows the result.");
           showToast(res.data.dispatch_status === "no_consumer"
             ? opsTx("요청을 기록만 했습니다. 이 요청을 처리하는 기능이 아직 없어 바뀌는 것은 없습니다.", "The request is only recorded. Nothing handles it yet, so nothing changes.")
-            : say);
+            : typeof say === "function" ? say(res.data) : say);
           await reload();
           return true;
         } catch (_err) {
@@ -318,8 +340,8 @@
       on("incExemptTtlBtn", async (node) => {
         const ttlDays = Number(document.getElementById("incExemptDaysSel")?.value || 30);
         const reason = `운영자 검토 결과 ${ttlDays}일간 기한부 예외(오탐·의도된 구성)로 분류합니다.`;
-        if (!await confirmOpsAction({ button: node, target: `${cur.id} · ${cur.title}`, impact: opsTx(`${ttlDays}일 동안 예외로 기록합니다. 기간이 끝나면 다시 검사합니다.`, `Records an exception for ${ttlDays} days. After that it is checked again.`), snapshot: () => JSON.stringify([cur.id, ttlDays]) })) return;
-        await submitGovernedTriage({ action: "exempt_ttl", ttl_days: ttlDays, reason }, node, opsTx(`${ttlDays}일 예외를 기록했습니다. 탐지와 알림은 그대로 계속됩니다.`, `The exception for ${ttlDays} days is recorded. Detection and alerts go on as before.`));
+        if (!await confirmOpsAction({ button: node, target: `${cur.id} · ${cur.title}`, impact: opsTx(`${ttlDays}일 동안 이 문제의 알림을 보내지 않습니다. 탐지와 기록은 계속하고, 더 심각해지거나 다른 문제가 생기면 알립니다. 긴급하거나 운영 태그가 있는 리소스의 알림은 계속 보냅니다.`, `Alerts about this problem are not sent for ${ttlDays} days. Detection and records go on, and a worse or another problem is still told. Critical alerts and those about production are still sent.`), snapshot: () => JSON.stringify([cur.id, ttlDays]) })) return;
+        await submitGovernedTriage({ action: "exempt_ttl", ttl_days: ttlDays, reason }, node, (answer) => incExceptionSaid(answer?.alerts));
       });
       on("incCreateHilBtn", async (node) => {
         const action = document.getElementById("incAskSelect")?.value || "";

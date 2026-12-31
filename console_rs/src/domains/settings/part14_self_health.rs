@@ -218,8 +218,18 @@ pub(super) async fn scopes(db: &DbHandle) -> Option<(Vec<Scope>, u64)> {
 }
 
 async fn jobs(db: &DbHandle, now: u64) -> Option<Vec<Job>> {
-    let (found, _) = fetch_regular_jobs(db).await;
-    Some(found.as_array()?.iter().map(|job| job_of(job, now)).collect())
+    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let ((found, _), lists) = tokio::join!(fetch_regular_jobs(db), crate::repos::governance::load_live_cve_sync_history(db, &root));
+    let list = lists.first().map(|run| list_job(run, now));
+    Some(found.as_array()?.iter().map(|job| job_of(job, now)).chain(list).collect())
+}
+
+/// The vulnerability list is received by a job of its own record, and the screen of the regular jobs
+/// counts it too. It has no fixed interval, so it can fail but not be late.
+fn list_job(run: &Value, now: u64) -> Job {
+    let mut job = job_of(&json!({"id": "cve-feed-sync", "last_run": run["completed_at"]}), now);
+    job.failed = !matches!(run["status"].as_str(), Some("synced" | "partial"));
+    job
 }
 
 fn job_of(job: &Value, now: u64) -> Job {

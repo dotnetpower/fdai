@@ -313,19 +313,23 @@
       const kinds = aqList(m.kinds);
       const isLate = isOn && !m.told_at && Date.now() - Number(m.from) * 1000 > AQ_MUTE_LATE_MS;
       const ended = Math.min(Number(m.ended_at || m.until), Number(m.until));
+      const problems = aqList(m.exception?.problems);
       return domEl("div", { className: "aqm-off", attrs: { "data-aq-mute-id": m.id } },
         domEl("div", null,
-          domEl("strong", { text: m.by === "system" ? aqKindName(kinds[0]) : opsTx(`${m.account_label} 계정의 작업`, `Work of ${m.account_label}`) }),
+          domEl("strong", { text: problems.length ? opsTx(`장애 예외 · ${aqKindName(problems[0].kind)}`, `Incident exception · ${aqKindName(problems[0].kind)}`) : m.by === "system" ? aqKindName(kinds[0]) : opsTx(`${m.account_label} 계정의 작업`, `Work of ${m.account_label}`) }),
           isLate ? domEl("p", { className: "aqm-late" }, window.FdaiParts.badge(opsTx("적용 확인 안 됨", "Not confirmed"), "sre"), domEl("span", { text: opsTx("탐지 서비스(Core)가 이 설정을 아직 읽지 않아 알림이 계속 올 수 있습니다. Core가 콘솔과 같은 버전인지 확인하세요.", "The detection service (Core) has not read this yet, so messages may still come. Check that Core has the version of the Console.") })) : null,
           domEl("div", { className: "aqm-facts" },
-          line(opsTx("어디서", "Where"), m.name_start ? aqPlace(AQ_PLACE.group, opsTx(`이름이 ${m.name_start}로 시작하는 곳`, `Names that start with ${m.name_start}`))
+          problems.length ? line(opsTx("무엇을", "What"), ...problems.slice(0, 5).map((p) => domEl("div", { text: p.title })), problems.length > 5 ? domEl("div", { text: opsTx(`외 ${problems.length - 5}건`, `and ${problems.length - 5} more`) }) : null) : null,
+          problems.length ? line(opsTx("어디서", "Where"), ...Array.from(new Set(problems.map((p) => p.path))).slice(0, 5).map((path) => window.FdaiParts.resource({ name: path.split("/").pop(), icon: iconForResourceType(path), ref: path }))) : null,
+          problems.length && m.exception.incident ? line(opsTx("장애", "Incident"), window.FdaiParts.link(opsTx("장애 보기", "Open the incident"), buildPanelItemUrl("incidents", m.exception.incident))) : null,
+          problems.length ? null : line(opsTx("어디서", "Where"), m.name_start ? aqPlace(AQ_PLACE.group, opsTx(`이름이 ${m.name_start}로 시작하는 곳`, `Names that start with ${m.name_start}`))
             : places.length === 1 ? places[0] : aqFold(null, "", opsTx(`${places.length.toLocaleString()}곳`, `${places.length.toLocaleString()} places`), places.map((p) => domEl("li", null, p)))),
           isOn ? line(opsTx("언제까지", "Until"), when(m.until)) : line(opsTx("꺼 둔 때", "Muted"), `${when(m.from)} ~ ${when(ended)}`),
           line(opsTx("끈 사람", "Muted by"), aqMutePerson(m, "muted_by")),
           !isOn && m.ended_by ? line(opsTx("다시 켠 사람", "Ended by"), aqMutePerson(m, "ended_by")) : null,
           line(opsTx("기록된 알림", "Recorded"), aqItems(Number(m.recorded) || 0)),
           !isOn && Number(m.left) ? line(opsTx("끝날 때 남은 문제", "Left at the end"), aqItems(Number(m.left))) : null),
-          kinds.length > 1 || m.by !== "system" ? aqFold(null, "", opsTx(`끈 알림 ${kinds.length}종류`, `${kinds.length} ${kinds.length === 1 ? "kind" : "kinds"} muted`), kinds.map((k) => domEl("li", { text: aqKindName(k) }))) : null),
+          !problems.length && (kinds.length > 1 || m.by !== "system") ? aqFold(null, "", opsTx(`끈 알림 ${kinds.length}종류`, `${kinds.length} ${kinds.length === 1 ? "kind" : "kinds"} muted`), kinds.map((k) => domEl("li", { text: aqKindName(k) }))) : null),
         isOn ? domEl("div", { className: "aqw-btns" }, aqWorkButton(opsTx("다시 켜기", "Turn on again"), "normal", { "data-aq-unmute": m.id }, (ev) => endAlertMute(m.id, ev.currentTarget))) : null);
     }
 

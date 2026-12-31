@@ -205,6 +205,9 @@ pub(super) async fn run_worker(cfg: PgConnectionConfig) {
         if let Err(code) = super::alert_mutes::tick(&mut pg).await {
             eprintln!("{code}");
         }
+        if let Err(code) = super::unanswered_alerts::tick(&mut pg).await {
+            eprintln!("unanswered_alerts: {code}");
+        }
         let settings = graph_mail::load_mail_settings().await;
         let send = |url: String, payload: Value| async move { send_to_target(&url, &payload).await };
         match run(&mut pg, &settings, current_unix_secs(), send).await {

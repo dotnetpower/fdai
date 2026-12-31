@@ -395,6 +395,23 @@ it, and Core checks each message again before it sends it. A mute is one `runtim
 after its end. An older Core ignores these records and sends every message; the screen says so when Core has
 not confirmed a mute.
 
+#### The exception of an incident
+
+A person can accept the problem of one incident for 1 to 365 days. From then on FDAI doesn't send alerts about it.
+The exception uses the same records, checks, and messages as a mute, with these differences:
+
+| Rule | Behavior |
+|------|----------|
+| What | The same alert again: the same kind, resource, title, and account as the alerts of this incident. |
+| Still sent | The same problem with a higher severity, every other problem of the resource, critical alerts, kinds that must be told, and resources in a group tagged as production. |
+| Changing numbers | Some titles contain a measured value. When that value changes, the title differs and the alert is sent. |
+| Not backward | Exceptions that were recorded before this behavior existed remain records only. |
+| End | The incident and the list of muted alerts show the end and offer to end it earlier. A new exception for the same incident replaces the earlier one. |
+| Messages | Exceptions that start or end together share one message. The message at the end names the problems that are still open. |
+
+When the exception can't mute anything, the screen says why. The code is in `incident_exceptions.rs` of the Console
+and `alert_exceptions.rs` of Core. A Core from before this change sends every alert.
+
 #### What a mute changed, and what could help next
 
 The alert screen compares each mute with the seven days before it: alerts a day inside its range, alerts a day

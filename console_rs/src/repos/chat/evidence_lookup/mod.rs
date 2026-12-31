@@ -18,6 +18,7 @@ mod jobs;
 mod notes;
 mod operations;
 mod properties;
+mod rule_names;
 mod vulnerabilities;
 pub mod waf;
 
@@ -75,6 +76,8 @@ pub struct LookupResult {
     pub total: Option<i64>,
     /// The period lies before the first record, so nothing can be said about it. This is no zero.
     pub before_records: bool,
+    /// Nothing has the name that was asked for, so there is no count. This is neither zero nor a failure.
+    pub name_not_found: bool,
     pub listed: usize,
     /// Entries that earlier answers already showed, so they are not listed again.
     pub skipped: i64,
@@ -92,6 +95,8 @@ pub struct LookupResult {
     pub cause_recorded: bool,
     /// Counts per group, largest first, for the bars under the answer.
     pub groups: Vec<(String, i64)>,
+    /// The totals in words, Korean and English, for the turn in which no model writes about the records.
+    pub totals: Vec<(String, String)>,
     /// Links that were followed, for the relationship drawing.
     pub links: Vec<GraphEdgeInput>,
     pub change_buckets: Vec<ChangeBucket>,
@@ -102,6 +107,18 @@ pub struct LookupResult {
     /// The FDAI agent that wrote these records, when they are the records of one agent.
     pub agent: &'static str,
     pub unnamed: UnnamedActs,
+}
+
+/// The counts of each severity as one line, worst first. Rows with the same severity are added up.
+pub(super) fn severity_totals(before: (&str, &str), rows: &[(String, i64)]) -> Option<(String, String)> {
+    const NAMES: [(&str, &str); 4] = [("critical", "치명적"), ("high", "높음"), ("medium", "보통"), ("low", "낮음")];
+    let of = |key: &str| rows.iter().filter(|(name, _)| name == key).map(|(_, n)| n).sum::<i64>();
+    let known: Vec<(&str, &str, i64)> = NAMES.iter().map(|(en, ko)| (*ko, *en, of(en))).filter(|(_, _, n)| *n > 0).collect();
+    let rest = rows.iter().map(|(_, n)| n).sum::<i64>() - known.iter().map(|(_, _, n)| n).sum::<i64>();
+    let rest = (rest > 0).then_some(("기타", "other", rest));
+    let known: Vec<_> = known.into_iter().chain(rest).collect();
+    let words = |english: bool| known.iter().map(|(ko, en, n)| format!("{} {n}", if english { en } else { ko })).collect::<Vec<_>>().join(", ");
+    (!known.is_empty()).then(|| (format!("{}{}", before.0, words(false)), format!("{}{}", before.1, words(true))))
 }
 
 impl LookupResult {
@@ -141,6 +158,7 @@ impl LookupResult {
     pub fn evidence(&self, budget: usize) -> String {
         let count = match self.total {
             None if self.before_records => String::from("total=unknown (nothing was recorded yet in this period)"),
+            None if self.name_not_found => String::from("no count (nothing has this name)"),
             None => String::from("total=unknown (read failed)"),
             Some(total) if self.skipped > 0 => {
                 let listed = i64::try_from(self.listed).unwrap_or(0);
@@ -630,7 +648,7 @@ fn now_kst() -> String {
 }
 
 /// Year, month and day of a count of days since 1970-01-01.
-fn civil_date(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_date(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -679,7 +697,7 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
         "document" => governance::documents(db, lookup).await,
         _ => return None,
     };
-    if result.total.is_none() && !result.before_records {
+    if result.total.is_none() && !result.before_records && !result.name_not_found {
         eprintln!("chat evidence: the {} lookup could not be read", lookup.source);
     }
     if !lookup.unmatched.is_empty() {

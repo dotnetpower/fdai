@@ -887,7 +887,7 @@
           [opsTx("찾은 방법", "Found by"), cur.origin === "운영자 수동 등록" ? opsTx("사람이 직접 등록", "Registered by a person") : cur.ruleLabelKo ? opsTx(cur.ruleLabelKo, opsEnOf(cur.ruleLabelKo)) : opsTx("자동 감지", "Automatic detection")],
           [opsTx("담당자", "Owner"), cur.owner, opsTx("아직 정하지 않았습니다", "nobody is named yet")],
           cur.agents?.length ? [opsTx("맡은 에이전트", "Agent in charge"), [...new Set(cur.agents.map(hActor))].map((name) => opsTx(name, opsEnOf(name))).join(", ")] : null,
-          cur.exemption ? [opsTx("예외", "Exception"), opsTx(`${cur.exemption.ttl_days || 30}일`, `${cur.exemption.ttl_days || 30} days`)] : null,
+          cur.exemption && incExceptionLine(cur) ? [opsTx("예외", "Exception"), `${incExceptionLine(cur).replace(/^(예외|Exception) /, "")}. ${incExceptionAlerts(cur.exemption)}`] : null,
         ].filter(Boolean),
         sections: cause ? [{ title: opsTx("원인", "Cause"), text: cause }] : [],
         next: { text: steps[0], steps, links: links || [] },

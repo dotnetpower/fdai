@@ -1784,6 +1784,7 @@
     // Without a record there is nothing that the answer was checked against.
     if (mode === "no_records" || mode === "ungrounded_general" || (measured === false && mode === "observed_fact" && insight.verification_status === "unverified"))
       return t("확인된 기록 없음", "No confirmed records");
+    if (insight.verification_status === "partial_records") return t("일부 기록만 봄", "Only a part of the records was read");
     const basis = {
       observed_fact: t("기록으로 확인", "From the records"),
       verified_absence: t("해당 기록 없음을 확인", "No such record found"),

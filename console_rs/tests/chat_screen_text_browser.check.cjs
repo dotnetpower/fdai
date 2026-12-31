@@ -17,12 +17,14 @@ const PAGE = `<main>
   <table><tr><td>vm-a</td><td>open</td></tr></table>
 </main>
 <div id="fdaiDrawerBackdrop"><aside id="fdaiDrawerPanel">
+  <button class="cs-btn cs-pin-btn">Pin</button>
   <section><h2>Drift of app-a</h2><p>Seen <b>13</b> times<script>secret()</script></p></section>
   <dl><dt>State</dt><dd>open</dd></dl>
   <button><b>vm-b</b><span>rg-b</span></button>
   <details><summary>Record</summary><p>caller-x</p></details>
   <input value="typed-secret"><p hidden>not shown</p>
   <section><button id="ask">Ask in chat</button></section>
+  <div class="drawer-foot"><button id="fdaiDrawerAskChat">Ask about this item</button><button id="fdaiDrawerDismiss">Close</button></div>
 </aside></div>
 <div id="fdaiChatSidebar"><aside><button id="send">Send</button> earlier answer</aside></div>`;
 

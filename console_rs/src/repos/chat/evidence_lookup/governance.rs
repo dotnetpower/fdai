@@ -3,10 +3,66 @@
 
 //! Rule violations, cost and documents.
 
+use super::rule_names::{self, Named};
 use super::*;
 use crate::repos::overview::VULNERABLE_SQL;
 
+/// Puts rule IDs in the place of rule names. The second list holds what no rule is called, each with names
+/// that come close. `None` when the rules could not be read.
+async fn with_rule_ids(db: &DbHandle, lookup: &EvidenceLookup) -> Option<(EvidenceLookup, Vec<(String, Vec<String>)>)> {
+    // The plan can put the name of a rule into the search words instead.
+    let words = Some(lookup.text.trim()).filter(|text| lookup.names.is_empty() && !text.is_empty());
+    if lookup.names.iter().map(String::as_str).chain(words).all(|name| rule_names::find(name, &[]) == Named::NoRuleName) {
+        return Some((lookup.clone(), Vec::new()));
+    }
+    let read = db
+        .query_single_readonly(
+            "SELECT DISTINCT ON (rule_id) rule_id, COALESCE(details->>'observation', '') FROM ontology_finding ORDER BY rule_id, detected_at DESC",
+        )
+        .await
+        .ok()?;
+    let stored: Vec<(String, String)> = read.rows.iter().map(|r| (cell_str(r, 0), cell_str(r, 1))).collect();
+    let (mut names, mut unknown) = (Vec::new(), Vec::new());
+    for name in &lookup.names {
+        match rule_names::find(name, &stored) {
+            Named::NoRuleName => names.push(name.clone()),
+            Named::Rules(ids) => names.extend(ids),
+            Named::Unknown(near) => unknown.push((name.clone(), near)),
+        }
+    }
+    // Search words can also be a subject, such as "network", so they never turn into "not found".
+    if let Some(Named::Rules(ids)) = words.map(|text| rule_names::find(text, &stored)) {
+        names = ids;
+    }
+    Some((EvidenceLookup { names, ..lookup.clone() }, unknown))
+}
+
+/// A name that no rule has says nothing about violations, so it must never read as zero.
+fn unknown_rule_line(name: &str, near: &[String]) -> String {
+    let near = if near.is_empty() {
+        String::from("No rule has a similar name. Point to the operating rules screen, which can search them.")
+    } else {
+        format!("Rules with a similar name: {}. Offer these names.", near.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "))
+    };
+    format!("NO RULE IS CALLED \"{name}\". This is not zero violations: say that no rule with this name was found. {near}")
+}
+
 pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let asked = lookup;
+    let Some((lookup, unknown)) = with_rule_ids(db, asked).await else {
+        return LookupResult::new(asked, "rule findings").failed();
+    };
+    let lookup = &lookup;
+    let unknown_lines: Vec<String> = unknown.iter().map(|(name, near)| unknown_rule_line(name, near)).collect();
+    if lookup.names.is_empty() && !unknown.is_empty() {
+        let mut result = LookupResult::new(asked, format!("rules called {}", asked.names.join(", ")));
+        result.name_not_found = true;
+        result.lines = unknown_lines;
+        for name in unknown.iter().flat_map(|(name, near)| near.iter().chain([name])) {
+            result.identifier(name);
+        }
+        return result;
+    }
     let mut parts = lookup.names.clone();
     parts.extend(target_filter_text(lookup));
     let scope = if parts.is_empty() { String::from("the whole estate") } else { parts.join(", ") };
@@ -15,6 +71,7 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
         lookup,
         format!("{} rule findings of {scope} | {}", if closed { "resolved" } else { "open" }, period_text(lookup)),
     );
+    result.lines.extend(unknown_lines);
     let mut condition = format!(
         "f.state {} 'resolved'{}",
         if closed { "=" } else { "<>" },
@@ -37,7 +94,7 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
     let order = "CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END";
     let sqls = [
         format!("SELECT f.severity, count(*), count(DISTINCT f.resource_ref) FROM ontology_finding f WHERE {condition} GROUP BY 1 ORDER BY min({order})"),
-        format!("SELECT f.rule_id, f.severity, count(*), COALESCE(max(f.details->>'reason'), ''), \
+        format!("SELECT f.rule_id, f.severity, count(*), COALESCE(max(f.details->>'reason'), max(f.details->>'observation'), ''), \
                  array_to_string((array_agg(DISTINCT f.resource_ref))[1:200], chr(10)), sum(count(*)) OVER ()::bigint, \
                  to_char(max(f.detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), count(DISTINCT f.resource_ref) \
                  FROM ontology_finding f WHERE {condition} GROUP BY 1, 2 ORDER BY min({order}), 3 DESC, 1 LIMIT 40"),
@@ -69,6 +126,8 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
         }
         return result;
     }
+    let severities: Vec<(String, i64)> = read[0].rows.iter().map(|r| (cell_str(r, 0), cell_i64(r, 1).unwrap_or(0))).collect();
+    result.totals.extend(severity_totals(("", ""), &severities));
     result.lines.push(format!(
         "Complete count by severity: {}",
         read[0].rows.iter().map(|r| format!("{} {} on {} resources", cell_str(r, 0), cell_i64(r, 1).unwrap_or(0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
@@ -101,9 +160,16 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
         let labels = distinct_resource_labels(&resources);
         let affected = usize::try_from(cell_i64(r, 7).unwrap_or(0)).unwrap_or(0);
         let shown = labels.iter().take(12).cloned().collect::<Vec<_>>().join(", ");
+        let id = cell_str(r, 0);
+        let names = rule_names::names_of(&id, &cell_str(r, 3));
+        let called = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" (called {} on the screens; use that name)", names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(" or "))
+        };
         result.lines.push(format!(
-            "- {} | {} | {count} findings | {} | {shown}{}",
-            cell_str(r, 0), cell_str(r, 1), cell_str(r, 3),
+            "- {id}{called} | {} | {count} findings | {} | {shown}{}",
+            cell_str(r, 1), cell_str(r, 3),
             if affected > 12 { format!(" and {} more", affected - 12) } else { String::new() }
         ));
         result.identifier(&cell_str(r, 0));
@@ -207,6 +273,8 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     for r in &read[0].rows {
         result.lines.push(format!("Total {} {} for the {} days that have data ({} to {}). The newest two days can still rise.",
             cell_str(r, 1), cell_str(r, 0), cell_i64(r, 2).unwrap_or(0), cell_str(r, 3), cell_str(r, 4)));
+        let (sum, days) = (format!("{} {}", cell_str(r, 1), cell_str(r, 0)), format!("{} ~ {}", cell_str(r, 3), cell_str(r, 4)));
+        result.totals.push((format!("합계 {sum} ({days}). 최근 이틀 비용은 더 늘 수 있습니다"), format!("total {sum} ({days}). The newest two days can still rise")));
     }
     result.lines.push(String::from("By service, highest first:"));
     for r in &read[1].rows {
@@ -311,6 +379,43 @@ mod tests {
     fn a_section_names_the_searched_words_it_lacks() {
         assert_eq!(missing_words(&["failover", "runbook"], "01"), " | does NOT mention: failover");
         assert!(missing_words(&["runbook"], "1").is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn violations_are_found_by_the_rule_name_and_an_unknown_name_is_no_zero() {
+        let graph = TestGraph::create("chat_rule_names", &[], &[]).await;
+        graph
+            .run(
+                "ALTER TABLE ontology_finding ADD COLUMN details jsonb, ADD COLUMN resolved_at timestamptz; \
+                 INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) \
+                 SELECT r, 'resource:rg-shop/st' || i, 'medium', 'open', jsonb_build_object('observation', o), now() \
+                 FROM (VALUES (1, 'defender.assessment.storage-accounts-should-restrict-network-access', 'Storage accounts should restrict network access'), \
+                              (2, 'azure-policy.00000000-0000-0000-0000-000000000001', 'Azure Policy NonCompliant: Widgets should rotate their keys')) v(i, r, o)",
+            )
+            .await;
+        let of = |names: &[&str]| EvidenceLookup {
+            source: String::from("finding"),
+            names: names.iter().map(ToString::to_string).collect(),
+            ..EvidenceLookup::default()
+        };
+        let korean = findings(&graph.db, &of(&["스토리지 계정 네트워크 접근 제한 없음"])).await;
+        let of_azure = findings(&graph.db, &of(&["Widgets should rotate their keys"])).await;
+        let unknown = findings(&graph.db, &of(&["스토리지 네트워크 차단 정책"])).await;
+        let mixed = findings(&graph.db, &of(&["Widgets should rotate their keys", "없는 규칙 이름"])).await;
+        let words = |text: &str| EvidenceLookup { text: text.to_string(), ..of(&[]) };
+        let in_words = findings(&graph.db, &words("스토리지 계정 네트워크 접근 제한 없음")).await;
+        let subject = findings(&graph.db, &words("네트워크 보안")).await;
+        let clean = findings(&graph.db, &of(&["Key Vault 영구 삭제 보호 기준"])).await;
+        graph.remove().await;
+
+        assert_eq!((korean.total, of_azure.total), (Some(1), Some(1)), "{:?} {:?}", korean.lines, of_azure.lines);
+        assert!(korean.lines.iter().any(|l| l.contains("called \"스토리지 계정 네트워크 접근 제한 없음\"")), "{:?}", korean.lines);
+        assert_eq!((unknown.total, unknown.name_not_found), (None, true), "{:?}", unknown.lines);
+        assert!(unknown.lines[0].contains("not zero violations") && unknown.lines[0].contains("스토리지 계정 네트워크 접근 제한 없음"), "{:?}", unknown.lines);
+        assert!(mixed.total == Some(1) && mixed.lines[0].contains("없는 규칙 이름"), "{:?}", mixed.lines);
+        assert_eq!((in_words.total, subject.total), (Some(1), Some(2)), "a subject keeps every rule");
+        assert_eq!((clean.total, clean.name_not_found), (Some(0), false), "a known rule without violations is a real zero");
     }
 
     #[tokio::test]
