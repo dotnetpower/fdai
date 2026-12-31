@@ -264,6 +264,63 @@ struct Known {
     /// The latest write since then, while it counts as a repetition. It is judged after all when a write
     /// that came in between arrives late.
     unchanged: Option<Box<MandatoryArmEvent>>,
+    /// What was set before, in time order, while a part of the past is still to be read.
+    past: Vec<Before>,
+}
+
+/// Settings that a later write replaced.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "fdai_http_runtime::serde", default)]
+struct Before {
+    since_ms: i64,
+    settings: BTreeMap<String, String>,
+}
+
+/// More changes of one resource than this are not remembered while the past is read.
+const MAX_PAST: usize = 50;
+
+impl Known {
+    /// What was set at `at_ms`, or `None` when that is not known.
+    fn settings_at(&self, at_ms: i64) -> Option<&BTreeMap<String, String>> {
+        if at_ms > self.changed_ms {
+            return Some(&self.settings);
+        }
+        self.past.iter().rev().find(|before| before.since_ms <= at_ms).map(|before| &before.settings)
+    }
+
+    /// Takes `later`, the newest write, back as a repetition when the write before it set the same.
+    fn repeats_after_all(&mut self, later: &MandatoryArmEvent) -> bool {
+        let settings = settings_of(later);
+        let is_repeated = self.at_ms == later.timestamp_ms
+            && self.changed_ms == self.at_ms
+            && self.past.last().is_some_and(|before| !before.settings.is_empty() && leaves_as_is(&before.settings, &settings));
+        if let Some(before) = self.past.pop_if(|_| is_repeated) {
+            let mut later = later.clone();
+            later.request_scalars.remove(REQ_ALSO_CHANGED_BY);
+            later.request_scalars.insert(String::from(REQ_SETTINGS_UNCHANGED), String::from("true"));
+            self.changed_ms = before.since_ms;
+            self.unchanged = Some(Box::new(later));
+        }
+        is_repeated
+    }
+
+    fn remember(&mut self, since_ms: i64, settings: BTreeMap<String, String>) {
+        let at = self.past.partition_point(|before| before.since_ms <= since_ms);
+        self.past.insert(at, Before { since_ms, settings });
+        if self.past.len() > MAX_PAST {
+            self.past.remove(0);
+        }
+    }
+}
+
+/// Whether a write with `settings` left everything as it was.
+fn leaves_as_is(before: &BTreeMap<String, String>, settings: &BTreeMap<String, String>) -> bool {
+    settings.iter().all(|(name, value)| before.get(name) == Some(value))
+}
+
+/// Whether both writes set the same thing to something else.
+fn contradicts(later: &BTreeMap<String, String>, settings: &BTreeMap<String, String>) -> bool {
+    settings.iter().any(|(name, value)| later.get(name).is_some_and(|other| other != value))
 }
 
 /// Azure can record a write hours after a later one.
@@ -289,11 +346,15 @@ impl KnownSettings {
     ///
     /// Returns earlier writes that counted as repetitions until a late record showed that they were none.
     /// They were never alerted, so judging them now repeats nothing.
+    ///
+    /// While a part of the past is missing, up to the read that brings the last of it, a late write is compared with what was set at its own
+    /// time, so what later writes replaced is kept.
     #[must_use]
     pub(crate) fn mark_repeats(
         &mut self,
         events: &mut [MandatoryArmEvent],
         snapshots: &BTreeMap<String, ArgSecuritySnapshot>,
+        is_past_missing: bool,
     ) -> Vec<MandatoryArmEvent> {
         let mut judge_again = Vec::new();
         let mut order: Vec<usize> = (0..events.len()).collect();
@@ -313,26 +374,40 @@ impl KnownSettings {
             let known = self.by_write.get(&key);
             // A record that arrives late says nothing about what came after it.
             if known.is_some_and(|k| k.at_ms > ev.timestamp_ms) {
+                let Some(k) = self.by_write.get_mut(&key) else { continue };
+                let before = k.settings_at(ev.timestamp_ms).cloned();
+                if !is_replaced && !ev.is_new_resource && before.as_ref().is_some_and(|b| !b.is_empty() && leaves_as_is(b, &settings)) {
+                    ev.request_scalars.insert(String::from(REQ_SETTINGS_UNCHANGED), String::from("true"));
+                    continue;
+                }
                 // But when the later write set the same as before this one, it has changed it back.
-                let is_between = is_replacing_write(&ev.operation)
-                    && known.is_some_and(|k| {
-                        ev.timestamp_ms > k.changed_ms
-                            && (is_replaced || settings.iter().any(|(name, value)| k.settings.get(name) != Some(value)))
-                    });
-                if let Some(k) = self.by_write.get_mut(&key).filter(|_| is_between) {
-                    if let Some(mut later) = k.unchanged.take() {
-                        k.changed_ms = k.at_ms;
-                        later.request_scalars.remove(REQ_SETTINGS_UNCHANGED);
-                        if !same_caller(&later.caller, &ev.caller) {
-                            later.request_scalars.insert(String::from(REQ_ALSO_CHANGED_BY), ev.caller.clone());
-                        }
-                        judge_again.push(*later);
+                let is_between = ev.timestamp_ms > k.changed_ms
+                    && if is_replacing_write(&ev.operation) {
+                        is_replaced || !leaves_as_is(&k.settings, &settings)
+                    } else {
+                        k.unchanged.as_deref().is_some_and(|later| contradicts(&settings_of(later), &settings))
+                    };
+                if let Some(mut later) = k.unchanged.take_if(|_| is_between) {
+                    if is_past_missing {
+                        k.remember(k.changed_ms, k.settings.clone());
                     }
+                    k.changed_ms = k.at_ms;
+                    later.request_scalars.remove(REQ_SETTINGS_UNCHANGED);
+                    if !same_caller(&later.caller, &ev.caller) {
+                        later.request_scalars.insert(String::from(REQ_ALSO_CHANGED_BY), ev.caller.clone());
+                    }
+                    judge_again.push(*later);
+                }
+                if is_past_missing && !is_replaced && ev.timestamp_ms < k.changed_ms {
+                    let mut now = before.filter(|_| !ev.is_new_resource).unwrap_or_default();
+                    now.extend(settings);
+                    k.remember(ev.timestamp_ms, now);
                 }
                 continue;
             }
             if is_replaced {
-                let unread = Known { at_ms: ev.timestamp_ms, changed_ms: ev.timestamp_ms, by: ev.caller.clone(), ..Known::default() };
+                let past = self.by_write.remove(&key).map(|k| k.past).unwrap_or_default();
+                let unread = Known { at_ms: ev.timestamp_ms, changed_ms: ev.timestamp_ms, by: ev.caller.clone(), past, ..Known::default() };
                 self.by_write.insert(key, unread);
                 continue;
             }
@@ -343,10 +418,13 @@ impl KnownSettings {
                 .map(|k| k.by.clone());
             let repeated = match known {
                 _ if shared_with.is_some() => false,
-                Some(k) => settings.iter().all(|(name, value)| k.settings.get(name) == Some(value)),
+                Some(k) => leaves_as_is(&k.settings, &settings),
                 None => was_open_before(ev, &resource, snapshots),
             };
             let entry = self.by_write.entry(key).or_default();
+            if is_past_missing && !entry.settings.is_empty() && !(repeated && !ev.is_new_resource) {
+                entry.remember(entry.changed_ms, entry.settings.clone());
+            }
             if ev.is_new_resource {
                 entry.settings.clear();
             }
@@ -359,16 +437,23 @@ impl KnownSettings {
             }
             if repeated && !ev.is_new_resource {
                 ev.request_scalars.insert(String::from(REQ_SETTINGS_UNCHANGED), String::from("true"));
-                entry.unchanged = is_replacing_write(&ev.operation).then(|| Box::new(ev.clone()));
+                // A read of the past can bring any write that came in between, not only a late record.
+                entry.unchanged = (is_past_missing || is_replacing_write(&ev.operation)).then(|| Box::new(ev.clone()));
             } else {
                 entry.changed_ms = ev.timestamp_ms;
                 entry.unchanged = None;
             }
         }
+        // A further late record can have set the same once more, so the later write changed nothing after all.
+        judge_again.retain(|later| !self.by_write.get_mut(&write_key(later)).is_some_and(|k| k.repeats_after_all(later)));
         let newest = events.iter().map(|ev| ev.timestamp_ms).max().unwrap_or(0);
         for known in self.by_write.values_mut() {
-            if known.unchanged.as_ref().is_some_and(|ev| newest.saturating_sub(ev.timestamp_ms) > LATE_RECORD_MS) {
-                known.unchanged = None;
+            let is_over = |ev: &MandatoryArmEvent| newest.saturating_sub(ev.timestamp_ms) > LATE_RECORD_MS;
+            if !is_past_missing {
+                known.past.clear();
+                if known.unchanged.as_deref().is_some_and(|ev| is_over(ev) || !is_replacing_write(&ev.operation)) {
+                    known.unchanged = None;
+                }
             }
         }
         if self.by_write.len() > MAX_KNOWN_RESOURCES {
@@ -571,7 +656,7 @@ pub(crate) fn replay(events: &mut [MandatoryArmEvent], resources: &BTreeMap<Stri
             }
         }
     }
-    let _ = KnownSettings::default().mark_repeats(events, &BTreeMap::new());
+    let _ = KnownSettings::default().mark_repeats(events, &BTreeMap::new(), false);
     missing.into_iter().collect()
 }
 

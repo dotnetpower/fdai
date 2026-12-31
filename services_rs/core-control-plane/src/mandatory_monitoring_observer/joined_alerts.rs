@@ -40,6 +40,12 @@ pub struct ToldAct {
     /// How far the act has come, when a rule that counts within minutes found it.
     #[serde(default)]
     course: Option<Course>,
+    /// When it was told. The act itself can be days older after a stop.
+    #[serde(default)]
+    told_at_ms: i64,
+    /// For a state: the comparison before the one that found it.
+    #[serde(default)]
+    compared_since_ms: i64,
 }
 
 pub(super) fn control(f: &MandatoryControlFinding) -> &str {
@@ -68,10 +74,13 @@ pub(super) fn same_actor(a: &MandatoryControlFinding, b: &MandatoryControlFindin
     a.actor.trim().eq_ignore_ascii_case(b.actor.trim())
 }
 
-/// Whether the state change that `state` reports is what `event` did.
-fn event_made_state(event: &MandatoryControlFinding, state: &MandatoryControlFinding) -> bool {
+/// Whether the state change that `state` reports is what `event` did. A state that nobody compared since
+/// `compared_since_ms` can have changed at any time after that.
+fn event_made_state(event: &MandatoryControlFinding, state: &MandatoryControlFinding, compared_since_ms: i64) -> bool {
     let after = state.event_time_ms.saturating_sub(event.event_time_ms);
-    if !(is_unknown(&state.actor) || same_actor(event, state)) || !(-STATE_SEEN_BEFORE_MS..=STATE_SEEN_AFTER_MS).contains(&after) {
+    let unseen = if compared_since_ms > 0 { state.event_time_ms.saturating_sub(compared_since_ms) } else { 0 };
+    let longest = STATE_SEEN_AFTER_MS.max(unseen);
+    if !(is_unknown(&state.actor) || same_actor(event, state)) || !(-STATE_SEEN_BEFORE_MS..=longest).contains(&after) {
         return false;
     }
     let (made, seen) = (target(event), target(state));
@@ -119,15 +128,15 @@ fn corrects(told: &MandatoryControlFinding, new: &MandatoryControlFinding) -> bo
 }
 
 /// `is_waiting` means that the alert about `told` is not sent yet, so both came with one read.
-fn is_same_act(told: &MandatoryControlFinding, new: &MandatoryControlFinding, is_waiting: bool) -> bool {
+fn is_same_act(told: &MandatoryControlFinding, new: &MandatoryControlFinding, is_waiting: bool, compared_since_ms: i64) -> bool {
     if target(new).is_empty() {
         return false;
     }
     let is_event = |f: &MandatoryControlFinding| control(f).starts_with("al-") || control(f) == "ex-03";
     match (control(told), control(new)) {
         ("pq-02", "pq-02") => false,
-        ("pq-02", _) => is_event(new) && event_made_state(new, told),
-        (_, "pq-02") => is_event(told) && event_made_state(told, new),
+        ("pq-02", _) => is_event(new) && event_made_state(new, told, compared_since_ms),
+        (_, "pq-02") => is_event(told) && event_made_state(told, new, compared_since_ms),
         (a, b) if a != b && is_event(told) && is_event(new) => {
             let apart = told.event_time_ms.abs_diff(new.event_time_ms);
             let is_key_reading = is_waiting && (a == "ex-03" || b == "ex-03");
@@ -177,8 +186,8 @@ pub(super) fn can_join(f: &MandatoryControlFinding) -> bool {
 }
 
 impl ToldAct {
-    pub(super) fn new(first: &MandatoryControlFinding, production: &BTreeSet<String>) -> Self {
-        Self { findings: vec![first.clone()], course: Course::of(first, production) }
+    pub(super) fn new(first: &MandatoryControlFinding, production: &BTreeSet<String>, told_at_ms: i64, compared_since_ms: i64) -> Self {
+        Self { findings: vec![first.clone()], course: Course::of(first, production), told_at_ms, compared_since_ms }
     }
 
     /// The finding under which the Console keeps the alert.
@@ -218,14 +227,15 @@ impl ToldAct {
         self.course.as_ref().is_some_and(|course| course.goes_on_with(self.first(), new))
     }
 
-    /// Another control found the newest event of an act that goes on. A control that is already named
+    /// Another control found the newest event of an act that goes on, or an earlier one read late. A control that is already named
     /// has to say the same as before.
-    fn is_at_newest_event(&self, new: &MandatoryControlFinding) -> bool {
+    fn is_at_known_event(&self, new: &MandatoryControlFinding) -> bool {
         let first = self.first();
-        let is_newest = self.course.as_ref().is_some_and(|course| {
-            course.last_ms() == new.event_time_ms && first.event_time_ms != new.event_time_ms
-        });
-        is_newest
+        let is_known = self
+            .course
+            .as_ref()
+            .is_some_and(|course| course.has_event_at(new.event_time_ms) && first.event_time_ms != new.event_time_ms);
+        is_known
             && first.control_id != new.control_id
             && control(first) != "ex-12"
             && !is_unknown(&new.actor)
@@ -235,15 +245,17 @@ impl ToldAct {
     }
 
     /// `false` for another act, and for a graver finding, which has to be sent.
-    pub(super) fn takes(&self, new: &MandatoryControlFinding, is_waiting: bool) -> bool {
+    pub(super) fn takes(&self, new: &MandatoryControlFinding, is_waiting: bool, compared_since_ms: i64) -> bool {
+        // A state remembers its own comparison; one that is found now belongs to the current one.
+        let compared_since = if control(new) == "pq-02" { compared_since_ms } else { self.compared_since_ms };
         self.findings.first().is_some_and(|first| first.priority <= new.priority)
             && (self.goes_on_with(new)
-                || self.is_at_newest_event(new)
+                || self.is_at_known_event(new)
                 || is_rule_of_same_write(&self.findings, new)
                 || self.is_corrected_by(new)
                 // The same control finds one act once; a second time is another act.
                 || (self.findings.iter().all(|f| f.control_id != new.control_id)
-                    && self.findings.iter().any(|told| is_same_act(told, new, is_waiting))))
+                    && self.findings.iter().any(|told| is_same_act(told, new, is_waiting, compared_since))))
     }
 
     /// Only the newest writer is corrected, so a third person's write is an act of its own.
@@ -315,9 +327,23 @@ impl ToldAct {
 
 pub(super) fn forget_old(acts: &mut Vec<ToldAct>) {
     let newest = acts.iter().map(ToldAct::last_ms).max().unwrap_or(0);
-    acts.retain(|act| act.last_ms() >= newest.saturating_sub(REMEMBER_MS));
-    let extra = acts.len().saturating_sub(MAX_ACTS);
-    acts.drain(..extra);
+    let told = acts.iter().map(|act| act.told_at_ms).max().unwrap_or(0);
+    acts.retain(|act| {
+        act.last_ms() >= newest.saturating_sub(REMEMBER_MS)
+            // An act of the past that was told just now goes on with what is read next.
+            || (act.told_at_ms > 0 && act.told_at_ms >= told.saturating_sub(REMEMBER_MS))
+    });
+    // After a stop the newest acts are told first and the past from its oldest part on, so what happened
+    // first is needed least, not what was told first.
+    let mut times: Vec<i64> = acts.iter().map(ToldAct::last_ms).collect();
+    times.sort_unstable();
+    let mut extra = acts.len().saturating_sub(MAX_ACTS);
+    let limit = times.get(extra).copied().unwrap_or(i64::MAX);
+    acts.retain(|act| {
+        let is_over = extra > 0 && act.last_ms() <= limit;
+        extra -= usize::from(is_over);
+        !is_over
+    });
 }
 
 #[cfg(test)]
@@ -490,6 +516,55 @@ mod tests {
             log.enqueue(f);
             (new + std::mem::take(&mut log.pending).len(), again + std::mem::take(&mut log.again).len())
         })
+    }
+
+    #[test]
+    fn an_act_of_the_past_completes_the_alert_about_the_state_it_made() {
+        let ip = format!("{NET}/publicIPAddresses/pip");
+        let state = finding("pq-02", &ip, "unknown-caller", 0, &["is_ci=false"]);
+        let act = |minute| finding("al-10", &ip, WHO, minute, &["op=Microsoft.Network/publicIPAddresses/write", "is_new=true"]);
+        // The state was compared the last time 30 hours before, and is told before its act is read.
+        for (minute, expected) in [(-20 * 60, 0), (-40 * 60, 1)] {
+            let mut log = DispatchLog::default();
+            (log.compared_since_ms, log.told_at_ms) = (T - 30 * HOUR_MS, T);
+            log.enqueue(&state);
+            assert_eq!(std::mem::take(&mut log.pending).len(), 1);
+            // Meanwhile the comparison goes on, and other acts are told.
+            log.compared_since_ms = T;
+            log.told_at_ms = T + 10 * MINUTE_MS;
+            log.enqueue(&finding("al-10", &format!("{ip}2"), WHO, 5, &["op=x", "is_new=true"]));
+            log.pending.clear();
+            log.enqueue(&act(minute));
+            assert_eq!(log.pending.len(), expected, "{minute}");
+        }
+    }
+
+    #[test]
+    fn a_long_catch_up_does_not_forget_the_newest_act() {
+        let app = |n: i64| format!("{NET}/sites/app-{n}");
+        let act = |control: &str, n: i64, minute| finding(control, &app(n), WHO, minute, &["op=x"]);
+        let mut log = DispatchLog::default();
+        log.told_at_ms = T;
+        log.enqueue(&act("al-14", 0, 0));
+        for n in 1..=600 {
+            log.enqueue(&act("al-14", n, n - 4000));
+        }
+        log.pending.clear();
+        log.enqueue(&act("al-21", 0, 0));
+        assert!(log.pending.is_empty(), "it belongs to the alert that was told first");
+        log.enqueue(&act("al-21", 600, 600 - 4000));
+        assert!(log.pending.is_empty(), "so does the act that was read last");
+    }
+
+    #[test]
+    fn a_reading_that_is_found_again_at_an_earlier_time_is_the_same_act() {
+        let app = format!("{NET}/sites/app");
+        let reading = |minute, count: &str| finding("al-04", &app, WHO, minute, &["op=x", &format!("count_10m={count}")]);
+        let correlated = |minute, count: &str| finding("ex-03", &app, WHO, minute, &[&format!("count_10m={count}")]);
+        let findings = [reading(7, "1"), correlated(7, "3"), reading(2, "1"), correlated(6, "6")];
+        assert_eq!(told(&findings).0, 1);
+        let long_before = [reading(7, "1"), correlated(7, "3"), correlated(-90, "6")];
+        assert_eq!(told(&long_before).0, 2, "a reading long before is an act of its own");
     }
 
     #[test]

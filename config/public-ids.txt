@@ -59,6 +59,7 @@ de139f84-1756-47ae-9be6-808fbbe84772 Website Contributor
 62e90394-69f5-4237-9190-012177145e10 Global Administrator
 
 # Microsoft applications
+1efb1569-5fd6-4938-8b8d-9f3aa07c658d Microsoft Defender for Cloud for AI, owned by the Microsoft Services tenant
 01fc33a7-78ba-4d2f-a4b7-768e336e890e MS-PIM (Privileged Identity Management), Microsoft first-party application
 3af5a1e8-2459-45cb-8683-bcd6cccbcc13 Azure Smart Alerts (Application Insights smart detection), owned by the Microsoft Services tenant
 4bf1d72f-eee1-495f-b12c-2e60a0cc3a5a Microsoft Defender for Databases, owned by the Microsoft Services tenant

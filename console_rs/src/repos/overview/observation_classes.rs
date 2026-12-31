@@ -28,7 +28,7 @@ const SIGN_CLASS_CASES: &str = "\
     WHEN kind IN ('service_health_advisory', 'hot_calibration_drift', 'fdai_installation_acts', 'fdai_installation_changes', \
       'fdai_installation_roles', 'fdai_installation_update') THEN 'notice' \
     WHEN kind LIKE 'fdai.mon.%' OR kind LIKE '%security%' OR kind IN ('activity_threat_hit', \
-      'unauthorized_change', 'shield_attack_path', 'access_denied', 'fdai_installation_downgrade') THEN 'security_sign' \
+      'unauthorized_change', 'shield_attack_path', 'access_denied', 'fdai_installation_downgrade', 'fdai_other_installation') THEN 'security_sign' \
     ELSE 'anomaly'";
 
 /// Predicate for a stored alert about security that repeats no finding. Capacity and health alerts

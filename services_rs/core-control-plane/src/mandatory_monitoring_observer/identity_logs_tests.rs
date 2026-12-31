@@ -301,6 +301,46 @@ async fn a_failed_read_is_said_and_made_up_for() {
 }
 
 #[tokio::test]
+async fn after_a_stop_the_newest_sign_ins_come_first_and_the_missed_ones_are_judged_as_well() {
+    let spray = |src: &Tenant, start: i64, ip: &str| {
+        for i in 0..15 {
+            src.add(person(&format!("{ip}-{i}"), start + i * MINUTE, &format!("user{i}@example.invalid"), ip, 50126));
+        }
+    };
+    let back = T0 + 30 * HOUR;
+    // In the missed time, across the border of the newest part, and just now.
+    for start in [T0 + 9 * HOUR, back - 95 * MINUTE - 7 * MINUTE, back - 67 * MINUTE, back - 20 * MINUTE] {
+        let src = Arc::new(Tenant::default());
+        let s = state(&src);
+        run(&s, &src, T0).await;
+        spray(&src, start, "198.51.100.7");
+        src.paths.lock().unwrap().clear();
+        assert!(violations(&run(&s, &src, back).await, "ex-01") > 0, "{}", (start - T0) / MINUTE);
+        let windows: Vec<String> = src.paths.lock().unwrap().iter().filter(|p| p.contains("'interactiveUser'")).cloned().collect();
+        let since: Vec<String> = windows.iter().map(|p| part(&p.replace("%20", " "), " ge ").to_string()).collect();
+        assert!(since.len() > 4 && since[1..].iter().all(|at| *at < since[0]), "{since:?}");
+        assert!(since[1..].windows(2).all(|w| w[0] <= w[1]), "the missed time is read in order: {since:?}");
+        let told = s.lane_metrics.read().await.operational_alerts_emitted;
+        run(&s, &src, back + 15 * MINUTE).await;
+        assert_eq!(s.lane_metrics.read().await.operational_alerts_emitted, told, "told once");
+    }
+    // A journey that began and ended in the missed time.
+    let src = Arc::new(Tenant::default());
+    let s = state(&src);
+    run(&s, &src, T0).await;
+    src.add(person("home", T0 + 9 * HOUR, "park@example.invalid", "203.0.113.5", 0));
+    let mut far = person("far", T0 + 11 * HOUR, "park@example.invalid", "192.0.2.77", 0);
+    far["location"] = json!({"countryOrRegion": "BR", "geoCoordinates": {"latitude": -23.5, "longitude": -46.6}});
+    src.add(far);
+    src.add(person("home-again", back - 10 * MINUTE, "park@example.invalid", "203.0.113.5", 0));
+    run(&s, &src, back).await;
+    let told = s.lane_metrics.read().await.operational_alerts_emitted;
+    assert_eq!(told, 1, "the report shows the newest sign-ins, the alert says what was missed");
+    run(&s, &src, back + 15 * MINUTE).await;
+    assert_eq!(s.lane_metrics.read().await.operational_alerts_emitted, told);
+}
+
+#[tokio::test]
 async fn a_trip_between_two_reads_is_seen_also_after_a_restart() {
     let src = Arc::new(Tenant::default());
     src.add(person("home", T0 - 3 * HOUR, "park@example.invalid", "203.0.113.5", 0));

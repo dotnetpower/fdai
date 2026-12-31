@@ -78,6 +78,8 @@ pub(crate) use alert_works::{fetch_alert_works, open_works, OpenWorks};
 mod alert_mute_effect;
 pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestion};
 mod alert_mutes;
+mod other_installations;
+pub(crate) use other_installations::{confirm_other_installation, end_other_installation, fetch_other_installations};
 pub(crate) use alert_mutes::{end_alert_mute, fetch_alert_mutes, is_mute_id, preview_alert_mute, start_alert_mute, MuteRequest};
 mod urgent_alerts;
 pub use urgent_alerts::fetch_urgent_alerts;

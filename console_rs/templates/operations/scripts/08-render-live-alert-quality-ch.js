@@ -77,6 +77,7 @@
     /* @include: operations/scripts/08b-alert-screen.js */
     /* @include: operations/scripts/08c-alert-works.js */
     /* @include: operations/scripts/08d-alert-mutes.js */
+    /* @include: operations/scripts/08f-other-installations.js */
     /* @include: operations/scripts/08e-alert-mute-effect.js */
 
     function hydrateDeliveryPanel(d) {

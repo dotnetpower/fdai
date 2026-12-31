@@ -14,7 +14,10 @@
 //! is judged as always. The settings of the resources are checked by the other rules, whoever made them.
 
 use super::install_roles::{Done, InstallRecord, Installation, Own, Place};
-use crate::operational_alert_dispatcher::{AlertSeverity, OperationalAlertEvent};
+use super::sha256_hex;
+use crate::operational_alert_dispatcher::{alert_id, record_security_alert, AlertSeverity, OperationalAlertEvent};
+use fdai_http_runtime::pg_adapter::PgWireClient;
+use std::collections::BTreeMap;
 
 pub(crate) const ACTS_ALERT_KIND: &str = "fdai_installation_acts";
 /// `<act>@<first second>-<last second>@<resource ID>,...`, written by the installer.
@@ -25,12 +28,12 @@ const CLOCK_MS: i64 = 15_000;
 const LONGEST_ACT_MS: i64 = 10 * 60_000;
 const MOST: usize = 20;
 
-const AI_ACCOUNT: &str = "microsoft.cognitiveservices/accounts/write";
-const AI_MODEL: &str = "microsoft.cognitiveservices/accounts/deployments/write";
-const LOG_KEY: &str = "microsoft.operationalinsights/workspaces/sharedkeys/action";
-const PEERING: &str = "microsoft.network/virtualnetworks/virtualnetworkpeerings/write";
+pub(super) const AI_ACCOUNT: &str = "microsoft.cognitiveservices/accounts/write";
+pub(super) const AI_MODEL: &str = "microsoft.cognitiveservices/accounts/deployments/write";
+pub(super) const LOG_KEY: &str = "microsoft.operationalinsights/workspaces/sharedkeys/action";
+pub(super) const PEERING: &str = "microsoft.network/virtualnetworks/virtualnetworkpeerings/write";
 pub(super) const ACT_OPERATIONS: &[&str] = &[AI_ACCOUNT, AI_MODEL, LOG_KEY, PEERING];
-const ACTS: &[(&str, &str)] = &[("ai-account", AI_ACCOUNT), ("ai-model", AI_MODEL), ("log-key", LOG_KEY), ("peering", PEERING)];
+pub(super) const ACTS: &[(&str, &str)] = &[("ai-account", AI_ACCOUNT), ("ai-model", AI_MODEL), ("log-key", LOG_KEY), ("peering", PEERING)];
 
 /// One act that the installer wrote down.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,24 +103,50 @@ impl Installation {
     }
 }
 
-/// One low alert about acts of the installation. It sends no message.
-pub(crate) fn acts_alert(
-    source: &str,
-    (subscription, group): (&str, String),
-    (count, names): (usize, &str),
-    evidence_digest: String,
-    observed_at: String,
-) -> OperationalAlertEvent {
+/// One low alert about acts of the installation, or of one update, that sends no message. `work` stays the same
+/// for all reads that show a part of it, so a later part adds to the same alert. `false` when it is not stored.
+pub(crate) async fn store_acts(client: &mut PgWireClient, source: &str, place: (&str, String), new: String, work: &str, observed_at: String) -> bool {
+    let mut event = acts_alert(source, place, &numbers(&new), work, observed_at);
+    // Without the numbers that it showed before, the alert would say too little, so the acts are told as always.
+    let Some(mut acts) = acts_in_alert(client, &event, work).await else { return false };
+    for (name, n) in numbers(&new) {
+        *acts.entry(name).or_default() += n;
+    }
+    event = acts_alert(source, (&event.subscription_id, event.resource_id.clone()), &acts, work, event.observed_at.clone());
+    record_security_alert(client, &event, work).await.stored.is_ok()
+}
+
+/// Reads `ai-account:1,peering:2`.
+fn numbers(text: &str) -> BTreeMap<String, usize> {
+    text.split(',').filter_map(|one| one.rsplit_once(':')).filter_map(|(name, n)| Some((name.to_string(), n.parse().ok()?))).collect()
+}
+
+/// How many acts of each kind the stored alert names already.
+async fn acts_in_alert(client: &mut PgWireClient, event: &OperationalAlertEvent, work: &str) -> Option<BTreeMap<String, usize>> {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=the id of an alert is 16 characters of a hash
+    let sql = format!("SELECT value->>'observation' FROM state_kv WHERE key = 'runtime:operational-alert:{}'", alert_id(event, work));
+    let found = client.simple_query(&sql).await.ok()?;
+    let text = found.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
+    Some(numbers(text.split_once("; acts=").and_then(|(_, rest)| rest.split_once(']')).map_or("", |(acts, _)| acts)))
+}
+
+fn acts_alert(source: &str, (subscription, group): (&str, String), acts: &BTreeMap<String, usize>, work: &str, observed_at: String) -> OperationalAlertEvent {
+    let is_reading = acts.keys().all(|name| name == "app-secrets");
+    let names = acts.iter().map(|(name, n)| format!("{name}:{n}")).collect::<Vec<_>>().join(",");
     OperationalAlertEvent {
         source: source.to_string(),
         alert_kind: String::from(ACTS_ALERT_KIND),
         severity: AlertSeverity::Low,
         subscription_id: subscription.to_string(),
         resource_id: group,
-        title: String::from("The installation of FDAI set up its own resources"),
-        summary: format!("Each act was checked against the Activity Log and what the installer wrote down [acts_done={count}; acts={names}]"),
+        title: String::from(if is_reading {
+            "FDAI read the settings of its own apps during an installation or update"
+        } else {
+            "The installation of FDAI set up its own resources"
+        }),
+        summary: format!("Each act was checked against the Activity Log [acts_done={}; acts={names}]", acts.values().sum::<usize>()),
         recommended_guard: None,
-        evidence_digest,
+        evidence_digest: format!("sha256:{}", sha256_hex(format!("{work}|{names}").as_bytes())),
         observed_at,
     }
 }

@@ -131,7 +131,7 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
     whether MFA was required, so password spraying is still found, but `ex-01` and `ex-02` stay
     "on hold" instead of "normal". Directory changes and risk events use v1.0, where they are complete.
   - *Reading.* Each kind has its own read position. A cycle reads what is new plus one hour of overlap,
-    catches up after an outage oldest first, and waits 2.1 seconds between Graph requests, because the
+    reads the newest hour first after an outage, and waits 2.1 seconds between Graph requests, because the
     reports allow five every ten seconds. Token refreshes and failed service principal sign-ins are
     filtered out by Graph. Records are judged and dropped; none is stored or put into the ontology.
   - *What cannot be seen is said.* `identity_records_not_readable`, `identity_records_without_protocol`,
@@ -257,6 +257,17 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   - *Sign-ins, vault reads, and AI calls* that go on without an hour's pause are told once a day, or again
     when a counter grows to four times and at least 20. The attack stage chain of one person in one
     subscription is one alert until an hour passes without a new act.
+- **After a long stop:** When nothing was read for more than two hours, each cycle first reads and judges
+  the newest hour of the Activity Log, the sign-ins, and the Log Analytics tables. The missed time follows
+  in the same cycle and the next ones, oldest first, for up to seven days back. A restart goes on where the
+  reading ended.
+  - *Same result as in order.* The events at both ends of a missing part stay in memory until it is read.
+    When a late event shows that an act was part of a larger one, FDAI judges that act again. Nothing that
+    was told is told again, except when the past shows a graver danger, such as a role that was granted
+    just before a key was read. A setting that was opened in the missed time and set once more later can
+    be told for both writes, because the second one was judged before the first was known.
+  - *Not "normal" yet.* While a part is missing, its controls are on hold instead of "normal".
+  - *Still read oldest first:* flow log files, AI and app metrics, and logs above the subscriptions.
 - **Who changed a setting:** Azure records many writes without their request, so FDAI reads the resource
   afterwards. That shows only the last of several writes.
   - When two accounts write the same setting one after the other, FDAI judges only the last write. It

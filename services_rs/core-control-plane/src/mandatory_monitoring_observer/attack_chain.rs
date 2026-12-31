@@ -7,7 +7,7 @@ use super::collectors::format_iso_utc;
 use super::*;
 use crate::pantheon_control_loop::incident_promotion::{ATTACK_CHAIN_KIND, DEFENDER_ALERT_KIND, DEFENDER_SIGNAL_KIND};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::attack_stage_chain::{
-    attack_stage_of, find_attack_stage_chains, AttackStageChain, ATTACK_CHAIN_WINDOW_MS,
+    find_attack_stage_chains, AttackStageChain, ATTACK_CHAIN_WINDOW_MS,
 };
 
 /// The alert category of a finding. A security alert that Defender raised is evidence of its own;
@@ -75,8 +75,7 @@ impl MandatoryMonitoringObserverState {
                 continue;
             }
             // The hour that is looked at moves on, so the same acts make a chain with other first steps.
-            let of_actor = events.iter().filter(|e| e.caller.trim().eq_ignore_ascii_case(&chain.actor) && attack_stage_of(&e.operation).is_some());
-            let at = of_actor.map(|e| e.timestamp_ms).max().unwrap_or(chain.completed_at_ms);
+            let at = chain.last_act_ms;
             let run = format!("attack chain|{}|{}", chain.actor.to_ascii_lowercase(), chain.subscription_id.to_ascii_lowercase());
             if log.goes_on(&run, at, ATTACK_CHAIN_WINDOW_MS.unsigned_abs()) {
                 let identity = event.evidence_digest.clone();

@@ -123,6 +123,16 @@ pub const DEFAULT_WEEKLY_DRIFT_LANE_SECS: u64 = 7 * 24 * 3_600;
 const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 const ROLLING_ARM_EVENT_TTL_MS: i64 = 65 * 60 * 1_000;
 const MAX_ROLLING_ARM_EVENTS: usize = 4_096;
+/// The same while a part of the past is missing. Over the limit the oldest go, which were read first.
+const MAX_CATCH_UP_ARM_EVENTS: usize = 8_192;
+/// Events this near to a missing part can belong together with what is read there.
+const BORDER_MS: i64 = ROLLING_ARM_EVENT_TTL_MS + activity_log_direct::DIRECT_OVERLAP_MS;
+/// Sources of the Activity Log, by the name of their read position.
+const ACTIVITY_SOURCES: [&str; 2] = [activity_log_direct::SOURCE_ACTIVITY_LOG_DIRECT, "la_azure_activity_10m"];
+
+fn is_near(borders: &[i64], at_ms: i64) -> bool {
+    borders.iter().any(|border| border.abs_diff(at_ms) <= BORDER_MS.unsigned_abs())
+}
 /// An unresolved posture finding is sent again at most once per UTC day.
 const POSTURE_REMINDER_MS: i64 = 24 * 60 * 60 * 1_000;
 
@@ -413,6 +423,8 @@ pub struct MandatoryMonitoringObserverState {
     dispatch_log: Arc<tokio::sync::Mutex<dispatch_log::DispatchLog>>,
     /// Up to where every source was read; the next read starts there.
     source_positions: Arc<RwLock<source_windows::SourcePositions>>,
+    /// Edges of the parts of the Activity Log that were read, while something between them is missing.
+    activity_borders: Arc<RwLock<Vec<i64>>>,
     /// Activity Log events judged so far: `identity hash -> (event time, had request details)`.
     seen_events: Arc<RwLock<BTreeMap<String, (i64, bool)>>>,
     /// Source of every kind of Entra record in the latest cycle.
@@ -420,6 +432,10 @@ pub struct MandatoryMonitoringObserverState {
     account_ids: Arc<RwLock<actor_roles::AccountIds>>,
     /// What the installation of FDAI provably did, by the last read of the log.
     installation: Arc<RwLock<Vec<crate::azure_log_observer::install_roles::Done>>>,
+    /// Readings of app settings by the installer that an update can still explain.
+    may_be_update: Arc<RwLock<Vec<crate::azure_log_observer::install_roles::Done>>>,
+    /// The same for another FDAI that somebody installs, with its resource group.
+    other_installations: Arc<RwLock<Vec<(String, crate::azure_log_observer::install_roles::Done)>>>,
     recent_signins: Arc<tokio::sync::Mutex<identity_logs::RecentSignIns>>,
     /// Since when an app has been seen stopped.
     stopped_since: Arc<RwLock<BTreeMap<String, i64>>>,
@@ -523,10 +539,13 @@ impl MandatoryMonitoringObserverState {
             dispatch_log: Arc::default(),
             production_read_ms: Arc::default(),
             source_positions: Arc::default(),
+            activity_borders: Arc::default(),
             seen_events: Arc::default(),
             identity_sources: Arc::default(),
             account_ids: Arc::default(),
             installation: Arc::default(),
+            may_be_update: Arc::default(),
+            other_installations: Arc::default(),
             recent_signins: Arc::default(),
             stopped_since: Arc::default(),
             known_settings: Arc::default(),
@@ -620,8 +639,10 @@ impl MandatoryMonitoringObserverState {
     }
 
     /// Merges events into the ring (deduplicated, time-ordered, bounded). An event is kept for the
-    /// correlation time after the newest one, so events read late still find their neighbours.
+    /// correlation time after the newest one, so events read late still find their neighbours. While a
+    /// part of the past is missing, the events at its edges stay as well.
     async fn merge_ring(&self, events: Vec<MandatoryArmEvent>, now_ms: i64) -> usize {
+        let borders = self.activity_borders.read().await.clone();
         let mut ring = self.rolling_arm_events.write().await;
         let oldest_new = events.iter().map(|e| e.timestamp_ms).min().unwrap_or(now_ms);
         let mut seen: BTreeSet<(i64, String, String, String)> = ring.iter().map(arm_event_key).collect();
@@ -629,13 +650,50 @@ impl MandatoryMonitoringObserverState {
         merged.extend(events.into_iter().filter(|ev| seen.insert(arm_event_key(ev))));
         merged.sort_by_key(|e| e.timestamp_ms);
         let cutoff = oldest_new.min(now_ms).saturating_sub(ROLLING_ARM_EVENT_TTL_MS);
-        merged.retain(|e| e.timestamp_ms >= cutoff);
-        let start = merged.len().saturating_sub(MAX_ROLLING_ARM_EVENTS);
+        merged.retain(|e| e.timestamp_ms >= cutoff || is_near(&borders, e.timestamp_ms));
+        // A long catch-up brings more than the ring holds; its edges are chosen once it is noted as read.
+        let limit = if borders.is_empty() { MAX_ROLLING_ARM_EVENTS } else { MAX_CATCH_UP_ARM_EVENTS };
+        let start = merged.len().saturating_sub(limit);
         ring.extend(merged.into_iter().skip(start));
         let len = ring.len();
         drop(ring);
         self.lane_metrics.write().await.rolling_arm_events_buffered = len;
         len
+    }
+
+    /// Notes, before the events of a cycle are judged, which parts of the past are missing after it.
+    pub(crate) async fn note_activity_borders(&self, covers: &[(String, String, i64, i64)]) {
+        let mut positions = self.source_positions.read().await.clone();
+        for (source, key, from, to) in covers {
+            positions.cover(source, key, *from, *to);
+        }
+        *self.activity_borders.write().await = positions.borders(&ACTIVITY_SOURCES);
+    }
+
+    /// Drops the events that no later read can need: those far from now and from every missing part.
+    /// `false` while nothing is missing, because then the time alone decides.
+    pub(crate) async fn keep_events_near_borders(&self, now_ms: i64) -> bool {
+        let borders = self.source_positions.read().await.borders(&ACTIVITY_SOURCES);
+        self.activity_borders.write().await.clone_from(&borders);
+        if borders.is_empty() {
+            return false;
+        }
+        let mut ring = self.rolling_arm_events.write().await;
+        let recent = now_ms.saturating_sub(source_windows::NEWEST_FIRST_MS + BORDER_MS);
+        ring.retain(|e| e.timestamp_ms >= recent || is_near(&borders, e.timestamp_ms));
+        let len = ring.len();
+        drop(ring);
+        self.lane_metrics.write().await.rolling_arm_events_buffered = len;
+        true
+    }
+
+    pub(crate) async fn save_ring(&self, now_ms: i64) {
+        if !self.persistence.is_pg_configured() {
+            return;
+        }
+        let ring: Vec<MandatoryArmEvent> = self.rolling_arm_events.read().await.iter().cloned().collect();
+        let blob = lanes::encode_arm_ring_blob(&ring, MAX_CATCH_UP_ARM_EVENTS);
+        self.save_blob(persistence::ARM_RING_BLOB_KEY, &blob, now_ms).await;
     }
 
     /// Takes over the saved ring as it is: how old its events are says nothing before the first read.
@@ -775,7 +833,10 @@ impl MandatoryMonitoringObserverState {
             self.refresh_production_groups(current_unix_ms()).await;
         }
         let mut log = self.dispatch_log.lock().await;
+        log.told_at_ms = current_unix_ms();
         let waiting = log.pending.len();
+        let held = self.with_held(&mut log, findings, current_unix_ms()).await;
+        let findings = held.as_slice();
         let mut shadow = 0_u64;
         let mut duplicates = 0_u64;
         // The gravest finding of an act comes first, so the others join its alert.
@@ -953,9 +1014,7 @@ impl MandatoryMonitoringObserverState {
         if !save || !self.persistence.is_pg_configured() {
             return;
         }
-        let ring: Vec<MandatoryArmEvent> = self.rolling_arm_events.read().await.iter().cloned().collect();
-        let blob = lanes::encode_arm_ring_blob(&ring, MAX_ROLLING_ARM_EVENTS);
-        self.save_blob(persistence::ARM_RING_BLOB_KEY, &blob, now_ms).await;
+        self.save_ring(now_ms).await;
         self.forget_old_seen_events(now_ms).await;
         let seen = self.seen_events.read().await.clone();
         if let Ok(blob) = fdai_http_runtime::serde_json::to_value(&seen) {
@@ -974,7 +1033,7 @@ impl MandatoryMonitoringObserverState {
             .source_positions
             .read()
             .await
-            .oldest(&[activity_log_direct::SOURCE_ACTIVITY_LOG_DIRECT, "la_azure_activity_10m"])
+            .oldest(&ACTIVITY_SOURCES)
             .unwrap_or(now_ms)
             .min(now_ms);
         let cutoff = oldest_read
@@ -1101,7 +1160,11 @@ impl MandatoryMonitoringObserverState {
 
         if !current_arm_events.is_empty() {
             let snapshots = self.previous_arg_by_sub.read().await;
-            let again = self.known_settings.write().await.mark_repeats(&mut current_arm_events, &snapshots);
+            // While a part of the past is missing, writes from there have to find what was set before them.
+            // The read that brings the last of it has nothing missing after it, only before.
+            let was_missing = !self.source_positions.read().await.borders(&ACTIVITY_SOURCES).is_empty();
+            let is_past_missing = was_missing || !self.activity_borders.read().await.is_empty();
+            let again = self.known_settings.write().await.mark_repeats(&mut current_arm_events, &snapshots, is_past_missing);
             if !again.is_empty() {
                 let keys: BTreeSet<_> = again.iter().map(arm_event_key).collect();
                 let mut ring = self.rolling_arm_events.write().await;

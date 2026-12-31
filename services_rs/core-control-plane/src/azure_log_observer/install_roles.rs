@@ -12,14 +12,15 @@
 //! - Azure recorded this assignment ID once: one request, one success right after it, and no deletion.
 //!
 //! It also creates an AI account with a model, connects its network, and reads the key of its workspace.
-//! `install_acts` tells how those are proven, because Azure does not record their requests.
+//! `install_acts` tells how those are proven, because Azure does not record their requests. `install_steps`
+//! does the same for what the installer writes no note about.
 //!
 //! The installer names the accounts in a setting of the Core container. Whatever is missing, unreadable
 //! or different keeps its critical alert, and every act stays in the operations history.
 
-use super::install_acts::{acts_alert, Declared, ACT_OPERATIONS};
+use super::install_acts::{store_acts, Declared, ACT_OPERATIONS};
 use super::persistence::Left;
-use super::{scope_group, sha256_hex, ActivityLogEventItem};
+use super::{install_steps, scope_group, sha256_hex, ActivityLogEventItem};
 use crate::operational_alert_dispatcher::{record_security_alert, AlertSeverity, OperationalAlertEvent};
 use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
@@ -30,7 +31,7 @@ pub(super) const ALERT_KIND: &str = "fdai_installation_roles";
 /// `installer=<object ID>,console=<object ID>,...`, written by the installer.
 const ACCOUNTS_ENV: &str = "FDAI_INSTALLATION_ACCOUNTS";
 pub(super) const WRITE: &str = "microsoft.authorization/roleassignments/write";
-const ASSIGNMENT: &str = "/providers/microsoft.authorization/roleassignments/";
+pub(super) const ASSIGNMENT: &str = "/providers/microsoft.authorization/roleassignments/";
 const DEFINITION: &str = "/providers/microsoft.authorization/roledefinitions/";
 const MINUTE_MS: i64 = 60_000;
 /// The roles come before the database is set up, and a few follow with the last containers.
@@ -56,7 +57,7 @@ pub(super) enum Place {
 }
 
 /// Role ID, its name, who gets it, and where. A role that can give roles must never be in this list.
-const ROLES: &[(&str, &str, &[&str], Place)] = &[
+pub(super) const ROLES: &[(&str, &str, &[&str], Place)] = &[
     ("7f951dda-4ed3-4680-a7ca-43fe172d538d", "AcrPull", ALL, Place::Own("microsoft.containerregistry/registries", "")),
     ("4633458b-17de-408a-b874-0445c86b69e6", "Key Vault Secrets User", APPS, Place::Own("microsoft.keyvault/vaults", "secrets")),
     ("b86a8fe4-44ce-4948-aee5-eccb2c155cd7", "Key Vault Secrets Officer", &["console", "operator"], Place::Own("microsoft.keyvault/vaults", "secrets")),
@@ -94,11 +95,17 @@ pub(crate) struct InstallRecord {
     pub(crate) path: String,
     /// Object ID of the account that asked, from its token.
     pub(crate) by: String,
+    /// Address of the request. Azure leaves it out of some records.
+    pub(super) ip: String,
+    /// Azure said that the resource did not exist before.
+    pub(super) is_new: bool,
     pub(crate) correlation: String,
     /// The request. Only the record of the start has it, and only for some operations.
     pub(crate) request: Option<String>,
     /// Set for the success of an act that the installation of FDAI provably did.
     own: Option<Own>,
+    /// Set instead when another installation of FDAI provably did it: the ID in `other_installation`.
+    pub(super) other: Option<(String, Own)>,
 }
 
 impl InstallRecord {
@@ -106,7 +113,7 @@ impl InstallRecord {
     pub(crate) fn read(item: &Value) -> Option<Box<Self>> {
         let text = |pointer: &str| item.pointer(pointer).and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
         let operation = text("/operationName/value");
-        if !operation.starts_with("microsoft.authorization/roleassignments/") && !ACT_OPERATIONS.contains(&operation.as_str()) {
+        if !operation.starts_with("microsoft.authorization/roleassignments/") && !ACT_OPERATIONS.contains(&operation.as_str()) && !install_steps::is_known(&operation) {
             return None;
         }
         Some(Box::new(Self {
@@ -115,10 +122,18 @@ impl InstallRecord {
             at_ms: item.get("eventTimestamp").and_then(Value::as_str).and_then(parse_iso8601_utc_ms)?,
             path: text("/resourceId"),
             by: text("/claims/http:~1~1schemas.microsoft.com~1identity~1claims~1objectidentifier"),
+            ip: text("/httpRequest/clientIpAddress"),
+            is_new: text("/subStatus/value") == "created",
             correlation: text("/correlationId"),
             request: item.pointer("/properties/requestbody").and_then(Value::as_str).map(str::to_string),
             own: None,
+            other: None,
         }))
+    }
+
+    /// `false` for a record that only helps to prove another act.
+    pub(crate) fn is_act(&self) -> bool {
+        !install_steps::is_around(&self.operation)
     }
 }
 
@@ -130,8 +145,10 @@ pub(crate) struct Done {
     pub(crate) path: String,
     /// When it was asked for, accepted and done. A control can name any of them.
     pub(crate) times: Vec<i64>,
+    /// The correlation of the first job of the update that did it. `None` for the installation.
+    pub(crate) update: Option<String>,
     /// Place of the success in the records that were read.
-    at: usize,
+    pub(super) at: usize,
 }
 
 /// Who installed FDAI, and what belongs to it.
@@ -199,29 +216,7 @@ impl Installation {
     }
 
     pub(super) fn is_place(&self, place: Place, scope: &str) -> bool {
-        let below = scope.strip_prefix(&self.group);
-        match place {
-            Place::OwnGroup => below == Some(""),
-            Place::Own(kind, part) => {
-                let Some(rest) = below.and_then(|rest| rest.strip_prefix("/providers/")).and_then(|rest| rest.strip_prefix(kind)) else {
-                    return false;
-                };
-                let steps: Vec<&str> = rest.split('/').collect();
-                match steps.as_slice() {
-                    ["", name] => !name.is_empty() && part.is_empty(),
-                    ["", name, of, one] => !name.is_empty() && !part.is_empty() && *of == part && !one.is_empty(),
-                    _ => false,
-                }
-            }
-            Place::Watched => {
-                let steps: Vec<&str> = scope.split('/').collect();
-                match steps.as_slice() {
-                    ["", "subscriptions", id] => is_object_id(id),
-                    ["", "subscriptions", id, "resourcegroups", group] => is_object_id(id) && !group.is_empty(),
-                    _ => false,
-                }
-            }
-        }
+        is_place_in(&self.group, place, scope)
     }
 
     /// The name of the role when `request` gives an account of FDAI what FDAI needs.
@@ -248,27 +243,31 @@ impl Installation {
         }
         by_path
             .into_iter()
-            .filter_map(|((kind, _), of)| if kind == WRITE { self.role_done(records, &of) } else { self.act_done(records, &of) })
+            .flat_map(|((kind, _), of)| match kind {
+                WRITE => self.role_done(records, &of).into_iter().collect(),
+                kind if ACT_OPERATIONS.contains(&kind) => self.act_done(records, &of).into_iter().collect(),
+                install_steps::APP_SECRETS => self.secrets_read(records, &of, i64::MAX).0,
+                _ => self.setup_done(records, &of),
+            })
             .collect()
     }
 
+    /// Readings of the settings of an app that an update can still explain.
+    pub(super) fn waiting(&self, records: &[&InstallRecord], now_ms: i64) -> Vec<Done> {
+        let mut by_path: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (at, record) in records.iter().enumerate().filter(|(_, record)| record.operation == install_steps::APP_SECRETS) {
+            by_path.entry(&record.path).or_default().push(at);
+        }
+        by_path.values().flat_map(|of| self.secrets_read(records, of, now_ms).1).collect()
+    }
+
     fn role_done(&self, records: &[&InstallRecord], of: &[usize]) -> Option<Done> {
-        // Any third record means that somebody touched this assignment again, so nothing is certain.
-        let [first, last] = of else { return None };
-        let (asked, done) = (records[*first], records[*last]);
-        let is_one_request = asked.operation == WRITE
-            && done.operation == WRITE
-            && asked.status == "started"
-            && done.status == "succeeded"
-            && !asked.correlation.is_empty()
-            && asked.correlation == done.correlation
-            && (asked.at_ms..=asked.at_ms + LONGEST_REQUEST_MS).contains(&done.at_ms);
-        let is_installer = asked.by == self.installer && done.by == self.installer;
-        if !(is_one_request && is_installer && self.span_ms().contains(&done.at_ms)) {
+        let (asked, done, last) = one_request(records, of, &self.installer)?;
+        if !self.span_ms().contains(&done.at_ms) {
             return None;
         }
         let role = self.role_of(&done.path, asked.request.as_deref()?)?;
-        Some(Done::new(Own::Role(role), records, of, *last))
+        Some(Done::new(Own::Role(role), records, of, last))
     }
 
     /// Marks the successful records that this installation provably caused.
@@ -283,11 +282,53 @@ impl Installation {
     }
 }
 
+/// Whether `scope` is such a place for the FDAI in `group`.
+pub(super) fn is_place_in(group: &str, place: Place, scope: &str) -> bool {
+    let below = scope.strip_prefix(group);
+    match place {
+        Place::OwnGroup => below == Some(""),
+        Place::Own(kind, part) => {
+            let Some(rest) = below.and_then(|rest| rest.strip_prefix("/providers/")).and_then(|rest| rest.strip_prefix(kind)) else {
+                return false;
+            };
+            let steps: Vec<&str> = rest.split('/').collect();
+            match steps.as_slice() {
+                ["", name] => !name.is_empty() && part.is_empty(),
+                ["", name, of, one] => !name.is_empty() && !part.is_empty() && *of == part && !one.is_empty(),
+                _ => false,
+            }
+        }
+        Place::Watched => {
+            let steps: Vec<&str> = scope.split('/').collect();
+            match steps.as_slice() {
+                ["", "subscriptions", id] => is_object_id(id),
+                ["", "subscriptions", id, "resourcegroups", group] => is_object_id(id) && !group.is_empty(),
+                _ => false,
+            }
+        }
+    }
+}
+
+/// The one request behind all records of an assignment, and its success. Any third record means that
+/// somebody touched this assignment again, so nothing is certain.
+pub(super) fn one_request<'a>(records: &[&'a InstallRecord], of: &[usize], by: &str) -> Option<(&'a InstallRecord, &'a InstallRecord, usize)> {
+    let [first, last] = of else { return None };
+    let (asked, done) = (records[*first], records[*last]);
+    let is_one = asked.operation == WRITE
+        && done.operation == WRITE
+        && asked.status == "started"
+        && done.status == "succeeded"
+        && !asked.correlation.is_empty()
+        && asked.correlation == done.correlation
+        && (asked.at_ms..=asked.at_ms + LONGEST_REQUEST_MS).contains(&done.at_ms);
+    (is_one && asked.by == by && done.by == by).then_some((asked, done, *last))
+}
+
 impl Done {
     /// `of` are the places of all its records, and `at` is the place of its success.
     pub(super) fn new(own: Own, records: &[&InstallRecord], of: &[usize], at: usize) -> Self {
         let times = of.iter().map(|one| records[*one].at_ms).collect();
-        Self { own, operation: records[at].operation.clone(), path: records[at].path.clone(), times, at }
+        Self { own, operation: records[at].operation.clone(), path: records[at].path.clone(), times, update: None, at }
     }
 
     pub(super) fn done_ms(&self) -> i64 {
@@ -298,7 +339,7 @@ impl Done {
 #[cfg(test)]
 impl Done {
     pub(crate) fn for_test(own: Own, operation: &str, path: &str, times: &[i64]) -> Self {
-        Self { own, operation: operation.into(), path: path.into(), times: times.to_vec(), at: 0 }
+        Self { own, operation: operation.into(), path: path.into(), times: times.to_vec(), update: None, at: 0 }
     }
 }
 
@@ -310,7 +351,7 @@ async fn database_since(client: &mut PgWireClient) -> Option<i64> {
 
 /// Reads a request in the one form that the Azure CLI writes. A key that is there twice, in another
 /// spelling or escaped could be read in another way by Azure, so such a request proves nothing.
-fn principal_and_role(request: &str) -> Option<(String, String)> {
+pub(super) fn principal_and_role(request: &str) -> Option<(String, String)> {
     let once = |key: &str| request.to_ascii_lowercase().matches(key).count() == 1;
     if request.contains('\\') || !["\"properties\"", "\"principalid\"", "\"roledefinitionid\""].iter().all(|key| once(key)) {
         return None;
@@ -327,7 +368,7 @@ fn principal_and_role(request: &str) -> Option<(String, String)> {
 
 /// Marks what the installation of FDAI did. Without proof nothing is marked, and all alerts stay.
 pub(super) async fn recognize(dsn: &str, events: &mut [ActivityLogEventItem]) {
-    if !events.iter().any(|event| event.install.is_some() && event.raises_alerts()) {
+    if !events.iter().any(|event| event.install.as_ref().is_some_and(|record| record.is_act()) && event.raises_alerts()) {
         return;
     }
     let Ok(config) = PgConnectionConfig::from_dsn(dsn) else { return };
@@ -336,15 +377,16 @@ pub(super) async fn recognize(dsn: &str, events: &mut [ActivityLogEventItem]) {
     }
 }
 
-/// What the installation of FDAI did, for a reader with an own view of the log.
-pub(crate) async fn confirm(config: &PgConnectionConfig, records: &[InstallRecord]) -> Vec<Done> {
+/// What the installation of FDAI did, for a reader with an own view of the log, and what can still turn out
+/// to be a part of an update.
+pub(crate) async fn confirm(config: &PgConnectionConfig, records: &[InstallRecord], now_ms: i64) -> (Vec<Done>, Vec<Done>) {
     if records.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
-    let Some(installation) = Installation::load(config).await else { return Vec::new() };
+    let Some(installation) = Installation::load(config).await else { return (Vec::new(), Vec::new()) };
     let mut ordered: Vec<&InstallRecord> = records.iter().collect();
     ordered.sort_by_key(|record| record.at_ms);
-    installation.confirm(&ordered)
+    (installation.confirm(&ordered), installation.waiting(&ordered, now_ms))
 }
 
 /// Who installed FDAI, where and when, for a reader that judges something else.
@@ -371,21 +413,23 @@ pub(super) fn key_of(event: &ActivityLogEventItem) -> Option<String> {
 }
 
 pub(super) fn is_installed(event: &ActivityLogEventItem) -> bool {
-    event.install.as_ref().is_some_and(|record| record.own.is_some())
+    event.install.as_ref().is_some_and(|record| record.own.is_some() || record.other.is_some())
 }
 
 /// Stores one low alert about the roles and one about the rest. They send no message.
 pub(super) async fn record(client: &mut PgWireClient, events: &[ActivityLogEventItem], new: &HashMap<String, String>, left: &mut Left) {
     let own = |event: &ActivityLogEventItem| event.install.as_ref().and_then(|record| record.own);
+    super::other_installation::record(client, events, new, left).await;
     let (roles, acts): (Vec<&ActivityLogEventItem>, Vec<&ActivityLogEventItem>) =
-        events.iter().filter(|event| new.contains_key(&event.event_id)).partition(|event| matches!(own(event), Some(Own::Role(_))));
+        events.iter().filter(|event| new.contains_key(&event.event_id) && own(event).is_some()).partition(|event| matches!(own(event), Some(Own::Role(_))));
     let group = std::env::var("AZURE_RESOURCE_GROUP").unwrap_or_default();
     for given in [roles, acts] {
         let (Some(first), Some(last)) = (given.first(), given.last()) else { continue };
-        let names = count(given.iter().filter_map(|event| own(event)));
-        let digest = new.get(&first.event_id).cloned().unwrap_or_default();
-        let event = match own(first) {
-            Some(Own::Role(_)) => OperationalAlertEvent {
+        // Azure can log the end of one request twice.
+        let requests: BTreeMap<_, Own> = given.iter().filter_map(|event| Some(((&event.correlation_id, &event.operation, &event.resource_id), own(event)?))).collect();
+        let names = count(requests.into_values());
+        let is_stored = if matches!(own(first), Some(Own::Role(_))) {
+            let event = OperationalAlertEvent {
                 source: String::from(crate::azure_log_observer_telemetry::ALERT_SOURCE),
                 alert_kind: String::from(ALERT_KIND),
                 severity: AlertSeverity::Low,
@@ -397,19 +441,15 @@ pub(super) async fn record(client: &mut PgWireClient, events: &[ActivityLogEvent
                     given.len()
                 ),
                 recommended_guard: None,
-                evidence_digest: digest,
+                evidence_digest: new.get(&first.event_id).cloned().unwrap_or_default(),
                 observed_at: last.timestamp.clone(),
-            },
-            _ => acts_alert(
-                crate::azure_log_observer_telemetry::ALERT_SOURCE,
-                (&first.scope_ref, scope_group(&first.scope_ref, &group)),
-                (given.len(), &names),
-                digest,
-                last.timestamp.clone(),
-            ),
+            };
+            record_security_alert(client, &event, &event.evidence_digest).await.stored.is_ok()
+        } else {
+            let place = (first.scope_ref.as_str(), scope_group(&first.scope_ref, &group));
+            store_acts(client, crate::azure_log_observer_telemetry::ALERT_SOURCE, place, names, "acts:installation", last.timestamp.clone()).await
         };
-        let recorded = record_security_alert(client, &event, &event.evidence_digest).await;
-        if recorded.stored.is_err() {
+        if !is_stored {
             for event in given {
                 left.add(event);
                 left.unrecorded.extend(new.get(&event.event_id).cloned());

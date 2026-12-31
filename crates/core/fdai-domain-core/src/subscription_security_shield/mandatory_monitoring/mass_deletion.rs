@@ -94,9 +94,10 @@ fn attribute_to_operation(deletions: &mut [Deletion<'_>]) {
 }
 
 /// `ex-12`: one caller deletes at least `mass_delete_threshold_10m` distinct resources within any
-/// rolling 10 minutes (both edges inclusive). Only terminal success counts. The finding describes
-/// the most recent qualifying window, so an ongoing burst keeps its newest event as `event_time_ms`,
-/// and says since when and how much the same caller deletes without a pause.
+/// rolling 10 minutes (both edges inclusive). Only terminal success counts. Every run of deletions
+/// without a pause is one finding, because the past can be read after the present. It describes the most
+/// recent qualifying window of its run, so an ongoing burst keeps its newest event as `event_time_ms`,
+/// and says since when and how much the same caller deletes.
 pub(super) fn evaluate_mass_deletion(
     events: &[MandatoryArmEvent],
     policy: &MandatoryMonitoringPolicy,
@@ -132,8 +133,10 @@ pub(super) fn evaluate_mass_deletion(
     }
 
     for (caller, deletes) in &mut by_caller {
-        if let Some(burst) = latest_burst(deletes, threshold) {
-            push_burst(caller, deletes, &burst, threshold, out);
+        for run in runs_of(deletes) {
+            if let Some(burst) = latest_burst(run, threshold) {
+                push_burst(caller, run, &burst, threshold, out);
+            }
         }
     }
 
@@ -151,19 +154,13 @@ pub(super) fn evaluate_mass_deletion(
 
 fn push_burst(
     caller: &str,
+    // One run without a pause.
     deletes: &[Deletion<'_>],
     burst: &DeleteBurst,
     threshold: usize,
     out: &mut Vec<MandatoryControlFinding>,
 ) {
-    // Back to the last pause before the burst.
-    let mut start = burst.start;
-    while start > 0
-        && deletes[start].event.timestamp_ms.saturating_sub(deletes[start - 1].event.timestamp_ms) <= DELETION_PAUSE_MS
-    {
-        start -= 1;
-    }
-    let run = &deletes[start..=burst.end];
+    let run = &deletes[..=burst.end];
     let own = |d: &&Deletion<'_>| account(d.event) == caller;
     let last = deletes[burst.end].event;
     // The alert names the account that asked for the deletion, with the newest address it came from.
@@ -215,6 +212,12 @@ struct DeleteBurst {
     start: usize,
     end: usize,
     resources: BTreeSet<String>,
+}
+
+/// Sorts the deletions by time and splits them at every pause.
+fn runs_of<'d, 'a>(deletes: &'d mut [Deletion<'a>]) -> impl Iterator<Item = &'d mut [Deletion<'a>]> {
+    deletes.sort_by_key(|d| d.event.timestamp_ms);
+    deletes.chunk_by_mut(|a, b| b.event.timestamp_ms.saturating_sub(a.event.timestamp_ms) <= DELETION_PAUSE_MS)
 }
 
 /// Newest rolling 10-minute window holding at least `threshold` distinct resources. Sorts by time.

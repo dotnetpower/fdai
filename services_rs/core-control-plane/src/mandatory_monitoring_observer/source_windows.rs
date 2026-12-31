@@ -10,7 +10,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 
@@ -21,8 +21,10 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 /// History read when a source is read for the very first time.
 pub const FIRST_READ_MS: i64 = HOUR_MS;
 /// Longest gap that is read again. The Activity Log keeps 90 days and workspaces at least 30, but
-/// a week of catching up is what one lane can work off without starving the current events.
+/// a week of catching up is what one lane can work off next to the current events.
 pub const MAX_CATCH_UP_MS: i64 = 7 * 24 * HOUR_MS;
+/// After a longer stop the newest part of this length is read and judged first.
+pub const NEWEST_FIRST_MS: i64 = HOUR_MS;
 /// `ingestion_time()` is approximate, and rows become visible in no exact order.
 pub const INGESTION_OVERLAP_MS: i64 = 20 * MINUTE_MS;
 /// Sign-in rules look at up to 30 minutes of one user, so that much is always read together.
@@ -84,11 +86,38 @@ pub struct ReadStart {
     pub gap_too_long: bool,
 }
 
+/// A part that was skipped after a stop and still has to be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unread {
+    /// Where the part begins. Earlier than `since_ms` when its oldest data was given up.
+    pub from_ms: i64,
+    /// First moment to read, without the overlap.
+    pub since_ms: i64,
+    pub until_ms: i64,
+}
+
+/// What to read next: the newest part first, then what is missing before it, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReadPlan {
+    /// Start of the newest part, with the overlap.
+    pub since_ms: i64,
+    /// Start of the newest part, without the overlap.
+    pub from_ms: i64,
+    pub unread: Vec<Unread>,
+    pub gap_too_long: bool,
+}
+
+type Positions<T> = BTreeMap<String, BTreeMap<String, T>>;
+
 /// `source -> workspace, subscription, or resource -> read completely up to`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "fdai_http_runtime::serde", default)]
 pub struct SourcePositions {
-    by_source: BTreeMap<String, BTreeMap<String, i64>>,
+    by_source: Positions<i64>,
+    /// Parts after that position that were read already, in time order. An earlier version does not know
+    /// them and reads everything since the position again, which costs time and loses nothing.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    ahead: Positions<Vec<(i64, i64)>>,
 }
 
 /// Entries that were not read for this long belong to something that no longer exists.
@@ -116,6 +145,85 @@ impl SourcePositions {
         }
     }
 
+    fn ahead_of(&self, source: &str, key: &str) -> &[(i64, i64)] {
+        self.ahead.get(source).and_then(|keys| keys.get(&norm(key))).map_or(&[], Vec::as_slice)
+    }
+
+    /// The newest moment that was read, also when something before it is missing.
+    #[must_use]
+    pub fn newest(&self, source: &str, key: &str) -> Option<i64> {
+        self.ahead_of(source, key).last().map(|(_, to)| *to).or_else(|| self.read_through(source, key))
+    }
+
+    #[must_use]
+    pub fn plan(&self, source: &str, key: &str, now_ms: i64, overlap_ms: i64) -> ReadPlan {
+        let start = self.start(source, key, now_ms, overlap_ms);
+        let (Some(at), Some(newest)) = (self.read_through(source, key), self.newest(source, key)) else {
+            return ReadPlan { since_ms: start.since_ms, from_ms: start.since_ms, unread: Vec::new(), gap_too_long: false };
+        };
+        let (at, newest) = (at.min(now_ms), newest.min(now_ms));
+        let is_long = now_ms - newest > 2 * NEWEST_FIRST_MS;
+        let from_ms = if is_long { now_ms - NEWEST_FIRST_MS } else { newest };
+        let earliest = now_ms.saturating_sub(MAX_CATCH_UP_MS);
+        let mut unread = Vec::new();
+        let mut begin = at;
+        let parts = self.ahead_of(source, key).iter().copied().chain(is_long.then_some((from_ms, now_ms)));
+        for (from, to) in parts {
+            if begin < from {
+                unread.push(Unread { from_ms: begin, since_ms: begin.max(earliest).min(from), until_ms: from });
+            }
+            begin = begin.max(to);
+        }
+        let since_ms = from_ms.saturating_sub(overlap_ms).max(earliest);
+        ReadPlan { since_ms, from_ms, unread, gap_too_long: start.gap_too_long }
+    }
+
+    /// Notes that everything between two moments was read.
+    pub fn cover(&mut self, source: &str, key: &str, from_ms: i64, to_ms: i64) {
+        let key = norm(key);
+        let at = self.by_source.entry(source.to_string()).or_default().entry(key.clone()).or_insert(from_ms);
+        let mut parts = self.ahead.get_mut(source).and_then(|keys| keys.remove(&key)).unwrap_or_default();
+        if to_ms > from_ms {
+            parts.push((from_ms, to_ms));
+        }
+        parts.sort_unstable();
+        let mut left: Vec<(i64, i64)> = Vec::new();
+        for (from, to) in parts {
+            if from <= *at {
+                *at = (*at).max(to);
+            } else if let Some(last) = left.last_mut().filter(|last| from <= last.1) {
+                last.1 = last.1.max(to);
+            } else {
+                left.push((from, to));
+            }
+        }
+        if !left.is_empty() {
+            self.ahead.entry(source.to_string()).or_default().insert(key, left);
+        }
+        self.ahead.retain(|_, keys| !keys.is_empty());
+    }
+
+    /// Ends of the parts of `sources` that were read. What happened around them still belongs together
+    /// with what is read next to them. Empty while nothing is missing.
+    #[must_use]
+    pub fn borders(&self, sources: &[&str]) -> Vec<i64> {
+        if sources.iter().all(|source| !self.ahead.contains_key(*source)) {
+            return Vec::new();
+        }
+        self.edges(sources)
+    }
+
+    /// The same, also when nothing is missing.
+    #[must_use]
+    pub fn edges(&self, sources: &[&str]) -> Vec<i64> {
+        let read = sources.iter().filter_map(|s| self.by_source.get(*s)).flat_map(|keys| keys.values().copied());
+        let ahead = sources.iter().filter_map(|s| self.ahead.get(*s)).flat_map(|keys| keys.values().flatten());
+        let mut out: Vec<i64> = read.chain(ahead.flat_map(|(from, to)| [*from, *to])).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Moves a position forward, never back.
     pub fn advance(&mut self, source: &str, key: &str, read_through_ms: i64) {
         let entry = self.by_source.entry(source.to_string()).or_default().entry(norm(key)).or_insert(read_through_ms);
@@ -133,14 +241,22 @@ impl SourcePositions {
         for positions in self.by_source.values_mut() {
             positions.retain(|_, at| *at >= cutoff);
         }
+        for (source, keys) in &mut self.ahead {
+            keys.retain(|key, _| self.by_source.get(source).is_some_and(|positions| positions.contains_key(key)));
+        }
+        self.ahead.retain(|_, keys| !keys.is_empty());
     }
 
     /// Takes over saved positions that this process has not set itself.
-    pub fn hydrate(&mut self, saved: Self) {
+    pub fn hydrate(&mut self, mut saved: Self) {
         for (source, positions) in saved.by_source {
-            let own = self.by_source.entry(source).or_default();
+            let own = self.by_source.entry(source.clone()).or_default();
             for (key, at) in positions {
-                own.entry(key).or_insert(at);
+                let Entry::Vacant(place) = own.entry(key) else { continue };
+                if let Some(parts) = saved.ahead.get_mut(&source).and_then(|keys| keys.remove(place.key())) {
+                    self.ahead.entry(source.clone()).or_default().insert(place.key().clone(), parts);
+                }
+                place.insert(at);
             }
         }
     }
@@ -194,6 +310,55 @@ mod tests {
         p.advance("s", "a", 30);
         p.hydrate(saved);
         assert_eq!((p.read_through("s", "a"), p.read_through("s", "b")), (Some(30), Some(20)));
+    }
+
+    #[test]
+    fn after_a_long_stop_the_newest_part_comes_first_and_the_rest_is_worked_off() {
+        const OVERLAP: i64 = 40 * MINUTE_MS;
+        let part = |from: i64, until: i64| Unread { from_ms: from, since_ms: from, until_ms: until };
+        let mut p = SourcePositions::default();
+        assert_eq!(p.plan("s", "a", NOW, OVERLAP).unread, [], "the first read has nothing to catch up with");
+        let stopped = NOW - 3 * 24 * HOUR_MS;
+        p.advance("s", "a", stopped);
+        let plan = p.plan("s", "A/", NOW, OVERLAP);
+        assert_eq!((plan.since_ms, plan.from_ms), (NOW - HOUR_MS - OVERLAP, NOW - HOUR_MS));
+        assert_eq!(plan.unread, [part(stopped, NOW - HOUR_MS)]);
+
+        // The newest part is done; a restart and an earlier version both know where to go on.
+        p.cover("s", "a", plan.from_ms, NOW);
+        assert_eq!((p.read_through("s", "a"), p.newest("s", "a")), (Some(stopped), Some(NOW)));
+        assert_eq!(p.oldest(&["s"]), Some(stopped));
+        assert_eq!(p.borders(&["s"]), [stopped, NOW - HOUR_MS, NOW]);
+        let saved = fdai_http_runtime::serde_json::to_value(&p).expect("json");
+        let mut p = SourcePositions::default();
+        p.hydrate(fdai_http_runtime::serde_json::from_value(saved).expect("positions"));
+
+        // A second stop before the first gap is closed leaves two gaps.
+        let later = NOW + 10 * HOUR_MS;
+        let plan = p.plan("s", "a", later, OVERLAP);
+        assert_eq!(plan.unread, [part(stopped, NOW - HOUR_MS), part(NOW, later - HOUR_MS)]);
+        p.cover("s", "a", plan.from_ms, later);
+        p.cover("s", "a", stopped, stopped + HOUR_MS);
+        assert_eq!(p.plan("s", "a", later, OVERLAP).unread[0], part(stopped + HOUR_MS, NOW - HOUR_MS));
+        p.cover("s", "a", stopped + HOUR_MS, NOW - HOUR_MS);
+        assert_eq!(p.read_through("s", "a"), Some(NOW));
+        p.cover("s", "a", NOW, later - HOUR_MS);
+        assert_eq!((p.read_through("s", "a"), p.borders(&["s"])), (Some(later), Vec::new()));
+        let plan = p.plan("s", "a", later + 5 * MINUTE_MS, OVERLAP);
+        assert_eq!((plan.since_ms, plan.unread.len()), (later - OVERLAP, 0));
+    }
+
+    #[test]
+    fn a_gap_that_is_too_long_ends_with_its_first_part() {
+        let mut p = SourcePositions::default();
+        p.advance("s", "a", NOW - 9 * 24 * HOUR_MS);
+        let plan = p.plan("s", "a", NOW, 0);
+        assert!(plan.gap_too_long);
+        let first = plan.unread[0];
+        assert_eq!((first.from_ms, first.since_ms), (NOW - 9 * 24 * HOUR_MS, NOW - MAX_CATCH_UP_MS));
+        p.cover("s", "a", plan.from_ms, NOW);
+        p.cover("s", "a", first.from_ms, first.since_ms + HOUR_MS);
+        assert!(!p.plan("s", "a", NOW, 0).gap_too_long);
     }
 
     #[test]

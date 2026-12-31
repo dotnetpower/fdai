@@ -28,7 +28,7 @@ use fdai_http_runtime::{is_scheduled_report, AuthError, OperatorAuthenticator, O
 use futures_util::stream::{self, StreamExt as _};
 use tokio::time::Instant;
 
-use super::super::activity_log_direct::{encode, read_activity_log_part, text, DirectReadState, DirectReadTarget, LogScope, MANAGEMENT_GROUPS};
+use super::super::activity_log_direct::{encode, read_activity_log_part, text, DirectReadState, DirectReadTarget, LogScope, MANAGEMENT_GROUPS, SOURCE_ACTIVITY_LOG_DIRECT};
 use super::super::collectors::{format_iso_utc, map_activity_rows_to_arm_events, LA_APP_SERVICE_AUDIT_10M_KQL, LA_KEYVAULT_15M_KQL};
 use super::super::collectors::{LA_AUDIT_15M_KQL, LA_SIGNIN_15M_KQL};
 use super::super::identity_logs::{APP_STATE, USER_STATE};
@@ -127,6 +127,7 @@ impl MandatoryMonitoringObserverState {
         let now_ms = current_unix_ms();
         let direct = self.current_direct_read().await;
         let positions = self.source_positions.read().await.clone();
+        let is_behind = |sub: &str| positions.newest(SOURCE_ACTIVITY_LOG_DIRECT, sub) != positions.read_through(SOURCE_ACTIVITY_LOG_DIRECT, sub);
         let workspaces = self.effective_workspace_ids().await;
         let inv = self.investigation.lock().await;
         let started = if inv.kept.started_ms == 0 { now_ms } else { inv.kept.started_ms };
@@ -152,8 +153,9 @@ impl MandatoryMonitoringObserverState {
                     to_ms: d.read_at_ms,
                     rows: None,
                     // The workspace brings what a read of chosen resource groups leaves out.
-                    complete: matches!(state, DirectReadState::Complete | DirectReadState::Routed),
+                    complete: !is_behind(sub) && matches!(state, DirectReadState::Complete | DirectReadState::Routed),
                     why_not: String::from(match state {
+                        _ if is_behind(sub) => "out_of_time",
                         DirectReadState::Complete | DirectReadState::Routed => "",
                         DirectReadState::Scoped => "only_some_resource_groups",
                         DirectReadState::Truncated => "answer_was_cut",

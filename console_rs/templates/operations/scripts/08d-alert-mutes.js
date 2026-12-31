@@ -32,6 +32,10 @@
       aqMutes = failed ? null : aqList(got.mutes);
       // A form with unsaved choices stays as it is.
       if (!aqMuteForm || aqListView === "muted") renderOpsAlerts();
+      // The confirmed installations stand below the mutes. Without them the mutes stay readable.
+      const had = JSON.stringify(aqOther);
+      await readOtherInstallations().catch(() => null);
+      if (aqListView === "muted" && JSON.stringify(aqOther) !== had) renderOpsAlerts();
     }
 
     const aqMuteIsOn = (m) => m.is_on && Number(m.until) * 1000 > Date.now();
@@ -245,6 +249,10 @@
       too_many_mutes: ["꺼 둔 알림이 50개라 더 끌 수 없습니다. 먼저 다른 것을 다시 켜세요.", "50 mutes are on already. End another one first."],
       kind_must_be_told: ["끌 수 없는 알림이 들어 있어 저장하지 않았습니다.", "Not saved, because one of the alerts must always be told."],
       mute_already_over: ["이미 다시 켜진 알림입니다.", "These alerts are on again already."],
+      signed_in_person_required: ["누가 확인했는지 남겨야 하므로 내 계정으로 로그인한 뒤 시도하세요.", "Sign in with your own account first, because the record names who confirmed it."],
+      owner_role_required: ["소유자만 바꿀 수 있습니다.", "Only an Owner can change this."],
+      installation_not_seen: ["이 설치의 기록이 더 이상 없어 확인하지 못했습니다.", "Not confirmed, because there is no record of this installation any more."],
+      confirmation_already_over: ["이미 취소되었거나 끝난 확인입니다.", "This confirmation is over already."],
       network: ["연결 문제로 저장하지 못했습니다. 다시 시도하세요.", "Not saved, because the connection failed. Try again."],
     };
     const AQ_MUTE_CHANGED = ["그 사이 기록이나 리소스가 바뀌어 저장하지 않았습니다. 창을 닫고 다시 열어 확인하세요.", "Not saved, because the records changed in the meantime. Close the form and open it again."];
@@ -336,6 +344,7 @@
       const over = aqMutes.filter((m) => !aqMuteIsOn(m) && !(m.ended_at && Number(m.ended_at) - Number(m.from) < 60 && !Number(m.recorded)));
       host.replaceChildren(
         ...(on.length ? on.map(aqMuteCard) : [window.FdaiParts.state("empty", { title: opsTx("꺼 둔 알림이 없습니다", "Nothing is muted"), text: opsTx("작업별 목록에서 잠시 끄기를 누르면 여기에 나옵니다.", "Press Mute for now in the list by work.") })]),
+        ...aqOtherCards(renderOpsAlerts),
         ...(over.length ? [domEl("h4", { className: "aqm-past", text: opsTx("지난 기록", "Before") }), aqGrow(domEl("div"), over.map((m) => () => aqMuteCard(m)), 5, 20, (left) => opsTx(`${left.toLocaleString()}개 더 보기`, `Show ${left.toLocaleString()} more`))] : []));
       return on.length ? opsTx(`${on.length.toLocaleString()}개 꺼 둠`, `${on.length.toLocaleString()} muted`) : "";
     }

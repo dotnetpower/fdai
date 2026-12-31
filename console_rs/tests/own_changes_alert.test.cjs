@@ -12,9 +12,9 @@ const GROUP = "scope-0123456789abcdef/resource-group/rg-example";
 
 function load(lang) {
   const context = { window: { FdaiParts: { tx: (ko, en) => (lang === "en" ? en : ko) } }, OPS_MONITOR_NAME_TEXT: {}, OPS_MONITOR_CHECK_TEXT: {} };
-  vm.runInNewContext(`${SRC}\n;this.read = opsReadAlert; this.sections = opsOwnChangeSections;`, context);
+  vm.runInNewContext(`${SRC}\n;this.read = opsReadAlert; this.sections = opsOwnChangeSections; this.others = opsOtherInstallationSections; this.other = opsOtherInstallation;`, context);
   const plain = (value) => JSON.parse(JSON.stringify(value));
-  return { read: (a) => plain(context.read(a)), sections: (a) => plain(context.sections(a)) };
+  return { read: (a) => plain(context.read(a)), sections: (a) => plain(context.sections(a)), others: (a) => plain(context.others(a)), other: (a) => plain(context.other(a)) };
 }
 
 const alert = (category, items) => ({ category, title: "FDAI was updated", resource: GROUP, observation: `The account that installed FDAI made these changes. Checked [items=${items}]` });
@@ -37,6 +37,13 @@ test("the drawer lists every resource with its place and what happened to it", (
   assert.equal(load("en").sections(alert("fdai_installation_update", ITEMS))[0].list[0].sub, "Created · Deleted");
 });
 
+test("the acts of an installation are named, and readings alone have a title of their own", () => {
+  const acts = (list) => load("ko").read({ category: "fdai_installation_acts", title: "x", resource: GROUP, observation: `Each act was checked [acts_done=2; acts=${list}]` });
+  assert.equal(acts("app-secrets:2").title[0], "FDAI 설치·업데이트 중 앱의 비밀 값 조회");
+  const mixed = JSON.stringify(acts("app-secrets:1,database:1,key-vault:1,network-rules:1,storage:2"));
+  for (const text of ["FDAI 설치가 만든 리소스와 연결", "FDAI 앱의 비밀 값 조회", "데이터베이스 생성·설정", "Key Vault 생성·설정", "네트워크 보안 그룹 생성·설정", "저장소 생성·설정", "2건"]) assert.ok(mixed.includes(text), text);
+});
+
 test("another alert and an unreadable list have no such section", () => {
   const { sections } = load("ko");
   assert.deepEqual(sections(alert("unauthorized_change", ITEMS)), []);
@@ -51,4 +58,21 @@ test("a return to an older version says so and names both versions", () => {
   assert.deepEqual(reading.facts.map(([label, value]) => [label[0], value[0]]), [["되돌리기 전 버전", "0.7.24"], ["되돌린 버전", "0.7.18"]]);
   assert.match(reading.next[0], /모르는 일이면/);
   assert.equal(load("ko").sections(one)[0].list.length, 2);
+});
+
+const other = (confirmed, category = "fdai_other_installation") => ({ category, resource: GROUP, title: "Another FDAI is being installed in this subscription",
+  observation: `x [actor=a@example.com; installation=0123456789abcdef01234567; confirmed=${confirmed}; roles=AcrPull:3,Key Vault Secrets User:7; acts=peering:1]` });
+
+test("another installation asks for a confirmation until an owner gave it", () => {
+  const { read, others, other: seen } = load("ko");
+  assert.equal(read(other("no")).title[0], "이 구독에 다른 FDAI가 설치되고 있습니다");
+  assert.match(read(other("no")).summary[0], /권한 10개.*아직 확인되지 않았습니다/);
+  assert.match(read(other("no")).next[0], /모르는 설치면/);
+  assert.equal(read(other("yes")).title[0], "우리가 설치한 다른 FDAI");
+  const [roles, acts] = others(other("no"));
+  assert.deepEqual([roles.count, roles.facts], ["10개", [["AcrPull", "3개"], ["Key Vault Secrets User", "7개"]]]);
+  assert.deepEqual(acts.facts, [["네트워크 연결", "1건"]]);
+  assert.equal(seen(other("no")).id, "0123456789abcdef01234567");
+  assert.equal(seen(other("no", "activity_threat_hit")), null);
+  assert.deepEqual(others({ category: "fdai_other_installation", observation: "x" }), []);
 });
