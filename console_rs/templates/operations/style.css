@@ -1913,6 +1913,21 @@
       .aqw-alerts button { grid-template-columns: minmax(0, 1fr); gap: 2px; }
     }
     .aqw-list > li.is-open { background: var(--cs-hover-tint); }
+    .aqc-now { padding: 14px 4px; }
+    .aqc-now > span { color: var(--cs-text-soft); font-size: var(--fp-text-body); }
+    .aqc-now > strong { display: block; margin-top: 2px; font-size: var(--fp-text-title, 18px); overflow-wrap: anywhere; }
+    .aqc-now > p { margin: 4px 0 0; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.5; overflow-wrap: anywhere; }
+    .aqc-next { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 12px 0 0; padding: 0; list-style: none; font-size: var(--fp-text-body); }
+    .aqc-next span { margin-right: 8px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .aqc-form { min-width: 0; margin: 0; padding: 0 4px; border: 0; }
+    .aqc-people { margin: 0 0 8px; padding: 0; list-style: none; }
+    .aqc-people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--cs-hairline-soft); font-size: var(--fp-text-body); }
+    .aqc-people li > span { min-width: 0; overflow-wrap: anywhere; }
+    .aqc-people small { margin-left: 8px; color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    .aqc-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fp-text-body); }
+    .aqc-add input[type="text"] { width: min(300px, 100%); }
+    .aqc-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 4px 4px; }
+    .aqc-foot > span { margin-right: auto; color: var(--cs-text-soft); font-size: var(--fp-text-body); }
     .aqm-form { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(250px, 1fr); gap: 0 28px; padding: 4px 14px 14px; }
     .aqm-wide { grid-column: 1 / -1; }
     .aqm-no { align-self: center; color: var(--cs-text-soft); font-size: var(--fp-text-meta); word-break: keep-all; }

@@ -4,7 +4,7 @@
 use super::{
     alert_mutes, build_channel_breaker_upsert_sql, collect_alert_targets, current_unix_secs,
     evaluate_alert_delta_gate_with_digest, evict_oldest_dedup_key, is_channel_circuit_open, ledger,
-    record_channel_outcome, send_timeout, send_to_target, sha256_hex, take_burst_slot,
+    record_channel_outcome, send_timeout, send_to_target, sha256_hex, take_burst_slot, unanswered_alerts,
     AlertDeltaDecision, AlertDispatcherLedger, AlertTarget, OperationalAlertEvent,
     StoredOperationalAlert, WebhookDispatchOutcome, ALERT_COOLDOWN_SECS, MAX_DEDUP_KEYS,
     MAX_RECENT_ALERTS, STEADY_STATE_COOLDOWN_SECS,
@@ -53,6 +53,10 @@ struct Delivery {
 /// Names where a delivery goes, not how it reads: a new wording, language, or Console address must not
 /// drop an alert that is already queued.
 fn target_digest(target: &AlertTarget) -> String {
+    // The next person takes over what still waits when the turn changes.
+    if target.1 == unanswered_alerts::ON_CALL {
+        return sha256_hex(&target.2);
+    }
     let mut place = vec![json!(target.2), target.3["to"].clone(), target.3["connection"].clone()];
     // The address of Telegram names only the bot. Other digests stay as they are in the queue.
     place.extend(target.3.get("chat_id").cloned());

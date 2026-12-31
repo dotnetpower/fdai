@@ -1301,6 +1301,7 @@ pub fn router() -> Router<AppState> {
         .route("/chat/sessions/{id}", get(page_chat_session))
         .route("/api/v1/chat/health", get(api_chat_health))
         .route("/api/v1/chat/feedback", post(super::turn_record::api_chat_feedback))
+        .route("/api/v1/chat/ratings", get(super::ratings::api_chat_ratings))
         .route("/api/v1/chat/sessions", get(api_chat_sessions))
         .route(
             "/api/v1/chat/sessions/{id}/turns",

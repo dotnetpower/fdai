@@ -184,8 +184,21 @@ alert begins at 85 percent, gets more severe at 95 percent, and ends below 75 pe
 the limit does not begin it again. A quota is often requested exactly as large as needed, so it never gets more than
 a medium alert. More than 50 failed outbound connections in an hour also raise an alert. Quotas below 5, subnets
 with fewer than 8 addresses, and subnets with 256 or more free addresses raise none. Not covered: subnets whose
-addresses Azure does not count, such as those of Container Apps and gateways, the outbound ports of App Service, and
-the quotas of AI models.
+addresses Azure does not count, such as those of Container Apps and gateways.
+
+For App Service apps from the Standard tier up, Core asks the "SNAT Port Exhaustion" check of Azure every 15 minutes,
+because Azure Monitor has no metric for it. The same limit of 50 failed connections applies. Azure counts about 15
+minutes late. Ports that are all in use raise no alert without failures, because App Service gives an instance more
+when it can. Not covered: apps in the Free, Shared, Basic, Consumption, and Flex Consumption plans, where Azure does not
+offer the check.
+
+Core also compares every deployed AI model with its limit of tokens and requests a minute every 15 minutes, using the
+highest five minutes of the last hour and the same percentages. Azure counts the longest possible answer against the
+limit and can refuse requests earlier, so refused requests raise an alert as well: 20 or more in an hour that are at
+least 1 percent of all. The model account that FDAI itself uses is always read, also outside the chosen resource
+groups, and its alerts are more severe, because the chat and the judgement of FDAI stop without it. A deployment with
+reserved throughput has no such limit, so only its refused requests are reported. Not covered: a model account of FDAI
+in a subscription that FDAI does not monitor, and the regional allocation of model quota, which is normally full.
 
 ## Permission and coverage model
 

@@ -229,6 +229,9 @@ impl ObservationCampaignCollectorsState {
         let capacity =
             crate::observation_campaign_capacity::read_when_due(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), now_secs).await;
         let mut capacity_stored = capacity.is_empty();
+        let host = PgConnectionConfig::from_dsn(dsn).map(|cfg| cfg.host).unwrap_or_default();
+        let own_backup =
+            crate::observation_campaign_own_backup::read_when_due(&subs_slice, &host, token_res.as_deref().ok(), now_secs).await;
 
         let sh_impacted = crate::observation_campaign_service_health::impacted::read_impacted_resources(
             &sh_reads,
@@ -353,6 +356,7 @@ impl ObservationCampaignCollectorsState {
                 let full = crate::observation_campaign_capacity::apply_capacity(&mut client, &capacity, &now_iso).await;
                 capacity_stored |= full.is_ok();
                 tell_chat_apps(&mut client, "capacity", full, "raise_the_limit_or_free_some").await;
+                crate::observation_campaign_own_backup::store(&mut client, own_backup.as_ref()).await;
                 if let Some(read) = &net_read {
                     let open = crate::observation_campaign_network::apply_network(&mut client, read, &now_iso).await;
                     tell_chat_apps(&mut client, "network-config", open, "limit_the_rule_to_known_addresses_or_remove_it").await;

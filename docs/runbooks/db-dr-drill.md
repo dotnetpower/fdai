@@ -197,6 +197,12 @@ The drill passes only when all six conditions hold:
 outcome for diagnosis, returns a nonzero CLI exit, and keeps the leaked resource as an owned
 incident until cleanup is verified.
 
+## Record the result
+
+An Owner records the drill in the Console: **Settings > System diagnostics > Backup and restore > Add a
+record**. The record names the day, the duration, the result, and the person, and it is in the audit
+history. A failed drill stays visible there until a later one succeeds.
+
 ## Failure handling
 
 - **Restore exceeds budget** -> the adapter returns a restore failure and attempts partial-server

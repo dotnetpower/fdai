@@ -24,3 +24,10 @@ output "source_file_system" {
 output "derived_file_system" {
   value = azurerm_storage_data_lake_gen2_filesystem.derived.name
 }
+
+output "installation_role_proofs" {
+  description = "Digests of the strong roles that this configuration gave (assignment, account and role). Core accepts a role as a part of the installation only when the Activity Log shows exactly this assignment. The input installation_role_proofs of infra/services/core-control-plane takes them."
+  value = [for role in [azurerm_role_assignment.deployer_data_owner] :
+    substr(sha256(lower("${role.id}|${role.principal_id}|${basename(role.role_definition_id)}")), 0, 32)
+  ]
+}

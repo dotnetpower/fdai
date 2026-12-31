@@ -258,6 +258,31 @@ output "core_app_name" {
   value       = module.compute.core_app_name
 }
 
+locals {
+  # Strong roles that this configuration gives. A role that can give roles never belongs here.
+  installation_role_proofs = concat(
+    [for role in concat(
+      [azurerm_role_assignment.kv_officer_self],
+      azurerm_role_assignment.teams_workflow_binding_secret_officer,
+      azurerm_role_assignment.dev_gateway_storage_host,
+      ) :
+      substr(sha256(lower("${role.id}|${role.principal_id}|${basename(role.role_definition_id)}")), 0, 32)
+    ],
+    flatten([
+      module.document_storage[*].installation_role_proofs,
+      module.case_history_storage[*].installation_role_proofs,
+      module.operational_history_storage[*].installation_role_proofs,
+      module.decision_evidence_storage[*].installation_role_proofs,
+      module.rule_catalog_snapshot_storage[*].installation_role_proofs,
+    ]),
+  )
+}
+
+output "installation_role_proofs" {
+  description = "Digests of the strong roles that this configuration gave (assignment, account and role). Core accepts a role as a part of the installation only when the Activity Log shows exactly this assignment. The input installation_role_proofs of infra/services/core-control-plane takes them."
+  value       = local.installation_role_proofs
+}
+
 output "contributor_core_service_tfvars" {
   description = "Private complete Core service input for the public-network dev quickstart. Null for private, non-dev, or model-free platform plans."
   sensitive   = true
@@ -340,7 +365,8 @@ output "contributor_core_service_tfvars" {
       ? module.decision_evidence_storage[0].container_url
       : ""
     )
-    tags = local.tags
+    installation_role_proofs = local.installation_role_proofs
+    tags                     = local.tags
   } : null
 }
 

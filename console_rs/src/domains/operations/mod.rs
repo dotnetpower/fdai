@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod alert_mutes_api;
+mod on_call_api;
 mod other_installations_api;
 mod alert_reopen;
 mod part1_panel_ids;

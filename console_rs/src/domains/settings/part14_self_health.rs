@@ -107,7 +107,7 @@ pub(super) fn stated_version(raw: &str) -> String {
 async fn gather(state: &AppState, headers: &HeaderMap) -> Facts {
     let db = &state.db;
     let now = now_ms() / 1_000;
-    let (payload, database, scopes, jobs, permissions, monitoring, ai, alerts, outside, migrations, work, errors) = tokio::join!(
+    let (payload, database, scopes, jobs, permissions, monitoring, ai, alerts, outside, migrations, work, errors, backup) = tokio::join!(
         diagnostics_payload(state, headers),
         database(db),
         scopes(db),
@@ -120,13 +120,14 @@ async fn gather(state: &AppState, headers: &HeaderMap) -> Facts {
         migrations(db),
         work(db),
         errors(db),
+        super::part14e_own_backup::read(db),
     );
     let (errors, starts) = errors.unzip();
     let (scopes, scope_interval) = scopes.map_or((None, 0), |(scopes, interval)| (Some(scopes), interval));
     let services = payload.as_ref().and_then(|p| p["services"].as_array()).into_iter().flatten().map(|s| service(s, starts.as_ref())).collect();
     let ai_address = outside["items"].as_array().into_iter().flatten().any(|p| p["id"] == "ai-model");
     let ai = ai.map(|ai| AiUse { configured: ai_address, ..ai });
-    Facts { now, version: product_version(), services, database, scopes, scope_interval, jobs, permissions, monitoring, ai, alerts, outside: blocked(&outside), migrations, work, errors }
+    Facts { now, version: product_version(), services, database, scopes, scope_interval, jobs, permissions, monitoring, ai, alerts, outside: blocked(&outside), migrations, work, errors, backup }
 }
 
 async fn rows(db: &DbHandle, sql: &str) -> Option<Vec<Vec<Option<String>>>> {

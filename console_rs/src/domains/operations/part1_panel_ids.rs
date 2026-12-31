@@ -47,6 +47,7 @@ pub(super) const API_ENDPOINTS: &[&str] = &[
     "/api/v1/operations/alert-mutes",
     "/api/v1/operations/alert-mutes/preview",
     "/api/v1/operations/alert-mutes/end",
+    "/api/v1/operations/on-call",
     "/api/v1/operations/other-installations",
     "/api/v1/operations/other-installations/confirm",
     "/api/v1/operations/other-installations/end",
@@ -267,7 +268,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/operations/alert-mutes", get(super::alert_mutes_api::list).post(super::alert_mutes_api::start))
         .route("/api/v1/operations/alert-mutes/preview", get(super::alert_mutes_api::preview))
         .route("/api/v1/operations/alert-mutes/end", post(super::alert_mutes_api::end))
-        .merge(super::other_installations_api::router())
+        .merge(super::on_call_api::router()).merge(super::other_installations_api::router())
         .route("/api/v1/operations/alert-mutes/effect", get(super::alert_mutes_api::effect))
         .route("/api/v1/operations/alert-mutes/suggestion", post(super::alert_mutes_api::suggestion))
         .route(

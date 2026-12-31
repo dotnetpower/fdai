@@ -227,6 +227,8 @@ module "container_app" {
     { name = "FDAI_OPERATING_INTENT_SOURCE_REVALIDATE_SECONDS", value = tostring(var.operating_intent_source.revalidate_seconds) },
     ], !var.service_health_signals_enabled ? [] : [
     { name = "FDAI_SERVICE_HEALTH_SIGNALS_ENABLED", value = "1" },
+    ], length(var.installation_role_proofs) == 0 ? [] : [
+    { name = "FDAI_INSTALLATION_ROLE_PROOFS", value = join(",", distinct(var.installation_role_proofs)) },
     ], !var.mandatory_monitoring.enabled ? [] : [
     { name = "FDAI_MANDATORY_MONITORING_ENABLED", value = "true" },
     { name = "FDAI_MANDATORY_SCHEDULER_ENABLED", value = var.mandatory_monitoring.scheduler_enabled ? "true" : "false" },

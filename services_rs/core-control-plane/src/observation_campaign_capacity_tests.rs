@@ -37,6 +37,33 @@ fn a_value_around_a_limit_does_not_begin_an_alert_again() {
 }
 
 #[test]
+fn a_model_near_its_limit_is_told_and_a_refusing_one_is_worse_when_fdai_uses_it() {
+    let at = |what, measure, before| severity(&Use { what, measure, ..subnet(0.0) }, before).map(AlertSeverity::as_str);
+    let rate = |used| Measure::Rate { used, limit: 100.0, unit: "tokens" };
+    assert_eq!([(MODEL, 84.0), (MODEL, 99.0), (OWN_MODEL, 86.0), (OWN_MODEL, 99.0)].map(|(what, used)| at(what, rate(used), None)),
+        [None, Some("medium"), Some("medium"), Some("high")]);
+    let refused = |count, of| Measure::Refused { count, of };
+    // A few of very many are repeated by the clients.
+    assert_eq!([(0.0, 0.0), (19.0, 19.0), (30.0, 9_000.0), (30.0, 1_000.0), (300.0, 1_000.0)].map(|(count, of)| at(MODEL, refused(count, of), None)),
+        [None, None, None, Some("medium"), Some("high")]);
+    assert_eq!(at(OWN_MODEL, refused(30.0, 1_000.0), None), Some("high"));
+    assert_eq!([(6.0, 1_000.0), (4.0, 10.0)].map(|(count, of)| at(MODEL, refused(count, of), Some("medium"))), [Some("medium"), None]);
+    let told = standing_of("s", &Use { what: OWN_MODEL, name: "chat".into(), place: "ai-a".into(), measure: rate(90.4), ..subnet(0.0) }, AlertSeverity::High, "");
+    assert_eq!(told.event.summary, "chat (ai-a): AI model of FDAI, 91 of 100 tokens a minute used (90%).");
+    let told = standing_of("s", &Use { what: MODEL, name: "chat".into(), place: "ai-a".into(), measure: refused(30.0, 100.0), ..subnet(0.0) }, AlertSeverity::High, "");
+    assert_eq!((told.event.title.as_str(), told.line.as_str()), ("Requests are refused: chat", "chat (ai-a): AI model, 30 of 100 refused in an hour"));
+}
+
+#[test]
+fn the_model_account_of_fdai_is_read_even_outside_the_chosen_groups() {
+    let row = |id: &str, group: &str| json!({"id": id, "resourceGroup": group, "host": id});
+    let rows = || vec![row("a", "rg-a"), row("b", "rg-b"), row("own", "rg-c")];
+    let ids = |own| accounts(rows(), &["rg-a".to_string()], own).into_iter().map(|(row, is_own)| (text(&row, "id"), is_own)).collect::<Vec<_>>();
+    assert_eq!(ids(Some("own")), [("own".to_string(), true), ("a".to_string(), false)]);
+    assert_eq!(ids(None), [("a".to_string(), false)]);
+}
+
+#[test]
 fn ports_are_compared_for_each_instance_at_the_same_time() {
     let series = |metric: &str, instance: &str, values: [Value; 2]| json!({"name": {"value": metric}, "timeseries": [{
         "metadatavalues": [{"name": {"value": "BackendIPAddress"}, "value": instance}, {"name": {"value": "ProtocolType"}, "value": "TCP"}],
@@ -105,7 +132,7 @@ async fn real_subscription_capacity_is_read_completely() {
     let Ok(subs) = std::env::var("FDAI_SHIELD_REAL_SUBSCRIPTION") else { return };
     let token = crate::observation_campaign_collectors::acquire_arm_token().await.expect("token");
     for sub in subs.split(',') {
-        let read = read_subscription(sub, &[], &[QUOTA, SUBNET, PORTS], &token).await.expect("read");
+        let read = read_subscription(sub, &[], &[QUOTA, SUBNET, PORTS, APPS, MODELS], &token).await.expect("read");
         println!("{} lists, {} read, complete: {:?}", read.known.len(), read.read.len(), read.complete);
         for one in &read.uses {
             let used = !matches!(one.measure, Measure::Share { used, .. } if used == 0.0) || one.what != QUOTA;
@@ -114,6 +141,6 @@ async fn real_subscription_capacity_is_read_completely() {
             }
         }
         assert_eq!(read.known, read.read);
-        assert_eq!(read.complete.len(), 3);
+        assert_eq!(read.complete.len(), 5);
     }
 }

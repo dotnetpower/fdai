@@ -19,6 +19,7 @@
 //! or different keeps its critical alert, and every act stays in the operations history.
 
 use super::install_acts::{store_acts, Declared, ACT_OPERATIONS};
+use super::install_state_roles::Proofs;
 use super::persistence::Left;
 use super::{install_steps, scope_group, sha256_hex, ActivityLogEventItem};
 use crate::operational_alert_dispatcher::{record_security_alert, AlertSeverity, OperationalAlertEvent};
@@ -32,7 +33,7 @@ pub(super) const ALERT_KIND: &str = "fdai_installation_roles";
 const ACCOUNTS_ENV: &str = "FDAI_INSTALLATION_ACCOUNTS";
 pub(super) const WRITE: &str = "microsoft.authorization/roleassignments/write";
 pub(super) const ASSIGNMENT: &str = "/providers/microsoft.authorization/roleassignments/";
-const DEFINITION: &str = "/providers/microsoft.authorization/roledefinitions/";
+pub(super) const DEFINITION: &str = "/providers/microsoft.authorization/roledefinitions/";
 const MINUTE_MS: i64 = 60_000;
 /// The roles come before the database is set up, and a few follow with the last containers.
 const BEFORE_DATABASE_MS: i64 = 120 * MINUTE_MS;
@@ -272,12 +273,16 @@ impl Installation {
 
     /// Marks the successful records that this installation provably caused.
     fn mark(&self, events: &mut [ActivityLogEventItem]) {
-        let (places, records): (Vec<usize>, Vec<&InstallRecord>) =
-            events.iter().enumerate().filter_map(|(at, event)| Some((at, event.install.as_deref()?))).unzip();
-        for done in self.confirm(&records) {
-            if let Some(record) = events[places[done.at]].install.as_mut() {
-                record.own = Some(done.own);
-            }
+        mark(events, |records| self.confirm(records));
+    }
+}
+
+fn mark(events: &mut [ActivityLogEventItem], prove: impl Fn(&[&InstallRecord]) -> Vec<Done>) {
+    let (places, records): (Vec<usize>, Vec<&InstallRecord>) =
+        events.iter().enumerate().filter_map(|(at, event)| Some((at, event.install.as_deref()?))).unzip();
+    for done in prove(&records) {
+        if let Some(record) = events[places[done.at]].install.as_mut() {
+            record.own = Some(done.own);
         }
     }
 }
@@ -371,6 +376,8 @@ pub(super) async fn recognize(dsn: &str, events: &mut [ActivityLogEventItem]) {
     if !events.iter().any(|event| event.install.as_ref().is_some_and(|record| record.is_act()) && event.raises_alerts()) {
         return;
     }
+    let proofs = Proofs::load();
+    mark(events, |records| proofs.confirm(records));
     let Ok(config) = PgConnectionConfig::from_dsn(dsn) else { return };
     if let Some(installation) = Installation::load(&config).await {
         installation.mark(events);
@@ -383,10 +390,15 @@ pub(crate) async fn confirm(config: &PgConnectionConfig, records: &[InstallRecor
     if records.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let Some(installation) = Installation::load(config).await else { return (Vec::new(), Vec::new()) };
     let mut ordered: Vec<&InstallRecord> = records.iter().collect();
     ordered.sort_by_key(|record| record.at_ms);
-    (installation.confirm(&ordered), installation.waiting(&ordered, now_ms))
+    let from_state = Proofs::load().confirm(&ordered);
+    let Some(installation) = Installation::load(config).await else { return (from_state, Vec::new()) };
+    let mut done = installation.confirm(&ordered);
+    let is_new = |one: &Done| !done.contains(one);
+    let more: Vec<Done> = from_state.into_iter().filter(is_new).collect();
+    done.extend(more);
+    (done, installation.waiting(&ordered, now_ms))
 }
 
 /// Who installed FDAI, where and when, for a reader that judges something else.

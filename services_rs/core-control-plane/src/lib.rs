@@ -35,6 +35,7 @@ pub mod observation_campaign_collectors;
 mod observation_campaign_capacity;
 mod observation_campaign_expiry;
 mod observation_campaign_network;
+mod observation_campaign_own_backup;
 mod observation_campaign_recovery;
 mod observation_campaign_availability;
 mod observation_campaign_resource_health;

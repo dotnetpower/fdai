@@ -37,6 +37,7 @@ module "core_control_plane" {
   decision_evidence_container_url     = var.decision_evidence_container_url
   operating_intent_source             = var.operating_intent_source
   mandatory_monitoring                = var.mandatory_monitoring
+  installation_role_proofs            = var.installation_role_proofs
   service_health_signals_enabled      = var.service_health_signals_enabled
   scaling                             = var.scaling
   tags                                = var.tags

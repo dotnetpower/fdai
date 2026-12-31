@@ -83,6 +83,8 @@ pub(crate) use alert_mute_effect::{fetch_alert_mute_effect, hide_alert_suggestio
 mod alert_mutes;
 mod incident_exceptions;
 pub(crate) use incident_exceptions::mute_excepted_incident;
+mod on_call;
+pub(crate) use on_call::{fetch_on_call, save_on_call};
 mod other_installations;
 pub(crate) use other_installations::{confirm_other_installation, end_other_installation, fetch_other_installations};
 pub(crate) use alert_mutes::{end_alert_mute, fetch_alert_mutes, is_mute_id, preview_alert_mute, start_alert_mute, MuteRequest};

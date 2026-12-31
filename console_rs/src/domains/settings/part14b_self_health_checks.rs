@@ -8,6 +8,10 @@ use crate::db_size_history::growth_per_day;
 use fdai_http_runtime::health_code::{self, HealthCode};
 use serde_json::{json, Value};
 
+#[path = "self_health_backup.rs"]
+mod backup;
+pub(super) use backup::Backup;
+
 const MB: u64 = 1024 * 1024;
 const GB: u64 = 1024 * MB;
 const HOUR: u64 = 3_600;
@@ -52,6 +56,8 @@ pub(super) struct Item {
     pub badge: Option<(Text, &'static str)>,
     /// First and last time, which the screen writes in the time zone of the reader.
     pub seen: Option<(u64, u64)>,
+    /// A day that a person entered, without a time.
+    pub day: Option<u64>,
 }
 
 pub(super) struct Check {
@@ -123,6 +129,7 @@ impl Check {
                 "sub": i.sub.json(),
                 "badge": i.badge.as_ref().map(|(words, tone)| json!({ "text": words.json(), "tone": tone })),
                 "seen": i.seen,
+                "day": i.day,
             })).collect::<Vec<_>>(),
             "links": self.link.iter().map(|(label, href)| json!({ "label": label.json(), "href": href })).collect::<Vec<_>>(),
         })
@@ -269,6 +276,7 @@ pub(super) struct Facts {
     pub migrations: Option<Migrations>,
     pub work: Option<Work>,
     pub errors: Option<Vec<ErrorKind>>,
+    pub backup: Option<Backup>,
 }
 
 /* ---------- Words ---------- */
@@ -707,6 +715,7 @@ fn errors(facts: &Facts) -> Check {
             sub: text(format!("{} · {}번", k.service.0, k.times), format!("{} · {}", k.service.1, if k.times == 1 { "once".into() } else { format!("{} times", k.times) })),
             badge: Some(badge.clone()),
             seen: Some((k.first, k.last)),
+            ..Item::default()
         })
     });
     let items: Vec<Item> = items.collect();
@@ -733,7 +742,7 @@ fn errors(facts: &Facts) -> Check {
 /// Most important first. The code lists its causes in this order.
 pub(super) fn assess(facts: &Facts) -> Vec<Check> {
     let mut all = vec![
-        services(facts), database(facts), collection(facts), alerts(facts), work(facts), jobs(facts), permissions(facts),
+        services(facts), database(facts), backup::backup(facts), collection(facts), alerts(facts), work(facts), jobs(facts), permissions(facts),
         monitoring(facts), ai(facts), outside(facts), version(facts), errors(facts),
     ];
     all.sort_by_key(|c| match c.state {

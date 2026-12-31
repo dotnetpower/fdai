@@ -126,3 +126,10 @@ output "backend_config_hint" {
   value       = "resource_group_name=${azurerm_resource_group.ops.name} storage_account_name=${local.state_account_name} container_name=${var.state_container_name} key=${var.workload}-${var.env}.tfstate"
   description = "Copy into `terraform init -backend-config=...` for the app config."
 }
+
+output "installation_role_proofs" {
+  description = "Digests of the strong roles that this configuration gave (assignment, account and role). Core accepts a role as a part of the installation only when the Activity Log shows exactly this assignment. The input installation_role_proofs of infra/services/core-control-plane takes them."
+  value = [for role in azurerm_role_assignment.runner_cognitive_services_contributor :
+    substr(sha256(lower("${role.id}|${role.principal_id}|${basename(role.role_definition_id)}")), 0, 32)
+  ]
+}

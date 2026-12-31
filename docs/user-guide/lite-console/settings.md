@@ -109,6 +109,13 @@ Without a model, chat answers with a fixed text only. Use one of these two ways:
 If a permission is missing, the screen shows the command that an Azure administrator runs. The role applies after
 a few minutes.
 
+### See where chat falls short
+
+**Ratings of chat answers** counts the **Helpful** and **Needs improvement** ratings of the last 30 days by kind of
+question. The kinds that fell short most come first. Select a row to see why, and the setting to check. The card
+shows totals only, never a question or who rated it. Only an Owner sees it, and a rating never changes a setting,
+a rule, or an alert.
+
 ## Check the health: System Diagnostics
 
 ![System Diagnostics](images/settings-diagnostics.en.webp)
@@ -127,6 +134,13 @@ and the port to your network team as shown.
 The **Operation log** tab explains service errors in plain words. Only an Owner can see it.
 
 ![Operation log](images/settings-log.en.webp)
+
+### Check the backups
+
+**Backup and restore** shows whether the data of FDAI can be brought back. With Azure Database for PostgreSQL,
+Azure makes the backups, and you see how far back they reach. A database inside the installation has no
+automatic backup. Store a copy outside the installation every month and record it under **Add a record**. Record
+a restore that you tried there too.
 
 ### Hand over a diagnostic file
 
@@ -157,6 +171,7 @@ An update sends it to the Release Hub with its request for the release list, unl
 |------|-------|
 | Services | `S11` a service restarts often<br>`S12` a service answers slowly<br>`S21` the core control service does not answer<br>`S22` another service does not answer |
 | Database | `D11` slow answers<br>`D12` many connections in use<br>`D13` growing fast<br>`D14` long queries or locks<br>`D21` cannot be reached<br>`D22` almost no connection left<br>`D23` became read-only |
+| Backup and restore | `B11` no new backup is made<br>`B12` the last restore drill failed<br>`B13` no automatic backup and no recent stored one |
 | Azure collection | `C11` some subscriptions are late<br>`C12` some subscriptions were not read yet<br>`C21` collection stopped for every subscription |
 | Regular jobs | `J11` some jobs are late or failed<br>`J21` most jobs stopped |
 | Permissions | `P11` some permissions are missing<br>`P21` no permission to read resources |

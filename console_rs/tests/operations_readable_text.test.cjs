@@ -369,6 +369,14 @@ test("a quota, a subnet or outbound ports that run out say how much is used and 
   assert.match(subnet.summary[0], /새 리소스가 들어가지 못해.*저절로 끝납니다/);
   assert.deepEqual([...subnet.facts].map(([label, value]) => [label[0], value[0]]), [["종류", "서브넷 주소"], ["가상 네트워크", "vnet-a"], ["사용량", "59 중 56 (94%)"]]);
   assert.match(read("Almost used up: fw-a", "fw-a (rg-a): firewall, 92% used.").summary[1], /outbound connections fail/);
+  const app = read("Outbound connections fail: web-a", "web-a (rg-a): App Service, 83 failed in an hour.");
+  assert.deepEqual([...app.facts].map(([label, value]) => [label[0], value[0]]), [["종류", "App Service 앱의 연결 포트"], ["리소스 그룹", "rg-a"], ["실패한 연결", "한 시간에 83번"]]);
+  const model = read("Almost used up: chat", "chat (ai-a): AI model of FDAI, 180000 of 200000 tokens a minute used (90%).");
+  assert.match(model.summary[0], /FDAI의 채팅과 판단이 멈춥니다/);
+  assert.deepEqual([...model.facts].map(([label, value]) => [label[0], value[0]]), [["종류", "FDAI가 쓰는 AI 모델"], ["AI 계정", "ai-a"], ["사용량", "분당 토큰 200000 중 180000 (90%)"]]);
+  const refused = read("Requests are refused: chat", "chat (ai-a): AI model, 30 of 100 refused in an hour.");
+  assert.equal(refused.title[0], "AI 모델이 요청을 거절함: chat");
+  assert.equal([...refused.facts].at(-1)[1][0], "한 시간에 100번 중 30번");
   assert.equal(read("Outbound connections fail: nat-a", "nat-a (rg-a): NAT gateway, 120 failed in an hour.").title[0], "밖으로 나가는 연결 실패: nat-a");
 });
 

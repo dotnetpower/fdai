@@ -336,6 +336,12 @@ fn what_runs_out_names_how_much_is_left() {
     assert_eq!(read("Almost used up: fw-a", "fw-a (rg-a): firewall, 92% used.", MailLang::Ko).title, "방화벽의 연결 포트를 거의 다 썼습니다");
     assert_eq!(read("Almost used up: Total Regional vCPUs", "Total Regional vCPUs (koreacentral): quota, 90 of 100 used (90%).", MailLang::Ko).title, "할당량을 거의 다 썼습니다");
     assert_eq!(read("Outbound connections fail: nat-a", "nat-a (rg-a): NAT gateway, 120 failed in an hour.", MailLang::En).title, "Outbound connections fail");
+    let one = read("Outbound connections fail: web-a", "web-a (rg-a): App Service, 83 failed in an hour.", MailLang::Ko);
+    assert_eq!(one.lead, "web-a (rg-a): 한 시간에 83번 연결 실패. 연결 포트가 모자랄 때 이렇게 됩니다.");
+    let one = read("Almost used up: chat", "chat (ai-a): AI model of FDAI, 180000 of 200000 tokens a minute used (90%).", MailLang::Ko);
+    assert_eq!((one.title.as_str(), one.lead.as_str()), ("FDAI가 쓰는 AI 모델의 분당 한도를 거의 다 썼습니다", "chat (ai-a): 분당 토큰 200000 중 180000 사용 (90%)."));
+    let one = read("Requests are refused: chat", "chat (ai-a): AI model, 30 of 100 refused in an hour.", MailLang::Ko);
+    assert_eq!((one.title.as_str(), one.lead.as_str()), ("AI 모델이 요청을 거절합니다", "chat (ai-a): 한 시간에 요청 100번 중 30번 거절. 이 모델을 쓰는 앱이 답을 받지 못합니다."));
 }
 
 #[test]

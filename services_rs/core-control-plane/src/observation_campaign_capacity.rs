@@ -5,14 +5,18 @@
 //!
 //! Quotas of a region and addresses of a subnet are read every hour. A full one stops nothing that runs,
 //! but nothing new starts, so adding instances, updates and a switch to another region fail. Outbound
-//! (SNAT) ports are read every 15 minutes, because connections fail while they are used up.
+//! (SNAT) ports and the limits of AI models are read every 15 minutes, because connections and requests fail
+//! while they are used up.
 //!
 //! An alert begins at 85 percent and ends below 75 percent, so a value that moves around a limit does not
 //! begin it again and again. Many quotas are requested exactly as large as needed, so a full quota is
 //! never more than a medium alert.
 //!
 //! Not covered: subnets that Azure services manage without counting addresses, such as those of
-//! Container Apps and gateways, the outbound ports of App Service, and quotas of AI models.
+//! Container Apps and gateways, and App Service apps below the Standard tier.
+
+mod apps;
+mod models;
 
 use crate::observation_campaign_collectors::{arm_get_paginated_values_bounded, arm_request_json, ARM_BASE_URL, CAMPAIGN_PROBE_CONCURRENCY};
 use crate::observation_campaign_expiry::{graph, in_scope, scope_of, short_digest, text};
@@ -38,6 +42,12 @@ const URGENT_END: f64 = 90.0;
 /// Failed outbound connections in an hour. A few fail on every busy network.
 const FAILED_BEGIN: f64 = 50.0;
 const FAILED_END: f64 = 10.0;
+/// Refused requests to a model in an hour, and their percent of all. Clients repeat a few of them.
+const REFUSED_BEGIN: (f64, f64) = (20.0, 1.0);
+const REFUSED_END: (f64, f64) = (5.0, 0.5);
+/// Percent of refused requests at which the work of an app stops, not only waits.
+const REFUSED_URGENT: f64 = 10.0;
+const REFUSED_URGENT_END: f64 = 5.0;
 /// Some quotas allow one or two of something, and using them is normal.
 const SMALLEST_QUOTA: f64 = 5.0;
 /// A smaller subnet is made for a fixed number of things.
@@ -65,6 +75,10 @@ pub(crate) enum Measure {
     Percent(f64),
     /// Outbound connections that failed in the last hour.
     Failed(f64),
+    /// The most tokens or requests in a minute.
+    Rate { used: f64, limit: f64, unit: &'static str },
+    /// Requests to a model that were refused in the last hour, of all requests.
+    Refused { count: f64, of: f64 },
 }
 
 /// One thing that can run out.
@@ -74,7 +88,7 @@ pub(crate) struct Use {
     pub holder: String,
     pub what: &'static str,
     pub name: String,
-    /// The region of a quota, the network of a subnet, or a resource group.
+    /// The region of a quota, the network of a subnet, the account of a model, or a resource group.
     pub place: String,
     pub measure: Measure,
 }
@@ -94,11 +108,19 @@ pub(crate) struct CapacityRead {
 const QUOTA: &str = "quota";
 const SUBNET: &str = "subnet";
 const PORTS: &str = "ports";
+const APPS: &str = "apps";
+const APP: &str = "App Service";
+const MODELS: &str = "models";
+const MODEL: &str = "AI model";
+/// The chat and the judgement of FDAI stop when this one refuses.
+const OWN_MODEL: &str = "AI model of FDAI";
 
 fn group_of(what: &str) -> &'static str {
     match what {
         QUOTA => QUOTA,
         SUBNET => SUBNET,
+        APP => APPS,
+        MODEL | OWN_MODEL => MODELS,
         _ => PORTS,
     }
 }
@@ -177,6 +199,15 @@ fn severity(one: &Use, before: Option<&str>) -> Option<AlertSeverity> {
             let begin = if before.is_some() { FAILED_END } else { FAILED_BEGIN };
             return (count >= begin).then_some(AlertSeverity::High);
         }
+        Measure::Refused { count, of } => {
+            let percent = if of > 0.0 { count * 100.0 / of } else { 0.0 };
+            let (least, share) = if before.is_some() { REFUSED_END } else { REFUSED_BEGIN };
+            let urgent = if before == Some("high") { REFUSED_URGENT_END } else { REFUSED_URGENT };
+            let is_urgent = one.what == OWN_MODEL || percent >= urgent;
+            return (count >= least && percent >= share).then_some(if is_urgent { AlertSeverity::High } else { AlertSeverity::Medium });
+        }
+        // Near its limit a model still answers. Refused requests are told on their own.
+        Measure::Rate { used, limit, .. } => (used * 100.0 / limit, one.what == OWN_MODEL),
         Measure::Percent(percent) => (percent, true),
         Measure::Share { used, limit } => (used * 100.0 / limit, one.what != QUOTA),
     };
@@ -194,13 +225,19 @@ fn measured(measure: Measure) -> String {
         Measure::Share { used, limit } => format!("{} of {} used ({}%)", used.ceil(), limit.floor(), (used * 100.0 / limit).floor()),
         Measure::Percent(percent) => format!("{}% used", percent.floor()),
         Measure::Failed(count) => format!("{count} failed in an hour"),
+        Measure::Rate { used, limit, unit } => format!("{} of {} {unit} a minute used ({}%)", used.ceil(), limit.floor(), (used * 100.0 / limit).floor()),
+        Measure::Refused { count, of } => format!("{count} of {of} refused in an hour"),
     }
 }
 
 fn standing_of(scope: &str, one: &Use, severity: AlertSeverity, now_iso: &str) -> Standing {
     let Use { holder, what, name, place, .. } = one;
     let line = format!("{name} ({place}): {what}, {}", measured(one.measure));
-    let has_failed = matches!(one.measure, Measure::Failed(_));
+    let (title, part) = match one.measure {
+        Measure::Failed(_) => ("Outbound connections fail", "failed"),
+        Measure::Refused { .. } => ("Requests are refused", "refused"),
+        _ => ("Almost used up", "used"),
+    };
     Standing {
         event: OperationalAlertEvent {
             source: String::from(ALERT_SOURCE),
@@ -208,13 +245,13 @@ fn standing_of(scope: &str, one: &Use, severity: AlertSeverity, now_iso: &str) -
             severity,
             subscription_id: scope.to_string(),
             resource_id: crate::azure_inventory_observer::to_neutral_id(holder),
-            title: format!("{}: {name}", if has_failed { "Outbound connections fail" } else { "Almost used up" }),
+            title: format!("{title}: {name}"),
             summary: format!("{line}."),
             recommended_guard: Some(String::from("raise_the_limit_or_free_some")),
             evidence_digest: evidence(scope, group_of(what), holder),
             observed_at: now_iso.to_string(),
         },
-        part: format!("{what}|{}|{}", if has_failed { "failed" } else { "used" }, name.to_ascii_lowercase()),
+        part: format!("{what}|{part}|{}", name.to_ascii_lowercase()),
         occurrence: None,
         reach: Vec::new(),
         group_title: "Quotas, addresses and outbound ports that run out",
@@ -282,6 +319,13 @@ struct Source {
     url: String,
 }
 
+/// The accounts of AI models. The one that FDAI uses counts in every group, because FDAI stops without it.
+fn accounts(rows: Vec<Value>, groups: &[String], own: Option<&str>) -> Vec<(Value, bool)> {
+    let is_own = |row: &Value| own.is_some_and(|host| text(row, "host") == host);
+    let (own, others): (Vec<Value>, Vec<Value>) = rows.into_iter().partition(is_own);
+    own.into_iter().map(|row| (row, true)).chain(in_scope(others, groups).into_iter().map(|row| (row, false))).collect()
+}
+
 async fn read_subscription(subscription_id: &str, groups: &[String], what: &[&'static str], token: &str) -> Result<CapacityRead, String> {
     let (rows, _) = graph(subscription_id, "resources | project id | limit 1", token).await?;
     // Without permission Resource Graph answers with no rows and no error.
@@ -303,7 +347,7 @@ async fn read_subscription(subscription_id: &str, groups: &[String], what: &[&'s
             }
         }
     }
-    for (group, query) in [(SUBNET, NETWORKS_QUERY), (PORTS, OUTBOUND_QUERY)] {
+    for (group, query) in [(SUBNET, NETWORKS_QUERY), (PORTS, OUTBOUND_QUERY), (APPS, apps::QUERY)] {
         if !what.contains(&group) {
             continue;
         }
@@ -319,6 +363,16 @@ async fn read_subscription(subscription_id: &str, groups: &[String], what: &[&'s
             }
         }
     }
+    if what.contains(&MODELS) {
+        let (rows, is_complete) = graph(subscription_id, models::QUERY, token).await?;
+        if is_complete {
+            read.complete.insert(MODELS);
+        }
+        for (row, is_own) in accounts(rows, groups, models::own_host().as_deref()) {
+            let kind = String::from(if is_own { OWN_MODEL } else { MODEL });
+            sources.push(Source { group: MODELS, holder: text(&row, "id"), kind, url: String::new() });
+        }
+    }
     let scope = scope_of(subscription_id);
     let mut waiting = Vec::new();
     for source in sources {
@@ -326,6 +380,10 @@ async fn read_subscription(subscription_id: &str, groups: &[String], what: &[&'s
         waiting.push(async move {
             let found = if source.group == PORTS {
                 outbound(&source.holder, &source.kind, token).await
+            } else if source.group == APPS {
+                apps::read(&source.holder, token).await
+            } else if source.group == MODELS {
+                models::read(&source.holder, source.kind == OWN_MODEL, token).await
             } else {
                 match arm_get_paginated_values_bounded(&source.url, token).await {
                     Ok((rows, false)) => Ok(usages(&rows, &source.holder, source.group)),
@@ -366,7 +424,7 @@ pub(crate) async fn read_when_due(
 ) -> Vec<CapacityRead> {
     let Some(token) = token else { return Vec::new() };
     let mut due: Vec<&'static str> = Vec::new();
-    for (next, every, lists) in [(&NEXT_QUOTAS, QUOTAS_EVERY, &[QUOTA, SUBNET][..]), (&NEXT_PORTS, PORTS_EVERY, &[PORTS][..])] {
+    for (next, every, lists) in [(&NEXT_QUOTAS, QUOTAS_EVERY, &[QUOTA, SUBNET][..]), (&NEXT_PORTS, PORTS_EVERY, &[PORTS, APPS, MODELS][..])] {
         if now >= next.load(Ordering::Relaxed) {
             next.store(now + every, Ordering::Relaxed);
             due.extend(lists);

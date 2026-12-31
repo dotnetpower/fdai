@@ -6,20 +6,26 @@
 //! One message names everything that waits, so that a reminder never looks like the same alert again. Each
 //! alert is named at most twice, and there are hours between two messages. An answer is an acknowledgement,
 //! a decision, a mute, or the end of the alert. One row in `state_kv` holds what was named.
+//!
+//! With a saved on-call schedule the message names who is on call and goes to this person by mail as well.
 
 use super::alert_mutes::{deleted, documents, host, named, texts};
 use super::finding_delivery::enqueue_notice;
 use super::incident_shares::{in_path, rows};
-use super::{current_unix_secs, graph_mail::recent_mail_settings, AlertSeverity, OperationalAlertEvent};
+use super::graph_mail::{mail_target, recent_mail_settings, MailSettings};
+use super::{current_unix_secs, render_event, AlertSeverity, AlertTarget, OperationalAlertEvent};
 use fdai_adapter_cloud::alert_mail::chat::{ChatAlert, Reach};
 use fdai_adapter_cloud::alert_mail::{AlertMail, MailLang};
 use fdai_domain_core::alert_mute::LASTING_KINDS;
+use fdai_domain_core::on_call::{OnCall, Turn};
 use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{json, Map, Value};
 
 pub(super) const SOURCE: &str = "alert_reminder";
 const KIND: &str = "alerts_unanswered";
+/// The binding of the mail to the person on call.
+pub(super) const ON_CALL: &str = "on_call";
 const STATE_KEY: &str = "runtime:alert-reminder:v1";
 /// The ID of the alert follows when the message is about a single one.
 const ONE: &str = "alert:";
@@ -42,10 +48,38 @@ pub(super) fn link_path(event: &OperationalAlertEvent) -> Option<String> {
 }
 
 pub(super) async fn tick(client: &mut PgWireClient) -> Result<(), &'static str> {
-    tick_at(client, current_unix_secs() as i64, recent_mail_settings().await.lang).await
+    let settings = recent_mail_settings().await;
+    tick_at(client, current_unix_secs() as i64, settings.lang, settings.on_call.as_ref()).await
 }
 
-async fn tick_at(client: &mut PgWireClient, now: i64, lang: MailLang) -> Result<(), &'static str> {
+/// The mail to the person on call now, unless this person gets the usual mail anyway.
+pub(super) fn on_call_target(
+    alert_id: &str,
+    event: &OperationalAlertEvent,
+    console_url: &str,
+    settings: &MailSettings,
+    others: &[AlertTarget],
+) -> Option<AlertTarget> {
+    if event.source != SOURCE {
+        return None;
+    }
+    let turn = settings.on_call.as_ref()?.at(current_unix_secs() as i64)?;
+    let is_told = others.iter().filter(|target| target.0 == "email").flat_map(|target| target.3["to"].as_array().into_iter().flatten())
+        .any(|to| to.as_str().is_some_and(|to| to.eq_ignore_ascii_case(&turn.person.mail)));
+    if is_told {
+        return None;
+    }
+    let mail = render_event(alert_id, event, console_url, settings);
+    match mail_target(alert_id, event.severity.as_str(), &mail, console_url, settings, Some(&turn.person.mail)) {
+        Ok(target) => target.map(|(channel, _, url, body)| (channel, ON_CALL, url, body)),
+        Err(code) => {
+            eprintln!("[operational-alert-dispatcher] channel=email alert={alert_id} on_call code={code}");
+            None
+        }
+    }
+}
+
+async fn tick_at(client: &mut PgWireClient, now: i64, lang: MailLang, on_call: Option<&OnCall>) -> Result<(), &'static str> {
     // The first run notes the time only, so an update of FDAI sends nothing about alerts from before it.
     let begin = json!({ "since": now, "last_sent": 0, "named": {} });
     rows(client, &format!(
@@ -53,13 +87,13 @@ async fn tick_at(client: &mut PgWireClient, now: i64, lang: MailLang) -> Result<
         pg_quote_literal(&begin.to_string())
     )).await?;
     rows(client, "BEGIN").await?;
-    let done = remind(client, now, lang).await;
+    let done = remind(client, now, lang, on_call.and_then(|schedule| schedule.at(now)).as_ref()).await;
     rows(client, if done.is_ok() { "COMMIT" } else { "ROLLBACK" }).await?;
     done
 }
 
 /// Another Core that reads the row at the same time leaves this round out.
-async fn remind(client: &mut PgWireClient, now: i64, lang: MailLang) -> Result<(), &'static str> {
+async fn remind(client: &mut PgWireClient, now: i64, lang: MailLang, turn: Option<&Turn>) -> Result<(), &'static str> {
     let read = format!("SELECT value::text FROM state_kv WHERE key = '{STATE_KEY}' FOR UPDATE SKIP LOCKED");
     let Some(state) = documents(client, &read).await?.pop() else { return Ok(()) };
     if state["last_sent"].as_i64().unwrap_or(0) + GAP > now {
@@ -77,7 +111,7 @@ async fn remind(client: &mut PgWireClient, now: i64, lang: MailLang) -> Result<(
         return Ok(());
     }
     // Without a channel nothing is counted as said.
-    if enqueue_notice(client, &format!("reminder-{now}"), &message(&due, now, lang)).await?.is_empty() {
+    if enqueue_notice(client, &format!("reminder-{now}"), &message(&due, now, lang, turn)).await?.is_empty() {
         return Ok(());
     }
     let mut named: Map<String, Value> = state["named"].as_object().cloned().unwrap_or_default();
@@ -130,7 +164,7 @@ fn title_of(alert: &Value, lang: MailLang) -> String {
     ChatAlert::of_alert(&AlertMail::from_record(alert, lang, ""), None, Reach::Unknown).title().to_string()
 }
 
-fn message(due: &[Value], now: i64, lang: MailLang) -> OperationalAlertEvent {
+fn message(due: &[Value], now: i64, lang: MailLang, turn: Option<&Turn>) -> OperationalAlertEvent {
     let hours = due.iter().filter_map(|alert| alert["news"].as_i64()).min().map_or(1, |first| ((now - first) / HOUR).max(1));
     let single = if let [one] = due { Some(one) } else { None };
     let (title, what) = if let Some(one) = single {
@@ -173,6 +207,13 @@ fn message(due: &[Value], now: i64, lang: MailLang) -> OperationalAlertEvent {
         (MailLang::Ko, false) => format!("{what}가장 오래된 것은 {hours}시간 전에 알렸습니다. 같은 알림은 두 번까지만 다시 알립니다."),
         (MailLang::En, true) => format!("{what}It was sent {hours} h ago and nobody has answered. FDAI names an alert again at most twice."),
         (MailLang::En, false) => format!("{what}The oldest was sent {hours} h ago. FDAI names an alert again at most twice."),
+    };
+    let summary = match turn.map(|turn| turn.person.name.trim()) {
+        None => summary,
+        Some(name) => match lang {
+            MailLang::Ko => format!("지금 당번: {name}. {summary}"),
+            MailLang::En => format!("On call now: {name}. {summary}"),
+        },
     };
     let text = |key: &str| single.and_then(|one| one[key].as_str()).unwrap_or_default().to_string();
     OperationalAlertEvent {

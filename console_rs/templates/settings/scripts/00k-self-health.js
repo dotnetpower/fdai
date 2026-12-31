@@ -8,8 +8,10 @@
   const FILE = "/api/v1/settings/diagnostic-file";
   const parts = () => window.FdaiParts;
   const t = (ko, en) => parts().tx(ko, en);
-  const words = (v) => (v && typeof v === "object" ? (v.at !== undefined ? when(v.at) : t(v.ko, v.en)) : v ?? "");
+  const words = (v) => (v && typeof v === "object" ? (v.day !== undefined ? dayOf(v.day) : v.at !== undefined ? when(v.at) : t(v.ko, v.en)) : v ?? "");
   const when = (secs) => window.fdaiOutboundPaths?.when(secs, true) || "";
+  // People record a day, so no time of the day is shown.
+  const dayOf = (secs) => new Intl.DateTimeFormat(t("ko-KR", "en-US"), { dateStyle: "medium" }).format(new Date(secs * 1000));
   const seen = (times) => {
     if (!times) return "";
     const [first, last] = times.map(when);
@@ -130,8 +132,8 @@
       sections: [c.items?.length ? {
         title: words(c.items_title),
         count: String(c.items.length),
-        list: c.items.map((i) => ({ name: words(i.name), sub: words(i.sub) + seen(i.seen), badge: i.badge ? { text: words(i.badge.text), tone: i.badge.tone } : null })),
-      } : null].filter(Boolean),
+        list: c.items.map((i) => ({ name: words(i.name), sub: [i.day ? dayOf(i.day) : "", words(i.sub)].filter(Boolean).join(" · ") + seen(i.seen), badge: i.badge ? { text: words(i.badge.text), tone: i.badge.tone } : null })),
+      } : null, c.id === "backup" ? { title: t("기록 추가", "Add a record"), node: backupForm() } : null].filter(Boolean),
       next: {
         text: calm ? t("할 일은 없습니다.", "Nothing needs to be done.") : "",
         steps: calm ? [] : (c.steps || []).map(words),
@@ -141,6 +143,68 @@
       where: null,
       context: { entity_kind: "self_health", raw_reason: `${mark(c.state).text} · ${words(c.reason)}` },
     }, trigger);
+  }
+
+  /* ---------- Record of a backup or a restore drill ---------- */
+
+  const KINDS = [["copy", "백업 보관", "Backup stored"], ["drill", "복원 훈련", "Restore drill"]];
+  const RESULTS = [["ok", "성공", "Succeeded"], ["failed", "실패", "Failed"]];
+  const REFUSED = {
+    invalid_time: ["날짜를 확인하세요.", "Check the date."],
+    invalid_duration: ["걸린 시간은 1분부터 20,160분까지 넣을 수 있습니다.", "The duration must be between 1 and 20,160 minutes."],
+    changed_meanwhile: ["다른 사람이 방금 기록했습니다. 다시 저장하세요.", "Somebody added a record just now. Save again."],
+  };
+
+  function backupForm() {
+    const made = { what: "copy", result: "ok" };
+    const box = document.createElement("form");
+    box.className = "sl-health-record";
+    const field = (label, control) => {
+      const wrap = document.createElement("label");
+      const name = document.createElement("span");
+      name.textContent = label;
+      wrap.append(name, control);
+      return wrap;
+    };
+    const input = (type, more) => Object.assign(document.createElement("input"), { className: "cs-input", type, ...more });
+    const today = new Date();
+    const day = input("date", { required: true });
+    day.value = day.max = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+    const minutes = input("number", { min: "1", max: "20160", step: "1", inputMode: "numeric" });
+    const took = field(t("데이터를 다시 쓸 수 있을 때까지 걸린 시간 (분, 선택)", "Minutes until the data was usable (optional)"), minutes);
+    took.hidden = true;
+    const chips = (label, items, key, after) => parts().chips({
+      label,
+      items: items.map(([id, ko, en]) => ({ key: id, label: t(ko, en) })),
+      active: made[key],
+      onChange: (id) => { made[key] = id; after?.(); },
+    });
+    const out = document.createElement("p");
+    out.setAttribute("role", "alert");
+    const save = async () => {
+      if (!box.reportValidity()) return;
+      const [y, m, d] = day.value.split("-").map(Number);
+      const at = Math.floor((day.value === day.max ? Date.now() : new Date(y, m - 1, d, 12).getTime()) / 1000);
+      const body = { what: made.what, at, ok: made.result === "ok" };
+      if (made.what === "drill" && minutes.value) body.minutes = Number(minutes.value);
+      const res = await fetch("/api/v1/settings/restore-records", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      if (!res?.ok) {
+        const known = REFUSED[(await res?.json().catch(() => null))?.error];
+        out.textContent = known ? t(...known) : t("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Not saved. Try again in a moment.");
+        return;
+      }
+      window.fdaiShowToast?.(t("기록했습니다", "Recorded"));
+      await load({ again: true }).catch(() => {});
+      openById("check:backup");
+    };
+    const go = parts().button({ label: t("기록 저장", "Save the record"), onClick: save });
+    box.append(
+      chips(t("한 일", "What was done"), KINDS, "what", () => { took.hidden = made.what !== "drill"; }),
+      chips(t("결과", "Result"), RESULTS, "result"),
+      field(t("날짜", "Date"), day), took, go, out,
+    );
+    box.addEventListener("submit", (ev) => { ev.preventDefault(); go.click(); });
+    return box;
   }
 
   /* ---------- Status code ---------- */

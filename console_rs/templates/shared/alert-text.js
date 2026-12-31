@@ -205,7 +205,7 @@
       resource_health_unavailable: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 직접 중지한 리소스이면 이 알림을 확인 처리하세요.", "Check the cause under Resource health in the Azure portal. If you stopped the resource, acknowledge this alert."],
       resource_health_degraded: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 이 리소스를 쓰는 업무가 느려졌는지 살펴보세요.", "Check the cause under Resource health in the Azure portal, and whether the work that uses the resource got slower."],
       backup_job_failure: ["Azure Portal의 백업 작업에서 실패 원인을 확인하고, 고친 뒤 작업을 다시 실행하세요.", "Check why it failed under Backup jobs in the Azure portal, fix that, and run the job again."],
-      capacity_running_out: ["할당량이면 Azure Portal의 할당량에서 늘려 달라고 요청하세요. 서브넷이면 쓰지 않는 네트워크 연결을 지우거나 새 서브넷을 만드세요. 연결이 실패하면 NAT 게이트웨이에 공용 IP를 더하세요.", "For a quota, ask for more under Quotas in the Azure portal. For a subnet, delete unused network interfaces or add a subnet. For failing connections, add a public IP to a NAT gateway."],
+      capacity_running_out: ["할당량이면 Azure Portal의 할당량에서 늘려 달라고 요청하세요. 서브넷이면 쓰지 않는 네트워크 연결을 지우거나 새 서브넷을 만드세요. 연결이 실패하면 NAT 게이트웨이에 공용 IP를 더하세요. App Service이면 앱이 연결을 다시 쓰게 고치거나 NAT 게이트웨이를 연결하세요. AI 모델이면 Foundry 포털에서 그 배포의 분당 토큰 한도를 올리세요.", "For a quota, ask for more under Quotas in the Azure portal. For a subnet, delete unused network interfaces or add a subnet. For failing connections, add a public IP to a NAT gateway. For App Service, let the app reuse its connections or connect a NAT gateway. For an AI model, raise the tokens per minute of the deployment in the Foundry portal."],
       credential_expiring: ["새로 만들어 바꾼 뒤, 이것을 쓰는 앱이 새 것을 읽는지 확인하세요. 자동 갱신을 켜 두었다면 왜 갱신되지 않았는지 확인하세요. 쓰지 않는 것이면 삭제하세요.", "Renew it, then check that the apps that use it read the new one. If it renews itself, check why that did not happen. Delete it if nobody uses it."],
       backup_vault_failed: ["Azure Portal에서 이 저장소의 상태와 최근 변경을 확인하세요. 이 저장소를 쓰는 백업도 함께 확인하세요.", "Check the state and the last change of this vault in the Azure portal, and the backups that use it."],
       nsg_risky_port: ["Azure Portal에서 이 규칙의 원본을 꼭 필요한 주소로 제한하고, 쓰지 않는 규칙이면 삭제하세요.", "In the Azure portal, limit the source of this rule to the addresses that need it. Delete the rule if nobody uses it."],
@@ -823,20 +823,35 @@
           OPS_ALERT_NEXT_TEXT.backup_job_failure
         );
       }
-      const full = kind === "capacity_running_out" && observation.match(/^(.+) \(([^()]+)\): (quota|subnet|NAT gateway|load balancer|firewall), (?:(\S+) of (\S+) used \((\S+%)\)|(\S+%) used|(\S+) failed in an hour)\.$/);
+      const full = kind === "capacity_running_out" && observation.match(/^(.+) \(([^()]+)\): (quota|subnet|NAT gateway|load balancer|firewall|App Service|AI model|AI model of FDAI), (?:(\S+) of (\S+)(?: (tokens|requests) a minute)? used \((\S+%)\)|(\S+%) used|(\S+) failed in an hour|(\S+) of (\S+) refused in an hour)\.$/);
       if (full) {
-        const [, name, place, what, used, limit, share, percent, failed] = full;
+        const [, name, place, what, used, limit, unit, share, percent, failed, refused, asked] = full;
+        const isModel = what.startsWith("AI model"), isOwn = what === "AI model of FDAI";
         const kinds = {
           quota: ["할당량", "Quota"], subnet: ["서브넷 주소", "Subnet addresses"], "NAT gateway": ["NAT 게이트웨이", "NAT gateway"],
           "load balancer": ["부하 분산기의 연결 포트", "Outbound ports of a load balancer"], firewall: ["방화벽의 연결 포트", "Outbound ports of a firewall"],
+          "App Service": ["App Service 앱의 연결 포트", "Outbound ports of an App Service app"],
+          "AI model": ["AI 모델", "AI model"], "AI model of FDAI": ["FDAI가 쓰는 AI 모델", "AI model of FDAI"],
         };
         const effect = {
           quota: ["다 쓰면 이 지역에 새로 만들 수 없습니다. 지금 있는 것은 계속 실행됩니다.", "When it is used up, nothing more can be created in this region. What exists keeps running."],
           subnet: ["다 쓰면 이 서브넷에 새 리소스가 들어가지 못해 인스턴스를 늘리거나 업데이트할 수 없습니다.", "When it is full, nothing new fits into this subnet, so adding instances and updates fail."],
+          "AI model": ["다 쓰면 이 모델을 쓰는 앱의 요청이 거절됩니다.", "When it is used up, requests of the apps that use this model are refused."],
+          "AI model of FDAI": ["다 쓰면 FDAI의 채팅과 판단이 멈춥니다.", "When it is used up, the chat and the judgement of FDAI stop."],
         }[what] || ["다 쓰면 밖으로 나가는 새 연결이 실패합니다.", "When they are used up, new outbound connections fail."];
         add(["종류", "Kind"], kinds[what]);
-        add(what === "quota" ? ["지역", "Region"] : what === "subnet" ? ["가상 네트워크", "Virtual network"] : ["리소스 그룹", "Resource group"], [place, place]);
-        add(failed ? ["실패한 연결", "Failed connections"] : ["사용량", "In use"], failed ? [`한 시간에 ${failed}번`, `${failed} in an hour`] : used ? [`${limit} 중 ${used} (${share})`, `${used} of ${limit} (${share})`] : [percent, percent]);
+        add(what === "quota" ? ["지역", "Region"] : what === "subnet" ? ["가상 네트워크", "Virtual network"] : isModel ? ["AI 계정", "AI account"] : ["리소스 그룹", "Resource group"], [place, place]);
+        const units = { tokens: ["분당 토큰 ", " tokens a minute"], requests: ["분당 요청 ", " requests a minute"] }[unit] || ["", ""];
+        if (refused) {
+          add(["거절된 요청", "Refused requests"], [`한 시간에 ${asked}번 중 ${refused}번`, `${refused} of ${asked} in an hour`]);
+          return done(
+            [`AI 모델이 요청을 거절함: ${name}`, `An AI model refuses requests: ${name}`],
+            [`${name} 모델이 한도를 넘은 요청을 거절하고 있습니다. ${isOwn ? "FDAI의 채팅과 판단이 멈출 수 있습니다." : "이 모델을 쓰는 앱이 답을 받지 못합니다."} 거절이 멈추면 이 알림은 저절로 끝납니다.`,
+              `The model ${name} refuses requests over its limit. ${isOwn ? "The chat and the judgement of FDAI can stop." : "Apps that use this model get no answer."} This alert ends by itself when it stops.`],
+            OPS_ALERT_NEXT_TEXT[kind]
+          );
+        }
+        add(failed ? ["실패한 연결", "Failed connections"] : ["사용량", "In use"], failed ? [`한 시간에 ${failed}번`, `${failed} in an hour`] : used ? [`${units[0]}${limit} 중 ${used} (${share})`, `${used} of ${limit}${units[1]} (${share})`] : [percent, percent]);
         return done(
           failed ? [`밖으로 나가는 연결 실패: ${name}`, `Outbound connections fail: ${name}`] : [`거의 다 씀: ${name}`, `Almost used up: ${name}`],
           failed

@@ -452,6 +452,22 @@ setting, or when a record is missing, unreadable, or different, the critical ale
 never covers a later one. The operations history keeps every assignment. The rule is in
 `services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`.
 
+#### Strong roles from Terraform
+
+An installation from Terraform gives strong roles that no fixed list can judge, such as the administrator of its own
+AKS cluster or the owner of the data in its own storage account. Terraform chooses the ID of each role assignment and
+keeps it in its state. The `installation_role_proofs` outputs of `infra`, `infra/bootstrap`, and
+`infra/runtimes/aks/cluster` hold a digest of the assignment ID, the account, and the role. The input of the same name
+in `infra/services/core-control-plane` takes all three lists together. The quickstart passes the list of `infra` by
+itself; the other two need to be added to the input.
+
+Core accepts four roles this way: Azure Kubernetes Service RBAC Cluster Admin, Storage Blob Data Owner, Key Vault
+Secrets Officer, and Cognitive Services Contributor. The Activity Log must hold exactly one request for this
+assignment ID, and the request must give the same digest. The same role for the same account under another ID stays
+critical, and so does an assignment that Azure refused at first or that somebody deleted. Contributor, Owner, and the
+two roles that can give roles are never accepted. A role that a later Terraform run adds is reported until Core gets
+the new list. The rule is in `install_state_roles.rs` in the same folder.
+
 ### Other acts of the installation
 
 An installation also creates the AI account, deploys the models, connects its network, and reads one key of its log

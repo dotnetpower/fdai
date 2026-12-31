@@ -364,6 +364,17 @@ variable "service_health_signals_enabled" {
   default     = false
 }
 
+variable "installation_role_proofs" {
+  description = "Digests of the strong roles that the Terraform configurations of this installation gave: the installation_role_proofs outputs of infra, infra/bootstrap and infra/runtimes/aks/cluster together. Core uses them to tell these roles from any other role. An empty list keeps every alert."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(distinct(var.installation_role_proofs)) <= 100 && alltrue([for one in var.installation_role_proofs : can(regex("^[0-9a-f]{32}$", one))])
+    error_message = "installation_role_proofs must hold at most 100 digests of 32 hexadecimal digits."
+  }
+}
+
 variable "mandatory_monitoring" {
   description = "Optional FDAI mandatory security monitoring runtime binding for the HTTP core-control-plane service (P4-04)."
   type = object({

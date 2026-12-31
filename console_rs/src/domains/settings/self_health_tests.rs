@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 use super::*;
+use fdai_domain_core::own_backup::{Record, What};
 use std::collections::HashSet;
 
 const NOW: u64 = 1_800_000_000;
+
+fn copy_from(at: u64) -> Record {
+    Record { what: What::Copy, at, ok: true, minutes: None, by_name: String::new() }
+}
 
 fn healthy() -> Facts {
     let service = |id: &str| Service { id: id.into(), name: text("이름", id), expected: true, answers: true, latency_ms: Some(4), starts: 0 };
@@ -24,6 +29,7 @@ fn healthy() -> Facts {
         migrations: Some(Migrations { expected: 172, ..Migrations::default() }),
         work: Some(Work::default()),
         errors: Some(Vec::new()),
+        backup: Some(Backup { records: vec![copy_from(NOW - 86_400)], ..Backup::default() }),
     }
 }
 
@@ -39,7 +45,7 @@ fn cause(facts: &Facts, id: &str) -> &'static str {
 fn a_healthy_installation_has_the_code_ok() {
     let facts = healthy();
     let checks = assess(&facts);
-    assert_eq!(checks.len(), 12);
+    assert_eq!(checks.len(), 13);
     for c in &checks {
         assert_eq!(c.state, State::Ok, "{}: {}", c.id, c.reason.1);
     }
@@ -51,14 +57,14 @@ fn a_healthy_installation_has_the_code_ok() {
 fn without_the_database_only_that_is_a_problem_and_nothing_counts_as_healthy_by_mistake() {
     let facts = Facts {
         database: None, scopes: None, jobs: None, permissions: None, monitoring: None, ai: None, alerts: None,
-        migrations: None, work: None, errors: None, ..healthy()
+        migrations: None, work: None, errors: None, backup: None, ..healthy()
     };
     let checks = assess(&facts);
     assert_eq!(checks[0].cause, Some("D21"));
-    assert_eq!(checks.iter().filter(|c| c.state == State::Unknown).count(), 9);
+    assert_eq!(checks.iter().filter(|c| c.state == State::Unknown).count(), 10);
     let answer = report(&facts);
     assert_eq!(answer["state"], "problem");
-    assert!(answer["code"]["text"].as_str().is_some_and(|t| t.contains("-2-D21") && t.contains("U9")), "{}", answer["code"]["text"]);
+    assert!(answer["code"]["text"].as_str().is_some_and(|t| t.contains("-2-D21") && t.contains("U10")), "{}", answer["code"]["text"]);
 }
 
 #[test]
@@ -189,7 +195,7 @@ fn a_database_without_a_record_of_changes_says_why() {
 #[test]
 fn every_check_belongs_to_an_area_with_a_name() {
     let ids: HashSet<&str> = assess(&healthy()).iter().map(|c| c.id).collect();
-    assert_eq!(ids.len(), 12);
+    assert_eq!(ids.len(), 13);
     for c in report(&healthy())["checks"].as_array().expect("a list") {
         assert!(c["name"]["ko"].as_str().is_some_and(|n| !n.is_empty()), "{c}");
     }

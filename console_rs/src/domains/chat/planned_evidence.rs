@@ -1160,7 +1160,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
     }
 }
 
-fn source_label_en(source: &str) -> &'static str {
+pub(super) fn source_label_en(source: &str) -> &'static str {
     match source {
         "resource" => "Azure resources",
         "access" => "Access rights",
