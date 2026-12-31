@@ -1031,6 +1031,8 @@ export interface AzureDirectUpdateJob {
   return_point?: AzureUpdateReturnPoint | null;
   /** What going back found or did. */
   returned?: AzureUpdateReturned | null;
+  /** This run is a restore drill. */
+  drill?: { mode: AzureRestoreDrillMode; report?: AzureRestoreDrillReport | null } | null;
   /** Finished and planned changes while the database is updated. */
   database_progress?: readonly [done: number, total: number] | null;
   log_file?: string | null;
@@ -1067,6 +1069,40 @@ export interface AzureUpdateReturned {
   managed?: boolean;
   /** Rows of each table that were added since the return point. */
   lost?: Readonly<Record<string, number>>;
+}
+
+/** `plan` only reads, `run` restores the backup and deletes the server again, `clean` deletes what a drill left. */
+export type AzureRestoreDrillMode = "plan" | "run" | "clean";
+
+/** What the update script says about a restore drill. */
+export interface AzureRestoreDrillReport {
+  mode: AzureRestoreDrillMode | string;
+  result: "ready" | "ok" | "blocked" | "failed" | string;
+  reason?: string;
+  sku?: string;
+  disk_gb?: number;
+  /** Time of the restored backup. */
+  at?: string;
+  /** Name of the temporary server. */
+  server?: string;
+  hourly_usd?: number | null;
+  minutes?: readonly [least: number, most: number];
+  total_secs?: number;
+  tables?: number;
+  rows?: number;
+  /** Tables of the used database that the backup lacks, or that are empty only there. */
+  missing?: readonly string[];
+  empty?: readonly string[];
+  /** Whether Azure confirmed that the temporary server is gone. */
+  deleted?: boolean;
+}
+
+/** A temporary server that an interrupted drill of this computer left. */
+export interface AzureRestoreDrillLeftover {
+  server: string;
+  resource_group: string;
+  subscription_id: string;
+  created_at?: string;
 }
 
 /** The newest update of an installation that this computer can take back. */
@@ -1130,6 +1166,8 @@ export interface AzureDirectUpdateRequest {
   installation_report?: boolean;
   /** Goes back instead of forward. The options of an update do not count then. */
   go_back?: AzureUpdateGoBack;
+  /** Tests the backups of the database instead of updating. */
+  restore_drill?: AzureRestoreDrillMode;
 }
 
 export const hubApi = {
@@ -1346,7 +1384,7 @@ export const hubApi = {
     ),
   startAzureDirectUpdate: (body: AzureDirectUpdateRequest) =>
     request<AzureDirectUpdateJob>(
-      body.dry_run && !body.check_database && !body.check_pull && !body.go_back ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
+      body.dry_run && !body.check_database && !body.check_pull && !body.go_back && (body.restore_drill ?? "plan") === "plan" ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
       {
         method: "POST",
         body: JSON.stringify(body),
@@ -1360,6 +1398,7 @@ export const hubApi = {
       job: AzureDirectUpdateJob | null;
       last_run?: AzureUpdateLastRun | null;
       return_points?: readonly AzureReturnPoint[];
+      drill_leftovers?: readonly AzureRestoreDrillLeftover[];
       server_time?: string;
     }>("/v1/azure-installations/update/status", {
       signal: AbortSignal.timeout(10_000),

@@ -3,7 +3,7 @@
 
 // What a running or finished Azure update means for a person: its stages, the time that is left,
 // the work it does now, what a failure left behind, and which addresses it could not reach.
-import type { AzureDirectUpdateJob, AzureUpdateGoBack, AzureUpdateStage } from "./api";
+import type { AzureDirectUpdateJob, AzureRestoreDrillMode, AzureUpdateGoBack, AzureUpdateStage } from "./api";
 import { tr, type HubLocale } from "./locale";
 
 export interface StageInfo {
@@ -48,6 +48,18 @@ const RETURN_STAGES: Readonly<Record<AzureUpdateGoBack["mode"], readonly StageIn
 };
 const RETURN_CHECK_STAGES: readonly StageInfo[] = [{ id: "database", en: "Count the records", ko: "기록 세기", usual: 260 }];
 
+const DELETE_STAGE: StageInfo = { id: "delete", en: "Delete the temporary server", ko: "임시 서버 삭제", usual: 120 };
+const DRILL_STAGES: Readonly<Record<AzureRestoreDrillMode, readonly StageInfo[]>> = {
+  plan: LIVE_STAGES.slice(0, 1),
+  run: [
+    ...CHECK_STAGES,
+    { id: "restore", en: "Restore the backup", ko: "백업 복원", usual: 600 },
+    { id: "read", en: "Read all records", ko: "모든 기록 읽기", usual: 240 },
+    DELETE_STAGE,
+  ],
+  clean: [DELETE_STAGE],
+};
+
 /** Stage names that a Hub used before the script announced its stages. */
 const LEGACY_STAGE: Readonly<Record<string, string>> = {
   discover: "inspect", resolve: "release", preflight: "plan", plan: "plan", import: "images",
@@ -68,8 +80,9 @@ function time(value: string | null | undefined): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run" | "check_database" | "go_back"> & { cli_command?: string }): readonly StageInfo[] {
+export function stagesOf(job: Pick<AzureDirectUpdateJob, "dry_run" | "check_database" | "go_back" | "drill"> & { cli_command?: string }): readonly StageInfo[] {
   if (job.go_back) return job.dry_run ? RETURN_CHECK_STAGES : RETURN_STAGES[job.go_back.mode];
+  if (job.drill) return DRILL_STAGES[job.drill.mode] ?? DRILL_STAGES.run;
   if (!job.dry_run) return LIVE_STAGES;
   const stages = job.check_database ? DATABASE_CHECK_STAGES : CHECK_STAGES;
   return job.cli_command?.includes("--check-pull") ? [...stages.slice(0, 3), NETWORK_STAGE, ...stages.slice(3)] : stages;
@@ -181,7 +194,8 @@ type Activity = readonly [pattern: RegExp, en: string, ko: string];
 /** `$1` stands for the first group: the name of an app, or the id of a component. */
 const ACTIVITIES: readonly Activity[] = [
   [/Azure restores the backup/, "Azure restores its backup into a temporary server", "Azure가 백업을 임시 서버에 복원하는 중"],
-  [/Deleting the temporary database server/, "Deleting the temporary server", "임시 서버 지우는 중"],
+  [/Reading all restored records/, "Reading all restored records", "복원한 기록을 모두 읽는 중"],
+  [/Deleting (?:the|its) temporary (?:database )?server/, "Deleting the temporary server", "임시 서버 지우는 중"],
   [/ROLLBACK/, "Restoring the earlier version", "이전 버전으로 되돌리는 중"],
   [/Starting (\S+), which was stopped/, "Starting $1, which was stopped", "정지된 $1 켜는 중"],
   [/Importing \S*\/fdai-([a-z0-9-]+)@/, "Copying the $1 image", "$1 이미지 가져오는 중"],

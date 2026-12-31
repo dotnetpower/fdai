@@ -66,7 +66,7 @@ pub fn is_return_line(line: &str) -> bool {
 
 /// Removes secrets from texts. The counts of a table such as `standing_authorization_audit` stay numbers, which a
 /// removal over the whole line would take for the value of a secret.
-fn without_secrets(value: Value) -> Value {
+pub(crate) fn without_secrets(value: Value) -> Value {
     match value {
         Value::String(text) => Value::String(redact_log_secrets(&text)),
         Value::Array(items) => Value::Array(items.into_iter().map(without_secrets).collect()),
@@ -91,18 +91,19 @@ pub fn collect_return(job: &mut AzureDirectUpdateJob, line: &str) {
     }
 }
 
-fn snapshot_directory() -> Option<PathBuf> {
+/// A folder of the update script on this computer.
+pub(crate) fn state_directory(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("FDAI_STATE_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME").filter(|v| !v.is_empty())?).join(".fdai")))?;
-    Some(base.join("update-snapshots"))
+    Some(base.join(name))
 }
 
 /// The newest update of each installation that one can go back from.
 #[must_use]
 pub fn return_points() -> Vec<Value> {
-    snapshot_directory().map(|dir| return_points_in(&dir)).unwrap_or_default()
+    state_directory("update-snapshots").map(|dir| return_points_in(&dir)).unwrap_or_default()
 }
 
 fn return_points_in(dir: &Path) -> Vec<Value> {

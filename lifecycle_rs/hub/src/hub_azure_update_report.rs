@@ -11,6 +11,7 @@
 use crate::hub_azure_update_return::is_return_line;
 use crate::hub_azure_update::AzureDirectUpdateJob;
 use crate::hub_azure_update_edition::EDITION_PREFIX;
+use crate::hub_restore_drill::is_drill_line;
 use crate::hub_bootstrap_exec::redact_log_secrets;
 use crate::hub_bootstrap_run_report::render_report;
 use crate::hub_routes::json_resp;
@@ -27,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const DIR_NAME: &str = "update-logs";
+const DRILL_RUN: &str = "restore drill";
 /// Runs whose files are kept. Older ones are deleted when a new run starts.
 const MAX_RUNS: usize = 40;
 const MAX_LOG_BYTES: u64 = 24 * 1024 * 1024;
@@ -61,6 +63,7 @@ pub fn is_machine_line(line: &str) -> bool {
         .iter()
         .any(|prefix| line.starts_with(prefix))
         || is_return_line(line)
+        || is_drill_line(line)
 }
 
 /// Keeps what the script says about the database and the network of the apps: the newest result of each, and how far
@@ -140,7 +143,13 @@ fn one_line(value: &str) -> String {
 
 fn header(job: &AzureDirectUpdateJob) -> String {
     let rows = [
-        ("run", String::from(if job.dry_run { "update dry run" } else { "update" })),
+        (
+            "run",
+            match &job.drill {
+                Some(drill) => format!("{DRILL_RUN} {}", drill.mode),
+                None => String::from(if job.dry_run { "update dry run" } else { "update" }),
+            },
+        ),
         ("job", job.job_id.clone()),
         ("started", job.started_at.clone()),
         ("hub", crate::hub_build_info().build_label),
@@ -328,11 +337,13 @@ fn log_edges(path: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The newest stored run, so the page can offer its report after the Hub started again.
+/// The newest stored update, so the page can offer its report after the Hub started again. A restore drill is none.
 #[must_use]
 pub fn last_run(state_path: Option<&Path>) -> Option<Value> {
-    let path = log_files(&directory(state_path)?).pop()?;
-    let text = log_edges(&path).ok()?;
+    let (path, text) = log_files(&directory(state_path)?).into_iter().rev().find_map(|path| {
+        let text = log_edges(&path).ok()?;
+        (!text.lines().any(|l| l.starts_with(&format!("# run: {DRILL_RUN}")))).then_some((path, text))
+    })?;
     let head: BTreeMap<&str, &str> = text.lines().filter_map(|l| l.strip_prefix("# ")?.split_once(": ")).collect();
     let get = |key: &str| head.get(key).copied().unwrap_or("");
     Some(json!({

@@ -46,6 +46,7 @@ return_explain() {
     no_room) echo "the volume of the database has too little free space for a second copy. Enlarge the volume, then start again." ;;
     unreadable) echo "the copy could not be read in full." ;;
     in_use) echo "programs kept using the database, so it could not be exchanged. Start again at a quieter time." ;;
+    unreachable) echo "the database did not answer. Check that its server is running." ;;
     nothing_kept) echo "the database from before the return is no longer kept." ;;
     *) echo "the database job ended without a result." ;;
   esac
@@ -57,14 +58,24 @@ finish_return_job() {
   shift 2
   line="$(sed -n 's/^.*FDAI_RETURN_JSON=//p' <<<"$DB_LOG" | tail -n 1)"
   jq -e '.result | type == "string"' <<<"${line:-null}" >/dev/null 2>&1 || line=""
+  # The job can end before its own part starts, for example because somebody stopped the used database meanwhile.
+  if [[ -z "$line" ]]; then
+    line="$(sed -n 's/^.*FDAI_DATABASE_JSON=//p' <<<"$DB_LOG" | tail -n 1 | jq -c --arg m "$mode" '
+      select(.result == "blocked" and .reason == "unreachable") | {mode: $m, result: "blocked", reason: (if $m == "restore-drill" then "used_unreachable" else .reason end)}' 2>/dev/null)" || line=""
+  fi
   # The job holds the address of the restored server, so it does not stay.
   "$@" >/dev/null 2>&1 || true
-  if [[ -z "$line" && "$ok" -eq 1 && "$mode" != return-check ]]; then
+  if [[ -z "$line" && "$ok" -eq 1 && "$mode" != return-check && "$mode" != restore-drill ]]; then
     line="$(jq -cn --arg m "$mode" '{mode: $m, result: "ok", reason: "no_log"}')"
   fi
   if [[ -n "$line" && "$(jq -r .result <<<"$line")" == ok ]]; then
     RETURN_RESULT="$line"
     return 0
+  fi
+  if [[ "$mode" == restore-drill ]]; then
+    grep -vE 'FDAI_DATABASE_JSON=|FDAI_RETURN_JSON=' <<<"$DB_LOG" | tail -n 8 | cut -c1-400 >&2 || true
+    drill_put '. + ($r // {} | {tables, rows, mb, missing, empty} | with_entries(select(.value != null)))' --argjson r "${line:-null}"
+    drill_stop "$(jq -r '.reason // "no_result"' <<<"${line:-null}")"
   fi
   echo "FDAI_RETURN_JSON=${line:-$(jq -cn --arg m "$mode" '{mode: $m, result: "blocked", reason: "no_result"}')}"
   grep -vE 'FDAI_DATABASE_JSON=|FDAI_RETURN_JSON=' <<<"$DB_LOG" | tail -n 8 | cut -c1-400 >&2 || true
@@ -97,8 +108,11 @@ return_need_backup() {
 return_restore_server() {
   local server="$1" at="$2" info id err endpoint zones subnet zone i=0 args=()
   info="$(az postgres flexible-server show -g "$RG" -n "$server" -o json </dev/null)"
-  RETURN_SOURCE_SERVER="$(printf '%.48s' "$server")-back$(tr -dc '0-9' <<<"$at" | cut -c5-12)"
-  RETURN_CLEANUP=1
+  # A restore drill has chosen its name already and deletes its server by itself.
+  if [[ -z "$RESTORE_DRILL" ]]; then
+    RETURN_SOURCE_SERVER="$(printf '%.48s' "$server")-back$(tr -dc '0-9' <<<"$at" | cut -c5-12)"
+    RETURN_CLEANUP=1
+  fi
   echo "[update-console-azure] Azure restores the backup of ${at} into the temporary server '${RETURN_SOURCE_SERVER}'. This can take 10 minutes to some hours, depending on the size. FDAI keeps running meanwhile."
   if ! az postgres flexible-server show -g "$RG" -n "$RETURN_SOURCE_SERVER" -o none </dev/null >/dev/null 2>&1; then
     if ! err="$(az postgres flexible-server restore -g "$RG" -n "$RETURN_SOURCE_SERVER" --source-server "$(jq -r .id <<<"$info")" --restore-time "$at" --yes -o none </dev/null 2>&1)"; then
@@ -106,6 +120,7 @@ return_restore_server() {
       exit 3
     fi
   fi
+  [[ -z "$RESTORE_DRILL" ]] || drill_restored
   RETURN_SOURCE_HOST="$(az postgres flexible-server show -g "$RG" -n "$RETURN_SOURCE_SERVER" --query fullyQualifiedDomainName -o tsv </dev/null)"
   # A restored server has the login of the original, but not its endpoint and not its firewall rules.
   endpoint="$(az network private-endpoint list -g "$RG" -o json </dev/null 2>/dev/null | jq -c --arg id "$(jq -r .id <<<"$info")" '

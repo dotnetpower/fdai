@@ -46,7 +46,7 @@ prepare_migrator_image() {
 finish_database_job() {
   local mode="$1" ok="$2" result
   shift 2
-  if [[ "$mode" == return* ]]; then
+  if [[ "$mode" == return* || "$mode" == restore-drill ]]; then
     finish_return_job "$mode" "$ok" "$@"
     return 0
   fi
@@ -76,15 +76,15 @@ finish_database_job() {
   esac
 }
 
-database_job_mark() { [[ "$1" == return* ]] && echo FDAI_RETURN_JSON= || echo FDAI_DATABASE_JSON=; }
-database_job_word() { case "$1" in check) echo check ;; return*) echo return ;; *) echo migration ;; esac; }
+database_job_mark() { [[ "$1" == return* || "$1" == restore-drill ]] && echo FDAI_RETURN_JSON= || echo FDAI_DATABASE_JSON=; }
+database_job_word() { case "$1" in check) echo check ;; return*) echo return ;; restore-drill) echo drill ;; *) echo migration ;; esac; }
 
 database_job_env() {
   fdai_db_job_env "$1" "$ACCEPT_DATABASE_CHANGES" "$WITHOUT_DATABASE_BACKUP" | jq -c --arg at "${RETURN_AT:-}" --arg expect "${RETURN_EXPECT:-}" '
     . + ([{name: "FDAI_RETURN_AT", value: $at}, {name: "FDAI_RETURN_EXPECT", value: $expect}] | map(select(.value != "")))'
 }
 
-# run_database_job <check|update|return-check|return|return-undo>
+# run_database_job <check|update|return-check|return|return-undo|restore-drill>
 run_database_job() {
   if [[ "$RUNTIME" == "aca" ]]; then
     run_aca_migration_job "$MIGRATOR_IMAGE_REF" "$1"
@@ -427,7 +427,7 @@ run_aca_migration_job() {
   fi
 
   local exec_name status
-  [[ "$mode" != check ]] || DB_CHECK_JOB_DELETE=(az containerapp job delete -g "$RG" -n "$job_name" --yes)
+  [[ "$mode" != check && "$mode" != restore-drill ]] || DB_CHECK_JOB_DELETE=(az containerapp job delete -g "$RG" -n "$job_name" --yes)
   _DB_PROGRESS_AT=$SECONDS
   FDAI_ACA_POLL_HOOK=aca_database_progress FDAI_ACA_POLL_DELAY="${FDAI_MIGRATION_POLL_INTERVAL:-5}" \
     run_aca_job_execution "$job_name" "${FDAI_MIGRATION_POLLS:-$((FDAI_DB_JOB_SECS / 5))}" || {
@@ -573,7 +573,7 @@ ${pg_ca_mount}
 ${pg_ca_volume}
 EOF
   _DB_PROGRESS_AT=$SECONDS
-  [[ "$mode" != check ]] || DB_CHECK_JOB_DELETE=(kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found --wait=false)
+  [[ "$mode" != check && "$mode" != restore-drill ]] || DB_CHECK_JOB_DELETE=(kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found --wait=false)
   local deadline=$(( SECONDS + FDAI_DB_JOB_SECS )) succeeded=0 failed=0
   active=1
   while (( SECONDS < deadline )); do

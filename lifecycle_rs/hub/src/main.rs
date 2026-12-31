@@ -452,6 +452,7 @@ async fn main() {
             }
         }
     }
+    fdai_hub::hub_restore_drill::spawn_leftover_cleanup(std::sync::Arc::clone(&state));
     let service_routes = fdai_hub::build_service_axum_routes_with_state_and_bootstrap(
         std::sync::Arc::clone(&state),
         defaults,

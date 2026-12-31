@@ -23,7 +23,7 @@ import { LiveLog, StageList, UpdateProgress } from "./azure-update-run";
 
 type Start = (goBack: AzureUpdateGoBack, dryRun: boolean) => void;
 
-function Facts({ rows }: { rows: readonly (readonly [string, ComponentChildren])[] }) {
+export function ResultFacts({ rows }: { rows: readonly (readonly [string, ComponentChildren])[] }) {
   return (
     <dl class="lu-result-facts">
       {rows.filter(([, value]) => value !== "").map(([label, value]) => (
@@ -109,7 +109,7 @@ export function UpdateReturn({ point, busy, canStart, locale, onStart }: {
                     "업데이트 뒤 데이터 자체가 잘못됐을 때만 필요합니다. 그 뒤에 바뀌거나 새로 생긴 기록은 빠집니다.",
                   )}
                 </p>
-                <Facts
+                <ResultFacts
                   rows={[
                     [tr(locale, "Return point", "되돌림 지점"), timeText(point.at, locale)],
                     [tr(locale, "Available", "가능한 기간"), returnLimitText(point, locale)],
@@ -167,7 +167,7 @@ export function ReturnRun({ job, point, now, busy, consoleUrl, locale, onStart, 
       <section class={`lu-card lu-result ${!ok ? "is-fail" : counted ? "is-warn" : "is-ok"}`} aria-label={tr(locale, "Result", "결과")}>
         <div role={ok ? "status" : "alert"}><h3>{title}</h3></div>
         {!ok && (
-          <Facts
+          <ResultFacts
             rows={[
               [tr(locale, "Now", "지금 상태"), stateAfterReturnFailure(job, locale)],
               [tr(locale, "Cause", "원인"), returnCause(job, locale)],
@@ -176,7 +176,7 @@ export function ReturnRun({ job, point, now, busy, consoleUrl, locale, onStart, 
         )}
         {counted && (
           <>
-            <Facts
+            <ResultFacts
               rows={[
                 [tr(locale, "Goes back to", "되돌릴 시점"), timeText(job.returned?.at, locale)],
                 ...recordGroups(lost, locale).map(({ name, count }) => [name, countText(count, locale)] as const),

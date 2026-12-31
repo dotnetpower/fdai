@@ -17,6 +17,7 @@ pub mod hub_azure_update_lock;
 pub mod hub_azure_update_edition;
 pub mod hub_azure_update_report;
 pub mod hub_azure_update_return;
+pub mod hub_restore_drill;
 pub mod hub_azure_running_images;
 pub mod hub_azure_update_resources;
 mod hub_vulnerability_data;

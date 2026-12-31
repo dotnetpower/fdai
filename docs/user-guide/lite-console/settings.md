@@ -140,7 +140,8 @@ The **Operation log** tab explains service errors in plain words. Only an Owner 
 **Backup and restore** shows whether the data of FDAI can be brought back. With Azure Database for PostgreSQL,
 Azure makes the backups, and you see how far back they reach. A database inside the installation has no
 automatic backup. Store a copy outside the installation every month and record it under **Add a record**. Record
-a restore that you tried there too.
+a restore that you tried there too. The restore drill on the update page of the Lifecycle Hub tries it for you
+and tells you the minutes to record.
 
 ### Hand over a diagnostic file
 

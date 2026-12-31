@@ -457,3 +457,85 @@ test("a Hub that may not update offers no way back that would be refused", async
   await expect(page.getByRole("button", { name: "Start the dry run" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Going back" })).toHaveCount(0);
 });
+
+const DRILL_SERVER = "fdai-pg-prd-drill01010000";
+/** A restore drill, as the Hub describes it. */
+const drillJob = (mode: string, report: Record<string, unknown> | null, overrides: Record<string, unknown> = {}) => updateJob({
+  job_id: `azupd-drill-${mode}-${String(overrides.phase)}`, resolved_version: null, plan_items: [],
+  drill: { mode, ...(report ? { report: { mode, sku: "Standard_D2ds_v5", disk_gb: 128, server: DRILL_SERVER, at: "2027-01-01T00:00:00Z", hourly_usd: 0.279, minutes: [10, 60], ...report } } : {}) },
+  stage_log: (mode === "run" ? ["inspect", "restore", "read", "delete"] : ["inspect"])
+    .map((id) => ({ id, state: "done", started_at: new Date().toISOString(), finished_at: new Date().toISOString() })),
+  ...overrides,
+});
+const running = (id: string) => ({
+  phase: "running", stage_log: [{ id, state: "running", started_at: new Date().toISOString() }],
+});
+
+test("a restore drill starts only after its cost was shown, and tells what the backup proved", async ({ page }) => {
+  const hub = await serveUpdateHub(page, "ko");
+  await page.goto(URL_UPDATE);
+  hub.onStart = () => drillJob("plan", { result: "ready", leftovers: [] });
+  await page.getByRole("region", { name: "복원 훈련" }).getByRole("button", { name: "비용과 시간 먼저 보기" }).click();
+  await expect(page.getByRole("heading", { name: "복원 훈련을 시작할까요?" })).toBeVisible();
+  const result = page.getByRole("region", { name: "결과" });
+  await expect(result).toContainText("시간당 약 $0.28");
+  await expect(result).toContainText("보통 10~60분");
+  await expect(result).toContainText(DRILL_SERVER);
+  expect(hub.calls.filter((call) => call.method === "POST").at(-1)).toEqual({
+    path: "/v1/azure-installations/update/dry-run", method: "POST",
+    body: { resource_group: GROUP, subscription_id: SUB, channel: "RELEASE", dry_run: true, restore_drill: "plan" },
+  });
+
+  hub.onStart = () => drillJob("run", null, running("restore"));
+  await page.getByRole("button", { name: "복원 훈련 시작" }).click();
+  await expect(page.getByRole("heading", { name: "백업 복원" })).toBeVisible();
+  expect(hub.calls.filter((call) => call.method === "POST").at(-1)).toMatchObject({ path: "/v1/azure-installations/update", body: { restore_drill: "run" } });
+  hub.job = drillJob("run", { result: "ok", rows: 51234, tables: 210, total_secs: 1395, missing: [], empty: [], deleted: true });
+  await expect(page.getByRole("heading", { name: "백업으로 복원할 수 있습니다" })).toBeVisible({ timeout: 15_000 });
+  await expect(result).toContainText("표 210개의 51,234건 전부");
+  await expect(result).toContainText("24분");
+  await expect(result).toContainText("삭제됨, Azure에서 확인");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test("a stopped drill waits for the deletion, and a server that stays can be deleted at once", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.job = drillJob("run", null, running("restore"));
+  await page.goto(URL_UPDATE);
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Stop now" }).click();
+  await expect(page.getByText("The run ends after Azure has confirmed it.")).toBeVisible();
+  expect(hub.calls.some((call) => call.path === "/v1/azure-installations/update/abort")).toBe(true);
+  hub.job = drillJob("run", { result: "failed", reason: "stopped", deleted: false }, { phase: "aborted", message: "" });
+  await expect(page.getByRole("heading", { name: "The restore drill was stopped" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("A temporary server is still there and costs money")).toBeVisible();
+  hub.onStart = () => drillJob("clean", { result: "ok", found: true, deleted: true });
+  await page.getByRole("button", { name: "Delete it now" }).click();
+  await expect(page.getByRole("heading", { name: "The temporary server is gone" })).toBeVisible();
+  expect(hub.calls.filter((call) => call.method === "POST").at(-1)).toMatchObject({ path: "/v1/azure-installations/update", body: { restore_drill: "clean" } });
+});
+
+test("a server that a drill left before the Hub started again is shown, and only for its installation", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.drillLeftovers = [
+    { server: DRILL_SERVER, resource_group: GROUP.toUpperCase(), subscription_id: SUB, created_at: "2027-01-01T00:00:00Z" },
+    { server: "other-drill01010000", resource_group: "rg-other", subscription_id: SUB, created_at: "2027-01-01T00:00:00Z" },
+  ];
+  await page.goto(URL_UPDATE);
+  const card = page.getByRole("region", { name: "Restore drill" });
+  await expect(card.getByRole("alert")).toContainText(DRILL_SERVER);
+  await expect(card).not.toContainText("other-drill");
+  const elsewhere = page.getByRole("status").filter({ hasText: "A temporary server of a restore drill is still there" });
+  await expect(elsewhere).toContainText("rg-other: other-drill01010000");
+  await expect(elsewhere).not.toContainText(DRILL_SERVER);
+});
+
+test("a database inside the installation is told without a start button", async ({ page }) => {
+  const hub = await serveUpdateHub(page, "ko");
+  hub.job = drillJob("plan", { result: "blocked", reason: "self_hosted" }, { phase: "failed", message: "ERROR: x" });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "지금은 복원 훈련을 할 수 없습니다" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "결과" })).toContainText("Azure가 보관하는 백업이 없습니다");
+  await expect(page.getByRole("button", { name: "복원 훈련 시작" })).toHaveCount(0);
+});
