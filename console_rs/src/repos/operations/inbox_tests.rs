@@ -28,6 +28,23 @@ fn messages_of_one_check_are_one_line_and_one_that_ended_is_left_out() {
 }
 
 #[test]
+fn a_message_names_the_resource_and_the_next_step_also_when_an_earlier_version_stored_it() {
+    let vault = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-app/providers/Microsoft.KeyVault/vaults/kv-app";
+    let mut old = message("shield", "inv:INV-02:1", "critical", &format!("[FDAI CRITICAL][INV-02] Zero-Day Invariant Violated — Target: {vault}"), 50, 90);
+    old["title_ko"] = json!(format!("[FDAI CRITICAL][INV-02] 미지 위협 불변식 위반 탐지 — 대상: {vault}"));
+    old["body"] = json!("Invariant `INV-02` violated (score=96) | Evidence: anti_wiper_or_worm_gap=true | Actor: `subscription-posture` | Recommended HIL Action (shadow mode): `x`");
+    let mut new = message("shield", "inv:INV-05:1", "high", "[FDAI HIGH][INV-05] Outbound traffic is not limited: vm-app", 50, 90);
+    new["target"] = json!(vault.replace("Microsoft.KeyVault/vaults/kv", "Microsoft.Compute/virtualMachines/vm"));
+    new["body"] = json!("It is open. | Resource: vm-app · Virtual machine | Account: ann | To do: Limit it.");
+    new["body_ko"] = json!("열려 있습니다. | 대상: vm-app · 가상 머신 | 계정: ann | 할 일: 제한하세요.");
+    let rows = message_rows(&[old, new]);
+    let (old, new) = (&rows[0].shown["items"][0], &rows[1].shown["items"][0]);
+    assert_eq!((&old["title"]["ko"], &old["target"], &old["name"], &old["severity"]), (&json!("삭제 방지 설정 부족: kv-app"), &json!(vault), &json!("kv-app"), &json!("critical")));
+    assert!(old["next"]["en"].as_str().is_some_and(|next| next.starts_with("Add a delete lock")) && !old["body"].to_string().contains("INV-"), "{old}");
+    assert_eq!((&new["name"], &new["next"]["ko"], &new["body"]["ko"]), (&json!("vm-app"), &json!("제한하세요."), &json!("열려 있습니다. | 계정: ann")));
+}
+
+#[test]
 fn only_what_was_shown_counts_as_read() {
     let now = alert_mutes::now();
     let row = |key: &str, kind: &'static str, news: &[(i64, i64)]| Row { key: key.into(), kind, news: news.to_vec(), rank: 1, shown: json!({}) };

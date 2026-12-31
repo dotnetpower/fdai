@@ -15,13 +15,15 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use fdai_contracts::subscription_security::{
+    AttackPathFinding,
     ActiveIncidentAlertState, ActivitySignalKind, AttackPathSeverity, RollingProvisioningVelocity,
     SecurityAlertNotification, SubscriptionSecuritySnapshot,
 };
 use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
+use fdai_domain_core::alert_words::{gap_of, marked, others_of, words, AlertWords, Told};
 use fdai_domain_core::subscription_security_shield::{
     alert_state_delta_gate, correlate_multilayer_weak_signals, detect_silent_disappearance,
-    evaluate_first_seen_novelty, is_off_hours_local, resource_with_gap, ActivityFiveTuple, InvariantViolationRecord,
+    evaluate_first_seen_novelty, is_off_hours_local, posture_gap, ActivityFiveTuple, InvariantViolationRecord,
     SensorHeartbeatObservation, WeakSignalEvent, ACCOUNT_ALERT_KEY_PREFIX, STANDING_QUIET_MS, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
     TRUST_TIER_A2_OPERATIONAL_ALERT,
 };
@@ -243,6 +245,18 @@ fn primary_actor_and_target(snapshot: &SubscriptionSecuritySnapshot) -> (String,
     )
 }
 
+/// The words of an alert. The marks stay in both languages, because the rule switches read them.
+pub(super) fn told(marks: &str, gap: &str, target: &str, actor: &str, others: usize) -> AlertWords {
+    let words = words(&Told { gap, target, actor, others, ..Told::default() });
+    let unknown = || AlertWords {
+        title_ko: String::from("보안 점검에서 문제 발견"),
+        title_en: String::from("A security check found a problem"),
+        body_ko: String::from("대상 리소스의 상태와 최근 변경을 확인하세요."),
+        body_en: String::from("Check the state and the latest changes of the resource."),
+    };
+    marked(marks, words.unwrap_or_else(unknown))
+}
+
 /// Converts violated `INV-01..INV-11` records AND multilayer weak-signal chains into first-class
 /// bilingual `SecurityAlertNotification` items gated by `alert_state_delta_gate`.
 pub(super) fn build_invariant_and_discovery_notifications(
@@ -258,8 +272,9 @@ pub(super) fn build_invariant_and_discovery_notifications(
     for inv in invariants.iter().filter(|r| r.violated) {
         let sev = severity_for_score(inv.severity_score);
         // An unprotected resource has nothing to do with the loudest act of the moment.
-        let (primary_actor, primary_target, primary_rg) = match resource_with_gap(snapshot, &inv.invariant_id) {
-            Some(node) => (String::from("subscription-posture"), node.node_id.clone(), node.resource_group.clone()),
+        let (primary_actor, primary_target, primary_rg) = match posture_gap(snapshot, &inv.invariant_id) {
+            Some(gap) if gap.actor.is_empty() => (String::from("subscription-posture"), gap.target, gap.resource_group),
+            Some(gap) => (gap.actor, gap.target, gap.resource_group),
             None => (primary_actor.clone(), primary_target.clone(), primary_rg.clone()),
         };
         let is_zero_day_active = matches!(
@@ -299,6 +314,13 @@ pub(super) fn build_invariant_and_discovery_notifications(
             ("evidence", inv.evidence_summary.as_str()),
             ("route", ROUTE_ATTACK_PATH_ALERT),
         ]);
+        let AlertWords { title_ko, title_en, body_ko, body_en } = told(
+            &format!("[FDAI {}][{}]", sev.label(), inv.invariant_id),
+            gap_of(&inv.invariant_id, &inv.evidence_summary),
+            &primary_target,
+            &primary_actor,
+            others_of(&inv.evidence_summary),
+        );
         alerts.push(SecurityAlertNotification {
             alert_id: format!("inv-alert-{alert_digest:016x}"),
             route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
@@ -311,26 +333,10 @@ pub(super) fn build_invariant_and_discovery_notifications(
             should_deliver_now: gate.should_deliver_now,
             requires_hil_approval: true,
             autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
-            title_en: format!(
-                "[FDAI {}][{}] Zero-Day Invariant Violated — Target: {}",
-                sev.label(),
-                inv.invariant_id,
-                primary_target
-            ),
-            title_ko: format!(
-                "[FDAI {}][{}] 미지 위협 불변식 위반 탐지 — 대상: {}",
-                sev.label(),
-                inv.invariant_id,
-                primary_target
-            ),
-            body_en: format!(
-                "Invariant `{}` violated (score={}) | Evidence: {} | Actor: `{}` | Recommended HIL Action (shadow mode): `{}`",
-                inv.invariant_id, inv.severity_score, inv.evidence_summary, primary_actor, action
-            ),
-            body_ko: format!(
-                "불변식 `{}` 위반(점수={}) | 근거: {} | 주체: `{}` | 권장 승인 조치(Shadow 모드, 자동변경 없음): `{}`",
-                inv.invariant_id, inv.severity_score, inv.evidence_summary, primary_actor, action
-            ),
+            title_en,
+            title_ko,
+            body_en,
+            body_ko,
             attack_path_ids: vec![format!("{}-{}", inv.invariant_id, snapshot.subscription_id)],
             top_choke_points: vec![primary_target.clone()],
             proposed_action_types: vec![String::from(action)],
@@ -370,6 +376,7 @@ pub(super) fn build_invariant_and_discovery_notifications(
             true,
             false,
         );
+        let AlertWords { title_ko, title_en, body_ko, body_en } = told("[FDAI CRITICAL][MULTILAYER-CHAIN]", "linked_acts", "", &chain.actor_id, 0);
         alerts.push(SecurityAlertNotification {
             alert_id: format!("mlws-alert-{d_digest:016x}"),
             route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
@@ -382,19 +389,10 @@ pub(super) fn build_invariant_and_discovery_notifications(
             should_deliver_now: gate.should_deliver_now,
             requires_hil_approval: true,
             autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
-            title_en: format!(
-                "[FDAI CRITICAL][MULTILAYER-CHAIN] Cross-Layer Weak-Signal Escalation — Actor: {}",
-                chain.actor_id
-            ),
-            title_ko: format!(
-                "[FDAI CRITICAL][MULTILAYER-CHAIN] 다계층 약신호 연쇄 실제 적용 전환 — 주체: {}",
-                chain.actor_id
-            ),
-            body_en: format!(
-                "Actor `{}` triggered correlated anomalies across {} distinct telemetry layers (cumulative_risk={}). Review and isolate principal via HIL.",
-                chain.actor_id, chain.distinct_layers, chain.cumulative_risk
-            ),
-            body_ko: chain.summary_ko,
+            title_en,
+            title_ko,
+            body_en,
+            body_ko,
             attack_path_ids: vec![format!("MULTILAYER-{}", chain.actor_id)],
             top_choke_points: vec![primary_target.clone()],
             proposed_action_types: vec![String::from("tool.file-security-followup")],
@@ -425,6 +423,7 @@ pub(super) fn build_invariant_and_discovery_notifications(
                 true,
                 false,
             );
+            let AlertWords { title_ko, title_en, body_ko, body_en } = told("[FDAI HIGH][INV-09][NOVELTY]", "new_account", &observed.resource_group, &observed.actor_id, 0);
             alerts.push(SecurityAlertNotification {
                 alert_id: format!("nov-alert-{d_digest:016x}"),
                 route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
@@ -437,32 +436,10 @@ pub(super) fn build_invariant_and_discovery_notifications(
                 should_deliver_now: gate.should_deliver_now,
                 requires_hil_approval: true,
                 autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
-                title_en: format!(
-                    "[FDAI HIGH][INV-09][NOVELTY] First activity of an account not seen here before — Actor: {}",
-                    observed.actor_id
-                ),
-                title_ko: format!(
-                    "[FDAI HIGH][INV-09][NOVELTY] 이 구독에서 처음 보는 계정의 활동 — 주체: {}",
-                    observed.actor_id
-                ),
-                body_en: format!(
-                    "First-seen 5-tuple ({}, action={}, rg={}, asn={}) scored {} ({}).",
-                    observed.actor_id,
-                    observed.action,
-                    observed.resource_group,
-                    observed.asn,
-                    eval.novelty_risk_score,
-                    eval.reason
-                ),
-                body_ko: format!(
-                    "처음 보는 계정의 행동(주체={}, 액션={}, RG={}, ASN={})이 위험 점수 {}({})로 탐지되었습니다.",
-                    observed.actor_id,
-                    observed.action,
-                    observed.resource_group,
-                    observed.asn,
-                    eval.novelty_risk_score,
-                    eval.reason
-                ),
+                title_en,
+                title_ko,
+                body_en,
+                body_ko,
                 attack_path_ids: vec![format!("NOVELTY-{}", observed.actor_id)],
                 // Joins the message about the resource that this account touched.
                 top_choke_points: vec![observed.actor_id.clone()],
@@ -492,6 +469,7 @@ pub(super) fn build_invariant_and_discovery_notifications(
             true,
             false,
         );
+        let AlertWords { title_ko, title_en, body_ko, body_en } = told("[FDAI CRITICAL][INV-04/10][SILENT-LOSS]", "watch_silent", if silent.sensor_id.starts_with("/subscriptions/") { &silent.sensor_id } else { "subscription" }, "", 0);
         alerts.push(SecurityAlertNotification {
             alert_id: format!("silent-alert-{d_digest:016x}"),
             route_name: String::from(ROUTE_ATTACK_PATH_ALERT),
@@ -504,19 +482,10 @@ pub(super) fn build_invariant_and_discovery_notifications(
             should_deliver_now: gate.should_deliver_now,
             requires_hil_approval: true,
             autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
-            title_en: format!(
-                "[FDAI CRITICAL][INV-04/10][SILENT-LOSS] Security Sensor Heartbeat Lost — {}",
-                silent.sensor_id
-            ),
-            title_ko: format!(
-                "[FDAI CRITICAL][INV-04/10][침묵 소실] 보안 센서 하트비트 소실 — {}",
-                silent.sensor_id
-            ),
-            body_en: format!(
-                "Mandatory security sensor `{}` ({}) silent for {}ms.",
-                silent.sensor_id, silent.sensor_kind, silent.silent_duration_ms
-            ),
-            body_ko: silent.reason_ko,
+            title_en,
+            title_ko,
+            body_en,
+            body_ko,
             attack_path_ids: vec![format!("SILENT-{}", silent.sensor_id)],
             top_choke_points: vec![silent.sensor_id],
             proposed_action_types: vec![String::from("remediate.enable-diagnostic-settings")],
@@ -546,6 +515,7 @@ pub(super) fn forget_ended_incidents(
 pub(super) fn record_active_incident_states(
     state_map: &mut BTreeMap<String, ActiveIncidentAlertState>,
     notifications: &[SecurityAlertNotification],
+    findings: &[AttackPathFinding],
     observed_at_ms: i64,
     actor_hint: &str,
     max_entries: usize,
@@ -553,14 +523,15 @@ pub(super) fn record_active_incident_states(
     state_map.retain(|k, st| {
         !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX) || observed_at_ms.saturating_sub(st.last_emitted_at_ms) < STANDING_QUIET_MS
     });
+    // Something that happens, in contrast to a setting.
+    let in_progress: BTreeSet<&str> = findings.iter().filter(|f| f.is_active_attack_chain || f.is_canary_tripwire).map(|f| f.finding_id.as_str()).collect();
     for alert in notifications {
         let on_account = alert.dedup_key.starts_with(ACCOUNT_ALERT_KEY_PREFIX);
         // A lesser finding told together with a graver one of the same account counts as told.
         let told_along = on_account && !state_map.contains_key(&alert.dedup_key);
         let is_active_key = on_account
             || alert.dedup_key.starts_with("inv:")
-            || alert.title_en.contains("Active Attack Chain")
-            || alert.title_en.contains("Canary");
+            || alert.attack_path_ids.iter().any(|id| in_progress.contains(id.as_str()));
         if !is_active_key {
             continue;
         }
@@ -692,6 +663,18 @@ mod tests {
         let (first, second) = (of(&make_snap(160, "job-a")), of(&make_snap(200, "job-b")));
         assert_eq!(first, second, "another act is no other gap");
         assert_eq!((first.0, first.2), (vec![String::from("kv-open")], false));
+        let state = SubscriptionShieldGatewayState::new(Some(String::from("tok-bridge-gap")));
+        let told = |act_on: &str| {
+            let result = evaluate_and_record(&state, make_snap(160, act_on), None).expect("eval");
+            let of = |code: &str| result.assessment.notifications.iter().find(|n| n.title_en.contains(code)).map(|n| (n.severity, n.title_ko.clone(), n.body_ko.clone()));
+            (of("[INV-02]").expect("INV-02"), of("[AP-02]").expect("AP-02"))
+        };
+        let (invariant, rule) = told("job-a");
+        assert_eq!((invariant.0, rule.0), (AttackPathSeverity::High, AttackPathSeverity::High), "the same setting, the same severity");
+        assert_eq!(invariant.1, "[FDAI HIGH][INV-02] Key Vault 영구 삭제 방지 꺼짐: kv-open");
+        assert_eq!((rule.1.replace("AP-02", "INV-02"), rule.2), (invariant.1, invariant.2));
+        let (invariant, rule) = told("kv-open");
+        assert_eq!((invariant.0, rule.0), (AttackPathSeverity::Critical, AttackPathSeverity::Critical), "someone acts on it");
     }
 
     #[test]

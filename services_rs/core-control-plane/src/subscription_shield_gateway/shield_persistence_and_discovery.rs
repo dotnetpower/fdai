@@ -394,24 +394,17 @@ impl SubscriptionShieldGatewayState {
         let mut signals = Vec::new();
         for (sub_id, obs) in per_sub_obs {
             for silent in fdai_domain_core::unknown_vuln_discovery::detect_silent_disappearance(&obs, now_ms) {
+                let words = super::invariant_alert_bridge::told("[FDAI CRITICAL][INV-04/10][SILENT-LOSS]", "watch_silent", "subscription", "", 0);
                 signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
                     dedup_key: format!("inv:SILENT:{sub_id}:{}", silent.sensor_id),
                     source: String::from("subscription_shield_watchdog"),
                     severity: String::from("critical"),
                     scope: sub_id.clone(),
-                    title: format!(
-                        "[FDAI CRITICAL][INV-04/10][SILENT-LOSS] Subscription telemetry blind-spot — {}",
-                        silent.sensor_id
-                    ),
-                    body: format!(
-                        "Subscription `{sub_id}` mandatory sensor `{}` ({}) has been silent for {}ms with no fresh snapshots.",
-                        silent.sensor_id, silent.sensor_kind, silent.silent_duration_ms
-                    ),
-                    korean: Some((
-                        format!("구독의 관제 신호가 끊겼습니다: {}", silent.sensor_id),
-                        format!("필수 신호 {}({})가 {}분 동안 들어오지 않았습니다.", silent.sensor_id, silent.sensor_kind, silent.silent_duration_ms / 60_000),
-                    )),
+                    title: words.title_en,
+                    body: words.body_en,
+                    korean: Some((words.title_ko, words.body_ko)),
                     recommended_action: String::from("verify_uami_rbac_and_diagnostic_settings"),
+                    target: String::new(),
                     requires_hil_approval: true,
                 });
             }

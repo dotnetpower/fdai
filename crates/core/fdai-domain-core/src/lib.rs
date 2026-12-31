@@ -39,6 +39,7 @@ pub mod aks_outbound_connector;
 pub mod change_verification;
 pub mod alert_mute;
 pub mod on_call;
+pub mod alert_words;
 pub mod other_installation;
 pub mod own_backup;
 pub mod change_alerts;

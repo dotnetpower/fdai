@@ -628,7 +628,7 @@ mod pg_tests {
         assert!(!shield["alerts"].to_string().contains("app2"), "{}", shield["alerts"]);
         assert_eq!(shield["unread_role_count"], json!(1));
         let alerts = shield["alerts"].to_string();
-        assert!(alerts.contains("ip -> nic -> vm -> id -> Storage Blob Data Reader -> st"), "{alerts}");
+        assert!(alerts.contains("ip > nic > vm > id > Storage Blob Data Reader > st"), "{alerts}");
         assert_eq!(shield["choke_points"][0]["choke_point"]["resource_name"], json!("nic"));
     }
 

@@ -1096,7 +1096,10 @@ async fn unresolved_posture_findings_are_sent_once_a_day_and_events_keep_their_o
     assert_eq!(emitted().await, 3, "a further missing plan is a new state");
 
     state.enqueue_findings(&posture(noon + DAY_MS, &["Arm", "StorageAccounts"])).await;
-    assert_eq!(emitted().await, 5, "an unresolved state is sent again the next day");
+    assert_eq!(emitted().await, 3, "a state that stays is not sent again the next day");
+
+    state.enqueue_findings(&posture(noon + 3 * DAY_MS, &["Arm", "StorageAccounts"])).await;
+    assert_eq!(emitted().await, 5, "it was gone for a day");
 
     let mut event = first[0].clone();
     event.actor = String::from("ops@example.invalid");

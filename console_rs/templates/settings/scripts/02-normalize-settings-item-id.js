@@ -1136,6 +1136,7 @@
           if (levels.length) payload.email_levels = Object.fromEntries(levels);
           const digestHours = changedValue("slMailDigestHours");
           if (digestHours) payload.email_digest_hours = Number(digestHours);
+          payload.daily_summary_hour = changedValue("slDailySummaryHour");
           // Saving the address of this Console changes no field, but the server needs one.
           if (!Object.values(payload).some((value) => value !== undefined)) payload.email_lang = document.getElementById("slEmailLang")?.value || "ko";
           const res = await callSettingsApi("/api/v1/settings/integrations", "PATCH", payload);

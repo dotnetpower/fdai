@@ -338,6 +338,7 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
         }
     }
 
+    use fdai_domain_core::alert_words::{words_of_change, words_of_deletions};
     let mut alerts = Vec::new();
     let mut coalesced_delete_keys: BTreeSet<(String, String)> = BTreeSet::new();
     for ((scope, bucket), group) in &delete_groups {
@@ -359,28 +360,19 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
                 .take(4)
                 .map(|c| c.neutral_resource_id.rsplit('/').next().unwrap_or("resource"))
                 .collect();
+            let words = words_of_deletions(group.len(), at_once, bucket, &sample_names.join(", "));
             alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
                 dedup_key: format!("arm-delta-burst:delete:{scope}:{bucket}"),
                 source: String::from("azure_inventory_observer"),
                 severity: String::from("critical"),
                 scope: scope.clone(),
-                title: if at_once {
-                    format!("Mass ARM DELETE burst detected ({} x {bucket} in {scope})", group.len())
-                } else {
-                    format!("Many ARM deletions found ({} x {bucket} in {scope})", group.len())
-                },
-                body: format!(
-                    "Observed {} ARM deletions for {bucket} in {scope} (sample: {})",
-                    group.len(),
-                    sample_names.join(", ")
-                ),
-                korean: Some((
-                    format!("{}리소스 {}개가 삭제됐습니다", if at_once { "짧은 시간에 " } else { "" }, group.len()),
-                    format!("종류: {bucket} | 삭제된 리소스: {}", sample_names.join(", ")),
-                )),
+                title: words.title_en,
+                body: words.body_en,
+                korean: Some((words.title_ko, words.body_ko)),
                 recommended_action: String::from(
                     "verify_mass_deletion_change_ticket_and_contain_wiper_risk",
                 ),
+                target: String::new(),
                 requires_hil_approval: true,
             });
         }
@@ -431,16 +423,8 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
         if ch.lowers_protection != Some(true) && mutes.covers_change(&ch.neutral_resource_id, who, &ch.neutral_resource_id, severity) {
             continue;
         }
-        let props_summary = if ch.changed_properties.is_empty() {
-            String::from("none")
-        } else {
-            ch.changed_properties
-                .iter()
-                .take(6)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let parts = ch.changed_properties.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
+        let words = words_of_change(is_delete, &ch.neutral_resource_id, who, &ch.change_time_iso, &parts);
         alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
             // A change is reported once, so another change of the same resource needs its own key.
             dedup_key: format!(
@@ -452,34 +436,15 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
             source: String::from("azure_inventory_observer"),
             severity: String::from(severity),
             scope: ch.scope_prefix.clone(),
-            title: format!(
-                "Real-time ARM {} detected on {}",
-                ch.change_type.to_ascii_uppercase(),
-                ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource")
-            ),
-            body: format!(
-                "ARM resourcechange ({}) observed at {} for {} (changed_props=[{}], lowers_protection={:?}, actor={})",
-                ch.change_type,
-                ch.change_time_iso,
-                ch.neutral_resource_id,
-                props_summary,
-                ch.lowers_protection,
-                ch.changed_by.as_deref().unwrap_or("unknown")
-            ),
-            korean: {
-                let name = ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource");
-                let what = if is_delete { "삭제됐습니다" } else { "바뀌었습니다" };
-                let who = ch.changed_by.as_deref().map(|who| format!("실행 계정: {who}")).unwrap_or_default();
-                let props = if ch.changed_properties.is_empty() { String::new() } else { format!("바뀐 항목: {props_summary}") };
-                let when = format!("변경 시각(UTC): {}", ch.change_time_iso.get(..16).unwrap_or(&ch.change_time_iso).replace('T', " "));
-                let body: Vec<String> = [when, who, props].into_iter().filter(|part| !part.is_empty()).collect();
-                Some((format!("보안에 중요한 리소스가 {what}: {name}"), body.join(" | ")))
-            },
+            title: words.title_en,
+            body: words.body_en,
+            korean: Some((words.title_ko, words.body_ko)),
             recommended_action: if is_delete {
                 String::from("verify_deletion_change_ticket_and_restore_if_unplanned")
             } else {
                 String::from("inspect_security_posture_delta_and_reconcile_policy")
             },
+            target: String::new(),
             requires_hil_approval: true,
         });
     }
@@ -520,6 +485,7 @@ fn calm_late_alerts(
             format!("그중 위험이 큰 변경 {critical}건 | {} | 하나하나의 내용은 콘솔의 변경 기록에 있습니다", ko.join(" | ")),
         )),
         recommended_action: String::from("review_what_changed_while_stopped"),
+        target: String::new(),
         requires_hil_approval: false,
     }]
 }
@@ -619,9 +585,9 @@ pub(super) async fn persist_arg_delta_changes(
             source: String::from("azure_inventory_observer"),
             severity: String::from("critical"),
             scope: String::from("multi-subscription"),
-            title: format!("ARM delta burst exceeded batch cap ({overflow_count} rows deferred)"),
+            title: String::from("Too many resource changes at once"),
             body: format!(
-                "Observed {} ARM delta rows exceeding cap {max_rows}; the next cycle reads the rest.",
+                "{overflow_count} of {} changes follow with the next read.",
                 rows.len()
             ),
             korean: Some((
@@ -629,6 +595,7 @@ pub(super) async fn persist_arg_delta_changes(
                 format!("변경 {}건 중 {overflow_count}건은 다음 수집에서 이어서 처리합니다.", rows.len()),
             )),
             recommended_action: String::from("trigger_full_inventory_reconcile_and_inspect_burst"),
+            target: String::new(),
             requires_hil_approval: false,
         });
     }

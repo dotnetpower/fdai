@@ -699,6 +699,7 @@ fn outage_signals(
             body: event.summary.clone(),
             korean: None,
             recommended_action: String::from("inspect_azure_service_health_outage_and_prepare_failover"),
+            target: String::new(),
             requires_hil_approval: false,
         })
         .collect()

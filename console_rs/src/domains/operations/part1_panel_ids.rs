@@ -47,7 +47,7 @@ pub(super) const API_ENDPOINTS: &[&str] = &[
     "/api/v1/operations/alert-mutes",
     "/api/v1/operations/alert-mutes/preview",
     "/api/v1/operations/alert-mutes/end",
-    "/api/v1/operations/on-call",
+    "/api/v1/operations/on-call", "/api/v1/operations/remaining-problems",
     "/api/v1/operations/other-installations",
     "/api/v1/operations/other-installations/confirm",
     "/api/v1/operations/other-installations/end",

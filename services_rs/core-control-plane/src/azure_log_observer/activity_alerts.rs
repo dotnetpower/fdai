@@ -248,6 +248,7 @@ impl Alerts {
                 body: format!("The log of that time is now read up to {until} (UTC) | Live monitoring in the Console has each of them"),
                 korean: Some((format!("{ko} 생긴 일 {count}건 더"), format!("그동안의 기록을 {until}(UTC)까지 모두 읽었습니다 | 하나하나의 내용은 콘솔의 실시간 모니터링에 있습니다"))),
                 recommended_action: String::from("review_what_happened_while_stopped"),
+                target: String::new(),
                 requires_hil_approval: false,
             });
         }
@@ -403,6 +404,7 @@ fn shared_message(shared: &[Late<'_>], own: usize) -> AdminAlertSignal {
         body: en.join(" | "),
         korean: Some((title_ko, ko.join(" | "))),
         recommended_action: String::from("review_what_happened_while_stopped"),
+        target: String::new(),
         requires_hil_approval: false,
     }
 }

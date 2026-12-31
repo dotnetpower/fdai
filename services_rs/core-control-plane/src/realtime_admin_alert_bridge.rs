@@ -36,6 +36,13 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 pub const ADMIN_ALERT_COOLDOWN_SECS: u64 = 300;
+/// These report a state that every check finds again. It is told again only after it was not found for these seconds.
+const LASTING_KEYS: [(&str, u64); 4] = [
+    ("inv:SILENT:", 3600),
+    ("arg-inventory:incomplete:", 3600),
+    ("inventory:tombstone-frozen:", 3600),
+    ("hot-cve:", 2 * 86_400),
+];
 pub const MAX_ADMIN_ALERT_COOLDOWN_KEYS: usize = 2_048;
 pub const MAX_ADMIN_ALERTS_PER_CALL: usize = 16;
 pub const MAX_ADMIN_ALERT_DLQ_ENTRIES: usize = 256;
@@ -54,6 +61,9 @@ pub struct AdminAlertSignal {
     pub scope: String,
     pub title: String,
     pub body: String,
+    /// The address of the resource in Azure, or empty. The texts name it without the address.
+    #[serde(default)]
+    pub target: String,
     /// Title and body for readers of Korean, when the check has them.
     #[serde(default)]
     pub korean: Option<(String, String)>,
@@ -510,16 +520,20 @@ impl AdminAlertBridge {
                 }
                 continue;
             }
+            let lasting = LASTING_KEYS.iter().find(|(start, _)| sig.dedup_key.trim().starts_with(start));
+            let quiet_secs = lasting.map_or(ADMIN_ALERT_COOLDOWN_SECS, |(_, gap)| *gap);
             let in_cooldown = self.ledger.read().ok().is_some_and(|g| {
                 g.cooldowns.get(&key).is_some_and(|&(last_ts, last_rank)| {
                     // Immediate 0s bypass when severity escalates (e.g. High(1) -> Critical(0)).
-                    now_secs.saturating_sub(last_ts) < ADMIN_ALERT_COOLDOWN_SECS
-                        && rank >= last_rank
+                    now_secs.saturating_sub(last_ts) < quiet_secs && rank >= last_rank
                 })
             });
             if in_cooldown {
                 out.deduplicated += 1;
                 if let Ok(mut g) = self.ledger.write() {
+                    if let Some(last) = g.cooldowns.get_mut(&key).filter(|_| lasting.is_some()) {
+                        last.0 = now_secs;
+                    }
                     g.deduplicated_total = g.deduplicated_total.saturating_add(1);
                 }
                 continue;
@@ -1404,6 +1418,7 @@ mod tests {
             body: String::from("Public endpoint attached to privileged identity"),
             korean: None,
             recommended_action: String::from("restrict_network_and_review_rbac"),
+            target: String::new(),
             requires_hil_approval: true,
         }
     }
@@ -1432,6 +1447,22 @@ mod tests {
         assert_eq!(snap["target_configured"], json!(false));
         assert_eq!(snap["skipped_unconfigured_total"], json!(2));
         assert_eq!(snap["secrets_exposed"], json!(false));
+    }
+
+    #[test]
+    fn a_state_that_lasts_is_told_once_until_it_was_gone() {
+        // Without a runtime nothing leaves.
+        let bridge = AdminAlertBridge::with_target(Some(AdminAlertTarget::OperatorService {
+            base_url: String::from("http://127.0.0.1:9"),
+            operator_token: None,
+        }));
+        let told = |key: &str, severity: &str, minute: u64| {
+            bridge.dispatch_at(&[sample_signal(key, severity)], 1_700_000_000 + minute * 60).queued
+        };
+        assert_eq!((0..600).step_by(10).map(|m| told("inv:SILENT:sensor", "high", m)).sum::<usize>(), 1);
+        assert_eq!(told("inv:SILENT:sensor", "critical", 600), 1, "worse");
+        assert_eq!(told("inv:SILENT:sensor", "critical", 661), 1, "it came back");
+        assert_eq!((0..600).step_by(10).map(|m| told("an act", "high", m)).sum::<usize>(), 60);
     }
 
     #[test]

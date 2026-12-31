@@ -20,7 +20,7 @@ const NAMED: usize = 5;
 fn names(problems: &[Value], lang: MailLang) -> String {
     let mut names: Vec<String> = Vec::new();
     for one in problems {
-        let name = named(one);
+        let name = named(one, lang);
         if !names.contains(&name) {
             names.push(name);
         }

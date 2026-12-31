@@ -84,6 +84,8 @@ mod alert_mutes;
 mod incident_exceptions;
 pub(crate) use incident_exceptions::mute_excepted_incident;
 mod on_call;
+mod remaining_problems;
+pub(crate) use remaining_problems::fetch_remaining_problems;
 pub(crate) use on_call::{fetch_on_call, save_on_call};
 mod other_installations;
 pub(crate) use other_installations::{confirm_other_installation, end_other_installation, fetch_other_installations};

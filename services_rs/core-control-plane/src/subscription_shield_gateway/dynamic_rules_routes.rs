@@ -508,23 +508,21 @@ pub(super) async fn handle_upsert_hot_cves(
     };
     state.persist_checkpoint_if_configured();
     if !pairs.is_empty() {
+        use fdai_domain_core::alert_words::words_of_used_vulnerability;
         let cve_alerts: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> = pairs
             .iter()
             .take(16)
-            .map(|(cve_id, exp_ms)| crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            .map(|(cve_id, _)| (cve_id, words_of_used_vulnerability(cve_id)))
+            .map(|(cve_id, words)| crate::realtime_admin_alert_bridge::AdminAlertSignal {
                 dedup_key: format!("hot-cve:{cve_id}"),
                 source: String::from("threat_intel_hot_cve_api"),
                 severity: String::from("critical"),
                 scope: String::from("global-threat-intel"),
-                title: format!("Fast-Path Hot-CVE registered via API: {cve_id}"),
-                body: format!(
-                    "Zero-LLM Fast-Path Hot-CVE {cve_id} registered via Threat-Intel API (expires_at_ms={exp_ms}). Immediate exposure verification recommended."
-                ),
-                korean: Some((
-                    format!("실제 공격에 쓰이는 취약점이 등록됐습니다: {cve_id}"),
-                    String::from("이 취약점에 영향받는 리소스가 있는지 확인하세요."),
-                )),
+                title: words.title_en,
+                body: words.body_en,
+                korean: Some((words.title_ko, words.body_ko)),
                 recommended_action: String::from("verify_cve_exposure_and_patch"),
+                target: String::new(),
                 requires_hil_approval: true,
             })
             .collect();

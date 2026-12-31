@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
-    amend_security_alert, dispatch_security_alert, forget_told_alert, reopen_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
+    alert_id, amend_security_alert, dispatch_security_alert, forget_told_alert, note_lasting, reopen_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -135,14 +135,14 @@ const ACTIVITY_SOURCES: [&str; 2] = [activity_log_direct::SOURCE_ACTIVITY_LOG_DI
 fn is_near(borders: &[i64], at_ms: i64) -> bool {
     borders.iter().any(|border| border.abs_diff(at_ms) <= BORDER_MS.unsigned_abs())
 }
-/// An unresolved posture finding is sent again at most once per UTC day.
-const POSTURE_REMINDER_MS: i64 = 24 * 60 * 60 * 1_000;
+/// The day by which a posture finding is noted.
+const POSTURE_DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 
 /// Hex SHA-256 identity of a finding for dispatch idempotency. An event keeps its own time. A posture
 /// finding carries the evaluation time, so only its day counts.
 fn finding_dispatch_digest(f: &MandatoryControlFinding) -> String {
     let time_key = if is_posture_finding(f) {
-        f.event_time_ms.div_euclid(POSTURE_REMINDER_MS)
+        f.event_time_ms.div_euclid(POSTURE_DAY_MS)
     } else {
         f.event_time_ms
     };
@@ -922,6 +922,13 @@ impl MandatoryMonitoringObserverState {
     /// Sends what is queued. An alert the Console could not store stays queued for the next cycle.
     async fn flush_pending_alerts(&self) {
         let mut log = self.dispatch_log.lock().await;
+        let lasting: Vec<String> =
+            std::mem::take(&mut log.lasting).iter().map(|f| alert_id(&self.alert_event_of(f), &f.actor)).collect();
+        if !lasting.is_empty() {
+            if let Some(client) = self.persistence.checkout_client().await.as_mut() {
+                note_lasting(client, &lasting).await;
+            }
+        }
         if log.pending.is_empty() && log.completed.is_empty() && log.continued.is_empty() && log.again.is_empty() {
             return;
         }

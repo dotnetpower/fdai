@@ -69,6 +69,9 @@ pub(super) struct Group {
 
 /// Reads a message about several alerts. `None` for every other alert.
 pub(super) fn read(kind: &str, title: &str, summary: &str, lang: MailLang) -> Option<Group> {
+    if kind == "problems_still_open" {
+        return standing(title, summary, lang);
+    }
     let mut lines = summary.strip_prefix("Subscription: ")?.lines();
     lines.next()?;
     let (title, count) = title.trim().strip_suffix(')')?.rsplit_once(" (")?;
@@ -106,6 +109,26 @@ pub(super) fn read(kind: &str, title: &str, summary: &str, lang: MailLang) -> Op
         place: is_shared.then_some((place_label, first)),
         items: Items { columns: used.iter().map(|at| columns[*at]).collect(), more: count.saturating_sub(rows.len()), rows },
     })
+}
+
+/// The daily summary: a sentence, one line for each problem, and how many alerts are left out. Core writes it
+/// in the language of the alert settings.
+fn standing(title: &str, summary: &str, lang: MailLang) -> Option<Group> {
+    let mut lines = summary.lines();
+    let lead = lines.next()?.to_string();
+    let (mut rows, mut more) = (Vec::new(), 0);
+    for line in lines {
+        match line.strip_prefix("- ") {
+            Some(row) => {
+                let mut cells = row.split('\t').map(|cell| short(cell, MAX_CELL));
+                let (what, place, level, since) = (cells.next()?, cells.next()?, cells.next()?, cells.next()?);
+                rows.push(vec![if place.is_empty() { what } else { format!("{what}\n{place}") }, level, since]);
+            }
+            None => more = line.strip_prefix('+')?.parse().ok()?,
+        }
+    }
+    let columns = vec![lang.pick("문제", "Problem"), lang.pick("심각도", "Severity"), lang.pick("처음 발견", "First found")];
+    Some(Group { title: title.to_string(), lead, place: None, items: Items { columns, rows, more } })
 }
 
 fn words(title: &str, lang: MailLang) -> (String, String) {

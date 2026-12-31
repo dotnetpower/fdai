@@ -40,6 +40,47 @@ impl MailTiming {
     }
 }
 
+/// When mail and chat channels get the list of problems that were told before and are still there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DailySummary(Option<i64>);
+
+impl Default for DailySummary {
+    /// 09:00 in Korea.
+    fn default() -> Self {
+        Self(Some(0))
+    }
+}
+
+impl DailySummary {
+    pub const KEY: &'static str = "daily_summary_hour";
+
+    /// `off`, or an hour of the day in UTC.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "off" => Some(Self(None)),
+            hour => hour.parse().ok().filter(|hour| (0..24).contains(hour)).map(|hour| Self(Some(hour))),
+        }
+    }
+
+    #[must_use]
+    pub fn from_settings(settings: &Value) -> Self {
+        settings[Self::KEY].as_str().and_then(Self::parse).unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn code(self) -> String {
+        self.0.map_or_else(|| String::from("off"), |hour| hour.to_string())
+    }
+
+    /// The last time at or before `now` at which the list was due. `None` when nobody wants it.
+    #[must_use]
+    pub fn slot(self, now: i64) -> Option<i64> {
+        let offset = self.0? * 3600;
+        Some((now - offset).div_euclid(86_400) * 86_400 + offset)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MailLevels {
     /// In the order of [`SEVERITIES`].
@@ -141,6 +182,16 @@ pub const RECENT_COUNTS_SQL: &str = "SELECT value->>'severity', count(*)::text F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_daily_summary_is_due_at_its_hour_unless_it_is_off() {
+        let at = |raw: &str| DailySummary::from_settings(&json!({ DailySummary::KEY: raw }));
+        let day = 86_400 * 20_000;
+        assert_eq!(at("5").slot(day + 5 * 3600), Some(day + 5 * 3600));
+        assert_eq!(at("5").slot(day + 5 * 3600 - 1), Some(day - 19 * 3600));
+        assert_eq!((at("off").slot(day), at("off").code()), (None, String::from("off")));
+        assert_eq!((at("24"), at("23").code()), (DailySummary::default(), String::from("23")));
+    }
 
     #[test]
     fn only_critical_alerts_interrupt_until_someone_chooses_otherwise() {

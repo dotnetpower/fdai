@@ -475,6 +475,7 @@ fn outage_alerts_enabled() -> bool {
 pub fn build_admin_alerts_from_activity_candidates(
     events: &[ActivityAlertCandidate<'_>],
 ) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
+    use fdai_domain_core::alert_words::{words_of_act, words_of_outage};
     let mut signals = Vec::new();
     for ev in events {
         let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
@@ -487,6 +488,7 @@ pub fn build_admin_alerts_from_activity_candidates(
         if let Some(top_hit) = threat_hits.first() {
             let sev = top_hit.rule.severity.as_str();
             if crate::realtime_admin_alert_bridge::is_actionable_severity(sev) {
+                let words = words_of_act(ev.operation, ev.resource_id, ev.caller, ev.caller_ip, true).unwrap_or_default();
                 signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
                     dedup_key: format!(
                         "activity-threat:{}:{}:{}:{}",
@@ -495,21 +497,11 @@ pub fn build_admin_alerts_from_activity_candidates(
                     source: String::from("azure_log_observer"),
                     severity: sev.to_string(),
                     scope: ev.scope_ref.to_string(),
-                    title: format!("Activity Log threat detected: {}", top_hit.rule.title),
-                    body: format!(
-                        "Rule {} ({}) matched operation {} on {} by caller={} ip={} ua={} (status={}, level={})",
-                        top_hit.rule.id,
-                        top_hit.rule.standard_ref,
-                        ev.operation,
-                        ev.resource_id,
-                        ev.caller,
-                        ev.caller_ip,
-                        ev.user_agent,
-                        ev.operation_status,
-                        ev.level
-                    ),
-                    korean: None,
+                    title: words.title_en,
+                    body: words.body_en,
+                    korean: Some((words.title_ko, words.body_ko)),
                     recommended_action: String::from("inspect_activity_event_and_verify_actor"),
+                    target: String::new(),
                     requires_hil_approval: true,
                 });
                 continue;
@@ -557,21 +549,17 @@ pub fn build_admin_alerts_from_activity_candidates(
             if !outage_alerts_enabled() {
                 continue;
             }
+            let words = words_of_outage(ev.resource_id);
             signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
                 dedup_key: format!("activity-outage:{}:{}", ev.scope_ref, ev.resource_id),
                 source: String::from("azure_log_observer"),
                 severity: String::from("critical"),
                 scope: ev.scope_ref.to_string(),
-                title: format!("Azure Resource Health outage signal: {}", ev.operation),
-                body: format!(
-                    "Resource {} reported {} ({}) in scope {}",
-                    ev.resource_id, ev.level, ev.operation_status, ev.scope_ref
-                ),
-                korean: Some((
-                    format!("리소스를 사용할 수 없습니다: {}", ev.resource_id.rsplit('/').next().unwrap_or_default()),
-                    String::from("Azure가 이 리소스의 장애를 보고했습니다."),
-                )),
+                title: words.title_en,
+                body: words.body_en,
+                korean: Some((words.title_ko, words.body_ko)),
                 recommended_action: String::from("triage_resource_health_and_prepare_failover"),
+                target: String::new(),
                 requires_hil_approval: true,
             });
         } else if is_security_control_mutation || (is_delete_op && is_critical_or_error) {
@@ -588,21 +576,17 @@ pub fn build_admin_alerts_from_activity_candidates(
             } else {
                 "high"
             };
+            let words = words_of_act(ev.operation, ev.resource_id, ev.caller, ev.caller_ip, false).unwrap_or_default();
             signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
                 dedup_key: format!("activity-control:{}:{}:{}:{}", ev.scope_ref, op_low, ev.resource_id, ev.caller),
                 source: String::from("azure_log_observer"),
                 severity: String::from(severity),
                 scope: ev.scope_ref.to_string(),
-                title: format!("High-risk Azure control-plane change: {}", ev.operation),
-                body: format!(
-                    "Operation {} ({}, level={}) targeted {} by caller={} ip={} (event={})",
-                    ev.operation, ev.operation_status, ev.level, ev.resource_id, ev.caller, ev.caller_ip, ev.event_id
-                ),
-                korean: Some((
-                    format!("위험이 큰 Azure 설정 변경: {}", ev.resource_id.rsplit('/').next().unwrap_or_default()),
-                    format!("실행된 작업: {} | 실행 계정: {} | IP 주소: {}", ev.operation, ev.caller, ev.caller_ip),
-                )),
+                title: words.title_en,
+                body: words.body_en,
+                korean: Some((words.title_ko, words.body_ko)),
                 recommended_action: String::from("verify_change_authorization_and_rollback_if_unapproved"),
+                target: String::new(),
                 requires_hil_approval: true,
             });
         }

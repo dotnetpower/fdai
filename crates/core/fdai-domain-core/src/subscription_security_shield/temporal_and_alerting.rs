@@ -11,6 +11,7 @@ use fdai_contracts::subscription_security::{
     SubscriptionSecuritySnapshot,
 };
 
+use crate::alert_words::{gap_of, is_azure_address, marked, path_words, words, AlertWords, Told};
 use super::{
     build_finding, compute_evidence_digest, dedup_key_for, default_action_for_signature,
     is_active_exemption, is_in_change_window, FindingSpec, ROUTE_ATTACK_PATH_ALERT,
@@ -747,55 +748,31 @@ pub(super) fn build_notifications(
             .get(f.choke_point_node_id.as_str())
             .map_or(f.choke_point_node_id.as_str(), |n| n.name.as_str());
 
-        let route = f
-            .hop_node_ids
-            .iter()
-            .map(|id| nodes_by_id.get(id.as_str()).map_or(id.as_str(), |n| n.name.as_str()))
-            .collect::<Vec<_>>()
-            .join(" -> ");
-
-        let title_en = format!(
-            "[FDAI {}][{}] {} — Choke Point: {}",
-            f.severity.label(),
-            f.signature_id,
-            if f.is_canary_tripwire {
-                "Canary Tripwire Intrusion"
-            } else if f.is_active_attack_chain {
-                "Active Attack Chain Detected"
-            } else {
-                "Subscription Attack Path Detected"
-            },
-            choke_name
-        );
-        let title_ko = format!(
-            "[FDAI {}][{}] {} — 핵심 차단점: {}",
-            f.severity.label(),
-            f.signature_id,
-            if f.is_canary_tripwire {
-                "카나리 트립와이어 침해 확정"
-            } else if f.is_active_attack_chain {
-                "능동 침해 연쇄 탐지"
-            } else {
-                "구독 공격 경로 탐지"
-            },
-            choke_name
-        );
-        let body_en = format!(
-            "{} | Path: {} | Recommended HIL Action (shadow mode): `{}` on `{}` | MITRE: {}",
-            f.summary_en,
-            route,
-            f.recommended_action_type,
-            choke_name,
-            f.mitre_techniques.join(", ")
-        );
-        let body_ko = format!(
-            "{} | 공격 경로: {} | 권장 승인 조치(Shadow 모드, 자동변경 없음): `{}` (`{}`) | MITRE: {}",
-            f.summary_ko,
-            route,
-            f.recommended_action_type,
-            choke_name,
-            f.mitre_techniques.join(", ")
-        );
+        // The rules about a setting name the resource; the others also know who did it.
+        let gap = gap_of(&f.signature_id, &f.summary_en);
+        let is_path = matches!(gap, "reachable" | "rights_reachable");
+        let by_someone = f.is_active_attack_chain || f.is_canary_tripwire;
+        let named = |id: &str| match nodes_by_id.get(id) {
+            _ if id.eq_ignore_ascii_case(&snapshot.subscription_id) => String::from("subscription"),
+            Some(node) if !is_azure_address(id) => node.name.clone(),
+            _ => String::from(id),
+        };
+        let route: Vec<&str> = f.hop_node_ids.iter().map(|id| nodes_by_id.get(id.as_str()).map_or(id.as_str(), |n| n.name.as_str())).collect();
+        let told = words(&Told {
+            gap,
+            target: &named(if is_path { &f.target_crown_jewel_id } else { &f.choke_point_node_id }),
+            actor: if by_someone { &f.entry_node_id } else { "" },
+            path: &if is_path { path_words(&route) } else { String::new() },
+            ..Told::default()
+        });
+        // A rule without words of its own keeps its summary.
+        let told = told.unwrap_or_else(|| AlertWords {
+            title_ko: format!("보안 위험 발견: {choke_name}"),
+            title_en: format!("Security risk found: {choke_name}"),
+            body_ko: f.summary_ko.clone(),
+            body_en: f.summary_en.clone(),
+        });
+        let AlertWords { title_ko, title_en, body_ko, body_en } = marked(&format!("[FDAI {}][{}]", f.severity.label(), f.signature_id), told);
 
         alerts.push(SecurityAlertNotification {
             alert_id: format!("sec-alert-{alert_digest:016x}"),

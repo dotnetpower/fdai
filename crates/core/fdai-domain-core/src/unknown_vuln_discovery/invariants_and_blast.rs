@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::causal_ontology::{evaluate_unless_inhibition, CausalEdge, UnlessVerdict};
 use fdai_contracts::subscription_security::{
-    ActivitySignalKind, SecurityNode, SecurityNodeKind, SecurityRelation,
+    SecurityNode, SecurityNodeKind, SecurityRelation,
     SubscriptionSecuritySnapshot,
 };
 
@@ -17,7 +17,7 @@ use super::{
     SecurityInvariantDsl,
 };
 
-fn is_attack_reachability_relation(rel: SecurityRelation) -> bool {
+pub(super) fn is_attack_reachability_relation(rel: SecurityRelation) -> bool {
     !matches!(
         rel,
         SecurityRelation::UnrestrictedEgressToInternet
@@ -26,13 +26,7 @@ fn is_attack_reachability_relation(rel: SecurityRelation) -> bool {
     )
 }
 
-fn lacks_deletion_protection(n: &SecurityNode) -> bool {
-    (n.is_crown_jewel && !n.resource_lock_can_not_delete)
-        || (n.kind == SecurityNodeKind::KeyVault && !n.purge_protection_enabled)
-        || (n.is_evidence_store && !n.worm_locked)
-}
-
-fn allows_local_auth(n: &SecurityNode) -> bool {
+pub(super) fn allows_local_auth(n: &SecurityNode) -> bool {
     n.local_auth_enabled
         && matches!(
             n.kind,
@@ -45,7 +39,7 @@ fn allows_local_auth(n: &SecurityNode) -> bool {
         )
 }
 
-fn with_several_identities(snapshot: &SubscriptionSecuritySnapshot) -> BTreeSet<&str> {
+pub(super) fn with_several_identities(snapshot: &SubscriptionSecuritySnapshot) -> BTreeSet<&str> {
     let mut identities: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for edge in snapshot.edges.iter().filter(|edge| edge.relation == SecurityRelation::HasIdentity) {
         identities.entry(edge.from.as_str()).or_default().insert(edge.to.as_str());
@@ -53,18 +47,13 @@ fn with_several_identities(snapshot: &SubscriptionSecuritySnapshot) -> BTreeSet<
     identities.into_iter().filter(|(_, ids)| ids.len() >= 2).map(|(from, _)| from).collect()
 }
 
-/// The resource with the gap that `INV-02` or `INV-03` is about, the first one by its ID. The other
-/// invariants are about acts and not about the state of a resource.
-#[must_use]
-pub fn resource_with_gap<'a>(snapshot: &'a SubscriptionSecuritySnapshot, invariant: &str) -> Option<&'a SecurityNode> {
-    let first = |has_gap: &dyn Fn(&SecurityNode) -> bool| snapshot.nodes.iter().filter(|n| has_gap(n)).min_by(|a, b| a.node_id.cmp(&b.node_id));
-    match invariant {
-        "INV-02" => first(&lacks_deletion_protection),
-        "INV-03" => first(&allows_local_auth).or_else(|| {
-            let several = with_several_identities(snapshot);
-            first(&|n| several.contains(n.node_id.as_str()))
-        }),
-        _ => None,
+fn posture_record(snapshot: &SubscriptionSecuritySnapshot, invariant: &str) -> InvariantViolationRecord {
+    let gap = super::posture_gap(snapshot, invariant);
+    InvariantViolationRecord {
+        invariant_id: String::from(invariant),
+        violated: gap.is_some(),
+        severity_score: gap.as_ref().map_or(0, |gap| gap.score),
+        evidence_summary: gap.map_or_else(|| String::from("gap=none"), |gap| format!("gap={}, other_resources={}", gap.gap, gap.others)),
     }
 }
 
@@ -74,136 +63,8 @@ pub fn evaluate_security_invariants(
 ) -> Vec<InvariantViolationRecord> {
     let mut results = Vec::with_capacity(dsl.rules.len());
 
-    // INV-01: Direct OR multi-hop untrusted exposure reaching crown jewels or RBAC mutation
-    let exposed_crown = snapshot.nodes.iter().any(|n| {
-        (n.is_crown_jewel || n.kind == SecurityNodeKind::KeyVault || n.kind == SecurityNodeKind::Database)
-            && (n.is_internet_exposed || n.is_azure_cloud_exposed || n.public_network_access_enabled)
-    });
-    let mut adj_map: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for e in &snapshot.edges {
-        if is_attack_reachability_relation(e.relation) {
-            adj_map.entry(e.from.as_str()).or_default().push(e.to.as_str());
-        }
-    }
-    let crown_ids: BTreeSet<&str> = snapshot
-        .nodes
-        .iter()
-        .filter(|n| {
-            n.is_crown_jewel
-                || n.is_evidence_store
-                || matches!(
-                    n.kind,
-                    SecurityNodeKind::KeyVault
-                        | SecurityNodeKind::Database
-                        | SecurityNodeKind::SubscriptionControlPlane
-                )
-        })
-        .map(|n| n.node_id.as_str())
-        .collect();
-    let mut multi_hop_exposed_crown = false;
-    for entry in &snapshot.nodes {
-        if !(entry.is_internet_exposed
-            || entry.is_azure_cloud_exposed
-            || entry.public_network_access_enabled
-            || matches!(entry.kind, SecurityNodeKind::Internet | SecurityNodeKind::PublicEndpoint))
-        {
-            continue;
-        }
-        let mut seen: BTreeSet<&str> = BTreeSet::new();
-        let mut q: VecDeque<(&str, usize)> = VecDeque::new();
-        seen.insert(entry.node_id.as_str());
-        q.push_back((entry.node_id.as_str(), 0));
-        while let Some((cur, depth)) = q.pop_front() {
-            if depth >= 6 {
-                continue;
-            }
-            if let Some(nexts) = adj_map.get(cur) {
-                for &nxt in nexts {
-                    if crown_ids.contains(nxt) {
-                        multi_hop_exposed_crown = true;
-                        break;
-                    }
-                    if seen.insert(nxt) {
-                        q.push_back((nxt, depth + 1));
-                    }
-                }
-            }
-            if multi_hop_exposed_crown {
-                break;
-            }
-        }
-        if multi_hop_exposed_crown {
-            break;
-        }
-    }
-    let unconstrained_rbac = snapshot
-        .edges
-        .iter()
-        .any(|e| e.relation == SecurityRelation::CanMutateRbac);
-    let inv01_violated = exposed_crown || multi_hop_exposed_crown || unconstrained_rbac;
-    results.push(InvariantViolationRecord {
-        invariant_id: String::from("INV-01"),
-        violated: inv01_violated,
-        severity_score: if inv01_violated { 98 } else { 0 },
-        evidence_summary: format!(
-            "exposed_crown={exposed_crown}, multi_hop_exposed_crown={multi_hop_exposed_crown}, unconstrained_rbac={unconstrained_rbac}"
-        ),
-    });
-
-    // INV-02: Anti-wiper & ransomware immutability
-    let anti_wiper_gap = snapshot.nodes.iter().any(lacks_deletion_protection);
-    results.push(InvariantViolationRecord {
-        invariant_id: String::from("INV-02"),
-        violated: anti_wiper_gap,
-        severity_score: if anti_wiper_gap { 96 } else { 0 },
-        evidence_summary: format!("anti_wiper_or_worm_gap={anti_wiper_gap}"),
-    });
-
-    // INV-03: Identity sovereignty (no local auth on sensitive planes, no multi-MI co-location)
-    let local_auth_gap = snapshot.nodes.iter().any(allows_local_auth);
-    let multi_mi = !with_several_identities(snapshot).is_empty();
-    results.push(InvariantViolationRecord {
-        invariant_id: String::from("INV-03"),
-        violated: local_auth_gap || multi_mi,
-        severity_score: if local_auth_gap || multi_mi { 88 } else { 0 },
-        evidence_summary: format!("local_auth_gap={local_auth_gap}, multi_mi_colocation={multi_mi}"),
-    });
-
-    // INV-04: Telemetry & guardrail non-disappearance
-    let guardrail_gap = snapshot.nodes.iter().any(|n| {
-        n.daily_log_quota_capped
-            || (n.kind == SecurityNodeKind::SubscriptionControlPlane
-                && (!n.defender_enabled || !n.azure_policy_guardrail_enabled))
-    }) || snapshot
-        .activity_signals
-        .iter()
-        .any(|s| matches!(s.kind, ActivitySignalKind::LogQuotaExhausted | ActivitySignalKind::PolicyAssignmentDeleted | ActivitySignalKind::ResourceLockDeleted));
-    results.push(InvariantViolationRecord {
-        invariant_id: String::from("INV-04"),
-        violated: guardrail_gap,
-        severity_score: if guardrail_gap { 94 } else { 0 },
-        evidence_summary: format!("guardrail_or_telemetry_gap={guardrail_gap}"),
-    });
-
-    // INV-05: Connected-system & supply-chain boundary
-    let supply_chain_gap = snapshot
-        .edges
-        .iter()
-        .any(|e| e.relation == SecurityRelation::UnrestrictedEgressToInternet)
-        || snapshot
-            .nodes
-            .iter()
-            .any(|n| n.kind == SecurityNodeKind::RunnerHost && !n.trusted_launch_enabled)
-        || snapshot
-            .activity_signals
-            .iter()
-            .any(|s| s.kind == ActivitySignalKind::UnsignedImageDeployed);
-    results.push(InvariantViolationRecord {
-        invariant_id: String::from("INV-05"),
-        violated: supply_chain_gap,
-        severity_score: if supply_chain_gap { 86 } else { 0 },
-        evidence_summary: format!("supply_chain_or_egress_gap={supply_chain_gap}"),
-    });
+    // INV-01 exposure and rights, INV-02 deletion, INV-03 identity, INV-04 guardrails and logs, INV-05 supply chain
+    results.extend(["INV-01", "INV-02", "INV-03", "INV-04", "INV-05"].map(|invariant| posture_record(snapshot, invariant)));
 
     // INV-06: Per-actor cumulative intent risk across signals (split-task / multi-signal abuse)
     let mut per_actor_signal_risk: BTreeMap<String, Vec<u16>> = BTreeMap::new();

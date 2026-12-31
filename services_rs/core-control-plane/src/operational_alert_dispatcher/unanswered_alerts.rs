@@ -168,7 +168,7 @@ fn message(due: &[Value], now: i64, lang: MailLang, turn: Option<&Turn>) -> Oper
     let hours = due.iter().filter_map(|alert| alert["news"].as_i64()).min().map_or(1, |first| ((now - first) / HOUR).max(1));
     let single = if let [one] = due { Some(one) } else { None };
     let (title, what) = if let Some(one) = single {
-        let (title, place) = (title_of(one, lang), named(one));
+        let (title, place) = (title_of(one, lang), named(one, lang));
         (match lang {
             MailLang::Ko => format!("아직 확인하지 않은 심각 알림: {title}"),
             MailLang::En => format!("A critical alert waits for an answer: {title}"),

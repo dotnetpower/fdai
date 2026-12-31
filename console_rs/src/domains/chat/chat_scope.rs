@@ -11,7 +11,7 @@ use crate::repos::chat::{evidence_plan_catalog, places_of_names, run_evidence_lo
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlan, EvidencePlanCatalog, PlanSubscription};
 
 /// Records that belong to no subscription, or that a rule of its own finds.
-const WITHOUT_PLACE: [&str; 9] = ["product", "me", "document", "note", "feature", "own_identity", "screen", "setting", "permission"];
+const WITHOUT_PLACE: [&str; 10] = ["on_call", "product", "me", "document", "note", "feature", "own_identity", "screen", "setting", "permission"];
 /// What such a name stands for is no resource, so that no resource has it means nothing.
 const NAMES_OF_OTHER_THINGS: [&str; 3] = ["vulnerability", "finding", "cost"];
 

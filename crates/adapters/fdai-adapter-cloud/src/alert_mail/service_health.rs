@@ -300,6 +300,7 @@ mod tests {
         let digest = render_digest_mail(&DigestMail {
             lang: MailLang::Ko,
             alerts: &alerts,
+            standing: &[],
             more: false,
             since: 0,
             until: 3600,

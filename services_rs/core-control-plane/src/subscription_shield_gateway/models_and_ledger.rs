@@ -1447,6 +1447,7 @@ pub(super) fn evaluate_and_record(
         super::invariant_alert_bridge::record_active_incident_states(
             inc_map,
             &assessment.notifications,
+            &assessment.attack_paths,
             snapshot.observed_at_ms,
             primary_actor,
             MAX_COOLDOWNS_PER_SUBSCRIPTION,

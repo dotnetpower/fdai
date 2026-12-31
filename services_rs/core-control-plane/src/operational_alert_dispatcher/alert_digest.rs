@@ -3,16 +3,18 @@
 
 //! Collects the alerts of the digest severities and mails them together once per period.
 //!
+//! Once a day the digest also lists the problems that were told before and are still there.
+//!
 //! One row in `state_kv` holds when the last digest left and which alerts it named, so a restart or a
 //! second Core neither repeats a digest nor skips one.
 
 use super::{
     build_alert_delivery_receipt_sql, build_channel_breaker_upsert_sql, console_base,
     current_unix_secs, graph_mail, is_channel_circuit_open, ledger, record_channel_outcome,
-    send_timeout, send_to_target, MailSettings, WebhookDispatchOutcome,
+    send_timeout, standing_alerts, send_to_target, MailSettings, WebhookDispatchOutcome,
 };
 use fdai_adapter_cloud::alert_mail::{
-    render_digest_mail, AlertMail, DigestMail, RenderedMail, SEVERITIES,
+    render_digest_mail, AlertMail, DigestMail, MailTiming, RenderedMail, SEVERITIES,
 };
 use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -21,16 +23,21 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
-const STATE_KEY: &str = "runtime:alert-mail-digest:v1";
+pub(super) const STATE_KEY: &str = "runtime:alert-mail-digest:v1";
 /// Also the wait before a digest that never left is tried again.
 const LEASE_SECS: u64 = 600;
-/// An alert that stays open is named again after a day, not in every digest.
 const REPEAT_SECS: u64 = 86_400;
 const MAX_ALERTS: usize = 1000;
 const TICK: Duration = Duration::from_secs(60);
 
-/// Takes the digest of this period, or nothing when it is not due or another Core has it.
-fn claim_sql(now: u64, period: u64) -> String {
+/// Takes the digest of this period, or nothing when it is not due or another Core has it. The daily list does
+/// not wait for the end of a period, and without a period only the list is due.
+fn claim_sql(now: u64, period: Option<u64>, slot: Option<i64>) -> String {
+    let is_over = period.map_or_else(
+        || "false".to_string(),
+        |period| format!("COALESCE((state_kv.value->>'last_sent')::bigint, 0) + {period} <= {now}"),
+    );
+    let lists = standing_alerts::due_sql(slot);
     let lease = now + LEASE_SECS;
     format!(
         "INSERT INTO state_kv (key, value, updated_at) VALUES ('{STATE_KEY}', \
@@ -38,7 +45,7 @@ fn claim_sql(now: u64, period: u64) -> String {
          ON CONFLICT (key) DO UPDATE SET updated_at = now(), \
            value = state_kv.value || jsonb_build_object('lease_until', {lease}) \
          WHERE COALESCE((state_kv.value->>'lease_until')::bigint, 0) <= {now} \
-           AND COALESCE((state_kv.value->>'last_sent')::bigint, 0) + {period} <= {now} \
+           AND ({is_over} OR {lists}) \
          RETURNING value::text"
     )
 }
@@ -58,13 +65,18 @@ fn alert_key(record: &Value) -> String {
     format!("{}|{}{news}", text("alert_id"), text("severity"))
 }
 
-/// Alerts named in the last day, without the older ones.
+/// Alerts that were named, each with the last digest that found it, without those not found for two days.
 fn recently_reported(state: &Value, now: u64) -> BTreeMap<String, u64> {
     let saved = state["reported"].as_object().into_iter().flatten();
     saved
         .filter_map(|(key, at)| Some((key.clone(), at.as_u64()?)))
-        .filter(|(_, at)| at + REPEAT_SECS > now)
+        .filter(|(_, at)| at + 2 * REPEAT_SECS > now)
         .collect()
+}
+
+/// Whether no digest named this alert, or it came back since the last one that found it.
+fn is_news(reported: &BTreeMap<String, u64>, record: &Value) -> bool {
+    reported.get(&alert_key(record)).is_none_or(|at| record["told_at"].as_u64().is_some_and(|told| told > *at))
 }
 
 /// Where the period starts. A Core that was off looks back at most two periods.
@@ -84,7 +96,9 @@ where
     Fut: Future<Output = WebhookDispatchOutcome>,
 {
     // Without a way to send, alerts keep waiting instead of using up the period.
-    if settings.levels.digest_severities().is_empty()
+    let told_at_all: Vec<&str> =
+        SEVERITIES.into_iter().filter(|severity| settings.levels.timing(severity) != MailTiming::Off).collect();
+    if told_at_all.is_empty()
         || graph_mail::email_target("", "", &RenderedMail::default(), "", settings)
             .ok()
             .flatten()
@@ -93,9 +107,13 @@ where
     {
         return Ok(());
     }
-    let period = settings.levels.digest_hours * 3600;
+    let collects = !settings.levels.digest_severities().is_empty();
+    // When every alert leaves at once, only the daily list is left for the digest.
+    let period = if collects { settings.levels.digest_hours * 3600 } else { 3600 };
+    let slot = settings.daily_summary.slot(now as i64);
+    standing_alerts::prepare(pg, settings.daily_summary, now as i64).await?;
     let claim = pg
-        .simple_query(&claim_sql(now, period))
+        .simple_query(&claim_sql(now, collects.then_some(period), slot))
         .await
         .map_err(|_| "alert_digest_claim_failed")?;
     let Some(state) = claim.rows.first().and_then(|row| row.first()?.as_deref()) else {
@@ -103,22 +121,32 @@ where
     };
     let state: Value = serde_json::from_str(state).unwrap_or_default();
     let lease = now + LEASE_SECS;
-    let since = window_start(&state, now, period);
-    let sql = settings
-        .levels
-        .digest_sql(since as i64, MAX_ALERTS)
-        .ok_or("alert_digest_levels_changed")?;
-    let rows = pg.simple_query(&sql).await.map_err(|_| "alert_digest_read_failed")?.rows;
+    let since = if collects { window_start(&state, now, period) } else { now.saturating_sub(period) };
+    let rows = match settings.levels.digest_sql(since as i64, MAX_ALERTS) {
+        Some(sql) => pg.simple_query(&sql).await.map_err(|_| "alert_digest_read_failed")?.rows,
+        None => Vec::new(),
+    };
+    let lists_standing = standing_alerts::is_due(&state, slot);
+    let standing = if lists_standing {
+        standing_alerts::load(pg, &told_at_all, since as i64, now as i64, settings.lang, MAX_ALERTS).await?
+    } else {
+        Vec::new()
+    };
     let more = rows.len() >= MAX_ALERTS;
     let mut reported = recently_reported(&state, now);
-    let records: Vec<Value> = rows
-        .iter()
-        .filter_map(|row| serde_json::from_str(row.first()?.as_deref()?).ok())
-        .filter(|record| !reported.contains_key(&alert_key(record)))
+    let found: Vec<Value> = rows.iter().filter_map(|row| serde_json::from_str(row.first()?.as_deref()?).ok()).collect();
+    let found_keys: Vec<String> = found.iter().map(alert_key).collect();
+    let records: Vec<Value> = found
+        .into_iter()
+        .filter(|record| is_news(&reported, record))
+        .filter(|record| !standing.iter().any(|known| known["alert_id"] == record["alert_id"]))
         .collect();
-    reported.extend(records.iter().map(|record| (alert_key(record), now)));
-    let done = json!({ "last_sent": now, "lease_until": 0, "reported": reported });
-    if records.is_empty() {
+    reported.extend(found_keys.into_iter().map(|key| (key, now)));
+    let mut done = json!({ "last_sent": now, "lease_until": 0, "reported": reported });
+    if lists_standing {
+        done["standing_at"] = json!(now);
+    }
+    if records.is_empty() && standing.is_empty() {
         pg.simple_query(&finish_sql(lease, &done))
             .await
             .map_err(|_| "alert_digest_result_write_failed")?;
@@ -128,13 +156,14 @@ where
     let console_url = console_base(settings)
         .map(|base| format!("{base}/operations/live"))
         .unwrap_or_default();
-    let alerts: Vec<AlertMail<'_>> = records
-        .iter()
-        .map(|record| AlertMail::from_record(record, settings.lang, ""))
-        .collect();
+    let mails = |records| -> Vec<AlertMail<'_>> {
+        <[Value]>::iter(records).map(|record| AlertMail::from_record(record, settings.lang, "")).collect()
+    };
+    let (alerts, still_there) = (mails(&records), mails(&standing));
     let mail = render_digest_mail(&DigestMail {
         lang: settings.lang,
         alerts: &alerts,
+        standing: &still_there,
         more,
         since: since as i64,
         until: now as i64,
@@ -143,7 +172,7 @@ where
     let digest_id = format!("digest-{now}");
     let highest = SEVERITIES
         .into_iter()
-        .find(|severity| records.iter().any(|record| record["severity"] == *severity))
+        .find(|severity| records.iter().chain(&standing).any(|record| record["severity"] == *severity))
         .unwrap_or_default();
     let Some(target) = graph_mail::email_target(&digest_id, highest, &mail, &console_url, settings)?
     else {
@@ -205,6 +234,9 @@ pub(super) async fn run_worker(cfg: PgConnectionConfig) {
         if let Err(code) = super::alert_mutes::tick(&mut pg).await {
             eprintln!("{code}");
         }
+        if let Err(code) = standing_alerts::tick(&mut pg).await {
+            eprintln!("standing_alerts: {code}");
+        }
         if let Err(code) = super::unanswered_alerts::tick(&mut pg).await {
             eprintln!("unanswered_alerts: {code}");
         }
@@ -222,12 +254,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_open_alert_is_named_once_a_day_and_again_when_its_severity_changes() {
+    fn an_open_alert_is_named_once_and_again_when_its_severity_changes_or_it_comes_back() {
         let now = 1_000_000;
-        let state = json!({ "reported": { "a|high": now - 100, "b|high": now - REPEAT_SECS } });
+        let state = json!({ "reported": { "a|high": now - 100, "b|high": now - 2 * REPEAT_SECS } });
         let reported = recently_reported(&state, now);
         assert!(reported.contains_key("a|high") && !reported.contains_key("b|high"));
-        assert!(!reported.contains_key(&alert_key(&json!({ "alert_id": "a", "severity": "medium" }))));
+        let news = |severity: &str, told: u64| is_news(&reported, &json!({ "alert_id": "a", "severity": severity, "told_at": told }));
+        assert!(!news("high", now - 200) && news("high", now - 50) && news("medium", now - 200));
         assert!(recently_reported(&Value::Null, now).is_empty());
     }
 
@@ -245,7 +278,7 @@ mod tests {
 mod pg_tests {
     use super::super::{instant_mail, AlertSeverity, OperationalAlertEvent};
     use super::*;
-    use fdai_adapter_cloud::alert_mail::{MailLang, MailLevels, RECENT_COUNTS_SQL};
+    use fdai_adapter_cloud::alert_mail::{DailySummary, MailLang, MailLevels, RECENT_COUNTS_SQL};
     use std::sync::{Arc, Mutex};
 
     const HOUR: u64 = 3600;
@@ -326,7 +359,8 @@ mod pg_tests {
         for (at, client) in [&mut pg, &mut other].into_iter().enumerate() {
             let create = if at == 0 { format!("CREATE SCHEMA {schema}; ") } else { String::new() };
             let table = if at == 0 {
-                "; CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL)"
+                "; CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL); \
+                 CREATE TABLE ontology_resource (id text, object_type text, properties jsonb)"
             } else {
                 ""
             };
@@ -336,6 +370,7 @@ mod pg_tests {
         std::env::set_var("FDAI_EMAIL_WEBHOOK_URL", "https://relay.example.com/mail");
         let mut settings = MailSettings::default();
         settings.lang = MailLang::En;
+        settings.daily_summary = DailySummary::from_settings(&json!({ "daily_summary_hour": "off" }));
         settings.levels = MailLevels::from_settings(&json!({ "email_levels": { "medium": "digest" } }));
         let mut leaves_at_once = Vec::new();
         for severity in [AlertSeverity::Low, AlertSeverity::Medium, AlertSeverity::High, AlertSeverity::Critical] {
@@ -374,6 +409,9 @@ mod pg_tests {
 
         // Not due yet, then only what is new or changed its severity.
         let next = retry + HOUR;
+        // The daily list is due between two and three hours later.
+        let hour = (next / HOUR + 3) % 24;
+        settings.daily_summary = DailySummary::from_settings(&json!({ "daily_summary_hour": hour.to_string() }));
         assert_eq!(digest(&mut pg, &settings, next - 5, outcome(true, false)).await, None);
         alert(&mut pg, "a", "high", "open", next - 10).await;
         alert(&mut pg, "b", "high", "open", next - 10).await;
@@ -383,6 +421,20 @@ mod pg_tests {
         assert!(!second.contains("Finding a"), "{second}");
         // Nothing new: no mail.
         assert_eq!(digest(&mut pg, &settings, next + HOUR, outcome(true, false)).await, None);
+
+        // What was told and stays is listed once a day, also when it left at once.
+        let day = next + REPEAT_SECS;
+        let sql = format!(
+            "UPDATE state_kv SET value = value || '{{\"category\": \"resource_health_unavailable\", \"told_at\": {now}}}', updated_at = to_timestamp({day}) \
+             WHERE key IN ('runtime:operational-alert:now', 'runtime:operational-alert:a')"
+        );
+        assert!(pg.simple_query(&sql).await.is_ok());
+        let third = digest(&mut pg, &settings, day, outcome(true, false)).await.unwrap_or_default();
+        assert!(third.contains("2 problems are still there") && third.contains("Critical 1, High 1"), "{third}");
+        assert_eq!(digest(&mut pg, &settings, day + HOUR, outcome(true, false)).await, None);
+        settings.levels = MailLevels::from_settings(&json!({ "email_levels": { "high": "now" } }));
+        assert_eq!(digest(&mut pg, &settings, day + 2 * HOUR, outcome(true, false)).await, None);
+        assert!(digest(&mut pg, &settings, day + REPEAT_SECS + HOUR, outcome(true, false)).await.is_some());
 
         std::env::remove_var("FDAI_EMAIL_WEBHOOK_URL");
         assert!(pg.simple_query(&format!("DROP SCHEMA {schema} CASCADE")).await.is_ok());

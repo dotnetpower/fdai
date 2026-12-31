@@ -62,6 +62,9 @@ pub struct DispatchLog {
     /// Resource groups that are marked as production, by their ID in the inventory.
     #[serde(skip)]
     pub production: BTreeSet<String>,
+    /// Findings of this cycle that were told before and still are there.
+    #[serde(skip)]
+    pub lasting: Vec<MandatoryControlFinding>,
     #[serde(skip)]
     known: BTreeSet<String>,
     /// When the findings that come next are told.
@@ -158,15 +161,14 @@ impl DispatchLog {
         true
     }
 
-    /// Whether the same was told before `at` and goes on since then. An act that lasts longer than a day
-    /// is told once a day.
+    /// Whether the same was told before `at` and goes on since then. However long it lasts, it is told once.
     pub(super) fn goes_on(&self, key: &str, at: i64, span: u64) -> bool {
         let Some(told) = self.episodes.get(key) else {
             return false;
         };
         told.iter().any(|t| t.abs_diff(at) < span)
             || ([&self.seen, &self.seen_late].iter().any(|seen| seen.get(key).is_some_and(|last| last.abs_diff(at) < span))
-                && told.iter().any(|t| (0..DAY_MS).contains(&at.saturating_sub(*t))))
+                && told.iter().any(|t| *t <= at))
     }
 
     /// Whether `at` is after everything that was noted about the same.
@@ -199,15 +201,6 @@ impl DispatchLog {
         let mut is_new = false;
         for statement in statements(f) {
             let key = short_hash(&format!("{base}|{statement}"));
-            if is_lasting(f) {
-                let times = self.episodes.entry(key).or_default();
-                if !times.iter().any(|t| t.abs_diff(at) < span) {
-                    times.push(at);
-                    is_new = true;
-                    self.unsaved = true;
-                }
-                continue;
-            }
             let is_told = !self.goes_on(&key, at, span);
             is_new |= is_told;
             self.note(key, at, is_told);
@@ -235,13 +228,31 @@ impl DispatchLog {
         is_new
     }
 
+    /// A state that every check finds again is told once, and again when it was gone for a day.
+    fn first_posture(&mut self, f: &MandatoryControlFinding) -> bool {
+        let at = f.event_time_ms;
+        let evidence = f.evidence.join(",");
+        let key = short_hash(&format!("posture|{}|{}|{}|{evidence}", f.control_id, f.target_resource, f.actor));
+        let is_told = !self.goes_on(&key, at, DAY_MS.unsigned_abs());
+        self.note(key, at, is_told);
+        // Earlier versions noted it under its day.
+        let yesterday = MandatoryControlFinding { event_time_ms: at - DAY_MS, ..f.clone() };
+        let was_told = self.knows(&finding_dispatch_digest(&yesterday));
+        self.first_time(&finding_dispatch_digest(f)) && is_told && !was_told
+    }
+
     /// Queues a finding unless it was alerted before. `false` means it is a repetition.
     pub fn enqueue(&mut self, f: &MandatoryControlFinding) -> bool {
-        let is_new = if has_exact_identity(f) {
+        let is_new = if is_posture_finding(f) {
+            self.first_posture(f)
+        } else if has_exact_identity(f) {
             self.first_time(&finding_dispatch_digest(f))
         } else {
             self.first_statement(f)
         };
+        if !is_new && is_lasting(f) {
+            self.lasting.push(f.clone());
+        }
         if is_new && !(joined_alerts::can_join(f) && self.join(f)) {
             let alert = self.acts.last().filter(|act| joined_alerts::can_join(f) && act.first() == f);
             self.pending.push(alert.map_or_else(|| f.clone(), ToldAct::alert));
@@ -299,17 +310,21 @@ impl DispatchLog {
 
     pub fn prune(&mut self, now_ms: i64) {
         let cutoff = now_ms.saturating_sub(REMEMBER_EPISODES_MS);
-        self.episodes.retain(|_, times| {
-            times.retain(|at| *at >= cutoff);
-            !times.is_empty()
-        });
         self.seen.retain(|_, at| *at >= cutoff);
         self.seen_late.retain(|_, at| *at >= cutoff);
+        // What still goes on keeps the time at which it was told, however long ago that is.
+        let seen = &self.seen;
+        self.episodes.retain(|key, times| {
+            let newest = times.iter().max().copied();
+            times.retain(|at| *at >= cutoff || (seen.contains_key(key) && Some(*at) == newest));
+            !times.is_empty()
+        });
         if self.episodes.len() > MAX_EPISODES {
-            let mut newest: Vec<i64> = self.episodes.values().filter_map(|t| t.iter().max().copied()).collect();
+            let last = |key: &String, times: &[i64]| times.iter().chain(seen.get(key)).max().copied().unwrap_or(i64::MIN);
+            let mut newest: Vec<i64> = self.episodes.iter().map(|(key, times)| last(key, times)).collect();
             newest.sort_unstable();
             let keep_from = newest[newest.len() - MAX_EPISODES];
-            self.episodes.retain(|_, times| times.iter().any(|at| *at >= keep_from));
+            self.episodes.retain(|key, times| last(key, times) >= keep_from);
             self.seen.retain(|_, at| *at >= keep_from);
         }
         let seen = &self.seen;
@@ -372,7 +387,7 @@ mod tests {
         assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=60"], T)));
         assert!(!log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=95"], T + 60_000)));
         assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=KeyBackup", "secret_reads=95"], T + 60_000)));
-        // What goes on is not said every hour, but it is said when it grew much and once a day.
+        // What goes on is not said every hour, but it is said when it grew much.
         for half_hour in 1..=6 {
             let f = finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=70"], T + half_hour * HOUR_MS / 2);
             assert!(!log.enqueue(&f), "{half_hour}");
@@ -390,20 +405,28 @@ mod tests {
     }
 
     #[test]
-    fn an_act_that_never_ends_is_told_once_a_day() {
+    fn an_act_that_never_ends_is_told_once() {
         let mut log = DispatchLog::default();
         let at = |half_hour: i64| finding("fdai.mon.ex-09", &["operation=SecretGet"], T + half_hour * HOUR_MS / 2);
-        let told: Vec<i64> = (0..=100).filter(|h| log.enqueue(&at(*h))).collect();
-        assert_eq!(told, [0, 48, 96]);
+        let told: Vec<i64> = (0..=48 * 12)
+            .filter(|h| {
+                log.prune(T + h * HOUR_MS / 2);
+                log.enqueue(&at(*h))
+            })
+            .collect();
+        assert_eq!(told, [0], "also after the time for which old alerts are kept");
+        assert!(log.enqueue(&at(48 * 12 + 4)), "it had stopped");
     }
 
     #[test]
-    fn a_missing_mfa_rule_is_one_alert_a_day_and_break_glass_is_not_held_back() {
+    fn a_missing_mfa_rule_is_one_alert_and_break_glass_is_not_held_back() {
         let mut log = DispatchLog::default();
         let auth = "auth_req=singleFactorAuthentication";
         assert!(log.enqueue(&finding("fdai.mon.ex-02", &[auth], T)));
         assert!(!log.enqueue(&finding("fdai.mon.ex-02", &[auth], T + 5 * HOUR_MS)));
-        assert!(log.enqueue(&finding("fdai.mon.ex-02", &[auth], T + DAY_MS)));
+        assert!(!log.enqueue(&finding("fdai.mon.ex-02", &[auth], T + DAY_MS)), "still the same");
+        assert_eq!(log.lasting.len(), 2);
+        assert!(log.enqueue(&finding("fdai.mon.ex-02", &[auth], T + 2 * DAY_MS)), "gone for a day");
         assert!(log.enqueue(&finding("fdai.mon.ex-02", &["break_glass=true", "succeeded=true"], T)));
         assert!(log.enqueue(&finding("fdai.mon.ex-02", &["break_glass=true", "succeeded=true"], T + 2 * HOUR_MS)));
     }

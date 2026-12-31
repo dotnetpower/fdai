@@ -11,7 +11,7 @@ use super::extract_json_object_slice;
 use serde_json::{json, Value};
 
 /// Each source of records, with what it holds. The text is the only description the model gets.
-pub const LOOKUP_SOURCES: [(&str, &str); 28] = [
+pub const LOOKUP_SOURCES: [(&str, &str); 29] = [
     ("screen", "What the operator has open in the console now: the texts, numbers and rows of that screen or panel. Use it for a question about the screen, about something shown on it, or about what a shown word or state means. Add the sources that hold the records behind it. Never without <screen>."),
     ("status", "The state of everything right now: the number of resources, the open alerts and incidents, how much of the required monitoring works, and whether Azure and the addresses outside are connected. Use it for a general question that names nothing, such as what the state is, whether all is well or what needs attention. It reads all of these by itself."),
     ("alert", "Alerts that monitoring raised: how many of which kind, how severe, on what, since when, who caused them, what is still open and what was closed. Needs `kinds` when the question or <screen> names a kind of alert. An alert is no incident."),
@@ -36,6 +36,7 @@ pub const LOOKUP_SOURCES: [(&str, &str); 28] = [
     ("document", "Runbooks and other documents that this organization uploaded."),
     ("note", "Operating notes that people of this organization saved: what must not be done to a resource, exceptions, preferences and hints. Use it when the question asks for notes, or whether something may or should be done."),
     ("setting", "What people set in FDAI for its monitoring: the internet addresses that are allowed, the approved AI models, deployment types, subscriptions and regions, the emergency accounts, the accounts whose deployments and key reads are normal, the usual slots and WebJobs, the limits from which it alerts, the limits of AI use of FDAI in tokens and dollars, the working hours, and the budgets of subscriptions. Use it for whether something of this is registered, allowed, approved or set, who set it and what is still missing. It is enough by itself for that, so live is false. Which AI deployments exist in Azure is resource, and what was spent is cost."),
+    ("on_call", "Who is on call for alerts now (당번, 당직, 온콜), until when, who stands in and who is next. Use it for every question about the person on call or the on-call schedule. It is enough by itself, so live is false. The owners of the agents are agent."),
     ("own_identity", "The managed identities, service accounts and deployment accounts of FDAI itself: which Azure roles each one holds, which it needs, which are missing, and which are more than needed and can be taken back. Use it for every question about the permissions of FDAI, about least privilege of FDAI, and about narrowing or removing a role of an FDAI identity. It is enough by itself, so live is false. Identities of other systems are resource, and whether FDAI can make a certain change is permission."),
     ("forecast", "Where a measured metric is heading. Needs `metrics`."),
     ("product", "Which version of FDAI is installed, its channel and updates, and how FDAI itself works: its rules, shadow and enforce modes, terms, and on which screen something is done, such as the emergency stop of all automatic execution, roles and emergency access."),

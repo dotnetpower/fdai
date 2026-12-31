@@ -75,9 +75,13 @@
     function openMessage(row) {
       const first = row.items[0];
       const scope = (item) => (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(item.scope || "") ? `/subscriptions/${item.scope}` : "");
-      const scopes = [...new Set(row.items.map(scope).filter(Boolean))];
-      const places = scopes.map((ref) => ({ name: window.fdaiSubscriptionName?.(ref) || t("구독", "Subscription"), type: "subscription", ref }));
-      const item = (one) => ({ name: words(one.title), sub: [words(one.body).split(" | ")[0], ago(one.at)].filter(Boolean).join(" · "), badge: badgeOf(one.severity) });
+      // The resource itself when the check named one, or else the subscription.
+      const places = [...new Map(row.items.map((one) => [one.target || scope(one), one]).filter(([ref]) => ref)).entries()]
+        .map(([ref, one]) => (one.target ? { name: one.name, ref } : { name: window.fdaiSubscriptionName?.(ref) || t("구독", "Subscription"), type: "subscription", ref }));
+      const item = (one) => ({ name: words(one.title), ref: one.target || "", sub: [words(one.body).split(" | ")[0], ago(one.at)].filter(Boolean).join(" · "), badge: badgeOf(one.severity) });
+      const steps = [...new Set(row.items.map((one) => words(one.next)).filter(Boolean))];
+      // One check can tell different problems. The steps are in the order of the findings, the most severe first.
+      const next = steps.length ? steps.slice(0, 3).join(" ") : t("대상 리소스의 상태와 최근 변경을 확인하세요.", "Check the state and the latest changes of the resource.");
       const isOne = row.count === 1;
       parts().drawer.open({
         id: `inbox:${row.mark.key}`,
@@ -85,7 +89,7 @@
         badge: badgeOf(row.severity),
         summary: isOne ? words(first.body).split(" | ")[0] : t(`같은 점검이 알린 내용이 ${row.count}건 있습니다.`, `The same check reported ${row.count} findings.`),
         targets: places,
-        next: { text: t("대상 리소스의 상태와 최근 변경을 확인하세요.", "Check the state and the latest changes of the resource."), links: [{ label: t("변경 이력 보기", "Open the changes"), href: "/operations/change-history" }] },
+        next: { text: next, links: [{ label: t("변경 이력 보기", "Open the changes"), href: "/operations/change-history" }] },
         facts: [[t("알린 시각", "Told at"), timeOf(row.told_at)], ...(isOne ? [[t("마지막 확인", "Last seen"), timeOf(first.last)]] : [])],
         sections: isOne
           ? [{ title: t("내용", "Details"), text: words(first.body).split(" | ").slice(1).join("\n") }]

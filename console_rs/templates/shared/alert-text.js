@@ -941,6 +941,14 @@
         if (/^defender_/.test(kind)) add(["Defender 경고 이름", "Defender alert name"], title);
         return done(evidence[0], [`${at[0]}: ${evidence[1][0]}`, `${at[1]}: ${evidence[1][1]}`], evidence[2]);
       }
+      // A threat rule matched an operation that has no plain name yet. The operation stays in the reference list.
+      if (kind === "activity_threat_hit" && !/[가-힣]/.test(title)) {
+        return done(
+          ["공격에 쓰이는 방법과 비슷한 작업", "Action that resembles an attack"],
+          [`활동 로그에 기록된 작업이 알려진 공격 방법과 비슷합니다. 대상은 ${at[0]}입니다.`, `An operation in the activity log resembles a known attack method. Its target is ${at[1]}.`],
+          ["계획된 작업인지 확인하고, 아니면 작업한 계정을 막고 대상 리소스를 점검하세요.", "Check that it was planned. If not, block the account and check the resource."]
+        );
+      }
       const tool = { azure_policy: "Azure Policy", defender_for_cloud: "Defender for Cloud" }[String(alert?.source || "").toLowerCase()];
       const summary = kind === "cloud_security_posture_drift" && tool
         ? [`${tool} 점검에서 ${at[0]}의 설정이 권장 기준과 다른 것으로 확인되었습니다.`, `${tool} found a setting on ${at[1]} that differs from the recommendation.`]

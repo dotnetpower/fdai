@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use super::*;
 use super::part5f_alert_mail::merged_integrations;
-use fdai_adapter_cloud::alert_mail::MailLevels;
+use fdai_adapter_cloud::alert_mail::{DailySummary, MailLevels};
 
 pub(super) async fn api_settings_iam_azure_groups_get(State(state): State<AppState>) -> Response {
     let saved_profile = if state.db.is_configured() {
@@ -1450,6 +1450,8 @@ pub(super) struct IntegrationsPatchRequest {
     /// How alerts of each severity leave by mail: `now`, `digest`, or `off`.
     pub(super) email_levels: Option<Value>,
     pub(super) email_digest_hours: Option<u64>,
+    /// When mail and chat channels get the list of problems that remain: an hour in UTC, or `off`.
+    pub(super) daily_summary_hour: Option<String>,
     pub(super) ocr_provider: Option<String>,
 }
 
@@ -1473,6 +1475,7 @@ pub(super) async fn api_settings_integrations_patch(
         && req.email_lang.is_none()
         && req.email_levels.is_none()
         && req.email_digest_hours.is_none()
+        && req.daily_summary_hour.is_none()
     {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
@@ -1520,6 +1523,15 @@ pub(super) async fn api_settings_integrations_patch(
             json!({
                 "error": "invalid_email_levels",
                 "message": "email_levels must map critical, high, medium, or low to 'now', 'digest', or 'off', and email_digest_hours must be 1, 4, or 24"
+            }),
+        );
+    }
+    if req.daily_summary_hour.as_deref().is_some_and(|hour| DailySummary::parse(hour).is_none()) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_daily_summary_hour",
+                "message": "daily_summary_hour must be 'off' or an hour in UTC from '0' to '23'"
             }),
         );
     }

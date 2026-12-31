@@ -474,7 +474,7 @@ pub fn build_console_alert_deep_link(
     ev: &OperationalAlertEvent,
 ) -> String {
     let kind = ev.alert_kind.trim().to_ascii_lowercase();
-    if let Some(path) = incident_shares::link_path(ev).or_else(|| approval_notices::link_path(ev)).or_else(|| unanswered_alerts::link_path(ev)) {
+    if let Some(path) = incident_shares::link_path(ev).or_else(|| approval_notices::link_path(ev)).or_else(|| unanswered_alerts::link_path(ev)).or_else(|| standing_alerts::link_path(ev)) {
         return base_url.and_then(sanitize_console_base_url).unwrap_or_default() + &path;
     }
     let route = if kind.contains("nsg")
@@ -1119,6 +1119,8 @@ mod incident_shares;
 pub(crate) use amended_alerts::{amend_security_alert, forget_told_alert, reopen_security_alert};
 pub(crate) mod change_alerts;
 mod shared_message;
+mod standing_alerts;
+pub(crate) use standing_alerts::note_lasting;
 pub(crate) use shared_message::{record_security_alert, send_security_alert};
 mod finding_delivery;
 use finding_delivery::defer_delivery;
@@ -1223,8 +1225,13 @@ async fn dispatch_alert_checked(
         return Ok(decision);
     }
 
+    let is_told = standing_alerts::is_told(pg_client.as_deref_mut(), &alert_id, &event).await;
     let stored = store_alert(pg_client.as_deref_mut(), &alert_id, &event).await;
 
+    if is_told {
+        remember_recent(alert_id, event, decision, false);
+        return stored.map(|()| decision);
+    }
     if is_muted(pg_client.as_deref_mut(), &alert_id, &event).await {
         // The next one after the end of the mute is told at once.
         forget_sent_alert(&event, part.unwrap_or_default());
@@ -1444,6 +1451,10 @@ fn instant_mail(
     settings: &MailSettings,
 ) -> Result<Option<AlertTarget>, &'static str> {
     let severity = event.severity.as_str();
+    if event.source == standing_alerts::SOURCE {
+        // The mail has the same list in its digest.
+        return Ok(None);
+    }
     // That somebody muted alerts must reach everybody who gets any alert by mail.
     // So must an incident that an operator shares.
     let is_notice = matches!(event.source.as_str(), alert_mutes::SOURCE | incident_shares::SOURCE | approval_notices::SOURCE)

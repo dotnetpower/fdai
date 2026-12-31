@@ -134,6 +134,7 @@ mod tests {
             body: String::from("English body"),
             korean: Some((String::from("한국어 제목"), String::from("한국어 내용"))),
             recommended_action: String::from("inspect"),
+            target: String::new(),
             requires_hil_approval: true,
         };
         let sent = |lang| slack_message(&signal_text(&signal, Some("https://console.example.com"), lang, &names(&[]))).to_string();

@@ -556,6 +556,31 @@ async function mailLevels(browser, origin) {
   check("levels: no page error", !p.errors.length, p.errors);
   await p.context().close();
 
+  p = await open(browser, origin, "/settings/integrations?tab=status", make({ ...mine, daily_summary_hour: "0" }));
+  const CARD = "#slDailySummaryCard";
+  await p.waitForFunction(() => !document.querySelector("#slDailySummaryHour").disabled, null, { timeout: 8000 });
+  const hours = await p.$$eval("#slDailySummaryHour option", (all) => all.map((o) => o.textContent));
+  check("summary: every hour and off can be chosen, in order", hours.length === 25 && hours[1] === "00:00" && hours[24] === "23:00" && hours[0] === "보내지 않음", hours.join());
+  const label = await p.evaluate(() => { const at = new Date(Date.UTC(2027, 0, 1, 0)); return `${String(at.getHours()).padStart(2, "0")}:00`; });
+  check("summary: the saved hour is shown in local time", (await p.$eval("#slDailySummaryHour", (s) => s.selectedOptions[0].textContent)) === label, label);
+  await shot(p, "daily-summary", CARD);
+  await p.selectOption("#slDailySummaryHour", "off");
+  body = await lastSave(p, (b) => b.daily_summary_hour === "off");
+  check("summary: switching it off is saved by itself", JSON.stringify(body) === '{"daily_summary_hour":"off"}', JSON.stringify(body));
+  await p.selectOption("#slDailySummaryHour", "23");
+  body = await lastSave(p, (b) => b.daily_summary_hour === "23");
+  check("summary: another hour is saved", body?.daily_summary_hour === "23", JSON.stringify(body));
+  check("summary: no page error", !p.errors.length, p.errors);
+  await p.context().close();
+  p = await open(browser, origin, "/settings/integrations?tab=status", { ...make({ ...mine, daily_summary_hour: "off" }), dark: true, lang: "en" }, { width: 390, height: 844 });
+  await p.waitForFunction(() => !document.querySelector("#slDailySummaryHour").disabled, null, { timeout: 8000 });
+  check("summary: off is shown", (await p.inputValue("#slDailySummaryHour")) === "off");
+  const words = await p.innerText(CARD);
+  check("summary: English has no Korean", !HANGUL.test(words), words);
+  check("summary: the card fits a narrow screen", await fits(p, CARD));
+  await shot(p, "daily-summary-narrow-dark-en", CARD);
+  await p.context().close();
+
   const kept = { email_mode: "login", email_lang: "ko", email_levels: { critical: "digest", high: "off", medium: "off", low: "now" }, email_digest_hours: 24 };
   p = await open(browser, origin, "/settings/integrations?tab=mail", { ...make(kept), dark: true, lang: "en" }, { width: 390, height: 844 });
   await ready(p);

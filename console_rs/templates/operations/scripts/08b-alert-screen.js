@@ -11,7 +11,7 @@
       resolved: ["해결됨", "Resolved"],
       all: ["전체", "All"],
     };
-    const AQ_LIST_TEXT = { works: ["작업별", "By work"], alerts: ["알림 목록", "Alerts"], kinds: ["종류별 건수", "By kind"], muted: ["꺼 둔 알림", "Muted"], effect: ["바꾼 효과", "Effect"], oncall: ["당번", "On call"] };
+    const AQ_LIST_TEXT = { works: ["작업별", "By work"], alerts: ["알림 목록", "Alerts"], remaining: ["남은 문제", "Still open"], kinds: ["종류별 건수", "By kind"], muted: ["꺼 둔 알림", "Muted"], effect: ["바꾼 효과", "Effect"], oncall: ["당번", "On call"] };
     const AQ_VIEW_TEXT = {
       core: ["반복된 알림", "Repeated alerts"],
       signals: ["분석기 세부 신호", "Analyzer signals"],
@@ -47,8 +47,12 @@
       const reading = opsReadAlert(al);
       const id = String(al.alert_id || "");
       const raw = maskSubscriptionIds(al.title || al.observation || id);
-      const en = raw.replace(/^(?:\[shadow\]|Azure Policy NonCompliant:)\s*/i, "")
+      const ko = opsAlertTitleKo(al.title) || humanizeIncidentText(raw);
+      const recorded = raw.replace(/^(?:\[shadow\]|Azure Policy NonCompliant:)\s*/i, "")
         .replace(/^Forseti T0 OPA Violation:\s*(\S+)$/i, (_, ref) => `Policy violation: ${OPS_RULE_TEXT[ref.toLowerCase()]?.[1] || ref}`);
+      // A record that holds only the code of a rule or a policy is named by the words of that rule.
+      const named = /\s/.test(recorded) ? "" : opsEnOf(ko);
+      const en = named && !/[가-힣]/.test(named) ? named : recorded;
       const at = al.detected_at || al.updated_at || "";
       const ruleRef = String(al.observation || "").match(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+) - \S+ \((\S+)\)$/i);
       const state = String(al.state || "open").toLowerCase();
@@ -56,7 +60,7 @@
       return {
         al, id, reading, raw, at, state, severity,
         atMs: Date.parse(at) || 0,
-        title: reading.title ? opsPair(reading.title) : opsTx(opsAlertTitleKo(al.title) || humanizeIncidentText(raw), en),
+        title: reading.title ? opsPair(reading.title) : opsTx(ko, en),
         kind: String(al.category || ""),
         kindName: aqKindName(al.category),
         target: reading.target ? opsPair(reading.target) : "",
@@ -136,6 +140,7 @@
 
     function openOpsAlert(a, trigger, named = false) {
       const { al } = a;
+      if (al.finding) return openShieldFinding(a, trigger);
       const names = named ? null : opsNamesFor(al);
       if (names) { names.then(() => openOpsAlert(a, trigger, true)); return true; }
       const reading = opsReadAlert(al);
@@ -219,7 +224,7 @@
           targets ? [opsTx("대상", "Targets"), opsTx(`${targets.toLocaleString()}곳`, targets.toLocaleString())] : null,
           [opsTx("종류", "Kind"), first.kindName],
         ].filter(Boolean),
-        sections: [first.state === "open" ? {
+        sections: [first.state === "open" && !first.al.finding ? {
           title: opsTx("한 번에 처리하기", "Handle together"),
           text: opsTx("이미 알고 있는 문제라면 이 묶음을 한 번에 확인 처리하세요. 누가 언제 확인했는지 알림마다 기록됩니다.", "If you know this problem, acknowledge the group at once. Who did it and when is recorded for each alert."),
           node: aqAckGroupButton(group.items),
@@ -233,7 +238,7 @@
             onOpen: () => openOpsAlert(a, true),
           })),
         }],
-        next: first.state === "resolved" ? null : { steps: [opsFixStep(first.reasonCode) || opsPair(first.reading.next), first.state === "open" ? opsTx("바로 고쳐야 하는 알림은 아래에서 열어 인시던트로 전환하세요.", "Open an alert that needs a fix now and promote it to an incident.") : ""].filter(Boolean) },
+        next: first.state === "resolved" ? null : { steps: [opsFixStep(first.reasonCode) || opsPair(first.reading.next), first.state === "open" && !first.al.finding ? opsTx("바로 고쳐야 하는 알림은 아래에서 열어 인시던트로 전환하세요.", "Open an alert that needs a fix now and promote it to an incident.") : ""].filter(Boolean) },
         context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", observed_at: first.at, raw_reason: first.kind },
         ask: opsTx(`'${group.name}' 알림이 ${n}건 있어. 공통 원인과 먼저 할 일을 알려 줘.`, `There are ${n} alerts "${group.name}". What is the common cause, and what should be done first?`),
       }, trigger);
@@ -290,7 +295,7 @@
       const btn = document.getElementById("aqDeletedBtn");
       if (!btn) return;
       const n = aqDeleted ? aqDeleted.closable.length + aqDeleted.security.length : 0;
-      btn.hidden = !n || aqListView === "kinds" || (aqListView === "alerts" && aqState !== "open");
+      btn.hidden = !n || ["kinds", "remaining"].includes(aqListView) || (aqListView === "alerts" && aqState !== "open");
       btn.replaceChildren(opsTx("삭제된 리소스의 알림", "Alerts of deleted resources"), " ", domEl("span", { className: "fp-count", text: n.toLocaleString() }));
       btn.onclick = () => openDeletedAlerts(btn);
     }
@@ -356,7 +361,7 @@
         domEl("td", { ...label("최근 발생", "Latest"), className: "ops-cell-time", text: newest.atMs ? formatEventClockWithDate(newest.at) : opsTx("기록 없음", "Not recorded") }),
         domEl("td", label("할 일", "Action"), a.state !== "open"
           ? opsTx(...(AQ_STATE_TEXT[a.state] || AQ_STATE_TEXT.open))
-          : n > 1 ? domEl("span", { className: "ops-note", text: opsTx("열어서 확인", "Open to check") }) : aqAckButton(a.id)));
+          : n > 1 || a.al.finding ? domEl("span", { className: "ops-note", text: opsTx("열어서 확인", "Open to check") }) : aqAckButton(a.id)));
       return window.FdaiParts.drawer.bindRow(row, (node) => openOpsAlertGroup(group, node));
     }
 
@@ -379,6 +384,7 @@
       const byKind = aqListView === "kinds";
       const byWork = aqListView === "works";
       const muted = ["muted", "effect", "oncall"].includes(aqListView);
+      const remains = aqListView === "remaining";
       renderDeletedAlertsButton();
       const workHost = document.getElementById("aqWorkList");
       const workBy = document.getElementById("aqWorkBy");
@@ -386,7 +392,7 @@
       const muteHost = document.getElementById("aqMuteList");
       muteHost.hidden = !muted;
       document.getElementById("aqAlertTools")?.toggleAttribute("hidden", muted);
-      ["aqStateTabs", "aqFilterCollapseHost"].forEach((id) => document.getElementById(id)?.toggleAttribute("hidden", byWork));
+      ["aqStateTabs", "aqFilterCollapseHost"].forEach((id) => document.getElementById(id)?.toggleAttribute("hidden", byWork || remains));
       const groupBtn = document.getElementById("aqGroupBtn");
       if (groupBtn) {
         groupBtn.setAttribute("aria-pressed", String(aqGrouped));
@@ -405,6 +411,13 @@
         if (aqListView !== "oncall") delete muteHost.dataset.shows;
         const said = aqListView === "oncall" ? renderOnCall(muteHost) : aqListView === "effect" ? renderAlertEffect(muteHost) : renderAlertMutes(muteHost);
         if (sum) sum.textContent = said;
+        return;
+      }
+      if (remains) {
+        const got = aqRemainRows();
+        blank(got.blank || "");
+        if (sum) sum.textContent = got.said || "";
+        if (got.rows) paintAlertTable(got.rows);
         return;
       }
       if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림을 읽지 못했습니다", "The alerts could not be read")));
@@ -435,10 +448,7 @@
       }
       state.replaceChildren();
       kindsHost.replaceChildren();
-      wrap.hidden = false;
-      const groups = aqAlertGroups(rows);
-      aqAlertPage = Math.min(Math.max(1, aqAlertPage), Math.ceil(groups.length / AQ_ALERT_PAGE_SIZE));
-      const start = (aqAlertPage - 1) * AQ_ALERT_PAGE_SIZE;
+      const groups = paintAlertTable(rows);
       const total = count(aqState);
       if (sum) {
         sum.textContent = [
@@ -446,8 +456,17 @@
           groups.length < rows.length ? opsTx(`${groups.length.toLocaleString()}가지`, `${groups.length.toLocaleString()} kinds`) : "",
         ].filter(Boolean).join(" · ");
       }
-      tbody.replaceChildren(...groups.slice(start, start + AQ_ALERT_PAGE_SIZE).map(aqAlertRow));
-      pager?.replaceChildren(...(groups.length > AQ_ALERT_PAGE_SIZE ? [buildTablePager(groups.length, AQ_ALERT_PAGE_SIZE, aqAlertPage, (next) => { aqAlertPage = next; renderOpsAlerts(); })] : []));
+    }
+
+    /** One page of the table, with the same alerts in one row. Returns all rows. */
+    function paintAlertTable(rows) {
+      const groups = aqAlertGroups(rows);
+      aqAlertPage = Math.min(Math.max(1, aqAlertPage), Math.ceil(groups.length / AQ_ALERT_PAGE_SIZE));
+      const start = (aqAlertPage - 1) * AQ_ALERT_PAGE_SIZE;
+      document.getElementById("aqAlertTableWrap").hidden = false;
+      document.getElementById("aqLiveAlertsTableBody").replaceChildren(...groups.slice(start, start + AQ_ALERT_PAGE_SIZE).map(aqAlertRow));
+      document.getElementById("aqAlertPager")?.replaceChildren(...(groups.length > AQ_ALERT_PAGE_SIZE ? [buildTablePager(groups.length, AQ_ALERT_PAGE_SIZE, aqAlertPage, (next) => { aqAlertPage = next; renderOpsAlerts(); })] : []));
+      return groups;
     }
 
     /** The figures counted from the real alerts of the last days, or null when they could not be read. */
@@ -638,6 +657,7 @@
         readAlertMutes();
         readAlertEffect();
         if (aqListView === "oncall") readOnCall();
+        if (aqListView === "remaining") readRemaining();
       }
       if (d) aqUnreadReason = "";
       opsAlertQualityData = d;
@@ -745,6 +765,8 @@
       if (aqListView === "muted") readAlertMutes();
       if (aqListView === "effect") readAlertEffect();
       if (aqListView === "oncall") readOnCall();
+      if (aqListView === "remaining") readRemaining();
+      aqAlertPage = 1;
       renderOpsAlerts();
     }));
     ["aqStateTabs", "aqListTabs"].forEach((id) => opsArrowTabs(document.getElementById(id)));

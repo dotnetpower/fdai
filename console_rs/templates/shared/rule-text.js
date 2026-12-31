@@ -136,6 +136,13 @@
       "4f4f78b8-e367-4b10-a341-d9a4ad5cf1c7": "구독 보안 담당자 이메일 등록",
       "6e2593d9-add6-4083-9c9b-4b7d2188c899": "심각한 보안 경고 메일 알림",
       "0b15565f-aa9e-48ba-8619-45960f2c314d": "구독 소유자에게 심각한 보안 경고 메일 알림",
+      "0a15ec92-a229-4763-bb14-0ea34a568f8d": "AKS Azure Policy 추가 기능 설치",
+      "245fc9df-fa96-4414-9a0b-3738c2f7341c": "AKS 리소스 로그 사용",
+      "2b9ad585-36bc-4615-b300-fd4435808332": "App Service 관리 ID 사용",
+      "91a78b24-f231-4a8a-8da9-02c35b2b6510": "App Service 리소스 로그 사용",
+      "6edd7eda-6dd8-40f7-810d-67160c639cd9": "스토리지 계정 Private Link 사용",
+      "9daedab3-fb2d-461e-b861-71790eead4f6": "VM 네트워크 포트 제한",
+      "b0f33259-77d7-4c9e-aac6-3aabcfae693c": "VM 관리 포트 JIT(적시) 접근 제어",
     };
     /** Recorded English sentence of a posture finding -> Korean headline. The first match wins. */
     const DEFENDER_TITLE_KO = [
@@ -305,6 +312,13 @@
         "심각한 보안 경고 메일 알림": "Email for high severity security alerts",
         "구독 소유자에게 심각한 보안 경고 메일 알림": "Email to the subscription owner for high severity alerts",
         "컨테이너 레지스트리(ACR) Private Link 사용": "Container registry (ACR) uses Private Link",
+        "AKS Azure Policy 추가 기능 설치": "Azure Policy add-on installed on AKS",
+        "AKS 리소스 로그 사용": "AKS resource logs enabled",
+        "App Service 관리 ID 사용": "Managed identity for App Service",
+        "App Service 리소스 로그 사용": "App Service resource logs enabled",
+        "스토리지 계정 Private Link 사용": "Private Link for the storage account",
+        "VM 네트워크 포트 제한": "VM network ports restricted",
+        "VM 관리 포트 JIT(적시) 접근 제어": "Just-in-time access to VM management ports",
         "Container Apps 인증 비활성화": "Authentication is off for Container Apps",
         "Container Apps 인터넷 공개 노출 감지": "Container Apps is exposed to the public internet",
         "VM 시스템 업데이트 주기 점검 미설정": "Periodic system update checks are not set for the VM",
