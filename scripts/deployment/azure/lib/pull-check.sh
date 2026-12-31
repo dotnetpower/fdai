@@ -4,7 +4,8 @@
 # times, because a firewall can also cut only some connections. Source it after az-common.sh.
 #
 # The result goes to the Lifecycle Hub as FDAI_PULL_JSON={...}:
-#   result: ok | unstable (the image came, but a try failed) | failed | not_checked, with a reason
+#   result: ok | unstable (the image came, but some tries failed) | blocked (the image came, but an address never
+#           answered) | failed | not_checked, with a reason
 #   hosts: [{host, ok, tries}], attempts: how often Azure was asked, firewall: next hop of the apps, or ""
 
 # Copyright (c) 2026 FDAI contributors
@@ -80,7 +81,7 @@ fdai_pull_possible() { # fdai_pull_possible <image>
 # Fails when the update cannot work. PULL_CLEANUP holds the command that removes the job while it exists.
 PULL_CLEANUP=()
 fdai_pull_check() {
-  local mode="$1" identity="" hosts='[]' bad reason=""
+  local mode="$1" identity="" hosts='[]' bad blocked reason=""
   shift
   [[ "$USE_DIRECT_PULL" -ne 0 ]] || identity="$ACA_UAMI_MIGRATE"
   PULL_CLEANUP=(_fdai_pull_delete)
@@ -112,10 +113,15 @@ fdai_pull_check() {
     [[ -z "$JOB_ERROR" ]] || printf '%s\n' "${JOB_ERROR:0:900}" >&2
     return 1
   fi
-  bad="$(jq -r '[.[] | select(.ok < .tries) | "\(.host) (\(.tries - .ok) of \(.tries) tries)"] | join(", ")' <<<"$hosts")"
+  # An address that never answers is closed on purpose or forgotten. That is another finding than a lost connection.
+  blocked="$(jq -r '[.[] | select(.ok == 0) | .host] | join(", ")' <<<"$hosts")"
+  bad="$(jq -r '[.[] | select(.ok > 0 and .ok < .tries) | "\(.host) (\(.tries - .ok) of \(.tries) tries)"] | join(", ")' <<<"$hosts")"
   if [[ -n "$bad" || "$JOB_ATTEMPTS" -gt 1 ]]; then
     fdai_pull_report unstable "" "$hosts" "$JOB_ATTEMPTS"
     echo "[update-console-azure] WARNING: the network of the apps lost connections during the check${MC_NET_HOP:+ (firewall ${MC_NET_HOP})}: ${bad:-Azure got the image only at attempt ${JOB_ATTEMPTS}}. The update repeats such steps, but it can fail." >&2
+  elif [[ -n "$blocked" ]]; then
+    fdai_pull_report blocked "" "$hosts" "$JOB_ATTEMPTS"
+    echo "[update-console-azure] WARNING: Azure got the image, but the apps never reached ${blocked}${MC_NET_HOP:+ through the firewall ${MC_NET_HOP}}. Allow TCP 443 to these addresses from the FDAI network." >&2
   else
     fdai_pull_report ok "$(if [[ "$mode" == run && "$hosts" == "[]" ]]; then echo hosts_unread; fi)" "$hosts" "$JOB_ATTEMPTS"
     echo "[update-console-azure] Verified: Azure Container Apps got $([[ $# -eq 1 ]] && echo "an image" || echo "$# images") with the identity and the network of the apps."

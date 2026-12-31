@@ -943,7 +943,7 @@ export interface AzureUpdateEdition {
 
 /** Whether the apps can get images through their network. */
 export interface AzureUpdatePull {
-  result: "ok" | "unstable" | "failed" | "not_checked" | string;
+  result: "ok" | "unstable" | "blocked" | "failed" | "not_checked" | string;
   reason?: string;
   hosts?: readonly { host: string; ok: number; tries: number }[];
   attempts?: number;

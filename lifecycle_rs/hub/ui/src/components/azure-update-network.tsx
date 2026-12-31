@@ -8,6 +8,7 @@ import { Badge } from "./badge";
 const RESULT: Readonly<Record<string, readonly ["ok" | "warn" | "fail" | "mute", string, string]>> = {
   ok: ["ok", "Works", "확인됨"],
   unstable: ["warn", "Unstable", "가끔 끊김"],
+  blocked: ["warn", "Address blocked", "막힌 주소 있음"],
   failed: ["fail", "Failed", "실패"],
   not_checked: ["mute", "Not tried", "확인 못 함"],
 };
@@ -28,6 +29,7 @@ export function UpdateNetwork({ job, locale }: { job: AzureDirectUpdateJob; loca
   if (!pull) return null;
   const [variant, en, ko] = RESULT[pull.result] ?? RESULT.not_checked!;
   const tried = pull.result !== "not_checked";
+  const blocked = pull.result !== "failed" && (pull.hosts ?? []).some((row) => row.ok === 0);
   const image = pull.result === "failed"
     ? tr(locale, "Azure could not get an image", "이미지를 받지 못했습니다")
     : (pull.attempts ?? 1) > 1
@@ -48,7 +50,7 @@ export function UpdateNetwork({ job, locale }: { job: AzureDirectUpdateJob; loca
           {(pull.hosts ?? []).map((row) => (
             <div key={row.host}>
               <dt class="mono">{row.host}</dt>
-              <dd>{tr(locale, `${row.ok} of ${row.tries} tries`, `${row.tries}번 중 ${row.ok}번 연결`)}</dd>
+              <dd>{row.ok === 0 ? tr(locale, "Blocked", "막힘") : tr(locale, `${row.ok} of ${row.tries} tries`, `${row.tries}번 중 ${row.ok}번 연결`)}</dd>
             </div>
           ))}
           {pull.reason === "hosts_unread" && (
@@ -71,6 +73,15 @@ export function UpdateNetwork({ job, locale }: { job: AzureDirectUpdateJob; loca
             locale,
             "The update repeats a lost connection, but it can still fail. Ask the network team why the firewall drops connections.",
             "업데이트는 끊긴 연결을 다시 시도하지만 실패할 수도 있습니다. 방화벽이 연결을 끊는 이유를 네트워크 담당자에게 확인하세요.",
+          )}
+        </p>
+      )}
+      {blocked && (
+        <p class="note">
+          {tr(
+            locale,
+            "The images arrive, so the update can run. The apps never reach a blocked address, though, and what needs it does not work. Ask the network team to allow TCP 443 to it.",
+            "이미지는 받을 수 있어 업데이트할 수 있습니다. 다만 막힌 주소가 필요한 기능은 동작하지 않으니, 네트워크 담당자에게 TCP 443 허용을 요청하세요.",
           )}
         </p>
       )}

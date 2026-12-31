@@ -335,6 +335,7 @@ for (const locale of ["ko", "en"] as const) {
 for (const [result, badge, text] of [
   ["ok", "확인됨", "6번 중 6번 연결"],
   ["unstable", "가끔 끊김", "6번 중 4번 연결"],
+  ["blocked", "막힌 주소 있음", "TCP 443 허용을 요청하세요"],
   ["failed", "실패", "이미지를 받지 못했습니다"],
   ["not_checked", "확인 못 함", "AKS에서는 드라이런이 아직 시험하지 못합니다."],
 ] as const) {
@@ -343,7 +344,7 @@ for (const [result, badge, text] of [
     hub.job = updateJob({
       pull: {
         result, reason: result === "failed" ? "pull" : result === "not_checked" ? "runtime" : "", attempts: 1, firewall: "10.0.0.4",
-        hosts: result === "ok" || result === "unstable" ? [{ host: "management.azure.com", ok: result === "ok" ? 6 : 4, tries: 6 }] : [],
+        hosts: result === "ok" || result === "unstable" || result === "blocked" ? [{ host: "management.azure.com", ok: { ok: 6, unstable: 4, blocked: 0 }[result], tries: 6 }] : [],
       },
     });
     await page.goto(URL_UPDATE);

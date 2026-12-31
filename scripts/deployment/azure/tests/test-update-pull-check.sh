@@ -83,6 +83,13 @@ echo "[test] 4. A connection that is lost now and then is shown, and does not co
 ready; MOCK_PULL_LOG="${good/login.microsoftonline.com 6/login.microsoftonline.com 4}" run 0 --dry-run --check-pull
 pull '.result == "unstable" and .hosts[0] == {host: "login.microsoftonline.com", ok: 4, tries: 6}'
 has "WARNING: the network of the apps lost connections during the check (firewall 10.1.0.4): login.microsoftonline.com (2 of 6 tries)"
+# An address that never answers is another finding. A lost connection next to it counts more.
+ready; MOCK_PULL_LOG="${good/management.azure.com 6/management.azure.com 0}" run 0 --dry-run --check-pull
+pull '.result == "blocked" and .hosts[1] == {host: "management.azure.com", ok: 0, tries: 6}'
+has "WARNING: Azure got the image, but the apps never reached management.azure.com through the firewall 10.1.0.4. Allow TCP 443"
+hasnt "lost connections"
+ready; MOCK_PULL_LOG=$'FDAI_PULL_HOST=login.microsoftonline.com 3 6\nFDAI_PULL_HOST=management.azure.com 0 6\nFDAI_PULL_DONE' run 0 --dry-run --check-pull
+pull '.result == "unstable"'
 ready; MOCK_PULL_LOG="$good" MOCK_PULL_PUT_ERROR="unable to pull image x" MOCK_PULL_PUT_OK_AT=3 run 0 --dry-run --check-pull
 pull '.result == "unstable" and .attempts == 3'
 

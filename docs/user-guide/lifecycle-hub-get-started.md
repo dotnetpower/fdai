@@ -988,11 +988,12 @@ update itself will use, because settings alone can't show that a firewall is swi
 
 The temporary job is deleted right after the check. The page shows one of these results:
 
-- **Verified:** Every attempt worked.
-- **Sometimes interrupted:** Some attempts failed. The update may fail for the same reason, so look at the
-  firewall first.
-- **Failed:** No attempt worked. The page names the address and the firewall.
-- **Not checked:** The dry run couldn't try it, and the page says why. This never counts as passed. It is
+- **Works:** Every attempt worked.
+- **Unstable:** Some attempts failed. The update may fail for the same reason, so look at the firewall first.
+- **Address blocked:** Azure got the image, but an address never answered. You can update, but what needs that
+  address doesn't work, so ask for TCP 443 to it.
+- **Failed:** Azure couldn't get the image. The page names the blocked address and the firewall.
+- **Not tried:** The dry run couldn't try it, and the page says why. This never counts as passed. It is
   also the result for AKS and for an installation whose current image can't be run as a job.
 
 ### Read the report of an update

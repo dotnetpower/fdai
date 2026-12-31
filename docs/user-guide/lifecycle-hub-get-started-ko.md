@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: a5b0bbe444039427665a058297f95266cb73d2e0
+translation_source_sha: 3f997575698c4e345423aba4a0f6bb04d838de48
 translation_revised: 2026-12-31
 ---
 
@@ -984,7 +984,9 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko
 
 - **확인됨:** 모든 시도가 성공했습니다.
 - **가끔 끊김:** 일부 시도가 실패했습니다. 업데이트도 같은 이유로 실패할 수 있으니 방화벽을 먼저 살펴보세요.
-- **실패:** 성공한 시도가 없습니다. 막힌 주소와 방화벽을 알려 줍니다.
+- **막힌 주소 있음:** 이미지는 받았지만 어떤 주소에는 한 번도 연결하지 못했습니다. 업데이트할 수 있지만 그 주소가
+  필요한 기능은 동작하지 않으니, 그 주소로 가는 TCP 443 허용을 요청하세요.
+- **실패:** Azure가 이미지를 받지 못했습니다. 막힌 주소와 방화벽을 알려 줍니다.
 - **확인 못 함:** 시험하지 못했으며 이유를 함께 보여 줍니다. 통과로 치지 않습니다. AKS이거나 현재 이미지를 작업으로
   실행할 수 없는 설치 환경도 이 결과가 나옵니다.
 
