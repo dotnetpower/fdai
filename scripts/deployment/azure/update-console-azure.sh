@@ -134,6 +134,8 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/manual-changes.sh"
 # shellcheck source=lib/private-endpoint.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/private-endpoint.sh"
+# shellcheck source=lib/access-record.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/access-record.sh"
 # shellcheck source=lib/ai-model.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/ai-model.sh"
 # shellcheck source=lib/pull-check.sh
@@ -3296,6 +3298,28 @@ fi
 _vault_reads_env=()
 [[ "$RUNTIME" == "aca" ]] || mapfile -t _vault_reads_env < <(fdai_kv_aks_reads_env "$K8S_NAMESPACE")
 
+# An older version did not note who installed FDAI and which accounts belong to it. With the note, Core can prove
+# from the Activity Log which old role alerts come from the installation.
+_install_accounts_env=()
+note_installation_accounts() {
+  local settings core="" pair comp principal parts=() maintainers=()
+  settings="$(app_env_json core-control-plane)" || return 0
+  [[ "$(jq -r 'any(.[]; .name == "FDAI_INSTALLATION_ACCOUNTS" and (.value // "") != "")' <<<"${settings:-[]}" 2>/dev/null)" == "false" ]] || return 0
+  for pair in core:core-control-plane console:console-v1 operator:operator-service agent:lifecycle-agent; do
+    comp="${pair#*:}"
+    principal="$(app_identity_principal "$comp" | sed -n 's/^principal=//p')" || principal=""
+    [[ -z "$principal" ]] || parts+=("${pair%%:*}=${principal}")
+    [[ "${pair%%:*}" != core ]] || core="$principal"
+  done
+  [[ -n "$core" ]] || return 0
+  if [[ "$RUNTIME" == "aks" ]]; then
+    parts+=("kubelet=$(az aks show -g "$RG" -n "${AKS_CLUSTER:-}" --query identityProfile.kubeletidentity.objectId -o tsv 2>/dev/null </dev/null || true)")
+  fi
+  mapfile -t maintainers < <(jq -r '.[] | select(.name == "FDAI_MAINTAINERS") | .value // ""' <<<"$settings" 2>/dev/null | tr ', ' '\n\n' | grep .)
+  mapfile -t _install_accounts_env < <(fdai_installation_accounts "$(fdai_installer_of "$core" "$SUB_ID" "${maintainers[@]}" "$(fdai_signed_in_oid "$SUB_ID")")" "${parts[@]}")
+}
+[[ "$ALL_ALREADY_CURRENT" -eq 1 ]] || note_installation_accounts
+
 update_stage rollout
 fdai_installation_status_again update-console-azure "$HUB_URL" "${STATUS_SOURCE[@]}"
 [[ "$ALL_ALREADY_CURRENT" -eq 1 ]] || ROLLOUT_BEGAN="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -3306,6 +3330,7 @@ for _i in "${!T_COMP[@]}"; do
   _new_env=()
   [[ "$comp" != "console-v1" ]] || _new_env=("${_core_image_env[@]}" "${_vault_reads_env[@]}")
   case "$comp" in core-control-plane | operator-service | console-v1) _new_env+=("${_db_host_env[@]}") ;; esac
+  [[ "$comp" != "core-control-plane" ]] || _new_env+=("${_install_accounts_env[@]}")
   if [[ "${T_CUR_IMG[$_i]}" == "$tgt_img" ]]; then
     echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img} (already current)."
     continue

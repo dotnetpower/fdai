@@ -17,6 +17,7 @@ if [[ "${1:-}" == "--stage" ]]; then
   : >"$MOCK_LOG"
   source "$LIB"
   source "${LIB%/*}/private-endpoint.sh"
+  source "${LIB%/*}/access-record.sh"
   sleep() { command sleep 0.01; }
   az_tag_args_for_component() { :; }
   fdai_kv_private_dns_zone() { echo privatelink.vaultcore.azure.net; }

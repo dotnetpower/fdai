@@ -207,13 +207,16 @@ openai_quota_reason() {
 # put_openai_account <json body> : creates or changes the account and waits until Azure finished it.
 # Prints the error of Azure and returns 1 when that failed.
 put_openai_account() {
-  local err state=""
+  local err state="" from
+  from="$(date +%s)"
   err="$(az rest --method put --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}$(openai_own_account_id)?api-version=2024-10-01" \
     --headers "Content-Type=application/json" --body "$1" -o none 2>&1)" || { printf '%s\n' "$err"; return 1; }
   for _ in $(seq 1 60); do
     state="$(az cognitiveservices account show -g "$RG" -n "$AI_ACCOUNT_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
     case "$state" in
-      Succeeded) return 0 ;;
+      Succeeded)
+        ! declare -F fdai_installation_act >/dev/null || fdai_installation_act ai-account "$from" "$(openai_own_account_id)"
+        return 0 ;;
       Failed|Canceled) break ;;
     esac
     ! openai_time_is_up || break
@@ -227,7 +230,7 @@ put_openai_account() {
 # sets the reason, and a later run continues with what is missing.
 create_openai_account() {
   local FDAI_AZ_DEADLINE="${FDAI_AZ_DEADLINE:-$((SECONDS + FDAI_AI_MODEL_CREATE_SECS))}"
-  local access="Enabled" zone domain body err="" candidates="" rc=0 model version capacity sku size
+  local access="Enabled" zone domain body err="" candidates="" rc=0 model version capacity sku size from
   zone="$(openai_private_dns_zone)"
   if [[ "$NETWORK_MODE" != "public" ]]; then
     access="Disabled"
@@ -273,9 +276,11 @@ create_openai_account() {
   while IFS=$'\t' read -r model version capacity sku; do
     ! openai_time_is_up || break
     for size in "$capacity" "$OAI_MIN_CAPACITY"; do
+      from="$(date +%s)"
       if err="$(az cognitiveservices account deployment create -g "$RG" -n "$AI_ACCOUNT_NAME" --deployment-name "fdai-t1-${model}" \
         --model-name "$model" --model-version "$version" --model-format OpenAI \
         --sku-name "$sku" --sku-capacity "$size" -o none 2>&1 </dev/null)"; then
+        ! declare -F fdai_installation_act >/dev/null || fdai_installation_act ai-model "$from" "$(openai_own_account_id)/deployments/fdai-t1-${model}"
         OAI_RG="$RG"
         OAI_NAME="$AI_ACCOUNT_NAME"
         OAI_ID="$(openai_own_account_id)"
