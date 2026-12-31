@@ -347,7 +347,30 @@
     box.replaceChildren(page().list(easmProviders().map((p) => ({ badge: badge(scannerState(p)), title: p.display_name || p.provider_id, sub: p.secret_env_ref ? t(`환경 변수 ${p.secret_env_ref}`, `Variable ${p.secret_env_ref}`) : "" })), { empty: t("연결할 수 있는 외부 점검 서비스가 없습니다", "No outside scanner is available") }));
   }
 
+  // The messenger tab waits with a skeleton, and says so when the read failed.
+  function drawMessengers() {
+    const box = byId("slA1Wait");
+    if (!box || box.hidden) return;
+    if (failed("integrations")) box.replaceChildren(page().failure(failed("integrations").error, failed("integrations").retry));
+    const hooks = byId("slWebhookList");
+    if (hooks && waiting("integrations") && !hooks.firstChild) hooks.replaceChildren(page().loading(2));
+  }
+  function drawTroubles() {
+    const a1 = integrations()?.a1_bidirectional || {};
+    const used = { teams: a1.teams?.webhook_configured, slack: a1.slack?.bot_token_configured, telegram: a1.telegram?.ready, email: true };
+    for (const kind of Object.keys(used)) {
+      const s = used[kind] ? sending(kind) : { failedInRow: 0 };
+      if (s) window.fdaiConnect.setTrouble(kind, s, s.cause ? { seen: say(s.cause.summary), fix: say(s.cause.next) } : {});
+    }
+    if (waiting("integrations") || failed("integrations")) return;
+    const hook = webhookList().some((w) => low(w.provider) === "slack");
+    const bot = Boolean(used.slack);
+    window.fdaiConnect.setState("slack", { oneway: hook ? { text: t("등록됨", "Registered"), tone: "live" } : null, ...(hook && !bot ? { suggested: "oneway" } : {}) });
+  }
+
   function draw() {
+    drawMessengers();
+    drawTroubles();
     P.notice("slIntegrationsBadge", failed("integrations") ? t("연결 설정을 불러오지 못했습니다. 지금은 바꿀 수 없습니다.", "The connection settings could not be loaded. They cannot be changed now.") : "");
     drawConnections();
     drawChannels();

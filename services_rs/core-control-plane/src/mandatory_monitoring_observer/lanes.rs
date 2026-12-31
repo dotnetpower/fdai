@@ -1078,6 +1078,7 @@ impl MandatoryMonitoringObserverState {
         self.remember_as_judged(&map_activity_rows_to_arm_events(&read.repeats, now_ms)).await;
         self.mark_routed(src, run, &mut read).await;
         self.record_direct_read(&read, now_ms).await;
+        self.recognize_installation(&read.installation).await;
         read
     }
 

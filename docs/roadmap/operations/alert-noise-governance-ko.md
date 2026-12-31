@@ -2,7 +2,7 @@
 title: 알림 과다 수신 관리
 description: 조직 전체의 과도한 알림을 진단하고 탐지 품질을 유지하면서 승인 기반 알림 변경을 제안합니다.
 translation_of: alert-noise-governance.md
-translation_source_sha: 8c268d30cf3830db5b6fbc7890b4349906914f2b
+translation_source_sha: 06b6c874a0e6282b49bfbe49aad27e62d9cd16a2
 translation_revised: 2026-12-31
 ---
 # 알림 과다 수신 관리
@@ -426,8 +426,30 @@ FDAI가 보내는 메시지뿐입니다. 탐지, 저장된 알림, 인시던트,
 
 설치 프로그램이 Core 컨테이너의 `FDAI_INSTALLATION_ACCOUNTS` 설정에 계정을 적습니다. 설정이 없거나 기록이 없거나
 읽을 수 없거나 다르면 긴급 알림을 그대로 둡니다. 확인된 할당이 나중에 생긴 할당을 가리는 일은 없습니다. 운영 이력에는
-모든 할당이 남고, 권한이 높은 역할은 `al-06` 통제가 계속 알립니다. 규칙은
-`services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`에 있습니다.
+모든 할당이 남습니다. 규칙은 `services_rs/core-control-plane/src/azure_log_observer/install_roles.rs`에 있습니다.
+
+### 설치가 한 다른 작업
+
+설치는 AI 계정을 만들고, 모델을 배포하고, 네트워크를 연결하고, 로그 저장소의 키를 한 번 읽습니다. 설치 프로그램은
+작업마다 시간 범위와 대상을 `FDAI_INSTALLATION_ACTS`에 적습니다. Core는 활동 로그에 시작 한 건과 성공 한 건이 같은
+상관관계 ID로 있고, 설치한 계정이 적힌 시간 안에 FDAI가 쓰는 곳의 적힌 대상에 한 작업일 때만 낮음 알림
+`fdai_installation_acts` 하나로 묶습니다. 실패했거나 반복했거나 나중에 한 작업은 긴급 알림으로 남습니다.
+
+필수 모니터링 통제 `al-06`, `al-08`, `al-20`, `ex-03`은 같은 작업을 스스로 확인한 뒤에만 낮음 알림을 남깁니다. 이 낮음
+알림은 끌 수 없습니다. 규칙은 같은 폴더의 `install_acts.rs`와 `mandatory_monitoring_observer/own_installation.rs`에
+있습니다. 설치가 중간에 멈춰 다시 실행했다면 첫 실행의 작업은 적힌 내용이 없으므로 긴급 알림으로 남습니다.
+
+### 업데이트한 설치
+
+업데이트는 `FDAI_INSTALLATION_ACCOUNTS`가 없으면 채웁니다. Core의 가장 오래된 역할 할당을 만든 계정을 설치한 계정으로
+봅니다. FDAI가 이미 아는 계정, 즉 설치의 관리자이거나 업데이트를 실행하는 계정일 때만 받아들입니다. 아니면 설정을
+비워 둡니다.
+
+그다음 Core가 설치 당시의 활동 로그를 한 번 더 읽습니다. Azure는 이 기록을 90일 동안 보관합니다. 위 조건을 모두 충족한
+열린 역할 알림에는 역할 이름을 `fdai_installed`로 덧붙입니다. 심각도와 상태는 바꾸지 않고 아무것도 지우지 않습니다.
+콘솔은 이 알림을 한 묶음으로 보여 주며, 담당자가 한 번에 확인 처리할 수 있습니다. 확인되지 않은 알림은 그 작업을 한
+계정의 묶음에 "먼저 볼 것"으로 남습니다. 담당자는 살펴본 뒤 그 묶음의 상세 창에서 한 번에 확인 처리할 수 있습니다.
+설치가 한 다른 작업과 `al-06`의 예전 알림에는 표시를 덧붙이지 않습니다.
 
 ## 9. 제공 순서와 종료 근거
 

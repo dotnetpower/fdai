@@ -8,19 +8,19 @@ use super::*;
 use crate::operational_alert_dispatcher::alert_mutes::ActiveMutes;
 use fdai_http_runtime::serde_json::json;
 
-const SUB: &str = "00000000-0000-0000-0000-0000000000aa";
-const INSTALLER: &str = "00000000-0000-0000-0000-0000000000a1";
+pub(in crate::azure_log_observer) const SUB: &str = "00000000-0000-0000-0000-0000000000aa";
+pub(in crate::azure_log_observer) const INSTALLER: &str = "00000000-0000-0000-0000-0000000000a1";
 const CONSOLE: &str = "00000000-0000-0000-0000-0000000000c1";
-const CORE: &str = "00000000-0000-0000-0000-0000000000c2";
-const STRANGER: &str = "00000000-0000-0000-0000-0000000000e1";
+pub(in crate::azure_log_observer) const CORE: &str = "00000000-0000-0000-0000-0000000000c2";
+pub(in crate::azure_log_observer) const STRANGER: &str = "00000000-0000-0000-0000-0000000000e1";
 const PULL: &str = "7f951dda-4ed3-4680-a7ca-43fe172d538d";
-const READER: &str = "acdd72a7-3385-48ef-bd42-f606fba81ae7";
+pub(in crate::azure_log_observer) const READER: &str = "acdd72a7-3385-48ef-bd42-f606fba81ae7";
 const OWNER: &str = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635";
 const REGISTRY: &str = "/resourceGroups/rg-fdai/providers/Microsoft.ContainerRegistry/registries/acrfdai";
 
 /// One role assignment, as the Activity Log records it.
 #[derive(Clone)]
-struct Grant {
+pub(in crate::azure_log_observer) struct Grant {
     id: usize,
     by: &'static str,
     account: &'static str,
@@ -28,18 +28,18 @@ struct Grant {
     /// Below the subscription.
     place: String,
     /// After ten o'clock. The database was set up in minute 20.
-    minute: usize,
+    pub(in crate::azure_log_observer) minute: usize,
     /// Replaces the request.
     request: Option<String>,
     correlation: String,
 }
 
-fn grant(id: usize, account: &'static str, role: &'static str, place: &str) -> Grant {
+pub(in crate::azure_log_observer) fn grant(id: usize, account: &'static str, role: &'static str, place: &str) -> Grant {
     Grant { id, by: INSTALLER, account, role, place: place.into(), minute: 10, request: None, correlation: format!("c{id}") }
 }
 
 impl Grant {
-    fn records(&self) -> Vec<Value> {
+    pub(in crate::azure_log_observer) fn records(&self) -> Vec<Value> {
         let request = self.request.clone().unwrap_or_else(|| {
             json!({ "properties": { "principalId": self.account, "principalType": "ServicePrincipal",
                 "roleDefinitionId": format!("/subscriptions/{SUB}/providers/Microsoft.Authorization/roleDefinitions/{}", self.role) } })
@@ -66,13 +66,14 @@ fn accounts() -> String {
     format!("installer={INSTALLER},console={CONSOLE},core={CORE}")
 }
 
-fn installation() -> Installation {
+pub(in crate::azure_log_observer) fn installation() -> Installation {
     let since = parse_iso8601_utc_ms("2026-12-30T10:20:00Z").unwrap_or_default();
     Installation::read(&accounts(), SUB, "rg-fdai", since).unwrap_or_else(|| Installation {
         installer: String::new(),
-        accounts: HashMap::new(),
+        accounts: BTreeMap::new(),
         group: String::new(),
         database_since_ms: 0,
+        declared: Vec::new(),
     })
 }
 

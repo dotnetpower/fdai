@@ -74,6 +74,7 @@ mod firewall_logs;
 mod flow_log_blobs;
 mod log_volume;
 mod network_egress;
+mod own_installation;
 mod production_groups;
 mod virtual_hubs;
 pub mod lanes;
@@ -417,6 +418,8 @@ pub struct MandatoryMonitoringObserverState {
     /// Source of every kind of Entra record in the latest cycle.
     identity_sources: Arc<RwLock<IdentitySourceStatus>>,
     account_ids: Arc<RwLock<actor_roles::AccountIds>>,
+    /// What the installation of FDAI provably did, by the last read of the log.
+    installation: Arc<RwLock<Vec<crate::azure_log_observer::install_roles::Done>>>,
     recent_signins: Arc<tokio::sync::Mutex<identity_logs::RecentSignIns>>,
     /// Since when an app has been seen stopped.
     stopped_since: Arc<RwLock<BTreeMap<String, i64>>>,
@@ -523,6 +526,7 @@ impl MandatoryMonitoringObserverState {
             seen_events: Arc::default(),
             identity_sources: Arc::default(),
             account_ids: Arc::default(),
+            installation: Arc::default(),
             recent_signins: Arc::default(),
             stopped_since: Arc::default(),
             known_settings: Arc::default(),
@@ -775,7 +779,9 @@ impl MandatoryMonitoringObserverState {
         let mut shadow = 0_u64;
         let mut duplicates = 0_u64;
         // The gravest finding of an act comes first, so the others join its alert.
-        let mut ordered: Vec<&MandatoryControlFinding> = findings.iter().collect();
+        let own = self.record_own_installation(&mut log, findings).await;
+        let mut ordered: Vec<&MandatoryControlFinding> =
+            findings.iter().enumerate().filter(|(at, _)| !own.contains(at)).map(|(_, f)| f).collect();
         ordered.sort_by_key(|f| joined_alerts::rank(f));
         for f in ordered {
             if f.status != MandatoryEvaluationStatus::Violated

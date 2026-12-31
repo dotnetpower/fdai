@@ -29,7 +29,7 @@ use super::collectors::{format_iso_utc, COVERAGE_ARM_CONCURRENCY};
 use super::source_windows::FIRST_READ_MS;
 use super::telemetry_source::{MandatoryTelemetrySource, SourceFuture};
 use crate::subscription_shield_collector::parse_iso8601_utc_ms;
-use crate::azure_log_observer::ARM_BASE_URL;
+use crate::azure_log_observer::{install_roles::InstallRecord, ARM_BASE_URL};
 use crate::azure_log_observer_telemetry::{
     activity_log_group_reads, extract_safe_arm_next_link, MAX_ACTIVITY_LOG_PAGES,
 };
@@ -68,7 +68,7 @@ pub enum DirectReadState {
     Failed(String),
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct DirectActivityRead {
     pub rows: Vec<Value>,
     /// Further end records of an operation in `rows`. They tell nothing new, but the caller has to
@@ -77,6 +77,8 @@ pub struct DirectActivityRead {
     pub subscriptions: BTreeMap<String, DirectReadState>,
     /// Up to when each subscription is read without a hole.
     pub read_through: BTreeMap<String, i64>,
+    /// Records about what an installation of FDAI does, to tell its own acts from others.
+    pub(crate) installation: Vec<InstallRecord>,
 }
 
 impl DirectActivityRead {
@@ -356,6 +358,31 @@ pub async fn read_activity_log_part(
     Ok(builder.finish(None).rows)
 }
 
+/// Reads the events of one subscription between two times. An error means that some can be missing.
+pub(crate) async fn read_events_between(
+    get: &ReadPage<'_>,
+    target: &DirectReadTarget,
+    (from_ms, to_ms): (i64, i64),
+    per_call: Duration,
+    deadline: Instant,
+    keep: &mut (dyn FnMut(&Value) + Send),
+) -> Result<(), String> {
+    let mut parts = vec![(from_ms, to_ms)];
+    while let Some((from, to)) = parts.pop() {
+        match read_pages(get, target, (from, Some(to)), per_call, deadline, keep).await {
+            DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
+                let middle = from + (to - from) / 2;
+                parts.push((middle, to));
+                parts.push((from, middle));
+            }
+            DirectReadState::Truncated => return Err(String::from("page_limit_reached")),
+            DirectReadState::Failed(err) => return Err(err),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// ARM error bodies can echo principals and resource names, so only `http <status>` survives.
 fn status_only(err: &str) -> String {
     if let Some(rest) = err.strip_prefix("http ") {
@@ -394,6 +421,7 @@ pub async fn read_activity_log_direct(
         }
         out.rows.extend(rows.rows);
         out.repeats.extend(rows.repeats);
+        out.installation.extend(rows.installation);
         out.subscriptions.insert(sub, state);
     }
     out
@@ -488,6 +516,7 @@ struct AcceptedRequest {
 struct ActivityRows {
     rows: Vec<Value>,
     repeats: Vec<Value>,
+    installation: Vec<InstallRecord>,
 }
 
 /// Builds rows from the lifecycle records of one subscription, in any order and across pages.
@@ -497,6 +526,7 @@ struct ActivityRowBuilder {
     opened: BTreeMap<OperationKey, Vec<OpenedRequest>>,
     accepted: BTreeMap<OperationKey, Vec<AcceptedRequest>>,
     closed: Vec<ClosedOperation>,
+    installation: BTreeMap<String, InstallRecord>,
 }
 
 struct ClosedOperation {
@@ -515,10 +545,15 @@ impl ActivityRowBuilder {
             opened: BTreeMap::new(),
             accepted: BTreeMap::new(),
             closed: Vec::new(),
+            installation: BTreeMap::new(),
         }
     }
 
     fn push(&mut self, event: &Value) {
+        if let Some(record) = InstallRecord::read(event) {
+            // Two parts of a read share the events at their border.
+            self.installation.insert(text(event, "/eventDataId"), *record);
+        }
         let operation_id = text(event, "/operationId").to_ascii_lowercase();
         let at_ms = event_time_ms(event);
         let status = text(event, "/status/value").to_ascii_lowercase();
@@ -548,10 +583,10 @@ impl ActivityRowBuilder {
     /// `complete_until` is the time of a read without a hole; only then a missing end is known to be
     /// missing.
     fn finish(self, complete_until: Option<i64>) -> ActivityRows {
-        let Self { started, opened, mut accepted, mut closed, .. } = self;
+        let Self { started, opened, mut accepted, mut closed, installation, .. } = self;
         closed.sort_by_key(|end| end.at_ms);
         let mut ends: BTreeMap<(OperationKey, String), usize> = BTreeMap::new();
-        let mut out = ActivityRows::default();
+        let mut out = ActivityRows { installation: installation.into_values().collect(), ..ActivityRows::default() };
         for mut end in closed {
             add_request(&opened, &end.key, &end.operation_id, end.at_ms, &mut end.row);
             // One request can report its end twice, minutes apart. Every request has one start.

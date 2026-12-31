@@ -540,15 +540,13 @@ pub(super) async fn api_settings_a1_teams_config_post(
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct TeamsSendTestRequest {
-    pub(super) text: Option<String>,
-}
+pub(super) struct TeamsSendTestRequest {}
 
 /// Sends a real Adaptive Card v1.4 test card to `FDAI_TEAMS_OPS_ENDPOINT` (SSRF-checked HTTPS only).
 pub(super) async fn api_settings_a1_teams_send_test_post(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(req): Json<TeamsSendTestRequest>,
+    Json(_): Json<TeamsSendTestRequest>,
 ) -> Response {
     let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
         Ok(actor) => actor,
@@ -602,38 +600,9 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
         );
     }
 
-    let msg = req
-        .text
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 500 && !has_control_chars(s))
-        .unwrap_or("FDAI 운영 콘솔과 Microsoft Teams 채널 연동 테스트가 정상 완료되었습니다.");
-
-    let card_payload = json!({
-        "type": "message",
-        "attachments": [{
-            "contentType": "application/vnd.microsoft.card.adaptive",
-            "contentUrl": Value::Null,
-            "content": {
-                "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-                "type": "AdaptiveCard",
-                "version": "1.4",
-                "body": [
-                    {
-                        "type": "TextBlock",
-                        "size": "Medium",
-                        "weight": "Bolder",
-                        "text": "FDAI Operations · Teams 연결 확인"
-                    },
-                    {
-                        "type": "TextBlock",
-                        "text": msg,
-                        "wrap": true
-                    }
-                ]
-            }
-        }]
-    });
+    // The test looks like the alerts that follow, so that nobody waits for a different message.
+    let saved = repos::settings::fetch_kv_exact(&state.db, "settings:integrations:v1").await.ok().flatten().map(|(value, _)| value);
+    let card_payload = fdai_adapter_cloud::alert_mail::chat::teams_card(&super::part5g_telegram_setup::example_chat_alert(saved.as_ref()));
 
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -691,10 +660,6 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(|s| s.chars().filter(|c| !c.is_control() || *c == ' ').take(240).collect::<String>());
-            let now_unix = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            let now_iso = fdai_http_runtime::format_utc_rfc3339_now();
             let err_code = if ok {
                 String::new()
             } else {
@@ -713,59 +678,14 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
             } else {
                 format!("Teams webhook returned HTTP {status_code} ({err_code}).")
             };
-            if state.db.is_configured() && state.db.mutations_allowed() {
-                let dlv_id = format!("dlv-teams-test-{now_unix}");
-                let dlv_payload = json!({
-                    "delivery_id": dlv_id,
-                    "channel_kind": "teams",
-                    "state": if ok { "delivered" } else { "failed" },
-                    "attempt_count": 1,
-                    "scope_ref": "settings:integrations:test",
-                    "conversation_id": "test:teams-webhook",
-                    "http_status": status_code,
-                    "last_error_code": err_code,
-                    "error_detail": upstream_msg.clone().unwrap_or_default(),
-                    "latency_ms": latency_ms,
-                    "duplicate_risk": false,
-                    "created_at": now_iso,
-                    "terminal_at": now_iso,
-                    "execution_authority": false,
-                    "secrets_exposed": false
-                });
-                let _ = state
-                    .db
-                    .execute_audited_kv_mutation(
-                        &format!("runtime:alert-delivery:{dlv_id}"),
-                        &dlv_payload.to_string(),
-                        &actor,
-                        "settings.integrations.teams_test_delivery",
-                        &format!("teams-test-dlv:{now_unix}"),
-                    )
-                    .await;
-                let breaker_payload = json!({
-                    "adapter_id": "adapter:teams-primary",
-                    "channel_kind": "teams",
-                    "mode": if ok { "closed" } else { "open" },
-                    "reason": if ok {
-                        String::from("healthy")
-                    } else {
-                        format!("{err_code} (HTTP {status_code})")
-                    },
-                    "updated_at": now_iso,
-                    "execution_authority": false,
-                    "secrets_exposed": false
-                });
-                let _ = state
-                    .db
-                    .execute_audited_kv_mutation(
-                        "runtime:alert-channel-breaker:teams",
-                        &breaker_payload.to_string(),
-                        &actor,
-                        "settings.integrations.teams_breaker_update",
-                        &format!("teams-test-brk:{now_unix}"),
-                    )
-                    .await;
-            }
+            record_teams_test(&state, &actor, &TeamsTest {
+                ok,
+                http_status: Some(status_code),
+                code: &err_code,
+                detail: upstream_msg.as_deref().unwrap_or_default(),
+                latency_ms,
+            })
+            .await;
             settings_json_response(
                 if ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY },
                 json!({
@@ -781,24 +701,95 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
                 }),
             )
         }
-        Ok(Err(_)) => settings_json_response(
-            StatusCode::BAD_GATEWAY,
-            json!({
-                "ok": false,
-                "error": "teams_transport_error",
-                "message": "Failed to reach Teams webhook endpoint.",
-                "secrets_exposed": false
-            }),
-        ),
-        Err(_) => settings_json_response(
-            StatusCode::GATEWAY_TIMEOUT,
-            json!({
-                "ok": false,
-                "error": "teams_request_timeout",
-                "message": "Teams webhook request timed out.",
-                "secrets_exposed": false
-            }),
-        ),
+        Ok(Err(_)) => {
+            not_reached(&state, &actor, &webhook_url, "teams_transport_error", "webhook_transport_error", started).await
+        }
+        Err(_) => {
+            not_reached(&state, &actor, &webhook_url, "teams_request_timeout", "webhook_timeout", started).await
+        }
+    }
+}
+
+/// The message did not get to the address. One plain connection tells whether the network is the reason.
+async fn not_reached(
+    state: &AppState,
+    actor: &str,
+    webhook_url: &str,
+    error: &str,
+    code: &str,
+    started: std::time::Instant,
+) -> Response {
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let (host, port) = fdai_contracts::outbound_addresses::host_and_port(webhook_url).unwrap_or_default();
+    let cause = fdai_http_runtime::outbound_paths::check_once(&host, port).await.err();
+    record_teams_test(state, actor, &TeamsTest { ok: false, http_status: None, code, detail: &host, latency_ms }).await;
+    settings_json_response(
+        StatusCode::BAD_GATEWAY,
+        json!({
+            "ok": false,
+            "error": error,
+            "error_code": code,
+            "error_detail": host,
+            "blocked": cause.map(|cause| json!({ "host": host, "port": port, "cause": cause })),
+            "latency_ms": latency_ms,
+            "message": "The Teams address could not be reached.",
+            "secrets_exposed": false
+        }),
+    )
+}
+
+struct TeamsTest<'a> {
+    ok: bool,
+    http_status: Option<u16>,
+    code: &'a str,
+    detail: &'a str,
+    latency_ms: u64,
+}
+
+/// Keeps the result in the sent alerts, so that the screen shows a broken connection until a message gets through.
+async fn record_teams_test(state: &AppState, actor: &str, test: &TeamsTest<'_>) {
+    if !state.db.is_configured() || !state.db.mutations_allowed() {
+        return;
+    }
+    let now_unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let now_iso = fdai_http_runtime::format_utc_rfc3339_now();
+    let id = format!("dlv-teams-test-{now_unix}");
+    let delivery = json!({
+        "delivery_id": id,
+        "channel_kind": "teams",
+        "state": if test.ok { "delivered" } else { "failed" },
+        "attempt_count": 1,
+        "scope_ref": "settings:integrations:test",
+        "conversation_id": "test:teams-webhook",
+        "http_status": test.http_status,
+        "last_error_code": test.code,
+        "error_detail": test.detail,
+        "latency_ms": test.latency_ms,
+        "duplicate_risk": false,
+        "created_at": now_iso,
+        "terminal_at": now_iso,
+        "execution_authority": false,
+        "secrets_exposed": false
+    });
+    let reason = match test.http_status {
+        _ if test.ok => String::from("healthy"),
+        Some(status) => format!("{} (HTTP {status})", test.code),
+        None => test.code.to_string(),
+    };
+    let breaker = json!({
+        "adapter_id": "adapter:teams-primary",
+        "channel_kind": "teams",
+        "mode": if test.ok { "closed" } else { "open" },
+        "reason": reason,
+        "updated_at": now_iso,
+        "execution_authority": false,
+        "secrets_exposed": false
+    });
+    for (key, value, action, idem) in [
+        (format!("runtime:alert-delivery:{id}"), delivery, "settings.integrations.teams_test_delivery", format!("teams-test-dlv:{now_unix}")),
+        (String::from("runtime:alert-channel-breaker:teams"), breaker, "settings.integrations.teams_breaker_update", format!("teams-test-brk:{now_unix}")),
+    ] {
+        let _ = state.db.execute_audited_kv_mutation(&key, &value.to_string(), actor, action, &idem).await;
     }
 }
 

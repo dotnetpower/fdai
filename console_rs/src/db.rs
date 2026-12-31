@@ -830,6 +830,24 @@ impl DbHandle {
             .map_err(|_| String::from("pg_mutation_timeout"))?
     }
 
+    /// Takes or keeps a job that only one of several Consoles may do, and stores what `state` says about it.
+    /// `state` names the holder in `holder`. Another Console gets the job after `held_for_s` without a sign.
+    pub(crate) async fn hold_shared_job(&self, key: &str, state: &serde_json::Value, held_for_s: i64) -> Result<bool, String> {
+        let cfg = self.kv_write_config(true)?;
+        let sql = format!(
+            "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) ON CONFLICT (key) DO UPDATE \
+             SET value = EXCLUDED.value, updated_at = NOW() WHERE state_kv.value->>'holder' = EXCLUDED.value->>'holder' \
+             OR state_kv.updated_at < NOW() - make_interval(secs => {held_for_s}) RETURNING key",
+            fdai_adapter_postgres::pg_quote_literal(key),
+            fdai_adapter_postgres::pg_quote_literal(&state.to_string()),
+        );
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+        let done = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))??;
+        Ok(!done.rows.is_empty())
+    }
+
     /// Upserts an air-gapped threat telemetry record strictly inside `state_kv` under
     /// `runtime:threat-event:*` or `runtime:threat-surface-coverage:*` on loopback PostgreSQL.
     pub async fn upsert_threat_telemetry_kv(

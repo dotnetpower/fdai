@@ -6,8 +6,11 @@
 //! An image is read once and never for a second time while its digest stays the same. A tag can move, so its
 //! digest is asked for every day. When the vulnerability lists change, the stored package lists are compared
 //! again, which needs neither the registry nor the image. What could not be read keeps its reason.
+//! Of several Consoles only one reads and compares. The others store what a person let them read, and wait.
 
 use super::image_scan::{save_result, Target};
+use super::list_renewal::renew_lists;
+use super::one_worker::{compare_again_sql, is_compared, next, works_here, Lists, Next};
 use super::running_images::RunningImages;
 use super::*;
 use fdai_adapter_cloud::KeylessAzureAdapter;
@@ -29,6 +32,9 @@ const FORGET_AFTER_DAYS: u32 = 7;
 /// Reading stops here, so that the repositories and the comparison also get their turn.
 const ROUND: Duration = Duration::from_secs(900);
 const LISTS_RETRY_S: i64 = 3_600;
+/// What a person let a Console read is compared within seconds, also when another Console does it.
+const COMPARE_EVERY: Duration = Duration::from_secs(5);
+const RESULT_WAITS: Duration = Duration::from_secs(45);
 const MAX_CONTENTS_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const RESOURCE: &str = "resource://";
 
@@ -121,7 +127,7 @@ pub(super) fn failure_code(reason: &str) -> &'static str {
     }
 }
 
-fn digest_of(contents: &str) -> String {
+pub(super) fn digest_of(contents: &str) -> String {
     #[derive(Deserialize)]
     struct Named {
         #[serde(default)]
@@ -130,17 +136,9 @@ fn digest_of(contents: &str) -> String {
     serde_json::from_str::<Named>(contents).map(|named| named.digest).unwrap_or_default()
 }
 
-/// The lists that a comparison used. It changes with every new list.
-pub(super) fn lists_now() -> String {
-    let lists = read_osv_db_freshness();
-    match lists["total_advisories"].as_u64() {
-        Some(count) if count > 0 => format!("{}:{count}", lists["built_at_unix_s"]),
-        _ => String::new(),
-    }
-}
-
 /// Keeps the list of an image that a person asked for, so that it is compared with every new list too.
-pub(super) async fn remember(db: &DbHandle, target: &str, repo_id: &str, contents: &str) {
+/// `lists` are the ones that it was compared with, or `None` when that still has to happen.
+pub(super) async fn remember(db: &DbHandle, target: &str, repo_id: &str, contents: &str, lists: Option<&Lists>) {
     if !target.starts_with("registry://") {
         return;
     }
@@ -148,12 +146,13 @@ pub(super) async fn remember(db: &DbHandle, target: &str, repo_id: &str, content
         "INSERT INTO code_security_software_inventory (target, origin, repo_id, asked_for, contents, digest, read_at, tried_at, compared_with) \
          VALUES ({}, 'registry', {}, TRUE, {}, {}, NOW(), NOW(), {}) ON CONFLICT (target) DO UPDATE SET repo_id = EXCLUDED.repo_id, \
          asked_for = TRUE, contents = EXCLUDED.contents, digest = EXCLUDED.digest, read_at = NOW(), tried_at = NOW(), failure = '', \
-         compared_with = EXCLUDED.compared_with;",
+         compared_with = {again};",
         pg_quote_literal(target),
         pg_quote_literal(repo_id),
         pg_quote_literal(contents),
         pg_quote_literal(&digest_of(contents)),
-        pg_quote_literal(&lists_now()),
+        pg_quote_literal(&lists.map(Lists::text).unwrap_or_default()),
+        again = if lists.is_some() { String::from("EXCLUDED.compared_with") } else { compare_again_sql("code_security_software_inventory.compared_with") },
     );
     write(db, &sql).await;
 }
@@ -171,7 +170,7 @@ pub(crate) async fn store_resource(db: &DbHandle, resource_id: &str, origin: &st
          VALUES ({}, {}, 'running-service', {list}, {digest}, CASE WHEN {list} <> '' THEN NOW() END, NOW(), {failure}) \
          ON CONFLICT (target) DO UPDATE SET tried_at = NOW(), failure = EXCLUDED.failure, last_running_at = NOW(), \
            origin = CASE WHEN EXCLUDED.contents = '' THEN {keep}.origin ELSE EXCLUDED.origin END, \
-           compared_with = CASE WHEN EXCLUDED.contents = '' THEN {keep}.compared_with ELSE '' END, \
+           compared_with = CASE WHEN EXCLUDED.contents = '' THEN {keep}.compared_with ELSE {again} END, \
            digest = CASE WHEN EXCLUDED.contents = '' THEN {keep}.digest ELSE EXCLUDED.digest END, \
            read_at = COALESCE(EXCLUDED.read_at, {keep}.read_at), \
            contents = CASE WHEN EXCLUDED.contents = '' THEN {keep}.contents ELSE EXCLUDED.contents END;",
@@ -180,6 +179,7 @@ pub(crate) async fn store_resource(db: &DbHandle, resource_id: &str, origin: &st
         list = pg_quote_literal(list),
         digest = pg_quote_literal(&digest_of(list)),
         failure = pg_quote_literal(failure),
+        again = compare_again_sql(&format!("{keep}.compared_with")),
     );
     db.execute_code_security_dml(&sql).await.map(|_| ())
 }
@@ -206,14 +206,48 @@ pub(crate) async fn keep_software_list(db: &DbHandle, repo_root: &Path, resource
     store_resource(db, resource_id, origin, Ok(&contents)).await?;
     let known: Value = serde_json::from_str(&contents).map_err(|_| String::from("image_scan_invalid_sarif"))?;
     let packages = known["systems"].as_array().into_iter().flatten().filter_map(|s| s["packages"].as_array()).map(Vec::len).sum::<usize>();
-    let lists = lists_now();
     // The instances of a set are compared together, as the set.
-    if lists.is_empty() || super::scale_sets::instance_of(&resource_id.to_ascii_lowercase()).is_some() {
+    if super::scale_sets::instance_of(&resource_id.to_ascii_lowercase()).is_some() {
         return Ok(json!({ "packages": packages, "compared": false }));
     }
-    let of = Known::of_resource(resource_id, digest_of(&contents));
-    let compared = compare_one(db, repo_root, &of, &lists).await;
+    let compared = compared_result(db, repo_root, &Known::of_resource(resource_id, digest_of(&contents))).await;
     Ok(answer(packages, compared.as_ref()))
+}
+
+/// The result for a list that was stored just now. The Console that has the lists compares it.
+pub(super) async fn compared_result(db: &DbHandle, repo_root: &Path, of: &Known) -> Option<Value> {
+    if works_here() {
+        let lists = Lists::here(repo_root)?;
+        return compare_one(db, repo_root, of, &lists).await;
+    }
+    newest_result(db, &of.target, &of.digest).await
+}
+
+/// Waits for the Console that compares, and returns what it stored.
+pub(super) async fn newest_result(db: &DbHandle, target: &str, digest: &str) -> Option<Value> {
+    let target = pg_quote_literal(target);
+    let state = format!("SELECT compared_with FROM code_security_software_inventory WHERE target = {target} AND digest = {}", pg_quote_literal(digest));
+    let started = Instant::now();
+    loop {
+        let stored = db.query_single_readonly(&state).await.ok()?.rows.first().map(|row| cell_str(row, 0)).unwrap_or_default();
+        if is_compared(&stored) {
+            break;
+        }
+        if started.elapsed() > RESULT_WAITS {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    let run = format!(
+        "SELECT run_id, repo_id, status, issues_count, sbom_count, coverage_receipt::text, diff_summary::text FROM code_security_scan_run \
+         WHERE coverage_receipt->>'image_target' = {target} ORDER BY started_at DESC LIMIT 1"
+    );
+    let found = db.query_single_readonly(&run).await.ok()?;
+    let row = found.rows.first()?;
+    Some(json!({
+        "run_id": cell_str(row, 0), "repo_id": cell_str(row, 1), "status": cell_str(row, 2), "issues_count": cell_i64(row, 3).unwrap_or(0),
+        "sbom_count": cell_i64(row, 4).unwrap_or(0), "coverage_receipt": parse_json_cell(row, 5), "diff_summary": parse_json_cell(row, 6),
+    }))
 }
 
 /// The answer for the person who approved the reading.
@@ -222,9 +256,10 @@ pub(super) fn answer(packages: usize, compared: Option<&Value>) -> Value {
     let number = |value: Option<&Value>| value.and_then(Value::as_u64).unwrap_or(0);
     // Also what the list of issues has no room for.
     let issues = number(run.get("issues_count")) + number(run.pointer("/coverage_receipt/truncated_findings_count"));
-    let waits = super::unchecked_images::gaps(&run["coverage_receipt"], &[]).iter().any(|gap| gap["reason"] == "list_missing" || gap["reason"] == "no_list");
-    // Nothing found without the list of these packages is no result.
-    json!({ "packages": packages, "compared": issues > 0 || !waits, "issues": issues })
+    // Without a receipt nobody knows what the comparison left open.
+    let waits = !run["coverage_receipt"].is_object() || super::unchecked_images::gaps(&run["coverage_receipt"], &[]).iter().any(|gap| gap["reason"] != "packages_unread");
+    // A number that leaves out the packages without a list is no result yet.
+    json!({ "packages": packages, "compared": !waits, "issues": issues })
 }
 
 pub(super) async fn write(db: &DbHandle, sql: &str) -> bool {
@@ -356,9 +391,10 @@ async fn read_one(db: &DbHandle, repo_root: &Path, of: &Known, step: &Step) {
     if let Some((_, digest)) = of.target.split_once('@').filter(|_| !of.has_contents) {
         let copy = format!(
             "UPDATE code_security_software_inventory SET (contents, digest, read_at) = (SELECT contents, digest, read_at \
-             FROM code_security_software_inventory WHERE digest = {d} AND contents <> '' LIMIT 1), tried_at = NOW(), failure = '', compared_with = '' \
+             FROM code_security_software_inventory WHERE digest = {d} AND contents <> '' LIMIT 1), tried_at = NOW(), failure = '', compared_with = {again} \
              WHERE target = {target} AND EXISTS (SELECT 1 FROM code_security_software_inventory WHERE digest = {d} AND contents <> '') RETURNING target;",
-            d = pg_quote_literal(digest)
+            d = pg_quote_literal(digest),
+            again = compare_again_sql("compared_with"),
         );
         if db.execute_code_security_dml(&copy).await.is_ok_and(|done| !done.rows.is_empty()) {
             return;
@@ -368,9 +404,10 @@ async fn read_one(db: &DbHandle, repo_root: &Path, of: &Known, step: &Step) {
         Ok(contents) => {
             let sql = format!(
                 "UPDATE code_security_software_inventory SET contents = {}, digest = {}, read_at = NOW(), tried_at = NOW(), failure = '', \
-                 compared_with = '' WHERE target = {target};",
+                 compared_with = {} WHERE target = {target};",
                 pg_quote_literal(&contents),
                 pg_quote_literal(&digest_of(&contents)),
+                compare_again_sql("compared_with"),
             );
             write(db, &sql).await;
         }
@@ -389,21 +426,25 @@ async fn note_failure(db: &DbHandle, of: &Known, reason: &str) {
     write(db, &sql).await;
 }
 
-/// Compares one stored list with the lists of today.
-pub(super) async fn compare_one(db: &DbHandle, repo_root: &Path, of: &Known, lists: &str) -> Option<Value> {
-    let sql = format!(
-        "SELECT contents FROM code_security_software_inventory WHERE target = {} AND compared_with <> {}",
-        pg_quote_literal(&of.target),
-        pg_quote_literal(lists)
-    );
+/// Compares one stored list with the lists of this Console, unless its result is better already.
+pub(super) async fn compare_one(db: &DbHandle, repo_root: &Path, of: &Known, lists: &Lists) -> Option<Value> {
+    // Two callers must not store the same result twice.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let sql = format!("SELECT contents, compared_with FROM code_security_software_inventory WHERE target = {}", pg_quote_literal(&of.target));
     let rows = db.query_single_readonly(&sql).await.ok()?;
-    let contents = rows.rows.first().map(|row| cell_str(row, 0)).filter(|text| !text.is_empty())?;
+    let (contents, stored) = rows.rows.first().map(|row| (cell_str(row, 0), cell_str(row, 1))).filter(|(contents, _)| !contents.is_empty())?;
+    match next(lists, &stored, now_epoch_s()) {
+        Next::Compare => {}
+        Next::Nothing => return newest_result(db, &of.target, &digest_of(&contents)).await,
+        Next::Wait(_) => return None,
+    }
     let target = Target { name: &of.target, repo_id: &of.repo_id, actor: IMAGE_SCHEDULE_ACTOR };
     match save_result(db, repo_root, &target, &contents).await {
         Ok(result) => {
             let done = format!(
                 "UPDATE code_security_software_inventory SET compared_with = {} WHERE target = {} AND digest = {};",
-                pg_quote_literal(lists),
+                pg_quote_literal(&lists.text()),
                 pg_quote_literal(&of.target),
                 pg_quote_literal(&digest_of(&contents))
             );
@@ -417,7 +458,7 @@ pub(super) async fn compare_one(db: &DbHandle, repo_root: &Path, of: &Known, lis
     }
 }
 
-/// One round: note what runs, read what is new, compare what was not compared with the lists of today.
+/// One round: note what runs, read what is new, and keep the lists current. [`compare_waiting`] compares.
 pub(super) async fn check_running_software(db: &DbHandle, repo_root: &Path, last_lists_try_s: &mut i64) {
     let running = super::running_images::load(db).await;
     note_running(db, &running).await;
@@ -432,31 +473,47 @@ pub(super) async fn check_running_software(db: &DbHandle, repo_root: &Path, last
         let step = next_step(of, now_epoch_s());
         if step != Step::Nothing {
             read_one(db, repo_root, of, &step).await;
-            // The first result of a new image does not wait for all the others.
-            let lists = lists_now();
-            if !lists.is_empty() {
-                compare_one(db, repo_root, of, &lists).await;
-            }
         }
-        if started.elapsed() > ROUND {
+        if !works_here() || started.elapsed() > ROUND {
             break;
         }
     }
     let freshness = read_osv_db_freshness();
     if freshness["age_days"].as_i64() != Some(0) && now_epoch_s() - *last_lists_try_s >= LISTS_RETRY_S {
         *last_lists_try_s = now_epoch_s();
-        if let Err(reason) = refresh_offline_osv_db(repo_root).await {
+        if let Err(reason) = renew_lists(db, repo_root).await {
             eprintln!("running software: vulnerability lists not renewed: {reason}");
         }
     }
-    let lists = lists_now();
-    if lists.is_empty() {
+}
+
+/// Compares everything whose packages or lists changed. Lists that an earlier result had and that are missing
+/// here are downloaded first, because fewer lists must not replace that result.
+pub(super) async fn compare_waiting(db: &DbHandle, repo_root: &Path) {
+    let single = |of: &Known| super::scale_sets::instance_of(&of.target).is_none();
+    let known: Vec<Known> = known(db).await.into_iter().filter(|of| of.has_contents && single(of)).collect();
+    let mut missing = BTreeSet::new();
+    let Some(lists) = Lists::here(repo_root) else {
+        if !known.is_empty() {
+            missing = super::one_worker::lists_in_results(db).await;
+            missing.insert(String::from("npm"));
+        }
+        super::vulnerability_list::fetch_lists(repo_root, missing);
         return;
+    };
+    for of in &known {
+        match next(&lists, &of.compared_with, now_epoch_s()) {
+            Next::Nothing => {}
+            Next::Compare => {
+                compare_one(db, repo_root, of, &lists).await;
+            }
+            Next::Wait(names) => missing.extend(names),
+        }
+        if !works_here() {
+            return;
+        }
     }
-    let single = |of: &&Known| super::scale_sets::instance_of(&of.target).is_none();
-    for of in known(db).await.iter().filter(|of| of.has_contents && of.compared_with != lists).filter(single) {
-        compare_one(db, repo_root, of, &lists).await;
-    }
+    super::vulnerability_list::fetch_lists(repo_root, missing);
 }
 
 /// The name of a target for people: the image, or the machine or web app.
@@ -469,7 +526,7 @@ pub(crate) fn target_name(target: &str) -> String {
 
 /// What is known about each target: `(target, read at, tried at, reason of the last failure)`.
 pub(crate) async fn states(db: &DbHandle) -> HashMap<String, Value> {
-    const SQL: &str = "SELECT target, origin, contents <> '', compared_with <> '', failure, \
+    const SQL: &str = "SELECT target, origin, contents <> '', compared_with, failure, \
          COALESCE(to_char(read_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
          COALESCE(to_char(tried_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
          COALESCE(EXTRACT(EPOCH FROM read_at)::bigint, 0) FROM code_security_software_inventory";
@@ -477,7 +534,7 @@ pub(crate) async fn states(db: &DbHandle) -> HashMap<String, Value> {
     let state = |row: &Vec<Option<String>>| {
         let yes = |at: usize| cell_str(row, at) == "t";
         let state = json!({
-            "origin": cell_str(row, 1), "read": yes(2), "compared": yes(3), "failure": cell_str(row, 4),
+            "origin": cell_str(row, 1), "read": yes(2), "compared": is_compared(&cell_str(row, 3)), "failure": cell_str(row, 4),
             "read_at": cell_str(row, 5), "tried_at": cell_str(row, 6), "read_s": cell_i64(row, 7),
         });
         (cell_str(row, 0), state)
@@ -487,6 +544,18 @@ pub(crate) async fn states(db: &DbHandle) -> HashMap<String, Value> {
 
 /// Starts the worker beside the one for repositories, so that a long scan of source code never holds it up.
 pub(super) fn spawn_worker(repo_root: PathBuf, db: DbHandle) {
+    super::one_worker::spawn(db.clone());
+    let (compare_root, compare_db) = (repo_root.clone(), db.clone());
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(COMPARE_EVERY);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            if works_here() {
+                compare_waiting(&compare_db, &compare_root).await;
+            }
+        }
+    });
     tokio::spawn(async move {
         let mut last_lists_try_s = 0;
         let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -494,7 +563,9 @@ pub(super) fn spawn_worker(repo_root: PathBuf, db: DbHandle) {
         interval.tick().await;
         loop {
             interval.tick().await;
-            check_running_software(&db, &repo_root, &mut last_lists_try_s).await;
+            if works_here() {
+                check_running_software(&db, &repo_root, &mut last_lists_try_s).await;
+            }
         }
     });
 }
@@ -537,9 +608,9 @@ mod tests {
         let run = |issues: u64, limit: &str| json!({ "issues_count": issues, "coverage_receipt": { "truncated_findings_count": 2, "osv_db": { "total_advisories": 9 },
             "analyzer_coverage_limits": [{ "descriptor": { "id": limit }, "message": { "text": "" } }] } });
         assert_eq!(answer(5, Some(&run(3, "x"))), json!({ "packages": 5, "compared": true, "issues": 5 }));
-        let mut empty = run(0, "image.osv_ecosystem_missing.pypi");
-        empty["coverage_receipt"]["truncated_findings_count"] = json!(0);
-        assert_eq!(answer(5, Some(&empty))["compared"], false);
+        assert_eq!(answer(5, Some(&run(4, "image.osv_ecosystem_missing.ubuntu")))["compared"], false, "four of a machine without its own list");
+        assert_eq!(answer(5, Some(&run(0, "image.osv_release_missing")))["compared"], false);
+        assert_eq!(answer(5, Some(&json!({ "issues_count": 0 })))["compared"], false, "a result without a receipt");
         assert_eq!(answer(5, None)["compared"], false);
     }
 

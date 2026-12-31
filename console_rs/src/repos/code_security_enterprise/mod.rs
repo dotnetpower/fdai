@@ -87,6 +87,8 @@ mod fixed_versions;
 mod defender_software;
 mod running_images;
 mod running_software;
+mod one_worker;
+pub use one_worker::REFRESH_REQUEST_KEY;
 pub(crate) mod scale_sets;
 pub mod running_services;
 pub use running_services::{fetch_running_services, find_running_services, packages_in_question};
@@ -99,7 +101,7 @@ mod packaged_index;
 pub use packaged_index::{index_folder, use_packaged_index, IndexChoice};
 use packaged_index::{package_of, swap_in};
 use list_renewal::note_download;
-pub use list_renewal::{package_list, package_list_schedule, spawn_package_list_worker, LIST_STATUS_KEY};
+pub use list_renewal::{package_list, package_list_schedule, renew_or_ask, spawn_package_list_worker, LIST_STATUS_KEY};
 use vulnerability_list::{all_lists, with_all_lists, ensure_vulnerability_list, fetch_missing_lists, UBUNTU_LIST};
 use analyzer_lane::{
     drop_settled_findings, leaves_code_unchecked, limit_code, run_fdai_code_analyzer_lane,

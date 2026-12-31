@@ -528,6 +528,10 @@
         note.textContent = csEntT("점검하지 못했습니다. 주소와 접근 권한을 확인하세요.", "The check failed. Look at the address and the access rights.");
         return;
       }
+      if (run.waits) {
+        note.textContent = csEntT("이미지를 읽었습니다. 취약점 목록을 받으면 자동으로 비교합니다.", "The image was read. It is compared by itself when the vulnerability list has arrived.");
+        return;
+      }
       const cov = run.coverage_receipt || {};
       note.textContent = csEntT(
         `점검을 마쳤습니다. 이슈 ${run.issues_count ?? 0}건, 그중 실행할 때 쓰이는 취약점 ${cov.entrypoint_reachable_vulns ?? 0}건, 지운 층에 남은 비밀 값 ${cov.ghost_secrets_count ?? 0}건, 패키지 ${run.sbom_count ?? 0}개.`,
@@ -574,6 +578,10 @@
       requestAnimationFrame(() => { if (btn.disabled) btn.textContent = csEntT("받는 중...", "Downloading..."); });
       const done = await csSend(btn, "osv-db/refresh", null, csEntT("취약점 목록을 받지 못했습니다", "The vulnerability list could not be downloaded"));
       if (!done) return;
+      if (done.asked) {
+        showToast(csEntT("취약점 목록을 새로 받기 시작했습니다. 몇 분이 걸립니다.", "The download of the vulnerability list has started. It takes a few minutes."));
+        return;
+      }
       showToast(csEntT(`취약점 목록을 새로 받았습니다. ${Number(done.freshness?.total_advisories || 0).toLocaleString()}건입니다.`, `Downloaded the vulnerability list: ${Number(done.freshness?.total_advisories || 0).toLocaleString()} entries.`));
       await refreshCodeSecurityLive();
     });

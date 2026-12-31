@@ -149,7 +149,7 @@
       const what = window.FdaiParts.resource({ name: a.target || opsTx("대상 기록 없음", "No target recorded"), icon: iconForResourceType(a.resource), ref: a.resource });
       const place = a.group ? aqPlace(AQ_PLACE.group, a.group) : a.sub ? aqPlace(AQ_PLACE.sub, a.sub) : domEl("span", { className: "aqw-place", text: /^entra:/i.test(a.resource) ? "Entra ID" : "" });
       return domEl("li", null, domEl("button", { type: "button", attrs: { "data-no-float-open": "true", "data-aq-work-alert": a.id }, on: { click: () => openOpsAlert(a, true) } },
-        domEl("span", { className: "aqw-it" }, what, titled ? domEl("small", { text: a.title }) : null), place, domEl("time", { text: at ? `${at.day} ${at.time}` : "" })));
+        domEl("span", { className: "aqw-it" }, what, a.al.fdai_installed ? domEl("small", { text: a.al.fdai_installed }) : titled ? domEl("small", { text: a.title }) : null), place, domEl("time", { text: at ? `${at.day} ${at.time}` : "" })));
     }
 
     function aqWorkKinds(items, openFirst) {
@@ -209,7 +209,8 @@
         id: `work:${w.id}`,
         title: aqWorkName(w),
         meta: aqWorkSpan(w),
-        summary: first.length === n ? opsTx(`확인할 알림 ${aqItems(n)}을 하나씩 살펴봐야 합니다.`, `Each of the ${aqItems(n)} alerts needs a closer look.`)
+        summary: w.category === "fdai_installation_roles" ? opsTx("FDAI를 설치하면서 FDAI의 앱에 준 권한입니다. 활동 로그의 요청 내용과 하나씩 비교해 확인했습니다.", "FDAI gave its own apps these roles while it was installed. Each one was checked against its request in the activity log.")
+          : first.length === n ? opsTx(`확인할 알림 ${aqItems(n)}을 하나씩 살펴봐야 합니다.`, `Each of the ${aqItems(n)} alerts needs a closer look.`)
           : first.length ? opsTx(`확인할 알림 ${aqItems(n)} 중 ${aqItems(first.length)}은 하나씩 살펴봐야 합니다.`, `${aqItems(first.length)} of the ${aqItems(n)} alerts need a closer look.`)
           : opsTx(`확인할 알림이 ${aqItems(n)} 있습니다.`, `${aqItems(n)} alerts are open.`),
         where: null,

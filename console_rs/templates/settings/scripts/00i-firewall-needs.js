@@ -42,14 +42,30 @@
     t("위 주소는 HTTPS(TLS) 검사 대상에서 빼 주세요.", "Please leave these addresses out of the HTTPS (TLS) inspection."),
   ].join("\n");
 
-  function resultRows(id) {
-    const found = results.get(id);
-    if (!found) return null;
-    return parts().list(found.items.map((i) => ({
-      badge: i.open ? parts().badge(t("열림", "Open"), "live") : parts().badge(t("막힘", "Blocked"), "sec"),
-      title: i.host,
-      sub: i.open ? "" : paths()?.causeWords({ ...i, private_address: false }).seen,
-    })));
+  const resultList = (items) => parts().list(items.map((i) => ({
+    badge: i.open ? parts().badge(t("열림", "Open"), "live") : parts().badge(t("막힘", "Blocked"), "sec"),
+    title: i.host,
+    sub: i.open ? "" : paths()?.causeWords({ ...i, private_address: false }).seen,
+  })));
+
+  function checkButton(f, status, redraw) {
+    const check = parts().button({
+      label: t("열렸는지 확인", "Check that it is open"),
+      onClick: async () => {
+        check.disabled = true;
+        status.textContent = t("확인하는 중입니다. 길면 20초쯤 걸립니다.", "Checking. This can take about 20 seconds.");
+        try {
+          const res = await fetch(`${API}/check`, { method: "POST", headers: { "Content-Type": "application/json", accept: "application/json" }, body: JSON.stringify({ feature: f.id }) });
+          if (!res.ok) throw new Error(String(res.status));
+          results.set(f.id, await res.json());
+          redraw();
+        } catch (e) {
+          status.textContent = ["401", "403"].includes(e.message) ? t("이 확인을 실행할 권한이 없습니다.", "You may not run this check.") : t("확인하지 못했습니다. 잠시 뒤 다시 하세요.", "The check did not run. Try again in a moment.");
+          check.disabled = false;
+        }
+      },
+    });
+    return check;
   }
 
   function one(f, several, redraw) {
@@ -57,32 +73,41 @@
     if (several) box.append(el("p", "ov-dr-text", el("strong", "", words(f.name))));
     box.append(el("pre", "fp-copy-text", target(f).join("\n")));
     for (const note of [words(f.own_address), words(f.inbound), words(f.alternative)]) if (note) box.append(el("p", "ov-dr-text is-soft", note));
-    const rows = resultRows(f.id);
-    if (rows) box.append(rows);
+    const found = results.get(f.id);
+    if (found) box.append(resultList(found.items));
     if (f.testable) {
       const status = el("p", "ov-dr-text is-soft");
       status.setAttribute("role", "status");
-      const check = parts().button({
-        label: t("열렸는지 확인", "Check that it is open"),
-        onClick: async () => {
-          check.disabled = true;
-          status.textContent = t("확인하는 중입니다. 길면 20초쯤 걸립니다.", "Checking. This can take about 20 seconds.");
-          try {
-            const res = await fetch(`${API}/check`, { method: "POST", headers: { "Content-Type": "application/json", accept: "application/json" }, body: JSON.stringify({ feature: f.id }) });
-            if (!res.ok) throw new Error(String(res.status));
-            results.set(f.id, await res.json());
-            redraw();
-          } catch (e) {
-            status.textContent = ["401", "403"].includes(e.message) ? t("이 확인을 실행할 권한이 없습니다.", "You may not run this check.") : t("확인하지 못했습니다. 잠시 뒤 다시 하세요.", "The check did not run. Try again in a moment.");
-            check.disabled = false;
-          }
-        },
-      });
-      box.append(check, status);
+      box.append(checkButton(f, status, redraw), status);
     } else if (f.hosts.length) {
       box.append(el("p", "ov-dr-text is-soft", t("실제 서버 이름은 연결을 설정할 때 정해지므로 여기서 미리 시험할 수 없습니다. 설정한 뒤 이 화면의 상태로 확인하세요.", "The real server name is known only after the setup, so it cannot be tested here in advance. Check the state on this screen afterwards.")));
     }
     return box;
+  }
+
+  /** The addresses of one feature, or only `hosts` of it: lines to show, and the buttons to copy and to test them. */
+  async function pick(id, hosts) {
+    const got = await catalog();
+    const whole = got.features.find((f) => f.id === id);
+    const f = { ...whole, hosts: hosts ? whole.hosts.filter((h) => hosts.includes(h)) : whole.hosts };
+    const actions = el("div", "sl-int-pane");
+    const draw = () => {
+      const row = el("div", "toolbar-inline", parts().button({ label: t("요청 내용 복사", "Copy the request"), onClick: () => paths()?.copy(requestText([f])) }));
+      const status = el("p", "wb-item-sub");
+      status.setAttribute("role", "status");
+      const found = results.get(f.id);
+      if (f.testable) row.append(checkButton(f, status, draw));
+      actions.replaceChildren(row, status, ...(found ? [resultList(found.items.filter((i) => f.hosts.includes(i.host)))] : []));
+    };
+    draw();
+    return { network: got.network, lines: target(f), actions };
+  }
+
+  /** Tests the real server behind a wildcard, for example the one of an address that was just pasted. */
+  async function checkHost(feature, host) {
+    const res = await fetch(`${API}/check`, { method: "POST", headers: { "Content-Type": "application/json", accept: "application/json" }, body: JSON.stringify({ feature, host }) });
+    if (!res.ok) return { failed: res.status };
+    return (await res.json()).items[0];
   }
 
   window.fdaiFirewallNeeds = (id) => {
@@ -105,4 +130,5 @@
     const several = wanted.length > 1;
     return { title: t("방화벽에서 열 주소", "Addresses to open in the firewall"), text: several ? t("쓰는 방식 하나의 주소만 열면 됩니다.", "Open only the addresses of the one that you use.") : "", node: box };
   };
+  Object.assign(window.fdaiFirewallNeeds, { pick, checkHost });
 })();

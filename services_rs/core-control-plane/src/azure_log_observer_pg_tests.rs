@@ -328,7 +328,7 @@ async fn many_events_hide_no_threat_and_lose_no_change() {
             timestamp: String::from("2026-12-26T00:01:00Z"),
             level: String::from("Informational"),
             caller: String::from("a@example.com"),
-            role: None,
+            install: None,
             caller_name: String::new(),
             caller_ip: String::new(),
             user_agent: String::new(),

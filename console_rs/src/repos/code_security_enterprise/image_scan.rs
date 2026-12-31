@@ -6,7 +6,8 @@
 //! Reading and comparing are two steps. The list is read once, in the isolated process of the analyzer. It
 //! is compared again whenever the vulnerability lists change, without touching the image.
 
-use super::running_software::{analyzer, read_software, remember, run_with_input, PERSON_WAITS};
+use super::one_worker::{next, works_here, Lists, Next};
+use super::running_software::{analyzer, digest_of, newest_result, read_software, remember, run_with_input, PERSON_WAITS};
 use super::*;
 
 const PACKAGES_PER_STATEMENT: usize = 200;
@@ -29,13 +30,36 @@ pub async fn run_container_image_scan(db: &DbHandle, repo_root: &Path, req: &Sca
     if !is_safe_identifier(&repo_id) {
         return Err(String::from("invalid_repo_id"));
     }
-    ensure_vulnerability_list(repo_root).await;
+    let shared = target.starts_with("registry://");
+    if works_here() || !shared {
+        ensure_vulnerability_list(repo_root).await;
+    }
     let _permit = code_scan_semaphore().try_acquire().map_err(|_| String::from("scan_capacity_busy"))?;
     let contents = read_software(repo_root, &target, PERSON_WAITS).await?;
+    let lists = Lists::here(repo_root);
+    if shared && !(works_here() && may_answer(db, &target, lists.as_ref()).await) {
+        // Another Console has the lists, or this one has fewer than an earlier result used.
+        remember(db, &target, &repo_id, &contents, None).await;
+        let found = if works_here() { None } else { newest_result(db, &target, &digest_of(&contents)).await };
+        return Ok(found.map_or_else(|| json!({ "waits": true, "repo_id": repo_id, "image_target": target }), |mut run| {
+            run["image_target"] = json!(target);
+            run
+        }));
+    }
     let actor = given(&req.actor_oid).unwrap_or_else(|| String::from("operator"));
     let result = save_result(db, repo_root, &Target { name: &target, repo_id: &repo_id, actor: &actor }, &contents).await?;
-    remember(db, &target, &repo_id, &contents).await;
+    remember(db, &target, &repo_id, &contents, lists.as_ref()).await;
     Ok(result)
+}
+
+/// Whether the lists here are at least as good as the ones of the stored result.
+async fn may_answer(db: &DbHandle, target: &str, lists: Option<&Lists>) -> bool {
+    let sql = format!("SELECT compared_with FROM code_security_software_inventory WHERE target = {}", pg_quote_literal(target));
+    let stored = db.query_single_readonly(&sql).await.ok().and_then(|found| found.rows.first().map(|row| cell_str(row, 0))).unwrap_or_default();
+    match lists {
+        Some(lists) => !matches!(next(lists, &stored, now_epoch_s()), Next::Wait(_)),
+        None => stored.is_empty(),
+    }
 }
 
 /// Compares a package list with the vulnerability lists of today and stores the result.
@@ -205,7 +229,8 @@ pub(super) async fn save_result(db: &DbHandle, repo_root: &Path, of: &Target<'_>
             pg_quote_literal(&contents_digest),
         );
         if !db.execute_code_security_dml(&again).await?.rows.is_empty() {
-            return Ok(json!({ "image_target": target, "repo_id": repo_id, "unchanged": true, "issues_count": issues_json.len() }));
+            return Ok(json!({ "image_target": target, "repo_id": repo_id, "unchanged": true, "issues_count": issues_json.len(),
+                "sbom_count": sbom_rows.len(), "coverage_receipt": coverage_receipt, "diff_summary": diff_summary }));
         }
     }
     let run_sql = format!(

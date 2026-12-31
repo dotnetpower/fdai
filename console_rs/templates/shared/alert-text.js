@@ -518,6 +518,16 @@
           ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."]
         );
       }
+      if (kind === "fdai_installation_acts") {
+        const names = { "ai-account": ["AI 계정 생성", "AI account created"], "ai-model": ["AI 모델 배포", "AI model deployed"], "log-key": ["로그 저장소 키 읽기", "Key of the log workspace read"], peering: ["네트워크 연결", "Network connected"], "strong-role": ["AI 모델 관리 권한 부여", "Role to manage AI models given"] };
+        const acts = String(fields.acts || "").split(",").map((one) => one.split(":")).filter(([name, times]) => names[name] && Number(times) > 0);
+        acts.forEach(([name, times]) => add(names[name], [`${Number(times)}건`, `${Number(times)}`]));
+        return done(
+          ["FDAI 설치가 만든 리소스와 연결", "Resources set up by the FDAI installation"],
+          ["FDAI를 설치하면서 한 작업입니다. 설치 프로그램이 남긴 작업 시각과 대상을 활동 로그와 하나씩 비교해 확인했습니다.", "These acts belong to the installation of FDAI. The time and target that the installer noted were checked against the activity log one by one."],
+          ["할 일이 없습니다. 읽었으면 확인 처리하세요.", "Nothing to do. Acknowledge it once you have read it."]
+        );
+      }
       const checkId = kind.startsWith("fdai.mon.") ? kind.slice(9) : "";
       const checkName = /^pq-02$/.test(checkId) && !/public ip/i.test(title)
         ? (/publicNetworkAccess/i.test(title) ? ["공용 네트워크 접근 켜짐", "Public network access turned on"] : ["네트워크 노출 설정 변경", "Network exposure setting changed"])

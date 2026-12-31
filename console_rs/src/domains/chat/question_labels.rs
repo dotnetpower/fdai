@@ -194,6 +194,7 @@ pub(crate) fn alert_category_names(raw: &str) -> (String, String) {
         "metric_stress_critical" => ("지표 임계 초과", "Metric over threshold"),
         "log_volume_growth" => ("로그 양 급증", "Log volume growth"),
         "log_error_burst" => ("로그 오류 급증", "Log error burst"),
+        "fdai_installation_acts" => ("FDAI 설치가 만든 리소스와 연결", "Resources set up by the FDAI installation"),
         "fdai_installation_roles" => ("FDAI 설치가 부여한 권한", "Roles given by the FDAI installation"),
         "activity_threat_hit" => ("의심 활동 로그", "Suspicious activity"),
         "k8s_workload_anomaly" => ("AKS 워크로드 이상", "AKS workload anomaly"),

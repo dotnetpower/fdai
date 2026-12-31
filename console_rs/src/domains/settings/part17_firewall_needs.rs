@@ -26,6 +26,9 @@ const PANEL: &str = "settings-integrations";
 #[serde(deny_unknown_fields)]
 struct CheckRequest {
     feature: String,
+    /// The real server behind a wildcard of the feature, for example from an address that was just pasted.
+    #[serde(default)]
+    host: Option<String>,
 }
 
 pub(super) fn router() -> Router<AppState> {
@@ -59,10 +62,31 @@ fn testable(f: &FirewallFeature) -> Vec<&'static str> {
 
 async fn api_firewall_needs() -> Response {
     let features: Vec<Value> = FEATURES.iter().map(feature_json).collect();
-    settings_json_response(StatusCode::OK, json!({ "features": features }))
+    settings_json_response(StatusCode::OK, json!({ "features": features, "network": network() }))
 }
 
-/// Connects to the listed addresses of one feature. The request names a feature and never an address.
+/// Where FDAI runs, so that the screen can say whether somebody has to open a firewall.
+fn network() -> &'static str {
+    if !fdai_contracts::runtime_settings::is_deployed_venue() {
+        "this_computer"
+    } else if std::env::var("FDAI_NETWORK_MODE").is_ok_and(|mode| mode.trim() == "full-private") {
+        "private"
+    } else {
+        "azure"
+    }
+}
+
+/// The servers to test. A named host must belong to a wildcard of the feature, so that nobody can
+/// use this test to reach any other address.
+fn hosts_to_test(f: &FirewallFeature, named: Option<&str>) -> Option<Vec<String>> {
+    let Some(host) = named.map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()) else {
+        return Some(testable(f).into_iter().map(String::from).collect());
+    };
+    let plain = host.len() <= 253 && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+    (plain && f.hosts.iter().any(|pattern| firewall_needs::covers(pattern, &host))).then(|| vec![host])
+}
+
+/// Connects to the addresses of one feature.
 async fn api_check(State(state): State<AppState>, headers: HeaderMap, Json(req): Json<CheckRequest>) -> Response {
     if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
         return settings_auth_error_response(PANEL, status, code);
@@ -70,7 +94,9 @@ async fn api_check(State(state): State<AppState>, headers: HeaderMap, Json(req):
     let Some(feature) = firewall_needs::feature(&req.feature) else {
         return settings_json_response(StatusCode::NOT_FOUND, json!({ "error": "unknown_feature", "panel": PANEL }));
     };
-    let hosts = testable(feature);
+    let Some(hosts) = hosts_to_test(feature, req.host.as_deref()) else {
+        return settings_json_response(StatusCode::BAD_REQUEST, json!({ "error": "host_not_in_feature", "panel": PANEL }));
+    };
     let results = futures_util::future::join_all(hosts.iter().map(|host| check_once(host, 443))).await;
     let items: Vec<Value> = hosts
         .iter()
@@ -90,6 +116,18 @@ mod tests {
         assert_eq!(hosts("telegram"), ["api.telegram.org"]);
         assert!(hosts("teams").is_empty(), "wildcards name no server");
         assert!(hosts("azure-alerts").is_empty() && hosts("mail-smtp").is_empty());
+    }
+
+    #[test]
+    fn a_named_server_must_belong_to_the_feature() {
+        let teams = firewall_needs::feature("teams").unwrap();
+        let named = |host| hosts_to_test(teams, Some(host));
+        assert_eq!(named("Default1.ab.environment.api.powerplatform.com"), Some(vec![String::from("default1.ab.environment.api.powerplatform.com")]));
+        for host in ["10.0.0.4", "evil.example.com", "api.powerplatform.com.evil.example", "x/.api.powerplatform.com", "a@b.logic.azure.com"] {
+            assert_eq!(named(host), None, "{host}");
+        }
+        assert_eq!(hosts_to_test(teams, None), Some(vec![]));
+        assert_eq!(hosts_to_test(firewall_needs::feature("telegram").unwrap(), Some(" ")), Some(vec![String::from("api.telegram.org")]));
     }
 
     /// The screen looks these up by id, so a renamed feature must not leave a connection without its addresses.

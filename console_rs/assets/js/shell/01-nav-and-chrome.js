@@ -11,6 +11,30 @@
     const inflight = new Map();
     const recentOk = new Map();
     const DEDUP_TTL_MS = 4000;
+    // Until the first answers of a screen are in, a figure without a value waits (data-first-read).
+    // Only a value that is still missing afterwards reads as "not measured".
+    const FIRST_READ_MS = 15000;
+    const root = document.documentElement;
+    let reading = 0;
+    let screen = "";
+    let quiet = 0;
+    const endFirstRead = () => root.removeAttribute("data-first-read");
+    function followFirstRead(answer) {
+      if (screen !== location.pathname) {
+        screen = location.pathname;
+        root.setAttribute("data-first-read", "");
+        setTimeout(((at) => () => { if (screen === at) endFirstRead(); })(screen), FIRST_READ_MS);
+      }
+      reading += 1;
+      clearTimeout(quiet);
+      const done = () => {
+        reading -= 1;
+        // The screen draws the answer, and may ask for more, before this ends.
+        if (!reading) quiet = setTimeout(endFirstRead, 250);
+      };
+      answer.then(done, done);
+      return answer;
+    }
     window.fetch = function (input, init) {
       const rawUrl = typeof input === "string" ? input : (input && typeof input.url === "string" ? input.url : "");
       const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
@@ -27,7 +51,10 @@
         forget();
         return origFetch(input, init).finally(forget);
       }
-      if (!cacheable) return origFetch(input, init);
+      if (!cacheable) {
+        const answer = origFetch(input, init);
+        return key && !/\/(stream|events|health|ping)/.test(key) ? followFirstRead(answer) : answer;
+      }
       const now = Date.now();
       const cached = recentOk.get(key);
       if (cached && now - cached.ts < DEDUP_TTL_MS) {
@@ -49,6 +76,7 @@
         if (inflight.get(key) === p) inflight.delete(key);
       });
       inflight.set(key, p);
+      followFirstRead(p);
       return p.then((r) => r.clone());
     };
   }

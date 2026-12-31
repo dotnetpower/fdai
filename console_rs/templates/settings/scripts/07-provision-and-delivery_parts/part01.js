@@ -1081,6 +1081,8 @@
     document.getElementById("slDelivRefreshBtn")?.addEventListener("click", () => {
       hydrateDeliveryTab().catch(() => {});
     });
+    // A test is a sent alert, too. It decides whether the channel still counts as blocked.
+    window.addEventListener("fdai:test-alert-sent", () => void hydrateDeliveryTab());
 
     // Delivery CSV export (C100-110, safe CSV formula neutralization)
     document.getElementById("slDelivExportCsvBtn")?.addEventListener("click", () => {

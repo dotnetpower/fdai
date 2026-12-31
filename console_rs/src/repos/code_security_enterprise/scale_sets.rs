@@ -7,7 +7,7 @@
 //! list with everything that any of its instances holds, so that a vulnerability and the decision about it
 //! stay with the set when instances come and go.
 
-use super::running_software::{answer, compare_one, lists_now, store_resource, write, Known, RESOURCE};
+use super::running_software::{answer, compared_result, store_resource, write, Known, RESOURCE};
 use super::*;
 use std::collections::HashSet;
 
@@ -117,9 +117,7 @@ async fn renew(db: &DbHandle, repo_root: &Path, set: &str, read: &[Read]) -> Res
     all["digest"] = json!(digest);
     let packages = all["systems"].as_array().into_iter().flatten().filter_map(|s| s["packages"].as_array()).map(Vec::len).sum::<usize>();
     store_resource(db, set, "in_guest", Ok(&all.to_string())).await?;
-    let lists = lists_now();
-    let of = Known::of_resource(set, digest);
-    let compared = if lists.is_empty() { None } else { compare_one(db, repo_root, &of, &lists).await };
+    let compared = compared_result(db, repo_root, &Known::of_resource(set, digest)).await;
     Ok(answer(packages, compared.as_ref()))
 }
 

@@ -306,8 +306,8 @@ pub(super) async fn api_settings_a1_telegram_send_test_post(
     }
 }
 
-/// An example that looks like a real alert, in the format and with the links that real ones get.
-fn example_alert(saved: Option<&Value>, chat: &str) -> (&'static str, Value, Vec<Value>) {
+/// An example that looks like a real alert, with the links that real ones get.
+pub(super) fn example_chat_alert(saved: Option<&Value>) -> fdai_adapter_cloud::alert_mail::chat::ChatAlert {
     use fdai_adapter_cloud::alert_mail::{chat as look, MailLang};
     let setting = |name: &str| fdai_contracts::runtime_settings::var(name).unwrap_or_default();
     let text = |key: &str| saved.and_then(|v| v[key].as_str()).unwrap_or_default();
@@ -321,8 +321,15 @@ fn example_alert(saved: Option<&Value>, chat: &str) -> (&'static str, Value, Vec
     };
     let example = look::SignalText { lang, source: "settings", severity: "resolved", title, body, console_url: &console_url, ..Default::default() };
     let reach = look::Reach::of(&setting(look::REACH_SETTING), &std::env::var("FDAI_NETWORK_MODE").unwrap_or_default(), &console_url);
-    let style = look::TelegramStyle::of(&setting(look::TELEGRAM_STYLE_SETTING), chat);
-    let (method, mut body) = look::telegram_message(&look::ChatAlert::of_signal(&example, None, reach), chat, style);
+    look::ChatAlert::of_signal(&example, None, reach)
+}
+
+/// The same example in the format of the connected Telegram chat.
+fn example_alert(saved: Option<&Value>, chat: &str) -> (&'static str, Value, Vec<Value>) {
+    use fdai_adapter_cloud::alert_mail::chat as look;
+    let choice = fdai_contracts::runtime_settings::var(look::TELEGRAM_STYLE_SETTING).unwrap_or_default();
+    let style = look::TelegramStyle::of(&choice, chat);
+    let (method, mut body) = look::telegram_message(&example_chat_alert(saved), chat, style);
     let simpler = body.as_object_mut().and_then(|b| b.remove(look::FALLBACKS)).and_then(|rest| rest.as_array().cloned());
     (method, body, simpler.unwrap_or_default())
 }
